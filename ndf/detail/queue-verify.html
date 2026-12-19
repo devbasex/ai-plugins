@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>マージ後に残る確かめを環境ごとにまとめて流す（ndf verify） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>マージ後に残る確かめを環境ごとにまとめて流す（ndf verify）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/00509e3371c39ab8a0343f67dc788a753b6715cc/docs/ndf/fragments/detail/queue-verify/">docs/ndf/fragments/detail/queue-verify/</a> ・バージョン: 00509e3371c3</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#決めること">決めること</a></li><li class="h2"><a href="#流れ">流れ</a></li><li class="h2"><a href="#確かめの-issue">確かめの Issue</a></li><li class="h2"><a href="#上限と確かめのスロット">上限と確かめのスロット</a></li><li class="h2"><a href="#待つステップと-ai-のステップ">待つステップと AI のステップ</a></li><li class="h2"><a href="#仕分け">仕分け</a></li><li class="h2"><a href="#検証困難">検証困難</a></li><li class="h2"><a href="#環境の設定">環境の設定</a></li><li class="h2"><a href="#確認を済みとする時点">確認を済みとする時点</a></li><li class="h2"><a href="#ai-が行ってよい操作">AI が行ってよい操作</a></li><li class="h2"><a href="#確かめの結果">確かめの結果</a></li><li class="h2"><a href="#ndf-supervisor-から流す">ndf supervisor から流す</a></li><li class="h2"><a href="#続きから進む">続きから進む</a></li><li class="h2"><a href="#バージョンの確認のまとめ">バージョンの確認のまとめ</a></li><li class="h2"><a href="#ndf-run-が書く条件">ndf run が書く条件</a></li><li class="h2"><a href="#作るときのテスト">作るときのテスト</a></li></ul></nav>
+<main>
+<h1 id="マージ後に残る確かめを環境ごとにまとめて流すndf-verify">マージ後に残る確かめを環境ごとにまとめて流す（<code>ndf verify</code>）</h1>
+<p><a href="queue.html">並行開発の計画を回し続ける詳細設計書</a> のうち、マージが済んで実機や試し用の環境での確かめだけが残る Issue を、<code>ndf supervisor</code> から流す所を受け持つ。受け持つのは、条件の形 <code>check:</code>・<code>ndf run</code> の書き方・仕分けと環境ごとのまとめ・確かめのスロットの選び方・結果の書き方・待つステップと続き（<code>queue/verify_plan.py</code>・<code>verify_results.py</code>・<code>verify_steps.py</code>）、<code>ndf supervisor</code> の確かめのサイクル（<code>verify_cycle.py</code>）と、サブコマンド <code>ndf verify</code>（<code>verify_run.py</code>）である（受け持ちは <code>queue.md</code> の <code>covers:</code>）。</p>
+<p><strong>例:</strong> #101・#102・#103・#104 がマージ済みで、本文の <code>## 着手の条件</code> に次の行が残っている（<code>ndf: waiting</code> が付いている）。<code>queue.concurrency</code> は 7、確かめのスロット <code>verify.slots</code> は 2 である。</p>
+<pre><code class="language-markdown">#101  - check: trial-session: 試し用のセッションを止めて再開し、実行が続くことを見る
+#102  - check: trial-session: 再開した後の `ndf run --status` に止まりが出ないことを見る
+#102  - human: 本人のアカウントでログインし直す
+#103  - check: staging-screen: 一覧の画面を開き、件数が出ることを見る
+#103  - check: pc-2: 0.4.3 に更新した PC で起動できることを見る
+#104  - check: trial-session: 24 時間触らずに置いた後、認証の期限切れで再ログインを求めることを見る
+</code></pre>
+<p><code>ndf supervisor</code> の確かめのサイクルが行を集め、AI を 1 回呼んで仕分ける。スクリプトは <code>trial-session</code> の 2 行（#101・#102）を確かめの Issue #201 に、<code>staging-screen</code> の 1 行を #202 にまとめて起票し、キューに入れる。<code>pc-2</code> は環境の設定に無いので、「<code>pc-2</code> へ届く手段が無い」を種類ごとの 1 件の Issue にまとめ、#103 の行から指す。#104 は AI が「24 時間の放置に試し用のセッションを丸 1 日占める」と検証困難に仕分け、スクリプトは #104 の行をチェックを付けずに外して <code>## 進行</code> に理由を書き、#104 を閉じ、起きたことを検知する条件で書いた Issue #203 を切り出す。</p>
+<p>次の周でスロットが空くと、確かめのスロットの 2 つの中で、#201 と #202 が新しい Issue より先に <code>ndf verify</code> で流れる（違う環境なので並列）。#201 は「止めて再開する」を 1 回行い、#101 と #102 の行を確かめる。#101 は全部の行が通って証拠が書かれ、閉じる。#102 の <code>human:</code> の行にはチェックを付けず、人の作業待ちに残る。#202 の画面で件数が出なければ、不具合の Issue を起票して #103 の行から指す。確かめの行が全部終わった #201・#202 は閉じる。</p>
+<h2 id="決めること">決めること</h2>
+<p>設計で決めた 8 つを次に挙げる。</p>
+<table>
+<thead>
+<tr>
+<th>決めること</th>
+<th>決めたこと</th>
+<th>主な理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>形</td>
+<td>新しいサブコマンド <code>ndf verify &lt;確かめの Issue&gt;</code> にする。工程はスクリプトが進め、AI は仕分け・手順・確かめの中身だけを決まった形で返す。まとめられる確かめは、<code>ndf supervisor</code> が環境ごとに起票する確かめの Issue にまとめ、その Issue を流して済んだら、元の Issue をまとめて閉じる</td>
+<td>AI にまとめて確かめさせると、どこまで済んだかを AI が持つ。スクリプトがステップごとに記録すれば、続きと証拠の検査をスクリプトで行える（MVV の Value 3）。確かめは PR を作らないので <code>ndf run</code> の工程に分岐を足さない（<a href="../design.html#%E6%8E%A1%E3%82%89%E3%81%AA%E3%81%8B%E3%81%A3%E3%81%9F%E6%A1%88">採らなかった案</a>）</td>
+</tr>
+<tr>
+<td>条件の形</td>
+<td>着手の条件に <code>check: &lt;環境の名前&gt;: 確かめること</code> を足す。<code>human:</code> は人にしかできないことだけにする</td>
+<td>「AI が確かめる」を書く形が無く、何でも <code>human:</code> に入るのが溜まる原因の 1 つ目のため</td>
+</tr>
+<tr>
+<td>環境の設定のしかた</td>
+<td>設定のキー <code>verify.environments</code> に、名前・中身・届く手段・同時に流せる数を書く（<a href="#%E7%92%B0%E5%A2%83%E3%81%AE%E8%A8%AD%E5%AE%9A">環境の設定</a>）</td>
+<td>環境の取り合いを数で表せ、設定に無い名前を「手段が足りない」とスクリプトで見分けられる</td>
+</tr>
+<tr>
+<td>AI が行ってよい操作</td>
+<td>設定にある環境の中で、読む操作と、<code>ndf verify</code> が自分で作った試し用のセッションの操作だけ（<a href="#ai-%E3%81%8C%E8%A1%8C%E3%81%A3%E3%81%A6%E3%82%88%E3%81%84%E6%93%8D%E4%BD%9C">AI が行ってよい操作</a>）</td>
+<td>利用者の使っているセッションと、取り返しのつかない操作に触れないため</td>
+</tr>
+<tr>
+<td>上限に数えるか</td>
+<td>数える。<code>ndf verify</code> は <code>queue.concurrency</code> のスロットを使う（<a href="#%E4%B8%8A%E9%99%90%E3%81%A8%E7%A2%BA%E3%81%8B%E3%82%81%E3%81%AE%E3%82%B9%E3%83%AD%E3%83%83%E3%83%88">上限と確かめのスロット</a>）</td>
+<td>確かめも Claude の会話・アカウントの使用量・マシンの資源・環境を使う。別に数えると上限を決めた意味が薄れる（Value 2）</td>
+</tr>
+<tr>
+<td>確かめの優先</td>
+<td>上限の中に、確かめの残りがある間だけ確かめに使える確かめのスロット <code>verify.slots</code>（既定 1）を置く。その中では確かめを新しい Issue より先に流し、それを超えては流さない</td>
+<td>マージした Issue を速やかに閉じつつ、新しい Issue が捌けなくなるのを防ぐ（Value 5）</td>
+</tr>
+<tr>
+<td>準備や待ちの長い確かめ</td>
+<td>手順を、スクリプトが待つだけの待つステップと、AI を呼ぶ AI のステップに分ける。待つステップの間はスロットを返し、AI のステップに入るときに取り直す。待つステップには長さの上限を置く（<a href="#%E5%BE%85%E3%81%A4%E3%82%B9%E3%83%86%E3%83%83%E3%83%97%E3%81%A8-ai-%E3%81%AE%E3%82%B9%E3%83%86%E3%83%83%E3%83%97">待つステップと AI のステップ</a>）</td>
+<td>時間の経過や準備を待つ間にスロットを占めると、上限の中の資源が遊ぶ（Vision の「資源は遊ばずに使われ」）</td>
+</tr>
+<tr>
+<td>確かめが難しい条件</td>
+<td>仕分けに「検証困難」を足す。元の行はチェックを付けずに外して元の Issue を閉じ、起きたことを検知できる条件で書けるものだけ確かめの Issue でない別の Issue に切り出す（<a href="#%E6%A4%9C%E8%A8%BC%E5%9B%B0%E9%9B%A3">検証困難</a>）</td>
+<td>長時間の放置や複雑な認証が必要な確かめで、マージした Issue を開いたままにしない</td>
+</tr>
+</tbody>
+</table>
+<h2 id="流れ">流れ</h2>
+<p>工程はスクリプトが進め、AI を呼ぶのは仕分け・手順・確かめの 3 か所だけにする（MVV の Value 3）。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>すること</th>
+<th>担う所</th>
+<th>使う既存の部品</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>ラベル <code>ndf: waiting</code> の Issue の本文から <code>check:</code> の行を集める。同じ Issue の <code>after:</code>・<code>count:</code> が揃っていない行は、まだ集めない</td>
+<td>スクリプト（確かめのサイクル）</td>
+<td>条件待ちの読み取り（<code>queue.start_waits</code>・<code>run.start_conditions</code>。本文の更新時刻が同じ Issue は読み直さない）</td>
+</tr>
+<tr>
+<td>2</td>
+<td>新しい行と文が変わった行だけを<a href="#%E4%BB%95%E5%88%86%E3%81%91">仕分け</a>る</td>
+<td>AI（周ごとに 1 回。仕分ける行が無ければ呼ばない）</td>
+<td>AI の起動（<code>ndf run</code> と同じアカウントの割り当て）</td>
+</tr>
+<tr>
+<td>3</td>
+<td>AI が確かめられる行を環境ごとにまとめ、確かめの Issue を起票してキューに入れる。流れ始めていない同じ環境の確かめの Issue が開いていれば、そこへ行を足す</td>
+<td>スクリプト</td>
+<td>起票の口・本文を書く口（<code>run.start_conditions.put_section</code>）・キュー</td>
+</tr>
+<tr>
+<td>4</td>
+<td>確かめの Issue の<a href="#%E5%BE%85%E3%81%A4%E3%82%B9%E3%83%86%E3%83%83%E3%83%97%E3%81%A8-ai-%E3%81%AE%E3%82%B9%E3%83%86%E3%83%83%E3%83%97">手順</a>を作る。同じ準備（止めて再開するなど）は 1 回にまとめ、ステップごとに待つステップか AI のステップかを決める</td>
+<td>AI（確かめの Issue ごとに 1 回）</td>
+<td>AI の起動</td>
+</tr>
+<tr>
+<td>5</td>
+<td>確かめのスロットが空いていれば、<code>ndf verify</code> で確かめの Issue を流す</td>
+<td>スクリプト（<code>ndf supervisor</code>）</td>
+<td>計画の空きの数え方（<a href="queue.html#%E5%90%8C%E6%99%82%E3%81%AB%E6%B5%81%E3%81%99%E6%95%B0%E3%81%AE%E4%B8%8A%E9%99%90">同時に流す数</a>）。マシン間の環境のロックはまだ無い</td>
+</tr>
+<tr>
+<td>6</td>
+<td>ステップを順に進める。待つステップはスクリプトが待ち、AI のステップは AI を呼んで、行ごとの結果と証拠を受け取る</td>
+<td>スクリプト・AI（AI のステップごとに 1 回）</td>
+<td>AI の起動。実装した会話を使い回さず、新しい会話で呼ぶ</td>
+</tr>
+<tr>
+<td>7</td>
+<td><a href="#%E7%A2%BA%E3%81%8B%E3%82%81%E3%81%AE%E7%B5%90%E6%9E%9C">結果</a>と証拠を元の Issue に書き、全部済んだ元の Issue と確かめの Issue を閉じる</td>
+<td>スクリプト</td>
+<td>本文の <code>## 着手の条件</code>・<code>## 進行</code> を書く口・起票の口</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>違う環境は並列、同じ環境は順番に流す。</strong> 確かめの Issue は環境ごとに起票するので、違う環境の確かめの Issue は確かめのスロットの数まで並列に流れる。同じ環境の確かめの Issue は、このマシンの計画の中で順番に流れる。環境の設定の <code>parallel</code> が 2 以上なら、その数まで同じ環境の確かめの Issue を並べる（読むだけの確かめと、別の試し用のセッションで済む確かめ）</li>
+<li><strong>AI に確かめの全体を任せない。</strong> AI は呼ばれたステップの中身だけを返し、どのステップまで済んだか・次にどのステップへ進むか・Issue に何を書くかはスクリプトが決める。AI のステップの答えは、決まった形の JSON（行ごとの結果・証拠・理由）に限る</li>
+<li><strong>仕分けの結果は行の文が変わるまで使い回す。</strong> Issue の番号と行の文の hash をキーに計画（DBOS）へ残し、毎周 AI を呼ばない（Value 2）。本文が書き換えられた行だけを仕分け直す</li>
+<li><strong>実装した AI と別の会話が確かめる。</strong> 確かめの AI には、その Issue を作った <code>ndf run</code> の会話を渡さない。作った前提を持ち込むと、通ったと読みやすいためである。今は Claude Code だけを使うので、別の会話までで、別の種類の AI にはしない</li>
+</ul>
+<h2 id="確かめの-issue">確かめの Issue</h2>
+<p>確かめの Issue は、<code>ndf supervisor</code> が環境ごとに起票する、まとめた確かめを流すための Issue である。ラベル <code>ndf: verify</code> を付け、本文に環境の名前と、確かめる行の一覧（元の Issue の番号と行の文）を書く。まだ流していない同じ環境の確かめの Issue があれば、新しく起票せずに一覧へ行を足す。</p>
+<ul>
+<li><strong>元の行は元の Issue に残す。</strong> 確かめの Issue は元の行を写して指すだけで、チェック・証拠・不具合の番号は元の Issue の行と <code>## 進行</code> に書く。元の Issue だけを読めば、何が済んだかが分かるようにするためである</li>
+<li><strong>確かめの Issue は <code>ndf run</code> で流さない。</strong> PR を作らないので、<code>ndf run</code> のキューの先頭に来ても <code>ndf verify</code> だけが拾う</li>
+<li><strong>行が全部終わったら閉じる。</strong> 通った・通らなかった・確かめられなかった・検証困難のどれかが全部の行に書かれたら、スクリプトが確かめの Issue を閉じる。確かめられなかった行と通らなかった行は元の Issue の <code>check:</code> の行として残り、<code>contracts/limits/verify.retry.json</code> の秒（1 日）が過ぎてから新しい確かめの Issue に集まる。同じ行へ AI を繰り返し使わないためである</li>
+<li><strong>人が流れを読める。</strong> 閉じるときに、行ごとの結果を確かめの Issue の <code>## 進行</code> に書くので、利用者は確かめの Issue 1 つで、その環境で何が済んだかを読める。手順は計画の記録に残し、本文には書かない</li>
+</ul>
+<h2 id="上限と確かめのスロット">上限と確かめのスロット</h2>
+<p><code>ndf verify</code> は <code>ndf run</code> と同じく <code>queue.concurrency</code> のスロットを 1 つ使い、<code>metrics.running</code> に数える。そのうえで、上限の中に確かめのスロット <code>verify.slots</code> を置く。</p>
+<table>
+<thead>
+<tr>
+<th>決まり</th>
+<th>中身</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>確かめの残りがある間</td>
+<td>流している <code>ndf verify</code>（AI のステップのもの）が <code>verify.slots</code> より少なく、流せる確かめの Issue があれば、空いたスロットをキューの新しい Issue より先に確かめに回す</td>
+</tr>
+<tr>
+<td>確かめの残りが無い間</td>
+<td>確かめのスロットを取っておかない。上限の全部を <code>ndf run</code> に使う</td>
+</tr>
+<tr>
+<td>超えない</td>
+<td>流している <code>ndf verify</code> が <code>verify.slots</code> に達したら、残りの確かめの Issue はキューで待つ。新しい Issue は上限から <code>verify.slots</code> を引いた数までは確かめに待たされない</td>
+</tr>
+<tr>
+<td>止めない</td>
+<td>確かめの Issue が来たときにスロットが <code>ndf run</code> で埋まっていても、流している <code>ndf run</code> は止めない。次に空いたスロットを確かめに回す</td>
+</tr>
+<tr>
+<td>続きを先に</td>
+<td>待つステップから AI のステップへ戻る <code>ndf verify</code> のスロットの取り直しは、<a href="queue.html">続きを先に流す</a> と同じく、新しい確かめの Issue と新しい Issue より先にする</td>
+</tr>
+</tbody>
+</table>
+<p><strong>例:</strong> <code>queue.concurrency</code> が 7、<code>verify.slots</code> が 2 で、確かめの Issue が 3 件ある。<code>ndf run</code> が 7 本流れている間は何も起動しない。1 本が終わると #201 が、もう 1 本が終わると #202 が流れる。3 件目は #201 か #202 が終わるまで待ち、その間に空いたスロットにはキューの新しい Issue が流れる。確かめの Issue が無くなると、7 つ全部が <code>ndf run</code> に使われる。</p>
+<ul>
+<li><strong>確かめは <code>ndf run</code> の後ろで飢えない。</strong> 確かめの残りがある間は、空いたスロットのうち <code>verify.slots</code> までを確かめが先に取るので、<code>ndf run</code> が続く限り確かめが流れない、ということは起きない。待つのは、流している <code>ndf run</code> が 1 本終わるまでである</li>
+<li><strong><code>ndf run</code> も確かめの後ろで飢えない。</strong> 確かめが取れるのは <code>verify.slots</code> までなので、上限から <code>verify.slots</code> を引いた数は、確かめがいくら溜まっても新しい Issue と続きに残る</li>
+<li><strong><code>verify.slots</code> は 0 以上で <code>queue.concurrency</code> より小さい整数にする。</strong> 0 なら確かめを流さず、今と同じく人の作業待ちに残す。置き場は <code>queue.concurrency</code> と同じく所有PC のスコープにする（<a href="settings.html#%E8%A8%AD%E5%AE%9A%E3%81%AE%E3%82%B9%E3%82%B3%E3%83%BC%E3%83%97">設定のスコープ</a>）。動かせる数はマシンで決まるためである。<code>queue.concurrency</code> 以上を書いても断らず、<code>queue.concurrency</code> より 1 小さい数として使う。上限は <code>ndf supervisor --concurrency</code> で後から下げられ、書いた時に比べても次の周の値とずれるためである</li>
+<li><strong><code>--status</code> に出す。</strong> <code>metrics.verify_slots</code>（設定の値）・<code>metrics.verifying</code>（AI のステップの <code>ndf verify</code> の数）・<code>metrics.verify_waiting</code>（待つステップの <code>ndf verify</code> の数）を足す</li>
+</ul>
+<h2 id="待つステップと-ai-のステップ">待つステップと AI のステップ</h2>
+<p>確かめの Issue の手順は、ステップの並びである。手順を作る AI がステップごとに種類を決め、スクリプトが種類ごとに進める。</p>
+<table>
+<thead>
+<tr>
+<th>ステップ</th>
+<th>中身</th>
+<th>スロット</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>待つステップ</td>
+<td>時間の経過・環境の準備・反映の完了を待つ。AI は待つ長さか、終わったと分かる読み取りのコマンド（終了コードが 0 で済み）と、待つ長さの上限を返す。スクリプトが待ち、AI を呼ばない</td>
+<td>返す。数に入れない</td>
+</tr>
+<tr>
+<td>AI のステップ</td>
+<td>環境を操作して見る。AI を呼び、行ごとの結果と証拠を受け取る</td>
+<td>入るときに取り直す。取れなければ待つ</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>待つステップの長さに上限を置く。</strong> ステップが返す上限と、<code>contracts/limits/verify.wait.json</code> の秒（既定 24 時間）の短いほうを使う。超えたら、そのステップより後の行を確かめられなかったとして記録し、理由に待ったものと長さを書く</li>
+<li><strong>待つステップの間は子を動かし続けない。</strong> 待つステップに来た <code>ndf verify</code> は、時間を待つなら待ち終わる時刻を、読み取りのコマンドを待つならコマンドを 1 回打って（上限は <code>contracts/limits/verify.probe.json</code> の秒）済んでいなければ <code>contracts/limits/verify.poll.json</code> の秒（5 分）の後を、次に起動してよい時刻として結果に返して終わる。<code>ndf supervisor</code> はその時刻を過ぎたら続きを起動し、続きが同じ読み取りをやり直す。待つ間に動き続ける子を置かないので、待つ間はスロットもセッションも使わない</li>
+<li><strong>待つステップだけの長い確かめでも、試し用のセッションは確かめの Issue のものとして残す。</strong> 片付けは最後の AI のステップの後か、確かめの Issue を閉じるときに行う</li>
+<li><strong>AI のステップの行は番号で指させる。</strong> 手順を作る AI には行に <code>R1</code>・<code>R2</code> の番号を付けて渡し、<code>rows</code> に番号を返させる。番号で指していない行は、<code>check: &lt;環境&gt;:</code> の前置き（片方か両方）と前後の空白を除いた文で確かめの Issue の行へ当てる。AI は前置きを書式の一部と読んで落としやすく、文の完全一致では全部の行が手順から外れるためである</li>
+<li><strong>どの AI のステップにも入らなかった行は捨てない。</strong> スクリプトが、その行だけの AI のステップ（することは行の確かめること）を手順の末尾に足す。設定に無い環境か手順の AI の失敗で手順を作れなかったときは、行を「手順に入らなかった」とその原因を理由にして確かめられなかったと書く</li>
+</ul>
+<h2 id="仕分け">仕分け</h2>
+<table>
+<thead>
+<tr>
+<th>仕分け</th>
+<th>扱い</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI が確かめられる（設定にある環境の名前）</td>
+<td>環境の確かめの Issue に入れて流す</td>
+</tr>
+<tr>
+<td>確認でなく作業（要望の起票・戻す Tool を作る・「更新した」の過去形の記録）</td>
+<td>作業なら Issue にして <code>ndf run</code> で流し、元の行から指す。済んだことの記録なら、元の行にチェックを付けず <code>## 進行</code> へ移す理由を書いて行を外す</td>
+</tr>
+<tr>
+<td>手段が足りない（設定に無い環境・届かない環境）</td>
+<td>何が足りないかを書き、足りない手段の種類ごとに 1 件の Issue にまとめる。開いた同じ種類の Issue があれば足す</td>
+</tr>
+<tr>
+<td>人にしかできない（本人の認証・権限の承認・決定）</td>
+<td><code>check:</code> を <code>human:</code> に書き換える。操作が必要なものは検証依頼（#6389）、決めるだけのものは <code>ndf supervisor</code> の問いで出す</td>
+</tr>
+<tr>
+<td>重複・古い</td>
+<td>1 行にまとめる。版の指定を今の版で読み替えられるなら読み替え、元の文を括弧で残す</td>
+</tr>
+<tr>
+<td>検証困難（長時間の放置・複雑な認証など）</td>
+<td><a href="#%E6%A4%9C%E8%A8%BC%E5%9B%B0%E9%9B%A3">検証困難</a> のとおり、行を外して元の Issue を閉じ、検知できるものだけ切り出す</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>AI が返すのは仕分けの名前と根拠の 1 文だけで、Issue を書くのはスクリプトである。</strong> 仕分けの名前は上の 6 つの決まった選択肢から選ばせ、その後の扱いはスクリプトが決める（Value 3）</li>
+<li><strong>手段が足りない Issue を種類ごとにまとめる。</strong> 行ごとに起票すると、Issue の一覧が作業の残りで膨らむためである（Value 6）。届くようにする手段そのもの（検証環境の画面や別の PC へ届く仕組み）は、使う側のリポジトリが作る（nd-factory では devbasex/nd-factory#987・devbasex/nd-factory#988）。<code>ndf verify</code> は見分けて書き出すまでを受け持つ</li>
+</ul>
+<h2 id="検証困難">検証困難</h2>
+<p>受け入れ条件の確かめが難しい行は、AI の判断で検証困難に仕分け、元の Issue を開いたままにしない。</p>
+<ul>
+<li><strong>AI は理由を 1 文で返す。</strong> 何が難しいかと、試すと何がかかるか（例: 「24 時間の放置に試し用のセッションを丸 1 日占める」）を書く。スクリプトは元の Issue の <code>## 確かめの結果</code> に理由を書き、行にチェックを付けずに外す。ほかの行が全部済んでいれば元の Issue を閉じる</li>
+<li><strong>手間がかかるだけのものは検証困難にしない。</strong> 環境に届けば数分で済むものと、待つステップで待てる長さ（<code>contracts/limits/verify.wait.json</code> の秒の内）のものは、AI が確かめられるに仕分ける。スクリプトは、検証困難の理由が空の行と、手順に待つステップしか必要でない行を、AI が確かめられるに戻す</li>
+<li><strong>起きたことを検知できる形で書けるものだけ切り出す。</strong> 切り出す Issue の <code>## 着手の条件</code> には、その動作が実際に起きて正しく終わったことを見る行と、起きて期待と違ったことを見る行を、<code>count:</code> の形で書く（例: nd-factory の記録の Issue や運用のログを集める Issue の検索の件数）。検知の形が書けないものは切り出さず、元の Issue の <code>## 確かめの結果</code> に理由を残すだけにする</li>
+<li><strong>切り出した Issue はスロットを取らない。</strong> ラベル <code>ndf: watch</code> を付け、キューに入れず、<code>ndf supervisor</code> の確かめのサイクルが条件待ちと同じ読み取りで条件の成立を見る。正しく終わった行が成り立てば閉じ、期待と違った行が成り立てば不具合の Issue を起票して切り出した Issue から指す</li>
+</ul>
+<h2 id="環境の設定">環境の設定</h2>
+<p>環境は設定のキー <code>verify.environments</code> に、名前ごとに書く。何があるかはリポジトリで決まるのでリポジトリのスコープに置き、届く手段はマシンで決まるので所有PC のスコープで上書きできるようにする（<a href="settings.html#%E8%A8%AD%E5%AE%9A%E3%81%AE%E3%82%B9%E3%82%B3%E3%83%BC%E3%83%97">設定のスコープ</a>）。</p>
+<pre><code class="language-json">{
+  &quot;verify&quot;: {
+    &quot;environments&quot;: {
+      &quot;trial-session&quot;: {&quot;about&quot;: &quot;確かめ専用の試し用のセッション&quot;, &quot;reach&quot;: &quot;ndf verify session&quot;, &quot;parallel&quot;: 1},
+      &quot;staging-screen&quot;: {&quot;about&quot;: &quot;検証環境の画面&quot;, &quot;reach&quot;: &quot;playwright&quot;, &quot;parallel&quot;: 2}
+    }
+  }
+}
+</code></pre>
+<ul>
+<li><code>about</code> は AI に渡す環境の説明、<code>reach</code> は届く手段（シェルで打つ入口か、決まった名前の手段）、<code>parallel</code> は同じ環境で同時に流してよい確かめの Issue の数である</li>
+<li>設定に無い環境の名前の行は、AI が確かめられると返しても、スクリプトが「手段が足りない」に直す。流す前に <code>reach</code> が使えるかを確かめて仕分け直すことは、まだ作っていない。今は届かなければ AI のステップが確かめられなかったと返し、通らなかったことにはしない</li>
+</ul>
+<h2 id="確認を済みとする時点">確認を済みとする時点</h2>
+<p>確認をどの時点で済みとするかを、設定のキー <code>verify.settled_at</code> でリポジトリごとに選ぶ。検証環境と本番がどれだけ同じかはリポジトリの性質で決まるので、リポジトリのスコープ（<code>.ndf/settings.json</code>）にだけ置く。</p>
+<table>
+<thead>
+<tr>
+<th>値</th>
+<th>意味</th>
+<th>合うリポジトリ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>release</code>（既定）</td>
+<td>リリースして配ったバージョンで確かめる</td>
+<td>配って動かさないと分からないもの（ai-plugins など）</td>
+</tr>
+<tr>
+<td><code>staging</code></td>
+<td>本番のリリース（<code>main</code> へのマージ）の前に、検証環境（<code>develop</code>・<code>qa</code>・<code>alpha</code> など、開発側のブランチの反映先）で確かめたら済みとする</td>
+<td>検証環境と本番がほぼ同じ Web アプリ</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-json">{&quot;version&quot;: 1, &quot;verify&quot;: {&quot;settled_at&quot;: &quot;staging&quot;}}
+</code></pre>
+<p><code>staging</code> のリポジトリでは、次の 2 つが変わる。<code>release</code> では何も変わらない。検証環境で済ませたことをリリースの後にもう一度確かめると、同じ確認で人と環境を 2 度使い、確かめの Issue が溜まるためである。</p>
+<ul>
+<li><strong>リリースの後に確かめる行を作らない。</strong> <code>ndf run</code> は build の AI に、後から確かめる条件をマージの後に検証環境で確かめる <code>check:</code> の行で書き、リリースの後にもう一度確かめる行（リリースしたバージョンで確かめる行・リリースを待つ <code>after:</code>・リリース後の確認の Issue）を書かないよう渡す。<code>check:</code> の行は、ほかの行と同じくマージの後に <code>ndf verify</code> が検証環境で確かめる</li>
+<li><strong>版上げの PR の承認資料に、検証環境での確認の証跡を載せる。</strong> <code>ndf run --release</code> が承認を待つとき、含む PR が閉じる Issue の <code>## 着手の条件</code> の行を、チェックの付いた済んだ行（<code>staging_checks.done</code>）と残った行（<code>staging_checks.left</code>）に分け、<code>## 確かめの結果</code> の行（日時・NDF のバージョン・環境・見たもの）を <code>staging_checks.evidence</code> に載せる。リリースの後に確かめないので、承認する人が本番へ出す前に何を確かめたかをここで読めるようにするためである。残った行は未検証の危険（<code>risks</code>）にも出し、推奨の理由に人の確かめが残る件数として数える。無い欄は空にせず、何が無いかを書く</li>
+</ul>
+<h2 id="ai-が行ってよい操作">AI が行ってよい操作</h2>
+<table>
+<thead>
+<tr>
+<th>してよい</th>
+<th>しない（してはいけない）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定にある環境で、読む操作（状態の表示・ログ・画面の写し）</td>
+<td>設定に無い環境への操作</td>
+</tr>
+<tr>
+<td><code>ndf verify</code> が自分で作った試し用のセッションの起動・停止・再開・片付け</td>
+<td>利用者が使っているセッションと、ほかの実行が持つ状態への操作</td>
+</tr>
+<tr>
+<td>未公開環境（開発環境・公開前の本番）での、確かめに必要な書き込み</td>
+<td>一般公開した環境と実在の利用者のデータへの書き込み、取り返しのつかない操作（MVV の「直前に人へ聞くこと」）</td>
+</tr>
+<tr>
+<td>結果と証拠を決まった形の JSON で返す</td>
+<td>Issue・PR への書き込み、マージ・リリース、本人の認証・権限の承認</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>試し用のセッションのオーナーは確かめの Issue にする。</strong> 片付けは自分で作ったものだけにする（Value 6）。止めた実行の試し用のセッションは、同じ確かめの Issue の続きが使い続けるか、閉じるときに片付ける</li>
+<li><strong>してはいけない操作が確かめに必要なら、AI は確かめられなかったと返す。</strong> その行は人にしかできない行として仕分け直す</li>
+</ul>
+<h2 id="確かめの結果">確かめの結果</h2>
+<table>
+<thead>
+<tr>
+<th>結果</th>
+<th>スクリプトがすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>通った</td>
+<td>元の Issue の行の先頭を <code>- [x]</code> にし、<code>## 確かめの結果</code> に日時・NDF の版・環境・確かめの Issue の番号・見たもの（出力の抜き書きか、画面の写しのパス）を書く。元の Issue の行が全部済んだら閉じる</td>
+</tr>
+<tr>
+<td>通らなかった</td>
+<td>不具合の Issue を起票し、<code>## 確かめの結果</code> にその URL を書く。元の行にはチェックを付けない</td>
+</tr>
+<tr>
+<td>確かめられなかった</td>
+<td>理由を元の Issue の <code>## 確かめの結果</code> に書いて行を残す。通ったことにしない</td>
+</tr>
+<tr>
+<td>検証困難</td>
+<td><a href="#%E6%A4%9C%E8%A8%BC%E5%9B%B0%E9%9B%A3">検証困難</a> のとおり</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>証拠の無い「通った」は、確かめられなかったとして扱う。</strong> AI の回答に証拠の欄が空か、画面の写しのパスにファイルが無ければ、スクリプトが結果を書き換える。確かめていないものを済んだと記録しないためである（Value 13）</li>
+<li><strong><code>human:</code> の行には <code>ndf verify</code> がチェックを付けない。</strong> チェックを付ける対象をスクリプトが確かめの Issue に入れた <code>check:</code> の行に限る。AI が何を返しても、人にしかできない行が済んだことにならないようにするためである（Value 1）</li>
+<li><strong>結果は <code>## 進行</code> でなく <code>## 確かめの結果</code> に書く。</strong> <code>ndf supervisor</code> は、条件を読んだ後に <code>## 進行</code> が書き換わると <code>human:</code> の行が済んだと読む（<a href="queue.html">条件待ち</a>）。スクリプトが <code>## 進行</code> に書くと、AI の確かめで人の作業まで済んだことになるためである（Value 1）</li>
+<li><strong>全部済んだ元の Issue は <code>ndf run</code> へ流さずに閉じる。</strong> <code>check:</code> の行を持つ Issue は、条件が揃ったら <code>ndf supervisor</code> がキューへ入れずに閉じる（<a href="queue.html#%E6%9D%A1%E4%BB%B6%E5%BE%85%E3%81%A1">条件待ち</a>）。残りは確かめだけで、<code>ndf run</code> で流し直しても費用だけがかかるためである（Value 10）</li>
+</ul>
+<h2 id="ndf-supervisor-から流す"><code>ndf supervisor</code> から流す</h2>
+<p>確かめのサイクルで、行を集めて仕分け、確かめの Issue を起票する（<a href="#%E6%B5%81%E3%82%8C">流れ</a> の 1〜4）。確かめのスロットが空き、流せる確かめの Issue があれば、<code>ndf verify</code> を新しいセッションの子で起動する（<a href="#%E4%B8%8A%E9%99%90%E3%81%A8%E7%A2%BA%E3%81%8B%E3%82%81%E3%81%AE%E3%82%B9%E3%83%AD%E3%83%83%E3%83%88">上限と確かめのスロット</a>）。<code>ndf run</code> と同じく終わりを待たず、<code>ndf supervisor</code> が落ちても流れ続ける。利用者は Issue を 1 件ずつ頼まなくてよい。</p>
+<h2 id="続きから進む">続きから進む</h2>
+<p>ステップごとの結果は、そのステップを終えたその時に元の Issue の本文と確かめの Issue の <code>## 進行</code> へ書き、<code>ndf verify</code> の記録（<code>ndf run</code> の記録の保存先の <code>verify/</code> の DBOS）に、確かめの Issue ごとの回として手順と進んだステップを残す。手順を作る・AI のステップ・結果を書くは耐久ステップなので、落ちた回を流し直しても、済んだステップの AI を呼び直さない。待つステップは、待ち始めた時刻を残し、続きで数え直さない。途中で止まった <code>ndf verify</code> の続きは、済んだステップを行わず、次のステップから進む。元の Issue で済んだ行（本文で <code>- [x]</code> か、計画に結果のある行）は、確かめの Issue を作り直しても入れない。同じ <code>ndf verify</code> を打ち直しても、済んだ行を確かめ直さない（Value 3）。結果を出さずに落ちた <code>ndf verify</code> は、<code>ndf supervisor</code> が 3 回まで流し直す。</p>
+<h2 id="バージョンの確認のまとめ">バージョンの確認のまとめ</h2>
+<p>版上げの PR（<code>ndf run --release</code>）を出すリポジトリでは、マージ後に残った確認をバージョンごとの 1 つの Issue（バージョンの確認のまとめ。題は <code>v&lt;バージョン&gt; の確認</code>、ラベル <code>ndf: release-checks</code>）にまとめる（<code>run/release_checks.py</code>）。確認待ちがバージョンごとに 1 件になり、元の Issue が確認待ちで開いたまま積み上がらないためである。</p>
+<table>
+<thead>
+<tr>
+<th>時点</th>
+<th>スクリプトがすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版上げの PR を作ったとき</td>
+<td>含む PR の本文が <code>Refs #&lt;番号&gt;</code> で指す、条件待ちの開いた Issue のうち、残りの条件が確認（<code>check:</code>・<code>human:</code>）だけのものから、チェックの無い行を集めて起票する。行の末尾に <code>（#&lt;元の Issue&gt;・PR #&lt;PR&gt;）</code> を添え、<code>check:</code> を環境の名前の順に、<code>human:</code> を後ろに並べる。先頭に、版上げの PR のマージを待つ <code>count:</code> の行を置く。マージの前に、元の Issue とまとめの両方で同じ行を確かめないためである。同じバージョンのまとめが既にあれば起票しない</td>
+</tr>
+<tr>
+<td>承認を待つとき</td>
+<td>承認の材料の <code>confirmations</code> に、まとめの URL と残りの数（AI が確かめる行・人の確認）を書く。確認を終えることは承認の前に求めない</td>
+</tr>
+<tr>
+<td>版上げの PR のマージの後</td>
+<td>元の Issue に「確認は #&lt;まとめ&gt; へ移した」とコメントして閉じる。前のバージョンのまとめに残ったチェックの無い確認の行を今のまとめへ移し、前のまとめを閉じる。閉じた Issue は飛ばすので、何度実行しても 1 回と同じである</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>まとめはほかの条件待ちの Issue と同じに流れる。</strong> <code>check:</code> の行は確かめのサイクルが集めて <code>ndf verify</code> で確かめ、通らなかった行は不具合として起票する（行の文に元の Issue と PR が入るので、起票した Issue から元へたどれる）。閉じた元の Issue は開き直さない。揃ったまとめは、<code>human:</code> の行だけでも <code>ndf run</code> へ流さずに閉じる（本文の目印 <code>&lt;!-- ndf: release-checks --&gt;</code> で見分ける。条件待ちの読み取りは本文だけを読むためである）</li>
+<li><strong>確認のほかの条件（<code>after:</code>・<code>count:</code>・<code>decide:</code>）が残る Issue はまとめず、閉じない。</strong> 前のバージョンのまとめから移す行も確認の行だけである</li>
+<li><strong>前のバージョンの行が今も意味を持つかは、スクリプトが決めない。</strong> 全部を移し、<code>check:</code> の行の古い・重複は確かめのサイクルの仕分けがまとめる</li>
+<li><strong>版上げを持たないリポジトリのまとめ方は、まだ決めていない。</strong> そのリポジトリでは今までどおり元の Issue に残る</li>
+</ul>
+<h2 id="ndf-run-が書く条件"><code>ndf run</code> が書く条件</h2>
+<ul>
+<li>build の AI への指示（<code>contracts/workflow/run/build.md</code>）に <code>check: &lt;環境の名前&gt;: 確かめること</code> を足し、設定にある環境の名前の一覧を渡す。AI が環境で確かめられる条件を <code>human:</code> と書かせない</li>
+<li>設定に無い環境が必要なら、AI は必要な環境の名前で <code>check:</code> を書く。<code>ndf verify</code> が「手段が足りない」に仕分ける</li>
+<li>本文に書き足す前に、スクリプトが既にある行と比べ、空白と句読点を除いた文が同じ行は足さない。言い回しだけが違う同じ趣旨の行は、build の AI に既にある <code>## 着手の条件</code> を渡して返させず、残ったものは仕分けの「重複」でまとめる</li>
+<li>テストや e2e で見られることは、実機の確かめに回さず、その PR で作る（build の AI への指示に書く）</li>
+</ul>
+<h2 id="作るときのテスト">作るときのテスト</h2>
+<p>受け入れ条件ごとに、次のテストを置く。</p>
+<table>
+<thead>
+<tr>
+<th>受け入れ条件</th>
+<th>テスト</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>複数の Issue の条件を環境ごとの手順にし、違う環境は並列、同じ環境は順番</td>
+<td>3 つの Issue・2 つの環境の行から、確かめの Issue が環境ごとに 1 件起き、同時に流れる数が環境の <code>parallel</code> と <code>verify.slots</code> を超えない</td>
+</tr>
+<tr>
+<td>証拠の無い条件に済みのチェックを付けない</td>
+<td>証拠が空の「通った」と、写しのファイルが無い「通った」が、確かめられなかったとして書かれる</td>
+</tr>
+<tr>
+<td>人にしかできない条件に AI がチェックを付けない</td>
+<td>AI が <code>human:</code> の行を通ったと返しても、本文の行が変わらない</td>
+</tr>
+<tr>
+<td>通らなかった条件は不具合の Issue になる</td>
+<td>通らなかった行から起票の口が 1 回呼ばれ、<code>## 確かめの結果</code> にその URL が書かれる</td>
+</tr>
+<tr>
+<td><code>ndf run</code> が <code>human:</code> と書かず、同じ趣旨の行を重ねない</td>
+<td>環境で確かめられる残りが <code>check:</code> で書かれ、既にある行と同じ文の行が足されない</td>
+</tr>
+<tr>
+<td><code>ndf supervisor</code> が手の空いたときに自動で流す</td>
+<td>スロットが空いて確かめの Issue があると、新しい Issue より先に <code>ndf verify</code> が起動し、<code>verify.slots</code> に達すると起動せず新しい Issue が流れる。確かめの Issue が無いと、上限の全部が <code>ndf run</code> に使われる</td>
+</tr>
+<tr>
+<td>止まっても済んだ条件をやり直さない</td>
+<td>1 つ目の AI のステップの後で止めた実行の続きが、2 つ目のステップからだけ AI を呼ぶ</td>
+</tr>
+<tr>
+<td>待つステップはスロットを使わない</td>
+<td>待つステップの <code>ndf verify</code> が <code>metrics.running</code> に数えられず、待ち終わると続きが新しい Issue より先にスロットを取る。上限を超えて待つと、後の行が確かめられなかったとして書かれる</td>
+</tr>
+<tr>
+<td>検証困難で元の Issue を閉じる</td>
+<td>検証困難の行がチェックを付けずに外れて元の Issue が閉じ、<code>count:</code> の条件で切り出した Issue がキューに入らず、条件が成り立つと閉じる。理由が空の検証困難は AI が確かめられるに戻る</td>
+</tr>
+</tbody>
+</table>
+<p>nd-factory の残りの条件に 1 回流し、仕分けの内訳と、済んだ数・残った数・かかった時間を記録するのは、作った後に行う。</p>
+<div class="pager"><a href="playwright-kit.html">前: E2E テストの計画・実装・証跡（playwright-kit）</a><a href="queue.html">次: 並行開発の計画を回し続ける（ndf supervisor）</a></div></main>
+</div>
+</body>
+</html>
