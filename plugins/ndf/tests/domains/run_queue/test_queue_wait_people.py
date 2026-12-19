@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import plan, settle, shape
+from ndf.domains.queue import plan, run_progress, settle, shape, status
 from ndf.core import durable
 from ndf.domains.run import record
 
@@ -86,3 +86,53 @@ def test_人の要望が挙げていない_Issue_は_AI_が待つと回答して
     errors = settle.settle_answer(world, MAIN, entry, {"answer": answer(wait_human=WAIT)}, [])
     assert ("wait_for_people", 5) not in world.calls and entry[shape.PEOPLE] == []
     assert any("#5" in e for e in errors)
+
+
+STOP = ("stopped", "pr", "AI が何も変えなかった")
+
+
+def _stuck_then_waited(tmp_path: Path) -> tuple[People, dict[str, Any]]:
+    """流した #5 が止まり、人の要望で判断が #5 を人の作業待ちに置いた周まで流す（#6523）。"""
+    world = People([answer(queue=[5]), answer(), answer(wait_human=WAIT), answer(), answer()], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[5] = STOP  # 止まった実行の記録が残る
+    stuck = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert [s["issue"] for s in stuck["stuck"]] == [5]
+    _send(tmp_path, WISH)
+    return world, plan.turn(tmp_path, world)["repos"][MAIN]
+
+
+def _rows_of(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int) -> list[str]:
+    """`ndf supervisor --status` の項目のうち、Issue `number` の行の result。偽のリポジトリは止める記録の保存先を持たない。"""
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    return [i["result"] for i in status.state_result("queue", tmp_path, None)["items"] if i.get("name") == f"#{number}"]
+
+
+def test_止まった_Issue_を人の作業待ちに置くと_止まりから外れ_状態に人の作業待ちの_1_行だけ出る(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, entry = _stuck_then_waited(tmp_path)
+    assert (entry["stuck"], entry[shape.PEOPLE]) == ([], [5])
+    assert _rows_of(tmp_path, monkeypatch, 5) == ["human_work"]
+    world.lines = 1200  # 次の周も判断が回るが、止まった実行の記録から止まりへ置き直さない
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert entry["stuck"] == [] and _rows_of(tmp_path, monkeypatch, 5) == ["human_work"]
+
+
+def test_人の作業が済んで待ちから外れると_止まった実行の記録があれば止まりへ戻る(tmp_path: Path) -> None:
+    world, _ = _stuck_then_waited(tmp_path)
+    world.waiting[5] = {"updated_at": "t2", "body": f"{world.waiting[5]['body']}\n## 進行\n\n- 実機で確かめた\n"}
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert entry[shape.PEOPLE] == []
+    assert [(s["issue"], s["state"], s["step"], s["reason"]) for s in entry["stuck"]] == [(5, *STOP)]
+
+
+def test_人の作業待ちから外れても_止まった実行の記録が無ければ止まりへ置かない(tmp_path: Path) -> None:
+    world = People([answer(), answer(wait_human=WAIT), answer()], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    _send(tmp_path, WISH)
+    plan.turn(tmp_path, world)
+    world.states[5] = ("stopped", None, run_progress.NO_RECORD)  # 本物は記録の無い Issue をこう読む
+    world.waiting[5] = {"updated_at": "t2", "body": f"{world.waiting[5]['body']}\n## 進行\n\n- 実機で確かめた\n"}
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert (entry[shape.PEOPLE], entry["stuck"]) == ([], [])
