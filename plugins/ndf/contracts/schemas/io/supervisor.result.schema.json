@@ -41,7 +41,7 @@
         "running": {"type": "integer", "description": "--status: 流している ndf run の数（上限と比べる数。流している棚卸しと AI のステップの ndf verify も 1 本と数える。承認待ち・止まったもの・空きを待つ続き・バージョンを出すものは数えない）。--wait: 流している Issue の数"},
         "queued": {"type": "integer", "description": "--wait: キューの Issue の数"},
         "asking": {"type": "integer", "description": "--wait: 人の回答を待つ質問の数"},
-        "verify_slots": {"type": "integer", "description": "--status: 確かめのスロットの設定の値（verify.slots。上限の中で、確かめの残りがある間だけ ndf verify が先に取る数）"},
+        "verify_slots": {"type": "integer", "description": "--status: 確かめのスロットの設定の値（verify.slots。上限の中で、確かめの残りがある間は ndf verify が新しい Issue より先に取る下限の数）"},
         "verifying": {"type": "integer", "description": "--status: AI のステップを流している ndf verify の数（running に含む）"},
         "verify_waiting": {"type": "integer", "description": "--status: 待つステップで止めている ndf verify の数（running に数えない）"},
         "intake": {"type": "integer", "description": "--status: オーガナイザーの受け付けで、捌くのを待つ質問の数（画面に出ていない。ndf ask list --intake で読む。#6518）"},

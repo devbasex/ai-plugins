@@ -243,7 +243,7 @@
           "type": "integer",
           "minimum": 0,
           "default": 1,
-          "description": "queue.concurrency の上限の中で、確かめの残りがある間だけ確かめに使える数。0 なら確かめを流さない。queue.concurrency 以上の値は queue.concurrency より 1 小さい数として使う",
+          "description": "queue.concurrency の上限の中で、確かめの残りがある間は新しい Issue より先に確かめに回す数（下限）。新しい Issue で埋まらなかった空きは、この数を超えて確かめに回す（環境の parallel は守る）。0 なら確かめを流さない。queue.concurrency 以上の値は queue.concurrency より 1 小さい数として使う",
           "x-ndf": {
             "scopes": [
               "pc"
@@ -251,7 +251,7 @@
             "unit": "件",
             "applies": "now",
             "since": "12.4.11",
-            "description_en": "Slots within queue.concurrency that verification runs may take while verifications remain"
+            "description_en": "Minimum slots within queue.concurrency given to verification runs ahead of new issues while verifications remain; free slots left after new issues also go to verification (within each environment's parallel)"
           }
         },
         "environments": {

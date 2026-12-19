@@ -84,15 +84,16 @@ def test_ndf_supervisor_は_check_の行を環境ごとの確かめの_Issue_に
     state = plan.turn(tmp_path, world, [MAIN])
     filed = {c[1]: c[2] for c in world.of("file_verify")}
     assert filed == {"trial-session": (101, 102), "staging-screen": (103,)}  # 複数の Issue の行を環境ごとに 1 件へまとめる
-    assert world.of("verify") == [("verify", 201)]  # 確かめのスロット 1 つの中で、1 件ずつ流す
-    assert shape.slots_used(state) == 1  # AI のステップの ndf verify も上限に数える
+    # 開発のキューが空なので、確かめのスロット 1 つを超えて、空いた 2 つのスロットで違う環境の確かめを同時に流す（#6532）
+    assert world.of("verify") == [("verify", 201), ("verify", 202)]
+    assert shape.slots_used(state) == 2  # AI のステップの ndf verify も上限に数える
     _turn_with_wish(tmp_path, world, "続ける")
     assert world.sorted_calls == 1 and len(world.of("file_verify")) == 2  # 仕分けは使い回し、同じ行を 2 度起票しない
-    world.active.clear()
+    world.active.discard(201)
     tried = [{"issue": n, "text": t, "result": "unverified"} for n, t in ((101, RESTART), (102, STATUS))]
     world.results[201] = {"state": verify_steps.FINISHED, "results": tried, "retry_at": None}
-    state = plan.turn(tmp_path, world)  # 流せる確かめの Issue があるので、休まずに起動する
-    assert world.of("verify") == [("verify", 201), ("verify", 202)]  # 終わると次の確かめの Issue を人の指示なしに流す
+    state = _turn_with_wish(tmp_path, world, "続ける")  # 流せる確かめの Issue が無いので休む周を、要望で動かす
+    assert world.of("verify") == [("verify", 201), ("verify", 202)]  # 終わった確かめの Issue は流し直さない
     assert [r["issue"] for r in verify_cycle.verify_of(state["repos"][MAIN])["runs"]] == [202]
 
 
@@ -103,10 +104,12 @@ def test_確かめのスロットの数を_0_にすると確かめを流さず_�
     assert world.sorted_calls == 0 and world.of("file_verify") == [] and world.of("verify") == []
 
 
-def _entry(runs: list[dict[str, Any]], queue: Sequence[int] = (), slots: int = 2) -> dict[str, Any]:
+def _entry(
+    runs: list[dict[str, Any]], queue: Sequence[int] = (), slots: int = 2, envs: Optional[Mapping[str, Any]] = None
+) -> dict[str, Any]:
     entry = shape.new_entry()
     entry["queue"], entry[scope.AUTHORS] = list(queue), scope.ALL
-    entry[shape.VERIFY] = {**verify_cycle.new_verify(), "slots": slots, "envs": ENVIRONMENTS, "runs": runs}
+    entry[shape.VERIFY] = {**verify_cycle.new_verify(), "slots": slots, "envs": ENVIRONMENTS if envs is None else envs, "runs": runs}
     return entry
 
 
@@ -125,6 +128,39 @@ def test_空いたスロットは確かめのスロットまで確かめの_Issu
     got = _starts(entry, concurrency=4)
     assert got == [(201, verify_cycle.KIND), (202, verify_cycle.KIND), (5, shape.START), (6, shape.START)]  # 確かめは 2 つまで
     assert _starts(_entry([], queue=[5, 6, 7]), concurrency=3) == [(5, shape.START), (6, shape.START), (7, shape.START)]
+
+
+# 3 つ目の環境を足した設定（#6532）
+THREE_ENVS = {**ENVIRONMENTS, "ci": {"about": "CI", "reach": "github-actions", "parallel": 1}}
+
+
+def test_開発のキューが空でスロットが_3_つ空けば_3_つの環境の確かめが_verify_slots_を超えて同時に始まる() -> None:
+    entry = _entry([_run(201, "trial-session"), _run(202, "staging-screen"), _run(203, "ci")], slots=1, envs=THREE_ENVS)
+    got = _starts(entry, concurrency=3)
+    assert sorted(n for n, k in got if k == verify_cycle.KIND) == [201, 202, 203]
+
+
+def test_開発のキューに_Issue_があっても確かめは_verify_slots_の数だけ先に回り_残りは新しい_Issue_に使う() -> None:
+    entry = _entry([_run(201, "trial-session"), _run(202, "staging-screen"), _run(203, "ci")], queue=[5, 6, 7], slots=2, envs=THREE_ENVS)
+    got = _starts(entry, concurrency=3)
+    assert len([n for n, k in got if k == verify_cycle.KIND]) == 2
+    assert [n for n, k in got if k == shape.START] == [5]
+
+
+def test_空いたスロットを確かめに回しても_同じ環境は_parallel_を超えない() -> None:
+    runs = [
+        _run(200, "trial-session", shape.RUNNING),
+        _run(201, "trial-session"),
+        _run(202, "staging-screen"),
+        _run(203, "staging-screen"),
+        _run(204, "staging-screen"),
+    ]
+    got = _starts(_entry(runs, slots=1), concurrency=6)  # 流している 1 本を除いて 5 つ空く
+    assert sorted(n for n, k in got if k == verify_cycle.KIND) == [202, 203]  # trial-session は 1、staging-screen は 2 まで
+
+
+def test_verify_slots_が_0_ならスロットが空いていても確かめを流さない() -> None:
+    assert _starts(_entry([_run(201, "trial-session")], slots=0), concurrency=3) == []
 
 
 def test_待つステップの_ndf_verify_は上限に数えず_待ち終わると新しい確かめの_Issue_より先に続きを流す() -> None:
