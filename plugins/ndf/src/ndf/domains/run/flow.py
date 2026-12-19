@@ -109,6 +109,17 @@ class Settled(Exception):
     """工程が、残りの工程を行わずに Issue を終えた（流し直した Issue の実装と受け入れ条件が、マージ済みの PR で揃っていた。#6457）。"""
 
 
+class Edited(Exception):
+    """PR を出す前かマージの前に、Issue の本文の人が書いた所が書き換えられた。`reason` を持って実装の工程へ戻る（#6544）。"""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (Edited, (self.reason,))  # 工程の失敗として記録へ書き、回復で読み戻す
+
+
 class Unapproved(Exception):
     """承認した先頭と、これからマージする先頭が違う。工程の `approve` の承認の工程へ戻り、もう一度承認を求める。"""
 
@@ -392,7 +403,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except (Waiting, Rejected, Unapproved):
             job.data["times"][-1]["held"] = True  # 工程の失敗でなく、人の承認のために進まなかった
             raise
-        except Settled:
+        except (Settled, Edited):
             raise
         except Failed as failed:
             if (kept := failed.kept_output()) is not None:
@@ -686,6 +697,10 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             continue
         except Unapproved as stale:
             _go_back(job, steps, step.get("approve"), stale)
+            continue
+        except Edited as edited:
+            build = next((s["id"] for s in workflow["steps"] if s["run"] == BUILD), None)
+            _go_back(job, steps, build, edited, feedback=edited.reason, verify={}, **restart_review(job.data))
             continue
         except Settled as settled:
             job.save(status=DONE, reason=str(settled))

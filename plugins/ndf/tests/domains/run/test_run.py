@@ -522,6 +522,7 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
     assert (data["status"], data["step"], data["reviews"]) == ("stopped", "review", 2)
     assert "2 回レビューしても直すべき指摘が 1 件残った" in data["reason"] and "引数の形が変わる" in data["reason"]
     again = Fake(repo)
+    again.issue_text = outside.issue_text  # 本文は変えない（変えると PR の前の読み直しで実装へ戻る。#6544）
     assert run_with_mode(repo, again)["step"] == "approve_merge"
     assert approved_at(repo, again, "approve_merge")["status"] == "done"
     assert again.calls == ["pr", "merge", "close"]
