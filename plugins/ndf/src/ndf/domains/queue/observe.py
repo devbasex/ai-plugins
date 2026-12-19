@@ -547,6 +547,8 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     running, happened = entry["running"], []
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
     sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
+    for n in _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]):
+        drop_row(entry, VERIFYING, n)  # 残りにコードの作業がある partial は確かめ待ちに置かず、次の判断が流す（#6557）
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
     happened += failed.values()
     for n in failed:
@@ -558,6 +560,16 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     if _queue_freed(entry, running, failed, states):
         happened.append("キューが空いた")
     return happened
+
+
+def _code_left(world: World, main: str, partial: Sequence[int]) -> set[int]:
+    """`partial` で終わった Issue `partial` のうち、残りにコードの作業がある（流し直せる）Issue。読めなければ空にし、確かめ待ちに置く
+    （次の判断の材料が作り直した確かめ待ちで計画を直す）。"""
+    left: set[int] = set()
+    if partial:
+        with _keep_previous("partial の残りを読めない"):
+            left = world.code_left(main, partial)
+    return left
 
 
 def _queue_freed(entry: Mapping[str, Any], running: Sequence[int], failed: Iterable[int], states: Mapping[int, tuple[Any, ...]]) -> bool:
