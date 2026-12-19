@@ -34,9 +34,12 @@ def pr_of(kind: Optional[str], rest: str) -> Optional[str]:
 
     新しい形（`decide: 設計の承認: <PR>`）と古い形（`ndf-gate:1`・`approve_design` を含む `decide:`・`human:` か種類の無い行）を読む。
     設計の PR へのリンクの無い行は、どの承認か決まらないので当てない（そのまま方針の選択か人の作業として読む）。"""
-    if not asks(kind, rest):
-        return None
-    return next((found[0] for found in (p.search(rest) for p in _PR) if found is not None), None)
+    return pr_in(rest) if asks(kind, rest) else None
+
+
+def pr_in(text: str) -> Optional[str]:
+    """文 `text` が持つ設計の PR（PR の URL を先に探し、無ければ `owner/repo#番号`・`#番号`）。無ければ None。"""
+    return next((found[0] for found in (p.search(text) for p in _PR) if found is not None), None)
 
 
 def asks(kind: Optional[str], rest: str) -> bool:

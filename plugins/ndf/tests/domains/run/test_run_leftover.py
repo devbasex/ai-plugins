@@ -274,6 +274,31 @@ def test_承認の前にラベルが外れて流れても_設計の承認が決�
     assert "設計の承認" in data["reason"] and "merge" not in outside.calls
 
 
+# 受け入れ条件の設計の承認の行に、オーガナイザーがチェックを付けた本文（#6554・devbasex/nd-factory#1440）
+CRITERIA_CHECKED = f"{BODY}- [x] decide: 設計の承認（オーナー）: https://github.com/o/r/pull/70\n"
+
+
+def test_受け入れ条件の設計の承認の行にチェックが付けば_前の残りに設計の承認があってもマージに進む(machines: Any) -> None:
+    merged: list[Pull] = []
+    _design_merged(machines, merged)
+    outside = Shared(machines.places["b"], merged, CRITERIA_CHECKED)
+    outside.settled, outside.unmet = True, ()
+    data = machines("b", outside)
+    assert (data["status"], len(merged)) == (flow.DONE, 2) and "merge" in outside.calls
+
+
+def test_設計の承認が決まらないときの停止理由に_待っている設計の_PR_と書く行の形が出る(machines: Any) -> None:
+    merged: list[Pull] = []
+    _design_merged(machines, merged)
+    waiting = f"{BODY}\n## 着手の条件\n\n- [ ] {DESIGN}\n"
+    outside = Shared(machines.places["b"], merged, waiting)
+    outside.settled, outside.unmet = True, ()
+    data = machines("b", outside)
+    assert data["status"] == flow.STOPPED
+    assert "https://github.com/o/r/pull/70" in data["reason"]
+    assert f"`## 着手の条件` に `- [x] {DESIGN}`" in data["reason"]
+
+
 def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書いても_着手の条件を書き直さない(machines: Any) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)
@@ -291,6 +316,9 @@ def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書�
         ([DESIGN, "未実装"], f"{BODY}\n## 進行\n\n- 承認する: {DESIGN}（オーナー・2026-12-19）\n", False),
         (["未実装"], f"{BODY}- [ ] decide: 設計の承認（オーナー）: 仕分けの表\n", True),  # 受け入れ条件に残る承認も見る
         (["未実装"], BODY, False),  # 設計の承認を持たない partial は今までどおり流し直す
+        ([DESIGN, "未実装"], CRITERIA_CHECKED, False),  # 受け入れ条件の同じ行のチェックは決まった記録（#6554）
+        ([DESIGN, "未実装"], BODY.replace("- [ ] 一覧に出る", "- [x] 一覧に出る"), True),  # ほかの行のチェックでは決まらない
+        ([DESIGN, "未実装"], f"{BODY}- [x] decide: 方針の選択: 表か一覧か\n", True),  # ほかの判断のチェックでも決まらない
     ],
 )
 def test_設計の承認が決まっていない残りは_コードの作業があっても流さずに待つ(unmet: list[str], body: str, waits: bool) -> None:
