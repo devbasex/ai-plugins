@@ -15,6 +15,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "ask": [],
         "decide": [],
         "to_check": [],
+        "stocktake": [],
         "stuck": [],
         "approvals": [],
         "require_approval": [],

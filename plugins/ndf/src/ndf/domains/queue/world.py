@@ -69,6 +69,7 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     REPEATED,
     STOCKTAKE_AT,
+    STOCKTAKE_PENDING,
     UNBLOCK,
     VERIFYING,
     VERSIONED,
@@ -127,6 +128,7 @@ PLAN_KEYS = (
     UNBLOCK,
     WAITS,
     ESCALATED,
+    STOCKTAKE_PENDING,
     FACTS,
 )
 
@@ -685,17 +687,26 @@ class World:
         return self._alive(main, STOCKTAKE_KEY)
 
     def stocktake(self, main: str, since_ref: str) -> None:
-        """差分の起点 `since_ref` で棚卸しを起動する。人が `ndf ask` で承認した反映の番号と、AI を起動するアカウントの明示の名前を添える。動いていれば 2 本目を起動しない。"""
+        """差分の起点 `since_ref` で棚卸しを起動する。人が `ndf ask` で承認した反映とレフェリーが反映すると決めた反映の番号と、
+        AI を起動するアカウントの明示の名前を添える。動いていれば 2 本目を起動しない。"""
         if self.stocktaking(main):
             return
         folder = self._run_folder(main)
-        stocktake_run.write_inputs(folder, since_ref, stocktake_asks.take_approved(main), self.account)
+        approved = sorted({*stocktake_asks.take_approved(main), *stocktake_run.take_referee_approved(folder)})
+        stocktake_run.write_inputs(folder, since_ref, approved, self.account)
         with (folder / stocktake_run.OUT).open("wb") as out, (folder / stocktake_run.ERR).open("wb") as err:
             self._start(main, STOCKTAKE_KEY, out=out, err=err, command=STOCKTAKE_ARGS)
 
     def stocktake_result(self, main: str) -> dict[str, Any]:
         """終わった棚卸しの結果（`stocktake_run.ended`）。"""
         return stocktake_run.ended(self._run_folder(main))
+
+    def referee_stocktake(self, main: str, number: int, line: str, approved: bool) -> None:
+        """レフェリーが棚卸しの判断待ちに決めたことと理由の 1 行 `line` を Issue `number` の `## 進行` に残す。反映すると決めたら
+        （`approved`）、番号を次の棚卸しへ渡す（#6505）。"""
+        start_conditions.add_line(self._issues(main), number, leftover.PROGRESS_SECTION, line)
+        if approved:
+            stocktake_run.add_referee_approved(self._run_folder(main), number)
 
     def ask_stocktake(self, main: str, row: Mapping[str, Any]) -> None:
         """棚卸しの人の判断待ち 1 件を `ndf ask` の質問にする（同じ質問は 2 度出さない）。"""

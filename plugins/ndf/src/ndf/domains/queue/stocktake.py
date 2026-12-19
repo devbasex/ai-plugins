@@ -12,7 +12,9 @@ Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見�
 `ndf run` は止めない。見直しと大整理の判定、1 つのリポジトリにつき 1 本の排他は子プロセスが持つ。
 
 終わった棚卸しの結果（直した件数・閉じた件数・人の判断待ち）は `STOCKTAKE_LAST` に残して `--status` に出し、事象にして `--wait` に出す。
-人の判断待ち（承認の要る反映）は、1 件ずつ `ndf ask` の質問にしてオーナーへ出す。承認の回答は次の棚卸しへ渡す（`World.stocktake`）。
+人の判断待ち（承認の要る反映）は、人の承認へ直に出さずにレフェリーへ渡す（`referee.settle_stocktake`。#6505）。取り返しのつきにくい
+やらない（Issue を閉じる）だけは、1 件ずつ `ndf ask` の質問にしてオーナーへ出す。承認の回答とレフェリーが反映すると決めた番号は、
+次の棚卸しへ渡す（`World.stocktake`）。
 """
 
 from __future__ import annotations
@@ -25,7 +27,8 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import events
+from ndf.domains.queue import events, referee
+from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
 from ndf.domains.queue.stocktake_run import SINCE, empty_result
 from ndf.domains.queue.shape import RUNNING, STOCKTAKE_LAST, STOCKTAKE_RUN, STOCKTAKE_SINCE, stocktaking
 
@@ -71,7 +74,8 @@ def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any
 
 
 def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str, Any], now: datetime) -> None:
-    """流していた棚卸しが終わっていれば、結果を計画と事象に残し、人の判断待ちを `ndf ask` の質問にする。"""
+    """流していた棚卸しが終わっていれば、結果を計画と事象に残し、人の判断待ちのうち、やらないを `ndf ask` の質問にし、
+    ほかをレフェリーへ渡す。"""
     if not stocktaking(entry) or world.stocktaking(main):
         return
     got = world.stocktake_result(main)
@@ -80,6 +84,9 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
     events.note_stocktake(state, main, got["error"] is None, _depth_names(got), result_text(got), counts(got))
     failed = []
     for row in got["pending"]:
+        if row["action"] != WONT_DO:
+            referee.hand_stocktake(entry, row)
+            continue
         try:
             world.ask_stocktake(main, row)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の質問を残せなくても、ほかの質問と計画は続ける
@@ -147,8 +154,8 @@ def result_text(got: Mapping[str, Any]) -> str:
 
 
 def pending_text(row: Mapping[str, Any]) -> str:
-    """人の判断待ち 1 件の文。"""
-    return f"棚卸しが {row['action']} にするかを問う: {row['reason']}。ndf ask で回答する"
+    """人に問う判断待ち 1 件の文。承認した後に何が起きるかを書く。"""
+    return f"棚卸しが {row['action']} にするかを問う（承認すると{AFTER[row['action']]}）: {row['reason']}。ndf ask で回答する"
 
 
 def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:

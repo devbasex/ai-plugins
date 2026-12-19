@@ -86,6 +86,8 @@ STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_las
 VERIFY = "verify_cycle"
 # レフェリーがオーガナイザーへ上げたもの（決められなかった `decide:` の行・直らなかった止まり）と、止まりごとに捌いた回数（`referee`。#6488）
 ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
+# 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
+STOCKTAKE_PENDING = "stocktake_pending"
 
 
 def initial() -> dict[str, Any]:
@@ -123,7 +125,8 @@ def new_entry() -> dict[str, Any]:
     `stocktake_since` はリリースを持たないリポジトリで次の棚卸しまでの間隔を数える基準（`stocktake`。#6439）。
     `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。
     `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。
-    `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。"""
+    `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。
+    `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -132,7 +135,7 @@ def new_entry() -> dict[str, Any]:
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
-        ESCALATED: [], REFEREE_TRIES: {},
+        ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [],
     }  # fmt: skip
 
 

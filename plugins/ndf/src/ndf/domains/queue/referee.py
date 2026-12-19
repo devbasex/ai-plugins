@@ -9,6 +9,7 @@ MVV を基準に決まった選択肢から選んで返し、このモジュー�
 | `decide`（条件待ちの `decide:` の行） | 決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる |
 | `to_check`（条件待ちの `human:` の行） | 設定の `verify.environments` にある環境で確かめられるなら、行を `check: <環境>:` に書き換える |
 | `stuck`（止まった Issue） | 種類ごとに 流し直す・分ける・起票する・閉じる。同じ止まりを `TRIES` 回捌いても直らなければ、捌かずにオーガナイザーへ上げる |
+| `stocktake`（棚卸しの人の判断待ち。#6505） | 前倒し・後ろ倒し・反映しないと決めたら、決めたことと理由を本文の `## 進行` に 1 行で残し、反映するなら番号を次の棚卸しへ渡す。やらない（閉じる）と決めたら人に問う。決まらなければ、前倒し・後ろ倒しは人へ質問にし、反映の種類が決まらない「そのほか」はオーガナイザーへ 1 件上げる（人の承認にしない） |
 
 オーガナイザーへ上げたもの（計画の `escalated`）は、`ndf supervisor --status` の項目 `escalated` と `--wait` の事象で会話へ届く。
 決まらなかった `decide:` の行は、オーガナイザーが回答できるよう `ndf ask` の質問にもする（`observe.ask_decisions`）。
@@ -20,11 +21,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ndf.domains.queue import start_waits
-from ndf.domains.queue.decisions import CONDITION
+from ndf.domains.queue import events, start_waits
+from ndf.domains.queue.decisions import CONDITION, decided_line
 from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
-from ndf.domains.queue.shape import ESCALATED, REFEREE_TRIES, WAITS, escalated_rows, held_here
+from ndf.domains.queue.shape import ESCALATED, REFEREE_TRIES, STOCKTAKE_PENDING, WAITS, escalated_rows, held_here
+from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, WONT_DO
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -33,8 +35,10 @@ if TYPE_CHECKING:
 TRIES = 2
 # 止まりの捌き方: 流し直す・分ける・起票する・閉じる
 RETRY, SPLIT, FILE, CLOSE = "retry", "split", "file", "close"
-# オーガナイザーへ上げたものの種類: 決められなかった `decide:` の行・直らなかった止まり
-DECIDE_KIND, STUCK_KIND = "decide", "stuck"
+# オーガナイザーへ上げたものの種類: 決められなかった `decide:` の行・直らなかった止まり・反映の種類が決まらない棚卸しの判断待ち
+DECIDE_KIND, STUCK_KIND, STOCKTAKE_KIND = "decide", "stuck", events.STOCKTAKE
+# 棚卸しの判断待ちに、レフェリーが反映しないと決めたときの回答
+SKIP = "反映しない"
 
 
 def _answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
@@ -202,7 +206,45 @@ def settle_stuck(
     return out
 
 
+def hand_stocktake(entry: dict[str, Any], row: Mapping[str, Any]) -> None:
+    """棚卸しの人の判断待ち 1 件を、レフェリーが捌くのを待たせる。同じ Issue の前の判断待ちは今のものにする。"""
+    kept = [r for r in entry.setdefault(STOCKTAKE_PENDING, []) if r["issue"] != row["issue"]]  # 前の形の計画には項目が無い
+    entry[STOCKTAKE_PENDING] = [*kept, dict(row)]
+
+
+def _stocktake_line(row: Mapping[str, Any], choice: str, reason: str) -> str:
+    """レフェリーが棚卸しの判断待ちに決めたことと理由の 1 行。"""
+    decided = SKIP if choice == SKIP else f"{choice}を反映する"
+    return decided_line(f"棚卸しの判断待ち（{row['action']}: {row['reason']}）", decided, reason)
+
+
+def settle_stocktake(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
+    """回答の `stocktake` で棚卸しの人の判断待ちを捌く（#6505）。回答に無い判断待ちは、次の判断まで待たせる。
+
+    前倒し・後ろ倒し・反映しないと決めたら Issue に 1 行残し、反映するなら番号を次の棚卸しへ渡す。やらない（閉じる）は取り返しが
+    つきにくいので、レフェリーが決めても人に問う。決まらなければ、前倒し・後ろ倒しは人へ質問にし、そのほかはオーガナイザーへ上げる。"""
+    pending = {r["issue"]: r for r in entry.setdefault(STOCKTAKE_PENDING, [])}
+    for item in _answer_rows(answer, STOCKTAKE_KIND):
+        number, choice = item["issue"], item["choice"]
+        row = pending.get(number)
+        if row is None:
+            errors.append(f"#{number} は棚卸しの判断待ちに無いので、捌かない")
+            continue
+        with collect_failure(errors, f"#{number} の棚卸しの判断待ちを捌けない"):
+            if choice in (EARLIER, LATER, SKIP):
+                world.referee_stocktake(main, number, _stocktake_line(row, choice, item["reason"]), choice != SKIP)
+            elif choice == WONT_DO:
+                world.ask_stocktake(main, {**row, "action": WONT_DO, "reason": item["reason"]})
+            elif row["action"] == OTHER:
+                escalate(entry, STOCKTAKE_KIND, number, f"棚卸し: {row['reason']}", item["reason"])
+            else:
+                world.ask_stocktake(main, row)
+            del pending[number]
+    entry[STOCKTAKE_PENDING] = list(pending.values())
+
+
 def settle_lines(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
-    """回答の `decide`・`to_check` を写す（止まりは `settle_stuck` が回答を組み直すので、先に別に呼ぶ）。"""
+    """回答の `decide`・`to_check`・`stocktake` を写す（止まりは `settle_stuck` が回答を組み直すので、先に別に呼ぶ）。"""
     settle_decisions(world, main, entry, answer, errors)
     settle_checks(world, main, entry, answer, errors)
+    settle_stocktake(world, main, entry, answer, errors)

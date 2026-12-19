@@ -1,6 +1,8 @@
 """棚卸しの人の判断待ち（承認の要る反映）を `ndf ask` の質問にする・回答を次の棚卸しへ渡す（#6439）。
 
 棚卸しは無人の経路なので、やらない・前倒し・後ろ倒しを反映せずに人の判断待ちとして返す（Skill `backlog-refinement` の決まり）。
+人へ問うのは、やらない（Issue を閉じる）と、レフェリーが決められなかった前倒し・後ろ倒しだけである（`referee.settle_stocktake`。#6505）。
+反映の種類が決まらない「そのほか」は、承認しても何が起きるかを言えないので質問にしない。
 1 件ずつ、同じ質問を 2 度出さずに質問にする。承認の回答は、次の棚卸しの起動で `ndf issues rank --approved` へ渡す番号にし、
 渡したら受け取りの記録（`ask-applied`）を書いて、その次からは渡さない。
 """
@@ -19,10 +21,14 @@ from ndf.domains.queue.decisions import issue_evidence
 
 SOURCE = "ndf-ask:stocktake"
 APPROVE, REJECT = "承認する", "反映しない"
-OPTIONS = (
-    {"label": APPROVE, "changes": "次の棚卸しが、この反映を承認済みとして行う"},
-    {"label": REJECT, "changes": "反映しない。Issue は今のまま残り、次の棚卸しがまた判断する"},
-)
+# 棚卸しの反映の種類（`stocktake.schema.json` の `action`）。そのほかは反映の中身が決まらない
+WONT_DO, EARLIER, LATER, OTHER = "やらない", "前倒し", "後ろ倒し", "そのほか"
+# 承認できる反映の種類 → 承認した後に次の棚卸しが行うこと
+AFTER = {
+    WONT_DO: "次の棚卸しが Issue を閉じる",
+    EARLIER: "次の棚卸しが Issue を直近のマイルストーンへ移す",
+    LATER: "次の棚卸しが Issue を直近から次のマイルストーンへ移す",
+}
 # 質問の文の先頭の Issue の番号
 _ISSUE = re.compile(r"^#(\d+) ")
 
@@ -41,6 +47,8 @@ def _stocktake_asked(main: str) -> list[dict[str, Any]]:
 def stocktake_question(row: Mapping[str, Any], link: str) -> dict[str, Any]:
     """人の判断待ち 1 件（Issue・反映の種類・理由）を聞く質問（`ask.schema.json` の `input`）。"""
     what = str(row["action"])
+    if what not in AFTER:
+        raise ValueError(f"棚卸しの反映の種類「{what}」は、承認した後に何が起きるかが決まらないので人に問わない")
     number = int(row["issue"])
     return {
         "source": SOURCE,
@@ -48,7 +56,10 @@ def stocktake_question(row: Mapping[str, Any], link: str) -> dict[str, Any]:
         "blocked": f"#{number} の{what}は、承認があるまで棚卸しが反映しない",
         "findings": [f"棚卸し（{row['depth']}）の判断: {row['reason']}"],
         "evidence": [issue_evidence(link, "棚卸しが反映を求めた Issue", str(row["reason"]))],
-        "options": [dict(o) for o in OPTIONS],
+        "options": [
+            {"label": APPROVE, "changes": f"{AFTER[what]}（承認済みとして反映する）"},
+            {"label": REJECT, "changes": "反映しない。Issue は今のまま残り、次の棚卸しがまた判断する"},
+        ],
         "recommendation": {"option": APPROVE, "reason": "棚卸しの AI が根拠を読んで求めた。根拠を読み、違えば反映しないを選ぶ"},
     }
 
