@@ -42,6 +42,7 @@
 | `release-verification` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | リリースしたバージョンを実際に使って受け入れ条件を確かめる |
 | `requirements-design` | 内部（予告なく変えてよい） | 引数を受けない | — | `glossary`・`issue-items` | — | none | 課題から要求と受け入れ条件をまとめる |
 | `restart` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `handoff` | — | block | 再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える） |
+| `secretary` | 内部（予告なく変えてよい） | 引数を受けない | — | `handoff`・`mvv-body`・`policy` | — | none | セクレタリーの会話で、オーガナイザーの受け付けの質問を自分で回答する・人へ出す・取り下げるのどれかに捌く |
 | `skill-stats` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | Skill の使われ方を集計する |
 | `statusline` | 内部（予告なく変えてよい） | `status`<br>`set`<br>`restore` | — | — | — | none | Claude Code の statusline を切り替える・戻す・状態を見る |
 | `tdd-cycle` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | テストを先に書いて実装する手順 |
