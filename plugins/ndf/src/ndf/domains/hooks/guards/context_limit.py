@@ -65,7 +65,7 @@ def _main(cwd: str) -> Optional[str]:
     return str(main) if main is not None and (main / identity.FIXED_WORDS["ndf_settings_dir"]).is_dir() else None
 
 
-def _thresholds(ctx) -> Thresholds:
+def thresholds_of(ctx) -> Thresholds:
     """`cwd` から見た設定の 2 つの値。設定のファイルが読めなければ止めずに上限の設定の値で動く（出所の `unread`）。"""
     root = _repo_root(Path(os.path.realpath(ctx.cwd)))
     main = main_dir_of(root) if root is not None else None
@@ -78,7 +78,7 @@ def _settings_notes(t: Thresholds) -> dict[str, object]:
     return {"settings_unread": t.sources["unread"]} if "unread" in t.sources else {}
 
 
-def _in_handoff(path: str, cwd: str, handoff_dir: str) -> bool:
+def in_handoff(path: str, cwd: str, handoff_dir: str) -> bool:
     """実際の読み書きの先（リンクと `..` を解いた先）が、`cwd` を含むリポジトリのメインディレクトリの引継ぎディレクトリの直下か。"""
     main = _main(cwd)
     if main is None:
@@ -106,7 +106,7 @@ def _split_cwd(words: list[str]) -> Optional[tuple[list[str], list[str]]]:
 
 
 def _path_args(words: list[str], spec: dict) -> Optional[list[str]]:
-    """`spec`（`pass_ndf` の 1 行）の引数だけなら、`_in_handoff` で照らす値の列。ほかの語・数の違う位置引数なら None。"""
+    """`spec`（`pass_ndf` の 1 行）の引数だけなら、`in_handoff` で照らす値の列。ほかの語・数の違う位置引数なら None。"""
     positional: list[str] = []
     paths: list[str] = []
     it = iter(words)
@@ -148,7 +148,7 @@ def _ndf_args_pass(words: list[str], cwd: str, params: dict) -> bool:
         head = name.split()
         if rest[: len(head)] == head:
             paths = _path_args(rest[len(head) :], spec)
-            return paths is not None and all(_in_handoff(os.path.expanduser(p), str(base), params["handoff_dir"]) for p in paths)
+            return paths is not None and all(in_handoff(os.path.expanduser(p), str(base), params["handoff_dir"]) for p in paths)
     return False
 
 
@@ -298,7 +298,7 @@ def _passes(ctx, params: dict) -> bool:
     """運用上限以上でも通す呼び出し（引継ぎ文書の Read・Write・Edit、`pass_tools` とその読み込み、`pass_ndf` だけの Bash）か。"""
     if ctx.tool in ("Read", "Write", "Edit"):
         path = ctx.tool_input.get("file_path")
-        return isinstance(path, str) and _in_handoff(path, ctx.cwd, params["handoff_dir"])
+        return isinstance(path, str) and in_handoff(path, ctx.cwd, params["handoff_dir"])
     if ctx.tool in params["pass_tools"]:
         return True
     if ctx.tool == "ToolSearch":  # 遅延読み込みの Tool は、読み込めなければ通しても使えない（#6376）
@@ -394,7 +394,7 @@ def _post(ctx, svc) -> Verdict | None:
         tokens = context_tokens(ctx.transcript_tail)
         if tokens is None:
             return None
-    t = _thresholds(ctx)
+    t = thresholds_of(ctx)
     if not t.decide_from <= tokens < t.limit:
         return passing(context_tokens=tokens, **_settings_notes(t))
     if not checked and _main(ctx.cwd) is None:
@@ -416,7 +416,7 @@ def check(ctx, svc) -> Verdict | None:
     if tokens is None:
         return None
     _remember(ctx, svc, tokens)
-    t = _thresholds(ctx)
+    t = thresholds_of(ctx)
     if tokens < t.limit or _passes(ctx, svc.params):
         return passing(context_tokens=tokens, **_settings_notes(t))
     # コントラクトの誤りで名前を引けなければ、拒否は保ったまま中継の外の案内にする（#4126 の決定 3）

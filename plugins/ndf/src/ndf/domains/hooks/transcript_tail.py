@@ -34,6 +34,29 @@ def asked_since_prompt(tail: str) -> bool:
     return False
 
 
+def written_since_prompt(tail: str, tools: tuple[str, ...]) -> list[str]:
+    """今の利用者の入力の後に、`tools` の呼び出し（Write・Edit など）が書いた先（`file_path`）。古い順。
+
+    利用者の入力の数え方は `asked_since_prompt` と同じ。末尾に利用者の入力が無ければ、読めた範囲で探す。
+    """
+    found: list[str] = []
+    for line in reversed(tail.splitlines()):
+        if '"user"' not in line and '"tool_use"' not in line:
+            continue
+        rec = tables.json_object(line)
+        if rec is None:
+            continue
+        content = _content(rec)
+        if _is_user_input(rec, content):
+            break
+        for item in reversed(_items(content, "tool_use")):
+            given = item.get("input")
+            path = given.get("file_path") if isinstance(given, dict) and item.get("name") in tools else None
+            if isinstance(path, str):
+                found.append(path)
+    return found[::-1]
+
+
 def last_tool_result(tail: str) -> Optional[tuple[str, str]]:
     """会話の記録の末尾を後ろから読み、最後の Tool の結果（`tool_result`）の `tool_use_id` と本文。無ければ None（#5350）。"""
     for line in reversed(tail.splitlines()):
