@@ -34,6 +34,7 @@ import json
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional, TypeVar
@@ -543,14 +544,33 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
             "issue": "",
         }
         if reasons:
-            title = debt.TITLE.format(unit=run.unit.name, version=version)
             span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）"
             text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
             filed = trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
-            out["issue"] = filed.file(title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
+            out["issue"] = _file_debt(run, filed, version, text, until)
         return out
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
         return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _file_debt(run: _Run, filed: trackers.Tracker, version: str, text: str, until: str) -> str:
+    """負債のリファクタリングの Issue の URL。同じユニットの開いた Issue があれば起票せず、題と本文を最新の測定で書き直し、
+    バージョンの差をコメントに残す。`ndf run` が流している最中の Issue なら、書き直さずにコメントだけ足す。無ければ起票する（#6534）。"""
+    title = debt.TITLE.format(unit=run.unit.name, version=version)
+    found = [(row, debt.titled_version(str(row["title"]), run.unit.name)) for row in filed.open_rows() if "pull_request" not in row]
+    opened = [(row, version) for row, version in found if version is not None]
+    if not opened:
+        return filed.file(title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
+    row, before = max(opened, key=lambda pair: int(pair[0]["number"]))
+    number = int(row["number"])
+    if row["title"] != title:
+        held = lock.read_locks(run.git, run.remote).get(number)
+        if held is not None and not held.expired(datetime.now(timezone.utc)):
+            filed.comment(number, f"v{version} の測定（流している最中なので本文は v{before} のまま）\n\n{text}")
+        else:
+            filed.refile(number, title, text)
+            filed.comment(number, f"v{before} の測定を v{version} の測定へ書き直した")
+    return str(row["html_url"])
 
 
 def _wait_until_made(read: Callable[[], Optional[T]], seconds: float, what: str) -> T:

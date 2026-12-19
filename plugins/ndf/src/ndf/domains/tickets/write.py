@@ -60,8 +60,8 @@ OWNED: dict[str, frozenset[str]] = {
 }
 # 内容のファイルと下書きが持てる、起票の項目
 CONTENT = ("subject", "description", "parent_issue_id")
-# 属性の変更で送れる項目
-ATTRS = frozenset({"fixed_version_id", "parent_issue_id"})
+# 属性の変更で送れる項目（題はリファクタリングの Issue の書き直しで送る。#6534）
+ATTRS = frozenset({"fixed_version_id", "parent_issue_id", "subject"})
 _LOCK_KINDS = ("lock", "field")
 # 送ったが結果が分からない失敗の種類（ヘッダーを書き終えた後の無応答・5xx・番号の無い成功の応答）
 _UNKNOWN_KINDS = frozenset({Kind.timeout, Kind.server, Kind.no_id, Kind.bad_body, Kind.too_large})
@@ -391,7 +391,7 @@ def edit_human(ctx: TicketsContext, number: int, human: str, since: int) -> Writ
 
 
 def set_attrs(ctx: TicketsContext, number: int, attrs: Mapping[str, Any]) -> WriteResult:
-    """対象バージョン・親チケットを、今の値と違うときだけ送り、読み直す。値を外すときは `None`。"""
+    """対象バージョン・親チケット・題を、今の値と違うときだけ送り、読み直す。値を外すときは `None`。"""
     for name in attrs:
         if name not in ATTRS:
             raise WriteError("field", f"属性の変更で送れない項目 {name}（送れる項目: {'・'.join(sorted(ATTRS))}）", fields=(name,))

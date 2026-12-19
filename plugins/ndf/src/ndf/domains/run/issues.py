@@ -168,6 +168,14 @@ class GitHubIssues:
         payload = {"title": title, "body": text} | ({"labels": list(labels)} if labels else {})
         return dict(self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", payload))
 
+    def refile(self, number: int, title: str, text: str) -> None:
+        """Issue の題と本文を `title`・`text` に書き直す（#6534）。"""
+        self.hub.rest("PATCH", self._path(number), {"title": title, "body": text})
+
+    def comment(self, number: int, text: str) -> None:
+        """Issue にコメントを足す（公開の検査を通す）。"""
+        publish.Publisher(self.hub, accounts=frozenset()).comment(number, text)
+
     def append(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
         body = self.body(number)
