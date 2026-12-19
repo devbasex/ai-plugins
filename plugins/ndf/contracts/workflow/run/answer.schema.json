@@ -60,7 +60,7 @@
             "properties": {
               "criterion": {"type": "string", "minLength": 1},
               "met": {"type": "boolean"},
-              "test": {"type": "string", "minLength": 1, "description": "確かめたテストの名前。テストが無ければ確かめた方法、満たしていなければその理由"}
+              "test": {"type": "string", "minLength": 1, "description": "確かめたテストの名前。テストが無ければ確かめた方法（文書で満たすならファイルの場所 `パス#セクション`、Issue・PR で満たすならその URL だけを書く）、満たしていなければその理由"}
             }
           }
         },

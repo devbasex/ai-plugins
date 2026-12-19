@@ -159,3 +159,36 @@ def test_満たされない行を添えた止まりも_同じ失敗として数�
     reason = f"{stops.NO_CHANGE}（満たされない受け入れ条件: a）"
     assert failures.count_failure(None, "m", entry, 7, "pr", reason) == []  # type: ignore[arg-type]
     assert entry == {"failures": [], "repeated": []}
+
+
+# 文書で満たす行（#6491）: 根拠がファイルの場所と Issue・PR の URL の回答。`a.txt` は既定のブランチ（main）にある
+DOCS = [
+    {"criterion": "マージの後、行が `[x]` になる", "met": True, "test": "a.txt の「セクション」"},
+    {"criterion": "流し直すと閉じる", "met": True, "test": "https://github.com/o/r/pull/6459"},
+]
+
+
+def test_根拠がファイルの場所と_URL_の行だけが残る_Issue_を流し直すと_止まらずに根拠と種類を書いて閉じる(repo: Path) -> None:
+    outside = _Issue(repo, DOCS, changes=False)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == (flow.DONE, "pr")
+    assert "close" in outside.calls
+    assert criteria_marks.open_criteria(outside.issue_text["body"]) == []
+    [why] = outside.appended
+    assert f"a.txt の「セクション」（{criteria_marks.FILE}）" in why
+    assert f"https://github.com/o/r/pull/6459（{criteria_marks.LINK}）" in why
+
+
+def test_根拠のファイルが既定のブランチに無ければ今まで通り止まる(repo: Path) -> None:
+    outside = _Issue(repo, [{**DOCS[0], "test": "docs/無い.md#セクション"}, DOCS[1]], changes=False)
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == (flow.STOPPED, "pr")
+    assert data["reason"].startswith(stops.NO_CHANGE)
+    assert "マージの後、行が `[x]` になる（単体テスト）" in data["reason"]
+    assert "close" not in outside.calls and outside.appended == []
+
+
+def test_テストの名前の根拠は種類をテストとして閉じた理由に書く() -> None:
+    why = criteria_marks.grounds(BODY, criteria_marks.tested_criteria(MET), "https://github.com/o/r/pull/60")
+    assert f"test_流し直すと閉じる（{criteria_marks.TEST}）" in why
+    assert criteria_marks.kind("tests/test_x.py::test_y") == criteria_marks.TEST
