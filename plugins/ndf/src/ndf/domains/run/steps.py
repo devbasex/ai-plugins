@@ -240,11 +240,13 @@ def _settle_unchanged(job: Job) -> None:
     """AI が何も変えなかった Issue を、受け入れ条件がマージ済みの PR と根拠で満たされていれば閉じて終える（`flow.Settled`。#6457）。
 
     満たされているとは、本文の `## 受け入れ条件` の章のチェックの無い行がすべて、AI が満たしたと根拠（テストの名前・ファイルの場所・
-    Issue・PR の URL。#6491）を添えて回答した条件で、根拠のファイルが既定のブランチにあり、AI が満たせないと回答した条件が無く、
+    Issue・PR の URL。#6491）を添えて回答した条件か、承認の記録のある `decide:` の行（#6524）で、根拠のファイルが既定のブランチにあり、AI が満たせないと回答した条件が無く、
     この Issue の作業ブランチからマージした PR があることである。満たせば行にチェックを付け、根拠（PR と、条件ごとの根拠とその種類）を
     本文の章に書いて閉じる。満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
     body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
     done = _files_on_default(job, criteria_marks.tested_criteria(material.answered_criteria(job.data)))
+    # 人かレフェリーが承認した `decide:` の行は、承認の記録で満たす（#6524）
+    done = {**criteria_marks.approved_decisions(body, (leftover.PROGRESS_SECTION, criteria_marks.NOTES_HEADING)), **done}
     left = criteria_marks.left_criteria(body, done, job.data["unmet"])
     if left:
         raise Failed(f"{stops.NO_CHANGE}（満たされない受け入れ条件: {' / '.join(left)}）", note=stops.no_change_note())

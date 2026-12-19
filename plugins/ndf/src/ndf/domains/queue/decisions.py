@@ -11,6 +11,9 @@
 | 変更要求（選択肢の無い文だけの回答も） | 上と同じに加え、直す所（回答の文）を本文の `## 直す所` に写す。流れた `ndf run` が本文から読む |
 | 作らない | 行にチェックを付け、回答を `## 進行` に書き、Issue を閉じる |
 
+チェックは、`## 着手の条件` の行と、`## 受け入れ条件` の同じ判断の `decide:` の行の両方に付ける（#6524）。受け入れ条件の行が
+残ると、`ndf run` が満たされない条件と見て止まり、計画が同じ承認をもう一度問うためである。
+
 途中で落ちても、同じ回答で始めからやり直すと同じ結果になる（チェック済みの行・同じ行・閉じた Issue を重ねない）。
 """
 
@@ -22,11 +25,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ndf.core import places
+from ndf.core import issue_sections, places
 from ndf.domains.ask import files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
-from ndf.domains.run import design_gate, leftover, start_conditions
+from ndf.domains.run import criteria_marks, design_gate, leftover, start_conditions
 from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
@@ -40,7 +43,7 @@ FIXES = "## 直す所"
 # 回答の項目の、行の文の名前（質問の `decide` と、判断の回答の `decide`・`to_check`）
 CONDITION = "condition"
 # レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
-DECIDED = "レフェリーが決めた"
+DECIDED = criteria_marks.REFEREE_DECIDED
 # 人だけが回答する決めること（オーガナイザーが代わりに承認しない。#6518）の、行の文に含まれる語
 GATE_WORDS = (design_gate.NAME, "リリースの承認", "取り返しのつかない")
 # 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
@@ -177,6 +180,7 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
+    _check_criteria(issues, number, condition, f"{option}: {stamp}")
     start_conditions.add_line(
         issues, number, leftover.PROGRESS_SECTION, f"- {option}: {condition}（{stamp}）" + (f" {note}" if note else "")
     )
@@ -216,5 +220,14 @@ def decide_in_issue(issues: verifications.Issues, number: int, condition: str, c
         return False
     if checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
+    _check_criteria(issues, number, condition, f"{DECIDED}: {choice}")
     start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, decided_line(condition, choice, reason))
     return True
+
+
+def _check_criteria(issues: verifications.Issues, number: int, condition: str, note: str) -> None:
+    """Issue `number` の `## 受け入れ条件` の、`decide:` の行 `condition` と同じ判断の行にチェックと `note` を付ける（#6524）。"""
+    heading = issue_sections.HEADING
+    changed = criteria_marks.decided_body(issues.body(number), condition, note)
+    if changed is not None:
+        issues.put_in_body(number, heading, f"{heading}\n\n{start_conditions.section_text(changed, heading)}\n")
