@@ -169,6 +169,48 @@ def test_stopped_plan_closes_the_window_after_telling(world, monkeypatch, tmp_pa
     assert fake.argv is None
 
 
+def _hand_wait(monkeypatch, folder, last):
+    """手で打った `ndf supervisor --wait` が、最後の番号 `last` まで読んだ結果を返す。"""
+    from ndf.domains.queue import cli, wait
+
+    seen = wait.Seen({"repos": {}, "events": []}, [], 0, last, wait.EVENT)
+    monkeypatch.setattr(cli.wait, "wait_events", lambda *_: seen)
+    monkeypatch.setattr(cli.wait, "wait_result", lambda *_: {"metrics": {"last_seq": last}})
+    cli._wait_and_report(folder, 0)
+
+
+def test_window_conversation_s_own_wait_moves_the_window_after(world, monkeypatch, tmp_path):
+    """窓口の会話が手で打った `--wait` が戻ったら、後で付く見張りはその後から待つ（渡し済みの事象を読み直さない。#6535）。"""
+    window.claim(world["folder"], SID, tmp_path, 0)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    _hand_wait(monkeypatch, world["folder"], 777)
+    assert window.read_window(world["folder"])["after"] == 777
+    fake = use_wait(monkeypatch, FakeWait(result_of(780)))
+    assert stop(world)[0] == 2
+    assert fake.argv[1:] == ["supervisor", "--wait", "--after", "777"]
+
+
+@pytest.mark.parametrize("session", [OTHER, None])
+def test_wait_outside_the_window_conversation_keeps_the_window_after(world, monkeypatch, tmp_path, session):
+    """窓口でない会話・会話の外で打った `--wait` は、窓口の番号を変えない（#6535）。"""
+    window.claim(world["folder"], SID, tmp_path, 4)
+    if session is None:
+        monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    _hand_wait(monkeypatch, world["folder"], 777)
+    assert window.read_window(world["folder"])["after"] == 4
+
+
+def test_window_after_never_moves_back(world, monkeypatch, tmp_path):
+    """窓口の番号は、今より小さい番号の結果（前から待った手の `--wait`・hook の渡し）で戻らない（#6535）。"""
+    window.claim(world["folder"], SID, tmp_path, 777)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    _hand_wait(monkeypatch, world["folder"], 700)
+    window.move_after(world["folder"], SID, 500)
+    assert window.read_window(world["folder"])["after"] == 777
+
+
 def test_gone_result_is_still_handed_after_the_window_closed(world, monkeypatch, tmp_path):
     window.claim(world["folder"], SID, tmp_path, 3)
     use_wait(monkeypatch, FakeWait(result_of(3, "gone"), during=lambda: window.close_window(world["folder"])))

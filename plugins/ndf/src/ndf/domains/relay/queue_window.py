@@ -82,9 +82,11 @@ def close_window(folder: Path) -> None:
 
 
 def move_after(folder: Path, session: str, after: int) -> None:
-    """窓口が `session` のままなら、見張りが次に待つ番号を `after` へ進める（会話へ渡した待ちの結果の最後の番号）。"""
+    """窓口が `session` のままなら、見張りが次に待つ番号を `after` へ進める（会話へ渡した待ちの結果の最後の番号）。
+
+    今より小さい番号へは戻さない（渡し済みの事象を後の見張りが読み直さない。#6535）。"""
     found = read_window(folder)
-    if found is not None and found["session"] == session:
+    if found is not None and found["session"] == session and after > found["after"]:
         signals.replace_json(folder / WINDOW, {**found, "after": after})
 
 
