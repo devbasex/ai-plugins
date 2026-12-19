@@ -211,7 +211,7 @@ Claude Code向け core 40個、Codex向け core 35個です（配る先は [mani
   - 外部サービス (1): document-systems
   - 複数の AI によるレビューとリファクタリング (3): cross-review, cross-refactoring, external-ai
   - 作業場所 (2): worktree, merged
-  - 運用 (5): skill-stats, statusline, install-wrapper, restart, secretary
+  - 運用 (5): skill-stats, statusline, install-wrapper, restart, butler
 
 ## もっと知る
 
