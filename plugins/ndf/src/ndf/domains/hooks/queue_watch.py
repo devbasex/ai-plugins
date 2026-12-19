@@ -6,7 +6,8 @@
 
 見張りを付けるのは、自分の会話が窓口で、AI が自分で張った背景の待ちが無く、同じ会話の見張りがまだ居ないときだけ。`--wait` は窓口の
 記録の `after`（前に会話へ渡した結果の最後の番号）から待ち、戻ったら結果を起床の文として標準エラーへ書いて 2 を返す。渡した結果の
-最後の番号を記録へ書き、次の見張りはその続きから待つ（取りこぼさず重ねない）。
+最後の番号を記録へ書き、次の見張りはその続きから待つ（取りこぼさず重ねない）。結果に出来事（承認ゲート・レフェリーの対処の頼み・
+人の作業・新しいバージョン）があれば、オーガナイザーの目録から使うコマンドを出来事ごとに 1 行で添える（#6510。`organizer`）。
 
 キャッシュの寿命の起床（`rewake._handle_stop`）は別のスレッドで同時に動かし、先に起床させるほうの文を書く。待つ間に窓口が外れた・
 移った・起動が変わった（会話が終わった）ら、`--wait` を止めて起床させない。
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
 import threading
@@ -26,7 +28,7 @@ from typing import Any, Callable, NamedTuple, Optional, TextIO
 
 from ndf import cli, identity
 from ndf.contracts import limits, result
-from ndf.domains.hooks import tables
+from ndf.domains.hooks import organizer, tables
 from ndf.domains.relay import queue_window, signals
 
 # 待つ間に `--wait` の終わりと窓口を確かめる間隔の方針
@@ -158,5 +160,6 @@ def _hand_result(w: Watch, out: str, stderr: TextIO) -> int:
     if not isinstance(last, int) or not _same_launch(w):
         return 0
     queue_window.move_after(w.folder, w.session, last)
-    stderr.write(WAKE_TEXT.format(result=json.dumps(got, ensure_ascii=False)) + "\n")
+    hints = organizer.hint_lines(got, organizer.catalog_rows(Path(w.cwd), os.environ))
+    stderr.write(WAKE_TEXT.format(result=json.dumps(got, ensure_ascii=False)) + "\n" + (hints + "\n" if hints else ""))
     return 2

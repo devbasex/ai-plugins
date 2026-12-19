@@ -1,0 +1,122 @@
+"""オーガナイザーの目録と時機の知らせ（#6510）: セッションの始めに目録を入れ、`ndf supervisor` の結果の出来事に使うコマンドを 1 行で添える。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from ndf.domains.hooks import organizer
+
+from ._hooks import advise_text, call_entry, sample
+
+NDF_DOC = {"when": "設計書を画面で開く", "command": "nd-doc open <パス>", "events": ["approval"]}
+# 4 つの出来事をすべて持つ `ndf supervisor` の結果
+ALL_EVENTS = {
+    "tool": "queue",
+    "result": "ok",
+    "items": [
+        {"kind": "issue", "name": "#1", "result": "asking", "approval": {"pr": "https://github.com/o/r/pull/2"}},
+        {"kind": "issue", "name": "#3", "result": "escalated", "reason": "決めること"},
+        {"kind": "issue", "name": "#4", "result": "human_work", "reason": "human: API キーを発行する"},
+    ],
+    "metrics": {"newer_version": {"from": "12.4.17", "to": "12.4.18", "entrypoint": "/x/bin/ndf"}},
+}
+
+
+def _repo(root, commands=None):
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".ndf").mkdir()
+    if commands is not None:
+        body = {"version": 1, "organizer": {"commands": commands}}
+        (root / ".ndf" / "settings.json").write_text(json.dumps(body), encoding="utf-8")
+    return root
+
+
+def _start(cwd, source="startup"):
+    return advise_text(call_entry("claude", "SessionStart", sample("claude", "SessionStart", cwd, source=source)))
+
+
+def _supervisor(cwd, result, command="ndf supervisor --status"):
+    payload = sample(
+        "claude",
+        "PostToolUse",
+        cwd,
+        tool_name="Bash",
+        tool_input={"command": command},
+        tool_response={"stdout": result if isinstance(result, str) else json.dumps(result), "stderr": ""},
+    )
+    return advise_text(call_entry("claude", "PostToolUse", payload))
+
+
+def _lines(text):
+    return [line for line in (text or "").splitlines() if line.startswith(organizer.HEAD)]
+
+
+def test_session_start_puts_the_catalog_with_the_declared_commands(tmp_path):
+    """セッションの始めに NDF の目録と、プロジェクトの `.ndf/settings.json` で設定した手段が入る。"""
+    text = _start(_repo(tmp_path, {"nd-doc": NDF_DOC}))
+    assert organizer.SESSION_HEAD in text
+    for row in organizer.catalog()["commands"].values():
+        assert f"`{row['command']}`" in text
+    assert "- 設計書を画面で開く: `nd-doc open <パス>`" in text
+
+
+def test_resumed_session_does_not_put_the_catalog_again(tmp_path):
+    assert organizer.SESSION_HEAD not in (_start(_repo(tmp_path), source="resume") or "")
+
+
+def test_repository_without_ndf_settings_gets_no_catalog(tmp_path):
+    """NDF の設定（`.ndf/`）を持たないリポジトリの会話へは目録を入れない。"""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert organizer.SESSION_HEAD not in (_start(tmp_path) or "")
+
+
+def test_declared_row_replaces_the_catalog_row_of_the_same_name(tmp_path):
+    found = organizer.catalog_rows(_repo(tmp_path, {"status": {"when": "画面で状態を見る", "command": "nd status"}}), {})
+    status = [r for r in found if r["name"] == "status"]
+    assert [(r["when"], r["command"]) for r in status] == [("画面で状態を見る", "nd status")]
+
+
+@pytest.mark.parametrize(
+    ("env", "shown", "hidden"), [({}, "cli-only", "screen-only"), ({"NDF_ASK_SCREEN": "1"}, "screen-only", "cli-only")]
+)
+def test_rows_are_chosen_by_the_window(tmp_path, env, shown, hidden):
+    """窓口（`cli`・`screen`）を指定した行は、その窓口の会話にだけ出る。"""
+    commands = {
+        "cli-only": {"when": "端末で", "command": "a", "window": "cli"},
+        "screen-only": {"when": "画面で", "command": "b", "window": "screen"},
+    }
+    names = [r["name"] for r in organizer.catalog_rows(_repo(tmp_path, commands), env)]
+    assert shown in names and hidden not in names
+
+
+def test_supervisor_result_adds_one_line_per_event(tmp_path):
+    """4 つの出来事に、目録で時機を指定したコマンドを 1 行ずつ添える。設定した手段も出来事の行に入る。"""
+    lines = _lines(_supervisor(_repo(tmp_path, {"nd-doc": NDF_DOC}), ALL_EVENTS))
+    heads = organizer.catalog()["events"]
+    assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads]
+    approval, escalated, human, newer = lines
+    assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
+    assert '`ndf supervisor --ask "<要望>"`' in escalated and '`ndf supervisor --ask "<要望>"`' in human
+    assert "`ndf supervisor --detach`" in newer
+
+
+@pytest.mark.parametrize(
+    ("command", "result"),
+    [
+        ("ndf supervisor --status", {"tool": "queue", "items": [{"kind": "issue", "name": "#1", "result": "running"}], "metrics": {}}),
+        ("ndf supervisor --help", "usage: ndf supervisor"),
+        ("ndf run --status", ALL_EVENTS),
+    ],
+)
+def test_no_line_without_an_event_from_the_supervisor(tmp_path, command, result):
+    """出来事の無い結果・JSON でない出力・`ndf supervisor` でないコマンドには添えない。"""
+    assert _lines(_supervisor(_repo(tmp_path), result, command)) == []
+
+
+def test_approval_without_material_is_not_an_approval_gate(tmp_path):
+    """人に問うている行でも、承認の材料が無ければ承認ゲートとしない（質問の回答待ち）。"""
+    result = {"items": [{"kind": "issue", "name": "#1", "result": "asking"}], "metrics": {}}
+    assert organizer.found_events(result) == []

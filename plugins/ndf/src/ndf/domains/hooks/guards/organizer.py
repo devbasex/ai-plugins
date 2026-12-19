@@ -1,0 +1,39 @@
+"""オーガナイザーの目録を会話へ入れる guard（#6510）。目録と出来事の読み方は `ndf.domains.hooks.organizer` が持つ。
+
+- SessionStart: NDF の設定（`.ndf/`）を持つリポジトリの会話へ目録を入れる。再開（`resume`）は前の目録が会話に残っているので入れない
+- PostToolUse の Bash: `ndf supervisor` の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、
+  出来事ごとに使うコマンドを 1 行で添える
+
+`ndf run`・`ndf supervisor` の AI（`claude -p`）は設定と plugin を読まずに起動するので、この guard は対話の会話にだけ効く。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Optional
+
+from ndf.domains.hooks import organizer
+from ndf.domains.hooks.verdict import Verdict, advise
+
+_SUPERVISOR = re.compile(r"(?:^|[\s/])ndf\s+supervisor\b")
+
+
+def check(ctx, svc) -> Optional[Verdict]:
+    cwd = Path(ctx.cwd) if ctx.cwd else None
+    if not ctx.tool:  # SessionStart（Tool を持たない事象。PostToolUse は Tool を持つ）
+        if ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
+            return None
+        return advise(organizer.session_text(organizer.catalog_rows(cwd, os.environ)))
+    if ctx.tool != "Bash" or not _SUPERVISOR.search(ctx.command):
+        return None
+    response = ctx.payload.get("tool_response")
+    out = response.get("stdout") if isinstance(response, dict) else None
+    try:
+        result = json.loads(out) if isinstance(out, str) else None
+    except ValueError:  # noqa: NDF401 外部コマンド: JSON でない出力（--help など）には添えない
+        return None
+    text = organizer.hint_lines(result, organizer.catalog_rows(cwd, os.environ))
+    return advise(text) if text else None
