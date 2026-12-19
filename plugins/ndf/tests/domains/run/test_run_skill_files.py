@@ -130,3 +130,71 @@ def test_issue_6454_既定の_release_のリポジトリでは_build_の指示�
     built = _build_prompts(outside)
     assert built and all(step_settings.SETTLE_RULES[step_settings.STAGING] not in p for p in built)
     assert all("どれにも分けられないものは human にする。unmet_code は" in p for p in built)
+
+
+# --- プロジェクトの指針（#6489。ワーカーの工程の AI にも、指針の判断の基準を届ける） ----------------------------------
+
+
+def _write_policy(tree: Path, text: str) -> Path:
+    path = tree / skill_files.policy_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("name", ["design.md", "build.md", "review.md"])
+def test_issue_6489_作業場所に指針があれば_設計_実装_レビューの指示に指針の本文が入る(name: str, tmp_path: Path) -> None:
+    path = _write_policy(tmp_path, "# 指針\n\n- 対応する言語は日本語だけ {波括弧も崩れない}\n")
+    said: list[str] = []
+    text = skill_files.load_prompt(flow.definition_file(name), said.append, tmp_path).format_map(_Blank())
+    assert "{policy_rule}" not in text and said == []
+    assert skill_files.POLICY_RULE.format(path=path) in text
+    assert "  - 対応する言語は日本語だけ {波括弧も崩れない}\n" in text
+
+
+@pytest.mark.parametrize("tree", [None, "空", "中身が空"])
+@pytest.mark.parametrize("name", ["design.md", "build.md", "review.md"])
+def test_issue_6489_指針が無ければ指示に何も足さない(name: str, tree: object, tmp_path: Path) -> None:
+    if tree == "中身が空":
+        _write_policy(tmp_path, "\n")
+    without = skill_files.load_prompt(flow.definition_file(name), print)
+    text = skill_files.load_prompt(flow.definition_file(name), print, tmp_path if tree else None)
+    assert "{policy_rule}" not in text and "このプロジェクトの指針" not in text
+    assert text == without
+
+
+def test_issue_6489_大きすぎる指針は上限で切り_切ったことを指示と知らせの両方で伝える(tmp_path: Path) -> None:
+    path = _write_policy(tmp_path, "あ" * skill_files.POLICY_LIMIT + "ここは入らない")
+    said: list[str] = []
+    text = skill_files.load_prompt(flow.definition_file("build.md"), said.append, tmp_path)
+    assert "あ" * skill_files.POLICY_LIMIT in text and "ここは入らない" not in text
+    assert skill_files.POLICY_CUT.format(limit=skill_files.POLICY_LIMIT, path=path) in text
+    assert len(said) == 1 and str(path) in said[0] and str(skill_files.POLICY_LIMIT) in said[0]
+
+
+def test_issue_6489_上限ちょうどの指針は切らない(tmp_path: Path) -> None:
+    _write_policy(tmp_path, "い" * skill_files.POLICY_LIMIT)
+    said: list[str] = []
+    section = skill_files.policy_section(tmp_path, said.append)
+    assert "い" * skill_files.POLICY_LIMIT in section and "省いた" not in section and said == []
+
+
+def test_issue_6489_指針のあるリポジトリでは_工程の_AI_に指針の本文が渡る(repo: Path) -> None:
+    from .conftest import git
+
+    _write_policy(repo, "# 指針\n\n- 対応する言語は日本語だけ\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "指針")
+    git(repo, "push", "origin", "main")
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert data["step"] == "approve_merge", data.get("reason")
+    told = [p for p in outside.prompts if "- 対応する言語は日本語だけ" in p]
+    assert len(told) >= 2  # 実装の工程とレビューの工程
+
+
+class _Blank(dict):
+    """呼ぶ側の `format` の差し込みを、名前のまま残す（指針の本文の波括弧が崩れないかだけを見る）。"""
+
+    def __missing__(self, key: str) -> str:
+        return "{" + key + "}"

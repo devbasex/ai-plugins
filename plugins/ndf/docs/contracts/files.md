@@ -45,6 +45,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `mvv-signals` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-signals.jsonl` | record | — | cross-review の見送りの兆候（M7） | kept | 内部（予告なく変えてよい） |
 | `mvv-validation` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-validation.jsonl` | record | — | MVV 判定（M7） | kept | 内部（予告なく変えてよい） |
 | `pace` | `ndf` repo:.ndf | `pace.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
+| `policy` | `ndf` repo:.ndf | `policy.md` | ndf_settings | 追跡 | 人（オーナーが決めた判断の基準。#6489） | kept | 内部（予告なく変えてよい） |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
 | `queue-concurrency` | `ndf-queue` state:queue | `concurrency.json` | exchange | — | ndf supervisor --concurrency（RN2。このマシンで同時に流す ndf run の数の上限。#5997） | kept | 内部（予告なく変えてよい） |

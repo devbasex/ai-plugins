@@ -638,3 +638,57 @@ def test_同じ_Issue_の同じ工程の止まりへ判断が補足を_2_回書�
     assert hub.body.count("## ndf supervisor の追記") == 1 and "1 回目の補足" not in hub.body
     assert hub.body.startswith("元の本文\n\n## 着手の条件\n\n- human: 確かめる\n")
     assert hub.body.endswith("## ndf supervisor の追記（工程 pr の止まり）\n\n2 回目の補足\n")
+
+
+# --- プロジェクトの指針（#6489。レフェリーの判断の AI にも、指針の判断の基準を届ける） ----------------------------------
+
+
+def _judge_prompt(main: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    from types import SimpleNamespace
+
+    seen: list[str] = []
+
+    class Seen:
+        def __init__(self, *args: Any) -> None:
+            pass
+
+        def decide(self, prompt: str, *args: Any) -> tuple[dict[str, Any], Any, None]:
+            seen.append(prompt)
+            return {}, None, None
+
+    world = world_mod.World(1)
+    monkeypatch.setattr(world_mod, "Outside", Seen)
+    monkeypatch.setattr(world, "_git", lambda main: SimpleNamespace(remote_repo=lambda: "o/r"))
+    world.judge(str(main), {"repo": "o/r"})
+    return seen[0]
+
+
+def test_issue_6489_メインディレクトリに指針があれば_判断の指示に指針の本文が入る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.run import skill_files
+
+    path = tmp_path / skill_files.policy_file()
+    path.parent.mkdir(parents=True)
+    path.write_text("# 指針\n\n- 対応する言語は日本語だけ\n", encoding="utf-8")
+    prompt = _judge_prompt(tmp_path, monkeypatch)
+    assert skill_files.POLICY_RULE.format(path=path) in prompt and "- 対応する言語は日本語だけ\n" in prompt
+    assert prompt.index("対応する言語は日本語だけ") < prompt.index("# 材料")
+
+
+def test_issue_6489_指針が無ければ_判断の指示に何も足さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prompt = _judge_prompt(tmp_path, monkeypatch)
+    assert "{policy}" not in prompt and "このプロジェクトの指針" not in prompt
+    assert "自分で決める。流している Issue（`running`）は止めない・queue に入れない。\n\n返すもの: " in prompt
+
+
+def test_issue_6489_大きすぎる指針は_判断の指示でも上限で切って知らせる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import skill_files
+
+    path = tmp_path / skill_files.policy_file()
+    path.parent.mkdir(parents=True)
+    path.write_text("あ" * (skill_files.POLICY_LIMIT + 1), encoding="utf-8")
+    prompt = _judge_prompt(tmp_path, monkeypatch)
+    assert "あ" * (skill_files.POLICY_LIMIT + 1) not in prompt and "あ" * skill_files.POLICY_LIMIT in prompt
+    assert skill_files.POLICY_CUT.format(limit=skill_files.POLICY_LIMIT, path=path) in prompt
+    assert f"指針 {path} が上限" in capsys.readouterr().err

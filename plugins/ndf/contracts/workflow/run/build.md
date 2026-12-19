@@ -5,6 +5,7 @@
 - Issue に書かれたことだけを、最小のコードで作る
 - {rules}
 - {mvv_rule}
+- {policy_rule}
 - {skills_rule}
   - {skills}/problem-solving/SKILL.md: 不具合を直すとき
   - {skills}/problem-solving/references/negative-claims.md: 「無い」「影響しない」と結論するとき

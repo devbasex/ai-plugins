@@ -7,6 +7,9 @@
 
 作業場所にプロジェクトの MVV（`.ndf/mvv.md`）があれば、指示の `- {mvv_rule}` の行をそれを指す行にして読ませる（#5775）。
 MVV で承認を通したり止めたりはせず、判断を MVV に沿わせるだけである。無ければ行ごと省く。
+
+作業場所にプロジェクトの指針（`.ndf/policy.md`）があれば、指示の `- {policy_rule}` の行をその本文にして読ませる（#6489）。
+`ndf supervisor` の判断の AI も、同じ `policy_section` で本文を受け取る。大きすぎる指針は上限で切り、切ったことを知らせる。
 """
 
 from __future__ import annotations
@@ -32,6 +35,14 @@ MVV_RULE = (
     "デプロイの前に取れない実測が無いことは、沿わない理由にしない。MVV に沿う・反すると書くときは、根拠に項目の番号（Value 2 など）を挙げる"
 )
 _MVV_HEAD = "- {mvv_rule}\n"
+# 指示に差し込む、プロジェクトの指針の本文の前置き（#6489）。指針は MVV に反してはならない（設計書「プロジェクトの指針」）
+POLICY_RULE = (
+    "次の本文は、このプロジェクトの指針（{path}。オーナーが決めた判断の基準とやってよいこと）である。"
+    "MVV に反しない範囲で判断をこれに沿わせる。食い違えば MVV を採る。指針で決めたと書くときは、根拠に当たる項目を挙げる"
+)
+POLICY_LIMIT = 8000  # 指示に入れる指針の本文の上限（文字数）。超えた分は入れない
+POLICY_CUT = "（指針が上限の {limit} 文字を超えたので、ここから先は省いた。全文は {path} にある）"
+_POLICY_HEAD = "- {policy_rule}\n"
 _LINE = re.compile(r"^ *- \{(skills|contracts)\}/(\S+\.md): .*\n", re.MULTILINE)
 
 
@@ -48,7 +59,8 @@ def roots() -> dict[str, Path]:
 def load_prompt(name: str, say: Callable[[str], None], tree: Optional[Path] = None) -> str:
     """工程の指示 `name` を、Skill の文書のパスを埋めて返す（ほかの値は呼ぶ側が `format` で差し込む）。無い文書の行は省き、`say` で知らせる。
 
-    作業場所 `tree` に MVV（`mvv_file`）があれば `{mvv_rule}` をそれを読ませる文にし、無いか作業場所がまだ無ければ行を省く。"""
+    作業場所 `tree` に MVV（`mvv_file`）があれば `{mvv_rule}` をそれを読ませる文にし、無いか作業場所がまだ無ければ行を省く。
+    指針（`policy_file`）があれば `{policy_rule}` をその本文にし（`policy_section`）、無ければ行を省く。"""
     at, missing = roots(), []
 
     def keep(line: re.Match[str]) -> str:
@@ -70,7 +82,9 @@ def load_prompt(name: str, say: Callable[[str], None], tree: Optional[Path] = No
         text = text.replace(_MVV_HEAD, "")
     for key, where in at.items():
         text = text.replace(f"{{{key}}}", _escaped(where))
-    return text
+    # 指針の本文は最後に入れる（本文の波括弧をほかの差し込みと取り違えない）
+    policy = policy_section(tree, say, "  ") if tree is not None else ""
+    return text.replace(_POLICY_HEAD, _escaped_text(policy))
 
 
 def mvv_file() -> Path:
@@ -78,6 +92,34 @@ def mvv_file() -> Path:
     return Path(files.relpath("mvv")).parent / facts.value("ndf-files", "mvv-body", "path")
 
 
+def policy_file() -> Path:
+    """プロジェクトの指針の保存先（作業場所の根から。表 ndf-files の policy）。"""
+    return Path(files.relpath("policy"))
+
+
+def policy_section(tree: Path, say: Callable[[str], None], indent: str = "") -> str:
+    """作業場所 `tree` の指針の本文を、前置きの行と囲みを付けて返す（末尾は改行）。無いか空なら空の文字列。
+
+    本文が `POLICY_LIMIT` 文字を超えれば、超えた分を省いて省いたことを本文の後に書き、`say` でも知らせる。
+    `indent` は本文の行の頭に付ける字下げ（箇条書きの中に入れるとき）。"""
+    path = tree / policy_file()
+    body = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    if not body:
+        return ""
+    if len(body) > POLICY_LIMIT:
+        body = body[:POLICY_LIMIT].rstrip() + "\n\n" + POLICY_CUT.format(limit=POLICY_LIMIT, path=path)
+        say(f"指針 {path} が上限の {POLICY_LIMIT} 文字を超えたので、超えた分を省いて AI に渡す")
+    fence = "~" * (max((len(run) for run in re.findall(r"~+", body)), default=0) + 3)
+    lines = [fence, *body.splitlines(), fence]
+    shown = "\n".join(f"{indent}{line}" if line else "" for line in lines)
+    return f"- {POLICY_RULE.format(path=path)}\n\n{shown}\n\n"
+
+
 def _escaped(path: Path) -> str:
     """呼ぶ側の `format` で崩れないよう、パスの波括弧を重ねる。"""
-    return str(path).replace("{", "{{").replace("}", "}}")
+    return _escaped_text(str(path))
+
+
+def _escaped_text(text: str) -> str:
+    """呼ぶ側の `format` で崩れないよう、波括弧を重ねる。"""
+    return text.replace("{", "{{").replace("}", "}}")

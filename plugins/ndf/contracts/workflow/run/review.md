@@ -5,6 +5,7 @@
 - 指摘にするのは、次の 5 つの観点で、検証用の環境の外に害が出るものだけ: 秘密・権限・承認の経路（secrets_permissions_approval）、外部への公開（external_exposure）、データの移行と保存の形（data_migration_storage）、公開したコントラクト（public_contract。今の使い方が動かなくなる変え方）、内部統制に関係する所（internal_control）{rules}
 - ほかの観点（文の読みやすさ・命名・書き方の好み・テストの足りなさ）は指摘にしない。テストと実際の利用で確かめるため
 - {mvv_rule}
+- {policy_rule}
 - 差分が上の MVV（あるときだけ）の項目に反するなら、上の 5 つの観点に当たらなくても指摘にする（観点は mvv）。body には反する項目の番号と、なぜ反するかを書く
 - {skills_rule}
   - {skills}/qa-security-scan/01-owasp-checklist.md: 差分が入力の受け取り・秘密・外部への公開に触れるとき

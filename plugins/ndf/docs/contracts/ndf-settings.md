@@ -183,6 +183,16 @@ MVV 判定が照らすレッドラインのパス
 
 例: `{"version": 1, "boundary_paths": [".github/workflows/**"]}`
 
+## `.ndf/policy.md`（policy）
+
+—・チーム・内部（予告なく変えてよい）・[policy.sections.json](../../contracts/schemas/ndf-settings/policy.sections.json)。読む工程: —
+
+Markdown の設定。セクションの並び:
+
+| 順 | 見出し | 必須か | 持つもの |
+| --- | --- | --- | --- |
+| 1 | # <プロジェクト名> のプロジェクトの指針 | 任意 | 表題と、その下にオーナーが決めた判断の基準とやってよいことの箇条書き。MVV に反してはならず、コードの書き方・手順・コマンドは書かない |
+
 ## `.ndf/project.json`（project）
 
 worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（push の前の手元の検査で test.suites を作業場所から読む（ndf run の検査の工程と同じコマンド））・`ndf cross-review run`（push の前の手元の検査で test.suites を作業場所から読む（ndf run の検査の工程と同じコマンド））

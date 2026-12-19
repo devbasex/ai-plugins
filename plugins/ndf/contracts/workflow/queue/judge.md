@@ -44,7 +44,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・wait_human・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
+{policy}返すもの: close・merge・append・queue・drop・ask・approvals・require_approval・wait_human・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_material・ndf_bugs・improvements・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 
