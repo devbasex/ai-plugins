@@ -159,7 +159,8 @@ def open_issues(
 
     材料には流せない Issue `held` を入れず、本文の先頭は時刻 `since`（前の判断）の後に変わった Issue だけに付ける（#6155）。
     `progress` はリポジトリの `ndf run` の進み具合の行（`report.progress_rows`）。残りにコードの作業がある `partial` と、マージの後に
-    受け入れ条件が書き換えられた `partial` は、流し直せるので確かめ待ちに入れない（`leftover.waits`。#6059）。"""
+    受け入れ条件が書き換えられた `partial` は、流し直せるので確かめ待ちに入れない（`leftover.waits`。#6059）。流し直せる `partial` は、
+    前の判断の後に終わっていれば、本文が変わっていなくても本文の先頭を付ける（判断が残りを流すかを決める材料。#6557）。"""
     rows = {int(r["name"][1:]): r for r in progress}
     issues: list[dict[str, Any]] = []
     verifying: list[dict[str, Any]] = []
@@ -188,6 +189,8 @@ def open_issues(
             item["run"] = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
             if (found := _verifying_row(i, row)) is not None:
                 verifying.append(found)
+            elif row["result"] == flow.PARTIAL and changed_after(row, since):
+                item["body"] = head(i["body"])
         if i["number"] not in held:
             issues.append(item)
     return issues, verifying, foreign

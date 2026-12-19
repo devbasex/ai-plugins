@@ -16,6 +16,7 @@ from relay_children import put_usage, register
 from strategy_fixture import section
 from ndf.contracts import facts
 from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, settle, shape
+from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import halt, leftover
 
@@ -593,6 +594,45 @@ def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, b
     conditions = leftover.conditions_hash("## 受け入れ条件\n\n- [ ] 実機で動く\n")
     row = {"name": "#5", "result": "partial", "pr": 70, "unmet": unmet, "unmet_code": code, "conditions": conditions}
     assert judge_materials.open_issues([issue], [row])[1] == waiting
+
+
+@pytest.mark.parametrize(
+    "code, verifying",
+    [(True, []), (False, [{"issue": 5, "reason": LEFT, "progress": None}])],
+    ids=["残りがコードの作業", "残りが確かめだけ"],
+)
+def test_partial_の直後の判断の材料は_作り直した確かめ待ちだけを持ち_コードの残る_Issue_を本文の先頭付きで流せる候補に載せる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: bool, verifying: list[Any]
+) -> None:
+    """マージの直後の判断では、計画の確かめ待ちは observe が置いた古い値のまま（#6557）。"""
+    body = "## 受け入れ条件\n\n- [ ] 実機で動く\n"
+    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", "updated_at": "2026-12-19T22:00:00Z", **BY}  # fmt: skip
+    hub = Hub()
+    hub.pages = lambda path, params: [issue]  # type: ignore[attr-defined]
+    hub.issue_body = lambda number: type("Authored", (), {"body": body})()  # type: ignore[method-assign]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world, "rules", lambda main: judge_materials.repo_rules({}, "main"))
+    monkeypatch.setattr(world, "_base", lambda main: type("Base", (), {"branch": "main"})())
+    monkeypatch.setattr(world_mod.base_span, "pulls_merged_after", lambda hub, branch, at: [])
+    unmet = ["選ぶ口が未実装", LEFT] if code else [LEFT]
+    row = {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": unmet, "unmet_code": code,
+           "conditions": leftover.conditions_hash(body), "updated_at": "2026-12-19T22:34:00Z"}  # fmt: skip
+    monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [row])
+    entry = {
+        **shape.new_entry(),
+        scope_mod.AUTHORS: scope_mod.ALL,  # 範囲でも作成者でも絞らない
+        "last": {"at": "2026-12-19T22:30:00Z"},
+        shape.STOCKTAKE_AT: datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "verifying": [{"issue": 5, "reason": " / ".join(unmet)}],  # observe が partial を読んで置いた値
+    }
+    got = world.materials("/repo", entry, {"reasons": ["キューが空いた"], "metrics": None}, [])
+    assert got["verifying"] == verifying
+    assert "verifying" not in got["plan"]
+    assert [(i["number"], i["body"]) for i in got["issues"]] == [(5, body if code else None)]  # 確かめ待ちは本文が変わったときだけ
+    assert got["held"]["count"] == 0
+    assert world.code_left("/repo", [5]) == ({5} if code else set())
 
 
 def test_同じ_Issue_の同じ工程の止まりへ判断が補足を_2_回書いても_本文の追記は_1_件のまま(monkeypatch: pytest.MonkeyPatch) -> None:

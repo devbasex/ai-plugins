@@ -102,7 +102,8 @@ STOCKTAKE_ARGS = (stocktake_run.TOOL, stocktake_run.OPTION)
 VERIFY_KEY = -1_000_000
 # 確かめのサイクルの仕分けの AI の指示と回答の形
 SORT_PROMPT, SORT_SCHEMA = "workflow/verify/sort.md", "workflow/verify/sort.schema.json"
-# 判断の材料に載せる、リポジトリの計画の項目
+# 判断の材料に載せる、リポジトリの計画の項目。確かめ待ち（`verifying`）は材料が作り直した 1 つだけを渡す。計画の側は判断の後に
+# 直るので、マージの直後には古い（#6557）
 PLAN_KEYS = (
     RANK,
     SCOPE,
@@ -120,7 +121,6 @@ PLAN_KEYS = (
     RELEASE_RUN,
     RELEASE_STOP,
     REPEATED,
-    VERIFYING,
     APPROVALS,
     ANSWERS,
     "locked",
@@ -323,6 +323,12 @@ class World:
         # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
         return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number), unseen)
+
+    def code_left(self, main: str, numbers: Sequence[int]) -> set[int]:
+        """`partial` で終わった `numbers` のうち、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue（#6557）。"""
+        issues = self._issues(main)
+        found = {int(r["name"][1:]): r for r in self._rows(main, numbers) if r["result"] == flow.PARTIAL}
+        return {n for n, row in found.items() if not leftover.waits(row, issues.body(n))}
 
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。"""
