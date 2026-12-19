@@ -1,0 +1,7 @@
+{
+  "term": "続ける会話",
+  "context": "ndf-workflow",
+  "meaning": "呼び出しの形の 1 つ（`resume`）。会話のキーの最初の呼び出しを `claude -p --session-id` で始め、2 回目からは `claude -p --resume <会話の ID>` で同じ会話を続ける。プロセスは呼び出しごとに終わり、中継を使わない",
+  "code": "resume",
+  "source": "docs/ndf/detail/secretary.md"
+}
