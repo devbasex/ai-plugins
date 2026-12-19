@@ -146,6 +146,15 @@ class RedmineIssues:
                 return str(row["html_url"])
         return self._url(issues_redmine.create_issue(self.ctx, title, text, _keyed_origin(title)).number)
 
+    def refile(self, number: int, title: str, text: str) -> None:
+        """題と人の文（NDF が起票したチケットでは本文の全部）を `title`・`text` に書き直す。NDF のまとまりは残す（#6534）。"""
+        issues_redmine.edit_body(self.ctx, number, text)
+        write.set_attrs(self.ctx, number, {"subject": title})
+
+    def comment(self, number: int, text: str) -> None:
+        """注記を足す（GitHub のコメントに当たる）。"""
+        write.note(self.ctx, number, "record", text, _keyed_origin(text))
+
     def append(self, number: int, section: str) -> None:
         """NDF のまとまりの末尾にセクションを足す。"""
         self._rewrite(number, lambda body: f"{body}\n\n{section}")

@@ -80,6 +80,12 @@ class Hub:
             )
             return self.issues[-1]
         if (issue := re.fullmatch(r"/repos/o/r/issues/(\d+)(/comments)?", path)) is not None:  # 元の Issue を読む・コメントする・閉じる
+            if (filed := next((i for i in self.issues if i["number"] == int(issue[1])), None)) is not None:  # 起票した Issue
+                if issue[2]:
+                    self.comments.setdefault(int(issue[1]), []).append(payload["body"])
+                elif method == "PATCH":
+                    filed.update(payload)
+                return filed
             row = self.issue_rows[int(issue[1])]
             if issue[2]:
                 self.comments.setdefault(int(issue[1]), []).append(payload["body"])
@@ -524,8 +530,8 @@ def test_sync_pull_made_by_another_run_is_used(made: SimpleNamespace, monkeypatc
     assert made.hub.merges == [9, 10]
 
 
-def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) -> None:
-    """前のバージョンから増えたコードが量を超えたら、測った値と集中したファイルを載せた Issue を 1 件だけ起票する（#5800）。"""
+def _debt_over_the_limit(made: SimpleNamespace) -> None:
+    """前のバージョンから増えたコードが、負債の量（`max_net_lines`）を超える変更を main へ入れる。"""
     _write(
         made.work,
         ".ndf/release.json",
@@ -541,6 +547,11 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     git_sandbox.sh(made.work, "add", "-A")
     git_sandbox.sh(made.work, "commit", "-q", "-m", "Merge pull request #6 from o/more")
     git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+
+
+def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) -> None:
+    """前のバージョンから増えたコードが量を超えたら、測った値と集中したファイルを載せた Issue を 1 件だけ起票する（#5800）。"""
+    _debt_over_the_limit(made)
     got = run_release.release("patch", made.work)["debt"]
     assert got["net_lines"] == 18 and got["duplicates"] > 0
     assert got["hot"] == [("src/a.py", 1)]
@@ -552,6 +563,36 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     # 同じバージョンで 2 件は作らない
     assert GitHubIssues.of(made.hub).file(issue["title"], "", "") == issue["html_url"]
     assert len(made.hub.issues) == 1
+
+
+OLD_DEBT = "リファクタリング: sample v1.2.3 までに溜まった複雑さと重複を減らす"
+
+
+def test_debt_over_the_limit_rewrites_the_open_refactoring_issue(made: SimpleNamespace) -> None:
+    """同じユニットの開いたリファクタリングの Issue があれば起票せず、題と本文を最新の測定で書き直し、バージョンの差をコメントに残す（#6534）。"""
+    _debt_over_the_limit(made)
+    old = GitHubIssues.of(made.hub).create(OLD_DEBT, "前の測定")
+    other = GitHubIssues.of(made.hub).create("リファクタリング: other v1.0.0 までに溜まった複雑さと重複を減らす", "別のユニット")
+    got = run_release.release("patch", made.work)["debt"]
+    assert got["issue"] == old["html_url"]
+    assert [i["number"] for i in made.hub.issues] == [old["number"], other["number"]]
+    (issue, _) = made.hub.issues
+    assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった複雑さと重複を減らす"
+    assert "+18" in issue["body"] and "v1.2.4" in issue["body"]
+    assert made.hub.comments == {old["number"]: ["v1.2.3 の測定を v1.2.4 の測定へ書き直した"]}
+
+
+def test_debt_over_the_limit_only_comments_on_the_running_refactoring_issue(made: SimpleNamespace) -> None:
+    """開いたリファクタリングの Issue を `ndf run` が流している最中なら、本文を書き直さずに最新の測定をコメントに足す（#6534）。"""
+    _debt_over_the_limit(made)
+    old = GitHubIssues.of(made.hub).create(OLD_DEBT, "前の測定")
+    assert lock.take_lock(run_release.git.Git(made.work), "origin", old["number"], "other").lock is not None
+    got = run_release.release("patch", made.work)["debt"]
+    assert got["issue"] == old["html_url"]
+    (issue,) = made.hub.issues
+    assert (issue["title"], issue["body"]) == (OLD_DEBT, "前の測定")
+    (comment,) = made.hub.comments[old["number"]]
+    assert comment.startswith("v1.2.4 の測定（流している最中なので本文は v1.2.3 のまま）") and "+18" in comment
 
 
 def test_production_phase_waits_for_approval_before_merging_into_production(made: SimpleNamespace) -> None:

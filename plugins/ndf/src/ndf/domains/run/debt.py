@@ -10,7 +10,8 @@
 
 行数と集中は起票のきっかけにだけ使い、本文（`contracts/workflow/run/refactoring_issue.md`）は関数を簡単にすることと重複をまとめることを先に促す。
 ファイルを分けただけでは、次のバージョンで変更がまた集まるためである。
-起票した Issue は次の波で `ndf run` に通す。同じバージョンの Issue が既にあれば作らない。
+起票した Issue は次の波で `ndf run` に通す。同じバージョンの Issue が既にあれば作らない。同じユニットの開いた Issue が前のバージョンのものなら、
+起票せずにその Issue を最新の測定で書き直す（#6534）。
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Optional
 
 from ndf import contracts
 from ndf.adapters import git, github
@@ -36,6 +38,13 @@ TOP = 10
 SHOWN_PLACES = 5
 # 起票の本文の「変更が集中したファイル」の 1 行
 _HOT = re.compile(r"^- `(.+?)`: (\d+) 本の PR$", re.MULTILINE)
+
+
+def titled_version(title: str, unit: str) -> Optional[str]:
+    """`title` がユニット `unit` の負債のリファクタリングの Issue の題なら、そのバージョン。違えば None。"""
+    head, tail = TITLE.format(unit=unit, version="\n").split("\n")  # 題は改行を持たないので、バージョンの位置の目印にする
+    found = re.fullmatch(re.escape(head) + "(.+)" + re.escape(tail), title)
+    return None if found is None else found[1]
 
 
 @dataclass(frozen=True)
