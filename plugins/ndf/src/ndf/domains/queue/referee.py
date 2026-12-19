@@ -1,0 +1,208 @@
+"""レフェリー（`ndf supervisor` のスクリプトと判断の AI）が、ワーカーの上げたものを捌き、人へ直に流さない（#6488）。
+
+設計は「3 つの役と判断のはしご」（`docs/ndf/fragments/detail/roles/`）にある。判断の AI は、プロジェクトの指針（`.ndf/policy.md`）と
+MVV を基準に決まった選択肢から選んで返し、このモジュールが回答を Issue と計画へ写す。基準と手順の文書は Skill `backlog-refinement` の
+`references/referee.md` が持つ。
+
+| 回答の項目 | 捌き方 |
+| --- | --- |
+| `decide`（条件待ちの `decide:` の行） | 決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる |
+| `to_check`（条件待ちの `human:` の行） | 設定の `verify.environments` にある環境で確かめられるなら、行を `check: <環境>:` に書き換える |
+| `stuck`（止まった Issue） | 種類ごとに 流し直す・分ける・起票する・閉じる。同じ止まりを `TRIES` 回捌いても直らなければ、捌かずにオーガナイザーへ上げる |
+
+オーガナイザーへ上げたもの（計画の `escalated`）は、`ndf supervisor --status` の項目 `escalated` と `--wait` の事象で会話へ届く。
+決まらなかった `decide:` の行は、オーガナイザーが回答できるよう `ndf ask` の質問にもする（`observe.ask_decisions`）。
+上げた止まりは、人の要望が `#番号` で挙げて流し直すと頼むまで流さない。頼まれたら上げた記録と数えた回数を消して数え直す。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+from ndf.domains.queue import start_waits
+from ndf.domains.queue.decisions import CONDITION
+from ndf.domains.queue.failures import same_failure_key
+from ndf.domains.queue.settle_release import collect_failure, named_issues
+from ndf.domains.queue.shape import ESCALATED, REFEREE_TRIES, WAITS, escalated_rows, held_here
+
+if TYPE_CHECKING:
+    from ndf.domains.queue.world import World
+
+# 同じ止まり（同じ Issue・同じ工程・同じ理由）をレフェリーが捌いてよい回数。超えたらオーガナイザーへ上げる
+TRIES = 2
+# 止まりの捌き方: 流し直す・分ける・起票する・閉じる
+RETRY, SPLIT, FILE, CLOSE = "retry", "split", "file", "close"
+# オーガナイザーへ上げたものの種類: 決められなかった `decide:` の行・直らなかった止まり
+DECIDE_KIND, STUCK_KIND = "decide", "stuck"
+
+
+def _answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
+    """回答の項目 `key` の並び。前のバージョンの判断の回答は持たないので空。"""
+    return list(answer[key]) if key in answer else []
+
+
+def escalate(entry: dict[str, Any], kind: str, number: int, what: str, reason: str) -> None:
+    """オーガナイザーへ 1 件上げる。同じ Issue・種類・中身のものは重ねない（理由だけ今のものにする）。"""
+    kept = [e for e in entry[ESCALATED] if (e["issue"], e["kind"], e["what"]) != (number, kind, what)]
+    entry[ESCALATED] = [*kept, {"issue": number, "kind": kind, "what": what, "reason": reason}]
+
+
+def escalated_decisions(entry: Mapping[str, Any]) -> set[tuple[int, str]]:
+    """オーガナイザーへ上げた `decide:` の行（Issue の番号・行の文）。"""
+    return {(e["issue"], e["what"]) for e in escalated_rows(entry) if e["kind"] == DECIDE_KIND}
+
+
+def prune_decisions(entry: dict[str, Any]) -> None:
+    """上げた `decide:` の行のうち、もう条件待ちに無い（決まった・Issue が流れた）ものの記録を消す。"""
+    lines = _open_lines(entry, start_waits.decisions_of)
+    entry[ESCALATED] = [e for e in escalated_rows(entry) if e["kind"] != DECIDE_KIND or (e["issue"], e["what"]) in lines]
+
+
+def escalated_stops(entry: Mapping[str, Any]) -> set[int]:
+    """直らずにオーガナイザーへ上げた止まりの Issue。"""
+    return {e["issue"] for e in escalated_rows(entry) if e["kind"] == STUCK_KIND}
+
+
+def _open_lines(entry: Mapping[str, Any], read: Callable[[Mapping[str, Any]], list[dict[str, Any]]]) -> set[tuple[int, str]]:
+    return {(w["issue"], c["text"]) for w in entry[WAITS] for c in read(w)}
+
+
+def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
+    """回答の `decide` を写す。決めた行は Issue に残し、決まらない行はオーガナイザーへ上げる。条件待ちに無い行は理由を `errors` へ足す。"""
+    wanted = _answer_rows(answer, "decide")
+    lines = _open_lines(entry, start_waits.decisions_of) if wanted else set()
+    for item in wanted:
+        number, condition = item["issue"], item[CONDITION]
+        if (number, condition) not in lines:
+            errors.append(f"#{number} の「{condition}」は条件待ちの決まっていない decide: の行に無いので、決めない")
+            continue
+        if item["choice"] is None:
+            escalate(entry, DECIDE_KIND, number, condition, item["reason"])
+            continue
+        with collect_failure(errors, f"#{number} の「{condition}」に決めたことを残せない"):
+            world.referee_decide(main, number, condition, item["choice"], item["reason"])
+            entry[ESCALATED] = [e for e in entry[ESCALATED] if (e["issue"], e["kind"], e["what"]) != (number, DECIDE_KIND, condition)]
+
+
+def settle_checks(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
+    """回答の `to_check` を写す。設定の `verify.environments` に無い環境と、条件待ちに無い `human:` の行は書き換えない。"""
+    wanted = _answer_rows(answer, "to_check")
+    if not wanted:
+        return
+    lines = _open_lines(entry, start_waits.human_work_of)
+    names: set[str] = set()
+    with collect_failure(errors, "設定の verify.environments を読めないので、human: の行を check: に直さない"):
+        names = set(world.verify_settings(main)[1])
+    for item in wanted:
+        number, condition, environment = item["issue"], item[CONDITION], item["environment"]
+        if environment not in names:
+            errors.append(f"#{number} の「{condition}」は、環境 {environment} が設定の verify.environments に無いので check: に直さない")
+        elif (number, condition) not in lines:
+            errors.append(f"#{number} の「{condition}」は条件待ちの human: の行に無いので、check: に直さない")
+        else:
+            with collect_failure(errors, f"#{number} の「{condition}」を check: に直せない"):
+                world.referee_check(main, number, condition, environment)
+
+
+def stop_key(row: Mapping[str, Any]) -> str:
+    """止まりを見分けるキー（同じ Issue・同じ工程・実行ごとに変わる値を除いて同じ理由）。"""
+    return f"{row['issue']}|{same_failure_key(row.get('step'), row.get('reason'))}"
+
+
+def _retry_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[str, Any], answer: dict[str, Any]) -> None:
+    if item["issue"] not in answer["queue"]:  # 判断がキューに入れていれば、その順のまま流す
+        answer["queue"] = [item["issue"], *answer["queue"]]
+    if item.get("note"):
+        answer["append"] = [*answer["append"], {"issue": item["issue"], "text": item["note"]}]
+
+
+def _split_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[str, Any], answer: dict[str, Any]) -> None:
+    if not item.get("issues"):
+        raise ValueError("分けた Issue が回答に無い")
+    made = [world.umbrella(main, part["title"], part["body"]) for part in item["issues"]]
+    parts = " ".join(f"#{n}" for n in made)
+    answer["close"] = [
+        *answer["close"],
+        {"issue": item["issue"], "why": "wont_do", "evidence": f"範囲が大きいので {parts} に分けた: {item['reason']}"},
+    ]
+
+
+def _file_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[str, Any], answer: dict[str, Any]) -> None:
+    if not item.get("issues"):
+        raise ValueError("起票する Issue が回答に無い")
+    made = world.umbrella(main, item["issues"][0]["title"], item["issues"][0]["body"])
+    world.block(main, item["issue"], made)  # 起票した直しが閉じたら、判断を待たずに流し直す（`unblock`）
+    entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
+
+
+def _close_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[str, Any], answer: dict[str, Any]) -> None:
+    answer["close"] = [*answer["close"], {"issue": item["issue"], "why": item.get("why") or "wont_do", "evidence": item["reason"]}]
+
+
+# 止まりの捌き方 → 処理（起票・分けた Issue の作成・依存はここで行い、流す・閉じる・追記は回答の項目にして判断と同じ口で行う）
+_ACTIONS: dict[str, Callable[[World, str, dict[str, Any], Mapping[str, Any], dict[str, Any]], None]] = {
+    RETRY: _retry_stuck,
+    SPLIT: _split_stuck,
+    FILE: _file_stuck,
+    CLOSE: _close_stuck,
+}
+
+
+def _release_named(entry: dict[str, Any], named: set[int]) -> None:
+    """人の要望が `#番号` で挙げた Issue の、上げた止まりと数えた回数を消す（数え直す）。"""
+    entry[ESCALATED] = [e for e in entry[ESCALATED] if not (e["kind"] == STUCK_KIND and e["issue"] in named)]
+    entry[REFEREE_TRIES] = {k: v for k, v in entry[REFEREE_TRIES].items() if int(k.split("|", 1)[0]) not in named}
+
+
+def settle_stuck(
+    world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> dict[str, Any]:
+    """回答の `stuck` で止まった Issue を捌き、流す・閉じる・追記を足した回答を返す。起票した直しは、止まった Issue の blocked by に足す。
+
+    キューへ入れただけの止まった Issue も流し直しとして数える。同じ止まりを `TRIES` 回捌いた後にまた止まれば、捌かずにオーガナイザーへ上げ、
+    止まりから外して流さない。止まった Issue を人に問う回答（`ask`）は問わない。"""
+    out = {**answer, **{k: list(answer[k]) for k in ("queue", "close", "append", "ask")}}
+    entry.setdefault(ESCALATED, [])  # 前の形の計画の途中の周には項目が無い
+    entry.setdefault(REFEREE_TRIES, {})
+    named = named_issues(wishes)
+    _release_named(entry, named)
+    held = {*held_here(entry)}
+    entry[REFEREE_TRIES] = {k: v for k, v in entry[REFEREE_TRIES].items() if int(k.split("|", 1)[0]) in held}
+    stuck = {s["issue"]: s for s in entry["stuck"]}
+    items = {i["issue"]: i for i in _answer_rows(answer, "stuck")}
+    items.update({n: {"issue": n, "action": RETRY, "reason": "キューに入れた"} for n in answer["queue"] if n in stuck and n not in items})
+    asked = [a["issue"] for a in out["ask"] if a["issue"] in stuck]
+    errors += [f"#{n} は止まった Issue なので人に問わず、レフェリーが捌く" for n in dict.fromkeys(asked)]
+    out["ask"] = [a for a in out["ask"] if a["issue"] not in stuck]
+    for number, item in items.items():
+        row = stuck.get(number)
+        if row is None:
+            errors.append(f"#{number} は止まった Issue に無いので、止まりとして捌かない")
+            continue
+        key = stop_key(row)
+        tries = entry[REFEREE_TRIES][key] if key in entry[REFEREE_TRIES] else 0
+        if tries >= TRIES:
+            escalate(
+                entry,
+                STUCK_KIND,
+                number,
+                f"{row.get('step')}: {row.get('reason')}",
+                f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった",
+            )
+            continue
+        with collect_failure(errors, f"#{number} の止まりを捌けない（{item['action']}）"):
+            _ACTIONS[item["action"]](world, main, entry, item, out)
+            entry[REFEREE_TRIES][key] = tries + 1
+    up = escalated_stops(entry)
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in up]
+    late = [n for n in out["queue"] if n in up]
+    errors += [f"#{n} は同じ止まりが直らずオーガナイザーへ上げたので、人の要望が番号を挙げて流し直すと頼むまで流さない" for n in late]
+    out["queue"] = [n for n in out["queue"] if n not in up]
+    return out
+
+
+def settle_lines(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
+    """回答の `decide`・`to_check` を写す（止まりは `settle_stuck` が回答を組み直すので、先に別に呼ぶ）。"""
+    settle_decisions(world, main, entry, answer, errors)
+    settle_checks(world, main, entry, answer, errors)

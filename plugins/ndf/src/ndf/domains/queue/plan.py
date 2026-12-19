@@ -73,6 +73,7 @@ from ndf.domains.queue.shape import (
     UNJUDGED,
     VERIFYING,
     WAITING,
+    escalated_rows,
     initial,
     new_entry,
     release_state,
@@ -422,7 +423,9 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         judgment["answer"] = judged["answer"]
         if judged.get("stocktake"):
             entry[STOCKTAKE_AT] = record.now()
+        escalated = escalated_rows(entry)
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
+        events.note_escalated(state, main, escalated)
         outcomes = wish_runs.outcomes(entry, wishes, judgment["errors"])  # 要望ごとの反映と断り（#6486）
         judgment[wish_runs.WISHES] = outcomes
         read_release_hold(world, main, entry)

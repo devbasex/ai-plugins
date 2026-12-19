@@ -106,7 +106,7 @@ def human_work_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def decisions_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """まだ決まっていない、人が決めること（`decide`）。"""
+    """まだ決まっていない、決めること（`decide`。レフェリーが決め、決まらなければオーガナイザーへ上げる。#6488）。"""
     return [c for c in unmet_of(row) if c["kind"] == DECIDE]
 
 

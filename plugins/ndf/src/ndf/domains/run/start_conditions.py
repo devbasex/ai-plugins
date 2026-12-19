@@ -8,8 +8,8 @@
   GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
 - `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた
-- `decide: 決めること（選択肢か、承認する対象のファイル・PR）`: 人が `ndf supervisor` の質問（`queue.decisions`）に回答したか、
-  行頭のチェックを付けた。設計の承認・方針の選択のような、人が決めれば進む条件である（#6437）
+- `decide: 決めること（選択肢か、承認する対象のファイル・PR）`: レフェリー（`ndf supervisor`）が指針と MVV で決めたか（`queue.referee`。#6488）、
+  決められずに上げた質問（`queue.decisions`）に回答があったか、行頭のチェックを付けた。設計の承認・方針の選択のような、決めれば進む条件である（#6437）
 - `check: <環境の名前>: 確かめること`: AI が環境（設定の `verify.environments`）で確かめて、行頭のチェックを付けた（#6386）。
   人にしかできないことは `human:` に書き、AI が環境で確かめられることを `human:` にしない
 
@@ -214,6 +214,23 @@ def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (H
                 lines[i] = f"- [x] {parsed['text']}（{note}）"
             section = f"{HEADING}\n" + "\n".join(lines)
             return body[: found.start()] + section + body[found.end() :]
+    return None
+
+
+def human_to_check(body: str, text: str, environment: str) -> Optional[str]:
+    """本文の `## 着手の条件` の、チェックの付いていない `human:` の行 `text` を `check: <environment>: <すること>` にした本文。
+    行が無ければ None。レフェリーが、AI が環境で確かめられる人の作業を確かめに直す（#6488）。"""
+    found = _section_pattern(HEADING).search(body)
+    if found is None:
+        return None
+    lines = found[1].split("\n")
+    for i, line in enumerate(lines):
+        parsed = condition_of(line)
+        if parsed is None or parsed["kind"] != HUMAN or parsed["checked"] or parsed["text"] != text:
+            continue
+        what = text.split(":", 1)[1].strip() if text.startswith(f"{HUMAN}:") else text
+        lines[i] = f"- {CHECK}: {environment}: {what}"
+        return body[: found.start()] + f"{HEADING}\n" + "\n".join(lines) + body[found.end() :]
     return None
 
 

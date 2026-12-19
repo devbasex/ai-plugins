@@ -1,7 +1,7 @@
-"""`ndf supervisor` の決めるだけの条件: 本文の `## 着手の条件` に残る `decide:` の行を、`ndf ask` の質問で人へ 1 回だけ聞き、
-回答で Issue を変える（#6437）。
+"""`ndf supervisor` の決めるだけの条件: 本文の `## 着手の条件` に残る `decide:` の行のうち、レフェリーが指針と MVV で決められずに
+オーガナイザーへ上げたもの（`referee`。#6488）を、`ndf ask` の質問で 1 回だけ聞き、回答で Issue を変える（#6437）。
 
-設計の承認・方針の選択のような、人が決めれば進む条件を、人の作業待ち（`human:`）に埋もれさせず、質問（asking）として出すためである。
+設計の承認・方針の選択のような、決めれば進む条件を、人の作業待ち（`human:`）に埋もれさせず、質問として出すためである。
 質問は行ごとに 1 回だけ出す。出したかは状態の保存先の質問（`decide` に Issue と行の文を持つ）から読むので、周の境と
 バージョンの更新の後も出し直さない。回答はサイクルの始めに Issue へ写し、写した結果のファイル（`ask-applied`）を書く。
 
@@ -36,6 +36,10 @@ OPTIONS = (
     {"label": DROP, "changes": "行にチェックを付け、回答を本文の `## 進行` に書き、Issue を閉じる"},
 )
 FIXES = "## 直す所"
+# 回答の項目の、行の文の名前（質問の `decide` と、判断の回答の `decide`・`to_check`）
+CONDITION = "condition"
+# レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
+DECIDED = "レフェリーが決めた"
 # 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
 _PATH = re.compile(r"[\w./-]+\.[A-Za-z0-9]+")
 
@@ -53,7 +57,7 @@ def asked(main: str) -> dict[Key, dict[str, Any]]:
     folder = _folder(main)
     found = store.questions(folder, True) if folder.is_dir() else []
     return {
-        (q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE]["condition"])): q
+        (q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])): q
         for q in found
         if q.get(DECIDE) is not None and q["repo"] == main
     }
@@ -79,7 +83,7 @@ def decision_question(main: str, number: int, link: str, condition: str) -> dict
         ],
         "options": [dict(o) for o in OPTIONS],
         "recommendation": {"option": APPROVE, "reason": "スクリプトは中身を判断しない。根拠を読み、直す所が無ければ承認する"},
-        DECIDE: {"issue": number, "condition": condition},
+        DECIDE: {"issue": number, CONDITION: condition},
     }
 
 
@@ -150,7 +154,7 @@ def unapplied_decisions(main: str) -> list[dict[str, Any]]:
 def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> dict[str, Any]:
     """回答で対象の Issue を変え、変えた結果を返す。`before`・`after` は変える前と後の本文の `## 進行`。"""
     answer, decided = answered["answer"], answered[DECIDE]
-    number, condition = int(decided["issue"]), decided["condition"]
+    number, condition = int(decided["issue"]), decided[CONDITION]
     option, note = answer["option"] or CHANGE, answer["note"]
     stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
     body = issues.body(number)
@@ -181,3 +185,21 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
 def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
     """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
     files.publish_record(files.question_file(_folder(main), files.APPLIED, ident), applied)
+
+
+def decided_line(condition: str, choice: str, reason: str) -> str:
+    """レフェリーが決めたことと理由の 1 行（本文の `## 進行` に足す）。人が後から覆せることを添える（#6488）。"""
+    return f"- {DECIDED}: {condition} → {choice}（理由: {reason}。覆すときは Issue のコメントで戻す）"
+
+
+def decide_in_issue(issues: verifications.Issues, number: int, condition: str, choice: str, reason: str) -> bool:
+    """Issue `number` の `decide:` の行 `condition` にチェックを付け、レフェリーが決めたことと理由を `## 進行` に 1 行残す（#6488）。
+    行が無ければ偽で、何も変えない。同じ回答を 2 回写しても 1 回と同じになる。"""
+    body = issues.body(number)
+    checked = start_conditions.check_condition(body, condition, f"{DECIDED}: {choice}", (DECIDE,))
+    if checked is None:
+        return False
+    if checked != body:
+        issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
+    start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, decided_line(condition, choice, reason))
+    return True

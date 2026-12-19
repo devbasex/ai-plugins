@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import answers, decisions, start_waits, trigger, verifications
+from ndf.domains.queue import answers, decisions, referee, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -62,6 +62,7 @@ from ndf.domains.queue.shape import (
     CHECK_MISSING,
     DONE,
     FROZEN,
+    ESCALATED,
     FACTS,
     FAILED,
     FACTS_AT,
@@ -270,10 +271,12 @@ def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
             decisions.keep_applied(main, question["id"], applied)
 
 
-def ask_decisions(world: World, main: str, entry: Mapping[str, Any]) -> None:
-    """条件待ちの Issue に残る、まだ質問を出していない `decide:` の行を、`ndf ask` の質問にして 1 回だけ出す（#6437）。
-    出せなければ次のサイクルで出し直す。"""
-    for number, condition in decisions.to_ask(entry[WAITS], decisions.asked(main)):
+def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
+    """条件待ちの Issue に残る `decide:` の行のうち、レフェリーが決められずにオーガナイザーへ上げたものを、`ndf ask` の質問にして
+    1 回だけ出す（#6437・#6488）。決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。"""
+    referee.prune_decisions(entry)
+    up = referee.escalated_decisions(entry)
+    for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up]:
         with _keep_previous(f"#{number} の決めることを質問にできない"):
             world.ask_decision(main, number, condition)
 
@@ -335,12 +338,14 @@ def drop_closed(entry: dict[str, Any]) -> None:
     流さないので、判断の材料にも残さない（題の行も外す。#6313）。流すのをやめた種類から戻した Issue も、閉じていればここで外れる（#6322）。"""
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
     held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]}
+    held |= {e["issue"] for e in entry[ESCALATED]}  # オーガナイザーへ上げたものも、閉じれば外す（#6488）
     gone = closed & held
     if not gone:
         return
     entry["queue"] = [n for n in entry["queue"] if n not in gone]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in gone]
     entry["asks"] = [a for a in entry["asks"] if a["issue"] not in gone]
+    entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed]
     entry[FACTS] = [f for f in entry[FACTS] if f["issue"] not in gone]
 
 

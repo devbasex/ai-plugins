@@ -1,4 +1,5 @@
-"""`ndf supervisor` の決めるだけの条件: 本文の `decide:` の行を質問にして 1 回だけ出し、回答で Issue を変えて流す（#6437）。"""
+"""`ndf supervisor` の決めるだけの条件: レフェリーが決められずにオーガナイザーへ上げた `decide:` の行を質問にして 1 回だけ出し、
+回答で Issue を変えて流す（#6437・#6488）。"""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from typing import Any, Optional
 import pytest
 from ndf.core import places
 from ndf.domains.ask import store
-from ndf.domains.queue import decisions, notices, observe, plan, shape, start_waits, status
+from ndf.domains.queue import decisions, notices, observe, plan, referee, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
 
 from .test_queue_plan import Fake, _quick_rest  # noqa: F401 周の休みを短くする
@@ -51,10 +52,13 @@ class World(Fake):
 
 
 def _cycle(world: World, main: Path, entry: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """休みの読み直しのうち、回答を写す・条件待ちを読む・質問を出すを 1 回行う。"""
+    """休みの読み直しのうち、回答を写す・条件待ちを読む・質問を出すを 1 回行う。レフェリーは決めることをどれも決められずに上げたとする。"""
     entry = entry if entry is not None else {**shape.new_entry(), "authors": "all"}
     observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
     observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    for row in entry[shape.WAITS]:
+        for c in start_waits.decisions_of(row):
+            referee.escalate(entry, referee.DECIDE_KIND, row["issue"], c["text"], "指針と MVV で決まらない")
     observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type]
     return entry
 
@@ -77,7 +81,7 @@ def test_decide_の行は質問を_1_回だけ出し_選択肢と根拠のファ
     assert entry["queue"] == [] and start_waits.decisions_of(entry[shape.WAITS][0])
 
 
-def test_status_は決めることの残る_Issue_を質問にして回答の仕方を添え_質問として知らせる(
+def test_status_はオーガナイザーへ上げた決めることを回答の仕方と一緒に出し_人へは知らせない(
     main: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = World(f"{BODY}- human: 実機で見る\n")
@@ -89,10 +93,10 @@ def test_status_は決めることの残る_Issue_を質問にして回答の仕
     got = status.state_result("queue", main, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
     (item,) = [i for i in got["items"] if i["kind"] == "issue"]
-    assert (item["name"], item["result"], item["asks"]) == ("#123", "asking", [asked["id"]])  # 指す質問の ID を項目に持つ（#6475）
+    assert (item["name"], item["result"], item["asks"]) == ("#123", "escalated", [asked["id"]])  # 指す質問の ID を項目に持つ（#6475）
     assert f"ndf ask answer {asked['id']} --option {decisions.APPROVE}" in item["reason"]
     kinds = [n[2] for n in notices._repo_notices(str(main), entry)]
-    assert kinds == ["question", "human_work"]
+    assert kinds == ["human_work"]  # 決めることは人へ直に流さない（#6488）
 
 
 def test_承認すると行にチェックを付けて回答を進行に書き_そのサイクルで流す(main: Path) -> None:
@@ -177,7 +181,7 @@ def test_同じ設計の承認を古い形と新しい形で書いても_質問�
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
     got = status.state_result("queue", main, None)
     (item,) = [i for i in got["items"] if i["kind"] == "issue"]
-    assert (item["result"], item["asks"]) == ("asking", [asked["id"]])
+    assert (item["result"], item["asks"]) == ("escalated", [asked["id"]])  # 設計の承認はレフェリーが決めず、オーガナイザーへ上げる（#6488）
 
 
 def test_古い形の行で出した承認待ちの質問は新しい形の行の質問と読み_出し直さず_回答で行にチェックを付ける(main: Path) -> None:

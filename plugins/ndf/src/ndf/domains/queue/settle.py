@@ -35,7 +35,7 @@
 
 子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答してもキューへ入れない（#6127）。
 
-バージョンを出す扱いは `settle_release` にある。
+バージョンを出す扱いは `settle_release` にある。止まった Issue・条件待ちの `decide:` と `human:` の行の捌きは `referee` にある（#6488）。
 
 運用中のフェーズでは、判断の AI が閉じると回答した Issue を、人の要望が `#番号` で挙げていなければ閉じず、根拠を添えて人に問う（#6013）。
 """
@@ -45,7 +45,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ndf.domains.queue import improve, wish_runs
+from ndf.domains.queue import improve, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
@@ -301,8 +301,10 @@ def settle_answer(
     """判断の回答を実行して計画へ写し、失敗の理由を返す。`wishes` はこの判断に届いた、このリポジトリへの人の要望。
 
     要望が `#番号` で挙げて流すと頼んだ Issue は、判断がキューへ入れなくてもキューの先頭へ足す（#6486）。"""
-    answer = wish_runs.with_requested(judged["answer"], wishes)
     errors: list[str] = []
+    # 止まった Issue はレフェリーが捌き、流す・閉じる・追記・依存を回答の項目にして同じ口で行う（#6488）
+    answer = referee.settle_stuck(world, main, entry, wish_runs.with_requested(judged["answer"], wishes), wishes, errors)
+    judged = {**judged, "answer": answer}
     running = set(entry["running"])
     entry.setdefault(UNBLOCK, [])
     named_before = named_in_plan(entry)
@@ -348,4 +350,5 @@ def settle_answer(
     entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
     _keep_named(entry, named_before, answer, wishes)
     improve.settle_improvements(world, main, entry, judged, errors)
+    referee.settle_lines(world, main, entry, answer, errors)
     return errors

@@ -3,7 +3,8 @@
 まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）には、待っている理由を種類の値で `waits` に並べる。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。決めるだけの `decide:` の行が残れば、人の作業より先に
-質問（`asking`。reason は決めることと回答の仕方）として出す（#6437）。
+レフェリーが決めるのを待つ条件待ち（`waiting_on`）として出し、レフェリーが決められずにオーガナイザーへ上げた行は、オーガナイザーへ上げたもの
+（`escalated`。reason は決めることと回答の仕方）として出す（#6437・#6488）。直らずにオーガナイザーへ上げた止まりも `escalated` で出す。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
 記録が古いままなら、待っている相手でなく固まっていることと最後に工程を記録した時刻を出す（#6424）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
@@ -23,7 +24,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import verify, window
-from ndf.domains.queue import concurrency, decisions, plan, priority, run_progress, scope, start_waits, stocktake, verify_cycle
+from ndf.domains.queue import concurrency, decisions, plan, priority, referee, run_progress, scope, start_waits, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
@@ -33,6 +34,7 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     APPROVED,
     BASE_RED,
+    ESCALATED,
     FACTS,
     FACTS_AT,
     FAILED,
@@ -46,6 +48,7 @@ from ndf.domains.queue.shape import (
     VERIFYING,
     WAITING,
     WAITS,
+    escalated_rows,
     initial,
     locked_issues,
     new_entry,
@@ -157,7 +160,13 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
     waiting = waiting_issues(entry)  # 条件待ちの Issue は、確かめ待ちと重ねて出さない
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING] if v["issue"] not in waiting]  # 確かめ待ち: reason は残りの条件
-    rows += [_waiting_item(w, asked) for w in entry[WAITS]]
+    up = referee.escalated_decisions(entry)
+    rows += [_waiting_item(w, asked, up) for w in entry[WAITS]]
+    rows += [
+        (ESCALATED, e["issue"], f"止まりが直らない（{e['what']}）: {e['reason']}")
+        for e in escalated_rows(entry)
+        if e["kind"] == referee.STUCK_KIND
+    ]
     rows += [("locked", lk["issue"], _holder_text(lk)) for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
     rows += [("answered", a["issue"], "承認した" if a["approved"] else f"却下した: {a['reason']}") for a in entry[ANSWERS]]
@@ -174,11 +183,14 @@ def _decision_questions(main: str, entry: Mapping[str, Any]) -> dict[decisions.K
         return {}
 
 
-def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> tuple[str, int, str]:
-    """本文の着手の条件が揃うのを待つ Issue 1 件の（項目の result・番号・理由）。決めることが残れば質問にして決めることと回答の仕方を、
-    人の作業が残れば人がすることを理由にする。"""
-    if start_waits.decisions_of(row):
-        return "asking", row["issue"], f"決めることを待つ: {decisions.decisions_text(row, asked)}"
+def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]], up: set[decisions.Key]) -> tuple[str, int, str]:
+    """本文の着手の条件が揃うのを待つ Issue 1 件の（項目の result・番号・理由）。決めることが残れば、オーガナイザーへ上げた（`up`）なら
+    決めることと回答の仕方を、まだならレフェリーが決めるのを待つことを、人の作業が残れば人がすることを理由にする。"""
+    found = start_waits.decisions_of(row)
+    if any((row["issue"], c["text"]) in up for c in found):
+        return ESCALATED, row["issue"], f"レフェリーが決められなかった: {decisions.decisions_text(row, asked)}"
+    if found:
+        return WAITING_ON, row["issue"], f"レフェリーが決めるのを待つ: {' / '.join(c['text'] for c in found)}"
     if start_waits.human_work_of(row):
         return HUMAN_WORK, row["issue"], start_waits.human_work_text(row)
     return WAITING_ON, row["issue"], f"着手の条件が揃うのを待つ: {start_waits.wait_text(row)}"
@@ -220,7 +232,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     stopped_now = emergency_stops(main, entry)
     for item in items:
         item["title"] = titles.get(item["name"])
-        if item["result"] == "asking" and asks.get(item["name"]):
+        if item["result"] in ("asking", ESCALATED) and asks.get(item["name"]):
             item["asks"] = asks[item["name"]]
         if item["result"] == "running" and item["name"] in merging:
             item["reason"] = merging[item["name"]]

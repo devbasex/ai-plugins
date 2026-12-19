@@ -53,7 +53,7 @@ def _steady(reason: Optional[str]) -> Optional[str]:
     return reason
 
 
-def _same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
+def same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
     """失敗の種類（同じ工程・実行ごとに変わる値を除いて同じ理由）。"""
     return f"{step}: {_steady(reason)}"
 
@@ -62,7 +62,7 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
     """止まりを種類ごとに数え、`queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
     if reason is not None and reason.startswith(_PER_ISSUE):
         return []
-    kind = _same_failure_key(step, reason)
+    kind = same_failure_key(step, reason)
     repeated = entry[REPEATED]
     for item in repeated:
         if item["kind"] == kind:  # 流すのをやめた種類: 止まった Issue を加える
@@ -125,5 +125,5 @@ def _requeue(entry: dict[str, Any], freed: set[int]) -> None:
 def forget_user_stops(entry: dict[str, Any]) -> None:
     """人の `ndf run --stop` による止まりを、失敗の数と流すのをやめた種類から外す。人が意図して止めたのでキューへは戻さず、
     判断が入れたときに流す（#6017）。"""
-    entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not kind.endswith(_same_failure_key("", halt.REASON))}
+    entry[FAILURES] = {kind: stops for kind, stops in entry[FAILURES].items() if not kind.endswith(same_failure_key("", halt.REASON))}
     entry[REPEATED] = [r for r in entry[REPEATED] if r["reason"] != halt.REASON]
