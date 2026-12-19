@@ -1,0 +1,60 @@
+{
+  "summary": "オーガナイザー（セッションの対話の AI）が使うコマンドの目録（#6510）。commands は名前ごとに、何のときに（when）・何を打つか（command）・打たない場面（avoid。無ければ null）・出す窓口（window。cli か screen。どちらでも出すなら null）・使う時機を知らせる出来事（events）を持つ。events は出来事の語ごとに、会話へ添える 1 行の頭の文（head）と、ndf supervisor の結果での見分け方（items の行の result が result で、with があればその欄を持つ。metric は metrics のその値が空でない）を持つ。セッションの始めに hook がこの表を会話へ入れ、出来事が届いたら hook がその出来事の行のコマンドを 1 行で添える。プロジェクトと画面に固有の手段は設定 organizer.commands で足し、同じ名前の行は置き換える",
+  "events": {
+    "approval": {"head": "承認ゲートが出た", "result": "asking", "with": "approval"},
+    "escalated": {"head": "レフェリーが対処を頼んだ（会話に対処を頼む）", "result": "escalated"},
+    "human_work": {"head": "人の作業（human: の行）が増えた", "result": "human_work"},
+    "newer_version": {"head": "NDF の新しいバージョンが出て計画が止まった", "metric": "newer_version"}
+  },
+  "commands": {
+    "plan": {
+      "when": "開いている Issue を流し続ける計画を始める・止まった計画を回し直す",
+      "command": "ndf supervisor --detach",
+      "avoid": null,
+      "window": null,
+      "events": ["newer_version"]
+    },
+    "status": {
+      "when": "計画・実行・承認待ち・人の作業の状態を読む",
+      "command": "ndf supervisor --status",
+      "avoid": null,
+      "window": null,
+      "events": ["approval", "escalated", "human_work"]
+    },
+    "wish": {
+      "when": "人の要望・決めることの回答・人の作業が済んだことを計画へ渡す",
+      "command": "ndf supervisor --ask \"<要望>\"",
+      "avoid": "人に聞かずに決めることへ回答する",
+      "window": null,
+      "events": ["escalated", "human_work"]
+    },
+    "approve": {
+      "when": "人が承認すると回答した後に、その承認を渡す（却下は --reject <対象> --head <先頭> --reason <理由>）",
+      "command": "ndf supervisor --approve <対象> --head <先頭>",
+      "avoid": "人の回答の前。AI の判断で本番へのマージ・版上げを進める（ndf run --approve・ndf run --release <幅> --approve も同じ）",
+      "window": "cli",
+      "events": ["approval"]
+    },
+    "run": {
+      "when": "計画を回していないときに、決まった Issue をすぐに進める",
+      "command": "ndf run <番号>",
+      "avoid": "計画が回っている間に、計画にある Issue を流す",
+      "window": null,
+      "events": []
+    },
+    "questions": {
+      "when": "回答を待つ質問を読む",
+      "command": "ndf ask list",
+      "avoid": null,
+      "window": null,
+      "events": []
+    },
+    "verify": {
+      "when": "確かめの Issue を手で流す（ふだんは ndf supervisor が流す）",
+      "command": "ndf verify <番号>",
+      "avoid": "計画が回っている間",
+      "window": null,
+      "events": []
+    }
+  }
+}

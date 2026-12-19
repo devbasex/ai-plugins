@@ -21,6 +21,7 @@ ndf run --fix fix/button-gap --body-file story.md   # 起票せずに即時修�
 - バージョンを出すのは `ndf run --release <patch|minor|major>` で、Issue の番号と一緒に渡せばマージの後に出す。版上げの PR の承認は `ndf run --release <幅> --approve` で渡す
 - `ndf supervisor` を打った会話が計画の窓口になる。中継の下（環境変数 `NDF_RELAY_REWAKE` が `1`）の窓口の会話では、会話が止まるたびに Stop の hook が `ndf supervisor --wait` を張り、事象か約 30 分で `【ndf-queue】` で始まる起床の文に結果を載せて会話を起床させる。**`--wait` を自分では張らず、起床のたびに要約を利用者へ短く報告する**
 - 中継の外では、`ndf supervisor --detach` の後に結果の `next`（`ndf supervisor --wait`）を Bash の `run_in_background`（`timeout` は 2400000）で打つ。知らせる事象が出るか約 30 分で戻るので、**戻るたびに要約を利用者へ短く報告し、結果の `next` を同じ形で実行する**。`next` が無ければスーパーバイザーが居ないので、利用者へ伝えて回し直す
+- **オーガナイザーの目録は [organizer-commands.json](organizer-commands.json) が持つ。** 何のときに・何を打つか・打たない場面の表で、セッションの始めに hook が `【ndf-organizer】` で始まる文で会話へ入れる。承認ゲート・レフェリーの対処の頼み・人の作業（`human:`）・NDF の新しいバージョンが `ndf supervisor` の結果に出ると、hook が使うコマンドを同じ頭で 1 行ずつ添えるので、その行のコマンドを使う。プロジェクトと画面に固有の手段は設定 `organizer.commands` で足す
 - スクリプトが求める承認のほかに人へ聞くのは、検証用の環境の外に残る取り返しのつかない操作の直前だけである
 
 ## 即時修正

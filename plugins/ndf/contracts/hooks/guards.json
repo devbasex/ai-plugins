@@ -180,6 +180,20 @@
       "fail_closed": false
     },
     {
+      "name": "organizer",
+      "summary": "SessionStart（再開を除く）でオーガナイザーの目録（skills/development-workflow/organizer-commands.json と設定 organizer.commands）を会話へ入れ、PostToolUse の Bash で ndf supervisor の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、使うコマンドを出来事ごとに 1 行で添える（#6510）",
+      "module": "ndf.domains.hooks.guards.organizer",
+      "events": ["SessionStart", "PostToolUse"],
+      "tools": [],
+      "order": 80,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "ask-forward",
       "summary": "AskUserQuestion を中継へのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/ndf/detail/hooks.md の「決めたことと理由」・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。区分の接頭辞を params に持つ",
       "module": "ndf.domains.hooks.guards.ask",

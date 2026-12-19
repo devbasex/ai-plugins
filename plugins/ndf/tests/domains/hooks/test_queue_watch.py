@@ -176,6 +176,23 @@ def test_gone_result_is_still_handed_after_the_window_closed(world, monkeypatch,
     assert code == 2 and '"woke_by": "gone"' in err
 
 
+def test_wake_adds_the_command_line_for_an_event(world, monkeypatch, tmp_path):
+    """`--wait` の結果に承認ゲートが出たら、起床の文にオーガナイザーの目録のコマンドを 1 行で添える（#6510）。"""
+    window.claim(world["folder"], SID, tmp_path, 4)
+    got = json.loads(result_of(5))
+    got["items"] = [{"kind": "issue", "name": "#1", "result": "asking", "approval": {"pr": "https://github.com/o/r/pull/2"}}]
+    use_wait(monkeypatch, FakeWait(json.dumps(got)))
+    code, err = stop(world)
+    assert code == 2
+    assert err.splitlines()[-1].startswith("【ndf-organizer】承認ゲートが出た: `ndf supervisor --status`")
+
+
+def test_wake_without_an_event_adds_no_command_line(world, monkeypatch, tmp_path):
+    window.claim(world["folder"], SID, tmp_path, 4)
+    use_wait(monkeypatch, FakeWait(result_of(5)))
+    assert "【ndf-organizer】" not in stop(world)[1]
+
+
 @pytest.mark.parametrize("name", ["supervisor", "queue"])  # 旧い名前は前のバージョンが張った待ち（#6327）
 def test_own_background_wait_prevents_a_second_wait(world, monkeypatch, tmp_path, name):
     window.claim(world["folder"], SID, tmp_path, 0)
