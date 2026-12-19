@@ -1,6 +1,6 @@
 """指標の測定（`codemetrics`）: ツールの出力の読み取り・言語の分け・測れない理由（#1319 の test_code_metrics*.py を戻したもの）。
 
-ツール（lizard・jscpd・vulture）は偽物に置き換える。出力の形は 2026-12-14 に固定したバージョンの実物で確かめた。
+ツール（lizard・jscpd・vulture）は偽物に置き換える。出力の形は 2026-12-14 のバージョンの実物で確かめた（今はバージョンを固定せず最新を使う。#6507）。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pathlib import Path
 args = sys.argv[1:]
 name = next(n for n in ("lizard", "jscpd", "vulture") if any(a.startswith(n) for a in args))
 mode = os.environ.get("FAKE_" + name.upper(), "")
-if mode == "fail":
+if mode == "fail" or (mode == "offline-only" and "--offline" not in args):
     sys.exit("boom")
 if mode == "garbage":
     print("not,a csv")
@@ -89,6 +89,17 @@ def test_ツールが落ちても_読めなくても_遅くても_理由を残�
     found = measure(SAMPLES)
     assert found.functions == () and found.gaps_of("complexity") == {(lang, reason) for lang in ("python", "typescript", "php")}
     assert found.files
+
+
+def test_最新を取れずにツールが落ちても_手元のキャッシュのバージョンで測り直す(tools: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6507: 偽のランナーは `--offline` が無いと落ちる（最新を取れない）。測定は止まらず、同じ指標がそろう。"""
+    expected = measure(SAMPLES)
+    for name in ("LIZARD", "JSCPD", "VULTURE"):
+        monkeypatch.setenv(f"FAKE_{name}", "offline-only")
+    found = measure(SAMPLES)
+    assert found == expected
+    assert found.gaps_of("complexity") == set() == found.gaps_of("clones")
+    assert [u.text for u in found.unused] == ["`src/a.py:1` の `a`"]
 
 
 def test_ランナーが無ければ_tool_missing_で_重複の塊は自前で場所まで測る() -> None:

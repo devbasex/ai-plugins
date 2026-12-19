@@ -2369,7 +2369,7 @@
           "items": {
             "$ref": "#/$defs/RepoRelativePath"
           },
-          "description": "UV_VERSION=・UV_INSTALLER_SHA256= の行を配るコントラクトの uv の設定と突き合わせるランチャーの一覧。無ければ突き合わせない"
+          "description": "UV_VERSION=・UV_INSTALLER_SHA256= の行で uv のバージョンを固定していないかを確かめるランチャーの一覧（uv は常に最新を使う）。無ければ確かめない"
         }
       }
     },

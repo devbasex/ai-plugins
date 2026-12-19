@@ -3,7 +3,6 @@
 
     python3 scripts/plugin-deps.py targets [--root <リポジトリ>]
     python3 scripts/plugin-deps.py holds   [--root <リポジトリ>]
-    python3 scripts/plugin-deps.py uv-pin  [--root <リポジトリ>]
     python3 scripts/plugin-deps.py affected --base <rev> --head <rev> [--repo <r> --pr <番号> --head-sha <sha>] [--out <パス>]
     python3 scripts/plugin-deps.py post-affected --data <パス> --repo <r> --pr <番号か空> --head-sha <sha>
     uv run --frozen --project . python scripts/plugin-deps.py report [--root <リポジトリ>]
@@ -18,8 +17,6 @@
   除き、種類（uv・npm）とディレクトリの組を並べる（不変条件 I9）
 - `holds`: `.github/renovate.json` の固定と対象の外の規則から、種類・相手・制約・見直す日・理由の 5 つの欄を読む
   （決定 5・不変条件 I3）
-- `uv-pin`: `UV_VERSION` のインストーラを 1 回だけ取得して sha256 を計算し、`plugins/ndf/bin/ndf` と
-  `scripts/lib/ndf_wrappers.py` の `UV_INSTALLER_SHA256` を同じ値に書き直す（決定 12。Renovate の規則 10 が打つ）
 - `affected`: 2 つのコミットの lock の差分から、変わったパッケージ・使うモジュール・そのテスト・推移的な依存の親を
   並べた一覧のデータを `--out` へ書く（決定 10）。GitHub へは書かない。`tomllib` を使うので Python 3.11 以上で打つ
 - `post-affected`: 既定のブランチのコードで一覧のデータの PR 番号と head の SHA を確かめ、目印のコメントを作る・
@@ -28,7 +25,7 @@
   Issue を作る・書き直す・閉じる（決定 9・不変条件 I2・I11。packaging を使うので根の uv の環境で打つ）
 - `action-pins`: `base` と `head` の差分で足した `.github/workflows/` の外部の Action の `uses:` の行ごとに、注記のタグが指す
   コミット（注記つきのタグは指す先まで辿る）が行の SHA と同じかを確かめる（決定 13・不変条件 I10）
-- `age`: `--base` と `--head` の差分で入った版（lock の各パッケージ・`UV_VERSION`・Renovate の版）と `--renovate-version` の版の
+- `age`: `--base` と `--head` の差分で入った版（lock の各パッケージ・Renovate の版）と `--renovate-version` の版の
   公開日を読み、公開から 7 日に満たないか公開日が読めないものを拒む。脆弱性の例外の規則（規則 12）の組だけを通す
   （#3370 の受け入れ条件 6・不変条件 I1・決定 2・6・9）
 - `cli-help`: `plugins/ndf/contracts/domains/cli-floors.json` の `help` の見本の引数が、CLI の `--help` の出力にあるかを
@@ -53,7 +50,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import hashlib
 import json
 import os
 import re
@@ -85,14 +81,6 @@ LOCKS = {"uv.lock": "uv", "package-lock.json": "npm"}
 # 固定と対象の外の規則の description の 5 行（決定 5。この順で持つ）
 HOLD_FIELDS = (("kind", "種類"), ("partner", "相手"), ("constraint", "制約"), ("review", "見直す日"), ("reason", "理由"))
 HOLD_KINDS = ("相手の制約", "自分の非互換", "対象の外", "プレリリースを選ぶ", "脆弱性の例外")
-
-# UV_VERSION とインストーラの sha256 を持つ 2 か所（決定 12）
-UV_PIN_FILES = ("plugins/ndf/bin/ndf", "scripts/lib/ndf_wrappers.py")
-UV_INSTALLER_URL = "https://astral.sh/uv/{version}/install.sh"
-UV_VERSION_RE = re.compile(r'^(UV_VERSION *= *")([0-9.]+)(")', re.M)
-UV_SHA_RE = re.compile(r'^(UV_INSTALLER_SHA256 *= *")([0-9a-f]{64})(")', re.M)
-# plugins/ndf/bin/ndf のハッシュの注記が名指すインストーラの版
-UV_SHA_NOTE_RE = re.compile(r"(releases/download/)([0-9.]+)(/uv-installer\.sh の sha256)")
 
 
 class FetchError(Exception):
@@ -272,52 +260,6 @@ def dashboard_lines(holds: list[Hold]) -> list[str]:
             head = f"{name} {h.version}" if h.version else name
             lines.append(f"- 固定: {head}（{h.kind}・相手 {h.partner}・見直す日 {h.review.isoformat()}）")
     return lines
-
-
-# --- UV_VERSION とインストーラの sha256 ---
-
-
-def uv_pins(root: Path) -> dict[str, tuple[str, str]]:
-    """2 か所の `UV_VERSION` と `UV_INSTALLER_SHA256` の組を読む。1 か所に 1 つずつ無ければ Stop。"""
-    out = {}
-    for rel in UV_PIN_FILES:
-        try:
-            text = (root / rel).read_text(encoding="utf-8")
-        except FileNotFoundError as e:
-            raise Stop("config_broken", f"{rel} が無い") from e
-        versions = UV_VERSION_RE.findall(text)
-        shas = UV_SHA_RE.findall(text)
-        if len(versions) != 1 or len(shas) != 1:
-            raise Stop("config_broken", f"{rel} の UV_VERSION と UV_INSTALLER_SHA256 が 1 つずつでない")
-        out[rel] = (versions[0][1], shas[0][1])
-    return out
-
-
-def uv_pin(root: Path, fetch: Fetch) -> Result:
-    """インストーラを 1 回だけ取得して sha256 を計算し、2 か所を同じ版とハッシュに書き直す（決定 12）。"""
-    pins = uv_pins(root)
-    versions = {v for v, _ in pins.values()}
-    if len(versions) != 1:
-        raise Stop("config_broken", "2 か所の UV_VERSION が違う", [{"path": p, "version": v} for p, (v, _) in pins.items()])
-    version = versions.pop()
-    url = UV_INSTALLER_URL.format(version=version)
-    try:
-        body = fetch(url)
-    except FetchError as e:
-        raise Stop("transient", f"uv {version} のインストーラを取得できない（どちらのファイルも書き換えない）: {e}") from e
-    sha = hashlib.sha256(body).hexdigest()
-    items = [{"url": url, "version": version, "sha256": sha}]
-    if all(s == sha for _, s in pins.values()):
-        return Result("ok", f"uv {version} のインストーラの sha256 は 2 か所とも同じで、書き換えない", items)
-    texts = {}
-    for rel in UV_PIN_FILES:
-        text = (root / rel).read_text(encoding="utf-8")
-        text = UV_SHA_RE.sub(lambda m: m.group(1) + sha + m.group(3), text)
-        text = UV_SHA_NOTE_RE.sub(lambda m: m.group(1) + version + m.group(3), text)
-        texts[rel] = text
-    for rel, text in texts.items():
-        (root / rel).write_text(text, encoding="utf-8")
-    return Result("ok", f"uv {version} のインストーラの sha256 を 2 か所へ書いた", items)
 
 
 # --- 確かめるテストの一覧（affected・post-affected。決定 10） ---
@@ -1314,7 +1256,7 @@ class NewVersion:
     registry: str  # pypi・npm。公開日を持つ取得元の外（git・URL など）は ""
     name: str
     version: str
-    where: str  # 入った場所（lock・UV_VERSION のファイル・.github/renovate-version・--renovate-version）
+    where: str  # 入った場所（lock・.github/renovate-version・--renovate-version）
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -1392,14 +1334,13 @@ def renovate_release(version: str, where: str) -> NewVersion:
 def changed_releases(root: Path, base: str, head: str) -> list[NewVersion]:
     """`base` から `head` で新しく入った版。
 
-    差分のパスを 1 回で取り、lock・UV_VERSION の 2 か所・Renovate の版のファイルのどれも変わっていなければ、設定も
+    差分のパスを 1 回で取り、lock・Renovate の版のファイルのどれも変わっていなければ、設定も
     ファイルも読まずに空で返す。lock の対象の外（`ignorePaths`。I9）は PR の設定でなく宛先の設定から読み、差分で
     足したか変えた lock は宛先にまだ無くても対象にする（同じ PR で対象の外へ移して 7 日を逃れられない）。
     """
     paths = diff_paths(root, base, head)
     locks = [rel for rel in paths if rel.rsplit("/", 1)[-1] in LOCKS]
-    pins = [rel for rel in UV_PIN_FILES if rel in paths]
-    if not (locks or pins or RENOVATE_VERSION_FILE in paths):
+    if not (locks or RENOVATE_VERSION_FILE in paths):
         return []
     out: list[NewVersion] = []
     if locks:
@@ -1414,13 +1355,6 @@ def changed_releases(root: Path, base: str, head: str) -> list[NewVersion]:
             read = readers[LOCKS[lock.rsplit("/", 1)[-1]]]
             before = {r.key for r in read(old, f"{base}:{lock}")} if old is not None else set()
             out += [r for r in read(new, lock) if r.key not in before]
-    for rel in pins:
-        old, new = git_show(root, base, rel), git_show(root, head, rel)
-        if new is None or old == new:
-            continue
-        before = {m[1] for m in UV_VERSION_RE.findall(old or "")}
-        # Renovate は GitHub の releases から拾うが、公開日は同じ版の PyPI の uv で読む（未認証の API の上限を避ける）
-        out += [NewVersion("pypi", "uv", m[1], rel) for m in UV_VERSION_RE.findall(new) if m[1] not in before]
     if RENOVATE_VERSION_FILE in paths:
         old, new = git_show(root, base, RENOVATE_VERSION_FILE), git_show(root, head, RENOVATE_VERSION_FILE)
         if new is not None and new.strip() != (old or "").strip():
@@ -1491,7 +1425,7 @@ def age(
     脆弱性の例外の規則（規則 12）と同じパッケージと版の組だけを 7 日の外として通す。例外と lock の対象の外は、
     差分を見るときは宛先（`base`）の設定から、`renovate_version` だけのときは `config_ref`（省けば `root` の作業ツリー）の
     設定から読む。`config_ref` は差分を読まずに宛先の設定だけを使う指定で、Renovate の設定の検証が版だけを確かめるのに使う
-    （lock と `UV_VERSION` の差分は必須の検査の側で見る）。結果の `items` の `verdict` は `ok`・`exception`・`too_new`・`no_date` のどれか。
+    （lock の差分は必須の検査の側で見る）。結果の `items` の `verdict` は `ok`・`exception`・`too_new`・`no_date` のどれか。
     """
     if (base is None) != (head is None):
         raise Stop("invalid", "--base と --head は 2 つそろえて渡す")
@@ -1762,7 +1696,7 @@ def _artifacts_verdict(prs: list[int], head: str, bot: str, gh: Gh) -> Result:
         return Result("ok", f"{where}: {ARTIFACTS_CONTEXT} は {bot} の書いた success", [{**item, "state": "success"}])
     if latest.get("state") == "pending":
         raise _gate_stop(f"{where}: {ARTIFACTS_CONTEXT} が保留", "pending", item)
-    raise _gate_stop(f"{where}: {ARTIFACTS_CONTEXT} が {latest.get('state')}（解決できない上げ方か uv-pin の失敗）", "failure", item)
+    raise _gate_stop(f"{where}: {ARTIFACTS_CONTEXT} が {latest.get('state')}（解決できない上げ方か上げた後の作業の失敗）", "failure", item)
 
 
 def renovate_gate(prs: list[int], head: str, bot: str, gh: Gh) -> Result:
@@ -1951,10 +1885,6 @@ def cmd_holds(args: argparse.Namespace, deps: Deps) -> Result:
     return Result("ok", f"固定と対象の外の規則は {len(holds)} 個", items)
 
 
-def cmd_uv_pin(args: argparse.Namespace, deps: Deps) -> Result:
-    return uv_pin(args.root, deps.fetch)
-
-
 def cmd_affected(args: argparse.Namespace, deps: Deps) -> Result:
     return affected(args.root, args.base, args.head, pr=args.pr, head_sha=args.head_sha, repo=args.repo, gh=deps.gh, out=args.out)
 
@@ -2080,7 +2010,6 @@ def add_age(p: argparse.ArgumentParser) -> None:
 COMMANDS: dict[str, tuple[Callable[[argparse.ArgumentParser], None], Callable[[argparse.Namespace, Deps], Result]]] = {
     "targets": (add_root, cmd_targets),
     "holds": (add_root, cmd_holds),
-    "uv-pin": (add_root, cmd_uv_pin),
     "affected": (add_affected, cmd_affected),
     "post-affected": (add_post_affected, cmd_post_affected),
     "report": (add_root, cmd_report),

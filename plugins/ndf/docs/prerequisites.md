@@ -14,7 +14,7 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 | git | 作業場所（worktree）・差分・マージ。どの工程も使う | 2.38（cross-review とリリースの組み立てが `merge-tree --write-tree` を使う） | OS のパッケージ管理（`brew install git`・`apt install git`） |
 | gh（GitHub CLI） | Pull Request・Issue・CI の結果の読み書き。GitHub の token もここから得る | 2.50.0（手順書（Skill）が CI の結果を `gh pr checks --json` で読む。`--json` は 2.50.0 から） | `brew install gh` などの後に `gh auth login` |
 | claude（Claude Code） | NDF を動かす本体。工程の中で起動する会話とレビュー役も claude | 2.1.268（cross-review の claude の席は 2.1.316） | Claude Code の公式の手順 |
-| uv | NDF の Python の環境を作って動かす。無ければ NDF の起動が curl で 0.13.7 を入れる | 記載なし | `curl -LsSf https://astral.sh/uv/install.sh \| sh` か `brew install uv` |
+| uv | NDF の Python の環境を作って動かす。無ければ NDF の起動が curl で最新を入れ、1 日ごとに入れ直す | 記載なし | `curl -LsSf https://astral.sh/uv/install.sh \| sh` か `brew install uv` |
 | python3 | NDF は 3.11 以上で動く（uv が用意する）。hook は、NDF の環境が無いときにシステムの python3 で動く。古くて読めないときは、何も出さずに通る（hook の働きは無い） | 3.11 | uv が入れるので、多くは別に入れる必要がない |
 | jq | 手順書（Skill）が JSON の結果と設定を読む。ステータスライン | 記載なし | `brew install jq`・`apt install jq` |
 | sed・curl・bash | 手順書と起動のスクリプトが使う。curl は uv が無いときの取得にも使う | bash 3.2 で動くように書いてある | macOS と多くの Linux に最初から入っている |

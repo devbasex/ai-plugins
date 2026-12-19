@@ -1,14 +1,14 @@
-"""規則 toolchain: 配る構成の設定と、リポジトリが Python と uv を指定する箇所の一致を確かめる（#3687 の受け入れ条件 3・4）。
+"""規則 toolchain: 配る構成の設定と、リポジトリが Python を指定する箇所の一致と、uv のバージョンを固定していないことを確かめる（#3687 の受け入れ条件 3・4、#6507）。
 
 配る構成の設定（`ndf.contracts.toolchain`）が NDF の動く条件を持ち、リポジトリの設定（`.ndf/project.json` の `toolchain`）が
 突き合わせる対象を挙げる。設定のキーごとに独立して効く。
 
 - `workflows`: ワークフローの `setup-python` が `python-version` を書き（`python-version-file` の参照先は読まない）、その値が
-  `python_ci`（下限を確かめるワークフローでは `python_compat.versions` も）に在り、`setup-uv` の `version` が uv のバージョンと同じで、
+  `python_ci`（下限を確かめるワークフローでは `python_compat.versions` も）に在り、`setup-uv` が `version` を書かないか `latest` で（uv は常に最新を使う）、
   `run` のコマンドが `setup-uv` 以外で uv を入れない（本文の全体を bash の構文木にし、制御構造の中のコマンドは見て、
   ヒアドキュメント・コメント・`echo` の引数は見ない）
 - `plugin_pyprojects`: `requires-python` が許す最も古い Python が、Python の下限の `.0`（`3.11` なら `3.11.0`）と同じ
-- `launchers`: ランチャーの `UV_VERSION=`・`UV_INSTALLER_SHA256=` の行が uv のバージョンとインストーラの sha256と同じ
+- `launchers`: ランチャーが `UV_VERSION=`・`UV_INSTALLER_SHA256=` の行で uv のバージョンを固定しない
 
 設定に `toolchain` が無ければ何も読まない（利用先のリポジトリは新しいキーを置くまで今までどおり）。
 """
@@ -33,6 +33,8 @@ from ndf.contracts import toolchain as contract
 
 RULE = __name__.rsplit(".", 1)[-1]
 SETUP_UV = "astral-sh/setup-uv"
+# setup-uv の version のうち、バージョンを固定しない値（書かないのと同じ）
+UV_LATEST = "latest"
 SETUP_PYTHON = "actions/setup-python"
 # `run` のコマンドで uv の導入とみなす形: `pip`・`pip3`・`python -m pip`・`pipx` の `install` の引数の uv の要求と、
 # `curl`・`wget` での astral.sh/uv の取得
@@ -252,8 +254,6 @@ class _Checker:
         self.summary = rules[RULE]["summary"]
         self.settings = settings
         try:
-            self.uv = contract.uv_version()
-            self.digest = contract.uv_installer_sha256()
             self.floor = contract.python_floor()
         except contract.ToolchainError as exc:
             raise CheckError(str(exc)) from exc
@@ -284,10 +284,10 @@ class _Checker:
         return self._setup_uv(rel, tool) if tool.action == SETUP_UV else self._setup_python(rel, tool, ok)
 
     def _setup_uv(self, rel: str, tool: ToolUse) -> list[Finding]:
-        if "version" not in tool.values:
-            return [self.finding(rel, tool.line, f"setup-uv に version（{self.uv}）が無い")]
+        if "version" not in tool.values or tool.values["version"][0] == UV_LATEST:
+            return []
         value, line = tool.values["version"]
-        return [] if value == self.uv else [self.finding(rel, line, f"setup-uv の version {value} が {self.uv} と違う")]
+        return [self.finding(rel, line, f"setup-uv の version {value} で uv のバージョンを固定している（書かずに最新を使う）")]
 
     def _setup_python(self, rel: str, tool: ToolUse, ok: set[str]) -> list[Finding]:
         if "python-version" not in tool.values:
@@ -322,15 +322,10 @@ class _Checker:
         return self.listed("launchers", self._launcher)
 
     def _launcher(self, rel: str, path: Path) -> list[Finding]:
-        want = {"UV_VERSION": self.uv, "UV_INSTALLER_SHA256": self.digest}
         seen = _launcher_lines(path)
-        found = []
-        for name, value in want.items():
-            if name not in seen:
-                found.append(self.finding(rel, 1, f"{name}= の行が無い"))
-            elif seen[name][0] != value:
-                found.append(self.finding(rel, seen[name][1], f"{name} が配る構成の設定の {value} と違う"))
-        return found
+        return [
+            self.finding(rel, line, f"{name}= の行で uv のバージョンを固定している（最新を入れる）") for name, (_, line) in seen.items()
+        ]
 
 
 def _launcher_lines(path: Path) -> dict[str, tuple[str, int]]:

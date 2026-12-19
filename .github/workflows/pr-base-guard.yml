@@ -23,7 +23,6 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: github.base_ref == github.event.repository.default_branch
         with:
-          version: 0.13.7
           enable-cache: true
           cache-dependency-glob: plugins/ndf/uv.lock
       - name: Check the branch this pull request came from

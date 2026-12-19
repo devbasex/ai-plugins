@@ -39,8 +39,8 @@ env:
   # Renovate の記録。コンテナの /tmp はホストの /tmp に重なる（renovatebot/github-action の docker-volumes の既定）。
   # Renovate は LOG_* の値を小文字にして読むので、パスは小文字だけで書く
   RENOVATE_LOG_FILE: /tmp/renovate-log/renovate.ndjson
-  # 本番の実行で許す postUpgradeTasks（規則 4 と 10）
-  ALLOWED_COMMANDS: '["^python3 scripts/plugin-deps\\.py uv-pin$", "^uv lock --project \\.$"]'
+  # 本番の実行で許す postUpgradeTasks（規則 4）
+  ALLOWED_COMMANDS: '["^uv lock --project \\.$"]'
   # 検証の実行の全体の設定（RENOVATE_FORCE）。force の packageRules は既存の規則を置き換えるので、この 2 行だけが残る
   VERIFY_FORCE_UNRESOLVABLE: >-
     {"branchPrefix": "renovate-verify/",

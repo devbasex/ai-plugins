@@ -41,8 +41,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.7
       - name: Report vulnerabilities and holds that can be released
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,7 +74,7 @@ jobs:
         run: |
           checker="$RUNNER_TEMP/plugin-deps.py"
           if git show HEAD^1:scripts/plugin-deps.py > "$checker" 2>/dev/null; then
-            # 確かめるのは実行する Renovate の版だけ（lock と UV_VERSION の差分は必須の Script structure の age が見る）。
+            # 確かめるのは実行する Renovate の版だけ（lock の差分は必須の Script structure の age が見る）。
             # --config-ref で、脆弱性の例外を PR の作業ツリーでなく宛先（HEAD^1）の設定から読む（同じ PR で版を例外にしない）
             python3 "$checker" age --root "$GITHUB_WORKSPACE" --config-ref HEAD^1 --renovate-version "$RENOVATE_VERSION"
             exit 0

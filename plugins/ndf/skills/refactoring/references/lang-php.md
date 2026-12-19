@@ -142,13 +142,13 @@ backed enum・`readonly`・first-class callable 構文がいずれも使えな�
 
 ## 指標の測定
 
-lizard 1.24.0 でバージョンを固定して測る。PHP の実行環境は要らない。読む指標は関数・メソッドごとの循環的複雑度（`CCN`。11 以上から
+lizard の最新で測る（バージョンを固定しない）。PHP の実行環境は要らない。読む指標は関数・メソッドごとの循環的複雑度（`CCN`。11 以上から
 分岐の多さを疑う）と関数の行数（`length`）、ファイルの行数（空行を除く）である。
-重複は jscpd（`jscpd@4.3.0`・最小 8 行）で探す。
+重複は jscpd（最新・最小 8 行）で探す。
 
 ```bash
-uvx --from lizard==1.24.0 lizard --csv src/*.php
-npx -y jscpd@4.3.0 src/*.php --no-gitignore --min-lines 8 --reporters json --output /tmp/jscpd
+uvx lizard --csv src/*.php
+npx -y jscpd src/*.php --no-gitignore --min-lines 8 --reporters json --output /tmp/jscpd
 ```
 
 ## 出典

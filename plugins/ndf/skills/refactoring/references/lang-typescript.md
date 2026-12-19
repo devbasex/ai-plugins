@@ -70,13 +70,13 @@ worker が要る。「反復の実行方式」表の「並行処理」と「並�
 
 ## 指標の測定
 
-lizard 1.24.0 でバージョンを固定して測る。`.ts` `.tsx` `.mts` を読み、パーサーのプラグインも設定も要らない。読む指標は関数ごとの
+lizard の最新で測る（バージョンを固定しない）。`.ts` `.tsx` `.mts` を読み、パーサーのプラグインも設定も要らない。読む指標は関数ごとの
 循環的複雑度（`CCN`。11 以上から分岐の多さを疑う）と関数の行数（`length`）、ファイルの行数（空行を除く）である。
-重複は jscpd（`jscpd@4.3.0`・最小 8 行）で探す。
+重複は jscpd（最新・最小 8 行）で探す。
 
 ```bash
-uvx --from lizard==1.24.0 lizard --csv src/*.ts
-npx -y jscpd@4.3.0 src/*.ts --no-gitignore --min-lines 8 --reporters json --output /tmp/jscpd
+uvx lizard --csv src/*.ts
+npx -y jscpd src/*.ts --no-gitignore --min-lines 8 --reporters json --output /tmp/jscpd
 ```
 
 ## 出典
