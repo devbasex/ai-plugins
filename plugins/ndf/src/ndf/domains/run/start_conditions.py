@@ -161,6 +161,26 @@ def typed(item: str) -> bool:
     return parsed is not None and text.startswith(f"{parsed['kind']}:")
 
 
+def with_design_pr(unmet: Iterable[str], pr: str) -> list[str]:
+    """満たせなかった受け入れ条件 `unmet` のうち、設計の PR へのリンクの無い設計の承認の行（`<この設計の PR の URL>` の置き換え記号の
+    ままの行など）を、設計の PR `pr` の 1 つの形の行にしたもの。ほかの行はそのまま（#6551）。リンクの無い行は `design_gate.pr_of` が
+    設計の承認と読まず、承認の質問が出ないためである。"""
+    filled = []
+    for item in unmet:
+        text = " ".join(item.split())
+        kind = _KIND.match(text)
+        head, rest = (None, text) if kind is None else (kind[1], kind[2].strip())
+        linkless = design_gate.asks(head, rest) and design_gate.pr_of(head, rest) is None
+        filled.append(design_gate.condition(pr) if linkless else item)
+    return filled
+
+
+def design_approvals(unmet: Iterable[str]) -> list[str]:
+    """満たせなかった受け入れ条件 `unmet` のうち、設計の承認の行（`decide: 設計の承認: <PR>` の 1 つの形。#6551）。"""
+    found = (condition_of(f"- {' '.join(u.split())}") for u in unmet)
+    return [c["text"] for c in found if c is not None and "design" in c]
+
+
 def _rendered(item: str) -> str:
     """条件の 1 行。種類の読めた行はそのまま、ほかは `human` の行にする。設計の承認は 1 つの形で書く（#6490）。"""
     text = " ".join(item.split())
