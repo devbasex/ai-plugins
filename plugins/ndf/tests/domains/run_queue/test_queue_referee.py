@@ -109,6 +109,57 @@ def test_手段のある環境で確かめられる_human_の行を_check_に書
     assert len(errors) == 1 and "production" in errors[0]
 
 
+def test_頭の_decide_の無い_condition_も条件待ちの行に当たり_決める_上げるのどちらも行われる(main: Path) -> None:
+    design = "decide: 設計の承認: https://github.com/devbasex/ai-plugins/pull/6559"
+    world = World(f"本文\n\n## 着手の条件\n\n- {DECIDE}\n- {design}\n")
+    entry = _entry(world, main)
+    decided = {"issue": 123, "condition": "通知の文面に英語も足すか", "choice": "足さない", "reason": "指針"}
+    undecided = {
+        "issue": 123,
+        "condition": "設計の承認: https://github.com/devbasex/ai-plugins/pull/6559",
+        "choice": None,
+        "reason": "人が承認する",
+    }
+    errors = _judge(world, main, entry, decide=[decided, undecided])
+    assert errors == [] and f"- [x] {DECIDE}（{decisions.DECIDED}: 足さない）" in world.issues.bodies[123]
+    assert [(e["what"], e["reason"]) for e in entry[shape.ESCALATED]] == [(design, "人が承認する")]
+    (asked,) = decisions.asked(str(main)).values()  # 設計の承認の質問が出る
+    assert asked["decide"] == {"issue": 123, "condition": design}
+
+
+def test_頭の_human_の無い_to_check_も同じ読み方で_human_の行に当たる(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {HUMAN}\n")
+    entry = _entry(world, main)
+    errors = _judge(
+        world, main, entry, to_check=[{"issue": 123, "condition": "検証環境の画面でボタンの色を見る", "environment": "staging"}]
+    )
+    conditions = start_conditions.read_conditions(world.issues.bodies[123])
+    assert errors == [] and [(c["kind"], c.get("environment")) for c in conditions] == [("check", "staging")]
+
+
+def test_当たる行が_1_つに決まらない回答は反映せず理由を残す(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {HUMAN}\n- 検証環境の画面でボタンの色を見る\n")
+    entry = _entry(world, main)
+    errors = _judge(world, main, entry, to_check=[{"issue": 123, "condition": HUMAN, "environment": "staging"}])
+    assert [c["kind"] for c in start_conditions.read_conditions(world.issues.bodies[123])] == ["human", "human"]
+    assert len(errors) == 1 and "1 つに決まらない" in errors[0]
+
+
+def test_反映できなかった_decide_の回答の行はオーガナイザーへ上げて質問にし_同じ失敗で上げ直さない(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DECIDE}\n")
+    entry = _entry(world, main)
+    wrong = {"issue": 123, "condition": "通知の文面", "choice": "足さない", "reason": "指針"}
+    errors = _judge(world, main, entry, decide=[wrong])
+    assert len(errors) == 1 and "通知の文面" in errors[0]
+    assert [(e["issue"], e["kind"], e["what"]) for e in entry[shape.ESCALATED]] == [(123, referee.DECIDE_KIND, DECIDE)]
+    (asked,) = decisions.asked(str(main)).values()  # 次の判断を待たずに、オーガナイザーが回答する質問が出る
+    assert asked["decide"] == {"issue": 123, "condition": DECIDE}
+    before = list(entry[shape.ESCALATED])
+    _judge(world, main, entry, decide=[wrong])  # 同じ失敗の回答をもう一度受けても重ねず、理由も変えない
+    assert entry[shape.ESCALATED] == before and len(decisions.asked(str(main))) == 1
+    assert "[x]" not in world.issues.bodies[123]
+
+
 class StuckWorld(Fake):
     """止まった Issue を捌く偽の外の口。起票は 900 から順に番号を返す。"""
 

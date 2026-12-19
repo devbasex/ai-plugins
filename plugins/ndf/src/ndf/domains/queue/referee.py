@@ -6,11 +6,12 @@ MVV を基準に決まった選択肢から選んで返し、このモジュー�
 
 | 回答の項目 | 捌き方 |
 | --- | --- |
-| `decide`（条件待ちの `decide:` の行） | 決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる |
+| `decide`（条件待ちの `decide:` の行） | 決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる。当たる行が 1 つに決まらない回答は反映せず、その Issue に残る行をオーガナイザーへ上げる（#6560） |
 | `to_check`（条件待ちの `human:` の行） | 設定の `verify.environments` にある環境で確かめられるなら、行を `check: <環境>:` に書き換える |
 | `stuck`（止まった Issue） | 種類ごとに 流し直す・分ける・起票する・閉じる。同じ止まりを `TRIES` 回捌いても直らなければ、捌かずにオーガナイザーへ上げる |
 | `stocktake`（棚卸しの人の判断待ち。#6505） | 前倒し・後ろ倒し・反映しないと決めたら、決めたことと理由を本文の `## 進行` に 1 行で残し、反映するなら番号を次の棚卸しへ渡す。やらない（閉じる）と決めたら人に問う。決まらなければ、前倒し・後ろ倒しは人へ質問にし、反映の種類が決まらない「そのほか」はオーガナイザーへ 1 件上げる（人の承認にしない） |
 
+回答の `condition` は、行の頭の種類（`decide: `・`human: `）の有無と空白の揺れを問わずに条件待ちの行と比べる（#6560）。
 オーガナイザーへ上げたもの（計画の `escalated`）は、`ndf supervisor --status` の項目 `escalated` と `--wait` の事象で会話へ届く。
 決まらなかった `decide:` の行は、オーガナイザーが回答できるよう `ndf ask` の質問にもする（`observe.ask_decisions`）。
 上げた止まりは、人の要望が `#番号` で挙げて流し直すと頼むまで流さない。頼まれたら上げた記録と数えた回数を消して数え直す。
@@ -27,6 +28,7 @@ from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
 from ndf.domains.queue.shape import ESCALATED, REFEREE_TRIES, STOCKTAKE_PENDING, WAITS, escalated_rows, held_here
 from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, WONT_DO
+from ndf.domains.run.start_conditions import DECIDE, HUMAN
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -72,25 +74,63 @@ def _open_lines(entry: Mapping[str, Any], read: Callable[[Mapping[str, Any]], li
     return {(w["issue"], c["text"]) for w in entry[WAITS] for c in read(w)}
 
 
+def _without_kind(text: str) -> str:
+    """行の文から、頭の種類（`decide: `・`human: `）と空白の揺れを除いたもの。行と回答の `condition` を同じ 1 つの読み方で比べる（#6560）。"""
+    text = " ".join(text.split())
+    head = next((h for h in (f"{DECIDE}:", f"{HUMAN}:") if text.startswith(h)), "")
+    return text[len(head) :].strip()
+
+
+def _lines_hit(lines: set[tuple[int, str]], number: int, condition: str) -> list[str]:
+    """回答の `condition` が当たる、Issue `number` の条件待ちの行の文。頭の種類の有無と空白の揺れは問わない（#6560）。"""
+    return sorted(text for n, text in lines if n == number and _without_kind(text) == _without_kind(condition))
+
+
+def _unmatched(number: int, condition: str, found: Sequence[str], what: str) -> str:
+    """当たる行が 1 つに決まらない回答の理由。"""
+    if found:
+        return f"#{number} の「{condition}」は条件待ちの {what} の行の {len(found)} つに当たり 1 つに決まらないので"
+    return f"#{number} の「{condition}」は条件待ちの決まっていない {what} の行に無いので"
+
+
+def _escalate_unsettled(
+    entry: dict[str, Any], lines: set[tuple[int, str]], missed: Mapping[int, str], settled: set[tuple[int, str]]
+) -> None:
+    """反映できなかった `decide` の回答の Issue に残る行を、オーガナイザーへ上げる（#6560）。上げた行は次の周で質問になり、
+    同じ回答の揺れで判断を回し直し続けない。この回答で決めた・上げた行と、既に上げた行は重ねない。"""
+    up = escalated_decisions(entry)
+    for number, text in sorted(lines - settled - up):
+        if number in missed:
+            escalate(entry, DECIDE_KIND, number, text, f"レフェリーの回答（「{missed[number]}」）が行に 1 つに当たらず、決められなかった")
+
+
 def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
-    """回答の `decide` を写す。決めた行は Issue に残し、決まらない行はオーガナイザーへ上げる。条件待ちに無い行は理由を `errors` へ足す。"""
+    """回答の `decide` を写す。決めた行は Issue に残し、決まらない行はオーガナイザーへ上げる。当たる行が 1 つに決まらない回答は
+    反映せずに理由を `errors` へ足し、その Issue に残る `decide:` の行をオーガナイザーへ上げる（#6560）。"""
     wanted = _answer_rows(answer, "decide")
     lines = _open_lines(entry, start_waits.decisions_of) if wanted else set()
+    missed: dict[int, str] = {}
+    settled: set[tuple[int, str]] = set()
     for item in wanted:
         number, condition = item["issue"], item[CONDITION]
-        if (number, condition) not in lines:
-            errors.append(f"#{number} の「{condition}」は条件待ちの決まっていない decide: の行に無いので、決めない")
+        found = _lines_hit(lines, number, condition)
+        if len(found) != 1:
+            errors.append(f"{_unmatched(number, condition, found, 'decide:')}、決めない")
+            missed.setdefault(number, condition)
             continue
+        line = found[0]
+        settled.add((number, line))
         if item["choice"] is None:
-            escalate(entry, DECIDE_KIND, number, condition, item["reason"])
+            escalate(entry, DECIDE_KIND, number, line, item["reason"])
             continue
         with collect_failure(errors, f"#{number} の「{condition}」に決めたことを残せない"):
-            world.referee_decide(main, number, condition, item["choice"], item["reason"])
-            entry[ESCALATED] = [e for e in entry[ESCALATED] if (e["issue"], e["kind"], e["what"]) != (number, DECIDE_KIND, condition)]
+            world.referee_decide(main, number, line, item["choice"], item["reason"])
+            entry[ESCALATED] = [e for e in entry[ESCALATED] if (e["issue"], e["kind"], e["what"]) != (number, DECIDE_KIND, line)]
+    _escalate_unsettled(entry, lines, missed, settled)
 
 
 def settle_checks(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
-    """回答の `to_check` を写す。設定の `verify.environments` に無い環境と、条件待ちに無い `human:` の行は書き換えない。"""
+    """回答の `to_check` を写す。設定の `verify.environments` に無い環境と、当たる `human:` の行が条件待ちに 1 つに決まらない回答は書き換えない。"""
     wanted = _answer_rows(answer, "to_check")
     if not wanted:
         return
@@ -100,13 +140,14 @@ def settle_checks(world: World, main: str, entry: Mapping[str, Any], answer: Map
         names = set(world.verify_settings(main)[1])
     for item in wanted:
         number, condition, environment = item["issue"], item[CONDITION], item["environment"]
+        found = _lines_hit(lines, number, condition)
         if environment not in names:
             errors.append(f"#{number} の「{condition}」は、環境 {environment} が設定の verify.environments に無いので check: に直さない")
-        elif (number, condition) not in lines:
-            errors.append(f"#{number} の「{condition}」は条件待ちの human: の行に無いので、check: に直さない")
+        elif len(found) != 1:
+            errors.append(f"{_unmatched(number, condition, found, 'human:')}、check: に直さない")
         else:
             with collect_failure(errors, f"#{number} の「{condition}」を check: に直せない"):
-                world.referee_check(main, number, condition, environment)
+                world.referee_check(main, number, found[0], environment)
 
 
 def stop_key(row: Mapping[str, Any]) -> str:
