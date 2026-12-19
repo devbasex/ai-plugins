@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.domains.run import flow, leftover, lock, order, start_conditions
+from ndf.domains.run import criteria_marks, design_gate, flow, leftover, lock, order, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -166,11 +166,18 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
 def hold_for_design(job: flow.Job, body: Optional[str]) -> None:
     """マージ済みの PR の続き（記録の `before`）は、その残りか受け入れ条件に決まっていない設計の承認があれば、マージに進まず止まる（#6551）。
     設計の承認を待つ Issue は計画が流さないが、ラベルを手で外した・計画の外で流したときも、承認の前に作りを入れないためである。
-    本文 `body` を読めなければ（None）止めない（`recheck_body` と同じく今までどおり進む）。"""
+    本文 `body` を読めなければ（None）止めない（`recheck_body` と同じく今までどおり進む）。
+    止まりの理由には、待っている設計の PR と、承認を書く行の形を出す（#6554）。"""
     before = job.data.get("before")
     if body is None or before is None or not leftover.design_waits(before["unmet"], body):
         return
-    raise Failed("設計の承認がまだ決まっていないので、マージに進まない。承認されたら続きから流す")
+    found = criteria_marks.waiting_design(body, before["unmet"])
+    pr = found or "<設計の PR の URL>"
+    known = f"待っている設計の PR: {pr}" if found else "待っている設計の PR を本文と残りから読めない"
+    raise Failed(
+        f"設計の承認がまだ決まっていないので、マージに進まない（{known}）。承認したら、Issue の本文の "
+        f"`{start_conditions.HEADING}` に `- [x] {design_gate.condition(pr)}` の行を書けば、続きから流す"
+    )
 
 
 def _open_waits(body: str) -> list[str]:

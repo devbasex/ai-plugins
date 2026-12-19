@@ -24,6 +24,8 @@ from ndf.domains.run import design_gate, start_conditions
 
 # 受け入れ条件の章の、チェックの付いていない行（字下げなし）
 _OPEN = re.compile(r"^- \[ \](?=\s)\s*(\S.*?)\s*$")
+# 受け入れ条件の章の、チェックの付いた行（字下げなし）
+_CHECKED = re.compile(r"^- \[[xX]\](?=\s)\s*(\S.*?)\s*$")
 _BOX = re.compile(r"^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s*)?")
 # 照らすときに除く、末尾の括弧書き（「（単体テスト）」など）と、空白・記号
 _TAIL = re.compile(r"\s*[（(][^（）()]*[）)]\s*$")
@@ -75,14 +77,14 @@ def without_files(done: Mapping[str, str], missing: Collection[str]) -> dict[str
     return {key: evidence for key, evidence in done.items() if key not in gone}
 
 
-def _open_rows(lines: Sequence[str]) -> list[tuple[int, str]]:
-    """本文の行 `lines` のうち、`## 受け入れ条件` の章のチェックの付いていない行の (添字, 文)。"""
+def _open_rows(lines: Sequence[str], row: re.Pattern[str] = _OPEN) -> list[tuple[int, str]]:
+    """本文の行 `lines` のうち、`## 受け入れ条件` の章の `row` に当たる行（既定はチェックの付いていない行）の (添字, 文)。"""
     rows, inside = [], False
     for i, line in enumerate(lines):
         if line.startswith(("# ", "## ")):
             inside = line.strip() == HEADING
             continue
-        found = _OPEN.match(line) if inside else None
+        found = row.match(line) if inside else None
         if found:
             rows.append((i, found[1]))
     return rows
@@ -185,11 +187,13 @@ def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
 
 def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> bool:
     """設計の承認が決まっていないか（#6551）。本文の受け入れ条件のチェックの無い行か、残り `unmet` に設計の承認があり、
-    同じ判断の決まった記録が無ければ真。決まった記録は、`## 着手の条件` のチェックの付いた行（承認・変更要求のどの回答でも）と、
-    見出しの頭が `headings` の章（`## 進行`・`## ndf supervisor の追記`）の承認の記録である。"""
+    同じ判断の決まった記録が無ければ真。決まった記録は、`## 着手の条件` と `## 受け入れ条件` のチェックの付いた行（承認・変更要求の
+    どの回答でも。受け入れ条件は #6554）と、見出しの頭が `headings` の章（`## 進行`・`## ndf supervisor の追記`）の承認の記録である。"""
     lines = body.split("\n")
     asked = [*(text for _, text in _open_rows(lines)), *unmet]
     if not any(_judgement(text) == design_gate.NAME for text in asked):
+        return False
+    if any(_judgement(text) == design_gate.NAME for _, text in _open_rows(lines, _CHECKED)):
         return False
     criterion = f"{_DECIDE} {design_gate.NAME}"
     decided = (
@@ -198,3 +202,12 @@ def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> 
         if _same_judgement(design_gate.NAME, r) and (re.match(r"^[-*]\s+\[[xX]\]", r) or _approves(r, criterion))
     )
     return next(decided, None) is None
+
+
+def waiting_design(body: str, unmet: Sequence[str]) -> Optional[str]:
+    """待っている設計の PR（#6554）。`## 着手の条件` の設計の承認の行、受け入れ条件のチェックの無い行、残り `unmet` の順に、
+    設計の承認の文が持つ PR を探す。どれにも無ければ None。"""
+    starts = [c["design"] for c in start_conditions.read_conditions(body) if "design" in c and not c["checked"]]
+    texts = [*(text for _, text in _open_rows(body.split("\n"))), *unmet]
+    found = (design_gate.pr_in(text) for text in texts if _judgement(text) == design_gate.NAME)
+    return next(iter([*starts, *(pr for pr in found if pr is not None)]), None)
