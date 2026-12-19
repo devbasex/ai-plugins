@@ -527,6 +527,18 @@ def _queue_freed(entry: Mapping[str, Any], running: Sequence[int], failed: Itera
     return any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]
 
 
+def new_in_scope(entry: Mapping[str, Any]) -> list[str]:
+    """キューが空なら、流してよい範囲の中で前の判断のときに無かった Issue を、判断へ渡す出来事にする（#6508）。
+
+    キューが空いたこと（`_queue_freed`）は流していた実行が終わったときだけ出るので、手の空いたリポジトリでは新しい Issue を拾えない。
+    出来事は Issue ごとに 1 つで、判断の最短の間隔の間は貯めてまとめて渡す。前の判断が範囲の Issue を残していない（初めての判断の前・前の形の計画）なら出さない。
+    """
+    seen = None if entry["last"] is None else entry["last"].get(INSIDE)
+    if seen is None or entry["queue"]:
+        return []
+    return [f"流してよい範囲に新しい Issue: #{n}" for n in entry[INSIDE] if n not in seen]
+
+
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
     """1 つのリポジトリの流している `ndf run` の状態を読んで計画を直し、判断へ渡す出来事を返す。"""
     release_version_stops(entry)
@@ -553,6 +565,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
     happened += _resume_settled(world, main, entry)
+    happened += new_in_scope(entry)
     answers.recheck(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
