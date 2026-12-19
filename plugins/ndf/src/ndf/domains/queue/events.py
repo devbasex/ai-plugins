@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.domains.queue.shape import APPROVALS, KNOWN, REPEATED, VERIFYING, slots_used
+from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
@@ -22,8 +23,12 @@ HUMAN_WORK = "human_work"
 RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
 # 棚卸しが終わった（#6439）
 STOCKTAKE = "stocktake"
+# 人の要望を判断が反映した・断った（#6486。`wish_runs`）。断ったら会話へ知らせるため待ちを終える
+WISH_REFLECTED, WISH_REFUSED = "wish_reflected", "wish_refused"
+# 要望の事象 → 要望の結果（`--wait` の項目の result）
+WISHES = {WISH_REFLECTED: REFLECTED, WISH_REFUSED: REFUSED}
 # 待ちを終える事象
-WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE})
+WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, WISH_REFUSED})
 # 人への知らせの種類（`notices`）→ 事象の種類
 _OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 
@@ -80,6 +85,15 @@ def note_judged(state: dict[str, Any], main: str, judged: Mapping[str, Any]) -> 
     for bug in judged["answer"]["ndf_bugs"] if "answer" in judged else []:
         if bug["issue"] in state["repos"][main]["blocked"]:
             add_event(state, NDF_BUG, main, f"#{bug['issue']}", bug["title"])
+
+
+def note_wishes(state: dict[str, Any], main: str, rows: Sequence[Mapping[str, Any]]) -> None:
+    """判断に届いた要望ごとの結果（`wish_runs.outcomes` の行）を足す。name は要望の文、reason は断った理由。"""
+    for row in rows:
+        if row["result"] == REFUSED:
+            add_event(state, WISH_REFUSED, main, row["text"], "。".join(row["reasons"]))
+        else:
+            add_event(state, WISH_REFLECTED, main, row["text"])
 
 
 def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str]) -> None:

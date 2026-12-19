@@ -18,6 +18,7 @@
 承認・回答を待つ Issue は閉じない（#6235）。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
+要望が流すと頼んだ Issue は、判断がキューへ入れなくてもキューへ足す（`wish_runs`。#6486）。
 
 人の要望が承認の前にマージしないと求めた Issue（回答の `require_approval`）には、その指定のラベル `ndf: approve-before-merge` を付ける。
 `ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。
@@ -44,7 +45,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ndf.domains.queue import improve
+from ndf.domains.queue import improve, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
@@ -297,8 +298,10 @@ def _settle_repeated(
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
-    """判断の回答を実行して計画へ写し、失敗の理由を返す。`wishes` はこの判断に届いた、このリポジトリへの人の要望。"""
-    answer = judged["answer"]
+    """判断の回答を実行して計画へ写し、失敗の理由を返す。`wishes` はこの判断に届いた、このリポジトリへの人の要望。
+
+    要望が `#番号` で挙げて流すと頼んだ Issue は、判断がキューへ入れなくてもキューの先頭へ足す（#6486）。"""
+    answer = wish_runs.with_requested(judged["answer"], wishes)
     errors: list[str] = []
     running = set(entry["running"])
     entry.setdefault(UNBLOCK, [])
