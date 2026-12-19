@@ -283,10 +283,14 @@ NO_WATCH = (
 
 
 def _wait_and_report(folder: Path, after: Optional[int]) -> int:
-    """知らせる事象か上限の秒まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。"""
+    """知らせる事象か上限の秒まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。
+
+    打った会話が窓口なら、窓口の見張りが次に待つ番号を返す結果の最後の番号へ進める（手で打った待ちの分を読み直さない。#6535）。"""
     seen = wait.wait_events(folder, after, lambda: runner.starting(folder))
     if seen.why == wait.GONE:
         queue_window.close_window(folder)
+    elif (session := queue_window.session_of(os.environ)) is not None:
+        queue_window.move_after(folder, session, seen.last)
     return result.emit(wait.wait_result(TOOL, seen))
 
 
