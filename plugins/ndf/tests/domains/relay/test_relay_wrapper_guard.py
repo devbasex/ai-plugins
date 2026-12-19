@@ -234,19 +234,21 @@ def test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered(tmp_path, m
         wrote.set()
         return got
 
-    class AfterFetch(Spawner):
-        def __call__(self, argv, env, cwd, pass_fds=()):
-            if self.made:
-                wrote.wait(10)  # 従量の接続の子の見回りは、取り直した記録を読む
-            return super().__call__(argv, env, cwd, pass_fds)
+    ticks, held = clock_ticks(), [0.0]
+
+    def clock():
+        # 取り直した記録が書かれるまで見回りの時計を止める（取得のスレッドが遅い間に止まりの秒が過ぎ、同じ team で起動し直さない）
+        if wrote.is_set():
+            held[0] = ticks()
+        return held[0]
 
     s = make_settings(tmp_path, fetch=fetch, environ={**make_settings(tmp_path).environ, "NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL})
     register(tmp_path, "team")
     put_fetch(tmp_path, "team", (55.0, base + 3600), at=base - 60)
     accounts.use(s.state_dir, "team")
     metered = FakeChild([b"working\r\n"] + [b""] * 8, 0)
-    spawn = AfterFetch([FakeChild([LIMIT_LINE], None), metered, FakeChild([], 0)])
-    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks())
+    spawn = Spawner([FakeChild([LIMIT_LINE], None), metered, FakeChild([], 0)])
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock)
     try:
         ended = w.run("最初の 1 行")
     finally:

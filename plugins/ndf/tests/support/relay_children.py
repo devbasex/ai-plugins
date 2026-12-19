@@ -257,14 +257,16 @@ def _json(path: Path, data) -> Path:
 def register(tmp_path: Path, *names: str, generation: str = "g1") -> Path:
     """`make_settings` の親の環境の共有の設定ディレクトリ（`<tmp>/claude`）に、起動の前の確かめに通るアカウントを登録する。
 
-    値はすべて偽の値。登録簿のパスを返す。
+    値はすべて偽の値。登録簿のパスを返す。`account.json` は登録と同じく一時ファイルから置き換える（同じ長さの世代で
+    登録し直しても inode が変わり、時刻の刻みの中で書き直しても読み手のスタンプが変わる）。
     """
     shared = tmp_path / "claude"
     _json(shared / ".claude.json", {"projects": {}, "mcpServers": {}})
     store = reg.store_dir({"CLAUDE_CONFIG_DIR": str(shared)})
     for n in names:
         acc = store / n
-        _json(acc / reg.ACCOUNT_FILE, {"name": n, "email": f"{n}@example.com", "needs_relogin": False, "generation": generation})
+        acc.mkdir(parents=True, exist_ok=True)
+        reg.write(acc / reg.ACCOUNT_FILE, {"name": n, "email": f"{n}@example.com", "needs_relogin": False, "generation": generation})
         _json(acc / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": f"fake-access-{n}", "refreshToken": f"fake-refresh-{n}"}})
         _json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": f"{n}@example.com"}})
     return store
