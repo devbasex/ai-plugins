@@ -1,0 +1,52 @@
+"""設計の承認の 1 つの形（#6490）: `## 着手の条件` の行 `decide: 設計の承認: <設計の PR>`。
+
+`ndf run` の工程が満たせなかった条件を本文へ書くときも（`start_conditions.conditions_section`）、`ndf supervisor` の計画が条件を読むときも
+（`start_conditions.read_conditions`）、この 1 つの形を読む。人に届く設計の承認は、設計の PR へのリンクを持つこの 1 行だけである。
+
+古い形（承認ゲートの区分 `ndf-gate:1` と、工程の名前 `approve_design`）を書いた行は、設計の PR へのリンクがあれば新しい形に読み替える。
+古い形で残った承認待ちの行と、その行で出した質問が、新しい形の行と別の承認として 2 つ出ないようにするためである。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+from ndf.adapters.github_pulls import pull_url
+
+NAME = "設計の承認"
+# 古い形の目印: 承認ゲートの区分と、nd-factory が読む工程の名前
+_OLD = re.compile(r"ndf-gate:1(?!\d)|\bapprove_design\b")
+# 設計の PR: PR の URL を先に探し、無ければ `owner/repo#番号`・`#番号`
+_PR = (re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"), re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+"))
+
+# Issue の URL の `owner/repo`
+_REPO = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/")
+
+
+def condition(pr: str) -> str:
+    """設計の PR `pr` の承認を表す、`## 着手の条件` の行の文（行頭の `- ` を除く）。"""
+    return f"decide: {NAME}: {pr}"
+
+
+def pr_of(kind: Optional[str], rest: str) -> Optional[str]:
+    """条件の行の種類 `kind`（読めなければ None）と種類の後の文 `rest` が設計の承認なら、設計の PR。当たらなければ None。
+
+    新しい形（`decide: 設計の承認: <PR>`）と古い形（`ndf-gate:1`・`approve_design` を含む `decide:`・`human:` か種類の無い行）を読む。
+    設計の PR へのリンクの無い行は、どの承認か決まらないので当てない（そのまま方針の選択か人の作業として読む）。"""
+    if kind not in ("decide", "human", None):
+        return None
+    if not (kind == "decide" and rest.startswith(f"{NAME}:")) and _OLD.search(rest) is None:
+        return None
+    return next((found[0] for found in (p.search(rest) for p in _PR) if found is not None), None)
+
+
+def link_of(pr: str, issue_link: str) -> str:
+    """設計の PR `pr`（URL・`owner/repo#番号`・`#番号`）の URL。`#番号` は Issue の URL `issue_link` と同じリポジトリの PR とする。"""
+    if pr.startswith("https://"):
+        return pr
+    repo, _, number = pr.partition("#")
+    if not repo:
+        found = _REPO.match(issue_link)
+        repo = "" if found is None else found[1]
+    return pull_url(repo, int(number))

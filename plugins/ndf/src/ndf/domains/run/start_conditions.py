@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Optional, Protocol
 
 from ndf import identity
+from ndf.domains.run import design_gate
 
 HEADING = "## 着手の条件"
 # `ndf verify` が確かめの結果（日時・環境・見たもの）を書く見出し（#6386）
@@ -100,12 +101,16 @@ def condition_of(line: str) -> Optional[dict[str, Any]]:
 
     どの条件も `kind`・`text`（チェックを除いた行の文）・`checked`（行頭のチェックが付いているか）を持ち、`after` は `repo`
     （同じリポジトリなら None）と `number`、`count` は `query`・`op`・`threshold`、`check` は `environment`（環境の名前）と
-    `what`（確かめること）を足す。環境の名前の無い `check:` は形の読めない行として `human` にする。"""
+    `what`（確かめること）を足す。環境の名前の無い `check:` は形の読めない行として `human` にする。
+    設計の承認（`design_gate`）は、古い形の行も `decide: 設計の承認: <PR>` の文で読み、`design`（設計の PR）を足す（#6490）。"""
     found = _LINE.match(line)
     if found is None:
         return None
     text, checked = found[2], found[1] in ("x", "X")
     kind = _KIND.match(text)
+    design = design_gate.pr_of(None, text) if kind is None else design_gate.pr_of(kind[1], kind[2].strip())
+    if design is not None:  # 設計の承認は、古い形で書いた行も 1 つの形で読む（#6490）
+        return {"kind": DECIDE, "text": design_gate.condition(design), "checked": checked, "design": design}
     read = None if kind is None else _READ[kind[1]](kind[2].strip())
     if kind is None or read is None:
         return {"kind": HUMAN, "text": text, "checked": checked}
@@ -113,11 +118,25 @@ def condition_of(line: str) -> Optional[dict[str, Any]]:
 
 
 def read_conditions(body: Optional[str]) -> list[dict[str, Any]]:
-    """本文の `## 着手の条件` の条件（`parse_line`）。見出しが無ければ空。"""
+    """本文の `## 着手の条件` の条件（`condition_of`）。見出しが無ければ空。
+    同じ種類と文の行は 1 つにし、どれかにチェックがあれば済んだとする。古い形と新しい形で書いた同じ設計の承認を、
+    2 つの承認として出さないためである（#6490）。"""
     section = conditions_text(body)
     if section is None:
         return []
-    return [c for c in (condition_of(line) for line in section.splitlines()) if c is not None]
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for c in (condition_of(line) for line in section.splitlines()):
+        if c is None:
+            continue
+        kept = rows.setdefault((c["kind"], c["text"]), c)
+        kept["checked"] = kept["checked"] or c["checked"]
+    return list(rows.values())
+
+
+def same_text(text: str) -> str:
+    """条件の文 `text`（行頭の `- ` を除く）を、`condition_of` が読む文にそろえる。古い形の設計の承認は新しい形の文になる（#6490）。"""
+    found = condition_of(f"- {' '.join(text.split())}")
+    return text if found is None else found["text"]
 
 
 def conditions_settled(body: Optional[str], labels: Iterable[str]) -> bool:
@@ -143,9 +162,9 @@ def typed(item: str) -> bool:
 
 
 def _rendered(item: str) -> str:
-    """条件の 1 行。種類の読めた行はそのまま、ほかは `human` の行にする。"""
+    """条件の 1 行。種類の読めた行はそのまま、ほかは `human` の行にする。設計の承認は 1 つの形で書く（#6490）。"""
     text = " ".join(item.split())
-    return f"- {text}" if typed(text) else f"- {HUMAN}: {text}"
+    return f"- {same_text(text)}" if typed(text) else f"- {HUMAN}: {text}"
 
 
 def put_section(body: str, section: str, heading: str = HEADING) -> str:
@@ -186,7 +205,7 @@ def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (H
     found = _section_pattern(HEADING).search(body)
     if found is None:
         return None
-    wanted = {" ".join(text.split()), f"{HUMAN}: {' '.join(text.split())}"}
+    wanted = {same_text(text), f"{HUMAN}: {' '.join(text.split())}"}
     lines = found[1].split("\n")
     for i, line in enumerate(lines):
         parsed = condition_of(line)
