@@ -72,6 +72,31 @@ def test_定期実行の必須でないチェックが落ちても_マージを�
     assert entry["base_loose"] == {"commit": "c9", "failed": ["issues-stale"], "issue": 900}
 
 
+def test_必須でないチェックの_Issue_を開き直すとき_落ちたチェックの章を今のコミットと失敗に置き換える() -> None:
+    world = Fake([])
+    world.red = {"branch": "main", "commit": "c9", "failed": [], "loose": ["pytest (1/6)"]}
+    entry = _entry()
+    observe.guard_repo(world, MAIN, entry)
+    world.calls.clear()
+    world.closed.add(900)  # 判断が閉じた後に、別のコミットで別のチェックが落ちた
+    world.red = {"branch": "main", "commit": "d1", "failed": [], "loose": ["Docs pages"]}
+    observe.guard_repo(world, MAIN, entry)
+    section = "## 落ちたチェック\n\nコミット d1 で落ちたチェック:\n\n- Docs pages\n"
+    assert [c for c in world.calls if c[0] in ("rewrite", "reopen")] == [("rewrite", 900, section), ("reopen", 900)]
+    assert entry["base_loose"] == {"commit": "d1", "failed": ["Docs pages"], "issue": 900}
+
+
+def test_必須でないチェックが同じコミットで同じなら_本文を書き換えず開き直さない() -> None:
+    world = Fake([])
+    world.red = {"branch": "main", "commit": "c9", "failed": [], "loose": ["Docs pages"]}
+    entry = _entry()
+    observe.guard_repo(world, MAIN, entry)
+    world.calls.clear()
+    world.closed.add(900)
+    observe.guard_repo(world, MAIN, entry)
+    assert not [c for c in world.calls if c[0] in ("umbrella", "rewrite", "reopen")]
+
+
 def test_現状固定_起票できなければ_標準エラーへ出し_次の間隔で起票し直す(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
     world = Fake([])
     world.red = {"branch": "main", "commit": "c9", "failed": ["pytest"], "loose": ["issues-stale"]}
@@ -89,8 +114,8 @@ def test_現状固定_起票できなければ_標準エラーへ出し_次の�
     assert f"{MAIN} のデフォルトブランチを直す Issue を開けない: RuntimeError: 届かない" in err
     assert entry["base_loose"] is None and entry["base_red"]["issue"] is None
     assert bodies == [
-        "デフォルトブランチ main の最新のコミット c9 で、必須でないか定期実行（schedule）で動いたチェックが"
-        "落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n- issues-stale\n",
+        "デフォルトブランチ main の最新のコミットで、必須でないか定期実行（schedule）で動いたチェックが"
+        "落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\nコミット c9 で落ちたチェック:\n\n- issues-stale\n",
         "デフォルトブランチ main の最新のコミット c9 の CI が落ちている。直るまで ndf supervisor はほかの "
         "ndf run のマージを止めている。\n\n## 落ちたチェック\n\n- pytest\n",
     ]

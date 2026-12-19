@@ -360,10 +360,18 @@ def _fix_body(red: Mapping[str, Any]) -> str:
     )
 
 
+_FAILED_HEADING = "## 落ちたチェック"
+
+
+def _loose_section(red: Mapping[str, Any], loose: Sequence[str]) -> str:
+    """今の失敗（コミットと落ちたチェック）の章。開き直すたびにこの章を置き換える（#6504）。"""
+    return f"{_FAILED_HEADING}\n\nコミット {red['commit']} で落ちたチェック:\n\n{_failed_list(loose)}\n"
+
+
 def _loose_body(red: Mapping[str, Any], loose: Sequence[str]) -> str:
     return (
-        f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} で、必須でないか定期実行（schedule）で動いたチェックが"
-        f"落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n## 落ちたチェック\n\n{_failed_list(loose)}\n"
+        f"デフォルトブランチ {red['branch']} の最新のコミットで、必須でないか定期実行（schedule）で動いたチェックが"
+        f"落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n{_loose_section(red, loose)}"
     )
 
 
@@ -387,7 +395,9 @@ def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Ma
     """マージを止めない落ちたチェック（必須でない・定期実行）を、開いた Issue にするだけにする。同じコミットの同じ失敗は起票し直さない（#6094）。
 
     失敗が一度消えても知らせた失敗を覚え、同じコミットで知らせた失敗がまた見えても開き直さない。判断が閉じた Issue を、
-    定期実行の成否の行き来のたびに開き直さないためである（#6235）。"""
+    定期実行の成否の行き来のたびに開き直さないためである（#6235）。
+    同じ題の Issue を使い回すときは、落ちたチェックの章を今のコミットと失敗に置き換えてから開き直す。判断が古い本文を読んで
+    「直っている」と閉じ、次の失敗でまた開くのを繰り返さないためである（#6504）。"""
     loose = [] if red is None else list(red[LOOSE])
     seen = entry.get(BASE_LOOSE)
     if not loose:
@@ -396,6 +406,7 @@ def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Ma
         return
     try:
         number = world.umbrella(main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", _loose_body(red, loose))
+        world.rewrite(main, number, _FAILED_HEADING, _loose_section(red, loose))
         world.reopen(main, number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔で起票し直す
         print(f"{main} の必須でないチェックの失敗を起票できない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
