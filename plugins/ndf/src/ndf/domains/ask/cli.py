@@ -2,7 +2,8 @@
 
     ndf ask open [--file <JSON>]                        # 質問を標準入力かファイルの JSON で出す
     ndf ask wait <ID>                                   # 回答を待つ（会話が背景の Bash で打つ）
-    ndf ask list [--all]                                # 回答を待っている質問を並べる（--all は終わったものも）
+    ndf ask list [--all | --intake]                     # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問）
+    ndf ask forward <ID> --file <JSON> --language <言語>  # 受け付けの質問の形を直して人へ出す（オーガナイザー）
     ndf ask show <ID>                                   # 質問を 1 つ読む
     ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later も）
     ndf ask retract <ID> --reason <理由>                # 取り下げる
@@ -12,6 +13,8 @@
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（画面が無い）なら質問を残さず、
 `AskUserQuestion` で聞くための入力を返す。質問の `links` は、`cli` では本文に書く行、`screen` では質問の欄で見せる。
 検証リクエストは画面が無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
+窓口が画面のとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
+`list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
 
@@ -27,7 +30,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import files, shape, store, verify, window
+from ndf.domains.ask import files, intake, shape, store, verify, window
 
 TOOL = cli.tool_of(__name__)
 
@@ -38,7 +41,17 @@ def _parser() -> argparse.ArgumentParser:
     opened = sub.add_parser("open", help="質問を JSON で受け、材料がそろっていれば出す")
     opened.add_argument("--file", metavar="JSON", help="質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力")
     listed = sub.add_parser("list", help="回答を待っている質問を、出した順に並べる")
-    listed.add_argument("--all", action="store_true", help="回答済みと取り下げたものも並べる")
+    shown = listed.add_mutually_exclusive_group()
+    shown.add_argument("--all", action="store_true", help="回答済みと取り下げたものも並べる")
+    shown.add_argument("--intake", action="store_true", help="オーガナイザーの受け付けで、捌くのを待つ質問を並べる（画面には出ていない）")
+    forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけが画面に出る")
+    forwarded.add_argument("id", help="質問の ID")
+    forwarded.add_argument(
+        "--file",
+        metavar="JSON",
+        help="形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力",
+    )
+    forwarded.add_argument("--language", metavar="言語", required=True, help="人へ出す文の言語（利用者の言語。ja など）")
     sub.add_parser("show", help="質問を 1 つ読む").add_argument("id", help="質問の ID")
     answered = sub.add_parser("answer", help="質問に回答する。同じ回答を 2 回渡しても 1 回だけ効く")
     answered.add_argument("id", help="質問の ID")
@@ -95,10 +108,38 @@ def _report_bad(bad: list[dict[str, str]]) -> int:
     return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない。{lacks}{wrong}", items=bad, metrics=metrics))
 
 
-def _list(folder: Path, every: bool) -> int:
-    found = store.questions(folder, every)
+def _list(folder: Path, every: bool, held: bool) -> int:
+    """画面に出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問）。"""
+    found = store.questions(folder, every or held)
+    if held:
+        found = [q for q in found if intake.triage(q) is not None]
+        return _emit_questions(
+            found, f"受け付けで捌くのを待つ質問 {len(found)} 件。" + " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
+        )
+    found = [q for q in found if every or intake.shown(q)]
     waiting = sum(q["state"] == store.WAITING for q in found)
     return _emit_questions(found, f"回答を待つ質問 {waiting} 件")
+
+
+def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """受け付けの質問の形を直して人へ出す（#6518）。同じ質問を 2 回出しても 1 回だけ効く。"""
+    try:
+        given = _read_input(args.file)
+    except ValueError as exc:
+        return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    bad = shape.problems(given)
+    reshaped = given
+    if not bad:
+        reshaped, bad = shape.with_excerpts(given, Path.cwd())
+    if bad:
+        return _report_bad(bad)
+    refused = intake.forward_problem(question, reshaped, args.language)
+    if refused is not None:
+        return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
+    applied = intake.forward(folder, question, reshaped, args.language)
+    now = store.question_of(folder, args.id)
+    said = "を人へ出した。画面の一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
+    return _emit_question(now, f"質問 {args.id} {said}", applied=applied)
 
 
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
@@ -135,7 +176,11 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
         return result.emit(result.stopped(TOOL, "invalid", "--option か --note を渡す"))
     if option is not None and option not in labels:
         return result.emit(result.stopped(TOOL, "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"))
-    return _settle(folder, args.id, store.ANSWERED, {"option": option, "note": note, "by": args.by})
+    if (refused := intake.organizer_refusal(question, os.environ)) is not None:
+        return result.emit(result.stopped(TOOL, "refused", refused))
+    # 受け付けの質問にオーガナイザーが回答したことを、Issue に残す 1 行が読む
+    by = intake.ORGANIZER if intake.organizer_session(os.environ) and question.get("intake") is not None else args.by
+    return _settle(folder, args.id, store.ANSWERED, {"option": option, "note": note, "by": by})
 
 
 def _wait_reply(ident: str) -> int:
@@ -161,7 +206,7 @@ def main(argv: list[str]) -> int:
         return _open_question(args)
     folder = places.prepare("ndf-ask", Path.cwd())
     if args.action == "list":
-        return _list(folder, args.all)
+        return _list(folder, args.all, args.intake)
     question = store.question_of(folder, args.id)
     if question is None:
         return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {args.id}"))
@@ -171,6 +216,8 @@ def main(argv: list[str]) -> int:
         return _emit_question(question, f"{question['question']}（{question['state']}）")
     if args.action == "answer":
         return _answer(folder, args, question)
+    if args.action == "forward":
+        return _forward(folder, args, question)
     if args.action == "retract":
         return _settle(folder, args.id, store.RETRACTED, {"reason": args.reason})
     return _wait_reply(args.id)

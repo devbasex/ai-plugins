@@ -10,6 +10,7 @@
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
 回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。
 `ndf ask` の質問を指す asking の行（決めることの質問・検証リクエスト）は、その ID を `asks` に持つ（#6475）。
+オーガナイザーの受け付けにある質問は `asks` に持たず、捌くのを待つ数を `metrics.intake` に出す（#6518）。
 棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。"""
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from typing import Any, Optional
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
-from ndf.domains.ask import verify, window
+from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import concurrency, decisions, plan, priority, referee, run_progress, scope, start_waits, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
@@ -304,6 +305,13 @@ def _request_items() -> list[dict[str, Any]]:
     ]
 
 
+def _intake_count() -> int:
+    """オーガナイザーの受け付けで、捌くのを待つ質問の数（#6518）。"""
+    folder = places.resolve("ndf-ask", Path.cwd())
+    found = ask_store.questions(folder, False) if folder.is_dir() else []
+    return sum(intake.triage(q) is not None for q in found)
+
+
 def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
@@ -380,5 +388,6 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),
+        "intake": _intake_count(),
     }
     return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)

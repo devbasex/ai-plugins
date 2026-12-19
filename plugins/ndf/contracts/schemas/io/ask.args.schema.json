@@ -48,12 +48,44 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "forward",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID",
+          "x-ndf-positional": true
+        },
+        "--file": {
+          "type": "string",
+          "description": "形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力"
+        },
+        "--language": {
+          "type": "string",
+          "description": "人へ出す文の言語（利用者の言語。ja など）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "id",
+        "--language"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "list",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
         "--all": {
           "type": "boolean",
           "description": "回答済みと取り下げたものも並べる"
+        },
+        "--intake": {
+          "type": "boolean",
+          "description": "オーガナイザーの受け付けで、捌くのを待つ質問を並べる（画面には出ていない）"
         }
       },
       "required": [

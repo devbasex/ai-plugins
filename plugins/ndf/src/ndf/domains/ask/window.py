@@ -258,15 +258,19 @@ def _wait_command(ident: str) -> dict[str, Any]:
     return result.command(_TOOL, "wait", ident)
 
 
-def put_question(question: Mapping[str, Any], cwd: Path, repo: Path, session: Optional[str] = None) -> dict[str, Any]:
+def put_question(
+    question: Mapping[str, Any], cwd: Path, repo: Path, session: Optional[str] = None, intake: Optional[Mapping[str, Any]] = None
+) -> dict[str, Any]:
     """問う口の、質問を一覧（`cwd` から見た状態の保存先）に置く部分。`repo` は質問に残すリポジトリ。置いた質問を返す。
 
     会話の外で動く `ndf supervisor` は会話を止めて問えないので、窓口によらずここで置く。オーガナイザーと画面は
-    `ndf supervisor --status` の `asks` で読み、知らせは計画の知らせ（`notify`）が送る。"""
+    `ndf supervisor --status` の `asks` で読み、知らせは計画の知らせ（`notify`）が送る。
+    `intake`（`intake.entry`）があれば、オーガナイザーの受け付けに置き、捌かれるまで画面に出さない（#6518）。"""
     from ndf.core import places
     from ndf.domains.ask import store
 
-    return store.keep_question(places.prepare("ndf-ask", cwd), question, repo, session)
+    kept = question if intake is None else {**question, "intake": dict(intake)}
+    return store.keep_question(places.prepare("ndf-ask", cwd), kept, repo, session)
 
 
 def of(env: Mapping[str, str], cwd: Optional[Path] = None) -> Window:

@@ -18,6 +18,10 @@ from ndf.safe_write import publish_new
 
 WAITING, ANSWERED, RETRACTED, TIMEOUT = "waiting", "answered", "retracted", "timeout"
 QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-received", "ask-applied"
+# オーガナイザーの受け付け（#6518）: 形を直して人へ出した質問・回答か取り下げを Issue に残したマーカー
+FORWARDED, NOTED = "ask-forwarded", "ask-noted"
+# 質問を残した時刻の項目
+ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
 
 
@@ -40,7 +44,11 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。検証リクエストには、回答で対象の Issue を変えた結果（`issue`）も足す。"""
+    """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。検証リクエストには、回答で対象の Issue を変えた結果（`issue`）も足す。
+    オーガナイザーの受け付けから人へ出した質問は、形を直した項目で置き換え、受け付けの状態を `forwarded` にする（#6518）。"""
+    if row.get("intake") is not None and (forwarded := read_json(question_file(folder, FORWARDED, row["id"]))) is not None:
+        intake = {**row["intake"], "state": "forwarded", "language": forwarded["language"], "forwarded_at": forwarded["at"]}
+        row = {**row, **forwarded["question"], "intake": intake}
     settled = _read(question_file(folder, SETTLED, row["id"]))
     received = _read(question_file(folder, RECEIVED, row["id"]))
     state = next((s for s in (ANSWERED, RETRACTED) if s in settled), WAITING)
@@ -49,6 +57,11 @@ def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
     if row.get("kind") == VERIFICATION:
         viewed["issue"] = read_json(question_file(folder, APPLIED, row["id"]))
     return viewed
+
+
+def kept_row(folder: Path, ident: str) -> dict[str, Any]:
+    """出したときの質問（人へ出すときに直した項目で置き換える前）。在ると分かっている質問だけを渡す。"""
+    return _read(question_file(folder, QUESTION, ident))
 
 
 def question_at(folder: Path, name: str) -> Optional[dict[str, Any]]:
@@ -72,7 +85,7 @@ def unreceived_questions(state_dir: Path, session: str) -> list[dict[str, Any]]:
     folder = state_dir / place_paths.rel("ndf-ask")
     names = os.listdir(folder) if folder.is_dir() else []
     found = [q for n in names if not question_file(folder, RECEIVED, n).exists() and (q := question_at(folder, n)) is not None]
-    return sorted((q for q in found if q["session"] == session and q["state"] != RETRACTED), key=lambda q: q["asked_at"])
+    return sorted((q for q in found if q["session"] == session and q["state"] != RETRACTED), key=lambda q: q[ASKED_AT])
 
 
 def receive_answers(state_dir: Path, session: str) -> list[dict[str, Any]]:

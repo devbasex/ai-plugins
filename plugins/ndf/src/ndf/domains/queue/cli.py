@@ -32,7 +32,8 @@
 中継の外では、`--wait` は計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
 （次の `--wait`）を背景で実行する。`next` が無ければスーパーバイザーが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
 `--approve`・`--reject` は承認の回答を、対象と問うた材料の先頭（`approval.head`）と一緒に受け、判断の AI を通さずに計画へ書く（`answers`。#6399）。
-先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
+先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。窓口が画面のとき、画面の会話の AI
+（オーガナイザー）からの `--approve` は受けない（承認は画面の人が打つ。#6518）。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
 `--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
 判断の後、要望ごとの反映・断りと理由を `--wait` の事象（`kind` が `wish`）と `--status` の `judgments` の `wishes` に出す（`wish_runs`。#6486）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
@@ -61,6 +62,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
+from ndf.domains.ask import intake
 from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stocktake_run, stop, wait, wish_runs
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
@@ -246,6 +248,9 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     """承認の回答を、今の計画で確かめてから回っている周へ送る。受けなければ送らずに理由を返す（#6399）。"""
     approved = args.approve is not None
     target = args.approve if approved else args.reject
+    if approved and intake.organizer_session(os.environ):
+        why = "画面の会話の AI（オーガナイザー）は代わりに承認しない。承認は画面の人が打つ（形を確かめて人へ出すまで）"
+        return result.emit(result.stopped(TOOL, "refused", f"{answers.target_name(target)} の承認を記録しない: {why}"))
     found = plan.last_cycle(folder)
     entry = found.data["repos"].get(str(main)) if found is not None and found.data else None
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
