@@ -23,6 +23,8 @@ from ndf.domains.relay import signals
 WINDOW = "window.json"
 # 計画（DBOS の記録）に写す窓口の項目
 KEY = "window"
+# 窓口の会話に計画の見張りが付くか（起床の hook の登録があるか。#6506）
+WATCHED = "watched"
 
 
 def folder_of(state_dir: Path) -> Path:
@@ -36,7 +38,7 @@ def session_of(environ: Mapping[str, str]) -> Optional[str]:
 
 
 def read_window(folder: Path) -> Optional[dict[str, Any]]:
-    """今の窓口（`session`・`cwd`・`after`・`at`）。無い・読めない・形が違うなら None。"""
+    """今の窓口（`session`・`cwd`・`after`・`at`。分かれば `watched`）。無い・読めない・形が違うなら None。"""
     try:
         got = json.loads((folder / WINDOW).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・書きかけの記録は、窓口が無いとみなす
@@ -45,14 +47,16 @@ def read_window(folder: Path) -> Optional[dict[str, Any]]:
     return got if shaped and isinstance(got.get("after"), int) else None
 
 
-def claim(folder: Path, session: str, cwd: Path, after: int) -> None:
+def claim(folder: Path, session: str, cwd: Path, after: int, watched: Optional[bool] = None) -> None:
     """`session` の会話を計画の窓口にする。`after` は見張りが最初に待つ事象の番号（打った時点の最後の番号）。
 
-    同じ会話がもう一度実行したときは、前の見張りの続きの番号を残す。"""
+    同じ会話がもう一度実行したときは、前の見張りの続きの番号を残す。`watched` はその会話に起床の hook の登録があり、
+    計画の見張りが付くか（`ndf supervisor --status` が出す。None は書かない。#6506）。"""
     found = read_window(folder)
     if found is not None and found["session"] == session:
         after = found["after"]
-    signals.replace_json(folder / WINDOW, {"session": session, "cwd": str(cwd), "after": after, "at": time.time()})
+    row = {"session": session, "cwd": str(cwd), "after": after, "at": time.time()}
+    signals.replace_json(folder / WINDOW, row if watched is None else {**row, WATCHED: watched})
 
 
 def leave_window(folder: Path, session: Optional[str]) -> bool:
@@ -76,13 +80,15 @@ def move_after(folder: Path, session: str, after: int) -> None:
         signals.replace_json(folder / WINDOW, {**found, "after": after})
 
 
-def take_over(folder: Path, session: str, earlier: Callable[[], Collection[str]]) -> bool:
+def take_over(folder: Path, session: str, earlier: Callable[[], Collection[str]], watched: Optional[bool] = None) -> bool:
     """窓口の会話が `session` より前の会話（`earlier` が返す、同じ中継で `session` に引き継がれた会話）なら、窓口を `session` へ移す。
 
     打った所と見張りが次に待つ番号は残す（前の会話へ渡していない事象を新しい会話へ渡す）。移したら真。窓口が無い・既に `session`・
-    関係の無い会話なら変えない（`earlier` は窓口が別の会話のときだけ呼ぶ）。"""
+    関係の無い会話なら変えない（`earlier` は窓口が別の会話のときだけ呼ぶ）。`watched` は引き継いだ会話に見張りが付くか（#6506）。"""
     found = read_window(folder)
     if found is None or found["session"] == session or found["session"] not in earlier():
         return False
-    signals.replace_json(folder / WINDOW, {**found, "session": session, "at": time.time()})
+    moved = {k: v for k, v in found.items() if k != WATCHED}
+    row = {**moved, "session": session, "at": time.time()}
+    signals.replace_json(folder / WINDOW, row if watched is None else {**row, WATCHED: watched})
     return True

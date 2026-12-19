@@ -4,6 +4,7 @@
 バックグラウンドで起動し、今回の応答を確かめて世代を書き、寿命 − 余白の時点まで眠って確かめ直し、起床させるなら
 起床の文を標準エラーへ書いて終了コード 2 で終わる。ほかはすべて 0 で、例外も 0 にする（Stop を壊さない）。
 会話が `ndf supervisor` の計画の窓口なら、同じ起動の中で `ndf supervisor --wait` も張り、先に起床させるほうの文を書く（`queue_watch`。#6162）。
+キャッシュの起床を測っていないバージョンの子（登録が計画の見張りだけ）では、窓口なら `--wait` だけを張る（#6506）。
 
 世代・状態・起床のフラグ・起床の記録の読み書きは、すべて子を止める排他（`signals.STOP_LOCK`）の中で行う。眠る間の世代の
 読み取りだけは排他を取らない（起床の直前に排他の中で突き合わせ直す）。
@@ -78,10 +79,12 @@ def run(
         started = clock()
         raw = stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
-        t = _target(payload, environ, started) if isinstance(payload, dict) else None
-        if t is None:
+        if not isinstance(payload, dict):
             return 0
-        watch = _watch_of(t, payload.get("background_tasks"))
+        t = _target(payload, environ, started)
+        if t is None:
+            return _watch_only(payload, environ, stderr)
+        watch = _watch_of(t.relay_dir, t.launch, t.session_id, payload.get("background_tasks"))
         if watch is None:
             return _handle_stop(t, stderr, clock, sleep)
         return queue_watch.race(watch, lambda err: _handle_stop(t, err, clock, sleep), stderr)
@@ -102,10 +105,18 @@ def _target(payload: Mapping[str, Any], environ: Mapping[str, str], started: flo
     return Target(directory, launch, session, path, works, monitors, last if isinstance(last, str) else None, uuid.uuid4().hex, started)
 
 
-def _watch_of(t: Target, tasks: Any) -> Optional[queue_watch.Watch]:
+def _watch_only(payload: Mapping[str, Any], environ: Mapping[str, str], stderr: TextIO) -> int:
+    """計画の見張りだけの登録の子（キャッシュの起床を測っていないバージョン。#6506）。窓口なら `--wait` だけを張る。"""
+    session = payload.get("session_id")
+    found = signals.watch_child(environ, session)
+    watch = None if found is None else _watch_of(found[0], found[1], str(session), payload.get("background_tasks"))
+    return 0 if watch is None else queue_watch.race(watch, lambda err: 0, stderr)
+
+
+def _watch_of(relay_dir: Path, launch: str, session: str, tasks: Any) -> Optional[queue_watch.Watch]:
     """窓口の会話なら計画の見張り（#6162）。確かめられなければ見張らず、キャッシュの起床だけを今までどおり動かす。"""
     try:
-        return queue_watch.watch_of(t.relay_dir, t.launch, t.session_id, tasks)
+        return queue_watch.watch_of(relay_dir, launch, session, tasks)
     except Exception:  # noqa: BLE001, NDF401 ファイル: 窓口を読めない失敗でキャッシュの起床を止めない
         return None
 

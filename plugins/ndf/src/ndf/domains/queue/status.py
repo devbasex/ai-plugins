@@ -60,6 +60,7 @@ from ndf.domains.queue.shape import (
     verifying,
     waiting_issues,
 )
+from ndf.domains.relay import queue_window
 from ndf.domains.run import material, report, stops
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
@@ -68,6 +69,8 @@ AUTH_STOPPED = "auth_stopped"
 APPROVAL_HELD = "approval_held"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
 STATE_FORMAT = 1
+# 窓口の会話に計画の見張りが付かないことの 1 文（#6506）
+NO_WATCH = "窓口の会話（{session}）には起床の hook の登録が無いので、会話が止まっても計画の見張り（ndf supervisor --wait）は付かない"
 # 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
 SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
 # 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
@@ -315,6 +318,15 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
     }
 
 
+def _window(folder: Path) -> Optional[dict[str, Any]]:
+    """今の窓口の会話と、計画の見張りが付くか（`watched` の無い旧い記録は None。#6506）。"""
+    found = queue_window.read_window(folder)
+    if found is None:
+        return None
+    watched = found.get(queue_window.WATCHED)
+    return {"session": found["session"], "watched": watched if isinstance(watched, bool) else None}
+
+
 def _state_text(metrics: Mapping[str, Any], count: int) -> str:
     """計画の状態の要約。`metrics` は結果の metrics、`count` は項目の件数。"""
     said = f"計画の状態は {metrics['state']}。{count} 件の Issue が計画にある。流している ndf run は {metrics['running']} 件"
@@ -323,6 +335,8 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
         said += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
     if (usage := metrics["usage"]) is not None and usage["state"] == LIMITED:
         said += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
+    if (found := metrics["window"]) is not None and found["watched"] is False:
+        said += f"。{NO_WATCH.format(session=found['session'])}"
     if (moved := metrics[NEWER_VERSION]) is not None and metrics["runner"] is None:
         said += (
             f"。NDF の新しいバージョン {moved['to']} で起動し直すために止まっている（動いていたのは {moved['from']}）。"
@@ -365,5 +379,6 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "judgments": state["judgments"],
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
+        "window": _window(folder),
     }
     return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)

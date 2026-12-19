@@ -270,9 +270,9 @@ def _request_pause(folder: Path, within: Optional[float]) -> int:
     return result.emit(result.result(TOOL, result.OK, f"中断を求めた{note}。止まりは ndf supervisor --status の metrics.state で読める"))
 
 
-# 窓口にした会話に起床の hook の登録が無い（中継の外か、Claude Code のバージョンが `cache.rewake` の `versions` に無い。#6180）
+# 窓口にした会話に起床の hook の登録が無い（中継の外か、利用者の --settings などで登録を渡せなかった。#6180・#6506）
 NO_WATCH = (
-    "この会話には起床の hook の登録が無い（中継の外か、Claude Code のバージョンが cache.rewake の versions に無い）ので、"
+    "この会話には起床の hook の登録が無い（中継の外か、中継が登録を渡せなかった）ので、"
     "会話が止まっても計画の見張りは付かない。next の ndf supervisor --wait を自分で背景で打つ"
 )
 
@@ -292,8 +292,9 @@ def _claim_window(folder: Path, main: Path) -> list[str]:
     session = queue_window.session_of(os.environ)
     if session is None:
         return []
-    queue_window.claim(folder, session, main, wait.newest_seq(folder))
-    return [] if signals.rewake_registered(os.environ) else [NO_WATCH]
+    watched = signals.watch_registered(os.environ)
+    queue_window.claim(folder, session, main, wait.newest_seq(folder), watched)
+    return [] if watched else [NO_WATCH]
 
 
 def _leave(folder: Path, main: Path) -> int:
