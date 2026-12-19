@@ -416,6 +416,7 @@ def load_rules(path: Path = RULES_PATH) -> dict[str, Any]:
             "contracts_split",
             "experimental",
             "legacy-entry",
+            "tool-pins",
             "toolchain",
             "budget",
         )

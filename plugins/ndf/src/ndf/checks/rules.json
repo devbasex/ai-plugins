@@ -250,8 +250,18 @@
   "legacy-entry": {
     "summary": "古いエントリポイント（#5214 より前の NDF が置いた中継の複製と PATH のエントリポイント）の名前が、表 entry-legacy の除く箇所の外にある"
   },
+  "tool-pins": {
+    "summary": "NDF が一時実行するツールのバージョンを固定している（常に最新を使う。docs/development-guideline.md の「ツールとイメージは常に最新を使う」）",
+    "patterns": [
+      "\\bnpx\\s+(?:-\\S+\\s+)*@?[A-Za-z0-9][\\w./-]*@[0-9]",
+      "\\bnpx\\s.*--package[= ]\"?@?[A-Za-z0-9][\\w./-]*@[0-9]",
+      "\\buvx\\s+(?:--?\\S+\\s+)*[A-Za-z0-9][\\w.,\\[\\]-]*(?:==|@)[0-9]",
+      "\\buv\\s+tool\\s+(?:run|install)\\s+(?:--?\\S+\\s+)*[A-Za-z0-9][\\w.,\\[\\]-]*(?:==|@)[0-9]"
+    ],
+    "exempt": ["src/ndf/checks/tool_pins.py", "tests/checks/test_tool_pins.py"]
+  },
   "toolchain": {
-    "summary": "Python と uv の指定が、配る構成の設定とリポジトリの設定の toolchain に合わない"
+    "summary": "Python の指定が配る構成の設定とリポジトリの設定の toolchain に合わないか、uv のバージョンを固定している"
   },
   "budget": {
     "summary": "テストの関数・CI のジョブ・使われない依存・置き換えられる自作の件数が、リポジトリの設定の budget の上限を超えた"

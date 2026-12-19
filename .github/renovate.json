@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "Python（uv）と npm の依存と、コードの中の UV_VERSION・Renovate 自身の版を上げる設定（#3370 #3691）。",
+    "Python（uv）と npm の依存と、Renovate 自身の版を上げる設定（#3370 #3691）。uv そのものはバージョンを固定せず、使うたびに最新を使う（#6507）。",
     "GitHub Actions は Dependabot（.github/dependabot.yml）が上げ、ここでは扱わない（決定 13）。",
     "待つ日数の 7 日は plugins/ndf/pyproject.toml の [tool.uv] exclude-newer が正で、ここと Dependabot の cooldown と同じ値にする（不変条件 I6）。",
     "固定と対象の外の規則の description は、種類・相手・制約・見直す日・理由の 5 行をこの順で持つ（決定 5。scripts/plugin-deps.py の read_holds が読む）。"
@@ -41,14 +41,6 @@
   "labels": ["dependencies"],
   "commitMessagePrefix": "Update:",
   "customManagers": [
-    {
-      "customType": "regex",
-      "description": "uv のインストーラの版（UV_VERSION）。2 か所を同じ版で拾い、規則の postUpgradeTasks の uv-pin が sha256 を書き直す（決定 12）",
-      "managerFilePatterns": ["/^plugins/ndf/bin/ndf$/", "/^scripts/lib/ndf_wrappers\\.py$/"],
-      "matchStrings": ["UV_VERSION *= *\"(?<currentValue>[0-9.]+)\""],
-      "depNameTemplate": "astral-sh/uv",
-      "datasourceTemplate": "github-releases"
-    },
     {
       "customType": "regex",
       "description": "Renovate 自身の版（.github/renovate-version の 1 行。決定 2）",
@@ -135,17 +127,6 @@
       ],
       "matchPackageNames": ["image-size"],
       "enabled": false
-    },
-    {
-      "description": "規則 10: UV_VERSION の 2 か所を 1 本の PR で上げ、ブランチごとに 1 回 uv-pin でインストーラの sha256 を書き直す（決定 12）",
-      "matchManagers": ["custom.regex"],
-      "matchPackageNames": ["astral-sh/uv"],
-      "groupName": "uv のインストーラ",
-      "postUpgradeTasks": {
-        "commands": ["python3 scripts/plugin-deps.py uv-pin"],
-        "fileFilters": ["plugins/ndf/bin/ndf", "scripts/lib/ndf_wrappers.py"],
-        "executionMode": "branch"
-      }
     },
     {
       "description": "規則 11: lock の作り直しは lock ごとに 1 本で、通常の更新と別の承認の行にし、最後に出す",

@@ -1,6 +1,6 @@
 """コミットのコードを言語ごとに測る指標（#1319 の cross-refactoring の測定を戻したもの。#6102）。
 
-ツールはバージョンを固定して一時実行する（`TOOLS`）。測れない指標は理由の識別子（`REASONS`）を `Gap` で残し、測定を止めない。
+ツールはバージョンを固定せず、最新を一時実行する（`TOOLS`。#6507）。最新を取れなければ手元のキャッシュのバージョンで測り直す（`OFFLINE`）。測れない指標は理由の識別子（`REASONS`）を `Gap` で残し、測定を止めない。
 
 | 指標 | 測り方 | 言語 |
 | --- | --- | --- |
@@ -50,16 +50,18 @@ REASONS = (TOOL_MISSING, UNSUPPORTED_LANGUAGE, TOOL_FAILED, UNREADABLE_OUTPUT, T
 
 # jscpd が重複と数える最小の行数（#1319 の決定 14）
 DUPLICATE_MIN_LINES = 8
-# ツール → 起動の頭（バージョンを固定する）と、正常とみなす終了コード。vulture は使われないコードがあると 3 で終わる
+# ツール → 起動の頭（バージョンを固定せず最新を使う）と、正常とみなす終了コード。vulture は使われないコードがあると 3 で終わる
 TOOLS: dict[str, tuple[list[str], tuple[int, ...]]] = {
-    "lizard": (["uvx", "--from", "lizard==1.24.0", "lizard", "--csv", "-i", "-1", "."], (0,)),
+    "lizard": (["uvx", "lizard", "--csv", "-i", "-1", "."], (0,)),
     "jscpd": (
-        ["npx", "-y", "jscpd@4.3.0", ".", "--absolute", "--no-gitignore", "--min-lines", str(DUPLICATE_MIN_LINES)]
+        ["npx", "-y", "jscpd", ".", "--absolute", "--no-gitignore", "--min-lines", str(DUPLICATE_MIN_LINES)]
         + ["--reporters", "json", "--silent", "-o"],
         (0,),
     ),
-    "vulture": (["uvx", "vulture==2.14", "--min-confidence", "60", "."], (0, 3)),
+    "vulture": (["uvx", "vulture", "--min-confidence", "60", "."], (0, 3)),
 }
+# ランナー → 手元のキャッシュだけで起動する引数。最新を取れずに落ちたら、これを足して 1 回だけ起動し直す
+OFFLINE = {"uvx": "--offline", "npx": "--offline"}
 _UNUSED = re.compile(r"^(.+?):(\d+): unused (?:function|method|import) '(.+?)'")
 
 
@@ -184,13 +186,28 @@ def measure(files: Mapping[str, Sequence[str]], block_lines: int) -> Snapshot:
 
 
 def _launch(name: str, args: Sequence[str], root: Path, end: float) -> str:
-    """ツールを `root` で 1 回起動し、標準出力を返す。期限 `end` を過ぎたら組ごと止める。"""
+    """ツールを `root` で起動し、標準出力を返す。期限 `end` を過ぎたら組ごと止める。
+
+    最新の取得（ネットワーク）に失敗して落ちたときに測定を止めないよう、落ちたら手元のキャッシュのバージョンで 1 回だけ起動し直す。
+    どちらも落ちたら、最初の起動の理由を残す。
+    """
     head, passing = TOOLS[name]
     if which(head[0]) is None:
         raise Unmeasured(TOOL_MISSING, f"{head[0]}（{name}）")
+    code, out, err = _spawn(name, [*head, *args], root, end)
+    if code not in passing:
+        retried = _spawn(name, [head[0], OFFLINE[head[0]], *head[1:], *args], root, end)
+        if retried[0] not in passing:
+            raise Unmeasured(TOOL_FAILED, f"{name} の終了コード {code}: {' / '.join(err.strip().splitlines()[-3:])}")
+        out = retried[1]
+    return out
+
+
+def _spawn(name: str, argv: list[str], root: Path, end: float) -> tuple[int, str, str]:
+    """`argv` を `root` で 1 回起動し、終了コード・標準出力・標準エラーを返す。期限 `end` を過ぎたら組ごと止める。"""
     with children.launches() as started:
         proc = subprocess.Popen(
-            [*head, *args], cwd=root, text=True, errors="replace", start_new_session=True,
+            argv, cwd=root, text=True, errors="replace", start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )  # fmt: skip
         started(proc.pid)
@@ -202,9 +219,7 @@ def _launch(name: str, args: Sequence[str], root: Path, end: float) -> str:
         except BaseException:
             process_group.stop_group(proc)
             raise
-    if proc.returncode not in passing:
-        raise Unmeasured(TOOL_FAILED, f"{name} の終了コード {proc.returncode}: {' / '.join(err.strip().splitlines()[-3:])}")
-    return out
+    return proc.returncode, out, err
 
 
 def parse_lizard(text: str) -> list[Function]:

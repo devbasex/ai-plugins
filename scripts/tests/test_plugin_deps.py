@@ -3,15 +3,13 @@
 `.github/workflows/script-structure.yml` の `uv lock --check` の手順を縛る（#3370 の受け入れ条件 10、不変条件 IG5）。
 `scope` の手順の run は、一時ディレクトリに作った git の木の上で bash で実際に打ち、出力を読む。
 4 つの uv のプロジェクトの 7 日の規則（`exclude-newer`）を縛る（#3370 の受け入れ条件 5、不変条件 I6 の uv の部分）。
-Renovate の設定（`.github/renovate.json`）と `scripts/plugin-deps.py` の `targets`・`read_holds`・`uv_pin` を縛る
+Renovate の設定（`.github/renovate.json`）と `scripts/plugin-deps.py` の `targets`・`read_holds` を縛る
 （#3370 の受け入れ条件 6・8・12、#3691 の受け入れ条件 1・6 の固定の欄、不変条件 I3・I5 の設定の部分・I6・I7・I9）。
 """
 
 from __future__ import annotations
 
 import ast
-import gzip
-import hashlib
 import importlib.util
 import json
 import os
@@ -213,7 +211,6 @@ RENOVATE = REPO / ".github" / "renovate.json"
 DEPENDABOT = REPO / ".github" / "dependabot.yml"
 RENOVATE_VERSION = REPO / ".github" / "renovate-version"
 SLIDES = "plugins/ndf/skills/release/assets/slides"
-INSTALLER = Path(__file__).resolve().parent / "fixtures" / "uv-installer-0.13.7.sh.gz"
 
 _spec = importlib.util.spec_from_file_location("plugin_deps_mod", SCRIPT)
 deps = importlib.util.module_from_spec(_spec)
@@ -519,136 +516,6 @@ def test_i3_vulnerability_exceptions_pair_with_rules():
         assert match, f"{name}=={version} の例外に規則が無い"
         if advisory:
             assert match[0].partner == advisory and match[0].review.isoformat() == until
-
-
-# Task 6: UV_VERSION の 2 か所と uv-pin（#3691 の受け入れ条件 1 のコードの中の固定の行）
-
-
-def test_3691_1_custom_manager_picks_both_uv_versions():
-    """#3691 の受け入れ条件 1: 1 つ目の customManagers が 2 か所の UV_VERSION を同じ版として拾う。"""
-    manager = next(m for m in renovate()["customManagers"] if m["depNameTemplate"] == "astral-sh/uv")
-    assert manager["datasourceTemplate"] == "github-releases"
-    pins = deps.uv_pins(REPO)
-    for path in deps.UV_PIN_FILES:
-        assert any(js_regex(p).search(path) for p in manager["managerFilePatterns"]), path
-        found = js_regex(manager["matchStrings"][0]).findall((REPO / path).read_text(encoding="utf-8"))
-        assert found == [pins[path][0]], path
-
-
-def test_rule_10_runs_uv_pin_once_per_branch():
-    """規則 10: uv の 2 か所を 1 本にまとめ、ブランチごとに 1 回、登録されたサブコマンドの uv-pin を打つ（決定 12）。"""
-    rule = next(r for r in renovate()["packageRules"] if r.get("matchPackageNames") == ["astral-sh/uv"])
-    tasks = rule["postUpgradeTasks"]
-    assert tasks["executionMode"] == "branch"
-    assert tasks["commands"] == ["python3 scripts/plugin-deps.py uv-pin"]
-    assert "uv-pin" in deps.COMMANDS
-    assert sorted(tasks["fileFilters"]) == sorted(deps.UV_PIN_FILES)
-
-
-def assert_uv_pins_agree(root: Path) -> None:
-    pins = deps.uv_pins(root)
-    assert len(set(pins.values())) == 1, pins
-
-
-def test_uv_pins_agree_in_both_files():
-    """設定の検査: 2 つのファイルの UV_VERSION と UV_INSTALLER_SHA256 の組が同じ。"""
-    assert_uv_pins_agree(REPO)
-
-
-@pytest.fixture()
-def uv_tree(tmp_path: Path) -> Path:
-    for path in deps.UV_PIN_FILES:
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(REPO / path, tmp_path / path)
-    return tmp_path
-
-
-def recorded_installer() -> bytes:
-    return gzip.decompress(INSTALLER.read_bytes())
-
-
-class Recorder:
-    def __init__(self, body: bytes | None):
-        self.body = body
-        self.urls: list[str] = []
-
-    def __call__(self, url: str) -> bytes:
-        self.urls.append(url)
-        if self.body is None:
-            raise deps.FetchError(f"{url}: unreachable")
-        return self.body
-
-
-def edit(path: Path, pattern: re.Pattern[str], value: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    path.write_text(pattern.sub(lambda m: m.group(1) + value + m.group(3), text), encoding="utf-8")
-
-
-@pytest.mark.parametrize("which", ["version", "sha"])
-@pytest.mark.parametrize("path", deps.UV_PIN_FILES)
-def test_changing_only_one_file_breaks_the_pair(uv_tree, path, which):
-    """設定の検査の異常: 片方の版かハッシュだけを変えると落ちる。"""
-    if which == "version":
-        edit(uv_tree / path, deps.UV_VERSION_RE, "9.9.9")
-    else:
-        edit(uv_tree / path, deps.UV_SHA_RE, "0" * 64)
-    with pytest.raises(AssertionError):
-        assert_uv_pins_agree(uv_tree)
-
-
-def test_recorded_installer_matches_the_committed_hash(uv_tree):
-    """uv_pin の境界: 記録したインストーラ（0.13.7）の sha256 は今の値と同じで、取得は 1 回、どちらも書き換えない。"""
-    before = {p: (uv_tree / p).read_bytes() for p in deps.UV_PIN_FILES}
-    fetch = Recorder(recorded_installer())
-    result = deps.uv_pin(uv_tree, fetch)
-    assert result.status == "ok"
-    assert fetch.urls == ["https://astral.sh/uv/0.13.7/install.sh"]
-    assert result.items[0]["sha256"] == hashlib.sha256(recorded_installer()).hexdigest()
-    assert {p: (uv_tree / p).read_bytes() for p in deps.UV_PIN_FILES} == before
-
-
-def test_uv_pin_writes_the_same_hash_to_both_files(uv_tree):
-    """uv_pin の正常: Renovate が 2 か所の版を上げた後、取得 1 回の本文の sha256 を 2 か所へ書く。"""
-    for path in deps.UV_PIN_FILES:
-        edit(uv_tree / path, deps.UV_VERSION_RE, "0.13.8")
-    body = recorded_installer() + b"\n# 0.13.8\n"
-    fetch = Recorder(body)
-    result = deps.uv_pin(uv_tree, fetch)
-    assert result.status == "ok"
-    assert fetch.urls == ["https://astral.sh/uv/0.13.8/install.sh"]
-    want = hashlib.sha256(body).hexdigest()
-    assert set(deps.uv_pins(uv_tree).values()) == {("0.13.8", want)}
-    assert "releases/download/0.13.8/" in (uv_tree / "plugins/ndf/bin/ndf").read_text(encoding="utf-8")
-
-
-def test_uv_pin_does_not_write_when_fetch_fails(uv_tree):
-    """uv_pin の異常: 取得の失敗でどちらのファイルも書き換えず、transient で止まる。"""
-    for path in deps.UV_PIN_FILES:
-        edit(uv_tree / path, deps.UV_VERSION_RE, "0.13.8")
-    before = {p: (uv_tree / p).read_bytes() for p in deps.UV_PIN_FILES}
-    with pytest.raises(deps.Stop) as e:
-        deps.uv_pin(uv_tree, Recorder(None))
-    assert e.value.cause == "transient"
-    assert {p: (uv_tree / p).read_bytes() for p in deps.UV_PIN_FILES} == before
-
-
-def test_uv_pin_stops_on_different_versions_without_fetching(uv_tree):
-    """uv_pin の異常: 2 か所の版が違えば取得せずに config_broken で止まる。"""
-    edit(uv_tree / deps.UV_PIN_FILES[0], deps.UV_VERSION_RE, "0.13.8")
-    fetch = Recorder(recorded_installer())
-    with pytest.raises(deps.Stop) as e:
-        deps.uv_pin(uv_tree, fetch)
-    assert e.value.cause == "config_broken"
-    assert fetch.urls == []
-
-
-def test_main_uv_pin_uses_the_module_fetch(uv_tree, monkeypatch, capsys):
-    """main は外部の取得をモジュールの fetch_url で行う（差し替えられる）。"""
-    fetch = Recorder(recorded_installer())
-    monkeypatch.setattr(deps, "fetch_url", fetch)
-    assert deps.main(["uv-pin", "--root", str(uv_tree)]) == 0
-    assert json.loads(capsys.readouterr().out)["status"] == "ok"
-    assert len(fetch.urls) == 1
 
 
 # --- 確かめるテストの一覧（単位 6。#3691 の受け入れ条件 2・E6、決定 10） ---
@@ -1876,18 +1743,6 @@ def test_i9_age_skips_locks_outside_the_renovate_targets(age_tree):
     assert fetch.urls == []
 
 
-def test_i1_age_checks_a_new_uv_version_once(age_tree):
-    """I1: UV_VERSION の 2 か所に入った版は、PyPI の uv の同じ版の公開日で 1 回だけ確かめる（決定 12）。"""
-    base = {p: (REPO / p).read_text(encoding="utf-8") for p in deps.UV_PIN_FILES}
-    head = {p: deps.UV_VERSION_RE.sub(lambda m: m.group(1) + "0.13.8" + m.group(3), t) for p, t in base.items()}
-    root = age_tree(base, head)
-    fetch = Registry(pypi={("uv", "0.13.8"): [stamp_ago(days=3)]})
-    with pytest.raises(deps.Stop) as e:
-        run_age(root, fetch)
-    assert [(i["name"], i["version"], i["verdict"]) for i in e.value.items] == [("uv", "0.13.8", "too_new")]
-    assert fetch.urls == ["https://pypi.org/pypi/uv/0.13.8/json"]
-
-
 def test_i1_age_checks_a_new_renovate_version_in_the_diff(age_tree):
     """I1・決定 2: .github/renovate-version に入った版は npm の renovate の公開日で確かめる。"""
     path = ".github/renovate-version"
@@ -1974,7 +1829,7 @@ def test_age_reads_nothing_but_one_diff_when_no_version_changed(age_tree, monkey
 
 
 def test_age_skips_without_fetching_when_no_version_changed(age_tree):
-    """差分に lock・UV_VERSION・Renovate の版が無ければ、取得せずに skipped で終わる（すべての PR で打ってよい）。"""
+    """差分に lock・Renovate の版が無ければ、取得せずに skipped で終わる（すべての PR で打ってよい）。"""
     root = age_tree({"uv.lock": age_uv_lock(("anyio", "4.15.0"))}, {"README.md": "x\n"})
     fetch = Registry()
     result = run_age(root, fetch)
@@ -2085,7 +1940,7 @@ def test_3370_6_renovate_config_validates_with_the_base_checker_first():
     runs = [s.get("run", "") for s in load_deps_weekly()["jobs"]["renovate-config"]["steps"]]
     age_at = next(i for i, r in enumerate(runs) if " age " in r)
     assert "git show HEAD^1:scripts/plugin-deps.py" in runs[age_at] and "--renovate-version" in runs[age_at]
-    # r2-4・r3-3: 例外は宛先の設定から読み（--config-ref）、差分の lock と UV_VERSION は読まない（--base を渡さない）
+    # r2-4・r3-3: 例外は宛先の設定から読み（--config-ref）、差分の lock は読まない（--base を渡さない）
     assert '"$checker" age --root "$GITHUB_WORKSPACE" --config-ref HEAD^1 --renovate-version' in runs[age_at]
     assert "--base" not in runs[age_at]
     validate_at = next(i for i, r in enumerate(runs) if "renovate-config-validator" in r)
@@ -2775,7 +2630,7 @@ def test_3370_7_renovate_exits_non_zero_on_errors_and_keeps_a_json_log():
     # Renovate は LOG_* の値を小文字にして読み、コンテナの /tmp はホストの /tmp に重なる
     path = wf["env"]["RENOVATE_LOG_FILE"]
     assert path == path.lower() and path.startswith("/tmp/")
-    assert json.loads(wf["env"]["ALLOWED_COMMANDS"]) == ["^python3 scripts/plugin-deps\\.py uv-pin$", "^uv lock --project \\.$"]
+    assert json.loads(wf["env"]["ALLOWED_COMMANDS"]) == ["^uv lock --project \\.$"]
 
 
 @pytest.mark.parametrize("scenario", ["unresolvable", "fetch-failure"])
@@ -2811,7 +2666,7 @@ def test_3370_7_main_runs_with_the_allowed_commands_without_reading_branches(tmp
         p, out, calls = base_step_run(cwd, base)
         assert p.returncode == 0, p.stderr
         assert out["verify"] == "false" and "force" not in out and "base_patterns" not in out
-        assert json.loads(out["allowed_commands"]) == ["^python3 scripts/plugin-deps\\.py uv-pin$", "^uv lock --project \\.$"]
+        assert json.loads(out["allowed_commands"]) == ["^uv lock --project \\.$"]
         assert calls == []
 
 

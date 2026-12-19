@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 from ndf import contracts
@@ -16,18 +14,13 @@ def test_floors_are_major_minor_pairs():
     assert toolchain.hook_floor() <= toolchain.python_floor()
 
 
-def test_uv_version_and_installer_digest():
-    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", toolchain.uv_version())
-    assert re.fullmatch(r"[0-9a-f]{64}", toolchain.uv_installer_sha256())
-
-
 @pytest.mark.parametrize(("text", "expected"), [("3.11", (3, 11)), ("3.9", (3, 9)), ("10.0", (10, 0))])
 def test_version_tuple(text, expected):
     assert toolchain.version_tuple(text) == expected
 
 
-def _drop_uv(data):
-    del data["uv"]
+def _drop_python(data):
+    del data["python"]
     return data
 
 
@@ -41,12 +34,12 @@ def _bad_floor(data):
     return data
 
 
-def _bad_digest(data):
-    data["uv"]["installer_sha256"] = "XYZ"
+def _pinned_uv(data):
+    data["uv"] = {"version": "0.13.7"}
     return data
 
 
-@pytest.mark.parametrize("edit", [_drop_uv, _extra_key, _bad_floor, _bad_digest])
+@pytest.mark.parametrize("edit", [_drop_python, _extra_key, _bad_floor, _pinned_uv])
 def test_malformed_table_is_refused(contracts_copy, edit):
     contracts_copy(toolchain.TABLE, edit)
     with pytest.raises(toolchain.ToolchainError, match="形が違う"):
@@ -61,11 +54,11 @@ def test_missing_table_is_refused(contracts_copy):
 
 
 def test_table_is_read_again_after_the_contracts_dir_changes(contracts_copy):
-    assert toolchain.uv_version() != "9.9.9"
+    assert toolchain.python_floor() != (3, 99)
 
     def bump(data):
-        data["uv"]["version"] = "9.9.9"
+        data["python"]["floor"] = "3.99"
         return data
 
     contracts_copy(toolchain.TABLE, bump)
-    assert toolchain.uv_version() == "9.9.9"
+    assert toolchain.python_floor() == (3, 99)

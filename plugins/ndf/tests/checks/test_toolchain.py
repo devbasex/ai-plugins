@@ -1,4 +1,4 @@
-"""規則 toolchain: 配る構成の設定と、ワークフロー・`pyproject.toml`・ランチャーの指定の一致（#3687 の受け入れ条件 3・4）。"""
+"""規則 toolchain: 配る構成の設定と、ワークフロー・`pyproject.toml` の指定の一致と、uv のバージョンの固定（#3687 の受け入れ条件 3・4、#6507）。"""
 
 from __future__ import annotations
 
@@ -34,19 +34,18 @@ def _workflow(*steps: str) -> str:
 
 
 def _uv(version: str | None = None) -> str:
-    if version is None:
-        version = table.uv_version()
-    return f"- uses: {UV}\n        with:\n          enable-cache: true\n          version: {version}"
+    """setup-uv の 4 行。`version` を渡せば 4 行目でそのバージョンに固定し、渡さなければバージョンを書かない（最新を使う）。"""
+    last = 'cache-dependency-glob: "uv.lock"' if version is None else f"version: {version}"
+    return f"- uses: {UV}\n        with:\n          enable-cache: true\n          {last}"
 
 
 def _py(version: str) -> str:
     return f'- uses: {PY}\n        with:\n          python-version: "{version}"'
 
 
-def _launcher(version: str | None = None, digest: str | None = None) -> str:
-    version = table.uv_version() if version is None else version
-    digest = table.uv_installer_sha256() if digest is None else digest
-    return f'#!/usr/bin/env bash\nset -eu\nUV_VERSION="{version}"\n# インストーラの sha256\nUV_INSTALLER_SHA256="{digest}"\n'
+LATEST_LAUNCHER = "#!/usr/bin/env bash\nset -eu\n"
+# uv のバージョンとインストーラの sha256 を固定したランチャー（3 行目と 5 行目）
+PINNED_LAUNCHER = f'{LATEST_LAUNCHER}UV_VERSION="0.0.1"\n# インストーラの sha256\nUV_INSTALLER_SHA256="{"0" * 64}"\n'
 
 
 class Repo:
@@ -76,7 +75,7 @@ def repo(tmp_path) -> Repo:
     r.settings(SETTINGS)
     r.file(".github/workflows/ci.yml", _workflow(_py("3.13"), _uv(), "- run: uv run pytest"))
     r.file(COMPAT, _workflow(_py("3.10")))
-    r.file("plugins/ndf-dev/bin/ndf", _launcher())
+    r.file("plugins/ndf-dev/bin/ndf", LATEST_LAUNCHER)
     return r
 
 
@@ -102,7 +101,7 @@ def test_without_toolchain_nothing_is_read(repo, rules, monkeypatch):
 def test_only_the_keys_that_are_present_are_checked(repo, rules):
     repo.settings({"plugin_pyprojects": SETTINGS["plugin_pyprojects"]})
     repo.file(".github/workflows/ci.yml", _workflow(_uv("0.0.1"), "- run: pip install uv"))
-    repo.file("plugins/ndf-dev/bin/ndf", _launcher("0.0.1"))
+    repo.file("plugins/ndf-dev/bin/ndf", PINNED_LAUNCHER)
     assert repo.check(rules) == []
 
 
@@ -149,32 +148,18 @@ def test_without_python_compat_only_python_ci_is_allowed(repo, rules):
     assert _lines(repo.check(rules)) == [(COMPAT, 10)]
 
 
-@pytest.mark.parametrize(
-    ("step", "line"),
-    [
-        (f"- uses: {UV}", 8),
-        (f"- uses: {UV}\n        with:\n          enable-cache: true", 8),
-        (None, 11),
-    ],
-)
-def test_setup_uv_without_or_with_another_version_is_a_finding(repo, rules, step, line):
-    repo.file(".github/workflows/ci.yml", _workflow(_uv("0.0.1") if step is None else step))
-    assert _lines(repo.check(rules)) == [(".github/workflows/ci.yml", line)]
+@pytest.mark.parametrize("step", [f"- uses: {UV}", f"- uses: {UV}\n        with:\n          enable-cache: true", _uv("latest")])
+def test_setup_uv_without_a_fixed_version_passes(repo, rules, step):
+    repo.file(".github/workflows/ci.yml", _workflow(step))
+    assert repo.check(rules) == []
 
 
-def test_a_setup_uv_version_that_differs_is_reported_at_its_value_with_both_versions(repo, rules):
-    repo.file(".github/workflows/ci.yml", _workflow(_uv("0.0.1")))
-    (found,) = repo.check(rules)
-    assert found.line == 11
-    assert "0.0.1" in found.detail
-    assert table.uv_version() in found.detail
-
-
-@pytest.mark.parametrize("value", ['""', '" "', f'" {table.uv_version()}"', f'"{table.uv_version()} 0.0.1"'])
-def test_setup_uv_version_is_compared_as_a_whole(repo, rules, value):
-    # setup-python と違い、空の値も空白で分けた値も書いたとおりに比べる
+@pytest.mark.parametrize("value", ["0.0.1", '""', '"0.13.7 0.0.1"'])
+def test_a_setup_uv_version_is_a_pin_reported_at_its_value(repo, rules, value):
     repo.file(".github/workflows/ci.yml", _workflow(_uv(value)))
-    assert _lines(repo.check(rules)) == [(".github/workflows/ci.yml", 11)]
+    (found,) = repo.check(rules)
+    assert (found.path, found.line) == (".github/workflows/ci.yml", 11)
+    assert "固定" in found.detail
 
 
 @pytest.mark.parametrize("value", ["", "   "])
@@ -215,15 +200,15 @@ def test_each_action_is_checked_only_for_its_own_input(repo, rules):
         ".github/workflows/ci.yml",
         _workflow(
             f'- uses: {UV}\n        with:\n          python-version: "3.13"',
-            f"- uses: {PY}\n        with:\n          version: {table.uv_version()}",
+            f"- uses: {PY}\n        with:\n          version: 0.0.1",
         ),
     )
-    assert _lines(repo.check(rules)) == [(".github/workflows/ci.yml", 8), (".github/workflows/ci.yml", 11)]
+    assert _lines(repo.check(rules)) == [(".github/workflows/ci.yml", 11)]
 
 
 def test_findings_follow_the_steps_and_then_the_run_commands(repo, rules):
     repo.file(".github/workflows/ci.yml", _workflow("- run: pip install uv", _py("3.9"), f"- uses: {UV}", f"- uses: {PY}", _uv("0.0.1")))
-    assert [line for _, line in _lines(repo.check(rules))] == [11, 12, 13, 17, 8]
+    assert [line for _, line in _lines(repo.check(rules))] == [11, 13, 17, 8]
 
 
 @pytest.mark.parametrize(
@@ -284,15 +269,9 @@ def test_other_installs_are_not_findings(repo, rules, body):
     assert repo.check(rules) == []
 
 
-@pytest.mark.parametrize(("version", "digest", "line"), [("0.0.1", None, 3), (None, "0" * 64, 5)])
-def test_launcher_lines_that_differ_are_findings(repo, rules, version, digest, line):
-    repo.file("plugins/ndf-dev/bin/ndf", _launcher(version, digest))
-    assert _lines(repo.check(rules)) == [("plugins/ndf-dev/bin/ndf", line)]
-
-
-def test_launcher_without_the_lines_is_a_finding(repo, rules):
-    repo.file("plugins/ndf-dev/bin/ndf", "#!/usr/bin/env bash\n")
-    assert _lines(repo.check(rules)) == [("plugins/ndf-dev/bin/ndf", 1)] * 2
+def test_launcher_pin_lines_are_findings(repo, rules):
+    repo.file("plugins/ndf-dev/bin/ndf", PINNED_LAUNCHER)
+    assert _lines(repo.check(rules)) == [("plugins/ndf-dev/bin/ndf", 3), ("plugins/ndf-dev/bin/ndf", 5)]
 
 
 @pytest.mark.parametrize("key", ["plugin_pyprojects", "launchers"])
@@ -310,7 +289,7 @@ def test_a_missing_listed_file_has_the_same_finding_under_either_key(repo, rules
 
 @pytest.mark.parametrize(
     ("key", "text", "line"),
-    [("plugin_pyprojects", '[project]\nrequires-python = ">=3.10"\n', 2), ("launchers", _launcher("0.0.1"), 3)],
+    [("plugin_pyprojects", '[project]\nrequires-python = ">=3.10"\n', 2), ("launchers", f'{LATEST_LAUNCHER}UV_VERSION="0.0.1"\n', 3)],
 )
 def test_listed_files_are_checked_in_the_listed_order_past_a_missing_one(repo, rules, key, text, line):
     # グロブは当たるファイルを昇順に 1 つずつ見る。欠けた 1 つは、その前後のファイルの検査を止めない

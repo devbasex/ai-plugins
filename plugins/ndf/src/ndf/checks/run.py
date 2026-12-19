@@ -40,6 +40,7 @@ from ndf.checks import (
     smells,
     spec_docs,
     structure,
+    tool_pins,
     toolchain,
     words,
 )
@@ -68,6 +69,7 @@ SELECTED_RULES: dict[str, Rule] = {
     limits_readers.RULE: limits_readers.check,
     internal_names.RULE: internal_names.check,
     places.RULE: places.check,
+    tool_pins.RULE: tool_pins.check,
 }
 # `SELECTED_RULES` のうち、集めたファイルの構文木を使わず、範囲の中の本文だけを読む規則。これだけを `--only` で選んだときは、
 # 範囲の外の本文の読み取りと構文解析（`unparsable`）をしない
