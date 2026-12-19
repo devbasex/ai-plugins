@@ -52,6 +52,7 @@ from ndf.domains.queue import (
     stocktake,
     trigger,
     verify_cycle,
+    wish_runs,
 )
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
@@ -410,6 +411,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         "usd": judged["usd"],
     }
     state["usd"] = round(state["usd"] + judged["usd"], 4)
+    outcomes: list[dict[str, Any]] = []  # 判断に失敗したら、要望は次の判断へ渡すので結果を出さない
     if "error" in judged:
         judgment["error"] = judged["error"]
     else:
@@ -421,10 +423,13 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         if judged.get("stocktake"):
             entry[STOCKTAKE_AT] = record.now()
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
+        outcomes = wish_runs.outcomes(entry, wishes, judgment["errors"])  # 要望ごとの反映と断り（#6486）
+        judgment[wish_runs.WISHES] = outcomes
         read_release_hold(world, main, entry)
         read_facts(world, main, entry)  # キューに入った Issue の題を、次の周を待たずに出す
     state["judgments"] = [*state["judgments"], judgment][-KEPT:]
     events.note_judged(state, main, judged)
+    events.note_wishes(state, main, outcomes)
     notify_people(world, state, paused(_ctx["folder"]))
     return state
 

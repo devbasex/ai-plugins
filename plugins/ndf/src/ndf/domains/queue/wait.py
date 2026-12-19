@@ -35,6 +35,8 @@ _LABELS = (
     (events.NDF_BUG, "NDF の不具合として起票した"),
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),
+    (events.WISH_REFUSED, "断った要望（理由は reason）"),
+    (events.WISH_REFLECTED, "反映した要望"),
 )
 
 
@@ -94,6 +96,8 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
         found = {k: event[k] for k in STOCKTAKE_KEYS}
         result = events.DONE if event["kind"] == events.STOCKTAKE else event["kind"]
         return {"kind": events.STOCKTAKE, "name": event["name"], **repo, "result": result, "reason": event["reason"], **found}
+    if event["kind"] in events.WISHES:  # 要望の結果。name は要望の文（#6486）
+        return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"]}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
     kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
     return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"]}

@@ -33,6 +33,8 @@
 （次の `--wait`）を背景で実行する。`next` が無ければスーパーバイザーが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
 `--approve`・`--reject` は承認の回答を、対象と問うた材料の先頭（`approval.head`）と一緒に受け、判断の AI を通さずに計画へ書く（`answers`。#6399）。
 先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
+`--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
+判断の後、要望ごとの反映・断りと理由を `--wait` の事象（`kind` が `wish`）と `--status` の `judgments` の `wishes` に出す（`wish_runs`。#6486）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
 `--pause` の間は新しい判断と新しい `ndf run` を始めず、流している `ndf run` には工程の境目で止まる求めを書く。
@@ -59,7 +61,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
-from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stocktake_run, stop, wait
+from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stocktake_run, stop, wait, wish_runs
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
@@ -124,7 +126,11 @@ def _parser() -> argparse.ArgumentParser:
         help="人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。"
         "背景で打ち、戻るたびに利用者へ短く報告して next を実行する",
     )
-    one.add_argument("--ask", metavar="要望", help="人の要望を送る。次の判断で反映する")
+    one.add_argument(
+        "--ask",
+        metavar="要望",
+        help="人の要望を送る。次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る",
+    )
     _add_answer_options(p, one)
     one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
     one.add_argument("--resume", action="store_true", help="中断した所から続ける")
@@ -208,11 +214,32 @@ def _report_unsent(folder: Path, then: str) -> int:
     return result.emit(result.stopped(TOOL, "precondition", why))
 
 
+def _issue_facts(main: Path, numbers: list[int]) -> list[dict[str, Any]]:
+    """Issue の管理先から読んだ Issue `numbers` の題と閉じているか。無い番号は入らない（外の口は、要望を送るときだけ読む）。"""
+    hub = importlib.import_module("ndf.adapters.github")
+    git = importlib.import_module("ndf.adapters.git")
+    tracker = importlib.import_module("ndf.domains.run.trackers").open_tracker(
+        main, lambda: hub.GitHub(git.Git(main).remote_repo(), hub.client())
+    )
+    return tracker.issue_facts(numbers)
+
+
 def _send_wish(folder: Path, main: Path, text: str) -> int:
+    """要望を回っている周へ送る。流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（#6486）。"""
+    warnings: list[str] = []
+    numbers = wish_runs.run_numbers(text)
+    if numbers:
+        try:
+            why = wish_runs.send_refusal(numbers, _issue_facts(main, numbers))
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、要望は送り、確かめられなかったことを知らせる
+            why, warnings = None, [f"流すと頼んだ Issue が開いているかを読めず、確かめずに送った: {type(exc).__name__}: {exc}"]
+        if why is not None:
+            return result.emit(result.stopped(TOOL, "precondition", f"要望を送らない: {why}"))
     sent = runner.send_or_wait(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
     if sent is None:
         return _report_unsent(folder, "送る")
-    return result.emit(result.result(TOOL, result.OK, f"要望を {sent} へ送った。次の判断で反映する", metrics={"sent_to": sent}))
+    summary = f"要望を {sent} へ送った。次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める"
+    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, warnings=warnings))
 
 
 def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
