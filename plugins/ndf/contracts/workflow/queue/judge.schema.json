@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "improvements", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stuck", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "improvements", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -75,6 +75,61 @@
           "issue": {"type": "integer"},
           "question": {"type": "string", "minLength": 1},
           "why": {"type": "string", "enum": ["information", "approval"]}
+        }
+      }
+    },
+    "decide": {
+      "type": "array",
+      "description": "レフェリーとして決めた・決められなかった、条件待ちの decide: の行（#6488）。指針と MVV で決まれば choice に決めたことを書き、ndf supervisor が行にチェックを付けて Issue の ## 進行 に決めたことと理由を 1 行残す。決まらなければ choice を null にし、オーガナイザーへ 1 件上がる",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "condition", "choice", "reason"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "condition": {"type": "string", "minLength": 1, "description": "行の文（decide: から行の終わりまでそのまま）"},
+          "choice": {"type": ["string", "null"], "description": "決めたこと。決まらなければ null"},
+          "reason": {"type": "string", "minLength": 1, "description": "理由。当たる指針の項目か MVV の番号を挙げる。決まらなければ決まらない理由"}
+        }
+      }
+    },
+    "to_check": {
+      "type": "array",
+      "description": "設定の verify.environments の環境で AI が確かめられる、条件待ちの human: の行（#6488）。ndf supervisor が行を check: <環境>: に書き換える",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "condition", "environment"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "condition": {"type": "string", "minLength": 1, "description": "行の文（human: から行の終わりまでそのまま）"},
+          "environment": {"type": "string", "minLength": 1, "description": "材料の verify_environments にある環境の名前"}
+        }
+      }
+    },
+    "stuck": {
+      "type": "array",
+      "description": "止まった Issue の捌き方（#6488）。retry は流し直す（note があれば本文に追記）・split は issues に分けて元を閉じる・file は issues の 1 件を起票し、それが閉じるまで流さない・close は閉じる（why）。同じ止まりを 2 回捌いても直らなければ、ndf supervisor が捌かずにオーガナイザーへ上げる",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "action", "reason", "note", "issues", "why"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "action": {"type": "string", "enum": ["retry", "split", "file", "close"]},
+          "reason": {"type": "string", "minLength": 1, "description": "その捌き方を選んだ根拠（止まった工程と理由）"},
+          "note": {"type": ["string", "null"], "description": "retry で本文に足す補足。無ければ null"},
+          "issues": {
+            "type": "array",
+            "description": "split で分けた Issue・file で起票する Issue（1 件）。ほかは空",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "body"],
+              "properties": {"title": {"type": "string", "minLength": 1}, "body": {"type": "string", "minLength": 1}}
+            }
+          },
+          "why": {"type": ["string", "null"], "enum": ["done", "fixed_elsewhere", "wont_do", null], "description": "close の理由（済んでいる・ほかで直った・やらない）。ほかは null"}
         }
       }
     },

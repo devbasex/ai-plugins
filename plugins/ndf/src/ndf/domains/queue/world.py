@@ -56,6 +56,7 @@ from ndf.domains.queue.shape import (
     REJECT_OPTION,
     ANSWERS,
     APPROVALS,
+    ESCALATED,
     FACTS,
     FINISHED,
     LOOSE,
@@ -74,8 +75,8 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, skill_files, stop, stops,
-    trackers, upgrade,
+    children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, skill_files, start_conditions,
+    stop, stops, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -124,6 +125,7 @@ PLAN_KEYS = (
     "blocked",
     UNBLOCK,
     WAITS,
+    ESCALATED,
     FACTS,
 )
 
@@ -377,6 +379,20 @@ class World:
         link = self._issues(main).link(number)
         decisions.keep_decision(main, decisions.decision_question(main, number, link, condition))
 
+    def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
+        """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
+        if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):
+            raise ValueError(f"#{number} の本文の着手の条件に「{condition}」の行が無い")
+
+    def referee_check(self, main: str, number: int, condition: str, environment: str) -> None:
+        """Issue `number` の `human:` の行 `condition` を `check: <environment>:` の行に書き換える（#6488）。"""
+        issues = self._issues(main)
+        changed = start_conditions.human_to_check(issues.body(number), condition, environment)
+        if changed is None:
+            raise ValueError(f"#{number} の本文の着手の条件に、チェックの付いていない「{condition}」の行が無い")
+        heading = start_conditions.HEADING
+        issues.put_in_body(number, heading, f"{heading}\n\n{start_conditions.section_text(changed, heading)}\n")
+
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
         self._issues(main).unlabel_waiting(number)
@@ -500,6 +516,8 @@ class World:
             "downstream": _read_or_error(lambda: self.downstream(main)),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
+            # `human:` の行を `check:` に直す先の環境（#6488）
+            "verify_environments": _read_or_error(lambda: self.verify_settings(main)[1]),
         }
 
     def weeks(self, main: str) -> list[dict[str, Any]]:
@@ -507,10 +525,15 @@ class World:
         return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
 
     def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], Spend]:
-        """判断の AI に材料を渡して回答を受ける。メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。"""
-        policy = skill_files.policy_section(Path(main), lambda line: print(line, file=sys.stderr, flush=True))
+        """判断の AI に材料を渡して回答を受ける。メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
+        MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。"""
+
+        def say(line: str) -> None:
+            print(line, file=sys.stderr, flush=True)
+
+        policy = skill_files.policy_section(Path(main), say)
         shown = json.dumps(materials, ensure_ascii=False, indent=1)
-        prompt = contracts.load_text(PROMPT).format(materials=shown, policy=policy)
+        prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
         answer, spent, _account = outside.decide(prompt, Path(main), {"seconds": limits.seconds(LIMIT)}, SCHEMA)
         return answer, spent

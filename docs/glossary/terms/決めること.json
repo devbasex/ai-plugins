@@ -1,7 +1,7 @@
 {
   "term": "決めること",
   "context": "ndf-parallel",
-  "meaning": "着手の条件のうち、人が決めれば進むもの（decide。設計の承認・方針の選択）。ndf supervisor が ndf ask の質問（承認する・変更要求・作らない）にして行ごとに 1 回だけ出し、回答で行にチェックを付けて本文の `## 進行` に書く",
+  "meaning": "着手の条件のうち、決めれば進むもの（decide。設計の承認・方針の選択）。レフェリーがプロジェクトの指針と MVV で決め、行にチェックを付けて決めたことと理由を本文の `## 進行` に書く。決められない行だけをオーガナイザーへ上げ、ndf ask の質問（承認する・変更要求・作らない）にして行ごとに 1 回だけ出す",
   "source": "plugins/ndf/src/ndf/domains/queue/decisions.py",
   "code": "decide"
 }

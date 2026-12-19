@@ -10,13 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import APPROVALS, KNOWN, REPEATED, VERIFYING, slots_used
+from ndf.domains.queue.shape import APPROVALS, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, slots_used
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
 KEPT = 500
-# 事象の種類。質問・止まり・同じ失敗・確かめ待ちは `ndf supervisor --status` の項目の result と同じ語
+# 事象の種類。質問・止まり・同じ失敗・確かめ待ち・オーガナイザーへ上げたもの（`ESCALATED`。#6488）は `ndf supervisor --status` の項目の result と同じ語
 ASKING, STUCK, DONE = "asking", "stuck", "done"
 # 人の作業待ち（本文の `human:` の行）。人が回答すれば進む質問（asking）と分ける（#6423）
 HUMAN_WORK = "human_work"
@@ -28,7 +28,7 @@ WISH_REFLECTED, WISH_REFUSED = "wish_reflected", "wish_refused"
 # 要望の事象 → 要望の結果（`--wait` の項目の result）
 WISHES = {WISH_REFLECTED: REFLECTED, WISH_REFUSED: REFUSED}
 # 待ちを終える事象
-WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, WISH_REFUSED})
+WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, WISH_REFUSED, ESCALATED})
 # 人への知らせの種類（`notices`）→ 事象の種類
 _OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 
@@ -94,6 +94,14 @@ def note_wishes(state: dict[str, Any], main: str, rows: Sequence[Mapping[str, An
             add_event(state, WISH_REFUSED, main, row["text"], "。".join(row["reasons"]))
         else:
             add_event(state, WISH_REFLECTED, main, row["text"])
+
+
+def note_escalated(state: dict[str, Any], main: str, before: Sequence[Mapping[str, Any]]) -> None:
+    """レフェリーがこの判断で新しくオーガナイザーへ上げたもの（`before` に無いもの）を足す。人へは知らせない（#6488）。"""
+    known = [(e["issue"], e["kind"], e["what"]) for e in before]
+    for e in escalated_rows(state["repos"][main]):
+        if (e["issue"], e["kind"], e["what"]) not in known:
+            add_event(state, ESCALATED, main, f"#{e['issue']}", f"{e['what']}: {e['reason']}")
 
 
 def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str]) -> None:

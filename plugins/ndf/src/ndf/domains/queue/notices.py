@@ -1,8 +1,9 @@
 """`ndf supervisor` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
 
-人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154。人に問うものと分けた種類 `human_work` で知らせる。#6423）・決めること（`decide:`。質問として `question` で知らせる。#6437）は、状態に出すのに加えて
+人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154。人に問うものと分けた種類 `human_work` で知らせる。#6423）は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
+決めること（`decide:`）はレフェリーが決め、決められないものはオーガナイザーへ上げるので、人へ直に知らせない（`referee`。#6488）。
 """
 
 from __future__ import annotations
@@ -52,10 +53,6 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         run = entry[RELEASE_RUN]
         text = f"{run['level']} の版上げ（ndf run --release）が失敗した: {run['reason']}"
         out.append((f"{main}|release_failed|{run['reason']}", main, "release_failed", run["level"], text))
-    for w in entry[WAITS]:  # 決めることは質問として知らせる。行が変われば、もう一度知らせる
-        for c in start_waits.decisions_of(w):
-            text = f"#{w['issue']} の決めること: {c['text']}（ndf supervisor --status で回答の仕方を読む）"
-            out.append((f"{main}|decide|{w['issue']}|{c['text']}", main, "question", f"#{w['issue']}", text))
     for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
         what = start_waits.human_work_text(w)
         out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))

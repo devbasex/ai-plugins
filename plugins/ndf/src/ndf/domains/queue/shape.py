@@ -84,6 +84,8 @@ UNJUDGED = "unjudged"
 STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_last", "stocktake_since"
 # 計画のリポジトリの、確かめのサイクル（`verify_cycle`。#6386）の項目: 設定の値・確かめの Issue・仕分け・切り出した Issue。無ければ None
 VERIFY = "verify_cycle"
+# レフェリーがオーガナイザーへ上げたもの（決められなかった `decide:` の行・直らなかった止まり）と、止まりごとに捌いた回数（`referee`。#6488）
+ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
 
 
 def initial() -> dict[str, Any]:
@@ -120,7 +122,8 @@ def new_entry() -> dict[str, Any]:
     `stocktake_run` は待たせている・流している棚卸し、`stocktake_last` は最後に終わった棚卸しの結果、
     `stocktake_since` はリリースを持たないリポジトリで次の棚卸しまでの間隔を数える基準（`stocktake`。#6439）。
     `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。
-    `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。"""
+    `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。
+    `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -129,6 +132,7 @@ def new_entry() -> dict[str, Any]:
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
+        ESCALATED: [], REFEREE_TRIES: {},
     }  # fmt: skip
 
 
@@ -197,9 +201,15 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
     return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in asked), *entry["queue"]]
 
 
+def escalated_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """レフェリーがオーガナイザーへ上げたもの（#6488）。前の形の計画には項目が無いので空。"""
+    return list(entry[ESCALATED]) if ESCALATED in entry else []
+
+
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
     others = [*verifying_issues(entry), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
+    others += [e["issue"] for e in escalated_rows(entry)]
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 
