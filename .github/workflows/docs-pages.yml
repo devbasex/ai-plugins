@@ -19,9 +19,11 @@ on:
 permissions:
   contents: read
 
+# 近い時刻の push で走った実行どうしが Pages の成果物を取り合わないよう、同じ group の前の実行を取り消す。出すのは
+# main の先頭の文書だけでよく、取り消した実行の分は後の実行が置き換える（#6504）
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   MERMAID_CLI_VERSION: 12.2.0
@@ -36,7 +38,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.first_deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -84,5 +86,11 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
+      # 成果物の情報の取得が時々落ちる（`Fetching artifact metadata failed`・`No artifacts named "github-pages"`）ので、
+      # 公開は一度だけやり直す（#6504）
+      - id: first_deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - id: deployment
+        if: steps.first_deployment.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
