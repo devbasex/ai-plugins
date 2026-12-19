@@ -36,6 +36,7 @@ def test_スロットより多い_Issue_は始まるまで待機で並び順付�
     def finish(job: flow.Job) -> None:
         met.wait()  # 同時に流す 2 件がそろって始まってから読む
         seen[job.number] = _states(folder)
+        met.wait()  # 2 件とも読み終えるまで終わらない（先に終えた方の次の Issue が始まって、もう片方の読みが変わらないように）
         job.data["status"] = flow.DONE
 
     _run_all(repo, monkeypatch, [7, 8, 9, 10], finish)  # 同時に流す数は 2
