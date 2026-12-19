@@ -1,0 +1,7 @@
+{
+  "term": "人の作業待ち",
+  "context": "ndf-parallel",
+  "meaning": "条件待ちの Issue のうち、着手の条件に人の作業（human）が残っているもの。ndf supervisor --status と人への知らせに、何をするかと済んだことの書き方（行頭のチェックか本文の `## 進行`）を添えて出し続ける",
+  "source": "plugins/ndf/src/ndf/domains/queue/status.py",
+  "code": "human_work"
+}

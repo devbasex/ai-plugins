@@ -1,0 +1,7 @@
+{
+  "term": "CI の時間の見張り",
+  "context": "ndf-workflow",
+  "meaning": "レフェリーの責務の 1 つ。`ndf supervisor` が休みの読み直しで、デフォルトブランチの CI のジョブの直近の所要時間の中央値をワークフローの `timeout-minutes` と比べ、設定の `queue.ci_time_ratio`（既定 2/3）を超えたか時間切れの回があるジョブを 1 つの Issue にする。同じジョブで開いた Issue があれば本文を直すだけにする",
+  "code": "ci_time",
+  "source": "docs/ndf/detail/queue.md"
+}

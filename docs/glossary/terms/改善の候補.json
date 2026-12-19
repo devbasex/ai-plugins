@@ -1,0 +1,7 @@
+{
+  "term": "改善の候補",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor の判断の AI が、前の週より悪くなった MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）の原因をコードと記録で確かめて返す改善の案。動かしたい数値・原因・見込み・開発方法論の U/I/A/S の判定の 4 点がそろったものだけを、題が「改善の候補: 」で始まる条件待ちの Issue にし、人が選ぶまで流さない。cross-refactoring の改善候補とは別のもの",
+  "source": "plugins/ndf/src/ndf/domains/queue/improve.py",
+  "code": "improvements"
+}

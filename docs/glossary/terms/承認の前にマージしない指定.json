@@ -1,0 +1,7 @@
+{
+  "term": "承認の前にマージしない指定",
+  "context": "ndf-workflow",
+  "meaning": "Issue に付けるラベル ndf: approve-before-merge か、承認の前にマージしないことを本文か受け入れ条件に書いた文。指定のある Issue は、フェーズ・モード・承認の設定・マージ先によらず、ndf run が PR をドラフト PR で出し、マージの前に人の回答（--approve・--reject）を待つ。承認でドラフトを外し、却下では理由を持って実装の工程へ戻る。ラベルは、人が付けるか、人の要望を読んだ ndf supervisor が付ける",
+  "source": "docs/ndf/detail/approval.md",
+  "code": "ndf: approve-before-merge"
+}

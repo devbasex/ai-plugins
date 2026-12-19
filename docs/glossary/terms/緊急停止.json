@@ -1,0 +1,7 @@
+{
+  "term": "緊急停止",
+  "context": "ndf-durable",
+  "meaning": "工程の境目を待たずに、流している ndf run のプロセスと子（AI・検査・gh）を SIGTERM から決まった秒の後の SIGKILL まで止めること（ndf run --stop --now。ndf supervisor の --pause・--stop の --within を過ぎたときと、進まない ndf run に止める求めを書いてから決まった秒を過ぎたときも使う）。止めたこと・工程・時刻を止める求め（halts）と止まりの記録（kind: emergency_stop）に残し、同じ番号でもう一度実行すると途中の工程の記録を捨てて、止めた工程の頭からやり直す",
+  "source": "plugins/ndf/src/ndf/domains/run/stop.py",
+  "code": "emergency_stop"
+}

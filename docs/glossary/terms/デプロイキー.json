@@ -1,0 +1,6 @@
+{
+  "term": "デプロイキー",
+  "context": "ndf-release",
+  "meaning": "GitHub のリポジトリ 1 つにだけ効く SSH の公開キー。書き込み権限を付けると、その秘密キーで push できる。ruleset の迂回の対象に指定できるが、保護の無いすべてのブランチへ push できるキーが増えるので、NDF は `docs` ブランチの保護に使わない",
+  "source": "docs/ndf/fragments/detail/settings/05080-6150.md"
+}

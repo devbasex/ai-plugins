@@ -1,0 +1,6 @@
+{
+  "term": "試し用のセッション",
+  "context": "ndf-parallel",
+  "meaning": "`ndf verify` が確かめの Issue のために作り、自分で片付けるセッション。利用者が使っているセッションとは別で、AI は止める・再開するなどの操作をこのセッションにだけ行う（#6386 の設計）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}
