@@ -111,6 +111,25 @@ def test_起動できなければ待たせた棚卸しを捨て_理由を結果�
     assert events.events_of(state)[-1]["kind"] == events.STUCK
 
 
+def test_終わった棚卸しの判断待ちは_やらないだけを人へ質問にし_前倒しとそのほかは人に問わずレフェリーへ渡す() -> None:
+    world = Stocktaking()
+    rows = [
+        {"issue": 12, "action": "やらない", "reason": "目的が無くなった", "depth": "diff"},
+        {"issue": 13, "action": "前倒し", "reason": "利用先が待つ", "depth": "diff"},
+        {"issue": 14, "action": "そのほか", "reason": "閉じては開き直される", "depth": "diff"},
+    ]
+    world.result = {**DONE, "pending": rows}
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    entry[shape.STOCKTAKE_RUN] = {"state": shape.RUNNING, "since": "v1.0.0", "why": "版上げ"}
+    stocktake.observe(world, state, MAIN, entry)
+    assert [r["issue"] for r in world.asked] == [12]  # 人の承認の行になるのは、やらない（閉じる）だけ
+    assert [r["issue"] for r in entry[shape.STOCKTAKE_PENDING]] == [13, 14]  # ほかはレフェリーが捌くのを待つ
+    asking = [e for e in events.events_of(state) if e["kind"] == events.ASKING]
+    assert [e["name"] for e in asking] == ["#12"]
+    assert "承認すると次の棚卸しが Issue を閉じる" in asking[0]["reason"]  # 承認した後に何が起きるかを書く
+
+
 def test_リリースを持たないリポジトリは設定の間隔ごとに前の基準のコミットから流す(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Stocktaking(has_versions=False)
     state = shape.initial()
@@ -237,3 +256,19 @@ def test_人の判断待ちは_1_件ずつ質問にし_同じ質問を_2_度出�
     )
     assert stocktake_asks.take_approved(main) == [12]
     assert stocktake_asks.take_approved(main) == []  # 渡した回答は次から渡さない
+
+
+def test_人に問う質問は承認した後に何が起きるかを書き_そのほかは質問にしない() -> None:
+    link = "https://github.com/o/r/issues/12"
+    later = stocktake_asks.stocktake_question({"issue": 12, "action": "後ろ倒し", "reason": "急がない", "depth": "diff"}, link)
+    approve = next(o for o in later["options"] if o["label"] == stocktake_asks.APPROVE)
+    assert "次の棚卸しが Issue を直近から次のマイルストーンへ移す" in approve["changes"]
+    with pytest.raises(ValueError, match="人に問わない"):
+        stocktake_asks.stocktake_question({"issue": 12, "action": "そのほか", "reason": "調べる", "depth": "diff"}, link)
+
+
+def test_棚卸しの指示は理由と要約を設定の言語で書かせる() -> None:
+    from ndf import contracts
+
+    prompt = contracts.load_text(stocktake_run.PROMPT)
+    assert "`reason` と `summary` は、設定の言語（Claude Code の設定の `language`" in prompt

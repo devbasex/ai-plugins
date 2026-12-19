@@ -45,6 +45,8 @@ LIMIT = "queue.stocktake-run"
 TOOLS = "Bash,Read,Grep,Glob"
 # `ndf supervisor` が書く入力・起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
 IN, STARTED, OUT, ERR = "stocktake-run.in.json", "stocktake-run.json", "stocktake-run.out", "stocktake-run.err"
+# レフェリーが反映すると決めた、次の棚卸しへ渡す Issue の番号（#6505）
+APPROVED = "stocktake-approved.json"
 # 結果の metrics のキー
 KEY = events.STOCKTAKE
 # 差分の起点のキー（入力・結果・計画の項目で同じ名前）
@@ -66,6 +68,25 @@ def write_inputs(folder: Path, since_ref: str, approved: Sequence[int], account:
     folder.mkdir(parents=True, exist_ok=True)
     got = {SINCE: since_ref, "approved": list(approved), ACCOUNT: account}
     (folder / IN).write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+
+
+def add_referee_approved(folder: Path, number: int) -> None:
+    """レフェリーが反映すると決めた Issue `number` を、次の棚卸しへ渡す番号に足す。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = _referee_approved(folder)
+    (folder / APPROVED).write_text(json.dumps(sorted({*kept, number})), encoding="utf-8")
+
+
+def take_referee_approved(folder: Path) -> list[int]:
+    """次の棚卸しへ渡す、レフェリーが反映すると決めた番号。返したら消す（次からは渡さない）。"""
+    got = _referee_approved(folder)
+    (folder / APPROVED).unlink(missing_ok=True)
+    return got
+
+
+def _referee_approved(folder: Path) -> list[int]:
+    path = folder / APPROVED
+    return [int(n) for n in json.loads(path.read_text(encoding="utf-8"))] if path.is_file() else []
 
 
 def read_inputs(main: Path) -> dict[str, Any]:

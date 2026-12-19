@@ -19,7 +19,7 @@
         "properties": {
           "issue": {"type": "integer", "minimum": 1},
           "action": {"type": "string", "enum": ["やらない", "前倒し", "後ろ倒し", "そのほか"], "description": "承認の要る反映の種類"},
-          "reason": {"type": "string", "minLength": 1}
+          "reason": {"type": "string", "minLength": 1, "description": "理由。設定の言語（Claude Code の設定の language。無ければ Issue と同じ言語）で書く"}
         }
       }
     },
