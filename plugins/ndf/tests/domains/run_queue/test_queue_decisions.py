@@ -196,3 +196,32 @@ def test_古い形の行で出した承認待ちの質問は新しい形の行�
     entry = _cycle(world, main, entry)
     assert f"- [x] {DESIGN}（承認する: オーナー・" in world.issues.bodies[123]
     assert entry["queue"] == [123]
+
+
+# 受け入れ条件にも同じ設計の承認の行がある本文（ai-plugins#6510・#6518・nd-factory#1385）。受け入れ条件の文は着手の条件と書き方が違う
+CRITERION = "decide: 設計の承認（オーナー）: 仕分けの表"
+WITH_CRITERIA = (
+    f"本文\n\n## 受け入れ条件\n\n- [ ] {CRITERION}\n- [ ] check: github-actions: 受け入れ条件の decide: の行を単体テストで見る\n"
+    f"\n## 着手の条件\n\n- {DESIGN}\n"
+)
+
+
+def test_設計を承認すると受け入れ条件の同じ判断の_decide_の行も_x_になり回答者と時刻が添えられ_同じ承認の質問を出し直さない(
+    main: Path,
+) -> None:
+    world = World(WITH_CRITERIA)
+    entry = _cycle(world, main)
+    _answer(main, decisions.APPROVE)
+    entry = _cycle(world, main, entry)
+    _cycle(world, main, entry)
+    body = world.issues.bodies[123]
+    assert f"- [x] {CRITERION}（承認する: オーナー・" in body
+    assert "- [ ] check: github-actions: 受け入れ条件の decide: の行" in body  # 文の途中に decide: がある行は判断の行でない
+    assert len(decisions.asked(str(main))) == 1
+    assert entry["queue"] == [123]
+
+
+def test_レフェリーが決めた_decide_の行は受け入れ条件の同じ行にも決めたことを添えて_x_を付ける() -> None:
+    issues = Issues(f"本文\n\n## 受け入れ条件\n\n- [ ] {DECIDE}\n\n## 着手の条件\n\n- {DECIDE}\n")
+    assert decisions.decide_in_issue(issues, 123, DECIDE, "承認する", "指針に沿う")  # type: ignore[arg-type]
+    assert f"## 受け入れ条件\n\n- [x] {DECIDE}（{decisions.DECIDED}: 承認する）" in issues.bodies[123]

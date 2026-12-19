@@ -192,3 +192,43 @@ def test_テストの名前の根拠は種類をテストとして閉じた理�
     why = criteria_marks.grounds(BODY, criteria_marks.tested_criteria(MET), "https://github.com/o/r/pull/60")
     assert f"test_流し直すと閉じる（{criteria_marks.TEST}）" in why
     assert criteria_marks.kind("tests/test_x.py::test_y") == criteria_marks.TEST
+
+
+# 承認済みの decide: の行だけが残る Issue（ai-plugins#6518）。承認は要望で受け、本文の追記に書いた
+APPROVED = """## 受け入れ条件
+
+- [ ] decide: 設計の承認（オーナー）: 仕分けの表
+
+## ndf supervisor の追記
+
+- 要望「#7 を承認する」で、オーナーが decide: 設計の承認: #12 を承認した（2026-12-19T10:17Z）
+"""
+
+
+def test_承認の記録のある_decide_の行だけが残る_Issue_を流し直すと_止まらずに承認の記録を根拠に閉じる(repo: Path) -> None:
+    outside = _Issue(repo, [], changes=False)
+    outside.issue_text = {"title": "直す", "body": APPROVED}
+    data = drive(repo, outside)
+    assert (data["status"], data["step"]) == (flow.DONE, "pr")
+    assert "close" in outside.calls
+    assert criteria_marks.open_criteria(outside.issue_text["body"]) == []
+    [why] = outside.appended
+    assert f"（{criteria_marks.RECORD}）" in why and "2026-12-19T10:17Z" in why
+
+
+def test_承認の記録の無い_decide_の行が残れば今まで通り止まる(repo: Path) -> None:
+    outside = _Issue(repo, [], changes=False)
+    outside.issue_text = {
+        "title": "直す",
+        "body": APPROVED.split("## ndf supervisor")[0] + "## 進行\n\n- decide: 設計の承認: #12 を問うた\n",
+    }
+    data = drive(repo, outside)
+    assert data["status"] == flow.STOPPED and "decide: 設計の承認（オーナー）" in data["reason"]
+    assert "close" not in outside.calls
+
+
+def test_着手の条件の同じ判断の行が承認で済んでいれば_受け入れ条件の_decide_の行も満たす() -> None:
+    body = "## 受け入れ条件\n\n- [ ] decide: 文面に英語を足すか\n\n## 着手の条件\n\n- [x] decide: 文面に英語を足すか（承認する: オーナー・t）\n"
+    assert list(criteria_marks.approved_decisions(body, ("## 進行",))) == ["decide文面に英語を足すか"]
+    unchecked = body.replace("- [x]", "- [ ]").replace("（承認する: オーナー・t）", "")
+    assert criteria_marks.approved_decisions(unchecked, ("## 進行",)) == {}

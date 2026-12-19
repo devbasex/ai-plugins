@@ -6,6 +6,11 @@ PR の本文の「確かめたこと」は、同じ回答が受け入れ条件�
 
 確かめた根拠（回答の `test`）は 3 種類（#6491）: テストの名前、ファイルの場所（パスと、`#セクション` か `の「セクション」` を添えたセクション）、Issue・PR の URL。
 ファイルの場所は、そのファイルが既定のブランチにあると確かめたものだけを認める（`without_files`）。
+
+`decide:` の行（設計の承認・方針の選択）は、人かレフェリーの承認で満たす（#6524）。承認の回答を Issue に書くときは、着手の条件の行と一緒に
+受け入れ条件の同じ判断の行にも、回答者と時刻を添えてチェックを付ける（`decided_body`）。チェックの無い行も、本文の `## 進行` か
+`## ndf supervisor の追記` に同じ判断の承認の記録があるか、着手の条件の同じ判断の行が承認で済んでいれば満たされたとする（`approved_decisions`）。
+設計の承認は、文の書き方（`設計の承認: <PR>`・`設計の承認（オーナー）`）が違っても 1 つの Issue に 1 つの判断として照らす。
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core.issue_sections import HEADING
+from ndf.domains.run import design_gate, start_conditions
 
 # 受け入れ条件の章の、チェックの付いていない行（字下げなし）
 _OPEN = re.compile(r"^- \[ \](?=\s)\s*(\S.*?)\s*$")
@@ -24,6 +30,15 @@ _TAIL = re.compile(r"\s*[（(][^（）()]*[）)]\s*$")
 _NOISE = re.compile(r"[\s`*_、。，．,.・:：;；!！?？「」『』（）()]+")
 # 根拠の種類（#6491）。Issue・PR の URL と、ファイルの場所（拡張子のあるパスに、セクションを `#セクション` か `の「セクション」` で添えてよい）。ほかはテストの名前
 TEST, FILE, LINK = "テスト", "ファイル", "Issue・PR"
+# `decide:` の行を満たした根拠の種類（#6524）。根拠の文はこの語で始める
+RECORD = "承認の記録"
+# `decide:` の行を承認で満たした記録を書く章の見出しの頭（`ndf supervisor` の判断の追記）
+NOTES_HEADING = "## ndf supervisor の追記"
+# レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
+REFEREE_DECIDED = "レフェリーが決めた"
+# 承認の記録とみなす語（人の回答の「承認する」と、レフェリーが決めたこと）
+_APPROVED = ("承認", REFEREE_DECIDED)
+_DECIDE = f"{start_conditions.DECIDE}:"
 _LINK = re.compile(r"^<?https?://\S+/(?:issues|pull)/\d+\S*?>?$")
 _FILE = re.compile(r"^`?(?P<path>[\w.-]+(?:/[\w.-]+)*\.\w+)`?(?:#\S.*|\s*の?\s*「[^」]+」.*)?$")
 
@@ -41,6 +56,8 @@ def tested_criteria(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
 def kind(evidence: str) -> str:
     """根拠 `evidence` の種類（`TEST`・`FILE`・`LINK`）。"""
     text = evidence.strip()
+    if text.startswith(RECORD):
+        return RECORD
     if _LINK.match(text):
         return LINK
     return FILE if _FILE.match(text) else TEST
@@ -99,3 +116,68 @@ def grounds(body: str, done: Mapping[str, str], pull: str) -> str:
         f"流し直した ndf run の AI は何も変えなかった。実装はマージ済みの {pull} にあり、"
         f"受け入れ条件は次の根拠（種類は {TEST}・{FILE}・{LINK}）で確かめた:\n\n{rows}"
     )
+
+
+def _judgement(text: str, anywhere: bool = False) -> Optional[str]:
+    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認は書き方によらず 1 つ。当たらなければ None（#6524）。
+    `anywhere` なら、記録の行のように `decide:` が文の途中にあってもよい。"""
+    text = _BOX.sub("", text.strip())
+    found = text.find(_DECIDE)
+    if found < 0 or (found > 0 and not anywhere):
+        return None
+    rest = text[found + len(_DECIDE) :].strip()
+    return design_gate.NAME if rest.startswith(design_gate.NAME) else _comparable(rest)
+
+
+def _same_judgement(want: str, text: str) -> bool:
+    """判断の照らす形 `want` と、文 `text` の `decide:` の後ろが同じ判断を指すか。記録は後ろに回答者・時刻・理由が続いてよい。"""
+    got = _judgement(text, anywhere=True)
+    if got is None or not want:
+        return False
+    return got == want if want == design_gate.NAME else got.startswith(want)
+
+
+def decided_body(body: str, condition: str, note: str) -> Optional[str]:
+    """本文の受け入れ条件のうち、`decide:` の行 `condition` と同じ判断のチェックの無い行を `- [x]` にし、末尾に `note`（回答者と時刻）を
+    足した本文。変える行が無ければ None（#6524）。"""
+    want = _judgement(condition)
+    if want is None:
+        return None
+    lines = body.split("\n")
+    hits = [(i, text) for i, text in _open_rows(lines) if _judgement(text) is not None and _same_judgement(want, text)]
+    for i, text in hits:
+        lines[i] = f"- [x] {text}（{note}）"
+    return "\n".join(lines) if hits else None
+
+
+def _approval_lines(lines: Sequence[str], headings: Sequence[str]) -> list[str]:
+    """承認の記録の行: 見出しの頭が `headings` の章の行と、`## 着手の条件` のチェックの付いた行。"""
+    found, inside, checked_only = [], False, False
+    for line in lines:
+        if line.startswith(("# ", "## ")):
+            head = line.strip()
+            checked_only = head == start_conditions.HEADING
+            inside = checked_only or head.startswith(tuple(headings))
+            continue
+        if inside and line.strip() and (not checked_only or re.match(r"^\s*[-*]\s+\[[xX]\]", line)):
+            found.append(line.strip())
+    return found
+
+
+def _approves(record: str, criterion: str) -> bool:
+    """記録の行 `record` が承認を表すか。判断の文 `criterion` が含む語（「設計の承認」など）は数えない。"""
+    return any(record.count(word) > criterion.count(word) for word in _APPROVED)
+
+
+def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
+    """本文の受け入れ条件のチェックの無い `decide:` の行のうち、同じ判断の承認の記録があるもの（照らす形 → 根拠）。
+    記録を読むのは、見出しの頭が `headings` の章（`## 進行`・`## ndf supervisor の追記`）と、`## 着手の条件` のチェックの付いた行（#6524）。"""
+    lines = body.split("\n")
+    records = _approval_lines(lines, headings)
+    done: dict[str, str] = {}
+    for _, text in _open_rows(lines):
+        want = _judgement(text)
+        hit = None if want is None else next((r for r in records if _same_judgement(want, r) and _approves(r, text)), None)
+        if hit is not None:
+            done[_comparable(text)] = f"{RECORD}: {hit}"
+    return done
