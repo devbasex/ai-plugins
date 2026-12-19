@@ -66,3 +66,52 @@ def test_build_の指示は設計の承認と方針の選択を_decide_で書か
     text = (contracts.contracts_dir() / "workflow/run/build.md").read_text(encoding="utf-8")
     assert "`decide: 決めること（選択肢か、承認する対象のファイル・PR）`" in text
     assert "設計の承認・方針の選択は human でなく decide で書く" in text
+    assert "`decide: 設計の承認: <設計の PR の URL>`" in text
+
+
+PR = "https://github.com/o/r/pull/12"
+DESIGN = f"decide: 設計の承認: {PR}"
+
+
+def test_設計の承認は_ndf_run_が書く行も_ndf_supervisor_が読む行も_1_つの形になる() -> None:
+    # ndf run は満たせなかった条件を章にして本文へ書き、ndf supervisor は本文から条件を読む。どちらも同じ形を通る（#6490）
+    section = sc.conditions_section([DESIGN])
+    assert section == f"{sc.HEADING}\n\n- {DESIGN}\n"
+    (got,) = sc.read_conditions(section)
+    assert (got["kind"], got["text"], got["design"]) == ("decide", DESIGN, PR)
+
+
+def test_古い形の設計の承認は新しい形に読み替え_ndf_run_も新しい形で書く() -> None:
+    old = [
+        f"decide: ndf-gate:1 設計 PR {PR} のマージ",
+        "human: approve_design の承認を待つ #12",
+        "ndf-gate:1 設計 PR o/r#12 をマージしてよいか",
+    ]
+    assert [sc.condition_of(f"- {line}")["text"] for line in old] == [DESIGN, "decide: 設計の承認: #12", "decide: 設計の承認: o/r#12"]  # type: ignore[index]
+    assert sc.conditions_section(old[:1]) == f"{sc.HEADING}\n\n- {DESIGN}\n"
+
+
+def test_設計の_PR_を指さない行と_ndf_gate_の別の番号は設計の承認に読まない() -> None:
+    assert "design" not in sc.condition_of("- decide: ndf-gate:1 の文書の設計を承認する")  # type: ignore[operator]
+    assert "design" not in sc.condition_of(f"- decide: ndf-gate:12 {PR}")  # type: ignore[operator]
+    assert "design" not in sc.condition_of(f"- after: {PR}")  # type: ignore[operator]
+
+
+def test_同じ設計の承認を古い形と新しい形で書いた本文は_1_つの条件にし_どちらかのチェックで済む() -> None:
+    body = f"{sc.HEADING}\n\n- {DESIGN}\n- [x] decide: ndf-gate:1 {PR}（承認する: オーナー）\n- human: 実機で見る\n"
+    got = sc.read_conditions(body)
+    assert [(c["kind"], c["text"], c["checked"]) for c in got] == [("decide", DESIGN, True), ("human", "human: 実機で見る", False)]
+
+
+def test_古い形の行も新しい形の文でチェックを付けられ_付けた行は新しい形になる() -> None:
+    body = f"{sc.HEADING}\n\n- decide: approve_design {PR}\n"
+    checked = sc.check_condition(body, DESIGN, "承認する: オーナー")
+    assert checked is not None and f"- [x] {DESIGN}（承認する: オーナー）" in checked
+    assert sc.check_condition(body, "decide: ndf-gate:1 設計 PR " + PR, "承認する: オーナー") == checked
+
+
+def test_番号だけで書いた設計の_PR_は_Issue_と同じリポジトリの_PR_のリンクにする() -> None:
+    from ndf.domains.run import design_gate
+
+    issue = "https://github.com/o/r/issues/3"
+    assert [design_gate.link_of(pr, issue) for pr in ("#12", "o/r#12", PR)] == [PR, PR, PR]
