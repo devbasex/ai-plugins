@@ -237,13 +237,14 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _settle_unchanged(job: Job) -> None:
-    """AI が何も変えなかった Issue を、受け入れ条件がマージ済みの PR とテストで満たされていれば閉じて終える（`flow.Settled`。#6457）。
+    """AI が何も変えなかった Issue を、受け入れ条件がマージ済みの PR と根拠で満たされていれば閉じて終える（`flow.Settled`。#6457）。
 
-    満たされているとは、本文の `## 受け入れ条件` の章のチェックの無い行がすべて、AI が満たしたとテストの名前を添えて回答した条件で、
-    AI が満たせないと回答した条件が無く、この Issue の作業ブランチからマージした PR があることである。満たせば行にチェックを付け、
-    根拠（PR とテストの名前）を本文の章に書いて閉じる。満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
+    満たされているとは、本文の `## 受け入れ条件` の章のチェックの無い行がすべて、AI が満たしたと根拠（テストの名前・ファイルの場所・
+    Issue・PR の URL。#6491）を添えて回答した条件で、根拠のファイルが既定のブランチにあり、AI が満たせないと回答した条件が無く、
+    この Issue の作業ブランチからマージした PR があることである。満たせば行にチェックを付け、根拠（PR と、条件ごとの根拠とその種類）を
+    本文の章に書いて閉じる。満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
     body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
-    done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
+    done = _files_on_default(job, criteria_marks.tested_criteria(material.answered_criteria(job.data)))
     left = criteria_marks.left_criteria(body, done, job.data["unmet"])
     if left:
         raise Failed(f"{stops.NO_CHANGE}（満たされない受け入れ条件: {' / '.join(left)}）", note=stops.no_change_note())
@@ -257,7 +258,21 @@ def _settle_unchanged(job: Job) -> None:
     job.outside.check_criteria(job.number, done)
     job.outside.append_to_issue(job.number, why)
     job.outside.close_issue(job.number, why)
-    raise Settled(f"受け入れ条件がマージ済みの {url} とテストで満たされているので、Issue を閉じた")
+    raise Settled(f"受け入れ条件がマージ済みの {url} と根拠で満たされているので、Issue を閉じた")
+
+
+def _files_on_default(job: Job, done: Mapping[str, str]) -> dict[str, str]:
+    """確かめた条件 `done` から、根拠のファイルがリモートの既定のブランチに無いものを除く（#6491）。既定のブランチが分からなければ、ファイルの根拠はどれも認めない。"""
+    paths = set(criteria_marks.file_paths(done).values())
+    if not paths:
+        return dict(done)
+    git, remote = Git(job.tree), job.data["remote"]
+    branch = git.remote_default_branch(remote)
+    if branch is None:
+        return criteria_marks.without_files(done, paths)
+    specs = {path: f"{remote}/{branch}:{path}" for path in paths}
+    missing = git.missing_objects(list(specs.values()))
+    return criteria_marks.without_files(done, {path for path, spec in specs.items() if spec in missing})
 
 
 def commit_pending(job: Job, git: Git, message: Callable[[], str]) -> None:
