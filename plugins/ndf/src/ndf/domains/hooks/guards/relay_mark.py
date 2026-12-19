@@ -13,14 +13,20 @@
 
 続けて、子の会話の Stop では作業と監視の件数を起動ごとの記録へ書く（#4049）。一覧が無い Stop と、開始が記録されない環境
 （`relay-busy` を止めた環境）では書かない。開始の記録が無いまま 0 件を書くと、ラッパーが作業を抱えた子を止めうる。
+
+最後の応答にブロックが無くても、今の利用者の入力の後にメインディレクトリの引継ぎ文書を書き、その文書がブロックを持ち、
+文脈の量が判断開始の値以上なら、区切るつもりでブロックを写し忘れたとみなし、ブロックを出すよう利用者の入力ごとに 1 回だけ
+変更要求する（#6529）。応答の文面では決めない。引継ぎ文書を書いただけ・作業の報告は、このどれかが欠けるので変更要求しない。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 from ndf.domains.hooks import tables
-from ndf.domains.hooks.guards import relay_busy
+from ndf.domains.hooks.guards import context_limit, relay_busy
+from ndf.domains.hooks.transcript_tail import context_tokens, written_since_prompt
 from ndf.domains.relay import blocks, signals
 from ndf.domains.hooks.verdict import Verdict, passing, pushback
 
@@ -33,8 +39,53 @@ def check(ctx, svc) -> Verdict | None:
     counted, notes = _write_stop(ctx, directory, tasks)
     block = blocks.last_block(ctx.last_reply, svc.params["fence"]) if ctx.last_reply else None
     if block is None:
-        return passing(**notes)
+        return _unsent(ctx, svc, notes)
     return _mark(ctx, directory, block, counted if counted is not None else _remaining(ctx, directory, tasks), tasks, notes)
+
+
+# 引継ぎ文書を書いてブロックを出さなかった応答へ変更要求した回数を数える数え手の `counts` のキー（利用者の入力ごとに 1 回）
+UNSENT_KEY = "relay-marker:unsent-handoff"
+# 引継ぎ文書を書いたと数える Tool（会話の記録の `tool_use` の `name`。どれも `input.file_path` に書く先を持つ）
+_WRITE_TOOLS = ("Write", "Edit", "MultiEdit")
+
+
+def _unsent(ctx, svc, notes: dict) -> Verdict:
+    """ブロックの無い応答: この応答で書いた引継ぎ文書がブロックを持ち、文脈の量が判断開始の値以上なら 1 回だけ変更要求する。"""
+    doc = _handoff_with_block(ctx, svc.params["fence"])
+    if doc is None or svc.counter.bump(UNSENT_KEY) != 1:
+        return passing(**notes)
+    fence = svc.params["fence"]
+    return pushback(
+        f"この応答で引継ぎ文書（{doc}）を書いたが、応答に {fence} のブロックが無いため、次の会話へ切り替わらない。"
+        f"会話を区切るなら、文書の {fence} のブロックを応答に写して終える。区切らないなら、そのまま終えてよい（もう変更要求しない）",
+        {**notes, "unsent_handoff": True},
+    )
+
+
+def _handoff_with_block(ctx, fence: str) -> Optional[str]:
+    """今の利用者の入力の後に書いた、メインディレクトリの引継ぎ文書のうちブロックを持つ最後のもの。
+
+    書いた文書が無いか、文脈の量が判断開始の値未満なら None（会話の記録を読むのは中継の下のブロックの無い応答だけ）。
+    文書は書いた後の今の中身を読む（Edit では書いた差分だけでは分からない）。読めない文書はブロックを持たないとみなす。
+    """
+    handoff_dir = context_limit.params()["handoff_dir"]
+    written = written_since_prompt(ctx.transcript_tail, _WRITE_TOOLS)
+    docs = [p for p in written if context_limit.in_handoff(p, ctx.cwd, handoff_dir)]
+    if not docs:
+        return None
+    tokens = context_tokens(ctx.transcript_tail)
+    if tokens is None or tokens < context_limit.thresholds_of(ctx).decide_from:
+        return None
+    return next((doc for doc in reversed(docs) if _has_block(Path(ctx.cwd, doc), fence)), None)
+
+
+def _has_block(path: Path, fence: str) -> bool:
+    """文書がブロックを持つか。読めない文書は持たないとみなす（変更要求を足さず、前のとおり通す）。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 消えた・読めない文書には写すブロックが無い
+        return False
+    return blocks.last_block(text, fence) is not None
 
 
 def _write_stop(ctx, directory: Path, tasks) -> tuple[tuple[int, int] | None, dict]:
