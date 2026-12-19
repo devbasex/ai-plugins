@@ -23,7 +23,7 @@ from typing import Any, Optional
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
-from ndf.domains.ask import verify
+from ndf.domains.ask import verify, window
 from ndf.domains.queue import concurrency, decisions, plan, priority, referee, run_progress, scope, start_waits, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
@@ -196,6 +196,11 @@ def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     return WAITING_ON, row["issue"], f"着手の条件が揃うのを待つ: {start_waits.wait_text(row)}"
 
 
+def _with_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> dict[str, Any]:
+    """承認の材料に、人との窓口のリンクを示す口が組む承認の行のリンク（`links`）を足す（#6487）。"""
+    return {**approval, "links": window.approval_links(approval, issue)}
+
+
 def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """リポジトリ 1 つの、バージョンを出す質問と起動した版上げの項目。"""
     items = []
@@ -204,7 +209,7 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"]}
         items.append({**asked, **scope, **material.release_items(ask)})
     if (run := entry[RELEASE_RUN]) is not None:
-        approval = {"approval": run["approval"]} if run["state"] == WAITING else {}
+        approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
         shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
         row = {"kind": "release", "name": run["level"], "repo": main, "result": shown}
         items.append({**row, "reason": run["reason"], **approval})
@@ -220,7 +225,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
         held = APPROVAL_HELD if a.get(HELD) else "asking"
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
-        items.append({**asked, "approval": a["approval"]})
+        items.append({**asked, "approval": _with_links(a["approval"], a["issue"])})
     holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     merging = running_reasons(main, entry)

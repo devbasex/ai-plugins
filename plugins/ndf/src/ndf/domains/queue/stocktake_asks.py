@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.core import places
-from ndf.domains.ask import files, store
+from ndf.domains.ask import files, store, window
 from ndf.domains.queue import events
 from ndf.domains.queue.decisions import issue_evidence
 
@@ -58,7 +58,7 @@ def keep_stocktake_question(main: str, row: Mapping[str, Any], link: str) -> boo
     asked = stocktake_question(row, link)
     if any(q["question"] == asked["question"] and q["state"] == files.WAITING for q in _stocktake_asked(main)):
         return False
-    store.keep_question(places.prepare("ndf-ask", Path(main)), asked, Path(main), None)
+    window.put_question(asked, Path(main), Path(main))
     return True
 
 

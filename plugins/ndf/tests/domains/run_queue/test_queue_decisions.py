@@ -158,3 +158,41 @@ def test_決めることの回答を進行に書いても_同じ_Issue_の_human
     entry = _cycle(world, main, entry)
     (row,) = entry[shape.WAITS]
     assert [c["text"] for c in start_waits.human_work_of(row)] == ["human: 実機で見る"] and entry["queue"] == []
+
+
+DESIGN = "decide: 設計の承認: https://github.com/o/r/pull/12"
+
+
+def test_同じ設計の承認を古い形と新しい形で書いても_質問は_1_つで_status_の行も_1_つになり_設計の_PR_へのリンクを持つ(
+    main: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 画面に同じ設計の承認が 2 行（質問と承認）で出ない（devbasex/nd-factory#1309・#6490）
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n- decide: ndf-gate:1 設計 PR https://github.com/o/r/pull/12 のマージ\n")
+    entry = _cycle(world, main)
+    _cycle(world, main, entry)
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["decide"]["condition"] == DESIGN
+    assert [(e["kind"], e["url"]) for e in asked["evidence"]] == [
+        ("issue", world.issues.link(123)),
+        ("issue", "https://github.com/o/r/pull/12"),
+    ]
+    state = {**shape.initial(), "repos": {str(main): entry}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    got = status.state_result("queue", main, None)
+    (item,) = [i for i in got["items"] if i["kind"] == "issue"]
+    assert (item["result"], item["asks"]) == ("escalated", [asked["id"]])  # 設計の承認はレフェリーが決めず、オーガナイザーへ上げる（#6488）
+
+
+def test_古い形の行で出した承認待ちの質問は新しい形の行の質問と読み_出し直さず_回答で行にチェックを付ける(main: Path) -> None:
+    old = "decide: ndf-gate:1 設計 PR https://github.com/o/r/pull/12 のマージ"
+    world = World(f"本文\n\n## 着手の条件\n\n- {old}\n")
+    question = decisions.decision_question(str(main), 123, world.issues.link(123), old)  # 古い形のまま残った質問
+    decisions.keep_decision(str(main), question)
+    entry = _cycle(world, main)
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["decide"]["condition"] == old  # 新しい質問を出していない
+    _answer(main, decisions.APPROVE)
+    entry = _cycle(world, main, entry)
+    assert f"- [x] {DESIGN}（承認する: オーナー・" in world.issues.bodies[123]
+    assert entry["queue"] == [123]

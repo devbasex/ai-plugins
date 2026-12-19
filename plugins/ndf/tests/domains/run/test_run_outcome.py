@@ -50,6 +50,7 @@ def run(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtu
 @pytest.mark.ndf_bad_result  # items の disk を結果のスキーマ（contracts）がまだ持たない。今の出力をそのまま固定する
 def test_止まった_Issue_があれば_種類ごとの行と足りないものを返し_リリースしない(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(release, "release", lambda *_args: pytest.fail("止まった Issue があればリリースしない"))
+    monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)
     stopped = {"step": "check", "reason": "検査が落ちた"}
     jobs = [
         _job(1, flow.DONE),
@@ -59,6 +60,9 @@ def test_止まった_Issue_があれば_種類ごとの行と足りないもの
     ]
     code, out = run(jobs, "--release", "patch")
     assert code == exit_codes.code_of("incomplete")
+    # 承認待ちは、画面の無い会話の窓口（cli）が AskUserQuestion で問う入力を添える（#6487）
+    asked = out["items"][3].pop("ask")
+    assert (asked["window"], asked["ask_user_question"]["metadata"]) == ("cli", {"source": "ndf-gate:2"})
     assert out["items"] == [
         _row(1, flow.DONE),
         _row(2, flow.CLOSED),

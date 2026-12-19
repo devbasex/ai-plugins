@@ -6,6 +6,7 @@ Issue を進める手順は `advance` が持ち、ここは進め終えた `Job`
 from __future__ import annotations
 
 import importlib
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
@@ -13,6 +14,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
+from ndf.domains.ask import window
 from ndf.domains.run import detach, flow, on_github, report, spend
 
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -49,8 +51,17 @@ def job_item(job: flow.Job) -> dict[str, Any]:
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
     if state == flow.WAITING:
-        return {**stopped, "approval": data["approval"]}
+        return {**stopped, "approval": data["approval"], **_gate_ask(job.number, data["approval"], f"ndf run {job.number}")}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
+
+
+def _gate_ask(target: window.Target, approval: Mapping[str, Any], rerun: str) -> dict[str, Any]:
+    """承認ゲート（Issue の番号か版上げの `release`）を人との窓口の口で問う形（`ask`）。`rerun` は回答の後に打つ `ndf run`。
+    GitHub の上の承認かマージを待つものは人へ問わないので空。"""
+    if on_github.KEY in approval:
+        return {}
+    asked = window.of(os.environ).ask(window.Gate(target, approval, rerun))
+    return {"ask": {"window": asked.window, **asked.metrics}}
 
 
 def _finished_summary(merged: int, partial: int, closed: int) -> str:
@@ -94,7 +105,7 @@ def _release_stop(exc: Exception, level: str, summary: str, fields: Mapping[str,
     if not hasattr(exc, "approval"):
         detail = f"{summary}が、リリースに失敗した: {exc}" if fields["items"] else f"リリースに失敗した: {exc}"
         return result.emit(result.stopped(TOOL, "unknown", detail, **fields), columns=COLUMNS)
-    fields["metrics"]["release"] = {"approval": exc.approval}
+    fields["metrics"]["release"] = {"approval": exc.approval, **_gate_ask(window.RELEASE, exc.approval, f"ndf run --release {level}")}
     how = f"済んだ後に --release {level}" if on_github.KEY in exc.approval else f"利用者が承認した後にだけ --release {level} --approve"
     detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
     gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]

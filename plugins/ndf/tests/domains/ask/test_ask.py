@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from ndf import child_command, contracts
+from ndf.adapters import notify as slack
 from ndf.domains.ask import cli, evidence, shape, store
 
 TOKEN = "ghp_" + "a1B2" * 9
@@ -207,23 +208,36 @@ def test_画面を持つ受け手が無ければ残さず_AskUserQuestion_の入
     assert _run(capsys, "list", "--all")["items"] == []
 
 
-def test_出した質問の待ちの知らせを送信待ちへ書き_書けなくても質問は残る(
+def test_出した質問を_Slack_の口で知らせ_送れなくても質問は残る(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SLACK_BOT_TOKEN", "x")
     monkeypatch.setenv("SLACK_CHANNEL_ID", "C1")
-    sent: list[tuple[str, str]] = []
-    monkeypatch.setattr(cli.outbox, "enqueue", lambda state, kind, payload, env: sent.append((kind, payload["text"])))
-    monkeypatch.setattr(cli.outbox, "kick", lambda state, env: True)
+    sent: list[str] = []
+    monkeypatch.setattr(slack, "slack_call", lambda method, payload, settings, timeout: sent.append(payload["text"]))
     _asked(capsys)
-    assert sent == [("question", "有料の環境を足すか")]
+    assert len(sent) == 1 and "有料の環境を足すか" in sent[0]
 
-    def full(*_args: Any) -> None:
-        raise OSError("保存先が一杯")
+    def down(*_args: Any) -> None:
+        raise slack.PostError("Slack が落ちている")
 
-    monkeypatch.setattr(cli.outbox, "enqueue", full)
+    monkeypatch.setattr(slack, "slack_call", down)
     ident = _asked(capsys)
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
+
+
+def test_リンクは画面では質問の欄に残り_端末では本文に書く行で返る(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    links = [{"kind": "pr", "url": "https://github.com/o/sub/pull/3", "title": "PR #3"}]
+    ident = _open(capsys, _given(links=links))["items"][0]["id"]
+    shown = _run(capsys, "show", ident)["items"][0]
+    assert shown["links"] == links
+    assert contracts.schema_errors(shown, shape.SCHEMA) == []
+    monkeypatch.delenv("NDF_ASK_SCREEN")
+    got = _open(capsys, _given(links=links))
+    assert got["metrics"]["link_lines"] == ["PR #3: https://github.com/o/sub/pull/3"]
+    assert _open(capsys, _given(links=[{**links[0], "kind": "wiki"}]))["status"] == "stopped"
 
 
 def test_返す質問の形がコントラクトのスキーマに合い_バージョンを持つ(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

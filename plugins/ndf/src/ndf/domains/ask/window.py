@@ -1,0 +1,274 @@
+"""人との窓口のアダプター（#6487。設計は docs/ndf/detail/roles.md の「人との窓口のアダプター」）。
+
+人との窓口は、対話の Claude Code（`cli`）と nd-factory の画面（`screen`）の 2 つで、どちらも同じ名前の 4 つの口を持つ。
+呼ぶ側（`ndf ask`・`ndf run`・`ndf supervisor`・hook）は窓口の種類で分岐せず、`of` が選んだ窓口の口だけを呼ぶ。
+判断の決まり（何を誰が決めるか）は窓口によらず 1 つで、ここは出し方と見せ方だけを持つ。
+
+| 口 | `cli` | `screen` |
+| --- | --- | --- |
+| 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
+| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
+| 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。画面の一覧には、置いた質問と承認の行が並ぶ |
+| リンクを示す（`link`） | 本文に書く 1 行ずつの文 | 質問と承認の行の `links` の欄（`{kind, url, title}` の並び） |
+
+窓口の判定は `window_kind` だけが持つ。重い部品は口の中で読む。
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional, Union
+
+from ndf import contracts
+from ndf.domains.ask import shape, window_kind
+from ndf.domains.ask.window_kind import CLI, SCREEN
+
+# リンクの種類（`ask.schema.json` の link の kind）
+LINK_KINDS = tuple(contracts.load_schema(shape.SCHEMA)["$defs"]["link"]["properties"]["kind"]["enum"])
+# ndf run と ndf supervisor が問う承認ゲートの区分（本番系へ届く操作の承認）と、版上げの PR を指す承認の対象の名前
+# （ndf supervisor --approve release）
+GATE_SOURCE, RELEASE = "ndf-gate:2", "release"
+# 承認ゲートの選択肢
+APPROVE, REJECT = "承認する", "却下する"
+# PR の URL（https://github.com/<所有者>/<リポジトリ>/pull/<番号>）
+_PULL = re.compile(r"(?P<repo>https://[^/\s]+/[^/\s]+/[^/\s]+)/pull/(?P<number>[1-9][0-9]*)")
+_TOOL = "ask"
+
+Target = Union[int, str]
+
+
+def target_name(target: Target) -> str:
+    """承認の対象（Issue の番号か `release`）の、人が読む名前。"""
+    return "版上げの PR" if target == RELEASE else f"#{target}"
+
+
+def supervisor_answer(target: Target, head: Any) -> str:
+    """画面が承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。"""
+    return (
+        f"ndf supervisor --approve {target} --head {head} で承認し、"
+        f"却下は ndf supervisor --reject {target} --head {head} --reason <理由> で回答する"
+    )
+
+
+def make_link(kind: str, url: str, title: str) -> dict[str, str]:
+    """リンク 1 つ。種類が `LINK_KINDS` に無ければ `ValueError`。"""
+    if kind not in LINK_KINDS:
+        raise ValueError(f"リンクの種類に無い: {kind}（{'・'.join(LINK_KINDS)}）")
+    return {"kind": kind, "url": url, "title": title}
+
+
+def _approval_pull(approval: Mapping[str, Any]) -> Optional[re.Match[str]]:
+    """承認の材料の PR の URL（版上げは `pr`、Issue は `pulls` の先頭）。PR の URL が無ければ None。"""
+    pulls = approval.get("pulls")
+    found = [approval.get("pr"), *(pulls if isinstance(pulls, list) else [])]
+    return next((m for u in found if isinstance(u, str) and (m := _PULL.fullmatch(u))), None)
+
+
+def approval_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> list[dict[str, str]]:
+    """承認の行のリンク: PR・Issue・差分・CI の結果。PR は必ず 1 つ持ち、PR が無ければ空。
+
+    Issue は PR と同じリポジトリで指す。主リポジトリでなくサブリポジトリの PR なら、そのサブリポジトリの Issue になる
+    （nd-factory の #1327 と同じ筋）。`ndf run` は Issue と PR を同じリポジトリ（Issue の管理先）で扱うためである。"""
+    pull = _approval_pull(approval)
+    if pull is None:
+        return []
+    url, repo = pull.group(0), pull.group("repo")
+    out = [make_link("pr", url, f"PR #{pull.group('number')}")]
+    if issue is not None:
+        out.append(make_link("issue", f"{repo}/issues/{issue}", f"Issue #{issue}"))
+    diff = approval.get("diff")
+    out.append(make_link("diff", diff if isinstance(diff, str) and diff else f"{url}/files", "差分"))
+    out.append(make_link("ci", f"{url}/checks", "CI の結果"))
+    return out
+
+
+@dataclass(frozen=True)
+class Gate:
+    """問う承認ゲート。`target` は Issue の番号か `release`、`approval` は承認の材料（`what`・`head`・PR）、
+    `rerun` は会話が人の回答を受けてから打つ `ndf run` のコマンド（`--approve` の前まで）。"""
+
+    target: Target
+    approval: Mapping[str, Any]
+    rerun: str
+    source: str = GATE_SOURCE
+
+
+@dataclass(frozen=True)
+class Asked:
+    """問うた結果。`item` は残した（か問う）質問、`summary` は会話がすること、`metrics` は窓口が添える値、`next` は待ちのコマンド。"""
+
+    window: str
+    summary: str
+    item: Optional[dict[str, Any]] = None
+    metrics: dict[str, Any] = field(default_factory=dict)
+    next: Optional[dict[str, Any]] = None
+
+
+class Window:
+    """窓口の 4 つの口。`env` は会話の環境変数、`cwd` は打った所。"""
+
+    name = ""
+    # 会話が AskUserQuestion で人に問うか
+    asks_in_conversation = True
+
+    def __init__(self, env: Mapping[str, str], cwd: Optional[Path] = None) -> None:
+        self.env = env
+        self.cwd = Path.cwd() if cwd is None else cwd
+
+    # --- 問う ---
+
+    def ask(self, subject: Union[Mapping[str, Any], Gate]) -> Asked:
+        """問う。`subject` は判断の材料（`ask.schema.json` の input）か検証リクエストか承認ゲート。"""
+        from ndf.domains.ask import verify
+
+        if isinstance(subject, Gate):
+            return self._ask_gate(subject)
+        if verify.is_request(subject):
+            return self._keep_request(subject)
+        return self._ask_question(subject)
+
+    def _ask_question(self, question: Mapping[str, Any]) -> Asked:
+        raise NotImplementedError
+
+    def _ask_gate(self, gate: Gate) -> Asked:
+        raise NotImplementedError
+
+    def _keep(self, question: Mapping[str, Any]) -> dict[str, Any]:
+        from ndf.core import places
+
+        kept = put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"))
+        try:
+            self.notify("question", kept["question"])
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせを送れなくても、出した質問は取り消さない（画面の一覧に並んでいる）
+            print(f"質問 {kept['id']} の知らせを送れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return kept
+
+    def _keep_request(self, request: Mapping[str, Any]) -> Asked:
+        """検証リクエストは、どちらの窓口でも残し、回答の仕方を会話が人へ伝える（回答は人だけが記録する）。"""
+        from ndf.domains.ask import verify
+
+        kept = self._keep(verify.stored(request))
+        why = (
+            f"検証リクエスト {kept['id']} を出した。人へ検証リクエストを出したことと回答の仕方を伝える: {verify.answer_guide(kept['id'])}。"
+            "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+        )
+        return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+
+    # --- 回答を受ける ---
+
+    def receive(self, ident: str) -> Any:
+        """置いた質問の回答か取り下げを待つ（`store.Woke`）。`AskUserQuestion` の回答は会話がそのまま受け、ここを通らない。"""
+        from ndf.core import places
+        from ndf.domains.ask import store
+
+        return store.wait_answer(places.prepare("ndf-ask", self.cwd), ident)
+
+    # --- 知らせる ---
+
+    def notify(self, kind: str, text: str) -> bool:
+        """設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ知らせる。口が無ければ送らずに偽。送れなければ `PostError`。"""
+        from ndf.adapters import notify as slack
+        from ndf.contracts import limits
+        from ndf.core import settings as core_settings
+
+        env = core_settings.notify_env(self.cwd, {**slack.env_file_values(self.cwd, None), **self.env})
+        settings = slack.slack_settings(self.cwd, None, env)
+        if settings is None:
+            return False
+        notice = slack.Notice(kind=kind, key=kind, text=f"{text}\n{self.cwd}", cwd=self.cwd, created_at=time.time())
+        payload = {"channel": settings.channel, "text": notice.message(settings.mention)}
+        slack.slack_call("chat.postMessage", payload, settings, limits.seconds("notify.slack"))
+        return True
+
+    # --- リンクを示す ---
+
+    def link(self, links: Sequence[Mapping[str, str]]) -> Any:
+        raise NotImplementedError
+
+
+class Cli(Window):
+    """対話の Claude Code。会話を止めて `AskUserQuestion` で問う。材料は本文の文字で見せる。"""
+
+    name = CLI
+
+    def _ask_question(self, question: Mapping[str, Any]) -> Asked:
+        from ndf.domains.ask import shape
+
+        lines = self.link(question["links"] if "links" in question else [])
+        shown = f"本文に次のリンクを 1 行ずつ書く: {' / '.join(lines)}。" if lines else ""
+        why = (
+            "質問の受け手（画面）が無いので、質問を残していない。材料（items）を応答の本文に書いてから、"
+            f"{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
+        )
+        metrics = {"receiver": "none", "ask_user_question": shape.standard_question(question), "link_lines": lines}
+        return Asked(self.name, why, dict(question), metrics)
+
+    def _ask_gate(self, gate: Gate) -> Asked:
+        what = f"{target_name(gate.target)} の{gate.approval['what']}"
+        options = [
+            {"label": APPROVE, "description": f"{gate.rerun} --approve で続ける"},
+            {"label": REJECT, "description": f"{gate.rerun} --reject <理由> で続ける"},
+        ]
+        row = {"question": f"{what}を承認するか（材料は approval）", "header": "承認", "multiSelect": False, "options": options}
+        asked = {"questions": [row], "metadata": {"source": gate.source}}
+        lines = self.link(approval_links(gate.approval, _gate_issue(gate.target)))
+        why = f"{what}を、材料とリンクを本文に書いてから ask_user_question を入力にして AskUserQuestion で問う"
+        return Asked(self.name, why, metrics={"ask_user_question": asked, "link_lines": lines})
+
+    def link(self, links: Sequence[Mapping[str, str]]) -> list[str]:
+        return [f"{row['title']}: {row['url']}" for row in links]
+
+
+class Screen(Window):
+    """nd-factory の画面。質問を置いて会話は続け、人は一覧から好きなときに回答する。材料はリンクで渡す。"""
+
+    name = SCREEN
+    asks_in_conversation = False
+
+    def _ask_question(self, question: Mapping[str, Any]) -> Asked:
+        kept = self._keep(question)
+        why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+        return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+
+    def _ask_gate(self, gate: Gate) -> Asked:
+        """承認ゲートは AskUserQuestion を使わず、画面の承認待ちの行を 1 行だけ返す（回答は ndf supervisor --approve・--reject）。"""
+        head = gate.approval.get("head")
+        what = str(gate.approval["what"]).replace("\n", " ")
+        line = f"{target_name(gate.target)} の{what}の承認を待つ（先頭 {str(head)[:12]}）。{supervisor_answer(gate.target, head)}"
+        links = self.link(approval_links(gate.approval, _gate_issue(gate.target)))
+        why = "AskUserQuestion で問わずに応答を終え、画面の回答が ndf supervisor --approve・--reject で届くのを待つ"
+        return Asked(self.name, why, metrics={"approval_line": line, "links": links})
+
+    def link(self, links: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
+        return [dict(row) for row in links]
+
+
+def _gate_issue(target: Target) -> Optional[int]:
+    return target if isinstance(target, int) else None
+
+
+def _wait_command(ident: str) -> dict[str, Any]:
+    from ndf.contracts import result
+
+    return result.command(_TOOL, "wait", ident)
+
+
+def put_question(question: Mapping[str, Any], cwd: Path, repo: Path, session: Optional[str] = None) -> dict[str, Any]:
+    """問う口の、質問を一覧（`cwd` から見た状態の保存先）に置く部分。`repo` は質問に残すリポジトリ。置いた質問を返す。
+
+    会話の外で動く `ndf supervisor` は会話を止めて問えないので、窓口によらずここで置く。オーガナイザーと画面は
+    `ndf supervisor --status` の `asks` で読み、知らせは計画の知らせ（`notify`）が送る。"""
+    from ndf.core import places
+    from ndf.domains.ask import store
+
+    return store.keep_question(places.prepare("ndf-ask", cwd), question, repo, session)
+
+
+def of(env: Mapping[str, str], cwd: Optional[Path] = None) -> Window:
+    """会話の窓口。会話を起動した画面があれば `screen`、無ければ `cli`（`window_kind`）。"""
+    return (Screen if window_kind.kind_of(env) == SCREEN else Cli)(env, cwd)

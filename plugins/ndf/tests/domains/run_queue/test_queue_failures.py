@@ -195,7 +195,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         ("release", "minor", "asking", "出すか"),
         ("auth", "gh", "auth_stopped", "切れた"),
     ]
-    assert got["items"][9]["approval"] == MATERIAL
+    assert {k: v for k, v in got["items"][9]["approval"].items() if k != "links"} == MATERIAL
     assert {k: got["items"][10][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
     assert got["items"][11]["attach"] is None
     outlook = {"level": "minor", "reason": "出すか", "judged_at": None, "state": "asking"}

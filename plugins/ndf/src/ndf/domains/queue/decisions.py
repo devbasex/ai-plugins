@@ -22,10 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from ndf.core import places
-from ndf.domains.ask import files, store
+from ndf.domains.ask import files, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
-from ndf.domains.run import leftover, start_conditions
+from ndf.domains.run import design_gate, leftover, start_conditions
 from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
@@ -51,10 +51,16 @@ def _folder(main: str) -> Path:
 
 
 def asked(main: str) -> dict[Key, dict[str, Any]]:
-    """リポジトリ `main` から出した決めることの質問（取り下げ・回答済みも含む。出した順）。（Issue の番号・行の文）→ 質問。"""
+    """リポジトリ `main` から出した決めることの質問（取り下げ・回答済みも含む。出した順）。（Issue の番号・行の文）→ 質問。
+    行の文は `start_conditions.same_text` でそろえる。古い形（`ndf-gate:1`・`approve_design`）の設計の承認で出した質問を、
+    新しい形の行の質問と読み、同じ承認をもう一度問わないためである（#6490）。"""
     folder = _folder(main)
     found = store.questions(folder, True) if folder.is_dir() else []
-    return {(q[DECIDE]["issue"], q[DECIDE][CONDITION]): q for q in found if q.get(DECIDE) is not None and q["repo"] == main}
+    return {
+        (q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])): q
+        for q in found
+        if q.get(DECIDE) is not None and q["repo"] == main
+    }
 
 
 def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Any]) -> list[Key]:
@@ -70,7 +76,11 @@ def decision_question(main: str, number: int, link: str, condition: str) -> dict
         "question": f"#{number}: {what}",
         "blocked": f"#{number} は、本文の `{HEADING}` のこの行が決まるまで流れない",
         "findings": [f"#{number} の本文の `{HEADING}` に `{condition}` が残っている"],
-        "evidence": [issue_evidence(link, "決めることを書いた Issue", condition), *_file_evidence(what, Path(main))],
+        "evidence": [
+            issue_evidence(link, "決めることを書いた Issue", condition),
+            *_design_evidence(link, condition),
+            *_file_evidence(what, Path(main)),
+        ],
         "options": [dict(o) for o in OPTIONS],
         "recommendation": {"option": APPROVE, "reason": "スクリプトは中身を判断しない。根拠を読み、直す所が無ければ承認する"},
         DECIDE: {"issue": number, CONDITION: condition},
@@ -80,6 +90,15 @@ def decision_question(main: str, number: int, link: str, condition: str) -> dict
 def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
     """質問の根拠の Issue 1 つ（`ask.schema.json` の `evidence`。抜粋は渡した文で、切らず伏せない）。"""
     return {"kind": "issue", "ref": link, "url": link, "note": note, "excerpt": excerpt, "clipped": False, "redacted": False}
+
+
+def _design_evidence(link: str, condition: str) -> list[dict[str, Any]]:
+    """設計の承認（`decide: 設計の承認: <PR>`）なら、承認する設計の PR へのリンク。ほかの決めることは空（#6490）。"""
+    found = start_conditions.condition_of(f"- {condition}")
+    if found is None or "design" not in found:
+        return []
+    url = design_gate.link_of(found["design"], link)
+    return [issue_evidence(url, "承認する設計の PR", found["text"])]
 
 
 def _file_evidence(text: str, main: Path) -> list[dict[str, Any]]:
@@ -98,7 +117,7 @@ def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
 
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:
     """質問を状態の保存先に残し、ID を返す。"""
-    return str(store.keep_question(places.prepare("ndf-ask", Path(main)), question, Path(main), None)["id"])
+    return str(window.put_question(question, Path(main), Path(main))["id"])
 
 
 def decision_guide(ident: str) -> str:
