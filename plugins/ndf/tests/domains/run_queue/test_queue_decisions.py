@@ -10,10 +10,12 @@ from typing import Any, Optional
 import pytest
 from ndf.core import places
 from ndf.domains.ask import store
-from ndf.domains.queue import decisions, notices, observe, plan, referee, shape, start_waits, status
+from ndf.domains.queue import decisions, notices, observe, plan, referee, settle, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
 
-from .test_queue_plan import Fake, _quick_rest  # noqa: F401 周の休みを短くする
+from ndf.domains.run import start_conditions
+
+from .test_queue_plan import Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
 from .test_queue_verifications import Issues
 
 DECIDE = "decide: オーナーが docs/design.md の設計を承認する"
@@ -225,3 +227,31 @@ def test_レフェリーが決めた_decide_の行は受け入れ条件の同じ
     issues = Issues(f"本文\n\n## 受け入れ条件\n\n- [ ] {DECIDE}\n\n## 着手の条件\n\n- {DECIDE}\n")
     assert decisions.decide_in_issue(issues, 123, DECIDE, "承認する", "指針に沿う")  # type: ignore[arg-type]
     assert f"## 受け入れ条件\n\n- [x] {DECIDE}（{decisions.DECIDED}: 承認する）" in issues.bodies[123]
+
+
+# 設計の PR だけがマージされ、`ndf run` が残りの設計の承認だけを着手の条件に書いた Issue（devbasex/nd-factory#1440・#6551）
+LEFT_DESIGN = (
+    "本文\n\n## 受け入れ条件\n\n- [ ] decide: 設計の承認: <この設計の PR の URL>\n- [ ] 画面でキーを登録できる\n\n"
+    + start_conditions.conditions_section([DESIGN])
+)
+
+
+def test_設計の承認を待つ_Issue_は判断の_AI_がキューに入れても流さず_承認の質問を_1_件だけ出す(main: Path) -> None:
+    world = World(LEFT_DESIGN)
+    entry = _cycle(world, main)
+    errors = settle.settle_answer(world, str(main), entry, {"answer": answer(queue=[123])}, [])
+    entry = _cycle(world, main, entry)
+    assert entry["queue"] == [] and errors == ["#123 は本文の着手の条件が揃うのを待つので流さない"]
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["decide"]["condition"] == DESIGN
+
+
+def test_設計を承認すると受け入れ条件と着手の条件の両方にチェックが付き_残りの作りを流す(main: Path) -> None:
+    world = World(LEFT_DESIGN)
+    entry = _cycle(world, main)
+    _answer(main, decisions.APPROVE)
+    entry = _cycle(world, main, entry)
+    body = world.issues.bodies[123]
+    assert "- [x] decide: 設計の承認: <この設計の PR の URL>（承認する: オーナー・" in body
+    assert f"- [x] {DESIGN}（承認する: オーナー・" in body and "- [ ] 画面でキーを登録できる" in body
+    assert (entry[shape.WAITS], entry["queue"]) == ([], [123])

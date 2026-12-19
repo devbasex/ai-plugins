@@ -225,3 +225,74 @@ def test_着手の条件が揃った後の確かめだけの_Issue_は_マージ
     data = machines("b", outside)
     assert (data["status"], data["unmet"], len(merged)) == (flow.DONE, [], 2)
     assert "close" in outside.calls and "PR #70 がマージ済みで" in outside.prompts[0]
+
+
+# 設計の PR だけがマージされた Issue の残り（devbasex/nd-factory#1440・#6551）。AI は設計の PR の欄を置き換え記号のまま返した
+DESIGN_LEFT = "decide: 設計の承認: <この設計の PR の URL>"
+DESIGN = "decide: 設計の承認: https://github.com/o/r/pull/70"
+APPROVED = f"{BODY}\n## 着手の条件\n\n- [x] {DESIGN}（承認する: オーナー・2026-12-19T17:30:00+00:00）\n"
+
+
+def _design_merged(machines: Any, merged: list[Pull]) -> Shared:
+    """設計の PR をマージして、設計の承認とコードの作業を残した 1 回目。"""
+    first = Shared(machines.places["a"], merged)
+    first.code, first.unmet = True, (DESIGN_LEFT, "作りの残りが未実装")
+    assert machines("a", first)["status"] == flow.DONE
+    return first
+
+
+def test_残りが設計の承認とコードの作業の両方なら_設計の承認の行だけを_PR_の_URL_で着手の条件に書き_承認まで流さない(
+    machines: Any,
+) -> None:
+    merged: list[Pull] = []
+    first = _design_merged(machines, merged)
+    assert first.waited == [(7, [DESIGN])]  # 作りの残りは書かず、置き換え記号は今の PR の URL で埋める
+    for who in ("b", "a"):  # 条件待ちのラベルが付いたまま、判断がキューに入れて流しても
+        outside = Shared(machines.places[who], merged)
+        data = machines(who, outside)
+        assert (outside.calls, data["status"], len(merged)) == ([], flow.DONE, 1)
+
+
+@pytest.mark.parametrize("who", ["a", "b"])
+def test_設計が承認されると_残りの作りを_マージ済みの_PR_と残りを_AI_に渡して流しマージまで進む(machines: Any, who: str) -> None:
+    merged: list[Pull] = []
+    _design_merged(machines, merged)
+    outside = Shared(machines.places[who], merged, APPROVED)
+    outside.settled, outside.unmet = True, ()  # ndf supervisor が承認を写し、条件待ちのラベルを外した
+    data = machines(who, outside)
+    assert (data["status"], data["unmet"], len(merged)) == (flow.DONE, [], 2)
+    assert "close" in outside.calls and "- 作りの残りが未実装" in outside.prompts[0]
+
+
+def test_承認の前にラベルが外れて流れても_設計の承認が決まるまでマージに進まず止まる(machines: Any) -> None:
+    merged: list[Pull] = []
+    _design_merged(machines, merged)
+    outside = Shared(machines.places["b"], merged)
+    outside.settled, outside.unmet = True, ()  # 人がラベルを手で外した
+    data = machines("b", outside)
+    assert (data["status"], data["step"], len(merged)) == (flow.STOPPED, "merge", 1)
+    assert "設計の承認" in data["reason"] and "merge" not in outside.calls
+
+
+def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書いても_着手の条件を書き直さない(machines: Any) -> None:
+    merged: list[Pull] = []
+    _design_merged(machines, merged)
+    outside = Shared(machines.places["b"], merged, APPROVED)
+    outside.settled, outside.code, outside.unmet = True, True, (DESIGN, "まだ残る作り")
+    machines("b", outside)
+    assert outside.waited == []
+
+
+@pytest.mark.parametrize(
+    ("unmet", "body", "waits"),
+    [
+        ([DESIGN, "未実装"], BODY, True),
+        ([DESIGN, "未実装"], APPROVED, False),
+        ([DESIGN, "未実装"], f"{BODY}\n## 進行\n\n- 承認する: {DESIGN}（オーナー・2026-12-19）\n", False),
+        (["未実装"], f"{BODY}- [ ] decide: 設計の承認（オーナー）: 仕分けの表\n", True),  # 受け入れ条件に残る承認も見る
+        (["未実装"], BODY, False),  # 設計の承認を持たない partial は今までどおり流し直す
+    ],
+)
+def test_設計の承認が決まっていない残りは_コードの作業があっても流さずに待つ(unmet: list[str], body: str, waits: bool) -> None:
+    left = {"unmet": unmet, leftover.CODE: True, leftover.CONDITIONS: leftover.conditions_hash(body)}
+    assert leftover.waits(left, body) is waits

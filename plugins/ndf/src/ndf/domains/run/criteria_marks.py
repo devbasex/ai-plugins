@@ -181,3 +181,20 @@ def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
         if hit is not None:
             done[_comparable(text)] = f"{RECORD}: {hit}"
     return done
+
+
+def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> bool:
+    """設計の承認が決まっていないか（#6551）。本文の受け入れ条件のチェックの無い行か、残り `unmet` に設計の承認があり、
+    同じ判断の決まった記録が無ければ真。決まった記録は、`## 着手の条件` のチェックの付いた行（承認・変更要求のどの回答でも）と、
+    見出しの頭が `headings` の章（`## 進行`・`## ndf supervisor の追記`）の承認の記録である。"""
+    lines = body.split("\n")
+    asked = [*(text for _, text in _open_rows(lines)), *unmet]
+    if not any(_judgement(text) == design_gate.NAME for text in asked):
+        return False
+    criterion = f"{_DECIDE} {design_gate.NAME}"
+    decided = (
+        r
+        for r in _approval_lines(lines, headings)
+        if _same_judgement(design_gate.NAME, r) and (re.match(r"^[-*]\s+\[[xX]\]", r) or _approves(r, criterion))
+    )
+    return next(decided, None) is None

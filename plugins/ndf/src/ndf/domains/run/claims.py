@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf.adapters import git
 from ndf.domains.run import flow, leftover, lock, order, start_conditions
@@ -140,26 +140,37 @@ def note_waits(job: flow.Job, outside: Outside) -> None:
         job.save(**{START_WAITS: _open_waits(body)})
 
 
-def recheck_body(job: flow.Job, outside: Outside) -> None:
+def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     """PR を出す直前とマージの直前に Issue の本文を読み直す（#6544）。
 
     流し始めた後に `## 着手の条件` へ満たされていない `human:`・`decide:` の行が足されていれば、進まずに条件待ちで止まる（`Failed`）。
     人が書いた所（`leftover.authored_hash`）が実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（`flow.Edited`）。
-    ただし承認の済んだ実行は戻さず、書き換えを知らせて進む（#6350）。本文を読めなければ、知らせて今までどおり進む。"""
+    ただし承認の済んだ実行は戻さず、書き換えを知らせて進む（#6350）。本文を読めなければ、知らせて今までどおり進む。
+    読み直した本文を返す（読めなければ None）。"""
     body = call_or_say(job, "Issue の本文を読み直せないので、今までどおり進む", lambda: outside.issue(job.number)["body"])
     if body is None:
-        return
+        return None
     before = job.data.get(START_WAITS)
     added = [] if before is None else [t for t in _open_waits(body) if t not in before]
     if added:
         raise Failed(f"流している間に、本文の着手の条件へ満たされていない行が足された。揃うまで待つ: {' / '.join(added)}")
     read = job.data.get(leftover.AUTHORED)
     if read is None or leftover.authored_hash(body) == read:
-        return
+        return body
     if flow.approved(job.data):
         job.say("承認の後に Issue の本文が人の手で書き換えられたが、承認した中身を書き換えないよう、実装からやり直さずに進む")
-        return
+        return body
     raise flow.Edited("実装の工程の後に、Issue の本文が人の手で書き換えられた。今の本文の前提に合わせる")
+
+
+def hold_for_design(job: flow.Job, body: Optional[str]) -> None:
+    """マージ済みの PR の続き（記録の `before`）は、その残りか受け入れ条件に決まっていない設計の承認があれば、マージに進まず止まる（#6551）。
+    設計の承認を待つ Issue は計画が流さないが、ラベルを手で外した・計画の外で流したときも、承認の前に作りを入れないためである。
+    本文 `body` を読めなければ（None）止めない（`recheck_body` と同じく今までどおり進む）。"""
+    before = job.data.get("before")
+    if body is None or before is None or not leftover.design_waits(before["unmet"], body):
+        return
+    raise Failed("設計の承認がまだ決まっていないので、マージに進まない。承認されたら続きから流す")
 
 
 def _open_waits(body: str) -> list[str]:

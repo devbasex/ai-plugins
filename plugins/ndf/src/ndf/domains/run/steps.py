@@ -36,6 +36,7 @@ from ndf.domains.run import (
     regenerate,
     reviews,
     room,
+    start_conditions,
     step_settings,
     stops,
     terms,
@@ -416,7 +417,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。人が下書きにした PR なら、何も待たずに止まる（`gate.refuse_draft`）。CI を待つ前に、マージの順番（`order`）を押さえ、
     変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
-    マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。"""
+    マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
+    マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
     try:
         gate.refuse_draft(job)
         _merge_in_turn(job, step)
@@ -437,7 +439,8 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
         order.wait_turn(job, files, step["seconds"], step["interval"])
         order.wait_base(job, step["interval"])
         try:
-            claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
+            body = claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
+            claims.hold_for_design(job, body)  # 設計の承認の前に作りを入れない（#6551）
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(destination.config_in(tree)).required
@@ -509,14 +512,19 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     途中で止まった Issue の環境は、再開に使うので消さない。
 
     残りが確かめだけ（コードの作業が無い）なら、残りを本文の `## 着手の条件` に書いて条件待ちのラベルを付け、`ndf supervisor` が
-    条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf supervisor` は確かめ待ちとして残す）。"""
+    条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf supervisor` は確かめ待ちとして残す）。
+    コードの作業が残っても、決まっていない設計の承認があれば、その行だけを書いて条件待ちにする。作りの残りは受け入れ条件に残し、
+    承認の後に流す（#6551）。設計の PR へのリンクの無い設計の承認の行は、この PR の URL で埋める。"""
     done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
     if done:  # PR の本文で確かめたと書いた受け入れ条件の行にチェックを付ける。付けられなくても片付けは続ける（#6457）
         call_or_say(job, "確かめた受け入れ条件の行にチェックを付けられない", lambda: job.outside.check_criteria(job.number, done))
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
+        unmet = start_conditions.with_design_pr(job.data["unmet"], pull_url(job.outside.repo, job.data["pr"]))
         if not leftover.code_left(job.data):
-            _wait_on(job)
+            _wait_on(job, unmet)
+        else:
+            _wait_on_design(job, start_conditions.design_approvals(unmet))
     else:
         job.outside.close_issue(job.number, f"ndf run が {pull_url(job.outside.repo, job.data['pr'])} をマージして終えた。")
     clean_up(job)
@@ -536,9 +544,19 @@ def clean_up(job: Job, own_tree: bool = True) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-def _wait_on(job: Job) -> None:
-    """残りの確かめを本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。書けなければ知らせて続ける。"""
-    call_or_say(job, "満たしていない受け入れ条件を本文の着手の条件に書けない", lambda: job.outside.wait_on(job.number, job.data["unmet"]))
+def _wait_on(job: Job, unmet: list[str]) -> None:
+    """残りの確かめ `unmet` を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。書けなければ知らせて続ける。"""
+    call_or_say(job, "満たしていない受け入れ条件を本文の着手の条件に書けない", lambda: job.outside.wait_on(job.number, unmet))
+
+
+def _wait_on_design(job: Job, designs: list[str]) -> None:
+    """コードの作業が残る Issue の、設計の承認の行 `designs` のうち決まっていないものだけを着手の条件に書き、条件待ちにする（#6551）。
+    承認の済んだ続きの回に AI が同じ行を残りに書いても、書き直して承認を取り消さない。本文を読めなければ、決まっていないとみなして書く。"""
+    if not designs:
+        return
+    body = call_or_say(job, "Issue の本文を読めないので、設計の承認は決まっていないとみなす", lambda: job.outside.issue(job.number)["body"])
+    if leftover.design_waits(designs, body):
+        _wait_on(job, designs)
 
 
 ACTIONS: dict[str, Action] = {

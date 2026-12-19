@@ -10,11 +10,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core import issue_sections
-from ndf.domains.run import start_conditions
+from ndf.domains.run import criteria_marks, start_conditions
 from ndf.domains.run.issues import NO_COMMENTS
 
 # 記録と進み具合の行の項目の名前: 残りにコードの作業があるか・PR を書いた時点の Issue の条件のハッシュ値
@@ -77,13 +77,23 @@ def code_left(left: Mapping[str, Any]) -> bool:
 def waits(left: Mapping[str, Any], body: Optional[str]) -> bool:
     """残り `left`（`unmet`・`unmet_code`・`conditions`）のある Issue を流さずに確かめを待つか。`body` は今の Issue の本文。
 
-    残りにコードの作業があるか（`code_left`）、マージした後に受け入れ条件か `## 進行` が書き換えられていれば偽。
+    残りか受け入れ条件に決まっていない設計の承認があれば（`design_waits`）、コードの作業が残っていても待つ（#6551）。
+    ほかは、残りにコードの作業があるか（`code_left`）、マージした後に受け入れ条件か `## 進行` が書き換えられていれば偽。
     条件のハッシュ値を持たない前のバージョンの残りは、`## 進行` が書かれるまで待つ。"""
+    if design_waits(left["unmet"], body):
+        return True
     if code_left(left):
         return False
     if left.get(CONDITIONS) is None:
         return not progress_of(body)
     return bool(left[CONDITIONS] == conditions_hash("" if body is None else body))
+
+
+def design_waits(unmet: Sequence[str], body: Optional[str]) -> bool:
+    """残り `unmet` か、今の Issue の本文 `body` の受け入れ条件に、まだ決まっていない設計の承認があるか（#6551）。
+    本文を読めなければ（None）、残りの設計の承認だけで決める。"""
+    headings = (PROGRESS_SECTION, criteria_marks.NOTES_HEADING)
+    return criteria_marks.design_pending("" if body is None else body, unmet, headings)
 
 
 def pull_note(data: Mapping[str, Any]) -> str:
