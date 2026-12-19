@@ -148,6 +148,38 @@
         }
       }
     },
+    "link": {
+      "type": "object",
+      "description": "材料へのリンク 1 つ（人との窓口のアダプターのリンクを示す口。#6487）。画面（screen）はパネルに出し、端末（cli）は本文に 1 行ずつ書く",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "url",
+        "title"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "pr",
+            "issue",
+            "doc",
+            "diff",
+            "ci"
+          ],
+          "description": "リンクの種類。pr は PR・issue は Issue・doc は文書・diff は差分・ci は CI の結果"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "リンクの URL。サブリポジトリの Issue・PR は、そのリポジトリの URL で指す"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "リンクの見出し"
+        }
+      }
+    },
     "input": {
       "type": "object",
       "description": "ndf ask open に渡す質問",
@@ -234,6 +266,13 @@
           "type": "string",
           "pattern": "\\S",
           "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/link"
+          },
+          "description": "材料へのリンク（PR・Issue・文書・差分・CI の結果）。本文に書かずにリンクで渡す。任意"
         }
       }
     },
@@ -391,6 +430,13 @@
           "type": "string",
           "pattern": "\\S",
           "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/link"
+          },
+          "description": "材料へのリンク（PR・Issue・文書・差分・CI の結果）。本文に書かずにリンクで渡す。任意"
         }
       }
     },
@@ -498,6 +544,13 @@
           "type": "string",
           "pattern": "\\S",
           "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/link"
+          },
+          "description": "材料へのリンク（PR・Issue・文書・差分・CI の結果）。本文に書かずにリンクで渡す。任意"
         },
         "repo": {
           "type": "string",

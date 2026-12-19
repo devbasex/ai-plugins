@@ -18,6 +18,14 @@ from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, a
 
 PULL = "https://github.com/o/r/pull/19"
 APPROVAL = {"version": "12.2.1", "what": "本番へのリリース", "pr": PULL, "head": "abc", "risks": ["無し"]}
+
+
+def _material(item: dict) -> dict:
+    """承認の行の材料。窓口が足したリンク（links）は版上げの PR を先頭に持つ（#6487）。"""
+    assert item["approval"]["links"][0] == {"kind": "pr", "url": PULL, "title": "PR #19"}
+    return {k: v for k, v in item["approval"].items() if k != "links"}
+
+
 WAITING = {"state": "waiting", "approval": APPROVAL}
 SPLIT = judge_materials.repo_rules({"phase": "production", "branch_strategy": section("web-develop")}, "develop")
 
@@ -71,7 +79,7 @@ def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認
     assert entry["release_run"]["state"] == "waiting" and world.released() == [("release", "patch")]
     assert PULL in state["judgments"][-1]["errors"][-1]
     (item,) = _items(state, monkeypatch, tmp_path)
-    assert (item["name"], item["result"], item["approval"]) == ("patch", "asking", APPROVAL)
+    assert (item["name"], item["result"], _material(item)) == ("patch", "asking", APPROVAL)
     assert "--approve release --head" in item["reason"]  # 決まった形の回答のコマンドを添える（#6399）
     assert status.release_outlook(state, MAIN)["state"] == "asking"
     assert [kind for kind, text in world.notices if PULL in text] == ["approval"]  # 1 回だけ知らせる
@@ -141,7 +149,7 @@ def test_手で打った版上げが承認ゲートで止まれば_ロックの�
     state = _turn_with_wish(tmp_path, world, "#1 を先に")
     assert state["repos"][MAIN]["release_run"]["state"] == "waiting"
     (item,) = _items(state, monkeypatch, tmp_path)
-    assert (item["name"], item["result"], item["approval"]) == ("patch", "asking", APPROVAL)
+    assert (item["name"], item["result"], _material(item)) == ("patch", "asking", APPROVAL)
     assert "--approve release --head abc" in item["reason"]
     assert [kind for kind, text in world.notices if PULL in text] == ["approval"]
     # 人が「まだ出さない」と回答した後は、同じ承認待ちを載せ直さない

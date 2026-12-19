@@ -126,7 +126,11 @@ def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添え�
             time.sleep(0.05)
     assert queue_cli.main(["--status"]) == 0
     asking = [i for i in _last(capsys)["items"] if i["result"] == "asking"]
-    assert [(i["name"], i["approval"]) for i in asking] == [("#1", MATERIAL)]
+    assert [(i["name"], {k: v for k, v in i["approval"].items() if k != "links"}) for i in asking] == [("#1", MATERIAL)]
+    assert [link["url"] for link in asking[0]["approval"]["links"] if link["kind"] in ("pr", "issue")] == [
+        MATERIAL["pulls"][0],
+        MATERIAL["pulls"][0].replace("/pull/9", "/issues/1"),
+    ]  # 承認の行は PR と Issue へのリンクを持つ（#6487）
 
 
 def test_kill_9_で落ちた計画のプロセスの記録は_起動し直しを止めない(repo: Path) -> None:

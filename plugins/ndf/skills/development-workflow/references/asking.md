@@ -56,6 +56,7 @@ AI が決める例:
 
 - 手で打った `ndf run --release` が承認ゲートで止まっても、`ndf supervisor --status` に承認の材料つきの `asking` の行が出る
 - `ndf ask` の質問を指す `asking` の行は、その ID を `asks` に持つ。画面はこの ID で同じ判断かを見分ける
+- 承認待ちで止まった `ndf run` の結果は、窓口ごとの承認の出し方を `ask` に持つ。画面が無ければ `ask.ask_user_question` をそのまま `AskUserQuestion` に渡し、画面があれば `ask.approval_line` の 1 行が承認待ちに出る。承認の行の `approval.links` は PR・Issue・差分・CI の結果を、PR のあるリポジトリ（サブリポジトリを含む）で指す
 
 ## 質問の前に調べること
 
