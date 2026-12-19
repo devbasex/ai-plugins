@@ -12,13 +12,15 @@ from pathlib import Path
 from typing import Any
 
 from ndf.adapters import git
-from ndf.domains.run import flow, leftover, lock, order
-from ndf.domains.run.outside import Outside
+from ndf.domains.run import flow, leftover, lock, order, start_conditions
+from ndf.domains.run.outside import Failed, Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
 _TAKING = threading.Lock()
 # 工程を始める前に、ロックを取れずに止まったことを示す工程の名前
 STEP = "claim"
+# 記録の項目の名前: 流し始めた時の本文の `## 着手の条件` の、満たされていない `human:`・`decide:` の行の文（#6544）
+START_WAITS = "start_waits"
 
 
 def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
@@ -123,6 +125,47 @@ def redo_if_edited(job: flow.Job, outside: Outside) -> None:
         job.say("承認の後に Issue の本文が人の手で書き換えられたが、承認した中身を書き換えないよう、実装からやり直さずに続きから進める")
         return
     flow.redo_build(job, "前の実装の工程の後に、Issue の本文が人の手で書き換えられた。今の本文の前提に合わせる")
+
+
+def note_waits(job: flow.Job, outside: Outside) -> None:
+    """流し始めた時の本文の `## 着手の条件` の、満たされていない `human:`・`decide:` の行を記録に残す（`START_WAITS`。#6544）。
+    もう残していれば変えない（実行が自分で書いた行と、流す前からあった行を、後から足された行と取り違えない）。
+    本文を読めなければ知らせて残さない。残さない実行は、PR とマージの前に足された条件を確かめない。"""
+    if START_WAITS in job.data:
+        return
+    body = call_or_say(
+        job, "本文の着手の条件を読めないので、流している間に足された条件を確かめない", lambda: outside.issue(job.number)["body"]
+    )
+    if body is not None:
+        job.save(**{START_WAITS: _open_waits(body)})
+
+
+def recheck_body(job: flow.Job, outside: Outside) -> None:
+    """PR を出す直前とマージの直前に Issue の本文を読み直す（#6544）。
+
+    流し始めた後に `## 着手の条件` へ満たされていない `human:`・`decide:` の行が足されていれば、進まずに条件待ちで止まる（`Failed`）。
+    人が書いた所（`leftover.authored_hash`）が実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（`flow.Edited`）。
+    ただし承認の済んだ実行は戻さず、書き換えを知らせて進む（#6350）。本文を読めなければ、知らせて今までどおり進む。"""
+    body = call_or_say(job, "Issue の本文を読み直せないので、今までどおり進む", lambda: outside.issue(job.number)["body"])
+    if body is None:
+        return
+    before = job.data.get(START_WAITS)
+    added = [] if before is None else [t for t in _open_waits(body) if t not in before]
+    if added:
+        raise Failed(f"流している間に、本文の着手の条件へ満たされていない行が足された。揃うまで待つ: {' / '.join(added)}")
+    read = job.data.get(leftover.AUTHORED)
+    if read is None or leftover.authored_hash(body) == read:
+        return
+    if flow.approved(job.data):
+        job.say("承認の後に Issue の本文が人の手で書き換えられたが、承認した中身を書き換えないよう、実装からやり直さずに進む")
+        return
+    raise flow.Edited("実装の工程の後に、Issue の本文が人の手で書き換えられた。今の本文の前提に合わせる")
+
+
+def _open_waits(body: str) -> list[str]:
+    """本文の `## 着手の条件` の、満たされていない `human:`・`decide:` の行の文。"""
+    kinds = (start_conditions.HUMAN, start_conditions.DECIDE)
+    return [c["text"] for c in start_conditions.read_conditions(body) if c["kind"] in kinds and not c["checked"]]
 
 
 def _still_waits(job: flow.Job, outside: Outside) -> bool:

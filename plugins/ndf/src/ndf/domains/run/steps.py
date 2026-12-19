@@ -41,9 +41,10 @@ from ndf.domains.run import (
     terms,
 )
 from ndf.domains.run import switch as mode_switch
+from ndf.domains.run import claims
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
-from ndf.domains.run.flow import RERUN_REASON, Action, Job, Settled, definition_file
+from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import NO_COMMENTS, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
@@ -99,6 +100,7 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             git.run("worktree", "prune")  # 消された作業場所の登録が残っていると、同じ場所へ作れない（#6256）
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), prior.start_point(job, git, branch))
     job.save(branch=branch, worktree=str(tree))
+    claims.note_waits(job, job.outside)  # 流している間に足された着手の条件を、PR とマージの前に見分ける（#6544）
     ready_deps(job, created)
 
 
@@ -217,6 +219,8 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """PR を出す。出す前に Issue の本文を読み直し、流している間の書き換えと足された着手の条件を見る（`claims.recheck_body`。#6544）。"""
+    claims.recheck_body(job, job.outside)
     git, data = Git(job.tree), job.data
     commit_pending(job, git, lambda: f"{data['commit']}\n\nRefs {job.outside.tracker().ref(job.number)}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
@@ -411,13 +415,14 @@ def _verify_body(job: Job, target: str) -> str:
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。人が下書きにした PR なら、何も待たずに止まる（`gate.refuse_draft`）。CI を待つ前に、マージの順番（`order`）を押さえ、
     変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
-    順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。"""
+    順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
+    マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。"""
     try:
         gate.refuse_draft(job)
         _merge_in_turn(job, step)
     except Conflict:
         raise
-    except Failed:
+    except (Failed, Edited):
         order.step_aside(job)
         raise
     order.drop_turn(job)
@@ -432,6 +437,7 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
         order.wait_turn(job, files, step["seconds"], step["interval"])
         order.wait_base(job, step["interval"])
         try:
+            claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
             head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
             checks = means.decide(destination.config_in(tree)).required
