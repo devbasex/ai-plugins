@@ -8,8 +8,8 @@ docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と確か
   理由の無い「検証困難」は「確かめられる」に戻す。仕分けは行の文のハッシュ値ごとに使い回し、新しい行と文が変わった行だけを AI に渡す
 - まとめる: 「確かめられる」行を環境ごとに 1 つの確かめの Issue にまとめる
 - 起票する: 環境ごとの確かめの Issue（ラベル `ndf: verify`）の本文に、環境の名前と確かめる行（元の Issue の番号と行の文）を書き、`ndf verify` が読む
-- 選ぶ: 確かめのスロット `verify.slots`（上限 `queue.concurrency` の中）と環境の `parallel` を超えずに、流せる確かめの Issue を選ぶ。
-  違う環境は並列に、同じ環境は `parallel` を超えない数まで流す。残りの空きは新しい Issue（`ndf run`）に使う
+- 選ぶ: 確かめのスロット `verify.slots`（上限 `queue.concurrency` の中。確かめに必ず回す下限）までを新しい Issue（`ndf run`）より先に選ぶ。
+  新しい Issue で埋まらなかった空きも確かめに回す（#6532）。違う環境は並列に、同じ環境は `parallel` を超えない数まで流す
 """
 
 from __future__ import annotations

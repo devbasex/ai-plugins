@@ -10,8 +10,9 @@
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）
 4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する
 
-起動（`picks`。`starts.plan_starts` が呼ぶ）は、確かめのスロット `verify.slots` と環境の `parallel` の中で、待ち終わった続き・流していない確かめの
-Issue の順に選ぶ（`verify_plan.pick_verify_runs`）。`verify.slots` が 0 なら何もせず、今と同じく人の作業待ちに残す。
+起動（`picks`・`fill_picks`。`starts.plan_starts` が呼ぶ）は、待ち終わった続き・流していない確かめの Issue の順に、環境の `parallel` の中で選ぶ
+（`verify_plan.pick_verify_runs`）。確かめのスロット `verify.slots` は下限で、その数まではキューの新しい Issue より先に取り（`picks`）、キューの新しい Issue を
+起動して残った空きは数を限らず確かめに使う（`fill_picks`。#6532）。`verify.slots` が 0 なら何もせず、今と同じく人の作業待ちに残す。
 
 計画の項目は `verify`（設定の値・確かめの Issue・仕分け・試した時刻・切り出した Issue）にまとめる。
 """
@@ -194,16 +195,33 @@ def verify_waiting_count(entry: Mapping[str, Any]) -> int:
     return sum(1 for run in got["runs"] if run["state"] == WAITING)
 
 
-def picks(entry: Mapping[str, Any], limit: int, free: int, now: Optional[datetime] = None) -> list[int]:
-    """空き `free` で今起動する確かめの Issue。待ち終わった続きを先に、流していない確かめの Issue を後に、確かめのスロット
-    （`verify.slots` を上限 `limit` の中に収めた数）と環境の `parallel` を超えずに選ぶ。"""
-    got = verify_of(entry)
-    at = _cycle_time() if now is None else now
+def _pending_active(got: Mapping[str, Any], at: datetime) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """流せる確かめの Issue（待ち終わった続きを先に、流していない確かめの Issue を後に）と、AI のステップを流している確かめの Issue。"""
     ready = [r for r in got["runs"] if r["state"] == WAITING and datetime.fromisoformat(r["retry_at"]) <= at]
     pending = [*ready, *(r for r in got["runs"] if r["state"] == QUEUED)]
-    active = [r for r in got["runs"] if r["state"] == RUNNING]
+    return pending, [r for r in got["runs"] if r["state"] == RUNNING]
+
+
+def picks(entry: Mapping[str, Any], limit: int, free: int, now: Optional[datetime] = None) -> list[int]:
+    """空き `free` で、キューの新しい Issue より先に今起動する確かめの Issue。待ち終わった続きを先に、流していない確かめの Issue を後に、
+    確かめのスロット（`verify.slots` を上限 `limit` の中に収めた数。確かめに必ず回す下限）と環境の `parallel` を超えずに選ぶ。"""
+    got = verify_of(entry)
+    pending, active = _pending_active(got, _cycle_time() if now is None else now)
     slots = verify_plan.effective_slots(int(got["slots"]), limit)
     return [r["issue"] for r in verify_plan.pick_verify_runs(pending, active, got["envs"], slots, free)]
+
+
+def fill_picks(entry: Mapping[str, Any], free: int, started: Sequence[int], now: Optional[datetime] = None) -> list[int]:
+    """キューの新しい Issue を起動した後に残った空き `free` で起動する確かめの Issue（#6532）。確かめのスロットの数を超えてよく、
+    環境の `parallel` だけを守る。`started` はこの周に `picks` で起動する確かめの Issue（流しているものと数える）。`verify.slots` が 0 なら流さない。"""
+    got = verify_of(entry)
+    if int(got["slots"]) <= 0 or free <= 0:
+        return []
+    pending, active = _pending_active(got, _cycle_time() if now is None else now)
+    taken = set(started)
+    active = [*active, *(r for r in pending if r["issue"] in taken)]
+    pending = [r for r in pending if r["issue"] not in taken]
+    return [r["issue"] for r in verify_plan.pick_verify_runs(pending, active, got["envs"], len(active) + free, free)]
 
 
 def settle_verify_launch(state: dict[str, Any], main: str, number: int, failed: Optional[str]) -> None:

@@ -80,7 +80,8 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。
 
     待たせている棚卸し（`stocktake`）は、続きの後・キューの前に、空きがあるときだけ 1 本として起動する（#6439）。
-    確かめの Issue（`verify_cycle`）は、棚卸しの後・キューの前に、確かめのスロットと空きの中で 1 件ずつ `ndf verify` として起動する（#6386）。"""
+    確かめの Issue（`verify_cycle`）は、棚卸しの後・キューの前に、確かめのスロットと空きの中で 1 件ずつ `ndf verify` として起動する（#6386）。
+    確かめのスロットは下限で、キューの新しい Issue を起動して残った空きも、環境の `parallel` の中で確かめに回す（#6532）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -89,6 +90,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     free = limit - slots_used(state)
     # 認証が切れたリポジトリは始めない
     ready = {main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")}
+    verifying = {main: [] for main in ready}  # この周に確かめのスロットで起動する確かめの Issue
     for main, entry in ready.items():
         resumed = _resumed_starts(entry, free)
         out += [(main, number, kind) for number, kind in resumed]
@@ -99,11 +101,18 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         if free > 0 and not entry["leaving"] and stocktake.startable(main, entry, world):  # 棚卸しも 1 本と数え、空きを待つ（#6439）
             out.append((main, 0, stocktake.KIND))
             free -= 1
-        if free > 0 and not entry["leaving"]:  # 確かめは確かめのスロットまで、新しい Issue より先に取る（#6386）
-            verified = verify_cycle.picks(entry, limit, free)
+        if free > 0 and not entry["leaving"]:  # 確かめは確かめのスロット（下限）まで、新しい Issue より先に取る（#6386・#6532）
+            verified = verifying[main] = verify_cycle.picks(entry, limit, free)
             out += [(main, number, verify_cycle.KIND) for number in verified]
             free -= len(verified)
-    return out + _queued_starts(state, world, ready, free)
+    queued = _queued_starts(state, world, ready, free)
+    free -= len(queued)
+    for main, entry in ready.items():  # 新しい Issue で埋まらなかった空きは、確かめに回す（#6532）
+        if free > 0 and not entry["leaving"]:
+            filled = verify_cycle.fill_picks(entry, free, verifying[main])
+            queued += [(main, number, verify_cycle.KIND) for number in filled]
+            free -= len(filled)
+    return out + queued
 
 
 def _queued_starts(state: Mapping[str, Any], world: World, ready: Mapping[str, Mapping[str, Any]], free: int) -> list[tuple[str, int, str]]:
