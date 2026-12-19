@@ -70,6 +70,8 @@ BACKGROUND_STOPPED = (
 BACKGROUND_OVER = "バックグラウンドの作業を {waited:g} 秒待ち、上限 {limit:g} 秒を超えた"
 # 止めるものも待つものも無い見回りの理由
 ACTIVE = "子が動いている"
+# 応答を終えて入力を待つだけの子の理由（出力が止まっていても起動し直さない。#6506）
+AWAITING_INPUT = "子は応答を終えて入力を待っている（出力が {idle:g} 秒止まっているが、起動し直さない）"
 # 見回りの替えで、止めてよい時点を待つ理由（I13）
 GUARD_POINT = f"{ACTIVE}。アカウントを切り替える条件を満たしたので、子を止めてよい時点を待つ"
 # バックグラウンドの作業と監視を待つ理由（#4049 の決定 4・5）。開始の記録は「少なくとも 1 件」だけを示す
@@ -124,6 +126,7 @@ class SectionState:
     - `answer_line`: 開いている質問と同じ ID の回答の 1 行（`answer.json`。無ければ None。#4304）
     - `background_waited`・`background_limit`: バックグラウンドの作業を待ち始めてからの秒・引継ぎと見回りの替えで待つ上限の秒
       （`relay.background-wait`。0 なら上限を置かない。#6436）
+    - `awaiting_input`: 会話の最後の記録が終わった応答で、最後の入力より後か（応答を終えて入力を待つだけの子。#6506）
     """
 
     question: bool
@@ -153,6 +156,7 @@ class SectionState:
     answer_line: Optional[str] = None
     background_waited: float = 0.0
     background_limit: float = 0.0
+    awaiting_input: bool = False
 
 
 class Step(NamedTuple):
@@ -371,7 +375,7 @@ def _stalled(state: SectionState) -> bool:
 
 
 def _alive(state: SectionState, quiet: bool) -> Step:
-    """動いている子の手。作業が残る子は止めない。止まりでは監視だけの子も止めない（#4049 の決定 4・9）。"""
+    """動いている子の手。作業が残る子は止めない。止まりでは監視だけの子と、入力を待つだけの子も止めない（#4049 の決定 4・9。#6506）。"""
     ask, stalled, found = _context_over(state) and quiet and not state.handover_asked, _stalled(state), state.background
     reason = f"文脈の量 {state.context_tokens} が上限 {state.context_limit} を超えた"
     if ask and (found is None or found.count) and _waited_out(state):
@@ -385,6 +389,9 @@ def _alive(state: SectionState, quiet: bool) -> Step:
         return _spin_or(state, Step("handover", reason, prompt=note + HANDOVER_PROMPT, busy="zero"))
     if stalled and found is not None and found.monitors:
         return Step("wait_background", MONITOR_WAIT.format(**found._asdict()))
+    if stalled and state.awaiting_input and not ask:
+        # 起動し直しても入力は来ないので、止まりの秒ごとに起動し直し続けることになる（#6506）
+        return Step("active", AWAITING_INPUT.format(idle=state.idle_seconds))
     if stalled:
         return _spin_or(state, Step("restart", f"子の出力が {state.idle_seconds:g} 秒止まっている", busy="none_running"))
     return _wait_background(None) if ask else Step("active", ACTIVE)

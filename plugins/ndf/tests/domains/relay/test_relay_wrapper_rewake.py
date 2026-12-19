@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import time
 
-from ndf.domains.relay import accounts, claude_args, wrapper
+from ndf.domains.relay import accounts, claude_args, wrapper, wrapper_launch
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.idle_compaction import SETTINGS as IDLE_OFF
 from relay_children import FakeChild, put_usages, register, run_wrapper
@@ -45,8 +45,9 @@ def test_user_settings_stay_once_on_the_first_launch_and_on_resume(tmp_path):
     assert "NDF_RELAY_REWAKE" not in env1 and "NDF_RELAY_REWAKE" not in env2
 
 
-def test_no_settings_are_added_while_no_version_is_listed(tmp_path):
-    # 実装の PR ではバージョンの一覧が空なので、どの子にも起床の hook の登録を渡さない（空いている間の自動圧縮の停止だけ。#6289）
+def test_no_settings_are_added_while_the_version_is_unknown(tmp_path, monkeypatch):
+    # バージョンの分からない子には起床の hook の登録を渡さない（空いている間の自動圧縮の停止だけ。#6289・#6506）
+    monkeypatch.setattr(wrapper_launch, "recorded_version", lambda exe, env, cwd: None)
     _, spawn, _ = run_wrapper(tmp_path, [FakeChild([LIMITED], None), FakeChild([], 0)], _switching(tmp_path))
     for argv, env in spawn.calls:
         assert _settings_of(argv) == [IDLE_OFF] and "NDF_RELAY_REWAKE" not in env
@@ -60,7 +61,7 @@ import pytest  # noqa: E402
 from ndf.adapters import cli_floor  # noqa: E402
 from ndf.contracts import limits  # noqa: E402
 from ndf.domains.hooks import registration  # noqa: E402
-from ndf.domains.relay import account_choice, signals, wrapper_launch  # noqa: E402
+from ndf.domains.relay import account_choice, signals  # noqa: E402
 from relay_children import rows_of  # noqa: E402
 
 LISTED = ("2.1.330", "2.1.332")
@@ -84,18 +85,20 @@ def _first(tmp_path, **changes):
 
 
 @pytest.mark.parametrize(
-    ("version", "added"), [("2.1.330", True), ("2.1.332", True), ("2.1.331", False), ("2.1.329", False), ("2.1.333", False), (None, False)]
+    ("version", "mode"),
+    [("2.1.330", "1"), ("2.1.332", "1"), ("2.1.331", "watch"), ("2.1.329", "watch"), ("2.1.333", "watch"), (None, None)],
 )
-def test_only_listed_versions_get_the_registration(tmp_path, gate, version, added):
+def test_only_listed_versions_get_the_cache_rewake_and_others_get_the_watch(tmp_path, gate, version, mode):
+    # 一覧のバージョンはキャッシュの起床も、一覧に無いバージョンは計画の見張りだけ（#6506）、分からなければ登録しない
     gate["version"] = version
     argv, env, w = _first(
         tmp_path, environ={"NDF_RELAY_REWAKE": "1", "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"), "NDF_STATE_HOME": str(tmp_path / "old")}
     )
-    want = {**json.loads(IDLE_OFF), **(registration.rewake_settings() if added else {})}
+    want = {**json.loads(IDLE_OFF), **(registration.rewake_settings() if mode else {})}
     assert [json.loads(v) for v in _settings_of(argv)] == [want]
-    assert (env.get("NDF_RELAY_REWAKE") == "1") is added and ("NDF_RELAY_REWAKE" in env) is added
+    assert env.get("NDF_RELAY_REWAKE") == mode
     row = rows_of(w, "account")[0]
-    assert (row["rewake"], row["claude_version"], row["rewake_ready"]) == (added, version, True)
+    assert (row["rewake"], row["watch"], row["claude_version"], row["rewake_ready"]) == (mode == "1", mode is not None, version, True)
 
 
 def test_registration_lands_right_after_the_head(tmp_path, gate):
@@ -169,7 +172,9 @@ def test_with_settings_keeps_one_settings_with_the_key_hooks():
     )
 
 
-@pytest.mark.parametrize(("key", "version", "added"), [(False, "2.1.330", True), (True, "2.1.332", True), (False, "2.1.333", False)])
+@pytest.mark.parametrize(
+    ("key", "version", "added"), [(False, "2.1.330", True), (True, "2.1.332", True), (False, "2.1.333", True), (False, None, False)]
+)
 def test_metered_child_on_another_executable_gets_it_after_verify(tmp_path, monkeypatch, key, version, added):
     from relay_children import make_settings
 

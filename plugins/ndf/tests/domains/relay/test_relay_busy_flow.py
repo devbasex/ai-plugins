@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from ndf.domains.hooks import main
-from ndf.domains.relay import accounts, signals, switch_decide
+from ndf.domains.relay import accounts, signals, switch_decide, wrapper
 from ndf.domains.relay.account_decide import Pick
 from relay_children import register
 
@@ -283,3 +283,21 @@ def test_12_the_guard_moves_an_organizer_and_tells_to_rearm_its_watch(patrol, tm
     argv, env = p.spawn.calls[1]
     assert argv[1] == "--resume" and env["NDF_CLAUDE_ACCOUNT"] == "work2"
     assert argv[-1] == f"{switch_decide.GUARD_RESUME_PROMPT}。{switch_decide.MONITOR_RESUME}"
+
+
+@pytest.mark.parametrize(("ended", "restarts"), [(True, False), (False, True), (None, True)], ids=["ended", "mid", "unread"])
+def test_6506_a_child_awaiting_input_is_not_restarted_by_the_stall_again_and_again(child, monkeypatch, ended, restarts):
+    """応答を終えて入力を待つだけの子（会話の最後の記録が最初の 1 行より後の終わった応答）は、出力が止まり続けても起動し直さない（#6506）。
+
+    応答の途中で止まった子と、記録を読めない子は、今までどおり起動し直す。会話の記録の読み方は `test_relay_observe.py` が見る。"""
+    p, hooks = child(tokens=FULL - 1)
+    hooks.stop()
+    replied = p.sec.input_at + 1.0  # 最初の 1 行を送った後に応答を終えた
+    turn = None if ended is None else (True, replied) if ended else (False, None)
+    monkeypatch.setattr(wrapper.observe, "turn_done", lambda path, size: turn)
+    kinds = [p.later(1000.0).kind for _ in range(2)]  # 2 回目の見回りで止まりの秒（1,800 秒）を越える
+    if restarts:
+        assert kinds[-1] == "restart" and len(p.spawn.calls) > 1
+        return
+    kinds += [p.later(1800.0).kind for _ in range(5)]  # 3 時間待っても起動し直さない
+    assert set(kinds) == {"active"} and len(p.spawn.calls) == 1

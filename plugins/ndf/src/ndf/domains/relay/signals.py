@@ -66,6 +66,8 @@ SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 BY_TURN, BY_CONTESTED, BY_ARRIVAL = "turn", "contested", "arrival"
 # 待ちの項目（待ちを終えるか取り消すときにまとめて消す）
 WAIT_KEYS = ("wait_id", "k", "n_max", "spent", "wait_stop", "opened")
+# 計画の見張りだけを付ける登録の `NDF_RELAY_REWAKE` の値（キャッシュの起床を測っていないバージョンの子。#6506）
+WATCH_ONLY = "watch"
 # ラッパー・アカウントの名前の形（中継の名前はどれもこの形）
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -127,8 +129,13 @@ def launch_env(directory: Path, launch: str, session_id: str) -> dict[str, str]:
 
 
 def rewake_registered(env: Mapping[str, str]) -> bool:
-    """ラッパーが起床の hook の登録を渡した子の環境か（`NDF_RELAY_REWAKE` が `1`。#4068）。ファイルを読まない。"""
+    """ラッパーがキャッシュの起床も行う登録を渡した子の環境か（`NDF_RELAY_REWAKE` が `1`。#4068）。ファイルを読まない。"""
     return env.get(identity.env_name("relay-rewake")) == "1"
+
+
+def watch_registered(env: Mapping[str, str]) -> bool:
+    """ラッパーが起床の hook の登録を渡した子の環境か（`1` か、計画の見張りだけの `WATCH_ONLY`。#6506）。ファイルを読まない。"""
+    return env.get(identity.env_name("relay-rewake")) in ("1", WATCH_ONLY)
 
 
 def relay_launch(env: Mapping[str, str]) -> Optional[str]:
@@ -143,7 +150,12 @@ def relay_session(env: Mapping[str, str]) -> Optional[str]:
 
 def rewake_child(env: Mapping[str, str], session_id: Any) -> Optional[tuple[Path, str]]:
     """起床の状態を書いてよい中継の子なら（保存先, 起動の ID）。ほかは None（登録を渡していない子はファイルを見ずに None）。"""
-    if not rewake_registered(env):
+    return watch_child(env, session_id) if rewake_registered(env) else None
+
+
+def watch_child(env: Mapping[str, str], session_id: Any) -> Optional[tuple[Path, str]]:
+    """計画の見張りを付けてよい中継の子なら（保存先, 起動の ID）。ほかは None（#6506）。"""
+    if not watch_registered(env):
         return None
     directory, launch = relay_dir(env), relay_launch(env)
     if directory is None or launch is None or session_id != relay_session(env):

@@ -435,6 +435,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             child_alive=alive,
             child_exit=None if alive else exit_code(sec.child),
             idle_seconds=now - sec.last_output,
+            # 止まりの見回りでだけ会話の記録を読む（#6506）
+            awaiting_input=0 < self.s.stall <= now - sec.last_output and self._answered(sec),
             next_age_seconds=self._age(nxt["first_written_at"]) if nxt else 0.0,
             quiet_seconds=self.s.quiet,
             stall_seconds=self.s.stall,
@@ -769,7 +771,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         """起動したセグメントを記録し、窓口の会話を同じ中継で引き継いだ会話なら窓口を移す（ndf supervisor を実行し直さなくても見張りが付く。#6203）。"""
         self._log({"kind": "section", "section": req.number, "session_id": req.session_id, "account": account, "resume": req.resume})
         state = self.s.state_dir
-        queue_window.take_over(queue_window.folder_of(state), req.session_id, lambda: registry.sessions_before(state, req.session_id))
+        before, watched = (lambda: registry.sessions_before(state, req.session_id)), self.rewake_used.get("watch") is True
+        queue_window.take_over(queue_window.folder_of(state), req.session_id, before, watched)
 
     def _env_for(self, account: Optional[str], launch: str, session_id: str) -> dict[str, str]:
         """起動先を確定した子の環境の基になる環境（`child_env(decided=True)`・起動先の NDF の `PATH`・起動の ID・会話の ID）。"""

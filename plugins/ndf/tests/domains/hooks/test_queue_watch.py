@@ -66,8 +66,8 @@ def world(tmp_path, monkeypatch):
     return {"relay": relay, "folder": folder}
 
 
-def stop(world, tasks=(), session=SID) -> tuple:
-    env = {"NDF_RELAY_REWAKE": "1", "NDF_RELAY_DIR": str(world["relay"]), "NDF_RELAY_LAUNCH": LAUNCH, "NDF_RELAY_SESSION": session}
+def stop(world, tasks=(), session=SID, mode="1") -> tuple:
+    env = {"NDF_RELAY_REWAKE": mode, "NDF_RELAY_DIR": str(world["relay"]), "NDF_RELAY_LAUNCH": LAUNCH, "NDF_RELAY_SESSION": session}
     path = world["relay"].parent / "transcript.jsonl"
     path.write_text("", encoding="utf-8")
     payload = {"session_id": session, "transcript_path": str(path), "last_assistant_message": "報告した", "background_tasks": list(tasks)}
@@ -207,8 +207,9 @@ def test_claim_from_queue_command(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 5)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    monkeypatch.setenv("NDF_RELAY_REWAKE", "1")
     cli._claim_window(tmp_path, Path("/repo"))
-    assert window.read_window(tmp_path) | {"at": 0} == {"session": SID, "cwd": "/repo", "after": 5, "at": 0}
+    assert window.read_window(tmp_path) | {"at": 0} == {"session": SID, "cwd": "/repo", "after": 5, "at": 0, "watched": True}
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     cli._claim_window(tmp_path, Path("/other"))
     assert window.read_window(tmp_path)["cwd"] == "/repo"
@@ -224,5 +225,53 @@ def test_claim_without_the_registration_warns_that_no_watch_attaches(monkeypatch
     assert cli._claim_window(tmp_path, Path("/repo")) == [cli.NO_WATCH]
     monkeypatch.setenv("NDF_RELAY_REWAKE", "1")
     assert cli._claim_window(tmp_path, Path("/repo")) == []
+    monkeypatch.setenv("NDF_RELAY_REWAKE", signals.WATCH_ONLY)  # 一覧に無いバージョンの子にも見張りは付く（#6506）
+    assert cli._claim_window(tmp_path, Path("/repo")) == []
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     assert cli._claim_window(tmp_path, Path("/repo")) == []
+
+
+# ---------------------------------------------------------------- 一覧に無いバージョンの子（#6506）
+
+
+def test_window_conversation_on_an_unlisted_version_wakes_on_event(world, monkeypatch, tmp_path):
+    """キャッシュの起床を測っていないバージョンの子（登録が見張りだけ）でも、窓口の会話は計画の事象で起きる。"""
+    signals.set_launch(world["relay"], LAUNCH, rewake=False, claude_version="2.1.346")
+    window.claim(world["folder"], SID, tmp_path, 4)
+    fake = use_wait(monkeypatch, FakeWait(result_of(7)))
+    code, err = stop(world, mode=signals.WATCH_ONLY)
+    assert code == 2 and fake.argv[1:] == ["supervisor", "--wait", "--after", "4"]
+    assert '"last_seq": 7' in err and window.read_window(world["folder"])["after"] == 7
+    assert not list(world["relay"].glob(f"{signals.KEEP_PREFIX}*"))  # キャッシュの起床の状態は書かない
+
+
+@pytest.mark.parametrize("mode", ["", "0"])
+def test_child_without_the_registration_gets_no_watch(world, monkeypatch, tmp_path, mode):
+    window.claim(world["folder"], SID, tmp_path, 4)
+    fake = use_wait(monkeypatch, FakeWait(result_of(7)))
+    assert stop(world, mode=mode) == (0, "")
+    assert fake.argv is None
+
+
+def test_status_tells_that_the_window_conversation_has_no_watch(monkeypatch, tmp_path):
+    """見張りの付かない窓口の会話であることが `ndf supervisor --status` から分かる（#6506）。"""
+    from ndf.domains.queue import cli, status
+
+    monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 0)
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: None)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    monkeypatch.delenv("NDF_RELAY_REWAKE", raising=False)
+    cli._claim_window(tmp_path, Path("/repo"))
+    got = status.state_result("supervisor", tmp_path, None)
+    assert got["metrics"]["window"] == {"session": SID, "watched": False}
+    assert "計画の見張り" in got["summary"] and SID in got["summary"]
+    monkeypatch.setenv("NDF_RELAY_REWAKE", signals.WATCH_ONLY)
+    cli._claim_window(tmp_path, Path("/repo"))
+    got = status.state_result("supervisor", tmp_path, None)
+    assert got["metrics"]["window"] == {"session": SID, "watched": True} and SID not in got["summary"]
+
+
+def test_take_over_records_whether_the_new_conversation_is_watched(tmp_path):
+    window.claim(tmp_path, SID, tmp_path, 3, True)
+    assert window.take_over(tmp_path, OTHER, lambda: [SID], False)
+    assert window.read_window(tmp_path) | {"at": 0} == {"session": OTHER, "cwd": str(tmp_path), "after": 3, "at": 0, "watched": False}

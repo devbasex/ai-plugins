@@ -146,6 +146,10 @@ class GuardSteps:
         """止めてよい時点か（I13）。静かな時間・回答待ちの質問が無い・最後の記録が終わった応答で、最後の入力より後。"""
         if idle < self.s.quiet or signals.question_present(self.dir):
             return False
+        return self._answered(sec)
+
+    def _answered(self, sec: Section) -> bool:
+        """会話の最後の記録が終わった応答で、最後の入力より後か（応答を終えて入力を待つだけの子。I13・#6506）。"""
         transcript = observe.transcript_path(self.s.environ, self.s.cwd, sec.session_id)
         got = observe.turn_done(transcript, self.s.transcript_bytes)
         if got is None or not got[0] or got[1] is None:

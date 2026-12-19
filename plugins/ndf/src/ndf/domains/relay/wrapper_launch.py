@@ -106,7 +106,8 @@ class Launched(NamedTuple):
 class RewakePlan(NamedTuple):
     """起動ごとの起床の hook の登録の判定の前提（#4068 の詳細設計の「ラッパー」の 1）。
 
-    `ready` は利用者の `--settings` が無く、起床の時点が届く起動か。`settings` は一覧が空でないときの登録の JSON、
+    `ready` は利用者の `--settings` が無く、起床の時点が届く起動か。`settings` は登録の JSON（`ready` のときだけ）、
+    `versions` はキャッシュの起床も行うバージョンの一覧（ほかのバージョンの子には計画の見張りだけを付ける。#6506）、
     `floor_exe` は `_start` の下限の確かめが解いた実パス（同じ実行ファイルならバージョンを記録から読む）。
     """
 
@@ -116,7 +117,7 @@ class RewakePlan(NamedTuple):
     floor_exe: Optional[str] = None
 
 
-# 起床の hook の登録を渡した子にだけ渡す環境変数
+# 起床の hook の登録を渡した子にだけ渡す環境変数（一覧のバージョンは `1`、ほかは `signals.WATCH_ONLY`）
 REWAKE_ENV = identity.env_name("relay-rewake")
 
 
@@ -203,7 +204,7 @@ class LaunchSteps:
         versions = limits.texts("cache.rewake", *limits.TEXT_KEYS)
         root = getattr(self, "launched_root", None) or tables.PLUGIN_ROOT
         try:
-            settings = json.dumps(registration.rewake_settings(root)) if versions else None
+            settings = json.dumps(registration.rewake_settings(root))
         except (OSError, ValueError, KeyError) as e:  # 起動先の根の登録を作れなければ登録せずに起動する
             self._log({"kind": "rewake_off", "reason": f"起動先の根（{root}）から登録を作れない: {type(e).__name__}"})
             return RewakePlan()
@@ -244,9 +245,9 @@ class LaunchSteps:
                 return "key_record"
         return self._gate_before(name, req, env, decl), helper
 
-    def _listed(self, g: Gate) -> bool:
-        """下限の確かめと同じ実行ファイルで、その記録のバージョンが一覧と完全に一致するか。"""
-        return g.same and self.rewake.settings is not None and g.version in self.rewake.versions
+    def _registered(self, g: Gate) -> bool:
+        """下限の確かめと同じ実行ファイルで、その記録のバージョンが分かるか（一覧に無いバージョンにも計画の見張りを付ける。#6506）。"""
+        return g.same and self.rewake.settings is not None and g.version is not None
 
     def _gate_after(self, g: Gate, key: bool) -> Optional[str]:
         """用意の後にバージョンを読む候補（別の実行ファイルを指す従量の接続）のバージョン。キーでない子は `version_probe` の行を書く。"""
@@ -264,24 +265,27 @@ class LaunchSteps:
     def _gate_built(self, g: Gate, built: list[str], key: bool) -> tuple[list[str], bool, Optional[str]]:
         """用意した起動の引数に、用意の後にバージョンを読む候補だけ登録を足す。（起動の引数, 登録したか, バージョン）。"""
         if not self.rewake.ready or g.exe is None or g.same or g.decl is None:
-            return built, self._listed(g), g.version
+            return built, self._registered(g), g.version
         version = self._gate_after(g, key)
-        if self.rewake.settings is None or version not in self.rewake.versions:
+        if self.rewake.settings is None or version is None:
             return built, False, version
         return account_choice.with_settings(built, self.rewake.settings), True, version
 
     def _rewake_child(self, launch: str, env: Mapping[str, str], on: bool, version: Optional[str]) -> dict[str, str]:
         """子の環境の `NDF_RELAY_REWAKE` を登録の有無にそろえ、バージョンを起動の行のために残す。
 
+        登録を渡した（`on`）子のうち、一覧のバージョンだけがキャッシュの起床も行う（`1`）。ほかは計画の見張りだけ（#6506）。
+
         今の起動の記録は `_start` が候補を試す前に登録なし（`rewake` 偽・バージョンなし）で書いてある。書き直すのは、登録を渡す候補と、
         同じ起動の前の候補に登録を渡した記録を戻す候補だけである（起床を無効にした既定の設定では書き直さない）。記録のバージョンを読むのは
         登録を渡した子の起床の記録だけなので、登録の無い起動のバージョンは起動の行（`rewake_used`）にだけ残す。
         """
-        if on or self.rewake_used.get("rewake") is True:
-            signals.set_launch(self.dir, launch, rewake=on, claude_version=version)
-        self.rewake_used = {"rewake": on, "claude_version": version, "rewake_ready": self.rewake.ready}
+        full = on and version in self.rewake.versions
+        if full or self.rewake_used.get("rewake") is True:
+            signals.set_launch(self.dir, launch, rewake=full, claude_version=version)
+        self.rewake_used = {"rewake": full, "watch": on, "claude_version": version, "rewake_ready": self.rewake.ready}
         child = {k: v for k, v in env.items() if k != REWAKE_ENV}
-        return {**child, REWAKE_ENV: "1"} if on else child
+        return {**child, REWAKE_ENV: "1" if full else signals.WATCH_ONLY} if on else child
 
     def _refuse_old_claude(self, env: Mapping[str, str]) -> Optional[Ended]:
         """`env` で起動する Claude Code が下限より古ければ停止理由（`cli_floor.require`。確かめたバージョンは記録に残る）。"""
@@ -350,7 +354,7 @@ class LaunchSteps:
             return SPUN
         env = self._env_for(None, launch, req.session_id)
         gate = self._gate_before(None, req, env, None)
-        on = self._listed(gate)
+        on = self._registered(gate)
         argv = account_choice.with_settings(argv, self.rewake.settings) if on else argv
         hold = req.choice.hold
         # 取得の間に端末へ打った入力も、確かめていない送り先へ送らない。子の起動と案内の前に捨て、捨てられなければ起動しない
@@ -410,7 +414,7 @@ class LaunchSteps:
             self._skip(name, found)
             return None
         gate, helper = found
-        use = account_choice.with_settings(argv, self.rewake.settings) if self._listed(gate) else argv
+        use = account_choice.with_settings(argv, self.rewake.settings) if self._registered(gate) else argv
         if helper is not None:
             got = account_choice.key_target(
                 env, self.store, self.s.state_dir, account_choice.LaunchArgs(self.s.cwd, use, gate.decl), (helper.path, helper.helper_id)

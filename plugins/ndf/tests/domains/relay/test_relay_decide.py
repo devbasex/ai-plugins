@@ -97,6 +97,23 @@ def test_the_stall_restarts_only_once_the_stall_seconds_are_reached(idle, stall,
     assert switch_decide.decide(state(idle_seconds=idle, stall_seconds=stall)).kind == kind
 
 
+@pytest.mark.parametrize("background", [IDLE, None], ids=["idle", "unknown"])
+def test_6506_a_child_awaiting_input_is_not_restarted_however_long_it_stays_silent(background):
+    # #6506: 応答を終えて入力を待つだけの子は、止まりの秒を何度越えても起動し直さない（起動し直しても入力は来ない）
+    for idle in (1800.0, 3600.0, 10800.0):
+        got = switch_decide.decide(state(idle_seconds=idle, awaiting_input=True, background=background))
+        assert got.kind == "active" and "入力を待っている" in got.reason
+
+
+def test_6506_a_child_stopped_in_the_middle_of_a_response_is_still_restarted():
+    assert switch_decide.decide(state(idle_seconds=1800.0, awaiting_input=False)).kind == "restart"
+
+
+def test_6506_a_child_awaiting_input_still_gets_the_handover_over_the_context_limit():
+    got = switch_decide.decide(state(idle_seconds=1800.0, awaiting_input=True, context_tokens=200, context_limit=100))
+    assert got.kind == "handover"
+
+
 def test_the_limit_switch_resumes_with_the_limit_prompt_even_when_the_stall_and_the_context_are_reached():
     # #4049 の受け入れ条件 15（変えない振る舞い）: 上限に達した後の替え（守り 3）は引継ぎ・止まりより先で、最初の入力は今の文のまま
     over = state(limit_pick=Pick("switch", "main", "上限"), idle_seconds=1800.0, context_tokens=800_000, context_limit=800_000)

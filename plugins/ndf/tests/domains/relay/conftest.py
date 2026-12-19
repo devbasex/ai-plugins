@@ -9,7 +9,7 @@ from typing import Any, Callable, Optional
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.relay import account_effective, accounts, made_files, wrapper
+from ndf.domains.relay import account_effective, accounts, made_files, wrapper, wrapper_launch
 from relay_children import Patrol
 from relay_hub_fakes import hub_context
 
@@ -106,11 +106,13 @@ def no_managed_settings(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_rewake_versions(monkeypatch):
-    """起床の hook を登録するバージョンの一覧を空にする（手元の claude のバージョンで起動の引数を変えない）。
+    """起床の hook を登録するバージョンの一覧を空にし、子の claude のバージョンを分からなくする（手元の claude のバージョンで
+    起動の引数を変えない。一覧に無いバージョンにも計画の見張りの登録を渡すので、バージョンも消す。#6506）。
 
-    一覧を使うテストは、自分で `limits.texts` を差し替える（`test_relay_wrapper_rewake.py` の `gate`）。"""
+    一覧とバージョンを使うテストは、自分で差し替える（`test_relay_wrapper_rewake.py` の `gate`）。"""
     real = limits.texts
     monkeypatch.setattr(limits, "texts", lambda name, *keys: () if name == "cache.rewake" else real(name, *keys))
+    monkeypatch.setattr(wrapper_launch, "recorded_version", lambda exe, env, cwd: None)
 
 
 @pytest.fixture
