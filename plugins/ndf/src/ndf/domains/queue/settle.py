@@ -342,7 +342,8 @@ def settle_answer(
     _require_approvals(world, main, entry, answer, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, errors)
     entry["queue"], entry["asks"] = queue, asks
-    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked]
+    # 人の作業待ちに置いた Issue は止まりから外し、人の作業待ちの 1 行だけにする（待ちが外れたら `observe` が記録から戻す。#6523）
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | people]
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _remove_blocked_by(world, main, removals, outside, errors)

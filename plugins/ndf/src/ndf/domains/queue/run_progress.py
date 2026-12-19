@@ -24,6 +24,10 @@ STALL = "queue.stall"
 State = tuple[Optional[str], Optional[str], Optional[str]]
 
 
+# 記録の無い `ndf run` の止まりの理由（止まった実行の記録があるかの見分けにも使う。#6523）
+NO_RECORD = "ndf run が記録を残さずに終わった"
+
+
 def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False) -> Optional[str]:
     """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、固まっている理由。
     `alive` は計画が起動した `ndf run` が動いているかで、真なら落ちたと読める（`lost`）行も見る。ほかは None。"""
@@ -74,7 +78,7 @@ def _progress_state(row: Optional[Mapping[str, Any]], alive: bool, now: datetime
     if alive:
         return flow.RUNNING, None, None
     if row is None:
-        return flow.STOPPED, None, "ndf run が記録を残さずに終わった"
+        return flow.STOPPED, None, NO_RECORD
     if row["result"] == flow.PARTIAL:
         return flow.PARTIAL, row.get("step"), unmet_text(row)
     if NEWER_VERSION in row:

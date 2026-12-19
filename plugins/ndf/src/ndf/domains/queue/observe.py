@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import intake
-from ndf.domains.queue import answers, decisions, referee, start_waits, trigger, verifications
+from ndf.domains.queue import answers, decisions, referee, run_progress, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -77,6 +77,7 @@ from ndf.domains.queue.shape import (
     NOTICED,
     PARENTS,
     PATROL,
+    PEOPLE,
     RELEASE_HELD,
     RELEASE_RUN,
     RELEASE_STOP,
@@ -298,8 +299,10 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
     `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。
-    人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
+    人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。人の作業待ちから外れた Issue は、止まった
+    `ndf run` の記録があれば止まり（`stuck`）へ戻す（#6523）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
+    people = set(entry[PEOPLE])
     with _keep_previous("条件待ちの Issue を読めない"):
         waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
         refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
@@ -318,6 +321,18 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
     start_waits.free_waits(entry, start_waits.rejudge_people(entry, freed))
+    _restore_stuck(world, main, entry, sorted(people - set(entry[PEOPLE])))
+
+
+def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequence[int]) -> None:
+    """人の作業待ちから外れた Issue `left` のうち、止まった `ndf run` の記録があるものを止まり（`stuck`）へ戻す。人の作業を待つ間は
+    判断が止まりを外している（`settle_answer`）ので、待ちが外れたら止まりの扱いを判断へ戻すためである（#6523）。"""
+    if not left:
+        return
+    with _keep_previous("人の作業待ちから外れた Issue の ndf run の記録を読めない"):
+        for number, (got, step, reason) in world.run_states(main, left).items():
+            if got in STUCK and reason != run_progress.NO_RECORD:
+                replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": reason})
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
