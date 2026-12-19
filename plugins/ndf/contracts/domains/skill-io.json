@@ -389,6 +389,18 @@
       "meaning": "再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える）"
     },
     {
+      "id": "secretary",
+      "args": [],
+      "ndf_settings": [
+        "handoff",
+        "mvv-body",
+        "policy"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "セクレタリーの会話で、オーガナイザーの受け付けの質問を自分で回答する・人へ出す・取り下げるのどれかに捌く"
+    },
+    {
       "id": "skill-stats",
       "args": [],
       "ndf_settings": [],

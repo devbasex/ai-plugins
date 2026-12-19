@@ -39,6 +39,7 @@
     {"name": "release-verification", "runtimes": ["claude", "codex"]},
     {"name": "requirements-design", "runtimes": ["claude", "codex"]},
     {"name": "restart", "runtimes": ["claude"], "why": "claude を再開のコマンドで再起動する。Claude Code だけの操作"},
+    {"name": "secretary", "runtimes": ["claude"], "why": "セクレタリーは nd-factory のセッションが中継の下で起動する Claude Code の会話である"},
     {"name": "skill-stats", "runtimes": ["claude", "codex"]},
     {"name": "statusline", "runtimes": ["claude"], "why": "Claude Code の設定の statusline を切り替える"},
     {"name": "tdd-cycle", "runtimes": ["claude", "codex"]},
