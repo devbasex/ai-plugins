@@ -170,7 +170,37 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float, basel
     if old is None:
         return None
     admission = account_relogin.relogin_admission(store, old, environ, now)
-    why = admission.why
+    _refuse_locked(store, name, admission.why)
+    if admission.why == account_relogin.NOT_LOCAL:
+        raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
+    if admission.why is not None:
+        days = limits.seconds("relay.login-notice") / 86400
+        raise LoginError(
+            "refused",
+            f"登録済み: {name}。ログインの期限（ndf relay account list に出る）の {days:g} 日前からは、"
+            f"このまま登録し直せる。今すぐ置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
+        )
+    _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
+    if old.needs_relogin or not _target(store, name, environ).in_keychain:
+        return None
+    return _item_state(admission.auth) if admission.auth is not None else _baseline_item(store, name, environ, baseline)
+
+
+def _admit_renewal(store: Path, name: str, environ: Mapping[str, str], now: float) -> bool:
+    """期限の近いログインの登録し直し（資格情報だけの差し替え。`_swap_login`）を通すか（#6586）。登録の排他の中で呼ぶ。
+
+    使用中でも通す。更新の排他が残っている・本人を確かめられないときは、ほかの登録し直しと同じく認可の前に止める。"""
+    if not account_relogin.renewable(store, name, environ, now):
+        return False
+    old = reg.load(store, name)
+    assert old is not None  # `renewable` が同じ排他の中で読めた
+    _refuse_locked(store, name, account_relogin.lock_block(store, name, reg.account_dir(store, name)))
+    _known_person(store, old, environ)
+    return True
+
+
+def _refuse_locked(store: Path, name: str, why: Optional[str]) -> None:
+    """トークンの更新の排他が残っている理由（`BUSY`・`LEFTOVER`）なら止める。ほかの理由では何もしない。"""
     if why == account_relogin.BUSY:
         raise LoginError("refused", f"{name} のトークンの更新の途中。何も変えていない。少し待って実行し直す")
     if why == account_relogin.LEFTOVER:
@@ -181,17 +211,6 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float, basel
             f"何も変えていない。{name} を使う Claude Code と NDF（レーン・ラッパー・ndf relay account list などの使用率の取得）を"
             f"すべて止めてから rmdir {lock} で消し、実行し直す（止める前に消すと、取り直した別の更新と重なる）",
         )
-    if why == account_relogin.NOT_LOCAL:
-        raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
-    if why is not None:
-        raise LoginError(
-            "refused",
-            f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
-        )
-    _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
-    if old.needs_relogin or not _target(store, name, environ).in_keychain:
-        return None
-    return _item_state(admission.auth) if admission.auth is not None else _baseline_item(store, name, environ, baseline)
 
 
 def _baseline_item(store: Path, name: str, environ: Mapping[str, str], baseline: bool) -> Optional[str]:
@@ -455,10 +474,11 @@ class _Admitted(NamedTuple):
 
 class _Step(NamedTuple):
     """認可コードを渡す前に決めて、登録の確定まで引き継ぐもの。`admitted` は `_admit` が通した時点の保存先
-    （ディレクトリが無い・symlink・確かめられなければ None）。"""
+    （ディレクトリが無い・symlink・確かめられなければ None）。`renew` は期限の近いログインの資格情報だけを差し替えること。"""
 
     settle: Settle = None
     admitted: Optional[_Admitted] = None
+    renew: bool = False
 
 
 def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, step: _Step = _Step()) -> Added:
@@ -474,6 +494,9 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
         old = None
     if old is not None:
         _same_owner(store, old, ident, environ)
+        if step.renew:
+            _swap_login(store, name, body if body is not None else _read_login_file(config_dir), environ, now)
+            return Added.done(name, ident.email, ident.org_name)
     with _replacing(store, name, old, environ, now, step.admitted):
         if in_file:  # ファイルに置くアカウントの登録し直し。ログインの項目をファイルへ移し、Linux と同じ形で置く（#6146）
             reg.write(config_dir / reg.CRED_FILE, body)
@@ -484,6 +507,31 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
             mac = account_register.MacCommit(environ, body, step.settle)
             account_register.register_mac(store, name, config_dir, ident, now, mac)
     return Added.done(name, ident.email, ident.org_name)
+
+
+def _read_login_file(config_dir: Path) -> Optional[dict[str, Any]]:
+    """途中の設定ディレクトリの認証ファイルの中身（`_logged_in` が有ることを確かめた後に読む）。壊れていれば None。"""
+    return account_files.parse_body((config_dir / reg.CRED_FILE).read_text(encoding="utf-8"))
+
+
+def _swap_login(store: Path, name: str, body: Optional[dict[str, Any]], environ: Mapping[str, str], now: float) -> None:
+    """新しいログイン `body` の `claudeAiOauth` だけを、今の資格情報へ当てる（#6586）。
+
+    登録の世代・設定ファイル・MCP サーバーの認証（資格情報のほかの項目）は変えない。世代を変えると、動いている会話が起動する
+    `claude -p` が `reregistered` で断られるためである。動いている claude の更新とは、共用の更新の排他で重ならない。"""
+    oauth = None if body is None else body.get("claudeAiOauth")
+    if not isinstance(oauth, dict):
+        raise LoginError("refused", "ログインが通らなかった。登録しない")
+    # 前の登録を渡さない: 認可を待つ間に claude がトークンを更新していても、同じ本人の新しいログインで置き換えてよい
+    with _replacing(store, name, None, environ, now, None):
+        account = Path(os.path.abspath(reg.account_dir(store, name)))
+        local, target = account_dir.check_local(store, account, account_dir.shared_config_file(environ)), _target(store, name, environ)
+        auth = local if isinstance(local, str) else account_dir.read_auth(local, target)
+        done = not isinstance(local, str) and not isinstance(auth, str)
+        if not (done and account_dir.replace_auth(local, target, auth[1], oauth, auth[0])):
+            raise LoginError(
+                "refused", f"{name} の資格情報を書けなかった。今のログインは残っている。ndf relay account add {name} からやり直す"
+            )
 
 
 def _logged_in(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], has_item: bool) -> reg.Identity:
@@ -572,6 +620,8 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
 
     使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで実行し直せる）。"""
     with reg.locked(store, name):
+        if _admit_renewal(store, name, environ, now):
+            return _pass_code(store, name, code, environ, now, _Step(renew=True))
         item = _admit(store, name, environ, now, baseline=True)
         return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ, item)))
 
@@ -837,7 +887,8 @@ def add(
     check_name(store, name)
     if code is None:
         with reg.locked(store, name):  # 使用中・登録し直せない名前ではログインを始めない（認可を済ませた後に拒まない）
-            _admit(store, name, environ, now)
+            if not _admit_renewal(store, name, environ, now):
+                _admit(store, name, environ, now)
         return _start(store, name, environ, now)
     return _finish(store, name, code, environ, now, settle)
 

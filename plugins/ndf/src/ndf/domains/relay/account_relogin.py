@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Union
 
-from ndf.domains.relay import account_dir, account_files
+from ndf.domains.relay import account_dir, account_files, login_expiry
 from ndf.domains.relay import account_registry as reg
 from ndf.safe_read import StatError, open_regular_stat
 
@@ -28,6 +28,17 @@ class Admission(NamedTuple):
 
     why: Optional[str]
     auth: Any = None
+
+
+def renewable(store: Path, name: str, environ: Mapping[str, str], at: float) -> bool:
+    """ログインの期限が近いが、まだ切れていない登録か（#6586）。真なら、使用中でも資格情報だけを差し替える登録し直しを通す。
+
+    期限を読めない・当てられない保留が残る登録は偽（`account_dir.refresh_until`）。登録の排他の中で呼ぶ。"""
+    try:
+        old = reg.load(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は差し替えず、呼び手の登録し直しの判定に任せる
+        return False
+    return old is not None and not old.needs_relogin and login_expiry.near(account_dir.refresh_until(store, name, environ), at)
 
 
 def relogin_admission(store: Path, old: reg.Account, environ: Mapping[str, str], at: float) -> Admission:
@@ -49,21 +60,21 @@ def relogin_admission(store: Path, old: reg.Account, environ: Mapping[str, str],
         local = account_dir.check_local(store, account, shared_file)
         if isinstance(local, str):
             return Admission(NOT_LOCAL if os.path.lexists(account) else None)  # ディレクトリの無い登録は新しく置く
-        return Admission(_lock_block(store, name, local.account))
+        return Admission(lock_block(store, name, local.account))
     got = account_dir.settled_local(store, account, old.generation, shared_file, target)
     if got == "kept":
-        return Admission(_lock_block(store, name, account) or BUSY)
+        return Admission(lock_block(store, name, account) or BUSY)
     if got == "stuck":
-        return Admission(_lock_block(store, name, account))
+        return Admission(lock_block(store, name, account))
     if isinstance(got, str):
         return Admission(LIVE)  # 実体が外れた登録は読まない（登録済みとして止める）
     auth = account_dir.read_auth(got, target)
     if not account_dir.login_ended(auth, at):
         return Admission(LIVE)
-    return Admission(_lock_block(store, name, got.account), auth)
+    return Admission(lock_block(store, name, got.account), auth)
 
 
-def _lock_block(store: Path, name: str, account: Path) -> Optional[str]:
+def lock_block(store: Path, name: str, account: Path) -> Optional[str]:
     """更新の排他が残っていれば、オーナーがいるなら `BUSY`、分からないなら `LEFTOVER`。無ければ None（読むだけ）。"""
     if not os.path.lexists(account / account_files.REFRESH_LOCK):
         return None

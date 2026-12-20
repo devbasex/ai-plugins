@@ -409,6 +409,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         sec.choice = None
         self._drain_fetch()
         self._queue_fetch(self.wall.now())
+        self._tell_logins(self.wall.now())
         self._follow_activity(sec)
         nxt = self._next_mark(sec)
         alive = sec.child.isalive()
@@ -808,6 +809,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         now = self.wall.now()
         for line in launch_target.start_notes(self.store, self.s.environ, now, self.reader.registered(now)):
             self._say(line)
+        self._tell_logins(now)
 
     def _advance(self, prev: Optional[Section], kind: Optional[str], account: Optional[str], now: float) -> None:
         """起動した子で短いセグメントの続きを進める。最初のセグメントも数える（#3864 の決定 13）。"""

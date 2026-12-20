@@ -122,6 +122,13 @@ def test_six_accounts_and_two_keys_fit_in_80_columns(jst):
     assert any(line.split()[:4] == ["gmail-api", "-", "-", "$200"] for line in lines)
 
 
+def test_6586_the_login_expiry_is_listed_below_the_table(jst):
+    """ログインの期限は表の下に、利用者の時間帯で 1 件 1 行。読めないアカウントは `-`。"""
+    rows = [_oauth("work1", login_expires_at=WEEK), _oauth("work2", login_expires_at=None, error="timeout")]
+    lines = account_table.list_text(result.result("relay", "ok", "登録", items=rows)).splitlines()
+    assert lines[-7:] == ["", "ログインの期限:", "work1: 12-18 12:00", "work2: -", "", "取れなかった理由:", "work2: timeout"]
+
+
 def test_the_usage_row_keeps_each_window_reset():
     """取得の記録の行に、5 時間と 7 日（最大の値を出した窓）のリセットの時刻を持たせる。過ぎた窓は持たない。"""
     now = 1000.0
