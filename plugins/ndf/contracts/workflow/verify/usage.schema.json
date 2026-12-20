@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/verify/usage.schema.json",
+  "title": "ndf verify --usage の突き合わせの AI の回答",
+  "description": "確認の行ごとの、利用の記録との突き合わせ（#6675）。スクリプトが verify_usage.settle で直してから扱う",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rows"],
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["row", "answer", "parts", "reason"],
+        "properties": {
+          "row": {"type": "string", "minLength": 1, "description": "行の番号（R1 など）"},
+          "answer": {"type": "string", "enum": ["met", "failed", "short", "out"]},
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["part", "evidence"],
+              "properties": {
+                "part": {"type": "string", "description": "行の条件の部分"},
+                "evidence": {"type": "array", "items": {"type": "string"}, "description": "根拠の抜き書きの番号（E1 など）"}
+              }
+            }
+          },
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -110,8 +110,8 @@
         "exclude": {
           "type": "array",
           "items": {"type": "string", "minLength": 1},
-          "default": ["**/tests/**", "**/test_*", "**/*_test.*", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Test.php", "**/*.md", "docs/**"],
-          "description": "paths から外す形（git の glob の pathspec）。既定（テストと文書）へ足す。上書きで既定は外れない"
+          "default": ["**/tests/**", "**/test/**", "**/spec/**", "**/specs/**", "**/e2e/**", "**/test_*", "**/*_test.*", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Test.php", "**/*.md", "docs/**", "**/generated/**", "**/*.lock", "**/*-lock.json", "**/*-lock.yaml", "**/go.sum"],
+          "description": "paths から外す形（git の glob の pathspec）。既定（テスト・文書・生成物の generated/・lock のファイル）へ足し、行数と重複の数から外す。生成物のディレクトリがほかにあればここへ足す。上書きで既定は外れない（#6682）"
         },
         "max_complexity": {
           "type": "integer",

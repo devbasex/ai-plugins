@@ -62,6 +62,9 @@ class Verifying(Fake):
     def watch_rows(self, main: str) -> list[dict[str, Any]]:
         return []
 
+    def usage_records(self, main: str, positions: Any) -> tuple[list[Any], dict[str, int]]:
+        return [], {}  # 利用の記録（#6675）は増えていない
+
     def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
         return {}
 

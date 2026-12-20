@@ -31,10 +31,10 @@ def test_release_branch_collects_units() -> None:
 
 @pytest.mark.parametrize(
     ("tagged", "introduced", "want"),
-    [("t", "i", "t"), (None, "i", "i"), (None, None, "root")],
+    [("t", "i", "t"), (None, "i", "i"), (None, None, None)],
 )
-def test_prev_release_prefers_tag_then_introduced_then_root(tagged: str | None, introduced: str | None, want: str) -> None:
-    assert since_decide.prev_release(tagged, introduced, "root") == want
+def test_prev_release_prefers_tag_then_introduced(tagged: str | None, introduced: str | None, want: str | None) -> None:
+    assert since_decide.prev_release(tagged, introduced) == want
 
 
 def test_since_per_kind() -> None:

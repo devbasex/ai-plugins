@@ -40,7 +40,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, Optional, Union
 
-from ndf import child_command, contracts, process_group
+from ndf import child_command, contracts, identity, process_group
 from ndf.adapters import ci, git, github, github_actions, github_queue
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
@@ -52,6 +52,7 @@ from ndf.domains.queue import (
     account_state, authors, base_rerun, base_span, ci_jobs, decisions, discover_run, holds, judge_materials, ndf_bug, open_list, pause, queue_order,
     release_run,
     run_progress, start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
+    verify_usage,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -113,6 +114,8 @@ DISCOVER_ARGS = (discover_run.TOOL, discover_run.PLAN)
 VERIFY_KEY = -1_000_000
 # 確かめのサイクルの仕分けの AI の指示と回答の形
 SORT_PROMPT, SORT_SCHEMA = "workflow/verify/sort.md", "workflow/verify/sort.schema.json"
+# 利用の記録で拾う（`ndf verify --usage`）の突き合わせの AI の指示と回答の形（#6675）
+USAGE_PROMPT, USAGE_SCHEMA = "workflow/verify/usage.md", "workflow/verify/usage.schema.json"
 # 判断の材料に載せる、リポジトリの計画の項目。確かめ待ち（`verifying`）は材料が作り直した 1 つだけを渡す。計画の側は判断の後に
 # 直るので、マージの直後には古い（#6557）
 PLAN_KEYS = (
@@ -892,6 +895,26 @@ class World:
     def apply_sort(self, main: str, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> dict[str, Any]:
         """AI が確かめられない行の仕分けを元の Issue へ書く（`verify_results.apply_sort`）。"""
         return verify_results.apply_sort(self._issues(main), row, sorted_, self._verify_context())
+
+    def usage_records(self, main: str, positions: Optional[Mapping[str, int]]) -> tuple[list[verify_usage.Record], dict[str, int]]:
+        """このマシンの利用の記録のうち、読んだ位置 `positions` から後の抜き書きと、次の読んだ位置（`verify_usage.read_usage`。#6675）。"""
+        return verify_usage.read_usage_records(identity.load().state_dir, main, positions, verify_usage.count_limit())
+
+    def match_usage(
+        self, main: str, rows: Sequence[Mapping[str, Any]], records: Sequence[verify_usage.Record]
+    ) -> dict[str, dict[str, Any]]:
+        """確認の行と利用の記録の抜き書きを AI に 1 回で突き合わせさせ、行の番号（`R1` から）→ 回答を返す。"""
+        shown_rows = "\n".join(f"- {rid}: #{r['issue']}: {r['text']}" for rid, r in verify_usage.row_ids(rows).items())
+        shown_records = "\n".join(f"- {eid}: {text}" for eid, text in verify_usage.evidence_ids(records).items())
+        prompt = contracts.load_text(USAGE_PROMPT).format(rows=shown_rows, records=shown_records)
+        outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
+        answer, _spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, USAGE_SCHEMA)
+        return {str(a["row"]): dict(a) for a in answer["rows"]}
+
+    def apply_usage(self, main: str, row: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
+        """利用の記録で確かめた行を元の Issue へ書く（`ndf verify` と同じ `verify_results.apply_result`）。"""
+        context = verify_usage.usage_context(self._verify_context(), str(settled["by"]))
+        return verify_results.apply_result(self._issues(main), row, settled, context)
 
     def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
         """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。同じ題の Issue は開いているものだけを使い回す

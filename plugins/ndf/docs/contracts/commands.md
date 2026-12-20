@@ -430,7 +430,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf verify` | `issue`（integer・必須・位置）: 確かめの Issue の番号（ndf supervisor が環境ごとに起票する） |
+| `ndf verify` | `issue`（integer・任意・位置）: 確かめの Issue の番号（ndf supervisor が環境ごとに起票する）<br>`--usage`（boolean・任意）: 確かめに行く前に、このマシンの利用の記録で済んだマージ後の確認の行を 1 回拾う（#6675） |
 
 結果の `metrics`: `verify`（object）。`items` の要素: 決まった項目を持たない
 

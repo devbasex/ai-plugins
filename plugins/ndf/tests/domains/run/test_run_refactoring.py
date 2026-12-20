@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from ndf import identity
+from ndf.adapters.git import Git
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import codemetrics as cm
 from ndf.domains.run import debt, flow, refactoring, steps
@@ -54,6 +55,28 @@ def test_リファクタリングの_PR_を原因に書いた不具合だけを�
     bodies = {3: "Caused-by: #1\nCaused-by: #2", 4: "", 1: f"{refactoring.PR_HEAD}\n", 2: "機能の追加"}
     hub = SimpleNamespace(nodes=lambda numbers, node, fields: {n: {"body": bodies[n]} for n in numbers})
     assert debt.refactoring_bugs(hub, (3, 4)) == [(3, 1)]
+
+
+def test_テストと生成物とlockのファイルは_行数と重複の数に入らない(tmp_path: Path) -> None:
+    """既定の exclude で、テストのディレクトリ（test/・e2e/）・テストのファイル・生成物（generated/）・lock を外す（#6682）。"""
+    code = "".join(f"value_{i} = {i}\n" for i in range(8))
+    git(tmp_path, "init", "-q")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/a.py").write_text("a = 1\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "前")
+    for rel in ("test/helper.py", "e2e/flow.py", "src/view.test.ts", "packages/contracts/generated/api.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(code * 2, encoding="utf-8")
+    for rel in ("yarn.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum"):
+        (tmp_path / rel).write_text("lock\n" * 30, encoding="utf-8")
+    (tmp_path / "src/a.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "後")
+    repo_git, settings = Git(tmp_path), {**SETTINGS, "block_lines": 3}
+    assert debt.changed_lines(repo_git, "HEAD~1", "HEAD", settings) == (1, 0)
+    after = debt.snapshot(repo_git, "HEAD", settings)
+    assert (list(after.files), after.blocks) == (["src/a.py"], ())
 
 
 class Refactorer(TestsFirst):

@@ -567,12 +567,14 @@ def _await_deploys(run: _Run, pull: Optional[github.Pull]) -> None:
 def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
     """前のバージョンから `version`（版上げの PR のマージ）までの負債を測り、超えたらリファクタリングの Issue を起票する。
 
-    バージョンは出し済みなので、測れなくても止めずに理由を返す。"""
+    バージョンは出し済みなので、測れなくても止めずに理由を返す。前のバージョンが分からなければ測らず、起票もしない（#6682）。"""
     try:
         gather.fetch(run.git, run.remote, run.target)
         until, published = pull.merge_sha, gather.RemoteTags(run.git, run.remote)
         store = run.store(run.git.workdir())
-        since = gather.prev_releases(run.git, store, run.formats, [run.unit], f"{until}^1", published)[run.unit.name]
+        since = gather.measured_prev(run.git, store, run.formats, run.unit, f"{until}^1", published)
+        if since is None:
+            return {"skipped": debt.UNKNOWN_PREV}
         settings = ndf_settings.load_at(run.git, until).debt
         measured = debt.measure_span(run.git, since, until, settings, run.strategy.production, run.formats)
         reasons = debt.exceeded(measured, settings)
@@ -586,7 +588,8 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
             "issue": "",
         }
         if reasons:
-            span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）"
+            commits = run.git.run("rev-list", "--count", f"{since}..{until}").strip()
+            span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）までの {commits} コミット"
             text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
             filed = trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
             out["issue"] = _file_debt(run, filed, version, text, until)
