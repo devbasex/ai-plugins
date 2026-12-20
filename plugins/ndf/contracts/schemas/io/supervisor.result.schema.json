@@ -46,6 +46,7 @@
         "asking": {"type": "integer", "description": "--wait: 人の回答を待つ質問の数"},
         "verifying": {"type": "integer", "description": "--status: AI のステップを流している ndf verify の数（running に含む）"},
         "verify_waiting": {"type": "integer", "description": "--status: 待つステップで止めている ndf verify の数（running に数えない）"},
+        "verify_slots": {"type": "integer", "description": "--status: 廃止の予定。確かめのスロット（verify.slots）はやめたので、いつも 0。状態の形のバージョン 1 を保つために残す"},
         "intake": {"type": "integer", "description": "--status: オーガナイザーの受け付けで、捌くのを待つ質問の数（画面に出ていない。ndf ask list --intake で読む。#6518）"},
         "window": {
           "type": ["object", "null"],
