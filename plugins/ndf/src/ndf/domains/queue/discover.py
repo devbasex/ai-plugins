@@ -13,7 +13,8 @@
 （結果を出さずに落ちた回も、最短の間隔の中では起動し直さない）。
 
 終わった回が起票していれば、起票した Issue を流してよい範囲へ入れ、差分の棚卸しを待たせてその番号に順位を付けさせ、判断へ出来事として渡す。
-判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。
+判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。終わった回は、その 1 行と、起票した Issue の観点ごとの数と割合の 1 行を
+人への知らせ（Slack）で 1 回知らせる（#6602）。
 """
 
 from __future__ import annotations
@@ -27,12 +28,15 @@ from ndf.core import settings
 from ndf.domains.queue import discover_run, events, stocktake
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.shape import DISCOVER_LAST, DISCOVER_RANKS, DISCOVER_RUN, RUNNING, STOCKTAKE_RUN, discovering
+from ndf.domains.run import discovered
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 # 起動の種類・項目の種類（`--status` の items の kind）・名前（サブコマンドの名前と同じ）
 KIND = discover_run.TOOL
+# 終わった回を人へ知らせる種類（`ndf notify` の kind）
+NOTICE = "done"
 # 呼ぶ時期の設定（`ndf discover` の側が持つ。計画の外の口からも読む）
 Timing, timing_of = discover_run.Timing, discover_run.timing_of
 
@@ -100,6 +104,7 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
         entry[DISCOVER_RUN] = None
         entry[DISCOVER_LAST] = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **got}
         events.add_event(state, events.STUCK if got["error"] else events.DISCOVERED, main, KIND, discover_text(got))
+        _notify_ended(world, main, got)
         filed = [int(n) for n in got["filed"]]
         for number in filed:
             _put_in_scope(world, main, entry, number)
@@ -109,6 +114,18 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
             happened.append(f"課題発見が {'・'.join(f'#{n}' for n in filed)} を起票した（ほかの Issue と同じく、待機へ入れるかを決める）")
     _rank_filed(world, main, entry)
     return happened
+
+
+def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
+    """終わった回の 1 行と、起票した Issue の観点ごとの数と割合の 1 行（読めた回だけ）を人へ知らせる。止まった回は止まりの知らせに任せる。"""
+    if got["error"] is not None:
+        return
+    counts = got.get(discover_run.COUNTS)  # 前のバージョンの結果と、数を読めなかった回には無い
+    text = discover_text(got) + (f"\n{discovered.counts_line(counts)}" if counts else "")
+    try:
+        world.notify(main, NOTICE, text)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせの失敗で計画を止めない
+        print(f"{main} の課題発見の結果を知らせられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
 
 def _put_in_scope(world: World, main: str, entry: dict[str, Any], number: int) -> None:

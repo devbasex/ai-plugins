@@ -64,7 +64,7 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
         "verify": [],
         "approval": {"production": True, "target": None, "via": None},
         "release": None,
-        # 説明責任のある所の設定（パス・統制の名前・オーナーの部門）。改善の候補を部門の判断で止めるのに使う（#6304）
+        # 説明責任のある所の設定（パス・統制の名前・オーナーの部門）。課題発見の起票を部門の判断で止めるのに使う（#6304・#6602）
         "accountability": list(project["accountability"]) if "accountability" in project else [],
     }
     try:

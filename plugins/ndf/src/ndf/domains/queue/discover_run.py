@@ -13,9 +13,11 @@
 | 5 | 上限まで起票する。初期開発でないフェーズでは本文に `## 着手の条件` を付ける。公開リポジトリのセキュリティの弱点は Issue にせず、GitHub のセキュリティアドバイザリーの下書きにする（作れなければ状態の保存先に残す） | スクリプト |
 
 落とした候補は題と理由（`REASONS` の決まった語）を結果の `dropped` に残す。起票の数・秒・費用の上限（`queue.discover`）に当たったら、
-その先の候補を「上限を超えた」で落として終える。「開発」の観点には CI の時間と失敗・`ndf run` の止まりの記録を、「非機能」の観点には
-設定の計測のコマンド（`materials.code_measures`）の出力を、スクリプトが集めて材料として渡す（#6602）。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット）は
-`ndf run` の記録の保存先の `RECORD` に残し、`ndf supervisor` が次に呼ぶ時期を決めるのに読む。
+その先の候補を「上限を超えた」で落として終える。「開発」の観点には CI の時間と失敗・`ndf run` の止まりの記録・前の週より悪くなった
+MVV の数値（改善の候補を掘る材料。#6304 をまとめた）を、「非機能」の観点には設定の計測のコマンド（`materials.code_measures`）の出力を、
+スクリプトが集めて材料として渡す（#6602）。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット・悪くなった数値を
+渡した週）は `ndf run` の記録の保存先の `RECORD` に残し、`ndf supervisor` が次に呼ぶ時期を決めるのに読む。
+回の結果には、ラベル `ndf: discovered` の Issue の観点ごとの数と割合（`COUNTS`）を添え、`ndf supervisor` が人への知らせに 1 行で出す。
 """
 
 from __future__ import annotations
@@ -65,6 +67,11 @@ MEASURE_CHARS, STOPPED_SHOWN = 4000, 20
 CI_LINE = (
     "- CI {workflow} / {job}: 直近 {runs} 回の所要の中央値 {median:g} 秒（上限 {limit} 分）・失敗 {failures} 回・時間切れ {timeouts} 回"
 )
+# 「開発」の材料の、前の週より悪くなった MVV の数値の行と、悪くなった数値を渡した週の回の記録の項目（同じ週を 2 度渡さない。#6304 をまとめた）
+DRIFT_LINE = "- 前の週より悪くなった MVV の数値（{week}。前の週 {compared_with} と比べて）: {shown}"
+DUG = "dug_week"
+# 結果の、起票した Issue の観点ごとの数と割合の項目
+COUNTS = "discovered_counts"
 # 根の直下のファイルの場所
 ROOT_PLACE = "."
 SKILL = "issue-discovery"
@@ -117,6 +124,10 @@ class Outside(Protocol):
     def mvv_items(self) -> Optional[set[str]]: ...
 
     def materials(self, aspect: str, seconds: float) -> str: ...
+
+    def weeks(self) -> list[dict[str, Any]]: ...
+
+    def counts(self) -> list[dict[str, Any]]: ...
 
     def look(
         self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float
@@ -202,10 +213,11 @@ def discover_budget(clock: Callable[[], float] = time.monotonic) -> Budget:
 
 
 def read_discover_record(folder: Path) -> dict[str, Any]:
-    """回の記録。前回の時刻 `at`（無ければ None）・起票の無かった回の続いた数 `empty`・次に回す観点の番号 `turn`・観点と場所ごとに調べたコミット `places`。"""
+    """回の記録。前回の時刻 `at`（無ければ None）・起票の無かった回の続いた数 `empty`・次に回す観点の番号 `turn`・観点と場所ごとに調べたコミット `places`・
+    悪くなった数値を「開発」の材料に渡した週 `DUG`（無ければ None）。"""
     path = folder / RECORD
     got = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    return {"at": None, "empty": 0, "turn": 0, "places": {}, **got}
+    return {"at": None, "empty": 0, "turn": 0, "places": {}, DUG: None, **got}
 
 
 def _save_discover_record(folder: Path, record: Mapping[str, Any]) -> None:
@@ -317,6 +329,37 @@ def stops_text(items: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+def worse_week(weeks: Sequence[Mapping[str, Any]], current: str) -> Optional[dict[str, Any]]:
+    """週ごとの比べ（`report.per_week`）のうち、終わった最後の週（`current` の週より前）で前の週より悪くなった数値（着手からマージまでの中央値・
+    費用の中央値・手戻り率。どれも大きいほど悪い）。比べる週が無いか、悪くなった数値が無ければ None。"""
+    done = [w for w in weeks if w["week"] < current]
+    if not done or "change" not in done[-1]:
+        return None
+    last = done[-1]
+    worse = [
+        {"metric": k, "value": last[k], "change": last["change"][k]}
+        for k in report.WEEKLY_KEYS
+        if last["change"][k] is not None and last["change"][k] > 0
+    ]
+    if not worse:
+        return None
+    return {"week": last["week"], "compared_with": last["compared_with"], "drifted": worse}
+
+
+def drift_of(weeks: Sequence[Mapping[str, Any]], current: str, record: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """「開発」の材料に渡す、まだ渡していない週の悪くなった数値。渡した週（回の記録の `DUG`）なら None。"""
+    found = worse_week(weeks, current)
+    return None if found is None or record[DUG] == found["week"] else found
+
+
+def worse_text(found: Optional[Mapping[str, Any]]) -> str:
+    """悪くなった数値（`drift_of`）の材料の行。無ければそう書く。"""
+    if found is None:
+        return "- 前の週より悪くなった MVV の数値は無い（前に渡した週は渡さない）"
+    shown = "・".join(f"{report.WEEKLY_NAMES[d['metric']]} = {d['value']:g}（{d['change']:+g}）" for d in found["drifted"])
+    return DRIFT_LINE.format(week=found["week"], compared_with=found["compared_with"], shown=shown)
+
+
 def code_measures(project: Mapping[str, Any]) -> list[dict[str, Any]]:
     """`.ndf/project.json` の中身の、設定の計測のコマンド（`materials.code_measures`）。書いていない（`unknown` を含む）なら空。"""
     got = project.get("materials")
@@ -413,6 +456,8 @@ class Turn:
     held: int = 0  # そのうち成り立った（落とさなかった）数
     filed: list[int] = field(default_factory=list)  # 起票した番号
     private: int = 0  # 非公開で残した数
+    dug: Optional[str] = None  # 悪くなった数値を「開発」の材料に渡した週
+    counts: Optional[list[dict[str, Any]]] = None  # 起票した Issue の観点ごとの数と割合（読めなければ None）
 
     def drop(self, candidate: Mapping[str, Any], reason: str) -> None:
         self.dropped.append({"aspect": candidate["aspect"], "title": candidate["title"], "reason": reason})
@@ -432,6 +477,7 @@ def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Opti
     kept = _screen(outside, candidates, turn)
     passed = _verify_candidates(outside, kept, turn)
     turn.filed, turn.private = _file(outside, passed, turn)
+    turn.counts = _read_discovered(outside, turn)
     return _end_turn(folder, record, turn, by, advance=by == "plan")
 
 
@@ -444,6 +490,15 @@ def _unread_marks(outside: Outside) -> Optional[str]:
     return None
 
 
+def _read_discovered(outside: Outside, turn: Turn) -> Optional[list[dict[str, Any]]]:
+    """ラベル `ndf: discovered` の Issue の観点ごとの数と割合（`discovered.discovered_counts`）。読めなければ理由を `errors` に残して None。"""
+    try:
+        return outside.counts()
+    except (github.GitHubError, GitError, OSError) as exc:  # 外部コマンド: 数を読めなくても、起票した回の結果は出す
+        turn.errors.append(f"起票した Issue の観点ごとの数を読めない（{type(exc).__name__}: {exc}）")
+        return None
+
+
 def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, advance: bool) -> dict[str, Any]:
     """回の記録を更新して保存し、結果 JSON を返す。`advance` なら計画の観点の順を進める。"""
     budget, filed, private = turn.budget, turn.filed, turn.private
@@ -451,6 +506,8 @@ def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, adva
     record.update(at=now, by=by, empty=0 if filed or private else int(record["empty"]) + 1)
     if advance:
         record["turn"] = int(record["turn"]) + 1
+    if turn.dug is not None:
+        record[DUG] = turn.dug
     for row in turn.looked:
         record["places"][f"{row['aspect']}:{row['place']}"] = {"commit": row["commit"], "at": now}
     _save_discover_record(folder, record)
@@ -467,6 +524,7 @@ def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, adva
             "empty": record["empty"],
             "seconds": round(budget.clock() - budget.began, 1),
             "usd": budget.spent.fields()["usd"],
+            COUNTS: turn.counts,
         }
     }
     return result.result(TOOL, result.OK, summary_text(metrics[KEY]), metrics=metrics)
@@ -504,6 +562,11 @@ def _look_all(
             turn.errors.append(f"{ASPECTS[aspect]} を調べない（{OVER_LIMIT}: {over}）")
             continue
         materials = outside.materials(aspect, turn.budget.seconds / len(ASPECTS)) if aspect in MATERIAL_ASPECTS else ""
+        drift = (
+            drift_of(outside.weeks(), report.week_of(datetime.now(timezone.utc).isoformat()), record) if aspect == "development" else None
+        )
+        if aspect == "development":
+            materials = f"{materials}\n{worse_text(drift)}"
         try:
             got, spent = outside.look(aspect, chosen[0], chosen[1], materials, turn.budget.left())
         except Failed as exc:
@@ -512,6 +575,8 @@ def _look_all(
             continue
         turn.budget.spent += spent
         turn.looked.append({"aspect": aspect, "place": chosen[0], "commit": head})
+        if drift is not None:
+            turn.dug = drift["week"]
         out += [{**c, "aspect": aspect} for c in got]
     return out
 
@@ -715,6 +780,14 @@ class RealOutside:
             return f"{self._ci()}\n{stops_text(items)}"
         project = self._project()
         return measures_text(self._measured(code_measures(project) if project is not None else [], seconds))
+
+    def weeks(self) -> list[dict[str, Any]]:
+        """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`）。"""
+        return report.per_week(outcome.recorded_rows(discover_folder(self.main)))
+
+    def counts(self) -> list[dict[str, Any]]:
+        """ラベル `ndf: discovered` の Issue（開いた・閉じたの全部）の観点ごとの数と割合。"""
+        return discovered.read_read_discovered(self.hub())
 
     def _ci(self) -> str:
         try:

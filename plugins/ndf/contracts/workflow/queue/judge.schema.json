@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "improvements", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -254,35 +254,6 @@
           "title": {"type": "string", "minLength": 1, "description": "NDF の不具合の題。同じ形の不具合には同じ題を付ける（題で 2 回目を見分けて追記する）"},
           "body": {"type": "string", "minLength": 1, "description": "NDF の何がどう誤ったか。利用先の業務の中身・組織名・環境の値（パス・ホスト名・アカウント）は書かない"},
           "evidence": {"type": "string", "minLength": 1, "description": "NDF の不具合と判断した根拠の値（工程・止まりの理由・NDF のファイル）"}
-        }
-      }
-    },
-    "improvements": {
-      "type": "array",
-      "description": "材料の improve（前の週より悪くなった MVV の数値）について、原因をコードと記録で確かめた改善の候補（#6304）。improve が null なら空。ndf supervisor が 4 点のそろった候補だけを起票し、人が選ぶまで流さない。そろわない候補・ずれていない数値の候補は起票しない",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["metric", "cause", "expected", "axes", "paths", "title", "body"],
-        "properties": {
-          "metric": {"type": "string", "minLength": 1, "description": "動かしたい数値。improve の drifted の metric のどれか（ほかは ndf supervisor が起票しない）。今の値は ndf supervisor が材料から書く"},
-          "cause": {"type": "string", "minLength": 1, "description": "原因の file:line か、記録の数値"},
-          "expected": {"type": "string", "minLength": 1, "description": "何がどれだけ良くなる見込みか"},
-          "axes": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["U", "I", "A", "S"],
-            "description": "開発方法論の軸の判定",
-            "properties": {
-              "U": {"type": "string", "minLength": 1, "description": "利用者: どの利用者の何に効くか"},
-              "I": {"type": "string", "minLength": 1, "description": "影響: 誤ったときの害の大きさ"},
-              "A": {"type": "string", "minLength": 1, "description": "説明責任: rules の accountability に当たる所に触れるか"},
-              "S": {"type": "string", "minLength": 1, "description": "仕様の変化: 利用者から見える振る舞いがどう変わるか"}
-            }
-          },
-          "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "変える見込みのファイル（リポジトリの根からのパス）"},
-          "title": {"type": "string", "minLength": 1, "description": "Issue の題（ndf supervisor が「改善の候補: 」を頭に付ける）"},
-          "body": {"type": "string", "minLength": 1, "description": "何をどう変えるか"}
         }
       }
     },
