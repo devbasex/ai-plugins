@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+import git_sandbox
 import pytest
 from ndf.adapters import github
 from ndf.domains.queue import discover_run as dr
@@ -180,6 +181,59 @@ def test_差分の最も大きい場所を調べ_差分の無い観点は_AI_を
     outside.looked = []
     got = run(tmp_path, outside, ["bug"])
     assert outside.looked == [] and "調べる所が無い" in got["summary"]
+
+
+def test_初回でも文書の最も多い場所でなく_設計のほかの観点はコードのある場所を調べる(tmp_path: Path) -> None:
+    outside = Outside()
+    outside.place_files = {
+        "docs": [f"docs/{n}.md" for n in range(5)] + ["docs/terms/a.json"],
+        "docs/app/detail/api.md": ["src/api.py", "src/db.py", "docs/app/fragments/detail/api/00100.md"],
+    }
+    run(tmp_path, outside)
+    assert dict(outside.looked) == {
+        "design": "docs",  # 設計は文書も数える
+        "bug": "docs/app/detail/api.md",
+        "nonfunctional": "docs/app/detail/api.md",
+        "development": "docs/app/detail/api.md",
+    }
+
+
+def _repo(tmp_path: Path, files: Mapping[str, str]) -> Path:
+    repo = tmp_path / "repo"
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    git_sandbox.sh(repo, "init", "-q", "-b", "main", identity=True)
+    git_sandbox.sh(repo, "add", "-A", identity=True)
+    git_sandbox.sh(repo, "commit", "-q", "-m", "base", identity=True)
+    return repo
+
+
+def test_場所は詳細設計書の_covers_による機能のユニットで_受け持たれないファイルは根の直下のディレクトリになる(tmp_path: Path) -> None:
+    head = '---\ncovers:\n  - "src/api/**"\n---\n# API\n'
+    repo = _repo(
+        tmp_path,
+        {
+            "docs/app/fragments/detail/api/00100.md": head,
+            "docs/app/fragments/design/00100.md": "# 設計\n",
+            "src/api/route.py": "x = 1\n",
+            "src/cli.py": "x = 1\n",
+            ".github/workflows/ci.yml": "on: push\n",
+            "README.md": "# r\n",
+        },
+    )
+    outside = dr.RealOutside(repo)
+    assert outside.places() == [".", ".github", "docs", "docs/app/detail/api.md", "src"]
+    assert outside.changed("docs/app/detail/api.md", None) == ["docs/app/fragments/detail/api/00100.md", "src/api/route.py"]
+    assert outside.changed("src", None) == ["src/cli.py"]  # 機能のユニットが受け持つファイルは入れない
+
+
+def test_covers_の無いリポジトリでは場所が根の直下のディレクトリになる(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, {"docs/a.md": "# a\n", "src/app.py": "x = 1\n", "README.md": "# r\n"})
+    outside = dr.RealOutside(repo)
+    assert outside.places() == [".", "docs", "src"]
+    assert outside.changed("src", None) == ["src/app.py"]
+    assert outside.changed("src", outside.head()) == []  # 調べたコミットから差分が無い
 
 
 # --- 重複 ----------------------------------

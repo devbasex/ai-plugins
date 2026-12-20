@@ -13,6 +13,11 @@ def tracked_files(g: Git, commit: str) -> list[str]:
     return nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
 
+def indexed_files(g: Git, *pathspecs: str) -> list[str]:
+    """インデックスにある追跡ファイルのうち、`pathspecs`（`:(glob)` などの magic を含む）に合うもの。"""
+    return nul_paths(g.run("ls-files", "-z", "--", *pathspecs))
+
+
 def untracked_paths(g: Git, *paths: str, directories: bool = False) -> list[str]:
     """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。
 
