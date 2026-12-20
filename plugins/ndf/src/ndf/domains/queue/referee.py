@@ -59,6 +59,11 @@ def escalated_decisions(entry: Mapping[str, Any]) -> set[tuple[int, str]]:
     return {(e["issue"], e["what"]) for e in escalated_rows(entry) if e["kind"] == DECIDE_KIND}
 
 
+def decision_reasons(entry: Mapping[str, Any]) -> dict[tuple[int, str], str]:
+    """オーガナイザーへ上げた `decide:` の行（Issue の番号・行の文）→ 上げた理由（#6563）。"""
+    return {(e["issue"], e["what"]): e["reason"] for e in escalated_rows(entry) if e["kind"] == DECIDE_KIND}
+
+
 def prune_decisions(entry: dict[str, Any]) -> None:
     """上げた `decide:` の行のうち、もう条件待ちに無い（決まった・Issue が流れた）ものの記録を消す。"""
     lines = _open_lines(entry, start_waits.decisions_of)

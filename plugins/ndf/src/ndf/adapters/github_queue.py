@@ -338,6 +338,11 @@ def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
     return rows
 
 
+def pull_file_rows(hub: GitHub, number: int) -> list[dict]:
+    """PR `number` の変更ファイルの行（`filename`・`status` を持つ。`FILES_MAX` 件まで）。"""
+    return _read_file_rows(hub, f"/repos/{hub.repo}/pulls/{int(number)}")
+
+
 def _old_and_new_paths(rows: list[dict]) -> tuple[frozenset[str], bool]:
     """行のパス（新旧）と、改名・複製なのに元のパスが無い行があるか。"""
     paths: set[str] = set()

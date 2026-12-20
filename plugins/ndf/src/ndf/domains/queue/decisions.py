@@ -23,9 +23,10 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, Optional
+from urllib.parse import quote
 
-from ndf.core import issue_sections, places
+from ndf.core import issue_paths, issue_sections, places
 from ndf.domains.ask import files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
@@ -34,11 +35,21 @@ from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
 APPROVE, CHANGE, DROP = "承認する", "変更要求", "作らない"
+# 選ぶと利用者に起きること（設計の承認・ほかの決めること）。本文の見出しとコマンドの引数は出さない（#6563）
 OPTIONS = (
-    {"label": APPROVE, "changes": "行にチェックを付け、回答を本文の `## 進行` に書く。ほかの条件が揃っていれば Issue を流す"},
-    {"label": CHANGE, "changes": "直す所を --note に書く。本文の `## 直す所` に写し、行にチェックを付けて Issue を流す"},
-    {"label": DROP, "changes": "行にチェックを付け、回答を本文の `## 進行` に書き、Issue を閉じる"},
+    {"label": APPROVE, "changes": "この設計で作り始める"},
+    {"label": CHANGE, "changes": "書いた点を直した設計をもう一度出す"},
+    {"label": DROP, "changes": "この Issue を閉じ、作らない"},
 )
+OTHER_OPTIONS = (
+    {"label": APPROVE, "changes": "この内容で作業を進める"},
+    {"label": CHANGE, "changes": "書いた点を直してから作業を進める"},
+    {"label": DROP, "changes": "この Issue を閉じ、作らない"},
+)
+# レフェリーが理由を残さずに上げたときの、推す理由の欄の文
+NO_REASON = "推す理由は無い"
+# 質問の「分かったこと」に出す要点の数の上限
+POINTS = 5
 FIXES = "## 直す所"
 # 回答の項目の、行の文の名前（質問の `decide` と、判断の回答の `decide`・`to_check`）
 CONDITION = "condition"
@@ -48,6 +59,16 @@ DECIDED = criteria_marks.REFEREE_DECIDED
 GATE_WORDS = (design_gate.NAME, "リリースの承認", "取り返しのつかない")
 # 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
 _PATH = re.compile(r"[\w./-]+\.[A-Za-z0-9]+")
+_URL = re.compile(r"https?://\S+")
+# 要点を取らないセクション（条件の行と、回答・経過の記録）
+_NOT_POINTS = (issue_sections.HEADING, HEADING, leftover.PROGRESS_SECTION, FIXES)
+# 要点を取る見出し（なぜ変えたか・何が変わるか・何をしたいか）。どれも無ければ本文の全体から取る
+_WANTED = ("なぜ", "変わ", "理由", "何をしたいか", "概要")
+# 要点にしない行: PR の本文の Issue への参照・付記・署名・表・コメント
+_SKIP = re.compile(r"^(Issue|Closes|Fixes|Resolves|Refs|Docs|Mode|Caused-by):|^🤖|^<!--|^\||^>")
+_MARK = re.compile(r"^(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?")
+# 設計の PR の URL（リポジトリと番号）
+_PULL = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)")
 
 Key = tuple[int, str]
 
@@ -74,37 +95,122 @@ def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Any]) -> list[
     return [(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w) if (w["issue"], c["text"]) not in done]
 
 
-def decision_question(main: str, number: int, link: str, condition: str) -> dict[str, Any]:
-    """Issue `number` の決めること `condition` を聞く質問（`ask.schema.json` の `question` の、ID と状態の前まで）。"""
+class Design(NamedTuple):
+    """承認する設計の PR。`files` は PR が変えて残っている（消していない）ファイル、`head` は PR の先頭のコミット。"""
+
+    url: str
+    title: str
+    body: str
+    head: str
+    files: tuple[str, ...]
+
+
+class Facts(NamedTuple):
+    """質問の文を組む材料。`title`・`body` は Issue の題と本文、`reason` はレフェリーが上げたときの理由、`design` は設計の PR
+    （設計の承認でなければ・読めなければ None）、`unread` は設計の PR を読めなかった理由。読めなかったものは空か None で渡す。"""
+
+    title: str = ""
+    body: str = ""
+    reason: Optional[str] = None
+    design: Optional[Design] = None
+    unread: str = ""
+
+
+def design_url(condition: str, link: str) -> Optional[str]:
+    """決めることの行 `condition` が設計の承認（`decide: 設計の承認: <PR>`・古い形）なら、設計の PR の URL。ほかは None（#6490）。"""
+    found = start_conditions.condition_of(f"- {condition}")
+    return None if found is None or "design" not in found else design_gate.link_of(found["design"], link)
+
+
+def pull_of(url: str) -> Optional[tuple[str, int]]:
+    """PR の URL のリポジトリ（owner/repo）と番号。PR の URL でなければ None。"""
+    found = _PULL.match(url)
+    return None if found is None else (found["repo"], int(found["number"]))
+
+
+def decision_question(main: str, number: int, link: str, condition: str, facts: Facts = Facts()) -> dict[str, Any]:
+    """Issue `number` の決めること `condition` を聞く質問（`ask.schema.json` の `question` の、ID と状態の前まで）。
+    人が読んで判断できるよう、決めることは Issue の題で書き、URL と行の文はリンクと根拠へ回す。どの欄も同じ文を重ねない（#6563）。"""
     what = condition.split(":", 1)[1].strip()
+    named = f"#{number}『{facts.title}』" if facts.title else f"#{number}"
+    pull = design_url(condition, link)
+    links = [window.make_link("issue", link, f"Issue #{number}")]
+    if pull is not None:
+        question, blocked, options = f"{named}の設計を承認するか", f"承認するまで #{number} は作り始めない", OPTIONS
+        points = _design_points(facts.design, facts.unread)
+        links += _design_links(pull, facts.design)
+    else:
+        question = f"{named}について決める: {' '.join(_URL.sub('', what).split())}"
+        blocked, options = f"決まるまで #{number} は作業を始めない", OTHER_OPTIONS
+        points = points_of(facts.body) or [f"#{number} の本文に要点として読める文が無い"]
+        links += [window.make_link(_link_kind(u), u, u.rsplit("/", 1)[-1] or u) for u in dict.fromkeys(_URL.findall(what))]
     return {
         "source": SOURCE,
-        "question": f"#{number}: {what}",
-        "blocked": f"#{number} は、本文の `{HEADING}` のこの行が決まるまで流れない",
-        "findings": [f"#{number} の本文の `{HEADING}` に `{condition}` が残っている"],
+        "question": question,
+        "blocked": blocked,
+        "findings": points,
         "evidence": [
             issue_evidence(link, "決めることを書いた Issue", condition),
-            *_design_evidence(link, condition),
+            *([] if pull is None else [issue_evidence(pull, "承認する設計の PR", what)]),
             *_file_evidence(what, Path(main)),
         ],
-        "options": [dict(o) for o in OPTIONS],
-        "recommendation": {"option": APPROVE, "reason": "スクリプトは中身を判断しない。根拠を読み、直す所が無ければ承認する"},
+        "options": [dict(o) for o in options],
+        "recommendation": {"option": APPROVE, "reason": facts.reason or NO_REASON},
+        "links": links,
         DECIDE: {"issue": number, CONDITION: condition},
     }
+
+
+def _link_kind(url: str) -> str:
+    """決めることの文が挙げた URL のリンクの種類（PR・Issue・ほかは文書）。"""
+    return "pr" if "/pull/" in url else "issue" if "/issues/" in url else "doc"
+
+
+def _design_points(design: Optional[Design], unread: str) -> list[str]:
+    """設計の PR の本文の要点（`POINTS` つまで）。読めなければ（理由 `unread`）・要点が無ければ、そう書いた 1 文。"""
+    if design is None:
+        return [f"設計の PR を読めなかった（{unread or '理由は不明'}）。リンクから PR を開いて読む"]
+    return points_of(design.body) or ["設計の PR の本文に要点として読める文が無い"]
+
+
+def _design_links(pull: str, design: Optional[Design]) -> list[dict[str, str]]:
+    """設計の PR と、PR が変えて残っている設計書（PR の先頭のコミットのファイル）へのリンク。"""
+    got = pull_of(pull)
+    title = "設計の PR" + (f" #{got[1]}" if got is not None else "") + (f" {design.title}" if design is not None and design.title else "")
+    out = [window.make_link("pr", pull, title)]
+    if design is None or got is None:
+        return out
+    docs = [p for p in design.files if _is_design_doc(p)]
+    base = f"https://github.com/{got[0]}/blob/{design.head}"
+    return [*out, *(window.make_link("doc", f"{base}/{quote(p)}", p) for p in docs)]
+
+
+def _is_design_doc(path: str) -> bool:
+    """設計書か（`issues/<番号>/design*.md`・詳細設計書・`docs/` の下の Markdown）。"""
+    return issue_paths.is_design_or_detail(path) or (path.startswith("docs/") and path.endswith(".md"))
+
+
+def points_of(text: str) -> list[str]:
+    """本文 `text` の要点（`POINTS` つまで・重ねない）。「なぜ」「変わる」などの見出しの下から取り、そうした見出しが無ければ本文の全体から取る。
+    見出し・コードの囲み・表・Issue への参照・署名と、条件と経過のセクション（受け入れ条件・着手の条件・進行・直す所）は要点にしない。"""
+    sections: list[tuple[str, list[str]]] = [("", [])]
+    fenced = False
+    for raw in text.replace("\r\n", "\n").splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            fenced = not fenced
+        elif line.startswith("#") and not fenced:
+            sections.append((line.lstrip("#").strip(), []))
+        elif line and not fenced and _SKIP.search(line) is None:
+            sections[-1][1].append(_MARK.sub("", line))
+    chosen = [lines for heading, lines in sections if any(w in heading for w in _WANTED)]
+    chosen = chosen or [lines for heading, lines in sections if f"## {heading}" not in _NOT_POINTS]
+    return list(dict.fromkeys(line for lines in chosen for line in lines if line))[:POINTS]
 
 
 def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
     """質問の根拠の Issue 1 つ（`ask.schema.json` の `evidence`。抜粋は渡した文で、切らず伏せない）。"""
     return {"kind": "issue", "ref": link, "url": link, "note": note, "excerpt": excerpt, "clipped": False, "redacted": False}
-
-
-def _design_evidence(link: str, condition: str) -> list[dict[str, Any]]:
-    """設計の承認（`decide: 設計の承認: <PR>`）なら、承認する設計の PR へのリンク。ほかの決めることは空（#6490）。"""
-    found = start_conditions.condition_of(f"- {condition}")
-    if found is None or "design" not in found:
-        return []
-    url = design_gate.link_of(found["design"], link)
-    return [issue_evidence(url, "承認する設計の PR", found["text"])]
 
 
 def _file_evidence(text: str, main: Path) -> list[dict[str, Any]]:

@@ -13,6 +13,7 @@ from ndf.domains.ask import cli as ask_cli
 from ndf.domains.ask import store
 from ndf.domains.queue import decisions, notices, observe, plan, referee, settle, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
+from ndf.domains.queue import world as world_mod
 
 from ndf.domains.run import start_conditions
 
@@ -47,8 +48,11 @@ class World(Fake):
     def unlabel_waiting(self, main: str, number: int) -> None:
         self.calls.append(("unlabel", number))
 
-    def ask_decision(self, main: str, number: int, condition: str) -> None:
-        decisions.keep_decision(main, decisions.decision_question(main, number, self.issues.link(number), condition))
+    design: Optional[decisions.Design] = None
+
+    def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:
+        facts = decisions.Facts("キーの登録の画面", self.issues.body(number), reason, self.design)
+        decisions.keep_decision(main, decisions.decision_question(main, number, self.issues.link(number), condition, facts))
 
     def apply_decision(self, main: str, question: dict[str, Any]) -> dict[str, Any]:
         return decisions.apply_answer(question, self.issues)
@@ -276,3 +280,141 @@ def test_設計を承認すると受け入れ条件と着手の条件の両方�
     assert "- [x] decide: 設計の承認: <この設計の PR の URL>（承認する: オーナー・" in body
     assert f"- [x] {DESIGN}（承認する: オーナー・" in body and "- [ ] 画面でキーを登録できる" in body
     assert (entry[shape.WAITS], entry["queue"]) == ([], [123])
+
+
+# 設計の PR の本文（`ndf run` が AI の summary から組む形）。要点は「なぜ」「変わる」の見出しの下から取る（#6563）
+DESIGN_BODY = """Issue: https://github.com/o/r/issues/123
+
+## なぜ変えたか
+
+- キーを画面で登録できず、毎回ファイルを書いている
+- 書き間違いで起動が落ちる
+
+## 何が変わるか
+
+- 画面にキーの登録の欄を足す
+- 登録したキーは暗号化して置く
+- 古いファイルのキーは読み続ける
+- キーの一覧を画面に出す
+
+## 何を確かめたか
+
+- test_キーを登録できる
+
+Closes #123
+"""
+DESIGN_PR = decisions.Design(
+    "https://github.com/o/r/pull/12", "キーの登録の設計", DESIGN_BODY, "abc123", ("issues/123/design.md", "src/app.py")
+)
+
+
+def _design_question(main: Path, reason: Optional[str] = "指針と MVV で決まらない") -> dict[str, Any]:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    world.design = DESIGN_PR
+    world.ask_decision(str(main), 123, DESIGN, reason)
+    (asked,) = decisions.asked(str(main)).values()
+    return asked
+
+
+def _shown(asked: dict[str, Any]) -> list[str]:
+    """人が読む欄の文（決めること・なぜ聞くか・分かったこと・選択肢の説明・推す理由）。"""
+    changes = [o["changes"] for o in asked["options"]]
+    return [asked["question"], asked["blocked"], *asked["findings"], *changes, asked["recommendation"]["reason"]]
+
+
+def test_設計の承認の質問は_Issue_の題で決めることを書き_URL_と行の文を出さない(main: Path) -> None:
+    asked = _design_question(main)
+    assert asked["question"] == "#123『キーの登録の画面』の設計を承認するか"
+    assert "https://" not in asked["question"] and "decide:" not in asked["question"]
+
+
+def test_設計の承認の質問は_PR_の本文の要点を_5_つまでと_PR_Issue_設計書へのリンクを持つ(main: Path) -> None:
+    asked = _design_question(main)
+    assert asked["findings"] == [
+        "キーを画面で登録できず、毎回ファイルを書いている",
+        "書き間違いで起動が落ちる",
+        "画面にキーの登録の欄を足す",
+        "登録したキーは暗号化して置く",
+        "古いファイルのキーは読み続ける",
+    ]
+    assert [(link["kind"], link["url"]) for link in asked["links"]] == [
+        ("issue", "https://github.com/o/r/issues/123"),
+        ("pr", "https://github.com/o/r/pull/12"),
+        ("doc", "https://github.com/o/r/blob/abc123/issues/123/design.md"),  # PR の先頭のコミットにある設計書だけ
+    ]
+
+
+def test_設計の_PR_を読めなければ_読めなかった理由を分かったことに書き_PR_と_Issue_のリンクで出す(main: Path) -> None:
+    question = decisions.decision_question(
+        str(main), 123, "https://github.com/o/r/issues/123", DESIGN, decisions.Facts("題", "", None, None, "HTTP 404")
+    )
+    assert question["findings"] == ["設計の PR を読めなかった（HTTP 404）。リンクから PR を開いて読む"]
+    assert [link["kind"] for link in question["links"]] == ["issue", "pr"]
+
+
+def test_選択肢の説明は選ぶと起きることを書き_見出しとコマンドの引数を出さず_名前は変えない(main: Path) -> None:
+    for asked in (_design_question(main), decisions.decision_question(str(main), 123, "https://github.com/o/r/issues/123", DECIDE)):
+        assert [o["label"] for o in asked["options"]] == [decisions.APPROVE, decisions.CHANGE, decisions.DROP]
+        for option in asked["options"]:
+            assert "##" not in option["changes"] and "--" not in option["changes"] and "`" not in option["changes"]
+    assert [o["changes"] for o in _design_question(main)["options"]] == [
+        "この設計で作り始める",
+        "書いた点を直した設計をもう一度出す",
+        "この Issue を閉じ、作らない",
+    ]
+
+
+def test_推す理由はレフェリーが上げた理由で_無ければ推す理由が無いと書く(main: Path) -> None:
+    assert _design_question(main)["recommendation"] == {"option": decisions.APPROVE, "reason": "指針と MVV で決まらない"}
+    question = decisions.decision_question(str(main), 123, "https://github.com/o/r/issues/123", DECIDE)
+    assert question["recommendation"]["reason"] == decisions.NO_REASON
+
+
+def test_同じ文を_2_つの欄に書かない(main: Path) -> None:
+    shown = _shown(_design_question(main))
+    assert len(shown) == len(set(shown))
+    _cycle(World(), main)
+    other = [q for q in decisions.asked(str(main)).values() if q["decide"]["condition"] == DECIDE][0]
+    shown = _shown(other)
+    assert len(shown) == len(set(shown)) and not [text for text in shown if "decide:" in text]
+    assert other["findings"] == ["本文"]  # 着手の条件のセクションの行は要点にしない
+    assert other["question"] == "#123『キーの登録の画面』について決める: オーナーが docs/design.md の設計を承認する"
+
+
+class _Hub:
+    """設計の PR #12 を返す GitHub の偽物。変えたファイルのうち 1 つは消したもの。"""
+
+    repo = "o/r"
+
+    def pull(self, number: int) -> Any:
+        return type("P", (), {"title": "キーの登録の設計", "body": DESIGN_BODY, "head_sha": "abc123"})()
+
+    def rest(self, method: str, path: str, params: Any = None) -> list[dict[str, str]]:
+        assert path == "/repos/o/r/pulls/12/files"
+        return [
+            {"filename": "issues/123/design.md", "status": "added"},
+            {"filename": "docs/old.md", "status": "removed"},
+            {"filename": "docs/guide.md", "status": "modified"},
+        ]
+
+
+class _Tracker(Issues):
+    def issue_facts(self, numbers: Any) -> list[dict[str, Any]]:
+        return [{"issue": n, "title": "キーの登録の画面", "closed": False, "blocked_by": []} for n in numbers]
+
+
+def test_外の口は設計の_PR_の本文と消していない設計書を読み_レフェリーの理由と一緒に質問にする(
+    main: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_issues", lambda _main: _Tracker(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n"))
+    monkeypatch.setattr(world_mod.github, "client", lambda: None)
+    monkeypatch.setattr(world_mod.github, "GitHub", lambda repo, api: _Hub())
+    world.ask_decision(str(main), 123, DESIGN, "設計の承認は人が決める")
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["question"] == "#123『キーの登録の画面』の設計を承認するか"
+    assert [link["url"] for link in asked["links"] if link["kind"] == "doc"] == [
+        "https://github.com/o/r/blob/abc123/issues/123/design.md",
+        "https://github.com/o/r/blob/abc123/docs/guide.md",
+    ]
+    assert asked["recommendation"]["reason"] == "設計の承認は人が決める" and len(asked["findings"]) == 5
