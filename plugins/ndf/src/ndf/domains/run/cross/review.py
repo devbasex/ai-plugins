@@ -25,6 +25,7 @@ from ndf.contracts import limits, result
 from ndf.core.converge import oscillation
 from ndf.domains.run.cross import seats, work
 from ndf.domains.run.spend import Spend
+from ndf.domains.worktree import sweep
 
 TOOL = cli.tool_of(__name__)
 MAX_ROUNDS = "cross-review.max-rounds"
@@ -78,7 +79,7 @@ def run(main: Path, number: int, reviewers: Sequence[str], max_rounds: int) -> d
     """PR `number` のラウンドを回し、結果 JSON を返す。"""
     pull = work.pull(main, number)
     chosen = seats.choose(main, reviewers)
-    name = f"review-pr-{number}"
+    name = sweep.review_name(number)
     logs = work.logs(main, name)
     handled: list[dict[str, Any]] = []
     rows, used, warnings = [], Spend(), []

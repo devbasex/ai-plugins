@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
+from ndf.core import places
 from ndf.domains.worktree import create, sweep, sweep_decide, trash
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -23,11 +24,14 @@ def _idle(branch: str) -> bool:
 
 
 class FakeHub:
-    def __init__(self, pulls: dict[str, list[Pull]]) -> None:
-        self.pulls = pulls
+    def __init__(self, by_head: dict[str, list[Pull]], by_number: Optional[dict[int, Pull]] = None) -> None:
+        self.by_head, self.by_number = by_head, by_number or {}
 
     def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]:
-        return {b: self.pulls[b] if b in self.pulls else [] for b in branches}
+        return {b: self.by_head[b] if b in self.by_head else [] for b in branches}
+
+    def pulls(self, numbers: Iterable[int]) -> dict[int, Optional[Pull]]:
+        return {n: self.by_number.get(n) for n in numbers}
 
 
 def _pushed(main_repo: Path, run_git: Callable, branch: str) -> tuple[Path, str]:
@@ -105,3 +109,21 @@ def test_判断は_PR_の状態と閉じた日数で決まる() -> None:
     assert sweep_decide.verdict([state("closed", False, _closed(14))], NOW) == sweep_decide.CLOSED
     assert sweep_decide.verdict([state("closed", False, _closed(13))], NOW) == sweep_decide.RECENT
     assert sweep_decide.verdict([state("closed", False, "")], NOW) == sweep_decide.RECENT
+
+
+def test_閉じた_PR_の_cross_review_の記録を消し_開いている_PR_の分は残す(main_repo: Path) -> None:
+    base = places.prepare("cross-work", main_repo)
+    folders = {n: base / f"{sweep.review_name(n)}-logs" for n in (7, 8, 9, 10)}
+    for folder in folders.values():
+        folder.mkdir()
+        (folder / "round-1.diff").write_text("x", encoding="utf-8")
+    hub = FakeHub({}, {
+        7: _pull(7, "feat/x", "", True, _closed(1)),
+        8: _pull(8, "feat/y", "", False, _closed(1)),
+        9: Pull(9, "open", False, "", "feat/z", "develop", "", "clean", "u", "MEMBER"),
+    })  # fmt: skip
+
+    rec = sweep.sweep(main_repo, hub, _idle, now=NOW)
+
+    assert [n for n, f in folders.items() if f.exists()] == [9, 10]  # 開いている PR と、読めない番号の分は残す
+    assert sorted(i["name"] for i in rec.items if i["kind"] == sweep.CROSS_LOGS) == ["review-pr-7-logs", "review-pr-8-logs"]

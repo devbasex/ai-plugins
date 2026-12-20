@@ -13,28 +13,43 @@
 4. マージせずに閉じた PR のブランチは、リモートのブランチも消す（GitHub の Restore branch で戻せる。リモートの HEAD が PR の head と
    違えば戻せないので残す）
 5. 退避元のブランチがリリースに入った退避先を消す（`trash.sweep`。リリースは本番ブランチから届く最新のタグ、タグが無ければ本番ブランチ）
+6. 閉じた（マージした・マージせずに閉じた）PR の cross-review の記録のフォルダ（`cross-work` の下の `review-pr-<番号>-logs`）を消す（#6634）。
+   開いている PR の分は、止まった後の調べに使えるよう残す
 """
 
 from __future__ import annotations
 
 import os
+import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import Pull
+from ndf.core import places
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.worktree import mainlock, merged, ndf_settings, outcomes, sweep_decide, trash
 
 # 結果の items の kind
-BRANCH, REMOTE, TRASH = "branch", "remote_branch", "trash"
+BRANCH, REMOTE, TRASH, CROSS_LOGS = "branch", "remote_branch", "trash", "cross_logs"
+# cross-review の作業の名前（worktree と記録のフォルダ `<名前>-logs` の名前。保存先は `cross-work`）
+REVIEW_NAME = "review-pr-{number}"
+REVIEW_LOGS = re.compile(r"review-pr-(\d+)-logs")
 
 
 class PullReader(Protocol):
     """head のブランチごとの PR を読むもの（`adapters.github.GitHub` が満たす。テストは差し替える）。"""
 
     def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]: ...
+
+    def pulls(self, numbers: Iterable[int]) -> dict[int, Optional[Pull]]: ...
+
+
+def review_name(number: int) -> str:
+    """PR `number` の cross-review の作業の名前。"""
+    return REVIEW_NAME.format(number=number)
 
 
 def strategy_or_none(main_dir: Path) -> Optional[Strategy]:
@@ -118,6 +133,18 @@ def _release_ref(main: Git, strategy: Optional[Strategy], remote: str) -> Option
     return tag.stdout.strip() if tag.returncode == 0 and tag.stdout.strip() else ref
 
 
+def _drop_review_logs(main_dir: Path, hub: PullReader, rec: merged.Record) -> None:
+    """閉じた PR の cross-review の記録のフォルダを消す。PR が無い番号は消さない（読めなかったものを閉じたとみなさない）。"""
+    base = places.resolve("cross-work", main_dir)
+    folders = {int(m[1]): p for p in base.iterdir() if p.is_dir() and (m := REVIEW_LOGS.fullmatch(p.name))} if base.is_dir() else {}
+    if not folders:
+        return
+    for number, pull in hub.pulls(list(folders)).items():
+        if pull is not None and pull.state == "closed":
+            shutil.rmtree(folders[number], ignore_errors=True)
+            rec.add(CROSS_LOGS, folders[number].name, outcomes.REMOVED, f"PR #{number} が閉じた")
+
+
 def sweep(
     main_dir: Path, hub: PullReader, in_use: Callable[[str], bool], cwd: Optional[Path] = None, now: Optional[datetime] = None
 ) -> merged.Record:
@@ -145,6 +172,7 @@ def sweep(
         ref = _release_ref(main, strategy, remote)
         for name in trash.sweep(main, ref) if ref is not None else []:
             rec.add(TRASH, name, outcomes.REMOVED, f"退避元のブランチが {ref} に入った")
+        _drop_review_logs(main_dir, hub, rec)
     return rec
 
 

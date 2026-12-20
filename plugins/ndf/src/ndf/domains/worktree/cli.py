@@ -202,11 +202,13 @@ def _sweep(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
         ("branch", outcomes.DELETED),
         (sweep.REMOTE, outcomes.DELETED),
         (sweep.TRASH, outcomes.REMOVED),
+        (sweep.CROSS_LOGS, outcomes.REMOVED),
     )
     metrics = {f"{kind}:{word}": rec.count(kind, word) for kind, word in counted}
     warnings = sweep.kept_notes(rec)  # 消さずに残したもの（未コミットの変更・push していないコミットなど）を知らせる
     summary = (f"worktree {metrics['worktree:removed']} 件・ブランチ {metrics['branch:deleted']} 件・リモートのブランチ "
-               f"{metrics[sweep.REMOTE + ':deleted']} 件・退避先 {metrics[sweep.TRASH + ':removed']} 件を消した（残して知らせる {len(warnings)} 件）")  # fmt: skip
+               f"{metrics[sweep.REMOTE + ':deleted']} 件・退避先 {metrics[sweep.TRASH + ':removed']} 件・cross-review の記録 "
+               f"{metrics[sweep.CROSS_LOGS + ':removed']} 件を消した（残して知らせる {len(warnings)} 件）")  # fmt: skip
     return result.result(TOOL, result.OK, summary, rec.items, {**metrics, "kept": len(warnings)}, warnings=warnings)
 
 
