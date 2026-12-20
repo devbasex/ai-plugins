@@ -45,8 +45,9 @@ def _put(path: Path, data: dict[str, Any]) -> None:
         ("resume", None, talk_form_decide.Form("fresh")),
         ("fresh", KEY, talk_form_decide.Form("fresh")),  # 作ってある形はそのまま
         ("resume", KEY, talk_form_decide.Form("resume")),
-        ("ab", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
-        ("ab", "supervisor:o/r:judge", talk_form_decide.Form("fresh", "unbuilt")),
+        ("keep", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
+        ("keep", "supervisor:o/r:judge", talk_form_decide.Form("fresh", "unbuilt")),
+        ("ab", KEY, talk_form_decide.Form("fresh", None, "fresh")),  # A/B テストで群が渡されていなければ fresh の群（#6567）
     ],
 )
 def test_形は会話のキーと設定の値で決まる(setting: str, key: Optional[str], expected: talk_form_decide.Form) -> None:
@@ -60,8 +61,9 @@ def test_会話のキーは_Issue_ごとと判断のリポジトリごとで_形
     assert talk_form_decide.setting_key("supervisor:o/r:judge") == "queue.judge_talk"
 
 
-def test_作ってある形ごとに口があり_設定のスキーマの選べる値と同じ() -> None:
-    assert set(ai.CALLERS) == set(talk_form_decide.FORMS)
+def test_作ってある形ごとに口があり_設定のスキーマの選べる値は形と_ab_である() -> None:
+    assert set(ai.CALLERS) == set(talk_form_decide.ARMS)
+    assert talk_form_decide.FORMS == (*talk_form_decide.ARMS, talk_form_decide.AB)
     for key in ("run.talk", "queue.judge_talk"):
         found = settings.definition(key)
         assert (found.schema["enum"], found.schema["default"]) == (list(talk_form_decide.FORMS), "fresh")
@@ -122,7 +124,7 @@ def test_設定を書かなければ_会話のキーがあっても起動の引�
 
 
 def test_まだ作っていない形を設定に書くと_使える値を添えて断り_AI_を呼ばない(repo: Path) -> None:
-    _put(repo / ".ndf/settings.json", {"run": {"talk": "ab"}})
+    _put(repo / ".ndf/settings.json", {"run": {"talk": "keep"}})
     outside = Fake(repo)
     data = drive(repo, outside)
     assert data["status"] == "stopped" and "run.talk" in data["reason"] and "選べる値は fresh" in data["reason"]
@@ -130,7 +132,7 @@ def test_まだ作っていない形を設定に書くと_使える値を添え�
 
 
 def test_所有PC_に判断の形を書いても_まだ作っていない形なら使える値を添えて断る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _put(Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json", {"queue": {"judge_talk": "ab"}})
+    _put(Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json", {"queue": {"judge_talk": "keep"}})
     _swap(monkeypatch, _reply(GOOD), None)
     with pytest.raises(settings.SettingsError, match="選べる値は fresh"):
         ai.call_talk("q", repo, 60, ANSWER_SCHEMA, ai.Launch(None, "Read", talk="supervisor:o/r:judge"))

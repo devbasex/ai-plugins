@@ -58,6 +58,7 @@ from ndf.domains.queue.failures import count_failure, forget_user_stops, release
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
+    AB_STOPS,
     AGAIN,
     APPROVALS,
     BASE_LOOSE,
@@ -600,6 +601,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
     entry[TALK_CALLS] = talks.swept(entry[TALK_CALLS])  # 残す期間を過ぎた判断の会話の記録を消す（#6565）
+    with _keep_previous("A/B テストの群の集計を読めない"):
+        entry[AB_STOPS] = world.ab_stops(main)  # 途中でやめた群（知らせに出す。#6567）
     _observe_release(world, main, entry)
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)

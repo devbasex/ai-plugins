@@ -2,7 +2,8 @@
 
 判断の関数はファイルも通信も使わず、組み合わせを表でテストする（作ってある形の一覧だけは、読み込むときに設定のスキーマから読む）。設計は docs/ndf/detail/secretary.md の「共通の口」。
 今作ってある形は `fresh`（呼び出しのたびに新しい `claude -p`）と `resume`（前の会話を `claude -p --resume` で続ける。#6565）と
-`secretary`（tmux に常駐する対話の Claude に任せる。#6566）で、`ab` は後の Issue で足す。
+`secretary`（tmux に常駐する対話の Claude に任せる。#6566）で、`ab`（A/B テスト。#6567）は呼び出しに渡された群（`arm`）の形を
+設定の値として読む。群が渡されていなければ `fresh` にする。群の割り当ては `ab_decide` が決める。
 
 | 会話のキー | 設定の値 | セクレタリーを使えるか（`Ready`） | 形 | 替えた理由（`fallback`） |
 | --- | --- | --- | --- | --- |
@@ -38,13 +39,16 @@ from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import settings
 
-# 作ってある形。SSOT は設定のスキーマの `run.talk` の選べる値（`queue.judge_talk` も同じ値を持つ）
+# 設定の選べる値。SSOT は設定のスキーマの `run.talk` の選べる値（`queue.judge_talk` も同じ値を持つ）
 FORMS: tuple[str, ...] = tuple(settings.definition("run.talk").schema["enum"])
 # 会話の対応（`talks`）のスキーマ
 TALKS_SCHEMA = "schemas/talks.schema.json"
 # 今の形（呼び出しのたびに新しい `claude -p` を起動する）と、続ける会話（同じ会話のキーの 2 回目からは
 # `claude -p --resume <会話の ID>` で続ける。#6565）と、セクレタリー（tmux に常駐する対話の Claude。#6566）
-FRESH, RESUME, SECRETARY = FORMS
+# 最後の値 `ab` は形でなく、A/B テストで群（`ARMS`）の形を割り当てる設定の値（#6567）
+FRESH, RESUME, SECRETARY, AB = FORMS
+# A/B テストの群（作ってある 3 つの形）
+ARMS = (FRESH, RESUME, SECRETARY)
 # 今の形で呼んだ理由（`fallback`。SSOT は会話の対応のスキーマの選べる値）: 選んだ形をまだ作っていない・セクレタリーを使えない
 # （tmux か中継が無い・CI の中、信頼していないリポジトリ、API キーしか無い、同じ会話のキーで落ちた回数が上限に達した。#6566）
 _FALLBACKS = contracts.load_schema(TALKS_SCHEMA)["$defs"]["talks"]["items"]["properties"]["calls"]["items"]["properties"]["fallback"][
@@ -80,18 +84,22 @@ class Ready(NamedTuple):
 
 
 class Form(NamedTuple):
-    """呼ぶ形と、今の形から替えた理由（替えていなければ None）。"""
+    """呼ぶ形と、今の形から替えた理由（替えていなければ None）と、A/B テストの群（設定が `ab` でなければ None。#6567）。"""
 
     form: str
     fallback: Optional[str] = None
+    arm: Optional[str] = None
 
 
-def decide(setting: str, key: Optional[str], ready: Optional[Ready] = None) -> Form:
+def decide(setting: str, key: Optional[str], ready: Optional[Ready] = None, arm: Optional[str] = None) -> Form:
     """設定の値 `setting` と会話のキー `key`（None なら会話を続けない呼び出し）から、呼ぶ形を決める。
 
-    `ready` はセクレタリーを使えるかの事実で、設定が `secretary` のときだけ読む（無ければ使えない）。"""
+    `ready` はセクレタリーを使えるかの事実で、形が `secretary` のときだけ読む（無ければ使えない）。
+    `arm` は A/B テストの群で、設定が `ab` のときだけ読み、群の形を設定の値として決める（無ければ `fresh`）。"""
     if key is None:
         return Form(FRESH)
+    if setting == AB:
+        return decide(chosen_form(setting, arm), key, ready)._replace(arm=chosen_form(setting, arm))
     if setting not in FORMS:
         return Form(FRESH, UNBUILT)
     if setting == SECRETARY:
@@ -99,6 +107,11 @@ def decide(setting: str, key: Optional[str], ready: Optional[Ready] = None) -> F
         if blocked is not None:
             return Form(FRESH, blocked)
     return Form(setting)
+
+
+def chosen_form(setting: str, arm: Optional[str]) -> str:
+    """設定の値 `setting` が選ぶ形。`ab` なら群 `arm` の形（群が無ければ `fresh`）、ほかは設定の値のまま（#6567）。"""
+    return (arm or FRESH) if setting == AB else setting
 
 
 def unusable(ready: Optional[Ready]) -> Optional[str]:

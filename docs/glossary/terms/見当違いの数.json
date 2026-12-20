@@ -1,0 +1,7 @@
+{
+  "term": "見当違いの数",
+  "context": "ndf-workflow",
+  "meaning": "A/B テストで群を比べる数の 1 つ。Issue ごとの、レビューの `critical`・`major` の指摘の数と、失敗を直した回数（`repairs`）の和。`ndf run --report` の `wrong`",
+  "code": "wrong",
+  "source": "docs/ndf/detail/run-report.md"
+}
