@@ -290,6 +290,8 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
         out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc))
     if state == flow.WAITING:
         out["approval"] = data["approval"]
+    if state == flow.STOPPED:  # 閉じた後に片付けが残るかを見分ける（#6671）
+        out["merged"] = pr_merged(data)
     if state == flow.USER_STOP:  # 止める求めを書いた側（#6397）
         out["halted_by"] = data.get("halted_by")
     if state == flow.PARTIAL:
@@ -346,30 +348,34 @@ def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]
     return out
 
 
-# 「AI が何も変えなかった」で止まった後に Issue が閉じた（`ndf supervisor` か人が、作るものが残っていないと判断した）。
-# 済みで、人の対処は必要ない（#6392）
+# 止まった後に Issue が閉じた（`ndf supervisor` か人が、作るものが残っていないと判断した）。止まりの理由によらない。
+# 済みで、人の対処は必要ない（#6392・#6671）
 CLOSED_AFTER_STOP = "closed_after_stop"
 
 
-def no_change_stops(items: Sequence[Mapping[str, Any]]) -> list[int]:
-    """「AI が何も変えなかった」（止まりの記録の `stops.NO_CHANGE_KIND`）で止まったままの Issue の番号。閉じたかを読む相手。
-    止まりの記録の理由が今の停止理由と違う（前の回の記録）ものは入れない。"""
-    return [
-        int(i["name"][1:])
-        for i in items
-        if i["result"] == flow.STOPPED and "stop" in i and i["stop"]["kind"] == stops.NO_CHANGE_KIND and i["stop"]["detail"] == i["reason"]
-    ]
+def pr_merged(data: Mapping[str, Any]) -> bool:
+    """記録 `data` の Issue の PR を、マージの工程が通してマージしたか。どの工程の定義も、マージの工程の id は実装の名前
+    （`queue_slot.FREEING`）と同じで、`lead_until` に置く。"""
+    return any(t["step"] == queue_slot.FREEING and t["ok"] for t in data["times"] if t["end"])
+
+
+def stopped_issues(items: Sequence[Mapping[str, Any]]) -> list[int]:
+    """止まった（`flow.STOPPED`）ままの Issue の番号。止まりの理由によらない。閉じたかを読む相手（#6671）。"""
+    return [int(i["name"][1:]) for i in items if i["result"] == flow.STOPPED]
 
 
 def close_settled(items: Sequence[Mapping[str, Any]], closed: Collection[int]) -> list[dict[str, Any]]:
-    """`no_change_stops` の Issue のうち閉じた `closed` の行を、止まりでなく済み（`CLOSED_AFTER_STOP`）にする。理由に前の停止理由を残す。"""
-    settled = set(closed) & set(no_change_stops(items))
-    return [
-        {**i, "result": CLOSED_AFTER_STOP, "reason": f"止まった後に Issue が閉じた（前の停止理由: {i['reason']}）"}
-        if int(i["name"][1:]) in settled
-        else dict(i)
-        for i in items
-    ]
+    """止まった Issue のうち閉じた `closed` の行を、止まりでなく済み（`CLOSED_AFTER_STOP`）にする。理由に前の停止理由を残す。
+    PR をマージした後に止まった行は、`ndf run` の片付け（作業場所・ブランチ・ロックのラベル）が残ることも理由に書く（#6671）。"""
+    settled = set(closed) & set(stopped_issues(items))
+    return [_closed_after_stop(i) if int(i["name"][1:]) in settled else dict(i) for i in items]
+
+
+def _closed_after_stop(item: Mapping[str, Any]) -> dict[str, Any]:
+    reason = f"止まった後に Issue が閉じた（前の停止理由: {item['reason']}）"
+    if item.get("merged"):
+        reason += f"。PR はマージ済みで、作業場所・ブランチ・ロックのラベルの片付けが残る（ndf run {item['name'][1:]} で片付ける）"
+    return {**item, "result": CLOSED_AFTER_STOP, "reason": reason}
 
 
 def _queued_row(row: Optional[Mapping[str, Any]], number: int, place: int, note: Mapping[str, Any]) -> dict[str, Any]:
