@@ -47,6 +47,7 @@ from ndf.domains.queue import (
     concurrency,
     discover,
     events,
+    filed,
     history,
     priority,
     queue_order,
@@ -314,6 +315,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         stocktake.observe(world, state, main, entry)
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
+        filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
         events.note_ended(state, main, before)
         history.write_ended(_ctx["folder"], main, entry)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す

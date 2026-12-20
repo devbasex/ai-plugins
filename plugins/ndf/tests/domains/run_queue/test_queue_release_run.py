@@ -356,6 +356,10 @@ def test_起動した版上げの出力から結果を読み_計画のプロセ�
     emit = "import json; print(json.dumps({'status': %r, 'summary': '要約', 'metrics': %r}))"
     for code, want in (
         (emit % ("ok", {"release": {"version": "1.2.4"}}), {"state": "done"}),
+        (  # 負債のリファクタリングの Issue を起票した版上げは、その URL を添える（#6683）
+            emit % ("ok", {"release": {"version": "1.2.4", "debt": {"issue": "https://github.com/o/r/issues/77"}}}),
+            {"state": "done", "filed": "https://github.com/o/r/issues/77"},
+        ),
         (emit % ("stopped", {"release": {"approval": APPROVAL}}), {"state": "waiting", "approval": APPROVAL}),
         (emit % ("stopped", {}), {"state": "failed", "reason": "要約"}),
         (

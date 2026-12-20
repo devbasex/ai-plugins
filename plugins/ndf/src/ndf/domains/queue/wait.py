@@ -34,6 +34,7 @@ _LABELS = (
     (events.STUCK, "止まった"),
     (REPEATED, "同じ失敗が続いた（止まった Issue は reason）"),
     (events.NDF_BUG, "NDF の不具合として起票した"),
+    (events.FILED_OUTSIDE, "範囲の外に起票した（理由は reason）"),
     (events.ESCALATED, "オーガナイザーへ上げた（中身は reason）"),
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),

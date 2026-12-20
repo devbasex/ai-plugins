@@ -11,7 +11,7 @@ import pytest
 from ndf.core import places
 from ndf.domains.ask import store, verify
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import observe, verifications
+from ndf.domains.queue import observe, shape, verifications
 
 BODY = """本文
 
@@ -128,8 +128,9 @@ def test_できないは理由を残し_条件にはチェックを付けない(
 def test_サイクルは回答を_1_回だけ_Issue_へ写し_同じ回答で変え直さない(main: Path) -> None:
     question, issues = _answered(main, "期待と違う", "エラー", 1), Issues()
     verifications.change_issue(question, issues)  # 前のサイクルが Issue を変えた後、結果を残す前に止まった
-    observe.apply_verifications(World(issues), str(main))  # type: ignore[arg-type]
-    observe.apply_verifications(World(issues), str(main))  # type: ignore[arg-type]
+    entry = shape.new_entry()
+    observe.apply_verifications(World(issues), str(main), entry)  # type: ignore[arg-type]
+    observe.apply_verifications(World(issues), str(main), entry)  # type: ignore[arg-type]
     assert len(issues.filed) == 1 and issues.bodies[123].count("- 期待と違う:") == 1
     assert verifications.unapplied(str(main)) == []
 
