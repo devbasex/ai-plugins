@@ -649,6 +649,13 @@
             ],
             "description": "7 日の窓（seven_day の値を出した窓）のリセットの時刻（ISO 8601、UTC。account list。窓が無い・過ぎた・取れなかった行は null）"
           },
+          "login_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ログインの期限（ISO 8601、UTC。account list の OAuth のアカウント。読めない・再登録が必要な行は null）"
+          },
           "capacity_declared": {
             "type": "object",
             "description": "定義した 5 時間と週のクォータの大きさ（account list・capacity）"

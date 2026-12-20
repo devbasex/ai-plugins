@@ -18,7 +18,16 @@ from pathlib import Path
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.relay import account_dir, account_files, account_login, account_registry, account_relogin, cli, launch_target
+from ndf.domains.relay import (
+    account_dir,
+    account_files,
+    account_lease,
+    account_login,
+    account_registry,
+    account_relogin,
+    cli,
+    launch_target,
+)
 
 URL = "https://claude.ai/oauth/authorize?code=true&client_id=test-client&state=test-state"
 # リフレッシュトークンの期限切れで Claude Code がログインを終えた認証ファイルの形（#5238 の「今回」）
@@ -111,6 +120,67 @@ def test_5236_3_a_login_that_ended_before_the_code_says_why_and_how_to_retry(tmp
     assert got.value.kind == "refused"
     assert "ブラウザ" in text and "ndf relay account add gmail" in text and "--code" in text
     assert not account_registry.pending_dir(tmp_path, "gmail").exists()
+
+
+# ---------------------------------------------------------------- #6586: ログインの期限の前の登録し直し
+
+
+def _expiring(days: float, **more) -> dict:
+    """ログインの期限が `NOW` の `days` 日後の資格情報（MCP サーバーの認証つき）。"""
+    oauth = {**LIVE["claudeAiOauth"], "accessToken": "test-old-access", "refreshTokenExpiresAt": int((NOW + days * 86400) * 1000)}
+    return {"claudeAiOauth": oauth, "mcpOAuth": {"server": {"accessToken": "test-mcp"}}, **more}
+
+
+def _talking(store: Path, name: str) -> str:
+    """`name` で動いている会話の使用の届けを置く（オーナーはこのプロセス）。"""
+    with account_registry.locked(store, name):
+        return account_lease.new_lease(store, name, "g1")
+
+
+def test_6586_registering_again_before_the_expiry_keeps_the_running_conversation(tmp_path, login):
+    """使用中でも登録し直せる。届け・世代・設定ファイル・MCP の認証が残り、会話が起動する `claude -p` も断られない。"""
+    d = _registered(tmp_path, "main", _expiring(2))
+    _config(d, "main@example.com")
+    before = {f: (d / f).read_bytes() for f in (account_registry.ACCOUNT_FILE, account_registry.CONFIG_FILE)}
+    lease = _talking(tmp_path, "main")
+    got = _code_after_login(tmp_path, "main", login)
+    assert not got.needs_code and got.email == "main@example.com"
+    cred = json.loads((d / account_registry.CRED_FILE).read_text())
+    assert cred == {**LIVE, "mcpOAuth": {"server": {"accessToken": "test-mcp"}}}
+    assert {f: (d / f).read_bytes() for f in before} == before
+    assert (account_registry.lease_dir(tmp_path, "main") / f"{lease}.json").is_file()
+    assert account_lease.acquire(tmp_path, "main", d, "g1")  # 動いている会話の世代のまま起動できる
+    assert not account_registry.pending_dir(tmp_path, "main").exists()
+
+
+def test_6586_tokens_refreshed_while_waiting_do_not_stop_registering_again(tmp_path, login):
+    """認可を待つ間に、動いている claude がトークンを更新しても、新しいログインで置き換える。"""
+    d = _registered(tmp_path, "main", _expiring(2))
+    _talking(tmp_path, "main")
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    refreshed = _expiring(2)
+    refreshed["claudeAiOauth"]["accessToken"] = "test-refreshed-access"
+    (d / account_registry.CRED_FILE).write_text(json.dumps(refreshed), encoding="utf-8")
+    login.alive = False
+    account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert json.loads((d / account_registry.CRED_FILE).read_text())["claudeAiOauth"] == LIVE["claudeAiOauth"]
+
+
+def test_6586_another_person_does_not_replace_a_login_before_the_expiry(tmp_path, login):
+    d = _registered(tmp_path, "work", _expiring(2))
+    with pytest.raises(account_login.LoginError) as got:
+        _code_after_login(tmp_path, "work", login)
+    assert got.value.kind == "refused" and json.loads((d / account_registry.CRED_FILE).read_text()) == _expiring(2)
+
+
+@pytest.mark.parametrize("days", [3.1, -0.1])
+def test_6586_an_account_in_use_is_still_refused_outside_the_notice_days(tmp_path, login, days):
+    """期限まで 3 日より長いか、期限を過ぎた登録は、今までどおり使用中なら止める。"""
+    _registered(tmp_path, "main", _expiring(days))
+    _talking(tmp_path, "main")
+    with pytest.raises(account_registry.AccountInUse):
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert login.envs == []
 
 
 # ---------------------------------------------------------------- #5238: ログインの切れた登録の登録し直し

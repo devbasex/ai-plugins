@@ -9,6 +9,8 @@
 キューへ入れて次の仕事へ進む。見回りのスレッドだけが保留（`Fetcher.held`）を読み書きし、`relay.usage-busy-retry` を
 過ぎた見回りの 1 回で頼んだ時刻のまま入れ直す（#5215 の決定 7）。
 
+ログインの期限の予告（`_tell_logins`。#6586）も見回りが出す。
+
 取得の前に、資格情報をファイルに置くアカウントのトークンを更新し（`account_renewal.keep_fresh`）、できなければ見回りが理由を画面に出す。
 """
 
@@ -16,12 +18,14 @@ from __future__ import annotations
 
 import queue
 import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Union
 
 from ndf.adapters import claude_usage
 from ndf.contracts import limits
-from ndf.domains.relay import account_renewal, accounts, launch_inputs
+from ndf.domains.hooks import outbox
+from ndf.domains.relay import account_renewal, accounts, launch_inputs, login_expiry
 
 # 使用率の API の応答の形が変わったときの 1 行（値と本文は出さない）
 SHAPE_LINE = "ndf-relay: 使用率の API の応答の形が変わった。最後に取れた値で続ける"
@@ -117,6 +121,9 @@ class FetchSteps:
     fetcher: Optional[Fetcher]
     due_memo: dict[str, tuple[tuple, float]]
     wall: Any  # 壁時計（`now()`）
+    s: Any  # `wrapper.Settings`（import の輪を作らないよう型の名前だけで受ける）
+    reader: launch_inputs.Reader
+    login_check_at: float = 0.0  # 次にログインの期限を見直す時刻
     _log: Callable[[Mapping[str, Any]], None]
     _say: Callable[[str], None]
     _inputs: Callable[[float, bool], launch_inputs.Inputs]
@@ -177,6 +184,16 @@ class FetchSteps:
                 f.shape_told = False
         if failed:
             self._log({"kind": "usage_fetch_failed", "count": len(failed), "sample": failed[:10]})
+
+    def _tell_logins(self, now: float) -> None:
+        """ログインの期限の予告を、画面と、設定があれば通知の送り先（`ndf notify` と同じ Slack）へ出す。見直しは `relay.login-check` 秒に 1 回。"""
+        if now < self.login_check_at:
+            return
+        self.login_check_at = now + limits.seconds("relay.login-check")
+        for line in login_expiry.claim_notices(self.store, self.reader.login_ends(now), now):
+            self._say(line)
+            with suppress(OSError):  # noqa: NDF402 ファイル: 送信待ちへ書けなくても画面には出ている
+                outbox.notify(self.s.state_dir, "login-expiry", {"text": line, "cwd": str(self.s.cwd)}, self.s.environ)
 
     def _tell_renewals(self, f: Fetcher) -> None:
         """トークンを更新できない理由を画面と記録に出す。同じ理由は 1 回だけで、更新できたら次の失敗でまた出す。"""

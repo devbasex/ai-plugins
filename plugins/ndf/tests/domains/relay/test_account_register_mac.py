@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.relay import account_login
+from ndf.domains.relay import account_lease, account_login
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
 
@@ -841,3 +841,20 @@ def test_5138_mac_the_first_call_does_not_read_the_item_for_an_unverifiable_pend
     mac.items[final] = json.dumps({"claudeAiOauth": {"accessToken": "old", "refreshToken": "old", "expiresAt": 0}})
     _mac_start(mac)
     assert "read" not in mac.calls
+
+
+def test_6586_mac_registering_again_before_the_expiry_swaps_only_the_login_of_the_item(mac):
+    """ログインの期限の前なら、使用中でも Keychain の項目のログインだけを差し替え、世代と MCP の認証を残し、途中の項目を消す。"""
+    _mac_start(mac)
+    _mac_login(mac)
+    generation = reg.load(mac.store, "work1").generation
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    oauth = {**BODY["claudeAiOauth"], "refreshTokenExpiresAt": (1000 + 86400) * 1000}
+    mac.items[final] = json.dumps({"claudeAiOauth": oauth, "mcpOAuth": {"server": "kept"}})
+    with reg.locked(mac.store, "work1"):
+        account_lease.new_lease(mac.store, "work1", generation)
+    renewed = {"claudeAiOauth": {"accessToken": "tok-new", "refreshToken": "ref-new"}}
+    _mac_start(mac)
+    assert not _mac_login(mac, body=renewed).needs_code
+    assert json.loads(_mac_item(mac)) == {**renewed, "mcpOAuth": {"server": "kept"}}
+    assert reg.load(mac.store, "work1").generation == generation and _mac_item(mac, pending=True) is None

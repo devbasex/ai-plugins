@@ -1,0 +1,9 @@
+{
+  "summary": "ログインの期限の予告を始め、動いている会話を止めない登録し直しを受け付ける残りの秒（seconds。3 日）と、同じアカウントを知らせ直すまでの秒（interval。1 日。#6586）",
+  "seconds": 259200,
+  "interval": 86400,
+  "read_by": [
+    "ndf.domains.relay.account_login",
+    "ndf.domains.relay.login_expiry"
+  ]
+}
