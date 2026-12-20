@@ -207,9 +207,9 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if explain:
         prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
     with terms.render_after(tree):
-        answer = job.outside.ask(prompt, tree, step)
+        answer = job.outside.ask(prompt, tree, job.talk_step(step))
     git.run("add", "-A")
     written = _changed(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
     explained = _explained(job, answer, list(written)) if explain else {}
     written += _drop_drafts(git, tree, drafts, draft_files, written)
-    job.charge(answer.spent, answer.account, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
+    job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)

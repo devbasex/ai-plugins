@@ -29,7 +29,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, order, queued, record, spend, step_progress, stops, test_waits
+from ndf.domains.run import detach, flow, leftover, order, queued, record, spend, step_progress, stops, talks, test_waits
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -290,7 +290,7 @@ def progress_rows(
 
     `notes` は Issue ごとの止まりの記録（`stops.read`）で、ある Issue には `stop` に添える。Issue の記録が無い Issue は、
     止まりの記録だけから止まりの行を作る（`--detach` で始める前に止まった。#5875）。
-    `with_steps` なら、記録のある Issue に工程ごとの経過を `step_progress` で添える（#5999）。
+    `with_steps` なら、記録のある Issue に工程ごとの経過を `step_progress` で、会話の一覧を `talks` で添える（#5999・#6564）。
     待たせているプロセスが動いている待機の記録（`queued`）のある Issue は、前の回の記録があっても待機の行にする（#6343）。"""
     rows = {}
     for data in issue_records(folder, numbers):
@@ -299,6 +299,7 @@ def progress_rows(
             got["waiting"], got["reason"] = test, order.waiting_text(test, datetime.now(timezone.utc))
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
+            got["talks"] = talks.rows(data["talk_calls"])  # 会話の対応（#6564）
     waiting = {n: note for n, note in queued.read(folder, numbers).items() if _alive(note)}
     for number, place in queued.positions(waiting).items():
         rows[number] = _queued_row(rows.get(number), number, place, waiting[number])

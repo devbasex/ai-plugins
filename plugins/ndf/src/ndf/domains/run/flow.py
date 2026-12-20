@@ -7,6 +7,7 @@
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
+会話のキーを持つ AI の呼び出し（実装・直し・文書合わせ）は、工程・会話のキー・形・会話の ID を記録の `talk_calls` へ足す（#6564）。
 失敗・止めた工程でも、そこまでに AI に掛かった使用量（`Failed.spent`）を記録へ足す（#6070）。使用量の項目は `charge` が書く。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
@@ -51,8 +52,10 @@ from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls
 from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, spend, step_settings, stops, upgrade
+from ndf.domains.run.ai import Talked
 from ndf.domains.run.outside import Conflict, Failed, Outside
 from ndf.domains.run.spend import Spend
+from ndf.domains.run.talk_form_decide import run_key
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
@@ -211,17 +214,25 @@ class Job:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""
         self.data["times"][-1]["skipped"] = True
 
-    def charge(self, spent: Spend, account: Optional[str] = None, **values: Any) -> None:
+    def charge(self, spent: Spend, account: Optional[str] = None, talk: Optional[Talked] = None, **values: Any) -> None:
         """AI の使用量 `spent` を記録へ足し、ほかの値と一緒に残す。続けて流しても累計になる（#6351）。
 
         記録の項目は `spend.charged` が決める（換算の額・見込みで数えた額・従量の接続で払った額・トークンの量）。
-        `account` は AI を起動したアカウントで、あれば工程と一緒に記録の `accounts` へ足す（費用の集計と照らす。#5857）。"""
-        used = [*self.data["accounts"], {"step": self.data.get("step"), "account": account}] if account else None
+        `account` は AI を起動したアカウントで、あれば工程と一緒に記録の `accounts` へ足す（費用の集計と照らす。#5857）。
+        `talk` は会話のキーを持つ呼び出しの会話の記録で、あれば工程・時刻・額と一緒に記録の `talk_calls` へ足す（#6564）。"""
+        step = self.data.get("step")
+        used = [*self.data["accounts"], {"step": step, "account": account}] if account else None
+        called = {"step": step, **talk._asdict(), "at": now(), "usd": round(spent.usd, 4)} if talk else None
         self.save(
             **spend.charged(self.data, spent),
             **values,
             **({"accounts": used} if used else {}),
+            **({"talk_calls": [*self.data["talk_calls"], called]} if called else {}),
         )
+
+    def talk_step(self, step: Mapping[str, Any]) -> dict[str, Any]:
+        """工程の定義 `step` に、この Issue の会話のキー（`talk`）を足した写し。会話を続けられる工程（実装・直し・文書合わせ）の AI に渡す（#6564）。"""
+        return {**step, "talk": run_key(self.outside.repo, self.number)}
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。
@@ -323,6 +334,7 @@ def first_record(number: int) -> dict[str, Any]:
         "approvals": [],
         "upgrades": [],
         "accounts": [],
+        "talk_calls": [],
         "mode_switches": [],
         "outputs": {},
         "stopped_at": None,

@@ -2,6 +2,9 @@
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し（`account`）、利用上限に当たれば替え先で 1 回だけ実行し直す（#5857）。
 替え先のアカウントが無ければ登録簿の API キーで、それも無ければ、上限が戻る時刻を添えた `Failed` で止まる（#5935）。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
+
+呼ぶ形（新しい会話・続ける会話・セクレタリー）は、会話のキー（`Launch.talk`）と設定から `talk_form_decide` が決め、形ごとの
+`TalkCaller` が呼ぶ。回答の形の確かめは、どの形でも `call_talk` の 1 か所で行う（#6564）。今作ってある形は `fresh` だけである。
 """
 
 from __future__ import annotations
@@ -13,9 +16,10 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, Union
+from typing import Any, NamedTuple, Optional, Protocol, Union
 
 from ndf import contracts, identity
+from ndf.core import places, settings
 from ndf.adapters import claude
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import GitError
@@ -23,7 +27,7 @@ from ndf.adapters.run_log import child_process_env, redact_output
 from ndf.contracts import limits, result
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, children, pulse, test_waits
+from ndf.domains.run import account, children, pulse, talk_form_decide, test_waits
 from ndf.domains.run.spend import Spend, of_reply
 from ndf.testing import bash_gate
 
@@ -64,7 +68,8 @@ class Failed(Exception):
 class Launch(NamedTuple):
     """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
 
-    `model`・`effort` は工程の定義に重ねた設定（`run.steps.<工程>.model`・`effort`。#6247）で、None なら `claude` の既定。"""
+    `model`・`effort` は工程の定義に重ねた設定（`run.steps.<工程>.model`・`effort`。#6247）で、None なら `claude` の既定。
+    `talk` は会話のキー（`talk_form_decide.run_key`・`judge_key`）。None なら会話を続けない呼び出しで、設定を読まずに今の形で呼ぶ（#6564）。"""
 
     account: Optional[str]
     tools: str
@@ -72,10 +77,62 @@ class Launch(NamedTuple):
     env: Optional[Mapping[str, str]] = None
     model: Optional[str] = None
     effort: Optional[str] = None
+    talk: Optional[str] = None
+
+
+class Talked(NamedTuple):
+    """会話のキーを持つ呼び出し 1 回の記録: 会話のキー・呼んだ形・会話の ID（会話を残さない形では None）・今の形から替えた理由。"""
+
+    key: str
+    form: str
+    session: Optional[str]
+    fallback: Optional[str] = None
+
+
+class Called(NamedTuple):
+    """呼び出し 1 回の結果: 回答・使用量・起動したアカウント（登録簿から選ばなければ None）・会話の記録（会話のキーが無ければ None）。"""
+
+    answer: dict[str, Any]
+    spent: Spend
+    account: Optional[str]
+    talk: Optional[Talked]
+
+
+class Reached(NamedTuple):
+    """形ごとの呼び出しの結果: AI の回答・すべての起動の使用量・起動したアカウント・会話の ID（会話を残さない形では None）。"""
+
+    reply: claude.ClaudeReply
+    spent: Spend
+    account: Optional[str]
+    session: Optional[str]
+
+
+class TalkCaller(Protocol):
+    """呼ぶ形ごとの口。起動の中身 `call` と指示・作業場所・時間の上限・起動の選び方を受けて AI を呼ぶ。回答の形は確かめない。"""
+
+    def __call__(self, call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> Reached: ...
+
+
+def call_fresh(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> Reached:
+    """今の形（`fresh`）: 呼び出しのたびに新しい `claude -p` を起動する。会話の記録は残さないので、会話の ID は返さない。"""
+    reply, spent, used = _call_usable(call, prompt, cwd, seconds, launch)
+    return Reached(reply, spent, used, None)
+
+
+# 形 → その形の口（`talk_form_decide.FORMS` と同じ形を持つ）
+CALLERS: Mapping[str, TalkCaller] = {talk_form_decide.FRESH: call_fresh}
 
 
 def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], Spend, Optional[str]]:
     """AI を 1 回呼び、回答・使用量・起動したアカウント（登録簿から選ばなければ None）を返す。"""
+    called = call_talk(prompt, cwd, seconds, schema_name, launch)
+    return called.answer, called.spent, called.account
+
+
+def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> Called:
+    """AI を 1 回、会話のキーと設定で決めた形で呼び、回答・使用量・起動したアカウント・会話の記録を返す。
+
+    回答が無い・決まった形でなければ、どの形でも `Failed`。"""
     schema = dict(contracts.load_schema(schema_name))
     call = claude.ClaudeCall(
         system=SYSTEM,
@@ -87,12 +144,23 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
         effort=launch.effort,
         settings=_test_gate(launch.tools),
     )
-    reply, spent, used = _call_usable(call, prompt, cwd, seconds, launch)
+    form = _talk_form(launch.talk, cwd)
+    reply, spent, used, session = CALLERS[form.form](call, prompt, cwd, seconds, launch)
     if not reply.ok:
         raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
-    return reply.answer, spent, used
+    talked = None if launch.talk is None else Talked(launch.talk, form.form, session, form.fallback)
+    return Called(reply.answer, spent, used, talked)
+
+
+def _talk_form(key: Optional[str], cwd: Path) -> talk_form_decide.Form:
+    """会話のキー `key` の呼び出しを呼ぶ形。キーが無ければ設定を読まない。設定の形が違えば `settings.SettingsError`。"""
+    if key is None:
+        return talk_form_decide.decide(talk_form_decide.FRESH, None)
+    main = places.main_dir(cwd)
+    setting = settings.Settings(main, main, os.environ).resolve(talk_form_decide.setting_key(key)).value
+    return talk_form_decide.decide(setting, key)
 
 
 def _test_gate(tools: str) -> Optional[dict[str, Any]]:

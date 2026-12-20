@@ -62,7 +62,7 @@ from ndf.domains.queue.shape import (
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
-from ndf.domains.run import material, report, stops
+from ndf.domains.run import material, report, stops, talks
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -385,6 +385,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usd": state["usd"],
         "wishes": state["wishes"],
         "judgments": state["judgments"],
+        "talks": talks.rows(talks.judge_calls(state["judgments"])),  # 判断の会話の対応（#6564）
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),

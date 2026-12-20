@@ -176,6 +176,7 @@
               }
             }
           },
+          "talks": {"$ref": "../../schemas/talks.schema.json#/$defs/talks", "description": "--status で Issue を 1 件だけ指したとき: その Issue の会話の一覧（talks.schema.json。会話を残さない形の呼び出しだけなら空）。Issue の記録が無ければ項目ごと無い"},
           "stop": {
             "type": "object",
             "description": "--status: 止まりの記録（ndf.domains.run.stops）。理由を文とは別に種類 kind で持つ。Issue の記録が無い（--detach で始める前に止まった）Issue もこれだけで stopped の行になる。同じ番号で始め直すと消える",

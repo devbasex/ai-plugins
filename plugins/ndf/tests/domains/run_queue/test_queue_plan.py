@@ -150,9 +150,9 @@ class Fake:
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend]:
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
         self.calls.append(("judge", tuple(materials["reasons"])))
-        return self.answers.pop(0), spend.Spend(0.5)
+        return self.answers.pop(0), spend.Spend(0.5), None
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
         self.calls.append(("close", number, why, evidence))
@@ -869,9 +869,9 @@ class Marked(Fake):
         got = super().materials(main, entry, looked, wishes)
         return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend]:
+    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
         self.calls.append(("judge", main))
-        return self.by_main[main].pop(0), spend.Spend(0.5)
+        return self.by_main[main].pop(0), spend.Spend(0.5), None
 
     def report_ndf(self, main: str, source: int, fault: Any, title: str, text: str) -> int:
         assert fault == FAULT

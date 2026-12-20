@@ -10,12 +10,14 @@ from typing import Optional
 
 import pytest
 from ndf.domains.run import outside as outside_module
+from ndf.domains.run.ai import Called
 from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.spend import Spend
 
 
 def _ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: Optional[str]):
     answer = {"summary": "s", "pr_title": "t", "blocked": blocked, "unmet": [], "unmet_code": False, "approval_material": None}
-    monkeypatch.setattr(outside_module, "call_ai", lambda *a, **k: (answer, 0.5, None))
+    monkeypatch.setattr(outside_module, "call_talk", lambda *a, **k: Called(answer, Spend(0.5), None, None))
     return Outside(tmp_path, "o/r", "Read").ask("p", tmp_path, {"seconds": 30})
 
 

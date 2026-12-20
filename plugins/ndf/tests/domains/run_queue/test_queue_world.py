@@ -673,9 +673,9 @@ def _judge_prompt(main: Path, monkeypatch: pytest.MonkeyPatch) -> str:
         def __init__(self, *args: Any) -> None:
             pass
 
-        def decide(self, prompt: str, *args: Any) -> tuple[dict[str, Any], Any, None]:
+        def decide_talk(self, prompt: str, *args: Any) -> Any:
             seen.append(prompt)
-            return {}, None, None
+            return SimpleNamespace(answer={}, spent=None, talk=None)
 
     world = world_mod.World(1)
     monkeypatch.setattr(world_mod, "Outside", Seen)

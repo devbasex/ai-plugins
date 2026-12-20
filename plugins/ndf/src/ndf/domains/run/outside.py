@@ -21,7 +21,7 @@ from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.run import children, issues, leftover, on_github, pulse, record, skill_files, start_conditions, stops, test_waits, trackers
-from ndf.domains.run.ai import Failed, Launch, call_ai
+from ndf.domains.run.ai import Called, Failed, Launch, Talked, call_ai, call_talk
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
@@ -46,6 +46,7 @@ class Answer(NamedTuple):
     material: Optional[dict[str, Any]] = None  # 承認の材料（`approval_material`）。書かない工程では None
     unmet_code: bool = False  # `unmet` に、コードを書けば満たせる条件があるか（#6059）
     ci_rerun: Optional[str] = None  # 直す工程が、コードでなく CI の再実行で直る失敗と見分けた理由（#6362）
+    talk: Optional[Talked] = None  # 会話の記録。工程の定義に会話のキー（`talk`）が無ければ None（#6564）
 
 
 class Mode(NamedTuple):
@@ -91,15 +92,15 @@ class Outside:
     def _launch(
         self, step: Mapping[str, Any], tools: str, readable: tuple[Path, ...] = (), env: Optional[Mapping[str, str]] = None
     ) -> Launch:
-        """工程の定義 `step` のモデルと考える深さ（設定から重ねたもの。無ければ claude の既定）で起動する選び方。"""
-        return Launch(self.account, tools, readable, env, step.get("model"), step.get("effort"))
+        """工程の定義 `step` のモデルと考える深さ（設定から重ねたもの。無ければ claude の既定）と会話のキー（`talk`。#6564）で起動する選び方。"""
+        return Launch(self.account, tools, readable, env, step.get("model"), step.get("effort"), step.get("talk"))
 
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
 
         `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。
         直す工程（定義に `then` を持つ）が `ci_rerun` を返したら、`blocked` にも理由があっても止まらない（#6362）。"""
-        answer, spent, used = call_ai(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
+        answer, spent, used, talk = call_talk(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
         blocked = answer["blocked"]  # 回答の形で文字列か null
         rerun = answer.get("ci_rerun") if "then" in step else None
         wants_rerun = rerun is not None and bool(rerun.strip())
@@ -107,7 +108,7 @@ class Outside:
             raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         return Answer(
-            answer["summary"], answer["pr_title"], spent, unmet, used, material, answer["unmet_code"], rerun if wants_rerun else None
+            answer["summary"], answer["pr_title"], spent, unmet, used, material, answer["unmet_code"], rerun if wants_rerun else None, talk
         )
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
@@ -130,7 +131,12 @@ class Outside:
         回答の形 `schema` の判断を返させる（切り替えの工程と `ndf supervisor`。#5880）。
 
         回答・使用量・起動したアカウントを返す。"""
-        return call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))
+        called = self.decide_talk(prompt, cwd, step, schema)
+        return called.answer, called.spent, called.account
+
+    def decide_talk(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Called:
+        """`decide` と同じ判断を、会話の記録も添えて返す（工程の定義に会話のキー `talk` があれば。`ndf supervisor` の判断。#6564）。"""
+        return call_talk(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。

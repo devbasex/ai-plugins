@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "talks.schema.json",
+  "title": "会話の対応",
+  "description": "ndf run --status <番号> と ndf supervisor --status が同じ形で出す、AI の会話がどの Issue・工程・計画の判断のものか（#6564）。SSOT は記録で、会話を残さない形（fresh）の呼び出しは出さない",
+  "$defs": {
+    "talks": {
+      "type": "array",
+      "description": "会話（会話のキーと会話の ID）ごとの一覧",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "form", "arm", "session", "transcript", "relay", "started_at", "ended_at", "keep_until", "calls"],
+        "properties": {
+          "key": {"type": "string", "description": "会話のキー。ndf run は run:<リポジトリ>:<Issue の番号>、計画の判断は supervisor:<リポジトリ>:judge"},
+          "form": {"type": "string", "description": "呼んだ形（resume・secretary）"},
+          "arm": {"type": ["string", "null"], "description": "A/B テストの群。割り当てていなければ null"},
+          "session": {"type": ["string", "null"], "description": "会話の ID"},
+          "transcript": {"type": ["string", "null"], "description": "会話の記録のファイルの絶対パス。求められない・消した後は null"},
+          "relay": {"type": ["string", "null"], "description": "セクレタリーの中継の名前。続ける会話は null"},
+          "started_at": {"type": "string", "description": "会話の最初の呼び出しの時刻（UTC の ISO 8601）"},
+          "ended_at": {"type": ["string", "null"], "description": "会話のキーが終わった時刻。続いていれば null"},
+          "keep_until": {"type": ["string", "null"], "description": "会話の記録を消す予定の時刻。決まっていなければ null"},
+          "calls": {
+            "type": "array",
+            "description": "会話の中の呼び出し",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["step", "at", "usd", "fallback"],
+              "properties": {
+                "step": {"type": ["string", "null"], "description": "工程の id（計画の判断は judge）"},
+                "at": {"type": "string", "description": "呼び出しを記録した時刻（UTC の ISO 8601）"},
+                "usd": {"type": "number", "description": "API の単価で換算した額（USD）"},
+                "fallback": {"type": ["string", "null"], "description": "選んだ形から今の形（fresh）へ替えた理由。替えていなければ null"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
