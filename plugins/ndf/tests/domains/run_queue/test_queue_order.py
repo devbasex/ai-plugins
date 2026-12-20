@@ -116,6 +116,26 @@ def test_確かめの_Issue_は_queued_の行に_position_付きで出て_環境
     assert items["#5"]["waits"] == [{"kind": status.SLOT}]
 
 
+def test_status_は形のバージョン_1_と廃止の予定の_verify_slots_を保ち_足した並び順と環境の待ちも出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """読み手（nd-factory の nd ランタイム）はバージョン 1 でない出力を読まないので、項目を足してもバージョンを上げない（#6645）。"""
+    entry = _verify_entry([5, 201, 202], [201, 202])
+    entry[shape.VERIFY]["runs"].append(
+        {"issue": 200, "environment": "trial-session", "rows": [], "state": shape.RUNNING, "retry_at": None, "tries": 0}
+    )
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    monkeypatch.setattr(status.places, "resolve", lambda kind, main: tmp_path / kind)
+    got = status.state_result("queue", tmp_path, None)
+    assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
+    assert (got["metrics"]["status_version"], got["metrics"]["verify_slots"]) == (1, 0)
+    queued = {i["name"]: i for i in got["items"] if i["result"] == "queued"}
+    assert [(n, i["position"]) for n, i in queued.items()] == [("#5", 1), ("#201", 2), ("#202", 3)]
+    assert queued["#201"]["waits"] == [{"kind": status.ENVIRONMENT, "environment": "trial-session"}]
+
+
 def test_確かめの_Issue_は起票するとキューの後ろに入り_判断の_AI_が返しても閉じない() -> None:
     entry = _verify_entry([1, 2], [201])
     verify_cycle._sync_queue(entry, entry[shape.VERIFY])

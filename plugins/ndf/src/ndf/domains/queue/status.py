@@ -87,8 +87,9 @@ from ndf.domains.run import material, report, stops, talks
 AUTH_STOPPED = "auth_stopped"
 # 承認を待つが、PR の先頭・CI・衝突が揃うまで問わない項目の result（#6399）
 APPROVAL_HELD = "approval_held"
-# 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
-STATE_FORMAT = 2  # 2: 確かめのスロットの metrics.verify_slots をやめた（#6624）
+# 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない。
+# 上げるのは、読み手（nd-factory の nd ランタイム）が新しいバージョンを読めるリリースが出た後にする（#6645）
+STATE_FORMAT = 1
 # 窓口の会話に計画の見張りが付かないことの 1 文（#6506）
 NO_WATCH = "窓口の会話（{session}）には起床の hook の登録が無いので、会話が止まっても計画の見張り（ndf supervisor --wait）は付かない"
 # 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
@@ -403,6 +404,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         # AI のステップの ndf verify の数・待つステップの ndf verify の数（#6386）
         "verifying": sum(verifying(e) for e in entries.values()),
         "verify_waiting": sum(verify_cycle.verify_waiting_count(e) for e in entries.values()),
+        "verify_slots": 0,  # 廃止の予定。確かめのスロットはやめたが、バージョン 1 の形を保つために 0 で残す（#6624・#6645）
         "repos": [
             {"repo": m, priority.RANK: priority.rank_of(m, env), scope.SCOPE: scope.scope_of(m, env), **_repo_metrics(m, e, state)}
             for m, e in entries.items()
