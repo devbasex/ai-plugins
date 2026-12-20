@@ -213,7 +213,7 @@ def _progress(numbers: list[int], main: Path) -> int:
     folder = places.resolve("ndf-run", main)
     one = len(set(numbers)) == 1  # 工程ごとの経過と出力の末尾は、1 件を指したときだけ返す（一覧を重くしない。#5999）
     items = report.progress_rows(folder, numbers, stops.read(folder, numbers), with_steps=one)
-    closed, warnings = _closed_issues(main, report.no_change_stops(items))
+    closed, warnings = _closed_issues(main, report.stopped_issues(items))
     items = report.close_settled(items, closed)
     attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
     for item in items:
