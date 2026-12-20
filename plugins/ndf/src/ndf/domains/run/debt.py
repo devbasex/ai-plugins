@@ -5,7 +5,7 @@
 
 - 複雑度が `max_complexity` を超える関数の増え（`codemetrics`。測れなければ理由を載せて進む。#6102）
 - 重複の量（同じ `block_lines` 行の塊が 2 か所以上に現れる数。前のバージョンからの増え）
-- コードの行数の増減（`git diff --numstat`。テストと文書は `exclude` で外す）
+- コードの行数の増減（`git diff --numstat`。テスト・文書・生成物・lock のファイルは `exclude` で外す。重複の数も同じ範囲で数える）
 - 変更が集中したファイル（マージした PR のうち、そのファイルを触った PR の数）
 
 行数と集中は起票のきっかけにだけ使い、本文（`contracts/workflow/run/refactoring_issue.md`）は関数を簡単にすることと重複をまとめることを先に促す。
@@ -31,6 +31,8 @@ from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.report import causes
 from ndf.testing.related import is_test_file
 
+# 前のバージョン（タグ・版上げの PR のマージ）が分からないときの結果。最初のコミットから測ると全体を 1 つのバージョンの増えと数える（#6682）
+UNKNOWN_PREV = "前のバージョンが分からないので測らない"
 TITLE = refactoring.TITLE_HEAD + " {unit} v{version} までに溜まった複雑さと重複を減らす"
 # 本文に並べる場所の数の上限（指標ごと）
 TOP = 10

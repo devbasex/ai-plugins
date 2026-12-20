@@ -544,6 +544,9 @@ def _debt_over_the_limit(made: SimpleNamespace) -> None:
     (made.work / "src/tests/test_a.py").write_text("t = 1\n" * 50, encoding="utf-8")  # テストは数えない
     # 足した exclude の .json も数えない。足しても既定のテストは外れない（#5822）
     (made.work / "src/limits.json").write_text("{}\n" * 50, encoding="utf-8")
+    for rel in ("src/test/a.py", "src/e2e/a.py", "src/generated/a.py", "src/a.test.ts", "src/yarn.lock"):  # 数えない（#6682）
+        (made.work / rel).parent.mkdir(exist_ok=True)
+        (made.work / rel).write_text(code * 20, encoding="utf-8")
     git_sandbox.sh(made.work, "add", "-A")
     git_sandbox.sh(made.work, "commit", "-q", "-m", "Merge pull request #6 from o/more")
     git_sandbox.sh(made.work, "push", "-q", "origin", "main")
@@ -560,9 +563,18 @@ def test_debt_over_the_limit_files_one_refactoring_issue(made: SimpleNamespace) 
     assert got["issue"] == issue["html_url"]
     assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった複雑さと重複を減らす"
     assert "+18" in issue["body"] and "`src/a.py`: 1 本の PR" in issue["body"] and "v1.2.4" in issue["body"]
-    # 同じバージョンで 2 件は作らない
-    assert GitHubIssues.of(made.hub).file(issue["title"], "", "") == issue["html_url"]
+    since, until = (git_sandbox.sh(made.origin, "rev-parse", ref, strip=True)[:12] for ref in ("sample--v1.2.3^{commit}", "main"))
+    assert f"sample の前のバージョン（{since}）から v1.2.4（{until}）までの 4 コミット" in issue["body"]
+    assert GitHubIssues.of(made.hub).file(issue["title"], "", "") == issue["html_url"]  # 同じバージョンで 2 件は作らない
     assert len(made.hub.issues) == 1
+
+
+def test_debt_is_not_measured_when_the_previous_release_is_unknown(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """前のバージョンが分からなければ、測らずに理由を返し、Issue を起票しない（#6682）。"""
+    _debt_over_the_limit(made)
+    monkeypatch.setattr(run_release.gather, "measured_prev", lambda *_: None)
+    got = run_release.release("patch", made.work)
+    assert (got["version"], got["debt"], made.hub.issues) == ("1.2.4", {"skipped": run_release.debt.UNKNOWN_PREV}, [])
 
 
 OLD_DEBT = "リファクタリング: sample v1.2.3 までに溜まった複雑さと重複を減らす"

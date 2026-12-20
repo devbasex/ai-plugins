@@ -43,12 +43,10 @@ def kind_of(strategy: Strategy) -> SpanKind:
     return SpanKind.TRUNK
 
 
-def prev_release(tagged: Optional[str], introduced: Optional[str], root_commit: str) -> str:
-    """前のリリースの起点（タグ・今のバージョンが入ったコミット・最初のコミットのうち、最初に None でないもの）。"""
-    for candidate in (tagged, introduced):
-        if candidate is not None:
-            return candidate
-    return root_commit
+def prev_release(tagged: Optional[str], introduced: Optional[str]) -> Optional[str]:
+    """前のリリースの起点（タグ・今のバージョンが入ったコミットのうち、最初に None でないもの）。どちらも無ければ None で、
+    呼び手が最初のコミットへ落とすか（承認資料）、測らないか（負債の測定。#6682）を決める。"""
+    return tagged if tagged is not None else introduced
 
 
 def since_of(kind: SpanKind, production_head: str, prev: Optional[str], fork_point: Optional[str]) -> str:
