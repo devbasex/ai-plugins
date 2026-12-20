@@ -1,7 +1,7 @@
 """LLM のアカウントが入力を学習に使わない設定かの確認と、そのバックアップ（#3391 の 3391-5）。
 
-確認はサブコマンド `ndf training check` と、バックアップが無いか期限切れのときの起動の口（`ensure`。#3907）が行う。
-どちらも `settle` を通り、設定を読んで学習に使う設定なら、true のキーだけを false へ書き込んで 1 回読み直す（#3907 の 5）。
+確認はサブコマンド `ndf training check` と、バックアップが無いか期限切れのときの起動の口（`ensure`。#3907）と、hook が
+1 日に 1 回起動する裏の処理（`check_if_stale`。#6584）が行う。どれも `settle` を通り、設定を読んで学習に使う設定なら、true のキーだけを false へ書き込んで 1 回読み直す（#3907 の 5）。
 読み直して false なら書き換えた時刻と前後の値（`rewrites`）つきで記録し、そうでなければ学習に使う設定として記録して断る。
 
 - claude: OAuth の `GET https://api.anthropic.com/api/oauth/account/settings` の `grove_enabled`。Bedrock・Vertex・Foundry の接続は
@@ -55,6 +55,7 @@ from ndf.adapters.training_cache import (
     off_by_hand,
     refusal as refusal,
     save,
+    valid_until,
     verdict,
 )
 from ndf.contracts import facts, limits, result
@@ -432,8 +433,10 @@ def _locked_check(
     now: float,
     run: Callable[[], Reading],
     needed: Callable[[], bool] = lambda: True,
+    keep_unread: bool = True,
 ) -> Union[filelock.Timeout, identity.IdentityError, OSError, None, tuple[Reading, Optional[str]]]:
-    """同じ担当の排他の中で `run` で確かめ、`now` の時刻で記録する（書けなければ取り消す）。`ensure` と `_check_one` が共有する。
+    """同じ担当の排他の中で `run` で確かめ、`now` の時刻で記録する（書けなければ取り消す）。`ensure`・`check_if_stale`・`_check_one` が共有する。
+    `keep_unread` が偽なら、確かめられなかった結果を記録しない。
 
     排他を取れなければその例外（待ちきれなければ `filelock.Timeout`）を返し、排他の中で `needed` が偽なら確かめずに None、
     確かめたら (結果, `_save_or_forget` の理由) を返す。排他を取った後の例外は呼び出し元へそのまま出す。
@@ -447,9 +450,30 @@ def _locked_check(
         if not needed():
             return None
         got = _in_context(runtime, env, run)
+        if got.training is None and not keep_unread:
+            return got, None
         return got, _save_or_forget(got, now, env)
     finally:
         held.release()
+
+
+def check_if_stale(runtime: str, env: Mapping[str, str], now: float, read: Optional[Read] = None) -> Optional[Reading]:
+    """期限内の Off の記録が無ければ、その場で確かめて（On なら書き換えて）記録し、結果を返す。記録があれば通信せずに None（#6584）。
+
+    hook が起動する裏の処理の口。確かめられなかった結果は記録しない（期限内の「確かめられない」の記録が残ると、起動の口が
+    その場で確かめ直さずに起動を断り続ける）。
+    """
+    done = _locked_check(
+        runtime,
+        env,
+        now,
+        lambda: (read or _read_now)(runtime, env, now),
+        needed=lambda: valid_until(runtime, now, env) is None,
+        keep_unread=False,
+    )
+    if isinstance(done, Exception):
+        return _unread(runtime, BUSY if isinstance(done, filelock.Timeout) else type(done).__name__)
+    return None if done is None else done[0]
 
 
 def _in_context(runtime: str, env: Mapping[str, str], run: Callable[[], Reading]) -> Reading:

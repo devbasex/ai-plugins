@@ -83,6 +83,9 @@ def _state(row: dict[str, Any]) -> str:
     return _SHORT_STATE[state] if state in _SHORT_STATE else state.split("（")[0]
 
 
+_TRAINING = {True: "On", False: "Off", None: "不明"}
+
+
 # 表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント）
 LIST_COLUMNS: tuple[text_view.Column, ...] = (
     ("名前", lambda r: ("* " if r.get("pinned") else "  ") + str(r["name"])),
@@ -90,6 +93,7 @@ LIST_COLUMNS: tuple[text_view.Column, ...] = (
     ("7d", _percent(_SEVEN)),
     ("月の額", _monthly),
     ("状態", _state),
+    ("学習", lambda r: _TRAINING[r["training"]] if "training" in r else None),
     ("5hリセット", lambda r: local_time(r.get(f"{_FIVE}_resets_at"), CLOCK_FORMAT)),
     ("7dリセット", lambda r: local_time(r.get(f"{_SEVEN}_resets_at") or r.get("grant_expires_at"))),  # API キーは付与の有効期限
     ("取得", lambda r: local_time(r.get(account_registry.FETCHED_AT), CLOCK_FORMAT)),
@@ -97,7 +101,12 @@ LIST_COLUMNS: tuple[text_view.Column, ...] = (
 
 
 def list_text(obj: dict[str, Any]) -> str:
-    """一覧の結果を人が読む文にする。表の下に、取れなかった理由のある行だけ `名前: 理由` を並べる。"""
-    reasons = [f"{r['name']}: {r['error']}" for r in obj["items"] if isinstance(r, dict) and r.get("error")]
+    """一覧の結果を人が読む文にする。表の下に、使用率か学習の設定を取れなかった理由のある行だけ `名前: 理由` を並べる。"""
+    rows = [r for r in obj["items"] if isinstance(r, dict)]
+    errors = [f"{r['name']}: {r['error']}" for r in rows if r.get("error")]
+    unread = [f"{r['name']}: {r['training_reason']}" for r in rows if "training" in r and r["training"] is None]
     text = text_view.render_text(obj, LIST_COLUMNS)
-    return "\n".join([text, "", "取れなかった理由:", *reasons]) if reasons else text
+    for title, lines in (("取れなかった理由:", errors), ("学習の設定を確かめられない理由:", unread)):
+        if lines:
+            text = "\n".join([text, "", title, *lines])
+    return text
