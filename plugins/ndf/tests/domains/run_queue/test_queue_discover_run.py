@@ -599,3 +599,23 @@ def test_エントリポイントは人の呼び出しで_4_つ_計画の呼び�
     outside.looked = []
     assert dr.main([dr.PLAN]) == 0
     assert [a for a, _p in outside.looked] == ["design"]  # 順に回す最初の観点
+
+
+# NOTE: 現状固定（#6522 のリファクタリングの前に、今の出力を記録した）。
+@pytest.mark.parametrize(
+    ("more", "mvv", "expected"),
+    [
+        ({}, {"Value 5"}, None),
+        ({}, None, None),
+        ({"grounds": [{"kind": "file_line", "text": " "}]}, None, dr.NO_EVIDENCE),
+        ({"grounds": [{"kind": "file_line", "text": "行の形でない"}]}, None, f"{dr.NO_EVIDENCE}（行の形でない が無い）"),
+        ({"grounds": [{"kind": "other", "text": "行の形でない"}]}, None, None),
+        ({"mvv": [{"item": "Value 5", "how": " "}]}, None, dr.NO_MVV),
+        ({}, {"Mission"}, dr.NO_MVV),
+        ({"title": " "}, None, dr.NO_OUTLOOK),
+        ({"axes": {"U": "開発者", "I": "", "A": "無し", "S": "変わらない"}}, None, dr.NO_OUTLOOK),
+        ({"paths": [" "]}, None, dr.NO_OUTLOOK),
+    ],
+)
+def test_lacking_reason_current_behavior(more: dict[str, Any], mvv: Optional[set[str]], expected: Optional[str]) -> None:
+    assert dr.lacking_reason(cand(**more), Outside(), mvv) == expected
