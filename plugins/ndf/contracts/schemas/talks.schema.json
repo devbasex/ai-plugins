@@ -32,7 +32,7 @@
                 "step": {"type": ["string", "null"], "description": "工程の id（計画の判断は judge）"},
                 "at": {"type": "string", "description": "呼び出しを記録した時刻（UTC の ISO 8601）"},
                 "usd": {"type": "number", "description": "API の単価で換算した額（USD）"},
-                "fallback": {"type": ["string", "null"], "description": "選んだ形から今の形（fresh）へ替えた理由。替えていなければ null"},
+                "fallback": {"type": ["string", "null"], "enum": ["unbuilt", "unavailable", "untrusted", "api_key", "crashed", null], "description": "選んだ形から今の形（fresh）へ替えた理由（unbuilt はまだ作っていない形、unavailable は tmux か中継が無い・CI、untrusted は信頼していないリポジトリ、api_key は API キーしか無い、crashed は同じ会話のキーでセクレタリーが落ちた回数が上限に達した）。替えていなければ null"},
                 "reset": {"type": ["string", "null"], "description": "前の会話を続けずに新しく始めた理由（setting・idle・lost・context・account）。続けたか、前の会話が無ければ null"}
               }
             }

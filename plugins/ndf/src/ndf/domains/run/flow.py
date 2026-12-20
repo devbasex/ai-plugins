@@ -8,6 +8,7 @@
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
 会話のキーを持つ AI の呼び出し（実装・直し・文書合わせ）は、工程・会話のキー・形・会話の ID を記録の `talk_calls` へ足す（#6564）。
+実行が終わったら（済んだ・止まった・承認を待つ）、この Issue のセクレタリーを止め、引継ぎ文書を片付ける（`secretary.close_talk`。#6566）。
 失敗・止めた工程でも、そこまでに AI に掛かった使用量（`Failed.spent`）を記録へ足す（#6070）。使用量の項目は `charge` が書く。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
@@ -51,7 +52,21 @@ from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls
-from ndf.domains.run import children, halt, leftover, lock, on_github, pulse, record, skill_files, spend, step_settings, stops, upgrade
+from ndf.domains.run import (
+    children,
+    halt,
+    leftover,
+    lock,
+    on_github,
+    pulse,
+    record,
+    secretary,
+    skill_files,
+    spend,
+    step_settings,
+    stops,
+    upgrade,
+)
 from ndf.domains.run.ai import Talked
 from ndf.domains.run.outside import Conflict, Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -479,7 +494,10 @@ def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:
 def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
     """モードが記録に無ければ `choose` で決めて残し、そのモードの定義で最後まで進める。止まったら理由を記録して返る。流れは耐久ワークフローで流す。"""
     _mark_lost_tree(job)
-    record.run_turn(job, lambda j: _run(j, choose, actions))
+    try:
+        record.run_turn(job, lambda j: _run(j, choose, actions))
+    finally:
+        _end_secretary(job)
 
 
 def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
@@ -540,7 +558,16 @@ def _load_mode(which: str, mode: str) -> dict[str, Any]:
 def drive(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     """記録の工程から最後まで進める。止まったら理由を記録して返る（例外を上げない）。流れは耐久ワークフローで流す。"""
     _mark_lost_tree(job)
-    record.run_turn(job, lambda j: _drive_from(j, workflow, actions))
+    try:
+        record.run_turn(job, lambda j: _drive_from(j, workflow, actions))
+    finally:
+        _end_secretary(job)
+
+
+def _end_secretary(job: Job) -> None:
+    """Issue の実行が終わったら（済んだ・止まった・承認を待つ）、この Issue のセクレタリーを止め、引継ぎ文書を片付ける（#6566）。"""
+    if secretary.close_talk(job.folder, job.main, run_key(job.outside.repo, job.number)):
+        job.say("のセクレタリーを止めた")
 
 
 def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:

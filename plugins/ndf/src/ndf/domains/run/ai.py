@@ -4,13 +4,15 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 替え先のアカウントが無ければ登録簿の API キーで、それも無ければ、上限が戻る時刻を添えた `Failed` で止まる（#5935）。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
 
 呼ぶ形（新しい会話・続ける会話・セクレタリー）は、会話のキー（`Launch.talk`）と設定から `talk_form_decide` が決め、形ごとの
-`TalkCaller` が呼ぶ。回答の形の確かめは、どの形でも `call_talk` の 1 か所で行う（#6564）。今作ってある形は `fresh` と `resume` である。
+`TalkCaller` が呼ぶ。回答の形の確かめは、どの形でも `call_talk` の 1 か所で行う（#6564）。今作ってある形は `fresh`・`resume`・`secretary` である。
 続ける会話（`resume`）は、同じ会話のキーの前の呼び出し（`Launch.prior`）の会話を `claude -p --resume` で続け、会話の記録を残す。
 新しく始める区切り（時間・文脈の量・記録を読めない・アカウントで読めない）は `talk_form_decide.carry` と `call_resume` が決める（#6565）。
+セクレタリー（`secretary`）は、tmux に常駐する対話の Claude に指示を渡す（`secretary`）。使えなければ今の形で呼び、理由を記録に残す（#6566）。
 """
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from collections.abc import Callable, Iterator, Mapping
@@ -30,7 +32,7 @@ from ndf.contracts import limits, result
 from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, children, pulse, talk_form_decide, talks, test_waits
+from ndf.domains.run import account, children, pulse, secretary, talk_form_decide, talks, test_waits
 from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
@@ -77,7 +79,8 @@ class Launch(NamedTuple):
     `model`・`effort` は工程の定義に重ねた設定（`run.steps.<工程>.model`・`effort`。#6247）で、None なら `claude` の既定。
     `talk` は会話のキー（`talk_form_decide.run_key`・`judge_key`）。None なら会話を続けない呼び出しで、設定を読まずに今の形で呼ぶ（#6564）。
     `prior` は同じ会話のキーの前の呼び出しの記録（`Talked` に時刻 `at` を足したもの。無ければ None）。
-    `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。"""
+    `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。
+    `schema` は回答の形の名前。`call_talk` が入れ、回答の形を縛れないセクレタリーが確かめに使う（#6566）。"""
 
     account: Optional[str]
     tools: str
@@ -88,6 +91,7 @@ class Launch(NamedTuple):
     talk: Optional[str] = None
     prior: Optional[Mapping[str, Any]] = None
     session: Optional[claude.Session] = None
+    schema: Optional[str] = None
 
 
 class Talked(NamedTuple):
@@ -117,7 +121,8 @@ class Called(NamedTuple):
 class Reached(NamedTuple):
     """形ごとの呼び出しの結果: AI の回答・すべての起動の使用量・起動したアカウント・会話の ID（会話を残さない形では None）。
 
-    `reset`・`transcript`・`total` は `Talked` の同じ名前の値（#6565）。"""
+    `reset`・`transcript`・`total` は `Talked` の同じ名前の値（#6565）。`form`・`fallback` は、呼ぶ途中で今の形に戻したときの
+    形と理由（戻さなければ None。#6566）。"""
 
     reply: claude.ClaudeReply
     spent: Spend
@@ -126,6 +131,8 @@ class Reached(NamedTuple):
     reset: Optional[str] = None
     transcript: Optional[str] = None
     total: Optional[dict[str, Any]] = None
+    form: Optional[str] = None
+    fallback: Optional[str] = None
 
 
 class _Usable(NamedTuple):
@@ -188,8 +195,31 @@ def _prior_context(prior: Optional[Mapping[str, Any]]) -> Optional[int]:
     return None if path is None else observe.context_tokens(path, int(limits.value(TAIL_LIMIT, "count")))
 
 
+def call_secretary(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> Reached:
+    """セクレタリー（`secretary`）: 会話のキーの tmux に常駐する対話の Claude に指示を渡し、指示 ID の回答を受ける（#6566）。
+
+    同じ会話のキーで落ちた回数が上限に達した・中継を起動できなければ、この呼び出しを今の形で呼び、理由を `fallback` に残す。
+    時間の上限までに回答しなければ一時的な失敗（`Failed` の `transient`）にする。"""
+    if launch.talk is None or launch.schema is None:
+        raise ValueError("セクレタリーは会話のキーと回答の形を持つ呼び出しだけを受ける")
+    seat = secretary.SEAT(child_process_env(launch.env))
+    try:
+        asked = secretary.Secretary(seat, places.main_dir(cwd), launch.talk).ask(call, prompt, cwd, seconds, launch.schema)
+    except secretary.Unanswered as exc:
+        raise Failed(exc.reason, transient=exc.transient) from exc
+    if asked.answer is None:
+        fresh = call_fresh(call, prompt, cwd, seconds, launch)
+        return fresh._replace(form=talk_form_decide.FRESH, fallback=asked.fallback)
+    reply = claude.ClaudeReply(True, asked.answer, json.dumps(asked.answer, ensure_ascii=False), asked.spent.usd, launched=True)
+    return Reached(reply, asked.spent, asked.account, asked.session, None, asked.transcript)
+
+
 # 形 → その形の口（`talk_form_decide.FORMS` と同じ形を持つ）
-CALLERS: Mapping[str, TalkCaller] = {talk_form_decide.FRESH: call_fresh, talk_form_decide.RESUME: call_resume}
+CALLERS: Mapping[str, TalkCaller] = {
+    talk_form_decide.FRESH: call_fresh,
+    talk_form_decide.RESUME: call_resume,
+    talk_form_decide.SECRETARY: call_secretary,
+}
 
 
 def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], Spend, Optional[str]]:
@@ -213,23 +243,33 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
         effort=launch.effort,
         settings=_test_gate(launch.tools),
     )
-    form = _talk_form(launch.talk, cwd)
-    reply, spent, used, session, reset, transcript, total = CALLERS[form.form](call, prompt, cwd, seconds, launch)
+    form = _talk_form(launch, cwd, call)
+    got = CALLERS[form.form](call, prompt, cwd, seconds, launch._replace(schema=schema_name))
+    reply, spent, used = got.reply, got.spent, got.account
     if not reply.ok:
         raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
-    talked = None if launch.talk is None else Talked(launch.talk, form.form, session, form.fallback, reset, transcript, total)
+    talked = None
+    if launch.talk is not None:
+        talked = Talked(
+            launch.talk, got.form or form.form, got.session, got.fallback or form.fallback, got.reset, got.transcript, got.total
+        )
     return Called(reply.answer, spent, used, talked)
 
 
-def _talk_form(key: Optional[str], cwd: Path) -> talk_form_decide.Form:
-    """会話のキー `key` の呼び出しを呼ぶ形。キーが無ければ設定を読まない。設定の形が違えば `settings.SettingsError`。"""
+def _talk_form(launch: Launch, cwd: Path, call: claude.ClaudeCall) -> talk_form_decide.Form:
+    """会話のキー（`launch.talk`）の呼び出しを呼ぶ形。キーが無ければ設定を読まない。設定の形が違えば `settings.SettingsError`。
+
+    設定がセクレタリーなら、使えるか（tmux と中継・信頼・アカウント・落ちた回数）を確かめて渡す（#6566）。"""
+    key = launch.talk
     if key is None:
         return talk_form_decide.decide(talk_form_decide.FRESH, None)
     main = places.main_dir(cwd)
     setting = settings.Settings(main, main, os.environ).resolve(talk_form_decide.setting_key(key)).value
-    return talk_form_decide.decide(setting, key)
+    if setting != talk_form_decide.SECRETARY:
+        return talk_form_decide.decide(setting, key)
+    return talk_form_decide.decide(setting, key, secretary.usable_facts(key, cwd, call, launch.account, child_process_env(launch.env)))
 
 
 def _test_gate(tools: str) -> Optional[dict[str, Any]]:
