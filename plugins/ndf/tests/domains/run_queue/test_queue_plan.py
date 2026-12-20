@@ -51,6 +51,8 @@ class Fake:
         self.slots: dict[int, str] = {}  # 流している Issue のスロットの状態（`queue_slot`。無ければ使っている。#6641）
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
+        self.setup: Optional[bool] = False  # デフォルトブランチの落ちたジョブを準備のステップだけの失敗として流し直すか（#6660）
+        self.settled = True  # デフォルトブランチのチェックがすべて終わったか
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.with_children: set[int] = set()  # 子の Issue を持つ Issue
@@ -219,6 +221,15 @@ class Fake:
 
     def base_ci(self, main: str) -> Optional[dict[str, Any]]:
         return self.red
+
+    def rerun_setup(self, main: str, commit: str, names: Any) -> Optional[bool]:
+        """準備のステップだけで落ちたときの流し直し（`setup` が真なら頼んだ扱い。#6660）。"""
+        if self.setup:
+            self.calls.append(("rerun_setup", commit))
+        return self.setup
+
+    def base_settled(self, main: str) -> bool:
+        return self.settled
 
     def recent_ci_jobs(self, main: str, seen: Optional[int]) -> Optional[dict[str, Any]]:
         return None if self.ci is None or self.ci["run"] == seen else self.ci

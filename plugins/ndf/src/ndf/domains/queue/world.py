@@ -49,7 +49,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, ci_jobs, decisions, discover_run, holds, judge_materials, ndf_bug, open_list, pause, queue_order,
+    account_state, authors, base_rerun, base_span, ci_jobs, decisions, discover_run, holds, judge_materials, ndf_bug, open_list, pause, queue_order,
     release_run,
     run_progress, start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
@@ -264,6 +264,14 @@ class World:
         scheduled = {r["check_suite_id"] for r in github_actions.commit_runs(hub, head) if r["event"] == SCHEDULE}
         holding = [c.name for c in failed if c.name in required and c.suite not in scheduled]
         return {"branch": branch, "commit": head, "failed": holding, LOOSE: [c.name for c in failed if c.name not in holding]}
+
+    def rerun_setup(self, main: str, commit: str, names: Sequence[str]) -> Optional[bool]:
+        """デフォルトブランチのコミット `commit` の落ちたチェック `names` が準備のステップだけで落ちていれば流し直す（#6660）。"""
+        return base_rerun.rerun_setup_failures(self._hub(main), commit, names)
+
+    def base_settled(self, main: str) -> bool:
+        """デフォルトブランチの最新のコミットのチェックがすべて終わったか（#6660）。"""
+        return base_rerun.checks_done(self._hub(main), self._base(main).head)
 
     def recent_ci_jobs(self, main: str, seen: Optional[int]) -> Optional[dict[str, Any]]:
         """デフォルトブランチの最新の終わった実行が `seen` から変わっていれば、その ID（`run`）・ブランチ・ワークフローごとに直近の実行の
