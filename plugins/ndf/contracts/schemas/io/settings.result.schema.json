@@ -230,6 +230,7 @@
             "min",
             "max"
           ],
+          "default": "override",
           "description": "重ね方。上書き・下のキーごとに重ねる・小さい方・大きい方"
         },
         "applies": {
@@ -238,6 +239,7 @@
             "step",
             "launch"
           ],
+          "default": "step",
           "description": "効く時点。now は次に読むとき、step は次の工程から、launch は次の起動から"
         },
         "class": {
