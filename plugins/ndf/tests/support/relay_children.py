@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from ndf.domains.relay import account_decide, accounts, registry, session_env, signals, switch_decide, wrapper
+from ndf.domains.relay import account_decide, accounts, observe, registry, session_env, signals, switch_decide, wrapper
 from ndf.domains.relay import account_registry as reg
 
 VERSION = "11.0.0-dev.4"
@@ -80,9 +80,11 @@ class Spawner:
 
     関所（`account_dir.gated`）で包んだ起動引数は、包みを外した claude の起動引数で `calls` に残し、`gated` に起動の順番を残す。
     関所の子の pid はテストのプロセスの pid にする（使用の届けの `attach` が開始時刻を読める）。
+    `record` が真なら、起動した子の会話の記録のファイルを置く（入力を受けた会話の形。`--resume` で開ける。#6654）。
     """
 
-    def __init__(self, children, markers=None):
+    def __init__(self, children, markers=None, record: bool = True):
+        self.record = record
         self.children = list(children)
         self.markers = dict(markers or {})
         self.calls: list[tuple[list[str], dict]] = []
@@ -98,6 +100,8 @@ class Spawner:
         self.calls.append((argv, dict(env)))
         relay_dir = Path(env["NDF_RELAY_DIR"])
         session_id = argv[2]
+        if self.record:
+            self._record(env, Path(cwd), env.get("NDF_RELAY_SESSION", session_id))
         block = self.markers.get(len(self.made))
         if block is not None:
             signals.write_next(relay_dir, session_id, block, True, 0.1)
@@ -106,6 +110,15 @@ class Spawner:
             started(relay_dir, session_id, env["NDF_RELAY_LAUNCH"])
         self.made.append(child)
         return child
+
+    @staticmethod
+    def _record(env, cwd: Path, session_id: str) -> None:
+        """会話の記録のファイルを空で置く（共有の設定ディレクトリの下。それが作業ディレクトリの外なら置かない）。"""
+        root = env.get("NDF_SHARED_CONFIG_DIR") or env.get("CLAUDE_CONFIG_DIR")
+        path = observe.transcript_path({"CLAUDE_CONFIG_DIR": root or ""}, cwd, session_id)
+        if root and path.is_relative_to(cwd):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
 
 
 class AskingChild(FakeChild):
@@ -194,12 +207,13 @@ def run_wrapper(tmp_path, children, prepare=None, markers=None, wall=None, **cha
 class Patrol:
     """見回りを 1 回ずつ打つラッパー。時計は `now` を進めるまで止まり、子の文脈の量は `tokens` に置く（fixture `patrol` が作る）。"""
 
-    def __init__(self, tmp_path: Path, children: int = 3, **changes):
+    def __init__(self, tmp_path: Path, children: int = 3, prompt: str = "最初の 1 行", record: bool = True, **changes):
+        """`prompt` は起動の入力（空なら渡さない）、`record` は子が会話の記録のファイルを置くか（`Spawner`）。"""
         self.now, self.tokens = 0.0, 0
-        self.spawn = Spawner([FakeChild([], None) for _ in range(children)])
+        self.spawn = Spawner([FakeChild([], None) for _ in range(children)], record=record)
         self.w = wrapper.Wrapper(make_settings(tmp_path, **changes), spawn=self.spawn, clock=lambda: self.now)
         self.w.dir.mkdir(parents=True)
-        assert self.w._first_start("最初の 1 行") is None
+        assert self.w._first_start(prompt) is None
 
     @property
     def sec(self):

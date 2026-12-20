@@ -8,7 +8,7 @@ from __future__ import annotations
 import io
 import time
 
-from ndf.domains.relay import accounts, registry, signals, wrapper
+from ndf.domains.relay import accounts, observe, registry, signals, wrapper
 from ndf.domains.relay.account_decide import Usage
 from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, log_rows, make_settings, put_usages, register, rows_of
 
@@ -67,6 +67,9 @@ def test_a_resume_after_compaction_starts_from_the_moved_session(tmp_path):
         store = register(tmp_path, "team", "main")
         put_usages(store, [Usage("team", 50.0, 50.0, None, None, False), Usage("main", 5.0, 5.0, None, None, False)], time.time() - 3600)
         accounts.use(state, "team")
+        moved = observe.transcript_path(make_settings(tmp_path).environ, tmp_path, MOVED)  # 自動要約で移った会話の記録
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        moved.touch()
 
     ended, spawn, w, _ = run(tmp_path, [compacted(FakeChild([LIMIT_LINE], None)), FakeChild([], 0)], prepare)
     (_, _), (second, _) = spawn.calls
