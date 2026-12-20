@@ -194,14 +194,14 @@ def test_テストの名前の根拠は種類をテストとして閉じた理�
     assert criteria_marks.kind("tests/test_x.py::test_y") == criteria_marks.TEST
 
 
-# 承認済みの decide: の行だけが残る Issue（ai-plugins#6518）。承認は要望で受け、本文の追記に書いた
+# 承認済みの decide: の行だけが残る Issue（ai-plugins#6518）。承認は要望で受け、本文の追記に `ndf ask` の回答と同じ形で書いた（#6597）
 APPROVED = """## 受け入れ条件
 
 - [ ] decide: 設計の承認（オーナー）: 仕分けの表
 
 ## ndf supervisor の追記
 
-- 要望「#7 を承認する」で、オーナーが decide: 設計の承認: #12 を承認した（2026-12-19T10:17Z）
+- 承認する: decide: 設計の承認: #12（オーナー・2026-12-19T10:17Z） 要望「#7 を承認する」で受けた
 """
 
 

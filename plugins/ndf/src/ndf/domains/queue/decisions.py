@@ -34,7 +34,7 @@ from ndf.domains.run import criteria_marks, design_gate, leftover, start_conditi
 from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
-APPROVE, CHANGE, DROP = "承認する", "変更要求", "作らない"
+APPROVE, CHANGE, DROP = criteria_marks.APPROVE, "変更要求", "作らない"
 # 選ぶと利用者に起きること（設計の承認・ほかの決めること）。本文の見出しとコマンドの引数は出さない（#6563）
 OPTIONS = (
     {"label": APPROVE, "changes": "この設計で作り始める"},

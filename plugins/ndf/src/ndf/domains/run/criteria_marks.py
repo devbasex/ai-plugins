@@ -8,8 +8,11 @@ PR の本文の「確かめたこと」は、同じ回答が受け入れ条件�
 ファイルの場所は、そのファイルが既定のブランチにあると確かめたものだけを認める（`without_files`）。
 
 `decide:` の行（設計の承認・方針の選択）は、人かレフェリーの承認で満たす（#6524）。承認の回答を Issue に書くときは、着手の条件の行と一緒に
-受け入れ条件の同じ判断の行にも、回答者と時刻を添えてチェックを付ける（`decided_body`）。チェックの無い行も、本文の `## 進行` か
-`## ndf supervisor の追記` に同じ判断の承認の記録があるか、着手の条件の同じ判断の行が承認で済んでいれば満たされたとする（`approved_decisions`）。
+受け入れ条件の同じ判断の行にも、回答者と時刻を添えてチェックを付ける（`decided_body`）。チェックの無い行も、同じ判断の決まった記録があれば
+満たされたとする（`approved_decisions`）。決まった記録と読むのは、`## 着手の条件`・`## 受け入れ条件` のチェックの付いた行と、本文の `## 進行` か
+`## ndf supervisor の追記` の、`ndf ask` の承認の回答を写した形（`- 承認する: decide: <判断>（<回答者>・<時刻>）`）の行だけである（#6597）。
+人が手で書くときもこの形だけを読み、文に「承認」の語が何回出るかでは決めない。「承認の後に行う」のような、これからの承認を書いた文を
+承認済みと読まないためである。どちらの形にも当たらない行は、承認されていない側へ倒す。
 設計の承認は、文の書き方（`設計の承認: <PR>`・`設計の承認（オーナー）`）が違っても 1 つの Issue に 1 つの判断として照らす。
 """
 
@@ -38,9 +41,13 @@ RECORD = "承認の記録"
 NOTES_HEADING = "## ndf supervisor の追記"
 # レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
 REFEREE_DECIDED = "レフェリーが決めた"
-# 承認の記録とみなす語（人の回答の「承認する」と、レフェリーが決めたこと）
-_APPROVED = ("承認", REFEREE_DECIDED)
+# `ndf ask` の回答のうち、承認を表す選択肢
+APPROVE = "承認する"
 _DECIDE = f"{start_conditions.DECIDE}:"
+# `ndf ask` の承認の回答を本文へ写した行（#6597）: `- 承認する: decide: <判断>（<回答者>・<時刻>）`。後ろに回答の補足が続いてよい
+_ANSWERED = re.compile(rf"^[-*]\s+{APPROVE}:\s*(?P<judgement>{_DECIDE}.*?)（[^（）・]+・\d{{4}}-\d{{2}}-\d{{2}}[^（）]*）(?:\s.*)?$")
+# `## 着手の条件`・`## 受け入れ条件` のチェックの付いた行
+_TICKED = re.compile(r"^\s*[-*]\s+\[[xX]\]\s")
 _LINK = re.compile(r"^<?https?://\S+/(?:issues|pull)/\d+\S*?>?$")
 _FILE = re.compile(r"^`?(?P<path>[\w.-]+(?:/[\w.-]+)*\.\w+)`?(?:#\S.*|\s*の?\s*「[^」]+」.*)?$")
 
@@ -120,20 +127,18 @@ def grounds(body: str, done: Mapping[str, str], pull: str) -> str:
     )
 
 
-def _judgement(text: str, anywhere: bool = False) -> Optional[str]:
-    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認は書き方によらず 1 つ。当たらなければ None（#6524）。
-    `anywhere` なら、記録の行のように `decide:` が文の途中にあってもよい。"""
+def _judgement(text: str) -> Optional[str]:
+    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認は書き方によらず 1 つ。当たらなければ None（#6524）。"""
     text = _BOX.sub("", text.strip())
-    found = text.find(_DECIDE)
-    if found < 0 or (found > 0 and not anywhere):
+    if not text.startswith(_DECIDE):
         return None
-    rest = text[found + len(_DECIDE) :].strip()
+    rest = text[len(_DECIDE) :].strip()
     return design_gate.NAME if rest.startswith(design_gate.NAME) else _comparable(rest)
 
 
 def _same_judgement(want: str, text: str) -> bool:
-    """判断の照らす形 `want` と、文 `text` の `decide:` の後ろが同じ判断を指すか。記録は後ろに回答者・時刻・理由が続いてよい。"""
-    got = _judgement(text, anywhere=True)
+    """判断の照らす形 `want` と、文 `text` が同じ判断を指すか。チェックの付いた行は後ろに回答者・時刻が続いてよい。"""
+    got = _judgement(text)
     if got is None or not want:
         return False
     return got == want if want == design_gate.NAME else got.startswith(want)
@@ -152,34 +157,35 @@ def decided_body(body: str, condition: str, note: str) -> Optional[str]:
     return "\n".join(lines) if hits else None
 
 
-def _approval_lines(lines: Sequence[str], headings: Sequence[str]) -> list[str]:
-    """承認の記録の行: 見出しの頭が `headings` の章の行と、`## 着手の条件` のチェックの付いた行。"""
-    found, inside, checked_only = [], False, False
+def _decision_records(lines: Sequence[str], headings: Sequence[str]) -> list[tuple[str, str]]:
+    """決まった判断の記録の (判断の文, 記録の行)。`## 着手の条件`・`## 受け入れ条件` のチェックの付いた行と、見出しの頭が `headings` の章の
+    `ndf ask` の承認の回答を写した行（`_ANSWERED`）だけを読む。ほかの行は「承認」の語を含んでも記録と読まない（#6597）。"""
+    found, section = [], ""
     for line in lines:
         if line.startswith(("# ", "## ")):
-            head = line.strip()
-            checked_only = head == start_conditions.HEADING
-            inside = checked_only or head.startswith(tuple(headings))
+            section = line.strip()
             continue
-        if inside and line.strip() and (not checked_only or re.match(r"^\s*[-*]\s+\[[xX]\]", line)):
-            found.append(line.strip())
+        answered = _ANSWERED.match(line.strip()) if section.startswith(tuple(headings)) else None
+        if section in (start_conditions.HEADING, HEADING) and _TICKED.match(line):
+            found.append((line.strip(), line.strip()))
+        elif answered:
+            found.append((answered["judgement"], line.strip()))
     return found
 
 
-def _approves(record: str, criterion: str) -> bool:
-    """記録の行 `record` が承認を表すか。判断の文 `criterion` が含む語（「設計の承認」など）は数えない。"""
-    return any(record.count(word) > criterion.count(word) for word in _APPROVED)
+def _decided(want: str, lines: Sequence[str], headings: Sequence[str]) -> Optional[str]:
+    """判断の照らす形 `want` の決まった記録の行（`_decision_records`）。記録と決められなければ None（承認されていない側へ倒す）。"""
+    return next((record for text, record in _decision_records(lines, headings) if _same_judgement(want, text)), None)
 
 
 def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
-    """本文の受け入れ条件のチェックの無い `decide:` の行のうち、同じ判断の承認の記録があるもの（照らす形 → 根拠）。
-    記録を読むのは、見出しの頭が `headings` の章（`## 進行`・`## ndf supervisor の追記`）と、`## 着手の条件` のチェックの付いた行（#6524）。"""
+    """本文の受け入れ条件のチェックの無い `decide:` の行のうち、同じ判断の決まった記録（`_decision_records`）があるもの（照らす形 → 根拠）。
+    `headings` は `ndf ask` の回答を写す章（`## 進行`・`## ndf supervisor の追記`）の見出しの頭（#6524・#6597）。"""
     lines = body.split("\n")
-    records = _approval_lines(lines, headings)
     done: dict[str, str] = {}
     for _, text in _open_rows(lines):
         want = _judgement(text)
-        hit = None if want is None else next((r for r in records if _same_judgement(want, r) and _approves(r, text)), None)
+        hit = None if want is None else _decided(want, lines, headings)
         if hit is not None:
             done[_comparable(text)] = f"{RECORD}: {hit}"
     return done
@@ -187,21 +193,12 @@ def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
 
 def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> bool:
     """設計の承認が決まっていないか（#6551）。本文の受け入れ条件のチェックの無い行か、残り `unmet` に設計の承認があり、
-    同じ判断の決まった記録が無ければ真。決まった記録は、`## 着手の条件` と `## 受け入れ条件` のチェックの付いた行（承認・変更要求の
-    どの回答でも。受け入れ条件は #6554）と、見出しの頭が `headings` の章（`## 進行`・`## ndf supervisor の追記`）の承認の記録である。"""
+    同じ判断の決まった記録（`approved_decisions` と同じ `_decision_records`。チェックはどの回答でも。受け入れ条件は #6554）が無ければ真（#6597）。"""
     lines = body.split("\n")
     asked = [*(text for _, text in _open_rows(lines)), *unmet]
     if not any(_judgement(text) == design_gate.NAME for text in asked):
         return False
-    if any(_judgement(text) == design_gate.NAME for _, text in _open_rows(lines, _CHECKED)):
-        return False
-    criterion = f"{_DECIDE} {design_gate.NAME}"
-    decided = (
-        r
-        for r in _approval_lines(lines, headings)
-        if _same_judgement(design_gate.NAME, r) and (re.match(r"^[-*]\s+\[[xX]\]", r) or _approves(r, criterion))
-    )
-    return next(decided, None) is None
+    return _decided(design_gate.NAME, lines, headings) is None
 
 
 def has_design(body: str) -> bool:
