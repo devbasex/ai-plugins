@@ -132,6 +132,16 @@ def test_明示の名前のアカウントで起動する(tmp_path: Path, fake: 
     assert _review(tmp_path, Outside(tmp_path, "o/r", "Read", account="work2")).account == "work2"
 
 
+def test_明示の名前でも_上限とみなす値に達したアカウントは選ばず_ほかのアカウントで起動する(tmp_path: Path, fake: Path) -> None:
+    # #6653: ndf run --account で名指ししても、上限とみなす値（98%）に達したアカウントでは起動しない
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 10)
+    put_usage(tmp_path, "work2", 98)
+
+    assert _review(tmp_path, Outside(tmp_path, "o/r", "Read", account="work2")).account == "work1"
+    assert [c["account"] for c in _calls(fake)] == ["work1"]
+
+
 def test_明示の名前で起動できなければ_見ている設定のディレクトリを添えて止まる(tmp_path: Path, fake: Path) -> None:
     store = register(tmp_path, "work1")
 

@@ -19,7 +19,7 @@ import pytest
 from ndf.contracts import limits
 from ndf.domains.relay import account_choice, account_decide, key_helper, observe, switch_decide, wrapper
 from ndf.domains.relay import account_registry as reg
-from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, no_work, put_book, put_usage, register
+from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, no_work, put_book, put_usage, register, taken_over
 
 FAKE_KEY = "sk-ant-api03-fake-test-key-not-real"
 BEDROCK_DECL = "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"
@@ -60,7 +60,7 @@ def test_3864_9_d8_a_limit_without_a_registered_target_resumes_on_metered(tmp_pa
     ended, spawn, w, _ = _run(tmp_path, [FakeChild([LIMIT_LINE], None), FakeChild([], 0)], environ, initial=wrapper.Choice(("work1",)))
     (one, env1), (two, env2) = spawn.calls
     assert _envs(spawn) == ["work1", reg.METERED]
-    assert two[1:3] == ["--resume", one[2]] and two[-1] == switch_decide.RESUME_PROMPT
+    assert taken_over(one, two, switch_decide.RESUME_PROMPT)  # 従量の接続へも --resume しない（#6653）
     assert env2["CLAUDE_CONFIG_DIR"] == str(tmp_path / "claude") and env2["CLAUDE_CODE_USE_BEDROCK"] == "1"
     assert "NDF_ACCOUNT_GENERATION" not in env2 and "NDF_SHARED_CONFIG_DIR" not in env2
 
@@ -78,7 +78,7 @@ def test_3864_9_d8_a_saved_metered_setting_does_not_carry_the_parent_aws_keys(tm
 @pytest.mark.parametrize("args", [(), ("--model", "opus"), ("--model=opus",)], ids=["no-model", "model-word", "model-equals"])
 def test_4116_a_limit_resumes_on_the_registered_bedrock_and_inference_profile(tmp_path, args):
     # #4116 の約束を従量の接続（`metered`）で確かめる: 登録した Bedrock と推論プロファイルで、替える登録済みアカウントが無い上限のとき
-    # 同じ会話を再開し、切り替え元の認証の変数（親の AWS のキー・OAuth のトークン）を子へ渡さない
+    # 前の会話の記録を読む新しい会話で続け（#6653）、切り替え元の認証の変数（親の AWS のキー・OAuth のトークン）を子へ渡さない
     store = register(tmp_path, "work1")
     bedrock = {
         "CLAUDE_CODE_USE_BEDROCK": "1",
@@ -92,7 +92,7 @@ def test_4116_a_limit_resumes_on_the_registered_bedrock_and_inference_profile(tm
     ended, spawn, w, _ = _run(tmp_path, children, environ, initial=wrapper.Choice(("work1",)), args=args)
     (one, env1), (two, env2) = spawn.calls
     assert _envs(spawn) == ["work1", reg.METERED] and "CLAUDE_CODE_USE_BEDROCK" not in env1
-    assert two[1:3] == ["--resume", one[2]]
+    assert two[1] == "--session-id" and two[2] != one[2]
     assert {key: env2[key] for key in bedrock} == bedrock
     # 起動引数の --model（--model=<値> の形も）は推論プロファイルに差し替わり、1 つだけ残る
     assert [a for a in two if a.startswith("--model")] == ["--model"] and two[two.index("--model") + 1] == bedrock["ANTHROPIC_MODEL"]
@@ -116,7 +116,7 @@ def test_3864_9_d8_an_auth_failure_without_a_registered_target_resumes_on_metere
     environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL}
     monkeypatch.setattr(wrapper.Wrapper, "_auth_seen", lambda self, sec, screen: sec.account == "work1")
     ended, spawn, w, _ = _run(tmp_path, [FakeChild([b"x"], None), FakeChild([], 0)], environ, initial=wrapper.Choice(("work1",)))
-    assert _envs(spawn) == ["work1", reg.METERED] and spawn.calls[1][0][-1] == switch_decide.AUTH_RESUME_PROMPT
+    assert _envs(spawn) == ["work1", reg.METERED] and taken_over(spawn.calls[0][0], spawn.calls[1][0], switch_decide.AUTH_RESUME_PROMPT)
 
 
 def test_6230_an_api_key_in_the_registry_is_never_a_target_of_the_conversation(tmp_path, monkeypatch):

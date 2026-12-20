@@ -7,7 +7,7 @@
 
 使用率は、使用率の API の取得の記録（`<アカウントの登録簿>/.usage-fetch/<名前>/<世代>.json`）だけから読む。成功した
 取得が窓を丸ごと置き換え、合わせ込みはしない（API の値がそのアカウントの今の値である）。上限は過ぎていない窓のどれかが
-100% 以上か、API が上限の到達（`spend_limit_reached`）を返したとき。認証の失敗で外した間は `held.json` が持ち、名前の下に
+上限とみなす値（`account_decide.full_percent`、設定の `relay.account-full`）以上か、API が上限の到達（`spend_limit_reached`）を返したとき。認証の失敗で外した間は `held.json` が持ち、名前の下に
 世代ごとの項目を持つ（書き手は自分の世代の項目だけを書く）。
 
 取得の記録は登録簿の側に置き、状態の保存先の違うラッパーも同じ記録で取り直しを判定して同じ窓を読む（I16）。取得の重複は名前ごとの取得の排他（`fetch_lock`）で防ぐ。
@@ -38,7 +38,6 @@ from ndf.domains.relay.fetch_gate import FetchGate as FetchGate
 NAME_RE = signals.NAME_RE
 WINDOWS = account_registry.WINDOWS
 SCOPED = "seven_day_scoped"  # モデル別の週の窓。窓の名前は `seven_day_scoped/<識別>`
-FULL = 100.0
 FETCH_LOCKS = account_files.FETCH_LOCKS  # 取得の排他の錠の保存先（起動の前の更新の確かめと同じ保存先）
 
 
@@ -170,7 +169,7 @@ def fetched_at(store: Path, name: str, generation: str) -> Optional[float]:
 def usage_rows(store: Path, now: float, generations: Mapping[str, str]) -> tuple[list[account_decide.Usage], frozenset[str]]:
     """登録済みアカウントの今の世代の取得の記録を名前の順に読んだ行と、API が上限の到達を返した名前（#4404: API の結果だけで決める）。
 
-    リセットの時刻を過ぎた窓は 0% として読み、上限は過ぎていない窓のどれかが 100 以上か、`spend_limit_reached` が真のとき。
+    リセットの時刻を過ぎた窓は 0% として読み、上限は過ぎていない窓のどれかが上限とみなす値以上か、`spend_limit_reached` が真のとき。
     読めない・窓の無い記録は、上限の到達なら使用率の分からない上限の行（`percent` が None）、でなければ返さない。
     """
     rows, spent = [], set()
@@ -205,7 +204,8 @@ def usage_row(name: str, fetched: Mapping[str, Any], now: float) -> Optional[acc
 
 def resets_at(store: Path, name: str, generation: str, now: float) -> Optional[float]:
     """上限に当たった窓（過ぎていない窓で使用率が上限以上）がすべてリセットされる時刻（Unix 秒）。上限の窓が記録に無ければ None。"""
-    full = [r for p, r in _flat(_read_json(fetch_path(store, name, generation)).get("windows")).values() if r > now and p >= FULL]
+    limit = account_decide.full_percent()
+    full = [r for p, r in _flat(_read_json(fetch_path(store, name, generation)).get("windows")).values() if r > now and p >= limit]
     return max(full) if full else None
 
 
@@ -225,7 +225,8 @@ def _windowed(name: str, w: Windows, now: float, spent: bool) -> account_decide.
     resets = max(weekly_live)[1] if weekly_live else None
     five_resets = w["five_hour"][1] if "five_hour" in w and w["five_hour"][1] > now else None
     percent = max(p if r > now else 0.0 for p, r in w.values())
-    full = any(p >= FULL for p, r in w.values() if r > now)
+    limit = account_decide.full_percent()
+    full = any(p >= limit for p, r in w.values() if r > now)
     return account_decide.Usage(name, percent, live("five_hour"), seven, resets, full or spent, five_resets)
 
 

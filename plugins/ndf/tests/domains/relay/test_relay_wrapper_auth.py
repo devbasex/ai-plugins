@@ -20,7 +20,19 @@ from ndf.contracts import limits
 from ndf.domains.relay import account_dir, accounts, observe, switch_decide, wrapper, wrapper_auth
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import Usage
-from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, log_rows, make_settings, put_usage, put_usages, register, rows_of
+from relay_children import (
+    LIMIT_LINE,
+    FakeChild,
+    Spawner,
+    clock_ticks,
+    log_rows,
+    make_settings,
+    put_usage,
+    put_usages,
+    register,
+    rows_of,
+    taken_over,
+)
 
 # 端末に出た行（不正な API キー・OAuth の失敗・U1 の本物の状態の本文）
 API_KEY_SCREEN = (
@@ -143,7 +155,7 @@ def test_3864_6_i8_an_auth_failure_holds_work1_and_resumes_on_work2(tmp_path, sc
     ended, spawn, w, _ = _run(tmp_path, [first, FakeChild([], 0)], prepare)
     (one, _), (two, _) = spawn.calls
     assert _envs(spawn) == ["work1", "work2"] and ended.cause == ""
-    assert two[:3] == [wrapper.CLAUDE, "--resume", one[2]] and two[-1] == switch_decide.AUTH_RESUME_PROMPT
+    assert taken_over(one, two, switch_decide.AUTH_RESUME_PROMPT)  # 別のアカウントで --resume しない（#6653）
     until = _held(tmp_path)["work1"]
     assert began + limits.seconds("relay.auth-hold") <= until <= time.time() + limits.seconds("relay.auth-hold")
     assert [(r["from"], r["account"], r["reason"]) for r in rows_of(w, "account") if "from" in r][-1] == ("work1", "work2", "auth")
@@ -192,7 +204,7 @@ class _Bounded(FakeChild):
 
 def test_3864_11_a_default_login_limit_moves_to_the_one_registered_account(tmp_path):
     # 受け入れ条件 #3864 の 11: 既定のログインで動き（環境変数も指定も無い）登録が work1 の 1 つで従量の接続の設定も無い利用者は、
-    # 利用上限で work1 へ替わって同じ会話を --resume で続ける（リセットを待たない）。
+    # 利用上限で work1 へ替わり、前の会話の記録を読む新しい会話で続ける（リセットを待たない。--resume しない。#6653）。
     # 最初の子は終わらないので、替え先の選択が待ち（wait_reset）へ落ちると見回りが続く。見回りの回数に上限を置き、
     # 超えたらテストを落として CI のジョブを占有しない
     # 登録があれば最初の起動はそのアカウントになるので、work1 は既定のログインで起動した後に登録する
@@ -201,7 +213,7 @@ def test_3864_11_a_default_login_limit_moves_to_the_one_registered_account(tmp_p
     ended, spawn, w, _ = _run(tmp_path, [first, FakeChild([], 0)], lambda state: register(tmp_path))
     (one, _), (two, _) = spawn.calls
     assert _envs(spawn) == [None, "work1"] and ended.cause == ""
-    assert two[:3] == [wrapper.CLAUDE, "--resume", one[2]] and two[-1] == switch_decide.RESUME_PROMPT
+    assert taken_over(one, two, switch_decide.RESUME_PROMPT)
     assert [(r["from"], r["account"], r["reason"]) for r in rows_of(w, "account") if "from" in r][-1] == (None, "work1", "limit")
     assert rows_of(w, "wait_reset") == [] and _held(tmp_path) == {}
 

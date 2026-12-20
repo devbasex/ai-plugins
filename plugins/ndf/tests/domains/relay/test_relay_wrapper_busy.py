@@ -103,6 +103,12 @@ def test_2_a_stalled_child_with_works_or_watches_is_never_restarted(patrol, coun
     assert len(p.spawn.calls) == 1 and len(rows_of(p.w, "wait_background")) == 1
 
 
+def hard(sec, pick):
+    """子が実際の上限に当たった上限の判断（画面の上限の行を見た `_limit_pick` と同じく `limit_hard` を立てる。#6653）。"""
+    sec.limit_hard = True
+    return pick
+
+
 def test_10_the_record_is_read_only_at_the_patrols_that_need_it(patrol, reads):
     p = patrol()
     p.busy(1)
@@ -116,7 +122,7 @@ def test_10_the_record_is_read_only_at_the_patrols_that_need_it(patrol, reads):
     assert reads == []
     p.later(10.0)
     assert len(reads) == 1
-    p.w._limit_pick = lambda sec, screen: Pick("wait_reset", "work1", "上限")
+    p.w._limit_pick = lambda sec, screen: hard(sec, Pick("wait_reset", "work1", "上限"))
     p.now += 1000.0
     assert {p.look().kind for _ in range(10)} == {"wait_reset"} and len(reads) == 1
 
@@ -181,7 +187,7 @@ def test_12_the_limit_switches_without_reading_the_works(guarded, reads):
     # 受け入れ条件 12（守り 3）: 上限に達した後の替えは、作業が残っていても待たず、最初の入力も変えない
     p = guarded()
     p.busy(1)
-    p.w._limit_pick = lambda sec, screen: Pick("switch", "work2", "上限") if len(p.spawn.calls) == 1 else None
+    p.w._limit_pick = lambda sec, screen: hard(sec, Pick("switch", "work2", "上限")) if len(p.spawn.calls) == 1 else None
     assert p.look().kind == "account" and reads == []
     assert p.spawn.calls[1][0][-1] == switch_decide.RESUME_PROMPT
 

@@ -30,6 +30,7 @@ from relay_children import (
     register,
     rows_of,
     run_wrapper,
+    taken_over,
 )
 from self_support import old_relay_copy
 
@@ -59,7 +60,8 @@ def test_next_block_starts_a_new_session_with_the_block_and_a_relay_mark(tmp_pat
 
 
 def test_usage_limit_resumes_on_another_account_even_with_background_waits(tmp_path):
-    # 背景の待ちを残したまま上限に当たっても、替える先で --resume して続ける（#3337）
+    # 背景の待ちを残したまま上限に当たっても、替える先で続ける（#3337）。別のアカウントで --resume せず、前の会話の記録を読む
+    # 新しい会話で始める（#6653）
     def prepare(d, state):
         store = register(tmp_path, "team", "main")
         put_usages(
@@ -72,7 +74,7 @@ def test_usage_limit_resumes_on_another_account_even_with_background_waits(tmp_p
     limited = FakeChild([b"  \xe2\x8e\xbf  You've hit your individual spend limit \xc2\xb7 resets 10:40pm\r\n"], None)
     ended, spawn, w = run_wrapper(tmp_path, [limited, FakeChild([], 0)], prepare)
     (first, _), (second, env) = spawn.calls
-    assert second[:3] == [wrapper.CLAUDE, "--resume", first[2]] and second[-1] == "利用上限でアカウントを替えた。中断したところから続ける"
+    assert taken_over(first, second, "利用上限でアカウントを替えた。中断したところから続ける")
     assert env["NDF_CLAUDE_ACCOUNT"] == "main"
     assert ended.cause == ""
 
@@ -389,7 +391,7 @@ def test_d8_the_account_that_showed_the_limit_line_is_not_resumed_on_old_usage(t
 
     ended, spawn, w = run_wrapper(tmp_path, [FakeChild([LIMIT_LINE], None), FakeChild([], 0)], prepare)
     (first, _), (second, env) = spawn.calls
-    assert second[:3] == [wrapper.CLAUDE, "--resume", first[2]]
+    assert taken_over(first, second, switch_decide.RESUME_PROMPT)
     assert env["NDF_CLAUDE_ACCOUNT"] == "main" and ended.cause == ""
 
 
@@ -571,7 +573,8 @@ def test_i3_account_switch_on_the_limit_only_confirms(tmp_path):
     finally:
         for c in spawn.made + spawn.children:
             c.close()
-    assert hands.order == ["update", "spawn", "confirm", "spawn"] and spawn.calls[1][0][1] == "--resume"
+    # 別のアカウントの新しい会話へ引き継ぐが、続きなので更新しない（#6653）
+    assert hands.order == ["update", "spawn", "confirm", "spawn"] and spawn.calls[1][0][1] == "--session-id"
 
 
 def test_i3_a_first_section_resumed_by_the_user_only_confirms(tmp_path):

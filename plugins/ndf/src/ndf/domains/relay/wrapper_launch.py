@@ -12,9 +12,12 @@ import contextlib
 import dataclasses
 import json
 import os
+import shutil
 import signal
 import termios
 import threading
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
@@ -45,8 +48,8 @@ from ndf.domains.relay import (
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.launch_target import RUN_AGAIN, SETTLE_LINE, SKIP_LINE, UNAVAILABLE, Choice, Target, why_of
 
-# `wrapper` の `Settings`・`Launch`・`Section`（import の輪を作らないよう型の名前だけで受ける）
-Settings = Launch = Section = Any
+# `wrapper` の `Settings`・`Section`（import の輪を作らないよう型の名前だけで受ける）
+Settings = Section = Any
 
 STOP_REASON = "停止シグナルファイルがある"
 # 子の claude を起動できないときの停止理由の文（#3842）。`_ended` が `ndf-relay:` を前に付けて端末へ出す
@@ -86,6 +89,24 @@ FETCH_STOPS = (signal.SIGHUP, signal.SIGTERM)
 
 # 打った時点の使用率を取る手（`account_fresh.fetch_fresh_all` の形: 登録簿・名前 → 世代・打った時刻・単調時計の締切）
 FreshFetch = Callable[[Path, Mapping[str, str], float, float], Mapping[str, account_fresh.Fresh]]
+
+
+@dataclass(frozen=True)
+class Launch:
+    """セグメントを始める要求。`resume` が真なら `--resume` で同じ会話を続け、偽なら `--session-id` で新しく始める。
+
+    `choice` は試す起動先、`reason` は起動の理由。`kind` は前のセグメントを終えた手（`switch`・`account`・`restart`・
+    `handover`。最初のセグメントは None）。`handover_to` はプロンプトを送ってよい起動先（ほかの起動先では送らない。#5250）。
+    """
+
+    number: int
+    session_id: str
+    choice: Choice
+    prompt: str
+    resume: bool
+    kind: Optional[str] = None
+    reason: str = "first"
+    handover_to: Optional[str] = None
 
 
 class Ended(NamedTuple):
@@ -187,6 +208,7 @@ class LaunchSteps:
     _env_for: Callable[[Optional[str], str, str], dict[str, str]]
     _inputs: Callable[[float, bool], launch_inputs.Inputs]
     _length: Callable[[Section, float], float]
+    _start: Callable[..., Optional[Ended]]
     rewake: RewakePlan = RewakePlan()
     rewake_used: dict[str, Any] = {}
     reader: launch_inputs.Reader
@@ -555,6 +577,21 @@ class LaunchSteps:
         note = f"（{why_of(code, name)}が、ほかに起動できるアカウントが無い）" if code is not None else ""
         pinned = Choice((name,), fixed=alone, last=True, rows=others.rows, takeover=others)
         return account_decide.Pick("switch", name, f"{head}で再開する{note}", (name,)), pinned
+
+    def _take_over(self, session: str, name: str, choice: Choice, prompt: str) -> Optional[Ended]:
+        """会話 `session` を最後に動かしたアカウント `name` で開けないとき、新しい会話へ引き継いで起動する（#6360）。"""
+        new = str(uuid.uuid4())
+        self._say(TAKEOVER_LINE.format(session=session, name=name, why=self.last_skip))
+        self._log({"kind": TAKEOVER, "from": session, "to": new, "account": name, "reason": self.last_skip})
+        return self._start(Launch(1, new, choice, self._takeover_prompt(session, prompt), resume=False, reason=TAKEOVER))
+
+    def _handover_prompt(self, limit: bool = False) -> str:
+        """引継ぎを頼む 1 行。子へ渡す環境の PATH に `nd-doc` があれば、共有文書の URL と直し残しも頼む（#6332）。
+
+        `limit` が真なら上限とみなす値に達したアカウントで書かせる文（#6653）。"""
+        path = self.s.environ.get("PATH")
+        docs = bool(path) and shutil.which(switch_decide.SHARED_DOC_COMMAND, path=path) is not None
+        return switch_decide.handover_prompt(docs, limit)
 
     def _takeover_prompt(self, session: str, prompt: str) -> str:
         """引継ぎの新しい会話へ送る最初の入力。前の会話の記録の場所と、利用者の起動時のプロンプト（無ければ入力を待つ指示）を渡す。"""

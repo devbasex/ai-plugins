@@ -3,7 +3,8 @@
 `adapters/claude.call_claude` は、中継のマーカー（`NDF_RELAY_DIR`）のある環境の `NDF_CLAUDE_ACCOUNT`（中継の子から継いだ起動先）があるときだけ、`ndf` の
 エントリポイントが入れたこのモジュールの `begin`・`retry` を呼ぶ（下の層の `adapters` は中継の部品を読めないため）。
 
-- 登録済みアカウント: 認証の上書きを `account_effective.auth_overrides` で確かめ、`acquire` で worker 自身の使用の届けを取り、
+- 登録済みアカウント: 使用率が上限とみなす値に達していれば `Failure.USAGE_LIMIT` で断り（呼び手が替え先で起動する。#6653）、
+  認証の上書きを `account_effective.auth_overrides` で確かめ、`acquire` で worker 自身の使用の届けを取り、
   関所（`account_dir.gated`）で起動して `attach` し、終わった後に `release` で消す
 - 従量の接続・登録簿の API キー: `account_choice.target_env` で替え先と同じ合成と確かめを当て、`Built.pin` が親の環境の
   `NDF_RELAY_PIN` と同じときだけ起動する。スロットを取った後の起動の直前に `account_choice.reverify` で確かめ直す（#4133）。
@@ -21,7 +22,16 @@ from typing import Callable, Mapping, Optional, Union
 
 from ndf import identity
 from ndf.adapters.claude import AccountRefused, AccountRun, Failure
-from ndf.domains.relay import account_choice, account_dir, account_effective, account_renewal, launch_target, made_files, session_env
+from ndf.domains.relay import (
+    account_choice,
+    account_dir,
+    account_effective,
+    account_renewal,
+    accounts,
+    launch_target,
+    made_files,
+    session_env,
+)
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -29,6 +39,7 @@ AUTH_LINE = "アカウント {name} の claude -p を起動しない: 認証を�
 LEASE_LINE = "アカウント {name} の claude -p を起動しない: 使用の届けを取れない（{why}）"
 TARGET_LINE = "{name} の claude -p を起動しない（{code}: {why}）"
 RETRY_LINE = "アカウント {name} が利用上限に当たった。{target} で打ち直す"
+FULL_LINE = "アカウント {name} の claude -p を起動しない: 使用率が上限とみなす値（relay.account-full）に達している"
 # 親の接続の識別が読み直した設定と食い違うときの理由（launch_target.SKIP_WHY に無い符号）
 CHANGED_WHY = {
     "key_changed": "親が起動した後に、同じ名前の API キーが登録し直されたか消された",
@@ -76,6 +87,9 @@ def _account(argv: list[str], env: Mapping[str, str], cwd: Path) -> Union[Accoun
         return AccountRefused(
             Failure.LAUNCH, LEASE_LINE.format(name=name, why="CLAUDE_CONFIG_DIR か NDF_ACCOUNT_GENERATION が無いか形が違う")
         )
+    if _full(store, name, gen):
+        # 中継の会話から継いだアカウントでも、上限とみなす値に達していれば起動しない（呼び手が替え先で起動する。#6653）
+        return AccountRefused(Failure.USAGE_LIMIT, FULL_LINE.format(name=name))
     where = cwd / config  # 子は相対の設定ディレクトリを `Popen(cwd=…)` から解く（絶対パスならそのまま）
     refused = _overridden(name, env, where, cwd, argv)
     if refused is not None:
@@ -95,6 +109,12 @@ def _account(argv: list[str], env: Mapping[str, str], cwd: Path) -> Union[Accoun
         end=lambda _launched: account_dir.release(store, name, lease),
         recheck=lambda: _overridden(name, env, where, cwd, argv),  # スロットを待つ間に足された上書きを起動の直前に確かめ直す
     )
+
+
+def _full(store: Path, name: str, generation: str) -> bool:
+    """`name` の今の世代の取得の記録が上限（上限とみなす値に達したか、API が上限の到達を返した）か。"""
+    rows, spent = accounts.usage_rows(store, time.time(), {name: generation})
+    return name in spent or any(r.name == name and r.limited for r in rows)
 
 
 def _overridden(name: str, env: Mapping[str, str], config: Path, cwd: Path, argv: list[str]) -> Optional[str]:

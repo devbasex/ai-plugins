@@ -1,15 +1,17 @@
-"""アカウントの選択（#4404 #4527 #5933）。どの場面も `choose` 1 つで決める。時計とファイルを読まない純粋な関数。
+"""アカウントの選択（#4404 #4527 #5933 #6653）。どの場面も `choose` 1 つで決める。時計と、上限とみなす値の設定のほかの
+ファイルを読まない純粋な関数。
 
-基準は「できるだけ止まらずに開発でき、7 日の上限を余さず使い切る」。7 日の窓は予算で、リセットで残りが捨てられるので
-期限の早いものから使う。5 時間の窓は速さの制限で、入りきるかの確かめにだけ使う。
+基準は「できるだけ止まらずに開発でき、上限とみなす値（`relay.account-full`、98%）に達したアカウントを NDF のどの仕掛けでも
+使わない」。7 日の窓はリセットの早いものから使う。5 時間の窓は速さの制限で、入りきるかの確かめにだけ使う。
 
 - 使えるのは、使用率の API の結果（取得の記録。`Usage`）で上限でない登録済みアカウント。画面の行では決めない
 - 並び（`ranked`）: 入りきる（`fits`）ものを入りきらないものより先に、その中では明示（環境変数 → 指定）を先に、
   残りは 7 日の窓のリセットの早い順 → 名前の順。7 日の窓が始まっていない（リセットが分からない）ものは同じ側の後ろ、
   使用率の分からない（記録の無い）ものはさらに後ろ
 - 入りきるかは、起動の見込みの量（`Need`）と同時に動いているものの見込みの合計（`Pool.busy`）を、5 時間と 7 日の
-  それぞれの使用率に足して 100% を超えないこと。見込みの量は場面で変える（`ndf run` の呼び出しは小さく、対話の会話は大きい）
-- 動いている会話は実際に上限に当たるまで替えない:
+  それぞれの使用率に足して上限とみなす値（`full_percent`）を超えないこと。見込みの量は場面で変える（`ndf run` の呼び出しは小さく、
+  対話の会話は大きい）
+- 動いている会話は上限とみなす値に達するまで替えない:
 
 | 場面 | 判断 |
 | --- | --- |
@@ -28,11 +30,19 @@ import math
 from types import MappingProxyType
 from typing import Mapping, NamedTuple, Optional, Sequence
 
+from ndf.contracts import limits
 from ndf.domains.relay.account_registry import METERED
 
 KEY_PREFIX = "key:"  # API キーの子の起動先の名前（`key:<キーの名前>`）
 DEFAULT_LOGIN = "既定のログイン"  # 今が既定のログイン（名前が None）のときに理由の文へ書く名
-SCENES = ("start", "running", "limit", "auth")
+AFTER_SCENES = ("limit", "auth")  # 今の起動先で続けられなくなった後の場面（`_after`）
+SCENES = ("start", "running", *AFTER_SCENES)
+FULL_POLICY = "relay.account-full"  # 上限とみなす使用率の設定（百分率。#6653）
+
+
+def full_percent() -> float:
+    """上限とみなす使用率（百分率）。過ぎていない窓のどれかがこの値以上のアカウントを、どの仕掛けも起動に使わない（#6653）。"""
+    return float(limits.value(FULL_POLICY, "count"))
 
 
 class Usage(NamedTuple):
@@ -88,7 +98,8 @@ def fits(u: Optional[Usage], need: Need, busy: Need = NO_NEED) -> bool:
         return False
     total = _sum((need, busy))
     five, seven = (0.0 if v is None else v for v in (u.five, u.seven))
-    return five + total.five <= 100.0 and seven + total.seven <= 100.0
+    full = full_percent()
+    return five + total.five <= full and seven + total.seven <= full
 
 
 def ranked(

@@ -59,7 +59,8 @@ def _back_at(row: Mapping[str, Any]) -> Optional[float]:
     """上限の行が使えるようになる時刻（上限に達した窓のリセットのうち遅いもの）。上限でないか分からなければ None。"""
     if row.get("kind") != "oauth" or row.get("error"):
         return None
-    full = [row.get(f"{w}_resets_at") for w in (_FIVE, _SEVEN) if row.get(w) is not None and row[w] >= 100.0]
+    limit = account_decide.full_percent()
+    full = [row.get(f"{w}_resets_at") for w in (_FIVE, _SEVEN) if row.get(w) is not None and row[w] >= limit]
     if not full or not all(full):
         return None
     return max(internal.epoch(str(at)) for at in full)
