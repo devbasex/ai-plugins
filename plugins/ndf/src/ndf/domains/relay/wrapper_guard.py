@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -155,6 +156,14 @@ class GuardSteps:
         if got is None or not got[0] or got[1] is None:
             return False
         return sec.input_at is None or got[1] > sec.input_at
+
+    def _recorded(self, sec: Section) -> bool:
+        """会話の記録のファイルがあるか（`--resume` で開ける会話か。読めなければ claude も開けないので無いとする。#6654）。"""
+        return os.path.exists(observe.transcript_path(self.s.environ, self.s.cwd, sec.session_id))
+
+    def _unstarted(self, sec: Section) -> bool:
+        """起動の入力も利用者の入力も受けておらず、会話の記録も無いか（最初の入力を待つだけの子。#6654）。"""
+        return sec.input_at is None and not sec.held and not self._recorded(sec)
 
     def _confirm(self, sec: Section, reason: str, now: float, judge: Callable[[launch_inputs.Inputs], Pick]) -> Pick:
         """替えるなら起動の要求を確定して `Section.choice` に残し、返す判断の替え先をその先頭にする。

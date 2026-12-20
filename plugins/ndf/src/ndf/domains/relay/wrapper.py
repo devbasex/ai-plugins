@@ -438,8 +438,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             child_alive=alive,
             child_exit=None if alive else exit_code(sec.child),
             idle_seconds=now - sec.last_output,
-            # 止まりの見回りでだけ会話の記録を読む（#6506）
-            awaiting_input=0 < self.s.stall <= now - sec.last_output and self._answered(sec),
+            # 止まりの見回りでだけ会話の記録を読む（#6506）。最初の入力を待つだけの子も入力を待つ子とする（#6654）
+            awaiting_input=0 < self.s.stall <= now - sec.last_output and (self._answered(sec) or self._unstarted(sec)),
             next_age_seconds=self._age(nxt["first_written_at"]) if nxt else 0.0,
             quiet_seconds=self.s.quiet,
             stall_seconds=self.s.stall,
@@ -664,7 +664,10 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         # 同じ会話を続ける手は更新しない（I3）。引継ぎを頼む手かで打ち直しの値を変える（#5250 の決定 6）
         ended = self._before_start(update=False, at=AT_HANDOVER if step.kind == "handover" else AT_SAME)
         if ended is None:
-            req = Launch(sec.number, sec.session_id, choice, step.prompt, resume=True, kind=step.kind, reason=reason)
+            # 会話の記録が無ければ `--resume` で開けないので、同じ ID の新しい会話で起動し、続けさせる 1 行も送らない（#6654）
+            recorded = self._recorded(sec)
+            prompt = step.prompt if recorded else ""
+            req = Launch(sec.number, sec.session_id, choice, prompt, resume=recorded, kind=step.kind, reason=reason)
             ended = self._start(req)
         if ended is None:
             self._current().handover_asked = handover_asked
