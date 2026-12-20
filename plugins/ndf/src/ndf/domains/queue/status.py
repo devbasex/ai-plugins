@@ -11,7 +11,8 @@
 回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。
 `ndf ask` の質問を指す asking の行（決めることの質問・検証リクエスト）は、その ID を `asks` に持つ（#6475）。
 オーガナイザーの受け付けにある質問は `asks` に持たず、捌くのを待つ数を `metrics.intake` に出す（#6518）。
-棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。"""
+棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。
+残りにコードの作業がある `partial` で終わり、まだ流し直していない Issue は、終わったでなく続きがある（`continues`。reason は残りの件数）として出す（#6608）。"""
 
 from __future__ import annotations
 
@@ -47,6 +48,7 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     APPROVED,
     BASE_RED,
+    CONTINUES,
     ESCALATED,
     FACTS,
     FACTS_AT,
@@ -71,6 +73,7 @@ from ndf.domains.queue.shape import (
     shown_issues,
     slots_used,
     verifying,
+    verifying_issues,
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
@@ -176,6 +179,9 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
     waiting = waiting_issues(entry)  # 条件待ちの Issue は、確かめ待ちと重ねて出さない
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING] if v["issue"] not in waiting]  # 確かめ待ち: reason は残りの条件
+    shown = {*entry["running"], *entry["queue"], *verifying_issues(entry), *waiting}  # 流し直した・並べた続きは重ねて出さない
+    # 続きがある: reason は残りの件数（#6608）
+    rows += [(CONTINUES, c["issue"], c["reason"]) for c in entry[CONTINUES] if c["issue"] not in shown]
     up = referee.escalated_decisions(entry)
     rows += [_waiting_item(w, asked, up) for w in entry[WAITS]]
     rows += [

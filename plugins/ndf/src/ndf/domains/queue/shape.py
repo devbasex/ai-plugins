@@ -37,6 +37,8 @@ APPROVALS, ANSWERS = "approvals", "answers"
 APPROVE_OPTION, REJECT_OPTION = "--approve", "--reject"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
 VERIFYING, REPEATED, FAILURES, RELEASE_ASK = "verifying", "repeated", "failures", "release_ask"
+# 計画のリポジトリの、残りにコードの作業がある partial で終わり、続きを判断が流すのを待つ Issue と残りの件数の項目（#6608）
+CONTINUES = "continues"
 # 自動の PATCH を前のバージョンから最短の間隔が過ぎるまで待たせている理由の項目。待たせていなければ None（#6076）
 RELEASE_HELD = "release_held"
 # 人が回答したバージョン種別（そのバージョンが出るまで残す）と、回答と違う種別で出たバージョンと知らせの本文の項目。無ければ None（#6089）
@@ -111,7 +113,7 @@ def new_entry() -> dict[str, Any]:
     """リポジトリ 1 つの計画。`last` は前に判断した時点、`queue` はキュー、`running` は流している Issue。
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
-    `verifying` は partial で終わった確かめ待ちの Issue、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
+    `verifying` は partial で終わった確かめ待ちの Issue、`continues` は残りにコードの作業がある partial で終わり、続きを流すのを待つ Issue（#6608）、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
     `locked` は他のマシンが流している Issue とマシンの名前・今の工程・最後に進んだ時刻、`blocked` は開いた blocked by を待つ Issue（#5926。確かめ待ちの相手だけなら入らない。#6117）。
     `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。`parents` は子の Issue を持つので流さない Issue（#6127）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
@@ -141,7 +143,7 @@ def new_entry() -> dict[str, Any]:
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
-        FAILURES: {}, REPEATED: [], VERIFYING: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
+        FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],

@@ -332,11 +332,12 @@ class World:
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
         return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number), unseen)
 
-    def code_left(self, main: str, numbers: Sequence[int]) -> set[int]:
-        """`partial` で終わった `numbers` のうち、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue（#6557）。"""
+    def code_left(self, main: str, numbers: Sequence[int]) -> dict[int, int]:
+        """`partial` で終わった `numbers` のうち、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue と、残りの受け入れ条件の件数
+        （#6557・#6608）。"""
         issues = self._issues(main)
         found = {int(r["name"][1:]): r for r in self._rows(main, numbers) if r["result"] == flow.PARTIAL}
-        return {n for n, row in found.items() if not leftover.waits(row, issues.body(n))}
+        return {n: len(row["unmet"]) for n, row in found.items() if not leftover.waits(row, issues.body(n))}
 
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。"""

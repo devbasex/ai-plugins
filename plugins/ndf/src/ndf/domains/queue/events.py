@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import APPROVALS, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, slots_used
+from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, slots_used
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
@@ -62,11 +62,15 @@ def note_stocktake(state: dict[str, Any], main: str, done: bool, name: str, reas
 
 
 def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
-    """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・止まったに分けて足す。
+    """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・続きがある（#6608）・止まったに分けて足す。
 
     承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）は変化としない。"""
     entry = state["repos"][main]
-    reasons = {STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]}, VERIFYING: {v["issue"]: v["reason"] for v in entry[VERIFYING]}}
+    reasons = {
+        STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]},
+        VERIFYING: {v["issue"]: v["reason"] for v in entry[VERIFYING]},
+        CONTINUES: {c["issue"]: c["reason"] for c in entry.setdefault(CONTINUES, [])},  # 前の形の計画の途中の周には項目が無い
+    }
     known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}
     elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *known}
     for number in before:
