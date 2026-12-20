@@ -251,7 +251,7 @@ class World:
         lines = self._lines(main, repo_git, last["commit"], head)
         return trigger.Measured(head, lines, len(base_span.pulls_merged_after(self._hub(main), base, last["at"])), version)
 
-    def _whole_rows(self, main: str, repo_git: git.Git, since: str, until: str) -> int:
+    def _lines(self, main: str, repo_git: git.Git, since: str, until: str) -> int:
         """変更の量（追加した行数と削除した行数の和）。"""
         return sum(debt.changed_lines(repo_git, since, until, ndf_settings.load(Path(main)).debt))
 
