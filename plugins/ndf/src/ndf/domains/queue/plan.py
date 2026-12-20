@@ -295,6 +295,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     happened: dict[str, list[str]] = {}
     state[concurrency.LIMIT] = concurrency.saved_limit(os.environ) or world.concurrency
     for main, entry in state["repos"].items():
+        world.sync_main(main)  # マージの後の設定を読む（#6619）
         entry[priority.RANK], allowed = world.rank(main), world.scope(main)
         if entry.get(SCOPE) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             entry[SCOPE], entry[INSIDE] = allowed, []
