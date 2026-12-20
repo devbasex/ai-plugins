@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any, Optional
 
 from ndf.adapters.transcript import ASSISTANT
@@ -22,18 +23,7 @@ def asked_since_prompt(tail: str) -> bool:
     Tool の結果だけを持つ `user` の行と、Claude Code が書くメタの行（`isMeta` が真）は利用者の入力に数えない
     （`ndf.domains.relay.context_records._user_text` と同じ条件）。末尾に利用者の入力が無ければ、読めた範囲で探す。
     """
-    for line in reversed(tail.splitlines()):
-        if '"user"' not in line and _ASK_TOOL not in line:
-            continue
-        rec = tables.json_object(line)
-        if rec is None:
-            continue
-        content = _content(rec)
-        if _is_user_input(rec, content):
-            return False
-        if _has_ask(content):
-            return True
-    return False
+    return any(_has_ask(content) for content in _contents_since_prompt(tail, _ASK_TOOL))
 
 
 def written_since_prompt(tail: str, tools: tuple[str, ...]) -> list[str]:
@@ -42,15 +32,7 @@ def written_since_prompt(tail: str, tools: tuple[str, ...]) -> list[str]:
     利用者の入力の数え方は `asked_since_prompt` と同じ。末尾に利用者の入力が無ければ、読めた範囲で探す。
     """
     found: list[str] = []
-    for line in reversed(tail.splitlines()):
-        if '"user"' not in line and '"tool_use"' not in line:
-            continue
-        rec = tables.json_object(line)
-        if rec is None:
-            continue
-        content = _content(rec)
-        if _is_user_input(rec, content):
-            break
+    for content in _contents_since_prompt(tail, '"tool_use"'):
         for item in reversed(_items(content, "tool_use")):
             given = item.get("input")
             path = given.get("file_path") if isinstance(given, dict) and item.get("name") in tools else None
@@ -109,6 +91,23 @@ def last_assistant_uuid(tail: str) -> Optional[str]:
             uuid = rec.get("uuid")
             return uuid if isinstance(uuid, str) else None
     return None
+
+
+def _contents_since_prompt(tail: str, marker: str) -> Iterator[Any]:
+    """会話の記録の末尾を後ろから読み、利用者の入力（`_is_user_input`）に当たるまでの行の `content`（新しい順）。
+
+    `"user"` も `marker` も含まない行と、オブジェクトとして読めない行は飛ばす。
+    """
+    for line in reversed(tail.splitlines()):
+        if '"user"' not in line and marker not in line:
+            continue
+        rec = tables.json_object(line)
+        if rec is None:
+            continue
+        content = _content(rec)
+        if _is_user_input(rec, content):
+            return
+        yield content
 
 
 def _content(rec: dict[str, Any]) -> Any:
