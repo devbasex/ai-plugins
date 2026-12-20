@@ -198,3 +198,37 @@ class _Blank(dict):
 
     def __missing__(self, key: str) -> str:
         return "{" + key + "}"
+
+
+# --- 新しいバージョンで落ちる不具合の直し（#6578。固定を既定にせず、最新に上げる案を先に調べる） ----------------------------------
+
+
+@pytest.mark.parametrize("name", ["build.md", "fix.md"])
+def test_issue_6578_実装と直しの指示は_バージョンで落ちる不具合の直し方を実在するパスで指す(name: str) -> None:
+    text = skill_files.load_prompt(flow.definition_file(name), print)
+    path = skill_files.root() / "problem-solving/references/version-upgrades.md"
+    assert f"  - {path}: " in text and path.is_file()
+    assert "最新の安定版で動かす" in path.read_text(encoding="utf-8")
+
+
+def test_issue_6578_レビューは理由と確かめ直す条件の無いバージョンの固定を_version_pin_で指摘できる() -> None:
+    schema = json.loads((contracts_dir() / "workflow/run/review.schema.json").read_text(encoding="utf-8"))
+    aspects = schema["properties"]["findings"]["items"]["properties"]["aspect"]["enum"]
+    text = skill_files.load_prompt(flow.definition_file("review.md"), print)
+    assert "version_pin" in aspects and "（観点は version_pin）" in text
+
+
+def test_issue_6578_承認の材料の変わる動作に_最新にする案を採らなかった理由を書かせる() -> None:
+    schema = json.loads((contracts_dir() / "workflow/run/answer.schema.json").read_text(encoding="utf-8"))
+    behavior = schema["properties"]["approval_material"]["properties"]["behavior"]["description"]
+    assert "最新にする案を採らなかった理由" in behavior
+
+
+def test_issue_6578_固定の確かめ直しの行は_依存の側の_Issue_が閉じるのを待つ条件に読める() -> None:
+    from ndf.domains.run import start_conditions
+
+    text = (skill_files.root() / "problem-solving/references/version-upgrades.md").read_text(encoding="utf-8")
+    assert "`after: <依存の側の Issue の owner/repo#番号>`" in text
+    condition = start_conditions.condition_of("- after: astral-sh/uv#123")
+    assert condition is not None and condition["kind"] == start_conditions.AFTER
+    assert (condition["repo"], condition["number"]) == ("astral-sh/uv", 123)

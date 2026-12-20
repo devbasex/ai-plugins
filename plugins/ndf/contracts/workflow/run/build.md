@@ -8,6 +8,7 @@
 - {policy_rule}
 - {skills_rule}
   - {skills}/problem-solving/SKILL.md: 不具合を直すとき
+  - {skills}/problem-solving/references/version-upgrades.md: 言語・依存・ツールの新しいバージョンで落ちる不具合を直すときか、バージョンを固定するか引き下げるとき
   - {skills}/problem-solving/references/negative-claims.md: 「無い」「影響しない」と結論するとき
   - {skills}/refactoring/references/code-smells.md: 既存の関数かクラスを書き換えるとき。直すのは Issue の範囲の中だけ
   - {skills}/refactoring/references/data-representation.md: 分岐・対応表・定数・まとめての処理を足すか変えるとき

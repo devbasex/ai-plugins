@@ -5,6 +5,7 @@
 - {skills_rule}
   - {skills}/pr-review/references/ci-failures.md: 検査か CI が落ちたとき
   - {skills}/problem-solving/SKILL.md: 落ちた原因が実装にあるとき
+  - {skills}/problem-solving/references/version-upgrades.md: 言語・依存・ツールの新しいバージョンで落ちる不具合を直すときか、バージョンを固定するか引き下げるとき
   - {skills}/tdd-cycle/references/test-quality.md: 落ちたテストを直すか、結果が揺れるテストを直すとき
 - {glossary}
 - 直した後、失敗した検査かテストを実行して、通ることを確かめる。検査やテストを弱めて通さない

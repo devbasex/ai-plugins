@@ -23,7 +23,7 @@
           "type": ["object", "null"],
           "additionalProperties": false,
           "required": ["before", "after"],
-          "description": "変わる動作（仕様の変化の説明）。具体例（入力と結果）を添えて、利用者から見える言葉で書く（関数名やファイル名で書かない）。利用者から見える動作が変わらなければ、そう書く",
+          "description": "変わる動作（仕様の変化の説明）。具体例（入力と結果）を添えて、利用者から見える言葉で書く（関数名やファイル名で書かない）。利用者から見える動作が変わらなければ、そう書く。言語・依存・ツールのバージョンを固定するか引き下げるなら、最新にする案を採らなかった理由（試したバージョン・落ちた理由・依存の側の Issue）も書く",
           "properties": {"before": {"type": "string", "minLength": 1, "description": "変更前"}, "after": {"type": "string", "minLength": 1, "description": "変更後"}}
         },
         "impact": {
