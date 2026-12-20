@@ -32,15 +32,15 @@ ARM, ARM_MODE, CAPPED = "arm", "arm_mode", "repair_capped"
 def run_arm(records: Iterable[Mapping[str, Any]], mode: Optional[str], stopped: Collection[str] = ()) -> str:
     """モード `mode` で着手した Issue の群。`records` はほかの Issue の記録で、同じモードで群を割り当てた数で回す。"""
     started = sum(1 for d in records if d.get(ARM) is not None and d.get(ARM_MODE) == mode)
-    return _kept(ARMS[started % len(ARMS)], stopped)
+    return _arm_or_fresh(ARMS[started % len(ARMS)], stopped)
 
 
 def judge_arm(day: date, stopped: Collection[str] = ()) -> str:
     """UTC の日 `day` の判断の群。"""
-    return _kept(ARMS[day.toordinal() % len(ARMS)], stopped)
+    return _arm_or_fresh(ARMS[day.toordinal() % len(ARMS)], stopped)
 
 
-def _kept(arm: str, stopped: Collection[str]) -> str:
+def _arm_or_fresh(arm: str, stopped: Collection[str]) -> str:
     """やめた群（`stopped`）なら `fresh`、ほかは `arm`。"""
     return FRESH if arm in stopped else arm
 
