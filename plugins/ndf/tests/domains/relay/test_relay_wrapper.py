@@ -367,6 +367,7 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "state": "stopped",
         "reason": ended.reason,
         "answer_features": ["attempt", "require_cache", "withdraw"],
+        "handoff_features": ["ask"],
         "section": 1,
         "child_pid": 4242,
         "taking": None,

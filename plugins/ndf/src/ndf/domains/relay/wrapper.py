@@ -37,6 +37,7 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
+    handoff_ask,
     launch_inputs,
     launch_target,
     markers,
@@ -953,6 +954,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "answer_features": list(
                     signals_attempts.ANSWER_FEATURES
                 ),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
+                handoff_ask.FEATURES_KEY: list(handoff_ask.FEATURES),  # 引継ぎの頼みへの対応（`ndf relay handoff` が書く前に読む。#6674）
                 "section": sec.number if sec else None,
                 registry.CHILD_PID: child_pid,  # 今の子のプロセス（待機を出る手が、予約の後に起動した子かを見分ける。#5151）
                 registry.TAKING: self.taking,  # この実行で要求を取った回答（待機を出る手が、処理中の回答を見分ける。#5151）

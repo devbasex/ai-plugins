@@ -169,14 +169,23 @@ class World:
 
         monkeypatch.setattr(cli_handoff, "time", FakeTime)
 
-    def wrapper(self, name: str, act: Callable[[Path, Path], None], role: Optional[str] = None, running: bool = True) -> None:
+    def wrapper(
+        self,
+        name: str,
+        act: Callable[[Path, Path], None],
+        role: Optional[str] = None,
+        running: bool = True,
+        state: Optional[dict] = None,
+    ) -> None:
         directory = registry.wrapper_dir(self.state_dir, name)
         directory.mkdir(parents=True, exist_ok=True)
         if running:
             self.fds.append(self.hold_lock(directory / registry.LOCK_FILE))
         transcript = self.tmp / f"{name}.jsonl"
         _append(transcript, _reply(NOW - 30))
-        registry.write_state(directory, {"name": name, "state": "running", "cwd": str(self.repo), "transcript": str(transcript)})
+        # 既定は引継ぎの頼みを受けるラッパー（`state` で状態を替えると古いラッパーになる）
+        base = {"name": name, "state": "running", "cwd": str(self.repo), "transcript": str(transcript), "handoff_features": ["ask"]}
+        registry.write_state(directory, base if state is None else {**base, **state})
         hub_dir = hub.hub_dir(self.state_dir)
         entries = registry.read_registry(hub_dir)
         if role is not None:
@@ -257,6 +266,37 @@ def test_a_named_wrapper_that_is_not_running_is_not_done_without_waiting(world, 
     assert cli.main(["handoff", "gone", "--wait", str(WAIT)]) != 0
     row = last_result(capsys.readouterr().out)["items"][0]
     assert row["reason"] == handoff_ask.NOT_RUNNING and world.now == NOW
+
+
+def test_an_old_wrapper_without_the_mark_is_not_asked_and_others_still_wait(world, capsys, last_result):
+    world.wrapper("org", world.writes("org.md"), role="organizer")
+    world.wrapper("stuck", silent)
+    world.wrapper("old", world.writes("old.md"), state={"version": "12.4.20", "handoff_features": None})
+    world.wrapper("bare", world.writes("bare.md"), state={"handoff_features": ["other"]})
+    assert cli.main(["handoff", "--all", "--wait", str(WAIT)]) != 0
+    got = last_result(capsys.readouterr().out)
+    rows = {r["name"]: r for r in got["items"]}
+    # 対応の項目の無いラッパーには頼みを書かず、バージョンの古さを理由に済まなかったものとして返す
+    assert (rows["old"]["state"], rows["old"]["reason"]) == (handoff_ask.NOT_DONE, handoff_ask.OLD_WRAPPER.format(version="12.4.20"))
+    assert rows["bare"]["reason"] == handoff_ask.OLD_WRAPPER.format(version="バージョンは不明")
+    for name in ("old", "bare"):
+        assert not (world.folder / f"{name}.md").exists()
+        assert not (registry.wrapper_dir(world.state_dir, name) / handoff_ask.ASKED_FILE).exists()
+    # ほかのラッパーの待ちは変わらない
+    assert rows["org"]["done"] and rows["stuck"]["reason"] == handoff_ask.NO_BREAK.format(wait=WAIT)
+    assert [g["name"] for g in got["gaps"]] == ["bare", "old", "stuck"]
+
+
+def test_a_named_old_wrapper_returns_without_waiting(world, capsys, last_result):
+    world.wrapper("old", world.writes("old.md"), state={"version": "12.4.20", "handoff_features": None})
+    assert cli.main(["handoff", "old", "--wait", str(WAIT)]) != 0
+    row = last_result(capsys.readouterr().out)["items"][0]
+    assert row["reason"] == handoff_ask.OLD_WRAPPER.format(version="12.4.20") and world.now == NOW  # 待たない
+    assert not (registry.wrapper_dir(world.state_dir, "old") / handoff_ask.REQUEST_FILE).exists()
+
+
+def test_the_wrapper_state_names_the_handoff_features(ready):
+    assert handoff_ask.accepts(registry.read_state(ready.w.dir))
 
 
 def test_progress_and_results_match_the_schema(world, capsys, last_result):

@@ -8,6 +8,7 @@ nd-factory がセッションのコンテナを止める前に、動いている
 | `handoff.json` | `ndf relay handoff` | 頼みの試行の ID（`attempt`）・頼んだ時刻（`requested_at`）・期限（`until`。どちらも UNIX 秒）。待ちを終えるときに消す |
 | `handoff-asked.json` | 中継のラッパー | 子へ頼む 1 行を入力した試行の ID と時刻（`asked`。UNIX 秒） |
 
+頼みを受けるラッパーは、状態（`wrapper.json`）に対応の項目（`handoff_features` に `ask`）を出す。対応の項目の無い古いラッパーには頼みを書かない（#6674）。
 ラッパーは、子が応答を終えて入力を待つ区切り（`wrapper_handoff`）で、期限の前の頼みだけを同じ会話へ入力する。応答の途中には入力しない。
 済んだかは会話の返事の文でなく、頼んだ後の会話の記録に Write・Edit で書いた先がメインディレクトリの引継ぎ文書で、
 そのファイルの更新の時刻が頼んだ時刻より後であることで決める（`written_doc`）。
@@ -27,6 +28,10 @@ from ndf.domains.relay import signals, switch_decide
 
 REQUEST_FILE = "handoff.json"
 ASKED_FILE = "handoff-asked.json"
+# ラッパーが引継ぎの頼みについて対応する項目（`wrapper.json` の `handoff_features`。無い状態のファイルは頼みを受けられない古いラッパー。#6674）
+FEATURES_KEY = "handoff_features"
+ASK = "ask"
+FEATURES = (ASK,)
 # 進みの状態: 区切りを待つ・頼んだ（文書の更新を待つ）・済んだ・済まなかった
 WAITING, ASKED, DONE, NOT_DONE = "waiting", "asked", "done", "not_done"
 # 会話へ入力する 1 行。会話を切り替えないよう、次のセグメントのブロックを出させない
@@ -40,8 +45,21 @@ PROMPT = (
 )
 # 済まなかった理由
 NOT_RUNNING = "ラッパーが動いていない"
+OLD_WRAPPER = "ラッパーのバージョンが古く、頼みを受けられない（{version}）"
 NO_BREAK = "上限 {wait:g} 秒までに応答の区切りが来ず、頼めなかった"
 NOT_WRITTEN = "頼んだが、上限 {wait:g} 秒までに引継ぎ文書が更新されなかった"
+
+
+def accepts(wrapper_state: Optional[Mapping[str, Any]]) -> bool:
+    """ラッパーの状態 `wrapper_state` が引継ぎの頼みを受けると出しているか。状態が無い・形が違えば受けないとして読む。"""
+    got = wrapper_state.get(FEATURES_KEY) if wrapper_state is not None else None
+    return isinstance(got, list) and ASK in got
+
+
+def old_wrapper(wrapper_state: Optional[Mapping[str, Any]]) -> str:
+    """頼みを受けられない古いラッパーの、済まなかった理由（バージョンが分からなければ「バージョンは不明」）。"""
+    version = wrapper_state.get("version") if wrapper_state is not None else None
+    return OLD_WRAPPER.format(version=version if isinstance(version, str) and version else "バージョンは不明")
 
 
 def ask_conversation(directory: Path, attempt: str, requested_at: float, deadline: float) -> None:

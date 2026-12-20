@@ -5,6 +5,7 @@
     ndf relay handoff --progress             # 待っている間の進みを会話ごとに読む
 
 結果の items は会話ごとに 1 件（`handoff_ask.item`。名前・役・進みの状態・済んだか・引継ぎ文書の場所・更新した時刻・済まなかった理由）。
+引継ぎの頼みを受けられない古いラッパー（`wrapper.json` に対応の項目が無い）には頼みを書かず、待たずに済まなかったものとして返す（#6674）。
 上限は会話ごとに同じ秒で、すべての会話を並べて待つ。上限を過ぎた会話は済んでいないものとして返し、ほかの会話の結果は捨てない。
 待ちを終えるとき（済んだ・上限・中断）は頼みを消すので、後からラッパーが入力することはなく、会話は今までどおり続く。
 """
@@ -58,11 +59,15 @@ class _Waiting:
         self.final: dict[str, dict[str, Any]] = {}
         for name in names:
             directory = registry.wrapper_dir(state_dir, name)
-            if identity.lock_held(directory / registry.LOCK_FILE):
-                handoff_ask.ask_conversation(directory, self.attempt, self.start, self.deadline)
-                self.asked[name] = directory
-            else:
+            if not identity.lock_held(directory / registry.LOCK_FILE):
                 self.final[name] = handoff_ask.item(name, self.roles.get(name), handoff_ask.NOT_DONE, handoff_ask.NOT_RUNNING)
+                continue
+            state = registry.state_or_none(directory)
+            if not handoff_ask.accepts(state):  # 頼みを受けられない古いラッパーには書かず、待たない（#6674）
+                self.final[name] = handoff_ask.item(name, self.roles.get(name), handoff_ask.NOT_DONE, handoff_ask.old_wrapper(state))
+                continue
+            handoff_ask.ask_conversation(directory, self.attempt, self.start, self.deadline)
+            self.asked[name] = directory
 
     def look(self) -> bool:
         """まだ決まらない会話の進みを読み、済んだものを決める。すべて決まったか。"""
