@@ -787,7 +787,7 @@ class RealOutside:
 
     def counts(self) -> list[dict[str, Any]]:
         """ラベル `ndf: discovered` の Issue（開いた・閉じたの全部）の観点ごとの数と割合。"""
-        return discovered.read_read_discovered(self.hub())
+        return discovered.read_counts(self.hub())
 
     def _ci(self) -> str:
         try:
