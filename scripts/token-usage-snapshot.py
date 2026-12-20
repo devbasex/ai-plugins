@@ -16,7 +16,8 @@
 - 前の行との比が ±30% を超えた版を標準出力に挙げる。その版の読み取りだけをエージェントが書き足す
   （手引きは `docs/metrics/ndf-token-usage/README.md`）
 
-終了コード: 0 書き出した / 1 読み込み・書き出しに失敗した / 2 前の記録が無く `--min-version` も無い。
+終了コード: 0 書き出した / 1 読み込み・書き出しに失敗した / 2 前の記録が無く `--min-version` も無い /
+3 対象の会話が 0 件で、記録を書かなかった（置き場ごとの件数と次に確かめることを標準エラーに出す）。
 
 **出力に会話の本文・ファイルのパス・リポジトリ名・会話の ID を載せない**（`token-usage.py` と同じ）。
 """
@@ -41,6 +42,7 @@ MARK = "<!-- record: {} -->"
 THRESHOLD = 0.30  # 前の行との比がこれを超えた版だけ読み取りを求める（決定 2）
 FEW_SESSIONS = 2  # PR を作った会話がこの件数以下の版は、作業の中身の違いが版の違いより大きい
 LIVE_WINDOW = 1800  # 打ち切りのこの秒数前以降にも行がある会話は、進行中を含みうる（未確認 U1）
+MISSING_LIST = 5  # 表に出ない版がこれより多ければ、並べずに件数と範囲で示す
 
 
 def load_token_usage():
@@ -201,8 +203,9 @@ def notes(snap: Snapshot) -> list[str]:
     lo, hi = tu.version_key(snap.floor), tu.version_key(snap.released)
     listed = snap.tagged | {snap.released}
     missing = sorted({v for v in listed if safe_key(v) is not None and lo <= safe_key(v) <= hi and v not in shown}, key=tu.version_key)
+    shown_missing = f"{len(missing)} 版（{missing[0]}〜{missing[-1]}）" if len(missing) > MISSING_LIST else ", ".join(missing)
     out.append(
-        f"- **正式版のタグにあって表に出ない版:** {', '.join(missing) or '無し'}。"
+        f"- **正式版のタグにあって表に出ない版:** {shown_missing or '無し'}。"
         "その版で始めた PR つきの会話が無い（会話の版は最初に読んだ版で決まる）"
     )
     live = sorted({s.version for s in sessions if s.end >= until - LIVE_WINDOW}, key=tu.version_key)
@@ -316,10 +319,13 @@ def resolve_floor(records: list[tuple[str, dict]], released: str, until: float, 
     return prev, min_version or inherited
 
 
-def build(args, floor: str, prev, until_s: str, until: float, date: str, name: str) -> tuple[dict, str, list[str], list[str]]:
+def build(args, floor: str, prev, until_s: str, until: float, date: str, name: str) -> tuple[dict, str, list[str], list[str]] | None:
+    """記録と latest.md の本文を作る。対象の会話が 0 件なら None（測れなかった記録を残さない）。"""
     sessions, unlinked, skipped = tu.collect(
         args.claude_root, args.codex_root, args.kiro_root, until=until, min_version=floor, usage_root=args.usage_root
     )
+    if not sessions:
+        return None
     meta = {
         "by": list(tu.AXES),
         "min_version": floor,
@@ -351,6 +357,30 @@ def build(args, floor: str, prev, until_s: str, until: float, date: str, name: s
         {r.version for r in tu.release_map.load_releases(args.repo)},
     )
     return full, render(snap, name, reading), large, reading
+
+
+def empty_reasons(args, floor: str, until: float) -> list[str]:
+    """対象の会話が 0 件のときに出す 2 行: 置き場ごとに見つけた件数と、次に確かめること。パスは載せない。"""
+    roots = [  # 各読み手（token-usage.py の read_*）が読むファイルの形
+        ("--claude-root", args.claude_root, lambda r: r.glob("*/*.jsonl")),
+        ("--codex-root", args.codex_root, lambda r: r.glob("**/rollout-*.jsonl")),
+        ("--kiro-root", args.kiro_root, lambda r: r.glob("*.json")),
+        ("--usage-root", args.usage_root, lambda r: tu.usage_ledger.ledger_files("claude", r)),
+    ]
+    found = [(opt, root.is_dir(), sum(1 for _ in files(root)) if root.is_dir() else 0) for opt, root, files in roots]
+    counts = " / ".join(f"{opt} {n} 件" if exists else f"{opt} 置き場が無い" for opt, exists, n in found)
+    ndf, _, _ = tu.read_claude(args.claude_root, tu.IDLE_CAP, until)  # 0 件のときだけ読み直す
+    versions = sorted({s.version for s in ndf if safe_key(s.version) is not None}, key=tu.version_key)
+    if not found[0][1] or not found[0][2]:
+        hint = "--claude-root に会話の記録の置き場を渡す。記録の残る機械で走らせる（会話の記録の無い CI では書けない・手元の記録は 90 日で消える）"
+    elif not versions:
+        hint = "--claude-root の会話に ndf の Skill を読んだものが無い。置き場と --until の打ち切りを確かめる"
+    else:
+        hint = f"ndf の会話の版は {versions[0]}〜{versions[-1]} で、表の最初の版 {floor} 以上が無い。--min-version を確かめる"
+    return [
+        f"対象の会話が 0 件のため、記録を書かなかった。見つけた記録: {counts}（ndf の会話 {len(ndf)} 件）",
+        f"次に確かめること: {hint}",
+    ]
 
 
 def latest_reading(md: str) -> tuple[str | None, list[str]]:
@@ -425,7 +455,11 @@ def main(argv: list[str] | None = None) -> int:
             print("前の記録が無い。--min-version で表の最初の版を渡す", file=sys.stderr)
             return 2
         name = target_name(records, date, args.released)
-        full, md, large, reading = build(args, floor, prev, until_s, until, date, name)
+        built = build(args, floor, prev, until_s, until, date, name)
+        if built is None:
+            print("\n".join(empty_reasons(args, floor, until)), file=sys.stderr)
+            return 3
+        full, md, large, reading = built
         write_record(args.out, name, full, md, reading)
     except OSError as e:
         print(f"記録を読めない・書けない: {e.strerror or e}", file=sys.stderr)

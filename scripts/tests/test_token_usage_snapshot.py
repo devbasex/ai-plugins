@@ -314,6 +314,16 @@ def test_versions_missing_from_the_table_come_from_tags_without_changelog():
     assert not any("CHANGELOG" in line or "読めない" in line for line in lines)
 
 
+def test_many_missing_versions_show_count_and_range_instead_of_each():
+    """表に出ない版が多いときは、全部を並べずに件数と範囲で示す（#6601）。"""
+    snap = load_snapshot()
+    tags = {f"10.0.{i}" for i in range(1, 8)}
+    s = snap.Snapshot("10.1.0", UNTIL, 0.0, "2026-09-10", "10.0.0", None, [], [], {}, [], tags)
+    missing = next(line for line in snap.notes(s) if "表に出ない版" in line)
+    assert "8 版（10.0.1〜10.1.0）" in missing
+    assert "10.0.4" not in missing
+
+
 def test_changelog_argument_is_gone(capsys):
     snap = load_snapshot()
     with pytest.raises(SystemExit) as e:
@@ -443,3 +453,32 @@ def test_migrated_records_are_readable_per_version():
     assert len(records) >= 227
     versions = {r["version"] for _, data in records for r in data["per_pr"]}
     assert "10.27.75" in versions
+
+
+# --- #6601: 対象の会話が 0 件 ---------------------------------------------------
+
+
+def test_no_session_writes_nothing_and_says_where_and_what_next(tmp_path, tag_repo):
+    """記録の置き場が無く会話が 0 件なら、書かずに 3 で止まり、置き場ごとの件数と次に確かめることを出す。"""
+    env = build(tmp_path, tag_repo)
+    env["claude"] = tmp_path / "nowhere"
+    before = (env["out"] / "records.jsonl").read_text()
+    p = run(env, "--released", "10.3.0")
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert (env["out"] / "records.jsonl").read_text() == before
+    assert not (env["out"] / "latest.md").exists()
+    assert "書き出した" not in p.stdout
+    found, hint = p.stderr.strip().splitlines()
+    assert "--claude-root 置き場が無い" in found and "--codex-root 1 件" in found
+    assert hint.startswith("次に確かめること: --claude-root")
+    assert str(tmp_path) not in p.stderr
+
+
+def test_no_session_newer_than_min_version_points_at_min_version(tmp_path, tag_repo):
+    """ndf の会話はあるが表の最初の版より古いだけなら、会話の版の範囲と --min-version を指す。"""
+    env = build(tmp_path, tag_repo)
+    p = run(env, "--released", "10.9.5", "--min-version", "10.9.5")
+    assert p.returncode == 3, p.stdout + p.stderr
+    found, hint = p.stderr.strip().splitlines()
+    assert "--claude-root 4 件" in found and "ndf の会話 4 件" in found
+    assert "10.0.0〜10.3.0" in hint and "--min-version" in hint
