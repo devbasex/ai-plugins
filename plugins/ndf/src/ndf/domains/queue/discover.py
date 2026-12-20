@@ -27,8 +27,19 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.core import settings
 from ndf.domains.queue import discover_run, events, stocktake
 from ndf.domains.queue.scope import INSIDE, SCOPE
-from ndf.domains.queue.shape import DISCOVER_LAST, DISCOVER_RANKS, DISCOVER_RUN, RUNNING, STOCKTAKE_RUN, discovering
-from ndf.domains.run import discovered
+from ndf.domains.queue.shape import (
+    DISCOVER_LAST,
+    DISCOVER_RANKS,
+    DISCOVER_RUN,
+    RETRYING,
+    RUNNING,
+    STOCKTAKE_RUN,
+    discovering,
+    last_result,
+    retry_text,
+    tried,
+)
+from ndf.domains.run import discovered, upgrade
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -92,7 +103,9 @@ def settle_discover_launch(state: dict[str, Any], main: str, failed: Optional[st
         entry[DISCOVER_RUN] = {"state": RUNNING, "at": now}
         return
     entry[DISCOVER_RUN] = None
-    entry[DISCOVER_LAST] = {"at": now, "filed": [], "dropped": [], "private": 0, "error": f"課題発見を起動できない: {failed}"}
+    error = f"課題発見を起動できない: {failed}"
+    last = {"at": now, "filed": [], "dropped": [], "private": 0, "error": error}
+    entry[DISCOVER_LAST] = {**last, **tried(entry.get(DISCOVER_LAST), error, upgrade.OWN_VERSION)}
     events.add_event(state, events.STUCK, main, KIND, entry[DISCOVER_LAST]["error"])
 
 
@@ -102,7 +115,8 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
     if discovering(entry) and not world.discovering(main):
         got = world.discover_result(main)
         entry[DISCOVER_RUN] = None
-        entry[DISCOVER_LAST] = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **got}
+        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        entry[DISCOVER_LAST] = {"at": at, **got, **tried(entry.get(DISCOVER_LAST), got["error"], upgrade.OWN_VERSION)}
         events.add_event(state, events.STUCK if got["error"] else events.DISCOVERED, main, KIND, discover_text(got))
         _notify_ended(world, main, got)
         filed = [int(n) for n in got["filed"]]
@@ -112,8 +126,33 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
         entry[DISCOVER_RANKS] = sorted({*kept, *filed})
         if filed:
             happened.append(f"課題発見が {'・'.join(f'#{n}' for n in filed)} を起票した（ほかの Issue と同じく、待機へ入れるかを決める）")
+    _settle_by_hand(world, main, entry)
     _rank_filed(world, main, entry)
     return happened
+
+
+def _settle_by_hand(world: World, main: str, entry: dict[str, Any]) -> None:
+    """最後の回が失敗で、その後に `ndf discover`（人の呼び出しを含む）が結果を出して終わっていれば、その回で失敗の記録を替える（#6633）。"""
+    last = entry.get(DISCOVER_LAST)
+    if last is None or last["error"] is None:
+        return
+    try:
+        at = world.discover_record(main)["at"]
+    except (OSError, ValueError) as exc:  # 記録の誤り: 読めなければ失敗の記録を残し、次の周で読み直す
+        print(f"{main} の課題発見の回の記録を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return
+    if at is None or datetime.fromisoformat(at) <= datetime.fromisoformat(str(last["at"])):
+        return
+    said = f"課題発見が {at} に結果を出して終わったので、前の失敗の記録を替えた"
+    entry[DISCOVER_LAST] = {
+        "at": at,
+        "filed": [],
+        "dropped": [],
+        "private": 0,
+        "error": None,
+        "summary": said,
+        **tried(None, None, upgrade.OWN_VERSION),
+    }
 
 
 def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
@@ -160,7 +199,8 @@ def discover_text(got: Mapping[str, Any]) -> str:
 
 
 def discover_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`--status` の課題発見の項目: 流している課題発見と、最後に終わった回の 1 行。"""
+    """`--status` の課題発見の項目: 流している課題発見と、最後に終わった回の 1 行。失敗した回は、続けて決めた回数失敗するまで止まりでなく
+    流し直す（`RETRYING`）として出し、前のバージョンで起きた失敗は出さない（#6633）。"""
     items = []
     if discovering(entry):
         items.append(
@@ -172,7 +212,8 @@ def discover_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "reason": f"課題発見を流している（{entry[DISCOVER_RUN]['at']} から）",
             }
         )
-    if (last := entry.get(DISCOVER_LAST)) is not None:
-        shown = "done" if last["error"] is None else "stuck"
-        items.append({"kind": KIND, "name": KIND, "repo": main, "result": shown, "reason": discover_text(last)})
+    if (last := entry.get(DISCOVER_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:
+        said = discover_text(last)
+        reason = retry_text(last, "次の空きで課題発見を", said) if shown == RETRYING else said
+        items.append({"kind": KIND, "name": KIND, "repo": main, "result": shown, "reason": reason})
     return items

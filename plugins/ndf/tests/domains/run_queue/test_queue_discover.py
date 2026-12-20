@@ -225,3 +225,96 @@ def test_着手できる待機は条件待ちと_blocked_by_を数えない() ->
     entry = shape.new_entry()
     entry["queue"], entry["blocked"], entry[scope.AUTHORS] = [1, 2, 3], [2], "all"
     assert starts.ready_queue(entry) == [1, 3]
+
+
+# --- 失敗した回の出し方（#6633） ----------------------------------
+
+FAILED = {"filed": [], "dropped": [], "private": 0, "error": "課題発見が結果を出さずに終わった: AttributeError"}
+
+
+def _fail_once(world: Discovering, state: dict[str, Any], entry: dict[str, Any]) -> None:
+    world.result = dict(FAILED)
+    entry[shape.DISCOVER_RUN] = {"state": shape.RUNNING, "at": _ago(1)}
+    discover.observe_discover(world, state, MAIN, entry)
+
+
+def _failed_entry(world: Discovering, times: int) -> dict[str, Any]:
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    for _ in range(times):
+        _fail_once(world, state, entry)
+    return entry
+
+
+def test_課題発見が_1_回失敗しても止まりに出さず_流し直すことと理由を出す(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    (item,) = discover.discover_items(MAIN, _failed_entry(Discovering(), 1))
+    assert item["result"] == shape.RETRYING
+    assert "流し直す" in item["reason"] and "AttributeError" in item["reason"]
+
+
+@pytest.mark.parametrize(("times", "shown"), [(shape.RETRY_LIMIT - 1, shape.RETRYING), (shape.RETRY_LIMIT, "stuck")])
+def test_同じ失敗が決めた回数続くと止まりになる(monkeypatch: pytest.MonkeyPatch, times: int, shown: str) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    (item,) = discover.discover_items(MAIN, _failed_entry(Discovering(), times))
+    assert item["result"] == shown
+
+
+def test_成功した回の後は失敗の数を数え直す(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    world = Discovering()
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    for _ in range(shape.RETRY_LIMIT - 1):
+        _fail_once(world, state, entry)
+    world.result = dict(FILED)
+    entry[shape.DISCOVER_RUN] = {"state": shape.RUNNING, "at": _ago(1)}
+    discover.observe_discover(world, state, MAIN, entry)
+    _fail_once(world, state, entry)
+    (item,) = discover.discover_items(MAIN, entry)
+    assert item["result"] == shape.RETRYING
+
+
+@pytest.mark.parametrize("old", [{"version": "12.4.28", "failed_times": shape.RETRY_LIMIT}, {}])
+def test_前のバージョンとバージョンを持たない失敗の記録は出さない(monkeypatch: pytest.MonkeyPatch, old: dict[str, Any]) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    entry = shape.new_entry()
+    entry[shape.DISCOVER_LAST] = {"at": _ago(48), **FAILED, **old}  # `{}` は #6633 の前の形（バージョンも回数も持たない）
+    assert discover.discover_items(MAIN, entry) == []
+
+
+def test_前のバージョンの失敗は新しいバージョンの失敗の回数に数えない(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    world = Discovering()
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    entry[shape.DISCOVER_LAST] = {"at": _ago(48), **FAILED, "version": "12.4.28", "failed_times": shape.RETRY_LIMIT}
+    _fail_once(world, state, entry)
+    (item,) = discover.discover_items(MAIN, entry)
+    assert item["result"] == shape.RETRYING
+
+
+def test_人が流した課題発見が結果を出して終わると前の失敗を出さない(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    world = Discovering()
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    for _ in range(shape.RETRY_LIMIT):
+        _fail_once(world, state, entry)
+    world.record = _record(_ago(0))  # 人が Skill から呼んだ回が、この後に終わった
+    entry[shape.DISCOVER_LAST]["at"] = _ago(1)
+    discover.observe_discover(world, state, MAIN, entry)
+    (item,) = discover.discover_items(MAIN, entry)
+    assert item["result"] == "done"
+
+
+def test_失敗の後に終わった回が無ければ失敗の記録を替えない(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discover.upgrade, "OWN_VERSION", "12.4.30")
+    world = Discovering()
+    world.record = _record(_ago(2))  # 失敗より前に終わった回
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    _fail_once(world, state, entry)
+    discover.observe_discover(world, state, MAIN, entry)
+    (item,) = discover.discover_items(MAIN, entry)
+    assert item["result"] == shape.RETRYING

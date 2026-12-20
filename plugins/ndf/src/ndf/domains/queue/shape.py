@@ -102,6 +102,10 @@ STOCKTAKE_PENDING = "stocktake_pending"
 # 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
 # 次の棚卸しで順位を付けさせる、課題発見が起票した Issue
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
+# 計画が自分で流し直す子プロセス（課題発見・棚卸し）の最後の回の記録に足す、記録を書いた NDF のバージョンと続けて失敗した回数の項目（#6633）
+LAST_VERSION, FAILED_TIMES = "version", "failed_times"
+# 最後の回の失敗を `--status` に出す結果: 計画が次の時期に流し直す（止まりでない）。続けて `RETRY_LIMIT` 回失敗したときだけ止まり（stuck）にする
+RETRYING, RETRY_LIMIT = "retrying", 3
 # 判断の AI の会話の呼び出しの記録（`talks.judge_added`。片付けまで残す。#6565）
 TALK_CALLS = talks.CALLS
 # A/B テストで途中でやめた群と理由（`ab_decide.stops`。周ごとに `ndf run` の記録から読み直す。#6567）
@@ -313,3 +317,31 @@ def slots_used(state: Mapping[str, Any]) -> int:
     """流している `ndf run` の数（続きを待つものは数えない）。流している棚卸しも AI を呼ぶので 1 本に数える（#6439）。
     AI のステップを流している `ndf verify` も 1 本ずつ数える（#6386）。流している課題発見も 1 本に数える（#6576）。"""
     return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) + verifying(e) + discovering(e) for e in state["repos"].values())
+
+
+def tried(prev: Optional[Mapping[str, Any]], error: Optional[str], version: Optional[str]) -> dict[str, Any]:
+    """終わった回の記録に足す、バージョンと続けて失敗した回数。`prev` は前の回の記録。前のバージョンの失敗は数えない（#6633）。"""
+    if error is None:
+        return {LAST_VERSION: version, FAILED_TIMES: 0}
+    kept = int(prev[FAILED_TIMES]) if prev is not None and prev["error"] is not None and _same_version(prev, version) else 0
+    return {LAST_VERSION: version, FAILED_TIMES: kept + 1}
+
+
+def _same_version(last: Mapping[str, Any], version: Optional[str]) -> bool:
+    """記録が今のバージョンで書かれたか。#6633 の前の形（バージョンと回数を持たない）は前のバージョンと同じに扱う。"""
+    return LAST_VERSION in last and last[LAST_VERSION] == version
+
+
+def last_result(last: Mapping[str, Any], version: Optional[str]) -> Optional[str]:
+    """最後に終わった回の `--status` の結果: 終わった（done）・流し直す（`RETRYING`）・続けて `RETRY_LIMIT` 回失敗した（stuck）。
+    前のバージョンで起きた失敗（バージョンを持たない記録を含む）は出さない（None）。"""
+    if last["error"] is None:
+        return "done"
+    if not _same_version(last, version):
+        return None
+    return "stuck" if int(last[FAILED_TIMES]) >= RETRY_LIMIT else RETRYING
+
+
+def retry_text(last: Mapping[str, Any], when: str, said: str) -> str:
+    """流し直す回の理由: いつ流し直すか・続けて失敗した回数・止まりにする回数・失敗の 1 文。"""
+    return f"{when}流し直す（続けて {int(last[FAILED_TIMES])} 回失敗。{RETRY_LIMIT} 回続くと止まりにする）: {said}"
