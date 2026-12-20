@@ -15,7 +15,8 @@
 棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。
 残りにコードの作業がある `partial` で終わり、まだ流し直していない Issue は、終わったでなく続きがある（`continues`。reason は残りの件数）として出す（#6608）。
 計画が起票した確かめの Issue も待機中（`queued`）として `position` 付きで出し、同じ環境の確かめが `parallel` に達して始められなければ、
-`waits` に環境の待ち（`environment`）を出す（#6624）。"""
+`waits` に環境の待ち（`environment`）を出す（#6624）。
+確かめの Issue の項目は、待機中・流している間・待つステップのどれでも、確かめる元の Issue の番号（`verifies`）と環境の名前（`environment`）を持つ（#6667）。"""
 
 from __future__ import annotations
 
@@ -184,7 +185,7 @@ def _holder_text(locked: Mapping[str, Any]) -> str:
 def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> list[tuple[str, int, Optional[str]]]:
     """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。
     `asked` は出した決めることの質問（`decisions.asked`）。"""
-    rows = [("running", n, None) for n in entry["running"]]
+    rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
     rows += [("queued", n, None) for n in entry["queue"]]
     rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
@@ -192,6 +193,7 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
     waiting = waiting_issues(entry)  # 条件待ちの Issue は、確かめ待ちと重ねて出さない
     rows += [(VERIFYING, v["issue"], v["reason"]) for v in entry[VERIFYING] if v["issue"] not in waiting]  # 確かめ待ち: reason は残りの条件
+    rows += [(VERIFYING, n, f"ndf verify の待つステップで、{at} まで待つ") for n, at in verify_cycle.waiting_verifies(entry)]  # #6667
     shown = {*entry["running"], *entry["queue"], *verifying_issues(entry), *waiting}  # 流し直した・並べた続きは重ねて出さない
     # 続きがある: reason は残りの件数（#6608）
     rows += [(CONTINUES, c["issue"], c["reason"]) for c in entry[CONTINUES] if c["issue"] not in shown]
@@ -266,8 +268,11 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     merging = running_reasons(main, entry)
     stopped_now = emergency_stops(main, entry)
+    targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
     for item in items:
         item["title"] = titles.get(item["name"])
+        if (origin := targets.get(item["name"])) is not None:  # 確かめの Issue: 確かめる元の Issue と環境（#6667）
+            item.update(origin)
         if item["result"] in ("asking", ESCALATED) and asks.get(item["name"]):
             item["asks"] = asks[item["name"]]
         if item["result"] == "running" and item["name"] in merging:
