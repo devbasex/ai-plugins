@@ -49,8 +49,8 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, ci_jobs, decisions, discover_run, judge_materials, ndf_bug, open_list, pause, release_run, run_progress,
-    start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
+    account_state, authors, base_span, ci_jobs, decisions, discover_run, judge_materials, ndf_bug, open_list, pause, queue_order, release_run,
+    run_progress, start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -65,6 +65,7 @@ from ndf.domains.queue.shape import (
     FINISHED,
     LOOSE,
     NEWER_VERSION,
+    ORDER,
     RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_HELD,
@@ -77,6 +78,7 @@ from ndf.domains.queue.shape import (
     VERIFYING,
     VERSIONED,
     WAITS,
+    verify_filed,
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
@@ -118,6 +120,7 @@ PLAN_KEYS = (
     INSIDE,
     NAMED,
     "queue",
+    ORDER,
     "running",
     "stuck",
     "asks",
@@ -589,6 +592,11 @@ class World:
             "downstream": _read_or_error(lambda: self.downstream(main)),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
+            # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。`queue_order.mix`。#6624）
+            "queue_mix": {
+                "verify_issues": sorted(verify_filed(entry)),
+                **queue_order.mix(entry["queue"] if "queue" in entry else [], verify_filed(entry)),
+            },
             # `human:` の行を `check:` に直す先の環境（#6488）
             "verify_environments": _read_or_error(lambda: self.verify_settings(main)[1]),
         }
@@ -821,8 +829,8 @@ class World:
 
     # --- マージ後の確かめ（`verify_cycle`。#6386） ---
 
-    def verify_settings(self, main: str) -> tuple[int, dict[str, Any]]:
-        """確かめのスロットの数と環境（`verify.slots`・`verify.environments`）。読めなければ `SettingsError`。"""
+    def verify_settings(self, main: str) -> tuple[bool, dict[str, Any]]:
+        """確かめを流すかと環境（`verify.enabled`・`verify.environments`）。読めなければ `SettingsError`。"""
         return verify_plan.configured(core_settings.Settings(Path(main), Path(main), os.environ))
 
     def sort_rows(self, main: str, rows: Sequence[Mapping[str, Any]], environments: Mapping[str, Any]) -> dict[str, dict[str, Any]]:

@@ -66,7 +66,7 @@ class Fake:
         self.ab_stops = lambda main: []  # A/B テストで途中でやめた群（#6567）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
-        self.verify_settings = lambda main: (0, {})  # 確かめのスロットと環境。0 なら確かめのサイクル（#6386）は何もしない
+        self.verify_settings = lambda main: (False, {})  # 確かめを流すかと環境。偽なら確かめのサイクル（#6386）は何もしない
         self.code_left = lambda main, numbers: {}  # partial で終わり、残りにコードの作業がある Issue と残りの件数（#6557・#6608）
 
     def limits(self, main: str) -> dict[str, Any]:
