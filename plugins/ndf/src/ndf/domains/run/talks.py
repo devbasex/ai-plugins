@@ -26,6 +26,11 @@ KEEP = "run.talk-keep"
 CALLS = "talk_calls"
 
 
+def calls_of(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """記録 `data` の呼び出しの記録（`talk_calls`）。項目を足す前の形の記録には無いので、会話の無い記録として空を返す（#6623）。"""
+    return list(data[CALLS]) if CALLS in data else []
+
+
 def rows(calls: Iterable[Mapping[str, Any]], closed: Optional[str] = None, now: Optional[datetime] = None) -> list[dict[str, Any]]:
     """呼び出しの記録 `calls`（工程・会話のキー・形・会話の ID・替えた理由・時刻・額）を、会話（キーと会話の ID）ごとにまとめた一覧。
 
@@ -125,4 +130,4 @@ def judge_added(calls: Iterable[Mapping[str, Any]], talk: Mapping[str, Any], at:
 
 def judge_rows(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """計画のリポジトリごとの判断の会話の呼び出し（`talk_calls`）を、会話ごとにまとめた一覧。"""
-    return [row for entry in entries for row in rows(entry[CALLS] if CALLS in entry else [])]  # 前の形の計画には項目が無い
+    return [row for entry in entries for row in rows(calls_of(entry))]

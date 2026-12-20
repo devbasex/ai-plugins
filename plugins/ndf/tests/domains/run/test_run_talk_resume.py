@@ -246,9 +246,9 @@ def test_会話の記録は_Issue_の会話のキーが終わってから_14_日
     closed = retention.closed_at(data)
     assert data["status"] == "done" and closed is not None
     ended = datetime.fromisoformat(closed)
-    assert retention.drop_talks(repo / ".ndf/run", ended + timedelta(days=13)) == []
+    assert retention.drop_talks(repo / ".ndf/run", ended + timedelta(days=13)).paths == []
     assert transcript.is_file()
-    assert retention.drop_talks(repo / ".ndf/run", ended + timedelta(days=15)) == [transcript]
+    assert retention.drop_talks(repo / ".ndf/run", ended + timedelta(days=15)).paths == [transcript]
     assert not transcript.exists() and not transcript.with_suffix("").exists()  # 隣のサブエージェントの記録も消す
 
 

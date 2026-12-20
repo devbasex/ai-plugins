@@ -8,13 +8,14 @@
 
 続ける会話の会話の記録のファイルは、会話が終わってから `talks.KEEP` の日数を過ぎたら消す（`drop_talks`。#6565）。
 Issue の会話のキーが閉じるのは、記録が進行中でも承認待ちでもなくなった時（`closed_at`）である。
+会話の記録を消せなかった Issue は、その周では退避しない（退避すると会話の記録を指せなくなる）。ほかの Issue の片付けは止めない（#6623）。
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Collection, Mapping, NamedTuple, Optional
 
 from ndf.core import durable
 from ndf.domains.run import flow, record, talks
@@ -38,26 +39,45 @@ def closed_at(data: Mapping[str, Any]) -> Optional[str]:
     return last.get("end") or last["start"]
 
 
-def drop_talks(folder: Path, now: Optional[datetime] = None) -> list[Path]:
-    """Issue ごとの最後の記録の会話のうち、残す期間を過ぎた会話の記録のファイルを消し、消したファイルを返す。記録の DB が無ければ何もしない。
+class Dropped(NamedTuple):
+    """会話の記録の片付けの結果: 消したファイルと、消せなかった Issue の番号ごとの理由。"""
 
-    記録を退避して消す（`prune`）前に打つ。退避した Issue の会話は、もう読めないため。"""
+    paths: list[Path]
+    failed: dict[int, str]
+
+
+def drop_talks(folder: Path, now: Optional[datetime] = None) -> Dropped:
+    """Issue ごとの最後の記録の会話のうち、残す期間を過ぎた会話の記録のファイルを消す。記録の DB が無ければ何もしない。
+
+    記録を退避して消す（`prune`）前に打つ。退避した Issue の会話は、もう読めないため。
+    1 件の Issue で失敗しても、ほかの Issue は片付け、失敗した Issue を `failed` に返す（`prune` の `keep` に渡す。#6623）。"""
     if not (folder / record.FILE).is_file():
-        return []
+        return Dropped([], {})
     gone: list[Path] = []
-    for last in record._latest_runs(folder).values():
+    failed: dict[int, str] = {}
+    for number, last in record._latest_runs(folder).items():
         data = last.data
         if data is None:
             continue
-        for path in talks.expired(data[talks.CALLS], closed_at(data), now):
-            if path.is_file():
-                talks.drop_transcript(path)
-                gone.append(path)
+        try:
+            gone.extend(_drop_expired(data, now))
+        except Exception as exc:  # noqa: BLE001 ファイル: 1 件の Issue の記録と会話の記録のどの失敗でも、ほかの Issue の片付けは続ける
+            failed[number] = f"{type(exc).__name__}: {exc}"
+    return Dropped(gone, failed)
+
+
+def _drop_expired(data: Mapping[str, Any], now: Optional[datetime]) -> list[Path]:
+    """Issue の記録 `data` の会話のうち、残す期間を過ぎた会話の記録のファイルを消し、消したファイルを返す。"""
+    gone = [path for path in talks.expired(talks.calls_of(data), closed_at(data), now) if path.is_file()]
+    for path in gone:
+        talks.drop_transcript(path)
     return gone
 
 
-def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = None) -> list[int]:
-    """期間を過ぎた Issue の最後の記録を退避して実行を消し、消した Issue の番号を返す。記録の DB が無ければ何もしない。"""
+def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = None, keep: Collection[int] = ()) -> list[int]:
+    """期間を過ぎた Issue の最後の記録を退避して実行を消し、消した Issue の番号を返す。記録の DB が無ければ何もしない。
+
+    `keep` の Issue（会話の記録を消せなかった Issue）は、期間を過ぎても残す。"""
     if not (folder / record.FILE).is_file():
         return []
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=durable.keep_days() if days is None else days)
@@ -65,7 +85,7 @@ def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = No
     with durable.records_reader(record.database_url(folder)) as client:
         rows = client.list_workflows(workflow_id_prefix=[record.PREFIX], load_input=False, load_output=False)
         updated = {r.workflow_id: r.updated_at for r in rows}
-        gone = sorted(n for n, last in latest.items() if _expired(last, updated.get(last.workflow_id), cutoff))
+        gone = sorted(n for n, last in latest.items() if n not in keep and _expired(last, updated.get(last.workflow_id), cutoff))
         if not gone:
             return []
         record.archive(folder, {n: latest[n].data for n in gone})  # type: ignore[misc]  # _expired が None を除く
