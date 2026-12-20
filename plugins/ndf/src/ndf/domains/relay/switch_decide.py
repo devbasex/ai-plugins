@@ -28,25 +28,40 @@ HANDOVER_BODY = (
     "張り直す ndf supervisor --wait --after <番号> の行を書く。"
 )
 _HANDOVER_WRITE = "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。" + HANDOVER_PLACE + HANDOVER_BODY
+# 使用率が上限とみなす値（`relay.account-full`）に達したアカウントで、引継ぎを書かせる 1 回の応答の頭（#6653）
+_LIMIT_HANDOVER_WRITE = (
+    "このアカウントの使用率が上限とみなす値に達したので、ラッパーが子を止めて起動し直した。"
+    "このアカウントで返すのは引継ぎを書くこの 1 回の応答だけで、続きは別のアカウントの新しい会話が引継ぎ文書から始める。"
+    + HANDOVER_PLACE
+    + HANDOVER_BODY
+)
 _HANDOVER_CHECK = (
     "ndf records --cwd <メインディレクトリの絶対パス> handoff check <文書の絶対パス> で確かめ、"
     "保存と検査が通ったときだけ次のセグメントのブロック（ndf-next）を出してセグメントを終える。"
     "通らなければブロックを出さずに理由を伝える"
 )
 HANDOVER_PROMPT = _HANDOVER_WRITE + _HANDOVER_CHECK
+LIMIT_HANDOVER_PROMPT = _LIMIT_HANDOVER_WRITE + _HANDOVER_CHECK
 # nd-factory の会話のコンテナに置かれる、共有文書（AI が作った文書を URL で渡して直し続ける）を出すコマンド（#6332）。
 # 次の会話が URL と直し残しを知らないと、利用者が URL を貼り直すことになる。artifact には関与しない（#6290）
 SHARED_DOC_COMMAND = "nd-doc"
 SHARED_DOC_NOTE = f"{SHARED_DOC_COMMAND} で共有文書を出していれば、文書ごとに URL とまだ直す所を「共有文書」のセクションに書く。"
 
 
-def handover_prompt(shared_docs: bool) -> str:
-    """引継ぎを頼む 1 行。`shared_docs` が真（会話の環境に `nd-doc` がある）なら共有文書の URL と直し残しも頼む（#6332）。"""
-    return _HANDOVER_WRITE + SHARED_DOC_NOTE + _HANDOVER_CHECK if shared_docs else HANDOVER_PROMPT
+def handover_prompt(shared_docs: bool, limit: bool = False) -> str:
+    """引継ぎを頼む 1 行。`shared_docs` が真（会話の環境に `nd-doc` がある）なら共有文書の URL と直し残しも頼む（#6332）。
+
+    `limit` が真なら、使用率が上限とみなす値に達したアカウントで引継ぎを書かせる文にする（#6653）。"""
+    head = _LIMIT_HANDOVER_WRITE if limit else _HANDOVER_WRITE
+    return head + (SHARED_DOC_NOTE if shared_docs else "") + _HANDOVER_CHECK
 
 
 # 上限で替えた先のアカウントで再開するときに送る 1 行（#3337）
 RESUME_PROMPT = "利用上限でアカウントを替えた。中断したところから続ける"
+# 使用率が上限とみなす値に達した会話の手の理由（#6653）
+LIMIT_ASK = "このアカウントで引継ぎを書かせてから、新しい会話へ替える"
+LIMIT_CUT = "引継ぎの次のセグメントのブロックで、新しい会話を始める"
+LIMIT_HELD = "次のセグメントのブロックを持ったまま、使えるアカウントが出るまで待つ"
 # 見回りで閾値を越えて替えた先のアカウントで再開するときに送る 1 行（#3864 の決定 11）
 GUARD_RESUME_PROMPT = "利用上限の手前でアカウントを替えた。中断したところから続ける"
 # 見回りで従量の接続から登録済みアカウントへ戻るときに送る 1 行（#3864 の決定 8）
@@ -119,6 +134,8 @@ class SectionState:
     - `idle_seconds`・`quiet_seconds`・`stall_seconds`: 子の出力が止まってからの秒・切り替えに要る静かな秒・止まりとみなす秒
     - `context_tokens`・`context_limit`・`handover_asked`: 文脈の量・切り替える量・このセグメントで既に引継ぎを頼んだか（#2595）
     - `limit_pick`: 利用上限に当たったときの替える先の判断（当たっていなければ None。#3337）
+    - `limit_hard`・`limit_answered`・`limit_same`: 子が実際の上限に当たったか（画面の上限の行か、使用率を取らない起動先）・
+      会話の最後が入力より後の終わった応答か（止めてよい時点）・替え先が今のアカウントか（上限が解けた。#6653）
     - `auth_pick`: 認証の失敗を確かめたときの替え先の判断（`account_decide.choose` の `auth`。確かめていなければ None。#3864 の決定 6）
     - `spin`・`spin_seen`・`spin_held`: 今のセグメントを終えて数える手で次を始めると再起動ループの検出に当たるか・
       続きの中で起動した起動先・検出に当たった後の保持（#3864 の決定 13）
@@ -145,6 +162,9 @@ class SectionState:
     context_limit: Optional[int] = None
     handover_asked: bool = False
     limit_pick: Optional[Pick] = None
+    limit_hard: bool = False
+    limit_answered: bool = False
+    limit_same: bool = False
     auth_pick: Optional[Pick] = None
     question_forwarded: bool = False
     question_id: Optional[str] = None
@@ -346,17 +366,40 @@ def _wait_background(found: Optional[Background]) -> Step:
 
 def _limit_or_auth(state: SectionState) -> Optional[Step]:
     pick = state.limit_pick
-    if pick is not None and pick.kind == "switch":
-        # 回数では止めない。同じ起動先の間を短く回り続ける替えは再起動ループの検出が止める（#3864 の決定 13）
-        return _spin_or(state, Step("account", pick.reason, prompt=RESUME_PROMPT, account=pick.account))
     if pick is not None:
-        return Step("wait_reset", pick.reason)
+        return _limit(state, pick)
     auth = state.auth_pick
     if auth is not None and auth.kind == "switch":
         return _spin_or(state, Step("account", auth.reason, prompt=AUTH_RESUME_PROMPT, account=auth.account))
     if auth is not None and state.child_alive:
         return Step("stalled", f"{auth.reason}。子が入力を待っている。running として扱わない")
     return None
+
+
+def _limit(state: SectionState, pick: Pick) -> Optional[Step]:
+    """使用率が上限とみなす値に達した会話の手（#6653）。None は止めてよい時点か引継ぎの終わりを待つ（ほかの判断へ進む）。
+
+    1. 次のセグメントのブロックがあれば、替え先の新しい会話で始める。替え先が無ければブロックを持ったまま待つ
+    2. まだ引継ぎを頼んでいなければ、止めてよい時点で今のアカウントに引継ぎを書かせる（引継ぎを書く 1 回の応答だけが例外）
+    3. 引継ぎを書く前か途中で実際の上限に当たった・子が終わった・引継ぎがブロックを出さずに終わったら、替え先で前の会話の
+       記録を読む新しい会話を始める（`account`。ラッパーが別のアカウントで `--resume` しない）。替え先が無ければ待つ
+    上限が解けて今のアカウントへ戻るとき（`limit_same`）は、引継ぎを頼まずに同じ会話を続ける。
+    """
+    if state.next_block is not None:
+        if pick.kind == "switch":
+            return _spin_or(state, Step("switch", f"{pick.reason}。{LIMIT_CUT}", prompt=state.next_block, account=pick.account))
+        return Step("wait_reset", f"{pick.reason}。{LIMIT_HELD}")
+    writing = state.child_alive and not state.limit_hard and not state.limit_answered
+    if not state.limit_same and state.child_alive and not state.limit_hard and not state.handover_asked:
+        if state.limit_answered:
+            return _spin_or(state, Step("handover", f"{pick.reason}。{LIMIT_ASK}", prompt=LIMIT_HANDOVER_PROMPT))
+        return None
+    if not state.limit_same and writing:
+        return None
+    if pick.kind == "switch":
+        # 回数では止めない。同じ起動先の間を短く回り続ける替えは再起動ループの検出が止める（#3864 の決定 13）
+        return _spin_or(state, Step("account", pick.reason, prompt=RESUME_PROMPT, account=pick.account))
+    return Step("wait_reset", pick.reason)
 
 
 def _ended(state: SectionState) -> Step:

@@ -116,7 +116,9 @@ def test_6506_a_child_awaiting_input_still_gets_the_handover_over_the_context_li
 
 def test_the_limit_switch_resumes_with_the_limit_prompt_even_when_the_stall_and_the_context_are_reached():
     # #4049 の受け入れ条件 15（変えない振る舞い）: 上限に達した後の替え（守り 3）は引継ぎ・止まりより先で、最初の入力は今の文のまま
-    over = state(limit_pick=Pick("switch", "main", "上限"), idle_seconds=1800.0, context_tokens=800_000, context_limit=800_000)
+    over = state(
+        limit_pick=Pick("switch", "main", "上限"), limit_hard=True, idle_seconds=1800.0, context_tokens=800_000, context_limit=800_000
+    )
     got = switch_decide.decide(over)
     assert (got.kind, got.prompt, got.account) == ("account", switch_decide.RESUME_PROMPT, "main")
 
@@ -177,9 +179,10 @@ def test_3864_6_an_auth_failure_resumes_on_the_target_with_the_auth_prompt():
 def test_3864_6_the_limit_comes_before_an_auth_failure():
     # 上限の行と認証の失敗が同時なら上限が先（上限の switch も wait_reset も）
     auth = Pick("switch", "work2", "認証")
-    got = switch_decide.decide(state(limit_pick=Pick("switch", "main", "上限"), auth_pick=auth))
+    got = switch_decide.decide(state(limit_pick=Pick("switch", "main", "上限"), limit_hard=True, auth_pick=auth))
     assert (got.kind, got.prompt, got.account) == ("account", switch_decide.RESUME_PROMPT, "main")
-    assert switch_decide.decide(state(limit_pick=Pick("wait_reset", "work1", "待つ"), auth_pick=auth)).kind == "wait_reset"
+    waiting = state(limit_pick=Pick("wait_reset", "work1", "待つ"), limit_hard=True, auth_pick=auth)
+    assert switch_decide.decide(waiting).kind == "wait_reset"
 
 
 def test_3864_6_an_auth_switch_to_a_seen_target_in_a_spin_is_spin():
@@ -190,10 +193,52 @@ def test_3864_6_an_auth_switch_to_a_seen_target_in_a_spin_is_spin():
 
 
 def test_limit_pick_switches_account_with_resume_prompt():
+    # 実際の上限に当たった会話は、引継ぎを頼まずに替え先で続ける（ラッパーが前の会話の記録を読む新しい会話にする。#6653）
     pick = Pick("switch", "main", "team が上限に当たった")
-    got = switch_decide.decide(state(limit_pick=pick, next_block="/goal x"))
+    got = switch_decide.decide(state(limit_pick=pick, limit_hard=True))
     assert (got.kind, got.account, got.prompt) == ("account", "main", switch_decide.RESUME_PROMPT)
-    assert switch_decide.decide(state(limit_pick=Pick("wait_reset", "team", "替える先が無い"))).kind == "wait_reset"
+    assert switch_decide.decide(state(limit_pick=Pick("wait_reset", "team", "替える先が無い"), limit_hard=True)).kind == "wait_reset"
+
+
+def test_6653_a_full_account_writes_the_handover_at_the_safe_point_before_switching():
+    # 上限とみなす値に達した会話は、止めてよい時点まで替えず、今のアカウントで引継ぎを書かせる（引継ぎを書く 1 回だけが例外）
+    pick = Pick("switch", "main", "team が上限に当たった")
+    assert switch_decide.decide(state(limit_pick=pick)).kind == "active"  # 応答の途中
+    got = switch_decide.decide(state(limit_pick=pick, limit_answered=True))
+    assert (got.kind, got.prompt, got.account) == ("handover", switch_decide.LIMIT_HANDOVER_PROMPT, None)
+    # 替え先が無くても引継ぎを先に書かせる
+    assert switch_decide.decide(state(limit_pick=Pick("wait_reset", "team", "無い"), limit_answered=True)).kind == "handover"
+
+
+def test_6653_after_the_handover_the_next_block_starts_a_new_conversation_or_waits():
+    # 引継ぎのブロックが出たら替え先の新しい会話で始め、替え先が無ければブロックを持ったまま待つ
+    pick = Pick("switch", "main", "team が上限に当たった")
+    asked = state(limit_pick=pick, handover_asked=True)
+    assert switch_decide.decide(asked).kind == "active"  # 引継ぎを書いている
+    got = switch_decide.decide(dataclasses.replace(asked, next_block="/goal 次"))
+    assert (got.kind, got.prompt, got.account) == ("switch", "/goal 次", "main")
+    wait = dataclasses.replace(asked, limit_pick=Pick("wait_reset", "team", "無い"), next_block="/goal 次")
+    assert switch_decide.decide(wait).kind == "wait_reset"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"handover_asked": True, "limit_hard": True},  # 引継ぎの途中で実際の上限に当たった
+        {"handover_asked": True, "limit_answered": True},  # 引継ぎがブロックを出さずに終わった
+        {"limit_hard": True},  # 引継ぎを書く前に実際の上限に当たった
+        {"child_alive": False, "child_exit": 1},
+    ],
+)
+def test_6653_a_handover_that_cannot_finish_moves_to_the_target(changes):
+    # 引継ぎを書けなければ、替え先で前の会話の記録を読む新しい会話を始める（ラッパーの `account` の手）
+    got = switch_decide.decide(state(limit_pick=Pick("switch", "main", "上限"), **changes))
+    assert (got.kind, got.account) == ("account", "main")
+
+
+def test_6653_a_limit_that_cleared_resumes_the_same_account_without_a_handover():
+    got = switch_decide.decide(state(limit_pick=Pick("switch", "team", "上限でない"), limit_same=True))
+    assert (got.kind, got.account) == ("account", "team")
 
 
 def test_next_block_waits_from_the_first_mark_not_only_from_the_last_output():
@@ -223,7 +268,7 @@ LAUNCHES = [
     {"idle_seconds": 1800.0},
     {"next_block": "/goal 次", "idle_seconds": 60.0, "next_age_seconds": 60.0},
     {"context_tokens": 800_000, "context_limit": 800_000},
-    {"limit_pick": Pick("switch", "main", "team が上限に当たった")},
+    {"limit_pick": Pick("switch", "main", "team が上限に当たった"), "limit_hard": True},
 ]
 
 
@@ -245,16 +290,16 @@ def test_i15_spin_turns_restart_switch_and_handover_into_spin(changes):
 def test_i15_spin_counts_only_an_account_switch_to_a_target_already_launched():
     # 決定 13: 続きの中で初めての起動先への替えは数えず、既に起動した起動先へ戻る替えは spin
     pick = Pick("switch", "main", "team が上限に当たった")
-    fresh = switch_decide.decide(state(limit_pick=pick, spin=True, spin_seen=frozenset({"team"})))
+    fresh = switch_decide.decide(state(limit_pick=pick, limit_hard=True, spin=True, spin_seen=frozenset({"team"})))
     assert (fresh.kind, fresh.account) == ("account", "main")
-    back = switch_decide.decide(state(limit_pick=pick, spin=True, spin_seen=frozenset({"team", "main"})))
+    back = switch_decide.decide(state(limit_pick=pick, limit_hard=True, spin=True, spin_seen=frozenset({"team", "main"})))
     assert back.kind == "spin" and back.reason == f"team が上限に当たった。{switch_decide.SPIN_REASON}"
 
 
 def test_i15_spin_held_turns_even_a_first_time_account_switch_into_spin():
     # 決定 13: 検出に当たった後の保持の間は、初めての起動先への替えも起動しない
     pick = Pick("switch", "main", "team が上限に当たった")
-    got = switch_decide.decide(state(limit_pick=pick, spin_held=True, spin_seen=frozenset({"team"})))
+    got = switch_decide.decide(state(limit_pick=pick, limit_hard=True, spin_held=True, spin_seen=frozenset({"team"})))
     assert got.kind == "spin"
     assert switch_decide.decide(state(spin_held=True)).kind == "active"  # 起動の手でなければ当てない
 
@@ -386,7 +431,7 @@ def test_r1_8_waiting_for_the_safe_point_does_not_hold_the_stall_restart_or_the_
         ({"next_block": "/goal 次", "idle_seconds": 60.0}, "switch"),  # 次のセグメントのマーカーはカットポイントの判断が先
         ({"question": True, "question_id": "toolu_1"}, "forward"),  # 質問は転送が先
         ({"guard_pick": Pick("keep", "work1", "替えない")}, "active"),  # keep なら見回りの手は無い（子が動いている）
-        ({"limit_pick": Pick("wait_reset", "work1", "上限")}, "wait_reset"),  # 上限の判断が先
+        ({"limit_pick": Pick("wait_reset", "work1", "上限"), "limit_hard": True}, "wait_reset"),  # 上限の判断が先
         ({"spin": True, "spin_seen": frozenset({"work1", "work2"})}, "spin"),  # 続きの中で起動した起動先への替えは spin
     ],
 )
@@ -412,8 +457,10 @@ def use(name, five=None, seven=None, resets=None, limited=False):
 
 def test_5933_fits_reads_the_need_and_the_busy_against_both_windows():
     assert account_decide.fits(None, TALK)  # 使用率の分からないものは入る
-    assert account_decide.fits(use("a", 95, 99), G)
-    assert not account_decide.fits(use("a", 96, 10), G)  # 5 時間の残りに入らない
+    # 残りは上限とみなす値（relay.account-full の 98%）まで（#6653）
+    assert account_decide.full_percent() == limits.value("relay.account-full", "count") == 98
+    assert account_decide.fits(use("a", 93, 97), G)
+    assert not account_decide.fits(use("a", 94, 10), G)  # 5 時間の残りに入らない
     assert not account_decide.fits(use("a", 10, 90), TALK)  # 7 日の残りに入らない
     assert not account_decide.fits(use("a", 10, 80), G, account_decide.Need(0.0, 20.0))  # 同時に動いているものを先に引く
     assert not account_decide.fits(use("a", 10, 10, limited=True), G)
@@ -466,14 +513,14 @@ def test_5933_a_five_hour_at_88_is_kept_in_order_and_not_switched_by_the_patrol(
 def test_5933_five_starts_at_once_put_on_an_account_only_as_many_as_fit():
     # 受け入れ条件 4: 同時に 5 本起動するとき、見込みの合計が残りを超えるアカウントには入りきる本数だけが割り当たる
     need = account_decide.Need(5.0, 3.0)
-    rows = [use("early", 0, 90, R + 3 * H), use("late", 0, 10, R + 5 * 24 * H)]
+    rows = [use("early", 0, 88, R + 3 * H), use("late", 0, 10, R + 5 * 24 * H)]
     busy: dict[str, list] = {}
     got = []
     for _ in range(5):
         pick = choose("start", None, rows, Pool(["early", "late"], busy=busy), need)
         busy.setdefault(pick.account, []).append(need)
         got.append(pick.account)
-    assert got == ["early", "early", "early", "late", "late"]  # 7 日の残り 10 に 3 ずつは 3 本まで
+    assert got == ["early", "early", "early", "late", "late"]  # 上限とみなす 98% までの 7 日の残り 10 に 3 ずつは 3 本まで
 
 
 def test_5933_an_account_whose_weekly_window_has_not_started_waits_while_others_are_usable():
@@ -678,7 +725,7 @@ AT_GUARD = {"guard_pick": GUARD, "safe": True}
         ({**AT_GUARD, **STALL}, IDLE, "account", GUARD.reason),
         ({**AT_GUARD, **STALL}, WORKING, "wait_background", "作業 2 件"),
         ({**AT_GUARD, **STALL}, None, "restart", "1800 秒止まっている"),
-        ({**AT_GUARD, "limit_pick": Pick("switch", "main", "上限")}, WORKING, "account", "上限"),
+        ({**AT_GUARD, "limit_pick": Pick("switch", "main", "上限"), "limit_hard": True}, WORKING, "account", "上限"),
         ({"spin": True, **STALL}, IDLE, "spin", "1800 秒止まっている"),
         ({"spin": True, **STALL}, WORKING, "wait_background", "作業 2 件"),
         ({"child_alive": False, "child_exit": 1, **STALL}, WORKING, "restart", "終了コード 1"),
@@ -697,7 +744,7 @@ def test_4049_1_2_12_a_child_with_works_left_is_waited_for(changes, found, kind,
         (STALL, IDLE, "none_running"),
         (STALL, None, "none_running"),
         (AT_GUARD, IDLE, "zero"),
-        ({**AT_GUARD, "limit_pick": Pick("switch", "main", "上限")}, IDLE, None),
+        ({**AT_GUARD, "limit_pick": Pick("switch", "main", "上限"), "limit_hard": True}, IDLE, None),
         ({"auth_pick": Pick("switch", "work2", "認証")}, IDLE, None),
         ({"next_block": "/goal 次"}, IDLE, None),
         ({"child_alive": False, "child_exit": 1}, IDLE, None),
@@ -728,8 +775,8 @@ ALL_AT_ONCE = {**OVER, **STALL, **AT_GUARD}
         ({"idle_seconds": 1799.9}, False),
         ({"idle_seconds": 9999.0, "stall_seconds": 0.0}, False),
         ({**AT_GUARD, "safe": False}, False),
-        ({**ALL_AT_ONCE, "limit_pick": Pick("switch", "main", "上限")}, False),
-        ({**ALL_AT_ONCE, "limit_pick": Pick("wait_reset", "work1", "上限")}, False),
+        ({**ALL_AT_ONCE, "limit_pick": Pick("switch", "main", "上限"), "limit_hard": True}, False),
+        ({**ALL_AT_ONCE, "limit_pick": Pick("wait_reset", "work1", "上限"), "limit_hard": True}, False),
         ({**ALL_AT_ONCE, "auth_pick": Pick("switch", "work2", "認証")}, False),
         ({**ALL_AT_ONCE, "question": True}, False),
         ({**ALL_AT_ONCE, "next_block": "/goal 次"}, False),

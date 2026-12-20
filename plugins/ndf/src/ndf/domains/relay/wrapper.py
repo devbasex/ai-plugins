@@ -22,7 +22,6 @@ import errno
 import functools
 import os
 import select
-import shutil
 import time
 import uuid
 from dataclasses import dataclass, field, replace
@@ -66,10 +65,10 @@ from ndf.domains.relay.wrapper_launch import (
     SPUN,
     STOP_REASON,
     TAKEOVER,
-    TAKEOVER_LINE,
     Ended,
     FreshFetch,
     Halt,
+    Launch,
     Launched,
     LaunchSteps,
 )
@@ -143,24 +142,6 @@ class Settings:
     background_wait: float = 0.0
 
 
-@dataclass(frozen=True)
-class Launch:
-    """セグメントを始める要求。`resume` が真なら `--resume` で同じ会話を続け、偽なら `--session-id` で新しく始める。
-
-    `choice` は試す起動先、`reason` は起動の理由。`kind` は前のセグメントを終えた手（`switch`・`account`・`restart`・
-    `handover`。最初のセグメントは None）。`handover_to` はプロンプトを送ってよい起動先（ほかの起動先では送らない。#5250）。
-    """
-
-    number: int
-    session_id: str
-    choice: Choice
-    prompt: str
-    resume: bool
-    kind: Optional[str] = None
-    reason: str = "first"
-    handover_to: Optional[str] = None
-
-
 @dataclass
 class Section:
     """今のセグメント。`screen` は子の画面の末尾、`limit_at` は上限として判断を始めた時刻（壁時計）。
@@ -186,6 +167,8 @@ class Section:
     # 画面の上限の行を見て使用率の取り直しを頼んだ時刻（壁時計）と、取り直した API の結果がその行を上限でないと確かめたか（#4404）
     limit_asked: Optional[float] = None
     limit_refuted: bool = False
+    # 子が実際の上限に当たったか（画面の上限の行か、使用率を取らない起動先。上限とみなす値に達しただけなら偽。#6653）
+    limit_hard: bool = False
     eof: bool = False
     pending: Optional[dict[str, Any]] = None
     broken: bool = False
@@ -398,13 +381,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             sec.handover_asked = sec.target is not None and not sec.target.dropped
         return ended
 
-    def _take_over(self, session: str, name: str, choice: Choice, prompt: str) -> Optional[Ended]:
-        """会話 `session` を最後に動かしたアカウント `name` で開けないとき、新しい会話へ引き継いで起動する（#6360）。"""
-        new = str(uuid.uuid4())
-        self._say(TAKEOVER_LINE.format(session=session, name=name, why=self.last_skip))
-        self._log({"kind": TAKEOVER, "from": session, "to": new, "account": name, "reason": self.last_skip})
-        return self._start(Launch(1, new, choice, self._takeover_prompt(session, prompt), resume=False, reason=TAKEOVER))
-
     def _state(self) -> switch_decide.SectionState:
         """見回り 1 回の状態。止める必要の立った子では上限・認証・見回りの替え先を読まず、止めた見回りでだけ替え先を取り直す。"""
         sec = self._current()
@@ -426,6 +402,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         # 上限の見回りでも先に確かめる（上限の手も `auth_at` で今のアカウントを除く）
         seen = not sec.must_end and not key and self._auth_seen(sec, screen)
         limit = None if sec.must_end else self._limit_pick(sec, screen)
+        # 上限とみなす値に達した会話は、止めてよい時点で引継ぎを書かせてから替える（#6653。読むのは上限の見回りだけ）
+        answered = limit is not None and alive and self._answered(sec)
         auth = self._auth_pick(sec) if seen and limit is None else None  # 上限が先（替え先の確定を上書きしない）
         # 見回りは上限も認証の失敗も無く子が動いている見回りだけ（子が終わった後に会話を別のアカウントで再開しない）
         guard = self._guard_pick(sec, self.wall.now()) if not sec.must_end and limit is None and auth is None and alive else None
@@ -447,6 +425,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             context_limit=self.s.context_limit,
             handover_asked=sec.handover_asked,
             limit_pick=limit,
+            limit_hard=limit is not None and sec.limit_hard,
+            limit_answered=answered,
+            limit_same=limit is not None and limit.kind == "switch" and limit.account == sec.account,
             auth_pick=auth,
             spin=spin,
             spin_seen=self.streak.seen,
@@ -596,10 +577,20 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
 
     def _on_switch(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
         # 起動先は止める前に選び、マーカーの削除は止めた後にする（止めなければ何も変えない。#3814）
-        try:
-            choice = self._cut_choice(sec)
-        except accounts.AccountError as exc:  # 壊れた指定は今と同じく止める
-            return self._halt_broken(exc)
+        if step.account is not None and sec.choice is not None:
+            # 上限とみなす値に達した会話の区切り（#6653）は、上限の判断が確定した起動順を使い、止める直前に先頭を確かめ直す
+            if self._rechecked(sec) is not None:
+                return None
+            choice: Optional[Choice] = sec.choice
+        else:
+            try:
+                choice = self._cut_choice(sec)
+            except accounts.AccountError as exc:  # 壊れた指定は今と同じく止める
+                return self._halt_broken(exc)
+        if choice is None:
+            # 上限とみなす値に達したアカウントの替え先が無い。新しい会話を同じアカウントで始めず、子を残して待つ（#6653）
+            sec.ended_at = None
+            return self._on_wait_like(switch_decide.Step("wait_reset", f"{sec.account} は上限に達し、{switch_decide.LIMIT_HELD}"), sec)
         stopped = self._stop_if_clear(sec)
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
@@ -610,10 +601,10 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             ended = self._start(req)
         return ended
 
-    def _cut_choice(self, sec: Section) -> Choice:
+    def _cut_choice(self, sec: Section) -> Optional[Choice]:
         """カットポイントの起動の要求（`account_decide.choose` の `running`）。替えなければ今のアカウント → 並びの残り。
 
-        今が既定のログイン（None）なら既定のログイン。
+        今が既定のログイン（None）なら既定のログイン。今のアカウントが上限で替え先が無ければ None（新しい会話を始めない。#6653）。
         """
         now = self.wall.now()
         inputs = self._inputs(now, True)
@@ -621,16 +612,21 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         pick = account_decide.choose(
             "running", sec.account, rows, account_decide.Pool(inputs.candidates(), explicit=self._explicit()), self.s.need
         )
+        if pick.kind == "keep" and any(u.name == sec.account and u.limited for u in rows):
+            return None
         return Choice(pick.order)
 
+    def _rechecked(self, sec: Section) -> Optional[str]:
+        """替え先の最後の確かめ（子を止める直前に打つ）。外れたら子を残して理由を返し、次の見回りで候補を選び直す。"""
+        why = self._recheck_choice(sec)
+        if why is not None:
+            sec.ended_at = None
+            self._log({"kind": "account_recheck", "account": sec.choice.names[0] if sec.choice else None, "reason": why})
+        return why
+
     def _on_resume(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
-        if step.kind == "account" and not sec.must_end:
-            # 替え先の最後の確かめは子を止める直前に打つ。外れたら子を残し、次の見回りで候補を選び直す
-            why = self._recheck_choice(sec)
-            if why is not None:
-                sec.ended_at = None
-                self._log({"kind": "account_recheck", "account": sec.choice.names[0] if sec.choice else None, "reason": why})
-                return None
+        if step.kind == "account" and not sec.must_end and self._rechecked(sec) is not None:
+            return None
         # キーの子は `_stop_revoked` が止め、`_revoked_pick` が止める直前の確かめも済ませてある
         stopped = "stopped" if sec.must_end else self._stop_if_clear(sec, allow=_BUSY_ALLOW.get(step.busy))
         if stopped != "stopped":
@@ -638,26 +634,38 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         # 替える手は子を止める前に確定した起動順をそのまま使う（尽きたら今のアカウント。既定のログインへ落とさない）。
         # 起動し直しは今の起動先に固定する
         if step.kind == "account":
-            choice, reason = sec.choice or Choice(launch_target.named(step.account), sec.account), sec.choice_reason
+            confirmed = sec.choice
+            choice, reason = confirmed or Choice(launch_target.named(step.account), sec.account), sec.choice_reason
+            # 上限・認証の失敗の判断が確定した起動順の先頭が今の起動先と違えば、新しい会話へ引き継ぐ（#6653）
+            if confirmed is not None and reason in account_decide.AFTER_SCENES and choice.names[:1] != (sec.account,):
+                return self._take_over_running(step, sec, choice, reason)
         else:
             choice, reason = Choice(launch_target.named(sec.account), fixed=True), "cut"
         # 同じセグメントを続けるので、引継ぎを頼んだかどうかも引き継ぐ（同じセグメントで 2 回頼まない）
         return self._relaunch(step, sec, choice, reason, handover_asked=sec.handover_asked)
+
+    def _take_over_running(self, step: switch_decide.Step, sec: Section, choice: Choice, reason: str) -> Optional[Ended]:
+        """子を止めた会話を、別の起動先の新しい会話へ引き継ぐ（#6653）。別のアカウントで `--resume` すると Claude Code が
+        確認画面で止まるので、前の会話の記録の場所と替えた理由の 1 行を渡す（#6360 の引継ぎと同じ文）。"""
+        new = str(uuid.uuid4())
+        self._log({"kind": TAKEOVER, "from": sec.session_id, "to": new, "account": sec.account, "reason": step.reason})
+        ended = self._before_start(update=False, at=AT_SAME)
+        if ended is None:
+            prompt = self._takeover_prompt(sec.session_id, step.prompt)
+            ended = self._start(Launch(sec.number + 1, new, choice, prompt, resume=False, kind=step.kind, reason=reason))
+        return ended
 
     def _on_handover(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
         # 子の端末へは書かず、子を止めて同じ会話を引継ぎを頼む文（HANDOVER_PROMPT）で起動し直す。起動し直しの回数には数えない（I6）
         stopped = self._stop_if_clear(sec, allow=_BUSY_ALLOW.get(step.busy))
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
-        choice = Choice(launch_target.named(sec.account), fixed=True)  # 同じ会話を別の認証で続けない
+        # 同じ会話を別の認証で続けない。上限とみなす値に達したアカウントでも、引継ぎを書く 1 回だけは同じアカウントで開く（#6653）
+        choice = Choice(launch_target.named(sec.account), fixed=True)
         # 判断が引継ぎの文の前に置いた 1 行（止めた監視・作業の知らせ。#6436）は残し、引継ぎの文だけを会話の環境に合わせる
-        note = step.prompt.removesuffix(switch_decide.HANDOVER_PROMPT)
-        return self._relaunch(step._replace(prompt=note + self._handover_prompt()), sec, choice, "cut", handover_asked=True)
-
-    def _handover_prompt(self) -> str:
-        """引継ぎを頼む 1 行。子へ渡す環境の PATH に `nd-doc` があれば、共有文書の URL と直し残しも頼む（#6332）。"""
-        path = self.s.environ.get("PATH")
-        return switch_decide.handover_prompt(bool(path) and shutil.which(switch_decide.SHARED_DOC_COMMAND, path=path) is not None)
+        limit = step.prompt.endswith(switch_decide.LIMIT_HANDOVER_PROMPT)
+        note = step.prompt.removesuffix(switch_decide.LIMIT_HANDOVER_PROMPT if limit else switch_decide.HANDOVER_PROMPT)
+        return self._relaunch(step._replace(prompt=note + self._handover_prompt(limit)), sec, choice, "cut", handover_asked=True)
 
     def _relaunch(self, step: switch_decide.Step, sec: Section, choice: Choice, reason: str, handover_asked: bool) -> Optional[Ended]:
         """子を止めた後に同じ会話を起動し直す。起動できたら、続きのセグメントに引継ぎを頼んだかを書く。"""

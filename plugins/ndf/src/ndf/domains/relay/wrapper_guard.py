@@ -2,12 +2,13 @@
 
 `Wrapper` の基底クラス `GuardSteps` が、見回りごとに次を判断の関数へ渡す値にする。
 
-- 上限（`_limit_pick`）: 登録済みアカウントは、使用率の API の結果（取得の記録）で上限のときだけ `choose` の `limit` を呼ぶ（#4404）。
+- 上限（`_limit_pick`）: 登録済みアカウントは、使用率の API の結果（取得の記録）で上限（上限とみなす値に達した）のときだけ
+  `choose` の `limit` を呼ぶ（#4404 #6653）。替える前に引継ぎを書かせるかは `switch_decide` が決める。
   画面の上限の行は、今のアカウントの取り直しを急がせるきっかけにだけ使う。取り直した結果が上限でなければ、その行は前の起動の
   描き直しとして、このセグメントでは見ない。既定のログインと従量の接続と、使用率を取らないラッパー（`fetch` が None）は API の結果が無いので、画面の上限の行で決める
   （取得の記録が上限なら子が静かなときも上限とし、上限を見た後の取得が届くまでは今のアカウントを上限として判断する）。
   一度上限と判断したら `Section.limit_at` で引き継ぎ、解けた後も子が静かな間は再開先を判断する（解けたら同じアカウントで再開する）
-- 見回り（`_guard_pick`）: 今が従量の接続のときに `choose` の `running` を呼ぶ（登録済みアカウントは上限まで替えない。#5933）
+- 見回り（`_guard_pick`）: 今が従量の接続のときに `choose` の `running` を呼ぶ（登録済みアカウントは上限とみなす値まで替えない）
 - 止めてよい時点（`_safe_point`）: 静かな時間・回答待ちの質問が無い・会話の記録の最後が終わった応答で、最後の入力より後
 
 替えるときは、子を止める前に起動の要求（`Choice`）を確定して `Section.choice` に残す（`_confirm`）。子を止める経路
@@ -48,12 +49,15 @@ class GuardSteps:
         quiet = self.clock() - sec.last_output >= self.s.quiet
         line = observe.limit_line(screen) is not None
         t = sec.target
-        if self.fetcher is not None and t is not None and t.account is not None and t.lease is not None:
+        api = self.fetcher is not None and t is not None and t.account is not None and t.lease is not None
+        if api:
             by_line: Optional[bool] = self._limit_by_api(sec, now, quiet, line)
         else:
             by_line = self._limit_by_line(sec, now, quiet, line)
         if by_line is None:
             return None
+        # 使用率を取らない起動先は画面の行でしか分からない（実際の上限）。取る起動先は画面に上限の行があれば実際の上限（#6653）
+        sec.limit_hard = sec.limit_hard or not api or line
 
         def judge(inputs: launch_inputs.Inputs) -> Pick:
             rows = inputs.usage.rows if inputs.usage is not None else []
@@ -116,7 +120,7 @@ class GuardSteps:
         return got is not None and got >= at
 
     def _spent(self, sec: Section, now: float) -> bool:
-        """今の登録済みアカウントが使用率の API の結果で上限か（過ぎていない窓が 100 以上か、API が上限の到達を返した）。
+        """今の登録済みアカウントが使用率の API の結果で上限か（過ぎていない窓が上限とみなす値以上か、API が上限の到達を返した）。
 
         世代が今の起動と違う記録では検出しない。
         """
@@ -130,7 +134,7 @@ class GuardSteps:
     def _guard_pick(self, sec: Section, now: float) -> Optional[Pick]:
         """見回りの判断。今が従量の接続のときだけ候補を読み、`choose` の `running` を呼ぶ。
 
-        登録済みアカウントの会話は、実際に上限に当たるまで替えない（上限の後は `_limit_pick`。#5933）。"""
+        登録済みアカウントの会話は、上限とみなす値に達するまで替えない（達した後は `_limit_pick`。#6653）。"""
         if sec.account is None or not account_decide.metered(sec.account):
             return None
 

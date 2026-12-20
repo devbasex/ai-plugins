@@ -1,0 +1,7 @@
+{
+  "term": "上限とみなす値",
+  "context": "ndf-relay",
+  "meaning": "登録済みアカウントを上限として扱う使用率（百分率）。設定の relay.account-full の 1 か所だけが持ち、既定は 98%。5 時間と 7 日のどちらかの過ぎていない窓がこの値以上なら、NDF のどの仕掛けもそのアカウントで claude を起動しない（名指ししても同じ）。例外は、動いている会話に引継ぎを書かせる 1 回の応答だけである",
+  "code": "relay.account-full",
+  "source": "plugins/ndf/skills/development-workflow/references/relay-accounts.md"
+}

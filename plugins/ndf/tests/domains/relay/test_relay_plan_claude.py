@@ -24,7 +24,7 @@ from ndf.contracts import facts
 from ndf.domains.relay import account_choice, plan_claude, session_env
 from ndf.testing import slots
 from ndf.domains.relay import account_registry as reg
-from relay_children import register
+from relay_children import put_usage, register
 
 FAKE_KEY = "sk-ant-api03-fake-test-key-not-real"
 BEDROCK_DECL = "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"
@@ -268,6 +268,36 @@ def test_d9_a_limited_account_is_retried_once_on_another_account(tmp_path, monke
     assert first["leases"] and [row["state"] for row in second["leases"]] == ["running"]
     assert fake.leases("work1") == [] and fake.leases("work2") == []
     assert "work2 で打ち直す" in capsys.readouterr().err
+
+
+def test_6653_an_inherited_account_at_the_full_percent_is_not_launched_and_moves_to_another(tmp_path, monkeypatch, capsys):
+    # #6653: 中継の会話から継いだアカウントが上限とみなす値（98%）に達していれば、そのアカウントで起動せず替え先で起動する
+    fake = Fake(tmp_path, monkeypatch)
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 98.0)
+    put_usage(tmp_path, "work2", 10.0)
+    fake.setenv(_account_parent(fake))
+
+    got = fake.call(*FULL)
+
+    assert got.ok, got.error
+    assert [c["account"] for c in fake.calls()] == ["work2"] and got.account == "work2"
+    assert fake.leases("work1") == [] and fake.leases("work2") == []
+    assert plan_claude.RETRY_LINE.format(name="work1", target="work2") in capsys.readouterr().err
+
+
+def test_6653_without_another_target_a_full_account_waits_without_a_call(tmp_path, monkeypatch):
+    # 替え先が無ければ呼び出さずに上限を返し、呼び手が上限の待ちへ進む。97% なら起動する
+    fake = Fake(tmp_path, monkeypatch)
+    register(tmp_path, "work1")
+    put_usage(tmp_path, "work1", 98.0)
+    fake.setenv(_account_parent(fake))
+
+    got = fake.call(*FULL)
+
+    assert got.failure is claude.Failure.USAGE_LIMIT and fake.calls() == [] and "relay.account-full" in got.error
+    put_usage(tmp_path, "work1", 97.0)
+    assert fake.call(*FULL).ok and [c["account"] for c in fake.calls()] == ["work1"]
 
 
 def test_d9_the_retry_is_not_retried_again(tmp_path, monkeypatch):

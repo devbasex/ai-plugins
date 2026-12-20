@@ -233,8 +233,9 @@ def test_a_switch_held_then_exited_names_only_the_new_conversation(tmp_path):
     assert shown.count(spin_line) == 1 and NEW_TEXT not in spin_line and resume not in spin_line
 
 
-def test_an_account_switch_names_the_same_conversation_even_with_a_next_block(tmp_path):
-    # 受け入れ条件 6 (b): 利用上限によるアカウントの切り替えで子が終わった後に当たると、next.json が残っていても会話を続ける文
+def test_6653_a_limit_with_a_next_block_names_the_new_conversation(tmp_path):
+    # 受け入れ条件 6 (b) を #6653 で置き換え: 上限の会話が次のセグメントのブロックを持てば、替え先の新しい会話をブロックで始める。
+    # 再起動ループで止まったら、next.json を残して新しい会話の文を添える
     rows = [Usage("team", 50.0, 50.0, None, None, False), Usage("main", 5.0, 5.0, None, None, False)]
     store = register(tmp_path, "team", "main")
 
@@ -247,8 +248,7 @@ def test_an_account_switch_names_the_same_conversation_even_with_a_next_block(tm
         c.started = lambda *_: put_usages(store, rows)
     ended, spawn, w, _ = _spin_run(tmp_path, children, markers={3: "/goal 次"}, prepare=prepare)
     assert (w.dir / signals.NEXT_FILE).exists()
-    # アカウントの切り替えは同じ会話を続ける（会話の番号は 1 のまま）ので、払い出した最初の会話の値になる
-    _assert_spin_reason(ended, 1, _run_text(again.format("first:", _sid(spawn, 0))), NEW_TEXT)
+    _assert_spin_reason(ended, 1, NEW_TEXT, _run_text(again.format("first:", _sid(spawn, 0))))
 
 
 def test_a_named_wrapper_keeps_the_spin_reason(tmp_path):

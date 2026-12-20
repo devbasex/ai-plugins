@@ -35,12 +35,13 @@ def _switching(tmp_path):
 
 
 def test_user_settings_stay_once_on_the_first_launch_and_on_resume(tmp_path):
-    # 4068:3（変えない側）: 利用者の --settings は、初回の起動と --resume の再開でそのまま 1 つだけ
+    # 4068:3（変えない側）: 利用者の --settings は、初回の起動と上限の後の起動でそのまま 1 つだけ（上限で別のアカウントへ替える
+    # 起動は --resume せず新しい会話で始める。#6653）
     _, spawn, _ = run_wrapper(
         tmp_path, [FakeChild([LIMITED], None), FakeChild([], 0)], _switching(tmp_path), args=("--settings", USER_SETTINGS)
     )
     (first, env1), (second, env2) = spawn.calls
-    assert second[1] == "--resume"
+    assert second[1] == "--session-id"
     assert _settings_of(first) == [USER_SETTINGS] and _settings_of(second) == [USER_SETTINGS]
     assert "NDF_RELAY_REWAKE" not in env1 and "NDF_RELAY_REWAKE" not in env2
 

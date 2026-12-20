@@ -22,7 +22,19 @@ from ndf.adapters import claude_usage
 from ndf.contracts import limits
 from ndf.domains.relay import account_choice, account_dir, accounts, observe, switch_decide, wrapper, wrapper_fetch
 from ndf.domains.relay import account_registry as reg
-from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, no_work, put_usage, register, rows_of, run_wrapper
+from relay_children import (
+    LIMIT_LINE,
+    FakeChild,
+    Spawner,
+    clock_ticks,
+    make_settings,
+    no_work,
+    put_usage,
+    register,
+    rows_of,
+    run_wrapper,
+    taken_over,
+)
 
 BARE_LIMIT = b"You've hit your limit\r\n"  # リセットの時刻も窓の語も持たない上限の行
 BEDROCK_DECL = "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"
@@ -122,9 +134,9 @@ def test_d11_i12_3864_4_guard_switches_at_the_safe_point_and_resumes_the_same_co
 
 
 def test_5933_a_high_usage_conversation_is_not_switched_by_the_patrol(tmp_path):
-    # #5933 の受け入れ条件 3: 5 時間・7 日が高くても上限に当たっていなければ、見回りで替えずに同じアカウントで終わる
+    # #5933 の受け入れ条件 3: 5 時間・7 日が高くても上限とみなす値（98%）に達していなければ、見回りで替えずに同じアカウントで終わる
     outputs = [b"working\r\n"] + [b""] * 8
-    ended, spawn, w = _guarded(tmp_path, {"work1": (99.0, 99.0), "work2": (10.0, None)}, outputs=outputs, exit_code=0, pin="work1")
+    ended, spawn, w = _guarded(tmp_path, {"work1": (97.0, 97.0), "work2": (10.0, None)}, outputs=outputs, exit_code=0, pin="work1")
     assert _envs(spawn) == ["work1"] and "書かずに終わった" in ended.reason
     assert switch_decide.GUARD_POINT not in [r["reason"] for r in rows_of(w, "active")]
 
@@ -157,7 +169,7 @@ def _limited(tmp_path, names, on_start, line=LIMIT_LINE, wall=None, pin="work1")
 
 
 def test_d8_a_spent_window_and_a_quiet_child_count_as_the_limit_without_the_line(tmp_path):
-    # 決定 8: 画面に上限の行が無くても、取得の記録で今の窓が 100 以上で子が静かなら上限として替える（ファイルには書かない）
+    # 決定 8: 画面に上限の行が無くても、取得の記録で今の窓が上限とみなす値以上で子が静かなら上限として替える（ファイルには書かない）
     now = time.time()
 
     def on_start(_sid):
@@ -165,7 +177,7 @@ def test_d8_a_spent_window_and_a_quiet_child_count_as_the_limit_without_the_line
         put_window(tmp_path, "work2", 10.0, now + 3600, now)
 
     ended, spawn, w = _limited(tmp_path, ("work1", "work2"), on_start, line=b"working\r\n")
-    assert _envs(spawn) == ["work1", "work2"] and spawn.calls[1][0][-1] == switch_decide.RESUME_PROMPT
+    assert _envs(spawn) == ["work1", "work2"] and taken_over(spawn.calls[0][0], spawn.calls[1][0], switch_decide.RESUME_PROMPT)
 
 
 def test_r2_1_a_limit_target_that_fails_after_the_stop_falls_to_the_next_candidate(tmp_path, monkeypatch):
@@ -305,10 +317,10 @@ def test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account(tmp_path):
 
 
 def test_4404_a_limit_line_confirmed_by_the_refetch_switches(tmp_path):
-    # #4404: 取り直した記録が上限なら、上限として work2 へ替えて同じ会話を続ける
+    # #4404: 取り直した記録が上限なら、上限として work2 へ替え、前の会話の記録を読む新しい会話で続ける（#6653）
     ended, spawn, w, forced = _refetched(tmp_path, 100.0)
     (first, _), (second, _) = spawn.calls
-    assert forced == ["work1"] and _envs(spawn) == ["work1", "work2"] and second[:3] == [wrapper.CLAUDE, "--resume", first[2]]
+    assert forced == ["work1"] and _envs(spawn) == ["work1", "work2"] and taken_over(first, second, switch_decide.RESUME_PROMPT)
     assert not rows_of(w, "limit_refuted")
 
 
@@ -360,7 +372,7 @@ def test_d4_the_shape_change_is_told_once_and_again_after_a_success(tmp_path):
 
 
 def test_d4_i14_a_refetched_window_frees_a_waiting_account(tmp_path):
-    # 決定 4・I14: 待つ間（wait_reset）に取り直した値が上限でなければ、そのアカウントで同じ会話を続ける
+    # 決定 4・I14: 待つ間（wait_reset）に取り直した値が上限でなければ、そのアカウントの新しい会話で続ける（#6653）
     base = time.time()
     store = register(tmp_path, "work1", "work2")
 
@@ -380,7 +392,7 @@ def test_d4_i14_a_refetched_window_frees_a_waiting_account(tmp_path):
 
     first = Hooked([BARE_LIMIT], None, on_start)
     ended, spawn, w = run_wrapper(tmp_path, [first, FakeChild([], 0)], prepare, fetch=fetch)
-    assert _envs(spawn) == ["work1", "work2"] and spawn.calls[1][0][1] == "--resume"
+    assert _envs(spawn) == ["work1", "work2"] and spawn.calls[1][0][1] == "--session-id"
 
 
 # ---------------------------------------------------------------- cross-review の r1（U9）
@@ -402,7 +414,7 @@ def test_r1_1_a_limit_found_by_a_spent_window_resumes_after_the_reset_without_th
 
 
 def test_r2_1_a_spend_limit_from_the_api_switches_a_quiet_child_without_a_spent_window(tmp_path):
-    # cross-review の r2-1: 使用率の API が上限の到達を返したら、窓が 100% 未満で上限の行の無い静かな子も上限として替える
+    # cross-review の r2-1: 使用率の API が上限の到達を返したら、窓が上限とみなす値未満で上限の行の無い静かな子も上限として替える
     def prepare(d, state):
         register(tmp_path, "work1", "work2")
         accounts.use(state, "work1")
@@ -414,7 +426,7 @@ def test_r2_1_a_spend_limit_from_the_api_switches_a_quiet_child_without_a_spent_
 
     first = Hooked([b"working\r\n"] + [b""] * 8, None, on_start)
     ended, spawn, w = run_wrapper(tmp_path, [first, FakeChild([], 0)], prepare)
-    assert _envs(spawn) == ["work1", "work2"] and spawn.calls[1][0][-1] == switch_decide.RESUME_PROMPT
+    assert _envs(spawn) == ["work1", "work2"] and taken_over(spawn.calls[0][0], spawn.calls[1][0], switch_decide.RESUME_PROMPT)
 
 
 def _fetching(tmp_path, at):

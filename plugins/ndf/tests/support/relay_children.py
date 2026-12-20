@@ -240,6 +240,12 @@ def open_question(p, qid: str = "Q") -> None:
     assert signals.write_question(p.w.dir / signals.QUESTION_FILE, p.sec.session_id, payload, 0.1, launch=p.sec.launch)
 
 
+def taken_over(first: list[str], second: list[str], prompt: str) -> bool:
+    """`second` が `first` の会話を `--resume` せず、前の会話の記録を読む新しい会話で `prompt` から続ける起動か（#6360 #6653）。"""
+    new = second[1] == "--session-id" and second[2] != first[2]
+    return new and f"前の会話 {first[2]} " in second[-1] and second[-1].endswith(f"次の入力に応える:\n{prompt}")
+
+
 def log_rows(w) -> list[dict]:
     return [json.loads(line) for line in (w.dir / registry.LOG_FILE).read_text(encoding="utf-8").splitlines()]
 
@@ -290,7 +296,7 @@ def put_usages(store: Path, rows: list[account_decide.Usage], fetched_at: float 
     for u in rows:
         windows = {}
         if u.five is not None or u.limited:
-            windows["five_hour"] = {"percent": accounts.FULL if u.limited else float(u.five), "resets_at": now + 3600}
+            windows["five_hour"] = {"percent": account_decide.full_percent() if u.limited else float(u.five), "resets_at": now + 3600}
         if u.seven is not None:
             windows["seven_day"] = {"percent": u.seven, "resets_at": now + 86400 if u.seven_resets_at is None else u.seven_resets_at}
         row = {"at": at, "fetched_at": at, "error": None, "spend_limit_reached": None, "windows": windows}

@@ -783,7 +783,11 @@ def _accounted(
     # 残るのは確かめてから claude が設定を読むまでの短い間だけである。会話から継いだキーは今までどおり `KEY_FORMS` だけで決める
     got = checks.begin(base.argv, base.env, where, keys or options.chosen)
     if isinstance(got, AccountRefused):
-        return ClaudeReply.failed("", got.detail, failure=got.failure)
+        # 上限とみなす値に達したアカウントは起動せず、替え先があればそちらで起動する（#6653）
+        retried = checks.retry(base.argv, base.env, where, keys) if got.failure is Failure.USAGE_LIMIT and options.switch_account else None
+        if retried is None:
+            return ClaudeReply.failed("", got.detail, failure=got.failure)
+        return _prefaced(retried, prompt, timeout, cwd, options)._replace(account=retried.env.get("NDF_CLAUDE_ACCOUNT"))
     reply = _prefaced(got, prompt, timeout, cwd, options)._replace(account=got.env.get("NDF_CLAUDE_ACCOUNT"))
     if reply.failure is not Failure.USAGE_LIMIT or not options.switch_account:
         return reply

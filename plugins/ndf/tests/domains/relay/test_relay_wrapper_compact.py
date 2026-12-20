@@ -70,5 +70,6 @@ def test_a_resume_after_compaction_starts_from_the_moved_session(tmp_path):
 
     ended, spawn, w, _ = run(tmp_path, [compacted(FakeChild([LIMIT_LINE], None)), FakeChild([], 0)], prepare)
     (_, _), (second, _) = spawn.calls
-    assert second[:3] == [wrapper.CLAUDE, "--resume", MOVED] and ended.cause == ""
-    assert registry.read_state(w.dir)["session_id"] == MOVED
+    # 上限で別のアカウントへ替えるときは --resume せず、移った会話の記録を読む新しい会話で始める（#6653）
+    assert second[1] == "--session-id" and f"前の会話 {MOVED} " in second[-1] and ended.cause == ""
+    assert registry.read_state(w.dir)["session_id"] == second[2]
