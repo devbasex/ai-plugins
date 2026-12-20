@@ -131,12 +131,20 @@ class Budget:
         return self.seconds - (self.clock() - self.began)
 
     def over(self) -> Optional[str]:
-        """秒か費用の上限に当たっていれば、その理由。"""
+        """秒か費用の上限に当たっていれば、その理由（観点を打ち切るかの判定）。"""
         if self.left() <= 0:
             return f"秒の上限 {self.seconds:g} 秒"
+        return self.over_usd()
+
+    def over_usd(self) -> Optional[str]:
+        """費用の上限に当たっていれば、その理由（集めた候補を確かめるかの判定。秒の上限は観点の打ち切りだけに使う）。"""
         if self.spent.fields()["usd"] >= self.usd:
             return f"費用の上限 {self.usd:g} USD"
         return None
+
+    def check_seconds(self) -> float:
+        """確かめる AI に渡す秒。秒の上限を越えていても、観点 1 つ分（上限の秒 ÷ 観点の数）は残す。"""
+        return max(self.left(), self.seconds / len(ASPECTS))
 
 
 @dataclass(frozen=True)
@@ -389,7 +397,7 @@ def _verify_candidates(outside: Outside, kept: Sequence[dict[str, Any]], turn: T
     """残った候補を確かめる AI に渡し、成り立つもの（候補と判定）だけを返す。"""
     if not kept:
         return []
-    over = turn.budget.over()
+    over = turn.budget.over_usd()
     if over is not None:
         for candidate in kept:
             turn.drop(candidate, f"{OVER_LIMIT}（{over}。確かめていない）")
@@ -399,7 +407,7 @@ def _verify_candidates(outside: Outside, kept: Sequence[dict[str, Any]], turn: T
         {"index": i, **{k: c[k] for k in ("aspect", "title", "body", "grounds", "mvv", "paths", "closed_same")}} for i, c in enumerate(kept)
     ]
     try:
-        verdicts, spent = outside.check(shown, known, turn.budget.left())
+        verdicts, spent = outside.check(shown, known, turn.budget.check_seconds())
     except Failed as exc:
         turn.budget.spent += exc.spent
         turn.errors.append(f"候補を確かめられない: {exc.reason}")

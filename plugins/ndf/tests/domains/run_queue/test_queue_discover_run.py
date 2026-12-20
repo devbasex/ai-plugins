@@ -50,6 +50,7 @@ class Outside:
         self.private: list[dict[str, Any]] = []
         self.looked: list[tuple[str, str]] = []
         self.checked: list[dict[str, Any]] = []
+        self.check_seconds: Optional[float] = None
         self.usd = 0.0
         self.since: dict[str, Optional[str]] = {}
 
@@ -77,6 +78,7 @@ class Outside:
         self, candidates: Sequence[Mapping[str, Any]], known: Sequence[Mapping[str, Any]], seconds: float
     ) -> tuple[list[dict[str, Any]], Spend]:
         self.checked = [dict(c) for c in candidates]
+        self.check_seconds = seconds
         verdicts = self.verdicts if self.verdicts is not None else [holds(c["index"]) for c in candidates]
         return verdicts, Spend(self.usd)
 
@@ -158,7 +160,7 @@ def test_成り立った割合と秒と費用を結果と_1_行に出し_確か�
     outside = Outside({"bug": [cand("a"), cand("b"), cand("c"), cand("根拠の無い候補", grounds=[])]})
     outside.verdicts = [holds(0), holds(1), {**holds(2), "verdict": dr.REFUTES}]
     outside.usd = 0.75
-    got = run(tmp_path, outside, ["bug"], got=budget(count=1, ticks=[0, 0, 0, 0, 0, 12.5]))
+    got = run(tmp_path, outside, ["bug"], got=budget(count=1, ticks=[0, 0, 0, 0, 12.5]))
     discovered = got["metrics"]["discover"]
     # 根拠の無い候補は確かめに渡らないので数えず、起票の数の上限で落とした b は成り立ったに数える
     assert (discovered["filed"], discovered["checked"], discovered["held"]) == ([101], 3, 2)
@@ -234,7 +236,9 @@ def test_秒の上限に当たると先の観点を調べず_それまでの候�
     assert outside.looked == [("design", "src")]
     discovered = got["metrics"]["discover"]
     assert discovered["errors"] == ["不具合 を調べない（上限を超えた: 秒の上限 1800 秒）"]
-    assert outside.filed == [] and discovered["dropped"][0]["reason"].startswith(dr.OVER_LIMIT)
+    assert [c["title"] for c in outside.checked] == ["a"]  # 調べ終えた設計の候補は確かめる AI に渡す
+    assert outside.check_seconds == 1800 / len(dr.ASPECTS)  # 秒を越えていても、確かめには観点 1 つ分の秒を残す
+    assert [t for t, _b in outside.filed] == ["課題発見: a"] and discovered["dropped"] == []
 
 
 def test_費用の上限に当たると次の_AI_を呼ばない(tmp_path: Path) -> None:
