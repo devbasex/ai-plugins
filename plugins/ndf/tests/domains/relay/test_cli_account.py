@@ -21,6 +21,7 @@ import httpx
 import pytest
 
 from ndf.adapters import claude_usage, training
+from ndf.contracts import internal
 from ndf.domains.relay import account_fresh, account_training, accounts, cli, cli_account, launch_target
 from ndf.domains.relay import account_registry as reg
 
@@ -310,6 +311,25 @@ def test_list_judges_the_metered_and_key_rows_without_sending(world, monkeypatch
 
 
 # ---------------------------------------------------------------- 一覧のそのほかの行
+
+
+def test_6586_list_shows_the_login_expiry_of_each_account_and_no_token(world, monkeypatch, capsys, last_result):
+    """アカウントごとにログインの期限を出す。資格情報に期限が無い・時刻にできなければ null。トークンの値は出さない。"""
+    ends = {"work1": (LATER + 86400) * 1000, "work2": None, "work3": "soon", "work4": 1e300}
+    for name, ms in ends.items():
+        _add(world, name, oauth={**_oauth(f"tok-{name}"), **({} if ms is None else {"refreshTokenExpiresAt": ms})})
+    _install(monkeypatch, _Api({}), _Clock(NOW), _Clock(1000.0))
+    capsys.readouterr()
+    assert cli.main(["account", "list"]) == 0
+    out = capsys.readouterr().out
+    by = _by(last_result(out))
+    assert {n: r["login_expires_at"] for n, r in by.items()} == {
+        "work1": internal.stamp(LATER + 86400),
+        "work2": None,
+        "work3": None,
+        "work4": None,
+    }
+    assert "tok-" not in out and REFRESH not in out
 
 
 def test_no_oauth_account_still_lists_the_key_rows_and_calls_nothing(world, monkeypatch, capsys, last_result):

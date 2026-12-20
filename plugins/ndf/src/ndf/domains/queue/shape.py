@@ -93,6 +93,8 @@ STOCKTAKE_PENDING = "stocktake_pending"
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
 # 判断の AI の会話の呼び出しの記録（`talks.judge_added`。片付けまで残す。#6565）
 TALK_CALLS = talks.CALLS
+# A/B テストで途中でやめた群と理由（`ab_decide.stops`。周ごとに `ndf run` の記録から読み直す。#6567）
+AB_STOPS = "ab_stops"
 
 
 def initial() -> dict[str, Any]:
@@ -134,7 +136,8 @@ def new_entry() -> dict[str, Any]:
     `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
     課題発見が起票した Issue（`discover`。#6576）。
-    `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。"""
+    `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
+    `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -144,7 +147,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [],
+        TALK_CALLS: [], AB_STOPS: [],
     }  # fmt: skip
 
 

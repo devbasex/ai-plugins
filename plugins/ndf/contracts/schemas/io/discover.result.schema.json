@@ -19,7 +19,7 @@
       "properties": {
         "discover": {
           "type": "object",
-          "description": "課題発見の 1 回（#6576）: 呼び手 by（human か plan）・調べた観点と場所 looked（aspect・place）・起票した Issue の番号 filed・落とした候補 dropped（aspect・title・reason。reason は根拠が無い・MVV の項目が無い・見込みが無い・確かめで成り立たない・重複・上限を超えた・起票できないのどれかで始まる）・公開リポジトリで Issue にせず非公開で残したセキュリティの弱点の数 private・止まった所 errors・起票の無かった回の続いた数 empty・秒 seconds・費用 usd"
+          "description": "課題発見の 1 回（#6576）: 呼び手 by（human か plan）・調べた観点と場所 looked（aspect・place）・起票した Issue の番号 filed・落とした候補 dropped（aspect・title・reason。reason は根拠が無い・MVV の項目が無い・見込みが無い・確かめで成り立たない・重複・上限を超えた・起票できないのどれかで始まる）・公開リポジトリで Issue にせず非公開で残したセキュリティの弱点の数 private・確かめる AI が判定した候補の数 checked・そのうち成り立った（起票してよい）数 held・止まった所 errors・起票の無かった回の続いた数 empty・秒 seconds・費用 usd"
         }
       }
     },

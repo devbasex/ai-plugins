@@ -191,6 +191,13 @@ class Reader:
         self.inputs.launch = self._start_probes(_to_probe(self.store, loaded, held))()
         return _judged(loaded, self.inputs.launch, now)
 
+    def login_ends(self, now: float) -> dict[str, Optional[float]]:
+        """再登録が必要でない登録済みアカウントのログインの期限（秒。読めなければ None）。`registered` の判定が読んだ値を返し、読み直さない。"""
+        self.registered(now)
+        if account_files.keeps_in_keychain():
+            return {n: cached.end for n, cached in self.inputs.launch.items()}
+        return dict(self._ends[1]) if self._ends is not None else {}
+
     def _registered(self, accs: dict[str, reg.Account], now: float) -> dict[str, reg.Account]:
         """Linux: `accs`（同じ見回りの `_loaded`）に、再登録が要るか（リフレッシュトークンの期限）を `now` で当てる（#5215）。
 

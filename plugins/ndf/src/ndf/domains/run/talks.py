@@ -5,7 +5,7 @@ SSOT は記録（`ndf run` は Issue の記録の `talk_calls`、`ndf supervisor
 
 会話が終わるのは、同じ会話のキーで別の会話（会話を残さない形を含む）を始めた時か、会話のキーが閉じた時（`ndf run` の Issue の実行が
 進行中でも承認待ちでもなくなった時）である。会話の記録（`transcript`）は、終わってから `run.talk-keep` の日数だけ残し、過ぎたら片付け（`expired`）が消す。
-セクレタリーの会話は中継の名前（`relay`）を出す（#6566）。A/B テストの群（`arm`）は、それを持つ形を作るまで null で出す。
+セクレタリーの会話は中継の名前（`relay`）を出す（#6566）。A/B テストの群（`arm`）は、設定が `ab` のときに呼び出しの記録に残した群を出す（#6567）。
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def _first_row(first: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "key": first["key"],
         "form": first["form"],
-        "arm": None,
+        "arm": first.get("arm"),  # A/B テストの群を持たない前の記録には項目が無い
         "session": first["session"],
         "transcript": None,
         "relay": talk_form_decide.relay_name(first["key"]) if first["form"] == talk_form_decide.SECRETARY else None,
@@ -100,6 +100,11 @@ def swept(calls: Iterable[Mapping[str, Any]], closed: Optional[str] = None, now:
     dropped = {str(p) for p in gone}
     ended = {(c["key"], c["session"]) for c in listed if c.get("transcript") in dropped}
     return [c for c in listed if (c["key"], c["session"]) not in ended]
+
+
+def fallback_count(calls: Iterable[Mapping[str, Any]]) -> int:
+    """呼び出しの記録 `calls` のうち、選んだ形から今の形（`fresh`）へ戻した呼び出しの数（A/B テストの戻した割合。#6567）。"""
+    return sum(1 for c in calls if c.get("fallback"))
 
 
 def transcript_of(call: Optional[Mapping[str, Any]]) -> Optional[Path]:

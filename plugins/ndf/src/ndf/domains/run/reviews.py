@@ -11,6 +11,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
+from ndf.contracts import facts
 from ndf.domains.run import destination
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed, Review
@@ -83,6 +84,15 @@ class Reviewed(NamedTuple):
 def _fixed_rounds(data: Mapping[str, Any]) -> list[int]:
     """`must` の指摘を直す工程へ渡した回の番号。番号を残さない前の形の記録は、1 回目から続けて直した分とする。"""
     return list(data["review_fixed"]) if "review_fixed" in data else list(range(1, data["review_fixes"] + 1))
+
+
+# 見当違いに数えるレビューの指摘の重さ（重さの表で、直すまでマージを止めるもの: critical・major。#6567）
+WRONG = frozenset(r["id"] for r in facts.rows("severities", blocking=True))
+
+
+def wrong_findings(data: Mapping[str, Any]) -> int:
+    """記録のレビューの指摘のうち、見当違いに数える重さ（`WRONG`）のものの数（A/B テストの見当違いの数。#6567）。"""
+    return sum(1 for f in data["review_findings"] if f["severity"] in WRONG)
 
 
 def code_reviewed(data: Mapping[str, Any]) -> Optional[Reviewed]:

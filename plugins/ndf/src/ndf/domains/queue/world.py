@@ -32,6 +32,7 @@ import os
 import subprocess
 import sys
 import time
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -77,8 +78,8 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report,
-    skill_files, start_conditions, stop, stops, talk_form_decide, trackers, upgrade,
+    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, release,
+    report, skill_files, start_conditions, stop, stops, talk_form_decide, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -172,6 +173,8 @@ class World:
         self.concurrency, self.account = concurrency, account
         self._procs: dict[tuple[str, int], subprocess.Popen[bytes]] = {}
         self._lists: dict[str, open_list.OpenList] = {}
+        # リポジトリごとの、最後に読んだ A/B テストのやめた群（`ab_stops`。#6567）
+        self._ab_stopped: defaultdict[str, set[str]] = defaultdict(set)
 
     def _git(self, main: str) -> git.Git:
         return git.Git(Path(main))
@@ -569,13 +572,21 @@ class World:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
         return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
 
+    def ab_stops(self, main: str) -> list[dict[str, str]]:
+        """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。
+        やめた群は覚えておき、判断の群（`judge`）が読む。"""
+        got = ab_decide.stops(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
+        self._ab_stopped[main] = {s["arm"] for s in got}
+        return got
+
     def judge(
         self, main: str, materials: Mapping[str, Any], prior: Optional[Mapping[str, Any]] = None
     ) -> tuple[dict[str, Any], Spend, Optional[dict[str, Any]]]:
         """判断の AI に材料を渡して回答・使用量・会話の記録（会話のキー・形・会話の ID・替えた理由。#6564）を受ける。
         `prior` は同じリポジトリの前の判断の会話の記録で、続ける会話ならその会話を続ける（#6565）。
         メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
-        MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。"""
+        MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。
+        A/B テストの群は UTC の日ごとに回し、この周に読んだやめた群（`ab_stops`）なら `fresh` にする（設定 `queue.judge_talk` が `ab` のときだけ使われる。#6567）。"""
 
         def say(line: str) -> None:
             print(line, file=sys.stderr, flush=True)
@@ -584,7 +595,8 @@ class World:
         shown = json.dumps(materials, ensure_ascii=False, indent=1)
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
         repo = self._git(main).remote_repo()
-        step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo), "talk_prior": prior}
+        arm = ab_decide.judge_arm(datetime.now(timezone.utc).date(), self._ab_stopped[main])
+        step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo), "talk_prior": prior, "talk_arm": arm}
         called = Outside(Path(main), repo, "", self.account).decide_talk(prompt, Path(main), step, SCHEMA)
         return called.answer, called.spent, None if called.talk is None else called.talk._asdict()
 

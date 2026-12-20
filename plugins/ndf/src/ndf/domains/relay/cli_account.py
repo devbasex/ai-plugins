@@ -38,6 +38,7 @@ from ndf.domains.relay import (
     accounts,
     key_helper,
     launch_target,
+    login_expiry,
 )
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
@@ -463,6 +464,9 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
     budgets = account_budget.budgets(store, os.environ, time.time())
     by_key = {b.name: b for b in budgets}
     rows = [{**r, **account_budget.list_cells(by_key[r["name"]])} if r["kind"] == "api_key" and r["name"] in by_key else r for r in rows]
+    # 使用率の取得がトークンを更新した後の資格情報から読む。再登録が必要なアカウント・読めない期限は null
+    ends = account_choice.refresh_ends(store, account_choice.loaded(store), os.environ)
+    rows = [{**r, login_expiry.EXPIRES: login_expiry.expiry_cell(ends.get(r["name"]))} if r["kind"] == "oauth" else r for r in rows]
     names = [u.name for u in usages]
     if account_registry.recovery_keys(store):  # 使い方が off のキーは起動に使わない
         usages += [b.usage() for b in budgets if b.fits]

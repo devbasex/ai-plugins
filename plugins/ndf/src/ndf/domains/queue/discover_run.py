@@ -280,6 +280,8 @@ class Turn:
     dropped: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     looked: list[dict[str, Any]] = field(default_factory=list)
+    checked: int = 0  # 確かめる AI が判定した候補の数
+    held: int = 0  # そのうち成り立った（落とさなかった）数
 
     def drop(self, candidate: Mapping[str, Any], reason: str) -> None:
         self.dropped.append({"aspect": candidate["aspect"], "title": candidate["title"], "reason": reason})
@@ -308,6 +310,8 @@ def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Opti
             "filed": filed,
             "dropped": turn.dropped,
             "private": private,
+            "checked": turn.checked,
+            "held": turn.held,
             "errors": turn.errors,
             "empty": record["empty"],
             "seconds": round(budget.clock() - budget.began, 1),
@@ -318,7 +322,7 @@ def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Opti
 
 
 def summary_text(got: Mapping[str, Any]) -> str:
-    """回の 1 行: 調べた観点と場所・起票した番号・落とした数と理由ごとの内訳・非公開で残した数。"""
+    """回の 1 行: 調べた観点と場所・起票した番号・落とした数と理由ごとの内訳・非公開で残した数・確かめで成り立った割合・秒・費用。"""
     looked = "・".join(f"{ASPECTS[r['aspect']]} × {r['place']}" for r in got["looked"]) or "調べる所が無い"
     words = [next((w for w in REASONS if row["reason"].startswith(w)), row["reason"]) for row in got["dropped"]]
     shown = "・".join(f"{w} {n}" for w, n in Counter(words).items())
@@ -328,6 +332,9 @@ def summary_text(got: Mapping[str, Any]) -> str:
     )
     if got["private"]:
         said += f"・非公開で残した {got['private']}"
+    if got["checked"]:
+        said += f"・確かめで成り立った {got['held']}/{got['checked']}（{got['held'] / got['checked']:.0%}）"
+    said += f"・{got['seconds']:g} 秒・{got['usd']:.2f} USD"
     return said + (f"。止まった所: {' / '.join(got['errors'])}" if got["errors"] else "")
 
 
@@ -409,6 +416,7 @@ def _verify_candidates(outside: Outside, kept: Sequence[dict[str, Any]], turn: T
             turn.drop(candidate, reason)
             continue
         passed.append((candidate, verdict))
+    turn.checked, turn.held = len(kept), len(passed)
     return passed
 
 

@@ -2,7 +2,8 @@
 
 ふつうの端末の幅（80 桁。全角は 2 桁）に収まるよう、列を絞って短く出す。識別（メールアドレス）・種類・取れなかった理由の符号は
 JSON（`list_rows` の行）にだけ置き、理由は理由のある行だけ表の下に `名前: 理由` で出す。時刻は利用者の時間帯で出す
-（5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分）。
+（5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分）。ログインの期限は、列を足すと 80 桁を超えるので、
+表の下に `名前: 月日時分` で出す（#6586）。
 
 行は起動に使う順（`account_decide.ranked`。付与の残りに入りきる API キーを含む）に並べ、続けて上限のものを使えるようになる時刻
 （上限の窓のリセット）の早い順に置く。リセットの分からない行（使用率を取れなかったもの・従量の接続・並びに入らない API キー）は最後に元の順で置く。
@@ -14,7 +15,7 @@ from datetime import datetime
 from typing import Any, Mapping, Optional, Sequence
 
 from ndf.contracts import internal, text_view
-from ndf.domains.relay import account_decide, account_registry
+from ndf.domains.relay import account_decide, account_registry, login_expiry
 
 # 窓ごとの使用率のキー（`list_rows` の行。リセットの時刻は `<窓>_resets_at`）
 _FIVE, _SEVEN = account_registry.WINDOWS
@@ -101,12 +102,13 @@ LIST_COLUMNS: tuple[text_view.Column, ...] = (
 
 
 def list_text(obj: dict[str, Any]) -> str:
-    """一覧の結果を人が読む文にする。表の下に、使用率か学習の設定を取れなかった理由のある行だけ `名前: 理由` を並べる。"""
+    """一覧の結果を人が読む文にする。表の下に、ログインの期限と、使用率か学習の設定を取れなかった理由のある行だけ `名前: 理由` を並べる。"""
     rows = [r for r in obj["items"] if isinstance(r, dict)]
+    ends = [f"{r['name']}: {local_time(r[login_expiry.EXPIRES]) or '-'}" for r in rows if login_expiry.EXPIRES in r]
     errors = [f"{r['name']}: {r['error']}" for r in rows if r.get("error")]
     unread = [f"{r['name']}: {r['training_reason']}" for r in rows if "training" in r and r["training"] is None]
     text = text_view.render_text(obj, LIST_COLUMNS)
-    for title, lines in (("取れなかった理由:", errors), ("学習の設定を確かめられない理由:", unread)):
+    for title, lines in (("ログインの期限:", ends), ("取れなかった理由:", errors), ("学習の設定を確かめられない理由:", unread)):
         if lines:
             text = "\n".join([text, "", title, *lines])
     return text

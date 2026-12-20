@@ -93,8 +93,9 @@ class Outside:
         self, step: Mapping[str, Any], tools: str, readable: tuple[Path, ...] = (), env: Optional[Mapping[str, str]] = None
     ) -> Launch:
         """工程の定義 `step` のモデルと考える深さ（設定から重ねたもの。無ければ claude の既定）と会話のキー（`talk`。#6564）、
-        同じ会話のキーの前の呼び出しの記録（`talk_prior`。#6565）で起動する選び方。"""
-        return Launch(self.account, tools, readable, env, step.get("model"), step.get("effort"), step.get("talk"), step.get("talk_prior"))
+        同じ会話のキーの前の呼び出しの記録（`talk_prior`。#6565）・A/B テストの群（`talk_arm`。#6567）で起動する選び方。"""
+        talk = (step.get("talk"), step.get("talk_prior"))
+        return Launch(self.account, tools, readable, env, step.get("model"), step.get("effort"), *talk, arm=step.get("talk_arm"))
 
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。

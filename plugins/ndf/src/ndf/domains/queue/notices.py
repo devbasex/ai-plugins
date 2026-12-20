@@ -1,5 +1,6 @@
 """`ndf supervisor` が人へ知らせるもの（質問・承認待ち・版上げの失敗・同じ失敗の繰り返し・中断の完了）を計画から選び、1 回だけ知らせる（#5896）。
 
+A/B テストで途中でやめた群（`ab_stops`。#6567）も、同じ失敗の種類（`failure`）で知らせる。
 人に問うもの（判断の `asks`・バージョンを出すかの `release_ask`・版上げの PR の承認 `release_run`・回答と違うバージョン種別で出たバージョン `release_mismatch`。待ち通知）・版上げの失敗・同じ失敗の繰り返し（`repeated`）・中断の完了・本文の着手の条件に残る人の作業（#6154。人に問うものと分けた種類 `human_work` で知らせる。#6423）は、状態に出すのに加えて
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
@@ -16,6 +17,7 @@ from ndf.domains.queue import start_waits
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, note_notice
 from ndf.domains.queue.shape import (
+    AB_STOPS,
     APPROVALS,
     FAILED,
     RELEASE_ASK,
@@ -60,6 +62,9 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         numbers = " ".join(f"#{n}" for n in r["issues"])
         text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
         out.append((f"{main}|repeated|{r['kind']}|{numbers}", main, "failure", f"#{r['issues'][0]}", text))
+    for s in entry[AB_STOPS] if AB_STOPS in entry else []:  # 前の形の計画には項目が無い
+        text = f"A/B テストの群 {s['arm']} をやめ、残りを fresh に割り当てる: {s['reason']}"
+        out.append((f"{main}|ab|{s['arm']}", main, "failure", s["arm"], text))
     return out
 
 

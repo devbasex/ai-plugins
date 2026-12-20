@@ -15,6 +15,7 @@ import time
 
 import pytest
 from ndf.contracts import causes
+from ndf.domains.hooks import outbox
 from ndf.domains.relay import (
     account_choice,
     account_dir,
@@ -149,6 +150,23 @@ def test_3604_9_each_account_that_needs_relogin_is_told_once_at_start(tmp_path):
     ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)])
     assert [shown.count(launch_target.RELOGIN_LINE.format(name=n)) for n in ("work1", "work2", "work3")] == [1, 0, 1]
     assert "@example.com" not in shown and str(store) not in shown
+
+
+def test_6586_the_wrapper_tells_the_login_expiry_once_for_wrappers_of_one_registry(tmp_path, monkeypatch):
+    # #6586: 起動で予告を 1 行出し、通知の送り先にも同じ文を渡す。同じ登録簿の次のラッパーは重ねて出さない。トークンは出さない
+    store = register(tmp_path, "work1", "work2")
+    cred = store / "work1" / reg.CRED_FILE
+    body = json.loads(cred.read_text())
+    body["claudeAiOauth"]["refreshTokenExpiresAt"] = int((time.time() + 86400) * 1000)
+    cred.write_text(json.dumps(body))
+    sent = []
+    monkeypatch.setattr(outbox, "notify", lambda state, kind, payload, env: sent.append((kind, payload["text"])))
+    *_, first = _run(tmp_path, [FakeChild([], 0)])
+    *_, second = _run(tmp_path, [FakeChild([], 0)])
+    command = "ndf relay account add work1 "
+    assert [first.count(command), second.count(command), first.count("account add work2")] == [1, 0, 0]
+    assert len(sent) == 1 and sent[0][0] == "login-expiry" and sent[0][1] in first
+    assert "fake-access" not in first and "fake-refresh" not in first
 
 
 def test_3604_9_a_broken_metered_setting_is_told_once_at_start(tmp_path):
