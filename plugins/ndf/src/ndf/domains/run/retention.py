@@ -5,16 +5,19 @@
 最後の記録は前の回の記録を引き継いだ全体なので、`--report` の集計の値は変わらない。
 
 流している Issue（実行が終わっていない・記録が進行中か承認待ち）は、期間を過ぎても消さない。
+
+続ける会話の会話の記録のファイルは、会話が終わってから `talks.KEEP` の日数を過ぎたら消す（`drop_talks`。#6565）。
+Issue の会話のキーが閉じるのは、記録が進行中でも承認待ちでもなくなった時（`closed_at`）である。
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Mapping, Optional
 
 from ndf.core import durable
-from ndf.domains.run import flow, record
+from ndf.domains.run import flow, record, talks
 
 # 記録が流している途中の状態（進行中・承認待ち）
 LIVE = (flow.RUNNING, flow.WAITING)
@@ -25,6 +28,32 @@ def _expired(last: record.Last, updated_ms: Optional[int], cutoff: datetime) -> 
     if last.status != "SUCCESS" or last.data is None or last.data.get("status") in LIVE or updated_ms is None:
         return False
     return datetime.fromtimestamp(updated_ms / 1000, timezone.utc) < cutoff
+
+
+def closed_at(data: Mapping[str, Any]) -> Optional[str]:
+    """Issue の記録 `data` の会話のキーが閉じた時刻: 流していなければ最後の工程の終わり（無ければ始まり）。流していれば None。"""
+    if data.get("status") in LIVE or not data["times"]:
+        return None
+    last = data["times"][-1]
+    return last.get("end") or last["start"]
+
+
+def drop_talks(folder: Path, now: Optional[datetime] = None) -> list[Path]:
+    """Issue ごとの最後の記録の会話のうち、残す期間を過ぎた会話の記録のファイルを消し、消したファイルを返す。記録の DB が無ければ何もしない。
+
+    記録を退避して消す（`prune`）前に打つ。退避した Issue の会話は、もう読めないため。"""
+    if not (folder / record.FILE).is_file():
+        return []
+    gone: list[Path] = []
+    for last in record._latest_runs(folder).values():
+        data = last.data
+        if data is None:
+            continue
+        for path in talks.expired(data[talks.CALLS], closed_at(data), now):
+            if path.is_file():
+                talks.drop_transcript(path)
+                gone.append(path)
+    return gone
 
 
 def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = None) -> list[int]:

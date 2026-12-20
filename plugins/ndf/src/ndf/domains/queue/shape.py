@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue import priority
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, NAMED, OUTSIDE, SCOPE
-from ndf.domains.run import flow, halt, report, stops
+from ndf.domains.run import flow, halt, report, stops, talks
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
@@ -91,6 +91,8 @@ STOCKTAKE_PENDING = "stocktake_pending"
 # 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
 # 次の棚卸しで順位を付けさせる、課題発見が起票した Issue
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
+# 判断の AI の会話の呼び出しの記録（`talks.judge_added`。片付けまで残す。#6565）
+TALK_CALLS = talks.CALLS
 
 
 def initial() -> dict[str, Any]:
@@ -131,7 +133,8 @@ def new_entry() -> dict[str, Any]:
     `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。
     `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
-    課題発見が起票した Issue（`discover`。#6576）。"""
+    課題発見が起票した Issue（`discover`。#6576）。
+    `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -141,6 +144,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
+        TALK_CALLS: [],
     }  # fmt: skip
 
 

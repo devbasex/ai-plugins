@@ -85,6 +85,7 @@ from ndf.domains.queue.shape import (
     RUNNING,
     STALLED,
     STUCK,
+    TALK_CALLS,
     VERIFYING,
     WAITING,
     WAITS,
@@ -101,7 +102,7 @@ from ndf.domains.queue.shape import (
     requeue_unblocked,
     shown_issues,
 )
-from ndf.domains.run import flow, halt, on_github, record, report
+from ndf.domains.run import flow, halt, on_github, record, report, talks
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -598,6 +599,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     release_older_repeated(entry)
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
+    entry[TALK_CALLS] = talks.swept(entry[TALK_CALLS])  # 残す期間を過ぎた判断の会話の記録を消す（#6565）
     _observe_release(world, main, entry)
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)

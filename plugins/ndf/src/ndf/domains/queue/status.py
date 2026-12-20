@@ -397,7 +397,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usd": state["usd"],
         "wishes": state["wishes"],
         "judgments": state["judgments"],
-        "talks": talks.rows(talks.judge_calls(state["judgments"])),  # 判断の会話の対応（#6564）
+        "talks": talks.judge_rows(state["repos"].values()),  # 判断の会話の対応（#6564・#6565）
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),
