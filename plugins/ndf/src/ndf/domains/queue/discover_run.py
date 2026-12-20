@@ -6,7 +6,7 @@
 
 | # | すること | 担う所 |
 | --- | --- | --- |
-| 1 | 観点ごとに、前回からの差分の最も大きい場所（根の直下のディレクトリ）を選ぶ | スクリプト |
+| 1 | 観点ごとに、前回からの差分の最も大きい場所（詳細設計書の `covers:` による機能のユニット。どこにも受け持たれないファイルは根の直下のディレクトリ）を選ぶ。「設計」のほかは文書でないファイルの差分で比べる | スクリプト |
 | 2 | 観点ごとに、Skill の基準で問題を調べさせ、候補を決まった形で返させる | AI（観点ごとに 1 回。Tool は `Read,Grep,Glob`） |
 | 3 | 根拠・MVV の項目・見込みのそろわない候補と、開いた Issue とキーが同じ候補を落とす | スクリプト |
 | 4 | 残った候補の根拠を、調べた会話と別の会話で確かめさせる（言い換えの重複・「やらない」の再検討条件・セキュリティの弱点） | AI（1 回） |
@@ -33,13 +33,14 @@ from typing import Any, Optional, Protocol
 from ndf import cli, contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
-from ndf.adapters.git_untracked import tracked_files
+from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import release_run
-from ndf.domains.run import skill_files, trackers
+from ndf.domains.records import doc_parts
+from ndf.domains.run import docs, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
@@ -48,6 +49,12 @@ TOOL = cli.tool_of(__name__)
 PLAN = "--plan"
 # 観点 → 名前（Skill の `references/<観点>.md` が観点ごとの基準を持つ）
 ASPECTS = {"design": "設計", "bug": "不具合", "nonfunctional": "非機能", "development": "開発"}
+# 文書でないファイル（コード・設定）の差分だけで場所を比べる観点（文書を調べる「設計」のほか）と、文書と数えるファイルの拡張子。
+# 初回は場所の全部が差分になり、文書の多い場所へ偏るため（#6602）。文書の一式の保存先（`docs/`）の中も文書と数える
+CODE_ASPECTS = frozenset({"bug", "nonfunctional", "development"})
+DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt", ".csv", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".mmd")
+# 根の直下のファイルの場所
+ROOT_PLACE = "."
 SKILL = "issue-discovery"
 LOOK_PROMPT, LOOK_SCHEMA = "workflow/discover/look.md", "workflow/discover/look.schema.json"
 CHECK_PROMPT, CHECK_SCHEMA = "workflow/discover/check.md", "workflow/discover/check.schema.json"
@@ -194,12 +201,31 @@ def plan_aspect(record: Mapping[str, Any]) -> str:
     return names[int(record["turn"]) % len(names)]
 
 
+def feature_places(tracked: Sequence[str], units: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    """場所 → git が持つファイル。`units` は詳細設計書の名前 → `covers:` が受け持つファイル（機能のユニット）。どのユニットにも入らないファイルは
+    根の直下のディレクトリを場所にし、根のファイルは根 `.` にする（`covers:` の無いリポジトリでは根の直下のディレクトリだけになる）。"""
+    out = {name: sorted(files) for name, files in units.items() if files}
+    owned = {p for files in units.values() for p in files}
+    for path in tracked:
+        if path not in owned:
+            out.setdefault(path.split("/", 1)[0] if "/" in path else ROOT_PLACE, []).append(path)
+    return out
+
+
+def compared_files(aspect: str, paths: Sequence[str]) -> list[str]:
+    """観点 `aspect` で場所を比べるのに数えるファイル。「設計」のほかは文書（`DOC_SUFFIXES` と `docs/` の中）を数えない。"""
+    if aspect not in CODE_ASPECTS:
+        return list(paths)
+    return [p for p in paths if not p.lower().endswith(DOC_SUFFIXES) and not p.startswith(f"{doc_parts.ROOT}/")]
+
+
 def choose_place(outside: Outside, record: Mapping[str, Any], aspect: str) -> Optional[tuple[str, list[str]]]:
-    """観点 `aspect` で、前回に調べたコミットからの差分の最も大きい場所と、差分が触れたファイル。差分の無い場所は飛ばし、どこにも無ければ None。"""
+    """観点 `aspect` で、前回に調べたコミットからの差分の最も大きい場所と、差分が触れたファイル（観点で数えるもの）。
+    差分の無い場所は飛ばし、どこにも無ければ None。"""
     best: Optional[tuple[str, list[str]]] = None
     for place in outside.places():
         seen = record["places"].get(f"{aspect}:{place}")
-        changed = outside.changed(place, None if seen is None else seen["commit"])
+        changed = compared_files(aspect, outside.changed(place, None if seen is None else seen["commit"]))
         if changed and (best is None or len(changed) > len(best[1])):
             best = (place, changed)
     return best
@@ -488,6 +514,7 @@ class RealOutside:
         self._hub: Optional[github.GitHub] = None
         self._marked: Optional[list[dict[str, Any]]] = None
         self._files: Optional[list[str]] = None
+        self._places: Optional[dict[str, list[str]]] = None
 
     def hub(self) -> github.GitHub:
         if self._hub is None:
@@ -499,21 +526,42 @@ class RealOutside:
             self._files = tracked_files(self.git, "HEAD")
         return self._files
 
+    def _place_files(self) -> dict[str, list[str]]:
+        if self._places is None:
+            self._places = feature_places(self._tracked(), self._units())
+        return self._places
+
+    def _units(self) -> dict[str, list[str]]:
+        """詳細設計書の名前 → `covers:` に合う git が持つファイルと、設計書自身の文書（機能のユニット）。"""
+        tracked = set(self._tracked())
+        out = {}
+        for chapter in docs.chapters(self.main):
+            globs = docs.covers_of(chapter)
+            if not globs:
+                continue
+            own = chapter.relative_to(self.main).as_posix()
+            listed = indexed_files(self.git, *(f":(glob){g}" for g in globs), own)
+            out[docs.chapter_name(self.main, chapter)] = [p for p in listed if p in tracked]
+        return out
+
     def places(self) -> list[str]:
-        """根の直下の、git が持つディレクトリ（無ければ根）。"""
-        names = {path.split("/", 1)[0] for path in self._tracked() if "/" in path}
-        return sorted(names) or ["."]
+        """機能のユニットと、どこにも受け持たれないファイルの根の直下のディレクトリ（`feature_places`）。"""
+        return sorted(self._place_files())
 
     def head(self) -> str:
         return self.git.rev_parse("HEAD")
 
     def changed(self, place: str, since: Optional[str]) -> list[str]:
-        inside = [] if place == "." else [place]
+        files = self._place_files().get(place)
+        if files is None:  # 人が `--place` で絞ったディレクトリ
+            files = [p for p in self._tracked() if place == ROOT_PLACE or p.startswith(f"{place.rstrip('/')}/")]
+        if since is None:
+            return files
         try:
-            paths = self._tracked() if since is None else self.git.changed_files(since, "HEAD")
+            diff = set(self.git.changed_files(since, "HEAD"))
         except GitError:  # 前に調べたコミットが無くなっていれば、場所の全部を差分にする
-            paths = self._tracked()
-        return [p for p in paths if not inside or p.startswith(f"{place}/")]
+            return files
+        return [p for p in files if p in diff]
 
     def has_line(self, path: str, line: int) -> bool:
         target = (self.main / path).resolve()
@@ -586,7 +634,7 @@ def _arguments() -> argparse.ArgumentParser:
         prog=f"ndf {TOOL}", description="開発中のシステムを MVV に照らして 4 つの観点で調べ、根拠のそろった問題だけを起票する"
     )
     p.add_argument("--aspect", choices=list(ASPECTS), help="調べる観点を 1 つに絞る（既定は 4 つ全部）")
-    p.add_argument("--place", help="調べる場所（根の直下のディレクトリ）を絞る（既定は観点ごとに前回からの差分の最も大きい場所）")
+    p.add_argument("--place", help="調べる場所（詳細設計書の名前かディレクトリ）を絞る（既定は観点ごとに前回からの差分の最も大きい場所）")
     p.add_argument(PLAN, action="store_true", help="ndf supervisor が呼ぶ（順に回す観点を 1 つだけ調べる）")
     return p
 

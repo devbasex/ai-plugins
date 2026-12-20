@@ -47,12 +47,18 @@ class Match(NamedTuple):
     doubled: dict[str, list[str]]
 
 
-def _chapters(tree: Path) -> list[Path]:
+def chapters(tree: Path) -> list[Path]:
     """すべての対象の詳細設計書（1 本のファイルか、断片のディレクトリ）。"""
     parts = [d for d in tree.glob(f"{ROOT}/*/{doc_parts.PARTS}/detail/*") if d.is_dir()]
     # 断片を持つ対象の 1 本のファイルは、手元で組み立てた追跡しない写しなので数えない
     single = [f for f in tree.glob(f"{ROOT}/*/detail/*.md") if not (f.parents[1] / doc_parts.PARTS).is_dir()]
     return sorted([*single, *parts])
+
+
+def chapter_name(tree: Path, chapter: Path) -> str:
+    """詳細設計書の名前: 組み立てた文書のパス（`docs/<対象>/detail/<名前>.md`。断片なら組み立てた先）。"""
+    built = _target(chapter) / "detail" / f"{chapter.name}.md" if chapter.is_dir() else chapter
+    return built.relative_to(tree).as_posix()
 
 
 def _target(chapter: Path) -> Path:
@@ -68,7 +74,8 @@ def _shared_docs(target: Path) -> list[Path]:
     return [target / s for s in SHARED if (target / s).exists()]
 
 
-def _globs_of(chapter: Path) -> list[str]:
+def covers_of(chapter: Path) -> list[str]:
+    """詳細設計書の受け持ち（frontmatter の `covers` の glob）。書いていなければ空。"""
     text = doc_parts.chapter_head(chapter) if chapter.is_dir() else chapter.read_text(encoding="utf-8")
     try:
         head = front_matter.read(text, str(chapter))
@@ -86,7 +93,7 @@ def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -
     changed = [p for p in _changed(git, since) if not p.startswith(f"{ROOT}/")]
     owners: dict[str, list[str]] = {p: [] for p in changed}
     for chapter in chapters:
-        globs = [f":(glob){g}" for g in _globs_of(chapter)]
+        globs = [f":(glob){g}" for g in covers_of(chapter)]
         for path in _changed(git, since, globs) if globs else []:
             if path in owners:
                 owners[path].append(str(chapter.relative_to(tree)))
@@ -174,9 +181,9 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。"""
     tree = job.tree
     git = Git(tree)
-    chapters = _chapters(tree)
+    found_chapters = chapters(tree)
     explain = step.get("explain")
-    if not chapters and not explain:
+    if not found_chapters and not explain:
         job.skip()
         job.save(docs="文書の一式が無い")
         return
@@ -184,14 +191,14 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     base = f"{job.data['remote']}/{job.data['base']}"
     # マージの途中（衝突を直した後）なら、マージ先の変更を自分の変更に数えない
     since = git.run("rev-parse", MERGE_HEAD).strip() if git.has_ref(MERGE_HEAD) else git.merge_base(base, "HEAD")
-    found = match_chapters(git, tree, chapters, since)
+    found = match_chapters(git, tree, found_chapters, since)
     drafts = draft_dirs(tree, job.number)
     if not found.owned and not found.unowned and not drafts and not explain:
         job.skip()
         job.save(docs="文書だけの変更")
         return
     draft_files = _draft_files(tree, drafts)
-    targets = _targets(tree, chapters, found, drafts)
+    targets = _targets(tree, found_chapters, found, drafts)
     prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say, tree).format(
         worktree=tree,
         since=since,
@@ -199,7 +206,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         chapters=_owned_bullets(found),
         shared=_shared_bullets(tree, targets),
         layout=_layout(job, targets),
-        unowned=_bullets(found.unowned if chapters else []),  # 一式が無いリポジトリに一式を作らせない
+        unowned=_bullets(found.unowned if found_chapters else []),  # 一式が無いリポジトリに一式を作らせない
         doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
         drafts=_bullets(draft_files),
         glossary=terms.guide(tree),
