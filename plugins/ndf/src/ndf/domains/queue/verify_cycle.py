@@ -242,6 +242,24 @@ def verify_waiting_count(entry: Mapping[str, Any]) -> int:
     return sum(1 for run in got["runs"] if run["state"] == WAITING)
 
 
+def verified_origins(entry: Mapping[str, Any]) -> dict[int, dict[str, Any]]:
+    """確かめの Issue の番号 → 確かめる元の Issue の番号（重ねず、小さい順）の `verifies` と環境の名前 `environment`（#6667）。"""
+    return {
+        run["issue"]: {"verifies": sorted({r["issue"] for r in run["rows"]}), "environment": run["environment"]}
+        for run in verify_of(entry)["runs"]
+    }
+
+
+def running_verifies(entry: Mapping[str, Any]) -> list[int]:
+    """`ndf verify` が AI のステップを流している確かめの Issue（キューと流している ndf run の外にある）。"""
+    return [run["issue"] for run in verify_of(entry)["runs"] if run["state"] == RUNNING]
+
+
+def waiting_verifies(entry: Mapping[str, Any]) -> list[tuple[int, str]]:
+    """待つステップで止めている確かめの Issue と、次に起動してよい時刻。"""
+    return [(run["issue"], run["retry_at"]) for run in verify_of(entry)["runs"] if run["state"] == WAITING]
+
+
 def _active(got: Mapping[str, Any], taken: Sequence[int] = ()) -> list[Mapping[str, Any]]:
     """AI のステップを流している確かめの Issue と、この周に起動すると決めた確かめの Issue `taken`。"""
     return [r for r in got["runs"] if r["state"] == RUNNING or r["issue"] in taken]

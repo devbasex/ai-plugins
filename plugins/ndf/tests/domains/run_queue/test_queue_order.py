@@ -136,6 +136,34 @@ def test_status_は形のバージョン_1_と廃止の予定の_verify_slots_�
     assert queued["#201"]["waits"] == [{"kind": status.ENVIRONMENT, "environment": "trial-session"}]
 
 
+def test_確かめの_Issue_は待機中も流している間も待つステップも_確かめる元の_Issue_と環境を持ち_普通の_Issue_は持たない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """nd-factory の進捗パネルが、元の Issue から確かめの Issue へたどれるようにする（#6667）。"""
+    entry = _verify_entry([5, 201], [201])
+    rows = [{"issue": n, "text": f"check: trial-session: {n}", "environment": "trial-session", "what": "x"} for n in (1581, 1223, 1581)]
+    entry[shape.VERIFY]["runs"][0]["rows"] = rows
+    entry[shape.VERIFY]["runs"] += [
+        {"issue": 200, "environment": "ci", "rows": rows[:1], "state": shape.RUNNING, "retry_at": None, "tries": 0},
+        {"issue": 199, "environment": "ci", "rows": rows[1:2], "state": shape.WAITING, "retry_at": "2026-12-20T01:00:00+00:00", "tries": 0},
+    ]
+    entry["running"] = [7]
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    monkeypatch.setattr(status, "running_reasons", lambda _main, _entry: {})
+    monkeypatch.setattr(status.places, "resolve", lambda kind, main: tmp_path / kind)
+    got = status.state_result("queue", tmp_path, None)
+    assert queue_cli.result.emit(got) == 0  # 足した項目も結果のスキーマに通り、形のバージョンは 1 のまま
+    assert got["metrics"]["status_version"] == 1
+    items = {i["name"]: i for i in got["items"] if i["kind"] == "issue"}
+    shown = {n: (i["result"], i.get("verifies"), i.get("environment")) for n, i in items.items()}
+    assert shown["#201"] == ("queued", [1223, 1581], "trial-session")  # 2 つの Issue の行をまとめ、重ねず小さい順
+    assert shown["#200"] == ("running", [1581], "ci")
+    assert shown["#199"] == ("verifying", [1223], "ci")
+    assert {k: v for k, v in shown.items() if k in ("#5", "#7")} == {"#5": ("queued", None, None), "#7": ("running", None, None)}
+
+
 def test_確かめの_Issue_は起票するとキューの後ろに入り_判断の_AI_が返しても閉じない() -> None:
     entry = _verify_entry([1, 2], [201])
     verify_cycle._sync_queue(entry, entry[shape.VERIFY])
