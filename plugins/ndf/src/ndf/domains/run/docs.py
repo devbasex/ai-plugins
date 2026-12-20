@@ -25,6 +25,7 @@ from ndf.domains.records import spec_decide as sd
 from ndf.domains.run import skill_files, terms
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
+from ndf.testing.related import is_test_file
 
 ROOT = doc_parts.ROOT
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
@@ -89,7 +90,9 @@ def _changed(git: Git, since: str, paths: Iterable[str] = ()) -> list[str]:
 
 
 def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -> Match:
-    """`since` から変えたファイルを、詳細設計書の `covers` と照らす。どこも受け持たない文書（`.md`）は数えない。"""
+    """`since` から変えたファイルを、詳細設計書の `covers` と照らす。どこも受け持たない文書（`.md`）とテストのファイルは数えない。
+
+    テストは詳細設計書の受け持ちにしない（AI が `covers` へ足して文書の検査で落ちるため）。`covers` で受け持っていれば `owned` には残す。"""
     changed = [p for p in _changed(git, since) if not p.startswith(f"{ROOT}/")]
     owners: dict[str, list[str]] = {p: [] for p in changed}
     for chapter in chapters:
@@ -101,7 +104,7 @@ def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -
     for path, names in owners.items():
         for name in names:
             owned.setdefault(name, []).append(path)
-    unowned = [p for p, names in owners.items() if not names and not p.endswith(".md")]
+    unowned = [p for p, names in owners.items() if not names and not p.endswith(".md") and not is_test_file(p)]
     return Match(owned, unowned, {p: names for p, names in owners.items() if len(names) > 1})
 
 
