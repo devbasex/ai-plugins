@@ -53,7 +53,7 @@
     },
     "drop": {
       "type": "array",
-      "description": "前のキュー（plan の queue）から外す Issue と理由。queue にもここにも無い前のキューの Issue は、ndf supervisor が queue の後ろに残す（#6255）。外すものが無ければ空",
+      "description": "前のキュー（plan の queue）か blocked by を待つ Issue（plan の unblock）から外す Issue と理由。queue にもここにも無い Issue は、ndf supervisor が前のキューのものは queue の後ろに、unblock のものは unblock に残す（#6255・#6639）。外すものが無ければ空",
       "items": {
         "type": "object",
         "additionalProperties": false,
