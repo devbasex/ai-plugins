@@ -819,6 +819,13 @@ class World:
         marked = [r for r in rows if is_issue(r) and any(label["name"] == verify_results.WATCH_LABEL for label in r["labels"])]
         return [{"number": r["number"], "body": "" if r["body"] is None else r["body"]} for r in marked]
 
+    def prune_lacking(self, main: str) -> None:
+        """開いている「確かめの手段が足りない」の Issue の待つ行から、済んだ行を外す（`verify_results.prune_lacking`。#6572）。"""
+        issues = self._issues(main)
+        for row in self._open_rows(main, issues):
+            if is_issue(row) and str(row["title"]).startswith(verify_results.LACKING_TITLE):
+                verify_results.prune_lacking(issues, int(row["number"]))
+
     def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
         """検知の検索の件数（条件待ちの `count:` と同じ 1 回の読み取り）。"""
         return self._issues(main).condition_states([], queries)[1]

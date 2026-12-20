@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -44,6 +44,7 @@ class Issues:
     def __init__(self, bodies: Mapping[int, str]) -> None:
         self.bodies = dict(bodies)
         self.closed: set[int] = set()
+        self.notes: dict[int, str] = {}
         self.filed: list[tuple[str, str]] = []
         self.labels: dict[int, list[str]] = {}
 
@@ -53,9 +54,9 @@ class Issues:
     def body(self, number: int) -> str:
         return self.bodies[number]
 
-    def file(self, title: str, text: str, after: str) -> str:
+    def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
         for i, (found, _) in enumerate(self.filed):
-            if found == title:
+            if found == title and reusable({"state": "closed" if 900 + i in self.closed else "open"}):
                 return self.link(900 + i)
         self.filed.append((title, text))
         self.bodies[900 + len(self.filed) - 1] = text
@@ -69,6 +70,7 @@ class Issues:
 
     def close(self, number: int, note: str) -> None:
         self.closed.add(number)
+        self.notes[number] = note
 
     def add_label(self, number: int, name: str) -> None:
         self.labels.setdefault(number, []).append(name)

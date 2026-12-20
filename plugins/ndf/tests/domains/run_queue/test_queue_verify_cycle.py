@@ -67,6 +67,9 @@ class Verifying(Fake):
     def settle_watch(self, main: str, number: int, verdict: str) -> None:
         self.calls.append(("settle_watch", number, verdict))
 
+    def prune_lacking(self, main: str) -> None:
+        self.calls.append(("prune_lacking",))
+
     def of(self, kind: str) -> list[tuple[Any, ...]]:
         return [c for c in self.calls if c[0] == kind]
 
@@ -235,6 +238,55 @@ def test_人にしかできない行は_human_に書き換え_作業は切り出
     titles = [t for t, _ in issues.filed]
     assert titles.count("確かめの手段が足りない: 環境 pc-2") == 1 and len(titles) == 2
     assert len(sc.read_conditions(issues.bodies[103])) == 2 and 103 not in issues.closed  # 手段を待つ行は残す
+
+
+PC_START = "check: pc-2: 0.4.3 に更新した PC で起動できることを見る"
+PC_KEEP = "check: pc-2: 同じ PC で設定が残ることを見る"
+PC_LOG = "check: pc-2: 起動のログに警告が無いことを見る"
+
+
+def _lacking(issues: Issues, number: int, text: str) -> str:
+    """行 `text` を手段が足りないと仕分けて書き、まとめた Issue の URL を返す。"""
+    found = sc.condition_of(f"- {text}")
+    assert found is not None
+    row = {"issue": number, "text": text, "environment": found["environment"], "what": found["what"]}
+    got = verify_results.apply_sort(issues, row, {"sort": verify_plan.LACKING, "reason": "根拠"}, CONTEXT)
+    return str(got["filed"])
+
+
+def _waiting_rows(issues: Issues, number: int) -> list[str]:
+    section = sc.section_text(issues.bodies[number], verify_results.LACKING_ROWS)
+    return [] if section is None else section.splitlines()
+
+
+def test_手段を待つ行は_元の_Issue_が閉じた行と済んだ行を外し_開いた_Issue_の済んでいない行は残す() -> None:
+    issues = Issues({101: _body(PC_START), 102: _body(PC_KEEP), 103: _body(PC_LOG)})
+    _lacking(issues, 101, PC_START)
+    _lacking(issues, 102, PC_KEEP)
+    issues.closed.add(101)  # 元の Issue が閉じた
+    issues.bodies[102] = _body(f"[x] {PC_KEEP}")  # 元の Issue で済んだ
+    url = _lacking(issues, 103, PC_LOG)
+    lacking = int(url.rsplit("/", 1)[1])
+    assert _waiting_rows(issues, lacking) == [f"- {issues.link(103)}: {PC_LOG}"]
+    assert lacking not in issues.closed
+
+
+def test_待つ行が無くなった手段が足りない_Issue_は_次の掃除で理由を書いて閉じ_次の行は新しい_Issue_へまとめる() -> None:
+    issues = Issues({101: _body(PC_START), 102: _body(PC_KEEP)})
+    lacking = int(_lacking(issues, 101, PC_START).rsplit("/", 1)[1])
+    assert verify_results.prune_lacking(issues, lacking) is False  # 開いた Issue の済んでいない行は残る
+    issues.closed.add(101)
+    assert verify_results.prune_lacking(issues, lacking) is True
+    assert _waiting_rows(issues, lacking) == [] and "手段を待つ行が無くなった" in issues.notes[lacking]
+    again = int(_lacking(issues, 102, PC_KEEP).rsplit("/", 1)[1])
+    assert again != lacking and _waiting_rows(issues, again) == [f"- {issues.link(102)}: {PC_KEEP}"]
+
+
+def test_確かめのサイクルは手段が足りない_Issue_の待つ行を掃除する() -> None:
+    world = Verifying(slots=1)
+    entry = shape.new_entry()
+    verify_cycle.observe_verify(world, MAIN, entry)
+    assert world.of("prune_lacking") == [("prune_lacking",)]
 
 
 def test_切り出した_Issue_は検知の行が成り立てば閉じ_期待と違ったことを見る行が成り立てば不具合にする() -> None:

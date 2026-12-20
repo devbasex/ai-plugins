@@ -8,7 +8,8 @@
    AI が確かめられない行は、仕分けごとに元の Issue へ書く（`verify_results.apply_sort`）
 3. 確かめられる行を環境ごとにまとめ、確かめの Issue（ラベル `ndf: verify`）を起票する。まだ流していない同じ環境の確かめの Issue があれば、そこへ足す。
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）
-4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する
+4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
+   同じ時に、「確かめの手段が足りない」の Issue の待つ行から、元の Issue が閉じた行と済んだ行を外す（#6572）
 
 起動（`picks`・`fill_picks`。`starts.plan_starts` が呼ぶ）は、待ち終わった続き・流していない確かめの Issue の順に、環境の `parallel` の中で選ぶ
 （`verify_plan.pick_verify_runs`）。確かめのスロット `verify.slots` は下限で、その数まではキューの新しい Issue より先に取り（`picks`）、キューの新しい Issue を
@@ -162,7 +163,8 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
 
 
 def _read_watches(world: World, main: str, got: dict[str, Any]) -> None:
-    """切り出した Issue の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。"""
+    """切り出した Issue の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
+    手段が足りない Issue の待つ行の掃除も、同じ秒ごとにする（行を足す機会が無いまま残る行を外す）。"""
     now = _cycle_time()
     if got["watch_at"] is not None and (now - datetime.fromisoformat(got["watch_at"])).total_seconds() < limits.seconds(
         start_waits.COUNT_EVERY
@@ -177,6 +179,7 @@ def _read_watches(world: World, main: str, got: dict[str, Any]) -> None:
             verdict = verify_results.watch_verdict(row["body"], counts)
             if verdict is not None:
                 world.settle_watch(main, row["number"], verdict)
+        world.prune_lacking(main)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ次の時期に読み直す
         _warn(main, "切り出した Issue を読めない", exc)
         return

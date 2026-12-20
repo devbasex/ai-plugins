@@ -16,6 +16,7 @@ AI は行ごとの結果（決まった形の JSON）を返すだけで、本文
 
 AI が確かめられない行の仕分け（`verify_plan` の 5 つ）も、ここが元の Issue へ書く（`apply_sort`）。切り出した Issue（`ndf: watch`）は、
 `## 着手の条件` の `count:` が全部成り立てば閉じ、`## 期待と違ったことを見る行` の `count:` が 1 つでも成り立てば不具合を起票する（`watch_verdict`）。
+手段が足りない行をまとめた Issue の `## 手段を待つ行` からは、元の Issue が閉じた行と済んだ行を外し、待つ行が無くなれば閉じる（`prune_lacking`。#6572）。
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ WATCH_FAILED = "## 期待と違ったことを見る行"
 WATCH_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: watch"
 NO_EVIDENCE = "通ったと返したが、見たもの（出力の抜き書きか画面の写し）が無い"
 _NUMBER = re.compile(r"(\d+)$")
+# 手段が足りない行を環境ごとにまとめる Issue の題の頭と、待つ行の見出し
+LACKING_TITLE = "確かめの手段が足りない: 環境 "
+LACKING_ROWS = "## 手段を待つ行"
 
 
 class Issues(Protocol):
@@ -54,7 +58,7 @@ class Issues(Protocol):
 
     def body(self, number: int) -> str: ...
 
-    def file(self, title: str, text: str, after: str) -> str: ...
+    def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = ...) -> str: ...
 
     def put_in_body(self, number: int, heading: str, section: str) -> None: ...
 
@@ -221,10 +225,13 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     if sort == verify_plan.PEOPLE:
         _drop_row(issues, number, body, text, f"{start_conditions.HUMAN}: {row['what']}")
     elif sort == verify_plan.LACKING:
-        filed = issues.file(f"確かめの手段が足りない: 環境 {row['environment']}", _lacking_text(row), context["since"])
+        filed = issues.file(
+            f"{LACKING_TITLE}{row['environment']}", _lacking_text(row), context["since"], lambda found: found["state"] != "closed"
+        )
         found = _NUMBER.search(filed)
         if found is not None:
-            add_result_line(issues, int(found[1]), f"- {issues.link(number)}: {text}", "## 手段を待つ行")
+            add_result_line(issues, int(found[1]), f"- {issues.link(number)}: {text}", LACKING_ROWS)
+            prune_lacking(issues, int(found[1]))
     elif sort == verify_plan.WORK:
         filed = issues.file(f"確かめから切り出した作業: {row['what']}", _work_text(issues, row, sorted_), context["since"])
         _drop_row(issues, number, body, text)
@@ -233,6 +240,34 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     note = "".join(f" {v}" for v in (str(sorted_["reason"]).strip(), filed and f"→ {filed}") if v)
     add_result_line(issues, number, f"- {SORT_WORDS[sort]}: {text}（{context['at']}・NDF {context['version']}・仕分け）{note}")
     return {"sort": sort, "closed": _close_if_done(issues, number, text), "filed": filed}
+
+
+def prune_lacking(issues: Issues, number: int) -> bool:
+    """手段が足りない Issue `number` の待つ行から、元の Issue が閉じた行と、元の Issue で済んだ（`- [x]`）行を外す（#6572）。
+    待つ行が 1 つも残らなければ、理由を書いて閉じる。閉じたか。"""
+    section = start_conditions.section_text(issues.body(number), LACKING_ROWS)
+    if section is None:
+        return False
+    lines = section.splitlines()
+    kept = [line for line in lines if not _waiting_done(issues, line)]
+    if kept != lines:
+        issues.put_in_body(number, LACKING_ROWS, f"{LACKING_ROWS}\n\n" + "\n".join(kept) + "\n")
+    if kept or issues.is_closed(number):
+        return False
+    issues.close(number, "手段を待つ行が無くなった（元の Issue が閉じたか、元の Issue で済んだ）")
+    return True
+
+
+def _waiting_done(issues: Issues, line: str) -> bool:
+    """待つ行 `- <元の Issue>: <行の文>` の元の Issue が閉じたか、元の Issue でその行が済んだか。形の読めない行は外さない。"""
+    link, _, text = line.removeprefix("- ").partition(": ")
+    found = _NUMBER.search(link)
+    if found is None or not text:
+        return False
+    source = int(found[1])
+    if issues.is_closed(source):
+        return True
+    return any(c["checked"] and c["text"].startswith(text) for c in start_conditions.read_conditions(issues.body(source)))
 
 
 def _lacking_text(row: Mapping[str, Any]) -> str:
