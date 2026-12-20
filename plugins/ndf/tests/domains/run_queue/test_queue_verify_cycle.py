@@ -15,6 +15,7 @@ from ndf.domains.queue import plan, scope, shape, starts, status, verify_cycle, 
 from ndf.domains.run import record
 from ndf.domains.run.ai import Failed
 from ndf.domains.run import start_conditions as sc
+from ndf.domains.run.spend import Spend
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
 from .test_queue_verify import CONTEXT, ENVIRONMENTS, LOGIN, RESTART, SCREEN, STATUS, Issues, _body
@@ -343,6 +344,7 @@ class Outside:
         self.issues, self.version, self.steps, self.stop_at = issues, "12.4.11", steps, stop_at
         self.asked: list[str] = []
         self.planned = 0
+        self.spent = Spend(0.4)
 
     def environment(self, name: str) -> Optional[Mapping[str, Any]]:
         return ENVIRONMENTS.get(name)
@@ -425,6 +427,7 @@ def test_ndf_verify_のサブコマンドは確かめの_Issue_を流して結�
     assert verify_run.main(["201"]) == 0
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (got["tool"], got["status"], got["metrics"]["verify"]["state"]) == ("verify", "ok", verify_steps.FINISHED)
+    assert got["metrics"]["verify"]["usd"] == 0.4  # 計画の履歴が読む使用量（#6642）
     assert 201 in issues.closed
 
 

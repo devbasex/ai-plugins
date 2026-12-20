@@ -35,6 +35,7 @@ from ndf.core import durable, durable_calls, places, settings
 from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
 from ndf.domains.run import record, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, call_ai
+from ndf.domains.run.spend import Spend
 
 TOOL = cli.tool_of(__name__)
 PLAN_PROMPT, PLAN_SCHEMA = "workflow/verify/plan.md", "workflow/verify/plan.schema.json"
@@ -287,6 +288,7 @@ class RealOutside:
         self.main = main
         self.issues = trackers.open_tracker(main, lambda: github.GitHub(record_repo(main), github.client()))
         self.version = upgrade.OWN_VERSION or "不明"
+        self.spent = Spend()  # この回の AI の使用量（計画の履歴が読む。#6642）
         self._environments = verify_plan.configured(step_settings.opened(main))[1]
 
     def environment(self, name: str) -> Optional[Mapping[str, Any]]:
@@ -295,14 +297,24 @@ class RealOutside:
     def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         shown = "\n".join(f"- {ROW_ID.format(i)}: {r['text']}" for i, r in enumerate(rows, 1))
         prompt = contracts.load_text(PLAN_PROMPT).format(environment=environment, about=dict(about), rows=shown)
-        answer, _spent, _account = call_ai(prompt, self.main, ai_seconds(), PLAN_SCHEMA, Launch(None, "Read,Grep,Glob", (self.main,)))
+        answer = self._ask(prompt, PLAN_SCHEMA, "Read,Grep,Glob")
         return list(answer["steps"])
 
     def step(self, environment: str, about: Mapping[str, Any], step: Mapping[str, Any]) -> list[dict[str, Any]]:
         shown = "\n".join(f"- {t}" for t in step["rows"])
         prompt = contracts.load_text(STEP_PROMPT).format(environment=environment, about=dict(about), do=step["do"], rows=shown)
-        answer, _spent, _account = call_ai(prompt, self.main, ai_seconds(), STEP_SCHEMA, Launch(None, TOOLS, (self.main,)))
+        answer = self._ask(prompt, STEP_SCHEMA, TOOLS)
         return list(answer["rows"])
+
+    def _ask(self, prompt: str, schema: str, tools: str) -> dict[str, Any]:
+        """AI を 1 回呼び、使用量を足して回答を返す。失敗した呼び出しの使用量も足す。"""
+        try:
+            answer, spent, _account = call_ai(prompt, self.main, ai_seconds(), schema, Launch(None, tools, (self.main,)))
+        except Failed as failed:
+            self.spent += failed.spent
+            raise
+        self.spent += spent
+        return answer
 
     def probe(self, command: str) -> bool:
         try:
@@ -332,7 +344,10 @@ def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     main_dir = places.main_dir(Path.cwd())
     try:
-        return result.emit(run_verify(verify_folder(main_dir), args.issue, RealOutside(main_dir)))
+        outside = RealOutside(main_dir)
+        got = run_verify(verify_folder(main_dir), args.issue, outside)
+        got["metrics"][KEY].update(outside.spent.fields())
+        return result.emit(got)
     except settings.SettingsError as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"設定を読めない: {exc}"))
     finally:

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from ndf.core import places, settings
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import concurrency, plan, priority, scope
+from ndf.domains.queue import concurrency, history, plan, priority, scope
 from ndf.domains.run import record
 from ndf.domains.settings import write
 
@@ -44,11 +44,14 @@ def test_何も書かなければ前と同じ値で動く(repo: Path) -> None:
     assert priority.rank_of(str(repo), os.environ) is None
     assert scope.scope_of(str(repo), os.environ) is None
     assert plan.judge_gap() == plan.limits.seconds(plan.JUDGE_INTERVAL)
+    assert history.keep_days() == plan.limits.value(history.KEEP, "count")
 
 
 def test_設定に書いた値を次の読みから使う(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _host_set("queue.concurrency", 3)
     _host_set("queue.judge_interval_seconds", 60)
+    _host_set("queue.history_days", 7)
+    assert history.keep_days() == 7
     assert queue_cli.main(["--priority", "2", "--scope", "milestone:03 今"]) == 0
     assert (concurrency.saved_limit(os.environ), plan.judge_gap()) == (3, 60)
     assert (priority.rank_of(str(repo), os.environ), scope.scope_of(str(repo), os.environ)) == (2, NOW)

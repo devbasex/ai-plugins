@@ -168,7 +168,7 @@ def _totals(since: str, rows: Sequence[dict[str, Any]], spent: Spend) -> dict[st
         "fixed": sum(r["fixed"] for r in rows),
         "closed": sum(r["closed"] for r in rows),
         "pending": [{**p, "depth": r["depth"]} for r in rows for p in r["pending"]],
-        "usd": spent.fields()["usd"],
+        **spent.fields(),
     }
 
 
@@ -186,7 +186,8 @@ def ended(folder: Path) -> dict[str, Any]:
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた棚卸しは結果 JSON を出さない
         reason = f"棚卸しが結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}"
         return {**empty_result(None), "error": reason}
-    return {**out, "error": None if status == result.OK else summary}
+    used = {k: body[k] for k in Spend().fields() if k in body}  # 前のバージョンの子の結果には無い項目がある
+    return {**out, **used, "error": None if status == result.OK else summary}
 
 
 def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = ()) -> Ask:

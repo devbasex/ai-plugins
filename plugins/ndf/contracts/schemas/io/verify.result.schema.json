@@ -19,7 +19,7 @@
       "properties": {
         "verify": {
           "type": "object",
-          "description": "確かめの Issue の番号 issue・状態 state（finished は行が全部終わった、waiting は待つステップで止めた）・次に起動してよい時刻 retry_at（waiting のときだけ）・この回に元の Issue へ書いた行ごとの結果 results（issue・text・result・checked・closed・filed）"
+          "description": "確かめの Issue の番号 issue・状態 state（finished は行が全部終わった、waiting は待つステップで止めた）・次に起動してよい時刻 retry_at（waiting のときだけ）・この回に元の Issue へ書いた行ごとの結果 results（issue・text・result・checked・closed・filed）・この回の AI の使用量 usd・usd_metered・tokens"
         }
       }
     },
