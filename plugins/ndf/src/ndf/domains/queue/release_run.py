@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import IO, Any, Optional
 
 from ndf import process_start
-from ndf.contracts import limits, result
+from ndf.contracts import causes, limits, result
 from ndf.core.json_files import write_json
 from ndf.domains.queue.shape import DONE, FAILED, WAITING
 
@@ -91,7 +91,8 @@ def ended_release(folder: Path) -> dict[str, Any]:
     try:
         got = json.loads(written_last(folder / OUT))
         status, summary, release = got["status"], got["summary"], got["metrics"].get("release")
-        kind = got["cause"]["kind"] if status == result.STOPPED else None
+        # cause は任意の項目（承認ゲートの停止などは持たない）なので、無ければ種類も無い
+        kind = causes.kind_of(got.get("cause")) if status == result.STOPPED else None
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた版上げは結果 JSON を出さない
         return {"state": FAILED, "reason": f"ndf run --release が結果を出さずに終わった: {written_last(folder / ERR) or '標準エラーも空'}"}
     if status == result.OK:
