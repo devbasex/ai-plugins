@@ -274,7 +274,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめのスロットと環境（verify.*）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
@@ -308,7 +308,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue |
-| `verify.slots`（件） | `1` | 所有PC | 上書き | すぐ | queue.concurrency の上限の中で、確かめの残りがある間は新しい Issue より先に確かめに回す数（下限）。新しい Issue で埋まらなかった空きは、この数を超えて確かめに回す（環境の parallel は守る）。0 なら確かめを流さない。queue.concurrency 以上の値は queue.concurrency より 1 小さい数として使う |
+| `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
 | `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く |
 | `verify.settled_at` | `"release"` | リポジトリ | 上書き | すぐ | 確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる |
 | `run.repairs`（回） | `3` | ユーザー・所有PC・リポジトリ | 小さい方 | 次の起動から | AI が失敗を直す回数の上限 |

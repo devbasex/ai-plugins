@@ -146,22 +146,12 @@ def test_違う環境は並列に流し_同じ環境は_parallel_を超えずに
         {"issue": 202, "environment": "trial-session"},
         {"issue": 203, "environment": "staging-screen"},
     ]
-    first = verify_plan.pick_verify_runs(pending, [], ENVIRONMENTS, slots=3, free=3)
+    first = verify_plan.pick_verify_runs(pending, [], ENVIRONMENTS, free=3)
     assert [p["issue"] for p in first] == [201, 203]  # 202 は同じ環境の 201 が終わるまで待つ
-    after = verify_plan.pick_verify_runs([pending[1]], [first[1]], ENVIRONMENTS, slots=3, free=1)
+    after = verify_plan.pick_verify_runs([pending[1]], [first[1]], ENVIRONMENTS, free=1)
     assert [p["issue"] for p in after] == [202]
     two = [{"issue": 204, "environment": "staging-screen"}, {"issue": 205, "environment": "staging-screen"}]
-    assert len(verify_plan.pick_verify_runs(two, [], ENVIRONMENTS, slots=3, free=3)) == 2  # parallel が 2 の環境
-
-
-def test_空いたスロットは確かめのスロットまで確かめが先に取り_超えると新しい_Issue_に回す() -> None:
-    pending = [{"issue": 201, "environment": "trial-session"}, {"issue": 203, "environment": "staging-screen"}]
-    slots = verify_plan.effective_slots(2, concurrency=7)
-    assert len(verify_plan.pick_verify_runs(pending, [], ENVIRONMENTS, slots, free=1)) == 1  # 1 つ空けば確かめが先に取る
-    running = [{"issue": 200, "environment": "x"}, {"issue": 199, "environment": "y"}]
-    assert verify_plan.pick_verify_runs(pending, running, ENVIRONMENTS, slots, free=3) == []  # 確かめのスロットに達した
-    assert verify_plan.pick_verify_runs([], [], ENVIRONMENTS, slots, free=7) == []  # 確かめが無ければ全部を ndf run に
-    assert verify_plan.effective_slots(9, concurrency=3) == 2 and verify_plan.effective_slots(1, concurrency=1) == 0
+    assert len(verify_plan.pick_verify_runs(two, [], ENVIRONMENTS, free=3)) == 2  # parallel が 2 の環境
 
 
 # --- 結果を元の Issue に書く ---

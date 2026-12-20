@@ -40,7 +40,7 @@ class World(DecideWorld):
     def __init__(self, body: str = BODY) -> None:
         super().__init__(body)
         staging = {"about": "検証環境", "reach": "https://staging.example.test", "parallel": 1}
-        self.verify_settings = lambda main: (1, {"staging": staging})
+        self.verify_settings = lambda main: (True, {"staging": staging})
 
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         assert decisions.decide_in_issue(self.issues, number, condition, choice, reason)
