@@ -1,0 +1,47 @@
+"""文書の工程が AI に渡す「受け持ちの無いファイル」から、テストのファイルを外す（#6649）。"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ndf.adapters.git import Git
+from ndf.domains.run import docs
+
+TESTS = ["test/a.ts", "e2e/login.ts", "e2e/support/helpers.ts", "src/a.test.ts", "src/a.spec.ts", "pkg/test_a.py"]
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "始め")
+    return tmp_path
+
+
+def _match(repo: Path, changed: list[str], covers: list[str]) -> docs.Match:
+    chapter = repo / "docs/app/detail/one.md"
+    chapter.parent.mkdir(parents=True)
+    chapter.write_text("---\ncovers: [" + ", ".join(f'"{c}"' for c in covers) + "]\n---\n# one\n")
+    for path in changed:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("1\n")
+    _git(repo, "add", "-A")
+    return docs.match_chapters(Git(cwd=repo), repo, docs.chapters(repo), "HEAD")
+
+
+def test_変えたのがテストのファイルだけなら_受け持ちの無いファイルは無い(repo: Path) -> None:
+    assert _match(repo, TESTS, ["lib/**"]).unowned == []
+
+
+def test_受け持ちの無いコードのファイルは今までどおり渡る(repo: Path) -> None:
+    assert _match(repo, [*TESTS, "src/a.ts"], ["lib/**"]).unowned == ["src/a.ts"]
+
+
+def test_covers_で受け持つテストのファイルは章に残る(repo: Path) -> None:
+    assert _match(repo, ["test/a.ts"], ["test/**"]).owned == {"docs/app/detail/one.md": ["test/a.ts"]}
