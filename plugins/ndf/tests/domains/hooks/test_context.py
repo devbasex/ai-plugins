@@ -520,3 +520,24 @@ def test_asked_this_turn_reads_the_transcript_tail(tmp_path):
     path.write_text("\n".join([_PROMPT, _BASH, _REPLY]) + "\n", encoding="utf-8")
     assert context.HookContext("claude", "Stop", {"transcript_path": str(path)}).asked_this_turn is False
     assert context.HookContext("claude", "Stop", {}).asked_this_turn is False
+
+
+def _write(path: str, name: str = "Write") -> str:
+    return _assistant([{"type": "tool_use", "name": name, "input": {"file_path": path}}])
+
+
+# NOTE: 現状固定（#6522 のリファクタリングの前に、今の出力を記録した）。
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        # 入力の後に書いた先を古い順に返す（Tool の結果の user の行とメタの行は入力に数えない）
+        ([_PROMPT, _write("a.md"), _RESULT, _META, _write("b.md", "Edit"), _REPLY], ["a.md", "b.md"]),
+        # 前の入力の前に書いた先は返さない。tools に無い Tool と file_path の無い呼び出しは返さない
+        ([_write("old.md"), _PROMPT, _write("c.md", "Bash"), _BASH, _write("d.md")], ["d.md"]),
+        # 末尾に利用者の入力が無ければ読めた範囲で探す。壊れた行は飛ばす
+        ([_write("e.md"), '{"type": "user", "mess', _write("f.md", "MultiEdit")], ["e.md", "f.md"]),
+        ([], []),
+    ],
+)
+def test_written_since_prompt_looks_back_to_the_last_user_input(lines, expected):
+    assert transcript_tail.written_since_prompt("\n".join(lines), transcript_tail.WRITE_TOOLS) == expected
