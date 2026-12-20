@@ -1,4 +1,4 @@
-"""課題発見（`ndf discover`。#6576）が起票した Issue の見分け方と、`ndf run --report` の観点ごとの数（#6602）。
+"""課題発見（`ndf discover`。#6576）が起票した Issue の見分け方と、`ndf run --report` と人への知らせの観点ごとの数（#6602）。
 
 起票する側（`domains.queue.discover_run`）と数える側（`ndf run --report`）が同じ観点の名前・ラベル・本文の見出しを使うよう、ここに置く。
 ラベルで数えるのは、題の言い換えや棚卸しの改題で数えられなくならないためである。
@@ -9,10 +9,13 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ndf import identity
 from ndf.domains.backlog import issues_gh
+
+if TYPE_CHECKING:
+    from ndf.adapters.github import GitHub
 
 # 観点 → 名前（Skill `issue-discovery` の `references/<観点>.md` が観点ごとの基準を持つ）
 ASPECTS = {"design": "設計", "bug": "不具合", "nonfunctional": "非機能", "development": "開発"}
@@ -21,6 +24,22 @@ LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: discovered"
 # 起票した Issue の本文の、課題発見の章の見出し（観点の名前を埋める）
 HEADING = "## 課題発見（ndf discover。観点: {name}）"
 _HEADING = re.compile(re.escape(HEADING).replace(re.escape("{name}"), r"(\S+?)"))
+# 人への知らせの、状態の名前
+STATE_NAMES = {issues_gh.COMPLETED: "直った", issues_gh.NOT_PLANNED: "やらない", issues_gh.OPEN: "開いている"}
+
+
+def read_counts(hub: GitHub) -> list[dict[str, Any]]:
+    """ラベル `LABEL` の Issue（開いた・閉じたの全部）を読み、観点ごとの数と割合（`discovered_counts`）にする。読めなければ GitHub の例外。"""
+    return discovered_counts(hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "labels": LABEL}))
+
+
+def counts_line(counts: Sequence[Mapping[str, Any]]) -> str:
+    """観点ごとの数と割合（`discovered_counts`）の、人への知らせの 1 行。起票の無い観点は数だけにする。"""
+    parts = []
+    for row in counts:
+        rates = "・".join(f"{STATE_NAMES[s]} {row[s]}（{row[f'{s}_rate']:.0%}）" for s in issues_gh.STATES) if row["total"] else ""
+        parts.append(f"{row['name']} {row['total']} 件" + (f"（{rates}）" if rates else ""))
+    return f"課題発見が起票した Issue: {' / '.join(parts)}"
 
 
 def discovered_counts(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

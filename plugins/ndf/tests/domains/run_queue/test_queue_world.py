@@ -350,12 +350,6 @@ def test_フェーズが_production_の設定からフェーズと承認の決�
     assert got["rules"] == rules
 
 
-def test_ndf_run_の記録が無ければ_改善の候補を掘る週ごとの比べは空(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    world = world_mod.World(1)
-    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
-    assert world.weeks("/repo") == []
-
-
 def test_設定の無いリポジトリでも決まりと材料が作れ_宛て先のブランチがそのまま本番になる(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

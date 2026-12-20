@@ -199,11 +199,10 @@ def _discovered(main: Path) -> tuple[Optional[list[dict]], list[str]]:
     """課題発見が起票した Issue（ラベル `ndf: discovered`）の、観点ごとの完了・「やらない」・開いている数と割合（#6602）。
     読めなければ None と知らせる文（ほかの集計は止めない）。"""
     try:
-        hub = github.GitHub(git.Git(main).remote_repo(), github.client())
-        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "labels": discovered.LABEL})
+        counts = discovered.read_counts(github.GitHub(git.Git(main).remote_repo(), github.client()))
     except Exception as exc:  # noqa: BLE001 ネットワーク: GitHub のどの失敗でも、記録の集計は出して知らせる
         return None, [f"課題発見が起票した Issue を読めず、観点ごとの数を出さなかった: {exc}"]
-    return discovered.discovered_counts(rows), []  # ラベルは課題発見が Issue にだけ付ける
+    return counts, []  # ラベルは課題発見が Issue にだけ付ける
 
 
 def _progress(numbers: list[int], main: Path) -> int:

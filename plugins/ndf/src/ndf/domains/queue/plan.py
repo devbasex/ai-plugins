@@ -47,7 +47,6 @@ from ndf.domains.queue import (
     concurrency,
     discover,
     events,
-    improve,
     priority,
     release_answer,
     stocktake,
@@ -83,7 +82,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.relay import queue_window
-from ndf.domains.run import on_github, record, report, talks
+from ndf.domains.run import on_github, record, talks
 from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
@@ -391,8 +390,6 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
         materials = world.materials(main, entry, seen, wishes)
-        # 改善の候補を掘る、まだ掘っていない終わった週のずれ（#6304）
-        materials[improve.MATERIAL] = improve.material(world.weeks(main), report.week_of(began), entry)
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
         answer, spent, talk = world.judge(main, materials, prior)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
@@ -401,8 +398,7 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
     # 棚卸しの周か（#6155）
-    # 改善の候補を掘ったずれ（#6304）
-    keys = (VERIFYING, "rules", "repo", "foreign", "stocktake", improve.MATERIAL)
+    keys = (VERIFYING, "rules", "repo", "foreign", "stocktake")
     out.update({key: copy.deepcopy(materials[key]) for key in keys if key in materials})
     return out
 

@@ -59,6 +59,8 @@ class Outside:
         self.accountability: list[dict[str, Any]] = []
         self.conditions: list[list[str]] = []
         self.given: dict[str, str] = {}  # 観点 → 調べる AI に渡った材料
+        self.week_rows: list[dict[str, Any]] = []  # 週ごとの MVV の数値と前の週との差（`report.per_week`）
+        self.counted: Any = []  # 起票した Issue の観点ごとの数（例外なら読めない）
 
     def places(self) -> list[str]:
         return sorted(self.place_files)
@@ -78,6 +80,14 @@ class Outside:
 
     def materials(self, aspect: str, seconds: float) -> str:
         return f"{aspect} の材料"
+
+    def weeks(self) -> list[dict[str, Any]]:
+        return list(self.week_rows)
+
+    def counts(self) -> list[dict[str, Any]]:
+        if isinstance(self.counted, Exception):
+            raise self.counted
+        return list(self.counted)
 
     def look(self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float) -> tuple[list[dict[str, Any]], Spend]:
         self.looked.append((aspect, place))
@@ -401,7 +411,54 @@ def test_公開リポジトリの弱点はセキュリティアドバイザリ�
 def test_開発と非機能の観点にだけ_スクリプトが集めた材料を渡す(tmp_path: Path) -> None:
     outside = Outside()
     run(tmp_path, outside)
-    assert outside.given == {"design": "", "bug": "", "nonfunctional": "nonfunctional の材料", "development": "development の材料"}
+    assert outside.given == {
+        "design": "",
+        "bug": "",
+        "nonfunctional": "nonfunctional の材料",
+        "development": f"development の材料\n{dr.worse_text(None)}",
+    }
+
+
+# 終わった週（2025-W50）で、着手からマージまでの中央値と費用の中央値が前の週より悪くなり、手戻り率は良くなった
+WEEKS = [
+    {"week": "2025-W49", "lead_seconds_median": 3000, "usd_median": 1.0, "rework_rate": 0.2},
+    {
+        "week": "2025-W50",
+        "lead_seconds_median": 3600,
+        "usd_median": 1.5,
+        "rework_rate": 0.1,
+        "compared_with": "2025-W49",
+        "change": {"lead_seconds_median": 600, "usd_median": 0.5, "rework_rate": -0.1},
+    },
+]
+
+
+def test_開発の材料に前の週より悪くなった_MVV_の数値を渡し_渡した週は回の記録に残して_2_度渡さない(tmp_path: Path) -> None:
+    outside = Outside()
+    outside.week_rows = WEEKS
+    run(tmp_path, outside, ["development"], place=".github")
+    given = outside.given["development"]
+    assert "前の週より悪くなった MVV の数値（2025-W50。前の週 2025-W49 と比べて）" in given
+    assert "着手からマージまでの中央値（秒） = 3600（+600）・費用の中央値（USD） = 1.5（+0.5）" in given
+    assert "手戻り率" not in given  # 良くなった数値は渡さない
+    assert dr.read_discover_record(tmp_path)[dr.DUG] == "2025-W50"
+    run(tmp_path, outside, ["development"], place=".github")
+    assert outside.given["development"].endswith(dr.worse_text(None))  # 同じ週は 2 度渡さない
+    assert dr.worse_week(WEEKS, "2025-W50") is None  # 2025-W50 はまだ終わっていない
+    assert dr.worse_week(WEEKS[:1], "2025-W51") is None  # 比べる週が無い
+
+
+def test_開発を調べられなかった回は悪くなった週を渡した週として残さない(tmp_path: Path) -> None:
+    class Failing(Outside):
+        def look(
+            self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float
+        ) -> tuple[list[dict[str, Any]], Spend]:
+            raise Failed("回答が無い", spent=Spend(0.5))
+
+    outside = Failing()
+    outside.week_rows = WEEKS
+    run(tmp_path, outside, ["development"], place=".github")
+    assert dr.read_discover_record(tmp_path)[dr.DUG] is None
 
 
 def test_開発の材料は_CI_のジョブごとの所要と失敗と_ndf_run_の止まった_Issue_を並べる() -> None:
@@ -472,6 +529,30 @@ def test_起票した_Issue_を観点ごとに完了_やらない_開いてい�
     assert (got["bug"]["completed"], got["bug"]["not_planned"], got["bug"]["open"], got["bug"]["total"]) == (1, 1, 1, 3)
     assert got["bug"]["open_rate"] == 0.333 and got["development"]["completed"] == 1  # 理由の無い閉じ方は完了に数える
     assert got["design"]["total"] == 0 and got["design"]["completed_rate"] is None
+
+
+def test_回の結果に起票した_Issue_の観点ごとの数を添え_読めなければ理由を残して結果は出す(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand()]})
+    outside.counted = discovered.discovered_counts(
+        [{"body": discovered.HEADING.format(name="不具合"), "state": "open", "state_reason": None}]
+    )
+    got = run(tmp_path, outside, ["bug"])["metrics"]["discover"]
+    assert {r["aspect"]: r["open"] for r in got[dr.COUNTS]}["bug"] == 1
+    outside.counted = github.GitHubError("HTTP 401")
+    got = run(tmp_path, outside, ["bug"])["metrics"]["discover"]
+    assert got[dr.COUNTS] is None and "観点ごとの数を読めない" in got["errors"][0]
+
+
+def test_観点ごとの数の知らせの_1_行は観点ごとに直った_やらない_開いているの数と割合を並べる() -> None:
+    rows = [
+        {"body": discovered.HEADING.format(name="不具合"), "state": s, "state_reason": r}
+        for s, r in (("closed", "completed"), ("closed", "not_planned"), ("open", None), ("open", None))
+    ]
+    line = discovered.counts_line(discovered.discovered_counts(rows))
+    assert line == (
+        "課題発見が起票した Issue: 設計 0 件 / 不具合 4 件（直った 1（25%）・やらない 1（25%）・開いている 2（50%））"
+        " / 非機能 0 件 / 開発 0 件"
+    )
 
 
 # --- 計画が読む結果 ----------------------------------

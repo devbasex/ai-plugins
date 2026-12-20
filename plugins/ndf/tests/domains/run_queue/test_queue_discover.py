@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import discover, events, plan, scope, shape, starts, status, stocktake, wait
+from ndf.domains.queue import discover, discover_run, events, plan, scope, shape, starts, status, stocktake, wait
+from ndf.domains.run import discovered
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
 
@@ -189,6 +190,26 @@ def test_棚卸しが流れていれば_終わった後に順位を付ける棚�
     entry[shape.STOCKTAKE_RUN] = None  # 棚卸しが終わった
     discover.observe_discover(world, state, MAIN, entry)
     assert entry[shape.STOCKTAKE_RUN]["state"] == stocktake.DUE and "#41" in entry[shape.STOCKTAKE_RUN]["why"]
+
+
+def test_終わった回は_1_行と観点ごとの数と割合の_1_行を人へ知らせ_止まった回はこの知らせを送らない() -> None:
+    world = Discovering()
+    rows = [{"body": discovered.HEADING.format(name="開発"), "state": "open", "state_reason": None}]
+    world.result = {**FILED, discover_run.COUNTS: discovered.discovered_counts(rows)}
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    entry[shape.DISCOVER_RUN] = {"state": shape.RUNNING, "at": _ago(1)}
+    discover.observe_discover(world, state, MAIN, entry)
+    assert world.notices == [
+        (
+            discover.NOTICE,
+            f"{FILED['summary']}\n課題発見が起票した Issue: 設計 0 件 / 不具合 0 件 / 非機能 0 件 / 開発 1 件（直った 0（0%）・やらない 0（0%）・開いている 1（100%））",
+        )
+    ]
+    world.notices, world.result = [], {**FILED, "error": "落ちた"}
+    entry[shape.DISCOVER_RUN] = {"state": shape.RUNNING, "at": _ago(1)}
+    discover.observe_discover(world, state, MAIN, entry)
+    assert world.notices == []  # 止まりは事象（止まり）に残る
 
 
 def test_起動できなければ理由を結果に残し_その時刻から最短の間隔を数える() -> None:

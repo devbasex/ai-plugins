@@ -562,10 +562,6 @@ class World:
             "verify_environments": _read_or_error(lambda: self.verify_settings(main)[1]),
         }
 
-    def weeks(self, main: str) -> list[dict[str, Any]]:
-        """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
-        return report.per_week(outcome.recorded_rows(self._run_folder(main)))
-
     def ab_stops(self, main: str) -> list[dict[str, str]]:
         """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。
         やめた群は覚えておき、判断の群（`judge`）が読む。"""
@@ -605,13 +601,6 @@ class World:
         # 同じ題を 2 度起票しない。作成者で絞るリポジトリでは、外の人が同じ題で作成した Issue を自分のものとして使わない（#6000）
         url = issues.file(title, body, after, authors.reusable(issues.trust_source(), self.limits(main)))
         return int(url.rsplit("/", 1)[1])
-
-    def propose(self, main: str, title: str, body: str, conditions: Sequence[str]) -> int:
-        """改善の候補を起票し、本文の `## 着手の条件` に `conditions` を書いて条件待ちのラベルを付け、番号を返す（#6304）。
-        条件が揃うまで ndf supervisor は流さない（`start_waits`）。"""
-        number = self.umbrella(main, title, body)
-        self._issues(main).wait_on(number, conditions)
-        return number
 
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         """補足 `text` を本文へ追記する。止まった工程 `step` があれば、同じ工程への前の追記を置き換える（本文に積まない。#6245）。"""

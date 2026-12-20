@@ -34,7 +34,7 @@
     },
     "accountability": {
       "type": "array",
-      "description": "説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、ndf supervisor が起票した改善の候補の変える見込みの所が paths に当たると、owner が決めるまで候補を流さない（#6304）。無ければ当たる所は無い",
+      "description": "説明責任のある所（開発方法論の A。外の監査人・認証機関・顧客とのコントラクトへ統制を示す責任のある所）の一覧。人が設定する。運用中（initial でないフェーズ）で、課題発見（ndf discover）が起票した Issue の変える見込みの所が paths に当たると、owner が決めるまで流さない（#6304・#6602）。無ければ当たる所は無い",
       "items": {
         "type": "object",
         "additionalProperties": false,
