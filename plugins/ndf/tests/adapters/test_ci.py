@@ -53,6 +53,35 @@ def test_latest_later_skipped_does_not_hide_failure() -> None:
     assert ci.latest([skipped])[0].conclusion == "skipped"
 
 
+def _issue_6570_pair(new_status: str = "in_progress", new_conclusion: str | None = None) -> tuple[dict, dict]:
+    # #6570: 同じコミットの `check` が 2 本。push の側（古い）が、PR の側（新しい）の開始の後に成功で終わる
+    old = run("check", conclusion="success", rid=1, started_at="2026-12-19T23:52:39Z", completed_at="2026-12-20T00:00:49Z")
+    ended = "2026-12-20T00:04:31Z" if new_status == "completed" else None
+    new = run("check", status=new_status, conclusion=new_conclusion, rid=2, started_at="2026-12-19T23:57:34Z", completed_at=ended)
+    return old, new
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_issue_6570_running_newer_run_wins_over_older_success_ended_later(reverse: bool) -> None:
+    old, new = _issue_6570_pair()
+    runs = [new, old] if reverse else [old, new]
+    assert ci.read(runs, ["check"], []).verdict == "pending"
+
+
+@pytest.mark.parametrize(("conclusion", "verdict"), [("failure", "check_failed"), ("success", "passed")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_issue_6570_newer_run_conclusion_is_read(conclusion: str, verdict: str, reverse: bool) -> None:
+    old, new = _issue_6570_pair("completed", conclusion)
+    runs = [new, old] if reverse else [old, new]
+    assert ci.read(runs, ["check"], []).verdict == verdict
+
+
+def test_latest_finished_run_without_start_is_ranked_by_its_end() -> None:
+    early = run("pytest", conclusion="failure", rid=2, started_at=None, completed_at="2026-11-12T13:00:00Z")
+    late = run("pytest", conclusion="success", rid=1)
+    assert ci.latest([late, early])[0].conclusion == "success"
+
+
 @pytest.mark.parametrize(
     ("name", "is_test"),
     [("pytest", True), ("pytest (0/2)", True), ("Python tests / pytest (1/2)", True), ("pytest-lint", False), ("lint", False)],
