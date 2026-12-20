@@ -104,8 +104,12 @@ def _suite_id(run: Mapping[str, Any]) -> Optional[int]:
 
 
 def _newness(run: dict, index: int) -> tuple:
-    """新しさ（大きいほど新しい）。時刻の無い実行（まだ始まっていない再実行）は最も新しい。"""
-    stamp = max(text_of(run["completed_at"]), text_of(run["started_at"]))
+    """新しさ（大きいほど新しい）。始まりの時刻で比べ、時刻の無い実行（まだ始まっていない再実行）は最も新しい。
+
+    終わりの時刻で比べると、動いている新しい実行が、その開始の後に終わった古い実行に負ける（#6570）。
+    始まりの時刻の無い終わった実行は、終わりの時刻で代える。
+    """
+    stamp = text_of(run["started_at"]) or text_of(run["completed_at"])
     return (0 if stamp else 1, stamp, int(run["id"]), index)
 
 
