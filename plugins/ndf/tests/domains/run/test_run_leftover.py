@@ -349,3 +349,21 @@ def test_承認の後に行うという追記があっても_設計の承認が�
     first.code, first.unmet = True, (DESIGN_LEFT, "作りの残りが未実装")
     machines("a", first)
     assert first.waited == [(7, [DESIGN])] and "close" not in first.calls
+
+
+# 設計の PR のマージの後の残り（devbasex/nd-factory#1589・#6670）。設計の承認は `設計の承認:` で始まらず、自身を待つ `after:` が続く
+INCIDENT_LEFT = (
+    "decide: 設計の承認（オーナー）。モックを見せたうえで、9 項目を承認する",
+    "after: o/r#7 の設計の承認の後に、子の Issue を起票する",
+)
+
+
+@pytest.mark.parametrize("own", [INCIDENT_LEFT[1], "after: #7"])
+def test_設計の承認_で始まらない残りも_PR_の_URL_の行で着手の条件に書き_自身を待つ_after_は書かずに残りの作業にする(
+    machines: Any, own: str
+) -> None:
+    first = Shared(machines.places["a"], [])
+    first.unmet = (INCIDENT_LEFT[0], own)  # AI はコードの作業が無いと回答した
+    data = machines("a", first)
+    assert data["status"] == flow.DONE and data[leftover.CODE] is True
+    assert first.waited == [(7, [DESIGN])]

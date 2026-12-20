@@ -128,12 +128,13 @@ def grounds(body: str, done: Mapping[str, str], pull: str) -> str:
 
 
 def _judgement(text: str) -> Optional[str]:
-    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認は書き方によらず 1 つ。当たらなければ None（#6524）。"""
+    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認は書き方によらず 1 つ。当たらなければ None（#6524）。
+    設計の承認かは、承認の質問を作る側と同じ `design_gate.asks` で見分ける（#6670）。"""
     text = _BOX.sub("", text.strip())
     if not text.startswith(_DECIDE):
         return None
     rest = text[len(_DECIDE) :].strip()
-    return design_gate.NAME if rest.startswith(design_gate.NAME) else _comparable(rest)
+    return design_gate.NAME if design_gate.asks(start_conditions.DECIDE, rest) else _comparable(rest)
 
 
 def _same_judgement(want: str, text: str) -> bool:
