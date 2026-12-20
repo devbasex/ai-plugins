@@ -15,7 +15,7 @@ from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import window
-from ndf.domains.run import detach, flow, on_github, report, spend
+from ndf.domains.run import detach, flow, on_github, report, spend, transient
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
@@ -106,10 +106,12 @@ def _relaunch_stop(jobs: Sequence[flow.Job], fields: Mapping[str, Any], mark: Op
 
 def _release_stop(exc: Exception, level: str, summary: str, fields: Mapping[str, Any]) -> int:
     """幅 `level` のリリースが終わらなかった結果を出す。版上げの PR の承認を待つもの（`release.ApprovalWaiting`）なら承認の材料と続け方、
-    ほかは失敗の理由。`fields` は結果に添える items・metrics・warnings、`summary` はマージした Issue の要約。"""
+    ほかは失敗の理由。`fields` は結果に添える items・metrics・warnings、`summary` はマージした Issue の要約。
+    やり直す回数を使い切った一時的な失敗は、停止理由を `transient` にする（`ndf supervisor` が流し直す。#6622）。"""
     if not hasattr(exc, "approval"):
         detail = f"{summary}が、リリースに失敗した: {exc}" if fields["items"] else f"リリースに失敗した: {exc}"
-        return result.emit(result.stopped(TOOL, "unknown", detail, **fields), columns=COLUMNS)
+        kind = "transient" if transient.is_transient(exc) else "unknown"
+        return result.emit(result.stopped(TOOL, kind, detail, **fields), columns=COLUMNS)
     fields["metrics"]["release"] = {"approval": exc.approval, **_gate_ask(window.RELEASE, exc.approval, f"ndf run --release {level}")}
     how = f"済んだ後に --release {level}" if on_github.KEY in exc.approval else f"利用者が承認した後にだけ --release {level} --approve"
     detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"

@@ -14,6 +14,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 失敗・止めた工程でも、そこまでに AI に掛かった使用量（`Failed.spent`）を記録へ足す（#6070）。使用量の項目は `charge` が書く。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
+一時的な失敗の見分けは版上げと同じ規則（`transient`。#6622）を使う。
 止まった時刻は記録の `stopped_at` に、止まりから再開までは `resumes` に残す（`--report` が中央値を出す。承認待ちは数えない。#6068）。
 失敗した工程の出力の末尾は記録の `outputs`（工程 → 末尾）に、次にその工程を行うまで残す（`ndf run --status <番号>` が読む。#5999）。
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
@@ -50,8 +51,6 @@ from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
 from ndf.adapters.git import Git, GitError
-from ndf.adapters.git_parse import is_passing
-from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.core import durable_calls, settings
 from ndf.domains.run import (
@@ -68,6 +67,7 @@ from ndf.domains.run import (
     spend,
     step_settings,
     stops,
+    transient,
     upgrade,
 )
 from ndf.domains.run.ai import Talked
@@ -85,7 +85,7 @@ CLOSED = "skipped_closed"
 # 人が `ndf run --stop` で止めた（失敗・異常終了の `stopped`・`lost` と見分ける。#5874）
 USER_STOP = halt.USER_STOP
 # 一時的な失敗の工程を行う回数の上限と間隔の、上限の設定の名前（#6068）
-TRANSIENT = "run.transient"
+TRANSIENT = transient.LIMIT
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 # 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
 PATCH = "run-relaunch"
@@ -461,7 +461,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
                 job.charge(failed.spent, failed.account)
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
-            raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=_is_transient(exc)) from exc
+            raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=transient.is_transient(exc)) from exc
 
     out = record.act(job, name, guarded)
     # 回復で戻す出力は落ちたプロセスが書いたものなので、進めるプロセスは今のものを残す（残さないと `--status` が lost と返す。#6353）
@@ -485,11 +485,6 @@ def _record_progress(job: Job) -> None:
         keep_lock(job)
     except GitError as exc:
         job.say(f"工程の進みを記録できない（次の動きで書き直す）: {exc}")
-
-
-def _is_transient(exc: Exception) -> bool:
-    """工程の例外が、間を置いてリトライすれば通りうる失敗か。"""
-    return exc.passing if isinstance(exc, GitHubError) else isinstance(exc, GitError) and is_passing(str(exc))
 
 
 def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:

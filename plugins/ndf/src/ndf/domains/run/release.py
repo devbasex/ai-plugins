@@ -5,6 +5,10 @@
 
 版上げは 1 つのリポジトリに同時に 1 つだけ走る。始めにマシン間のロック（`lock.hold_release`）を取り、取れなければ何もせずに止まる（#6015）。
 
+途中の一時的な失敗（GitHub の 5xx・通信の切れ・git の参照の更新のぶつかり。見分けは Issue の工程と同じ `transient`）は、上限の設定
+`run.transient` の回数と間隔で、ロックを持ったまま GitHub を読み直して続きからやり直す（`_on_transient`。#6622）。続きの位置は GitHub から
+読むので、書き込みの応答だけが失われても、同じバージョンを 2 度出さず、PR を 2 本作らず、承認を飛ばさない。回数を使い切れば最後の失敗を上げる。
+
 続きの位置は記録を持たずに GitHub から読む。同じコマンドを実行し直すと、次の順で決まる。
 
 1. 今のバージョンのバージョンアップの PR がマージ済みで Release がまだ無い → CD の待ちから
@@ -31,6 +35,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -38,6 +43,8 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional, TypeVar
+
+import tenacity
 
 from ndf.adapters import ci, git, github, github_merge
 from ndf.adapters.github_pulls import closing_keyword_issues, pull_url
@@ -47,7 +54,7 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, release_checks, report, step_settings, trackers
+from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, release_checks, report, step_settings, trackers, transient
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -87,15 +94,8 @@ class _Run:
     held: Optional[lock.Held]
 
     def keep_lock(self) -> None:
-        """版上げのロックの期限を延ばす。別のマシンに取り直されていれば、延ばせなければ、続けずに止まる。"""
-        if self.held is None:
-            return
-        try:
-            kept = self.held.keep()
-        except (lock.LockError, git.GitError) as exc:
-            raise ReleaseError(f"版上げのロックを延ばせないので進めない: {exc}") from exc
-        if not kept:
-            raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
+        """版上げのロックの期限を延ばす（`_extend_lock`）。"""
+        _extend_lock(self.held)
 
     @property
     def formats(self) -> names_decide.NameFormats:
@@ -111,7 +111,41 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
     `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。
     `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。"""
     with lock.hold_release(repo) as held:
-        return _release_locked(level, held, repo, runs, approve)
+        return _on_transient(held, lambda: _release_locked(level, held, repo, runs, approve))
+
+
+def _on_transient(held: lock.Held, call: Callable[[], T]) -> T:
+    """`call` を行い、一時的な失敗（`transient.is_transient`）なら上限の設定の間隔を置いてやり直す。承認の待ちとほかの失敗は、やり直さずに上げる。
+    待つたびに版上げのロックを延ばす。回数を使い切れば最後の失敗を上げる。"""
+
+    def nap(seconds: float) -> None:
+        time.sleep(seconds)
+        _extend_lock(held)
+
+    def told(state: tenacity.RetryCallState) -> None:
+        failed = state.outcome.exception() if state.outcome is not None else None
+        print(f"版上げの一時的な失敗なので、続きからやり直す（{state.attempt_number} 回目の失敗）: {failed!r}", file=sys.stderr, flush=True)
+
+    return tenacity.Retrying(
+        retry=tenacity.retry_if_exception(transient.is_transient),
+        stop=tenacity.stop_after_attempt(int(limits.value(transient.LIMIT, "attempts"))),
+        wait=tenacity.wait_fixed(limits.value(transient.LIMIT, "interval")),
+        sleep=nap,
+        before_sleep=told,
+        reraise=True,
+    )(call)
+
+
+def _extend_lock(held: Optional[lock.Held]) -> None:
+    """版上げのロック `held` の期限を延ばす（読むだけで None なら何もしない）。別のマシンに取り直されていれば、延ばせなければ、続けずに止まる。"""
+    if held is None:
+        return
+    try:
+        kept = held.keep()
+    except (lock.LockError, git.GitError) as exc:
+        raise ReleaseError(f"版上げのロックを延ばせないので進めない: {exc}") from exc
+    if not kept:
+        raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
 
 
 def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any]], approve: bool) -> dict:

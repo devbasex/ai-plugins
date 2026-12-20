@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import intake
-from ndf.domains.queue import answers, decisions, referee, run_progress, start_waits, trigger, verifications
+from ndf.domains.queue import answers, decisions, referee, release_run, run_progress, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -85,6 +85,7 @@ from ndf.domains.queue.shape import (
     PATROL,
     PEOPLE,
     RELEASE_HELD,
+    RELEASE_RETRY,
     RELEASE_RUN,
     RELEASE_STOP,
     RETRIED,
@@ -503,15 +504,22 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
 
 def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     """起動した版上げが終わっていれば結果を読み、承認待ちなら人への質問に、失敗なら理由つきで計画に残す。完了なら外す（#6010）。
+    一時的な失敗は、上限の設定の回数までは失敗として残さず、間を置いて同じ幅で流し直す（`release_run.next_retry`。#6622）。
 
     承認待ちと失敗では、前の判断が残した次の版上げも捨てる（同じ所で止まるだけなので、次の判断が決め直す）。"""
     if release_state(entry) != RUNNING or world.releasing(main):
         return
     got, level = world.release_result(main), entry[RELEASE_RUN]["level"]
+    retried, entry[RELEASE_RETRY] = entry.get(RELEASE_RETRY), None
     if got["state"] == DONE:
         entry[RELEASE_RUN] = None
         return
     entry["release"] = None
+    if got.pop(release_run.TRANSIENT, False):
+        entry[RELEASE_RETRY] = release_run.next_retry(retried, got["reason"], datetime.now(timezone.utc))
+        if entry[RELEASE_RETRY] is not None:  # 一時的な失敗は、間を置いて人の要望なしに流し直す（#6622）
+            entry[RELEASE_RUN], entry["release"] = None, level
+            return
     if got["state"] == WAITING and on_github.KEY in got["approval"]:
         got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
     elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）

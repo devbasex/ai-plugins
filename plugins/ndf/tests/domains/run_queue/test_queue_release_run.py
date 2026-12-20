@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import judge_materials, plan, release_run, settle_release, shape, status, wait
+from ndf.domains.queue import judge_materials, plan, release_run, settle_release, shape, starts, status, wait
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import on_github
 from strategy_fixture import section
@@ -379,3 +380,48 @@ def test_承認した版上げの続きを起動するまで_次の判断はほ�
     errors: list[str] = []
     settle_release.settle_release_answer(Fake([]), MAIN, entry, {"answer": answer(release="patch")}, [], errors)
     assert (entry, errors) == (before, [])
+
+
+TRANSIENT_FAILED = {"state": "failed", "reason": "リリースに失敗した: Service Unavailable", "transient": True}
+
+
+def test_issue_6622_一時的な失敗の版上げは間を置いて人の要望なしに流し直し_回数を使い切れば失敗として知らせる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = int(release_run.limits.value(release_run.RETRY_LIMIT, "attempts"))
+    world = Releasing([answer(release="patch"), *[answer() for _ in range(2 * attempts + 2)]], [TRANSIENT_FAILED])
+    plan.turn(tmp_path, world, [MAIN])
+    for count in range(1, attempts + 1):
+        state = _turn_with_wish(tmp_path, world, "#1 を先に")  # 版上げが一時的な失敗で終わった
+        entry = state["repos"][MAIN]
+        assert (entry["release_run"], entry["release"], entry[shape.RELEASE_RETRY]["count"]) == (None, "patch", count)
+        assert len(world.released()) == count  # 間隔が過ぎるまでは起動しない
+        later = datetime.fromisoformat(entry[shape.RELEASE_RETRY]["at"]) + timedelta(seconds=1)
+        with monkeypatch.context() as patched:
+            patched.setattr(starts, "datetime", _At(later))
+            plan.turn(tmp_path, world)  # 版上げを起動した周は休まずに終わる
+        assert len(world.released()) == count + 1 and world.released()[-1] == ("release", "patch")
+        world.results = [TRANSIENT_FAILED]
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    entry = state["repos"][MAIN]
+    assert (entry["release_run"]["state"], entry["release"], entry[shape.RELEASE_RETRY]) == ("failed", None, None)
+    assert [kind for kind, _text in world.notices] == ["release_failed"]  # 流し直す間は知らせず、使い切ったら 1 回だけ知らせる
+    assert "transient" not in entry["release_run"]
+
+
+def _At(now: datetime) -> type[datetime]:
+    """`datetime.now` が `now` を返す `datetime`。"""
+
+    class At(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            return now
+
+    return At
+
+
+def test_issue_6622_停止理由_transient_の版上げの結果だけを一時的な失敗と読む(tmp_path: Path) -> None:
+    for kind, transient in (("transient", True), ("unknown", False)):
+        got = {"status": "stopped", "summary": "落ちた", "metrics": {}, "cause": {"kind": kind}}
+        (tmp_path / release_run.OUT).write_text(json.dumps(got) + "\n", encoding="utf-8")
+        assert release_run.ended_release(tmp_path).get(release_run.TRANSIENT, False) is transient
