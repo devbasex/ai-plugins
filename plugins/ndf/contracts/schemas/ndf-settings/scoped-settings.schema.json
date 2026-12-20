@@ -321,19 +321,17 @@
       "additionalProperties": false,
       "description": "ndf verify（マージ後に残る確かめを環境ごとにまとめて流す）の設定",
       "properties": {
-        "slots": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 1,
-          "description": "queue.concurrency の上限の中で、確かめの残りがある間は新しい Issue より先に確かめに回す数（下限）。新しい Issue で埋まらなかった空きは、この数を超えて確かめに回す（環境の parallel は守る）。0 なら確かめを流さない。queue.concurrency 以上の値は queue.concurrency より 1 小さい数として使う",
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない",
           "x-ndf": {
             "scopes": [
               "pc"
             ],
-            "unit": "件",
             "applies": "now",
-            "since": "12.4.11",
-            "description_en": "Minimum slots within queue.concurrency given to verification runs ahead of new issues while verifications remain; free slots left after new issues also go to verification (within each environment's parallel)"
+            "since": "12.4.31",
+            "description_en": "Whether ndf supervisor runs the verification cycle; verification issues wait in the same queue as other issues"
           }
         },
         "environments": {
@@ -628,7 +626,7 @@
     },
     {
       "by": "ndf supervisor",
-      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめのスロットと環境（verify.*）を読むとき"
+      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき"
     },
     {
       "by": "ndf run",

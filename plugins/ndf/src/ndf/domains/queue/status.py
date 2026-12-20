@@ -13,7 +13,9 @@
 `ndf ask` の質問を指す asking の行（決めることの質問・検証リクエスト）は、その ID を `asks` に持つ（#6475）。
 オーガナイザーの受け付けにある質問は `asks` に持たず、捌くのを待つ数を `metrics.intake` に出す（#6518）。
 棚卸しは、待たせている・流しているものと最後に終わったものの結果（直した件数・閉じた件数・人の判断待ち）を `stocktake` の項目に出す（#6439）。
-残りにコードの作業がある `partial` で終わり、まだ流し直していない Issue は、終わったでなく続きがある（`continues`。reason は残りの件数）として出す（#6608）。"""
+残りにコードの作業がある `partial` で終わり、まだ流し直していない Issue は、終わったでなく続きがある（`continues`。reason は残りの件数）として出す（#6608）。
+計画が起票した確かめの Issue も待機中（`queued`）として `position` 付きで出し、同じ環境の確かめが `parallel` に達して始められなければ、
+`waits` に環境の待ち（`environment`）を出す（#6624）。"""
 
 from __future__ import annotations
 
@@ -86,11 +88,13 @@ AUTH_STOPPED = "auth_stopped"
 # 承認を待つが、PR の先頭・CI・衝突が揃うまで問わない項目の result（#6399）
 APPROVAL_HELD = "approval_held"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない
-STATE_FORMAT = 1
+STATE_FORMAT = 2  # 2: 確かめのスロットの metrics.verify_slots をやめた（#6624）
 # 窓口の会話に計画の見張りが付かないことの 1 文（#6506）
 NO_WATCH = "窓口の会話（{session}）には起床の hook の登録が無いので、会話が止まっても計画の見張り（ndf supervisor --wait）は付かない"
 # 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
 SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
+# 待っている理由の種類: 確かめの Issue の環境が、同じ環境を同時に使う数（`parallel`）に達している（#6624）
+ENVIRONMENT = "environment"
 # 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
 WAITING_ON = "waiting_on"
 # blocked by でキューに入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
@@ -161,6 +165,8 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str]) -
     waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f["blocked_by"] for f in entry[FACTS] if f["issue"] == number), [])})
+    if (busy := verify_cycle.busy_environment(entry, number)) is not None:
+        waits.append({"kind": ENVIRONMENT, "environment": busy})
     return waits or [{"kind": SLOT}]
 
 
@@ -394,8 +400,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "cycle": state["cycle"],
         concurrency.LIMIT: concurrency.saved_limit(env) or state.get(concurrency.LIMIT),
         "running": slots_used({"repos": entries}),
-        # 確かめのスロットの設定の値・AI のステップの ndf verify の数・待つステップの ndf verify の数（#6386）
-        "verify_slots": max((int(verify_cycle.verify_of(e)["slots"]) for e in entries.values()), default=0),
+        # AI のステップの ndf verify の数・待つステップの ndf verify の数（#6386）
         "verifying": sum(verifying(e) for e in entries.values()),
         "verify_waiting": sum(verify_cycle.verify_waiting_count(e) for e in entries.values()),
         "repos": [

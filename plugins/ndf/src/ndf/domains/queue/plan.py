@@ -48,6 +48,7 @@ from ndf.domains.queue import (
     discover,
     events,
     priority,
+    queue_order,
     release_answer,
     stocktake,
     trigger,
@@ -63,6 +64,7 @@ from ndf.domains.queue.shape import (
     AGAIN,
     DISCOVER_RANKS,
     NEWER_VERSION,
+    ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
     PATROL,
     RELEASE_ANSWER,
     RELEASE_ASK,
@@ -197,13 +199,17 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb(state: dict[str, Any], message: Any) -> None:
-    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答は判断を通さずにその場で書く（#6399）。
-    ほか（中断・再開）は休みを終えるだけ。
+    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答と人が決めた並び順は判断を通さずに
+    その場で書く（#6399・#6624）。ほか（中断・再開）は休みを終えるだけ。
 
     要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
-    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, answers.ANSWER):
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, ORDER, answers.ANSWER):
         return
     main = str(message["repo"])
+    if message["kind"] == ORDER:
+        if main in state["repos"]:  # 送る前にコマンドが確かめている。送った後に外したリポジトリには当てはめない
+            queue_order.set_order(state["repos"][main], [int(n) for n in message["issues"]])
+        return
     if message["kind"] == answers.ANSWER:
         why = "計画に無い" if main not in state["repos"] else answers.record_answer(state["repos"][main], message)
         if why is not None:  # 送る前にコマンドが確かめているので、送った後に待ちが変わったときだけ

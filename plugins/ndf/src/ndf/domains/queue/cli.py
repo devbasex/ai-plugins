@@ -6,6 +6,7 @@
     ndf supervisor --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf supervisor --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
     ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
+    ndf supervisor --order "<番号の並び>"                               # 打った所のリポジトリの待機中の並び順を決める（判断の AI を通さない）
     ndf supervisor --approve <番号|release> --head <コミット>             # 承認を待つ Issue か版上げの PR を承認する（判断の AI を通さない）
     ndf supervisor --reject <番号|release> --head <コミット> --reason <理由>  # 却下する
     ndf supervisor --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
@@ -34,6 +35,9 @@
 `--approve`・`--reject` は承認の回答を、対象と問うた材料の先頭（`approval.head`）と一緒に受け、判断の AI を通さずに計画へ書く（`answers`。#6399）。
 先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。窓口が画面のとき、画面の会話の AI
 （オーガナイザー）からの `--approve` は受けない（承認は画面の人が打つ。#6518）。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
+`--order` は打った所のリポジトリの待機中の並び順を番号の並び（例 `"1576 1542 1601"`）で受け、判断の AI を通さずに計画へ書く（`queue_order`。#6624）。
+渡した Issue が今のキューで占める位置に渡した順で入れ直し、渡した後に始まった・外れた Issue は無視し、足された Issue は位置を保って残す。
+結果の `metrics.queue` は当てはめた後の今の並び。人が並べた Issue どうしの前後は、次の判断で AI が崩さない。後から `--ask` で順を頼めば、新しい方に従う。
 `--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
 判断の後、要望ごとの反映・断りと理由を `--wait` の事象（`kind` が `wish`）と `--status` の `judgments` の `wishes` に出す（`wish_runs`。#6486）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
@@ -56,6 +60,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -63,7 +68,21 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.domains.ask import intake
-from ndf.domains.queue import answers, concurrency, pause, plan, priority, runner, scope, status, stocktake_run, stop, wait, wish_runs
+from ndf.domains.queue import (
+    answers,
+    concurrency,
+    pause,
+    plan,
+    priority,
+    queue_order,
+    runner,
+    scope,
+    status,
+    stocktake_run,
+    stop,
+    wait,
+    wish_runs,
+)
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record
@@ -73,7 +92,13 @@ TOOL = cli.tool_of(__name__)
 
 
 def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
-    """承認の回答の引数（#6399）。`one` は一緒に渡せない操作の組。"""
+    """人が判断の AI を通さずに計画へ書く引数（承認の回答。#6399・待機中の並び順。#6624）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        "--order",
+        metavar="番号の並び",
+        help='打った所のリポジトリの待機中の並び順を、Issue の番号の並び（例 "1576 1542 1601"）で決める。判断の AI を通さずに計画へ書き、'
+        "結果に当てはめた後の並びを返す。今のキューに無い番号は無視する",
+    )
     one.add_argument(
         APPROVE_OPTION,
         type=_answer_target,
@@ -185,7 +210,7 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    others = (args.ask, args.approve, args.reject)
+    others = (args.ask, args.order, args.approve, args.reject)
     if adding and (any(o is not None for o in others) or any((args.status, args.wait, args.pause, args.stop, args.leave))):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
@@ -242,6 +267,26 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
         return _report_unsent(folder, "送る")
     summary = f"要望を {sent} へ送った。次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, warnings=warnings))
+
+
+def _send_order(folder: Path, main: Path, text: str) -> int:
+    """人が決めた待機中の並び順を回っている周へ送り、当てはめた後の今の並びを返す（#6624）。"""
+    given = [int(n) for n in re.findall(r"\d+", text)]
+    if not given:
+        return result.emit(result.stopped(TOOL, "invalid", f"並び順に Issue の番号が無い: {text}"))
+    found = plan.last_cycle(folder)
+    entry = found.data["repos"].get(str(main)) if found is not None and found.data else None
+    if entry is None:
+        return result.emit(result.stopped(TOOL, "precondition", f"計画に {main} が無い。ndf supervisor で加えてから並べる"))
+    sent = runner.send_or_wait(folder, {"kind": plan.ORDER, "repo": str(main), "issues": given})
+    if sent is None:
+        return _report_unsent(folder, "並べる")
+    queue = queue_order.apply_order(entry["queue"], given)
+    ignored = [n for n in dict.fromkeys(given) if n not in queue]
+    summary = f"待機中の並び順を {sent} へ送った。判断を待たずに当てはめる。今の並び: {' '.join(f'#{n}' for n in queue) or '（空）'}"
+    if ignored:
+        summary += f"。今のキューに無いので無視した: {' '.join(f'#{n}' for n in ignored)}"
+    return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent, "queue": queue, "ignored": ignored}))
 
 
 def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
@@ -397,6 +442,8 @@ def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Opti
         return _wait_and_report(folder, args.after)
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask)
+    if args.order is not None:
+        return _send_order(folder, main_dir, args.order)
     if args.approve is not None or args.reject is not None:
         return _send_answer(folder, main_dir, args)
     if args.pause:
