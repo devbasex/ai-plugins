@@ -64,6 +64,8 @@ VERSIONED, RELEASE_PR = "versioned", "release_pr"
 BASE_RED = "base_red"
 # `BASE_RED` の値の、直す Issue の `ndf run` が終わってもこのコミットの同じチェックが落ちたままか。真の間は続けて流し直さない（#6099）
 FIX_ENDED = "fix_ended"
+# `BASE_RED` の値の、ジョブの準備だけで落ちたこのコミットの落ちたジョブを流し直した回数。流し直していなければ項目が無い（#6660）
+RERUNS = "reruns"
 # 計画のリポジトリの、デフォルトブランチの先頭でマージを止めないチェック（必須でない・定期実行）が落ちている間の値（コミット・落ちたチェック・
 # 起票した Issue）の項目。同じ失敗を起票し直さないために持つ（#6094）
 BASE_LOOSE = "base_loose"

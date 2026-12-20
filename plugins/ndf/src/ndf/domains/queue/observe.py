@@ -5,6 +5,8 @@
 デフォルトブランチの最新のコミットの CI が落ちている間は（`queue_guard`。周の休みの間も読み直す）、直す Issue のほかの `ndf run` の
 マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）をキューの先頭に入れ、バージョンを出さない。
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
+落ちたジョブがすべてジョブの準備（ランナーの用意・イメージの取得）で落ちていれば、直す Issue を流す前に上限の回数まで AI を使わずに
+流し直し、終わるまでマージを止めておく（`_rerun_setup`。#6660）。
 止めるのは定期実行（schedule）でない必須のチェックが落ちたときだけで、ほかの落ちたチェックは開いた Issue にするだけにする（`base_loose`）。
 直す Issue が閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く。開けなければ流さない（#6094）。
 
@@ -90,6 +92,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RETRY,
     RELEASE_RUN,
     RELEASE_STOP,
+    RERUNS,
     RETRIED,
     RUNNING,
     SLOT_WANTED,
@@ -113,6 +116,7 @@ from ndf.domains.queue.shape import (
     shown_issues,
     waiting_issues,
 )
+from ndf.domains.run.ci_rerun import LIMIT as RERUN_LIMIT
 from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks
 
 if TYPE_CHECKING:
@@ -485,9 +489,11 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
         return
     _note_loose(world, main, entry, red)
     if red is None or not red["failed"]:
-        if entry[BASE_RED] is not None:
+        if entry[BASE_RED] is not None and not _rerunning(world, main, entry):
             world.lift_merges(main)
             entry[BASE_RED] = None
+        return
+    if _rerun_setup(world, main, entry, red):  # ジョブの準備だけで落ちたなら、AI を起動せずに流し直す（#6660）
         return
     before = entry[BASE_RED]
     fix = _open_fix(world, main, entry, red)
@@ -498,6 +504,36 @@ def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[BASE_RED][FIX_ENDED] = True
     world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
     put_fix_first(entry)
+
+
+def _rerun_setup(world: World, main: str, entry: dict[str, Any], red: Mapping[str, Any]) -> bool:
+    """落ちた必須のチェックがジョブの準備だけで落ちていれば、同じコミットで上限の設定 `run.ci-rerun` の回数まで AI を使わずに流し直し、
+    マージを止めて真を返す（直す Issue を流さない。#6660）。テストのステップの失敗・上限を超えた・読めないなら何もせず偽（直す Issue を流す）。"""
+    before = entry[BASE_RED]
+    done = before[RERUNS] if before is not None and before["commit"] == red["commit"] and RERUNS in before else 0
+    if done >= int(limits.value(RERUN_LIMIT, "attempts")):
+        return False
+    try:
+        sent = world.rerun_setup(main, red["commit"], red["failed"])
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 流し直せなければ、今までどおり直す Issue を流す
+        print(f"{main} のデフォルトブランチの落ちたジョブを流し直せない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return False
+    if sent is False:
+        return False
+    entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix_of(entry), RERUNS: done + 1 if sent else done}
+    names = ", ".join(red["failed"])
+    world.hold_merges(main, fix_of(entry), f"デフォルトブランチ {red['branch']} の CI がジョブの準備で落ちたので流し直している（{names}）")
+    return True
+
+
+def _rerunning(world: World, main: str, entry: Mapping[str, Any]) -> bool:
+    """流し直した CI がまだ終わっていないか（終わるまでマージの止めを外さない）。読めなければ偽（止めを外し、落ちていれば次の読み直しで止め直す）。"""
+    if RERUNS not in entry[BASE_RED]:
+        return False
+    try:
+        return not world.base_settled(main)
+    except Exception:  # noqa: BLE001, NDF401 外部コマンド: 読めなければ止めを外し、落ちていれば次の間隔で止め直す
+        return False
 
 
 def read_usage(world: World) -> list[dict[str, Any]]:
