@@ -634,6 +634,14 @@
             ],
             "description": "5 時間の窓のリセットの時刻（ISO 8601、UTC。account list。窓が無い・過ぎた・取れなかった行は null）"
           },
+          "training": {
+            "type": ["boolean", "null"],
+            "description": "学習の設定（account list。打った時点で確かめた値。真は On、偽は Off、null は確かめられない）"
+          },
+          "training_reason": {
+            "type": "string",
+            "description": "学習の設定を読んだ場所か、確かめられない理由（account list）"
+          },
           "seven_day_resets_at": {
             "type": [
               "string",

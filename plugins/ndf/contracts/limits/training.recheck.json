@@ -1,0 +1,7 @@
+{
+  "summary": "hook が起動した学習の設定の確かめで、期限内の Off の記録を残せなかったとき（通信の失敗・トークンの期限切れ・Off にできない）に、次に確かめるまでの間隔",
+  "seconds": 600,
+  "read_by": [
+    "ndf.domains.hooks.training_watch"
+  ]
+}

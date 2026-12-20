@@ -76,12 +76,12 @@ def prune(state_dir: Path, days: float, now: Optional[datetime] = None) -> int:
     return removed
 
 
-# 状態の保存先のうち、SessionStart で古いファイルを消す保存先（注入のバックアップ・セッションの数え手・送信待ち）と名前の形
-_AGED = (("notes", "*.md"), ("sessions", "*.json"), ("outbox", "*/*.json"))
+# 状態の保存先のうち、SessionStart で古いファイルを消す保存先（注入のバックアップ・セッションの数え手・送信待ち・学習の設定の見張りの記録）と名前の形
+_AGED = (("notes", "*.md"), ("sessions", "*.json"), ("outbox", "*/*.json"), ("training", "*.json"))
 
 
 def prune_state(state_dir: Path, days: float, now: Optional[float] = None) -> int:
-    """注入のバックアップ・セッションの数え手・送信待ちのうち、`days` 日より前から更新の無いファイルを消し、消した数を返す。
+    """注入のバックアップ・セッションの数え手・送信待ち・学習の設定の見張りの記録のうち、`days` 日より前から更新の無いファイルを消し、消した数を返す。
 
     SessionStart のエントリポイントだけが呼ぶ。錠のファイル（`.` で始まる名前）は消さない。
     """

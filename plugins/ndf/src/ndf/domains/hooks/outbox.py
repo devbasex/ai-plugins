@@ -117,14 +117,18 @@ def kick(state_dir: Path, env: Mapping[str, str]) -> bool:
     """送信先の送り手を切り離して起動する。走っていれば起動しない。起動したら真。"""
     if sender_alive(outbox_dir(state_dir, env)):
         return False
-    child_env = {**env, "PYTHONPATH": str(tables.PLUGIN_ROOT / "src")}
+    start_module(SENDER_MODULE, str(state_dir), env, tables.PLUGIN_ROOT)
+    return True
+
+
+def start_module(module: str, arg: str, env: Mapping[str, str], cwd: Optional[Path] = None) -> None:
+    """NDF のモジュール `module` の `main([arg])` を切り離して起動する（待たない）。`cwd` を省けば今の作業ディレクトリのまま。"""
     subprocess.Popen(
-        [sys.executable, "-P", "-m", SENDER_MODULE, str(state_dir)],
+        [sys.executable, "-P", "-c", f"import sys; from {module} import main; sys.exit(main(sys.argv[1:]))", arg],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
-        env=child_env,
-        cwd=str(tables.PLUGIN_ROOT),
+        env={**env, "PYTHONPATH": str(tables.PLUGIN_ROOT / "src")},
+        cwd=cwd,
     )
-    return True

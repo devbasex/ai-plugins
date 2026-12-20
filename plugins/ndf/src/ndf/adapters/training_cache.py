@@ -33,7 +33,10 @@ from typing import NamedTuple, Optional
 from filelock import FileLock
 
 from ndf import identity
-from ndf.adapters import keychain
+from ndf.adapters import keychain, login_files
+
+# ログインの記録の名前と読み方は login_files が持つ。既存の呼び出し元のために名前を再輸出する
+from ndf.adapters.login_files import CLAUDE_STATE as CLAUDE_STATE, home_of as _home, read_object as _read_json
 from ndf.adapters.run_log import record
 from ndf.contracts import facts, limits
 from ndf.contracts.result import UNSUPPORTED
@@ -58,8 +61,6 @@ CLAUDE_FOREIGN_AUTH = (
 CLAUDE_CLOUD_AUTH = tuple(
     str(facts.row("env", name)["id"]) for name in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 )
-# claude のログインのアカウントの記録（設定の保存先の外のホーム、または CLAUDE_CONFIG_DIR の下）
-CLAUDE_STATE = ".claude.json"
 # NDF が従量の接続と API キーの子へ入れる、親の接続の識別
 PIN_ENV = str(facts.row("env", "NDF_RELAY_PIN")["id"])
 # claude の OAuth の認証情報（設定の保存先の下。macOS ではキーチェーンの保存先ごとの項目か既定の項目）
@@ -130,20 +131,7 @@ def off_by_hand(runtime: str) -> str:
     return f"手で Off にする場所: {manual_off(runtime)}。Off にした後に `{CHECK_COMMAND} --runtime {runtime}` で確かめ直す"
 
 
-def _read_json(path: Path) -> Optional[dict]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 無いか壊れていれば無いとして扱う
-        return None
-    return data if isinstance(data, dict) else None
-
-
 # ---------------------------------------------------------------- 認証の文脈
-
-
-def _home(env: Mapping[str, str]) -> Path:
-    home = env.get("HOME")
-    return Path(home) if home else Path.home()
 
 
 def _keychain_oauth() -> Optional[dict]:
@@ -205,26 +193,22 @@ def _claude_context(env: Mapping[str, str]) -> dict[str, object]:
     key = api_key_child(env)
     if key is not None:  # 共有の設定ディレクトリのログインの記録と取り違えない
         return {"api_key": key}
-    conf = env.get("CLAUDE_CONFIG_DIR")
-    state = _read_json(Path(conf) / CLAUDE_STATE if conf else _home(env) / CLAUDE_STATE) or {}  # noqa: NDF501 ファイル: 無いか壊れていればアカウントは無い
-    account = state.get("oauthAccount")
+    login = login_files.claude_login(env)
     entry = None if env.get(CLAUDE_TOKEN_ENV) else claude_oauth_entry(env)
     return {
-        "config_dir": conf or str(_home(env) / ".claude"),
-        "account": account.get("accountUuid") if isinstance(account, dict) else None,
+        "config_dir": login.folder,
+        "account": login.account,
         "credential": entry.get("accessToken") if entry is not None else None,
         "env": {name: env.get(name) for name in (CLAUDE_TOKEN_ENV, *CLAUDE_FOREIGN_AUTH)},
     }
 
 
 def _codex_context(env: Mapping[str, str]) -> dict[str, object]:
-    home = env.get("CODEX_HOME") or str(_home(env) / ".codex")
-    auth = _read_json(Path(home) / "auth.json") or {}  # noqa: NDF501 ファイル: 無いか壊れていればログインは無い
-    tokens = auth.get("tokens") if isinstance(auth.get("tokens"), dict) else {}
+    login = login_files.codex_login(env)
     return {
-        "codex_home": home,
-        "auth_mode": auth.get("auth_mode"),
-        "account": tokens.get("account_id"),
+        "codex_home": login.folder,
+        "auth_mode": login.mode,
+        "account": login.account,
         "env": {name: env.get(name) for name in CODEX_FOREIGN_AUTH},
     }
 
@@ -484,3 +468,12 @@ def refusal(runtime: str, now: Optional[float] = None, env: Optional[Mapping[str
     if why is not None:
         record("training", runtime=runtime, state=REFUSED)
     return why
+
+
+def valid_until(runtime: str, now: float, env: Mapping[str, str]) -> Optional[float]:
+    """`runtime` の記録が、期限内の学習に使わない設定で `env` の文脈のものなら、その期限の時刻。そうでなければ None（#6584）。"""
+    if verdict(runtime, now, env).why is not None:
+        return None
+    cache = _read_json(cache_path())
+    checked_at = None if cache is None else _checked_at(cache.get(runtime))
+    return None if checked_at is None else checked_at + limits.seconds(VALID_POLICY)

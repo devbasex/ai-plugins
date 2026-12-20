@@ -12,6 +12,7 @@ import signal
 import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,8 +20,8 @@ import httpcore
 import httpx
 import pytest
 
-from ndf.adapters import claude_usage
-from ndf.domains.relay import account_fresh, accounts, cli, cli_account, launch_target
+from ndf.adapters import claude_usage, training
+from ndf.domains.relay import account_fresh, account_training, accounts, cli, cli_account, launch_target
 from ndf.domains.relay import account_registry as reg
 
 NOW = 1_795_000_000.0
@@ -29,6 +30,8 @@ WEEK = NOW + 5 * 86400
 ACCESS = "fake-access-u5215-list"
 REFRESH = "fake-refresh-u5215-list"
 TOKEN_BODY = {"access_token": "fake-new-access-u5215-list", "expires_in": 3600, "refresh_token": "fake-new-refresh-u5215-list"}
+
+WITH_TRAINING = account_training.with_training
 
 
 def _iso(t: float) -> str:
@@ -61,14 +64,19 @@ class _Api(httpx.BaseTransport):
         self.usage = usage or {}
         self.token, self.on_post = token, on_post
         self.gets: list[str] = []
+        self.grove: dict[str, tuple[int, object]] = {}  # アクセストークン → 学習の設定の応答（既定は Off）
+        self.training: list[tuple[str, str]] = []  # 学習の設定への (メソッド, アクセストークン)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         trace = request.extensions.get("trace")
         if trace is not None:
             trace("http11.send_request_headers.started", {"request": httpcore.Request(request.method.encode(), str(request.url))})
             trace("http11.send_request_headers.complete", {"return_value": None})
-        if request.method == "GET" and str(request.url) == claude_usage.USAGE_URL:
-            who = request.headers.get("authorization", "").removeprefix("Bearer ")
+        who = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if str(request.url) == training.CLAUDE_URL:
+            self.training.append((request.method, who))
+            status, body = self.grove.get(who, (200, {"grove_enabled": False}))
+        elif request.method == "GET" and str(request.url) == claude_usage.USAGE_URL:
             self.gets.append(who)
             status, body = self.usage.get(who, (200, _usage_body()))
         elif request.method == "POST" and str(request.url) == claude_usage.TOKEN_URL:
@@ -128,11 +136,22 @@ def _install(monkeypatch, api: _Api, clock: _Clock, mono: _Clock, runner: accoun
         start=lambda job: job(), take=lambda q, left: account_fresh._next_result(q, 0), monotonic=mono
     )
     monkeypatch.setattr(cli_account, "time", SimpleNamespace(time=clock, monotonic=mono))
+    _route_training(monkeypatch, api)
     monkeypatch.setattr(
         account_fresh,
         "fetch_fresh_all",
         lambda store, generations, since, deadline: real(store, generations, since, deadline, accounts.FetchOptions(api, clock), runner),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_training(monkeypatch):
+    """`_install` を呼ばないテストの一覧も、本物の学習の設定へ通信しない。"""
+    _route_training(monkeypatch, _Api())
+
+
+def _route_training(monkeypatch, api: _Api) -> None:
+    monkeypatch.setattr(account_training, "with_training", partial(WITH_TRAINING, transport=api))
 
 
 def _list(capsys, last_result) -> dict:
@@ -230,6 +249,64 @@ def test_c3_an_empty_access_token_with_a_usable_refresh_token_stays_temporary(wo
     assert (
         reg.load(world["store"], "work1").needs_relogin is False and "warnings" not in got
     )  # 直し方の行が無い（空の一覧は結果に載らない）
+
+
+# ---------------------------------------------------------------- 学習の設定（#6584）
+
+
+def test_list_shows_the_training_setting_read_on_every_call(world, monkeypatch, capsys, last_result):
+    for name in ("off", "on", "fails"):
+        _add(world, name)
+    _add(world, "stale", expires=NOW - 60)  # 期限切れ。使用率の取得が更新した後のトークンで確かめる
+    _add(world, "ended", needs_relogin=True)
+    api = _Api()
+    api.grove = {"tok-on": (200, {"grove_enabled": True}), "tok-fails": (500, {})}
+    _install(monkeypatch, api, _Clock(NOW + 1), _Clock(985.0))
+    before = training.save([training.Reading("claude", False, "今のアカウントの記録")], NOW).read_bytes()
+
+    got = _list(capsys, last_result)
+
+    by = _by(got)
+    assert {n: r["training"] for n, r in by.items()} == {"off": False, "on": True, "fails": None, "stale": False, "ended": None}
+    assert by["fails"]["training_reason"] == "HTTP 500" and "ログインが切れている" in by["ended"]["training_reason"]
+    assert by["fails"]["five_hour"] == 40.0 and by["fails"]["state"] == "使える"  # 確かめられなくても使用率は出る
+    # On でも書き換えず、記録も変えない
+    assert sorted(api.training) == [("GET", t) for t in sorted(["tok-off", "tok-on", "tok-fails", "fake-new-access-u5215-list"])]
+    assert training.cache_path().read_bytes() == before
+    text = json.dumps(got)
+    assert "tok-" not in text and "fake-new-access" not in text
+    _list(capsys, last_result)
+    assert len(api.training) == 8  # 打つたびに確かめる
+
+
+def test_list_keeps_the_other_rows_when_one_check_breaks(world, monkeypatch, capsys, last_result):
+    _add(world, "good")
+    _add(world, "odd", oauth=_oauth("tok-日本語"))  # 見出しへ載せられないトークン
+    _install(monkeypatch, _Api(), _Clock(NOW + 1), _Clock(985.0))
+
+    got = _list(capsys, last_result)
+
+    by = _by(got)
+    assert by["good"]["training"] is False and by["odd"]["training"] is None
+    assert "日本語" not in json.dumps(got, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("fallback", "expected"),
+    [("CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1", False), ("ANTHROPIC_AUTH_TOKEN=sk-fake-metered", None), ("AWS_REGION=x", None)],
+)
+def test_list_judges_the_metered_and_key_rows_without_sending(world, monkeypatch, capsys, last_result, fallback, expected):
+    reg.make_store(world["store"])
+    reg.write(reg.book_path(world["store"]), {"version": 1, "use": "off", "keys": {"k1": {"key": "sk-fake", "account": "x"}}})
+    monkeypatch.setenv("NDF_SUPERVISE_CLAUDE_FALLBACK", fallback)
+    api = _Api()
+    _install(monkeypatch, api, _Clock(NOW + 1), _Clock(985.0))
+
+    got = _list(capsys, last_result)
+
+    by = _by(got)
+    assert by["k1"]["training"] is False and by[reg.METERED]["training"] is expected
+    assert api.training == [] and "sk-fake" not in json.dumps(got)
 
 
 # ---------------------------------------------------------------- 一覧のそのほかの行

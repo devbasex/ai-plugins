@@ -1,6 +1,4 @@
-"""送信待ちの送り手（docs/ndf/detail/hooks.md の「決めたことと理由」）。hook のエントリポイントが `outbox.kick` で切り離して起動する。
-
-    python -P -m ndf.domains.hooks.sender <状態の保存先>
+"""送信待ちの送り手（docs/ndf/detail/hooks.md の「決めたことと理由」）。hook のエントリポイントが `outbox.kick` で切り離して起動する（引数は状態の保存先）。
 
 自分の送信先（`SLACK_BOT_TOKEN` と `SLACK_CHANNEL_ID`）の保存先の錠を取り、送信待ちのファイルを古い順に読んで
 Slack へ送る（送信先が無ければ送らずに消す）。錠を取れなければ別の送り手が走っているので送らずに終わる。
@@ -13,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any, Optional, Set
 
@@ -80,7 +77,3 @@ def run(state_dir: Path, environ: Any) -> int:
 def main(argv: list[str]) -> int:
     run(Path(argv[0]), os.environ)
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

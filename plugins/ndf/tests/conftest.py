@@ -52,6 +52,7 @@ from ndf import cli
 from ndf.checks import spec_model
 from ndf.contracts import result as result_contract
 from ndf.core import store_relocate
+from ndf.domains.hooks import training_watch
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -72,6 +73,14 @@ def _real_records_stay(monkeypatch):
     pending = store_relocate.pending
     inside = Path(tempfile.gettempdir()).resolve()
     monkeypatch.setattr(store_relocate, "pending", lambda legacy: legacy.resolve().is_relative_to(inside) and pending(legacy))
+
+
+@pytest.fixture(autouse=True)
+def training_checks(monkeypatch) -> list[str]:
+    """hook が起動する学習の設定の確かめ（#6584）を、起動せずに担当の名前だけ残す（テストから本物のアカウントへ通信しない）。"""
+    started: list[str] = []
+    monkeypatch.setattr(training_watch, "start_check", lambda runtime, env: started.append(runtime))
+    return started
 
 
 def pytest_configure(config: pytest.Config) -> None:
