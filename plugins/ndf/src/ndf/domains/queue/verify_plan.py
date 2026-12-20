@@ -9,6 +9,8 @@ docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と待機
   「手段が足りない」の仕分けだけは、その環境の設定の値のハッシュ値を添えて残し、値が変わったら（無かった環境ができたときを含む）仕分け直す（#6619）
 - まとめる: 「確かめられる」行を環境ごとに 1 つの確かめの Issue にまとめる
 - 起票する: 環境ごとの確かめの Issue（ラベル `ndf: verify`）の本文に、環境の名前と確かめる行（元の Issue の番号と行の文）を書き、`ndf verify` が読む
+- 手段を待つ: 環境の設定の `needs_env`（届く手段に要る環境変数の名前）が 1 つでも渡っていない環境の行は、仕分けも起票もせずに待たせ、
+  渡った後の周で流す（`missing_env`。値は読まず、名前の有無だけを見る。#6665）
 - 選ぶ: 確かめの Issue は待機中のキューに入り、ほかの Issue と同じくキューの順に流れる（別枠と下限は持たない。#6624）。
   違う環境は並列に、同じ環境は `parallel` を超えない数まで流す
 """
@@ -39,6 +41,21 @@ _ROW = re.compile(r"^\s*-\s+#(\d+):\s+(.*\S)\s*$")
 def configured(found: settings.Settings) -> tuple[bool, dict[str, Any]]:
     """設定の、確かめを流すかと環境。読めなければ `settings.SettingsError`（既定へ倒さない）。"""
     return bool(found.resolve(ENABLED_KEY).value), dict(found.resolve(ENVIRONMENTS_KEY).value)
+
+
+def missing_env(environments: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, list[str]]:
+    """環境の名前 → 設定の `needs_env` のうち `environ` に無いか空の環境変数の名前（足りない環境だけ）。値は返さない。"""
+    out = {}
+    for name, found in environments.items():
+        lacking = [v for v in (found["needs_env"] if "needs_env" in found else []) if not environ.get(v)]
+        if lacking:
+            out[name] = lacking
+    return out
+
+
+def missing_env_reason(names: Sequence[str]) -> str:
+    """足りない環境変数 `names` で手段が無いことの理由の文。"""
+    return f"手段が無い（足りない環境変数: {', '.join(names)}）"
 
 
 def line_key(row: Mapping[str, Any]) -> str:

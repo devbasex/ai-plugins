@@ -19,6 +19,7 @@ AI のステップの回答は、そのステップを終えたその時に元�
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from collections import Counter
@@ -181,12 +182,15 @@ def _environment_about(environment: str) -> Mapping[str, Any]:
 @durable.step
 def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """手順を AI に作らせ、スクリプトの決まりで直す。手順（`steps`）と、手順を作れなかった理由（`reason`。作れたら None）を返す。
-    設定に無い環境・AI が失敗したときは、手順を空にし、行は全部その理由で確かめられなかったになる。"""
+    設定に無い環境・手段に要る環境変数（`needs_env`）が渡っていない環境・AI が失敗したときは、手順を空にし、行は全部その理由で確かめられなかったになる。"""
     if not rows:
         return {"steps": [], "reason": None}
     about = _ctx["outside"].environment(environment)
     if about is None:
         return {"steps": [], "reason": f"手順に入らなかった（環境 {environment} が設定の verify.environments に無い）"}
+    lacking = verify_plan.missing_env({environment: about}, os.environ).get(environment)
+    if lacking:  # AI を起動しない（#6665）
+        return {"steps": [], "reason": f"手順に入らなかった（{verify_plan.missing_env_reason(lacking)}）"}
     try:
         steps = _ctx["outside"].plan(environment, about, rows)
     except Failed as exc:

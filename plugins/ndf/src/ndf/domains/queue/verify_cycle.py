@@ -18,11 +18,15 @@
 （`fits`）、どちらも環境の `parallel` の中で選ぶ。確かめのための別枠と下限は持たない（#6624）。`verify.enabled` が偽なら何もせず、
 `check:` の行は人の作業待ちに残る。
 
+環境の設定の `needs_env` の環境変数が 1 つでも渡っていない環境（`missing_env`）の行は、AI で仕分けず、確かめの Issue を起票せず、
+待っている確かめの Issue も起動しない。足りないことは環境ごとに 1 回だけ人へ知らせ（`notices`）、渡った後の周で流す（#6665）。
+
 計画の項目は `verify`（設定の値・確かめの Issue・仕分け・試した時刻・切り出した Issue）にまとめる。
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -48,8 +52,9 @@ TRIES = 3
 
 def new_verify() -> dict[str, Any]:
     """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
-    直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻。"""
-    return {"enabled": False, "envs": {}, "runs": [], "sorts": {}, "tried": {}, "watch": [], "watch_at": None}
+    直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、
+    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻。"""
+    return {"enabled": False, "envs": {}, "missing_env": {}, "runs": [], "sorts": {}, "tried": {}, "watch": [], "watch_at": None}
 
 
 def verify_of(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -79,6 +84,7 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
     except settings.SettingsError as exc:  # 読めない間は確かめを起動しない（既定へ倒さない）
         got["enabled"] = False
         _warn(main, "設定を読めない", exc)
+    got["missing_env"] = verify_plan.missing_env(got["envs"], os.environ) if got["enabled"] else {}
     if got["enabled"]:
         rows = verify_plan.checkable_rows(entry[WAITS])
         _drop_closed(world, main, entry, got)
@@ -146,7 +152,8 @@ def _sort_new(world: World, main: str, got: dict[str, Any], rows: Sequence[Mappi
     元の Issue へ書く。今の行に無い仕分けは捨てる。"""
     keys = {verify_plan.line_key(r) for r in rows}
     got["sorts"] = {k: v for k, v in got["sorts"].items() if k in keys}
-    unsorted = verify_plan.unsorted_rows(rows, got["sorts"], got["envs"])
+    ready = [r for r in rows if r["environment"] not in got["missing_env"]]  # 手段の環境変数が無い環境の行は AI に渡さない
+    unsorted = verify_plan.unsorted_rows(ready, got["sorts"], got["envs"])
     if not unsorted:
         return
     try:
@@ -180,6 +187,8 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
     def fresh(row: Mapping[str, Any]) -> bool:
         key = verify_plan.line_key(row)
         at = got["tried"].get(key)
+        if row["environment"] in got["missing_env"]:  # 手段の環境変数が渡るまで起票しない
+            return False
         return key not in taken and (at is None or (now - datetime.fromisoformat(at)).total_seconds() >= limits.seconds(RETRY))
 
     for environment, found in verify_plan.by_environment([r for r in rows if fresh(r)], got["sorts"]).items():
@@ -251,16 +260,20 @@ def resumes(entry: Mapping[str, Any], free: int, now: Optional[datetime] = None)
     """空き `free` で、キューの新しい Issue より先に今起動する、待ち終わった `ndf verify` の続き（環境の `parallel` の中）。"""
     got = verify_of(entry)
     at = _cycle_time() if now is None else now
-    ready = [r for r in got["runs"] if r["state"] == WAITING and datetime.fromisoformat(r["retry_at"]) <= at]
+    ready = [
+        r
+        for r in got["runs"]
+        if r["state"] == WAITING and datetime.fromisoformat(r["retry_at"]) <= at and r["environment"] not in got["missing_env"]
+    ]
     return [r["issue"] for r in verify_plan.pick_verify_runs(ready, _active(got), got["envs"], free)]
 
 
 def busy_environment(entry: Mapping[str, Any], number: int, taken: Sequence[int] = ()) -> Optional[str]:
-    """キューの確かめの Issue `number` の環境が `parallel` に達していて今流せなければ、その環境の名前。流せるか確かめの Issue でなければ None。
+    """キューの確かめの Issue `number` の環境が `parallel` に達しているか、手段の環境変数が足りなくて今流せなければ、その環境の名前。流せるか確かめの Issue でなければ None。
     `taken` はこの周に起動すると決めた確かめの Issue（流しているものと数える）。"""
     got = verify_of(entry)
     run = next((r for r in got["runs"] if r["issue"] == number and r["state"] == QUEUED), None)
-    if run is None or verify_plan.fits(run, _active(got, taken), got["envs"]):
+    if run is None or (run["environment"] not in got["missing_env"] and verify_plan.fits(run, _active(got, taken), got["envs"])):
         return None
     return str(run["environment"])
 
