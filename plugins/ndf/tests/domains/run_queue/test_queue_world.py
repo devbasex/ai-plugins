@@ -262,7 +262,7 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
         ({}, "x", ["o/r#1"], []),  # マージ済みで確かめだけが残る
         ({}, "x\n\n## 進行\n\n確かめた\n", ["o/r#1"], []),  # 確かめが済み、閉じるのを待つ
         ({}, "x\n\n## 着手の条件\n\n- after: #9\n", ["o/r#1"], [2]),  # 着手の条件が揃い、確かめを流す（#6154）
-        ({"unmet_code": True}, "x", ["o/r#1"], [2]),  # 残りにコードの作業がある
+        ({"unmet_code": True, "unmet": ["after: #9", "human: 実機で確かめる"]}, "x", ["o/r#1"], [2]),  # 残りにコードの作業がある
         ({"unmet": ["未実装", "human: 実機で確かめる"]}, "x", ["o/r#1"], [2]),  # 条件の形で書かれていない未実装の行が残る（#6312）
         ({"result": "running"}, "x", ["o/r#1"], [2]),
         ({}, "x", ["o/r#1", "o/r#3"], [2]),  # ほかの相手が残る
@@ -571,17 +571,26 @@ def test_材料に起票元のラベルのある_Issue_と_開いた_blocked_by_
 
 # 人にしかできない確かめの残り
 LEFT = "human: 実機で動く"
+# マージの後に実機で確かめる残り。環境の名前に空白と括弧があり、条件の形としては読めない（#6687 の起点の #6675）
+CHECK_LEFT = "check: ai-plugins の ndf supervisor（実機）: 続きを流さない"
 
 
 @pytest.mark.parametrize(
     "code, body, unmet, waiting",
     [
         (False, "## 受け入れ条件\n\n- [x] 実機で動く\n", [LEFT], [{"issue": 5, "reason": LEFT, "progress": None}]),
-        (True, "## 受け入れ条件\n\n- [ ] 実機で動く\n", [LEFT], []),
+        (True, "## 受け入れ条件\n\n- [ ] 実機で動く\n", ["選ぶ口が未実装"], []),
+        (True, "## 受け入れ条件\n\n- [ ] 実機で動く\n", [CHECK_LEFT], [{"issue": 5, "reason": CHECK_LEFT, "progress": None}]),
         (False, "## 受け入れ条件\n\n- [ ] 実機で動く\n- [ ] 一覧にも出す\n", [LEFT], []),
         (False, "## 受け入れ条件\n\n- [ ] 実機で動く\n", ["選ぶ口が未実装", LEFT], []),
     ],
-    ids=["残りが確かめだけ", "残りがコードの作業", "条件が書き換えられた", "未実装の行と人の確かめが混ざる"],
+    ids=[
+        "残りが確かめだけ",
+        "残りがコードの作業",
+        "check_の行だけならコードの作業ありの回答でも確かめ待ち",
+        "条件が書き換えられた",
+        "未実装の行と人の確かめが混ざる",
+    ],
 )
 def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, body: str, unmet: list[str], waiting: list[Any]) -> None:
     issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", **BY}
@@ -591,12 +600,16 @@ def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, b
 
 
 @pytest.mark.parametrize(
-    "code, verifying",
-    [(True, []), (False, [{"issue": 5, "reason": LEFT, "progress": None}])],
-    ids=["残りがコードの作業", "残りが確かめだけ"],
+    "code, unmet, verifying",
+    [
+        (True, ["選ぶ口が未実装", LEFT], []),
+        (False, [LEFT], [{"issue": 5, "reason": LEFT, "progress": None}]),
+        (True, [CHECK_LEFT], [{"issue": 5, "reason": CHECK_LEFT, "progress": None}]),
+    ],
+    ids=["残りがコードの作業", "残りが確かめだけ", "マージ後に_check_の行だけが残る"],
 )
 def test_partial_の直後の判断の材料は_作り直した確かめ待ちだけを持ち_コードの残る_Issue_を本文の先頭付きで流せる候補に載せる(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: bool, verifying: list[Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: bool, unmet: list[str], verifying: list[Any]
 ) -> None:
     """マージの直後の判断では、計画の確かめ待ちは observe が置いた古い値のまま（#6557）。"""
     body = "## 受け入れ条件\n\n- [ ] 実機で動く\n"
@@ -610,7 +623,7 @@ def test_partial_の直後の判断の材料は_作り直した確かめ待ち�
     monkeypatch.setattr(world, "rules", lambda main: judge_materials.repo_rules({}, "main"))
     monkeypatch.setattr(world, "_base", lambda main: type("Base", (), {"branch": "main"})())
     monkeypatch.setattr(world_mod.base_span, "pulls_merged_after", lambda hub, branch, at: [])
-    unmet = ["選ぶ口が未実装", LEFT] if code else [LEFT]
+    left = verifying == []  # 残りにコードの作業があり、続きを流す
     row = {"name": "#5", "result": "partial", "reason": None, "pr": 70, "unmet": unmet, "unmet_code": code,
            "conditions": leftover.conditions_hash(body), "updated_at": "2026-12-19T22:34:00Z"}  # fmt: skip
     monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [row])
@@ -624,9 +637,11 @@ def test_partial_の直後の判断の材料は_作り直した確かめ待ち�
     got = world.materials("/repo", entry, {"reasons": ["キューが空いた"], "metrics": None}, [])
     assert got["verifying"] == verifying
     assert "verifying" not in got["plan"]
-    assert [(i["number"], i["body"]) for i in got["issues"]] == [(5, body if code else None)]  # 確かめ待ちは本文が変わったときだけ
+    assert [(i["number"], i["body"]) for i in got["issues"]] == [(5, body if left else None)]  # 確かめ待ちは本文が変わったときだけ
     assert got["held"]["count"] == 0
-    assert world.code_left("/repo", [5]) == ({5: 2} if code else {})  # 残りの件数（#6608）
+    assert world.code_left("/repo", [5]) == (
+        {5: 2} if left else {}
+    )  # 続き（continues）にするのは残りの件数のある Issue だけ（#6608・#6687）
 
 
 def test_同じ_Issue_の同じ工程の止まりへ判断が補足を_2_回書いても_本文の追記は_1_件のまま(monkeypatch: pytest.MonkeyPatch) -> None:

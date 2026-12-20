@@ -23,6 +23,8 @@ CODE, CONDITIONS = "unmet_code", "conditions"
 AUTHORED = "authored"
 # PR の本文の、残りの条件の一覧の前の 1 行
 _HEAD = "満たしていない受け入れ条件（Issue は開いたまま残す）:"
+# マージの後に確かめるだけの条件の行の頭（#6687）
+_CHECKS = (f"{start_conditions.CHECK}:", f"{start_conditions.HUMAN}:")
 _LIST = re.compile(rf"^{re.escape(_HEAD)}\n((?:- .*(?:\n|\Z))+)", re.MULTILINE)
 _MARK = re.compile(r"<!-- ndf-run: code=(yes|no) conditions=([0-9a-f]+) -->")
 # 進み具合を書く Issue の本文の見出し
@@ -69,9 +71,17 @@ def authored_hash(body: str) -> str:
 def code_left(left: Mapping[str, Any]) -> bool:
     """残り `left`（`unmet`・`unmet_code`）にコードの作業があるか。AI がコードの作業があると回答したか、条件の形
     （`after:`・`count:`・`human:`）で書かれていない行（「未実装」など）が 1 つでもあれば真（#6312）。
+    ただし残りが `check:` と `human:` の行だけなら、AI の回答や環境の名前の書き方によらず偽（マージの後に確かめるだけ。#6687）。
 
     確かめ待ちは人の作業か名指しした Issue・検索を待つ状態なので、形の無い行を待たせると作られないまま残る。"""
+    if only_checks(left["unmet"]):
+        return False
     return bool(left.get(CODE)) or not all(start_conditions.typed(u) for u in left["unmet"])
+
+
+def only_checks(unmet: Sequence[str]) -> bool:
+    """満たせなかった条件 `unmet` が 1 行以上あり、どれも `check:` か `human:` で始まる（マージの後に環境か人が確かめるだけの）行か（#6687）。"""
+    return bool(unmet) and all(" ".join(u.split()).startswith(_CHECKS) for u in unmet)
 
 
 def waits(left: Mapping[str, Any], body: Optional[str]) -> bool:

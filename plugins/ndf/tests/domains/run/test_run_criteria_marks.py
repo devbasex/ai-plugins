@@ -11,9 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Mapping, Optional
 
+import pytest
 from ndf.adapters.github import Pull
 from ndf.domains.queue import failures
-from ndf.domains.run import criteria_marks, flow, issues, stops
+from ndf.domains.run import criteria_marks, flow, issues, leftover, stops
 from ndf.domains.run.outside import Answer
 from ndf.domains.run.spend import Spend
 
@@ -232,3 +233,29 @@ def test_着手の条件の同じ判断の行が承認で済んでいれば_受�
     assert list(criteria_marks.approved_decisions(body, ("## 進行",))) == ["decide文面に英語を足すか"]
     unchecked = body.replace("- [x]", "- [ ]").replace("（承認する: オーナー・t）", "")
     assert criteria_marks.approved_decisions(unchecked, ("## 進行",)) == {}
+
+
+# マージの後に実機で確かめる残り（#6687 の起点の #6675。環境の名前に空白と括弧がある）
+CHECK_LEFT = "check: ai-plugins の ndf supervisor（実機）: 続きを流さない"
+
+
+@pytest.mark.parametrize("unmet", [(CHECK_LEFT,), (CHECK_LEFT, "human: 開発役が見る")])
+def test_満たされない条件が_check_と_human_だけの何も変えなかった_Issue_は止まらず_閉じずに確かめ待ちになる(
+    repo: Path, unmet: tuple[str, ...]
+) -> None:
+    outside = _Issue(repo, MET, changes=False)
+    outside.unmet = unmet
+    data = drive(repo, outside)
+    assert flow.issue_result(data) == flow.PARTIAL  # stuck（stopped）でなく、マージ済みで確かめが残る
+    assert data["unmet"] == list(unmet) and not leftover.code_left(data)  # ndf supervisor は続きの build に戻さない
+    assert outside.waited == [(7, list(unmet))]  # 本文の着手の条件に書き、ndf verify に回す
+    assert "close" not in outside.calls and "pr" not in outside.calls
+    assert criteria_marks.open_criteria(outside.issue_text["body"]) == []  # 確かめた条件にはチェックを付ける
+
+
+def test_満たされない条件に_check_と_human_の形でない行が混ざれば今まで通り止まる(repo: Path) -> None:
+    outside = _Issue(repo, MET, changes=False)
+    outside.unmet = (CHECK_LEFT, "性能を測る")
+    data = drive(repo, outside)
+    assert data["status"] == flow.STOPPED and data["reason"].startswith(stops.NO_CHANGE)
+    assert outside.waited == []

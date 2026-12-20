@@ -19,6 +19,8 @@ from .test_run import Fake, _with_phase
 
 BODY = "表を出す\n\n## 受け入れ条件\n\n- [ ] 一覧に出る\n- [ ] 実機で見える\n"
 LEFT = "human: 実機で見える"
+# 条件の形で書いてあるが、AI がコードを書けば満たせると回答する残り（check: と human: だけの残りはコードの作業にしない。#6687）
+CODE_LEFT = "after: #9 の後に一覧へ出す"
 
 
 class Shared(Fake):
@@ -83,7 +85,7 @@ def test_確かめ待ちになった_Issue_を_別のマシンも同じマシン
 def test_残りがコードの作業なら_どのマシンでも_マージ済みの_PR_と残りを_AI_に渡して続きを流す(machines: Any, who: str) -> None:
     merged: list[Pull] = []
     first = Shared(machines.places["a"], merged)
-    first.code = True
+    first.code, first.unmet = True, (CODE_LEFT, LEFT)
     machines("a", first)
     outside = Shared(machines.places[who], merged)
     outside.unmet = ()
@@ -200,10 +202,15 @@ def test_未実装の行と人の確かめが混ざった残りは_AI_がコー�
         (["human: 実機で見える", "after: #5", "count: `is:issue label:x` >= 3"], False, False),
         (["human: 実機で見える", "未実装"], False, True),
         (["after: 番号の無い行"], False, True),
-        (["human: 実機で見える"], True, True),
+        (["human: 実機で見える"], True, False),
+        (["check: ai-plugins の ndf supervisor（実機）: 続きを流さない", "human: 実機で見える"], True, False),
+        (["check: ai-plugins の ndf supervisor（実機）: 続きを流さない", "未実装"], False, True),
+        ([], True, True),
     ],
 )
-def test_残りのコードの作業は_条件の形で書かれていない行があれば有る(unmet: list[str], code: bool, left: bool) -> None:
+def test_残りのコードの作業は_条件の形で書かれていない行があれば有り_check_と_human_の行だけなら無い(
+    unmet: list[str], code: bool, left: bool
+) -> None:
     assert leftover.code_left({"unmet": unmet, leftover.CODE: code}) is left
 
 
@@ -213,6 +220,8 @@ def test_残りが確かめだけの_partial_は残りを本文の着手の条�
 ) -> None:
     outside = Shared(machines.places["a"], [])
     outside.code = code
+    if code:
+        outside.unmet = (CODE_LEFT, LEFT)
     machines("a", outside)
     assert outside.waited == written  # コードの作業が残れば ndf supervisor が続きを流すので、条件待ちにしない（#6154）
 
