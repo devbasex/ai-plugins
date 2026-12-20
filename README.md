@@ -169,7 +169,7 @@ ndf supervisor --ask "#120 を承認する"   # 要望と承認を伝える
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 12.4.29 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **ndf** | 12.4.30 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
 | **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
@@ -201,7 +201,7 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v12.4.29** に入る Skill の数は、AI ツールごとに違います。
+**NDFプラグイン v12.4.30** に入る Skill の数は、AI ツールごとに違います。
 Claude Code向け core 41個、Codex向け core 36個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
 元Skills（41個）の内訳は次のとおりです。
   - Pull Request とレビュー (4): pr, pr-review, fix, pr-tests
