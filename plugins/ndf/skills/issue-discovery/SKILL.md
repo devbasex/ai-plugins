@@ -31,6 +31,7 @@ allowed-tools:
    - 起票した Issue（`filed` の番号。題は `ndf issues` か Issue の一覧で引く）
    - 落とした候補（`dropped`）を、題と理由（根拠が無い・MVV の項目が無い・見込みが無い・確かめで成り立たない・重複・上限を超えた・起票できない）の表で
    - 非公開で残した数（`private`）。中身は読み上げない（公開リポジトリのセキュリティの弱点は、状態の保存先の `discover-private.json` にだけ残る）
+   - 確かめで成り立った割合（`held` ÷ `checked`。`checked` が 0 なら確かめた候補が無いと伝える）
    - 止まった所（`errors`）・秒（`seconds`）・費用（`usd`）
 3. `status` が `ok` でなければ、`summary` と `cause` を伝えて終える。実行し直しで直るかを推測で言わない
 
