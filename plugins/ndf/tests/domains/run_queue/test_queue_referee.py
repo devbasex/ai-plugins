@@ -110,21 +110,21 @@ def test_手段のある環境で確かめられる_human_の行を_check_に書
 
 
 def test_頭の_decide_の無い_condition_も条件待ちの行に当たり_決める_上げるのどちらも行われる(main: Path) -> None:
-    design = "decide: 設計の承認: https://github.com/devbasex/ai-plugins/pull/6559"
-    world = World(f"本文\n\n## 着手の条件\n\n- {DECIDE}\n- {design}\n")
+    other = "decide: 一覧の並びを新しい順にするか"  # 人だけが回答する行（設計の承認）は判断を待たずに上がるので使わない（#6640）
+    world = World(f"本文\n\n## 着手の条件\n\n- {DECIDE}\n- {other}\n")
     entry = _entry(world, main)
     decided = {"issue": 123, "condition": "通知の文面に英語も足すか", "choice": "足さない", "reason": "指針"}
     undecided = {
         "issue": 123,
-        "condition": "設計の承認: https://github.com/devbasex/ai-plugins/pull/6559",
+        "condition": "一覧の並びを新しい順にするか",
         "choice": None,
-        "reason": "人が承認する",
+        "reason": "利用者の声が無い",
     }
     errors = _judge(world, main, entry, decide=[decided, undecided])
     assert errors == [] and f"- [x] {DECIDE}（{decisions.DECIDED}: 足さない）" in world.issues.bodies[123]
-    assert [(e["what"], e["reason"]) for e in entry[shape.ESCALATED]] == [(design, "人が承認する")]
-    (asked,) = decisions.asked(str(main)).values()  # 設計の承認の質問が出る
-    assert asked["decide"] == {"issue": 123, "condition": design}
+    assert [(e["what"], e["reason"]) for e in entry[shape.ESCALATED]] == [(other, "利用者の声が無い")]
+    (asked,) = decisions.asked(str(main)).values()  # 上げた行の質問が出る
+    assert asked["decide"] == {"issue": 123, "condition": other}
 
 
 def test_頭の_human_の無い_to_check_も同じ読み方で_human_の行に当たる(main: Path) -> None:
@@ -249,3 +249,28 @@ def test_判断の_AI_の指示はレフェリーの_Skill_の文書と_MVV_を�
     mvv.write_text("# MVV\n", encoding="utf-8")
     prompt = skill_files.load_prompt(world.PROMPT, lambda _line: None, main).format(materials="{}", policy="")
     assert "backlog-refinement/references/referee.md" in prompt and str(mvv) in prompt
+
+
+DESIGN = "decide: 設計の承認: https://github.com/o/r/pull/12"
+
+
+def test_設計の承認の_decide_は判断を回さずに条件待ちに現れた周で質問が_1_件出て_次の周で重ねない(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    entry = _entry(world, main)
+    observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type] # 判断の回答はまだ 1 度も写していない
+    observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["decide"] == {"issue": 123, "condition": DESIGN}
+    assert asked["recommendation"]["reason"] == referee.GATE_REASON
+    assert [(e["issue"], e["what"]) for e in entry[shape.ESCALATED]] == [(123, DESIGN)]
+
+
+def test_判断の回答が設計の承認の_decide_を決めても写さず_行は人の回答を待つ(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    entry = _entry(world, main)
+    decided = {"issue": 123, "condition": DESIGN, "choice": decisions.APPROVE, "reason": "MVV の Value 5"}
+    errors = _judge(world, main, entry, decide=[decided])
+    assert errors == [] and decisions.DECIDED not in world.issues.bodies[123]
+    (asked,) = decisions.asked(str(main)).values()
+    assert asked["decide"]["condition"] == DESIGN

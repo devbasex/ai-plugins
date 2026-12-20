@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import plan, settle
+from ndf.domains.queue import plan, settle, wish_runs
 from ndf.domains.queue.shape import UNBLOCK, new_entry, requeue_unblocked
 from ndf.domains.run import halt, record
 
@@ -59,10 +59,49 @@ def test_流し直しを待つのは_流すと決めたか止まった_blocked_�
     assert _settled({UNBLOCK: [1]}) == [1]
     assert _settled({}) == []
     assert _settled({"stuck": [{**stuck, "state": halt.USER_STOP}]}) == []  # 人が止めた
-    assert _settled({UNBLOCK: [1]}, wish="#1 はやらない") == []
     assert _settled({UNBLOCK: [1]}, wish="#1 を先に", queue=[1]) == [1]
     assert _settled({UNBLOCK: [1]}, close=[{"issue": 1, "why": "done", "evidence": "PR 70"}]) == []
     assert _settled({UNBLOCK: [1]}, ask=[{"issue": 1, "question": "?", "why": "information"}]) == []
+
+
+def test_要望が番号に触れただけの待つ_Issue_はunblock_に残り_blocked_by_が閉じたら先頭へ戻る() -> None:
+    wishes = [{"text": "#2 を先頭に戻す。#1 はその次のまま"}]
+    entry = {**new_entry(), "authors": "all", "blocked": [1], UNBLOCK: [1]}
+    errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[2])}, wishes)  # type: ignore[arg-type]
+    assert (entry["queue"], entry[UNBLOCK], errors) == ([2], [1], [])
+    entry["blocked"] = []  # 相手が閉じた
+    requeue_unblocked(entry)
+    assert (entry["queue"], entry[UNBLOCK]) == ([1, 2], [])
+
+
+MERGE = {"title": "まとめ", "body": "本文", "issues": [1, 2], "evidence": "同じファイル"}
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"drop": [{"issue": 1, "why": "人の要望でやらない"}]}, "人の要望でやらない"),
+        ({"close": [{"issue": 1, "why": "done", "evidence": "PR 70"}]}, "閉じた"),
+        ({"merge": [MERGE]}, "まとめる"),
+        ({"ask": [{"issue": 1, "question": "?", "why": "information"}]}, "人に問う"),
+        ({"wait_human": [{"issue": 1, "work": "実機で確かめる"}]}, "着手の条件"),
+    ],
+)
+def test_判断が外すと回答した待つ_Issue_はunblock_から外れ_番号と理由が残り_要望は断りにならない(over: dict[str, Any], why: str) -> None:
+    wishes = [{"text": "#1 はやらない"}]
+    entry = {**new_entry(), "authors": "all", "blocked": [1], UNBLOCK: [1]}
+    world = Fake([])
+    world.wait_for_people = lambda *_: None  # type: ignore[attr-defined]
+    errors = settle.settle_answer(world, MAIN, entry, {"answer": answer(**over)}, wishes)  # type: ignore[arg-type]
+    assert entry[UNBLOCK] == []
+    assert len(errors) == 1 and errors[0].startswith("#1 ") and why in errors[0]
+    assert [o["result"] for o in wish_runs.outcomes(entry, wishes, errors)] == [wish_runs.REFLECTED]
+
+
+def test_まとめた_Issue_と人が止めた_Issue_は_要望が触れてもunblock_に入らない() -> None:
+    stopped = {"issue": 1, "state": halt.USER_STOP, "reason": "人が止めた"}
+    assert _settled({"stuck": [stopped]}, wish="#1 はその次のまま") == []
+    assert _settled({"queue": [1, 2]}, wish="#1 はその次のまま", merge=[MERGE]) == []
 
 
 def test_流している_Issue_はキューへ重ねて戻さない() -> None:
