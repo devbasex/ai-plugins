@@ -52,6 +52,7 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     APPROVED,
     BASE_RED,
+    BUSY,
     CI_WAITING,
     CONTINUES,
     ESCALATED,
@@ -119,13 +120,14 @@ _OF_RELEASE_RUN = {
     WAITING: ("asking", "asking"),
     APPROVED: (None, "answered"),
     FAILED: ("failed", "stuck"),
+    BUSY: ("held", "locked"),  # ほかが進める版上げのロックが外れるのを待つ。止まりにしない（#6648）
 }
 
 
 def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     """リポジトリ 1 つの次のバージョンを出す見込み（`ndf supervisor --status` で利用先の会話が読む。#5938）。
 
-    `state` は見込みの種類: `asking`（人の回答を待つ。版上げの PR の承認を含む）・`running`（版上げが動いている）・`failed`（直近の版上げが失敗した）・`starting`（次に起動する）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている）・
+    `state` は見込みの種類: `asking`（人の回答を待つ。版上げの PR の承認を含む）・`running`（版上げが動いている）・`failed`（直近の版上げが失敗した）・`starting`（次に起動する）・`held`（デフォルトブランチの CI・認証・前のバージョンからの最短の間隔で止めている。ほかのマシンかプロセスが進める版上げのロックが外れるのを待つときも。#6648）・
     `not_yet`（直近の判断は出さないと決めた）・`stopped`（人が「まだ出さない」と回答したのでもう一度問わない。#6110）・`unjudged`（まだ判断していない）。
     `level` はバージョン種別、`reason` は判断の根拠の値。`stopped` では `reason` が止めの解き方で、`until` が添えた条件の Issue。"""
     entry = {**new_entry(), **state["repos"][main]}

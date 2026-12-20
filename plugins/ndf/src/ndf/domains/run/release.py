@@ -228,6 +228,14 @@ def remaining(repo: Path) -> list[str]:
     return left + (deploys.undelivered(run.hub, run.git, run.remote, pull, rows, wait=False) if rows else [])
 
 
+def pending(repo: Path) -> bool:
+    """出していない変更（前のリリースの後に入った PR か、出した版上げの残りの工程）があるか。何も書かず、版上げのロックも取らない。
+
+    `ndf supervisor` が、ほかのマシンが進めていた版上げのロックが外れた後に、続けて版上げを起動するかを決めるのに使う（#6648）。"""
+    run = _start_run(repo, None)
+    return bool(_pulls_since(run, run.store(run.git.workdir()))) or bool(remaining(repo))
+
+
 def _start_run(repo: Path, held: Optional[lock.Held]) -> _Run:
     """版上げの PR の元と宛て先のブランチとタグを取得し、元の先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
     main_dir, remote = git.Git(repo).main_and_remote()

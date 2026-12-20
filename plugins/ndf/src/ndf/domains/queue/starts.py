@@ -31,6 +31,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVED,
     BASE_RED,
+    BUSY,
     CI_WAITING,
     FAILED,
     PATROL,
@@ -164,10 +165,10 @@ def _queued_starts(
 
 def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
     """リポジトリ 1 つの、これから起動する版上げの種類。終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間
-    （WAITING）、自動の PATCH を待たせている間、デフォルトブランチの CI が落ちている間、一時的な失敗で流し直す版上げの間隔の間は、
+    （WAITING）、ほかが進める版上げのロックが外れるまで（BUSY。#6648）、自動の PATCH を待たせている間、デフォルトブランチの CI が落ちている間、一時的な失敗で流し直す版上げの間隔の間は、
     次の版上げを起動しない（None）。"""
     running = release_state(entry)
-    if not entry["release"] or entry.get(RELEASE_HELD) or running in (RUNNING, WAITING) or entry[BASE_RED]:
+    if not entry["release"] or entry.get(RELEASE_HELD) or running in (RUNNING, WAITING, BUSY) or entry[BASE_RED]:
         return None
     if release_run.retry_waiting(entry.get(RELEASE_RETRY), datetime.now(timezone.utc)):  # 一時的な失敗の流し直しは間を置く（#6622）
         return None

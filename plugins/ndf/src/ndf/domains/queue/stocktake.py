@@ -29,7 +29,7 @@ from ndf.contracts import limits
 from ndf.core import settings
 from ndf.domains.queue import events, history, referee
 from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
-from ndf.domains.queue.stocktake_run import SINCE, empty_result
+from ndf.domains.queue.stocktake_run import SAME, SINCE, empty_result
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     RETRYING,
@@ -42,15 +42,15 @@ from ndf.domains.queue.shape import (
     stocktaking,
     tried,
 )
-from ndf.domains.run import upgrade
+from ndf.domains.run import lock, upgrade
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 # 起動の種類・事象の種類・項目の種類（`ndf supervisor` の --status と --wait の items の kind）
 KIND = events.STOCKTAKE
-# 待たせている棚卸しの状態（流しているものは `shape.RUNNING`）
-DUE = "due"
+# 待たせている棚卸しの状態（流しているものは `shape.RUNNING`）と、ほかが進める棚卸しのロックが外れるのを待つ状態（#6648）
+DUE, BUSY = "due", "busy"
 # 間隔の設定のキーと、書いていないときの上限の設定
 SETTING = "queue.stocktake_interval_seconds"
 INTERVAL = "queue.stocktake-interval"
@@ -82,6 +82,7 @@ def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any
     """終わった棚卸しの結果を読み、リリースを持たないリポジトリでは間隔が過ぎたら次の棚卸しを待たせる。"""
     now = datetime.now(timezone.utc)
     _read_ended(world, state, main, entry, now)
+    _resume_busy(world, main, entry)
     if not entry["leaving"]:
         _schedule_by_interval(world, main, entry, now)
 
@@ -92,7 +93,12 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
     if not stocktaking(entry) or world.stocktaking(main):
         return
     got = world.stocktake_result(main)
-    history.note_end(entry, KIND, None, got["error"], history.child_usage(got))
+    busy = got.get(lock.BUSY)
+    # ほかが棚卸しを進めていて始めなかったものは、失敗に数えない（#6648）
+    history.note_end(entry, KIND, None, None if busy is not None else got["error"], history.child_usage(got))
+    if busy is not None:  # ほかが棚卸しを進めていた。止まりにせず、知らせず、外れるのを待つ（#6648）
+        entry[STOCKTAKE_RUN] = {**entry[STOCKTAKE_RUN], "state": BUSY, "why": busy["reason"], SAME: busy[SAME]}
+        return
     entry[STOCKTAKE_RUN] = None
     entry[STOCKTAKE_LAST] = {
         "at": now.isoformat(timespec="seconds"),
@@ -116,6 +122,20 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
             file=sys.stderr,
             flush=True,
         )
+
+
+def _resume_busy(world: World, main: str, entry: dict[str, Any]) -> None:
+    """ほかが進める棚卸しのロックが外れたら、そのロックが同じ差分を進めていれば起動せずに待ちを外し、違えば同じ差分の起点で待たせる（#6648）。"""
+    run = entry.get(STOCKTAKE_RUN)
+    if run is None or run["state"] != BUSY:
+        return
+    try:
+        if world.stocktake_busy(main):
+            return
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git のどの失敗でも、待ったまま次の周で読み直す
+        print(f"{main} のほかが進める棚卸しのロックを読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return
+    entry[STOCKTAKE_RUN] = None if run[SAME] else due_row(str(run[SINCE]), f"ほかが進めていた棚卸しが終わった（差分の起点 {run[SINCE]}）")
 
 
 def _schedule_by_interval(world: World, main: str, entry: dict[str, Any], now: datetime) -> None:
@@ -180,11 +200,11 @@ def pending_text(row: Mapping[str, Any]) -> str:
 
 
 def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`--status` の棚卸しの項目: 待たせている・流している棚卸しと、最後に終わった棚卸しの結果。失敗した棚卸しは課題発見と同じく、
+    """`--status` の棚卸しの項目: 待たせている・流している・ほかが進める棚卸しのロックが外れるのを待つ（locked。#6648）棚卸しと、最後に終わった棚卸しの結果。失敗した棚卸しは課題発見と同じく、
     続けて決めた回数失敗するまで次の時期に流し直す（`RETRYING`）として出し、前のバージョンで起きた失敗は出さない（#6633）。"""
     items = []
     if (run := entry.get(STOCKTAKE_RUN)) is not None:
-        shown = "running" if run["state"] == RUNNING else "queued"
+        shown = {RUNNING: "running", BUSY: "locked", DUE: "queued"}[run["state"]]
         items.append({"kind": KIND, "name": "diff", "repo": main, "result": shown, "reason": run["why"]})
     if (last := entry.get(STOCKTAKE_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:
         said = result_text(last)

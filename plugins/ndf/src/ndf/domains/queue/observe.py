@@ -62,6 +62,7 @@ from ndf.domains.queue.failures import count_failure, forget_user_stops, release
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
+    BUSY,
     AB_STOPS,
     AGAIN,
     APPROVALS,
@@ -539,6 +540,9 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
         if entry[RELEASE_RETRY] is not None:  # 一時的な失敗は、間を置いて人の要望なしに流し直す（#6622）
             entry[RELEASE_RUN], entry["release"] = None, level
             return
+    if got["state"] == BUSY:  # ほかが版上げを進めている。止まりにせず、ロックが外れるのを待つ（#6648）
+        entry[RELEASE_RUN] = release_row(level, BUSY, got["reason"])
+        return
     if got["state"] == WAITING and on_github.KEY in got["approval"]:
         got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
     elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）
@@ -550,15 +554,27 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
 def _adopt_release_by_hand(world: World, main: str, entry: dict[str, Any]) -> None:
     """手で打った版上げ（`ndf run --release`）が承認ゲートで止まっていれば、承認待ちとして計画に載せる（#6475）。
 
-    起動した版上げが無いか失敗したとき（手で打った版上げがロックを持つ間に起動した版上げは、ロックを取れずに失敗する）だけ載せ、
+    起動した版上げが無いか失敗したか、ロックが外れるのを待つとき（手で打った版上げがロックを持つ間に起動した版上げは、ロックを取れない）だけ載せ、
     人の「まだ出さない」の止めがあれば載せない。承認の回答は、起動した版上げの承認待ちと同じく `ndf supervisor --approve release` で受ける。"""
-    if release_state(entry) not in (None, FAILED) or entry[RELEASE_STOP] is not None or world.releasing(main):
+    if release_state(entry) not in (None, FAILED, BUSY) or entry[RELEASE_STOP] is not None or world.releasing(main):
         return
     with _keep_previous("手で打った版上げの承認待ちを読めない"):
         got = world.waiting_release(main)
         if got is not None:
             entry[RELEASE_RUN] = answers.ask_release(world, main, got["level"], {"state": WAITING, "approval": got["approval"]})
             entry["release"] = None
+
+
+def _recheck_busy_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """ほかが進めていてロックを取れなかった版上げを、ロックが外れたら判断し直す（#6648）。出していない変更が残っていれば、人の要望なしに
+    同じ幅で起動し（先に出したバージョンの後の分だけが次のバージョンになる）、残っていなければ（先に出したバージョンにすべて入った）起動せずに待ちを外す。"""
+    if release_state(entry) != BUSY:
+        return
+    with _keep_previous("ほかが進める版上げのロックを読めない"):
+        if world.release_busy(main):
+            return
+        level, entry[RELEASE_RUN] = entry[RELEASE_RUN]["level"], None
+        entry["release"] = level if world.release_pending(main) else None
 
 
 def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -650,6 +666,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     with _keep_previous("A/B テストの群の集計を読めない"):
         entry[AB_STOPS] = world.ab_stops(main)  # 途中でやめた群（知らせに出す。#6567）
     _observe_release(world, main, entry)
+    _recheck_busy_release(world, main, entry)
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)
     read_release_hold(world, main, entry)

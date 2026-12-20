@@ -1,7 +1,8 @@
 """`ndf supervisor` が起動する棚卸しの子プロセス（`ndf supervisor --stocktake`）: 棚卸しを無人で 1 回流す（#6439）。
 
 1 つのリポジトリにつき同時に 1 本だけ流すよう、マシン間の棚卸しのロック（`lock.hold_stocktake`）を取ってから始める。取れなければ
-何もせずに止まる（ほかのマシンの計画が流している）。ロックは AI が動いている間、`run.pulse` の秒ごとに延ばす。
+何もせずに止まる（ほかのマシンの計画が流している）。そのときは結果に `lock.BUSY` を添え、`ndf supervisor` は止まりにせずロックが外れるのを
+待つ。ロックには差分の起点（`diff_step`）を書き、断られた側が同じ差分を進めていたかを読む（#6648）。ロックは AI が動いている間、`run.pulse` の秒ごとに延ばす。
 
 1. 差分の棚卸し（Skill `backlog-refinement` の `--depth diff`。`--since-ref` は呼び手が入力に書いた起点）を流す
 2. 見直しと大整理を起動するか（`ndf issues due review|overhaul` と同じ判定）を見て、起動するものだけを流す。両方なら大整理を先にする
@@ -53,6 +54,8 @@ KEY = events.STOCKTAKE
 SINCE = "since"
 # 入力の、AI を起動するアカウントの明示の名前のキー（無ければ None で、起動ごとに登録簿から選ぶ）
 ACCOUNT = "ai_account"
+# 結果の、ほかが棚卸しのロックを持っていたときに、そのロックが同じ差分の起点の棚卸しを進めていたかのキー（#6648）
+SAME = "same"
 # 入力の、課題発見が起票して差分の棚卸しで順位を付けさせる Issue の番号のキー（#6576。前の形の入力には無い）
 RANKS = "ranks"
 
@@ -105,10 +108,15 @@ def stocktake(main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Calla
     spent = Spend()
     try:
         with hold(main) as held, pulse.watch_step(lambda: _keep_lock(held)):
+            held.keep(diff_step(since))  # 断られたほかのマシンが、同じ差分を進めているかをロックから読む（#6648）
             for name in _depths(rows, due):
                 row, used = _run_depth(ask, name, since, approved)
                 rows.append(row)
                 spent += used
+    except lock.Busy as exc:
+        same = exc.holder is not None and exc.holder.step == diff_step(since)
+        busy = {lock.BUSY: {"reason": str(exc), SAME: same}}
+        return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: {**_totals(since, rows, spent), **busy}})
     except lock.LockError as exc:
         return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: _totals(since, rows, spent)})
     metrics = {KEY: _totals(since, rows, spent)}
@@ -118,6 +126,11 @@ def stocktake(main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Calla
     got = metrics[KEY]
     said = f"棚卸し（{'・'.join(r['depth'] for r in rows)}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件"
     return result.result(TOOL, result.OK, said, metrics=metrics)
+
+
+def diff_step(since: str) -> str:
+    """棚卸しのロックに書く工程: 差分の起点 `since` の棚卸し（#6648）。"""
+    return f"{DIFF} {since}"
 
 
 def _keep_lock(held: lock.Held) -> None:
@@ -178,7 +191,8 @@ def empty_result(since: Optional[str]) -> dict[str, Any]:
 
 
 def ended(folder: Path) -> dict[str, Any]:
-    """終わった棚卸しの結果（`empty_result` の形）。止まっていれば `error` に理由。結果を出さずに落ちたら標準エラーの最後の行を理由にする。"""
+    """終わった棚卸しの結果（`empty_result` の形）。止まっていれば `error` に理由。結果を出さずに落ちたら標準エラーの最後の行を理由にする。
+    ほかが棚卸しのロックを持っていて始めなかったものは、`lock.BUSY` に理由と同じ差分を進めていたか（`SAME`）を添える（#6648）。"""
     try:
         got = json.loads(release_run.written_last(folder / OUT))
         body, status, summary = got["metrics"][KEY], got["status"], got["summary"]
@@ -186,8 +200,9 @@ def ended(folder: Path) -> dict[str, Any]:
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた棚卸しは結果 JSON を出さない
         reason = f"棚卸しが結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}"
         return {**empty_result(None), "error": reason}
+    busy = {lock.BUSY: body[lock.BUSY]} if lock.BUSY in body else {}
     used = {k: body[k] for k in Spend().fields() if k in body}  # 前のバージョンの子の結果には無い項目がある
-    return {**out, **used, "error": None if status == result.OK else summary}
+    return {**out, **used, "error": None if status == result.OK else summary, **busy}
 
 
 def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = ()) -> Ask:

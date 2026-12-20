@@ -31,6 +31,7 @@ class Stocktaking(Fake):
         self.version: Optional[str] = "v1.0.0"
         self.has_versions, self.active, self.result = has_versions, False, dict(DONE)
         self.asked: list[dict[str, Any]] = []
+        self.busy = False  # ほかが棚卸しのロックを持っているか（#6648）
 
     def measure(self, main: str, last: Any) -> trigger.Measured:
         return trigger.Measured("c1", 0, 0, self.version)
@@ -51,6 +52,9 @@ class Stocktaking(Fake):
 
     def stocktake_result(self, main: str) -> dict[str, Any]:
         return dict(self.result)
+
+    def stocktake_busy(self, main: str) -> bool:
+        return self.busy
 
     def ask_stocktake(self, main: str, row: Any) -> None:
         self.asked.append(dict(row))
@@ -179,7 +183,7 @@ def records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @contextmanager
 def _held(main: Path) -> Iterator[Any]:
-    yield type("Held", (), {"keep": lambda self: True})()
+    yield type("Held", (), {"keep": lambda self, step=None: True})()
 
 
 def _ai(blocked: Optional[str] = None) -> tuple[list[tuple[str, str, tuple[int, ...]]], stocktake_run.Ask]:
@@ -304,3 +308,63 @@ def test_前のバージョンで失敗した棚卸しは出さない(monkeypatc
     entry = _failed_stocktake(shape.RETRY_LIMIT)
     monkeypatch.setattr(stocktake.upgrade, "OWN_VERSION", "12.4.30")
     assert stocktake.status_items(MAIN, entry) == []
+
+
+def _busy_stocktake(tmp_path: Path, holder: Optional[lock.Lock]) -> dict[str, Any]:
+    """ほかが棚卸しのロックを持つので始めなかった子プロセスの結果を、計画が読む出力へ書いて読む。"""
+    folder = tmp_path / "records"
+    stocktake_run.write_inputs(folder, "v1.0.0", [], None)
+
+    @contextmanager
+    def taken(main: Path) -> Iterator[Any]:
+        raise lock.Busy("他のマシン b が棚卸しを進めている（ロックの期限 2026-12-20T00:10:00+00:00）", holder)
+        yield
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(stocktake_run, "_inputs_folder", lambda main: folder)
+        got = stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: [], taken)
+    (folder / stocktake_run.OUT).write_text(f"{__import__('json').dumps(got)}\n", encoding="utf-8")
+    return stocktake_run.ended(folder)
+
+
+def _holder(step: str) -> lock.Lock:
+    return lock.Lock(lock.STOCKTAKE, "s", "b", "2026-12-20T00:00:00+00:00", "2026-12-20T00:10:00+00:00", step=step)
+
+
+@pytest.mark.parametrize(("step", "same", "started"), [("diff v1.0.0", True, []), ("diff v0.9.0", False, [("stocktake", "v1.0.0")])])
+def test_issue_6648_ほかが棚卸しのロックを持てば止まりにせず知らせず_外れたら同じ差分を済ませていれば起動しない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, same: bool, started: list[tuple[Any, ...]]
+) -> None:
+    world = Stocktaking()
+    world.result, world.busy = _busy_stocktake(tmp_path, _holder(step)), True
+    assert world.result[lock.BUSY][stocktake_run.SAME] is same  # ロックに書いた差分の起点で、同じ差分かを見分ける
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    entry[shape.STOCKTAKE_RUN] = {"state": shape.RUNNING, "since": "v1.0.0", "why": "版上げ"}
+    stocktake.observe(world, state, MAIN, entry)
+    assert events.events_of(state) == [] and entry[shape.STOCKTAKE_LAST] is None  # stuck の事象も、失敗の記録も残さない
+    (item,) = stocktake.status_items(MAIN, entry)
+    assert (item["result"], "他のマシン b" in item["reason"]) == ("locked", True)
+    assert not stocktake.startable(MAIN, entry, world)  # 外れるまで起動しない
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN]["state"] == stocktake.BUSY
+    world.busy = False
+    stocktake.observe(world, state, MAIN, entry)
+    if same:
+        assert entry[shape.STOCKTAKE_RUN] is None and stocktake.status_items(MAIN, entry) == []
+    else:
+        assert (entry[shape.STOCKTAKE_RUN]["state"], entry[shape.STOCKTAKE_RUN]["since"]) == (stocktake.DUE, "v1.0.0")
+        assert stocktake.startable(MAIN, entry, world)  # 違う差分なら、同じ起点で人の要望なしに流す
+        world.stocktake(MAIN, entry[shape.STOCKTAKE_RUN]["since"])
+    assert world.started() == started
+
+
+def test_issue_6648_棚卸しのロックに差分の起点を書き_断られた側が読める(records: Path) -> None:
+    kept: list[Optional[str]] = []
+
+    @contextmanager
+    def held(main: Path) -> Iterator[Any]:
+        yield type("Held", (), {"keep": lambda self, step=None: kept.append(step) or True})()
+
+    stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: [], held)
+    assert kept[0] == stocktake_run.diff_step("v1.0.0") == "diff v1.0.0"
