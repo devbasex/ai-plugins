@@ -65,7 +65,7 @@ def test_回っている計画の上限を上げると_休みを終えて空い�
     record.stop_dbos()
     got = _status(capsys)
     assert (got["metrics"]["concurrency"], got["metrics"]["running"]) == (3, 3)
-    assert "流している ndf run は 3 件（上限は 3）" in got["summary"]
+    assert "スロットを使っている ndf run は 3 件（上限は 3）" in got["summary"]
 
 
 def test_上限を下げても流している_ndf_run_は止まらず_下回るまで新しく始めない(tmp_path: Path) -> None:

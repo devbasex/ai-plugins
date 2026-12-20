@@ -27,6 +27,8 @@ FROZEN = "frozen"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
+# 計画のリポジトリの、マージを待つ間スロットを返している流している Issue と、そのうち AI の工程へ戻るためにスロットを求めている Issue の項目（#6641）
+CI_WAITING, SLOT_WANTED = "ci_waiting", "slot_wanted"
 # 計画のリポジトリの、`CHECK_MISSING`・`FROZEN` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
 RETRIED = "retried"
 # 計画のリポジトリの、見回りで流し直す続き（`AGAIN` のうち `CHECK_MISSING` で流し直すもの）の項目。スロットの空きを待たずに起動する（#6098）
@@ -154,7 +156,8 @@ def new_entry() -> dict[str, Any]:
     課題発見が起票した Issue（`discover`。#6576）。
     `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
     `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。
-    `order` は人が決めた待機中の並び順（#6624）。"""
+    `order` は人が決めた待機中の並び順（#6624）。
+    `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -165,7 +168,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [],
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], CI_WAITING: [], SLOT_WANTED: [],
     }  # fmt: skip
 
 
@@ -313,7 +316,17 @@ def verifying(entry: Mapping[str, Any]) -> int:
     return 0 if not got else sum(1 for run in got["runs"] if run["state"] == RUNNING)
 
 
+def ci_waiting(state: Mapping[str, Any]) -> int:
+    """マージを待つ間スロットを返している `ndf run` の数（#6641）。"""
+    return sum(len(e[CI_WAITING]) for e in state["repos"].values() if CI_WAITING in e)  # 前の形の計画の途中の周には項目が無い
+
+
 def slots_used(state: Mapping[str, Any]) -> int:
+    """スロットを使っている数。流しているもの（`in_flight`）から、スロットを返してマージを待つ `ndf run` を除く（#6641）。"""
+    return in_flight(state) - ci_waiting(state)
+
+
+def in_flight(state: Mapping[str, Any]) -> int:
     """流している `ndf run` の数（続きを待つものは数えない）。流している棚卸しも AI を呼ぶので 1 本に数える（#6439）。
     AI のステップを流している `ndf verify` も 1 本ずつ数える（#6386）。流している課題発見も 1 本に数える（#6576）。"""
     return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) + verifying(e) + discovering(e) for e in state["repos"].values())

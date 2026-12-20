@@ -245,14 +245,57 @@ def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mappi
             world.append(main, item["issue"], text, steps.get(item["issue"]))
 
 
-def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
+def _drop_whys(answer: Mapping[str, Any]) -> dict[int, str]:
+    """判断が外すと回答した（`drop`）Issue → 理由。`queue` にもある Issue は流すと決めたとみなし、入れない。"""
+    rows = answer["drop"] if "drop" in answer else []  # 前のバージョンの判断の回答は持たない
+    return {d["issue"]: d["why"] for d in rows if d["issue"] not in answer["queue"]}
+
+
+def _merge_members(answer: Mapping[str, Any]) -> set[int]:
+    """判断がまとめると回答した Issue。"""
+    return {n for m in answer["merge"] for n in m["issues"]}
+
+
+def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any]) -> list[int]:
     """blocked by が閉じたら流し直してよい Issue: 判断が流すと決めたもの・前から待つもの・止まったもの。
 
-    人が止めた Issue と、人の要望が挙げたのに判断がキューへ入れなかった Issue は入れない。まとめた Issue は、まとめ用の Issue が流れる。"""
+    人が止めた Issue と、判断が外すと回答した Issue は入れない。人の要望が番号に触れただけでは外さない（#6639）。
+    まとめた Issue は、まとめ用の Issue が流れる。"""
     stuck = [s["issue"] for s in entry["stuck"] if s.get("state") != halt.USER_STOP]
-    before = [n for n in (*entry[UNBLOCK], *entry["queue"], *stuck) if n not in _named(wishes)]
-    merged = {n for m in answer["merge"] for n in m["issues"]}
-    return [n for n in dict.fromkeys([*answer["queue"], *before]) if n not in merged]
+    gone = {*_drop_whys(answer), *_merge_members(answer)}
+    return [n for n in dict.fromkeys([*answer["queue"], *entry[UNBLOCK], *entry["queue"], *stuck]) if n not in gone]
+
+
+# 流さない Issue を `unblock` から外した理由。並びは `_never_whys` へ渡す組と同じで、2 つ以上に当たる Issue は先の理由を採る
+_NEVER_WHYS = (
+    "閉じた",
+    "人に問う",
+    "本文の着手の条件が揃うのを待つ",
+    "人の要望で待たせている",
+    "流している",
+    "確かめ待ち",
+    "同じ失敗の繰り返しで流すのをやめた",
+    "承認か回答を待つ",
+    "流してよい範囲の外",
+    "子の Issue を持つ",
+)
+
+
+def _never_whys(*kinds: set[int]) -> dict[int, str]:
+    """流さない Issue → 理由。`kinds` は `_NEVER_WHYS` の順に並べた Issue の組。"""
+    return {n: why for numbers, why in reversed(list(zip(kinds, _NEVER_WHYS, strict=True))) for n in numbers}
+
+
+def _settle_unblock(
+    entry: dict[str, Any], candidates: Sequence[int], answer: Mapping[str, Any], never: Mapping[int, str], errors: list[str]
+) -> None:
+    """blocked by が閉じたら流し直す Issue を計画の `unblock` に置く。前からあって、blocked by が残るのに外した Issue は、
+    番号と理由を `errors` へ足す（#6639）。`never` は流さない Issue → 理由。"""
+    whys = {**never, **dict.fromkeys(_merge_members(answer), "判断がまとめると回答した")}
+    whys.update({n: f"判断が外すと回答した: {why}" for n, why in _drop_whys(answer).items()})
+    before = entry[UNBLOCK]
+    entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
+    errors += [wish_runs.removed_note(n, whys[n]) for n in before if n in entry["blocked"] and n not in entry[UNBLOCK]]
 
 
 def _outside_chosen(
@@ -268,8 +311,7 @@ def _outside_chosen(
 
 def _queued_before(entry: Mapping[str, Any], answer: Mapping[str, Any]) -> list[int]:
     """前のキューにあり、回答の `queue` にも外す理由（`drop`）にも無い Issue。判断の AI が書き漏らしても黙って消さず残す（#6255）。"""
-    dropped = {d["issue"] for d in (answer["drop"] if "drop" in answer else [])}  # 前のバージョンの判断の回答は持たない
-    return [n for n in entry["queue"] if n not in {*answer["queue"], *dropped}]
+    return [n for n in entry["queue"] if n not in {*answer["queue"], *_drop_whys(answer)}]
 
 
 def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -356,7 +398,7 @@ def settle_answer(
     entry.setdefault(UNBLOCK, [])
     named_before = named_in_plan(entry)
     entry[NAMED] = named_with(entry, wishes)  # この判断の間は、名指しした Issue をすべて範囲に入れる
-    candidates = _unblock_candidates(entry, answer, wishes)
+    candidates = _unblock_candidates(entry, answer)
     verifying = _settle_verifying(entry, judged)
     closing = [c["issue"] for c in answer["close"]]
     _add_refusals(errors, closing, verifying, "は partial で確かめ待ちなので閉じない")
@@ -384,8 +426,8 @@ def settle_answer(
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
-    never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting | held
-    kept = never | blocked
+    never = _never_whys(closed, asked, waiting, held, running, verifying, repeated, approving, outside, parents)
+    kept = never.keys() | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
     queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)
     at_release = _approved_at_release(judged)
@@ -398,7 +440,7 @@ def settle_answer(
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _remove_blocked_by(world, main, removals, outside, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
-    entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
+    _settle_unblock(entry, candidates, answer, never, errors)
     _keep_named(entry, named_before, answer, wishes)
     referee.settle_lines(world, main, entry, answer, errors)
     return errors

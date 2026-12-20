@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, slots_used, waiting_issues
+from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, in_flight, waiting_issues
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
@@ -123,7 +123,7 @@ def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str
 
 def idle_reason(state: Mapping[str, Any], releasing: bool) -> Optional[str]:
     """休みに入る計画が何も流していなければ、その理由。流しているもの（バージョンを出すものを含む）があれば None。"""
-    if releasing or slots_used(state) > 0:
+    if releasing or in_flight(state) > 0:
         return None
     queued = sum(len(e["queue"]) for e in state["repos"].values())
     return f"何も流していない。キューの {queued} 件を流せない" if queued else "何も流していない。キューも空"

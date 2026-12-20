@@ -48,6 +48,7 @@ class Fake:
         self.notices: list[tuple[str, str]] = []  # 人へ知らせた（種類・本文）。`configured` が偽なら知らせの口が無い
         self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
+        self.slots: dict[int, str] = {}  # 流している Issue のスロットの状態（`queue_slot`。無ければ使っている。#6641）
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
         self.closed: set[int] = set()  # 閉じている Issue
@@ -89,6 +90,13 @@ class Fake:
 
     def run_states(self, main: str, numbers: Any) -> dict[int, Any]:
         return {n: self.states.get(n, ("running", None, None)) for n in numbers}
+
+    def run_slots(self, main: str, numbers: Any) -> dict[int, Any]:
+        return {n: self.slots.get(n) for n in numbers}
+
+    def give_slot(self, main: str, number: int) -> None:
+        self.calls.append(("give_slot", number))
+        self.slots[number] = "held"
 
     def sweep_scratch(self, main: str) -> None:
         self.swept = main

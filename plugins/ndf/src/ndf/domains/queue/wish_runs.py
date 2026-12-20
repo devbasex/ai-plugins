@@ -23,6 +23,8 @@ _NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
 # 要望ごとの結果と、それを並べる判断の記録の項目
 REFLECTED, REFUSED = "reflected", "refused"
 WISHES = "wishes"
+# 判断の回答のとおりに、blocked by を待つ Issue（計画の `unblock`）から外した記録に入る文。要望の断りではない（#6639）
+_REMOVED = "を blocked by 待ち（unblock）から外した"
 
 
 def run_numbers(text: str) -> list[int]:
@@ -54,6 +56,11 @@ def with_requested(answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]
     return {**answer, "queue": [*missed, *answer["queue"]]}
 
 
+def removed_note(number: int, why: str) -> str:
+    """計画の `unblock` から外した Issue の番号と理由の 1 文。判断の記録の `errors` に残す。"""
+    return f"#{number} {_REMOVED}（{why}）"
+
+
 def _reasons_for(number: int, errors: Sequence[str]) -> list[str]:
     """判断の実行の失敗の理由のうち、Issue `number` を挙げたもの。"""
     mark = re.compile(rf"#{number}(?!\d)")
@@ -74,14 +81,15 @@ def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -
 
 def outcomes(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: Sequence[str]) -> list[dict[str, Any]]:
     """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue がキューか流している中に無いか、
-    挙げた Issue を判断の実行が断ったら `refused`、ほかは `reflected`。`entry` は判断を写した後の計画。"""
+    挙げた Issue を判断の実行が断ったら `refused`、ほかは `reflected`。計画の `unblock` から外した記録は、「#45 はやらない」を
+    反映した結果でもあるので断りに数えない。`entry` は判断を写した後の計画。"""
     rows = []
     for wish in wishes:
         text = str(wish["text"])
         runs = run_numbers(text)
         reasons = [r for n in runs for r in _run_reasons(entry, n, errors)]
         others = [int(n) for n in dict.fromkeys(_ISSUE.findall(text)) if int(n) not in runs]
-        reasons += [r for n in others for r in _reasons_for(n, errors)]
+        reasons += [r for n in others for r in _reasons_for(n, errors) if _REMOVED not in r]
         reasons = list(dict.fromkeys(reasons))
         result = REFUSED if reasons else REFLECTED
         rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": reasons})

@@ -61,6 +61,7 @@ from ndf.domains.run import (
     lock,
     on_github,
     pulse,
+    queue_slot,
     record,
     secretary,
     skill_files,
@@ -726,6 +727,18 @@ def _rejected_to(workflow: Mapping[str, Any], step: Mapping[str, Any], rejected:
     return next((s["id"] for s in workflow["steps"] if s["run"] == BUILD), None)
 
 
+def _move_slot(job: Job, run: str) -> None:
+    """実装の名前が `run` の工程の前に、`ndf supervisor` のスロットを返すか取り直す。マージを待つ間は返し、AI かテストを動かす工程の前に
+    取り直す（#6641）。"""
+    if run == queue_slot.FREEING:
+        queue_slot.give_back(job.folder, job.number)
+    elif run not in queue_slot.WITHOUT and queue_slot.slot_returned(job.folder, job.number):
+        job.say("ndf supervisor のスロットが空くのを待つ")
+        queue_slot.wait_slot(job.folder, job.number)
+        _check_halt(job)
+        keep_lock(job)  # 待つ間に別のマシンが取り直していれば進まない
+
+
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     # 落ちたプロセスが残したマージの待ち（`order` の `waiting`）は消す。残ると、固まっても止まりと見分けられない
     job.save(
@@ -736,6 +749,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         **_resume_fields(job),
         step=job.data.get("step") or workflow["steps"][0]["id"],
     )
+    queue_slot.forget_stale(job.folder, job.number)
     used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     launched = step_settings.opened(job.main)  # 直す回数の上限は起動のときの設定で決める（#6247）
@@ -747,6 +761,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         _check_version(job, watch)
         steps = {s["id"]: s for s in workflow["steps"]}
         step = step_settings.with_step(job.data["step"], steps[job.data["step"]], step_settings.opened(job.main))
+        _move_slot(job, step["run"])
         job.say(step["label"])
         try:
             _step_retrying(job, step["id"], lambda: actions[step["run"]](job, step, None))
@@ -791,6 +806,7 @@ def _repair(
         if kind == "repair":
             job.save(**{ab_decide.CAPPED: True})  # 群を途中でやめる条件が数える（#6567）
         raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
+    _move_slot(job, workflow["repair"][step[kind]]["run"])  # 待つ間に止めた直しを、直した回数に数えない
     used[kind] += 1
     job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
     repair = step_settings.with_step(step[kind], workflow["repair"][step[kind]], step_settings.opened(job.main))
