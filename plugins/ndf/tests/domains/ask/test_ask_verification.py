@@ -121,6 +121,12 @@ def test_できないは後でを選べ_期待どおりはメモを省ける(rep
     assert _run(capsys, "answer", done, "--option", "期待どおり")["items"][0]["answer"]["option"] == "期待どおり"
 
 
+def test_選択肢の無い文だけの回答も_選択肢の名前なら_その選択肢として受ける(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ident = _asked(capsys)
+    answer = _run(capsys, "answer", ident, "--note", "できない\n端末が手元に無い")["items"][0]["answer"]
+    assert (answer["option"], answer["note"]) == ("できない", "端末が手元に無い")
+
+
 def test_AI_の中で動くコマンドからは回答を記録しない(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

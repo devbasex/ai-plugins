@@ -153,6 +153,22 @@ def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
     return result.emit(result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[got.question]))
 
 
+def _option_in_note(labels: list[str], note: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """選択肢の無い回答の文を、選択肢と添えた文に読み替える（#6562）。
+
+    文の全体か 1 行目が（前後の空白を除いて）選択肢の名前なら、その選択肢と 2 行目からの文にする。
+    どの選択肢でもなければ、選択肢は無いまま文を返す。
+    """
+    if note is None:
+        return None, None
+    head, _, rest = note.strip().partition("\n")
+    if head.strip() not in labels:
+        return None, note
+    if not rest.strip():
+        return head.strip(), None
+    return head.strip(), rest.strip()
+
+
 def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """検証リクエストに回答する。同じ回答を 2 回渡しても 1 回だけ効く。"""
     note = verify.LATER if args.later and args.option == verify.CANNOT and args.note is None else args.note
@@ -166,6 +182,8 @@ def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, 
 
 
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    if args.option is None:
+        args.option, args.note = _option_in_note([o["label"] for o in question["options"]], args.note)
     if question.get("kind") == verify.KIND:
         return _answer_request(folder, args, question)
     if args.step is not None or args.later:
