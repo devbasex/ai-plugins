@@ -154,6 +154,19 @@ def test_確かめで成り立たない候補と判定の無い候補は起票�
     assert [(d["title"], d["reason"]) for d in got["metrics"]["discover"]["dropped"]] == [("b", dr.REFUTED), ("c", dr.REFUTED)]
 
 
+def test_成り立った割合と秒と費用を結果と_1_行に出し_確かめた候補が無ければ割合を出さない(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand("a"), cand("b"), cand("c"), cand("根拠の無い候補", grounds=[])]})
+    outside.verdicts = [holds(0), holds(1), {**holds(2), "verdict": dr.REFUTES}]
+    outside.usd = 0.75
+    got = run(tmp_path, outside, ["bug"], got=budget(count=1, ticks=[0, 0, 0, 0, 0, 12.5]))
+    discovered = got["metrics"]["discover"]
+    # 根拠の無い候補は確かめに渡らないので数えず、起票の数の上限で落とした b は成り立ったに数える
+    assert (discovered["filed"], discovered["checked"], discovered["held"]) == ([101], 3, 2)
+    assert "確かめで成り立った 2/3（67%）・12.5 秒・1.50 USD" in got["summary"]
+    empty = run(tmp_path, Outside(), ["bug"], place="src")
+    assert empty["metrics"]["discover"]["checked"] == 0 and "成り立った" not in empty["summary"]
+
+
 def test_差分の最も大きい場所を調べ_差分の無い観点は_AI_を呼ばない(tmp_path: Path) -> None:
     outside = Outside({"bug": [cand()]})
     run(tmp_path, outside, ["bug"])
