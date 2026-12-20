@@ -249,12 +249,15 @@ def _settle_unchanged(job: Job) -> None:
     満たされているとは、本文の `## 受け入れ条件` の章のチェックの無い行がすべて、AI が満たしたと根拠（テストの名前・ファイルの場所・
     Issue・PR の URL。#6491）を添えて回答した条件か、承認の記録のある `decide:` の行（#6524）で、根拠のファイルが既定のブランチにあり、AI が満たせないと回答した条件が無く、
     この Issue の作業ブランチからマージした PR があることである。満たせば行にチェックを付け、根拠（PR と、条件ごとの根拠とその種類）を
-    本文の章に書いて閉じる。満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
+    本文の章に書いて閉じる。満たされない行が `check:` と `human:` だけなら確かめ待ちにして終え（`_settle_to_verify`。#6687）、
+    ほかの満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
     body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
     done = _files_on_default(job, criteria_marks.tested_criteria(material.answered_criteria(job.data)))
     # 人かレフェリーが承認した `decide:` の行は、承認の記録で満たす（#6524）
     done = {**criteria_marks.approved_decisions(body, (leftover.PROGRESS_SECTION, criteria_marks.NOTES_HEADING)), **done}
     left = criteria_marks.left_criteria(body, done, job.data["unmet"])
+    if leftover.only_checks(left):
+        _settle_to_verify(job, body, done, left)
     if left:
         raise Failed(f"{stops.NO_CHANGE}（満たされない受け入れ条件: {' / '.join(left)}）", note=stops.no_change_note())
     if not criteria_marks.open_criteria(body):  # 判定する行が無い
@@ -268,6 +271,18 @@ def _settle_unchanged(job: Job) -> None:
     job.outside.append_to_issue(job.number, why)
     job.outside.close_issue(job.number, why)
     raise Settled(f"受け入れ条件がマージ済みの {url} と根拠で満たされているので、Issue を閉じた")
+
+
+def _settle_to_verify(job: Job, body: str, done: Mapping[str, str], left: list[str]) -> None:
+    """AI が何も変えず、満たされない条件 `left` が `check:` と `human:` の行だけの Issue を、止まりにせず確かめ待ちにして終える（#6687）。
+
+    確かめた条件 `done` の行にチェックを付け、残りを本文の `## 着手の条件` に書いて条件待ちにし、記録の残りにして `partial` で終える。
+    `ndf supervisor` は残りにコードの作業が無いので続きの build に戻さず、確かめ待ちに置いて `ndf verify` に回す。"""
+    if done:
+        job.outside.check_criteria(job.number, done)
+    job.save(unmet=left, **{leftover.CODE: False, leftover.CONDITIONS: leftover.conditions_hash(body)})
+    _wait_on(job, left)
+    raise Settled(f"満たされない受け入れ条件が確かめだけなので、確かめ待ちにした: {' / '.join(left)}")
 
 
 def _files_on_default(job: Job, done: Mapping[str, str]) -> dict[str, str]:
