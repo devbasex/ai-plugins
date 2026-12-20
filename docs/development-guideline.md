@@ -225,7 +225,8 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 
 ### worktree
 
-- **置き場は `.worktrees/<ブランチ名>` だけにする。** ブランチ名から場所が 1 つに決まる。ほかの場所に作らない。11 系の cross-review・cross-refactoring が使う `.ndf/var/work/` は、その仕組みと一緒に消す
+- **置き場は `.worktrees/<ブランチ名>` だけにする。** ブランチ名から場所が 1 つに決まる。ほかの場所に作らない
+- **例外は cross-review・cross-refactoring の作業場所である。** ブランチを持たない（切り離した HEAD の）worktree を `.ndf/var/work/<作業の名前>` に作り、終われば同じスクリプトが消す。記録のフォルダ `<作業の名前>-logs` は止まった後の調べに残し、cross-review の分（`review-pr-<PR の番号>-logs`）は PR が閉じたら片付けのスクリプトが消す。cross-refactoring の分（`refactor-logs`）は 1 つだけで、次の実行が作り直す
 - **作る**: `ndf run` の工程「用意」か、`ndf worktree create`
 - **消す**: マージした `ndf run` の worktree は、工程「後片付け」が消す。ほかは片付けのスクリプトが、ブランチと同じ時点（PR のマージ、閉じて 14 日）で消す
 - 消すときは、追跡していないファイルを退避先（`.ndf/var/worktree-trash/`）へ移し、作り直せる生成物（`.venv`・`node_modules`・キャッシュ）を捨てる。退避先は、退避元のブランチがリリースに入ったら片付けのスクリプトが消す
