@@ -192,6 +192,23 @@
             "description_en": "Minimum interval between AI decisions of the queue"
           }
         },
+        "judge_talk": {
+          "type": "string",
+          "enum": [
+            "fresh"
+          ],
+          "default": "fresh",
+          "description": "ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.4.26",
+            "description_en": "How the queue calls the judging AI: fresh starts a new claude -p for every call (current behavior)"
+          }
+        },
         "stocktake_interval_seconds": {
           "type": "number",
           "minimum": 0,
@@ -396,6 +413,23 @@
             "merge": {
               "$ref": "#/$defs/plain_step"
             }
+          }
+        },
+        "talk": {
+          "type": "string",
+          "enum": [
+            "fresh"
+          ],
+          "default": "fresh",
+          "description": "ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.4.26",
+            "description_en": "How ndf run calls the AI that builds, repairs and updates documents: fresh starts a new claude -p for every call (current behavior)"
           }
         }
       }

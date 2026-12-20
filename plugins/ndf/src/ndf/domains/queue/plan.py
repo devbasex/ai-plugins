@@ -374,7 +374,8 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
 
 @durable.step
 def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) -> dict[str, Any]:
-    """材料を集めて AI に判断させる。出力は回答と使用量（`Spend.fields` の項目）と、材料を読み始めた時刻（`began`。次の判断の基準点）。
+    """材料を集めて AI に判断させる。出力は回答と使用量（`Spend.fields` の項目）と、材料を読み始めた時刻（`began`。次の判断の基準点）と、
+    会話の記録（`talk`。計画の `judgments` に残し、`--status` の `talks` が読む。#6564）。
     失敗は理由を返す（要望・溜めた出来事・基準点は残し、次の起点で判断し直す。#6231）。"""
     world: World = _ctx["world"]
     began = record.now()  # 判断の間に作られた Issue を次の判断で拾う
@@ -384,10 +385,10 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         materials = world.materials(main, entry, seen, wishes)
         # 改善の候補を掘る、まだ掘っていない終わった週のずれ（#6304）
         materials[improve.MATERIAL] = improve.material(world.weeks(main), report.week_of(began), entry)
-        answer, spent = world.judge(main, materials)
+        answer, spent, talk = world.judge(main, materials)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         return {"error": f"{type(exc).__name__}: {exc}", **Spend().fields()}
-    out = {"answer": answer, **spent.fields(), "began": began}
+    out = {"answer": answer, **spent.fields(), "began": began, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
     # 棚卸しの周か（#6155）
@@ -410,6 +411,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         "reasons": seen["reasons"],
         "metrics": seen["metrics"],
         "usd": judged["usd"],
+        **({"talk": judged["talk"]} if judged.get("talk") else {}),  # 会話の記録（#6564）
     }
     state["usd"] = round(state["usd"] + judged["usd"], 4)
     outcomes: list[dict[str, Any]] = []  # 判断に失敗したら、要望は次の判断へ渡すので結果を出さない

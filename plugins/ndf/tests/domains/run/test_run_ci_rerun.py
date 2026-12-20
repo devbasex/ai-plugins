@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.run import ci_rerun, flow, outcome, outside, steps
+from ndf.domains.run import ai, ci_rerun, flow, outcome, outside, steps
 from ndf.domains.run.outside import Answer, Failed, Outside
 
 from .conftest import git
@@ -150,7 +150,7 @@ def test_回答の_ci_rerun_は直す工程だけが使い_blocked_より先に�
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: dict, stops: bool
 ) -> None:
     answer = {"summary": "s", "pr_title": "t", "blocked": "再実行が必要", "unmet": [], "unmet_code": False, "approval_material": None}
-    monkeypatch.setattr(outside, "call_ai", lambda *a, **k: ({**answer, "ci_rerun": REASON}, flow.Spend(), None))
+    monkeypatch.setattr(outside, "call_talk", lambda *a, **k: ai.Called({**answer, "ci_rerun": REASON}, flow.Spend(), None, None))
     ask = Outside(tmp_path, "o/r", "Read").ask
     if stops:
         with pytest.raises(Failed, match="再実行が必要"):

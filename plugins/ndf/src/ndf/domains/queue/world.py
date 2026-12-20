@@ -78,7 +78,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
     children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, skill_files, start_conditions,
-    stop, stops, trackers, upgrade,
+    stop, stops, talk_form_decide, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -558,8 +558,9 @@ class World:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
         return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
 
-    def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], Spend]:
-        """判断の AI に材料を渡して回答を受ける。メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
+    def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], Spend, Optional[dict[str, Any]]]:
+        """判断の AI に材料を渡して回答・使用量・会話の記録（会話のキー・形・会話の ID・替えた理由。#6564）を受ける。
+        メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
         MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。"""
 
         def say(line: str) -> None:
@@ -568,9 +569,10 @@ class World:
         policy = skill_files.policy_section(Path(main), say)
         shown = json.dumps(materials, ensure_ascii=False, indent=1)
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
-        outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
-        answer, spent, _account = outside.decide(prompt, Path(main), {"seconds": limits.seconds(LIMIT)}, SCHEMA)
-        return answer, spent
+        repo = self._git(main).remote_repo()
+        step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo)}
+        called = Outside(Path(main), repo, "", self.account).decide_talk(prompt, Path(main), step, SCHEMA)
+        return called.answer, called.spent, None if called.talk is None else called.talk._asdict()
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
         issues = self._issues(main)
