@@ -274,6 +274,21 @@
             "description_en": "Minimum interval between issue discovery runs; doubled for each run in a row that filed nothing"
           }
         },
+        "history_days": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す",
+          "x-ndf": {
+            "scopes": [
+              "pc"
+            ],
+            "unit": "日",
+            "default_from": "limits/queue.history#count",
+            "applies": "now",
+            "since": "12.4.32",
+            "description_en": "Days to keep the plan history (judgments, launches and ends of child processes)"
+          }
+        },
         "stocktake_interval_seconds": {
           "type": "number",
           "minimum": 0,

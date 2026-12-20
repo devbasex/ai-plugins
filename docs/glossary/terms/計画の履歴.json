@@ -1,0 +1,6 @@
+{
+  "term": "計画の履歴",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor の判断と、計画が起動した子の起動（棚卸し・確かめ・課題発見・版上げ・ndf run）と終わり（ndf run を除く）を、時刻・NDF のバージョン・所要・成否・理由・使用量つきで 1 行 1 件に残す、追記だけの記録（計画の保存先の history/<日付>.jsonl）。設定のキー queue.history_days の日数を過ぎた日の分は消え、ndf supervisor --report が集計する。直近の件数だけを計画に持つ「計画の事象」とは別",
+  "source": "plugins/ndf/src/ndf/domains/queue/history.py"
+}

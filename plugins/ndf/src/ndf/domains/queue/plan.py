@@ -23,7 +23,7 @@
 判断も起動もせず、流している `ndf run` が終わってから計画から消える。同時に流す数の上限（`concurrency`）はすべてのリポジトリで分け合う。
 
 この周の手順のほかは、計画の形（`shape`）・中断の求め（`pause`）・休みの間の読み取り（`observe`）・回答の実行（`settle`）・流すものの
-選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `world.World` が持ち、テストは差し替える。
+選び方（`starts`）・人への知らせ（`notices`）・番号つきの事象（`events`）・後から数える履歴（`history`。#6642）に分ける。外の操作（GitHub・AI・`ndf run` の起動）は `world.World` が持ち、テストは差し替える。
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from ndf.domains.queue import (
     concurrency,
     discover,
     events,
+    history,
     priority,
     queue_order,
     release_answer,
@@ -84,7 +85,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.relay import queue_window
-from ndf.domains.run import on_github, record, talks
+from ndf.domains.run import ai, on_github, record, talks
 from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
@@ -102,8 +103,10 @@ KEEP = "queue.keep-cycles"
 _ID = re.compile(rf"^{PREFIX}(\d+)$")
 # リポジトリを計画へ足す・外すメッセージの種類（#5917）
 JOIN, LEAVE = "join", "leave"
-# 計画の `judgments` に残す直近の判断の数（すべての判断はステップの出力に残る）
+# 計画の `judgments` に残す直近の判断の数（すべての判断は、時刻・成否・使用量を計画の履歴に残す。`history`）
 KEPT = 20
+# `ndf run` でない子の起動の種類（計画の履歴の処理の種類も同じ語）
+CHILDREN = (stocktake.KIND, verify_cycle.KIND, discover.KIND)
 
 
 class Cycle(NamedTuple):
@@ -175,6 +178,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
             _absorb(state, message)
     n = 1 if found is None else found.turn + 1
     forget_cycles(folder, n)
+    history.prune(folder)
     return dict(durable.start(queue_cycle, f"{PREFIX}{n}", n, state))
 
 
@@ -311,6 +315,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         events.note_ended(state, main, before)
+        history.write_ended(_ctx["folder"], main, entry)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]
         entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
@@ -351,7 +356,7 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
     for main, entry in state["repos"].items():
         if entry["leaving"]:
             continue
-        wished = [f"人の要望: {w['text']}" for w in state["wishes"] if w["repo"] == main]
+        wished = [f"{history.WISH}{w['text']}" for w in state["wishes"] if w["repo"] == main]
         if entry["last"] is not None and entry["last"].get(SCOPE) != entry.get(SCOPE):
             wished.append("流してよい範囲が変わった")
         earlier = [e for e in entry[UNJUDGED] if e not in happened[main]]
@@ -392,6 +397,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     判断の AI には、同じリポジトリの前の判断の会話の記録を渡し、続ける会話ならその会話を続けさせる（#6565）。
     失敗は理由を返す（要望・溜めた出来事・基準点は残し、次の起点で判断し直す。#6231）。"""
     world: World = _ctx["world"]
+    clock, reason = time.monotonic(), history.judge_reason(seen["reasons"])
+    row = history.Row(history.JUDGE, history.END, reason=reason)
     began = record.now()  # 判断の間に作られた Issue を次の判断で拾う
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
@@ -400,7 +407,11 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
         answer, spent, talk = world.judge(main, materials, prior)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
-        return {"error": f"{type(exc).__name__}: {exc}", **Spend().fields()}
+        error = f"{type(exc).__name__}: {exc}"
+        used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
+        history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, error=error, usage=used.fields()))
+        return {"error": error, **Spend().fields()}
+    history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, usage=spent.fields()))
     out = {"answer": answer, **spent.fields(), "began": began, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
@@ -467,7 +478,18 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None, ranks: Sequence[int] = ()) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
     棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
-    承認した版上げの幅か、棚卸しの差分の起点。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。"""
+    承認した版上げの幅か、棚卸しの差分の起点。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。
+    起動できたかは計画の履歴に残す（`history`。#6642）。"""
+    clock = time.monotonic()
+    failed = _start(main, number, kind, told, ranks)
+    process = kind if kind in CHILDREN else history.RUN if kind in (START, AGAIN, APPROVE, REJECT) else history.RELEASE
+    name = f"#{number}" if number else None
+    history.write(_ctx["folder"], main, history.Row(process, history.LAUNCH, name, time.monotonic() - clock, kind, failed))
+    return failed
+
+
+def _start(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int]) -> Optional[str]:
+    """種類 `kind` の子を 1 件起動する。起動できなければ理由。"""
     world: World = _ctx["world"]
     # 計画が起動する子プロセス（棚卸し・確かめ・課題発見）
     children = {

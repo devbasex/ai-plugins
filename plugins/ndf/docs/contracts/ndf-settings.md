@@ -305,6 +305,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |
 | `queue.discover_interval_seconds`（秒） | `604800` | 所有PC・リポジトリ | 上書き | すぐ | 前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる） |
 | `queue.discover_min_seconds`（秒） | `21600` | 所有PC・リポジトリ | 上書き | すぐ | 課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする |
+| `queue.history_days`（日） | `90` | 所有PC | 上書き | すぐ | 計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す |
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue |

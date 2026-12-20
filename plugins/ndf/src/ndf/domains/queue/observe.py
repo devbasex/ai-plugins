@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import intake
-from ndf.domains.queue import answers, decisions, holds, referee, release_run, run_progress, start_waits, trigger, verifications
+from ndf.domains.queue import answers, decisions, history, holds, referee, release_run, run_progress, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -524,6 +524,7 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     if release_state(entry) != RUNNING or world.releasing(main):
         return
     got, level = world.release_result(main), entry[RELEASE_RUN]["level"]
+    history.note_end(entry, history.RELEASE, None, got["reason"] if got["state"] == FAILED else None, None)
     retried, entry[RELEASE_RETRY] = entry.get(RELEASE_RETRY), None
     if got["state"] == DONE:
         entry[RELEASE_RUN] = None

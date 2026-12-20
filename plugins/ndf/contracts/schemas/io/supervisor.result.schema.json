@@ -24,8 +24,10 @@
         "usd_metered": {"$ref": "../../schemas/usage.schema.json#/$defs/usd_metered", "description": "--wait: 前の待ちからの判断の AI のうち、従量の接続で払った額（USD）"},
         "tokens": {"$ref": "../../schemas/usage.schema.json#/$defs/tokens", "description": "--wait: 前の待ちからの判断の AI のトークンの量"},
         "used": {"$ref": "../../schemas/usage.schema.json#/$defs/used", "description": "--wait: 前の待ちからの判断の AI の使用量の、人が読む 1 行"},
+        "days": {"type": "integer", "description": "--report: 集計した日数（今から遡る）"},
+        "by_kind": {"type": "array", "description": "--report: バージョンを分けない、処理の種類ごとの集計。項目は items の process の行から kind と version を除いたもの", "items": {"type": "object", "required": ["name", "count", "failed", "seconds", "usd", "tokens"]}},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
-        "judgments": {"type": "array", "description": "--status: 直近の判断（理由・測った値・回答・実行の失敗・届いた要望ごとの結果 wishes（text・at・result は reflected か refused・reasons は断った理由））。すべての判断は DBOS のステップの出力に残る"},
+        "judgments": {"type": "array", "description": "--status: 直近の判断（それより前の判断は --report が数える。理由・測った値・回答・実行の失敗・届いた要望ごとの結果 wishes（text・at・result は reflected か refused・reasons は断った理由））。すべての判断は DBOS のステップの出力に残る"},
         "talks": {"$ref": "../../schemas/talks.schema.json#/$defs/talks", "description": "--status: 直近の判断（judgments）の会話の一覧（talks.schema.json。会話を残さない形の判断だけなら空）"},
         "usage": {"type": ["object", "null"], "description": "--status: アカウントの使用率で同時に流す数を絞っている間の値（state は limited＝すべてのアカウントが上限で新しい ndf run を始めない・near＝すべてが ndf run の呼び出しの見込みの量を残りに入れられず減らす、slots は同時に流す数、reset_at は limited のときのいちばん早いリセットの時刻（ISO 8601。分からなければ null））。絞っていなければ null"},
         "newer_version": {
@@ -54,7 +56,7 @@
           "required": ["session", "watched"],
           "properties": {"session": {"type": "string"}, "watched": {"type": ["boolean", "null"]}}
         },
-        "stocktake": {"type": "object", "description": "--stocktake（計画が子プロセスで起動する棚卸し）: 差分の起点 since・流した深さごとの行 depths（depth・fixed・closed・pending・summary・error）・直した件数 fixed・閉じた件数 closed・人の判断待ち pending・AI の費用 usd"}
+        "stocktake": {"type": "object", "description": "--stocktake（計画が子プロセスで起動する棚卸し）: 差分の起点 since・流した深さごとの行 depths（depth・fixed・closed・pending・summary・error）・直した件数 fixed・閉じた件数 closed・人の判断待ち pending・AI の使用量 usd・usd_metered・tokens"}
       }
     },
     "items": {
@@ -64,10 +66,20 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"enum": ["issue", "release", "session", "auth", "queue", "verification", "stocktake", "wish", "discover"]},
+          "kind": {"enum": ["issue", "release", "session", "auth", "queue", "verification", "stocktake", "wish", "discover", "process"]},
           "name": {"type": "string", "description": "Issue の番号（#<番号>）・バージョン種別（patch・minor・major）・セッションの名前・回答を待つ検証リクエストの ID（ndf ask）・切れた認証の種類（gh・claude・cloud）・出したバージョンのタグ（--wait）・計画の全体の事象は queue（--wait）・棚卸しは流した深さ（diff・overhaul・review を・でつなぐ。待たせている・流しているものは diff）・要望の結果は要望の文（--wait）"},
           "repo": {"type": "string", "description": "リポジトリのメインディレクトリ"},
           "result": {"type": "string", "enum": ["running", "queued", "blocked", "locked", "stuck", "asking", "approval_held", "answered", "verifying", "continues", "waiting_on", "human_work", "repeated", "escalated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused", "reflected", "refused", "discovered", "retrying"], "description": "流している・キューにある・開いた blocked by が残ってキューに入らない（リポジトリごとに 20 件まで）・他のマシンが流している・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・承認を待つが PR の今の先頭が材料の先頭と同じで CI が通り衝突が無くなるまで問わない（reason に理由）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・続きがある（ndf run が partial で終わり、残りにコードの作業がある。判断が今の優先順位で流し直す。reason に残りの件数）・本文の着手の条件が揃うのを待つ（人の作業は残っていない）・本文の着手の条件に人の作業が残る・同じ失敗が続いて流すのをやめた（name は止まった Issue）・レフェリーが決められなかった決めることか直らなかった止まりをオーガナイザーへ上げた（reason に中身。人へは直に流さない）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ・判断が要望を反映した（wish）・断った（wish。reason に理由。待ちを終える）。stocktake は待たせている（queued）・流している（running）・終わった（done）・止まった（stuck）。discover（課題発見。#6576）は流している（running）・最後の回が終わった（done。reason に調べた所・起票・落とした数と理由の内訳）・止まった（stuck）。stocktake と discover の最後の回の失敗は、続けて 3 回失敗するまで止まりでなく計画が次の時期に流し直す（retrying。reason に流し直すこと・続けて失敗した回数・失敗の 1 文。失敗に数えない）として出し、前のバージョンの NDF で起きた失敗は出さない（#6633）。--wait の discovered は課題発見の回が終わった"},
+          "version": {"type": ["string", "null"], "description": "--report の process（name は処理の種類: judge・stocktake・verify・discover・release・run と、ndf run の工程の run.<工程>。run.unsplit は工程ごとに分けられない前の記録の使用量）: 処理を行った NDF のバージョン。記録していなければ null"},
+          "count": {"type": "integer", "description": "process: 回数（判断は 1 回ごと、ほかは起動ごと。流し直した ndf run が引き継ぐ工程は 1 回だけ数える）"},
+          "failed": {"type": "integer", "description": "process: 失敗の数（起動できなかったものと、失敗で終わったもの。起動した後の失敗は起動した時のバージョンに数える）"},
+          "seconds": {"type": ["number", "null"], "description": "process: 所要の秒の合計。終わりを記録しない run は null で、中身は run.<工程> に出る"},
+          "seconds_median": {"type": ["number", "null"], "description": "process: 所要の秒の中央値"},
+          "usd": {"type": "number", "description": "process: AI の費用（API の単価で換算した USD）"},
+          "usd_metered": {"$ref": "../../schemas/usage.schema.json#/$defs/usd_metered"},
+          "tokens": {"$ref": "../../schemas/usage.schema.json#/$defs/tokens"},
+          "used": {"$ref": "../../schemas/usage.schema.json#/$defs/used"},
+          "last_error": {"type": ["string", "null"], "description": "process: 最後の失敗の理由の 1 行。失敗の理由を持たない run.<工程> は null（工程の失敗は ndf run --status <番号> で読む）"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、着手の条件のうち揃っていないものか、人がすることと済んだことの書き方か、同じ失敗の種類か、認証が切れた理由と直し方か、--wait の事象の内容"},
           "title": {"type": ["string", "null"], "description": "--status の issue: Issue の題（metrics.repos の facts_at の時点）。まだ読めていなければ null"},
           "position": {"type": ["integer", "null"], "description": "--status の queued と blocked: リポジトリのキューの中の並び順（1 から。確かめの Issue も同じ並びに入る）。キューに入らない blocked は null。ndf supervisor --order で並べ替えられる"},

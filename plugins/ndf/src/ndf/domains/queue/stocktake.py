@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import events, referee
+from ndf.domains.queue import events, history, referee
 from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
 from ndf.domains.queue.stocktake_run import SINCE, empty_result
 from ndf.domains.queue.shape import (
@@ -92,6 +92,7 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
     if not stocktaking(entry) or world.stocktaking(main):
         return
     got = world.stocktake_result(main)
+    history.note_end(entry, KIND, None, got["error"], history.child_usage(got))
     entry[STOCKTAKE_RUN] = None
     entry[STOCKTAKE_LAST] = {
         "at": now.isoformat(timespec="seconds"),

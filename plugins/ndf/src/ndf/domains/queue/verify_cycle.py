@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import queue_order, start_waits, verify_plan, verify_results, verify_run, verify_steps
+from ndf.domains.queue import history, queue_order, start_waits, verify_plan, verify_results, verify_run, verify_steps
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ def _warn(main: str, what: str, exc: Exception) -> None:
 def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
     """確かめのサイクルの周ごとの読み取り。外の操作の失敗は、計画を止めずに次の周でやり直す。"""
     got = entry[VERIFY] = verify_of(entry)
-    _read_verify_ends(world, main, got)
+    _read_verify_ends(world, main, entry, got)
     if entry["leaving"]:
         return
     try:
@@ -99,7 +99,7 @@ def _sync_queue(entry: dict[str, Any], got: Mapping[str, Any]) -> None:
         entry["queue"] = queue_order.balance(queue, set(filed), set(entry[ORDER]))
 
 
-def _read_verify_ends(world: World, main: str, got: dict[str, Any]) -> None:
+def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
     """流していた `ndf verify` が終わっていれば結果を読む。待つステップで終わったら待たせ、済んだら外す。"""
     kept = []
     for run in got["runs"]:
@@ -107,6 +107,8 @@ def _read_verify_ends(world: World, main: str, got: dict[str, Any]) -> None:
             kept.append(run)
             continue
         ended = world.verify_result(main, run["issue"])
+        error = f"{KIND} が結果を出さずに終わった" if ended is None else None
+        history.note_end(entry, KIND, f"#{run['issue']}", error, history.child_usage(ended))
         if ended is None:  # 結果を出さずに落ちた。記録から続きを流し直す
             run = {**run, "state": QUEUED, "tries": run["tries"] + 1}
             if run["tries"] < TRIES:

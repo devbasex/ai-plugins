@@ -173,6 +173,21 @@ def read_all(folder: Path) -> dict[int, dict[str, Any]]:
     return dict(sorted(found.items()))
 
 
+def issue_turns(folder: Path) -> dict[int, list[dict[str, Any]]]:
+    """Issue ごとの、回ごとの記録（番号 → 回の順の記録。退避した記録は先頭）。始めから流し直した Issue（`flow.reset_record`）の前の工程も読める。
+    後の回の記録は前の回の工程を引き継ぐので、数えるときは重なりを除く（#6642）。"""
+    if not (folder / FILE).is_file():
+        return {}
+    found = {number: [data] for number, data in archived(folder).items()}
+    with durable.records_reader(database_url(folder)) as client:
+        rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
+        for (number, _turn), workflow_id in sorted((got, r.workflow_id) for r in rows if (got := _issue_and_turn(r.workflow_id))):
+            data = client.get_event(workflow_id, EVENT, timeout_seconds=0)
+            if data:
+                found.setdefault(number, []).append(data)
+    return found
+
+
 def write_event(data: dict[str, Any]) -> None:
     """耐久ワークフローの中なら、今の記録を実行のイベントへ書く。外（実行を始める前の回答など）では何もしない。
 

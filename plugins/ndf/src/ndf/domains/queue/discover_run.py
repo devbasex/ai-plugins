@@ -523,7 +523,7 @@ def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, adva
             "errors": turn.errors,
             "empty": record["empty"],
             "seconds": round(budget.clock() - budget.began, 1),
-            "usd": budget.spent.fields()["usd"],
+            **budget.spent.fields(),
             COUNTS: turn.counts,
         }
     }
