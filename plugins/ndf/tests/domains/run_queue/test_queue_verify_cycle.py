@@ -107,6 +107,23 @@ def test_確かめのスロットの数を_0_にすると確かめを流さず_�
     assert world.sorted_calls == 0 and world.of("file_verify") == [] and world.of("verify") == []
 
 
+def test_手段が足りない行は_環境の設定が足された次の周で仕分け直して確かめの_Issue_に入り_変わらなければ_AI_を呼び直さない(
+    tmp_path: Path,
+) -> None:
+    world = Verifying(slots=1)
+    world.verify_settings = lambda main: (1, {})  # 環境 trial-session がまだ設定に無い
+    _waiting(world, {101: _body(RESTART)})
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.sorted_calls == 1 and world.of("apply_sort") == [("apply_sort", 101, verify_plan.LACKING)]
+    _turn_with_wish(tmp_path, world, "続ける")
+    assert world.sorted_calls == 1 and world.of("file_verify") == []  # 環境の設定が変わらなければ仕分けを使い回す
+    world.verify_settings = lambda main: (1, ENVIRONMENTS)  # 手段を足す PR がマージされた
+    plan.turn(tmp_path, world)  # 手段を足した後の最初の周
+    assert world.sorted_calls == 2 and [c[1:3] for c in world.of("file_verify")] == [("trial-session", (101,))]
+    _turn_with_wish(tmp_path, world, "続ける")
+    assert world.sorted_calls == 2 and len(world.of("file_verify")) == 1  # 確かめられると仕分けた後は使い回す
+
+
 def _entry(
     runs: list[dict[str, Any]], queue: Sequence[int] = (), slots: int = 2, envs: Optional[Mapping[str, Any]] = None
 ) -> dict[str, Any]:

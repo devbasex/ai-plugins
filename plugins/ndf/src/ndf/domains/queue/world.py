@@ -17,6 +17,8 @@
   過ぎても工程の境目に来なければ、`ndf run --stop --now` と同じ口（`stop.stop_now`）で緊急停止する（バージョンの入れ替えで止める前のバージョンのものも同じ。#6425）
 - 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
   GraphQL で読む。揃ったらラベルを外す（`start_waits`。#6154）
+- 周の始めに、メインディレクトリがベースブランチにいて早送りできるときだけ早送りし、マージの後の設定を読む（`ndf worktree merged` と同じ
+  `merged.sync_main`。未コミットの変更が塞げば見送り、stash も checkout もしない。#6619）
 - 人へ知らせるときは、人との窓口のアダプター（`ask.window`）の知らせる口で、`ndf notify` と同じ Slack の口へ 1 回送る。設定は
   環境変数とメインディレクトリから上の `.env` から読み、宛て先とメンションはどちらにも無ければ設定のキー `notify.*` から読む。
   無ければ送らない（#5896・#6247）
@@ -77,6 +79,7 @@ from ndf.domains.queue.shape import (
     WAITS,
 )
 from ndf.domains.release import ndf_settings
+from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
     ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, release,
     report, skill_files, start_conditions, stop, stops, talk_form_decide, trackers, upgrade,
@@ -175,6 +178,8 @@ class World:
         self._lists: dict[str, open_list.OpenList] = {}
         # リポジトリごとの、最後に読んだ A/B テストのやめた群（`ab_stops`。#6567）
         self._ab_stopped: defaultdict[str, set[str]] = defaultdict(set)
+        # リポジトリごとの、メインディレクトリを早送りしなかった前の周の理由（`sync_main`。#6619）
+        self._sync_said: dict[str, Optional[str]] = {}
 
     def _git(self, main: str) -> git.Git:
         return git.Git(Path(main))
@@ -194,6 +199,22 @@ class World:
     def _open_rows(self, main: str, issues: trackers.Tracker) -> list[dict[str, Any]]:
         """開いている Issue と PR の一覧（`open_list.OpenList`）。周の中では同じ写しを使い回す。"""
         return self._lists.setdefault(main, open_list.OpenList()).rows(issues)
+
+    def sync_main(self, main: str) -> None:
+        """メインディレクトリがベースブランチにいて早送りできるときだけ早送りする（#6619）。見送り・失敗は計画を止めず、
+        理由が前の周と変わったときだけ標準エラーに出す（同じ理由を周ごとに繰り返さない）。"""
+        repo_git = self._git(main)
+        rec = merged.Record()
+        try:
+            base = merged.strategy_of(Path(main), None).base
+            with mainlock.held(repo_git):
+                merged.sync_main(repo_git, base, repo_git.remote(), rec)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: git・ブランチ戦略の設定が読めなくても周は続け、次の周でやり直す
+            rec.stopped = f"{type(exc).__name__}: {exc}"
+        reason = rec.stopped or next((i["reason"] for i in rec.items if i.get("reason")), None)
+        if reason is not None and self._sync_said.get(main) != reason:
+            print(f"{main} のメインディレクトリを早送りしない: {reason}", file=sys.stderr, flush=True)
+        self._sync_said[main] = reason
 
     def limits(self, main: str) -> Mapping[str, Any]:
         return ndf_settings.load(Path(main)).queue

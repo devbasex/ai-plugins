@@ -4,7 +4,8 @@
 周ごとの読み取り（`observe`。`queue_observe` の中で、条件待ちを読んだ後に呼ぶ）:
 
 1. 終わった `ndf verify` の結果を読む。待つステップで終わったものは、次に起動してよい時刻まで待たせる
-2. 条件待ちの Issue の `check:` の行を集め（`verify_plan.checkable_rows`）、まだ仕分けていない行だけを AI で仕分ける（周に 1 回まで）。
+2. 条件待ちの Issue の `check:` の行を集め（`verify_plan.checkable_rows`）、まだ仕分けていない行と、手段が足りないと仕分けた後に
+   その環境の設定が変わった行だけを AI で仕分ける（周に 1 回まで。#6619）。
    AI が確かめられない行は、仕分けごとに元の Issue へ書く（`verify_results.apply_sort`）
 3. 確かめられる行を環境ごとにまとめ、確かめの Issue（ラベル `ndf: verify`）を起票する。まだ流していない同じ環境の確かめの Issue があれば、そこへ足す。
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）
@@ -105,10 +106,11 @@ def _read_verify_ends(world: World, main: str, got: dict[str, Any]) -> None:
 
 
 def _sort_new(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
-    """まだ仕分けていない行を AI で 1 回だけ仕分けて直し、AI が確かめられない行を元の Issue へ書く。今の行に無い仕分けは捨てる。"""
+    """まだ仕分けていない行と、「手段が足りない」と仕分けた後に環境の設定が変わった行を AI で 1 回だけ仕分けて直し、AI が確かめられない行を
+    元の Issue へ書く。今の行に無い仕分けは捨てる。"""
     keys = {verify_plan.line_key(r) for r in rows}
     got["sorts"] = {k: v for k, v in got["sorts"].items() if k in keys}
-    unsorted = verify_plan.unsorted_rows(rows, got["sorts"])
+    unsorted = verify_plan.unsorted_rows(rows, got["sorts"], got["envs"])
     if not unsorted:
         return
     try:

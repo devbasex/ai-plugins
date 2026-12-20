@@ -5,7 +5,8 @@ docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と確か
 
 - 集める: 条件待ちの Issue（`queue.start_waits` の行）の、チェックの無い `check:` の行。同じ Issue の `after:`・`count:` が揃っていない行は集めない
 - 仕分ける: AI が返した仕分けの名前（決まった 6 つ）を、スクリプトが直す。設定に無い環境の「確かめられる」は「手段が足りない」に、
-  理由の無い「検証困難」は「確かめられる」に戻す。仕分けは行の文のハッシュ値ごとに使い回し、新しい行と文が変わった行だけを AI に渡す
+  理由の無い「検証困難」は「確かめられる」に戻す。仕分けは行の文のハッシュ値ごとに使い回し、新しい行と文が変わった行だけを AI に渡す。
+  「手段が足りない」の仕分けだけは、その環境の設定の値のハッシュ値を添えて残し、値が変わったら（無かった環境ができたときを含む）仕分け直す（#6619）
 - まとめる: 「確かめられる」行を環境ごとに 1 つの確かめの Issue にまとめる
 - 起票する: 環境ごとの確かめの Issue（ラベル `ndf: verify`）の本文に、環境の名前と確かめる行（元の Issue の番号と行の文）を書き、`ndf verify` が読む
 - 選ぶ: 確かめのスロット `verify.slots`（上限 `queue.concurrency` の中。確かめに必ず回す下限）までを新しい Issue（`ndf run`）より先に選ぶ。
@@ -15,6 +16,7 @@ docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と確か
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -60,9 +62,23 @@ def checkable_rows(waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def unsorted_rows(rows: Sequence[Mapping[str, Any]], sorted_: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """まだ仕分けていない行（新しい行と文が変わった行）。無ければ AI を呼ばない。"""
-    return [r for r in rows if line_key(r) not in sorted_]
+def environment_key(environments: Mapping[str, Any], name: str) -> str:
+    """環境 `name` の設定の値のハッシュ値。設定に無い環境も、無いことを表す 1 つの値を持つ。"""
+    return hashlib.sha256(json.dumps(environments.get(name), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def unsorted_rows(
+    rows: Sequence[Mapping[str, Any]], sorted_: Mapping[str, Any], environments: Mapping[str, Any]
+) -> list[Mapping[str, Any]]:
+    """まだ仕分けていない行（新しい行と文が変わった行）と、「手段が足りない」と仕分けた後に環境の設定が変わった行。無ければ AI を呼ばない。"""
+
+    def stale(row: Mapping[str, Any]) -> bool:
+        found = sorted_.get(line_key(row))
+        if found is None:
+            return True
+        return found["sort"] == LACKING and found.get("environment_key") != environment_key(environments, row["environment"])
+
+    return [r for r in rows if stale(r)]
 
 
 def settle_sort(row: Mapping[str, Any], answer: Mapping[str, Any], environments: Mapping[str, Any]) -> dict[str, Any]:
@@ -75,7 +91,8 @@ def settle_sort(row: Mapping[str, Any], answer: Mapping[str, Any], environments:
     if sort == VERIFIABLE and row["environment"] not in environments:
         sort, reason = LACKING, f"環境 {row['environment']} が設定（{ENVIRONMENTS_KEY}）に無い"
     watch = {k: list(answer[k]) if sort == DIFFICULT and k in answer else [] for k in ("watch", "watch_failed")}
-    return {"sort": sort, "reason": reason, **watch}
+    lacking = {"environment_key": environment_key(environments, row["environment"])} if sort == LACKING else {}
+    return {"sort": sort, "reason": reason, **watch, **lacking}
 
 
 def by_environment(rows: Sequence[Mapping[str, Any]], sorted_: Mapping[str, Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:

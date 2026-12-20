@@ -81,8 +81,10 @@ def _waits(bodies: Mapping[int, str]) -> list[dict[str, Any]]:
     return start_waits.refreshed_waits(rows, [])
 
 
-def _sorted_all(rows: Sequence[Mapping[str, Any]], sort: str = verify_plan.VERIFIABLE) -> dict[str, Any]:
-    return {verify_plan.line_key(r): verify_plan.settle_sort(r, {"sort": sort, "reason": "環境で見られる"}, ENVIRONMENTS) for r in rows}
+def _sorted_all(
+    rows: Sequence[Mapping[str, Any]], sort: str = verify_plan.VERIFIABLE, environments: Mapping[str, Any] = ENVIRONMENTS
+) -> dict[str, Any]:
+    return {verify_plan.line_key(r): verify_plan.settle_sort(r, {"sort": sort, "reason": "環境で見られる"}, environments) for r in rows}
 
 
 # --- 条件の形と ndf run ---
@@ -121,7 +123,21 @@ def test_複数の_Issue_の条件を環境ごとの確かめにまとめ_揃っ
     groups = verify_plan.by_environment(rows, sorted_)
     assert {env: [r["issue"] for r in found] for env, found in groups.items()} == {"trial-session": [101, 102], "staging-screen": [103]}
     assert sorted_[verify_plan.line_key(rows[3])]["sort"] == verify_plan.LACKING  # 設定に無い環境は手段が足りない
-    assert verify_plan.unsorted_rows(rows, sorted_) == []  # 仕分けを使い回し、次の周は AI を呼ばない
+    assert verify_plan.unsorted_rows(rows, sorted_, ENVIRONMENTS) == []  # 仕分けを使い回し、次の周は AI を呼ばない
+
+
+def test_手段が足りない仕分けは_その環境の設定が足されるか変わったときだけ仕分け直す() -> None:
+    rows = verify_plan.checkable_rows(_waits({103: _body(SCREEN, "check: pc-2: 0.4.3 に更新した PC で起動できることを見る")}))
+    sorted_ = _sorted_all(rows)
+    assert [sorted_[verify_plan.line_key(r)]["sort"] for r in rows] == [verify_plan.VERIFIABLE, verify_plan.LACKING]
+    other = {**ENVIRONMENTS, "staging-screen": {**ENVIRONMENTS["staging-screen"], "parallel": 3}}
+    assert verify_plan.unsorted_rows(rows, sorted_, other) == []  # 別の環境の設定が変わっても、確かめられる行も手段が足りない行も使い回す
+    added = {**ENVIRONMENTS, "pc-2": {"about": "検証用の PC", "reach": "ssh pc-2", "parallel": 1}}
+    assert verify_plan.unsorted_rows(rows, sorted_, added) == [rows[1]]  # 無かった環境ができたら仕分け直す
+    again = {**sorted_, **_sorted_all([rows[1]], verify_plan.LACKING, added)}  # 手段はあるが AI が足りないと仕分けた
+    assert verify_plan.unsorted_rows(rows, again, added) == []
+    changed = {**added, "pc-2": {**added["pc-2"], "reach": "ssh pc-2 で ndf verify session"}}
+    assert verify_plan.unsorted_rows(rows, again, changed) == [rows[1]]  # 手段の値が変わったら仕分け直す
 
 
 def test_違う環境は並列に流し_同じ環境は_parallel_を超えずに順番に流す() -> None:
