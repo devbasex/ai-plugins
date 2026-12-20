@@ -45,8 +45,8 @@ def _put(path: Path, data: dict[str, Any]) -> None:
         ("resume", None, talk_form_decide.Form("fresh")),
         ("fresh", KEY, talk_form_decide.Form("fresh")),  # 作ってある形はそのまま
         ("resume", KEY, talk_form_decide.Form("resume")),
-        ("secretary", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
-        ("secretary", "supervisor:o/r:judge", talk_form_decide.Form("fresh", "unbuilt")),
+        ("ab", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
+        ("ab", "supervisor:o/r:judge", talk_form_decide.Form("fresh", "unbuilt")),
     ],
 )
 def test_形は会話のキーと設定の値で決まる(setting: str, key: Optional[str], expected: talk_form_decide.Form) -> None:
@@ -122,7 +122,7 @@ def test_設定を書かなければ_会話のキーがあっても起動の引�
 
 
 def test_まだ作っていない形を設定に書くと_使える値を添えて断り_AI_を呼ばない(repo: Path) -> None:
-    _put(repo / ".ndf/settings.json", {"run": {"talk": "secretary"}})
+    _put(repo / ".ndf/settings.json", {"run": {"talk": "ab"}})
     outside = Fake(repo)
     data = drive(repo, outside)
     assert data["status"] == "stopped" and "run.talk" in data["reason"] and "選べる値は fresh" in data["reason"]
@@ -130,7 +130,7 @@ def test_まだ作っていない形を設定に書くと_使える値を添え�
 
 
 def test_所有PC_に判断の形を書いても_まだ作っていない形なら使える値を添えて断る(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _put(Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json", {"queue": {"judge_talk": "secretary"}})
+    _put(Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json", {"queue": {"judge_talk": "ab"}})
     _swap(monkeypatch, _reply(GOOD), None)
     with pytest.raises(settings.SettingsError, match="選べる値は fresh"):
         ai.call_talk("q", repo, 60, ANSWER_SCHEMA, ai.Launch(None, "Read", talk="supervisor:o/r:judge"))

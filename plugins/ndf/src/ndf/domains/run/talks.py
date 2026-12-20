@@ -5,7 +5,7 @@ SSOT は記録（`ndf run` は Issue の記録の `talk_calls`、`ndf supervisor
 
 会話が終わるのは、同じ会話のキーで別の会話（会話を残さない形を含む）を始めた時か、会話のキーが閉じた時（`ndf run` の Issue の実行が
 進行中でも承認待ちでもなくなった時）である。会話の記録（`transcript`）は、終わってから `run.talk-keep` の日数だけ残し、過ぎたら片付け（`expired`）が消す。
-セクレタリーの中継の名前（`relay`）・A/B テストの群（`arm`）は、それを持つ形を作るまで null で出す。
+セクレタリーの会話は中継の名前（`relay`）を出す（#6566）。A/B テストの群（`arm`）は、それを持つ形を作るまで null で出す。
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def _first_row(first: Mapping[str, Any]) -> dict[str, Any]:
         "arm": None,
         "session": first["session"],
         "transcript": None,
-        "relay": None,
+        "relay": talk_form_decide.relay_name(first["key"]) if first["form"] == talk_form_decide.SECRETARY else None,
         "started_at": first["at"],
         "ended_at": None,
         "keep_until": None,

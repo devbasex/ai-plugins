@@ -64,6 +64,10 @@ class Tmux:
         sent = self._run(["send-keys", "-t", _target(name), "-l", text])
         return sent if not sent.ok else self._run(["send-keys", "-t", _target(name), "Enter"])
 
+    def press(self, name: str, key: str) -> Done:
+        """キー `key`（`Escape` など tmux のキーの名前）を 1 回押す。"""
+        return self._run(["send-keys", "-t", _target(name), key])
+
 
 def new_session_args(name: str, cwd: Path, command: Sequence[str], env: Mapping[str, str]) -> list[str]:
     """`new-session` の引数。値を載せるのは環境変数の表で `secret` が偽で、`tmux_arg` が偽でない名前だけ。

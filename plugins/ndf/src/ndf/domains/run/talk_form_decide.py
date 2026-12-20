@@ -1,14 +1,18 @@
 """`ndf run`・`ndf supervisor` の AI の呼び出しを、どの形（新しい会話・続ける会話・セクレタリー）で呼ぶかを決める（#6564）。
 
 判断の関数はファイルも通信も使わず、組み合わせを表でテストする（作ってある形の一覧だけは、読み込むときに設定のスキーマから読む）。設計は docs/ndf/detail/secretary.md の「共通の口」。
-今作ってある形は `fresh`（呼び出しのたびに新しい `claude -p`）と `resume`（前の会話を `claude -p --resume` で続ける。#6565）で、
-`secretary`・`ab` は後の Issue で足す。
+今作ってある形は `fresh`（呼び出しのたびに新しい `claude -p`）と `resume`（前の会話を `claude -p --resume` で続ける。#6565）と
+`secretary`（tmux に常駐する対話の Claude に任せる。#6566）で、`ab` は後の Issue で足す。
 
-| 会話のキー | 設定の値 | 形 | 替えた理由（`fallback`） |
-| --- | --- | --- | --- |
-| 無い | どれでも | `fresh` | 無い |
-| ある | 作ってある形 | 設定の値 | 無い |
-| ある | まだ作っていない形 | `fresh` | `unbuilt` |
+| 会話のキー | 設定の値 | セクレタリーを使えるか（`Ready`） | 形 | 替えた理由（`fallback`） |
+| --- | --- | --- | --- | --- |
+| 無い | どれでも | - | `fresh` | 無い |
+| ある | まだ作っていない形 | - | `fresh` | `unbuilt` |
+| ある | `secretary` | tmux が無い・中継を起動できない・CI の中 | `fresh` | `unavailable` |
+| ある | `secretary` | 信頼していないリポジトリ | `fresh` | `untrusted` |
+| ある | `secretary` | 使えるのが API キーだけ | `fresh` | `api_key` |
+| ある | `secretary` | 同じ会話のキーで落ちた回数が上限（`run.talk-secretary` の `count`）に達した | `fresh` | `crashed` |
+| ある | 作ってある形 | 上のどれにも当たらない | 設定の値 | 無い |
 
 続ける会話で、前の会話を続けるか新しく始めるか（`carry`）と、新しく始めた理由（`reset`）:
 
@@ -26,28 +30,53 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, NamedTuple, Optional
 
+from ndf import contracts
+from ndf.contracts import limits
 from ndf.core import settings
 
 # 作ってある形。SSOT は設定のスキーマの `run.talk` の選べる値（`queue.judge_talk` も同じ値を持つ）
 FORMS: tuple[str, ...] = tuple(settings.definition("run.talk").schema["enum"])
+# 会話の対応（`talks`）のスキーマ
+TALKS_SCHEMA = "schemas/talks.schema.json"
 # 今の形（呼び出しのたびに新しい `claude -p` を起動する）と、続ける会話（同じ会話のキーの 2 回目からは
-# `claude -p --resume <会話の ID>` で続ける。#6565）
-FRESH, RESUME = FORMS
-# 選んだ形をまだ作っていないので、今の形で呼んだ
-UNBUILT = "unbuilt"
+# `claude -p --resume <会話の ID>` で続ける。#6565）と、セクレタリー（tmux に常駐する対話の Claude。#6566）
+FRESH, RESUME, SECRETARY = FORMS
+# 今の形で呼んだ理由（`fallback`。SSOT は会話の対応のスキーマの選べる値）: 選んだ形をまだ作っていない・セクレタリーを使えない
+# （tmux か中継が無い・CI の中、信頼していないリポジトリ、API キーしか無い、同じ会話のキーで落ちた回数が上限に達した。#6566）
+_FALLBACKS = contracts.load_schema(TALKS_SCHEMA)["$defs"]["talks"]["items"]["properties"]["calls"]["items"]["properties"]["fallback"][
+    "enum"
+]
+UNBUILT, UNAVAILABLE, UNTRUSTED, API_KEY, CRASHED = (v for v in _FALLBACKS if v is not None)
+# セクレタリーの上限の設定。`count` は同じ会話のキーのセクレタリーが落ちた回数の上限（達したら、そのキーの残りの呼び出しを今の形で呼ぶ）
+SECRETARY_LIMIT = "run.talk-secretary"
+CRASH_LIMIT = int(limits.value(SECRETARY_LIMIT, "count"))
+# セクレタリーの中継の名前の頭（`ndf run` の Issue ごと・`ndf supervisor` の判断）
 
 # 会話のキーの頭（`ndf run` の Issue ごと・`ndf supervisor` の判断）
 RUN_PREFIX, JUDGE_PREFIX = "run:", "supervisor:"
 # 会話のキーの頭 → 形を決める設定のキー
 SETTING_KEYS = {RUN_PREFIX: "run.talk", JUDGE_PREFIX: "queue.judge_talk"}
+# 会話のキーの頭 → セクレタリーの中継の名前の頭（#6566）
+RELAY_HEADS = {RUN_PREFIX: "secretary-run-", JUDGE_PREFIX: "secretary-judge-"}
 
 
 # 続ける会話を新しく始めた理由: 設定を戻した・前の呼び出しから時間が過ぎた・会話の記録を読めない・文脈の量が上限を超えた・
 # 起動したアカウントで会話を読めない
 SETTING, IDLE, LOST, CONTEXT, ACCOUNT = "setting", "idle", "lost", "context", "account"
+
+
+class Ready(NamedTuple):
+    """セクレタリーを使えるかの事実: tmux と中継があるか（CI の中なら偽）・リポジトリを信頼しているか・
+    サブスクリプションのアカウントで起動できるか・同じ会話のキーで落ちた回数。"""
+
+    relay: bool
+    trusted: bool
+    subscription: bool
+    crashes: int = 0
 
 
 class Form(NamedTuple):
@@ -57,13 +86,32 @@ class Form(NamedTuple):
     fallback: Optional[str] = None
 
 
-def decide(setting: str, key: Optional[str]) -> Form:
-    """設定の値 `setting` と会話のキー `key`（None なら会話を続けない呼び出し）から、呼ぶ形を決める。"""
+def decide(setting: str, key: Optional[str], ready: Optional[Ready] = None) -> Form:
+    """設定の値 `setting` と会話のキー `key`（None なら会話を続けない呼び出し）から、呼ぶ形を決める。
+
+    `ready` はセクレタリーを使えるかの事実で、設定が `secretary` のときだけ読む（無ければ使えない）。"""
     if key is None:
         return Form(FRESH)
-    if setting in FORMS:
-        return Form(setting)
-    return Form(FRESH, UNBUILT)
+    if setting not in FORMS:
+        return Form(FRESH, UNBUILT)
+    if setting == SECRETARY:
+        blocked = unusable(ready)
+        if blocked is not None:
+            return Form(FRESH, blocked)
+    return Form(setting)
+
+
+def unusable(ready: Optional[Ready]) -> Optional[str]:
+    """セクレタリーを使えない理由（`fallback`）。使えれば None。"""
+    if ready is None or not ready.relay:
+        return UNAVAILABLE
+    if not ready.trusted:
+        return UNTRUSTED
+    if not ready.subscription:
+        return API_KEY
+    if ready.crashes >= CRASH_LIMIT:
+        return CRASHED
+    return None
 
 
 def setting_key(key: str) -> str:
@@ -79,6 +127,16 @@ def run_key(repo: str, number: int) -> str:
 def judge_key(repo: str) -> str:
     """`ndf supervisor` の判断のリポジトリごとの会話のキー。"""
     return f"{JUDGE_PREFIX}{repo}:judge"
+
+
+def relay_name(key: str) -> str:
+    """会話のキー `key` のセクレタリーの中継の名前（`secretary-run-<リポジトリ>-<番号>`・`secretary-judge-<リポジトリ>`）。
+
+    中継の名前に使えない文字（リポジトリの `/` など）は `-` にする。オーガナイザーの中継の名前（`session`）とは重ならない。"""
+    head = key[: key.index(":") + 1]
+    rest = key[len(head) :]
+    body = rest[: -len(":judge")] if head == JUDGE_PREFIX else rest
+    return RELAY_HEADS[head] + re.sub(r"[^A-Za-z0-9._-]", "-", body)
 
 
 class Carry(NamedTuple):
