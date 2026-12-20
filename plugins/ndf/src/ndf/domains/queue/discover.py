@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.core import settings
-from ndf.domains.queue import discover_run, events, stocktake
+from ndf.domains.queue import discover_run, events, history, stocktake
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.shape import (
     DISCOVER_LAST,
@@ -114,6 +114,7 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
     happened: list[str] = []
     if discovering(entry) and not world.discovering(main):
         got = world.discover_result(main)
+        history.note_end(entry, KIND, None, got["error"], history.child_usage(got))
         entry[DISCOVER_RUN] = None
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         entry[DISCOVER_LAST] = {"at": at, **got, **tried(entry.get(DISCOVER_LAST), got["error"], upgrade.OWN_VERSION)}

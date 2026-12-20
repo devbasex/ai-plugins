@@ -12,6 +12,7 @@
     ndf supervisor --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
     ndf supervisor --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
+    ndf supervisor --report [--days <日数>]                              # 処理の種類ごとの回数・失敗・所要・使用量をバージョンごとに出す
     ndf supervisor --leave                                             # 打った所のリポジトリを計画から外す
 
 計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
@@ -53,6 +54,7 @@
 `metrics.repos` の `next_release` は次のバージョンを出す見込み（`status.release_outlook`。判断の結果と理由）で、利用先の会話が読む（#5938）。
 アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
 時刻を出す（#5891。絞っていなければ null）。
+`--report` は何も進めず、計画の履歴（`history`）と、計画のリポジトリの `ndf run` の記録から、直近の日数の処理を数える（`history_report`。#6642）。
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ import argparse
 import importlib
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -71,6 +74,8 @@ from ndf.domains.ask import intake
 from ndf.domains.queue import (
     answers,
     concurrency,
+    history,
+    history_report,
     pause,
     plan,
     priority,
@@ -85,7 +90,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
-from ndf.domains.run import detach, flow, record
+from ndf.domains.run import detach, flow, record, spend
 from ndf.domains.settings import write
 
 TOOL = cli.tool_of(__name__)
@@ -117,6 +122,16 @@ def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
         help="--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）",
     )
     p.add_argument("--reason", metavar="理由", help="--reject の理由")
+
+
+def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """処理を数える引数（#6642）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        "--report",
+        action="store_true",
+        help="何も進めず、計画の履歴と ndf run の記録から、バージョンと処理の種類ごとの回数・失敗・所要・使用量を集計して出す",
+    )
+    p.add_argument("--days", type=int, metavar="日数", help="--report の、今から遡って数える日数（1 以上）。省けば履歴を残す日数")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -158,6 +173,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="要望",
         help="人の要望を送る。次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る",
     )
+    _add_report_options(p, one)
     _add_answer_options(p, one)
     one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
     one.add_argument("--resume", action="store_true", help="中断した所から続ける")
@@ -206,12 +222,14 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--within は --pause か --stop と一緒に渡す")
     if args.after is not None and not args.wait:
         parser.error("--after は --wait と一緒に渡す")
-    for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency)):
+    if args.days is not None and not args.report:
+        parser.error("--days は --report と一緒に渡す")
+    for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency), ("--days", args.days)):
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
     others = (args.ask, args.order, args.approve, args.reject)
-    if adding and (any(o is not None for o in others) or any((args.status, args.wait, args.pause, args.stop, args.leave))):
+    if adding and (any(o is not None for o in others) or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave))):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
@@ -327,6 +345,19 @@ NO_WATCH = (
 )
 
 
+def _report(folder: Path, main: Path, days: Optional[int]) -> int:
+    """直近の日数の処理を、バージョンと処理の種類ごとに集計して出す（#6642）。"""
+    days = history.keep_days() if days is None else days
+    found = plan.last_cycle(folder)
+    repos = {str(main), *(found.data["repos"] if found is not None and found.data else ())}
+    parts = history_report.collect(folder, repos, datetime.now(timezone.utc) - timedelta(days=days))
+    items, kinds = history_report.rows_by_version(parts), history_report.rows_by_kind(parts)
+    metrics = {"days": days, "by_kind": kinds, **spend.total(kinds)}
+    summary = f"直近 {days} 日の処理を、バージョンと種類ごとに集計した（{len(items)} 行）"
+    got = result.result(TOOL, result.OK, summary, items=items, metrics=metrics)
+    return result.emit(got, columns=history_report.COLUMNS)
+
+
 def _wait_and_report(folder: Path, after: Optional[int]) -> int:
     """知らせる事象か上限の秒まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。
 
@@ -438,6 +469,8 @@ def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Opti
     """計画を回さずに 1 回で終わる操作（状態・待ち・要望・回答・中断・止める・外す）を行い、終了コードを返す。ほかの操作なら None。"""
     if args.status:
         return result.emit(status.state_result(TOOL, folder, runner.live_runner(folder)))
+    if args.report:
+        return _report(folder, main_dir, args.days)
     if args.wait:
         return _wait_and_report(folder, args.after)
     if args.ask is not None:

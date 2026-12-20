@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が計画の履歴（判断と、起動した子の起動と終わり。queue/history/）を残す日数（#6642）。設定のキー queue.history_days で変える。周を始める前に、これより古い日のファイルを消す。仮の値（90 日）で、バージョンを比べるのに使う期間を見て決め直す",
+  "count": 90,
+  "read_by": [
+    "ndf.domains.queue.history"
+  ]
+}
