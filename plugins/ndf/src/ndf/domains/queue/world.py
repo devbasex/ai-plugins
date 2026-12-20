@@ -246,14 +246,7 @@ class World:
         runs = github_actions.branch_runs(hub, branch)
         if not runs or runs[0]["id"] == seen:
             return None
-        texts: dict[str, Optional[str]] = {}
-        rows: list[dict[str, Any]] = []
-        for run in ci_jobs.recent_runs(runs):
-            path = str(run["path"]).partition("@")[0]
-            if path not in texts:
-                texts[path] = hub.files_at([runs[0]["head_sha"]], path)[0][0]
-            rows += ci_jobs.job_rows(run, hub.run_jobs(run["id"]), texts[path])
-        return {"run": runs[0]["id"], "branch": branch, "jobs": rows}
+        return {"run": runs[0]["id"], "branch": branch, "jobs": ci_jobs.read_job_rows(hub, runs)}
 
     def issue_closed(self, main: str, number: int) -> bool:
         """Issue が閉じているか（「まだ出さない」に添えた条件が満ちたか。#6110）。"""
@@ -571,12 +564,12 @@ class World:
 
     def weeks(self, main: str) -> list[dict[str, Any]]:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
-        return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
+        return report.per_week(outcome.recorded_rows(self._run_folder(main)))
 
     def ab_stops(self, main: str) -> list[dict[str, str]]:
         """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。
         やめた群は覚えておき、判断の群（`judge`）が読む。"""
-        got = ab_decide.stops(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
+        got = ab_decide.stops(outcome.recorded_rows(self._run_folder(main)))
         self._ab_stopped[main] = {s["arm"] for s in got}
         return got
 

@@ -13,6 +13,7 @@ import git_sandbox
 import pytest
 from ndf.adapters import github
 from ndf.domains.queue import discover_run as dr
+from ndf.domains.run import discovered, report
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.spend import Spend
 
@@ -54,6 +55,10 @@ class Outside:
         self.check_seconds: Optional[float] = None
         self.usd = 0.0
         self.since: dict[str, Optional[str]] = {}
+        self.phase: Optional[str] = "initial"
+        self.accountability: list[dict[str, Any]] = []
+        self.conditions: list[list[str]] = []
+        self.given: dict[str, str] = {}  # 観点 → 調べる AI に渡った材料
 
     def places(self) -> list[str]:
         return sorted(self.place_files)
@@ -71,8 +76,12 @@ class Outside:
     def mvv_items(self) -> Optional[set[str]]:
         return dr.mvv_items("## Value\n\n1. **人の判断**\n2. **安く**\n5. **速く**\n")
 
-    def look(self, aspect: str, place: str, changed: Sequence[str], seconds: float) -> tuple[list[dict[str, Any]], Spend]:
+    def materials(self, aspect: str, seconds: float) -> str:
+        return f"{aspect} の材料"
+
+    def look(self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float) -> tuple[list[dict[str, Any]], Spend]:
         self.looked.append((aspect, place))
+        self.given[aspect] = materials
         return [dict(c) for c in self.found.get(aspect, [])], Spend(self.usd)
 
     def check(
@@ -94,8 +103,12 @@ class Outside:
             raise self.is_public
         return bool(self.is_public)
 
-    def file(self, title: str, body: str) -> int:
+    def rules(self) -> tuple[Optional[str], list[dict[str, Any]]]:
+        return self.phase, self.accountability
+
+    def file(self, title: str, body: str, conditions: Sequence[str]) -> int:
         self.filed.append((title, body))
+        self.conditions.append(list(conditions))
         return 100 + len(self.filed)
 
     def keep_private(self, candidate: Mapping[str, Any]) -> None:
@@ -306,10 +319,12 @@ def test_費用の上限に当たると次の_AI_を呼ばない(tmp_path: Path)
 
 def test_調べる_AI_が失敗しても_ほかの観点を続ける(tmp_path: Path) -> None:
     class Failing(Outside):
-        def look(self, aspect: str, place: str, changed: Sequence[str], seconds: float) -> tuple[list[dict[str, Any]], Spend]:
+        def look(
+            self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float
+        ) -> tuple[list[dict[str, Any]], Spend]:
             if aspect == "design":
                 raise Failed("回答が無い", spent=Spend(0.5))
-            return super().look(aspect, place, changed, seconds)
+            return super().look(aspect, place, changed, materials, seconds)
 
     outside = Failing({"bug": [cand()]})
     got = run(tmp_path, outside, ["design", "bug"])
@@ -370,6 +385,93 @@ def test_公開範囲を読めなければ公開として扱い_非公開のリ�
     outside.is_public = False
     run(tmp_path, outside, ["bug"], place="src")
     assert len(outside.filed) == 1
+
+
+def test_公開リポジトリの弱点はセキュリティアドバイザリーの下書きに起票と同じ本文で書く(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand("トークンがログに出る", key="token-log", security=True)]})
+    run(tmp_path, outside, ["bug"])
+    payload = dr.advisory_payload(outside.private[0])
+    assert payload["summary"] == "課題発見: トークンがログに出る"
+    assert ".github/workflows/ci.yml:41" in payload["description"] and "<!-- ndf-discover key=" in payload["description"]
+
+
+# --- 観点の材料（#6602） ----------------------------------
+
+
+def test_開発と非機能の観点にだけ_スクリプトが集めた材料を渡す(tmp_path: Path) -> None:
+    outside = Outside()
+    run(tmp_path, outside)
+    assert outside.given == {"design": "", "bug": "", "nonfunctional": "nonfunctional の材料", "development": "development の材料"}
+
+
+def test_開発の材料は_CI_のジョブごとの所要と失敗と_ndf_run_の止まった_Issue_を並べる() -> None:
+    def job(seconds: float, conclusion: str) -> dict[str, Any]:
+        return {"workflow": "CI", "job": "lint", "seconds": seconds, "conclusion": conclusion, "limit": 10}
+
+    text = dr.ci_text([job(60, "success"), job(120, "failure"), job(90, "success")])
+    assert text == "- CI CI / lint: 直近 3 回の所要の中央値 90 秒（上限 10 分）・失敗 1 回・時間切れ 0 回"
+    assert dr.ci_text([]) == "- CI の実行の記録が無い"
+
+    def item(name: str, result: str, usd: float, stopped: int = 0) -> dict[str, Any]:
+        return {
+            "name": name,
+            "result": result,
+            "usd": usd,
+            "usd_estimated": 0,
+            "breakdown": {k: 0 for k in report.KINDS} | {"stopped": stopped},
+        }
+
+    stops = dr.stops_text([item("#1", "done", 1), item("#2", "stopped", 2, 300), item("#3", "stopped_by_user", 1)])
+    assert "記録 3 件のうち止まった実行 2 件（費用 3 USD）・止まりの時間の合計 300 秒" in stops
+    assert "#2（stopped）・#3（stopped_by_user）" in stops
+
+
+def test_非機能の材料は設定の計測のコマンドの出力を秘密を伏せて渡し_設定が無ければそう書く() -> None:
+    project = {"materials": {"code_measures": [{"name": "応答", "command": "make bench"}]}}
+    assert dr.code_measures(project) == [{"name": "応答", "command": "make bench"}]
+    assert dr.code_measures({"materials": {"unknown": "未定"}}) == [] and dr.code_measures({}) == []
+    text = dr.measures_text([{"name": "応答", "code": 0, "output": "p95 120ms\nGH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n"}])
+    assert "計測 応答（終了コード 0）" in text and "p95 120ms" in text and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in text
+    assert dr.measures_text([]) == "- 設定の計測のコマンド（materials.code_measures）が無い"
+
+
+def test_本物の外の口は設定にある計測のコマンドだけを作業場所で打つ(tmp_path: Path) -> None:
+    outside = dr.RealOutside(tmp_path)
+    got = outside._measured([{"name": "数", "command": "echo 42"}, {"name": "落ちる", "command": "exit 3"}], 30)
+    assert [(g["name"], g["code"], g["output"].strip()) for g in got] == [("数", 0, "42"), ("落ちる", 3, "")]
+    assert outside._measured([{"name": "数", "command": "echo 42"}], 0)[0]["code"] is None  # 秒が無ければ打たない
+
+
+# --- 着手の条件（#6602） ----------------------------------
+
+
+def test_着手の条件は初期開発では付けず_ほかのフェーズでは開発者が選ぶ条件と説明責任のオーナーの条件を付ける(tmp_path: Path) -> None:
+    outside = Outside({"development": [cand()]})
+    run(tmp_path, outside, ["development"])
+    assert outside.conditions == [[]]  # 初期開発
+    outside.phase, outside.conditions = "operating", []
+    outside.accountability = [{"paths": [".github/**"], "owner": "情報システム部", "control": "変更管理"}]
+    run(tmp_path, outside, ["development"], place=".github")
+    assert len(outside.conditions[0]) == 2 and "開発者が選ぶ" in outside.conditions[0][0]
+    assert "情報システム部" in outside.conditions[0][1] and "変更管理" in outside.conditions[0][1]
+    assert dr.start_conditions(None, []) == [
+        "human: 作るなら開発者が選ぶ（選ぶなら行頭にチェックを付ける）"
+    ]  # フェーズが無ければ運用中と同じ
+
+
+# --- 結果の見え方（#6602） ----------------------------------
+
+
+def test_起票した_Issue_を観点ごとに完了_やらない_開いているで数えて割合を出す(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand("a", key="a"), cand("b", key="b"), cand("c", key="c")], "development": [cand("d", key="d")]})
+    run(tmp_path, outside, ["bug", "development"], got=budget(count=4))
+    states = [("closed", "completed"), ("closed", "not_planned"), ("open", None), ("closed", None)]
+    rows = [{"body": body, "state": s, "state_reason": r} for (_t, body), (s, r) in zip(outside.filed, states)]
+    rows.append({"body": "観点の無い本文", "state": "open", "state_reason": None})
+    got = {r["aspect"]: r for r in discovered.discovered_counts(rows)}
+    assert (got["bug"]["completed"], got["bug"]["not_planned"], got["bug"]["open"], got["bug"]["total"]) == (1, 1, 1, 3)
+    assert got["bug"]["open_rate"] == 0.333 and got["development"]["completed"] == 1  # 理由の無い閉じ方は完了に数える
+    assert got["design"]["total"] == 0 and got["design"]["completed_rate"] is None
 
 
 # --- 計画が読む結果 ----------------------------------

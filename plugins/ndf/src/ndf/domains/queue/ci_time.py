@@ -10,13 +10,11 @@
 
 from __future__ import annotations
 
-import statistics
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ndf.adapters.ci import FAILING, PASSING
-from ndf.domains.queue.ci_jobs import RUNS
+from ndf.domains.queue.ci_jobs import slow_jobs
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -26,38 +24,6 @@ CI_TIME = "ci_time"
 # 上限に対する割合の設定のキー（`.ndf/release.json` の `queue`）
 RATIO = "ci_time_ratio"
 HEADING = "## CI の所要時間"
-
-
-def _timed_out(row: Mapping[str, Any]) -> bool:
-    return row["conclusion"] not in PASSING and row["seconds"] >= int(row["limit"]) * 60
-
-
-def slow_jobs(rows: Sequence[Mapping[str, Any]], ratio: float, count: int = RUNS) -> list[dict[str, Any]]:
-    """新しい順のジョブの行（`ci_jobs.job_rows`）から、直近 `count` 回の中央値が上限の `ratio` を超えるか、時間切れの回があるジョブ。
-    時間切れ（`timeouts`）と失敗（`failures`）は分けて数える。"""
-    grouped: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
-    for row in rows:
-        grouped.setdefault((row["workflow"], row["job"]), []).append(row)
-    found = []
-    for (workflow, job), got in grouped.items():
-        recent = got[:count]
-        limit = int(recent[0]["limit"])
-        median = statistics.median(r["seconds"] for r in recent)
-        timeouts = sum(1 for r in recent if _timed_out(r))
-        failures = sum(1 for r in recent if r["conclusion"] in FAILING and not _timed_out(r))
-        if median > limit * 60 * ratio or timeouts:
-            found.append(
-                {
-                    "workflow": workflow,
-                    "job": job,
-                    "median": median,
-                    "limit": limit,
-                    "runs": len(recent),
-                    "timeouts": timeouts,
-                    "failures": failures,
-                }
-            )
-    return found
 
 
 def _job_key(slow: Mapping[str, Any]) -> str:

@@ -74,9 +74,14 @@ def _finished_summary(merged: int, partial: int, closed: int) -> str:
     return summary
 
 
+def recorded_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
+    """`ndf run` の記録の保存先 `folder` の、Issue ごとの集計の行（`report.rows`。着手からマージまでの終わりは工程の定義 `WORKFLOW` の `lead_until`）。"""
+    return report.rows(folder, flow.load(WORKFLOW)["lead_until"], numbers)
+
+
 def _release(level: str, main: Path, jobs: Sequence[flow.Job], approve: bool) -> dict[str, Any]:
     """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
-    rows = report.rows(places.prepare("ndf-run", main), flow.load(WORKFLOW)["lead_until"])
+    rows = recorded_rows(places.prepare("ndf-run", main))
     out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
     for job in jobs:
         job.save(released=True)

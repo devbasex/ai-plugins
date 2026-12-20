@@ -127,3 +127,45 @@ def test_週ごとの比べはどちらかの週に値が無ければ差を出�
     weeks = report.per_week([report.row(_merged(1, "08", 60, 1.0), "merge"), report.row(open_, "merge")])
     assert weeks[1]["merged"] == 0
     assert weeks[1]["change"] == {"lead_seconds_median": None, "usd_median": None, "rework_rate": None}
+
+
+def test_report_は課題発見が起票した_Issue_を観点ごとに数え_読めなければ知らせて集計は出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+    from ndf.domains.run import discovered
+
+    asked: list[tuple[str, dict]] = []
+
+    class Hub:
+        repo = "o/r"
+
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def pages(self, path: str, query: dict) -> list[dict]:
+            asked.append((path, query))
+            body = "本文\n\n## 課題発見（ndf discover。観点: 非機能）\n"
+            return [
+                {"body": body, "state": "closed", "state_reason": "completed"},
+                {"body": body, "state": "open", "state_reason": None},
+            ]
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda _self: "o/r")
+    monkeypatch.setattr(run_cli.github, "client", lambda: None)
+    monkeypatch.setattr(run_cli.github, "GitHub", Hub)
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    got = {r["aspect"]: r for r in out["metrics"]["discovered"]}
+    shown = got["nonfunctional"]
+    assert (shown["completed"], shown["open"], shown["total"], shown["completed_rate"]) == (1, 1, 2, 0.5)
+    assert asked == [("/repos/o/r/issues", {"state": "all", "labels": discovered.LABEL})]
+
+    def unreadable(_self: object, _path: str, _query: dict) -> list[dict]:
+        raise run_cli.github.GitHubError("HTTP 401")
+
+    monkeypatch.setattr(Hub, "pages", unreadable)
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert "discovered" not in out["metrics"] and "HTTP 401" in out["warnings"][0] and "issues" in out["metrics"]
