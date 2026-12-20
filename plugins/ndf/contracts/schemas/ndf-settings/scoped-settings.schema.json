@@ -352,7 +352,7 @@
         "environments": {
           "type": "object",
           "default": {},
-          "description": "AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く",
+          "description": "AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く。needs_env（任意）は届く手段に要る環境変数の名前の一覧で、値は持たない。1 つでも渡っていなければ、その環境の行を AI に渡さず、確かめの Issue も作らずに待たせる",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
@@ -373,6 +373,14 @@
               "parallel": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "needs_env": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "uniqueItems": true
               }
             }
           },
@@ -384,7 +392,7 @@
             "merge": "deep",
             "applies": "now",
             "since": "12.4.11",
-            "description_en": "Environments the AI may use to verify conditions: about, reach and parallel per name"
+            "description_en": "Environments the AI may use to verify conditions: about, reach, parallel and optional needs_env (names of required environment variables) per name"
           }
         },
         "settled_at": {
