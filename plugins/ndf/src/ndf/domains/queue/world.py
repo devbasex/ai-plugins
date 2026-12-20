@@ -480,12 +480,22 @@ class World:
             issues.add_criterion(number, design_gate.CRITERION)
 
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
-        """人の作業 `work` を本文の `## 着手の条件` に書き、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
-        計画が条件を読む前に人が結果を書いても、揃ったと分かるよう、比べる元にする。"""
+        """人の作業 `work` を本文の `## 着手の条件` の末尾に足し、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
+        計画が条件を読む前に人が結果を書いても、揃ったと分かるよう、比べる元にする。
+        章にある行（開いた質問が指す `decide:`・済んだ `after:` など）は残す。消すと、質問への回答がチェックを付ける行を見つけられない（#6617）。
+        ラベルを先に付ける（`wait_on` と同じ理由）。"""
         issues = self._issues(main)
         before = leftover.progress_of(issues.body(number))
-        issues.wait_on(number, [work])
+        issues.add_label(number, start_conditions.LABEL)
+        start_conditions.add_line(issues, number, start_conditions.HEADING, start_conditions.rendered(work))
         return before
+
+    def wait_added(self, main: str, number: int) -> dict[str, Any]:
+        """流している間に着手の条件が足されて止まった Issue `number` に、本文を変えずに条件待ちのラベルを付け、
+        条件待ちの一覧の行（番号・本文の更新時刻・本文）を返す（#6617）。更新時刻は持たせず、次の周が本文を読み直す。"""
+        issues = self._issues(main)
+        issues.add_label(number, start_conditions.LABEL)
+        return {"number": number, "updated_at": None, "body": issues.body(number)}
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         pause.hold_runs(self._run_folder(main), numbers, overdue)

@@ -19,6 +19,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 止まりを確かめられなければ、プロセスが終わるまで流しているまま残し、スロットを空けない（#6295）。
 止めた `ndf run` が工程の境目に来ずにプロセスごと終わった（固まっていた。`FROZEN`）なら、判断を待たずに止まった工程から流し直す。
 流し直すのは `CHECK_MISSING` と同じく `queue.same_failures` 回までで、超えたら止まりとして判断へ渡す（#6424）。
+流している間に `## 着手の条件` へ行が足されて止まった `ndf run`（`claims.ADDED_WAITS`）は止まりにも失敗にも数えず、条件待ち（`start_waits`）に置き、
+揃ったら止まった工程の続きから流す（#6617）。
 同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
 
 マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
@@ -105,8 +107,9 @@ from ndf.domains.queue.shape import (
     replace_row,
     requeue_unblocked,
     shown_issues,
+    waiting_issues,
 )
-from ndf.domains.run import flow, halt, on_github, record, report, talks
+from ndf.domains.run import claims, flow, halt, on_github, record, report, talks
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -129,6 +132,8 @@ def _sort_run(
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
     drop_row(entry, CONTINUES, number)  # 続きを流した。partial で終わったら `_settle_runs` が残りを読み直す（#6608）
+    if got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry):
+        return False, None  # 足された着手の条件を待つ。止まりにも失敗にも数えず、揃ったら止まった工程の続きから流す（#6617）
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -631,6 +636,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
+    _wait_added(world, main, entry, states)
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
@@ -641,6 +647,17 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened
+
+
+def _wait_added(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> None:
+    """流している間に着手の条件が足されて止まった `ndf run` の Issue を、条件待ち（`WAITS`）に置く（#6617）。まだ条件待ちに無ければ、
+    本文を変えずにラベルを付け、この周で条件待ちの行を足す（判断がこの周に流し直さない）。付けられなければ今までどおり止まりにする。"""
+    for n in entry["running"]:
+        got, _step, reason = states[n]
+        if got != flow.STOPPED or not claims.waits_added(reason) or n in waiting_issues(entry):
+            continue
+        with _keep_previous(f"#{n} の足された着手の条件を待てない（止まりにする）"):
+            entry[WAITS] = [*entry[WAITS], *start_waits.refreshed_waits([world.wait_added(main, n)], [])]
 
 
 def _mark_frozen(world: World, main: str, stopped: Sequence[int], states: dict[int, tuple[Any, ...]]) -> None:

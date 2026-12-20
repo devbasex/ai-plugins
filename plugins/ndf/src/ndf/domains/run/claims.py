@@ -21,6 +21,8 @@ _TAKING = threading.Lock()
 STEP = "claim"
 # 記録の項目の名前: 流し始めた時の本文の `## 着手の条件` の、満たされていない `human:`・`decide:` の行の文（#6544）
 START_WAITS = "start_waits"
+# 流している間に着手の条件が足されて止まったときの理由の頭。`ndf supervisor` はこの止まりを失敗にせず、条件が揃うのを待つ（#6617）
+ADDED_WAITS = "流している間に、本文の着手の条件へ満たされていない行が足された。揃うまで待つ"
 
 
 def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
@@ -128,7 +130,7 @@ def redo_if_edited(job: flow.Job, outside: Outside) -> None:
 
 
 def note_waits(job: flow.Job, outside: Outside) -> None:
-    """流し始めた時の本文の `## 着手の条件` の、満たされていない `human:`・`decide:` の行を記録に残す（`START_WAITS`。#6544）。
+    """流し始めた時の本文の `## 着手の条件` の、満たされていない `human:`・`decide:`・`check:` の行を記録に残す（`START_WAITS`。#6544）。
     もう残していれば変えない（実行が自分で書いた行と、流す前からあった行を、後から足された行と取り違えない）。
     本文を読めなければ知らせて残さない。残さない実行は、PR とマージの前に足された条件を確かめない。"""
     if START_WAITS in job.data:
@@ -143,7 +145,8 @@ def note_waits(job: flow.Job, outside: Outside) -> None:
 def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     """PR を出す直前とマージの直前に Issue の本文を読み直す（#6544）。
 
-    流し始めた後に `## 着手の条件` へ満たされていない `human:`・`decide:` の行が足されていれば、進まずに条件待ちで止まる（`Failed`）。
+    流し始めた後に `## 着手の条件` へ満たされていない `human:`・`decide:`・`check:` の行が足されていれば、進まずに条件待ちで止まる
+    （理由の頭が `ADDED_WAITS` の `Failed`。`ndf supervisor` は止まりにせず条件待ちにする。#6617）。
     人が書いた所（`leftover.authored_hash`）が実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（`flow.Edited`）。
     ただし承認の済んだ実行は戻さず、書き換えを知らせて進む（#6350）。本文を読めなければ、知らせて今までどおり進む。
     読み直した本文を返す（読めなければ None）。"""
@@ -153,7 +156,7 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     before = job.data.get(START_WAITS)
     added = [] if before is None else [t for t in _open_waits(body) if t not in before]
     if added:
-        raise Failed(f"流している間に、本文の着手の条件へ満たされていない行が足された。揃うまで待つ: {' / '.join(added)}")
+        raise Failed(f"{ADDED_WAITS}: {' / '.join(added)}")
     read = job.data.get(leftover.AUTHORED)
     if read is None or leftover.authored_hash(body) == read:
         return body
@@ -180,9 +183,14 @@ def hold_for_design(job: flow.Job, body: Optional[str]) -> None:
     )
 
 
+def waits_added(reason: Optional[str]) -> bool:
+    """止まりの理由 `reason` が、流している間に着手の条件が足されたことか（#6617）。"""
+    return reason is not None and reason.startswith(ADDED_WAITS)
+
+
 def _open_waits(body: str) -> list[str]:
-    """本文の `## 着手の条件` の、満たされていない `human:`・`decide:` の行の文。"""
-    kinds = (start_conditions.HUMAN, start_conditions.DECIDE)
+    """本文の `## 着手の条件` の、満たされていない `human:`・`decide:`・`check:` の行の文。"""
+    kinds = (start_conditions.HUMAN, start_conditions.DECIDE, start_conditions.CHECK)
     return [c["text"] for c in start_conditions.read_conditions(body) if c["kind"] in kinds and not c["checked"]]
 
 

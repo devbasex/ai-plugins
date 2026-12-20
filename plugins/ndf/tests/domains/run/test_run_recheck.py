@@ -146,3 +146,20 @@ def test_承認の済んだ実行は本文が変わっても実装へ戻さず_�
     job.data["approvals"] = []
     with pytest.raises(flow.Edited):
         claims.recheck_body(job, outside)
+
+
+def test_足された_check_の行でも止まり_止まりの理由は_supervisor_が条件待ちと見分ける頭で始まる(run, repo: Path) -> None:
+    outside = Editing(repo, "ask", f"{BODY}\n## 着手の条件\n\n- [ ] check: staging: 画面に一覧が出る\n")
+    data = run(outside)
+    assert (data["status"], data["step"]) == ("stopped", "pr")
+    assert claims.waits_added(data["reason"]) and "check: staging: 画面に一覧が出る" in data["reason"]
+
+
+def test_足された行が満たされたら_止まった工程の続きから流す(run, repo: Path) -> None:
+    line = "- [ ] decide: 案 A か案 B か"
+    outside = Editing(repo, "ask", f"{BODY}\n## 着手の条件\n\n{line}\n")
+    assert run(outside)["step"] == "pr"
+    outside.issue_text = {"title": "直す", "body": f"{BODY}\n## 着手の条件\n\n{line.replace('[ ]', '[x]')}\n"}
+    outside.calls.clear()
+    assert run(outside)["status"] == "done"
+    assert outside.calls == ["pr", "merge", "close"]  # 実装からやり直さない
