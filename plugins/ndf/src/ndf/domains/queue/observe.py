@@ -12,6 +12,8 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 必須のチェックが現れずに止まった `ndf run`（`CHECK_MISSING`）は失敗に数えず、`queue.same_failures` 回までは続きを起動し、
 それでも現れなければ止まりとして判断へ渡す（#6061）。
 止まりは種類ごとに数え、同じ失敗が続いたらその種類を流すのをやめる（`failures`。#5893）。
+残りにコードの作業がある `partial` で終わった Issue は、確かめ待ちに置かず計画の `continues` に残りの件数と残し、続きがあることを
+判断へ渡す出来事にする。キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6557・#6608）。
 
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 止まりを確かめられなければ、プロセスが終わるまで流しているまま残し、スロットを空けない（#6295）。
@@ -64,6 +66,7 @@ from ndf.domains.queue.shape import (
     BASE_LOOSE,
     BASE_RED,
     CHECK_MISSING,
+    CONTINUES,
     DONE,
     FROZEN,
     ESCALATED,
@@ -121,9 +124,11 @@ def _sort_run(
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
+    entry.setdefault(CONTINUES, [])
     known = _known_stall(entry, number, got, step)
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
+    drop_row(entry, CONTINUES, number)  # 続きを流した。partial で終わったら `_settle_runs` が残りを読み直す（#6608）
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
@@ -376,6 +381,7 @@ def drop_closed(entry: dict[str, Any]) -> None:
     entry["queue"] = [n for n in entry["queue"] if n not in gone]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in gone]
     entry["asks"] = [a for a in entry["asks"] if a["issue"] not in gone]
+    entry[CONTINUES] = [c for c in entry.setdefault(CONTINUES, []) if c["issue"] not in closed]  # 前の形の計画の途中の周には項目が無い
     entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed]
     entry[FACTS] = [f for f in entry[FACTS] if f["issue"] not in gone]
 
@@ -549,8 +555,11 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     running, happened = entry["running"], []
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
     sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
-    for n in _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]):
+    for n, left in sorted(_code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]).items()):
         drop_row(entry, VERIFYING, n)  # 残りにコードの作業がある partial は確かめ待ちに置かず、次の判断が流す（#6557）
+        reason = continue_reason(left)
+        replace_row(entry, CONTINUES, {"issue": n, "reason": reason})
+        happened.append(f"#{n} の{reason}")  # キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6608）
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
     happened += failed.values()
     for n in failed:
@@ -564,10 +573,15 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     return happened
 
 
-def _code_left(world: World, main: str, partial: Sequence[int]) -> set[int]:
-    """`partial` で終わった Issue `partial` のうち、残りにコードの作業がある（流し直せる）Issue。読めなければ空にし、確かめ待ちに置く
-    （次の判断の材料が作り直した確かめ待ちで計画を直す）。"""
-    left: set[int] = set()
+def continue_reason(left: int) -> str:
+    """続きのある partial の理由（`--wait` と `--status` の reason。#6608）。`left` は残りの受け入れ条件の件数。"""
+    return f"続きがある（残り {left} 件）"
+
+
+def _code_left(world: World, main: str, partial: Sequence[int]) -> dict[int, int]:
+    """`partial` で終わった Issue `partial` のうち、残りにコードの作業がある（流し直せる）Issue と残りの件数。読めなければ空にし、
+    確かめ待ちに置く（次の判断の材料が作り直した確かめ待ちで計画を直す）。"""
+    left: dict[int, int] = {}
     if partial:
         with _keep_previous("partial の残りを読めない"):
             left = world.code_left(main, partial)

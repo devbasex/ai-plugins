@@ -632,7 +632,7 @@ def test_partial_の直後の判断の材料は_作り直した確かめ待ち�
     assert "verifying" not in got["plan"]
     assert [(i["number"], i["body"]) for i in got["issues"]] == [(5, body if code else None)]  # 確かめ待ちは本文が変わったときだけ
     assert got["held"]["count"] == 0
-    assert world.code_left("/repo", [5]) == ({5} if code else set())
+    assert world.code_left("/repo", [5]) == ({5: 2} if code else {})  # 残りの件数（#6608）
 
 
 def test_同じ_Issue_の同じ工程の止まりへ判断が補足を_2_回書いても_本文の追記は_1_件のまま(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -16,7 +16,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.domains.queue import events, plan
 from ndf.domains.run import spend
-from ndf.domains.queue.shape import APPROVALS, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
+from ndf.domains.queue.shape import APPROVALS, CONTINUES, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
 
 LIMIT = "queue.wait"
 # 次の待ちを打つサブコマンドの名前（`ndf supervisor`。SSOT は `cli.COMMANDS`）
@@ -30,6 +30,7 @@ _LABELS = (
     (events.RELEASED, "出したバージョン"),
     (events.DONE, "終わった"),
     (VERIFYING, "マージしたが確かめ待ち"),
+    (CONTINUES, "マージしたが続きがある（残りの件数は reason）"),
     (events.STUCK, "止まった"),
     (REPEATED, "同じ失敗が続いた（止まった Issue は reason）"),
     (events.NDF_BUG, "NDF の不具合として起票した"),
