@@ -209,6 +209,68 @@
             "description_en": "How the queue calls the judging AI: fresh starts a new claude -p for every call (current behavior)"
           }
         },
+        "discover_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "ndf supervisor が課題発見（ndf discover）を呼ぶか。偽なら計画から呼ばない（人が Skill から呼ぶのは止めない）",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.4.26",
+            "description_en": "Whether the queue calls issue discovery (ndf discover); false stops only the calls from the queue"
+          }
+        },
+        "discover_below": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "件",
+            "default_from": "limits/queue.discover-interval#count",
+            "applies": "now",
+            "since": "12.4.26",
+            "description_en": "The queue calls issue discovery when fewer startable queued issues than this remain"
+          }
+        },
+        "discover_interval_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる）",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.discover-interval#interval",
+            "applies": "now",
+            "since": "12.4.26",
+            "description_en": "The queue calls issue discovery when this many seconds passed since the last run"
+          }
+        },
+        "discover_min_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.discover-interval#seconds",
+            "applies": "now",
+            "since": "12.4.26",
+            "description_en": "Minimum interval between issue discovery runs; doubled for each run in a row that filed nothing"
+          }
+        },
         "stocktake_interval_seconds": {
           "type": "number",
           "minimum": 0,

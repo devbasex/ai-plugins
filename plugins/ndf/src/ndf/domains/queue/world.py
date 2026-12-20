@@ -46,7 +46,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, ci_jobs, decisions, judge_materials, ndf_bug, open_list, pause, release_run, run_progress,
+    account_state, authors, base_span, ci_jobs, decisions, discover_run, judge_materials, ndf_bug, open_list, pause, release_run, run_progress,
     start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
@@ -98,6 +98,9 @@ RELEASE = 0
 STOCKTAKE_KEY = -1
 # 棚卸しの子プロセスを起動するサブコマンドと引数
 STOCKTAKE_ARGS = (stocktake_run.TOOL, stocktake_run.OPTION)
+# 課題発見（`ndf discover --plan`）を起動したときの、このプロセスの起動の表のキーと、起動するサブコマンドと引数（#6576）
+DISCOVER_KEY = -2
+DISCOVER_ARGS = (discover_run.TOOL, discover_run.PLAN)
 # `ndf verify <確かめの Issue>` を起動したときの、このプロセスの起動の表のキーの起点（キーは起点から Issue の番号を引いた値。#6386）
 VERIFY_KEY = -1_000_000
 # 確かめのサイクルの仕分けの AI の指示と回答の形
@@ -153,6 +156,8 @@ def _started_name(key: int) -> str:
     """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
     if key == STOCKTAKE_KEY:
         return stocktake_run.STARTED
+    if key == DISCOVER_KEY:
+        return discover_run.STARTED
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
@@ -719,20 +724,45 @@ class World:
         """このマシンで棚卸しが動いているか（#6439）。"""
         return self._alive(main, STOCKTAKE_KEY)
 
-    def stocktake(self, main: str, since_ref: str) -> None:
+    def stocktake(self, main: str, since_ref: str, ranks: Sequence[int] = ()) -> None:
         """差分の起点 `since_ref` で棚卸しを起動する。人が `ndf ask` で承認した反映とレフェリーが反映すると決めた反映の番号と、
-        AI を起動するアカウントの明示の名前を添える。動いていれば 2 本目を起動しない。"""
+        AI を起動するアカウントの明示の名前と、課題発見が起票して順位を付けさせる番号 `ranks`（#6576）を添える。動いていれば 2 本目を起動しない。"""
         if self.stocktaking(main):
             return
         folder = self._run_folder(main)
         approved = sorted({*stocktake_asks.take_approved(main), *stocktake_run.take_referee_approved(folder)})
-        stocktake_run.write_inputs(folder, since_ref, approved, self.account)
+        stocktake_run.write_inputs(folder, since_ref, approved, self.account, ranks)
         with (folder / stocktake_run.OUT).open("wb") as out, (folder / stocktake_run.ERR).open("wb") as err:
             self._start(main, STOCKTAKE_KEY, out=out, err=err, command=STOCKTAKE_ARGS)
 
     def stocktake_result(self, main: str) -> dict[str, Any]:
         """終わった棚卸しの結果（`stocktake_run.ended`）。"""
         return stocktake_run.ended(self._run_folder(main))
+
+    def discovering(self, main: str) -> bool:
+        """このマシンで課題発見が動いているか（#6576）。"""
+        return self._alive(main, DISCOVER_KEY)
+
+    def discover(self, main: str) -> None:
+        """課題発見（`ndf discover --plan`）を起動する。動いていれば 2 本目を起動しない。"""
+        if self.discovering(main):
+            return
+        folder = self._run_folder(main)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / discover_run.OUT).open("wb") as out, (folder / discover_run.ERR).open("wb") as err:
+            self._start(main, DISCOVER_KEY, *DISCOVER_ARGS[1:], out=out, err=err, command=DISCOVER_ARGS[:1])
+
+    def discover_result(self, main: str) -> dict[str, Any]:
+        """終わった課題発見の結果（`discover_run.discover_ended`）。"""
+        return discover_run.discover_ended(self._run_folder(main))
+
+    def discover_record(self, main: str) -> dict[str, Any]:
+        """課題発見の回の記録（前回の時刻・起票の無かった回の続いた数。`discover_run.read_discover_record`）。"""
+        return discover_run.read_discover_record(self._run_folder(main))
+
+    def discover_timing(self, main: str) -> discover_run.Timing:
+        """課題発見を呼ぶ時期の設定。読めなければ `SettingsError`。"""
+        return discover_run.timing_of(main, os.environ)
 
     def referee_stocktake(self, main: str, number: int, line: str, approved: bool) -> None:
         """レフェリーが棚卸しの判断待ちに決めたことと理由の 1 行 `line` を Issue `number` の `## 進行` に残す。反映すると決めたら

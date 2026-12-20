@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/discover.args.schema.json",
+  "title": "ndf discover の引数",
+  "description": "ndf discover が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "--aspect": {
+          "type": "string",
+          "enum": [
+            "design",
+            "bug",
+            "nonfunctional",
+            "development"
+          ],
+          "description": "調べる観点を 1 つに絞る（既定は 4 つ全部）"
+        },
+        "--place": {
+          "type": "string",
+          "description": "調べる場所（根の直下のディレクトリ）を絞る（既定は観点ごとに前回からの差分の最も大きい場所）"
+        },
+        "--plan": {
+          "type": "boolean",
+          "description": "ndf supervisor が呼ぶ（順に回す観点を 1 つだけ調べる）"
+        }
+      }
+    }
+  ]
+}

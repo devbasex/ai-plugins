@@ -6,6 +6,7 @@
 - 深さ: `--depth {depth}`
 - 差分の起点（`--since-ref`。差分の棚卸しのときだけ使う）: {since_ref}
 - 人が `ndf ask` で承認した Issue の番号（`ndf issues rank` の `--approved` に渡す。空なら無い）: {approved}
+- 課題発見（`ndf discover`）が起票した Issue の番号（差分に無くても、ほかの Issue と同じ基準で順位を付ける。なしなら無い）: {ranks}
 
 決まり:
 

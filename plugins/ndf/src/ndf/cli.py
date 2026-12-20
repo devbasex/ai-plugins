@@ -53,6 +53,7 @@ COMMANDS: dict[str, str] = {
     "contracts": "ndf.contracts.cli",
     "cross-review": "ndf.domains.run.cross.review",
     "delegate-run": "ndf.domains.settings.delegate_run_cli",
+    "discover": "ndf.domains.queue.discover_run",
     "document-rebuild": "ndf.domains.docrebuild.cli",
     "gws": "ndf.domains.gws.cli",
     "hooks": "ndf.domains.hooks.cli",

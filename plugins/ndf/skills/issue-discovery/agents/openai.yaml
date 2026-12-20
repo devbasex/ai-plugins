@@ -1,0 +1,4 @@
+policy:
+  allow_implicit_invocation: false
+interface:
+  default_prompt: "[--aspect design|bug|nonfunctional|development] [--place ディレクトリ]"

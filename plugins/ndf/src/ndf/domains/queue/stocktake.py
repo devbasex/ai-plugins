@@ -30,7 +30,7 @@ from ndf.core import settings
 from ndf.domains.queue import events, referee
 from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
 from ndf.domains.queue.stocktake_run import SINCE, empty_result
-from ndf.domains.queue.shape import RUNNING, STOCKTAKE_LAST, STOCKTAKE_RUN, STOCKTAKE_SINCE, stocktaking
+from ndf.domains.queue.shape import DISCOVER_RANKS, RUNNING, STOCKTAKE_LAST, STOCKTAKE_RUN, STOCKTAKE_SINCE, stocktaking
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -50,7 +50,8 @@ def interval() -> float:
     return limits.seconds(INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
 
 
-def _due(since: str, why: str) -> dict[str, Any]:
+def due_row(since: str, why: str) -> dict[str, Any]:
+    """待たせる棚卸しの項目の値（差分の起点と理由）。"""
     return {"state": DUE, SINCE: since, "why": why}
 
 
@@ -62,7 +63,7 @@ def note_releases(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
         version = events.new_version(entry, seen)
         if version is not None and entry.get(STOCKTAKE_RUN) is None:
             since = str(entry[events.VERSION])
-            entry[STOCKTAKE_RUN] = _due(since, f"バージョン {version} が出た（差分の起点は前のバージョン {since}）")
+            entry[STOCKTAKE_RUN] = due_row(since, f"バージョン {version} が出た（差分の起点は前のバージョン {since}）")
 
 
 def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
@@ -115,7 +116,7 @@ def _schedule_by_interval(world: World, main: str, entry: dict[str, Any], now: d
         print(f"{main} の棚卸しの間隔の基準を測れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return
     if since is not None and unversioned:
-        entry[STOCKTAKE_RUN] = _due(str(since["commit"]), f"リリースを持たないので、前の基準（{since['at']}）から間隔が過ぎた")
+        entry[STOCKTAKE_RUN] = due_row(str(since["commit"]), f"リリースを持たないので、前の基準（{since['at']}）から間隔が過ぎた")
     entry[STOCKTAKE_SINCE] = {"at": now.isoformat(timespec="seconds"), "commit": head}
 
 
@@ -126,11 +127,13 @@ def startable(main: str, entry: Mapping[str, Any], world: World) -> bool:
 
 
 def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> None:
-    """起動の結果を計画へ写す。起動できなければ待たせた棚卸しを捨て、理由を結果と事象に残す（次の時期にまた流す）。"""
+    """起動の結果を計画へ写す。起動できなければ待たせた棚卸しを捨て、理由を結果と事象に残す（次の時期にまた流す）。
+    起動できたら、課題発見が起票して順位を付けさせる番号は棚卸しへ渡したので空にする（#6576）。"""
     entry = state["repos"][main]
     run = entry[STOCKTAKE_RUN]
     if failed is None:
         entry[STOCKTAKE_RUN] = {**run, "state": RUNNING}
+        entry[DISCOVER_RANKS] = []
         return
     entry[STOCKTAKE_RUN] = None
     got = {**empty_result(run[SINCE]), "error": f"棚卸しを起動できない: {failed}"}

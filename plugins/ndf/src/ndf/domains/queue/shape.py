@@ -88,6 +88,9 @@ VERIFY = "verify_cycle"
 ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
 # 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
 STOCKTAKE_PENDING = "stocktake_pending"
+# 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
+# 次の棚卸しで順位を付けさせる、課題発見が起票した Issue
+DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
 
 
 def initial() -> dict[str, Any]:
@@ -126,7 +129,9 @@ def new_entry() -> dict[str, Any]:
     `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。
     `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。
     `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。
-    `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。"""
+    `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
+    `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
+    課題発見が起票した Issue（`discover`。#6576）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -135,7 +140,7 @@ def new_entry() -> dict[str, Any]:
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
-        ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [],
+        ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
     }  # fmt: skip
 
 
@@ -264,6 +269,12 @@ def stocktaking(entry: Mapping[str, Any]) -> bool:
     return run is not None and run["state"] == RUNNING
 
 
+def discovering(entry: Mapping[str, Any]) -> bool:
+    """課題発見を流しているか（#6576）。"""
+    run = entry.get(DISCOVER_RUN)  # 前の形の計画の途中の周には項目が無い
+    return run is not None and run["state"] == RUNNING
+
+
 def verifying(entry: Mapping[str, Any]) -> int:
     """AI のステップを流している `ndf verify` の数（#6386）。待つステップで止めているものは数えない。"""
     got = entry.get(VERIFY)  # 前の形の計画の途中の周には項目が無い
@@ -272,5 +283,5 @@ def verifying(entry: Mapping[str, Any]) -> int:
 
 def slots_used(state: Mapping[str, Any]) -> int:
     """流している `ndf run` の数（続きを待つものは数えない）。流している棚卸しも AI を呼ぶので 1 本に数える（#6439）。
-    AI のステップを流している `ndf verify` も 1 本ずつ数える（#6386）。"""
-    return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) + verifying(e) for e in state["repos"].values())
+    AI のステップを流している `ndf verify` も 1 本ずつ数える（#6386）。流している課題発見も 1 本に数える（#6576）。"""
+    return sum(len(e["running"]) - len(e[AGAIN]) + stocktaking(e) + verifying(e) + discovering(e) for e in state["repos"].values())

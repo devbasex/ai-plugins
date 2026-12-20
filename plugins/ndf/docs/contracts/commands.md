@@ -74,6 +74,16 @@
 
 結果の `metrics`: 決まった項目を持たない。`items` の要素: 決まった項目を持たない
 
+## `ndf discover`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/discover.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/discover.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf discover` | `--aspect`（string・任意・値 `design`・`bug`・`nonfunctional`・`development`）: 調べる観点を 1 つに絞る（既定は 4 つ全部）<br>`--place`（string・任意）: 調べる場所（根の直下のディレクトリ）を絞る（既定は観点ごとに前回からの差分の最も大きい場所）<br>`--plan`（boolean・任意）: ndf supervisor が呼ぶ（順に回す観点を 1 つだけ調べる） |
+
+結果の `metrics`: `discover`（object）。`items` の要素: 決まった項目を持たない
+
 ## `ndf document-rebuild`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/document-rebuild.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/document-rebuild.result.schema.json)

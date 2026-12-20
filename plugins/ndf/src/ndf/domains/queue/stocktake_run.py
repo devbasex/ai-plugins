@@ -53,6 +53,8 @@ KEY = events.STOCKTAKE
 SINCE = "since"
 # 入力の、AI を起動するアカウントの明示の名前のキー（無ければ None で、起動ごとに登録簿から選ぶ）
 ACCOUNT = "ai_account"
+# 入力の、課題発見が起票して差分の棚卸しで順位を付けさせる Issue の番号のキー（#6576。前の形の入力には無い）
+RANKS = "ranks"
 
 # 深さ・起点・承認した番号 → AI の回答と使用量
 Ask = Callable[[str, str, Sequence[int]], tuple[dict[str, Any], Spend]]
@@ -63,10 +65,10 @@ def _inputs_folder(main: Path) -> Path:
     return places.resolve("ndf-run", main)
 
 
-def write_inputs(folder: Path, since_ref: str, approved: Sequence[int], account: Optional[str]) -> None:
-    """起動する棚卸しの入力（差分の起点・人が承認した番号・AI を起動するアカウントの明示の名前）を書く。"""
+def write_inputs(folder: Path, since_ref: str, approved: Sequence[int], account: Optional[str], ranks: Sequence[int] = ()) -> None:
+    """起動する棚卸しの入力（差分の起点・人が承認した番号・AI を起動するアカウントの明示の名前・課題発見が起票して順位を付けさせる番号。#6576）を書く。"""
     folder.mkdir(parents=True, exist_ok=True)
-    got = {SINCE: since_ref, "approved": list(approved), ACCOUNT: account}
+    got = {SINCE: since_ref, "approved": list(approved), ACCOUNT: account, RANKS: list(ranks)}
     (folder / IN).write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
 
 
@@ -187,14 +189,16 @@ def ended(folder: Path) -> dict[str, Any]:
     return {**out, "error": None if status == result.OK else summary}
 
 
-def ai_ask(main: Path, account: Optional[str]) -> Ask:
-    """深さ 1 つを AI に流させる口。差分の棚卸しの秒は `queue.stocktake-run`、見直し・大整理は `ndf issues depth-limits` の秒。"""
+def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = ()) -> Ask:
+    """深さ 1 つを AI に流させる口。差分の棚卸しの秒は `queue.stocktake-run`、見直し・大整理は `ndf issues depth-limits` の秒。
+    `ranks` は差分の棚卸しで順位を付けさせる、課題発見が起票した番号（#6576）。"""
     skill = skill_files.root() / "backlog-refinement" / "SKILL.md"
 
     def ask(name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
         seconds = limits.seconds(LIMIT) if name == DIFF else depth.depth_seconds(ndf_settings(), name)
         shown = ", ".join(str(n) for n in approved) or "なし"
-        prompt = contracts.load_text(PROMPT).format(depth=name, skill=skill, since_ref=since, approved=shown)
+        ranked = ", ".join(str(n) for n in ranks) if name == DIFF else ""
+        prompt = contracts.load_text(PROMPT).format(depth=name, skill=skill, since_ref=since, approved=shown, ranks=ranked or "なし")
         answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, Launch(account, TOOLS, (main, skill.parent.parent)))
         return answer, spent
 
@@ -209,5 +213,6 @@ def due_of(main: Path) -> Callable[[str], list[str]]:
 
 def main(main_dir: Path) -> dict[str, Any]:
     """`ndf supervisor --stocktake` の本体。"""
-    account = read_inputs(main_dir)[ACCOUNT]
-    return stocktake(main_dir, ai_ask(main_dir, account), due_of(main_dir), lock.hold_stocktake)
+    inputs = read_inputs(main_dir)
+    ranks = [int(n) for n in inputs[RANKS]] if RANKS in inputs else []
+    return stocktake(main_dir, ai_ask(main_dir, inputs[ACCOUNT], ranks), due_of(main_dir), lock.hold_stocktake)
