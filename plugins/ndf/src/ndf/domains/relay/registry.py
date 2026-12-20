@@ -71,7 +71,7 @@ def read_state(directory: Path) -> Optional[dict[str, Any]]:
     return data
 
 
-def _state_or_none(directory: Path) -> Optional[dict[str, Any]]:
+def state_or_none(directory: Path) -> Optional[dict[str, Any]]:
     """`wrapper.json`。無いか壊れていれば None（書きかけの状態は、まだ何も書いていないのと同じに扱う）。"""
     try:
         return read_state(directory)
@@ -102,7 +102,7 @@ def start_seen(directory: Path, lock: Path) -> StartSeen:
     - 錠を持ち、`STARTING` のまま: まだ分からない（期限まで待つ）
     - 錠を持ち、それ以外の状態: 起動を続けている
     """
-    state = _state_or_none(directory)
+    state = state_or_none(directory)
     if state is None:
         return START_UNKNOWN
     held = identity.lock_held(lock)
