@@ -50,6 +50,29 @@ MAIN_MARK = "（メインディレクトリから読む）"
 # 設定のスキーマの注釈 x-ndf-location の値（spec_model.DECL_LOCATIONS の並び）→ 保存先の語
 LOCATION_LABELS = dict(zip(DECL_LOCATIONS, ("メインディレクトリ（既定ブランチの worktree）", "worktree"), strict=True))
 DEPRECATED_MARK = "（非推奨。読み手は読まない）"
+# 設定のキーの決まりの形（`ndf settings schema` の結果の 1 キー）。スコープ・重ね方・効く時点の値と、書かないときの値をここから読む
+SETTINGS_RESULT = "schemas/io/settings.result.schema.json"
+KEY_RULES = "/$defs/definition/properties"
+# スコープ・重ね方・効く時点（キーの注釈 x-ndf の値。上の形の enum の並び）→ 語（#6627。詳細設計書 settings の「設定にするキー」の語）
+SCOPE_LABELS = dict(
+    zip(
+        contracts.schema_enum(SETTINGS_RESULT, f"{KEY_RULES}/scopes/items"),
+        ("既定", "ユーザー", "所有PC", "リポジトリ", "個人設定", "起動ごと"),
+        strict=True,
+    )
+)
+MERGE_LABELS = dict(
+    zip(
+        contracts.schema_enum(SETTINGS_RESULT, f"{KEY_RULES}/merge"),
+        ("上書き", "下のキーごとに重ねる（`deep`）", "小さい方", "大きい方"),
+        strict=True,
+    )
+)
+APPLIES_LABELS = dict(
+    zip(contracts.schema_enum(SETTINGS_RESULT, f"{KEY_RULES}/applies"), ("すぐ", "次の工程から", "次の起動から"), strict=True)
+)
+# 保存先の表の id がこれの設定（`settings.json`）だけは、キーの名前にファイルの名前を付けない（`ndf settings` と同じ）
+SHARED_SETTINGS = "scoped-settings"
 # ページの名前 → 見出し
 PAGES = {
     "index.md": "設定と入出力の規約",
@@ -312,7 +335,7 @@ def _key_rows(decl: NdfSettingsSpec) -> list[list[str]]:
     return rows
 
 
-def _ndf_settings(decl: NdfSettingsSpec) -> list[str]:
+def _ndf_settings(decl: NdfSettingsSpec, root: Path | None) -> list[str]:
     meta = f"{_location_word(decl)}・{SCOPE_WORDS[decl.tracked]}・{SURFACE_WORDS[decl.surface]}・{_schema_link(decl)}。読む工程: {_read_by(decl.read_by)}\n"
     head = [f"## `{DECL_DIR}/{decl.path}`（{decl.id}）\n", meta]
     if decl.sections is not None:
@@ -325,7 +348,87 @@ def _ndf_settings(decl: NdfSettingsSpec) -> list[str]:
         return [*head, "スキーマが無い（`ndf check` の spec-decl が落とす）。\n"]
     examples = "".join(f"例: `{json.dumps(ex, ensure_ascii=False)}`\n" for ex in opt(decl.schema, "examples"))
     keys = md_table(["キー", "型", "既定値", "取りうる値", "必須か", "説明"], _key_rows(decl))
-    return [*head, opt(decl.schema, "description", "") + "\n", keys, examples]
+    return [*head, opt(decl.schema, "description", "") + "\n", keys, examples, *_scoped_keys(decl, root)]
+
+
+def _scoped_keys(decl: NdfSettingsSpec, root: Path | None) -> list[str]:
+    """スコープを持つキー（注釈 `x-ndf` に `scopes` を書いたキー）ごとの既定・置けるスコープ・重ね方・効く時点・説明の表（#6627）。
+
+    キーの名前は `ndf settings` と同じ形（`settings.json` だけファイルの名前を付けない）。同じ `$defs` を指す 2 つ以上の兄弟は
+    `<定義の名前>` の 1 行にまとめ、表の下にどの名前に当たるかを書く。個人の設定（git が追跡しない）は共有の設定と同じキーを書くので、
+    `ndf settings` と同じくチームの設定にだけ表を作る。"""
+    assert decl.schema is not None
+    if not decl.tracked:
+        return []
+    prefix = () if decl.id == SHARED_SETTINGS else (decl.path.removesuffix(".json"),)
+    groups: list[tuple[tuple[str, ...], str, list[str]]] = []
+    rows = [_scoped_row(".".join((*prefix, *at)), at, node, root) for at, node in _scoped_nodes(decl.schema, decl.schema, (), groups)]
+    if not rows:
+        return []
+    notes = "".join(f"- `{name}` は `{'.'.join((*prefix, *at))}` の {'・'.join(code(n) for n in names)}\n" for at, name, names in groups)
+    table = md_table(["キー", "既定", "置けるスコープ", "重ね方", "効く時点", "説明"], rows)
+    return ["スコープを持つキー（注釈 `x-ndf`）:\n", table, *([notes] if notes else [])]
+
+
+def _scoped_nodes(
+    node: dict[str, Any], schema: dict[str, Any], at: tuple[str, ...], groups: list[tuple[tuple[str, ...], str, list[str]]]
+) -> list[tuple[tuple[str, ...], dict[str, Any]]]:
+    """`node` の下の、注釈 `x-ndf` に `scopes` を持つ項目の（位置, 定義）。同じファイルの `$defs` への参照は参照先と重ねて読む。
+
+    同じ `$defs` を指す 2 つ以上の兄弟は `<定義の名前>` の 1 つとして読み、（親の位置, まとめた名前, 元の名前）を `groups` へ足す。"""
+    ref = node["$ref"] if "$ref" in node else ""
+    if ref.startswith("#/"):
+        node = {**_in_file(schema, ref), **{k: v for k, v in node.items() if k != "$ref"}}
+    found = [(at, node)] if "scopes" in opt(node, "x-ndf", {}) else []
+    props: dict[str, Any] = opt(node, "properties", {})
+    siblings: dict[str, list[str]] = {}
+    for name, sub in props.items():
+        siblings.setdefault(sub["$ref"] if "$ref" in sub else name, []).append(name)
+    for names in siblings.values():
+        label = names[0] if len(names) == 1 else f"<{str(props[names[0]]['$ref']).rsplit('/', 1)[-1]}>"
+        if len(names) > 1:
+            groups.append((at, label, names))
+        found += _scoped_nodes(props[names[0]], schema, (*at, label), groups)
+    return found
+
+
+def _in_file(schema: dict[str, Any], ref: str) -> dict[str, Any]:
+    node: Any = schema
+    for key in ref.removeprefix("#/").split("/"):
+        node = node[key]
+    return node
+
+
+def _scoped_row(key: str, at: tuple[str, ...], node: dict[str, Any], root: Path | None) -> list[str]:
+    rules: dict[str, Any] = node["x-ndf"]
+    unit = f"（{rules['unit']}）" if "unit" in rules else ""
+    shape = contracts.load_schema(SETTINGS_RESULT)["$defs"]["definition"]["properties"]
+    merge = rules["merge"] if "merge" in rules else shape["merge"]["default"]
+    applies = rules["applies"] if "applies" in rules else shape["applies"]["default"]
+    return [
+        code(key) + unit,
+        _default_text(node, rules, at, root or contracts.contracts_dir()),
+        "・".join(SCOPE_LABELS[s] for s in rules["scopes"]),
+        MERGE_LABELS[merge],
+        APPLIES_LABELS[applies],
+        opt(node, "description", ""),
+    ]
+
+
+def _default_text(node: dict[str, Any], rules: dict[str, Any], at: tuple[str, ...], root: Path) -> str:
+    """既定の値。`default_from`（`<contracts の表>#<位置>`）があればその表の値で、工程の定義（`workflow/run`）はどのモードも同じ値なので
+    最初のモードから読む。表の値が 1 つに決まらない（工程ごとに違うなど）ときは、値を持つ表の位置を書く。"""
+    if "default_from" not in rules:
+        return _value(node["default"] if "default" in node else None)
+    table, _, pointer = str(rules["default_from"]).replace("{parent}", at[-2] if len(at) > 1 else "").partition("#")
+    files = [root / f"{table}.json"] if (root / f"{table}.json").is_file() else sorted((root / table).glob("*.json"))
+    for path in files:
+        value: Any = json.loads(path.read_text(encoding="utf-8"))
+        for name in pointer.split("."):
+            value = value[name] if isinstance(value, dict) and name in value else None
+        if value is not None:
+            return _value(value)
+    return f"{code(f'{table}#{pointer}')} の値"
 
 
 def _schema_link(decl: NdfSettingsSpec) -> str:
@@ -344,7 +447,7 @@ def page_ndf_settings(model: SpecModel) -> str:
     )
     body: list[str] = []
     for decl in model.ndf_settings:
-        body += _ndf_settings(decl)
+        body += _ndf_settings(decl, model.contracts_root)
     return _page("ndf-settings.md", intro, body)
 
 

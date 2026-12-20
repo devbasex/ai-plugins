@@ -291,6 +291,40 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 
 例: `{"version": 1, "relay": {"context_limit": 400000}}`
 
+スコープを持つキー（注釈 `x-ndf`）:
+
+| キー | 既定 | 置けるスコープ | 重ね方 | 効く時点 | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `relay.context_limit`（token） | `350000` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | 文脈の運用上限。これ以上になると引継ぎへ切り替える |
+| `relay.context_decide_from`（token） | `300000` | ユーザー・所有PC・リポジトリ・個人設定 | 小さい方 | すぐ | 判断開始の値。文脈がこれ以上になると、次のカットポイントで切り替える。運用上限を上回れば運用上限まで下げる |
+| `relay.max_named`（本） | `6` | 所有PC | 上書き | すぐ | 名前つきのラッパーを同時に動かす数の上限 |
+| `queue.concurrency`（件） | `5` | 所有PC | 上書き | すぐ | 同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える |
+| `queue.judge_interval_seconds`（秒） | `300` | 所有PC | 上書き | すぐ | AI の判断を回す最短の間隔 |
+| `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、リポジトリごとに UTC の日ごとに fresh・resume・secretary を回す（途中でやめた群は fresh にする） |
+| `queue.discover_enabled` | `true` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。偽なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
+| `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |
+| `queue.discover_interval_seconds`（秒） | `604800` | 所有PC・リポジトリ | 上書き | すぐ | 前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる） |
+| `queue.discover_min_seconds`（秒） | `21600` | 所有PC・リポジトリ | 上書き | すぐ | 課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする |
+| `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
+| `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
+| `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue |
+| `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
+| `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く |
+| `verify.settled_at` | `"release"` | リポジトリ | 上書き | すぐ | 確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる |
+| `run.repairs`（回） | `3` | ユーザー・所有PC・リポジトリ | 小さい方 | 次の起動から | AI が失敗を直す回数の上限 |
+| `run.conflicts`（回） | `5` | ユーザー・所有PC・リポジトリ | 小さい方 | 次の起動から | AI がマージ先との衝突を解く回数の上限 |
+| `run.steps.<ai_step>.seconds`（秒） | `workflow/run#steps.<ai_step>.seconds` の値 | 所有PC・リポジトリ | 大きい方 | 次の工程から | 工程の時間の上限 |
+| `run.steps.<ai_step>.model` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使うモデルの名前。無ければ claude の既定 |
+| `run.steps.<ai_step>.effort` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使う考える深さ（effort）。無ければ claude の既定 |
+| `run.steps.<plain_step>.seconds`（秒） | `workflow/run#steps.<plain_step>.seconds` の値 | 所有PC・リポジトリ | 大きい方 | 次の工程から | 工程の時間の上限 |
+| `run.talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じ Issue の前の会話を claude -p --resume で続ける。secretary は Issue ごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、モードごとに着手した順に fresh・resume・secretary を回して Issue に割り当て、流し直しても替えない（途中でやめた群は fresh にする） |
+| `notify.slack_channel` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知を送る Slack のチャンネル。無ければ通知しない |
+| `notify.slack_mention` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知に付ける Slack のメンション |
+| `organizer.commands` | `{}` | ユーザー・所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトと画面に固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える |
+
+- `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
+- `<plain_step>` は `run.steps` の `check`・`verify`・`merge`
+
 ## `.ndf/settings.local.json`（scoped-settings-local）
 
 メインディレクトリ（既定ブランチの worktree）・個人・内部（予告なく変えてよい）・[scoped-settings-local.schema.json](../../contracts/schemas/ndf-settings/scoped-settings-local.schema.json)。読む工程: `ndf settings・ndf supervisor`（その clone の値を共有設定に重ねるとき（リポジトリの優先と流してよい範囲など））
@@ -326,6 +360,15 @@ worktree の用意（メインディレクトリの追従・依存・ローカ�
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "follow_branch": true}`
+
+スコープを持つキー（注釈 `x-ndf`）:
+
+| キー | 既定 | 置けるスコープ | 重ね方 | 効く時点 | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `worktree.follow_branch` | `false` | リポジトリ・個人設定 | 上書き | 次の工程から | true のときだけ、セッション開始 hook がメインディレクトリのブランチを稼働中のworktree（1 つだけのとき）か、ブランチ戦略の設定の branches.base が指すコミットへ detached HEAD で追従させる。既定ではメインディレクトリの HEAD を動かさない。真偽値以外は false と同じ |
+| `worktree.disk.free_floor_gib`（GiB） | — | 所有PC・リポジトリ | 大きい方 | すぐ | 空きの下限の GiB。0 は確かめない。無ければファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値（上限の設定 worktree.disk-floor） |
+| `worktree.localenv` | — | リポジトリ・個人設定 | 下のキーごとに重ねる（`deep`） | 次の工程から | ローカルの動作の確かめ（compose）の設定。個人設定の値を重ねる |
+| `worktree.testenv` | — | リポジトリ・個人設定 | 下のキーごとに重ねる（`deep`） | 次の工程から | テスト環境（ポートの採番・ゴールデンのタグ・リセット）の設定。個人設定の値を重ねる |
 
 ## `.ndf/worktree.local.json`（worktree-local）
 
