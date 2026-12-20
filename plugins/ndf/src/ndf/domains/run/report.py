@@ -33,7 +33,7 @@ from typing import Any, Optional
 
 from ndf import process_start
 from ndf.domains.run import (
-    ab_decide, detach, flow, leftover, order, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
+    ab_decide, detach, flow, leftover, order, queue_slot, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
 )  # fmt: skip
 
 
@@ -301,6 +301,11 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _slot_wait(folder: Path, number: int) -> Optional[dict[str, Any]]:
+    """記録に書かない待ち: `ndf supervisor` のスロット（#6641）か、工程の子のテストのスロット（#6374）。"""
+    return queue_slot.slot_waiting(folder, number) or test_waits.waiting(folder, number)
+
+
 def progress_rows(
     folder: Path,
     numbers: Sequence[int] = (),
@@ -316,8 +321,8 @@ def progress_rows(
     rows = {}
     for data in issue_records(folder, numbers):
         got = rows[data["issue"]] = status_row(data)
-        if got["result"] == flow.RUNNING and "waiting" not in got and (test := test_waits.waiting(folder, data["issue"])) is not None:
-            got["waiting"], got["reason"] = test, order.waiting_text(test, datetime.now(timezone.utc))
+        if got["result"] == flow.RUNNING and "waiting" not in got and (held := _slot_wait(folder, data["issue"])) is not None:
+            got["waiting"], got["reason"] = held, order.waiting_text(held, datetime.now(timezone.utc))
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
             got["talks"] = talks.rows(talks.calls_of(data), retention.closed_at(data))  # 会話の対応（#6564・#6565）

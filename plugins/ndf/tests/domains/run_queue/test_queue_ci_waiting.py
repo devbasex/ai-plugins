@@ -1,0 +1,94 @@
+"""マージを待つ `ndf run` はスロットを使わず、AI の工程へ戻る前に取り直す（#6641）: 計画の側の数え方と順。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from ndf.domains.queue import plan, shape, starts
+from ndf.domains.queue.world import World
+from ndf.domains.run import queue_slot, record
+
+from .test_queue_plan import MAIN, OTHER, Fake, _entry, _quick_rest, answer  # noqa: F401 fixture
+from .test_queue_waits import _items
+
+
+@pytest.fixture(autouse=True)
+def _close() -> Any:
+    yield
+    record.stop_dbos()
+
+
+def _starts(concurrency: int, usage: Any = None, **repos: Any) -> list[tuple[str, int, str]]:
+    state = {**shape.initial(), "repos": {MAIN: _entry(authors="all", **repos)}, "usage": usage}
+    return starts.plan_starts(state, Fake([], concurrency=concurrency), False)
+
+
+def test_CI_を待つ_ndf_run_があると_その分も上限まで新しい_Issue_を始める() -> None:
+    assert _starts(2, running=[1, 2, 3], ci_waiting=[1, 2], queue=[4, 5]) == [(MAIN, 4, "start")]
+    assert _starts(2, running=[1, 2], ci_waiting=[1, 2], queue=[4, 5, 6]) == [(MAIN, 4, "start"), (MAIN, 5, "start")]
+
+
+def test_流している数と_CI_を待つ数の合計が上限の_2_倍に達したら新しい_Issue_を始めない() -> None:
+    assert _starts(2, running=[1, 2, 3], ci_waiting=[1, 2, 3], queue=[4, 5]) == [(MAIN, 4, "start")]
+    assert _starts(2, running=[1, 2, 3, 7], ci_waiting=[1, 2, 3, 7], queue=[4, 5]) == []
+
+
+def test_待つ数が上限に達していても_続きと_AI_の工程へ戻る実行は始める() -> None:
+    full = {"running": [1, 2, 3, 7, 8], "ci_waiting": [1, 2, 3, 7], "queue": [4]}
+    assert _starts(2, **full, again=[8]) == [(MAIN, 8, "again")]
+    assert _starts(2, **full, again=[8], slot_wanted=[3]) == [(MAIN, 3, "give_slot"), (MAIN, 8, "again")]
+
+
+def test_AI_の工程へ戻る実行は_ほかのリポジトリの続きと新しい_Issue_より先にスロットを取り_空きを超えて渡さない() -> None:
+    waiting = {"running": [1, 2, 3], "ci_waiting": [1, 2, 3], "slot_wanted": [1, 2, 3]}
+    repos = {MAIN: _entry(running=[11], again=[11], queue=[12], authors="all"), OTHER: _entry(**waiting, authors="all")}
+    state = {**shape.initial(), "repos": repos}
+    assert starts.plan_starts(state, Fake([], concurrency=2), False) == [(OTHER, 1, "give_slot"), (OTHER, 2, "give_slot")]
+    assert starts.plan_starts(state, Fake([], concurrency=4), False)[3:] == [(MAIN, 11, "again")]
+
+
+def test_スロットがすべて使われていれば_戻る実行にも渡さない() -> None:
+    assert _starts(2, running=[1, 2, 3], ci_waiting=[1], slot_wanted=[1], queue=[4]) == []
+
+
+def test_すべてのアカウントが上限の間は_戻る実行にも渡さない() -> None:
+    limited = {"state": "limited", "slots": 0, "reset_at": None}
+    assert _starts(2, usage=limited, running=[1], ci_waiting=[1], slot_wanted=[1]) == []
+
+
+def test_計画を回すと_CI_を待つ間に次を始め_CI_が落ちた実行は空いたスロットを新しい_Issue_より先に取り直す(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3, 4])], concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+
+    def turn_calls() -> list[tuple[Any, ...]]:
+        world.calls.clear()
+        state = plan.turn(tmp_path, world)
+        assert shape.slots_used(state) <= 1  # AI の工程が動く本数は上限を超えない
+        return list(world.calls)
+
+    world.slots[1] = queue_slot.FREED  # 1 が merge の工程に入った
+    assert turn_calls() == [("launch", 2)]
+    world.slots[1] = queue_slot.WANTED  # 1 の CI が落ちた。2 はまだスロットを使っている
+    world.states[2] = ("done", None, None)
+    assert turn_calls() == [("give_slot", 1)]  # 待機中の 3 より先
+    world.slots[1] = queue_slot.FREED  # 直して merge へ戻った
+    assert turn_calls() == [("launch", 3)]
+
+
+def test_計画は_ndf_run_が書いたスロットの状態を読み_渡すと取り直しの待ちが終わる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    queue_slot.hold_slot(tmp_path, 1)
+    queue_slot.give_back(tmp_path, 1)
+    assert world.run_slots(MAIN, [1, 2]) == {1: queue_slot.FREED, 2: None}  # 状態の無い実行は、スロットを使っていると数える
+    world.give_slot(MAIN, 1)
+    assert not queue_slot.slot_returned(tmp_path, 1)
+
+
+def test_status_は_スロットを使う実行と_CI_を待つ実行の数を分けて出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    got = _items(tmp_path, monkeypatch, running=[1, 2, 3], ci_waiting=[1, 2])
+    assert (got["metrics"]["running"], got["metrics"]["ci_waiting"]) == (1, 2)
+    assert "ndf run は 1 件" in got["summary"] and "待つ ndf run は 2 件" in got["summary"]

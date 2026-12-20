@@ -68,6 +68,7 @@ from ndf.domains.queue.shape import (
     BASE_LOOSE,
     BASE_RED,
     CHECK_MISSING,
+    CI_WAITING,
     CONTINUES,
     DONE,
     FROZEN,
@@ -90,6 +91,7 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     RETRIED,
     RUNNING,
+    SLOT_WANTED,
     STALLED,
     STUCK,
     TALK_CALLS,
@@ -110,7 +112,7 @@ from ndf.domains.queue.shape import (
     shown_issues,
     waiting_issues,
 )
-from ndf.domains.run import claims, flow, halt, on_github, record, report, talks
+from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -666,6 +668,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     happened += _resume_settled(world, main, entry)
     happened += new_in_scope(entry)
     answers.recheck(world, main, entry)
+    slots = world.run_slots(main, [n for n in entry["running"] if n not in entry[AGAIN]])
+    entry[CI_WAITING] = [n for n, got in slots.items() if got in (queue_slot.FREED, queue_slot.WANTED)]  # マージを待つ間は数えない（#6641）
+    entry[SLOT_WANTED] = [n for n, got in slots.items() if got == queue_slot.WANTED]
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

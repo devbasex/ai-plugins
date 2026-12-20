@@ -52,6 +52,7 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     APPROVED,
     BASE_RED,
+    CI_WAITING,
     CONTINUES,
     ESCALATED,
     FACTS,
@@ -67,6 +68,7 @@ from ndf.domains.queue.shape import (
     VERIFYING,
     WAITING,
     WAITS,
+    ci_waiting,
     escalated_rows,
     initial,
     locked_issues,
@@ -364,8 +366,8 @@ def _window(folder: Path) -> Optional[dict[str, Any]]:
 
 def _state_text(metrics: Mapping[str, Any], count: int) -> str:
     """計画の状態の要約。`metrics` は結果の metrics、`count` は項目の件数。"""
-    said = f"計画の状態は {metrics['state']}。{count} 件の Issue が計画にある。流している ndf run は {metrics['running']} 件"
-    said += f"（上限は {metrics[concurrency.LIMIT] or '未定'}）"
+    said = f"計画の状態は {metrics['state']}。{count} 件の Issue が計画にある。スロットを使っている ndf run は {metrics['running']} 件"
+    said += f"（上限は {metrics[concurrency.LIMIT] or '未定'}）。スロットを使わずに CI とマージを待つ ndf run は {metrics[CI_WAITING]} 件"
     if outside := sum(row[scope.OUTSIDE] for row in metrics["repos"]):
         said += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
     if (usage := metrics["usage"]) is not None and usage["state"] == LIMITED:
@@ -400,6 +402,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "cycle": state["cycle"],
         concurrency.LIMIT: concurrency.saved_limit(env) or state.get(concurrency.LIMIT),
         "running": slots_used({"repos": entries}),
+        CI_WAITING: ci_waiting({"repos": entries}),  # スロットを返して CI とマージを待つ ndf run（#6641）
         # AI のステップの ndf verify の数・待つステップの ndf verify の数（#6386）
         "verifying": sum(verifying(e) for e in entries.values()),
         "verify_waiting": sum(verify_cycle.verify_waiting_count(e) for e in entries.values()),

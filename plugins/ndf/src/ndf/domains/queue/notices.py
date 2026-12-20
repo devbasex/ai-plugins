@@ -28,7 +28,7 @@ from ndf.domains.queue.shape import (
     WAITS,
     open_asks,
     release_state,
-    slots_used,
+    in_flight,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, 
     out: list[tuple[str, str, str, str, str]] = []
     for main, entry in state["repos"].items():
         out += _repo_notices(main, entry)
-    if pause is not None and state["repos"] and slots_used(state) == 0:
+    if pause is not None and state["repos"] and in_flight(state) == 0:
         first = next(iter(state["repos"]))
         out.append(
             ("paused", first, "done", "queue", "中断が済んだ。流している ndf run はすべて止まった。ndf supervisor --resume で続ける")
