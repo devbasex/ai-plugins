@@ -21,14 +21,18 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
-from ndf.domains.run import destination, leftover, material, on_github, start_conditions
+from ndf.domains.run import design_gate, destination, leftover, material, on_github, start_conditions
 from ndf.domains.run.ai import Failed
+from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
+from ndf.domains.run.issues import BY_LABEL
 from ndf.domains.run.reviews import review_line
 
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
 NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・検証環境で確かめていない変更のどれも無い"
 NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
+# 効かない指定のことを書く Issue の本文の見出し。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
+UNHEEDED_HEADING = "## ndf run からの知らせ（承認の指定）"
 # 聞き直すときに見せる、承認した差分から変わった所の行数の上限
 SHOWN_LINES = 80
 
@@ -282,10 +286,12 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
     PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。
     待つ材料の `asked_by` に指定の出どころを出す（#6359）。
-    ただし承認を版上げの PR で取る設定で、マージ先が `branches.base` のIssue の PR は、指定があっても問わない（承認は版上げの PR で取る。#6434）。"""
+    ただし承認を版上げの PR で取る設定で、マージ先が `branches.base` のIssue の PR は、指定があっても問わない（承認は版上げの PR で取る。#6434）。
+    指定が効かないことは、出力と Issue に出す（`_tell_unheeded`。#6587）。"""
     held = approval_asked(job)
     if not held:
         _release_draft(job)
+        _tell_unheeded(job)
     if not held and not _approval_needed(job, step):
         job.skip()
         return
@@ -324,10 +330,31 @@ def _merge_what(job: Job, step: Mapping[str, Any]) -> str:
 def approval_asked(job: Job) -> Optional[str]:
     """Issue の承認の前にマージしない指定の出どころ（無ければ None）。承認を版上げの PR で取る設定で、
     この PR のマージ先が `branches.base`（Issue の PR）なら、指定があっても None にする（#6434）。"""
+    return None if _asked_at_release(job) else job.outside.approval_required(job.number)
+
+
+def _asked_at_release(job: Job) -> bool:
+    """承認を版上げの PR で取る設定で、この PR のマージ先が `branches.base`（Issue の PR）か（#6434）。"""
     found = destination.base_strategy(job)
-    if found is not None and destination.approved_at_release(job) and job.data["base"] == found.base:
-        return None
-    return job.outside.approval_required(job.number)
+    return found is not None and destination.approved_at_release(job) and job.data["base"] == found.base
+
+
+def _tell_unheeded(job: Job) -> None:
+    """承認を版上げの PR で取る設定で効かない指定があれば、効かないことと理由を出力に 1 行で出す。ラベルの指定なら Issue にも書く。
+    本文の文は読み違えがあるので、Issue には書かない（#6587）。読み書きに失敗しても、マージは止めない。"""
+    if not _asked_at_release(job):
+        return
+    source = call_or_say(job, "承認の前にマージしない指定を読めない", lambda: job.outside.approval_required(job.number))
+    if not source:
+        return
+    # この文を次の実行が指定と読まないよう、`approval_text` が当てる言い回しを避ける
+    text = (
+        f"{source}は効かない。承認を版上げの PR で取る設定なので、この Issue の PR は承認を待たずに {job.data['base']} へ入る。"
+        f"作る前の承認が必要なら、受け入れ条件に `- [ ] {design_gate.CRITERION}` を足す"
+    )
+    job.say(text)
+    if source.endswith(BY_LABEL):
+        call_or_say(job, "効かない指定のことを Issue に書けない", lambda: job.outside.note_in_issue(job.number, UNHEEDED_HEADING, text))
 
 
 def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:

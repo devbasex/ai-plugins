@@ -21,12 +21,15 @@ from typing import Any, Optional
 from ndf import identity
 from ndf.adapters import github, publish
 from ndf.adapters.github_pulls import issue_link
+from ndf.core import issue_sections
 from ndf.domains.backlog import issues_gh
 from ndf.domains.run import approval_text, criteria_marks, lock, start_conditions
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
 # 付けるのは人か `ndf supervisor`（`--ask` の要望を判断が読んだとき）。本文に書いた求めは、ラベルが無くても同じに扱う（#6334）
 APPROVAL_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: approve-before-merge"
+# 指定の出どころがラベル（Redmine ではマーカー）のときの文の終わり。本文の文を出どころにしたものと見分ける（#6587）
+BY_LABEL = f"`{APPROVAL_LABEL}` による指定"
 # `ndf run` が下書きにした PR のマーカー（#6395）。実行の記録は流したマシンにしか無いので、ロックを取り直した別のマシンも見分けられるよう PR に付ける
 DRAFTED_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: drafted"
 # 公開リポジトリの Issue の材料に足す決まり（#6000）
@@ -150,7 +153,7 @@ class GitHubIssues:
         （ラベルか、当たった本文の文。#6359）。どちらも無ければ None。"""
         raw = self._raw(number)
         if APPROVAL_LABEL in {label["name"] for label in raw["labels"]}:
-            return f"ラベル `{APPROVAL_LABEL}` による指定"
+            return f"ラベル {BY_LABEL}"
         line = approval_text.asking_line(raw["body"], number)
         return None if line is None else f"本文の文「{line}」"
 
@@ -216,6 +219,10 @@ class GitHubIssues:
     def require_approval(self, number: int) -> None:
         """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`）を付ける（#6300）。"""
         self.hub.rest("POST", self._path(number, "/labels"), {"labels": [APPROVAL_LABEL]})
+
+    def add_criterion(self, number: int, text: str) -> None:
+        """本文の `## 受け入れ条件` の末尾に、チェックの無い行 `text` を足す。章が無ければ作る（#6587）。"""
+        start_conditions.add_line(self, number, issue_sections.HEADING, f"- [ ] {text}")
 
     def mark_running(self, number: int, who: str, on: bool) -> None:
         """Issue のラベル `ndf: running (<マシン>)` を付ける・外す（補助。失敗は呼び手が知らせるだけにする）。"""

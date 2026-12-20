@@ -265,6 +265,12 @@ class Outside:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、その出どころ（#6300・#6359）。"""
         return self.tracker().approval_required(number)
 
+    def note_in_issue(self, number: int, heading: str, text: str) -> None:
+        """Issue の本文の見出し `heading` の章を `text` にする。もう同じなら書かない（#6587）。"""
+        issues_of = self.tracker()
+        if start_conditions.section_text(issues_of.body(number), heading) != text:
+            issues_of.put_in_body(number, heading, f"{heading}\n\n{text}\n")
+
     def set_draft(self, pr: int, draft: bool) -> None:
         """PR を下書きにするか、下書きを外す（#6300）。"""
         self._hub().set_draft(pr, draft)

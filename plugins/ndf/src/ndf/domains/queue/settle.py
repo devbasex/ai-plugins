@@ -21,7 +21,8 @@
 要望が流すと頼んだ Issue は、判断がキューへ入れなくてもキューへ足す（`wish_runs`。#6486）。
 
 人の要望が承認の前にマージしないと求めた Issue（回答の `require_approval`）には、その指定のラベル `ndf: approve-before-merge` を付ける。
-`ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。
+`ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定ではこのラベルが効かないので、付けずに
+受け入れ条件へ設計の承認の行を足し、追記からも承認の前にマージしないと求める文を除く（#6587）。
 
 本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答してもキューへ入れない（#6154）。
 人に問う（`ask`）と回答しても、閉じる前に問う質問になっても問わず、人の作業待ち・条件待ちのまま出す（#6423）。
@@ -45,6 +46,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from ndf.core import branch_strategy
 from ndf.domains.queue import improve, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
@@ -71,7 +73,7 @@ from ndf.domains.queue.shape import (
     repeated_issues,
     waiting_issues,
 )
-from ndf.domains.run import destination, halt, on_github
+from ndf.domains.run import approval_text, destination, halt, on_github
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -200,22 +202,40 @@ def _remove_blocked_by(world: World, main: str, found: Sequence[Mapping[str, Any
             world.unblock(main, item["issue"], item["by"], item["evidence"])
 
 
-def _require_approvals(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
-    """人の要望が承認の前にマージしないと求めた Issue に、その指定のラベルを付ける（#6300）。流してよい範囲の外の Issue には触れない。"""
+def _approved_at_release(judged: Mapping[str, Any]) -> bool:
+    """判断の材料のリポジトリの決まりで、承認を版上げの PR で取るか。決まりか設定が無ければ偽（`destination.approved_at_release` と同じ）。"""
+    if "rules" not in judged or "approval" not in judged["rules"]:
+        return False
+    target = judged["rules"]["approval"].get("target")
+    return target is not None and target != branch_strategy.PRODUCTION_PR
+
+
+def _require_approvals(
+    world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], at_release: bool, errors: list[str]
+) -> None:
+    """人の要望が承認の前にマージしないと求めた Issue に、その指定のラベルを付ける（#6300）。承認を版上げの PR で取る設定（`at_release`）では
+    ラベルが効かないので、設計の承認を待つ行を受け入れ条件に足す（#6587）。流してよい範囲の外の Issue には触れない。"""
     wanted = answer["require_approval"] if "require_approval" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = outside_scope(entry, wanted)
     errors += [f"#{n} は流してよい範囲の外なので、承認の前にマージしない指定を付けない" for n in sorted(outside)]
     for number in (n for n in wanted if n not in outside):
         with _collect_failure(errors, f"#{number} に承認の前にマージしない指定を付けられない"):
-            world.require_approval(main, number)
+            if at_release:
+                world.require_design(main, number)
+            else:
+                world.require_approval(main, number)
 
 
-def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
-    """判断の AI が返した補足を Issue の本文へ追記する。止まった Issue へは、止まった工程を添えて前の補足を置き換えさせる（#6245）。"""
+def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], at_release: bool, errors: list[str]) -> None:
+    """判断の AI が返した補足を Issue の本文へ追記する。止まった Issue へは、止まった工程を添えて前の補足を置き換えさせる（#6245）。
+    承認を版上げの PR で取る設定（`at_release`）では、効かない約束になる、承認の前にマージしないと求める文を除く（#6587）。"""
     steps = {s["issue"]: s.get("step") for s in entry["stuck"]}
     for item in answer["append"]:
+        text = approval_text.without_asks(item["text"], item["issue"]) if at_release else item["text"]
+        if not text:
+            continue
         with _collect_failure(errors, f"#{item['issue']} の本文に追記できない"):
-            world.append(main, item["issue"], item["text"], steps.get(item["issue"]))
+            world.append(main, item["issue"], text, steps.get(item["issue"]))
 
 
 def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -339,8 +359,9 @@ def settle_answer(
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
     queue = _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors)
-    _require_approvals(world, main, entry, answer, errors)  # 流し始める前に付ける
-    _append_all(world, main, entry, answer, errors)
+    at_release = _approved_at_release(judged)
+    _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
+    _append_all(world, main, entry, answer, at_release, errors)
     entry["queue"], entry["asks"] = queue, asks
     # 人の作業待ちに置いた Issue は止まりから外し、人の作業待ちの 1 行だけにする（待ちが外れたら `observe` が記録から戻す。#6523）
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | people]

@@ -26,10 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core import issue_body, tracker
+from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_redmine
 from ndf.domains.run import approval_text, start_conditions
-from ndf.domains.run.issues import APPROVAL_LABEL, GitHubIssues, Ref, fact_row
+from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, GitHubIssues, Ref, fact_row
 from ndf.domains.tickets import read, write
 from ndf.domains.tickets.context import TicketsContext
 
@@ -132,7 +132,7 @@ class RedmineIssues:
         """承認の前にマージしないマーカーか、本文にその求めがあれば、その出どころ（マーカーか、当たった本文の文。#6359）。無ければ None。"""
         body = self.body(number)
         if APPROVAL_LABEL in marks_of(body):
-            return f"マーカー `{APPROVAL_LABEL}` による指定"
+            return f"マーカー {BY_LABEL}"
         line = approval_text.asking_line(body, number)
         return None if line is None else f"本文の文「{line}」"
 
@@ -200,6 +200,10 @@ class RedmineIssues:
 
     def require_approval(self, number: int) -> None:
         self._mark(number, APPROVAL_LABEL, True)
+
+    def add_criterion(self, number: int, text: str) -> None:
+        """NDF のまとまりの末尾に `## 受け入れ条件` の章を足す。人の文の中の同じ章は書き換えない（#6587）。"""
+        self.append(number, f"{issue_sections.HEADING}\n\n- [ ] {text}\n")
 
     def mark_running(self, number: int, who: str, on: bool) -> None:
         """対応先なし（ロックの SSOT は git の ref）。"""

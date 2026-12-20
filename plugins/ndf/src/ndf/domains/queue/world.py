@@ -77,8 +77,8 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import (
-    children, debt, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report, skill_files, start_conditions,
-    stop, stops, talk_form_decide, trackers, upgrade,
+    children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, release, report,
+    skill_files, start_conditions, stop, stops, talk_form_decide, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -475,6 +475,12 @@ class World:
     def require_approval(self, main: str, number: int) -> None:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
         self._issues(main).require_approval(number)
+
+    def require_design(self, main: str, number: int) -> None:
+        """Issue の受け入れ条件に、設計の承認を待つ行（`design_gate.CRITERION`）を足す。もう設計の承認の行があれば足さない（#6587）。"""
+        issues = self._issues(main)
+        if not criteria_marks.has_design(issues.body(number)):
+            issues.add_criterion(number, design_gate.CRITERION)
 
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
         """人の作業 `work` を本文の `## 着手の条件` に書き、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。

@@ -204,6 +204,13 @@ def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> 
     return next(decided, None) is None
 
 
+def has_design(body: str) -> bool:
+    """本文の受け入れ条件か `## 着手の条件` に、設計の承認の行がもうあるか（チェックの有無によらない。#6587）。"""
+    lines = body.split("\n")
+    rows = [text for _, text in (*_open_rows(lines), *_open_rows(lines, _CHECKED))]
+    return any(_judgement(text) == design_gate.NAME for text in rows) or any("design" in c for c in start_conditions.read_conditions(body))
+
+
 def waiting_design(body: str, unmet: Sequence[str]) -> Optional[str]:
     """待っている設計の PR（#6554）。`## 着手の条件` の設計の承認の行、受け入れ条件のチェックの無い行、残り `unmet` の順に、
     設計の承認の文が持つ PR を探す。どれにも無ければ None。"""

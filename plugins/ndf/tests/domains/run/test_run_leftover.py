@@ -11,7 +11,7 @@ import pytest
 from ndf.adapters import git as git_adapter
 from ndf.adapters.github import Pull
 from ndf.domains.queue import run_progress
-from ndf.domains.run import advance, flow, leftover, lock, report
+from ndf.domains.run import advance, design_gate, flow, leftover, lock, report
 from ndf.domains.run.outside import NO_COMMENTS, Answer, Outside
 
 from .conftest import git
@@ -251,6 +251,21 @@ def test_残りが設計の承認とコードの作業の両方なら_設計の�
         outside = Shared(machines.places[who], merged)
         data = machines(who, outside)
         assert (outside.calls, data["status"], len(merged)) == ([], flow.DONE, 1)
+
+
+def test_計画が足した設計の承認の行は_AI_へ設計だけを先に作ると伝え_マージの後に設計の_PR_の承認を待つ(machines: Any) -> None:
+    """承認を版上げの PR で取る設定で、作る前の承認の要望を受けた Issue（#6587）。"""
+    merged: list[Pull] = []
+    body = f"{BODY}- [ ] {design_gate.CRITERION}\n"
+    first = Shared(machines.places["a"], merged, body)
+    first.code, first.unmet = True, (design_gate.CRITERION, "作りの残りが未実装")
+    assert machines("a", first)["status"] == flow.DONE
+    assert "最初の PR は設計の文書だけにし" in first.prompts[0]
+    assert first.waited == [(7, [DESIGN])] and "close" not in first.calls
+    again = Shared(machines.places["b"], merged, body)
+    assert (machines("b", again)["status"], again.calls, len(merged)) == (flow.DONE, [], 1)
+    again.settled, again.unmet = True, ()  # 承認の前に条件待ちのラベルが外れても、作りをマージしない
+    assert (machines("b", again)["status"], len(merged)) == (flow.STOPPED, 1)
 
 
 @pytest.mark.parametrize("who", ["a", "b"])
