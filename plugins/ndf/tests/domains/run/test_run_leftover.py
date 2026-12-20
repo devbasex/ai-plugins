@@ -339,3 +339,13 @@ def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書�
 def test_設計の承認が決まっていない残りは_コードの作業があっても流さずに待つ(unmet: list[str], body: str, waits: bool) -> None:
     left = {"unmet": unmet, leftover.CODE: True, leftover.CONDITIONS: leftover.conditions_hash(body)}
     assert leftover.waits(left, body) is waits
+
+
+def test_承認の後に行うという追記があっても_設計の承認が残れば着手の条件に書いて待たせ_終わったと知らせない(machines: Any) -> None:
+    """計画が人の要望を写した追記（devbasex/nd-factory#1498・#6597）は承認の記録でない。"""
+    merged: list[Pull] = []
+    body = f"{BODY}\n## ndf supervisor の追記\n\n- ステージ 3 は設計のオーナーの承認（decide: 設計の承認）の後に、子の Issue に分けて行う\n"
+    first = Shared(machines.places["a"], merged, body)
+    first.code, first.unmet = True, (DESIGN_LEFT, "作りの残りが未実装")
+    machines("a", first)
+    assert first.waited == [(7, [DESIGN])] and "close" not in first.calls
