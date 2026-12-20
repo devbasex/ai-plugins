@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/discover/look.schema.json",
+  "title": "課題発見の調べる AI の回答",
+  "description": "ndf discover が観点ごとに呼ぶ調べる AI が返す問題の候補（#6576）。そろわない候補は ndf discover が理由を付けて落とす",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["found"],
+  "properties": {
+    "found": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "body", "grounds", "mvv", "outlook", "paths", "axes", "key", "security"],
+        "properties": {
+          "title": {"type": "string", "description": "Issue の題の案"},
+          "body": {"type": "string", "description": "Issue の本文の案（問題と、直した後の姿）"},
+          "grounds": {
+            "type": "array",
+            "description": "根拠。1 つ以上",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "text"],
+              "properties": {
+                "kind": {"type": "string", "enum": ["file_line", "steps", "measure"], "description": "file:line・再現の手順・計測の値"},
+                "text": {"type": "string", "description": "根拠の中身（file_line は path:行 で始める）"}
+              }
+            }
+          },
+          "mvv": {
+            "type": "array",
+            "description": "効く MVV の項目",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["item", "how"],
+              "properties": {
+                "item": {"type": "string", "description": "Mission・Vision・Value <番号>"},
+                "how": {"type": "string", "description": "どう効くかの 1 文"}
+              }
+            }
+          },
+          "outlook": {"type": "string", "description": "見込み: 直すと何がどれだけ良くなるか"},
+          "paths": {"type": "array", "items": {"type": "string"}, "description": "変える見込みの所（作業場所の根からのパス）"},
+          "axes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["U", "I", "A", "S"],
+            "properties": {
+              "U": {"type": "string", "description": "利用者"},
+              "I": {"type": "string", "description": "影響"},
+              "A": {"type": "string", "description": "説明責任"},
+              "S": {"type": "string", "description": "仕様の変化"}
+            }
+          },
+          "key": {"type": "string", "description": "同じ問題を見分ける短い名前"},
+          "security": {"type": "boolean", "description": "攻撃に使える弱点か"}
+        }
+      }
+    }
+  }
+}

@@ -44,8 +44,9 @@ class Stocktaking(Fake):
     def stocktaking(self, main: str) -> bool:
         return self.active
 
-    def stocktake(self, main: str, since: str) -> None:
+    def stocktake(self, main: str, since: str, ranks: Sequence[int] = ()) -> None:
         self.calls.append(("stocktake", since))
+        self.ranks = list(ranks)  # 課題発見が起票して順位を付けさせる番号（#6576）
         self.active = True
 
     def stocktake_result(self, main: str) -> dict[str, Any]:

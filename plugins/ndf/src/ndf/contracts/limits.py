@@ -40,6 +40,8 @@ class Policy(NamedTuple):
     attempts: Optional[int] = None
     same_cause: Optional[int] = None
     count: Optional[int] = None
+    # 1 回の費用の上限の USD（`queue.discover`。#6576）
+    usd: Optional[float] = None
     # hook の予算（`hook.budget.<事象>`）だけが持つ値
     p95_ms: Optional[float] = None
     deadline: Optional[float] = None

@@ -25,7 +25,19 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
-from ndf.domains.queue import concurrency, decisions, plan, priority, referee, run_progress, scope, start_waits, stocktake, verify_cycle
+from ndf.domains.queue import (
+    concurrency,
+    decisions,
+    discover,
+    plan,
+    priority,
+    referee,
+    run_progress,
+    scope,
+    start_waits,
+    stocktake,
+    verify_cycle,
+)
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
@@ -248,7 +260,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
             number = int(item["name"][1:])
             item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
             item["waits"] = _waiting_reasons(entry, number, common)
-    return items + _release_items(main, entry) + stocktake.status_items(main, entry)
+    return items + _release_items(main, entry) + stocktake.status_items(main, entry) + discover.discover_items(main, entry)
 
 
 def running_reasons(main: str, entry: Mapping[str, Any]) -> dict[str, str]:

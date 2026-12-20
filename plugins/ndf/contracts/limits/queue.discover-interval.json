@@ -1,0 +1,9 @@
+{
+  "summary": "ndf supervisor が課題発見（ndf discover。#6576）を呼ぶ時期の既定: 前回から interval の秒がたつか、着手できる待機の Issue が count 件を下回ったら呼ぶ。前回から seconds の秒（最短の間隔）の中では呼ばず、起票の無かった回が続くと続いた回数だけ最短の間隔を倍にする（上限は interval）。設定のキー queue.discover_interval_seconds・queue.discover_below・queue.discover_min_seconds で変える。棚卸しの間隔（7 日）にそろえた仮の値で、最初の 5 回の実測で決め直す",
+  "interval": 604800,
+  "count": 3,
+  "seconds": 21600,
+  "read_by": [
+    "ndf.domains.queue.discover_run"
+  ]
+}

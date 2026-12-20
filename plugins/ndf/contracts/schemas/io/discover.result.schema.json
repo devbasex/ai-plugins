@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "discover.result.schema.json",
+  "title": "ndf discover の結果 JSON",
+  "description": "ndf discover が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。metrics と items の要素は閉じていて、載せた項目のほかの項目を持つと通らない",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "discover"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf discover の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "discover": {
+          "type": "object",
+          "description": "課題発見の 1 回（#6576）: 呼び手 by（human か plan）・調べた観点と場所 looked（aspect・place）・起票した Issue の番号 filed・落とした候補 dropped（aspect・title・reason。reason は根拠が無い・MVV の項目が無い・見込みが無い・確かめで成り立たない・重複・上限を超えた・起票できないのどれかで始まる）・公開リポジトリで Issue にせず非公開で残したセキュリティの弱点の数 private・止まった所 errors・起票の無かった回の続いた数 empty・秒 seconds・費用 usd"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "ndf discover の項目の並び（使わない）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  }
+}
