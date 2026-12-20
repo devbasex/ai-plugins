@@ -12,6 +12,8 @@ NDF の新しいバージョンのための止まりも失敗ではない。前�
 その種類を外し、止めていた Issue をキューの先頭へ戻す（`release_older_repeated`。#6292）。
 原因が環境（認証・ネットワーク・ディスク）ならバージョンを待っても直らないので、人の要望が `#番号` で挙げ、判断が流すと決めた Issue の種類も
 同じく外して数え直す（`release_named_repeated`。#6364）。閉じた Issue はキューへ戻さない。
+数えるのは、直近の `_WINDOW` の中に起きた、開いている Issue の失敗だけにする。閉じた Issue と、後で済んだ（`done`・`partial`・`closed`）実行の
+前の失敗は、続いた失敗ではないので数えず、流すのをやめた種類の Issue にも入れない（`forget_finished`・`drop_closed_failures`。#6679）。
 AI が何も変えなかったなど、原因が Issue ごとに違う理由（`_PER_ISSUE`）は種類に束ねず、止まりとして判断へ渡すだけにする。
 流すのをやめた種類に後から加わった Issue も、判断へ渡す出来事にする（知らせは `notices` が Issue の並びごとに出す）。
 """
@@ -20,10 +22,11 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, repeated_issues
-from ndf.domains.run import halt, stops, upgrade
+from ndf.domains.run import halt, record, stops, upgrade
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -32,6 +35,8 @@ if TYPE_CHECKING:
 _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動いているのは ")
 # 原因が Issue ごとに違う止まりの理由の頭。後ろに満たされない受け入れ条件が続くことがある（#6457）。同じ失敗として数えない（#6292）
 _PER_ISSUE = (stops.NO_CHANGE,)
+# 同じ失敗として数える失敗の起きた時刻の幅。これより前の失敗は、続いた失敗に数えない（#6679）
+_WINDOW = timedelta(days=1)
 # 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
 _VARYING = (
     (re.compile(r"\x1b\[[0-9;?]*[A-Za-z]"), ""),
@@ -71,15 +76,59 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
             item["issues"] = sorted({*item["issues"], number})
             return [f"同じ失敗（{kind}）で流すのをやめた種類に #{number} が加わった"]
     failures = entry[FAILURES]
-    failures.setdefault(kind, []).append(number)
+    failures[kind] = [
+        *_recent_open_failures(world, main, failures[kind] if kind in failures else []),
+        {"issue": number, "at": record.now()},
+    ]
     limit = int(world.limits(main)["same_failures"])
     if len(failures[kind]) < limit:
         return []
-    issues = sorted(set(failures.pop(kind)))
+    issues = sorted({row["issue"] for row in failures.pop(kind)})
     repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "version": upgrade.OWN_VERSION})
     message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(f'#{n}' for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
+
+
+def _recent_open_failures(world: World, main: str, rows: list[Any]) -> list[dict[str, Any]]:
+    """種類の前の失敗 `rows` のうち、`_WINDOW` の中に起きた、開いている Issue のもの。前の形の計画の失敗は番号だけで時刻を持たないので外す。"""
+    since = datetime.now(timezone.utc) - _WINDOW
+    recent = [row for row in rows if isinstance(row, dict) and datetime.fromisoformat(row["at"]) >= since]
+    closed = {row["issue"] for row in recent if _failed_issue_closed(world, main, row["issue"])}
+    return [row for row in recent if row["issue"] not in closed]
+
+
+def _failed_issue_closed(world: World, main: str, number: int) -> bool:
+    """Issue `number` が閉じているか。読めなければ開いているとみなし、今までどおり数える。"""
+    try:
+        return world.issue_closed(main, number)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなくても失敗の数え方を止めない
+        print(f"#{number} が閉じているかを読めない。開いているとみなして数える: {exc}", file=sys.stderr, flush=True)
+        return False
+
+
+def forget_finished(entry: dict[str, Any], number: int) -> None:
+    """済んだ実行の Issue `number` の前の失敗を、失敗の数から外す（#6679）。"""
+    _forget(entry, {number})
+
+
+def drop_closed_failures(entry: dict[str, Any], closed: set[int]) -> None:
+    """閉じた Issue `closed` を、失敗の数と流すのをやめた種類から外す。Issue が残らない種類は外す（#6679）。"""
+    _forget(entry, closed)
+    for item in entry[REPEATED]:
+        item["issues"] = [n for n in item["issues"] if n not in closed]
+    entry[REPEATED] = [r for r in entry[REPEATED] if r["issues"]]
+
+
+def _forget(entry: dict[str, Any], numbers: set[int]) -> None:
+    """失敗の数から、Issue `numbers` の失敗を外す。失敗が残らない種類は外す。"""
+    kept = {kind: [row for row in rows if _failure_issue(row) not in numbers] for kind, rows in entry[FAILURES].items()}
+    entry[FAILURES] = {kind: rows for kind, rows in kept.items() if rows}
+
+
+def _failure_issue(row: Any) -> int:
+    """失敗の行の Issue の番号（前の形の計画の行は番号だけ）。"""
+    return int(row["issue"]) if isinstance(row, dict) else int(row)
 
 
 def release_version_stops(entry: dict[str, Any]) -> None:

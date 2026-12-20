@@ -60,7 +60,14 @@ from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import intake
 from ndf.domains.queue import answers, decisions, history, holds, referee, release_run, run_progress, start_waits, trigger, verifications
-from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
+from ndf.domains.queue.failures import (
+    count_failure,
+    drop_closed_failures,
+    forget_finished,
+    forget_user_stops,
+    release_older_repeated,
+    release_version_stops,
+)
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
 from ndf.domains.queue.shape import (
@@ -402,6 +409,7 @@ def drop_closed(entry: dict[str, Any]) -> None:
     """読んだ題の行が閉じていると示す Issue を、止まり（`stuck`）と人への質問（`asks`）とキューから外す。閉じた Issue には回答のしようがなく、
     流さないので、判断の材料にも残さない（題の行も外す。#6313）。流すのをやめた種類から戻した Issue も、閉じていればここで外れる（#6322）。"""
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
+    drop_closed_failures(entry, closed)  # 閉じた Issue は、続いた失敗にも流すのをやめた種類にも入れない（#6679）
     held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]}
     held |= {e["issue"] for e in entry[ESCALATED]}  # オーガナイザーへ上げたものも、閉じれば外す（#6488）
     gone = closed & held
@@ -644,6 +652,8 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
         reason = continue_reason(left)
         replace_row(entry, CONTINUES, {"issue": n, "reason": reason})
         happened.append(f"#{n} の{reason}")  # キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6608）
+    for n in (n for n in running if states[n][0] in FINISHED):
+        forget_finished(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
     happened += failed.values()
     for n in failed:
