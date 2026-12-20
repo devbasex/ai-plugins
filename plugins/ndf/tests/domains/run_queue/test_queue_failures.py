@@ -126,7 +126,7 @@ def test_判断が済めば基準点は材料を読み始めた時刻で_その�
     created: list[str] = []
     judge = world.judge
 
-    def judging(main: str, materials: Any) -> Any:
+    def judging(main: str, materials: Any, prior: Any = None) -> Any:
         created.append(record.now())  # 判断の間に Issue が作られた
         return judge(main, materials)
 

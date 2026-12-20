@@ -160,11 +160,15 @@ def _sweep(main: Path) -> list[str]:
 
 
 def _prune(main: Path) -> list[str]:
-    """期間を過ぎた Issue の記録を退避して消す（`retention`）。失敗しても Issue は進め、知らせる文を返す。"""
+    """期間を過ぎた続ける会話の会話の記録を消し、期間を過ぎた Issue の記録を退避して消す（`retention`）。失敗しても Issue は進め、知らせる文を返す。"""
     try:
-        gone = retention.prune(places.prepare("ndf-run", main))
+        folder = places.prepare("ndf-run", main)
+        dropped = retention.drop_talks(folder)  # 退避すると会話の記録を指す記録が読めなくなるので、先に消す（#6565）
+        gone = retention.prune(folder)
     except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のどの失敗でも、Issue の作業は止めずに知らせる
         return [advance.say(f"記録の退避に失敗した: {exc}")]
+    if dropped:
+        advance.say(f"期間を過ぎた {len(dropped)} 件の会話の記録を消した")
     if gone:
         advance.say(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した")
     return []

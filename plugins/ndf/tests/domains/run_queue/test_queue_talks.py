@@ -1,4 +1,5 @@
-"""`ndf supervisor` の判断の会話の記録（#6564）: 判断の AI の会話の記録を計画の `judgments` に残し、`--status` の `talks` に出す。"""
+"""`ndf supervisor` の判断の会話の記録（#6564・#6565）: 判断の AI の会話の記録を計画のリポジトリごとの `talk_calls` に残し、
+`--status` の `talks` に出し、次の判断に前の会話の記録を渡す。"""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from typing import Any, Optional
 import pytest
 from ndf.checks import spec_model
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan, status
+from ndf.domains.queue import plan, status, trigger
 from ndf.domains.run import spend
 
 from ._judge_answer import answer
@@ -23,8 +24,10 @@ class Talking(Fake):
     def __init__(self, answers: list[dict[str, Any]], talk: Optional[dict[str, Any]]):
         super().__init__(answers)
         self.talk = talk
+        self.priors: list[Any] = []
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
+    def judge(self, main: str, materials: Any, prior: Any = None) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
+        self.priors.append(prior)
         got, spent, _ = super().judge(main, materials)
         return got, spent, self.talk
 
@@ -40,7 +43,7 @@ def test_判断の会話の記録を計画に残し_status_の_talks_に会話�
     monkeypatch.setattr(status, "running_reasons", lambda *_args: {})
     talk = {"key": KEY, "form": form, "session": session, "fallback": None}
     state = plan.turn(tmp_path, Talking([answer()], talk), [MAIN])
-    assert state["judgments"][-1]["talk"] == talk
+    assert [c["session"] for c in state["repos"][MAIN]["talk_calls"]] == [session] * shown  # 今の形の呼び出しは残さない
     got = status.state_result(queue_cli.TOOL, tmp_path, None)
     spec_model.result_validator("supervisor").validate(got)
     assert len(got["metrics"]["talks"]) == shown
@@ -49,9 +52,24 @@ def test_判断の会話の記録を計画に残し_status_の_talks_に会話�
         assert (row["key"], row["form"], row["session"], [c["step"] for c in row["calls"]]) == (KEY, form, session, ["judge"])
 
 
-def test_会話のキーの無い判断は_judgments_に会話の記録を持たない(tmp_path: Path) -> None:
+def test_会話のキーの無い判断は会話の記録を持たない(tmp_path: Path) -> None:
     state = plan.turn(tmp_path, Talking([answer()], None), [MAIN])
-    assert "talk" not in state["judgments"][-1]
+    assert state["repos"][MAIN]["talk_calls"] == []
+
+
+def test_次の判断には同じリポジトリの前の判断の会話の記録を渡す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    talk = {"key": KEY, "form": "resume", "session": "s-1", "fallback": None}
+    world = Talking([answer(), answer()], talk)
+    plan.turn(tmp_path, world, [MAIN])
+    monkeypatch.setattr(world, "measure", lambda main, last: trigger.Measured("c2", 1200, 0))  # 次の周も起点を超える
+    plan.turn(tmp_path, world)
+    assert world.priors[0] is None
+    assert {k: world.priors[1][k] for k in ("key", "form", "session", "step")} == {
+        "key": KEY,
+        "form": "resume",
+        "session": "s-1",
+        "step": "judge",
+    }
 
 
 def test_判断の_AI_にはリポジトリごとの会話のキーを渡し_会話の記録を返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,4 +93,6 @@ def test_判断の_AI_にはリポジトリごとの会話のキーを渡し_会
     monkeypatch.setattr(world, "_git", lambda main: SimpleNamespace(remote_repo=lambda: "o/r"))
     _, _, talk = world.judge(str(tmp_path), {"repo": "o/r"})
     assert steps[0]["talk"] == KEY
-    assert talk == {"key": KEY, "form": "fresh", "session": None, "fallback": None}
+    assert talk is not None and {k: talk[k] for k in ("key", "form", "session", "fallback")} == {
+        "key": KEY, "form": "fresh", "session": None, "fallback": None,
+    }  # fmt: skip

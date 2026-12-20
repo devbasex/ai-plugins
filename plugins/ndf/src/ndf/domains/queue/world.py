@@ -558,8 +558,11 @@ class World:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`。改善の候補を掘る材料。#6304）。"""
         return report.per_week(report.rows(self._run_folder(main), flow.load(outcome.WORKFLOW)["lead_until"]))
 
-    def judge(self, main: str, materials: Mapping[str, Any]) -> tuple[dict[str, Any], Spend, Optional[dict[str, Any]]]:
+    def judge(
+        self, main: str, materials: Mapping[str, Any], prior: Optional[Mapping[str, Any]] = None
+    ) -> tuple[dict[str, Any], Spend, Optional[dict[str, Any]]]:
         """判断の AI に材料を渡して回答・使用量・会話の記録（会話のキー・形・会話の ID・替えた理由。#6564）を受ける。
+        `prior` は同じリポジトリの前の判断の会話の記録で、続ける会話ならその会話を続ける（#6565）。
         メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
         MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。"""
 
@@ -570,7 +573,7 @@ class World:
         shown = json.dumps(materials, ensure_ascii=False, indent=1)
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
         repo = self._git(main).remote_repo()
-        step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo)}
+        step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo), "talk_prior": prior}
         called = Outside(Path(main), repo, "", self.account).decide_talk(prompt, Path(main), step, SCHEMA)
         return called.answer, called.spent, None if called.talk is None else called.talk._asdict()
 

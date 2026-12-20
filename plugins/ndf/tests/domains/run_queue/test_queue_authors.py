@@ -225,7 +225,7 @@ def test_判断の間に本文が変わった_Issue_は起動の直前の読み�
     hub = Hub([row(4, "outsider", "NONE", ("ndf: go",))], marks={4: node(mark(T2))})
 
     class Edited(Public):
-        def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], Any]:
+        def judge(self, main: str, materials: Any, prior: Any = None) -> tuple[dict[str, Any], Any]:
             hub.marks = {4: node(mark(T2), edited=T3)}
             return super().judge(main, materials)
 
