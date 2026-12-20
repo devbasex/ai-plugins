@@ -49,8 +49,8 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_span, ci_jobs, decisions, discover_run, judge_materials, ndf_bug, open_list, pause, release_run, run_progress,
-    start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
+    account_state, authors, base_span, ci_jobs, decisions, discover_run, holds, judge_materials, ndf_bug, open_list, pause, release_run,
+    run_progress, start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
@@ -63,6 +63,7 @@ from ndf.domains.queue.shape import (
     ESCALATED,
     FACTS,
     FINISHED,
+    HOLDS,
     LOOSE,
     NEWER_VERSION,
     RELEASE_ANSWER,
@@ -134,6 +135,7 @@ PLAN_KEYS = (
     "blocked",
     UNBLOCK,
     WAITS,
+    HOLDS,
     ESCALATED,
     STOCKTAKE_PENDING,
     FACTS,
@@ -386,6 +388,11 @@ class World:
     def parents(self, main: str) -> list[int]:
         """子の Issue を持つ、開いている Issue。"""
         return [row["number"] for row in self._open_rows(main, self._issues(main)) if judge_materials.sub_issues(row)["total"]]
+
+    def hold_states(self, main: str, refs: Sequence[holds.Ref]) -> dict[holds.Ref, dict[str, bool]]:
+        """人の要望で待たせている Issue の待つ相手（別のリポジトリも可）が、閉じているか・始まっているか（1 回の GraphQL。#6628）。"""
+        query, variables = holds.hold_query(refs)
+        return holds.hold_answer(self._hub(main).graphql(query, variables), refs, lock.LABEL)
 
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）。"""

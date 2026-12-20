@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -176,6 +176,21 @@
         "properties": {
           "issue": {"type": "integer"},
           "work": {"type": "string", "minLength": 1, "description": "待つ人の作業（要望に書かれたこと）"}
+        }
+      }
+    },
+    "hold": {
+      "type": "array",
+      "description": "人の要望（wishes）が #番号 で挙げて、別の Issue（別のリポジトリも可）が始まる・閉じるまで流さない・待たせると回答した Issue。ndf supervisor が計画の holds に残し、条件が揃うまで queue に入れても流さず、揃ったら判断を待たずに流す。人が流すと頼み直したらやめる（#6628）。要望が無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "repo", "number", "until"],
+        "properties": {
+          "issue": {"type": "integer", "description": "待たせる Issue（このリポジトリ）"},
+          "repo": {"type": ["string", "null"], "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "待つ相手のリポジトリ（owner/name）。このリポジトリなら null"},
+          "number": {"type": "integer", "description": "待つ相手の Issue の番号"},
+          "until": {"enum": ["start", "close"], "description": "待つ条件。start は相手が始まる（ndf run が流し始める・閉じる PR ができる・閉じる）まで、close は相手が閉じるまで"}
         }
       }
     },

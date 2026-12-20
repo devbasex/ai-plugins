@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import intake
-from ndf.domains.queue import answers, decisions, referee, release_run, run_progress, start_waits, trigger, verifications
+from ndf.domains.queue import answers, decisions, holds, referee, release_run, run_progress, start_waits, trigger, verifications
 from ndf.domains.queue.failures import count_failure, forget_user_stops, release_older_repeated, release_version_stops
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
@@ -255,6 +255,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     apply_decisions(world, main, entry)
     note_intake(world, main)
     read_waits(world, main, entry)
+    read_holds(world, main, entry)
     ask_decisions(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
@@ -335,6 +336,19 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
             freed.append(row["issue"])
     start_waits.free_waits(entry, start_waits.rejudge_people(entry, freed))
     _restore_stuck(world, main, entry, sorted(people - set(entry[PEOPLE])))
+
+
+def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
+    """人の要望で待たせている Issue の待つ相手を読み、条件が揃ったものを判断を待たずにキューの先頭へ戻す（#6628）。
+    読めなければ、このリポジトリの流している Issue とロックだけで決め、読めなかった相手は次の周で読み直す。"""
+    if not holds.holds_of(entry):
+        return
+    states: dict[holds.Ref, dict[str, bool]] = {}
+    refs = holds.refs_to_read(entry)
+    if refs:
+        with _keep_previous("待たせている Issue の待つ相手を読めない"):
+            states = world.hold_states(main, refs)
+    holds.free_holds(entry, states, entry["name"])
 
 
 def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequence[int]) -> None:

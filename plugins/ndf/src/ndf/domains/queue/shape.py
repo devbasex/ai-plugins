@@ -77,6 +77,8 @@ PARENTS = "parents"
 WAITS = "waits"
 # 計画のリポジトリの、人の要望が人の作業を待つと回答して条件待ちにした Issue の項目。条件が揃っても流さず、判断し直す（#6330）
 PEOPLE = "people"
+# 計画のリポジトリの、人の要望で「ある Issue が始まる（か閉じる）まで流さない」と頼まれた Issue と、待つ相手・条件の項目（`holds`。#6628）
+HOLDS = "holds"
 # 計画のリポジトリの、事象にして判断へ渡した `STALLED` の止まり（Issue・種類・工程）の項目と、同じ止まりをもう一度読んだ止まりの行のフラグ。
 # 同じ止まりは事象にも判断の出来事にもしない。止まりでない状態を読んだら外す（#6157）
 NOTICED, KNOWN = "noticed", "known"
@@ -130,6 +132,7 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
     `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
     `people` は人の要望が人の作業を待つと回答して条件待ちにした Issue で、条件が揃ったら流さずに判断し直す（#6330）。
+    `holds` は人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue と、待つ相手・条件（`holds`。#6628）。
     `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
     `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
     `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。
@@ -150,7 +153,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [],
@@ -231,6 +234,7 @@ def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
     others = [*verifying_issues(entry), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
     others += [e["issue"] for e in escalated_rows(entry)]
+    others += [h["issue"] for h in (entry[HOLDS] if HOLDS in entry else [])]  # 前の形の計画には項目が無い
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 

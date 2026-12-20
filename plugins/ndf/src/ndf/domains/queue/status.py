@@ -2,7 +2,8 @@
 
 まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）には、待っている理由を種類の値で `waits` に並べる。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
-ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。決めるだけの `decide:` の行が残れば、人の作業より先に
+ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
+人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue は、条件待ち（`waiting_on`。reason は待つ相手と条件）として出す（#6628）。決めるだけの `decide:` の行が残れば、人の作業より先に
 レフェリーが決めるのを待つ条件待ち（`waiting_on`）として出し、レフェリーが決められずにオーガナイザーへ上げた行は、オーガナイザーへ上げたもの
 （`escalated`。reason は決めることと回答の仕方）として出す（#6437・#6488）。直らずにオーガナイザーへ上げた止まりも `escalated` で出す。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
@@ -30,6 +31,7 @@ from ndf.domains.queue import (
     concurrency,
     decisions,
     discover,
+    holds,
     plan,
     priority,
     referee,
@@ -184,6 +186,7 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     rows += [(CONTINUES, c["issue"], c["reason"]) for c in entry[CONTINUES] if c["issue"] not in shown]
     up = referee.escalated_decisions(entry)
     rows += [_waiting_item(w, asked, up) for w in entry[WAITS]]
+    rows += [(WAITING_ON, h["issue"], holds.hold_text(h)) for h in holds.holds_of(entry)]  # 人の要望で待たせている（#6628）
     rows += [
         (ESCALATED, e["issue"], f"止まりが直らない（{e['what']}）: {e['reason']}")
         for e in escalated_rows(entry)
