@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import git_sandbox
+import httpx
 import pytest
 from ndf.adapters import github
 from ndf.domains.queue import discover_run as dr
@@ -490,6 +491,22 @@ def test_非機能の材料は設定の計測のコマンドの出力を秘密�
     text = dr.measures_text([{"name": "応答", "code": 0, "output": "p95 120ms\nGH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n"}])
     assert "計測 応答（終了コード 0）" in text and "p95 120ms" in text and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in text
     assert dr.measures_text([]) == "- 設定の計測のコマンド（materials.code_measures）が無い"
+
+
+def test_本物の外の口は起票した_Issue_を観点ごとに数える(tmp_path: Path) -> None:
+    """#6614: GitHub の HTTP だけを偽物にし、本物の `RealOutside.counts()` から `discovered` の関数までを通す。"""
+    seen: list[httpx.Request] = []
+    body = discovered.HEADING.format(name="不具合")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=[{"body": body, "state": "open", "state_reason": None}])
+
+    outside = dr.RealOutside(tmp_path)
+    outside._hub = github.GitHub("o/r", github.client(auth="t", transport=httpx.MockTransport(handler)))
+    got = {row["aspect"]: row["total"] for row in outside.counts()}
+    assert got == {"design": 0, "bug": 1, "nonfunctional": 0, "development": 0}
+    assert [r.url.path for r in seen] == ["/repos/o/r/issues"] and seen[0].url.params["labels"] == discovered.LABEL
 
 
 def test_本物の外の口は設定にある計測のコマンドだけを作業場所で打つ(tmp_path: Path) -> None:
