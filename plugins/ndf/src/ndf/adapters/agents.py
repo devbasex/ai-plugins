@@ -5,11 +5,14 @@
 - kiro: 起動の前後でworktree の `.amazonq/cli-agents` を写して戻し、起動の間に増えた `.bak` を消す（#2448）
 - 起動の前: 学習に使わない設定のスナップショットを読み（`training.refusal`。#3391）、重い起動のスロットを取る（`launch_slot.held`。#3368）。2 つは `launch_slot.gate` の 1 か所が持つ
 - 起動の直前: CLI のバージョンを下限と比べる（`cli_floor.require`。#3691）
+- claude の起動: エントリポイントが差し込んだ中継の確かめ（`set_claude_accounts`）を当て、上限とみなす値に達したアカウントでは
+  起動せず、替え先があればその環境と関所で起動する（`call_claude` と同じ確かめ。#6653）
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import json
 import os
@@ -22,10 +25,10 @@ import time
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Iterator, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
 from ndf import identity, process_group
-from ndf.adapters import cli_floor, launch_slot
+from ndf.adapters import claude_gate, cli_floor, launch_slot
 from ndf.adapters.run_log import child_process_env, diag, record
 from ndf.contracts import facts, limits
 
@@ -324,10 +327,34 @@ class Warned:
         return fresh
 
 
+class AccountedRun(Protocol):
+    """中継の確かめに通った claude の起動（`claude.AccountRun` が満たす）。`env`・`argv` は最終の環境と起動引数で、`gate` が
+    あれば関所で起動して `attach` を打つ。`recheck` はスロットを取った後の起動の直前に打ち、`end(起動したか)` は終わった後に 1 回だけ打つ。"""
+
+    @property
+    def env(self) -> dict[str, str]: ...
+
+    @property
+    def argv(self) -> list[str]: ...
+
+    @property
+    def gate(self) -> Optional[Callable[[Sequence[str], int, int], list[str]]]: ...
+
+    @property
+    def attach(self) -> Optional[Callable[[int], Optional[str]]]: ...
+
+    @property
+    def end(self) -> Callable[[bool], None]: ...
+
+    @property
+    def recheck(self) -> Optional[Callable[[], Optional[str]]]: ...
+
+
 @dataclass(frozen=True)
 class Launch:
     """外部 CLI の 1 回の起動。`timeout` は監視の上限の秒。`env` は足す環境変数（値が None の名前は子の環境から外す）。
-    `private` は標準エラーが非公開の内容を含みうる起動で、監視の早期の警告は種類だけを知らせ、行は標準エラーのログにだけ残す。"""
+    `private` は標準エラーが非公開の内容を含みうる起動で、監視の早期の警告は種類だけを知らせ、行は標準エラーのログにだけ残す。
+    `account` は中継の確かめに通った claude の起動で、関所があれば関所で起動する（`run_agent` が入れる。#6653）。"""
 
     agent: str
     argv: tuple[str, ...]
@@ -336,6 +363,7 @@ class Launch:
     timeout: float
     env: Optional[Mapping[str, Optional[str]]] = None
     private: bool = False
+    account: Optional[AccountedRun] = None
 
 
 def adding_env(spec: Launch, changes: Mapping[str, Optional[str]]) -> Launch:
@@ -379,6 +407,32 @@ class AgentStatus(NamedTuple):
     def shown(self) -> str:
         """PR のコメントなど公開される場所へ載せる文面。"""
         return self.detail if self.public is None else self.public
+
+
+class AccountRefusal(NamedTuple):
+    """中継の確かめで claude を起動しない理由（終わり方と、値を含まない 1 行）。"""
+
+    state: AgentState
+    detail: str
+
+
+# claude の起動の中継の確かめ（argv・子の環境・作業ディレクトリから、確かめに通った起動か断る理由。確かめを当てない起動は None）
+ClaudeAccounts = Callable[[Sequence[str], Mapping[str, str], Path], Union[AccountedRun, AccountRefusal, None]]
+# 差し込まれた確かめ。None なら確かめを当てない（エントリポイントを通らない呼び出しとテスト）
+claude_accounts: Optional[ClaudeAccounts] = None
+
+
+def set_claude_accounts(check: Optional[ClaudeAccounts]) -> None:
+    """claude の起動の中継の確かめを差し込む（一番上のエントリポイントが起動時に 1 回呼ぶ。下の層は中継の部品を読めない）。"""
+    global claude_accounts
+    claude_accounts = check
+
+
+class GateClosed(OSError):
+    """関所で起動した子が claude になれなかった（`attach` に断られた・関所が起動の失敗を知らせた）。"""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(errno.ECANCELED, f"関所で起動できない: {why}")
 
 
 def stall_seconds(agent: str) -> float:
@@ -473,9 +527,49 @@ def _start(spec: Launch) -> subprocess.Popen:
     if str(answer) in spec.argv:  # 回答先に指定した起動だけ消す。codex は失敗すると `-o` の前の中身を残す
         answer.unlink(missing_ok=True)
     with open(spec.paths.out, "wb") as out, open(spec.paths.err, "wb") as err:
+        if spec.account is not None and spec.account.gate is not None:
+            return _start_gated(spec, spec.account, env, (out, err))
         return subprocess.Popen(
             list(spec.argv), cwd=spec.cwd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, env=env, start_new_session=True
         )
+
+
+def _start_gated(spec: Launch, account: AccountedRun, env: dict[str, str], outs: tuple[Any, Any]) -> subprocess.Popen:
+    """関所で起動し、`attach` に通ったら開けて claude になったかを確かめる。なれなければ組を止めて `GateClosed`。"""
+    opened: list[int] = []
+    try:
+        for _ in range(2):
+            opened.extend(os.pipe())
+    except OSError:
+        claude_gate.close_fds(opened)
+        raise
+    r, w, sr, sw = opened
+    try:
+        try:
+            argv = account.gate(spec.argv, r, sw)  # type: ignore[misc]
+            proc = subprocess.Popen(
+                argv,
+                cwd=spec.cwd,
+                stdout=outs[0],
+                stderr=outs[1],
+                stdin=subprocess.DEVNULL,
+                env=env,
+                start_new_session=True,
+                pass_fds=(r, sw),
+            )
+        finally:
+            claude_gate.close_fds((r, sw))
+        try:
+            why = claude_gate.open_gate(account, proc, w, sr, None)
+        except BaseException:
+            process_group.stop_group(proc)
+            raise
+    finally:
+        claude_gate.close_fds((w, sr))
+    if why is not None:
+        process_group.stop_group(proc)
+        raise GateClosed(why)
+    return proc
 
 
 def _start_and_watch(spec: Launch, poll: Optional[float]) -> AgentStatus:
@@ -519,10 +613,43 @@ def run_agent(spec: Launch, poll: Optional[float] = None) -> AgentStatus:
 
     学習に使わない設定と確かめられていなければ起動せず `AgentState.REFUSED`、重い起動のスロットが空かなければ
     `AgentState.NO_SLOT` を返す。2 つを通った後、CLI が下限より古ければ起動せず `AgentState.REFUSED`。
+    claude は中継の確かめ（`claude_accounts`）を先に当て、断られたら起動せずその理由で返す（上限とみなす値に達して替え先が
+    無ければ `AgentState.USAGE_LIMIT`。#6653）。通れば確かめが確定した環境と起動引数で起動する。
     """
+    account = _claude_account(spec)
+    if isinstance(account, AccountRefusal):
+        return _not_started(spec, account.state, account.detail)
+    status: Optional[AgentStatus] = None
+    try:
+        status = _slotted(spec if account is None else _on_account(spec, account), poll)
+        return status
+    finally:
+        if account is not None:
+            account.end(status is not None and status.seconds is not None)
+
+
+def _claude_account(spec: Launch) -> Union[AccountedRun, AccountRefusal, None]:
+    """claude の起動に当てる中継の確かめの結果。claude でない・確かめが差し込まれていなければ None。"""
+    if spec.agent != "claude" or claude_accounts is None:
+        return None
+    return claude_accounts(spec.argv, child_process_env(spec.env), spec.cwd.absolute())
+
+
+def _on_account(spec: Launch, account: AccountedRun) -> Launch:
+    """確かめが確定した環境と起動引数の起動。確かめが外した名前は子の環境から外す。"""
+    dropped: dict[str, Optional[str]] = {k: None for k in child_process_env(spec.env) if k not in account.env}
+    return replace(spec, argv=tuple(account.argv), env={**dropped, **account.env}, account=account)
+
+
+def _slotted(spec: Launch, poll: Optional[float]) -> AgentStatus:
+    """スロットを取り、中継の確かめの起動なら直前に確かめ直してから起動して見る。"""
     try:
         with launch_slot.gate(spec.agent, cwd=spec.cwd, env=child_process_env(spec.env)) as slot_env:
-            return _guarded_run(replace(spec, env=dict(slot_env) if spec.env is None else {**spec.env, **slot_env}), poll)
+            spec = replace(spec, env=dict(slot_env) if spec.env is None else {**spec.env, **slot_env})
+            stopped = spec.account.recheck() if spec.account is not None and spec.account.recheck is not None else None
+            if stopped is not None:
+                return _not_started(spec, AgentState.REFUSED, stopped)
+            return _guarded_run(spec, poll)
     except launch_slot.NotLaunched as exc:
         return _not_started(spec, AgentState(exc.kind), exc.detail)
 
