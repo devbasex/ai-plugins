@@ -36,6 +36,9 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 同じ失敗の繰り返しで流すのをやめた Issue は、人の要望が `#番号` で挙げ、判断が流すと決めたときだけ、その種類を外してキューへ戻す。
 閉じた Issue は戻さない（`failures.release_named_repeated`。#6364）。
 
+人の要望が `#番号` で挙げて、ある Issue が始まる（か閉じる）まで待たせると回答した Issue（回答の `hold`）は、計画の `holds` に残し、
+条件が揃うまで、後の判断がキューへ入れると回答してもキューへ入れない。人が流すと頼み直したら待たせるのをやめる（`holds`。#6628）。
+
 子の Issue を持つ Issue は、`ndf run` では終えられないので、判断の AI が回答してもキューへ入れない（#6127）。
 
 バージョンを出す扱いは `settle_release` にある。止まった Issue・条件待ちの `decide:` と `human:` の行の捌きは `referee` にある（#6488）。
@@ -49,7 +52,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import queue_order, referee, wish_runs
+from ndf.domains.queue import holds, queue_order, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
@@ -301,6 +304,16 @@ def _wait_for_people(
     entry[PEOPLE] = sorted({*entry[PEOPLE], *waited})
 
 
+def _settle_holds(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> set[int]:
+    """人の要望で待たせる回答（`hold`）を計画へ写し、待たせている Issue を返す。判断が流すと選んでも、前から待たせている Issue は
+    理由を `errors` へ足す。この判断で待たせた Issue は要望のとおりなので断りにしない（#6628）。"""
+    held = holds.settle_holds(entry, answer, _named(wishes), wish_runs.run_requested(wishes), entry["name"], errors)
+    now = {h["issue"] for h in (answer["hold"] if "hold" in answer else [])}  # 前のバージョンの判断の回答は持たない
+    why = "は人の要望で待たせているので、待つ相手の条件が揃うか、人が流すと頼み直すまで流さない"
+    _add_refusals(errors, answer["queue"], held - now, why)
+    return held
+
+
 def _add_refusals(errors: list[str], chosen: Sequence[int], held: set[int], why: str) -> None:
     """判断が選んだ Issue（`chosen`）のうち `held` に入るものを、選んだ順に理由 `why` を添えて `errors` へ足す。"""
     errors += [f"#{n} {why}" for n in chosen if n in held]
@@ -364,13 +377,14 @@ def settle_answer(
     closed = _close_all(world, main, answer, untouched | unclosed, errors)
     asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)
+    held = _settle_holds(entry, answer, wishes, errors)
     _settle_approvals(entry, answer, wishes, errors)
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
-    never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting
+    never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting | held
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
     queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)

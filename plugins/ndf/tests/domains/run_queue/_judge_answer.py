@@ -20,6 +20,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "approvals": [],
         "require_approval": [],
         "wait_human": [],
+        "hold": [],
         "blocked_by": [],
         "remove_blocked_by": [],
         "release": None,
