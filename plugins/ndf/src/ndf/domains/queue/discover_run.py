@@ -273,21 +273,40 @@ def key_of(candidate: Mapping[str, Any]) -> str:
 
 def lacking_reason(candidate: Mapping[str, Any], outside: Outside, mvv: Optional[set[str]]) -> Optional[str]:
     """候補に足りないものの、決まった語の理由（とその中身）。そろっていれば None。"""
-    evidence = [e for e in candidate["grounds"] if e["text"].strip()]
+    reason = _evidence_lack(candidate["grounds"], outside)
+    if reason is not None:
+        return reason
+    if _mvv_lacks(candidate["mvv"], mvv):
+        return NO_MVV
+    return NO_OUTLOOK if _outlook_blank(candidate) else None
+
+
+def _evidence_lack(grounds: Sequence[Mapping[str, Any]], outside: Outside) -> Optional[str]:
+    """根拠が空か、`file_line` の根拠の行が無いときの理由。そろっていれば None。"""
+    evidence = [e for e in grounds if e["text"].strip()]
     if not evidence:
         return NO_EVIDENCE
-    for row in evidence:
-        found = _FILE_LINE.match(row["text"].strip()) if row["kind"] == "file_line" else None
-        if row["kind"] == "file_line" and (found is None or not outside.has_line(found["path"], int(found["line"]))):
-            return f"{NO_EVIDENCE}（{row['text'].strip()} が無い）"
-    items = [m["item"].strip() for m in candidate["mvv"] if m["item"].strip() and m["how"].strip()]
-    if not items or (mvv is not None and not set(items) <= mvv):
-        return NO_MVV
-    blank = [k for k in ("title", "body", "outlook") if not str(candidate[k]).strip()]
-    blank += [f"軸 {a}" for a in AXES if not str(candidate["axes"][a]).strip()]
-    if blank or not [p for p in candidate["paths"] if p.strip()]:
-        return NO_OUTLOOK
-    return None
+    lines = (e["text"].strip() for e in evidence if e["kind"] == "file_line")
+    missing = next((text for text in lines if not _line_exists(text, outside)), None)
+    return None if missing is None else f"{NO_EVIDENCE}（{missing} が無い）"
+
+
+def _mvv_lacks(rows: Sequence[Mapping[str, Any]], mvv: Optional[set[str]]) -> bool:
+    """MVV の項目が無いか、MVV の本文に無い項目を挙げたか（`mvv` が None なら本文と照らさない）。"""
+    items = [m["item"].strip() for m in rows if m["item"].strip() and m["how"].strip()]
+    return not items or (mvv is not None and not set(items) <= mvv)
+
+
+def _line_exists(text: str, outside: Outside) -> bool:
+    """根拠の `パス:行` の行が、外のファイルにあるか。形が合わなければ偽。"""
+    found = _FILE_LINE.match(text)
+    return found is not None and outside.has_line(found["path"], int(found["line"]))
+
+
+def _outlook_blank(candidate: Mapping[str, Any]) -> bool:
+    """題・本文・見込み・軸のどれかか、変える見込みの所が空か。"""
+    fields = [candidate[k] for k in ("title", "body", "outlook")] + [candidate["axes"][a] for a in AXES]
+    return any(not str(v).strip() for v in fields) or not any(p.strip() for p in candidate["paths"])
 
 
 def mvv_items(text: str) -> set[str]:
