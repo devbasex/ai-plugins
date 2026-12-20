@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
+from ndf.domains.queue import discover_run
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import collect_failure
 from ndf.domains.run import destination, report
@@ -36,8 +37,8 @@ TITLE = "改善の候補: "
 REMEASURE = "queue.remeasure"
 # 1 回の掘りで起票する候補の数の上限
 COUNT = "queue.improvements"
-# 開発方法論の軸（U 利用者・I 影響・A 説明責任・S 仕様の変化）
-AXES = ("U", "I", "A", "S")
+# 開発方法論の軸（U 利用者・I 影響・A 説明責任・S 仕様の変化。課題発見と同じ）
+AXES = discover_run.AXES
 # 候補の文の項目
 TEXTS = ("cause", "expected", "title", "body")
 

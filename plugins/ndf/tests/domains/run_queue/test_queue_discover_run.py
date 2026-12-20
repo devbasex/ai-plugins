@@ -1,0 +1,315 @@
+"""`ndf discover`（課題発見。#6576）: 4 つの観点で調べ、根拠のそろった問題だけを起票し、そろわない候補を理由とともに報告に載せる。
+開いた Issue・「やらない」で閉じた Issue と同じ問題を起票せず、1 回の起票の数・秒・費用の上限で止まり、公開リポジトリではセキュリティの弱点を
+公開の Issue に書かない。外の口（git・AI・GitHub）は偽物に差し替える。"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.adapters import github
+from ndf.domains.queue import discover_run as dr
+from ndf.domains.run.ai import Failed
+from ndf.domains.run.spend import Spend
+
+
+def cand(title: str = "CI の lint が毎回依存を入れ直す", **more: Any) -> dict[str, Any]:
+    """そろった候補。`more` で項目を差し替える。"""
+    base = {
+        "title": title,
+        "body": "lint のジョブが毎回依存を入れ直し、1 回 4 分かかる",
+        "grounds": [{"kind": "file_line", "text": ".github/workflows/ci.yml:41 で毎回 uv sync"}],
+        "mvv": [{"item": "Value 5", "how": "CI の待ちが減る"}],
+        "outlook": "1 回 4 分 → 1 分",
+        "paths": [".github/workflows/ci.yml"],
+        "axes": {"U": "開発者", "I": "CI だけ", "A": "無し", "S": "変わらない"},
+        "key": title,
+        "security": False,
+    }
+    return {**base, **more}
+
+
+def holds(index: int, **more: Any) -> dict[str, Any]:
+    return {"index": index, "verdict": dr.HOLDS, "issue": None, "reason": "ci.yml:41 に uv sync がある", "security": False, **more}
+
+
+class Outside:
+    """偽の外の口。`found` は観点ごとに調べる AI が返す候補、`verdicts` は確かめる AI の判定（無ければすべて成り立つ）。"""
+
+    def __init__(self, found: Optional[Mapping[str, list[dict[str, Any]]]] = None) -> None:
+        self.found = dict(found or {})
+        self.verdicts: Optional[list[dict[str, Any]]] = None
+        self.files = {".github/workflows/ci.yml": 50, "src/app.py": 10}
+        self.place_files = {".github": [".github/workflows/ci.yml"], "src": ["src/app.py", "src/b.py"]}
+        self.rows: list[dict[str, Any]] = []
+        self.is_public: Any = True
+        self.filed: list[tuple[str, str]] = []
+        self.private: list[dict[str, Any]] = []
+        self.looked: list[tuple[str, str]] = []
+        self.checked: list[dict[str, Any]] = []
+        self.usd = 0.0
+        self.since: dict[str, Optional[str]] = {}
+
+    def places(self) -> list[str]:
+        return sorted(self.place_files)
+
+    def head(self) -> str:
+        return "c2"
+
+    def changed(self, place: str, since: Optional[str]) -> list[str]:
+        self.since[place] = since
+        return [] if since == "c2" else list(self.place_files[place])
+
+    def has_line(self, path: str, line: int) -> bool:
+        return path in self.files and 1 <= line <= self.files[path]
+
+    def mvv_items(self) -> Optional[set[str]]:
+        return dr.mvv_items("## Value\n\n1. **人の判断**\n2. **安く**\n5. **速く**\n")
+
+    def look(self, aspect: str, place: str, changed: Sequence[str], seconds: float) -> tuple[list[dict[str, Any]], Spend]:
+        self.looked.append((aspect, place))
+        return [dict(c) for c in self.found.get(aspect, [])], Spend(self.usd)
+
+    def check(
+        self, candidates: Sequence[Mapping[str, Any]], known: Sequence[Mapping[str, Any]], seconds: float
+    ) -> tuple[list[dict[str, Any]], Spend]:
+        self.checked = [dict(c) for c in candidates]
+        verdicts = self.verdicts if self.verdicts is not None else [holds(c["index"]) for c in candidates]
+        return verdicts, Spend(self.usd)
+
+    def marked(self) -> list[dict[str, Any]]:
+        """開いた Issue と「やらない」で閉じた Issue（GitHub が絞って返す。完了で閉じた Issue は渡さない）。"""
+        opened = [r for r in self.rows if r["state"] == "open"]
+        closed = [r for r in self.rows if r["state"] == "closed" and r["state_reason"] == "not_planned"]
+        return [*dr.marked_rows(opened, dr.OPEN), *dr.marked_rows(closed, dr.NOT_PLANNED)]
+
+    def public(self) -> bool:
+        if isinstance(self.is_public, Exception):
+            raise self.is_public
+        return bool(self.is_public)
+
+    def file(self, title: str, body: str) -> int:
+        self.filed.append((title, body))
+        return 100 + len(self.filed)
+
+    def keep_private(self, candidate: Mapping[str, Any]) -> None:
+        self.private.append(dict(candidate))
+
+
+def budget(count: int = 3, seconds: float = 1800, usd: float = 5, ticks: Optional[list[float]] = None) -> dr.Budget:
+    clock = iter(ticks) if ticks is not None else None
+    return dr.Budget(count, seconds, usd, (lambda: next(clock)) if clock is not None else (lambda: 0.0))
+
+
+def run(
+    folder: Path, outside: Outside, aspects: Sequence[str] = tuple(dr.ASPECTS), by: str = "human", got: Optional[dr.Budget] = None,
+    place: Optional[str] = None,
+) -> dict[str, Any]:  # fmt: skip
+    return dr.discover(folder, outside, aspects, place, by, got or budget())
+
+
+def _row(number: int, key: str, state: str = "open", reason: Optional[str] = None, title: str = "前の問題") -> dict[str, Any]:
+    return {"number": number, "title": title, "state": state, "state_reason": reason, "body": f"本文\n\n{dr.MARK.format(key=key)}\n"}
+
+
+# --- 4 つの観点と、そろわない候補 ----------------------------------
+
+
+def test_人が呼ぶと_4_つの観点で調べ_根拠のそろった問題だけを起票し_そろわない候補は理由とともに報告に載る(tmp_path: Path) -> None:
+    outside = Outside({
+        "development": [cand()],
+        "design": [cand("根拠の無い候補", grounds=[])],
+        "bug": [cand("行の無い根拠", grounds=[{"kind": "file_line", "text": "src/app.py:999"}])],
+        "nonfunctional": [
+            cand("MVV の無い候補", mvv=[]),
+            cand("MVV に無い項目", mvv=[{"item": "Value 99", "how": "効く"}]),
+            cand("見込みの無い候補", outlook=" "),
+        ],
+    })  # fmt: skip
+    got = run(tmp_path, outside)
+    assert [a for a, _p in outside.looked] == list(dr.ASPECTS)  # 4 つの観点を全部調べる
+    assert [t for t, _b in outside.filed] == ["課題発見: CI の lint が毎回依存を入れ直す"]
+    body = outside.filed[0][1]
+    assert ".github/workflows/ci.yml:41" in body and "Value 5" in body and "1 回 4 分 → 1 分" in body and "<!-- ndf-discover key=" in body
+    dropped = {d["title"]: d["reason"] for d in got["metrics"]["discover"]["dropped"]}
+    assert dropped == {
+        "根拠の無い候補": dr.NO_EVIDENCE,
+        "行の無い根拠": f"{dr.NO_EVIDENCE}（src/app.py:999 が無い）",
+        "MVV の無い候補": dr.NO_MVV,
+        "MVV に無い項目": dr.NO_MVV,
+        "見込みの無い候補": dr.NO_OUTLOOK,
+    }
+    assert [c["title"] for c in outside.checked] == ["CI の lint が毎回依存を入れ直す"]  # そろった候補だけを確かめる
+    assert "起票 1（#101）・落とした 5（根拠が無い 2・MVV の項目が無い 2・見込みが無い 1）" in got["summary"]
+
+
+def test_確かめで成り立たない候補と判定の無い候補は起票しない(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand("a"), cand("b"), cand("c")]})
+    outside.verdicts = [holds(0), {**holds(1), "verdict": dr.REFUTES, "reason": "行に無い"}]
+    got = run(tmp_path, outside, ["bug"])
+    assert [t for t, _b in outside.filed] == ["課題発見: a"]
+    assert [(d["title"], d["reason"]) for d in got["metrics"]["discover"]["dropped"]] == [("b", dr.REFUTED), ("c", dr.REFUTED)]
+
+
+def test_差分の最も大きい場所を調べ_差分の無い観点は_AI_を呼ばない(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand()]})
+    run(tmp_path, outside, ["bug"])
+    assert outside.looked == [("bug", "src")]  # 2 ファイル変わった src を選ぶ
+    saved = json.loads((tmp_path / dr.RECORD).read_text(encoding="utf-8"))
+    assert saved["places"]["bug:src"]["commit"] == "c2"  # 調べたコミットを残す
+    saved["places"][f"bug:{'.github'}"] = {"commit": "c2", "at": saved["at"]}
+    (tmp_path / dr.RECORD).write_text(json.dumps(saved), encoding="utf-8")
+    outside.looked = []
+    got = run(tmp_path, outside, ["bug"])
+    assert outside.looked == [] and "調べる所が無い" in got["summary"]
+
+
+# --- 重複 ----------------------------------
+
+
+def test_開いた_Issue_とキーが同じ候補は起票しない(tmp_path: Path) -> None:
+    outside = Outside({"development": [cand()]})
+    outside.rows = [_row(50, dr.key_of({**cand(), "aspect": "development"}))]
+    got = run(tmp_path, outside, ["development"])
+    assert outside.filed == [] and outside.checked == []
+    assert got["metrics"]["discover"]["dropped"][0]["reason"] == f"{dr.DUPLICATE}（#50）"
+
+
+def test_やらないで閉じた_Issue_とキーが同じ候補は_再検討条件に当たると理由つきで判定されたときだけ起票する(tmp_path: Path) -> None:
+    key = dr.key_of({**cand(), "aspect": "development"})
+    outside = Outside({"development": [cand()]})
+    outside.rows = [_row(60, key, "closed", "not_planned")]
+    got = run(tmp_path, outside, ["development"])  # 確かめる AI が成り立つとだけ言っても、同じ問題なので起票しない
+    assert outside.filed == [] and outside.checked[0]["closed_same"] == 60
+    assert got["metrics"]["discover"]["dropped"][0]["reason"] == f"{dr.DUPLICATE}（#60）"
+    outside.verdicts = [{**holds(0), "verdict": dr.RECONSIDER, "issue": 60, "reason": " "}]
+    run(tmp_path, outside, ["development"], place="src")
+    assert outside.filed == []  # 理由の無い再検討は通さない
+    outside.verdicts = [{**holds(0), "verdict": dr.RECONSIDER, "issue": 60, "reason": "依存のバージョンが変わり、再検討条件に当たる"}]
+    run(tmp_path, outside, ["development"], place="src")
+    assert len(outside.filed) == 1 and "#60 の再検討条件に当たる" in outside.filed[0][1]
+
+
+def test_言い換えの重複は確かめる_AI_の判定で落とし_完了で閉じた_Issue_は照らさない(tmp_path: Path) -> None:
+    key = dr.key_of({**cand(), "aspect": "development"})
+    outside = Outside({"development": [cand(), cand("別の言い方", key="other")]})
+    outside.rows = [_row(70, key, "closed", "completed")]  # 完了で閉じた不具合の再発は起票する
+    outside.verdicts = [holds(0), {**holds(1), "verdict": dr.SAME, "issue": 80}]
+    got = run(tmp_path, outside, ["development"])
+    assert [t for t, _b in outside.filed] == ["課題発見: CI の lint が毎回依存を入れ直す"]
+    assert got["metrics"]["discover"]["dropped"] == [{"aspect": "development", "title": "別の言い方", "reason": f"{dr.DUPLICATE}（#80）"}]
+    assert outside.marked() == []
+
+
+# --- 上限 ----------------------------------
+
+
+def test_起票の数の上限で止まり_残りは上限を超えたで落とす(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand("a"), cand("b"), cand("c")]})
+    got = run(tmp_path, outside, ["bug"], got=budget(count=2))
+    assert [t for t, _b in outside.filed] == ["課題発見: a", "課題発見: b"]
+    assert got["metrics"]["discover"]["dropped"] == [{"aspect": "bug", "title": "c", "reason": f"{dr.OVER_LIMIT}（起票の数 2 件）"}]
+
+
+def test_秒の上限に当たると先の観点を調べず_それまでの候補だけを確かめる(tmp_path: Path) -> None:
+    outside = Outside({"design": [cand("a")], "bug": [cand("b")]})
+    # 始め 0 秒・設計の前 10 秒・設計の残り 10 秒・不具合の前 2000 秒（上限 1800）・確かめの前 2000 秒・終わり
+    got = run(tmp_path, outside, ["design", "bug"], got=budget(ticks=[0, 10, 10, 2000, 2000, 2000, 2000]))
+    assert outside.looked == [("design", "src")]
+    discovered = got["metrics"]["discover"]
+    assert discovered["errors"] == ["不具合 を調べない（上限を超えた: 秒の上限 1800 秒）"]
+    assert outside.filed == [] and discovered["dropped"][0]["reason"].startswith(dr.OVER_LIMIT)
+
+
+def test_費用の上限に当たると次の_AI_を呼ばない(tmp_path: Path) -> None:
+    outside = Outside({"design": [cand("a")], "bug": [cand("b")]})
+    outside.usd = 3.0
+    got = run(tmp_path, outside, ["design", "bug"], got=budget(usd=5))
+    assert len(outside.looked) == 2 and outside.checked == []  # 2 回で 6 USD。確かめる AI は呼ばない
+    assert {d["reason"] for d in got["metrics"]["discover"]["dropped"]} == {f"{dr.OVER_LIMIT}（費用の上限 5 USD。確かめていない）"}
+    assert got["metrics"]["discover"]["usd"] == 6.0
+
+
+def test_調べる_AI_が失敗しても_ほかの観点を続ける(tmp_path: Path) -> None:
+    class Failing(Outside):
+        def look(self, aspect: str, place: str, changed: Sequence[str], seconds: float) -> tuple[list[dict[str, Any]], Spend]:
+            if aspect == "design":
+                raise Failed("回答が無い", spent=Spend(0.5))
+            return super().look(aspect, place, changed, seconds)
+
+    outside = Failing({"bug": [cand()]})
+    got = run(tmp_path, outside, ["design", "bug"])
+    assert len(outside.filed) == 1 and "設計 × src を調べられない: 回答が無い" in got["metrics"]["discover"]["errors"]
+
+
+# --- 回の記録（呼ぶ時期の材料） ----------------------------------
+
+
+def test_起票の無かった回が続くと数え_起票があれば戻し_計画からの呼び出しは観点を順に回す(tmp_path: Path) -> None:
+    outside = Outside()
+    assert dr.plan_aspect(dr.read_discover_record(tmp_path)) == "design"
+    run(tmp_path, outside, ["design"], by="plan")
+    run(tmp_path, outside, ["bug"], by="human")  # 人の呼び出しは順を進めないが、前回の時刻は進める
+    saved = dr.read_discover_record(tmp_path)
+    assert (saved["empty"], saved["turn"], saved["by"]) == (2, 1, "human") and saved["at"]
+    assert dr.plan_aspect(saved) == "bug"
+    outside.found = {"bug": [cand()]}
+    run(tmp_path, outside, ["bug"], by="plan", place="src")
+    assert dr.read_discover_record(tmp_path)["empty"] == 0
+
+
+# --- セキュリティ ----------------------------------
+
+
+@pytest.mark.parametrize("flag", ["look", "check"])
+def test_公開リポジトリではセキュリティの弱点を公開の_Issue_に書かず_非公開で残して件数だけを出す(tmp_path: Path, flag: str) -> None:
+    secret = cand("トークンがログに出る", key="token-log", security=flag == "look")
+    outside = Outside({"bug": [secret, cand()]})
+    outside.verdicts = [holds(0, security=flag == "check"), holds(1)]
+    got = run(tmp_path, outside, ["bug"])
+    assert [t for t, _b in outside.filed] == ["課題発見: CI の lint が毎回依存を入れ直す"]
+    assert [p["title"] for p in outside.private] == ["トークンがログに出る"]
+    assert got["metrics"]["discover"]["private"] == 1 and "非公開で残した 1" in got["summary"]
+    assert "トークン" not in json.dumps(got, ensure_ascii=False)  # 結果（--status と知らせの元）に中身を出さない
+
+
+def test_公開範囲を読めなければ公開として扱い_非公開のリポジトリでは_Issue_にする(tmp_path: Path) -> None:
+    outside = Outside({"bug": [cand(security=True)]})
+    outside.is_public = github.GitHubError("読めない")
+    run(tmp_path, outside, ["bug"])
+    assert outside.filed == [] and len(outside.private) == 1
+    outside.is_public = False
+    run(tmp_path, outside, ["bug"], place="src")
+    assert len(outside.filed) == 1
+
+
+# --- 計画が読む結果 ----------------------------------
+
+
+def test_計画は結果_JSON_から起票と落とした候補を読み_落ちた回は理由を読む(tmp_path: Path) -> None:
+    got = run(tmp_path, Outside({"bug": [cand()]}), ["bug"])
+    (tmp_path / dr.OUT).write_text(json.dumps(got, ensure_ascii=False) + "\n", encoding="utf-8")
+    ended = dr.discover_ended(tmp_path)
+    assert (ended["filed"], ended["error"], ended["summary"]) == ([101], None, got["summary"])
+    (tmp_path / dr.OUT).write_text("", encoding="utf-8")
+    (tmp_path / dr.ERR).write_text("Traceback\nKeyError: x\n", encoding="utf-8")
+    assert "KeyError: x" in dr.discover_ended(tmp_path)["error"]
+
+
+def test_エントリポイントは人の呼び出しで_4_つ_計画の呼び出しで順に回す_1_つの観点を調べ_結果_JSON_を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outside = Outside({"bug": [cand()]})
+    monkeypatch.setattr(dr.places, "main_dir", lambda _cwd: tmp_path)
+    monkeypatch.setattr(dr, "discover_folder", lambda _main: tmp_path)
+    monkeypatch.setattr(dr, "RealOutside", lambda _main: outside)
+    assert dr.main([]) == 0
+    assert [a for a, _p in outside.looked] == list(dr.ASPECTS)
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (got["tool"], got["status"], got["metrics"]["discover"]["filed"]) == ("discover", "ok", [101])
+    outside.looked = []
+    assert dr.main([dr.PLAN]) == 0
+    assert [a for a, _p in outside.looked] == ["design"]  # 順に回す最初の観点

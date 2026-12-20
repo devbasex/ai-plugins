@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, priority, stocktake, verify_cycle
+from ndf.domains.queue import concurrency, discover, priority, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -62,6 +62,7 @@ APPROVE_RELEASE = "approve_release"
 # 計画が起動する子プロセスの種類 → 起動の結果を計画へ写す口（棚卸し #6439・確かめ #6386）
 _CHILDREN: dict[str, Callable[[dict[str, Any], str, int, Optional[str]], None]] = {
     stocktake.KIND: lambda state, main, _number, failed: stocktake.settle_launch(state, main, failed),
+    discover.KIND: lambda state, main, _number, failed: discover.settle_discover_launch(state, main, failed),
     verify_cycle.KIND: verify_cycle.settle_verify_launch,
 }
 
@@ -80,6 +81,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。
 
     待たせている棚卸し（`stocktake`）は、続きの後・キューの前に、空きがあるときだけ 1 本として起動する（#6439）。
+    課題発見（`discover`）は、キューの新しい Issue を起動して残った空きで、時期が来たときだけ 1 本として起動する（#6576）。
     確かめの Issue（`verify_cycle`）は、棚卸しの後・キューの前に、確かめのスロットと空きの中で 1 件ずつ `ndf verify` として起動する（#6386）。
     確かめのスロットは下限で、キューの新しい Issue を起動して残った空きも、環境の `parallel` の中で確かめに回す（#6532）。"""
     usage = state.get("usage")
@@ -107,6 +109,10 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             free -= len(verified)
     queued = _queued_starts(state, world, ready, free)
     free -= len(queued)
+    for main, entry in ready.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
+        if free > 0 and discover.discover_startable(main, entry, world, len(ready_queue(entry))):
+            queued.append((main, 0, discover.KIND))
+            free -= 1
     for main, entry in ready.items():  # 新しい Issue で埋まらなかった空きは、確かめに回す（#6532）
         if free > 0 and not entry["leaving"]:
             filled = verify_cycle.fill_picks(entry, free, verifying[main])
@@ -143,11 +149,7 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int) -> tuple
     """リポジトリ 1 つのキューから、`free` 本の空きで今起動する Issue と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
     先頭のデフォルトブランチを直す Issue は空きを待たない。"""
     queue = entry["queue"]
-    # 他のマシンが流している・開いた blocked by が残る・本文の着手の条件が揃っていない（#6154）
-    # 確かめの Issue と切り出した Issue は ndf run で流さない（#6386）
-    skip = (
-        locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue) | waiting_issues(entry) | verify_cycle.verify_held(entry)
-    )
+    skip = _held_back(entry)
     started: list[int] = []
     fix = fix_of(entry)
     if fix is not None and queue[:1] == [fix] and fix not in skip:
@@ -156,6 +158,21 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int) -> tuple
     mine, others = _foreign_split(entry, own)
     ordered = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]
     return started + ordered[: max(free, 0)], [n for n in queue if n in others]
+
+
+def _held_back(entry: Mapping[str, Any]) -> set[int]:
+    """キューのうち今は流さない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）。
+    確かめの Issue と切り出した Issue は ndf run で流さない（#6386）。"""
+    queue = entry["queue"]
+    return (
+        locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue) | waiting_issues(entry) | verify_cycle.verify_held(entry)
+    )
+
+
+def ready_queue(entry: Mapping[str, Any]) -> list[int]:
+    """着手できる待機の Issue（キューのうち、今は流さないものを除いた並び）。課題発見を呼ぶきっかけに数える（#6576）。"""
+    skip = _held_back(entry)
+    return [n for n in entry["queue"] if n not in skip]
 
 
 def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]]:

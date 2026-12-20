@@ -25,6 +25,7 @@
 | `external-ai` | 内部（予告なく変えてよい） | 引数を受けない | — | `runtime-policy` | — | none | 外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順 |
 | `fix` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `review` | — | none | 人が打つエントリポイント。pr-review --fix と同じく、Pull Request のレビューの指摘を振り分けて直す |
 | `install-wrapper` | 内部（予告なく変えてよい） | `install`<br>`uninstall`<br>`status` | — | — | — | none | Claude Code の中継（ラッパー）を入れる・外す・状態を見る |
+| `issue-discovery` | 内部（予告なく変えてよい） | `(--aspect (design\|bug\|nonfunctional\|development))?( ?--place [^ ]+)?` | — | `mvv` | — | none | 人が打つエントリポイント。ndf discover でプロジェクトの MVV に照らして 4 つの観点（設計・不具合・非機能・開発）を調べ、根拠のそろった問題だけを起票し、起票した Issue と落とした候補を理由とともに報告する |
 | `layout-review` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 画面の配置をレビューする手順 |
 | `logging-guidelines` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | ログのレベルの選び方と、秘密と個人の情報をログに出さない規則 |
 | `merged` | 内部（予告なく変えてよい） | （引数なし）<br>`[1-9][0-9]*` | — | `worktree` | — | none | 人が打つエントリポイント。ndf worktree merged でメインディレクトリへベースブランチを fast-forward でマージし、マージ済みの Pull Request の作業場所とブランチを片付けてから ndf worktree sweep を打つ。引数は Pull Request の番号（省いてよい） |

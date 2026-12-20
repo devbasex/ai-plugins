@@ -45,6 +45,7 @@ from ndf.domains.queue import (
     answers,
     ci_time,
     concurrency,
+    discover,
     events,
     improve,
     priority,
@@ -61,6 +62,7 @@ from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
+    DISCOVER_RANKS,
     NEWER_VERSION,
     PATROL,
     RELEASE_ANSWER,
@@ -251,7 +253,10 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         entry = state["repos"][main]
         told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
         told = entry[STOCKTAKE_RUN][stocktake.SINCE] if kind == stocktake.KIND else told
-        failed = queue_start_run(main, number, kind, told)
+        ranks = (
+            list(entry[DISCOVER_RANKS]) if kind == stocktake.KIND and DISCOVER_RANKS in entry else []
+        )  # 課題発見が起票した Issue に順位を付けさせる（#6576）
+        failed = queue_start_run(main, number, kind, told, ranks)
         state = settle_start(state, main, number, kind, failed)
         if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
             events.note_start(state, main, f"#{number}", failed)
@@ -297,6 +302,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
         stocktake.observe(world, state, main, entry)
+        happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         events.note_ended(state, main, before)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
@@ -455,12 +461,17 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 
 
 @durable.step
-def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None) -> Optional[str]:
+def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None, ranks: Sequence[int] = ()) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
-    棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386）。`told` は却下の理由か、承認した版上げの幅か、棚卸しの差分の起点。起動できなければ理由。"""
+    棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
+    承認した版上げの幅か、棚卸しの差分の起点。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。"""
     world: World = _ctx["world"]
-    # 計画が起動する子プロセス（棚卸し・確かめ）
-    children = {stocktake.KIND: lambda: world.stocktake(main, str(told)), verify_cycle.KIND: lambda: world.verify(main, number)}
+    # 計画が起動する子プロセス（棚卸し・確かめ・課題発見）
+    children = {
+        stocktake.KIND: lambda: world.stocktake(main, str(told), ranks),
+        verify_cycle.KIND: lambda: world.verify(main, number),
+        discover.KIND: lambda: world.discover(main),
+    }
     try:
         if kind in children:
             children[kind]()

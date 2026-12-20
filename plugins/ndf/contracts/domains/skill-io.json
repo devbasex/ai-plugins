@@ -217,6 +217,18 @@
       "meaning": "Claude Code の中継（ラッパー）を入れる・外す・状態を見る"
     },
     {
+      "id": "issue-discovery",
+      "args": [
+        "(--aspect (design|bug|nonfunctional|development))?( ?--place [^ ]+)?"
+      ],
+      "ndf_settings": [
+        "mvv"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "人が打つエントリポイント。ndf discover でプロジェクトの MVV に照らして 4 つの観点（設計・不具合・非機能・開発）を調べ、根拠のそろった問題だけを起票し、起票した Issue と落とした候補を理由とともに報告する"
+    },
+    {
       "id": "layout-review",
       "args": [],
       "ndf_settings": [],

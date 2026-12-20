@@ -1,0 +1,9 @@
+{
+  "summary": "課題発見（ndf discover。#6576）の 1 回の上限: 起票の数 count（件）・秒 seconds・費用 usd。当たったら、その先の候補を「上限を超えた」で落として終える。#6304 の 1 週の起票の上限と見直しの秒にそろえた仮の値で、最初の 5 回の実測で決め直す",
+  "count": 3,
+  "seconds": 1800,
+  "usd": 5,
+  "read_by": [
+    "ndf.domains.queue.discover_run"
+  ]
+}

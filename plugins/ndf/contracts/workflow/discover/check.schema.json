@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/discover/check.schema.json",
+  "title": "課題発見の確かめる AI の回答",
+  "description": "ndf discover が調べた会話と別の会話で呼ぶ確かめる AI の、候補ごとの判定（#6576）。成り立つ・再検討条件に当たるものだけを起票する",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "verdict", "issue", "reason", "security"],
+        "properties": {
+          "index": {"type": "integer", "minimum": 0, "description": "候補の番号"},
+          "verdict": {"type": "string", "enum": ["holds", "refuted", "same", "reconsider"]},
+          "issue": {"type": ["integer", "null"], "description": "same・reconsider の相手の Issue の番号"},
+          "reason": {"type": "string", "description": "判定の根拠の 1 文"},
+          "security": {"type": "boolean", "description": "攻撃に使える弱点か"}
+        }
+      }
+    }
+  }
+}

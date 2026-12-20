@@ -228,6 +228,8 @@ class Fake:
         """棚卸しが動いている扱いにし、ほかのテストの周に棚卸しの起動を混ぜない（棚卸しは `test_queue_stocktake` が確かめる）。"""
         return True
 
+    discovering = stocktaking  # 課題発見も動いている扱いにして周に混ぜない（`test_queue_discover` が確かめる）
+
     def reopen(self, main: str, number: int) -> bool:
         if number not in self.closed:
             return False
