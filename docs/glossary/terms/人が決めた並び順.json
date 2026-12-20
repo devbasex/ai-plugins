@@ -1,0 +1,6 @@
+{
+  "term": "人が決めた並び順",
+  "context": "ndf-parallel",
+  "meaning": "人が ndf supervisor --order で番号の並びとして渡した、待機中の Issue の並び順（計画の order）。判断の AI を通さずにキューへ当てはめ、次の判断でも AI はこの Issue どうしの前後を変えない。後から --ask の要望が #番号 で挙げた Issue は要望に従う（#6624）",
+  "source": "docs/ndf/detail/queue.md"
+}

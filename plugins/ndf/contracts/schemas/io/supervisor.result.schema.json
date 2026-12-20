@@ -40,9 +40,10 @@
         "after": {"type": "integer", "description": "--wait: この番号より後の事象を返した"},
         "last_seq": {"type": "integer", "description": "--wait: 最後の事象の番号。next の --after と同じ"},
         "running": {"type": "integer", "description": "--status: 流している ndf run の数（上限と比べる数。流している棚卸しと AI のステップの ndf verify も 1 本と数える。承認待ち・止まったもの・空きを待つ続き・バージョンを出すものは数えない）。--wait: 流している Issue の数"},
-        "queued": {"type": "integer", "description": "--wait: キューの Issue の数"},
+        "queued": {"type": "integer", "description": "--wait: キューの Issue の数（確かめの Issue を含む）"},
+        "queue": {"type": "array", "items": {"type": "integer"}, "description": "--order: 渡した並び順を今のキューに当てはめた後の並び（今のキューに無い番号は入らない）"},
+        "ignored": {"type": "array", "items": {"type": "integer"}, "description": "--order: 今のキューに無いので無視した番号（渡す間に始まった・外れた Issue）"},
         "asking": {"type": "integer", "description": "--wait: 人の回答を待つ質問の数"},
-        "verify_slots": {"type": "integer", "description": "--status: 確かめのスロットの設定の値（verify.slots。上限の中で、確かめの残りがある間は ndf verify が新しい Issue より先に取る下限の数）"},
         "verifying": {"type": "integer", "description": "--status: AI のステップを流している ndf verify の数（running に含む）"},
         "verify_waiting": {"type": "integer", "description": "--status: 待つステップで止めている ndf verify の数（running に数えない）"},
         "intake": {"type": "integer", "description": "--status: オーガナイザーの受け付けで、捌くのを待つ質問の数（画面に出ていない。ndf ask list --intake で読む。#6518）"},
@@ -69,7 +70,7 @@
           "result": {"type": "string", "enum": ["running", "queued", "blocked", "locked", "stuck", "asking", "approval_held", "answered", "verifying", "continues", "waiting_on", "human_work", "repeated", "escalated", "started", "auth_stopped", "done", "released", "ndf_bug", "idle", "paused", "reflected", "refused", "discovered"], "description": "流している・キューにある・開いた blocked by が残ってキューに入らない（リポジトリごとに 20 件まで）・他のマシンが流している・止まって判断を待つ・人に問うている（承認待ちの Issue を含む）・承認を待つが PR の今の先頭が材料の先頭と同じで CI が通り衝突が無くなるまで問わない（reason に理由）・人の承認の回答を ndf run へ渡す前・確かめ待ち（ndf run が partial で終わり、閉じず流し直さない）・続きがある（ndf run が partial で終わり、残りにコードの作業がある。判断が今の優先順位で流し直す。reason に残りの件数）・本文の着手の条件が揃うのを待つ（人の作業は残っていない）・本文の着手の条件に人の作業が残る・同じ失敗が続いて流すのをやめた（name は止まった Issue）・レフェリーが決められなかった決めることか直らなかった止まりをオーガナイザーへ上げた（reason に中身。人へは直に流さない）・tmux で動かし始めた・認証が切れてそのリポジトリの判断と新しい ndf run を止めている。--wait だけの語: 終わった・バージョンを出した・NDF の不具合を起票した・流しているものが無くなった・中断が済んだ・判断が要望を反映した（wish）・断った（wish。reason に理由。待ちを終える）。stocktake は待たせている（queued）・流している（running）・終わった（done）・止まった（stuck）。discover（課題発見。#6576）は流している（running）・最後の回が終わった（done。reason に調べた所・起票・落とした数と理由の内訳）・止まった（stuck）。--wait の discovered は課題発見の回が終わった"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、着手の条件のうち揃っていないものか、人がすることと済んだことの書き方か、同じ失敗の種類か、認証が切れた理由と直し方か、--wait の事象の内容"},
           "title": {"type": ["string", "null"], "description": "--status の issue: Issue の題（metrics.repos の facts_at の時点）。まだ読めていなければ null"},
-          "position": {"type": ["integer", "null"], "description": "--status の queued と blocked: リポジトリのキューの中の並び順（1 から）。キューに入らない blocked は null"},
+          "position": {"type": ["integer", "null"], "description": "--status の queued と blocked: リポジトリのキューの中の並び順（1 から。確かめの Issue も同じ並びに入る）。キューに入らない blocked は null。ndf supervisor --order で並べ替えられる"},
           "waits": {
             "type": "array",
             "description": "--status の queued と blocked: 待っている理由のすべて。ほかの理由があれば slot は出ない",
@@ -78,7 +79,8 @@
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
-                "kind": {"enum": ["slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"], "description": "待機（順番を含む）・前工程待ち（blocked by）・すべてのアカウントが上限・認証切れ・中断中・ほかのマシンが流している"},
+                "kind": {"enum": ["slot", "blocked_by", "account_limit", "auth", "paused", "other_machine", "environment"], "description": "待機（順番を含む）・前工程待ち（blocked by）・すべてのアカウントが上限・認証切れ・中断中・ほかのマシンが流している・確かめの Issue の環境が同時に使う数（parallel）に達している"},
+                "environment": {"type": "string", "description": "environment: 同時に使う数に達している環境の名前（verify.environments）"},
                 "issues": {
                   "type": "array",
                   "description": "blocked_by: 完了を待つ相手の Issue。まだ読めていなければ空",

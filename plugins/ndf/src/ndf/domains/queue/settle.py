@@ -3,6 +3,9 @@
 どれか 1 件の失敗は判断の記録の `errors` に残し、残りを続ける。
 
 キューは回答の `queue` の順に並べ、前のキューにあって回答が外す理由（`drop`）を書かなかった Issue をその後ろに残す（#6255）。
+人が `ndf supervisor --order` で並べた Issue どうしの前後は、回答の順に当てはめ直して保つ。この判断に届いた要望が `#番号` で挙げた Issue は、
+新しい方（要望）に従うので人の並び順から外す。通常の Issue と確かめの Issue の並びが目安（3 : 2）からかたよれば、人が並べていない
+Issue を並べ直す（`queue_order`。#6624）。計画が起票した確かめの Issue は、判断の AI が回答しても閉じない。
 
 `ndf run` が本番へのマージの承認を待つ（`waiting`）Issue は、止まりとして数えず、承認の材料を添えて計画の `approvals` に置き、
 人に問う（`--status` の asking）。人が `--ask` の要望で `#番号` を挙げて回答し、判断の AI が承認か却下かを読み取ったときだけ、
@@ -46,7 +49,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import referee, wish_runs
+from ndf.domains.queue import queue_order, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
@@ -58,6 +61,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     FACTS,
+    ORDER,
     PARENTS,
     PEOPLE,
     UNBLOCK,
@@ -70,6 +74,7 @@ from ndf.domains.queue.shape import (
     put_fix_first,
     replace_row,
     repeated_issues,
+    verify_filed,
     waiting_issues,
 )
 from ndf.domains.run import approval_text, destination, halt, on_github
@@ -314,6 +319,16 @@ def _settle_repeated(
     return repeated
 
 
+def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
+    """判断のキュー `queue` に、人が並べた Issue どうしの前後を当てはめ直し、通常の Issue と確かめの Issue のかたよりを直したキュー（#6624）。
+    この判断に届いた要望が挙げた Issue は、人の並び順から外す（後から頼んだ方に従う）。"""
+    named = _named(wishes)
+    pinned = [n for n in entry.setdefault(ORDER, []) if n not in named and n in queue]  # 前の形の計画の途中の周には項目が無い
+    queue = queue_order.balance(queue_order.apply_order(queue, pinned), verify_filed(entry), set(pinned))
+    entry[ORDER] = pinned
+    return queue
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -339,7 +354,8 @@ def settle_answer(
     _wait_for_people(world, main, entry, answer, wishes, errors)
     people = set(entry[PEOPLE])
     waiting = waiting_issues(entry) | people  # 条件待ちの Issue はもう一度問わず流さない（#6330）
-    untouched = running | verifying | outside | approving | (people - _named(wishes))  # 人の作業を待つ Issue は、人が挙げたときだけ閉じる
+    # 人の作業を待つ Issue は、人が挙げたときだけ閉じる。計画が起票した確かめの Issue は閉じない（#6624）
+    untouched = running | verifying | outside | approving | (people - _named(wishes)) | verify_filed(entry)
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
     asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）
@@ -357,7 +373,7 @@ def settle_answer(
     never = running | closed | asked | verifying | repeated | approving | outside | parents | waiting
     kept = never | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
-    queue = _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors)
+    queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)
     at_release = _approved_at_release(judged)
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, at_release, errors)

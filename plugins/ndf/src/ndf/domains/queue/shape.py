@@ -89,6 +89,10 @@ UNJUDGED = "unjudged"
 STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_last", "stocktake_since"
 # 計画のリポジトリの、確かめのサイクル（`verify_cycle`。#6386）の項目: 設定の値・確かめの Issue・仕分け・切り出した Issue。無ければ None
 VERIFY = "verify_cycle"
+# 確かめの Issue の状態のうち、流すのを待つ（キューで待機する）もの（`verify_cycle.QUEUED`。#6624）
+VERIFY_FILED = "filed"
+# 計画のリポジトリの、人が `ndf supervisor --order` で決めた待機中の並び順の項目。判断の AI はこの Issue どうしの前後を変えない（`queue_order`。#6624）
+ORDER = "order"
 # レフェリーがオーガナイザーへ上げたもの（決められなかった `decide:` の行・直らなかった止まり）と、止まりごとに捌いた回数（`referee`。#6488）
 ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
 # 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
@@ -142,7 +146,8 @@ def new_entry() -> dict[str, Any]:
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
     課題発見が起票した Issue（`discover`。#6576）。
     `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
-    `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。"""
+    `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。
+    `order` は人が決めた待機中の並び順（#6624）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -153,7 +158,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [],
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [],
     }  # fmt: skip
 
 
@@ -263,7 +268,13 @@ def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
     人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。"""
     if entry.get(SCOPE) is None and (AUTHORS not in entry or entry[AUTHORS] == ALL):  # 前の形の計画の途中の周には項目が無い
         return set()
-    return set(numbers) - {*entry[INSIDE], *named_in_plan(entry), fix_of(entry)}
+    return set(numbers) - {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry)}
+
+
+def verify_filed(entry: Mapping[str, Any]) -> set[int]:
+    """キューで待機する確かめの Issue（計画が起票したので、流してよい範囲に関わらず流す。#6624）。"""
+    got = entry.get(VERIFY)  # 前の形の計画の途中の周には項目が無い
+    return {run["issue"] for run in got["runs"] if run["state"] == VERIFY_FILED} if got else set()
 
 
 def put_fix_first(entry: dict[str, Any]) -> None:
