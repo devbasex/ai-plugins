@@ -262,6 +262,21 @@ def test_調べる_AI_が失敗しても_ほかの観点を続ける(tmp_path: P
     assert len(outside.filed) == 1 and "設計 × src を調べられない: 回答が無い" in got["metrics"]["discover"]["errors"]
 
 
+def test_GitHub_の_Issue_を読めなければ調べる_AI_を呼ばずに止まり_起票の無かった回として記録を進める(tmp_path: Path) -> None:
+    class Unreadable(Outside):
+        def marked(self) -> list[dict[str, Any]]:
+            raise github.GitHubError("HTTP 401")
+
+    outside = Unreadable({"design": [cand()]})
+    got = run(tmp_path, outside, ["design"], by="plan")
+    assert outside.looked == [] and outside.checked == [] and outside.filed == []  # 費用の掛かる AI を呼ばない
+    body = got["metrics"]["discover"]
+    assert body["errors"] == ["GitHub の Issue を読めないので調べない（GitHubError: HTTP 401）"] and body["usd"] == 0
+    assert "止まった所: GitHub の Issue を読めない" in got["summary"]
+    saved = dr.read_discover_record(tmp_path)
+    assert (saved["empty"], saved["turn"], saved["places"]) == (1, 0, {}) and saved["at"]  # 間隔は延び、観点の順と場所は進めない
+
+
 # --- 回の記録（呼ぶ時期の材料） ----------------------------------
 
 

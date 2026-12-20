@@ -290,6 +290,8 @@ class Turn:
     looked: list[dict[str, Any]] = field(default_factory=list)
     checked: int = 0  # 確かめる AI が判定した候補の数
     held: int = 0  # そのうち成り立った（落とさなかった）数
+    filed: list[int] = field(default_factory=list)  # 起票した番号
+    private: int = 0  # 非公開で残した数
 
     def drop(self, candidate: Mapping[str, Any], reason: str) -> None:
         self.dropped.append({"aspect": candidate["aspect"], "title": candidate["title"], "reason": reason})
@@ -297,16 +299,36 @@ class Turn:
 
 def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Optional[str], by: str, budget: Budget) -> dict[str, Any]:
     """`aspects` の観点で 1 回調べて起票し、結果 JSON を返す。`place` は人が絞った場所（無ければ観点ごとに差分の最も大きい場所）、
-    `by` は呼び手（`human` か `plan`）。回の記録を更新する（人の呼び出しでも前回の時刻は進む）。"""
+    `by` は呼び手（`human` か `plan`）。回の記録を更新する（人の呼び出しでも前回の時刻は進む）。
+    GitHub の目印は調べる AI を呼ぶ前に読み、読めなければ AI を呼ばずに、起票の無かった回として記録を進める（観点の順は進めない）。"""
     record = read_discover_record(folder)
     turn = Turn(budget)
+    unread = _unread_marks(outside)
+    if unread is not None:
+        turn.errors.append(unread)
+        return _end_turn(folder, record, turn, by, advance=False)
     candidates = _look_all(outside, record, aspects, place, turn)
     kept = _screen(outside, candidates, turn)
     passed = _verify_candidates(outside, kept, turn)
-    filed, private = _file(outside, passed, turn)
+    turn.filed, turn.private = _file(outside, passed, turn)
+    return _end_turn(folder, record, turn, by, advance=by == "plan")
+
+
+def _unread_marks(outside: Outside) -> Optional[str]:
+    """開いた Issue と「やらない」で閉じた Issue の目印を読む（費用が掛からないので AI より先に）。読めなければその理由。"""
+    try:
+        outside.marked()
+    except (github.GitHubError, GitError, OSError) as exc:  # 外部コマンド: 読めない回は AI を呼ばずに errors へ残して終える
+        return f"GitHub の Issue を読めないので調べない（{type(exc).__name__}: {exc}）"
+    return None
+
+
+def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, advance: bool) -> dict[str, Any]:
+    """回の記録を更新して保存し、結果 JSON を返す。`advance` なら計画の観点の順を進める。"""
+    budget, filed, private = turn.budget, turn.filed, turn.private
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     record.update(at=now, by=by, empty=0 if filed or private else int(record["empty"]) + 1)
-    if by == "plan":
+    if advance:
         record["turn"] = int(record["turn"]) + 1
     for row in turn.looked:
         record["places"][f"{row['aspect']}:{row['place']}"] = {"commit": row["commit"], "at": now}
