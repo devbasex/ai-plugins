@@ -47,6 +47,7 @@ class Fake(Outside):
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
         self.required: Optional[str] = None  # Issue の承認の前にマージしない指定の出どころ。無ければ None（#6300・#6359）
+        self.notes: list[tuple[int, str, str]] = []  # 本文に書いた ndf run からの知らせ（#6587）
         self.drafts: list[tuple[int, bool]] = []  # PR を下書きにした（True）・外した（False）順
         self.draft = False  # PR が今、下書きか（#6361）
         self.marked = False  # PR に ndf run が下書きにしたマーカー（ラベル）があるか（#6395）
@@ -115,6 +116,9 @@ class Fake(Outside):
 
     def approval_required(self, number: int) -> Optional[str]:
         return self.required
+
+    def note_in_issue(self, number: int, heading: str, text: str) -> None:
+        self.notes.append((number, heading, text))
 
     def set_draft(self, pr: int, draft: bool) -> None:
         self.drafts.append((pr, draft))

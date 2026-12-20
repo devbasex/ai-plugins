@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 from strategy_fixture import section
-from ndf.domains.run import advance, flow, issues
+from ndf.domains.run import advance, approval_text, flow, gate, issues, start_conditions
 from ndf.domains.run import cli as run_cli
+from ndf.domains.run.outside import Outside
 
 from .conftest import git
 from .test_run import Fake, Hub, _with_phase, run_with_mode
@@ -261,6 +262,50 @@ def test_承認を版上げの_PR_で取るリポジトリでは_base_への工�
     data = run_with_mode(repo, outside)
     assert (data["status"], data["base"]) == ("done", "develop")
     assert "approval" not in data and outside.drafts == [] and "merge" in outside.calls
+    assert outside.notes == []  # 本文の文は読み違えがあるので、Issue には書かない（#6587）
+
+
+def test_承認を版上げの_PR_で取るリポジトリで人がラベルを付けたら_効かないことと理由を出力と_Issue_に_1_行で出す(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _develop_base(repo)
+    outside = Fake(repo)
+    outside.required = LABELED
+    assert run_with_mode(repo, outside)["status"] == "done"
+    ((number, heading, text),) = outside.notes
+    assert (number, heading) == (7, gate.UNHEEDED_HEADING) and "\n" not in text
+    assert LABELED in text and "効かない" in text and "承認を版上げの PR で取る設定" in text and "develop" in text
+    assert f"#7 {text}\n" in capsys.readouterr().err
+    assert approval_text.asking_line(f"{heading}\n\n{text}", 7) is None  # 知らせを次の実行が指定と読まない
+
+
+def test_効かないラベルの知らせを_Issue_に書けなくてもマージする(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(number: int, heading: str, text: str) -> None:
+        raise RuntimeError("届かない")
+
+    _develop_base(repo)
+    outside = Fake(repo)
+    outside.required = LABELED
+    monkeypatch.setattr(outside, "note_in_issue", broken)
+    assert run_with_mode(repo, outside)["status"] == "done"
+
+
+def test_Issue_への知らせは同じ中身なら書き直さず_違えば同じ章を置き換える(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bodies, sent = {7: "本文"}, []
+
+    class Tracker:
+        def body(self, number: int) -> str:
+            return bodies[number]
+
+        def put_in_body(self, number: int, heading: str, section: str) -> None:
+            sent.append(section)
+            bodies[number] = start_conditions.put_section(bodies[number], section, heading)
+
+    monkeypatch.setattr(Outside, "tracker", lambda self: Tracker())
+    outside = Outside(repo, "o/r", "Read")
+    for text in ("一", "一", "二"):
+        outside.note_in_issue(7, gate.UNHEEDED_HEADING, text)
+    assert len(sent) == 2 and bodies[7] == f"本文\n\n{gate.UNHEEDED_HEADING}\n\n二\n"
 
 
 def test_本番でないブランチへのマージの承認の材料は_マージ先を書き_本番へのマージと書かない(repo: Path) -> None:

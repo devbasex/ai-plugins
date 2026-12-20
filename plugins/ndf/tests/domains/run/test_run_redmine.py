@@ -10,6 +10,7 @@ import fake_redmine
 import pytest
 from ndf.adapters import redmine, run_log
 from ndf.domains import tickets
+from ndf.domains.run import criteria_marks, design_gate
 from ndf.domains.run.outside import Outside
 from ndf.domains.tickets import context_of, read
 
@@ -100,3 +101,13 @@ def test_承認の前にマージしないマーカーは_説明のマーカー�
     assert not tracker.approval_required(7)
     tracker.require_approval(7)
     assert tracker.approval_required(7)
+
+
+def test_受け入れ条件の行は_人の文を書き換えずに_NDF_のまとまりへ足し_条件として読める(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, _fake = redmine_repo
+    tracker = RedmineFake(repo).tracker()
+    before = tracker.body(7)
+    tracker.add_criterion(7, design_gate.CRITERION)
+    assert tracker.body(7).startswith(before.rstrip()) and criteria_marks.has_design(tracker.body(7))

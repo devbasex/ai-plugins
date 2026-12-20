@@ -55,6 +55,20 @@ def _names_other(line: str, number: int) -> bool:
     return any(int(a or b) != number for a, b in _NUMBERS.findall(line))
 
 
+def without_asks(text: str, number: int) -> str:
+    """`text` から、Issue `number` の承認の前にマージしないと求める文を除いた文。求めが無ければそのまま（#6587）。"""
+    if asking_line(text, number) is None:
+        return text
+    kept = []
+    for line in _SOFT_BREAK.sub(" ", text.replace("\r\n", "\n")).split("\n"):
+        if asking_line(line, number) is not None:
+            line = "".join(s for s in re.split(r"(?<=。)", line) if asking_line(s, number) is None)
+            if not line.strip() or asking_line(line, number) is not None:  # 文の境をまたぐ求めは、行ごと除く
+                continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
 def asking_line(body: Optional[str], number: int) -> Optional[str]:
     """Issue `number` の本文 `body` のうち、承認の前にマージしないことを求めている行（前後の空白を除く）。求めが無いか本文が無ければ None。
     別の番号を名指しした行は当てず、打ち消しの文があればそれより前の求めを当てない（#6390）。"""
