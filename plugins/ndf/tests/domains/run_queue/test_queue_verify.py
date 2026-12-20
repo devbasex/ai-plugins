@@ -203,6 +203,16 @@ def test_通らなかった条件は不具合の_Issue_を起票し_元の_Issue
     assert not sc.read_conditions(issues.bodies[103])[0]["checked"] and 103 not in issues.closed
 
 
+def test_通らなかった条件の不具合が閉じていれば_また通らなかったときは新しい不具合を起票する() -> None:
+    issues = Issues({103: _body(SCREEN)})
+    rows = [{"issue": 103, "text": SCREEN}]
+    answer = [_answer(SCREEN, "failed", evidence="件数の欄が空", reason="件数が出ない")]
+    first = verify_results.write_answers(issues, rows, answer, CONTEXT, lambda p: True)[0]["filed"]
+    issues.closed.add(int(first.rsplit("/", 1)[1]))  # 不具合を直して閉じた
+    again = verify_results.write_answers(issues, rows, answer, CONTEXT, lambda p: True)[0]["filed"]
+    assert again != first and len(issues.filed) == 2
+
+
 def test_検証困難は行を外して元の_Issue_を閉じ_起きたことを検知する_Issue_を切り出す() -> None:
     long = "check: trial-session: 24 時間触らずに置いた後、再ログインを求めることを見る"
     issues = Issues({104: _body(long)})

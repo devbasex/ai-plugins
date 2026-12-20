@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import plan, scope, shape, starts, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
+from ndf.domains.queue import plan, scope, shape, starts, status, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
 from ndf.domains.run import record
 from ndf.domains.run.ai import Failed
 from ndf.domains.run import start_conditions as sc
@@ -219,6 +219,22 @@ def test_確かめられなかった行は_verify_retry_の秒が過ぎるまで
     }
     verify_cycle.observe_verify(world, MAIN, entry)
     assert world.of("file_verify") == [] and verify_cycle.verify_of(entry)["runs"] == []
+
+
+def test_計画に残る閉じた確かめの_Issue_はキューと待機中から外れ_その行は新しい確かめの_Issue_で確かめる() -> None:
+    world = Verifying()
+    entry = _entry([_run(1230, "trial-session"), _run(1231, "staging-screen")], queue=[1230, 1231, 5])
+    entry[shape.WAITS] = [{"issue": 101, "updated_at": "t", "progress": None, "awaiting": sc.read_conditions(_body(RESTART))}]
+    for c in entry[shape.WAITS][0]["awaiting"]:
+        c["met"] = False
+    entry[shape.VERIFY]["runs"][0]["rows"] = verify_plan.checkable_rows(entry[shape.WAITS])  # 前の計画が閉じた Issue に入れた行
+    world.closed = {1230}
+    verify_cycle.observe_verify(world, MAIN, entry)
+    runs = verify_cycle.verify_of(entry)["runs"]
+    assert [c[1:3] for c in world.of("file_verify")] == [("trial-session", (101,))] and world.of("extend_verify") == []
+    assert [(r["issue"], r["state"]) for r in runs] == [(1231, verify_cycle.QUEUED), (201, verify_cycle.QUEUED)]  # 開いた #1231 は残る
+    queued = [i["name"] for i in status._repo_items(MAIN, entry, []) if i["result"] == "queued"]
+    assert entry["queue"] == [1231, 5, 201] and "#1230" not in queued and "#201" in queued
 
 
 # --- check: だけが残っていた Issue は ndf run で流し直さない ---
