@@ -31,14 +31,17 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVED,
     BASE_RED,
+    CI_WAITING,
     FAILED,
     PATROL,
     RELEASE_HELD,
     RELEASE_RETRY,
     RELEASE_RUN,
     RUNNING,
+    SLOT_WANTED,
     START,
     WAITING,
+    ci_waiting,
     drop_number,
     drop_row,
     fix_of,
@@ -60,11 +63,23 @@ FOREIGN = "queue.foreign"
 APPROVE, REJECT = "approve", "reject"
 # 人が承認した版上げの PR の続きを起動する種類（`ndf run --release <幅> --approve`。#6010）
 APPROVE_RELEASE = "approve_release"
-# 計画が起動する子プロセスの種類 → 起動の結果を計画へ写す口（棚卸し #6439・確かめ #6386）
+# マージの前に落ちて AI の工程へ戻る `ndf run` に、返したスロットを渡す種類（プロセスは動いたままなので起動しない。#6641）
+GIVE_SLOT = "give_slot"
+
+
+def _settle_slot(state: dict[str, Any], main: str, number: int, failed: Optional[str]) -> None:
+    """スロットを渡した結果を計画へ写す。渡せなければ、求めたまま残して次の周で渡し直す（#6641）。"""
+    if failed is None:
+        for key in (CI_WAITING, SLOT_WANTED):
+            drop_number(state["repos"][main], key, number)
+
+
+# 計画が起動する子プロセスとスロットの渡しの種類 → 起動の結果を計画へ写す口（棚卸し #6439・確かめ #6386）
 _CHILDREN: dict[str, Callable[[dict[str, Any], str, int, Optional[str]], None]] = {
     stocktake.KIND: lambda state, main, _number, failed: stocktake.settle_launch(state, main, failed),
     discover.KIND: lambda state, main, _number, failed: discover.settle_discover_launch(state, main, failed),
     verify_cycle.KIND: verify_cycle.settle_verify_launch,
+    GIVE_SLOT: _settle_slot,
 }
 
 
@@ -84,7 +99,10 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     待たせている棚卸し（`stocktake`）は、続きの後・キューの前に、空きがあるときだけ 1 本として起動する（#6439）。
     課題発見（`discover`）は、キューの新しい Issue を起動して残った空きで、時期が来たときだけ 1 本として起動する（#6576）。
     待ち終わった `ndf verify` の続きは、棚卸しの後・キューの前に起動する（#6386）。流すのを待つ確かめの Issue はキューに入り、
-    キューの順に 1 件ずつ `ndf verify` として起動する。確かめのための別枠と下限は持たず、同じ環境は `parallel` を超えない（#6624）。"""
+    キューの順に 1 件ずつ `ndf verify` として起動する。確かめのための別枠と下限は持たず、同じ環境は `parallel` を超えない（#6624）。
+
+    マージを待つ `ndf run` はスロットを返しているので数えない。AI の工程へ戻るためにスロットを求めたものには、どの起動より先に渡す。
+    待つものが増え続けないよう、キューからは、流している数とマージを待つ数の合計が上限の 2 倍に達するまでだけ始める（#6641）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -93,6 +111,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     free = limit - slots_used(state)
     # 認証が切れたリポジトリは始めない
     ready = {main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")}
+    out += [(main, number, GIVE_SLOT) for main, entry in ready.items() for number in _slot_wanted(entry)][: max(free, 0)]
+    given = len(out)
+    free -= given
     resumed_verify = {main: [] for main in ready}  # この周に起動する ndf verify の続き（環境の parallel に数える）
     for main, entry in ready.items():
         resumed = _resumed_starts(entry, free)
@@ -108,6 +129,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             verified = resumed_verify[main] = verify_cycle.resumes(entry, free)
             out += [(main, number, verify_cycle.KIND) for number in verified]
             free -= len(verified)
+    free = min(free, limit + free - (ci_waiting(state) - given))  # 流している数とマージを待つ数の合計は、上限の 2 倍まで（#6641）
     queued = _queued_starts(state, world, ready, free, resumed_verify)
     free -= len(queued)
     for main, entry in ready.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
@@ -115,6 +137,11 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             queued.append((main, 0, discover.KIND))
             free -= 1
     return out + queued
+
+
+def _slot_wanted(entry: Mapping[str, Any]) -> list[int]:
+    """スロットを求めている `ndf run` の Issue（#6641）。"""
+    return list(entry[SLOT_WANTED]) if SLOT_WANTED in entry else []  # 前の形の計画の途中の周には項目が無い
 
 
 def _queued_starts(
@@ -220,7 +247,7 @@ def answer_reason(entry: Mapping[str, Any], number: int) -> Optional[str]:
 
 def settle_start(state: dict[str, Any], main: str, number: int, kind: str, failed: Optional[str]) -> dict[str, Any]:
     """起動の結果を計画へ写す（耐久ステップの出力から決まるので、回復でも同じ計画になる）。"""
-    if kind in _CHILDREN:  # 計画が起動する子プロセス（棚卸し・確かめ）
+    if kind in _CHILDREN:  # 計画が起動する子プロセス（棚卸し・確かめ）とスロットの渡し
         _CHILDREN[kind](state, main, number, failed)
         return state
     entry = state["repos"][main]

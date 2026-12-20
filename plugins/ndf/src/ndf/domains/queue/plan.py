@@ -82,7 +82,7 @@ from ndf.domains.queue.shape import (
     new_entry,
     release_state,
 )
-from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, REJECT, answer_reason, plan_starts, settle_start
+from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start
 from ndf.domains.relay import queue_window
 from ndf.domains.run import on_github, record, talks
 from ndf.domains.run.spend import Spend
@@ -466,14 +466,15 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 @durable.step
 def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None, ranks: Sequence[int] = ()) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
-    棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
+    スロットを求めた `ndf run` ならスロットを渡すだけ。#6641。棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
     承認した版上げの幅か、棚卸しの差分の起点。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。"""
     world: World = _ctx["world"]
-    # 計画が起動する子プロセス（棚卸し・確かめ・課題発見）
+    # 計画が起動する子プロセス（棚卸し・確かめ・課題発見）と、スロットの渡し
     children = {
         stocktake.KIND: lambda: world.stocktake(main, str(told), ranks),
         verify_cycle.KIND: lambda: world.verify(main, number),
         discover.KIND: lambda: world.discover(main),
+        GIVE_SLOT: lambda: world.give_slot(main, number),
     }
     try:
         if kind in children:

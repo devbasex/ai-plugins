@@ -5,6 +5,7 @@
 記録が古いままなら待っているのでなく固まっている（#6424）。記録を進めるプロセスが落ちたと読める（`lost`）記録でも、計画が起動した
 `ndf run` が動いていれば、起動し直した後に工程を 1 つも記録していないので、同じく固まっているとみなす（#6424）。
 工程の子がテストのスロットを待つ間（`test_waits`）は、子が待っていることをマーカーが示すので、止まりとしない（#6374）。
+返したスロットを取り直すのを待つ間（`queue_slot`）も、渡すのは計画なので止まりとしない（#6641）。
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import Any, Callable, Optional
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
 from ndf.domains.queue.shape import CHECK_MISSING, NEWER_VERSION, STALLED
-from ndf.domains.run import flow, report, stops, test_waits
+from ndf.domains.run import flow, queue_slot, report, stops, test_waits
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
 STALL = "queue.stall"
@@ -32,7 +33,7 @@ def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False) -
     """進み具合の 1 行（`report.status_row`）が、動いているのに記録が `queue.stall` の秒より長く変わっていなければ、固まっている理由。
     `alive` は計画が起動した `ndf run` が動いているかで、真なら落ちたと読める（`lost`）行も見る。ほかは None。"""
     looked = (flow.RUNNING, report.LOST) if alive else (flow.RUNNING,)
-    if row["result"] not in looked or not row.get("updated_at") or _waits_test_slot(row):
+    if row["result"] not in looked or not row.get("updated_at") or _waits_slot(row):
         return None
     idle = (now - datetime.fromisoformat(row["updated_at"])).total_seconds()
     limit = limits.seconds(STALL)
@@ -44,10 +45,10 @@ def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False) -
     )
 
 
-def _waits_test_slot(row: Mapping[str, Any]) -> bool:
-    """工程の子がテストのスロットを待っているか（`test_waits`）。"""
+def _waits_slot(row: Mapping[str, Any]) -> bool:
+    """工程の子がテストのスロットを待っているか（`test_waits`）、`ndf supervisor` のスロットを取り直すのを待っているか（`queue_slot`）。"""
     waiting = row.get("waiting")
-    return isinstance(waiting, Mapping) and waiting.get("kind") == test_waits.KIND
+    return isinstance(waiting, Mapping) and waiting.get("kind") in (test_waits.KIND, queue_slot.KIND)
 
 
 def confirmed_faults(rows: Sequence[Mapping[str, Any]], notes: Mapping[int, Mapping[str, Any]]) -> dict[int, Mapping[str, Any]]:

@@ -85,7 +85,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, release,
+    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, queue_slot, release,
     report, skill_files, start_conditions, stop, stops, talk_form_decide, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
@@ -685,12 +685,27 @@ class World:
         # AI のアカウントは ndf run が起動するたびに登録簿から選ぶ（#5857）
         proc = self._procs[(main, key)] = subprocess.Popen(
             child_command.ndf_command(*command, *args), cwd=main, start_new_session=True,
-            stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+            stdin=subprocess.DEVNULL, stdout=out, stderr=err, env={**os.environ, queue_slot.ENV: "1"},
         )  # fmt: skip
         release_run.note_started(self._run_folder(main), proc.pid, _started_name(key))
 
+    def _start_issue(self, main: str, number: int, *args: str) -> None:
+        """Issue の `ndf run` を、スロットを使っているとして起動する（#6641）。"""
+        if not self._alive(main, number):
+            self.give_slot(main, number)
+        self._start(main, number, str(number), *args)
+
+    def give_slot(self, main: str, number: int) -> None:
+        """Issue `number` の `ndf run` にスロットを渡す。"""
+        queue_slot.hold_slot(self._run_folder(main), number)
+
+    def run_slots(self, main: str, numbers: Sequence[int]) -> dict[int, Optional[str]]:
+        """流している `numbers` の、スロットの状態（`queue_slot`。#6641）。"""
+        folder = self._run_folder(main) if numbers else Path()
+        return {n: queue_slot.slot_state(folder, n) for n in numbers}
+
     def launch(self, main: str, number: int) -> None:
-        self._start(main, number, str(number))
+        self._start_issue(main, number)
 
     def approval(self, main: str, number: int) -> dict[str, Any]:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
@@ -731,7 +746,7 @@ class World:
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
-        self._start(main, number, str(number), *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
+        self._start_issue(main, number, *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
 
     def release(self, main: str, level: str, approve: bool = False) -> None:
         """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""

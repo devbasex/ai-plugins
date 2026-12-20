@@ -141,10 +141,10 @@
           },
           "waiting": {
             "type": "object",
-            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。kind が test_slot なら、工程の子（AI か検査）のテストがテストのスロットを待っている（issues は空。reason は「テストのスロットの待機」）。reason に相手と待った分を書く。待っている間は ndf supervisor が止まりとみなさない",
+            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。kind が test_slot なら、工程の子（AI か検査）のテストがテストのスロットを待っている（issues は空。reason は「テストのスロットの待機」）。kind が queue_slot なら、マージの前に落ちて AI の工程へ戻るために、ndf supervisor のスロットが空くのを待っている（issues は空）。reason に相手と待った分を書く。待っている間は ndf supervisor が止まりとみなさない",
             "required": ["kind", "issues", "since"],
             "properties": {
-              "kind": {"enum": ["turn", "base", "test_slot"]},
+              "kind": {"enum": ["turn", "base", "test_slot", "queue_slot"]},
               "issues": {"type": "array", "items": {"type": "integer"}},
               "since": {"type": "string", "description": "待ち始めた時刻（UTC の ISO 8601）"},
               "reason": {"type": "string", "description": "kind が base のとき: マージを止めている理由"}
