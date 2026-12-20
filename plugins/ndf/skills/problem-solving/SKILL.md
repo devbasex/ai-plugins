@@ -39,6 +39,9 @@ description: "Fix bugs and data inconsistencies upstream at the root cause, and 
 上流で直すことと、この変更で直すことは別である。上流の原因は、別のリポジトリにあることもある
 （起票するときの起票先の決め方は Skill `out-of-scope` が持つ）。
 
+言語・依存・ツールの新しいバージョンで落ちる不具合は、古いバージョンへの固定を既定の直しにせず、最新に上げる案を先に調べる。
+順序と固定の記録は [references/version-upgrades.md](references/version-upgrades.md) にある。
+
 ### 再現テストを先に書く（必須）
 
 **修正の前に、不具合を再現する失敗テストを追加する。** 再現できないまま修正すると、
@@ -202,6 +205,7 @@ SQLクエリ結果をそのまま貼り、「コードを読んだ推測」と�
 ## 関連スキル
 
 - [references/negative-claims.md](references/negative-claims.md) — 否定的な結論に添える証跡と、調査結果のテンプレート
+- [references/version-upgrades.md](references/version-upgrades.md) — 新しいバージョンで落ちる不具合の直し方と、バージョンの固定の記録
 - `ndf-policies` — 複数ブランチへの修正適用戦略（ブランチ運用の原則と [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md)）
 - `logging-guidelines` — ログ設計（原因特定を容易にする）
 - `out-of-scope` — 根本原因が今回の範囲の外にあったときの起票と、起票先のリポジトリの判断
