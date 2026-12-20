@@ -273,3 +273,34 @@ def test_棚卸しの指示は理由と要約を設定の言語で書かせる()
 
     prompt = contracts.load_text(stocktake_run.PROMPT)
     assert "`reason` と `summary` は、設定の言語（Claude Code の設定の `language`" in prompt
+
+
+# --- 失敗した棚卸しの出し方（#6633） ----------------------------------
+# 棚卸しの失敗も、次の棚卸しが終わるまで `STOCKTAKE_LAST` に残り、前は止まり（stuck）として出続けた。次の棚卸しは新しいバージョンか
+# 間隔の後にしか流れないので、課題発見と同じく、続けて決めた回数失敗するまでは流し直すとして出し、前のバージョンの失敗は出さない。
+
+
+def _failed_stocktake(times: int) -> dict[str, Any]:
+    world = Stocktaking()
+    world.result = {**DONE, "pending": [], "error": "棚卸しが結果を出さずに終わった"}
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    for _ in range(times):
+        entry[shape.STOCKTAKE_RUN] = {"state": shape.RUNNING, "since": "v1.0.0", "why": "版上げ"}
+        stocktake.observe(world, state, MAIN, entry)
+    return entry
+
+
+@pytest.mark.parametrize(("times", "shown"), [(1, shape.RETRYING), (shape.RETRY_LIMIT, "stuck")])
+def test_棚卸しの失敗は続けて決めた回数失敗するまで流し直すとして出す(monkeypatch: pytest.MonkeyPatch, times: int, shown: str) -> None:
+    monkeypatch.setattr(stocktake.upgrade, "OWN_VERSION", "12.4.30")
+    (item,) = stocktake.status_items(MAIN, _failed_stocktake(times))
+    assert item["result"] == shown
+    assert "結果を出さずに終わった" in item["reason"]
+
+
+def test_前のバージョンで失敗した棚卸しは出さない(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stocktake.upgrade, "OWN_VERSION", "12.4.28")
+    entry = _failed_stocktake(shape.RETRY_LIMIT)
+    monkeypatch.setattr(stocktake.upgrade, "OWN_VERSION", "12.4.30")
+    assert stocktake.status_items(MAIN, entry) == []

@@ -30,7 +30,19 @@ from ndf.core import settings
 from ndf.domains.queue import events, referee
 from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
 from ndf.domains.queue.stocktake_run import SINCE, empty_result
-from ndf.domains.queue.shape import DISCOVER_RANKS, RUNNING, STOCKTAKE_LAST, STOCKTAKE_RUN, STOCKTAKE_SINCE, stocktaking
+from ndf.domains.queue.shape import (
+    DISCOVER_RANKS,
+    RETRYING,
+    RUNNING,
+    STOCKTAKE_LAST,
+    STOCKTAKE_RUN,
+    STOCKTAKE_SINCE,
+    last_result,
+    retry_text,
+    stocktaking,
+    tried,
+)
+from ndf.domains.run import upgrade
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -81,7 +93,11 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
         return
     got = world.stocktake_result(main)
     entry[STOCKTAKE_RUN] = None
-    entry[STOCKTAKE_LAST] = {"at": now.isoformat(timespec="seconds"), **got}
+    entry[STOCKTAKE_LAST] = {
+        "at": now.isoformat(timespec="seconds"),
+        **got,
+        **tried(entry.get(STOCKTAKE_LAST), got["error"], upgrade.OWN_VERSION),
+    }
     events.note_stocktake(state, main, got["error"] is None, _depth_names(got), result_text(got), counts(got))
     failed = []
     for row in got["pending"]:
@@ -137,7 +153,8 @@ def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> No
         return
     entry[STOCKTAKE_RUN] = None
     got = {**empty_result(run[SINCE]), "error": f"棚卸しを起動できない: {failed}"}
-    entry[STOCKTAKE_LAST] = {**got, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    entry[STOCKTAKE_LAST] = {**got, "at": at, **tried(entry.get(STOCKTAKE_LAST), got["error"], upgrade.OWN_VERSION)}
     events.note_stocktake(state, main, False, _depth_names(got), result_text(got), counts(got))
 
 
@@ -162,12 +179,14 @@ def pending_text(row: Mapping[str, Any]) -> str:
 
 
 def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`--status` の棚卸しの項目: 待たせている・流している棚卸しと、最後に終わった棚卸しの結果。"""
+    """`--status` の棚卸しの項目: 待たせている・流している棚卸しと、最後に終わった棚卸しの結果。失敗した棚卸しは課題発見と同じく、
+    続けて決めた回数失敗するまで次の時期に流し直す（`RETRYING`）として出し、前のバージョンで起きた失敗は出さない（#6633）。"""
     items = []
     if (run := entry.get(STOCKTAKE_RUN)) is not None:
         shown = "running" if run["state"] == RUNNING else "queued"
         items.append({"kind": KIND, "name": "diff", "repo": main, "result": shown, "reason": run["why"]})
-    if (last := entry.get(STOCKTAKE_LAST)) is not None:
-        shown = "done" if last["error"] is None else "stuck"
-        items.append({"kind": KIND, "name": _depth_names(last), "repo": main, "result": shown, "reason": result_text(last), **counts(last)})
+    if (last := entry.get(STOCKTAKE_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:
+        said = result_text(last)
+        reason = retry_text(last, "次の時期（新しいバージョンか間隔の後）に棚卸しを", said) if shown == RETRYING else said
+        items.append({"kind": KIND, "name": _depth_names(last), "repo": main, "result": shown, "reason": reason, **counts(last)})
     return items
