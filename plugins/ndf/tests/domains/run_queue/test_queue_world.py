@@ -444,7 +444,7 @@ def test_アカウントの使用率は登録簿の取得の記録から上限�
     assert world_mod.World(1).usage() == []  # 登録簿にアカウントが無ければ絞らない
     register(tmp_path, "work1", "work2", "work3")
     put_usage(tmp_path, "work1", 100)  # 1 時間後に解ける 5 時間の窓が上限
-    put_usage(tmp_path, "work2", 99)  # ndf run の呼び出しの見込みの量が残りに入らない
+    put_usage(tmp_path, "work2", 95)  # 上限とみなす値（98%）の手前だが、ndf run の呼び出しの見込みの量が残りに入らない
     put_usage(tmp_path, "work3", 10)
     rows = {r["name"]: r for r in world_mod.World(1).usage()}
     assert (rows["work1"]["limited"], rows["work2"]["limited"], rows["work3"]["limited"]) == (True, False, False)
