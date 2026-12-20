@@ -1,0 +1,284 @@
+"""会話を切り替えずに引継ぎ文書を書かせ、終わりを待つ口（`ndf relay handoff`。#6609）。
+
+ラッパーの側（区切りで同じ会話へ入力する）は見回りの `patrol` で、待つ側（頼む・進み・結果）は `ndf relay handoff` を打って確かめる。
+待つ側の時計と眠りは偽物に替え、眠るたびに「ラッパーと会話」の代わりの手を進める（本物の時間を待たない）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+import pytest
+from ndf import identity
+from ndf.checks import spec_model
+from ndf.domains.relay import cli, cli_handoff, handoff_ask, hub, registry, wrapper
+
+NOW = 1_795_000_000.0
+WAIT = 120.0
+ITEM_KEYS = {"name", "role", "state", "done", "handoff", "updated_at", "reason"}
+
+
+def _stamp(at: float) -> str:
+    return datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _append(path: Path, *rows: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _reply(at: float, stop: Optional[str] = "end_turn", content: Optional[list] = None) -> dict:
+    """会話の記録の応答 1 行（`stop` が None なら道具の途中）。"""
+    body = content if content is not None else [{"type": "text", "text": "済んだ"}]
+    return {"type": "assistant", "timestamp": _stamp(at), "message": {"role": "assistant", "stop_reason": stop, "content": body}}
+
+
+def _user(at: float, text: str) -> dict:
+    return {"type": "user", "timestamp": _stamp(at), "message": {"role": "user", "content": text}}
+
+
+def _repo(root: Path) -> Path:
+    """メインディレクトリ（`.git` と引継ぎ文書の保存先を持つ）を作り、引継ぎ文書の保存先を返す。"""
+    (root / ".git").mkdir(parents=True, exist_ok=True)
+    folder = root / identity.FIXED_WORDS["ndf_settings_dir"] / "handoff"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _write_doc(transcript: Path, doc: Path, at: float, tool: str = "Write") -> None:
+    """会話が頼む 1 行を受け、`tool` で引継ぎ文書を書いた記録と、文書の実際の更新（時刻 `at`）を残す。"""
+    _append(
+        transcript,
+        _user(at, handoff_ask.PROMPT),
+        _reply(at, "tool_use", [{"type": "tool_use", "id": "t1", "name": tool, "input": {"file_path": str(doc)}}]),
+    )
+    doc.write_text("---\npurpose: x\n---\n", encoding="utf-8")
+    os.utime(doc, (at, at))
+
+
+# --- ラッパー: 区切りで同じ会話へ入力する ---
+
+
+@pytest.fixture
+def ready(patrol, tmp_path):
+    """応答を終えて入力を待つ子のラッパー（壁時計は NOW）。"""
+    p = patrol()
+    p.w.wall = wrapper.WallClock(now=lambda: NOW)
+    p.sec.input_at = NOW - 60
+    _append(p.w._transcript(p.sec), _reply(NOW - 30))
+    return p
+
+
+def _typed(p) -> bool:
+    return wrapper.Wrapper.typed(handoff_ask.PROMPT) in p.sec.child.written
+
+
+def test_a_conversation_waiting_for_input_gets_the_request_in_the_same_conversation(ready):
+    p = ready
+    session, spawned = p.sec.session_id, len(p.spawn.calls)
+    handoff_ask.ask_conversation(p.w.dir, "a1", NOW, NOW + WAIT)
+    p.look()
+    assert p.sec.child.written[-1] == wrapper.Wrapper.typed(handoff_ask.PROMPT)  # 貼り付けの括りと改行で送る
+    assert handoff_ask.asked_at(p.w.dir, "a1") == NOW
+    # 子を起動し直さず、同じ会話が続く
+    assert len(p.spawn.calls) == spawned and p.sec.session_id == session and p.sec.child.alive
+    p.look()
+    assert p.sec.child.written.count(wrapper.Wrapper.typed(handoff_ask.PROMPT)) == 1  # 同じ試行は 1 回だけ入力する
+
+
+def test_a_conversation_in_the_middle_of_a_reply_is_asked_only_at_the_break(ready):
+    p = ready
+    transcript = p.w._transcript(p.sec)
+    _append(transcript, _user(NOW - 20, "続けて"), _reply(NOW - 10, "tool_use", [{"type": "tool_use", "id": "x", "name": "Bash"}]))
+    p.sec.input_at = NOW - 20
+    handoff_ask.ask_conversation(p.w.dir, "a1", NOW, NOW + WAIT)
+    p.look()
+    assert not _typed(p) and handoff_ask.asked_at(p.w.dir, "a1") is None  # 応答の途中には入力しない
+    _append(transcript, _reply(NOW - 5))  # 応答が終わった（区切り）
+    p.look()
+    assert _typed(p)
+
+
+def test_an_open_question_or_a_past_deadline_is_not_a_break(ready):
+    p = ready
+    from relay_children import open_question
+
+    open_question(p)
+    handoff_ask.ask_conversation(p.w.dir, "a1", NOW, NOW + WAIT)
+    p.w._handoff_step()
+    assert not _typed(p)
+    (p.w.dir / "question.json").unlink()
+    handoff_ask.ask_conversation(p.w.dir, "a2", NOW - WAIT, NOW - 1)  # 待つ側が諦めた後の頼みは入力しない
+    p.w._handoff_step()
+    assert not _typed(p)
+
+
+# --- 済んだかの判定: 返事の文でなく文書の更新で決める ---
+
+
+def test_done_is_decided_by_the_updated_document_not_by_the_reply(tmp_path):
+    folder = _repo(tmp_path / "repo")
+    transcript, doc = tmp_path / "t.jsonl", folder / "organizer.md"
+    # 「書いた」と返事をしただけでは済まない
+    _append(transcript, _user(NOW, handoff_ask.PROMPT), _reply(NOW + 1, content=[{"type": "text", "text": "引継ぎ文書を書きました"}]))
+    assert handoff_ask.written_doc(str(transcript), str(tmp_path / "repo"), NOW, 65536) is None
+    # Write の記録があっても、ファイルが頼んだ時刻より前のままなら済まない
+    _write_doc(transcript, doc, NOW - 100)
+    assert handoff_ask.written_doc(str(transcript), str(tmp_path / "repo"), NOW, 65536) is None
+    # 引継ぎ文書の保存先の外のファイルを書いても済まない
+    other = tmp_path / "repo" / "notes.md"
+    _write_doc(transcript, other, NOW + 5)
+    assert handoff_ask.written_doc(str(transcript), str(tmp_path / "repo"), NOW, 65536) is None
+    _write_doc(transcript, doc, NOW + 5, tool="Edit")
+    assert handoff_ask.written_doc(str(transcript), str(tmp_path / "repo"), NOW, 65536) == (str(doc.resolve()), NOW + 5)
+
+
+# --- 待つ側: ndf relay handoff ---
+
+
+class World:
+    """名前つきのラッパーと会話の代わり。待つ側が眠るたびに、各会話の `act` を 1 回進める。"""
+
+    def __init__(self, tmp_path: Path, monkeypatch, hold_lock):
+        self.now = NOW
+        self.state_dir = identity.load().state_dir
+        self.repo = tmp_path / "repo"
+        self.folder = _repo(self.repo)
+        self.tmp = tmp_path
+        self.acts: dict[str, Callable[[Path, Path], None]] = {}
+        self.fds: list[int] = []
+        self.hold_lock = hold_lock
+        clock = self
+
+        class FakeTime:
+            @staticmethod
+            def time() -> float:
+                return clock.now
+
+            @staticmethod
+            def sleep(seconds: float) -> None:
+                clock.now += seconds
+                for name, act in clock.acts.items():
+                    act(registry.wrapper_dir(clock.state_dir, name), clock.tmp / f"{name}.jsonl")
+
+        monkeypatch.setattr(cli_handoff, "time", FakeTime)
+
+    def wrapper(self, name: str, act: Callable[[Path, Path], None], role: Optional[str] = None, running: bool = True) -> None:
+        directory = registry.wrapper_dir(self.state_dir, name)
+        directory.mkdir(parents=True, exist_ok=True)
+        if running:
+            self.fds.append(self.hold_lock(directory / registry.LOCK_FILE))
+        transcript = self.tmp / f"{name}.jsonl"
+        _append(transcript, _reply(NOW - 30))
+        registry.write_state(directory, {"name": name, "state": "running", "cwd": str(self.repo), "transcript": str(transcript)})
+        hub_dir = hub.hub_dir(self.state_dir)
+        entries = registry.read_registry(hub_dir)
+        if role is not None:
+            entries[name] = {"role": role}
+            hub_dir.mkdir(parents=True, exist_ok=True)
+            registry.save_registry(hub_dir, entries)
+        self.acts[name] = act
+
+    def writes(self, doc_name: str) -> Callable[[Path, Path], None]:
+        """区切りで頼みを受け、引継ぎ文書 `doc_name` を書く会話（無ければ新しく作る）。"""
+
+        def act(directory: Path, transcript: Path) -> None:
+            got = handoff_ask.read_request(directory)
+            if got is None or handoff_ask.asked_at(directory, got["attempt"]) is not None:
+                return
+            handoff_ask.write_asked(directory, got["attempt"], self.now)
+            _write_doc(transcript, self.folder / doc_name, self.now + 1)
+
+        return act
+
+    def close(self) -> None:
+        for fd in self.fds:
+            os.close(fd)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, hold_lock):
+    w = World(tmp_path, monkeypatch, hold_lock)
+    yield w
+    w.close()
+
+
+def silent(directory: Path, transcript: Path) -> None:
+    """応答の途中のまま区切りの来ない会話（頼みを入力しない）。"""
+
+
+def test_a_new_document_is_created_and_the_result_carries_its_place_and_time(world, capsys, last_result):
+    world.wrapper("org", world.writes("org.md"), role="organizer")
+    assert not (world.folder / "org.md").exists()
+    assert cli.main(["handoff", "org", "--wait", str(WAIT)]) == 0
+    got = last_result(capsys.readouterr().out)
+    row = got["items"][0]
+    assert (row["name"], row["role"], row["done"], row["state"]) == ("org", "organizer", True, handoff_ask.DONE)
+    assert row["handoff"] == str((world.folder / "org.md").resolve()) and row["updated_at"] is not None
+    assert not (registry.wrapper_dir(world.state_dir, "org") / handoff_ask.REQUEST_FILE).exists()  # 待ちを終えたら頼みを消す
+
+
+def test_one_silent_conversation_does_not_lose_the_others(world, capsys, last_result):
+    world.wrapper("butler", world.writes("butler.md"), role="butler")
+    world.wrapper("org", world.writes("org.md"), role="organizer")
+    world.wrapper("stuck", silent)
+    world.wrapper("gone", silent, running=False)  # 錠を持たない（動いていない）ラッパーは --all に入らない
+    assert cli.main(["handoff", "--all", "--wait", str(WAIT)]) != 0
+    got = last_result(capsys.readouterr().out)
+    rows = {r["name"]: r for r in got["items"]}
+    assert set(rows) == {"butler", "org", "stuck"}
+    assert rows["butler"]["done"] and rows["org"]["done"]
+    assert rows["stuck"]["state"] == handoff_ask.NOT_DONE and not rows["stuck"]["done"]
+    assert rows["stuck"]["reason"] == handoff_ask.NO_BREAK.format(wait=WAIT)  # 上限までに区切りが来なかった
+    assert got["cause"]["kind"] == "incomplete" and [g["name"] for g in got["gaps"]] == ["stuck"]
+    assert world.now <= NOW + WAIT + 1  # 上限を過ぎて待たない
+
+
+def test_asked_but_not_written_by_the_deadline_is_not_done(world, capsys, last_result):
+    def asked_only(directory: Path, transcript: Path) -> None:
+        got = handoff_ask.read_request(directory)
+        if got is not None:
+            handoff_ask.write_asked(directory, got["attempt"], world.now)
+
+    world.wrapper("org", asked_only)
+    assert cli.main(["handoff", "org", "--wait", "5"]) != 0
+    row = last_result(capsys.readouterr().out)["items"][0]
+    assert (row["done"], row["handoff"], row["reason"]) == (False, None, handoff_ask.NOT_WRITTEN.format(wait=5.0))
+
+
+def test_a_named_wrapper_that_is_not_running_is_not_done_without_waiting(world, capsys, last_result):
+    world.wrapper("gone", silent, running=False)
+    assert cli.main(["handoff", "gone", "--wait", str(WAIT)]) != 0
+    row = last_result(capsys.readouterr().out)["items"][0]
+    assert row["reason"] == handoff_ask.NOT_RUNNING and world.now == NOW
+
+
+def test_progress_and_results_match_the_schema(world, capsys, last_result):
+    validator = spec_model.result_validator("relay")
+    world.wrapper("org", world.writes("org.md"), role="organizer")
+    world.wrapper("stuck", silent)
+    seen: list[dict] = []
+
+    def read_status(directory: Path, transcript: Path) -> None:
+        if not seen:  # 待っている間に、別の打ち手が進みを読む
+            assert cli.main(["handoff", "--progress"]) == 0
+            seen.append(last_result(capsys.readouterr().out))
+
+    world.acts["zz-status"] = read_status
+    assert cli.main(["handoff", "--all", "--wait", "3"]) != 0
+    final = last_result(capsys.readouterr().out)
+    for got in (seen[0], final):
+        assert list(validator.iter_errors(got)) == []
+        assert all(set(row) == ITEM_KEYS for row in got["items"])
+    assert {r["name"]: r["state"] for r in seen[0]["items"]} == {"org": handoff_ask.DONE, "stuck": handoff_ask.WAITING}
+
+
+def test_wait_must_be_positive_unless_status(world, capsys, last_result):
+    assert cli.main(["handoff", "--all"]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"

@@ -661,6 +661,36 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "handoff",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "頼む名前つきのラッパー",
+          "x-ndf-positional": true
+        },
+        "--all": {
+          "type": "boolean",
+          "description": "動いているすべての名前つきのラッパーへ頼む"
+        },
+        "--progress": {
+          "type": "boolean",
+          "description": "待っている間の進みを会話ごとに読む（頼まない）"
+        },
+        "--wait": {
+          "type": "number",
+          "description": "会話ごとに待つ上限の秒（--progress のほかは必須）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "ls",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

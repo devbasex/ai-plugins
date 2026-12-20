@@ -60,6 +60,7 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
+from ndf.domains.relay.wrapper_handoff import HandoffSteps
 from ndf.domains.relay.wrapper_launch import (
     LAUNCH_FAILED,
     SPUN,
@@ -266,7 +267,7 @@ def exit_code(child: PtyProcess) -> Optional[int]:
     return None
 
 
-class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, UpdateSteps):
+class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, UpdateSteps, HandoffSteps):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
     def __init__(
@@ -352,6 +353,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             return self._end(ended)
         while True:
             self._pump(self.s.tick)
+            self._handoff_step()  # 引継ぎの頼みは区切りで同じ会話へ入力し、セグメントは替えない（#6609）
             try:
                 # (2)〜(3) キーの子は替え先を読む前に止める（#3864 の決定 12）
                 ended = self._key_step()

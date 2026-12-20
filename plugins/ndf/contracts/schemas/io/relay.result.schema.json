@@ -257,7 +257,7 @@
               "string",
               "null"
             ],
-            "description": "複製・エントリポイントの状態（install）か、ラッパーの状態（hub ls）、登録の状態（account list・check）"
+            "description": "複製・エントリポイントの状態（install）か、ラッパーの状態（hub ls）、登録の状態（account list・check）、引継ぎの進み waiting・asked・done・not_done（handoff）"
           },
           "account": {
             "type": [
@@ -275,7 +275,7 @@
               "string",
               "null"
             ],
-            "description": "次の手の理由（decide）か、ラッパーの状態の理由（hub ls）、再起動の理由（context record）、確かめの失敗の区分（account add-bedrock・add-api-key・check）"
+            "description": "次の手の理由（decide）か、ラッパーの状態の理由（hub ls）、再起動の理由（context record）、確かめの失敗の区分（account add-bedrock・add-api-key・check）、引継ぎが済まなかった理由（handoff）"
           },
           "prompt": {
             "type": "string",
@@ -283,7 +283,7 @@
           },
           "name": {
             "type": "string",
-            "description": "名前つきのラッパー（hub）"
+            "description": "名前つきのラッパー（hub・handoff）"
           },
           "running": {
             "type": [
@@ -314,7 +314,7 @@
               "string",
               "null"
             ],
-            "description": "ラッパーの役（hub ls）"
+            "description": "ラッパーの役（hub ls・handoff。登録簿に無ければ null）"
           },
           "plan": {
             "type": [
@@ -354,7 +354,7 @@
               "string",
               "null"
             ],
-            "description": "最後に更新した時刻（pending）"
+            "description": "最後に更新した時刻（pending）か、引継ぎ文書を更新した時刻（handoff。済んでいなければ null）"
           },
           "text": {
             "type": "string",
@@ -786,6 +786,17 @@
           "cap": {
             "type": "integer",
             "description": "断ったときの上限（hub spawn・restart）"
+          },
+          "done": {
+            "type": "boolean",
+            "description": "引継ぎ文書を頼んだ後に更新したか（handoff）。会話の返事の文でなく、文書の更新で決める"
+          },
+          "handoff": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "更新した引継ぎ文書の実パス（handoff。済んでいなければ null）"
           }
         }
       }
