@@ -22,6 +22,9 @@
 待っている確かめの Issue も起動しない。足りないことは環境ごとに 1 回だけ人へ知らせ（`notices`）、渡った後の周で流す（#6665）。
 
 計画の項目は `verify`（設定の値・確かめの Issue・仕分け・試した時刻・切り出した Issue）にまとめる。
+
+確かめが起票した Issue（通らなかった不具合・切り出した作業と検知・手段が足りない・検知で期待と違った不具合）は、周の終わりに
+流してよい範囲へ入れる（`filed`。#6683）。
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import history, queue_order, start_waits, verify_plan, verify_results, verify_run, verify_steps
+from ndf.domains.queue import filed, history, queue_order, start_waits, verify_plan, verify_results, verify_run, verify_steps
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
 
 if TYPE_CHECKING:
@@ -88,9 +91,9 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
     if got["enabled"]:
         rows = verify_plan.checkable_rows(entry[WAITS])
         _drop_closed(world, main, entry, got)
-        _sort_new(world, main, got, rows)
+        _sort_new(world, main, entry, got, rows)
         _file_runs(world, main, got, rows)
-        _read_watches(world, main, got)
+        _read_watches(world, main, entry, got)
     _sync_queue(entry, got)
 
 
@@ -122,6 +125,7 @@ def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[
             if run["tries"] < TRIES:
                 kept.append(run)
             continue
+        filed.note_filed(entry, [row.get("filed") for row in ended["results"]])  # 前のバージョンの結果の行は起票を持たない
         for row in ended["results"]:
             if row["result"] in (verify_results.UNVERIFIED, verify_results.FAILED):
                 got["tried"][verify_plan.line_key(row)] = _cycle_time().isoformat(timespec="seconds")
@@ -147,7 +151,7 @@ def _drop_closed(world: World, main: str, entry: dict[str, Any], got: dict[str, 
         entry["queue"] = [n for n in entry["queue"] if n not in closed]
 
 
-def _sort_new(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
+def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
     """まだ仕分けていない行と、「手段が足りない」と仕分けた後に環境の設定が変わった行を AI で 1 回だけ仕分けて直し、AI が確かめられない行を
     元の Issue へ書く。今の行に無い仕分けは捨てる。"""
     keys = {verify_plan.line_key(r) for r in rows}
@@ -168,7 +172,7 @@ def _sort_new(world: World, main: str, got: dict[str, Any], rows: Sequence[Mappi
         sorted_ = verify_plan.settle_sort(row, answers[key], got["envs"])
         if sorted_["sort"] != verify_plan.VERIFIABLE:  # 仕分けを残すので、手段が足りない行（行は残る）も 1 回だけ書く
             try:
-                world.apply_sort(main, row, sorted_)
+                filed.note_filed(entry, [world.apply_sort(main, row, sorted_)["filed"]])
             except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ仕分けを残さず、次の周で仕分け直す
                 _warn(main, f"#{row['issue']} の仕分けを書けない", exc)
                 continue
@@ -209,7 +213,7 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
             _warn(main, f"環境 {environment} の確かめの Issue を起票できない", exc)
 
 
-def _read_watches(world: World, main: str, got: dict[str, Any]) -> None:
+def _read_watches(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
     """切り出した Issue の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
     手段が足りない Issue の待つ行の掃除も、同じ秒ごとにする（行を足す機会が無いまま残る行を外す）。"""
     now = _cycle_time()
@@ -225,7 +229,7 @@ def _read_watches(world: World, main: str, got: dict[str, Any]) -> None:
         for row in rows:
             verdict = verify_results.watch_verdict(row["body"], counts)
             if verdict is not None:
-                world.settle_watch(main, row["number"], verdict)
+                filed.note_filed(entry, [world.settle_watch(main, row["number"], verdict)])
         world.prune_lacking(main)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ次の時期に読み直す
         _warn(main, "切り出した Issue を読めない", exc)

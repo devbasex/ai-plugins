@@ -59,7 +59,19 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import intake
-from ndf.domains.queue import answers, decisions, history, holds, referee, release_run, run_progress, start_waits, trigger, verifications
+from ndf.domains.queue import (
+    answers,
+    decisions,
+    filed,
+    history,
+    holds,
+    referee,
+    release_run,
+    run_progress,
+    start_waits,
+    trigger,
+    verifications,
+)
 from ndf.domains.queue.failures import (
     count_failure,
     drop_closed_failures,
@@ -265,7 +277,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
-    apply_verifications(world, main)
+    apply_verifications(world, main, entry)
     apply_decisions(world, main, entry)
     note_intake(world, main)
     read_waits(world, main, entry)
@@ -286,12 +298,14 @@ def _drop_taken_approvals(entry: dict[str, Any]) -> None:
             entry["queue"].insert(0, number)
 
 
-def apply_verifications(world: World, main: str) -> None:
+def apply_verifications(world: World, main: str, entry: dict[str, Any]) -> None:
     """人が回答した検証リクエストで対象の Issue を変え、結果を残す（#6389）。変えられなければ次のサイクルでやり直す。
-    条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。"""
+    条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。起票した不具合は流してよい範囲へ入れる（#6683）。"""
     for question in verifications.unapplied(main):
         with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
-            verifications.keep_result(main, question["id"], world.apply_verification(main, question))
+            got = world.apply_verification(main, question)
+            verifications.keep_result(main, question["id"], got)
+            filed.note_filed(entry, [got["filed"]])
 
 
 def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -577,6 +591,7 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     retried, entry[RELEASE_RETRY] = entry.get(RELEASE_RETRY), None
     if got["state"] == DONE:
         entry[RELEASE_RUN] = None
+        filed.note_filed(entry, [got.get("filed")])  # 負債のリファクタリングの Issue を流してよい範囲へ入れる（#6683）
         return
     entry["release"] = None
     if got.pop(release_run.TRANSIENT, False):

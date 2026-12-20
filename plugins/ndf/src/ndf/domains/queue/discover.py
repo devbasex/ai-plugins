@@ -12,7 +12,7 @@
 前回の時刻と起票の無かった回の続いた数は、`ndf discover` が残す回の記録（人の呼び出しでも進む）と、計画が起動した時刻の新しいほうで数える
 （結果を出さずに落ちた回も、最短の間隔の中では起動し直さない）。
 
-終わった回が起票していれば、起票した Issue を流してよい範囲へ入れ、差分の棚卸しを待たせてその番号に順位を付けさせ、判断へ出来事として渡す。
+終わった回が起票していれば、起票した Issue を流してよい範囲へ入れ（`filed`）、差分の棚卸しを待たせてその番号に順位を付けさせ、判断へ出来事として渡す。
 判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。終わった回は、その 1 行と、起票した Issue の観点ごとの数と割合の 1 行を
 人への知らせ（Slack）で 1 回知らせる（#6602）。
 """
@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.core import settings
 from ndf.domains.queue import discover_run, events, history, stocktake
-from ndf.domains.queue.scope import INSIDE, SCOPE
+from ndf.domains.queue.filed import note_filed
 from ndf.domains.queue.shape import (
     DISCOVER_LAST,
     DISCOVER_RANKS,
@@ -121,8 +121,7 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
         events.add_event(state, events.STUCK if got["error"] else events.DISCOVERED, main, KIND, discover_text(got))
         _notify_ended(world, main, got)
         filed = [int(n) for n in got["filed"]]
-        for number in filed:
-            _put_in_scope(world, main, entry, number)
+        note_filed(entry, filed)  # 周の終わりに流してよい範囲へ入れる（#6683）
         kept = entry[DISCOVER_RANKS] if DISCOVER_RANKS in entry else []  # 前の形の計画には項目が無い
         entry[DISCOVER_RANKS] = sorted({*kept, *filed})
         if filed:
@@ -166,17 +165,6 @@ def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
         world.notify(main, NOTICE, text)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせの失敗で計画を止めない
         print(f"{main} の課題発見の結果を知らせられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-
-
-def _put_in_scope(world: World, main: str, entry: dict[str, Any], number: int) -> None:
-    """起票した Issue を流してよい範囲へ入れる（範囲を決めていなければ計画の範囲の中にだけ足す）。"""
-    try:
-        if entry.get(SCOPE) is not None:
-            world.put_in_scope(main, number, entry[SCOPE])
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 範囲へ入れられなくても、ほかの Issue と計画は続ける
-        print(f"{main} の #{number} を流してよい範囲へ入れられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        return
-    entry[INSIDE] = sorted({*entry[INSIDE], number})
 
 
 def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:

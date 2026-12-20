@@ -948,12 +948,13 @@ class World:
         """検知の検索の件数（条件待ちの `count:` と同じ 1 回の読み取り）。"""
         return self._issues(main).condition_states([], queries)[1]
 
-    def settle_watch(self, main: str, number: int, verdict: str) -> None:
-        """切り出した Issue の検知の結果を書く。正しく終わったら閉じ、期待と違ったら不具合を起票して指す（同じ題は 2 度起票しない）。"""
+    def settle_watch(self, main: str, number: int, verdict: str) -> Optional[str]:
+        """切り出した Issue の検知の結果を書く。正しく終わったら閉じ、期待と違ったら不具合を起票して指す（同じ題は 2 度起票しない）。
+        起票した不具合の URL を返す（閉じたら None）。"""
         issues = self._issues(main)
         if verdict == verify_results.PASSED:
             self.close(main, number, "起きたことで確かめた", "`## 着手の条件` の検知の行が全部成り立った")
-            return
+            return None
         title = f"起きたことで確かめて、期待と違った（#{number}）"
         url = issues.file(
             title,
@@ -961,3 +962,4 @@ class World:
             self._verify_context()["since"],
         )
         verify_results.add_result_line(issues, number, f"- 期待と違った: → {url}")
+        return url

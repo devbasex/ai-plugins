@@ -88,6 +88,7 @@ def waiting_by_hand(folder: Path, approval_file: str) -> Optional[dict[str, Any]
 
 def ended_release(folder: Path) -> dict[str, Any]:
     """終わった版上げの結果。`state` は承認待ち（`approval` に材料）・失敗（`reason` に理由）・完了のどれか。
+    完了の版上げが負債のリファクタリングの Issue を起票していれば、`filed` にその URL を添える（#6683）。
     やり直す回数を使い切った一時的な失敗（停止理由 `transient`）は、失敗に `TRANSIENT` を立てる（#6622）。
     ほかのマシンか同じマシンの別のプロセスが版上げのロックを持っていて始めなかったものは、失敗でなく `BUSY`（`reason` に理由）にする（#6648）。"""
     try:
@@ -98,12 +99,19 @@ def ended_release(folder: Path) -> dict[str, Any]:
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた版上げは結果 JSON を出さない
         return {"state": FAILED, "reason": f"ndf run --release が結果を出さずに終わった: {written_last(folder / ERR) or '標準エラーも空'}"}
     if status == result.OK:
-        return {"state": DONE}
+        return {"state": DONE, **_debt_filed(release)}
     if release is not None and lock.BUSY in release:
         return {"state": BUSY, "reason": f"版上げを始めない: {release[lock.BUSY]}。ロックが外れたら判断し直す"}
     if release is not None and "approval" in release:
         return {"state": WAITING, "approval": release["approval"]}
     return {"state": FAILED, "reason": summary, **({TRANSIENT: True} if kind == TRANSIENT else {})}
+
+
+def _debt_filed(release: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """完了の版上げが起票した負債のリファクタリングの Issue の URL（`filed`）。負債を超えなかった・測れなかった版上げは起票しない。"""
+    if release is None or "debt" not in release or not release["debt"].get("issue"):
+        return {}
+    return {"filed": release["debt"]["issue"]}
 
 
 def next_retry(retried: Optional[Mapping[str, Any]], reason: str, now: datetime) -> Optional[dict[str, Any]]:

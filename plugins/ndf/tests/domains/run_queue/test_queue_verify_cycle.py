@@ -39,7 +39,7 @@ class Verifying(Fake):
 
     def apply_sort(self, main: str, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> dict[str, Any]:
         self.calls.append(("apply_sort", row["issue"], sorted_["sort"]))
-        return {}
+        return {"sort": sorted_["sort"], "closed": False, "filed": None}
 
     def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
         self.filed += 1
@@ -65,8 +65,9 @@ class Verifying(Fake):
     def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
         return {}
 
-    def settle_watch(self, main: str, number: int, verdict: str) -> None:
+    def settle_watch(self, main: str, number: int, verdict: str) -> Optional[str]:
         self.calls.append(("settle_watch", number, verdict))
+        return None
 
     def prune_lacking(self, main: str) -> None:
         self.calls.append(("prune_lacking",))

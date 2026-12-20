@@ -25,12 +25,16 @@ RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
 STOCKTAKE = "stocktake"
 # 課題発見が終わった（#6576）
 DISCOVERED = "discovered"
+# 計画が流す中で起票した Issue を、流してよい範囲へ入れられなかった（#6683。`filed`）
+FILED_OUTSIDE = "filed_outside"
 # 人の要望を判断が反映した・断った（#6486。`wish_runs`）。断ったら会話へ知らせるため待ちを終える
 WISH_REFLECTED, WISH_REFUSED = "wish_reflected", "wish_refused"
 # 要望の事象 → 要望の結果（`--wait` の項目の result）
 WISHES = {WISH_REFLECTED: REFLECTED, WISH_REFUSED: REFUSED}
 # 待ちを終える事象
-WAKE = frozenset({ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, WISH_REFUSED, ESCALATED})
+WAKE = frozenset(
+    {ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, FILED_OUTSIDE, WISH_REFUSED, ESCALATED}
+)
 # 人への知らせの種類（`notices`）→ 事象の種類
 _OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 
