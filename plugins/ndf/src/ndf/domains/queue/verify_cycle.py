@@ -8,6 +8,7 @@
    その環境の設定が変わった行だけを AI で仕分ける（周に 1 回まで。#6619）。
    AI が確かめられない行は、仕分けごとに元の Issue へ書く（`verify_results.apply_sort`）
 3. 確かめられる行を環境ごとにまとめ、確かめの Issue（ラベル `ndf: verify`）を起票する。まだ流していない同じ環境の確かめの Issue があれば、そこへ足す。
+   起票は開いている同じ題の Issue だけを使い回し、計画に残る閉じた確かめの Issue は、起票の前に計画とキューから外す（#6643）。
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）。
    流すのを待つ確かめの Issue はキューの後ろに入れ、通常の Issue との並びが目安（3 : 2）からかたよったら並べ直す（`queue_order`。#6624）
 4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
@@ -80,6 +81,7 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
         _warn(main, "設定を読めない", exc)
     if got["enabled"]:
         rows = verify_plan.checkable_rows(entry[WAITS])
+        _drop_closed(world, main, entry, got)
         _sort_new(world, main, got, rows)
         _file_runs(world, main, got, rows)
         _read_watches(world, main, got)
@@ -118,6 +120,23 @@ def _read_verify_ends(world: World, main: str, got: dict[str, Any]) -> None:
         if ended["state"] == verify_steps.WAITING:
             kept.append({**run, "state": WAITING, "retry_at": ended["retry_at"]})
     got["runs"] = kept
+
+
+def _drop_closed(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
+    """流していない確かめの Issue のうち閉じたもの（人が閉じた・前の計画が閉じた Issue を使い回した。#6643）を計画とキューから外す。
+    その行は確かめの Issue から外れるので、この周の起票で新しい確かめの Issue に入り直す。"""
+    closed = set()
+    for run in got["runs"]:
+        if run["state"] == RUNNING:
+            continue
+        try:
+            if world.issue_closed(main, run["issue"]):
+                closed.add(run["issue"])
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ外さず、次の周で読み直す
+            _warn(main, f"確かめの Issue #{run['issue']} が閉じたかを読めない", exc)
+    if closed:
+        got["runs"] = [run for run in got["runs"] if run["issue"] not in closed]
+        entry["queue"] = [n for n in entry["queue"] if n not in closed]
 
 
 def _sort_new(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:

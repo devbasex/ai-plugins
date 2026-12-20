@@ -135,6 +135,11 @@ def verify_issue_title(environment: str) -> str:
     return f"マージ後の確かめ（環境 {environment}）"
 
 
+def open_issue(row: Mapping[str, Any]) -> bool:
+    """同じ題の確かめの Issue を起票の代わりに使ってよいか（開いているものだけ。#6643）。"""
+    return row.get("state") == "open"
+
+
 def verify_issue_text(environment: str, rows: Sequence[Mapping[str, Any]]) -> str:
     """確かめの Issue の本文: 環境の名前と、確かめる行（元の Issue の番号と行の文）。"""
     lines = "\n".join(f"- #{r['issue']}: {r['text']}" for r in rows)

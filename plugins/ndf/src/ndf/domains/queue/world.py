@@ -874,11 +874,11 @@ class World:
         return verify_results.apply_sort(self._issues(main), row, sorted_, self._verify_context())
 
     def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
-        """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。"""
+        """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。同じ題の Issue は開いているものだけを使い回す
+        （閉じた Issue は `ndf verify` が前の回の結果で終え、足した行を確かめない。#6643）。"""
         issues = self._issues(main)
-        url = issues.file(
-            verify_plan.verify_issue_title(environment), verify_plan.verify_issue_text(environment, rows), self._verify_context()["since"]
-        )
+        title, text = verify_plan.verify_issue_title(environment), verify_plan.verify_issue_text(environment, rows)
+        url = issues.file(title, text, self._verify_context()["since"], verify_plan.open_issue)
         number = int(url.rsplit("/", 1)[1])
         issues.add_label(number, verify_plan.VERIFY_LABEL)
         return number

@@ -10,7 +10,7 @@ from typing import Any, Optional
 import httpx
 import pytest
 from ndf.adapters import github
-from ndf.domains.queue import authors, plan, shape, status
+from ndf.domains.queue import authors, plan, shape, status, verify_plan
 from ndf.domains.queue import world as world_mod
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import issues, record
@@ -271,3 +271,14 @@ def test_設定は作成者の絞り方とラベルの名前を読み_違う値�
     assert (good["authors"], good["go_label"], good["trusted_authors"]) == ("all", "ndf: go", [])
     with pytest.raises(ndf_settings.NdfSettingsError):
         ndf_settings._parse(json.loads(json.dumps({"version": ndf_settings.READABLE_VERSION, "queue": bad})), tmp_path)
+
+
+def test_確かめの_Issue_は同じ題の閉じた_Issue_を使わず新しく起票し_開いていれば使う(monkeypatch: pytest.MonkeyPatch) -> None:
+    title = verify_plan.verify_issue_title("ci")
+    rows = [{"issue": 1, "text": "check: ci: 通る", "environment": "ci", "what": "通る"}]
+    closed, opened = (
+        row(1313, "ndf-app[bot]", "NONE", title=title, state="closed"),
+        row(7, "ndf-app[bot]", "NONE", title=title, state="open"),
+    )
+    assert world_of(monkeypatch, Hub([closed])).file_verify(MAIN, "ci", rows) == 900
+    assert world_of(monkeypatch, Hub([closed, opened])).file_verify(MAIN, "ci", rows) == 7

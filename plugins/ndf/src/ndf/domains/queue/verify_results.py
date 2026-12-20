@@ -105,7 +105,9 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
             issues.put_in_body(number, start_conditions.HEADING, f"{start_conditions.HEADING}\n\n{section}\n")
             checked = True
     elif result == FAILED:
-        filed = issues.file(f"確かめで通らなかった: {row['text']}", _failure_text(issues, row, answer, stamp), context["since"])
+        # 行は残って確かめ直すので、直して閉じた不具合を使い回すと、また通らなかったことが閉じた Issue に埋もれる（#6643）
+        title, text = f"確かめで通らなかった: {row['text']}", _failure_text(issues, row, answer, stamp)
+        filed = issues.file(title, text, context["since"], verify_plan.open_issue)
     elif result == DIFFICULT:
         _drop_row(issues, number, body, row["text"])
         filed = _cut_watch(issues, row, answer, context["since"])
