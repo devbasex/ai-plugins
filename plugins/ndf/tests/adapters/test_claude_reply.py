@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from ndf.adapters import claude
+from ndf.adapters import agents, claude
 
 
 def test_call_claude_missing_command_is_not_ok(tmp_path):
@@ -175,6 +175,7 @@ def test_the_entry_point_injects_the_relay_checks(monkeypatch):
     from ndf.domains.relay import plan_claude
 
     monkeypatch.setattr(claude, "relay_checks", None)
+    monkeypatch.setattr(agents, "claude_accounts", None)
     monkeypatch.setattr(cli, "main", lambda: 0)
     codes = []
     monkeypatch.setattr(sys, "exit", codes.append)
@@ -182,6 +183,7 @@ def test_the_entry_point_injects_the_relay_checks(monkeypatch):
     runpy.run_module("ndf", run_name="__main__")
 
     assert claude.relay_checks is plan_claude and codes == [0]
+    assert agents.claude_accounts is plan_claude.agent_account  # agents の経路の claude にも同じ確かめを当てる（#6653）
 
 
 def test_a_failed_second_pipe_closes_the_first_and_ends(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@
 - 従量の接続・登録簿の API キー: `account_choice.target_env` で替え先と同じ合成と確かめを当て、`Built.pin` が親の環境の
   `NDF_RELAY_PIN` と同じときだけ起動する。スロットを取った後の起動の直前に `account_choice.reverify` で確かめ直す（#4133）。
   キーの子は、起動の形がキーを渡せないとき（`keys` が偽）に `key_gate` で起動しない
+- `agents.run_agent` で起動する claude（複数 AI のレビューの担当）にも、`agent_account` で同じ確かめと替え先を当てる（#6653）
 - 上限: `account_choice.retry_env` の替え先を、登録済みアカウントなら `prepare` の届けのまま関所で起動し、終わったら `settle` する
 返す理由に値（キー・トークン・接続先）を入れない。
 """
@@ -18,9 +19,11 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Union
+from typing import Callable, Mapping, Optional, Sequence, Union
 
 from ndf import identity
+from ndf.adapters import claude
+from ndf.adapters.agents import AccountRefusal, AgentState
 from ndf.adapters.claude import AccountRefused, AccountRun, Failure
 from ndf.domains.relay import (
     account_choice,
@@ -162,3 +165,23 @@ def retry(argv: list[str], env: Mapping[str, str], cwd: Path, keys: bool) -> Opt
         end=end,
         recheck=lambda: _overridden(target, built.env, p.config_dir, cwd, built.argv),
     )
+
+
+def agent_account(argv: Sequence[str], env: Mapping[str, str], cwd: Path) -> Union[AccountRun, AccountRefusal, None]:
+    """`agents.run_agent` で起動する claude の確かめ（エントリポイントが `agents.set_claude_accounts` で差し込む。#6653）。
+
+    `call_claude` と同じく、中継の起動先を継いだ環境（`claude.inherited`）だけに `begin` を当てる。上限とみなす値に達していれば
+    `retry` の替え先の起動を返し、替え先が無ければ `AgentState.USAGE_LIMIT` で断る。ほかの断りは `AgentState.REFUSED`。
+    確かめを当てない起動は None。
+    """
+    if not claude.inherited(env):
+        return None
+    words = list(argv)
+    keys = claude.launch_form(words) in claude.KEY_FORMS
+    got = begin(words, env, cwd, keys)
+    if not isinstance(got, AccountRefused):
+        return got
+    if got.failure is not Failure.USAGE_LIMIT:
+        return AccountRefusal(AgentState.REFUSED, got.detail)
+    again = retry(words, env, cwd, keys)
+    return again if again is not None else AccountRefusal(AgentState.USAGE_LIMIT, got.detail)

@@ -19,7 +19,7 @@ from typing import Optional
 import pytest
 
 from ndf import identity
-from ndf.adapters import claude, cli_floor, launch_slot
+from ndf.adapters import agents, claude, cli_floor, launch_slot
 from ndf.contracts import facts
 from ndf.domains.relay import account_choice, plan_claude, session_env
 from ndf.testing import slots
@@ -298,6 +298,44 @@ def test_6653_without_another_target_a_full_account_waits_without_a_call(tmp_pat
     assert got.failure is claude.Failure.USAGE_LIMIT and fake.calls() == [] and "relay.account-full" in got.error
     put_usage(tmp_path, "work1", 97.0)
     assert fake.call(*FULL).ok and [c["account"] for c in fake.calls()] == ["work1"]
+
+
+def _agent_run(fake: Fake, monkeypatch) -> agents.AgentStatus:
+    """agents の経路（複数 AI のレビューの claude の起動）で偽の claude を 1 回起動する。エントリポイントと同じ確かめを差し込む。"""
+    monkeypatch.setattr(agents, "claude_accounts", plan_claude.agent_account)
+    spec = agents.Launch("claude", (str(fake.exe), *FULL), fake.cwd, agents.AgentPaths.at(fake.tmp / "run" / "claude"), 30)
+    return agents.run_agent(spec, poll=0.05)
+
+
+def test_6653_an_agents_launch_of_claude_moves_off_a_full_account(tmp_path, monkeypatch):
+    # #6653: agents の経路で起動する claude も、上限とみなす値（98%）に達したアカウントで起動せず、替え先の関所で起動する
+    fake = Fake(tmp_path, monkeypatch)
+    register(tmp_path, "work1", "work2")
+    put_usage(tmp_path, "work1", 98.0)
+    put_usage(tmp_path, "work2", 10.0)
+    fake.setenv(_account_parent(fake))
+
+    got = _agent_run(fake, monkeypatch)
+
+    assert got.state == agents.AgentState.DONE, got.detail
+    calls = fake.calls()
+    assert [c["account"] for c in calls] == ["work2"] and len(calls[0]["leases"]) == 1
+    assert fake.leases("work1") == [] and fake.leases("work2") == []
+
+
+def test_6653_an_agents_launch_of_claude_without_another_target_is_not_made(tmp_path, monkeypatch):
+    # 替え先が無ければ起動せずに利用上限で返す。97% なら継いだアカウントで起動する
+    fake = Fake(tmp_path, monkeypatch)
+    register(tmp_path, "work1")
+    put_usage(tmp_path, "work1", 98.0)
+    fake.setenv(_account_parent(fake))
+
+    got = _agent_run(fake, monkeypatch)
+
+    assert got.state == agents.AgentState.USAGE_LIMIT and fake.calls() == [] and "relay.account-full" in got.detail
+    put_usage(tmp_path, "work1", 97.0)
+    assert _agent_run(fake, monkeypatch).state == agents.AgentState.DONE
+    assert [c["account"] for c in fake.calls()] == ["work1"] and fake.leases("work1") == []
 
 
 def test_d9_the_retry_is_not_retried_again(tmp_path, monkeypatch):
