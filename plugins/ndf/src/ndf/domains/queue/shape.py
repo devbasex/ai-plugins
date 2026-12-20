@@ -50,6 +50,9 @@ RELEASE_STOP = "release_stop"
 # 失敗した。完了は計画に残さない（#6010）
 RELEASE_RUN = "release_run"
 RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "failed", "done"
+# 計画のリポジトリの、一時的な失敗（停止理由 `transient`）で終わった版上げを流し直した回数（`count`）・次に起動してよい時刻（`at`。UTC の
+# ISO 8601）・失敗の理由（`reason`）の項目。流し直していなければ None（#6622）
+RELEASE_RETRY = "release_retry"
 # 失敗した版上げの理由が挙げる PR（`#番号` か PR の URL）。`ndf run --release` の理由の `#番号` は PR である
 _REASON_PULL = re.compile(r"(?:#|/pull/)(\d+)(?!\d)")
 # 判断の材料のリリースの形で、バージョンを持つか・版上げの PR を作るか（`judge_materials` が書き、`settle` が読む）
@@ -121,7 +124,7 @@ def new_entry() -> dict[str, Any]:
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、`outside` は範囲の外の Issue の件数（#6000）。
     `named` は人が要望で名指しして流すと決めた Issue で、計画が持つ間は範囲の外でも流す（#6134）。
-    `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。
+    `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。`release_retry` は一時的な失敗で流し直す版上げ（無ければ None。#6622）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
@@ -143,6 +146,7 @@ def new_entry() -> dict[str, Any]:
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
+        RELEASE_RETRY: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE: 0, FACTS: [], FACTS_AT: None, RETRIED: [],

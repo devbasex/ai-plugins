@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from ndf.adapters import github
 from ndf.contracts import causes, exit_codes
 from ndf.domains.run import advance, detach, flow, release
 from ndf.domains.run import cli as run_cli
@@ -109,6 +110,19 @@ def test_リリースに失敗したら_マージした_Issue_の結果を添え
     code, out = run(jobs, "--release", "patch")
     assert (code, out["cause"]["detail"]) == (causes.exit_code("unknown"), detail)
     assert len(out["items"]) == len(jobs) and "release" not in out["metrics"] and "gaps" not in out
+
+
+def test_issue_6622_やり直しを使い切った_5xx_は停止理由_transient_で返り_ほかの失敗は_unknown_のまま(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for status, kind in ((503, "transient"), (422, "unknown")):
+
+        def broken(*_args: Any, status: int = status) -> None:
+            raise github.GitHubError("届かない", status)
+
+        monkeypatch.setattr(release, "release", broken)
+        code, out = run([], "--release", "patch")
+        assert (code, out["cause"]["kind"]) == (causes.exit_code(kind), kind)
 
 
 @pytest.mark.ndf_bad_result  # items の session の行 を結果のスキーマ（contracts）がまだ持たない。今の出力をそのまま固定する

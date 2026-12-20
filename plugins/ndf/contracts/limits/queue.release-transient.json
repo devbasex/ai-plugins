@@ -1,0 +1,8 @@
+{
+  "summary": "ndf supervisor が、一時的な失敗（停止理由 transient。ndf run --release が run.transient の回数を使い切った GitHub の 5xx など）で終わった版上げを、人の要望なしに流し直す回数の上限（最初の起動を含まない）と、流し直すまでの間隔の秒（#6622）。超えたら、ほかの失敗と同じく失敗として残し、人へ知らせる",
+  "attempts": 3,
+  "interval": 600,
+  "read_by": [
+    "ndf.domains.queue.release_run"
+  ]
+}

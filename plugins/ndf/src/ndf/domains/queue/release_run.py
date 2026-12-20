@@ -3,6 +3,9 @@
 版上げは Issue を持たず、`ndf run` の記録に残らない。そこで標準出力（結果 JSON）・標準エラー・プロセスの番号を `ndf run` の記録の保存先に
 書かせ、`ndf supervisor` を起動し直しても続きから読めるようにする。計画には状態（`shape.RELEASE_RUN`）だけを残す。
 
+やり直す回数を使い切った一時的な失敗（停止理由 `transient`）で終わった版上げは、上限の設定 `queue.release-transient` の間隔を置いて、
+その回数まで人の要望なしに流し直す（`next_retry`・`retry_waiting`。#6622）。回数を使い切れば、ほかの失敗と同じく失敗として残す。
+
 `ndf supervisor` が起動した `ndf run`（Issue ごと）も、起動の直後にプロセスの番号を同じ保存先へ書く（`run_mark`）。起動の耐久ステップの
 結果を記録する前に計画のプロセスが落ちると、再開でステップを流し直すので、動いている 1 本目をこの記録で見つけて 2 本目を起動しない（#6295）。
 """
@@ -10,17 +13,22 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, Optional
 
 from ndf import process_start
-from ndf.contracts import result
+from ndf.contracts import causes, limits, result
 from ndf.core.json_files import write_json
 from ndf.domains.queue.shape import DONE, FAILED, WAITING
 
 STARTED, OUT, ERR = "release-run.json", "release-run.out", "release-run.err"
+# 終わった版上げの結果の、一時的な失敗のフラグ（停止理由の種類と同じ名前。#6622）
+TRANSIENT = "transient"
+# 一時的な失敗で終わった版上げを、人の要望なしに流し直す回数と間隔の秒の、上限の設定の名前（#6622）
+RETRY_LIMIT = "queue.release-transient"
 
 
 @contextmanager
@@ -78,14 +86,32 @@ def waiting_by_hand(folder: Path, approval_file: str) -> Optional[dict[str, Any]
 
 
 def ended_release(folder: Path) -> dict[str, Any]:
-    """終わった版上げの結果。`state` は承認待ち（`approval` に材料）・失敗（`reason` に理由）・完了のどれか。"""
+    """終わった版上げの結果。`state` は承認待ち（`approval` に材料）・失敗（`reason` に理由）・完了のどれか。
+    やり直す回数を使い切った一時的な失敗（停止理由 `transient`）は、失敗に `TRANSIENT` を立てる（#6622）。"""
     try:
         got = json.loads(written_last(folder / OUT))
         status, summary, release = got["status"], got["summary"], got["metrics"].get("release")
+        # cause は任意の項目（承認ゲートの停止などは持たない）なので、無ければ種類も無い
+        kind = causes.kind_of(got.get("cause")) if status == result.STOPPED else None
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた版上げは結果 JSON を出さない
         return {"state": FAILED, "reason": f"ndf run --release が結果を出さずに終わった: {written_last(folder / ERR) or '標準エラーも空'}"}
     if status == result.OK:
         return {"state": DONE}
     if release is not None and "approval" in release:
         return {"state": WAITING, "approval": release["approval"]}
-    return {"state": FAILED, "reason": summary}
+    return {"state": FAILED, "reason": summary, **({TRANSIENT: True} if kind == TRANSIENT else {})}
+
+
+def next_retry(retried: Optional[Mapping[str, Any]], reason: str, now: datetime) -> Optional[dict[str, Any]]:
+    """一時的な失敗（理由 `reason`）で終わった版上げを流し直す値（回数・次に起動してよい時刻・理由）。`retried` は前の流し直しの値（無ければ None）。
+    流し直した回数が上限の設定の回数に達していれば None（流し直さない）。"""
+    count = 1 + (int(retried["count"]) if retried else 0)
+    if count > int(limits.value(RETRY_LIMIT, "attempts")):
+        return None
+    at = now + timedelta(seconds=limits.value(RETRY_LIMIT, "interval"))
+    return {"count": count, "at": at.isoformat(), "reason": reason}
+
+
+def retry_waiting(retried: Optional[Mapping[str, Any]], now: datetime) -> bool:
+    """流し直す版上げが、まだ起動してよい時刻の前か。"""
+    return retried is not None and now < datetime.fromisoformat(str(retried["at"]))

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, discover, priority, stocktake, verify_cycle
+from ndf.domains.queue import concurrency, discover, priority, release_run, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -34,6 +34,7 @@ from ndf.domains.queue.shape import (
     FAILED,
     PATROL,
     RELEASE_HELD,
+    RELEASE_RETRY,
     RELEASE_RUN,
     RUNNING,
     START,
@@ -138,9 +139,12 @@ def _queued_starts(state: Mapping[str, Any], world: World, ready: Mapping[str, M
 
 def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
     """リポジトリ 1 つの、これから起動する版上げの種類。終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間
-    （WAITING）、自動の PATCH を待たせている間、デフォルトブランチの CI が落ちている間は、次の版上げを起動しない（None）。"""
+    （WAITING）、自動の PATCH を待たせている間、デフォルトブランチの CI が落ちている間、一時的な失敗で流し直す版上げの間隔の間は、
+    次の版上げを起動しない（None）。"""
     running = release_state(entry)
     if not entry["release"] or entry.get(RELEASE_HELD) or running in (RUNNING, WAITING) or entry[BASE_RED]:
+        return None
+    if release_run.retry_waiting(entry.get(RELEASE_RETRY), datetime.now(timezone.utc)):  # 一時的な失敗の流し直しは間を置く（#6622）
         return None
     return APPROVE_RELEASE if running == APPROVED else str(entry["release"])
 
