@@ -10,17 +10,21 @@
 | 2 | 観点ごとに、Skill の基準で問題を調べさせ、候補を決まった形で返させる | AI（観点ごとに 1 回。Tool は `Read,Grep,Glob`） |
 | 3 | 根拠・MVV の項目・見込みのそろわない候補と、開いた Issue とキーが同じ候補を落とす | スクリプト |
 | 4 | 残った候補の根拠を、調べた会話と別の会話で確かめさせる（言い換えの重複・「やらない」の再検討条件・セキュリティの弱点） | AI（1 回） |
-| 5 | 上限まで起票する。公開リポジトリのセキュリティの弱点は Issue にせず、状態の保存先にだけ残す | スクリプト |
+| 5 | 上限まで起票する。初期開発でないフェーズでは本文に `## 着手の条件` を付ける。公開リポジトリのセキュリティの弱点は Issue にせず、GitHub のセキュリティアドバイザリーの下書きにする（作れなければ状態の保存先に残す） | スクリプト |
 
 落とした候補は題と理由（`REASONS` の決まった語）を結果の `dropped` に残す。起票の数・秒・費用の上限（`queue.discover`）に当たったら、
-その先の候補を「上限を超えた」で落として終える。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット）は
+その先の候補を「上限を超えた」で落として終える。「開発」の観点には CI の時間と失敗・`ndf run` の止まりの記録を、「非機能」の観点には
+設定の計測のコマンド（`materials.code_measures`）の出力を、スクリプトが集めて材料として渡す（#6602）。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット）は
 `ndf run` の記録の保存先の `RECORD` に残し、`ndf supervisor` が次に呼ぶ時期を決めるのに読む。
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
+import subprocess
+import sys
 from collections import Counter
 import re
 import time
@@ -30,29 +34,37 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf import cli, contracts, identity
-from ndf.adapters import github
+from ndf import cli, contracts
+from ndf.adapters import github, github_actions, run_log
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
-from ndf.domains.queue import release_run
+from ndf.domains.queue import ci_jobs, judge_materials, release_run
 from ndf.domains.records import doc_parts
-from ndf.domains.run import docs, skill_files, trackers
+from ndf.domains.run import destination, discovered, docs, flow, outcome, report, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
 TOOL = cli.tool_of(__name__)
 # 計画が子プロセスで起動するときの引数（順に回す観点を 1 つだけ調べる）
 PLAN = "--plan"
-# 観点 → 名前（Skill の `references/<観点>.md` が観点ごとの基準を持つ）
-ASPECTS = {"design": "設計", "bug": "不具合", "nonfunctional": "非機能", "development": "開発"}
+# 観点 → 名前（Skill の `references/<観点>.md` が観点ごとの基準を持つ。`ndf run --report` と同じ表）
+ASPECTS = discovered.ASPECTS
 # 文書でないファイル（コード・設定）の差分だけで場所を比べる観点（文書を調べる「設計」のほか）と、文書と数えるファイルの拡張子。
 # 初回は場所の全部が差分になり、文書の多い場所へ偏るため（#6602）。文書の一式の保存先（`docs/`）の中も文書と数える
-CODE_ASPECTS = frozenset({"bug", "nonfunctional", "development"})
+CODE_ASPECTS = frozenset(ASPECTS) - {"design"}
 DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt", ".csv", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".mmd")
+# 材料を渡す観点（「開発」に CI の時間と失敗・`ndf run` の止まりの記録、「非機能」に設定の計測のコマンドの出力。#6602）と、
+# 計測のコマンドの出力を渡す末尾の文字数・材料に並べる止まった Issue の数
+MATERIAL_ASPECTS = CODE_ASPECTS - {"bug"}
+MEASURE_CHARS, STOPPED_SHOWN = 4000, 20
+# 「開発」の材料の、CI のジョブ 1 つの行（`ci_jobs.slow_jobs` の行で埋める）
+CI_LINE = (
+    "- CI {workflow} / {job}: 直近 {runs} 回の所要の中央値 {median:g} 秒（上限 {limit} 分）・失敗 {failures} 回・時間切れ {timeouts} 回"
+)
 # 根の直下のファイルの場所
 ROOT_PLACE = "."
 SKILL = "issue-discovery"
@@ -65,7 +77,7 @@ TOOLS = READ_TOOLS
 # 回の記録・起動したプロセスの記録・標準出力・標準エラー・非公開で残したセキュリティの弱点（`ndf run` の記録の保存先の中）
 RECORD, STARTED, OUT, ERR, PRIVATE = "discover.json", "discover-run.json", "discover-run.out", "discover-run.err", "discover-private.json"
 # 起票した Issue のラベルと、本文の末尾に残すキーの目印
-LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: discovered"
+LABEL = discovered.LABEL
 MARK = "<!-- ndf-discover key={key} -->"
 _MARK = re.compile(r"<!-- ndf-discover key=(\S+) -->")
 # 起票する Issue の題の頭
@@ -104,7 +116,11 @@ class Outside(Protocol):
 
     def mvv_items(self) -> Optional[set[str]]: ...
 
-    def look(self, aspect: str, place: str, changed: Sequence[str], seconds: float) -> tuple[list[dict[str, Any]], Spend]: ...
+    def materials(self, aspect: str, seconds: float) -> str: ...
+
+    def look(
+        self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float
+    ) -> tuple[list[dict[str, Any]], Spend]: ...
 
     def check(
         self, candidates: Sequence[Mapping[str, Any]], known: Sequence[Mapping[str, Any]], seconds: float
@@ -114,7 +130,9 @@ class Outside(Protocol):
 
     def public(self) -> bool: ...
 
-    def file(self, title: str, body: str) -> int: ...
+    def rules(self) -> tuple[Optional[str], list[dict[str, Any]]]: ...
+
+    def file(self, title: str, body: str, conditions: Sequence[str]) -> int: ...
 
     def keep_private(self, candidate: Mapping[str, Any]) -> None: ...
 
@@ -276,6 +294,83 @@ def marked_rows(rows: Sequence[Mapping[str, Any]], state: str) -> list[dict[str,
     return out
 
 
+# --- 材料（#6602） ---
+
+
+def ci_text(rows: Sequence[Mapping[str, Any]]) -> str:
+    """CI のジョブの行（`ci_jobs.job_rows`）を、ジョブごとの直近の所要の中央値・上限・失敗と時間切れの回数の行にする（「開発」の材料）。
+    `ci_jobs.slow_jobs` の割合を 0 にして、上限に近いかによらず全部のジョブを数える。"""
+    jobs = ci_jobs.slow_jobs(rows, 0.0)
+    if not jobs:
+        return "- CI の実行の記録が無い"
+    return "\n".join(CI_LINE.format(**j) for j in jobs)
+
+
+def stops_text(items: Sequence[Mapping[str, Any]]) -> str:
+    """`ndf run` の記録の集計の行（`report.rows`）から、止まった Issue の数・費用・止まりの時間の合計と、新しい番号の止まった Issue（「開発」の材料）。"""
+    sums = report.time_and_stop_sums(items)
+    stopped = [i for i in items if i["result"] in (flow.STOPPED, flow.USER_STOP)]
+    names = "・".join(f"{i['name']}（{i['result']}）" for i in stopped[-STOPPED_SHOWN:]) or "無い"
+    return (
+        f"- ndf run の記録 {len(items)} 件のうち止まった実行 {sums['stopped']} 件（費用 {sums['stopped_usd']:g} USD）・"
+        f"止まりの時間の合計 {sums['breakdown_seconds'][report.STOP]} 秒\n- 止まった Issue（新しい {STOPPED_SHOWN} 件まで）: {names}"
+    )
+
+
+def code_measures(project: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """`.ndf/project.json` の中身の、設定の計測のコマンド（`materials.code_measures`）。書いていない（`unknown` を含む）なら空。"""
+    got = project.get("materials")
+    return list(got["code_measures"]) if isinstance(got, dict) and "code_measures" in got else []
+
+
+def measures_text(results: Sequence[Mapping[str, Any]]) -> str:
+    """計測のコマンドの結果（`name`・`code`・`output`）を、秘密を伏せて末尾 `MEASURE_CHARS` 文字に詰めた材料の文にする（「非機能」の材料）。"""
+    if not results:
+        return "- 設定の計測のコマンド（materials.code_measures）が無い"
+    parts = []
+    for got in results:
+        output = run_log.redact_output(str(got["output"]))[-MEASURE_CHARS:]
+        parts.append(f"- 計測 {got['name']}（終了コード {got['code']}）:\n```\n{output}\n```")
+    return "\n".join(parts)
+
+
+# --- 着手の条件（#6602） ---
+
+
+def owners(paths: Sequence[str], accountability: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """変える見込みの所 `paths` が当たる、設定の説明責任のある所（オーナーの部門・統制の名前・当たったパス）。"""
+    hits = []
+    for item in accountability:
+        touched = sorted({p for p in paths for pattern in item["paths"] if fnmatch.fnmatch(p, pattern)})
+        if touched:
+            hits.append({"owner": item["owner"], "control": item["control"], "paths": touched})
+    return hits
+
+
+def accountability_of(rules: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """判断の材料の決まり（`judge_materials.repo_rules`）の説明責任のある所。前のバージョンの決まりには無い。"""
+    return list(rules["accountability"]) if "accountability" in rules else []
+
+
+def start_conditions(phase: Optional[str], hits: Sequence[Mapping[str, Any]]) -> list[str]:
+    """起票に付ける `## 着手の条件`。初期開発では付けない（空）。ほかのフェーズでは開発者が選ぶ条件を付け、説明責任のある所 `hits` に
+    触れる候補には、そのオーナーの部門が決めたことの条件も足す（フェーズが無い・読めないリポジトリは運用中と同じに扱う）。"""
+    if not destination.guarded(phase):
+        return []
+    return [
+        "human: 作るなら開発者が選ぶ（選ぶなら行頭にチェックを付ける）",
+        *(f"human: {h['owner']} がこの本文の材料を読み、作ると決めた（統制: {h['control']}。決めた人がチェックを付ける）" for h in hits),
+    ]
+
+
+# --- 公開リポジトリの弱点（#6602） ---
+
+
+def advisory_payload(candidate: Mapping[str, Any]) -> dict[str, Any]:
+    """GitHub のセキュリティアドバイザリーの下書きを作る要求の本文（管理者と協力者だけが読める）。本文は起票と同じ形にする。"""
+    return {"summary": f"{TITLE}{candidate['title'].strip()}"[:1024], "description": candidate["text"], "vulnerabilities": None}
+
+
 # --- 起票の本文 ---
 
 
@@ -291,7 +386,7 @@ def discovered_text(candidate: Mapping[str, Any], verdict: Mapping[str, Any]) ->
     )
     return (
         f"{candidate['body'].strip()}\n\n"
-        f"## 課題発見（ndf discover。観点: {ASPECTS[candidate['aspect']]}）\n\n"
+        f"{discovered.HEADING.format(name=ASPECTS[candidate['aspect']])}\n\n"
         f"- 根拠:\n{evidence}\n"
         f"- 効く MVV の項目:\n{mvv}\n"
         f"- 見込み: {candidate['outlook'].strip()}\n"
@@ -408,8 +503,9 @@ def _look_all(
         if over is not None:
             turn.errors.append(f"{ASPECTS[aspect]} を調べない（{OVER_LIMIT}: {over}）")
             continue
+        materials = outside.materials(aspect, turn.budget.seconds / len(ASPECTS)) if aspect in MATERIAL_ASPECTS else ""
         try:
-            got, spent = outside.look(aspect, chosen[0], chosen[1], turn.budget.left())
+            got, spent = outside.look(aspect, chosen[0], chosen[1], materials, turn.budget.left())
         except Failed as exc:
             turn.budget.spent += exc.spent
             turn.errors.append(f"{ASPECTS[aspect]} × {chosen[0]} を調べられない: {exc.reason}")
@@ -490,22 +586,26 @@ def _verdict_drop(candidate: Mapping[str, Any], verdict: Mapping[str, Any]) -> O
 
 def _file(outside: Outside, passed: Sequence[tuple[dict[str, Any], dict[str, Any]]], turn: Turn) -> tuple[list[int], int]:
     """成り立つ候補を上限まで起票し、番号と非公開で残した数を返す。公開リポジトリ（公開か読めない）では、調べる AI か確かめる AI の
-    どちらかがセキュリティの弱点とした候補を Issue にせず、状態の保存先にだけ残す。"""
+    どちらかがセキュリティの弱点とした候補を Issue にせず、非公開で残す（`keep_private`）。起票には、フェーズと説明責任のある所で決まる
+    `## 着手の条件` を付ける（`start_conditions`）。"""
     filed: list[int] = []
     private = 0
     public: Optional[bool] = None
+    rules: Optional[tuple[Optional[str], list[dict[str, Any]]]] = None
     for candidate, verdict in passed:
         if candidate["security"] or verdict["security"]:
             public = _is_public(outside) if public is None else public
             if public:
-                outside.keep_private({**candidate, "check": verdict["reason"]})
+                outside.keep_private({**candidate, "check": verdict["reason"], "text": discovered_text(candidate, verdict)})
                 private += 1
                 continue
         if len(filed) >= turn.budget.count:
             turn.drop(candidate, f"{OVER_LIMIT}（起票の数 {turn.budget.count} 件）")
             continue
+        rules = outside.rules() if rules is None else rules
+        conditions = start_conditions(rules[0], owners(candidate["paths"], rules[1]))
         try:
-            filed.append(outside.file(f"{TITLE}{candidate['title'].strip()}", discovered_text(candidate, verdict)))
+            filed.append(outside.file(f"{TITLE}{candidate['title'].strip()}", discovered_text(candidate, verdict), conditions))
         except (github.GitHubError, OSError) as exc:
             turn.drop(candidate, f"{NOT_FILED}（{type(exc).__name__}: {exc}）")
     return filed, private
@@ -595,12 +695,61 @@ class RealOutside:
         path = self.main / skill_files.mvv_file()
         return mvv_items(path.read_text(encoding="utf-8")) if path.is_file() else None
 
-    def look(self, aspect: str, place: str, changed: Sequence[str], seconds: float) -> tuple[list[dict[str, Any]], Spend]:
+    def _project(self) -> Optional[dict[str, Any]]:
+        """HEAD の `.ndf/project.json` の中身。読めなければ None。"""
+        try:
+            return destination.project_at(self.main, "HEAD")
+        except destination.Failed as exc:  # ファイル: 読めない設定は、フェーズが無い（運用中と同じ）・計測が無いとして扱う
+            print(f"課題発見: 設定を読めない: {exc}", file=sys.stderr, flush=True)
+            return None
+
+    def rules(self) -> tuple[Optional[str], list[dict[str, Any]]]:
+        """フェーズと説明責任のある所。設定を読めなければフェーズは None（運用中と同じに扱う）。"""
+        rules = judge_materials.repo_rules(self._project() or {}, "HEAD")  # noqa: NDF501 ファイル: 読めない設定は、無い設定と同じ決まりにする
+        return rules["phase"], accountability_of(rules)
+
+    def materials(self, aspect: str, seconds: float) -> str:
+        """「開発」は CI の時間と失敗・`ndf run` の止まりの記録、「非機能」は設定の計測のコマンドの出力。"""
+        if aspect == "development":
+            items = outcome.recorded_rows(discover_folder(self.main))
+            return f"{self._ci()}\n{stops_text(items)}"
+        project = self._project()
+        return measures_text(self._measured(code_measures(project) if project is not None else [], seconds))
+
+    def _ci(self) -> str:
+        try:
+            branch = self.git.remote_default_branch(self.git.remote())
+            runs = github_actions.branch_runs(self.hub(), branch) if branch is not None else []
+            return ci_text(ci_jobs.read_job_rows(self.hub(), runs) if runs else [])
+        except (github.GitHubError, GitError, OSError) as exc:  # 外部コマンド: 読めない CI は、その理由を材料に書いて調べ続ける
+            return f"- CI の実行を読めない（{type(exc).__name__}: {exc}）"
+
+    def _measured(self, measures: Sequence[Mapping[str, Any]], seconds: float) -> list[dict[str, Any]]:
+        """設定にある計測のコマンドだけを作業場所で打った結果。全部で `seconds` 秒までにし、残りが無ければ打たない。"""
+        out: list[dict[str, Any]] = []
+        end = time.monotonic() + seconds
+        for measure in measures:  # noqa: NDF201 上限: 設定にある計測のコマンドの数まで、全部で観点 1 つ分の秒まで
+            left = end - time.monotonic()
+            if left <= 0:
+                out.append({"name": measure["name"], "code": None, "output": "秒の上限に当たったので打っていない"})
+                continue
+            try:
+                done = subprocess.run(
+                    str(measure["command"]),
+                    shell=True,  # 外部コマンド: `.ndf/project.json` の `materials.code_measures` に人が書いた計測のコマンドだけを打つ（実行の境界）
+                    cwd=self.main, capture_output=True, text=True, errors="replace", timeout=left, check=False,
+                )  # fmt: skip
+                out.append({"name": measure["name"], "code": done.returncode, "output": f"{done.stdout}{done.stderr}"})
+            except (subprocess.TimeoutExpired, OSError) as exc:  # 外部コマンド: 打てない計測は、その理由を材料に書く
+                out.append({"name": measure["name"], "code": None, "output": f"{type(exc).__name__}: {exc}"})
+        return out
+
+    def look(self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float) -> tuple[list[dict[str, Any]], Spend]:
         skill = skill_files.root() / SKILL
         shown = "\n".join(f"- {p}" for p in changed[:200]) or "- （無い）"
         prompt = contracts.load_text(LOOK_PROMPT).format(
             aspect=ASPECTS[aspect], reference=skill / "references" / f"{aspect}.md", skill=skill / "SKILL.md",
-            place=place, changed=shown, mvv=skill_files.mvv_file(),
+            place=place, changed=shown, mvv=skill_files.mvv_file(), materials=materials or "- （無い）",
         )  # fmt: skip
         answer, spent, _account = call_ai(prompt, self.main, seconds, LOOK_SCHEMA, Launch(None, TOOLS, (self.main, skill.parent)))
         return list(answer["found"]), spent
@@ -627,13 +776,22 @@ class RealOutside:
         hub = self.hub()
         return hub.visibilities([hub.repo]).get(hub.repo) != "PRIVATE"
 
-    def file(self, title: str, body: str) -> int:
+    def file(self, title: str, body: str, conditions: Sequence[str]) -> int:
         tracker = trackers.open_tracker(self.main, self.hub)
         number = int(tracker.file(title, body, datetime.now(timezone.utc).isoformat(timespec="seconds")).rsplit("/", 1)[1])
         issues_gh.add_labels(self.hub(), number, [LABEL])
+        if conditions:
+            tracker.wait_on(number, conditions)
         return number
 
     def keep_private(self, candidate: Mapping[str, Any]) -> None:
+        """GitHub のセキュリティアドバイザリーの下書きにする。作れなければ（権限が無いなど）状態の保存先に残す。"""
+        hub = self.hub()
+        try:
+            hub.rest("POST", f"/repos/{hub.repo}/security-advisories", advisory_payload(candidate))
+            return
+        except github.GitHubError as exc:  # 外部コマンド: 下書きを作れない弱点は、公開せずに状態の保存先へ残す
+            print(f"課題発見: セキュリティアドバイザリーの下書きを作れないので状態の保存先に残す: {exc}", file=sys.stderr, flush=True)
         path = discover_folder(self.main) / PRIVATE
         kept = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
         path.parent.mkdir(parents=True, exist_ok=True)

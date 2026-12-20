@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -176,6 +176,17 @@ def set_parent(gh: GitHub, n: int, parent: Optional[int], current: Optional[int]
         gh.rest("DELETE", _issue_path(gh, current, "/sub_issue"), {"sub_issue_id": sub_id})
         return
     gh.rest("POST", _issue_path(gh, parent, "/sub_issues"), {"sub_issue_id": sub_id, "replace_parent": True})
+
+
+# `closed_state` の値: 完了で閉じた（理由の無い閉じ方を含む）・「やらない」で閉じた・開いている
+COMPLETED, NOT_PLANNED, OPEN = STATES = ("completed", "not_planned", "open")
+
+
+def closed_state(row: Mapping[str, Any]) -> str:
+    """REST の Issue の行の状態（`STATES` のどれか）。"""
+    if row["state"] == OPEN:
+        return OPEN
+    return NOT_PLANNED if row["state_reason"] == NOT_PLANNED else COMPLETED
 
 
 def close_with_comment(gh: GitHub, n: int, body: str) -> None:

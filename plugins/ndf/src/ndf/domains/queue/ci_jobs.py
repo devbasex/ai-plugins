@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -12,6 +13,7 @@ from typing import Any, Optional
 
 from ruamel.yaml import YAML
 
+from ndf.adapters.ci import FAILING, PASSING
 from ndf.domains.project.protect import workflow_doc
 
 # 中央値を取る直近の回数
@@ -64,3 +66,48 @@ def job_rows(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]], text: Op
         if seconds > 0:
             rows.append({"workflow": run["name"], "job": job["name"], "seconds": seconds, "conclusion": job["conclusion"], "limit": limit})
     return rows
+
+
+def read_job_rows(hub: Any, runs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """新しい順の実行 `runs`（`github_actions.branch_runs`）のうちワークフローごとに直近の実行の、ジョブの行（新しい順。`job_rows`）。
+    上限は最新の実行のコミットのワークフローから読む。`hub` は `github.GitHub`（CI の時間の見張りと課題発見の材料が使う）。"""
+    texts: dict[str, Optional[str]] = {}
+    rows: list[dict[str, Any]] = []
+    for run in recent_runs(runs):
+        path = str(run["path"]).partition("@")[0]
+        if path not in texts:
+            texts[path] = hub.files_at([runs[0]["head_sha"]], path)[0][0]
+        rows += job_rows(run, hub.run_jobs(run["id"]), texts[path])
+    return rows
+
+
+def _timed_out(row: Mapping[str, Any]) -> bool:
+    return row["conclusion"] not in PASSING and row["seconds"] >= int(row["limit"]) * 60
+
+
+def slow_jobs(rows: Sequence[Mapping[str, Any]], ratio: float, count: int = RUNS) -> list[dict[str, Any]]:
+    """新しい順のジョブの行（`ci_jobs.job_rows`）から、直近 `count` 回の中央値が上限の `ratio` を超えるか、時間切れの回があるジョブ。
+    時間切れ（`timeouts`）と失敗（`failures`）は分けて数える。"""
+    grouped: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault((row["workflow"], row["job"]), []).append(row)
+    found = []
+    for (workflow, job), got in grouped.items():
+        recent = got[:count]
+        limit = int(recent[0]["limit"])
+        median = statistics.median(r["seconds"] for r in recent)
+        timeouts = sum(1 for r in recent if _timed_out(r))
+        failures = sum(1 for r in recent if r["conclusion"] in FAILING and not _timed_out(r))
+        if median > limit * 60 * ratio or timeouts:
+            found.append(
+                {
+                    "workflow": workflow,
+                    "job": job,
+                    "median": median,
+                    "limit": limit,
+                    "runs": len(recent),
+                    "timeouts": timeouts,
+                    "failures": failures,
+                }
+            )
+    return found

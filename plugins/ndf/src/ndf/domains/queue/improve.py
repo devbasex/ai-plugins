@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -22,7 +21,7 @@ from ndf.contracts import limits
 from ndf.domains.queue import discover_run
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import collect_failure
-from ndf.domains.run import destination, report
+from ndf.domains.run import report
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -79,26 +78,14 @@ def lacks(candidate: Mapping[str, Any], found: Optional[Mapping[str, Any]]) -> O
     return f"{'・'.join(blank)} が無い" if blank else None
 
 
-def owners(paths: Sequence[str], accountability: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """変える見込みの所 `paths` が当たる、設定の説明責任のある所（オーナーの部門・統制の名前・当たったパス）。"""
-    hits = []
-    for item in accountability:
-        touched = sorted({p for p in paths for pattern in item["paths"] if fnmatch.fnmatch(p, pattern)})
-        if touched:
-            hits.append({"owner": item["owner"], "control": item["control"], "paths": touched})
-    return hits
+# 説明責任のある所（課題発見と同じ）
+owners = discover_run.owners
 
 
 def conditions(phase: Optional[str], hits: Sequence[Mapping[str, Any]]) -> list[str]:
-    """候補を流す前に揃う必要のある `## 着手の条件`。運用中は、説明責任のある所のオーナーの部門が決めることも条件にする。"""
-    guarded = destination.guarded(phase)
-    who = "開発者が選ぶ" if guarded else "人が週 1 回選ぶ"
-    got = [f"human: 作るなら{who}（選ぶなら行頭にチェックを付ける）"]
-    if guarded:
-        got += [
-            f"human: {h['owner']} がこの本文の材料を読み、作ると決めた（統制: {h['control']}。決めた人がチェックを付ける）" for h in hits
-        ]
-    return got
+    """候補を流す前に揃う必要のある `## 着手の条件`。初期開発でなければ課題発見と同じ条件（`discover_run.start_conditions`）にし、
+    初期開発では人が週 1 回選ぶ条件にする。"""
+    return discover_run.start_conditions(phase, hits) or ["human: 作るなら人が週 1 回選ぶ（選ぶなら行頭にチェックを付ける）"]
 
 
 def issue_text(candidate: Mapping[str, Any], found: Mapping[str, Any], hits: Sequence[Mapping[str, Any]]) -> str:
@@ -123,12 +110,6 @@ def issue_text(candidate: Mapping[str, Any], found: Mapping[str, Any], hits: Seq
     )
 
 
-def _accountability(judged: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """判断の材料の決まりにある説明責任のある所。前のバージョンの材料には無い。"""
-    rules = judged["rules"] if "rules" in judged else {}
-    return list(rules["accountability"]) if "accountability" in rules else []
-
-
 def settle_improvements(world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], errors: list[str]) -> list[int]:
     """4 点のそろった改善の候補を、人が選ぶまで流さない Issue として起票し、番号を返す。そろわない候補は理由を `errors` に残して起票しない。
     材料にずれがあれば、その週を掘った週として計画に残す。"""
@@ -147,7 +128,7 @@ def settle_improvements(world: World, main: str, entry: dict[str, Any], judged: 
             errors.append(f"改善の候補「{candidate['title']}」は 1 週の上限を超えたので起票しない")
             continue
         assert found is not None  # `lacks` がずれの無い材料の候補を外す
-        hits = owners(candidate["paths"], _accountability(judged))
+        hits = owners(candidate["paths"], discover_run.accountability_of(judged["rules"] if "rules" in judged else {}))
         with collect_failure(errors, f"改善の候補「{candidate['title']}」を起票できない"):
             number = world.propose(main, f"{TITLE}{candidate['title']}", issue_text(candidate, found, hits), conditions(phase, hits))
             if entry.get(SCOPE) is not None:

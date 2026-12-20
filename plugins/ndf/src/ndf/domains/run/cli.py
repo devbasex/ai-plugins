@@ -74,6 +74,7 @@ from ndf.core import places
 from ndf.domains.run import (
     advance,
     detach,
+    discovered,
     flow,
     halt,
     login,
@@ -175,7 +176,7 @@ def _prune(main: Path) -> list[str]:
 
 
 def _report(numbers: list[int], main: Path) -> int:
-    items = report.rows(places.prepare("ndf-run", main), flow.load(outcome.WORKFLOW)["lead_until"], numbers)
+    items = outcome.recorded_rows(places.prepare("ndf-run", main), numbers)
     metrics = {
         **report.medians(items),
         **report.resume_medians(items),
@@ -186,8 +187,23 @@ def _report(numbers: list[int], main: Path) -> int:
         "by_week": report.per_week(items),
         "by_arm": report.per_arm(items),
     }
+    counts, warnings = _discovered(main)
+    if counts is not None:
+        metrics["discovered"] = counts
     summary = f"{len(items)} 件の Issue の時間の内訳と使用量と手戻り率を集計した"
-    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)
+    got = result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=warnings)
+    return result.emit(got, columns=report.COLUMNS)
+
+
+def _discovered(main: Path) -> tuple[Optional[list[dict]], list[str]]:
+    """課題発見が起票した Issue（ラベル `ndf: discovered`）の、観点ごとの完了・「やらない」・開いている数と割合（#6602）。
+    読めなければ None と知らせる文（ほかの集計は止めない）。"""
+    try:
+        hub = github.GitHub(git.Git(main).remote_repo(), github.client())
+        rows = hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "labels": discovered.LABEL})
+    except Exception as exc:  # noqa: BLE001 ネットワーク: GitHub のどの失敗でも、記録の集計は出して知らせる
+        return None, [f"課題発見が起票した Issue を読めず、観点ごとの数を出さなかった: {exc}"]
+    return discovered.discovered_counts(rows), []  # ラベルは課題発見が Issue にだけ付ける
 
 
 def _progress(numbers: list[int], main: Path) -> int:
