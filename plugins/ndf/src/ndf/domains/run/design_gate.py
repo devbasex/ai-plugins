@@ -17,6 +17,9 @@ from ndf.adapters.github_pulls import pull_url
 NAME = "設計の承認"
 # 古い形の目印: 承認ゲートの区分と、nd-factory が読む工程の名前
 _OLD = re.compile(r"ndf-gate:1(?!\d)|\bapprove_design\b")
+# 新しい形の頭（#6670）: 名前の後に括弧書き（`（オーナー）` など）を 1 つ置いてよく、その後は行末・区切り（`:`・`。`・`、`・空白）。
+# 「設計の承認の後に…」「設計の承認（オーナー）を受けて…」のような、承認の後にすることを書いた文は当てない（#6597）
+_HEAD = re.compile(rf"^{NAME}(?:[（(][^（）()]*[）)])?(?=$|[\s:：。、])")
 # 設計の PR: PR の URL を先に探し、無ければ `owner/repo#番号`・`#番号`
 _PR = (re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"), re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+"))
 
@@ -47,10 +50,13 @@ def pr_in(text: str) -> Optional[str]:
 
 
 def asks(kind: Optional[str], rest: str) -> bool:
-    """条件の行の種類 `kind` と種類の後の文 `rest` が、設計の PR へのリンクの有無によらず設計の承認を書いた行か（`pr_of` の形）。"""
+    """条件の行の種類 `kind` と種類の後の文 `rest` が、設計の PR へのリンクの有無によらず設計の承認を書いた行か（`pr_of` の形）。
+
+    設計の承認を待つか（`criteria_marks.design_pending`）と、承認の質問を作るか（`start_conditions.design_approvals`）は、どちらもこの
+    1 つの関数で見分ける（#6670）。`decide: 設計の承認: <PR>` のほか、`decide: 設計の承認（オーナー）。…` のような書き方も当てる。"""
     if kind not in ("decide", "human", None):
         return False
-    return (kind == "decide" and rest.startswith(f"{NAME}:")) or _OLD.search(rest) is not None
+    return (kind == "decide" and _HEAD.match(rest) is not None) or _OLD.search(rest) is not None
 
 
 def link_of(pr: str, issue_link: str) -> str:

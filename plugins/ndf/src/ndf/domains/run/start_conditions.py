@@ -51,7 +51,10 @@ _KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}|{DECIDE}|{CHECK}):\s*(.*)$")
 _ENV = re.compile(r"^([\w.-]+):\s*(\S.*)$")
 # 同じ趣旨の行を見分けるときに除く文字（空白と句読点）
 _NOISE = re.compile(r"[\s、。，．,.・:：;；!！?？「」『』（）()]+")
-_REF = re.compile(r"^(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)$")
+_ISSUE = r"(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)"
+_REF = re.compile(rf"^{_ISSUE}$")
+# `after:` の行の頭の Issue（後ろに文が続いてもよい。#6670）
+_AFTER_HEAD = re.compile(rf"^{AFTER}:\s*{_ISSUE}(?!\d)")
 _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
 
 
@@ -173,6 +176,18 @@ def with_design_pr(unmet: Iterable[str], pr: str) -> list[str]:
         linkless = design_gate.asks(head, rest) and design_gate.pr_of(head, rest) is None
         filled.append(design_gate.condition(pr) if linkless else item)
     return filled
+
+
+def waits_on_self(unmet: Iterable[str], repo: str, number: int) -> bool:
+    """満たせなかった受け入れ条件 `unmet` に、リポジトリ `repo`（owner/name）の Issue `number` 自身を待つ `after:` の行があるか（#6670）。
+    自身が閉じるのを待つ行は着手の条件にすると揃わないので、残りの作業として扱う。後ろに文が続く行
+    （`after: owner/repo#番号 の設計の承認の後に…`）も当てる。"""
+    for item in unmet:
+        found = _AFTER_HEAD.match(" ".join(item.split()))
+        named = None if found is None else (found[1] or found[2] or repo)
+        if found is not None and int(found[3]) == number and named.lower() == repo.lower():
+            return True
+    return False
 
 
 def design_approvals(unmet: Iterable[str]) -> list[str]:
