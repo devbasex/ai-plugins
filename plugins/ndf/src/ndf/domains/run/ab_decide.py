@@ -48,7 +48,7 @@ def _arm_or_fresh(arm: str, stopped: Collection[str]) -> str:
 def measures(data: Mapping[str, Any]) -> dict[str, Any]:
     """Issue の記録 `data` の、群ごとに比べる数: 群・直す回数の上限で止まったか・会話のキーを持つ呼び出しの数・そのうち `fresh` に戻した数。
     群を割り当てていない記録の群は None。"""
-    calls = data[talks.CALLS] if talks.CALLS in data else []  # 会話のキーを記録する前の記録には項目が無い
+    calls = talks.calls_of(data)
     return {"arm": data.get(ARM), "capped": bool(data.get(CAPPED)), "calls": len(calls), "fallbacks": talks.fallback_count(calls)}
 
 

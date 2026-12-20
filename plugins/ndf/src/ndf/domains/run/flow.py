@@ -74,7 +74,7 @@ from ndf.domains.run.ai import Talked
 from ndf.domains.run.outside import Conflict, Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.run.talk_form_decide import AB, run_key
-from ndf.domains.run.talks import CALLS
+from ndf.domains.run.talks import CALLS, calls_of
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
@@ -246,7 +246,7 @@ class Job:
             **spend.charged(self.data, spent),
             **values,
             **({"accounts": used} if used else {}),
-            **({CALLS: [*self.data[CALLS], called]} if called else {}),
+            **({CALLS: [*calls_of(self.data), called]} if called else {}),
         )
 
     def talk_step(self, step: Mapping[str, Any]) -> dict[str, Any]:
@@ -254,7 +254,7 @@ class Job:
 
         会話を続けられる工程（実装・直し・文書合わせ）の AI に渡す（#6564・#6565）。"""
         key = run_key(self.outside.repo, self.number)
-        prior = next((c for c in reversed(self.data[CALLS]) if c["key"] == key), None)
+        prior = next((c for c in reversed(calls_of(self.data)) if c["key"] == key), None)
         return {**step, "talk": key, "talk_prior": prior, "talk_arm": self.arm()}
 
     def arm(self) -> Optional[str]:

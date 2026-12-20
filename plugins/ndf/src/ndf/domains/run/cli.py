@@ -165,14 +165,18 @@ def _prune(main: Path) -> list[str]:
     try:
         folder = places.prepare("ndf-run", main)
         dropped = retention.drop_talks(folder)  # 退避すると会話の記録を指す記録が読めなくなるので、先に消す（#6565）
-        gone = retention.prune(folder)
+        gone = retention.prune(folder, keep=dropped.failed)  # 会話の記録を消せなかった Issue は退避しない（#6623）
     except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のどの失敗でも、Issue の作業は止めずに知らせる
         return [advance.say(f"記録の退避に失敗した: {exc}")]
-    if dropped:
-        advance.say(f"期間を過ぎた {len(dropped)} 件の会話の記録を消した")
+    notes = []
+    if dropped.failed:
+        sample = "、".join(f"#{n}: {why}" for n, why in sorted(dropped.failed.items())[:5])
+        notes.append(advance.say(f"{len(dropped.failed)} 件の Issue の会話の記録を消せず、退避を見送った（{sample}）"))
+    if dropped.paths:
+        advance.say(f"期間を過ぎた {len(dropped.paths)} 件の会話の記録を消した")
     if gone:
         advance.say(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した")
-    return []
+    return notes
 
 
 def _report(numbers: list[int], main: Path) -> int:

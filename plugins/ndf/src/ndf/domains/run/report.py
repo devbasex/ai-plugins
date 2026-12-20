@@ -320,7 +320,7 @@ def progress_rows(
             got["waiting"], got["reason"] = test, order.waiting_text(test, datetime.now(timezone.utc))
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
-            got["talks"] = talks.rows(data[talks.CALLS], retention.closed_at(data))  # 会話の対応（#6564・#6565）
+            got["talks"] = talks.rows(talks.calls_of(data), retention.closed_at(data))  # 会話の対応（#6564・#6565）
     waiting = {n: note for n, note in queued.read(folder, numbers).items() if _alive(note)}
     for number, place in queued.positions(waiting).items():
         rows[number] = _queued_row(rows.get(number), number, place, waiting[number])
