@@ -190,6 +190,23 @@ def test_選択肢に無い名前と空の回答は拒む(repo: Path, capsys: py
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 
 
+@pytest.mark.parametrize(
+    ("note", "option", "kept"),
+    [
+        (" 足す \n", "足す", None),  # 文が選択肢の名前そのもの
+        ("足す\n来月から\n上限を見る", "足す", "来月から\n上限を見る"),  # 1 行目が選択肢の名前（nd-factory が送る形）
+        ("足すかは来月決める", None, "足すかは来月決める"),  # 名前で始まる 1 行でも、名前そのものでなければ文のまま
+        ("別の環境を探す", None, "別の環境を探す"),
+    ],
+)
+def test_選択肢の無い文だけの回答は_選択肢の名前なら_その選択肢として記録する(
+    repo: Path, capsys: pytest.CaptureFixture[str], note: str, option: Any, kept: Any
+) -> None:
+    ident = _asked(capsys)
+    answer = _run(capsys, "answer", ident, "--note", note)["items"][0]["answer"]
+    assert (answer["option"], answer["note"]) == (option, kept)
+
+
 @pytest.mark.parametrize("ident", ["0" * 32, "../x"])
 def test_無い質問は拒む(repo: Path, capsys: pytest.CaptureFixture[str], ident: str) -> None:
     assert _run(capsys, "show", ident)["cause"]["kind"] == "precondition"

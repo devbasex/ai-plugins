@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import places
+from ndf.domains.ask import cli as ask_cli
 from ndf.domains.ask import store
 from ndf.domains.queue import decisions, notices, observe, plan, referee, settle, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
@@ -110,6 +111,26 @@ def test_承認すると行にチェックを付けて回答を進行に書き_�
     assert f"- [x] {DECIDE}（承認する: オーナー・" in body
     assert f"## 進行\n\n- 承認する: {DECIDE}（オーナー・" in body
     assert (entry[shape.WAITS], entry["queue"], world.calls) == ([], [123], [("unlabel", 123)])
+
+
+@pytest.mark.parametrize(
+    ("note", "said"),
+    [
+        (" 承認する ", "承認する: "),  # 選択肢を落とした画面が送る、文だけの承認（#6562）
+        ("承認する\n名前は後で揃える", "承認する: "),  # 1 行目が選択肢の名前（nd-factory の今のバージョンが送る形）
+        ("表の 3 行目の語を直す", "変更要求: "),  # どの選択肢でもない文は、今までどおり変更要求
+    ],
+)
+def test_文だけの回答も_ndf_ask_answer_で選択肢の名前なら_その選択肢として写す(
+    main: Path, capsys: pytest.CaptureFixture[str], note: str, said: str
+) -> None:
+    world = World()
+    entry = _cycle(world, main)
+    (asked,) = decisions.asked(str(main)).values()
+    ask_cli.main(["answer", asked["id"], "--note", note])
+    capsys.readouterr()
+    _cycle(world, main, entry)
+    assert f"## 進行\n\n- {said}{DECIDE}（" in world.issues.bodies[123]
 
 
 def test_変更要求と直す所を本文に写して流す(main: Path) -> None:
