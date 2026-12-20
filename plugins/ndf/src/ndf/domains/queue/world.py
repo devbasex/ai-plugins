@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts, process_group
-from ndf.adapters import ci, git, github, github_actions
+from ndf.adapters import ci, git, github, github_actions, github_queue
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places
@@ -383,10 +383,31 @@ class World:
         """人が回答した決めることの質問で対象の Issue を変え、変えた結果を返す（#6437）。"""
         return decisions.apply_answer(question, self._issues(main))
 
-    def ask_decision(self, main: str, number: int, condition: str) -> None:
-        """Issue `number` の決めること `condition` を `ndf ask` の質問にして残す（#6437）。"""
-        link = self._issues(main).link(number)
-        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition))
+    def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:
+        """Issue `number` の決めること `condition` を `ndf ask` の質問にして残す（#6437）。`reason` はレフェリーが上げた理由。
+        質問の文には Issue の題・本文と、設計の承認なら設計の PR の本文と変えたファイルを使う（#6563）。"""
+        issues = self._issues(main)
+        link = issues.link(number)
+        titles = [f["title"] for f in issues.issue_facts([number])]
+        pull = decisions.design_url(condition, link)
+        design = (None, "") if pull is None else self._design(pull)
+        facts = decisions.Facts(titles[0] if titles else "", issues.body(number), reason, *design)
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
+
+    def _design(self, url: str) -> tuple[Optional[decisions.Design], str]:
+        """設計の PR `url` の題・本文・先頭のコミットと、変えて残っているファイル。読めなければ None と読めなかった理由
+        （質問は止めずに、読めなかった理由を分かったことに書いて出す）。"""
+        found = decisions.pull_of(url)
+        if found is None:
+            return None, f"{url} は PR の URL でない"
+        hub = github.GitHub(found[0], github.client())
+        try:  # GitHub: 設計の PR を読めなくても、決めることの質問は理由を添えて出す
+            pull = hub.pull(found[1])
+            rows = github_queue.pull_file_rows(hub, found[1])
+        except github.GitHubError as exc:
+            return None, str(exc)
+        files = tuple(r["filename"] for r in rows if r["status"] != "removed")
+        return decisions.Design(url, pull.title, pull.body, pull.head_sha, files), ""
 
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
