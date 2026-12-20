@@ -149,7 +149,7 @@ def conditions_section(unmet: Iterable[str]) -> str:
     空白と句読点を除いた文が前の行と同じ行は足さない（同じ趣旨の行を重ねない。#6386）。"""
     rows: dict[str, str] = {}
     for item in unmet:
-        row = _rendered(item)
+        row = rendered(item)
         rows.setdefault(_NOISE.sub("", row), row)
     return f"{HEADING}\n\n" + "\n".join(rows.values()) + "\n"
 
@@ -181,7 +181,7 @@ def design_approvals(unmet: Iterable[str]) -> list[str]:
     return [c["text"] for c in found if c is not None and "design" in c]
 
 
-def _rendered(item: str) -> str:
+def rendered(item: str) -> str:
     """条件の 1 行。種類の読めた行はそのまま、ほかは `human` の行にする。設計の承認は 1 つの形で書く（#6490）。"""
     text = " ".join(item.split())
     return f"- {same_text(text)}" if typed(text) else f"- {HUMAN}: {text}"

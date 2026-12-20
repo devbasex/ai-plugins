@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, slots_used
+from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, slots_used, waiting_issues
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
@@ -64,7 +64,8 @@ def note_stocktake(state: dict[str, Any], main: str, done: bool, name: str, reas
 def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
     """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・続きがある（#6608）・止まったに分けて足す。
 
-    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）は変化としない。"""
+    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）と、
+    流している間に足された着手の条件を待つ Issue（#6617）は変化としない。"""
     entry = state["repos"][main]
     reasons = {
         STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]},
@@ -77,6 +78,8 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
         if number in elsewhere:
             continue
         kind = next((k for k, found in reasons.items() if number in found), DONE)
+        if kind == DONE and number in waiting_issues(entry):  # 足された着手の条件を待つ（#6617）。終わっていない
+            continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
 
 
