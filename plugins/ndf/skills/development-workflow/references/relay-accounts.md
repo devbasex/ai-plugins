@@ -14,7 +14,7 @@ Team など）に属していれば、組織ごとに別のアカウントとし
 
 ```bash
 ndf relay account add work1   # 専用の設定ディレクトリで claude auth login が動き、認可の URL を出す
-ndf relay account list        # 推論を呼ばずに、登録と、打った時点で取った使用率を出す
+ndf relay account list        # 推論を呼ばずに、登録と、打った時点で取った使用率と学習の設定を出す
 ndf relay account use work1   # 次のセグメントの起動から使うアカウントを指定する
 ndf relay account show        # 今選ばれるアカウント（環境変数 NDF_CLAUDE_ACCOUNT → 指定）を出す
 ndf relay account clear       # 指定を消す
@@ -49,8 +49,8 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 `account list` の項目は登録 1 件ずつである。アカウントの項目は `email`・`org_name`・`pinned`（指定したアカウントなら真）・
 `percent`・`five_hour`・`seven_day`（打った時点で使用率の API から取った値。取れなければ null）・`fetched_at`（値を取った時刻。
 取れなければ null）・`error`（取れなかった理由の符号。取れれば null）・`five_hour_resets_at`・`seven_day_resets_at`（窓のリセットの時刻。
-ISO 8601、UTC。窓が無い・過ぎた・取れなければ null）・`login_expires_at`（ログインの期限。期限の前の予告と登録し直しは [ログインの期限と予告](relay-login-expiry.md)。読めない・再登録が必要なら null）・`capacity_declared`・`state` を持つ。
-端末の表は 80 桁に収まるよう、名前・5h・7d・月の額・状態・5hリセット・7dリセット・取得だけを出す。時刻は利用者の時間帯で、
+ISO 8601、UTC。窓が無い・過ぎた・取れなければ null）・`login_expires_at`（ログインの期限。期限の前の予告と登録し直しは [ログインの期限と予告](relay-login-expiry.md)。読めない・再登録が必要なら null）・`capacity_declared`・`state` を持つ。どの項目も、入力をモデルの学習に使うかの設定 `training`（打つたびに読むだけで、書き換えない。真は On、偽は Off、null は確かめられない。クラウドの接続と API キーは Off）と、その理由 `training_reason` を持つ。
+端末の表は 80 桁に収まるよう、名前・5h・7d・月の額・状態・学習・5hリセット・7dリセット・取得だけを出す。時刻は利用者の時間帯で、
 5 時間の窓のリセットと取得は `HH:MM`、7 日の窓のリセットは `MM-DD HH:MM` である。行は起動に使う順（下の「替え先の選び方」の並び）で、
 上限のもの・リセットの分からない行（使用率を取れなかったもの・従量の接続・付与の残りの無い API キー）は後ろに置く。API キーは月の額の列に `$残り/付与`、7dリセットの列に付与の有効期限を出す。ログインの期限は表の下に `名前: MM-DD HH:MM`（無ければ `-`）で出す。取れなかった理由はその下に `名前: 理由` で出し、
 メールアドレスと種類は JSON にだけ載せる。標準出力が端末でないと JSON で出るので、Claude Code の入力欄の `!` で打つときは

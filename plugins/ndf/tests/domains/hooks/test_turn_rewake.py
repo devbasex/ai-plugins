@@ -98,6 +98,7 @@ def test_no_state_for_another_launch_or_an_unregistered_launch(tmp_path, rewake_
 def test_child_without_the_registration_takes_no_lock_and_reads_no_launch(tmp_path, rewake_child, monkeypatch):
     """登録を渡していない子（`NDF_RELAY_REWAKE` が無い）は、排他も今の起動の記録の読み取りもせずに抜ける（#4068）。"""
     monkeypatch.delenv("NDF_RELAY_REWAKE")
+    monkeypatch.setenv("NDF_HOOK_OFF", "training")  # 学習の設定の見張りの排他は別の guard のもの（#6584）
     monkeypatch.setattr(signals, "held", lambda *a, **k: pytest.fail("排他を取った"))
     monkeypatch.setattr(signals, "rewake_on", lambda *a, **k: pytest.fail("今の起動の記録を読んだ"))
     _input(tmp_path)

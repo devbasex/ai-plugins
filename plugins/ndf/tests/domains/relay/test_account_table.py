@@ -39,17 +39,19 @@ def _oauth(name: str, five: float = 10.0, seven: float = 60.0, **more) -> dict:
         "seven_day_resets_at": WEEK,
         "capacity_declared": {},
         "state": "使える",
+        "training": False,
+        "training_reason": "oauth/account/settings.grove_enabled",
     }
     return {**row, **more}
 
 
 def test_the_table_shows_both_resets_and_the_fetch_time_in_the_user_zone(jst):
     """5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分（利用者の時間帯）で別の列に出す。"""
-    rows = [_oauth("free"), _oauth("weekly", seven=100.0, state="上限")]
+    rows = [_oauth("free"), _oauth("weekly", seven=100.0, state="上限", training=True)]
     lines = account_table.list_text(result.result("relay", "ok", "登録", items=rows)).splitlines()
-    assert lines[2].split() == ["名前", "5h", "7d", "月の額", "状態", "5hリセット", "7dリセット", "取得"]
-    assert lines[4].split() == ["free", "10%", "60%", "-", "使える", "00:44", "12-18", "12:00", "21:01"]
-    assert lines[5].split() == ["weekly", "10%", "100%", "-", "上限", "00:44", "12-18", "12:00", "21:01"]
+    assert lines[2].split() == ["名前", "5h", "7d", "月の額", "状態", "学習", "5hリセット", "7dリセット", "取得"]
+    assert lines[4].split() == ["free", "10%", "60%", "-", "使える", "Off", "00:44", "12-18", "12:00", "21:01"]
+    assert lines[5].split() == ["weekly", "10%", "100%", "-", "上限", "On", "00:44", "12-18", "12:00", "21:01"]
 
 
 def _usage(name: str, seven: float, resets: float | None, limited: bool = False) -> account_decide.Usage:
@@ -107,7 +109,7 @@ def test_six_accounts_and_two_keys_fit_in_80_columns(jst):
         _oauth("work-sub1", five=100.0, state="上限"),
         _oauth("work-sub2", fetched_at=None, error="timeout", state="使用率を取れなかった（timeout）"),
         _oauth("personal1", fetched_at=None, error="401", state=account_registry.RELOGIN_STATE),
-        _oauth("personal2", five=0.0, seven=0.0),
+        _oauth("personal2", five=0.0, seven=0.0, training=None, training_reason="HTTP 500"),
         _oauth("team-ops", five=55.5, seven=99.0),
         {"name": "gmail-api", "kind": "api_key", "account": "gmail", "monthly_usd": 200.0, "state": "使える"},
         {"name": "backup-key", "kind": "api_key", "account": "backup", "monthly_usd": 1500.0, "state": "使える"},
@@ -117,7 +119,7 @@ def test_six_accounts_and_two_keys_fit_in_80_columns(jst):
     lines = text.splitlines()
     assert all(text_view.display_width(line) <= 80 for line in lines), [text_view.display_width(x) for x in lines]
     assert "example.com" not in text
-    assert lines[-2:] == ["work-sub2: timeout", "personal1: 401"]
+    assert "work-sub2: timeout" in lines and "personal1: 401" in lines and lines[-1] == "personal2: HTTP 500"
     assert any(line.startswith("work-sub2") and "取れない" in line for line in lines)
     assert any(line.split()[:4] == ["gmail-api", "-", "-", "$200"] for line in lines)
 

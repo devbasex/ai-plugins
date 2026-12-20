@@ -32,6 +32,7 @@ from ndf.domains.relay import (
     account_login,
     account_table,
     account_to_file,
+    account_training,
     account_metered,
     account_registry,
     accounts,
@@ -469,6 +470,7 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
     names = [u.name for u in usages]
     if account_registry.recovery_keys(store):  # 使い方が off のキーは起動に使わない
         usages += [b.usage() for b in budgets if b.fits]
+    rows = account_training.with_training(store, rows, os.environ, time.time())  # 使用率の取得がトークンを更新した後に読む
     rows = account_table.use_order(rows, usages, account_choice.need(account_lease.CALL), account_choice.busy(store, names))
     # 待っても直らない行には直し方を 1 行添える（起動の知らせと同じ文。#5215 の受け入れ条件 3）
     warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]

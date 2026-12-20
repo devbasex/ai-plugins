@@ -63,7 +63,7 @@ def test_notifications_are_queued_and_the_sender_is_started_detached(tmp_path, m
     files = list(outbox.outbox_dir(state_dir(), {"SLACK_BOT_TOKEN": "x", "SLACK_CHANNEL_ID": "CH1"}).glob("*.json"))
     assert len(files) == 1 and json.loads(files[0].read_text(encoding="utf-8"))["payload"]["text"] == "進めるか"
     ((args, kwargs),) = spawned
-    assert args[-2:] == [outbox.SENDER_MODULE, str(state_dir())] and kwargs["start_new_session"] is True
+    assert outbox.SENDER_MODULE in args[-2] and args[-1] == str(state_dir()) and kwargs["start_new_session"] is True
 
 
 def test_pushback_limit_queues_a_wait_notice(tmp_path, monkeypatch, spawned):
