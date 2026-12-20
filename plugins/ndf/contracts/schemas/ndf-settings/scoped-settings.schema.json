@@ -197,10 +197,11 @@
           "enum": [
             "fresh",
             "resume",
-            "secretary"
+            "secretary",
+            "ab"
           ],
           "default": "fresh",
-          "description": "ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ",
+          "description": "ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、リポジトリごとに UTC の日ごとに fresh・resume・secretary を回す（途中でやめた群は fresh にする）",
           "x-ndf": {
             "scopes": [
               "pc",
@@ -484,10 +485,11 @@
           "enum": [
             "fresh",
             "resume",
-            "secretary"
+            "secretary",
+            "ab"
           ],
           "default": "fresh",
-          "description": "ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じ Issue の前の会話を claude -p --resume で続ける。secretary は Issue ごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ",
+          "description": "ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じ Issue の前の会話を claude -p --resume で続ける。secretary は Issue ごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、モードごとに着手した順に fresh・resume・secretary を回して Issue に割り当て、流し直しても替えない（途中でやめた群は fresh にする）",
           "x-ndf": {
             "scopes": [
               "pc",

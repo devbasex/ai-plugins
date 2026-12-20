@@ -1,0 +1,12 @@
+{
+  "summary": "A/B テスト（設定 run.talk・queue.judge_talk の ab。#6567）の群を途中でやめる条件。count は判定に必要な群の Issue の数、ratios の capped_rate は直す回数の上限で止まった Issue の割合が fresh より高い幅、usd_median は Issue ごとの費用の中央値の fresh に対する倍率、fallback_rate は fresh に戻した呼び出しの割合。どれかを超えたら、その群をやめて残りを fresh に割り当てる",
+  "count": 10,
+  "ratios": {
+    "capped_rate": 0.1,
+    "usd_median": 1.5,
+    "fallback_rate": 0.2
+  },
+  "read_by": [
+    "ndf.domains.run.ab_decide"
+  ]
+}

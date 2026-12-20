@@ -11,6 +11,9 @@ JSON のファイルに記録していた前の形の記録（`<保存先>/<番�
 週ごとの集計（#6304）は、Issue をマージした週（マージまで通っていなければ最後に終わった工程の週。ISO 8601 の週、UTC）で分けて足し、
 着手からマージまでの中央値・費用の中央値・手戻り率を、記録のある前の週と比べた差を添える。AI を使わない。
 手戻り率は、マージした Issue のうち、PR の本文（記録の `summary`）に原因の PR を `Caused-by: #<番号>` の行で書いたものの割合（#5801）。書かれていなければ数えないだけで止めない。
+群ごとの集計（#6567）は、A/B テストの群（記録の `arm`）で Issue を分け、見当違いの数（レビューの `critical`・`major` の指摘と直した回数）・
+直す回数の上限で止まった割合・費用の中央値・着手からマージまでの中央値・`fresh` に戻した呼び出しの割合を出す（`ab_decide.arm_summary`）。
+群を割り当てていない Issue は数えない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 """
 
@@ -29,7 +32,9 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, order, queued, record, retention, spend, step_progress, stops, talks, test_waits
+from ndf.domains.run import (
+    ab_decide, detach, flow, leftover, order, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
+)  # fmt: skip
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -107,6 +112,8 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "repairs": data["repairs"],
         "resume_seconds": [_seconds(r["stopped_at"], r["resumed_at"]) for r in data["resumes"]],
         "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
+        **ab_decide.measures(data),  # A/B テストの群と比べる数（#6567）
+        "wrong": reviews.wrong_findings(data) + data["repairs"],
     }
 
 
@@ -162,6 +169,20 @@ def per_version(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [
         {"version": v, "issues": len(g), **medians(g), **time_and_stop_sums(g), "usd": round(sum(i["usd"] for i in g), 4)}
         for v, g in sorted(groups.items(), key=lambda kv: str(kv[0]))
+    ]
+
+
+def per_arm(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """A/B テストの群ごとの、Issue の数・直す回数の上限で止まった割合・費用の中央値・戻した割合（`ab_decide.arm_summary`）と、
+    見当違いの数の合計・着手からマージまでの中央値（#6567）。群を割り当てた Issue が無ければ空。"""
+    return [
+        {
+            "arm": arm,
+            **ab_decide.arm_summary(g),
+            "wrong": sum(i["wrong"] for i in g),
+            "lead_seconds_median": medians(g)["lead_seconds_median"],
+        }
+        for arm, g in ab_decide.by_arm(items).items()
     ]
 
 
@@ -439,4 +460,7 @@ COLUMNS = (
     ("時間の内訳（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["breakdown"].items() if v)),
     ("バージョン", "version"),
     ("週", "week"),
+    ("群", "arm"),
+    ("見当違い", "wrong"),
+    ("戻した呼び出し", lambda r: f"{r['fallbacks']}/{r['calls']}"),
 )

@@ -184,6 +184,7 @@ def _report(numbers: list[int], main: Path) -> int:
         **spend.total(items),
         "by_version": report.per_version(items),
         "by_week": report.per_week(items),
+        "by_arm": report.per_arm(items),
     }
     summary = f"{len(items)} 件の Issue の時間の内訳と使用量と手戻り率を集計した"
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics), columns=report.COLUMNS)

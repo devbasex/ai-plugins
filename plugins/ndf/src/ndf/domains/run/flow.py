@@ -8,6 +8,8 @@
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
 AI を起動したアカウントは工程と一緒に記録の `accounts` へ足す（#5857）。
 会話のキーを持つ AI の呼び出し（実装・直し・文書合わせ）は、工程・会話のキー・形・会話の ID を記録の `talk_calls` へ足す（#6564）。
+設定 `run.talk` が `ab` なら、最初の会話のキーの呼び出しで A/B テストの群を割り当てて記録の `arm`・`arm_mode` に残し、流し直しでも替えない（#6567）。
+直す回数の上限で止まったら、記録の `repair_capped` を立てる（群を途中でやめる条件が読む）。
 実行が終わったら（済んだ・止まった・承認を待つ）、この Issue のセクレタリーを止め、引継ぎ文書を片付ける（`secretary.close_talk`。#6566）。
 失敗・止めた工程でも、そこまでに AI に掛かった使用量（`Failed.spent`）を記録へ足す（#6070）。使用量の項目は `charge` が書く。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
@@ -51,8 +53,9 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_parse import is_passing
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
-from ndf.core import durable_calls
+from ndf.core import durable_calls, settings
 from ndf.domains.run import (
+    ab_decide,
     children,
     halt,
     leftover,
@@ -70,7 +73,7 @@ from ndf.domains.run import (
 from ndf.domains.run.ai import Talked
 from ndf.domains.run.outside import Conflict, Failed, Outside
 from ndf.domains.run.spend import Spend
-from ndf.domains.run.talk_form_decide import run_key
+from ndf.domains.run.talk_form_decide import AB, run_key
 from ndf.domains.run.talks import CALLS
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
@@ -252,7 +255,21 @@ class Job:
         会話を続けられる工程（実装・直し・文書合わせ）の AI に渡す（#6564・#6565）。"""
         key = run_key(self.outside.repo, self.number)
         prior = next((c for c in reversed(self.data[CALLS]) if c["key"] == key), None)
-        return {**step, "talk": key, "talk_prior": prior}
+        return {**step, "talk": key, "talk_prior": prior, "talk_arm": self.arm()}
+
+    def arm(self) -> Optional[str]:
+        """この Issue の A/B テストの群（#6567）。記録にあればそれを使い（流し直しでも替えない）、無ければ設定 `run.talk` が `ab` のときだけ
+        ほかの Issue の記録から割り当てて残す。やめた群（`ab_decide.stops`）に当たれば `fresh` にする。設定が `ab` でなければ None。"""
+        if self.data.get(ab_decide.ARM) is not None:
+            return str(self.data[ab_decide.ARM])
+        if settings.Settings(self.main, self.main, os.environ).resolve("run.talk").value != AB:
+            return None
+        others = [{**first_record(n), **d} for n, d in record.read_all(self.folder).items() if n != self.number]
+        stopped = {s["arm"] for s in ab_decide.stops({**ab_decide.measures(d), "usd": d["usd"]} for d in others)}
+        mode = self.data.get("mode")
+        arm = ab_decide.run_arm(others, mode, stopped)
+        self.save(**{ab_decide.ARM: arm, ab_decide.ARM_MODE: mode})
+        return arm
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。
@@ -772,6 +789,8 @@ def _repair(
         raise failed
     limit = workflow["conflicts" if kind == "conflict" else "repairs"]
     if used[kind] >= limit:
+        if kind == "repair":
+            job.save(**{ab_decide.CAPPED: True})  # 群を途中でやめる条件が数える（#6567）
         raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
     used[kind] += 1
     job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）

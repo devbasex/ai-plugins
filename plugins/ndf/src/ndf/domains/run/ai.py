@@ -80,7 +80,8 @@ class Launch(NamedTuple):
     `talk` は会話のキー（`talk_form_decide.run_key`・`judge_key`）。None なら会話を続けない呼び出しで、設定を読まずに今の形で呼ぶ（#6564）。
     `prior` は同じ会話のキーの前の呼び出しの記録（`Talked` に時刻 `at` を足したもの。無ければ None）。
     `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。
-    `schema` は回答の形の名前。`call_talk` が入れ、回答の形を縛れないセクレタリーが確かめに使う（#6566）。"""
+    `schema` は回答の形の名前。`call_talk` が入れ、回答の形を縛れないセクレタリーが確かめに使う（#6566）。
+    `arm` は A/B テストの群（`ab_decide`）。設定が `ab` のときだけ、この群の形で呼ぶ（#6567）。"""
 
     account: Optional[str]
     tools: str
@@ -92,13 +93,15 @@ class Launch(NamedTuple):
     prior: Optional[Mapping[str, Any]] = None
     session: Optional[claude.Session] = None
     schema: Optional[str] = None
+    arm: Optional[str] = None
 
 
 class Talked(NamedTuple):
     """会話のキーを持つ呼び出し 1 回の記録: 会話のキー・呼んだ形・会話の ID（会話を残さない形では None）・今の形から替えた理由。
 
     `reset` は前の会話を続けずに新しく始めた理由（`talk_form_decide` の `SETTING` など）、`transcript` は会話の記録のファイルの絶対パス、
-    `total` は会話の始まりからの使用量の累計（`spend.session_total`）。会話を残さない形では None（#6565）。"""
+    `total` は会話の始まりからの使用量の累計（`spend.session_total`）。会話を残さない形では None（#6565）。
+    `arm` は A/B テストの群。設定が `ab` でなければ None（#6567）。"""
 
     key: str
     form: str
@@ -107,6 +110,7 @@ class Talked(NamedTuple):
     reset: Optional[str] = None
     transcript: Optional[str] = None
     total: Optional[dict[str, Any]] = None
+    arm: Optional[str] = None
 
 
 class Called(NamedTuple):
@@ -253,7 +257,7 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
     talked = None
     if launch.talk is not None:
         talked = Talked(
-            launch.talk, got.form or form.form, got.session, got.fallback or form.fallback, got.reset, got.transcript, got.total
+            launch.talk, got.form or form.form, got.session, got.fallback or form.fallback, got.reset, got.transcript, got.total, form.arm
         )
     return Called(reply.answer, spent, used, talked)
 
@@ -261,15 +265,17 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
 def _talk_form(launch: Launch, cwd: Path, call: claude.ClaudeCall) -> talk_form_decide.Form:
     """会話のキー（`launch.talk`）の呼び出しを呼ぶ形。キーが無ければ設定を読まない。設定の形が違えば `settings.SettingsError`。
 
-    設定がセクレタリーなら、使えるか（tmux と中継・信頼・アカウント・落ちた回数）を確かめて渡す（#6566）。"""
+    呼ぶ形がセクレタリーなら、使えるか（tmux と中継・信頼・アカウント・落ちた回数）を確かめて渡す（#6566）。
+    設定が `ab` なら、渡された群（`launch.arm`）の形で呼ぶ（#6567）。"""
     key = launch.talk
     if key is None:
         return talk_form_decide.decide(talk_form_decide.FRESH, None)
     main = places.main_dir(cwd)
     setting = settings.Settings(main, main, os.environ).resolve(talk_form_decide.setting_key(key)).value
-    if setting != talk_form_decide.SECRETARY:
-        return talk_form_decide.decide(setting, key)
-    return talk_form_decide.decide(setting, key, secretary.usable_facts(key, cwd, call, launch.account, child_process_env(launch.env)))
+    if talk_form_decide.chosen_form(setting, launch.arm) != talk_form_decide.SECRETARY:
+        return talk_form_decide.decide(setting, key, arm=launch.arm)
+    ready = secretary.usable_facts(key, cwd, call, launch.account, child_process_env(launch.env))
+    return talk_form_decide.decide(setting, key, ready, launch.arm)
 
 
 def _test_gate(tools: str) -> Optional[dict[str, Any]]:
