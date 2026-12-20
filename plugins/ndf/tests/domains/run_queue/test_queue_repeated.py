@@ -114,3 +114,49 @@ def test_流し直すとき_閉じた_Issue_はキューへ戻さず_repeated_�
     entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "facts": facts, "repeated": [_repeated([1, 2, 3], upgrade.OWN_VERSION)]}
     settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[2])}, _wish("#2 を流し直す"))
     assert (entry["repeated"], entry["queue"]) == ([], [2, 3])
+
+
+def _failed(issue: int, at: str) -> dict[str, Any]:
+    return {"issue": issue, "at": at}
+
+
+def test_閉じた_Issue_の失敗があっても_開いている_Issue_の1回目の失敗は_repeated_にならない() -> None:
+    world = Fake([])
+    world.closed.add(1)  # 前に同じ失敗で止まった #1 は、後で PR がマージされて閉じた
+    entry = {**shape.new_entry(), "failures": {"build: 落ちた": [_failed(1, record.now())]}}
+    assert failures.count_failure(world, MAIN, entry, 3, "build", "落ちた") == []
+    assert (entry["repeated"], entry["failures"]) == ([], {"build: 落ちた": [_failed(3, entry["failures"]["build: 落ちた"][0]["at"])]})
+
+
+def test_決めた時間より前の失敗と_時刻を持たない前の形の失敗は_続いた失敗に数えない() -> None:
+    entry = {**shape.new_entry(), "failures": {"build: 落ちた": [_failed(1, "2000-01-01T00:00:00+00:00"), 2]}}
+    assert failures.count_failure(Fake([]), MAIN, entry, 3, "build", "落ちた") == []
+    assert entry["repeated"] == []
+
+
+def test_repeated_の名前と束ねた番号に_閉じた_Issue_が入らない() -> None:
+    world = Fake([])
+    world.closed.add(1)
+    rows = [_failed(n, record.now()) for n in (1, 2)]
+    entry = {**shape.new_entry(), "failures": {"build: 落ちた": rows}}
+    assert failures.count_failure(world, MAIN, entry, 3, "build", "落ちた") != []  # 開いている #2 と #3 で回数の 2 に達する
+    assert [r["issues"] for r in entry["repeated"]] == [[2, 3]]
+    assert [name for _key, _main, _kind, name, _text in notices._repo_notices(MAIN, entry)] == ["#2"]
+
+
+def test_流すのをやめた種類の_Issue_が閉じたら_その種類から外し_残らなければ種類ごと外す() -> None:
+    facts = [{"issue": n, "title": f"題 {n}", "closed": True, "blocked_by": []} for n in (1, 4)]
+    kept = {**_repeated([1, 2], upgrade.OWN_VERSION), "kind": "review: 別"}
+    entry = {**shape.new_entry(), "facts": facts, "repeated": [_repeated([4], upgrade.OWN_VERSION), kept]}
+    observe.drop_closed(entry)
+    assert [(r["kind"], r["issues"]) for r in entry["repeated"]] == [("review: 別", [2])]
+
+
+def test_済んだ実行の前の失敗は_続いた失敗に数えない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2])] + [answer(queue=[1, 2])] * 3, concurrency=1)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states[1] = ("stopped", "build", "落ちた")  # #1 の 1 回目の失敗
+    plan.turn(tmp_path, world)
+    world.states[1] = ("done", "close", None)  # 流し直した #1 は済んだ
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert entry["failures"] == {}
