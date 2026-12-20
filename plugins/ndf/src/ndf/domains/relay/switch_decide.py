@@ -16,14 +16,18 @@ from ndf.domains.relay.signals import Background
 
 # 文脈の量が上限を超えたときに中継が子へ送る 1 行（#2595。hook の外でも判定の機会を作る）。引継ぎ文書は会話が持つものだけを書き、
 # run・supervisor の状態は写さず読むコマンドを書く（#6136）
-_HANDOVER_WRITE = (
-    "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。この会話の引継ぎ文書（会話ごとに 1 本。"
+# 引継ぎ文書の場所と、書く中身（会話を切り替える引継ぎと、会話を続けたまま直す引継ぎ `handoff_ask` が共有する。#6609）
+HANDOVER_PLACE = (
+    "この会話の引継ぎ文書（会話ごとに 1 本。"
     f"メインディレクトリの {identity.FIXED_WORDS['ndf_settings_dir']}/handoff の下）を絶対パスで書き継ぐ。"
+)
+HANDOVER_BODY = (
     "頭書きに目的・中継の wrapper（この会話は中継の下なので ndf relay）・最後に書いた時刻・状態・関係する Issue を書き、"
     "本文には利用者の指示と決定の経緯・次の段取り・会話の中の約束・運用の知見だけを書く。"
     "run・supervisor の状態（流している Issue・バージョン・費用など）は写さず、ndf supervisor --status・ndf run --status で読むことと、"
     "張り直す ndf supervisor --wait --after <番号> の行を書く。"
 )
+_HANDOVER_WRITE = "文脈の量が運用上限を超えたので、ラッパーが子を止めて起動し直した。" + HANDOVER_PLACE + HANDOVER_BODY
 _HANDOVER_CHECK = (
     "ndf records --cwd <メインディレクトリの絶対パス> handoff check <文書の絶対パス> で確かめ、"
     "保存と検査が通ったときだけ次のセグメントのブロック（ndf-next）を出してセグメントを終える。"

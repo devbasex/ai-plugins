@@ -26,7 +26,7 @@ from typing import Optional
 
 from ndf.domains.hooks import tables
 from ndf.domains.hooks.guards import context_limit, relay_busy
-from ndf.domains.hooks.transcript_tail import context_tokens, written_since_prompt
+from ndf.domains.hooks.transcript_tail import WRITE_TOOLS, context_tokens, written_since_prompt
 from ndf.domains.relay import blocks, signals
 from ndf.domains.hooks.verdict import Verdict, passing, pushback
 
@@ -45,8 +45,6 @@ def check(ctx, svc) -> Verdict | None:
 
 # 引継ぎ文書を書いてブロックを出さなかった応答へ変更要求した回数を数える数え手の `counts` のキー（利用者の入力ごとに 1 回）
 UNSENT_KEY = "relay-marker:unsent-handoff"
-# 引継ぎ文書を書いたと数える Tool（会話の記録の `tool_use` の `name`。どれも `input.file_path` に書く先を持つ）
-_WRITE_TOOLS = ("Write", "Edit", "MultiEdit")
 
 
 def _unsent(ctx, svc, notes: dict) -> Verdict:
@@ -69,7 +67,7 @@ def _handoff_with_block(ctx, fence: str) -> Optional[str]:
     文書は書いた後の今の中身を読む（Edit では書いた差分だけでは分からない）。読めない文書はブロックを持たないとみなす。
     """
     handoff_dir = context_limit.params()["handoff_dir"]
-    written = written_since_prompt(ctx.transcript_tail, _WRITE_TOOLS)
+    written = written_since_prompt(ctx.transcript_tail, WRITE_TOOLS)
     docs = [p for p in written if context_limit.in_handoff(p, ctx.cwd, handoff_dir)]
     if not docs:
         return None

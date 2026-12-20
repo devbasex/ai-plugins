@@ -12,6 +12,8 @@ from ndf.domains.hooks import tables
 
 # 人へ問う Tool の名前（会話の記録の `tool_use` の `name`）
 _ASK_TOOL = "AskUserQuestion"
+# ファイルを書く Tool（会話の記録の `tool_use` の `name`。どれも `input.file_path` に書く先を持つ）。引継ぎ文書を書いたかを読む側が使う
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit")
 
 
 def asked_since_prompt(tail: str) -> bool:

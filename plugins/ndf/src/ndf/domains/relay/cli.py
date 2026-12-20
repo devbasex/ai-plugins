@@ -15,8 +15,9 @@
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
     ndf relay answer <名前> --tool-use-id <ID> --line <1 行> [--require-cache]   # 開いている質問へ回答の 1 行を渡す（#4304・#5151）
     ndf relay answer <名前> --tool-use-id <ID> --withdraw <試行の ID>           # 結果が未確定の回答の要求を取り下げる（#5151）
+    ndf relay handoff <名前> | --all --wait <秒> | --progress     # 会話を切り替えずに引継ぎ文書を書かせて待つ（#6609）
 
-サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
+サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS`・`cli_handoff` の `HELP` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ from ndf.domains.relay import (
     wrapper,
     wrapper_again,
 )
-from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context, procinfo
+from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context, cli_handoff, procinfo
 from ndf.domains.relay.tmux import Tmux
 from ndf.domains.settings import scopes
 
@@ -85,6 +86,7 @@ COMMANDS = {
     "notice": "カットポイントのアナウンスの 1 文を出す（呼び手がラッパーの直接の子か）",
     "context": "文脈の切り替えの 2 つの値・判定の記録・費用の見込み・作業ごとの集計",
     "cache": "起床の記録（待ち・起床・当たり・費用・避けた書き直しの推定・取り合い）の集計",
+    "handoff": cli_handoff.HELP,
 }
 # 打ち直しの環境変数の値が形のどれでもないか、元のコマンドと合わないときの文（値そのものは写さない。#5250）
 AGAIN_INVALID = (
@@ -548,11 +550,12 @@ def _parser() -> argparse.ArgumentParser:
     p = {
         name: sub.add_parser(name, help=text, description=text)
         for name, text in COMMANDS.items()
-        if name not in ("account", "context", "cache")
+        if name not in ("account", "context", "cache", "handoff")
     }
     cli_context.parser(sub, COMMANDS["context"])
     cli_cache.parser(sub, COMMANDS["cache"])
     cli_account.parser(sub, COMMANDS["account"])
+    cli_handoff.parser(sub, COMMANDS["handoff"])
     for name in ("run", "spawn"):
         p[name].add_argument("--name")
         p[name].add_argument("rest", nargs=argparse.REMAINDER)
@@ -663,6 +666,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "notice": lambda a: _notice(),
     "context": lambda a: cli_context.CONTEXT_HANDLERS[a.context_action](a),
     "cache": lambda a: cli_cache.CACHE_HANDLERS[a.cache_action](a),
+    "handoff": cli_handoff.run,
 }
 
 
