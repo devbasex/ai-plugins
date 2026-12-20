@@ -313,3 +313,23 @@ def test_棚卸しのロックは_マシンをまたいで_1_つだけ取れ_版
             pytest.fail("別のマシンの 2 本目が走った")
     with lock.hold_stocktake(b):
         pass
+
+
+def test_issue_6648_ほかのマシンか同じマシンの別のプロセスが持つ版上げのロックは_Busy_で断り_外れたかを読める(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = _clone(repo, "b").workdir()
+    monkeypatch.setenv(lock.MACHINE_ENV, "a")
+    assert lock.release_busy(repo) is False
+    with lock.hold_release(repo) as held:
+        held.keep("tag")
+        with pytest.raises(lock.Busy, match="このマシンの別のプロセス") as here, lock.hold_release(repo):
+            pytest.fail("同じマシンの 2 本目が走った")
+        assert here.value.holder is not None and here.value.holder.step == "tag"  # オーナーの工程を添える
+        assert lock.release_busy(repo) is True
+        monkeypatch.setenv(lock.MACHINE_ENV, "b")
+        with pytest.raises(lock.Busy, match="他のマシン a") as there, lock.hold_release(b):
+            pytest.fail("別のマシンの 2 本目が走った")
+        assert there.value.holder is not None and there.value.holder.machine == "a"
+        assert (lock.release_busy(b), lock.stocktake_busy(b)) == (True, False)  # 棚卸しのロックとは混ざらない
+    assert (lock.release_busy(b), lock.release_busy(repo)) == (False, False)

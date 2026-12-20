@@ -9,6 +9,8 @@
 - 外す: ref が自分のコミットを指すことを条件に消す
 - 版上げ: 1 つのリポジトリに 1 つの `refs/ndf/lock/release` を同じ手順で掛ける（`hold_release`。#6015）
 - 棚卸し: 1 つのリポジトリに 1 つの `refs/ndf/lock/backlog` を同じ手順で掛ける（`hold_stocktake`。#6439）
+- 版上げ・棚卸しを、ほかのマシンか同じマシンの別のプロセスが進めていて取れなければ `Busy`（待てば解ける）。`ndf supervisor` は
+  止まりにせず待ち、外れたかを `release_busy`・`stocktake_busy` で見る（#6648）
 - マージの順番: merge の工程の Issue は、同じコミットに押さえ（`turn`。押さえた時刻と変えたファイル）も書き、ほかのマシンの `order` が読む（#6083）
 - 進み具合: 工程の境目と `ndf supervisor` の周ごとに、今の工程（`step`）と最後に進んだ時刻（`progressed_at`）を書く。記録はマシンごとにあるので、
   ほかのマシンは「動いているが進んでいない」をここから見分ける（#6127）
@@ -51,12 +53,23 @@ _NAMED = {RELEASE: RELEASE_NAME, STOCKTAKE: STOCKTAKE_NAME}
 _NUMBERS = {name: number for number, name in _NAMED.items()}
 MACHINE_ENV = identity.env_name("machine")
 LABEL = f"{_NS}: running"
+# 結果 JSON の metrics の、ロックをほかが持っていて始めなかったことのキー（版上げは `release`、棚卸しは `stocktake` の値の中。#6648）
+BUSY = "busy"
 # ロックのコミットを作る名前（利用者の git の設定が無くても作れるようにする）
 _WHO = ("-c", f"user.name={_NS}", "-c", f"user.email={_NS}@localhost")
 
 
 class LockError(Exception):
     """ロックの保存先を読めない・書けない（取り合いに負けたのでない失敗）。"""
+
+
+class Busy(LockError):
+    """版上げ・棚卸しのロックを、ほかのマシンか同じマシンの別のプロセスが持っていて取れない（待てば解ける。#6648）。
+    `holder` はそのときのロック（読めなければ None）。"""
+
+    def __init__(self, detail: str, holder: Optional["Lock"] = None):
+        super().__init__(detail)
+        self.holder = holder
 
 
 @dataclass(frozen=True)
@@ -300,7 +313,7 @@ class Held:
 
 @contextmanager
 def hold_release(repo: Path) -> Iterator[Held]:
-    """版上げの間、リポジトリの版上げのロックを持つ。取れなければ `LockError` で、版上げを始めない（#6015）。
+    """版上げの間、リポジトリの版上げのロックを持つ。ほかが持っていて取れなければ `Busy` で、版上げを始めない（#6015・#6648）。
 
     失敗・承認待ちで止まっても外す。続きの位置は GitHub から読むので、どのマシンからでも続けられる。"""
     with _hold_named(repo, RELEASE, "版上げ") as held:
@@ -309,33 +322,70 @@ def hold_release(repo: Path) -> Iterator[Held]:
 
 @contextmanager
 def hold_stocktake(repo: Path) -> Iterator[Held]:
-    """棚卸しの間、リポジトリの棚卸しのロックを持つ。取れなければ `LockError` で、棚卸しを始めない（#6439）。
+    """棚卸しの間、リポジトリの棚卸しのロックを持つ。ほかが持っていて取れなければ `Busy` で、棚卸しを始めない（#6439・#6648）。
 
     見直しと大整理は 1 つのセッションだけが行う決まり（Skill `backlog-refinement` の並列のセッション）を、マシンをまたいで守る。"""
     with _hold_named(repo, STOCKTAKE, "棚卸し") as held:
         yield held
 
 
+def release_busy(repo: Path) -> bool:
+    """版上げのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（#6648）。読めなければ `LockError`。"""
+    return _named_busy(repo, RELEASE)
+
+
+def stocktake_busy(repo: Path) -> bool:
+    """棚卸しのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（#6648）。読めなければ `LockError`。"""
+    return _named_busy(repo, STOCKTAKE)
+
+
+def _local_lock(main: Path, number: int) -> FileLock:
+    """Issue でないロック `number` の、手元の排他ファイル。"""
+    return FileLock(str(places.prepare_locks(main) / f"ndf-run-{_NAMED[number]}.lock"), timeout=0)
+
+
+def _named_busy(repo: Path, number: int) -> bool:
+    """手元の排他ファイルが取れないか、期限の切れていないリモートのロックがあれば真。"""
+    main, remote = git.Git(repo).main_and_remote()
+    local = _local_lock(main, number)
+    try:
+        local.acquire()
+    except Timeout:  # noqa: NDF401 ファイル: 排他ファイルを取れなければ、別のプロセスが持っている
+        return True
+    local.release()
+    held = _retrying_store()(_fetch_locks, git.Git(main), remote).get(number)
+    return held is not None and not held.expired(_utc_now())
+
+
+def _remote_holder(g: git.Git, remote: str, number: int) -> Optional[Lock]:
+    """今のリモートのロック `number`。読めなければ None（断る理由に添えるだけなので止めない）。"""
+    try:
+        return _fetch_locks(g, remote).get(number)
+    except (LockError, git.GitError):  # noqa: NDF401 外部コマンド: オーナーを添えられないだけで、断ることは変わらない
+        return None
+
+
 @contextmanager
 def _hold_named(repo: Path, number: int, what: str) -> Iterator[Held]:
-    """Issue でないロック `number`（作業の名前 `what`）を持つ。取れなければ `LockError`。
+    """Issue でないロック `number`（作業の名前 `what`）を持つ。ほかが持っていて取れなければ `Busy`、保存先の失敗は `LockError`。
 
     マシンの名前で見分けるロックは同じマシンの 2 本目を断らないので、手元の排他ファイルも持つ。終われば外す。"""
     main, remote = git.Git(repo).main_and_remote()
     main_git = git.Git(main)
-    local = FileLock(str(places.prepare_locks(main) / f"ndf-run-{_NAMED[number]}.lock"), timeout=0)
+    local = _local_lock(main, number)
     try:
         local.acquire()
     except Timeout as exc:
-        raise LockError(f"このマシンの別のプロセスが{what}を進めている") from exc
+        raise Busy(f"このマシンの別のプロセスが{what}を進めている", _remote_holder(main_git, remote, number)) from exc
     try:
         got = take_lock(main_git, remote, number, machine())
         if got.lock is None:
             holder = got.holder
-            raise LockError(
+            raise Busy(
                 f"他のマシン {holder.machine} が{what}を進めている（ロックの期限 {holder.expires}）"
                 if holder
-                else f"他のマシンが{what}を進めている"
+                else f"他のマシンが{what}を進めている",
+                holder,
             )
         held = Held(main_git, remote, got.lock)
         try:

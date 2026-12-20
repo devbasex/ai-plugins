@@ -49,9 +49,10 @@ RELEASE_ANSWER, RELEASE_MISMATCH = "release_answer", "release_mismatch"
 # バージョンを出すかをもう一度問わず、出さない。残していなければ None（#6110）
 RELEASE_STOP = "release_stop"
 # 計画のリポジトリの、起動した版上げ（`ndf run --release`）の項目と、その状態: 動いている・版上げの PR の承認を待つ・承認を受けて続きの起動を待つ・
-# 失敗した。完了は計画に残さない（#6010）
+# 失敗した。完了は計画に残さない（#6010）。ほかのマシンか同じマシンの別のプロセスが版上げを進めていてロックを取れなかった（外れるのを待つ）
+# ものは `BUSY`（#6648）
 RELEASE_RUN = "release_run"
-RUNNING, WAITING, APPROVED, FAILED, DONE = "running", "waiting", "approved", "failed", "done"
+RUNNING, WAITING, APPROVED, FAILED, DONE, BUSY = "running", "waiting", "approved", "failed", "done", "busy"
 # 計画のリポジトリの、一時的な失敗（停止理由 `transient`）で終わった版上げを流し直した回数（`count`）・次に起動してよい時刻（`at`。UTC の
 # ISO 8601）・失敗の理由（`reason`）の項目。流し直していなければ None（#6622）
 RELEASE_RETRY = "release_retry"

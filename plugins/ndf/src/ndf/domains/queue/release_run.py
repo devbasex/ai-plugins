@@ -22,7 +22,8 @@ from typing import IO, Any, Optional
 from ndf import process_start
 from ndf.contracts import causes, limits, result
 from ndf.core.json_files import write_json
-from ndf.domains.queue.shape import DONE, FAILED, WAITING
+from ndf.domains.queue.shape import BUSY, DONE, FAILED, WAITING
+from ndf.domains.run import lock
 
 STARTED, OUT, ERR = "release-run.json", "release-run.out", "release-run.err"
 # 終わった版上げの結果の、一時的な失敗のフラグ（停止理由の種類と同じ名前。#6622）
@@ -87,7 +88,8 @@ def waiting_by_hand(folder: Path, approval_file: str) -> Optional[dict[str, Any]
 
 def ended_release(folder: Path) -> dict[str, Any]:
     """終わった版上げの結果。`state` は承認待ち（`approval` に材料）・失敗（`reason` に理由）・完了のどれか。
-    やり直す回数を使い切った一時的な失敗（停止理由 `transient`）は、失敗に `TRANSIENT` を立てる（#6622）。"""
+    やり直す回数を使い切った一時的な失敗（停止理由 `transient`）は、失敗に `TRANSIENT` を立てる（#6622）。
+    ほかのマシンか同じマシンの別のプロセスが版上げのロックを持っていて始めなかったものは、失敗でなく `BUSY`（`reason` に理由）にする（#6648）。"""
     try:
         got = json.loads(written_last(folder / OUT))
         status, summary, release = got["status"], got["summary"], got["metrics"].get("release")
@@ -97,6 +99,8 @@ def ended_release(folder: Path) -> dict[str, Any]:
         return {"state": FAILED, "reason": f"ndf run --release が結果を出さずに終わった: {written_last(folder / ERR) or '標準エラーも空'}"}
     if status == result.OK:
         return {"state": DONE}
+    if release is not None and lock.BUSY in release:
+        return {"state": BUSY, "reason": f"版上げを始めない: {release[lock.BUSY]}。ロックが外れたら判断し直す"}
     if release is not None and "approval" in release:
         return {"state": WAITING, "approval": release["approval"]}
     return {"state": FAILED, "reason": summary, **({TRANSIENT: True} if kind == TRANSIENT else {})}

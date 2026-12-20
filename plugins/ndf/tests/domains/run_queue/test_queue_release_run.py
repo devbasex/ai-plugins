@@ -40,12 +40,20 @@ class Releasing(Fake):
         self.active = False
         self.merged: set[int] = set()  # マージ済みの PR
         self.left: list[str] = []  # 出した版上げの残りの工程
+        self.busy = False  # ほかが版上げのロックを持っているか（#6648）
+        self.pending = True  # 出していない変更があるか（#6648）
 
     def pull_merged(self, main: str, number: int) -> bool:
         return number in self.merged
 
     def release_left(self, main: str) -> list[str]:
         return list(self.left)
+
+    def release_busy(self, main: str) -> bool:
+        return self.busy
+
+    def release_pending(self, main: str) -> bool:
+        return self.pending
 
     def release(self, main: str, level: str, approve: bool = False) -> None:
         super().release(main, level, approve)
@@ -425,3 +433,69 @@ def test_issue_6622_停止理由_transient_の版上げの結果だけを一時�
         got = {"status": "stopped", "summary": "落ちた", "metrics": {}, "cause": {"kind": kind}}
         (tmp_path / release_run.OUT).write_text(json.dumps(got) + "\n", encoding="utf-8")
         assert release_run.ended_release(tmp_path).get(release_run.TRANSIENT, False) is transient
+
+
+def _busy_result(capsys: pytest.CaptureFixture[str], folder: Path, exc: Exception) -> dict[str, Any]:
+    """`ndf run --release` が `exc` で版上げを始めずに出す結果 JSON を、計画が読む出力へ書いて読む。"""
+    from ndf.domains.run import outcome
+
+    fields: dict[str, Any] = {"items": [], "metrics": {}, "warnings": []}
+    outcome._release_stop(exc, "patch", "", fields)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / release_run.OUT).write_text(capsys.readouterr().out, encoding="utf-8")
+    return release_run.ended_release(folder)
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["他のマシン b が版上げを進めている（ロックの期限 2026-12-20T00:10:00+00:00）", "このマシンの別のプロセスが版上げを進めている"],
+)
+def test_issue_6648_ほかのマシンか同じマシンの別のプロセスが版上げのロックを持てば_失敗でなく待ちと読む(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], said: str
+) -> None:
+    from ndf.domains.run import lock
+
+    assert _busy_result(capsys, tmp_path / "busy", lock.Busy(said)) == {
+        "state": shape.BUSY,
+        "reason": f"版上げを始めない: {said}。ロックが外れたら判断し直す",
+    }
+    assert _busy_result(capsys, tmp_path / "other", lock.LockError("ロックを読めない"))["state"] == shape.FAILED  # 保存先の失敗は失敗のまま
+
+
+BUSY = {"state": "busy", "reason": "版上げを始めない: 他のマシン b が版上げを進めている（ロックの期限 2026-12-20T00:10:00+00:00）"}
+
+
+def _busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Releasing:
+    """patch の版上げが、ほかが版上げのロックを持つので始めずに終わった計画。"""
+    world = Releasing([answer(release="patch"), *[answer() for _ in range(4)]], [BUSY])
+    world.busy = True
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["result"], item["reason"]) == ("locked", BUSY["reason"])  # stuck でなく、ほかが進める版上げを待つ
+    assert status.release_outlook(state, MAIN)["state"] == "held"
+    assert world.notices == [] and not any(e["kind"] == "stuck" for e in state["events"])  # 失敗の知らせを出さない
+    _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert len(world.released()) == 1  # ロックが外れるまで起動し直さない
+    return world
+
+
+def test_issue_6648_ほかが版上げのロックを持つ間は待ちとして出し_外れて変更が残れば人の要望なしに起動する(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _busy(tmp_path, monkeypatch)
+    world.busy = False
+    state = plan.turn(tmp_path, world)
+    assert world.released() == [("release", "patch"), ("release", "patch")]
+    assert state["repos"][MAIN]["release_run"]["state"] == "running"
+
+
+def test_issue_6648_先に出したバージョンに変更がすべて入っていれば_ロックが外れても起動せず_待ちを消す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _busy(tmp_path, monkeypatch)
+    world.busy, world.pending = False, False
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert len(world.released()) == 1
+    assert (state["repos"][MAIN]["release_run"], state["repos"][MAIN]["release"]) == (None, None)
+    assert _items(state, monkeypatch, tmp_path) == []

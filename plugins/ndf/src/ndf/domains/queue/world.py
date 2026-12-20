@@ -775,6 +775,18 @@ class World:
         """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
         return release.remaining(Path(main))
 
+    def release_busy(self, main: str) -> bool:
+        """版上げのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.release_busy`。#6648）。"""
+        return lock.release_busy(Path(main))
+
+    def release_pending(self, main: str) -> bool:
+        """出していない変更があるか（`release.pending`。#6648）。"""
+        return release.pending(Path(main))
+
+    def stocktake_busy(self, main: str) -> bool:
+        """棚卸しのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.stocktake_busy`。#6648）。"""
+        return lock.stocktake_busy(Path(main))
+
     def next_versions(self, main: str) -> dict[str, str]:
         """バージョン種別ごとの、次に出るバージョン。"""
         return release.next_versions(Path(main))
