@@ -150,7 +150,7 @@ class Fake:
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
         return {"reasons": looked["reasons"], "requests": [w["text"] for w in wishes]}
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
+    def judge(self, main: str, materials: Any, prior: Any = None) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
         self.calls.append(("judge", tuple(materials["reasons"])))
         return self.answers.pop(0), spend.Spend(0.5), None
 
@@ -869,7 +869,7 @@ class Marked(Fake):
         got = super().materials(main, entry, looked, wishes)
         return {**got, "repo": NAMES[main], "foreign": self.foreign.get(main, [])}
 
-    def judge(self, main: str, materials: Any) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
+    def judge(self, main: str, materials: Any, prior: Any = None) -> tuple[dict[str, Any], spend.Spend, Optional[dict[str, Any]]]:
         self.calls.append(("judge", main))
         return self.by_main[main].pop(0), spend.Spend(0.5), None
 

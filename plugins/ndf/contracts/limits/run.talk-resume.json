@@ -1,0 +1,8 @@
+{
+  "summary": "続ける会話（設定 run.talk・queue.judge_talk の resume）を新しく始める区切り（#6565）。seconds は前の呼び出しの終わりからの秒（プロンプトのキャッシュの寿命）、count は会話の文脈の量の上限（token）。どちらかを超えたら新しい会話を始める",
+  "seconds": 3600,
+  "count": 200000,
+  "read_by": [
+    "ndf.domains.run.ai"
+  ]
+}

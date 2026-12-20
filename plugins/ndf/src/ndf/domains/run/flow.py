@@ -56,6 +56,7 @@ from ndf.domains.run.ai import Talked
 from ndf.domains.run.outside import Conflict, Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.run.talk_form_decide import run_key
+from ndf.domains.run.talks import CALLS
 
 # 止まった結果の文で承認の打ち方を示すときに添える。会話の AI がうっかり承認を書かないため（#5851）
 ANSWER_HINT = "利用者が回答した後にだけ --approve（却下なら --reject <理由>）を添える"
@@ -227,12 +228,16 @@ class Job:
             **spend.charged(self.data, spent),
             **values,
             **({"accounts": used} if used else {}),
-            **({"talk_calls": [*self.data["talk_calls"], called]} if called else {}),
+            **({CALLS: [*self.data[CALLS], called]} if called else {}),
         )
 
     def talk_step(self, step: Mapping[str, Any]) -> dict[str, Any]:
-        """工程の定義 `step` に、この Issue の会話のキー（`talk`）を足した写し。会話を続けられる工程（実装・直し・文書合わせ）の AI に渡す（#6564）。"""
-        return {**step, "talk": run_key(self.outside.repo, self.number)}
+        """工程の定義 `step` に、この Issue の会話のキー（`talk`）と、その前の呼び出しの記録（`talk_prior`。無ければ None）を足した写し。
+
+        会話を続けられる工程（実装・直し・文書合わせ）の AI に渡す（#6564・#6565）。"""
+        key = run_key(self.outside.repo, self.number)
+        prior = next((c for c in reversed(self.data[CALLS]) if c["key"] == key), None)
+        return {**step, "talk": key, "talk_prior": prior}
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。
@@ -334,7 +339,7 @@ def first_record(number: int) -> dict[str, Any]:
         "approvals": [],
         "upgrades": [],
         "accounts": [],
-        "talk_calls": [],
+        CALLS: [],
         "mode_switches": [],
         "outputs": {},
         "stopped_at": None,

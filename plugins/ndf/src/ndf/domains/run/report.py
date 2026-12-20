@@ -29,7 +29,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.domains.run import detach, flow, leftover, order, queued, record, spend, step_progress, stops, talks, test_waits
+from ndf.domains.run import detach, flow, leftover, order, queued, record, retention, spend, step_progress, stops, talks, test_waits
 
 
 # `ndf run` が Issue ごとに作るブランチ（作業ブランチと、検証ブランチへの PR の短命ブランチ `run/<番号>-for-<検証ブランチ>`）
@@ -299,7 +299,7 @@ def progress_rows(
             got["waiting"], got["reason"] = test, order.waiting_text(test, datetime.now(timezone.utc))
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
-            got["talks"] = talks.rows(data["talk_calls"])  # 会話の対応（#6564）
+            got["talks"] = talks.rows(data[talks.CALLS], retention.closed_at(data))  # 会話の対応（#6564・#6565）
     waiting = {n: note for n, note in queued.read(folder, numbers).items() if _alive(note)}
     for number, place in queued.positions(waiting).items():
         rows[number] = _queued_row(rows.get(number), number, place, waiting[number])

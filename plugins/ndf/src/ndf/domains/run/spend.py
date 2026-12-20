@@ -72,6 +72,25 @@ def of_reply(reply: Any, metered: bool) -> Spend:
     return Spend(reply.cost, 0.0, paid, tokens)
 
 
+def session_total(reply: Any) -> dict[str, Any]:
+    """続ける会話の呼び出しの回答 `reply` が持つ、会話の始まりからの累計（換算の額と、`modelUsage` のトークンの量）。
+
+    `claude -p --resume` の結果の `total_cost_usd`・`modelUsage` は会話の累計である（`claude.ClaudeReply`）。次の呼び出しが `since` で引く。"""
+    spent = of_reply(reply, False)
+    return {USD: spent.usd, TOKENS: spent.tokens.as_dict()}
+
+
+def since(spent: Spend, before: Optional[Mapping[str, Any]]) -> Spend:
+    """会話を続けた呼び出しの使用量 `spent`（会話の累計）から、前の呼び出しまでの累計 `before`（`session_total`）を引いた、この呼び出しの分（#6565）。
+
+    `before` が None なら、新しく始めた会話なので `spent` のまま。差は負にしない。"""
+    if before is None:
+        return spent
+    usd = float(before[USD])
+    paid = max(spent.metered_usd - usd, 0.0) if spent.metered_usd else 0.0
+    return Spend(max(spent.usd - usd, 0.0), spent.estimated_usd, paid, spent.tokens.minus(Usage(**before[TOKENS])), spent.unread)
+
+
 def _models_total(models: Optional[Mapping[str, Any]]) -> Optional[Usage]:
     """`modelUsage` のモデルごとの量の和。モデルが無ければ None。項目の名前は `inputTokens` → `input_tokens` と読み替える。"""
     rows = [] if models is None else [r for r in models.values() if isinstance(r, Mapping)]

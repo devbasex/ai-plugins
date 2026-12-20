@@ -4,17 +4,19 @@ AI は起動するたびに中継のアカウントの登録簿から起動先�
 替え先のアカウントが無ければ登録簿の API キーで、それも無ければ、上限が戻る時刻を添えた `Failed` で止まる（#5935）。使ったアカウントは回答の `account` で返し、工程ごとに記録へ残す。
 
 呼ぶ形（新しい会話・続ける会話・セクレタリー）は、会話のキー（`Launch.talk`）と設定から `talk_form_decide` が決め、形ごとの
-`TalkCaller` が呼ぶ。回答の形の確かめは、どの形でも `call_talk` の 1 か所で行う（#6564）。今作ってある形は `fresh` だけである。
+`TalkCaller` が呼ぶ。回答の形の確かめは、どの形でも `call_talk` の 1 か所で行う（#6564）。今作ってある形は `fresh` と `resume` である。
+続ける会話（`resume`）は、同じ会話のキーの前の呼び出し（`Launch.prior`）の会話を `claude -p --resume` で続け、会話の記録を残す。
+新しく始める区切り（時間・文脈の量・記録を読めない・アカウントで読めない）は `talk_form_decide.carry` と `call_resume` が決める（#6565）。
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol, Union
 
@@ -25,15 +27,19 @@ from ndf.adapters.git import Git
 from ndf.adapters.git_parse import GitError
 from ndf.adapters.run_log import child_process_env, redact_output
 from ndf.contracts import limits, result
+from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, children, pulse, talk_form_decide, test_waits
-from ndf.domains.run.spend import Spend, of_reply
+from ndf.domains.run import account, children, pulse, talk_form_decide, talks, test_waits
+from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
 # 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
 KEPT_TAIL = 4000
+# 続ける会話を新しく始める区切り（秒と文脈の量。#6565）と、文脈の量を読む会話の記録の末尾の大きさ
+RESUME_LIMIT = "run.talk-resume"
+TAIL_LIMIT = "relay.transcript-tail"
 
 
 class Failed(Exception):
@@ -69,7 +75,9 @@ class Launch(NamedTuple):
     """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
 
     `model`・`effort` は工程の定義に重ねた設定（`run.steps.<工程>.model`・`effort`。#6247）で、None なら `claude` の既定。
-    `talk` は会話のキー（`talk_form_decide.run_key`・`judge_key`）。None なら会話を続けない呼び出しで、設定を読まずに今の形で呼ぶ（#6564）。"""
+    `talk` は会話のキー（`talk_form_decide.run_key`・`judge_key`）。None なら会話を続けない呼び出しで、設定を読まずに今の形で呼ぶ（#6564）。
+    `prior` は同じ会話のキーの前の呼び出しの記録（`Talked` に時刻 `at` を足したもの。無ければ None）。
+    `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。"""
 
     account: Optional[str]
     tools: str
@@ -78,15 +86,23 @@ class Launch(NamedTuple):
     model: Optional[str] = None
     effort: Optional[str] = None
     talk: Optional[str] = None
+    prior: Optional[Mapping[str, Any]] = None
+    session: Optional[claude.Session] = None
 
 
 class Talked(NamedTuple):
-    """会話のキーを持つ呼び出し 1 回の記録: 会話のキー・呼んだ形・会話の ID（会話を残さない形では None）・今の形から替えた理由。"""
+    """会話のキーを持つ呼び出し 1 回の記録: 会話のキー・呼んだ形・会話の ID（会話を残さない形では None）・今の形から替えた理由。
+
+    `reset` は前の会話を続けずに新しく始めた理由（`talk_form_decide` の `SETTING` など）、`transcript` は会話の記録のファイルの絶対パス、
+    `total` は会話の始まりからの使用量の累計（`spend.session_total`）。会話を残さない形では None（#6565）。"""
 
     key: str
     form: str
     session: Optional[str]
     fallback: Optional[str] = None
+    reset: Optional[str] = None
+    transcript: Optional[str] = None
+    total: Optional[dict[str, Any]] = None
 
 
 class Called(NamedTuple):
@@ -99,12 +115,26 @@ class Called(NamedTuple):
 
 
 class Reached(NamedTuple):
-    """形ごとの呼び出しの結果: AI の回答・すべての起動の使用量・起動したアカウント・会話の ID（会話を残さない形では None）。"""
+    """形ごとの呼び出しの結果: AI の回答・すべての起動の使用量・起動したアカウント・会話の ID（会話を残さない形では None）。
+
+    `reset`・`transcript`・`total` は `Talked` の同じ名前の値（#6565）。"""
 
     reply: claude.ClaudeReply
     spent: Spend
     account: Optional[str]
     session: Optional[str]
+    reset: Optional[str] = None
+    transcript: Optional[str] = None
+    total: Optional[dict[str, Any]] = None
+
+
+class _Usable(NamedTuple):
+    """使える起動先で呼んだ結果: 回答・すべての起動の使用量・起動したアカウント・最後の起動の環境へ重ねた値（起動先の選び）。"""
+
+    reply: claude.ClaudeReply
+    spent: Spend
+    account: Optional[str]
+    overlay: Mapping[str, Optional[str]]
 
 
 class TalkCaller(Protocol):
@@ -114,13 +144,52 @@ class TalkCaller(Protocol):
 
 
 def call_fresh(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> Reached:
-    """今の形（`fresh`）: 呼び出しのたびに新しい `claude -p` を起動する。会話の記録は残さないので、会話の ID は返さない。"""
-    reply, spent, used = _call_usable(call, prompt, cwd, seconds, launch)
-    return Reached(reply, spent, used, None)
+    """今の形（`fresh`）: 呼び出しのたびに新しい `claude -p` を起動する。会話の記録は残さないので、会話の ID は返さない。
+
+    前の呼び出しが続ける会話なら、設定を戻したので、その会話はここで終わる（`reset` が `setting`。#6565）。"""
+    reply, spent, used, _ = _call_usable(call, prompt, cwd, seconds, launch)
+    return Reached(reply, spent, used, None, talk_form_decide.carry(talk_form_decide.FRESH, launch.prior).reset)
+
+
+def call_resume(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> Reached:
+    """続ける会話（`resume`）: 前の呼び出しの会話を `claude -p --resume` で続ける。区切り（`talk_form_decide.carry`）に当たれば新しく始める。
+
+    続けようとした会話を、起動したアカウントで読めなければ（替え先のアカウントが別の保存先を見ているなど）、新しい会話でもう一度呼び、
+    理由を `account` にする（#6565）。使用量は、続けた会話の累計から前の呼び出しまでの累計を引いた、この呼び出しの分にする。"""
+    prior = launch.prior
+    bounds = (limits.seconds(RESUME_LIMIT), int(limits.value(RESUME_LIMIT, "count")))
+    carried = talk_form_decide.carry(talk_form_decide.RESUME, prior, _idle(prior), _prior_context(prior), bounds)
+    reached = _call_kept(call, prompt, cwd, seconds, launch, carried)
+    if carried.session is None or not claude.conversation_missing(reached.reply.raw, reached.reply.raw):
+        return reached
+    again = _call_kept(call, prompt, cwd, seconds, launch, talk_form_decide.Carry(None, talk_form_decide.ACCOUNT))
+    return again._replace(spent=reached.spent + again.spent)
+
+
+def _call_kept(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch, carried: talk_form_decide.Carry) -> Reached:
+    """続ける会話の 1 回: `carried` の会話を続けるか新しく始めて AI を呼び、会話の記録のファイルと使用量の累計を添えて返す。"""
+    session = claude.Session(carried.session or str(uuid.uuid4()), carried.session is not None)
+    reply, spent, used, overlay = _call_usable(call, prompt, cwd, seconds, launch._replace(session=session))
+    sid = reply.session_id or session.id  # 替え先で実行し直した新しい会話は ID が替わる（`claude.retry_session_id`）
+    transcript = observe.transcript_path(child_process_env({**({} if launch.env is None else launch.env), **overlay}), cwd.resolve(), sid)
+    before = launch.prior.get("total") if carried.session and launch.prior else None
+    return Reached(reply, since(spent, before), used, sid, carried.reset, str(transcript), session_total(reply))
+
+
+def _idle(prior: Optional[Mapping[str, Any]]) -> float:
+    """前の呼び出し `prior` の終わり（記録の時刻）から今までの秒。時刻を読めなければ無限（新しく始める）。"""
+    at = parse_time(prior.get("at")) if prior else None
+    return float("inf") if at is None else (datetime.now(timezone.utc) - at).total_seconds()
+
+
+def _prior_context(prior: Optional[Mapping[str, Any]]) -> Optional[int]:
+    """前の呼び出し `prior` の会話の記録の、最後の応答の文脈の量。記録が無い・読めなければ None。"""
+    path = talks.transcript_of(prior)
+    return None if path is None else observe.context_tokens(path, int(limits.value(TAIL_LIMIT, "count")))
 
 
 # 形 → その形の口（`talk_form_decide.FORMS` と同じ形を持つ）
-CALLERS: Mapping[str, TalkCaller] = {talk_form_decide.FRESH: call_fresh}
+CALLERS: Mapping[str, TalkCaller] = {talk_form_decide.FRESH: call_fresh, talk_form_decide.RESUME: call_resume}
 
 
 def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> tuple[dict[str, Any], Spend, Optional[str]]:
@@ -145,12 +214,12 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
         settings=_test_gate(launch.tools),
     )
     form = _talk_form(launch.talk, cwd)
-    reply, spent, used, session = CALLERS[form.form](call, prompt, cwd, seconds, launch)
+    reply, spent, used, session, reset, transcript, total = CALLERS[form.form](call, prompt, cwd, seconds, launch)
     if not reply.ok:
         raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
-    talked = None if launch.talk is None else Talked(launch.talk, form.form, session, form.fallback)
+    talked = None if launch.talk is None else Talked(launch.talk, form.form, session, form.fallback, reset, transcript, total)
     return Called(reply.answer, spent, used, talked)
 
 
@@ -170,10 +239,8 @@ def _test_gate(tools: str) -> Optional[dict[str, Any]]:
     return bash_gate.settings(identity.ROOT / "bin" / result.ENTRY)
 
 
-def _call_usable(
-    call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch
-) -> tuple[claude.ClaudeReply, Spend, Optional[str]]:
-    """使える起動先に当たるまで、起動先を選び直して AI を呼ぶ。回答・すべての起動の使用量・起動したアカウントを返す。"""
+def _call_usable(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> _Usable:
+    """使える起動先に当たるまで、起動先を選び直して AI を呼ぶ。回答・すべての起動の使用量・起動したアカウント・最後の起動の選びを返す。"""
     argv = claude.claude_args(call)
     environ = child_process_env(launch.env)
     skip: set[str] = set()  # この呼び出しで使えなかった起動先
@@ -191,13 +258,13 @@ def _call_usable(
         spent = of_reply(reply, metered)
         if picked and picked.key:
             if not account.settle_key(environ, picked.key, reply):
-                return reply, lost + spent + _guess(reply, metered), used
+                return _Usable(reply, lost + spent + _guess(reply, metered), used, picked.env)
             lost += spent
         elif picked and reply.failure is claude.Failure.USAGE_LIMIT:
             stop = account.limited(environ, used or picked.name)
             skip.add(used or picked.name)
         else:
-            return reply, lost + spent + _guess(reply, metered), used
+            return _Usable(reply, lost + spent + _guess(reply, metered), used, picked.env if picked else {})
         skip.add(picked.name)
 
 
@@ -227,7 +294,7 @@ def _launch(
     # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
     # 子のテストがスロットを待った秒は、時間の上限に数えない（#6374）
     with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
-        with test_waits.call_marks() as (wait_env, paused), _talk_kept(call, env, cwd, paused) as (kept, beat):
+        with test_waits.call_marks() as (wait_env, paused), _talk_kept(call, env, cwd, paused, launch.session) as (kept, beat):
             env.update(wait_env)
             options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=beat, paused=paused)
             return claude.call_claude(claude.claude_args(kept), prompt, seconds, cwd, options)
@@ -235,28 +302,31 @@ def _launch(
 
 @contextmanager
 def _talk_kept(
-    call: claude.ClaudeCall, env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Callable[[], float]] = None
+    call: claude.ClaudeCall,
+    env: Mapping[str, Optional[str]],
+    cwd: Path,
+    paused: Optional[Callable[[], float]] = None,
+    own: Optional[claude.Session] = None,
 ) -> Iterator[tuple[claude.ClaudeCall, Optional[claude.Beat]]]:
     """工程の動きを見張る間だけ、子に新しい会話の ID を渡して会話の記録を残させ、その伸びを読む処理（`_talk_beat`）を返す。
 
     会話を残さない起動（`--no-session-persistence`）では記録が書かれず、動いている子を止まりと誤った（#6262）。
-    残した記録は、子が終わったら消す（替え先で実行し直した起動の記録も）。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。"""
+    残した記録は、子が終わったら消す（替え先で実行し直した起動の記録も）。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。
+    続ける会話の会話 `own` は、その会話で起動し、記録を消さない（片付けが消す）。同じ呼び出しの前の起動が会話を作っていれば、続けて起動する（#6565）。"""
+    if own is not None:
+        made = observe.transcript_path(child_process_env(env), cwd.resolve(), own.id).is_file()
+        yield replace(call, session=own._replace(resume=own.resume or made)), _talk_beat(env, cwd, paused)
+        return
     if not pulse.watched():
         yield call, _talk_beat(env, cwd, paused)
         return
     session = claude.Session(str(uuid.uuid4()), False)
-    talks = [observe.transcript_path(child_process_env(env), cwd.resolve(), i) for i in (session.id, claude.retry_session_id(session.id))]
+    kept = [observe.transcript_path(child_process_env(env), cwd.resolve(), i) for i in (session.id, claude.retry_session_id(session.id))]
     try:
         yield replace(call, session=session), _talk_beat(env, cwd, paused)
     finally:
-        for talk in talks:  # 替え先で実行し直した起動の記録も消す（#6474）
-            _drop_talk(talk)
-
-
-def _drop_talk(talk: Path) -> None:
-    """子に残させた会話の記録と、その隣のサブエージェントの記録を消す。無ければ何もしない。"""
-    talk.unlink(missing_ok=True)
-    shutil.rmtree(talk.with_suffix(""), ignore_errors=True)
+        for talk in kept:  # 替え先で実行し直した起動の記録も消す（#6474）
+            talks.drop_transcript(talk)
 
 
 def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Callable[[], float]] = None) -> Optional[claude.Beat]:

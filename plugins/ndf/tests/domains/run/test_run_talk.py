@@ -1,6 +1,6 @@
 """AI の呼び出しの共通の口（#6564）: 会話のキー・形を決める判断・形ごとの口・設定・会話の記録と `talks`。
 
-形は今の形（`fresh`）だけを作ってあり、設定を書かなければ AI の起動の引数と結果が今と同じであることを確かめる。
+設定を書かなければ AI の起動の引数と結果が今と同じであることを確かめる。続ける会話（`resume`）は test_run_talk_resume.py が確かめる。
 """
 
 from __future__ import annotations
@@ -44,7 +44,8 @@ def _put(path: Path, data: dict[str, Any]) -> None:
         ("fresh", None, talk_form_decide.Form("fresh")),  # 会話のキーが無ければ、設定に依らず今の形
         ("resume", None, talk_form_decide.Form("fresh")),
         ("fresh", KEY, talk_form_decide.Form("fresh")),  # 作ってある形はそのまま
-        ("resume", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
+        ("resume", KEY, talk_form_decide.Form("resume")),
+        ("secretary", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
         ("secretary", "supervisor:o/r:judge", talk_form_decide.Form("fresh", "unbuilt")),
     ],
 )
@@ -110,7 +111,7 @@ def test_設定を書かなければ_会話のキーがあっても起動の引�
 
     def launch(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, how: ai.Launch) -> Any:
         seen.append(claude.claude_args(call))
-        return _reply(GOOD), Spend(0.4), None
+        return _reply(GOOD), Spend(0.4), None, {}
 
     monkeypatch.setattr(ai, "_call_usable", launch)
     before = ai.call_ai("q", repo, 60, ANSWER_SCHEMA, ai.Launch(None, "Read"))
@@ -121,7 +122,7 @@ def test_設定を書かなければ_会話のキーがあっても起動の引�
 
 
 def test_まだ作っていない形を設定に書くと_使える値を添えて断り_AI_を呼ばない(repo: Path) -> None:
-    _put(repo / ".ndf/settings.json", {"run": {"talk": "resume"}})
+    _put(repo / ".ndf/settings.json", {"run": {"talk": "secretary"}})
     outside = Fake(repo)
     data = drive(repo, outside)
     assert data["status"] == "stopped" and "run.talk" in data["reason"] and "選べる値は fresh" in data["reason"]

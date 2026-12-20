@@ -27,12 +27,13 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["step", "at", "usd", "fallback"],
+              "required": ["step", "at", "usd", "fallback", "reset"],
               "properties": {
                 "step": {"type": ["string", "null"], "description": "工程の id（計画の判断は judge）"},
                 "at": {"type": "string", "description": "呼び出しを記録した時刻（UTC の ISO 8601）"},
                 "usd": {"type": "number", "description": "API の単価で換算した額（USD）"},
-                "fallback": {"type": ["string", "null"], "description": "選んだ形から今の形（fresh）へ替えた理由。替えていなければ null"}
+                "fallback": {"type": ["string", "null"], "description": "選んだ形から今の形（fresh）へ替えた理由。替えていなければ null"},
+                "reset": {"type": ["string", "null"], "description": "前の会話を続けずに新しく始めた理由（setting・idle・lost・context・account）。続けたか、前の会話が無ければ null"}
               }
             }
           }
