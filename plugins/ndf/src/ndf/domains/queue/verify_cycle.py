@@ -3,7 +3,8 @@
 
 周ごとの読み取り（`observe`。`queue_observe` の中で、条件待ちを読んだ後に呼ぶ）:
 
-1. 終わった `ndf verify` の結果を読む。待つステップで終わったものは、次に起動してよい時刻まで待たせる
+1. 終わった `ndf verify` の結果を読む。待つステップで終わったものは、次に起動してよい時刻まで待たせる。続けて、確かめに行く前に、
+   利用の記録で済んだ行を拾う（`observe_usage`・`verify_usage`。#6675）。チェックを付けた行は、この周の仕分けにも確かめの Issue にも入れない
 2. 条件待ちの Issue の `check:` の行を集め（`verify_plan.checkable_rows`）、まだ仕分けていない行と、手段が足りないと仕分けた後に
    その環境の設定が変わった行だけを AI で仕分ける（周に 1 回まで。#6619）。
    AI が確かめられない行は、仕分けごとに元の Issue へ書く（`verify_results.apply_sort`）
@@ -34,7 +35,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import history, queue_order, start_waits, verify_plan, verify_results, verify_run, verify_steps
+from ndf.domains.queue import history, queue_order, start_waits, verify_plan, verify_results, verify_run, verify_steps, verify_usage
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
 
 if TYPE_CHECKING:
@@ -53,8 +54,19 @@ TRIES = 3
 def new_verify() -> dict[str, Any]:
     """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
     直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、
-    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻。"""
-    return {"enabled": False, "envs": {}, "missing_env": {}, "runs": [], "sorts": {}, "tried": {}, "watch": [], "watch_at": None}
+    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
+    `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）。"""
+    return {
+        "enabled": False,
+        "envs": {},
+        "missing_env": {},
+        "runs": [],
+        "sorts": {},
+        "tried": {},
+        "watch": [],
+        "watch_at": None,
+        "usage_at": None,
+    }
 
 
 def verify_of(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -86,12 +98,84 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
         _warn(main, "設定を読めない", exc)
     got["missing_env"] = verify_plan.missing_env(got["envs"], os.environ) if got["enabled"] else {}
     if got["enabled"]:
+        observe_usage(world, main, entry, got)  # 確かめに行く前に、利用の記録で済んだ行を拾う（#6675）
         rows = verify_plan.checkable_rows(entry[WAITS])
         _drop_closed(world, main, entry, got)
         _sort_new(world, main, got, rows)
         _file_runs(world, main, got, rows)
         _read_watches(world, main, got)
     _sync_queue(entry, got)
+
+
+def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> list[dict[str, Any]]:
+    """利用の記録で拾う（`ndf verify --usage`。#6675）: 確認の Issue の済んでいない行と、読んだ位置から後に増えた利用の記録を、AI に 1 回で
+    突き合わせさせ、スクリプトが検査を通した回答を `verify_results.apply_result` で元の Issue に書く。チェックを付けた行は、この周の条件待ちで
+    済んだことにし、流していない確かめの Issue からも外す（確かめに行かない）。
+
+    行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、次の周で同じ記録を渡し直す。書いた結果を返す。"""
+    rows = verify_usage.rows_to_match(entry[WAITS])
+    if not rows:
+        return []
+    try:
+        records, read_to = world.usage_records(main, got["usage_at"])
+    except Exception as exc:  # noqa: BLE001 ファイル: 読めなければ次の周で読み直す
+        _warn(main, "利用の記録を読めない", exc)
+        return []
+    if not records:
+        got["usage_at"] = read_to
+        return []
+    try:
+        answers = world.match_usage(main, rows, records)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: AI の失敗は、次の周で同じ記録を渡し直す
+        _warn(main, "利用の記録と突き合わせられない", exc)
+        return []
+    ids = verify_usage.evidence_ids(records)
+    written = []
+    for rid, row in verify_usage.row_ids(rows).items():
+        settled = verify_usage.settle_match(row, answers[rid], ids) if rid in answers else None
+        if settled is None:
+            continue
+        try:
+            written.append({"issue": row["issue"], "text": row["text"], **world.apply_usage(main, row, settled)})
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ位置を進めず、次の周で書き直す（同じ結果を 2 回書いても 1 回と同じ）
+            _warn(main, f"#{row['issue']} に利用の記録の確かめを書けない", exc)
+            return written
+    done = {(w["issue"], w["text"]) for w in written if w["checked"]}
+    _mark_met(entry, done)
+    _drop_from_runs(world, main, got, done)
+    got["usage_at"] = read_to
+    return written
+
+
+def usage_once(world: World, main: str) -> list[dict[str, Any]]:
+    """`ndf verify --usage` を人や任せた AI が打ったときの 1 回: 条件待ちの Issue を読み（`after:`・`count:` も 1 回読む）、新しい順に
+    `verify.usage` の件数の記録で拾う。計画の読んだ位置は進めない（同じ記録をもう一度渡しても、書く結果は 1 回と同じ）。書いた結果を返す。"""
+    waits = start_waits.refreshed_waits(world.waiting_rows(main), [])
+    refs, queries = start_waits.due_reads(waits, _cycle_time(), 0)
+    if refs or queries:
+        start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), _cycle_time().isoformat(timespec="seconds"))
+    return observe_usage(world, main, {WAITS: waits}, new_verify())
+
+
+def _mark_met(entry: dict[str, Any], done: set[tuple[int, str]]) -> None:
+    """チェックを付けた行を、この周の条件待ちで済んだことにする（仕分けにも確かめの Issue にも入れない）。"""
+    for wait in entry[WAITS]:
+        for c in wait["awaiting"]:
+            if (wait["issue"], c["text"]) in done:
+                c["met"] = True
+
+
+def _drop_from_runs(world: World, main: str, got: dict[str, Any], done: set[tuple[int, str]]) -> None:
+    """流していない確かめの Issue から、利用の記録で済んだ行を外す。"""
+    for run in got["runs"]:
+        kept = [r for r in run["rows"] if (r["issue"], r["text"]) not in done]
+        if run["state"] != QUEUED or len(kept) == len(run["rows"]):
+            continue
+        try:
+            world.extend_verify(main, run["issue"], run["environment"], kept)
+            run["rows"] = kept
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 外せなければ、ndf verify が確かめ直す（結果は同じ行に重ねない）
+            _warn(main, f"確かめの Issue #{run['issue']} から済んだ行を外せない", exc)
 
 
 def _sync_queue(entry: dict[str, Any], got: Mapping[str, Any]) -> None:

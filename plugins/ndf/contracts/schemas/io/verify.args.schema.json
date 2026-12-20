@@ -12,11 +12,12 @@
           "type": "integer",
           "description": "確かめの Issue の番号（ndf supervisor が環境ごとに起票する）",
           "x-ndf-positional": true
+        },
+        "--usage": {
+          "type": "boolean",
+          "description": "確かめに行く前に、このマシンの利用の記録で済んだマージ後の確認の行を 1 回拾う（#6675）"
         }
-      },
-      "required": [
-        "issue"
-      ]
+      }
     }
   ]
 }

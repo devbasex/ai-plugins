@@ -19,6 +19,7 @@ AI のステップの回答は、そのステップを終えたその時に元�
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import re
 import subprocess
@@ -340,13 +341,30 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=f"ndf {TOOL}", description="環境ごとにまとめたマージ後の確かめ（確かめの Issue）を流し、結果を元の Issue に書く"
     )
-    p.add_argument("issue", type=int, help="確かめの Issue の番号（ndf supervisor が環境ごとに起票する）")
+    p.add_argument("issue", type=int, nargs="?", help="確かめの Issue の番号（ndf supervisor が環境ごとに起票する）")
+    p.add_argument(
+        "--usage", action="store_true", help="確かめに行く前に、このマシンの利用の記録で済んだマージ後の確認の行を 1 回拾う（#6675）"
+    )
     return p
 
 
+def _match_usage(main_dir: Path) -> int:
+    """`ndf verify --usage`: 利用の記録で済んだ行を 1 回拾い、書いた結果の数を返す（中身は `ndf supervisor` の巡回と同じ関数）。"""
+    world = importlib.import_module("ndf.domains.queue.world").World(1)
+    written = importlib.import_module("ndf.domains.queue.verify_cycle").usage_once(world, str(main_dir))
+    counts = Counter(str(row["result"]) for row in written)
+    shown = "・".join(f"{verify_results.RESULT_WORDS[k]} {v} 行" for k, v in sorted(counts.items())) or "利用の記録で済んだ行なし"
+    return result.emit(result.result(TOOL, result.OK, f"利用の記録: {shown}", metrics={KEY: {"usage": written}}))
+
+
 def main(argv: list[str]) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
     main_dir = places.main_dir(Path.cwd())
+    if args.usage:
+        return _match_usage(main_dir)
+    if args.issue is None:
+        parser.error("確かめの Issue の番号か --usage を渡す")
     try:
         outside = RealOutside(main_dir)
         got = run_verify(verify_folder(main_dir), args.issue, outside)

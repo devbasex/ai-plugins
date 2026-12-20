@@ -10,7 +10,8 @@ AI は行ごとの結果（決まった形の JSON）を返すだけで、本文
 | 検証困難 | 行をチェックを付けずに外し、`## 確かめの結果` に理由を書く。残りの条件が全部済めば閉じる。起きたことを検知する `count:` の行があれば、別の Issue に切り出す（ラベル `ndf: watch`） |
 
 - 証拠の無い「通った」（見たものが空・画面の写しのファイルが無い）は、確かめられなかったとして書く
-- チェックを付けるのは確かめの Issue に入れた `check:` の行だけで、`human:`・`decide:` の行には AI が何を返しても付けない
+- チェックを付けるのは確かめの Issue に入れた `check:` の行だけで、`human:`・`decide:` の行には AI が何を返しても付けない。
+  利用の記録で確かめた行（`verify_usage`。#6675）だけは、スクリプトが検査を通した `human:` の行にも付ける
 - 結果は `## 進行` でなく `## 確かめの結果` に書く。`## 進行` の書き換えは人の作業（`human:`）が済んだこととして読まれるためである
 - 同じ結果を 2 回書いても 1 回と同じになる（チェック済みの行・同じ結果の行・同じ題の起票を重ねない）
 
@@ -91,15 +92,17 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
     """確かめの Issue に入れた行 `row`（`issue`・`text`）へ、確かめた結果 `answer`（`judged` の後）を書く。
 
     `context` は `at`（日時）・`version`（NDF のバージョン）・`environment`・`verify_issue`（確かめの Issue の番号。仕分けで書くときは None）・`since`（起票の重複を
-    探す起点の時刻）。書いた結果（`result`・`checked`・`closed`・`filed`）を返す。"""
+    探す起点の時刻）。利用の記録で確かめた（`verify_usage`。#6675）ときは、どの記録で確かめたか `by`（E 番号）と、チェックを付けてよい行の種類 `kinds`
+    を足す。書いた結果（`result`・`checked`・`closed`・`filed`）を返す。"""
     number, result = int(row["issue"]), answer["result"]
     body = issues.body(number)
-    where = "仕分け" if context["verify_issue"] is None else f"確かめの Issue #{context['verify_issue']}"
+    where = _checked_by(context)
     stamp = f"{context['at']}・NDF {context['version']}・環境 {context['environment']}・{where}"
     filed: Optional[str] = None
     checked = False
     if result == PASSED:
-        changed = start_conditions.check_condition(body, row["text"], f"確かめた: {stamp}", (start_conditions.CHECK,))
+        kinds = tuple(context["kinds"]) if "kinds" in context else (start_conditions.CHECK,)
+        changed = start_conditions.check_condition(body, row["text"], f"確かめた: {stamp}", kinds)
         if changed is not None and changed != body:
             section = start_conditions.conditions_text(changed)
             issues.put_in_body(number, start_conditions.HEADING, f"{start_conditions.HEADING}\n\n{section}\n")
@@ -115,6 +118,13 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
     add_result_line(issues, number, f"- {RESULT_WORDS[result]}: {row['text']}（{stamp}）{extra}")
     closed = _close_if_done(issues, number, row["text"])
     return {"result": result, "checked": checked, "closed": closed, "filed": filed}
+
+
+def _checked_by(context: Mapping[str, Any]) -> str:
+    """結果の行に書く、どこで確かめたか: 利用の記録の E 番号・仕分け・確かめの Issue。"""
+    if "by" in context:
+        return str(context["by"])
+    return "仕分け" if context["verify_issue"] is None else f"確かめの Issue #{context['verify_issue']}"
 
 
 def _failure_text(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], stamp: str) -> str:

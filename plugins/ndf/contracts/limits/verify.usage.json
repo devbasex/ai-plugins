@@ -1,0 +1,7 @@
+{
+  "summary": "ndf verify --usage（利用の記録で拾う。#6675）が 1 周で抜き書きに入れる利用の記録の件数。残りは次の周に読む。AI に渡す量を抑えるため",
+  "count": 50,
+  "read_by": [
+    "ndf.domains.queue.verify_usage"
+  ]
+}
