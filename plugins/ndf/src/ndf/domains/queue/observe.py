@@ -302,8 +302,10 @@ def note_intake(world: World, main: str) -> None:
 
 def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     """条件待ちの Issue に残る `decide:` の行のうち、レフェリーが決められずにオーガナイザーへ上げたものを、`ndf ask` の質問にして
-    1 回だけ出す（#6437・#6488）。決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。"""
+    1 回だけ出す（#6437・#6488）。人だけが回答する行（設計の承認など）は、判断を待たずに上げて同じ周で出す（#6640）。
+    決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。"""
     referee.prune_decisions(entry)
+    referee.escalate_gates(entry)
     up = referee.decision_reasons(entry)
     for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up]:
         with _keep_previous(f"#{number} の決めることを質問にできない"):

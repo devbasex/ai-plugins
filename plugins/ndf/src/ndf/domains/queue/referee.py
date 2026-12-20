@@ -6,7 +6,7 @@ MVV を基準に決まった選択肢から選んで返し、このモジュー�
 
 | 回答の項目 | 捌き方 |
 | --- | --- |
-| `decide`（条件待ちの `decide:` の行） | 決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる。当たる行が 1 つに決まらない回答は反映せず、その Issue に残る行をオーガナイザーへ上げる（#6560） |
+| `decide`（条件待ちの `decide:` の行） | 人だけが回答する行（設計の承認など）は判断を待たずに上げ、回答を写さない（#6640）。決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる。当たる行が 1 つに決まらない回答は反映せず、その Issue に残る行をオーガナイザーへ上げる（#6560） |
 | `to_check`（条件待ちの `human:` の行） | 設定の `verify.environments` にある環境で確かめられるなら、行を `check: <環境>:` に書き換える |
 | `stuck`（止まった Issue） | 種類ごとに 流し直す・分ける・起票する・閉じる。同じ止まりを `TRIES` 回捌いても直らなければ、捌かずにオーガナイザーへ上げる |
 | `stocktake`（棚卸しの人の判断待ち。#6505） | 前倒し・後ろ倒し・反映しないと決めたら、決めたことと理由を本文の `## 進行` に 1 行で残し、反映するなら番号を次の棚卸しへ渡す。やらない（閉じる）と決めたら人に問う。決まらなければ、前倒し・後ろ倒しは人へ質問にし、反映の種類が決まらない「そのほか」はオーガナイザーへ 1 件上げる（人の承認にしない） |
@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import events, start_waits
-from ndf.domains.queue.decisions import CONDITION, decided_line
+from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
 from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
 from ndf.domains.queue.shape import ESCALATED, REFEREE_TRIES, STOCKTAKE_PENDING, WAITS, escalated_rows, held_here
@@ -41,6 +41,8 @@ RETRY, SPLIT, FILE, CLOSE = "retry", "split", "file", "close"
 DECIDE_KIND, STUCK_KIND, STOCKTAKE_KIND = "decide", "stuck", events.STOCKTAKE
 # 棚卸しの判断待ちに、レフェリーが反映しないと決めたときの回答
 SKIP = "反映しない"
+# 人だけが回答する `decide:` の行（設計の承認など）を、判断の AI を待たずにオーガナイザーへ上げるときの理由（#6640）
+GATE_REASON = "人だけが回答する承認なので、レフェリーは決めずに人へ聞く"
 
 
 def _answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
@@ -68,6 +70,15 @@ def prune_decisions(entry: dict[str, Any]) -> None:
     """上げた `decide:` の行のうち、もう条件待ちに無い（決まった・Issue が流れた）ものの記録を消す。"""
     lines = _open_lines(entry, start_waits.decisions_of)
     entry[ESCALATED] = [e for e in escalated_rows(entry) if e["kind"] != DECIDE_KIND or (e["issue"], e["what"]) in lines]
+
+
+def escalate_gates(entry: dict[str, Any]) -> None:
+    """条件待ちの `decide:` の行のうち人だけが回答するもの（`decisions.GATE_WORDS`）を、判断の AI を待たずにオーガナイザーへ上げる（#6640）。
+    上げた行は同じ周で質問になる。既に上げた行は重ねない。"""
+    up = escalated_decisions(entry)
+    for number, text in sorted(_open_lines(entry, start_waits.decisions_of) - up):
+        if is_gate(text):
+            escalate(entry, DECIDE_KIND, number, text, GATE_REASON)
 
 
 def escalated_stops(entry: Mapping[str, Any]) -> set[int]:
@@ -110,9 +121,9 @@ def _escalate_unsettled(
 
 
 def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
-    """回答の `decide` を写す。決めた行は Issue に残し、決まらない行はオーガナイザーへ上げる。当たる行が 1 つに決まらない回答は
+    """回答の `decide` を写す。人だけが回答する行（`escalate_gates` が上げる）への回答は写さない。決めた行は Issue に残し、決まらない行はオーガナイザーへ上げる。当たる行が 1 つに決まらない回答は
     反映せずに理由を `errors` へ足し、その Issue に残る `decide:` の行をオーガナイザーへ上げる（#6560）。"""
-    wanted = _answer_rows(answer, "decide")
+    wanted = [item for item in _answer_rows(answer, "decide") if not is_gate(item[CONDITION])]  # 人だけが回答する行は決めない（#6640）
     lines = _open_lines(entry, start_waits.decisions_of) if wanted else set()
     missed: dict[int, str] = {}
     settled: set[tuple[int, str]] = set()

@@ -418,3 +418,17 @@ def test_外の口は設計の_PR_の本文と消していない設計書を読�
         "https://github.com/o/r/blob/abc123/docs/guide.md",
     ]
     assert asked["recommendation"]["reason"] == "設計の承認は人が決める" and len(asked["findings"]) == 5
+
+
+def test_判断を待たずに出した設計の承認の質問は_要点_資料のリンク_選ぶと起きることがレフェリーが上げたときと同じ(
+    main: Path,
+) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    world.design = DESIGN_PR
+    entry = {**shape.new_entry(), "authors": "all"}
+    observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type] # レフェリーへ回さない
+    (early,) = decisions.asked(str(main)).values()
+    escalated = _design_question(main)  # 今までの形: レフェリーが決められずに上げた
+    for key in ("question", "blocked", "findings", "evidence", "options"):
+        assert early[key] == escalated[key], key
