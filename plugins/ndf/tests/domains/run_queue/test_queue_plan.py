@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, events, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue import account_usage, authors, debt_patrol, events, observe, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record, spend, upgrade
@@ -80,6 +80,14 @@ class Fake:
 
     def sync_main(self, main: str) -> None:
         """メインディレクトリを持たない偽物では、早送りするものが無い。"""
+
+    def debt_record(self, main: str) -> Optional[dict[str, Any]]:
+        """負債の測りの記録は無い（巡回の測りのテストは `test_queue_debt_patrol` が差し替える。#6685）。"""
+        return None
+
+    def debt_timing(self, main: str) -> debt_patrol.Timing:
+        """巡回で負債を測らない。"""
+        return debt_patrol.Timing(0, 0.0)
 
     def auth(self, main: str) -> dict[str, str]:
         return dict(self.expired)

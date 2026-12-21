@@ -177,7 +177,7 @@ def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
         print(f"{main} の課題発見の後の棚卸しの起点を測れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return
     shown = "・".join(f"#{n}" for n in entry[DISCOVER_RANKS])
-    entry[STOCKTAKE_RUN] = stocktake.due_row(head, f"課題発見が {shown} を起票したので、順位を付ける")
+    entry[STOCKTAKE_RUN] = stocktake.due_row(head, f"計画が起票した {shown} に順位を付ける")
 
 
 def discover_text(got: Mapping[str, Any]) -> str:

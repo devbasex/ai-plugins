@@ -115,7 +115,7 @@ _SCHEMA_VALUE_KEYS = (
 )
 # 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・rest_failures・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない
-_SCHEMA_OTHER_KEYS = ("model", "runtimes", "auth_markers", "rest_failures", "endpoint", "peers", "ratios", "versions")
+_SCHEMA_OTHER_KEYS = ("model", "runtimes", "auth_markers", "rest_failures", "endpoint", "peers", "phases", "ratios", "versions")
 
 
 def test_value_keys_match_policy_fields_and_schema():

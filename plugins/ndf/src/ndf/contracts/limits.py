@@ -71,6 +71,8 @@ class Policy(NamedTuple):
     retries: Optional[int] = None
     max_bytes: Optional[int] = None
     peers: Optional[dict[str, int]] = None
+    # フェーズごとの値（`queue.debt-patrol`。#6685）
+    phases: Optional[dict[str, dict[str, float]]] = None
     # プロンプトのキャッシュの起床（`cache.*`。#4068）だけが持つ値
     ratios: Optional[dict[str, float]] = None
     default: Optional[float] = None

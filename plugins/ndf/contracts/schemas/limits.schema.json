@@ -69,6 +69,13 @@
       "additionalProperties": {"type": "integer", "minimum": 0},
       "description": "相手ごとの要求の数の上限（samples.fetch）"
     },
+    "phases": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-z]+$"},
+      "additionalProperties": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "number", "minimum": 0}},
+      "description": "フェーズ（.ndf/project.json の phase）ごとの値（queue.debt-patrol）"
+    },
     "pages": {"type": "integer", "minimum": 1, "description": "一覧を読むページ数の上限（redmine.request）"},
     "rounds": {"type": "integer", "minimum": 1, "description": "判定の例を打つ周の数（hook.stop-wait.judge）"},
     "rest_failures": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "休みのマーカーを書く判定の失敗の種類（hook.stop-wait.judge）"},
