@@ -70,9 +70,7 @@ def test_the_screen_organizer_answers_a_plain_question_under_the_given_name(
     assert (answer["option"], answer["note"], answer["by"]) == ("足す", None, "オーナー")
 
 
-def test_a_guard_question_is_refused_inside_an_ai(
-    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_guard_question_is_refused_inside_an_ai(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     folder = places.prepare("ndf-ask", Path.cwd())
     ident = permit.open_permit_question(folder, permit.Operation(("push",), "git push", "d1"), repo, None)["id"]
     monkeypatch.setenv("CLAUDECODE", "1")
