@@ -92,5 +92,7 @@ def test_要望の中の_1_つの操作が失敗しても_ほかの操作は行�
 def test_流すと頼んだ_Issue_がキューに入らなければ_今までどおり断る() -> None:
     wishes = [{"text": "#4 を流す"}]
     entry = {**shape.new_entry(), "authors": "all", "blocked": [4]}
-    errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer()}, wishes)  # type: ignore[arg-type]
+    world = Fake([])
+    world.waiting_for = {4: [{"repo": "o/r", "number": 9}]}  # 読み直しても blocked by が残る
+    errors = settle.settle_answer(world, MAIN, entry, {"answer": answer()}, wishes)  # type: ignore[arg-type]
     assert [r["result"] for r in wish_runs.outcomes(entry, wishes, errors)] == [wish_runs.REFUSED]

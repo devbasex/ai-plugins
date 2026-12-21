@@ -407,9 +407,9 @@ class World(debt_world.DebtPatrolOps):
             tend_locks(repo_git, self._issues(main), remote, own, active)
         return lock.running_elsewhere(found, who)
 
-    def blocked(self, main: str) -> list[int]:
-        """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。"""
-        issues = self._issues(main)
+    def blocked(self, main: str, recheck: Sequence[int] = ()) -> list[int]:
+        """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。`recheck` は写しの集計を読み直す Issue（#6792）。"""
+        self._lists.setdefault(main, open_list.OpenList()).recheck(issues := self._issues(main), recheck)
         return judge_materials.blocked_issues(issues, self._open_rows(main, issues), lambda numbers: self._rows(main, numbers))
 
     def parents(self, main: str) -> list[int]:

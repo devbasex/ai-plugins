@@ -4,7 +4,8 @@
   `#番号` だけを自分の Issue と読むので、宛て先ごとに文の番号を書き直す
 - 送る前: 流すと頼んだ Issue が計画に無いリポジトリのもの（`unplanned_refusal`）・閉じている・無い番号（`send_refusal`）なら、送らずに理由を返す
 - 判断の後: 流すと頼んだ開いた Issue は、判断の AI がキューへ入れなくてもキューへ足す（人の明示の指示。#6134 の名指しと同じ扱い）
-- 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由（反映した要望では失敗した操作。#6730）を組む（`outcomes`）。判断の記録と `--wait` の事象に載る
+- 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由（反映した要望では失敗した操作。#6730）を組む（`outcomes`）。判断の記録と `--wait` の事象に載る。
+  要望が挙げて判断がキューに置いた Issue がキューに入らなければ、流す語が無い句で挙げていても断りにする（#6792）
 - 判断の後: 先にマージすると頼んだ要望（`_asks_merge_first`）は、判断の回答の `merge_first` で列の順を変えたときだけ反映とし、ほかは理由を添えて断る（#6790）
 
 流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
@@ -165,15 +166,21 @@ def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -
 
 
 def outcomes(
-    entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: Sequence[str], moves: Sequence[int] = ()
+    entry: Mapping[str, Any],
+    wishes: Sequence[Mapping[str, Any]],
+    errors: Sequence[str],
+    queued: Sequence[int] = (),
+    moves: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
-    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue がキューか流している中に無いか、先にマージすると頼んだのに
-    マージの順が変わっていなければ（`moves` は判断が先頭へ移すと回答した Issue）`refused`、ほかは `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、要望ごと断りにはしない（#6730）。
-    計画の `unblock` から外した記録は、「#45 はやらない」を反映した結果でもあるので理由に数えない。`entry` は判断を写した後の計画。"""
+    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue か、要望が挙げて判断がキューに置いた（`queued`）Issue が
+    キューか流している中に無いか（#6792）、先にマージすると頼んだのにマージの順が変わっていなければ（`moves` は判断が先頭へ移すと回答した
+    Issue。#6790）`refused`、ほかは `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、
+    要望ごと断りにはしない（#6730）。計画の `unblock` から外した記録は、「#45 はやらない」を反映した結果でもあるので理由に数えない。
+    `entry` は判断を写した後の計画。"""
     rows = []
     for wish in wishes:
         text = str(wish["text"])
-        runs = run_numbers(text)
+        runs = list(dict.fromkeys([*run_numbers(text), *(n for n in issue_numbers(text) if n in queued)]))
         missed = [r for n in runs for r in _run_reasons(entry, n, errors)] + _order_reasons(text, moves, errors)
         failed = [r for n in issue_numbers(text) for r in _reasons_for(n, errors) if _REMOVED not in r]
         result = REFUSED if missed else REFLECTED
