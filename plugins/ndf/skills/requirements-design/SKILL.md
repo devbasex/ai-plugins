@@ -299,6 +299,14 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 なるか**である。書き方は
 [references/document-requirements.md](references/document-requirements.md) にある。
 
+## 聞き取りの回答を要件にまとめる
+
+**`theme` の [渡された質問の並びを進める](../theme/references/given-questions.md) で集めた回答を、呼ぶ側が決めた見出しとファイルにまとめるときだけ使う。** 上の手順 0〜7a は通さない（要求仕様書と用語集を作らない）。
+
+- 回答を、渡された見出しに振り分けて書く。回答に無いことを、人が決めたこととして足さない
+- 最初に作る範囲は、1 行に 1 つ、動かして確かめられる文で書く（[acceptance-criteria.md](references/acceptance-criteria.md) の性質）。例: 「楽しく遊べる」でなく「障害物にぶつかると、点数と『もう一度』のボタンが出る」
+- **「AI が決めたこと」は、人が回答したことと分けたまま残す。** 見出しの本文に使ったときも、一覧から消さない
+
 ## 参照
 
 - [references/acceptance-criteria.md](references/acceptance-criteria.md) — 受け入れ条件の形式と性質

@@ -40,6 +40,7 @@ allowed-tools:
 | --- | --- |
 | 構想・方向・業務のあり方を、続けて考える | この Skill |
 | 作ることが決まり、何を満たせば完了かを決める | `requirements-design` |
+| 呼ぶ側が渡した質問の並びを順に聞き、上限のある掘り下げで要件の材料をそろえる | この Skill。下の手順の前に [references/given-questions.md](references/given-questions.md) を読み、それに従う |
 | 作業の途中で、人の判断や承認を求める | `decision-request` |
 
 テーマから作業が生まれたら、Issue にして渡す（起票は利用者の指示か、その環境の手順で行う）。渡したら theme.md の「渡したもの」に書く。
