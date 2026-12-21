@@ -8,6 +8,7 @@ AI の起動（アカウントの選び直しと、新しい組での実行）�
 from __future__ import annotations
 
 import copy
+import json
 import os
 import subprocess
 import time
@@ -85,6 +86,21 @@ def check_heading(check: ci.Check) -> str:
     return f"## {check.name}: {check.conclusion}\n"
 
 
+def _has_value(value: Any) -> bool:
+    """JSON の値が、null・空白だけの文字列・空の入れ物のほかの値を 1 つでも持つか。"""
+    if isinstance(value, (dict, list)):
+        return any(map(_has_value, value.values() if isinstance(value, dict) else value))
+    return value is not None and (not isinstance(value, str) or bool(value.strip()))
+
+
+def _has_reason(blocked: str) -> bool:
+    """回答の `blocked` に理由があるか。JSON として読めれば中の値で、読めなければ文として見る。"""
+    try:
+        return _has_value(json.loads(blocked))
+    except ValueError:
+        return bool(blocked.strip())
+
+
 class Outside:
     """`main` はメインディレクトリ、`repo` は `<所有者>/<リポジトリ>`、`tools` は AI に許す Tool。
 
@@ -113,13 +129,14 @@ class Outside:
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
 
-        `blocked` が空白だけ（改行など）なら理由が無いので、進められたと扱う（#6339）。
+        `blocked` が空白だけ（改行など。#6339）か、理由の値を持たない JSON の文字列（`{"reason": null}` など。#6757）なら、
+        理由が無いので進められたと扱う。
         直す工程（定義に `then` を持つ）が `ci_rerun` を返したら、`blocked` にも理由があっても止まらない（#6362）。"""
         answer, spent, used, talk = call_talk(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
         blocked = answer["blocked"]  # 回答の形で文字列か null
         rerun = answer.get("ci_rerun") if "then" in step else None
         wants_rerun = rerun is not None and bool(rerun.strip())
-        if blocked is not None and blocked.strip() and not wants_rerun:
+        if blocked is not None and _has_reason(blocked) and not wants_rerun:
             raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         return Answer(
