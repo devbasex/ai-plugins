@@ -722,3 +722,23 @@ def test_issue_6489_大きすぎる指針は_判断の指示でも上限で切�
     assert "あ" * (skill_files.POLICY_LIMIT + 1) not in prompt and "あ" * skill_files.POLICY_LIMIT in prompt
     assert skill_files.POLICY_CUT.format(limit=skill_files.POLICY_LIMIT, path=path) in prompt
     assert f"指針 {path} が上限" in capsys.readouterr().err
+
+
+def test_条件待ちの一覧は_ラベル_ndf_running_のある_Issue_を流していると読む(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ndf run` が章を書く前の Issue を、人の作業待ちと知らせないため（#6804）。"""
+    hub = Hub()
+    url = "https://github.com/o/r/issues/"
+    rows = [
+        {
+            "number": 5,
+            "updated_at": "t",
+            "body": "",
+            "labels": [{"name": "ndf: waiting"}, {"name": "ndf: running (m1)"}],
+            "html_url": f"{url}5",
+        },
+        {"number": 6, "updated_at": "t", "body": "", "labels": [{"name": "ndf: waiting"}], "html_url": f"{url}6"},
+    ]
+    hub.pages = lambda path, params: rows  # type: ignore[attr-defined]
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    assert [(r["number"], r["running"]) for r in world.waiting_rows(str(tmp_path))] == [(5, True), (6, False)]
