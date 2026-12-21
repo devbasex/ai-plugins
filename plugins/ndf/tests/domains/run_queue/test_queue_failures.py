@@ -259,7 +259,8 @@ def test_人への知らせは_バージョン種別の食い違い_版上げの
     ]
 
 
-def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(plan._ctx, "folder", tmp_path)  # 判断の行を書く先。ほかのテストが残した値に頼らない
     noted = {"verifying": [{"issue": 5, "reason": "残り"}], "rules": {"approval": {}}, "repo": "o/r", "foreign": [{"issue": 6}]}
     for materials in ({}, noted):
         world = Fake([answer()])
