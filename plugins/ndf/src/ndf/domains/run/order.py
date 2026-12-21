@@ -9,6 +9,7 @@
 同じファイルに触る PR が追い越して衝突させ、承認を聞き直させないためである。マージの承認が済んだ PR は、再実行しても列の位置を保つ（#6350）。
 記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
 新しいバージョンへの切り替え（`relaunch`）で止まった実行は、押さえに `relaunched` を付けて止まり、起動し直しても列の位置を保つ（#6772）。
+順番を待つ間も、読み直すたびに新しいバージョンを確かめて切り替える。バージョンの違う実行が残り、違う順を読み続けるのを避ける（#6812）。
 起動し直す間は押さえが効かないので、重なる後の PR が先にマージを始めることがある。順番を待ち終えた押さえには `landing` を付け、
 始めの時刻によらず先にマージさせる（二重にマージしない）。
 CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を譲り、後の PR を先にマージさせる。押さえた時刻は残すので、直して戻れば列の元の位置に着く（#6271）。
@@ -16,6 +17,8 @@ CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を�
 知らせ（`pulse`）、記録の最後に変わった時刻を進める。`ndf supervisor` は、待っているのに記録が古いままの `ndf run` を固まったとみなす（#6424）。
 急ぎの Issue は、`ndf supervisor` が記録の保存先の `merge-first/<番号>.json` に移した時刻を書いて列の先頭へ移す（`move_first`。#6790）。マージを始めた
 相手（`landing`）は追い越さない。同じマシンの実行は書いた時から、ほかのマシンの実行は、移した Issue が押さえの `front` に写してロックへ書いた時から従う。
+それでも互いに相手を先とみなして待つ形になったら（相手の待つ相手に自分がいる）、番号の小さい方が進み、大きい方は知らせて待つ（#6812）。
+待つ相手は、記録の `waiting` と、ほかのマシンのためにロックの押さえの `waiting_for` から読む。
 待つ間に自分の PR が外でマージされたら（呼び手の `merged`）、待つのをやめる（#6790）。
 
 デフォルトブランチの CI が落ちている間は、`ndf supervisor` が記録の保存先の `merge-hold.json` に止める求め（pid・開始時刻・ホスト・マシン・直す Issue・理由）を書く（#5894）。
@@ -29,6 +32,7 @@ import json
 import os
 import socket
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from collections.abc import Mapping
@@ -39,7 +43,7 @@ from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core.json_files import read_json, write_json
 from ndf.domains.run import halt, lock, pulse, queue_slot, record, regenerate, test_waits
-from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Halted, Job, approved, now
+from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Halted, Job, approved, check_version, now
 
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
 BASE_HOLD = "merge-hold.json"
@@ -47,6 +51,10 @@ BASE_HOLD = "merge-hold.json"
 FIRST, FRONT = "merge-first", "front"
 # 記録の `waiting` の `kind`: 先の PR のマージを待つ・デフォルトブランチの CI の直しを待つ
 TURN, BASE = "turn", "base"
+# 押さえのキー: その Issue が順番を待っている相手の番号（#6812）
+WAITING_FOR = "waiting_for"
+# 互いに待っているとみなすまでに、続けて読む回数。列の順が変わった直後は、相手の `waiting_for` がまだ古いことがある
+MUTUAL_READS = 3
 
 
 def pr_files(job: Job) -> list[str]:
@@ -133,17 +141,24 @@ def move_first(job: Job) -> Optional[str]:
     return None
 
 
-def _share_front(job: Job) -> None:
-    """待つ間に先頭へ移されていて、ロックの押さえにまだ無ければ書く（ほかのマシンも順に従う）。"""
+def _share_place(job: Job, first: Sequence[int]) -> None:
+    """待つ間に先頭へ移された時刻と、待っている相手 `first` が、ロックの押さえと違えば書く（ほかのマシンも順に従い、互いに待つ形を見分ける）。"""
     turn = None if job.held is None else job.held.lock.turn
-    if turn is not None and _with_front(job.folder, job.number, turn) != turn:
-        share_turn(job, turn)
+    if turn is None:
+        return
+    place = {**_with_front(job.folder, job.number, turn), WAITING_FOR: list(first)}
+    if place != turn:
+        share_turn(job, place)
 
 
 def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
     """ほかの Issue の効いている押さえ（Issue の番号 → 押さえ）。このマシンの記録にある Issue は記録で、ほかはロックで見る。"""
     rows = record.read_all(job.folder)
-    found = {n: _with_front(job.folder, n, data["hold"]) for n, data in rows.items() if data.get("hold") and _in_force(data)}
+    found = {
+        n: {**_with_front(job.folder, n, data["hold"]), WAITING_FOR: _turn_waits(data)}
+        for n, data in rows.items()
+        if data.get("hold") and _in_force(data)
+    }
     if job.held is not None:
         try:
             shared = lock.read_turns(job.held.g, job.held.remote)
@@ -156,6 +171,12 @@ def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
     return found
 
 
+def _turn_waits(data: Mapping[str, Any]) -> list[int]:
+    """記録の Issue が、順番を待っている相手の番号。待っていなければ空。"""
+    waiting = data.get("waiting")
+    return waiting["issues"] if waiting and waiting["kind"] == TURN else []
+
+
 def _in_force(data: Mapping[str, Any]) -> bool:
     """押さえが効いているか: 進行中でプロセスが生きているか、マージの承認が済んだ後に待っている（却下の後の待ちは効かない）。"""
     if data.get("status") == WAITING:
@@ -163,9 +184,10 @@ def _in_force(data: Mapping[str, Any]) -> bool:
     return data.get("status") == RUNNING and _alive(data["hold"])
 
 
-def ahead(job: Job, files: Sequence[str]) -> list[int]:
-    """先にマージさせる Issue の番号。"""
-    return sorted(_claims_before(job, files))
+def ahead(job: Job, files: Sequence[str], reads: Optional[Counter[int]] = None) -> list[int]:
+    """先にマージさせる Issue の番号。待つ間は、互いに待つ形を続けて読んだ回数 `reads` を渡し、待たなくてよい相手（`_passed`）を除く。"""
+    claims = _claims_before(job, files)
+    return sorted(claims if reads is None else claims.keys() - _passed(job, claims, reads))
 
 
 def _claims_before(job: Job, files: Sequence[str]) -> dict[int, dict[str, Any]]:
@@ -179,6 +201,19 @@ def _claims_before(job: Job, files: Sequence[str]) -> dict[int, dict[str, Any]]:
     return {n: h for n, h in rows.items() if h.get("landing") or _line_place(h, n) < place}
 
 
+def _passed(job: Job, claims: Mapping[int, Mapping[str, Any]], reads: Counter[int]) -> set[int]:
+    """先の Issue のうち、互いに待つ形（相手も自分を待っている）が続いたので待たずに進む、番号の大きい相手。
+
+    続けて読んだ回数を `reads` に書き、`MUTUAL_READS` に届いたら 1 度だけ知らせる。"""
+    counts = {n: reads[n] + 1 for n, hold in claims.items() if WAITING_FOR in hold and job.number in hold[WAITING_FOR]}
+    reads.clear()
+    reads.update(counts)
+    for n in sorted(n for n, count in counts.items() if count == MUTUAL_READS):
+        way = "番号の小さいこちらが先に進む" if job.number < n else "番号の小さい相手が進むのを待つ"
+        job.say(f"#{n} と互いにマージを待っている（NDF のバージョンが違うと順の読み方が違うことがある）→ {way}")
+    return {n for n, count in counts.items() if count >= MUTUAL_READS and job.number < n}
+
+
 def _never_merged() -> bool:
     """自分の PR のマージを確かめない待ち。"""
     return False
@@ -190,10 +225,12 @@ def _tell_merged(job: Job) -> None:
 
 def wait_turn(job: Job, files: Sequence[str], seconds: float, interval: float, merged: Callable[[], bool] = _never_merged) -> bool:
     """先にマージさせる Issue が無くなるまで待つ。`seconds` を過ぎたら知らせて進む（止めない）。待つ間も `ndf run --stop` の求めで止まる。
-    待つ間に自分の PR がマージされたら（`merged`）、待つのをやめて真を返す。"""
+    待つ間に自分の PR がマージされたら（`merged`）、待つのをやめて真を返す。NDF の新しいバージョンが入ったら `Relaunch` を上げる。
+    互いに待つ形が続いたら、番号の大きい相手は待たない（#6812）。"""
     deadline, told, since = time.monotonic() + seconds, None, now()
+    reads: Counter[int] = Counter()
     try:
-        while (first := ahead(job, files)) and not _fixes_base(job):
+        while (first := ahead(job, files, reads)) and not _fixes_base(job):
             if halt.requested(job.folder, job.number):
                 raise Halted()
             if merged():
@@ -202,11 +239,12 @@ def wait_turn(job: Job, files: Sequence[str], seconds: float, interval: float, m
             if time.monotonic() >= deadline:
                 job.say(f"{seconds:g} 秒待っても {_issue_list(first)} がマージされない → 待たずに進む")
                 break
+            check_version(job)
             if first != told:
                 job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
                 job.save(waiting={"kind": TURN, "issues": first, "since": since})
                 told = first
-            _share_front(job)
+            _share_place(job, first)
             pulse.seen(time.monotonic())  # 待っているのも動きに数え、記録の時刻を進める
             time.sleep(interval)
     finally:
