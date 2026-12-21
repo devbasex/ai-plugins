@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """工程の効き目の評価の、AI を呼ばない段を進める（#6826。設計は docs/ndf/detail/pipeline-benchmark.md）。
 
-問題を選ぶ・試しの実費から全体の費用を見積もる・結果を表にする、の 3 つだけを行う。解かせる段と採点の段は設計の
-「流す手順」にあり、このスクリプトは呼ばない。
+問題を選ぶ・試しの実費から全体の費用を見積もる・結果を表にする、の 3 つだけを行う。問題の一覧を取る段・解かせる段・採点の段は
+`pipeline_benchmark_run.py` にある。
 
     python3 experimental/ndf/pipeline_benchmark.py select --instances <問題の一覧.jsonl> --after <YYYY-MM-DD> --count <数> --seed <種>
     python3 experimental/ndf/pipeline_benchmark.py estimate --results <結果.jsonl> --count <数> [--ask .ndf/ask.json]
@@ -36,13 +36,14 @@ FORMS = {
 }
 
 # 解けなかった問題の分類（設計の「落ちた問題の分類」）。
+LEAK = "leak"
 FAILURES = {
     "no_patch": "差分が出ない",
     "patch_failed": "差分が当たらない",
     "tests_failed": "採点のテストが落ちる",
     "stopped": "工程が止まった（人の判断待ち・上限）",
     "harness_error": "採点の環境の誤り",
-    "leak": "答えを見た疑い（無効）",
+    LEAK: "答えを見た疑い（無効）",
 }
 
 NEEDS_APPROVAL = 3
@@ -107,7 +108,7 @@ def wilson(k: int, n: int) -> tuple[float, float]:
 
 
 def report(results: list[dict]) -> str:
-    """比べる形ごとの点・幅・費用・時間と、落ちた問題の分類の Markdown の表。"""
+    """比べる形ごとの点・幅・費用・時間と、落ちた問題の分類の Markdown の表。答えを見た疑いの行は、分類にだけ数えて点・費用・時間から外す。"""
     groups = _by_form(results)
     unknown = {r["failure"] for r in results if not r["resolved"]} - FAILURES.keys()
     if unknown:
@@ -116,7 +117,11 @@ def report(results: list[dict]) -> str:
         "| 比べる形 | 問題 | 解けた | 割合 | 95% の幅 | 費用の計（USD） | 1 問の費用の中央値（USD） | 1 問の時間の中央値（秒） |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for f, rows in groups.items():
+    for f, group in groups.items():
+        rows = [r for r in group if r["failure"] != LEAK]
+        if not rows:  # 全部が無効なら、割合も中央値も無い
+            lines.append(f"| {FORMS[f]} | 0 | 0 | — | — | — | — | — |")
+            continue
         n, k = len(rows), sum(1 for r in rows if r["resolved"])
         lo, hi = wilson(k, n)
         lines.append(
