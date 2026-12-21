@@ -9,6 +9,8 @@ const PLUGIN_ROOT = process.env.PLUGIN_ROOT || process.env.CODEX_PLUGIN_ROOT || 
 const FLAG_FILE = path.join(os.homedir(), '.claude-playwright-installed');
 const BROWSER_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
 const TIMEOUT_MS = 5 * 60 * 1000; // 5分タイムアウト
+// インストール済みのとき、npm registry へ最新のバージョンを確かめに行く間隔
+const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const PLAYWRIGHT_VERSION_PATTERN = /^[~^]?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const EXEC_FILE_OPTIONS = process.platform === 'win32' ? { shell: true } : {};
 
@@ -18,27 +20,32 @@ function readInstalledFlag() {
   }
   try {
     const flagData = JSON.parse(fs.readFileSync(FLAG_FILE, 'utf-8'));
-    return flagData && typeof flagData === 'object' ? flagData : null;
+    if (!flagData || typeof flagData !== 'object' || flagData.browserPath !== BROWSER_PATH) {
+      return null;
+    }
+    return flagData;
   } catch {
     return null;
   }
 }
 
-console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-console.log('🎭 Playwright MCP Plugin: 初回セットアップ');
-console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-console.log('');
-console.log('Playwright Chromiumブラウザをインストール中...');
-console.log('ネットワーク環境により1-2分かかる場合があります。');
-console.log('');
+function writeInstalledFlag(flagData) {
+  fs.writeFileSync(FLAG_FILE, JSON.stringify(flagData, null, 2));
+}
 
-try {
-  // @playwright/mcpが依存するPlaywrightのバージョンを取得
-  console.log('🔍 @playwright/mcpが使用するPlaywrightバージョンを確認中...');
+// 最後に確かめた時刻から CHECK_INTERVAL_MS が経っていなければ真（checkedAt が無い古いフラグは installed で見る）
+function checkedRecently(flagData, now) {
+  const checkedAt = Date.parse(flagData.checkedAt || flagData.installed);
+  return Number.isFinite(checkedAt) && now - checkedAt >= 0 && now - checkedAt < CHECK_INTERVAL_MS;
+}
+
+// @playwright/mcp が依存する Playwright のバージョンを npm registry から取る
+function fetchPlaywrightVersion() {
   const depsOutput = execFileSync('npm', ['view', '@playwright/mcp@latest', 'dependencies', '--json'], {
     encoding: 'utf-8',
     cwd: PLUGIN_ROOT,
     timeout: 30000,
+    stdio: ['ignore', 'pipe', 'pipe'],
     ...EXEC_FILE_OPTIONS
   });
 
@@ -51,22 +58,17 @@ try {
   if (!PLAYWRIGHT_VERSION_PATTERN.test(playwrightVersion)) {
     throw new Error(`不正なPlaywrightバージョンです: ${playwrightVersion}`);
   }
+  return playwrightVersion;
+}
 
-  console.log(`✓ Playwright ${playwrightVersion} を使用します`);
+function installChromium(playwrightVersion) {
+  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  console.log('🎭 Playwright MCP Plugin: セットアップ');
+  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log('');
-
-  const installedFlag = readInstalledFlag();
-  if (
-    installedFlag &&
-    installedFlag.playwrightVersion === playwrightVersion &&
-    installedFlag.browserPath === BROWSER_PATH
-  ) {
-    console.log('既に同じ Playwright バージョンでセットアップ済みです。');
-    process.exit(0);
-  }
-
-  // @playwright/mcpと互換性のあるバージョンのChromiumをインストール
   console.log(`📦 Playwright ${playwrightVersion} でChromiumをインストール中...`);
+  console.log('ネットワーク環境により1-2分かかる場合があります。');
+  console.log('');
   execFileSync('npx', ['-y', `playwright@${playwrightVersion}`, 'install', 'chromium'], {
     stdio: 'inherit',
     cwd: PLUGIN_ROOT,
@@ -79,25 +81,24 @@ try {
     }
   });
 
-  // インストール成功フラグを作成
-  const flagData = {
-    installed: new Date().toISOString(),
+  const now = new Date().toISOString();
+  writeInstalledFlag({
+    installed: now,
+    checkedAt: now,
     plugin: 'playwright',
     browser: 'chromium',
     browserPath: BROWSER_PATH,
     playwrightVersion: playwrightVersion
-  };
-
-  fs.writeFileSync(FLAG_FILE, JSON.stringify(flagData, null, 2));
+  });
 
   console.log('');
   console.log('✅ セットアップ完了！Playwright Chromiumの準備ができました。');
   console.log(`   Playwrightバージョン: ${playwrightVersion}`);
   console.log(`   ブラウザパス: ${BROWSER_PATH}`);
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  process.exit(0);
+}
 
-} catch (error) {
+function reportInstallFailure(error) {
   console.error('');
   console.error('❌ Playwright Chromiumのインストールに失敗しました');
   console.error('');
@@ -110,5 +111,39 @@ try {
   console.error('トラブルシューティング:');
   console.error('  https://playwright.dev/docs/browsers');
   console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  process.exit(1);
 }
+
+function main() {
+  const installedFlag = readInstalledFlag();
+  if (installedFlag && checkedRecently(installedFlag, Date.now())) {
+    return 0;
+  }
+
+  let playwrightVersion;
+  try {
+    playwrightVersion = fetchPlaywrightVersion();
+  } catch (error) {
+    if (installedFlag) {
+      // インストール済みなので、確かめられなくても今のブラウザで続ける（次のセッションでまた確かめる）
+      console.log(`⚠️ Playwright の最新バージョンを確かめられなかったため、インストール済みの Playwright ${installedFlag.playwrightVersion} で続けます（${error.message.split('\n')[0]}）`);
+      return 0;
+    }
+    reportInstallFailure(error);
+    return 1;
+  }
+
+  if (installedFlag && installedFlag.playwrightVersion === playwrightVersion) {
+    writeInstalledFlag({ ...installedFlag, checkedAt: new Date().toISOString() });
+    return 0;
+  }
+
+  try {
+    installChromium(playwrightVersion);
+    return 0;
+  } catch (error) {
+    reportInstallFailure(error);
+    return 1;
+  }
+}
+
+process.exit(main());
