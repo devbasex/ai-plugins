@@ -241,3 +241,43 @@ def test_a_failed_read_of_the_sync_settings_is_raised_and_not_kept() -> None:
     with pytest.raises(github.GitHubError):
         of("develop")
     assert of("develop") == CAP and calls == ["develop", "develop"]
+
+
+class _Rereads:
+    """読み直すたびに `answers` を先頭から 1 つずつ返す GitHub の代わり（読んだ番号を `asked` に残す）。"""
+
+    def __init__(self, *answers: github.Pull) -> None:
+        self.answers, self.asked = list(answers), []
+
+    def pull(self, number: int) -> github.Pull:
+        self.asked.append(number)
+        return self.answers.pop(0)
+
+
+def _bare(mergeable: object) -> github.Pull:
+    return github.Pull(7, "open", False, HEAD, "feature", "develop", "", "clean", "octocat", "OWNER", mergeable=mergeable)
+
+
+EMPTY = ci.Reading([], [], [], [], [], ["pytest"], False)
+
+
+# NOTE: 現状固定。`NoChecks.__call__` の構造を直す前に、上限を後から読む経路と、読み直した PR の衝突で止める経路を固定する。
+def test_現状固定_上限は一覧が空と分かったときに一度だけ読み_過ぎたら読み直して_no_checks() -> None:
+    asked: list[str] = []
+
+    def limit_of() -> float:
+        asked.append("limit")
+        return 30.0
+
+    clock, hub_ = Clock(), _Rereads(_bare(True))
+    stall = ci.NoChecks(hub_, _bare(True), 0.0, clock, limit_of=limit_of)  # type: ignore[arg-type]
+    assert not stall(EMPTY) and stall.kind is None and stall.left(clock()) == 30.0 and hub_.asked == []
+    clock.sleep(30.0)
+    assert stall(EMPTY) and stall.kind == "no_checks"
+    assert asked == ["limit"] and hub_.asked == [7]
+
+
+def test_現状固定_衝突を計算中の_PR_を読み直して衝突していれば_base_conflict() -> None:
+    hub_ = _Rereads(_bare(False))
+    stall = ci.NoChecks(hub_, _bare(None), 30.0, Clock())  # type: ignore[arg-type]
+    assert stall(EMPTY) and stall.kind == "base_conflict" and stall.pull.mergeable is False and hub_.asked == [7]
