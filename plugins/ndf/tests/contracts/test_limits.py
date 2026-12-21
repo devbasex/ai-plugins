@@ -112,6 +112,9 @@ _SCHEMA_VALUE_KEYS = (
     "calls",
     "start",
     "pages",
+    "pulls",
+    "conflicts",
+    "pending",
 )
 # 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・rest_failures・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない

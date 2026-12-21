@@ -40,6 +40,7 @@ PARTS_GUIDE = (
     "追跡しない。断片は段落・見出し・コードブロック・表の 1 行・箇条書きの 1 項目のどれか 1 つで、順番の昇順に組み立てる。"
     "書き足すときは既存の断片に行を足さず、前後の断片の順番の間の数で新しい断片 `<順番>-{number}.md` を足す（並行する Issue と同じファイルに"
     "書かず、マージで衝突しないため）。直す・消すときは、その断片のファイルを直す・消す。詳細設計書の `covers` は先頭の断片の frontmatter にある。"
+    "断片のディレクトリが無い文書は、まだ分けていないので 1 本のファイルのまま直す。"
     + PARTS_READ
     + "書いた後に `ndf records docs build --check` で、組み立てられることと、断片の無いモジュール・工程が無いことを確かめる"
 )
@@ -57,8 +58,8 @@ class Match(NamedTuple):
 def chapters(tree: Path) -> list[Path]:
     """すべての対象の詳細設計書（1 本のファイルか、断片のディレクトリ）。"""
     parts = [d for d in tree.glob(f"{ROOT}/*/{doc_parts.PARTS}/detail/*") if d.is_dir()]
-    # 断片を持つ対象の 1 本のファイルは、手元で組み立てた追跡しない写しなので数えない
-    single = [f for f in tree.glob(f"{ROOT}/*/detail/*.md") if not (f.parents[1] / doc_parts.PARTS).is_dir()]
+    # 断片を持つ文書の 1 本のファイルは、断片から組み立てたものなので数えない。断片の無い文書は、まだ分けていない（#6837）
+    single = [f for f in tree.glob(f"{ROOT}/*/detail/*.md") if not (f.parents[1] / doc_parts.PARTS / "detail" / f.stem).is_dir()]
     return sorted([*single, *parts])
 
 
@@ -74,11 +75,10 @@ def _target(chapter: Path) -> Path:
 
 
 def _shared_docs(target: Path) -> list[Path]:
-    """対象の共通の文書（断片なら断片のディレクトリ）。"""
-    parts = target / doc_parts.PARTS
-    if parts.is_dir():
-        return [parts / Path(s).with_suffix("") for s in SHARED if (parts / Path(s).with_suffix("")).is_dir()]
-    return [target / s for s in SHARED if (target / s).exists()]
+    """対象の共通の文書（断片を持つ文書なら断片のディレクトリ、まだ分けていない文書なら 1 本のファイル）。"""
+    split = {s: target / doc_parts.PARTS / Path(s).with_suffix("") for s in SHARED}
+    places = [split[s] if split[s].is_dir() else target / s for s in SHARED]
+    return [p for p in places if p.exists()]
 
 
 def covers_of(chapter: Path) -> list[str]:

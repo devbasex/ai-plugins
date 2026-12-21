@@ -1,0 +1,20 @@
+{
+  "summary": "断片に分けない文書の一覧と理由（#6837）。ndf supervisor が衝突しやすい文書を選ぶとき、パスが pattern に当たる文書を対象から外す。上の行から順に照らし、最初に当たった行の reason を記録に残す。衝突が多くて分けたくなった文書は、行を直して理由を書く。リポジトリごとに外す文書は、ここでなく .ndf/project.json の workflow.split_docs.exclude に書く",
+  "owner": "D2（contracts/domains）",
+  "columns": {
+    "pattern": {"type": "string", "summary": "リポジトリの根からの相対パスのパターン（git の :(glob) の書式）"},
+    "reason": {"type": "string", "summary": "断片に分けない理由"}
+  },
+  "rows": [
+    {"id": "fragment-files", "pattern": "docs/*/fragments/**", "reason": "断片そのものなので、これ以上分けない"},
+    {"id": "changelog", "pattern": "**/CHANGELOG*.md", "reason": "変更の記録。リリースのツールが 1 本のファイルとして読み書きする"},
+    {"id": "history-file", "pattern": "**/HISTORY*.md", "reason": "変更の記録。リリースのツールが 1 本のファイルとして読み書きする"},
+    {"id": "agents", "pattern": "**/AGENTS.md", "reason": "AI のツールが、この名前のファイルを直に読む"},
+    {"id": "claude", "pattern": "**/CLAUDE.md", "reason": "Claude Code が、この名前のファイルを直に読む"},
+    {"id": "skill", "pattern": "**/SKILL.md", "reason": "AI のツールが、この名前のファイルを Skill の本文として直に読む"},
+    {"id": "root", "pattern": "*.md", "reason": "ルートの README.md などは、GitHub かツールがリポジトリの根から直に読む"},
+    {"id": "github", "pattern": ".github/**", "reason": "GitHub が Issue と Pull Request のひな形などとして直に読む"},
+    {"id": "drafts", "pattern": "issues/**", "reason": "Issue の下書き。触るのはその Issue の PR だけで、マージのときに消える"},
+    {"id": "docs-top", "pattern": "docs/*.md", "reason": "断片の保存先（docs/<対象>/fragments/）は対象のディレクトリごとに 1 つで、docs/ の直下の文書には保存先が無い"}
+  ]
+}

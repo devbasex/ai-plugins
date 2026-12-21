@@ -1,0 +1,5 @@
+{
+  "release": "まとめの文書（断片から組み立てる文書と用語集の文書）は、これまでどおり Git に残し、版上げの PR だけが組み立てて入れる形にする。`.ndf/project.json` の `workflow.assembled_docs` を `release` にし、`.ndf/release.json` の `steps` に、段階（`stage`）が `prepare` で `ndf records docs build`（用語集があれば `ndf records glossary render` も）を実行する手順を足す",
+  "untracked": "まとめの文書（断片から組み立てる文書と用語集の文書）は Git で追跡しない形（`.ndf/project.json` の `workflow.assembled_docs` が `untracked`）にする。`.gitignore` に入れ、マージの後に CI が `ndf records docs build` で組み立てて `docs` のブランチへ置くようにする",
+  "keep": "まとめの文書の置き方は、今の設定（`workflow.assembled_docs` が `{mode}`）のまま変えない"
+}

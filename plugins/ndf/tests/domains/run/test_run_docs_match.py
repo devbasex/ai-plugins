@@ -43,5 +43,16 @@ def test_受け持ちの無いコードのファイルは今までどおり渡�
     assert _match(repo, [*TESTS, "src/a.ts"], ["lib/**"]).unowned == ["src/a.ts"]
 
 
+def test_一部の文書だけを断片へ分けた対象でも_まだ分けていない文書が受け持つ(repo: Path) -> None:
+    parts = repo / "docs/app/fragments/detail/two"
+    parts.mkdir(parents=True)
+    (parts / "00100.md").write_text('---\ncovers: ["src/**"]\n---\n# two\n')
+    (repo / "docs/app/detail").mkdir(parents=True)
+    (repo / "docs/app/detail/two.md").write_text("# 組み立てた写し\n")
+    (repo / "docs/app/detail/one.md").write_text('---\ncovers: ["lib/**"]\n---\n# one\n')
+    names = [docs.chapter_name(repo, c) for c in docs.chapters(repo)]
+    assert names == ["docs/app/detail/one.md", "docs/app/detail/two.md"]
+
+
 def test_covers_で受け持つテストのファイルは章に残る(repo: Path) -> None:
     assert _match(repo, ["test/a.ts"], ["test/**"]).owned == {"docs/app/detail/one.md": ["test/a.ts"]}

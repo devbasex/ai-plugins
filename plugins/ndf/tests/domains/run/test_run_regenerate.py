@@ -94,6 +94,7 @@ def test_ほかのファイルも衝突したら_AI_に解かせ_生成のコマ
     assert (data["status"], data["conflicts"]) == ("done", 1)
     assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
     assert f"- {INDEX}" in outside.prompts[1]
+    assert [row["files"] for row in data["conflicted"]] == [["a.txt", "index.md"]]  # 衝突しやすい文書を選ぶ材料に残す（#6837）
 
 
 def test_マージ先が生成物を消していても作り直す(repo: Path, other: Path, tmp_path: Path) -> None:

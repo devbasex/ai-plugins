@@ -549,9 +549,18 @@ def _take_base(job: Job, git: Git, seconds: float, fallen: Optional[str]) -> Non
             log = f"{log}\n\n{_left_note(left)}" if left else log
             if fallen is not None:
                 log = f"{log}\n\n# 前の CI の失敗\n\n衝突を解くだけで終えず、次の失敗の原因も一緒に直す。\n\n{fallen}"
+            _note_conflicted(job, git)
             raise Conflict(f"{base} と衝突した", log)
     if fallen is not None:
         raise Failed(f"前の CI が落ちたままなので、{base} をマージしただけでは push しない", fallen)
+
+
+def _note_conflicted(job: Job, git: Git) -> None:
+    """衝突したファイルを、時刻とともに記録に足す。`ndf supervisor` が衝突しやすい文書を選ぶのに読む（#6837）。"""
+    names = sorted({path for path, _ in git_index.unmerged_entries(git)})
+    if names:
+        before = job.data["conflicted"] if "conflicted" in job.data else []  # 前のバージョンの記録は項目を持たない
+        job.save(conflicted=[*before, {"at": record.now(), "files": names}])
 
 
 def _carry_assembled(job: Job, git: Git, candidates: assembled.Touched, refs: tuple[str, str, str], committed: bool) -> list[str]:
