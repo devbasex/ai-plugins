@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Mapping
-from typing import Any, Generic, Optional, TypeVar
+from collections.abc import Callable
+from typing import Generic, Optional, TypeVar
 
 _Key = TypeVar("_Key")
 _Value = TypeVar("_Value")
@@ -34,12 +34,6 @@ def filled(value: object) -> bool:
 def text_digest(text: str) -> str:
     """文字列の SHA-256 の 16 進。UTF-8 で表せない字（対になっていないサロゲート）もそのまま数える。"""
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def str_of(row: Mapping[str, Any], key: str) -> str:
-    """`row` のキー `key` の値。無い・文字列でないときは空の文字列。"""
-    value = row.get(key)
-    return value if isinstance(value, str) else ""
 
 
 def is_int(value: object) -> bool:
