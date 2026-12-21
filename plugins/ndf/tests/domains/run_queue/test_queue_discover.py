@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -18,7 +17,7 @@ from ndf.domains.run import discovered
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
 
 HOUR = 3600.0
-TIMING = discover.Timing(enabled=True, below=3, interval=7 * 24 * HOUR, min_seconds=6 * HOUR)
+TIMING = discover.Timing(below=3, interval=7 * 24 * HOUR, min_seconds=6 * HOUR)
 NOW = datetime(2026, 12, 20, tzinfo=timezone.utc)
 FILED = {"filed": [41], "dropped": [{"aspect": "development", "title": "遅いテスト", "reason": "根拠が無い"}], "private": 0, "error": None,
          "summary": "課題発見: 開発 × .github を調べ、起票 1（#41）・落とした 1（根拠が無い 1）"}  # fmt: skip
@@ -101,39 +100,6 @@ def test_計画が起動した時刻も前回に数え_結果を出さずに落�
     assert discover.discover_reason(TIMING, _record(None), launched, 0, NOW) is None
 
 
-def _write_settings(path: Path, body: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, **body}), encoding="utf-8")
-
-
-def _pc_file() -> Path:
-    return Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json"
-
-
-def test_フィーチャートグルを_Off_にすると計画から呼ばない(tmp_path: Path) -> None:
-    assert discover.timing_of(str(tmp_path), os.environ).enabled is True  # 書いていなければ呼ぶ
-    _write_settings(_pc_file(), {"features": {"issue_discovery": False}})
-    timing = discover.timing_of(str(tmp_path), os.environ)
-    assert timing.enabled is False
-    assert discover.discover_reason(timing, _record(None), None, 0, NOW) is None
-
-
-@pytest.mark.parametrize("scope", ["pc", "repo"])
-@pytest.mark.parametrize("value", [True, False])
-def test_issue_6712_移す前のキーが残る設定では課題発見を起動せず_消す行と書く先を示す(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scope: str, value: bool
-) -> None:
-    path = _pc_file() if scope == "pc" else tmp_path / ".ndf" / "settings.json"
-    _write_settings(path, {"queue": {"discover_enabled": value}})
-    world = Discovering()
-    monkeypatch.setattr(world, "discover_timing", lambda main: discover.timing_of(str(tmp_path), os.environ))
-    assert discover.discover_startable(MAIN, shape.new_entry(), world, 0) is False
-    said = capsys.readouterr().err
-    assert path.name in said and "queue.discover_enabled" in said and "features.issue_discovery" in said
-    _write_settings(path, {"features": {"issue_discovery": True}})  # 案内のとおり直せば、また起動する
-    assert discover.discover_startable(MAIN, shape.new_entry(), world, 0) is True
-
-
 def test_既定の時期は上限の設定から読む(tmp_path: Path) -> None:
     timing = discover.timing_of(str(tmp_path), os.environ)
     assert (timing.below, timing.interval, timing.min_seconds) == (3, 7 * 24 * HOUR, 6 * HOUR)
@@ -162,13 +128,6 @@ def test_待機の_Issue_を先に流し_残った空きが無ければ呼ばず
     plan.turn(tmp_path, world, [MAIN])
     assert ("launch", 1) in world.calls
     assert world.launched() == [] and not any(c[0] == "stop" for c in world.calls)
-
-
-def test_設定で止めると計画の周で呼ばない(tmp_path: Path) -> None:
-    world = Discovering()
-    world.timing = discover.Timing(False, TIMING.below, TIMING.interval, TIMING.min_seconds)
-    plan.turn(tmp_path, world, [MAIN])
-    assert world.launched() == []
 
 
 def test_最短の間隔の中では呼ばない(tmp_path: Path) -> None:

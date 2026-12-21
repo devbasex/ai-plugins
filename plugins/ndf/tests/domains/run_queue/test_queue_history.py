@@ -91,7 +91,7 @@ class Children(Fake):
         return {"at": None, "empty": 0}
 
     def discover_timing(self, main: str) -> discover_run.Timing:
-        return discover_run.Timing(False, 0, 1, 1)
+        return discover_run.Timing(0, 1, 1)
 
     def stocktake_result(self, main: str) -> dict[str, Any]:
         return {**stocktake.empty_result("v1"), "error": "棚卸しが止まった", **USED}
