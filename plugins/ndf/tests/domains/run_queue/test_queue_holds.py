@@ -12,6 +12,7 @@ from ndf.domains.queue import cli as queue_cli
 from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
+from .test_queue_plan import _turn_with_wish
 
 WISH = "#5 は o/x#3 が始まるまで流さない"
 HOLD = [{"issue": 5, "repo": "o/x", "number": 3, "until": holds.STARTS}]
@@ -121,3 +122,49 @@ def test_status_は待たせている_Issue_を待つ相手と条件と一緒に
     items = {i["name"]: i for i in got["items"]}
     assert items["#5"]["result"] == status.WAITING_ON
     assert "o/x#3" in items["#5"]["reason"] and holds.UNTIL_TEXT[holds.STARTS] in items["#5"]["reason"]
+
+
+# 2026-12-21 に `#` を付けずに送り、反映したのに断りと返り、待ちも残らなかった要望（#6830）
+COMPETITOR = (
+    "競合の調査から 6 と 5 を起票しました。6（PR からマージまでの時間と取り消しの対の指標）は普通の順で流してください。"
+    "5（まとめて検査して二分する）は、o/x の 3 と 4 が閉じるまで始めないでください（本文の着手の条件のとおり）。"
+)
+TWO = [{"issue": 5, "repo": "o/x", "number": n, "until": holds.CLOSES} for n in (3, 4)]
+
+
+def test_番号に_シャープを付けない待たせる要望は反映と返り_別のリポジトリの相手がすべて閉じるまで後の判断でもキューへ戻らない(
+    tmp_path: Path,
+) -> None:
+    world = Holding([answer(queue=[5]), answer(queue=[6], hold=TWO), answer(queue=[5, 6]), answer(queue=[5, 6])], concurrency=0)
+    plan.turn(tmp_path, world, [MAIN])
+    _send(tmp_path, COMPETITOR)
+    state = plan.turn(tmp_path, world)
+    row = state["judgments"][-1]["wishes"][0]
+    assert (row["result"], row["reasons"]) == ("reflected", [])
+    assert [(h["issue"], h["number"]) for h in state["repos"][MAIN][shape.HOLDS]] == [(5, 3), (5, 4)]
+    world.concurrency, world.lines = 2, 1200  # 要望は無いが、変更の量が起点を超えて判断が回り、AI が #5 を流すと回答する
+    world.targets = {("o/x", 3): {holds.CLOSED: True, holds.STARTED: True}, ("o/x", 4): {holds.CLOSED: False, holds.STARTED: False}}
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert ("launch", 5) not in world.calls and 5 in holds.holding(entry)
+    world.targets[("o/x", 4)] = {holds.CLOSED: True, holds.STARTED: True}
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert ("launch", 5) in world.calls and entry[shape.HOLDS] == []
+
+
+def test_流すと頼んで別の_Issue_の後まで待たせた要望は_キューに無くても反映と返る(tmp_path: Path) -> None:
+    after = [{"issue": 6, "repo": None, "number": 5, "until": holds.STARTS}]
+    world = Holding([answer(queue=[5]), answer(queue=[5], hold=after)], concurrency=0)
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, "#6 をこのマシンで流してください。#5 の後に始めてください")
+    row = state["judgments"][-1]["wishes"][0]
+    assert (row["result"], row["reasons"]) == ("reflected", [])
+    entry = state["repos"][MAIN]
+    assert 6 not in entry["queue"] and 6 in holds.holding(entry)
+
+
+def test_複数の相手を待つ_Issue_は_status_に相手を並べた_1_行で出し_一部が揃っただけでは戻らない() -> None:
+    entry = {**shape.new_entry(), shape.HOLDS: [holds.hold_row(h, None) for h in TWO]}
+    assert list(holds.hold_texts(entry)) == [5] and "o/x#3" in holds.hold_texts(entry)[5] and "o/x#4" in holds.hold_texts(entry)[5]
+    assert holds.free_holds(entry, {("o/x", 3): {holds.CLOSED: True, holds.STARTED: True}}, "o/a") == []
+    assert holds.free_holds(entry, {("o/x", 4): {holds.CLOSED: True, holds.STARTED: True}}, "o/a") == [5]
+    assert entry["queue"] == [5]

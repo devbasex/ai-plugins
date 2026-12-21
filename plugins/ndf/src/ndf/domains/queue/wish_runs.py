@@ -6,7 +6,9 @@
 - 判断の後: 流すと頼んだ開いた Issue は、判断の AI がキューへ入れなくてもキューへ足す（人の明示の指示。#6134 の名指しと同じ扱い）
 - 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由（反映した要望では失敗した操作。#6730）を組む（`outcomes`）。判断の記録と `--wait` の事象に載る。
   要望が挙げて判断がキューに置いた Issue がキューに入らなければ、流す語が無い句で挙げていても断りにする（#6792）
-- 判断の後: 先にマージすると頼んだ要望（`_asks_merge_first`）は、判断の回答の `merge_first` で列の順を変えたときだけ反映とし、ほかは理由を添えて断る（#6790）
+- 判断の後: 先にマージすると頼んだ要望（`_asks_merge_first`）は、判断の回答の `merge_first` で列の順を変えたときだけ反映とし、ほかは理由を添えて断る（#6790）。
+  括弧の中（Issue の題や説明）の語と、済んだマージ（「マージ済み」）は、マージの順の頼みに数えない（#6830）
+- 判断の後: 流すと頼んだ Issue を判断が要望のとおり待たせた（計画の `holds`）なら、キューに無くても反映とする（#6830）
 
 流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
 「#45 はやらない」「#3 を流さない」の番号は流すと頼んだことにしない。
@@ -19,6 +21,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.domains.queue.holds import holding
+
 # 文が挙げた Issue: リポジトリ（`owner/repo`。付けていなければ None）と番号
 Ref = tuple[Optional[str], int]
 # 要望の文の句の区切り
@@ -29,11 +33,15 @@ _ISSUE = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?#(\d+)")
 _RUN = re.compile(r"流す|流して|流そう|流したい|流し直")
 _NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
 # マージの順を頼む句の、マージを指す語（「マージされたら」などの済んだ後の話と「マージ先」は除く）と、順を指す語
-_MERGE = re.compile(r"マージ(?!され|した|して(?:から|いる)|後|の後|先(?!に|頭))|通す|通して(?!から)|通したい")
+_MERGE = re.compile(r"マージ(?!され|した|済|して(?:から|いる)|後|の後|先(?!に|頭))|通す|通して(?!から)|通したい")
+# 括弧の中（Issue の題や説明を添えた所）。マージの順の頼みを読む前に外す（#6830）
+_ASIDE = re.compile(r"（[^（）]*）|\([^()]*\)|「[^「」]*」|『[^『』]*』")
 _FIRST = re.compile(r"先に|先頭|最優先|優先|急|順")
 # Issue を急ぎと指定する語と、その打ち消し（#6820）
 _URGENT = re.compile(r"急ぎ|急ぐ|急いで|至急|最優先|緊急")
 _NOT_URGENT = re.compile(r"急ぎ(?:では|じゃ)?な|急がな|急がず|(?:最優先|緊急|至急)(?:では|じゃ)な|外す|外して")
+# `#` を付けずに書いた番号（「6825 は待たせる」）。日付・時刻・版数・`owner/repo#番号` の中の数は除く（#6830）
+_BARE = re.compile(r"(?<![A-Za-z0-9_#/:.-])(\d+)(?![A-Za-z0-9_:.-])")
 # 要望ごとの結果と、それを並べる判断の記録の項目
 REFLECTED, REFUSED = "reflected", "refused"
 WISHES = "wishes"
@@ -57,6 +65,13 @@ def _run_refs(text: str) -> list[Ref]:
 def issue_numbers(text: str) -> list[int]:
     """文 `text` がリポジトリを付けずに `#番号` で挙げた Issue の番号（挙げた順）。"""
     return [n for repo, n in _issue_refs(text) if repo is None]
+
+
+def mentioned_numbers(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
+    """人の要望が `#番号` か、`#` を付けない番号で挙げた Issue（ほかのリポジトリの `owner/repo#番号` は入らない）。
+    待たせる回答（`hold`）を受け取る相手に使う。人は「6825 は ... まで始めない」と `#` を付けずにも書く（#6830）。"""
+    texts = [str(w["text"]) for w in wishes]
+    return {n for t in texts for n in issue_numbers(t)} | {int(m) for t in texts for m in _BARE.findall(t)}
 
 
 def run_numbers(text: str) -> list[int]:
@@ -146,7 +161,8 @@ def unmoved(number: int) -> str:
 
 def _asks_merge_first(text: str) -> bool:
     """要望の文 `text` に、先にマージすると頼む句があるか。"""
-    return any(_MERGE.search(c) and _FIRST.search(c) and not _NOT.search(c) for c in _CLAUSE.split(text))
+    said = _ASIDE.sub("", text)
+    return any(_MERGE.search(c) and _FIRST.search(c) and not _NOT.search(c) for c in _CLAUSE.split(said))
 
 
 def _order_reasons(text: str, moves: Sequence[int], errors: Sequence[str]) -> list[str]:
@@ -164,8 +180,8 @@ def _reasons_for(number: int, errors: Sequence[str]) -> list[str]:
 
 
 def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -> list[str]:
-    """流すと頼んだ Issue がキューにも流している中にも無ければ、その理由。あれば空。"""
-    if number in {*entry["queue"], *entry["running"]}:
+    """流すと頼んだ Issue がキューにも流している中にも、人の要望で待たせている中にも無ければ、その理由。あれば空。"""
+    if number in {*entry["queue"], *entry["running"], *holding(entry)}:
         return []
     found = _reasons_for(number, errors)
     if found:
