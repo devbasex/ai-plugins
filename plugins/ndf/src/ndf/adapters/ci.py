@@ -916,7 +916,7 @@ class NoChecks:
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
-        if not self.pull.merged and self.pull.mergeable is False:
+        if self._conflicted():
             # 読んである PR で衝突が決まっていれば、上限の設定を読まずに止める
             self.kind = "base_conflict"
             return True
@@ -926,18 +926,31 @@ class NoChecks:
         self.since = now if self.since is None else self.since
         overdue = now - self.since >= self.limit
         if overdue or (self.pull.mergeable is None and not self.pull.merged):
-            self.pull = self.hub.pull(self.pull.number)
-            if moved_from(self.target, self.pull):
-                if self.retarget is None or self.retarget(self.pull):
-                    self.kind = MOVED
-                    return True
-                self.target, self.since = self.pull, None
-                return False
-        if not self.pull.merged and self.pull.mergeable is False:
+            stop = self._reread()
+            if stop is not None:
+                return stop
+        if self._conflicted():
             self.kind = "base_conflict"
         elif overdue:
             self.kind = "no_checks"
         return self.kind is not None
+
+    def _conflicted(self) -> bool:
+        """最後に読んだ PR が、マージされずに衝突しているか（REST の `mergeable` が false）。"""
+        return not self.pull.merged and self.pull.mergeable is False
+
+    def _reread(self) -> Optional[bool]:
+        """PR を読み直す。チェックを読んでいる対象から動いていれば、止めるか（真。種類 `MOVED`）、対象を差し替えて数え直すか（偽）を返す。
+        動いていなければ None。"""
+        assert self.target is not None
+        self.pull = self.hub.pull(self.pull.number)
+        if not moved_from(self.target, self.pull):
+            return None
+        if self.retarget is None or self.retarget(self.pull):
+            self.kind = MOVED
+            return True
+        self.target, self.since = self.pull, None
+        return False
 
     def left(self, now: float) -> Optional[float]:
         """時刻 `now` から上限までの残りの秒。一覧が空になっていなければ None。"""
