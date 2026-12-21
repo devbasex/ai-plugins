@@ -134,7 +134,7 @@ jobs:
         env:
           SHARD_TOTAL: 6
           SHARD_INDEX: ${{ matrix.shard }}
-      # 合否は上の手順が決める。成果物の転送が落ちても必須のチェックを落とさない（#6744）
+      # JUnit XML（根と NDF の 2 つ）は所要を測るためだけに上げる。転送が落ちても必須のチェックを落とさない（#6744・#6745）
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         continue-on-error: true
@@ -158,7 +158,6 @@ jobs:
           NDF_OK_TOOLS_OUT: ${{ runner.temp }}/ok-tools-${{ matrix.shard }}.txt
           PYTHONPATH: ${{ github.workspace }}/scripts
         run: uv run --frozen --project . pytest -q -n logical -p pytest_shard --junitxml=../../pytest-ndf-junit-${{ matrix.shard }}.xml
-      # 所要を測るためだけに上げる。転送が落ちても必須のチェックを落とさない
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         continue-on-error: true
