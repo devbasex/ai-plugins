@@ -206,7 +206,7 @@
           "description": "英語の説明"
         },
         "default": {
-          "description": "既定の値。決まった値が無ければ null"
+          "description": "既定の値。決まった値が無ければ null。マシンの CPU とメモリから決まるキーは、このコマンドを打ったマシンの値"
         },
         "scopes": {
           "type": "array",
@@ -228,10 +228,11 @@
             "override",
             "deep",
             "min",
-            "max"
+            "max",
+            "pc_first"
           ],
           "default": "override",
-          "description": "重ね方。上書き・下のキーごとに重ねる・小さい方・大きい方"
+          "description": "重ね方。上書き・下のキーごとに重ねる・小さい方・大きい方・所有PC の値があればそれを使う"
         },
         "applies": {
           "enum": [

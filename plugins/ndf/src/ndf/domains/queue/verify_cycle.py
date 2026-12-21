@@ -50,7 +50,7 @@ from ndf.domains.queue import (
     verify_usage,
 )
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
-from ndf.domains.run import release_checks
+from ndf.domains.run import release_checks, remeasure
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -113,7 +113,8 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
     got["missing_env"] = verify_plan.missing_env(got["envs"], os.environ) if got["enabled"] else {}
     if got["enabled"]:
         observe_usage(world, main, entry, got)  # 確かめに行く前に、利用の記録で済んだ行を拾う（#6675）
-        rows = verify_plan.checkable_rows(entry[WAITS])
+        # 日が来ていない行は待たせる（#6713）
+        rows = remeasure.due_rows(verify_plan.checkable_rows(entry[WAITS]), _cycle_time().date())
         _drop_closed(world, main, entry, got)
         _sort_new(world, main, entry, got, rows)
         _file_runs(world, main, got, rows)
@@ -127,7 +128,7 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     済んだことにし、流していない確かめの Issue からも外す（確かめに行かない）。
 
     行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、次の周で同じ記録を渡し直す。書いた結果を返す。"""
-    rows = verify_usage.rows_to_match(entry[WAITS])
+    rows = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
     if not rows:
         return []
     try:

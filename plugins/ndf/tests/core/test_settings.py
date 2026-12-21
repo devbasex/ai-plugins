@@ -103,6 +103,16 @@ def test_max_takes_the_largest_written_value():
     assert (got.value, got.scope) == (20, "pc")
 
 
+def test_pc_first_takes_the_pc_value_over_the_repository_even_when_it_is_looser(world: World):
+    key = "resources.test_slots.max_runs"
+    world.put("main", {"test_slots": {"max_runs": 2}}, "resources")
+    assert (world.get(key).value, world.get(key).scope) == (2, "repo")
+    world.put("pc", {"resources": {"test_slots": {"max_runs": 6}}})
+    got = world.get(key)
+    assert (got.value, got.scope) == (6, "pc")
+    assert _unused(got)[0] == ("repo", 2, "overridden")
+
+
 def test_deep_merges_objects_key_by_key_and_drops_the_keys_kept_apart(world: World):
     world.put("main", {"testenv": {"max_running": 1, "profiles": {"a": ["x"], "b": ["y"]}, "expose": {"enabled": False}}}, "worktree")
     world.put("local", {"testenv": {"profiles": {"b": ["z"]}, "expose": {"enabled": True}}}, "worktree")
@@ -179,7 +189,7 @@ def test_keys_this_version_does_not_know_are_listed(world: World):
 def test_every_definition_uses_the_declared_words_and_has_a_readable_default():
     for key, found in st.definitions().items():
         rules = found.rules
-        assert set(rules.scopes) < set(st.SCOPES) and rules.merge in ("override", "deep", "min", "max"), key
+        assert set(rules.scopes) < set(st.SCOPES) and rules.merge in ("override", "deep", "min", "max", "pc_first"), key
         assert rules.applies in ("now", "step", "launch") and rules.class_ in ("normal", "guard", "command"), key
         if found.is_feature:
             assert (rules.merge, found.schema["type"], rules.env) == ("min", "boolean", None) and rules.since and rules.issue, key

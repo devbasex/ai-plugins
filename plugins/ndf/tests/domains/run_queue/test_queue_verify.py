@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
 from ndf import contracts
 from ndf.domains.queue import start_waits, verify_plan, verify_results, verify_steps
+from ndf.domains.run import remeasure
 from ndf.domains.run import start_conditions as sc
 
 AT = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
@@ -26,6 +27,7 @@ ENVIRONMENTS = {
 RESTART = "check: trial-session: 試し用のセッションを止めて再開し、実行が続くことを見る"
 STATUS = "check: trial-session: 再開した後の `ndf run --status` に止まりが出ないことを見る"
 SCREEN = "check: staging-screen: 一覧の画面を開き、件数が出ることを見る"
+REMEASURE = "check: trial-session: リリースから 14 日後に、着手からマージまでの中央値を測り直し、3600 秒より良くなったことを見る"
 LOGIN = "human: 本人のアカウントでログインし直す"
 
 
@@ -211,6 +213,42 @@ def test_通らなかった条件の不具合が閉じていれば_また通ら�
     issues.closed.add(int(first.rsplit("/", 1)[1]))  # 不具合を直して閉じた
     again = verify_results.write_answers(issues, rows, answer, CONTEXT, lambda p: True)[0]["filed"]
     assert again != first and len(issues.filed) == 2
+
+
+def test_測り直しで数値が良くならなければ_戻すか次の候補の材料にするかの_Issue_を起票し_元の_Issue_は測り直し続けずに閉じる() -> None:
+    row = remeasure.dated(REMEASURE, date(2026, 12, 4))
+    issues = Issues({103: _body(row)})
+    answer = [
+        _answer(
+            row,
+            "failed",
+            evidence="lead_seconds_median = 3700",
+            reason="3600 秒から良くなっていない",
+        )
+    ]
+    for _ in range(2):  # 同じ結果をもう一度書いても 1 件のまま
+        got = verify_results.write_answers(issues, [{"issue": 103, "text": row}], answer, CONTEXT, lambda p: True)
+    assert len(issues.filed) == 1 and got[0]["filed"] == issues.link(900)
+    title, text = issues.filed[0]
+    assert len(title) <= 256 and issues.link(103) in text and "3700" in text
+    choice = sc.read_conditions(text)
+    assert [c["kind"] for c in choice] == [sc.DECIDE] and "戻す" in choice[0]["text"] and "次の候補の材料" in choice[0]["text"]
+    assert issues.labels[900][0] == sc.LABEL  # 決めるまで流さない
+    assert sc.read_conditions(issues.bodies[103]) == [] and 103 in issues.closed
+
+
+def test_測り直しで良くなれば_チェックを付けて閉じ_Issue_を起票しない() -> None:
+    row = remeasure.dated(REMEASURE, date(2026, 12, 4))
+    issues = Issues({103: _body(row)})
+    answer = [_answer(row, "passed", evidence="lead_seconds_median = 1800")]
+    verify_results.write_answers(issues, [{"issue": 103, "text": row}], answer, CONTEXT, lambda p: True)
+    assert issues.filed == [] and 103 in issues.closed
+
+
+@pytest.mark.parametrize("sort", [verify_plan.WORK, verify_plan.DIFFICULT])
+def test_測り直しの行は_AI_が作業か検証困難と仕分けても外さない(sort: str) -> None:
+    row = {"issue": 103, "text": REMEASURE, "environment": "trial-session"}
+    assert verify_plan.settle_sort(row, {"sort": sort, "reason": "14 日待つ"}, ENVIRONMENTS)["sort"] == verify_plan.VERIFIABLE
 
 
 def test_検証困難は行を外して元の_Issue_を閉じ_起きたことを検知する_Issue_を切り出す() -> None:

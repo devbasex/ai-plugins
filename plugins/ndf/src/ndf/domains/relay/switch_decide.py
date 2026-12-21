@@ -423,22 +423,37 @@ def _stalled(state: SectionState) -> bool:
 
 def _alive(state: SectionState, quiet: bool) -> Step:
     """動いている子の手。作業が残る子は止めない。止まりでは監視だけの子と、入力を待つだけの子も止めない（#4049 の決定 4・9。#6506）。"""
-    ask, stalled, found = _context_over(state) and quiet and not state.handover_asked, _stalled(state), state.background
+    if _context_over(state) and quiet and not state.handover_asked:
+        return _handover_due(state)
+    found = state.background
+    if not _stalled(state):
+        return Step("active", ACTIVE)
+    if found is not None and found.count:
+        return _wait_background(found)
+    if found is not None and found.monitors:
+        return Step("wait_background", MONITOR_WAIT.format(**found._asdict()))
+    if state.awaiting_input:
+        # 起動し直しても入力は来ないので、止まりの秒ごとに起動し直し続けることになる（#6506）
+        return Step("active", AWAITING_INPUT.format(idle=state.idle_seconds))
+    return _restart_stalled(state)
+
+
+def _handover_due(state: SectionState) -> Step:
+    """文脈の量が上限を超え、静かで、まだ引継ぎを頼んでいない子の手。作業が残れば待ち、待つ上限を超えたら止めて頼む。"""
+    found = state.background
     reason = f"文脈の量 {state.context_tokens} が上限 {state.context_limit} を超えた"
-    if ask and (found is None or found.count) and _waited_out(state):
+    if (found is None or found.count) and _waited_out(state):
         # 待つ上限を超えた: 記録を読み直さずに子を止め、止めたことを伝えて引継ぎを頼む（#6436）
         note, over = _stopped_note(state)
         return _spin_or(state, Step("handover", f"{reason}。{over}", prompt=note + HANDOVER_PROMPT))
-    if found is not None and found.count and (ask or stalled):
+    if found is not None and found.count:
         return _wait_background(found)
-    if ask and found is not None:
+    if found is not None:
         note = MONITOR_STOPPED.format(monitors=found.monitors) if found.monitors else ""
         return _spin_or(state, Step("handover", reason, prompt=note + HANDOVER_PROMPT, busy="zero"))
-    if stalled and found is not None and found.monitors:
-        return Step("wait_background", MONITOR_WAIT.format(**found._asdict()))
-    if stalled and state.awaiting_input and not ask:
-        # 起動し直しても入力は来ないので、止まりの秒ごとに起動し直し続けることになる（#6506）
-        return Step("active", AWAITING_INPUT.format(idle=state.idle_seconds))
-    if stalled:
-        return _spin_or(state, Step("restart", f"子の出力が {state.idle_seconds:g} 秒止まっている", busy="none_running"))
-    return _wait_background(None) if ask else Step("active", ACTIVE)
+    return _restart_stalled(state) if _stalled(state) else _wait_background(None)
+
+
+def _restart_stalled(state: SectionState) -> Step:
+    """出力が止まった子を起動し直す手（作業も監視も 0 件か不明のときだけ止める）。"""
+    return _spin_or(state, Step("restart", f"子の出力が {state.idle_seconds:g} 秒止まっている", busy="none_running"))

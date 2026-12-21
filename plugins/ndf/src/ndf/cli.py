@@ -70,6 +70,7 @@ COMMANDS: dict[str, str] = {
     "relay": "ndf.domains.relay.cli",
     "release-steps": "ndf.domains.release.cli",
     "run": "ndf.domains.run.cli",
+    "safety": "ndf.domains.safety.cli",
     "samples": "ndf.domains.samples.cli",
     "self": "ndf.domains.entry.cli",
     "settings": "ndf.domains.settings.cli",

@@ -82,6 +82,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `relay-wrapper-prev` | `relay-wrappers` state:relay/wrappers | `<名前>/wrapper.prev.json` | record | — | リレーハブ（起動の前に前の起動の wrapper.json を移す。#4575） | replaced | 内部（予告なく変えてよい） |
 | `release` | `ndf` repo:.ndf | `release.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `requirements` | `issues` repo:issues | `<n>/requirements.md` | document | 追跡 | 要求の工程 | archived | 内部（予告なく変えてよい） |
+| `resources` | `ndf` repo:.ndf | `resources.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `run-record` | `ndf-run` main:.ndf/run | `dbos.sqlite` | record | — | ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |

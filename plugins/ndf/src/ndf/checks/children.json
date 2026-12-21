@@ -14,7 +14,7 @@
     "C1": {"issue": 3285, "packages": ["ndf.core.durable", "ndf.core.durable_runs", "ndf.core.durable_locks", "ndf.core.durable_sweep", "ndf.core.durable_retry", "ndf.core.durable_calls"], "needs": ["X0", "D1", "AD3"], "order": 2, "lane": "lr-flow", "closed": true},
     "C1+": {"issue": 3285, "packages": [], "needs": ["C1", "PL1", "LS1"], "order": 3, "lane": "lr-flow", "closed": true},
     "T1": {"issue": 3286, "packages": ["ndf.process_group", "ndf.process_start", "ndf.slot_pool", "ndf.testing", "ndf.values"], "needs": ["X0"], "order": 2, "lane": "lr-fix-b", "closed": true},
-    "T1+": {"issue": 3286, "packages": [], "needs": ["T1", "D1"], "order": 3, "lane": "lr-fix-b", "closed": true},
+    "T1+": {"issue": 3286, "packages": [], "needs": ["T1", "D1", "PL1"], "order": 3, "lane": "lr-fix-b", "closed": true},
     "AD1": {"issue": 3288, "packages": ["ndf.adapters.ci", "ndf.adapters.git", "ndf.adapters.git_index", "ndf.adapters.git_isolated", "ndf.adapters.git_layout", "ndf.adapters.git_merge", "ndf.adapters.git_parse", "ndf.adapters.git_remote", "ndf.adapters.git_untracked", "ndf.adapters.github", "ndf.adapters.github_limits", "ndf.adapters.github_merge", "ndf.adapters.github_pulls", "ndf.adapters.github_queue", "ndf.adapters.github_rules", "ndf.adapters.github_trust", "ndf.adapters.publish", "ndf.adapters.write_gate"], "needs": ["AD3", "D1", "T1"], "order": 3, "lane": "lr-fix-a", "closed": true},
     "AD1+": {"issue": 3288, "packages": [], "needs": ["AD1", "D1+", "T1+", "PM1"], "order": 4, "lane": "lr-fix-a", "closed": false},
     "AD2": {"issue": 3289, "packages": ["ndf.adapters.claude_usage", "ndf.adapters.http", "ndf.adapters.markdown", "ndf.adapters.notify", "ndf.adapters.paths"], "needs": ["X0", "T1"], "order": 3, "lane": "lr-data", "closed": true},
@@ -70,6 +70,7 @@
     "EN1": {"issue": 5214, "packages": ["ndf.domains.entry"], "needs": ["X0", "D1", "M3b", "S1e"], "order": 9, "lane": "l5214", "closed": false},
     "RN1": {"issue": 5741, "packages": ["ndf.domains.run"], "needs": ["X0", "X1", "D1", "AD1", "B1", "M2", "M8", "S1e", "RN3"], "order": 9, "lane": "l5741", "closed": false},
     "RN2": {"issue": 5880, "packages": ["ndf.domains.queue"], "needs": ["X0", "D1", "AD1", "B1", "M2", "S1e", "RN1", "RN3"], "order": 10, "lane": "l5880", "closed": false},
+    "SF1": {"issue": 6737, "packages": ["ndf.domains.safety"], "needs": ["X0", "D1", "PL1"], "order": 6, "lane": "l6737", "closed": false},
     "RN3": {"issue": 5995, "packages": ["ndf.domains.ask"], "needs": ["X0", "D1", "AD1", "AD3", "C2", "M3a", "PL1"], "order": 6, "lane": "l5995", "closed": false}
   },
   "tables": {
