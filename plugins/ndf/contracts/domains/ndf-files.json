@@ -74,6 +74,7 @@
     {"id": "ask-applied", "location": "ndf-ask", "path": "<id>/applied.json", "kind": "exchange", "tracked": false, "writer": "ndf supervisor（RN2。検証リクエストの回答で対象の Issue を変えた結果。書いた後は同じ回答で Issue を変え直さない。#6389）", "ends": "kept"},
     {"id": "ask-forwarded", "location": "ndf-ask", "path": "<id>/forwarded.json", "kind": "exchange", "tracked": false, "writer": "ndf ask forward（RN3。オーガナイザーが受け付けの質問の形を直して人へ出した項目と言語。書いた質問だけが画面に出る。#6518）", "ends": "kept"},
     {"id": "ask-noted", "location": "ndf-ask", "path": "<id>/noted.json", "kind": "exchange", "tracked": false, "writer": "ndf supervisor（RN2。オーガナイザーが回答したか取り下げた受け付けの質問を Issue に 1 行残したマーカー。書いた後は残し直さない。#6518）", "ends": "kept"},
+    {"id": "ask-spent", "location": "ndf-ask", "path": "<id>/spent.json", "kind": "exchange", "tracked": false, "writer": "hook の beginner-outbound（守りの質問の許しを使ったマーカー。書いた後は同じ許しで通さない。#6703）", "ends": "kept"},
     {"id": "ask-journal", "location": "mvv-state", "path": "ask.jsonl", "kind": "record", "tracked": false, "writer": "人への質問の守り（M3a）", "ends": "kept", "reader": "service"},
     {"id": "mvv-validation", "location": "mvv-state", "path": "mvv-validation.jsonl", "kind": "record", "tracked": false, "writer": "MVV 判定（M7）", "ends": "kept"},
     {"id": "mvv-signals", "location": "mvv-state", "path": "mvv-signals.jsonl", "kind": "record", "tracked": false, "writer": "cross-review の見送りの兆候（M7）", "ends": "kept"},
