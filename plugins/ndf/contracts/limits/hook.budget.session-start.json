@@ -1,10 +1,10 @@
 {
-  "summary": "hook の予算（SessionStart）",
+  "summary": "hook の予算（SessionStart）。注入の上限は、オーガナイザーの目録とバトラーの Skill の本文（合わせて約 5,100 字）が切れずに収まり、Claude Code が hook の出力を切る 10,000 字より小さい字数",
   "p95_ms": 300,
   "deadline": 3.5,
   "margin": 1.5,
   "timeout": 6,
-  "inject_chars": 1500,
+  "inject_chars": 8000,
   "read_by": [
     "ndf.domains.hooks.budget"
   ]
