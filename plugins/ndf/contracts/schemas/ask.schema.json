@@ -607,6 +607,25 @@
           "format": "date-time",
           "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
         },
+        "operation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kinds", "digest"],
+          "description": "守りの質問（ndf-ask:guard）のとき、guard が止めた操作。許す（option）と回答されたら、同じ操作を 1 回だけ通す（#6703）",
+          "properties": {
+            "kinds": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "description": "種類 1 つ"},
+              "description": "操作の種類（取り返しのつかない操作・公開・外の連携・支払いと秘密）"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "同じ操作かを比べる値（打った所・Tool・入力の SHA-256）"
+            }
+          }
+        },
         "decide": {
           "type": "object",
           "additionalProperties": false,

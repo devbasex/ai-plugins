@@ -180,6 +180,20 @@
       "fail_closed": false
     },
     {
+      "name": "beginner-outbound",
+      "summary": "ビギナーモードの段階の行（contracts/beginner/stages.json）の guard が block の利用者で、外へ出る操作（contracts/beginner/outbound.json の表: 取り返しのつかない操作・公開・外の連携・支払いと秘密）を止め、許す人への質問（ndf-ask:guard）を残す。許されたら、同じ所でもう一度打った同じ操作を 1 回だけ通す。段階の無い利用者と guard が ask の段階、フラグ features.beginner_mode が Off のときは効かない。前の guard が止めた操作は問わない（#6703）",
+      "module": "ndf.domains.hooks.guards.beginner_outbound",
+      "events": ["PreToolUse"],
+      "tools": [],
+      "order": 62,
+      "strict": false,
+      "suggests": [{"tool": "Bash", "input": {"command": "ndf ask wait 0123456789abcdef0123456789abcdef", "run_in_background": true}}],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "ask-unread",
       "summary": "会話を再開した SessionStart と、Stop・UserPromptSubmit で、まだ受け取っていない ndf ask の回答を会話へ渡し、受け取ったマーカーを付けて 2 回渡さない。Stop は変更要求で渡し、変更要求の上限の後は受け取らない（#6001・#6451）",
       "module": "ndf.domains.hooks.guards.ask_unread",

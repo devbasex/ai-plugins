@@ -663,7 +663,6 @@
             "env": "NDF_BEGINNER_STAGE",
             "merge": "min",
             "applies": "launch",
-            "pending": true,
             "since": "12.4.40",
             "description_en": "Beginner stage that text shown to people is adapted to; the earliest stage in the list among the written values wins, and beginner mode is off when unset"
           }
@@ -675,6 +674,20 @@
       "additionalProperties": false,
       "description": "フィーチャートグル。新しい機能ごとの On/Off（features.<名前>）。書いた値に 1 つでも false があれば Off になる",
       "properties": {
+        "beginner_mode": {
+          "type": "boolean",
+          "default": false,
+          "description": "ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため）",
+          "x-ndf": {
+            "scopes": ["user", "pc", "launch"],
+            "merge": "min",
+            "applies": "now",
+            "since": "12.4.41",
+            "on_since": null,
+            "issue": 6703,
+            "description_en": "Whether beginner mode and kids mode are used; when off, beginner.stage has no effect"
+          }
+        },
         "issue_discovery": {
           "type": "boolean",
           "default": true,
@@ -701,6 +714,10 @@
     {
       "by": "guard context-limit・ndf relay",
       "when": "文脈の判断開始の値と運用上限（relay.context_*）を決めるとき"
+    },
+    {
+      "by": "guard beginner-outbound",
+      "when": "外へ出る操作を止めるかを、段階の行の guard で決めるとき（beginner.stage・features.beginner_mode）"
     },
     {
       "by": "ndf relay",

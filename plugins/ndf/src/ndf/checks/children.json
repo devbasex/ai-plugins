@@ -38,7 +38,7 @@
     "M2": {"issue": 3296, "packages": ["ndf.adapters.github_actions", "ndf.ci_cli", "ndf.ci_plan", "ndf.domains.release"], "needs": ["P1a", "AD1", "AD1+", "AD2", "B1", "PM1", "PL1", "RM1"], "order": 6, "lane": "lr-fix-a", "closed": false},
     "M6": {"issue": 3301, "packages": ["ndf.domains.backlog"], "needs": ["P1a", "AD1", "AD1+", "PL1"], "order": 5, "lane": "lr-data", "closed": false},
     "M6+": {"issue": 5418, "packages": [], "needs": ["M6", "RM1"], "order": 7, "lane": "lr-data", "closed": false},
-    "M3a": {"issue": 3297, "packages": ["ndf.domains.ask.files", "ndf.domains.ask.window_kind", "ndf.domains.hooks", "ndf.domains.records.reading_decide", "ndf.domains.statusline.settings"], "needs": ["M3b", "C2", "D2", "AD1", "AD2", "AD3", "T1", "PM1", "LC1", "PL1"], "order": 5, "lane": "lr-fix-b", "closed": false},
+    "M3a": {"issue": 3297, "packages": ["ndf.domains.ask.beginner_stage", "ndf.domains.ask.files", "ndf.domains.ask.permit", "ndf.domains.ask.window_kind", "ndf.domains.hooks", "ndf.domains.records.reading_decide", "ndf.domains.statusline.settings"], "needs": ["M3b", "C2", "D2", "AD1", "AD2", "AD3", "T1", "PM1", "LC1", "PL1"], "order": 5, "lane": "lr-fix-b", "closed": false},
     "M8": {"issue": 3408, "packages": ["ndf.domains.worktree"], "needs": ["AD1+", "M3a", "B1", "P1a", "PL1"], "order": 6, "lane": "lrebuild", "closed": false},
     "P2": {"issue": 3295, "packages": [], "needs": ["P1b", "P3", "PM1", "PL1", "LS1", "C5"], "order": 6, "lane": "lr-rf", "closed": false},
     "M1": {"issue": 3300, "packages": ["ndf.domains.docrebuild"], "needs": ["P1b", "M2", "C3", "C3+", "C4", "C5", "M7", "PL1", "RM1"], "order": 8, "lane": "lr-fix-a", "closed": false},
