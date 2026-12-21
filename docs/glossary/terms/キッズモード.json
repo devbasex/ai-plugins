@@ -1,0 +1,7 @@
+{
+  "term": "キッズモード",
+  "context": "ndf-project-settings",
+  "meaning": "GitHub のアカウントを持たない子ども（小学 2 年から中学卒業ごろまで）のための、ビギナーモードから分けた振る舞い（devbasex/nd-factory#1695）。学年の段階（`grade2`〜`grade6`）と `familiar` を持ち、学年の段階では学年の漢字の表で文を直し、専門の語を言い換えで置き換え、工程 `game` を強い、外へ出る操作を許す人の回答まで止める。決まりは nd-factory の設計の承認で決め直す（#6728）",
+  "code": "kids",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}
