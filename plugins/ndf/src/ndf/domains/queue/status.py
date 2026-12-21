@@ -20,7 +20,8 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 確かめの Issue の項目は、待機中・流している間・待つステップのどれでも、確かめる元の Issue の番号（`verifies`）と環境の名前（`environment`）を持つ（#6667）。
 バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。
 流している Issue の項目は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ。
-スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。"""
+スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。
+版上げの項目は、出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。"""
 
 from __future__ import annotations
 
@@ -57,6 +58,7 @@ from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK
 from ndf.domains.queue.pause import paused
+from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED
 from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
@@ -283,12 +285,16 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     items = []
     if (ask := entry[RELEASE_ASK]) is not None:
         scope = {k: ask[k] for k in ("since", "lines", "pulls")}
-        asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"]}
-        items.append({**asked, **scope, **material.release_items(ask)})
+        versions = ask[NEXT_VERSIONS] if NEXT_VERSIONS in ask else {}  # 前の形の計画の質問は持たない
+        version = versions[ask["level"]] if ask["level"] in versions else None
+        asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], "version": version}
+        refused = {REFUSED: ask[REFUSED]} if REFUSED in ask else {}  # 断った理由と受け取れる文の例（#6880）
+        items.append({**asked, **scope, **refused, **material.release_items(ask)})
     if (run := entry[RELEASE_RUN]) is not None:
         approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
         shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
-        row = {"kind": "release", "name": run["level"], "repo": main, "result": shown}
+        version = run["approval"].get("version") if "approval" in run else None  # 承認を待つ版上げの PR だけが持つ
+        row = {"kind": "release", "name": run["level"], "repo": main, "result": shown, "version": version}
         reason = _release_wait(main) if run["state"] == RUNNING and run["reason"] is None else run["reason"]
         items.append({**row, "reason": reason, **approval})
     return items

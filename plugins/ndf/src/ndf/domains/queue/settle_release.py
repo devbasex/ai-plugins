@@ -15,8 +15,10 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
+from ndf.domains.ask.files import ASKED_AT
 from ndf.domains.queue import wish_runs
 from ndf.domains.queue.shape import (
     APPROVED,
@@ -33,7 +35,7 @@ from ndf.domains.queue.shape import (
     release_state,
 )
 from ndf.domains.queue.answers import HELD, approve_release
-from ndf.domains.run import on_github
+from ndf.domains.run import on_github, record
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -46,6 +48,9 @@ AUTO_LEVEL = "patch"
 NEXT_VERSIONS = "next_versions"
 # 自動の PATCH を決めた直後の、待たせる理由の初めの値。`observe.read_release_hold` が測って書き換えるか外す（#6076）
 UNMEASURED = "前のバージョンからの間隔をまだ測れていない（動いている版上げがあれば、終わってから測る）"
+# バージョンを出す質問への直近の回答を受け取らなかった理由と、受け取れる文の例（`--status` の版上げの項目に出す。#6880）。
+# 質問を出した時刻は `ASKED_AT` に持ち、これより後に届いた回答だけ、バージョン種別だけで受け取る
+REFUSED = "refused_answer"
 
 
 @contextmanager
@@ -130,9 +135,14 @@ def _settle_release_approval(
         approve_release(entry)
 
 
+def _names_level(level: str, wishes: Sequence[Mapping[str, Any]]) -> bool:
+    """人の要望が、出すバージョン種別（例「minor で出す」「MINOR で出す」）を挙げているか。"""
+    return any(re.search(rf"(?<![A-Za-z]){level}(?![A-Za-z])", str(w["text"]), re.IGNORECASE) for w in wishes)
+
+
 def _says_level(world: World, main: str, level: str, wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> bool:
     """質問の前に届いた人の要望が、出すバージョン種別（例「minor で出す」）か、その種別の次のバージョンを挙げているか（#6110）。"""
-    said = any(re.search(rf"(?<![A-Za-z]){level}(?![A-Za-z])", str(w["text"]), re.IGNORECASE) for w in wishes)
+    said = _names_level(level, wishes)
     if not said:
         with collect_failure(errors, "次に出るバージョンを読めない"):
             said = _answers_release(wishes, {world.next_versions(main)[level]})
@@ -149,6 +159,20 @@ def _take_unasked_answer(entry: dict[str, Any], level: Optional[str], says: Call
     return True
 
 
+def _after_ask(ask: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """今の質問を出した時刻より後に届いた要望。前の形の計画の質問と、届いた時刻を持たない要望は入らない（#6880）。"""
+    if ASKED_AT not in ask:
+        return []
+    asked = datetime.fromisoformat(ask[ASKED_AT])
+    return [w for w in wishes if "at" in w and datetime.fromisoformat(str(w["at"])) > asked]
+
+
+def _refused_text(why: str, ask: Mapping[str, Any]) -> str:
+    """質問への回答を受け取らなかった理由に、受け取れる文の例を添える（#6880）。"""
+    version = ask[NEXT_VERSIONS][ask["level"]] if ask["level"] in ask[NEXT_VERSIONS] else "（読めない）"
+    return f"{why}。受け取れる文の例「{version} で出す」「{ask['level']} で出す」「{version} はまだ出さない」"
+
+
 def _take_release_answer(
     entry: dict[str, Any], level: Optional[str], wishes: Sequence[Mapping[str, Any]], errors: list[str], says: Callable[[], bool]
 ) -> bool:
@@ -160,13 +184,16 @@ def _take_release_answer(
     else:
         versions = ask[NEXT_VERSIONS] if NEXT_VERSIONS in ask else {}  # 前の形の計画の質問は持たない。読めなかった質問は空
         asked = {v for kind, v in versions.items() if level in (None, kind)}  # 「まだ出さない」は、どの種別のバージョンを挙げてもよい
-        taken = _answers_release(wishes, asked)
+        # 質問の後に届いた回答は、質問と同じバージョン種別を挙げれば受け取る（#6880）
+        taken = _answers_release(wishes, asked) or (level == ask["level"] and _names_level(level, _after_ask(ask, wishes)))
         if taken:
             entry[RELEASE_ASK], entry["release"], entry[RELEASE_HELD] = None, level, None
         else:
             names = "・".join(sorted(asked)) or "読めなかった"
-            errors.append(f"バージョンを出す質問への回答は、人の要望が質問のバージョン（{names}）を挙げていないので受け取らない")
+            why = f"バージョンを出す質問への回答は、人の要望が質問のバージョン（{names}）を挙げていないので受け取らない"
+            errors.append(why)
             if versions:
+                ask[REFUSED] = _refused_text(why, ask)
                 return True  # 質問をそのまま残す。バージョンを持たない質問は、この後の扱いで作り直す
     if taken:
         entry[RELEASE_STOP], entry[RELEASE_ANSWER], entry[RELEASE_MISMATCH] = None, level, None
@@ -207,8 +234,12 @@ def _ask_release(world: World, main: str, entry: dict[str, Any], level: str, ans
         versions = world.next_versions(main)
     question = _release_question(level, versions[level] if versions else "（読めない）", scope)
     told = {"evidence": answer["evidence"], "release_material": answer.get("release_material"), NEXT_VERSIONS: versions}
+    before = entry[RELEASE_ASK]
+    # 同じ種別・同じバージョンの質問を作り直すなら、出した時刻と断った理由を引き継ぐ。材料を取り直したら、前の回答を受け取らない（#6880）
+    same = before is not None and before["level"] == level and before.get(NEXT_VERSIONS) == versions and ASKED_AT in before
+    kept = {k: before[k] for k in (ASKED_AT, REFUSED) if k in before} if same else {ASKED_AT: record.now()}
     entry["release"] = entry[RELEASE_HELD] = None
-    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
+    entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope, **kept}
 
 
 def settle_release_answer(
@@ -228,6 +259,8 @@ def settle_release_answer(
     人の回答は `--ask` の要望で届き、判断の AI が `release_answered` で示し、要望が質問のバージョンを挙げていることをここで確かめる。
     質問の無い自動の PATCH は承認が必要ないので、今すぐ出す・まだ出さないという要望はバージョンを挙げなくても受け取る。
     質問が出る前に届いた MINOR・MAJOR の回答は、要望がバージョン種別か次のバージョンを挙げていれば受け取り、問わずに出す。
+    質問を出した時刻（`ASKED_AT`）より後に届いた回答は、質問と同じバージョン種別を挙げても受け取る。断った理由と受け取れる文の例は
+    質問の `REFUSED` に残し、`--status` の版上げの項目に出す（#6880）。
     「まだ出さない」は添えた条件（`release_until`）と一緒に `RELEASE_STOP` へ残し、人が出すと回答するか条件の Issue が閉じるまで、
     もう一度問わず出さない。条件が満ちた判断で 1 回だけもう一度問う（#6110）。
     失敗した版上げは、人が `--ask` で対処済みと回答し、判断の AI が `release_resolved` で示したら計画から外す（#6384）。"""
