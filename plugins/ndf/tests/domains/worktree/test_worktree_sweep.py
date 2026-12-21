@@ -9,7 +9,7 @@ from typing import Callable, Iterable, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
 from ndf.core import places
-from ndf.domains.worktree import create, sweep, sweep_decide, trash
+from ndf.domains.worktree import create, outcomes, sweep, sweep_decide, trash
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
 
@@ -157,3 +157,34 @@ def test_Issue_が閉じて_PR_の無い作業場所を消し_未保存の変更
     assert sorted(kept) == [9, 10]  # 開いた Issue と Issue のブランチでないものは知らせない
     assert "未コミットの変更" in kept[9]["reason"] and kept[9]["worktrees"] == [str(dirty)]
     assert "push していないコミット" in kept[10]["reason"]
+
+
+# NOTE: 現状固定。`_remove_branch` の構造を直す前に、worktree を外せずにブランチを残す項目の中身（理由の文・Issue の添え方）を固定する。
+def test_現状固定_worktree_を外せないブランチの項目(main_repo: Path, run_git: Callable) -> None:
+    dirty = create.create(main_repo, "run/9").path
+    (dirty / "README.md").write_text("changed", encoding="utf-8")
+    run_git(dirty, "add", "README.md")
+    locked_wt, locked_head = _pushed(main_repo, run_git, "feat/l")
+    run_git(main_repo, "worktree", "lock", str(locked_wt))
+    run_git(main_repo, "fetch", "-q", "origin")
+    hub = FakeHub({"feat/l": [_pull(1, "feat/l", locked_head, True, _closed(1))]}, issues={9: "CLOSED"})
+
+    rec = sweep.sweep(main_repo, hub, _idle, now=NOW)
+
+    got = {i["name"]: i for i in rec.items if i["kind"] == sweep.BRANCH}
+    assert got == {
+        "feat/l": {
+            "kind": sweep.BRANCH,
+            "name": "feat/l",
+            "result": outcomes.KEPT,
+            "reason": "worktree を外せなかったため残す（locked の worktree（git worktree unlock の後に片付ける））",
+        },
+        "run/9": {
+            "kind": sweep.BRANCH,
+            "name": "run/9",
+            "result": outcomes.KEPT,
+            "issue": 9,
+            "worktrees": [str(dirty)],
+            "reason": "worktree を外せなかったため残す（追跡しているファイルに未コミットの変更が 1 件ある（README.md））",
+        },
+    }
