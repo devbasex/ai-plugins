@@ -74,6 +74,7 @@ from ndf.domains.queue.shape import (
     PATROL,
     RELEASE_ANSWER,
     RELEASE_ASK,
+    RELEASE_WITHDRAWN,
     RELEASE_RUN,
     START,
     STOCKTAKE_AT,
@@ -227,6 +228,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     if message["kind"] == LEAVE:
         if main in state["repos"]:
             dropped = {"queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_ANSWER: None, RELEASE_RUN: None}
+            dropped[RELEASE_WITHDRAWN] = None
             state["repos"][main].update({"leaving": True, **dropped})
             state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         return
@@ -250,6 +252,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         looked = queue_look(state, happened)
         state = _with_looked(state, looked)
         _hold_unjudged(state, happened)
+        release_answer.withdraw_asks(state, looked)
         release_answer.follow_releases(state, looked)
         stocktake.note_releases(state, looked)  # 前のバージョンを書き換える前に、差分の棚卸しの起点にする（#6439）
         events.note_looked(state, looked)

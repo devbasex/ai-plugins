@@ -87,6 +87,7 @@ from ndf.domains.queue.failures import (
 )
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE_WHY, SCOPE
+from ndf.domains.queue.settle_release import AUTO_LEVEL
 from ndf.domains.queue.shape import (
     BUSY,
     AB_STOPS,
@@ -112,6 +113,8 @@ from ndf.domains.queue.shape import (
     NOTICED,
     PARENTS,
     PATROL,
+    RELEASE_ANSWER,
+    RELEASE_ASK,
     RELEASE_HELD,
     RELEASE_RETRY,
     RELEASE_RUN,
@@ -426,11 +429,19 @@ def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
     """待たせている自動の PATCH を、まだ待たせるかを測り直して計画へ写す（#6076）。読めない間は待たせたままにする。
-    版上げが動いている間は、その前のバージョンから測ってしまうので測らない。"""
-    if not entry["release"] or not entry.get(RELEASE_HELD) or world.releasing(main):
-        return
-    with _keep_previous("前のバージョンからの間隔を測れない"):
-        entry[RELEASE_HELD] = world.release_hold(main)
+    版上げが動いている間は、その前のバージョンから測ってしまうので測らない。
+
+    MINOR・MAJOR を人へ問うている間は、そのことをほかのマシンへ知らせ、ほかのマシンが問うている間は自動の PATCH を待たせる（#6874）。"""
+    if entry.get(RELEASE_ASK) is not None:
+        with _keep_previous("バージョンを出すかを問うていることを、ほかのマシンへ知らせられない"):
+            world.share_release_ask(main)
+    automatic = entry["release"] == AUTO_LEVEL and entry.get(RELEASE_ANSWER) is None and release_state(entry) in (None, FAILED)
+    with _keep_previous("自動の PATCH を待たせるかを読めない"):
+        asker = world.release_asked_by(main) if automatic else None
+        if asker is not None:
+            entry[RELEASE_HELD] = f"他のマシン {asker} が MINOR・MAJOR を出すかを人に問うているので、質問が終わるまで待つ"
+        elif entry["release"] and entry.get(RELEASE_HELD) and not world.releasing(main):
+            entry[RELEASE_HELD] = world.release_hold(main)
 
 
 def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:

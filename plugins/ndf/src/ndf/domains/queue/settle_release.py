@@ -28,12 +28,13 @@ from ndf.domains.queue.shape import (
     RELEASE_PR,
     RELEASE_RUN,
     RELEASE_STOP,
+    RELEASE_WITHDRAWN,
     VERSIONED,
     WAITING,
     release_state,
 )
 from ndf.domains.queue.answers import HELD, approve_release
-from ndf.domains.run import on_github
+from ndf.domains.run import on_github, record
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -139,6 +140,21 @@ def _says_level(world: World, main: str, level: str, wishes: Sequence[Mapping[st
     return said
 
 
+def _late_answer(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """要望が、新しいバージョンが出て取り下げた質問（`RELEASE_WITHDRAWN`）への回答なら、受け取らない理由。違えば None（#6874）。
+
+    次の質問は同じバージョンのことがあるので、もう一度質問した時刻（`reasked_at`）の後に送った回答は、次の質問への回答とみなす。"""
+    gone = entry.get(RELEASE_WITHDRAWN)
+    if gone is None:
+        return None
+    asked = gone["reasked_at"]
+    fresh = [w for w in wishes if asked is not None and ("at" not in w or w["at"] >= asked)]
+    late = [v for v in gone[NEXT_VERSIONS] if _answers_release([w for w in wishes if w not in fresh], {v})]
+    if not late or _answers_release(fresh, set(gone[NEXT_VERSIONS])):
+        return None
+    return wish_runs.withdrawn_answer(late, gone["version"])
+
+
 def _take_unasked_answer(entry: dict[str, Any], level: Optional[str], says: Callable[[], bool]) -> bool:
     """質問の無いときに届いた人の回答を計画へ写し、この判断での扱いが済んだかを返す。出すという回答は、自動の PATCH ならそのまま、
     MINOR・MAJOR なら要望がバージョン種別か次のバージョンを挙げたとき（`says`）だけ受け取り、問わずにその種別で出す（#6110）。
@@ -170,6 +186,7 @@ def _take_release_answer(
                 return True  # 質問をそのまま残す。バージョンを持たない質問は、この後の扱いで作り直す
     if taken:
         entry[RELEASE_STOP], entry[RELEASE_ANSWER], entry[RELEASE_MISMATCH] = None, level, None
+        entry[RELEASE_WITHDRAWN] = None
     return taken
 
 
@@ -208,6 +225,8 @@ def _ask_release(world: World, main: str, entry: dict[str, Any], level: str, ans
     question = _release_question(level, versions[level] if versions else "（読めない）", scope)
     told = {"evidence": answer["evidence"], "release_material": answer.get("release_material"), NEXT_VERSIONS: versions}
     entry["release"] = entry[RELEASE_HELD] = None
+    if entry.get(RELEASE_WITHDRAWN) is not None and entry[RELEASE_WITHDRAWN]["reasked_at"] is None:
+        entry[RELEASE_WITHDRAWN]["reasked_at"] = record.now()
     entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope}
 
 
@@ -229,7 +248,8 @@ def settle_release_answer(
     質問の無い自動の PATCH は承認が必要ないので、今すぐ出す・まだ出さないという要望はバージョンを挙げなくても受け取る。
     質問が出る前に届いた MINOR・MAJOR の回答は、要望がバージョン種別か次のバージョンを挙げていれば受け取り、問わずに出す。
     「まだ出さない」は添えた条件（`release_until`）と一緒に `RELEASE_STOP` へ残し、人が出すと回答するか条件の Issue が閉じるまで、
-    もう一度問わず出さない。条件が満ちた判断で 1 回だけもう一度問う（#6110）。
+    もう一度問わず出さない。質問が出ている間は、判断の種別が PATCH でも出さずに質問を残す。新しいバージョンが出て取り下げた質問への回答は
+    受け取らず、理由を残す（#6874）。条件が満ちた判断で 1 回だけもう一度問う（#6110）。
     失敗した版上げは、人が `--ask` で対処済みと回答し、判断の AI が `release_resolved` で示したら計画から外す（#6384）。"""
     entry.setdefault(RELEASE_ASK, None)
     entry.setdefault(RELEASE_STOP, None)
@@ -260,6 +280,10 @@ def _settle_level(
     def says() -> bool:  # 質問の前に届いた出すという回答のときだけ読む
         return level is not None and _says_level(world, main, level, wishes, errors)
 
+    late = _late_answer(entry, wishes) if replied and level is not None else None
+    if late is not None:
+        errors.append(late)
+        replied = False
     if replied and _take_release_answer(entry, level, wishes, errors, says):
         if level is None and entry[RELEASE_ASK] is None:
             entry[RELEASE_STOP] = _stop(world, main, answer, errors)
@@ -270,6 +294,12 @@ def _settle_level(
         return _retry_answered(entry, level)
     if level not in (None, AUTO_LEVEL):
         return _ask_release(world, main, entry, level, answer, errors)
+    ask = entry[RELEASE_ASK]
+    if level is not None and ask is not None and not unversioned:  # 問うている変更を、回答の前に自動の PATCH で出さない（#6874）
+        if not ask.get(NEXT_VERSIONS):  # バージョンを読めなかった質問は回答を受け取れないので、材料をそのままに作り直す
+            _ask_release(world, main, entry, ask["level"], ask, errors)
+        return
     if level is not None:
-        at_once = unversioned or (replied and entry[RELEASE_ASK] is None)  # 受け取らなかった質問への回答では、間隔の待ちを飛ばさない
+        at_once = unversioned or replied
+        entry[RELEASE_ASK] = None
         entry["release"], entry[RELEASE_HELD] = level, None if at_once else UNMEASURED

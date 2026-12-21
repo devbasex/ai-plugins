@@ -47,6 +47,8 @@ REFLECTED, REFUSED = "reflected", "refused"
 WISHES = "wishes"
 # マージの列の先頭へ移せなかった記録に入る文（#6790）
 _UNMOVED = "をマージの列の先頭へ移せない"
+# 取り下げた版上げの質問への回答を断った記録で、挙げたバージョンの後に続く文（#6874）
+_WITHDRAWN = "の版上げの質問は取り下げたので、回答を受け取らない"
 # 判断の回答のとおりに、blocked by を待つ Issue（計画の `unblock`）から外した記録に入る文。要望の断りではない（#6639）
 _REMOVED = "を blocked by 待ち（unblock）から外した"
 
@@ -159,6 +161,16 @@ def unmoved(number: int) -> str:
     return f"#{number} {_UNMOVED}"
 
 
+def withdrawn_answer(versions: Sequence[str], released: str) -> str:
+    """取り下げた質問のバージョン `versions` を挙げた回答を断る文。判断の記録の `errors` に残す。`released` は出たバージョン（#6874）。"""
+    return f"{'・'.join(versions)} {_WITHDRAWN}（{released} が出た）。残った変更に必要なら、新しい材料でもう一度質問する"
+
+
+def _withdrawn_reasons(text: str, errors: Sequence[str]) -> list[str]:
+    """要望の文 `text` が挙げたバージョンを、取り下げた質問への回答として断った理由。"""
+    return [e for e in errors if _WITHDRAWN in e and any(v in text for v in e.partition(" ")[0].split("・"))]
+
+
 def _asks_merge_first(text: str) -> bool:
     """要望の文 `text` に、先にマージすると頼む句があるか。"""
     said = _ASIDE.sub("", text)
@@ -200,7 +212,7 @@ def outcomes(
 ) -> list[dict[str, Any]]:
     """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue か、要望が挙げて判断がキューに置いた（`queued`）Issue が
     キューか流している中に無いか（#6792）、先にマージすると頼んだのにマージの順が変わっていなければ（`moves` は判断が先頭へ移すと回答した
-    Issue。#6790）`refused`、ほかは `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、
+    Issue。#6790）か、取り下げた版上げの質問への回答なら（#6874）`refused`、ほかは `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、
     要望ごと断りにはしない（#6730）。計画の `unblock` から外した記録は、「#45 はやらない」を反映した結果でもあるので理由に数えない。
     `entry` は判断を写した後の計画。"""
     rows = []
@@ -208,6 +220,7 @@ def outcomes(
         text = str(wish["text"])
         runs = list(dict.fromkeys([*run_numbers(text), *(n for n in issue_numbers(text) if n in queued)]))
         missed = [r for n in runs for r in _run_reasons(entry, n, errors)] + _order_reasons(text, moves, errors)
+        missed += _withdrawn_reasons(text, errors)
         failed = [r for n in issue_numbers(text) for r in _reasons_for(n, errors) if _REMOVED not in r]
         result = REFUSED if missed else REFLECTED
         rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": list(dict.fromkeys([*missed, *failed]))})

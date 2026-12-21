@@ -11,6 +11,8 @@
 - 棚卸し: 1 つのリポジトリに 1 つの `refs/ndf/lock/backlog` を同じ手順で掛ける（`hold_stocktake`。#6439）
 - 版上げ・棚卸しを、ほかのマシンか同じマシンの別のプロセスが進めていて取れなければ `Busy`（待てば解ける）。`ndf supervisor` は
   止まりにせず待ち、外れたかを `release_busy`・`stocktake_busy` で見る（#6648）
+- 版上げの質問: MINOR・MAJOR を出すかを人へ問うているマシンが、1 つの `refs/ndf/lock/release-ask` を同じ手順で掛けて周ごとに延ばす
+  （`share_release_ask`）。ほかのマシンは `release_asked_by` で見て、自動の PATCH を待たせる（#6874）
 - マージの順番: merge の工程の Issue は、同じコミットに押さえ（`turn`。押さえた時刻と変えたファイル）も書き、ほかのマシンの `order` が読む（#6083）
 - 進み具合: 工程の境目と `ndf supervisor` の周ごとに、今の工程（`step`）と最後に進んだ時刻（`progressed_at`）を書く。記録はマシンごとにあるので、
   ほかのマシンは「動いているが進んでいない」をここから見分ける（#6127）
@@ -48,8 +50,10 @@ LIMIT = "run.lock"
 RELEASE, RELEASE_NAME = 0, "release"
 # 棚卸し（`ndf supervisor` が流す棚卸し）のロックの番号と、ref の末尾の名前（#6439）
 STOCKTAKE, STOCKTAKE_NAME = -1, "backlog"
+# MINOR・MAJOR を出すかを人へ問うていることを知らせるロックの番号と、ref の末尾の名前（#6874）
+RELEASE_ASK, RELEASE_ASK_NAME = -2, "release-ask"
 # Issue でないロックの番号 → ref の末尾の名前
-_NAMED = {RELEASE: RELEASE_NAME, STOCKTAKE: STOCKTAKE_NAME}
+_NAMED = {RELEASE: RELEASE_NAME, STOCKTAKE: STOCKTAKE_NAME, RELEASE_ASK: RELEASE_ASK_NAME}
 _NUMBERS = {name: number for number, name in _NAMED.items()}
 MACHINE_ENV = identity.env_name("machine")
 LABEL = f"{_NS}: running"
@@ -337,6 +341,21 @@ def release_busy(repo: Path) -> bool:
 def stocktake_busy(repo: Path) -> bool:
     """棚卸しのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（#6648）。読めなければ `LockError`。"""
     return _named_busy(repo, STOCKTAKE)
+
+
+def share_release_ask(repo: Path) -> None:
+    """MINOR・MAJOR を出すかを人へ問うていることを、ほかのマシンへ知らせる（周ごとに呼んで延ばす。#6874）。
+
+    質問が終わっても外さず、延ばすのをやめて期限で外れるのに任せる。ほかのマシンが先に問うていれば、何もしない。"""
+    main, remote = git.Git(repo).main_and_remote()
+    take_lock(git.Git(main), remote, RELEASE_ASK, machine())
+
+
+def release_asked_by(repo: Path) -> Optional[str]:
+    """MINOR・MAJOR を出すかを人へ問うている、ほかのマシンの名前（#6874）。無ければ None、読めなければ `LockError`。"""
+    main, remote = git.Git(repo).main_and_remote()
+    held = running_elsewhere(_retrying_store()(_fetch_locks, git.Git(main), remote), machine()).get(RELEASE_ASK)
+    return None if held is None else held.machine
 
 
 def _local_lock(main: Path, number: int) -> FileLock:

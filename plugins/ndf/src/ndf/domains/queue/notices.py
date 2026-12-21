@@ -44,8 +44,8 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
     ):
         out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
-    if (ask := entry.get(RELEASE_ASK)) is not None:
-        out.append((f"{main}|release|{ask['level']}", main, "approval", ask["level"], ask["question"]))
+    if (ask := entry.get(RELEASE_ASK)) is not None:  # 取り下げた後のもう一度の質問も知らせるよう、キーに前のバージョンを入れる（#6874）
+        out.append((f"{main}|release|{ask['level']}|{ask.get('since')}", main, "approval", ask["level"], ask["question"]))
     if (gap := entry.get(RELEASE_MISMATCH)) is not None:
         out.append((f"{main}|release-mismatch|{gap['version']}", main, "question", gap["version"], gap["text"]))
     if release_state(entry) == WAITING and not entry[RELEASE_RUN].get(HELD):

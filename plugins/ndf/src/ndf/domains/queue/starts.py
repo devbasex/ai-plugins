@@ -36,6 +36,7 @@ from ndf.domains.queue.shape import (
     DISK,
     FAILED,
     PATROL,
+    RELEASE_ASK,
     RELEASE_HELD,
     RELEASE_RETRY,
     RELEASE_RUN,
@@ -221,9 +222,11 @@ def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[st
 def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
     """リポジトリ 1 つの、これから起動する版上げの種類。終わった版上げの結果を読むまで（RUNNING）と、版上げの PR の承認を待つ間
     （WAITING）、ほかが進める版上げのロックが外れるまで（BUSY。#6648）、自動の PATCH を待たせている間、デフォルトブランチの CI が落ちている間、一時的な失敗で流し直す版上げの間隔の間は、
-    次の版上げを起動しない（None）。"""
+    次の版上げを起動しない（None）。MINOR・MAJOR を人へ問うている間も、待っていた自動の PATCH を起動しない（#6874）。"""
     running = release_state(entry)
     if not entry["release"] or entry.get(RELEASE_HELD) or running in (RUNNING, WAITING, BUSY) or entry[BASE_RED]:
+        return None
+    if entry.get(RELEASE_ASK) is not None and running != APPROVED:
         return None
     if release_run.retry_waiting(entry.get(RELEASE_RETRY), datetime.now(timezone.utc)):  # 一時的な失敗の流し直しは間を置く（#6622）
         return None
