@@ -387,6 +387,7 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
 def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
     """人の要望で待たせている Issue の待つ相手を読み、条件が揃ったものを判断を待たずにキューの先頭へ戻す（#6628）。
     読めなければ、このリポジトリの流している Issue とロックだけで決め、読めなかった相手は次の周で読み直す。
+    着手の条件か blocked by が先に解けてキューへ戻った Issue も、待たせている間はキューから外す（#6814）。
     待たせている Issue は、停止理由によらず止まり（`stuck`）から外し、待たせる 1 行だけで出す。待ちが外れてキューにも条件待ちにも
     入らなかった Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6803）。"""
     before = holds.holding(entry)
@@ -399,6 +400,7 @@ def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
             states = world.hold_states(main, refs)
     holds.free_holds(entry, states, entry["name"])
     held = holds.holding(entry)
+    entry["queue"] = [n for n in entry["queue"] if n not in held]
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in held]
     _restore_stuck(world, main, entry, sorted(before - held - waiting_issues(entry) - set(entry["queue"])))
 
