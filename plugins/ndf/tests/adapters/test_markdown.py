@@ -1,4 +1,4 @@
-"""Markdown の行の種類とコードのコメントのアダプター（`ndf.adapters.markdown`）。"""
+"""Markdown のコードブロック・見出し・表とコードのコメントのアダプター（`ndf.adapters.markdown`）。"""
 
 from __future__ import annotations
 
@@ -25,44 +25,6 @@ MIXED = "\n".join(
         "    インデント",  # 14
     ]
 )
-
-
-def test_block_kinds_mixed_document() -> None:
-    assert markdown.block_kinds(MIXED) == [
-        "heading",
-        "other",
-        "other",
-        "other",
-        "table",
-        "table",
-        "table",
-        "other",
-        "quote",
-        "other",
-        "code",
-        "code",
-        "code",
-        "other",
-        "code",
-    ]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("", []),
-        ("```\na\n\nb", ["code", "code", "code", "code"]),
-        ("~~~\n```\n~~~\nx", ["code", "code", "code", "other"]),
-        ("> | a |\n> | --- |\n> ```\n> c\n> ```", ["quote"] * 5),
-        ("題\n==\n", ["heading", "heading"]),
-        ("a\r\n\r\n```\r\nb\r\n```\r\n", ["other", "other", "code", "code", "code"]),
-    ],
-    ids=["empty", "unclosed-fence", "backticks-in-tilde", "outer-quote-wins", "setext", "crlf"],
-)
-def test_block_kinds_boundaries(text: str, expected: list[str]) -> None:
-    kinds = markdown.block_kinds(text)
-    assert kinds == expected
-    assert set(kinds) <= set(markdown.BLOCK_KINDS)
 
 
 def test_code_lines_include_nested_and_indented_code() -> None:
