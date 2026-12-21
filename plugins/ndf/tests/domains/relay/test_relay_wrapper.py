@@ -284,12 +284,12 @@ def test_i15_a_held_stop_cancels_the_section_end_time(tmp_path, monkeypatch):
     original = wrapper.Wrapper._stop_if_clear
     held: list[int] = []
 
-    def held_once(self, sec):
+    def held_once(self, sec, allow=None):
         if sec.number == 2 and not held:
             held.append(sec.number)
             clock.jump(200.0)
             return "held"
-        return original(self, sec)
+        return original(self, sec, allow)
 
     monkeypatch.setattr(wrapper.Wrapper, "_stop_if_clear", held_once)
     children = [FakeChild([], None), FakeChild([], None), FakeChild([b""] * 10, 0), FakeChild([], 0)]
@@ -367,7 +367,7 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "state": "stopped",
         "reason": ended.reason,
         "answer_features": ["attempt", "require_cache", "withdraw"],
-        "handoff_features": ["ask"],
+        "handoff_features": ["ask", "hold"],
         "section": 1,
         "child_pid": 4242,
         "taking": None,

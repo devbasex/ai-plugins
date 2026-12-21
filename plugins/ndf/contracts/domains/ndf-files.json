@@ -90,6 +90,7 @@
     {"id": "relay-wrapper-lock", "location": "relay-wrappers", "path": "<名前>/relay.lock", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "replaced"},
     {"id": "relay-wrapper-log", "location": "relay-wrappers", "path": "<名前>/log.jsonl", "kind": "record", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "cleanup"},
     {"id": "relay-next", "location": "relay-wrappers", "path": "<名前>/next.json", "kind": "exchange", "tracked": false, "writer": "Stop の hook（M3a）", "ends": "run"},
+    {"id": "relay-hold", "location": "relay-wrappers", "path": "<名前>/handoff-hold.json", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（人の入力まで待つ会話の引継ぎ文書。#6850）", "ends": "run"},
     {"id": "relay-question", "location": "relay-wrappers", "path": "<名前>/question.json", "kind": "exchange", "tracked": false, "writer": "PreToolUse の hook（M3a）", "ends": "run"},
     {"id": "relay-keep", "location": "relay-wrappers", "path": "<名前>/keep-<会話>.json", "kind": "exchange", "tracked": false, "writer": "子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068）", "ends": "cleanup"},
     {"id": "relay-queue-watch-lock", "location": "relay-wrappers", "path": "<名前>/queue-watch-<会話>.lock", "kind": "exchange", "tracked": false, "writer": "窓口の会話の Stop の起床の hook（同じ会話の計画の見張りを 1 つにする排他。#6162）", "ends": "cleanup"},

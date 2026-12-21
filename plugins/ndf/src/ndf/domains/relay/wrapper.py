@@ -99,7 +99,7 @@ NO_ENTER = "作業ディレクトリ {cwd} に入れない: {why}"
 SPIN_STALLED = "{reason}。次のセグメントを起動せず、子が /exit で終わるのを待つ"
 SPIN_RELEASED = "セグメント {number} が再起動ループの閾値の秒に達した。次のセグメントの起動を再び許す"
 # 次のセグメントを起動する手（セグメントの終わりの時刻を書く）
-LAUNCHES = frozenset({"switch", "account", "restart", "handover", "answer"})
+LAUNCHES = frozenset({"switch", "hold_switch", "account", "restart", "handover", "answer"})
 
 
 @dataclass(frozen=True)
@@ -308,6 +308,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
             # 前の実行が残したシグナルファイルは、混在の判定で待つ前に消す。待つ間に届いた停止は、最初の子を起動する前に処理する
             stop_signal.drop_stop(self.dir)
+            signals.drop(self.dir, signals.HOLD_FILE)
             self._forget_withdrawn()  # 前の実行が取り下げたのに消せずに残った要求を片付ける。試行の SSOT は残す（#5151）
             # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーにバージョン不明と読ませない。判定を通るまでは
             # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
@@ -330,7 +331,6 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                     self.fetcher.close()
 
     def _loop(self, prompt: str) -> Ended:
-        # 前の実行が残したシグナルファイルは `run` が錠の直後に消してある（始めたばかりの実行を止めない）
         halt_shown = False
         ended = self._first_start(prompt)
         if ended is not None:
@@ -343,7 +343,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 ended = self._key_step()
                 if ended is not None:
                     return self._end(ended)
-                step = switch_decide.decide(self._state())  # (4)
+                step = self._hold_step() or switch_decide.decide(self._state())  # (4)
             except (signals.SignalError, accounts.AccountError) as exc:
                 return self._end(self._halt_broken(exc))
             self._note(step)
@@ -445,8 +445,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
     @staticmethod
     def _length(sec: Section, now: float) -> float:
         """セグメントの長さ。終わりを決めていればその時刻まで、決めていなければ `now` まで。"""
-        end = sec.ended_at if sec.ended_at is not None else now
-        return end - sec.started_at
+        return (now if sec.ended_at is None else sec.ended_at) - sec.started_at
 
     def _spin(self, sec: Section, now: float) -> bool:
         """今のセグメントを数える手で終えると検出に当たるか。セグメントが閾値の秒に達していれば保持を下ろす（決定 13）。"""
@@ -495,8 +494,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             return no_question
         sec.pending = question
         qid = signals.question_id(question)
-        forward_key = "" if qid is None else qid  # _forward_key と同じ値
-        return True, sec.forwarded_question == forward_key, qid
+        return True, sec.forwarded_question == self._forward_key(question), qid
 
     @staticmethod
     def _forward_key(question: Mapping[str, Any]) -> str:
@@ -592,7 +590,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             # 上限とみなす値に達したアカウントの替え先が無い。新しい会話を同じアカウントで始めず、子を残して待つ（#6653）
             sec.ended_at = None
             return self._on_wait_like(switch_decide.Step("wait_reset", f"{sec.account} は上限に達し、{switch_decide.LIMIT_HELD}"), sec)
-        stopped = self._stop_if_clear(sec)
+        stopped = self._stop_if_clear(sec, allow=_BUSY_ALLOW.get(step.busy))
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
         signals.drop(self.dir, signals.NEXT_FILE)
@@ -713,6 +711,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         "wait_background": _on_wait_like,
         "active": BusySteps._on_active,
         "stalled": _on_wait_like,
+        "hold": _on_wait_like,
+        "hold_switch": HandoffSteps._on_hold_switch,
         "switch": _on_switch,
         "account": _on_resume,
         "restart": _on_resume,
@@ -793,7 +793,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             queue_window.set_watched(folder, req.session_id, watched)  # 窓口の会話そのものを開き直した（#6528）
 
     def _window_resumed(self, req: Launch) -> Launch:
-        """窓口の会話を最初の入力なしで開き直すなら、最初の入力に `RESUME_PROMPT` を載せる（人が打たなくても見張りが付く。#6528）。"""
+        """窓口の会話を最初の入力なしで開き直すなら、最初の入力に `RESUME_PROMPT` を載せる（人が打たなくても見張りが付く。#6528）。人の入力を待つ会話へは何も送らない（#6850）。"""
+        if signals.held_doc(self.dir) is not None:
+            return replace(req, prompt="")
         if not req.resume or req.prompt:
             return req
         said = queue_window.resume_prompt(queue_window.folder_of(self.s.state_dir), req.session_id)
@@ -914,9 +916,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
     def _show_halt(self) -> bool:
         """次のセグメントを保留したことを端末へ 1 行で知らせる（利用者が /exit するかを決められるように）。出したら真。"""
         self._log({"kind": "halt", "reason": STOP_REASON})
-        if self.out is not None:
-            self.out.write(f"\r\n{HALT_LINE}\r\n".encode())
-            self.out.flush()
+        self._say(HALT_LINE)
         return True
 
     def _note(self, step: switch_decide.Step) -> None:

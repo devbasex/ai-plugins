@@ -223,7 +223,7 @@ class Patrol:
         """見回り 1 回。`between` は手を決めてから打つまでの間に呼ぶ。"""
         self.w._pump(0.0)
         self.w._handoff_step()
-        step = switch_decide.decide(self.w._state())
+        step = self.w._hold_step() or switch_decide.decide(self.w._state())
         self.w._note(step)
         if between is not None:
             between()
