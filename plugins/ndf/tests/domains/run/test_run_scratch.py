@@ -52,6 +52,20 @@ def _written(folder: Path) -> Optional[Path]:
     return next((a for a in _areas(folder) if a.is_dir() and any(a.iterdir())), None)
 
 
+def _child_records(folder: Path) -> list[Path]:
+    return list(children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}"))
+
+
+def _running_child(folder: Path) -> tuple[Optional[Path], int]:
+    """子が書き始めた一時領域と子の pid。
+
+    子の記録は子を起動した後に書くので、子が一時領域に書き始めた時点では記録がまだ無いことがある。両方が揃うまで待つ。
+    """
+    _wait_for(lambda: _written(folder) is not None and len(_child_records(folder)) == 1)
+    [record] = _child_records(folder)
+    return _written(folder), json.loads(record.read_text())["pid"]
+
+
 @pytest.fixture
 def dead_run(tmp_path: Path) -> Iterator[tuple[Path, Path, int]]:
     """工程の途中で本体が SIGKILL で落ち、Issue 7 の子が書き続けている記録の保存先・一時領域・子の pid。"""
@@ -59,10 +73,7 @@ def dead_run(tmp_path: Path) -> Iterator[tuple[Path, Path, int]]:
     folder.mkdir()
     body = _start_body(folder)
     try:
-        _wait_for(lambda: _written(folder) is not None)
-        area = _written(folder)
-        [record] = children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")
-        child = json.loads(record.read_text())["pid"]
+        area, child = _running_child(folder)
     finally:
         body.kill()
         body.wait(timeout=30)
@@ -118,10 +129,7 @@ def test_SIGTERM_で終わる本体は一時領域を消してから終わる(tm
     folder = tmp_path / "run"
     folder.mkdir()
     body = _start_body(folder)
-    _wait_for(lambda: _written(folder) is not None)
-    area = _written(folder)
-    [record] = children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")
-    child = json.loads(record.read_text())["pid"]
+    area, child = _running_child(folder)
     body.terminate()
     assert body.wait(timeout=30) == -signal.SIGTERM
     assert area is not None and not area.exists() and _areas(folder) == []
