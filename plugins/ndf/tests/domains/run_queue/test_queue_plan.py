@@ -53,6 +53,8 @@ class Fake:
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
         self.setup: Optional[bool] = False  # デフォルトブランチの落ちたジョブを準備のステップだけの失敗として流し直すか（#6660）
         self.settled = True  # デフォルトブランチのチェックがすべて終わったか
+        self.low_disk: Optional[str] = None  # ディスクの空きの不足の理由（#6751）
+        self.kept_trees: Optional[list[dict[str, Any]]] = None  # 片付けで消せなかった作業場所（#6751）
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.with_children: set[int] = set()  # 子の Issue を持つ Issue
@@ -88,6 +90,12 @@ class Fake:
     def debt_timing(self, main: str) -> debt_patrol.Timing:
         """巡回で負債を測らない。"""
         return debt_patrol.Timing(0, 0.0)
+
+    def disk_low(self, main: str) -> Optional[str]:
+        return self.low_disk  # 空きが下限を下回っていれば理由（#6751）
+
+    def tidy(self, main: str) -> Optional[list[dict[str, Any]]]:
+        return self.kept_trees  # 片付けで消せなかった閉じた Issue の作業場所（None なら間隔の中。#6751）
 
     def auth(self, main: str) -> dict[str, str]:
         return dict(self.expired)

@@ -3,10 +3,12 @@
 人も AI も消す時期を選ばずに済むよう、マージの後のクリーンアップ（`merged`）と退避先の回収（`trash`）を 1 つにまとめる。
 
 1. ローカルブランチの head の PR を GitHub から 1 回のクエリで読み、消すかを決める（`sweep_decide.verdict`）。
+   PR の無い `ndf run` のブランチ（`run/<番号>`）は Issue の状態も 1 回のクエリで読み、閉じていれば消す（#6751）。
    メインディレクトリが checkout しているブランチ・リモートの既定ブランチ・今の位置の worktree のブランチは見ない。
    実行中の `ndf run` のブランチは、同じ名前のマージ済みの PR があっても残す（呼び手が渡す `in_use`。#5981）。
    ブランチ戦略の設定が読めれば、ベースブランチ・本番ブランチと、本番に含まれる前のスプリントブランチも残す（`merged.keep_reason`）
-2. どこにも push していないコミット（リモートのどの参照にも PR の head にも含まれないもの）があれば、消さずに結果で知らせる
+2. どこにも push していないコミット（リモートのどの参照にも PR の head にも含まれないもの）があれば、消さずに結果で知らせる。
+   消すと決めた `ndf run` のブランチを残したときは、項目に Issue の番号（`issue`）を添える（`kept_issue_items`。#6751）
 3. ブランチを checkout した worktree を外す（`merged.remove_worktree`。未コミットの変更があれば残して知らせる・locked は残す・
    追跡していないファイルは退避先へ移し、作り直せる生成物は捨てる）。外せたらブランチを消す（push 済みを確かめたので `-D`。
    結果の `restore` が戻し方）
@@ -24,7 +26,7 @@ import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Optional, Protocol
+from typing import Any, Callable, Iterable, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import Pull
@@ -37,6 +39,8 @@ BRANCH, REMOTE, TRASH, CROSS_LOGS = "branch", "remote_branch", "trash", "cross_l
 # cross-review の作業の名前（worktree と記録のフォルダ `<名前>-logs` の名前。保存先は `cross-work`）
 REVIEW_NAME = "review-pr-{number}"
 REVIEW_LOGS = re.compile(r"review-pr-(\d+)-logs")
+# `ndf run` が Issue ごとに作る作業ブランチ（`run.steps.prepare`）
+ISSUE_BRANCH = re.compile(r"run/(\d+)")
 
 
 class PullReader(Protocol):
@@ -45,6 +49,8 @@ class PullReader(Protocol):
     def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]: ...
 
     def pulls(self, numbers: Iterable[int]) -> dict[int, Optional[Pull]]: ...
+
+    def nodes(self, numbers: Iterable[int], node: str, fields: str) -> dict[int, dict]: ...
 
 
 def review_name(number: int) -> str:
@@ -108,16 +114,36 @@ def _drop_remote(main: Git, remote: str, branch: str, pull: Pull, rec: merged.Re
     rec.add(REMOTE, branch, outcomes.DELETED, restore=f"PR #{pull.number} の Restore branch")
 
 
+def issue_of(branch: str) -> Optional[int]:
+    """`ndf run` の作業ブランチ `branch` の Issue の番号。ほかのブランチは None。"""
+    found = ISSUE_BRANCH.fullmatch(branch)
+    return int(found[1]) if found else None
+
+
+def closed_on_github(hub: PullReader) -> Callable[[Iterable[int]], set[int]]:
+    """GitHub の Issue のうち閉じた番号を返す関数。読めない番号（Issue でない・無い）は閉じたとみなさない。"""
+    return lambda numbers: {n for n, node in hub.nodes(numbers, "issue", "state").items() if node.get("state") == "CLOSED"}
+
+
 def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, remote: str, rec: merged.Record) -> None:
+    trees = [w for w in main.worktrees() if w.branch == branch]
+    issue = {"issue": n, "worktrees": [str(w.path) for w in trees]} if (n := issue_of(branch)) is not None else {}
     left = _unpushed(main, branch, pulls)
     if left:
-        rec.add(BRANCH, branch, outcomes.KEPT, f"どこにも push していないコミットが {left} 件ある")
+        rec.add(BRANCH, branch, outcomes.KEPT, f"どこにも push していないコミットが {left} 件ある", **issue)
         return
     merge = next((p.merge_sha for p in pulls if p.merged and p.merge_sha), "")
-    trees = [w for w in main.worktrees() if w.branch == branch]
+    start = len(rec.items)
     removed = [merged.remove_worktree(main, w, rec, merge) for w in trees]
     if not all(removed):
-        rec.add(BRANCH, branch, outcomes.KEPT, "worktree を外せなかったため残す")
+        why = "・".join(i["reason"] for i in rec.items[start:] if i["result"] == outcomes.KEPT and i.get("reason"))
+        rec.add(
+            BRANCH,
+            branch,
+            outcomes.KEPT,
+            f"worktree を外せなかったため残す（{why}）" if why else "worktree を外せなかったため残す",
+            **issue,
+        )
         return
     if _delete_pushed(main, branch, rec) and verdict == sweep_decide.CLOSED:
         _drop_remote(main, remote, branch, pulls[0], rec)
@@ -146,9 +172,15 @@ def _drop_review_logs(main_dir: Path, hub: PullReader, rec: merged.Record) -> No
 
 
 def sweep(
-    main_dir: Path, hub: PullReader, in_use: Callable[[str], bool], cwd: Optional[Path] = None, now: Optional[datetime] = None
+    main_dir: Path,
+    hub: PullReader,
+    in_use: Callable[[str], bool],
+    cwd: Optional[Path] = None,
+    now: Optional[datetime] = None,
+    closed: Optional[Callable[[Iterable[int]], set[int]]] = None,
 ) -> merged.Record:
     """片付けを行い、記録を返す。`items` の `kept` は、消さずに知らせるもの。
+    `closed` は渡した Issue の番号のうち閉じたものを返す（Issue の管理先。無ければ GitHub の Issue を読む）。
 
     `in_use` はブランチを実行中の `ndf run` が使っているか（`run.report.branch_in_use`）。途中で始まった実行も見るよう、消す直前に呼ぶ。"""
     main = Git(main_dir)
@@ -159,9 +191,12 @@ def sweep(
         skip = _protected(main, main_dir, cwd if cwd is not None else main_dir, remote)
         names = [b for b in main.run("for-each-ref", "--format=%(refname:short)", "refs/heads").split() if b not in skip]
         found = hub.pulls_by_head(names) if names else {}
+        bare = [n for b in names if not found[b] and (n := issue_of(b)) is not None]
+        shut = (closed or closed_on_github(hub))(bare) if bare else set()
         for branch in names:
             pulls = [p for p in found[branch] if not p.cross_repository]
-            verdict = sweep_decide.verdict([sweep_decide.PullState(p.state, p.merged, p.closed_at) for p in pulls], when)
+            states = [sweep_decide.PullState(p.state, p.merged, p.closed_at) for p in pulls]
+            verdict = sweep_decide.verdict(states, when, issue_of(branch) in shut)
             if verdict not in sweep_decide.REMOVES or in_use(branch):
                 continue
             keep = merged.keep_reason(main, main_dir, branch, strategy, remote) if strategy is not None else None
@@ -174,6 +209,11 @@ def sweep(
             rec.add(TRASH, name, outcomes.REMOVED, f"退避元のブランチが {ref} に入った")
         _drop_review_logs(main_dir, hub, rec)
     return rec
+
+
+def kept_issue_items(rec: merged.Record) -> list[dict[str, Any]]:
+    """消すと決めたが、未コミットの変更・push していないコミットなどで残した `ndf run` の作業ブランチの項目（`issue` を持つ）。"""
+    return [i for i in rec.items if i["kind"] == BRANCH and i["result"] == outcomes.KEPT and "issue" in i]
 
 
 def kept_notes(rec: merged.Record) -> list[str]:

@@ -66,6 +66,7 @@ from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
     DISCOVER_RANKS,
+    DISK,
     NEWER_VERSION,
     ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
     PATROL,
@@ -311,8 +312,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         entry[priority.RANK], allowed = world.rank(main), world.scope(main)
         if entry.get(SCOPE) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             entry[SCOPE], entry[INSIDE] = allowed, []
-        before = list(entry["running"])
+        before, escalated = list(entry["running"]), escalated_rows(entry)
         happened[main] = observe_repo(world, main, entry, pause)
+        events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
         stocktake.observe(world, state, main, entry)
         happened[main] += debt_patrol.observe_debt(
             world, state, main, entry, pause is not None
@@ -387,6 +389,8 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
+        if DISK in seen:
+            state["repos"][main][DISK] = seen[DISK]
         entry = state["repos"][main]
         waiting = (
             release_state(entry) == WAITING and on_github.KEY not in entry[RELEASE_RUN]["approval"]

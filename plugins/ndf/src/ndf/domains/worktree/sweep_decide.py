@@ -2,7 +2,8 @@
 
 - PR がマージされた: 消す（`MERGED`）
 - PR がマージされずに閉じた: 閉じて `GRACE` たったら消す（`CLOSED`）。それより前は残す（`RECENT`）
-- 開いた PR がある・PR が無い・閉じた時刻が読めない: 残す
+- PR が無く、ブランチの Issue（`ndf run` の `run/<番号>`）が閉じた: 消す（`ISSUE_CLOSED`。#6751）
+- 開いた PR がある・PR が無い（Issue が開いている・Issue のブランチでない）・閉じた時刻が読めない: 残す
 
 消すと決めても、未コミットの変更か、どこにも push していないコミットがあれば消さない（呼び手が git で確かめる）。
 """
@@ -20,7 +21,8 @@ GRACE = timedelta(days=14)
 # 消す
 MERGED = "pr_merged"
 CLOSED = "pr_closed_long_ago"
-REMOVES = frozenset({MERGED, CLOSED})
+ISSUE_CLOSED = "issue_closed_without_pr"
+REMOVES = frozenset({MERGED, CLOSED, ISSUE_CLOSED})
 # 残す（開いた PR・PR が無いは片付けの判断と同じ語）
 OPEN = KEEP_OPEN
 NO_PR = KEEP_NO_PR
@@ -43,10 +45,11 @@ def _closed_time(text: str) -> datetime | None:
         return None
 
 
-def verdict(pulls: Sequence[PullState], now: datetime) -> str:
-    """消す理由（`REMOVES` のどれか）か、残す理由の 1 語。`pulls` は同じ head のこのリポジトリの PR（新しい順）。"""
+def verdict(pulls: Sequence[PullState], now: datetime, issue_closed: bool = False) -> str:
+    """消す理由（`REMOVES` のどれか）か、残す理由の 1 語。`pulls` は同じ head のこのリポジトリの PR（新しい順）。
+    `issue_closed` はブランチの Issue が閉じたか（Issue のブランチでない・読めなければ偽）。"""
     if not pulls:
-        return NO_PR
+        return ISSUE_CLOSED if issue_closed else NO_PR
     if any(p.state == "open" for p in pulls):
         return OPEN
     if any(p.merged for p in pulls):

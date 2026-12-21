@@ -189,6 +189,7 @@ def _disk_has_room(monkeypatch: pytest.MonkeyPatch) -> None:
 
     usage = namedtuple("usage", "total used free")
     monkeypatch.setattr(disk_space, "disk_usage", lambda path: usage(1000 * 2**30, 0, 1000 * 2**30))
+    monkeypatch.delenv("NDF_HOST_DISK_FILE", raising=False)  # nd ランタイムが渡す PC 本体の空きも、テストを流すマシンの値を読まない
 
 
 @pytest.fixture(autouse=True)

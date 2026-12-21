@@ -195,17 +195,19 @@ def test_一時領域のパスは_UNIX_ドメインソケットを作れる長�
     assert not area.exists()
 
 
-def test_AI_にも一時領域を渡す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_AI_にも一時領域とコンテナにラベルを付ける_docker_の差し込みを渡す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = []
 
     def fake_call(args, prompt, seconds, cwd, options):
-        seen.append({k: options.env[k] for k in scratch.NAMES})
+        seen.append({k: options.env[k] for k in (*scratch.NAMES, "PATH")})
         return claude.ClaudeReply(True, {"findings": []}, "", 0.1)
 
     monkeypatch.setattr(claude, "call_claude", fake_call)
     with children.owned_by_issue(tmp_path / "run", 7):
         Outside(tmp_path, "o/r", "Read").review("p", tmp_path, {"seconds": 1}, "workflow/run/review.schema.json")
         assert seen == [children.scratch_env()]
+        shim = Path(seen[0]["TMPDIR"]) / "bin"
+        assert seen[0]["PATH"].startswith(f"{shim}{os.pathsep}") and (shim / "docker").is_file()  # #6751
     assert children.scratch_env() == {}
 
 

@@ -51,7 +51,7 @@ from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, holds, judge_materials, ndf_bug,
     open_list, pause, queue_order, release_run,
-    run_progress, start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
+    run_progress, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger, verifications, verify_plan, verify_results, verify_run,
     verify_usage,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
@@ -194,6 +194,7 @@ class World(debt_world.DebtPatrolOps):
         self._sync_said: dict[str, Optional[str]] = {}
         # リポジトリごとの、負債の測りの契機に数えたマージの数（起点の時刻とベースブランチの先頭が同じ間は読み直さない。#6685）
         self._merged: dict[str, tuple[str, str, int]] = {}
+        self._tidy = tidy_world.Tidier()  # 作業場所とコンテナの片付けの間隔（#6751）
 
     def _git(self, main: str) -> git.Git:
         return git.Git(Path(main))
@@ -236,8 +237,11 @@ class World(debt_world.DebtPatrolOps):
     def auth(self, main: str) -> dict[str, str]:
         return account_state.auth_problems(lambda: self._hub(main), Path(main), self.account)
 
-    def usage(self) -> list[dict[str, Any]]:
-        return account_state.account_usages()
+    usage = staticmethod(account_state.account_usages)
+    disk_low = staticmethod(tidy_world.disk_low)  # 空きが下限を下回ったときの理由（#6751）
+
+    def tidy(self, main: str) -> Optional[list[dict[str, Any]]]:
+        return self._tidy(main, lambda: self._hub(main), lambda: self._issues(main))
 
     def _base(self, main: str) -> base_span.Base:
         return base_span.refresh_base(self._git(main))
@@ -378,8 +382,7 @@ class World(debt_world.DebtPatrolOps):
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。コンテナの中なら、`/tmp` に残った
         終わった会話の作業用フォルダと直に作られたものも片付ける（#6754）。"""
-        folder = self._run_folder(main)
-        children.sweep_scratch(folder)
+        children.sweep_scratch(folder := self._run_folder(main))
         tmp_sweep.sweep_due(folder)
 
     def newer_version(self, main: str, numbers: Sequence[int]) -> Optional[dict[str, Any]]:

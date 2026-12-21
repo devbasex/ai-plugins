@@ -24,14 +24,19 @@ def _idle(branch: str) -> bool:
 
 
 class FakeHub:
-    def __init__(self, by_head: dict[str, list[Pull]], by_number: Optional[dict[int, Pull]] = None) -> None:
-        self.by_head, self.by_number = by_head, by_number or {}
+    def __init__(
+        self, by_head: dict[str, list[Pull]], by_number: Optional[dict[int, Pull]] = None, issues: Optional[dict[int, str]] = None
+    ) -> None:
+        self.by_head, self.by_number, self.issues = by_head, by_number or {}, issues or {}
 
     def pulls_by_head(self, branches: Iterable[str]) -> dict[str, list[Pull]]:
         return {b: self.by_head[b] if b in self.by_head else [] for b in branches}
 
     def pulls(self, numbers: Iterable[int]) -> dict[int, Optional[Pull]]:
         return {n: self.by_number.get(n) for n in numbers}
+
+    def nodes(self, numbers: Iterable[int], node: str, fields: str) -> dict[int, dict]:
+        return {n: {"state": self.issues[n]} if n in self.issues else {} for n in numbers}
 
 
 def _pushed(main_repo: Path, run_git: Callable, branch: str) -> tuple[Path, str]:
@@ -127,3 +132,28 @@ def test_閉じた_PR_の_cross_review_の記録を消し_開いている_PR_の
 
     assert [n for n, f in folders.items() if f.exists()] == [9, 10]  # 開いている PR と、読めない番号の分は残す
     assert sorted(i["name"] for i in rec.items if i["kind"] == sweep.CROSS_LOGS) == ["review-pr-7-logs", "review-pr-8-logs"]
+
+
+def test_Issue_が閉じて_PR_の無い作業場所を消し_未保存の変更があれば_Issue_を添えて残す(main_repo: Path, run_git: Callable) -> None:
+    """PR の無い `run/<番号>` は、Issue が閉じていて未コミットの変更も未 push のコミットも無ければ消す（#6751）。"""
+    clean = create.create(main_repo, "run/7").path
+    still_open = create.create(main_repo, "run/8").path
+    dirty = create.create(main_repo, "run/9").path
+    (dirty / "README.md").write_text("changed", encoding="utf-8")
+    run_git(dirty, "add", "README.md")
+    local = create.create(main_repo, "run/10").path
+    (local / "more.txt").write_text("y", encoding="utf-8")
+    run_git(local, "add", "-A")
+    run_git(local, "commit", "-q", "-m", "push していない")
+    unknown = create.create(main_repo, "feat/no-pr").path
+    hub = FakeHub({}, issues={7: "CLOSED", 8: "OPEN", 9: "CLOSED", 10: "CLOSED"})
+
+    rec = sweep.sweep(main_repo, hub, _idle, now=NOW)
+
+    branches = run_git(main_repo, "branch", "--list")
+    assert not clean.exists() and "run/7" not in branches
+    assert still_open.exists() and dirty.exists() and local.exists() and unknown.exists()
+    kept = {i["issue"]: i for i in sweep.kept_issue_items(rec)}
+    assert sorted(kept) == [9, 10]  # 開いた Issue と Issue のブランチでないものは知らせない
+    assert "未コミットの変更" in kept[9]["reason"] and kept[9]["worktrees"] == [str(dirty)]
+    assert "push していないコミット" in kept[10]["reason"]
