@@ -48,6 +48,9 @@ RELEASE_ANSWER, RELEASE_MISMATCH = "release_answer", "release_mismatch"
 # 人が「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号 `until`）の項目。人が「出す」と送るか条件が満ちるまで、
 # バージョンを出すかをもう一度問わず、出さない。残していなければ None（#6110）
 RELEASE_STOP = "release_stop"
+# 新しいバージョンが出て取り下げた、バージョンを出すかの質問の項目（挙げたバージョン `next_versions`・出たバージョン `version`・もう一度質問した時刻
+# `reasked_at`）。取り下げた質問への回答を見分ける。無ければ None（#6874）
+RELEASE_WITHDRAWN = "release_withdrawn"
 # 計画のリポジトリの、起動した版上げ（`ndf run --release`）の項目と、その状態: 動いている・版上げの PR の承認を待つ・承認を受けて続きの起動を待つ・
 # 失敗した。完了は計画に残さない（#6010）。ほかのマシンか同じマシンの別のプロセスが版上げを進めていてロックを取れなかった（外れるのを待つ）
 # ものは `BUSY`（#6648）
@@ -145,6 +148,7 @@ def new_entry() -> dict[str, Any]:
     `outside_why` は範囲の外の Issue の番号を、外にある理由（`authors.WHYS`）ごとに分けたもの（#6134）。
     `named` は人が要望で名指しして流すと決めた Issue で、計画が持つ間は範囲の外でも流す（#6134）。
     `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。`release_retry` は一時的な失敗で流し直す版上げ（無ければ None。#6622）。
+    `release_withdrawn` は新しいバージョンが出て取り下げた、バージョンを出すかの質問（無ければ None。#6874）。
     `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
@@ -171,7 +175,7 @@ def new_entry() -> dict[str, Any]:
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
-        RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
+        RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
         RELEASE_RETRY: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,

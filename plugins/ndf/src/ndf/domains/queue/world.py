@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, holds,
-    judge_materials, ndf_bug, open_list, pause, queue_order, release_run, run_progress, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, pause, queue_order, release_ask_world, release_run, run_progress, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import move_issue_first, tend_locks
@@ -175,7 +175,7 @@ def _started_name(key: int) -> str:
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
-class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps):
+class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_world.ReleaseAskOps):
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
     `concurrency` は、上限を設定に書いていないとき（`concurrency.saved_limit` が無い）に同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
