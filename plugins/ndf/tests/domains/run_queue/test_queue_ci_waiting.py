@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import plan, shape, starts
+from ndf.domains.queue import plan, shape, starts, status
 from ndf.domains.queue.world import World
 from ndf.domains.run import queue_slot, record
 
@@ -92,3 +92,32 @@ def test_status_は_スロットを使う実行と_CI_を待つ実行の数を�
     got = _items(tmp_path, monkeypatch, running=[1, 2, 3], ci_waiting=[1, 2])
     assert (got["metrics"]["running"], got["metrics"]["ci_waiting"]) == (1, 2)
     assert "ndf run は 1 件" in got["summary"] and "待つ ndf run は 2 件" in got["summary"]
+
+
+def test_status_の行は_スロットの状態を出し_使っている行の数と内訳が_running_と合う(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """流し直しを待つ続きはスロットを持たず、行の無い棚卸し・課題発見の分は内訳に出る（#6766）。"""
+    over = {
+        "running": [1, 2, 3, 4, 5],
+        "ci_waiting": [1, 2],
+        "slot_wanted": [2],
+        "again": [4],
+        shape.STOCKTAKE_RUN: {"state": "running", "why": "差分"},
+        shape.DISCOVER_RUN: {"state": "running", "at": "2026-12-21T05:00:00+00:00"},
+    }
+    got = _items(tmp_path, monkeypatch, **over)
+    slots = {i["name"]: i["slot"] for i in got["items"] if i["kind"] == "issue" and i["result"] == "running"}
+    assert slots == {"#1": "freed", "#2": "wanted", "#3": "held", "#4": "no_slot", "#5": "held"}
+    by = got["metrics"]["running_by"]
+    assert by == {"run": 2, "verify": 0, "stocktake": 1, "discover": 1}
+    assert by["run"] == sum(s == "held" for s in slots.values())
+    assert sum(by.values()) == got["metrics"]["running"]
+
+
+def test_status_の行は_merge_の工程の中で何をしているかを_ndf_run_の行から出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{"name": "#1", "result": "running", "merge_phase": "resolving_conflict"}, {"name": "#2", "result": "running"}]
+    monkeypatch.setattr(status.report, "progress_rows", lambda _folder, _numbers: rows)
+    got = _items(tmp_path, monkeypatch, running=[1, 2])
+    phases = {i["name"]: i.get("merge_phase") for i in got["items"] if i["kind"] == "issue"}
+    assert phases == {"#1": "resolving_conflict", "#2": None}

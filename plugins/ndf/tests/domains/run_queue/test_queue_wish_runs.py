@@ -57,7 +57,7 @@ def test_流せない_Issue_を頼んだ要望は断りと理由が_wait_の事�
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(status, "stopping_runs", lambda *_args: 0)  # 偽のリポジトリには ndf run の記録が無い
-    monkeypatch.setattr(status, "running_reasons", lambda *_args: {})
+    monkeypatch.setattr(status, "running_facts", lambda *_args: {"reason": {}, "merge_phase": {}})
     world = Fake([answer(), answer(), answer()], concurrency=0)  # 判断の AI はどちらもキューへ入れない
     world.with_children = {4}  # 子の Issue を持つ Issue は ndf run では終えられない
     plan.turn(tmp_path, world, [MAIN])

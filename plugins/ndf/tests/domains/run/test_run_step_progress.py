@@ -163,7 +163,7 @@ def test_一覧の形と大きさは変わらず_工程の経過と出力は_1_�
         for numbers in ((), ("7", "8")):
             items = _status(capsys, *numbers)
             assert [set(i) for i in items] == [
-                {"kind", "name", "result", "mode", "step", "reason", "pr", "usd", "usd_estimated", "usd_metered", "tokens", "started_at", "updated_at"}
+                {"kind", "name", "result", "mode", "step", "reason", "pr", "usd", "usd_estimated", "usd_metered", "tokens", "started_at", "updated_at", "slot"}
             ] * 2  # fmt: skip
             sizes.append(len(json.dumps(items)))
     assert len(set(sizes)) == 1

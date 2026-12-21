@@ -221,7 +221,7 @@ def test_他のマシンの工程と最後に進んだ時刻が_status_に出る
     state = plan.turn(tmp_path / "qb", b, [MAIN])
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
-    monkeypatch.setattr(status, "running_reasons", lambda _main, _entry: {})
+    monkeypatch.setattr(status, "running_facts", lambda _main, _entry: {"reason": {}, "merge_phase": {}})
     (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i["result"] == "locked"]
     assert item["name"] == "#1" and held.lock.progressed_at is not None
     assert item["holder"] == {"machine": "a", "step": "check", "progressed_at": held.lock.progressed_at}

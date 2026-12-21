@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue import priority
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, NAMED, OUTSIDE_WHY, SCOPE
-from ndf.domains.run import flow, halt, report, stops, talks
+from ndf.domains.run import flow, halt, queue_slot, report, stops, talks
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
@@ -326,6 +326,16 @@ def verifying(entry: Mapping[str, Any]) -> int:
 def ci_waiting(state: Mapping[str, Any]) -> int:
     """マージを待つ間スロットを返している `ndf run` の数（#6641）。"""
     return sum(len(e[CI_WAITING]) for e in state["repos"].values() if CI_WAITING in e)  # 前の形の計画の途中の周には項目が無い
+
+
+def run_slot(entry: Mapping[str, Any], number: int) -> str:
+    """流している `ndf run` の Issue `number` のスロットの状態（`queue_slot` の値。#6766）。流し直しを待つ続き（`AGAIN`）は持たず、
+    スロットを返したものは求めているか（`SLOT_WANTED`）で分け、ほかは使っている。計画の前の形で項目の無い `entry` は渡さない（`new_entry` で補う）。"""
+    if number in entry[AGAIN]:
+        return queue_slot.NONE
+    if number in entry[SLOT_WANTED]:
+        return queue_slot.WANTED
+    return queue_slot.FREED if number in entry[CI_WAITING] else queue_slot.HELD
 
 
 def slots_used(state: Mapping[str, Any]) -> int:

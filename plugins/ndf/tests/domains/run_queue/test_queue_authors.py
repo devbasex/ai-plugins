@@ -179,7 +179,7 @@ def test_外の人の_Issue_は判断の_AI_が選んでも流さず閉じず_�
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(status, "stopping_runs", lambda *_args: 0)
-    monkeypatch.setattr(status, "running_reasons", lambda *_args: {})
+    monkeypatch.setattr(status, "running_facts", lambda *_args: {"reason": {}, "merge_phase": {}})
     hub = Hub([row(1, "writer", "MEMBER"), row(4, "outsider", "NONE")])
     world = Public([answer(queue=[4, 1], close=[{"issue": 4, "why": "done", "evidence": "e"}]), answer(queue=[4])], hub)
     state = plan.turn(tmp_path, world, [MAIN])

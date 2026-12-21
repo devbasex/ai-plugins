@@ -8,6 +8,8 @@
 - `wanted`: 取り直すのを待っている。`ndf run` が、マージの前に落ちて AI の工程へ戻るときに書き、`held` になるまで進まない
 
 `ndf supervisor` の外で起動した `ndf run`（環境変数 `NDF_QUEUE_SLOT` が無い）は、スロットを渡す相手がいないので何も待たない。
+進み具合の行（`ndf run --status`・`ndf supervisor --status`）は、流している Issue のスロットの状態を `slot` に出し、状態を書いていない
+（計画の外で起動した）ものと、計画で流し直しを待つ続きはスロットを持たない（`no_slot`）と出す（#6766）。
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ from ndf.domains.run import halt
 ENV = "NDF_QUEUE_SLOT"
 FOLDER = "queue-slots"
 HELD, FREED, WANTED = "held", "freed", "wanted"
+# 進み具合の行の `slot`: スロットを持たない（#6766）
+NONE = "no_slot"
 # 進み具合の行の `waiting` の種類（`order.waiting_text` が読む）
 KIND = "queue_slot"
 # スロットを返す工程の実装の名前と、返したまま行う工程（AI もテストも動かさない）の実装の名前
@@ -44,6 +48,11 @@ def slot_state(folder: Path, number: int) -> Optional[str]:
     """Issue `number` のスロットの状態。書いていなければ None（スロットを使っているとみなす）。"""
     found = read_json(_slot_file(folder, number))
     return None if found is None else str(found["state"])
+
+
+def shown_state(folder: Path, number: int) -> str:
+    """進み具合の行に出す、流している Issue `number` のスロットの状態。書いていなければ持たない（`NONE`。#6766）。"""
+    return slot_state(folder, number) or NONE
 
 
 def hold_slot(folder: Path, number: int) -> None:
