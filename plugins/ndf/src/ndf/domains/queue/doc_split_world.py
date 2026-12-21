@@ -131,6 +131,27 @@ def _glossary_at(git: Git, head: str, paths: frozenset[str]) -> Optional[gd.Layo
     return glossary.layout_from_settings(json.loads(git.run("show", f"{head}:{where}"))) if where in paths else None
 
 
+def _tree_at(git: Git, head: str, project: Any, exclude: list[str]) -> _Tree:
+    """`head` のコミットと、その設定 `project` から、判定に使う値を読む。"""
+    paths = frozenset(git_untracked.tracked_files(git, head))
+    made = [p for row in json_pointer.value_of(project, regenerate.REGENERATE, []) for p in row["paths"]]
+    mode = json_pointer.value_of(project, doc_parts.SETTING)
+    return _Tree(git, head, paths, exclude, made, mode or doc_parts.UNTRACKED, _glossary_at(git, head, paths))
+
+
+def _hot_docs(tree: _Tree, pulls: Counter[str], conflicts: Counter[str]) -> list[str]:
+    """基準（`queue.doc-split`）より多くの PR が変えたか、多くの Issue で衝突した文書と用語集の元データ。変えた PR の多い順。"""
+    often, clashed = limits.value(POLICY, "pulls"), limits.value(POLICY, "conflicts")
+    source = None if tree.words is None else tree.words.source
+    hot = [p for p in tree.paths if (p.endswith(".md") or p == source) and (pulls[p] >= often or conflicts[p] >= clashed)]
+    return sorted(hot, key=lambda p: (-pulls[p], -conflicts[p], p))
+
+
+def _has_parts(path: str) -> bool:
+    """`path` が断片の保存先（`docs/<対象>/fragments/`）のファイルか。"""
+    return path.startswith(f"{doc_parts.ROOT}/") and path.split("/")[2:3] == [doc_parts.PARTS]
+
+
 def look_docs(main: Path, base: str, head: str, records: Mapping[int, Mapping[str, Any]]) -> SplitLook:
     """ベースブランチ `base` の先頭 `head` で、断片へ切り替える文書を選ぶ。`records` は `ndf run` の記録。設定の形が違えば `ContractError`。"""
     project = destination.project_at(main, head)
@@ -139,30 +160,16 @@ def look_docs(main: Path, base: str, head: str, records: Mapping[int, Mapping[st
     if "enabled" in setting and not setting["enabled"]:
         return SplitLook(base, True, [], [], None, False)
     git, seconds = Git(main), limits.seconds(POLICY)
-    paths = frozenset(git_untracked.tracked_files(git, head))
-    mode = json_pointer.value_of(project, doc_parts.SETTING)
-    made = [p for row in json_pointer.value_of(project, regenerate.REGENERATE, []) for p in row["paths"]]
-    tree = _Tree(
-        git,
-        head,
-        paths,
-        setting["exclude"] if "exclude" in setting else [],
-        made,
-        mode or doc_parts.UNTRACKED,
-        _glossary_at(git, head, paths),
-    )
+    tree = _tree_at(git, head, project, setting["exclude"] if "exclude" in setting else [])
     pulls, conflicts = pull_counts(git, head, seconds), conflict_counts(records, seconds)
-    often, clashed = limits.value(POLICY, "pulls"), limits.value(POLICY, "conflicts")
-    source = None if tree.words is None else tree.words.source
-    hot = [p for p in paths if (p.endswith(".md") or p == source) and (pulls[p] >= often or conflicts[p] >= clashed)]
-    found = [(p, *_split_way(tree, p)) for p in sorted(hot, key=lambda p: (-pulls[p], -conflicts[p], p))]
-    split_before = any("/".join(p.split("/")[2:3]) == doc_parts.PARTS and p.startswith(f"{doc_parts.ROOT}/") for p in paths)
+    found = [(p, *_split_way(tree, p)) for p in _hot_docs(tree, pulls, conflicts)]
+    chosen = json_pointer.value_of(project, doc_parts.SETTING) is not None or any(map(_has_parts, tree.paths))
     return SplitLook(
         base,
         False,
         [SplitTarget(p, pulls[p], conflicts[p], how) for p, how, _why in found if how],
         [(p, why) for p, how, why in found if not how],
-        tree.mode if mode is not None or split_before else None,
+        tree.mode if chosen else None,
         "release" in json_pointer.value_of(project, f"/{branch_strategy.SECTION}", {}),
     )
 
