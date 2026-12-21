@@ -106,7 +106,7 @@ def test_critical_が残ればマージせずに止まり_再実行でも消え�
     outside.picks, outside.findings = ["review"], [[_finding("critical")]] * 3
     data = drive(repo, outside)
     assert (data["status"], data["step"]) == ("stopped", "review")
-    assert "critical の抜け" in data["reason"] and "features.risk_review" in data["reason"]
+    assert "critical の抜け" in data["reason"]
     data = drive(repo, outside)
     assert (data["status"], data["reviews"]) == ("stopped", 3) and "pr" not in outside.calls
     data = drive(repo, outside)  # 人が直した後
@@ -157,14 +157,6 @@ def test_レビューしないと決めた後に_CI_の直しで中身が変わ�
     data = drive(repo, outside)
     assert (data["status"], data["reviews"], len(outside.triaged)) == ("done", 1, 2)
     assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "review", "merge", "close"]
-
-
-def test_フラグが_Off_なら見分けもレビューもせず_PR_に理由を書く(repo: Path) -> None:
-    _settings(repo, features={"risk_review": False}, run={"review_paths": ["*"]})
-    outside = Fake(repo)
-    data = drive(repo, outside)
-    assert (data["status"], data["reviews"], outside.triaged) == ("done", 0, [])
-    assert "Review: していない（フィーチャートグル features.risk_review が Off）" in outside.bodies[0]
 
 
 def test_承認の材料から_レビューの有無と理由と指摘が読める(repo: Path) -> None:

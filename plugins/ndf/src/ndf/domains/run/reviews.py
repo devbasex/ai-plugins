@@ -101,8 +101,7 @@ def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, A
     if grave:
         raise Failed(
             f"{here} 回レビューしても {'・'.join(step['reread'])} の指摘が {len(grave)} 件残ったので、マージせずに止まる。"
-            f"作業場所で直してもう一度実行すると読み直す。指摘が見当違いなら、フィーチャートグル features.{need_review.FEATURE} を "
-            f"Off にして実行すると、指摘を PR に残して進む:\n{_finding_lines(grave)}"
+            f"作業場所で直してもう一度実行すると読み直す:\n{_finding_lines(grave)}"
         )
     job.save(review_done=True)
     if not must:
