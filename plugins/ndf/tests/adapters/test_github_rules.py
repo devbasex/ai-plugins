@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import httpx
 
-from ndf.adapters import github_rules
 from ndf.adapters.github_rules import NO_RULES, RuleFacts, merge_facts
 
 from ._github_helpers import RouteServer, hub, offline_client
@@ -166,32 +165,3 @@ def test_rule_refusal_stops_what_github_does_not_enforce() -> None:
     assert "含まない" in (merge_method.rule_refusal("strict", "merge", method_facts_of([], False), None) or "")
     other = {"type": "pull_request", "parameters": {}}
     assert "最新のマージ" in (merge_method.rule_refusal("strict", "merge", method_facts_of([other], False), True) or "")
-
-
-# --- ルールセットのパターンとコメントの編集の情報（#5099） ----------------------------------------------------------------
-
-
-def test_5099_comments_since_asks_github_to_narrow_by_the_time() -> None:
-    """一覧の絞り込みは GitHub に任せる（`since` を付けて読む）。時刻が無ければ付けない。"""
-    rows = [{"id": 11, "node_id": "IC_11", "body": "b"}]
-    server = RouteServer({("GET", f"/repos/{REPO}/issues/7/comments"): [httpx.Response(200, json=rows)] * 2})
-    assert github_rules.comments_since(hub(REPO, server), 7, "2026-12-02T00:00:00Z") == rows
-    assert server.sent("GET")[0].url.params["since"] == "2026-12-02T00:00:00Z"
-    github_rules.comments_since(hub(REPO, server), 7)
-    assert "since" not in server.sent("GET")[1].url.params
-
-
-def test_5099_comment_edits_of_reads_the_edit_fields_by_node_id_and_drops_comments_without_them() -> None:
-    node = {
-        "comment_id": 11, "body": "b", "url": "u", "last_edited_at": None, "includes_created_edit": False,
-        "created_at": "2026-12-02T00:00:00Z", "author": {"login": "alice", "databaseId": 5},
-    }  # fmt: skip
-    no_created = {**node, "comment_id": 12, "created_at": None}
-    no_edit = {k: v for k, v in node.items() if k != "last_edited_at"} | {"comment_id": 13}
-    server = RouteServer({("POST", "/graphql"): [httpx.Response(200, json={"data": {"nodes": [node, no_created, no_edit]}})]})
-    got = github_rules.comment_edits_of(hub(REPO, server), [{"node_id": f"IC_{n}"} for n in (11, 12, 13)])
-    assert [c["comment_id"] for c in got] == [11, 12]
-    assert got[0] == dict(zip(github_rules.EDIT_KEYS, (11, "alice", 5, "b", "u", None, False, "2026-12-02T00:00:00Z")))
-    assert got[1]["created_at"] is None
-    assert b"IC_11" in server.sent("POST")[0].content and len(server.sent("POST")) == 1
-    assert github_rules.comment_edits_of(hub(REPO, server), []) == [] and len(server.sent("POST")) == 1

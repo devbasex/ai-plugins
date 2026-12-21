@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from ndf.adapters import github_merge, github_rules
+from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
 
@@ -333,8 +333,6 @@ class ReleaseHub(MergeHub):
 
     # コメントを読むたび（`comments` と `since` 付きの読み取り）に呼ぶ関数（読み取りの失敗や割り込みの書き込みを作る）
     on_comments: Optional[Callable[["ReleaseHub", str], None]] = None
-    # 編集の情報を返さないコメントの ID
-    edit_unknown: set[int] = field(default_factory=set)
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         if path.startswith(f"/repos/{self.repo}/branches/"):
@@ -353,34 +351,13 @@ class ReleaseHub(MergeHub):
         return super().comments(number)
 
     def pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
-        """`since` 付きのコメントの読み取り（`github_rules.comments_since`）の応答。"""
+        """`since` 付きのコメントの読み取りの応答。"""
         self.calls.append("comments_since")
         if self.on_comments is not None:
             self.on_comments(self, "comments_since")
         since = str((query or {}).get("since", ""))
         found = self.comments_of.get(int(path.split("/")[-2]), [])
         return [_rest_comment(c) for c in found if c.created_at >= since]
-
-    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        if query != github_rules.COMMENT_EDIT_NODES:
-            return super().graphql(query, variables)
-        self.calls.append("comment_edits")
-        known = {c.node_id: c for found in self.comments_of.values() for c in found if c.comment_id not in self.edit_unknown}
-        return {
-            "nodes": [
-                {
-                    "comment_id": c.comment_id,
-                    "body": c.body,
-                    "url": c.url,
-                    "last_edited_at": c.created_at if c.edited else None,
-                    "includes_created_edit": False,
-                    "created_at": c.created_at,
-                    "author": {"login": c.author, "databaseId": c.author_id},
-                }
-                for c in (known.get(i) for i in variables["ids"])
-                if c is not None
-            ]  # fmt: skip
-        }
 
 
 def _rest_comment(c: Authored) -> dict[str, Any]:
