@@ -19,7 +19,7 @@ from ndf import process_start
 from ndf.adapters import git as git_adapter
 from ndf.contracts import result
 from ndf.domains.queue import own_locks, run_progress
-from ndf.domains.run import claims, flow, lock, order, pulse, record, report
+from ndf.domains.run import claims, flow, lock, order, pulse, record, report, upgrade
 from ndf.domains.run.outside import Answer, Behind, Failed
 from ndf.domains.run.spend import Spend
 
@@ -266,6 +266,60 @@ def test_再実行した_PR_は列の最後に付き直す(tmp_path: Path) -> No
     job.save(hold={"pid": DEAD, "files": ["a.txt"], "since": old})
     order.claim_turn(job, ["a.txt"])
     assert job.data["hold"]["since"] > old
+
+
+def test_新しいバージョンへの切り替えで起動し直した実行は_マージの順番の始めの時刻を保つ(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """CI の失敗を直す前の境目で新しいバージョンへ切り替わり、別のプロセスとして起動し直しても列の位置を保つ（#6772）。"""
+    newer = upgrade.Newer("12.0.1", "12.0.2", tmp_path / "12.0.2/bin/ndf")
+    checks = iter([None] * 7 + [newer])  # merge の工程で CI が落ち、直す工程へ移る前に上がる
+    monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: next(checks, None))
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI の e2e が落ちた", "ログ")]
+    stopped = drive(repo, outside)
+    assert (stopped["status"], stopped["relaunch"]["to"]) == ("stopped", "12.0.2")
+    folder = repo / ".ndf/run"
+    _put(folder, 7, hold={**stopped["hold"], "pid": DEAD})  # 起動し直した新しいプロセスから見ると、押さえは別のプロセスのもの
+    monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: None)
+    since: list[str] = []
+    again = Fake(repo)
+    real_merge = again.merge
+
+    def merge(pr: int, *args: object, **kw: object) -> None:
+        since.append(record.read(folder, 7)["hold"]["since"])
+        real_merge(pr, *args, **kw)  # type: ignore[arg-type]
+
+    again.merge = merge  # type: ignore[method-assign]
+    assert drive(repo, again)["status"] == "done"
+    assert since == [stopped["hold"]["since"]]
+
+
+def test_起動し直す間に重なる後の_PR_がマージを始めていれば_始めの時刻が早くてもその後にマージする(tmp_path: Path) -> None:
+    """起動し直す間は押さえが効かず、後の PR が順番を待ち終えることがある。両方が同時にマージへ進まない（#6772）。"""
+    old, later = "2026-12-13T00:00:00+00:00", "2026-12-13T01:00:00+00:00"
+    _record(tmp_path, 8, ["a.txt"], since=later)
+    job = _job(tmp_path)
+    job.save(hold={"pid": DEAD, "files": ["a.txt"], "since": old, flow.RELAUNCHED: True})
+    order.claim_turn(job, ["a.txt"])
+    assert job.data["hold"]["since"] == old
+    assert order.ahead(job, ["a.txt"]) == []  # 後の PR がまだマージを始めていなければ、先に押さえた方が先
+    _put(tmp_path, 7, status="running", hold=job.data["hold"])
+    assert order.ahead(_job(tmp_path, 8), ["a.txt"]) == [7]
+    landing = _job(tmp_path, 8)
+    order.start_landing(landing)
+    flow.keep(landing)
+    assert order.ahead(job, ["a.txt"]) == [8]  # マージを始めた後の PR を待つ
+
+
+def test_起動し直した実行がロックへ書く押さえも同じ始めの時刻を保つ(repo: Path, tmp_path: Path) -> None:
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(tmp_path / "b"))
+    ga, gb = git_adapter.Git(repo), git_adapter.Git(tmp_path / "b")
+    a = _on_machine(tmp_path / "ra", ga, 8, "a")
+    old = "2026-12-13T00:00:00+00:00"
+    a.save(hold={"pid": DEAD, "files": ["a.txt"], "since": old, flow.RELAUNCHED: True})
+    order.claim_turn(a, ["a.txt"])
+    assert lock.read_turns(gb, "origin")[8].turn == {"since": old, "files": ["a.txt"]}
 
 
 def test_マージで作り直すファイルは重なりに数えない(repo: Path) -> None:

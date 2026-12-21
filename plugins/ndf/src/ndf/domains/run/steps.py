@@ -457,6 +457,7 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
         order.claim_turn(job, files)
         order.wait_turn(job, files, step["seconds"], step["interval"])
         order.wait_base(job, step["interval"])
+        order.start_landing(job)
         try:
             body = claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
             claims.hold_for_design(job, body)  # 設計の承認の前に作りを入れない（#6551）
