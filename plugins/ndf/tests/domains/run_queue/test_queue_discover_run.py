@@ -14,7 +14,7 @@ import httpx
 import pytest
 from ndf.adapters import github
 from ndf.domains.queue import discover_run as dr
-from ndf.domains.run import discovered, report
+from ndf.domains.run import criteria_marks, discovered, remeasure, report
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.spend import Spend
 
@@ -31,6 +31,8 @@ def cand(title: str = "CI の lint が毎回依存を入れ直す", **more: Any)
         "axes": {"U": "開発者", "I": "CI だけ", "A": "無し", "S": "変わらない"},
         "key": title,
         "security": False,
+        "improvement": False,
+        "remeasure": None,
     }
     return {**base, **more}
 
@@ -258,6 +260,57 @@ def test_covers_の無いリポジトリでは場所が根の直下のディレ�
     assert outside.places() == [".", "docs", "src"]
     assert outside.changed("src", None) == ["src/app.py"]
     assert outside.changed("src", outside.head()) == []  # 調べたコミットから差分が無い
+
+
+# --- 改善の測り直し（#6713） ----------------------------------
+
+FASTER = {
+    "metric": "ndf run --report の lead_seconds_median（直近の 1 週）",
+    "value": "3600 秒",
+    "environment": "nd-factory",
+}
+
+
+def _filed_criteria(outside: Outside) -> list[str]:
+    return criteria_marks.open_criteria(outside.filed[0][1])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "lint が遅い",
+        "lint が遅い\n\n## 受け入れ条件\n\n- [ ] 依存を入れ直さない\n\n## 補足\n\n無し\n",
+    ],
+)
+def test_起票した改善の受け入れ条件に_測り直す日数と数値を書いた_check_の行が付く(tmp_path: Path, body: str) -> None:
+    outside = Outside({"development": [cand(body=body, improvement=True, remeasure=FASTER)]})
+    run(tmp_path, outside, ["development"])
+    work, row = _filed_criteria(outside)  # 直すことの条件も残り、測り直しだけの Issue にしない
+    assert not remeasure.is_remeasure(work)
+    assert row.startswith("check: nd-factory: リリースから 14 日後に、")
+    assert FASTER["metric"] in row and FASTER["value"] in row
+
+
+@pytest.mark.parametrize(("aspect", "improvement"), [("development", False), ("bug", True)])
+def test_不具合の直しには測り直しの行を付けない(tmp_path: Path, aspect: str, improvement: bool) -> None:
+    outside = Outside({aspect: [cand(improvement=improvement, remeasure=FASTER)]})
+    run(tmp_path, outside, [aspect])
+    assert len(outside.filed) == 1 and "check:" not in outside.filed[0][1]
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        None,
+        {**FASTER, "metric": " "},
+        {**FASTER, "value": ""},
+        {**FASTER, "environment": "名前: 無し"},
+    ],
+)
+def test_測り直す数値の無い改善は起票しない(tmp_path: Path, asked: Optional[dict[str, str]]) -> None:
+    outside = Outside({"development": [cand(improvement=True, remeasure=asked)]})
+    got = run(tmp_path, outside, ["development"])
+    assert outside.filed == [] and got["metrics"]["discover"]["dropped"][0]["reason"] == dr.NO_METRIC
 
 
 # --- 重複 ----------------------------------

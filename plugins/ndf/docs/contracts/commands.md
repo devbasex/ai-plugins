@@ -329,6 +329,18 @@
 
 結果の `metrics`: `breakdown_seconds`（object）・`by_arm`（array of object）・`by_feature`（array of object）・`by_version`（array of object）・`by_week`（array of object）・`discovered`（array of object）・`done`（integer）・`issues`（integer）・`lead_seconds_median`（number か null）・`merged`（integer）・`partial`（integer）・`relaunch`（object）・`release`（object）・`resume_seconds_median`（number か null）・`resumes`（integer）・`rework`（integer）・`rework_rate`（number か null）・`skipped_closed`（integer）・`status_version`（integer）・`stopped`（integer）・`stopped_by_user`（integer）・`stopped_usd`（number）・`tokens`（object）・`usd`（number）・`usd_estimated`（number）・`usd_median`（number か null）・`usd_metered`（number）・`used`（string）。`items` の要素: `approval`（object）・`arm`（string か null）・`ask`（object）・`breakdown`（object）・`calls`（integer）・`capped`（boolean）・`causes`（array of integer）・`children`（array of integer）・`ci_reruns`（array of object）・`conditions`（string か null）・`docs`（string か null）・`fallbacks`（integer）・`features`（object）・`halted_by`（object か null）・`kind`（const "issue"）・`lead_seconds`（integer か null）・`merged`（boolean）・`mode`（string か null）・`name`（string）・`newer_version`（object）・`position`（integer）・`pr`（integer か null）・`reason`（string か null）・`repairs`（integer）・`restarted`（object）・`result`（string）・`resume_seconds`（array of integer）・`started_at`（string か null）・`step`（string か null）・`step_progress`（array of object）・`steps`（object）・`stop`（object）・`talks`（array of object）・`tokens`（object）・`unmet`（array of string）・`unmet_code`（boolean）・`updated_at`（string）・`usd`（number）・`usd_estimated`（number）・`usd_metered`（number）・`used`（string）・`version`（string か null）・`waiting`（object）・`week`（string か null）・`worktree`（string か null）・`wrong`（integer）
 
+## `ndf safety`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/safety.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/safety.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf safety check build` | `--plan`（string・必須）: 設計の表の JSON（形は contracts/schemas/safety-plan.schema.json）<br>`--source`（string・必須）: 調べるコードのファイルかディレクトリ<br>`--root`（string・任意・既定 `"."`）: フラグを読むリポジトリの中の位置（既定は今の位置） |
+| `ndf safety check design` | `--plan`（string・必須）: 設計の表の JSON（形は contracts/schemas/safety-plan.schema.json）<br>`--root`（string・任意・既定 `"."`）: フラグを読むリポジトリの中の位置（既定は今の位置） |
+| `ndf safety check request` | `--file`（string・必須）: リクエストの文のファイル<br>`--root`（string・任意・既定 `"."`）: フラグを読むリポジトリの中の位置（既定は今の位置） |
+
+結果の `metrics`: `enabled`（boolean）・`files`（integer）・`monthly_cost_usd`（number）・`phase`（—）・`verdict`（—）。`items` の要素: 決まった項目を持たない
+
 ## `ndf samples`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/samples.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/samples.result.schema.json)

@@ -153,3 +153,32 @@ def test_all_words_keeps_the_redirect_targets_that_split_commands_drops():
     assert weight.split_commands(text) == [["pytest", "-q"], ["cat"]]
     assert weight.all_words(text) == ["pytest", "-q", "/w/r.txt", "cat", "in.txt", "out"]
     assert weight.all_words("echo 'unterminated") == []
+
+
+# --- 静的解析（#6714） ---
+
+TYPECHECK = {"name": "typecheck", "runner": "tsc", "kind": "lint", "command": "npm run typecheck"}
+
+
+@pytest.mark.parametrize(
+    ("command", "lint"),
+    [
+        ("npm run typecheck", True),
+        ("npx tsc --noEmit -p .", True),
+        ("npm run typecheck -w apps/web", True),
+        ("npm --prefix apps/web run typecheck", True),  # 間に語が入っても、順が同じなら同じスクリプト
+        ("cd apps/web && CI=1 npm run typecheck 2>&1 | tail -20", True),
+        ("npm run lint", False),
+        ("npm install", False),
+        ("npx vitest run a.test.ts", False),
+        ("grep tsc package.json", False),
+    ],
+)
+def test_lint_is_recognized_by_its_command_words_and_runner(command, lint):
+    assert weight.is_lint(command, [TYPECHECK]) is lint
+
+
+def test_lint_whose_runner_is_a_launcher_is_recognized_by_its_command_only():
+    suite = {**TYPECHECK, "runner": "npm", "command": "CI=1 npm run typecheck"}
+    assert weight.is_lint("npm run typecheck", [suite])
+    assert not weight.is_lint("npm install", [suite])

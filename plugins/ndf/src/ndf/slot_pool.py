@@ -41,6 +41,10 @@ POOL_LOCK_POLICY = "launch.slot-lock"
 PARENT_ENV = "NDF_LAUNCH_SLOT_PARENT"
 # LLM の CLI の起動の種類（記述の `kind`）。テストは CLI の分を数えずに取る（`take` の `uncounted`。#6374）
 CLI_KIND = "llm-cli"
+# テストと静的解析の種類。静的解析はテストと別の本数で数える（#6714）
+TEST_KIND = "test-run"
+LINT_KIND = "lint"
+KINDS = frozenset({CLI_KIND, TEST_KIND, LINT_KIND})
 
 
 def weight_mib(kind: str) -> int:

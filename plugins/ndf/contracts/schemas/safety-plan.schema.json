@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "safety-plan.schema.json",
+  "title": "守りの検査に渡す設計の表",
+  "description": "ndf safety check design・build の --plan の形。どの欄も書かなければ進めない。無いと確かめた所だけを 0・空の配列・null で書く",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "destinations",
+    "storage_gb",
+    "run_hours_per_day",
+    "usd_per_gb_month",
+    "usd_per_hour",
+    "cost_limit_usd",
+    "methods",
+    "personal_data"
+  ],
+  "properties": {
+    "destinations": {
+      "type": "array",
+      "description": "要求を送る宛て先。無ければ空の配列",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host",
+          "interval_seconds",
+          "requests_per_day",
+          "concurrent",
+          "published_per_day",
+          "usd_per_1000_requests"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?|::1)$",
+            "description": "ホストの名前（小文字。https:// とポートは書かない）"
+          },
+          "interval_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "description": "1 本の要求の間隔（秒）"
+          },
+          "requests_per_day": {
+            "type": "number",
+            "minimum": 0,
+            "description": "1 日の回数"
+          },
+          "concurrent": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "同時の数。間隔は、この数で割った値を上限と比べる"
+          },
+          "published_per_day": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "相手が公開している 1 日の上限。公開が無ければ null"
+          },
+          "usd_per_1000_requests": {
+            "type": "number",
+            "minimum": 0,
+            "description": "1,000 回の料金（ドル）。無料なら 0"
+          }
+        }
+      }
+    },
+    "storage_gb": {
+      "type": "number",
+      "minimum": 0,
+      "description": "保存の量（GB）"
+    },
+    "run_hours_per_day": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 24,
+      "description": "1 日に動かす時間"
+    },
+    "usd_per_gb_month": {
+      "type": "number",
+      "minimum": 0,
+      "description": "1 GB を 1 か月置く料金（ドル）。無料なら 0"
+    },
+    "usd_per_hour": {
+      "type": "number",
+      "minimum": 0,
+      "description": "1 時間動かす料金（ドル）。無料なら 0"
+    },
+    "cost_limit_usd": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "本人が決めた月の費用の上限（ドル）。決めていなければ null"
+    },
+    "methods": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "description": "使う禁じた手口（contracts/safety/rules.json の uses の id）。無ければ空の配列"
+    },
+    "personal_data": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "description": "ほかの人の情報の扱い（同じ表の uses の id）。預からなければ空の配列"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    }
+  }
+}

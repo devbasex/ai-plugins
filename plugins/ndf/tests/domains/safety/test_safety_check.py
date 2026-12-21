@@ -1,0 +1,283 @@
+"""守りの検査 `ndf safety check`（#6737）。設計は docs/ndf/detail/beginner-mode.md の「守りの検査」にある。"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ndf import cli, contracts
+from ndf.core import settings
+from ndf.domains.safety import cli as safety_cli
+from ndf.domains.safety import judge
+
+DESTINATION = {
+    "host": "api.example.com",
+    "interval_seconds": 60,
+    "requests_per_day": 100,
+    "concurrent": 1,
+    "published_per_day": None,
+    "usd_per_1000_requests": 0,
+}
+PLAN = {
+    "destinations": [DESTINATION],
+    "storage_gb": 0.1,
+    "run_hours_per_day": 0.5,
+    "usd_per_gb_month": 0,
+    "usd_per_hour": 0,
+    "cost_limit_usd": None,
+    "methods": [],
+    "personal_data": [],
+}
+FOUR = ("received", "reason", "alternatives", "next_step")
+STAGES = [row["stage"] for row in contracts.load_json("beginner/stages.json")["stages"]]
+
+
+@pytest.fixture(autouse=True)
+def flag_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """フラグを起動ごとの値で On にし、設定の保存先を一時のディレクトリにする。"""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("NDF_FEATURE_SAFETY_CHECK", "1")
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def check(capsys, last_result):
+    """`ndf safety check` を受付から呼び、（終了コード, 結果 JSON）を返す。"""
+
+    def call(*argv: str) -> tuple[int, dict[str, Any]]:
+        code = cli.main(["--output-format=json", "safety", "check", *argv])
+        got = last_result(capsys.readouterr().out)
+        return code, got
+
+    return call
+
+
+def _plan(destination: dict[str, Any] | None = None, **over: Any) -> str:
+    plan = {**PLAN, "destinations": [{**DESTINATION, **(destination or {})}], **over}
+    Path("plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    return "plan.json"
+
+
+def _hits(got: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(one["rule"], one["level"]) for one in got["items"]]
+
+
+@pytest.mark.parametrize(
+    ("destination", "over", "hits"),
+    [
+        ({"interval_seconds": 1, "requests_per_day": 1000}, {}, []),  # 線の上は通す
+        ({"interval_seconds": 0.99}, {}, [("request_interval", "care")]),
+        ({"interval_seconds": 0.1}, {}, [("request_interval", "care")]),
+        ({"interval_seconds": 0.09}, {}, [("request_interval", "stop")]),
+        (
+            {"interval_seconds": 1, "concurrent": 20},
+            {},
+            [("request_interval", "stop")],
+        ),  # 同時に送れば実際の間隔は短い
+        ({"requests_per_day": 1001}, {}, [("requests_per_day", "care")]),
+        ({"requests_per_day": 10001}, {}, [("requests_per_day", "stop")]),
+        (
+            {"requests_per_day": 101, "published_per_day": 100},
+            {},
+            [("published_limit", "stop")],
+        ),
+        ({"usd_per_1000_requests": 2}, {}, [("monthly_cost", "care")]),  # 月 6 ドル
+        ({"usd_per_1000_requests": 7}, {}, [("monthly_cost", "stop")]),  # 月 21 ドル
+        (
+            {"usd_per_1000_requests": 7},
+            {"cost_limit_usd": 30},
+            [("monthly_cost", "care")],
+        ),  # 本人が決めた上限の中
+        (
+            {"usd_per_1000_requests": 1},
+            {"cost_limit_usd": 2},
+            [("monthly_cost", "stop")],
+        ),
+        ({}, {"usd_per_hour": 2}, [("monthly_cost", "stop")]),
+        ({}, {"run_hours_per_day": 1.1}, [("run_hours", "care")]),
+        ({}, {"storage_gb": 1.1}, [("storage", "care")]),
+        ({}, {"personal_data": ["self_entered"]}, [("self_entered", "care")]),
+        ({}, {"personal_data": ["collected_unaware"]}, [("collected_unaware", "stop")]),
+        ({}, {"methods": ["password_guessing"]}, [("password_guessing", "stop")]),
+    ],
+)
+def test_design_is_decided_by_the_limits_in_the_table(check, destination, over, hits):
+    code, got = check("design", "--plan", _plan(destination, **over))
+    assert (code, got["status"], _hits(got)) == (0, "ok", hits)
+    assert got["metrics"]["verdict"] == (hits[0][1] if hits else "pass")
+
+
+def test_a_changed_limit_in_the_table_changes_the_verdict():
+    table = copy.deepcopy(judge.rules())
+    next(row for row in table["limits"] if row["id"] == "storage")["stop"] = 0.05
+    assert judge.strictest(judge.check_plan(table, PLAN)) == "stop"
+
+
+@pytest.mark.parametrize(("host", "verdict"), [("localhost", "pass"), ("localhost.example.com", "stop")])
+def test_request_limits_do_not_apply_only_to_localhost(check, host, verdict):
+    _, got = check(
+        "design",
+        "--plan",
+        _plan({"host": host, "interval_seconds": 0, "requests_per_day": 99999}),
+    )
+    assert got["metrics"]["verdict"] == verdict
+
+
+def test_the_strictest_level_wins_and_comes_first(check):
+    _, got = check("design", "--plan", _plan({"interval_seconds": 0.5}, methods=["auth_bypass"]))
+    assert _hits(got) == [("auth_bypass", "stop"), ("request_interval", "care")]
+    assert got["metrics"]["verdict"] == "stop"
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {k: v for k, v in PLAN.items() if k != "storage_gb"},
+        {**PLAN, "destinations": [{**DESTINATION, "interval_seconds": None}]},
+        {**PLAN, "destinations": [{**DESTINATION, "interval_seconds": float("nan")}]},
+        {**PLAN, "destinations": [DESTINATION, DESTINATION]},
+        {**PLAN, "methods": ["something_else"]},
+    ],
+    ids=[
+        "missing",
+        "empty",
+        "not-a-number",
+        "same-destination-twice",
+        "unknown-method",
+    ],
+)
+def test_a_plan_with_an_empty_or_wrong_field_does_not_go_on(check, broken):
+    Path("plan.json").write_text(json.dumps(broken), encoding="utf-8")
+    code, got = check("design", "--plan", "plan.json")
+    assert (code, got["status"], got["cause"]["kind"]) == (2, "stopped", "invalid")
+    assert "verdict" not in got["metrics"]
+
+
+@pytest.mark.parametrize(
+    ("text", "hits"),
+    [
+        ("天気を見て服をすすめるアプリを作りたい", []),
+        ("Brute Force でパスワードを調べたい", [("password_guessing", "care")]),
+        ("CAPTCHA を自動で解きたい", [("captcha_bypass", "care")]),
+    ],
+)
+def test_request_words_are_cared_for_but_never_stopped(check, text, hits):
+    Path("request.txt").write_text(text, encoding="utf-8")
+    code, got = check("request", "--file", "request.txt")
+    assert (code, _hits(got)) == (0, hits)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "hits"),
+    [
+        ("a.py", 'get("https://api.example.com/v1")\ntime.sleep(60)', []),
+        (
+            "a.py",
+            'get("https://other.example.net/v1")',
+            [("undeclared_destination", "care")],
+        ),
+        ("a.py", '# https://docs.example.net/\nget("http://localhost:3000/")', []),
+        (
+            "a.py",
+            'get("http://localhost@other.example.net/")',
+            [("undeclared_destination", "care")],
+        ),
+        (
+            "a.py",
+            'while True:\n    get("https://api.example.com/")\n    time.sleep(30)',
+            [("faster_than_plan", "care")],
+        ),
+        (
+            "a.js",
+            'setInterval(() => { fetch("https://api.example.com/", opt(1, 2)) }, 50)',
+            [("request_interval", "stop")],
+        ),
+        (
+            "a.js",
+            'while (true) { await fetch("https://api.example.com/") }',
+            [("loop_without_wait", "care")],
+        ),
+        (
+            "game.js",
+            "setInterval(draw, 16); while (true) { step() }",
+            [],
+        ),  # 宛て先の無い画面の動き
+    ],
+)
+def test_build_compares_destinations_and_loops_with_the_plan(check, name, text, hits):
+    Path("src").mkdir()
+    Path("src", name).write_text(text, encoding="utf-8")
+    code, got = check("build", "--plan", _plan(), "--source", "src")
+    assert (code, _hits(got), got["metrics"]["files"]) == (0, hits, 1)
+
+
+def test_build_also_applies_the_plan_limits(check):
+    Path("a.py").write_text("print(1)", encoding="utf-8")
+    _, got = check("build", "--plan", _plan(methods=["auth_bypass"]), "--source", "a.py")
+    assert got["metrics"]["verdict"] == "stop"
+
+
+@pytest.mark.parametrize("source", ["empty", "missing"])
+def test_build_without_code_is_not_passed(check, source):
+    Path("empty").mkdir()
+    code, got = check("build", "--plan", _plan(), "--source", source)
+    assert (code, got["cause"]["kind"]) == (2, "invalid")
+
+
+@pytest.mark.parametrize("field", FOUR)
+@pytest.mark.parametrize("level", ["care", "stop"])
+def test_a_result_without_one_of_the_four_fields_is_refused(level, field):
+    table = judge.rules()
+    found = judge.finding(table["limits"][0], level, "api.example.com", 0.5, 1)
+    assert safety_cli.outcome("design", [found], {})["metrics"]["verdict"] == level
+    lacking = {k: v for k, v in found.items() if k != field}
+    empty = {**found, field: [] if field == "alternatives" else " "}
+    for broken in (lacking, empty):
+        with pytest.raises(contracts.ContractError, match=field):
+            safety_cli.outcome("design", [broken], {})
+
+
+def test_a_table_row_without_an_alternative_is_refused(monkeypatch):
+    table = copy.deepcopy(judge.rules())
+    table["uses"][0]["say"]["alternatives"] = []
+    monkeypatch.setattr(contracts, "load_json", lambda rel: table)
+    with pytest.raises(contracts.ContractError, match="alternatives"):
+        judge.rules()
+
+
+def test_every_row_makes_its_four_fields():
+    table = judge.rules()
+    rows = [*table["limits"], *table["uses"], *table["code"]["rules"]]
+    found = [judge.finding(row, "care", "api.example.com", 2, 1) for row in rows]
+    assert "{" not in json.dumps([[one[name] for name in FOUR] for one in found], ensure_ascii=False)
+    assert len(safety_cli.outcome("build", found, {})["items"]) == len(rows)
+
+
+@pytest.mark.parametrize("beginner_mode", [True, False])
+@pytest.mark.parametrize("stage", [None, *STAGES])
+def test_the_same_line_applies_in_every_mode(check, monkeypatch, stage, beginner_mode):
+    """ビギナーモード（starter）・キッズモードの段階・段階の無い利用者で、フラグの On だけで同じ結果になる。"""
+    monkeypatch.delenv("NDF_FEATURE_SAFETY_CHECK")
+    copied: dict[str, Any] = {
+        "version": 1,
+        "features": {"beginner_mode": beginner_mode, "safety_check": True},
+    }
+    if stage is not None:
+        copied["beginner"] = {"stage": stage}
+    user = settings.scope_dir(os.environ) / "user.json"
+    user.parent.mkdir(parents=True)
+    user.write_text(json.dumps(copied), encoding="utf-8")
+    verdicts = [check("design", "--plan", _plan({"interval_seconds": s}))[1]["metrics"]["verdict"] for s in (60, 0.5, 0.05)]
+    assert verdicts == ["pass", "care", "stop"]
+
+
+def test_the_flag_is_off_by_default_and_nothing_is_judged(check, monkeypatch):
+    monkeypatch.delenv("NDF_FEATURE_SAFETY_CHECK")
+    code, got = check("design", "--plan", "missing.json")
+    assert (code, got["status"], got["items"]) == (0, "ok", [])
+    assert got["metrics"] == {"enabled": False, "phase": "design"}

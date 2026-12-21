@@ -1,0 +1,89 @@
+"""改善の測り直し（#6713）: リリースから一定の日数の後に、起票の時と同じ数値を測り直す `check:` の行の形と、確かめ始めてよい日。
+
+課題発見（`ndf discover`）が起票する改善の Issue の受け入れ条件に `row_text` の行を付ける。行は次のように書き換わる。
+
+| 時 | 行の確かめること | する所 |
+| --- | --- | --- |
+| 起票 | `リリースから 14 日後に、…` | `queue.discover_run` |
+| `ndf run` が残りの確かめを着手の条件に書く | `2027-01-04 以降（リリースから 14 日後）に、…`（マージの日から数える） | `run.steps` |
+| 版上げの PR を作り、確認のまとめへ移す | `リリースから 14 日後に、…` | `run.release_checks` |
+| リリース | `2027-01-05 以降（リリースから 14 日後）に、…`（リリースの日から数える） | `run.release_checks` |
+
+`ndf supervisor` は、日が来るまで行を確かめに回さない（`due_rows`）。`<日付> 以降に、…` と書いた `check:` の行も同じに待つ。
+日付を行の文に書くのは、確認のまとめがバージョンごとに別の Issue へ移っても、数え始めの日を失わないためである。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
+from typing import Any, Optional
+
+from ndf.domains.run import criteria_marks, start_conditions
+
+_AFTER_RELEASE = "リリースから {days} 日後"
+_DAYS = _AFTER_RELEASE.format(days=r"(\d+)")
+_HEAD = rf"^({start_conditions.CHECK}: [\w.-]+: )"
+# 日付の決まっていない行・決まった行（ほかの `check:` の行の `<日付> 以降` も含む）
+_UNDATED = re.compile(rf"{_HEAD}{_DAYS}に")
+_DATED = re.compile(rf"{_HEAD}\d{{4}}-\d{{2}}-\d{{2}} 以降（{_DAYS}）に")
+_NOT_BEFORE = re.compile(rf"{_HEAD}(\d{{4}}-\d{{2}}-\d{{2}}) 以降")
+
+
+def row_text(asked: Optional[Mapping[str, Any]], days: int) -> Optional[str]:
+    """測り直す数値 `asked`（`environment` 確かめる環境・`metric` 数値と測り方・`value` 起票の時の値）の、`days` 日後に測り直す `check:` の行の文。
+    数値か値が空か、環境の名前の形が違えば None。"""
+    if asked is None:
+        return None
+    environment, metric, value = (" ".join(str(asked[k]).split()) for k in ("environment", "metric", "value"))
+    text = (
+        f"{start_conditions.CHECK}: {environment}: {_AFTER_RELEASE.format(days=days)}に、{metric} を起票の時と同じ方法で測り直し、"
+        f"起票の時の値（{value}）より良くなったことを見る"
+    )
+    return text if metric and value and _UNDATED.match(text) else None
+
+
+def is_remeasure(text: str) -> bool:
+    """`check:` の行の文 `text` が、改善の測り直しか。"""
+    return bool(_UNDATED.match(text) or _DATED.match(text))
+
+
+def dated(text: str, released: date) -> str:
+    """日付の決まっていない測り直しの行を、`released` から数えた日付の行にする。ほかの行と日付の決まった行はそのまま。"""
+    found = _UNDATED.match(text)
+    if found is None:
+        return text
+    days = int(found[2])
+    after = _AFTER_RELEASE.format(days=days)
+    return f"{found[1]}{released + timedelta(days=days)} 以降（{after}）に{text[found.end() :]}"
+
+
+def undated(text: str) -> str:
+    """日付の決まった測り直しの行を、日付の決まっていない行に戻す（リリースの日から数え直す）。ほかの行はそのまま。"""
+    return _DATED.sub(lambda m: f"{m[1]}{_AFTER_RELEASE.format(days=m[2])}に", text)
+
+
+def _row_due(text: str, today: date) -> bool:
+    found = _NOT_BEFORE.match(text)
+    if found is None:
+        return not is_remeasure(text)  # 日付の決まっていない測り直しは、リリースが日付を書くまで待つ
+    try:
+        return today >= date.fromisoformat(found[2])
+    except ValueError:  # noqa: NDF401 利用者の入力: 人が書いた無い日付（2 月 30 日など）では待たせない
+        return True
+
+
+def due_rows(rows: Sequence[Mapping[str, Any]], today: date) -> list[dict[str, Any]]:
+    """確かめる行 `rows`（文は `text`）のうち、`today` に確かめてよいもの。"""
+    return [dict(r) for r in rows if _row_due(str(r["text"]), today)]
+
+
+def kept_unmet(body: str, unmet: Sequence[str]) -> list[str]:
+    """実装の AI が満たせなかったと回答した条件 `unmet` に、本文 `body` の受け入れ条件の測り直しの行を必ず入れたもの。
+    測り直しはマージの前に満たせないので、AI が落としても残し、AI が書いた測り直しの行は本文の文に置き換える。"""
+    rows = [text for text in criteria_marks.open_criteria(body) if is_remeasure(text)]
+    return [
+        *(u for u in unmet if not (rows and is_remeasure(" ".join(u.split())))),
+        *rows,
+    ]

@@ -159,17 +159,45 @@ def classify(command: str | Sequence[str], suites: Iterable[Mapping[str, object]
     `scoped` が真なら、並列の指定の無い範囲のテスト（`runner` がコマンドの位置にあるもの）も `scope` にする（#6374）。
     """
     suite_list = [s for s in suites if is_test_suite(s)]
-    if isinstance(command, str):
-        if any(_matches_declared(command, s) for s in suite_list):
-            return WHOLE
-        commands = split_commands(command)
-    else:
-        commands = [list(command)]
-    for words in commands:
+    if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
+        return WHOLE
+    for words in _simple_commands(command):
         kind = _classify_words(words, suite_list, scoped)
         if kind:
             return kind
     return None
+
+
+def _simple_commands(command: str | Sequence[str]) -> list[list[str]]:
+    """文字列は単純コマンドへ分け、語の並びはそのまま 1 つの単純コマンドとして返す。"""
+    return split_commands(command) if isinstance(command, str) else [list(command)]
+
+
+def is_lint(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]) -> bool:
+    """`suites`（静的解析の suite）のどれかを走らせるコマンドか（#6714）。
+
+    設定の `command` と一致するか、`command` の語をその順ですべて含む（`npm run typecheck -w apps/web`）か、`runner` がコマンドの位置に
+    あれば真。対象の広さは見ない（型検査は 1 ファイルを渡しても全体を読む）。
+    """
+    suite_list = list(suites)
+    if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
+        return True
+    return any(_runs_lint(words, s) for words in _simple_commands(command) for s in suite_list)
+
+
+def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
+    # `runner` が起動の語（`npm` など）なら、`npm install` まで静的解析と取り違えるので `command` だけで見る
+    if suite.get("runner") not in WRAPPERS | LAUNCHERS and _runner_args(words, suite) is not None:
+        return True
+    commands = split_commands(_declared_command(suite))
+    declared = commands[-1] if commands else []
+    while declared and "=" in declared[0]:
+        declared = declared[1:]  # 環境変数の代入
+    pos = runner_position(words, _basename(declared[0])) if declared else None
+    if pos is None:
+        return False
+    rest = iter(words[pos + 1 :])
+    return all(word in rest for word in declared[1:])  # `in` が読み進めるので、語の順も見る
 
 
 def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped: bool) -> str | None:

@@ -1,0 +1,7 @@
+{
+  "term": "改善の測り直し",
+  "context": "ndf-parallel",
+  "meaning": "課題発見（ndf discover）が起票した改善を入れた後、リリースから 14 日たってから、起票の時と同じ数値を同じ方法で測り、良くなったかを確かめること。良くならなければ、変更を戻すか次の候補の材料にするかを決める Issue を起票する。不具合の直しには行わない",
+  "source": "docs/ndf/detail/queue-verify.md",
+  "code": "remeasure"
+}

@@ -6,6 +6,7 @@ AI は行ごとの結果（決まった形の JSON）を返すだけで、本文
 | --- | --- |
 | 通った | `check:` の行の先頭を `- [x]` にし、`## 確かめの結果` に日時・NDF のバージョン・環境・確かめの Issue・見たものを書く。条件が全部済めば閉じる |
 | 通らなかった | 不具合の Issue を起票し、`## 確かめの結果` にその URL を書く。行にはチェックを付けない |
+| 通らなかった（改善の測り直し） | 数値が良くならなかった。変更を戻すか次の候補の材料にするかを決める Issue を起票し、行を外す。残りの条件が全部済めば閉じる（#6713） |
 | 確かめられなかった | `## 確かめの結果` に理由を書いて行を残す |
 | 検証困難 | 行をチェックを付けずに外し、`## 確かめの結果` に理由を書く。残りの条件が全部済めば閉じる。起きたことを検知する `count:` の行があれば、別の Issue に切り出す（ラベル `ndf: watch`） |
 
@@ -27,8 +28,9 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional, Protocol
 
 from ndf import identity
+from ndf.core import issue_sections
 from ndf.domains.queue import verify_plan
-from ndf.domains.run import start_conditions
+from ndf.domains.run import remeasure, start_conditions
 
 RESULTS = start_conditions.RESULTS_HEADING
 # 行ごとの結果
@@ -46,6 +48,16 @@ WATCH_FAILED = "## 期待と違ったことを見る行"
 # 検証困難から切り出した、起きたことを検知して閉じる Issue の目印のラベル（キューに入れない）
 WATCH_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: watch"
 NO_EVIDENCE = "通ったと返したが、見たもの（出力の抜き書きか画面の写し）が無い"
+# 測り直しで良くならなかった改善の Issue の題の頭・題の文字数の上限（GitHub の 256 文字に収める）・受け入れ条件・決めること（#6713）
+INEFFECTIVE_TITLE = "測り直しで良くならなかった: "
+TITLE_CHARS = 200
+INEFFECTIVE_CRITERIA = (
+    f"{issue_sections.HEADING}\n\n- [ ] 着手の条件で決まったほうを行う。「戻す」なら、効かなかった変更を戻す。"
+    "「次の候補の材料にする」なら、効かなかった理由を調べ、同じ数値に効く別の直しを入れる\n"
+)
+INEFFECTIVE_CHOICE = (
+    f"{start_conditions.DECIDE}: 効かなかった変更を戻すか、残して次の候補の材料にするか（選択肢: 戻す / 次の候補の材料にする）"
+)
 _NUMBER = re.compile(r"(\d+)$")
 # 手段が足りない行を環境ごとにまとめる Issue の題の頭と、待つ行の見出し
 LACKING_TITLE = "確かめの手段が足りない: 環境 "
@@ -107,6 +119,9 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
             section = start_conditions.conditions_text(changed)
             issues.put_in_body(number, start_conditions.HEADING, f"{start_conditions.HEADING}\n\n{section}\n")
             checked = True
+    elif result == FAILED and remeasure.is_remeasure(row["text"]):
+        filed = _file_ineffective(issues, row, answer, stamp, context["since"])
+        _drop_row(issues, number, body, row["text"])  # 測った結果は出たので、同じ行を測り直し続けない（#6713）
     elif result == FAILED:
         # 行は残って確かめ直すので、直して閉じた不具合を使い回すと、また通らなかったことが閉じた Issue に埋もれる（#6643）
         title, text = f"確かめで通らなかった: {row['text']}", _failure_text(issues, row, answer, stamp)
@@ -132,6 +147,22 @@ def _failure_text(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, A
         f"マージ後の確かめ（ndf verify）で、条件が通らなかった。\n\n- 元の Issue: {issues.link(int(row['issue']))}\n"
         f"- 条件: {row['text']}\n- 確かめ: {stamp}\n- 起きたこと: {answer['reason']}\n- 見たもの: {answer['evidence']}\n"
     )
+
+
+def _file_ineffective(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], stamp: str, since: str) -> str:
+    """測り直しで数値が良くならなかった改善の、変更を戻すか次の候補の材料にするかを決める Issue を起票し、URL を返す（#6713）。
+    決めるまで流さないよう、`decide:` の着手の条件と条件待ちのラベルを付ける。"""
+    text = (
+        "課題発見（ndf discover）が見つけた改善を入れたが、リリースの後に測り直しても数値が良くならなかった。\n\n"
+        f"- 元の Issue: {issues.link(int(row['issue']))}\n- 条件: {row['text']}\n- 測り直し: {stamp}\n"
+        f"- 結果: {answer['reason']}\n- 見たもの: {answer['evidence']}\n\n{INEFFECTIVE_CRITERIA}\n"
+        f"{start_conditions.conditions_section([INEFFECTIVE_CHOICE])}"
+    )
+    url = issues.file(f"{INEFFECTIVE_TITLE}{row['text']}"[:TITLE_CHARS], text, since, verify_plan.open_issue)
+    found = _NUMBER.search(url)
+    if found is not None:
+        issues.add_label(int(found[1]), start_conditions.LABEL)
+    return url
 
 
 def _cut_watch(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], since: str) -> Optional[str]:

@@ -143,7 +143,8 @@ class Outside:
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。
 
-        テストは AI が打つテストと同じスロットで待つ（#6374）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
+        テストは AI が打つテストと同じスロットで待つ（#6374）。静的解析も、設定の `lint_slots` があれば AI が打つものと同じ本数で待つ
+        （#6714）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
         落ちた検査でなく一時的な失敗（`Failed` の `transient`）にする。スロットの設定が壊れていれば、スロットを取らずに流す。"""
         marks = {**os.environ, **test_waits.marks_env()}
         try:
@@ -153,7 +154,7 @@ class Outside:
         except test_limits.SlotConfigError:
             return self._command(command, worktree, seconds, env, slots.Held())
         except slots.Stopped as exc:
-            raise Failed(f"検査のテストを流せなかった: {exc.summary()}", transient=True) from exc
+            raise Failed(f"検査を流せなかった: {exc.summary()}", transient=True) from exc
 
     def _command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]], held: slots.Held) -> Optional[str]:
         """検査のコマンドを 1 本流す（スロットを持つなら、その下で）。"""

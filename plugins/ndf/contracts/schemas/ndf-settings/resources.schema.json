@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/resources.schema.json",
   "title": "同時に動かす数の設定（.ndf/resources.json）",
-  "description": "同じマシンで同時に流すテストの本数と、空きを待つ条件。マシンの性能で決まる値なので、所有PC に書いた値がリポジトリの値より優先する",
+  "description": "同じマシンで同時に流すテストと静的解析（型検査と lint）の本数と、空きを待つ条件。`ndf run` の AI が打つものと検査の工程が打つものを、同じ上限で数える。マシンの性能で決まる値なので、テストの値は所有PC に書いた値がリポジトリの値より優先する",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -89,6 +89,26 @@
           }
         }
       }
+    },
+    "lint_slots": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ静的解析を待たせない",
+      "properties": {
+        "max_runs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "同時に流す静的解析の本数",
+          "default": 1
+        },
+        "suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "待たせる suite の名前（`test.suites[].name`）。書かなければ静的解析の suite すべて。重い型検査だけを書けば、軽い lint は待たない"
+        }
+      }
     }
   },
   "x-ndf-location": "main",
@@ -100,6 +120,10 @@
     {
       "by": "AI の CLI の起動",
       "when": "同時に動かす AI の数とメモリの下限を決めるとき"
+    },
+    {
+      "by": "ndf run・ndf test-slot",
+      "when": "AI と検査の工程が静的解析を打つとき（lint_slots は作業場所から根へ向かって見つかる .ndf/ から読む）"
     }
   ],
   "examples": [
@@ -107,6 +131,12 @@
       "test_slots": {
         "max_runs": 2,
         "scoped": true
+      },
+      "lint_slots": {
+        "max_runs": 1,
+        "suites": [
+          "typecheck"
+        ]
       }
     }
   ]
