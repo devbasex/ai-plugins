@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import Git, GitError, WorktreeEntry
 from ndf.adapters.github import Pull
 from ndf.core import places
 from ndf.core.branch_strategy import Strategy
@@ -125,9 +125,21 @@ def closed_on_github(hub: PullReader) -> Callable[[Iterable[int]], set[int]]:
     return lambda numbers: {n for n, node in hub.nodes(numbers, "issue", "state").items() if node.get("state") == "CLOSED"}
 
 
+def _issue_fields(branch: str, trees: list[WorktreeEntry]) -> dict[str, Any]:
+    """残した `ndf run` の作業ブランチの項目に添える Issue の番号と worktree（`kept_issue_items`）。ほかのブランチは空。"""
+    n = issue_of(branch)
+    return {"issue": n, "worktrees": [str(w.path) for w in trees]} if n is not None else {}
+
+
+def _unremoved_reason(items: list[dict[str, Any]]) -> str:
+    """worktree を外せずにブランチを残す理由。`items` は外そうとした間に足した項目。"""
+    why = "・".join(i["reason"] for i in items if i["result"] == outcomes.KEPT and i.get("reason"))
+    return f"worktree を外せなかったため残す（{why}）" if why else "worktree を外せなかったため残す"
+
+
 def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, remote: str, rec: merged.Record) -> None:
     trees = [w for w in main.worktrees() if w.branch == branch]
-    issue = {"issue": n, "worktrees": [str(w.path) for w in trees]} if (n := issue_of(branch)) is not None else {}
+    issue = _issue_fields(branch, trees)
     left = _unpushed(main, branch, pulls)
     if left:
         rec.add(BRANCH, branch, outcomes.KEPT, f"どこにも push していないコミットが {left} 件ある", **issue)
@@ -136,14 +148,7 @@ def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, remo
     start = len(rec.items)
     removed = [merged.remove_worktree(main, w, rec, merge) for w in trees]
     if not all(removed):
-        why = "・".join(i["reason"] for i in rec.items[start:] if i["result"] == outcomes.KEPT and i.get("reason"))
-        rec.add(
-            BRANCH,
-            branch,
-            outcomes.KEPT,
-            f"worktree を外せなかったため残す（{why}）" if why else "worktree を外せなかったため残す",
-            **issue,
-        )
+        rec.add(BRANCH, branch, outcomes.KEPT, _unremoved_reason(rec.items[start:]), **issue)
         return
     if _delete_pushed(main, branch, rec) and verdict == sweep_decide.CLOSED:
         _drop_remote(main, remote, branch, pulls[0], rec)
