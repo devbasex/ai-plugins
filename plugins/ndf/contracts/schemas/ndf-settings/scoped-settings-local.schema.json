@@ -32,6 +32,10 @@
     "notify": {
       "$ref": "scoped-settings.schema.json#/properties/notify",
       "description": "通知の設定"
+    },
+    "features": {
+      "$ref": "scoped-settings.schema.json#/properties/features",
+      "description": "フィーチャートグル（新しい機能ごとの On/Off）"
     }
   },
   "x-ndf-location": "main",

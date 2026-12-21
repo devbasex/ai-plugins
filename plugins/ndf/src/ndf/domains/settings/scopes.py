@@ -47,7 +47,7 @@ def opened_at(root: Path) -> core.Settings:
 
 def _definition_item(found: core.Definition) -> dict[str, Any]:
     rules = found.rules
-    optional = {"writer": rules.writer, "unit": rules.unit, "description_en": rules.description_en, "since": rules.since, "env": rules.env}
+    optional = {"writer": rules.writer, "unit": rules.unit, "description_en": rules.description_en, "since": rules.since, "env": found.env}
     return {
         "kind": "setting-definition",
         "key": found.key,
@@ -60,6 +60,7 @@ def _definition_item(found: core.Definition) -> dict[str, Any]:
         "settable": found.settable,
         "pending": rules.pending,
         **{name: value for name, value in optional.items() if value is not None},
+        **({"on_since": rules.on_since, "issue": rules.issue} if found.is_feature else {}),
     }
 
 

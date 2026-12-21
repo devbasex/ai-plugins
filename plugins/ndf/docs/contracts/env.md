@@ -104,6 +104,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_CONTEXT_DIR` | user | path | — | 文脈の切り替えの判定の記録と費用の見込みの保存先（ndf relay context）。無ければ旧い状態の根の context（旧いプラグインと同じ保存先） | 内部（予告なく変えてよい） |
 | `NDF_CONTEXT_LIMIT` | user | integer | — | 文脈の量の運用上限（正の整数）。設定 relay.context_limit の起動ごとの値で、ほかのスコープに書いた値と比べて小さい方が効く。guard・中継のラッパー・ndf relay context resolve が読む。判断開始の値がこれを上回れば同じ値へ下げる。正の整数でなければ無視する | 内部（予告なく変えてよい） |
 | `NDF_FACTORY_RUN` | service | flag | — | サービスの実行ジョブの中で動いているマーカー | 公開 |
+| `NDF_FEATURE_*` | user | string | — | フィーチャートグル features.<名前> の起動ごとの値（末尾の * は名前の大文字。NDF_FEATURE_ISSUE_DIGEST など）。1 か true は On、0 か false は Off で、ほかのスコープに書いた値に 1 つでも Off があれば Off になる。ほかの値は無視する | 内部（予告なく変えてよい） |
 | `NDF_HOOK_OFF` | user | string | — | 止める guard の名前をカンマでつなぐ。all で全部を止める。無ければ全部の guard が働く。閾値はこの変数で受けず、上限の設定から読む | 内部（予告なく変えてよい） |
 | `NDF_HOST_PATHS` | user | string | — | ホストのパスの対応表。<開発コンテナの中のパス>=<ホストのパス> を ; で区切って並べる。あれば設定の testenv.host_paths を読まない | 内部（予告なく変えてよい） |
 | `NDF_IN_CONTAINER` | user | string | — | 1 ならコンテナの中とみなす（#6247）。/.dockerenv も /run/.containerenv も作らない実行環境で、起動する側が渡す。ndf settings が、書けるスコープ（コンテナの中は container、外は pc）を決めるのに読む | 内部（予告なく変えてよい） |

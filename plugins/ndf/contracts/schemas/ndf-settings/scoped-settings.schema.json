@@ -662,6 +662,12 @@
           }
         }
       }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "フィーチャートグル。新しい機能ごとの On/Off（features.<名前>）。書いた値に 1 つでも false があれば Off になる",
+      "properties": {}
     }
   },
   "x-ndf-location": "worktree",
