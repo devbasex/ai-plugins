@@ -1,6 +1,8 @@
 """`ndf supervisor --ask` の要望のうち、Issue を `#番号` で挙げて流すと頼んだもの（#6486）。
 
-- 送る前: 流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（`send_refusal`）
+- 送る前: `owner/repo#番号` はそのリポジトリの計画へ宛て、`#番号` は打った所のリポジトリへ宛てる（`texts_by_repo`。#6715）。計画の側は
+  `#番号` だけを自分の Issue と読むので、宛て先ごとに文の番号を書き直す
+- 送る前: 流すと頼んだ Issue が計画に無いリポジトリのもの（`unplanned_refusal`）・閉じている・無い番号（`send_refusal`）なら、送らずに理由を返す
 - 判断の後: 流すと頼んだ開いた Issue は、判断の AI がキューへ入れなくてもキューへ足す（人の明示の指示。#6134 の名指しと同じ扱い）
 - 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由を組む（`outcomes`）。判断の記録と `--wait` の事象に載る
 
@@ -14,9 +16,12 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
+# 文が挙げた Issue: リポジトリ（`owner/repo`。付けていなければ None）と番号
+Ref = tuple[Optional[str], int]
 # 要望の文の句の区切り
 _CLAUSE = re.compile(r"[。、,，;；\n]")
-_ISSUE = re.compile(r"#(\d+)")
+# `#番号` か `owner/repo#番号`。日本語の文に続けて書いた owner を取り違えないよう、ASCII の文字だけを読む
+_ISSUE = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?#(\d+)")
 # 流すと頼む語・流さないと頼む語
 _RUN = re.compile(r"流す|流して|流そう|流したい|流し直")
 _NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
@@ -27,10 +32,61 @@ WISHES = "wishes"
 _REMOVED = "を blocked by 待ち（unblock）から外した"
 
 
-def run_numbers(text: str) -> list[int]:
-    """要望の文 `text` が流すと頼んだ Issue の番号（挙げた順。重なりは 1 つ）。"""
-    found = [int(n) for clause in _CLAUSE.split(text) if _RUN.search(clause) and not _NOT.search(clause) for n in _ISSUE.findall(clause)]
+def _issue_refs(text: str) -> list[Ref]:
+    """文 `text` が挙げた Issue（挙げた順。重なりは 1 つ）。"""
+    return list(dict.fromkeys((found[1], int(found[2])) for found in _ISSUE.finditer(text)))
+
+
+def _run_refs(text: str) -> list[Ref]:
+    """要望の文 `text` が流すと頼んだ Issue（挙げた順。重なりは 1 つ）。"""
+    found = [ref for clause in _CLAUSE.split(text) if _RUN.search(clause) and not _NOT.search(clause) for ref in _issue_refs(clause)]
     return list(dict.fromkeys(found))
+
+
+def issue_numbers(text: str) -> list[int]:
+    """文 `text` がリポジトリを付けずに `#番号` で挙げた Issue の番号（挙げた順）。"""
+    return [n for repo, n in _issue_refs(text) if repo is None]
+
+
+def run_numbers(text: str) -> list[int]:
+    """要望の文 `text` が流すと頼んだ、リポジトリを付けない Issue の番号（挙げた順。重なりは 1 つ）。"""
+    return [n for repo, n in _run_refs(text) if repo is None]
+
+
+def names_repo(text: str) -> bool:
+    """文 `text` に `owner/repo#番号` があるか。"""
+    return any(repo is not None for repo, _n in _issue_refs(text))
+
+
+def unplanned_refusal(text: str, names: Mapping[str, str]) -> Optional[str]:
+    """要望の文 `text` が、計画に無いリポジトリの Issue を流すと頼んだら断る理由。`names` は計画のリポジトリ → `owner/repo`。"""
+    planned = {name.lower() for name in names.values()}
+    unknown = [f"{repo}#{n}" for repo, n in _run_refs(text) if repo is not None and repo.lower() not in planned]
+    if not unknown:
+        return None
+    return f"{' '.join(unknown)} のリポジトリは計画に無いので流せない（計画にあるリポジトリ: {' '.join(names.values())}）"
+
+
+def _text_for(text: str, home: str, target: str) -> str:
+    """`home` で書いた要望の文を `target` から見た書き方にする: `target` の Issue は `#番号`、ほかは `owner/repo#番号`。"""
+
+    def rewrite(found: re.Match[str]) -> str:
+        repo = found[1] or home
+        return f"#{found[2]}" if repo.lower() == target.lower() else f"{repo}#{found[2]}"
+
+    return _ISSUE.sub(rewrite, text)
+
+
+def texts_by_repo(text: str, main: str, names: Mapping[str, str]) -> dict[str, str]:
+    """要望の文 `text` の宛て先（`names` のキー）→ そのリポジトリから見た書き方の文。`main` は打った所のリポジトリ。
+
+    宛てるのは流すと頼んだ Issue のリポジトリ。`main` の Issue を挙げたか、流すと頼んだ Issue が無ければ `main` にも宛てる。"""
+    mains = {name.lower(): key for key, name in reversed(names.items())}  # 同じリポジトリの clone が 2 つあれば先のもの
+    mains[names[main].lower()] = main
+    asked = [main if repo is None else mains[repo.lower()] for repo, _n in _run_refs(text)]
+    own = any(repo is None or repo.lower() == names[main].lower() for repo, _n in _issue_refs(text))
+    targets = dict.fromkeys([*([main] if own or not asked else []), *asked])
+    return {target: _text_for(text, names[main], names[target]) for target in targets}
 
 
 def run_requested(wishes: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -38,8 +94,8 @@ def run_requested(wishes: Sequence[Mapping[str, Any]]) -> list[int]:
     return list(dict.fromkeys(n for w in wishes for n in run_numbers(str(w["text"]))))
 
 
-def send_refusal(numbers: Sequence[int], facts: Sequence[Mapping[str, Any]]) -> Optional[str]:
-    """流すと頼んだ Issue `numbers` のうち、閉じている・無いものがあれば断る理由。`facts` は管理先から読んだ Issue（`issue`・`closed`）。"""
+def send_refusal(repo: str, numbers: Sequence[int], facts: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """流すと頼んだ Issue `numbers` のうち、閉じている・無いものがあれば断る理由。`facts` は `repo` の管理先から読んだ Issue（`issue`・`closed`）。"""
     known = {int(f["issue"]): bool(f["closed"]) for f in facts}
     closed = [f"#{n}" for n in numbers if known.get(n)]
     missing = [f"#{n}" for n in numbers if n not in known]
@@ -47,7 +103,7 @@ def send_refusal(numbers: Sequence[int], facts: Sequence[Mapping[str, Any]]) -> 
     parts += [f"{' '.join(missing)} は Issue に無い番号"] if missing else []
     if not parts:
         return None
-    return f"{'・'.join(parts)}ので流せない。開いた Issue の番号を挙げて送り直す"
+    return f"{repo} で番号を引くと、{'・'.join(parts)}。流せないので、開いた Issue の番号を挙げて送り直す"
 
 
 def with_requested(answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -88,7 +144,7 @@ def outcomes(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], erro
         text = str(wish["text"])
         runs = run_numbers(text)
         reasons = [r for n in runs for r in _run_reasons(entry, n, errors)]
-        others = [int(n) for n in dict.fromkeys(_ISSUE.findall(text)) if int(n) not in runs]
+        others = [n for n in issue_numbers(text) if n not in runs]
         reasons += [r for n in others for r in _reasons_for(n, errors) if _REMOVED not in r]
         reasons = list(dict.fromkeys(reasons))
         result = REFUSED if reasons else REFLECTED
