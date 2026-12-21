@@ -435,3 +435,88 @@ def test_デフォルトブランチの_CI_が落ちている間は_ndf_run_が�
     _swap_sleep(monkeypatch, sleep)
     data = drive(repo, outside)
     assert data["status"] == "done" and len(merged) == 1
+
+
+def test_順番を待つ間に自分の_PR_が外でマージされたら_待つのをやめてマージ済みとして工程を終える(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """先の #509 はマージされないまま。待つ間の本文の書き換えでも、マージ済みの実装をやり直さない（#6790）。"""
+    folder, merged, sleeps = repo / ".ndf/run", [False], []
+
+    class Outer(Fake):
+        def pull_merged(self, pr: int) -> bool:
+            return merged[0]
+
+        def issue(self, number: int) -> dict:
+            found = super().issue(number)
+            return {**found, "body": found["body"] + "\n書き足した前提\n"} if merged[0] else found
+
+    def sleep(seconds: float) -> None:  # 1 回待つ間に、人が gh pr merge でマージする
+        sleeps.append(seconds)
+        merged[0] = True
+
+    _record(folder, 509, ["a.txt"])
+    _swap_sleep(monkeypatch, sleep)
+    outside = Outer(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["hold"], data["waiting"]) == ("done", None, None)
+    assert len(sleeps) == 1 and outside.calls.count("merge") == 1  # マージの口は、先頭が入ったことを確かめて返るだけ
+    assert outside.calls.count("ask") == 1
+
+
+def test_デフォルトブランチの直しを待つ間に自分の_PR_が外でマージされても_待つのをやめる(tmp_path: Path) -> None:
+    order.hold_merges(tmp_path, 900, "落ちている")
+    assert order.wait_base(_job(tmp_path), 60, lambda: True) is True  # 待てばテストが終わらない
+
+
+def _in_line(folder: Path, number: int, hour: int) -> flow.Job:
+    """マージの列に、押さえた時刻の順に並ぶ Issue。"""
+    _record(folder, number, ["a.txt"], since=f"2026-12-13T{hour:02}:00:00+00:00")
+    return _job(folder, number)
+
+
+def test_先頭へ移した_Issue_は先に押さえた相手より先にマージし_マージを始めた相手は追い越さない(tmp_path: Path) -> None:
+    landing, second, urgent = (_in_line(tmp_path, n, n) for n in (1, 2, 3))
+    order.start_landing(landing)
+    flow.keep(landing)
+    assert order.ahead(urgent, ["a.txt"]) == [1, 2]
+    assert order.move_first(urgent) is None
+    assert order.ahead(urgent, ["a.txt"]) == [1]  # マージを始めた #1 は待つ
+    assert order.ahead(second, ["a.txt"]) == [1, 3]
+    order.claim_turn(urgent, ["a.txt"])  # 押さえ直しても位置を保つ
+    assert order.ahead(second, ["a.txt"]) == [1, 3]
+    assert order.move_first(second) is None  # 後から移した方が先頭になる
+    assert order.ahead(urgent, ["a.txt"]) == [1, 2]
+    order.drop_turn(urgent)
+    assert not order._first_path(tmp_path, 3).exists()
+
+
+def test_列の順を変えられなければ_移さずに理由を返す(tmp_path: Path) -> None:
+    first, last = _in_line(tmp_path, 1, 1), _in_line(tmp_path, 2, 2)
+    assert "もう先頭" in str(order.move_first(first))
+    assert "列にいない" in str(order.move_first(_job(tmp_path, 9)))
+    order.start_landing(first)
+    flow.keep(first)
+    assert "もうマージを始めている" in str(order.move_first(first))
+    assert "#1 はもうマージを始めたので追い越さない" in str(order.move_first(last))
+    assert order.ahead(last, ["a.txt"]) == [1]
+    assert not (tmp_path / order.FIRST).exists()
+
+
+def test_計画が先頭へ移すと_ほかのマシンの相手も_移した_Issue_が待つ間にロックへ書いた順に従う(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(own_locks.git.Git, "remote_repo", lambda _self: "o/r")
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(tmp_path / "b"))
+    ga, gb = git_adapter.Git(repo), git_adapter.Git(tmp_path / "b")
+    other, urgent = _on_machine(tmp_path / "ra", ga, 8, "a"), _on_machine(tmp_path / "rb", gb, 7, "b")
+    order.claim_turn(other, ["a.txt"])
+    time.sleep(1.1)  # 押さえた時刻は秒までしか持たない
+    urgent.data.update(status="running")
+    order.claim_turn(urgent, ["a.txt"])
+    flow.keep(urgent)
+    assert (order.ahead(urgent, ["a.txt"]), order.ahead(other, ["a.txt"])) == ([8], [])
+    assert own_locks.move_issue_first(gb, tmp_path / "rb", tmp_path / "b", 7) is None
+    assert order.ahead(urgent, ["a.txt"]) == []
+    order._share_front(urgent)
+    assert order.ahead(other, ["a.txt"]) == [7]

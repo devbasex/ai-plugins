@@ -462,7 +462,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         escalated = escalated_rows(entry)
         judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
         events.note_escalated(state, main, escalated)
-        outcomes = wish_runs.outcomes(entry, wishes, judgment["errors"])  # 要望ごとの反映と断り（#6486）
+        outcomes = wish_runs.outcomes(entry, wishes, judgment["errors"], wish_runs.merge_first(judged["answer"]))  # 反映と断り（#6486）
         judgment[wish_runs.WISHES] = outcomes
         read_release_hold(world, main, entry)
         read_facts(world, main, entry)  # キューに入った Issue の題を、次の周を待たずに出す

@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_material", "ndf_bugs", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -193,6 +193,11 @@
           "until": {"enum": ["start", "close"], "description": "待つ条件。start は相手が始まる（ndf run が流し始める・閉じる PR ができる・閉じる）まで、close は相手が閉じるまで"}
         }
       }
+    },
+    "merge_first": {
+      "type": "array",
+      "items": {"type": "integer"},
+      "description": "人の要望（wishes）が #番号 で挙げて、先にマージする・先に通すと頼んだ、流している Issue（running）。先にマージする順に並べる。ndf supervisor がマージの列の先頭へ移し、移せなければ理由を付けて要望を断る（#6790）。要望が無ければ空"
     },
     "blocked_by": {
       "type": "array",

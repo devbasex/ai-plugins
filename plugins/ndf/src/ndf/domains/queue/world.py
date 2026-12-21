@@ -20,8 +20,7 @@
 - 周の始めに、メインディレクトリがベースブランチにいて早送りできるときだけ早送りし、マージの後の設定を読む（`ndf worktree merged` と同じ
   `merged.sync_main`。未コミットの変更が塞げば見送り、stash も checkout もしない。#6619）
 - 人へ知らせるときは、人との窓口のアダプター（`ask.window`）の知らせる口で、`ndf notify` と同じ Slack の口へ 1 回送る。設定は
-  環境変数とメインディレクトリから上の `.env` から読み、宛て先とメンションはどちらにも無ければ設定のキー `notify.*` から読む。
-  無ければ送らない（#5896・#6247）
+  環境変数とメインディレクトリから上の `.env` から読み、宛て先とメンションはどちらにも無ければ設定のキー `notify.*` から読む。無ければ送らない（#5896・#6247）
 
 デフォルトブランチの範囲の読み方は `base_span`、認証とアカウントの使用率は `account_state`、`ndf run` の状態は `run_progress`、
 Issue の一覧とリポジトリの決まりは `judge_materials` に分け、ここは外の操作とつなぐだけにする。
@@ -50,11 +49,10 @@ from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, holds, judge_materials, ndf_bug,
-    open_list, pause, queue_order, release_run,
-    run_progress, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger, verifications, verify_plan, verify_results, verify_run,
-    verify_usage,
+    open_list, pause, queue_order, release_run, run_progress, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
+    verifications, verify_plan, verify_results, verify_run, verify_usage,
 )  # fmt: skip
-from ndf.domains.queue.own_locks import tend_locks
+from ndf.domains.queue.own_locks import move_issue_first, tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, OUTSIDE_WHY, SCOPE, is_issue, scope_of
 from ndf.domains.queue.shape import (
@@ -554,6 +552,10 @@ class World(debt_world.DebtPatrolOps):
         issues.add_label(number, start_conditions.LABEL)
         return {"number": number, "updated_at": None, "body": issues.body(number)}
 
+    def move_first(self, main: str, number: int) -> Optional[str]:
+        """Issue `number` をマージの列の先頭へ移す。移せなければ理由（#6790）。"""
+        return move_issue_first(self._git(main), self._run_folder(main), Path(main), number)
+
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         pause.hold_runs(self._run_folder(main), numbers, overdue)
 
@@ -569,10 +571,9 @@ class World(debt_world.DebtPatrolOps):
         ]
         items, notes = stop.stop_now(folder, late, os.environ, halt.STALL_NOW_REASON) if late else ([], [])
         asked = stop.stop_issues(folder, [n for n in numbers if n not in late], os.environ)
-        items, notes = items + asked[0], notes + asked[1]
-        for note in notes:
+        for note in notes + asked[1]:
             print(note, file=sys.stderr, flush=True)
-        left = {int(item["name"][1:]): item["result"] for item in items if item["result"] in (halt.REQUESTED, halt.NOT_RUNNING)}
+        left = {int(item["name"][1:]): item["result"] for item in items + asked[0] if item["result"] in (halt.REQUESTED, halt.NOT_RUNNING)}
         ended = {n for n in left if self._end_own(main, n)}
         return [n for n, got in left.items() if got == halt.REQUESTED and n not in ended]
 

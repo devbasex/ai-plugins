@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 from ndf.checks import spec_model
@@ -189,3 +189,49 @@ def test_ほかのリポジトリの番号は_流すと頼まない要望でも�
     assert queue_cli.main(["--ask", "nd/factory#5 を先に。devbasex/ai-plugins#6708 は後回し"]) == 0
     assert [m["repo"] for m in sent] == [home]
     assert named_issues(sent) == {5}
+
+
+@pytest.mark.parametrize(
+    ("text", "asked"),
+    [
+        ("#1715 を先にマージする", True),
+        ("#1715 を先に通す", True),
+        ("急ぎの #1715 を、マージの列の先頭へ", True),
+        ("#3 を先に", False),  # キューの並べ替え
+        ("#3 がマージされたら先に #4 を流す", False),
+        ("#3 のマージは急がず後回し", False),
+        ("#3 のマージ先を優先のブランチにする", False),
+    ],
+)
+def test_先にマージすると頼んだ句だけをマージの順の頼みとして読む(text: str, asked: bool) -> None:
+    assert wish_runs._asks_merge_first(text) is asked
+
+
+class Lined(Fake):
+    """#4 と #5 だけをマージの列の先頭へ移せる外の口。"""
+
+    def move_first(self, main: str, number: int) -> Optional[str]:
+        self.calls.append(("move_first", number))
+        return None if number in (4, 5) else "このマシンのマージの列にいない"
+
+
+@pytest.mark.parametrize(
+    ("text", "moves", "result", "why"),
+    [
+        ("#4 と #5 を先にマージする", [4, 5], "reflected", None),
+        ("#6 を先に通す", [6], "refused", "このマシンのマージの列にいない"),
+        ("#4 を先に通す", [], "refused", "マージの順は変えていない"),  # 判断が本文への追記だけで済ませた
+        ("#4 を先に通す", [5], "refused", "マージの順は変えていない"),  # 頼んでいない Issue は移さない
+    ],
+)
+def test_マージの順の頼みは_列の順を変えたときだけ反映と返し_ほかは理由を返す(
+    tmp_path: Path, text: str, moves: list[int], result: str, why: Optional[str]
+) -> None:
+    note = [{"issue": 4, "text": "先にマージする"}]
+    world = Lined([answer(), answer(merge_first=moves, append=note)], concurrency=0)
+    plan.turn(tmp_path, world, [MAIN])
+    row = _turn_with_wish(tmp_path, world, text)["judgments"][-1]["wishes"][0]
+    assert row["result"] == result
+    assert row["reasons"] == [] if why is None else why in row["reasons"][0]
+    named = named_issues([{"text": text}])
+    assert [c[1] for c in world.calls if c[0] == "move_first"] == [n for n in reversed(moves) if n in named]

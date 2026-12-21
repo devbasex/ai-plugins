@@ -21,6 +21,7 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
 人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
 要望が流すと頼んだ Issue は、判断がキューへ入れなくてもキューへ足す（`wish_runs`。#6486）。
+要望が先にマージすると頼んだ Issue（回答の `merge_first`）は、マージの列の先頭へ移す。移せなければ理由を `errors` に残す（#6790）。
 
 人の要望が承認の前にマージしないと求めた Issue（回答の `require_approval`）には、その指定のラベル `ndf: approve-before-merge` を付ける。
 `ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定ではこのラベルが効かないので、付けずに
@@ -258,6 +259,16 @@ def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mappi
             world.append(main, item["issue"], text, steps.get(item["issue"]))
 
 
+def _move_first(world: World, main: str, answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
+    """人の要望が挙げた急ぎの Issue（回答の `merge_first`）を、挙げた順のままマージの列の先頭へ移す。列の順が変わらなければ理由を残す（#6790）。"""
+    named = _named(wishes)
+    for number in reversed(wish_runs.merge_first(answer)):  # 後に移したものほど先に並ぶ
+        with _collect_failure(errors, wish_runs.unmoved(number)):
+            why = world.move_first(main, number) if number in named else f"人の要望が #{number} を挙げていない"
+            if why is not None:
+                errors.append(f"{wish_runs.unmoved(number)}: {why}")
+
+
 def _drop_whys(answer: Mapping[str, Any]) -> dict[int, str]:
     """判断が外すと回答した（`drop`）Issue → 理由。`queue` にもある Issue は流すと決めたとみなし、入れない。"""
     rows = answer["drop"] if "drop" in answer else []  # 前のバージョンの判断の回答は持たない
@@ -433,7 +444,6 @@ def settle_answer(
     _add_refusals(errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
     asks = [a for a in asking if a["issue"] not in waiting]
     closed = _close_all(world, main, answer, untouched | unclosed, errors)
-    asked = {a["issue"] for a in asks}
     _settle_marks(entry, judged)
     held = _settle_holds(entry, answer, wishes, errors)
     _settle_approvals(entry, answer, wishes, errors)
@@ -443,13 +453,14 @@ def settle_answer(
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
-    never = _never_whys(closed, asked, waiting, held, running, verifying, repeated, approving, outside, parents)
+    never = _never_whys(closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents)
     kept = never.keys() | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
     queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)
     at_release = _approved_at_release(judged)
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, at_release, errors)
+    _move_first(world, main, answer, wishes, errors)
     entry["queue"], entry["asks"] = queue, asks
     # 条件待ちの Issue は停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782）
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | waiting]
