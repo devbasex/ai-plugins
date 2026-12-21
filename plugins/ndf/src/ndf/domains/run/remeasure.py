@@ -9,6 +9,9 @@
 | 版上げの PR を作り、確認のまとめへ移す | `リリースから 14 日後に、…` | `run.release_checks` |
 | リリース | `2027-01-05 以降（リリースから 14 日後）に、…`（リリースの日から数える） | `run.release_checks` |
 
+設定（`verify.environments`）に測れる環境が無い改善には、`check:` の行の代わりに、マージの前に作業場所で前後を測る受け入れ条件
+（`before_merge_text`）を付ける。環境の名前を作ると、確かめが「手段が足りない」で止まるためである（#6800）。
+
 `ndf supervisor` は、日が来るまで行を確かめに回さない（`due_rows`）。`<日付> 以降に、…` と書いた `check:` の行も同じに待つ。
 日付を行の文に書くのは、確認のまとめがバージョンごとに別の Issue へ移っても、数え始めの日を失わないためである。
 """
@@ -29,6 +32,8 @@ _HEAD = rf"^({start_conditions.CHECK}: [\w.-]+: )"
 _UNDATED = re.compile(rf"{_HEAD}{_DAYS}に")
 _DATED = re.compile(rf"{_HEAD}\d{{4}}-\d{{2}}-\d{{2}} 以降（{_DAYS}）に")
 _NOT_BEFORE = re.compile(rf"{_HEAD}(\d{{4}}-\d{{2}}-\d{{2}}) 以降")
+# AI が文を変えて書き写した測り直しの行（`リリースから 14 日後、…` など。#6800）
+_REWORDED = re.compile(rf"{_HEAD}(?:\d{{4}}-\d{{2}}-\d{{2}} 以降（)?{_DAYS}")
 
 
 def row_text(asked: Optional[Mapping[str, Any]], days: int) -> Optional[str]:
@@ -42,6 +47,15 @@ def row_text(asked: Optional[Mapping[str, Any]], days: int) -> Optional[str]:
         f"起票の時の値（{value}）より良くなったことを見る"
     )
     return text if metric and value and _UNDATED.match(text) else None
+
+
+def before_merge_text(asked: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """測れる環境が設定に無い改善の、マージの前に `ndf run` の作業場所で前後を測る受け入れ条件の文。数値か値が空なら None。"""
+    if asked is None:
+        return None
+    metric, value = (" ".join(str(asked[k]).split()) for k in ("metric", "value"))
+    text = f"マージの前に、`ndf run` の作業場所で {metric} を直す前と後で測り、起票の時の値（{value}）より良くなったことを PR に書く"
+    return text if metric and value else None
 
 
 def is_remeasure(text: str) -> bool:
@@ -81,9 +95,9 @@ def due_rows(rows: Sequence[Mapping[str, Any]], today: date) -> list[dict[str, A
 
 def kept_unmet(body: str, unmet: Sequence[str]) -> list[str]:
     """実装の AI が満たせなかったと回答した条件 `unmet` に、本文 `body` の受け入れ条件の測り直しの行を必ず入れたもの。
-    測り直しはマージの前に満たせないので、AI が落としても残し、AI が書いた測り直しの行は本文の文に置き換える。"""
+    測り直しはマージの前に満たせないので、AI が落としても残し、AI が書いた測り直しの行（文を変えたものも）は本文の文に置き換える。"""
     rows = [text for text in criteria_marks.open_criteria(body) if is_remeasure(text)]
     return [
-        *(u for u in unmet if not (rows and is_remeasure(" ".join(u.split())))),
+        *(u for u in unmet if not (rows and _REWORDED.match(" ".join(u.split())))),
         *rows,
     ]

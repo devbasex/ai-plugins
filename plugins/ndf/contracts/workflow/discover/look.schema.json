@@ -66,7 +66,7 @@
             "properties": {
               "metric": {"type": "string", "description": "動かしたい数値と測り方"},
               "value": {"type": "string", "description": "今の値"},
-              "environment": {"type": "string", "description": "数値を測れる環境の名前"}
+              "environment": {"type": "string", "description": "数値を測れる環境の名前（設定にある名前。合うものが無いか専用の環境が必要なければ空）"}
             }
           }
         }
