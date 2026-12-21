@@ -53,7 +53,8 @@ from ndf.contracts import limits
 from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
-from ndf.domains.release import record_decide, version_decide, version_store
+from ndf.domains.release import record_decide, trusted_steps, version_decide, version_store
+from ndf.domains.release.workspace import AssembleError
 from ndf.domains.run import (
     check_waits,
     debt,
@@ -339,7 +340,8 @@ def _released_point(run: _Run, store: version_store.VersionStore) -> str:
 
 
 def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) -> github.Pull:
-    """作業場所でバージョンを書いてブランチを送り、変更点と設定の段階 `report` の手順の出力と実測を本文に載せた PR を作る。
+    """作業場所でバージョンを書き、設定の段階 `prepare` の手順が書いたファイルも入れてブランチを送り、変更点と設定の段階 `report` の
+    手順の出力と実測を本文に載せた PR を作る。
 
     CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。
     `report` の手順は送った後の作業場所で流す（手順が書いたファイルをコミットに入れない）。"""
@@ -353,6 +355,7 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         _write_version(run, path, version)
         work = git.Git(path)
         work.run("add", "--all")
+        _prepare(path, work, version)
         trailers = f"{record_decide.included_trailer(numbers)}\n{assemble.notes_trailers(notes)}"
         work.run("commit", "--quiet", "--allow-empty", "-m", f"{title}\n\n{trailers}")
         run.keep_lock()  # 設定の手順が長くかかっても、取り直したマシンの版上げの PR を上書きしない
@@ -378,6 +381,23 @@ def _write_version(run: _Run, path: Path, version: str) -> None:
     run.store(path).write(run.unit, version)
     for step in ndf_settings.load(path).for_stage(version_decide.PRODUCTION):
         ndf_settings.run_step(path, step, version)
+
+
+def _prepare(path: Path, work: git.Git, version: str) -> None:
+    """`path` で設定の段階 `prepare` の手順を流し、書いたファイルをインデックスへ載せる（#6834）。手順が落ちたか、手順の `writes` の外を
+    変えたら、送らずに `ReleaseError`（`report` と違い、本文に載せて先へは進まない）。呼ぶ前に、バージョンの書き込みをインデックスへ載せておく。"""
+    steps = ndf_settings.load(path).for_stage(ndf_settings.PREPARE)
+    if not steps:
+        return
+    base = work.run("write-tree").strip()
+    try:
+        for step in steps:
+            ndf_settings.run_step(path, step, version)
+        work.run("add", "--all")
+        changed = [c for c in work.run("diff", "--cached", "--name-only", "-z", "--no-renames", base).split("\0") if c]
+        trusted_steps.require_declared(changed, [w for s in steps for w in s.writes])
+    except (ndf_settings.StepFailed, AssembleError) as exc:
+        raise ReleaseError(f"段階 prepare の手順で止めた（版上げの PR は作っていない）: {exc}") from exc
 
 
 def _remove_place(run: _Run, path: Path) -> None:

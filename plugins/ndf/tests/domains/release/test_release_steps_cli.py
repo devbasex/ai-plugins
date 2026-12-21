@@ -162,7 +162,7 @@ def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> No
         ({"version": 1, "steps": [1]}, "steps の行がオブジェクトでない: 1"),
         (
             {"version": 1, "steps": [{"name": "a", "stage": "x", "command": ["t"]}]},
-            "steps の行の name か stage（production, dev, verify, report）が違う: {'name': 'a', 'stage': 'x', 'command': ['t']}",
+            "steps の行の name か stage（production, dev, verify, prepare, report）が違う: {'name': 'a', 'stage': 'x', 'command': ['t']}",
         ),
         ({"version": 1, "steps": [{"name": "a", "stage": "dev", "command": []}]}, "steps の a の command は空でない文字列の配列"),
         (
