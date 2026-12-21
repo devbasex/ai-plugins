@@ -9,6 +9,7 @@ from typing import Any, Optional
 from collections.abc import Mapping
 
 import pytest
+from ndf.core import settings
 from ndf.domains.queue import plan, verify_cycle, verify_plan, verify_run
 
 from .test_queue_plan import MAIN, _close, _quick_rest, _turn_with_wish  # noqa: F401 自動で使う fixture も持ち込む
@@ -83,3 +84,16 @@ def test_ndf_verify_は要る環境変数が無ければ手順の_AI_を呼ば�
     assert (outside.planned, outside.asked) == (0, [])
     assert {r["result"] for r in got["metrics"]["verify"]["results"]} == {"unverified"}
     assert OTHER in issues.bodies[101] and SECRET not in json.dumps([got, issues.bodies, issues.notes], ensure_ascii=False)
+
+
+# このリポジトリの設定（#6771）。コンテナの起動で始まった計画には中継が子へ渡す NDF_RELAY_DIR が無い（devbasex/nd-factory#1731）
+REPO_ROOT = Path(__file__).resolve().parents[5]
+
+
+def test_このリポジトリの環境_nd_factory_は_NDF_RELAY_DIR_が無くても手段が無いにならない() -> None:
+    found = settings.Settings(REPO_ROOT, REPO_ROOT, {})
+    _enabled, environments = verify_plan.configured(found)
+    factory = environments["nd-factory"]
+    assert "NDF_RELAY_DIR" not in factory["needs_env"] and "NDF_RELAY_DIR" not in factory["reach"]
+    assert "nd-factory" not in verify_plan.missing_env(environments, {"ND_RELAY_CONTAINER_NAME": "session"})
+    assert verify_plan.missing_env(environments, {})["nd-factory"] == ["ND_RELAY_CONTAINER_NAME"]  # コンテナの名前は今も必要
