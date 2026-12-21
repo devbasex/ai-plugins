@@ -38,8 +38,10 @@ def _entry() -> dict[str, Any]:
         ],
         "locked": [{"issue": 11, "machine": "m"}],
         shape.REPEATED: [{"kind": "check: 落ちた", "issues": [13, 12]}],
-        shape.ANSWERS: [{"issue": 15, "approved": True}, {"issue": 16, "approved": False, "reason": "要らない"}],
-        shape.VERIFY: {"runs": [{"issue": 17, "state": verify_cycle.RUNNING}, {"issue": 18, "state": verify_cycle.WAITING, "retry_at": "T"}]},
+        shape.ANSWERS: [{"issue": 15, "approved": True}, {"issue": 16, "approved": False, "reason": "対象の外"}],
+        shape.VERIFY: {
+            "runs": [{"issue": 17, "state": verify_cycle.RUNNING}, {"issue": 18, "state": verify_cycle.WAITING, "retry_at": "T"}]
+        },
     }
 
 
@@ -64,7 +66,7 @@ def test_現状固定_Issue_の行を項目の種類の決まった順に並べ�
         ("repeated", 13, "同じ失敗: check: 落ちた"),
         ("repeated", 12, "同じ失敗: check: 落ちた"),
         ("answered", 15, "承認した"),
-        ("answered", 16, "却下した: 要らない"),
+        ("answered", 16, "却下した: 対象の外"),
     ]
 
 
