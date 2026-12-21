@@ -112,7 +112,6 @@ from ndf.domains.queue.shape import (
     NOTICED,
     PARENTS,
     PATROL,
-    PEOPLE,
     RELEASE_HELD,
     RELEASE_RETRY,
     RELEASE_RUN,
@@ -349,10 +348,11 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
     `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。
-    人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。人の作業待ちから外れた Issue は、止まった
-    `ndf run` の記録があれば止まり（`stuck`）へ戻す（#6523）。
+    人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
+    条件待ちの Issue は、停止理由によらず止まり（`stuck`）から外し、条件待ちの 1 行だけで出す。条件待ちから外れてキューにも
+    入らず閉じてもいない Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6523・#6782）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
-    people = set(entry[PEOPLE])
+    before = waiting_issues(entry)
     with _keep_previous("条件待ちの Issue を読めない"):
         waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
         refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
@@ -361,17 +361,21 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[WAITS] = waits
         start_waits.keep_people(entry)
     freed: list[int] = []
+    closed: set[int] = set()
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
         if start_waits.verified(row):  # マージ後の確かめ（check:）が残っていた Issue は ndf run へ流し直さずに閉じる（#6386）
             with _keep_previous(f"#{row['issue']} の確かめが済んだが閉じられない"):
                 world.close(main, row["issue"], start_waits.VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）")
                 entry[WAITS] = [w for w in entry[WAITS] if w["issue"] != row["issue"]]
+                closed.add(row["issue"])
             continue
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
     start_waits.free_waits(entry, start_waits.rejudge_people(entry, freed))
-    _restore_stuck(world, main, entry, sorted(people - set(entry[PEOPLE])))
+    waiting = waiting_issues(entry)
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in waiting]
+    _restore_stuck(world, main, entry, sorted(before - waiting - closed - set(entry["queue"])))
 
 
 def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -388,11 +392,11 @@ def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
 
 
 def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequence[int]) -> None:
-    """人の作業待ちから外れた Issue `left` のうち、止まった `ndf run` の記録があるものを止まり（`stuck`）へ戻す。人の作業を待つ間は
-    判断が止まりを外している（`settle_answer`）ので、待ちが外れたら止まりの扱いを判断へ戻すためである（#6523）。"""
+    """条件待ちから外れ、キューに入らなかった Issue `left` のうち、止まった `ndf run` の記録があるものを止まり（`stuck`）へ戻す。
+    条件を待つ間は止まりを外している（`read_waits`・`settle_answer`）ので、待ちが外れたら止まりの扱いを判断へ戻すためである（#6523・#6782）。"""
     if not left:
         return
-    with _keep_previous("人の作業待ちから外れた Issue の ndf run の記録を読めない"):
+    with _keep_previous("条件待ちから外れた Issue の ndf run の記録を読めない"):
         for number, (got, step, reason) in world.run_states(main, left).items():
             if got in STUCK and reason != run_progress.NO_RECORD:
                 replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": reason})
