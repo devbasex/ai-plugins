@@ -20,7 +20,7 @@ MVV を基準に決まった選択肢から選んで返し、このモジュー�
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.queue import events, start_waits
 from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
@@ -223,20 +223,16 @@ def _stuck_items(answer: Mapping[str, Any], stuck: Mapping[int, Any]) -> dict[in
     return items
 
 
-def _settle_one(
-    world: World, main: str, entry: dict[str, Any], item: Mapping[str, Any], row: Mapping[str, Any], out: dict[str, Any], errors: list[str]
-) -> None:
-    """止まり `row` を `item` で捌き、捌いた回数を数える。`TRIES` 回捌いた止まりは捌かずにオーガナイザーへ上げる。"""
-    number, key = item["issue"], stop_key(row)
+def _tries_or_escalate(entry: dict[str, Any], number: int, row: Mapping[str, Any]) -> Optional[int]:
+    """止まり `row` を捌いた回数。`TRIES` 回捌いた止まりは捌かずにオーガナイザーへ上げ、None を返す。"""
+    key = stop_key(row)
     tries = entry[REFEREE_TRIES][key] if key in entry[REFEREE_TRIES] else 0
     if tries >= TRIES:
         escalate(
             entry, STUCK_KIND, number, f"{row.get('step')}: {row.get('reason')}", f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった"
         )
-        return
-    with collect_failure(errors, f"#{number} の止まりを捌けない（{item['action']}）"):
-        _ACTIONS[item["action"]](world, main, entry, item, out)
-        entry[REFEREE_TRIES][key] = tries + 1
+        return None
+    return tries
 
 
 def settle_stuck(
@@ -262,7 +258,12 @@ def settle_stuck(
         if row is None:
             errors.append(f"#{number} は止まった Issue に無いので、止まりとして捌かない")
             continue
-        _settle_one(world, main, entry, item, row, out, errors)
+        tries = _tries_or_escalate(entry, number, row)
+        if tries is None:
+            continue
+        with collect_failure(errors, f"#{number} の止まりを捌けない（{item['action']}）"):
+            _ACTIONS[item["action"]](world, main, entry, item, out)
+            entry[REFEREE_TRIES][stop_key(row)] = tries + 1
     _hold_escalated(entry, out, errors)
     return out
 
