@@ -186,3 +186,16 @@ def test_測り直しの行はまとめで日付を外し_リリースの日か�
     assert len(rows) == 1 and remeasure.undated(rows[0]["text"]) == f"{row}（#3・PR #5）" != rows[0]["text"]
     release_checks.move_on_release(hub, "1.2.4")
     assert _summary(hub)["body"] == released
+
+
+def test_a_previous_summary_with_no_rows_left_is_closed_without_changing_the_new_one() -> None:
+    # 現状固定（#6762）: move_on_release を分ける前の振る舞いを記録する
+    hub = Hub()
+    old = _conditions("- [x] human: 済んだ（#1・PR #2）", "- count: `x` >= 1")
+    hub.add(50, f"{release_checks.MARK}\n{old}", (start_conditions.LABEL, release_checks.LABEL), "v1.2.3 の確認")
+    hub.add(3, _conditions("- human: 画面を見る"))
+    number = _gathered(hub)
+    before = _summary(hub)["body"]
+    assert release_checks.move_on_release(hub, "1.2.4") == number
+    assert _summary(hub)["body"] == before
+    assert hub.rows[50]["state"] == "closed" and hub.comments[50] == [f"残っていた確認は #{number}（v1.2.4 の確認）へ移した。"]

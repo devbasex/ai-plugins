@@ -94,10 +94,8 @@ def sweep_tmp(root: Path, now: float, processes: Optional[Sequence[psutil.Proces
     size = 0
     unsaved: list[Path] = []
     for path, work_folder in _sweep_targets(root):
-        if work_folder and oldest_claude is not None and _created(path) >= oldest_claude:
-            continue
-        tree = _scan_tree(path)
-        if tree is None or tree.blocked or tree.newest > limit or _held_by_process(path, used):
+        tree = _stale_tree(path, work_folder and oldest_claude is not None and _created(path) >= oldest_claude, limit, used)
+        if tree is None:
             continue
         dirty = [r for r in tree.repos if not _repo_saved(r)]
         if dirty:
@@ -107,6 +105,16 @@ def sweep_tmp(root: Path, now: float, processes: Optional[Sequence[psutil.Proces
             removed.append(path)
             size += tree.size
     return Swept(removed, size, unsaved)
+
+
+def _stale_tree(path: Path, live_work: bool, limit: float, used: set[str]) -> Optional[_Tree]:
+    """候補 `path` を見た結果。動いている会話の作業用フォルダ（`live_work`）・`limit` より新しいもの・消せない形・プロセスが使うものなら None。"""
+    if live_work:
+        return None
+    tree = _scan_tree(path)
+    if tree is None or tree.blocked or tree.newest > limit or _held_by_process(path, used):
+        return None
+    return tree
 
 
 def _sweep_targets(root: Path) -> Iterable[tuple[Path, bool]]:

@@ -322,27 +322,37 @@ def _deep(base: Any, over: Any) -> Any:
     return {**base, **{k: _deep(base[k], v) if k in base else v for k, v in over.items()}}
 
 
+def _settle_deep(found: Definition, usable: list[Written], base: list[Written]) -> Resolved:
+    """オブジェクトをキーごとに重ねた値。重ねたスコープは 2 つ以上のときだけ並べる。"""
+    value = usable[0].value
+    for one in usable[1:]:
+        value = _deep(value, one.value)
+    top = usable[-1]
+    scopes = tuple(w.scope for w in usable) if len(usable) > 1 else ()
+    return Resolved(found, value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in base), scopes)
+
+
+def _winner(found: Definition, usable: list[Written]) -> tuple[Written, str]:
+    """重ね方で 1 つを選んだ値と、ほかの値が比べて負けた理由。"""
+    how = found.rules.merge
+    if how == PC_FIRST:
+        return next((w for w in usable if w.scope == PC), usable[-1]), OVERRIDDEN
+    if how in (MIN, MAX):
+        pick, lost = (min, LARGER) if how == MIN else (max, SMALLER)
+        order = found.schema.get("enum")  # 選べる値を並べたキーは、並びの前ほど小さい
+        return pick(reversed(usable), key=lambda w: w.value if order is None else order.index(w.value)), lost
+    return usable[-1], OVERRIDDEN
+
+
 def settle(found: Definition, usable: list[Written]) -> Resolved:
     """置けるスコープに書かれた値（優先の低い順）を、重ね方で 1 つの値にする。既定は、どこにも書いていないときだけ使う。"""
     default = default_of(found)
     base = [] if default is None else [Written(DEFAULT, default, None)]
     if not usable:
         return Resolved(found, default, DEFAULT, None)
-    how = found.rules.merge
-    top = usable[-1]
-    if how == DEEP:
-        value = usable[0].value
-        for one in usable[1:]:
-            value = _deep(value, one.value)
-        scopes = tuple(w.scope for w in usable) if len(usable) > 1 else ()
-        return Resolved(found, value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in base), scopes)
-    if how == PC_FIRST:
-        top = next((w for w in usable if w.scope == PC), top)
-    lost = OVERRIDDEN
-    if how in (MIN, MAX):
-        pick, lost = (min, LARGER) if how == MIN else (max, SMALLER)
-        order = found.schema.get("enum")  # 選べる値を並べたキーは、並びの前ほど小さい
-        top = pick(reversed(usable), key=lambda w: w.value if order is None else order.index(w.value))
+    if found.rules.merge == DEEP:
+        return _settle_deep(found, usable, base)
+    top, lost = _winner(found, usable)
     # 効いた値と同じ値は、比べてではなく優先の順で負けている
     rest = [Unused(w, OVERRIDDEN if w.value == top.value else lost) for w in reversed(usable) if w is not top]
     return Resolved(found, top.value, top.scope, top.path, (*rest, *(Unused(w, OVERRIDDEN) for w in base)))

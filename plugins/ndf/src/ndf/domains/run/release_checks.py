@@ -173,21 +173,31 @@ def move_on_release(hub: github.GitHub, version: str) -> Optional[int]:
     if found is None:
         return None
     number = int(found["number"])
-    for origin in origin_numbers(found["body"]):
-        if issues_gh.issue_state(hub, origin) == "open":
-            note = f"v{version} のリリースと同時に閉じる。残っていた確認は #{number}（{title_of(version)}）へ移した。"
-            issues_gh.close_with_comment(hub, origin, note)
+    _close_origins(hub, version, number, found["body"])
     if found["state"] != "open":  # 確認が済んで閉じたまとめへは移さない（移した行が読まれずに残る）
         return number
     if _dated_body(found["body"]) != found["body"]:
         issues_gh.patch_issue(hub, number, {"body": _dated_body(hub.issue_body(number).body)})
     for old in (r for r in rows if r["state"] == "open" and int(r["number"]) != number):
-        moved = [c["text"] for c in start_conditions.read_conditions(old["body"]) if not c["checked"] and c["kind"] in CONFIRMS]
-        if moved:
-            body = hub.issue_body(number).body
-            issues_gh.patch_issue(hub, number, {"body": _dated_body(carried(body, moved))})
-        issues_gh.close_with_comment(hub, int(old["number"]), f"残っていた確認は #{number}（{title_of(version)}）へ移した。")
+        _take_over(hub, version, number, old)
     return number
+
+
+def _close_origins(hub: github.GitHub, version: str, number: int, body: str) -> None:
+    """まとめの Issue `number`（本文 `body`）へ確認を移した元の Issue のうち、開いているものを閉じる。"""
+    for origin in origin_numbers(body):
+        if issues_gh.issue_state(hub, origin) == "open":
+            note = f"v{version} のリリースと同時に閉じる。残っていた確認は #{number}（{title_of(version)}）へ移した。"
+            issues_gh.close_with_comment(hub, origin, note)
+
+
+def _take_over(hub: github.GitHub, version: str, number: int, old: dict[str, Any]) -> None:
+    """前のまとめ `old` の済んでいない確認の行をまとめの Issue `number` へ移し、前のまとめを閉じる。"""
+    moved = [c["text"] for c in start_conditions.read_conditions(old["body"]) if not c["checked"] and c["kind"] in CONFIRMS]
+    if moved:
+        body = hub.issue_body(number).body
+        issues_gh.patch_issue(hub, number, {"body": _dated_body(carried(body, moved))})
+    issues_gh.close_with_comment(hub, int(old["number"]), f"残っていた確認は #{number}（{title_of(version)}）へ移した。")
 
 
 def confirmations_note(hub: github.GitHub, version: str) -> str:
