@@ -38,6 +38,9 @@ class Versioned(Fake):
     def measure(self, main: str, last: Any) -> trigger.Measured:
         return trigger.Measured("c1", 0, 0, self.version)
 
+    def release_scope(self, main: str) -> dict[str, Any]:
+        return {**super().release_scope(main), "since": self.version}
+
     def release(self, main: str, level: str, approve: bool = False) -> None:
         super().release(main, level, approve)
         self.active = True
