@@ -474,8 +474,8 @@ def settle_answer(
     _append_all(world, main, entry, answer, at_release, errors)
     _move_first(world, main, answer, wishes, errors)
     entry["queue"], entry["asks"] = queue, asks
-    # 条件待ちの Issue は停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782）
-    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | waiting]
+    # 条件待ちと人の要望で待たせた Issue は停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782・#6803）
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | waiting | held]
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)

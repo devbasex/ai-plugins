@@ -201,7 +201,10 @@ def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: O
 
 def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple[bool, Optional[str]]:
     """止まった Issue を計画の `stuck` へ置き、判断へ渡す出来事を返す。記録の変わらない止まりは覚え、知らせた止まりと同じなら
-    フラグ `known` を付けて、判断が扱いを決めるまで事象にも判断の出来事にもしない（#6157）。"""
+    フラグ `known` を付けて、判断が扱いを決めるまで事象にも判断の出来事にもしない（#6157）。
+    人の要望で待たせている Issue は、止まりに置かず出来事にもしない（待たせる 1 行だけで出し、待ちが外れたら `read_holds` が扱う。#6803）。"""
+    if row["issue"] in holds.holding(entry):
+        return False, None
     if known:
         replace_row(entry, "stuck", {**row, KNOWN: True})
         return False, None
@@ -380,8 +383,11 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
     """人の要望で待たせている Issue の待つ相手を読み、条件が揃ったものを判断を待たずにキューの先頭へ戻す（#6628）。
-    読めなければ、このリポジトリの流している Issue とロックだけで決め、読めなかった相手は次の周で読み直す。"""
-    if not holds.holds_of(entry):
+    読めなければ、このリポジトリの流している Issue とロックだけで決め、読めなかった相手は次の周で読み直す。
+    待たせている Issue は、停止理由によらず止まり（`stuck`）から外し、待たせる 1 行だけで出す。待ちが外れてキューにも条件待ちにも
+    入らなかった Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6803）。"""
+    before = holds.holding(entry)
+    if not before:
         return
     states: dict[holds.Ref, dict[str, bool]] = {}
     refs = holds.refs_to_read(entry)
@@ -389,11 +395,14 @@ def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
         with _keep_previous("待たせている Issue の待つ相手を読めない"):
             states = world.hold_states(main, refs)
     holds.free_holds(entry, states, entry["name"])
+    held = holds.holding(entry)
+    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in held]
+    _restore_stuck(world, main, entry, sorted(before - held - waiting_issues(entry) - set(entry["queue"])))
 
 
 def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequence[int]) -> None:
-    """条件待ちから外れ、キューに入らなかった Issue `left` のうち、止まった `ndf run` の記録があるものを止まり（`stuck`）へ戻す。
-    条件を待つ間は止まりを外している（`read_waits`・`settle_answer`）ので、待ちが外れたら止まりの扱いを判断へ戻すためである（#6523・#6782）。"""
+    """条件待ちか人の要望の待ちから外れ、キューに入らなかった Issue `left` のうち、止まった `ndf run` の記録があるものを止まり（`stuck`）へ戻す。
+    待つ間は止まりを外している（`read_waits`・`read_holds`・`settle_answer`）ので、待ちが外れたら止まりの扱いを判断へ戻すためである（#6523・#6782・#6803）。"""
     if not left:
         return
     with _keep_previous("条件待ちから外れた Issue の ndf run の記録を読めない"):
