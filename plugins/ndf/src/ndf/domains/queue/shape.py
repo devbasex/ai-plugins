@@ -184,6 +184,11 @@ def drop_row(entry: dict[str, Any], key: str, number: int) -> None:
     entry[key] = [row for row in entry[key] if row["issue"] != number]
 
 
+def drop_rows(entry: dict[str, Any], key: str, numbers: set[int]) -> None:
+    """項目 `key` の行のうち、Issue が `numbers` に入るものを外す。"""
+    entry[key] = [row for row in entry[key] if row["issue"] not in numbers]
+
+
 def drop_number(entry: dict[str, Any], key: str, number: int) -> None:
     """項目 `key` の Issue の番号の並びから、`number` を外す。"""
     entry[key] = [n for n in entry[key] if n != number]
