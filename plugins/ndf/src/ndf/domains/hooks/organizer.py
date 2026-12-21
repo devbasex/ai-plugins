@@ -39,11 +39,8 @@ def uses_ndf(cwd: Optional[Path], env: Mapping[str, str]) -> bool:
 
 def added_commands(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, Any]:
     """設定 `organizer.commands` で足した手段（名前 → 行）。読めない設定は足さない（目録の知らせで会話を止めない）。"""
-    try:
-        value = settings.opened_from(cwd, env).resolve(KEY).value
-    except settings.SettingsError:
-        # 壊れた設定は ndf settings が知らせる。ここは NDF の目録だけを出す
-        return {}
+    # 壊れた設定は ndf settings が知らせる。ここは NDF の目録だけを出し、理由を計測の記録へ渡す
+    value = settings.read_leniently(lambda: settings.opened_from(cwd, env).resolve(KEY).value, {})
     return value if isinstance(value, dict) else {}
 
 

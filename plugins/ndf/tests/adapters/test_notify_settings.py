@@ -37,7 +37,10 @@ def test_a_broken_settings_file_stops_the_reader_and_the_hook_keeps_the_environm
     env = {**_pc_settings(tmp_path, monkeypatch, "{"), "SLACK_BOT_TOKEN": "t", "SLACK_CHANNEL_ID": "C-env"}
     with pytest.raises(settings.SettingsError):
         settings.notify_env(tmp_path, env)
+    settings.take_unread()
     assert outbox.lenient_notify_env(env, str(tmp_path)) == env
+    (reason,) = settings.take_unread()
+    assert "pc.json" in reason
 
 
 def test_the_hook_reads_the_channel_from_the_settings(tmp_path: Path, monkeypatch) -> None:

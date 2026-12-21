@@ -9,7 +9,7 @@ import pytest
 
 from ndf.domains.hooks import organizer
 
-from ._hooks import advise_text, call_entry, sample
+from ._hooks import advise_text, call_entry, records, sample
 
 NDF_DOC = {"when": "設計書をフロントで開く", "command": "nd-doc open <パス>", "events": ["approval"]}
 # 4 つの出来事をすべて持つ `ndf supervisor` の結果
@@ -72,6 +72,15 @@ def test_repository_without_ndf_settings_gets_no_catalog(tmp_path):
     """NDF の設定（`.ndf/`）を持たないリポジトリの会話へは目録を入れない。"""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     assert organizer.SESSION_HEAD not in (_start(tmp_path) or "")
+
+
+def test_broken_settings_give_the_catalog_and_leave_the_reason_in_the_hook_record(tmp_path):
+    """設定が JSON として読めなくても目録は出し、読めなかったファイルと理由を計測の記録に 1 件残す（#6915）。"""
+    root = _repo(tmp_path)
+    (root / ".ndf" / "settings.json").write_text("{", encoding="utf-8")
+    assert organizer.SESSION_HEAD in _start(root)
+    (row,) = [r for r in records() if r.get("event") == "SessionStart"]
+    assert "settings.json" in row["notes"]["settings_unread"]
 
 
 def test_declared_row_replaces_the_catalog_row_of_the_same_name(tmp_path):

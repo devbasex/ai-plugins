@@ -11,7 +11,7 @@ from ndf import contracts, place_paths
 from ndf.contracts import result
 from ndf.domains.ask import cli, files, permit, shape, store
 
-from ._hooks import bash, call_entry, deny_reason, make_repo, sample, state_dir
+from ._hooks import bash, call_entry, deny_reason, make_repo, records, sample, state_dir
 
 STAGES = contracts.load_json("beginner/stages.json")["stages"]
 BLOCKED = [row["stage"] for row in STAGES if row["guard"] == "block"]
@@ -73,6 +73,15 @@ def test_other_stages_and_users_without_a_stage_are_not_stopped(at, stage, comma
 
 def test_the_flag_turns_the_guard_off(at):
     assert _type(at(KIDS, flag=False), PUBLISH) is None
+
+
+def test_a_broken_user_file_lets_the_operation_through_and_leaves_the_reason_in_the_hook_record(at, tmp_path):
+    """user.json が JSON として読めなければ、フラグは既定で通し、読めなかったファイルと理由を計測の記録に残す（#6915）。"""
+    repo = at(KIDS)
+    (tmp_path / "home" / ".config" / "ndf" / "settings" / "user.json").write_text("{", encoding="utf-8")
+    assert _type(repo, PUBLISH) is None
+    (row,) = [r for r in records() if r.get("event") == "PreToolUse"]
+    assert "user.json" in row["notes"]["settings_unread"]
 
 
 @pytest.mark.parametrize(
