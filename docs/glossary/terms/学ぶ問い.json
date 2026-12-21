@@ -1,0 +1,7 @@
+{
+  "term": "学ぶ問い",
+  "context": "ndf-workflow",
+  "meaning": "ビギナーモードで、いま作っているものを例に 5 つの観点（機能の抜け漏れ・例外の扱い・非機能の要件・資源の管理・セキュリティ）を予想してもらう質問。区分は `ndf-ask:learn`。工程を待たせず、「承認待ち・問い合わせ」と知らせに出さず、同じ Issue の同じ場面に多くて 1 つで、回答は任意（#6728）",
+  "code": "ndf-ask:learn",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

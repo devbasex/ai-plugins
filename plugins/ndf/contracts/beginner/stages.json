@@ -1,0 +1,13 @@
+{
+  "summary": "ビギナーモードの段階ごとの決まり（設計: docs/ndf/detail/beginner-mode.md の「段階」。#6695・#6728）。行の並びが設定 beginner.stage の enum の順で、重ね方の min は上の行ほど小さいとする。コードは段階の名前で分岐せず、行の値を読む。mode はどちらのモードの段階か（beginner: 13 歳以上で自分のアカウントを使う。kids: アカウントを持たない子ども。kids の行は nd-factory#1695 の設計の承認で決め直す）。terms は専門の語の扱い（replace: 言い換えで置き換える。alongside: 言い換えと語を並べて書く。explain_once: 初めて出すときに短く説明する）。guard は外へ出る操作の扱い（block: 既定で止め、許す人の回答で 1 回ずつ開く。ask: 通常と同じく、取り返しのつかない操作だけを直前に人へ聞く）。workflow は ndf run が強いる工程の定義（null なら強いず、段階の無い利用者と同じに選ぶ）",
+  "owner": "#6699（段階のデータと beginner.stage）",
+  "stages": [
+    {"stage": "grade2", "mode": "kids", "kanji": "grade2", "sentence_max": 30, "question": "choose_one", "terms": "replace", "guard": "block", "workflow": "game"},
+    {"stage": "grade3", "mode": "kids", "kanji": "grade3", "sentence_max": 30, "question": "choose_one", "terms": "replace", "guard": "block", "workflow": "game"},
+    {"stage": "grade4", "mode": "kids", "kanji": "grade4", "sentence_max": 40, "question": "choose_one", "terms": "replace", "guard": "block", "workflow": "game"},
+    {"stage": "grade5", "mode": "kids", "kanji": "grade5", "sentence_max": 40, "question": "choose_one", "terms": "replace", "guard": "block", "workflow": "game"},
+    {"stage": "grade6", "mode": "kids", "kanji": "grade6", "sentence_max": 40, "question": "choose_one", "terms": "replace", "guard": "block", "workflow": "game"},
+    {"stage": "starter", "mode": "beginner", "kanji": "joyo", "sentence_max": 60, "question": "choose_one", "terms": "alongside", "guard": "ask", "workflow": null},
+    {"stage": "familiar", "mode": "kids", "kanji": "joyo", "sentence_max": null, "question": "current", "terms": "explain_once", "guard": "ask", "workflow": null}
+  ]
+}

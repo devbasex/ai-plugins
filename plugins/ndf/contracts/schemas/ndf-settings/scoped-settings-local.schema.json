@@ -33,6 +33,10 @@
       "$ref": "scoped-settings.schema.json#/properties/notify",
       "description": "通知の設定"
     },
+    "beginner": {
+      "$ref": "scoped-settings.schema.json#/properties/beginner",
+      "description": "ビギナーモードの設定（段階）"
+    },
     "features": {
       "$ref": "scoped-settings.schema.json#/properties/features",
       "description": "フィーチャートグル（新しい機能ごとの On/Off）"

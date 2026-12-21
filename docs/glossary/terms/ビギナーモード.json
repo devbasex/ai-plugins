@@ -1,7 +1,7 @@
 {
   "term": "ビギナーモード",
   "context": "ndf-project-settings",
-  "meaning": "人へ出す文（質問・報告・知らせ）を、利用者の段階（設定 `beginner.stage`。小学 2〜6 年の学年と、中学生以上の「初めて」「慣れた」）に合わせた漢字と言葉にし、低い段階では選ぶだけの質問を 1 回に 1 つだけ出し、ゲームを作る工程の定義 `game` と、外へ出る操作の守りを使う振る舞い。Issue・PR・コードの文は変えない。フィーチャートグル `features.beginner_mode` の下に置く（#6695）",
+  "meaning": "13 歳以上で自分の GitHub のアカウントを使う開発の初心者のための振る舞い（設定 `beginner.stage` の段階 `starter`）。できることは通常モードと同じで、人へ出す文（質問・報告・知らせ）を常用漢字と短い文にし、専門の語を言い換えと並べて書き、選ぶだけの質問と学ぶ問いを出す。工程を強いず、守りは通常と同じく直前に人へ聞く。Issue・PR・コードの文は変えない。フィーチャートグル `features.beginner_mode` の下に置く（#6695・#6728）",
   "code": "beginner",
   "source": "docs/ndf/detail/beginner-mode.md"
 }

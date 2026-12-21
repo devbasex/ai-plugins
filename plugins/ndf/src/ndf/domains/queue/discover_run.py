@@ -31,7 +31,7 @@ from collections import Counter
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Protocol
@@ -101,10 +101,10 @@ OPEN, NOT_PLANNED = "open", "not_planned"
 AXES = ("U", "I", "A", "S")
 # 結果の metrics のキー（サブコマンドの名前と同じ）
 KEY = TOOL
+# `ndf supervisor` が課題発見を呼ぶかのフィーチャートグルの名前と、そこへ移す前のキー（`queue` の中の名前。#6712）
+FEATURE, MOVED = "issue_discovery", "discover_enabled"
 # `ndf supervisor` が呼ぶ時期の設定のキー（`discover`）と、書いていないときの値を持つ上限の設定
-ENABLED, BELOW, INTERVAL, MIN_SECONDS = (
-    "queue.discover_enabled", "queue.discover_below", "queue.discover_interval_seconds", "queue.discover_min_seconds",
-)  # fmt: skip
+BELOW, INTERVAL, MIN_SECONDS = "queue.discover_below", "queue.discover_interval_seconds", "queue.discover_min_seconds"
 TIMING = "queue.discover-interval"
 _VALUE = re.compile(r"^\s*(\d+)\.\s+\*\*", re.MULTILINE)
 _FILE_LINE = re.compile(r"^(?P<path>[^:\s]+):(?P<line>\d+)")
@@ -193,15 +193,28 @@ class Timing:
     min_seconds: float
 
 
+def _refuse_moved_key(got: settings.Settings) -> None:
+    """フィーチャートグルへ移す前のキーが残っていれば `SettingsError`。黙って無視すると、止めたはずの課題発見が動いて費用が掛かる。"""
+    old = replace(settings.definition(BELOW), key=f"queue.{MOVED}", pointer=("queue", MOVED))
+    left = got.written(old)
+    if left:
+        new = f"{settings.FEATURES}.{FEATURE}"
+        raise settings.SettingsError(
+            f"{'・'.join(str(w.path) for w in left)} に、{new} へ移した {old.key} が残る。その行を消し、止めるなら {new} に false を書く"
+        )
+
+
 def timing_of(main: str, environ: Mapping[str, str]) -> Timing:
-    """リポジトリ `main` から見た呼ぶ時期の設定（書いていなければ上限の設定 `queue.discover-interval` の値）。"""
+    """リポジトリ `main` から見た呼ぶ時期の設定（書いていなければ上限の設定 `queue.discover-interval` の値）。
+    移す前のキーが残っていれば `SettingsError`。"""
     got = settings.Settings(Path(main), Path(main), environ)
+    _refuse_moved_key(got)
 
     def read(key: str, field: str) -> float:
         found = got.resolve(key)
         return limits.value(TIMING, field) if found.scope == settings.DEFAULT else float(found.value)
 
-    return Timing(bool(got.resolve(ENABLED).value), int(read(BELOW, "count")), read(INTERVAL, "interval"), read(MIN_SECONDS, "seconds"))
+    return Timing(got.feature(FEATURE), int(read(BELOW, "count")), read(INTERVAL, "interval"), read(MIN_SECONDS, "seconds"))
 
 
 def discover_budget(clock: Callable[[], float] = time.monotonic) -> Budget:
