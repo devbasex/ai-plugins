@@ -154,6 +154,36 @@ def test_verdict_from_the_official_grading(results, log, expected):
     assert run.verdict("i", results, log) == expected
 
 
+def test_solution_leaves_out_files_the_grading_tests_replace(upstream, tmp_path):
+    tree = _seeded(upstream, tmp_path)
+    for name in ("a.txt", "test_a.txt"):
+        (tree / name).write_text("mine\n")
+    _git(tree, "add", "-A")
+    patch = run.diff(tree, "--cached", "HEAD")
+    test_patch = b"diff --git a/test_a.txt b/test_a.txt\n--- a/test_a.txt\n+++ b/test_a.txt\n@@ -0,0 +1 @@\n+theirs\n"
+
+    left = run.without_graded_tests(patch, test_patch)
+    assert b"b/a.txt" in left and b"test_a.txt" not in left
+    assert run.without_graded_tests(patch, b"") == patch
+
+
+def test_solution_that_only_changed_the_graded_tests_is_no_patch():
+    graded: list[str] = []
+
+    def grade(instance_id, patch, label, last):
+        graded.append(label)
+        return "resolved"
+
+    rows = run.grade_rows([_solved("single"), _solved("light")], lambda i, f: b"" if f == "light" else b"d", grade)
+    assert [r["failure"] for r in rows] == [None, "no_patch"]
+    assert graded == ["gold", "single"]
+
+
+def test_tally_counts_tests_without_naming_them():
+    report = {"PASS_TO_PASS": {"success": ["a", "b"], "failure": ["secret"]}, "FAIL_TO_PASS": {"success": ["c"], "failure": []}}
+    assert run.tally(report) == "通った 3 件・落ちた 1 件"
+
+
 def _solved(form: str, failure: str | None = None) -> dict:
     return {"instance_id": "i", "form": form, "usd": 1.0, "seconds": 9, "failure": failure, "evidence": None}
 
@@ -196,7 +226,7 @@ def test_rerun_skips_recorded_pairs_and_one_failure_does_not_stop_the_rest(tmp_p
 def test_solve_refuses_a_workspace_inside_a_repository(tmp_path):
     (tmp_path / ".git").mkdir()
     with pytest.raises(SystemExit):
-        run.solve_all(tmp_path / "i", tmp_path / "ids", tmp_path / "work", "m", "o", 160.0, 1)
+        run.solve_all(tmp_path / "i", tmp_path / "ids", tmp_path / "work", "m", "o", 160.0, 1, ["single"])
 
 
 # 本物の代わりに PATH へ置くコマンド。gh はリポジトリと Issue を作ったことにし、claude と ndf は 1 ファイルを直して費用を返す
@@ -275,6 +305,16 @@ def test_solve_records_cost_and_patch_of_every_form_and_skips_them_next_time(sol
     ]
     assert all(b"+fixed" in run.patch_file(work, "acme__widget-1", f).read_bytes() for f in pb.FORMS)
     assert run.Spending(work / "spent.jsonl", 31).total() == 8.5
+
+
+def test_solving_only_single_makes_nothing_on_github_and_the_rest_can_follow(solving, tmp_path):
+    work, args = solving
+    assert run.main([*args, "--cap-usd", "31", "--forms", "single"]) == 0
+    assert [r["form"] for r in pb.read_jsonl(work / "solved.jsonl")] == ["single"]
+    assert not (tmp_path / "hub" / "me").exists()
+
+    assert run.main([*args, "--cap-usd", "31"]) == 0
+    assert sorted(r["form"] for r in pb.read_jsonl(work / "solved.jsonl")) == sorted(pb.FORMS)
 
 
 def test_solve_stops_before_the_cap_and_keeps_finished_results(solving):

@@ -8,6 +8,7 @@
     python3 experimental/ndf/pipeline_benchmark_run.py grade --work <作業場所>
 
 - `solve` は AI の費用が掛かり、問題 × `light`・`standard` ごとに非公開のリポジトリを `--owner` の下に作る。流す前に `ndf-ask:cost` で承認を受け、その額を `--cap-usd` に渡す
+- `solve --forms single` は GitHub に何も作らない。残りの形は、同じ `--work` でもう一度流せば続きから解かせる
 - `solve` は AI を呼ぶ 1 回ごとの費用を `<作業場所>/spent.jsonl` へ足し、次の 1 回で `--cap-usd` を超える見込みなら、新しい組を始めずに終了コード 3 で終わる
 - `solve` は `<作業場所>/solved.jsonl`、`grade` は `<作業場所>/results.jsonl`（`estimate`・`report` の入力）へ、1 問 × 1 つの比べる形ごとに 1 行を足す。
   もう一度流すと、行のある組を飛ばす。失敗した組は行を書かず、残りを進めてから終了コード 1 で終わる
@@ -29,7 +30,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -133,15 +134,15 @@ def public_row(row: dict[str, Any]) -> dict[str, Any]:
     return {k: row[k] for k in PUBLIC}
 
 
-def fetch() -> Iterator[dict[str, Any]]:
-    """評価の全部の問題を、解く側に渡してよい項目だけにして返す。"""
+def dataset_rows() -> Iterator[dict[str, Any]]:
+    """評価の全部の問題。答えも含むので、そのままファイルに書かない。"""
     for split in SPLITS:
         offset, total = 0, 1
         while offset < total:
             query = urllib.parse.urlencode({"dataset": DATASET, "config": "default", "split": split, "offset": offset, "length": PAGE})
             with urllib.request.urlopen(f"{ROWS_URL}?{query}", timeout=120) as got:
                 page = json.load(got)
-            yield from (public_row(r["row"]) for r in page["rows"])
+            yield from (r["row"] for r in page["rows"])
             offset, total = offset + PAGE, page["num_rows_total"]
 
 
@@ -397,6 +398,9 @@ class Harness(NamedTuple):
         got = verdict(instance_id, json.loads(found.read_text(encoding="utf-8")) if found.is_file() else {}, done.stdout)
         if got == "harness_error":
             print(f"{instance_id} {label}: 採点の環境の誤り\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}", file=sys.stderr)
+        elif patch is None and got == "tests_failed":
+            report = json.loads((out / instance_id / "report.json").read_text(encoding="utf-8"))
+            print(f"{instance_id}: 正解の差分がこのマシンで通らない（{tally(report)}）", file=sys.stderr)
         return got
 
 
@@ -409,13 +413,34 @@ def verdict(instance_id: str, results: dict[str, Any], log: str) -> str:
     return "patch_failed" if PATCH_REJECTED in log else "tests_failed"
 
 
+def tally(report: dict[str, Any]) -> str:
+    """公式の採点の `report.json` の、通った・落ちたテストの件数。答えの手がかりになるテストの名前は出さない。"""
+    counts = {s: sum(len(report[kind][s]) for kind in ("PASS_TO_PASS", "FAIL_TO_PASS")) for s in ("success", "failure")}
+    return f"通った {counts['success']} 件・落ちた {counts['failure']} 件"
+
+
+def file_diffs(patch: bytes) -> list[tuple[bytes, bytes]]:
+    """差分をファイルごとに分け、見出しの行（`diff --git a/… b/…`）と中身を返す。"""
+    parts = re.split(rb"^(?=diff --git )", patch, flags=re.M)
+    return [(part.partition(b"\n")[0], part) for part in parts if part.startswith(b"diff --git ")]
+
+
+def without_graded_tests(patch: bytes, test_patch: bytes) -> bytes:
+    """採点のテスト `test_patch` が変えるファイルを、解いた差分から外す。
+
+    公式の採点は `test_patch` を先に当てるので、解く AI が同じテストのファイルを変えると、直しが正しくても衝突する。"""
+    graded = {head for head, _ in file_diffs(test_patch)}
+    return b"".join(part for head, part in file_diffs(patch) if head not in graded)
+
+
 Grade = Callable[[str, Optional[bytes], str, bool], str]
 
 
 def grade_rows(rows: list[dict[str, Any]], patches: Callable[[str, str], bytes], grade: Grade) -> list[dict[str, Any]]:
     """同じ問題の行をまとめて採点する。正解の差分がこのマシンで通らない問題は、解けたかを決められないので採点の環境の誤りにする。"""
-    pending = [r for r in rows if r["failure"] is None]
-    verdicts: dict[str, str] = {}
+    given = {r["form"]: patches(r["instance_id"], r["form"]) for r in rows if r["failure"] is None}
+    verdicts = {form: "no_patch" for form, patch in given.items() if not patch.strip()}
+    pending = [r for r in rows if r["form"] in given.keys() - verdicts.keys()]
     if pending:
         instance_id = pending[0]["instance_id"]
         gold = grade(instance_id, None, "gold", False)
@@ -425,9 +450,7 @@ def grade_rows(rows: list[dict[str, Any]], patches: Callable[[str, str], bytes],
             )
         valid = gold == "resolved"
         for at, r in enumerate(pending, 1):
-            verdicts[r["form"]] = (
-                grade(instance_id, patches(instance_id, r["form"]), r["form"], at == len(pending)) if valid else "harness_error"
-            )
+            verdicts[r["form"]] = grade(instance_id, given[r["form"]], r["form"], at == len(pending)) if valid else "harness_error"
     out = []
     for r in rows:
         failure = r["failure"] or verdicts[r["form"]]
@@ -475,7 +498,7 @@ def run_all(tasks: dict[str, Callable[[], list[dict[str, Any]]]], workers: int, 
     return failed
 
 
-def solve_all(instances: Path, ids: Path, work: Path, model: str, owner: str, cap: float, workers: int) -> int:
+def solve_all(instances: Path, ids: Path, work: Path, model: str, owner: str, cap: float, workers: int, chosen: Sequence[str]) -> int:
     if any((p / ".git").exists() for p in (work, *work.parents)):
         raise SystemExit(f"--work {work} は Git のリポジトリの外に置く（解く AI が、親のディレクトリの指示書を読む）")
     out = work / "solved.jsonl"
@@ -485,10 +508,10 @@ def solve_all(instances: Path, ids: Path, work: Path, model: str, owner: str, ca
     spending = Spending(work / "spent.jsonl", cap)
     with tempfile.TemporaryDirectory() as made:  # 種と NDF の写しは作り直せるので、作業場所に残さない
         temp = Path(made)
-        plugins = {form: fixed_plugin(form, temp / "ndf" / form) for form in ("light", "standard")}
+        plugins = {form: fixed_plugin(form, temp / "ndf" / form) for form in chosen if form != "single"}
         tasks = {}
         for p in problems:
-            forms = [f for f in FORMS if (p.instance_id, f) not in done]
+            forms = [f for f in chosen if (p.instance_id, f) not in done]
             if forms:
                 source = temp / "seed" / p.instance_id
                 seed(p, f"https://github.com/{p.repo}.git", settings_files(model), source)
@@ -507,12 +530,14 @@ def grade_all(work: Path, workers: int) -> int:
     for r in read_jsonl(work / "solved.jsonl"):
         if (r["instance_id"], r["form"]) not in done:
             groups.setdefault(r["instance_id"], []).append(r)
+    test_patches = {r["instance_id"]: r["test_patch"].encode() for r in dataset_rows() if r["instance_id"] in groups}
+
+    def solution(instance_id: str, form: str) -> bytes:
+        return without_graded_tests(patch_file(work, instance_id, form).read_bytes(), test_patches[instance_id])
+
     with tempfile.TemporaryDirectory() as made:
         harness = Harness.install(Path(made))
-        tasks = {
-            i: lambda rows=rows: grade_rows(rows, lambda n, f: patch_file(work, n, f).read_bytes(), harness.grade)
-            for i, rows in groups.items()
-        }
+        tasks = {i: lambda rows=rows: grade_rows(rows, solution, harness.grade) for i, rows in groups.items()}
         return run_all(tasks, workers, out)
 
 
@@ -527,6 +552,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     s.add_argument("--work", type=Path, required=True, help="Git のリポジトリの外の作業場所。名前は、作るリポジトリの名前の頭になる")
     s.add_argument("--model", required=True, help="3 つの形で使うモデルの名前")
     s.add_argument("--owner", required=True, help="検証用のリポジトリを作る GitHub の持ち主")
+    s.add_argument(
+        "--forms",
+        nargs="+",
+        choices=FORMS,
+        default=list(FORMS),
+        help="解かせる比べる形（既定は全部）。single だけなら GitHub に何も作らない",
+    )
     s.add_argument("--cap-usd", type=float, required=True, help="承認された額。この作業場所で使った合計が超える見込みなら止まる")
     s.add_argument("--workers", type=int, default=1)
     g = sub.add_parser("grade", help="解かせた差分を公式の採点に掛ける（Docker が要る）")
@@ -534,13 +566,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     g.add_argument("--workers", type=int, default=1)
     a = ap.parse_args(argv)
     if a.cmd == "fetch":
-        write_rows(a.out, fetch(), "w")
+        write_rows(a.out, map(public_row, dataset_rows()), "w")
         return 0
     work = a.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     try:
         failed = (
-            solve_all(a.instances, a.ids, work, a.model, a.owner, a.cap_usd, a.workers) if a.cmd == "solve" else grade_all(work, a.workers)
+            solve_all(a.instances, a.ids, work, a.model, a.owner, a.cap_usd, a.workers, a.forms)
+            if a.cmd == "solve"
+            else grade_all(work, a.workers)
         )
     except CapReached as exc:
         print(f"費用の上限で止めた: {exc}", file=sys.stderr)
