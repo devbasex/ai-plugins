@@ -16,6 +16,11 @@ JSON のファイルに記録していた前の形の記録（`<保存先>/<番�
 群を割り当てていない Issue は数えない。
 フィーチャートグルごとの集計（#6709）は、工程の記録（`times` の `features`）に残したフラグの値で Issue を On と Off に分け、
 時間・費用の中央値と手戻り率・見当違いの数を出す。フラグを引く工程まで進んでいない Issue と、途中で値の変わった Issue は数えない。
+PR を出してからマージまでの時間（#6824）は、最初に通った PR の工程（`pr`）の終わりから、着手からマージまでと同じ終わりまで。PR の工程の無い定義なら None。
+ドラフトの期間と人の承認を待つ時間は含める（記録にドラフトにした時刻が無い。人の回答の待ちは時間の内訳の `human` で別に見られる）。
+取り消し（#6824）は、既定ブランチの履歴でマージした PR を revert した PR かコミット（`reverts`）。行の `reverted_by` は、履歴を読めなければ None。
+週ごとの差は、比べる 2 つの週のどちらかでマージまで通った Issue が `COMPARABLE` 件より少なければ空にする。時間が縮んでも、どれかの数値（取り消しの割合を含む）が
+悪くなった週は改善（`improved`）にしない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 流している行は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ（#6766）。
 """
@@ -104,6 +109,10 @@ def features_used(times: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any
     return out
 
 
+# PR を出す工程（PR を出してからマージまでの始まり）
+PR_STEP = "pr"
+
+
 def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
     """1 つの Issue の記録を集計した 1 行。`until` は着手からマージまでの終わりにする工程。"""
     times = [t for t in data["times"] if t["end"]]
@@ -112,6 +121,8 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         steps[t["step"]] += _seconds(t["start"], t["end"])
     merged = [t for t in times if t["step"] == until and t["ok"]]
     lead = _seconds(data["times"][0]["start"], merged[-1]["end"]) if merged else None
+    opened = [t for t in times if t["step"] == PR_STEP and t["ok"]]
+    to_merge = _seconds(opened[0]["end"], merged[-1]["end"]) if merged and opened else None
     ended = merged[-1]["end"] if merged else times[-1]["end"] if times else None
     return {
         "kind": "issue",
@@ -119,6 +130,8 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "result": data.get("status"),
         "pr": data.get("pr"),
         "lead_seconds": lead,
+        "pr_to_merge_seconds": to_merge,
+        "reverted_by": None,  # 既定ブランチの履歴を読んで足す（`reverts.with_reverts`）
         "steps": dict(steps),
         "breakdown": breakdown(data["times"]),
         "version": last_version(data["times"]),
@@ -229,18 +242,22 @@ def week_of(moment: str) -> str:
     return f"{year}-W{week:02d}"
 
 
-# 週ごとに前の週と比べる MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）と、人が読む名前
+# 週ごとに前の週と比べる MVV の数値（どれも大きいほど悪い）と、人が読む名前
 WEEKLY_NAMES = {
     "lead_seconds_median": "着手からマージまでの中央値（秒）",
+    "pr_to_merge_seconds_median": "PR を出してからマージまでの中央値（秒）",
     "usd_median": "費用の中央値（USD）",
     "rework_rate": "手戻り率",
+    "reverted_rate": "取り消した PR の割合",
 }
 WEEKLY_KEYS = tuple(WEEKLY_NAMES)
+# 前の週と比べるのに必要な、両方の週のマージまで通った Issue の数（少ない週の中央値と割合は 1 件で大きく振れる）
+COMPARABLE = 3
 
 
 def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """週ごとの Issue の数・費用の合計と中央値・手戻り率（`medians`）に、記録のある前の週との差（`change`）を添える。
-    週の分からない Issue（終わった工程が無い）は数えない。どちらかの週に値が無い数値の差は None。"""
+    """週ごとの Issue の数・費用の合計と中央値・手戻り率・取り消し（`medians`）に、記録のある前の週との差（`change`）と改善したか（`improved`）を添える。
+    週の分からない Issue（終わった工程が無い）は数えない。どちらかの週に値が無いか、マージまで通った Issue が `COMPARABLE` 件より少なければ差は None。"""
     groups: dict[str, list[Mapping[str, Any]]] = {}
     for i in items:
         if i["week"]:
@@ -251,9 +268,17 @@ def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         if out:
             prev = out[-1]
             got["compared_with"] = prev["week"]
-            got["change"] = {k: None if got[k] is None or prev[k] is None else round(got[k] - prev[k], 4) for k in WEEKLY_KEYS}
+            few = min(got["merged"], prev["merged"]) < COMPARABLE
+            got["change"] = {k: None if few or got[k] is None or prev[k] is None else round(got[k] - prev[k], 4) for k in WEEKLY_KEYS}
+            got["improved"] = improved(got["change"])
         out.append(got)
     return out
+
+
+def improved(change: Mapping[str, Optional[float]]) -> bool:
+    """前の週との差が、どれかの数値で良くなり、どの数値も悪くなっていないか。時間が縮んでも取り消しの割合が増えれば改善にしない。"""
+    known = [v for v in change.values() if v is not None]
+    return any(v < 0 for v in known) and not any(v > 0 for v in known)
 
 
 # 進み具合の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない（nd-factory が読む公開の形）
@@ -487,17 +512,27 @@ STEP_COLUMN = ("工程ごと", lambda r: " ".join(f"{s['id']}={s['state']}" for 
 
 
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """マージまで終わった Issue の、着手からマージまでの時間と費用の中央値と、手戻り率（ほかの PR を原因として書いた割合）。"""
+    """マージまで終わった Issue の、着手からマージまでと PR を出してからマージまでの時間と費用の中央値と、手戻り率（ほかの PR を原因として書いた割合）と、
+    取り消した PR の数と割合（取り消しを調べた Issue のうち。調べた Issue が無ければ None）。"""
     done = [i for i in items if i["lead_seconds"] is not None]
     if not done:
-        return {"merged": 0, "lead_seconds_median": None, "usd_median": None, "rework": 0, "rework_rate": None}
+        return {
+            "merged": 0, "lead_seconds_median": None, "pr_to_merge_seconds_median": None, "usd_median": None,
+            "rework": 0, "rework_rate": None, "reverted": None, "reverted_rate": None,
+        }  # fmt: skip
     rework = sum(1 for i in done if i.get("causes"))
+    opened = [i["pr_to_merge_seconds"] for i in done if i.get("pr_to_merge_seconds") is not None]
+    known = [i for i in done if i.get("reverted_by") is not None]
+    reverted = sum(1 for i in known if i["reverted_by"])
     return {
         "merged": len(done),
         "lead_seconds_median": statistics.median(i["lead_seconds"] for i in done),
+        "pr_to_merge_seconds_median": statistics.median(opened) if opened else None,
         "usd_median": round(statistics.median(i["usd"] for i in done), 4),
         "rework": rework,
         "rework_rate": round(rework / len(done), 4),
+        "reverted": reverted if known else None,
+        "reverted_rate": round(reverted / len(known), 4) if known else None,
     }
 
 
@@ -536,6 +571,8 @@ COLUMNS = (
     ("結果", "result"),
     ("PR", "pr"),
     ("着手からマージ", lambda r: minutes(r["lead_seconds"])),
+    ("PR からマージ", lambda r: minutes(r["pr_to_merge_seconds"])),
+    ("取り消し", lambda r: "-" if r["reverted_by"] is None else " ".join(r["reverted_by"]) or "無い"),
     *USED_COLUMNS,
     ("直した回数", "repairs"),
     ("止まりから再開", lambda r: " ".join(minutes(s) for s in r["resume_seconds"]) or "-"),

@@ -21,7 +21,7 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 ブランチ戦略の設定が `merge.actor: human` なら人のマージを、`approval.via: review` なら GitHub のレビューの承認を待って止まり（材料の `on_github`）、済んだ後の実行が続きから進む（#6011）。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
-`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・時間の内訳（AI の作業・検査・CI の待ち・merge queue・人の回答の待ち・止まり）・費用・直した回数・止まりから再開までの時間と、バージョンごとの集計・止めた実行の費用と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
+`--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・時間の内訳（AI の作業・検査・CI の待ち・merge queue・人の回答の待ち・止まり）・費用・直した回数・止まりから再開までの時間と、バージョンごとの集計・止めた実行の費用と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）と、PR を出してからマージまでの時間・取り消した PR の数と割合（既定ブランチの履歴の revert。#6824）を集計して出す（端末なら表）。
 週ごとに、着手からマージまでの中央値・費用・手戻り率を前の週と比べた差も出す（`by_week`。AI を使わない。#6304）。
 フィーチャートグルの On と Off ごとの集計も出す（`by_feature`。#6709）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
@@ -84,6 +84,7 @@ from ndf.domains.run import (
     record,
     report,
     retention,
+    reverts,
     spend,
     stop,
     stops,
@@ -181,8 +182,9 @@ def _prune(main: Path) -> list[str]:
 
 
 def _report(numbers: list[int], main: Path) -> int:
-    items = outcome.recorded_rows(places.prepare("ndf-run", main), numbers)
+    items, warnings = reverts.marked(outcome.recorded_rows(places.prepare("ndf-run", main), numbers), main)
     metrics = {
+        "repo": _report_repo(main),
         **report.medians(items),
         **report.resume_medians(items),
         **report.time_and_stop_sums(items),
@@ -193,12 +195,21 @@ def _report(numbers: list[int], main: Path) -> int:
         "by_arm": report.per_arm(items),
         "by_feature": report.per_feature(items),
     }
-    counts, warnings = _discovered(main)
+    counts, unread = _discovered(main)
+    warnings += unread
     if counts is not None:
         metrics["discovered"] = counts
-    summary = f"{len(items)} 件の Issue の時間の内訳と使用量と手戻り率を集計した"
+    summary = f"{len(items)} 件の Issue の時間の内訳と使用量と手戻り率と取り消しを集計した"
     got = result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=warnings)
     return result.emit(got, columns=report.COLUMNS)
+
+
+def _report_repo(main: Path) -> Optional[str]:
+    """集計したリポジトリ（`owner/repo`。記録はリポジトリごとに持つので、集計の全体がそのリポジトリの値）。読めなければ None。"""
+    try:
+        return git.Git(main).remote_repo()
+    except git.GitError:  # noqa: NDF401 外部コマンド: リモートの名前を読めなくても集計は出す（名前を空にするだけ）
+        return None
 
 
 def _discovered(main: Path) -> tuple[Optional[list[dict]], list[str]]:
