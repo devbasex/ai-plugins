@@ -24,7 +24,6 @@ import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from http import HTTPStatus
 from typing import Any, NamedTuple, Optional, TypeVar
 from urllib.parse import quote
 
@@ -67,8 +66,6 @@ BODY_FIELDS = "... on Issue { body } ... on PullRequest { body }"
 PULLS_PER_HEAD = 5
 # 認証の値を読む環境変数（先のものを優先する。利用者の手順へ渡さないときに消す名前も同じ）
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
-# GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
-BOT_SUFFIX = "[bot]"
 # PR を下書きにする・下書きを外す（REST には口が無い。#6300）
 DRAFT_MUTATION = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
 READY_MUTATION = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
@@ -729,20 +726,6 @@ class GitHub:
     def statuses(self, sha: str) -> list[dict]:
         """コミットの commit status の全件（`GET /commits/<sha>/statuses`。書き手の `creator` を持つ。#3506）。"""
         return [s for s in self.pages(f"/repos/{self.repo}/commits/{sha}/statuses") if isinstance(s, dict)]
-
-    def bot_app(self, login: str) -> Optional[int]:
-        """GitHub App の bot（`<slug>[bot]`）が属するアプリの ID。bot でない・アプリが無ければ None（#3506）。"""
-        slug = login.removesuffix(BOT_SUFFIX)
-        if slug == login or not slug:
-            return None
-        try:
-            got = self.rest("GET", f"/apps/{quote(slug, safe='')}")
-        except GitHubError as exc:
-            if exc.status == HTTPStatus.NOT_FOUND:
-                return None
-            raise
-        app_id = got.get("id") if isinstance(got, dict) else None
-        return app_id if isinstance(app_id, int) and not isinstance(app_id, bool) else None
 
     def job_log(self, job_id: int) -> str:
         """Actions のジョブのログの本文。"""
