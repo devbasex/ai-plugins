@@ -112,6 +112,9 @@ def test_feature_returns_the_boolean_and_stops_on_an_unknown_name(flag, root: Pa
 def test_an_unreadable_file_gives_the_default_in_a_hook_and_stops_elsewhere(flag, root: Path):
     (root / ".ndf" / "settings.json").write_text("{", encoding="utf-8")
     env = {"XDG_CONFIG_HOME": str(root / "config"), ENV: "1"}
+    core.take_unread()
     assert core.opened_from(root, env).feature("issue_digest", in_hook=True) is False
+    (reason,) = core.take_unread()
+    assert "settings.json" in reason
     with pytest.raises(core.SettingsError, match="settings.json"):
         core.opened_from(root, env).feature("issue_digest")

@@ -29,6 +29,10 @@ from typing import Any, List, Optional, TextIO
 from ndf.domains.hooks import tables
 
 
+# 計測の記録の notes で、設定を読めずに既定で動いた理由を持つキー（guard の context-limit と同じ）
+SETTINGS_UNREAD = "settings_unread"
+
+
 class _Deadline(BaseException):
     """締め切りの割り込み。guard の `except Exception` に捕まらないよう BaseException から作る。"""
 
@@ -181,7 +185,13 @@ def _deadline_out(run: _Run) -> str:
 
 def _record_outcome(record: dict, outcome: Any) -> None:
     """dispatch の結果を計測の 1 行へ写す（strict の guard の記録の後ろに足す）。"""
+    from ndf.core import settings as core_settings
+
     record["guards"] += [asdict(r) for r in outcome.runs]
+    unread = core_settings.take_unread()
+    if unread:  # 設定を読めずに既定で動いた経路の理由（docs/ndf/detail/settings.md の異常系の表）
+        kept = outcome.notes.get(SETTINGS_UNREAD)
+        outcome.notes[SETTINGS_UNREAD] = "\n".join(dict.fromkeys([*([kept] if kept else []), *unread]))
     record.update(
         verdict="limited" if outcome.limited else outcome.verdict.kind,
         inject_chars=outcome.notes.pop("inject_chars", 0),

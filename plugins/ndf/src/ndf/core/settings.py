@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf import identity, place_paths
 from ndf.adapters import git_layout
@@ -56,6 +56,9 @@ CONTAINER_ENV = identity.env_name("in-container")
 # キーに数えない最上位の項目（`copied` はユーザーと所有PC のコピーの出どころ）
 COPIED = "copied"
 META = ("version", "$schema", COPIED)
+# hook の読み方で読めなかった設定の理由（理由 → None。同じ理由は 1 つにまとめる）。hook の計測の記録へ渡す（`take_unread`）
+_UNREAD: dict[str, None] = {}
+_T = TypeVar("_T")
 _TYPES: dict[str, tuple[type, ...]] = {
     "string": (str,),
     "boolean": (bool,),
@@ -397,14 +400,11 @@ class Settings:
     def feature(self, name: str, *, in_hook: bool = False) -> bool:
         """フィーチャートグル `features.<name>` が On か。知らない名前は `SettingsError`（外したフラグを読み残したコードの誤り）。
 
-        設定のファイルを読めなければ `SettingsError` で止まる。`in_hook` なら、操作を止めないよう既定の値を返す。"""
+        設定のファイルを読めなければ `SettingsError` で止まる。`in_hook` なら、操作を止めないよう既定の値を返し、理由を計測の記録へ渡す（`read_leniently`）。"""
         found = definition(f"{FEATURES}.{name}")
-        try:
-            return self.resolve(found.key).value
-        except SettingsError:
-            if not in_hook:
-                raise
-            return default_of(found)
+        if in_hook:
+            return read_leniently(lambda: self.resolve(found.key).value, default_of(found))
+        return self.resolve(found.key).value
 
     def written(self, found: Definition) -> list[Written]:
         """キーがファイルと環境変数に書いてある値（優先の低い順）。置けないスコープの値と、形の違う値も含む。"""
@@ -501,6 +501,23 @@ class Settings:
         if rule is not None and need and data.get("version") not in rule["enum"]:
             raise SettingsError(f"{self.shown(path)} の version {data.get('version')!r} を知らない（読めるのは {rule['enum']}）")
         return data
+
+
+def read_leniently(read: Callable[[], _T], fallback: _T) -> _T:
+    """hook の読み方: `read` が設定のファイルを読めなければ（`SettingsError`）止めずに `fallback` を返し、読めなかったファイルと
+    理由を覚える（docs/ndf/detail/settings.md の異常系の表）。覚えた理由は hook が計測の記録へ渡す（`take_unread`）。"""
+    try:
+        return read()
+    except SettingsError as exc:
+        _UNREAD[str(exc)] = None
+        return fallback
+
+
+def take_unread() -> list[str]:
+    """`read_leniently` が覚えた、読めなかった設定の理由（覚えた順）。返した理由は忘れる。"""
+    got = list(_UNREAD)
+    _UNREAD.clear()
+    return got
 
 
 def opened_from(cwd: Optional[Path], env: Mapping[str, str]) -> Settings:

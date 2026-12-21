@@ -35,11 +35,8 @@ SENDER_MODULE = "ndf.domains.hooks.sender"
 def lenient_notify_env(env: Mapping[str, str], cwd: Optional[str]) -> Mapping[str, str]:
     """`env` に、`cwd` から見た設定の宛て先とメンション（`notify.*`。#6247）を環境変数の名前で重ねた写し。
 
-    送り手は、`kick` が渡すこの写しから宛て先を読む。hook は設定が読めなくても止めない決まりなので、読めなければ `env` のまま返す。"""
-    try:
-        return settings.notify_env(Path(cwd) if cwd else None, env)
-    except settings.SettingsError:
-        return env
+    送り手は、`kick` が渡すこの写しから宛て先を読む。hook は設定が読めなくても止めない決まりなので、読めなければ `env` のまま返し、理由を計測の記録へ渡す。"""
+    return settings.read_leniently(lambda: settings.notify_env(Path(cwd) if cwd else None, env), env)
 
 
 def notify_configured(env: Mapping[str, str]) -> bool:
