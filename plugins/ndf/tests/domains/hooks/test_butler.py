@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
 import pytest
 
+from ndf.domains.hooks import organizer, tables
 from ndf.domains.hooks.guards import butler
 
 from ._hooks import advise_text, call_entry, sample
@@ -21,6 +25,19 @@ def test_butler_conversation_starts_with_the_skill_body(tmp_path, monkeypatch, s
     assert butler.HEAD in text
     assert "## 捌き方" in text and "`ndf ask answer <ID> --option <名前>`" in text and "`ndf ask retract <ID> --reason <理由>`" in text
     assert "disable-model-invocation" not in text
+
+
+def test_butler_conversation_gets_the_whole_skill_after_the_organizer_catalog(tmp_path, monkeypatch):
+    """オーガナイザーの目録と一緒に入る会話でも、本文は注入の上限で切れず最後の行まで入る（#6853）。"""
+    monkeypatch.setenv("NDF_RELAY_ROLE", "butler")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".ndf").mkdir()
+    rows = {f"tool-{i}": {"when": "プロジェクトの手段を使う" * 10, "command": f"tool-{i} <パス>"} for i in range(5)}
+    (tmp_path / ".ndf" / "settings.json").write_text(json.dumps({"version": 1, "organizer": {"commands": rows}}), encoding="utf-8")
+    text = _start(tmp_path)
+    assert organizer.SESSION_HEAD in text and "`tool-4 <パス>`" in text
+    body = (tables.PLUGIN_ROOT / "skills/butler/SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2].strip()
+    assert text.endswith(f"{butler.HEAD}\n\n{body}")
 
 
 @pytest.mark.parametrize(("role", "source"), [(None, "startup"), ("organizer", "startup"), ("butler", "resume")])
