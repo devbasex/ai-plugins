@@ -254,33 +254,39 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
+def _item_extras(
+    main: str, entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]
+) -> list[tuple[tuple[str, ...], str, dict[str, Any]]]:
+    """Issue の項目に添える値の表: (当たる項目の result・添えるキー・項目の名前 → 値)。"""
+    # 決めることを待つ Issue の行は、指す `ndf ask` の質問の ID を項目に持つ（#6475）
+    asks = {f"#{w['issue']}": ids for w in entry[WAITS] if start_waits.decisions_of(w) and (ids := decisions.decision_ids(w, asked))}
+    holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
+    return [
+        (("asking", ESCALATED), "asks", asks),
+        (("running",), "reason", running_reasons(main, entry)),
+        (("running", "stuck"), "reason", emergency_stops(main, entry)),
+        (("locked",), "holder", holders),
+    ]
+
+
 def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
     """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
     asked = _decision_questions(main, entry)
     items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry, asked)]
-    # 決めることを待つ Issue の行は、指す `ndf ask` の質問の ID を項目に持つ（#6475）
-    asks = {f"#{w['issue']}": decisions.decision_ids(w, asked) for w in entry[WAITS] if start_waits.decisions_of(w)}
+    extras = _item_extras(main, entry, asked)
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
         held = APPROVAL_HELD if a.get(HELD) else "asking"
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
         items.append({**asked, "approval": _with_links(a["approval"], a["issue"])})
-    holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
-    merging = running_reasons(main, entry)
-    stopped_now = emergency_stops(main, entry)
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
     for item in items:
         item["title"] = titles.get(item["name"])
         if (origin := targets.get(item["name"])) is not None:  # 確かめの Issue: 確かめる元の Issue と環境（#6667）
             item.update(origin)
-        if item["result"] in ("asking", ESCALATED) and asks.get(item["name"]):
-            item["asks"] = asks[item["name"]]
-        if item["result"] == "running" and item["name"] in merging:
-            item["reason"] = merging[item["name"]]
-        if item["result"] in ("running", "stuck") and item["name"] in stopped_now:
-            item["reason"] = stopped_now[item["name"]]
-        if item["result"] == "locked":
-            item["holder"] = holders[item["name"]]
+        for results, key, found in extras:  # 後の行が前の行の値を上書きする
+            if item["result"] in results and item["name"] in found:
+                item[key] = found[item["name"]]
         if item["result"] in ("queued", BLOCKED):
             number = int(item["name"][1:])
             item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
