@@ -10,7 +10,7 @@ from typing import Any
 import fake_redmine
 import pytest
 
-from ndf.adapters import redmine, run_log
+from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.domains.tickets import TicketsContext, context_of, read
 
@@ -49,7 +49,6 @@ def joined(root: Path, monkeypatch: pytest.MonkeyPatch, **sections: Any) -> Worl
 
     `sections` は `.ndf/project.json` に足すセクション（`branch_strategy` など）。"""
     monkeypatch.setattr(redmine, "available", lambda: True)
-    monkeypatch.setattr(run_log, "_extra_secrets", [])
     read.reset_cache()
     main = root / "main"
     (main / ".git").mkdir(parents=True, exist_ok=True)
