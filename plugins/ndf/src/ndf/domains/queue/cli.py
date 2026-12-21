@@ -40,6 +40,7 @@
 渡した Issue が今のキューで占める位置に渡した順で入れ直し、渡した後に始まった・外れた Issue は無視し、足された Issue は位置を保って残す。
 結果の `metrics.queue` は当てはめた後の今の並び。人が並べた Issue どうしの前後は、次の判断で AI が崩さない。後から `--ask` で順を頼めば、新しい方に従う。
 `--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
+`owner/repo#番号` は計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る。計画に無いリポジトリなら断る（#6715）。
 判断の後、要望ごとの反映・断りと理由を `--wait` の事象（`kind` が `wish`）と `--status` の `judgments` の `wishes` に出す（`wish_runs`。#6486）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
 要望・中断・再開は回っている周へ DBOS のメッセージで届け、休んでいる計画を進める。
@@ -178,7 +179,8 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument(
         "--ask",
         metavar="要望",
-        help="人の要望を送る。次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る",
+        help="人の要望を送る。次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。"
+        "計画にあるほかのリポジトリの Issue は owner/repo#番号 で挙げる",
     )
     _add_report_options(p, one)
     _add_answer_options(p, one)
@@ -265,30 +267,60 @@ def _report_unsent(folder: Path, then: str) -> int:
     return result.emit(result.stopped(TOOL, "precondition", why))
 
 
-def _issue_facts(main: Path, numbers: list[int]) -> list[dict[str, Any]]:
-    """Issue の管理先から読んだ Issue `numbers` の題と閉じているか。無い番号は入らない（外の口は、要望を送るときだけ読む）。"""
+def _run_refusal(main: Path, numbers: list[int]) -> Optional[str]:
+    """`main` の Issue の管理先で `numbers` を引き、流せないものがあれば断る理由（外の口は、要望を送るときだけ読む）。"""
     hub = importlib.import_module("ndf.adapters.github")
     git = importlib.import_module("ndf.adapters.git")
     tracker = importlib.import_module("ndf.domains.run.trackers").open_tracker(
         main, lambda: hub.GitHub(git.Git(main).remote_repo(), hub.client())
     )
-    return tracker.issue_facts(numbers)
+    return wish_runs.send_refusal(tracker.repo, numbers, tracker.issue_facts(numbers))
+
+
+def _repo_name(main: str) -> str:
+    """`main` のリモートの `owner/repo`。GitHub のリモートを読めなければ `main` のまま。"""
+    git = importlib.import_module("ndf.adapters.git")
+    try:
+        return str(git.Git(Path(main)).remote_repo())
+    except (git.GitError, OSError):  # 名前の無いリポジトリは `owner/repo#番号` の宛て先にならない
+        return main
+
+
+def _planned_names(folder: Path, main: Path) -> dict[str, str]:
+    """打った所のリポジトリ `main` と、計画にある（外している途中でない）リポジトリの `owner/repo`。"""
+    found = plan.last_cycle(folder)
+    repos = found.data["repos"] if found is not None and found.data else {}
+    planned = {key: entry["name"] or _repo_name(key) for key, entry in repos.items() if not entry["leaving"]}
+    home = str(main)
+    return {home: planned[home] if home in planned else _repo_name(home), **planned}
 
 
 def _send_wish(folder: Path, main: Path, text: str) -> int:
-    """要望を回っている周へ送る。流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（#6486）。"""
+    """要望を回っている周へ送る。流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（#6486）。
+    `owner/repo#番号` で挙げた Issue は、計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る（#6715）。"""
     warnings: list[str] = []
-    numbers = wish_runs.run_numbers(text)
-    if numbers:
-        try:
-            why = wish_runs.send_refusal(numbers, _issue_facts(main, numbers))
-        except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、要望は送り、確かめられなかったことを知らせる
-            why, warnings = None, [f"流すと頼んだ Issue が開いているかを読めず、確かめずに送った: {type(exc).__name__}: {exc}"]
+    texts = {str(main): text}
+    if wish_runs.names_repo(text):
+        names = _planned_names(folder, main)
+        why = wish_runs.unplanned_refusal(text, names)
         if why is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"要望を送らない: {why}"))
-    sent = runner.send_or_wait(folder, {"kind": "request", "repo": str(main), "text": text, "at": record.now()})
-    if sent is None:
-        return _report_unsent(folder, "送る")
+        texts = wish_runs.texts_by_repo(text, str(main), names)
+    for target, said in texts.items():
+        numbers = wish_runs.run_numbers(said)
+        if not numbers:
+            continue
+        try:
+            why = _run_refusal(Path(target), numbers)
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、要望は送り、確かめられなかったことを知らせる
+            why = None
+            warnings.append(f"流すと頼んだ Issue が開いているかを読めず、確かめずに送った: {type(exc).__name__}: {exc}")
+        if why is not None:
+            return result.emit(result.stopped(TOOL, "precondition", f"要望を送らない: {why}"))
+    for target, said in texts.items():
+        sent = runner.send_or_wait(folder, {"kind": "request", "repo": target, "text": said, "at": record.now()})
+        if sent is None:
+            return _report_unsent(folder, "送る")
     summary = f"要望を {sent} へ送った。次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, warnings=warnings))
 

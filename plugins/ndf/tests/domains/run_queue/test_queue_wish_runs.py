@@ -10,6 +10,7 @@ import pytest
 from ndf.checks import spec_model
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import plan, status, wait, wish_runs
+from ndf.domains.queue.settle_release import named_issues
 from ndf.domains.run import record, trackers
 
 from .test_queue_authors import Hub, Public, row
@@ -79,6 +80,8 @@ def test_流せない_Issue_を頼んだ要望は断りと理由が_wait_の事�
 class _Tracker:
     """Issue の管理先の偽物。`closed` は閉じている Issue、`known` は在る Issue。"""
 
+    repo = "nd/factory"
+
     def __init__(self, known: set[int], closed: set[int]):
         self.known, self.closed = known, closed
 
@@ -103,6 +106,7 @@ def test_閉じた_Issue_と無い番号を流すと頼む要望は送らずに�
     assert queue_cli.main(["--ask", "#3 と #9 と #5 を流す"]) != 0
     got = _last(capsys)
     assert got["status"] == "stopped"
+    assert "nd/factory で番号を引く" in got["summary"]
     assert "#3 は閉じている" in got["summary"] and "#9 は Issue に無い番号" in got["summary"]
     assert sent == []
 
@@ -117,3 +121,71 @@ def test_開いた_Issue_を流すと頼む要望と_流すと頼まない要望
     assert queue_cli.main(["--ask", "#9 はやらない"]) == 0  # 流すと頼まない要望は番号を確かめない
     assert _last(capsys)["status"] == "ok"
     assert [m["text"] for m in sent] == ["#5 を流す", "#9 はやらない"]
+
+
+class _Named(_Tracker):
+    """リポジトリの名前を持つ `_Tracker`。"""
+
+    def __init__(self, repo: str, known: set[int], closed: set[int]):  # noqa: F811
+        super().__init__(known, closed)
+        self.repo = repo
+
+
+@pytest.fixture
+def planned(
+    repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[str, str, list[dict[str, Any]]]:
+    """打った所の nd/factory と devbasex/ai-plugins の計画。2 つのリポジトリのパスと、送った要望の並びを返す。
+    #5 と閉じた #7 は nd/factory に、#6708 と閉じた #9 は devbasex/ai-plugins にだけある。"""
+    home, other = str(repo), str(repo.parent / "ai-plugins")
+    sent = _sent(monkeypatch, known=set(), closed=set())
+    trackers_of = {home: _Named("nd/factory", {5, 7}, {7}), other: _Named("devbasex/ai-plugins", {6708, 9}, {9})}
+    monkeypatch.setattr(trackers, "open_tracker", lambda main, *_args, **_kw: trackers_of[str(main)])
+    repos = {main: {**plan.new_entry(), "name": tracker.repo} for main, tracker in trackers_of.items()}
+    monkeypatch.setattr(queue_cli.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "PENDING", 1, {"repos": repos}))
+    return home, other, sent
+
+
+def test_計画にあるほかのリポジトリの開いた_Issue_はそのリポジトリで引いてその計画へ送る(
+    planned: tuple[str, str, list[dict[str, Any]]],
+) -> None:
+    _home, other, sent = planned
+    assert queue_cli.main(["--ask", "作業はdevbasex/ai-plugins#6708 を流し直して"]) == 0
+    assert [(m["repo"], m["text"]) for m in sent] == [(other, "作業は#6708 を流し直して")]
+
+
+def test_2_つのリポジトリの_Issue_を挙げた要望は_それぞれの計画へそのリポジトリから見た番号で送る(
+    planned: tuple[str, str, list[dict[str, Any]]],
+) -> None:
+    home, other, sent = planned
+    assert queue_cli.main(["--ask", "#5 と DevBaseX/ai-plugins#6708 を流す"]) == 0
+    assert [(m["repo"], wish_runs.run_requested([m])) for m in sent] == [(home, [5]), (other, [6708])]
+
+
+@pytest.mark.parametrize(
+    ("text", "whys"),
+    [
+        ("someone/else#6708 を流す", ["someone/else#6708 のリポジトリは計画に無い"]),
+        ("devbasex/ai-plugins#9 を流す", ["devbasex/ai-plugins で番号を引く", "#9 は閉じている"]),
+        ("devbasex/ai-plugins#5 を流す", ["devbasex/ai-plugins で番号を引く", "#5 は Issue に無い番号"]),
+        ("#6708 を流す", ["nd/factory で番号を引く", "#6708 は Issue に無い番号"]),  # 付けなければ打った所で引く
+        ("#5 と devbasex/ai-plugins#9 を流す", ["#9 は閉じている"]),  # 1 つでも流せなければ、どこへも送らない
+    ],
+)
+def test_流せない_Issue_は引いたリポジトリの名前を添えて断る(
+    planned: tuple[str, str, list[dict[str, Any]]], capsys: pytest.CaptureFixture[str], text: str, whys: list[str]
+) -> None:
+    assert queue_cli.main(["--ask", text]) != 0
+    summary = _last(capsys)["summary"]
+    assert [why for why in whys if why not in summary] == []
+    assert planned[2] == []
+
+
+def test_ほかのリポジトリの番号は_流すと頼まない要望でも打った所の_Issue_を名指ししたことにしない(
+    planned: tuple[str, str, list[dict[str, Any]]],
+) -> None:
+    home, _other, sent = planned
+    assert queue_cli.main(["--ask", "nd/factory#5 を先に。devbasex/ai-plugins#6708 は後回し"]) == 0
+    assert [m["repo"] for m in sent] == [home]
+    assert named_issues(sent) == {5}

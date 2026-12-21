@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Optional
 
+from ndf.domains.queue import wish_runs
 from ndf.domains.queue.shape import (
     APPROVED,
     FAILED,
@@ -37,8 +38,7 @@ from ndf.domains.run import on_github
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
-# 要望の中の Issue の番号・バージョン
-_ISSUE = re.compile(r"#(\d+)")
+# 要望の中のバージョン
 _VERSION = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)")
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別は人に問う（#5904）
 AUTO_LEVEL = "patch"
@@ -58,8 +58,8 @@ def collect_failure(errors: list[str], failure: str) -> Iterator[None]:
 
 
 def named_issues(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
-    """人の要望が `#番号` で挙げた Issue。"""
-    return {int(n) for w in wishes for n in _ISSUE.findall(str(w["text"]))}
+    """人の要望が `#番号` で挙げた Issue（ほかのリポジトリの `owner/repo#番号` は入らない）。"""
+    return {n for w in wishes for n in wish_runs.issue_numbers(str(w["text"]))}
 
 
 def release_unversioned(judged: Mapping[str, Any]) -> bool:
