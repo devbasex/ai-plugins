@@ -158,7 +158,15 @@ def test_list_and_get_return_the_value_the_scope_and_the_unused_values(tmp_path:
     root.mkdir()
     git_sandbox.sh(root, "init", "-q")
     for path, data in (
-        (folder / "user.json", {"relay": {"context_limit": 300000}, "project": {"phase": "initial"}, "later": 1}),
+        (
+            folder / "user.json",
+            {
+                "relay": {"context_limit": 300000},
+                "project": {"phase": "initial"},
+                "later": 1,
+                "release": {"queue": {"trusted_authors": ["bot"]}},
+            },
+        ),
         (folder / "pc.json", {"copied": {"from": "pc"}, "relay": {"context_limit": 250000}}),
         (root / ".ndf" / "settings.json", {"relay": {"context_limit": 400000}}),
         (root / ".ndf" / "worktree.json", {"disk": {"free_floor_gib": 10}}),
@@ -182,6 +190,7 @@ def test_list_and_get_return_the_value_the_scope_and_the_unused_values(tmp_path:
     assert (rows["worktree.disk.free_floor_gib"]["value"], rows["worktree.disk.free_floor_gib"]["scope"]) == (10, "repo")
     assert rows["project.phase"]["unused"][0]["reason"] == "scope_not_allowed"
     assert rows["later"]["reason"] == "unknown_key"
+    assert rows["release.queue.trusted_authors"]["reason"] == "unknown_key"  # やめた設定（#6134）
     assert listed["metrics"]["copied"] == {"pc": {"from": "pc"}} and set(listed["metrics"]["revisions"]) == {"user", "pc", "repo"}
 
     only = _out(capsys, "list", "--scope", "pc", "--root", str(root))["items"]

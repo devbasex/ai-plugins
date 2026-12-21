@@ -39,7 +39,7 @@ def _scope_by_cycle(world: Fake, monkeypatch: pytest.MonkeyPatch, inside_at: Cal
 
     def read(main: str, scope: Any) -> authors.Inside:
         seen.append(len(seen) + 1)
-        return authors.Inside("all", inside_at(len(seen)), 0)
+        return authors.Inside("all", inside_at(len(seen)), {})
 
     monkeypatch.setattr(world, "in_scope", read)
     return seen
@@ -82,15 +82,15 @@ def _judged_entry(**over: Any) -> dict[str, Any]:
     return {**shape.new_entry(), "last": {"commit": "c0", "at": "2026-12-19T00:00:00+00:00", "in_scope": [1]}, **over}
 
 
-def _observed(inside: list[int], outside: int, **over: Any) -> list[str]:
+def _observed(inside: list[int], outside: list[int], **over: Any) -> list[str]:
     world = Fake([])
-    world.in_scope = lambda main, scope: authors.Inside("all", inside, outside)  # type: ignore[method-assign]
+    world.in_scope = lambda main, scope: authors.Inside("all", inside, {"scope": outside})  # type: ignore[method-assign]
     return observe.observe_repo(world, MAIN, _judged_entry(**over), None)
 
 
 def test_範囲の外の_Issue_が増えても判断へ渡す出来事にしない() -> None:
-    assert _observed([1], 3) == []
-    assert _observed([1, 2], 3) == ["流してよい範囲に新しい Issue: #2"]  # 範囲の中なら出来事にする
+    assert _observed([1], [7, 8, 9]) == []
+    assert _observed([1, 2], [7, 8, 9]) == ["流してよい範囲に新しい Issue: #2"]  # 範囲の中なら出来事にする
 
 
 def test_キューに残りがあれば_範囲に入った_Issue_は出来事にせず_空いてから渡す() -> None:

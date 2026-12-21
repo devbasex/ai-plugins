@@ -147,7 +147,7 @@ class Fake:
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
         """作成者でも範囲でも絞らないリポジトリ。"""
-        return authors.Inside("all", [], 0)
+        return authors.Inside("all", [], {})
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))

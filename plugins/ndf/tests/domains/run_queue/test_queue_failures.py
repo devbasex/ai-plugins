@@ -199,7 +199,16 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
     assert {k: got["items"][10][k] for k in ("since", "lines", "pulls")} == {"since": "v1", "lines": 3, "pulls": []}
     assert got["items"][11]["attach"] is None
     outlook = {"level": "minor", "reason": "出すか", "judged_at": None, "state": "asking"}
-    repo = {"repo": str(tmp_path), "priority": None, "scope": None, "authors": None, "outside": 0, "queue": [2], "running": [1]}
+    repo = {
+        "repo": str(tmp_path),
+        "priority": None,
+        "scope": None,
+        "authors": None,
+        "outside": 0,
+        "outside_why": {},
+        "queue": [2],
+        "running": [1],
+    }
     repo |= {"leaving": False, "blocked_total": 0, "facts_at": None, "next_release": outlook}
     assert got["metrics"]["repos"] == [repo]
     assert (got["metrics"]["state"], got["metrics"]["stopping"], got["metrics"]["usage"]) == ("running", 0, None)
@@ -266,7 +275,7 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
 ) -> None:
     before = {
         **new_entry(), "queue": [1], "locked": [{"issue": 3, "machine": "b"}], "blocked": [4],
-        "facts": [{"issue": 1}], "facts_at": "前", "authors": "all", "in_scope": [1], "outside": 2,
+        "facts": [{"issue": 1}], "facts_at": "前", "authors": "all", "in_scope": [1], "outside_why": {"scope": [2]},
     }  # fmt: skip
     entry = copy.deepcopy(before)
     world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "issue_facts", "in_scope")

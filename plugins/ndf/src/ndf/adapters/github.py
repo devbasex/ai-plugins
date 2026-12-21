@@ -53,7 +53,7 @@ from ndf.adapters.github_rules import (
     method_facts_of,
     rule_facts_of,
 )
-from ndf.adapters.github_trust import OWNER_ASSOCIATION, PERMISSION_CHECKED_ASSOCIATIONS
+from ndf.adapters.github_trust import ADMIN, ORGANIZATION, OWNER_ASSOCIATION, PERMISSION_CHECKED_ASSOCIATIONS
 from ndf.adapters.github_trust import WRITE_PERMISSIONS as WRITE_PERMISSIONS
 from ndf.adapters.github_trust import PermissionUnknown as PermissionUnknown
 from ndf.adapters.github_trust import unreadable as unreadable
@@ -442,6 +442,24 @@ class GitHub:
         if login in self._unreadable:
             raise PermissionUnknown(login, self._unreadable[login])
         return got
+
+    def in_owner_group(self, login: str) -> bool:
+        """`login` がオーナーグループのメンバー（組織の owner。組織の無いリポジトリでは admin）か（#6134）。
+
+        組織の owner はどのリポジトリでも admin なので、admin でなければ組織を読まない。組織の所属を照会できない（404・上限でない 403）なら
+        偽。上限と他の失敗は `GitHubError` のまま投げる。"""
+        if self.permission(login) != ADMIN:
+            return False
+        owner = self.rest("GET", f"/repos/{self.repo}")["owner"]
+        if owner["type"] != ORGANIZATION:
+            return True
+        try:
+            found = self.rest("GET", f"/orgs/{owner['login']}/memberships/{quote(login, safe='')}")
+        except GitHubError as exc:
+            if unreadable(exc):
+                return False
+            raise
+        return bool(found["role"] == ADMIN and found["state"] == "active")
 
     def _read_permission(self, login: str) -> Optional[str]:
         """照会した権限。照会できない（404・上限でない 403）なら状態を `_unreadable` に覚えて None。"""

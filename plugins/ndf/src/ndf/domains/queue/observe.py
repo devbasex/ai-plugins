@@ -81,7 +81,7 @@ from ndf.domains.queue.failures import (
     release_version_stops,
 )
 from ndf.domains.queue.pause import overdue
-from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE, SCOPE
+from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE_WHY, SCOPE
 from ndf.domains.queue.shape import (
     BUSY,
     AB_STOPS,
@@ -395,8 +395,9 @@ def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequenc
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
     """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
     with _keep_previous("流してよい範囲の Issue を読めない"):
-        entry[AUTHORS], entry[INSIDE], entry[OUTSIDE] = world.in_scope(main, entry[SCOPE])
-        entry[OUTSIDE] = max(0, entry[OUTSIDE] - len(named_in_plan(entry) - {*entry[INSIDE]}))  # 名指しした Issue は流す
+        entry[AUTHORS], entry[INSIDE], outside = world.in_scope(main, entry[SCOPE])
+        named = named_in_plan(entry)  # 名指しした Issue は流す
+        entry[OUTSIDE_WHY] = {why: left for why, numbers in outside.items() if (left := [n for n in numbers if n not in named])}
 
 
 def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ from ndf.core import places
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
+    authors,
     concurrency,
     decisions,
     discover,
@@ -359,7 +361,8 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
         scope.AUTHORS: entry[scope.AUTHORS],
-        scope.OUTSIDE: entry[scope.OUTSIDE],
+        "outside": sum(map(len, entry[scope.OUTSIDE_WHY].values())),
+        scope.OUTSIDE_WHY: entry[scope.OUTSIDE_WHY],
         "queue": entry["queue"],
         "running": entry["running"],
         "leaving": entry["leaving"],
@@ -382,8 +385,10 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
     """計画の状態の要約。`metrics` は結果の metrics、`count` は項目の件数。"""
     said = f"計画の状態は {metrics['state']}。{count} 件の Issue が計画にある。スロットを使っている ndf run は {metrics['running']} 件"
     said += f"（上限は {metrics[concurrency.LIMIT] or '未定'}）。スロットを使わずに CI とマージを待つ ndf run は {metrics[CI_WAITING]} 件"
-    if outside := sum(row[scope.OUTSIDE] for row in metrics["repos"]):
-        said += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある"
+    if outside := sum(row["outside"] for row in metrics["repos"]):
+        counts = Counter(why for row in metrics["repos"] for why, numbers in row[scope.OUTSIDE_WHY].items() for _ in numbers)
+        whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items())
+        said += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある（{whys}）"
     if (usage := metrics["usage"]) is not None and usage["state"] == LIMITED:
         said += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
     if (found := metrics["window"]) is not None and found["watched"] is False:

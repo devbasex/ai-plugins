@@ -52,10 +52,10 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import holds, queue_order, referee, wish_runs
+from ndf.domains.queue import authors, holds, queue_order, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
-from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
+from ndf.domains.queue.scope import INSIDE, NAMED, OUTSIDE_WHY, SCOPE
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
 from ndf.domains.queue.settle_release import named_issues as _named
 from ndf.domains.queue.settle_release import settle_release_answer
@@ -305,7 +305,10 @@ def _outside_chosen(
     受け取らない理由を `errors` へ足す。"""
     chosen = [*answer["queue"], *(i["issue"] for i in (*answer["close"], *removals)), *(n for m in answer["merge"] for n in m["issues"])]
     outside = outside_scope(entry, chosen)
-    errors += [f"#{n} は流してよい範囲の外なので、流さない・閉じない・まとめない・blocked by を外さない" for n in sorted(outside)]
+    found = entry[OUTSIDE_WHY] if OUTSIDE_WHY in entry else {}  # 前の形の計画の途中の周には項目が無い
+    whys = {n: f"（{authors.WHYS[why]}）" for why, numbers in found.items() for n in numbers}
+    where = {n: f"流してよい範囲の外{whys[n] if n in whys else ''}" for n in sorted(outside)}
+    errors += [f"#{n} は{why}なので、流さない・閉じない・まとめない・blocked by を外さない" for n, why in where.items()]
     return outside
 
 

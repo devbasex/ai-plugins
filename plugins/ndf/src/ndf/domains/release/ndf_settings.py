@@ -10,7 +10,7 @@
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
 | `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
-| `queue` | `ndf supervisor` が判断を回す起点の値（#5880。`domains.queue.trigger`）と、流してよい Issue の作成者（`authors`・`go_label`・`trusted_authors`。#6000・#6134。`domains.queue.authors`） | スキーマの `default` |
+| `queue` | `ndf supervisor` が判断を回す起点の値（#5880。`domains.queue.trigger`）と、流してよい Issue の作成者（`authors`・`go_label`。#6000・#6134。`domains.queue.authors`） | スキーマの `default` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の
@@ -30,7 +30,7 @@ from ndf import contracts
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters.github_pulls import filled_text
-from ndf.core import places
+from ndf.core import places, settings
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.settings import renames
 
@@ -132,17 +132,17 @@ def _step(raw: object) -> Step:
 def _queue_settings(raw: dict) -> dict:
     """`queue` の値（書かないキーは既定）。"""
     queue = _value(raw, "queue", {})
-    if not isinstance(queue, dict) or set(queue) - set(QUEUE_DEFAULTS):
+    if not isinstance(queue, dict):
         raise NdfSettingsError(f"queue は {', '.join(QUEUE_DEFAULTS)} を持つオブジェクト")
+    if unknown := sorted(set(queue) - set(QUEUE_DEFAULTS)):
+        raise NdfSettingsError(f"queue に知らないキーがある（{settings.UNKNOWN}）: {', '.join(unknown)}")
     if _value(queue, "authors", QUEUE_DEFAULTS["authors"]) not in QUEUE_AUTHORS:
         raise NdfSettingsError(f"queue の authors は {', '.join(QUEUE_AUTHORS)} のどれか")
     if not filled_text(_value(queue, "go_label", QUEUE_DEFAULTS["go_label"])):
         raise NdfSettingsError("queue の go_label は空でない文字列")
-    if not all(filled_text(v) for v in _strings(queue, "trusted_authors", ())):
-        raise NdfSettingsError("queue の trusted_authors は空でない文字列の配列")
-    numbers = [v for k, v in queue.items() if k not in ("authors", "go_label", "trusted_authors")]
+    numbers = [v for k, v in queue.items() if k not in ("authors", "go_label")]
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 for v in numbers):
-        raise NdfSettingsError("queue の authors・go_label・trusted_authors のほかの値は正の数")
+        raise NdfSettingsError("queue の authors・go_label のほかの値は正の数")
     return {**QUEUE_DEFAULTS, **queue}
 
 
