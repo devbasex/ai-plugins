@@ -30,7 +30,7 @@ from typing import Any, Optional, Protocol
 
 from ndf import identity
 from ndf.core import issue_sections
-from ndf.domains.queue import verify_plan
+from ndf.domains.queue import verifications, verify_plan
 from ndf.domains.run import remeasure, start_conditions
 
 RESULTS = start_conditions.RESULTS_HEADING
@@ -65,20 +65,10 @@ LACKING_TITLE = "確かめの手段が足りない: 環境 "
 LACKING_ROWS = "## 手段を待つ行"
 
 
-class Issues(Protocol):
-    """Issue の管理先（`run.trackers.Tracker`）のうち、ここが使う口。"""
-
-    def link(self, number: int) -> str: ...
-
-    def body(self, number: int) -> str: ...
+class Issues(verifications.Issues, Protocol):
+    """Issue の管理先（`run.trackers.Tracker`）のうち、ここが使う口。検証リクエストの使う口に、起票の使い回しの条件・ラベル・変わった行を足す。"""
 
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = ...) -> str: ...
-
-    def put_in_body(self, number: int, heading: str, section: str) -> None: ...
-
-    def is_closed(self, number: int) -> bool: ...
-
-    def close(self, number: int, note: str) -> None: ...
 
     def add_label(self, number: int, name: str) -> None: ...
 
