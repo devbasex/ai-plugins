@@ -285,6 +285,24 @@ def _asked_name(req: Mapping[str, Any]) -> Optional[str]:
     return None if raw is None or raw == "" else str(raw)
 
 
+def _plain_refused(req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]], name: str, target: bool) -> Optional[Outcome]:
+    """置き換えでない通常の起動を、名前 `name` の稼働（`target`）と登録から断る結果。断らなければ None。"""
+    if target:
+        return Outcome(False, f"{name} は既に動いている", "refused")
+    # 実行中の行を持つレーンを通常の起動で起動すると、登録簿の席が消えて次の続きの起動が断られる（#4044 の決定 1）
+    if name in _held(req):
+        return Outcome(False, f"{name} は実行中の行を持つレーンのラッパー。`ndf relay restart {name}` で起動し直す", "refused")
+    # 頼む側が名前を読めなければ、どの登録が実行中の行を持つか分からない。登録簿にある名前は席と起動引数を置き換えない（PR 5137 の r1-1）
+    if req.get("held_unknown") is True and name in entries:
+        # 断った後に耐久ワークフローがレーンを起動し直しうるので、restart だけを案内しない（PR 5137 の r5-6）
+        why = (
+            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。"
+            f"登録時の引数で起動し直すなら、対象を確かめて `ndf relay restart {name}`。動いている作業を打ち切るなら、先に利用者の承認を得る"
+        )
+        return Outcome(False, why, "refused")
+    return None
+
+
 def _spawn_admitted(
     ctx: Context, req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]], replacing: bool
 ) -> Union[Outcome, tuple[str, bool]]:
@@ -306,25 +324,15 @@ def _spawn_admitted(
     refused = _refused(mix, "precondition")
     if refused is not None:
         return refused
-    if target and not replacing:
-        return Outcome(False, f"{name} は既に動いている", "refused")
-    held = _held(req)
-    # 実行中の行を持つレーンを通常の起動で起動すると、登録簿の席が消えて次の続きの起動が断られる（#4044 の決定 1）
-    if not replacing and name in held:
-        return Outcome(False, f"{name} は実行中の行を持つレーンのラッパー。`ndf relay restart {name}` で起動し直す", "refused")
-    # 頼む側が名前を読めなければ、どの登録が実行中の行を持つか分からない。登録簿にある名前は席と起動引数を置き換えない（PR 5137 の r1-1）
-    if not replacing and req.get("held_unknown") is True and name in entries:
-        # 断った後に耐久ワークフローがレーンを起動し直しうるので、restart だけを案内しない（PR 5137 の r5-6）
-        why = (
-            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。"
-            f"登録時の引数で起動し直すなら、対象を確かめて `ndf relay restart {name}`。動いている作業を打ち切るなら、先に利用者の承認を得る"
-        )
-        return Outcome(False, why, "refused")
+    if not replacing:
+        refused = _plain_refused(req, entries, name, target)
+        if refused is not None:
+            return refused
     if req.get("seated"):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
         # 本数はどの起動の種類でも要求の held との和集合で数える（#4044 の決定 1）。通常の起動は対象が無いので held から除かない
-        refused = _over_cap(ctx, running, name if replacing else None, held, _standby(req))
+        refused = _over_cap(ctx, running, name if replacing else None, _held(req), _standby(req))
     return (name, target) if refused is None else refused
 
 
