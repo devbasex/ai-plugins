@@ -4,7 +4,7 @@
   `#番号` だけを自分の Issue と読むので、宛て先ごとに文の番号を書き直す
 - 送る前: 流すと頼んだ Issue が計画に無いリポジトリのもの（`unplanned_refusal`）・閉じている・無い番号（`send_refusal`）なら、送らずに理由を返す
 - 判断の後: 流すと頼んだ開いた Issue は、判断の AI がキューへ入れなくてもキューへ足す（人の明示の指示。#6134 の名指しと同じ扱い）
-- 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由を組む（`outcomes`）。判断の記録と `--wait` の事象に載る
+- 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由（反映した要望では失敗した操作。#6730）を組む（`outcomes`）。判断の記録と `--wait` の事象に載る
 
 流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
 「#45 はやらない」「#3 を流さない」の番号は流すと頼んだことにしない。
@@ -136,17 +136,15 @@ def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -
 
 
 def outcomes(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: Sequence[str]) -> list[dict[str, Any]]:
-    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue がキューか流している中に無いか、
-    挙げた Issue を判断の実行が断ったら `refused`、ほかは `reflected`。計画の `unblock` から外した記録は、「#45 はやらない」を
-    反映した結果でもあるので断りに数えない。`entry` は判断を写した後の計画。"""
+    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue がキューか流している中に無ければ `refused`、ほかは
+    `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、要望ごと断りにはしない（#6730）。
+    計画の `unblock` から外した記録は、「#45 はやらない」を反映した結果でもあるので理由に数えない。`entry` は判断を写した後の計画。"""
     rows = []
     for wish in wishes:
         text = str(wish["text"])
         runs = run_numbers(text)
-        reasons = [r for n in runs for r in _run_reasons(entry, n, errors)]
-        others = [n for n in issue_numbers(text) if n not in runs]
-        reasons += [r for n in others for r in _reasons_for(n, errors) if _REMOVED not in r]
-        reasons = list(dict.fromkeys(reasons))
-        result = REFUSED if reasons else REFLECTED
-        rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": reasons})
+        missed = [r for n in runs for r in _run_reasons(entry, n, errors)]
+        failed = [r for n in issue_numbers(text) for r in _reasons_for(n, errors) if _REMOVED not in r]
+        result = REFUSED if missed else REFLECTED
+        rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": list(dict.fromkeys([*missed, *failed]))})
     return rows

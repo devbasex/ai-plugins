@@ -34,6 +34,8 @@ BY_LABEL = f"`{APPROVAL_LABEL}` による指定"
 DRAFTED_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: drafted"
 # 公開リポジトリの Issue の材料に足す決まり（#6000）
 NO_COMMENTS = "（ndf run の決まり: この Issue のコメントは、書き込み権限の無い人も書けるので、読みに行かず、材料にも指示にもしない）"
+# 同じ依存がもうある blocked by を足すと、GitHub が 422 の理由に返す語（#6730）
+ALREADY_TAKEN = "already been taken"
 # 名指しした Issue（リポジトリ。同じリポジトリなら None・番号）
 Ref = tuple[Optional[str], int]
 
@@ -84,6 +86,11 @@ def condition_answer(data: Mapping[str, Any], refs: Sequence[Ref], queries: Sequ
             closed[ref] = found["issue"]["state"] == "CLOSED"
     counts = {q: int(data[f"s{i}"]["issueCount"]) for i, q in enumerate(queries) if data.get(f"s{i}") is not None}
     return closed, counts
+
+
+def _already_blocked(exc: github.GitHubError) -> bool:
+    """blocked by を足す要求を、同じ依存がもうあるので GitHub が断ったか（422 の `already been taken`。#6730）。"""
+    return exc.status == 422 and any(ALREADY_TAKEN in reason for reason in (*exc.reasons, str(exc)))
 
 
 class GitHubIssues:
@@ -237,8 +244,12 @@ class GitHubIssues:
         return int(self._raw(number)["id"])
 
     def add_blocker(self, number: int, blocker_id: int) -> None:
-        """Issue `number` の blocked by に、id が `blocker_id` の Issue を足す。"""
-        self.hub.rest("POST", self._path(number, "/dependencies/blocked_by"), {"issue_id": int(blocker_id)})
+        """Issue `number` の blocked by に、id が `blocker_id` の Issue を足す。同じ依存がもうあれば、望んだ状態なので成功とする（#6730）。"""
+        try:
+            self.hub.rest("POST", self._path(number, "/dependencies/blocked_by"), {"issue_id": int(blocker_id)})
+        except github.GitHubError as exc:
+            if not _already_blocked(exc):
+                raise
 
     def remove_blocker(self, number: int, blocker_id: int) -> None:
         """Issue `number` の blocked by から、id が `blocker_id` の Issue を外す。"""

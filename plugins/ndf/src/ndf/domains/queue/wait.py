@@ -39,7 +39,7 @@ _LABELS = (
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),
     (events.WISH_REFUSED, "断った要望（理由は reason）"),
-    (events.WISH_REFLECTED, "反映した要望"),
+    (events.WISH_REFLECTED, "反映した要望（失敗した操作があれば reason）"),
 )
 
 
