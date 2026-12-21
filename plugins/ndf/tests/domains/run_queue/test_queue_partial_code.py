@@ -40,7 +40,7 @@ def _status(folder: Path, monkeypatch: pytest.MonkeyPatch, state: dict[str, Any]
     state = {**state, "repos": {str(folder): state["repos"][MAIN]}}  # 状態の保存先を読めるリポジトリに置く
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
-    monkeypatch.setattr(status, "running_reasons", lambda _main, _entry: {})  # 流している 2 の記録は読まない
+    monkeypatch.setattr(status, "running_facts", lambda _main, _entry: {"reason": {}, "merge_phase": {}})  # 流している 2 の記録は読まない
     monkeypatch.setattr(status, "emergency_stops", lambda _main, _entry: {})
     got = status.state_result("queue", folder, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る

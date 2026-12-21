@@ -95,6 +95,8 @@ PATCH = "run-relaunch"
 BUILD = "ai"
 # CI の落ちたジョブを再実行する工程の名前と実装の名前（#6362）。定義の並びには無く、直す工程の AI の回答で入る
 RERUN = "rerun_ci"
+# 工程の定義で、衝突を渡す直す工程のキー（`repair` は失敗を渡す直す工程）
+CONFLICT = "conflict"
 # 直す工程の AI が、CI の再実行で直る失敗と見分けた理由を持つ記録の項目（再実行を頼むと空に戻る）
 RERUN_REASON = "ci_rerun"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
@@ -770,7 +772,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         step=job.data.get("step") or workflow["steps"][0]["id"],
     )
     queue_slot.forget_stale(job.folder, job.number)
-    used = {"repair": 0, "conflict": 0}  # 直した回数と、衝突を解いた回数
+    used = {"repair": 0, CONFLICT: 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     launched = step_settings.opened(job.main)  # 直す回数の上限は起動のときの設定で決める（#6247）
     workflow = step_settings.with_counts(workflow, launched)
@@ -817,11 +819,11 @@ def _repair(
 
     `used` は直した回数と衝突を解いた回数で、ここで数える。
     直す工程の AI が CI の再実行で直る失敗と返したら（記録の `ci_rerun`）、落ちたジョブを再実行し、失敗した工程からやり直す（#6362）。"""
-    kind = "conflict" if isinstance(failed, Conflict) and "conflict" in step else "repair"
+    kind = CONFLICT if isinstance(failed, Conflict) and CONFLICT in step else "repair"
     _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
     if failed.log is None or kind not in step:
         raise failed
-    limit = workflow["conflicts" if kind == "conflict" else "repairs"]
+    limit = workflow["conflicts" if kind == CONFLICT else "repairs"]
     if used[kind] >= limit:
         if kind == "repair":
             job.save(**{ab_decide.CAPPED: True})  # 群を途中でやめる条件が数える（#6567）

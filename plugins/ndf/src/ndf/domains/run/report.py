@@ -17,6 +17,7 @@ JSON のファイルに記録していた前の形の記録（`<保存先>/<番�
 フィーチャートグルごとの集計（#6709）は、工程の記録（`times` の `features`）に残したフラグの値で Issue を On と Off に分け、
 時間・費用の中央値と手戻り率・見当違いの数を出す。フラグを引く工程まで進んでいない Issue と、途中で値の変わった Issue は数えない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
+流している行は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ（#6766）。
 """
 
 from __future__ import annotations
@@ -339,6 +340,34 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+# マージの工程の中で何をしているか（`merge_phase`。#6766）: AI が衝突を解く・AI が CI の失敗を直す・AI の前にスロットを取り直すのを待つ・
+# ほかの Issue のマージかデフォルトブランチの直しを待つ・CI とマージを待つ
+RESOLVING, FIXING, WAITING_SLOT, WAITING_OTHERS, WAITING_CI = "resolving_conflict", "fixing", "waiting_slot", "waiting_others", "waiting_ci"
+# 記録の `waiting` の種類 → マージの工程の中の待ち
+_WAIT_PHASE = {queue_slot.KIND: WAITING_SLOT, order.TURN: WAITING_OTHERS, order.BASE: WAITING_OTHERS}
+
+
+def merge_phase(data: Mapping[str, Any], waiting: Optional[Mapping[str, Any]]) -> str:
+    """マージの工程にいる記録 `data` が、その中で何をしているか。`waiting` は行の待ち。始めて終わっていない工程の記録が
+    マージの工程の衝突を解く工程か直す工程なら AI が動いており、ほかは待ちの種類で分け、待ちが無ければ CI とマージを待つ。"""
+    times = data["times"]
+    doing = times[-1]["step"] if times and not times[-1]["end"] else None
+    merge = _merge_step(data.get("mode"))
+    if doing is not None and doing == merge.get(flow.CONFLICT):
+        return RESOLVING
+    if doing is not None and doing == merge.get("repair"):
+        return FIXING
+    return _WAIT_PHASE[waiting["kind"]] if waiting and waiting["kind"] in _WAIT_PHASE else WAITING_CI
+
+
+def _merge_step(mode: Optional[str]) -> Mapping[str, Any]:
+    """モード `mode` の工程の定義のマージの工程。モードが無いか、このバージョンの定義に無い・読めなければ空（AI の工程を見分けない）。"""
+    try:
+        return next((s for s in flow.load(mode)["steps"] if s["id"] == queue_slot.FREEING), {}) if mode else {}
+    except Exception:  # noqa: BLE001 ファイル: 記録のモードがこのバージョンの定義に無い・読めない（`step_progress._path` と同じ）
+        return {}
+
+
 def _slot_wait(folder: Path, number: int) -> Optional[dict[str, Any]]:
     """記録に書かない待ち: `ndf supervisor` のスロット（#6641）か、工程の子のテストのスロット（#6374）。"""
     return queue_slot.slot_waiting(folder, number) or test_waits.waiting(folder, number)
@@ -354,6 +383,7 @@ def progress_rows(
 
     `notes` は Issue ごとの止まりの記録（`stops.read`）で、ある Issue には `stop` に添える。Issue の記録が無い Issue は、
     止まりの記録だけから止まりの行を作る（`--detach` で始める前に止まった。#5875）。
+    流している行には、スロットの状態（`slot`）と、マージの工程にいればその中で何をしているか（`merge_phase`）を添える（#6766）。
     `with_steps` なら、記録のある Issue に工程ごとの経過を `step_progress` で、会話の一覧を `talks` で添える（#5999・#6564）。
     待たせているプロセスが動いている待機の記録（`queued`）のある Issue は、前の回の記録があっても待機の行にする（#6343）。"""
     rows = {}
@@ -361,6 +391,10 @@ def progress_rows(
         got = rows[data["issue"]] = status_row(data)
         if got["result"] == flow.RUNNING and "waiting" not in got and (held := _slot_wait(folder, data["issue"])) is not None:
             got["waiting"], got["reason"] = held, order.waiting_text(held, datetime.now(timezone.utc))
+        if got["result"] == flow.RUNNING:  # スロットの状態と、マージの工程の中で何をしているか（#6766）
+            got["slot"] = queue_slot.shown_state(folder, data["issue"])
+            if got["step"] == queue_slot.FREEING:
+                got["merge_phase"] = merge_phase(data, got.get("waiting"))
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
             got["talks"] = talks.rows(talks.calls_of(data), retention.closed_at(data))  # 会話の対応（#6564・#6565）

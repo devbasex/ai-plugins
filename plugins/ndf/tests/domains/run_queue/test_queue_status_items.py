@@ -26,7 +26,8 @@ def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナ�
     monkeypatch.setattr(status, "_decision_questions", lambda _main, _entry: {})
     monkeypatch.setattr(status.start_waits, "decisions_of", lambda w: [w] if w["issue"] in (4, 5, 10) else [])
     monkeypatch.setattr(status.decisions, "decision_ids", lambda w, _asked: [] if w["issue"] == 10 else [f"q{w['issue']}"])
-    monkeypatch.setattr(status, "running_reasons", lambda _main, _entry: {"#1": "先の PR を待つ", "#2": "固まった"})
+    facts = {"reason": {"#1": "先の PR を待つ", "#2": "固まった"}, "merge_phase": {"#1": "waiting_others"}}
+    monkeypatch.setattr(status, "running_facts", lambda _main, _entry: facts)
     monkeypatch.setattr(status, "emergency_stops", lambda _main, _entry: {"#2": "緊急停止", "#3": "緊急停止"})
     monkeypatch.setattr(status.verify_cycle, "verified_origins", lambda _entry: {11: {"verifies": [1], "environment": "staging"}})
     monkeypatch.setattr(status, "_waiting_reasons", lambda _entry, n, common: [{"kind": f"{n}:{','.join(common)}"}])
@@ -40,7 +41,7 @@ def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナ�
     got = [i for i in status._repo_items("o/x", entry, ["slot"]) if i["kind"] == "issue"]
     extras = [{k: v for k, v in i.items() if k not in ("kind", "repo", "result")} for i in got]
     assert extras == [
-        {"name": "#1", "reason": "先の PR を待つ", "title": "一"},
+        {"name": "#1", "reason": "先の PR を待つ", "title": "一", "merge_phase": "waiting_others"},
         {"name": "#2", "reason": "緊急停止", "title": None},
         {"name": "#3", "reason": "緊急停止", "title": None},
         {"name": "#4", "reason": "問う", "title": None, "asks": ["q4"]},

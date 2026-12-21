@@ -40,7 +40,7 @@ def test_判断の会話の記録を計画に残し_status_の_talks_に会話�
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, session: Optional[str], shown: int
 ) -> None:
     monkeypatch.setattr(status, "stopping_runs", lambda *_args: 0)
-    monkeypatch.setattr(status, "running_reasons", lambda *_args: {})
+    monkeypatch.setattr(status, "running_facts", lambda *_args: {"reason": {}, "merge_phase": {}})
     talk = {"key": KEY, "form": form, "session": session, "fallback": None}
     state = plan.turn(tmp_path, Talking([answer()], talk), [MAIN])
     assert [c["session"] for c in state["repos"][MAIN]["talk_calls"]] == [session] * shown  # 今の形の呼び出しは残さない

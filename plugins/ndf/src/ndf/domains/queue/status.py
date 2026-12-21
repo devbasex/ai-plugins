@@ -17,7 +17,9 @@
 計画が起票した確かめの Issue も待機中（`queued`）として `position` 付きで出し、同じ環境の確かめが `parallel` に達して始められなければ、
 `waits` に環境の待ち（`environment`）を出す（#6624）。
 確かめの Issue の項目は、待機中・流している間・待つステップのどれでも、確かめる元の Issue の番号（`verifies`）と環境の名前（`environment`）を持つ（#6667）。
-バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。"""
+バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。
+流している Issue の項目は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ。
+スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。"""
 
 from __future__ import annotations
 
@@ -75,6 +77,7 @@ from ndf.domains.queue.shape import (
     WAITING,
     WAITS,
     ci_waiting,
+    discovering,
     escalated_rows,
     initial,
     locked_issues,
@@ -82,14 +85,16 @@ from ndf.domains.queue.shape import (
     open_asks,
     outside_scope,
     repeated_issues,
+    run_slot,
     shown_issues,
     slots_used,
+    stocktaking,
     verifying,
     verifying_issues,
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
-from ndf.domains.run import material, report, stops, talks
+from ndf.domains.run import material, queue_slot, report, stops, talks
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -273,9 +278,12 @@ def _item_extras(
     # 決めることを待つ Issue の行は、指す `ndf ask` の質問の ID を項目に持つ（#6475）
     asks = {f"#{w['issue']}": ids for w in entry[WAITS] if start_waits.decisions_of(w) and (ids := decisions.decision_ids(w, asked))}
     holders = {f"#{lk['issue']}": {k: lk.get(k) for k in ("machine", "step", "progressed_at")} for lk in entry["locked"]}
+    facts = running_facts(main, entry)
     return [
         (("asking", ESCALATED), "asks", asks),
-        (("running",), "reason", running_reasons(main, entry)),
+        (("running",), "reason", facts["reason"]),
+        (("running",), "slot", running_slots(entry)),
+        (("running",), "merge_phase", facts["merge_phase"]),
         (("running", "stuck"), "reason", emergency_stops(main, entry)),
         (("locked",), "holder", holders),
     ]
@@ -306,13 +314,37 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     return items + _release_items(main, entry) + stocktake.status_items(main, entry) + discover.discover_items(main, entry)
 
 
-def running_reasons(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
-    """流している Issue のうち、マージの前で先の PR などを待っているものの、待っている相手と時間（#6271）。
-    記録が `queue.stall` の秒より古いままのものは、待っているのでなく固まっていることと、最後に工程を記録した時刻（#6424）。"""
+def slots_by(entries: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
+    """スロットを使っている数の内訳: `ndf run`（`run_slot` が使っているもの）・AI のステップの `ndf verify`・棚卸し・課題発見（#6766）。
+    `entries` は項目を補ったリポジトリごとの計画で、合計は `shape.slots_used` と同じになる。"""
+    found = entries.values()
+    return {
+        "run": sum(run_slot(e, n) == queue_slot.HELD for e in found for n in e["running"]),
+        verify_cycle.KIND: sum(verifying(e) for e in found),
+        stocktake.KIND: sum(stocktaking(e) for e in found),
+        discover.KIND: sum(discovering(e) for e in found),
+    }
+
+
+def running_slots(entry: Mapping[str, Any]) -> dict[str, str]:
+    """流している Issue のスロットの状態（#6766）。AI のステップを流している `ndf verify` は使っている。"""
+    slots = {f"#{n}": run_slot(entry, n) for n in entry["running"]}
+    return {**slots, **{f"#{n}": queue_slot.HELD for n in verify_cycle.running_verifies(entry)}}
+
+
+def running_facts(main: str, entry: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """流している Issue の `ndf run` の記録から行に添える値（キー → 項目の名前 → 値）。記録は 1 回だけ読む。
+
+    `reason`: マージの前で先の PR などを待っているものの、待っている相手と時間（#6271）。記録が `queue.stall` の秒より古いままのものは、
+    待っているのでなく固まっていることと、最後に工程を記録した時刻（#6424）。
+    `merge_phase`: マージの工程にいるものの、その中で何をしているか（`report.merge_phase`。#6766）。"""
     rows = report.progress_rows(places.resolve("ndf-run", Path(main)), entry["running"]) if entry["running"] else []
     at = datetime.now(timezone.utc)
     reasons = {r["name"]: run_progress.stalled_reason(r, at) or (r["reason"] if r.get("waiting") else None) for r in rows}
-    return {name: why for name, why in reasons.items() if why is not None}
+    return {
+        "reason": {name: why for name, why in reasons.items() if why is not None},
+        "merge_phase": {r["name"]: r["merge_phase"] for r in rows if "merge_phase" in r},
+    }
 
 
 def emergency_stops(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
@@ -404,6 +436,8 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
     """計画の状態の要約。`metrics` は結果の metrics、`count` は項目の件数。"""
     said = f"計画の状態は {metrics['state']}。{count} 件の Issue が計画にある。スロットを使っている ndf run は {metrics['running']} 件"
     said += f"（上限は {metrics[concurrency.LIMIT] or '未定'}）。スロットを使わずに CI とマージを待つ ndf run は {metrics[CI_WAITING]} 件"
+    by = metrics["running_by"]  # スロットを使っている数の内訳（#6766）
+    said += f"。スロットの内訳は ndf run {by['run']}・ndf verify {by[verify_cycle.KIND]}・棚卸し {by[stocktake.KIND]}・課題発見 {by[discover.KIND]}"
     if outside := sum(row["outside"] for row in metrics["repos"]):
         counts = Counter(why for row in metrics["repos"] for why, numbers in row[scope.OUTSIDE_WHY].items() for _ in numbers)
         whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items())
@@ -441,6 +475,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         concurrency.LIMIT: concurrency.saved_limit(env) or state.get(concurrency.LIMIT),
         "running": slots_used({"repos": entries}),
         CI_WAITING: ci_waiting({"repos": entries}),  # スロットを返して CI とマージを待つ ndf run（#6641）
+        "running_by": slots_by(entries),  # running の内訳（#6766）
         # AI のステップの ndf verify の数・待つステップの ndf verify の数（#6386）
         "verifying": sum(verifying(e) for e in entries.values()),
         "verify_waiting": sum(verify_cycle.verify_waiting_count(e) for e in entries.values()),

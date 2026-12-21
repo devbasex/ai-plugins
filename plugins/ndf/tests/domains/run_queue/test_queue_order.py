@@ -152,7 +152,7 @@ def test_確かめの_Issue_は待機中も流している間も待つステッ�
     state = {**shape.initial(), "repos": {MAIN: entry}}
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
-    monkeypatch.setattr(status, "running_reasons", lambda _main, _entry: {})
+    monkeypatch.setattr(status, "running_facts", lambda _main, _entry: {"reason": {}, "merge_phase": {}})
     monkeypatch.setattr(status.places, "resolve", lambda kind, main: tmp_path / kind)
     got = status.state_result("queue", tmp_path, None)
     assert queue_cli.result.emit(got) == 0  # 足した項目も結果のスキーマに通り、形のバージョンは 1 のまま
