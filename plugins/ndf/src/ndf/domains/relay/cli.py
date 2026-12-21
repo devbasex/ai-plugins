@@ -34,7 +34,7 @@ import time
 import tty
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Iterator, Mapping, Optional
 
 from ndf import cli, identity
 from ndf.adapters import cli_floor
@@ -450,8 +450,10 @@ def _again_args(rest: list[str], got: again.Again) -> list[str]:
     return ["--resume", session, *carried, *first]
 
 
-def _again_prompt(got: again.Again) -> Optional[str]:
-    """`start` 以外の値で最初の子へ送る入力。同じ会話を開くなら続きの 1 文（`+handover:` はラッパーが引継ぎの文を送る）、`new` は無し（#6203）。"""
+def _first_prompt(given: Optional[str], got: Optional[again.Again]) -> Optional[str]:
+    """最初の子へ送る入力。環境変数の値（`got`）が無いか `start` なら起動の引数の `given`、同じ会話を開くなら続きの 1 文（`+handover:` はラッパーが引継ぎの文を送る）、`new` は無し（#6203）。"""
+    if got is None or got.kind == "start":
+        return given
     return wrapper_again.CONTINUE_PROMPT if got.kind != "new" and got.handover is None else None
 
 
@@ -488,23 +490,28 @@ def _run(args: argparse.Namespace) -> int:
     # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
     named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
     name = named or _default_name(identity.load().state_dir)
-    prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else _again_prompt(got)
-    tty_in = sys.stdin.isatty()
-    saved = termios.tcgetattr(sys.stdin.fileno()) if tty_in else None
-    if tty_in:
-        tty.setraw(sys.stdin.fileno())
-        _isig(sys.stdin.fileno(), True)  # 最初のセグメントの使用率の取得が返るまで Ctrl+C で中断できる（#5215）
-    try:
-        w = wrapper.Wrapper(
-            wrapper_settings(name, rest, parsed, got), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
-        )
-        if tty_in:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
+    prompt = _first_prompt(args.prompt or parsed.prompt, got)
+    with _raw_stdin() as fd:
+        w = wrapper.Wrapper(wrapper_settings(name, rest, parsed, got), out=sys.stdout.buffer, stdin_fd=fd)
+        if fd is not None:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
             w.raw_done = lambda: _isig(sys.stdin.fileno(), False)
         ended = w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
-    finally:
-        if saved is not None:
-            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
     return _ended(ended)
+
+
+@contextlib.contextmanager
+def _raw_stdin() -> Iterator[Optional[int]]:
+    """端末の標準入力を生の入力にして記述子を渡し、終わりに元の端末の設定へ戻す。端末でなければ何もせず None を渡す。"""
+    if not sys.stdin.isatty():
+        yield None
+        return
+    saved = termios.tcgetattr(sys.stdin.fileno())
+    tty.setraw(sys.stdin.fileno())
+    _isig(sys.stdin.fileno(), True)  # 最初のセグメントの使用率の取得が返るまで Ctrl+C で中断できる（#5215）
+    try:
+        yield sys.stdin.fileno()
+    finally:
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
 
 
 def _isig(fd: int, on: bool) -> None:
