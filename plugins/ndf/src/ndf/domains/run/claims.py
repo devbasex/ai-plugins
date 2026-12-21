@@ -45,7 +45,7 @@ def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
 
 def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outside: Outside) -> bool:
     """Issue 1 件にロックを掛け、工程へ進めるかを返す。"""
-    if _issue_closed(job, outside) and not _own_pull_merged(job, outside):
+    if _issue_closed(job, outside) and not own_pull_merged(job, outside):
         _hold_own_lock(job, repo_git, remote, who)
         return _skip_closed(job, outside)
     try:
@@ -61,7 +61,7 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         return False
     job.held = lock.Held(repo_git, remote, got.lock)
     closed = _issue_closed(job, outside)
-    if closed and not _own_pull_merged(job, outside):
+    if closed and not own_pull_merged(job, outside):
         return _skip_closed(job, outside)
     if not closed and not _work_left(job, outside):
         return False
@@ -278,7 +278,7 @@ def _release_lock(job: flow.Job, outside: Outside, marked: bool = True) -> None:
         call_or_say(job, "ラベルを外せない", lambda: outside.mark_running(job.number, held.lock.machine, False))
 
 
-def _own_pull_merged(job: flow.Job, outside: Outside) -> bool:
+def own_pull_merged(job: flow.Job, outside: Outside) -> bool:
     """このマシンの記録の PR がマージされているか。読めなければ偽（閉じた Issue は流さない）。"""
     pr = job.data.get("pr")
     return bool(pr) and call_or_say(job, f"PR #{pr} の状態を読めない", lambda: outside.pull_merged(pr), otherwise=False)

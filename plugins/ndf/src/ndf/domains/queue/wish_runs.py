@@ -5,6 +5,7 @@
 - 送る前: 流すと頼んだ Issue が計画に無いリポジトリのもの（`unplanned_refusal`）・閉じている・無い番号（`send_refusal`）なら、送らずに理由を返す
 - 判断の後: 流すと頼んだ開いた Issue は、判断の AI がキューへ入れなくてもキューへ足す（人の明示の指示。#6134 の名指しと同じ扱い）
 - 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由（反映した要望では失敗した操作。#6730）を組む（`outcomes`）。判断の記録と `--wait` の事象に載る
+- 判断の後: 先にマージすると頼んだ要望（`_asks_merge_first`）は、判断の回答の `merge_first` で列の順を変えたときだけ反映とし、ほかは理由を添えて断る（#6790）
 
 流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
 「#45 はやらない」「#3 を流さない」の番号は流すと頼んだことにしない。
@@ -25,9 +26,14 @@ _ISSUE = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?#(\d+)")
 # 流すと頼む語・流さないと頼む語
 _RUN = re.compile(r"流す|流して|流そう|流したい|流し直")
 _NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
+# マージの順を頼む句の、マージを指す語（「マージされたら」などの済んだ後の話と「マージ先」は除く）と、順を指す語
+_MERGE = re.compile(r"マージ(?!され|した|して(?:から|いる)|後|の後|先(?!に|頭))|通す|通して(?!から)|通したい")
+_FIRST = re.compile(r"先に|先頭|最優先|優先|急|順")
 # 要望ごとの結果と、それを並べる判断の記録の項目
 REFLECTED, REFUSED = "reflected", "refused"
 WISHES = "wishes"
+# マージの列の先頭へ移せなかった記録に入る文（#6790）
+_UNMOVED = "をマージの列の先頭へ移せない"
 # 判断の回答のとおりに、blocked by を待つ Issue（計画の `unblock`）から外した記録に入る文。要望の断りではない（#6639）
 _REMOVED = "を blocked by 待ち（unblock）から外した"
 
@@ -117,6 +123,29 @@ def removed_note(number: int, why: str) -> str:
     return f"#{number} {_REMOVED}（{why}）"
 
 
+def merge_first(answer: Mapping[str, Any]) -> list[int]:
+    """判断がマージの列の先頭へ移すと回答した Issue（先にマージする順。#6790）。"""
+    return list(dict.fromkeys(answer["merge_first"])) if "merge_first" in answer else []  # 前のバージョンの判断の回答は持たない
+
+
+def unmoved(number: int) -> str:
+    """マージの列の先頭へ移せなかった Issue の番号の文。理由を添えて判断の記録の `errors` に残す。"""
+    return f"#{number} {_UNMOVED}"
+
+
+def _asks_merge_first(text: str) -> bool:
+    """要望の文 `text` に、先にマージすると頼む句があるか。"""
+    return any(_MERGE.search(c) and _FIRST.search(c) and not _NOT.search(c) for c in _CLAUSE.split(text))
+
+
+def _order_reasons(text: str, moves: Sequence[int], errors: Sequence[str]) -> list[str]:
+    """マージの順を頼んだ要望で、列の順を変えていない理由。変えたか、順を頼んでいなければ空。`moves` は判断が先頭へ移すと回答した Issue。"""
+    asked = [n for n in issue_numbers(text) if n in moves]
+    if not asked and _asks_merge_first(text):
+        return ["判断が、この計画の Issue をマージの列の先頭へ移すと回答しなかったので、マージの順は変えていない"]
+    return [r for n in asked for r in _reasons_for(n, errors) if _UNMOVED in r]
+
+
 def _reasons_for(number: int, errors: Sequence[str]) -> list[str]:
     """判断の実行の失敗の理由のうち、Issue `number` を挙げたもの。"""
     mark = re.compile(rf"#{number}(?!\d)")
@@ -135,15 +164,17 @@ def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -
     return [f"#{number} はキューに入らなかった（判断が問うか閉じると回答したか、流せない状態にある）"]
 
 
-def outcomes(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: Sequence[str]) -> list[dict[str, Any]]:
-    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue がキューか流している中に無ければ `refused`、ほかは
-    `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、要望ごと断りにはしない（#6730）。
+def outcomes(
+    entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: Sequence[str], moves: Sequence[int] = ()
+) -> list[dict[str, Any]]:
+    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue がキューか流している中に無いか、先にマージすると頼んだのに
+    マージの順が変わっていなければ（`moves` は判断が先頭へ移すと回答した Issue）`refused`、ほかは `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、要望ごと断りにはしない（#6730）。
     計画の `unblock` から外した記録は、「#45 はやらない」を反映した結果でもあるので理由に数えない。`entry` は判断を写した後の計画。"""
     rows = []
     for wish in wishes:
         text = str(wish["text"])
         runs = run_numbers(text)
-        missed = [r for n in runs for r in _run_reasons(entry, n, errors)]
+        missed = [r for n in runs for r in _run_reasons(entry, n, errors)] + _order_reasons(text, moves, errors)
         failed = [r for n in issue_numbers(text) for r in _reasons_for(n, errors) if _REMOVED not in r]
         result = REFUSED if missed else REFLECTED
         rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": list(dict.fromkeys([*missed, *failed]))})
