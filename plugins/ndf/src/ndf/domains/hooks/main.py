@@ -185,10 +185,10 @@ def _deadline_out(run: _Run) -> str:
 
 def _record_outcome(record: dict, outcome: Any) -> None:
     """dispatch の結果を計測の 1 行へ写す（strict の guard の記録の後ろに足す）。"""
-    from ndf.core import settings
+    from ndf.core import settings as core_settings
 
     record["guards"] += [asdict(r) for r in outcome.runs]
-    unread = settings.take_unread()
+    unread = core_settings.take_unread()
     if unread:  # 設定を読めずに既定で動いた経路の理由（docs/ndf/detail/settings.md の異常系の表）
         kept = outcome.notes.get(SETTINGS_UNREAD)
         outcome.notes[SETTINGS_UNREAD] = "\n".join(dict.fromkeys([*([kept] if kept else []), *unread]))
