@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が、NDF の新しいバージョンに合わせていない設定が残るかを見る間隔（#6855）。衝突しやすい文書を見る間隔（queue.doc-split）と同じ 1 時間にする",
+  "interval": 3600,
+  "read_by": [
+    "ndf.domains.queue.upgrade_issue"
+  ]
+}

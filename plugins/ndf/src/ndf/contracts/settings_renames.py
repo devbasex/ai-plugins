@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import copy
 import shlex
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -149,6 +149,12 @@ def old_keys(file: str, data: Mapping[str, Any]) -> list[OldKey]:
         if row.file == file:
             found += [OldKey(file, pointer_of(old), None if new is None else pointer_of(new)) for old, new in expanded_positions(row, data)]
     return found
+
+
+def any_old_keys(read: Callable[[str], Optional[Mapping[str, Any]]]) -> bool:
+    """改名表に当たる設定のどれかに旧いキーが残っているか。`read` は `.ndf/` のファイルの名前から中身（無ければ None）を返す。"""
+    found = ((file, read(Path(relpath(file)).name)) for file in sorted({row.file for row in load()}))
+    return any(data is not None and old_keys(file, data) for file, data in found)
 
 
 # 元の clone のパスが分からないときに `--root` へ書く仮の値

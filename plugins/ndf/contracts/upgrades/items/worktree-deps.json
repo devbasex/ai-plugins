@@ -1,0 +1,35 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "Issue ごとの作業場所（worktree）で、依存の用意を待たずにテストを始められる",
+  "steps": "Skill worktree の references/ndf-settings.md の「依存物を worktree へ用意するリポジトリ」のとおり、`.ndf/worktree.json` の `deps` を書く",
+  "approval": false,
+  "files": [
+    "package-lock.json",
+    "*/package-lock.json",
+    "pnpm-lock.yaml",
+    "*/pnpm-lock.yaml",
+    "yarn.lock",
+    "*/yarn.lock",
+    "uv.lock",
+    "*/uv.lock",
+    "poetry.lock",
+    "*/poetry.lock",
+    "composer.lock",
+    "*/composer.lock",
+    "Gemfile.lock",
+    "*/Gemfile.lock"
+  ],
+  "set_any": [
+    "worktree.deps.run",
+    "worktree.deps.copy_from_main",
+    "worktree.deps.copy_as_real",
+    "worktree.deps.uv_sync_args"
+  ],
+  "keys": {
+    "worktree.deps.copy_as_real": "542d69279ae3",
+    "worktree.deps.copy_from_main": "542d69279ae3",
+    "worktree.deps.run": "542d69279ae3",
+    "worktree.deps.uv_sync_args": "542d69279ae3"
+  }
+}

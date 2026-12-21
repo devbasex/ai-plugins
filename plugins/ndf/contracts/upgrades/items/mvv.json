@@ -1,0 +1,15 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "設計とレビューの判断が、このプロジェクトの目的（MVV）に沿う",
+  "steps": "Skill development-workflow の references/project-mvv.md のとおり、`.ndf/mvv.md` の案を作って検証し、人の承認を受けてから記録する",
+  "approval": true,
+  "set_any": [
+    "mvv.versions"
+  ],
+  "keys": {
+    "mvv.body": "3be97616a0ed",
+    "mvv.settings": "28ffdfe7c115",
+    "mvv.versions": "e0ec200de2de"
+  }
+}

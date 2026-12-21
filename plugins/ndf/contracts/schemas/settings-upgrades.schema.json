@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "settings-upgrades.schema.json",
+  "title": "新しいバージョンへの対応の項目と記録",
+  "description": "contracts/upgrades/ の項目（Item）・「対応は不要」のマーカー（NoUpgrade）と、リポジトリの記録 .ndf/upgrades.json（Record）の形（#6855）。項目の ID はファイルの名前で、配った後に変えない（記録が ID で指すため）",
+  "$ref": "#/$defs/Record",
+  "$defs": {
+    "Since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "入ったバージョン。まだ出していなければ次のバージョン"},
+    "Keys": {
+      "type": "object",
+      "description": "受け持つ設定のキー → 定義のダイジェスト。ndf check の規則 settings-upgrades が、書く値を示す",
+      "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{12}$"}
+    },
+    "Item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since", "gain", "steps", "approval", "keys"],
+      "properties": {
+        "since": {"$ref": "#/$defs/Since"},
+        "initial": {"const": true, "description": "初めの組（この仕組みより前からある機能と設定）の項目"},
+        "gain": {"type": "string", "minLength": 1, "description": "対応すると良くなること（利用者から見える言葉で書く）"},
+        "steps": {"type": "string", "minLength": 1, "description": "対応の手順（AI か人が読む）"},
+        "approval": {"type": "boolean", "description": "人の承認を受けてから値を変えるか。承認・権限・秘密・費用に関わる設定では真"},
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1, "not": {"pattern": "\\*\\*"}},
+          "description": "どれかに当たるファイルのあるリポジトリだけに当てはまる（根からの glob。hook が会話の始めに照らすので、木の全体をたどる ** は使わない）。無ければどのリポジトリにも当てはまる"
+        },
+        "set_any": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1},
+          "description": "どれかがリポジトリの設定に書いてあれば済みとみなすキー。無ければ、改名表の旧いキーが残っていないときに済みとみなす"
+        },
+        "elsewhere": {"type": "string", "minLength": 1, "description": "対応の Issue を作るほかの仕組みの説明。あれば、残る項目として数えず、対応の Issue にも載せない"},
+        "keys": {"$ref": "#/$defs/Keys"}
+      }
+    },
+    "NoUpgrade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since", "reason", "keys"],
+      "properties": {
+        "since": {"$ref": "#/$defs/Since"},
+        "reason": {"type": "string", "minLength": 1, "description": "利用者の対応が不要な理由"},
+        "keys": {"$ref": "#/$defs/Keys", "minProperties": 1}
+      }
+    },
+    "Record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "items"],
+      "properties": {
+        "version": {"const": 1, "description": "形のバージョン"},
+        "items": {
+          "type": "object",
+          "description": "項目の ID → 決めたこと。知らない ID の行（新しいバージョンの NDF が書いたもの）も残す",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["state", "ndf_version"],
+            "properties": {
+              "state": {"enum": ["done", "declined", "not_applicable"], "description": "done は済み、declined は行わない、not_applicable は当てはまらない"},
+              "reason": {"type": "string", "minLength": 1, "description": "行わない理由"},
+              "ndf_version": {"type": ["string", "null"], "description": "記録したときの NDF のバージョン"}
+            },
+            "if": {"properties": {"state": {"const": "declined"}}},
+            "then": {"required": ["reason"]}
+          }
+        }
+      }
+    }
+  }
+}

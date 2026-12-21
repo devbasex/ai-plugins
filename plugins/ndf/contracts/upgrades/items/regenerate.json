@@ -1,0 +1,29 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "lock のファイルや生成物がマージで衝突しても、AI を呼ばずにコマンドで作り直せる",
+  "steps": "マージで作り直せるファイル（lock・生成したコードなど）と、作り直すコマンドの組を、`.ndf/project.json` の `workflow.regenerate` に書く（例: `[{\"paths\": [\"package-lock.json\"], \"command\": \"npm install --package-lock-only\"}]`）。コマンドは書く前に 1 回打って確かめる",
+  "approval": false,
+  "files": [
+    "package-lock.json",
+    "*/package-lock.json",
+    "pnpm-lock.yaml",
+    "*/pnpm-lock.yaml",
+    "yarn.lock",
+    "*/yarn.lock",
+    "uv.lock",
+    "*/uv.lock",
+    "poetry.lock",
+    "*/poetry.lock",
+    "composer.lock",
+    "*/composer.lock",
+    "Gemfile.lock",
+    "*/Gemfile.lock"
+  ],
+  "set_any": [
+    "project.workflow.regenerate"
+  ],
+  "keys": {
+    "project.workflow.regenerate": "1e6950a20808"
+  }
+}

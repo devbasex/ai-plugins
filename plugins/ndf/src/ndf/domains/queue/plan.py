@@ -56,6 +56,7 @@ from ndf.domains.queue import (
     release_answer,
     stocktake,
     trigger,
+    upgrade_issue,
     verify_cycle,
     wish_runs,
 )
@@ -322,6 +323,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             world, state, main, entry, pause is not None
         )  # バージョンを出さなくても負債を測る（#6685）
         happened[main] += doc_split.observe_split(world, main, entry, pause is not None)  # 衝突しやすい文書を断片へ切り替える（#6837）
+        happened[main] += upgrade_issue.observe_upgrades(world, main, entry, pause is not None)  # 新しいバージョンに設定を合わせる（#6855）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）

@@ -1,0 +1,7 @@
+{
+  "term": "対応の記録",
+  "code": "upgrade_record",
+  "context": "ndf-project-settings",
+  "meaning": "対応の項目ごとに、済み・行わない（理由）・当てはまらないを残す、リポジトリのファイル（.ndf/upgrades.json）。記録のある項目は、また案内しない",
+  "source": "docs/ndf/detail/settings.md"
+}

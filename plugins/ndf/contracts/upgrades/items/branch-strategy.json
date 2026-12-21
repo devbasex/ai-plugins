@@ -1,0 +1,14 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "PR のマージ先・リリースの形・承認とマージの方式を NDF が推測せず、決めたとおりに進める",
+  "steps": "Skill development-workflow の references/project-analysis.md の「ブランチ戦略の設定」のとおり、`ndf project branch-strategy measure` で測った案を人に示し、承認を受けてから書く。必須のチェック（`ci.required_checks`）も合わせて確かめる",
+  "approval": true,
+  "set_any": [
+    "project.branch_strategy"
+  ],
+  "keys": {
+    "project.branch_strategy": "5b654c083d5c",
+    "project.ci": "1a9dec253545"
+  }
+}

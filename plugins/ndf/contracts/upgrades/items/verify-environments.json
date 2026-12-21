@@ -1,0 +1,17 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "マージの後に残る確かめ（受け入れ条件の `check:` の行）を、人でなく AI が検証の環境で行う",
+  "steps": "AI が触れてよい環境（検証環境・CI の記録など）ごとに、説明（`about`）と届く手段（`reach`）の案を人に示し、承認を受けてから `ndf settings set verify.environments '<JSON>' --scope repo` で書く。認証情報は書かない。使わせる環境が無ければ、行わない理由とともに記録する",
+  "approval": true,
+  "files": [
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml"
+  ],
+  "set_any": [
+    "verify.environments"
+  ],
+  "keys": {
+    "verify.environments": "7077a0ecc6a8"
+  }
+}

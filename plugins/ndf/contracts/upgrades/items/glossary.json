@@ -1,0 +1,29 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "文書とコードの語がそろい、AI が同じ意味に別の語を足さない",
+  "steps": "用語集を使うなら、Skill requirements-design の手順 0 で元データを作り、`.ndf/glossary.json` に保存先を書く。文書の少ないリポジトリで使わないなら、行わない理由とともに記録する",
+  "approval": false,
+  "files": [
+    "docs/*.md",
+    "docs/*/*.md"
+  ],
+  "set_any": [
+    "glossary.source"
+  ],
+  "keys": {
+    "glossary.check.banned.exclude": "681004346c78",
+    "glossary.check.banned.migrating": "681004346c78",
+    "glossary.check.banned.paths": "681004346c78",
+    "glossary.check.banned.words": "681004346c78",
+    "glossary.check.paths": "681004346c78",
+    "glossary.check.source_paths": "681004346c78",
+    "glossary.check.term_sections": "681004346c78",
+    "glossary.document": "00404e686415",
+    "glossary.document_dir": "00404e686415",
+    "glossary.format": "592638a45840",
+    "glossary.max_lines": "2a1379ebe9f4",
+    "glossary.source": "00404e686415",
+    "glossary.terms_dir": "00404e686415"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "ndf run が、このリポジトリのテストと静的解析を push の前に流し、失敗を直してから Pull Request を出す",
+  "steps": "Skill development-workflow の references/project-analysis.md の「3 手」（ndf project measure → 回答 → ndf project write）で `.ndf/project.json` の `test` を書く。`test` だけがあって、文書のファイルの分け方（`docs`）や commit の hook の道具（`workflow.commit_tools`）が必要なリポジトリでは、それも書く",
+  "approval": false,
+  "set_any": [
+    "project.test"
+  ],
+  "keys": {
+    "project.analysis": "5e2e398420d3",
+    "project.budget": "0054a244d0a7",
+    "project.docs": "5300d439a61b",
+    "project.materials": "d42a69e4f1ac",
+    "project.test": "5e05bbc3ff95",
+    "project.toolchain": "f7b84de13c84",
+    "project.workflow.commit_tools": "4cc4f1463c9b"
+  }
+}

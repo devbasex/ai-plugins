@@ -21,8 +21,8 @@ from ndf import contracts
 from ndf.adapters import git_untracked
 from ndf.adapters.git import Git
 from ndf.contracts import facts, limits
-from ndf.core import branch_strategy, json_pointer
-from ndf.domains.queue import authors, debt_run
+from ndf.core import branch_strategy, json_pointer, upgrades
+from ndf.domains.queue import authors, debt_run, upgrade_look
 from ndf.domains.queue.scope import is_issue
 from ndf.domains.records import doc_parts, glossary
 from ndf.domains.records import doc_parts_decide as dp
@@ -37,6 +37,8 @@ WHOLE = "whole-docs"
 # 行わない選び方の設定の位置と、その形
 SETTING = "/workflow/split_docs"
 SETTING_SCHEMA = contracts.schema_path("ndf-settings/project") + "#/$defs/SplitDocs"
+# この切り替えに当たる対応の項目（#6855）
+UPGRADE = "split-docs"
 # 切り替えの Issue の題の先頭（開いている Issue を見分ける）
 TITLE_HEAD = "衝突しやすい文書を断片に分ける: "
 # 切り替え方
@@ -53,7 +55,7 @@ class SplitTarget(NamedTuple):
 
 
 class SplitLook(NamedTuple):
-    """1 回見た結果。`off` は設定で切ってあるか、`targets` は切り替える文書（変えた PR の多い順）、`passed` は衝突しやすいが切り替えない文書と理由。
+    """1 回見た結果。`off` は設定か対応の記録で行わないと決めてあるか、`targets` は切り替える文書（変えた PR の多い順）、`passed` は衝突しやすいが切り替えない文書と理由。
     `keep` は変えないまとめの文書の置き方（まだ選んでいなければ None）、`releases` は版上げの PR で文書を組み立てられるか（ブランチ戦略に `release` がある）。"""
 
     base: str
@@ -136,7 +138,7 @@ def look_docs(main: Path, base: str, head: str, records: Mapping[int, Mapping[st
     project = destination.project_at(main, head)
     setting = json_pointer.value_of(project, SETTING, {})
     contracts.require_schema(setting, SETTING_SCHEMA, contracts.ContractError, SETTING)
-    if "enabled" in setting and not setting["enabled"]:
+    if upgrade_look.is_declined(main, head, UPGRADE) or ("enabled" in setting and not setting["enabled"]):
         return SplitLook(base, True, [], [], None, False)
     git, seconds = Git(main), limits.seconds(POLICY)
     paths = frozenset(git_untracked.tracked_files(git, head))
@@ -168,18 +170,22 @@ def look_docs(main: Path, base: str, head: str, records: Mapping[int, Mapping[st
 
 
 class DocSplitOps:
-    """衝突しやすい文書の切り替えの外の口。"""
+    """衝突しやすい文書の切り替えと、新しいバージョンへの対応（`upgrade_issue`）の外の口。"""
 
     def split_look(self: Any, main: str) -> SplitLook:
         """ベースブランチを取得し直して、断片へ切り替える文書を選ぶ（`look_docs`）。"""
         base = debt_run.patrol_base(Path(main))
         return look_docs(Path(main), base.branch, base.head, record.read_all(self._run_folder(main)))
 
-    def split_open(self: Any, main: str) -> Optional[int]:
-        """開いている切り替えの Issue の番号（ほかのマシンが作ったものも含む）。作成者で絞るリポジトリでは、外の人の Issue を数えない。"""
+    def upgrades_left(self: Any, main: str) -> list[upgrades.Item]:
+        """ベースブランチを取得し直して、NDF の新しいバージョンへの対応で残る項目を選ぶ（#6855）。"""
+        return upgrade_look.left_at(Path(main), debt_run.patrol_base(Path(main)).head)
+
+    def titled_open(self: Any, main: str, head: str) -> Optional[int]:
+        """題が `head` で始まる開いている Issue の番号（ほかのマシンが作ったものも含む）。作成者で絞るリポジトリでは、外の人の Issue を数えない。"""
         issues = self._issues(main)
         usable = authors.reusable(issues.trust_source(), self.limits(main))
-        rows = (r for r in self._open_rows(main, issues) if is_issue(r) and str(r["title"]).startswith(TITLE_HEAD))
+        rows = (r for r in self._open_rows(main, issues) if is_issue(r) and str(r["title"]).startswith(head))
         return next((int(r["number"]) for r in rows if usable(dict(r))), None)
 
     def open_pull_count(self: Any, main: str) -> int:

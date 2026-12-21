@@ -210,6 +210,40 @@
         "key",
         "--scope"
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "upgrades",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所"
+        },
+        "--apply": {
+          "type": "string",
+          "description": "示された内容のハッシュ。旧いキーを書き換え、済みと当てはまらない項目をまとめて記録する"
+        },
+        "--done": {
+          "type": "string",
+          "description": "手順で対応した項目の ID。済んだかを確かめてから記録する"
+        },
+        "--decline": {
+          "type": "string",
+          "description": "行わないと決めた項目の ID。--reason の理由とともに記録する"
+        },
+        "--reason": {
+          "type": "string",
+          "description": "--decline の理由"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
     }
   ]
 }

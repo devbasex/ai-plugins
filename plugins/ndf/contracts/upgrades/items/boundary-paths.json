@@ -1,0 +1,13 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "壊すと影響の大きい所（課金・認証・データの移行など）を触れる変更だけが、人の承認を待つ",
+  "steps": "影響の大きい所のパスを挙げて人に示し、承認を受けてから `ndf settings set pace.boundary_paths '[\"<glob>\"]' --scope repo` を worktree で打つ。承認を待たせる所が無ければ、行わない理由とともに記録する",
+  "approval": true,
+  "set_any": [
+    "pace.boundary_paths"
+  ],
+  "keys": {
+    "pace.boundary_paths": "1ddd70cba7c4"
+  }
+}

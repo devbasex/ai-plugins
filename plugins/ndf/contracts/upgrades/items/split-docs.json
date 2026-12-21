@@ -1,0 +1,15 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "並行する Pull Request が同じ文書を変えても、マージで衝突しない",
+  "steps": "衝突しやすい文書が見つかると、ndf supervisor が切り替えの Issue を作る。その Issue で `workflow.assembled_docs` を決めた後に `ndf settings upgrades --done split-docs` で記録する。行わないと決めて記録すると、切り替えの Issue も作らなくなる",
+  "approval": true,
+  "set_any": [
+    "project.workflow.assembled_docs"
+  ],
+  "elsewhere": "ndf supervisor が、衝突しやすい文書を見つけたときに別の Issue を作る",
+  "keys": {
+    "project.workflow.assembled_docs": "08806f00c537",
+    "project.workflow.split_docs": "1116c5e6e758"
+  }
+}

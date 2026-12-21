@@ -12,24 +12,21 @@
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
+from ndf.domains.queue import periodic_file
 from ndf.domains.queue.doc_split_world import ASSEMBLE, POLICY, TITLE_HEAD, SplitLook, SplitTarget
-from ndf.domains.queue.filed import note_filed
-from ndf.domains.queue.shape import DISCOVER_RANKS
 from ndf.domains.records import doc_parts
-from ndf.domains.run import record
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
-# 計画のリポジトリの項目: 最後に見た時刻（`at`）・見た結果の文（`said`）・載せた文書ごとの Issue の番号（`issues`）
+# 計画のリポジトリの項目。形は `periodic_file` にある
 DOC_SPLIT = "doc_split"
+PATROL = periodic_file.Patrol(DOC_SPLIT, "衝突しやすい文書")
 BODY = "workflow/queue/doc_split_issue.md"
 DAY = 24 * 3600
 # まとめの文書の置き方の指示（まだ決まっていないリポジトリで選ばせる 2 つと、今の置き方を保つもの）
@@ -61,11 +58,11 @@ def _file_if_needed(world: World, main: str, issues: dict[str, int]) -> tuple[st
     """切り替えが必要なら Issue を作り、載せた文書を `issues` に足す。見た結果の文と、作った Issue の番号（作らなければ None）を返す。"""
     look = world.split_look(main)
     if look.off:
-        return "設定の workflow.split_docs で切ってある", None
+        return "設定の workflow.split_docs で切ってあるか、対応の項目 split-docs を行わないと記録してある", None
     fresh = [t for t in look.targets if t.path not in issues]
     if not look.targets:
         return f"切り替えの必要な文書が無い{_passed_text(look)}", None
-    if (number := world.split_open(main)) is not None:
+    if (number := world.titled_open(main, TITLE_HEAD)) is not None:
         return f"切り替えの Issue #{number} が開いている", None
     if not fresh:
         asked = "・".join(f"{t.path}（#{issues[t.path]}）" for t in look.targets)
@@ -81,28 +78,10 @@ def _file_if_needed(world: World, main: str, issues: dict[str, int]) -> tuple[st
     return f"{len(chosen)} 件の文書を切り替える Issue #{number} を作った{_passed_text(look)}", number
 
 
-def _looked_lately(kept: Mapping[str, Any]) -> bool:
-    if kept["at"] is None:
-        return False
-    return (datetime.now(timezone.utc) - datetime.fromisoformat(kept["at"])).total_seconds() < limits.value(POLICY, "interval")
-
-
 def observe_split(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
-    """間隔がたっていれば文書を見て、必要なら切り替えの Issue を作る（中断の間 `paused` と、計画から外す途中は見ない）。判断へ渡す出来事を返す。"""
-    kept = entry.get(DOC_SPLIT)  # 前のバージョンの計画は項目を持たない
-    if kept is None:
-        kept = {"at": None, "said": None, "issues": {}}
-    if entry["leaving"] or paused or _looked_lately(kept):
-        return []
-    issues, number = dict(kept["issues"]), None
-    try:
-        said, number = _file_if_needed(world, main, issues)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git・GitHub のどの失敗でも、計画は止めずに次の間隔で見直す
-        said = f"衝突しやすい文書を見られない: {type(exc).__name__}: {exc}"
-        print(f"{main} の{said}", file=sys.stderr, flush=True)
-    entry[DOC_SPLIT] = {"at": record.now(), "said": said, "issues": issues}
+    """間隔がたっていれば文書を見て、必要なら切り替えの Issue を作る。判断へ渡す出来事を返す。"""
+    every = limits.value(POLICY, "interval")
+    number = periodic_file.observe_and_file(PATROL, main, every, entry, paused, lambda issues: _file_if_needed(world, main, issues))
     if number is None:
         return []
-    note_filed(entry, [number])  # 周の終わりに流してよい範囲へ入れる（#6683）
-    entry[DISCOVER_RANKS] = sorted({*entry[DISCOVER_RANKS], number})  # 課題発見と同じ差分の棚卸しに順位を付けさせる
     return [f"衝突しやすい文書を断片へ切り替える Issue #{number} を作った（ほかの Issue と同じく、待機へ入れるかを決める）"]
