@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 
+bash "$ROOT_DIR/scripts/build-runtime-plugins.sh" --check
 bash "$ROOT_DIR/scripts/validate-runtime-plugins.sh"
+python3 "$ROOT_DIR/scripts/check-doc-line-limit.py" --root "$ROOT_DIR"
 
 # formatter と静的解析（#1323 の決定 10）。CI の lint.yml と同じ検査を push の前に走らせる
 bash "$ROOT_DIR/scripts/check-lint.sh"
