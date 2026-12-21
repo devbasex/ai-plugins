@@ -215,17 +215,20 @@ def _feed_text(nfa: _Nfa, states: frozenset[int], text: str) -> frozenset[int]:
     return states
 
 
+def _segment_heads(*nfas: _Nfa) -> list[int]:
+    """どれかの遷移の範囲の端で区切ったセグメントの先頭の文字（昇順）。セグメントの中の文字はどの遷移でも同じに扱われるので、
+    1 つずつ試せば足りる。"""
+    ends = (x for nfa in nfas for edges in nfa.edges for chars, _ in edges for lo, hi in chars for x in (lo, hi + 1))
+    return sorted({0, *(x for x in ends if x <= _MAX_CHAR)})
+
+
 def _stranded_old_path(glob: str) -> Optional[str]:
     """glob が当たる旧い形のパスのうち、移し先には glob が当たらないものの 1 つ。無ければ None。
 
     旧い形 `issues/issue-<番号の並び>-<名前>` と移し先 `issues/<番号の並び>/<名前>` に、glob を同時に当てて調べる。番号の並びと
-    名前の規則は、パスを解析する側と同じ正規表現（`issue_docs.ISSUE_DIR`・`issue_docs.NAME`）から組む。文字は、どれかの範囲の
-    端で区切ったセグメントごとに 1 つ（セグメントの先頭）を試せば足りる（セグメントの中の文字はどの遷移でも同じに扱われる）。"""
+    名前の規則は、パスを解析する側と同じ正規表現（`issue_docs.ISSUE_DIR`・`issue_docs.NAME`）から組む。"""
     g, numbers, name = _Nfa(fnmatch.translate(glob)), _Nfa(issue_docs.ISSUE_DIR.pattern), _Nfa(issue_docs.NAME)
-    bounds = {0}
-    for nfa in (g, numbers, name):
-        bounds |= {x for edges in nfa.edges for chars, _ in edges for lo, hi in chars for x in (lo, hi + 1) if x <= _MAX_CHAR}
-    alphabet = sorted(bounds)
+    alphabet = _segment_heads(g, numbers, name)
     top = g.closure([g.start])
     # 状態は（段階、番号の並びか名前の状態、旧い形のパスでの glob の状態、移し先での glob の状態）
     first = (
