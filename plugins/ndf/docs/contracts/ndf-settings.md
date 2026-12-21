@@ -281,6 +281,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `beginner` | object | — | — | 任意 | ビギナーモードの設定。段階は人の性質なので、リポジトリには置けない |
 | `features` | object | — | — | 任意 | フィーチャートグル。新しい機能ごとの On/Off（features.<名前>）。書いた値に 1 つでも false があれば Off になる |
 | `notify` | object | — | — | 任意 | 通知の設定。チャンネルと宛て先は公開リポジトリに残さないよう、リポジトリには置けない |
 | `organizer` | object | — | — | 任意 | オーガナイザー（セッションの対話の AI）の設定 |
@@ -324,6 +325,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `notify.slack_channel` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知を送る Slack のチャンネル。無ければ通知しない |
 | `notify.slack_mention` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知に付ける Slack のメンション |
 | `organizer.commands` | `{}` | ユーザー・所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトと画面に固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える |
+| `beginner.stage` | — | ユーザー・所有PC・個人設定・起動ごと | 小さい方 | 次の起動から | 人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない |
 | `features.issue_discovery` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
@@ -338,6 +340,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `beginner` | beginner | — | — | 任意 | ビギナーモードの設定（段階） |
 | `features` | features | — | — | 任意 | フィーチャートグル（新しい機能ごとの On/Off） |
 | `notify` | notify | — | — | 任意 | 通知の設定 |
 | `queue` | queue | — | — | 任意 | ndf supervisor の設定（リポジトリの優先と流してよい範囲） |

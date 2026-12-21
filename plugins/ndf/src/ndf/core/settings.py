@@ -330,7 +330,8 @@ def settle(found: Definition, usable: list[Written]) -> Resolved:
     lost = OVERRIDDEN
     if how in (MIN, MAX):
         pick, lost = (min, LARGER) if how == MIN else (max, SMALLER)
-        top = pick(reversed(usable), key=lambda w: w.value)
+        order = found.schema.get("enum")  # 選べる値を並べたキーは、並びの前ほど小さい
+        top = pick(reversed(usable), key=lambda w: w.value if order is None else order.index(w.value))
     # 効いた値と同じ値は、比べてではなく優先の順で負けている
     rest = [Unused(w, OVERRIDDEN if w.value == top.value else lost) for w in reversed(usable) if w is not top]
     return Resolved(found, top.value, top.scope, top.path, (*rest, *(Unused(w, OVERRIDDEN) for w in base)))
