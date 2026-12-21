@@ -76,6 +76,12 @@ def _settle_slot(state: dict[str, Any], main: str, number: int, failed: Optional
             drop_number(state["repos"][main], key, number)
 
 
+# キューの Issue を、空きスロットがあっても始めない理由の種類（`ndf supervisor --status` の `waits`。#6795）: 外している途中のリポジトリ・
+# 作業場所と記録の保存先の空きが下限を下回った・流している数とマージを待つ数の合計が上限の 2 倍に達した・ほかのリポジトリが起票して間もない・
+# 流してよい範囲の外
+LEAVING, DISK_WAIT, MERGE_FULL, FOREIGN_WAIT, OUTSIDE = "leaving", "disk", "merge_full", "foreign", "outside_scope"
+
+
 # 計画が起動する子プロセスとスロットの渡しの種類 → 起動の結果を計画へ写す口（棚卸し #6439・確かめ #6386）
 _CHILDREN: dict[str, Callable[[dict[str, Any], str, int, Optional[str]], None]] = {
     stocktake.KIND: lambda state, main, _number, failed: stocktake.settle_launch(state, main, failed),
@@ -96,6 +102,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     バージョンを出す `ndf run --release` は、流している Issue を待たずに起動する。版上げの PR は main から切って
     バージョンの数字だけを変えるので流している PR とぶつからず、流している PR は後からマージされて次のバージョンに入る（#5938）。
+    同じ理由で、版上げが CI・承認・デプロイを待つ間も、空きがあればキューの Issue を始める（#6795）。
     版上げが動いている間は 2 本目を起動しない。自動の PATCH は、前のバージョンから最短の間隔が過ぎるまで起動しない（`RELEASE_HELD`。#6076）。
 
     待たせている棚卸し（`stocktake`）は、続きの後・キューの前に、空きがあるときだけ 1 本として起動する（#6439）。
@@ -125,7 +132,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         out += starts
     free = min(free, limit + free - (ci_waiting(state) - given))  # 流している数とマージを待つ数の合計は、上限の 2 倍まで（#6641）
     roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK)}  # 空きが下限を下回ったリポジトリは新しく始めない（#6751）
-    queued = _queued_starts(state, world, roomy, free, resumed_verify)
+    queued = _queued_starts(state, roomy, free, resumed_verify)
     free -= len(queued)
     for main, entry in roomy.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
         if free > 0 and discover.discover_startable(main, entry, world, len(ready_queue(entry))):
@@ -158,7 +165,7 @@ def _slot_wanted(entry: Mapping[str, Any]) -> list[int]:
 
 
 def _queued_starts(
-    state: Mapping[str, Any], world: World, ready: Mapping[str, Mapping[str, Any]], free: int, taken: Mapping[str, list[int]]
+    state: Mapping[str, Any], ready: Mapping[str, Mapping[str, Any]], free: int, taken: Mapping[str, list[int]]
 ) -> list[tuple[str, int, str]]:
     """始めてよいリポジトリ `ready` のキューから、`free` 本の空きで起動する Issue と種類（確かめの Issue は `ndf verify`）。
     `taken` はリポジトリごとの、この周に起動すると決めた `ndf verify` の続き。"""
@@ -166,13 +173,27 @@ def _queued_starts(
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
     for main, entry in ready.items():
-        if entry["leaving"] or world.releasing(main):
+        if entry["leaving"]:
             continue
         started, others = _first_in_queue(entry, own, free, taken[main])
         out += [(main, number, verify_cycle.kind_of(entry, number) or START) for number in started]
         free -= len(started)
         later += [(main, number, START) for number in others]
     return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
+
+
+def merge_full(state: Mapping[str, Any], limit: int) -> bool:
+    """流している数とマージを待つ数の合計が、同時に流す上限 `limit` の 2 倍に達し、キューから新しく始めないか（`plan_starts`。#6641）。"""
+    return slots_used(state) + ci_waiting(state) >= 2 * limit
+
+
+def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[str]:
+    """キューの Issue `number` を、空きスロットがあっても `plan_starts` が始めない、リポジトリと Issue の理由の種類（#6795）。
+    計画の全体にかかる理由（中断・アカウントの上限・`merge_full`）は含まない。`own` はこのマシンの計画のリポジトリの名前。"""
+    kinds = [LEAVING] if entry["leaving"] else []
+    kinds += [DISK_WAIT] if entry.get(DISK) else []
+    kinds += [OUTSIDE] if number in outside_scope(entry, [number]) else []
+    return kinds + ([FOREIGN_WAIT] if number in foreign_split(entry, own)[1] else [])
 
 
 def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
@@ -198,7 +219,7 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: l
     if fix is not None and queue[:1] == [fix] and fix not in skip:
         started, free, queue = [fix], free - 1, queue[1:]
     queue = [n for n in queue if n not in skip]
-    mine, others = _foreign_split(entry, own)
+    mine, others = foreign_split(entry, own)
     ordered = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]
     picked: list[int] = []
     for number in ordered:
@@ -238,7 +259,7 @@ def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]
     return out
 
 
-def _foreign_split(entry: Mapping[str, Any], own: set[str]) -> tuple[set[int], set[int]]:
+def foreign_split(entry: Mapping[str, Any], own: set[str]) -> tuple[set[int], set[int]]:
     """起票元のラベルのある Issue を、このマシンの計画のリポジトリが起票したもの（先頭へ出す）と、ほかのリポジトリが起票して
     `queue.foreign` の秒を過ぎていないもの（後ろに置く）に分ける（#5897）。"""
     mine: set[int] = set()

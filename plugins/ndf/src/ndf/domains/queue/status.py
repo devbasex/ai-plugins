@@ -47,6 +47,7 @@ from ndf.domains.queue import (
     run_progress,
     scope,
     start_waits,
+    starts,
     stocktake,
     verify_cycle,
 )
@@ -180,9 +181,11 @@ def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
     return [n for n in entry["blocked"] if n not in elsewhere]
 
 
-def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str]) -> list[dict[str, Any]]:
-    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類。"""
+def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
+    空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
     kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
+    kinds += starts.queue_holds(entry, number, set(own))
     waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f["blocked_by"] for f in entry[FACTS] if f["issue"] == number), [])})
@@ -295,8 +298,9 @@ def _item_extras(
     ]
 
 
-def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[dict[str, Any]]:
-    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類。"""
+def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類、`own` はこのマシンの計画の
+    リポジトリの名前（ほかのリポジトリが起票した Issue を見分ける）。"""
     asked = _decision_questions(main, entry)
     items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry, asked)]
     extras = _item_extras(main, entry, asked)
@@ -316,7 +320,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
         if item["result"] in ("queued", BLOCKED):
             number = int(item["name"][1:])
             item["position"] = entry["queue"].index(number) + 1 if item["result"] == "queued" else None
-            item["waits"] = _waiting_reasons(entry, number, common)
+            item["waits"] = _waiting_reasons(entry, number, common, own)
     return items + _release_items(main, entry) + stocktake.status_items(main, entry) + discover.discover_items(main, entry)
 
 
@@ -467,8 +471,12 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
     pause, usage = paused(folder), state.get("usage")
     common = [PAUSED] if pause is not None else []
-    common += [ACCOUNT_LIMIT] if usage is not None and usage["state"] == LIMITED else []
-    items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common)]
+    limited = usage is not None and usage["state"] == LIMITED
+    common += [ACCOUNT_LIMIT] if limited else []
+    slots = state.get(concurrency.LIMIT) if usage is None else usage["slots"]  # 周が使った上限（`plan_starts`）
+    common += [starts.MERGE_FULL] if not limited and slots is not None and starts.merge_full({"repos": entries}, int(slots)) else []
+    own = frozenset(e["name"] for e in entries.values() if e["name"])
+    items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
     items += _auth_items(entries, runner) + _disk_items(entries) + _request_items()
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"

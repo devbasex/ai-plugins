@@ -21,6 +21,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "require_approval": [],
         "wait_human": [],
         "hold": [],
+        "merge_first": [],
         "blocked_by": [],
         "remove_blocked_by": [],
         "release": None,

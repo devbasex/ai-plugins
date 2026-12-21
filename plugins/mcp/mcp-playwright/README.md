@@ -46,20 +46,16 @@ codex plugin add mcp-playwright@ai-plugins
 claude
 ```
 
-初回起動時、以下のようなメッセージが表示されます：
+初回起動時（と、新しい Playwright のバージョンへ入れ直すとき）だけ、以下のようなメッセージが表示されます：
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎭 Playwright MCP Plugin: 初回セットアップ
+🎭 Playwright MCP Plugin: セットアップ
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Playwright Chromiumブラウザをインストール中...
+📦 Playwright 1.49.1 でChromiumをインストール中...
 ネットワーク環境により1-2分かかる場合があります。
 
-🔍 @playwright/mcpが使用するPlaywrightバージョンを確認中...
-✓ Playwright 1.49.1 を使用します
-
-📦 Playwright 1.49.1 でChromiumをインストール中...
 [インストールログ...]
 
 ✅ セットアップ完了！Playwright Chromiumの準備ができました。
@@ -67,6 +63,8 @@ Playwright Chromiumブラウザをインストール中...
    ブラウザパス: ~/.cache/ms-playwright
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
+
+インストール済みのときは何も表示しません。最後に確かめてから 24 時間は npm registry に問い合わせず、24 時間を過ぎたら @playwright/mcp が使う Playwright のバージョンを確かめ、変わっていたときだけ入れ直します。オフラインなどで確かめられなかったときは、失敗にせず、インストール済みのブラウザで続けることを 1 行で伝えます。
 
 ### Playwright MCPツールの使用例
 

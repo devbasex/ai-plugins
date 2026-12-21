@@ -10,10 +10,12 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
+from pathlib import Path
+from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.domains.run import lock
+from ndf.domains.run import flow, lock, order
+from ndf.domains.run.outside import Outside
 from ndf.domains.run.trackers import Tracker
 
 
@@ -35,6 +37,15 @@ def tend_locks(
                 lock.clear_turn(repo_git, remote, held)
         except (git.GitError, lock.LockError) as exc:
             print(f"#{number} のロックを延ばせない・外せない: {exc}", file=sys.stderr, flush=True)
+
+
+def move_issue_first(repo_git: git.Git, folder: Path, main: Path, number: int) -> Optional[str]:
+    """Issue `number` をマージの列の先頭へ移す。移せなければ理由（`order.move_first`。ほかのマシンの押さえはロックから読む。#6790）。"""
+    remote = repo_git.remote()
+    found = lock.read_locks(repo_git, remote)
+    job = flow.Job.open(number, folder, main, Outside(main, repo_git.remote_repo(), ""))
+    job.held = lock.Held(repo_git, remote, found[number]) if number in found else None
+    return order.move_first(job)
 
 
 def _with_progress(held: lock.Lock, row: Mapping[str, Any]) -> lock.Lock:

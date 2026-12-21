@@ -35,6 +35,7 @@
    自動の patch は、前のバージョンから間が無ければ ndf supervisor が待たせてまとめて出す（`plan` の `release` が出すと決めたバージョン種別、`release_held` が待たせている理由）。間隔を理由に release を null にしない。`wishes` が今すぐ出す・まだ出さないと求めていれば、質問（`release_ask`）も版上げの PR の承認待ちも無いときに限り、バージョンを挙げていなくても `release_answered` を true にする（まだ出さないなら release は null）
    release を null にしないときは、人がその質問で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
+   マージの順: `wishes` が流している Issue（`running`）を `#番号` で挙げて、先にマージする・先に通す・急ぐと求めていれば、その番号を先にマージする順に merge_first へ入れる（ndf supervisor がマージの列の先頭へ移す）。順の目印に挙げただけの Issue（「#1 より先に」の #1）は入れない。append で本文に書いても列の順は変わらないので、代わりにしない。要望が無ければ空にする
 8. 確かめ待ち（材料の `verifying`。`plan` には無い。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
    着手の条件待ち（`plan` の `waits`。本文の `## 着手の条件` が揃うのを待ち、ラベル `ndf: waiting` の付いた Issue）: queue・ask に入れない（入れてもスクリプトが行わない。残る人の作業は ndf supervisor が人の作業待ちとして出す）。条件が揃うと ndf supervisor が判断を待たずに流す。閉じるのは、閉じる根拠が条件と別にあるときだけ
    `partial` でも `verifying` に無い Issue は、残りにコードの作業がある（`run.unmet_code`）か、マージの後に受け入れ条件が書き換えられた Issue。閉じずに queue に入れる（ndf run が残りの続きだけを流す）。出来事の「続きがある」はこの Issue が終わったことを示す。続きの順は元の Issue と同じ優先順位で決め、その Issue を待つ Issue（blocked by の相手）があるときや優先順位が高いときは、優先順位の低い Issue の後ろに回さない
@@ -54,7 +55,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_material・ndf_bugs・evidence。根拠の値と文は、Issue と同じ言語で書く。
+{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_material・ndf_bugs・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

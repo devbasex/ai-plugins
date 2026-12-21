@@ -30,7 +30,7 @@ def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナ�
     monkeypatch.setattr(status, "running_facts", lambda _main, _entry: facts)
     monkeypatch.setattr(status, "emergency_stops", lambda _main, _entry: {"#2": "緊急停止", "#3": "緊急停止"})
     monkeypatch.setattr(status.verify_cycle, "verified_origins", lambda _entry: {11: {"verifies": [1], "environment": "staging"}})
-    monkeypatch.setattr(status, "_waiting_reasons", lambda _entry, n, common: [{"kind": f"{n}:{','.join(common)}"}])
+    monkeypatch.setattr(status, "_waiting_reasons", lambda _entry, n, common, _own: [{"kind": f"{n}:{','.join(common)}"}])
     entry: dict[str, Any] = {
         **shape.new_entry(),
         "queue": [7, 8],

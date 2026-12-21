@@ -437,6 +437,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
+    順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
     マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
     try:
         gate.refuse_draft(job)
@@ -455,8 +456,11 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
         order.claim_turn(job, files)
-        order.wait_turn(job, files, step["seconds"], step["interval"])
-        order.wait_base(job, step["interval"])
+        merged = lambda: claims.own_pull_merged(job, job.outside)  # noqa: E731
+        if order.wait_turn(job, files, step["seconds"], step["interval"], merged) or order.wait_base(job, step["interval"], merged):
+            # 外でマージされた: 本文と承認は読み直さず、作業ブランチの先頭が入ったことだけを確かめて終える（#6790）
+            gate.land(job, step, job.data["pr"], Git(tree).run("rev-parse", "HEAD").strip(), [])
+            return
         order.start_landing(job)
         try:
             body = claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）

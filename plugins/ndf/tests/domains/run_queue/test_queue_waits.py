@@ -58,7 +58,7 @@ def test_計画を回した後の_status_は外の口を読まずに題と並び
 
 
 def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, **over: Any) -> dict[str, Any]:
-    state = {**shape.initial(), "usage": usage, "repos": {str(folder): {**shape.new_entry(), **over}}}
+    state = {**shape.initial(), "usage": usage, "repos": {str(folder): {**shape.new_entry(), "authors": ALL, **over}}}  # 範囲は読んだ後
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
     monkeypatch.setattr(status.places, "resolve", lambda kind, main: folder / kind)  # `folder` は git のリポジトリでない
@@ -184,6 +184,6 @@ def test_設計の承認を待つ相手を_blocked_by_に持つ_Issue_は_waits_
     """設計の承認を待つ相手は確かめ待ちとみなさず（`judge_materials.blocked_issues`）、待つ Issue の理由に相手を出す（#6779）。"""
     approval = {"repo": "o/r", "number": 1686}
     facts = [{"issue": 1706, "title": "題", "closed": False, "blocked_by": [approval]}]
-    item = _items(tmp_path, monkeypatch, blocked=[1706], authors=ALL, **{shape.FACTS: facts})["items"][0]
+    item = _items(tmp_path, monkeypatch, blocked=[1706], **{shape.FACTS: facts})["items"][0]
     assert (item["name"], item["result"]) == ("#1706", "blocked")
     assert item["waits"] == [{"kind": "blocked_by", "issues": [approval]}]

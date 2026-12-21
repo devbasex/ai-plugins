@@ -94,7 +94,7 @@
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
-                "kind": {"enum": ["slot", "blocked_by", "account_limit", "auth", "paused", "other_machine", "environment"], "description": "待機（順番を含む）・前工程待ち（blocked by）・すべてのアカウントが上限・認証切れ・中断中・ほかのマシンが流している・確かめの Issue の環境が同時に使う数（parallel）に達している"},
+                "kind": {"enum": ["slot", "blocked_by", "account_limit", "auth", "paused", "other_machine", "environment", "leaving", "disk", "merge_full", "foreign", "outside_scope"], "description": "待機（順番を含む）・前工程待ち（blocked by）・すべてのアカウントが上限・認証切れ・中断中・ほかのマシンが流している・確かめの Issue の環境が同時に使う数（parallel）に達している・リポジトリを計画から外している途中・作業場所と記録の保存先の空きが下限を下回った・流している数とマージを待つ数の合計が上限の 2 倍に達した・ほかのリポジトリが起票して間もない（流す Issue が尽きてから流す）・流してよい範囲の外"},
                 "environment": {"type": "string", "description": "environment: 同時に使う数に達している環境の名前（verify.environments）"},
                 "issues": {
                   "type": "array",
