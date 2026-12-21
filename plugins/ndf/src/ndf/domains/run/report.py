@@ -33,7 +33,7 @@ import re
 import socket
 import statistics
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
@@ -113,29 +113,40 @@ def features_used(times: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any
 PR_STEP = "pr"
 
 
+def _milestones(times: Sequence[Mapping[str, Any]], until: str) -> dict[str, Any]:
+    """工程の記録 `times` の、着手と最初に通った PR の工程から、最後に通った工程 `until`（マージ）までの秒と、それが入る週。
+    `until` が通っていなければ秒は None で、週は最後に終わった工程の週。"""
+    ended = [t for t in times if t["end"]]
+    merged = [t["end"] for t in ended if t["step"] == until and t["ok"]]
+    if not merged:
+        return {"lead_seconds": None, "pr_to_merge_seconds": None, "week": week_of(ended[-1]["end"]) if ended else None}
+    opened = [t["end"] for t in ended if t["step"] == PR_STEP and t["ok"]]
+    return {
+        "lead_seconds": _seconds(times[0]["start"], merged[-1]),
+        "pr_to_merge_seconds": _seconds(opened[0], merged[-1]) if opened else None,
+        "week": week_of(merged[-1]),
+    }
+
+
 def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
     """1 つの Issue の記録を集計した 1 行。`until` は着手からマージまでの終わりにする工程。"""
-    times = [t for t in data["times"] if t["end"]]
     steps: Counter[str] = Counter()
-    for t in times:
-        steps[t["step"]] += _seconds(t["start"], t["end"])
-    merged = [t for t in times if t["step"] == until and t["ok"]]
-    lead = _seconds(data["times"][0]["start"], merged[-1]["end"]) if merged else None
-    opened = [t for t in times if t["step"] == PR_STEP and t["ok"]]
-    to_merge = _seconds(opened[0]["end"], merged[-1]["end"]) if merged and opened else None
-    ended = merged[-1]["end"] if merged else times[-1]["end"] if times else None
+    for t in data["times"]:
+        if t["end"]:
+            steps[t["step"]] += _seconds(t["start"], t["end"])
+    reached = _milestones(data["times"], until)
     return {
         "kind": "issue",
         "name": f"#{data['issue']}",
         "result": data.get("status"),
         "pr": data.get("pr"),
-        "lead_seconds": lead,
-        "pr_to_merge_seconds": to_merge,
+        "lead_seconds": reached["lead_seconds"],
+        "pr_to_merge_seconds": reached["pr_to_merge_seconds"],
         "reverted_by": None,  # 既定ブランチの履歴を読んで足す（`reverts.with_reverts`）
         "steps": dict(steps),
         "breakdown": breakdown(data["times"]),
         "version": last_version(data["times"]),
-        "week": week_of(ended) if ended else None,
+        "week": reached["week"],
         **{k: data[k] for k in flow.SPENT},
         "repairs": data["repairs"],
         "resume_seconds": [_seconds(r["stopped_at"], r["resumed_at"]) for r in data["resumes"]],
@@ -511,35 +522,34 @@ STATUS_COLUMNS = (
 STEP_COLUMN = ("工程ごと", lambda r: " ".join(f"{s['id']}={s['state']}" for s in r["step_progress"]) if "step_progress" in r else None)
 
 
+def _rounded(measure: Callable[[Sequence[float]], float], values: Sequence[float]) -> Optional[float]:
+    """`values` の中央値や割合（真偽値の平均）を `measure` で求め、小数 4 桁に丸める。値が無ければ None。"""
+    return round(measure(values), 4) if values else None
+
+
 def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """マージまで終わった Issue の、着手からマージまでと PR を出してからマージまでの時間と費用の中央値と、手戻り率（ほかの PR を原因として書いた割合）と、
     取り消した PR の数と割合（取り消しを調べた Issue のうち。調べた Issue が無ければ None）。"""
     done = [i for i in items if i["lead_seconds"] is not None]
-    if not done:
-        return {
-            "merged": 0, "lead_seconds_median": None, "pr_to_merge_seconds_median": None, "usd_median": None,
-            "rework": 0, "rework_rate": None, "reverted": None, "reverted_rate": None,
-        }  # fmt: skip
-    rework = sum(1 for i in done if i.get("causes"))
+    rework = [bool(i.get("causes")) for i in done]
     opened = [i["pr_to_merge_seconds"] for i in done if i.get("pr_to_merge_seconds") is not None]
-    known = [i for i in done if i.get("reverted_by") is not None]
-    reverted = sum(1 for i in known if i["reverted_by"])
+    reverted = [bool(i["reverted_by"]) for i in done if i.get("reverted_by") is not None]
     return {
         "merged": len(done),
-        "lead_seconds_median": statistics.median(i["lead_seconds"] for i in done),
-        "pr_to_merge_seconds_median": statistics.median(opened) if opened else None,
-        "usd_median": round(statistics.median(i["usd"] for i in done), 4),
-        "rework": rework,
-        "rework_rate": round(rework / len(done), 4),
-        "reverted": reverted if known else None,
-        "reverted_rate": round(reverted / len(known), 4) if known else None,
+        "lead_seconds_median": _rounded(statistics.median, [i["lead_seconds"] for i in done]),
+        "pr_to_merge_seconds_median": _rounded(statistics.median, opened),
+        "usd_median": _rounded(statistics.median, [i["usd"] for i in done]),
+        "rework": sum(rework),
+        "rework_rate": _rounded(statistics.fmean, rework),
+        "reverted": sum(reverted) if reverted else None,
+        "reverted_rate": _rounded(statistics.fmean, reverted),
     }
 
 
 def resume_medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """止まりから再開までの回数と時間の中央値。マージまで通っていない Issue の分も数える。"""
     waits = [s for i in items for s in i["resume_seconds"]]
-    return {"resumes": len(waits), "resume_seconds_median": statistics.median(waits) if waits else None}
+    return {"resumes": len(waits), "resume_seconds_median": _rounded(statistics.median, waits)}
 
 
 def minutes(seconds: Optional[float]) -> str:
