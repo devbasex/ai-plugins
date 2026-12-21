@@ -222,6 +222,20 @@
       "fail_closed": false
     },
     {
+      "name": "butler",
+      "summary": "役が butler の会話（ndf relay spawn --role butler。環境変数 NDF_RELAY_ROLE）の SessionStart（再開を除く）で、Skill butler（params.skill）の本文を会話へ入れる。Skill は disable-model-invocation なので、起動の文に読む指示が無いと読まれないため（#6739）",
+      "module": "ndf.domains.hooks.guards.butler",
+      "events": ["SessionStart"],
+      "tools": [],
+      "order": 85,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {"skill": "skills/butler/SKILL.md"},
+      "fail_closed": false
+    },
+    {
       "name": "ask-forward",
       "summary": "AskUserQuestion を中継へのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/ndf/detail/hooks.md の「決めたことと理由」・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。区分の接頭辞を params に持つ",
       "module": "ndf.domains.hooks.guards.ask",
