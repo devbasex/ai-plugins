@@ -236,6 +236,35 @@ def test_用語集は語の断片の保存先とまとめの文書の置き方�
     assert {t.how for t in look.targets} == hows
 
 
+# NOTE: 現状固定。`look_docs` の構造を直す前に、載せる順と、変えないまとめの文書の置き方を固定する（#6870）。
+def test_現状固定_衝突した_Issue_の多い順に_同じならパスの順に選ぶ(repo: Path) -> None:
+    _write(repo, {f"docs/app/{n}.md": TEXT for n in "abc"})
+    records = _records("docs/app/b.md", "docs/app/a.md", "docs/app/c.md")
+    records[99] = {"conflicted": [{"at": _ago(1), "files": ["docs/app/c.md"]}]}
+    look = _look(repo, records)
+    assert [(t.path, t.conflicts) for t in look.targets] == [
+        ("docs/app/c.md", CLASHED + 1),
+        ("docs/app/a.md", CLASHED),
+        ("docs/app/b.md", CLASHED),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "keep"),
+    [
+        ({}, None),
+        ({"docs/fragments/x/00100.md": TEXT, "src/app/fragments/00100.md": TEXT}, None),  # 断片の保存先でない
+        ({"docs/app/fragments/x/00100.md": TEXT}, "untracked"),
+        (_project(assembled_docs="release"), "release"),
+        (_project({"enabled": False}, assembled_docs="release"), None),
+    ],
+)
+def test_現状固定_置き方を選んであるか断片が既にあれば_その置き方を変えない(repo: Path, files: dict[str, str], keep: Optional[str]) -> None:
+    if files:
+        _write(repo, files)
+    assert _look(repo, {}).keep == keep
+
+
 # --- 外の口 ----------------------------------
 
 

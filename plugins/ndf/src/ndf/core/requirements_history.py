@@ -296,10 +296,7 @@ class _History:
         """`commits`（`path` を削除したコミット）の削除直前の内容。"""
         deleted = self.deletions[path]
         candidates = {path: deleted}
-        if len({deleted[c] for c in commits}) > 1:
-            commits = [c for c in commits if all(o == c or o in self.ancestors(c) for o in commits)]
-            if not commits:
-                raise _undecidable("前後の分からない削除で内容が違う", candidates)
+        commits = self._last_deletions(path, commits)
         linked = [c for c in commits if self.modes[path, c] not in REGULAR_MODES]
         if linked:
             raise _not_regular(path, linked[0])
@@ -309,11 +306,22 @@ class _History:
             raise _undecidable("削除直前の内容が手元に無い（部分 clone の未取得か、マージの解消で両側の直しを消した）", candidates)
         for parent in (above for commit in commits for above in self.parents_of(commit)):
             entry = self.entry(parent, path)
-            if entry is not None and entry[1] == old:
-                if entry[0] not in REGULAR_MODES:
-                    raise _not_regular(path, parent)
-                return Deleted(path, parent, got[1])
+            if entry is None or entry[1] != old:
+                continue
+            if entry[0] not in REGULAR_MODES:
+                raise _not_regular(path, parent)
+            return Deleted(path, parent, got[1])
         raise _undecidable("削除直前の内容を持つコミットが無い（マージの解消で両側の直しを消した）", candidates)
+
+    def _last_deletions(self, path: str, commits: Sequence[str]) -> Sequence[str]:
+        """`commits` のうち、内容が違えば、ほかのすべての削除より後のもの。前後が分からなければ止まる。"""
+        deleted = self.deletions[path]
+        if len({deleted[c] for c in commits}) <= 1:
+            return commits
+        last = [c for c in commits if all(o == c or o in self.ancestors(c) for o in commits)]
+        if not last:
+            raise _undecidable("前後の分からない削除で内容が違う", {path: deleted})
+        return last
 
 
 def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozenset[str]:

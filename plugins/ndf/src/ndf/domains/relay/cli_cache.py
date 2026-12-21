@@ -27,6 +27,8 @@ TOOL = cli.tool_of(f"{__package__}.cli")
 CACHE_COMMANDS = {"report": "起床の記録から待ち・起床・当たりの率・費用・避けた書き直し（推定）・バージョンごとの取り合いの率を集計する"}
 # 作業を待つ Stop の行の種類
 STOP_KINDS = frozenset({"work_stop", "contest", "arrival"})
+# 起床させられなくなった理由の行の種類（取り合い・到着による失効）→ その数の欄
+LOST_FIELDS = {"contest": "contested_work_stops", "arrival": "arrival_work_stops"}
 # 当たりの率を分ける `age` の幅（分）。60 分を越えたものは `60m+`
 AGE_BUCKETS = (30, 45, 50, 55, 60)
 OVER = "60m+"
@@ -184,30 +186,36 @@ def _hit_rate_by_age(woke: list[tuple[Row, Row]]) -> dict[str, dict[str, Any]]:
     return {k: {"wakes": n, "hits": h, "rate": h / n if n else None} for k, (n, h) in ages.items()}
 
 
+def _stop_key(row: Row) -> tuple[Any, Any]:
+    return row.get("session_id"), row.get("message_id")
+
+
+def _lost_stops(stops: list[Row]) -> dict[tuple[Any, Any], str]:
+    """起床させられなくなった Stop の組（`_stop_key`）→ 理由の数の欄。取り合いと到着による失効が重なれば、取り合いに数える。"""
+    named = [r for r in stops if r.get("message_id") is not None]
+    revoked = {_stop_key(r): LOST_FIELDS["arrival"] for r in named if r["kind"] == "arrival" and r.get("revoked") is True}
+    return revoked | {_stop_key(r): LOST_FIELDS["contest"] for r in named if r["kind"] == "contest"}
+
+
 def by_version(rows: list[Row], since: Optional[float]) -> dict[str, dict[str, Any]]:
     """claude のバージョンごとの、作業を待つ Stop のうち取り合いか到着による失効で起床させられなくなった数と率。"""
     picked = [r for r in rows if r.get("kind") in STOP_KINDS and (since is None or (row_seconds(r.get("at")) or -math.inf) >= since)]
-
-    def keys(kind: str, cond: Callable[[Row], bool]) -> set:
-        return {(r.get("session_id"), r["message_id"]) for r in picked if r["kind"] == kind and r.get("message_id") is not None and cond(r)}
-
-    contested, revoked = keys("contest", lambda r: True), keys("arrival", lambda r: r.get("revoked") is True)
+    lost_stops = _lost_stops(picked)
     out: dict[str, dict[str, Any]] = {}
     for r in picked:
         v = out.setdefault(
             r.get("claude_version") or "unknown",
-            dict.fromkeys(("contests", "arrivals", "work_stops", "contested_work_stops", "arrival_work_stops"), 0),
+            dict.fromkeys(("contests", "arrivals", "work_stops", *LOST_FIELDS.values()), 0),
         )
-        kind, key, works = r["kind"], (r.get("session_id"), r.get("message_id")), r.get("works")
+        kind, works = r["kind"], r.get("works")
         v["contests"] += kind == "contest"
         v["arrivals"] += kind == "arrival"
         if kind != "work_stop" and not (isinstance(works, int) and works >= 1):
             continue
         v["work_stops"] += 1
-        if kind == "contest" or kind == "work_stop" and key in contested:
-            v["contested_work_stops"] += 1
-        elif kind == "arrival" or kind == "work_stop" and key in revoked:
-            v["arrival_work_stops"] += 1
+        reason = LOST_FIELDS.get(kind) or lost_stops.get(_stop_key(r))
+        if reason is not None:
+            v[reason] += 1
     for v in out.values():
         lost = v["contested_work_stops"] + v["arrival_work_stops"]
         v.update(lost_work_stops=lost, lost_ratio=lost / v["work_stops"] if v["work_stops"] else None)

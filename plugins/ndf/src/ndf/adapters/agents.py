@@ -34,21 +34,12 @@ from ndf.contracts import facts, limits
 
 # ---------------------------------------------------------------- サンドボックス（#3893）
 
-# サンドボックス（bubblewrap）が名前空間を作れずにコマンドを打てなかったときに標準エラーの行頭に出る文字列
-SANDBOX_FAILED = "bwrap:"
-# その行。行頭に限り、相手役が標準エラーへ写した差分・文書の中の語を拾わない（PR 3944 の差分の文書で誤って読めなかったとした）
-_SANDBOX_LINE = re.compile(r"^" + re.escape(SANDBOX_FAILED), re.MULTILINE)
-# コマンドの出力で見つけた失敗として返す固定の文。出力の行は手元のパスやコマンドが出したデータを含み得て、返す値は
-# PR のコメントに載るので写さない（原文は起動の `.out` に残る）
-SANDBOX_FAILED_IN_COMMAND = f"{SANDBOX_FAILED} サンドボックスの失敗でコマンドを打てなかった（出力の原文は手元の起動の .out に残る）"
-
 
 @functools.lru_cache(maxsize=1)
 def user_namespaces() -> bool:
     """このプロセスがユーザー名前空間を作れるか（`unshare -Ur true` が通るか）。codex のサンドボックスが要る。
 
-    Linux 以外（サンドボックスに名前空間を使わない）と `unshare` の無い環境は作れるとみなす。作れないのに作れると
-    みなしても、相手役の標準エラーの `SANDBOX_FAILED` で読めなかったと分かる。"""
+    Linux 以外（サンドボックスに名前空間を使わない）と `unshare` の無い環境は作れるとみなす。"""
     if not sys.platform.startswith("linux") or shutil.which("unshare") is None:
         return True
     try:
@@ -58,30 +49,10 @@ def user_namespaces() -> bool:
     return done.returncode == 0
 
 
-def sandbox_failed(paths: "AgentPaths") -> Optional[str]:
-    """サンドボックスの失敗（`SANDBOX_FAILED`）が起動の標準エラーにあればその行、`codex exec --json` のコマンドの出力にあれば
-    固定の文（`SANDBOX_FAILED_IN_COMMAND`）。無ければ None。
-
-    失敗は最初のコマンドで出て、その後の回答のログに埋もれるので、末尾でなく全体を読む。`--json` の起動は失敗を標準エラーに
-    出さず、失敗で終わったコマンドの出力が `bwrap:` で始まる。"""
-    err = whole_output(paths.err)
-    found = _SANDBOX_LINE.search(err)
-    if found:
-        return _line_at(err, found.start())
-    for item in (e.get("item") for e in codex_events(paths.out) if e.get("type") == "item.completed"):
-        if not isinstance(item, dict) or item.get("type") != "command_execution" or item.get("exit_code") == 0:
-            continue
-        if str(item.get("aggregated_output")).startswith(SANDBOX_FAILED):
-            return SANDBOX_FAILED_IN_COMMAND
-    return None
-
-
 # ---------------------------------------------------------------- codex exec --json の出力（#2944）
 
 # `--json` の出力の最初のイベント（ほかの CLI の本文と、`--json` でない codex の回答を見分ける）
 _CODEX_STARTED = "thread.started"
-# API がモデルか effort の指定を理由に断った `turn.failed` の文（2026-11-27 に codex-cli 0.172.0 の実際の出力で確かめた）
-_CODEX_REFUSAL = re.compile(r"model is not supported|reasoning\.effort")
 
 
 def codex_answer_path(out: Path) -> Path:
@@ -157,38 +128,12 @@ class CodexTail:
         return [e for e in map(_codex_event, lines) if e is not None]
 
 
-class CodexUsage(NamedTuple):
-    """`turn.completed` の行の `usage` のうち費用に要る欄。`cached_input_tokens` と `cache_write_input_tokens` は `input_tokens` の内数、
-    推論のトークン（`reasoning_output_tokens`）は `output_tokens` の内数なので読まない。"""
-
-    input_tokens: int
-    cached_input_tokens: int
-    cache_write_input_tokens: int
-    output_tokens: int
-
-
-def codex_usage(events: Sequence[Mapping[str, Any]]) -> Optional[CodexUsage]:
-    """`turn.completed` の行の `usage` の合計。行が無ければ（失敗した起動）None。`events` は `codex_events` の値。"""
-    found = [e["usage"] for e in events if e.get("type") == "turn.completed" and isinstance(e.get("usage"), Mapping)]
-    if not found:
-        return None
-    return CodexUsage(*(sum(u[k] for u in found if isinstance(u.get(k), int)) for k in CodexUsage._fields))
-
-
 def _failure_message(event: Mapping[str, Any]) -> str:
     """`error` か `turn.failed` のイベントの文。ほかは空。"""
     if event.get("type") == "error":
         return str(event.get("message"))
     error = event.get("error")
     return str(error.get("message")) if event.get("type") == "turn.failed" and isinstance(error, Mapping) else ""
-
-
-def codex_refused(events: Sequence[Mapping[str, Any]]) -> bool:
-    """API がモデルか effort の指定を理由に、実行を始める前に断ったか（回答も使用量も無く、`turn.failed` の文が当たる）。"""
-    items = [e.get("item") for e in events]
-    ran = any(e.get("type") == "turn.completed" for e in events)
-    ran = ran or any(isinstance(i, Mapping) and i.get("type") == "agent_message" for i in items)
-    return not ran and any(e.get("type") == "turn.failed" and _CODEX_REFUSAL.search(_failure_message(e)) for e in events)
 
 
 # ---------------------------------------------------------------- 監視（#1411・#2059）

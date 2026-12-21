@@ -104,7 +104,7 @@ def test_read_failed_shard_is_test_failure_while_aggregate_pending() -> None:
     reading = ci.read(runs, ["pytest"], ["pytest"])
     assert reading.verdict == "test_failed"
     assert [c.name for c in reading.failed_tests] == ["pytest (0/2)"]
-    assert ci.cause_of(reading, ["pytest"]) == "test_failed"
+    assert ci.Classifier(["pytest"]).cause(reading) == "test_failed"
 
 
 def test_the_verdict_prefers_the_upper_row_of_the_table(monkeypatch) -> None:
@@ -117,17 +117,17 @@ def test_the_verdict_prefers_the_upper_row_of_the_table(monkeypatch) -> None:
 
 def test_read_failed_non_test_check_is_check_failed() -> None:
     reading = ci.read([run("pytest", rid=1), run("doc-lint", conclusion="failure", rid=2)], ["pytest", "doc-lint"], ["pytest"])
-    assert ci.cause_of(reading, ["pytest"]) == "check_failed"
+    assert ci.Classifier(["pytest"]).cause(reading) == "check_failed"
 
 
 def test_read_test_failure_wins_over_other_failures() -> None:
     runs = [run("pytest (0/2)", conclusion="failure", rid=1), run("doc-lint", conclusion="failure", rid=2)]
-    assert ci.cause_of(ci.read(runs, ["pytest", "doc-lint"], ["pytest"]), ["pytest"]) == "test_failed"
+    assert ci.Classifier(["pytest"]).cause(ci.read(runs, ["pytest", "doc-lint"], ["pytest"])) == "test_failed"
 
 
 def test_read_ignores_checks_that_are_not_required() -> None:
     runs = [run("pytest", rid=1), run("optional", conclusion="failure", rid=2)]
-    assert ci.cause_of(ci.read(runs, ["pytest"], ["pytest"]), ["pytest"]) is None
+    assert ci.Classifier(["pytest"]).cause(ci.read(runs, ["pytest"], ["pytest"])) is None
 
 
 def test_missing_check_waits_until_the_list_settles() -> None:
@@ -136,7 +136,7 @@ def test_missing_check_waits_until_the_list_settles() -> None:
     assert early.verdict == "pending"
     settled = ci.read([run("pytest", rid=1), run("other", rid=2)], ["pytest", "runtime-smoke (kiro)"], ["pytest"])
     assert (settled.verdict, settled.missing) == ("missing", ["runtime-smoke (kiro)"])
-    assert ci.cause_of(settled, ["pytest"]) == "precondition"
+    assert ci.Classifier(["pytest"]).cause(settled) == "precondition"
 
 
 def test_named_shards_are_required_one_by_one() -> None:
@@ -215,21 +215,21 @@ def test_empty_list_is_pending() -> None:
 
 def test_stale_check_is_infra_wait() -> None:
     runs = [run("pytest", rid=1), run("skill-check", status="in_progress", completed_at="2026-11-06T13:46:38Z", rid=2)]
-    assert ci.cause_of(ci.read(runs, ["pytest", "skill-check"], ["pytest"]), ["pytest"]) == "infra_wait"
+    assert ci.Classifier(["pytest"]).cause(ci.read(runs, ["pytest", "skill-check"], ["pytest"])) == "infra_wait"
 
 
 def test_after_merge_inherits_merge_failures_while_reading_is_pending() -> None:
     # #3153: マージの段階が読んだ落ちたシャードを引き継ぎ、読み直しが pending でも CI 以外と読まない
     pending = ci.read([run("pytest", status="in_progress", rid=1)], ["pytest"], ["pytest"])
-    assert ci.cause_of(pending, ["pytest"], merge_failed=["pytest (1/2)"]) == "test_failed"
-    assert ci.cause_of(pending, ["pytest"], merge_failed=["doc-lint"]) == "check_failed"
-    assert ci.cause_of(pending, ["pytest"], merge_failed=[]) == "ci_pending"
+    assert ci.Classifier(["pytest"], ["pytest (1/2)"]).cause(pending) == "test_failed"
+    assert ci.Classifier(["pytest"], ["doc-lint"]).cause(pending) == "check_failed"
+    assert ci.Classifier(["pytest"], []).cause(pending) == "ci_pending"
 
 
 def test_after_merge_without_failed_checks_is_not_ci() -> None:
     passed = ci.read([run("pytest", rid=1)], ["pytest"], ["pytest"])
-    assert ci.cause_of(passed, ["pytest"], merge_failed=[]) == "not_ci"
-    assert ci.cause_of(passed, ["pytest"]) is None
+    assert ci.Classifier(["pytest"], []).cause(passed) == "not_ci"
+    assert ci.Classifier(["pytest"]).cause(passed) is None
 
 
 def test_every_kind_is_in_the_causes_table() -> None:

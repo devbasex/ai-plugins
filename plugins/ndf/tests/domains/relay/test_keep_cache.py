@@ -703,6 +703,30 @@ def test_report_by_version_names_unknown_versions_and_applies_since_to_each_row(
     assert cli_cache.report(rows, since=T0 + 5_000)["by_version"]["unknown"]["lost_ratio"] == 0.0
 
 
+# NOTE: 現状固定。`by_version` の構造を直す前に、作業を待つ Stop に数えない行と、取り合いと失効が重なる行の数え方を固定する（#6870）。
+def test_現状固定_バージョンごとの数は作業を待たない行を除き_取り合いを到着の失効より先に数える():
+    rows = [
+        crow("work_stop", 0, None, message_id="both"),
+        crow("work_stop", 0, None, message_id=None),
+        crow("work_stop", 0, None, sid="別の会話", message_id="both"),
+        crow("contest", 0, None, message_id="both", works=0),
+        crow("contest", 0, None, message_id=None, works=2),
+        crow("contest", 0, None, message_id="m1", works="1"),
+        crow("contest", 0, None, message_id="m2"),
+        crow("arrival", 0, None, message_id="both", works=0, revoked=True),
+        crow("arrival", 0, None, message_id="m3", works=1, revoked=False),
+    ]
+    assert cli_cache.report(rows)["by_version"]["2.1.330"] == {
+        "contests": 4,
+        "arrivals": 2,
+        "work_stops": 5,
+        "contested_work_stops": 2,
+        "arrival_work_stops": 1,
+        "lost_work_stops": 3,
+        "lost_ratio": pytest.approx(3 / 5),
+    }
+
+
 def _write_log(directory, rows, extra=()):
     directory.mkdir(parents=True, exist_ok=True)
     lines = [json.dumps(r) for r in rows] + list(extra)

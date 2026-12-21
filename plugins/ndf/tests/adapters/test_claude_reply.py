@@ -76,50 +76,6 @@ def test_issue_4013_context_tokens_unreadable_is_none(result):
     assert claude.context_tokens(result) is None
 
 
-def test_issue_4013_context_window_is_the_main_models_window():
-    """#4013: 主モデル（トークンの和が最も大きい）の窓。和が同じなら窓の小さい方。"""
-    assert claude.context_window(RESULT) == 1000000
-    small = {"inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "contextWindow": 200000}
-    assert claude.context_window({"modelUsage": {**MODEL_USAGE, "haiku": small}}) == 1000000
-    same = {"a": {"inputTokens": 5, "contextWindow": 1000000}, "b": {"inputTokens": 5, "outputTokens": "x", "contextWindow": 200000}}
-    assert claude.context_window({"modelUsage": same}) == 200000
-
-
-@pytest.mark.parametrize(
-    "result",
-    [
-        None,
-        {},
-        {"modelUsage": {}},
-        {"modelUsage": {"m": {"inputTokens": 1, "contextWindow": "1000000"}}},
-        {"modelUsage": {"m": {"inputTokens": 1, "contextWindow": 0}}},
-    ],
-)
-def test_issue_4013_context_window_unreadable_is_none(result):
-    assert claude.context_window(result) is None
-
-
-def test_issue_4013_compacted_reads_the_whole_output(tmp_path):
-    """#4013: 途中の行の自動の要約は、その後に末尾の読み取りの上限を超える行が続いても見つける。"""
-    from ndf.adapters import agents
-
-    out = tmp_path / "round1-fix.out"
-    filler = json.dumps({"type": "assistant", "message": "x" * (agents.TAIL_BYTES + 10)})
-    out.write_text(_lines({"type": "system", "subtype": "compact_boundary"}) + filler + "\n", encoding="utf-8")
-    assert claude.compacted(out) is True
-    out.write_text(_lines({"type": "assistant"}, {"type": "system", "subtype": "compact_boundary"}), encoding="utf-8")
-    assert claude.compacted(out) is True
-
-
-def test_issue_4013_compacted_is_false_without_the_line(tmp_path):
-    out = tmp_path / "round1-fix.out"
-    assert claude.compacted(out) is False
-    out.write_text("JSON でない\n{壊れた\n", encoding="utf-8")
-    assert claude.compacted(out) is False
-    out.write_text(_lines({"type": "system", "subtype": "init"}, ["compact_boundary"]), encoding="utf-8")
-    assert claude.compacted(out) is False
-
-
 def test_issue_4013_conversation_missing_reads_the_errors_or_stderr():
     """#4013: 結果の行の `errors` か標準エラーに、会話が見つからない文言（後ろに ID が続く）があるか。"""
     mark = f"{claude.NO_CONVERSATION}: 0f8e"

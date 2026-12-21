@@ -54,8 +54,6 @@ DONT_ASK = ["--permission-mode", "dontAsk"]
 RESTRICTED = "--restricted"
 # 続けようとした会話が無いときに claude が出す文言（2026-11-21 に claude 2.1.330 で確かめた。#4013）
 NO_CONVERSATION = "No conversation found with session ID"
-# 自動の要約が起きたことを示す出力の行（`type: system` の `subtype`）
-COMPACT_BOUNDARY = transcript.COMPACT_SUBTYPE
 # 結果の行の 1 回の呼び出しで文脈に入ったトークンの項目
 CONTEXT_FIELDS = transcript.USAGE_KEYS
 # 主モデルを選ぶときに足すトークンの項目（`modelUsage` のモデルごとの値）
@@ -477,38 +475,6 @@ def main_model(models: Mapping[str, Any]) -> Optional[tuple[str, Mapping[str, An
     """`modelUsage` の主モデル（トークンの和が最も大きく、同じなら窓の小さい方）の名前と値。無いか空なら None（#1959・#4013）。"""
     rows = ((name, row) for name, row in models.items() if isinstance(row, Mapping))
     return max(rows, key=lambda nr: (_model_tokens(nr[1]), -_count(nr[1].get("contextWindow"))), default=None)
-
-
-def context_window(result: Optional[Mapping[str, Any]]) -> Optional[int]:
-    """結果の行の主モデル（`main_model`）の `contextWindow`。読めなければ None（#4013）。"""
-    models = result.get("modelUsage") if isinstance(result, Mapping) else None
-    found = main_model(models) if isinstance(models, Mapping) else None
-    if found is None:
-        return None
-    window = _int(found[1].get("contextWindow"))
-    return window if window is not None and window > 0 else None
-
-
-def compacted(path: Path) -> bool:
-    """修正担当の出力のファイルの全体に、自動の要約の行（`type: system`・`subtype: compact_boundary`）があるか（#4013）。
-
-    末尾だけを読むと途中の行を見落とすので 1 行ずつ全体を読む。ファイルが無ければ偽、JSON でない行は飛ばす。
-    """
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return any(_is_compact(line) for line in fh)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 起動の前に止まった修正担当は出力を持たない
-        return False
-
-
-def _is_compact(line: str) -> bool:
-    if COMPACT_BOUNDARY not in line:  # 要約の行でない大半の行（読んだファイルの中身など）は JSON として解析しない（PR 4186 の r1-2）
-        return False
-    try:
-        row = json.loads(line)
-    except json.JSONDecodeError:  # noqa: NDF401 外部コマンド: 1 歩の行でない出力（書きかけの行など）は自動の要約の行でない
-        return False
-    return isinstance(row, dict) and row.get("type") == "system" and row.get("subtype") == COMPACT_BOUNDARY
 
 
 def conversation_missing(out_text: str, err_text: str) -> bool:

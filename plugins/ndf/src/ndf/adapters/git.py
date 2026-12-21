@@ -732,14 +732,6 @@ class Git:
             raise GitError(f"{', '.join(refs)} をコミットへ解決できない: {got!r}")
         return got
 
-    def commit_named(self, name: str) -> Optional[str]:
-        """`name` がブランチでない手元のコミット（短縮した SHA・タグ・`HEAD~3` など）を指せば完全な SHA。ブランチか、解決できなければ None。"""
-        try:
-            ref = self.run("rev-parse", "--verify", "--quiet", "--symbolic-full-name", END_OF_OPTIONS, name).strip()
-            return None if ref and not ref.startswith(TAGS) else self.rev_parse(name)
-        except GitError:  # noqa: NDF401 外部コマンド: コミットを指さない名前は None で呼び手へ返す（呼び手は元の失敗を出す）
-            return None
-
     def merge_base(self, a: str, b: str) -> str:
         return self.run("merge-base", "--", a, b).strip()
 
