@@ -570,7 +570,7 @@
     ]
   },
   "budget": {
-    "ci_jobs": 45,
+    "ci_jobs": 46,
     "unused_deps": 0,
     "replaceable": 0,
     "dep_modules": {

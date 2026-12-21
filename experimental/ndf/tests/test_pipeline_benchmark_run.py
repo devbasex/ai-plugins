@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from ruamel.yaml import YAML
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import pipeline_benchmark as pb  # noqa: E402
@@ -344,3 +345,88 @@ def test_next_call_is_forecast_from_the_highest_actual_cost_and_unread_costs_sta
 
 def test_approved_trial_fits_in_the_cap_by_forecast():
     assert 5 * sum(run.FORECAST_USD.values()) <= 160
+
+
+# 採点のワークフローの代わりの gh。a の問題だけを解けたことにし、b の問題は成果物を残さずに落ちたことにする
+GRADER_GH = """
+hub = os.environ["HUB"] + "/devbasex/ai-plugins.git"
+title = os.environ["HUB"] + "/title"
+if a[:2] == ["workflow", "run"]:
+    given = dict(v.split("=", 1) for v in a if "=" in v)
+    open(title, "w").write(given["solved"])
+    open(title + "-ids", "w").write(given["ids"])
+elif a[:2] == ["run", "list"]:
+    print(json.dumps([{"databaseId": 7, "displayTitle": open(title).read(), "status": os.environ["RUN_STATUS"]}]))
+elif a[:2] == ["run", "download"]:
+    folder = a[a.index("--dir") + 1] + "/graded-a"
+    os.makedirs(folder)
+    row = {"instance_id": "a", "form": "single", "usd": 1.0, "seconds": 9, "resolved": True, "failure": None}
+    open(folder + "/results.jsonl", "w").write(json.dumps(row) + "\\n")
+elif a[:3] == ["api", "-X", "DELETE"]:
+    git("--git-dir", hub, "update-ref", "-d", a[3].split("/git/")[1])
+elif a[0] == "api":
+    print(json.dumps({"total_count": 1}))
+"""
+
+
+@pytest.fixture
+def grading(tmp_path, monkeypatch) -> tuple[Path, Path]:
+    """偽の gh で採点を外へ渡す、作業場所（2 問は未採点、1 問は採点済み）と渡す先のリポジトリ。"""
+    hub, tools, work = tmp_path / "hub" / "devbasex" / "ai-plugins.git", tmp_path / "bin", tmp_path / "work"
+    for d in (hub, tools, work / "patches"):
+        d.mkdir(parents=True)
+    _git(hub, "init", "-q", "--bare")
+    (tools / "gh").write_text(FAKE_HEAD.format(python=sys.executable) + GRADER_GH)
+    (tools / "gh").chmod(0o755)
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[url "{(tmp_path / "hub").as_uri()}/"]\n\tinsteadOf = https://github.com/\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("HUB", str(tmp_path / "hub"))
+    monkeypatch.setenv("RUN_STATUS", "completed")
+    monkeypatch.setenv("PATH", str(tools), prepend=":")
+    run.write_rows(work / "solved.jsonl", [{**_solved("single"), "instance_id": i} for i in ("a", "b", "old")], "w")
+    run.write_rows(work / "results.jsonl", [{**_solved("single"), "instance_id": "old", "resolved": True}], "w")
+    for i in ("a", "b", "old"):
+        run.patch_file(work, i, "single").write_bytes(b"+fixed\r\n\xff\n")
+    return work, hub
+
+
+def test_send_hands_over_only_ungraded_patches_byte_for_byte(grading, tmp_path):
+    work, hub = grading
+    assert run.main(["send", "--work", str(work)]) == 0
+    branch = _git(hub, "for-each-ref", "--format=%(refname:short)")
+    assert _git(hub, "ls-tree", "-r", "--name-only", branch).split() == ["patches/a.single.diff", "patches/b.single.diff", "solved.jsonl"]
+    assert json.loads((tmp_path / "hub" / "title-ids").read_text()) == ["a", "b"]
+    assert run.run("git", "show", f"{branch}:patches/a.single.diff", cwd=hub) == b"+fixed\r\n\xff\n"
+
+
+def test_receive_adds_results_removes_the_branch_and_leaves_missing_ones_for_the_next_send(grading):
+    work, hub = grading
+    run.main(["send", "--work", str(work)])
+    assert run.main(["receive", "--work", str(work)]) == 1  # b の結果が無い
+    assert run.recorded(work / "results.jsonl") == {("old", "single"), ("a", "single")}
+    assert _git(hub, "for-each-ref") == ""
+
+    assert run.main(["send", "--work", str(work)]) == 0
+    branch = _git(hub, "for-each-ref", "--format=%(refname:short)")
+    assert _git(hub, "ls-tree", "-r", "--name-only", branch).split() == ["patches/b.single.diff", "solved.jsonl"]
+
+
+def test_receive_before_the_run_ends_changes_nothing(grading, monkeypatch):
+    work, hub = grading
+    monkeypatch.setenv("RUN_STATUS", "in_progress")
+    run.main(["send", "--work", str(work)])
+    with pytest.raises(SystemExit):
+        run.main(["receive", "--work", str(work)])
+    assert run.recorded(work / "results.jsonl") == {("old", "single")}
+    assert _git(hub, "for-each-ref") != ""
+    with pytest.raises(SystemExit):  # 受け取る前に、もう一度は送らない
+        run.main(["send", "--work", str(work)])
+
+
+def test_grading_workflow_takes_the_branch_and_shows_it_as_the_run_title():
+    path = Path(__file__).resolve().parents[3] / ".github" / "workflows" / run.GRADE_WORKFLOW
+    workflow = YAML(typ="safe").load(path.read_text(encoding="utf-8"))
+    assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {"solved", "ids"}
+    assert workflow["run-name"] == "${{ inputs.solved }}"  # receive は実行の題で探す
+    assert workflow["permissions"] == {"contents": "read"}

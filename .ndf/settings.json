@@ -13,6 +13,11 @@
         "about": "このリポジトリ（devbasex/ai-plugins）の GitHub Actions のワークフローの実行。起動の契機・所要時間・取り消し・結果を、GitHub の記録から読んで確かめる。ワークフローの起動・取り消し・再実行はしない。測った値は証拠として返し、確かめる行の元の Issue への記録は ndf verify がする",
         "reach": "このコンテナのシェルで読む: gh workflow list -R devbasex/ai-plugins・gh run list -R devbasex/ai-plugins（--workflow・--event・--status・--json で絞る）・gh run view <実行の ID> -R devbasex/ai-plugins（--json jobs・--log）・gh api repos/devbasex/ai-plugins/actions/...（\"runs?created=%3E%3D<日時>\"・workflows/<ファイル名>/runs・runs/<実行の ID>/jobs）・前の値は gh issue view -R devbasex/ai-plugins",
         "parallel": 1
+      },
+      "benchmark-grading": {
+        "about": "工程の効き目の評価（docs/ndf/fragments/detail/pipeline-benchmark/）を流す環境。解かせる段（solve）はこのコンテナで流し、採点（grade）はこのリポジトリの GitHub Actions の amd64 の実行環境（ワークフロー pipeline-benchmark-grade.yml）で流す。起動してよいワークフローはこれだけで、ほかのワークフローの起動・取り消し・再実行はしない。solve は AI の費用が掛かるので、人が承認した額を --cap-usd に渡せるときだけ流す。light と standard は、人が用意した検証用の GitHub の持ち主が分かるときだけ流す",
+        "reach": "このコンテナのシェルで、リポジトリの根から打つ: python3 experimental/ndf/pipeline_benchmark_run.py send --work <作業場所>（解いた差分を一時のブランチ benchmark-grade/... で渡して採点を起動し、そのブランチの名前を出す）→ 終わりを待つ（読むだけのコマンド。終われば終了コード 0）: gh run list -R devbasex/ai-plugins --workflow pipeline-benchmark-grade.yml --limit 100 --json displayTitle,status --jq '.[] | select(.status == \"completed\") | .displayTitle' | grep -qxF \"$(cat <作業場所>/sent)\" → python3 experimental/ndf/pipeline_benchmark_run.py receive --work <作業場所>（結果を <作業場所>/results.jsonl へ足し、一時のブランチを消す）。1 つの差分の採点の秒は gh run view <実行の ID> -R devbasex/ai-plugins --log の「採点に N 秒」の行。AI の費用を掛けずに採点だけを試す手順は docs/ndf/fragments/detail/pipeline-benchmark/04494-6885.md",
+        "parallel": 1
       }
     }
   }
