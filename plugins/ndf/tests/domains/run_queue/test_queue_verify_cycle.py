@@ -333,6 +333,40 @@ def test_待つ行が無くなった手段が足りない_Issue_は_次の掃除
     assert again != lacking and _waiting_rows(issues, again) == [f"- {issues.link(102)}: {PC_KEEP}"]
 
 
+class Racing(Issues):
+    """同じ題の Issue を探す一覧の読み取りが、ほかの計画の起票より先に済んだ管理先（2 つの計画が同時に起票する。#6831）。"""
+
+    def file(self, title: str, text: str, after: str, reusable: Any = None) -> str:
+        self.filed.append((title, text))
+        self.bodies[900 + len(self.filed) - 1] = text
+        return self.link(900 + len(self.filed) - 1)
+
+
+def _open_lacking(issues: Issues) -> list[int]:
+    return [900 + i for i, (t, _) in enumerate(issues.filed) if 900 + i not in issues.closed]
+
+
+def test_2_つの計画が同じ環境の手段が足りない_Issue_を同時に起票しても_番号の小さい_1_件に待つ行がまとまる() -> None:
+    issues = Racing({101: _body(PC_START), 102: _body(PC_KEEP)})
+    first = _lacking(issues, 101, PC_START)
+    second = _lacking(issues, 102, PC_KEEP)  # 一覧が先の起票を見ないまま、もう 1 件作った
+    assert second == first and _open_lacking(issues) == [900]
+    assert _waiting_rows(issues, 900) == [f"- {issues.link(101)}: {PC_START}", f"- {issues.link(102)}: {PC_KEEP}"]
+    assert PC_KEEP in issues.bodies[102].split(verify_results.RESULTS)[1] and first in issues.bodies[102]  # 元の Issue は残した 1 件を指す
+
+
+def test_起票の後に読み直しても重なった手段が足りない_Issue_は_掃除で番号の小さい_1_件へ待つ行を移して閉じる() -> None:
+    issues = Issues({101: _body(PC_START), 102: _body(PC_KEEP)})
+    for number, text in ((101, PC_START), (102, PC_KEEP)):  # 2 つの計画が、互いの起票を読めないまま待つ行まで足した
+        issues.filed.append(("確かめの手段が足りない: 環境 pc-2", ""))
+        lacking = 900 + len(issues.filed) - 1
+        issues.bodies[lacking] = ""
+        verify_results.add_result_line(issues, lacking, f"- {issues.link(number)}: {text}", verify_results.LACKING_ROWS)
+    groups = verify_results.lacking_groups(issues.changed_rows(""))
+    assert [verify_results.merge_lacking(issues, n) for n in groups.values()] == [900]
+    assert _open_lacking(issues) == [900] and len(_waiting_rows(issues, 900)) == 2
+
+
 def test_確かめのサイクルは手段が足りない_Issue_の待つ行を掃除する() -> None:
     world = Verifying()
     entry = shape.new_entry()

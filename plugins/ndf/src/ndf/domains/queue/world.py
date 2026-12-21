@@ -970,11 +970,12 @@ class World(debt_world.DebtPatrolOps):
         return [{"number": r["number"], "body": "" if r["body"] is None else r["body"]} for r in marked]
 
     def prune_lacking(self, main: str) -> None:
-        """開いている「確かめの手段が足りない」の Issue の待つ行から、済んだ行を外す（`verify_results.prune_lacking`。#6572）。"""
+        """開いている「確かめの手段が足りない」の Issue のうち、同じ環境のものを 1 件にまとめ（`verify_results.merge_lacking`。#6831）、
+        待つ行から済んだ行を外す（`verify_results.prune_lacking`。#6572）。"""
         issues = self._issues(main)
-        for row in self._open_rows(main, issues):
-            if is_issue(row) and str(row["title"]).startswith(verify_results.LACKING_TITLE):
-                verify_results.prune_lacking(issues, int(row["number"]))
+        groups = verify_results.lacking_groups([row for row in self._open_rows(main, issues) if is_issue(row)])
+        for numbers in groups.values():
+            verify_results.prune_lacking(issues, verify_results.merge_lacking(issues, numbers))
 
     def watch_counts(self, main: str, queries: Sequence[str]) -> dict[str, int]:
         """検知の検索の件数（条件待ちの `count:` と同じ 1 回の読み取り）。"""
