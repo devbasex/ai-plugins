@@ -835,41 +835,6 @@ class GitHub:
         `jump` はキューへ入れるときに先頭へ入れる（版上げの PR。#3672 の決定 18）。
         `expect`（`ndf ci merge` の判定の値）があれば、PR を読み直さずに `expect.pull` で先の確認をし、要求を送る直前に
         マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。"""
-        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
-        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump)
-        return self._merge_with(number, expect_head, method, route, expect)
-
-    def merge_as_admin(self, number: int, expect_head: str, method: Optional[str] = None) -> MergeOutcome:
-        """PR を管理者の迂回でマージする（#3506 の決定 5）。`merge` と同じ先の確認を通り、GraphQL の `mergePullRequest` を
-        読んだ HEAD（`expectedHeadOid`）を添えて打つ。断られたら PR を読み直して種類を返し、届かない・上限は投げ直す。"""
-        return self._merge_with(
-            number, expect_head, method, github_merge.MergeRoute(self._send_admin_merge, github_merge.refused_by_graphql, "管理者の迂回で")
-        )
-
-    def _send_rest_merge(self, number: int, pull: Pull, chosen: str) -> str:
-        body = self.rest("PUT", f"/repos/{self.repo}/pulls/{number}/merge", {"sha": pull.head_sha, "merge_method": chosen})
-        return text_of(body.get("sha")) if isinstance(body, dict) else ""
-
-    def _send_admin_merge(self, number: int, pull: Pull, chosen: str) -> str:
-        node = self.repository(github_merge.PULL_ID_QUERY, {"number": int(number)})["pullRequest"]
-        variables = {"id": text_of(node["id"]), "head": pull.head_sha, "method": github_merge.GRAPHQL_MERGE_METHODS[chosen]}
-        data = self.graphql(github_merge.ADMIN_MERGE_MUTATION, variables)
-        payload = data.get("mergePullRequest")
-        merged = payload.get("pullRequest") if isinstance(payload, dict) else None
-        commit = merged.get("mergeCommit") if isinstance(merged, dict) else None
-        return text_of(commit.get("oid")) if isinstance(commit, dict) else ""
-
-    def _merge_with(
-        self,
-        number: int,
-        expect_head: Optional[str],
-        method: Optional[str],
-        route: "github_merge.MergeRoute",
-        expect: Optional[MergeExpect] = None,
-    ) -> MergeOutcome:
-        """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
-        真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
-        `expect` があれば最初の読み直しをやめる。"""
         pull = expect.pull if expect is not None else self.pull(number)
         early = github_merge.preflight(pull, number, expect_head)
         if early is not None:
@@ -884,17 +849,21 @@ class GitHub:
             if stop is not None:
                 return stop
         try:
-            landed = route.send(number, pull, chosen)
+            landed = self._send_merge(number, pull, chosen)
         except GitHubError as exc:
-            if not route.refused(exc):
+            if exc.status not in github_merge.MERGE_REFUSED_STATUS:
                 raise
-            required = chosen if route.require_method else None
-            queued = self._enqueue(pull, required, route.jump, expect) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
+            required = chosen if require_method else None
+            queued = self._enqueue(pull, required, jump, expect) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
             if queued is not None:
                 return queued
             pending = github_merge.pending_checks(exc.status, exc.reasons)
             return github_merge.refused_outcome(pull, self.pull(number), str(exc), pending)
-        return MergeOutcome(True, None, f"#{number} を {chosen} で{route.how}マージした", pull.head_sha, landed)
+        return MergeOutcome(True, None, f"#{number} を {chosen} でマージした", pull.head_sha, landed)
+
+    def _send_merge(self, number: int, pull: Pull, chosen: str) -> str:
+        body = self.rest("PUT", f"/repos/{self.repo}/pulls/{number}/merge", {"sha": pull.head_sha, "merge_method": chosen})
+        return text_of(body.get("sha")) if isinstance(body, dict) else ""
 
     def _enqueue(
         self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None

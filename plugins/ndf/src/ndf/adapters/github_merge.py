@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git, github_pulls
@@ -37,7 +36,7 @@ ANCESTRY, MERGED = "ancestry", "merged"
 
 class _MergeMethod(NamedTuple):
     """マージの方式 1 つ。`landing` は基底に含まれたかの確かめ方、`setting` はリポジトリの設定の許可のキー
-    （ruleset に許す方式の指定が無いときに読む）、`graphql` は GraphQL の mergePullRequest の方式（PullRequestMergeMethod。#3506）。"""
+    （ruleset に許す方式の指定が無いときに読む）、`graphql` は GraphQL の方式の名前（PullRequestMergeMethod）。"""
 
     landing: str
     setting: str
@@ -57,19 +56,10 @@ _MERGE_METHOD_SPECS = {
 # merge commit の方式の名前（祖先の関係を保つただ 1 つの方式。呼び出し側が方式を固定するときに参照する）
 MERGE_COMMIT = next(name for name, spec in _MERGE_METHOD_SPECS.items() if spec.landing == ANCESTRY)
 MERGE_METHODS = {name: spec.landing for name, spec in _MERGE_METHOD_SPECS.items()}
-# GraphQL の mergePullRequest のマージの方式（REST の merge_method → GraphQL の PullRequestMergeMethod。#3506）
-GRAPHQL_MERGE_METHODS = {name: spec.graphql for name, spec in _MERGE_METHOD_SPECS.items()}
 
 
 # マージの要求を GitHub が断ったときの HTTP の状態（405: 規則・衝突、409: HEAD が変わった、422: 形）
 MERGE_REFUSED_STATUS = (405, 409, 422)
-# PR の node の ID と、迂回のマージ（`gh pr merge --admin` が呼ぶのと同じ mergePullRequest を、HEAD を添えて打つ。#3506 の決定 5）
-PULL_ID_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }"
-ADMIN_MERGE_MUTATION = (
-    "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {"
-    " mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method})"
-    " { pullRequest { merged mergeCommit { oid } } } }"
-)
 # マージの方式が基底で許されていない断りの停止理由の種類（方式を渡した呼び手が、ほかの断りと分けて方式を決め直す）
 METHOD_REFUSED = "merge_method"
 # マージの直前の確かめで、判定した対象からマージ先か HEAD が動いたときの種類（`expect` を渡した呼び手だけが受ける。#4409 の r1-6）。
@@ -456,18 +446,6 @@ class Failure(Protocol):
     status: int
     unreached: bool
     quota: Optional[str]
-
-
-@dataclass(frozen=True)
-class MergeRoute:
-    """マージの要求の打ち方。`send` が要求を打ってマージコミット（応答に無ければ空）を返し、`refused` が真とみなした誤りは断られたとして扱う。`how` は成功の文に
-    添える迂回のマーカー。`require_method` が真なら、キューの方式が選んだ方式と違うときキューへ入れずに断る。"""
-
-    send: Callable[[int, "Pull", str], str]
-    refused: Callable[[Failure], bool]
-    how: str
-    require_method: bool = False
-    jump: bool = False
 
 
 def refused_by_graphql(exc: Failure) -> bool:
