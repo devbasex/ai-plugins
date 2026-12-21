@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/devbasex/ai-plugins/main/plugins/ndf/contracts/schemas/ndf-settings/scoped-settings.schema.json",
+  "version": 1,
+  "verify": {
+    "environments": {
+      "nd-factory": {
+        "about": "nd-factory のセッションのコンテナ（画面のある会話・バトラー・ndf supervisor が動く所）。NDF の版の動きを、このコンテナの記録と devbasex/nd-factory の Issue・PR から読んで確かめる。画面そのものは操作しない",
+        "reach": "このコンテナのシェルで読む: 中継の記録（$NDF_RELAY_DIR の log.jsonl・activity.json）・/work/.nd の記録（butler.log・queue.log・run.log・conversation/）・ndf supervisor --status・gh issue list/view -R devbasex/nd-factory・gh pr view -R devbasex/nd-factory",
+        "parallel": 1,
+        "needs_env": ["ND_RELAY_CONTAINER_NAME", "NDF_RELAY_DIR"]
+      }
+    }
+  }
+}
