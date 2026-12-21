@@ -134,8 +134,10 @@ jobs:
         env:
           SHARD_TOTAL: 6
           SHARD_INDEX: ${{ matrix.shard }}
+      # 合否は上の手順が決める。成果物の転送が落ちても必須のチェックを落とさない（#6744）
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: pytest-junit-${{ matrix.shard }}
           path: |
