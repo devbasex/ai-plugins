@@ -47,7 +47,7 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core.json_files import read_json, write_json
-from ndf.domains.run import halt, lock, pulse, queue_slot, record, regenerate, test_waits
+from ndf.domains.run import check_waits, halt, lock, pulse, queue_slot, record, regenerate, test_waits
 from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Halted, Job, approved, check_version, now
 
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
@@ -362,6 +362,8 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
         return f"テストのスロットの待機（{spent}）"
     if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）
         return f"ndf supervisor のスロットが空くのを待っている（{spent}）"
+    if waiting["kind"] == check_waits.KIND:  # マージを断った必須のチェックが終わるのを待っている（#6822）
+        return f"{waiting['reason']}（{spent}）"
     fixer = f"{_issue_list(waiting['issues'])} が直すのを" if waiting["issues"] else "直るのを"
     return f"{waiting['reason']} → {fixer}待っている（{spent}）"
 

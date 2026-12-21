@@ -393,3 +393,29 @@ def test_5133_a_failed_verification_still_removes_a_queued_pull() -> None:
         hub.merge(7, expect_head=HEAD, expect=_expect())
     assert wire.dequeued_ids == ["PR_7"]
     assert ("PUT", f"/repos/{REPO}/pulls/7/merge") not in wire.seen
+
+
+def _rule_refusal(*lines: str) -> GitHubError:
+    """ruleset が直接のマージを断った 405（理由の全文は `reasons`）。"""
+    error = GitHubError("GitHub が断った（405）", 405)
+    error.reasons = ("Repository rule violations found\n\n" + "\n\n".join(lines) + "\n\n",)
+    return error
+
+
+NO_QUEUE = {"nameWithOwner": REPO, "pullRequest": {"id": "PR_7", "isMergeQueueEnabled": False, "isInMergeQueue": False}, "mergeQueue": None}
+
+
+@pytest.mark.parametrize(
+    ("lines", "pending"),
+    [
+        (['Required status check "e2e" is queued.'], ("e2e",)),
+        (['Required status check "e2e" is in progress.', 'Required status check "lint" is queued.'], ("e2e", "lint")),
+        (['Required status check "e2e" is queued.', 'Required status check "lint" has failed.'], ()),  # 待っても通らない
+        (['Required status check "e2e" is expected.'], ()),
+        (["Changes must be made through a pull request."], ()),
+    ],
+)
+def test_6822_a_refusal_for_queued_or_running_required_checks_names_them(lines: list[str], pending: tuple[str, ...]) -> None:
+    """405 の理由が待機か実行中の必須のチェックだけなら、その名前を結果に持つ。ほかの理由が混じれば持たない。"""
+    out = _hub(Wire(queue=NO_QUEUE, put=_rule_refusal(*lines))).merge(7, expect_head=HEAD)
+    assert (out.merged, out.pending) == (False, pending)

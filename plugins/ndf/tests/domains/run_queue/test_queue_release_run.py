@@ -508,3 +508,23 @@ def test_issue_6648_先に出したバージョンに変更がすべて入って
     assert len(world.released()) == 1
     assert (state["repos"][MAIN]["release_run"], state["repos"][MAIN]["release"]) == (None, None)
     assert _items(state, monkeypatch, tmp_path) == []
+
+
+def test_issue_6822_流している版上げが必須のチェックの終わるのを待つ間は_その理由を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ndf.domains.run import check_waits
+
+    records, real = tmp_path / "records", status.places.resolve
+    monkeypatch.setattr(status.places, "resolve", lambda name, cwd, env=None: records if name == "ndf-run" else real(name, cwd, env))
+    world = Releasing([answer(release="patch"), answer()], [])  # 起動した版上げは動き続ける
+    state = plan.turn(tmp_path, world, [MAIN])
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["result"], item["reason"]) == ("running", None)
+    tell = check_waits.teller(records, check_waits.RELEASE)
+    tell("#10 のマージを、必須のチェック e2e が待機か実行中なので断られた。終わるのを待って送り直す")
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert item["result"] == "running" and item["reason"].startswith("#10 のマージを、必須のチェック e2e が待機か実行中")
+    tell(None)
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert item["reason"] is None

@@ -37,7 +37,7 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.core import settings
 from ndf.domains.run import (
-    ab_decide, detach, flow, leftover, order, queue_slot, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
+    ab_decide, check_waits, detach, flow, leftover, order, queue_slot, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
 )  # fmt: skip
 
 
@@ -369,8 +369,8 @@ def _merge_step(mode: Optional[str]) -> Mapping[str, Any]:
 
 
 def _slot_wait(folder: Path, number: int) -> Optional[dict[str, Any]]:
-    """記録に書かない待ち: `ndf supervisor` のスロット（#6641）か、工程の子のテストのスロット（#6374）。"""
-    return queue_slot.slot_waiting(folder, number) or test_waits.waiting(folder, number)
+    """記録に書かない待ち: `ndf supervisor` のスロット（#6641）か、工程の子のテストのスロット（#6374）か、マージを断った必須のチェック（#6822）。"""
+    return queue_slot.slot_waiting(folder, number) or test_waits.waiting(folder, number) or check_waits.checks_waiting(folder, number)
 
 
 def progress_rows(

@@ -98,7 +98,7 @@ from ndf.domains.queue.shape import (
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
-from ndf.domains.run import material, queue_slot, report, stops, talks
+from ndf.domains.run import check_waits, material, order, queue_slot, report, stops, talks
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -287,8 +287,18 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
         shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
         row = {"kind": "release", "name": run["level"], "repo": main, "result": shown}
-        items.append({**row, "reason": run["reason"], **approval})
+        reason = _release_wait(main) if run["state"] == RUNNING and run["reason"] is None else run["reason"]
+        items.append({**row, "reason": reason, **approval})
     return items
+
+
+def _release_wait(main: str) -> Optional[str]:
+    """流している版上げが、マージを断った必須のチェックの終わるのを待っていれば、その理由と待った分（`check_waits`。#6822）。"""
+    try:
+        got = check_waits.checks_waiting(places.resolve("ndf-run", Path(main)), check_waits.RELEASE)
+    except places.PlaceError:  # noqa: NDF401 ファイル: 消えたリポジトリの待ちは読めない。ほかの項目はそのまま出す
+        return None
+    return None if got is None else order.waiting_text(got, datetime.now(timezone.utc))
 
 
 def _item_extras(

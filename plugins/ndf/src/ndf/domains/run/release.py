@@ -55,6 +55,7 @@ from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, version_decide, version_store
 from ndf.domains.run import (
+    check_waits,
     debt,
     deploys,
     destination,
@@ -476,11 +477,13 @@ def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: str
     戻す PR なら None）。`method` はマージの方式（版上げの PR は設定の `merge.commit`。省いて許された方式の先頭の squash を選ぶと、
     本番ブランチと開発のブランチの履歴が切れ、戻す PR が衝突する。#6400）。
 
-    人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。"""
+    人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。必須のチェックが待機か実行中で断られたら、
+    CI を待つ時間まで待って送り直し、待つ間の理由を `ndf supervisor --status` へ残す（`check_waits`。#6822）。"""
     if run.strategy.merge_actor == "human":
         raise _held_on_github(run, pull, on_github.MERGE, version)
     try:
-        outcome = on_github.send_merge(run.hub, pull, method)
+        tell = check_waits.teller(places.prepare("ndf-run", run.git.workdir()), check_waits.RELEASE)
+        outcome = on_github.send_merge(run.hub, pull, method, limits.seconds("test-run.ci-wait"), tell)
     except on_github.ReviewMissing as short:
         raise _held_on_github(run, pull, on_github.REVIEW, version) from short
     if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:

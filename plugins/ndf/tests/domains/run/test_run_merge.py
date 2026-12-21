@@ -161,7 +161,7 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
         in_merge_queue=lambda pr: False,
         repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
         merge=lambda pr, expect_head, method: (
-            merged.append((expect_head, method)) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
+            merged.append((expect_head, method)) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="", pending=())
         ),
     )
     out = Outside(Path("."), "o/r", "Read")
@@ -197,7 +197,7 @@ def test_名前の違う集計のジョブを待ってマージし_実行が終�
         check_runs=lambda sha: next(reads, shards),
         rest=lambda *a, **k: suites,
         merge=lambda pr, expect_head, method: (
-            merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="")
+            merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="", pending=())
         ),
     )
     out = Outside(Path("."), "o/r", "Read")
