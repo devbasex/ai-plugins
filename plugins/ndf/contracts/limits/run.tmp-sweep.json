@@ -1,0 +1,8 @@
+{
+  "summary": "専用の開発用コンテナの /tmp に残った、終わった会話の作業用フォルダと直に作られたものを片付ける（#6754）。seconds は中のどれも変わっていなければ消してよい秒（再開を待つ会話を残すため run.talk-resume の秒より十分に長くする）、interval は片付けを打つ最短の間隔の秒",
+  "seconds": 21600,
+  "interval": 3600,
+  "read_by": [
+    "ndf.domains.run.tmp_sweep"
+  ]
+}

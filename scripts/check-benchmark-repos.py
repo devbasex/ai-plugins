@@ -24,6 +24,7 @@ import ast
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -181,7 +182,14 @@ def report(rows: list[tuple[dict, str | None, list[str]]]) -> str:
     return "\n".join(lines + ([""] + details if details else []))
 
 
+def _exit_on_signal(signum: int, _frame: object) -> None:
+    """SIGTERM・SIGHUP で止められても、一時のディレクトリ（`ndf-benchmark-*`）を消してから終わるよう、例外で抜ける（#6754）。"""
+    raise SystemExit(128 + signum)
+
+
 def main(argv: list[str] | None = None) -> int:
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _exit_on_signal)
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--root", type=Path, default=REPO, help="照らす NDF のあるリポジトリ")
     p.add_argument("--config", type=Path, default=None, help=f"ベンチマークの一覧（既定は {CONFIG}）")
