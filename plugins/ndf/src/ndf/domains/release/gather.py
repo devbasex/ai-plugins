@@ -310,29 +310,23 @@ def root_commit(repo_git: git_mod.Git, production_ref: str) -> str:
     return roots[-1]
 
 
-def _known_prevs(
-    repo_git: git_mod.Git,
-    store: store_mod.VersionStore,
-    formats: names_decide.NameFormats,
-    units: Sequence[store_mod.Unit],
-    production_ref: str,
-    published: RemoteTags,
-) -> dict[str, Optional[str]]:
-    """ユニットごとの、タグか今のバージョンが保存先に入ったコミットから分かる前のリリースの起点。どちらも無ければ None。
+def _published_tags(repo_git: git_mod.Git, production_ref: str, published: RemoteTags) -> list[str]:
+    """本番ブランチから届くタグのうち、リモートにもある正式タグ（手元だけのタグを起点にすると、まだリリースしていない変更が範囲から消える）。"""
+    return [t for t in store_mod.tags_at(repo_git, production_ref) if t in published.names()]
 
-    タグはリモートにもある正式タグだけを使う（手元だけのタグを起点にすると、まだリリースしていない変更が範囲から消える）。
+
+def _known_prev(
+    repo_git: git_mod.Git, store: store_mod.VersionStore, formats: names_decide.NameFormats, unit: store_mod.Unit, ref: str, tags: list[str]
+) -> Optional[str]:
+    """ユニットの、タグ `tags` か今のバージョンが保存先に入ったコミットから分かる前のリリースの起点。どちらも無ければ None。`ref` は本番ブランチ。
+
     タグのバージョンが本番の今のバージョンと違えば（タグを作らずにバージョンを上げた）、今のバージョンが入ったコミットを先に使う。
     本番に入ったバージョンは出し済みであり（`shipped`）、古いタグから数えると出し済みの変更をもう一度数える。"""
-    tags = [t for t in store_mod.tags_at(repo_git, production_ref) if t in published.names()]
-    out: dict[str, Optional[str]] = {}
-    for unit in units:
-        top = names_decide.highest_tag(formats, unit.name, tags)
-        tagged = repo_git.rev_parse(top[0]) if top is not None else None
-        if tagged is not None and top is not None and top[1] == store.read(repo_git, production_ref, unit):
-            out[unit.name] = tagged
-            continue
-        out[unit.name] = since_decide.prev_release(introduced(repo_git, store, unit, production_ref), tagged)
-    return out
+    top = names_decide.highest_tag(formats, unit.name, tags)
+    tagged = repo_git.rev_parse(top[0]) if top is not None else None
+    if tagged is not None and top is not None and top[1] == store.read(repo_git, ref, unit):
+        return tagged
+    return since_decide.prev_release(introduced(repo_git, store, unit, ref), tagged)
 
 
 def prev_releases(
@@ -345,8 +339,9 @@ def prev_releases(
 ) -> dict[str, str]:
     """単位ごとの前のリリースの起点（タグ・バージョンの変わり目・最初のコミットの順。#3615 の決定 6）。タグは取得済みであること。"""
     first = root_commit(repo_git, production_ref)
-    known = _known_prevs(repo_git, store, formats, units, production_ref, published)
-    return {name: first if found is None else found for name, found in known.items()}
+    tags = _published_tags(repo_git, production_ref, published)
+    found = {unit.name: _known_prev(repo_git, store, formats, unit, production_ref, tags) for unit in units}
+    return {name: first if prev is None else prev for name, prev in found.items()}
 
 
 def prev_bump_merge(repo_git: git_mod.Git, formats: names_decide.NameFormats, ref: str) -> Optional[str]:
@@ -369,7 +364,7 @@ def measured_prev(
 ) -> Optional[str]:
     """負債を比べる前のバージョン（タグ・今のバージョンが入ったコミット・版上げの PR のマージの順）。どれも無ければ None で、
     最初のコミットには落ちない（タグを打たない日付のバージョンで、リポジトリの全体を 1 つのバージョンの増えと数えない。#6682）。"""
-    found = _known_prevs(repo_git, store, formats, [unit], production_ref, published)[unit.name]
+    found = _known_prev(repo_git, store, formats, unit, production_ref, _published_tags(repo_git, production_ref, published))
     return found if found is not None else prev_bump_merge(repo_git, formats, production_ref)
 
 
