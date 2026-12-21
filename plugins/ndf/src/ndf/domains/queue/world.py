@@ -359,6 +359,11 @@ class World(debt_world.DebtPatrolOps):
             return proc.poll() is None
         return release_run.started_alive(self._run_folder(main), _started_name(key))
 
+    def _watch(self, main: str) -> dict[str, Callable[[int], Any]]:
+        """`run_progress.read_states` へ渡す、`ndf run` が動いているか（`alive`）と起動した時刻（`started`。記録から読む。#6756）の読み手。"""
+        folder = self._run_folder(main)
+        return {"alive": lambda n: self._alive(main, n), "started": lambda n: release_run.started_at(folder, _started_name(n))}
+
     def _rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """`numbers` の `ndf run` の進み具合の行。`numbers` が空なら、すべての記録を読まずに空。"""
         return report.progress_rows(self._run_folder(main), numbers) if numbers else []
@@ -370,11 +375,10 @@ class World(debt_world.DebtPatrolOps):
         unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
         # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
-        return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number), unseen)
+        return run_progress.read_states(rows, numbers, unseen=unseen, **self._watch(main))
 
     def code_left(self, main: str, numbers: Sequence[int]) -> dict[int, int]:
-        """`partial` で終わった `numbers` のうち、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue と、残りの受け入れ条件の件数
-        （#6557・#6608）。"""
+        """`partial` で終わり、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue → 残りの受け入れ条件の件数（#6557・#6608）。"""
         issues = self._issues(main)
         found = {int(r["name"][1:]): r for r in self._rows(main, numbers) if r["result"] == flow.PARTIAL}
         return {n: len(row["unmet"]) for n, row in found.items() if not leftover.waits(row, issues.body(n))}
@@ -400,9 +404,8 @@ class World(debt_world.DebtPatrolOps):
         own = {n: held for n, held in found.items() if held.machine == who}
         if own:
             rows = self._rows(main, list(own))
-            states = run_progress.read_states(rows, list(own), lambda number: self._alive(main, number))
-            found_rows = {int(r["name"][1:]): r for r in rows}
-            active = {n: found_rows[n] if n in found_rows else {} for n in own if states[n][0] == flow.RUNNING}
+            states = run_progress.read_states(rows, list(own), **self._watch(main))
+            active = {n: next((r for r in rows if int(r["name"][1:]) == n), {}) for n in own if states[n][0] == flow.RUNNING}
             tend_locks(repo_git, self._issues(main), remote, own, active)
         return lock.running_elsewhere(found, who)
 
@@ -695,11 +698,8 @@ class World(debt_world.DebtPatrolOps):
         """止まりの記録 `fault` で確かめた NDF の不具合を NDF のリポジトリへ起票し、番号を返す（`ndf_bug.report_bug`）。"""
         return ndf_bug.report_bug(self._issues(main), self._ndf_hub(), main, source, ndf_bug.Bug(fault, title, text))
 
-    def _start(
-        self, main: str, key: int, *args: str,
-        out: Union[int, IO[bytes]] = subprocess.DEVNULL, err: Union[int, IO[bytes]] = subprocess.DEVNULL,
-        command: Sequence[str] = ("run",),
-    ) -> None:  # fmt: skip
+    def _start(self, main: str, key: int, *args: str, out: Union[int, IO[bytes]] = subprocess.DEVNULL,
+               err: Union[int, IO[bytes]] = subprocess.DEVNULL, command: Sequence[str] = ("run",)) -> None:  # fmt: skip
         """`ndf run`（`command` が棚卸しなら `ndf supervisor --stocktake`）を起動し、すぐにプロセスの番号を記録する。
         起動の耐久ステップを流し直したとき、動いている 1 本目があれば 2 本目を起動しない（#6295）。"""
         if self._alive(main, key):

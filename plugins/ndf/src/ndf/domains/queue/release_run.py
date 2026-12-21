@@ -8,6 +8,7 @@
 
 `ndf supervisor` が起動した `ndf run`（Issue ごと）も、起動の直後にプロセスの番号を同じ保存先へ書く（`run_mark`）。起動の耐久ステップの
 結果を記録する前に計画のプロセスが落ちると、再開でステップを流し直すので、動いている 1 本目をこの記録で見つけて 2 本目を起動しない（#6295）。
+記録には起動した時刻も残し、流し直した `ndf run` を前の実行の古い記録で固まっていると読まないようにする（`started_at`。#6756）。
 """
 
 from __future__ import annotations
@@ -15,9 +16,11 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, Optional
+
+import psutil
 
 from ndf import process_start
 from ndf.contracts import causes, limits, result
@@ -47,7 +50,23 @@ def run_mark(number: int) -> str:
 
 def note_started(folder: Path, pid: int, name: str = STARTED) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    write_json(folder / name, {"pid": pid, "start": process_start.recorded_start(pid)})
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    write_json(folder / name, {"pid": pid, "start": process_start.recorded_start(pid), "at": at})
+
+
+def started_at(folder: Path, name: str = STARTED) -> Optional[datetime]:
+    """記録 `name` のプロセスを起動した時刻（#6756）。起動した時刻の無い前のバージョンの記録は、動いているプロセスの開始の時刻で数える。
+    記録が無い・読めない、または開始の時刻を照会できなければ None。"""
+    try:
+        got = json.loads((folder / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 記録が無ければ、起動した時刻も無い
+        return None
+    if got.get("at"):
+        return datetime.fromisoformat(got["at"])
+    try:
+        return datetime.fromtimestamp(psutil.Process(got["pid"]).create_time(), timezone.utc)
+    except psutil.Error:  # noqa: NDF401 外部コマンド: 終わったプロセスは開始の時刻を持たない
+        return None
 
 
 def started_alive(folder: Path, name: str = STARTED) -> bool:
