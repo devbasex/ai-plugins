@@ -1,4 +1,4 @@
-"""`status._repo_items`: Issue の項目に、題・質問の ID・理由・ロックの持ち主・キューの位置・待っている理由を添える。"""
+"""`status._repo_items`: Issue の項目に、題・質問の ID・理由・ロックのオーナー・キューの位置・待っている理由を添える。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from ndf.domains.queue import shape, status
 
 
 # NOTE: 現状固定（#6707 のリファクタリングの前に、項目に添える値の分岐を固定する）。
-def test_現状固定_項目の結果ごとに題_質問の_ID_理由_持ち主_位置_待つ理由を添える(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナー_位置_待つ理由を添える(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [
         ("running", 1, None),
         ("running", 2, None),
