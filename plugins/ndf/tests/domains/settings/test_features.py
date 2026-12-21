@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import copy
 import io
 import json
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,43 +14,7 @@ import pytest
 from ndf.contracts import result
 from ndf.core import settings as core
 from ndf.domains.settings import cli
-
-KEY, ENV = "features.issue_digest", "NDF_FEATURE_ISSUE_DIGEST"
-FLAG = {
-    "type": "boolean",
-    "default": False,
-    "description": "変更の要約を Issue に書く工程を通るか",
-    "x-ndf": {
-        "scopes": ["user", "pc", "repo", "local", "launch"],
-        "merge": "min",
-        "since": "12.5.0",
-        "on_since": None,
-        "issue": 7001,
-        "description_en": "Whether a change digest is written to the issue",
-    },
-}
-
-
-def _forget() -> None:
-    core._declared.cache_clear()
-    core.definitions.cache_clear()
-
-
-@pytest.fixture
-def flag(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
-    """スキーマに足した見本のフラグ。"""
-    read, added = core._read_contract, copy.deepcopy(FLAG)
-
-    def with_flag(rel: str) -> Any:
-        data = read(rel)
-        if rel == "schemas/ndf-settings/scoped-settings.schema":
-            data["properties"]["features"]["properties"]["issue_digest"] = added
-        return data
-
-    monkeypatch.setattr(core, "_read_contract", with_flag)
-    _forget()
-    yield added
-    _forget()
+from sample_flag import ENV, KEY, flag_fixture  # noqa: F401 flag_fixture は fixture の flag として使う
 
 
 @pytest.fixture

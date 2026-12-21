@@ -14,6 +14,8 @@ JSON のファイルに記録していた前の形の記録（`<保存先>/<番�
 群ごとの集計（#6567）は、A/B テストの群（記録の `arm`）で Issue を分け、見当違いの数（レビューの `critical`・`major` の指摘と直した回数）・
 直す回数の上限で止まった割合・費用の中央値・着手からマージまでの中央値・`fresh` に戻した呼び出しの割合を出す（`ab_decide.arm_summary`）。
 群を割り当てていない Issue は数えない。
+フィーチャートグルごとの集計（#6709）は、工程の記録（`times` の `features`）に残したフラグの値で Issue を On と Off に分け、
+時間・費用の中央値と手戻り率・見当違いの数を出す。フラグを引く工程まで進んでいない Issue と、途中で値の変わった Issue は数えない。
 進み具合（`ndf run --status`。#5864）は、流している途中に別のプロセスから記録を読むだけで返す。形のバージョンは `STATUS_VERSION`。
 """
 
@@ -32,6 +34,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
+from ndf.core import settings
 from ndf.domains.run import (
     ab_decide, detach, flow, leftover, order, queue_slot, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
 )  # fmt: skip
@@ -89,6 +92,17 @@ def last_version(times: Sequence[Mapping[str, Any]]) -> Optional[str]:
     return found[-1] if found else None
 
 
+def features_used(times: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """工程の記録 `times` に残るフィーチャートグルの、名前 → 値 `value` と決めたスコープ `scope`（最後に引いたもの）。
+    工程によって値が違ったフラグの値は None（On と Off のどちらの側にも数えない）。"""
+    out: dict[str, dict[str, Any]] = {}
+    for t in times:
+        for name, got in (t[settings.FEATURES] if settings.FEATURES in t else {}).items():
+            changed = name in out and out[name]["value"] != got["value"]
+            out[name] = {**got, "value": None} if changed else dict(got)
+    return out
+
+
 def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
     """1 つの Issue の記録を集計した 1 行。`until` は着手からマージまでの終わりにする工程。"""
     times = [t for t in data["times"] if t["end"]]
@@ -113,6 +127,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "resume_seconds": [_seconds(r["stopped_at"], r["resumed_at"]) for r in data["resumes"]],
         "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
         **ab_decide.measures(data),  # A/B テストの群と比べる数（#6567）
+        "features": features_used(data["times"]),
         "wrong": reviews.wrong_findings(data) + data["repairs"],
     }
 
@@ -183,6 +198,27 @@ def per_arm(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             "lead_seconds_median": medians(g)["lead_seconds_median"],
         }
         for arm, g in ab_decide.by_arm(items).items()
+    ]
+
+
+def per_feature(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """フィーチャートグルの On と Off ごとの、Issue の数・費用の合計・見当違いの数の合計と、マージまで終わった Issue の中央値と
+    手戻り率（`medians`）。フラグの名前の順で、On を先に並べる。フラグを引いた Issue が無ければ空（#6709）。"""
+    groups: dict[tuple[str, bool], list[Mapping[str, Any]]] = {}
+    for i in items:
+        for name, used in i["features"].items():
+            if used["value"] is not None:
+                groups.setdefault((name, used["value"]), []).append(i)
+    return [
+        {
+            "feature": name,
+            "value": value,
+            "issues": len(g),
+            "usd": round(sum(i["usd"] for i in g), 4),
+            "wrong": sum(i["wrong"] for i in g),
+            **medians(g),
+        }
+        for (name, value), g in sorted(groups.items(), key=lambda kv: (kv[0][0], not kv[0][1]))
     ]
 
 
@@ -458,6 +494,9 @@ def release_note(items: Sequence[Mapping[str, Any]], pulls: Sequence[int]) -> st
     )
 
 
+# フィーチャートグルの値の、表での書き方（途中で変わったものは None）
+FEATURE_WORDS = {True: "on", False: "off", None: "changed"}
+
 COLUMNS = (
     ("Issue", "name"),
     ("結果", "result"),
@@ -474,4 +513,5 @@ COLUMNS = (
     ("群", "arm"),
     ("見当違い", "wrong"),
     ("戻した呼び出し", lambda r: f"{r['fallbacks']}/{r['calls']}"),
+    ("フラグ", lambda r: " ".join(f"{k}={FEATURE_WORDS[v['value']]}" for k, v in r["features"].items()) or "-"),
 )

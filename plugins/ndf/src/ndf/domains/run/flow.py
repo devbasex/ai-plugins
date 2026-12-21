@@ -3,6 +3,7 @@
 始めにモードを決める工程（`mode`）でモードを記録の `mode` に残し、その名前の定義を読む。決めたモードは再実行でも決め直さない。
 途中の切り替えの工程（`switch`）が記録の `switch` に先のモードと工程を残したら、その定義へ移って続ける（`_switch`。#5739）。
 工程の並び・直す工程・回数（直す失敗と衝突で別々）はデータ（`contracts/workflow/run/<名前>.json`）が持ち、ここは読んで進めるだけにする。
+工程の定義に `feature` があり、そのフィーチャートグルが Off なら、その工程を行わずに省いたと記録して次へ進む（`_act_if_on`。#6709）。
 設定に書いた直す回数の上限と、工程ごとの時間の上限・モデル・考える深さは、定義へ重ねて使う（`step_settings`。#6247）。
 流れは耐久ワークフロー、工程（直す工程も）は耐久ステップで、記録は DBOS に残す（`record`。#5858）。
 次に行う工程は記録の `step` に残すので、もう一度実行すると、落ちた実行は済んだ工程を飛ばし、止まった実行は止まった工程から進む。
@@ -235,6 +236,15 @@ class Job:
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""
         self.data["times"][-1]["skipped"] = True
+
+    def feature(self, name: str) -> bool:
+        """フィーチャートグル `features.<name>` が今の工程で On か。工程の中で初めて引いた値と決めたスコープを、記録の `times` の
+        工程の `features` に残す（引かなければ無い）。同じ工程の中では、設定が変わっても残した値を返す（#6709）。"""
+        used = self.data["times"][-1].setdefault(settings.FEATURES, {})
+        if name not in used:
+            got = step_settings.opened(self.main).resolve(f"{settings.FEATURES}.{name}")
+            used[name] = {"value": got.value, "scope": got.scope}
+        return bool(used[name]["value"])
 
     def charge(self, spent: Spend, account: Optional[str] = None, talk: Optional[Talked] = None, **values: Any) -> None:
         """AI の使用量 `spent` を記録へ足し、ほかの値と一緒に残す。続けて流しても累計になる（#6351）。
@@ -739,6 +749,16 @@ def _move_slot(job: Job, run: str) -> None:
         keep_lock(job)  # 待つ間に別のマシンが取り直していれば進まない
 
 
+def _act_if_on(job: Job, step: Mapping[str, Any], action: Action) -> None:
+    """工程 `step` を行う。工程の `feature` のフラグが Off なら、行わずに省いたと記録する（#6709）。"""
+    name = step.get("feature")
+    if name is not None and not job.feature(name):
+        job.say(f"フラグ {name} が Off なので飛ばす")
+        job.skip()
+        return
+    action(job, step, None)
+
+
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     # 落ちたプロセスが残したマージの待ち（`order` の `waiting`）は消す。残ると、固まっても止まりと見分けられない
     job.save(
@@ -764,7 +784,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         _move_slot(job, step["run"])
         job.say(step["label"])
         try:
-            _step_retrying(job, step["id"], lambda: actions[step["run"]](job, step, None))
+            _step_retrying(job, step["id"], lambda: _act_if_on(job, step, actions[step["run"]]))
         except Rejected as rejected:
             # 作り直すので、レビューと検証ブランチでの確かめも、直した後の実装でやり直す
             again = {"feedback": f"承認で却下された: {rejected.reason}", "verify": {}, **restart_review(job.data)}
