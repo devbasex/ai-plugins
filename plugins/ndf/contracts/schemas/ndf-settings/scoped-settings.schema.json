@@ -736,26 +736,6 @@
             "description_en": "Whether ndf supervisor calls issue discovery (ndf discover); off stops only the calls from the supervisor"
           }
         },
-        "risk_review": {
-          "type": "boolean",
-          "default": true,
-          "description": "初期開発（prototype）で、危ない変更（秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所）の差分だけを、書いた AI とは別の AI がレビューするか。Off なら見分けもレビューもしない",
-          "x-ndf": {
-            "scopes": [
-              "user",
-              "pc",
-              "repo",
-              "local",
-              "launch"
-            ],
-            "merge": "min",
-            "applies": "now",
-            "since": "12.4.50",
-            "on_since": "12.4.50",
-            "issue": 6873,
-            "description_en": "Whether risky changes in the initial phase are reviewed by a second AI before the pull request; when off, neither the triage nor the review runs"
-          }
-        },
         "safety_check": {
           "type": "boolean",
           "default": false,

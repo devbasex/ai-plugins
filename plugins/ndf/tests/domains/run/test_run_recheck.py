@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Optional
 
 import pytest
 from ndf.domains.run import advance, claims, flow, leftover
 from ndf.domains.run.outside import Answer
+from ndf.domains.run.spend import Spend
 
 from .test_run import Fake, _with_phase
 
@@ -126,10 +126,17 @@ def test_NDF_の追記だけが増えたときと本文が変わらないとき�
     assert same.calls == ["ask", "check", "pr", "merge", "close"]
 
 
+class UnreadableAfterTriage(Editing):
+    """本文を読む見分けの工程（#6873）の後の 1 回（PR を出す前の読み直し）だけ、本文を読めなくする。"""
+
+    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
+        answer = super().decide(prompt, cwd, step, schema)
+        self.unreadable = True
+        return answer
+
+
 def test_本文を読めないときは知らせて今までどおり進む(run, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    # 実装の次に本文を読むのを PR を出す前の読み直しにするため、本文を読む見分けの工程（#6873）を止める
-    (repo / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": {"risk_review": False}}), encoding="utf-8")
-    outside = Editing(repo, "ask", None)
+    outside = UnreadableAfterTriage(repo, "ask", BODY)
     assert run(outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "close"]
     said = capsys.readouterr()
