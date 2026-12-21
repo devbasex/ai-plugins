@@ -390,8 +390,9 @@ def _wait_for_people(
 
 def _settle_holds(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> set[int]:
     """人の要望で待たせる回答（`hold`）を計画へ写し、待たせている Issue を返す。判断が流すと選んでも、前から待たせている Issue は
-    理由を `errors` へ足す。この判断で待たせた Issue は要望のとおりなので断りにしない（#6628）。"""
-    held = holds.settle_holds(entry, answer, _named(wishes), wish_runs.run_requested(wishes), entry["name"], errors)
+    理由を `errors` へ足す。この判断で待たせた Issue は要望のとおりなので断りにしない（#6628）。受け取る回答は、要望が `#番号` か
+    `#` を付けない番号で挙げた Issue のもの（#6830）。"""
+    held = holds.settle_holds(entry, answer, wish_runs.mentioned_numbers(wishes), wish_runs.run_requested(wishes), entry["name"], errors)
     now = {h["issue"] for h in (answer["hold"] if "hold" in answer else [])}  # 前のバージョンの判断の回答は持たない
     why = "は人の要望で待たせているので、待つ相手の条件が揃うか、人が流すと頼み直すまで流さない"
     _add_refusals(errors, answer["queue"], held - now, why)

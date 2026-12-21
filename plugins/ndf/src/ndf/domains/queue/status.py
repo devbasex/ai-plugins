@@ -235,7 +235,7 @@ def _held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[s
     """条件待ち・人の要望で待たせている・オーガナイザーへ上げた・他のマシンが持つ・流すのをやめた・回答した Issue の行。"""
     up = referee.escalated_decisions(entry)
     rows = [_waiting_item(w, asked, up) for w in entry[WAITS]]
-    rows += [(WAITING_ON, h["issue"], holds.hold_text(h)) for h in holds.holds_of(entry)]  # 人の要望で待たせている（#6628）
+    rows += [(WAITING_ON, n, text) for n, text in holds.hold_texts(entry).items()]  # 人の要望で待たせている（#6628・#6830）
     rows += [
         (ESCALATED, e["issue"], f"{words}（{e['what']}）: {e['reason']}")
         for kind, words in ESCALATED_WORDS.items()
