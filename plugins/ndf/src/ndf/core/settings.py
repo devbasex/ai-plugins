@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -28,7 +28,7 @@ HOST_SCOPES = (USER, PC)
 CONTAINER = "container"
 SCOPES = (DEFAULT, *HOST_SCOPES, REPO, LOCAL, LAUNCH)
 # 重ね方
-OVERRIDE, DEEP, MIN, MAX = "override", "deep", "min", "max"
+OVERRIDE, DEEP, MIN, MAX, PC_FIRST = "override", "deep", "min", "max", "pc_first"
 # 区分
 NORMAL, GUARD, COMMAND = "normal", "guard", "command"
 # 使わなかった理由
@@ -43,6 +43,11 @@ SETTINGS_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
 # 通知の宛て先とメンションのキーの接頭辞（値を環境変数の名前で受け渡す。`notify_env`）
 NOTIFY_KEYS = "notify."
+# 既定をマシンの CPU とメモリから決めるキーの、`default_from` の表の名前（`machine-capacity#max_runs` など）
+MACHINE = "machine-capacity"
+# 表の名前 → 値を求める関数。`ndf.testing.capacity` が読まれたときに `MACHINE` を登録する。この部品は hook からも読まれ、マシンの値を測る
+# 依存（psutil）を import できないためである。登録が無ければ、そのキーの既定は None になる
+COMPUTED: dict[str, Callable[[], Mapping[str, Any]]] = {}
 # フィーチャートグルの区分（キーは `features.<名前>`。#6691）と、起動ごとの値を読む環境変数の名前の接頭辞（後ろは名前の大文字）
 FEATURES = "features"
 FEATURE_ENV = "NDF_FEATURE_"
@@ -203,13 +208,17 @@ def definition(key: str) -> Definition:
 
 
 def default_of(found: Definition) -> Any:
-    """既定の値。`default_from`（`<contracts の表>#<位置>`）があればその値、無ければスキーマの `default`。どちらも無ければ None。"""
+    """既定の値。`default_from`（`<contracts の表>#<位置>`）があればその値、無ければスキーマの `default`。どちらも無ければ None。
+
+    表が `machine-capacity` なら、この作業マシンの CPU とメモリから決めた値（`COMPUTED`）。"""
     source = found.rules.default_from
     if source is None:
         return found.schema.get("default")
     table, _, at = source.partition("#")
     if table == "workflow/run":
         return _workflow_value(at.format(parent=found.pointer[-2]).split("."))
+    if table == MACHINE:
+        return COMPUTED[table]()[at] if table in COMPUTED else None
     return _read_contract(table)[at]
 
 
@@ -327,6 +336,8 @@ def settle(found: Definition, usable: list[Written]) -> Resolved:
             value = _deep(value, one.value)
         scopes = tuple(w.scope for w in usable) if len(usable) > 1 else ()
         return Resolved(found, value, top.scope, top.path, tuple(Unused(w, OVERRIDDEN) for w in base), scopes)
+    if how == PC_FIRST:
+        top = next((w for w in usable if w.scope == PC), top)
     lost = OVERRIDDEN
     if how in (MIN, MAX):
         pick, lost = (min, LARGER) if how == MIN else (max, SMALLER)

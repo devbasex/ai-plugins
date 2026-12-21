@@ -35,6 +35,7 @@ from ndf.contracts import result
 from ndf.core import settings as core
 from ndf.domains.records import jsonfile
 from ndf.domains.settings import renames, scopes, write
+from ndf.testing import capacity  # noqa: F401 マシンから決まる既定（`resources.test_slots.*`）を設定の部品へ登録する
 from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
