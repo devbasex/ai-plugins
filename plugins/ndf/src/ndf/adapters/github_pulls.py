@@ -5,7 +5,6 @@ gh が PR を作るリポジトリ（`default_repo`）もここで読む。
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -400,13 +399,8 @@ def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
 WHOLE_BLOB = "{ ... on Blob { oid text isTruncated } }"
 
 
-def whole_blob_at(rev: str, path: str) -> str:
-    """コミット `rev` のファイル `path` の本文を、切り詰めの有無と合わせて読む `repository` の下の選択（`WHOLE_BLOB`）。"""
-    return f"object(expression: {json.dumps(f'{rev}:{path}')}) {WHOLE_BLOB}"
-
-
 def whole_text(node: Any) -> Optional[str]:
-    """`whole_blob_at` で読んだ応答の節点の本文。Blob でない・応答に無い・切り詰められた（`isTruncated`）本文は None。"""
+    """`WHOLE_BLOB` で読んだ応答の節点の本文。Blob でない・応答に無い・切り詰められた（`isTruncated`）本文は None。"""
     text = node.get("text") if isinstance(node, dict) and node.get("isTruncated") is False else None
     return text if isinstance(text, str) else None
 
