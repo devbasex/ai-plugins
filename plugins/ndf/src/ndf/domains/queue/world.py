@@ -56,7 +56,7 @@ from ndf.domains.queue import (
 )  # fmt: skip
 from ndf.domains.queue.own_locks import tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
-from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, SCOPE, is_issue, scope_of
+from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, OUTSIDE_WHY, SCOPE, is_issue, scope_of
 from ndf.domains.queue.shape import (
     APPROVE_OPTION,
     REJECT_OPTION,
@@ -123,6 +123,7 @@ PLAN_KEYS = (
     SCOPE,
     AUTHORS,
     INSIDE,
+    OUTSIDE_WHY,
     NAMED,
     "queue",
     ORDER,

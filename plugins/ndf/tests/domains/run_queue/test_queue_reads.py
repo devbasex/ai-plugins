@@ -23,7 +23,7 @@ def test_共有の読み取りがすべて失敗しても_前の値のまま理�
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = {"locked": [{"issue": 9, "machine": "b"}], "blocked": [8], "parents": [7], "authors": "write", "in_scope": [1]}
-    before |= {"outside": 3, "facts": ["前"]}
+    before |= {"outside_why": {"no_label": [3]}, "facts": ["前"]}
     entry = _entry(queue=[1], **before)
     assert (
         observe.observe_repo(_breaks(Fake([]), monkeypatch, "locks", "blocked", "parents", "issue_facts", "in_scope"), MAIN, entry, None)

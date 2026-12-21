@@ -99,3 +99,26 @@ def test_comments_carry_their_id() -> None:
     server = RouteServer({("GET", f"/repos/{REPO}/issues/7/comments"): [httpx.Response(200, json=[comment])]})
     assert [c.comment_id for c in _hub(server).comments(7)] == [42]
     assert github.Authored("someone", "OWNER", "x").comment_id == 0
+
+
+@pytest.mark.parametrize(
+    ("permission", "owner_type", "membership", "expected"),
+    [
+        ("admin", "Organization", httpx.Response(200, json={"role": "admin", "state": "active"}), True),
+        ("admin", "Organization", httpx.Response(200, json={"role": "member", "state": "active"}), False),
+        ("admin", "Organization", httpx.Response(200, json={"role": "admin", "state": "pending"}), False),
+        ("admin", "Organization", httpx.Response(403, json={"message": "no"}), False),  # 組織の所属を照会できない
+        ("admin", "User", None, True),
+        ("write", "User", None, False),
+    ],
+)
+def test_オーナーグループは組織の_owner_か_組織の無いリポジトリの_admin(
+    permission: str, owner_type: str, membership: httpx.Response | None, expected: bool
+) -> None:
+    routes = {
+        ("GET", f"/repos/{REPO}/collaborators/someone/permission"): [httpx.Response(200, json={"permission": permission})],
+        ("GET", f"/repos/{REPO}"): [httpx.Response(200, json={"owner": {"login": "devbasex", "type": owner_type}})],
+    }
+    if membership is not None:
+        routes[("GET", "/orgs/devbasex/memberships/someone")] = [membership]
+    assert _hub(RouteServer(routes)).in_owner_group("someone") is expected

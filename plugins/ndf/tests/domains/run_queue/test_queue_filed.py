@@ -29,7 +29,7 @@ def _labeled(world: Fake) -> dict[int, set[str]]:
     labels: dict[int, set[str]] = {}
 
     def in_scope(main: str, wanted: Any) -> authors.Inside:
-        return authors.Inside("all", sorted(n for n, got in labels.items() if wanted is None or wanted["name"] in got), 0)
+        return authors.Inside("all", sorted(n for n, got in labels.items() if wanted is None or wanted["name"] in got), {})
 
     def put_in_scope(main: str, number: int, wanted: Mapping[str, str]) -> None:
         labels.setdefault(number, set()).add(wanted["name"])

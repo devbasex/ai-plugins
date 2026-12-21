@@ -167,7 +167,7 @@ class Stocktaking(Fake):
         return {**super().materials(main, entry, looked, wishes), "stocktake": entry[shape.STOCKTAKE_AT] is None}
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
-        return authors.Inside("all", [], 0)
+        return authors.Inside("all", [], {})
 
 
 def test_棚卸しの周の判断を実行したら時刻を計画に残し_次の判断は棚卸しにしない(tmp_path: Path) -> None:
