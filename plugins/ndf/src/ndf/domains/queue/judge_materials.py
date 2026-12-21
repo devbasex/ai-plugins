@@ -126,12 +126,22 @@ def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional
     return {"issue": issue["number"], "reason": unmet_text(row), "progress": None if waits else progress}
 
 
+def _checks_left(issue: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """`ndf run` の進み具合の行 `row` から、Issue がマージ済みで `check:`・`human:` などの確かめだけを残すか（#6117）。
+
+    確かめ待ち（`_verifying_row`）でも、回答の無い `decide:`（設計の承認を含む）か、コードの作業（承認の後に作る行）が残れば偽。
+    承認の前の設計を前提に、後の Issue の作りを流さないためである（#6779）。"""
+    if _verifying_row(issue, row) is None:
+        return False
+    return not leftover.code_left(row) and not leftover.decision_waits(row["unmet"], issue["body"])
+
+
 def blocked_issues(
     issues: Tracker, opened: Sequence[Mapping[str, Any]], read_progress: Callable[[list[int]], Sequence[Mapping[str, Any]]]
 ) -> list[int]:
     """開いている Issue `opened` のうち、開いた blocked by を待つもの。`issues` は Issue の管理先のアダプター。
 
-    相手がすべて、マージ済みで確かめだけが残る同じリポジトリの Issue なら待たない。確かめに後の Issue が必要なことがあり、
+    相手がすべて、マージ済みで確かめだけが残る同じリポジトリの Issue（`_checks_left`）なら待たない。確かめに後の Issue が必要なことがあり、
     待ち合うためである（#6117）。`read_progress` は番号を渡して `ndf run` の進み具合の行を読む。読めない相手があれば待つ。"""
     counts = {i["number"]: open_blockers(i) for i in opened if open_blockers(i) > 0}
     if not counts:
@@ -140,7 +150,7 @@ def blocked_issues(
     by_number = {i["number"]: i for i in opened}
     near = {b["number"] for by in blockers.values() for b in by if b["repo"] == issues.repo and b["number"] in by_number}
     rows = {int(r["name"][1:]): r for r in read_progress(sorted(near))}
-    merged = {n for n in near if n in rows and _verifying_row(by_number[n], rows[n]) is not None}
+    merged = {n for n in near if n in rows and _checks_left(by_number[n], rows[n])}
 
     def waits(number: int) -> bool:
         passed = [b for b in blockers[number] if b["repo"] == issues.repo and b["number"] in merged]

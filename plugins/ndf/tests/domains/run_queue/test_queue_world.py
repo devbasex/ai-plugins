@@ -248,6 +248,10 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     assert hub.sent == [("GET", "/repos/o/r/issues/1", None), ("DELETE", "/repos/o/r/issues/2/dependencies/blocked_by/9001", None)]
 
 
+# 設計の PR だけがマージされ、承認を待つ相手の残り（#6779）
+DESIGN = "decide: 設計の承認: https://github.com/o/r/pull/70"
+
+
 @pytest.mark.parametrize(
     "row, body, blockers, blocked",
     [
@@ -259,6 +263,10 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
         ({"result": "running"}, "x", ["o/r#1"], [2]),
         ({}, "x", ["o/r#1", "o/r#3"], [2]),  # ほかの相手が残る
         ({}, "x", ["o/other#1"], [2]),  # 番号が同じ別のリポジトリの Issue
+        ({"unmet": [DESIGN]}, "x", ["o/r#1"], [2]),  # 回答の無い設計の承認が残る（#6779）
+        ({"unmet": [DESIGN, "未実装の作り"]}, "x", ["o/r#1"], [2]),  # 設計の承認と、承認の後に作る行が残る（#6779）
+        ({"unmet": ["decide: 方針を A か B から選ぶ"]}, "x", ["o/r#1"], [2]),  # 回答の無い方針の選択が残る（#6779）
+        ({"unmet": [DESIGN, "human: 実機で確かめる"]}, f"x\n\n## 受け入れ条件\n\n- [x] {DESIGN}（承認者・2026-12-21）\n", ["o/r#1"], []),
     ],
 )
 def test_blocked_by_の相手がマージ済みで確かめだけ残る_Issue_なら待たない(

@@ -16,6 +16,7 @@ from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import observe, plan, shape, status
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.pause import PAUSE
+from ndf.domains.queue.scope import ALL
 from ndf import process_start
 from ndf.domains.run import flow, record, report
 
@@ -175,3 +176,14 @@ def test_キューの_Issue_が閉じたら次のサイクルでキューから�
     observe.observe_repo(world, MAIN, entry, None)
     assert entry["queue"] == [2]
     assert [f["issue"] for f in entry["facts"]] == [2]
+
+
+def test_設計の承認を待つ相手を_blocked_by_に持つ_Issue_は_waits_に相手の番号を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """設計の承認を待つ相手は確かめ待ちとみなさず（`judge_materials.blocked_issues`）、待つ Issue の理由に相手を出す（#6779）。"""
+    approval = {"repo": "o/r", "number": 1686}
+    facts = [{"issue": 1706, "title": "題", "closed": False, "blocked_by": [approval]}]
+    item = _items(tmp_path, monkeypatch, blocked=[1706], authors=ALL, **{shape.FACTS: facts})["items"][0]
+    assert (item["name"], item["result"]) == ("#1706", "blocked")
+    assert item["waits"] == [{"kind": "blocked_by", "issues": [approval]}]
