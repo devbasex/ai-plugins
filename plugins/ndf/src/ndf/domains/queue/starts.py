@@ -119,21 +119,10 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     out += [(main, number, GIVE_SLOT) for main, entry in ready.items() for number in _slot_wanted(entry)][: max(free, 0)]
     given = len(out)
     free -= given
-    resumed_verify = {main: [] for main in ready}  # この周に起動する ndf verify の続き（環境の parallel に数える）
+    resumed_verify: dict[str, list[int]] = {}  # この周に起動する ndf verify の続き（環境の parallel に数える）
     for main, entry in ready.items():
-        resumed = _resumed_starts(entry, free)
-        out += [(main, number, kind) for number, kind in resumed]
-        free -= len(resumed)
-        kind = _release_start(entry)
-        if kind is not None and not world.releasing(main):
-            out.append((main, 0, kind))
-        if free > 0 and not entry["leaving"] and stocktake.startable(main, entry, world):  # 棚卸しも 1 本と数え、空きを待つ（#6439）
-            out.append((main, 0, stocktake.KIND))
-            free -= 1
-        if free > 0 and not entry["leaving"]:  # 待ち終わった ndf verify の続きは、新しい Issue より先に取る（#6386）
-            verified = resumed_verify[main] = verify_cycle.resumes(entry, free)
-            out += [(main, number, verify_cycle.KIND) for number in verified]
-            free -= len(verified)
+        starts, resumed_verify[main], free = _continued_starts(main, entry, world, free)
+        out += starts
     free = min(free, limit + free - (ci_waiting(state) - given))  # 流している数とマージを待つ数の合計は、上限の 2 倍まで（#6641）
     roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK)}  # 空きが下限を下回ったリポジトリは新しく始めない（#6751）
     queued = _queued_starts(state, world, roomy, free, resumed_verify)
@@ -143,6 +132,24 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             queued.append((main, 0, discover.KIND))
             free -= 1
     return out + queued
+
+
+def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: int) -> tuple[list[tuple[str, int, str]], list[int], int]:
+    """リポジトリ 1 つの、キューより先に起動するもの（続き・版上げ・棚卸し・待ち終わった `ndf verify` の続き）と、そのうちの
+    `ndf verify` の続きと、残った空き。版上げは空きを使わない。"""
+    resumed = _resumed_starts(entry, free)
+    out = [(main, number, kind) for number, kind in resumed]
+    free -= len(resumed)
+    kind = _release_start(entry)
+    if kind is not None and not world.releasing(main):
+        out.append((main, 0, kind))
+    if free > 0 and not entry["leaving"] and stocktake.startable(main, entry, world):  # 棚卸しも 1 本と数え、空きを待つ（#6439）
+        out.append((main, 0, stocktake.KIND))
+        free -= 1
+    # 待ち終わった ndf verify の続きは、新しい Issue より先に取る（#6386）
+    verified = verify_cycle.resumes(entry, free) if free > 0 and not entry["leaving"] else []
+    out += [(main, number, verify_cycle.KIND) for number in verified]
+    return out, verified, free - len(verified)
 
 
 def _slot_wanted(entry: Mapping[str, Any]) -> list[int]:

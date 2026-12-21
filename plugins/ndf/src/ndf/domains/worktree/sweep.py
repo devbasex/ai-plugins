@@ -176,6 +176,19 @@ def _drop_review_logs(main_dir: Path, hub: PullReader, rec: merged.Record) -> No
             rec.add(CROSS_LOGS, folders[number].name, outcomes.REMOVED, f"PR #{number} が閉じた")
 
 
+def _branch_pulls(
+    main: Git, main_dir: Path, hub: PullReader, cwd: Path, remote: str, closed: Optional[Callable[[Iterable[int]], set[int]]]
+) -> list[tuple[str, list[Pull], bool]]:
+    """見るブランチ（`_protected` を除く）ごとの、head の PR（ほかのリポジトリからのものを除く）と、PR の無い `ndf run` のブランチの
+    Issue が閉じているか。"""
+    skip = _protected(main, main_dir, cwd, remote)
+    names = [b for b in main.run("for-each-ref", "--format=%(refname:short)", "refs/heads").split() if b not in skip]
+    found = hub.pulls_by_head(names) if names else {}
+    bare = [n for b in names if not found[b] and (n := issue_of(b)) is not None]
+    shut = (closed or closed_on_github(hub))(bare) if bare else set()
+    return [(b, [p for p in found[b] if not p.cross_repository], issue_of(b) in shut) for b in names]
+
+
 def sweep(
     main_dir: Path,
     hub: PullReader,
@@ -193,15 +206,9 @@ def sweep(
     remote, strategy, rec = main.remote(), strategy_or_none(main_dir), merged.Record()
     with mainlock.held(main):
         main.run("worktree", "prune")  # 保存先の消えた worktree を先に片付ける（外す対象に数えない）
-        skip = _protected(main, main_dir, cwd if cwd is not None else main_dir, remote)
-        names = [b for b in main.run("for-each-ref", "--format=%(refname:short)", "refs/heads").split() if b not in skip]
-        found = hub.pulls_by_head(names) if names else {}
-        bare = [n for b in names if not found[b] and (n := issue_of(b)) is not None]
-        shut = (closed or closed_on_github(hub))(bare) if bare else set()
-        for branch in names:
-            pulls = [p for p in found[branch] if not p.cross_repository]
+        for branch, pulls, issue_closed in _branch_pulls(main, main_dir, hub, cwd if cwd is not None else main_dir, remote, closed):
             states = [sweep_decide.PullState(p.state, p.merged, p.closed_at) for p in pulls]
-            verdict = sweep_decide.verdict(states, when, issue_of(branch) in shut)
+            verdict = sweep_decide.verdict(states, when, issue_closed)
             if verdict not in sweep_decide.REMOVES or in_use(branch):
                 continue
             keep = merged.keep_reason(main, main_dir, branch, strategy, remote) if strategy is not None else None
