@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ndf.adapters.git import MERGE_HEAD, Git
@@ -34,6 +35,7 @@ from ndf.domains.run import (
     record,
     refactoring,
     regenerate,
+    remeasure,
     reviews,
     room,
     start_conditions,
@@ -199,7 +201,7 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if written:
         # その Issue 自身を待つ `after:` の行は揃わないので、着手の条件に書かずに残りの作業にする（#6670）
         code = answer.unmet_code or start_conditions.waits_on_self(answer.unmet, job.outside.repo, job.number)
-        left = {"unmet": list(answer.unmet), leftover.CODE: code, leftover.CONDITIONS: conditions}
+        left = {"unmet": remeasure.kept_unmet(body, answer.unmet), leftover.CODE: code, leftover.CONDITIONS: conditions}
         job.save(title=answer.title, summary=answer.summary, feedback=None, **left)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
@@ -562,7 +564,10 @@ def clean_up(job: Job, own_tree: bool = True) -> None:
 
 
 def _wait_on(job: Job, unmet: list[str]) -> None:
-    """残りの確かめ `unmet` を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。書けなければ知らせて続ける。"""
+    """残りの確かめ `unmet` を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。書けなければ知らせて続ける。
+    改善の測り直しの行には、今日から数えた日付を書く（リリースでまとめへ移すときに数え直す。#6713）。"""
+    today = datetime.now(timezone.utc).date()
+    unmet = [remeasure.dated(u, today) for u in unmet]
     call_or_say(job, "満たしていない受け入れ条件を本文の着手の条件に書けない", lambda: job.outside.wait_on(job.number, unmet))
 
 

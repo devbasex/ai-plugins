@@ -25,6 +25,7 @@ from typing import Any
 
 from ndf import identity
 from ndf.core import settings
+from ndf.domains.run import remeasure
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, ENVIRONMENTS_KEY, section_text
 
 # 確かめを流すかの設定（偽なら確かめのサイクルは何もせず、`check:` の行は人の作業待ちに残る。#6624）
@@ -103,8 +104,8 @@ def settle_sort(row: Mapping[str, Any], answer: Mapping[str, Any], environments:
     sort, reason = answer["sort"], str(answer["reason"]).strip()
     if sort not in SORTS:
         sort, reason = PEOPLE, f"知らない仕分け {sort!r} を返したので、人にしかできない行として残す"
-    if sort == DIFFICULT and not reason:
-        sort = VERIFIABLE
+    if (sort == DIFFICULT and not reason) or (sort in (DIFFICULT, WORK) and remeasure.is_remeasure(str(row["text"]))):
+        sort = VERIFIABLE  # 測り直しは日が来てから渡すので、長く待つ確かめでも作業でもない（#6713）
     if sort == VERIFIABLE and row["environment"] not in environments:
         sort, reason = LACKING, f"環境 {row['environment']} が設定（{ENVIRONMENTS_KEY}）に無い"
     watch = {k: list(answer[k]) if sort == DIFFICULT and k in answer else [] for k in ("watch", "watch_failed")}

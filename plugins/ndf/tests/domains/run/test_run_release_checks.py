@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
 from ndf.domains.queue import start_waits, verify_plan
-from ndf.domains.run import release_checks, start_conditions
+from ndf.domains.run import release_checks, remeasure, start_conditions
 
 WAITING = {"nodes": [{"name": start_conditions.LABEL}]}
 GATE = "is:pr is:merged head:release/v1.2.4"
@@ -170,3 +171,18 @@ def test_check_rows_of_the_summary_wait_for_the_release_merge() -> None:
     for c in row["awaiting"]:
         c["met"] = c["met"] or c["kind"] == start_conditions.COUNT
     assert [r["environment"] for r in verify_plan.checkable_rows([row])] == ["device"]
+
+
+def test_測り直しの行はまとめで日付を外し_リリースの日から数え直し_もう一度実行しても動かない() -> None:
+    row = remeasure.row_text({"environment": "pc", "metric": "起動の秒", "value": "4 秒"}, 14)
+    hub = Hub()
+    hub.add(3, _conditions(f"- {remeasure.dated(row, date(2020, 1, 1))}"))  # マージの日から数えた日付
+    _gathered(hub)
+    assert f"- {row}（#3・PR #5）" in _summary(hub)["body"]
+    release_checks.move_on_release(hub, "1.2.4")
+    released = _summary(hub)["body"]
+    assert remeasure.undated(row) not in released and "2020-01-15" not in released
+    rows = [c for c in start_conditions.read_conditions(released) if c["kind"] == start_conditions.CHECK]
+    assert len(rows) == 1 and remeasure.undated(rows[0]["text"]) == f"{row}（#3・PR #5）" != rows[0]["text"]
+    release_checks.move_on_release(hub, "1.2.4")
+    assert _summary(hub)["body"] == released

@@ -9,6 +9,7 @@
   今のまとめへ移し、前のまとめを閉じる（古いバージョンの確認を積まない）。どちらも閉じた Issue は飛ばすので、何度実行しても 1 回と同じ
 - まとめの Issue はほかの条件待ちの Issue と同じく `ndf supervisor` が読む。`check:` の行は `ndf verify` が確かめ、通らなかった行は
   不具合として起票して行の文（元の Issue と PR を含む）から指す。揃ったら `ndf run` へ流さずに閉じる（`MARK`。`queue.start_waits.verified`）
+- 改善の測り直しの行（`run.remeasure`）は、まとめへ移すときに日付を外し、リリースの後にその日から数えた日付を書く（#6713）
 
 版上げを持たないリポジトリ（版上げの PR を作らない設定）では何もしない。そこでのまとめ方は決めていない。
 """
@@ -17,13 +18,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import github
 from ndf.adapters.github_pulls import issue_link
 from ndf.domains.backlog import issues_gh
-from ndf.domains.run import start_conditions
+from ndf.domains.run import remeasure, start_conditions
 from ndf.domains.run.start_conditions import CHECK, HEADING, HUMAN
 
 _NAMESPACE = identity.FIXED_WORDS["workflow_namespace"]
@@ -90,7 +92,8 @@ def _by_environment(rows: Iterable[tuple[dict[str, Any], str]]) -> list[str]:
 
 def summary_body(version: str, gate: str, origins: Sequence[Origin]) -> str:
     """まとめの Issue の本文。`gate` は版上げの PR のマージを待つ検索（`count:` の行の検索）。"""
-    rows = _by_environment((row, f"- {row['text']}{_ROW_ORIGIN.format(issue=o.issue, pr=o.pr)}") for o in origins for row in o.rows)
+    texts = ((row, remeasure.undated(row["text"]), o) for o in origins for row in o.rows)
+    rows = _by_environment((row, f"- {text}{_ROW_ORIGIN.format(issue=o.issue, pr=o.pr)}") for row, text, o in texts)
     listed = "".join(f"- #{o.issue}（PR #{o.pr}）\n" for o in origins)
     return (
         f"{MARK}\nv{version} に含まれる PR の、残っている確認をまとめた。元の Issue はリリース（版上げの PR のマージ）と同時に閉じる。"
@@ -154,6 +157,14 @@ def gather_into(hub: github.GitHub, version: str, gate: str, pulls: Mapping[int,
     return issues_gh.create_issue(hub, title_of(version), summary_body(version, gate, origins), [start_conditions.LABEL, LABEL])
 
 
+def _dated_body(body: str) -> str:
+    """まとめの Issue の本文 `body` の、日付の決まっていない改善の測り直しの行に、今日（リリースの日）から数えた日付を書いた本文（#6713）。"""
+    today = datetime.now(timezone.utc).date()
+    for c in start_conditions.read_conditions(body):
+        body = body.replace(f"- {c['text']}", f"- {remeasure.dated(c['text'], today)}")
+    return body
+
+
 def move_on_release(hub: github.GitHub, version: str) -> Optional[int]:
     """リリースした `version` のまとめの Issue へ確認を移す: 元の Issue を閉じ、前のバージョンのまとめの残りを移して前のまとめを閉じる。
     まとめの Issue の番号を返す（無ければ何もせず None）。"""
@@ -168,11 +179,13 @@ def move_on_release(hub: github.GitHub, version: str) -> Optional[int]:
             issues_gh.close_with_comment(hub, origin, note)
     if found["state"] != "open":  # 確認が済んで閉じたまとめへは移さない（移した行が読まれずに残る）
         return number
+    if _dated_body(found["body"]) != found["body"]:
+        issues_gh.patch_issue(hub, number, {"body": _dated_body(hub.issue_body(number).body)})
     for old in (r for r in rows if r["state"] == "open" and int(r["number"]) != number):
         moved = [c["text"] for c in start_conditions.read_conditions(old["body"]) if not c["checked"] and c["kind"] in CONFIRMS]
         if moved:
             body = hub.issue_body(number).body
-            issues_gh.patch_issue(hub, number, {"body": carried(body, moved)})
+            issues_gh.patch_issue(hub, number, {"body": _dated_body(carried(body, moved))})
         issues_gh.close_with_comment(hub, int(old["number"]), f"残っていた確認は #{number}（{title_of(version)}）へ移した。")
     return number
 
