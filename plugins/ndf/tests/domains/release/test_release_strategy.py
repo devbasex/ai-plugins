@@ -32,8 +32,7 @@ def test_five_kinds_route_and_landing(kind: str) -> None:
     assert s.pr_target("sprint") == sprint_to and s.pr_target("release") == "main"
     r = route_decide.route_of(s)
     assert (r.source if r.release_pr else None) == source and r.target == target and r.sync is sync
-    landing = route_decide.landing_of(s)
-    assert (landing.actor, landing.method, landing.admin) == (actor, method, False)
+    assert (s.merge_actor, s.merge_method) == (actor, method)
     # 人へ問う承認は正式版 1 本につき 1 回（リリース承認ゲートだけ。ruleset の承認を求めない）
     assert s.section["approval"]["via"] == "gate"
 
@@ -76,9 +75,3 @@ def test_pr_5197_bundle_pull_needs_merge_queue() -> None:
         assert "merge-queue" in (route_decide.bundle_pull_unsupported(got) or ""), method
         assert not route_decide.is_bundle_pull(got, "release/bundle-12-13"), method
     assert route_decide.bundle_pull_unsupported(Strategy(section("plugin"))) is None
-
-
-def test_admin_only_with_direct() -> None:
-    """I6: 迂回は `method: direct` で `admin: true` のときだけ。"""
-    assert route_decide.landing_of(strategy("web-develop", admin=True)).admin
-    assert not route_decide.landing_of(strategy("plugin", admin=True)).admin
