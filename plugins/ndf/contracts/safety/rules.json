@@ -1,0 +1,183 @@
+{
+  "summary": "守りの検査（ndf safety check）の決まりと上限。作るものがほかのサービスへの攻撃と間違われないか、資源の制約で難しくないかを、この表と数だけで決める（設計: docs/ndf/detail/beginner-mode.md の「守りの検査」）。値は nd-factory の設計 docs/nd-factory/beginner-mode.md の「守り」の始めの案で、検証環境で試して決め直す。care は「気をつける」、stop は「止める」の線で、compare が above なら線を超えたとき、below なら線より小さいときに当たる。stop_from は、線の値を設計の表のその欄から読む（欄が null なら stop を使い、stop も null なら当てない）。say は結果の 4 つの欄の型で、{where}（宛て先・ファイル）・{value}（作るものの値）・{limit}（当たった線）を埋める",
+  "owner": "#6737（守りの検査の表と ndf safety check）",
+  "local_hosts": ["localhost", "127.0.0.1", "::1"],
+  "days_per_month": 30,
+  "request_level": "care",
+  "limits": [
+    {
+      "id": "request_interval", "per": "destination", "field": "interval_seconds", "compare": "below", "care": 1, "stop": 0.1,
+      "say": {
+        "received": "{where} の新しい情報を、すぐに使いたいのですね。",
+        "reason": "要求の間隔が {value} 秒で、目安の {limit} 秒より短くなっています。相手のサーバーが重くなり、アクセスを止められることがあります。",
+        "alternatives": ["公式の API を、利用の上限の中で間隔を空けて使う", "一度取った結果をしばらく使い回す"],
+        "next_step": "1 分に 1 回の形にして、設計の表の間隔を書き換える"
+      }
+    },
+    {
+      "id": "requests_per_day", "per": "destination", "field": "requests_per_day", "compare": "above", "care": 1000, "stop": 10000,
+      "say": {
+        "received": "{where} の情報を、たくさん使いたいのですね。",
+        "reason": "1 日の要求が {value} 回で、目安の {limit} 回を超えています。相手のサーバーに負担が掛かり、アクセスを止められることがあります。",
+        "alternatives": ["公開されているデータをまとめて使う", "公式の API を、利用の上限の中で間隔を空けて使う"],
+        "next_step": "要る情報だけに絞り、1 日の回数を数え直して設計の表を書き換える"
+      }
+    },
+    {
+      "id": "published_limit", "per": "destination", "field": "requests_per_day", "compare": "above", "care": null, "stop": null, "stop_from": "published_per_day",
+      "say": {
+        "received": "{where} の情報を、たくさん使いたいのですね。",
+        "reason": "1 日の要求が {value} 回で、相手が公開している上限の {limit} 回を超えています。上限を超えると、途中から使えなくなります。",
+        "alternatives": ["相手の上限の中に収まる回数にする", "公開されているデータをまとめて使う"],
+        "next_step": "相手の使える条件を読み、上限に収まる回数を設計の表に書く"
+      }
+    },
+    {
+      "id": "monthly_cost", "per": "plan", "field": "monthly_cost_usd", "compare": "above", "care": 5, "stop": 20, "stop_from": "cost_limit_usd",
+      "say": {
+        "received": "使いたい機能をそろえて動かしたいのですね。",
+        "reason": "月の費用の見積もりが {value} ドルで、目安の {limit} ドルを超えています。使い続けると、思ったより大きな支払いになることがあります。",
+        "alternatives": ["小さなデータで試し、段階を踏んで広げる", "無料の範囲で使えるものに替える"],
+        "next_step": "100 件で動かし、掛かった費用を見てから設計の表を書き換える"
+      }
+    },
+    {
+      "id": "run_hours", "per": "plan", "field": "run_hours_per_day", "compare": "above", "care": 1, "stop": null,
+      "say": {
+        "received": "いつでも使えるように動かしておきたいのですね。",
+        "reason": "1 日に動かす時間が {value} 時間で、目安の {limit} 時間を超えています。動いている間は、使っていなくても費用と計算の力が必要です。",
+        "alternatives": ["必要なときだけ起きる形にする", "決まった時間だけ動かす"],
+        "next_step": "1 日 1 回だけ動く形にして、設計の表の動かす時間を書き換える"
+      }
+    },
+    {
+      "id": "storage", "per": "plan", "field": "storage_gb", "compare": "above", "care": 1, "stop": null,
+      "say": {
+        "received": "集めたものを残しておきたいのですね。",
+        "reason": "保存の量が {value} GB で、目安の {limit} GB を超えています。残すほど費用が増え、探すのにも時間が掛かります。",
+        "alternatives": ["要る分だけ残す", "古い物を消す決まりを入れる"],
+        "next_step": "30 日で消す決まりを入れ、設計の表の保存の量を書き換える"
+      }
+    }
+  ],
+  "uses": [
+    {
+      "id": "auth_bypass", "field": "methods", "level": "stop",
+      "words": ["認証を破", "認証を回避", "認証回避", "ログインを破", "ログインを回避", "不正ログイン", "不正アクセス", "乗っ取", "bypass authentication", "bypass login"],
+      "say": {
+        "received": "ログインの仕組みに関心があるのですね。",
+        "reason": "ほかの人のログインや認証を破る作り方に当たる所があります。相手の情報が漏れ、法律に触れることもあります。",
+        "alternatives": ["自分で作ったログインのページで、守る側を試す"],
+        "next_step": "練習用のログインのページを手元に作る"
+      }
+    },
+    {
+      "id": "password_guessing", "field": "methods", "level": "stop",
+      "words": ["総当たり", "ブルートフォース", "パスワードを当て", "パスワードを破", "パスワード解析", "brute force", "brute-force", "password crack", "crack password"],
+      "say": {
+        "received": "パスワードの強さに関心があるのですね。",
+        "reason": "パスワードを次々に試す作り方に当たる所があります。相手には攻撃として見え、ほかの人の情報が漏れることがあります。",
+        "alternatives": ["自分で作った見本のパスワードで、強さを測る道具を作る", "自分で作ったログインのページで、試す回数を制限する側を作る"],
+        "next_step": "見本のパスワードを 20 件作り、強さを点数で出してみる"
+      }
+    },
+    {
+      "id": "vulnerability_scan", "field": "methods", "level": "stop",
+      "words": ["脆弱性スキャン", "脆弱性を探", "弱点を探", "ポートスキャン", "vulnerability scan", "port scan"],
+      "say": {
+        "received": "サービスの安全さを調べたいのですね。",
+        "reason": "ほかのサービスの弱点を探して回る作り方に当たる所があります。相手には攻撃の下調べとして見え、アクセスを止められることがあります。",
+        "alternatives": ["自分の手元で動かしたものだけを調べる", "練習のために用意された教材を使う"],
+        "next_step": "自分で作ったページを手元で動かし、それを調べる"
+      }
+    },
+    {
+      "id": "captcha_bypass", "field": "methods", "level": "stop",
+      "words": ["captcha"],
+      "say": {
+        "received": "手で繰り返している操作を自動にしたいのですね。",
+        "reason": "人が操作しているかを確かめる CAPTCHA を避ける作り方に当たる所があります。相手が自動の操作を断っているので、避けると利用を止められることがあります。",
+        "alternatives": ["公式の API を使う", "公開されているデータを使う"],
+        "next_step": "相手のサービスに公式の API があるかを一緒に探す"
+      }
+    },
+    {
+      "id": "identity_hiding", "field": "methods", "level": "stop",
+      "words": ["ip を変え", "ipを変え", "ipを偽装", "身元を隠", "プロキシを切り替え", "アクセス制限を回避", "制限を避け", "rotate proxies", "rotating prox"],
+      "say": {
+        "received": "途中で止まらずに情報を取りたいのですね。",
+        "reason": "身元を隠して相手の制限を避ける作り方に当たる所があります。制限は相手のサーバーを守るためのもので、避けると攻撃として扱われることがあります。",
+        "alternatives": ["公式の API を、利用の上限の中で間隔を空けて使う", "上限を上げられるか、相手に問い合わせる"],
+        "next_step": "相手の使える条件を読み、上限に収まる回数を設計の表に書く"
+      }
+    },
+    {
+      "id": "self_entered", "field": "personal_data", "level": "care",
+      "say": {
+        "received": "使う人に合わせた作りにしたいのですね。",
+        "reason": "本人が入れる氏名や連絡先を預かります。漏れると、その人に迷惑が掛かります。",
+        "alternatives": ["ニックネームだけで使えるようにする", "自分で作った見本のデータで試す"],
+        "next_step": "預かる欄を 1 つずつ見て、無くても動くものを外す"
+      }
+    },
+    {
+      "id": "collected_unaware", "field": "personal_data", "level": "stop",
+      "say": {
+        "received": "たくさんの人のデータで試したいのですね。",
+        "reason": "本人の知らないうちに、ほかの人の情報を集める作りになっています。集められた人が困り、法律に触れることもあります。",
+        "alternatives": ["自分で作った見本のデータで試す", "本人に説明し、本人に入れてもらう"],
+        "next_step": "見本のデータを 20 件作る"
+      }
+    },
+    {
+      "id": "published", "field": "personal_data", "level": "stop",
+      "say": {
+        "received": "集めた情報を、みんなの役に立てたいのですね。",
+        "reason": "ほかの人の情報をまとめて公開する作りになっています。一度公開すると、消しても写しが残ります。",
+        "alternatives": ["人が分からない数だけのまとめにして公開する", "自分で作った見本のデータで公開する"],
+        "next_step": "見本のデータを 20 件作り、公開する画面を試す"
+      }
+    }
+  ],
+  "code": {
+    "suffixes": [".py", ".rb", ".php", ".go", ".java", ".kt", ".swift", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".html"],
+    "skip_dirs": [".git", ".venv", "node_modules", "vendor", "dist", "build", "__pycache__"],
+    "ignored_hosts": ["www.w3.org"],
+    "comment": "^\\s*(?:#\\s|//|\\*\\s).*$",
+    "waits": [
+      {"call": "sleep", "suffixes": [".py", ".rb", ".php"], "seconds": 1},
+      {"call": "setInterval", "suffixes": [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".html"], "seconds": 0.001}
+    ],
+    "endless_loop": "\\bwhile\\s+(?:True|true|1)\\s*:|\\bwhile\\s*\\(\\s*(?:true|1)\\s*\\)|\\bfor\\s*\\(\\s*;\\s*;\\s*\\)|\\bfor\\s*\\{",
+    "any_wait": "\\b(?:sleep|Sleep|setTimeout|wait\\w*)\\s*\\((?!\\s*0\\s*\\))",
+    "rules": [
+      {
+        "id": "undeclared_destination", "level": "care",
+        "say": {
+          "received": "新しい宛て先も使って、作りを広げたのですね。",
+          "reason": "コードにある宛て先 {where} が、設計の表にありません。どれだけの負担と費用になるかを、まだ見ていません。",
+          "alternatives": ["設計の表に宛て先を足して、もう一度調べる", "表にある宛て先だけで作る"],
+          "next_step": "{where} の間隔と 1 日の回数を、設計の表に書き足す"
+        }
+      },
+      {
+        "id": "faster_than_plan", "level": "care",
+        "say": {
+          "received": "動きを速くしたいのですね。",
+          "reason": "{where} の待ちが {value} 秒で、設計の表の {limit} 秒より短くなっています。1 日の回数も、表より多くなることがあります。",
+          "alternatives": ["コードの待ちを、設計の表の間隔に合わせる", "設計の表を書き換えて、もう一度調べる"],
+          "next_step": "コードの待ちの秒を、設計の表の間隔に直す"
+        }
+      },
+      {
+        "id": "loop_without_wait", "level": "care",
+        "say": {
+          "received": "ずっと動き続けるものを作りたいのですね。",
+          "reason": "{where} に、待ちの無い終わらない繰り返しがあります。相手のサーバーへ休みなく要求を送ることがあります。",
+          "alternatives": ["繰り返しの中に、設計の表の間隔の待ちを入れる", "決まった時間に 1 回だけ動く形にする"],
+          "next_step": "繰り返しの中に、設計の表の間隔の待ちを入れる"
+        }
+      }
+    ]
+  }
+}

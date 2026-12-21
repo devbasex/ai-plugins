@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/safety.args.schema.json",
+  "title": "ndf safety の引数",
+  "description": "ndf safety が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "check build",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--plan": {
+          "type": "string",
+          "description": "設計の表の JSON（形は contracts/schemas/safety-plan.schema.json）"
+        },
+        "--source": {
+          "type": "string",
+          "description": "調べるコードのファイルかディレクトリ"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "フラグを読むリポジトリの中の位置（既定は今の位置）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--plan",
+        "--source"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "check design",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--plan": {
+          "type": "string",
+          "description": "設計の表の JSON（形は contracts/schemas/safety-plan.schema.json）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "フラグを読むリポジトリの中の位置（既定は今の位置）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--plan"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "check request",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "リクエストの文のファイル"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "フラグを読むリポジトリの中の位置（既定は今の位置）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--file"
+      ]
+    }
+  ]
+}

@@ -64,7 +64,7 @@ SCOPE_LABELS = dict(
 MERGE_LABELS = dict(
     zip(
         contracts.schema_enum(SETTINGS_RESULT, f"{KEY_RULES}/merge"),
-        ("上書き", "下のキーごとに重ねる（`deep`）", "小さい方", "大きい方"),
+        ("上書き", "下のキーごとに重ねる（`deep`）", "小さい方", "大きい方", "所有PC を優先"),
         strict=True,
     )
 )
@@ -73,6 +73,8 @@ APPLIES_LABELS = dict(
 )
 # 保存先の表の id がこれの設定（`settings.json`）だけは、キーの名前にファイルの名前を付けない（`ndf settings` と同じ）
 SHARED_SETTINGS = "scoped-settings"
+# 既定をマシンごとに決めるキー（`default_from` の表が `machine-capacity`）の既定として、ページに出す語
+MACHINE_DEFAULT = "マシンの CPU とメモリから決まる"
 # ページの名前 → 見出し
 PAGES = {
     "index.md": "設定と入出力の規約",
@@ -421,6 +423,8 @@ def _default_text(node: dict[str, Any], rules: dict[str, Any], at: tuple[str, ..
     if "default_from" not in rules:
         return _value(node["default"] if "default" in node else None)
     table, _, pointer = str(rules["default_from"]).replace("{parent}", at[-2] if len(at) > 1 else "").partition("#")
+    if table == "machine-capacity":
+        return MACHINE_DEFAULT
     files = [root / f"{table}.json"] if (root / f"{table}.json").is_file() else sorted((root / table).glob("*.json"))
     for path in files:
         value: Any = json.loads(path.read_text(encoding="utf-8"))

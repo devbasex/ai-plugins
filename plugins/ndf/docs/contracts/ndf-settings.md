@@ -238,18 +238,27 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 ## `.ndf/resources.json`（resources）
 
-worktree・チーム・内部（予告なく変えてよい）・[resources.schema.json](../../contracts/schemas/ndf-settings/resources.schema.json)。読む工程: `ndf run`（AI と検査の工程がテストか静的解析を打つとき）・`ndf test-slot`（コマンドをスロットの下で走らせるとき）
+メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[resources.schema.json](../../contracts/schemas/ndf-settings/resources.schema.json)。読む工程: `ndf test-slot・ndf run`（テストを流す前に、順番とメモリの空きを待つとき）・`AI の CLI の起動`（同時に動かす AI の数とメモリの下限を決めるとき）・`ndf run・ndf test-slot`（AI と検査の工程が静的解析を打つとき（lint_slots は作業場所から根へ向かって見つかる .ndf/ から読む））
 
-同じマシンで同時に流すテストと静的解析（型検査と lint）の本数。`ndf run` の AI が打つものと検査の工程が打つものを、同じ上限で数える
+同じマシンで同時に流すテストと静的解析（型検査と lint）の本数と、空きを待つ条件。`ndf run` の AI が打つものと検査の工程が打つものを、同じ上限で数える。マシンの性能で決まる値なので、テストの値は所有PC に書いた値がリポジトリの値より優先する
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ静的解析を待たせない |
-| `test_slots` | object | — | — | 任意 | テスト（`.ndf/project.json` の `test.suites` のうち `kind` が `lint` でない suite）の同時の本数・メモリの下限・待ちの上限。書かなければマシンの CPU とメモリから決める |
+| `test_slots`（メインディレクトリから読む） | object | — | — | 任意 | テストを流す前に、ほかのテストが終わるのとメモリの空きを待つ決まり |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン。書かなくてよい |
 
-例: `{"test_slots": {"max_runs": 1}, "lint_slots": {"max_runs": 1, "suites": ["typecheck"]}}`
+例: `{"test_slots": {"max_runs": 2, "scoped": true}, "lint_slots": {"max_runs": 1, "suites": ["typecheck"]}}`
+
+スコープを持つキー（注釈 `x-ndf`）:
+
+| キー | 既定 | 置けるスコープ | 重ね方 | 効く時点 | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `resources.test_slots.max_runs`（本） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | このマシンで同時に流すテストの本数。超えた分は、前のテストが終わるまで待つ。AI の起動も同じスロットで数えるので、減らすと同時に動かせる AI の数も減る |
+| `resources.test_slots.scoped` | `false` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 一部のファイルだけに絞った軽いテストも、順番を待たせるか。false なら、全体テストなど重いテストだけを待たせる |
+| `resources.test_slots.memory_floor_mib`（MiB） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 残しておくメモリの量。使えるメモリがこれを下回る間は、新しいテストと AI の起動を待たせ、流れているテストを止めることもある |
+| `resources.test_slots.wait_limit_seconds`（秒） | `1800` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | テストの順番とメモリの空きを待つ時間の上限。超えたら、テストを流さずに諦める |
 
 ## `.ndf/review.json`（review）
 
@@ -289,7 +298,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
@@ -342,6 +351,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `organizer.commands` | `{}` | ユーザー・所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトと画面に固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える |
 | `beginner.stage` | — | ユーザー・所有PC・個人設定・起動ごと | 小さい方 | 次の起動から | 人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない |
 | `features.issue_discovery` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
+| `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
 - `<plain_step>` は `run.steps` の `check`・`verify`・`merge`
