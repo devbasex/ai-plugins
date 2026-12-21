@@ -37,6 +37,9 @@ ORIGINS = "## 元の Issue"
 CONFIRMS = (CHECK, HUMAN)
 _REFS = re.compile(r"^Refs\s+#([1-9][0-9]*)\s*$", re.MULTILINE)
 _ORIGIN = re.compile(r"^\s*[-*]\s+#([1-9][0-9]*)")
+# まとめの確認の行の末尾に添える元の Issue と PR（`summary_body` が書き、`row_origins` が読む）
+_ROW_ORIGIN = "（#{issue}・PR #{pr}）"
+_ROW_ORIGIN_READ = re.compile(r"（#([1-9][0-9]*)・PR #[1-9][0-9]*）$")
 
 
 class Origin(NamedTuple):
@@ -87,7 +90,7 @@ def _by_environment(rows: Iterable[tuple[dict[str, Any], str]]) -> list[str]:
 
 def summary_body(version: str, gate: str, origins: Sequence[Origin]) -> str:
     """まとめの Issue の本文。`gate` は版上げの PR のマージを待つ検索（`count:` の行の検索）。"""
-    rows = _by_environment((row, f"- {row['text']}（#{o.issue}・PR #{o.pr}）") for o in origins for row in o.rows)
+    rows = _by_environment((row, f"- {row['text']}{_ROW_ORIGIN.format(issue=o.issue, pr=o.pr)}") for o in origins for row in o.rows)
     listed = "".join(f"- #{o.issue}（PR #{o.pr}）\n" for o in origins)
     return (
         f"{MARK}\nv{version} に含まれる PR の、残っている確認をまとめた。元の Issue はリリース（版上げの PR のマージ）と同時に閉じる。"
@@ -101,6 +104,11 @@ def origin_numbers(body: Optional[str]) -> list[int]:
     section = start_conditions.section_text(body, ORIGINS)
     lines = [] if section is None else section.splitlines()
     return [int(m[1]) for m in map(_ORIGIN.match, lines) if m is not None]
+
+
+def row_origins(texts: Iterable[str]) -> list[int]:
+    """まとめの確認の行の文 `texts` の末尾が指す元の Issue の番号（重ねず、小さい順）。前のまとめから移した行の元の Issue も含む（#6720）。"""
+    return sorted({int(m[1]) for m in map(_ROW_ORIGIN_READ.search, texts) if m is not None})
 
 
 def carried(body: str, moved: Sequence[str]) -> str:

@@ -16,7 +16,8 @@
 残りにコードの作業がある `partial` で終わり、まだ流し直していない Issue は、終わったでなく続きがある（`continues`。reason は残りの件数）として出す（#6608）。
 計画が起票した確かめの Issue も待機中（`queued`）として `position` 付きで出し、同じ環境の確かめが `parallel` に達して始められなければ、
 `waits` に環境の待ち（`environment`）を出す（#6624）。
-確かめの Issue の項目は、待機中・流している間・待つステップのどれでも、確かめる元の Issue の番号（`verifies`）と環境の名前（`environment`）を持つ（#6667）。"""
+確かめの Issue の項目は、待機中・流している間・待つステップのどれでも、確かめる元の Issue の番号（`verifies`）と環境の名前（`environment`）を持つ（#6667）。
+バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。"""
 
 from __future__ import annotations
 
@@ -284,7 +285,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str]) -> list[
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
     for item in items:
         item["title"] = titles.get(item["name"])
-        if (origin := targets.get(item["name"])) is not None:  # 確かめの Issue: 確かめる元の Issue と環境（#6667）
+        if (origin := targets.get(item["name"])) is not None:  # 確認の Issue: 確かめる元の Issue と環境（#6667・#6720）
             item.update(origin)
         for results, key, found in extras:  # 後の行が前の行の値を上書きする
             if item["result"] in results and item["name"] in found:

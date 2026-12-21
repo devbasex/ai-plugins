@@ -108,8 +108,8 @@
               }
             }
           },
-          "verifies": {"type": "array", "items": {"type": "integer"}, "description": "--status の確かめの Issue（計画が起票した ndf: verify。待機中・流している間・待つステップ）: 確かめる元の Issue の番号（重ねず、小さい順）。普通の Issue には無い（#6667）"},
-          "environment": {"type": "string", "description": "--status の確かめの Issue: 確かめる環境の名前（verify.environments。#6667）"},
+          "verifies": {"type": "array", "items": {"type": "integer"}, "description": "--status の確かめの Issue（計画が起票した ndf: verify。待機中・流している間・待つステップ）: 確かめる元の Issue の番号（重ねず、小さい順）。バージョンの確認のまとめ（ndf: release-checks）: 確認がまだ残る元の Issue の番号。普通の Issue には無い（#6667・#6720）"},
+          "environment": {"type": "string", "description": "--status の確かめの Issue: 確かめる環境の名前（verify.environments。#6667）。バージョンの確認のまとめには無い（#6720）"},
           "holder": {
             "type": "object",
             "description": "--status の locked: ロックを持つマシンの名前・今の工程・最後に進んだ時刻（ISO 8601）。工程と時刻は、前のバージョンの NDF が掛けたロックなら null",
