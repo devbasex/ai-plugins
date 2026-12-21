@@ -771,11 +771,6 @@ class GitHub:
         body = self.rest("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}/jobs", params={"per_page": PER_PAGE})
         return list(body["jobs"]) if isinstance(body, dict) and isinstance(body.get("jobs"), list) else []
 
-    def check_annotations(self, check_run_id: int) -> list[str]:
-        """check run `check_run_id`（ジョブの ID と同じ）の注記の文（`GET /check-runs/<id>/annotations`）。"""
-        body = self.rest("GET", f"/repos/{self.repo}/check-runs/{int(check_run_id)}/annotations", params={"per_page": PER_PAGE})
-        return [r["message"] for r in (body if isinstance(body, list) else []) if isinstance(r, dict) and isinstance(r.get("message"), str)]
-
     def run_artifacts(self, run_id: int) -> list[dict]:
         """ワークフローの実行の成果物の一覧を `total_count` に届くまで読む（`github.list-pages` ページまで）。"""
         path = f"/repos/{self.repo}/actions/runs/{int(run_id)}/artifacts"

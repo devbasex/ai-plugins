@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Optional, Protocol
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from ndf.adapters import github_merge, github_pulls
 from ndf.adapters.github_limits import GitHubError
@@ -68,10 +68,6 @@ def read_page(entries: Any) -> tuple[list[dict], Optional[str]]:
     if not isinstance(after, str):
         raise GitHubError("merge queue の次のページの位置を読めない")
     return nodes, after
-
-
-# github.com の API のホスト名
-GITHUB_COM_API = "api.github.com"
 
 
 # 権限の不足を表す GraphQL の誤りの種類と、一時的な失敗を表す GraphQL の誤りの文（小文字で比べる）
@@ -211,11 +207,6 @@ def update_ref(hub: GitHub, branch: str, before: str, after: str) -> Optional[st
             raise
         return str(exc)
     return None
-
-
-def on_github_com(base_url: Any) -> bool:
-    """API の URL が github.com か。"""
-    return urlsplit(str(base_url)).hostname == GITHUB_COM_API
 
 
 def contents_text(hub: GitHub, repo: str, path: str, ref: str) -> Optional[str]:
