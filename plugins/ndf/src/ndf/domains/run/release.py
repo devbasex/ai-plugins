@@ -39,7 +39,6 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional, TypeVar
@@ -251,9 +250,14 @@ def _start_run(repo: Path, held: Optional[lock.Held]) -> _Run:
     tip = repo_git.rev_parse(f"{remote}/{source}")
     strategy = branch_strategy.load_at_commit(repo_git, tip)
     hub = github.GitHub(repo_git.remote_repo(remote), github.client())
-    units = version_store.load(main_dir, strategy, hub.repo).units_at(repo_git, tip)
-    unit = next((u for u in units if u.name == strategy.release_plugin), units[0])
+    unit = release_unit(version_store.load(main_dir, strategy, hub.repo), strategy, repo_git, tip)
     return _Run(repo_git, hub, remote, tip, source, route.target, strategy, unit, held)
+
+
+def release_unit(store: version_store.VersionStore, strategy: branch_strategy.Strategy, repo_git: git.Git, tip: str) -> version_store.Unit:
+    """コミット `tip` の、バージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）。"""
+    units = store.units_at(repo_git, tip)
+    return next((u for u in units if u.name == strategy.release_plugin), units[0])
 
 
 def _current_version(run: _Run, store: version_store.VersionStore) -> str:
@@ -565,7 +569,7 @@ def _await_deploys(run: _Run, pull: Optional[github.Pull]) -> None:
 
 
 def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
-    """前のバージョンから `version`（版上げの PR のマージ）までの負債を測り、超えたらリファクタリングの Issue を起票する。
+    """前のバージョンから `version`（版上げの PR のマージ）までの負債を測り、超えたらリファクタリングの Issue を起票する。測ったマージを測りの記録に残す。
 
     バージョンは出し済みなので、測れなくても止めずに理由を返す。前のバージョンが分からなければ測らず、起票もしない（#6682）。"""
     try:
@@ -593,29 +597,21 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
             text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
             filed = trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
             out["issue"] = _file_debt(run, filed, version, text, until)
+        # 巡回の測りがこの版上げのマージから続けて比べる（#6685）
+        debt.write_measured(places.resolve("ndf-run", run.git.workdir()), until, debt.RELEASED, out["issue"])
         return out
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
 def _file_debt(run: _Run, filed: trackers.Tracker, version: str, text: str, until: str) -> str:
-    """負債のリファクタリングの Issue の URL。同じユニットの開いた Issue があれば起票せず、題と本文を最新の測定で書き直し、
-    バージョンの差をコメントに残す。`ndf run` が流している最中の Issue なら、書き直さずにコメントだけ足す。無ければ起票する（#6534）。"""
+    """負債のリファクタリングの Issue の URL。同じユニットの版上げの題か巡回の題の開いた Issue があれば起票せず、題と本文を最新の測定で
+    書き直し、測りの差をコメントに残す。`ndf run` が流している最中の Issue なら、書き直さずにコメントだけ足す。無ければ起票する（#6534・#6685）。"""
     title = debt.TITLE.format(unit=run.unit.name, version=version)
-    found = [(row, debt.titled_version(str(row["title"]), run.unit.name)) for row in filed.open_rows() if "pull_request" not in row]
-    opened = [(row, version) for row, version in found if version is not None]
-    if not opened:
+    row = debt.latest_open(filed.open_rows(), run.unit.name)
+    if row is None:
         return filed.file(title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
-    row, before = max(opened, key=lambda pair: int(pair[0]["number"]))
-    number = int(row["number"])
-    if row["title"] != title:
-        held = lock.read_locks(run.git, run.remote).get(number)
-        if held is not None and not held.expired(datetime.now(timezone.utc)):
-            filed.comment(number, f"v{version} の測定（流している最中なので本文は v{before} のまま）\n\n{text}")
-        else:
-            filed.refile(number, title, text)
-            filed.comment(number, f"v{before} の測定を v{version} の測定へ書き直した")
-    return str(row["html_url"])
+    return debt.rewrite_open(filed, row, debt.Rewrite(title, text), debt.running_by_lock(run.git, run.remote))
 
 
 def _wait_until_made(read: Callable[[], Optional[T]], seconds: float, what: str) -> T:

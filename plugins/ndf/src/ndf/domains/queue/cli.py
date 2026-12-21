@@ -74,6 +74,7 @@ from ndf.domains.ask import intake
 from ndf.domains.queue import (
     answers,
     concurrency,
+    debt_run,
     history,
     history_report,
     pause,
@@ -134,6 +135,12 @@ def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:
     p.add_argument("--days", type=int, metavar="日数", help="--report の、今から遡って数える日数（1 以上）。省けば履歴を残す日数")
 
 
+def _add_child_options(one: Any) -> None:
+    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）のオプション。人は打たない。"""
+    for child in (stocktake_run.OPTION, debt_run.OPTION):
+        one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="マシンに 1 本の並行開発計画を保ち、判断して ndf run を流し続ける")
     p.add_argument(
@@ -184,8 +191,7 @@ def _parser() -> argparse.ArgumentParser:
         "次の ndf supervisor（--detach）で続きから回る",
     )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
-    # 計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）。人は打たない
-    one.add_argument(stocktake_run.OPTION, action="store_true", help=argparse.SUPPRESS)
+    _add_child_options(one)
     p.add_argument(
         "--within",
         type=float,
@@ -495,6 +501,8 @@ def _dispatch(argv: list[str]) -> int:
     main_dir = places.main_dir(Path.cwd())
     if args.stocktake:
         return result.emit(stocktake_run.main(main_dir))
+    if args.debt:
+        return result.emit(debt_run.main(main_dir))
     folder = places.prepare("ndf-queue", main_dir)
     _adopt_old(folder)
     done = _answer_once(args, folder, main_dir)

@@ -12,28 +12,42 @@
 ファイルを分けただけでは、次のバージョンで変更がまた集まるためである。
 起票した Issue は次の波で `ndf run` に通す。同じバージョンの Issue が既にあれば作らない。同じユニットの開いた Issue が前のバージョンのものなら、
 起票せずにその Issue を最新の測定で書き直す（#6534）。
+
+版上げのほかに `ndf supervisor` の巡回も同じ物差しで測る（#6685）。どちらの契機も、測ったコミットと時刻を測りの記録（`RECORD`）に残し、
+巡回は前に測ったコミットから続けて比べる。
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Optional
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters import git, github
 from ndf.core import places
 from ndf.domains.release import gather, names_decide, ndf_settings
-from ndf.domains.run import codemetrics, refactoring
+from ndf.domains.run import codemetrics, lock, refactoring
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.report import causes
 from ndf.testing.related import is_test_file
 
+if TYPE_CHECKING:
+    from ndf.domains.run.trackers import Tracker
+
 # 前のバージョン（タグ・版上げの PR のマージ）が分からないときの結果。最初のコミットから測ると全体を 1 つのバージョンの増えと数える（#6682）
 UNKNOWN_PREV = "前のバージョンが分からないので測らない"
 TITLE = refactoring.TITLE_HEAD + " {unit} v{version} までに溜まった複雑さと重複を減らす"
+# 巡回の測りの題（バージョンでなく、ベースブランチと測った先頭のコミットの 12 桁で書く。#6685）
+PATROL_TITLE = refactoring.TITLE_HEAD + " {branch} {head} までに溜まった複雑さと重複を減らす"
+# 測りの記録（`ndf run` の記録の保存先の中。リポジトリごとに 1 つ）と、契機
+RECORD = "debt.json"
+RELEASED, PATROLLED = "release", "patrol"
 # 本文に並べる場所の数の上限（指標ごと）
 TOP = 10
 # 重複 1 件で並べる場所の数の上限
@@ -42,11 +56,88 @@ SHOWN_PLACES = 5
 _HOT = re.compile(r"^- `(.+?)`: (\d+) 本の PR$", re.MULTILINE)
 
 
-def titled_version(title: str, unit: str) -> Optional[str]:
-    """`title` がユニット `unit` の負債のリファクタリングの Issue の題なら、そのバージョン。違えば None。"""
-    head, tail = TITLE.format(unit=unit, version="\n").split("\n")  # 題は改行を持たないので、バージョンの位置の目印にする
-    found = re.fullmatch(re.escape(head) + "(.+)" + re.escape(tail), title)
-    return None if found is None else found[1]
+# 題の形の欄ごとの字（無い欄は空白を含まない字）
+_FIELDS, _WORD = {"version": r".+?", "head": r"[0-9a-f]{7,40}"}, r"\S+"
+
+
+def _fullmatch(form: str, title: str, **fields: str) -> Optional[re.Match[str]]:
+    """題の形 `form` の `{名前}` を、`fields` の値か欄の字（`_FIELDS`）にして `title` に全体一致させる。"""
+    parts = re.split(r"\{(\w+)\}", form)
+    pattern = "".join(
+        re.escape(p) if i % 2 == 0 else re.escape(fields[p]) if p in fields else f"(?P<{p}>{_FIELDS[p] if p in _FIELDS else _WORD})"
+        for i, p in enumerate(parts)
+    )
+    return re.fullmatch(pattern, title)
+
+
+def measured_label(title: str, unit: Optional[str] = None) -> Optional[str]:
+    """`title` が負債のリファクタリングの Issue の題なら、測った所の名前（版上げの題は `v<バージョン>`、巡回の題は `<ブランチ> <コミット>`）。
+    `unit` を渡せば版上げの題はそのユニットのものだけ。違えば None（#6685）。"""
+    released = _fullmatch(TITLE, title, **({"unit": unit} if unit is not None else {}))
+    if released is not None:
+        return f"v{released['version']}"
+    patrolled = _fullmatch(PATROL_TITLE, title)
+    return None if patrolled is None else f"{patrolled['branch']} {patrolled['head']}"
+
+
+def latest_open(rows: Iterable[Mapping[str, Any]], unit: Optional[str] = None) -> Optional[Mapping[str, Any]]:
+    """開いている Issue と PR の一覧 `rows` のうち、負債のリファクタリングの Issue（`measured_label`）で番号の最も大きいもの。無ければ None。"""
+    found = [row for row in rows if "pull_request" not in row and measured_label(str(row["title"]), unit) is not None]
+    return max(found, key=lambda row: int(row["number"]), default=None)
+
+
+def read_measured(folder: Path) -> Optional[dict[str, Any]]:
+    """測りの記録（測ったコミット `commit`・時刻 `at`・契機 `trigger`・起票か追記した Issue `issue`）。まだ測っていなければ None。"""
+    path = folder / RECORD
+    return dict(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else None
+
+
+def write_measured(folder: Path, commit: str, trigger: str, issue: str) -> None:
+    """測った `commit` を、今の時刻と契機と Issue（無ければ空）とともに測りの記録に残す（次の測りの起点）。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    row = {"commit": commit, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "trigger": trigger, "issue": issue}
+    (folder / RECORD).write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+
+
+def touch_measured(folder: Path) -> None:
+    """コードが変わらず測らなかったとき、記録の時刻だけを今にする（起点のコミットは進めない）。"""
+    found = read_measured(folder)
+    if found is not None:
+        write_measured(folder, str(found["commit"]), str(found["trigger"]), str(found["issue"]))
+
+
+def running_by_lock(repo_git: git.Git, remote: str) -> Callable[[int], bool]:
+    """Issue の番号を `ndf run` が流している最中か（期限の切れていないロックがある）を返す関数。ロックは初めて聞かれたときに 1 回読む。"""
+    found: list[dict[int, lock.Lock]] = []
+
+    def running(number: int) -> bool:
+        if not found:
+            found.append(lock.read_locks(repo_git, remote))
+        held = found[0].get(number)
+        return held is not None and not held.expired(datetime.now(timezone.utc))
+
+    return running
+
+
+class Rewrite(NamedTuple):
+    """開いている負債の Issue を書き直す、今回の測りの題と本文と、書き直したことのコメントに添える文。"""
+
+    title: str
+    text: str
+    detail: str = ""
+
+
+def rewrite_open(filed: Tracker, row: Mapping[str, Any], new: Rewrite, running: Callable[[int], bool]) -> str:
+    """開いている負債の Issue `row` を今回の測り `new` で書き直し、どの測りから書き直したかをコメントに残す（`new.detail` があれば添える）。
+    `ndf run` が流している最中（`running`）なら本文は書き直さず、測りをコメントに足すだけにする（#6534）。同じ題なら何もしない。Issue の URL を返す。"""
+    number, before, label = int(row["number"]), measured_label(str(row["title"])), measured_label(new.title)
+    if row["title"] != new.title:
+        if running(number):
+            filed.comment(number, f"{label} の測定（流している最中なので本文は {before} のまま）\n\n{new.text}")
+        else:
+            filed.refile(number, new.title, new.text)
+            filed.comment(number, f"{before} の測定を {label} の測定へ書き直した" + (f"\n\n{new.detail}" if new.detail else ""))
+    return str(row["html_url"])
 
 
 @dataclass(frozen=True)

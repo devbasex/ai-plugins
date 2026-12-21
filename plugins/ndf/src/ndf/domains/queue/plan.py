@@ -45,6 +45,7 @@ from ndf.domains.queue import (
     answers,
     ci_time,
     concurrency,
+    debt_patrol,
     discover,
     events,
     filed,
@@ -313,6 +314,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         before = list(entry["running"])
         happened[main] = observe_repo(world, main, entry, pause)
         stocktake.observe(world, state, main, entry)
+        happened[main] += debt_patrol.observe_debt(
+            world, state, main, entry, pause is not None
+        )  # バージョンを出さなくても負債を測る（#6685）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）

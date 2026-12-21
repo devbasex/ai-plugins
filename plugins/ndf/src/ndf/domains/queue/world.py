@@ -49,8 +49,8 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
-    account_state, authors, base_rerun, base_span, ci_jobs, decisions, discover_run, holds, judge_materials, ndf_bug, open_list, pause, queue_order,
-    release_run,
+    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, holds, judge_materials, ndf_bug,
+    open_list, pause, queue_order, release_run,
     run_progress, start_waits, stocktake_asks, stocktake_run, trigger, verifications, verify_plan, verify_results, verify_run,
     verify_usage,
 )  # fmt: skip
@@ -171,12 +171,14 @@ def _started_name(key: int) -> str:
         return stocktake_run.STARTED
     if key == DISCOVER_KEY:
         return discover_run.STARTED
+    if key == debt_world.DEBT_KEY:
+        return debt_run.STARTED
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
-class World:
+class World(debt_world.DebtPatrolOps):
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
     `concurrency` は、上限を設定に書いていないとき（`concurrency.saved_limit` が無い）に同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
@@ -189,6 +191,8 @@ class World:
         self._ab_stopped: defaultdict[str, set[str]] = defaultdict(set)
         # リポジトリごとの、メインディレクトリを早送りしなかった前の周の理由（`sync_main`。#6619）
         self._sync_said: dict[str, Optional[str]] = {}
+        # リポジトリごとの、負債の測りの契機に数えたマージの数（起点の時刻とベースブランチの先頭が同じ間は読み直さない。#6685）
+        self._merged: dict[str, tuple[str, str, int]] = {}
 
     def _git(self, main: str) -> git.Git:
         return git.Git(Path(main))

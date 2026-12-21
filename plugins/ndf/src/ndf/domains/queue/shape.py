@@ -105,7 +105,7 @@ ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
 # 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
 STOCKTAKE_PENDING = "stocktake_pending"
 # 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
-# 次の棚卸しで順位を付けさせる、課題発見が起票した Issue
+# 次の棚卸しで順位を付けさせる、課題発見と負債の巡回の測り（#6685）が起票した Issue
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
 # 計画が自分で流し直す子プロセス（課題発見・棚卸し）の最後の回の記録に足す、記録を書いた NDF のバージョンと続けて失敗した回数の項目（#6633）
 LAST_VERSION, FAILED_TIMES = "version", "failed_times"

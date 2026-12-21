@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime, timezone
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git, github
 from ndf.domains.queue import judge_materials
@@ -22,10 +22,10 @@ class Base(NamedTuple):
     head: str
 
 
-def refresh_base(repo_git: git.Git) -> Base:
-    """デフォルトブランチを取得して読む。"""
+def refresh_base(repo_git: git.Git, branch: Optional[str] = None) -> Base:
+    """デフォルトブランチ（`branch` を渡せばそのブランチ）を取得して読む。"""
     remote = repo_git.remote()
-    branch = repo_git.remote_default_branch(remote)
+    branch = branch if branch is not None else repo_git.remote_default_branch(remote)
     if branch is None:
         raise Failed(f"{remote} の既定ブランチが分からない")
     repo_git.fetch_branch_or_raise(remote, branch)
