@@ -210,6 +210,20 @@ def _fresh_names(names: Sequence[str], at: tuple[int, int], count: int, taken: I
     return [] if set(fresh) & set(taken) else fresh
 
 
+def _put_between(out: Carried, names: Sequence[str], at: Optional[tuple[int, int]], added: Sequence[str]) -> None:
+    """足した断片の本文 `added` を、位置 `at`（`_anchor`）の前後の断片の間へ置く。置く所が無ければ `left` へ書く。"""
+    fresh = _fresh_names(names, at, len(added), set(names) - set(out.removes)) if at else []
+    if not fresh:
+        out.left.append(f"{_first_line_of(added)} を足した所（前後の断片が見つからないか、順番の間が空いていない）")
+    out.writes.update(dict(zip(fresh, added)))
+
+
+def _same_places(a: Sequence[str], b: Sequence[str]) -> dict[int, int]:
+    """`a` の断片の位置 → 並びで照らして同じ `b` の断片の位置。"""
+    blocks = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return {m.a + k: m.b + k for m in blocks for k in range(m.size)}
+
+
 def carry_parts(old: str, new: str, fragments: Sequence[tuple[str, str]]) -> Carried:
     """まとめの文書を `old` から `new` へ変えた変更を、今の断片（並べた順のファイル名と本文）の変更へ移す。
 
@@ -217,9 +231,7 @@ def carry_parts(old: str, new: str, fragments: Sequence[tuple[str, str]]) -> Car
     断片の順番の間に新しい断片を足す。今の断片に見つからない所（マージ先も変えた所）は移さずに `left` へ書く。"""
     a, b = split_parts(old), split_parts(new)
     names = [n for n, _ in fragments]
-    where: dict[int, int] = {}
-    for m in SequenceMatcher(None, a, [t for _, t in fragments], autojunk=False).get_matching_blocks():
-        where.update({m.a + k: m.b + k for k in range(m.size)})
+    where = _same_places(a, [t for _, t in fragments])
     out = Carried()
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag == "equal":
@@ -232,10 +244,7 @@ def carry_parts(old: str, new: str, fragments: Sequence[tuple[str, str]]) -> Car
             out.writes.update({names[f]: b[j] for f, j in zip(hit, range(j1, j2))})
             continue
         out.removes += [names[f] for f in hit]
-        at = _anchor(len(a), i1, hit, where, len(names)) if j1 < j2 else None
-        fresh = _fresh_names(names, at, j2 - j1, set(names) - set(out.removes)) if at else []
-        if j1 < j2 and not fresh:
-            out.left.append(f"{_first_line_of(b[j1:j2])} を足した所（前後の断片が見つからないか、順番の間が空いていない）")
-        out.writes.update(dict(zip(fresh, b[j1:j2])))
+        if j1 < j2:
+            _put_between(out, names, _anchor(len(a), i1, hit, where, len(names)), b[j1:j2])
     out.removes = [n for n in dict.fromkeys(out.removes) if n not in out.writes]
     return out
