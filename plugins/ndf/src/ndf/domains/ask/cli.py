@@ -182,6 +182,17 @@ def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, 
     return _settle(folder, args.id, store.ANSWERED, {"option": args.option, "note": note, "by": args.by, "step": args.step})
 
 
+def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optional[str]) -> Optional[tuple[str, str]]:
+    """検証リクエストでない質問への回答を断る（原因の種類, 理由）。受けるなら None。"""
+    labels = [o["label"] for o in question["options"]]
+    if option is None and (note is None or not note.strip()):
+        return "invalid", "--option か --note を渡す"
+    if option is not None and option not in labels:
+        return "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"
+    refused = intake.organizer_refusal(question, os.environ)
+    return None if refused is None else ("refused", refused)
+
+
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     if question["source"] == permit.SOURCE and verify.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", permit.HUMAN_ONLY))
@@ -192,13 +203,8 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
     if args.step is not None or args.later:
         return result.emit(result.stopped(TOOL, "invalid", "--step と --later は検証リクエストにだけ渡す"))
     option, note = args.option, args.note
-    labels = [o["label"] for o in question["options"]]
-    if option is None and (note is None or not note.strip()):
-        return result.emit(result.stopped(TOOL, "invalid", "--option か --note を渡す"))
-    if option is not None and option not in labels:
-        return result.emit(result.stopped(TOOL, "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"))
-    if (refused := intake.organizer_refusal(question, os.environ)) is not None:
-        return result.emit(result.stopped(TOOL, "refused", refused))
+    if (problem := _answer_problem(question, option, note)) is not None:
+        return result.emit(result.stopped(TOOL, *problem))
     # 受け付けの質問にオーガナイザーが回答したことを、Issue に残す 1 行が読む
     by = intake.ORGANIZER if intake.organizer_session(os.environ) and question.get("intake") is not None else args.by
     return _settle(folder, args.id, store.ANSWERED, {"option": option, "note": note, "by": by})
