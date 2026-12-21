@@ -677,6 +677,14 @@
           "type": "boolean",
           "description": "待っている間の進みを会話ごとに読む（頼まない）"
         },
+        "--switch": {
+          "type": "boolean",
+          "description": "引継ぎの後に会話を新しいものへ切り替える（--hold と一緒に、名前を渡して付ける）"
+        },
+        "--hold": {
+          "type": "boolean",
+          "description": "切り替えた新しい会話を、人の入力まで動かさずに待たせる（--switch と一緒に付ける）"
+        },
         "--wait": {
           "type": "number",
           "description": "会話ごとに待つ上限の秒（--progress のほかは必須）"

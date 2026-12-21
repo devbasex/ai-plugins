@@ -185,7 +185,7 @@ class SectionState:
 
 class Step(NamedTuple):
     """次の手。`kind` は `wait`・`active`・`forward`・`switch`・`account`・`wait_reset`・`wait_background`・`stalled`・`handover`・
-    `restart`・`finish`・`spin`・`revoked`・`answer`。
+    `restart`・`finish`・`spin`・`revoked`・`answer`。人の入力を待つ会話の `hold`・`hold_switch` は `wrapper_handoff` が作る（#6850）。
 
     `prompt` は子へ送る 1 行、`account` は次に使うアカウント（替えないときは None）。`busy` は子を止める直前に記録を読み直す条件
     （`zero` は作業 0 件、`none_running` は作業も監視も 0 件か不明のときだけ止める。None は読み直さない。#4049）。

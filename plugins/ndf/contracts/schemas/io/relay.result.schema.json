@@ -789,14 +789,14 @@
           },
           "done": {
             "type": "boolean",
-            "description": "引継ぎ文書を頼んだ後に更新したか（handoff）。会話の返事の文でなく、文書の更新で決める"
+            "description": "引継ぎ文書を頼んだ後に更新したか（handoff）。会話の返事の文でなく、文書の更新で決める。--switch --hold では、新しい会話へ切り替わって人の入力を待っているか"
           },
           "handoff": {
             "type": [
               "string",
               "null"
             ],
-            "description": "更新した引継ぎ文書の実パス（handoff。済んでいなければ null）"
+            "description": "更新した引継ぎ文書の実パス（handoff。更新していなければ null。--switch --hold で done が偽でも、文書を直した後に切り替わらなかったなら値を持つ）"
           }
         }
       }
