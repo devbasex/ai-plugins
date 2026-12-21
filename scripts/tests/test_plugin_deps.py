@@ -119,17 +119,16 @@ def test_ig5_ndf_lock_check_is_kept():
     assert "plugins/ndf" in lock_check_steps(wf)
 
 
-def test_ig5_lock_check_runs_on_merge_queue_and_push(tmp_path):
-    """IG5: merge queue と push では plugins/ndf の lock の検査を打つ。"""
+def test_ig5_lock_check_runs_on_merge_queue_and_main_checks(tmp_path):
+    """IG5: merge queue と main の全体の検査では plugins/ndf の lock の検査を打つ。"""
     wf = load_workflow()
     on = triggers(wf)
     assert "merge_group" in on
-    assert "push" in on
-    assert "plugins/ndf/**" in on["push"]["paths"]
+    assert "workflow_call" in on
     step = lock_check_steps(wf)["plugins/ndf"]
     assert "continue-on-error" not in step
     name = scope_output_of(step)
-    for event in ("merge_group", "push"):
+    for event in ("merge_group", "schedule", "workflow_dispatch"):
         assert run_scope(wf, tmp_path, event)[name] == "true", event
 
 
@@ -171,15 +170,10 @@ def test_ig5_every_uv_project_has_its_own_lock_check():
         assert scope_output_of(checks[directory]) == output, directory
 
 
-def test_ig5_all_lock_checks_run_on_merge_queue_and_push(tmp_path):
-    """IG5: merge queue と push では 4 つの lock の検査を常に打つ。push の paths は 4 つの定義と lock を含む。"""
+def test_ig5_all_lock_checks_run_on_merge_queue_and_main_checks(tmp_path):
+    """IG5: merge queue と main の全体の検査では 4 つの lock の検査を常に打つ。"""
     wf = load_workflow()
-    paths = triggers(wf)["push"]["paths"]
-    for directory in PROJECTS:
-        for name in ("pyproject.toml", "uv.lock"):
-            target = rel(directory, name)
-            assert target in paths or any(p.endswith("/**") and target.startswith(p[:-2]) for p in paths), target
-    for event in ("merge_group", "push"):
+    for event in ("merge_group", "schedule", "workflow_dispatch"):
         outputs = run_scope(wf, tmp_path, event)
         assert {outputs.get(o) for o in PROJECTS.values()} == {"true"}, event
 

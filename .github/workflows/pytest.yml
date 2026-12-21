@@ -3,46 +3,27 @@ name: Python tests
 # Pull Request では絞り込まずに常に起動する。ブランチの ruleset が必須にするチェックは、
 # 変更の種類にかかわらず結果を返す必要がある。GitHub は paths で除外された実行を
 # 「成功」ではなく「実行されていない」として扱うため、絞り込んだままだと対象外の変更で
-# マージ可能にならない。push の側は絞り込みを残す（マージの可否を決めないため）
-#
-# push の branches に release/** を置かない。release/** から出した Pull Request では
-# pull_request の側が必ず回るため、push の側も起動すると同じテストを 2 回回す（#884）。
-# main / develop はマージ後の確認として残す
-#
-# push の絞り込みは pytest . の収集範囲に合わせる。テストの置き場所（plugins / scripts /
-# tests）に加えて、収集の仕方そのものを変える根の設定ファイルも対象へ入れる
+# マージ可能にならない
 on:
   pull_request:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
   merge_group:
-  push:
-    branches:
-      - main
-      - develop
-    paths:
-      - ".github/workflows/pytest.yml"
-      - "plugins/**"
-      - "scripts/**"
-      - "tests/**"
-      - "conftest.py"
-      - "pytest.ini"
-      - "pyproject.toml"
+  # main の全体の検査（main-checks.yml の 1 日 3 回の定期と手動。#6819）が呼ぶ
+  workflow_call:
 
-# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#2154・#2291 の決定 5）。
-# push（main / develop）は実行ごとに別の組へ入れて最後まで回す。同じ組に新しい実行が入ると、
-# 待っている前の実行は cancel-in-progress が false でも取り消され、コミットごとの記録が欠けるため。
-# 取り消した実行でも集約のジョブ pytest は always() で走り、古いコミットに失敗を付ける。
-# head のコミットのチェックには新しい実行の結果だけが付く
+# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#2154・#2291 の決定 5）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
+# 組の名前に github.workflow を使わない（main-checks.yml から呼ばれると、呼ぶ側の名前になってほかのワークフローと重なる）。
+# 取り消した実行でも集約のジョブ pytest は always() で走り、古いコミットに失敗を付ける。head のコミットのチェックには新しい実行の結果だけが付く
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: pytest-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # デプロイの PR（版数と説明だけの差分、または develop で通ったコミットを進めるだけの main 宛の
+  # デプロイの PR（版数と説明だけの差分、または main で通ったコミットを進めるだけの main 宛の
   # PR）と、文書のファイルだけの PR では全体のテストを省く（#1055・#2925）。判定は scripts/ci-heavy-skip.py が
-  # 差分と develop の push の結果から行う。文書の分け方は NDF の差分の分類（.ndf/project.json の docs）を読み、
-  # テストが読む文書があれば docs_tests に対応するテストを出す。push では常に回す
-  # （develop で通ったという記録を省かない結果にするため）
+  # 差分と main の全体の検査の結果から行う。文書の分け方は NDF の差分の分類（.ndf/project.json の docs）を読み、
+  # テストが読む文書があれば docs_tests に対応するテストを出す。
+  # main の全体の検査では常に回す（通ったという記録を省かない結果にするため）
   ci-scope:
     name: pytest-scope
     runs-on: ubuntu-latest
@@ -82,7 +63,7 @@ jobs:
   # uv.lock。docs/ndf/detail/install.md の「決めたことと理由」）で回す。根の pytest は plugins/ndf を収集しない（根の conftest.py）。ファイルの割り当ては
   # 同じ scripts/pytest_shard.py を pytest のプラグイン（-p pytest_shard）として読み込み、収集の前に実測秒で決める（#4331 の決定 6）
   #
-  # 根と NDF の JUnit XML（テスト 1 件ごとの秒）を成果物に残し、main の push では中央値のジョブ pytest (所要) が読む。
+  # 根と NDF の JUnit XML（テスト 1 件ごとの秒）を成果物に残し、main の全体の検査では中央値のジョブ pytest (所要) が読む。
   # 成果物の名前・試行の番号のファイル・手順の名前（根のテスト・NDF のテスト）は scripts/ci_test_durations.py と
   # scripts/pytest_shard.py も同じ値を持つ。変えるときは 3 か所をそろえる
   pytest-shard:
@@ -178,13 +159,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # main への push で、テスト 1 件ごとの秒の合計（根と NDF）を集計に残し、直近の回の中央値を上限と比べる（#4331）。
+  # main の全体の検査（main-checks.yml の定期と手動）で、テスト 1 件ごとの秒の合計（根と NDF）を集計に残し、直近の回の中央値を上限と比べる（#4331）。
   # 超えたら警告の注記とジョブの要約で知らせるだけで、ワークフローの結論に入れない（集約のジョブ pytest の needs に入れない）。
   # 回数と上限は scripts/ci-test-duration.json。uv も setup-python も置かず、実行機の python3 で打つ
   pytest-duration:
     name: pytest (所要)
     needs: [pytest-shard, pytest]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pytest-shard.result == 'success' && needs.pytest.result == 'success' }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.pytest-shard.result == 'success' && needs.pytest.result == 'success' }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 4

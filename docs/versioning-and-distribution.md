@@ -204,10 +204,11 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 - 差分が版数と説明だけ（版上げの `release/v<版>` → `main`）。説明は
   `README.md`・`AGENTS.md`・`plugins/**/README.md`・この文書・`docs/metrics/ndf-token-usage/`
   の記録で、`plugin.json` と `marketplace.json` は `version` / `description` の行だけ
-- 宛先のブランチへの push でその workflow を通ったコミットがあり、head がそこから版数と説明しか
+- 宛先のブランチの全体の検査（`main-checks.yml`）を通ったコミットがあり、head がそこから版数と説明しか
   変えていない
 
-コードやテストを 1 行でも変えた差分では省かない。`main` への push では常に回す。
+コードやテストを 1 行でも変えた差分では省かない。`main` へのマージごとには流さず、`main` の全体の検査は
+`main-checks.yml` が 1 日 3 回の定期と手動（`gh workflow run main-checks.yml`）で流す。定期の回は、同じコミットで前の回が通っていれば省く。
 省いても必須のチェックの名前は変わらず、結果は成功で返る。`pytest` はまとめのジョブが、
 `runtime-smoke (*)` はステップだけを飛ばしたジョブが返す。版数の整合のチェック
 （`runtime-plugin-validate` など）は常に回す。

@@ -140,6 +140,16 @@ def test_デフォルトブランチの先頭の_CI_が落ちていれば_止め
     assert world.base_ci(str(main)) is None
 
 
+def test_先頭のコミットに検査の実行が無ければ_落ちているとも終わっていないとも読まない(
+    repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """main への push で検査を流さないリポジトリ（#6819）で、マージを止めたまま待ち続けない。"""
+    main, _first, _head = repo
+    world, hub = _world(monkeypatch)
+    monkeypatch.setattr(hub, "check_runs", lambda head: [])
+    assert world.base_ci(str(main)) is None and world.base_settled(str(main))
+
+
 def test_材料には前に判断した後に入った_PR_と計画の決まった項目が載り_利用先の読み取りが失敗しても続ける(
     repo: tuple[Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

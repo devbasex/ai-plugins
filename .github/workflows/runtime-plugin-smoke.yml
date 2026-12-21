@@ -3,26 +3,25 @@ name: Runtime plugin smoke
 # Pull Request では絞り込まずに常に起動する。ブランチの ruleset が必須にするチェックは、
 # 変更の種類にかかわらず結果を返す必要がある。GitHub は paths で除外された実行を
 # 「成功」ではなく「実行されていない」として扱うため、絞り込んだままだと対象外の変更で
-# マージ可能にならない。push の側は絞り込みを残す（マージの可否を決めないため）
+# マージ可能にならない
 on:
   pull_request:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
   merge_group:
-  push:
-    branches:
-      - main
-      - develop
-    paths:
-      - "plugins/**"
-      - "scripts/runtime-smoke-test.sh"
-      - "tests/runtime-smoke/**"
-      - ".github/workflows/runtime-plugin-smoke.yml"
+  # main の全体の検査（main-checks.yml の 1 日 3 回の定期と手動。#6819）が呼ぶ
+  workflow_call:
+
+# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#6819）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
+# 組の名前に github.workflow を使わない（main-checks.yml から呼ばれると、呼ぶ側の名前になってほかのワークフローと重なる）
+concurrency:
+  group: runtime-plugin-smoke-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # デプロイの PR（版数と説明だけの差分、または develop で通ったコミットを進めるだけの main 宛の
+  # デプロイの PR（版数と説明だけの差分、または main で通ったコミットを進めるだけの main 宛の
   # PR）と、文書のファイルだけの PR では smoke を省く（#1055・#2925）。判定は scripts/ci-heavy-skip.py が行う。
   # Skill の本文などの振る舞いを決める文書は frontmatter がランタイムの読み込みを変えるため、コードとして扱う
-  # （#2925 の決定 8）。push では常に回す
+  # （#2925 の決定 8）。main の全体の検査では常に回す
   ci-scope:
     name: runtime-smoke-scope
     runs-on: ubuntu-latest

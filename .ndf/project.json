@@ -272,6 +272,10 @@
         "reason": "script-structure.yml の実行の後に workflow_run で起動し、artifact を PR のコメントへ書く。項目の変更で結果が変わらない"
       },
       {
+        "job": ".github/workflows/main-checks.yml",
+        "reason": "定期と手動でだけ起動し、ほかのワークフローを呼んで main の全体の検査を流す。検査の中身は呼ばれる側が持つ"
+      },
+      {
         "job": ".github/workflows/renovate.yml",
         "reason": "週 1 回の定時と手動でだけ起動し、GitHub App の token で Renovate を動かして依存の一覧の Issue と更新のブランチを書く。項目のコミットだけでは判定が決まらない"
       },
@@ -566,7 +570,7 @@
     ]
   },
   "budget": {
-    "ci_jobs": 41,
+    "ci_jobs": 45,
     "unused_deps": 0,
     "replaceable": 0,
     "dep_modules": {

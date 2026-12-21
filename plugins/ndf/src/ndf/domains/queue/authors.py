@@ -20,6 +20,8 @@ from ndf.domains.queue.scope import ALL, is_issue, scope_covers
 
 # 設定の `queue.authors` の値（だれが作成した Issue を流してよいか）。AUTO は公開リポジトリなら WRITE、ほかは `scope.ALL`
 AUTO, WRITE = "auto", "write"
+# GitHub Actions の `github.token` で作成した Issue の作成者
+ACTIONS_BOT = "github-actions[bot]"
 # 開いている Issue が流してよい範囲の外にある理由（計画の `outside_why` のキー）→ 人が読む文（#6134）
 OTHER_SCOPE, NO_LABEL, NOT_OWNER, CHANGED = "scope", "no_label", "not_owner", "changed"
 WHYS = {
@@ -93,6 +95,15 @@ def reusable(hub: Optional[GitHub], limits: Mapping[str, Any]) -> Callable[[dict
     """同じ題の Issue を起票の代わりに使ってよいか。作成者で絞るリポジトリでは、外の人が作成した Issue を使わない（#6000）。"""
     rule = effective_rule(hub, limits)
     return lambda row: rule != WRITE or (hub is not None and written_by_trusted(hub, row))
+
+
+def open_notice(hub: Optional[GitHub], limits: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], title: str) -> Optional[int]:
+    """開いている Issue の一覧 `rows` のうち、題が `title` で、起票の代わりに使える（`reusable`）か GitHub Actions のワークフローが作成したものの番号。
+
+    定期の回の失敗を知らせるワークフローと二重に起票しないため（#6819）。流してよい範囲（`read_inside`）には、ワークフローの Issue を入れない。"""
+    usable = reusable(hub, limits)
+    same = (r for r in rows if is_issue(r) and r["title"] == title)
+    return next((r["number"] for r in same if usable(dict(r)) or r["user"]["login"] == ACTIONS_BOT), None)
 
 
 def read_inside(

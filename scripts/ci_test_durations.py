@@ -7,7 +7,7 @@
 `run` は 1 回の実行の成果物 `pytest-junit-<番号>`・`pytest-ndf-junit-<番号>` を取り、根と NDF のそれぞれの合計・遅い順の上位・
 ジョブごとの所要を出す。根か NDF の XML が 1 つも読めなければ 1、引数の誤りと `gh` を使えないときは 2 で終わる。
 
-`trend` は `main` への push の中央値のジョブ（`.github/workflows/pytest.yml` の `pytest (所要)`）が打つ。この回の合計を集計の JSON に書き、
+`trend` は `main` の全体の検査（`main-checks.yml` の定期と手動）の中央値のジョブ（`pytest.yml` の `pytest (所要)`）が打つ。この回の合計を集計の JSON に書き、
 過去の回の集計（成果物 `ci-test-duration-total`）と合わせた直近 `runs` 回の中央値を上限と比べる。超えたら警告の注記を出すが、
 終了コードは引数と設定の誤りのときだけ 2 で、ほかは 0 である。回数・上限・上位の件数は `scripts/ci-test-duration.json` に置く。
 """
@@ -54,10 +54,10 @@ ARTIFACT_LIMIT = 16 * 1024 * 1024
 TOTAL_LIMIT = 64 * 1024 * 1024
 TOTAL_ARTIFACT = "ci-test-duration-total"
 ATTEMPT_FILE = "shard-attempt-{index}.txt"
-SHARD_JOB = re.compile(r"^pytest \((\d+)/(\d+)\)$")
+SHARD_JOB = re.compile(r"^(?:.+ / )?pytest \((\d+)/(\d+)\)$")  # main-checks.yml から呼ばれた回は、呼ぶ側のジョブの名前が前に付く
 ROOT_STEP = "根のテスト"
 NDF_STEP = "NDF のテスト"
-WORKFLOW = "pytest.yml"
+WORKFLOW = "main-checks.yml"  # 過去の回を読むワークフロー（pytest.yml を呼ぶ側。#6819）
 PER_PAGE = 100
 PAGE_LIMIT = 10
 # リポジトリの成果物の保存期間（actions/permissions/artifact-and-log-retention の days の写し。中央値のジョブの権限では読めない）
@@ -450,9 +450,7 @@ def past_totals(gh: Gh, run_number: int, need: int, now: datetime) -> Search:
             if runs_done:
                 return stop("exhausted")
             runs_page += 1
-            path = (
-                f"{REPO_API}/actions/workflows/{WORKFLOW}/runs?branch=main&event=push&status=success&per_page={PER_PAGE}&page={runs_page}"
-            )
+            path = f"{REPO_API}/actions/workflows/{WORKFLOW}/runs?branch=main&status=success&per_page={PER_PAGE}&page={runs_page}"
             runs, reason = fetch(path, "workflow_runs", "実行の一覧")
             if reason:
                 return stop(reason)

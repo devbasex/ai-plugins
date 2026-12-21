@@ -64,7 +64,6 @@ from ndf.domains.queue.shape import (
     FACTS,
     FINISHED,
     HOLDS,
-    LOOSE,
     NEWER_VERSION,
     ORDER,
     RELEASE_ANSWER,
@@ -98,7 +97,6 @@ STOP_NOW = "queue.stop-now"
 # 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
 STOCKTAKE = "queue.stocktake"
 # 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
-SCHEDULE = "schedule"
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
 # 棚卸し（`ndf supervisor --stocktake`）を起動したときの、このプロセスの起動の表のキー（#6439）
@@ -266,14 +264,7 @@ class World(debt_world.DebtPatrolOps):
         """デフォルトブランチの最新のコミットの CI が落ちていれば、ブランチ・コミット・マージを止める落ちたチェック（`failed`）と、
         止めない落ちたチェック（`loose`。必須のチェックでないか、定期実行 `schedule` で動いたもの。#6094）の名前。落ちていなければ None。"""
         _git, branch, head = self._base(main)
-        hub = self._hub(main)
-        failed = [c for c in ci.latest(hub.check_runs(head)) if c.failed]
-        if not failed:
-            return None
-        required = set(measure_ci.required_contexts(hub.branch_rules(branch)))
-        scheduled = {r["check_suite_id"] for r in github_actions.commit_runs(hub, head) if r["event"] == SCHEDULE}
-        holding = [c.name for c in failed if c.name in required and c.suite not in scheduled]
-        return {"branch": branch, "commit": head, "failed": holding, LOOSE: [c.name for c in failed if c.name not in holding]}
+        return base_rerun.read_base_ci(self._hub(main), branch, head)
 
     def rerun_setup(self, main: str, commit: str, names: Sequence[str]) -> Optional[bool]:
         """デフォルトブランチのコミット `commit` の落ちたチェック `names` が準備のステップだけで落ちていれば流し直す（#6660）。"""
@@ -674,6 +665,12 @@ class World(debt_world.DebtPatrolOps):
         # 同じ題を 2 度起票しない。作成者で絞るリポジトリでは、外の人が同じ題で作成した Issue を自分のものとして使わない（#6000）
         url = issues.file(title, body, after, authors.reusable(issues.trust_source(), self.limits(main)))
         return int(url.rsplit("/", 1)[1])
+
+    def notice(self, main: str, title: str, body: str) -> int:
+        """`title` の開いた Issue（ワークフローが作成したものも含む。#6819）があればその番号、無ければ `umbrella` で起票する。"""
+        issues = self._issues(main)
+        found = authors.open_notice(issues.trust_source(), self.limits(main), self._open_rows(main, issues), title)
+        return self.umbrella(main, title, body) if found is None else found
 
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         """補足 `text` を本文へ追記する。止まった工程 `step` があれば、同じ工程への前の追記を置き換える（本文に積まない。#6245）。"""

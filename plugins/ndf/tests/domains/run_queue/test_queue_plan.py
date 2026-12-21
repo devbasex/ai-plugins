@@ -201,6 +201,9 @@ class Fake:
         self.calls.append(("umbrella", title))
         return 900
 
+    def notice(self, main: str, title: str, body: str) -> int:
+        return self.umbrella(main, title, body)
+
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
         self.calls.append(("append", number))
 

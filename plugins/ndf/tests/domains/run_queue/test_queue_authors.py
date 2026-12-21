@@ -250,6 +250,18 @@ def test_まとめ用の_Issue_は外の人が同じ題で作成したものを�
     assert world_of(monkeypatch, Hub([outside], "PRIVATE")).umbrella(MAIN, "t", "b") == 4
 
 
+@pytest.mark.parametrize(
+    ("login", "title", "used"),
+    [("github-actions[bot]", "t", 4), ("outsider", "t", 900), ("github-actions[bot]", "別の題", 900)],
+)
+def test_落ちた定期の回の_Issue_は_ワークフローが同じ題で作成したものがあれば重ねて起票しない(
+    monkeypatch: pytest.MonkeyPatch, login: str, title: str, used: int
+) -> None:
+    hub = Hub([row(4, login, "NONE", title=title)])
+    assert world_of(monkeypatch, hub).notice(MAIN, "t", "b") == used
+    assert world_of(monkeypatch, hub).in_scope(MAIN, None).numbers == []  # 使い回しても、流してよい範囲には入れない
+
+
 def test_起票は使い回せるかを渡さなければ同じ題の_Issue_を使う() -> None:
     assert issues.GitHubIssues.of(Hub([row(4, "outsider", "NONE", title="t")])).file("t", "b", "").endswith("/4")
 
