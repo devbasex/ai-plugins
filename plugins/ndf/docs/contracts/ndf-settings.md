@@ -236,6 +236,29 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 例: `{"version": 1, "steps": [{"name": "記録", "stage": "production", "command": ["python3", "scripts/record.py"], "writes": ["docs/metrics/"]}]}`
 
+## `.ndf/resources.json`（resources）
+
+メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[resources.schema.json](../../contracts/schemas/ndf-settings/resources.schema.json)。読む工程: `ndf test-slot・ndf run`（テストを流す前に、順番とメモリの空きを待つとき）・`AI の CLI の起動`（同時に動かす AI の数とメモリの下限を決めるとき）
+
+同じマシンで同時に流すテストの本数と、空きを待つ条件。マシンの性能で決まる値なので、所有PC に書いた値がリポジトリの値より優先する
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `test_slots`（メインディレクトリから読む） | object | — | — | 任意 | テストを流す前に、ほかのテストが終わるのとメモリの空きを待つ決まり |
+| `version` | integer | — | `1` | 任意 | 設定の形のバージョン。書かなくてよい |
+
+例: `{"test_slots": {"max_runs": 2, "scoped": true}}`
+
+スコープを持つキー（注釈 `x-ndf`）:
+
+| キー | 既定 | 置けるスコープ | 重ね方 | 効く時点 | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `resources.test_slots.max_runs`（本） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | このマシンで同時に流すテストの本数。超えた分は、前のテストが終わるまで待つ。AI の起動も同じスロットで数えるので、減らすと同時に動かせる AI の数も減る |
+| `resources.test_slots.scoped` | `false` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 一部のファイルだけに絞った軽いテストも、順番を待たせるか。false なら、全体テストなど重いテストだけを待たせる |
+| `resources.test_slots.memory_floor_mib`（MiB） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 残しておくメモリの量。使えるメモリがこれを下回る間は、新しいテストと AI の起動を待たせ、流れているテストを止めることもある |
+| `resources.test_slots.wait_limit_seconds`（秒） | `1800` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | テストの順番とメモリの空きを待つ時間の上限。超えたら、テストを流さずに諦める |
+
 ## `.ndf/review.json`（review）
 
 worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233））

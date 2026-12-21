@@ -1,38 +1,32 @@
 """テストのスロットの上限の値（#2711 のコントラクト「設定 `.ndf/resources.json`」・決定 5）。
 
-設定は、呼ばれた位置から根へ向かって最初に見つかる `.ndf/` から読む（`ndf.testing.declared.find_setting`）。
-設定を書き換えるコマンドは作らない。
+値は設定のキー `resources.test_slots.*`（#6716）で、スコープの重ね方と既定は設定の部品（`ndf.core.settings`）が決める。
+リポジトリの値はメインディレクトリの `.ndf/resources.json` から読み、そこに無ければ、呼ばれた位置から根へ向かって最初に
+見つかるもの（`ndf.testing.declared.find_setting`）を読む。作業場所にだけあるファイルと、git の外の `.ndf/` も効かせるためである。
 """
 
 from __future__ import annotations
 
 import dataclasses
-import json
-from collections.abc import Mapping
+import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ndf import slot_pool, values
 from ndf.contracts import limits as policies
-from ndf.testing import machine
+from ndf.core import settings
+from ndf.testing.capacity import test_weight_mib
 from ndf.testing.declared import find_setting
 
 RESOURCES_FILE = "resources.json"
 SECTION = "test_slots"
-# 1 本の全体テストが使う CPU の数（`-n 4`。決定 5）。メモリの見込みは重い起動のスロットのテストの重み
-CPUS_PER_RUN = 4
-# メモリの下限の最小と、全体のメモリに対する割合（earlyoom の既定に揃える）
-FLOOR_MIN_MIB = 2 * 1024
-FLOOR_RATIO = 0.10
-# 待ちの上限の既定の方針（contracts/limits/）
-WAIT_POLICY = "test-slots.wait"
+# 設定のキーの、項目の名前の前の部分
+KEY_PREFIX = f"resources.{SECTION}."
 # 並列の指定の無い範囲のテストもスロットに入れるかのキー（真偽値。既定は入れない。#6374）
 SCOPED_KEY = "scoped"
-
-
-def test_weight_mib() -> int:
-    """テスト 1 本の重み（`contracts/limits/launch.weight.test.json`）。"""
-    return slot_pool.weight_mib("test")
+# 待ちの上限の項目と、書いていないときの方針（contracts/limits/）
+WAIT_KEY = "wait_limit_seconds"
+WAIT_POLICY = "test-slots.wait"
 
 
 class SlotConfigError(Exception):
@@ -59,59 +53,40 @@ class Limits:
 _LIMIT_KEYS = tuple(f.name for f in dataclasses.fields(Limits))
 
 
-def default_limits(cpus: int, total_mib: int | None) -> Limits:
-    """CPU の数と全体のメモリから既定の上限を決める。全体のメモリが読めなければ CPU だけで決める。"""
-    by_cpu = cpus // CPUS_PER_RUN
-    by_memory = by_cpu if total_mib is None else total_mib // test_weight_mib()
-    floor = FLOOR_MIN_MIB if total_mib is None else max(FLOOR_MIN_MIB, int(total_mib * FLOOR_RATIO))
-    return Limits(max(1, min(by_cpu, by_memory)), floor, int(policies.seconds(WAIT_POLICY)))
-
-
-def _positive(section: Mapping[str, object], key: str, path: Path, errors: list[str]) -> int | None:
-    if key not in section:
-        return None
-    value = section[key]
-    if not values.is_int(value) or value < 1:
-        errors.append(f"{path}: {SECTION}.{key} は 1 以上の整数にする（今の値: {value!r}）")
-        return None
-    return value
-
-
-def load_limits(cwd: Path, *, cpus: int | None = None, total_mib: int | None = None) -> Limits:
+def load_limits(cwd: Path) -> Limits:
     """設定と既定から上限を決める。誤った値は既定へ落とさず `SlotConfigError` を送る。"""
-    base = default_limits(machine.cpu_count() if cpus is None else cpus, machine.total_mib() if total_mib is None else total_mib)
-    path = find_setting(cwd, RESOURCES_FILE)
-    section = None if path is None else _section(path)
-    if section is None:
-        return base
-    errors: list[str] = []
-    values = {key: _positive(section, key, path, errors) for key in _LIMIT_KEYS}
-    if errors:
-        raise SlotConfigError(f"設定の値が誤っている: {path}", errors)
-    return dataclasses.replace(base, **{key: value for key, value in values.items() if value is not None})
+    found = _resolved(cwd, _LIMIT_KEYS)
+    values = {name: one.value for name, one in found.items()}
+    if found[WAIT_KEY].scope == settings.DEFAULT:
+        values[WAIT_KEY] = int(policies.seconds(WAIT_POLICY))
+    return Limits(**values)
 
 
 def load_scoped(cwd: Path) -> bool:
     """設定の `test_slots.scoped`（範囲のテストもスロットに入れるか）。無ければ偽。真偽値でなければ `SlotConfigError`。"""
+    return _resolved(cwd, (SCOPED_KEY,))[SCOPED_KEY].value
+
+
+def _resolved(cwd: Path, names: Iterable[str]) -> dict[str, settings.Resolved]:
+    """`test_slots` の項目 `names` の、今効いている値と決めたスコープ。誤った値は、直す箇所をすべて並べた `SlotConfigError` にする。"""
+    opened = _settings_from(cwd)
+    found: dict[str, settings.Resolved] = {}
+    errors: list[str] = []
+    for name in names:
+        try:
+            found[name] = opened.resolve(KEY_PREFIX + name)
+        except settings.SettingsError as exc:
+            errors.append(str(exc))
+    if errors:
+        errors = list(dict.fromkeys(errors))  # 読めないファイルは、どの項目でも同じ文になる
+        raise SlotConfigError(f"スロットの設定が誤っている: {'; '.join(errors)}", errors)
+    return found
+
+
+def _settings_from(cwd: Path) -> settings.Settings:
+    """`cwd` から見た設定。メインディレクトリに `.ndf/resources.json` が無ければ、根へ向かって見つかった `.ndf/` を使う。"""
+    opened = settings.opened_from(cwd, os.environ)
+    if opened.main is not None and (opened.main / settings.SETTINGS_DIR / RESOURCES_FILE).is_file():
+        return opened
     path = find_setting(cwd, RESOURCES_FILE)
-    section = None if path is None else _section(path)
-    if section is None or SCOPED_KEY not in section:
-        return False
-    value = section[SCOPED_KEY]
-    if not isinstance(value, bool):
-        raise SlotConfigError(f"設定の値が誤っている: {path}", [f"{path}: {SECTION}.{SCOPED_KEY} は真偽値にする（今の値: {value!r}）"])
-    return value
-
-
-def _section(path: Path) -> dict | None:
-    """設定のセクション `SECTION`。セクションが無ければ None。読めない・形が違えば `SlotConfigError`。"""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise SlotConfigError(f"設定を読めない: {path}", [f"{path}: JSON として読めない（{exc}）"]) from exc
-    if isinstance(data, dict) and SECTION not in data:
-        return None
-    section = data[SECTION] if isinstance(data, dict) else None
-    if not isinstance(section, dict):
-        raise SlotConfigError(f"設定の形が違う: {path}", [f"{path}: {SECTION} はオブジェクトにする"])
-    return section
+    return opened if path is None else settings.Settings(path.parent.parent, path.parent.parent, os.environ)
