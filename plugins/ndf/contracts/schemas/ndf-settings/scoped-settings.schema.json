@@ -212,20 +212,6 @@
             "description_en": "How the queue calls the judging AI: fresh starts a new claude -p for every call (current behavior); resume continues the previous judging conversation of the repository with claude -p --resume; secretary hands it to a resident interactive Claude in tmux per repository and falls back to fresh when unusable"
           }
         },
-        "discover_enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "ndf supervisor が課題発見（ndf discover）を呼ぶか。偽なら計画から呼ばない（人が Skill から呼ぶのは止めない）",
-          "x-ndf": {
-            "scopes": [
-              "pc",
-              "repo"
-            ],
-            "applies": "now",
-            "since": "12.4.26",
-            "description_en": "Whether the queue calls issue discovery (ndf discover); false stops only the calls from the queue"
-          }
-        },
         "discover_below": {
           "type": "integer",
           "minimum": 0,
@@ -667,7 +653,22 @@
       "type": "object",
       "additionalProperties": false,
       "description": "フィーチャートグル。新しい機能ごとの On/Off（features.<名前>）。書いた値に 1 つでも false があれば Off になる",
-      "properties": {}
+      "properties": {
+        "issue_discovery": {
+          "type": "boolean",
+          "default": true,
+          "description": "ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない）",
+          "x-ndf": {
+            "scopes": ["user", "pc", "repo", "local", "launch"],
+            "merge": "min",
+            "applies": "now",
+            "since": "12.4.40",
+            "on_since": "12.4.40",
+            "issue": 6712,
+            "description_en": "Whether ndf supervisor calls issue discovery (ndf discover); off stops only the calls from the supervisor"
+          }
+        }
+      }
     }
   },
   "x-ndf-location": "worktree",
@@ -686,7 +687,7 @@
     },
     {
       "by": "ndf supervisor",
-      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき"
+      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき"
     },
     {
       "by": "ndf run",

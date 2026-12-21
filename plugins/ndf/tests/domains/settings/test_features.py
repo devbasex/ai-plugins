@@ -94,9 +94,10 @@ def test_receive_lists_flags_this_version_does_not_know_and_does_not_use_them(fl
     assert _run(capsys, "get", "features.later", "--root", str(root))["cause"]["kind"] == "invalid"
 
 
-def test_receive_lists_each_unknown_flag_when_this_version_has_none():
-    """出荷するスキーマにフラグが無くても、区分の名前でなくフラグの名前で並べる。"""
-    assert "features" not in core.definitions()
+def test_receive_lists_each_unknown_flag_when_this_version_has_none(monkeypatch: pytest.MonkeyPatch):
+    """スキーマにフラグが 1 つも無くても、区分の名前でなくフラグの名前で並べる。"""
+    without = {key: found for key, found in core.definitions().items() if not found.is_feature}
+    monkeypatch.setattr(core, "definitions", lambda: without)
     assert core.unknown_names({"features": {"later_one": True, "later_two": False}}) == ["features.later_one", "features.later_two"]
 
 
