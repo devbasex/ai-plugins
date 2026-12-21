@@ -1,7 +1,8 @@
 """テストのスロット（#2711）。重い処理を作業マシンのスロットに収め、メモリが下限を割ったら待つか止める。
 
 スロットは重い起動の 1 つのスロット（`ndf.slot_pool`。LLM の CLI と同じ保存先を数える。#3368）で、テスト 1 本は
-`launch.weight.test` の重みを取り、容量は `max_runs` 本のテストの重みの合計である。オーナー 1 つにつき番号付きの
+`launch.weight.test` の重みを取り、容量は `max_runs` 本のテストの重みの合計である。静的解析は設定の
+`lint_slots` があるときだけ、同じ保存先をテストと別の本数で数えて取る（`Share`。#6714）。オーナー 1 つにつき番号付きの
 カーネルのロック（`slot-<番号>.lock`）を持つ（決定 1）。オーナーのプロセスが消えるとカーネルがロックを解くため、
 生死の判定もオーナーの番号も要らない。ロックの記述子は子へ受け継がせない。
 
@@ -91,8 +92,8 @@ class Stopped(Exception):
     def summary(self) -> str:
         memory = "測れない" if self.available_mib is None else f"{self.available_mib} MiB"
         if self.reason == GAVE_UP:
-            return f"テストのスロットを {self.waited_seconds:.0f} 秒待って諦めた（使えるメモリ: {memory}）"
-        return f"使えるメモリが下限を割ったのでテストを止めた（{memory}、待った秒: {self.waited_seconds:.0f}）"
+            return f"スロットを {self.waited_seconds:.0f} 秒待って諦めた（使えるメモリ: {memory}）"
+        return f"使えるメモリが下限を割ったので止めた（{memory}、待った秒: {self.waited_seconds:.0f}）"
 
 
 # プロセスの中の待ちの使用量ログ（monotonic の始まりと終わり）。待ちをテストの時間に数えないために引く（I4）
@@ -229,17 +230,34 @@ class Held:
             self._monitor.finish()
 
 
-def _owner(started_at: float | None, cwd: Path) -> dict[str, object]:
-    return {"started_at": started_at, "worktree": str(cwd), "pid": os.getpid()}
+@dataclass(frozen=True)
+class Share:
+    """スロットの数え方: オーナーの種類（同じ種類だけを数える）・容量・1 本の重み。"""
+
+    kind: str
+    capacity: int
+    weight: int
+
+    def owner(self, started_at: float | None, cwd: Path) -> dict[str, object]:
+        return {"started_at": started_at, "worktree": str(cwd), "pid": os.getpid(), "kind": self.kind}
+
+
+def _share_of(kind: str, cwd: Path, limits: limits_mod.Limits) -> Share:
+    """静的解析は設定の `lint_slots` の本数を 1 本 1 で、テストは重みの合計で数える。"""
+    if kind == slot_pool.LINT_KIND:
+        lint = limits_mod.load_lint_slots(cwd) or limits_mod.LintSlots()
+        return Share(slot_pool.LINT_KIND, lint.max_runs, 1)
+    return Share(slot_pool.TEST_KIND, limits.capacity_mib, limits_mod.test_weight_mib())
 
 
 @dataclass(frozen=True)
 class SlotContext:
-    """1 本の実行がスロットを取るときに使う値の組（保存先・作業場所・上限・`gate` の周りの値）。"""
+    """1 本の実行がスロットを取るときに使う値の組（保存先・作業場所・上限・数え方・`gate` の周りの値）。"""
 
     directory: Path
     cwd: Path
     limits: limits_mod.Limits
+    share: Share
     options: GateOptions
 
 
@@ -289,11 +307,14 @@ def gate(
 
 
 def _heavy_kind(command: str | Sequence[str], cwd: Path, options: GateOptions) -> str | None:
-    """スロットを取る種類。`options.kind` が無ければ設定の suite から判定する（設定は要るときだけ読む）。重くなければ None。"""
+    """スロットを取る種類。`options.kind` が無ければ設定の suite から判定する（設定は要るときだけ読む）。重くなければ None。
+
+    静的解析は、呼び手が suite を渡さないときだけ設定（`lint_slots`）から判定する。"""
     if options.kind:
         return options.kind
-    suites = declared.load_suites(cwd) if options.suites is None else options.suites
-    return weight.classify(command, suites)
+    if options.suites is not None:
+        return weight.classify(command, options.suites)
+    return weight.classify(command, declared.load_suites(cwd)) or limits_mod.lint_kind(command, cwd)
 
 
 def _hold_prepared(prepared: Path | Held, cwd: Path, limits: limits_mod.Limits, options: GateOptions, kind: str) -> Iterator[Held]:
@@ -301,7 +322,7 @@ def _hold_prepared(prepared: Path | Held, cwd: Path, limits: limits_mod.Limits, 
     if isinstance(prepared, Held):
         yield prepared
         return
-    yield from _held(SlotContext(prepared, cwd, limits, options), kind)
+    yield from _held(SlotContext(prepared, cwd, limits, _share_of(kind, cwd, limits), options), kind)
 
 
 def _skip_gate(env: Mapping[str, str]) -> bool:
@@ -381,11 +402,12 @@ def _give_back(taken: slot_pool.Taken | None, *, quiet: bool = False) -> None:
 
 
 def _take_free_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
-    """テスト 1 本の重みでスロットを取り、オーナーを仮に書く。空きが無い・判定の排他を待ちきれなければ None。"""
+    """1 本の重み（`ctx.share`）でスロットを取り、オーナーを仮に書く。空きが無い・判定の排他を待ちきれなければ None。"""
+    share = ctx.share
     try:
-        # テストはテストの分だけを数える。CLI の分も数えると、`max_runs` が 1 のとき CLI が 1 本でも動く間は検査の工程のテストが流れない（#6374）
+        # 同じ種類の分だけを数える。CLI の分も数えると、`max_runs` が 1 のとき CLI が 1 本でも動く間は検査の工程のテストが流れない（#6374）
         taken = slot_pool.take(
-            ctx.directory, ctx.limits.capacity_mib, limits_mod.test_weight_mib(), _owner(None, ctx.cwd), uncounted=(slot_pool.CLI_KIND,)
+            ctx.directory, share.capacity, share.weight, share.owner(None, ctx.cwd), uncounted=slot_pool.KINDS - {share.kind}
         )
     except Timeout:  # noqa: NDF401 ファイル: ほかの起動が判定の排他を持ち続けている間は空いていないとして待つ
         return None
@@ -415,7 +437,7 @@ def _take_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
             return None
         held.started_at = time.time()
         try:
-            taken.describe(_owner(held.started_at, ctx.cwd))
+            taken.describe(ctx.share.owner(held.started_at, ctx.cwd))
         except BaseException:
             taken.release(quiet=True)
             raise

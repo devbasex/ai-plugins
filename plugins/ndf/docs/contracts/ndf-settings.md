@@ -236,6 +236,21 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 例: `{"version": 1, "steps": [{"name": "記録", "stage": "production", "command": ["python3", "scripts/record.py"], "writes": ["docs/metrics/"]}]}`
 
+## `.ndf/resources.json`（resources）
+
+worktree・チーム・内部（予告なく変えてよい）・[resources.schema.json](../../contracts/schemas/ndf-settings/resources.schema.json)。読む工程: `ndf run`（AI と検査の工程がテストか静的解析を打つとき）・`ndf test-slot`（コマンドをスロットの下で走らせるとき）
+
+同じマシンで同時に流すテストと静的解析（型検査と lint）の本数。`ndf run` の AI が打つものと検査の工程が打つものを、同じ上限で数える
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ静的解析を待たせない |
+| `test_slots` | object | — | — | 任意 | テスト（`.ndf/project.json` の `test.suites` のうち `kind` が `lint` でない suite）の同時の本数・メモリの下限・待ちの上限。書かなければマシンの CPU とメモリから決める |
+| `version` | integer | — | `1` | 任意 | 設定の形のバージョン。書かなくてよい |
+
+例: `{"test_slots": {"max_runs": 1}, "lint_slots": {"max_runs": 1, "suites": ["typecheck"]}}`
+
 ## `.ndf/review.json`（review）
 
 worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233））

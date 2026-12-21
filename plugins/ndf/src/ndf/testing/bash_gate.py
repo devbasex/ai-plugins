@@ -4,6 +4,7 @@
 `--settings` で渡す（`settings`）。AI が頼み（`ndf test-slot run`）を忘れても、テストはスロットの下で流れる。
 
 - 設定（`.ndf/project.json` の `test.suites`）で重いと判定したコマンド（`weight.classify`。`test_slots.scoped` が真なら範囲のテストも）を包む
+- 静的解析（`kind: lint` の suite）は、設定の `lint_slots` があるときだけ包む。テストとは別の本数で数え、断らない（#6714）
 - 全体テストは、テストを CI に寄せる設定（`test.ci.only`）なら流さずに理由を返す（1 本が長いと、ほかの Issue がすべて待つ）
 - スロットの仕組みが壊れている（設定を読めない・`ndf` を打てない・hook が落ちる）ときは包まずに通す（テストと `ndf run` を止めない）
 """
@@ -53,7 +54,7 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
     cwd = Path(str(payload.get("cwd") or Path.cwd()))
     try:
         limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
-        kind = weight.classify(command, declared.load_suites(cwd), scoped=limits.load_scoped(cwd))
+        kind = weight.classify(command, declared.load_suites(cwd), scoped=limits.load_scoped(cwd)) or limits.lint_kind(command, cwd)
     except limits.SlotConfigError:  # noqa: NDF401 利用者の入力: 誤った設定では包まずに流す（スロットが壊れていてもテストを止めない）
         return None
     if kind is None:

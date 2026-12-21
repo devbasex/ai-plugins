@@ -48,3 +48,20 @@ def test_broken_json_is_refused(tmp_path):
     (tmp_path / ".ndf" / "resources.json").write_text("{")
     with pytest.raises(limits.SlotConfigError):
         limits.load_limits(tmp_path, cpus=8, total_mib=30 * GIB)
+
+
+def test_lint_slots_are_off_without_the_section_and_count_one_by_default(tmp_path):
+    _write(tmp_path, {"test_slots": {"max_runs": 3}})
+    assert limits.load_lint_slots(tmp_path) is None
+    _write(tmp_path, {"lint_slots": {}})
+    assert limits.load_lint_slots(tmp_path) == limits.LintSlots(1, None)
+    _write(tmp_path, {"lint_slots": {"max_runs": 2, "suites": ["typecheck"]}})
+    assert limits.load_lint_slots(tmp_path) == limits.LintSlots(2, ("typecheck",))
+
+
+@pytest.mark.parametrize("section", [{"max_runs": 0}, {"suites": "typecheck"}, []])
+def test_wrong_lint_slots_are_refused_with_the_location_to_fix(tmp_path, section):
+    _write(tmp_path, {"lint_slots": section})
+    with pytest.raises(limits.SlotConfigError) as err:
+        limits.load_lint_slots(tmp_path)
+    assert "lint_slots" in err.value.items[0]
