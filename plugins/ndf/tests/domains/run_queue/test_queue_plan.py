@@ -97,6 +97,9 @@ class Fake:
     def split_look(self, main: str) -> SplitLook:
         return SplitLook("main", True, [], [], None, False)  # 文書を断片へ切り替えない（`test_queue_doc_split` が確かめる。#6837）
 
+    def upgrades_left(self, main: str) -> list[Any]:
+        return []  # 新しいバージョンに合わせていない設定は無い（`test_queue_upgrades` が確かめる。#6855）
+
     def disk_low(self, main: str) -> Optional[str]:
         return self.low_disk  # 空きが下限を下回っていれば理由（#6751）
 

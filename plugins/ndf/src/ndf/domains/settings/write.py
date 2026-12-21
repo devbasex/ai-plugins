@@ -185,7 +185,7 @@ def _has_secret(value: Any) -> bool:
 # --- ファイル ---
 
 
-def _file_lock(path: Path, main: Optional[Path]) -> FileLock:
+def settings_lock(path: Path, main: Optional[Path]) -> FileLock:
     """ファイル `path` の排他。リポジトリのファイル（`main` を渡す）の錠は `.ndf/var/locks` に置き、追跡する `.ndf/` に残さない。"""
     if main is not None:
         folder = places.prepare_locks(main)
@@ -232,7 +232,7 @@ def _removed_at(data: dict[str, Any], at: tuple[str, ...]) -> dict[str, Any]:
 
 def write_value(opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str]) -> Change:
     """書く先 `place` の位置へ `value` を置く（`value` が `UNSET` なら除く）。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。"""
-    with _file_lock(place.path, opened.main if place.scope in (core.REPO, core.LOCAL) else None):
+    with settings_lock(place.path, opened.main if place.scope in (core.REPO, core.LOCAL) else None):
         raw, data = _load_for_write(place.path)
         revision = None if raw is None else core.revision_of(raw)
         if if_revision is not None and if_revision != revision:
@@ -295,7 +295,7 @@ def replace_copy(path: Path, data: dict[str, Any], raw: bytes, at: str) -> tuple
     """コピーの全体を置き換え、（前のハッシュ, 後のハッシュ）を返す。`copied` に、SSOT のハッシュ（受け取った中身のハッシュ）と受け取った時刻を足す。"""
     copied = {**(data[core.COPIED] if core.COPIED in data else {}), "revision": core.revision_of(raw), "received_at": at}
     text = settings_text({**data, core.COPIED: copied})
-    with _file_lock(path, None):
+    with settings_lock(path, None):
         before = path.read_bytes() if path.exists() else None
         replace_file(path, text)
     return (None if before is None else core.revision_of(before)), core.revision_of(text.encode("utf-8"))

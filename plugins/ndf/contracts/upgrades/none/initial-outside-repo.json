@@ -1,0 +1,19 @@
+{
+  "since": "12.4.49",
+  "reason": "リポジトリに置けないキー（ユーザー・所有PC・個人設定）で、リポジトリの記録の対象でない。変えたい人が ndf settings で書く",
+  "keys": {
+    "beginner.stage": "1585a40c0343",
+    "features.beginner_mode": "3a040b0a21b7",
+    "notify.slack_channel": "c0bca56b4bf4",
+    "notify.slack_mention": "8dd0000ea1e5",
+    "queue.concurrency": "59ad74fab472",
+    "queue.history_days": "7bf82953d58a",
+    "queue.judge_interval_seconds": "3ee833cd0c03",
+    "queue.merge_full": "b4e75dc52082",
+    "queue.priority": "d026fbd2ee2a",
+    "queue.scope": "364e48486e43",
+    "queue.stocktake_interval_seconds": "2841d160473d",
+    "relay.max_named": "891a66a65dfe",
+    "verify.enabled": "505337d6f05f"
+  }
+}

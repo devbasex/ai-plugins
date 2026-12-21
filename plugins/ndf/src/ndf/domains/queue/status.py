@@ -50,6 +50,7 @@ from ndf.domains.queue import (
     start_waits,
     starts,
     stocktake,
+    upgrade_issue,
     verify_cycle,
 )
 from ndf.domains.queue.account_usage import LIMITED, RESETS
@@ -452,7 +453,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "blocked_total": len(_blocked_only(entry)),
         FACTS_AT: entry[FACTS_AT],
         "next_release": release_outlook(state, main),
-        doc_split.DOC_SPLIT: kept["said"] if (kept := entry.get(doc_split.DOC_SPLIT)) else None,
+        **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES)},
     }
 
 

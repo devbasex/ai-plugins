@@ -6,5 +6,7 @@
 | 責務 | モジュール |
 | --- | --- |
 | 改名表の読み込み・旧いキーの一覧・変換した中身と JSON Patch の操作の列・停止理由の文（ファイルを読み書きしない） | `renames` |
-| サブコマンド `ndf settings migrate`（差分を示す実行と、承認した差分を書く実行） | `cli` |
+| `ndf settings migrate`（差分を示す実行と、承認した差分を書く実行） | `migration` |
+| `ndf settings upgrades`（新しいバージョンへの対応の項目を示し、済んだ対応を記録する。#6855） | `upgrades` |
+| サブコマンド `ndf settings` の引数 | `cli` |
 """

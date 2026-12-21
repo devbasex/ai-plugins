@@ -46,6 +46,20 @@
       "fail_closed": false
     },
     {
+      "name": "upgrades",
+      "summary": "SessionStart（再開を除く）で、NDF の新しいバージョンに合わせていない設定（contracts/upgrades/items/ の項目のうち、.ndf/upgrades.json に記録が無く、当てはまり、まだ済んでいないもの）があれば、その数と ndf settings upgrades を 1 行で知らせる。NDF の設定を持たないリポジトリでは何も出さない（#6855）",
+      "module": "ndf.domains.hooks.guards.upgrades",
+      "events": ["SessionStart"],
+      "tools": [],
+      "order": 16,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "context-limit",
       "summary": "PostToolUse で判断開始の値（上限の設定の context.decide-from）を超えたことを利用者の入力ごとに 1 度知らせ、PreToolUse で、文脈の量が運用上限（上限の設定の context.limit・NDF_CONTEXT_LIMIT）以上の呼び出しを、引継ぎに要るものを除いて止め続ける（拒否を数えない。SF12・#3995）",
       "module": "ndf.domains.hooks.guards.context_limit",

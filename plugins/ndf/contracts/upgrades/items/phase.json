@@ -1,0 +1,14 @@
+{
+  "since": "12.4.49",
+  "initial": true,
+  "gain": "リポジトリの段階（初期開発・立ち上げ・運用中）に合った厳しさで進む。書かなければ運用中とみなし、本番へのマージのたびに承認を待つ",
+  "steps": "使う人の広さから案を 1 つ選び（initial は作る人だけ、early は作る人のほかに使う人がいる、production は多くの人が業務で使う）、根拠とともに人に示す。承認を受けてから `ndf settings set project.phase <値> --scope repo` を worktree で打つ。外の監査人や顧客へ統制を示す責任のある所があれば、`accountability` も人が書く",
+  "approval": true,
+  "set_any": [
+    "project.phase"
+  ],
+  "keys": {
+    "project.accountability": "c861c3d126aa",
+    "project.phase": "37a372aedef7"
+  }
+}

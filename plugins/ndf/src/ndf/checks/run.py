@@ -42,6 +42,7 @@ from ndf.checks import (
     structure,
     tool_pins,
     toolchain,
+    upgrades,
     words,
 )
 from ndf.checks.model import SCRIPT_PREFIXES, CheckError, Finding, Scope, Source, contained, load_rules, walk
@@ -70,6 +71,7 @@ SELECTED_RULES: dict[str, Rule] = {
     internal_names.RULE: internal_names.check,
     places.RULE: places.check,
     tool_pins.RULE: tool_pins.check,
+    upgrades.RULE: upgrades.check,
 }
 # `SELECTED_RULES` のうち、集めたファイルの構文木を使わず、範囲の中の本文だけを読む規則。これだけを `--only` で選んだときは、
 # 範囲の外の本文の読み取りと構文解析（`unparsable`）をしない

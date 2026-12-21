@@ -73,7 +73,7 @@ class Splitting(Fake):
     def split_look(self, main: str) -> doc_split_world.SplitLook:
         return _look(self.repo, self.records)
 
-    def split_open(self, main: str) -> Optional[int]:
+    def titled_open(self, main: str, head: str) -> Optional[int]:
         number = 899 + len(self.bodies)
         return number if self.bodies and number not in self.closed else None
 
@@ -166,6 +166,14 @@ def test_計画の周で作った_Issue_は流してよい範囲に入って流�
     assert "#900" in entry[doc_split.DOC_SPLIT]["said"]
 
 
+def test_対応の項目として行わないと記録してあれば作らない(repo: Path) -> None:
+    row = {"state": "declined", "reason": "文書を 1 人だけが書く", "ndf_version": "12.4.49"}
+    _write(repo, {".ndf/upgrades.json": json.dumps({"version": 1, "items": {doc_split_world.UPGRADE: row}})})
+    world, entry = Splitting(repo, _records(DESIGN)), shape.new_entry()
+    assert _observe(world, entry) == []
+    assert world.bodies == [] and "split-docs" in entry[doc_split.DOC_SPLIT]["said"]
+
+
 # --- 対象を選ぶ ----------------------------------
 
 
@@ -244,6 +252,6 @@ def test_開いている切り替えの_Issue_と開いている_PR_の数を_Gi
     monkeypatch.setattr(world, "limits", lambda main: {})
     monkeypatch.setattr(doc_split_world.authors, "reusable", lambda hub, bounds: lambda found: True)
     monkeypatch.setattr(doc_split_world.GitHubIssues, "of", lambda hub: issues)
-    assert (world.split_open(MAIN), world.open_pull_count(MAIN)) == (None, 1)
+    assert (world.titled_open(MAIN, doc_split_world.TITLE_HEAD), world.open_pull_count(MAIN)) == (None, 1)
     rows.append(row(3, "issues", f"{doc_split_world.TITLE_HEAD}{DESIGN}"))
-    assert (world.split_open(MAIN), world.open_pull_count(MAIN)) == (3, 1)
+    assert (world.titled_open(MAIN, doc_split_world.TITLE_HEAD), world.open_pull_count(MAIN)) == (3, 1)
