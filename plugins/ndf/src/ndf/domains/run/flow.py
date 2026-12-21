@@ -91,6 +91,8 @@ TRANSIENT = transient.LIMIT
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 # 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
 PATCH = "run-relaunch"
+# マージの順番の押さえ（`hold`）のフラグ: 新しいバージョンで起動し直すために止まった（`order.claim_turn` が列の位置を保つ。#6772）
+RELAUNCHED = "relaunched"
 # コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
 BUILD = "ai"
 # CI の落ちたジョブを再実行する工程の名前と実装の名前（#6362）。定義の並びには無く、直す工程の AI の回答で入る
@@ -610,7 +612,11 @@ def _drive_from(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Act
         _walk(job, workflow, actions)
     except Relaunch as up:
         moved = {"from": up.newer.before, "to": up.newer.after, "step": job.data["step"], "at": now()}
-        job.save(status=STOPPED, reason=str(up), stopped_at=now(), relaunch=up.newer.fields(), upgrades=[*job.data["upgrades"], moved])
+        held = job.data.get("hold")  # 起動し直した実行は、マージの順番の列の位置を保つ（#6772）
+        kept = {"hold": {**held, RELAUNCHED: True}} if held else {}
+        job.save(
+            status=STOPPED, reason=str(up), stopped_at=now(), relaunch=up.newer.fields(), upgrades=[*job.data["upgrades"], moved], **kept
+        )
         job.say(f"止まった（{job.data['step']}）: {up}")
     except Waiting as waiting:
         job.save(status=WAITING, reason=str(waiting), approval=waiting.approval)

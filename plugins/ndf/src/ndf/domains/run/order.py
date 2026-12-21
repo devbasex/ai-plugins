@@ -8,6 +8,9 @@
 マージの承認が済んだ後に、聞き直しかマージを待って止まった Issue（`waiting`）の押さえも、プロセスによらず効く。承認が済んでマージを待つ PR を、
 同じファイルに触る PR が追い越して衝突させ、承認を聞き直させないためである。マージの承認が済んだ PR は、再実行しても列の位置を保つ（#6350）。
 記録はマシンごとにあるので、押さえは Issue のロック（`lock`）にも書き、ほかのマシンの押さえはロックから読む。
+新しいバージョンへの切り替え（`relaunch`）で止まった実行は、押さえに `relaunched` を付けて止まり、起動し直しても列の位置を保つ（#6772）。
+起動し直す間は押さえが効かないので、重なる後の PR が先にマージを始めることがある。順番を待ち終えた押さえには `landing` を付け、
+始めの時刻によらず先にマージさせる（二重にマージしない）。
 CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を譲り、後の PR を先にマージさせる。押さえた時刻は残すので、直して戻れば列の元の位置に着く（#6271）。
 待つ間は、待っている相手と待ち始めた時刻を記録の `waiting` に残し、`--status` が相手を出す（#6271）。待つ間も読み直すたびに工程の中の動きとして
 知らせ（`pulse`）、記録の最後に変わった時刻を進める。`ndf supervisor` は、待っているのに記録が古いままの `ndf run` を固まったとみなす（#6424）。
@@ -33,7 +36,7 @@ from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core.json_files import write_json
 from ndf.domains.run import halt, lock, pulse, queue_slot, record, regenerate, test_waits
-from ndf.domains.run.flow import RUNNING, WAITING, Halted, Job, approved, now
+from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Halted, Job, approved, now
 
 # デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
 BASE_HOLD = "merge-hold.json"
@@ -49,13 +52,21 @@ def pr_files(job: Job) -> list[str]:
 def claim_turn(job: Job, files: Sequence[str]) -> None:
     """マージの順番を押さえる。押さえ直しても始めの時刻は変えない（順番を保つ）。
 
-    別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。ただしマージの承認が済んだ PR は位置を保つ。"""
+    別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。ただしマージの承認が済んだ PR と、
+    新しいバージョンで起動し直した実行（押さえの `relaunched`。#6772）は位置を保つ。"""
     held = job.data.get("hold")
-    kept = held and (held["pid"] == os.getpid() or job.data.get("merge_approved_head"))
+    kept = held and (held["pid"] == os.getpid() or job.data.get("merge_approved_head") or held.get(RELAUNCHED))
     since = held["since"] if kept else now()
     pid = os.getpid()
     job.save(hold={"pid": pid, "start": process_start.recorded_start(pid), "files": sorted(files), "since": since})
     share_turn(job, {"since": since, "files": sorted(files)})
+
+
+def start_landing(job: Job) -> None:
+    """順番を待ち終えてマージを始めるフラグ（`landing`）を押さえに付ける。付いた押さえは、始めの時刻の早い PR も先に通す（#6772）。"""
+    held = job.data["hold"]
+    job.save(hold={**held, "landing": True})
+    share_turn(job, {"since": held["since"], "files": held["files"], "landing": True})
 
 
 def step_aside(job: Job) -> None:
@@ -106,10 +117,11 @@ def _in_force(data: Mapping[str, Any]) -> bool:
 
 
 def ahead(job: Job, files: Sequence[str]) -> list[int]:
-    """先にマージさせる Issue の番号。変えたファイルが重なり、失敗を直していない押さえ。自分も押さえていれば、先に押さえたものだけ。"""
+    """先にマージさせる Issue の番号。変えたファイルが重なり、失敗を直していない押さえ。自分も押さえていれば、先に押さえたものと
+    マージを始めたもの（`landing`）だけ。"""
     mine, touched = job.data.get("hold"), set(files)
     rows = {n: h for n, h in _live_claims(job).items() if touched & set(h["files"]) and not h.get("fixing")}
-    return sorted(n for n, h in rows.items() if not mine or (h["since"], n) < (mine["since"], job.number))
+    return sorted(n for n, h in rows.items() if not mine or h.get("landing") or (h["since"], n) < (mine["since"], job.number))
 
 
 def wait_turn(job: Job, files: Sequence[str], seconds: float, interval: float) -> None:
