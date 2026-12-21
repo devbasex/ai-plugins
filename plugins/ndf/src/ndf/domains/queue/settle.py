@@ -201,12 +201,25 @@ def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Seque
             entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
 
-def _remove_blocked_by(world: World, main: str, found: Sequence[Mapping[str, Any]], outside: set[int], errors: list[str]) -> None:
-    """判断の AI が外すと決めた blocked by を、理由を本文に残して GitHub から外す。計画の `blocked` は次の周が読み直す（#6117）。
-    流してよい範囲の外（`outside`）の Issue には触れない。"""
+def _remove_blocked_by(
+    world: World, main: str, entry: dict[str, Any], found: Sequence[Mapping[str, Any]], outside: set[int], errors: list[str]
+) -> None:
+    """判断の AI が外すと決めた blocked by を GitHub から外し、理由を本文に残す（#6117）。相手は回答のリポジトリ（`repo`。計画の
+    リポジトリなら null）と番号で見分ける。外した後に読み直し、まだ残れば理由を残さずに誤りにする。開いた blocked by が残らなければ
+    計画の `blocked` から外し、同じ判断でキューへ入れられるようにする（#6769）。流してよい範囲の外（`outside`）の Issue には触れない。"""
     for item in (i for i in found if i["issue"] not in outside):
-        with _collect_failure(errors, f"#{item['issue']} の blocked by から #{item['by']} を外せないか、理由を本文に残せない"):
-            world.unblock(main, item["issue"], item["by"], item["evidence"])
+        issue, by = item["issue"], item["by"]
+        repo = item["repo"] if "repo" in item else None  # 前のバージョンの判断の回答は持たない
+        name = f"#{by}" if repo is None else f"{repo}#{by}"
+        with _collect_failure(errors, f"#{issue} の blocked by から {name} を外せないか、理由を本文に残せない"):
+            target = world.unblock(main, issue, by, repo).lower()
+            left = next((f["blocked_by"] for f in world.issue_facts(main, [issue])), [])
+            if any(b["repo"].lower() == target and b["number"] == by for b in left):
+                raise RuntimeError(f"外した後も blocked by に {name} が残る")
+            heading = f"## ndf supervisor が blocked by から {name} を外した理由"
+            world.rewrite(main, issue, heading, f"{heading}\n\n{item['evidence']}\n")
+            if not left:
+                entry["blocked"] = [n for n in entry["blocked"] if n != issue]
 
 
 def _approved_at_release(judged: Mapping[str, Any]) -> bool:
@@ -424,6 +437,7 @@ def settle_answer(
     _settle_marks(entry, judged)
     held = _settle_holds(entry, answer, wishes, errors)
     _settle_approvals(entry, answer, wishes, errors)
+    _remove_blocked_by(world, main, entry, removals, outside, errors)  # 外せた Issue を同じ判断でキューへ入れる（#6769）
     blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
@@ -441,7 +455,6 @@ def settle_answer(
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | people]
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)
-    _remove_blocked_by(world, main, removals, outside, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     _settle_unblock(entry, candidates, answer, never, errors)
     _keep_named(entry, named_before, answer, wishes)
