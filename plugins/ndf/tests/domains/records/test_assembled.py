@@ -157,7 +157,9 @@ def test_changes_a_pr_made_before_the_split_wrote_into_the_summary_move_into_fra
     git = assembled.Git(root)
     ours, since = git.rev_parse("HEAD"), git.merge_base("HEAD", "main")
     found = assembled.touched(root, git, since, ours, "main")
-    subprocess.run(["git", "merge", "-q", "--no-commit", "main"], cwd=root, capture_output=True, text=True)  # 衝突してもしなくても
+    merge = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-commit", "main"]
+    merged = subprocess.run(merge, cwd=root, capture_output=True, text=True)  # 衝突してもしなくても
+    assert (root / "docs/app/fragments/design").is_dir(), merged.stderr  # マージそのものは始まっている（名前の設定が無くても）
     docs, left = assembled.carry_merge(root, found, since, ours, "main")
     assert (docs, left) == (["docs/app/design.md"], [])
     assert _git(root, "diff", "--name-only", "--diff-filter=U") == ""  # 衝突は残らない
