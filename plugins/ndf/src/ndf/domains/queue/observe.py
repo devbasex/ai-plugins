@@ -128,6 +128,7 @@ from ndf.domains.queue.shape import (
     WAITS,
     drop_number,
     drop_row,
+    drop_rows,
     failed_pulls,
     fix_of,
     locked_issues,
@@ -442,11 +443,11 @@ def drop_closed(entry: dict[str, Any]) -> None:
     if not gone:
         return
     entry["queue"] = [n for n in entry["queue"] if n not in gone]
-    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in gone]
-    entry["asks"] = [a for a in entry["asks"] if a["issue"] not in gone]
-    entry[CONTINUES] = [c for c in entry.setdefault(CONTINUES, []) if c["issue"] not in closed]  # 前の形の計画の途中の周には項目が無い
+    for key in ("stuck", "asks", FACTS):
+        drop_rows(entry, key, gone)
+    entry.setdefault(CONTINUES, [])  # 前の形の計画の途中の周には項目が無い
+    drop_rows(entry, CONTINUES, closed)
     entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed or e["kind"] == referee.WORKTREE_KIND]
-    entry[FACTS] = [f for f in entry[FACTS] if f["issue"] not in gone]
 
 
 def _failed_list(names: Sequence[str]) -> str:
