@@ -104,14 +104,16 @@ def _run(command: str, wait_limit: int | None) -> int:
     cwd = Path.cwd()
     try:
         limits, scoped = _load_limits(cwd, wait_limit)
+        # スロットの記録の種類は AI の直接の実行（direct）。静的解析は設定の `lint_slots` があるときだけスロットを取る（#6714）
+        heavy = weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped)
+        kind = slots.DIRECT if heavy else limits_mod.lint_kind(command, cwd)
     except limits_mod.SlotConfigError as exc:
         return _stopped("invalid", str(exc), items=[{"detail": item} for item in exc.items])
-    # スロットの記録の種類は AI の直接の実行（direct）。重くなければスロットを取らない（設定の suites を空で渡す）
-    kind = slots.DIRECT if weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped) else None
     started: list[subprocess.Popen] = []
     # 待つ間はマーカーを置き、呼び手（`ndf run`）が待ちを AI の時間の上限に数えず、`--status` で見せられるようにする（#6374）
     marks = wait_marks.marking() if kind else nullcontext(wait_marks.Mark())
     with _forwarding_signals(lambda: started[-1] if started else None) as interrupted, marks as mark:
+        # 重くなければスロットを取らない（設定の suites を空で渡す）
         options = slots.GateOptions(kind=kind, suites=[], limits=limits, interrupted=lambda: bool(interrupted))
         try:
             with slots.gate(command, cwd, options=options) as held:

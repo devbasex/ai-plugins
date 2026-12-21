@@ -12,7 +12,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "body", "grounds", "mvv", "outlook", "paths", "axes", "key", "security"],
+        "required": ["title", "body", "grounds", "mvv", "outlook", "paths", "axes", "key", "security", "improvement", "remeasure"],
         "properties": {
           "title": {"type": "string", "description": "Issue の題の案"},
           "body": {"type": "string", "description": "Issue の本文の案（問題と、直した後の姿）"},
@@ -56,7 +56,19 @@
             }
           },
           "key": {"type": "string", "description": "同じ問題を見分ける短い名前"},
-          "security": {"type": "boolean", "description": "攻撃に使える弱点か"}
+          "security": {"type": "boolean", "description": "攻撃に使える弱点か"},
+          "improvement": {"type": "boolean", "description": "改善か。不具合の直しなら偽"},
+          "remeasure": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["metric", "value", "environment"],
+            "description": "改善の、リリースの後に測り直す数値（#6713）。不具合の直しなら null",
+            "properties": {
+              "metric": {"type": "string", "description": "動かしたい数値と測り方"},
+              "value": {"type": "string", "description": "今の値"},
+              "environment": {"type": "string", "description": "数値を測れる環境の名前"}
+            }
+          }
         }
       }
     }

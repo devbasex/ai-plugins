@@ -106,6 +106,16 @@ def test_ndf_supervisor_は_check_の行を環境ごとの確かめの_Issue_に
     assert [r["issue"] for r in verify_cycle.verify_of(state["repos"][MAIN])["runs"]] == [202]
 
 
+def test_日が来ていない行は仕分けも利用の記録との突き合わせもせずに待たせる(
+    tmp_path: Path,
+) -> None:
+    world = Verifying()
+    world.usage_records = lambda main, positions: pytest.fail("日が来ていない行のために記録を読んだ")
+    _waiting(world, {101: _body("check: trial-session: 9999-01-01 以降に、費用を測る")})
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.sorted_calls == 0 and world.of("file_verify") == []
+
+
 def test_verify_enabled_が偽なら確かめを流さず_人の作業待ちに残す(tmp_path: Path) -> None:
     world = Verifying(enabled=False)
     _waiting(world, {101: _body(RESTART)})

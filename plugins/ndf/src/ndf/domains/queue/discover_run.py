@@ -17,6 +17,8 @@
 MVV の数値（改善の候補を掘る材料。#6304 をまとめた）を、「非機能」の観点には設定の計測のコマンド（`materials.code_measures`）の出力を、
 スクリプトが集めて材料として渡す（#6602）。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット・悪くなった数値を
 渡した週）は `ndf run` の記録の保存先の `RECORD` に残し、`ndf supervisor` が次に呼ぶ時期を決めるのに読む。
+起票した改善の Issue には、リリースから決まった日数の後に同じ数値で測り直す `check:` の行（`run.remeasure`）を受け入れ条件に付ける。不具合の直しには
+付けず、測り直す数値の無い改善は起票しない（#6713）。
 回の結果には、ラベル `ndf: discovered` の Issue の観点ごとの数と割合（`COUNTS`）を添え、`ndf supervisor` が人への知らせに 1 行で出す。
 """
 
@@ -41,12 +43,14 @@ from ndf.adapters import github, github_actions, run_log
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
-from ndf.core import places, settings
+from ndf.core import issue_sections, places, settings
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import ci_jobs, judge_materials, release_run
 from ndf.domains.records import doc_parts
-from ndf.domains.run import destination, discovered, docs, flow, outcome, report, skill_files, trackers
+from ndf.domains.run import (
+    destination, discovered, docs, flow, outcome, remeasure, report, skill_files, start_conditions as conditions_of, step_settings, trackers,
+)  # fmt: skip
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
@@ -79,6 +83,8 @@ LOOK_PROMPT, LOOK_SCHEMA = "workflow/discover/look.md", "workflow/discover/look.
 CHECK_PROMPT, CHECK_SCHEMA = "workflow/discover/check.md", "workflow/discover/check.schema.json"
 # 1 回の起票の数・秒・費用の上限
 LIMIT = "queue.discover"
+# 改善の Issue の数値を測り直す、リリースからの日数（#6713）
+REMEASURE = "queue.discover-remeasure"
 # 調べる AI と確かめる AI に許す Tool（コマンドを打たせず、本番や外へ繋ぐ経路を作らない）
 TOOLS = READ_TOOLS
 # 回の記録・起動したプロセスの記録・標準出力・標準エラー・非公開で残したセキュリティの弱点（`ndf run` の記録の保存先の中）
@@ -90,9 +96,9 @@ _MARK = re.compile(r"<!-- ndf-discover key=(\S+) -->")
 # 起票する Issue の題の頭
 TITLE = "課題発見: "
 # 落とす理由の決まった語（`--status` の内訳はこの語で数える）
-NO_EVIDENCE, NO_MVV, NO_OUTLOOK = "根拠が無い", "MVV の項目が無い", "見込みが無い"
+NO_EVIDENCE, NO_MVV, NO_OUTLOOK, NO_METRIC = "根拠が無い", "MVV の項目が無い", "見込みが無い", "測り直す数値が無い"
 REFUTED, DUPLICATE, OVER_LIMIT, NOT_FILED = "確かめで成り立たない", "重複", "上限を超えた", "起票できない"
-REASONS = (NO_EVIDENCE, NO_MVV, NO_OUTLOOK, REFUTED, DUPLICATE, OVER_LIMIT, NOT_FILED)
+REASONS = (NO_EVIDENCE, NO_MVV, NO_OUTLOOK, NO_METRIC, REFUTED, DUPLICATE, OVER_LIMIT, NOT_FILED)
 # 確かめる AI の判定
 HOLDS, REFUTES, SAME, RECONSIDER = "holds", "refuted", "same", "reconsider"
 # 「やらない」で閉じた Issue と、開いた Issue（キーを照らす相手の状態）
@@ -291,7 +297,19 @@ def lacking_reason(candidate: Mapping[str, Any], outside: Outside, mvv: Optional
         return reason
     if _mvv_lacks(candidate["mvv"], mvv):
         return NO_MVV
-    return NO_OUTLOOK if _outlook_blank(candidate) else None
+    if _outlook_blank(candidate):
+        return NO_OUTLOOK
+    return NO_METRIC if _improves(candidate) and _remeasure_row(candidate) is None else None
+
+
+def _improves(candidate: Mapping[str, Any]) -> bool:
+    """改善の候補か（不具合の直しでないか）。「不具合」の観点の候補は、AI の回答によらず不具合の直しとする。"""
+    return bool(candidate["improvement"]) and candidate["aspect"] != "bug"
+
+
+def _remeasure_row(candidate: Mapping[str, Any]) -> Optional[str]:
+    """改善の候補の、リリースの後に同じ数値で測り直す `check:` の行。数値・値・環境のどれかが無ければ None。"""
+    return remeasure.row_text(candidate["remeasure"], int(limits.value(REMEASURE, "count")))
 
 
 def _evidence_lack(grounds: Sequence[Mapping[str, Any]], outside: Outside) -> Optional[str]:
@@ -449,8 +467,23 @@ def advisory_payload(candidate: Mapping[str, Any]) -> dict[str, Any]:
 # --- 起票の本文 ---
 
 
+def _with_remeasure(candidate: Mapping[str, Any]) -> str:
+    """AI の本文に、改善の候補なら測り直しの行を受け入れ条件として足したもの。受け入れ条件の無い本文には、直ることの条件も足す
+    （測り直しだけでは、何も直さずに確かめ待ちへ進めてしまう）。不具合の直しでは AI の本文のまま。"""
+    body = str(candidate["body"]).strip()
+    row = _remeasure_row(candidate) if _improves(candidate) else None
+    if row is None:
+        return body
+    kept = conditions_of.section_text(body, issue_sections.HEADING) or f"- [ ] 直っている: {candidate['title'].strip()}"
+    return conditions_of.put_section(
+        body,
+        f"{issue_sections.HEADING}\n\n{kept}\n- [ ] {row}\n",
+        issue_sections.HEADING,
+    ).strip()
+
+
 def discovered_text(candidate: Mapping[str, Any], verdict: Mapping[str, Any]) -> str:
-    """起票する Issue の本文: AI の本文・根拠・MVV・見込み・軸・変える見込みの所と、キーの目印。"""
+    """起票する Issue の本文: AI の本文（改善には測り直しの行を足す）・根拠・MVV・見込み・軸・変える見込みの所と、キーの目印。"""
     evidence = "\n".join(f"  - {e['kind']}: {e['text'].strip()}" for e in candidate["grounds"] if e["text"].strip())
     mvv = "\n".join(f"  - {m['item'].strip()}: {m['how'].strip()}" for m in candidate["mvv"] if m["item"].strip())
     axes = candidate["axes"]
@@ -460,7 +493,7 @@ def discovered_text(candidate: Mapping[str, Any], verdict: Mapping[str, Any]) ->
         else ""
     )
     return (
-        f"{candidate['body'].strip()}\n\n"
+        f"{_with_remeasure(candidate)}\n\n"
         f"{discovered.HEADING.format(name=ASPECTS[candidate['aspect']])}\n\n"
         f"- 根拠:\n{evidence}\n"
         f"- 効く MVV の項目:\n{mvv}\n"
@@ -855,6 +888,7 @@ class RealOutside:
         prompt = contracts.load_text(LOOK_PROMPT).format(
             aspect=ASPECTS[aspect], reference=skill / "references" / f"{aspect}.md", skill=skill / "SKILL.md",
             place=place, changed=shown, mvv=skill_files.mvv_file(), materials=materials or "- （無い）",
+            environments=", ".join(step_settings.environment_names(step_settings.opened(self.main))) or "設定に無い（verify.environments）",
         )  # fmt: skip
         answer, spent, _account = call_ai(prompt, self.main, seconds, LOOK_SCHEMA, Launch(None, TOOLS, (self.main, skill.parent)))
         return list(answer["found"]), spent

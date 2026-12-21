@@ -66,7 +66,9 @@ def _memory_ok(read_memory: ReadMemory, floor_mib: int) -> bool:
 
 def _try_take(directory: Path, capacity: int, owner: Mapping[str, object], lock_seconds: float) -> Optional[slot_pool.Taken]:
     try:
-        return slot_pool.take(directory, capacity, slot_pool.weight_mib(KIND), owner, lock_seconds=lock_seconds)
+        # 静的解析は本数だけを数えるので、AI の起動の分を減らさない（#6714）
+        uncounted = (slot_pool.LINT_KIND,)
+        return slot_pool.take(directory, capacity, slot_pool.weight_mib(KIND), owner, uncounted=uncounted, lock_seconds=lock_seconds)
     except Timeout:  # noqa: NDF401 ファイル: 取る判定の排他を待ちきれなければ、空いていないとして次の周で見直す
         return None
     except OSError as exc:
