@@ -354,7 +354,6 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `beginner.stage` | — | ユーザー・所有PC・個人設定・起動ごと | 小さい方 | 次の起動から | 人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない |
 | `features.beginner_mode` | `false` | ユーザー・所有PC・起動ごと | 小さい方 | すぐ | ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため） |
 | `features.issue_discovery` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
-| `features.risk_review` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | 初期開発（prototype）で、危ない変更（秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所）の差分だけを、書いた AI とは別の AI がレビューするか。Off なら見分けもレビューもしない |
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`

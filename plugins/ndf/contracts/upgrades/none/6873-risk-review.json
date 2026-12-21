@@ -1,8 +1,7 @@
 {
   "since": "12.4.50",
-  "reason": "初期開発（prototype）で、危ない変更の差分だけを見分けてレビューする工程の設定。既定で働き、書かなくてよい。必ずレビューさせたいパスのある人が run.review_paths へ、止めたい人が features.risk_review へ書く",
+  "reason": "初期開発（prototype）で、危ない変更の差分だけを見分けてレビューする工程の設定。既定で働き、書かなくてよい。必ずレビューさせたいパスのある人が run.review_paths へ書く",
   "keys": {
-    "features.risk_review": "1f2aff19df93",
     "run.review_paths": "f0639a77b740",
     "run.steps.need_review.effort": "dccfac429079",
     "run.steps.need_review.model": "f49daf9219d1",

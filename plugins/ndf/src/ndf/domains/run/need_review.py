@@ -17,7 +17,6 @@ from typing import Any, Optional
 
 from ndf.adapters import paths
 from ndf.adapters.git import Git
-from ndf.core import settings
 from ndf.domains.run import step_settings, switch
 from ndf.domains.run.docs import changed_files
 from ndf.domains.run.flow import Job, definition_file
@@ -25,10 +24,8 @@ from ndf.testing.related import is_test_file
 
 # 見分けの結果を残す記録の項目: `needed`（レビューするか）・`reason`・`changes`（AI が見分けた差分の `_changes_hash`。聞いていなければ None）
 KEY = "review_need"
-# 工程の名前・レビューする差分のパスを挙げる設定のキー・工程の On/Off のフィーチャートグル
-STEP = "need_review"
+# レビューする差分のパスを挙げる設定のキー
 PATHS_KEY = "run.review_paths"
-FEATURE = "risk_review"
 # AI の回答の `pick` の、レビューしない側の値
 SKIP = "skip"
 # 変えても動作が変わらない文書の拡張子（`requirements.txt` のように動作を決めるものがある `.txt` などは数えず、AI に聞く）
@@ -87,17 +84,8 @@ def _keep_decision(job: Job, needed: bool, reason: str, changes: Optional[str] =
     job.say(f"差分をレビュー{'する' if needed else 'しない'}: {reason}")
 
 
-def turned_off(data: Mapping[str, Any]) -> bool:
-    """最後の見分けの工程が、フィーチャートグルの Off で飛ばされたか。"""
-    last = next((t for t in reversed(data["times"]) if t["step"] == STEP), None)
-    used = last[settings.FEATURES] if last is not None and settings.FEATURES in last else {}
-    return FEATURE in used and not used[FEATURE]["value"]
-
-
 def why_not(data: Mapping[str, Any]) -> Optional[str]:
     """レビューしなかった理由。見分けの工程を通っていない（ほかのモード）か、レビューすると決めていれば None。"""
-    if turned_off(data):
-        return f"フィーチャートグル {settings.FEATURES}.{FEATURE} が Off"
     found = data.get(KEY)
     return None if found is None or found["needed"] else str(found["reason"])
 
