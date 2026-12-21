@@ -188,3 +188,16 @@ def test_現状固定_worktree_を外せないブランチの項目(main_repo: P
             "reason": "worktree を外せなかったため残す（追跡しているファイルに未コミットの変更が 1 件ある（README.md））",
         },
     }
+
+
+# NOTE: 現状固定。`sweep` の構造を直す前に、ブランチ戦略が残すブランチ（本番ブランチ）を消さずに項目へ残す振る舞いを固定する。
+def test_現状固定_ブランチ戦略が残すブランチの項目(main_repo: Path, run_git: Callable) -> None:
+    head = run_git(main_repo, "rev-parse", "main").strip()
+    hub = FakeHub({"main": [_pull(1, "main", head, True, _closed(1))]})
+
+    rec = sweep.sweep(main_repo, hub, _idle, now=NOW)
+
+    assert "main" in run_git(main_repo, "branch", "--list", "main")
+    assert [i for i in rec.items if i["kind"] == sweep.BRANCH] == [
+        {"kind": sweep.BRANCH, "name": "main", "result": outcomes.KEPT, "reason": "PR の head が本番ブランチ main のため残す"}
+    ]
