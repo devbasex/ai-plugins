@@ -79,6 +79,8 @@ TARGET_MOVED = "target_moved"
 MERGE_QUEUE_REFUSED_STATUS = 405
 # マージキューへ入れた後の停止理由の種類（実際のマージまでは CI の待ちとして扱う）
 MERGE_QUEUE_PENDING = "ci_pending"
+# 405 の断りの理由のうち、必須のチェックが待機か実行中のもの（待てば通る。#6822）。名前はチェックの名前
+_PENDING_CHECK = re.compile(r'Required status check "([^"]+)" is (?:queued|in progress)')
 MERGE_QUEUE_STATE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!) { repository(owner: $owner, name: $name) {"
     " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } baseRefName }"
@@ -234,6 +236,8 @@ class MergeOutcome(NamedTuple):
     entry_at: Optional[str] = None
     # `entry_at` の項目が、この要求の前からキューにあったか（偽ならこの要求が入れた項目。外すときの根拠が違う）
     queued_before: bool = False
+    # 断りの理由が、待機か実行中の必須のチェックだけのとき、その名前（`pending_checks`。待って送り直せば通る。#6822）
+    pending: tuple[str, ...] = ()
 
 
 class FileAt(NamedTuple):
@@ -426,11 +430,24 @@ def refusal_kind(after: Pull, sent_sha: str) -> str:
     return _REFUSAL_KINDS.get(after.merge_state, "unknown")  # noqa: NDF502 ネットワーク: 表に無い mergeStateStatus（clean・unstable・unknown）は種類を決められない
 
 
-def refused_outcome(pull: Pull, after: Pull, detail: str) -> MergeOutcome:
-    """`pull` で送ったマージを断られた後に読み直した `after` から、断りの結果（種類と `behind`）を組む。"""
+def refused_outcome(pull: Pull, after: Pull, detail: str, pending: tuple[str, ...] = ()) -> MergeOutcome:
+    """`pull` で送ったマージを断られた後に読み直した `after` から、断りの結果（種類と `behind`）を組む。`pending` は `pending_checks` の名前。
+    先頭が動いていれば、待っても通らないので `pending` を捨てる。"""
     kind = refusal_kind(after, pull.head_sha)
     behind = kind == "not_ci" and after.base_ref == pull.base_ref and after.merge_state == "behind"
-    return MergeOutcome(False, kind, detail, after.head_sha, behind=behind)
+    return MergeOutcome(False, kind, detail, after.head_sha, behind=behind, pending=pending if after.head_sha == pull.head_sha else ())
+
+
+def pending_checks(status: int, reasons: Iterable[str]) -> tuple[str, ...]:
+    """マージの断り（状態 `status`・理由の全文 `reasons`）の必須のチェックの理由が、すべて待機か実行中なら、その名前。ほかは空（#6822）。
+
+    ruleset の断りは 405 で `Required status check "e2e" is queued.` のように理由を 1 行ずつ並べる。失敗した・まだ無い（expected）
+    チェックが 1 つでも混じれば、待っても通らないので空にする。"""
+    if status != MERGE_QUEUE_REFUSED_STATUS:
+        return ()
+    lines = [line.strip() for text in reasons for line in text.splitlines() if line.strip().startswith("Required status check")]
+    names = [m.group(1) for line in lines if (m := _PENDING_CHECK.match(line))]
+    return tuple(names) if names and len(names) == len(lines) else ()
 
 
 class Failure(Protocol):

@@ -7,11 +7,14 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from typing import Any, Optional
 
-from ndf.adapters import github, github_merge
+from ndf.adapters import ci, github, github_merge
 from ndf.adapters.github import WRITE_PERMISSIONS, text_of
 from ndf.adapters.github_pulls import pull_url
+from ndf.contracts import limits
 
 # 待つもの: 人のマージ・GitHub のレビューの承認
 MERGE, REVIEW = "merge", "review"
@@ -79,16 +82,52 @@ def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:
     return note["wait"] == REVIEW and head_reviewed(hub, pull.number, pull.head_sha)
 
 
-def send_merge(hub: github.GitHub, pull: github.Pull, method: Optional[str]) -> github_merge.MergeOutcome:
+def send_merge(
+    hub: github.GitHub,
+    pull: github.Pull,
+    method: Optional[str],
+    seconds: float = 0.0,
+    tell: Optional[Callable[[Optional[str]], None]] = None,
+) -> github_merge.MergeOutcome:
     """PR `pull` のマージを、読んだ先頭で送る。レビューの承認が足りなければ `ReviewMissing`。
 
     必須の承認が足りない PR は、要求を送らずに止める。管理者の権限で動いていると、GitHub が断らずに保護を迂回してマージするためである。
-    変更の要求は、必須でないリポジトリではマージを止めないので、断られたときだけ理由とみなす。"""
+    変更の要求は、必須でないリポジトリではマージを止めないので、断られたときだけ理由とみなす。
+
+    必須のチェックが待機か実行中という理由で断られたら、そのチェックが終わるまで待って送り直す（合わせて `seconds` 秒まで。#6822）。
+    待つ間は `tell`（None なら残さない）へ理由を渡し、待ち終えたら None を渡す。"""
     decision = _decision(hub, pull.number)
     if decision == _REQUIRED:
         raise ReviewMissing(f"#{pull.number} に必須のレビューの承認が無い")
     outcome = hub.merge(pull.number, expect_head=pull.head_sha, method=method)
+    if outcome.pending:
+        outcome = _after_checks(hub, pull, method, outcome, time.monotonic() + seconds, tell or (lambda _: None))
     sent = outcome.merged or outcome.kind == github_merge.MERGE_QUEUE_PENDING
     if not sent and not outcome.behind and outcome.kind != "base_conflict" and decision == _CHANGES:
         raise ReviewMissing(f"#{pull.number} に変更の要求が残っている: {outcome.detail}")
+    return outcome
+
+
+def _after_checks(
+    hub: github.GitHub,
+    pull: github.Pull,
+    method: Optional[str],
+    outcome: github_merge.MergeOutcome,
+    until: float,
+    tell: Callable[[Optional[str]], None],
+) -> github_merge.MergeOutcome:
+    """断りの理由の必須のチェック（`outcome.pending`）が終わるまで待ってマージを送り直し、最後の結果を返す。`until`（`time.monotonic` の値）まで待つ。
+    チェックが通らない（落ちた・現れない）か、上限を使い切れば、送り直さずに最後の断りを返す。"""
+    try:
+        while outcome.pending and (left := until - time.monotonic()) > 0:  # noqa: NDF201 上限: CI を待つ時間（`until`）まで
+            names = ", ".join(outcome.pending)
+            tell(f"#{pull.number} のマージを、必須のチェック {names} が待機か実行中なので断られた。終わるのを待って送り直す")
+            watched = ci.Watch(ci.watch_head(hub, pull.head_sha, list(outcome.pending), []), left, sleep=time.sleep).run()
+            if watched.reading.verdict != ci.Verdict.PASSED:
+                return outcome
+            if watched.rounds == 1:  # 読んだ時にはもう通っていた: GitHub の判定が追いつくまで間を置いて送る（送り直しを詰めない）
+                time.sleep(min(float(limits.policy("test-triage.check-wait").interval), max(0.0, until - time.monotonic())))
+            outcome = hub.merge(pull.number, expect_head=pull.head_sha, method=method)
+    finally:
+        tell(None)
     return outcome

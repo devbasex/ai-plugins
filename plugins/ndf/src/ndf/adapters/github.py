@@ -923,7 +923,8 @@ class GitHub:
             queued = self._enqueue(pull, required, route.jump, expect) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
             if queued is not None:
                 return queued
-            return github_merge.refused_outcome(pull, self.pull(number), str(exc))
+            pending = github_merge.pending_checks(exc.status, exc.reasons)
+            return github_merge.refused_outcome(pull, self.pull(number), str(exc), pending)
         return MergeOutcome(True, None, f"#{number} を {chosen} で{route.how}マージした", pull.head_sha, landed)
 
     def _enqueue(

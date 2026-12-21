@@ -20,7 +20,20 @@ from ndf.adapters import ci, github, github_merge
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
-from ndf.domains.run import children, issues, leftover, on_github, pulse, record, skill_files, start_conditions, stops, test_waits, trackers
+from ndf.domains.run import (
+    check_waits,
+    children,
+    issues,
+    leftover,
+    on_github,
+    pulse,
+    record,
+    skill_files,
+    start_conditions,
+    stops,
+    test_waits,
+    trackers,
+)
 from ndf.domains.run.ai import Called, Failed, Launch, Talked, call_ai, call_talk
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.spend import Spend
@@ -303,6 +316,7 @@ class Outside:
 
         `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
+        必須のチェックが待機か実行中で断られたら、`seconds` まで待って送り直し、待つ間の理由を Issue の行へ残す（`check_waits`。#6822）。
         """
         hub = self._hub()
         pull = self._ready(hub, pr, head, seconds, interval)
@@ -310,7 +324,9 @@ class Outside:
             return None
         if not hub.in_merge_queue(pr):
             self._await_checks(hub, pull, checks, seconds)
-            outcome = on_github.send_merge(hub, pull, method)
+            place = children.issue_place()
+            tell = check_waits.teller(*place) if place is not None else None
+            outcome = on_github.send_merge(hub, pull, method, seconds, tell)
             if outcome.behind or outcome.kind == "base_conflict":
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:

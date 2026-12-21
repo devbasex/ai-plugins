@@ -226,3 +226,63 @@ def test_待ちが済んだかは_マージか閉じたか_先頭への承認で
     assert not on_github.settled(hub, review)
     hub.row.merged = True
     assert on_github.settled(hub, merge)
+
+
+class QueuedChecks(Hub):
+    """マージを、必須のチェック `e2e` が待機と断る GitHub。`e2e` は本番ブランチへの push の分（待機）と PR の分（通った）の 2 つがあり、
+    `done` で push の分が終わり、マージを受ける。`pending` は断りの結果が持つ、待機の必須のチェックの名前（空ならほかの理由の断り）。"""
+
+    def __init__(self, pending: tuple[str, ...] = ("e2e",)):
+        super().__init__(None)
+        self.done, self.pending = False, pending
+
+    def branch_rules(self, branch: str) -> list[dict]:
+        return [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "e2e"}]}}]
+
+    def check_runs(self, sha: str) -> list[dict]:
+        push = {"id": 1, "name": "e2e", "status": "completed" if self.done else "queued", "conclusion": "success" if self.done else ""}
+        pull = {"id": 2, "name": "e2e", "status": "completed", "conclusion": "success"}
+        return [
+            {**push, "started_at": "2026-12-21T19:30:00Z", "completed_at": "t" if self.done else ""},
+            {**pull, "started_at": "2026-12-21T19:31:00Z", "completed_at": "t"},
+        ]
+
+    def merge(self, number: int, expect_head: str, method: Optional[str]) -> MergeOutcome:
+        self.sent += 1
+        if self.done:
+            self.row.merged = True
+            return MergeOutcome(True, None, "マージした", expect_head)
+        return MergeOutcome(False, "not_ci", 'Required status check "e2e" is queued.', expect_head, pending=self.pending)
+
+
+def test_6822_待機の必須のチェックで断られたマージは_待って送り直し_待つ間の理由を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timezone
+
+    from ndf.domains.run import check_waits, children, order, report
+
+    hub, out, folder, shown = QueuedChecks(), Outside(Path("."), "o/r", "Read"), tmp_path / "records", []
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+
+    def sleep(_: float) -> None:  # 待つ間に `ndf supervisor --status` が読む理由を写し、push の `e2e` を終わらせる
+        got = check_waits.checks_waiting(folder, 70)
+        shown.append(order.waiting_text(got, datetime.now(timezone.utc)) if got else None)
+        hub.done = True
+
+    monkeypatch.setattr("ndf.domains.run.on_github.time.sleep", sleep)
+    with children.owned_by_issue(folder, 70):  # マージの前に読んだ時は通っていた（push の `e2e` はその後に待機になった）
+        out.merge(70, "a" * 40, [], 60, 1)
+    assert (hub.row.merged, hub.sent) == (True, 2)
+    assert shown and shown[0] is not None and "e2e" in shown[0] and "待機か実行中" in shown[0]
+    assert check_waits.checks_waiting(folder, 70) is None  # 待ち終えたら理由を消す
+    assert report._slot_wait(folder, 70) is None
+
+
+def test_6822_ほかの理由で断られたマージは_待たずに止まる(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, out = QueuedChecks(pending=()), Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr("ndf.domains.run.on_github.time.sleep", lambda _: pytest.fail("待たずに止まるはず"))
+    with pytest.raises(Failed, match="マージできない"):
+        out.merge(70, "a" * 40, [], 60, 1)
+    assert hub.sent == 1

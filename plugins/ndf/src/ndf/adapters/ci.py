@@ -123,17 +123,30 @@ def latest(runs: Iterable[dict]) -> list[Check]:
 
     同じ名前に skipped でない実行があれば、skipped の実行は畳む対象から外す。本文の編集などの後の実行が
     skipped を返しても、先の失敗を隠さない（#3594・#3445）。
+
+    最新の実行が通っていても、同じ名前に終わっていない実行（待機・実行中）があれば、その最新のものを読む。PR と本番ブランチへの push が
+    同じコミットで動くと同じ名前のチェックが 2 組でき、GitHub は終わっていない必須のチェックが 1 つでもあればマージを断るためである（#6822）。
     """
     rows = list(runs)
     ran = {text_of(r["name"]) for r in rows if not _run_skipped(r)}
     best: dict[str, tuple[tuple, dict]] = {}
+    unfinished: dict[str, tuple[tuple, dict]] = {}
     for i, run in enumerate(rows):
         name, rank = text_of(run["name"]), _newness(run, i)
         if name in ran and _run_skipped(run):
             continue
         if name not in best or rank >= best[name][0]:
             best[name] = (rank, run)
-    return [check_of(best[name][1]) for name in sorted(best)]
+        if check_of(run).state in (State.QUEUED, State.RUNNING) and (name not in unfinished or rank >= unfinished[name][0]):
+            unfinished[name] = (rank, run)
+    return [_passed_or_unfinished(check_of(best[name][1]), unfinished.get(name)) for name in sorted(best)]
+
+
+def _passed_or_unfinished(newest: Check, unfinished: Optional[tuple[tuple, dict]]) -> Check:
+    """同じ名前の最新の実行 `newest` が通っていて、終わっていない実行 `unfinished` があれば、そちらを読む（`latest`）。"""
+    if unfinished is not None and newest.state == State.DONE and not newest.failed:
+        return check_of(unfinished[1])
+    return newest
 
 
 def _unprefixed(name: str) -> str:

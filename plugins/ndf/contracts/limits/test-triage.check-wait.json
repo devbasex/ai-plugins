@@ -4,6 +4,7 @@
   "factor": 1.5,
   "max_interval": 120,
   "read_by": [
-    "ndf.adapters.ci"
+    "ndf.adapters.ci",
+    "ndf.domains.run.on_github"
   ]
 }

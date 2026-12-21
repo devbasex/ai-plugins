@@ -760,3 +760,22 @@ def test_issue_6061_ignores_suites_of_apps_that_never_add_a_check() -> None:
     ]
     hub.rest = lambda method, path, params: {"check_suites": rows}
     assert ci.check_suite_states(hub, "sha") == {6: "queued", 7: "queued"}
+
+
+def _named_run(job: int, status: str, conclusion: str, started: str) -> dict:
+    """同じコミットの `e2e` の check run 1 件。"""
+    completed = "2026-12-21T19:40:00Z" if status == "completed" else ""
+    return {"id": job, "name": "e2e", "status": status, "conclusion": conclusion, "started_at": started, "completed_at": completed}
+
+
+def test_6822_a_passed_check_does_not_hide_a_queued_one_of_the_same_name() -> None:
+    """本番ブランチへの push の `e2e` が待機で、後から動いた PR の `e2e` が通っていれば、通ったと読まずに待つ（GitHub もマージを断る）。"""
+    push = _named_run(50821192206, "queued", "", "2026-12-21T19:30:00Z")
+    pull = _named_run(50821354358, "completed", "success", "2026-12-21T19:31:00Z")
+    assert ci.read([push, pull], ["e2e"], []).verdict == ci.Verdict.PENDING
+    assert (
+        ci.read([{**push, "status": "completed", "conclusion": "success", "completed_at": "t"}, pull], ["e2e"], []).verdict
+        == ci.Verdict.PASSED
+    )
+    failed = {**pull, "conclusion": "failure"}
+    assert ci.read([push, failed], ["e2e"], []).verdict == ci.Verdict.CHECK_FAILED  # 落ちた実行は待たずに落ちたと読む
