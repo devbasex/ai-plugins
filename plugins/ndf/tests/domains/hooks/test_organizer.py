@@ -11,7 +11,7 @@ from ndf.domains.hooks import organizer
 
 from ._hooks import advise_text, call_entry, sample
 
-NDF_DOC = {"when": "設計書を画面で開く", "command": "nd-doc open <パス>", "events": ["approval"]}
+NDF_DOC = {"when": "設計書をフロントで開く", "command": "nd-doc open <パス>", "events": ["approval"]}
 # 4 つの出来事をすべて持つ `ndf supervisor` の結果
 ALL_EVENTS = {
     "tool": "queue",
@@ -59,9 +59,9 @@ def test_session_start_puts_the_catalog_with_the_declared_commands(tmp_path):
     text = _start(_repo(tmp_path, {"nd-doc": NDF_DOC}))
     assert organizer.SESSION_HEAD in text
     for row in organizer.catalog()["commands"].values():
-        # 画面（screen）だけの行は、画面の無い会話に出ない
+        # フロント（screen）だけの行は、フロントの無い会話に出ない
         assert (f"`{row['command']}`" in text) == (row["window"] != "screen")
-    assert "- 設計書を画面で開く: `nd-doc open <パス>`" in text
+    assert "- 設計書をフロントで開く: `nd-doc open <パス>`" in text
 
 
 def test_resumed_session_does_not_put_the_catalog_again(tmp_path):
@@ -75,9 +75,9 @@ def test_repository_without_ndf_settings_gets_no_catalog(tmp_path):
 
 
 def test_declared_row_replaces_the_catalog_row_of_the_same_name(tmp_path):
-    found = organizer.catalog_rows(_repo(tmp_path, {"status": {"when": "画面で状態を見る", "command": "nd status"}}), {})
+    found = organizer.catalog_rows(_repo(tmp_path, {"status": {"when": "フロントで状態を見る", "command": "nd status"}}), {})
     status = [r for r in found if r["name"] == "status"]
-    assert [(r["when"], r["command"]) for r in status] == [("画面で状態を見る", "nd status")]
+    assert [(r["when"], r["command"]) for r in status] == [("フロントで状態を見る", "nd status")]
 
 
 @pytest.mark.parametrize(
@@ -87,7 +87,7 @@ def test_rows_are_chosen_by_the_window(tmp_path, env, shown, hidden):
     """窓口（`cli`・`screen`）を指定した行は、その窓口の会話にだけ出る。"""
     commands = {
         "cli-only": {"when": "端末で", "command": "a", "window": "cli"},
-        "screen-only": {"when": "画面で", "command": "b", "window": "screen"},
+        "screen-only": {"when": "フロントで", "command": "b", "window": "screen"},
     }
     names = [r["name"] for r in organizer.catalog_rows(_repo(tmp_path, commands), env)]
     assert shown in names and hidden not in names
@@ -95,7 +95,7 @@ def test_rows_are_chosen_by_the_window(tmp_path, env, shown, hidden):
 
 def test_supervisor_result_adds_one_line_per_event(tmp_path):
     """出来事に、目録で時機を指定したコマンドを 1 行ずつ添える。設定した手段も出来事の行に入る。
-    受け付け（intake）のコマンドは画面だけの行なので、画面の無い会話には添えない。"""
+    受け付け（intake）のコマンドはフロントだけの行なので、フロントの無い会話には添えない。"""
     lines = _lines(_supervisor(_repo(tmp_path, {"nd-doc": NDF_DOC}), ALL_EVENTS))
     heads = organizer.catalog()["events"]
     assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e != "intake"]
@@ -125,7 +125,7 @@ def test_approval_without_material_is_not_an_approval_gate(tmp_path):
 
 
 def test_screen_conversation_is_told_to_triage_when_the_intake_has_questions(tmp_path):
-    """受け付けに捌くのを待つ質問があれば、画面の会話に受け付けを読むコマンドを添える（#6518）。無ければ添えない。"""
+    """受け付けに捌くのを待つ質問があれば、フロントの会話に受け付けを読むコマンドを添える（#6518）。無ければ添えない。"""
     rows = organizer.catalog_rows(_repo(tmp_path), {"NDF_ASK_SCREEN": "1"})
     head = organizer.catalog()["events"]["intake"]["head"]
     assert organizer.hint_lines({"items": [], "metrics": {"intake": 2}}, rows) == f"{organizer.HEAD}{head}: `ndf ask list --intake`"

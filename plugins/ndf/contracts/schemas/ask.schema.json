@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/ask.schema.json",
   "title": "判断の材料を持つ質問",
-  "description": "ndf ask が受け取る質問（$defs の input）と検証リクエスト（$defs の verification_input）、状態の保存先に残して結果 JSON で返す質問（$defs の question）と検証リクエスト（$defs の verification）の形。利用先の画面は question か verification で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
+  "description": "ndf ask が受け取る質問（$defs の input）と検証リクエスト（$defs の verification_input）、状態の保存先に残して結果 JSON で返す質問（$defs の question）と検証リクエスト（$defs の verification）の形。利用先のフロントは question か verification で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
   "$defs": {
     "option": {
       "type": "object",
@@ -150,7 +150,7 @@
     },
     "link": {
       "type": "object",
-      "description": "材料へのリンク 1 つ（人との窓口のアダプターのリンクを示す口。#6487）。画面（screen）はパネルに出し、端末（cli）は本文に 1 行ずつ書く",
+      "description": "材料へのリンク 1 つ（人との窓口のアダプターのリンクを示す口。#6487）。フロント（screen）はパネルに出し、端末（cli）は本文に 1 行ずつ書く",
       "additionalProperties": false,
       "required": [
         "kind",
@@ -655,7 +655,7 @@
             "issue",
             "gate"
           ],
-          "description": "窓口が画面（screen）のとき、ndf supervisor がオーガナイザーの受け付けに置いた質問（#6518）。held の質問は、オーガナイザーが ndf ask forward で人へ出すか、ask.intake の秒を過ぎるまで画面の一覧（ndf ask list）に出ない",
+          "description": "窓口がフロント（screen）のとき、ndf supervisor がオーガナイザーの受け付けに置いた質問（#6518）。held の質問は、オーガナイザーが ndf ask forward で人へ出すか、ask.intake の秒を過ぎるまでフロントの一覧（ndf ask list）に出ない",
           "properties": {
             "state": {
               "enum": [

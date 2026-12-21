@@ -1,5 +1,5 @@
 {
-  "summary": "オーガナイザー（セッションの対話の AI）が使うコマンドの目録（#6510）。commands は名前ごとに、何のときに（when）・何を打つか（command）・打たない場面（avoid。無ければ null）・出す窓口（window。cli か screen。どちらでも出すなら null）・使う時機を知らせる出来事（events）を持つ。events は出来事の語ごとに、会話へ添える 1 行の頭の文（head）と、ndf supervisor の結果での見分け方（items の行の result が result で、with があればその欄を持つ。metric は metrics のその値が空でない）を持つ。セッションの始めに hook がこの表を会話へ入れ、出来事が届いたら hook がその出来事の行のコマンドを 1 行で添える。プロジェクトと画面に固有の手段は設定 organizer.commands で足し、同じ名前の行は置き換える",
+  "summary": "オーガナイザー（セッションの対話の AI）が使うコマンドの目録（#6510）。commands は名前ごとに、何のときに（when）・何を打つか（command）・打たない場面（avoid。無ければ null）・出す窓口（window。cli か screen。どちらでも出すなら null）・使う時機を知らせる出来事（events）を持つ。events は出来事の語ごとに、会話へ添える 1 行の頭の文（head）と、ndf supervisor の結果での見分け方（items の行の result が result で、with があればその欄を持つ。metric は metrics のその値が空でない）を持つ。セッションの始めに hook がこの表を会話へ入れ、出来事が届いたら hook がその出来事の行のコマンドを 1 行で添える。プロジェクトとフロントに固有の手段は設定 organizer.commands で足し、同じ名前の行は置き換える",
   "events": {
     "approval": {"head": "承認ゲートが出た", "result": "asking", "with": "approval"},
     "escalated": {"head": "レフェリーが対処を頼んだ（会話に対処を頼む）", "result": "escalated"},
@@ -51,7 +51,7 @@
       "events": []
     },
     "intake": {
-      "when": "ndf supervisor が人へ出す質問を、画面に出す前に捌く（回答は ndf ask answer、人へ出すのは ndf ask forward <ID> --file <JSON> --language <言語>、取り下げは ndf ask retract）",
+      "when": "ndf supervisor が人へ出す質問を、フロントに出す前に捌く（回答は ndf ask answer、人へ出すのは ndf ask forward <ID> --file <JSON> --language <言語>、取り下げは ndf ask retract）",
       "command": "ndf ask list --intake",
       "avoid": "設計の承認・リリースの承認・取り返しのつかない操作に代わりに回答する（形を確かめて人へ出す）",
       "window": "screen",

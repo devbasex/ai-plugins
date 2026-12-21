@@ -33,7 +33,7 @@
             "screen",
             "none"
           ],
-          "description": "open: 質問を出した先。画面を持つ受け手か、受け手が無い（質問を残さず、AskUserQuestion で聞く）"
+          "description": "open: 質問を出した先。フロントを持つ受け手か、受け手が無い（質問を残さず、AskUserQuestion で聞く）"
         },
         "ask_user_question": {
           "type": "object",

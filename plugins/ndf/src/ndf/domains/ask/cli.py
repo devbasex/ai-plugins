@@ -10,10 +10,10 @@
 
 `open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
-問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（画面が無い）なら質問を残さず、
+問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
 `AskUserQuestion` で聞くための入力を返す。質問の `links` は、`cli` では本文に書く行、`screen` では質問の欄で見せる。
-検証リクエストは画面が無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
-窓口が画面のとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
+検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
+窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
 `list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
 守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
@@ -44,8 +44,10 @@ def _parser() -> argparse.ArgumentParser:
     listed = sub.add_parser("list", help="回答を待っている質問を、出した順に並べる")
     shown = listed.add_mutually_exclusive_group()
     shown.add_argument("--all", action="store_true", help="回答済みと取り下げたものも並べる")
-    shown.add_argument("--intake", action="store_true", help="オーガナイザーの受け付けで、捌くのを待つ質問を並べる（画面には出ていない）")
-    forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけが画面に出る")
+    shown.add_argument(
+        "--intake", action="store_true", help="オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない）"
+    )
+    forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけがフロントに出る")
     forwarded.add_argument("id", help="質問の ID")
     forwarded.add_argument(
         "--file",
@@ -110,7 +112,7 @@ def _report_bad(bad: list[dict[str, str]]) -> int:
 
 
 def _list(folder: Path, every: bool, held: bool) -> int:
-    """画面に出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問）。"""
+    """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問）。"""
     found = store.questions(folder, every or held)
     if held:
         found = [q for q in found if intake.triage(q) is not None]
@@ -139,7 +141,7 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
         return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
     applied = intake.forward(folder, question, reshaped, args.language)
     now = store.question_of(folder, args.id)
-    said = "を人へ出した。画面の一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
+    said = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
     return _emit_question(now, f"質問 {args.id} {said}", applied=applied)
 
 

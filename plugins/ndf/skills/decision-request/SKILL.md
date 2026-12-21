@@ -32,16 +32,16 @@ description: "Before asking the user to decide or approve, lay out the findings,
 ような本文の質問は返事が漏れ、判断待ちのまま残る。本文で回答を待って終えると、Stop の hook の guard `stop-wait` が
 変更を要求する。
 
-道は、会話を起動した画面（環境変数 `NDF_ASK_SCREEN`。nd-factory が渡す）があるかで分かれる。表の SSOT は `asking.md` の「画面がある会話とない会話」にある。
+道は、会話を起動したフロント（環境変数 `NDF_ASK_SCREEN`。nd-factory が渡す）があるかで分かれる。表の SSOT は `asking.md` の「フロントがある会話とない会話」にある。
 
-**画面がある会話（nd-factory）**: AskUserQuestion を使わない。
+**フロントがある会話（nd-factory）**: AskUserQuestion を使わない。
 
-- **区分 `ndf-ask:` の付く質問は、`ndf ask` で出す。** 下の「`ndf ask` で聞く」に従う。質問は画面に並ぶ
-- **承認ゲート（`ndf-gate:<番号>`）は問わない。** `ndf run` の承認待ちとして、承認の材料つきで画面に出る（`ndf supervisor --status` の `asking` の行）。応答を終え、画面の回答で `ndf supervisor --approve`・`--reject` が打たれるのを待つ
+- **区分 `ndf-ask:` の付く質問は、`ndf ask` で出す。** 下の「`ndf ask` で聞く」に従う。質問はフロントに並ぶ
+- **承認ゲート（`ndf-gate:<番号>`）は問わない。** `ndf run` の承認待ちとして、承認の材料つきでフロントに出る（`ndf supervisor --status` の `asking` の行）。応答を終え、フロントの回答で `ndf supervisor --approve`・`--reject` が打たれるのを待つ
 - 複数を選ぶ質問だけは `ndf ask` が受けないので、AskUserQuestion で聞く
 - ほかを AskUserQuestion で呼ぶと、承認ゲートと区分の無い質問も含めて hook の guard `ask-redirect` が止め、道を案内する。区分の無い質問は、区分の表から `ndf-ask:<名前>` を選んで出す。`ndf ask` が失敗して出せないときだけ、同じ質問を AskUserQuestion で呼び直す（同じ拒否が続くと通る）
 
-**画面が無い会話（ほか）**: 承認ゲートは AskUserQuestion に `metadata.source: ndf-gate:<番号>` を付けて問う。区分 `ndf-ask:` の付く質問は AskUserQuestion か `ndf ask` で出す（`ndf ask` は AskUserQuestion へそのまま渡せる入力を返す）。
+**フロントが無い会話（ほか）**: 承認ゲートは AskUserQuestion に `metadata.source: ndf-gate:<番号>` を付けて問う。区分 `ndf-ask:` の付く質問は AskUserQuestion か `ndf ask` で出す（`ndf ask` は AskUserQuestion へそのまま渡せる入力を返す）。
 
 **どちらの会話でも**:
 

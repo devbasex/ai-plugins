@@ -7561,7 +7561,7 @@
     {
       "term": "連携システム",
       "context": "ndf-factory",
-      "meaning": "NDF を外から呼び、`.ndf/` の設定ページを作るシステム（サービス Factory のランナーと、その上の設定画面）",
+      "meaning": "NDF を外から呼び、`.ndf/` の設定ページを作るシステム（サービス Factory のランナーと、その上で設定するフロント）",
       "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md"
     },
     {
@@ -9252,7 +9252,7 @@
     {
       "term": "質問の受け手",
       "context": "ndf-workflow",
-      "meaning": "ndf ask の質問を別のプロセスから読み、人の回答を返す画面。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く",
+      "meaning": "ndf ask の質問を別のプロセスから読み、人の回答を返すフロント。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く",
       "source": "docs/ndf/detail/ask.md",
       "code": "receiver"
     },

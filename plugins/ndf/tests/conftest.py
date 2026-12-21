@@ -221,7 +221,7 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # 起動の値を選ぶ処理の月の掃除（#2944）が、テストを流す人の使用量ログの保存先の実験の記録を消さない
     monkeypatch.delenv("NDF_USAGE_DIR", raising=False)
     monkeypatch.delenv(OK_TOOLS_OUT_ENV, raising=False)
-    # 画面の会話から流しても、人との窓口を画面（screen）と読まない（窓口はテストが決める。#6518）
+    # フロントの会話から流しても、人との窓口をフロント（screen）と読まない（窓口はテストが決める。#6518）
     monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))

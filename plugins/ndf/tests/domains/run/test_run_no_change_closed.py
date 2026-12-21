@@ -1,7 +1,7 @@
 """「AI が何も変えなかった」で止まった Issue の `ndf run --status`: 閉じたら済み（`closed`）、開いている間は種類 `no_change` の止まり（#6392）。
 
 実例は devbasex/nd-factory#752: 最後のステップの PR がマージされた後にもう一度流すと工程 `pr` で止まり、`ndf supervisor` が Issue を
-閉じた後も `stopped` のまま残って、画面が済んだ Issue への対処を人に求め続けた。
+閉じた後も `stopped` のまま残って、フロントが済んだ Issue への対処を人に求め続けた。
 """
 
 from __future__ import annotations

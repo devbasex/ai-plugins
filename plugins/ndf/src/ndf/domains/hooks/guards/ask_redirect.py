@@ -1,8 +1,8 @@
 """`AskUserQuestion` を止め、`ndf ask` で出し直させる guard（#6001・#6387）。
 
-止めるのは、会話を起動した画面（質問の受け手。人との窓口の判定 `window_kind` が `screen` を選ぶ）があるときの質問である。区分（`ndf-ask:`）の
-付いた質問に加え、区分の無い質問とほかのプラグインの質問も止める。画面から回答できない質問で会話が止まるのを防ぐためである。
-承認ゲート（`ndf-gate:`）の質問も止め、`ndf run` の承認待ちとして画面に出す道（`ndf supervisor --status` の承認の行と、
+止めるのは、会話を起動したフロント（質問の受け手。人との窓口の判定 `window_kind` が `screen` を選ぶ）があるときの質問である。区分（`ndf-ask:`）の
+付いた質問に加え、区分の無い質問とほかのプラグインの質問も止める。フロントから回答できない質問で会話が止まるのを防ぐためである。
+承認ゲート（`ndf-gate:`）の質問も止め、`ndf run` の承認待ちとしてフロントに出す道（`ndf supervisor --status` の承認の行と、
 `ndf supervisor --approve`・`--reject`）を案内する（#6475）。複数を選ぶ質問は `ndf ask` が受けないので、標準のまま通す。
 
 `ndf ask` で出せないときに質問できない状態を作らないよう、同じ質問の拒否は束ね役（`dispatch`）が数え、上限の後は通す。
@@ -19,22 +19,22 @@ from ndf.domains.records import reading_decide
 from ndf.domains.relay import signals
 
 REASON = (
-    "この会話には質問の受け手（画面）がある。区分の付いた質問は AskUserQuestion でなく `ndf ask open` で出し直す"
+    "この会話には質問の受け手（フロント）がある。区分の付いた質問は AskUserQuestion でなく `ndf ask open` で出し直す"
     "（材料を JSON で標準入力へ渡す。source は {source}。書き方は Skill decision-request の「`ndf ask` で聞く」）。"
     "`ndf ask` が失敗して出せないときだけ、同じ質問を通るまで AskUserQuestion で呼び直す。"
 )
 UNSORTED_REASON = (
-    "この会話には質問の受け手（画面）があり、AskUserQuestion の質問は画面から回答できず会話が止まる。"
+    "この会話には質問の受け手（フロント）があり、AskUserQuestion の質問はフロントから回答できず会話が止まる。"
     "`ndf ask open` で出し直す（材料を JSON で標準入力へ渡す。source は Skill decision-request の区分の表から"
     "`ndf-ask:<名前>` を選ぶ。書き方は同じ Skill の「`ndf ask` で聞く」）。"
     "`ndf ask` が失敗して出せないときだけ、同じ質問を通るまで AskUserQuestion で呼び直す。"
 )
 
 GATE_REASON = (
-    "この会話には質問の受け手（画面）があり、承認ゲート（{source}）を AskUserQuestion で問わない。"
-    "承認は `ndf run` の承認待ちとして画面に出る（`ndf supervisor --status` の asking の行の approval）。"
-    "問わずに応答を終え、画面の回答が `ndf supervisor --approve`・`--reject` で届くのを待つ"
-    "（道は Skill development-workflow の references/asking.md の「画面がある会話」）。"
+    "この会話には質問の受け手（フロント）があり、承認ゲート（{source}）を AskUserQuestion で問わない。"
+    "承認は `ndf run` の承認待ちとしてフロントに出る（`ndf supervisor --status` の asking の行の approval）。"
+    "問わずに応答を終え、フロントの回答が `ndf supervisor --approve`・`--reject` で届くのを待つ"
+    "（道は Skill development-workflow の references/asking.md の「フロントがある会話」）。"
 )
 
 

@@ -24,7 +24,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=main, check=True)
     monkeypatch.chdir(main)
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)  # 画面が無くても検証リクエストは残す
+    monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)  # フロントが無くても検証リクエストは残す
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     monkeypatch.delenv("CLAUDECODE", raising=False)  # 人の端末から打つ
     return main

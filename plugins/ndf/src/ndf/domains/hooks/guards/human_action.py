@@ -1,7 +1,7 @@
 """人の操作を待つコマンドを前景で打つ呼び出しを止める guard（#6387）。
 
-会話を起動した画面（人との窓口の判定 `window_kind` が `screen` を選ぶ）があるとき、`gh auth refresh` のようにブラウザでの承認など人の操作を待つ
-コマンド（`params.commands`）を前景で打つと、終わるまで会話が止まり、画面から文を送っても進まない。Bash の
+会話を起動したフロント（人との窓口の判定 `window_kind` が `screen` を選ぶ）があるとき、`gh auth refresh` のようにブラウザでの承認など人の操作を待つ
+コマンド（`params.commands`）を前景で打つと、終わるまで会話が止まり、フロントから文を送っても進まない。Bash の
 `run_in_background` で裏で流すよう返す。`bash -c` 系・`eval` の中身とラッパーのコマンドの後ろも見る（`ShellScript.waits`）。
 """
 
@@ -14,7 +14,7 @@ from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.verdict import Verdict, deny
 
 REASON = (
-    "この会話には質問の受け手（画面）があり、人の操作を待つコマンド（{command}）を前景で打つと会話が止まる。"
+    "この会話には質問の受け手（フロント）があり、人の操作を待つコマンド（{command}）を前景で打つと会話が止まる。"
     "Bash の run_in_background で裏で流し、出力の URL やコードは `ndf ask open`（source は ndf-ask:human-action）で人へ伝える。"
 )
 

@@ -147,7 +147,7 @@ def test_a_stale_revision_is_refused_and_the_current_one_is_written(place: Place
 
 
 def test_writes_of_different_keys_after_the_same_read_keep_both(place: Place, capsys):
-    """画面が 2 つ、同じ時に読んだハッシュを渡さずに違うキーを書いても、後の書き込みは前のキーを消さない。"""
+    """フロントが 2 つ、同じ時に読んだハッシュを渡さずに違うキーを書いても、後の書き込みは前のキーを消さない。"""
     path = place.put("backlog.json", {})
     _run(capsys, "set", "backlog.capacity", "20", "--scope", "repo", "--root", str(place.root))
     _run(capsys, "set", "backlog.quality.min", "4", "--scope", "repo", "--root", str(place.root))

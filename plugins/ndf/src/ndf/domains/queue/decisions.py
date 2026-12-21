@@ -234,7 +234,7 @@ def is_gate(condition: str) -> bool:
 
 
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:
-    """質問を状態の保存先に残し、ID を返す。窓口が画面なら、オーガナイザーの受け付けに置く（#6518）。"""
+    """質問を状態の保存先に残し、ID を返す。窓口がフロントなら、オーガナイザーの受け付けに置く（#6518）。"""
     decided = question[DECIDE]
     held = intake.entry(os.environ, decided["issue"], is_gate(decided[CONDITION]))
     return str(window.put_question(question, Path(main), Path(main), intake=held)["id"])
@@ -261,8 +261,8 @@ def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]
 
 
 def decision_ids(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> list[str]:
-    """決まっていない `decide:` の行のうち、質問を出して画面に出すものの `ndf ask` の ID（行の順。#6475）。
-    オーガナイザーの受け付けにある質問は画面に出さない（#6518）。"""
+    """決まっていない `decide:` の行のうち、質問を出してフロントに出すものの `ndf ask` の ID（行の順。#6475）。
+    オーガナイザーの受け付けにある質問はフロントに出さない（#6518）。"""
     found = (done.get((row["issue"], c["text"])) for c in start_waits.decisions_of(row))
     return [q["id"] for q in found if q is not None and intake.shown(q)]
 

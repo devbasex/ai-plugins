@@ -23,13 +23,13 @@ SUB_APPROVAL = {
 
 
 @pytest.mark.parametrize(("env", "name", "in_conversation"), [({}, window.CLI, True), ({"NDF_ASK_SCREEN": "1"}, window.SCREEN, False)])
-def test_窓口は画面の有無で選ばれ_どちらも同じ名前の_4_つの口を持つ(env: dict, name: str, in_conversation: bool) -> None:
+def test_窓口はフロントの有無で選ばれ_どちらも同じ名前の_4_つの口を持つ(env: dict, name: str, in_conversation: bool) -> None:
     chosen = window.of(env)
     assert (chosen.name, chosen.asks_in_conversation) == (name, in_conversation)
     assert all(callable(getattr(chosen, port)) for port in PORTS)
 
 
-def test_画面では承認ゲートを_AskUserQuestion_で問わず_承認待ちの行を_1_行だけ返す() -> None:
+def test_フロントでは承認ゲートを_AskUserQuestion_で問わず_承認待ちの行を_1_行だけ返す() -> None:
     asked = window.of({"NDF_ASK_SCREEN": "1"}).ask(window.Gate(12, SUB_APPROVAL, "ndf run 12"))
     assert "ask_user_question" not in asked.metrics
     line = asked.metrics["approval_line"]
