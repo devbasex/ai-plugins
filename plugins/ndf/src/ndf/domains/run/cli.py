@@ -23,6 +23,7 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・時間の内訳（AI の作業・検査・CI の待ち・merge queue・人の回答の待ち・止まり）・費用・直した回数・止まりから再開までの時間と、バージョンごとの集計・止めた実行の費用と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）を集計して出す（端末なら表）。
 週ごとに、着手からマージまでの中央値・費用・手戻り率を前の週と比べた差も出す（`by_week`。AI を使わない。#6304）。
+フィーチャートグルの On と Off ごとの集計も出す（`by_feature`。#6709）。
 `--status` は何も進めず、AI も呼ばず、書き込みの排他も取らずに、記録から Issue ごとの進み具合（状態・今の工程・停止理由・PR・費用・時刻）を出す。流している途中に別のプロセスから打てる（#5864）。
 Issue を 1 件だけ指すと、工程ごとの経過（状態・始まり・秒・やり直した回数）と失敗した工程の出力の末尾も `step_progress` に添える（#5999）。
 `--detach` で動かしている Issue には、tmux のサーバー・セッションの名前と、つなぐコマンドを `tmux` に添える。
@@ -190,6 +191,7 @@ def _report(numbers: list[int], main: Path) -> int:
         "by_version": report.per_version(items),
         "by_week": report.per_week(items),
         "by_arm": report.per_arm(items),
+        "by_feature": report.per_feature(items),
     }
     counts, warnings = _discovered(main)
     if counts is not None:

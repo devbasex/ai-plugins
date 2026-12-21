@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from ndf import process_start
 from ndf.adapters import git
+from ndf.core import settings
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import advance, flow, gate, halt, leftover, steps, stops
 from ndf.domains.run.outside import Outside
@@ -197,6 +198,9 @@ def test_工程の名前から実装を引く表は_定義の使う名前をす�
     for name in ("prototype", "hotfix", "light", "standard", "strict"):
         workflow = flow.load(name)
         assert {s["run"] for s in [*workflow["steps"], *workflow["repair"].values()]} <= set(steps.ACTIONS)
+        # 工程のフラグは設定のスキーマにあるものだけで、直す工程には付けない（#6709）
+        assert {f"features.{s['feature']}" for s in workflow["steps"] if "feature" in s} <= set(settings.definitions())
+        assert not [s for s in workflow["repair"].values() if "feature" in s]
 
 
 def _tally(failed: tuple[str, ...] = (), pending: tuple[str, ...] = ()) -> Tally:
