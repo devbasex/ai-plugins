@@ -43,6 +43,9 @@ SETTINGS_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 CONTAINER_MARKERS = (Path("/.dockerenv"), Path("/run/.containerenv"))
 # 通知の宛て先とメンションのキーの接頭辞（値を環境変数の名前で受け渡す。`notify_env`）
 NOTIFY_KEYS = "notify."
+# フィーチャートグルの区分（キーは `features.<名前>`。#6691）と、起動ごとの値を読む環境変数の名前の接頭辞（後ろは名前の大文字）
+FEATURES = "features"
+FEATURE_ENV = "NDF_FEATURE_"
 # 目印を作らない実行環境で、起動する側がコンテナの中だと知らせる環境変数（値 1）
 CONTAINER_ENV = identity.env_name("in-container")
 # キーに数えない最上位の項目（`copied` はユーザーと所有PC のコピーの出どころ）
@@ -79,6 +82,8 @@ class Rules:
     removed_env: Optional[str] = None  # 消した環境変数。残っていても使わず、`removed` として返す
     default_from: Optional[str] = None
     pending: bool = False  # 値を使う側を、まだこの設定へ移していない
+    on_since: Optional[str] = None  # フィーチャートグルの既定を On にしたバージョン。Off の間は None
+    issue: Optional[int] = None  # フィーチャートグルを入れた Issue の番号
 
 
 @dataclass(frozen=True)
@@ -97,6 +102,16 @@ class Definition:
     def settable(self) -> bool:
         """`ndf settings set` で書いてよいキーか。"""
         return self.rules.class_ != COMMAND and self.rules.writer is None and not self.rules.pending
+
+    @property
+    def is_feature(self) -> bool:
+        """フィーチャートグルか。"""
+        return self.key.startswith(f"{FEATURES}.")
+
+    @property
+    def env(self) -> Optional[str]:
+        """起動ごとの値を読む環境変数の名前。フィーチャートグルでは、キーの名前から作る。"""
+        return FEATURE_ENV + self.pointer[-1].upper() if self.is_feature else self.rules.env
 
 
 class Written(NamedTuple):
@@ -143,7 +158,7 @@ def _keys_in(
     if "$ref" in node:
         node = {**defs[node["$ref"].rpartition("/")[2]], **{k: v for k, v in node.items() if k != "$ref"}}
     props = node["properties"] if "properties" in node else {}
-    if at and ("x-ndf" in node or not props):
+    if at and ("x-ndf" in node or "properties" not in node):
         apart = {name: sub for name, sub in props.items() if "x-ndf" in sub}
         yield at, node, tuple(apart)
         props = apart
@@ -357,6 +372,18 @@ class Settings:
         got = settle(found, usable)
         return Resolved(found, got.value, got.scope, got.path, (*got.unused, *unused), got.merged)
 
+    def feature(self, name: str, *, in_hook: bool = False) -> bool:
+        """フィーチャートグル `features.<name>` が On か。知らない名前は `SettingsError`（外したフラグを読み残したコードの誤り）。
+
+        設定のファイルを読めなければ `SettingsError` で止まる。`in_hook` なら、操作を止めないよう既定の値を返す。"""
+        found = definition(f"{FEATURES}.{name}")
+        try:
+            return self.resolve(found.key).value
+        except SettingsError:
+            if not in_hook:
+                raise
+            return default_of(found)
+
     def written(self, found: Definition) -> list[Written]:
         """キーがファイルと環境変数に書いてある値（優先の低い順）。置けないスコープの値と、形の違う値も含む。"""
         out = []
@@ -377,7 +404,7 @@ class Settings:
                 present = bool(value)
             if present:
                 out.append(Written(scope, value, self.shown(path)))
-        name = found.rules.env
+        name = found.env
         if name is not None and self.env.get(name):
             out.append(Written(LAUNCH, _from_env(self.env[name], found.schema), name))
         return out
@@ -473,7 +500,7 @@ def notify_env(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, str]:
     opened = opened_from(cwd, env)
     out = dict(env)
     for key, found in definitions().items():
-        name = found.rules.env
+        name = found.env
         if key.startswith(NOTIFY_KEYS) and name is not None:
             value = opened.resolve(key).value
             if value is not None:
@@ -482,9 +509,11 @@ def notify_env(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _from_env(raw: str, schema: Mapping[str, Any]) -> Any:
-    """環境変数の値。文字列のキーならそのまま、ほかは JSON として読む。読めなければ文字列のまま返し、形の確かめで落とす。"""
+    """環境変数の値。文字列のキーならそのまま、真偽のキーなら 0 と 1 も、ほかは JSON として読む。読めなければ文字列のまま返し、形の確かめで落とす。"""
     if schema.get("type") == "string":
         return raw
+    if schema.get("type") == "boolean" and raw in ("0", "1"):
+        return raw == "1"
     try:
         return json.loads(raw)
     except ValueError:
@@ -504,8 +533,9 @@ def _names_unknown(data: Mapping[str, Any], at: tuple[str, ...], known: list[tup
         if here in known:
             continue
         below = [k for k in known if k[: len(here)] == here]
-        if not below:
-            out.append(".".join(here))
-        elif isinstance(value, dict):
+        # フィーチャートグルは、この NDF に 1 つも無くても、フラグごとに並べる
+        if isinstance(value, dict) and (below or here == (FEATURES,)):
             out += _names_unknown(value, here, below)
+        elif not below:
+            out.append(".".join(here))
     return out

@@ -273,6 +273,17 @@
         "env": {
           "type": "string",
           "description": "起動ごとの値を読む環境変数"
+        },
+        "on_since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "既定を On にしたバージョン（フィーチャートグル features.* だけ）。既定が Off の間は null"
+        },
+        "issue": {
+          "type": "integer",
+          "description": "入れた Issue の番号（フィーチャートグル features.* だけ）"
         }
       }
     },

@@ -181,6 +181,9 @@ def test_every_definition_uses_the_declared_words_and_has_a_readable_default():
         rules = found.rules
         assert set(rules.scopes) < set(st.SCOPES) and rules.merge in ("override", "deep", "min", "max"), key
         assert rules.applies in ("now", "step", "launch") and rules.class_ in ("normal", "guard", "command"), key
+        if found.is_feature:
+            assert (rules.merge, found.schema["type"], rules.env) == ("min", "boolean", None) and rules.since and rules.issue, key
+            assert st.default_of(found) is (rules.on_since is not None), key
         default = st.default_of(found)
         assert default is None or st.shape_error(default, found.schema) is None, key
 
