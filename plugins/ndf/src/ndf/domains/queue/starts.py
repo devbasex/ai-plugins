@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, discover, priority, release_run, stocktake, verify_cycle
+from ndf.domains.queue import concurrency, discover, holds, priority, release_run, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -231,11 +231,17 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: l
 
 
 def _held_back(entry: Mapping[str, Any]) -> set[int]:
-    """キューのうち今は流さない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）。
+    """キューのうち今は流さない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
+    人の要望で待たせている（#6814）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
     queue = entry["queue"]
     return (
-        locked_issues(entry) | set(entry["blocked"]) | outside_scope(entry, queue) | waiting_issues(entry) | verify_cycle.verify_held(entry)
+        locked_issues(entry)
+        | set(entry["blocked"])
+        | outside_scope(entry, queue)
+        | waiting_issues(entry)
+        | holds.holding(entry)
+        | verify_cycle.verify_held(entry)
     )
 
 
