@@ -120,6 +120,9 @@ WAITING_ON = "waiting_on"
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
 # blocked by が閉じたら判断を待たずにキューの先頭へ戻す Issue（計画の `unblock`）の項目の理由。件数の上限によらず出す（#6792）
 REQUEUE_WHY = "開いた blocked by が閉じたら、判断を待たずにキューの先頭へ戻す"
+# オーガナイザーへ上げたものの種類 → `--status` の理由の頭（並びは出す順）。閉じた Issue の作業場所は、未保存の変更があるので消せない
+# （確かめと削除のリクエスト。#6751）
+ESCALATED_WORDS = {referee.STUCK_KIND: "止まりが直らない", referee.WORKTREE_KIND: "作業場所を消せない"}
 
 
 def stop_text(stop: Mapping[str, Any]) -> str:
@@ -205,9 +208,7 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
     rows += [("queued", n, None) for n in entry["queue"]]
-    blocked, requeue = _blocked_only(entry), set(entry[UNBLOCK])
-    rows += [(BLOCKED, n, REQUEUE_WHY) for n in blocked if n in requeue]  # 待ちが外れたら流すものは、件数で切らない（#6792）
-    rows += [(BLOCKED, n, None) for n in blocked if n not in requeue][:BLOCKED_SHOWN]
+    rows += _blocked_rows(entry)
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
@@ -217,19 +218,26 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     shown = {*entry["running"], *entry["queue"], *verifying_issues(entry), *waiting}  # 流し直した・並べた続きは重ねて出さない
     # 続きがある: reason は残りの件数（#6608）
     rows += [(CONTINUES, c["issue"], c["reason"]) for c in entry[CONTINUES] if c["issue"] not in shown]
+    return rows + _held_rows(entry, asked)
+
+
+def _blocked_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
+    """開いた blocked by だけで流さない Issue の行。待ちが外れたら流すものを先に全部出し、残りは件数 `BLOCKED_SHOWN` で切る（#6792）。"""
+    blocked, requeue = _blocked_only(entry), set(entry[UNBLOCK])
+    rows = [(BLOCKED, n, REQUEUE_WHY) for n in blocked if n in requeue]
+    return rows + [(BLOCKED, n, None) for n in blocked if n not in requeue][:BLOCKED_SHOWN]
+
+
+def _held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> list[tuple[str, int, Optional[str]]]:
+    """条件待ち・人の要望で待たせている・オーガナイザーへ上げた・他のマシンが持つ・流すのをやめた・回答した Issue の行。"""
     up = referee.escalated_decisions(entry)
-    rows += [_waiting_item(w, asked, up) for w in entry[WAITS]]
+    rows = [_waiting_item(w, asked, up) for w in entry[WAITS]]
     rows += [(WAITING_ON, h["issue"], holds.hold_text(h)) for h in holds.holds_of(entry)]  # 人の要望で待たせている（#6628）
     rows += [
-        (ESCALATED, e["issue"], f"止まりが直らない（{e['what']}）: {e['reason']}")
+        (ESCALATED, e["issue"], f"{words}（{e['what']}）: {e['reason']}")
+        for kind, words in ESCALATED_WORDS.items()
         for e in escalated_rows(entry)
-        if e["kind"] == referee.STUCK_KIND
-    ]
-    # 閉じた Issue の作業場所を、未保存の変更があるので消せない（確かめと削除のリクエスト。#6751）
-    rows += [
-        (ESCALATED, e["issue"], f"作業場所を消せない（{e['what']}）: {e['reason']}")
-        for e in escalated_rows(entry)
-        if e["kind"] == referee.WORKTREE_KIND
+        if e["kind"] == kind
     ]
     rows += [("locked", lk["issue"], _holder_text(lk)) for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
