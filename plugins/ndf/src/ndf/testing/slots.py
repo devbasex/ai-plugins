@@ -96,22 +96,6 @@ class Stopped(Exception):
         return f"使えるメモリが下限を割ったので止めた（{memory}、待った秒: {self.waited_seconds:.0f}）"
 
 
-# プロセスの中の待ちの使用量ログ（monotonic の始まりと終わり）。待ちをテストの時間に数えないために引く（I4）
-_spans: list[tuple[float, float]] = []
-_spans_lock = threading.Lock()
-
-
-def _note_wait(start: float, end: float) -> None:
-    with _spans_lock:
-        _spans.append((start, end))
-
-
-def waited_since(started: float) -> float:
-    """`started`（`time.monotonic()` の値）より後にこのプロセスがスロットとメモリを待った秒。"""
-    with _spans_lock:
-        return sum(max(0.0, end - max(start, started)) for start, end in _spans if end > started)
-
-
 def slots_location(environ: Mapping[str, str] | None = None) -> Path:
     """スロットの保存先。`NDF_TEST_SLOTS_DIR` があればそこで、状態の保存先に触れない。無ければ状態の保存先の下。
 
@@ -383,9 +367,7 @@ def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
         _give_back(taken, quiet=True)
         raise
     finally:
-        end = time.monotonic()
-        held.waited_seconds = end - start
-        _note_wait(start, end)
+        held.waited_seconds = time.monotonic() - start
 
 
 def _try_once(ctx: SlotContext, held: Held, taken: slot_pool.Taken | None) -> slot_pool.Taken | None:

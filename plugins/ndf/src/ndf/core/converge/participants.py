@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters import agents, claude, launch_safety, training, transcript
+from ndf.adapters import agents, claude, launch_safety, training
 from ndf.contracts import facts, limits
 from ndf.core import places
 
@@ -207,12 +207,6 @@ def unready(runtimes: Sequence[str]) -> list[str]:
     return list(refused_runtimes(runtimes).values())
 
 
-def unready_text(runtimes: Sequence[str]) -> Optional[str]:
-    """起動できない担当があれば、停止の理由の文を返す（すべて起動できれば None）。"""
-    reasons = unready(runtimes)
-    return "担当を起動できない: " + " / ".join(reasons) if reasons else None
-
-
 def _review_args(agent: str, row: dict[str, Any], worktree: Path) -> tuple[str, ...]:
     out: list[str] = []
     for a in row[REVIEW_ARGS]:
@@ -248,11 +242,6 @@ def read_only_launch(
     """`READ_TOOLS` だけを許した、会話を残さない最小構成の `claude -p` の 1 回の起動（修正担当とは別のプロセスと会話）。
     `readable` を渡すと、読める場所を `workdir` とそれらだけに限る（#3955）。`timeout` を省けば相手役の監視の上限。"""
     return _launch_call(_reading_call(system, readable), workdir, prompt, stem, timeout)
-
-
-def traced_launch(system: str, workdir: Path, prompt: str, stem: Path, readable: Sequence[Path]) -> agents.Launch:
-    """`read_only_launch` と同じ起動で、出力を 1 歩ごとの行にする（呼び出した Tool を `read_files` で確かめる起動が使う）。"""
-    return _launch_call(replace(_reading_call(system, readable), stream=True), workdir, prompt, stem, None)
 
 
 class ClaudeReader(NamedTuple):
@@ -325,21 +314,6 @@ def claude_answer(out: Path) -> ClaudeAnswer:
     found = agents.claude_denials(payload)
     verified = isinstance(body, str) and isinstance(denials, list) and len(found) == len(denials)
     return ClaudeAnswer(agents.claude_body(payload, raw), found, verified)
-
-
-def read_files(out: Path, workdir: Path) -> frozenset[Path]:
-    """1 歩ごとの行の出力（stream-json）から、`Read` で最後の行まで読んだファイル。相対パスは claude の作業ディレクトリ
-    `workdir` から解決する。出力を読めなければ空。"""
-    try:
-        lines = out.read_text(encoding="utf-8", errors="replace").split("\n")
-    except OSError:  # 出力の無い起動は、読んだファイルが無い
-        return frozenset()
-    return transcript.whole_reads(lines, workdir)
-
-
-def recordable_output(data: bytes) -> bytes:
-    """1 歩ごとの行の出力を、保存してよい項目だけにする（`transcript.recordable`）。"""
-    return "".join(f"{line}\n" for line in transcript.recordable(data.decode("utf-8", errors="replace").split("\n"))).encode()
 
 
 def answer_text(runtime: str, out: Path) -> str:
