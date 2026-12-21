@@ -99,10 +99,6 @@ class Strategy:
         names = {"production": self.production, "base": self.base}
         return [(i, e) for i, e in enumerate(self.environments) if (e["branch"] if "branch" in e else names[e["channel"]]) == branch]
 
-    def environment_of(self, branch: str) -> Optional[tuple[int, dict]]:
-        """ブランチ `branch` へのマージが反映する環境のうち、先頭の位置と 1 件。無ければ None。"""
-        return next(iter(self.environments_of(branch)), None)
-
     def production_approval(self) -> Optional[bool]:
         """本番ブランチへのマージに人の承認が必要かの明示の設定。フェーズで決めるときは None（#6065）。
 
