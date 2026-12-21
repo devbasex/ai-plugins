@@ -358,7 +358,12 @@ def test_起動した版上げの出力から結果を読み_計画のプロセ�
         (emit % ("ok", {"release": {"version": "1.2.4"}}), {"state": "done"}),
         (  # 負債のリファクタリングの Issue を起票した版上げは、その URL を添える（#6683）
             emit % ("ok", {"release": {"version": "1.2.4", "debt": {"issue": "https://github.com/o/r/issues/77"}}}),
-            {"state": "done", "filed": "https://github.com/o/r/issues/77"},
+            {"state": "done", "filed": ["https://github.com/o/r/issues/77"]},
+        ),
+        (  # 外す時機を過ぎたフィーチャートグルの Issue も添える（#6710）
+            emit
+            % ("ok", {"release": {"version": "1.2.4", "debt": {"issue": "", "flags": [{"issue": "https://github.com/o/r/issues/78"}]}}}),
+            {"state": "done", "filed": ["https://github.com/o/r/issues/78"]},
         ),
         (emit % ("stopped", {"release": {"approval": APPROVAL}}), {"state": "waiting", "approval": APPROVAL}),
         (emit % ("stopped", {}), {"state": "failed", "reason": "要約"}),
