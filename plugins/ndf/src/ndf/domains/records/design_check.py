@@ -131,6 +131,16 @@ def _lines_of(changed: _Changed, part: Optional[_Part], before: Optional[str], a
     return lines
 
 
+def _tracked_diffs(g: git.Git, fork: str, tracked: Sequence[_Changed]) -> dict[str, tuple[Optional[_Part], Optional[str]]]:
+    """追跡済みの対象の新しいパス → 分岐点 `fork` からの差分の部分と、分岐点での本文（無ければ None）。対象が無ければ git を呼ばない。"""
+    if not tracked:
+        return {}
+    paths = [p for c in tracked for p in ((c.new,) if c.old is None else (c.old, c.new))]
+    parts = hunk_parts(g.run(*_LINES_DIFF, fork, "--", *paths))
+    befores = g.blobs(*(f"{fork}:{c.old or c.new}" for c in tracked))
+    return {c.new: (parts.get(c.new), None if raw is None else raw.decode("utf-8", "replace")) for c, raw in zip(tracked, befores)}
+
+
 def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.Git] = git.Git) -> list[Target]:
     """起点との分岐点から worktree までに足した・変えた・名前を変えた設計成果物と、ファイルごとに見る行。"""
     g = git_of(root)
@@ -144,25 +154,13 @@ def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.G
         untracked = [p for p in g.run("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
         changed += [_Changed(None, p, True) for p in untracked]
         changed = [c for c in changed if issue_docs.design_issues(c.new)]
-        tracked = [c for c in changed if not c.whole]
-        found: dict[str, _Part] = {}
-        befores: list[Optional[bytes]] = []
-        if tracked:
-            paths = [p for c in tracked for p in ((c.new,) if c.old is None else (c.old, c.new))]
-            found = hunk_parts(g.run(*_LINES_DIFF, fork, "--", *paths))
-            befores = g.blobs(*(f"{fork}:{c.old or c.new}" for c in tracked))
+        diffs = _tracked_diffs(g, fork, [c for c in changed if not c.whole])
     except git.GitError as exc:
         raise DesignCheckError(f"起点 {base} からの差分を読めない: {exc}") from None
-    before_of = {c.new: b for c, b in zip(tracked, befores)}
     out: list[Target] = []
     for c in changed:
         text = _tree_text(root, c.new)
-        if c.whole:
-            out.append(Target(c.new, text, None))
-            continue
-        raw = before_of.get(c.new)
-        before = raw.decode("utf-8", "replace") if raw is not None else None
-        out.append(Target(c.new, text, _lines_of(c, found.get(c.new), before, text)))
+        out.append(Target(c.new, text, None if c.whole else _lines_of(c, *diffs[c.new], text)))
     return out
 
 
