@@ -13,6 +13,44 @@ const TIMEOUT_MS = 5 * 60 * 1000; // 5分タイムアウト
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const PLAYWRIGHT_VERSION_PATTERN = /^[~^]?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const EXEC_FILE_OPTIONS = process.platform === 'win32' ? { shell: true } : {};
+// BROWSER_PATH の中のブラウザのディレクトリの名前（<種類>-<リビジョン>。例: chromium-1148, chromium_headless_shell-1148）
+const BROWSER_DIR_PATTERN = /^([a-z][a-z0-9_]*)-(\d+)$/;
+
+function listBrowserDirs() {
+  try {
+    return fs.readdirSync(BROWSER_PATH).filter((name) => BROWSER_DIR_PATTERN.test(name));
+  } catch {
+    return [];
+  }
+}
+
+function browserKind(dirName) {
+  return dirName.match(BROWSER_DIR_PATTERN)[1];
+}
+
+// このプラグインが前に入れたディレクトリのうち、今回同じ種類の新しいリビジョンを入れたものを消す。
+// ほかのツールが入れたディレクトリ（ownedDirs に無いもの）は消さない。残ったものを返す
+function removeReplacedBrowserDirs(ownedDirs, addedDirs) {
+  const replacedKinds = new Set(addedDirs.map(browserKind));
+  const kept = [];
+  const failures = [];
+  for (const dirName of ownedDirs) {
+    if (addedDirs.includes(dirName) || !BROWSER_DIR_PATTERN.test(dirName) || !replacedKinds.has(browserKind(dirName))) {
+      kept.push(dirName);
+      continue;
+    }
+    try {
+      fs.rmSync(path.join(BROWSER_PATH, dirName), { recursive: true, force: true });
+    } catch (error) {
+      failures.push(`${dirName}: ${error.message}`);
+      kept.push(dirName);
+    }
+  }
+  if (failures.length > 0) {
+    console.error(`⚠️ 古いバージョンのブラウザを消せませんでした（${failures.length} 件。次の入れ直しでまた消します）: ${failures.slice(0, 3).join(', ')}`);
+  }
+  return kept;
+}
 
 function readInstalledFlag() {
   if (!fs.existsSync(FLAG_FILE)) {
@@ -61,7 +99,8 @@ function fetchPlaywrightVersion() {
   return playwrightVersion;
 }
 
-function installChromium(playwrightVersion) {
+function installChromium(playwrightVersion, previousFlag) {
+  const dirsBefore = new Set(listBrowserDirs());
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log('🎭 Playwright MCP Plugin: セットアップ');
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -77,9 +116,14 @@ function installChromium(playwrightVersion) {
     env: {
       ...process.env,
       PLAYWRIGHT_BROWSERS_PATH: BROWSER_PATH,
+      // Playwright の GC は、ほかのツールが入れたブラウザも消しうるので止め、このプラグインが入れた分だけを自分で片付ける
       PLAYWRIGHT_SKIP_BROWSER_GC: '1'
     }
   });
+
+  const addedDirs = listBrowserDirs().filter((name) => !dirsBefore.has(name));
+  const previousOwned = Array.isArray(previousFlag && previousFlag.ownedBrowserDirs) ? previousFlag.ownedBrowserDirs : [];
+  const keptDirs = removeReplacedBrowserDirs(previousOwned, addedDirs);
 
   const now = new Date().toISOString();
   writeInstalledFlag({
@@ -88,7 +132,9 @@ function installChromium(playwrightVersion) {
     plugin: 'playwright',
     browser: 'chromium',
     browserPath: BROWSER_PATH,
-    playwrightVersion: playwrightVersion
+    playwrightVersion: playwrightVersion,
+    // このプラグインが入れたブラウザのディレクトリ。版上げで置き換わったものだけを消すのに使う
+    ownedBrowserDirs: [...new Set([...keptDirs, ...addedDirs])].sort()
   });
 
   console.log('');
@@ -138,7 +184,7 @@ function main() {
   }
 
   try {
-    installChromium(playwrightVersion);
+    installChromium(playwrightVersion, installedFlag);
     return 0;
   } catch (error) {
     reportInstallFailure(error);
