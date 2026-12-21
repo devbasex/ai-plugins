@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -126,6 +127,8 @@ def test_NDF_の追記だけが増えたときと本文が変わらないとき�
 
 
 def test_本文を読めないときは知らせて今までどおり進む(run, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # 実装の次に本文を読むのを PR を出す前の読み直しにするため、本文を読む見分けの工程（#6873）を止める
+    (repo / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": {"risk_review": False}}), encoding="utf-8")
     outside = Editing(repo, "ask", None)
     assert run(outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "close"]

@@ -91,7 +91,8 @@ def covers_of(chapter: Path) -> list[str]:
     return list(head["covers"]) if "covers" in head else []
 
 
-def _changed(git: Git, since: str, paths: Iterable[str] = ()) -> list[str]:
+def changed_files(git: Git, since: str, paths: Iterable[str] = ()) -> list[str]:
+    """`since` から index までに変えたファイルのパス。消したものと、改名の前の名前も含む。"""
     return [p for p in git.run("diff", "--staged", "--name-only", "--no-renames", "-z", since, "--", *paths).split("\0") if p]
 
 
@@ -99,11 +100,11 @@ def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -
     """`since` から変えたファイルを、詳細設計書の `covers` と照らす。どこも受け持たない文書（`.md`）とテストのファイルは数えない。
 
     テストは詳細設計書の受け持ちにしない（AI が `covers` へ足して文書の検査で落ちるため）。`covers` で受け持っていれば `owned` には残す。"""
-    changed = [p for p in _changed(git, since) if not p.startswith(f"{ROOT}/")]
+    changed = [p for p in changed_files(git, since) if not p.startswith(f"{ROOT}/")]
     owners: dict[str, list[str]] = {p: [] for p in changed}
     for chapter in chapters:
         globs = [f":(glob){g}" for g in covers_of(chapter)]
-        for path in _changed(git, since, globs) if globs else []:
+        for path in changed_files(git, since, globs) if globs else []:
             if path in owners:
                 owners[path].append(str(chapter.relative_to(tree)))
     owned: dict[str, list[str]] = {}
@@ -229,7 +230,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, job.talk_step(step))
     git.run("add", "-A")
-    written = _changed(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
+    written = changed_files(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
     explained = _explained(job, answer, list(written)) if explain else {}
     written += _drop_drafts(git, tree, drafts, draft_files, written)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)

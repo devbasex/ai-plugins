@@ -46,7 +46,7 @@ import os
 import socket
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -232,14 +232,14 @@ class Job:
         """作業場所（`prepare` の工程が記録に残す）。"""
         return Path(self.data["worktree"])
 
-    def worktree_diff(self) -> str:
-        """マージ先から分かれた所からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。
+    def worktree_diff(self, only: Sequence[str] = ()) -> str:
+        """マージ先から分かれた所からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。
 
         AI に渡すだけなので、UTF-8 でないファイル（Shift_JIS など）の行は置換文字にして止まらない。削除の本文は出さない（#6175）。"""
         git = Git(self.tree)
         git.run("add", "-A")
         base = git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD")
-        return git.run_bytes("diff", "--irreversible-delete", base).decode("utf-8", "replace")
+        return git.run_bytes("diff", "--irreversible-delete", base, "--", *(f":(literal){p}" for p in only)).decode("utf-8", "replace")
 
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""

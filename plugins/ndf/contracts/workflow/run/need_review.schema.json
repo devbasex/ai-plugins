@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/need_review.schema.json",
+  "title": "ndf run がレビューが必要な差分かを見分ける AI の回答",
+  "description": "ndf run の need_review の工程（初期開発の prototype）で、AI が差分と Issue から選ぶ。review はレビューが必要、skip は危ない変更の条件（risks.json）のどれにも触れない",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "pick",
+    "reason"
+  ],
+  "properties": {
+    "pick": {
+      "type": "string",
+      "enum": [
+        "review",
+        "skip"
+      ],
+      "description": "選んだ値。迷ったら review"
+    },
+    "reason": {
+      "type": "string",
+      "description": "選んだ理由の 1 文。差分のどこがどの条件に触れるか（触れないか）"
+    }
+  }
+}

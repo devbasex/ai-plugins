@@ -11,7 +11,7 @@
     {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800},
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 1, "must": ["critical", "major"], "repair": "fix"},
-    {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "write_design", "when": "秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト（今の使い方が動かなくなる変え方だけ）、内部統制に関係する所のどれかに触れる"}}},
+    {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "write_design", "when": "{risks}のどれかに触れる"}}},
     {"id": "pr", "label": "PR を出す", "run": "pr", "repair": "fix_commit", "conflict": "resolve"},
     {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
     {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ"},

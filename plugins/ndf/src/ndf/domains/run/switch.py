@@ -10,13 +10,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
+from ndf import contracts
 from ndf.domains.run.flow import Job, definition_file, restart_review
 
 
+def risks() -> str:
+    """危ない変更と見る条件の文（`risks.json`）。上げる条件 `when` の `{risks}` と、レビューが必要かの見分け（`need_review`）の指示へ差し込む。"""
+    return str(contracts.load_json(definition_file("risks.json"))["risks"])
+
+
 def _offered(job: Job, step: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    """工程 `step` で選べる向きと、その先。一度上げた後は下げる向きを外す。"""
+    """工程 `step` で選べる向きと、その先（条件 `when` の `{risks}` は差し込み済み）。一度上げた後は下げる向きを外す。"""
     raised = any(m["toward"] == "up" for m in job.data["mode_switches"])
-    return {d: to for d, to in step["to"].items() if not (d == "down" and raised)}
+    return {d: {**to, "when": to["when"].format(risks=risks())} for d, to in step["to"].items() if not (d == "down" and raised)}
 
 
 def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:

@@ -43,6 +43,8 @@ class Fake(Outside):
         self.dropped: list[tuple[Path, bool]] = []  # compose の環境を消した作業場所と、そのとき作業場所が残っていたか
         self.switches: list[str] = []  # 切り替えの工程で選ぶ向き。尽きたら stay
         self.decided: list[str] = []  # 切り替えの工程へ渡した指示
+        self.picks: list[str] = []  # 初期開発の見分けの工程で選ぶ値。尽きたら skip（#6873）
+        self.triaged: list[str] = []  # 見分けの工程へ渡した指示
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
@@ -77,7 +79,10 @@ class Fake(Outside):
         return Mode("light" if "文言" in self.issue_text["title"] else "standard", ["a.txt"], "選んだ理由", Spend(0.25))
 
     def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
-        """切り替えの工程の AI の代わり。`switches` の向きを順に選ぶ。"""
+        """切り替えの工程と見分けの工程の AI の代わり。`switches` の向き・`picks` の値を順に選ぶ。"""
+        if schema.endswith("need_review.schema.json"):
+            self.triaged.append(prompt)
+            return {"pick": self.picks.pop(0) if self.picks else "skip", "reason": "見分けた理由"}, Spend(), None
         self.decided.append(prompt)
         return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, Spend(), None
 
@@ -926,6 +931,8 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
         "check",
         "fix",
         "check",
+        "need_review",
+        "review",
         "pr",
         "approve_merge",
         "merge",
