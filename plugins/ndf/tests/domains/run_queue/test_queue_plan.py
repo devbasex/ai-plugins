@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.domains.queue import account_usage, authors, debt_patrol, events, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue.doc_split_world import SplitLook
 from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
 from ndf.domains.run import halt, lock, record, spend, upgrade
@@ -92,6 +93,9 @@ class Fake:
     def debt_timing(self, main: str) -> debt_patrol.Timing:
         """巡回で負債を測らない。"""
         return debt_patrol.Timing(0, 0.0)
+
+    def split_look(self, main: str) -> SplitLook:
+        return SplitLook("main", True, [], [], None, False)  # 文書を断片へ切り替えない（`test_queue_doc_split` が確かめる。#6837）
 
     def disk_low(self, main: str) -> Optional[str]:
         return self.low_disk  # 空きが下限を下回っていれば理由（#6751）

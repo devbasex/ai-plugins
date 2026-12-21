@@ -82,6 +82,10 @@ class Policy(NamedTuple):
     start: Optional[int] = None
     # 一覧のページ数の上限（`redmine.request`）
     pages: Optional[int] = None
+    # 衝突しやすい文書を選ぶ境と、始めてよいマージ待ちの上限（`queue.doc-split`。#6837）
+    pulls: Optional[int] = None
+    conflicts: Optional[int] = None
+    pending: Optional[int] = None
     # 読み手の指定: 方針を引くモジュールの名前（規則 `limit-readers` が実際の読み手と突き合わせる。値として引かない）
     read_by: tuple[str, ...] = ()
 

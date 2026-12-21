@@ -182,7 +182,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）",
+      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）",
       "properties": {
         "assembled_docs": {
           "type": "string",
@@ -238,6 +238,13 @@
           "x-ndf": {
             "class": "command"
           }
+        },
+        "split_docs": {
+          "$ref": "#/$defs/SplitDocs",
+          "description": "衝突しやすい文書を断片で管理する形へ、ndf supervisor が自動で切り替えるか（#6837）。書かなければ切り替える。設定は PR のマージ先のブランチから読む",
+          "x-ndf": {
+            "class": "guard"
+          }
         }
       },
       "additionalProperties": false
@@ -287,6 +294,28 @@
     }
   ],
   "$defs": {
+    "SplitDocs": {
+      "type": "object",
+      "description": "衝突しやすい文書を断片へ切り替えるかの設定",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "偽なら、このリポジトリでは切り替えの Issue を作らない"
+        },
+        "exclude": {
+          "type": "array",
+          "description": "切り替えない文書のパターン（リポジトリのルートからの相対パス。git の :(glob) の書式）",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
     "Analysis": {
       "additionalProperties": false,
       "properties": {

@@ -40,6 +40,7 @@ from ndf.domains.queue import (
     concurrency,
     decisions,
     discover,
+    doc_split,
     holds,
     plan,
     priority,
@@ -451,6 +452,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "blocked_total": len(_blocked_only(entry)),
         FACTS_AT: entry[FACTS_AT],
         "next_release": release_outlook(state, main),
+        doc_split.DOC_SPLIT: kept["said"] if (kept := entry.get(doc_split.DOC_SPLIT)) else None,
     }
 
 

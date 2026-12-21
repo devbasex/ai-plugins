@@ -97,6 +97,9 @@
       "description": "確かめたバージョンの一覧（cache.rewake）。空も可"
     },
     "calls": {"type": "integer", "minimum": 1, "description": "呼び出しの回数"},
+    "pulls": {"type": "integer", "minimum": 1, "description": "PR の数の境（queue.doc-split）"},
+    "conflicts": {"type": "integer", "minimum": 1, "description": "衝突した Issue の数の境（queue.doc-split）"},
+    "pending": {"type": "integer", "minimum": 0, "description": "開いている PR の数の上限（queue.doc-split）"},
     "start": {"type": "integer", "minimum": 0, "description": "始まりの値"}
   }
 }
