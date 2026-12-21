@@ -30,6 +30,7 @@ from ndf.domains.run import (
     gate,
     leftover,
     material,
+    need_review,
     order,
     pr_text,
     prior,
@@ -320,7 +321,7 @@ def _pull_text(job: Job) -> tuple[str, str]:
     data = job.data
     note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
     mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-    told = [Part(f"{_redacted(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
+    told = [Part(f"{reviews.redacted_lines(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
     shown = [Part(mode), Part(reviews.review_note(data)), Part(ci_rerun.note(data)), Part(note)]
     body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
     return _harmless(job, data["title"]), _harmless(job, body)
@@ -331,11 +332,6 @@ def rerun_ci(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "pr" not in job.data or failure is None:  # 直す工程の後にだけ入るので、失敗の記録は必ずある
         raise Failed(f"AI が CI の再実行で直ると返したが、PR がまだ無い: {job.data[RERUN_REASON]}")
     ci_rerun.rerun_fallen(job, step, failure, lambda j: j.outside.update_pr(j.data["pr"], *_pull_text(j)))
-
-
-def _redacted(text: str) -> str:
-    """AI の文を PR の本文へ載せる前に、秘密の形に当たる行を伏せる（`reviews.review_note` と同じ伏せ字。#6236）。"""
-    return "\n".join(redact(line) for line in text.splitlines())
 
 
 def _harmless(job: Job, text: str) -> str:
@@ -432,7 +428,9 @@ def _pick_onto(job: Job, target: str) -> dict[str, str]:
 def _verify_body(job: Job, target: str) -> str:
     moved = f"{job.data['branch']}（PR #{job.data['pr']}）のコミットを {target} の上へ移した。"
     tail = Part(f"{moved}\n\nRefs #{job.number}\n", keep=True)
-    return _harmless(job, pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{_redacted(job.data['summary'])}\n\n"), tail]))
+    return _harmless(
+        job, pr_text.within_limit([Part(_issue_line(job), keep=True), Part(f"{reviews.redacted_lines(job.data['summary'])}\n\n"), tail])
+    )
 
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -674,6 +672,7 @@ ACTIONS: dict[str, Action] = {
         approve_merge,
         ai,
         check,
+        need_review.need_review,
         reviews.review,
         docs,
         pr,

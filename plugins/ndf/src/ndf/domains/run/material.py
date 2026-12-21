@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import ci
 from ndf.adapters.git import Git, GitError
-from ndf.domains.run import debt, flow, reviews
+from ndf.domains.run import debt, flow, need_review, reviews
 from ndf.domains.run.outside import ANSWER_SCHEMA
 
 KNOWN, NONE, UNAVAILABLE = "known", "none", "unavailable"
@@ -95,12 +95,12 @@ def _must(job: flow.Job, run: str) -> list[str]:
     return next((list(s["must"]) for s in steps if s["run"] == run), [])
 
 
-def _review_item(found: Optional[reviews.Reviewed], must: Sequence[str], absent: str) -> Item:
-    """レビューの回数と指摘。`handed_to_fix` は、直す工程へ渡した指摘か（直した回までの、重要度が `must` のもの）。"""
+def _review_item(found: Optional[reviews.Reviewed], must: Sequence[str], absent: str, why: Optional[str]) -> Item:
+    """レビューの回数と指摘。`why` は見分けてレビューした理由で、見分けないモードなら None。`handed_to_fix` は、直す工程へ渡した指摘か（直した回までの、重要度が `must` のもの）。"""
     if found is None:
         return none_item(absent)
     rows = [{**f, "handed_to_fix": f["round"] in found.fixed and f["severity"] in must} for f in found.findings]
-    return known_item(rounds=found.rounds, fixes=len(found.fixed), findings=rows)
+    return known_item(rounds=found.rounds, fixes=len(found.fixed), findings=rows, **({} if why is None else {"why": why}))
 
 
 def _ci(job: flow.Job, head: str) -> Item:
@@ -151,8 +151,9 @@ def answered_criteria(data: Mapping[str, Any]) -> list[Item]:
 def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Item]:
     """本番へのマージの承認の材料。`risks` は NDF が見つけた未検証の危険。"""
     told = _told(job.data.get("approval_material"))
-    absent = f"差分のレビューをしていない（モード {job.data.get('mode')}）"
-    review = _review_item(reviews.code_reviewed(job.data), _must(job, "review"), absent)
+    skipped = need_review.why_not(job.data)
+    absent = f"差分のレビューをしていない（モード {job.data.get('mode')}{'' if skipped is None else f'。{skipped}'}）"
+    review = _review_item(reviews.code_reviewed(job.data), _must(job, "review"), absent, need_review.why(job.data))
     return dict(
         design=_design(job),
         behavior_change=_told_item(told.behavior),

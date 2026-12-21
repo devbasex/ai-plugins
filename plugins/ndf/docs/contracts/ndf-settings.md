@@ -346,6 +346,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `run.steps.<ai_step>.model` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使うモデルの名前。無ければ claude の既定 |
 | `run.steps.<ai_step>.effort` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使う考える深さ（effort）。無ければ claude の既定 |
 | `run.steps.<plain_step>.seconds`（秒） | `workflow/run#steps.<plain_step>.seconds` の値 | 所有PC・リポジトリ | 大きい方 | 次の工程から | 工程の時間の上限 |
+| `run.review_paths` | `[]` | リポジトリ | 上書き | すぐ | 初期開発（prototype）で、触れたら AI の見分けに頼らずにレビューするパス（認証・権限・データの移行など）。gitignore の書き方で、リポジトリの根から見たパスの全体に当てる（!で始めれば外す）。文書とテストのパスにも効く |
 | `run.talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じ Issue の前の会話を claude -p --resume で続ける。secretary は Issue ごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、モードごとに着手した順に fresh・resume・secretary を回して Issue に割り当て、流し直しても替えない（途中でやめた群は fresh にする） |
 | `notify.slack_channel` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知を送る Slack のチャンネル。無ければ通知しない |
 | `notify.slack_mention` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知に付ける Slack のメンション |
@@ -353,9 +354,10 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `beginner.stage` | — | ユーザー・所有PC・個人設定・起動ごと | 小さい方 | 次の起動から | 人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない |
 | `features.beginner_mode` | `false` | ユーザー・所有PC・起動ごと | 小さい方 | すぐ | ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため） |
 | `features.issue_discovery` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
+| `features.risk_review` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | 初期開発（prototype）で、危ない変更（秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所）の差分だけを、書いた AI とは別の AI がレビューするか。Off なら見分けもレビューもしない |
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
-- `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
+- `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
 - `<plain_step>` は `run.steps` の `check`・`verify`・`merge`
 
 ## `.ndf/settings.local.json`（scoped-settings-local）

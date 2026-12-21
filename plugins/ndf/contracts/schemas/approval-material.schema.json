@@ -131,7 +131,7 @@
           ]
         },
         "review": {
-          "description": "設計と差分をまとめたレビューの回数 rounds・直した回数 fixes・指摘 findings",
+          "description": "設計と差分をまとめたレビューの回数 rounds・直した回数 fixes・指摘 findings。初期開発では、危ない変更と見分けた差分だけをレビューし、しなかった理由は detail が持つ",
           "type": "object",
           "required": ["state"],
           "additionalProperties": false,
@@ -139,6 +139,7 @@
             "state": {"$ref": "#/$defs/state"},
             "rounds": {"type": "integer"},
             "fixes": {"type": "integer"},
+            "why": {"type": "string", "description": "危ない変更と見分けてレビューした理由（どのパスか条件に触れたか）。見分けずに必ずレビューするモードには無い"},
             "findings": {
               "type": "array",
               "items": {

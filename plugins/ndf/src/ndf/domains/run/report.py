@@ -65,7 +65,8 @@ def _seconds(start: str, end: str) -> int:
 AI, CHECK, CI, QUEUE, HUMAN, STOP, OTHER = "ai", "check", "ci", "queue", "human", "stopped", "other"
 KINDS = (AI, CHECK, CI, QUEUE, HUMAN, STOP, OTHER)
 _KIND = {
-    **dict.fromkeys(("mode", "build", "docs", "write_tests", "write_design", "review", "switch_build", "switch_deploy"), AI),
+    **dict.fromkeys(("mode", "build", "docs", "write_tests", "write_design", "switch_build", "switch_deploy"), AI),
+    **dict.fromkeys(("need_review", "review"), AI),
     **dict.fromkeys(("fix", "resolve"), AI),
     "check": CHECK,
     **dict.fromkeys(("merge", "rerun_ci", "verify", "deploy"), CI),

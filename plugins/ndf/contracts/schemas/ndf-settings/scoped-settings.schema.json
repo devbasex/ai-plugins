@@ -506,6 +506,9 @@
             "write_design": {
               "$ref": "#/$defs/ai_step"
             },
+            "need_review": {
+              "$ref": "#/$defs/ai_step"
+            },
             "review": {
               "$ref": "#/$defs/ai_step"
             },
@@ -530,6 +533,23 @@
             "merge": {
               "$ref": "#/$defs/plain_step"
             }
+          }
+        },
+        "review_paths": {
+          "type": "array",
+          "default": [],
+          "description": "初期開発（prototype）で、触れたら AI の見分けに頼らずにレビューするパス（認証・権限・データの移行など）。gitignore の書き方で、リポジトリの根から見たパスの全体に当てる（!で始めれば外す）。文書とテストのパスにも効く",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "x-ndf": {
+            "scopes": [
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.4.50",
+            "description_en": "Paths (gitignore patterns from the repository root) whose changes are always reviewed in the initial phase, without asking the AI"
           }
         },
         "talk": {
@@ -714,6 +734,26 @@
             "on_since": "12.4.40",
             "issue": 6712,
             "description_en": "Whether ndf supervisor calls issue discovery (ndf discover); off stops only the calls from the supervisor"
+          }
+        },
+        "risk_review": {
+          "type": "boolean",
+          "default": true,
+          "description": "初期開発（prototype）で、危ない変更（秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所）の差分だけを、書いた AI とは別の AI がレビューするか。Off なら見分けもレビューもしない",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "repo",
+              "local",
+              "launch"
+            ],
+            "merge": "min",
+            "applies": "now",
+            "since": "12.4.50",
+            "on_since": "12.4.50",
+            "issue": 6873,
+            "description_en": "Whether risky changes in the initial phase are reviewed by a second AI before the pull request; when off, neither the triage nor the review runs"
           }
         },
         "safety_check": {

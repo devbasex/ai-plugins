@@ -115,7 +115,8 @@ def test_feature_を書いていない工程は_フラグの値によらず同�
     data = drive(repo, outside)
     assert data["status"] == "done" and outside.calls == CALLS
     assert [t["step"] for t in data["times"]] == [s["id"] for s in flow.load("prototype")["steps"]]
-    assert not [t for t in data["times"] if "features" in t]
+    assert [t["step"] for t in data["times"] if "features" in t] == ["need_review", "review"]  # 定義に feature のある工程だけ
+    assert not [t for t in data["times"] if "features" in t and NAME in t["features"]]
 
 
 def test_report_は_On_と_Off_に分けて集計し_途中で変わった_Issue_と引いていない_Issue_を数えない(
@@ -133,16 +134,18 @@ def test_report_は_On_と_Off_に分けて集計し_途中で変わった_Issue
     capsys.readouterr()
     assert run_cli.main(["--report"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    features = {i["name"]: i["features"] for i in out["items"]}
+    features = {i["name"]: {k: v for k, v in i["features"].items() if k == NAME} for i in out["items"]}
     assert features == {
         "#5": {},
         "#6": {NAME: {"value": False, "scope": "default"}},
         "#7": {NAME: {"value": True, "scope": "repo"}},
         "#8": {NAME: {"value": None, "scope": "repo"}},
     }
-    on, off = out["metrics"]["by_feature"]
+    on, off = [r for r in out["metrics"]["by_feature"] if r["feature"] == NAME]
     assert (on["feature"], on["value"], on["issues"], on["merged"]) == (NAME, True, 1, 1)
     assert (off["feature"], off["value"], off["issues"], off["merged"]) == (NAME, False, 1, 1)
     assert on["usd_median"] == 0.5 and on["lead_seconds_median"] is not None and on["rework_rate"] == 0.0
     shown = dict(report.COLUMNS)["フラグ"]
-    assert callable(shown) and [shown(i) for i in out["items"]] == ["-", f"{NAME}=off", f"{NAME}=on", f"{NAME}=changed"]
+    assert callable(shown) and [shown(i) for i in out["items"]] == [
+        "risk_review=on", f"risk_review=on {NAME}=off", f"risk_review=on {NAME}=on", f"risk_review=on {NAME}=changed",
+    ]  # fmt: skip

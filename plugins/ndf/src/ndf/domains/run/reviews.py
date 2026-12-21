@@ -1,18 +1,22 @@
 """`ndf run` のレビューの工程（`review`）。`steps.ACTIONS` から選ばれる。
 
 設計の文書とコードの差分をまとめて AI に読ませ、工程の `must` の重要度の指摘を直す工程へ渡す。設計の観点を足すのは工程が `rules` を持つ strict だけ。
+初期開発（`prototype`）では、見分けの工程（`need_review`）が必要と決めた差分だけをレビューする（#6873）。
+リポジトリの `.ndf/review.json` に観点（`focus`）があれば、どのモードの指示にも載せる。
 レビューの AI は読むだけの Tool で起動し（`Outside.review`）、差分は指示に載せる。それでも作業場所が変われば、変更を捨てて止まる（`_review_untouched`）。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
 from ndf.contracts import facts
-from ndf.domains.run import destination
+from ndf.core import places
+from ndf.domains.run import destination, need_review
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed, Review
 
@@ -20,6 +24,16 @@ from ndf.domains.run.outside import Failed, Review
 def review_line(f: Mapping[str, Any]) -> str:
     place = f["path"] if f["line"] is None else f"{f['path']}:{f['line']}"
     return f"- [{f['severity']}] {place}（{f['aspect']}）{f['body']}"
+
+
+def _focus(job: Job) -> str:
+    """指示に載せる、リポジトリのレビューの観点（`.ndf/review.json` の `focus`）。設定か観点が無ければ空。"""
+    path = places.file_path("review", job.tree)
+    found = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if "focus" not in found or not found["focus"]:
+        return ""
+    rows = "".join(f"  - {f}\n" for f in found["focus"])
+    return f"- このリポジトリの次の観点は必ず確かめる。指摘にする範囲と重要度は、ほかの決まりのとおりに決める\n{rows}"
 
 
 def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[Review, str]:
@@ -46,31 +60,75 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     `review_findings` へ足していき、どの回の指摘も PR に残す。
     レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
     止まった後に再実行すると、指摘を PR に残して進む。strict へ上げた・却下で作り直したときだけ、`review_start` の後を新しい 1 回目にする。
+    工程が `reread`（直した後に読み直す重要度）を持てば（`prototype`）、前の回の指摘にその重要度が無ければ読み直さずに終える。
+    最後の回にも残れば初期開発でも止まり、`review_done` を立てないので、再実行でも読み直して、消えるまで進まない。
     """
     if job.data.get("review_done"):
+        return
+    if need_review.why_not(job.data) is not None:
+        job.skip()
         return
     rounds = job.data["reviews"] + 1
     here = rounds - job.data["review_start"]  # 今のレビューの何回目か
     past = job.data["review_findings"]
+    if "reread" in step and here > 1:
+        last = [f for f in past if f["round"] == rounds - 1]
+        if here <= step["rounds"] and not _handed(job.data, step):  # 直す工程が落ちたか、その前に止まっていた。読まずに直しへ渡し直す
+            raise _to_fix(_must_of(last, step))
+        if not any(f["severity"] in step["reread"] for f in last):
+            job.save(review_done=True)
+            return
     diff = job.worktree_diff()
     earlier = _earlier_round(Git(job.tree), job.data, past) if here > 1 else "無し（1 回目のレビュー）"
     rules = step["rules"] if "rules" in step else ""
-    prompt = job.prompt(step, worktree=job.tree, rules=rules, diff=diff, previous=earlier)
+    prompt = job.prompt(step, worktree=job.tree, rules=rules, focus=_focus(job), diff=diff, previous=earlier)
     found, tree = _review_untouched(job, step, prompt)
-    must = [f for f in found.findings if f["severity"] in step["must"]]
+    must = _must_of(found.findings, step)
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
     job.charge(found.spent, found.account, reviews=rounds, review_findings=kept, review_tree=tree)
-    text = "\n".join(review_line(f) for f in must)
     if must and here < step["rounds"]:
         job.save(review_fixes=job.data["review_fixes"] + 1, review_fixed=[*_fixed_rounds(job.data), rounds])
-        raise Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{text}")
+        raise _to_fix(must)
+    grave = [f for f in must if "reread" in step and f["severity"] in step["reread"]]
+    if grave:
+        raise Failed(
+            f"{here} 回レビューしても {'・'.join(step['reread'])} の指摘が {len(grave)} 件残ったので、マージせずに止まる。"
+            f"作業場所で直してもう一度実行すると読み直す。指摘が見当違いなら、フィーチャートグル features.{need_review.FEATURE} を "
+            f"Off にして実行すると、指摘を PR に残して進む:\n{_finding_lines(grave)}"
+        )
     job.save(review_done=True)
     if not must:
         return
     if not destination.guarded(destination.base_phase(job)):
         job.say(f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
-    raise Failed(f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{text}")
+    raise Failed(
+        f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{_finding_lines(must)}"
+    )
+
+
+def _must_of(findings: Sequence[Mapping[str, Any]], step: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """指摘のうち、工程が直させる重要度（`must`）のもの。"""
+    return [f for f in findings if f["severity"] in step["must"]]
+
+
+def _finding_lines(findings: Sequence[Mapping[str, Any]]) -> str:
+    return "\n".join(review_line(f) for f in findings)
+
+
+def _to_fix(must: Sequence[Mapping[str, Any]]) -> Failed:
+    """指摘 `must` を直す工程へ渡す失敗。"""
+    return Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{_finding_lines(must)}")
+
+
+def _handed(data: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
+    """最後にレビューの工程 `step` を行った後に、直す工程が通ったか（記録の `times` の最後は、今の工程）。"""
+    for t in reversed(data["times"][:-1]):
+        if t["step"] == step["repair"] and t["ok"]:
+            return True
+        if t["step"] == step["id"]:
+            return False
+    return False
 
 
 class Reviewed(NamedTuple):
@@ -109,13 +167,21 @@ def _earlier_round(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]]
 
 
 def review_note(data: Mapping[str, Any]) -> str:
-    """PR の本文に載せる、差分のレビューの回数とどの回の指摘も。レビューしていなければ空。
+    """PR の本文に載せる、差分のレビューの回数・した理由・どの回の指摘も。見分けてレビューしなかったなら、しなかった理由。どちらでもなければ空。
 
-    指摘の本文は AI の文で秘密を含みうるので、行ごとに伏せ字の処理（`redact`）を通してから載せる。
+    指摘の本文と理由は AI の文で秘密を含みうるので、行ごとに伏せ字の処理（`redact`）を通してから載せる。
     """
     if not data["reviews"]:
-        return ""
-    head = f"Review: {data['reviews']} 回（指摘を直した {data['review_fixes']} 回）"
+        reason = need_review.why_not(data)
+        return "" if reason is None else f"Review: していない（{redacted_lines(reason)}）\n\n"
+    reason = need_review.why(data)
+    told = "" if reason is None else f"。レビューした理由: {redacted_lines(reason)}"
+    head = f"Review: {data['reviews']} 回（指摘を直した {data['review_fixes']} 回）{told}"
     left = data["review_findings"]
-    lines = "\n".join(redact(line) for f in left for line in f"{review_line(f)}（{f['round']} 回目）".splitlines())
+    lines = "\n".join(redacted_lines(f"{review_line(f)}（{f['round']} 回目）") for f in left)
     return f"{head}。指摘:\n{lines}\n\n" if left else f"{head}。指摘は無い\n\n"
+
+
+def redacted_lines(text: str) -> str:
+    """AI の文を PR の本文へ載せる前に、秘密の形に当たる行を伏せる（#6236）。"""
+    return "\n".join(redact(line) for line in text.splitlines())
