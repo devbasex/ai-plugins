@@ -57,6 +57,7 @@ class Fake:
         self.kept_trees: Optional[list[dict[str, Any]]] = None  # 片付けで消せなかった作業場所（#6751）
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
+        self.freed: set[int] = set()  # 人が GitHub で blocked by を外したが、写しの集計がまだ古い Issue（#6792）
         self.fixed = True  # 依存を外せば GitHub から消える
         self.with_children: set[int] = set()  # 子の Issue を持つ Issue
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
@@ -129,7 +130,9 @@ class Fake:
     def parents(self, main: str) -> list[int]:
         return sorted(self.with_children)
 
-    def blocked(self, main: str) -> list[int]:
+    def blocked(self, main: str, recheck: Any = ()) -> list[int]:
+        for number in (n for n in recheck if n in self.freed):  # 読み直すと blocked by が残らず、写しからも外れる（#6792）
+            self.waiting_for.pop(number, None)
         return sorted(self.waiting_for)
 
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
@@ -907,7 +910,7 @@ class Marked(Fake):
         self.foreign: dict[str, list[dict[str, Any]]] = {}
         self.blockers: dict[str, list[int]] = {}  # GitHub の開いた blocked by が残る Issue
 
-    def blocked(self, main: str) -> list[int]:
+    def blocked(self, main: str, recheck: Any = ()) -> list[int]:
         return list(self.blockers.get(main, []))
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:

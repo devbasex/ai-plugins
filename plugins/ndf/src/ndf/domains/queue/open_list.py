@@ -8,15 +8,17 @@ SSOT は管理先（GitHub か Redmine）に置いたまま、読みの写しだ
   変わらなければ同じ URL なので、githubkit の ETag の読み直しが 304 で返り、上限に数えられない
 - 差分に写しの中の Issue が閉じた行があれば、全部を読み直す。閉じたことで、ほかの Issue の blocked by と子の Issue の集計が
   `updated_at` を変えずに変わりうるため
+- blocked by を外しても `updated_at` は変わらない。頼まれた Issue の blocked by を読み直し、残らなければ写しの集計を 0 にする（`recheck`。#6792）
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.contracts import limits
+from ndf.domains.queue import judge_materials
 from ndf.domains.run.trackers import Tracker
 
 # 全部を読み直す間隔の秒の方針。差分に現れない変化（別のリポジトリの blocked by が閉じたなど）を写しに残さない
@@ -49,6 +51,14 @@ class OpenList:
             self._sync(issues)
             self._fresh = True
         return list(self._rows.values())
+
+    def recheck(self, issues: Tracker, numbers: Sequence[int]) -> None:
+        """Issue `numbers` の blocked by を読み直し、開いた blocked by が残らない Issue の写しの集計を 0 にする（#6792）。"""
+        if not numbers:
+            return
+        self.rows(issues)  # 古ければ先に合わせ、読み直した集計を後の差分の読みで戻さない
+        for number in (n for n in judge_materials.free_of_blockers(issues.issue_facts(list(numbers))) if n in self._rows):
+            self._rows[number] = judge_materials.without_blockers(self._rows[number])
 
     def _sync(self, issues: Tracker) -> None:
         if not self._merge_changes(issues):

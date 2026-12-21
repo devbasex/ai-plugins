@@ -222,6 +222,18 @@ def _remove_blocked_by(
                 entry["blocked"] = [n for n in entry["blocked"] if n != issue]
 
 
+def _recheck_queued(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> list[int]:
+    """判断がキューに置いたのに計画で blocked の Issue は、blocked by を読み直し、開いた blocked by が残らなければ `blocked` から外して、
+    計画の `blocked` を返す。人が blocked by を外しても `updated_at` が変わらず、写しの古い集計で流せる Issue を待たせないため（#6792）。"""
+    stale = [n for n in dict.fromkeys(answer["queue"]) if n in entry["blocked"]]
+    if not stale:
+        return entry["blocked"]
+    with _collect_failure(errors, f"{' '.join(f'#{n}' for n in stale)} の blocked by を読み直せない"):
+        still = set(world.blocked(main, stale))
+        entry["blocked"] = [n for n in entry["blocked"] if n not in stale or n in still]
+    return entry["blocked"]
+
+
 def _approved_at_release(judged: Mapping[str, Any]) -> bool:
     """判断の材料のリポジトリの決まりで、承認を版上げの PR で取るか。決まりか設定が無ければ偽（`destination.approved_at_release` と同じ）。"""
     if "rules" not in judged or "approval" not in judged["rules"]:
@@ -438,7 +450,7 @@ def settle_answer(
     held = _settle_holds(entry, answer, wishes, errors)
     _settle_approvals(entry, answer, wishes, errors)
     _remove_blocked_by(world, main, entry, removals, outside, errors)  # 外せた Issue を同じ判断でキューへ入れる（#6769）
-    blocked = set(entry["blocked"]) | _report_bugs(world, main, entry, answer, errors)
+    blocked = set(_recheck_queued(world, main, entry, answer, errors)) | _report_bugs(world, main, entry, answer, errors)
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
     _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
     _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")

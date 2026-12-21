@@ -8,6 +8,7 @@
 （`escalated`。reason は決めることと回答の仕方）として出す（#6437・#6488）。直らずにオーガナイザーへ上げた止まりも `escalated` で出す。
 流している Issue がマージの前で先の PR などを待っていれば、reason に待っている相手と時間を出す（#6271）。
 記録が古いままなら、待っている相手でなく固まっていることと最後に工程を記録した時刻を出す（#6424）。
+blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、件数の上限によらず blocked の項目に理由を添えて出す（#6792）。
 題と blocked by の相手は周が計画に残した値（`shape.FACTS`）で、読んだ時刻を `metrics.repos` の `facts_at` に出す（#5998）。
 回答を待つ検証リクエスト（`ndf ask`）は、計画の外でも `verification` の項目に出し、reason に回答の仕方を書く（#6389）。
 `ndf ask` の質問を指す asking の行（決めることの質問・検証リクエスト）は、その ID を `asks` に持つ（#6475）。
@@ -73,6 +74,7 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     REPEATED,
     RUNNING,
+    UNBLOCK,
     VERIFYING,
     WAITING,
     WAITS,
@@ -115,6 +117,8 @@ ENVIRONMENT = "environment"
 WAITING_ON = "waiting_on"
 # blocked by でキューに入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
 BLOCKED, BLOCKED_SHOWN = "blocked", 20
+# blocked by が閉じたら判断を待たずにキューの先頭へ戻す Issue（計画の `unblock`）の項目の理由。件数の上限によらず出す（#6792）
+REQUEUE_WHY = "開いた blocked by が閉じたら、判断を待たずにキューの先頭へ戻す"
 
 
 def stop_text(stop: Mapping[str, Any]) -> str:
@@ -198,7 +202,9 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
     rows += [("queued", n, None) for n in entry["queue"]]
-    rows += [(BLOCKED, n, None) for n in _blocked_only(entry)[:BLOCKED_SHOWN]]
+    blocked, requeue = _blocked_only(entry), set(entry[UNBLOCK])
+    rows += [(BLOCKED, n, REQUEUE_WHY) for n in blocked if n in requeue]  # 待ちが外れたら流すものは、件数で切らない（#6792）
+    rows += [(BLOCKED, n, None) for n in blocked if n not in requeue][:BLOCKED_SHOWN]
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）

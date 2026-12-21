@@ -49,7 +49,9 @@ def test_止まった_Issue_は_blocked_by_が閉じたら_判断を回さずに
 
 def _settled(entry: dict[str, Any], wish: str = "", **over: Any) -> list[int]:
     entry = {**new_entry(), "authors": "all", "blocked": [1], **entry}
-    settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(**over)}, [{"text": wish}] if wish else [])  # type: ignore[arg-type]
+    world = Fake([])
+    world.waiting_for = {1: [{"repo": "o/r", "number": 9}]}  # 読み直しても #1 の blocked by は残る
+    settle.settle_answer(world, MAIN, entry, {"answer": answer(**over)}, [{"text": wish}] if wish else [])  # type: ignore[arg-type]
     return list(entry[UNBLOCK])
 
 

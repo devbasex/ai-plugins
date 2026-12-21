@@ -33,6 +33,17 @@ def open_blockers(issue: Mapping[str, Any]) -> int:
     return int(summary["blocked_by"]) if summary else 0
 
 
+def free_of_blockers(facts: Sequence[Mapping[str, Any]]) -> list[int]:
+    """Issue ごとの事実（`Tracker.issue_facts`）のうち、開いていて開いた blocked by が残らない Issue の番号。"""
+    return [f["issue"] for f in facts if not f["closed"] and not f["blocked_by"]]
+
+
+def without_blockers(issue: Mapping[str, Any]) -> dict[str, Any]:
+    """Issue の一覧の 1 件の、開いた blocked by の数を 0 にした行（読み直して blocked by が残らないと分かった Issue。#6792）。"""
+    summary = issue.get("issue_dependencies_summary")
+    return {**issue, "issue_dependencies_summary": {**summary, "blocked_by": 0}} if summary else dict(issue)
+
+
 def sub_issues(issue: Mapping[str, Any]) -> dict[str, int]:
     """Issue の一覧の 1 件の、子の Issue の数（`total`）と、そのうち閉じた数（`completed`）。"""
     summary = issue.get("sub_issues_summary")  # 集計を返さない GitHub では、子の Issue が無いとみなす
