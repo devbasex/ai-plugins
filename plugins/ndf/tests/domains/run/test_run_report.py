@@ -175,6 +175,55 @@ def test_履歴を読めなければ取り消しを_0_とせず分からない�
     assert (report.medians(items)["reverted"], report.medians(items)["reverted_rate"]) == (None, None)
 
 
+def test_マージまで通った_Issue_が無い集計は数を_0_にし_中央値と割合を分からないとする() -> None:
+    """現状固定（#6846）: 項目の並びも `ndf run --report` の出力の順になる。"""
+    building = _merged(1, "08", 60, 1.0, "Caused-by: #20")
+    building["times"] = building["times"][:1]
+    for items in ([], _rows(building, reverted={10: ["#30"]})):
+        assert list(report.medians(items).items()) == [
+            ("merged", 0),
+            ("lead_seconds_median", None),
+            ("pr_to_merge_seconds_median", None),
+            ("usd_median", None),
+            ("rework", 0),
+            ("rework_rate", None),
+            ("reverted", None),
+            ("reverted_rate", None),
+        ]
+
+
+def test_中央値は偶数の件数なら真ん中の_2_件の平均で_PR_の時刻の無い_Issue_を_PR_からの時間に数えない() -> None:
+    """現状固定（#6846）。"""
+    no_pr = _merged(2, "08", 61, 1.00005)
+    no_pr["times"] = [t for t in no_pr["times"] if t["step"] != "pr"]
+    no_pr["times"][-1]["end"] = "2026-12-08T01:01:01+00:00"
+    got = report.medians(_rows(_merged(1, "08", 60, 2.0, "Caused-by: #20"), no_pr))
+    assert (got["merged"], got["lead_seconds_median"], got["pr_to_merge_seconds_median"]) == (2, 3630.5, 3540)
+    assert (got["usd_median"], got["rework"], got["rework_rate"]) == (1.5, 1, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("steps", "lead", "to_merge", "week"),
+    [
+        (("build", "pr", "merge"), 3600, 3540, "2026-W50"),
+        (("build", "merge"), 3600, None, "2026-W50"),
+        (("build", "pr"), None, None, "2026-W50"),  # マージまで通っていなければ最後に終わった工程の週
+        ((), None, None, None),
+    ],
+)
+def test_1_行の着手からマージまでの時間と週は通った工程だけから決まる(
+    steps: tuple[str, ...], lead: Optional[int], to_merge: Optional[int], week: Optional[str]
+) -> None:
+    """現状固定（#6846）: 落ちたマージと終わっていない工程は、時間にも週にも数えない。"""
+    data = _merged(1, "08", 60, 1.0)
+    running = {"step": "check", "start": "2026-12-15T00:00:00+00:00", "end": None, "ok": False}
+    data["times"] = [*(t for t in data["times"] if t["step"] in steps), running]
+    got = report.row(data, "merge")
+    assert (got["lead_seconds"], got["pr_to_merge_seconds"], got["week"]) == (lead, to_merge, week)
+    failed = [{**t, "ok": t["ok"] and t["step"] != "merge"} for t in data["times"]]
+    assert report.row({**data, "times": failed}, "merge")["lead_seconds"] is None
+
+
 def test_取り消しは_revert_の連なりの奇数段目だけを数え_出し直しを取り消しにしない() -> None:
     commits = [
         ("d" * 40, f'Revert "Revert "機能 (#10)" (#11)" (#12)\n\nThis reverts commit {"b" * 40}.'),  # 出し直し
