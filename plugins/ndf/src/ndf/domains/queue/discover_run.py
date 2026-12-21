@@ -18,7 +18,8 @@ MVV の数値（改善の候補を掘る材料。#6304 をまとめた）を、�
 スクリプトが集めて材料として渡す（#6602）。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット・悪くなった数値を
 渡した週）は `ndf run` の記録の保存先の `RECORD` に残し、`ndf supervisor` が次に呼ぶ時期を決めるのに読む。
 起票した改善の Issue には、リリースから決まった日数の後に同じ数値で測り直す `check:` の行（`run.remeasure`）を受け入れ条件に付ける。不具合の直しには
-付けず、測り直す数値の無い改善は起票しない（#6713）。
+付けず、測り直す数値の無い改善は起票しない（#6713）。測り直しの環境は設定（`verify.environments`）にある名前だけを使い、AI が設定に無い名前を
+返した改善には、`check:` の行の代わりにマージの前に作業場所で前後を測る条件を付ける（#6800）。
 回の結果には、ラベル `ndf: discovered` の Issue の観点ごとの数と割合（`COUNTS`）を添え、`ndf supervisor` が人への知らせに 1 行で出す。
 """
 
@@ -128,6 +129,8 @@ class Outside(Protocol):
     def has_line(self, path: str, line: int) -> bool: ...
 
     def mvv_items(self) -> Optional[set[str]]: ...
+
+    def environments(self) -> list[str]: ...
 
     def materials(self, aspect: str, seconds: float) -> str: ...
 
@@ -308,8 +311,19 @@ def _improves(candidate: Mapping[str, Any]) -> bool:
 
 
 def _remeasure_row(candidate: Mapping[str, Any]) -> Optional[str]:
-    """改善の候補の、リリースの後に同じ数値で測り直す `check:` の行。数値・値・環境のどれかが無ければ None。"""
-    return remeasure.row_text(candidate["remeasure"], int(limits.value(REMEASURE, "count")))
+    """改善の候補の、リリースの後に同じ数値で測り直す `check:` の行。環境が空なら、マージの前に前後を測る条件。数値か値が無ければ None。"""
+    asked = candidate["remeasure"]
+    if asked is not None and not str(asked["environment"]).strip():
+        return remeasure.before_merge_text(asked)
+    return remeasure.row_text(asked, int(limits.value(REMEASURE, "count")))
+
+
+def known_environment(candidate: dict[str, Any], names: Sequence[str]) -> dict[str, Any]:
+    """候補の測り直しの環境が設定 `names` に無ければ、空にしたもの（AI が作った名前を `check:` の行に書かない。#6800）。"""
+    asked = candidate["remeasure"]
+    if asked is None or str(asked["environment"]).strip() in names:
+        return candidate
+    return {**candidate, "remeasure": {**asked, "environment": ""}}
 
 
 def _evidence_lack(grounds: Sequence[Mapping[str, Any]], outside: Outside) -> Optional[str]:
@@ -651,8 +665,10 @@ def _screen(outside: Outside, candidates: Sequence[dict[str, Any]], turn: Turn) 
     確かめる AI が再検討条件に当たると判定したときだけ起票するので、その番号を添えて残す。"""
     mvv = outside.mvv_items()
     marked = outside.marked()
+    names = outside.environments()
     kept = []
-    for candidate in candidates:
+    for found in candidates:
+        candidate = known_environment(found, names)
         reason = lacking_reason(candidate, outside, mvv)
         if reason is not None:
             turn.drop(candidate, reason)
@@ -882,13 +898,16 @@ class RealOutside:
                 out.append({"name": measure["name"], "code": None, "output": f"{type(exc).__name__}: {exc}"})
         return out
 
+    def environments(self) -> list[str]:
+        return step_settings.environment_names(step_settings.opened(self.main))
+
     def look(self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float) -> tuple[list[dict[str, Any]], Spend]:
         skill = skill_files.root() / SKILL
         shown = "\n".join(f"- {p}" for p in changed[:200]) or "- （無い）"
         prompt = contracts.load_text(LOOK_PROMPT).format(
             aspect=ASPECTS[aspect], reference=skill / "references" / f"{aspect}.md", skill=skill / "SKILL.md",
             place=place, changed=shown, mvv=skill_files.mvv_file(), materials=materials or "- （無い）",
-            environments=", ".join(step_settings.environment_names(step_settings.opened(self.main))) or "設定に無い（verify.environments）",
+            environments=", ".join(self.environments()) or "設定に無い（verify.environments）",
         )  # fmt: skip
         answer, spent, _account = call_ai(prompt, self.main, seconds, LOOK_SCHEMA, Launch(None, TOOLS, (self.main, skill.parent)))
         return list(answer["found"]), spent

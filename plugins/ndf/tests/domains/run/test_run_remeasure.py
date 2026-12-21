@@ -26,6 +26,24 @@ def test_日付はリリースの日から数え_数え直すときは日付の�
 
 
 @pytest.mark.parametrize(
+    "written",
+    [
+        ROW,
+        DATED,
+        "check: pc: リリースから 14 日後、起動の秒を測り、4 秒より良くなったことを見る",  # 文を変えて書き写した行（#6791）
+    ],
+)
+def test_AI_が書き写した測り直しの行は_本文の行と並べず_1_つにする(written: str) -> None:
+    body = f"速くする\n\n## 受け入れ条件\n\n- [ ] 速い\n- [ ] {ROW}\n"
+    assert remeasure.kept_unmet(body, ["human: 実機で見える", written]) == ["human: 実機で見える", ROW]
+
+
+def test_測り直しでない_check_の行は残す() -> None:
+    body = f"速くする\n\n## 受け入れ条件\n\n- [ ] {ROW}\n"
+    assert remeasure.kept_unmet(body, ["check: pc: 一覧を見る"]) == ["check: pc: 一覧を見る", ROW]
+
+
+@pytest.mark.parametrize(
     ("text", "today", "due"),
     [
         (DATED, date(2027, 1, 3), False),

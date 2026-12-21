@@ -81,6 +81,9 @@ class Outside:
     def mvv_items(self) -> Optional[set[str]]:
         return dr.mvv_items("## Value\n\n1. **人の判断**\n2. **安く**\n5. **速く**\n")
 
+    def environments(self) -> list[str]:
+        return ["nd-factory"]
+
     def materials(self, aspect: str, seconds: float) -> str:
         return f"{aspect} の材料"
 
@@ -304,13 +307,23 @@ def test_不具合の直しには測り直しの行を付けない(tmp_path: Pat
         None,
         {**FASTER, "metric": " "},
         {**FASTER, "value": ""},
-        {**FASTER, "environment": "名前: 無し"},
+        {**FASTER, "environment": "local-dev", "metric": ""},
     ],
 )
 def test_測り直す数値の無い改善は起票しない(tmp_path: Path, asked: Optional[dict[str, str]]) -> None:
     outside = Outside({"development": [cand(improvement=True, remeasure=asked)]})
     got = run(tmp_path, outside, ["development"])
     assert outside.filed == [] and got["metrics"]["discover"]["dropped"][0]["reason"] == dr.NO_METRIC
+
+
+@pytest.mark.parametrize("environment", ["local-dev", "名前: 無し", ""])
+def test_設定に無い環境の改善には_check_の行を書かず_マージの前に測る条件を付ける(tmp_path: Path, environment: str) -> None:
+    outside = Outside({"development": [cand(improvement=True, remeasure={**FASTER, "environment": environment})]})
+    run(tmp_path, outside, ["development"])
+    body = outside.filed[0][1]
+    _work, row = _filed_criteria(outside)
+    assert "check:" not in body and not remeasure.is_remeasure(row)
+    assert row.startswith("マージの前に、`ndf run` の作業場所で ") and FASTER["metric"] in row and FASTER["value"] in row
 
 
 # --- 重複 ----------------------------------
