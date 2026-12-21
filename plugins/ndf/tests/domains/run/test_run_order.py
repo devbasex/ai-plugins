@@ -19,7 +19,7 @@ from ndf import process_start
 from ndf.adapters import git as git_adapter
 from ndf.contracts import result
 from ndf.domains.queue import own_locks, run_progress
-from ndf.domains.run import claims, flow, lock, order, pulse, record, report, upgrade
+from ndf.domains.run import claims, flow, lock, order, pulse, record, report, step_progress, upgrade
 from ndf.domains.run.outside import Answer, Behind, Failed
 from ndf.domains.run.spend import Spend
 
@@ -518,5 +518,103 @@ def test_計画が先頭へ移すと_ほかのマシンの相手も_移した_Is
     assert (order.ahead(urgent, ["a.txt"]), order.ahead(other, ["a.txt"])) == ([8], [])
     assert own_locks.move_issue_first(gb, tmp_path / "rb", tmp_path / "b", 7) is None
     assert order.ahead(urgent, ["a.txt"]) == []
-    order._share_front(urgent)
+    order._share_place(urgent, [])
     assert order.ahead(other, ["a.txt"]) == [7]
+
+
+def test_順番を待つ間に新しいバージョンが入ったら_待つのをやめて切り替わり_起動し直しても列の位置を保つ(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """工程の境目を待たずに切り替わる。失敗として直しに回さない（#6812）。"""
+    folder, newer = repo / ".ndf/run", upgrade.Newer("12.0.1", "12.0.2", tmp_path / "12.0.2/bin/ndf")
+    installed: list[Optional[upgrade.Newer]] = [None]
+    monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: installed[0])
+    _record(folder, 509, ["a.txt"])
+    _swap_sleep(monkeypatch, lambda _seconds: installed.__setitem__(0, newer))  # 1 回待つ間に入る
+    outside = Fake(repo)
+    stopped = drive(repo, outside)
+    assert (stopped["status"], stopped["step"], stopped["relaunch"]) == ("stopped", "merge", newer.fields())
+    assert (stopped["waiting"], stopped["repairs"], "merge" in outside.calls) == (None, 0, False)
+    row = next(r for r in step_progress.step_rows(stopped, stopped["status"]) if r["id"] == "merge")
+    assert (row["state"], row["retries"]) == (step_progress.PENDING, 0)  # 進み具合に失敗と出さない
+
+    installed[0] = None  # 新しいバージョンで起動し直した別のプロセス
+    _put(folder, 7, hold={**stopped["hold"], "pid": DEAD})
+    _put(folder, 509, status="done", hold=None)
+    _record(folder, 510, ["a.txt"], since="2999-01-01T00:00:00+00:00")  # 後から押さえた PR は待たない
+    again = Fake(repo)
+    since: list[str] = []
+    real_merge = again.merge
+
+    def merge(pr: int, *args: object, **kw: object) -> None:
+        since.append(record.read(folder, 7)["hold"]["since"])
+        real_merge(pr, *args, **kw)  # type: ignore[arg-type]
+
+    again.merge = merge  # type: ignore[method-assign]
+    assert drive(repo, again)["status"] == "done"
+    assert since == [stopped["hold"]["since"]]
+
+
+def _mutual(folder: Path, number: int, other: int, said: list[str]) -> flow.Job:
+    """自分から見ると先の `other` が、違う順を読んで自分を待っている列の Issue `number`。"""
+    _record(folder, other, ["a.txt"])
+    _put(folder, other, waiting={"kind": order.TURN, "issues": [number], "since": "2026-12-13T00:00:00+00:00"})
+    job = _in_line(folder, number, 5)
+    job.say = said.append  # type: ignore[method-assign]
+    return job
+
+
+def test_互いに待つ形が続いたら_番号の小さい方は待つのをやめて進む(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+    sleeps: list[float] = []
+    job = _mutual(tmp_path, 7, 509, said)
+    _swap_sleep(monkeypatch, sleeps.append)
+    assert order.wait_turn(job, ["a.txt"], 7200, 30) is False
+    assert len(sleeps) == order.MUTUAL_READS - 1  # 上限の秒まで待たない
+    assert any("#509 と互いに" in text for text in said) and job.data["waiting"] is None
+
+
+def test_互いに待つ形が続いたら_番号の大きい方は一度だけ知らせて相手を待つ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+    sleeps: list[float] = []
+    job = _mutual(tmp_path, 900, 509, said)
+
+    def sleep(seconds: float) -> None:  # 知らせた後に、相手がマージされる
+        sleeps.append(seconds)
+        if len(sleeps) == order.MUTUAL_READS + 2:
+            _put(tmp_path, 509, status="done", hold=None)
+
+    _swap_sleep(monkeypatch, sleep)
+    order.wait_turn(job, ["a.txt"], 7200, 30)
+    assert len(sleeps) == order.MUTUAL_READS + 2
+    assert len([text for text in said if "#509 と互いに" in text]) == 1
+
+
+def test_互いに待つ相手のほかに先の_Issue_があれば_それは待つ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = _mutual(tmp_path, 7, 509, [])
+    _record(tmp_path, 510, ["a.txt"])
+    waits: list[list[int]] = []
+
+    def sleep(_seconds: float) -> None:
+        waits.append(job.data["waiting"]["issues"])
+        if len(waits) == order.MUTUAL_READS:
+            _put(tmp_path, 510, status="done", hold=None)
+
+    _swap_sleep(monkeypatch, sleep)
+    order.wait_turn(job, ["a.txt"], 7200, 30)
+    assert waits == [[509, 510], [509, 510], [510]]
+
+
+def test_ほかのマシンの相手とも_ロックに書いた待つ相手で互いに待つ形を見分ける(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(tmp_path / "b"))
+    other = _on_machine(tmp_path / "ra", git_adapter.Git(repo), 8, "a")
+    mine = _on_machine(tmp_path / "rb", git_adapter.Git(tmp_path / "b"), 7, "b")
+    order.claim_turn(other, ["a.txt"])
+    order._share_place(other, [7])
+    mine.data["hold"] = {"pid": os.getpid(), "files": ["a.txt"], "since": "2999-01-01T00:00:00+00:00"}
+    sleeps: list[float] = []
+    _swap_sleep(monkeypatch, sleeps.append)
+    order.wait_turn(mine, ["a.txt"], 7200, 30)
+    assert len(sleeps) == order.MUTUAL_READS - 1

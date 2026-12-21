@@ -61,7 +61,7 @@ def run_parts(turns: Sequence[Mapping[str, Any]]) -> list[Done]:
             t.get("version"),
             f"{history.RUN}.{t['step']}",
             True,
-            not t["ok"] and not t.get("held"),
+            not t["ok"] and not flow.set_aside(t),
             (datetime.fromisoformat(t["end"]) - datetime.fromisoformat(t["start"])).total_seconds(),
             t.get(flow.STEP_SPENT),
         )

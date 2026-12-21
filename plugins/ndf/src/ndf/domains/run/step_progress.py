@@ -59,7 +59,7 @@ def _state(attempts: Sequence[Mapping[str, Any]], issue_state: Optional[str], ah
     last = attempts[-1]
     if not last["end"]:
         return RUNNING if issue_state == flow.RUNNING else FAILED
-    if last.get("held") or (last["ok"] and ahead):
+    if flow.set_aside(last) or (last["ok"] and ahead):
         return PENDING
     if not last["ok"]:
         return FAILED
@@ -81,7 +81,7 @@ def _step_row(data: Mapping[str, Any], step: Mapping[str, Any], place: int, issu
         "state": state,
         "started_at": attempts[0]["start"] if attempts else None,
         "seconds": _seconds_used(attempts, state == RUNNING, now),
-        "retries": max(0, sum(1 for t in attempts if not t.get("held")) - 1),
+        "retries": max(0, sum(1 for t in attempts if not flow.set_aside(t)) - 1),
     }
     if state == FAILED and step["id"] in data["outputs"]:
         row["output"] = data["outputs"][step["id"]]

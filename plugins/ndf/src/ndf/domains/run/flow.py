@@ -28,7 +28,8 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 工程が `Settled` を上げたら、残りの工程を行わずに記録を終わり（`done`）にする（流し直した Issue がマージ済みの PR で済んでいた。#6457）。
 工程が `Unapproved`（承認した先頭とマージする先頭が違う）を上げたら、工程の `approve` の承認の工程へ戻り、もう一度承認を求める（#5851）。
 工程を始める前ごとに、今有効な NDF の導入のバージョンを読み（`upgrade`）、新しければ新しい工程を始めずに止まり、記録の `relaunch` と
-`upgrades` に残す（#5856）。呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
+`upgrades` に残す（#5856）。マージの順番を待つ間も同じく確かめる（`order.wait_turn`。#6812）。
+呼んだ側（`cli`）は終了コードの表の `relaunch` で終わり、`--detach` の繰り返しが新しいバージョンで起動し直す。
 この確かめは DBOS の patch（`PATCH`）の後ろに置き、確かめを入れる前の形で記録した実行の回復では行わない。
 記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
 工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばして今の工程を書き、別のマシンに取り直されていれば止まる（#5926）。
@@ -91,7 +92,7 @@ TRANSIENT = transient.LIMIT
 Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 # 工程の境目でバージョンを確かめる処理の DBOS の patch の名前（#5856）
 PATCH = "run-relaunch"
-# マージの順番の押さえ（`hold`）のフラグ: 新しいバージョンで起動し直すために止まった（`order.claim_turn` が列の位置を保つ。#6772）
+# マージの順番の押さえ（`hold`）と `times` の工程のフラグ: 新しいバージョンで起動し直すために止まった（`order.claim_turn` が列の位置を保つ。#6772）
 RELAUNCHED = "relaunched"
 # コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
 BUILD = "ai"
@@ -159,13 +160,16 @@ class NotWaiting(ValueError):
 
 
 class Relaunch(Exception):
-    """今有効な NDF の導入が動いているコードより新しい。新しい工程を始めずに止まり、新しいバージョンで起動し直す。"""
+    """今有効な NDF の導入が動いているコードより新しい。新しい工程を始めずに（マージの順番を待つ間なら待つのをやめて）止まり、新しいバージョンで起動し直す。"""
 
     def __init__(self, newer: upgrade.Newer):
         super().__init__(
             f"NDF の新しいバージョン {newer.after} がある（動いているのは {newer.before}）。新しいバージョンで起動し直して続ける"
         )
         self.newer = newer
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (Relaunch, (self.newer,))  # 工程の中で上がったときに、失敗として記録へ書いて読み戻す（#6812）
 
 
 class Unreadable(Exception):
@@ -471,6 +475,9 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except (Waiting, Rejected, Unapproved):
             job.data["times"][-1]["held"] = True  # 工程の失敗でなく、人の承認のために進まなかった
             raise
+        except Relaunch:
+            job.data["times"][-1][RELAUNCHED] = True  # 工程の失敗でなく、起動し直して続きを行う（#6812）
+            raise
         except (Settled, Edited):
             raise
         except Failed as failed:
@@ -488,6 +495,11 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     if out["error"] is not None:
         raise out["error"]
     return out["value"]
+
+
+def set_aside(entry: Mapping[str, Any]) -> bool:
+    """記録の `times` の 1 回が、失敗でなく、人の承認か新しいバージョンでの起動し直しのために途中でやめたものか。"""
+    return bool(entry.get("held") or entry.get(RELAUNCHED))
 
 
 def _owner() -> dict[str, Any]:
@@ -685,9 +697,9 @@ def keep_lock(job: Job) -> None:
         raise Failed(f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す")
 
 
-def _check_version(job: Job, watch: bool) -> None:
-    """`watch` なら、今有効な NDF の導入が動いているコードより新しいかを読み、新しければ `Relaunch` を上げる。"""
-    found = upgrade.installed_newer(job.main) if watch else None
+def check_version(job: Job) -> None:
+    """今有効な NDF の導入が動いているコードより新しいかを読み、新しければ `Relaunch` を上げる。"""
+    found = upgrade.installed_newer(job.main)
     if found is not None:
         raise Relaunch(found)
 
@@ -786,7 +798,8 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     while True:
         _check_halt(job)
         keep_lock(job)
-        _check_version(job, watch)
+        if watch:
+            check_version(job)
         steps = {s["id"]: s for s in workflow["steps"]}
         step = step_settings.with_step(job.data["step"], steps[job.data["step"]], step_settings.opened(job.main))
         _move_slot(job, step["run"])
