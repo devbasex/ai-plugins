@@ -202,6 +202,14 @@ def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> 
     return _decided(design_gate.NAME, lines, headings) is None
 
 
+def decision_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> bool:
+    """回答の無い `decide:` の判断（設計の承認・方針の選択）が残るか（#6779）。本文の受け入れ条件のチェックの無い行か、残り `unmet` の
+    `decide:` の行のどれかに、同じ判断の決まった記録（`_decision_records`）が無ければ真。"""
+    lines = body.split("\n")
+    asked = [*(text for _, text in _open_rows(lines)), *unmet]
+    return any((want := _judgement(text)) is not None and _decided(want, lines, headings) is None for text in asked)
+
+
 def has_design(body: str) -> bool:
     """本文の受け入れ条件か `## 着手の条件` に、設計の承認の行がもうあるか（チェックの有無によらない。#6587）。"""
     lines = body.split("\n")

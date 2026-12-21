@@ -106,6 +106,12 @@ def design_waits(unmet: Sequence[str], body: Optional[str]) -> bool:
     return criteria_marks.design_pending("" if body is None else body, unmet, headings)
 
 
+def decision_waits(unmet: Sequence[str], body: Optional[str]) -> bool:
+    """残り `unmet` か、今の Issue の本文 `body` の受け入れ条件に、回答の無い `decide:` の判断（設計の承認を含む）が残るか（#6779）。"""
+    headings = (PROGRESS_SECTION, criteria_marks.NOTES_HEADING)
+    return criteria_marks.decision_pending("" if body is None else body, unmet, headings)
+
+
 def pull_note(data: Mapping[str, Any]) -> str:
     """PR の本文へ載せる、記録 `data` の残りの条件の一覧とマーカー。"""
     lines = "\n".join(f"- {' '.join(u.split())}" for u in data["unmet"])
