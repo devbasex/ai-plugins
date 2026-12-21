@@ -472,20 +472,31 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
     return said
 
 
+def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:
+    """計画の全体にかかる、まだ流していない Issue が待っている理由の種類（中断・アカウントの上限・マージ待ちで満杯）。"""
+    usage = state.get("usage")
+    common = [PAUSED] if pausing else []
+    limited = usage is not None and usage["state"] == LIMITED
+    common += [ACCOUNT_LIMIT] if limited else []
+    slots = state.get(concurrency.LIMIT) if usage is None else usage["slots"]  # 周が使った上限（`plan_starts`）
+    common += [starts.MERGE_FULL] if not limited and slots is not None and starts.merge_full({"repos": entries}, int(slots)) else []
+    return common
+
+
+def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・リクエストの項目。"""
+    own = frozenset(e["name"] for e in entries.values() if e["name"])
+    items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
+    return items + _auth_items(entries, runner) + _disk_items(entries) + _request_items()
+
+
 def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """計画の状態の結果 JSON。`runner` は計画を回しているプロセスの記録（回していなければ None）。"""
     found = plan.last_cycle(folder)
     state = found.data if found is not None and found.data else initial()
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
     pause, usage = paused(folder), state.get("usage")
-    common = [PAUSED] if pause is not None else []
-    limited = usage is not None and usage["state"] == LIMITED
-    common += [ACCOUNT_LIMIT] if limited else []
-    slots = state.get(concurrency.LIMIT) if usage is None else usage["slots"]  # 周が使った上限（`plan_starts`）
-    common += [starts.MERGE_FULL] if not limited and slots is not None and starts.merge_full({"repos": entries}, int(slots)) else []
-    own = frozenset(e["name"] for e in entries.values() if e["name"])
-    items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
-    items += _auth_items(entries, runner) + _disk_items(entries) + _request_items()
+    items = _all_items(entries, _common_waits(state, entries, pause is not None), runner)
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     env = os.environ
