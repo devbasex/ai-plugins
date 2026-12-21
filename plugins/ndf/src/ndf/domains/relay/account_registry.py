@@ -638,6 +638,11 @@ def _wrapper_fixed(name: str) -> bool:
     return name.startswith("NDF_") or any(name in facts.ids("env", child=c) for c in _WRAPPER_CHILD)
 
 
+def _string_map(m: Any) -> bool:
+    """空でない、キーも値も文字列の辞書か。"""
+    return isinstance(m, dict) and bool(m) and all(isinstance(k, str) and isinstance(v, str) for k, v in m.items())
+
+
 def check_decl(provider: Any, env: Any, details: Any) -> None:
     """設定の形・資格情報の変数とラッパーが確定する変数を含まないこと・提供元を 1 つに選べることを確かめる。違えば `ValueError`。
 
@@ -646,9 +651,8 @@ def check_decl(provider: Any, env: Any, details: Any) -> None:
     """
     if not isinstance(provider, str) or not provider:
         raise ValueError("提供元が無い")
-    for m in (env, details):
-        if not isinstance(m, dict) or not m or not all(isinstance(k, str) and isinstance(v, str) for k, v in m.items()):
-            raise ValueError("変数の組の形が違う")
+    if not (_string_map(env) and _string_map(details)):
+        raise ValueError("変数の組の形が違う")
     if any(not re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) or k in SECRET_ENV for k in env):
         raise ValueError("資格情報の変数か不正な名前を含む")
     fixed = sorted(k for k in env if _wrapper_fixed(k))
