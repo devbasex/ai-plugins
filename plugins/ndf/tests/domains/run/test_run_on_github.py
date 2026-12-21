@@ -143,12 +143,13 @@ class Hub:
 
     def __init__(self, decision: Optional[str], kind: str = "not_ci"):
         self.decision, self.kind, self.sent = decision, kind, 0
-        self.row = SimpleNamespace(number=70, merged=False, state="open", head_sha="a" * 40, mergeable=True)
+        self.row = SimpleNamespace(number=70, merged=False, state="open", head_sha="a" * 40, base_ref="main", mergeable=True)
         self.approvals: list[str] = []
         self.contains = True  # PR の先頭が作業ブランチの先頭を含むか
+        self.in_base = False  # マージ先が作業ブランチの先頭を含むか
 
     def compare_contains(self, base: str, head: str) -> bool:
-        return self.contains
+        return self.in_base if head == "main" else self.contains
 
     def pull(self, number: int) -> Any:
         return self.row
@@ -212,6 +213,19 @@ def test_作業ブランチの先頭を含まないマージ済みの_PR_は_済
             out.merged_by_human(70, "a" * 40, [], 60, 1)
         else:
             out.merge(70, "a" * 40, [], 60, 1)
+    assert hub.sent == 0
+
+
+@pytest.mark.parametrize("human", [True, False])
+def test_作業ブランチの先頭がマージ先に入っていれば_マージ済みの_PR_は済んだと読む(monkeypatch: pytest.MonkeyPatch, human: bool) -> None:
+    hub, out = Hub(None), Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    # 作業ブランチの先頭が、PR のマージコミット（PR の先頭の子）へ進んでいた（#6468）
+    hub.row.merged, hub.row.state, hub.row.head_sha, hub.contains, hub.in_base = True, "closed", "b" * 40, False, True
+    if human:
+        assert out.merged_by_human(70, "a" * 40, [], 60, 1) is True
+    else:
+        assert out.merge(70, "a" * 40, [], 60, 1) is None
     assert hub.sent == 0
 
 

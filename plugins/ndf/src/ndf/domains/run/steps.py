@@ -483,6 +483,10 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
                 order.stop_landing(job)
                 overtakes = False
                 continue
+            if _in_base(job, Git(tree), head):  # 外でマージされた後に、マージの後のマージ先へ進めない（#6468）
+                job.say(f"{behind} → 作業ブランチの先頭はもうマージ先に入っているので、マージ済みとして終える")
+                gate.land(job, step, job.data["pr"], head, [])
+                return
             job.say(f"{behind} → マージ先を作業場所へマージする")
             _take_base(job, Git(tree), step["seconds"], job.outside.fallen_log(head, checks))
 
@@ -519,16 +523,27 @@ def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
         check(job, step, None)
 
 
+def _fetch_base(job: Job, git: Git) -> str:
+    """マージ先を取ってきて、その参照（`<remote>/<base>`）を返す。"""
+    remote, base = job.data["remote"], job.data["base"]
+    with _SHARED:
+        git.fetch_branch_or_raise(remote, base)
+    return f"{remote}/{base}"
+
+
+def _in_base(job: Job, git: Git, head: str) -> bool:
+    """作業ブランチの先頭 `head` が、もうマージ先に入っているか（PR が外でマージされた後。#6468）。"""
+    return git.is_ancestor(head, _fetch_base(job, git))
+
+
 def _take_base(job: Job, git: Git, seconds: float, fallen: Optional[str]) -> None:
     """マージ先を作業場所へマージする。push は検査の後（`_push_checked`）。
 
     生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。
     `fallen` は前の CI の落ちたログ（落ちていなければ None）。あれば衝突と一緒に AI へ渡し、衝突が無くても `Failed` で直す工程へ渡す。
     失敗を残したまま push すると、同じ失敗で CI の 1 回分が無駄になるためである（#6820）。"""
-    remote, base = job.data["remote"], job.data["base"]
-    with _SHARED:
-        git.fetch_branch_or_raise(remote, base)
-    theirs = f"{remote}/{base}"
+    base = job.data["base"]
+    theirs = _fetch_base(job, git)
     ours = git.rev_parse("HEAD")
     since = git.merge_base(ours, theirs)
     candidates = assembled.touched(job.tree, git, since, ours, theirs) if terms.release_assembled(job.tree) else assembled.Touched([], [])

@@ -70,6 +70,26 @@ def test_衝突なくマージ先をマージした後の検査の落ちは_push
     assert not any("b.txt" in files for files in pushed)  # どの検査も、マージ先の変更を push する前に流す
 
 
+def test_遅れの間に外でマージされた_PR_は_マージ先をマージせずにマージ済みとして終える(repo: Path, tmp_path: Path) -> None:
+    origin, other = tmp_path / "origin.git", tmp_path / "other"
+    git(tmp_path, "clone", str(origin), str(other))
+
+    class Bypassed(Fake):
+        def merge(self, *args: Any, **kwargs: Any) -> None:
+            if "merge" not in self.calls:  # 人が ruleset を迂回して、マージコミットでマージした（#6468）
+                git(other, "fetch", "-q", "origin", "run/7")
+                git(other, "merge", "-q", "--no-ff", "-m", "Merge pull request #70", "FETCH_HEAD")
+                git(other, "push", "-q")
+                self.merge_errors = [Behind("遅れている")]
+            super().merge(*args, **kwargs)
+
+    outside = Bypassed(repo)
+    data = drive(repo, outside)
+    assert data["status"] == "done"
+    assert outside.calls.count("merge") == 2 and outside.heads[0] == outside.heads[1]  # PR の先頭より先へ進めない
+    assert git(origin, "rev-parse", "main").strip() != outside.heads[1]
+
+
 def test_マージキューへの追加が衝突で断られたら_マージ先をマージして衝突を解く(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

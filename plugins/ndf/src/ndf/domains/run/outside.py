@@ -407,8 +407,9 @@ class Outside:
     def _landed(hub: github.GitHub, pull: github.Pull, head: str) -> bool:
         """マージ済みの PR `pull` が作業ブランチの先頭 `head` を含むか（人が上へ足したコミットごとのマージも含む）。
 
-        含まなければ、`head` は入っていないので済んだと扱わずに `Failed`（前の PR がマージされた後の続きの作業。#6291）。"""
-        if pull.head_sha == head or hub.compare_contains(head, pull.head_sha):
+        `head` がもうマージ先に入っていても済んだと読む（作業ブランチがマージの後のマージ先の先頭へ進んだとき。#6468）。
+        どちらでもなければ、`head` は入っていないので済んだと扱わずに `Failed`（前の PR がマージされた後の続きの作業。#6291）。"""
+        if pull.head_sha == head or hub.compare_contains(head, pull.head_sha) or hub.compare_contains(head, pull.base_ref):
             return True
         raise Failed(
             f"#{pull.number} はマージ済みだが、作業ブランチの先頭 {head[:12]} を含まない（PR の先頭は {pull.head_sha[:12]}）。新しいコミットは入っていない"
