@@ -722,20 +722,6 @@
             "description_en": "Whether beginner mode and kids mode are used; when off, beginner.stage has no effect"
           }
         },
-        "issue_discovery": {
-          "type": "boolean",
-          "default": true,
-          "description": "ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない）",
-          "x-ndf": {
-            "scopes": ["user", "pc", "repo", "local", "launch"],
-            "merge": "min",
-            "applies": "now",
-            "since": "12.4.40",
-            "on_since": "12.4.40",
-            "issue": 6712,
-            "description_en": "Whether ndf supervisor calls issue discovery (ndf discover); off stops only the calls from the supervisor"
-          }
-        },
         "safety_check": {
           "type": "boolean",
           "default": false,
@@ -773,7 +759,7 @@
     },
     {
       "by": "ndf supervisor",
-      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき"
+      "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき"
     },
     {
       "by": "ndf safety",
