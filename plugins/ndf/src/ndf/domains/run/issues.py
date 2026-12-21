@@ -239,9 +239,11 @@ class GitHubIssues:
         else:
             self.hub.rest("DELETE", self._path(number, f"/labels/{urllib.parse.quote(name, safe='')}"))
 
-    def issue_id(self, number: int) -> int:
-        """Issue の依存の REST が受け取る id。"""
-        return int(self._raw(number)["id"])
+    def issue_id(self, number: int, repo: Optional[str] = None) -> int:
+        """Issue の依存の REST が受け取る id。`repo`（owner/name）を渡せば、そのリポジトリの Issue の id（#6769）。"""
+        if repo is None:
+            return int(self._raw(number)["id"])
+        return int(self.hub.rest("GET", f"/repos/{repo}/issues/{int(number)}")["id"])
 
     def add_blocker(self, number: int, blocker_id: int) -> None:
         """Issue `number` の blocked by に、id が `blocker_id` の Issue を足す。同じ依存がもうあれば、望んだ状態なので成功とする（#6730）。"""

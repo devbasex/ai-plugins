@@ -57,6 +57,7 @@ class Fake:
         self.kept_trees: Optional[list[dict[str, Any]]] = None  # 片付けで消せなかった作業場所（#6751）
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
+        self.fixed = True  # 依存を外せば GitHub から消える
         self.with_children: set[int] = set()  # 子の Issue を持つ Issue
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
@@ -163,9 +164,13 @@ class Fake:
     def require_approval(self, main: str, number: int) -> None:
         self.calls.append(("require_approval", number))
 
-    def unblock(self, main: str, issue: int, by: int, evidence: str) -> None:
-        self.calls.append(("unblock", issue, by, evidence))
-        self.waiting_for.pop(issue)
+    def unblock(self, main: str, issue: int, by: int, repo: Optional[str]) -> str:
+        """`fixed` が偽なら、外しても依存が残る（#6769）。"""
+        target = repo or "o/r"
+        self.calls.append(("unblock", issue, target, by))
+        left = [b for b in self.waiting_for.pop(issue, []) if not self.fixed or (b["repo"], b["number"]) != (target, by)]
+        self.waiting_for.update({issue: left} if left else {})
+        return target
 
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))

@@ -208,7 +208,8 @@ class RedmineIssues:
     def mark_running(self, number: int, who: str, on: bool) -> None:
         """対応先なし（ロックの SSOT は git の ref）。"""
 
-    def issue_id(self, number: int) -> int:
+    def issue_id(self, number: int, repo: Optional[str] = None) -> int:
+        """チケットの番号。関連はまだ読み書きしないので、`repo` は使わない。"""
         return int(number)
 
     def add_blocker(self, number: int, blocker_id: int) -> None:

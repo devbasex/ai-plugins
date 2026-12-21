@@ -244,16 +244,8 @@ def test_順序は_GitHub_の_blocked_by_へ足し_開いた_blocked_by_が残�
     hub.aliased = lambda selections: {n: None for n in selections}  # type: ignore[attr-defined]
     assert world.blocked("/repo") == [2]  # 相手を読めなければ待つ
     hub.sent.clear()
-    world.unblock("/repo", 2, 1, "1 の確かめに 2 が必要")
-    assert hub.sent == [
-        ("GET", "/repos/o/r/issues/1", None),
-        ("DELETE", "/repos/o/r/issues/2/dependencies/blocked_by/9001", None),
-        (
-            "PATCH",
-            "/repos/o/r/issues/2",
-            {"body": "元の本文\n\n## ndf supervisor が blocked by から #1 を外した理由\n\n1 の確かめに 2 が必要"},
-        ),
-    ]
+    assert world.unblock("/repo", 2, 1, None) == "o/r"
+    assert hub.sent == [("GET", "/repos/o/r/issues/1", None), ("DELETE", "/repos/o/r/issues/2/dependencies/blocked_by/9001", None)]
 
 
 @pytest.mark.parametrize(

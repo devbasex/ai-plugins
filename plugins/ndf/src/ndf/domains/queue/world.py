@@ -520,11 +520,11 @@ class World(debt_world.DebtPatrolOps):
         issues = self._issues(main)
         issues.add_blocker(issue, issues.issue_id(by))
 
-    def unblock(self, main: str, issue: int, by: int, evidence: str) -> None:
-        """`issue` の blocked by から `by` を外し、外した理由を `issue` の本文に残す（#6117）。"""
+    def unblock(self, main: str, issue: int, by: int, repo: Optional[str]) -> str:
+        """`issue` の blocked by から `repo`（owner/name。計画のリポジトリなら None）の `by` を外し、相手の owner/name を返す（#6769）。"""
         issues = self._issues(main)
-        issues.remove_blocker(issue, issues.issue_id(by))
-        issues.append(issue, f"## ndf supervisor が blocked by から #{by} を外した理由\n\n{evidence}")
+        issues.remove_blocker(issue, issues.issue_id(by, repo))
+        return repo or issues.repo
 
     def require_approval(self, main: str, number: int) -> None:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""

@@ -210,14 +210,15 @@
     },
     "remove_blocked_by": {
       "type": "array",
-      "description": "外す依存。ndf supervisor が GitHub の issue の blocked by から by を外し、evidence を issue の本文に残す。流すなら issue を queue にも入れる。外すものが無ければ空",
+      "description": "外す依存。ndf supervisor が GitHub の issue の blocked by から repo の by を外し、evidence を issue の本文に残す。流すなら issue を queue にも入れる。外すものが無ければ空",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["issue", "by", "evidence"],
+        "required": ["issue", "repo", "by", "evidence"],
         "properties": {
           "issue": {"type": "integer"},
-          "by": {"type": "integer", "description": "同じリポジトリの、いま issue の blocked by にある Issue"},
+          "repo": {"type": ["string", "null"], "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "by のリポジトリ（owner/name。材料の blocked_by の repo）。このリポジトリなら null"},
+          "by": {"type": "integer", "description": "いま issue の blocked by にある Issue の番号"},
           "evidence": {"type": "string", "minLength": 1, "description": "外す理由（人の要望・by の結果を待たなくてよい根拠）"}
         }
       }
