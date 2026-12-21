@@ -115,9 +115,7 @@ def test_feature_を書いていない工程は_フラグの値によらず同�
     data = drive(repo, outside)
     assert data["status"] == "done" and outside.calls == CALLS
     assert [t["step"] for t in data["times"]] == [s["id"] for s in flow.load("prototype")["steps"]]
-    with_feature = [s["id"] for s in flow.load("prototype")["steps"] if "feature" in s]
-    assert [t["step"] for t in data["times"] if "features" in t] == with_feature  # 定義に feature のある工程だけ
-    assert not [t for t in data["times"] if "features" in t and NAME in t["features"]]
+    assert not [t for t in data["times"] if "features" in t]
 
 
 def test_report_は_On_と_Off_に分けて集計し_途中で変わった_Issue_と引いていない_Issue_を数えない(
@@ -147,6 +145,4 @@ def test_report_は_On_と_Off_に分けて集計し_途中で変わった_Issue
     assert (off["feature"], off["value"], off["issues"], off["merged"]) == (NAME, False, 1, 1)
     assert on["usd_median"] == 0.5 and on["lead_seconds_median"] is not None and on["rework_rate"] == 0.0
     shown = dict(report.COLUMNS)["フラグ"]
-    assert callable(shown) and [shown(i) for i in out["items"]] == [
-        "-", f"{NAME}=off", f"{NAME}=on", f"{NAME}=changed",
-    ]  # fmt: skip
+    assert callable(shown) and [shown(i) for i in out["items"]] == ["-", f"{NAME}=off", f"{NAME}=on", f"{NAME}=changed"]

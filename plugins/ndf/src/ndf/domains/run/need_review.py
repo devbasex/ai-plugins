@@ -24,8 +24,7 @@ from ndf.testing.related import is_test_file
 
 # 見分けの結果を残す記録の項目: `needed`（レビューするか）・`reason`・`changes`（AI が見分けた差分の `_changes_hash`。聞いていなければ None）
 KEY = "review_need"
-# 工程の名前・レビューする差分のパスを挙げる設定のキー
-STEP = "need_review"
+# レビューする差分のパスを挙げる設定のキー
 PATHS_KEY = "run.review_paths"
 # AI の回答の `pick` の、レビューしない側の値
 SKIP = "skip"

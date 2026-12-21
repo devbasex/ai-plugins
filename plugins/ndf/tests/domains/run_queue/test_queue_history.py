@@ -88,10 +88,10 @@ class Children(Fake):
         return True
 
     def discover_record(self, main: str) -> dict[str, Any]:
-        return {"at": None, "empty": 0}
+        return {"at": datetime.now(timezone.utc).isoformat(), "empty": 0}  # 直前に流したので、最短の間隔の中で呼ばない
 
     def discover_timing(self, main: str) -> discover_run.Timing:
-        return discover_run.Timing(0, 1, 1)
+        return discover_run.Timing(0, float("inf"), float("inf"))
 
     def stocktake_result(self, main: str) -> dict[str, Any]:
         return {**stocktake.empty_result("v1"), "error": "棚卸しが止まった", **USED}
