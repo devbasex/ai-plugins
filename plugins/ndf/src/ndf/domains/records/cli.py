@@ -4,7 +4,8 @@
     ndf records glossary meanings                  # 意味の説明に残った廃止した語
     ndf records glossary sources                   # 出所が無いファイルを指す語
     ndf records docs build [--check]               # 文書の断片（docs/<対象>/fragments/）から文書を組み立て、断片の無いモジュール・工程を知らせる
-    ndf records docs split <文書>...                # 組み立てた形の文書を断片へ分ける（断片の形へ移すとき）
+    ndf records docs split <文書>...                # 組み立てた形の文書を断片へ分ける（断片の形へ移すとき）。元に戻らない文書は分けずに理由を出す
+    ndf records docs guard --base <ref> --head <ブランチ>  # まとめの文書を版上げで組み立てる設定で、ふだんの PR がまとめの文書を変えたら止まる
     ndf records docs html <ディレクトリ> --out <出力> [--include <パターン>]... [--title <題>] [--version <値>]
                           [--source-url <URL>] [--mermaid <コマンド>]   # 文書を目次と図つきの HTML のサイトにする（#6172）
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
@@ -42,6 +43,7 @@ from ndf.adapters import github as github_mod
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.domains.records import (
+    assembled,
     design_check,
     doc_parts,
     doc_site,
@@ -124,8 +126,25 @@ def _docs_build(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _docs_split(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    written = [row for doc in args.documents for row in doc_parts.split_doc(root, doc)]
+    written: list[dict[str, str]] = []
+    refused: list[dict[str, str]] = []
+    for doc in args.documents:
+        try:
+            written += doc_parts.split_doc(root, doc)
+        except dpd.PartsError as exc:  # 分けられない文書は理由を出し、ほかの文書は分ける
+            refused.append({"path": doc, "reason": str(exc)})
+    if refused:
+        return result.stopped(
+            TOOL, "check_failed", f"分けなかった文書が {len(refused)} 本ある（断片は {len(written)} 個書いた）", items=refused
+        )
     return result.result(TOOL, result.OK, f"文書を断片へ分けた: {len(written)} 個", written)
+
+
+def _docs_guard(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    found = assembled.guard(root, args.base, args.head)
+    if found:
+        return result.stopped(TOOL, "check_failed", f"ふだんの PR がまとめの文書を {len(found)} 本変えた", items=found)
+    return result.result(TOOL, result.OK, "まとめの文書を変えていない（か、版上げの PR・戻す PR・まとめの文書を追跡しない設定）")
 
 
 def _docs_html(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -431,6 +450,10 @@ def _parser() -> argparse.ArgumentParser:
     split = d.add_parser("split")
     split.add_argument("documents", nargs="+", metavar="文書", help="分ける文書（docs/<対象>/<文書のパス>.md）")
     split.set_defaults(handler=_docs_split)
+    guard = d.add_parser("guard")
+    guard.add_argument("--base", required=True, help="PR のマージ先の ref（<リモート>/<マージ先のブランチ>）")
+    guard.add_argument("--head", required=True, help="PR のブランチの名前（版上げの PR・戻す PR を見分ける）")
+    guard.set_defaults(handler=_docs_guard)
     html = d.add_parser("html")
     html.add_argument("src", type=Path, metavar="ディレクトリ", help="文書（.md）を置いたディレクトリ")
     html.add_argument("--out", type=Path, required=True, help="HTML を書くディレクトリ")

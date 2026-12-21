@@ -8,6 +8,7 @@
 
 生成した文書を追跡しないリポジトリ（git が無視するパスに置く。#6088）では、`render --check` はその文書を照らさず、
 上限の行数に収まるかだけを見る。追跡しない文書は CI が作り直すので、手元の写しの古さで落とさない。
+まとめの文書を版上げで組み立てる設定（`doc_parts.SETTING` が `release`。#6835）でも、文書の古さでは落とさない。版上げの PR だけが作り直して入れる。
 """
 
 from __future__ import annotations
@@ -118,7 +119,7 @@ def render(root: Path, check: bool) -> list[dict[str, str]]:
     rendered = gd.render_files(load(root, lay), lay)
     differ = gd.stale(rendered, _current(root, sorted(rendered)))
     if check:
-        ignored = git_ignored(root, differ)
+        ignored = set(differ) if doc_parts.assembled_mode(root) == doc_parts.RELEASE else git_ignored(root, differ)
         differ = [p for p in differ if p not in ignored]
     else:
         for p in differ:

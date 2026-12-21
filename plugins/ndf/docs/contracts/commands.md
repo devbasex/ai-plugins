@@ -226,6 +226,7 @@
 | --- | --- |
 | `ndf records design check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`files`（array of string・任意・位置）: 全行を検査するファイル（名前を問わない。--base とどちらか一方）<br>`--base`（string・任意）: マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する<br>`--remote`（string・任意）: 起点のリモート名（既定は .ndf/worktree.json の remote）<br>`--result`（string・任意）: 標準出力と同じ結果を書くファイル |
 | `ndf records docs build` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--check`（boolean・任意）: 書かずに、組み立てられるかと断片の無いモジュール・工程を見る |
+| `ndf records docs guard` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--base`（string・必須）: PR のマージ先の ref（<リモート>/<マージ先のブランチ>）<br>`--head`（string・必須）: PR のブランチの名前（版上げの PR・戻す PR を見分ける） |
 | `ndf records docs html` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`src`（string・必須・位置）: 文書（.md）を置いたディレクトリ<br>`--out`（string・必須）: HTML を書くディレクトリ<br>`--include`（array of string・任意）: 変換する文書の gitignore の形のパターン（何度でも。既定は **/*.md）<br>`--title`（string・任意・既定 `"文書"`）: サイトの題<br>`--version`（string・任意・既定 `""`）: 見出しの帯に出すバージョン（コミットなど）<br>`--source-url`（string・任意・既定 `""`）: SSOT のパスと入力の外へのリンクの前に付ける URL（例 https://github.com/<所有者>/<名前>/blob/<コミット>）<br>`--mermaid`（string・任意・既定 `""`）: mermaid の図を SVG に描くコマンド（-i・-o・-I を足して打つ。省けば図の元を残す） |
 | `ndf records docs split` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`documents`（array of string・必須・位置）: 分ける文書（docs/<対象>/<文書のパス>.md） |
 | `ndf records glossary meanings` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ） |

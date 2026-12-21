@@ -182,8 +182,20 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）",
+      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）",
       "properties": {
+        "assembled_docs": {
+          "type": "string",
+          "enum": [
+            "untracked",
+            "release"
+          ],
+          "default": "untracked",
+          "description": "断片から組み立てる文書と用語集の文書（まとめの文書）の置き方。untracked はまとめの文書を追跡しない。release はまとめの文書を追跡し、版上げの PR だけが組み立てて入れる。ふだんの PR がまとめの文書を変えたら ndf records docs guard が落とし、ndf run はマージ先のマージでまとめの文書への直の変更を断片へ移す（#6835）",
+          "x-ndf": {
+            "class": "guard"
+          }
+        },
         "commit_tools": {
           "type": "array",
           "description": "commit の hook（core.hooksPath）が使うコマンドの名前。ndf run が工程 prepare で PATH にあるかを確かめ、足りなければ AI を呼ぶ前に止まる（#5812）",
