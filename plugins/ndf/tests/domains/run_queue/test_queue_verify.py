@@ -77,6 +77,12 @@ class Issues:
     def add_label(self, number: int, name: str) -> None:
         self.labels.setdefault(number, []).append(name)
 
+    def changed_rows(self, since: str) -> list[dict[str, Any]]:
+        return [
+            {"number": 900 + i, "title": t, "state": "closed" if 900 + i in self.closed else "open", "html_url": self.link(900 + i)}
+            for i, (t, _) in enumerate(self.filed)
+        ]
+
 
 def _waits(bodies: Mapping[int, str]) -> list[dict[str, Any]]:
     rows = [{"number": n, "updated_at": "t1", "body": b} for n, b in bodies.items()]

@@ -19,6 +19,7 @@ AI は行ごとの結果（決まった形の JSON）を返すだけで、本文
 AI が確かめられない行の仕分け（`verify_plan` の 5 つ）も、ここが元の Issue へ書く（`apply_sort`）。切り出した Issue（`ndf: watch`）は、
 `## 着手の条件` の `count:` が全部成り立てば閉じ、`## 期待と違ったことを見る行` の `count:` が 1 つでも成り立てば不具合を起票する（`watch_verdict`）。
 手段が足りない行をまとめた Issue の `## 手段を待つ行` からは、元の Issue が閉じた行と済んだ行を外し、待つ行が無くなれば閉じる（`prune_lacking`。#6572）。
+2 つの計画が同じ環境の Issue を同時に起票しても、起票の後と掃除のたびに番号の最も小さい 1 件へ待つ行を移して、ほかを閉じる（`merge_lacking`。#6831）。
 """
 
 from __future__ import annotations
@@ -80,6 +81,8 @@ class Issues(Protocol):
     def close(self, number: int, note: str) -> None: ...
 
     def add_label(self, number: int, name: str) -> None: ...
+
+    def changed_rows(self, since: str) -> list[dict[str, Any]]: ...
 
 
 def _watch_lines(lines: Any) -> list[str]:
@@ -268,9 +271,7 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     if sort == verify_plan.PEOPLE:
         _drop_row(issues, number, body, text, f"{start_conditions.HUMAN}: {row['what']}")
     elif sort == verify_plan.LACKING:
-        filed = issues.file(
-            f"{LACKING_TITLE}{row['environment']}", _lacking_text(row), context["since"], lambda found: found["state"] != "closed"
-        )
+        filed = _file_lacking(issues, row, context["since"])
         found = _NUMBER.search(filed)
         if found is not None:
             add_result_line(issues, int(found[1]), f"- {issues.link(number)}: {text}", LACKING_ROWS)
@@ -283,6 +284,41 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     note = "".join(f" {v}" for v in (str(sorted_["reason"]).strip(), filed and f"→ {filed}") if v)
     add_result_line(issues, number, f"- {SORT_WORDS[sort]}: {text}（{context['at']}・NDF {context['version']}・仕分け）{note}")
     return {"sort": sort, "closed": _close_if_done(issues, number, text), "filed": filed}
+
+
+def _file_lacking(issues: Issues, row: Mapping[str, Any], since: str) -> str:
+    """環境の「手段が足りない」の Issue の URL。開いていればそれを使い、無ければ起票する。起票の後に同じ題の開いた Issue を読み直し、
+    ほかの計画が同時に起票していれば番号の最も小さい 1 件にまとめる（#6831。待つ行は、まとめた後に足す）。"""
+    title = f"{LACKING_TITLE}{row['environment']}"
+    filed = issues.file(title, _lacking_text(row), since, verify_plan.open_issue)
+    found = _NUMBER.search(filed)
+    if found is None:
+        return filed
+    groups = lacking_groups(issues.changed_rows(since))
+    same = groups[title] if title in groups else []
+    return issues.link(merge_lacking(issues, [int(found[1]), *same]))
+
+
+def lacking_groups(rows: Sequence[Mapping[str, Any]]) -> dict[str, list[int]]:
+    """Issue の一覧の行 `rows` のうち、開いている「手段が足りない」の Issue の番号を題（環境）ごとに。"""
+    out: dict[str, list[int]] = {}
+    for found in rows:
+        if verify_plan.open_issue(found) and str(found["title"]).startswith(LACKING_TITLE):
+            out.setdefault(str(found["title"]), []).append(int(found["number"]))
+    return out
+
+
+def merge_lacking(issues: Issues, numbers: Sequence[int]) -> int:
+    """同じ環境の「手段が足りない」の Issue `numbers` を、番号の最も小さい 1 件にまとめ、その番号を返す（#6831）。
+    ほかの Issue の待つ行をその 1 件へ移して閉じる。どの計画が先にまとめても、同じ 1 件が残る。"""
+    first, *rest = sorted(set(numbers))
+    for number in rest:
+        section = start_conditions.section_text(issues.body(number), LACKING_ROWS)
+        for line in [] if section is None else section.splitlines():
+            if line.strip():
+                add_result_line(issues, first, line, LACKING_ROWS)
+        issues.close(number, f"同じ環境の {issues.link(first)} と重なったので、待つ行をそちらへ移した")
+    return first
 
 
 def prune_lacking(issues: Issues, number: int) -> bool:
