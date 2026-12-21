@@ -39,6 +39,8 @@ TRIES = 2
 RETRY, SPLIT, FILE, CLOSE = "retry", "split", "file", "close"
 # オーガナイザーへ上げたものの種類: 決められなかった `decide:` の行・直らなかった止まり・反映の種類が決まらない棚卸しの判断待ち
 DECIDE_KIND, STUCK_KIND, STOCKTAKE_KIND = "decide", "stuck", events.STOCKTAKE
+# オーガナイザーへ上げたものの種類: 閉じた Issue の作業場所を、未保存の変更があるので消せない（確かめて消すリクエスト。#6751）
+WORKTREE_KIND = "closed_worktree"
 # 棚卸しの判断待ちに、レフェリーが反映しないと決めたときの回答
 SKIP = "反映しない"
 # 人だけが回答する `decide:` の行（設計の承認など）を、判断の AI を待たずにオーガナイザーへ上げるときの理由（#6640）

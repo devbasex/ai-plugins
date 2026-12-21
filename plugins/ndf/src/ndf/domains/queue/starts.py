@@ -33,6 +33,7 @@ from ndf.domains.queue.shape import (
     BASE_RED,
     BUSY,
     CI_WAITING,
+    DISK,
     FAILED,
     PATROL,
     RELEASE_HELD,
@@ -103,7 +104,10 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     キューの順に 1 件ずつ `ndf verify` として起動する。確かめのための別枠と下限は持たず、同じ環境は `parallel` を超えない（#6624）。
 
     マージを待つ `ndf run` はスロットを返しているので数えない。AI の工程へ戻るためにスロットを求めたものには、どの起動より先に渡す。
-    待つものが増え続けないよう、キューからは、流している数とマージを待つ数の合計が上限の 2 倍に達するまでだけ始める（#6641）。"""
+    待つものが増え続けないよう、キューからは、流している数とマージを待つ数の合計が上限の 2 倍に達するまでだけ始める（#6641）。
+
+    作業場所と記録の保存先の空きが下限を下回っているリポジトリ（計画の `disk`）は、キューの新しい Issue と課題発見を始めない。
+    流している `ndf run` の続きは止めない（#6751）。"""
     usage = state.get("usage")
     if resting or (usage is not None and usage["state"] == LIMITED):
         return []
@@ -131,9 +135,10 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
             out += [(main, number, verify_cycle.KIND) for number in verified]
             free -= len(verified)
     free = min(free, limit + free - (ci_waiting(state) - given))  # 流している数とマージを待つ数の合計は、上限の 2 倍まで（#6641）
-    queued = _queued_starts(state, world, ready, free, resumed_verify)
+    roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK)}  # 空きが下限を下回ったリポジトリは新しく始めない（#6751）
+    queued = _queued_starts(state, world, roomy, free, resumed_verify)
     free -= len(queued)
-    for main, entry in ready.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
+    for main, entry in roomy.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
         if free > 0 and discover.discover_startable(main, entry, world, len(ready_queue(entry))):
             queued.append((main, 0, discover.KIND))
             free -= 1

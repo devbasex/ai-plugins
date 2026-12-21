@@ -115,6 +115,8 @@ RETRYING, RETRY_LIMIT = "retrying", 3
 TALK_CALLS = talks.CALLS
 # A/B テストで途中でやめた群と理由（`ab_decide.stops`。周ごとに `ndf run` の記録から読み直す。#6567）
 AB_STOPS = "ab_stops"
+# 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
+DISK = "disk"
 
 
 def initial() -> dict[str, Any]:
@@ -161,7 +163,8 @@ def new_entry() -> dict[str, Any]:
     `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
     `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。
     `order` は人が決めた待機中の並び順（#6624）。
-    `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。"""
+    `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
+    `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None,
@@ -172,7 +175,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], CI_WAITING: [], SLOT_WANTED: [],
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
     }  # fmt: skip
 
 

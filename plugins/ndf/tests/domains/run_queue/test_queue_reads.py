@@ -45,7 +45,12 @@ def test_使用率と認証の読み取りの失敗は種類を添えて知ら�
     world = _breaks(Fake([]), monkeypatch, "usage", "auth", "measure")
     assert observe.read_usage(world) == []
     got = observe.look_repo(world, MAIN, _entry(), [], datetime.now(timezone.utc), False)
-    assert got == {"metrics": None, "reasons": [], "error": "RuntimeError: 届かない"}
+    assert got == {
+        "metrics": None,
+        "reasons": [],
+        "error": "RuntimeError: 届かない",
+        "disk": None,
+    }  # 空きは起点の失敗と別に確かめる（#6751）
     assert capsys.readouterr().err.splitlines() == [
         "アカウントの使用率を読めない: RuntimeError: 届かない",
         f"{MAIN} の認証を確かめられない: RuntimeError: 届かない",

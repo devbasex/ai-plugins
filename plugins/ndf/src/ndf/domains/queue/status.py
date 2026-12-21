@@ -59,6 +59,7 @@ from ndf.domains.queue.shape import (
     BUSY,
     CI_WAITING,
     CONTINUES,
+    DISK,
     ESCALATED,
     FACTS,
     FACTS_AT,
@@ -92,6 +93,8 @@ from ndf.domains.run import material, report, stops, talks
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
+# ディスクの空きが下限を下回り、新しい Issue を始めないリポジトリの項目の result（#6751）
+DISK_LOW = "disk_low"
 # 承認を待つが、PR の先頭・CI・衝突が揃うまで問わない項目の result（#6399）
 APPROVAL_HELD = "approval_held"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない。
@@ -207,6 +210,12 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
         (ESCALATED, e["issue"], f"止まりが直らない（{e['what']}）: {e['reason']}")
         for e in escalated_rows(entry)
         if e["kind"] == referee.STUCK_KIND
+    ]
+    # 閉じた Issue の作業場所を、未保存の変更があるので消せない（確かめと削除のリクエスト。#6751）
+    rows += [
+        (ESCALATED, e["issue"], f"作業場所を消せない（{e['what']}）: {e['reason']}")
+        for e in escalated_rows(entry)
+        if e["kind"] == referee.WORKTREE_KIND
     ]
     rows += [("locked", lk["issue"], _holder_text(lk)) for lk in entry["locked"]]
     rows += [(REPEATED, n, f"同じ失敗: {r['kind']}") for r in entry[REPEATED] for n in r["issues"]]
@@ -332,6 +341,15 @@ def _auth_items(entries: Mapping[str, Mapping[str, Any]], runner: Optional[Mappi
     ]
 
 
+def _disk_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """ディスクの空きが下限を下回り、新しい Issue を始めないリポジトリの項目（#6751）。"""
+    return [
+        {"kind": "disk", "name": main, "repo": main, "result": DISK_LOW, "reason": entry[DISK]}
+        for main, entry in entries.items()
+        if entry[DISK]
+    ]
+
+
 def _request_items() -> list[dict[str, Any]]:
     """回答を待つ検証リクエストの項目。name は ID、reason は 1 文と回答の仕方。"""
     folder = places.resolve("ndf-ask", Path.cwd())
@@ -411,7 +429,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     common = [PAUSED] if pause is not None else []
     common += [ACCOUNT_LIMIT] if usage is not None and usage["state"] == LIMITED else []
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common)]
-    items += _auth_items(entries, runner) + _request_items()
+    items += _auth_items(entries, runner) + _disk_items(entries) + _request_items()
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     env = os.environ

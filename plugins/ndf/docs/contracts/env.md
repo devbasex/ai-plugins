@@ -107,6 +107,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_FACTORY_RUN` | service | flag | — | サービスの実行ジョブの中で動いているマーカー | 公開 |
 | `NDF_FEATURE_*` | user | string | — | フィーチャートグル features.<名前> の起動ごとの値（末尾の * は名前の大文字。NDF_FEATURE_ISSUE_DIGEST など）。1 か true は On、0 か false は Off で、ほかのスコープに書いた値に 1 つでも Off があれば Off になる。ほかの値は無視する | 内部（予告なく変えてよい） |
 | `NDF_HOOK_OFF` | user | string | — | 止める guard の名前をカンマでつなぐ。all で全部を止める。無ければ全部の guard が働く。閾値はこの変数で受けず、上限の設定から読む | 内部（予告なく変えてよい） |
+| `NDF_HOST_DISK_FILE` | service | path | — | PC 本体（Docker Desktop などの仮想ディスクの外）のディスクの空きを nd ランタイムが書く JSON のファイル（{"free_bytes": 空きのバイト数}）。あれば空きの確認はコンテナから見える空きとこの空きの小さい方で下限を判断する。無い・読めなければコンテナから見える空きだけで判断する（#6751） | 内部（予告なく変えてよい） |
 | `NDF_HOST_PATHS` | user | string | — | ホストのパスの対応表。<開発コンテナの中のパス>=<ホストのパス> を ; で区切って並べる。あれば設定の testenv.host_paths を読まない | 内部（予告なく変えてよい） |
 | `NDF_IN_CONTAINER` | user | string | — | 1 ならコンテナの中とみなす（#6247）。/.dockerenv も /run/.containerenv も作らない実行環境で、起動する側が渡す。ndf settings が、書けるスコープ（コンテナの中は container、外は pc）を決めるのに読む | 内部（予告なく変えてよい） |
 | `NDF_ISSUE_REQUEST_FILE` | service | path | — | 作業のリポジトリと別の起票先への起票を、承認資料を書かずにリクエストの 1 行（{repo, title, body, labels} の JSON）として足すファイル。サービスが起票するかを決める。無ければ承認資料で止まる | 公開 |

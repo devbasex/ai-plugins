@@ -42,6 +42,11 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 失敗した版上げは、理由が挙げた PR がすべてマージ済みになったら、見回りで残りの工程（本番ブランチを戻す・GitHub Release・デプロイ）を
 確かめ、済んでいれば計画から外し、残っていれば何が残るかを理由にする。人が手で直した後も失敗と出続けないためである（#6384）。
 
+ディスクの空きも休みの読み直しのたびに確かめ（`disk_space`。PC 本体の空きを渡されていれば小さい方）、下回ったリポジトリは新しい Issue と
+課題発見を始めず、計画の `disk` に理由を残す（状態には `kind: disk` の項目で出る）。流している `ndf run` と続きは止めない。
+空きが足りていても `queue.tidy-interval` の秒ごとに、閉じた Issue の作業場所（PR が無く、未コミットの変更も未 push のコミットも無いもの）と、
+閉じた Issue の `ndf run` が作ったコンテナを片付ける。消せない作業場所はオーガナイザーへ確かめと削除をリクエストする（`_tidy`。#6751）。
+
 認証（gh・`claude auth status`・クラウド）は休みの読み直しのたびに確かめる（#5895）。切れたリポジトリは判断と新しい `ndf run`（続きと
 バージョンを出すものを含む）を始めず、計画の `auth` に種類と理由を残す（状態には attach のコマンドと一緒に出る）。流している `ndf run` は
 止めず、ほかのリポジトリは流し続ける。認証を直すと、次の読み直しで止めた所（キュー・続き）から進む。
@@ -92,6 +97,7 @@ from ndf.domains.queue.shape import (
     CHECK_MISSING,
     CI_WAITING,
     CONTINUES,
+    DISK,
     DONE,
     FROZEN,
     ESCALATED,
@@ -426,7 +432,8 @@ def drop_closed(entry: dict[str, Any]) -> None:
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
     drop_closed_failures(entry, closed)  # 閉じた Issue は、続いた失敗にも流すのをやめた種類にも入れない（#6679）
     held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]}
-    held |= {e["issue"] for e in entry[ESCALATED]}  # オーガナイザーへ上げたものも、閉じれば外す（#6488）
+    # オーガナイザーへ上げたものも、閉じれば外す（#6488）。閉じた Issue の作業場所のリクエストは、作業場所が消えるまで残す（#6751）
+    held |= {e["issue"] for e in entry[ESCALATED] if e["kind"] != referee.WORKTREE_KIND}
     gone = closed & held
     if not gone:
         return
@@ -434,7 +441,7 @@ def drop_closed(entry: dict[str, Any]) -> None:
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in gone]
     entry["asks"] = [a for a in entry["asks"] if a["issue"] not in gone]
     entry[CONTINUES] = [c for c in entry.setdefault(CONTINUES, []) if c["issue"] not in closed]  # 前の形の計画の途中の周には項目が無い
-    entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed]
+    entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed or e["kind"] == referee.WORKTREE_KIND]
     entry[FACTS] = [f for f in entry[FACTS] if f["issue"] not in gone]
 
 
@@ -566,6 +573,39 @@ def read_usage(world: World) -> list[dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001 ファイル: 使用率の記録が読めなくても計画は止めない
         print(f"アカウントの使用率を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return []
+
+
+def worktree_request(item: Mapping[str, Any]) -> str:
+    """消せなかった閉じた Issue の作業場所の、確かめと削除のリクエストの文（#6751）。"""
+    trees = "・".join(item["worktrees"]) or item["name"]
+    return (
+        f"Issue #{item['issue']} は閉じたが、{item['reason']}ので作業場所 {trees} を自動では消さない。"
+        f"中身を確かめ、残す必要が無ければ git worktree remove --force <作業場所> と git branch -D {item['name']} で消す"
+    )
+
+
+def _tidy(world: World, main: str, entry: dict[str, Any]) -> None:
+    """空きが足りていても間隔ごとに、閉じた Issue の作業場所とコンテナを片付ける。未保存の変更で消せない作業場所は、オーガナイザーへ
+    確かめと削除をリクエストする（前のリクエストは今の残りで置き換える）。片付けられなければ前のリクエストのまま次の間隔で読み直す（#6751）。"""
+    with _keep_previous("閉じた Issue の作業場所とコンテナを片付けられない"):
+        kept = world.tidy(main)
+        if kept is None:
+            return
+        entry[ESCALATED] = [e for e in entry[ESCALATED] if e["kind"] != referee.WORKTREE_KIND]
+        for item in kept:
+            referee.escalate(entry, referee.WORKTREE_KIND, item["issue"], item["name"], worktree_request(item))
+
+
+def _disk_reason(world: World, main: str, entry: Mapping[str, Any]) -> dict[str, Optional[str]]:
+    """空きの不足の理由を `{"disk": 理由か None}` で返す。確かめられなければ空（計画の値を変えない）。下回ったら標準エラーで知らせる（#6751）。"""
+    try:
+        low = world.disk_low(main)
+    except Exception as exc:  # noqa: BLE001 ファイル: 空きの設定を読めなくても計画は止めず、次の読み直しで確かめ直す
+        print(f"{main} のディスクの空きを確かめられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return {}
+    if low and low != entry.get(DISK):
+        print(f"{main} のディスクの空きが足りない: {low}", file=sys.stderr, flush=True)
+    return {DISK: low}
 
 
 def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[dict[str, str]]:
@@ -724,6 +764,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     release_older_repeated(entry)
     _read_shared(world, main, entry)
     world.sweep_scratch(main)
+    _tidy(world, main, entry)
     entry[TALK_CALLS] = talks.swept(entry[TALK_CALLS])  # 残す期間を過ぎた判断の会話の記録を消す（#6565）
     with _keep_previous("A/B テストの群の集計を読めない"):
         entry[AB_STOPS] = world.ab_stops(main)  # 途中でやめた群（知らせに出す。#6567）
@@ -784,6 +825,7 @@ def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Seque
     """1 つのリポジトリの認証を確かめ、起点を測る。`happened` は出来事と人の要望、`resting` は中断の間（判断しない）。"""
     expired = _check_auth(world, main, entry)
     checked = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
+    checked.update(_disk_reason(world, main, entry))  # 作業場所を作るときだけでなく、読み直しのたびに空きを確かめる（#6751）
     if expired:
         return {"metrics": None, "reasons": [], **checked}
     try:

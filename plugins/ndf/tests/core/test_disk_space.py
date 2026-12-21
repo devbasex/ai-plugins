@@ -118,6 +118,31 @@ def test_check_configured_floor_changes_verdict(repo, monkeypatch):
     assert [r.floor_gib for r in disk_space.check([repo], repo).low] == [12]
 
 
+def test_host_free_from_nd_runtime_wins_when_smaller(repo, monkeypatch, tmp_path):
+    """nd ランタイムが渡した PC 本体の空きがコンテナから見える空きより小さければ、その空きで下限を判断する（#6751）。"""
+    _usage(monkeypatch, free_gib=245, total_gib=453)
+    host = tmp_path / "host-disk.json"
+    host.write_text(json.dumps({"free_bytes": 12 * GIB}), encoding="utf-8")
+    env = {"NDF_HOST_DISK_FILE": str(host)}
+    [low] = disk_space.check([repo], repo, env).low
+    assert low.free_gib == pytest.approx(12) and low.floor_gib == 20
+    host.write_text(json.dumps({"free_bytes": 300 * GIB}), encoding="utf-8")  # 大きい方は使わない
+    assert disk_space.check([repo], repo, env).readings[0].free_gib == pytest.approx(245)
+
+
+@pytest.mark.parametrize("body", [None, "{", json.dumps({"free_bytes": -1}), json.dumps({"free_bytes": "12"})])
+def test_without_host_free_the_container_free_is_used(repo, monkeypatch, tmp_path, body):
+    """PC 本体の空きを受け取れない環境（渡されない・読めない・形が違う）では今までどおりコンテナから見える空きで判断する（#6751）。"""
+    _usage(monkeypatch, free_gib=245, total_gib=453)
+    host = tmp_path / "host-disk.json"
+    if body is not None:
+        host.write_text(body, encoding="utf-8")
+    got = disk_space.check([repo], repo, {"NDF_HOST_DISK_FILE": str(host)})
+    assert got.low == () and got.readings[0].free_gib == pytest.approx(245)
+    assert "コンテナから見える空きだけで確かめる" in " ".join(disk_space.unreadable_lines(got))
+    assert disk_space.check([repo], repo, {}).host_note is None
+
+
 def test_the_larger_of_the_pc_and_repository_floors_is_used(repo, monkeypatch, tmp_path):
     """所有PC の設定にも下限を書けて、リポジトリの値と大きい方が効く（#6247）。"""
     monkeypatch.setattr(settings, "CONTAINER_MARKERS", ())

@@ -129,7 +129,11 @@ class Shell:
 
     def compose_rows(self, *columns: str) -> Optional[list[list[str]]]:
         """compose のコンテナ（停止済みを含む）ごとの、`docker ps` の書式の列の値。読めなければ `None`。"""
-        done = self.docker_run("ps", "-a", "--filter", f"label={PROJECT_LABEL}", "--format", "\t".join(columns))
+        return self.labelled_rows(PROJECT_LABEL, *columns)
+
+    def labelled_rows(self, label: str, *columns: str) -> Optional[list[list[str]]]:
+        """ラベル `label`（`キー` か `キー=値`）を持つコンテナ（停止済みを含む）ごとの、`docker ps` の書式の列の値。読めなければ `None`。"""
+        done = self.docker_run("ps", "-a", "--filter", f"label={label}", "--format", "\t".join(columns))
         return [line.split("\t") for line in done.stdout.splitlines() if line.strip()] if done.returncode == 0 else None
 
     def remove_project(self, project: str, *, volumes: bool, images: bool = False) -> list[str]:

@@ -9,7 +9,8 @@
 - SIGTERM・SIGHUP を受けたら、このプロセスが起動して動いている組だけを止めてから、同じシグナルで終わる（`handling_signals`）。
   Ctrl+C（KeyboardInterrupt）は呼び手が `stop_live` を打つ。SIGKILL は次の起動の `stop_recorded` が拾う
 - 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
-- 工程を行うあいだだけ専用の一時領域（`scratch`）を持ち、子へ渡す値を `scratch_env` で返す。工程が終われば消し、落ちた本体が残した分は
+- 工程を行うあいだだけ専用の一時領域（`scratch`）を持ち、子へ渡す値を `scratch_env` で返す。子が作るコンテナに Issue のラベルを付ける
+  docker の差し込み（`worktree.docker_shim`）も一時領域に置く。工程が終われば消し、落ちた本体が残した分は
   `sweep_scratch` が、オーナーも子も動いていないことを確かめて消す（#5970）
 
 止めるのは、このプロセスが起動した組と、渡された Issue の記録の組だけで、同じマシンで別に流している `ndf run` の子は止めない。
@@ -32,6 +33,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import process_group, process_start
 from ndf.core.json_files import write_json
 from ndf.domains.run import halt, lock, scratch
+from ndf.domains.worktree import docker_shim
 
 FOLDER = "children"
 SUFFIX = ".child.json"
@@ -84,9 +86,12 @@ def issue_place() -> Optional[tuple[Path, int]]:
 
 
 def scratch_env() -> dict[str, str]:
-    """今の工程の子の環境へ重ねる、専用の一時領域の値。Issue の工程の外なら空。"""
+    """今の工程の子の環境へ重ねる、専用の一時領域の値と、コンテナに Issue のラベルを付ける docker の差し込みの PATH（#6751）。
+    Issue の工程の外なら空。"""
     owner = _owner.get()
-    return {} if owner is None else owner.area.env()
+    if owner is None:
+        return {}
+    return {**owner.area.env(), **docker_shim.shim_env(owner.area.path, owner.folder, owner.number, os.environ)}
 
 
 def sweep_scratch(folder: Path) -> list[Path]:

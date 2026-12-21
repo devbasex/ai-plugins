@@ -8,18 +8,22 @@ worktree の作成と行を始めるレーンの起動の前に、worktree の�
   `worktree.disk-floor` の `ratio` を掛け、`min_gib` 以上・`max_gib` 以下に収めた値。0 は確かめない
 - 設定の形が違えば `FloorInvalid` で止める。既定の値に置き換えて進めない
 - 読めないディレクトリ（無く、在る親も読めない・権限が無い）は `unreadable` に理由と並べ、呼び手は警告にして進める
+- nd ランタイムが PC 本体の空きを環境変数 `NDF_HOST_DISK_FILE` のファイルで渡していれば、ファイルシステムごとの空きを
+  PC 本体の空きと比べて小さい方にする（Docker Desktop ではコンテナから見える空きが仮想ディスクの空きで、PC 本体の不足が見えない。#6751）。
+  渡されていなければ今までどおりコンテナから見える空きで判断し、読めなければその理由を `host_note` に残して同じく進める
 """
 
 from __future__ import annotations
 
+import json
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import disk_usage
 from typing import Any, Optional
 
-from ndf import contracts
+from ndf import contracts, identity
 from ndf.contracts import limits
 from ndf.core import places, settings
 
@@ -28,6 +32,8 @@ GIB = 2**30
 SETTINGS_DEFS = "schemas/ndf-settings/worktree.schema.json#/$defs/"
 FLOOR_LIMITS = "worktree.disk-floor"
 FLOOR_KEY = "worktree.disk.free_floor_gib"
+# nd ランタイムが PC 本体の空きを書くファイル（環境変数のキー host-disk）の、空きのバイト数の項目
+HOST_FREE = "free_bytes"
 
 
 class FloorInvalid(Exception):
@@ -53,6 +59,7 @@ class Checked:
 
     readings: tuple[Reading, ...] = ()
     unreadable: tuple[tuple[Path, str], ...] = ()
+    host_note: Optional[str] = None  # PC 本体の空きを渡されたが読めなかった理由
 
     @property
     def low(self) -> tuple[Reading, ...]:
@@ -108,11 +115,28 @@ def existing_parent(path: Path) -> Path:
     return here
 
 
-def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
-    """ディレクトリをファイルシステムごとにまとめ、空きと下限を読む。None は読み飛ばす。設定の下限が 0 なら何も読まない。"""
+def host_free(environ: Optional[Mapping[str, str]] = None) -> tuple[Optional[int], Optional[str]]:
+    """nd ランタイムが渡した PC 本体の空き（バイト）と、読めなかった理由。渡されていなければ (None, None)。"""
+    env = os.environ if environ is None else environ
+    name = env.get(identity.env_name("host-disk"))
+    if not name:
+        return None, None
+    try:
+        value = json.loads(Path(name).read_text(encoding="utf-8")).get(HOST_FREE)
+    except (OSError, ValueError, AttributeError) as exc:
+        return None, f"PC 本体の空きのファイル {name} を読めない（{exc}）"
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None, f"PC 本体の空きのファイル {name} の {HOST_FREE} が 0 以上の整数でない"
+    return value, None
+
+
+def check(dirs: Sequence[Optional[Path]], cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Checked:
+    """ディレクトリをファイルシステムごとにまとめ、空きと下限を読む。None は読み飛ばす。設定の下限が 0 なら何も読まない。
+    PC 本体の空きを渡されていれば、それぞれの空きを PC 本体の空きと比べて小さい方にする。"""
     configured = configured_floor(cwd)
     if configured == 0:
         return Checked()
+    host, host_note = host_free(environ)
     readings: list[Reading] = []
     unreadable: list[tuple[Path, str]] = []
     seen: set[int] = set()
@@ -128,8 +152,9 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
             unreadable.append((given, str(exc)))
             continue
         seen.add(dev)
-        readings.append(Reading(given, usage.free / GIB, floor_gib(usage.total, configured)))
-    return Checked(tuple(readings), tuple(unreadable))
+        free = usage.free if host is None else min(usage.free, host)
+        readings.append(Reading(given, free / GIB, floor_gib(usage.total, configured)))
+    return Checked(tuple(readings), tuple(unreadable), host_note)
 
 
 def stop_reason(low: Sequence[Reading], what: str) -> str:
@@ -152,5 +177,6 @@ def disk_items(checked: Checked) -> list[dict[str, Any]]:
 
 
 def unreadable_lines(checked: Checked) -> list[str]:
-    """読めなかったディレクトリの警告の文。"""
-    return [f"ディスクの空きを読めない（{path}: {why}）。確かめずに進める" for path, why in checked.unreadable]
+    """読めなかったディレクトリと PC 本体の空きの警告の文。"""
+    host = [f"{checked.host_note}。コンテナから見える空きだけで確かめる"] if checked.host_note else []
+    return [f"ディスクの空きを読めない（{path}: {why}）。確かめずに進める" for path, why in checked.unreadable] + host
