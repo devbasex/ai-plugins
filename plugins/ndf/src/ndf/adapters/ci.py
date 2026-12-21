@@ -908,11 +908,7 @@ class NoChecks:
         self.target = self.target if self.target is not None else self.pull
 
     def __call__(self, reading: Reading) -> bool:
-        assert self.target is not None
-        followed = self.follow() if self.follow is not None else None
-        if followed is not None and followed.head_sha != self.target.head_sha:
-            self.target = self.pull = followed
-            self.since = None
+        self._follow()
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
@@ -934,6 +930,14 @@ class NoChecks:
         elif overdue:
             self.kind = "no_checks"
         return self.kind is not None
+
+    def _follow(self) -> None:
+        """チェックを読む側が持つ PR（`follow`）の HEAD が対象と違えば、対象をその PR に差し替えて数え直す。"""
+        assert self.target is not None
+        followed = self.follow() if self.follow is not None else None
+        if followed is not None and followed.head_sha != self.target.head_sha:
+            self.target = self.pull = followed
+            self.since = None
 
     def _conflicted(self) -> bool:
         """最後に読んだ PR が、マージされずに衝突しているか（REST の `mergeable` が false）。"""
