@@ -226,23 +226,6 @@ def test_a_known_conflict_stops_before_reading_the_cap() -> None:
     assert asked == []
 
 
-def test_a_failed_read_of_the_sync_settings_is_raised_and_not_kept() -> None:
-    # 戻し先の設定が無ければ既定値、GitHub を読めない一時的な失敗は覚えずに上げる（呼び手が打ち直せる停止にする）
-    calls: list[str] = []
-
-    def read(branch: str):
-        calls.append(branch)
-        if len(calls) == 1:
-            raise github.GitHubError("一時的な失敗")
-        return None
-
-    of = ci.no_checks_of("main", {"ci": {"no_checks_seconds": 30}}, read)
-    assert of("main") == 30
-    with pytest.raises(github.GitHubError):
-        of("develop")
-    assert of("develop") == CAP and calls == ["develop", "develop"]
-
-
 class _Rereads:
     """読み直すたびに `answers` を先頭から 1 つずつ返す GitHub の代わり（読んだ番号を `asked` に残す）。"""
 

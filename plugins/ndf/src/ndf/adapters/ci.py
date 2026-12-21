@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import fnmatch
-import json
 import re
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -337,11 +336,6 @@ class Classifier(NamedTuple):
         if merged_tests:
             return "test_failed"
         return "check_failed" if merged_other else None
-
-
-def cause_of(reading: Reading, tests: Iterable[str], merge_failed: Optional[Iterable[str]] = None) -> Optional[str]:
-    """読んだ結果の停止理由の種類（`Classifier.cause`）。通っていれば None。"""
-    return Classifier(tests, merge_failed).cause(reading)
 
 
 def files_of(nodes: Iterable[str]) -> list[str]:
@@ -832,43 +826,13 @@ NO_CHECKS_KEY = "no_checks_seconds"
 def no_checks_limit(cwd: Path) -> float:
     """チェックの一覧が空のまま待つ上限の秒。作業場所の設定の `ci.no_checks_seconds`（正の数）があればその値、無ければ・読めなければ
     上限の設定 `ci.no-checks`。外部の CI がチェックを遅れて登録するプロジェクトは、設定で延ばす（#5230）。"""
-    return no_checks_limit_of(declared.section(cwd, "ci").get(NO_CHECKS_KEY))
-
-
-def no_checks_limit_of(value: object) -> float:
-    """設定の `ci.no_checks_seconds` の値 `value` から決まる上限の秒。正の数でなければ上限の設定 `ci.no-checks`（マージ先の設定の
-    本文を読む呼び手も、項目を省いた設定を上限の設定の既定値まで解く）。"""
-    held = no_checks_setting(value)
+    held = no_checks_setting(declared.section(cwd, "ci").get(NO_CHECKS_KEY))
     return held if held is not None else limits.seconds(NO_CHECKS)
 
 
 def no_checks_setting(value: object) -> Optional[float]:
-    """設定の `ci.no_checks_seconds` の値。正の数でなければ None（作業場所の設定とマージ先の設定の本文が同じ判定を使う）。"""
+    """設定の `ci.no_checks_seconds` の値。正の数でなければ None。"""
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
-
-
-def no_checks_from(project: object) -> float:
-    """マージ先の設定（読んだ JSON）の `ci.no_checks_seconds`（無ければ上限の設定 `ci.no-checks` の既定値）。"""
-    section = project.get("ci") if isinstance(project, dict) else None
-    return no_checks_limit_of(section.get(NO_CHECKS_KEY) if isinstance(section, dict) else None)
-
-
-def no_checks_of(branch: str, project: object, read: Callable[[str], Optional[str]]) -> Callable[[str], float]:
-    """マージ先のブランチ → 上限の秒（`Lander.no_checks`）。判定で読んだ `branch` の設定 `project` から始め、ほかのブランチ宛ての
-    PR（本番の変更をベースブランチへ戻す PR）の上限を使うときだけ、`read`（ブランチ → 設定の本文。無ければ None）でそのブランチの
-    設定を 1 回読む。設定が無い・壊れていれば既定値で待つ。GitHub を読めない一時的な失敗は覚えずに上げ、呼び手が打ち直せる停止にする。"""
-    held = {branch: no_checks_from(project)}
-
-    def of(base: str) -> float:
-        if base not in held:
-            try:
-                text = read(base)
-                held[base] = no_checks_from(json.loads(text) if text is not None else None)
-            except ValueError:  # 壊れた設定は値が無いとして既定値で待つ（設定が無いときも既定値。読めない失敗は呼び手へ上げる）
-                held[base] = no_checks_from(None)
-        return held[base]
-
-    return of
 
 
 # `NoChecks` が、読み直した PR がチェックを読んでいる対象から動いたと分かって止めたときの種類（マージが対象の動きで断られたときと
