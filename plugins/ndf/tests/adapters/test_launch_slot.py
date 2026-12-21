@@ -176,7 +176,7 @@ def test_issue_4000_a_given_limit_bounds_the_pool_lock_and_the_sleep(pool, monke
     monkeypatch.setattr(launch_slot, "time", clock)
     seen: list[float] = []
 
-    def busy(directory, capacity, weight, owner, *, lock_seconds):
+    def busy(directory, capacity, weight, owner, *, lock_seconds, **_):
         seen.append(lock_seconds)
         raise launch_slot.Timeout(str(directory))
 
@@ -319,7 +319,7 @@ def busy_pool(pool, monkeypatch):
     monkeypatch.setattr(launch_slot, "time", clock)
     seen: list[float] = []
 
-    def busy(directory, capacity, weight, owner, *, lock_seconds):
+    def busy(directory, capacity, weight, owner, *, lock_seconds, **_):
         seen.append(lock_seconds)
         raise launch_slot.Timeout(str(directory))
 

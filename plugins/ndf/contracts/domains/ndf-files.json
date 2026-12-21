@@ -27,6 +27,7 @@
     {"id": "mvv", "location": "ndf", "path": "mvv.json", "kind": "ndf_settings", "tracked": true, "writer": "人の承認（M7）", "ends": "kept", "keys": ["body", "settings", "versions"]},
     {"id": "mvv-body", "location": "ndf", "path": "mvv.md", "kind": "ndf_settings", "tracked": true, "writer": "人の承認（M7）", "ends": "kept"},
     {"id": "policy", "location": "ndf", "path": "policy.md", "kind": "ndf_settings", "tracked": true, "writer": "人（オーナーが決めた判断の基準。#6489）", "ends": "kept"},
+    {"id": "resources", "location": "ndf", "path": "resources.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["test_slots", "lint_slots"]},
     {"id": "pace", "location": "ndf", "path": "pace.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["boundary_paths"]},
     {"id": "review", "location": "ndf", "path": "review.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["focus", "fixer_sessions", "limits", "copy_dup", "profile", "criteria", "not_written", "profiles"]},
     {"id": "backlog", "location": "ndf", "path": "backlog.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["scale", "margin_steps", "auto_threshold", "capacity", "dependents_steps", "size_exponent", "large_slot_ratio", "large_min_size", "label_floor", "quality", "harm_guide", "depths"]},

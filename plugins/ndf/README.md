@@ -126,6 +126,30 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 待つ間に指定が不要になったら、ラベルか本文の文を消して `ndf run 120` を実行し直すと、ドラフトが外れます。
 人がドラフトにした PR は、`ndf run` が自動では外さず、マージの前に理由を示して止まります（人がマージする設定では、止まらずに人のマージを待ちます）。マージしてよければ、ドラフトを外して `ndf run 120` を実行し直します。
 
+### 同時に流すテストと静的解析の本数
+
+`ndf run` を並行して流すと、AI が打つテスト・型検査・lint が同じマシンの CPU とメモリを取り合います。同時に流す本数は、リポジトリの `.ndf/resources.json` で絞ります。
+
+```json
+{
+  "test_slots": {"max_runs": 1},
+  "lint_slots": {"max_runs": 1, "suites": ["typecheck"]}
+}
+```
+
+| キー | 効くもの | 書かないとき |
+| --- | --- | --- |
+| `test_slots.max_runs` | 同時に流すテストの本数 | CPU とメモリから決める |
+| `test_slots.memory_floor_mib` | 使えるメモリの下限（MiB）。割ったら待つか止める。静的解析にも当たる | 全体の 10%（最小 2048） |
+| `test_slots.wait_limit_seconds` | 待ちの上限の秒。静的解析にも当たる | NDF の既定 |
+| `test_slots.scoped` | 並列の指定の無い範囲テストも待たせるか | `false` |
+| `lint_slots.max_runs` | 同時に流す静的解析（`.ndf/project.json` の `test.suites` のうち `kind` が `lint` の suite）の本数。テストとは別に数える | `1` |
+| `lint_slots.suites` | 待たせる suite の名前。重い型検査だけを書けば、軽い lint は待たない | 静的解析の suite すべて |
+
+`lint_slots` を書かなければ、型検査と lint は待たずに流れます。AI が打つものと検査の工程が打つものは、同じ本数で数えます。
+対象になるのは、suite の `command` と、その語を順にすべて含むコマンド（`npm run typecheck -w apps/web` など）と、`runner` を打つコマンド（`npx tsc --noEmit -p .` など）です。`npm run typecheck:web` のように別の名前のスクリプトは対象になりません。
+設定が誤っていると、待たせずに流します。`ndf test-slot run -- '<コマンド>'` を打つと、直す箇所が出ます。
+
 ## Hooks
 
 hook は Claude Code と Codex のどちらも `hooks/entry.py` の 1 つのエントリポイントから呼ばれ、事象と Tool が当たる guard を順に動かします。
