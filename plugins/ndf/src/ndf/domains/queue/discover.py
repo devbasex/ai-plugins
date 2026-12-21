@@ -4,7 +4,7 @@
 
 | 条件 | 中身 | 設定のキー |
 | --- | --- | --- |
-| 止めていない | 計画からの呼び出しを設定で止めていない（人が Skill から呼ぶのは止めない） | `queue.discover_enabled` |
+| 止めていない | 計画からの呼び出しを設定で止めていない（人が Skill から呼ぶのは止めない） | `features.issue_discovery` |
 | きっかけ | 着手できる待機の Issue がしきい値を下回るか、前回から決まった時間がたった | `queue.discover_below`・`queue.discover_interval_seconds` |
 | 最短の間隔 | 前回（人の呼び出しを含む）から最短の間隔が過ぎた。起票の無かった回（GitHub を読めずに止まった回を含む）が続くと、続いた回数だけ倍にする（上限はきっかけの時間） | `queue.discover_min_seconds` |
 | 重ねない | このリポジトリで課題発見を流していない | — |

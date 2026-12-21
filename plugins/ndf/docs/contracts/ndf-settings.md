@@ -274,7 +274,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
@@ -302,7 +302,6 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.concurrency`（件） | `5` | 所有PC | 上書き | すぐ | 同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える |
 | `queue.judge_interval_seconds`（秒） | `300` | 所有PC | 上書き | すぐ | AI の判断を回す最短の間隔 |
 | `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、リポジトリごとに UTC の日ごとに fresh・resume・secretary を回す（途中でやめた群は fresh にする） |
-| `queue.discover_enabled` | `true` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。偽なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
 | `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |
 | `queue.discover_interval_seconds`（秒） | `604800` | 所有PC・リポジトリ | 上書き | すぐ | 前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる） |
 | `queue.discover_min_seconds`（秒） | `21600` | 所有PC・リポジトリ | 上書き | すぐ | 課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする |
@@ -325,6 +324,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `notify.slack_channel` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知を送る Slack のチャンネル。無ければ通知しない |
 | `notify.slack_mention` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知に付ける Slack のメンション |
 | `organizer.commands` | `{}` | ユーザー・所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトと画面に固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える |
+| `features.issue_discovery` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
 - `<plain_step>` は `run.steps` の `check`・`verify`・`merge`

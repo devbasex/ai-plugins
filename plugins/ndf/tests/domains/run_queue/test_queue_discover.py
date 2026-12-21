@@ -101,14 +101,37 @@ def test_計画が起動した時刻も前回に数え_結果を出さずに落�
     assert discover.discover_reason(TIMING, _record(None), launched, 0, NOW) is None
 
 
-def test_設定で止めると計画から呼ばない(tmp_path: Path) -> None:
-    pc = Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json"
-    pc.parent.mkdir(parents=True, exist_ok=True)
+def _write_settings(path: Path, body: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, **body}), encoding="utf-8")
+
+
+def _pc_file() -> Path:
+    return Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json"
+
+
+def test_フィーチャートグルを_Off_にすると計画から呼ばない(tmp_path: Path) -> None:
     assert discover.timing_of(str(tmp_path), os.environ).enabled is True  # 書いていなければ呼ぶ
-    pc.write_text(json.dumps({"version": 1, "queue": {"discover_enabled": False}}), encoding="utf-8")
+    _write_settings(_pc_file(), {"features": {"issue_discovery": False}})
     timing = discover.timing_of(str(tmp_path), os.environ)
     assert timing.enabled is False
     assert discover.discover_reason(timing, _record(None), None, 0, NOW) is None
+
+
+@pytest.mark.parametrize("scope", ["pc", "repo"])
+@pytest.mark.parametrize("value", [True, False])
+def test_issue_6712_移す前のキーが残る設定では課題発見を起動せず_消す行と書く先を示す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scope: str, value: bool
+) -> None:
+    path = _pc_file() if scope == "pc" else tmp_path / ".ndf" / "settings.json"
+    _write_settings(path, {"queue": {"discover_enabled": value}})
+    world = Discovering()
+    monkeypatch.setattr(world, "discover_timing", lambda main: discover.timing_of(str(tmp_path), os.environ))
+    assert discover.discover_startable(MAIN, shape.new_entry(), world, 0) is False
+    said = capsys.readouterr().err
+    assert path.name in said and "queue.discover_enabled" in said and "features.issue_discovery" in said
+    _write_settings(path, {"features": {"issue_discovery": True}})  # 案内のとおり直せば、また起動する
+    assert discover.discover_startable(MAIN, shape.new_entry(), world, 0) is True
 
 
 def test_既定の時期は上限の設定から読む(tmp_path: Path) -> None:
