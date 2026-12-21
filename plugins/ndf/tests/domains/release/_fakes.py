@@ -85,7 +85,6 @@ class FakeHub:
     graphql_data: dict[str, Any] = field(default_factory=dict)
     # PR ごとのレビュー（REST の形）と、本番ブランチ宛てで開いている PR の (番号, head)
     reviews_of: dict[int, list[dict]] = field(default_factory=dict)
-    open_at: list[tuple[int, str]] = field(default_factory=list)
     # 権限を照会できない書き手（`trusts_strict` が 403 で止まる）と、`trusts_strict` で照会した書き手（照会の順）
     unknown: set[str] = field(default_factory=set)
     asked: list[str] = field(default_factory=list)
@@ -145,9 +144,6 @@ class FakeHub:
 
     def reviews(self, number: int) -> list[dict]:
         return list(self.reviews_of.get(number, []))
-
-    def open_heads(self, base: str) -> list[tuple[int, str]]:
-        return list(self.open_at)
 
     def token_trusted(self) -> bool:
         # 書いたコメントの書き手は octocat（`rest` の POST）
