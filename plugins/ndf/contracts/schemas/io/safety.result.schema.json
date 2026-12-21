@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "safety.result.schema.json",
+  "title": "ndf safety の結果 JSON",
+  "description": "ndf safety が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。4 つの欄の欠けた項目は通らず、ndf safety は出す前にこの形で確かめる",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    },
+    {
+      "description": "「通す」は項目を持たず、「気をつける」と「止める」は 1 つ以上持つ",
+      "if": {
+        "required": [
+          "metrics"
+        ],
+        "properties": {
+          "metrics": {
+            "required": [
+              "verdict"
+            ],
+            "properties": {
+              "verdict": {
+                "enum": [
+                  "care",
+                  "stop"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "items": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "items": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "safety"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf safety の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "フラグ features.safety_check が On か。偽なら調べておらず verdict を持たない"
+        },
+        "phase": {
+          "enum": [
+            "request",
+            "design",
+            "build"
+          ],
+          "description": "場面（リクエスト・設計・作った物）"
+        },
+        "verdict": {
+          "enum": [
+            "pass",
+            "care",
+            "stop"
+          ],
+          "description": "結果。pass は「通す」、care は「気をつける」、stop は「止める」。項目のうち一番厳しいもの"
+        },
+        "monthly_cost_usd": {
+          "type": "number",
+          "description": "月の費用の見積もり（ドル。design と build）"
+        },
+        "files": {
+          "type": "integer",
+          "description": "調べたコードのファイルの数（build）"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "「気をつける」と「止める」の並び。止めるものが先",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "description": "当たった決まり 1 件。4 つの欄（received・reason・alternatives・next_step）が必須",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "level",
+        "received",
+        "reason",
+        "alternatives",
+        "next_step"
+      ],
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "当たった決まり（contracts/safety/rules.json の id）"
+        },
+        "level": {
+          "enum": [
+            "care",
+            "stop"
+          ],
+          "description": "care は「気をつける」、stop は「止める」"
+        },
+        "where": {
+          "type": "string",
+          "description": "宛て先・ファイル"
+        },
+        "received": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "受け止め"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "理由"
+        },
+        "alternatives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "別の道（1 つ以上）"
+        },
+        "next_step": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "次の一歩"
+        }
+      }
+    }
+  }
+}
