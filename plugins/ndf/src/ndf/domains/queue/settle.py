@@ -69,6 +69,7 @@ from ndf.domains.queue.shape import (
     PARENTS,
     PEOPLE,
     UNBLOCK,
+    URGENT,
     VERIFYING,
     WAITS,
     drop_row,
@@ -78,6 +79,7 @@ from ndf.domains.queue.shape import (
     put_fix_first,
     replace_row,
     repeated_issues,
+    urgent_issues,
     verify_filed,
     waiting_issues,
 )
@@ -361,9 +363,10 @@ def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) ->
 def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
     """名指しした Issue のうち、流すと決めたものと前から残るもの（`before`）を、計画が持つ間だけ残す（#6134）。
 
-    要望は 1 回の判断で消えるので、スロットを待つ間と止まって流し直すときのために残す。流さないと決めた名指しは残さない。"""
+    要望は 1 回の判断で消えるので、スロットを待つ間と止まって流し直すときのために残す。流さないと決めた名指しは残さない。急ぎの指定も残す（`_keep_urgent`）。"""
     held = {*held_here(entry), *entry[UNBLOCK], *(v["issue"] for v in entry[VERIFYING])}
     entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held)
+    _keep_urgent(entry, wishes)
 
 
 def _wait_for_people(
@@ -421,6 +424,12 @@ def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mappin
     queue = queue_order.balance(queue_order.apply_order(queue, pinned), verify_filed(entry), set(pinned))
     entry[ORDER] = pinned
     return queue
+
+
+def _keep_urgent(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
+    """人の要望が急ぎと指定した Issue を、始まるまで（blocked by が閉じるのを待つ間も）残す。後の要望が急ぎと書かずに挙げたら外す（#6820）。"""
+    asked = {n for w in wishes for n in wish_runs.urgent_numbers(str(w["text"]))}
+    entry[URGENT] = sorted(((urgent_issues(entry) - _named(wishes)) | asked) & {*entry["queue"], *entry[UNBLOCK]})
 
 
 def settle_answer(

@@ -10,6 +10,7 @@
 
 流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
 「#45 はやらない」「#3 を流さない」の番号は流すと頼んだことにしない。
+急ぎと指定したかも同じく句ごとに、急ぎの語（`_URGENT`）で決める（`urgent_numbers`。#6820）。
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ _NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
 # マージの順を頼む句の、マージを指す語（「マージされたら」などの済んだ後の話と「マージ先」は除く）と、順を指す語
 _MERGE = re.compile(r"マージ(?!され|した|して(?:から|いる)|後|の後|先(?!に|頭))|通す|通して(?!から)|通したい")
 _FIRST = re.compile(r"先に|先頭|最優先|優先|急|順")
+# Issue を急ぎと指定する語と、その打ち消し（#6820）
+_URGENT = re.compile(r"急ぎ|急ぐ|急いで|至急|最優先|緊急")
+_NOT_URGENT = re.compile(r"急ぎ(?:では|じゃ)?な|急がな|急がず|(?:最優先|緊急|至急)(?:では|じゃ)な|外す|外して")
 # 要望ごとの結果と、それを並べる判断の記録の項目
 REFLECTED, REFUSED = "reflected", "refused"
 WISHES = "wishes"
@@ -58,6 +62,12 @@ def issue_numbers(text: str) -> list[int]:
 def run_numbers(text: str) -> list[int]:
     """要望の文 `text` が流すと頼んだ、リポジトリを付けない Issue の番号（挙げた順。重なりは 1 つ）。"""
     return [n for repo, n in _run_refs(text) if repo is None]
+
+
+def urgent_numbers(text: str) -> list[int]:
+    """要望の文 `text` が急ぎと指定した、リポジトリを付けない Issue の番号（挙げた順。#6820）。"""
+    clauses = [c for c in _CLAUSE.split(text) if _URGENT.search(c) and not _NOT.search(c) and not _NOT_URGENT.search(c)]
+    return list(dict.fromkeys(n for c in clauses for n in issue_numbers(c)))
 
 
 def names_repo(text: str) -> bool:
