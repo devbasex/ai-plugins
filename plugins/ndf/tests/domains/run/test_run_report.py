@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.run import flow, report, upgrade
+from ndf.domains.run import flow, report, reverts, upgrade
 from ndf.domains.run.outside import Answer, Failed
 from ndf.domains.run.spend import Spend
 
@@ -92,41 +92,122 @@ def test_Outside_の_merge_はマージされるのを待ち始めた時刻を�
 
 
 def _merged(issue: int, day: str, minutes: int, usd: float, summary: str = "") -> dict[str, Any]:
-    """`day` の 00:00 に着手し、`minutes` 分後にマージした Issue の記録。"""
+    """`day` の 00:00 に着手し、1 分後に PR を出し、`minutes` 分後にマージした Issue の記録（PR の番号は Issue の番号の 10 倍）。"""
     end = f"2026-12-{day}T{minutes // 60:02d}:{minutes % 60:02d}:00+00:00"
     times = [
-        {"step": "build", "start": f"2026-12-{day}T00:00:00+00:00", "end": f"2026-12-{day}T00:01:00+00:00", "ok": True},
+        {"step": "build", "start": f"2026-12-{day}T00:00:00+00:00", "end": f"2026-12-{day}T00:00:30+00:00", "ok": True},
+        {"step": "pr", "start": f"2026-12-{day}T00:00:30+00:00", "end": f"2026-12-{day}T00:01:00+00:00", "ok": True},
         {"step": "merge", "start": f"2026-12-{day}T00:01:00+00:00", "end": end, "ok": True},
     ]
     return {**flow.first_record(issue), "status": "done", "pr": issue * 10, "times": times, "usd": usd, "summary": summary}
 
 
-def test_週ごとにマージした週で分け_前の週と中央値と手戻り率を比べる() -> None:
-    stopped = {**_merged(4, "09", 10, 9.0), "status": "stopped"}
+def _rows(*records: dict[str, Any], reverted: Optional[dict[int, list[str]]] = None) -> list[dict[str, Any]]:
+    """記録を集計の行にし、取り消された PR（番号 → 取り消したもの）を添える。"""
+    return reverts.with_reverts([report.row(d, "merge") for d in records], reverted or {})
+
+
+def test_週ごとにマージした週で分け_前の週と中央値と手戻り率と取り消しを比べる() -> None:
+    stopped = {**_merged(9, "09", 10, 9.0), "status": "stopped"}
     stopped["times"] = stopped["times"][:1]  # マージしていない。最後に終わった工程の週（W50）に入る
-    items = [
-        report.row(d, "merge")
-        for d in (
-            _merged(1, "08", 60, 1.0),  # 2026-W50
-            _merged(2, "10", 120, 3.0),  # 2026-W50
-            _merged(3, "15", 30, 0.5, "Caused-by: #20"),  # 2026-W51
-            stopped,
-        )
-    ]
+    items = _rows(
+        _merged(1, "08", 60, 1.0),  # 2026-W50
+        _merged(2, "09", 120, 3.0),  # 2026-W50
+        _merged(3, "10", 90, 2.0),  # 2026-W50
+        stopped,
+        _merged(4, "15", 30, 0.5, "Caused-by: #20"),  # 2026-W51
+        _merged(5, "16", 40, 1.0),  # 2026-W51
+        _merged(6, "17", 50, 2.0),  # 2026-W51
+        reverted={50: ["#70"]},
+    )
     weeks = report.per_week(items)
-    assert [(w["week"], w["issues"], w["merged"]) for w in weeks] == [("2026-W50", 3, 2), ("2026-W51", 1, 1)]
+    assert [(w["week"], w["issues"], w["merged"]) for w in weeks] == [("2026-W50", 4, 3), ("2026-W51", 3, 3)]
     assert "change" not in weeks[0]  # 比べる前の週が無い
-    assert (weeks[0]["usd"], weeks[0]["lead_seconds_median"], weeks[0]["rework_rate"]) == (13.0, 5400, 0.0)
+    first = weeks[0]
+    assert (first["usd"], first["lead_seconds_median"], first["pr_to_merge_seconds_median"]) == (15.0, 5400, 5340)
+    assert (first["rework_rate"], first["reverted"], first["reverted_rate"]) == (0.0, 0, 0.0)
     assert weeks[1]["compared_with"] == "2026-W50"
-    assert weeks[1]["change"] == {"lead_seconds_median": -3600, "usd_median": -1.5, "rework_rate": 1.0}
+    assert weeks[1]["change"] == {
+        "lead_seconds_median": -3000,
+        "pr_to_merge_seconds_median": -3000,
+        "usd_median": -1.0,
+        "rework_rate": 0.3333,
+        "reverted_rate": 0.3333,
+    }
+
+
+def test_時間が縮んでも取り消しが増えた週は改善として扱わない() -> None:
+    before = [_merged(n, "08", 120, 1.0) for n in (1, 2, 3)]
+    after = [_merged(n, "15", 30, 1.0) for n in (4, 5, 6)]
+    faster = report.per_week(_rows(*before, *after))
+    assert faster[1]["change"]["lead_seconds_median"] < 0 and faster[1]["improved"] is True
+    reverted = report.per_week(_rows(*before, *after, reverted={40: ["#90"]}))
+    assert reverted[1]["change"]["lead_seconds_median"] < 0 and reverted[1]["change"]["reverted_rate"] > 0
+    assert reverted[1]["improved"] is False
 
 
 def test_週ごとの比べはどちらかの週に値が無ければ差を出さない() -> None:
     open_ = _merged(5, "15", 30, 2.0)
     open_["times"] = open_["times"][:1]  # W51 はマージまで通った Issue が無い
-    weeks = report.per_week([report.row(_merged(1, "08", 60, 1.0), "merge"), report.row(open_, "merge")])
+    weeks = report.per_week(_rows(*(_merged(n, "08", 60, 1.0) for n in (1, 2, 3)), open_))
     assert weeks[1]["merged"] == 0
-    assert weeks[1]["change"] == {"lead_seconds_median": None, "usd_median": None, "rework_rate": None}
+    assert set(weeks[1]["change"].values()) == {None} and weeks[1]["improved"] is False
+
+
+def test_マージした_Issue_が少ない週は比べられないので差を空にする() -> None:
+    few = [_merged(n, "15", 30, 0.5) for n in range(4, 4 + report.COMPARABLE - 1)]
+    weeks = report.per_week(_rows(*(_merged(n, "08", 60, 1.0) for n in (1, 2, 3)), *few))
+    assert weeks[1]["merged"] == report.COMPARABLE - 1 and weeks[1]["lead_seconds_median"] == 1800  # 値は出す
+    assert set(weeks[1]["change"].values()) == {None} and weeks[1]["improved"] is False
+
+
+def test_バージョンごとにも_PR_を出してからマージまでの中央値と取り消しの数と割合が並ぶ() -> None:
+    old, new = _merged(1, "08", 60, 1.0), _merged(2, "08", 30, 1.0)
+    old["times"][-1]["version"], new["times"][-1]["version"] = "1.0.0", "1.1.0"
+    got = {v["version"]: v for v in report.per_version(_rows(old, new, reverted={20: ["#30"]}))}
+    assert (got["1.0.0"]["pr_to_merge_seconds_median"], got["1.0.0"]["reverted"], got["1.0.0"]["reverted_rate"]) == (3540, 0, 0.0)
+    assert (got["1.1.0"]["pr_to_merge_seconds_median"], got["1.1.0"]["reverted"], got["1.1.0"]["reverted_rate"]) == (1740, 1, 1.0)
+
+
+def test_履歴を読めなければ取り消しを_0_とせず分からないとする() -> None:
+    items = reverts.with_reverts([report.row(_merged(1, "08", 60, 1.0), "merge")], None)
+    assert items[0]["reverted_by"] is None
+    assert (report.medians(items)["reverted"], report.medians(items)["reverted_rate"]) == (None, None)
+
+
+def test_取り消しは_revert_の連なりの奇数段目だけを数え_出し直しを取り消しにしない() -> None:
+    commits = [
+        ("d" * 40, f'Revert "Revert "機能 (#10)" (#11)" (#12)\n\nThis reverts commit {"b" * 40}.'),  # 出し直し
+        ("c" * 40, "直し (#20)"),
+        ("b" * 40, 'Revert "機能 (#10)" (#11)\n\nReverts o/r#10'),  # GitHub の revert の PR
+        ("a" * 40, "機能 (#10)"),
+        ("e" * 40, f'Revert "直し (#20)"\n\nThis reverts commit {"c" * 12}.'),  # PR を通さない git revert
+    ]
+    assert reverts.reverted(commits) == {10: ["#11"], 20: ["e" * 12]}
+
+
+def test_report_は_PR_を取り消したコミットを履歴から見つけてその_Issue_に結ぶ(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    from .conftest import git
+
+    folder = repo / ".ndf/run"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "1.json").write_text(json.dumps({**_merged(1, "08", 60, 1.0), "repairs": 0}))  # PR #10
+    (repo / "a.txt").write_text("1\n")
+    git(repo, "commit", "-am", "機能 (#10)")
+    git(repo, "revert", "--no-edit", "HEAD")
+    git(repo, "push", "origin", "HEAD:main")
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--report", "1"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    [item] = out["items"]
+    assert item["reverted_by"] == [git(repo, "rev-parse", "HEAD").strip()[:12]] and item["pr_to_merge_seconds"] == 3540
+    assert (out["metrics"]["reverted"], out["metrics"]["reverted_rate"], out["metrics"]["pr_to_merge_seconds_median"]) == (1, 1.0, 3540)
+    assert out["metrics"]["by_week"][0]["reverted"] == 1 and out["metrics"]["by_version"][0]["reverted"] == 1
+    assert "repo" in out["metrics"]  # 記録はリポジトリごとに持ち、全体の値がそのリポジトリの値になる
 
 
 def test_report_は課題発見が起票した_Issue_を観点ごとに数え_読めなければ知らせて集計は出す(

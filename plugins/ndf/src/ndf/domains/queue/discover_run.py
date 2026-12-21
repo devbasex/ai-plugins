@@ -50,7 +50,7 @@ from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import ci_jobs, judge_materials, release_run
 from ndf.domains.records import doc_parts
 from ndf.domains.run import (
-    destination, discovered, docs, flow, outcome, remeasure, report, skill_files, start_conditions as conditions_of, step_settings, trackers,
+    destination, discovered, docs, flow, outcome, remeasure, report, reverts, skill_files, start_conditions as conditions_of, step_settings, trackers,
 )  # fmt: skip
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
@@ -395,16 +395,12 @@ def stops_text(items: Sequence[Mapping[str, Any]]) -> str:
 
 def worse_week(weeks: Sequence[Mapping[str, Any]], current: str) -> Optional[dict[str, Any]]:
     """週ごとの比べ（`report.per_week`）のうち、終わった最後の週（`current` の週より前）で前の週より悪くなった数値（着手からマージまでの中央値・
-    費用の中央値・手戻り率。どれも大きいほど悪い）。比べる週が無いか、悪くなった数値が無ければ None。"""
+    PR を出してからマージまでの中央値・費用の中央値・手戻り率・取り消した PR の割合。どれも大きいほど悪い）。比べる週が無いか、悪くなった数値が無ければ None。"""
     done = [w for w in weeks if w["week"] < current]
     if not done or "change" not in done[-1]:
         return None
     last = done[-1]
-    worse = [
-        {"metric": k, "value": last[k], "change": last["change"][k]}
-        for k in report.WEEKLY_KEYS
-        if last["change"][k] is not None and last["change"][k] > 0
-    ]
+    worse = [{"metric": k, "value": last[k], "change": change} for k, change in last["change"].items() if change is not None and change > 0]
     if not worse:
         return None
     return {"week": last["week"], "compared_with": last["compared_with"], "drifted": worse}
@@ -864,7 +860,9 @@ class RealOutside:
 
     def weeks(self) -> list[dict[str, Any]]:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`）。"""
-        return report.per_week(outcome.recorded_rows(discover_folder(self.main)))
+        # 読めない履歴は取り消しを分からないまま比べる
+        items, _ = reverts.marked(outcome.recorded_rows(discover_folder(self.main)), self.main)
+        return report.per_week(items)
 
     def counts(self) -> list[dict[str, Any]]:
         """ラベル `ndf: discovered` の Issue（開いた・閉じたの全部）の観点ごとの数と割合。"""
