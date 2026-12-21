@@ -41,7 +41,7 @@ def _labeled(world: Fake) -> dict[int, set[str]]:
 
 
 def test_範囲をラベルで絞った計画で版上げが起票したリファクタリングの_Issue_にそのラベルが付く(tmp_path: Path) -> None:
-    world = Releasing([answer(release="patch"), answer()], [{"state": "done", "filed": _issue(77)}])
+    world = Releasing([answer(release="patch"), answer()], [{"state": "done", "filed": [_issue(77)]}])
     labels = _labeled(world)
     plan.turn(tmp_path, world, [MAIN])
     assert world.released() == [("release", "patch")]

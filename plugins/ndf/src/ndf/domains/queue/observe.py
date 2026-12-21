@@ -592,7 +592,7 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     retried, entry[RELEASE_RETRY] = entry.get(RELEASE_RETRY), None
     if got["state"] == DONE:
         entry[RELEASE_RUN] = None
-        filed.note_filed(entry, [got.get("filed")])  # 負債のリファクタリングの Issue を流してよい範囲へ入れる（#6683）
+        filed.note_filed(entry, got["filed"] if "filed" in got else [])  # 負債の Issue を流してよい範囲へ入れる（#6683）
         return
     entry["release"] = None
     if got.pop(release_run.TRANSIENT, False):

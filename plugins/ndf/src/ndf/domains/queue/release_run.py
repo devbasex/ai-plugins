@@ -88,7 +88,7 @@ def waiting_by_hand(folder: Path, approval_file: str) -> Optional[dict[str, Any]
 
 def ended_release(folder: Path) -> dict[str, Any]:
     """終わった版上げの結果。`state` は承認待ち（`approval` に材料）・失敗（`reason` に理由）・完了のどれか。
-    完了の版上げが負債のリファクタリングの Issue を起票していれば、`filed` にその URL を添える（#6683）。
+    完了の版上げが負債の Issue（リファクタリング・外す時機を過ぎたフィーチャートグル）を起票していれば、`filed` にその URL を並べる（#6683・#6710）。
     やり直す回数を使い切った一時的な失敗（停止理由 `transient`）は、失敗に `TRANSIENT` を立てる（#6622）。
     ほかのマシンか同じマシンの別のプロセスが版上げのロックを持っていて始めなかったものは、失敗でなく `BUSY`（`reason` に理由）にする（#6648）。"""
     try:
@@ -108,10 +108,13 @@ def ended_release(folder: Path) -> dict[str, Any]:
 
 
 def _debt_filed(release: Optional[Mapping[str, Any]]) -> dict[str, Any]:
-    """完了の版上げが起票した負債のリファクタリングの Issue の URL（`filed`）。負債を超えなかった・測れなかった版上げは起票しない。"""
-    if release is None or "debt" not in release or not release["debt"].get("issue"):
+    """完了の版上げが起票した負債の Issue の URL（`filed`）。負債を超えなかった・測れなかった版上げは起票しない。"""
+    if release is None or "debt" not in release:
         return {}
-    return {"filed": release["debt"]["issue"]}
+    debt = release["debt"]
+    urls = [debt.get("issue"), *(row["issue"] for row in debt["flags"])] if "flags" in debt else [debt.get("issue")]
+    found = [url for url in urls if url]
+    return {"filed": found} if found else {}
 
 
 def next_retry(retried: Optional[Mapping[str, Any]], reason: str, now: datetime) -> Optional[dict[str, Any]]:

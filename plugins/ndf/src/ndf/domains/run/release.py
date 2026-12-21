@@ -24,6 +24,7 @@
 前のバージョンのまとめの残りを移す（`release_checks`。#6453）。承認の材料には、まとめの残りの数（`confirmations`）を載せる。
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
+外す時機を過ぎたフィーチャートグルも数え、フラグごとに起票する（`flag_debt`。#6710）。
 
 承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
 ブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）ではフェーズによらず、`trunk` では承認が必要なリポジトリだけで待つ。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
@@ -53,7 +54,20 @@ from ndf.core import branch_strategy, places
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, version_decide, version_store
-from ndf.domains.run import debt, deploys, destination, gate, lock, on_github, release_checks, report, step_settings, trackers, transient
+from ndf.domains.run import (
+    debt,
+    deploys,
+    destination,
+    flag_debt,
+    gate,
+    lock,
+    on_github,
+    release_checks,
+    report,
+    step_settings,
+    trackers,
+    transient,
+)
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
@@ -179,7 +193,7 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
     run.keep_lock()
     _await_deploys(run, pull)
     run.keep_lock()
-    row = {**_released_row(run, version, pull, released), "debt": _check_debt(run, version, pull)}
+    row = {**_released_row(run, version, pull, released), "debt": {**_check_debt(run, version, pull), **_check_flags(run, version, pull)}}
     _sync_back(run)
     return row
 
@@ -595,13 +609,39 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
             commits = run.git.run("rev-list", "--count", f"{since}..{until}").strip()
             span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）までの {commits} コミット"
             text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
-            filed = trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
-            out["issue"] = _file_debt(run, filed, version, text, until)
+            out["issue"] = _file_debt(run, _tracker(run), version, text, until)
         # 巡回の測りがこの版上げのマージから続けて比べる（#6685）
         debt.write_measured(places.resolve("ndf-run", run.git.workdir()), until, debt.RELEASED, out["issue"])
         return out
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
         return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _check_flags(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
+    """`version` までに外す時機を過ぎたフィーチャートグルを数えて起票し、負債の結果に足す `flags` を返す。無ければ空（#6710）。
+
+    `_check_debt` が版上げのマージを取得した後に呼ぶ。負債を測れなくても数え、数えられなくても止めずに理由を `flags_error` に返す。"""
+    try:
+        flags = flag_debt.read_flags(run.git, pull.merge_sha, run.unit.dir)
+        if not flags:
+            return {}
+        tags = gather.RemoteTags(run.git, run.remote).names()
+        released = [v for v in (run.formats.version_of_tag(run.unit.name, t) for t in tags) if v is not None]
+        found = flag_debt.due_flags(flags, version, released)
+        rows = flag_debt.file_due(_tracker(run), found, version, _committed_at(run, pull.merge_sha))
+        return {"flags": rows} if rows else {}
+    except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
+        return {"flags_error": f"{type(exc).__name__}: {exc}"}
+
+
+def _tracker(run: _Run) -> trackers.Tracker:
+    """負債の Issue を起票する管理先。"""
+    return trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
+
+
+def _committed_at(run: _Run, commit: str) -> str:
+    """`commit` の時刻（ISO 8601）。"""
+    return run.git.run("show", "-s", "--format=%cI", commit).strip()
 
 
 def _file_debt(run: _Run, filed: trackers.Tracker, version: str, text: str, until: str) -> str:
@@ -610,7 +650,7 @@ def _file_debt(run: _Run, filed: trackers.Tracker, version: str, text: str, unti
     title = debt.TITLE.format(unit=run.unit.name, version=version)
     row = debt.latest_open(filed.open_rows(), run.unit.name)
     if row is None:
-        return filed.file(title, text, run.git.run("show", "-s", "--format=%cI", until).strip())
+        return filed.file(title, text, _committed_at(run, until))
     return debt.rewrite_open(filed, row, debt.Rewrite(title, text), debt.running_by_lock(run.git, run.remote))
 
 

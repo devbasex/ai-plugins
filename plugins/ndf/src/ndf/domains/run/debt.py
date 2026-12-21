@@ -80,9 +80,14 @@ def measured_label(title: str, unit: Optional[str] = None) -> Optional[str]:
     return None if patrolled is None else f"{patrolled['branch']} {patrolled['head']}"
 
 
+def only_issues(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Issue と PR の一覧 `rows` のうち、Issue だけ。"""
+    return [row for row in rows if "pull_request" not in row]
+
+
 def latest_open(rows: Iterable[Mapping[str, Any]], unit: Optional[str] = None) -> Optional[Mapping[str, Any]]:
     """開いている Issue と PR の一覧 `rows` のうち、負債のリファクタリングの Issue（`measured_label`）で番号の最も大きいもの。無ければ None。"""
-    found = [row for row in rows if "pull_request" not in row and measured_label(str(row["title"]), unit) is not None]
+    found = [row for row in only_issues(rows) if measured_label(str(row["title"]), unit) is not None]
     return max(found, key=lambda row: int(row["number"]), default=None)
 
 
