@@ -140,7 +140,7 @@ class MergeHub:
         return self.timeline
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        """キューの項目の読み取り（`github_queue.queue_items`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""
+        """キューの項目の読み取り（`github_queue.entry_nodes`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""
         self.calls.append("queue_items")
         if self.queue_read_fails:
             raise GitHubError("キューを読めない（偽の失敗）")

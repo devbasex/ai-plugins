@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import time
-from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Optional, Protocol
 from urllib.parse import quote
@@ -25,9 +24,7 @@ from ndf.adapters.github_merge import MergeExpect, MergeOutcome
 from ndf.adapters.github_pulls import (
     PER_PAGE,
     Pull,
-    previous_name,
     repository_of,
-    target_of,
     text_of,
 )
 
@@ -258,62 +255,6 @@ def entry_nodes(hub: GitHub, branch: str, pages: int, fields: str) -> tuple[list
     return nodes, False
 
 
-@dataclass(frozen=True)
-class QueueItem:
-    number: int
-    head: str
-    position: int
-    enqueued_at: str
-
-
-@dataclass(frozen=True)
-class QueueRead:
-    items: tuple[QueueItem, ...]  # 位置の昇順
-    complete: bool  # 全ページを読み切ったか
-
-
-@dataclass(frozen=True)
-class PullFiles:
-    head: str
-    base: str  # `<base.ref>@<base.sha>`
-    paths: frozenset[str]  # `filename` と `previous_filename` の両方
-    unknown_origin: bool  # 改名・複製で `previous_filename` が無い
-    complete: bool
-
-
-def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
-    """ブランチ `branch` のキューの項目を 100 件ずつ `pages` ページまで読む。キューが無ければ空で完全。
-
-    項目が読めない（`pullRequest` が null・必須の値が無い）なら `GitHubError`。位置が連続しない（ページの間で項目が抜け・
-    重なり・入れ替わった）ときと、`pages` で読み切れないときは不完全。"""
-    nodes, complete = entry_nodes(hub, branch, pages, "position enqueuedAt pullRequest { number headRefOid }")
-    items: list[QueueItem] = []
-    for node in nodes:
-        pr = node.get("pullRequest") if isinstance(node, dict) else None
-        if not isinstance(pr, dict) or not isinstance(pr.get("number"), int) or not isinstance(node.get("position"), int):
-            raise GitHubError(f"{hub.repo} のブランチ {branch} の merge queue の項目を読めない（pullRequest か position が無い）")
-        items.append(QueueItem(pr["number"], target_of(pr)[1], node["position"], text_of(node.get("enqueuedAt"))))
-    positions = [i.position for i in items]
-    numbers = [i.number for i in items]
-    if len(set(numbers)) != len(numbers):
-        complete = False  # ページの間に先頭へ足され、同じ PR が 2 回現れた
-    if any(b != a + 1 for a, b in zip(positions, positions[1:])):
-        complete = False  # ページの間で項目が抜け・重なり・入れ替わり、位置が連続しなくなった
-    return QueueRead(tuple(sorted(items, key=lambda i: i.position)), complete)
-
-
-def _pull_basis(pull: Any) -> Optional[tuple[str, str, Optional[int]]]:
-    """同じ差分を読んだ根拠（HEAD・マージ先の ref と SHA・変更ファイルの総数）。HEAD かマージ先を読めなければ None。"""
-    head, base = (pull.get("head"), pull.get("base")) if isinstance(pull, dict) else (None, None)
-    if not isinstance(head, dict) or not isinstance(base, dict):
-        return None
-    sha, ref, base_sha = text_of(head.get("sha")), text_of(base.get("ref")), text_of(base.get("sha"))
-    if not sha or not ref or not base_sha:
-        return None
-    total = pull.get("changed_files")
-    return sha, f"{ref}@{base_sha}", total if isinstance(total, int) else None
-
-
 def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
     """変更ファイルの行を `FILES_MAX` 件まで読む。"""
     rows: list[dict] = []
@@ -332,47 +273,3 @@ def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
 def pull_file_rows(hub: GitHub, number: int) -> list[dict]:
     """PR `number` の変更ファイルの行（`filename`・`status` を持つ。`FILES_MAX` 件まで）。"""
     return _read_file_rows(hub, f"/repos/{hub.repo}/pulls/{int(number)}")
-
-
-def _old_and_new_paths(rows: list[dict]) -> tuple[frozenset[str], bool]:
-    """行のパス（新旧）と、改名・複製なのに元のパスが無い行があるか。"""
-    paths: set[str] = set()
-    unknown = False
-    for row in rows:
-        paths.add(text_of(row.get("filename")))
-        before = previous_name(row)
-        if before:  # 空の元のパスは欠落として扱う
-            paths.add(before)
-        elif row.get("status") in ("renamed", "copied"):
-            unknown = True
-    return frozenset(paths), unknown
-
-
-def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
-    """PR `number` の変更ファイルのパス（新旧）。複数ページの読み取りの間に根拠が変われば `retries` 回まで読み直し、尽きたら不完全。"""
-    pull_path = f"/repos/{hub.repo}/pulls/{int(number)}"
-    last = PullFiles("", "", frozenset(), False, False)
-    for _ in range(retries + 1):
-        before = _pull_basis(hub.rest("GET", pull_path))
-        if before is None:
-            return last
-        total = before[2]
-        last = PullFiles(before[0], before[1], frozenset(), False, False)
-        if total is None:
-            continue  # 件数が取れるまでは PR 本体だけを読み直す
-        rows = _read_file_rows(hub, pull_path)
-        paths, unknown = _old_and_new_paths(rows)
-        last = PullFiles(before[0], before[1], paths, unknown, False)
-        if len(rows) >= FILES_MAX and total > FILES_MAX:
-            return last  # 3,000 件を超える（読み直しても増えない）
-        if len(rows) != total:
-            continue  # 件数が合わない。完全と判定できないので判定に使えない一覧のために PR を読まず読み直す
-        if _pull_basis(hub.rest("GET", pull_path)) != before:
-            continue  # 読む間に根拠が変わった
-        return PullFiles(before[0], before[1], paths, unknown, True)
-    return last
-
-
-def may_change(files: PullFiles, path: str) -> bool:
-    """`files` が `path` を変えうるか。不完全・改名元が分からない・新旧どちらかが `path` のとき真。"""
-    return not files.complete or files.unknown_origin or path in files.paths
