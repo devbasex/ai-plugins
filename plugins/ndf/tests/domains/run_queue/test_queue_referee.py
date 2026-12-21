@@ -274,3 +274,13 @@ def test_判断の回答が設計の承認の_decide_を決めても写さず_�
     assert errors == [] and decisions.DECIDED not in world.issues.bodies[123]
     (asked,) = decisions.asked(str(main)).values()
     assert asked["decide"]["condition"] == DESIGN
+
+
+# NOTE: 現状固定（#6707 のリファクタリングの前に settle_stuck の分岐を固定する）。
+def test_現状固定_止まった_Issue_に無い番号の捌きは理由を残して捌かず_捌けない処理は理由を残して数えない() -> None:
+    world = StuckWorld()
+    entry = _stuck_entry(1)
+    items = [_item(5, referee.RETRY), _item(1, referee.SPLIT, issues=None)]
+    errors = settle.settle_answer(world, MAIN, entry, {"answer": answer(stuck=items)}, [])  # type: ignore[arg-type]
+    assert errors == ["#5 は止まった Issue に無いので、止まりとして捌かない", "#1 の止まりを捌けない（split）: 分けた Issue が回答に無い"]
+    assert entry[shape.REFEREE_TRIES] == {} and entry["queue"] == [] and [s["issue"] for s in entry["stuck"]] == [1]
