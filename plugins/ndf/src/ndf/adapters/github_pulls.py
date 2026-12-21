@@ -395,16 +395,6 @@ def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
     return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
 
 
-# 1 つのファイルの本文を切り詰めの有無と合わせて読む選択（`object(expression:)` の後ろに置く。`whole_text` で取り出す）
-WHOLE_BLOB = "{ ... on Blob { oid text isTruncated } }"
-
-
-def whole_text(node: Any) -> Optional[str]:
-    """`WHOLE_BLOB` で読んだ応答の節点の本文。Blob でない・応答に無い・切り詰められた（`isTruncated`）本文は None。"""
-    text = node.get("text") if isinstance(node, dict) and node.get("isTruncated") is False else None
-    return text if isinstance(text, str) else None
-
-
 def blob_text(node: Any) -> Optional[str]:
     """`files_at_selections` の 1 つのコミットの節点から本文。コミットが無い・ファイルが無い・Blob でないなら None。"""
     found = node.get("file") if isinstance(node, dict) else None

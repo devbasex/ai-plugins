@@ -128,28 +128,16 @@ class MergeHub:
     # PR のマージの時刻
     merged_at: dict[int, str] = field(default_factory=dict)
     files_read_fails: bool = False
-    # blob の oid → 本文（`github_rules.blob_text_by_oid`。無い oid は `files` の同じ oid の本文）と、読み取りを失敗させるか
-    blobs: dict[str, Optional[str]] = field(default_factory=dict)
-    blob_read_fails: bool = False
 
     def compare_commits(self, base: str, head: str) -> list[dict]:
         self.calls.append("compare_commits")
         return list(self.commits_of.get(head, []))
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        if query == github_rules.BLOB_TEXT_QUERY:
-            return self._blob(str((variables or {})["oid"]))
         self.calls.append("timeline")
         if self.timeline is None:
             raise GitHubError("タイムラインを読めない（偽の失敗）")
         return self.timeline
-
-    def _blob(self, oid: str) -> dict[str, Any]:
-        self.calls.append("approved_blob")
-        if self.blob_read_fails:
-            raise GitHubError("blob を読めない（偽の失敗）")
-        text = self.blobs.get(oid) or next((t for t, held in self.files.values() if held == oid), None)
-        return {"object": None if text is None else {"oid": oid, "text": text, "isTruncated": False}}
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         """キューの項目の読み取り（`github_queue.queue_items`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""
