@@ -16,6 +16,7 @@
     ndf relay answer <名前> --tool-use-id <ID> --line <1 行> [--require-cache]   # 開いている質問へ回答の 1 行を渡す（#4304・#5151）
     ndf relay answer <名前> --tool-use-id <ID> --withdraw <試行の ID>           # 結果が未確定の回答の要求を取り下げる（#5151）
     ndf relay handoff <名前> | --all --wait <秒> | --progress     # 会話を切り替えずに引継ぎ文書を書かせて待つ（#6609）
+    ndf relay handoff <名前> --switch --hold --wait <秒>          # 引継ぎの後に会話を切り替え、人の入力まで待たせる（#6850）
 
 サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS`・`cli_handoff` の `HELP` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
 """

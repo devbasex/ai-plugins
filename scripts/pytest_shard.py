@@ -6,7 +6,8 @@
 
 `files` は収集した項目の id（`<ファイル>::<名前>`）を標準入力から読み、そのジョブが受け持つファイルを 1 行ずつ出す。
 重さは `--seconds` の実測秒（無いファイルは中央値）、指定が無ければファイルの項目数で数える。
-値が古くても割り当ては成り立ち、偏りが戻るだけである。偏ってきたら `seconds` を打ち直す。
+値が古くても割り当ては成り立ち、偏りが戻るだけである。偏りは main の全体の検査（scripts/ci_test_durations.py の `trend`）が
+見て Issue で知らせるので、そこに書かれた手順で `seconds` を打ち直す。
 
 `seconds` は成果物の名前で根（`pytest-junit-<番号>`）と NDF（`pytest-ndf-junit-<番号>`）の XML を見分け、
 どちらもリポジトリのルートから見たパスをキーにする。
@@ -198,6 +199,11 @@ def _junit_seconds(junit: Path) -> Counter[str] | None:
             if rel:
                 seconds[rel] += float(case.get("time") or 0)
     return seconds
+
+
+def unlisted_files(junit: Path) -> list[str]:
+    """`junit` の下の JUnit XML にあって、実測秒の表に無いテストのファイル。"""
+    return sorted(set(_junit_seconds(junit) or ()) - set(read_seconds(SECONDS)))
 
 
 def _seconds(a: argparse.Namespace) -> int:

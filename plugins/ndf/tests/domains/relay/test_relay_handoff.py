@@ -1,4 +1,4 @@
-"""会話を切り替えずに引継ぎ文書を書かせ、終わりを待つ口（`ndf relay handoff`。#6609）。
+"""引継ぎ文書を書かせ、終わりを待つ口（`ndf relay handoff`。#6609・切り替えて人の入力まで待たせる `--switch --hold` は #6850）。
 
 ラッパーの側（区切りで同じ会話へ入力する）は見回りの `patrol` で、待つ側（頼む・進み・結果）は `ndf relay handoff` を打って確かめる。
 待つ側の時計と眠りは偽物に替え、眠るたびに「ラッパーと会話」の代わりの手を進める（本物の時間を待たない）。
@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from datetime import datetime, timezone
@@ -14,8 +15,11 @@ from typing import Callable, Optional
 
 import pytest
 from ndf import identity
+from ndf.adapters import cli_floor
 from ndf.checks import spec_model
-from ndf.domains.relay import cli, cli_handoff, handoff_ask, hub, registry, wrapper
+from ndf.domains.hooks import main as hook_main
+from ndf.domains.hooks import queue_watch, rewake
+from ndf.domains.relay import cli, cli_handoff, handoff_ask, hub, queue_window, registry, signals, wrapper, wrapper_launch
 
 NOW = 1_795_000_000.0
 WAIT = 120.0
@@ -119,6 +123,140 @@ def test_an_open_question_or_a_past_deadline_is_not_a_break(ready):
     assert not _typed(p)
 
 
+# --- ラッパー: 引継ぎの後に会話を切り替え、人の入力まで待つ（#6850） ---
+
+
+@pytest.fixture
+def holding(tmp_path, monkeypatch, patrol):
+    """計画の窓口の会話が `--switch --hold` の頼みを受けて引継ぎ文書を書き、応答を終えた所（まだ切り替えていない）。"""
+    monkeypatch.setattr(cli_floor, "resolve", lambda argv0, env=None, cwd=None: "/opt/claude/2.1.346/claude")
+    monkeypatch.setattr(wrapper_launch, "recorded_version", lambda exe, env, cwd: "2.1.346")  # 計画の見張りの登録を渡す
+    p = patrol(record=False)
+    p.w.wall = wrapper.WallClock(now=lambda: NOW)
+    p.sec.input_at = NOW - 60
+    p.folder = queue_window.folder_of(p.w.s.state_dir)
+    p.folder.mkdir(parents=True)
+    queue_window.claim(p.folder, p.sec.session_id, tmp_path, 5)
+    monkeypatch.setattr(queue_watch, "queue_folder", lambda: p.folder)
+    p.busy(0)
+    transcript = p.w._transcript(p.sec)
+    _append(transcript, _reply(NOW - 30))
+    handoff_ask.ask_conversation(p.w.dir, "a1", NOW, NOW + WAIT, hold=True)
+    p.look()
+    assert _typed(p)
+    p.doc = _repo(tmp_path) / "org.md"
+    _write_doc(transcript, p.doc, NOW + 1)
+    p.end_reply = lambda: _append(transcript, _reply(NOW + 2))
+    return p
+
+
+def _wait_of_plan(monkeypatch) -> list[list[str]]:
+    """計画の出来事がもう起きている `ndf supervisor --wait` の代わり。張られた引数を残す。"""
+    argvs: list[list[str]] = []
+
+    class Wait:
+        def communicate(self, timeout=None):
+            return json.dumps({"summary": "人に問う: #1", "metrics": {"last_seq": 7}}), None
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(queue_watch, "_open_wait", lambda argv, cwd: argvs.append(argv) or Wait())
+    return argvs
+
+
+def _stop_hook(p, env: dict, session: str) -> int:
+    """会話 `session` の Stop の起床の hook（2 なら会話を起床させる）。"""
+    payload = {"session_id": session, "transcript_path": str(p.w._transcript(p.sec)), "background_tasks": []}
+    return rewake.run([], io.StringIO(json.dumps(payload)), io.StringIO(), env)
+
+
+def _prompt_hook(p, monkeypatch, tmp_path, text: str) -> str:
+    """人の文 `text` が届いたときの UserPromptSubmit の hook が、会話へ足す文（無ければ空）。"""
+    for key, value in p.spawn.calls[-1][1].items():
+        monkeypatch.setenv(key, value)
+    sid = p.sec.session_id
+    payload = {"session_id": sid, "cwd": str(tmp_path), "hook_event_name": "UserPromptSubmit", "prompt": text}
+    out = io.StringIO()
+    assert hook_main.run_entry(["entry.py", "claude", "UserPromptSubmit"], io.StringIO(json.dumps(payload)), out) == 0
+    got = json.loads(out.getvalue()) if out.getvalue().strip() else {}
+    assert got.get("decision") != "block"  # 人の文は止めずにそのまま会話へ入る
+    return got.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+
+def test_hold_switches_after_the_document_and_the_new_conversation_stays_silent(holding, monkeypatch):
+    p = holding
+    old, old_env, spawned = p.sec.session_id, p.spawn.calls[-1][1], len(p.spawn.calls)
+    p.look()
+    assert p.sec.session_id == old  # 文書を書いても、応答の途中では切り替えない
+    p.end_reply()
+    p.busy(1)
+    p.look()
+    assert p.sec.session_id == old  # バックグラウンドの作業が残る間は切り替えない
+    p.busy(0)
+    p.look()
+    argv = p.spawn.calls[-1][0]
+    new = p.sec.session_id
+    assert len(p.spawn.calls) == spawned + 1 and new != old
+    assert argv[1:3] == ["--session-id", new] and argv[-2:] == ["--model", "x"]  # 最初の入力を渡さない
+    assert signals.held_doc(p.w.dir) == str(p.doc.resolve())
+    # 待つ間に計画の出来事が起きても、前の会話の見張りは起床させず、新しい会話は入力を受けない
+    waits = _wait_of_plan(monkeypatch)
+    assert _stop_hook(p, old_env, old) == 0 and waits == []
+    p.tokens = 900_000  # ふつうなら引継ぎを頼む文脈の量・起動し直す止まりの秒でも、待つ会話へは何もしない
+    for _ in range(3):
+        assert p.later(2000.0).kind == "hold"
+    assert len(p.spawn.calls) == spawned + 1 and p.sec.child.written == [] and p.state()[0] == "waiting"
+
+
+def test_a_held_child_that_crashed_is_started_again_without_input(holding):
+    p = holding
+    p.end_reply()
+    p.look()
+    held = p.sec.session_id
+    p.sec.child.alive, p.sec.child.exitstatus = False, 1
+    p.look()
+    argv = p.spawn.calls[-1][0]
+    assert argv[1:3] == ["--session-id", held] and argv[-2:] == ["--model", "x"]
+    assert p.look().kind == "hold"
+
+
+def test_the_first_human_text_continues_from_the_document_and_the_watch_returns(holding, monkeypatch, tmp_path):
+    p = holding
+    p.end_reply()
+    p.look()
+    waits = _wait_of_plan(monkeypatch)
+    # 人の文は端末からそのまま子へ渡り、hook が続ける引継ぎ文書を添える
+    read_fd, write_fd = os.pipe()
+    p.w.stdin_fd = read_fd
+    os.write(write_fd, "続きを頼む\r".encode())
+    p.look()
+    p.w.stdin_fd = None
+    os.close(read_fd)
+    os.close(write_fd)
+    assert p.sec.child.written == ["続きを頼む\r".encode()]
+    assert str(p.doc.resolve()) in _prompt_hook(p, monkeypatch, tmp_path, "続きを頼む")
+    assert str(p.doc.resolve()) not in _prompt_hook(p, monkeypatch, tmp_path, "次")  # 渡すのは最初の 1 回だけ
+    assert p.look().kind == "active" and p.state()[0] == "running"
+    # 待つ側が頼みを消さずに落ちていても、応答を終えた会話をもう一度切り替えない
+    spawned = len(p.spawn.calls)
+    p.busy(0)
+    _append(p.w._transcript(p.sec), _reply(NOW + 60))
+    assert p.look().kind == "active" and len(p.spawn.calls) == spawned
+    # 応答して止まると、窓口を引き継いだ会話に、前の会話の続きの番号から見張りが付く
+    assert _stop_hook(p, p.spawn.calls[-1][1], p.sec.session_id) == 2
+    assert waits[0][1:] == ["supervisor", "--wait", "--after", "5"]
+
+
+def test_a_request_given_up_by_the_waiter_does_not_switch(holding):
+    p = holding
+    handoff_ask.drop_request(p.w.dir, "a1")
+    p.end_reply()
+    spawned = len(p.spawn.calls)
+    p.look()
+    assert len(p.spawn.calls) == spawned and signals.held_doc(p.w.dir) is None
+
+
 # --- 済んだかの判定: 返事の文でなく文書の更新で決める ---
 
 
@@ -184,7 +322,7 @@ class World:
         transcript = self.tmp / f"{name}.jsonl"
         _append(transcript, _reply(NOW - 30))
         # 既定は引継ぎの頼みを受けるラッパー（`state` で状態を替えると古いラッパーになる）
-        base = {"name": name, "state": "running", "cwd": str(self.repo), "transcript": str(transcript), "handoff_features": ["ask"]}
+        base = {"name": name, "state": "running", "cwd": str(self.repo), "transcript": str(transcript), "handoff_features": ["ask", "hold"]}
         registry.write_state(directory, base if state is None else {**base, **state})
         hub_dir = hub.hub_dir(self.state_dir)
         entries = registry.read_registry(hub_dir)
@@ -297,6 +435,54 @@ def test_a_named_old_wrapper_returns_without_waiting(world, capsys, last_result)
 
 def test_the_wrapper_state_names_the_handoff_features(ready):
     assert handoff_ask.accepts(registry.read_state(ready.w.dir))
+
+
+HOLD_ARGS = ["--switch", "--hold", "--wait"]
+
+
+def test_hold_is_done_only_when_the_new_conversation_waits(world, capsys, last_result):
+    write = world.writes("org.md")
+
+    def act(directory: Path, transcript: Path) -> None:
+        got = handoff_ask.read_request(directory)
+        if (world.folder / "org.md").exists():  # 文書の後にラッパーが切り替えて待たせる
+            signals.replace_json(directory / signals.HOLD_FILE, {"doc": str(world.folder / "org.md")})
+        elif got is not None and got["hold"]:
+            write(directory, transcript)
+
+    world.wrapper("org", act)
+    for _ in range(2):  # 待っている会話へもう一度実行しても、同じ結果をすぐに返す
+        assert cli.main(["handoff", "org", *HOLD_ARGS, str(WAIT)]) == 0
+        got = last_result(capsys.readouterr().out)
+        row, at = got["items"][0], world.now
+        assert (row["done"], row["handoff"], row["reason"]) == (True, str(world.folder / "org.md"), None)
+        assert list(spec_model.result_validator("relay").iter_errors(got)) == []
+    assert at == world.now < NOW + WAIT
+
+
+def test_hold_returns_at_the_deadline_and_tells_how_it_ended(world, capsys, last_result):
+    world.wrapper("stuck", silent)
+    world.wrapper("written", world.writes("written.md"))
+    world.wrapper("old", silent, state={"version": "12.4.48", "handoff_features": ["ask"]})
+    rows = {}
+    for name in ("stuck", "written", "old"):
+        before = world.now
+        assert cli.main(["handoff", name, *HOLD_ARGS, "5"]) != 0
+        got = last_result(capsys.readouterr().out)
+        assert got["cause"]["kind"] == "incomplete" and world.now <= before + 6
+        assert not (registry.wrapper_dir(world.state_dir, name) / handoff_ask.REQUEST_FILE).exists()
+        rows[name] = got["items"][0]
+    assert not any(r["done"] for r in rows.values())
+    assert (rows["stuck"]["reason"], rows["stuck"]["handoff"]) == (handoff_ask.NO_BREAK.format(wait=5.0), None)
+    assert rows["written"]["reason"] == handoff_ask.NOT_SWITCHED.format(wait=5.0)
+    assert rows["written"]["handoff"] == str((world.folder / "written.md").resolve())  # 直した文書は残る
+    assert rows["old"]["reason"] == handoff_ask.OLD_WRAPPER.format(version="12.4.48")
+
+
+@pytest.mark.parametrize("args", [["org", "--switch"], ["org", "--hold"], ["--all", "--switch", "--hold"]])
+def test_switch_and_hold_go_together_with_a_name(world, capsys, last_result, args):
+    assert cli.main(["handoff", *args, "--wait", "5"]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
 
 
 def test_progress_and_results_match_the_schema(world, capsys, last_result):

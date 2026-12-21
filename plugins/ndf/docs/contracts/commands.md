@@ -286,7 +286,7 @@
 | `ndf relay context report` | `--work`（string・任意）: 集計する作業の識別子<br>`--all`（boolean・任意）: 記録にあるすべての作業を集計する<br>`--since`（string・任意）: この日（YYYY-MM-DD）以降の判定の行だけを読む<br>`--from`（string・任意）: この時刻（ISO 8601）からの呼び出しと行だけを数える<br>`--until`（string・任意）: この時刻（ISO 8601）までの呼び出しと行だけを数える |
 | `ndf relay context resolve` | 引数を受けない |
 | `ndf relay decide` | 引数を受けない |
-| `ndf relay handoff` | `name`（string・任意・位置）: 頼む名前つきのラッパー<br>`--all`（boolean・任意）: 動いているすべての名前つきのラッパーへ頼む<br>`--progress`（boolean・任意）: 待っている間の進みを会話ごとに読む（頼まない）<br>`--wait`（number・任意）: 会話ごとに待つ上限の秒（--progress のほかは必須） |
+| `ndf relay handoff` | `name`（string・任意・位置）: 頼む名前つきのラッパー<br>`--all`（boolean・任意）: 動いているすべての名前つきのラッパーへ頼む<br>`--progress`（boolean・任意）: 待っている間の進みを会話ごとに読む（頼まない）<br>`--switch`（boolean・任意）: 引継ぎの後に会話を新しいものへ切り替える（--hold と一緒に、名前を渡して付ける）<br>`--hold`（boolean・任意）: 切り替えた新しい会話を、人の入力まで動かさずに待たせる（--switch と一緒に付ける）<br>`--wait`（number・任意）: 会話ごとに待つ上限の秒（--progress のほかは必須） |
 | `ndf relay ls` | `--activity`（boolean・任意）: 動いている行に conductor の活動（turn_done・moved・background）も載せる |
 | `ndf relay mark` | `session_id`（string・必須・位置） |
 | `ndf relay notice` | 引数を受けない |

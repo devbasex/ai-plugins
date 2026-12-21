@@ -832,7 +832,7 @@ ANSWER = ["answer", "lane-1", "--tool-use-id", "Q", "--line", "回答: 青"]
 
 
 def _no_wait(monkeypatch) -> None:
-    monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if key == "answer_seconds" else real(name, key))
+    monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if name == "relay.answer" else real(name, key))
 
 
 def test_answer_line_starting_with_a_dash_is_refused_without_writing(answering, capsys, last_result):

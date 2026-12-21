@@ -93,6 +93,16 @@ def test_report_lists_score_cost_time_and_failure_kinds_per_form(tmp_path, capsy
     assert dict(zip(pb.FAILURES, cells))["stopped"] == "2"
 
 
+def test_leaked_problems_are_counted_as_a_kind_but_not_scored(tmp_path, capsys):
+    rows = [_row("single", True, 1.0), _row("single", False, 9.0, failure="leak"), _row("light", False, 2.0, failure="leak")]
+    pb.main(["report", "--results", str(_write(tmp_path / "r.jsonl", rows))])
+    out = capsys.readouterr().out.splitlines()
+
+    assert any(line.startswith(f"| {pb.FORMS['single']} | 1 | 1 | 100% |") for line in out)
+    assert any(line.startswith(f"| {pb.FORMS['light']} | 0 | 0 |") for line in out)
+    assert [line.rstrip(" |")[-1] for line in out[-2:]] == ["1", "1"]
+
+
 def test_wilson_interval_is_wider_with_fewer_problems():
     small = pb.wilson(3, 5)
     large = pb.wilson(60, 100)

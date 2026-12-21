@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -96,6 +97,21 @@ def test_only_a_failed_scheduled_run_is_reported():
     assert job["permissions"]["issues"] == "write"
 
 
+def reporter(monkeypatch, listed: list[dict]):
+    """`runtime-smoke-latest.py` と、`gh` の偽物が受けた呼び出し（引数・標準入力）。開いている課題は `listed`。"""
+    spec = importlib.util.spec_from_file_location("runtime_smoke_latest_checks", REPO / "scripts" / "runtime-smoke-latest.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    calls: list[tuple[list[str], str]] = []
+
+    def gh(args, stdin=None):
+        calls.append((args, stdin))
+        return json.dumps(listed)
+
+    monkeypatch.setattr(mod, "run_gh", gh)
+    return mod, calls
+
+
 @pytest.mark.parametrize("listed", [[], [{"number": 5}]], ids=["create", "comment"])
 def test_failed_run_opens_one_issue_shared_with_ndf_supervisor(monkeypatch, listed):
     """ワークフローの渡す題で打つ。題は `ndf supervisor` が同じ失敗で起票するものと同じで、開いた Issue があればコメントにする。"""
@@ -104,16 +120,7 @@ def test_failed_run_opens_one_issue_shared_with_ndf_supervisor(monkeypatch, list
     observe = (REPO / "plugins/ndf/src/ndf/domains/queue/observe.py").read_text(encoding="utf-8")
     assert title.replace("main", "{red['branch']}") in observe
 
-    spec = importlib.util.spec_from_file_location("runtime_smoke_latest_checks", REPO / "scripts" / "runtime-smoke-latest.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    calls: list[tuple[list[str], str]] = []
-
-    def gh(args, stdin=None):
-        calls.append((args, stdin))
-        return json.dumps([{**i, "title": title} for i in listed])
-
-    monkeypatch.setattr(mod, "run_gh", gh)
+    mod, calls = reporter(monkeypatch, [{**i, "title": title} for i in listed])
     results = {"python-tests": {"result": "failure"}, "lint": {"result": "success"}, "script-structure": {"result": "cancelled"}}
     argv = ["report-checks", "--title", title, "--run-url", "https://example.invalid/1", "--sha", "abc", "--results", json.dumps(results)]
     assert mod.main([*argv, "--repo", "o/r"]) == 0
@@ -125,3 +132,23 @@ def test_failed_run_opens_one_issue_shared_with_ndf_supervisor(monkeypatch, list
 def test_test_durations_are_measured_in_the_scheduled_run():
     condition = load("pytest.yml")["jobs"]["pytest-duration"]["if"]
     assert "'schedule'" in condition and "refs/heads/main" in condition and "'push'" not in condition
+
+
+def test_shard_skew_reaches_the_report_job_and_opens_an_issue(monkeypatch):
+    """`trend` の出力 `skew` が、ジョブ・呼ばれたワークフローの出力を通って起票のジョブへ届く（#6859）。"""
+    called = load("pytest.yml")
+    duration = called["jobs"]["pytest-duration"]
+    assert duration["outputs"]["skew"] == "${{ steps.trend.outputs.skew }}"
+    assert "ci_test_durations.py trend" in next(s for s in duration["steps"] if s.get("id") == "trend")["run"]
+    assert called["on"]["workflow_call"]["outputs"]["skew"]["value"] == "${{ jobs.pytest-duration.outputs.skew }}"
+    job = MAIN["jobs"]["report"]
+    [step] = [s for s in job["steps"] if "report-skew" in s.get("run", "")]
+    assert step["if"] == "needs.python-tests.outputs.skew != ''" and step["if"] in job["if"]
+    assert "'failure'" in job["steps"][-1]["if"]  # 偏りだけの回に、検査が落ちた Issue を作らない
+    assert step["env"]["SKEW"] == "${{ needs.python-tests.outputs.skew }}"
+
+    mod, calls = reporter(monkeypatch, [])
+    argv = shlex.split(step["run"].replace("${{ github.run_id }}", "42").replace("$SKEW", "シャード 5 が重い"))
+    assert mod.main([*argv[2:], "--repo", "o/r"]) == 0
+    [(args, body)] = calls[1:]
+    assert args[:2] == ["issue", "create"] and "シャード 5 が重い" in body and "gh run download 42 " in body

@@ -208,6 +208,20 @@
       "fail_closed": false
     },
     {
+      "name": "relay-hold",
+      "summary": "ndf relay handoff --switch --hold で切り替え、人の入力を待っていた会話の最初の UserPromptSubmit で、続ける引継ぎ文書を会話へ渡して待ちを終える（#6850）",
+      "module": "ndf.domains.hooks.guards.relay_hold",
+      "events": ["UserPromptSubmit"],
+      "tools": [],
+      "order": 68,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "ask-unread",
       "summary": "会話を再開した SessionStart と、Stop・UserPromptSubmit で、まだ受け取っていない ndf ask の回答を会話へ渡し、受け取ったマーカーを付けて 2 回渡さない。Stop は変更要求で渡し、変更要求の上限の後は受け取らない（#6001・#6451）",
       "module": "ndf.domains.hooks.guards.ask_unread",

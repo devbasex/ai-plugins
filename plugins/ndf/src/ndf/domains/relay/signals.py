@@ -11,6 +11,7 @@
 | `busy-<起動の ID>.json` | 子の会話の hook（SessionStart・PreToolUse の `relay-busy` と Stop の `relay-marker`） | その起動のバックグラウンドの作業の件数。ラッパーは書かず、ほかの起動のものを消すだけである（#4049） |
 | `keep-<会話の ID>.json` | 起床の hook（Stop のバックグラウンド）と UserPromptSubmit の guard（`turn`） | 会話ごとのキャッシュの起床の状態（世代・待ち・起床のフラグ）。子を止める排他の中で書く（#4068） |
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
+| `handoff-hold.json` | 中継のラッパー | 人の入力まで待つ会話の引継ぎ文書（`doc`）。人の最初の文を受けた UserPromptSubmit の guard（`relay-hold`）が消す（#6850） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
 | `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
 | `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの SSOT。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す。取り下げの記録だけは、次の試行の要求を書くときに消す（#5151） |
@@ -47,6 +48,7 @@ QUESTION_FILE = "question.json"
 LAUNCH_FILE = "launch.json"
 LAUNCH_ENV = "NDF_RELAY_LAUNCH"
 ACTIVITY_FILE = "activity.json"
+HOLD_FILE = "handoff-hold.json"
 # 開いている質問への回答の 1 行（`ndf relay answer` が書き、ラッパーが読む）と、その結果（ラッパーが書く。#4304）
 ANSWER_FILE = "answer.json"
 ANSWER_RESULT_FILE = "answer-result.json"
@@ -520,6 +522,12 @@ def read_or_empty(path: Path) -> dict[str, Any]:
     except (SignalError, OSError, UnicodeDecodeError):  # 壊れた記録は空から数え直す
         got = None
     return {} if got is None else got
+
+
+def held_doc(directory: Path) -> Optional[str]:
+    """人の入力まで待つ会話が続ける引継ぎ文書（`handoff-hold.json`）。待っていなければ None（#6850）。"""
+    doc = read_or_empty(directory / HOLD_FILE).get("doc")
+    return doc if isinstance(doc, str) else None
 
 
 def drop(directory: Path, name: str) -> None:

@@ -1,17 +1,19 @@
-"""会話を切り替えずに引継ぎ文書を書かせる頼みと、済んだかの判定（`ndf relay handoff`。#6609）。
+"""引継ぎ文書を書かせる頼みと、済んだかの判定（`ndf relay handoff`。#6609・#6850）。
 
 nd-factory がセッションのコンテナを止める前に、動いている会話へ引継ぎ文書を今の状態に直させ、終わりを待つための口である。
-会話は切り替えず、止めもしない。ファイルはラッパーの保存先に置く。
+会話は切り替えず、止めもしない。`--switch --hold` の頼みだけは、書いた後にラッパーが会話を新しいものに切り替え、
+新しい会話は人の入力まで待つ（#6850）。ファイルはラッパーの保存先に置く。
 
 | ファイル | 書き手 | 中身 |
 | --- | --- | --- |
-| `handoff.json` | `ndf relay handoff` | 頼みの試行の ID（`attempt`）・頼んだ時刻（`requested_at`）・期限（`until`。どちらも UNIX 秒）。待ちを終えるときに消す |
+| `handoff.json` | `ndf relay handoff` | 頼みの試行の ID（`attempt`）・頼んだ時刻（`requested_at`）・期限（`until`。どちらも UNIX 秒）・切り替えて待たせるか（`hold`）。待ちを終えるときに消す |
 | `handoff-asked.json` | 中継のラッパー | 子へ頼む 1 行を入力した試行の ID と時刻（`asked`。UNIX 秒） |
 
-頼みを受けるラッパーは、状態（`wrapper.json`）に対応の項目（`handoff_features` に `ask`）を出す。対応の項目の無い古いラッパーには頼みを書かない（#6674）。
+頼みを受けるラッパーは、状態（`wrapper.json`）に対応の項目（`handoff_features` に `ask`。`--switch --hold` を受けるなら `hold` も）を出す。対応の項目の無い古いラッパーには頼みを書かない（#6674）。
 ラッパーは、子が応答を終えて入力を待つ区切り（`wrapper_handoff`）で、期限の前の頼みだけを同じ会話へ入力する。応答の途中には入力しない。
 済んだかは会話の返事の文でなく、頼んだ後の会話の記録に Write・Edit で書いた先がメインディレクトリの引継ぎ文書で、
 そのファイルの更新の時刻が頼んだ時刻より後であることで決める（`written_doc`）。
+`--switch --hold` の頼みは、新しい会話が人の入力を待っていること（`signals.HOLD_FILE`）で済んだとする。
 """
 
 from __future__ import annotations
@@ -30,10 +32,10 @@ REQUEST_FILE = "handoff.json"
 ASKED_FILE = "handoff-asked.json"
 # ラッパーが引継ぎの頼みについて対応する項目（`wrapper.json` の `handoff_features`。無い状態のファイルは頼みを受けられない古いラッパー。#6674）
 FEATURES_KEY = "handoff_features"
-ASK = "ask"
-FEATURES = (ASK,)
-# 進みの状態: 区切りを待つ・頼んだ（文書の更新を待つ）・済んだ・済まなかった
-WAITING, ASKED, DONE, NOT_DONE = "waiting", "asked", "done", "not_done"
+ASK, HOLD = "ask", "hold"
+FEATURES = (ASK, HOLD)
+# 進みの状態: 区切りを待つ・頼んだ（文書の更新を待つ）・文書を直した（会話の切り替えを待つ）・済んだ・済まなかった
+WAITING, ASKED, WRITTEN, DONE, NOT_DONE = "waiting", "asked", "written", "done", "not_done"
 # 会話へ入力する 1 行。会話を切り替えないよう、次のセグメントのブロックを出させない
 PROMPT = (
     "セッションを止める前の支度として、会話は続けたまま、"
@@ -48,12 +50,15 @@ NOT_RUNNING = "ラッパーが動いていない"
 OLD_WRAPPER = "ラッパーのバージョンが古く、頼みを受けられない（{version}）"
 NO_BREAK = "上限 {wait:g} 秒までに応答の区切りが来ず、頼めなかった"
 NOT_WRITTEN = "頼んだが、上限 {wait:g} 秒までに引継ぎ文書が更新されなかった"
+NOT_SWITCHED = (
+    "引継ぎ文書は直したが、上限 {wait:g} 秒までに新しい会話へ切り替わらなかった（切り替えの途中なら、この後に新しい会話が待ち始める）"
+)
 
 
-def accepts(wrapper_state: Optional[Mapping[str, Any]]) -> bool:
-    """ラッパーの状態 `wrapper_state` が引継ぎの頼みを受けると出しているか。状態が無い・形が違えば受けないとして読む。"""
+def accepts(wrapper_state: Optional[Mapping[str, Any]], feature: str = ASK) -> bool:
+    """ラッパーの状態 `wrapper_state` が引継ぎの頼み（`feature` は `ASK` か `HOLD`）を受けると出しているか。状態が無い・形が違えば受けないとして読む。"""
     got = wrapper_state.get(FEATURES_KEY) if wrapper_state is not None else None
-    return isinstance(got, list) and ASK in got
+    return isinstance(got, list) and feature in got
 
 
 def old_wrapper(wrapper_state: Optional[Mapping[str, Any]]) -> str:
@@ -62,9 +67,10 @@ def old_wrapper(wrapper_state: Optional[Mapping[str, Any]]) -> str:
     return OLD_WRAPPER.format(version=version if isinstance(version, str) and version else "バージョンは不明")
 
 
-def ask_conversation(directory: Path, attempt: str, requested_at: float, deadline: float) -> None:
-    """頼みを書く（同じラッパーの前の頼みは置き換える）。時刻はどれも UNIX 秒。"""
-    signals.replace_json(directory / REQUEST_FILE, {"attempt": attempt, "requested_at": requested_at, "until": deadline})
+def ask_conversation(directory: Path, attempt: str, requested_at: float, deadline: float, hold: bool = False) -> None:
+    """頼みを書く（同じラッパーの前の頼みは置き換える）。時刻はどれも UNIX 秒。`hold` なら会話を切り替えて人の入力まで待たせる。"""
+    row = {"attempt": attempt, "requested_at": requested_at, "until": deadline, "hold": hold}
+    signals.replace_json(directory / REQUEST_FILE, row)
 
 
 def read_request(directory: Path) -> Optional[dict[str, Any]]:
@@ -74,10 +80,10 @@ def read_request(directory: Path) -> Optional[dict[str, Any]]:
     return got if ok else None
 
 
-def open_request(directory: Path, now: float) -> Optional[str]:
-    """期限（UNIX 秒）が `now` より後の頼みの試行の ID。頼みが無いか、待つ側が諦めた後なら None。"""
+def open_request(directory: Path, now: float) -> Optional[dict[str, Any]]:
+    """期限（UNIX 秒）が `now` より後の頼み。頼みが無いか、待つ側が諦めた後なら None。"""
     got = read_request(directory)
-    return got["attempt"] if got is not None and now < got["until"] else None
+    return got if got is not None and now < got["until"] else None
 
 
 def drop_request(directory: Path, attempt: str) -> None:
@@ -141,7 +147,12 @@ def item(
 def progress(
     name: str, role: Optional[str], directory: Path, request: Mapping[str, Any], wrapper_state: Optional[Mapping[str, Any]], size: int
 ) -> dict[str, Any]:
-    """頼み `request` の今の進み（区切りを待つ・頼んだ・済んだ）。期限は見ない（済まなかったと決めるのは待つ側）。"""
+    """頼み `request` の今の進み（区切りを待つ・頼んだ・文書を直した・済んだ）。期限は見ない（済まなかったと決めるのは待つ側）。"""
+    hold = request.get("hold") is True
+    held = signals.held_doc(directory) if hold else None
+    if held is not None:  # 新しい会話が人の入力を待っている（前の頼みで待っている会話へもう一度頼んでも同じ結果）
+        mtime = _mtime(held)
+        return item(name, role, DONE, doc=None if mtime is None else (held, mtime))
     at = asked_at(directory, request["attempt"])
     if at is None:
         return item(name, role, WAITING)
@@ -149,12 +160,13 @@ def progress(
         return item(name, role, ASKED)
     path, cwd = wrapper_state.get("transcript"), wrapper_state.get("cwd")
     doc = written_doc(path, cwd, at, size) if isinstance(path, str) and isinstance(cwd, str) else None
-    return item(name, role, DONE, doc=doc) if doc else item(name, role, ASKED)
+    return item(name, role, WRITTEN if hold else DONE, doc=doc) if doc else item(name, role, ASKED)
 
 
 def past_deadline(row: Mapping[str, Any], wait: float) -> dict[str, Any]:
     """期限を過ぎた進み `row` を、済まなかった項目に直す。済んだ項目はそのまま。"""
     if row["done"]:
         return dict(row)
-    why = NO_BREAK if row["state"] == WAITING else NOT_WRITTEN
-    return item(row["name"], row["role"], NOT_DONE, why.format(wait=wait))
+    why = {WAITING: NO_BREAK, ASKED: NOT_WRITTEN, WRITTEN: NOT_SWITCHED}[row["state"]]
+    # 直した文書があれば、その場所と更新の時刻は残す（引継ぎ文書を直せないまま終えたのと見分ける）
+    return {**row, "state": NOT_DONE, "reason": why.format(wait=wait)}
