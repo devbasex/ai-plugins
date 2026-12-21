@@ -187,7 +187,7 @@ def _wrapper_replies(monkeypatch, d: Path, result: str) -> None:
 
 
 def _no_wait(monkeypatch) -> None:
-    monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if key == "answer_seconds" else real(name, key))
+    monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if name == "relay.answer" else real(name, key))
 
 
 @pytest.mark.parametrize(

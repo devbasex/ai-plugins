@@ -9,7 +9,8 @@
 
 `trend` は `main` の全体の検査（`main-checks.yml` の定期と手動）の中央値のジョブ（`pytest.yml` の `pytest (所要)`）が打つ。この回の合計を集計の JSON に書き、
 過去の回の集計（成果物 `ci-test-duration-total`）と合わせた直近 `runs` 回の中央値を上限と比べる。超えたら警告の注記を出すが、
-終了コードは引数と設定の誤りのときだけ 2 で、ほかは 0 である。回数・上限・上位の件数は `scripts/ci-test-duration.json` に置く。
+終了コードは引数と設定の誤りのときだけ 2 で、ほかは 0 である。最も重いシャードの秒が平均の `skew_limit` 倍を超えたときも警告し、
+内容をジョブの出力 `skew` に書く（`main-checks.yml` が Issue にする）。回数・上限・上位の件数は `scripts/ci-test-duration.json` に置く。
 """
 
 from __future__ import annotations
@@ -39,9 +40,9 @@ from typing import Any
 
 # ファイルの直接実行（scripts が sys.path の先頭）と `python3 -m scripts.ci_test_durations` の両方で読めるようにする
 if __package__:
-    from .pytest_shard import NDF_JUNIT, ROOT_JUNIT
+    from .pytest_shard import NDF_JUNIT, ROOT_JUNIT, unlisted_files
 else:
-    from pytest_shard import NDF_JUNIT, ROOT_JUNIT
+    from pytest_shard import NDF_JUNIT, ROOT_JUNIT, unlisted_files
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "scripts" / "ci-test-duration.json"
@@ -222,7 +223,7 @@ class Search:
 
 
 def read_config(path: Path = CONFIG) -> dict[str, int | float]:
-    """所要の設定（`runs`・`limit_seconds`・`top`）を読み、型を確かめる。"""
+    """所要の設定（`runs`・`limit_seconds`・`skew_limit`・`top`）を読み、型を確かめる。"""
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -233,13 +234,14 @@ def read_config(path: Path = CONFIG) -> dict[str, int | float]:
     def positive_int(key: str) -> bool:
         return isinstance(cfg.get(key), int) and not isinstance(cfg[key], bool) and cfg[key] >= 1
 
+    def positive(key: str) -> bool:
+        return isinstance(cfg.get(key), (int, float)) and not isinstance(cfg[key], bool) and cfg[key] > 0
+
     bad = [k for k in ("runs", "top") if not positive_int(k)]
-    limit = cfg.get("limit_seconds")
-    if not (isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0):
-        bad.append("limit_seconds")
+    bad += [k for k in ("limit_seconds", "skew_limit") if not positive(k)]
     if bad:
-        raise ConfigError(f"{path}: {', '.join(bad)} が無いか値が誤り（runs・top は 1 以上の整数、limit_seconds は正の数）")
-    return {"runs": cfg["runs"], "limit_seconds": float(limit), "top": cfg["top"]}
+        raise ConfigError(f"{path}: {', '.join(bad)} が無いか値が誤り（runs・top は 1 以上の整数、limit_seconds・skew_limit は正の数）")
+    return {"runs": cfg["runs"], "limit_seconds": float(cfg["limit_seconds"]), "skew_limit": float(cfg["skew_limit"]), "top": cfg["top"]}
 
 
 def shard_jobs(jobs: list[dict]) -> tuple[int, dict[int, dict]]:
@@ -505,6 +507,21 @@ def verdict(totals: list[float], cfg: dict) -> dict:
     return {"count": len(totals), "median": round(median, 1), "limit": limit, "diff": round(median - limit, 1), "over": median > limit}
 
 
+def shard_skew(xml_dir: Path, limit: float) -> str | None:
+    """最も重いシャードの秒（根と NDF の和）が平均の `limit` 倍を超えていれば、その説明を返す。"""
+    loads: Counter[int] = Counter()
+    for (_, index), part in read_parts(xml_dir).items():
+        loads[index] += sum(t for _, t in part.cases)
+    mean = sum(loads.values()) / len(loads)
+    heaviest, seconds = max(loads.items(), key=lambda kv: kv[1])
+    if seconds <= mean * limit:
+        return None
+    return (
+        f"シャード {heaviest} のテストの合計 {seconds:.0f} 秒が、{len(loads)} つの平均 {mean:.0f} 秒の {seconds / mean:.2f} 倍"
+        f"（上限 {limit} 倍）。実測秒の表に無いファイルは {len(unlisted_files(xml_dir))} 個"
+    )
+
+
 def _escape(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -713,6 +730,13 @@ def cmd_trend(args: argparse.Namespace, gh: Gh, cfg: dict[str, int | float]) -> 
     print(text)
     for note in notes:
         print(note)
+    skew = shard_skew(Path(args.xml_dir), cfg["skew_limit"]) if current["valid"] else None
+    if skew:
+        print(f"::warning title=シャードの偏り::{_escape(skew)}")
+        md += f"- {skew}\n"
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with open(output, "a", encoding="utf-8") as f:
+                f.write(f"skew={skew}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
