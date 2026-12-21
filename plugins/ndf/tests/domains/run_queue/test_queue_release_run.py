@@ -313,8 +313,9 @@ def test_バージョンを出す質問は_質問のバージョンを挙げた�
     assert wish in ask["question"]
     for text in ("#1 を先に", f"{other} で出す"):  # 関係の無い要望と、AI が返した種別と違うバージョン
         state = _turn_with_wish(tmp_path, world, text)
-        assert state["repos"][MAIN]["release_ask"] == ask and world.released() == []
-        assert wish in state["judgments"][-1]["errors"][-1]
+        kept = {k: v for k, v in state["repos"][MAIN]["release_ask"].items() if k != settle_release.REFUSED}  # 断った理由は残す（#6880）
+        assert kept == ask and world.released() == []
+        assert wish in state["judgments"][-1]["errors"][-1] and wish in state["repos"][MAIN]["release_ask"][settle_release.REFUSED]
     state = _turn_with_wish(tmp_path, world, f"v{wish} で出す")
     assert state["repos"][MAIN]["release_ask"] is None and world.released() == [("release", level)]
 
