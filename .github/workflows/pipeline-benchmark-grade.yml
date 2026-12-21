@@ -1,0 +1,66 @@
+name: Pipeline benchmark grade
+
+# 工程の効き目の評価の採点（#6885）。評価のイメージが amd64 だけなので、x86 の実行環境で流す。
+# 手で起動せず、experimental/ndf/pipeline_benchmark_run.py の send が起動し、receive が成果物 graded-<問題> を受け取る。
+# AI は呼ばず、秘密も使わない（解いた差分を採点のコンテナで動かすため、トークンは読むだけにする）。
+# ディスクが足りるよう、問題ごとに別の実行環境で採点する。
+run-name: ${{ inputs.solved }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      solved:
+        description: 解いた差分（solved.jsonl と patches/）を置いたブランチ
+        required: true
+        type: string
+      ids:
+        description: 採点する問題の instance_id の JSON の配列
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  grade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      # Pull Request の CI の枠を残す
+      max-parallel: 5
+      matrix:
+        id: ${{ fromJSON(inputs.ids) }}
+    steps:
+      - name: Free disk space for the evaluation image
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af > /dev/null
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.solved }}
+          path: .solved
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: Grade one problem
+        env:
+          ID: ${{ matrix.id }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          work="$RUNNER_TEMP/work"
+          mkdir "$work"
+          jq -c 'select(.instance_id == env.ID)' .solved/solved.jsonl > "$work/solved.jsonl"
+          if [ -d .solved/patches ]; then cp -r .solved/patches "$work/"; fi
+          python3 experimental/ndf/pipeline_benchmark_run.py grade --work "$work"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: graded-${{ matrix.id }}
+          path: ${{ runner.temp }}/work/results.jsonl
+          if-no-files-found: ignore

@@ -6,7 +6,11 @@
     python3 experimental/ndf/pipeline_benchmark_run.py fetch --out <問題の一覧.jsonl>
     python3 experimental/ndf/pipeline_benchmark_run.py solve --instances <問題の一覧.jsonl> --ids <選んだ問題> --work <作業場所> --model <モデル> --owner <GitHub の持ち主> --cap-usd <承認された額>
     python3 experimental/ndf/pipeline_benchmark_run.py grade --work <作業場所>
+    python3 experimental/ndf/pipeline_benchmark_run.py send --work <作業場所>
+    python3 experimental/ndf/pipeline_benchmark_run.py receive --work <作業場所>
 
+- `send` と `receive` は、`grade` を GitHub Actions（amd64）で流す。`send` が採点していない差分を渡してワークフローを起動し、
+  実行が終わった後に `receive` が結果を `<作業場所>/results.jsonl` へ足す。`grade` と同じく、結果の無い組が残れば終了コード 1 で終わる
 - `solve` は AI の費用が掛かり、問題 × `light`・`standard` ごとに非公開のリポジトリを `--owner` の下に作る。流す前に `ndf-ask:cost` で承認を受け、その額を `--cap-usd` に渡す
 - `solve --forms single` は GitHub に何も作らない。残りの形は、同じ `--work` でもう一度流せば続きから解かせる
 - `solve` は AI を呼ぶ 1 回ごとの費用を `<作業場所>/spent.jsonl` へ足し、次の 1 回で `--cap-usd` を超える見込みなら、新しい組を始めずに終了コード 3 で終わる
@@ -50,6 +54,10 @@ PUBLIC = ("instance_id", "repo", "base_commit", "created_at", "problem_statement
 HARNESS = "https://github.com/microsoft/SWE-bench-Live"
 HARNESS_COMMIT = "f04ca5c17493fea076b3ae0eee7d21916c074bda"
 PATCH_REJECTED = "PATCH FAILED TO APPLY CLEANLY"  # 公式の採点が、当たらない差分で出す文
+
+# `grade` を GitHub Actions で流すリポジトリとワークフロー（#6885）
+GRADE_REPO = "devbasex/ai-plugins"
+GRADE_WORKFLOW = "pipeline-benchmark-grade.yml"
 
 # 1 回の費用の、試す前の見込み（USD）。その形の実費が 1 回でも分かれば、実費の最大に置き換わる
 FORECAST_USD = {"single": 1.0, "light": 15.0, "standard": 15.0}
@@ -390,12 +398,14 @@ class Harness(NamedTuple):
             Path(given).write_text(json.dumps({instance_id: {"model_patch": patch.decode(errors="surrogateescape")}}), encoding="utf-8")
         command = [str(self.folder / "venv" / "bin" / "python"), "-m", "evaluation.evaluation", "--dataset", DATASET, "--platform", "linux",
                    "--patch_dir", given, "--output_dir", str(out), "--workers", "1", "--overwrite", "1", "--instance_ids", instance_id]  # fmt: skip
+        start = time.monotonic()
         done = subprocess.run(
             [*command, *(["--remove-image"] if last else [])],
             cwd=self.folder / "harness", env={**os.environ, "HF_HOME": str(self.folder / "hf")}, capture_output=True, text=True, errors="replace",
         )  # fmt: skip
         found = out / "results.json"
         got = verdict(instance_id, json.loads(found.read_text(encoding="utf-8")) if found.is_file() else {}, done.stdout)
+        print(f"{instance_id} {label}: 採点に {time.monotonic() - start:.0f} 秒", file=sys.stderr, flush=True)
         if got == "harness_error":
             print(f"{instance_id} {label}: 採点の環境の誤り\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}", file=sys.stderr)
         elif patch is None and got == "tests_failed":
@@ -523,13 +533,15 @@ def solve_all(instances: Path, ids: Path, work: Path, model: str, owner: str, ca
             print(f"使った額の合計: {spending.total():.2f} USD（上限 {cap:.2f} USD）", file=sys.stderr)
 
 
+def ungraded(work: Path) -> list[dict[str, Any]]:
+    done = recorded(work / "results.jsonl")
+    return [r for r in read_jsonl(work / "solved.jsonl") if (r["instance_id"], r["form"]) not in done]
+
+
 def grade_all(work: Path, workers: int) -> int:
-    out = work / "results.jsonl"
-    done = recorded(out)
     groups: dict[str, list[dict[str, Any]]] = {}
-    for r in read_jsonl(work / "solved.jsonl"):
-        if (r["instance_id"], r["form"]) not in done:
-            groups.setdefault(r["instance_id"], []).append(r)
+    for r in ungraded(work):
+        groups.setdefault(r["instance_id"], []).append(r)
     test_patches = {r["instance_id"]: r["test_patch"].encode() for r in dataset_rows() if r["instance_id"] in groups}
 
     def solution(instance_id: str, form: str) -> bytes:
@@ -538,7 +550,77 @@ def grade_all(work: Path, workers: int) -> int:
     with tempfile.TemporaryDirectory() as made:
         harness = Harness.install(Path(made))
         tasks = {i: lambda rows=rows: grade_rows(rows, solution, harness.grade) for i, rows in groups.items()}
-        return run_all(tasks, workers, out)
+        return run_all(tasks, workers, work / "results.jsonl")
+
+
+# --- 採点を GitHub Actions で流す ---
+
+
+def sent_file(work: Path) -> Path:
+    """採点に渡して、まだ結果を受け取っていないブランチの名前を置くファイル。"""
+    return work / "sent"
+
+
+def delete_branch(branch: str) -> None:
+    run("gh", "api", "-X", "DELETE", f"repos/{GRADE_REPO}/git/refs/heads/{branch}")
+
+
+def send(work: Path) -> int:
+    """採点していない差分だけを一時のブランチに置き、採点のワークフローを起動する。"""
+    sent = sent_file(work)
+    if sent.exists():
+        raise SystemExit(f"前に送った採点（{sent.read_text(encoding='utf-8')}）を receive で受け取ってから送る")
+    rows = ungraded(work)
+    if not rows:
+        raise SystemExit("採点していない差分が無い")
+    with tempfile.TemporaryDirectory() as made:
+        tree = Path(made)
+        write_rows(tree / "solved.jsonl", rows, "w")
+        (tree / "patches").mkdir()
+        for r in rows:
+            if r["failure"] is None:
+                shutil.copy(patch_file(work, r["instance_id"], r["form"]), tree / "patches")
+        git(tree, "init", "-q")
+        git(tree, "add", "-A", "-f")
+        git(tree, "-c", "user.name=ndf-bench", "-c", "user.email=ndf-bench@example.com", "commit", "-q", "-m", "採点に渡す差分")
+        branch = f"benchmark-grade/{work.name}-{git(tree, 'rev-parse', '--short=12', 'HEAD')}"
+        git(tree, "push", "-q", f"https://github.com/{GRADE_REPO}.git", f"HEAD:refs/heads/{branch}")
+    ids = json.dumps(sorted({r["instance_id"] for r in rows}))
+    try:
+        run("gh", "workflow", "run", GRADE_WORKFLOW, "-R", GRADE_REPO, "-f", f"ids={ids}", "-f", f"solved={branch}")
+    except RuntimeError:
+        delete_branch(branch)
+        raise
+    sent.write_text(branch, encoding="utf-8")
+    print(branch)
+    return 0
+
+
+def receive(work: Path) -> int:
+    """終わった採点の結果を `results.jsonl` へ足し、一時のブランチを消す。結果の無い組の数を返す（もう一度 `send` すれば、その組だけを送る）。"""
+    sent = sent_file(work)
+    if not sent.exists():
+        raise SystemExit("受け取る採点が無い（先に send を流す）")
+    branch = sent.read_text(encoding="utf-8")
+    listed = run("gh", "run", "list", "-R", GRADE_REPO, "--workflow", GRADE_WORKFLOW, "--limit", "100",
+                 "--json", "databaseId,displayTitle,status")  # fmt: skip
+    found = next((r for r in json.loads(listed) if r["displayTitle"] == branch), None)
+    if found is None or found["status"] != "completed":
+        raise SystemExit(f"{branch} の採点はまだ終わっていない")
+    number = str(found["databaseId"])
+    artifacts = json.loads(run("gh", "api", f"repos/{GRADE_REPO}/actions/runs/{number}/artifacts"))["total_count"]
+    if artifacts:  # 1 つも無いと `gh run download` が落ちる
+        with tempfile.TemporaryDirectory() as made:
+            run("gh", "run", "download", number, "-R", GRADE_REPO, "--dir", made)
+            done = recorded(work / "results.jsonl")
+            rows = [r for p in sorted(Path(made).rglob("results.jsonl")) for r in read_jsonl(p)]
+        write_rows(work / "results.jsonl", [r for r in rows if (r["instance_id"], r["form"]) not in done], "a")
+    delete_branch(branch)
+    sent.unlink()
+    left = ungraded(work)
+    for r in left:
+        print(f"{r['instance_id']} {r['form']}: 採点の結果が無い（gh run view {number} -R {GRADE_REPO} で理由を見る）", file=sys.stderr)
+    return len(left)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -564,12 +646,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     g = sub.add_parser("grade", help="解かせた差分を公式の採点に掛ける（Docker が要る）")
     g.add_argument("--work", type=Path, required=True)
     g.add_argument("--workers", type=int, default=1)
+    for name, about in (
+        ("send", "解かせた差分を渡し、採点を GitHub Actions で始める"),
+        ("receive", "GitHub Actions で終わった採点の結果を受け取る"),
+    ):
+        sub.add_parser(name, help=about).add_argument("--work", type=Path, required=True)
     a = ap.parse_args(argv)
     if a.cmd == "fetch":
         write_rows(a.out, map(public_row, dataset_rows()), "w")
         return 0
     work = a.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
+    if a.cmd in ("send", "receive"):
+        return 1 if (send if a.cmd == "send" else receive)(work) else 0
     try:
         failed = (
             solve_all(a.instances, a.ids, work, a.model, a.owner, a.cap_usd, a.workers, a.forms)
