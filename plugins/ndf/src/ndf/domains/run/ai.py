@@ -166,14 +166,19 @@ def call_resume(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float,
     """続ける会話（`resume`）: 前の呼び出しの会話を `claude -p --resume` で続ける。区切り（`talk_form_decide.carry`）に当たれば新しく始める。
 
     続けようとした会話を、起動したアカウントで読めなければ（替え先のアカウントが別の保存先を見ているなど）、新しい会話でもう一度呼び、
-    理由を `account` にする（#6565）。使用量は、続けた会話の累計から前の呼び出しまでの累計を引いた、この呼び出しの分にする。"""
+    理由を `account` にする（#6565）。続けた会話が文脈の上限を超えて失敗したら（`claude.PROMPT_TOO_LONG`）、新しい会話でもう一度呼び、
+    理由を `context` にする（#6917）。使用量は、続けた会話の累計から前の呼び出しまでの累計を引いた、この呼び出しの分にする。"""
     prior = launch.prior
     bounds = (limits.seconds(RESUME_LIMIT), int(limits.value(RESUME_LIMIT, "count")))
-    carried = talk_form_decide.carry(talk_form_decide.RESUME, prior, _idle(prior), _prior_context(prior), bounds)
+    path, tail = talks.transcript_of(prior), int(limits.value(TAIL_LIMIT, "count"))
+    context = None if path is None else observe.context_tokens(path, tail)
+    overflowed = path is not None and observe.prompt_too_long(path, tail)
+    carried = talk_form_decide.carry(talk_form_decide.RESUME, prior, _idle(prior), context, bounds, overflowed)
     reached = _call_kept(call, prompt, cwd, seconds, launch, carried)
-    if carried.session is None or not claude.conversation_missing(reached.reply.raw, reached.reply.raw):
+    reason = None if carried.session is None else _restart(reached.reply)
+    if reason is None:
         return reached
-    again = _call_kept(call, prompt, cwd, seconds, launch, talk_form_decide.Carry(None, talk_form_decide.ACCOUNT))
+    again = _call_kept(call, prompt, cwd, seconds, launch, talk_form_decide.Carry(None, reason))
     return again._replace(spent=reached.spent + again.spent)
 
 
@@ -187,16 +192,19 @@ def _call_kept(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, 
     return Reached(reply, since(spent, before), used, sid, carried.reset, str(transcript), session_total(reply))
 
 
+def _restart(reply: claude.ClaudeReply) -> Optional[str]:
+    """続けた会話の回答 `reply` から、新しい会話でもう一度呼ぶ理由。会話を読めない `account`・文脈の上限を超えた `context`。どちらでもなければ None。"""
+    if claude.conversation_missing(reply.raw, reply.raw):
+        return talk_form_decide.ACCOUNT
+    if not reply.ok and claude.PROMPT_TOO_LONG in reply.raw:
+        return talk_form_decide.CONTEXT
+    return None
+
+
 def _idle(prior: Optional[Mapping[str, Any]]) -> float:
     """前の呼び出し `prior` の終わり（記録の時刻）から今までの秒。時刻を読めなければ無限（新しく始める）。"""
     at = parse_time(prior.get("at")) if prior else None
     return float("inf") if at is None else (datetime.now(timezone.utc) - at).total_seconds()
-
-
-def _prior_context(prior: Optional[Mapping[str, Any]]) -> Optional[int]:
-    """前の呼び出し `prior` の会話の記録の、最後の応答の文脈の量。記録が無い・読めなければ None。"""
-    path = talks.transcript_of(prior)
-    return None if path is None else observe.context_tokens(path, int(limits.value(TAIL_LIMIT, "count")))
 
 
 def call_secretary(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float, launch: Launch) -> Reached:
