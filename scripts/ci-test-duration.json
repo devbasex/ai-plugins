@@ -1,5 +1,6 @@
 {
  "runs": 10,
  "limit_seconds": 690,
+ "skew_limit": 1.3,
  "top": 20
 }

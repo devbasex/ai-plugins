@@ -13,6 +13,8 @@
   課題の一覧は報告があるときに 1 回だけ取り、取れなければ終了コード 1。作成とコメントが失敗したら、残りの報告を続けてから終了コード 1
 - `report-checks --title <題> --run-url <URL> --sha <コミット> --results <needs の JSON> [--repo <owner/name>]`: main の全体の検査
   （`main-checks.yml`。#6819）の落ちたジョブを、`report` と同じく 1 件の課題かコメントにする
+- `report-skew --run-id <ID> --skew <偏りの説明> [--repo <owner/name>]`: pytest のシャードの偏りと実測秒の表の作り直し方を、同じく 1 件の
+  課題かコメントにする（#6859）
 
 版を上げる手順（`tests/runtime-smoke/README.md`）も `resolve` の出力を一覧へ写す。
 """
@@ -43,6 +45,7 @@ SHOWN_ITEMS = 50  # 課題の本文に並べる食い違いの数（本文の大
 NPM_DIST_TAGS = "https://registry.npmjs.org/-/package/{package}/dist-tags"
 
 TITLE = "最新の版のスモークが落ちた: {runtime}"
+SKEW_TITLE = "pytest のシャードが偏っている（実測秒の表の作り直し）"
 SAMPLES_TITLE = "テストの見本が本物の記述と食い違った: {peer}"
 
 
@@ -303,14 +306,41 @@ def checks_body(run_url: str, sha: str, results: str) -> str:
     )
 
 
-def cmd_report_checks(args: argparse.Namespace) -> int:
-    repo = args.repo or os.environ.get("GITHUB_REPOSITORY") or None
+def skew_body(run_id: str, skew: str) -> str:
+    return "\n".join(
+        [
+            f"main の全体の検査（`main-checks.yml` の実行 {run_id}）で、{skew}。最も遅いシャードが必須のチェック `pytest` の待ちを決める。",
+            "",
+            "実測秒の表 `scripts/pytest-shard-seconds.json` を、この実行の JUnit XML から作り直す。",
+            "",
+            "```bash",
+            'junit="$(mktemp -d)"',
+            f"gh run download {run_id} -p 'pytest-*junit-*' -D \"$junit\"",
+            'python3 scripts/pytest_shard.py seconds "$junit"',
+            "```",
+            "",
+            "表に無いファイルが少ないのに偏るときは、1 件だけ長いテストを"
+            f" `python3 scripts/ci_test_durations.py run {run_id}` の遅い順で探して直す。",
+        ]
+    )
+
+
+def _report_one(title: str, body: str, repo: str | None) -> int:
+    repo = repo or os.environ.get("GITHUB_REPOSITORY") or None
     try:
-        print(report(args.title, checks_body(args.run_url, args.sha, args.results), repo, open_issues(repo)))
+        print(report(title, body, repo, open_issues(repo)))
     except subprocess.CalledProcessError as e:
-        print(f"ERROR: gh が失敗した（{args.title}）: {e.stderr or e}", file=sys.stderr)
+        print(f"ERROR: gh が失敗した（{title}）: {e.stderr or e}", file=sys.stderr)
         return 1
     return 0
+
+
+def cmd_report_checks(args: argparse.Namespace) -> int:
+    return _report_one(args.title, checks_body(args.run_url, args.sha, args.results), args.repo)
+
+
+def cmd_report_skew(args: argparse.Namespace) -> int:
+    return _report_one(SKEW_TITLE, skew_body(args.run_id, args.skew), args.repo)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -332,6 +362,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--results", required=True, help="ジョブごとの結果（needs の JSON）")
     p.add_argument("--repo", help="owner/name（省くと GITHUB_REPOSITORY か gh の既定）")
     p.set_defaults(func=cmd_report_checks)
+    p = sub.add_parser("report-skew", help="pytest のシャードの偏りの課題を作るか、開いている課題へコメントを足す")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--skew", required=True, help="偏りの説明（scripts/ci_test_durations.py trend の出力 skew）")
+    p.add_argument("--repo", help="owner/name（省くと GITHUB_REPOSITORY か gh の既定）")
+    p.set_defaults(func=cmd_report_skew)
     return parser
 
 

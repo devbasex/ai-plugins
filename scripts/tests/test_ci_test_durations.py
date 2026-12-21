@@ -108,7 +108,7 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     path = tmp_path / "ci-test-duration.json"
 
     def write(**kw) -> Path:
-        body = {"runs": 3, "limit_seconds": 100, "top": 3} | kw
+        body = {"runs": 3, "limit_seconds": 100, "skew_limit": 2, "top": 3} | kw
         path.write_text(json.dumps(body), encoding="utf-8")
         return path
 
@@ -122,11 +122,13 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_read_config(config) -> None:
-    assert ctd.read_config(config()) == {"runs": 3, "limit_seconds": 100.0, "top": 3}
+    assert ctd.read_config(config()) == {"runs": 3, "limit_seconds": 100.0, "skew_limit": 2.0, "top": 3}
     assert ctd.read_config(config(runs=1, limit_seconds=12.5))["runs"] == 1
 
 
-@pytest.mark.parametrize("kw", [{"runs": 0}, {"top": None}, {"limit_seconds": 0}, {"runs": True}, {"limit_seconds": "1"}])
+@pytest.mark.parametrize(
+    "kw", [{"runs": 0}, {"top": None}, {"limit_seconds": 0}, {"runs": True}, {"limit_seconds": "1"}, {"skew_limit": 0}]
+)
 def test_read_config_rejects(config, kw) -> None:
     with pytest.raises(ctd.ConfigError):
         ctd.read_config(config(**kw))
@@ -139,7 +141,7 @@ def test_read_config_rejects_non_json(tmp_path) -> None:
 
 
 def test_read_config_reads_repository_config() -> None:
-    assert set(ctd.read_config()) == {"runs", "limit_seconds", "top"}
+    assert set(ctd.read_config()) == {"runs", "limit_seconds", "skew_limit", "top"}
 
 
 # --- shard_jobs・parse_junit・read_parts・match_attempts ---
@@ -1040,6 +1042,25 @@ def test_trend_time_up_after_broken_total_warns_both(tmp_path, config, capsys) -
     assert len(annotations(stdout, "::notice title=テストの所要::")) == 1
     (warning,) = annotations(stdout, "::warning title=テストの所要の読み取り::")
     assert "run 1000" in warning
+
+
+@pytest.mark.parametrize(("skew_limit", "told"), [(1.7, True), (1.8, False)])
+def test_trend_tells_a_skewed_shard_through_the_job_output(tmp_path, config, capsys, monkeypatch, skew_limit, told) -> None:
+    """`full_dir` のシャードの秒は 2・4・…・12（平均 7）で、最も重いシャード 5 は平均の 1.71 倍。"""
+    full_dir(tmp_path / "junit")
+    write_part(tmp_path / "junit", "root", 0, xml=xml_of(("scripts.tests.test_ci_test_durations", "t", 1.0)))
+    monkeypatch.setattr("pytest_shard.SECONDS", tmp_path / "empty.json")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    config(skew_limit=skew_limit)
+
+    assert trend(tmp_path, trend_gh())[0] == 0
+
+    warnings = annotations(capsys.readouterr().out, "::warning title=シャードの偏り::")
+    assert len(warnings) == told and output.exists() is told
+    if told:
+        [line] = output.read_text(encoding="utf-8").splitlines()
+        assert line.startswith("skew=シャード 5 ") and "1.71 倍" in line and "表に無いファイルは 1 個" in line
 
 
 def test_trend_unwritable_out_still_zero(tmp_path, config, capsys) -> None:

@@ -71,17 +71,25 @@ jobs:
     if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
     uses: ./.github/workflows/lint.yml
 
-  # 時間切れのジョブの結果は cancelled になるので、failure と同じく知らせる
+  # 時間切れのジョブの結果は cancelled になるので、failure と同じく知らせる。
+  # pytest のシャードの偏りが上限を超えたときは、検査が通っていても実測秒の表の作り直しを別の Issue で知らせる（#6859）
   report:
     needs: [python-tests, runtime-plugin-smoke, runtime-plugin-validate, script-structure, lint]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && (needs.python-tests.outputs.skew != '' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Report the shard skew as an issue
+        if: needs.python-tests.outputs.skew != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKEW: ${{ needs.python-tests.outputs.skew }}
+        run: python3 scripts/runtime-smoke-latest.py report-skew --run-id "${{ github.run_id }}" --skew "$SKEW"
       - name: Report the failures as an issue
+        if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
         env:
           GH_TOKEN: ${{ github.token }}
           RESULTS: ${{ toJSON(needs) }}

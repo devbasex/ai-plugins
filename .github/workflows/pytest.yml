@@ -10,6 +10,10 @@ on:
   merge_group:
   # main の全体の検査（main-checks.yml の 1 日 3 回の定期と手動。#6819）が呼ぶ
   workflow_call:
+    outputs:
+      skew:
+        description: シャードの偏りの説明（偏りが上限の内か、測っていなければ空）
+        value: ${{ jobs.pytest-duration.outputs.skew }}
 
 # 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#2154・#2291 の決定 5）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
 # 組の名前に github.workflow を使わない（main-checks.yml から呼ばれると、呼ぶ側の名前になってほかのワークフローと重なる）。
@@ -161,6 +165,7 @@ jobs:
 
   # main の全体の検査（main-checks.yml の定期と手動）で、テスト 1 件ごとの秒の合計（根と NDF）を集計に残し、直近の回の中央値を上限と比べる（#4331）。
   # 超えたら警告の注記とジョブの要約で知らせるだけで、ワークフローの結論に入れない（集約のジョブ pytest の needs に入れない）。
+  # シャードの偏りは出力 skew で main-checks.yml へ渡し、そちらが Issue にする。
   # 回数と上限は scripts/ci-test-duration.json。uv も setup-python も置かず、実行機の python3 で打つ
   pytest-duration:
     name: pytest (所要)
@@ -172,6 +177,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      skew: ${{ steps.trend.outputs.skew }}
     steps:
       # trend の時間の予算（60 秒）を数える起点
       - name: 始めた時刻
@@ -185,6 +192,7 @@ jobs:
           path: ${{ runner.temp }}/junit
       # 取得が落ちても無効な集計を書く
       - name: 中央値
+        id: trend
         if: ${{ !cancelled() }}
         timeout-minutes: 1
         env:
