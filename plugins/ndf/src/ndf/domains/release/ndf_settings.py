@@ -6,7 +6,7 @@
 
 | キー | 意味 | 既定 |
 | --- | --- | --- |
-| `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`・`github_auth`）。`command` の `{version}` は出すバージョンに置き換える。段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
+| `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`・`github_auth`）。`command` の `{version}` は出すバージョンに置き換える。段階 `prepare` は書いたファイルを版上げのコミットに入れ（#6834）、段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
 | `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
@@ -43,6 +43,8 @@ _STEP_SCHEMA = _SCHEMA["steps"]["items"]["properties"]
 (READABLE_VERSION,) = _SCHEMA["version"]["enum"]
 # 設定の手順の段階（本番の組み立て・開発版の組み立て・リリース後テスト）
 STAGES = tuple(_STEP_SCHEMA["stage"]["enum"])
+# 版上げのブランチを送る前に流し、書いたファイルを版上げのコミットに入れる段階（#6834）
+PREPARE = "prepare"
 # 手順の時間の既定（秒）
 DEFAULT_TIMEOUT = _STEP_SCHEMA["timeout_seconds"]["default"]
 # 負債を測る範囲と量の既定（#5800）
