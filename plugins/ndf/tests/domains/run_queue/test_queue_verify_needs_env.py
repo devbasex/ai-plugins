@@ -11,6 +11,7 @@ from collections.abc import Mapping
 import pytest
 from ndf.core import settings
 from ndf.domains.queue import plan, verify_cycle, verify_plan, verify_run
+from ndf.domains.run import start_conditions
 
 from .test_queue_plan import MAIN, _close, _quick_rest, _turn_with_wish  # noqa: F401 自動で使う fixture も持ち込む
 from .test_queue_verify import ENVIRONMENTS, RESTART, SCREEN, STATUS, _body
@@ -97,3 +98,19 @@ def test_このリポジトリの環境_nd_factory_は_NDF_RELAY_DIR_が無く�
     assert "NDF_RELAY_DIR" not in factory["needs_env"] and "NDF_RELAY_DIR" not in factory["reach"]
     assert "nd-factory" not in verify_plan.missing_env(environments, {"ND_RELAY_CONTAINER_NAME": "session"})
     assert verify_plan.missing_env(environments, {})["nd-factory"] == ["ND_RELAY_CONTAINER_NAME"]  # コンテナの名前は今も必要
+
+
+def test_このリポジトリの環境_github_actions_の行は_手段が足りないから仕分け直され確かめの_Issue_にまとまる() -> None:
+    _enabled, environments = verify_plan.configured(settings.Settings(REPO_ROOT, REPO_ROOT, {}))
+    text = "check: github-actions: main-checks.yml の定期の回が 3 回起動したことを見る"
+    condition = start_conditions.condition_of(f"- {text}")
+    assert condition is not None
+    rows = verify_plan.checkable_rows([{"issue": 6833, "awaiting": [{**condition, "met": False}]}])
+    answer = {"sort": verify_plan.VERIFIABLE, "reason": "gh で読める"}
+    key = verify_plan.line_key(rows[0])
+    before = {key: verify_plan.settle_sort(rows[0], answer, {})}  # 環境が設定に無かったときの仕分け（#6847）
+    assert before[key]["sort"] == verify_plan.LACKING
+    assert verify_plan.unsorted_rows(rows, before, environments) == rows
+    after = {key: verify_plan.settle_sort(rows[0], answer, environments)}
+    assert verify_plan.by_environment(rows, after) == {"github-actions": rows}
+    assert "github-actions" not in verify_plan.missing_env(environments, {})
