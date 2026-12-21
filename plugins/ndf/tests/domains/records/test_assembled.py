@@ -176,3 +176,46 @@ def test_a_change_where_the_base_also_changed_is_left_with_a_reason() -> None:
     )
     assert carried.writes == {} and carried.removes == []
     assert "古い段落。" in carried.left[0]
+
+
+# NOTE: 現状固定。`carry_parts` の構造を直す前に、足した・消した・書き換えた所ごとの移し方を固定する（#6870）。
+_PARTS = ["# 題", "甲。", "乙。"]
+
+
+@pytest.mark.parametrize(
+    ("new", "names", "writes", "removes"),
+    [
+        (["# 題", "乙。"], (100, 200, 300), {}, [200]),
+        (["# 題", "甲。", "新1。", "新2。", "乙。"], (100, 200, 300), {233: "新1。", 266: "新2。"}, []),
+        (["新。", *_PARTS], (100, 200, 300), {50: "新。"}, []),
+        ([*_PARTS, "新。"], (100, 200, 300), {400: "新。"}, []),
+        (["# 題", "丙。", "丁。", "乙。"], (100, 200, 300), {166: "丙。", 232: "丁。"}, [200]),
+        (["# 題", "丙。"], (100, 200, 300), {200: "丙。"}, [300]),
+        (["甲。", "新。", "乙。"], (100, 200, 300), {250: "新。"}, [100]),
+        (_PARTS, (100, 200, 300), {}, []),
+    ],
+)
+def test_現状固定_まとめの文書の変更を_今の断片の書き換え_追加_削除へ移す(
+    new: list[str], names: tuple[int, ...], writes: dict[int, str], removes: list[int]
+) -> None:
+    fragments = [(f"{n:05d}.md", f"{text}\n") for n, text in zip(names, _PARTS)]
+    carried = dp.carry_parts("\n\n".join(_PARTS) + "\n", "\n\n".join(new) + "\n", fragments)
+    assert carried.writes == {f"{n:05d}.md": f"{text}\n" for n, text in writes.items()}
+    assert (carried.removes, carried.left) == ([f"{n:05d}.md" for n in removes], [])
+
+
+@pytest.mark.parametrize(
+    "fragments",
+    [
+        [("00100.md", "# 題\n"), ("00101.md", "甲。\n")],  # 順番の間が空いていない
+        [("00100.md", "# 別\n"), ("00200.md", "別の段落。\n")],  # 前後の断片が見つからない
+    ],
+)
+def test_現状固定_置く所の無い追加は断片を変えずに残す(fragments: list[tuple[str, str]]) -> None:
+    carried = dp.carry_parts("# 題\n\n甲。\n", "# 題\n\n新。\n\n甲。\n", fragments)
+    assert (carried.writes, carried.removes) == ({}, [])
+    assert carried.left == ["「新。」 を足した所（前後の断片が見つからないか、順番の間が空いていない）"]
+
+
+def test_現状固定_断片の無い文書には初めから足す() -> None:
+    assert dp.carry_parts("", "# 題\n", []).writes == {"00100.md": "# 題\n"}
