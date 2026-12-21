@@ -8,6 +8,11 @@
         "reach": "このコンテナのシェルで読む: 中継の記録（NDF の状態の置き場 ${NDF_STATE_HOME:-${XDG_STATE_HOME:-~/.local/state}}/ndf の relay/wrappers/session の log.jsonl・activity.json）・/work/.nd の記録（butler.log・queue.log・run.log・conversation/）・ndf supervisor --status・gh issue list/view -R devbasex/nd-factory・gh pr view -R devbasex/nd-factory",
         "parallel": 1,
         "needs_env": ["ND_RELAY_CONTAINER_NAME"]
+      },
+      "github-actions": {
+        "about": "このリポジトリ（devbasex/ai-plugins）の GitHub Actions のワークフローの実行。起動の契機・所要時間・取り消し・結果を、GitHub の記録から読んで確かめる。ワークフローの起動・取り消し・再実行はしない。測った値は証拠として返し、確かめる行の元の Issue への記録は ndf verify がする",
+        "reach": "このコンテナのシェルで読む: gh workflow list -R devbasex/ai-plugins・gh run list -R devbasex/ai-plugins（--workflow・--event・--status・--json で絞る）・gh run view <実行の ID> -R devbasex/ai-plugins（--json jobs・--log）・gh api repos/devbasex/ai-plugins/actions/...（\"runs?created=%3E%3D<日時>\"・workflows/<ファイル名>/runs・runs/<実行の ID>/jobs）・前の値は gh issue view -R devbasex/ai-plugins",
+        "parallel": 1
       }
     }
   }
