@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "beginner.result.schema.json",
+  "title": "ndf beginner の結果 JSON",
+  "description": "ndf beginner が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "beginner"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf beginner の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "stage": {
+          "type": "string",
+          "description": "kanji: 段階"
+        },
+        "count": {
+          "type": "integer",
+          "description": "kanji: 使ってよい漢字の数"
+        },
+        "chars": {
+          "type": "string",
+          "description": "kanji: 使ってよい漢字の全部（学年の順、同じ学年の中は告示の表の順）"
+        },
+        "variants": {
+          "type": "object",
+          "description": "kanji: 表の字体と同じに扱う異なる字体 → 表の字体",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "description": "kanji: 表の出典（告示の番号がバージョンにあたる）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "url",
+              "retrieved"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "告示の名前と番号"
+              },
+              "url": {
+                "type": "string",
+                "description": "告示の URL"
+              },
+              "retrieved": {
+                "type": "string",
+                "description": "取った日"
+              }
+            }
+          }
+        },
+        "outside": {
+          "type": "integer",
+          "description": "check: 表の外の漢字の数（同じ字も場所ごとに数える）"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "check が見つけた、表の外の漢字（文に出る順）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "char",
+          "line",
+          "column"
+        ],
+        "properties": {
+          "kind": {
+            "const": "outside-kanji"
+          },
+          "char": {
+            "type": "string",
+            "description": "表の外の漢字"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "行（1 から）"
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "行の中の文字の位置（1 から）"
+          }
+        }
+      }
+    }
+  }
+}

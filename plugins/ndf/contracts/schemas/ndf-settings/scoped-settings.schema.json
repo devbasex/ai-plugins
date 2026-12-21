@@ -649,6 +649,27 @@
         }
       }
     },
+    "beginner": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ビギナーモードの設定。段階は人の性質なので、リポジトリには置けない",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": ["grade2", "grade3", "grade4", "grade5", "grade6", "starter", "familiar"],
+          "description": "人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない",
+          "x-ndf": {
+            "scopes": ["user", "pc", "local", "launch"],
+            "env": "NDF_BEGINNER_STAGE",
+            "merge": "min",
+            "applies": "launch",
+            "pending": true,
+            "since": "12.4.40",
+            "description_en": "Beginner stage that text shown to people is adapted to; the earliest stage in the list among the written values wins, and beginner mode is off when unset"
+          }
+        }
+      }
+    },
     "features": {
       "type": "object",
       "additionalProperties": false,

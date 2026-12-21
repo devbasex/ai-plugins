@@ -430,6 +430,15 @@ def test_required_pytest_check_joins_the_ndf_ok_tools_only_after_the_shards_pass
     assert {step.get("if") for step in steps[1:]} == {"needs.pytest-shard.result == 'success'"}
 
 
+def test_only_the_upload_that_the_required_check_reads_can_fail_the_shards():
+    """所要を測るためだけの成果物の転送が落ちても、必須のチェックを落とさない（#6745）。集約のジョブが読む ndf-ok-tools は落とす。"""
+    from ruamel.yaml import YAML
+
+    steps = YAML(typ="safe").load((REPO / ".github" / "workflows" / "pytest.yml").read_text())["jobs"]["pytest-shard"]["steps"]
+    uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
+    assert [step["with"]["name"] for step in uploads if not step.get("continue-on-error")] == ["ndf-ok-tools-${{ matrix.shard }}"]
+
+
 # --- 3. 宛先の宣言が選んで集める取り込み方なら規則 3 を当てない（#3121 の決定 15） -----------------
 
 

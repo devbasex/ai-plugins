@@ -20,6 +20,17 @@
 
 結果の `metrics`: `applied`（boolean）・`ask_user_question`（object）・`ask_version`（integer）・`delivered`（boolean）・`link_lines`（array of string）・`missing`（array of string）・`receiver`（—）・`woke_by`（—）。`items` の要素: 決まった項目を持たない
 
+## `ndf beginner`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/beginner.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/beginner.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf beginner check` | `--stage`（string・必須・値 `grade2`・`grade3`・`grade4`・`grade5`・`grade6`・`starter`・`familiar`）: 段階（設定 beginner.stage の値）<br>`--file`（string・任意）: 調べる文のファイル（UTF-8）。省けば標準入力 |
+| `ndf beginner kanji` | `--stage`（string・必須・値 `grade2`・`grade3`・`grade4`・`grade5`・`grade6`・`starter`・`familiar`）: 段階（設定 beginner.stage の値） |
+
+結果の `metrics`: `chars`（string）・`count`（integer）・`outside`（integer）・`sources`（array of object）・`stage`（string）・`variants`（object）。`items` の要素: `char`（string）・`column`（integer）・`kind`（const "outside-kanji"）・`line`（integer）
+
 ## `ndf check`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/check.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/check.result.schema.json)

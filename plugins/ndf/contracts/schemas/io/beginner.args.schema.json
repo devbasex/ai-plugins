@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/beginner.args.schema.json",
+  "title": "ndf beginner の引数",
+  "description": "ndf beginner が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--stage": {
+          "type": "string",
+          "enum": [
+            "grade2",
+            "grade3",
+            "grade4",
+            "grade5",
+            "grade6",
+            "starter",
+            "familiar"
+          ],
+          "description": "段階（設定 beginner.stage の値）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "調べる文のファイル（UTF-8）。省けば標準入力"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--stage"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "kanji",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--stage": {
+          "type": "string",
+          "enum": [
+            "grade2",
+            "grade3",
+            "grade4",
+            "grade5",
+            "grade6",
+            "starter",
+            "familiar"
+          ],
+          "description": "段階（設定 beginner.stage の値）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--stage"
+      ]
+    }
+  ]
+}

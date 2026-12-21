@@ -48,6 +48,7 @@ DRY_RUN = "--dry-run"
 # サブコマンドの名前 → モジュールのパス
 COMMANDS: dict[str, str] = {
     "ask": "ndf.domains.ask.cli",
+    "beginner": "ndf.domains.ask.beginner",
     "check": "ndf.checks.run",
     "ci": "ndf.ci_cli",
     "contracts": "ndf.contracts.cli",
