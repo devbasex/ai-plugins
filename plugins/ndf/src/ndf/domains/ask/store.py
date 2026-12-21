@@ -15,14 +15,13 @@ from __future__ import annotations
 
 import os
 import time
-import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.domains.ask import files, shape
-from ndf.domains.ask.files import ANSWERED, QUESTION, RETRACTED, SETTLED, TIMEOUT, WAITING
+from ndf.domains.ask.files import ANSWERED, RETRACTED, SETTLED, TIMEOUT, WAITING
 
 LIMIT = "ask.wait"
 
@@ -45,12 +44,7 @@ class Woke(NamedTuple):
 
 def keep_question(folder: Path, question: Mapping[str, Any], repo: Path, session: Optional[str]) -> dict[str, Any]:
     """質問を残して返す。"""
-    ident = uuid.uuid4().hex
-    row = {"version": shape.shape_version(), "id": ident, **question, "repo": str(repo), "session": session, "asked_at": files.now()}
-    path = files.question_file(folder, QUESTION, ident)
-    path.parent.mkdir(mode=0o700)
-    files.publish_record(path, row)
-    return files.viewed(folder, row)
+    return files.publish_question(folder, question, shape.shape_version(), repo, session)
 
 
 def question_of(folder: Path, ident: str) -> Optional[dict[str, Any]]:

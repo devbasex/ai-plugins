@@ -15,6 +15,7 @@
 検証リクエストは画面が無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口が画面のとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
 `list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
+守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
 
@@ -30,7 +31,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import files, intake, shape, store, verify, window
+from ndf.domains.ask import files, intake, permit, shape, store, verify, window
 
 TOOL = cli.tool_of(__name__)
 
@@ -182,6 +183,8 @@ def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, 
 
 
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    if question["source"] == permit.SOURCE and verify.ai_session(os.environ):
+        return result.emit(result.stopped(TOOL, "refused", permit.HUMAN_ONLY))
     if args.option is None:
         args.option, args.note = _option_in_note([o["label"] for o in question["options"]], args.note)
     if question.get("kind") == verify.KIND:

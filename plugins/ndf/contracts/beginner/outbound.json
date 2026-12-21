@@ -1,0 +1,53 @@
+{
+  "summary": "guard beginner-outbound が、段階の行の guard が block の段階で止める操作の表（設計: docs/ndf/detail/beginner-mode.md の「手順の守り」。#6703）。bash は Bash の単純なコマンドで、words は先頭からの語（間のオプションは読み飛ばす）、with は残りの引数（前後に空白を 1 つ足し、空白でつないだ文）にあれば当たる形、without はあれば当たらない形で、どれも正規表現。{own_remote} は設定 worktree.remote（利用者のリポジトリを指すリモートの名前）に、{own} はそのリモートの <所有者>/<名前> に置き換わる（そのリモートが無ければどこにも当たらないので、止めて問う）。secret が真の行は、質問にコマンドの全文を載せない。tools は Bash のほかの Tool の名前の形。runners は後ろのコマンドを動かすだけの語で、外してから照らす。valued は、サブコマンドの前に置ける値つきのオプション。kinds は質問に書く種類の名前",
+  "owner": "#6703（guard beginner-outbound）",
+  "kinds": {
+    "irreversible": "取り返しのつかない操作",
+    "publish": "公開",
+    "external": "外の連携",
+    "payment_secret": "支払いと秘密"
+  },
+  "runners": [["sudo"], ["npx"], ["bunx"], ["uvx"], ["npm", "exec"], ["pnpm", "dlx"], ["pnpm", "exec"], ["yarn", "dlx"], ["uv", "run"], ["python", "-m"], ["python3", "-m"]],
+  "valued": ["-C", "-c", "--git-dir", "--work-tree", "--context", "--profile", "--region", "--project", "--prefix", "--filter"],
+  "bash": [
+    {"kind": "irreversible", "words": ["git", "push"], "with": " (--force\\S*|--mirror|--delete|--prune|-[a-zA-Z]*[fd][a-zA-Z]*|\\+\\S+|:\\S+) "},
+    {"kind": "irreversible", "words": ["git", "branch"], "with": " (-[a-zA-Z]*D[a-zA-Z]*|--delete .*--force|--force .*--delete) "},
+    {"kind": "irreversible", "words": ["git", "reset"], "with": " --hard "},
+    {"kind": "irreversible", "words": ["git", "clean"], "with": " (-[a-zA-Z]*f[a-zA-Z]*|--force) "},
+    {"kind": "irreversible", "words": ["git", "stash", "drop|clear"]},
+    {"kind": "irreversible", "words": ["git", "worktree", "remove"], "with": " (-f|--force) "},
+    {"kind": "irreversible", "words": ["gh", "repo", "delete|archive"]},
+    {"kind": "irreversible", "words": ["gh", "release", "delete|delete-asset"]},
+    {"kind": "publish", "words": ["gh", "repo", "edit"], "with": " --visibility[ =]public "},
+    {"kind": "publish", "words": ["gh", "repo", "create"], "with": " --public "},
+    {"kind": "publish", "words": ["gh", "release", "create|edit|upload"]},
+    {"kind": "publish", "words": ["gh", "gist", "create"]},
+    {"kind": "publish", "words": ["git", "push"], "with": "[ :/]gh-pages "},
+    {"kind": "publish", "words": ["npm|pnpm|yarn|bun", "publish|unpublish|deploy"]},
+    {"kind": "publish", "words": ["npm|pnpm|yarn|bun", "run", "(deploy|publish|release)\\S*"]},
+    {"kind": "publish", "words": ["twine", "upload"]},
+    {"kind": "publish", "words": ["uv|poetry|cargo", "publish"]},
+    {"kind": "publish", "words": ["gem|docker|podman", "push"]},
+    {"kind": "publish", "words": ["vercel|netlify|wrangler|firebase|surge|gh-pages"], "without": "^ (dev|serve|emulators\\S*|--version|--help) "},
+    {"kind": "publish", "words": ["ngrok|cloudflared|lt|localtunnel"], "without": " (version|--version|--help) "},
+    {"kind": "external", "words": ["git", "push"], "with": "^( -\\S+)* (?!-|{own_remote} )\\S+ "},
+    {"kind": "external", "words": ["gh", "issue|pr|label|workflow", "create|comment|edit|close|reopen|merge|review|delete|transfer|run"], "with": " (-R|--repo)[ =]?\\S+ ", "without": " (-R|--repo)[ =]?(https://)?(github\\.com/)?{own}(\\.git)? "},
+    {"kind": "external", "words": ["gh", "api"], "with": " ((-X|--method)[ =]?(POST|PUT|PATCH|DELETE|post|put|patch|delete) |-[fF]|--field|--raw-field|--input)", "without": " (-X|--method)[ =]?(GET|get) | graphql (?!.*\\bmutation\\b)"},
+    {"kind": "external", "words": ["curl"], "with": " (-[a-zA-Z]*X ?|--request[ =])(POST|PUT|PATCH|DELETE) | (-[a-zA-Z]*[dFT]|--data|--json|--form|--upload-file)", "without": "^(?!.*https?://(?!(localhost|127\\.0\\.0\\.1|\\[::1\\])[:/ ])).*https?://"},
+    {"kind": "external", "words": ["wget"], "with": " --(post-data|post-file|method|body-data|body-file)[ =]"},
+    {"kind": "external", "words": ["ssh|scp|sftp|ftp|mail|sendmail|mutt"]},
+    {"kind": "external", "words": ["rsync"], "with": " [^ -]\\S*:"},
+    {"kind": "external", "words": ["ndf", "notify"]},
+    {"kind": "payment_secret", "words": ["aws|gcloud|az|stripe|heroku|flyctl|fly|doctl"], "without": " (--version|--help) ", "secret": true},
+    {"kind": "payment_secret", "words": ["terraform|tofu|pulumi|cdk", "apply|destroy|up|deploy"]},
+    {"kind": "payment_secret", "words": ["gh", "codespace", "create"]},
+    {"kind": "payment_secret", "words": ["gh", "secret|variable", "set|delete"], "secret": true},
+    {"kind": "payment_secret", "words": ["gh", "auth", "token"]},
+    {"kind": "payment_secret", "words": ["gh", "auth", "status"], "with": " (-t|--show-token) "},
+    {"kind": "payment_secret", "words": ["op|vault"], "without": " (--version|--help) ", "secret": true},
+    {"kind": "payment_secret", "words": ["cat|head|tail|less|more|bat|grep|rg|awk|sed|cut"], "with": "[ /]\\.env(\\.(?!example |sample |template )\\S+)? "}
+  ],
+  "tools": [
+    {"kind": "external", "name": "mcp__(?!\\S*(nd[-_]factory|serena|playwright|chrome-devtools|markitdown))\\S*__\\S*(send|post|create|update|delete|publish|upload|add|write|move|duplicate|reply)\\S*"}
+  ]
+}

@@ -102,10 +102,13 @@ def _uses(pattern: str) -> set[str]:
     [
         r'env_name\("ask-screen"\)',  # 窓口の判定
         r"\bstandard_question\(",  # AskUserQuestion の入力を組む
-        r"\bkeep_question\(|\bwait_answer\(",  # 質問を置く・回答を待つ
+        r"\bkeep_question\(|\bpublish_question\(|\bwait_answer\(",  # 質問を置く・回答を待つ
         r"\bslack_call\(",  # 人へ知らせる（ndf notify の送り手のほか）
     ],
 )
 def test_工程と計画と_ndf_ask_は口を通してだけ人に触れる(pattern: str) -> None:
+    # store・permit は質問を残す側。permit は hook から読むので、重い部品を読む window を通れない（#6703）
+    keepers = {"domains/ask/store.py", "domains/ask/permit.py"}
     allowed = {"domains/ask/window.py", "domains/ask/window_kind.py", "adapters/notify.py"}
+    allowed |= keepers if "publish_question" in pattern else set()
     assert _uses(pattern) - allowed == set()

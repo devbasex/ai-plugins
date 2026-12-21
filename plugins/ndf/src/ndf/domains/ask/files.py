@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ WAITING, ANSWERED, RETRACTED, TIMEOUT = "waiting", "answered", "retracted", "tim
 QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-received", "ask-applied"
 # オーガナイザーの受け付け（#6518）: 形を直して人へ出した質問・回答か取り下げを Issue に残したマーカー
 FORWARDED, NOTED = "ask-forwarded", "ask-noted"
+SPENT = "ask-spent"  # 守りの質問（`permit`）の許しを使ったマーカー（#6703）
 # 質問を残した時刻の項目
 ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
@@ -35,6 +37,16 @@ def publish_record(path: Path, value: Mapping[str, Any]) -> bool:
 
 def now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def publish_question(folder: Path, question: Mapping[str, Any], version: int, repo: Path, session: Optional[str]) -> dict[str, Any]:
+    """質問を残して返す。`version` は質問の形（`ask.schema.json`）のバージョン。"""
+    ident = uuid.uuid4().hex
+    row = {"version": version, "id": ident, **question, "repo": str(repo), "session": session, ASKED_AT: now()}
+    path = question_file(folder, QUESTION, ident)
+    path.parent.mkdir(mode=0o700)
+    publish_record(path, row)
+    return viewed(folder, row)
 
 
 def _read(path: Path) -> dict[str, Any]:
