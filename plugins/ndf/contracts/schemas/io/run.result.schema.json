@@ -89,14 +89,14 @@
           "worktree": {"type": ["string", "null"], "description": "止まった作業場所"},
           "ask": {
             "type": "object",
-            "description": "result が waiting で、GitHub の上の承認を待つのでないとき: 人との窓口が承認ゲートを問う形（#6487）。cli は ask_user_question を AskUserQuestion へ渡し、screen は AskUserQuestion を使わず approval_line の 1 行を画面の承認待ちに出す",
+            "description": "result が waiting で、GitHub の上の承認を待つのでないとき: 人との窓口が承認ゲートを問う形（#6487）。cli は ask_user_question を AskUserQuestion へ渡し、screen は AskUserQuestion を使わず approval_line の 1 行をフロントの承認待ちに出す",
             "additionalProperties": false,
             "required": ["window"],
             "properties": {
-              "window": {"enum": ["cli", "screen"], "description": "人との窓口。会話を起動した画面（NDF_ASK_SCREEN）があれば screen"},
+              "window": {"enum": ["cli", "screen"], "description": "人との窓口。会話を起動したフロント（NDF_ASK_SCREEN）があれば screen"},
               "ask_user_question": {"type": "object", "description": "cli: AskUserQuestion へそのまま渡す入力（metadata.source は ndf-gate:2）"},
               "link_lines": {"type": "array", "items": {"type": "string"}, "description": "cli: 本文に 1 行ずつ書くリンク（見出し: URL）"},
-              "approval_line": {"type": "string", "description": "screen: 画面の承認待ちに出す 1 行と回答のコマンド（ndf supervisor --approve・--reject）"},
+              "approval_line": {"type": "string", "description": "screen: フロントの承認待ちに出す 1 行と回答のコマンド（ndf supervisor --approve・--reject）"},
               "links": {"type": "array", "items": {"$ref": "../../schemas/ask.schema.json#/$defs/link"}, "description": "screen: 承認の行のリンク（PR・Issue・差分・CI の結果）"}
             }
           },

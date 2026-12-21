@@ -10,7 +10,7 @@
 - 決めたこと: ライブラリ A と B のどちらを使うか → A（既存の依存に入っていて、B は保守が止まっている）
 ```
 
-本番系へ届く操作の承認はリリース承認ゲートである。問う道は、会話を起動した画面があるかで分かれる（「画面がある会話とない会話」）。
+本番系へ届く操作の承認はリリース承認ゲートである。問う道は、会話を起動したフロントがあるかで分かれる（「フロントがある会話とない会話」）。
 
 ## 原則: AI が自分で決める
 
@@ -28,7 +28,7 @@ AI が決める例:
 
 質問に区分を 1 つ付ける。`ndf ask` では JSON の `source`、`AskUserQuestion` では `metadata.source` に、同じ値を書く。区分の無い質問は出さない。ただし、利用者が始めたテーマの相談（`theme` の Skill）は、利用者のテーマの中身を問うことが作業そのものなので、区分を付けずに `AskUserQuestion` で 1 つずつ問う。
 
-**問う道は、下の「画面がある会話とない会話」で決まる。** 出し方と例外は `decision-request` の Skill の「質問の出し方」が持つ。
+**問う道は、下の「フロントがある会話とない会話」で決まる。** 出し方と例外は `decision-request` の Skill の「質問の出し方」が持つ。
 
 | 区分（`metadata.source`） | 当たるもの | 設定で外せるか |
 | --- | --- | --- |
@@ -46,28 +46,28 @@ AI が決める例:
 
 1 つの質問に複数の区分が当たるときは、表の上にあるものを付ける。どれに当たるかが中身で変わる手順では、区分ごとに場合を分け、どれにも当たらなければ AI が決める。
 
-## 画面がある会話とない会話
+## フロントがある会話とない会話
 
-会話を起動した画面（質問の受け手。環境変数 `NDF_ASK_SCREEN`。nd-factory が渡す）があるかで、承認と問い合わせの道を分ける。画面のある会話では `AskUserQuestion` を使わない。画面から回答できず、同じ判断が「質問」と「承認」の 2 行で届くためである。
+会話を起動したフロント（質問の受け手。環境変数 `NDF_ASK_SCREEN`。nd-factory が渡す）があるかで、承認と問い合わせの道を分ける。フロントのある会話では `AskUserQuestion` を使わない。フロントから回答できず、同じ判断が「質問」と「承認」の 2 行で届くためである。
 
-| | 画面がある会話（nd-factory） | 画面が無い会話（ほか） |
+| | フロントがある会話（nd-factory） | フロントが無い会話（ほか） |
 | --- | --- | --- |
-| 承認ゲート（`ndf-gate:`） | `AskUserQuestion` で問わない。`ndf run` の承認待ちとして画面に出る（`ndf supervisor --status` の `asking` の行の `approval`）。問わずに応答を終え、画面の回答で `ndf supervisor --approve`・`--reject` が打たれるのを待つ | `AskUserQuestion` に `metadata.source: ndf-gate:<番号>` を付けて問う |
+| 承認ゲート（`ndf-gate:`） | `AskUserQuestion` で問わない。`ndf run` の承認待ちとしてフロントに出る（`ndf supervisor --status` の `asking` の行の `approval`）。問わずに応答を終え、フロントの回答で `ndf supervisor --approve`・`--reject` が打たれるのを待つ | `AskUserQuestion` に `metadata.source: ndf-gate:<番号>` を付けて問う |
 | 区分のある質問（`ndf-ask:`） | `ndf ask` | `AskUserQuestion` か `ndf ask` |
 
 - 手で打った `ndf run --release` が承認ゲートで止まっても、`ndf supervisor --status` に承認の材料つきの `asking` の行が出る
-- `ndf ask` の質問を指す `asking` の行は、その ID を `asks` に持つ。画面はこの ID で同じ判断かを見分ける
-- 承認待ちで止まった `ndf run` の結果は、窓口ごとの承認の出し方を `ask` に持つ。画面が無ければ `ask.ask_user_question` をそのまま `AskUserQuestion` に渡し、画面があれば `ask.approval_line` の 1 行が承認待ちに出る。承認の行の `approval.links` は PR・Issue・差分・CI の結果を、PR のあるリポジトリ（サブリポジトリを含む）で指す
+- `ndf ask` の質問を指す `asking` の行は、その ID を `asks` に持つ。フロントはこの ID で同じ判断かを見分ける
+- 承認待ちで止まった `ndf run` の結果は、窓口ごとの承認の出し方を `ask` に持つ。フロントが無ければ `ask.ask_user_question` をそのまま `AskUserQuestion` に渡し、フロントがあれば `ask.approval_line` の 1 行が承認待ちに出る。承認の行の `approval.links` は PR・Issue・差分・CI の結果を、PR のあるリポジトリ（サブリポジトリを含む）で指す
 
 ## 質問の前に調べること
 
-**hook は、質問の文を調べず、画面の無い会話では承認と判断の質問を止めない。** 質問を出す AI は、読み手の立場で質問の文と直前の材料を読み直してから出す。
+**hook は、質問の文を調べず、フロントの無い会話では承認と判断の質問を止めない。** 質問を出す AI は、読み手の立場で質問の文と直前の材料を読み直してから出す。
 
 | 区分 | hook がすること |
 | --- | --- |
-| `ndf-gate:` で始まる | 記録を調べずに通す。画面（`NDF_ASK_SCREEN`）があるときは `ask-redirect` が止め、画面の承認の道（`ndf run` の承認待ち）を案内する |
-| `ndf-ask:` で始まる | 記録を調べずに通す。画面（`NDF_ASK_SCREEN`）があるときだけ、guard `ask-redirect` が止めて `ndf ask` で出し直させる |
-| 区分なし | 調べずに通す。画面（`NDF_ASK_SCREEN`）があるときは `ask-redirect` が止め、区分を付けて `ndf ask` で出し直させる |
+| `ndf-gate:` で始まる | 記録を調べずに通す。フロント（`NDF_ASK_SCREEN`）があるときは `ask-redirect` が止め、フロントの承認の道（`ndf run` の承認待ち）を案内する |
+| `ndf-ask:` で始まる | 記録を調べずに通す。フロント（`NDF_ASK_SCREEN`）があるときだけ、guard `ask-redirect` が止めて `ndf ask` で出し直させる |
+| 区分なし | 調べずに通す。フロント（`NDF_ASK_SCREEN`）があるときは `ask-redirect` が止め、区分を付けて `ndf ask` で出し直させる |
 
 ## 決めたことの記録
 

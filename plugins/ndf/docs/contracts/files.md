@@ -11,7 +11,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `archived-docs` | `issues-old` repo:issues/old | `<name>.md` | document | 追跡 | クリーンアップの工程 | kept | 内部（予告なく変えてよい） |
 | `ask` | `ndf` repo:.ndf | `ask.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `ask-applied` | `ndf-ask` state:ask | `<id>/applied.json` | exchange | — | ndf supervisor（RN2。検証リクエストの回答で対象の Issue を変えた結果。書いた後は同じ回答で Issue を変え直さない。#6389） | kept | 内部（予告なく変えてよい） |
-| `ask-forwarded` | `ndf-ask` state:ask | `<id>/forwarded.json` | exchange | — | ndf ask forward（RN3。オーガナイザーが受け付けの質問の形を直して人へ出した項目と言語。書いた質問だけが画面に出る。#6518） | kept | 内部（予告なく変えてよい） |
+| `ask-forwarded` | `ndf-ask` state:ask | `<id>/forwarded.json` | exchange | — | ndf ask forward（RN3。オーガナイザーが受け付けの質問の形を直して人へ出した項目と言語。書いた質問だけがフロントに出る。#6518） | kept | 内部（予告なく変えてよい） |
 | `ask-journal` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `ask.jsonl` | record | — | 人への質問の守り（M3a） | kept | 公開 |
 | `ask-noted` | `ndf-ask` state:ask | `<id>/noted.json` | exchange | — | ndf supervisor（RN2。オーガナイザーが回答したか取り下げた受け付けの質問を Issue に 1 行残したマーカー。書いた後は残し直さない。#6518） | kept | 内部（予告なく変えてよい） |
 | `ask-question` | `ndf-ask` state:ask | `<id>/question.json` | exchange | — | ndf ask open（RN3。判断の材料を持つ質問。#5995） | kept | 内部（予告なく変えてよい） |

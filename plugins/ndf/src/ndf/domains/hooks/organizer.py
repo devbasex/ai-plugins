@@ -1,6 +1,6 @@
 """オーガナイザーの目録（#6510。設計は docs/ndf/detail/roles.md の「オーガナイザーの目録と時機の知らせ」）。
 
-目録のSSOT は Skill `development-workflow` の `organizer-commands.json` で、NDF が持つ。プロジェクトと画面に固有の手段は
+目録のSSOT は Skill `development-workflow` の `organizer-commands.json` で、NDF が持つ。プロジェクトとフロントに固有の手段は
 設定 `organizer.commands`（`.ndf/settings.json` ほか）で足し、同じ名前の行は置き換える。窓口（`cli`・`screen`）を指定した行は、
 その窓口の会話にだけ出す。
 
@@ -21,7 +21,7 @@ from ndf.domains.ask import window_kind
 from ndf.domains.hooks import tables
 
 CATALOG = tables.PLUGIN_ROOT / "skills" / "development-workflow" / "organizer-commands.json"
-# プロジェクトと画面の手段を設定する設定のキー
+# プロジェクトとフロントの手段を設定する設定のキー
 KEY = "organizer.commands"
 HEAD = "【ndf-organizer】"
 SESSION_HEAD = f"{HEAD}オーガナイザーの目録（使うコマンドと時機。SSOT は development-workflow の organizer-commands.json）:"

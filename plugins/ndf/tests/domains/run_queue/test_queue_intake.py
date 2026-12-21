@@ -1,6 +1,6 @@
-"""オーガナイザーの受け付け（#6518）: 窓口が画面のとき、`ndf supervisor` が人へ出す質問はまず受け付けに入り、
-オーガナイザーが人へ出したものと、捌かれずに時間を過ぎたものだけが画面に出る。回答した・取り下げた質問は Issue に 1 行残る。
-設計の承認と、画面が回答する承認（`ndf supervisor --approve`）は、オーガナイザーが代わりに承認できない。"""
+"""オーガナイザーの受け付け（#6518）: 窓口がフロントのとき、`ndf supervisor` が人へ出す質問はまず受け付けに入り、
+オーガナイザーが人へ出したものと、捌かれずに時間を過ぎたものだけがフロントに出る。回答した・取り下げた質問は Issue に 1 行残る。
+設計の承認と、フロントが回答する承認（`ndf supervisor --approve`）は、オーガナイザーが代わりに承認できない。"""
 
 from __future__ import annotations
 
@@ -34,14 +34,14 @@ def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "docs/design.md").write_text("# 設計\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
     monkeypatch.chdir(repo)
-    monkeypatch.setenv("NDF_ASK_SCREEN", "1")  # 画面の会話から計画を回す
-    monkeypatch.delenv("CLAUDECODE", raising=False)  # 人（画面）が打つ。オーガナイザーの手は `organizer` で切り替える
+    monkeypatch.setenv("NDF_ASK_SCREEN", "1")  # フロントの会話から計画を回す
+    monkeypatch.delenv("CLAUDECODE", raising=False)  # 人（フロント）が打つ。オーガナイザーの手は `organizer` で切り替える
     return repo
 
 
 @pytest.fixture
 def organizer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ここからのコマンドは、画面の会話の AI（オーガナイザー）が打つ。"""
+    """ここからのコマンドは、フロントの会話の AI（オーガナイザー）が打つ。"""
     monkeypatch.setenv("CLAUDECODE", "1")
 
 
@@ -89,21 +89,21 @@ def _forward(capsys: pytest.CaptureFixture[str], asked: dict[str, Any], reshaped
     return _ask(capsys, "forward", asked["id"], "--file", "forward.json", "--language", language)
 
 
-def test_画面ではワーカーとレフェリーの質問がまず受け付けに入り_画面の一覧と_status_の_asks_に出ない(
+def test_フロントではワーカーとレフェリーの質問がまず受け付けに入り_フロントの一覧と_status_の_asks_に出ない(
     main: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     asked = _stocktake_question(main)
     world = World(f"本文\n\n## 着手の条件\n\n- {DECIDE_LINE}\n")
     entry = _cycle(world, main)
     (decided,) = decisions.asked(str(main)).values()
-    assert _listed(capsys) == []  # 画面が読む一覧には出ない
+    assert _listed(capsys) == []  # フロントが読む一覧には出ない
     assert set(_listed(capsys, "--intake")) == {asked["id"], decided["id"]}  # オーガナイザーは受け付けを読む
     (row,) = entry[shape.WAITS]
     assert decisions.decision_ids(row, decisions.asked(str(main))) == []  # status の asks にも持たない
     assert "オーガナイザーの受け付けにある" in decisions.decisions_text(row, decisions.asked(str(main)))
 
 
-def test_画面の無い会話では今の道のまま直に人へ出す(
+def test_フロントの無い会話では今の道のまま直に人へ出す(
     main: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("NDF_ASK_SCREEN")
@@ -112,7 +112,7 @@ def test_画面の無い会話では今の道のまま直に人へ出す(
     assert _listed(capsys) == [asked["id"]]
 
 
-def test_人へ出した質問だけが画面に出て_選択肢と材料と利用者の言語の文を持ち_記述欄で回答できる(
+def test_人へ出した質問だけがフロントに出て_選択肢と材料と利用者の言語の文を持ち_記述欄で回答できる(
     main: Path, capsys: pytest.CaptureFixture[str], organizer: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = _stocktake_question(main)
@@ -121,7 +121,7 @@ def test_人へ出した質問だけが画面に出て_選択肢と材料と利�
     renamed = _reshaped(asked)
     renamed["options"][0]["label"] = "閉じる"
     assert _forward(capsys, asked, renamed)["status"] != "ok"  # 名前で回答を写すので、選択肢の名前は変えない
-    assert _listed(capsys) == []  # 断った間は画面に出ない
+    assert _listed(capsys) == []  # 断った間はフロントに出ない
     assert _forward(capsys, asked, _reshaped(asked))["status"] == "ok"
     (shown,) = _ask(capsys, "list")["items"]
     assert shown["question"] == "#123 は目的が無くなったので閉じてよいか"
@@ -129,13 +129,13 @@ def test_人へ出した質問だけが画面に出て_選択肢と材料と利�
     assert len(shown["findings"]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"  # 材料は実物から取る
     assert (shown["intake"]["state"], shown["intake"]["language"]) == (intake.FORWARDED, "ja")
     assert _listed(capsys, "--intake") == []
-    monkeypatch.delenv("CLAUDECODE")  # 画面の人が、選択肢でない記述欄の文だけで回答する
+    monkeypatch.delenv("CLAUDECODE")  # フロントの人が、選択肢でない記述欄の文だけで回答する
     answered = _ask(capsys, "answer", asked["id"], "--note", "来月まで残す", "--by", "オーナー")
     assert answered["status"] == "ok" and answered["items"][0]["answer"]["note"] == "来月まで残す"
 
 
 @pytest.mark.parametrize("settle", ["answer", "retract"])
-def test_オーガナイザーが回答した_取り下げた質問は画面に出ず_Issue_に_1_行だけ残る(
+def test_オーガナイザーが回答した_取り下げた質問はフロントに出ず_Issue_に_1_行だけ残る(
     main: Path, capsys: pytest.CaptureFixture[str], organizer: None, settle: str
 ) -> None:
     asked = _stocktake_question(main)
@@ -184,13 +184,13 @@ def test_設計の承認_リリースの承認_取り返しのつかない操作
     assert "ndf ask answer" not in str(intake.triage(decided))  # 捌き方の案内にも、回答する道を出さない
 
 
-def test_画面の会話の_AI_は_ndf_supervisor_の承認を打てない(main: Path, capsys: pytest.CaptureFixture[str], organizer: None) -> None:
+def test_フロントの会話の_AI_は_ndf_supervisor_の承認を打てない(main: Path, capsys: pytest.CaptureFixture[str], organizer: None) -> None:
     assert queue_cli.main(["--approve", "release", "--head", "0123456789abcdef"]) != 0
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert got["cause"]["kind"] == "refused" and "代わりに承認しない" in got["cause"]["detail"]
 
 
-def test_オーガナイザーが時間内に捌かない質問は画面に出る(
+def test_オーガナイザーが時間内に捌かない質問はフロントに出る(
     main: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = _stocktake_question(main)
@@ -198,6 +198,6 @@ def test_オーガナイザーが時間内に捌かない質問は画面に出�
     limit = timedelta(seconds=intake.limits.seconds(intake.LIMIT))
     assert not intake.shown(asked, at + limit - timedelta(seconds=1))
     assert intake.shown(asked, at + limit)
-    monkeypatch.setattr(intake.limits, "seconds", lambda name: 0.0)  # 時間を過ぎた後に画面が一覧を読む
+    monkeypatch.setattr(intake.limits, "seconds", lambda name: 0.0)  # 時間を過ぎた後にフロントが一覧を読む
     assert _listed(capsys) == [asked["id"]]
     assert _listed(capsys, "--intake") == [asked["id"]]  # オーガナイザーはまだ捌ける

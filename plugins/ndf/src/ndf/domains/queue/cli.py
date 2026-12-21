@@ -34,8 +34,8 @@
 中継の外では、`--wait` は計画を見守る会話（オーガナイザー）が背景で打つ（`wait`。#5980）。戻るたびに結果の要約を利用者へ短く報告し、結果の `next`
 （次の `--wait`）を背景で実行する。`next` が無ければスーパーバイザーが居ないので、利用者へ伝える。最初の `--wait` は `--detach` の結果の `next` にある。
 `--approve`・`--reject` は承認の回答を、対象と問うた材料の先頭（`approval.head`）と一緒に受け、判断の AI を通さずに計画へ書く（`answers`。#6399）。
-先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。窓口が画面のとき、画面の会話の AI
-（オーガナイザー）からの `--approve` は受けない（承認は画面の人が打つ。#6518）。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
+先頭が今の待ちの先頭と違う・承認を待っていない・まだ問うていなければ、送らずに理由を返す。窓口がフロントのとき、フロントの会話の AI
+（オーガナイザー）からの `--approve` は受けない（承認はフロントの人が打つ。#6518）。承認した Issue は、周がその場で `ndf run --approve` を起動してマージへ進める。
 `--order` は打った所のリポジトリの待機中の並び順を番号の並び（例 `"1576 1542 1601"`）で受け、判断の AI を通さずに計画へ書く（`queue_order`。#6624）。
 渡した Issue が今のキューで占める位置に渡した順で入れ直し、渡した後に始まった・外れた Issue は無視し、足された Issue は位置を保って残す。
 結果の `metrics.queue` は当てはめた後の今の並び。人が並べた Issue どうしの前後は、次の判断で AI が崩さない。後から `--ask` で順を頼めば、新しい方に従う。
@@ -350,7 +350,7 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     approved = args.approve is not None
     target = args.approve if approved else args.reject
     if approved and intake.organizer_session(os.environ):
-        why = "画面の会話の AI（オーガナイザー）は代わりに承認しない。承認は画面の人が打つ（形を確かめて人へ出すまで）"
+        why = "フロントの会話の AI（オーガナイザー）は代わりに承認しない。承認はフロントの人が打つ（形を確かめて人へ出すまで）"
         return result.emit(result.stopped(TOOL, "refused", f"{answers.target_name(target)} の承認を記録しない: {why}"))
     found = plan.last_cycle(folder)
     entry = found.data["repos"].get(str(main)) if found is not None and found.data else None

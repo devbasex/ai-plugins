@@ -66,7 +66,7 @@ def stocktake_question(row: Mapping[str, Any], link: str) -> dict[str, Any]:
 
 
 def keep_stocktake_question(main: str, row: Mapping[str, Any], link: str) -> bool:
-    """質問を状態の保存先に残す。同じ質問がもう回答を待っていれば出さない。出したか。窓口が画面なら、オーガナイザーの受け付けに置く。"""
+    """質問を状態の保存先に残す。同じ質問がもう回答を待っていれば出さない。出したか。窓口がフロントなら、オーガナイザーの受け付けに置く。"""
     asked = stocktake_question(row, link)
     # 人へ出すとき文は直るので、出したときの文（`question.json`）で比べる（#6518）
     folder = _ask_folder(main)

@@ -212,7 +212,7 @@ def test_無い質問は拒む(repo: Path, capsys: pytest.CaptureFixture[str], i
     assert _run(capsys, "show", ident)["cause"]["kind"] == "precondition"
 
 
-def test_画面を持つ受け手が無ければ残さず_AskUserQuestion_の入力を返す(
+def test_フロントを持つ受け手が無ければ残さず_AskUserQuestion_の入力を返す(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("NDF_ASK_SCREEN")
@@ -243,7 +243,7 @@ def test_出した質問を_Slack_の口で知らせ_送れなくても質問は
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 
 
-def test_リンクは画面では質問の欄に残り_端末では本文に書く行で返る(
+def test_リンクはフロントでは質問の欄に残り_端末では本文に書く行で返る(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     links = [{"kind": "pr", "url": "https://github.com/o/sub/pull/3", "title": "PR #3"}]

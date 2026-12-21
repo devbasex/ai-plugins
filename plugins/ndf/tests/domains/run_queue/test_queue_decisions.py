@@ -120,7 +120,7 @@ def test_承認すると行にチェックを付けて回答を進行に書き_�
 @pytest.mark.parametrize(
     ("note", "said"),
     [
-        (" 承認する ", "承認する: "),  # 選択肢を落とした画面が送る、文だけの承認（#6562）
+        (" 承認する ", "承認する: "),  # 選択肢を落としたフロントが送る、文だけの承認（#6562）
         ("承認する\n名前は後で揃える", "承認する: "),  # 1 行目が選択肢の名前（nd-factory の今のバージョンが送る形）
         ("表の 3 行目の語を直す", "変更要求: "),  # どの選択肢でもない文は、今までどおり変更要求
     ],
@@ -193,7 +193,7 @@ DESIGN = "decide: 設計の承認: https://github.com/o/r/pull/12"
 def test_同じ設計の承認を古い形と新しい形で書いても_質問は_1_つで_status_の行も_1_つになり_設計の_PR_へのリンクを持つ(
     main: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 画面に同じ設計の承認が 2 行（質問と承認）で出ない（devbasex/nd-factory#1309・#6490）
+    # フロントに同じ設計の承認が 2 行（質問と承認）で出ない（devbasex/nd-factory#1309・#6490）
     world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n- decide: ndf-gate:1 設計 PR https://github.com/o/r/pull/12 のマージ\n")
     entry = _cycle(world, main)
     _cycle(world, main, entry)

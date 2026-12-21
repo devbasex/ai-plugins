@@ -1,4 +1,4 @@
-"""人との窓口の判定（#6487）: 会話を起動した画面（環境変数のキー `ask-screen`）があれば `screen`、無ければ `cli`。
+"""人との窓口の判定（#6487）: 会話を起動したフロント（環境変数のキー `ask-screen`）があれば `screen`、無ければ `cli`。
 
 窓口のアダプター（`window`）と hook（guard `ask-redirect`・`human-action`）が共有するただ 1 つの判定である。
 hook の経路から読むので、標準ライブラリと `identity` だけを使う。
@@ -19,5 +19,5 @@ def kind_of(env: Mapping[str, str]) -> str:
 
 
 def asks_in_conversation(env: Mapping[str, str]) -> bool:
-    """会話が `AskUserQuestion` で人に問う窓口か（`cli`）。画面（`screen`）では問わず、画面の一覧に置く。"""
+    """会話が `AskUserQuestion` で人に問う窓口か（`cli`）。フロント（`screen`）では問わず、フロントの一覧に置く。"""
     return kind_of(env) == CLI

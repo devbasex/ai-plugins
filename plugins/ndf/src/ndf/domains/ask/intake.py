@@ -1,16 +1,16 @@
 """オーガナイザーの受け付け（#6518。設計は docs/ndf/detail/roles.md の「オーガナイザーの受け付け」）。
 
-`ndf supervisor` とその AI（ワーカー・レフェリー）が人へ出す質問は、窓口が画面（`screen`）のとき、画面へ直に出さずに
+`ndf supervisor` とその AI（ワーカー・レフェリー）が人へ出す質問は、窓口がフロント（`screen`）のとき、フロントへ直に出さずに
 受け付けに置く。オーガナイザー（セッションの会話の AI）は受け付けを読み、次のどれかにする。
 
-| 捌き方 | コマンド | 画面 | Issue |
+| 捌き方 | コマンド | フロント | Issue |
 | --- | --- | --- | --- |
 | 自分で回答する | `ndf ask answer <ID>`（回答した人はオーガナイザー） | 出ない | 1 行残る |
 | 形を直して人へ出す | `ndf ask forward <ID> --file <JSON> --language <言語>` | 出る | 人の回答を写す |
 | 取り下げる | `ndf ask retract <ID> --reason <理由>` | 出ない | 1 行残る |
 
 人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに回答できない（人へ出すか
-取り下げるだけ）。受け付けに置いてから `ask.intake` の秒を過ぎても捌かれない質問は、止まらないよう、そのまま画面に出す。
+取り下げるだけ）。受け付けに置いてから `ask.intake` の秒を過ぎても捌かれない質問は、止まらないよう、そのままフロントに出す。
 窓口が `cli`（オーガナイザーがいない）なら受け付けを通さず、今の道で人へ出す。
 """
 
@@ -49,7 +49,7 @@ def entry(env: Mapping[str, str], issue: Optional[int], gate: bool = False) -> O
 
 
 def organizer_session(env: Mapping[str, str]) -> bool:
-    """画面の会話の AI（オーガナイザー）の中で打ったか。画面は AI の外からコマンドを打つ。"""
+    """フロントの会話の AI（オーガナイザー）の中で打ったか。フロントは AI の外からコマンドを打つ。"""
     return window_kind.kind_of(env) == window_kind.SCREEN and verify.ai_session(env)
 
 
@@ -66,7 +66,7 @@ def in_intake(question: Mapping[str, Any]) -> bool:
 
 
 def shown(question: Mapping[str, Any], now: Optional[datetime] = None) -> bool:
-    """画面に出すか: 受け付けを通らない質問・人へ出した質問・捌かれずに時間を過ぎた質問。"""
+    """フロントに出すか: 受け付けを通らない質問・人へ出した質問・捌かれずに時間を過ぎた質問。"""
     return not in_intake(question) or past_due(question, now)
 
 
@@ -111,7 +111,7 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], la
 
 
 def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str) -> bool:
-    """形を直した質問を人へ出す（画面に出す）。先に出していれば何も変えずに偽。"""
+    """形を直した質問を人へ出す（フロントに出す）。先に出していれば何も変えずに偽。"""
     fields = {k: reshaped[k] for k in _reshaped_fields() if k in reshaped}
     record = {"question": fields, "language": language, "at": files.now()}
     return files.publish_record(files.question_file(folder, files.FORWARDED, question["id"]), record)

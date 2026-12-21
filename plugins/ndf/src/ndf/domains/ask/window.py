@@ -1,6 +1,6 @@
 """人との窓口のアダプター（#6487。設計は docs/ndf/detail/roles.md の「人との窓口のアダプター」）。
 
-人との窓口は、対話の Claude Code（`cli`）と nd-factory の画面（`screen`）の 2 つで、どちらも同じ名前の 4 つの口を持つ。
+人との窓口は、対話の Claude Code（`cli`）と nd-factory のフロント（`screen`）の 2 つで、どちらも同じ名前の 4 つの口を持つ。
 呼ぶ側（`ndf ask`・`ndf run`・`ndf supervisor`・hook）は窓口の種類で分岐せず、`of` が選んだ窓口の口だけを呼ぶ。
 判断の決まり（何を誰が決めるか）は窓口によらず 1 つで、ここは出し方と見せ方だけを持つ。
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
 | 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
-| 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。画面の一覧には、置いた質問と承認の行が並ぶ |
+| 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。フロントの一覧には、置いた質問と承認の行が並ぶ |
 | リンクを示す（`link`） | 本文に書く 1 行ずつの文 | 質問と承認の行の `links` の欄（`{kind, url, title}` の並び） |
 
 窓口の判定は `window_kind` だけが持つ。重い部品は口の中で読む。
@@ -48,7 +48,7 @@ def target_name(target: Target) -> str:
 
 
 def supervisor_answer(target: Target, head: Any) -> str:
-    """画面が承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。"""
+    """フロントが承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。"""
     return (
         f"ndf supervisor --approve {target} --head {head} で承認し、"
         f"却下は ndf supervisor --reject {target} --head {head} --reason <理由> で回答する"
@@ -144,7 +144,7 @@ class Window:
         kept = put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"))
         try:
             self.notify("question", kept["question"])
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせを送れなくても、出した質問は取り消さない（画面の一覧に並んでいる）
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせを送れなくても、出した質問は取り消さない（フロントの一覧に並んでいる）
             print(f"質問 {kept['id']} の知らせを送れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return kept
 
@@ -202,7 +202,7 @@ class Cli(Window):
         lines = self.link(question["links"] if "links" in question else [])
         shown = f"本文に次のリンクを 1 行ずつ書く: {' / '.join(lines)}。" if lines else ""
         why = (
-            "質問の受け手（画面）が無いので、質問を残していない。材料（items）を応答の本文に書いてから、"
+            "質問の受け手（フロント）が無いので、質問を残していない。材料（items）を応答の本文に書いてから、"
             f"{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
         )
         metrics = {"receiver": "none", "ask_user_question": shape.standard_question(question), "link_lines": lines}
@@ -225,7 +225,7 @@ class Cli(Window):
 
 
 class Screen(Window):
-    """nd-factory の画面。質問を置いて会話は続け、人は一覧から好きなときに回答する。材料はリンクで渡す。"""
+    """nd-factory のフロント。質問を置いて会話は続け、人は一覧から好きなときに回答する。材料はリンクで渡す。"""
 
     name = SCREEN
     asks_in_conversation = False
@@ -236,12 +236,12 @@ class Screen(Window):
         return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
 
     def _ask_gate(self, gate: Gate) -> Asked:
-        """承認ゲートは AskUserQuestion を使わず、画面の承認待ちの行を 1 行だけ返す（回答は ndf supervisor --approve・--reject）。"""
+        """承認ゲートは AskUserQuestion を使わず、フロントの承認待ちの行を 1 行だけ返す（回答は ndf supervisor --approve・--reject）。"""
         head = gate.approval.get("head")
         what = str(gate.approval["what"]).replace("\n", " ")
         line = f"{target_name(gate.target)} の{what}の承認を待つ（先頭 {str(head)[:12]}）。{supervisor_answer(gate.target, head)}"
         links = self.link(approval_links(gate.approval, _gate_issue(gate.target)))
-        why = "AskUserQuestion で問わずに応答を終え、画面の回答が ndf supervisor --approve・--reject で届くのを待つ"
+        why = "AskUserQuestion で問わずに応答を終え、フロントの回答が ndf supervisor --approve・--reject で届くのを待つ"
         return Asked(self.name, why, metrics={"approval_line": line, "links": links})
 
     def link(self, links: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
@@ -263,9 +263,9 @@ def put_question(
 ) -> dict[str, Any]:
     """問う口の、質問を一覧（`cwd` から見た状態の保存先）に置く部分。`repo` は質問に残すリポジトリ。置いた質問を返す。
 
-    会話の外で動く `ndf supervisor` は会話を止めて問えないので、窓口によらずここで置く。オーガナイザーと画面は
+    会話の外で動く `ndf supervisor` は会話を止めて問えないので、窓口によらずここで置く。オーガナイザーとフロントは
     `ndf supervisor --status` の `asks` で読み、知らせは計画の知らせ（`notify`）が送る。
-    `intake`（`intake.entry`）があれば、オーガナイザーの受け付けに置き、捌かれるまで画面に出さない（#6518）。"""
+    `intake`（`intake.entry`）があれば、オーガナイザーの受け付けに置き、捌かれるまでフロントに出さない（#6518）。"""
     from ndf.core import places
     from ndf.domains.ask import store
 
@@ -274,5 +274,5 @@ def put_question(
 
 
 def of(env: Mapping[str, str], cwd: Optional[Path] = None) -> Window:
-    """会話の窓口。会話を起動した画面があれば `screen`、無ければ `cli`（`window_kind`）。"""
+    """会話の窓口。会話を起動したフロントがあれば `screen`、無ければ `cli`（`window_kind`）。"""
     return (Screen if window_kind.kind_of(env) == SCREEN else Cli)(env, cwd)

@@ -11,7 +11,7 @@ from ._hooks import advise_text, bash, call_entry, deny_reason, records, sample,
 
 OPTIONS = [{"label": "足す", "description": "x"}, {"label": "足さない", "description": "y"}]
 QUESTIONS = [{"question": "有料の環境を足すか", "header": "判断", "options": OPTIONS, "multiSelect": False}]
-WAITING = "質問を画面に出しました。どちらにするかの回答をお待ちしています。"
+WAITING = "質問をフロントに出しました。どちらにするかの回答をお待ちしています。"
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +47,7 @@ def test_区分の無い質問とほかのプラグインの質問も止め_ndf_
     assert deny_reason(_call(tmp_path, source)) == ask_redirect.UNSORTED_REASON
 
 
-def test_承認ゲートの質問も止め_画面の承認の道を案内する(tmp_path):
+def test_承認ゲートの質問も止め_フロントの承認の道を案内する(tmp_path):
     reason = deny_reason(_call(tmp_path, "ndf-gate:2"))
     assert reason == ask_redirect.GATE_REASON.format(source="ndf-gate:2")
     assert "ndf supervisor --approve" in reason and "ndf ask open" not in reason

@@ -61,7 +61,7 @@ def test_止まった_Issue_があれば_種類ごとの行と足りないもの
     ]
     code, out = run(jobs, "--release", "patch")
     assert code == exit_codes.code_of("incomplete")
-    # 承認待ちは、画面の無い会話の窓口（cli）が AskUserQuestion で問う入力を添える（#6487）
+    # 承認待ちは、フロントの無い会話の窓口（cli）が AskUserQuestion で問う入力を添える（#6487）
     asked = out["items"][3].pop("ask")
     assert (asked["window"], asked["ask_user_question"]["metadata"]) == ("cli", {"source": "ndf-gate:2"})
     assert out["items"] == [

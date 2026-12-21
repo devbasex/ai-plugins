@@ -587,7 +587,7 @@
         "commands": {
           "type": "object",
           "default": {},
-          "description": "オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトと画面に固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える",
+          "description": "オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトとフロントに固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
@@ -767,7 +767,7 @@
     },
     {
       "by": "guard organizer・計画の見張りの hook",
-      "when": "オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき"
+      "when": "オーガナイザーの目録へプロジェクトとフロントの手段（organizer.commands）を足すとき"
     }
   ],
   "examples": [

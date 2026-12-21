@@ -74,11 +74,11 @@ JSON
 - 準備の同じ確認は、1 つのリクエストにまとめる
 - 手順には、秘密の値を会話や回答の欄に貼らせる操作を書かない
 - 回答を待つ間も、会話とほかの作業を止めない。結果の `next`（`ndf ask wait <ID>`）を Bash の `run_in_background` で打つ
-- 結果の要約にある回答の仕方を、会話で人へ伝える。画面の無い所でも `ndf supervisor --status` の `verification` の項目に、出ていることと回答の仕方が出る
+- 結果の要約にある回答の仕方を、会話で人へ伝える。フロントの無い所でも `ndf supervisor --status` の `verification` の項目に、出ていることと回答の仕方が出る
 
 ## 回答
 
-回答は人が `ndf ask answer <ID>`（か画面）で記録する。AI の中で動くコマンドからは受けない（`ndf ask` が断る）。
+回答は人が `ndf ask answer <ID>`（かフロント）で記録する。AI の中で動くコマンドからは受けない（`ndf ask` が断る）。
 回答の後、`ndf supervisor` が次のサイクルで対象の Issue を変える。
 
 | 回答 | 添えるもの | その後に NDF がすること |

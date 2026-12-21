@@ -12,7 +12,7 @@
 | --- | --- |
 | `ndf ask answer` | `id`（string・必須・位置）: 質問の ID<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前<br>`--step`（integer・任意）: 検証リクエストの「期待と違う」で、違った手順の番号<br>`--later`（boolean・任意）: 検証リクエストの「できない」の理由を「後で」にする |
 | `ndf ask forward` | `id`（string・必須・位置）: 質問の ID<br>`--file`（string・任意）: 形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力<br>`--language`（string・必須）: 人へ出す文の言語（利用者の言語。ja など） |
-| `ndf ask list` | `--all`（boolean・任意）: 回答済みと取り下げたものも並べる<br>`--intake`（boolean・任意）: オーガナイザーの受け付けで、捌くのを待つ質問を並べる（画面には出ていない） |
+| `ndf ask list` | `--all`（boolean・任意）: 回答済みと取り下げたものも並べる<br>`--intake`（boolean・任意）: オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない） |
 | `ndf ask open` | `--file`（string・任意）: 質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力 |
 | `ndf ask retract` | `id`（string・必須・位置）: 質問の ID<br>`--reason`（string・必須）: 取り下げる理由 |
 | `ndf ask show` | `id`（string・必須・位置）: 質問の ID |
