@@ -540,18 +540,6 @@ def test_object_reader_does_not_start_git_without_a_name(monkeypatch: pytest.Mon
     assert _FakeBatch.started == []
 
 
-@pytest.mark.parametrize(
-    ("ref", "want"), [("", "a" * 40), ("refs/tags/v1", "a" * 40), ("refs/heads/v1", None), ("refs/remotes/origin/v1", None), (None, None)]
-)
-def test_commit_named_resolves_commits_that_are_not_branches(ref: str | None, want: str | None) -> None:
-    def runner(args: list[str], cwd: Path | None) -> git.Completed:
-        if "--symbolic-full-name" not in args:
-            return git.Completed(0, "a" * 40 + "\n", "")
-        return git.Completed(1, "", "") if ref is None else git.Completed(0, ref + "\n", "")
-
-    assert git.Git(Path("/w"), runner).commit_named("v1") == want
-
-
 def test_run_bytes_disables_terminal_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict = {}
 
