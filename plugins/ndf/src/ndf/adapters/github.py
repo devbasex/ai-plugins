@@ -680,15 +680,6 @@ class GitHub:
             return None
         return classic_facts_of(got) if isinstance(got, dict) else None
 
-    def count_issues(self, labels: Sequence[str] = (), state: str = "OPEN") -> int:
-        """ラベルと状態の Issue（PR を除く）の件数を `totalCount` で数える。既定の件数の上限で切れない（#3393）。"""
-        query = (
-            "query($owner: String!, $name: String!, $labels: [String!], $states: [IssueState!]) {"
-            " repository(owner: $owner, name: $name) { issues(labels: $labels, states: $states) { totalCount } } }"
-        )
-        repo = self.repository(query, github_pulls.issue_filter(labels, state))
-        return int(repo["issues"]["totalCount"])
-
     def issue_numbers(self, labels: Sequence[str] = (), state: str = "OPEN") -> list[int]:
         """ラベルと状態の Issue（PR を除く）の番号をページ送りですべて読む（#3393）。
 

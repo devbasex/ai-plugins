@@ -519,7 +519,7 @@ def read_aliased(
 
 
 def issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:
-    """Issue の絞り込みの変数（`count_issues`・`issue_numbers`）。ラベルが無ければ null で渡し、絞り込まない。"""
+    """Issue の絞り込みの変数（`issue_numbers`）。ラベルが無ければ null で渡し、絞り込まない。"""
     return {"labels": list(labels) if labels else None, "states": [state]}
 
 

@@ -525,18 +525,6 @@ def _issue_page(numbers: list[int], total: int, more: bool) -> dict:
     return {"data": {"repository": {"issues": conn}}}
 
 
-def test_count_issues_reads_total_count_past_the_default_list_size() -> None:
-    # 3393-3: 件数を一覧の既定の件数（30 件）で切らず、totalCount で数える
-    queries: list[dict] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        queries.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": {"repository": {"issues": {"totalCount": 294}}}})
-
-    assert _hub(answer).count_issues(["rebuild-1142"]) == 294
-    assert queries[0]["variables"]["labels"] == ["rebuild-1142"] and queries[0]["variables"]["states"] == ["OPEN"]
-
-
 def test_issue_numbers_pages_until_the_end_and_checks_the_total() -> None:
     answers = iter([_issue_page(list(range(1, 101)), 103, True), _issue_page([101, 102, 103], 103, False)])
     hub, queries = _hub_graphql(lambda q: next(answers))
