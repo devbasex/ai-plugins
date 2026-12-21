@@ -355,6 +355,10 @@ class World(debt_world.DebtPatrolOps):
             return proc.poll() is None
         return release_run.started_alive(self._run_folder(main), _started_name(key))
 
+    def _started_at(self, main: str, key: int) -> Optional[datetime]:
+        """計画が起動した `ndf run` を起動した時刻。計画のプロセスを起動し直した後も、起動の直後に書いた記録から読む（#6756）。"""
+        return release_run.started_at(self._run_folder(main), _started_name(key))
+
     def _rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """`numbers` の `ndf run` の進み具合の行。`numbers` が空なら、すべての記録を読まずに空。"""
         return report.progress_rows(self._run_folder(main), numbers) if numbers else []
@@ -366,7 +370,8 @@ class World(debt_world.DebtPatrolOps):
         unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
         # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
-        return run_progress.read_states(rows, numbers, lambda number: self._alive(main, number), unseen)
+        alive, started = (lambda number: self._alive(main, number)), (lambda number: self._started_at(main, number))
+        return run_progress.read_states(rows, numbers, alive, unseen, started)
 
     def code_left(self, main: str, numbers: Sequence[int]) -> dict[int, int]:
         """`partial` で終わった `numbers` のうち、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue と、残りの受け入れ条件の件数
@@ -394,7 +399,8 @@ class World(debt_world.DebtPatrolOps):
         own = {n: held for n, held in found.items() if held.machine == who}
         if own:
             rows = self._rows(main, list(own))
-            states = run_progress.read_states(rows, list(own), lambda number: self._alive(main, number))
+            alive, started = (lambda number: self._alive(main, number)), (lambda number: self._started_at(main, number))
+            states = run_progress.read_states(rows, list(own), alive, started=started)
             found_rows = {int(r["name"][1:]): r for r in rows}
             active = {n: found_rows[n] if n in found_rows else {} for n in own if states[n][0] == flow.RUNNING}
             tend_locks(repo_git, self._issues(main), remote, own, active)
