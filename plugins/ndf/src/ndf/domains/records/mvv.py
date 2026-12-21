@@ -96,11 +96,6 @@ def decl_path() -> str:
     return files.relpath("mvv")
 
 
-def decl_at(root: Path, ref: str) -> dict[str, Any]:
-    """参照（`<リモート名>/<開発の起点>` など）にある MVV の設定を読む。読めなければ `MvvError`。"""
-    return decl_from(_blob(git_mod.Git(root), f"{ref}:{decl_path()}", f"{ref} の MVV の設定"), ref, root)
-
-
 def decl_from(raw: bytes, ref: str, root: Path) -> dict[str, Any]:
     """参照 `ref` から読んだ MVV の設定のバイト列を解析して確かめる。壊れていれば `MvvError`。"""
     try:
@@ -245,15 +240,6 @@ def current(root: Path, ref: str, allow_mismatch: bool = False, outside: Optiona
     body_copy = _write_verified(where / f"v{snap.version}-{snap.sha256[:_NAME_SHA]}.md", body, snap.sha256)
     shared_copy = _write_verified(where / f"principles-{snap.principles_sha256[:_NAME_SHA]}.md", shared, snap.principles_sha256)
     return snap._replace(path=body_copy, items=found, principles_path=shared_copy)
-
-
-def of_base(root: Path, branch: str, commit: str, outside: Path) -> Snapshot:
-    """取得済みのベースブランチ `branch` の先頭 `commit` の MVV（`current`）。読めない・スナップショットを書けないときは、どれも
-    ブランチ名を添えた `MvvError`（MVV を担当へ渡す処理が、担当を起動する前に止まるために使う）。"""
-    try:
-        return current(root, commit, outside=outside)
-    except (MvvError, identity.IdentityError, OSError) as exc:
-        raise MvvError(f"{branch} の MVV を読めない: {exc}") from exc
 
 
 def identity_at(root: Path, ref: str) -> str:

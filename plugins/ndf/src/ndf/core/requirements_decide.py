@@ -19,8 +19,6 @@ from ndf.core import issue_sections
 
 # 条件と条件一覧のハッシュ値・実行を指す値・確認対象を指す値の桁数。ほかのモジュールはここを読む
 DIGEST_CHARS = 12
-# 行頭のチェックボックスの記号（`- [ ] `）。条件の本文の `[x]`・`[ ]` は記号でない
-_CHECKBOX = re.compile(r"^\s*-\s+\[[ xX]\](?=\s|$)")
 # 条件の先頭の番号（`1. `）。後ろに空白があるものだけ（`11.0` は文の一部）
 _NUMBER = re.compile(r"^\d+\.(?:\s+|$)")
 # 要求仕様書を持たないモード
@@ -87,18 +85,6 @@ def _sentence(text: str) -> str:
         elif line.strip():
             lines.append(line.strip())
     return _NUMBER.sub("", "\n".join(lines), count=1)
-
-
-def criterion_digest(block: str) -> str:
-    """条件のハッシュ値。`block` は要求仕様書に書かれたままの、`- [ ] `・`- [x] `・`- [X] ` から始まる条件の行（続きの行を含めてよい）。
-
-    除く記号は行頭の 1 つだけ。記号より後ろの文（`Criterion.text`）は受け取らない（文の先頭の `- [ ]` と区別できない）。
-    行頭に記号が無ければ `ValueError`。
-    """
-    found = _CHECKBOX.match(block)
-    if not found:
-        raise ValueError(f"チェックボックスの行でない: {block!r}")
-    return _digest(_sentence(block[found.end() :]))
 
 
 def criteria_of(body: str) -> tuple[Criterion, ...]:
