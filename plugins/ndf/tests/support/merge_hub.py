@@ -262,7 +262,7 @@ class MergeHub:
         return {}
 
     def _pull_files(self, number: int, listing: bool) -> Any:
-        """先行 PR の本体（HEAD・マージ先の最新のコミット・変更ファイルの総数）か、変更ファイルの一覧（`github_queue.pull_files`）の応答。"""
+        """先行 PR の本体（HEAD・マージ先の最新のコミット・変更ファイルの総数）か、変更ファイルの一覧の応答。"""
         self.calls.append("pull_files")
         if self.files_read_fails:
             raise GitHubError("変更ファイルを読めない（偽の失敗）")

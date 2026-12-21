@@ -195,7 +195,7 @@ class Authored(NamedTuple):
     comment_id: int = 0
     # 作成の時刻（REST の `created_at`。追加の記録と項目の追加時刻を比べ（#4795）、最後のリリース記録より後の振り返りかを比べる（#4735））。無ければ空
     created_at: str = ""
-    # GraphQL の節点 ID（REST の `node_id`）。`github_rules.comment_edits_of` で作成と同じ秒の編集を確かめるのに使う（#4990）。無ければ空
+    # GraphQL の節点 ID（REST の `node_id`）。無ければ空
     node_id: str = ""
 
     @classmethod
