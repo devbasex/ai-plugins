@@ -16,12 +16,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
-from ndf.domains.run import leftover, release_checks
+from ndf.domains.run import leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, DECIDE, HEADING, HUMAN, LABEL, reached, read_conditions
 
@@ -45,6 +45,17 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
         old = before.get(row["number"])
         out.append(dict(old) if old is not None and old["updated_at"] == row["updated_at"] else _wait_row(row, old))
     return out
+
+
+def running_of(row: Mapping[str, Any]) -> bool:
+    """Issue の一覧の 1 件にラベル `ndf: running (<マシン>)` があるか。ラベルを持たない管理先（Redmine）の行は無いと読む（#6804）。"""
+    return "labels" in row and any(str(label["name"]).startswith(lock.LABEL) for label in row["labels"])
+
+
+def written_rows(rows: Sequence[Mapping[str, Any]], busy: Collection[int]) -> list[Mapping[str, Any]]:
+    """ラベルの付いた Issue の一覧 `rows` から、`ndf run` が流している（計画が流している `busy` か、ラベル `ndf: running` のある `running`）のに
+    本文に `## 着手の条件` がまだ無い Issue を除く。`ndf run` はラベルを付けてから章を書くので、その間に読んでも人の作業待ちとしない（#6804）。"""
+    return [r for r in rows if not (r["number"] in busy or r.get("running")) or read_conditions(r["body"])]
 
 
 def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[str, Any]:

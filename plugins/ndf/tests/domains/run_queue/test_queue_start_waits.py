@@ -90,6 +90,30 @@ def test_本文に条件が無いラベルだけの_Issue_は人の作業待ち�
     assert start_waits.human_work_of(entry[shape.WAITS][0]) and world.calls == []
 
 
+@pytest.mark.parametrize(("label", "running"), [(True, []), (False, [5])], ids=["ラベル_ndf_running", "計画が流している"])
+def test_ndf_run_が流している_Issue_は_章を書く前に読んでも人の作業待ちと知らせない(label: bool, running: list[int]) -> None:
+    """`ndf run` はラベル `ndf: waiting` を付けてから本文に章を書く。その間に読んでも人の作業待ちにせず、章を書いた後に読み直す（#6804）。"""
+    world = Fake([])
+    world.waiting[5] = {"updated_at": "t1", "body": "条件の無い本文", "running": label}
+    entry = {**shape.new_entry(), "authors": "all", "running": running}
+    observe.read_waits(world, MAIN, entry)  # type: ignore[arg-type]
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    notices.notify_people(world, state, None)  # type: ignore[arg-type]
+    assert (entry[shape.WAITS], world.notices) == ([], [])
+    world.waiting[5] = {"updated_at": "t2", "body": HUMAN, "running": False}
+    entry["running"] = []
+    observe.read_waits(world, MAIN, entry)  # type: ignore[arg-type]
+    assert [c["text"] for c in start_waits.human_work_of(entry[shape.WAITS][0])] == ["human: macOS の実機で手順を行う"]
+
+
+def test_流れていない_Issue_のラベルだけで章の無いものは人の作業待ちと知らせる() -> None:
+    world = Fake([])
+    world.waiting[5] = {"updated_at": "t1", "body": "条件の無い本文", "running": False}
+    state = {**shape.initial(), "repos": {MAIN: _waiting(world)}}
+    notices.notify_people(world, state, None)  # type: ignore[arg-type]
+    assert [(kind, start_waits.NO_CONDITIONS in text) for kind, text in world.notices] == [("human_work", True)]
+
+
 def test_人の作業は本文の進行を書いても済む() -> None:
     world = Fake([])
     world.waiting[5] = {"updated_at": "t1", "body": f"{HUMAN}\n## 進行\n\n前の記録\n"}

@@ -354,10 +354,12 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     条件待ちの Issue は、停止理由によらず止まり（`stuck`）から外し、条件待ちの 1 行だけで出す。条件待ちから外れてキューにも
     入らず閉じてもいない Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6523・#6782）。
+    `ndf run` が流している Issue で本文に章がまだ無いものは、章が書かれるまで条件待ちにしない（#6804）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     before = waiting_issues(entry)
     with _keep_previous("条件待ちの Issue を読めない"):
-        waits = start_waits.refreshed_waits(world.waiting_rows(main), entry[WAITS])
+        rows = start_waits.written_rows(world.waiting_rows(main), {*entry["running"], *locked_issues(entry)})
+        waits = start_waits.refreshed_waits(rows, entry[WAITS])
         refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
         if refs or queries:
             start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())

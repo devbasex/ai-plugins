@@ -422,9 +422,9 @@ class World(debt_world.DebtPatrolOps):
         return holds.hold_answer(self._hub(main).graphql(query, variables), refs, lock.LABEL)
 
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
-        """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）。"""
+        """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）と、ラベル `ndf: running (<マシン>)` があるか（#6804）。"""
         rows = self._issues(main).waiting_rows()
-        return [{"number": r["number"], "updated_at": r["updated_at"], "body": r["body"]} for r in rows if is_issue(r)]
+        return [{**{k: r[k] for k in ("number", "updated_at", "body")}, "running": start_waits.running_of(r)} for r in rows if is_issue(r)]
 
     def condition_states(
         self, main: str, refs: Sequence[start_waits.Ref], queries: Sequence[str]
