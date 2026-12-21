@@ -50,6 +50,7 @@ from ndf.domains.queue import (
     verify_usage,
 )
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
+from ndf.domains.run import release_checks
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -352,8 +353,14 @@ def verify_waiting_count(entry: Mapping[str, Any]) -> int:
 
 
 def verified_origins(entry: Mapping[str, Any]) -> dict[int, dict[str, Any]]:
-    """確かめの Issue の番号 → 確かめる元の Issue の番号（重ねず、小さい順）の `verifies` と環境の名前 `environment`（#6667）。"""
-    return {
+    """確認の Issue の番号 → 確かめる元の Issue の番号（重ねず、小さい順）の `verifies`。確かめの Issue は環境の名前 `environment` も持つ（#6667）。
+    バージョンの確認のまとめは、確認がまだ残る元の Issue だけを持ち、行ごとに環境が違うので `environment` を持たない（#6720）。"""
+    summaries = {
+        w["issue"]: {"verifies": release_checks.row_origins(c["text"] for c in start_waits.unmet_of(w))}
+        for w in entry[WAITS]
+        if w.get("confirms")
+    }
+    return summaries | {
         run["issue"]: {"verifies": sorted({r["issue"] for r in run["rows"]}), "environment": run["environment"]}
         for run in verify_of(entry)["runs"]
     }

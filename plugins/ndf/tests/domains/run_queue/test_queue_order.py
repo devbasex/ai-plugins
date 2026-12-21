@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 from ndf.core import places, settings
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import plan, queue_order, settle, shape, status, verify_cycle, verify_plan
+from ndf.domains.queue import plan, queue_order, settle, shape, start_waits, status, verify_cycle, verify_plan
 from ndf.domains.queue import scope as scope_mod
+from ndf.domains.run import release_checks
 
 from .test_queue_cli import _last, repo  # noqa: F401 fixture を持ち込む
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -162,6 +163,37 @@ def test_確かめの_Issue_は待機中も流している間も待つステッ�
     assert shown["#200"] == ("running", [1581], "ci")
     assert shown["#199"] == ("verifying", [1223], "ci")
     assert {k: v for k, v in shown.items() if k in ("#5", "#7")} == {"#5": ("queued", None, None), "#7": ("running", None, None)}
+
+
+def _summary_wait(*lines: str) -> dict[str, Any]:
+    """バージョンの確認のまとめ #300（元の Issue は #30・#4・#12）の、`lines` を着手の条件に持つ条件待ちの行。"""
+    origins = [release_checks.Origin(n, n + 50, [{"kind": "human", "text": f"human: {n} を見る"}]) for n in (30, 4, 12)]
+    body = release_checks.summary_body("1.2.4", "is:pr", origins)
+    body = release_checks.carried(body, lines)
+    body = body.replace("- human: 12 を見る", "- [x] human: 12 を見る")  # #12 の確認は済んだ
+    return start_waits.refreshed_waits([{"number": 300, "updated_at": "t", "body": body}], [])[0]
+
+
+@pytest.mark.parametrize("state", [verify_cycle.QUEUED, shape.RUNNING, shape.WAITING])
+def test_バージョンの確認のまとめは_確認が残る元の_Issue_だけを_verifies_に小さい順で持ち_environment_は持たない(
+    state: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """まとめの `check:` の行を確かめの Issue #201 が待つ・流す・待つステップで止める間も、まとめの行に残る（#6720）。"""
+    check = "check: ci: 一覧を見る（#2・PR #9）"  # 前のバージョンのまとめから移した行
+    entry = _verify_entry([201] if state == verify_cycle.QUEUED else [], [201])
+    row = {"issue": 300, "text": check, "environment": "ci", "what": "一覧を見る"}
+    entry[shape.VERIFY]["runs"][0] |= {"environment": "ci", "rows": [row], "state": state, "retry_at": "2026-12-20T01:00:00+00:00"}
+    entry[shape.WAITS] = [_summary_wait(check, "human: もう一度 30 を見る（#30・PR #80）")]
+    current = {**shape.initial(), "repos": {MAIN: entry}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("c", "SUCCESS", 1, current))
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    monkeypatch.setattr(status.places, "resolve", lambda kind, main: tmp_path / kind)
+    got = status.state_result("queue", tmp_path, None)
+    assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
+    items = {i["name"]: i for i in got["items"]}
+    assert items["#300"]["verifies"] == [2, 4, 30]
+    assert "environment" not in items["#300"]
+    assert (items["#201"]["verifies"], items["#201"]["environment"]) == ([300], "ci")  # 確かめの Issue は今のまま
 
 
 def test_確かめの_Issue_は起票するとキューの後ろに入り_判断の_AI_が返しても閉じない() -> None:
