@@ -216,6 +216,29 @@ def _release_named(entry: dict[str, Any], named: set[int]) -> None:
     entry[REFEREE_TRIES] = {k: v for k, v in entry[REFEREE_TRIES].items() if int(k.split("|", 1)[0]) not in named}
 
 
+def _stuck_items(answer: Mapping[str, Any], stuck: Mapping[int, Any]) -> dict[int, Mapping[str, Any]]:
+    """回答の `stuck` の捌き。キューへ入れただけの止まった Issue も流し直しとして足す。"""
+    items = {i["issue"]: i for i in _answer_rows(answer, "stuck")}
+    items.update({n: {"issue": n, "action": RETRY, "reason": "キューに入れた"} for n in answer["queue"] if n in stuck and n not in items})
+    return items
+
+
+def _settle_one(
+    world: World, main: str, entry: dict[str, Any], item: Mapping[str, Any], row: Mapping[str, Any], out: dict[str, Any], errors: list[str]
+) -> None:
+    """止まり `row` を `item` で捌き、捌いた回数を数える。`TRIES` 回捌いた止まりは捌かずにオーガナイザーへ上げる。"""
+    number, key = item["issue"], stop_key(row)
+    tries = entry[REFEREE_TRIES][key] if key in entry[REFEREE_TRIES] else 0
+    if tries >= TRIES:
+        escalate(
+            entry, STUCK_KIND, number, f"{row.get('step')}: {row.get('reason')}", f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった"
+        )
+        return
+    with collect_failure(errors, f"#{number} の止まりを捌けない（{item['action']}）"):
+        _ACTIONS[item["action"]](world, main, entry, item, out)
+        entry[REFEREE_TRIES][key] = tries + 1
+
+
 def settle_stuck(
     world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> dict[str, Any]:
@@ -231,36 +254,26 @@ def settle_stuck(
     held = {*held_here(entry)}
     entry[REFEREE_TRIES] = {k: v for k, v in entry[REFEREE_TRIES].items() if int(k.split("|", 1)[0]) in held}
     stuck = {s["issue"]: s for s in entry["stuck"]}
-    items = {i["issue"]: i for i in _answer_rows(answer, "stuck")}
-    items.update({n: {"issue": n, "action": RETRY, "reason": "キューに入れた"} for n in answer["queue"] if n in stuck and n not in items})
     asked = [a["issue"] for a in out["ask"] if a["issue"] in stuck]
     errors += [f"#{n} は止まった Issue なので人に問わず、レフェリーが捌く" for n in dict.fromkeys(asked)]
     out["ask"] = [a for a in out["ask"] if a["issue"] not in stuck]
-    for number, item in items.items():
+    for number, item in _stuck_items(answer, stuck).items():
         row = stuck.get(number)
         if row is None:
             errors.append(f"#{number} は止まった Issue に無いので、止まりとして捌かない")
             continue
-        key = stop_key(row)
-        tries = entry[REFEREE_TRIES][key] if key in entry[REFEREE_TRIES] else 0
-        if tries >= TRIES:
-            escalate(
-                entry,
-                STUCK_KIND,
-                number,
-                f"{row.get('step')}: {row.get('reason')}",
-                f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった",
-            )
-            continue
-        with collect_failure(errors, f"#{number} の止まりを捌けない（{item['action']}）"):
-            _ACTIONS[item["action"]](world, main, entry, item, out)
-            entry[REFEREE_TRIES][key] = tries + 1
+        _settle_one(world, main, entry, item, row, out, errors)
+    _hold_escalated(entry, out, errors)
+    return out
+
+
+def _hold_escalated(entry: dict[str, Any], out: dict[str, Any], errors: list[str]) -> None:
+    """オーガナイザーへ上げた止まりの Issue を、止まりから外し、回答の流す Issue からも外す。"""
     up = escalated_stops(entry)
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in up]
     late = [n for n in out["queue"] if n in up]
     errors += [f"#{n} は同じ止まりが直らずオーガナイザーへ上げたので、人の要望が番号を挙げて流し直すと頼むまで流さない" for n in late]
     out["queue"] = [n for n in out["queue"] if n not in up]
-    return out
 
 
 def hand_stocktake(entry: dict[str, Any], row: Mapping[str, Any]) -> None:
