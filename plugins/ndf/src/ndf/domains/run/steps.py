@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from ndf.adapters import git_index
 from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.secret_lines import redact
@@ -51,6 +52,8 @@ from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, def
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import NO_COMMENTS, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
+from ndf.domains.records import assembled
+from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
@@ -527,18 +530,50 @@ def _take_base(job: Job, git: Git, seconds: float, fallen: Optional[str]) -> Non
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
-    merged = git.attempt("merge", "-m", f"{base} をマージする", f"{remote}/{base}")
-    if merged.returncode != 0:
+    theirs = f"{remote}/{base}"
+    ours = git.rev_parse("HEAD")
+    since = git.merge_base(ours, theirs)
+    candidates = assembled.touched(job.tree, git, since, ours, theirs) if terms.release_assembled(job.tree) else assembled.Touched([], [])
+    merged = git.attempt("merge", "-m", f"{base} をマージする", theirs)
+    left = _carry_assembled(job, git, candidates, (since, ours, theirs), merged.returncode == 0)
+    if merged.returncode == 0 and left:
+        raise Conflict("まとめの文書への変更を断片へ移せない", _left_note(left))
+    if merged.returncode != 0 and not git_index.unmerged_entries(git) and not left:
+        git.run("commit", "--no-edit")  # 衝突はまとめの文書だけで、断片へ移して解けた
+    elif merged.returncode != 0:
         note = regenerate.settle_generated(job, git, seconds, _compose_env(job))
-        if note is not None:
+        if note is not None or left:
             files = git.run("status", "--short")
             log = f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}"
             log = f"{log}\n{note}" if note else log
+            log = f"{log}\n\n{_left_note(left)}" if left else log
             if fallen is not None:
                 log = f"{log}\n\n# 前の CI の失敗\n\n衝突を解くだけで終えず、次の失敗の原因も一緒に直す。\n\n{fallen}"
             raise Conflict(f"{base} と衝突した", log)
     if fallen is not None:
         raise Failed(f"前の CI が落ちたままなので、{base} をマージしただけでは push しない", fallen)
+
+
+def _carry_assembled(job: Job, git: Git, candidates: assembled.Touched, refs: tuple[str, str, str], committed: bool) -> list[str]:
+    """まとめの文書を版上げで組み立てる設定で、PR がまとめの文書に直に書いた変更を断片へ移し、まとめの文書をマージ先の中身にする（#6835）。
+
+    `refs` はマージの前の分岐点・作業ブランチの先頭・マージ先。マージを済ませていれば（`committed`）、移した変更をコミットする。
+    移せなかった変更の説明を返す。"""
+    since, ours, theirs = refs
+    try:
+        docs, left = assembled.carry_merge(job.tree, candidates, since, ours, theirs)
+    except dpd.PartsError as exc:
+        raise Failed(f"まとめの文書への変更を断片へ移せない: {exc}") from exc
+    if docs:
+        job.say(f"まとめの文書への直の変更を AI を呼ばずに断片へ移した: {', '.join(docs)}")
+    if docs and committed and git.attempt("diff", "--cached", "--quiet").returncode != 0:
+        git.run("commit", "-m", "まとめの文書への直の変更を断片へ移す")
+    return left
+
+
+def _left_note(left: list[str]) -> str:
+    rows = "\n".join(f"- {why}" for why in left)
+    return f"まとめの文書（版上げの PR だけが組み立てて入れる文書）への次の変更を、断片へ移せなかった。断片（用語集は元データ）へ書き、まとめの文書は直さない:\n{rows}"
 
 
 def _deploy_rows(job: Job) -> list[Mapping[str, Any]]:

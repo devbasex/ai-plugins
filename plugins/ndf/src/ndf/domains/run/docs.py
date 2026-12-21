@@ -29,13 +29,19 @@ from ndf.testing.related import is_test_file
 
 ROOT = doc_parts.ROOT
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
+# まとめの文書を版上げで組み立てる設定での、まとめの文書の扱いと読み方（PARTS_GUIDE の読み方の文を置き換える。#6835）
+PARTS_READ = "組み立てた全体は `git fetch` の後に `git show {remote}/docs:docs/<対象>/<文書のパス>.md` で読む。"
+RELEASE_READ = (
+    "組み立てた文書は版上げの PR だけが組み立てて入れるので直に書かない。Git にあるものは古いことがあるので、"
+    "組み立てた最新の全体は {view}/docs/<対象>/<文書のパス>.md で読む（コミットに入らない）。"
+)
 PARTS_GUIDE = (
     "文書の一式は断片（`docs/<対象>/fragments/<文書のパス>/<順番>[-<名前>].md`）で置き、組み立てた文書（`docs/<対象>/<文書のパス>.md`）は"
     "追跡しない。断片は段落・見出し・コードブロック・表の 1 行・箇条書きの 1 項目のどれか 1 つで、順番の昇順に組み立てる。"
     "書き足すときは既存の断片に行を足さず、前後の断片の順番の間の数で新しい断片 `<順番>-{number}.md` を足す（並行する Issue と同じファイルに"
     "書かず、マージで衝突しないため）。直す・消すときは、その断片のファイルを直す・消す。詳細設計書の `covers` は先頭の断片の frontmatter にある。"
-    "組み立てた全体は `git fetch` の後に `git show {remote}/docs:docs/<対象>/<文書のパス>.md` で読む。"
-    "書いた後に `ndf records docs build --check` で、組み立てられることと、断片の無いモジュール・工程が無いことを確かめる"
+    + PARTS_READ
+    + "書いた後に `ndf records docs build --check` で、組み立てられることと、断片の無いモジュール・工程が無いことを確かめる"
 )
 SINGLE_GUIDE = "文書は 1 本のファイルのまま直す"
 
@@ -166,9 +172,13 @@ def _shared_bullets(tree: Path, targets: Sequence[Path]) -> str:
 
 def _layout(job: Job, targets: Sequence[Path]) -> str:
     """文書の置き方の案内。断片で置く対象があれば断片の書き方、無ければ 1 本のファイルのまま直す。"""
-    if any((t / doc_parts.PARTS).is_dir() for t in targets):
-        return PARTS_GUIDE.format(number=job.number, remote=job.data["remote"])
-    return SINGLE_GUIDE
+    if not any((t / doc_parts.PARTS).is_dir() for t in targets):
+        return SINGLE_GUIDE
+    text = PARTS_GUIDE.format(number=job.number, remote=job.data["remote"])
+    if not terms.release_assembled(job.tree):
+        return text
+    tracked = text.replace("は追跡しない。", "は版上げの PR だけが組み立てて入れる。")
+    return tracked.replace(PARTS_READ.format(remote=job.data["remote"]), RELEASE_READ.format(view=terms.view_dir(job.tree)))
 
 
 def _drop_drafts(git: Git, tree: Path, drafts: Sequence[Path], draft_files: Sequence[str], written: Sequence[str]) -> list[str]:

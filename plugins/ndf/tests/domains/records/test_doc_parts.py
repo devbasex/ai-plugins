@@ -65,6 +65,31 @@ def test_split_then_join_gives_back_the_document() -> None:
     assert any(p.startswith("```mermaid") and "A --> B" in p for p in parts)  # コードブロックは中の空行で切らない
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "| a |\n| --- |\n| 1 |\n\n| b |\n| --- |\n| 2 |\n",  # 空行で分かれた隣り合う 2 つの表
+        "---\ncovers:\n  - x\n---\n# 題\n\n本文\n",  # frontmatter の直後に空行が無い
+        "---\na: 1\n---\n| a |\n| --- |\n| 1 |\n",
+    ],
+)
+def test_split_then_join_gives_back_tables_and_frontmatter_as_they_were(text: str) -> None:
+    assert dp.join_parts(dp.split_parts(text)) == text
+    assert dp.roundtrip_gap(text) is None
+
+
+def test_split_refuses_a_document_that_does_not_come_back_and_says_why(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _repo(tmp_path)
+    (root / "docs/app/loose.md").write_text("- a\n\n- b\n", encoding="utf-8")  # 空行を挟む箇条書きは組み立てで詰まる
+    records_cli.main(["--cwd", str(root), "docs", "split", "docs/app/loose.md", "docs/app/detail/run.md"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "stopped"
+    assert out["items"][0]["path"] == "docs/app/loose.md" and "2 行目" in out["items"][0]["reason"]
+    assert (root / "docs/app/loose.md").read_text(encoding="utf-8") == "- a\n\n- b\n"
+    assert not (root / "docs/app/fragments/loose").exists()
+    assert (root / "docs/app/fragments/detail/run").is_dir()  # 元に戻る文書は分ける
+
+
 def test_order_key_sorts_by_number_and_rejects_other_names() -> None:
     assert dp.ordered(["00200.md", "00150-6088.md", "00100.md", "00150-6001.md"]) == [
         "00100.md",

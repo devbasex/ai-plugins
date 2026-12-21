@@ -67,6 +67,33 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "docs guard",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "PR のマージ先の ref（<リモート>/<マージ先のブランチ>）"
+        },
+        "--head": {
+          "type": "string",
+          "description": "PR のブランチの名前（版上げの PR・戻す PR を見分ける）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--base",
+        "--head"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "docs html",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
