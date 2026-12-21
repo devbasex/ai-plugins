@@ -779,12 +779,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _adopt_release_by_hand(world, main, entry)
     read_release_hold(world, main, entry)
     states = world.run_states(main, entry["running"])
-    stalled = [n for n in entry["running"] if states[n][0] == STALLED]
-    if stalled:  # 進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く
-        # 止まりを確かめられない `ndf run` はまだ動いているので、流しているままスロットを空けない（次の周で読み直す。#6295）
-        unconfirmed = world.stop(main, stalled)
-        states.update({n: (flow.RUNNING, None, None) for n in unconfirmed})
-        _mark_frozen(world, main, [n for n in stalled if n not in unconfirmed], states)
+    _stop_stalled(world, main, entry, states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
@@ -796,12 +791,28 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     happened += _resume_settled(world, main, entry)
     happened += new_in_scope(entry)
     answers.recheck(world, main, entry)
-    slots = world.run_slots(main, [n for n in entry["running"] if n not in entry[AGAIN]])
-    entry[CI_WAITING] = [n for n, got in slots.items() if got in (queue_slot.FREED, queue_slot.WANTED)]  # マージを待つ間は数えない（#6641）
-    entry[SLOT_WANTED] = [n for n, got in slots.items() if got == queue_slot.WANTED]
+    _read_slots(world, main, entry)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened
+
+
+def _stop_stalled(world: World, main: str, entry: dict[str, Any], states: dict[int, tuple[Any, ...]]) -> None:
+    """進まない `ndf run` は止めてから判断へ渡す。止まりの記録が残るので、判断で戻せば止まった工程から続く。
+    止まりを確かめられない `ndf run` はまだ動いているので、流しているままスロットを空けない（次の周で読み直す。#6295）。"""
+    stalled = [n for n in entry["running"] if states[n][0] == STALLED]
+    if not stalled:
+        return
+    unconfirmed = world.stop(main, stalled)
+    states.update({n: (flow.RUNNING, None, None) for n in unconfirmed})
+    _mark_frozen(world, main, [n for n in stalled if n not in unconfirmed], states)
+
+
+def _read_slots(world: World, main: str, entry: dict[str, Any]) -> None:
+    """流している `ndf run`（流し直すものを除く）のスロットの状態を読み、マージを待つ実行と取り直しを待つ実行を残す。"""
+    slots = world.run_slots(main, [n for n in entry["running"] if n not in entry[AGAIN]])
+    entry[CI_WAITING] = [n for n, got in slots.items() if got in (queue_slot.FREED, queue_slot.WANTED)]  # マージを待つ間は数えない（#6641）
+    entry[SLOT_WANTED] = [n for n, got in slots.items() if got == queue_slot.WANTED]
 
 
 def _wait_added(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> None:
