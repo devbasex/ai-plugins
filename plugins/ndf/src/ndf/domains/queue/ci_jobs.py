@@ -14,6 +14,7 @@ from typing import Any, Optional
 from ruamel.yaml import YAML
 
 from ndf.adapters.ci import FAILING, PASSING
+from ndf.contracts import facts
 from ndf.domains.project.protect import workflow_doc
 
 # 中央値を取る直近の回数
@@ -22,6 +23,8 @@ RUNS = 5
 DEFAULT_MINUTES = 360
 TIMEOUT_KEY = "timeout-minutes"
 EXPRESSION = "${{"
+# 取り消しとして読む結論（表は contracts/domains/ci-outcomes.json）
+CANCELLED = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="cancelled"))
 
 
 def recent_runs(runs: Sequence[Mapping[str, Any]], count: int = RUNS) -> list[Mapping[str, Any]]:
@@ -56,13 +59,18 @@ def job_minutes(text: Optional[str], name: str) -> Optional[int]:
 
 def job_rows(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]], text: Optional[str]) -> list[dict[str, Any]]:
     """実行 `run` のジョブ `jobs`（`GET /actions/runs/<id>/jobs` の行）を、所要の秒と上限の分の行にする。ワークフローの本文は `text`。
-    動かなかった（時刻が無い・所要が 0 秒の `skipped`）ジョブと、上限の決まらないジョブは外す。"""
+    動かなかった（時刻が無い・所要が 0 秒の `skipped`・ランナーが付かないまま終わった）ジョブと、上限の決まらないジョブは外す。
+    ランナーが付かないジョブの `started_at` は作られた時刻で、ランナーの待機を所要に数えてしまう（#6805）。
+    上限に達する前に取り消されたジョブも外す。所要は途中までで、通ったか落ちたかも分からない。"""
     rows = []
     for job in jobs:
         limit = job_minutes(text, str(job["name"]))
-        if limit is None or not job["started_at"] or not job["completed_at"] or not job["conclusion"]:
+        # `runner_name` は、ランナーが付かなければ null（古い行は項目を持たない）
+        if limit is None or not job["started_at"] or not job["completed_at"] or not job["conclusion"] or not job.get("runner_name"):
             continue
         seconds = (datetime.fromisoformat(job["completed_at"]) - datetime.fromisoformat(job["started_at"])).total_seconds()
+        if job["conclusion"] in CANCELLED and seconds < limit * 60:
+            continue
         if seconds > 0:
             rows.append({"workflow": run["name"], "job": job["name"], "seconds": seconds, "conclusion": job["conclusion"], "limit": limit})
     return rows

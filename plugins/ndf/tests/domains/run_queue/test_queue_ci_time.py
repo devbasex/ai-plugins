@@ -33,8 +33,14 @@ def _row(minutes: float, conclusion: str = "success", job: str = "e2e (1)") -> d
     return {"workflow": "CI", "job": job, "seconds": minutes * 60, "conclusion": conclusion, "limit": 15}
 
 
-def _job(name: str, start: str, end: str, conclusion: str = "success") -> dict[str, Any]:
-    return {"name": name, "started_at": f"2026-12-18T{start}:00Z", "completed_at": f"2026-12-18T{end}:00Z", "conclusion": conclusion}
+def _job(name: str, start: str, end: str, conclusion: str = "success", runner: Any = "GitHub Actions 1") -> dict[str, Any]:
+    return {
+        "name": name,
+        "started_at": f"2026-12-18T{start}:00Z",
+        "completed_at": f"2026-12-18T{end}:00Z",
+        "conclusion": conclusion,
+        "runner_name": runner,
+    }
 
 
 def test_ワークフローの上限を_マトリクスのジョブにも当て_書かなければ既定の上限にする() -> None:
@@ -43,6 +49,24 @@ def test_ワークフローの上限を_マトリクスのジョブにも当て_
     assert ci_jobs.job_minutes(WORKFLOW, "deploy") is None
     rows = ci_jobs.job_rows({"name": "CI"}, [_job("e2e (1)", "10:00", "10:11"), _job("lint", "10:00", "10:00", "skipped")], WORKFLOW)
     assert rows == [{"workflow": "CI", "job": "e2e (1)", "seconds": 660.0, "conclusion": "success", "limit": 15}]
+
+
+def test_ランナーが付かないまま終わったジョブは_所要にも時間切れにも失敗にも数えない() -> None:
+    # ランナーの待機のまま 26 分後に取り消された（`started_at` は作られた時刻）
+    rows = ci_jobs.job_rows({"name": "CI"}, [_job("e2e (1)", "10:23", "10:49", "cancelled", runner=None)], WORKFLOW)
+    assert rows == [] and ci_time.slow_jobs(rows, 0.0) == []
+
+
+def test_上限に達する前に取り消されたジョブは_時間切れにも中央値にも数えない() -> None:
+    jobs = [_job("e2e (1)", "10:00", "10:14", "cancelled")] + [_job("e2e (1)", "10:00", "10:03")] * 2
+    [slow] = ci_time.slow_jobs(ci_jobs.job_rows({"name": "CI"}, jobs, WORKFLOW), 0.0)
+    assert (slow["runs"], slow["median"], slow["timeouts"]) == (2, 180.0, 0)
+
+
+def test_ランナーが付き上限に達したジョブは_今までどおり時間切れと数える() -> None:
+    jobs = [_job("e2e (1)", "10:00", "10:15", "cancelled"), _job("e2e (1)", "10:00", "10:03")]
+    [slow] = ci_time.slow_jobs(ci_jobs.job_rows({"name": "CI"}, jobs, WORKFLOW), 0.667)
+    assert (slow["timeouts"], slow["failures"]) == (1, 0)
 
 
 def test_既定の割合は上限の_3_分の_2() -> None:
@@ -73,8 +97,17 @@ def test_上限に近いジョブを_1_つ起票し_同じジョブでは重ね�
     ci_time.watch_ci_time(world, MAIN, entry)  # 新しい実行でも、開いた Issue があれば本文を直すだけ
     assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "CI のジョブ CI / e2e (1) の所要時間が時間切れの上限に近い")]
     [(_name, number, section)] = [c for c in world.calls if c[0] == "rewrite"]
-    assert number == 900 and "| 3 | 11.0 分 | 15 分 | 0 | 0 |" in section
+    assert number == 900 and "| CI / e2e (1) | 3 | 11.0 分 | 15 分 | 0 | 0 |" in section
     assert entry["ci_time"] == {"run": 8, "issues": {"CI / e2e (1)": 900}}
+
+
+def test_1_回の読み取りで多くのジョブが当たれば_Issue_を_1_つにまとめる() -> None:
+    world = Timed([])
+    world.ci = {"run": 7, "branch": "main", "jobs": [_row(15.5, "cancelled", job=f"e2e ({i})") for i in range(1, 20)]}
+    entry = shape.new_entry()
+    ci_time.watch_ci_time(world, MAIN, entry)
+    assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "CI の 19 件のジョブの所要時間が時間切れの上限に近い")]
+    assert set(entry["ci_time"]["issues"].values()) == {900} and len(entry["ci_time"]["issues"]) == 19
 
 
 def test_起票した_Issue_が閉じていれば起票し直す() -> None:
