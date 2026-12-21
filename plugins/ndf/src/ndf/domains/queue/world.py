@@ -355,9 +355,11 @@ class World(debt_world.DebtPatrolOps):
             return proc.poll() is None
         return release_run.started_alive(self._run_folder(main), _started_name(key))
 
-    def _started_at(self, main: str, key: int) -> Optional[datetime]:
-        """計画が起動した `ndf run` を起動した時刻。計画のプロセスを起動し直した後も、起動の直後に書いた記録から読む（#6756）。"""
-        return release_run.started_at(self._run_folder(main), _started_name(key))
+    def _watch(self, main: str) -> dict[str, Callable[[int], Any]]:
+        """`run_progress.read_states` へ渡す、計画が起動した `ndf run` が動いているか（`alive`）と、起動した時刻（`started`。計画の
+        プロセスを起動し直した後も、起動の直後に書いた記録から読む。#6756）を Issue ごとに返す読み手。"""
+        folder = self._run_folder(main)
+        return {"alive": lambda n: self._alive(main, n), "started": lambda n: release_run.started_at(folder, _started_name(n))}
 
     def _rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """`numbers` の `ndf run` の進み具合の行。`numbers` が空なら、すべての記録を読まずに空。"""
@@ -370,8 +372,7 @@ class World(debt_world.DebtPatrolOps):
         unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
         # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
-        alive, started = (lambda number: self._alive(main, number)), (lambda number: self._started_at(main, number))
-        return run_progress.read_states(rows, numbers, alive, unseen, started)
+        return run_progress.read_states(rows, numbers, unseen=unseen, **self._watch(main))
 
     def code_left(self, main: str, numbers: Sequence[int]) -> dict[int, int]:
         """`partial` で終わった `numbers` のうち、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue と、残りの受け入れ条件の件数
@@ -399,8 +400,7 @@ class World(debt_world.DebtPatrolOps):
         own = {n: held for n, held in found.items() if held.machine == who}
         if own:
             rows = self._rows(main, list(own))
-            alive, started = (lambda number: self._alive(main, number)), (lambda number: self._started_at(main, number))
-            states = run_progress.read_states(rows, list(own), alive, started=started)
+            states = run_progress.read_states(rows, list(own), **self._watch(main))
             found_rows = {int(r["name"][1:]): r for r in rows}
             active = {n: found_rows[n] if n in found_rows else {} for n in own if states[n][0] == flow.RUNNING}
             tend_locks(repo_git, self._issues(main), remote, own, active)
