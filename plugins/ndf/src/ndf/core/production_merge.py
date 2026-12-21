@@ -7,10 +7,8 @@
 
 from __future__ import annotations
 
-import json
 from enum import Enum
 from collections.abc import Mapping
-from typing import Optional
 
 from ndf import identity
 
@@ -92,20 +90,6 @@ def judge(section: object, base: str) -> Verdict:
     if base != production:
         return Verdict.NOT_PRODUCTION
     return automatic_rows(section)
-
-
-def judge_project_text(text: Optional[str], base: str, *, source_repo: str, repo: str) -> Verdict:
-    """マージ先のブランチの設定のファイルの本文 `text`（無ければ None）での `judge`。読めなければ `UNKNOWN`。
-
-    本文を読んだリポジトリ `source_repo` が対象のリポジトリ `repo` と違うときも `UNKNOWN`（大文字小文字は区別しない）。
-    """
-    if source_repo.lower() != repo.lower() or text is None:
-        return Verdict.UNKNOWN
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return Verdict.UNKNOWN
-    return judge(data.get("branch_strategy") if isinstance(data, dict) else None, base)
 
 
 def needs_approval(v: Verdict, outside: bool = False) -> bool:

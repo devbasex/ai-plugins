@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import FileAt, GitHub, GitHubError, branch_file_room
+from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, merged_at_of, text_of
 from ndf.core import production_merge
 
@@ -85,12 +85,6 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
         "default": "defaultBranchRef { name }",
         "strict": f"ref(qualifiedName: {ref}) {{ branchProtectionRule {{ requiresStrictStatusChecks }} }}",
     }
-
-
-def pair_room() -> int:
-    """`read_pair` の同じ照会に並べられるバージョンの本文の件数（`branch_file_room`。既存の選択 `_selections` の後ろに並べる）。
-    これを超えて並べると、超えた分が PR とマージ先を確かめた後の要求へ回る。"""
-    return branch_file_room(len(_selections(0, "", "")))
 
 
 def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
@@ -167,18 +161,6 @@ def read_base(hub: GitHub, base_ref: str) -> BaseConfig:
 def release_differs(base: Mapping[str, Any], head: Mapping[str, Any]) -> bool:
     """マージ先と HEAD の `branch_strategy` のセクション（検査済み）で、リリースの設定（`release`）が違うか（キーの順は見ない）。"""
     return json.dumps(base.get("release"), sort_keys=True) != json.dumps(head.get("release"), sort_keys=True)
-
-
-def pair_reaches(pair: ConfigPair, repo: str) -> bool:
-    """マージ先と PR の HEAD の両方の設定で判定し、どちらかでマージが本番へ反映されるなら真（#4795 の I4）。
-
-    設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときも、`ndf ci merge` と同じく反映されるとみなす。"""
-    return any(
-        production_merge.reaches_production(
-            production_merge.judge_project_text(found.text, pair.pull.base_ref, source_repo=found.repo, repo=repo)
-        )
-        for found in (pair.base, pair.head)
-    )
 
 
 class Versions(NamedTuple):
