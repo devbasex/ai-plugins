@@ -319,6 +319,30 @@ class Outside:
         self._await_queue(hub, pr, seconds, interval)
         return queued
 
+    def can_merge(self, pr: int, head: str, checks: Sequence[str], repaired: bool) -> bool:
+        """PR の先頭 `head` がマージ先と衝突せず、必須のチェックが通っているか。待たずに今の状態だけを読む（#6820）。
+
+        `repaired`（CI の失敗を直して戻った）なら、CI の結果は見ない。"""
+        hub = self._hub()
+        pull = hub.pull(pr)
+        if pull.head_sha != head or pull.mergeable is not True:
+            return False
+        return repaired or not checks or ci.read(hub.check_runs(head), checks, []).verdict == ci.Verdict.PASSED
+
+    def fallen_log(self, head: str, checks: Sequence[str]) -> Optional[str]:
+        """コミット `head` の、落ちた必須のチェックのログ。落ちたものが無ければ None（#6820）。"""
+        if not checks:
+            return None
+        hub = self._hub()
+        reading = ci.read(hub.check_runs(head), checks, [])
+        failed = [*reading.failed_tests, *reading.failed_other]
+        return self._failure_log(hub, failed) if failed else None
+
+    @staticmethod
+    def _failure_log(hub: github.GitHub, failed: Sequence[ci.Check]) -> str:
+        """落ちたチェックごとの見出しとログの末尾。"""
+        return "\n\n".join(f"{check_heading(c)}{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed)
+
     def merged_by_human(self, pr: int, head: str, checks: Sequence[str], seconds: float, interval: float) -> bool:
         """人がマージしたか。まだなら、人がマージできるように必須のチェックの通るのを待つ（落ちれば `Failed`、衝突していれば `Behind`）。"""
         hub = self._hub()
@@ -392,8 +416,7 @@ class Outside:
         reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
         failed = [*reading.failed_tests, *reading.failed_other]
         if failed:
-            logs = [f"{check_heading(c)}{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
-            raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
+            raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", self._failure_log(hub, failed))
         if reading.verdict == ci.Verdict.MISSING:
             raise Failed(
                 f"#{pull.number} の必須のチェック {', '.join(reading.missing)} が現れない（CI の実行はすべて終わっている）",

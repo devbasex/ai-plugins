@@ -325,6 +325,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `relay.context_decide_from`（token） | `300000` | ユーザー・所有PC・リポジトリ・個人設定 | 小さい方 | すぐ | 判断開始の値。文脈がこれ以上になると、次のカットポイントで切り替える。運用上限を上回れば運用上限まで下げる |
 | `relay.max_named`（本） | `6` | 所有PC | 上書き | すぐ | 名前つきのラッパーを同時に動かす数の上限 |
 | `queue.concurrency`（件） | `5` | 所有PC | 上書き | すぐ | 同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える |
+| `queue.merge_full`（件） | — | 所有PC | 上書き | すぐ | 流している ndf run の数とマージを待つ数の合計がこの数に達したら、キューから新しい Issue を始めない（人が急ぎと指定した Issue は始める）。書かなければ同時に流す上限（queue.concurrency）の 2 倍で、書けば上限が変わっても変わらない |
 | `queue.judge_interval_seconds`（秒） | `300` | 所有PC | 上書き | すぐ | AI の判断を回す最短の間隔 |
 | `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、リポジトリごとに UTC の日ごとに fresh・resume・secretary を回す（途中でやめた群は fresh にする） |
 | `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |

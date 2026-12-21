@@ -177,6 +177,20 @@
             "description_en": "Maximum number of ndf run processes the queue keeps running in this environment"
           }
         },
+        "merge_full": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "流している ndf run の数とマージを待つ数の合計がこの数に達したら、キューから新しい Issue を始めない（人が急ぎと指定した Issue は始める）。書かなければ同時に流す上限（queue.concurrency）の 2 倍で、書けば上限が変わっても変わらない",
+          "x-ndf": {
+            "scopes": [
+              "pc"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.4.46",
+            "description_en": "ndf supervisor starts no new issue while running plus merge-waiting ndf run processes reach this number (issues marked urgent still start). Unset means twice queue.concurrency"
+          }
+        },
         "judge_interval_seconds": {
           "type": "number",
           "minimum": 0,

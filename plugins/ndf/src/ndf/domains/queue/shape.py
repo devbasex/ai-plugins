@@ -100,6 +100,8 @@ VERIFY = "verify_cycle"
 VERIFY_FILED = "filed"
 # 計画のリポジトリの、人が `ndf supervisor --order` で決めた待機中の並び順の項目。判断の AI はこの Issue どうしの前後を変えない（`queue_order`。#6624）
 ORDER = "order"
+# 計画のリポジトリの、人が要望で急ぎと指定した Issue の項目。マージ待ちが満杯でも空きスロットがあれば始める（`wish_runs.urgent_numbers`。#6820）
+URGENT = "urgent"
 # レフェリーがオーガナイザーへ上げたもの（決められなかった `decide:` の行・直らなかった止まり）と、止まりごとに捌いた回数（`referee`。#6488）
 ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
 # 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
@@ -162,7 +164,7 @@ def new_entry() -> dict[str, Any]:
     課題発見が起票した Issue（`discover`。#6576）。
     `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
     `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。
-    `order` は人が決めた待機中の並び順（#6624）。
+    `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。"""
     return {
@@ -175,7 +177,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
     }  # fmt: skip
 
 
@@ -282,6 +284,11 @@ def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
 def named_in_plan(entry: Mapping[str, Any]) -> set[int]:
     """人が要望で名指しして流すと決めた Issue のうち、計画に残るもの。"""
     return set(entry[NAMED]) if NAMED in entry else set()  # 前の形の計画の途中の周には項目が無い
+
+
+def urgent_issues(entry: Mapping[str, Any]) -> set[int]:
+    """人が急ぎと指定した Issue（#6820）。"""
+    return set(entry[URGENT]) if URGENT in entry else set()  # 前の形の計画の途中の周には項目が無い
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:

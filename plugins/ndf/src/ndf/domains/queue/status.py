@@ -91,6 +91,7 @@ from ndf.domains.queue.shape import (
     run_slot,
     shown_issues,
     slots_used,
+    urgent_issues,
     stocktaking,
     verifying,
     verifying_issues,
@@ -187,6 +188,8 @@ def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
 def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
     空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
+    if number in urgent_issues(entry):  # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
+        common = [kind for kind in common if kind != starts.MERGE_FULL]
     kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
     kinds += starts.queue_holds(entry, number, set(own))
     waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
@@ -479,7 +482,9 @@ def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing:
     limited = usage is not None and usage["state"] == LIMITED
     common += [ACCOUNT_LIMIT] if limited else []
     slots = state.get(concurrency.LIMIT) if usage is None else usage["slots"]  # 周が使った上限（`plan_starts`）
-    common += [starts.MERGE_FULL] if not limited and slots is not None and starts.merge_full({"repos": entries}, int(slots)) else []
+    common += (
+        [starts.MERGE_FULL] if not limited and slots is not None and starts.merge_full({**state, "repos": entries}, int(slots)) else []
+    )
     return common
 
 

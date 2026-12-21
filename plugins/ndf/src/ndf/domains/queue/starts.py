@@ -52,6 +52,7 @@ from ndf.domains.queue.shape import (
     release_row,
     release_state,
     slots_used,
+    urgent_issues,
     waiting_issues,
 )
 
@@ -77,7 +78,7 @@ def _settle_slot(state: dict[str, Any], main: str, number: int, failed: Optional
 
 
 # キューの Issue を、空きスロットがあっても始めない理由の種類（`ndf supervisor --status` の `waits`。#6795）: 外している途中のリポジトリ・
-# 作業場所と記録の保存先の空きが下限を下回った・流している数とマージを待つ数の合計が上限の 2 倍に達した・ほかのリポジトリが起票して間もない・
+# 作業場所と記録の保存先の空きが下限を下回った・流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達した・ほかのリポジトリが起票して間もない・
 # 流してよい範囲の外
 LEAVING, DISK_WAIT, MERGE_FULL, FOREIGN_WAIT, OUTSIDE = "leaving", "disk", "merge_full", "foreign", "outside_scope"
 
@@ -111,7 +112,8 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     キューの順に 1 件ずつ `ndf verify` として起動する。確かめのための別枠と下限は持たず、同じ環境は `parallel` を超えない（#6624）。
 
     マージを待つ `ndf run` はスロットを返しているので数えない。AI の工程へ戻るためにスロットを求めたものには、どの起動より先に渡す。
-    待つものが増え続けないよう、キューからは、流している数とマージを待つ数の合計が上限の 2 倍に達するまでだけ始める（#6641）。
+    待つものが増え続けないよう、キューからは、流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達するまでだけ始める（#6641）。
+    人が急ぎと指定した Issue は、達していても空きスロットがあれば始める（#6820）。
 
     作業場所と記録の保存先の空きが下限を下回っているリポジトリ（計画の `disk`）は、キューの新しい Issue と課題発見を始めない。
     流している `ndf run` の続きは止めない（#6751）。"""
@@ -130,10 +132,13 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     for main, entry in ready.items():
         starts, resumed_verify[main], free = _continued_starts(main, entry, world, free)
         out += starts
-    free = min(free, limit + free - (ci_waiting(state) - given))  # 流している数とマージを待つ数の合計は、上限の 2 倍まで（#6641）
+    slots = free  # 急ぎの Issue に使える空きスロット
+    # 流している数（limit - free）とマージを待つ数の合計は、上限まで（#6641）
+    free = min(free, concurrency.merge_limit(state, limit) - (limit - free) - (ci_waiting(state) - given))
     roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK)}  # 空きが下限を下回ったリポジトリは新しく始めない（#6751）
     queued = _queued_starts(state, roomy, free, resumed_verify)
     free -= len(queued)
+    queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
     for main, entry in roomy.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
         if free > 0 and discover.discover_startable(main, entry, world, len(ready_queue(entry))):
             queued.append((main, 0, discover.KIND))
@@ -182,9 +187,26 @@ def _queued_starts(
     return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
 
 
+def _urgent_starts(
+    state: Mapping[str, Any],
+    ready: Mapping[str, Mapping[str, Any]],
+    free: int,
+    taken: Mapping[str, list[int]],
+    queued: list[tuple[str, int, str]],
+) -> list[tuple[str, int, str]]:
+    """人が急ぎと指定した Issue のうち、マージ待ちの上限で `queued` に入らなかったものを、`free` 本の空きスロットで起動する（#6820）。"""
+    begun = {main: [n for m, n, _kind in queued if m == main] for main in ready}
+    rest = {
+        main: {**entry, "queue": [n for n in entry["queue"] if n in urgent_issues(entry) and n not in begun[main]]}
+        for main, entry in ready.items()
+    }
+    return _queued_starts(state, rest, free, {main: [*taken[main], *begun[main]] for main in ready}) if free > 0 else []
+
+
 def merge_full(state: Mapping[str, Any], limit: int) -> bool:
-    """流している数とマージを待つ数の合計が、同時に流す上限 `limit` の 2 倍に達し、キューから新しく始めないか（`plan_starts`。#6641）。"""
-    return slots_used(state) + ci_waiting(state) >= 2 * limit
+    """流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達し、キューから新しく始めないか（`plan_starts`。#6641）。
+    `limit` は同時に流す上限。急ぎの Issue は、達していても始める（#6820）。"""
+    return slots_used(state) + ci_waiting(state) >= concurrency.merge_limit(state, limit)
 
 
 def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[str]:

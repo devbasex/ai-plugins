@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -436,6 +436,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。人が下書きにした PR なら、何も待たずに止まる（`gate.refuse_draft`）。CI を待つ前に、マージの順番（`order`）を押さえ、
     変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
+    AI が衝突を解く間は、CI の通った後の PR に追い越させる（`order.start_resolving`）。衝突を解くのは順番が来たときだけで、
+    前の CI が落ちていれば、その失敗も一緒に直してから push する（`_take_base`。#6820）。
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
     マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
@@ -443,6 +445,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         gate.refuse_draft(job)
         _merge_in_turn(job, step)
     except Conflict:
+        order.start_resolving(job)
         raise
     except (Failed, Edited):
         order.step_aside(job)
@@ -452,29 +455,54 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
     tree = job.tree
+    checks = means.decide(destination.config_in(tree)).required
+    overtakes = True  # 追い越してもマージできなかったら、この工程では自分の番まで待つ
     while True:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
         order.claim_turn(job, files)
-        merged = lambda: claims.own_pull_merged(job, job.outside)  # noqa: E731
-        if order.wait_turn(job, files, step["seconds"], step["interval"], merged) or order.wait_base(job, step["interval"], merged):
+        head = Git(tree).run("rev-parse", "HEAD").strip()
+        turn = _await_turn(job, step, files, head, checks if overtakes else None)
+        if turn is order.Turn.MERGED:
             # 外でマージされた: 本文と承認は読み直さず、作業ブランチの先頭が入ったことだけを確かめて終える（#6790）
-            gate.land(job, step, job.data["pr"], Git(tree).run("rev-parse", "HEAD").strip(), [])
+            gate.land(job, step, job.data["pr"], head, [])
             return
         order.start_landing(job)
         try:
             body = claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
             claims.hold_for_design(job, body)  # 設計の承認の前に作りを入れない（#6551）
-            head = Git(tree).run("rev-parse", "HEAD").strip()
             gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
-            checks = means.decide(destination.config_in(tree)).required
             queued = gate.land(job, step, job.data["pr"], head, checks)
             if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
                 job.data["times"][-1]["queued"] = queued
             return
         except Behind as behind:
+            if turn is order.Turn.OVERTAKE:  # 解くのは自分の番が来てから（#6820）
+                job.say(f"{behind} → 自分の番が来るまで待つ")
+                order.stop_landing(job)
+                overtakes = False
+                continue
             job.say(f"{behind} → マージ先を作業場所へマージする")
-            _take_base(job, Git(tree), step["seconds"])
+            _take_base(job, Git(tree), step["seconds"], job.outside.fallen_log(head, checks))
+
+
+def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, checks: Optional[Sequence[str]]) -> order.Turn:
+    """マージの順番と、デフォルトブランチの CI の直しを待つ。`checks` は、先の相手を追い越すかを決める必須のチェック（None なら追い越さない）。"""
+    pr, outside = job.data["pr"], job.outside
+
+    def merged() -> bool:
+        return claims.own_pull_merged(job, outside)
+
+    def ready(repaired: bool) -> bool:
+        if checks is None:
+            return False
+        why = f"PR #{pr} をいまマージできるかを読めない"
+        return bool(call_or_say(job, why, lambda: outside.can_merge(pr, head, checks, repaired), otherwise=False))
+
+    turn = order.wait_turn(job, files, step["seconds"], step["interval"], merged, ready)
+    if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged):
+        return order.Turn.MERGED
+    return turn
 
 
 def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
@@ -490,10 +518,12 @@ def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
         check(job, step, None)
 
 
-def _take_base(job: Job, git: Git, seconds: float) -> None:
+def _take_base(job: Job, git: Git, seconds: float, fallen: Optional[str]) -> None:
     """マージ先を作業場所へマージする。push は検査の後（`_push_checked`）。
 
-    生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。"""
+    生成物だけの衝突は作り直して解き（`regenerate`）、ほかの衝突は、マーカーを残したまま `Conflict`。
+    `fallen` は前の CI の落ちたログ（落ちていなければ None）。あれば衝突と一緒に AI へ渡し、衝突が無くても `Failed` で直す工程へ渡す。
+    失敗を残したまま push すると、同じ失敗で CI の 1 回分が無駄になるためである（#6820）。"""
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
@@ -503,7 +533,12 @@ def _take_base(job: Job, git: Git, seconds: float) -> None:
         if note is not None:
             files = git.run("status", "--short")
             log = f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}"
-            raise Conflict(f"{base} と衝突した", f"{log}\n{note}" if note else log)
+            log = f"{log}\n{note}" if note else log
+            if fallen is not None:
+                log = f"{log}\n\n# 前の CI の失敗\n\n衝突を解くだけで終えず、次の失敗の原因も一緒に直す。\n\n{fallen}"
+            raise Conflict(f"{base} と衝突した", log)
+    if fallen is not None:
+        raise Failed(f"前の CI が落ちたままなので、{base} をマージしただけでは push しない", fallen)
 
 
 def _deploy_rows(job: Job) -> list[Mapping[str, Any]]:

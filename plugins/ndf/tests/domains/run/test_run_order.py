@@ -93,7 +93,7 @@ def test_押さえた_PR_どうしは先に押さえた方を先にする(tmp_pa
     assert order.ahead(job, ["a.txt"]) == [509]
 
 
-def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進む(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_押さえが外れるまで待ち_承認か人のマージを待つ相手は上限を過ぎたら追い越す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _record(tmp_path, 509, ["a.txt"])
     sleeps: list[float] = []
 
@@ -105,8 +105,10 @@ def test_押さえが外れるまで待ち_上限を過ぎたら止めずに進�
     order.wait_turn(_job(tmp_path), ["a.txt"], 60, 5)
     assert sleeps == [5]
 
-    _record(tmp_path, 509, ["a.txt"])
-    order.wait_turn(_job(tmp_path), ["a.txt"], 0, 5)  # 上限 0 秒: 待たずに進み、失敗にしない
+    _record(tmp_path, 509, ["a.txt"], status="waiting")
+    _put(tmp_path, 509, approvals=APPROVED)
+    assert order.wait_turn(_job(tmp_path), ["a.txt"], 0, 5) is order.Turn.MINE  # 上限 0 秒: 待たずに進み、失敗にしない
+    assert sleeps == [5]
 
 
 def test_順番を待つ間は記録の時刻が進み続けて_queue_stall_を超えても止まりにならず_status_に待つ相手が出る(
@@ -569,7 +571,7 @@ def test_互いに待つ形が続いたら_番号の小さい方は待つのを�
     sleeps: list[float] = []
     job = _mutual(tmp_path, 7, 509, said)
     _swap_sleep(monkeypatch, sleeps.append)
-    assert order.wait_turn(job, ["a.txt"], 7200, 30) is False
+    assert order.wait_turn(job, ["a.txt"], 7200, 30) is order.Turn.MINE
     assert len(sleeps) == order.MUTUAL_READS - 1  # 上限の秒まで待たない
     assert any("#509 と互いに" in text for text in said) and job.data["waiting"] is None
 
