@@ -193,8 +193,8 @@ NDF（`plugins/ndf/`）へ Skill を 1 個足すときに触る箇所は 15 あ�
 指摘しますが、直す順序と、チェックが見ない箇所は教えません。** 表の上から順に進めます。
 frontmatter と命名の書き方は [AUTHORING.md](../plugins/ndf/skills/AUTHORING.md) にあります。
 
-**`build-runtime-plugins.sh` を先に実行します。** 生成物が無いと `validate-runtime-plugins.sh`
-は先頭の `--check` で止まり、`skills` 配列と `description` の食い違いを指摘するところまで進みません。
+**生成物の一致は `build-runtime-plugins.sh --check` だけが見ます。** `validate-runtime-plugins.sh` は
+見ないため、両方を実行します。
 
 | # | 触る箇所 | 書く値 | 取りこぼしを拾うチェック |
 | ---: | --- | --- | --- |
@@ -227,6 +227,7 @@ ls -d plugins/ndf/skills/*/ | wc -l   # 実体の数（6・9）
 ```bash
 bash scripts/build-runtime-plugins.sh --check
 bash scripts/validate-runtime-plugins.sh
+python3 scripts/check-doc-line-limit.py --root .
 python3 scripts/check-doc-staleness.py --root .
 python3 scripts/check-skill-frontmatter.py
 uv run --with pytest --with pytest-xdist pytest scripts/tests -q -n auto
@@ -277,6 +278,7 @@ claude --plugin-dir plugins/ndf
 ```bash
 bash scripts/build-runtime-plugins.sh
 bash scripts/validate-runtime-plugins.sh
+python3 scripts/check-doc-line-limit.py --root .
 ```
 
 マーケットプレイスの定義は Claude Code でもチェックします。

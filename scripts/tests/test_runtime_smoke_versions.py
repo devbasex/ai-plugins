@@ -4,6 +4,7 @@
   宣言する `ARG` の名前の和集合と一致し、各 `ARG` は接頭辞のランタイムの Containerfile にだけ現れ、
   値は空でなく、`ARG` は既定値を持たない
 - I3: 配布の経路の取得先は版数を含む取得先だけ（`latest`・公式のインストーラを使わない）
+- 必須のチェック runtime-plugin-validate も、CLI を同じ一覧の版で入れる（#6860）
 - I5: 最新の版のスモークは PR と push で起動せず、権限は `contents: read`・`issues: write` だけ
 """
 
@@ -19,6 +20,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 SMOKE = REPO / "tests" / "runtime-smoke"
 VERSIONS = SMOKE / "cli-versions.env"
+VALIDATE_WORKFLOW = REPO / ".github" / "workflows" / "runtime-plugin-validate.yml"
 LATEST_WORKFLOW = REPO / ".github" / "workflows" / "runtime-plugin-smoke-latest.yml"
 PREFIXES = {"claude": "CLAUDE_CODE_", "codex": "CODEX_"}
 ARG_RE = re.compile(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(=.*)?\s*$", re.MULTILINE)
@@ -82,6 +84,16 @@ def test_install_uses_versioned_sources_only(runtime):
     # 入った CLI の版を一覧の版数と照らす（I1）
     version_key = f"{PREFIXES[runtime]}VERSION"
     assert re.search(rf'\[ "\$actual" = "\${version_key}" \]', body), f"Containerfile.{runtime} が版を照らさない"
+
+
+def test_validate_workflow_installs_the_listed_cli_version():
+    data = yaml.safe_load(VALIDATE_WORKFLOW.read_text(encoding="utf-8"))
+    installs = [step["run"] for job in data["jobs"].values() for step in job["steps"] if "npm install" in step.get("run", "")]
+    assert installs, "CLI を入れる手順が無い"
+    for run in installs:
+        assert ". tests/runtime-smoke/cli-versions.env" in run
+        for source in re.findall(r"npm install -g (\S+)", run):
+            assert "@${CLAUDE_CODE_VERSION" in source, f"版の無い npm の取得先を使う: {source}"
 
 
 def test_latest_workflow_triggers_and_permissions():

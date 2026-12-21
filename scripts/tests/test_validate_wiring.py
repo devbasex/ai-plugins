@@ -14,6 +14,9 @@ from doc_staleness_helpers import CHECKER, REPO_ROOT
 
 VALIDATE = REPO_ROOT / "scripts/validate-runtime-plugins.sh"
 CHECKER_NAME = "scripts/check-doc-staleness.py"
+WORKFLOW = REPO_ROOT / ".github/workflows/runtime-plugin-validate.yml"
+# 独立したジョブが打つので、validate-runtime-plugins.sh では重ねて打たない検査（#6861）
+OWN_JOB_CHECKS = ["scripts/build-runtime-plugins.sh", "scripts/check-doc-line-limit.py"]
 # 配る Skill の外向きリンクと、旧いスクリプトの呼び出しの検査（#4883 の受け入れ条件 3・4）
 KEPT_CHECKS = ["scripts/check-plugin-links.py", "scripts/check-legacy-script-calls.py"]
 
@@ -67,3 +70,10 @@ def test_validate_invokes_the_kept_check_with_the_root(name: str) -> None:
     assert lines, f"{VALIDATE} に {name} の呼び出し行が無い"
     for line in lines:
         assert "--root" in line
+
+
+@pytest.mark.parametrize("name", OWN_JOB_CHECKS)
+def test_a_check_with_its_own_job_runs_once_in_ci(name: str) -> None:
+    """ワークフローのジョブと validate-runtime-plugins.sh を合わせて、ちょうど 1 回だけ打つ。"""
+    lines = [line for path in (WORKFLOW, VALIDATE) for line in invocation_lines(path.read_text(encoding="utf-8"), name)]
+    assert len(lines) == 1, lines

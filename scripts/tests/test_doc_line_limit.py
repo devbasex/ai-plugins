@@ -118,13 +118,6 @@ def test_the_report_lists_the_longest_documents(repo: Path) -> None:
     assert "docs/mid.md" in result.stdout
 
 
-def test_the_check_is_wired_into_the_validation() -> None:
-    """既存のチェックから呼ばれていなければ、継続的統合では実行されない。"""
-    body = (REPO / "scripts" / "validate-runtime-plugins.sh").read_text(encoding="utf-8")
-    lines = [line for line in body.splitlines() if "scripts/check-doc-line-limit.py" in line and not line.lstrip().startswith("#")]
-    assert lines, "validate-runtime-plugins.sh から呼ばれていない"
-
-
 def test_every_exemption_carries_a_reason() -> None:
     import importlib.util
 
