@@ -277,7 +277,8 @@ def bump_pull(
     landed = _strict_landed(hub, production, revision, merge)
     if landed is not None:
         return BumpPull(landed, None)
-    return _by_branch_name(hub, formats, revision, production, released, merge)
+    branches = {formats.branch_of(version) for _unit, version in released}
+    return _by_branch_name(hub, branches, production, revision, released, lambda row: _landed_with(row, production, revision, merge))
 
 
 def _has_notes(commits: Sequence[dict], released: Sequence[tuple[str, str]]) -> bool:
@@ -287,23 +288,18 @@ def _has_notes(commits: Sequence[dict], released: Sequence[tuple[str, str]]) -> 
 
 
 def _by_branch_name(
-    hub: GitHub,
-    formats: names_decide.NameFormats,
-    revision: str,
-    production: str,
-    released: Sequence[tuple[str, str]],
-    merge: Mapping[str, Any],
+    hub: GitHub, branches: set[str], production: str, revision: str, released: Sequence[tuple[str, str]], landed: Callable[[Any], bool]
 ) -> Optional[BumpPull]:
-    """出したバージョンのリリースブランチの名前の閉じた PR のうち、コミット `revision` で本番へ入った PR（`_landed_with`）で、
+    """出したバージョンのリリースブランチ `branches` の閉じた PR のうち、コミット `revision` で本番へ入った PR（`landed` が真の行）で、
     PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるもの。2 つ以上なら `ManyBumpPulls`。
 
     `strict` の squash で閉じた PR は呼び手が `_strict_landed` で先に選ぶので、ここでは見ない。読んだ PR のコミットは結果と一緒に返す。"""
     owner = hub.repo.partition("/")[0]
     found: list[Pull] = []
-    for branch in sorted({formats.branch_of(version) for _unit, version in released}):
+    for branch in sorted(branches):
         query = {"state": "closed", "base": production, "head": f"{owner}:{branch}"}
         for row in hub.pages(f"/repos/{hub.repo}/pulls", query):
-            if _landed_with(row, production, revision, merge):
+            if landed(row):
                 found.append(hub.pull(int(row["number"])))
     read = (BumpPull(p, release_commits(hub, p)) for p in found)
     picked = [b for b in read if _has_notes(b.release_commits(hub), released)]
