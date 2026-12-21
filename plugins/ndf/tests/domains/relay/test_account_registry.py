@@ -414,6 +414,25 @@ def test_check_decl_refuses_an_api_key_with_another_credential(other):
     assert "sk-ant-test-decl" not in str(exc.value)  # 誤りの文に値を出さない
 
 
+# 現状固定（#6878）: `check_decl` の形の検査の分岐と誤りの文を固定する。期待値は今の実装の出力である
+@pytest.mark.parametrize(
+    ("provider", "env", "details", "message"),
+    [
+        ("", BEDROCK, {"region": "us-east-1"}, "提供元が無い"),
+        (None, BEDROCK, {"region": "us-east-1"}, "提供元が無い"),
+        ("bedrock", [], {"region": "us-east-1"}, "変数の組の形が違う"),
+        ("bedrock", {}, {"region": "us-east-1"}, "変数の組の形が違う"),
+        ("bedrock", {**BEDROCK, "AWS_REGION": 1}, {"region": "us-east-1"}, "変数の組の形が違う"),
+        ("bedrock", BEDROCK, {"region": None}, "変数の組の形が違う"),
+        ("bedrock", BEDROCK, {}, "変数の組の形が違う"),
+        ("bedrock", {**BEDROCK, "aws_region": "x"}, {"region": "us-east-1"}, "資格情報の変数か不正な名前を含む"),
+    ],
+)
+def test_check_decl_refuses_a_broken_shape(provider, env, details, message):
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        reg.check_decl(provider, env, details)
+
+
 def test_check_decl_refuses_every_variable_the_wrapper_fixes():
     """保存した設定が拒む変数と、従量の子でラッパーが確定する変数（session_env.METERED_FIXED）が同じ。"""
     for name in session_env.METERED_FIXED:

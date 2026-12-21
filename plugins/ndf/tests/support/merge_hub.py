@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from ndf.adapters import github_merge, github_rules
+from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
 
@@ -128,31 +128,19 @@ class MergeHub:
     # PR のマージの時刻
     merged_at: dict[int, str] = field(default_factory=dict)
     files_read_fails: bool = False
-    # blob の oid → 本文（`github_rules.blob_text_by_oid`。無い oid は `files` の同じ oid の本文）と、読み取りを失敗させるか
-    blobs: dict[str, Optional[str]] = field(default_factory=dict)
-    blob_read_fails: bool = False
 
     def compare_commits(self, base: str, head: str) -> list[dict]:
         self.calls.append("compare_commits")
         return list(self.commits_of.get(head, []))
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        if query == github_rules.BLOB_TEXT_QUERY:
-            return self._blob(str((variables or {})["oid"]))
         self.calls.append("timeline")
         if self.timeline is None:
             raise GitHubError("タイムラインを読めない（偽の失敗）")
         return self.timeline
 
-    def _blob(self, oid: str) -> dict[str, Any]:
-        self.calls.append("approved_blob")
-        if self.blob_read_fails:
-            raise GitHubError("blob を読めない（偽の失敗）")
-        text = self.blobs.get(oid) or next((t for t, held in self.files.values() if held == oid), None)
-        return {"object": None if text is None else {"oid": oid, "text": text, "isTruncated": False}}
-
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        """キューの項目の読み取り（`github_queue.queue_items`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""
+        """キューの項目の読み取り（`github_queue.entry_nodes`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""
         self.calls.append("queue_items")
         if self.queue_read_fails:
             raise GitHubError("キューを読めない（偽の失敗）")
@@ -274,7 +262,7 @@ class MergeHub:
         return {}
 
     def _pull_files(self, number: int, listing: bool) -> Any:
-        """先行 PR の本体（HEAD・マージ先の最新のコミット・変更ファイルの総数）か、変更ファイルの一覧（`github_queue.pull_files`）の応答。"""
+        """先行 PR の本体（HEAD・マージ先の最新のコミット・変更ファイルの総数）か、変更ファイルの一覧の応答。"""
         self.calls.append("pull_files")
         if self.files_read_fails:
             raise GitHubError("変更ファイルを読めない（偽の失敗）")
@@ -345,8 +333,6 @@ class ReleaseHub(MergeHub):
 
     # コメントを読むたび（`comments` と `since` 付きの読み取り）に呼ぶ関数（読み取りの失敗や割り込みの書き込みを作る）
     on_comments: Optional[Callable[["ReleaseHub", str], None]] = None
-    # 編集の情報を返さないコメントの ID
-    edit_unknown: set[int] = field(default_factory=set)
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         if path.startswith(f"/repos/{self.repo}/branches/"):
@@ -365,34 +351,13 @@ class ReleaseHub(MergeHub):
         return super().comments(number)
 
     def pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
-        """`since` 付きのコメントの読み取り（`github_rules.comments_since`）の応答。"""
+        """`since` 付きのコメントの読み取りの応答。"""
         self.calls.append("comments_since")
         if self.on_comments is not None:
             self.on_comments(self, "comments_since")
         since = str((query or {}).get("since", ""))
         found = self.comments_of.get(int(path.split("/")[-2]), [])
         return [_rest_comment(c) for c in found if c.created_at >= since]
-
-    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        if query != github_rules.COMMENT_EDIT_NODES:
-            return super().graphql(query, variables)
-        self.calls.append("comment_edits")
-        known = {c.node_id: c for found in self.comments_of.values() for c in found if c.comment_id not in self.edit_unknown}
-        return {
-            "nodes": [
-                {
-                    "comment_id": c.comment_id,
-                    "body": c.body,
-                    "url": c.url,
-                    "last_edited_at": c.created_at if c.edited else None,
-                    "includes_created_edit": False,
-                    "created_at": c.created_at,
-                    "author": {"login": c.author, "databaseId": c.author_id},
-                }
-                for c in (known.get(i) for i in variables["ids"])
-                if c is not None
-            ]  # fmt: skip
-        }
 
 
 def _rest_comment(c: Authored) -> dict[str, Any]:

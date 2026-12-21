@@ -106,6 +106,13 @@ def _window(d: dict[str, Any], key: str) -> Window | None:
     raise _Shape(key)
 
 
+def _scope_ident(x: dict[str, Any]) -> str | None:
+    """`weekly_scoped` の要素のモデルの識別（`scope.model` の `id`、空なら `display_name`）。無ければ None。"""
+    scope = x.get("scope") if isinstance(x.get("scope"), dict) else {}
+    model = scope.get("model") if isinstance(scope.get("model"), dict) else {}
+    return next((v for v in (model.get("id"), model.get("display_name")) if isinstance(v, str) and v), None)
+
+
 def _parse_scoped(limits: Any) -> list[Scoped] | None:
     """`limits[]` の `kind == "weekly_scoped"` のモデル別の窓を読む。無ければ `[]`、崩れていれば・識別が重なれば None。"""
     if limits is None:
@@ -116,9 +123,7 @@ def _parse_scoped(limits: Any) -> list[Scoped] | None:
     for x in limits:
         if not isinstance(x, dict) or x.get("kind") != "weekly_scoped":
             continue
-        scope = x.get("scope") if isinstance(x.get("scope"), dict) else {}
-        model = scope.get("model") if isinstance(scope.get("model"), dict) else {}
-        ident = next((v for v in (model.get("id"), model.get("display_name")) if isinstance(v, str) and v), None)
+        ident = _scope_ident(x)
         pct, at = x.get("percent"), _epoch(x.get("resets_at"))
         if _number(pct) and pct == 0 and _null(x, "resets_at"):
             continue

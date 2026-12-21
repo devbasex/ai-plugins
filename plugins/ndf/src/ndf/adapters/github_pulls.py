@@ -5,7 +5,6 @@ gh が PR を作るリポジトリ（`default_repo`）もここで読む。
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -128,12 +127,6 @@ def target_of(node: dict) -> tuple[str, str]:
     return text_of(node.get("baseRefName")), text_of(node.get("headRefOid"))
 
 
-def previous_name(row: Any) -> Optional[str]:
-    """PR の変更ファイル 1 件の、改名・複製の元のパス（`previous_filename`）。無ければ None。"""
-    got = row.get("previous_filename") if isinstance(row, dict) else None
-    return got if isinstance(got, str) else None
-
-
 def graphql_string(value: str) -> str:
     """GraphQL の文字列の値（JSON の文字列と同じ書き方）。"""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
@@ -202,7 +195,7 @@ class Authored(NamedTuple):
     comment_id: int = 0
     # 作成の時刻（REST の `created_at`。追加の記録と項目の追加時刻を比べ（#4795）、最後のリリース記録より後の振り返りかを比べる（#4735））。無ければ空
     created_at: str = ""
-    # GraphQL の節点 ID（REST の `node_id`）。`github_rules.comment_edits_of` で作成と同じ秒の編集を確かめるのに使う（#4990）。無ければ空
+    # GraphQL の節点 ID（REST の `node_id`）。無ければ空
     node_id: str = ""
 
     @classmethod
@@ -394,21 +387,6 @@ def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
     """コミットごとの `path` の本文を読む `repository` の下の選択（コミット → 選択。`GitHub.files_at`）。ファイルが無いコミットは `file` が null。"""
     fields = f"... on Commit {{ file(path: {graphql_string(path)}) {{ object {{ ... on Blob {{ text }} }} }} }}"
     return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
-
-
-# 1 つのファイルの本文を切り詰めの有無と合わせて読む選択（`object(expression:)` の後ろに置く。`whole_text` で取り出す）
-WHOLE_BLOB = "{ ... on Blob { oid text isTruncated } }"
-
-
-def whole_blob_at(rev: str, path: str) -> str:
-    """コミット `rev` のファイル `path` の本文を、切り詰めの有無と合わせて読む `repository` の下の選択（`WHOLE_BLOB`）。"""
-    return f"object(expression: {json.dumps(f'{rev}:{path}')}) {WHOLE_BLOB}"
-
-
-def whole_text(node: Any) -> Optional[str]:
-    """`whole_blob_at` で読んだ応答の節点の本文。Blob でない・応答に無い・切り詰められた（`isTruncated`）本文は None。"""
-    text = node.get("text") if isinstance(node, dict) and node.get("isTruncated") is False else None
-    return text if isinstance(text, str) else None
 
 
 def blob_text(node: Any) -> Optional[str]:

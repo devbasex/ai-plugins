@@ -195,6 +195,17 @@ def test_parse_scoped_skips_idle_element() -> None:
     assert u.scoped == []
 
 
+# 現状固定（#6878）: `_parse_scoped` の分岐を、公開の `parse_usage` から固定する。期待値は今の実装の出力である
+def test_parse_scoped_skips_other_kinds_and_reads_the_name_when_the_id_is_empty() -> None:
+    """境界値: 辞書でない要素と `weekly_scoped` でない要素は飛ばし、空の `id` は `display_name` で識別する。scope・model が辞書でなければ識別が無い。"""
+    named = {"kind": "weekly_scoped", "percent": 7, "resets_at": RESET_7, "scope": {"model": {"id": "", "display_name": "Opus"}}}
+    u = claude_usage.parse_usage(_body(limits=["x", {"kind": "weekly"}, named]), NOW)
+    assert u.scoped == [("Opus", 7.0, _ts(RESET_7))]
+    for scope in ("opus", {"model": "opus"}):
+        bad = {"kind": "weekly_scoped", "percent": 7, "resets_at": RESET_7, "scope": scope}
+        assert claude_usage.parse_usage(_body(limits=[bad]), NOW).scoped is None
+
+
 @pytest.mark.parametrize(
     ("s", "want"),
     [
