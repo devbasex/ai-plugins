@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import io
 import json
+import signal
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ndf import identity
-from ndf.domains.hooks import context, main, tables
+from ndf.domains.hooks import context, dispatch, main, tables
 from ndf.domains.relay import signals
 
 SAMPLES = Path(__file__).resolve().parent / "samples"
@@ -34,6 +37,20 @@ ENV_NAMES = (
     "CLAUDE_PROJECT_DIR",
     "CLAUDE_CONFIG_DIR",
 )
+
+
+@pytest.fixture(autouse=True)
+def still_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """エントリポイントと guard の表の時計を止め、締め切りの割り込みを張らない。負荷の高いマシンで締め切り（PreToolUse は 1 秒）を
+    過ぎると guard の判定が出力なしに変わるため、判定のテストの結果を実時間で変えない。締め切りの振る舞いを見るテストは、
+    予算（`budget.budget_for`）か `clock` を差し替えるか、`main._Deadline` を投げる。"""
+    now = time.monotonic()
+    monkeypatch.setattr(main, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(dispatch.run, "__defaults__", (lambda: now,))
+    still = SimpleNamespace(
+        SIGALRM=signal.SIGALRM, ITIMER_REAL=signal.ITIMER_REAL, signal=lambda signum, handler: None, setitimer=lambda which, seconds: None
+    )
+    monkeypatch.setattr(main, "signal", still)
 
 
 def sample_paths() -> list[Path]:
