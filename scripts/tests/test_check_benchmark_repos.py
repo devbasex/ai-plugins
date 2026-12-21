@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -91,3 +95,30 @@ def test_report_lists_findings_and_unreadable_repos() -> None:
     assert "| o/c | 運用中 | 食い違いなし |" in text
     assert "- o/a の `AGENTS.md` の 4 行目: Skill `ndf:x` が新しい NDF に無い" in text
     assert "- o/b: 読めなかった（remote: Repository not found. fatal: ...）" in text
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_stopped_run_removes_its_temporary_folder(tmp_path: Path, sig: signal.Signals) -> None:
+    """途中で止められても、一時のディレクトリ（`ndf-benchmark-*`）を残さない（#6754）。"""
+    bin_dir, tmp = tmp_path / "bin", tmp_path / "tmp"
+    bin_dir.mkdir()
+    tmp.mkdir()
+    started = tmp_path / "started"
+    fake_git = bin_dir / "git"
+    fake_git.write_text(f'#!/bin/sh\ntouch "{started}"\nexec sleep 60\n', encoding="utf-8")
+    fake_git.chmod(0o755)
+    config = tmp_path / "repos.json"
+    config.write_text(json.dumps({"repos": [{"repo": "o/r", "phase": "initial"}]}), encoding="utf-8")
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(tmp)}
+    run = subprocess.Popen([sys.executable, str(REPO_ROOT / "scripts/check-benchmark-repos.py"), "--config", str(config)], env=env)
+    try:
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            assert time.monotonic() < deadline, "git の代わりが起動しない"
+            time.sleep(0.05)
+        assert list(tmp.glob("ndf-benchmark-*"))
+        run.send_signal(sig)
+        assert run.wait(timeout=30) == 128 + sig
+    finally:
+        run.kill()
+    assert list(tmp.glob("ndf-benchmark-*")) == []
