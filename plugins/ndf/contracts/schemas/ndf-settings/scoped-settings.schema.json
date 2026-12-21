@@ -667,6 +667,20 @@
             "issue": 6712,
             "description_en": "Whether ndf supervisor calls issue discovery (ndf discover); off stops only the calls from the supervisor"
           }
+        },
+        "safety_check": {
+          "type": "boolean",
+          "default": false,
+          "description": "ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない",
+          "x-ndf": {
+            "scopes": ["user", "pc", "repo", "local", "launch"],
+            "merge": "min",
+            "applies": "now",
+            "since": "12.4.41",
+            "on_since": null,
+            "issue": 6737,
+            "description_en": "Whether ndf safety check inspects the destinations, volume, cost and forbidden methods of what is being built, in every mode"
+          }
         }
       }
     }
@@ -690,8 +704,16 @@
       "when": "同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき"
     },
     {
+      "by": "ndf safety",
+      "when": "守りの検査をするか（features.safety_check）を読むとき"
+    },
+    {
       "by": "ndf run",
       "when": "build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき"
+    },
+    {
+      "by": "ndf safety",
+      "when": "守りの検査をするか（features.safety_check）を読むとき"
     },
     {
       "by": "ndf run",

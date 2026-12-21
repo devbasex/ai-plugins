@@ -274,7 +274,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、課題発見を呼ぶか（features.issue_discovery）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトと画面の手段（organizer.commands）を足すとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
@@ -325,6 +325,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `notify.slack_mention` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知に付ける Slack のメンション |
 | `organizer.commands` | `{}` | ユーザー・所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトと画面に固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える |
 | `features.issue_discovery` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf supervisor が課題発見（ndf discover）を呼ぶか。Off なら計画から呼ばない（人が Skill から呼ぶのは止めない） |
+| `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
 - `<plain_step>` は `run.steps` の `check`・`verify`・`merge`

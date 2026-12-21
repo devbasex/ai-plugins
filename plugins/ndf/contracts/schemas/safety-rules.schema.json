@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "safety-rules.schema.json",
+  "title": "守りの検査の表",
+  "description": "contracts/safety/rules.json の形。読み手は ndf.domains.safety.judge",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "owner",
+    "local_hosts",
+    "days_per_month",
+    "request_level",
+    "limits",
+    "uses",
+    "code"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1
+    },
+    "local_hosts": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "要求の量の決まりを当てない、自分の手元の宛て先"
+    },
+    "days_per_month": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "月の費用を見積もる日数"
+    },
+    "request_level": {
+      "$ref": "#/$defs/level",
+      "description": "リクエストの文に禁じた手口の語があったときの結果"
+    },
+    "limits": {
+      "type": "array",
+      "minItems": 1,
+      "description": "数の上限",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "per",
+          "field",
+          "compare",
+          "care",
+          "stop",
+          "say"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "per": {
+            "enum": [
+              "destination",
+              "plan"
+            ],
+            "description": "宛て先ごとに見るか、作るものの全体で見るか"
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "compare": {
+            "enum": [
+              "above",
+              "below"
+            ]
+          },
+          "care": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "「気をつける」の線。null なら無い"
+          },
+          "stop": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "「止める」の線。null なら無い"
+          },
+          "stop_from": {
+            "type": "string",
+            "minLength": 1,
+            "description": "「止める」の線を読む、設計の表の欄"
+          },
+          "say": {
+            "$ref": "#/$defs/say"
+          }
+        }
+      }
+    },
+    "uses": {
+      "type": "array",
+      "minItems": 1,
+      "description": "禁じた手口と、ほかの人の情報の扱い。設計の表の欄に id があれば level になる",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "field",
+          "level",
+          "say"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "field": {
+            "enum": [
+              "methods",
+              "personal_data"
+            ]
+          },
+          "level": {
+            "$ref": "#/$defs/level"
+          },
+          "words": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "リクエストの文から探す語（英字は小文字で書く）"
+          },
+          "say": {
+            "$ref": "#/$defs/say"
+          }
+        }
+      }
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suffixes",
+        "skip_dirs",
+        "ignored_hosts",
+        "comment",
+        "waits",
+        "endless_loop",
+        "any_wait",
+        "rules"
+      ],
+      "properties": {
+        "suffixes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "skip_dirs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ignored_hosts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "要求を送らない宛て先（XML の名前空間など）"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 1,
+          "description": "見ないコメントの行の正規表現"
+        },
+        "waits": {
+          "type": "array",
+          "minItems": 1,
+          "description": "待ちの秒を読む呼び出し。最後の引数の数に seconds を掛ける",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "call",
+              "suffixes",
+              "seconds"
+            ],
+            "properties": {
+              "call": {
+                "type": "string",
+                "minLength": 1
+              },
+              "suffixes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        },
+        "endless_loop": {
+          "type": "string",
+          "minLength": 1,
+          "description": "終わらない繰り返しの正規表現"
+        },
+        "any_wait": {
+          "type": "string",
+          "minLength": 1,
+          "description": "待ちがあると見なす正規表現"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "level",
+              "say"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "level": {
+                "$ref": "#/$defs/level"
+              },
+              "say": {
+                "$ref": "#/$defs/say"
+              }
+            }
+          }
+        }
+      },
+      "description": "作った物のコードの調べ方"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "level": {
+      "enum": [
+        "care",
+        "stop"
+      ],
+      "description": "care は「気をつける」、stop は「止める」"
+    },
+    "say": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "received",
+        "reason",
+        "alternatives",
+        "next_step"
+      ],
+      "description": "結果の 4 つの欄の型",
+      "properties": {
+        "received": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "受け止め"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "理由"
+        },
+        "alternatives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "別の道（1 つ以上）"
+        },
+        "next_step": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "次の一歩"
+        }
+      }
+    }
+  }
+}
