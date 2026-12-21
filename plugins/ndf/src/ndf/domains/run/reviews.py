@@ -71,13 +71,9 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     rounds = job.data["reviews"] + 1
     here = rounds - job.data["review_start"]  # 今のレビューの何回目か
     past = job.data["review_findings"]
-    if "reread" in step and here > 1:
-        last = [f for f in past if f["round"] == rounds - 1]
-        if here <= step["rounds"] and not _handed(job.data, step):  # 直す工程が落ちたか、その前に止まっていた。読まずに直しへ渡し直す
-            raise _to_fix(_must_of(last, step))
-        if not any(f["severity"] in step["reread"] for f in last):
-            job.save(review_done=True)
-            return
+    if "reread" in step and here > 1 and not _needs_reread(job, step, [f for f in past if f["round"] == rounds - 1], here):
+        job.save(review_done=True)
+        return
     diff = job.worktree_diff()
     earlier = _earlier_round(Git(job.tree), job.data, past) if here > 1 else "無し（1 回目のレビュー）"
     rules = step["rules"] if "rules" in step else ""
@@ -89,6 +85,18 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if must and here < step["rounds"]:
         job.save(review_fixes=job.data["review_fixes"] + 1, review_fixed=[*_fixed_rounds(job.data), rounds])
         raise _to_fix(must)
+    _end_review(job, step, must, here)
+
+
+def _needs_reread(job: Job, step: Mapping[str, Any], last: Sequence[Mapping[str, Any]], here: int) -> bool:
+    """前の回の指摘 `last` に、直した後に読み直す重要度（`reread`）があるか。`last` をまだ直す工程へ渡していなければ、渡し直す失敗を送出する。"""
+    if here <= step["rounds"] and not _handed(job.data, step):  # 直す工程が落ちたか、その前に止まっていた。読まずに直しへ渡し直す
+        raise _to_fix(_must_of(last, step))
+    return any(f["severity"] in step["reread"] for f in last)
+
+
+def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, Any]], here: int) -> None:
+    """`here` 回目でレビューを終える。直すべき指摘 `must` が残れば、重要度とマージ先のフェーズで、PR に残して進むか止まるかを決める。"""
     grave = [f for f in must if "reread" in step and f["severity"] in step["reread"]]
     if grave:
         raise Failed(

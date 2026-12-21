@@ -251,9 +251,14 @@ def effective_env(
     remote, files, picked = _managed(config_dir, MANAGED_FILES, MANAGED_DIR, stamps, unresolved)
     flag = _settings_flag(argv, cwd, stamps, unresolved)
     sources = _sources(argv, unresolved)
-    user = _layer(user_settings or config_dir / "settings.json", "利用者の設定", stamps, None) if "user" in sources else None
-    project = _layer(cwd / ".claude" / "settings.json", "プロジェクトの設定", stamps, None) if "project" in sources else None
-    local = _layer(cwd / ".claude" / "settings.local.json", "プロジェクトのローカルの設定", stamps, None) if "local" in sources else None
+    user, project, local = (
+        _layer(path, label, stamps, None) if source in sources else None
+        for source, path, label in (
+            ("user", user_settings or config_dir / "settings.json", "利用者の設定"),
+            ("project", cwd / ".claude" / "settings.json", "プロジェクトの設定"),
+            ("local", cwd / ".claude" / "settings.local.json", "プロジェクトのローカルの設定"),
+        )
+    )
     values, origin = dict(env), dict.fromkeys(env, CHILD_ENV)
     for layer in (user, project, local, flag, *files, remote):  # 優先の低い順に重ねる
         for k, v in _env_of(layer).items():
@@ -265,15 +270,19 @@ def effective_env(
     helper, helper_origin = _helper_of(strongest)
     profile = _profile(values, cwd, stamps, unresolved)
     layers = [x for x in (user, project, local, flag, *files, remote) if x is not None]
-    pins: dict[str, Optional[str]] = {}
-    dirs: dict[str, Optional[list[str]]] = {}
-    if extra.pin:
-        pins = {str(x.path): None if x.broken else key_helper.view_sha(x.data) for x in layers if x.path is not None}
-        dirs = {str(MANAGED_DIR): picked} if picked is not False else {}
+    pins, dirs = _pins_of(layers, picked) if extra.pin else ({}, {})
     hooks_off = any(x.data.get("disableAllHooks") is True for x in layers)
     managed_only = any(x.data.get("allowManagedHooksOnly") is True for x in (*files, remote))
     keyed = _key_origins(strongest, extra.keys)
     return Resolved(values, origin, helper, helper_origin, unresolved, stamps, profile, pins, dirs, hooks_off, managed_only, keyed)
+
+
+def _pins_of(
+    layers: Sequence[_Layer], picked: Union[list[str], None, bool]
+) -> tuple[dict[str, Optional[str]], dict[str, Optional[list[str]]]]:
+    """確かめた設定への固定（`Resolved` の `pins`・`dirs`）。`picked` は管理の設定のディレクトリのファイル名（`_managed` の値）。"""
+    pins = {str(x.path): None if x.broken else key_helper.view_sha(x.data) for x in layers if x.path is not None}
+    return pins, {str(MANAGED_DIR): picked} if picked is not False else {}
 
 
 def _strongest(remote: _Layer, files: Sequence[_Layer], rest: Sequence[Optional[_Layer]]) -> list[Optional[_Layer]]:

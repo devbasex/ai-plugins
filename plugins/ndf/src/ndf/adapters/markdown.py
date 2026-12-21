@@ -1,8 +1,7 @@
-"""Markdown の行の種類とコードのコメントを扱うアダプター。
+"""Markdown のコードブロック・見出し・表とコードのコメントを扱うアダプター。
 
 Markdown の解析は markdown-it-py、コードの字句は pygments だけが行う。正規表現で ``` の囲みや `#` を数えない。
 
-- `block_kinds` は行ごとに、その行を含むブロックの種類（`BLOCK_KINDS`）を返す
 - `code_lines` はコードブロック（囲みとインデント）の中の行かどうかを返す。引用や箇条の中のコードも含む
 - `atx_headings` は文書の最上位の ATX の見出し（`## 題`）を返す。コードブロックと引用の中の `#` は見出しにしない
 - `gfm_tables` は文書の最上位の GFM の表を、見出しの欄と行ごとの欄の文で返す
@@ -19,17 +18,6 @@ from markdown_it.token import Token
 from pygments.lexers import get_lexer_for_filename
 from pygments.token import Comment
 
-# 行の種類。入れ子は外側を優先する（引用の中の表は quote）
-BLOCK_KINDS = ("code", "heading", "quote", "table", "other")
-
-# 開きのトークンの種類 → 行の種類
-_KIND_OF_TOKEN = {
-    "fence": "code",
-    "code_block": "code",
-    "heading_open": "heading",
-    "blockquote_open": "quote",
-    "table_open": "table",
-}
 
 # コメントを空白にする拡張子（字句解析器は pygments が拡張子から選ぶ）
 COMMENT_SUFFIXES = (".py", ".sh", ".js", ".ts")
@@ -74,20 +62,6 @@ def _line_count(text: str) -> int:
     if not normalized:
         return 0
     return normalized.count("\n") + (0 if normalized.endswith("\n") else 1)
-
-
-def block_kinds(text: str) -> list[str]:
-    """行ごとに、その行を含むブロックの種類を返す。戻り値の長さは `text` の行の数。"""
-    kinds: list[str | None] = [None] * _line_count(text)
-    for token in _tokens(text):
-        kind = _KIND_OF_TOKEN.get(token.type)
-        if kind is None or token.map is None:
-            continue
-        start, end = token.map
-        # トークンは外側から順に並ぶため、先に決めた種類（外側）を残す
-        for i in range(start, min(end, len(kinds))):
-            kinds[i] = kinds[i] or kind
-    return [k or "other" for k in kinds]
 
 
 def code_lines(text: str) -> list[bool]:

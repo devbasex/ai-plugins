@@ -327,12 +327,16 @@ def _settle_level(
         return _retry_answered(entry, level)
     if level not in (None, AUTO_LEVEL):
         return _ask_release(world, main, entry, level, answer, errors)
+    if level is not None:
+        _plan_patch(world, main, entry, unversioned, replied, errors)
+
+
+def _plan_patch(world: World, main: str, entry: dict[str, Any], unversioned: bool, replied: bool, errors: list[str]) -> None:
+    """自動の PATCH を次に出すバージョンにする。人が出すと求めたもの（`replied`）と版数を持たないリポジトリは、最短の間隔を待たせない。"""
     ask = entry[RELEASE_ASK]
-    if level is not None and ask is not None and not unversioned:  # 問うている変更を、回答の前に自動の PATCH で出さない（#6874）
+    if ask is not None and not unversioned:  # 問うている変更を、回答の前に自動の PATCH で出さない（#6874）
         if not ask.get(NEXT_VERSIONS):  # バージョンを読めなかった質問は回答を受け取れないので、材料をそのままに作り直す
             _ask_release(world, main, entry, ask["level"], ask, errors)
         return
-    if level is not None:
-        at_once = unversioned or replied
-        entry[RELEASE_ASK] = None
-        entry["release"], entry[RELEASE_HELD] = level, None if at_once else UNMEASURED
+    entry[RELEASE_ASK] = None
+    entry["release"], entry[RELEASE_HELD] = AUTO_LEVEL, None if unversioned or replied else UNMEASURED

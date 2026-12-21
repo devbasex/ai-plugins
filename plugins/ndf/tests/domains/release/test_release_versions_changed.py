@@ -66,7 +66,7 @@ def test_issue_5119_units_at_reads_the_registration_of_the_given_ref_not_the_wor
     empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git の空のツリー
     with pytest.raises(store_mod.StoreError, match="marketplace.json"):
         store.units_at(repo_git, empty_tree)
-    never = git_mod.Git.offline(tmp_path / "nowhere")  # git を起動すれば失敗する
+    never = git_mod.Git(tmp_path / "nowhere")  # git を起動すれば失敗する
     for kind in ("json", "pubspec", "tag", "none"):
         unit_store = store_mod.KINDS[kind].from_setting(
             root, "app", {"kind": kind, "path": "p", "pointer": "/version"}, {"tag": "v{version}"}

@@ -14,7 +14,7 @@ import pytest
 import tickets_world
 from filelock import FileLock, Timeout
 
-from ndf.adapters import redmine, run_log
+from ndf.adapters import redmine
 from ndf.adapters.github import Authored, GitHubError
 from ndf.core import issue_body
 from ndf.core.tracker import CopyUnavailable, Overwrite, Ticket, WriteError, WriteResult
@@ -320,7 +320,6 @@ def _progress(content: str) -> Any:
 def tracker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tracker:
     """`ticket_io` が作る文脈だけを偽の Redmine へ向ける。ロックは一時ディレクトリに置く（git を起動しない）。"""
     monkeypatch.setattr(redmine, "available", lambda: True)
-    monkeypatch.setattr(run_log, "_extra_secrets", [])
     tickets_read.reset_cache()
     main = tmp_path / "main"
     (main / ".git").mkdir(parents=True)

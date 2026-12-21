@@ -235,12 +235,11 @@ def redmine_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import fake_redmine
     from tickets_world import World, project
 
-    from ndf.adapters import redmine, run_log
+    from ndf.adapters import redmine
     from ndf.core import places
     from ndf.domains.tickets import read
 
     monkeypatch.setattr(redmine, "available", lambda: True)
-    monkeypatch.setattr(run_log, "_extra_secrets", [])
     read.reset_cache()
     locks = tmp_path / "locks"
     monkeypatch.setattr(places, "prepare_locks", lambda cwd: (locks.mkdir(exist_ok=True), locks)[1])

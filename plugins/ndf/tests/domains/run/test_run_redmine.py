@@ -8,7 +8,7 @@ from pathlib import Path
 
 import fake_redmine
 import pytest
-from ndf.adapters import redmine, run_log
+from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.domains.run import criteria_marks, design_gate
 from ndf.domains.run.outside import Outside
@@ -54,7 +54,6 @@ def redmine_repo(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     fake = fake_redmine.FakeRedmine()
     fake.add(7, subject="一覧に絞り込みを足す", description="受け入れ条件: 絞り込みで件数が減る")
     monkeypatch.setattr(redmine, "available", lambda: True)
-    monkeypatch.setattr(run_log, "_extra_secrets", [])
     read.reset_cache()
     env = {"HOME": str(tmp_path / "home")}
     monkeypatch.setattr(tickets, "context_of", lambda main: context_of(main, env=env, state=tmp_path / "state" / "o" / "r", runner=fake))
