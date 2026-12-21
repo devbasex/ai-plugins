@@ -22,39 +22,25 @@ name: Script structure
 # 当たるときだけ打つ（文書だけ・根の scripts/ だけの PR でプラグインの環境を作らない）。差分が NDF_PATHS に当たらず、
 # ワークフロー（TOOLCHAIN_PATHS）・プラグインの外の古い名前の検査の入力（LEGACY_ENTRY_PATHS）に当たる
 # PR では、当たった入力を読む規則だけを --only に並べて ndf check を 1 回打つ。差分は 1 回だけ取る。
-# merge queue と push では常にすべてを打つ
+# merge queue と main の全体の検査では常にすべてを打つ
 #
 # lock と定義の一致の検査（uv lock --check）は、uv のプロジェクトごと（根・plugins/ndf・playwright-kit）に
 # そのプロジェクトの pyproject.toml と uv.lock が変わった Pull Request で打つ（#3370 の不変条件 IG5）。根は playwright-kit を
-# パスの依存で持つので、playwright-kit の入力が変わったら根も打つ。merge queue と push では 3 つとも常に打つ
+# パスの依存で持つので、playwright-kit の入力が変わったら根も打つ。merge queue と main の全体の検査では 3 つとも常に打つ
 #
 # Pull Request では絞り込まずに常に起動する（pytest.yml と同じ理由）
 on:
   pull_request:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
   merge_group:
-  push:
-    branches:
-      - main
-      - develop
-    paths:
-      - ".github/workflows/script-structure.yml"
-      - ".github/ISSUE_TEMPLATE/**"
-      - "plugins/ndf/**"
-      - "scripts/check-script-structure.py"
-      - "scripts/lib/**"
-      - "scripts/check-ndf-contracts.py"
-      - "scripts/contracts_lib/**"
-      - "scripts/check-legacy-branch-decl.py"
-      - "scripts/legacy-branch-decl.json"
-      - "scripts/tests/**"
-      - "scripts/check-plugin-refs.py"
-      - "scripts/check-ndf-choices.py"
-      - "scripts/ndf-choices.json"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "plugins/playwright-kit/skills/playwright-kit-ops/pyproject.toml"
-      - "plugins/playwright-kit/skills/playwright-kit-ops/uv.lock"
+  # main の全体の検査（main-checks.yml の 1 日 3 回の定期と手動。#6819）が呼ぶ
+  workflow_call:
+
+# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#6819）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
+# 組の名前に github.workflow を使わない（main-checks.yml から呼ばれると、呼ぶ側の名前になってほかのワークフローと重なる）
+concurrency:
+  group: script-structure-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -197,7 +183,7 @@ jobs:
       # 差分（HEAD^1 と HEAD）で入った版（lock・.github/renovate-version）が公開から 7 日たったか
       # （#3370 の不変条件 I1）。依存の一覧の Issue のチェックは Renovate の待つ日数を飛ばせるため、ここで拒む。
       # 差分に当たる版が無ければ age の中の 1 回の git diff だけで取得せずに skipped で終わるので、条件を付けずに打つ
-      # （lock を変えない PR・merge queue・push でも Git の起動はこの 1 回だけ）。uv.lock を tomllib（3.11 以上）で読むことが
+      # （lock を変えない PR・merge queue・全体の検査でも Git の起動はこの 1 回だけ）。uv.lock を tomllib（3.11 以上）で読むことが
       # あるので、affected と同じ 3.13 の実行ファイルで打つ
       - name: Check that new dependency versions are at least 7 days old
         env:

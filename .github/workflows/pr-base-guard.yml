@@ -8,6 +8,11 @@ on:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
   merge_group:
 
+# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#6819）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
+concurrency:
+  group: pr-base-guard-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   guard:
     # PR の本文・宛先・head を読むため、merge queue では飛ばす（PR で通っている）

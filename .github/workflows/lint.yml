@@ -9,19 +9,14 @@ on:
   pull_request:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
   merge_group:
-  push:
-    branches:
-      - main
-      - develop
-    paths:
-      - ".github/workflows/lint.yml"
-      - "**.py"
-      - "**.sh"
-      - ".githooks/**"
-      - "claude"
-      - "scripts/check-lint.sh"
-      - "pyproject.toml"
-      - "uv.lock"
+  # main の全体の検査（main-checks.yml の 1 日 3 回の定期と手動。#6819）が呼ぶ
+  workflow_call:
+
+# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#6819）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
+# 組の名前に github.workflow を使わない（main-checks.yml から呼ばれると、呼ぶ側の名前になってほかのワークフローと重なる）
+concurrency:
+  group: lint-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

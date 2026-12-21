@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
+import functools
 import statistics
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
@@ -44,27 +45,39 @@ def _names_job(label: str, name: str) -> bool:
     return name == label or name.startswith(f"{label} (") or (EXPRESSION in label and bool(head) and name.startswith(head))
 
 
-def job_minutes(text: Optional[str], name: str) -> Optional[int]:
+def _no_file(_path: str) -> Optional[str]:
+    return None
+
+
+def job_minutes(text: Optional[str], name: str, read: Callable[[str], Optional[str]] = _no_file) -> Optional[int]:
     """ワークフローの本文 `text` から、実行のジョブの名前 `name` に当たるジョブの `timeout-minutes`。書かなければ既定の値。
-    当たるジョブが無いか、上限が式で決まらなければ None。"""
+    当たるジョブが無いか、上限が式で決まらなければ None。
+
+    `uses: ./<パス>` で同じリポジトリのワークフローを呼ぶジョブの下のジョブ（`<呼ぶ側の名前> / <名前>`）は、`read` で読んだ呼ばれる側の本文から引く（#6819）。"""
     doc = workflow_doc(YAML(typ="safe"), text) if text is not None else {}
     jobs = doc["jobs"] if isinstance(doc.get("jobs"), dict) else {}
     for key, job in jobs.items():
         spec = job if isinstance(job, dict) else {}
-        if _names_job(str(spec["name"]) if "name" in spec else str(key), name):
+        label = str(spec["name"]) if "name" in spec else str(key)
+        called = str(spec["uses"]) if "uses" in spec else ""
+        if called.startswith("./") and name.startswith(f"{label} / "):
+            return job_minutes(read(called.removeprefix("./")), name.removeprefix(f"{label} / "), read)
+        if _names_job(label, name):
             minutes = spec[TIMEOUT_KEY] if TIMEOUT_KEY in spec else DEFAULT_MINUTES
             return minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None
     return None
 
 
-def job_rows(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]], text: Optional[str]) -> list[dict[str, Any]]:
-    """実行 `run` のジョブ `jobs`（`GET /actions/runs/<id>/jobs` の行）を、所要の秒と上限の分の行にする。ワークフローの本文は `text`。
+def job_rows(
+    run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]], text: Optional[str], read: Callable[[str], Optional[str]] = _no_file
+) -> list[dict[str, Any]]:
+    """実行 `run` のジョブ `jobs`（`GET /actions/runs/<id>/jobs` の行）を、所要の秒と上限の分の行にする。ワークフローの本文は `text`、そこから呼ぶワークフローの本文は `read` で読む。
     動かなかった（時刻が無い・所要が 0 秒の `skipped`・ランナーが付かないまま終わった）ジョブと、上限の決まらないジョブは外す。
     ランナーが付かないジョブの `started_at` は作られた時刻で、ランナーの待機を所要に数えてしまう（#6805）。
     上限に達する前に取り消されたジョブも外す。所要は途中までで、通ったか落ちたかも分からない。"""
     rows = []
     for job in jobs:
-        limit = job_minutes(text, str(job["name"]))
+        limit = job_minutes(text, str(job["name"]), read)
         # `runner_name` は、ランナーが付かなければ null（古い行は項目を持たない）
         if limit is None or not job["started_at"] or not job["completed_at"] or not job["conclusion"] or not job.get("runner_name"):
             continue
@@ -79,13 +92,15 @@ def job_rows(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]], text: Op
 def read_job_rows(hub: Any, runs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """新しい順の実行 `runs`（`github_actions.branch_runs`）のうちワークフローごとに直近の実行の、ジョブの行（新しい順。`job_rows`）。
     上限は最新の実行のコミットのワークフローから読む。`hub` は `github.GitHub`（CI の時間の見張りと課題発見の材料が使う）。"""
-    texts: dict[str, Optional[str]] = {}
     rows: list[dict[str, Any]] = []
+
+    @functools.cache
+    def read(path: str) -> Optional[str]:
+        text: Optional[str] = hub.files_at([runs[0]["head_sha"]], path)[0][0]
+        return text
+
     for run in recent_runs(runs):
-        path = str(run["path"]).partition("@")[0]
-        if path not in texts:
-            texts[path] = hub.files_at([runs[0]["head_sha"]], path)[0][0]
-        rows += job_rows(run, hub.run_jobs(run["id"]), texts[path])
+        rows += job_rows(run, hub.run_jobs(run["id"]), read(str(run["path"]).partition("@")[0]), read)
     return rows
 
 

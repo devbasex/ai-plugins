@@ -2,13 +2,13 @@
 """配布の PR と文書だけの PR で重いジョブ（pytest・runtime smoke）を省けるかを差分から決める（#1055・#2925）。
 
 省くのは次のどれかに当たる Pull Request だけ。merge queue の一時コミット（merge_group）は 2 だけで省く。
-push では常に回す（ベースブランチで通ったという記録を、省かずに回した結果だけにするため）。
+全体の検査（`main-checks.yml` の定期と手動）では常に回す（ベースブランチで通ったという記録を、省かずに回した結果だけにするため）。
 
 1. PR の差分（merge-base..head）が版数と説明だけ。版上げの PR（release/v<版> → 宛先）
 2. PR の差分が文書のファイルだけ（NDF の差分の分類 `lib/diff_kinds.py`。宣言は `.ndf/project.json` の `docs`）。
    テストが読む文書があれば `docs_tests` に対応するテストを出し、文書のテストのジョブが走らせる
-3. head の first-parent の祖先 A のうち、A..head の差分が版数と説明だけで、A がベースブランチへの
-   push でこの workflow を通ったものがある。本番の PR（ベースブランチ → 本番ブランチ）。base が merge-base
+3. head の first-parent の祖先 A のうち、A..head の差分が版数と説明だけで、A がベースブランチの
+   全体の検査（`main-checks.yml`）を通ったものがある。本番の PR（ベースブランチ → 本番ブランチ）。base が merge-base
    から中身を足していないこと（マージの結果が head の木と同じになること）も求める。宛先（base のコミット）の
    ブランチ戦略の宣言（`.ndf/project.json` の `branch_strategy`）が選んで集める取り込み方なら当てない。リリースブランチは
    ベースブランチと違う組み合わせなので、全体テストを省かない（#3121 の決定 15）。比べるブランチ（--branch）の既定は
@@ -51,6 +51,9 @@ MANIFEST_RE = re.compile(
 )
 MANIFEST_LINE_RE = re.compile(r'^\s*"(version|description)"\s*:')
 ANCESTOR_LIMIT = 20
+# ベースブランチの全体の検査（#6819）のワークフローと、その起動のイベント
+MAIN_CHECKS = "main-checks.yml"
+MAIN_EVENTS = ("schedule", "workflow_dispatch")
 
 
 def git(root: str, *args: str) -> subprocess.CompletedProcess:
@@ -115,15 +118,15 @@ def gh_api(path: str) -> dict:
     return json.loads(p.stdout or "{}")
 
 
-def passed_on_branch(repo: str, workflow: str, sha: str, branch: str, api: Callable[[str], dict] = gh_api) -> bool:
-    """sha が branch への push でこの workflow を成功で通ったか。"""
-    path = f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={sha}&event=push&branch={branch}&status=success&per_page=5"
+def passed_on_branch(repo: str, sha: str, branch: str, api: Callable[[str], dict] = gh_api) -> bool:
+    """sha が branch の全体の検査を成功で通ったか。"""
+    path = f"repos/{repo}/actions/workflows/{MAIN_CHECKS}/runs?head_sha={sha}&branch={branch}&status=success&per_page=5"
     try:
         data = api(path)
     except (RuntimeError, ValueError):
         return False
     return any(
-        r.get("head_sha") == sha and r.get("event") == "push" and r.get("head_branch") == branch and r.get("conclusion") == "success"
+        r.get("head_sha") == sha and r.get("event") in MAIN_EVENTS and r.get("head_branch") == branch and r.get("conclusion") == "success"
         for r in data.get("workflow_runs") or []
     )
 
@@ -157,7 +160,6 @@ def _promotion_decision(
     root: str,
     commits: _Commits,
     repo: str,
-    workflow: str,
     branch: str,
     as_code: bool,
     why: str,
@@ -178,7 +180,7 @@ def _promotion_decision(
     for sha in revs.stdout.split():
         if sha != commits.head and not version_only(root, sha, commits.head, as_code)[0]:
             break
-        if passed_on_branch(repo, workflow, sha, branch, api):
+        if passed_on_branch(repo, sha, branch, api):
             return Decision(True, f"{sha[:12]} が {branch} で通り、そこからの差分が版数と説明だけ")
     return Decision(False, f"{why}（{branch} で通った同じ中身のコミットが無い）")
 
@@ -204,7 +206,7 @@ def decide(
     if ok:
         return Decision(True, "差分が版数と説明だけ")
     commits = _Commits(base=base, head=head, merge_base=mb_sha)
-    return _promotion_decision(root, commits, repo, workflow, branch, as_code, why, api)
+    return _promotion_decision(root, commits, repo, branch, as_code, why, api)
 
 
 def main(argv: list[str] | None = None) -> int:

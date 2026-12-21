@@ -1,0 +1,92 @@
+name: Main checks
+
+# main の全体の検査を 1 日 3 回の定期と手動にまとめる（#6819）。main へのマージごとには流さない。マージの前に Pull Request と
+# merge queue が同じ検査を通しているため。配布（release-cd.yml）と文書の公開（docs-branch.yml・docs-pages.yml）は push のまま残す。
+#
+# - 5 つのワークフローを workflow_call で呼ぶ。実行は 1 つなので、main の先頭が通ったか・テストの所要の過去の回は、
+#   このワークフローの実行の一覧から読む（scripts/ci-heavy-skip.py・scripts/ci_test_durations.py）
+# - 呼ばれた側の github.event_name・github.run_id は、このワークフローのもの（schedule か workflow_dispatch）になる
+# - 定期の回が落ちたら report が Issue を 1 件にまとめて知らせる。題は ndf supervisor が同じ失敗で起票するものと同じにし、
+#   どちらが先でも同じ Issue を使う
+on:
+  schedule:
+    # 毎日 02:17・10:17・18:17 JST。混む毎時 0 分を避ける。定期の起動は既定ブランチ（main）で動く
+    - cron: "17 1,9,17 * * *"
+  workflow_dispatch:
+
+# 呼ぶワークフローのジョブが求める読み取りの和。足りないと、このワークフロー全体が起動に失敗する
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+# 定期と手動の起動が重なっても 1 つずつ走らせる
+concurrency:
+  group: main-checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 定期の回は、同じコミットで前の回が通っていれば省く。手動の回は省かない。一覧を読めなければ省かずに流す
+  decide:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.passed.outputs.skip }}
+    steps:
+      - id: passed
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/main-checks.yml/runs"
+          passed="$(gh api "$runs?head_sha=$GITHUB_SHA&branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq .total_count)" || passed=0
+          if [ "$passed" -gt 0 ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
+  python-tests:
+    name: Python tests
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
+    uses: ./.github/workflows/pytest.yml
+
+  runtime-plugin-smoke:
+    name: Runtime plugin smoke
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
+    uses: ./.github/workflows/runtime-plugin-smoke.yml
+
+  runtime-plugin-validate:
+    name: Runtime plugin validation
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
+    uses: ./.github/workflows/runtime-plugin-validate.yml
+
+  script-structure:
+    name: Script structure
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
+    uses: ./.github/workflows/script-structure.yml
+
+  lint:
+    name: Lint
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
+    uses: ./.github/workflows/lint.yml
+
+  # 時間切れのジョブの結果は cancelled になるので、failure と同じく知らせる
+  report:
+    needs: [python-tests, runtime-plugin-smoke, runtime-plugin-validate, script-structure, lint]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Report the failures as an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: >-
+          python3 scripts/runtime-smoke-latest.py report-checks
+          --title "デフォルトブランチ main の必須でないチェックが落ちている"
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          --sha "$GITHUB_SHA" --results "$RESULTS"

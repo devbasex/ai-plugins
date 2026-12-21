@@ -51,6 +51,22 @@ def test_ワークフローの上限を_マトリクスのジョブにも当て_
     assert rows == [{"workflow": "CI", "job": "e2e (1)", "seconds": 660.0, "conclusion": "success", "limit": 15}]
 
 
+def test_呼ばれるワークフローのジョブの上限は_呼ばれる側の本文から読む() -> None:
+    caller = "on: schedule\njobs:\n  all:\n    name: All tests\n    uses: ./.github/workflows/ci.yml\n"
+    files = {".github/workflows/main.yml": caller, ".github/workflows/ci.yml": WORKFLOW}
+
+    class Hub:
+        def files_at(self, commits: list[str], path: str) -> list[tuple[str]]:
+            return [(files[path],)]
+
+        def run_jobs(self, run_id: int) -> list[dict[str, Any]]:
+            return [_job("All tests / e2e (1)", "10:00", "10:11")]
+
+    run = {"id": 1, "workflow_id": 9, "name": "Main", "path": ".github/workflows/main.yml@main", "head_sha": "c1"}
+    [got] = ci_jobs.read_job_rows(Hub(), [run])
+    assert (got["job"], got["seconds"], got["limit"]) == ("All tests / e2e (1)", 660.0, 15)
+
+
 def test_ランナーが付かないまま終わったジョブは_所要にも時間切れにも失敗にも数えない() -> None:
     # ランナーの待機のまま 26 分後に取り消された（`started_at` は作られた時刻）
     rows = ci_jobs.job_rows({"name": "CI"}, [_job("e2e (1)", "10:23", "10:49", "cancelled", runner=None)], WORKFLOW)

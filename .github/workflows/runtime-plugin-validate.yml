@@ -3,28 +3,19 @@ name: Runtime plugin validation
 # Pull Request では絞り込まずに常に起動する。ブランチの ruleset が必須にするチェックは、
 # 変更の種類にかかわらず結果を返す必要がある。GitHub は paths で除外された実行を
 # 「成功」ではなく「実行されていない」として扱うため、絞り込んだままだと対象外の変更で
-# マージ可能にならない。push の側は絞り込みを残す（マージの可否を決めないため）
+# マージ可能にならない
 on:
   pull_request:
   # merge queue の一時コミットで必須のチェックを回す（#3672 の手順 3）
   merge_group:
-  push:
-    branches:
-      - main
-      - develop
-    paths:
-      - ".claude-plugin/**"
-      - ".github/workflows/runtime-plugin-validate.yml"
-      - ".githooks/**"
-      - ".ndf/**"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "KIRO.md"
-      - "README.md"
-      - "docs/**"
-      - "issues/**"
-      - "plugins/**"
-      - "scripts/**"
+  # main の全体の検査（main-checks.yml の 1 日 3 回の定期と手動。#6819）が呼ぶ
+  workflow_call:
+
+# 同じ Pull Request で新しい push が来たら、古い実行を取り消す（#6819）。ほかの出来事は実行ごとに別の組へ入れて最後まで回す。
+# 組の名前に github.workflow を使わない（main-checks.yml から呼ばれると、呼ぶ側の名前になってほかのワークフローと重なる）
+concurrency:
+  group: runtime-plugin-validate-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   runtime-plugin-build-check:
@@ -98,7 +89,7 @@ jobs:
       - run: python3 scripts/check-doc-line-limit.py --root .
 
   # ワークフローのジョブから決まるチェックの名前と、宛先のブランチの必須のチェックを突き合わせる（#653）。
-  # 宛先のブランチは Pull Request でしか決まらないため、push では起動しない。必須の一覧は読むだけで書き込まない
+  # 宛先のブランチは Pull Request でしか決まらないため、ほかの出来事では起動しない。必須の一覧は読むだけで書き込まない
   required-checks-check:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

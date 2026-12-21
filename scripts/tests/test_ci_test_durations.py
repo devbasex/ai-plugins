@@ -152,6 +152,8 @@ def test_shard_jobs() -> None:
 
     assert total == 6 and sorted(by) == list(range(6))
     assert ctd.shard_jobs([{"name": "pytest"}]) == (0, {})
+    called = [{**j, "name": f"Python tests / {j['name']}"} for j in jobs]  # main-checks.yml から呼ばれた回（#6819）
+    assert sorted(ctd.shard_jobs(called)[1]) == list(range(6))
 
 
 def test_parse_junit() -> None:
@@ -347,7 +349,7 @@ def history(n: int, start: int = 100, per_page: int = 100) -> dict[str, object]:
     routes: dict[str, object] = {}
     for page in range(0, max(n, 1), per_page):
         no = page // per_page + 1
-        routes[rf".*/workflows/pytest\.yml/runs\?.*&page={no}"] = {"workflow_runs": runs[page : page + per_page]}
+        routes[rf".*/workflows/main-checks\.yml/runs\?.*&page={no}"] = {"workflow_runs": runs[page : page + per_page]}
         routes[rf".*/actions/artifacts\?name=ci-test-duration-total&.*&page={no}"] = {"artifacts": arts[page : page + per_page]}
     for r in runs:
         routes[rf".*/artifacts/{5000 + r['id']}/zip"] = total_zip(r["id"])
@@ -366,7 +368,7 @@ def test_past_totals_enough_on_first_page() -> None:
 def test_past_totals_skips_current_and_newer_runs() -> None:
     routes = history(5)
     newer = {"id": 1, "run_number": 100, "run_attempt": 1, "created_at": NOW.isoformat()}
-    routes[r".*/workflows/pytest\.yml/runs\?.*&page=1"]["workflow_runs"].insert(0, newer)
+    routes[r".*/workflows/main-checks\.yml/runs\?.*&page=1"]["workflow_runs"].insert(0, newer)
 
     search = ctd.past_totals(FakeGh(routes), 100, 2, NOW)
 
@@ -385,11 +387,11 @@ def test_past_totals_orders_by_run_number_not_artifact_time() -> None:
 
 def test_past_totals_reads_second_run_page() -> None:
     routes = history(4, per_page=100)
-    runs = routes[r".*/workflows/pytest\.yml/runs\?.*&page=1"]["workflow_runs"]
+    runs = routes[r".*/workflows/main-checks\.yml/runs\?.*&page=1"]["workflow_runs"]
     # 1 ページ目が満杯（100 件）で、候補は新しい実行（数えない）ばかり
     page1 = [{"id": 9000 + k, "run_number": 200 + k, "run_attempt": 1, "created_at": NOW.isoformat()} for k in range(100)]
-    routes[r".*/workflows/pytest\.yml/runs\?.*&page=1"] = {"workflow_runs": page1}
-    routes[r".*/workflows/pytest\.yml/runs\?.*&page=2"] = {"workflow_runs": runs}
+    routes[r".*/workflows/main-checks\.yml/runs\?.*&page=1"] = {"workflow_runs": page1}
+    routes[r".*/workflows/main-checks\.yml/runs\?.*&page=2"] = {"workflow_runs": runs}
 
     search = ctd.past_totals(FakeGh(routes), 100, 2, NOW)
 
@@ -448,7 +450,7 @@ def test_past_totals_time_limit_keeps_collected() -> None:
 
 def test_past_totals_retention_and_exhausted() -> None:
     routes = history(3)
-    routes[r".*/workflows/pytest\.yml/runs\?.*&page=1"]["workflow_runs"][1]["created_at"] = (NOW - timedelta(days=91)).isoformat()
+    routes[r".*/workflows/main-checks\.yml/runs\?.*&page=1"]["workflow_runs"][1]["created_at"] = (NOW - timedelta(days=91)).isoformat()
     assert ctd.past_totals(FakeGh(routes), 100, 9, NOW).stop == "retention"
     assert ctd.past_totals(FakeGh(history(3)), 100, 9, NOW).stop == "exhausted"
 
@@ -466,7 +468,7 @@ def test_past_totals_skips_runs_without_artifact() -> None:
 
 # --- past_totals: 一覧のページ取得と失敗の扱い（I-002 の前に振る舞いを固定する） ---
 
-RUNS_P1 = r".*/workflows/pytest\.yml/runs\?.*&page=1"
+RUNS_P1 = r".*/workflows/main-checks\.yml/runs\?.*&page=1"
 ARTS_P1 = r".*/actions/artifacts\?name=ci-test-duration-total&.*&page=1"
 
 
@@ -477,7 +479,7 @@ def test_past_totals_requests_list_paths_in_order() -> None:
 
     lists = [p for p in gh.paths if not p.endswith("/zip")]
     assert lists == [
-        "repos/{owner}/{repo}/actions/workflows/pytest.yml/runs?branch=main&event=push&status=success&per_page=100&page=1",
+        "repos/{owner}/{repo}/actions/workflows/main-checks.yml/runs?branch=main&status=success&per_page=100&page=1",
         "repos/{owner}/{repo}/actions/artifacts?name=ci-test-duration-total&per_page=100&page=1",
     ]
 
@@ -564,7 +566,7 @@ def test_past_totals_second_artifact_page_error_keeps_collected() -> None:
 def test_past_totals_page_limit_on_runs_list() -> None:
     # 実行の一覧が満杯の新しい実行（数えない）ばかりで、ページを使い切る
     full = [{"id": 9000 + k, "run_number": 200 + k, "run_attempt": 1, "created_at": NOW.isoformat()} for k in range(100)]
-    gh = FakeGh({r".*/workflows/pytest\.yml/runs\?.*": {"workflow_runs": full}})
+    gh = FakeGh({r".*/workflows/main-checks\.yml/runs\?.*": {"workflow_runs": full}})
 
     search = ctd.past_totals(gh, 100, 2, NOW)
 
@@ -578,9 +580,9 @@ def test_past_totals_page_limit_counts_both_lists() -> None:
     routes: dict[str, object] = {}
     full = [{"id": 9000 + k, "run_number": 200 + k, "run_attempt": 1, "created_at": NOW.isoformat()} for k in range(100)]
     for no in range(1, 9):
-        routes[rf".*/workflows/pytest\.yml/runs\?.*&page={no}"] = {"workflow_runs": full}
+        routes[rf".*/workflows/main-checks\.yml/runs\?.*&page={no}"] = {"workflow_runs": full}
     base = history(150)
-    routes[r".*/workflows/pytest\.yml/runs\?.*&page=9"] = base[RUNS_P1]
+    routes[r".*/workflows/main-checks\.yml/runs\?.*&page=9"] = base[RUNS_P1]
     routes[ARTS_P1] = base[ARTS_P1]
     for pattern, value in base.items():
         if pattern.endswith("/zip"):

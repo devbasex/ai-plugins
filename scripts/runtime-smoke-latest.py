@@ -11,6 +11,8 @@
   `--samples` のファイルが無ければ見本の報告はしない。
   読んだ値は決めた形に合うものだけを題と本文へコピーし、外れた値は標準エラーにも出さない。
   課題の一覧は報告があるときに 1 回だけ取り、取れなければ終了コード 1。作成とコメントが失敗したら、残りの報告を続けてから終了コード 1
+- `report-checks --title <題> --run-url <URL> --sha <コミット> --results <needs の JSON> [--repo <owner/name>]`: main の全体の検査
+  （`main-checks.yml`。#6819）の落ちたジョブを、`report` と同じく 1 件の課題かコメントにする
 
 版を上げる手順（`tests/runtime-smoke/README.md`）も `resolve` の出力を一覧へ写す。
 """
@@ -283,6 +285,34 @@ def cmd_report(args: argparse.Namespace) -> int:
     return code
 
 
+def checks_body(run_url: str, sha: str, results: str) -> str:
+    """落ちたジョブの一覧。見出し `## 落ちたチェック` は、`ndf supervisor` が同じ課題で今の失敗に置き換える章と同じにする"""
+    failed = [name for name, job in json_object(results).items() if job.get("result") not in ("success", "skipped")]
+    return "\n".join(
+        [
+            "main の全体の検査（`main-checks.yml` の定期の回）が落ちた。",
+            "",
+            f"- 実行の URL: {run_url}",
+            "",
+            "## 落ちたチェック",
+            "",
+            f"コミット {sha} で落ちたチェック:",
+            "",
+            *(f"- {name}" for name in failed),
+        ]
+    )
+
+
+def cmd_report_checks(args: argparse.Namespace) -> int:
+    repo = args.repo or os.environ.get("GITHUB_REPOSITORY") or None
+    try:
+        print(report(args.title, checks_body(args.run_url, args.sha, args.results), repo, open_issues(repo)))
+    except subprocess.CalledProcessError as e:
+        print(f"ERROR: gh が失敗した（{args.title}）: {e.stderr or e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -295,6 +325,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--samples", help="見本の突き合わせの結果 JSON（無ければ読まない）")
     p.add_argument("--repo", help="owner/name（省くと GITHUB_REPOSITORY か gh の既定）")
     p.set_defaults(func=cmd_report)
+    p = sub.add_parser("report-checks", help="main の全体の検査の失敗の課題を作るか、開いている課題へコメントを足す")
+    p.add_argument("--title", required=True)
+    p.add_argument("--run-url", required=True)
+    p.add_argument("--sha", required=True)
+    p.add_argument("--results", required=True, help="ジョブごとの結果（needs の JSON）")
+    p.add_argument("--repo", help="owner/name（省くと GITHUB_REPOSITORY か gh の既定）")
+    p.set_defaults(func=cmd_report_checks)
     return parser
 
 

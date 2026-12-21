@@ -271,7 +271,7 @@ def release_history(repo: Path) -> tuple[str, str, str]:
     main = git(repo, "rev-parse", "HEAD")
     git(repo, "branch", "main", main)
     write(repo, "plugins/ndf/scripts/tool.py", "print('feature')\n")
-    p = commit(repo, "feature")  # develop へ入った機能の変更（develop の push で CI を通る）
+    p = commit(repo, "feature")  # develop へ入った機能の変更（develop の全体の検査を通る）
     git(repo, "switch", "-q", "-c", "release/v1.0.1")
     bump(repo)
     commit(repo, "bump")
@@ -285,8 +285,8 @@ def fake_api(passed: set[str], calls: list[str] | None = None):
         if calls is not None:
             calls.append(path)
         sha = path.split("head_sha=")[1].split("&")[0]
-        assert "event=push" in path and "branch=develop" in path and "/workflows/pytest.yml/" in path
-        runs = [{"head_sha": sha, "event": "push", "head_branch": "develop", "conclusion": "success"}]
+        assert "branch=develop" in path and "/workflows/main-checks.yml/" in path
+        runs = [{"head_sha": sha, "event": "schedule", "head_branch": "develop", "conclusion": "success"}]
         return {"workflow_runs": runs if sha in passed else []}
 
     return api
@@ -299,7 +299,7 @@ def test_main_pr_whose_head_passed_on_develop_skips(mod, repo):
 
 
 def test_main_pr_skips_when_first_parent_passed_and_rest_is_version_only(mod, repo):
-    """版上げのマージ M の push の CI が走っている間でも、その前の P が通っていれば省く。"""
+    """版上げのマージ M の全体の検査がまだでも、その前の P が通っていれば省く。"""
     main, p, m = release_history(repo)
     skip, reason = decide(mod, repo, main, m, api=fake_api({p}))
     assert skip and p[:12] in reason
@@ -342,20 +342,20 @@ def test_failed_or_other_branch_run_does_not_count(mod):
     def api(path):
         return {
             "workflow_runs": [
-                {"head_sha": "abc", "event": "push", "head_branch": "develop", "conclusion": "failure"},
+                {"head_sha": "abc", "event": "schedule", "head_branch": "develop", "conclusion": "failure"},
                 {"head_sha": "abc", "event": "pull_request", "head_branch": "develop", "conclusion": "success"},
-                {"head_sha": "abc", "event": "push", "head_branch": "feat/x", "conclusion": "success"},
+                {"head_sha": "abc", "event": "workflow_dispatch", "head_branch": "feat/x", "conclusion": "success"},
             ]
         }
 
-    assert not mod.passed_on_branch("o/r", "pytest.yml", "abc", "develop", api)
+    assert not mod.passed_on_branch("o/r", "abc", "develop", api)
 
 
 def test_api_error_does_not_skip(mod):
     def api(path):
         raise RuntimeError("HTTP 403")
 
-    assert not mod.passed_on_branch("o/r", "pytest.yml", "abc", "develop", api)
+    assert not mod.passed_on_branch("o/r", "abc", "develop", api)
 
 
 # --- 出力 ---------------------------------------------------------------------------

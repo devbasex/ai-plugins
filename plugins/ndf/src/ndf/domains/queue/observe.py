@@ -519,7 +519,7 @@ def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Ma
     if seen is not None and seen["commit"] == red["commit"] and set(loose) <= set(seen["failed"]):
         return
     try:
-        number = world.umbrella(main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", _loose_body(red, loose))
+        number = world.notice(main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", _loose_body(red, loose))
         world.rewrite(main, number, _FAILED_HEADING, _loose_section(red, loose))
         world.reopen(main, number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔で起票し直す
