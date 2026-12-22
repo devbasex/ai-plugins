@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import failures, notices, observe, plan, scope, settle, shape
+from ndf.domains.queue import failures, notices, observe, plan, scope, settle, shape, status
 from ndf.domains.run import record, stops, upgrade
 
 from .test_queue_plan import MAIN, Fake, answer
@@ -160,3 +160,45 @@ def test_済んだ実行の前の失敗は_続いた失敗に数えない(tmp_pa
     world.states[1] = ("done", "close", None)  # 流し直した #1 は済んだ
     entry = plan.turn(tmp_path, world)["repos"][MAIN]
     assert entry["failures"] == {}
+
+
+STALL = "固まっている: 工程 check が 77 分進んでいない"
+
+
+def _stalled_plan() -> dict[str, Any]:
+    """固まった #1・#2 を同じ失敗として流すのをやめた計画。"""
+    stuck = [{"issue": n, "state": "frozen", "step": "check", "reason": STALL} for n in (1, 2)]
+    kind = {"kind": failures.same_failure_key("check", STALL), "step": "check", "reason": STALL, "issues": [1, 2]}
+    return {**shape.new_entry(), "stuck": stuck, "repeated": [{**kind, "version": upgrade.OWN_VERSION}]}
+
+
+def test_直に流した実行が別の理由で止まったら_計画の止まりも新しい理由に替わる() -> None:
+    world, entry = Fake([]), _stalled_plan()
+    world.states[1] = ("stopped", "merge", "KeyError: 'split'")  # 人が直に流した
+    world.states[2] = ("lost", "check", None)  # 流し直していない
+    happened = observe.observe_repo(world, MAIN, entry, None)
+    assert [e for e in happened if "KeyError: 'split'" in e] != []
+    rows = {(kind, n): why for kind, n, why in status._issue_rows(entry, {})}
+    assert rows == {("stuck", 1): "KeyError: 'split'", ("repeated", 2): f"同じ失敗: check: {failures._steady(STALL)}"}
+    assert observe.observe_repo(world, MAIN, entry, None) == []  # 次の周では同じ止まりを知らせ直さない
+
+
+@pytest.mark.parametrize(
+    "state",
+    [("running", None, None), ("stopped_by_user", "check", "人が止めた"), ("stopped", "check", STALL.replace("77", "80"))],
+    ids=["流している途中", "固まった実行を計画が止めた記録", "経過の時間だけが違う同じ理由"],
+)
+def test_別の理由の失敗で止まった記録でなければ_計画の止まりを替えない(state: Any) -> None:
+    world, entry = Fake([]), _stalled_plan()
+    world.states.update({1: state, 2: state})
+    before = (list(entry["stuck"]), list(entry["repeated"]))
+    observe.observe_repo(world, MAIN, entry, None)
+    assert (entry["stuck"], entry["repeated"]) == before
+
+
+def test_起動の失敗の止まりを_前の実行の記録の理由で上書きしない() -> None:
+    row = {"issue": 1, "state": shape.LAUNCH, "reason": "起動できない"}
+    world, entry = Fake([]), {**shape.new_entry(), "stuck": [row]}
+    world.states[1] = ("stopped", "check", "前の実行の理由")
+    observe.observe_repo(world, MAIN, entry, None)
+    assert entry["stuck"] == [row]

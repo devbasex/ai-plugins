@@ -46,13 +46,15 @@ ARCHIVE = "ndf_run_archive"
 
 
 class Job(Protocol):
-    """記録を持つ作業（`flow.Job`）。`save` は記録を変えてイベントへ書く。"""
+    """記録を持つ作業（`flow.Job`）。`save` は記録を変えてイベントへ書き、`restore` は残した記録を読み戻す。"""
 
     number: int
     folder: Path
     data: dict[str, Any]
 
     def save(self, **values: Any) -> None: ...
+
+    def restore(self, data: dict[str, Any]) -> None: ...
 
 
 Body = Callable[[Any], None]
@@ -266,7 +268,7 @@ def run_turn(job: Job, body: Optional[Body]) -> None:
 def issue_workflow(number: int, data: dict[str, Any]) -> dict[str, Any]:
     """1 つの Issue の 1 回の実行。入力は前の回の最後の記録、出力はこの回の最後の記録。"""
     job, body = _bodies[str(durable.current_id())]
-    job.data = copy.deepcopy(data)
+    job.restore(copy.deepcopy(data))
     job.save()
     if body is not None:
         body(job)
