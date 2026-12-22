@@ -81,6 +81,10 @@ class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
 
 
+class Ahead(Failed):
+    """PR の先頭が、渡した作業場所の先頭を含んで先へ進んでいる（作業場所が古い）。待っても一致しないので待たない（#7011）。"""
+
+
 def _conflict_watch(hub: github.GitHub, pr: int) -> Callable[[ci.Reading, float], None]:
     """CI を待つ `ci.Watch` が読むたびに呼ぶ関数: 動きを知らせ、PR `pr` を読み直してマージ先と衝突していれば `Behind`。
     衝突した PR では CI が始まらず、待っても進まない（#6947）。"""
@@ -409,13 +413,24 @@ class Outside:
         return on_github.head_reviewed(self._hub(), pr, head)
 
     def _ready(self, hub: github.GitHub, pr: int, head: str, seconds: float, interval: float) -> Optional[github.Pull]:
-        """先頭が `head` になった PR。マージ済みなら None。"""
+        """先頭が `head` になった PR。マージ済みなら None。
+
+        PR の先頭が `head` を含んで先へ進んでいれば、待っても一致しないので `Ahead`（#7011）。待つ間は、手元の先頭と PR の先頭を
+        `ndf run --status` の理由へ出す（`check_waits`）。"""
+        place = children.issue_place()
+        tell = check_waits.teller(*place) if place is not None else lambda _reason: None
         pull, deadline = hub.pull(pr), time.monotonic() + seconds
-        while not pull.merged and pull.head_sha != head:
-            if time.monotonic() >= deadline:
-                raise Failed(f"#{pr} は {head} を push したが、PR はまだ {pull.head_sha} を指している")
-            time.sleep(interval)
-            pull = hub.pull(pr)
+        try:
+            while not pull.merged and pull.head_sha != head:
+                if hub.compare_contains(head, pull.head_sha):
+                    raise Ahead(f"#{pr} の先頭 {pull.head_sha[:12]} は、作業場所の先頭 {head[:12]} より先へ進んでいる")
+                if time.monotonic() >= deadline:
+                    raise Failed(f"#{pr} は {head} を push したが、PR はまだ {pull.head_sha} を指している")
+                tell(f"PR #{pr} の先頭が、push した {head[:12]} になるのを待っている（PR の先頭は {pull.head_sha[:12]}）")
+                time.sleep(interval)
+                pull = hub.pull(pr)
+        finally:
+            tell(None)
         return None if pull.merged and self._landed(hub, pull, head) else pull
 
     @staticmethod

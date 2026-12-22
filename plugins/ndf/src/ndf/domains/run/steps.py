@@ -53,7 +53,7 @@ from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
 from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file
 from ndf.domains.run.gate import approve_merge
-from ndf.domains.run.outside import NO_COMMENTS, Answer, Behind, Conflict, Failed
+from ndf.domains.run.outside import NO_COMMENTS, Ahead, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
 from ndf.domains.records import assembled
 from ndf.domains.records import doc_parts_decide as dpd
@@ -473,6 +473,7 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
     checks = means.decide(destination.config_in(tree)).required
     overtakes = True  # 追い越してもマージできなかったら、この工程では自分の番まで待つ
     while True:
+        _catch_up(job, Git(tree))  # 作業場所が PR の先頭より古いまま、古い先頭を待ち続けない（#7011）
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
         head = Git(tree).run("rev-parse", "HEAD").strip()
@@ -491,6 +492,11 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
             if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
                 job.data["times"][-1]["queued"] = queued
             return
+        except Ahead as ahead:  # 読んだ後にリモートの作業ブランチが進んだ
+            if not _catch_up(job, Git(tree)):
+                raise
+            job.say(f"{ahead} → 早送りしてからマージし直す")
+            order.stop_landing(job)
         except Behind as behind:
             if turn is order.Turn.OVERTAKE:  # 解くのは自分の番が来てから（#6820）
                 job.say(f"{behind} → 自分の番が来るまで待つ")
@@ -524,6 +530,23 @@ def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, 
     if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged):
         return order.Turn.MERGED
     return turn
+
+
+def _catch_up(job: Job, git: Git) -> bool:
+    """作業場所の先頭がリモートの作業ブランチの祖先なら、その先頭へ早送りする。早送りしたか（#7011）。
+
+    手元とリモートが分かれていれば何もしない（続く `_push_checked` が、今のマージの手順 `prior.push` で合わせる）。"""
+    remote, branch = job.data["remote"], job.data["branch"]
+    tip = git.remote_head(remote, branch)
+    if tip is None or tip == git.rev_parse("HEAD"):
+        return False
+    with _SHARED:
+        git.fetch_branch_or_raise(remote, branch)
+    if not git.is_ancestor("HEAD", tip):
+        return False
+    git.run("merge", "--ff-only", tip)
+    job.say(f"作業場所の先頭がリモートの {branch}（{tip[:12]}）より古いので、早送りした")
+    return True
 
 
 def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
