@@ -44,8 +44,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
-from ndf.contracts import limits
+from ndf.contracts import facts, limits
 from ndf.core import places
+from ndf.core import settings as core_settings
 from ndf.domains.relay import hub_decide, named_cap, observe, procinfo, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
@@ -508,17 +509,32 @@ def stop(ctx: Context, name: str) -> Outcome:
     return Outcome(True, f"{name} を止めた")
 
 
+# 名前つきのラッパーごとに決まる変数（起動を頼んだ側に無くても空文字で渡す。環境変数の表の列 spawn_blank。#6937）
+PER_WRAPPER_ENV = tuple(facts.ids("env", spawn_blank=True))
+
+
+@functools.cache
+def _launch_setting_envs() -> tuple[str, ...]:
+    """設定の起動ごとの値を読む NDF の環境変数（`NDF_CONTEXT_LIMIT`・`NDF_BEGINNER_STAGE`・`NDF_FEATURE_*`。#6937）。
+
+    設定は空文字の環境変数を書いていないとして扱う。`NDF_` で始まらない名前（Slack の宛て先）はほかの読み手もあるので含めない。
+    """
+    names = {d.env for d in core_settings.definitions().values() if d.env is not None and d.env.startswith("NDF_")}
+    return tuple(sorted(names))
+
+
 def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Mapping[str, Any]) -> dict[str, str]:
     """名前つきのラッパーへ渡す環境（子のセッションの環境に、名前・役割を足す）。
 
-    `NDF_RELAY_SPIN` は無くても空文字で入れる。tmux の `new-session` は渡した名前だけを `-e` で上書きするので、
-    落とすと既存の tmux サーバーのグローバル環境に残る値を後継が読み、事前の確かめと食い違う（#3864 の決定 13）。
+    ラッパーごとに決まる変数（`PER_WRAPPER_ENV` と設定の起動ごとの値）は、無くても空文字で入れる。tmux の `new-session` は
+    渡した名前だけを `-e` で上書きするので、落とすと tmux サーバーを最初に立てた起動（別のラッパー）がグローバル環境に残した値を
+    後継が読み、事前の確かめや頼んだ側の設定と食い違う（#3864 の決定 13・#6937）。
     """
     env = session_env.child_env(environ, state_dir)
-    extra = {"NDF_RELAY_NAME": name, "NDF_RELAY_SPAWNED": "1", "NDF_RELAY_ROLE": entry.get("role")}
-    env.update({k: str(v) for k, v in extra.items() if v})
-    spin = environ.get("NDF_RELAY_SPIN")
-    env["NDF_RELAY_SPIN"] = spin if spin is not None else ""
+    for key in (*PER_WRAPPER_ENV, *_launch_setting_envs()):
+        env.setdefault(key, "")
+    # 役割は登録簿の項目だけから決め、役割の無いラッパーには空文字を入れる（頼んだ側やサーバーのグローバル環境の役割を継がない）
+    env.update({"NDF_RELAY_NAME": name, "NDF_RELAY_SPAWNED": "1", "NDF_RELAY_ROLE": str(entry.get("role") or "")})  # noqa: NDF501 利用者の入力: 役割の無い登録は空文字
     return env
 
 
