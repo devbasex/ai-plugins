@@ -482,7 +482,7 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
     said += f"（上限は {metrics[concurrency.LIMIT] or '未定'}）。スロットを使わずに CI とマージを待つ ndf run は {metrics[CI_WAITING]} 件"
     by = metrics["running_by"]  # スロットを使っている数の内訳（#6766）
     said += f"。スロットの内訳は ndf run {by['run']}・ndf verify {by[verify_cycle.KIND]}・棚卸し {by[stocktake.KIND]}・課題発見 {by[discover.KIND]}"
-    return said + "".join(f"。{part}" for clause in _STATE_CLAUSES for part in clause(metrics))
+    return said + "".join(part for clause in _STATE_CLAUSES for part in clause(metrics))
 
 
 def _outside_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -492,7 +492,7 @@ def _outside_said(metrics: Mapping[str, Any]) -> list[str]:
         return []
     counts = Counter(why for row in metrics["repos"] for why, numbers in row[scope.OUTSIDE_WHY].items() for _ in numbers)
     whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items())
-    return [f"流してよい範囲の外なので流さない Issue が {outside} 件ある（{whys}）"]
+    return [f"。流してよい範囲の外なので流さない Issue が {outside} 件ある（{whys}）"]
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -502,7 +502,7 @@ def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
         found = row[open_pulls.KEY]
         prs = "・".join(f"#{p['pr']}" for p in found["pulls"])
         said.append(
-            f"{row['repo']} は ndf run が作った開いている PR（{prs or 'なし'}）と PR を出す前の ndf run が上限 {found['limit']} 件に達したので、新しい Issue を始めない"
+            f"。{row['repo']} は ndf run が作った開いている PR（{prs or 'なし'}）と PR を出す前の ndf run が上限 {found['limit']} 件に達したので、新しい Issue を始めない"
         )
     return said
 
@@ -512,13 +512,13 @@ def _usage_said(metrics: Mapping[str, Any]) -> list[str]:
     usage = metrics["usage"]
     if usage is None or usage["state"] != LIMITED:
         return []
-    return [f"すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"]
+    return [f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"]
 
 
 def _window_said(metrics: Mapping[str, Any]) -> list[str]:
     """窓口の会話に計画の見張りが付かないこと（#6506）。"""
     found = metrics["window"]
-    return [NO_WATCH.format(session=found["session"])] if found is not None and found["watched"] is False else []
+    return [f"。{NO_WATCH.format(session=found['session'])}"] if found is not None and found["watched"] is False else []
 
 
 def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -527,12 +527,12 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
     if moved is None or metrics["runner"] is not None:
         return []
     return [
-        f"NDF の新しいバージョン {moved['to']} で起動し直すために止まっている（動いていたのは {moved['from']}）。"
+        f"。NDF の新しいバージョン {moved['to']} で起動し直すために止まっている（動いていたのは {moved['from']}）。"
         f"動き出さなければ {moved['entrypoint']} queue --detach で続ける。実行できなければ NDF を入れ直す"
     ]
 
 
-# 計画の状態の要約に、スロットの数の後へこの順に足す文
+# 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
 _STATE_CLAUSES = (_outside_said, _pulls_full_said, _usage_said, _window_said, _newer_said)
 
 
