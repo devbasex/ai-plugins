@@ -1,0 +1,7 @@
+{
+  "since": "12.6.8",
+  "reason": "ndf supervisor が新しい Issue を始めるのをやめる、ndf run が作った開いている PR の上限。既定の 6 件で働き、書かなくてよい",
+  "keys": {
+    "release.queue.open_pulls": "cbc3f169297b"
+  }
+}

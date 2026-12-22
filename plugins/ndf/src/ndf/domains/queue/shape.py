@@ -9,7 +9,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
-from ndf.domains.queue import priority
+from ndf.domains.queue import open_pulls, priority
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, NAMED, OUTSIDE_WHY, SCOPE
 from ndf.domains.run import flow, halt, queue_slot, report, stops, talks
 
@@ -172,7 +172,8 @@ def new_entry() -> dict[str, Any]:
     `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
-    `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。"""
+    `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
+    `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
@@ -184,6 +185,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
+        open_pulls.KEY: None,
     }  # fmt: skip
 
 

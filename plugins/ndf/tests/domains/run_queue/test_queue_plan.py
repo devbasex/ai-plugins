@@ -55,6 +55,7 @@ class Fake:
         self.setup: Optional[bool] = False  # デフォルトブランチの落ちたジョブを準備のステップだけの失敗として流し直すか（#6660）
         self.settled = True  # デフォルトブランチのチェックがすべて終わったか
         self.low_disk: Optional[str] = None  # ディスクの空きの不足の理由（#6751）
+        self.open_prs: dict[str, Any] = {"limit": 6, "pulls": []}  # ndf run が作った開いている PR と上限（#6979）
         self.kept_trees: Optional[list[dict[str, Any]]] = None  # 片付けで消せなかった作業場所（#6751）
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
@@ -100,6 +101,9 @@ class Fake:
 
     def upgrades_left(self, main: str) -> list[Any]:
         return []  # 新しいバージョンに合わせていない設定は無い（`test_queue_upgrades` が確かめる。#6855）
+
+    def open_pulls(self, main: str) -> dict[str, Any]:
+        return self.open_prs
 
     def disk_low(self, main: str) -> Optional[str]:
         return self.low_disk  # 空きが下限を下回っていれば理由（#6751）
