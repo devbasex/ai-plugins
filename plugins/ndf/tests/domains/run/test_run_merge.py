@@ -223,6 +223,7 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     merged: list[str] = []
     hub = SimpleNamespace(
         pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha=next(reads, "new"), mergeable=True),
+        compare_contains=lambda base, head: False,  # 古い先頭は push した先頭を含まない
         in_merge_queue=lambda pr: False,
         repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
         merge=lambda pr, expect_head, method: (
@@ -384,3 +385,149 @@ def test_6947_起動し直してマージの工程から続けても_CI_とマ�
     again = Again(repo)
     assert drive(repo, again)["status"] == "done"
     assert (hub.sent, hub.conflicts, again.calls.count("merge")) == (2, 1, 2)  # 衝突に気づいてマージ先をマージし、もう一度送る
+
+
+class Shared:
+    """リポジトリ `origin` を読む GitHub。PR #70 の先頭はリモートの `run/7` で、マージ先 `main` を含むまで衝突して読める。"""
+
+    repo = "o/r"
+
+    def __init__(self, origin: Path) -> None:
+        self.origin, self.merged, self.sent, self.landed = origin, False, 0, ""
+
+    def _ancestor(self, older: str, newer: str) -> bool:
+        import subprocess
+
+        return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=self.origin, check=False).returncode == 0
+
+    def pull(self, number: int) -> Any:
+        from types import SimpleNamespace
+
+        head = git(self.origin, "rev-parse", "run/7").strip()
+        mergeable = self._ancestor("main", "run/7")
+        return SimpleNamespace(number=number, state="open", merged=self.merged, head_sha=head, base_ref="main", mergeable=mergeable)
+
+    def compare_contains(self, base: str, head: str) -> bool:
+        return self._ancestor(base, head)
+
+    def in_merge_queue(self, number: int) -> bool:
+        return False
+
+    def repository(self, query: str, variables: dict) -> dict:
+        return {"pullRequest": {"reviewDecision": None}}
+
+    def merge(self, number: int, expect_head: str, method: Optional[str]) -> Any:
+        from ndf.adapters.github_merge import MergeOutcome
+
+        assert expect_head == self.pull(number).head_sha
+        self.sent, self.merged, self.landed = self.sent + 1, True, expect_head
+        return MergeOutcome(True, None, "マージした", expect_head)
+
+
+@pytest.mark.parametrize("local", [False, True])  # 真なら手元にもコミットがあり、リモートと分かれている（`prior.push` で合わせる）
+def test_7011_作業場所が_PR_の先頭より古く_PR_が衝突していても_立て直すと衝突を解く工程まで進む(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, local: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import order, upgrade
+    from ndf.domains.run import outside as outside_mod
+
+    from .test_run_order import DEAD, _put, _record
+
+    folder, newer = repo / ".ndf/run", upgrade.Newer("12.0.1", "12.0.2", tmp_path / "12.0.2/bin/ndf")
+    installed: list[Optional[upgrade.Newer]] = [None]
+    monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: installed[0])
+    _record(folder, 509, ["a.txt"])  # マージの工程で順番を待つ間に、新しいバージョンが入って止まる
+    clock = {name: getattr(time, name) for name in dir(time) if not name.startswith("_")}
+    monkeypatch.setattr(order, "time", SimpleNamespace(**{**clock, "sleep": lambda _s: installed.__setitem__(0, newer)}))
+    stopped = drive(repo, Fake(repo))
+    assert (stopped["status"], stopped["step"]) == ("stopped", "merge")
+    tree = Path(stopped["worktree"])
+    if local:
+        (tree / "c.txt").write_text("手元だけ\n")
+        git(tree, "add", "-A")
+        git(tree, "commit", "-qm", "手元だけのコミット")
+    stale = git(tree, "rev-parse", "HEAD").strip()
+
+    origin, other = tmp_path / "origin.git", tmp_path / "other"  # 共有のリポジトリから PR の先頭へ足し、マージ先は同じ行を変える
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", "run/7")
+    (other / "b.txt").write_text("足した\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "PR の先頭へ足す")
+    git(other, "push", "-q", "origin", "run/7")
+    git(other, "checkout", "-q", "main")
+    (other / "a.txt").write_text("main\n")
+    git(other, "commit", "-qam", "マージ先で同じ行を変える")
+    git(other, "push", "-q", "origin", "main")
+    ahead = git(origin, "rev-parse", "run/7").strip()
+
+    installed[0] = None
+    _put(folder, 7, hold={**stopped["hold"], "pid": DEAD})
+    _put(folder, 509, status="done", hold=None)
+    hub = Shared(origin)
+    _never_sleep(monkeypatch)
+    monkeypatch.setattr(outside_mod, "time", SimpleNamespace(**{**clock, "sleep": lambda _s: pytest.fail("古い先頭を待ち続けている")}))
+
+    class Again(Fake):
+        def _hub(self) -> Any:
+            return hub
+
+        def merge(self, pr: int, *args: Any, **kwargs: Any) -> Optional[str]:
+            self.calls.append("merge")
+            return Outside.merge(self, pr, *args, **kwargs)
+
+    again = Again(repo)
+    data = drive(repo, again)
+    assert data["status"] == "done" and hub.sent == 1
+    assert "resolve" in [t["step"] for t in data["times"]]  # 衝突を解く工程まで進んだ
+    assert all(
+        hub._ancestor(kept, hub.landed) for kept in (stale, ahead, "main")
+    )  # 手元・足したコミット・マージ先をどれも残す  # 足したコミットを残す
+
+
+def test_7011_PR_の先頭が渡した先頭を含んで先へ進んでいれば_待たずに_Ahead(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import outside as outside_mod
+    from ndf.domains.run.outside import Ahead
+
+    hub = SimpleNamespace(
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new" * 8, mergeable=False),
+        compare_contains=lambda base, head: (base, head) == ("old" * 8, "new" * 8),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: pytest.fail("待ち続けている"))
+    with pytest.raises(Ahead, match="先へ進んでいる"):
+        out.merge(70, "old" * 8, [], 3600, 1)
+
+
+def test_7011_push_した先頭を待つ間は_手元の先頭と_PR_の先頭を_status_の理由に出し_待ち終えたら消す(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import check_waits, children
+    from ndf.domains.run import outside as outside_mod
+
+    mine, theirs = "a" * 40, "b" * 40
+    reads = iter([theirs, mine])
+    seen: list[Optional[dict]] = []
+    hub = SimpleNamespace(
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha=next(reads, mine), mergeable=True),
+        compare_contains=lambda base, head: False,  # push の直後の古い先頭
+        in_merge_queue=lambda pr: False,
+        repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
+        merge=lambda pr, expect_head, method: SimpleNamespace(merged=True, behind=False, kind="merged", detail="", pending=()),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
+    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: seen.append(check_waits.checks_waiting(tmp_path, 7)))
+    with children.owned_by_issue(tmp_path, 7):
+        out.merge(70, mine, [], 60, 1, "merge")
+    assert len(seen) == 1 and seen[0] is not None
+    assert mine[:12] in seen[0]["reason"] and theirs[:12] in seen[0]["reason"]
+    assert check_waits.checks_waiting(tmp_path, 7) is None
