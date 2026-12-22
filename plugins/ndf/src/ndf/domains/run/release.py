@@ -31,6 +31,9 @@
 先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
 承認を GitHub のレビューで取る設定（`approval.via: review`）はレビューを、人がマージする設定（`merge.actor: human`）は人のマージを待ち、
 どちらも次の実行が GitHub を読み直して続ける（`on_github`。#6011）。
+
+版番号のファイルを持たず（`version_store.kind` が `none`）バージョンが日付と時刻の `trunk` のリポジトリ（`tags_commit`）は、版上げの PR を
+作らない。元の先頭のコミットを固定し、必須のチェックが通ってから承認を求め、承認の後にそのコミットへタグと GitHub Release を作る（`_release_commit`。#6982）。
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ import json
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional, TypeVar
@@ -86,7 +89,8 @@ class ApprovalWaiting(ReleaseError):
 
     def __init__(self, approval: dict[str, Any]):
         github_note = approval.get(on_github.KEY)
-        super().__init__(f"{approval['what']}の承認を待っている: {approval['pr']}" if github_note is None else github_note["how"])
+        where = approval["pr"] or approval.get("commit")  # PR を作らない形は、タグを作るコミットを挙げる
+        super().__init__(f"{approval['what']}の承認を待っている: {where}" if github_note is None else github_note["how"])
         self.approval = approval
 
 
@@ -166,6 +170,8 @@ def _extend_lock(held: Optional[lock.Held]) -> None:
 def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any]], approve: bool) -> dict:
     """版上げのロックを持って、GitHub から読んだ続きの位置から出す。待ちの前後ごとにロックを延ばす。"""
     run = _start_run(repo, held)
+    if tags_commit(run.strategy):
+        return _release_commit(run, level, approve)
     if _sync_back(run):
         run = _start_run(repo, held)  # 前の実行が戻さずに止まった版上げを、起点の先頭に含める
     store = run.store(run.git.workdir())
@@ -198,6 +204,63 @@ def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapp
     row = {**_released_row(run, version, pull, released), "debt": {**_check_debt(run, version, pull), **_check_flags(run, version, pull)}}
     _sync_back(run)
     return row
+
+
+def tags_commit(strategy: branch_strategy.Strategy) -> bool:
+    """版上げの PR を作らず、確かめたコミットへタグと GitHub Release を作る形か（#6982）。版番号のファイルを持たず
+    （`version_store.kind` が `none`）、バージョンが日付と時刻で、`trunk` のリポジトリである。書くバージョンが無いので、版上げの PR を作らない。"""
+    return strategy.release_strategy == "trunk" and not strategy.has_version_number and strategy.version_form == version_decide.DATETIME
+
+
+def _release_commit(run: _Run, level: str, approve: bool) -> dict:
+    """元の先頭のコミットを固定して承認を取り、承認の後にそのコミットへタグと GitHub Release を作る（`tags_commit` の形。#6982）。
+
+    固定したコミットは承認を待つ記録に残し、待つ間に元の先頭が進んでも、次の実行はそのコミットを続ける（聞き直さない）。
+    必須のチェックが通らなければ承認を求めない。同じバージョンのタグが別のコミットにあれば、上書きせずに止まる。
+    タグは強制せずに送るので、間に別の実行が同じ名前のタグを作っても上書きしない。
+
+    この形には人のマージも GitHub のレビューも無いので、`merge.actor: human` と `approval.via: review` は設定の規則（R13）が禁じ、
+    ここでも見つけたら何も作らずに止まる（人の承認の経路を経ずに本番へ出さない）。"""
+    if run.strategy.merge_actor == "human" or run.strategy.approval_via == "review":
+        raise ReleaseError(
+            "版上げの PR を作らない形は、人のマージ（merge.actor: human）とレビューでの承認（approval.via: review）に対応しない。"
+            "承認の経路を守るため、タグも GitHub Release も作らずに止める"
+        )
+    path = places.prepare("ndf-run", run.git.workdir()) / APPROVAL_FILE
+    held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    run = replace(run, tip=str(held["commit"]) if "commit" in held else run.tip)
+    version = _next_version(run, "", level)
+    tag = run.formats.tag_of(run.unit.name, version)
+    if tag is None or not forms_decide.facts_of(run.strategy.section, run.strategy.production).github_release:
+        raise ReleaseError("版上げの PR を作らない形は、タグの書式（release.tag）と GitHub Release（release.github_release）の設定が必要")
+    tags = gather.RemoteTags(run.git, run.remote).names()
+    tagged = run.git.rev_parse(f"{git.TAGS}{tag}") if tag in tags else None
+    if tagged is not None and tagged != run.tip:
+        raise ReleaseError(f"v{version} のタグ {tag} が別のコミット {tagged[:12]} に既にある。上書きせずに止める")
+    released = _release_url(run, version)
+    if released is not None:  # 作った後に止まった実行の続き
+        path.unlink(missing_ok=True)
+        return {"version": version, "pr": "", "release": released}
+    numbers = _pulls_since(run, run.store(run.git.workdir()))
+    last = names_decide.highest_tag(run.formats, run.unit.name, tags)
+    if not numbers and tagged is None and last is not None:  # 前の Release の後に入った PR が無い
+        shown = _release_url(run, last[1])  # 前のタグに Release が無ければ空
+        return {"version": last[1], "pr": "", "release": "" if shown is None else shown}
+    _await_checks(run, run.tip, run.target, f"コミット {run.tip[:12]}")
+    run.keep_lock()
+    if _guarded(run) and not ("commit" in held and (held.get("approved") or approve)):
+        material = _release_material(run, version, gate.Landing("", run.tip, run.target), report.issue_records(path.parent))
+        commit = f"https://github.com/{run.hub.repo}/commit/{run.tip}"
+        material |= {"commit": commit, "into": f"承認すると {run.tip[:12]} に {tag} のタグと GitHub Release を作り、本番へ反映され得る"}
+        waiting = {"commit": run.tip, "approved": False, "level": level, "approval": material}
+        path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
+        raise ApprovalWaiting(material)
+    if tagged is None:
+        run.git.run("push", "--quiet", run.remote, f"{run.tip}:{git.TAGS}{tag}")
+    body = "\n\n".join(n.block for n in _change_notes(run, version, numbers))
+    made = run.hub.rest("POST", f"/repos/{run.hub.repo}/releases", {"tag_name": tag, "name": f"{run.unit.name} v{version}", "body": body})
+    path.unlink(missing_ok=True)
+    return {"version": version, "pr": "", "release": str(made["html_url"])}
 
 
 def next_versions(repo: Path) -> dict[str, str]:
@@ -346,8 +409,7 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
     CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。
     `report` の手順は送った後の作業場所で流す（手順が書いたファイルをコミットに入れない）。"""
     branch, title = run.formats.branch_of(version), included_decide.RELEASE_TITLE.format(unit=run.unit.name, version=version)
-    bodies = tuple(notes_decide.PullBody(p.number, p.title, p.body) for p in gather.pull_facts(run.hub, numbers))
-    notes = assemble.compose_notes([notes_decide.UnitInput(run.unit.name, version, bodies)], Publisher(run.hub)).notes
+    notes = _change_notes(run, version, numbers)
     path = worktrees.worktree_path(run.git.workdir(), f"run/release-v{version}")
     _remove_place(run, path)
     run.git.run("worktree", "add", "--quiet", "-B", branch, str(path), run.tip)
@@ -366,6 +428,12 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         run.git.attempt("branch", "-D", branch)
     body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *(r for r in reports if r), *([measured] if measured else [])])
     return run.hub.pull(run.hub.create_pull(branch, run.target, title, body))
+
+
+def _change_notes(run: _Run, version: str, numbers: list[int]) -> Sequence[notes_decide.UnitNotes]:
+    """含む PR `numbers` の本文から組んだ、`version` の変更点のブロック。"""
+    bodies = tuple(notes_decide.PullBody(p.number, p.title, p.body) for p in gather.pull_facts(run.hub, numbers))
+    return assemble.compose_notes([notes_decide.UnitInput(run.unit.name, version, bodies)], Publisher(run.hub)).notes
 
 
 def _gather_checks(run: _Run, version: str) -> None:
@@ -413,14 +481,18 @@ def _held_on_github(run: _Run, pull: github.Pull, wait: str, version: Optional[s
         what = f"{run.target} を {pull.base_ref} へ戻す PR のマージ"
         return ApprovalWaiting({"what": what, "pr": note["url"], "head": pull.head_sha, on_github.KEY: note})
     records = report.issue_records(places.resolve("ndf-run", run.git.workdir()))
-    return ApprovalWaiting({**_release_material(run, version, pull, records), on_github.KEY: note})
+    return ApprovalWaiting({**_release_material(run, version, _landing(run, pull), records), on_github.KEY: note})
 
 
-def _release_material(run: _Run, version: str, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """`version` の版上げの PR の承認の材料。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
+def _landing(run: _Run, pull: github.Pull) -> gate.Landing:
+    return gate.Landing(pull_url(run.hub.repo, pull.number), pull.head_sha, run.target)
+
+
+def _release_material(run: _Run, version: str, landing: gate.Landing, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """`version` を本番へ出す承認の材料。含む PR は `run.tip` までに入ったもの。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     unrecorded = _pull_checks(run, numbers, records)
-    material = gate.release_material("本番へのリリース", pull, run.hub.repo, numbers, records, unrecorded)
+    material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, unrecorded)
     if step_settings.settled_on_staging(step_settings.opened(run.git.workdir())):
         material = gate.with_staging(material, _staged_issues(run, numbers))
     return {"version": version, **material, "confirmations": release_checks.confirmations_note(run.hub, version)}
@@ -455,11 +527,7 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
 
     ブランチが別の設定は承認の設定（`approval`）を必ず持つので、フェーズを見ない（`Strategy.production_approval`。#6065）。
     人がマージする設定では、マージが承認を兼ねるので、ここでは止めない（`_land_pull` が待つ）。"""
-    try:
-        project = destination.project_at(run.git.workdir(), run.tip)
-    except destination.Failed as exc:  # 読めない設定を「承認なし」と取り違えない
-        raise ReleaseError(str(exc)) from exc
-    if run.strategy.merge_actor == "human" or not destination.production_guarded(project):
+    if run.strategy.merge_actor == "human" or not _guarded(run):
         return
     if run.strategy.approval_via == "review":
         if not on_github.head_reviewed(run.hub, pull.number, pull.head_sha):
@@ -472,7 +540,7 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
     if same and (held.get("approved") or approve):
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return
-    material = _release_material(run, version, pull, report.issue_records(folder))
+    material = _release_material(run, version, _landing(run, pull), report.issue_records(folder))
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     waiting = {"pr": pull.number, "head": pull.head_sha, "approved": False, "level": level, "approval": material}
@@ -480,16 +548,30 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
     raise ApprovalWaiting(material)
 
 
+def _guarded(run: _Run) -> bool:
+    """元の先頭の設定で、本番へ出す前に承認が必要か（`destination.production_guarded`）。"""
+    try:
+        project = destination.project_at(run.git.workdir(), run.tip)
+    except destination.Failed as exc:  # 読めない設定を「承認なし」と取り違えない
+        raise ReleaseError(str(exc)) from exc
+    return destination.production_guarded(project)
+
+
 def _await_ci(run: _Run, pull: github.Pull) -> None:
     """PR の先頭のコミットの必須のチェックが通るまで待つ。"""
-    required = measure_ci.required_contexts(run.hub.branch_rules(pull.base_ref))
+    _await_checks(run, pull.head_sha, pull.base_ref, f"#{pull.number}")
+
+
+def _await_checks(run: _Run, sha: str, branch: str, what: str) -> None:
+    """コミット `sha` の、ブランチ `branch` の必須のチェックが通るまで待つ。通らなければ `what` を挙げて `ReleaseError`。"""
+    required = measure_ci.required_contexts(run.hub.branch_rules(branch))
     if not required:
         return
-    watch = ci.Watch(ci.watch_head(run.hub, pull.head_sha, required, []), limits.seconds("test-run.ci-wait"))
+    watch = ci.Watch(ci.watch_head(run.hub, sha, required, []), limits.seconds("test-run.ci-wait"))
     reading = watch.run().reading
     if reading.verdict != ci.Verdict.PASSED:
         names = [c.name for c in reading.failed_other] or reading.running + reading.queued + reading.missing
-        raise ReleaseError(f"#{pull.number} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
+        raise ReleaseError(f"{what} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
 
 
 def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: str) -> github.Pull:

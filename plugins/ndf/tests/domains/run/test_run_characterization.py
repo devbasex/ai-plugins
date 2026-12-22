@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import socket
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -120,7 +119,7 @@ def test_Issue_の_PR_の承認の材料は_確かめていない所を危険に
 
 
 def test_版上げの_PR_の承認の材料は_無いものを名前で書く() -> None:
-    pull: Any = SimpleNamespace(number=9, head_sha="abc", base_ref="main")
+    pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
     records = [
         {"pr": 70, "verify": {"qa": {"deploy": "https://ci/1"}}, "unmet": ["実機で確かめる"]},
         {"pr": 71},
@@ -222,14 +221,14 @@ WAITING_BODY = "## 着手の条件\n\n- human: 実機で画面を確かめる\n-
     ids=["nothing", "human_left", "closed", "progress", "ci_running"],
 )
 def test_記録の無い_PR_は_PR_と_Issue_から確かめていないものだけを危険に出す(facts: gate.Unrecorded, risks: list[str]) -> None:
-    pull: Any = SimpleNamespace(number=9, head_sha="abc", base_ref="main")
+    pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
     got = gate.release_material("本番へのリリース", pull, "o/r", [7], [], {7: facts})
     assert got["risks"] == (risks or [gate.NO_RISK])
     assert got["recommend"]["choice"] == "approve"
 
 
 def test_記録の無い_PR_の_CI_の失敗と残りのコードの作業は_直す推奨にする() -> None:
-    pull: Any = SimpleNamespace(number=9, head_sha="abc", base_ref="main")
+    pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
     body = "要約\n\n" + leftover.pull_note({"unmet": ["未実装の画面"], "unmet_code": True, "conditions": "0" * 16})
     unrecorded = {7: gate.Unrecorded(_tally(failed=("lint",)), "", []), 8: gate.Unrecorded(_tally(), body, [])}
     got = gate.release_material("本番へのリリース", pull, "o/r", [7, 8], [], unrecorded)

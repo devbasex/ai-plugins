@@ -836,6 +836,18 @@
                     "const": "release_pr"
                   }
                 }
+              },
+              "release": {
+                "not": {
+                  "required": [
+                    "version_form"
+                  ],
+                  "properties": {
+                    "version_form": {
+                      "const": "datetime"
+                    }
+                  }
+                }
               }
             }
           },
@@ -1040,7 +1052,21 @@
                       }
                     }
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "version_form"
+                      ],
+                      "properties": {
+                        "version_form": {
+                          "const": "datetime"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -1131,7 +1157,32 @@
                   "cd": {
                     "type": "null"
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "version_form",
+                        "version_store"
+                      ],
+                      "properties": {
+                        "version_form": {
+                          "const": "datetime"
+                        },
+                        "version_store": {
+                          "required": [
+                            "kind"
+                          ],
+                          "properties": {
+                            "kind": {
+                              "const": "none"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -1221,6 +1272,74 @@
                           ]
                         }
                       }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "title": "R13",
+          "if": {
+            "required": [
+              "release_strategy",
+              "approval",
+              "release"
+            ],
+            "properties": {
+              "release_strategy": {
+                "const": "trunk"
+              },
+              "approval": {
+                "required": [
+                  "target"
+                ],
+                "properties": {
+                  "target": {
+                    "const": "release_pr"
+                  }
+                }
+              },
+              "release": {
+                "required": [
+                  "version_form",
+                  "version_store"
+                ],
+                "properties": {
+                  "version_form": {
+                    "const": "datetime"
+                  },
+                  "version_store": {
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "merge": {
+                "properties": {
+                  "actor": {
+                    "not": {
+                      "const": "human"
+                    }
+                  }
+                }
+              },
+              "approval": {
+                "properties": {
+                  "via": {
+                    "not": {
+                      "const": "review"
                     }
                   }
                 }
