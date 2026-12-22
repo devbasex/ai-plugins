@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/split.schema.json",
+  "title": "ndf run が大きい変更を分けるかを決める AI の回答",
+  "description": "ndf run の分ける工程（着手の前と、実装の後に目安を大きく超えたとき）で、AI が返す見積もりと分け方。分けるかはワークフローが、files のうち生成物と文書を除いた数と設定の run.split_files の目安で決める",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["files", "scope", "rest", "keep"],
+  "properties": {
+    "files": {"type": "array", "items": {"type": "string"}, "description": "変える（見込みの）ファイル（リポジトリの根からのパス）"},
+    "scope": {"type": ["string", "null"], "description": "分けるとき、この Issue で作る最初の範囲（単独でマージできる形）。分けないなら null"},
+    "rest": {
+      "type": "array",
+      "description": "分けるとき、この Issue の後に順に作る Issue（題と本文）。分けないなら空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "body"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1},
+          "body": {"type": "string", "minLength": 1, "description": "受け入れ条件（`## 期待する結果` の箇条書き）を含む本文"}
+        }
+      }
+    },
+    "keep": {"type": ["string", "null"], "description": "目安を超えても分けない理由（機械的な一括の置き換えなど、分けると意味を失う変更）。分けるか、目安に収まるなら null"}
+  }
+}

@@ -1,0 +1,165 @@
+"""大きい PR になる見込みの Issue を、単独でマージできる Issue へ分ける（#6981）: 着手の前の見積もり・数えないファイル・分けない理由・
+実装の後の見直し・設定の目安。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from ndf.domains.run import flow, split, steps
+from ndf.domains.run.outside import Answer
+
+from .conftest import git
+from .test_run import Fake, drive
+
+
+class Tracker:
+    """起票の差し替え。作った Issue の題と本文、付けた着手の条件を残す。ほかは元の口 `real` へ渡す。"""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.filed: list[tuple[str, str]] = []
+        self.waits: dict[int, list[str]] = {}
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.real, name)
+
+    def ref(self, number: int) -> str:
+        return f"#{number}"
+
+    def file(self, title: str, text: str, after: str, reusable: Any = None) -> str:
+        found = next((i for i, (t, _) in enumerate(self.filed) if t == title), None)
+        if found is None:
+            self.filed.append((title, text))
+            found = len(self.filed) - 1
+        return f"https://github.com/o/r/issues/{100 + found}"
+
+    def wait_on(self, number: int, unmet: Sequence[str]) -> None:
+        self.waits[number] = list(unmet)
+
+
+class Splits(Fake):
+    """分ける工程の回答を `split_answer` で返し、起票を `Tracker` へ渡す。実装の 1 回目で `files` を書く。"""
+
+    def __init__(self, main: Path, *files: str):
+        super().__init__(main)
+        self.files = files
+        self.filed = Tracker(super().tracker())
+
+    def tracker(self) -> Any:
+        return self.filed
+
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        answer = super().ask(prompt, worktree, step, env)
+        if len(self.prompts) == 1:
+            for name in self.files:
+                (worktree / name).parent.mkdir(parents=True, exist_ok=True)
+                (worktree / name).write_text("中身\n")
+        return answer
+
+
+def _limit(repo: Path, files: int) -> None:
+    (repo / ".ndf/settings.json").write_text(json.dumps({"version": 1, "run": {"split_files": files}}), encoding="utf-8")
+
+
+def _answer(files: list[str], rest: int = 0, keep: Optional[str] = None) -> dict[str, Any]:
+    parts = [{"title": f"残り {n}", "body": f"## 期待する結果\n\n- [ ] 残り {n}"} for n in range(1, rest + 1)]
+    return {"files": files, "scope": "最初の範囲" if rest else None, "rest": parts, "keep": keep}
+
+
+def _code(count: int) -> list[str]:
+    return [f"src/m{n}.py" for n in range(count)]
+
+
+def test_見積もりが目安を超えれば_残りを順に起票して_after_で繋ぎ_この_Issue_は最初の範囲だけを作る(repo: Path) -> None:
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(26), rest=2)
+    data = drive(repo, outside)
+    assert data["status"] == "done"
+    assert [title for title, _ in outside.filed.filed] == ["残り 1", "残り 2"]
+    assert outside.filed.waits == {100: ["after: #7"], 101: ["after: #100"]}  # 前の Issue がマージされた後に着手する
+    assert all("フィーチャートグルで隠す" in text and "#7 から分けた" in text for _, text in outside.filed.filed)
+    assert data["split"]["parts"] == ["https://github.com/o/r/issues/100", "https://github.com/o/r/issues/101"]
+    assert "目安は 25 件" in outside.sized[0]  # 既定の目安を AI に伝える
+    build = outside.prompts[0]
+    assert "最初の範囲" in build and "unmet に書かない" in build and "フィーチャートグル" in build
+
+
+def test_目安に収まる見積もりは分けない(repo: Path) -> None:
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(25), rest=2)
+    data = drive(repo, outside)
+    assert (data["status"], outside.filed.filed) == ("done", [])
+    assert data["split"]["files"] == 25 and "最初の範囲" not in outside.prompts[0]
+
+
+def test_生成物と文書は数えない(repo: Path) -> None:
+    (repo / ".ndf/project.json").write_text(
+        json.dumps(
+            {**json.loads((repo / ".ndf/project.json").read_text()), "workflow": {"regenerate": [{"paths": ["gen/**"], "command": "x"}]}}
+        )
+    )
+    git(repo, "commit", "-am", "生成物")
+    git(repo, "push")
+    outside = Splits(repo)
+    outside.split_answer = _answer([*_code(25), *(f"docs/d{n}.md" for n in range(30)), *(f"gen/g{n}.json" for n in range(30))], rest=1)
+    data = drive(repo, outside)
+    assert (data["split"]["files"], outside.filed.filed) == (25, [])
+
+
+def test_分けると意味を失う変更は_理由を記録して分けない(repo: Path) -> None:
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(80), keep="関数名の一括の改名で、分けると途中のバージョンが通らない")
+    data = drive(repo, outside)
+    assert (data["status"], outside.filed.filed) == ("done", [])
+    assert data["split"]["reason"] == "分けない: 関数名の一括の改名で、分けると途中のバージョンが通らない"
+
+
+def test_実装の後に目安を大きく超えたら_PR_の前に見直し_分けたら範囲を絞りに実装へ戻る(repo: Path) -> None:
+    _limit(repo, 1)
+    outside = Splits(repo, "src/a.py", "src/b.py", "README.md")
+    outside.split_answer = _answer(["src/a.py"])  # 着手の前は目安に収まる見積もり
+    calls = []
+
+    def decide(prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Any, Optional[str]]:
+        calls.append(prompt)
+        if len(calls) == 2:  # 実装の後の見直し: 文書を除いて 4 件 > 目安 1 件の 2 倍
+            outside.split_answer = _answer(["src/a.py", "src/b.py"], rest=1)
+        return Fake.decide(outside, prompt, cwd, step, schema)
+
+    outside.decide = decide  # type: ignore[method-assign]
+    outside.files = (*outside.files, "src/c.py")
+    data = drive(repo, outside)
+    assert data["status"] == "done"
+    assert "差分が目安を大きく超えた（4 件）" in outside.sized[1] and "src/c.py" in outside.sized[1]
+    assert outside.filed.waits == {100: ["after: #7"]}
+    stepped = [t["step"] for t in data["times"]]
+    assert stepped.count("build") == 2 and stepped.count("split_built") == 2  # 2 回目は見直さない
+    assert "範囲を絞る" in outside.prompts[-1] and "最初の範囲" in outside.prompts[-1]
+    assert len(outside.sized) == 2 and outside.calls.index("pr") > 2
+
+
+def test_実装の後の差分が目安の_2_倍までなら_AI_に見直させない(repo: Path) -> None:
+    _limit(repo, 2)
+    outside = Splits(repo, "src/a.py", "src/b.py", "src/c.py")
+    data = drive(repo, outside)
+    assert data["status"] == "done" and len(outside.sized) == 1  # 着手の前の見積もりだけ
+
+
+def test_目安を_0_にすると分けず_AI_も呼ばない(repo: Path) -> None:
+    _limit(repo, 0)
+    outside = Splits(repo, *_code(10))
+    data = drive(repo, outside)
+    assert (data["status"], outside.sized, data["split"]) == ("done", [], {})
+
+
+def test_モードを選ぶ_AI_が挙げたファイルが目安に収まれば_見積もりの_AI_を呼ばない(repo: Path) -> None:
+    outside = Splits(repo)
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+    job = flow.Job.open(7, folder, repo, outside)
+    job.data.update(mode_files=["a.txt", "README.md"])
+    flow.drive(job, flow.load("standard"), steps.ACTIONS)
+    assert job.data["status"] == "waiting" and outside.sized == []  # standard は本番へのマージの承認で止まる
+    assert job.data[split.KEY]["files"] == 1

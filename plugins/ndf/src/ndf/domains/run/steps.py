@@ -41,6 +41,7 @@ from ndf.domains.run import (
     remeasure,
     reviews,
     room,
+    split,
     start_conditions,
     step_settings,
     stops,
@@ -189,11 +190,12 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """AI にコードを書かせるか、失敗（`failure`）を直させる。実装からやり直す回（承認の却下・`--reject`・本文の書き換え）は理由を渡し、
     PR の材料も書き直させる。コードを書く回は、読んだ本文の人が書いた所のハッシュ値を記録の `authored` に残す（#6252）。"""
     rejected = job.data.get("feedback")
-    note = (
+    redo = (
         f"前の実装をやり直す。この作業場所に残る変更を読み、理由と今の Issue の本文に合わせて直すか捨てるかを決める。理由: {rejected}"
         if rejected
         else ""
     )
+    note = "\n\n".join(n for n in (redo, split.build_note(job.data)) if n)  # 分けた Issue は、最初の範囲だけを作らせる（#6981）
     written = "title" not in job.data or rejected
     body = job.outside.issue(job.number)["body"] if written or failure is None else ""
     conditions = leftover.conditions_hash(body) if written else None  # AI が読む時点の条件（#6059）
@@ -724,6 +726,8 @@ ACTIONS: dict[str, Action] = {
         ai,
         check,
         need_review.need_review,
+        split.estimate_size,
+        split.review_size,
         reviews.review,
         docs,
         pr,

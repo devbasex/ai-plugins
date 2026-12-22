@@ -61,7 +61,7 @@ def test_条件に当たらない差分はレビューせず_工程の並びも_
     assert outside.calls == ["ask", "check", "pr", "merge", "close"] and len(outside.triaged) == 1
     ids = [t["step"] for t in data["times"]]
     assert [i for i in ids if i not in ("need_review", "review")] == [
-        "prepare", "build", "docs", "check", "pr", "approve_merge", "merge", "deploy", "close",
+        "split", "prepare", "build", "docs", "check", "split_built", "pr", "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
     assert _times(data, "review")[0]["skipped"] is True
     assert "Review: していない（見分けた理由）" in outside.bodies[0]
@@ -138,6 +138,8 @@ def test_見分けかレビューの_AI_が失敗したら_レビュー済みと
     kept = {"decide": outside.decide, "review": outside.review}
 
     def fall(*args: Any) -> Any:
+        if str(args[-1]).endswith("split.schema.json"):  # 分ける工程の AI は落とさない（#6981）
+            return kept["decide"](*args)
         raise Failed("AI が時間の上限で終わった")
 
     setattr(outside, "decide" if broken == "need_review" else "review", fall)

@@ -1,0 +1,13 @@
+{
+  "since": "12.6.8",
+  "reason": "大きい PR になる見込みの Issue を分ける目安のファイルの数と、分ける工程（split・split_built）の時間の上限・モデル・考える深さ。既定（目安 25 件）で働き、書かなくてよい。目安を変えたい人と、分けたくない人（0）が run.split_files へ書く",
+  "keys": {
+    "run.split_files": "e4704602309a",
+    "run.steps.split.effort": "dccfac429079",
+    "run.steps.split.model": "f49daf9219d1",
+    "run.steps.split.seconds": "4817ae709e19",
+    "run.steps.split_built.effort": "dccfac429079",
+    "run.steps.split_built.model": "f49daf9219d1",
+    "run.steps.split_built.seconds": "4817ae709e19"
+  }
+}

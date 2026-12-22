@@ -403,6 +403,7 @@ def first_record(number: int) -> dict[str, Any]:
         "accounts": [],
         CALLS: [],
         "mode_switches": [],
+        "split": {},  # 大きい変更を分けるかを決めた記録（`split`。#6981）
         "outputs": {},
         "stopped_at": None,
         "resumes": [],

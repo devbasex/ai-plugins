@@ -58,12 +58,13 @@ def test_済みの_Issue_は工程の並びと状態と秒を返し_すること
     monkeypatch.chdir(repo)
     (item,) = _status(capsys, "7")
     assert _states(item) == {
-        "mode": "done", "prepare": "done", "build": "done", "docs": "skipped", "check": "done", "fix": "done",
-        "need_review": "done", "review": "skipped",
+        "mode": "done", "split": "done", "prepare": "done", "build": "done", "docs": "skipped", "check": "done", "fix": "done",
+        "split_built": "skipped", "need_review": "done", "review": "skipped",
         "pr": "done", "approve_merge": "skipped", "merge": "done", "deploy": "skipped", "close": "done",
     }  # fmt: skip
     assert list(_states(item)) == [
-        "mode", "prepare", "build", "docs", "check", "fix", "need_review", "review", "pr", "approve_merge", "merge", "deploy", "close",
+        "mode", "split", "prepare", "build", "docs", "check", "fix", "split_built", "need_review", "review", "pr", "approve_merge",
+        "merge", "deploy", "close",
     ]  # fmt: skip
     rows = {s["id"]: s for s in item["step_progress"]}
     assert (rows["check"]["retries"], rows["build"]["retries"], rows["check"]["label"]) == (1, 0, "検査を流す")
@@ -137,7 +138,7 @@ def test_モードを切り替えた_Issue_は切り替える前に通った工�
     switched = [{"from": "standard", "mode": "light", "after": "switch_build", "step": "docs", "toward": "down"}]
     times = [_time("prepare", 0, 1), _time("build", 1, 2), _time("switch_build", 2, 3), _time("docs", 3, None, ok=False)]
     ids = list(_rows("docs", times, mode="light", mode_switches=switched))
-    assert ids[:6] == ["mode", "prepare", "write_tests", "build", "switch_build", "docs"]
+    assert ids[:7] == ["mode", "split", "prepare", "write_tests", "build", "switch_build", "docs"]
     assert "write_design" not in ids and ids[-1] == "close"
 
 
