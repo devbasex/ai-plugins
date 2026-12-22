@@ -14,11 +14,14 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.secret_lines import redact
-from ndf.contracts import facts
+from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.domains.run import destination, need_review
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import Failed, Review
+
+# 指示の大きさの上限（バイト数）の方針
+PROMPT_LIMIT = "run.review-prompt"
 
 
 def review_line(f: Mapping[str, Any]) -> str:
@@ -34,6 +37,18 @@ def _focus(job: Job) -> str:
         return ""
     rows = "".join(f"  - {f}\n" for f in found["focus"])
     return f"- このリポジトリの次の観点は必ず確かめる。指摘にする範囲と重要度は、ほかの決まりのとおりに決める\n{rows}"
+
+
+def _check_fits(prompt: str, diff: str) -> None:
+    """レビューの指示 `prompt` が上限（`PROMPT_LIMIT`）を超えたら、AI を呼ばずに `Failed` で止まる（#6922）。`diff` は指示に載せた差分。
+
+    直しの AI に渡しても差分は小さくならないので、`log` を持たせずに人へ返す。"""
+    size, most = len(prompt.encode()), int(limits.value(PROMPT_LIMIT, "count"))
+    if size > most:
+        raise Failed(
+            f"レビューの指示が {size:,} バイト（うち差分が {len(diff.encode()):,} バイト）で、モデルが読める量を超えそうなので"
+            f"（上限 {most:,} バイト）、AI を呼ばずに止まった。Issue を分けるか、作業場所の差分から不要な変更を除いて、もう一度実行する"
+        )
 
 
 def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[Review, str]:
@@ -78,6 +93,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     earlier = _earlier_round(Git(job.tree), job.data, past) if here > 1 else "無し（1 回目のレビュー）"
     rules = step["rules"] if "rules" in step else ""
     prompt = job.prompt(step, worktree=job.tree, rules=rules, focus=_focus(job), diff=diff, previous=earlier)
+    _check_fits(prompt, diff)
     found, tree = _review_untouched(job, step, prompt)
     must = _must_of(found.findings, step)
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
