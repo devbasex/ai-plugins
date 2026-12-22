@@ -21,7 +21,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.domains.hooks.tables import json_object
-from ndf.domains.queue import start_waits, verify_results
+from ndf.domains.queue import history, start_waits, verify_results
 from ndf.domains.relay import queue_window, registry
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, HUMAN
 
@@ -37,8 +37,10 @@ KINDS_CHECKED = (CHECK, HUMAN)
 EVIDENCE_ID, ROW_ID = "E{}", "R{}"
 # 記録の保存先の頭（読んだ位置のキーは `<頭>:<ファイルの名前>`）
 RELAY, HISTORY = "relay", "history"
-# 計画の履歴のうち抜き書きに入れない処理（周ごとの判断は記録が増え続け、AI を毎周呼ぶことになる）
-_HISTORY_SKIPPED = ("judge",)
+# 計画の履歴のうち抜き書きに入れない処理（周ごとの判断と、この突き合わせ自身の行は記録が増え続け、AI を毎周呼ぶことになる）
+_HISTORY_SKIPPED = history.END_ONLY
+# 計画の履歴に書く回答の内訳の語（選択肢 → 語）
+_SHOWN = {MET: "満たす", FAILED: "通らなかった", SHORT: "足りない", OUT: "対象外"}
 
 # 記録の種類 → 抜き書きの語と、入れる項目（項目の名前 → 抜き書きの語）。表に無い種類は数えない
 KINDS: dict[tuple[str, str], tuple[str, dict[str, str]]] = {
@@ -174,6 +176,13 @@ def settle_match(row: Mapping[str, Any], said: Mapping[str, Any], ids: Mapping[s
         "watch": [],
         "by": " ".join(cited),
     }
+
+
+def match_counts(rows: int, records: int, answers: Mapping[str, Mapping[str, Any]], written: int) -> str:
+    """計画の履歴に書く突き合わせの 1 回の内訳: 渡した行と記録の件数・AI の選択肢ごとの件数・Issue に書いた件数（#6966）。"""
+    said = [str(a.get("answer")) for a in answers.values()]
+    counts = "・".join(f"{word} {said.count(choice)}" for choice, word in _SHOWN.items())
+    return f"行 {rows}・記録 {records}・{counts}・書いた {written}"
 
 
 def usage_context(base: Mapping[str, Any], by: str) -> dict[str, Any]:

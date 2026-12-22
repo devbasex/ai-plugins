@@ -911,14 +911,14 @@ class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_w
 
     def match_usage(
         self, main: str, rows: Sequence[Mapping[str, Any]], records: Sequence[verify_usage.Record]
-    ) -> dict[str, dict[str, Any]]:
-        """確認の行と利用の記録の抜き書きを AI に 1 回で突き合わせさせ、行の番号（`R1` から）→ 回答を返す。"""
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        """確認の行と利用の記録の抜き書きを AI に 1 回で突き合わせさせ、行の番号（`R1` から）→ 回答と、使用量（`Spend.fields` の項目）を返す。"""
         shown_rows = "\n".join(f"- {rid}: #{r['issue']}: {r['text']}" for rid, r in verify_usage.row_ids(rows).items())
         shown_records = "\n".join(f"- {eid}: {text}" for eid, text in verify_usage.evidence_ids(records).items())
         prompt = contracts.load_text(USAGE_PROMPT).format(rows=shown_rows, records=shown_records)
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
-        answer, _spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, USAGE_SCHEMA)
-        return {str(a["row"]): dict(a) for a in answer["rows"]}
+        answer, spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, USAGE_SCHEMA)
+        return {str(a["row"]): dict(a) for a in answer["rows"]}, spent.fields()
 
     def apply_usage(self, main: str, row: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
         """利用の記録で確かめた行を元の Issue へ書く（`ndf verify` と同じ `verify_results.apply_result`）。"""
