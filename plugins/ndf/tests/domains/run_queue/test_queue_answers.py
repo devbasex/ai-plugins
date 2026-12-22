@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import places
-from ndf.domains.queue import answers, observe, plan, shape, starts
+from ndf.domains.queue import answers, observe, plan, settle, shape, starts, wish_runs
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.notices import notify_people
@@ -125,6 +125,64 @@ def test_PR_の先頭_CI_衝突が揃うまで承認を問わず知らせず_揃
     assert answers.answer_refusal(entry, 1, HEAD) is None
 
 
+MOVED = f"PR の今の先頭 {'f' * 12} は材料の先頭 {HEAD[:12]} と違う"
+
+
+def _starts(entry: dict[str, Any], limit: int) -> list[tuple[str, int, str]]:
+    return starts.plan_starts({**shape.initial(), "repos": {MAIN: entry}, "concurrency": limit}, Fake([]), False)
+
+
+def _look(world: Fake, entry: dict[str, Any]) -> None:
+    observe.observe_repo(world, MAIN, entry, None)  # type: ignore[arg-type]
+
+
+def test_先頭の違いで保留の_Issue_は回答なしで流し直し_スロットが空くまで残り_同じ先頭では繰り返さない() -> None:
+    world, entry = Ready([]), {**shape.new_entry(), "running": [1]}
+    world.states[1] = WAITING
+    world.unready, world.moved = MOVED, "f" * 40
+    _look(world, entry)
+    assert (entry["approvals"], entry["answers"], entry["running"], entry["again"]) == ([], [], [1], [1])
+    assert _starts(entry, 0) == []
+    _look(world, entry)  # スロットが空かないまま次の周になっても、流し直しは消えない
+    assert _starts(entry, 1) == [(MAIN, 1, starts.AGAIN)]  # 承認（APPROVE）ではない
+    starts.settle_start({"repos": {MAIN: entry}}, MAIN, 1, starts.AGAIN, None)
+    _look(world, entry)  # 流し直しても材料が合わなければ、理由を出したまま保留に戻す
+    assert ([a[answers.HELD] for a in entry["approvals"]], entry["running"], entry["again"]) == ([MOVED], [], [])
+    _look(world, entry)
+    assert entry["again"] == []
+    world.moved = "e" * 40  # PR がさらに進めば、もう一度流し直す
+    _look(world, entry)
+    assert entry["again"] == [1]
+    starts.settle_start({"repos": {MAIN: entry}}, MAIN, 1, starts.AGAIN, None)
+    world.unready = world.moved = None  # 新しい先頭の材料ができた
+    _look(world, entry)
+    assert "--approve 1" in entry["approvals"][0]["question"] and entry["answers"] == []
+
+
+@pytest.mark.parametrize("held", [None, "PR の必須のチェックが通っていない（pending）"])
+def test_先頭が同じままの承認待ちは流し直さず_流すと頼まれても承認待ちが理由と分かる文で断る(held: Optional[str]) -> None:
+    world, entry = Ready([]), {**shape.new_entry(), "running": [1]}
+    world.states[1], world.unready = WAITING, held
+    _look(world, entry)
+    wishes = [{"text": "#1 を続けて流す", "at": "t"}]
+    errors = settle.settle_answer(world, MAIN, entry, {"answer": answer(queue=[1])}, wishes)  # type: ignore[arg-type]
+    assert (entry["queue"], entry["running"], entry["again"]) == ([], [], [])
+    (row,) = wish_runs.outcomes(entry, wishes, errors, queued=[1])
+    assert row["result"] == wish_runs.REFUSED
+    assert "承認を待っている" in row["reasons"][0] and (held or "--approve 1") in row["reasons"][0]
+
+
+def test_PR_の先頭を読めない周は_保留のまま残す() -> None:
+    class Broken(Ready):
+        def moved_head(self, main: str, material: Any) -> Optional[str]:
+            raise RuntimeError("HTTP 502")
+
+    world, entry = Broken([]), {**shape.new_entry(), "running": [1]}
+    world.states[1], world.unready = WAITING, "PR の先頭・CI・衝突を読めない"
+    _look(world, entry)
+    assert ([a["issue"] for a in entry["approvals"]], entry["again"]) == ([1], [])
+
+
 def _release_waiting(held: Optional[str] = None) -> dict[str, Any]:
     approval = {"pr": PULL, "head": HEAD, "version": "12.3.0"}
     run = shape.release_row("minor", shape.WAITING, "q", approval=approval, **{answers.HELD: held})
@@ -150,12 +208,14 @@ def test_版上げの_PR_の承認は同じ幅の続きを起動させ_却下は
 class PullHub:
     """PR 1 本と、その先頭のチェックの実行を持つ偽の GitHub。"""
 
+    state = "open"
+
     def __init__(self, head: str, mergeable: Optional[bool], conclusion: Optional[str]) -> None:
         self.head, self.mergeable, self.conclusion = head, mergeable, conclusion
 
     def pull(self, number: int) -> Any:
         assert number == 9
-        return SimpleNamespace(head_sha=self.head, mergeable=self.mergeable, base_ref="main")
+        return SimpleNamespace(head_sha=self.head, state=self.state, mergeable=self.mergeable, base_ref="main")
 
     def branch_rules(self, branch: str) -> list[dict[str, Any]]:
         return [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}]}}]
@@ -184,3 +244,15 @@ def test_承認を問えるのは_PR_の今の先頭が材料と同じで必須�
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     assert world.approval_unready(MAIN, {"pulls": [PULL], "head": HEAD}) == expected
     assert world.approval_unready(MAIN, {"pr": PULL, "head": HEAD}) == expected  # 版上げの PR の材料
+
+
+def test_進んだ先頭を返すのは_開いた_PR_の先頭が材料と違うときだけ(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, material = world_mod.World(1), {"pulls": [PULL], "head": HEAD}
+    hub = PullHub("f" * 40, False, None)
+    monkeypatch.setattr(world, "_hub", lambda main: hub)
+    assert world.moved_head(MAIN, material) == "f" * 40
+    assert world.moved_head(MAIN, {}) is None
+    hub.state = "closed"
+    assert world.moved_head(MAIN, material) is None
+    hub.state, hub.head = "open", HEAD
+    assert world.moved_head(MAIN, material) is None

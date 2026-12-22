@@ -160,7 +160,7 @@ def _sort_run(
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせずキューの先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
-    スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
+    スロットを待つ続きは（承認の材料を作り直す続きも。#6590）続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
@@ -178,11 +178,12 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
-    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
-        return False, None
-    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
+    resumed = got in (report.LOST, NEWER_VERSION) or (waited and got == flow.WAITING)
+    if resumed or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
         entry[AGAIN].append(number)
         return True, None
+    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
+        return False, None
     if got in (CHECK_MISSING, FROZEN) and (waited or entry[RETRIED].count(number) < retries):
         if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
             entry[RETRIED].append(number)
@@ -256,9 +257,7 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]
             continue
         with _keep_previous(f"#{row['issue']} の PR の承認とマージを読めない"):
             if world.settled_on_github(main, note):
-                drop_row(entry, APPROVALS, row["issue"])
-                entry["running"].append(row["issue"])
-                entry[AGAIN].append(row["issue"])
+                answers.resume_waiting(entry, row["issue"])
     run = entry[RELEASE_RUN]
     if release_state(entry) != WAITING or on_github.KEY not in run["approval"]:
         return happened
@@ -806,7 +805,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     states = world.run_states(main, entry["running"])
     _stop_stalled(world, main, entry, states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
-    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in {*locked_issues(entry), *entry[AGAIN]}]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     _wait_added(world, main, entry, states)
     fix = fix_of(entry)

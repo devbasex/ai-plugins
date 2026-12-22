@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.domains.queue.holds import holding
+from ndf.domains.queue.shape import APPROVALS
 
 # 文が挙げた Issue: リポジトリ（`owner/repo`。付けていなければ None）と番号
 Ref = tuple[Optional[str], int]
@@ -200,6 +201,9 @@ def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -
         return found
     if number in entry["blocked"]:
         return [f"#{number} は開いた blocked by が残るので、閉じるまでキューに入れない"]
+    asked = next((a["question"] for a in entry[APPROVALS] if a["issue"] == number), None)
+    if asked is not None:
+        return [f"#{number} は本番へのマージの承認を待っているので、キューに入れない（{asked}）"]
     return [f"#{number} はキューに入らなかった（判断が問うか閉じると回答したか、流せない状態にある）"]
 
 

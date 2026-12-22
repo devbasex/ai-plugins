@@ -21,7 +21,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
-from ndf.domains.run import design_gate, destination, leftover, material, on_github, start_conditions
+from ndf.domains.run import design_gate, destination, leftover, material, on_github, prior, start_conditions
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.flow import Job, Rejected, Unapproved, Waiting, take_answer
@@ -288,6 +288,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     """承認が必要なリポジトリ（`destination.production_guarded`）で本番ブランチへマージする前に、承認を待つ。承認した先頭（記録の `merge_approved_head`）がそのままなら、もう一度は求めない。
 
     回答の後に作業ブランチの先頭が、止まったときに見せた先頭（記録の `approval.head`）から進んでいれば、承認にせず、もう一度承認を求める。
+    作業場所がリモートの作業ブランチより古ければ、早送りしてから先頭を読む。回答なしで走り直せば、新しい先頭の材料で問う（#6590）。
     工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
     承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
@@ -303,7 +304,9 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     if not held and not _approval_needed(job, step):
         job.skip()
         return
-    head = Git(job.tree).rev_parse("HEAD")
+    git = Git(job.tree)
+    prior.catch_up(job, git)  # 承認を待つ間に PR へ足されたコミットを含む先頭で問う（#6590）
+    head = git.rev_parse("HEAD")
     if job.data.get("merge_approved_head") == head:
         return
     targets, what = destination.verify_targets(job), _merge_what(job, step)
