@@ -303,3 +303,34 @@ def test_確かめの_Issue_は同じ題の閉じた_Issue_を使わず新しく
     )
     assert world_of(monkeypatch, Hub([closed])).file_verify(MAIN, "ci", rows) == 900
     assert world_of(monkeypatch, Hub([closed, opened])).file_verify(MAIN, "ci", rows) == 7
+
+
+class Patching(Hub):
+    """書き換えた Issue の番号と送った値を記録する。"""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        super().__init__(rows)
+        self.patched: list[tuple[str, Any]] = []
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
+        if method == "PATCH":
+            self.patched.append((path, payload))
+            return {}
+        return super().rest(method, path, payload, params, headers)
+
+
+def test_確かめの_Issue_は計画の記録にある番号を使い回さず_使い回すときは本文の確かめる行を書き直す(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    title = verify_plan.verify_issue_title("ci")
+    rows = [{"issue": 1, "text": "check: ci: 通る", "environment": "ci", "what": "通る"}]
+    opened = row(7, "ndf-app[bot]", "NONE", title=title, state="open", body=verify_plan.verify_issue_text("ci", []))
+    hub = Patching([opened])
+    assert world_of(monkeypatch, hub).file_verify(MAIN, "ci", rows, {7}) == 900  # 流している #7 は使い回さない（#6923）
+    assert hub.patched == []
+    assert world_of(monkeypatch, hub).file_verify(MAIN, "ci", rows) == 7
+    ((path, payload),) = hub.patched
+    assert path.endswith("/issues/7") and verify_plan.verify_issue_rows(payload["body"]) == (
+        "ci",
+        [{"issue": 1, "text": "check: ci: 通る"}],
+    )

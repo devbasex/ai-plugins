@@ -9,7 +9,7 @@
    その環境の設定が変わった行だけを AI で仕分ける（周に 1 回まで。#6619）。
    AI が確かめられない行は、仕分けごとに元の Issue へ書く（`verify_results.apply_sort`）
 3. 確かめられる行を環境ごとにまとめ、確かめの Issue（ラベル `ndf: verify`）を起票する。まだ流していない同じ環境の確かめの Issue があれば、そこへ足す。
-   起票は開いている同じ題の Issue だけを使い回し、計画に残る閉じた確かめの Issue は、起票の前に計画とキューから外す（#6643）。
+   起票は開いている同じ題の Issue のうち計画の記録に無いものだけを使い回し（本文の行を書き直す。#6923）、計画に残る閉じた確かめの Issue は、起票の前に計画とキューから外す（#6643）。
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）。
    流すのを待つ確かめの Issue はキューの後ろに入れ、通常の Issue との並びが目安（3 : 2）からかたよったら並べ直す（`queue_order`。#6624）
 4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
@@ -102,6 +102,7 @@ def _warn(main: str, what: str, exc: Exception) -> None:
 def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
     """確かめのサイクルの周ごとの読み取り。外の操作の失敗は、計画を止めずに次の周でやり直す。"""
     got = entry[VERIFY] = verify_of(entry)
+    _fold_runs(world, main, got)
     _read_verify_ends(world, main, entry, got)
     if entry["leaving"]:
         return
@@ -208,6 +209,35 @@ def _sync_queue(entry: dict[str, Any], got: Mapping[str, Any]) -> None:
         entry["queue"] = queue_order.balance(queue, set(filed), set(entry[ORDER]))
 
 
+# 同じ番号の記録が重なったとき、残す記録の状態の順（前に来るほど残す）
+_KEEP_FIRST = (RUNNING, WAITING, QUEUED)
+
+
+def _fold_runs(world: World, main: str, got: dict[str, Any]) -> None:
+    """前のバージョンが同じ確かめの Issue を使い回して重ねた記録（#6923）を 1 番号 1 件に畳む。残すのは流している・待つステップ・流すのを待つの順に
+    前の状態の記録で、行は Issue の本文の確かめる行に合わせる。本文に無い行は確かめの Issue から外れるので、この周の起票で新しい確かめの Issue に入る。
+    本文を読めなければ、残す記録の行のままにする。"""
+    numbers = [run["issue"] for run in got["runs"]]
+    doubled = {n for n in numbers if numbers.count(n) > 1}
+    if not doubled:
+        return
+    folded: dict[int, dict[str, Any]] = {}
+    for run in got["runs"]:
+        kept = folded.get(run["issue"])
+        if kept is None or _KEEP_FIRST.index(run["state"]) < _KEEP_FIRST.index(kept["state"]):
+            folded[run["issue"]] = run
+    for number in doubled:
+        run = folded[number]
+        try:
+            listed = {(r["issue"], r["text"]) for r in world.verify_rows(main, number)}
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ残す記録の行のままにする
+            _warn(main, f"確かめの Issue #{number} の本文を読めない", exc)
+            continue
+        rows = {(r["issue"], r["text"]): r for other in got["runs"] if other["issue"] == number for r in other["rows"]}
+        folded[number] = {**run, "rows": [r for key, r in rows.items() if key in listed]}
+    got["runs"] = list(folded.values())
+
+
 def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
     """流していた `ndf verify` が終わっていれば結果を読む。待つステップで終わったら待たせ、済んだら外す。"""
     kept = []
@@ -282,7 +312,8 @@ def _in_runs(got: Mapping[str, Any]) -> set[str]:
 
 
 def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
-    """確かめられる行を環境ごとにまとめ、確かめの Issue を起票するか、流していない同じ環境の確かめの Issue へ足す。"""
+    """確かめられる行を環境ごとにまとめ、確かめの Issue を起票するか、流していない同じ環境の確かめの Issue へ足す。起票は計画の記録に
+    ある確かめの Issue を使い回さない（流している・待つステップで止めている Issue の本文は書き換えず、足した行を確かめないため。#6923）。"""
     now = _cycle_time()
     taken = _in_runs(got)
 
@@ -303,7 +334,7 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
                 world.extend_verify(main, queued["issue"], environment, [*queued["rows"], *plain])
                 queued["rows"] = [*queued["rows"], *plain]
             else:
-                number = world.file_verify(main, environment, plain)
+                number = world.file_verify(main, environment, plain, {run["issue"] for run in got["runs"]})
                 got["runs"].append(
                     {"issue": number, "environment": environment, "rows": plain, "state": QUEUED, "retry_at": None, "tries": 0}
                 )
