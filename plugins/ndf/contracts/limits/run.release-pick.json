@@ -1,0 +1,7 @@
+{
+  "summary": "ndf run --release が、版上げの PR を作らない形で出すコミットを選ぶときに、新しい順に必須のチェックを読むコミットの数の上限（#7020）。前の Release が無いリポジトリで履歴の全体を読まないため。超えた古いコミットは --commit で渡す",
+  "count": 100,
+  "read_by": [
+    "ndf.domains.run.release"
+  ]
+}

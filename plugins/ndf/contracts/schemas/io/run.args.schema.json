@@ -33,6 +33,10 @@
           ],
           "description": "すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う"
         },
+        "--commit": {
+          "type": "string",
+          "description": "--release で出すコミット（版上げの PR を作らない形だけ）。省けば、必須のチェックがすべて通った最も新しいコミットを選ぶ"
+        },
         "--approve": {
           "type": "boolean",
           "description": "承認を待つ Issue（Issue を省いて --release と添えれば版上げの PR）を承認して続きから進む。利用者が回答した後にだけ打つ"
