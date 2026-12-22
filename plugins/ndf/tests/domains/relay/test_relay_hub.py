@@ -160,6 +160,16 @@ def test_spin_is_passed_to_tmux_even_when_unset(ctx):
     assert hub.spawn_env({"NDF_RELAY_SPIN": "30"}, ctx.state_dir, "t1", {})["NDF_RELAY_SPIN"] == "30"
 
 
+def test_per_wrapper_values_are_passed_empty_and_the_role_comes_from_the_registry(ctx):
+    # #6937: 頼んだ側に無いラッパーごとの値も空文字で -e に載せ、tmux サーバーのグローバル環境の値を読ませない。
+    # 役割は登録簿の項目だけから決め、頼んだ側（バトラー）の役割を継がない
+    env = hub.spawn_env({"NDF_RELAY_ROLE": "butler", "NDF_CONTEXT_LIMIT": "90000"}, ctx.state_dir, "t1", {})
+    blank = ("NDF_RELAY_ROLE", "NDF_CLAUDE_ACCOUNT", "NDF_BEGINNER_STAGE", "NDF_FEATURE_SAFETY_CHECK")
+    assert [env[k] for k in blank] == [""] * len(blank) and env["NDF_CONTEXT_LIMIT"] == "90000"
+    args = new_session_args("t1", ctx.state_dir, ["ndf"], hub.spawn_env({}, ctx.state_dir, "t1", {"role": "lane"}))
+    assert {"NDF_CONTEXT_LIMIT=", "NDF_CLAUDE_ACCOUNT=", "NDF_RELAY_ROLE=lane"} <= set(args)
+
+
 def test_stop_and_unknown_requests(ctx):
     assert hub.submit(ctx, {"kind": "spawn", "name": "t1"}).ok
     assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
