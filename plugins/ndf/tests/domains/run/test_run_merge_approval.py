@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from strategy_fixture import section
 
 from ndf.domains.run import flow, gate, steps
-from ndf.domains.run.outside import Behind
+from ndf.domains.run.outside import Answer, Behind, Failed
 
 from .conftest import git
 from .test_run import Fake, _with_phase, approved_at, run_with_mode
@@ -113,6 +115,174 @@ def test_マージ先との衝突を解いた後も_変えた行が同じなら�
     assert job.data["merge_approved_head"] is None
     assert "-+承認した行" in job.data["reask"] and "++解くときに変えた行" in job.data["reask"]  # 先頭の記号は承認した差分か今の差分か
     assert "マージ先の行" not in job.data["reask"]  # 同じ所は見せない
+
+
+CI_LOG = "## test: failure\nCI で落ちたテストのログ"
+
+
+class FallenCi(Fake):
+    """必須の CI の検査が、決めた先頭で落ちている GitHub。`fallen` は落ちたと読ませる残りの回数。"""
+
+    __test__ = False
+
+    def __init__(self, main: Path):
+        super().__init__(main)
+        self.issue_text = LIGHT
+        self.fallen = 0
+
+    def fallen_log(self, head: str, checks: Sequence[str]) -> Optional[str]:
+        self.fallen -= 1
+        return CI_LOG if self.fallen >= 0 else None
+
+
+def _ci_refused() -> Failed:
+    return Failed("#70 の CI が 1 件落ちた", CI_LOG)
+
+
+@pytest.mark.parametrize("phase", ["initial", "production"])
+def test_必須の_CI_の検査が落ちている_PR_では_承認を求めずに直し_直した先頭で承認を求める(repo: Path, phase: str) -> None:
+    _with_phase(repo, phase)
+    outside = FallenCi(repo)
+    outside.required = "ラベル"  # 初期開発（prototype）でも承認を待たせる
+    outside.fallen = 1
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge"), data.get("reason")
+    assert data["repairs"] == 1 and "CI で落ちたテストのログ" in outside.prompts[-1]  # 直す AI に CI のログを渡した
+    assert data["approval"]["head"] == _head(data) and "merge" not in outside.calls
+
+
+def test_直しても_CI_が落ちたままなら_承認を求めずに上限で止まる(repo: Path) -> None:
+    _with_phase(repo, "production")
+    outside = FallenCi(repo)
+    outside.fallen = 100
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["repairs"], "approval" in data) == ("stopped", 3, False)
+
+
+def test_承認の後にマージが_CI_で断られたら_承認を有効なまま直し_聞き直さずにマージする(repo: Path) -> None:
+    outside = _light(repo, "production")
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    outside.merge_errors = [_ci_refused(), _ci_refused()]  # 1 回で直らなくても聞き直さない
+    data = approved_at(repo, outside, "approve_merge")
+    assert data["status"] == "done", data.get("reason")
+    assert (len(data["approvals"]), data["repairs"]) == (1, 2)
+    assert outside.heads[0] == shown and outside.heads[-1] == data["merge_approved_head"] != shown
+
+
+def test_承認の後にマージ先に遅れ_前の_CI_も落ちていたら_直した後も聞き直さずにマージする(repo: Path, tmp_path: Path) -> None:
+    _with_phase(repo, "production")
+    outside = FallenCi(repo)
+    run_with_mode(repo, outside)
+    _push_base(tmp_path, "c.txt", "別の変更\n")
+    outside.merge_errors, outside.fallen = [Behind("遅れている")], 1
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], len(data["approvals"]), data["repairs"]) == ("done", 1, 1), data.get("reason")
+
+
+def test_CI_の失敗を直す途中で止まり_実装からやり直したら_もう一度承認を求める(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """作り直した中身は、人が承認したものと違う。"""
+    outside = _light(repo, "production")
+    run_with_mode(repo, outside)
+    outside.merge_errors = [_ci_refused()]
+
+    def broken(*_args: object) -> Answer:
+        raise Failed("AI が止まった")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(outside, "ask", broken)
+        assert approved_at(repo, outside, "approve_merge")["status"] == "stopped"
+    flow.redo_build(flow.Job.open(7, repo / ".ndf/run", repo, outside), "作り直す")
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge"), data.get("reason")
+
+
+def _asks_again(data: dict, shown: str, outside: Fake, part: str) -> None:
+    """承認した先頭のほかはマージを送らず、変わった所を見せて聞き直している。"""
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge"), data.get("reason")
+    assert set(outside.heads) == {shown} and data["approval"]["head"] == _head(data) != shown
+    assert part in data["approval"]["reask"]
+
+
+def test_CI_の失敗を直す間に人が作業ブランチへ_push_したら_承認を引き継がずに聞き直す(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = _light(repo, "production")
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    outside.merge_errors = [_ci_refused()]
+    fix = outside.ask
+
+    def pushed_meanwhile(*args: object, **kwargs: object) -> Answer:
+        other = tmp_path / "person"
+        git(tmp_path, "clone", "-q", "-b", "run/7", str(tmp_path / "origin.git"), str(other))
+        (other / "b.txt").write_text("人の直し\n")
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "人の直し")
+        git(other, "push", "-q")
+        return fix(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(outside, "ask", pushed_meanwhile)
+    _asks_again(approved_at(repo, outside, "approve_merge"), shown, outside, "+人の直し")
+
+
+@pytest.mark.parametrize("stopped_in", ["ask", "command"])
+def test_CI_の失敗を直す途中で止まり_人が作業場所を変えて再開したら_承認を引き継がずに聞き直す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, stopped_in: str
+) -> None:
+    outside = _light(repo, "production")
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    outside.merge_errors = [_ci_refused(), _ci_refused()]
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise Failed("止まった")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(outside, stopped_in, broken)
+        data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], data["step"]) == ("stopped", {"ask": "merge", "command": "check"}[stopped_in])
+    (Path(data["worktree"]) / "b.txt").write_text("人の直し\n")
+    _asks_again(run_with_mode(repo, outside), shown, outside, "+人の直し")
+
+
+def test_CI_の再実行で通った後にマージ先と衝突し_解いて中身が変わったら_承認を引き継がずに聞き直す(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = _light(repo, "production")
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    outside.merge_errors = [_ci_refused(), Behind("遅れている")]
+    _push_base(tmp_path, "a.txt", "マージ先の行\n")
+    fix = outside.ask
+
+    def rerun_first(*_args: object, **_kwargs: object) -> Answer:
+        monkeypatch.setattr(outside, "ask", fix)
+        return Answer("s", "題", flow.Spend(), ci_rerun="504 が返った")
+
+    monkeypatch.setattr(outside, "ask", rerun_first)
+    monkeypatch.setattr(outside, "fallen_log", lambda head, checks: None)
+    monkeypatch.setitem(steps.ACTIONS, flow.RERUN, lambda job, step, failure: job.save(ci_rerun=None))
+    data = approved_at(repo, outside, "approve_merge")
+    assert data["conflicts"] == 1
+    _asks_again(data, shown, outside, f"++{len(outside.prompts)}")
+
+
+def test_CI_を再実行する間に人がコミットを足したら_承認を引き継がずに聞き直す(repo: Path) -> None:
+    """CI の失敗で残した承認は、直しの外で変わった中身へは移さない。"""
+    outside = _light(repo, "production")
+    run_with_mode(repo, outside)
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    tree, approved = job.tree, _head(job.data)
+    job.save(merge_approved_head=approved)
+    outside.merge_errors = [_ci_refused()]
+    merging = next(s for s in flow.load("light")["steps"] if s["id"] == "merge")
+    with pytest.raises(Failed):
+        gate.land(job, merging, 70, approved, [])
+    (tree / "b.txt").write_text("承認の外\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-m", "承認の外のコミット")
+    with pytest.raises(flow.Unapproved):
+        gate.hold_to_approved(job, _head(job.data))
+    asking = next(s for s in flow.load("light")["steps"] if s["id"] == "approve_merge")
+    with pytest.raises(flow.Waiting):
+        gate.approve_merge(job, asking, None)
 
 
 @pytest.mark.parametrize("phase", [None, "prod"])

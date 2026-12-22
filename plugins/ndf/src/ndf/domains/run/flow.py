@@ -102,6 +102,8 @@ RERUN = "rerun_ci"
 CONFLICT = "conflict"
 # 直す工程の AI が、CI の再実行で直る失敗と見分けた理由を持つ記録の項目（再実行を頼むと空に戻る）
 RERUN_REASON = "ci_rerun"
+# 承認の後にマージを CI で断られ、承認を有効なまま直しているときの、承認した先頭を持つ記録の項目（#7024）
+KEPT_APPROVAL = "approval_kept"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
 LOST_TREE = "lost_tree"
 # 記録の使用量の項目（`charge` が足し、もう一度流すときも引き継いで累計にする。#6351）
@@ -334,6 +336,17 @@ def restart_review(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"review_done": False, "review_start": data["reviews"]}
 
 
+def restart_build(data: Mapping[str, Any], reason: str) -> dict[str, Any]:
+    """理由 `reason` を持って実装の工程からやり直すときの記録の値。レビュー・検証ブランチでの確かめ・承認を、作り直した中身で取り直させる。"""
+    return {"feedback": reason, "verify": {}, KEPT_APPROVAL: None, **restart_review(data)}
+
+
+def drop_kept(job: Job) -> None:
+    """CI の失敗を直す間も残した承認（`KEPT_APPROVAL`）を捨てる。直す工程の AI のほかが中身を変え得るときに呼び、承認の工程で聞き直させる（#7024）。"""
+    if job.data.get(KEPT_APPROVAL) is not None:
+        job.save(**{KEPT_APPROVAL: None})
+
+
 def approved(data: Mapping[str, Any]) -> bool:
     """最後の回答が承認か。却下の後の作り直しは承認の前に戻っているので偽（#6350）。"""
     given = data.get("approvals")
@@ -381,7 +394,7 @@ def redo_build(job: Job, reason: str) -> None:
         raise NotWaiting(
             f"#{job.number} は実装の工程からやり直せない（状態: {job.data.get('status') or '未着手'}・工程: {job.data.get('step')}）"
         )
-    job.save(step=to, feedback=reason, verify={}, **restart_review(job.data))
+    job.save(step=to, **restart_build(job.data, reason))
     keep(job)
     job.say(f"実装の工程からやり直す: {reason}")
 
@@ -797,6 +810,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         **_resume_fields(job),
         step=job.data.get("step") or workflow["steps"][0]["id"],
     )
+    drop_kept(job)  # 止まっている間に、人が作業場所を変えたかもしれない
     queue_slot.forget_stale(job.folder, job.number)
     used = {"repair": 0, CONFLICT: 0}  # 直した回数と、衝突を解いた回数
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
@@ -815,8 +829,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         try:
             _step_retrying(job, step["id"], lambda: _act_if_on(job, step, actions[step["run"]]))
         except Rejected as rejected:
-            # 作り直すので、レビューと検証ブランチでの確かめも、直した後の実装でやり直す
-            again = {"feedback": f"承認で却下された: {rejected.reason}", "verify": {}, **restart_review(job.data)}
+            again = restart_build(job.data, f"承認で却下された: {rejected.reason}")
             _go_back(job, steps, _rejected_to(workflow, step, rejected), rejected, **again)
             continue
         except Unapproved as stale:
@@ -824,7 +837,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             continue
         except Edited as edited:
             build = next((s["id"] for s in workflow["steps"] if s["run"] == BUILD), None)
-            _go_back(job, steps, build, edited, feedback=edited.reason, verify={}, **restart_review(job.data))
+            _go_back(job, steps, build, edited, **restart_build(job.data, edited.reason))
             continue
         except Settled as settled:
             job.save(status=DONE, reason=str(settled))
