@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -177,7 +178,7 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     reads = iter(["old", "old", "new"])
     merged: list[str] = []
     hub = SimpleNamespace(
-        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha=next(reads, "new")),
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha=next(reads, "new"), mergeable=True),
         in_merge_queue=lambda pr: False,
         repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
         merge=lambda pr, expect_head, method: (
@@ -233,3 +234,109 @@ def test_名前の違う集計のジョブを待ってマージし_実行が終�
         out.merge(641, "new", ["e2e"], 60, 1)
     assert stopped.value.note == {"kind": "check_missing", "checks": ["e2e"]}
     assert merged == []
+
+
+class Conflicting:
+    """マージを、必須のチェック `e2e` が待機と断る GitHub（#6822 の送り直しの待ち）。断った直後にマージ先が動き、PR は 1 回だけ衝突して読める
+    （作業場所へマージ先をマージして push し直すと解ける）。`sent` は送ったマージの数、`conflicts` は衝突して読めた回数。"""
+
+    repo = "o/r"
+
+    def __init__(self, head: Any = "a" * 40) -> None:
+        self.head, self.sent, self.conflicts, self.merged = head, 0, 0, False
+        self.mergeable: Optional[bool] = True
+
+    def pull(self, number: int) -> Any:
+        from types import SimpleNamespace
+
+        head = self.head() if callable(self.head) else self.head
+        row = SimpleNamespace(number=number, state="open", merged=self.merged, head_sha=head, base_ref="main", mergeable=self.mergeable)
+        if self.mergeable is False:
+            self.conflicts += 1
+            self.mergeable = True
+        return row
+
+    def in_merge_queue(self, number: int) -> bool:
+        return False
+
+    def repository(self, query: str, variables: dict) -> dict:
+        return {"pullRequest": {"reviewDecision": None}}
+
+    def check_runs(self, sha: str) -> list[dict]:
+        return [{"id": 1, "name": "e2e", "status": "queued", "conclusion": "", "started_at": "2026-12-22T04:09:00Z", "completed_at": ""}]
+
+    def merge(self, number: int, expect_head: str, method: Optional[str]) -> Any:
+        from ndf.adapters.github_merge import MergeOutcome
+
+        self.sent += 1
+        if self.sent == 1:
+            self.mergeable = False  # 断った直後に、マージ先へ別の PR が入って衝突した
+            return MergeOutcome(False, "not_ci", 'Required status check "e2e" is queued.', expect_head, pending=("e2e",))
+        self.merged = True
+        return MergeOutcome(True, None, "マージした", expect_head)
+
+
+def _never_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """マージの送り直しの待ちで眠れば落とす（`on_github` の待ちだけを替える。記録の DB のスレッドの待ちは替えない）。"""
+    from types import SimpleNamespace
+
+    from ndf.domains.run import on_github
+
+    fail = lambda _s: pytest.fail("衝突した PR の待機のチェックを待ち続けている")  # noqa: E731
+    monkeypatch.setattr(on_github, "time", SimpleNamespace(sleep=fail, monotonic=time.monotonic))
+
+
+def test_6947_マージの送り直しを待つ間に_PR_が衝突したら_待ち続けずに_Behind_で衝突を解く工程へ渡す(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub, out = Conflicting(), Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    _never_sleep(monkeypatch)
+    with pytest.raises(Behind, match="#70 がマージ先と衝突している"):
+        out.merge(70, "a" * 40, [], 3600, 1)
+    assert (hub.sent, hub.conflicts) == (1, 1)
+
+
+def test_6947_必須のチェックが無くても_衝突した_PR_はマージを送らずに_Behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, out = Conflicting(), Outside(Path("."), "o/r", "Read")
+    hub.mergeable = False
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    with pytest.raises(Behind, match="#70 がマージ先と衝突している"):
+        out.merge(70, "a" * 40, [], 3600, 1)
+    assert hub.sent == 0
+
+
+def test_6947_起動し直してマージの工程から続けても_CI_とマージを待つ間の衝突に気づいて解いてからマージする(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.run import order, upgrade
+
+    from .test_run_order import DEAD, _put, _record
+
+    folder, newer = repo / ".ndf/run", upgrade.Newer("12.0.1", "12.0.2", tmp_path / "12.0.2/bin/ndf")
+    installed: list[Optional[upgrade.Newer]] = [None]
+    monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: installed[0])
+    _record(folder, 509, ["a.txt"])  # マージの工程で順番を待つ間に、新しいバージョンが入る
+    monkeypatch.setattr(order, "time", SimpleNamespace(sleep=lambda _s: installed.__setitem__(0, newer), monotonic=time.monotonic))
+    stopped = drive(repo, Fake(repo))
+    assert (stopped["status"], stopped["step"], stopped["relaunch"]) == ("stopped", "merge", newer.fields())
+
+    installed[0] = None  # 新しいバージョンで起動し直した別のプロセスが、マージの工程から続ける
+    _put(folder, 7, hold={**stopped["hold"], "pid": DEAD})
+    _put(folder, 509, status="done", hold=None)
+    hub = Conflicting(lambda: git(tmp_path / "origin.git", "rev-parse", "run/7").strip())
+    _never_sleep(monkeypatch)
+
+    class Again(Fake):
+        def _hub(self) -> Any:
+            return hub
+
+        def merge(self, pr: int, *args: Any, **kwargs: Any) -> Optional[str]:
+            self.calls.append("merge")
+            return Outside.merge(self, pr, *args, **kwargs)
+
+    again = Again(repo)
+    assert drive(repo, again)["status"] == "done"
+    assert (hub.sent, hub.conflicts, again.calls.count("merge")) == (2, 1, 2)  # 衝突に気づいてマージ先をマージし、もう一度送る

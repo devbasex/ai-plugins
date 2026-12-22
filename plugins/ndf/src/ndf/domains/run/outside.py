@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -79,6 +79,18 @@ class Review(NamedTuple):
 
 class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
+
+
+def _conflict_watch(hub: github.GitHub, pr: int) -> Callable[[ci.Reading, float], None]:
+    """CI を待つ `ci.Watch` が読むたびに呼ぶ関数: 動きを知らせ、PR `pr` を読み直してマージ先と衝突していれば `Behind`。
+    衝突した PR では CI が始まらず、待っても進まない（#6947）。"""
+
+    def on_round(reading: ci.Reading, elapsed: float) -> None:
+        pulse.seen(("ci", *(tuple(names) for names in (reading.running, reading.queued, reading.stale, reading.missing))))
+        if hub.pull(pr).mergeable is False:
+            raise Behind(f"#{pr} がマージ先と衝突している")
+
+    return on_round
 
 
 def check_heading(check: ci.Check) -> str:
@@ -334,16 +346,19 @@ class Outside:
         `head` は作業場所から push した HEAD。push の直後は GitHub が古い HEAD を返すことがあり、その HEAD の CI を待って
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
         必須のチェックが待機か実行中で断られたら、`seconds` まで待って送り直し、待つ間の理由を Issue の行へ残す（`check_waits`。#6822）。
+        待つ前と、CI を待つ間・送り直しを待つ間に読み直すたびに、PR がマージ先と衝突していれば `Behind`（#6947）。
         """
         hub = self._hub()
         pull = self._ready(hub, pr, head, seconds, interval)
         if pull is None:
             return None
         if not hub.in_merge_queue(pr):
+            if pull.mergeable is False:
+                raise Behind(f"#{pr} がマージ先と衝突している")
             self._await_checks(hub, pull, checks, seconds)
             place = children.issue_place()
             tell = check_waits.teller(*place) if place is not None else None
-            outcome = on_github.send_merge(hub, pull, method, seconds, tell)
+            outcome = on_github.send_merge(hub, pull, method, seconds, tell, _conflict_watch(hub, pr))
             if outcome.behind or outcome.kind == "base_conflict":
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
@@ -440,13 +455,9 @@ class Outside:
             time.sleep(interval)
 
     def _await_checks(self, hub: github.GitHub, pull: github.Pull, checks: Sequence[str], seconds: float) -> None:
-        def on_round(reading: ci.Reading, elapsed: float) -> None:
-            pulse.seen(("ci", *(tuple(names) for names in (reading.running, reading.queued, reading.stale, reading.missing))))
-            if hub.pull(pull.number).mergeable is False:  # 衝突した PR では CI が始まらない
-                raise Behind(f"#{pull.number} がマージ先と衝突している")
-
         if not checks:
             return
+        on_round = _conflict_watch(hub, pull.number)
         reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
         failed = [*reading.failed_tests, *reading.failed_other]
         if failed:
