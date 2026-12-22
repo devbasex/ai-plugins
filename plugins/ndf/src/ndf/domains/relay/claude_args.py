@@ -19,6 +19,8 @@ from ndf import contracts
 from ndf.domains.relay import claude_options
 
 TABLE = claude_options.TABLE
+# 再開する・始める会話を指すオプション（最初のセッションだけに付ける）
+SESSION_OPTIONS = ("-r", "--resume", "--session-id")
 
 
 @functools.lru_cache(maxsize=1)
@@ -77,6 +79,15 @@ def without(args: Sequence[str], name: str) -> list[str]:
         if opt.name != name:
             out += opt.words
     return out
+
+
+def resuming(args: Sequence[str], session: str) -> list[str]:
+    """`args` の会話の指定（`-r`・`--resume`・`--session-id`）を外し、会話 `session` の `--resume` にした写し（#6949）。
+
+    `--resume` は先頭に置き、`--` より後のプロンプトの語にしない。"""
+    for name in SESSION_OPTIONS:
+        args = without(args, name)
+    return ["--resume", session, *args]
 
 
 def _place(acc: _Acc, opt: _Option) -> None:
