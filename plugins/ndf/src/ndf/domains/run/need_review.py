@@ -56,7 +56,7 @@ def need_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
         return
     git = Git(job.tree)
     git.run("add", "-A")
-    changed = changed_files(git, git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD"))
+    changed = changed_files(git, job.changed_since())
     code = [p for p in changed if not p.endswith(DOC_SUFFIX) and not is_test_file(p)]
     touched = paths.matching(changed, step_settings.opened(job.main).resolve(PATHS_KEY).value)
     if touched:

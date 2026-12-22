@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.git import MERGE_HEAD, Git
+from ndf.adapters.git import Git
 from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
 from ndf.domains.records import doc_parts, spec
@@ -202,9 +202,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.save(docs="文書の一式が無い")
         return
     git.run("add", "-A")
-    base = f"{job.data['remote']}/{job.data['base']}"
-    # マージの途中（衝突を直した後）なら、マージ先の変更を自分の変更に数えない
-    since = git.run("rev-parse", MERGE_HEAD).strip() if git.has_ref(MERGE_HEAD) else git.merge_base(base, "HEAD")
+    since = job.changed_since()
     found = match_chapters(git, tree, found_chapters, since)
     drafts = draft_dirs(tree, job.number)
     if not found.owned and not found.unowned and not drafts and not explain:

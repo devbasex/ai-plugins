@@ -16,7 +16,7 @@ from ndf.core import settings
 from ndf.domains.relay import observe
 from ndf.domains.run import ai, flow, retention, steps, talk_form_decide, talks
 from ndf.domains.run.ai import Talked
-from ndf.domains.run.outside import ANSWER_SCHEMA, Answer
+from ndf.domains.run.outside import ANSWER_SCHEMA, Answer, Outside
 from ndf.domains.run.spend import of_reply
 
 from .test_run import Fake, _with_phase, drive
@@ -280,6 +280,32 @@ def test_レビューとモードの切り替えには会話のキーを渡さ�
     assert "review" in outside.calls and outside.decided  # レビューと、デプロイの前のモードの切り替えを呼んだ
     assert all("talk" not in s for s in outside.others)
     assert outside.steps and all(s["talk"] == KEY for s in outside.steps)
+
+
+class Overflowing(Fake):
+    """実装は続ける会話の記録を残し、見分けはレビューを選び、レビューは本物の起動の組み立てを通る（起動先だけを `Claude` で差し替える）。"""
+
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        return super().ask(prompt, worktree, step, env)._replace(talk=Talked(KEY, "resume", "s-1"))
+
+    def review(self, prompt: str, cwd: Path, step: Any, schema: str) -> Any:
+        return Outside.review(self, prompt, cwd, step, schema)
+
+
+def test_レビューが文脈の上限を超えて失敗した後の流し直しは_前の会話を続けず新しい会話で始まる(repo: Path, fake: Claude) -> None:
+    """キューの `again`・`start` は、どちらも同じ `ndf run <番号>` の再実行（`World.launch`）なので、同じ道を通る（#6955）。"""
+    outside = Overflowing(repo)
+    outside.picks = ["review"]
+    too_long = f"{claude.PROMPT_TOO_LONG} · the request is ~1351871 tokens (limit 1000000)"
+    found = {"findings": []}
+    fake.replies = [
+        claude.ClaudeReply.failed(too_long, too_long, 0.0),
+        claude.ClaudeReply(True, found, json.dumps(found), 0.1),
+    ]
+    stopped = drive(repo, outside)
+    assert (stopped["status"], stopped["step"]) == ("stopped", "review") and claude.PROMPT_TOO_LONG in stopped["reason"]
+    assert drive(repo, outside)["status"] == "done"
+    assert fake.sessions == [None, None]  # 続ける会話を指定せずに起動する
 
 
 # --- 残す期間と片付け ----------------------------------
