@@ -39,7 +39,7 @@ def test_each_scoped_key_row_shows_the_default_scopes_merge_applies_and_descript
         "すぐ",
         "前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる）",
     ]
-    assert _row(shared, "relay.context_limit")[1:5] == ["`350000`", "ユーザー・所有PC・リポジトリ・個人設定・起動ごと", "小さい方", "すぐ"]
+    assert _row(shared, "relay.context_limit")[1:5] == ["`450000`", "ユーザー・所有PC・リポジトリ・個人設定・起動ごと", "小さい方", "すぐ"]
     assert _row(shared, "run.repairs")[3:5] == ["小さい方", "次の起動から"]
     assert _row(shared, "verify.environments")[3] == "下のキーごとに重ねる（`deep`）"
     assert _row(shared, "queue.priority")[1:3] == ["—", "個人設定"]

@@ -12,9 +12,12 @@ from pathlib import Path
 
 from ndf.domains.relay import account_decide, accounts, observe, registry, session_env, signals, switch_decide, wrapper
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay.idle_compaction import SETTINGS as IDLE_OFF
 
 VERSION = "11.0.0-dev.4"
 LIMIT_LINE = b"  \xe2\x8e\xbf  You've hit your individual spend limit \xc2\xb7 resets 10:40pm\r\n"
+# 中継がどの子にも足す引数（起動の引数の頭の直後）
+ADDED = ["--autocompact", "600000", "--settings", IDLE_OFF]
 
 
 class FakeChild:

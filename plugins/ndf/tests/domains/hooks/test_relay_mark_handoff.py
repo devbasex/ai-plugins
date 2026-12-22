@@ -12,8 +12,8 @@ from ._hooks import call_entry, ndf_repo, stop
 
 BLOCK = "```ndf-next\n/goal 次のセグメント\n```"
 CUT = "この会話はここで区切ります。次の会話は、引継ぎの文書の「次にすること」のセクションから始めます。"
-# 運用上限（350,000）未満で判断開始の値（300,000）以上の文脈の量
-OVER = 305_000
+# 運用上限（450,000）未満で判断開始の値（400,000）以上の文脈の量
+OVER = 405_000
 
 
 def _record(kind, content, **extra):
