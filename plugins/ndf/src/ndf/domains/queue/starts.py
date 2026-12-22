@@ -144,11 +144,17 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, resumed_verify)
     free -= len(queued)
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
-    for main, entry in roomy.items():  # 課題発見は、新しい Issue で埋まらなかった空きだけを 1 本使う（#6576）
+    return out + queued + _discover_starts(roomy, world, free)
+
+
+def _discover_starts(roomy: Mapping[str, Any], world: World, free: int) -> list[tuple[str, int, str]]:
+    """課題発見は、新しい Issue で埋まらなかった空き（`free`）だけを、リポジトリごとに 1 本使う（#6576）。"""
+    out: list[tuple[str, int, str]] = []
+    for main, entry in roomy.items():
         if free > 0 and discover.discover_startable(main, entry, world, len(ready_queue(entry))):
-            queued.append((main, 0, discover.KIND))
+            out.append((main, 0, discover.KIND))
             free -= 1
-    return out + queued
+    return out
 
 
 def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: int) -> tuple[list[tuple[str, int, str]], list[int], int]:

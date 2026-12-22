@@ -45,7 +45,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Optional, TypeVar
+from typing import Any, NoReturn, Optional, TypeVar
 
 import tenacity
 
@@ -221,22 +221,12 @@ def _release_commit(run: _Run, level: str, approve: bool) -> dict:
 
     この形には人のマージも GitHub のレビューも無いので、`merge.actor: human` と `approval.via: review` は設定の規則（R13）が禁じ、
     ここでも見つけたら何も作らずに止まる（人の承認の経路を経ずに本番へ出さない）。"""
-    if run.strategy.merge_actor == "human" or run.strategy.approval_via == "review":
-        raise ReleaseError(
-            "版上げの PR を作らない形は、人のマージ（merge.actor: human）とレビューでの承認（approval.via: review）に対応しない。"
-            "承認の経路を守るため、タグも GitHub Release も作らずに止める"
-        )
+    _refuse_human_route(run)
     path = places.prepare("ndf-run", run.git.workdir()) / APPROVAL_FILE
     held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     run = replace(run, tip=str(held["commit"]) if "commit" in held else run.tip)
     version = _next_version(run, "", level)
-    tag = run.formats.tag_of(run.unit.name, version)
-    if tag is None or not forms_decide.facts_of(run.strategy.section, run.strategy.production).github_release:
-        raise ReleaseError("版上げの PR を作らない形は、タグの書式（release.tag）と GitHub Release（release.github_release）の設定が必要")
-    tags = gather.RemoteTags(run.git, run.remote).names()
-    tagged = run.git.rev_parse(f"{git.TAGS}{tag}") if tag in tags else None
-    if tagged is not None and tagged != run.tip:
-        raise ReleaseError(f"v{version} のタグ {tag} が別のコミット {tagged[:12]} に既にある。上書きせずに止める")
+    tag, tags, tagged = _commit_tag(run, version)
     released = _release_url(run, version)
     if released is not None:  # 作った後に止まった実行の続き
         path.unlink(missing_ok=True)
@@ -249,18 +239,45 @@ def _release_commit(run: _Run, level: str, approve: bool) -> dict:
     _await_checks(run, run.tip, run.target, f"コミット {run.tip[:12]}")
     run.keep_lock()
     if _guarded(run) and not ("commit" in held and (held.get("approved") or approve)):
-        material = _release_material(run, version, gate.Landing("", run.tip, run.target), report.issue_records(path.parent))
-        commit = f"https://github.com/{run.hub.repo}/commit/{run.tip}"
-        material |= {"commit": commit, "into": f"承認すると {run.tip[:12]} に {tag} のタグと GitHub Release を作り、本番へ反映され得る"}
-        waiting = {"commit": run.tip, "approved": False, "level": level, "approval": material}
-        path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
-        raise ApprovalWaiting(material)
+        _hold_commit(run, path, level, version, tag)
     if tagged is None:
         run.git.run("push", "--quiet", run.remote, f"{run.tip}:{git.TAGS}{tag}")
     body = "\n\n".join(n.block for n in _change_notes(run, version, numbers))
     made = run.hub.rest("POST", f"/repos/{run.hub.repo}/releases", {"tag_name": tag, "name": f"{run.unit.name} v{version}", "body": body})
     path.unlink(missing_ok=True)
     return {"version": version, "pr": "", "release": str(made["html_url"])}
+
+
+def _refuse_human_route(run: _Run) -> None:
+    """人のマージ（`merge.actor: human`）かレビューでの承認（`approval.via: review`）の設定なら、何も作らずに止まる（`_release_commit`）。"""
+    if run.strategy.merge_actor == "human" or run.strategy.approval_via == "review":
+        raise ReleaseError(
+            "版上げの PR を作らない形は、人のマージ（merge.actor: human）とレビューでの承認（approval.via: review）に対応しない。"
+            "承認の経路を守るため、タグも GitHub Release も作らずに止める"
+        )
+
+
+def _commit_tag(run: _Run, version: str) -> tuple[str, frozenset[str], Optional[str]]:
+    """`_release_commit` が作るタグの名前と、リモートのタグの名前と、そのタグが既に指すコミット（無ければ None）。
+    タグの書式か GitHub Release の設定が無いか、同じタグが別のコミットにあれば、何も作らずに止まる。"""
+    tag = run.formats.tag_of(run.unit.name, version)
+    if tag is None or not forms_decide.facts_of(run.strategy.section, run.strategy.production).github_release:
+        raise ReleaseError("版上げの PR を作らない形は、タグの書式（release.tag）と GitHub Release（release.github_release）の設定が必要")
+    tags = gather.RemoteTags(run.git, run.remote).names()
+    tagged = run.git.rev_parse(f"{git.TAGS}{tag}") if tag in tags else None
+    if tagged is not None and tagged != run.tip:
+        raise ReleaseError(f"v{version} のタグ {tag} が別のコミット {tagged[:12]} に既にある。上書きせずに止める")
+    return tag, tags, tagged
+
+
+def _hold_commit(run: _Run, path: Path, level: str, version: str, tag: str) -> NoReturn:
+    """固定したコミットと承認の材料を承認を待つ記録（`path`）に残し、承認を待って止まる（`_release_commit`）。"""
+    material = _release_material(run, version, gate.Landing("", run.tip, run.target), report.issue_records(path.parent))
+    commit = f"https://github.com/{run.hub.repo}/commit/{run.tip}"
+    material |= {"commit": commit, "into": f"承認すると {run.tip[:12]} に {tag} のタグと GitHub Release を作り、本番へ反映され得る"}
+    waiting = {"commit": run.tip, "approved": False, "level": level, "approval": material}
+    path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
+    raise ApprovalWaiting(material)
 
 
 def next_versions(repo: Path) -> dict[str, str]:
