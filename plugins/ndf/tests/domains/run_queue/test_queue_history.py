@@ -198,19 +198,21 @@ def _row(kind: str, event: str, version: str, **more: Any) -> dict[str, Any]:
     return {**base, **more}
 
 
-def test_子は起動を回数に_終わりを所要と失敗と使用量に数える() -> None:
+def test_子は起動を回数に_終わりを所要と失敗と使用量に数え_判断と突き合わせは終わりの行で数える() -> None:
     rows = [
         _row("stocktake", "launch", "1.0.0"),
         _row("stocktake", "end", "1.0.0", seconds=60.0, ok=False, error="止まった", usage=USED),
         _row("stocktake", "launch", "1.0.0", ok=False, error="起動できない", at=(NOW - timedelta(days=1)).isoformat()),
         _row("judge", "end", "1.0.0", usage=USED),
         _row("judge", "end", "1.1.0", usage=USED),
+        _row(history.USAGE, "end", "1.1.0", ok=False, error="AI が失敗した", usage=USED),
     ]
     got = history_report.rows_by_version(history_report.plan_parts(rows))
     assert [(r["version"], r["name"], r["count"], r["failed"], r["seconds"], r["usd"], r["last_error"]) for r in got] == [
         ("1.0.0", "judge", 1, 0, 10.0, 0.2, None),
         ("1.0.0", "stocktake", 2, 2, 60.0, 0.2, "止まった"),
         ("1.1.0", "judge", 1, 0, 10.0, 0.2, None),
+        ("1.1.0", history.USAGE, 1, 1, 10.0, 0.2, "AI が失敗した"),  # 利用の記録の突き合わせも、終わりの行で数える（#6966）
     ]
 
 

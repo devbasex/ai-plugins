@@ -11,7 +11,7 @@
 | `ok`・`reason`・`error` | 成否・起動した種類か判断の起点・失敗の理由 |
 | `usage` | AI の使用量（`Spend.fields` の項目。AI を呼ばない行は None） |
 
-判断は `end` の 1 行だけを書く。`ndf run` と `ndf verify` の中の工程は書かない（`ndf run` の工程はその記録が持つ）。文は秘密を伏せた最初の 1 行だけを書き、
+判断と、確かめのサイクルが利用の記録を AI に突き合わせさせた 1 回（`verify_usage`。#6966）は `end` の 1 行だけを書く。`ndf run` と `ndf verify` の中の工程は書かない（`ndf run` の工程はその記録が持つ）。文は秘密を伏せた最初の 1 行だけを書き、
 人の要望の文と Issue の本文は書かない。起動の耐久ステップが落ちて流し直されると、同じ起動の行が 2 つになることがある。
 履歴を書けなくても計画は止めない。
 """
@@ -37,7 +37,9 @@ FOLDER = "history"
 SETTING = "queue.history_days"
 KEEP = "queue.history"
 # 処理の種類のうち、計画の側に起動の種類の語が無いもの（ほかは起動の種類の語をそのまま使う）
-JUDGE, RUN, RELEASE = "judge", "run", "release"
+JUDGE, RUN, RELEASE, USAGE = "judge", "run", "release", "verify_usage"
+# 起動の行が無く、終わりの行で回数を数える処理
+END_ONLY = (JUDGE, USAGE)
 LAUNCH, END = "launch", "end"
 # 周の間に読んだ終わりを、履歴へ書くまで置くリポジトリの項目（計画の記録には残さない）
 ENDED = "history_ended"
@@ -114,7 +116,12 @@ def child_usage(body: Optional[Mapping[str, Any]]) -> dict[str, Any]:
 
 def note_end(entry: dict[str, Any], kind: str, name: Optional[str], error: Optional[str], usage: Optional[Mapping[str, Any]]) -> None:
     """周の読み取りが見つけた子の終わりを、`write_ended` が書くまでリポジトリの項目に置く。"""
-    entry.setdefault(ENDED, []).append(Row(kind, END, name, error=error, usage=usage))
+    keep_ended(entry, Row(kind, END, name, error=error, usage=usage))
+
+
+def keep_ended(entry: dict[str, Any], row: Row) -> None:
+    """周の中で書く行 `row` を、`write_ended` が書くまでリポジトリの項目に置く（利用の記録の突き合わせ。#6966）。"""
+    entry.setdefault(ENDED, []).append(row)
 
 
 def write_ended(folder: Path, repo: str, entry: dict[str, Any]) -> None:

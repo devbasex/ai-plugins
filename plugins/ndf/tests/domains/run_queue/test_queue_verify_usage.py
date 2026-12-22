@@ -8,9 +8,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.domains.queue import plan, shape, verify_cycle, verify_results, verify_usage
+from ndf.domains.queue import history, plan, shape, verify_cycle, verify_results, verify_usage
 from ndf.domains.relay import queue_window, registry
 from ndf.domains.run import release_checks
+from ndf.domains.run.spend import Spend
 from ndf.domains.run import start_conditions as sc
 
 from .test_queue_plan import MAIN, _close, _quick_rest, _turn_with_wish  # noqa: F401 自動で使う fixture も持ち込む
@@ -24,6 +25,8 @@ QUEUE_PAUSED = "check: trial-session: 停止と再開でキューが中断にな
 FEELING = "human: 止まった感じが無いか"
 DECIDE = "decide: 作り物の方針を決める"
 SECRET_CWD = "/home/someone/secret-project"
+# 突き合わせの AI の 1 回の使用量（作り物）
+SPENT = Spend(usd=0.25)
 
 
 def _summary(*rows: str) -> str:
@@ -88,13 +91,14 @@ class UsageWorld(Verifying):
 
     def match_usage(
         self, main: str, rows: Sequence[Mapping[str, Any]], records: Sequence[verify_usage.Record]
-    ) -> dict[str, dict[str, Any]]:
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         self.matched.append(([str(r["text"]) for r in rows], [r.text for r in records]))
         if self.fail_ai:
             raise RuntimeError("AI が失敗した")
-        return {
+        answers = {
             rid: dict(self.usage_answers[r["text"]]) for rid, r in verify_usage.row_ids(rows).items() if r["text"] in self.usage_answers
         }
+        return answers, SPENT.fields()
 
     def apply_usage(self, main: str, row: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
         return verify_results.apply_result(self.issues, row, settled, verify_usage.usage_context(CONTEXT, str(settled["by"])))
@@ -224,7 +228,7 @@ def test_件数の上限を超えた記録は次の周に読む(tmp_path: Path) 
     assert [r.at for r in rest] == ["2026-12-21T03:00:06+00:00"]
 
 
-def test_計画の履歴は自分のリポジトリの行だけを読み_周ごとの判断は数えない(tmp_path: Path) -> None:
+def test_計画の履歴は自分のリポジトリの行だけを読み_周ごとの判断と突き合わせ自身の行は数えない(tmp_path: Path) -> None:
     folder = queue_window.folder_of(tmp_path) / "history"
     folder.mkdir(parents=True)
     rows = [
@@ -239,6 +243,15 @@ def test_計画の履歴は自分のリポジトリの行だけを読み_周ご�
             "ok": True,
         },
         {"at": "2026-12-21T04:00:02+00:00", "version": "12.4.36", "repo": MAIN, "kind": "judge", "event": "end", "name": None, "ok": True},
+        {
+            "at": "2026-12-21T04:00:03+00:00",
+            "version": "12.4.36",
+            "repo": MAIN,
+            "kind": history.USAGE,
+            "event": "end",
+            "name": None,
+            "ok": True,
+        },
     ]
     (folder / "2026-12-21.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     got, _ = verify_usage.read_usage_records(tmp_path, MAIN, None, 10)
@@ -277,8 +290,9 @@ class TurnWorld(Verifying):
     def usage_records(self, main: str, positions: Optional[Mapping[str, int]]) -> tuple[list[verify_usage.Record], dict[str, int]]:
         return [verify_usage.Record("2026-12-21T03:00:05+00:00", "引継ぎ", "relay:w1", 0)], {"relay:w1": 10}
 
-    def match_usage(self, main: str, rows: Sequence[Mapping[str, Any]], records: Any) -> dict[str, dict[str, Any]]:
-        return {rid: _said(verify_usage.MET, ["E1"]) for rid, r in verify_usage.row_ids(rows).items() if r["text"] == self.checked}
+    def match_usage(self, main: str, rows: Sequence[Mapping[str, Any]], records: Any) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        answers = {rid: _said(verify_usage.MET, ["E1"]) for rid, r in verify_usage.row_ids(rows).items() if r["text"] == self.checked}
+        return answers, SPENT.fields()
 
     def apply_usage(self, main: str, row: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
         self.calls.append(("apply_usage", row["issue"], row["text"]))
@@ -291,6 +305,40 @@ def test_利用の記録で済んだ行は_同じ周の確かめの_Issue_に並
     plan.turn(tmp_path, world, [MAIN])
     assert world.of("apply_usage") == [("apply_usage", 101, CONTINUES)]
     assert [c[2] for c in world.of("file_verify")] == [(102,)]  # 101 の行は確かめに行かない
+
+
+def _usage_history(folder: Path) -> list[dict[str, Any]]:
+    """計画の履歴のうち、利用の記録の突き合わせの行。"""
+    lines = [json.loads(line) for path in sorted((folder / history.FOLDER).glob("*.jsonl")) for line in path.read_text().splitlines()]
+    return [r for r in lines if r["kind"] == history.USAGE]
+
+
+def test_周で_AI_に突き合わせさせた_1_回は_回答の内訳と使用量を添えて計画の履歴に残る(tmp_path: Path) -> None:
+    world = TurnWorld(CONTINUES)
+    world.waiting = {101: {"updated_at": "t1", "body": _body(CONTINUES)}, 102: {"updated_at": "t1", "body": _body(RESTART)}}
+    plan.turn(tmp_path, world, [MAIN])
+    [row] = _usage_history(tmp_path)
+    assert (row["repo"], row["event"], row["ok"], row["usage"]["usd"]) == (MAIN, history.END, True, SPENT.usd)
+    assert row["reason"] == "行 2・記録 1・満たす 1・通らなかった 0・足りない 0・対象外 0・書いた 1"
+
+
+def test_突き合わせの_AI_が失敗した周も_失敗として計画の履歴に残り_AI_を呼ばない周は残らない(tmp_path: Path) -> None:
+    _log(tmp_path, "w1", STOP_AND_RESUME[:1])
+    issues = Issues({101: _body(CONTINUES)})
+    world = UsageWorld(tmp_path, issues)
+    world.fail_ai = True
+    entry, got = _entry(issues.bodies)
+    _cycle(world, entry, got)
+    world.fail_ai = False
+    _cycle(world, entry, got)
+    _cycle(world, entry, got)  # 記録が増えていないので AI を呼ばない
+    history.write_ended(tmp_path, MAIN, entry)
+    rows = _usage_history(tmp_path)
+    assert [(r["ok"], r["reason"]) for r in rows] == [
+        (False, "行 1・記録 1・満たす 0・通らなかった 0・足りない 0・対象外 0・書いた 0"),
+        (True, "行 1・記録 1・満たす 0・通らなかった 0・足りない 0・対象外 0・書いた 0"),
+    ]
+    assert "AI が失敗した" in rows[0]["error"]
 
 
 def test_人が_ndf_verify_usage_を打つと_巡回と同じ関数で条件待ちの_Issue_を読んで拾う(tmp_path: Path) -> None:

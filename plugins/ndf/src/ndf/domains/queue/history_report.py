@@ -1,6 +1,6 @@
 """計画の履歴（`history`）と `ndf run` の記録から、NDF のバージョンと処理の種類ごとの回数・失敗・所要・使用量を出す（`ndf supervisor --report`。#6642）。
 
-- 回数は、判断なら終わりの行、ほかの処理なら起動の行を数える。所要は終わりの行の秒で、起動に失敗した行も失敗に数える
+- 回数は、判断と利用の記録の突き合わせなら終わりの行、ほかの処理なら起動の行を数える。所要は終わりの行の秒で、起動に失敗した行も失敗に数える
 - `ndf run` の工程は種類 `run.<工程>` で数える。記録は流し直すたびに前の回の工程を引き継ぐので、Issue・工程・始まりの時刻が同じものを 1 回と数える。
   終わっていない工程と、することが無くて省いた工程は数えない。人の承認を待って止まった工程は失敗に数えない
 - 工程ごとの使用量を残していない記録（この集計より前のバージョンが書いた分）は、Issue の合計との差を種類 `run.unsplit`（回数 0）に出す
@@ -41,7 +41,7 @@ def plan_parts(rows: Iterable[Mapping[str, Any]]) -> list[Done]:
             r["at"],
             r["version"],
             r["kind"],
-            r["event"] == (history.END if r["kind"] == history.JUDGE else history.LAUNCH),
+            r["event"] == (history.END if r["kind"] in history.END_ONLY else history.LAUNCH),
             not r["ok"],
             r["seconds"] if r["event"] == history.END else None,
             r["usage"],

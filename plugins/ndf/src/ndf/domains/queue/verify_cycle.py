@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
@@ -52,7 +53,8 @@ from ndf.domains.queue import (
     verify_usage,
 )
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
-from ndf.domains.run import release_checks, remeasure
+from ndf.domains.run import ai, release_checks, remeasure
+from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -143,13 +145,17 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     if not records:
         got["usage_at"] = read_to
         return []
+    clock = time.monotonic()
     try:
-        answers = world.match_usage(main, rows, records)
+        answers, usage = world.match_usage(main, rows, records)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI の失敗は、次の周で同じ記録を渡し直す
         _warn(main, "利用の記録と突き合わせられない", exc)
+        used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
+        _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), {}, 0), f"{type(exc).__name__}: {exc}", used.fields())
         return []
     ids = verify_usage.evidence_ids(records)
-    written = []
+    written: list[dict[str, Any]] = []
+    error = None
     for rid, row in verify_usage.row_ids(rows).items():
         settled = verify_usage.settle_match(row, answers[rid], ids) if rid in answers else None
         if settled is None:
@@ -158,14 +164,22 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
             written.append({"issue": row["issue"], "text": row["text"], **world.apply_usage(main, row, settled)})
         except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ位置を進めず、次の周で書き直す（同じ結果を 2 回書いても 1 回と同じ）
             _warn(main, f"#{row['issue']} に利用の記録の確かめを書けない", exc)
-            filed.note_filed(entry, [w.get("filed") for w in written])
-            return written
+            error = f"#{row['issue']} に書けない: {type(exc).__name__}: {exc}"
+            break
+    _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), answers, len(written)), error, usage)
     filed.note_filed(entry, [w.get("filed") for w in written])  # 通らなかった行の不具合も範囲へ入れる（#6683）
+    if error is not None:
+        return written
     done = {(w["issue"], w["text"]) for w in written if w["checked"]}
     _mark_met(entry, done)
     _drop_from_runs(world, main, got, done)
     got["usage_at"] = read_to
     return written
+
+
+def _note_usage(entry: dict[str, Any], clock: float, reason: str, error: Optional[str], usage: Mapping[str, Any]) -> None:
+    """AI に突き合わせさせた 1 回を、内訳と使用量を添えて計画の履歴に残す（周の終わりに `history.write_ended` が書く。#6966）。"""
+    history.keep_ended(entry, history.Row(history.USAGE, history.END, None, time.monotonic() - clock, reason, error, usage))
 
 
 def usage_once(world: World, main: str) -> list[dict[str, Any]]:
