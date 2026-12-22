@@ -818,7 +818,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     answers.recheck(world, main, entry)
     _read_slots(world, main, entry)
     with _keep_previous("開いている PR を読めない"):  # 上限に達したら新しい Issue を始めない（#6979）
-        entry[open_pulls.KEY] = world.open_pulls(main)
+        stopped = [s["issue"] for s in entry["stuck"] if s.get("state") == halt.USER_STOP]
+        # 人が止めた実行と着手の条件を待つ Issue の PR は数えない（#6999）
+        entry[open_pulls.KEY] = open_pulls.sort_out(world.open_pulls(main), entry["running"], stopped, waiting_issues(entry))
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

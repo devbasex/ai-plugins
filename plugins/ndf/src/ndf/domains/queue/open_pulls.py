@@ -8,6 +8,9 @@
 - CI・マージ・衝突の解消を待つものを含む
 - 人の承認だけを待つ PR（`ndf run` が下書きにしたマーカーのラベル `ndf: drafted` のある下書き。#6300・#6361）は数えない。
   数えると、承認が遅れたときに開発全体が止まる
+- 自分からはマージへ進まない PR も数えない（#6999）: Issue が閉じている PR・人が `ndf run --stop` で止めた実行の PR・
+  着手の条件を待つ Issue の PR。数えなかった PR は理由と一緒に `skipped` に残し、`ndf supervisor --status` に出す。
+  流し直して動き出した実行（`running`）の PR は、また数える
 
 上限の間も、空いたスロットは衝突の解消と CI の失敗の直しに先に渡し（`starts.GIVE_SLOT`）、デフォルトブランチを直す Issue と
 人が急ぎと指定した Issue（`merge-first`）は始める（`starts.plan_starts`）。
@@ -21,8 +24,12 @@ from typing import Any, Optional
 
 from ndf.domains.run.issues import DRAFTED_LABEL
 
-# リポジトリの設定（`queue`）のキーと、計画のリポジトリの項目（`{"limit": 上限, "pulls": [{"pr", "issue"}]}`。まだ読めていなければ None）
+# リポジトリの設定（`queue`）のキーと、計画のリポジトリの項目
+# （`{"limit": 上限, "pulls": [{"pr", "issue"}], "skipped": [{"pr", "issue", "why"}]}`。まだ読めていなければ None）
 KEY = "open_pulls"
+# 数えなかった理由（#6999）: Issue が閉じている・人が `ndf run --stop` で止めた・着手の条件を待つ
+CLOSED, STOPPED, WAITING = "closed", "stopped", "waiting"
+WHYS = {CLOSED: "Issue が閉じている", STOPPED: "人が ndf run --stop で止めた", WAITING: "着手の条件を待つ"}
 # `ndf run` の作業ブランチ（`steps.prepare`）
 _BRANCH = re.compile(r"^run/(\d+)$")
 
@@ -48,8 +55,30 @@ class OpenPullsOps:
     def open_pulls(self: Any, main: str) -> dict[str, Any]:
         """`ndf run` が作った開いている PR（ほかのマシンのものを含む）と、リポジトリの設定の上限（計画の項目 `KEY` の形）。"""
         hub = self._hub(main)
-        rows = hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"})
-        return {"limit": int(self.limits(main)[KEY]), "pulls": run_pulls(rows, hub.repo)}
+        pulls = run_pulls(hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}), hub.repo)
+        facts = self.issue_facts(main, sorted({p["issue"] for p in pulls})) if pulls else []
+        closed = {f["issue"] for f in facts if f.get("closed")}
+        return {
+            "limit": int(self.limits(main)[KEY]),
+            "pulls": [p for p in pulls if p["issue"] not in closed],
+            "skipped": [{**p, "why": CLOSED} for p in pulls if p["issue"] in closed],
+        }
+
+
+def sort_out(found: Mapping[str, Any], running: Iterable[int], stopped: Iterable[int], waiting: Iterable[int]) -> dict[str, Any]:
+    """読んだ開いている PR `found` を、上限に数えるものと数えないもの（`skipped`）へ分ける（#6999）。人が止めた Issue `stopped` と
+    着手の条件を待つ Issue `waiting` の PR は数えない。流している `running` の PR は数える。閉じた Issue の PR は読んだときに `skipped` へ入っている。
+    毎周、読み直した PR を計画の今の状態で分けるので、止まりから流し直した実行の PR はまた数える。"""
+    moving, whys = set(running), {**{n: WAITING for n in waiting}, **{n: STOPPED for n in stopped}}
+    skipped = list(found["skipped"])
+    pulls = []
+    for pull in found["pulls"]:
+        why = None if pull["issue"] in moving else whys.get(pull["issue"])
+        if why is None:
+            pulls.append(pull)
+        else:
+            skipped.append({**pull, "why": why})
+    return {**found, "pulls": sorted(pulls, key=lambda p: p["pr"]), "skipped": sorted(skipped, key=lambda p: p["pr"])}
 
 
 def room(entry: Mapping[str, Any]) -> Optional[int]:

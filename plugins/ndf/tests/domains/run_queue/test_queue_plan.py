@@ -55,7 +55,7 @@ class Fake:
         self.setup: Optional[bool] = False  # デフォルトブランチの落ちたジョブを準備のステップだけの失敗として流し直すか（#6660）
         self.settled = True  # デフォルトブランチのチェックがすべて終わったか
         self.low_disk: Optional[str] = None  # ディスクの空きの不足の理由（#6751）
-        self.open_prs: dict[str, Any] = {"limit": 6, "pulls": []}  # ndf run が作った開いている PR と上限（#6979）
+        self.open_prs: dict[str, Any] = {"limit": 6, "pulls": [], "skipped": []}  # ndf run が作った開いている PR と上限（#6979）
         self.kept_trees: Optional[list[dict[str, Any]]] = None  # 片付けで消せなかった作業場所（#6751）
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
