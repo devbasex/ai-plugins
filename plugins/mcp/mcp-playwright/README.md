@@ -94,32 +94,34 @@ mcp__plugin_playwright__browser_snapshot()
   "mcpServers": {
     "playwright": {
       "type": "stdio",
-      "command": "npx",
+      "command": "node",
       "args": [
-        "-y",
-        "@playwright/mcp@latest",
-        "--browser",
-        "chromium",
-        "--isolated",
-        "--no-sandbox"
+        "-e",
+        "const{spawn}=require('child_process'),path=require('path'),os=require('os');process.env.PLAYWRIGHT_BROWSERS_PATH=process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),'.cache','ms-playwright');const c=spawn('npx',['-y','@playwright/mcp@latest','--browser','chromium','--isolated','--no-sandbox'],{stdio:'inherit',shell:process.platform==='win32'});for(const s of['SIGINT','SIGTERM'])process.on(s,()=>c.kill(s));c.on('exit',(code)=>process.exit(code===null?1:code));"
       ],
-      "env": {
-        "PLAYWRIGHT_BROWSERS_PATH": "${HOME}/.cache/ms-playwright"
-      }
+      "env_vars": [
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ],
+      "envFile": "${workspaceFolder}/.env"
     }
   }
 }
 ```
 
+MCPサーバーは `node -e` の小さな起動処理から `npx @playwright/mcp` を起動します。起動処理は、環境変数 `PLAYWRIGHT_BROWSERS_PATH` があればそれを、無ければ `~/.cache/ms-playwright` をブラウザの置き場としてMCPサーバーへ渡します。SessionStart フックがChromiumを入れる場所と同じです。
+
 ### ブラウザキャッシュパス
 
 デフォルトでは、Chromiumブラウザは `~/.cache/ms-playwright` にインストールされます。
 
-別の場所を使用したい場合は、環境変数を設定してください：
+別の場所を使用したい場合は、Claude Code・Codex を起動する前に環境変数を設定してください。フックがChromiumを入れる場所と、MCPサーバーがブラウザを探す場所の両方がこの値になります：
 
 ```bash
 export PLAYWRIGHT_BROWSERS_PATH=/path/to/custom/location
+claude   # Codex なら codex
 ```
+
+`.mcp.json` の値の中の `${...}` は、Codex では展開されず、Claude Code では既定値の中の `${HOME}` が展開されません。そのため置き場は `env` に書かず、起動処理が決めます。Codex はMCPサーバーへ環境変数を引き継がないので、`env_vars` で `PLAYWRIGHT_BROWSERS_PATH` だけを渡しています。
 
 ## トラブルシューティング
 

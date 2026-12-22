@@ -2,18 +2,14 @@
   "mcpServers": {
     "playwright": {
       "type": "stdio",
-      "command": "npx",
+      "command": "node",
       "args": [
-        "-y",
-        "@playwright/mcp@latest",
-        "--browser",
-        "chromium",
-        "--isolated",
-        "--no-sandbox"
+        "-e",
+        "const{spawn}=require('child_process'),path=require('path'),os=require('os');process.env.PLAYWRIGHT_BROWSERS_PATH=process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),'.cache','ms-playwright');const c=spawn('npx',['-y','@playwright/mcp@latest','--browser','chromium','--isolated','--no-sandbox'],{stdio:'inherit',shell:process.platform==='win32'});for(const s of['SIGINT','SIGTERM'])process.on(s,()=>c.kill(s));c.on('exit',(code)=>process.exit(code===null?1:code));"
       ],
-      "env": {
-        "PLAYWRIGHT_BROWSERS_PATH": "${HOME}/.cache/ms-playwright"
-      },
+      "env_vars": [
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ],
       "envFile": "${workspaceFolder}/.env"
     }
   }
