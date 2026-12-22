@@ -54,9 +54,6 @@ PUBLIC = ("instance_id", "repo", "base_commit", "created_at", "problem_statement
 HARNESS = "https://github.com/microsoft/SWE-bench-Live"
 HARNESS_COMMIT = "f04ca5c17493fea076b3ae0eee7d21916c074bda"
 PATCH_REJECTED = "PATCH FAILED TO APPLY CLEANLY"  # 公式の採点が、当たらない差分で出す文
-REMOVE_IMAGE = (
-    "import sys; from evaluation.evaluation import get_default_image_name as n, remove_docker_image as r; r(n(sys.argv[1], 'linux'))"
-)
 
 # `grade` を GitHub Actions で流すリポジトリとワークフロー（#6885）
 GRADE_REPO = "devbasex/ai-plugins"
@@ -408,22 +405,32 @@ class Harness(NamedTuple):
         )  # fmt: skip
         got = verdict(instance_id, official_results(out / "results.json"), done.stdout)
         print(f"{instance_id} {label}: 採点に {time.monotonic() - start:.0f} 秒", file=sys.stderr, flush=True)
-        if patch is None and got != "resolved":
-            self.remove_image(instance_id)  # この問題の採点は続かない。ディスクを空けて、結果の行を書けるようにする
-        if got == "harness_error":
+        if got == "harness_error":  # イメージを消す前に出す。ディスクが尽きたなら、どの段で尽きたかを空きと出力の末尾で見る
             free = shutil.disk_usage(self.folder).free / 2**30
             print(
                 f"{instance_id} {label}: 採点の環境の誤り（ディスクの空き {free:.1f} GB）\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}",
-                file=sys.stderr,
-            )
-        elif patch is None and got == "tests_failed":
+                file=sys.stderr, flush=True,
+            )  # fmt: skip
+        if patch is None and got != "resolved":
+            self.remove_image(instance_id)  # この問題の採点は続かない。ディスクを空けて、結果の行を書けるようにする
+        if patch is None and got == "tests_failed":
             report = json.loads((out / instance_id / "report.json").read_text(encoding="utf-8"))
             print(f"{instance_id}: 正解の差分がこのマシンで通らない（{tally(report)}）", file=sys.stderr)
         return got
 
     def remove_image(self, instance_id: str) -> None:
-        """公式の採点の評価のイメージを、採点の道具の消し方で消す（`--remove-image` と同じ）。"""
-        run(str(self.folder / "venv" / "bin" / "python"), "-c", REMOVE_IMAGE, instance_id, cwd=self.folder / "harness")
+        """公式の採点の評価のイメージを消す（`--remove-image` と同じ）。
+
+        ディスクが尽きると Python は一時ディレクトリを作れず起動の途中で落ちるので、一時ファイルの要らない docker のコマンドで消す。
+        消せなくても、結果の行を書くために先へ進む（公式の採点の消し方も、失敗を出して進む）。"""
+        done = subprocess.run(["docker", "image", "rm", "-f", image_name(instance_id)], capture_output=True, text=True, errors="replace")
+        if done.returncode != 0:
+            print(f"{instance_id}: 評価のイメージを消せなかった（終了コード {done.returncode}）: {done.stderr[-1500:]}", file=sys.stderr)
+
+
+def image_name(instance_id: str) -> str:
+    """公式の採点の評価のイメージの名前（`HARNESS_COMMIT` の `evaluation.evaluation.get_default_image_name` の linux と同じ）。"""
+    return "starryzhang/sweb.eval.x86_64." + instance_id.replace("__", "_1776_").lower()
 
 
 def official_results(path: Path) -> dict[str, Any]:
