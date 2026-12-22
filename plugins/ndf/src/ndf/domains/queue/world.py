@@ -925,6 +925,10 @@ class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_w
         context = verify_usage.usage_context(self._verify_context(), str(settled["by"]))
         return verify_results.apply_result(self._issues(main), row, settled, context)
 
+    def copy_verified(self, main: str, run: Mapping[str, Any], row: Mapping[str, Any], moved: Mapping[str, Any]) -> dict[str, Any]:
+        """確かめの Issue `run` が移る前の行に書いた結果 `moved` を、移った先の行 `row` へ写す（`verify_results.copy_result`。#6961）。"""
+        return verify_results.copy_result(self._issues(main), run, row, moved, self._verify_context())
+
     def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]], busy: Collection[int] = ()) -> int:
         """環境 `environment` の確かめの Issue を起票し、番号を返す（`verify_results.file_verify`。#6643・#6923）。"""
         return verify_results.file_verify(self._issues(main), environment, rows, self._verify_context()["since"], busy)

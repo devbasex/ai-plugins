@@ -20,6 +20,7 @@ AI が確かめられない行の仕分け（`verify_plan` の 5 つ）も、こ
 `## 着手の条件` の `count:` が全部成り立てば閉じ、`## 期待と違ったことを見る行` の `count:` が 1 つでも成り立てば不具合を起票する（`watch_verdict`）。
 手段が足りない行をまとめた Issue の `## 手段を待つ行` からは、元の Issue が閉じた行と済んだ行を外し、待つ行が無くなれば閉じる（`prune_lacking`。#6572）。
 2 つの計画が同じ環境の Issue を同時に起票しても、起票の後と掃除のたびに番号の最も小さい 1 件へ待つ行を移して、ほかを閉じる（`merge_lacking`。#6831）。
+確かめている間に行が次のバージョンの確認のまとめ へ移ったら、移る前の行に書いた結果を移った先の行へ写す（`copy_result`。#6961）。
 """
 
 from __future__ import annotations
@@ -253,6 +254,16 @@ def write_answers(
         answer = by_text[row["text"]] if row["text"] in by_text else unverified_answer(row["text"], "AI の回答にこの行が無い")
         out.append(apply_result(issues, row, judged(answer, exists), context))
     return out
+
+
+def copy_result(
+    issues: Issues, run: Mapping[str, Any], row: Mapping[str, Any], moved: Mapping[str, Any], context: Mapping[str, Any]
+) -> dict[str, Any]:
+    """確かめの Issue `run`（`issue`・`environment`）が移る前の行（`moved` の `issue`・`result`）に書いた結果を、移った先の行 `row` へ
+    写す（#6961）。見たものは移る前の行の結果にあるので、写したことだけを書く。`context` は `at`・`version`・`since`。"""
+    said = f"確かめの Issue #{run['issue']} が #{moved['issue']} の行で確かめた結果を写した"
+    answer = {"row": row["text"], "result": moved["result"], "evidence": said, "shots": [], "reason": said, "watch": []}
+    return apply_result(issues, row, answer, {**context, "environment": run["environment"], "verify_issue": run["issue"]})
 
 
 def unverified_answer(text: str, reason: str) -> dict[str, Any]:

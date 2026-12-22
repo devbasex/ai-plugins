@@ -10,6 +10,8 @@
    AI が確かめられない行は、仕分けごとに元の Issue へ書く（`verify_results.apply_sort`）
 3. 確かめられる行を環境ごとにまとめ、確かめの Issue（ラベル `ndf: verify`）を起票する。まだ流していない同じ環境の確かめの Issue があれば、そこへ足す。
    起票は開いている同じ題の Issue のうち計画の記録に無いものだけを使い回し（本文の行を書き直す。#6923）、計画に残る閉じた確かめの Issue は、起票の前に計画とキューから外す（#6643）。
+   確かめの Issue に入れた行が次のバージョンの確認のまとめ へ移ったら（同じ文の行が別の Issue に現れ、元の行が無くなった）、起票し直さずに
+   その確かめの Issue の行を移った先へ付け替え、移る前の行に書いた結果は移った先の行へ写す（#6961）。
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）。
    流すのを待つ確かめの Issue はキューの後ろに入れ、通常の Issue との並びが目安（3 : 2）からかたよったら並べ直す（`queue_order`。#6624）
 4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
@@ -117,6 +119,7 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
         # 日が来ていない行は待たせる（#6713）
         rows = remeasure.due_rows(verify_plan.checkable_rows(entry[WAITS]), _cycle_time().date())
         _drop_closed(world, main, entry, got)
+        _follow_moves(world, main, got, rows)
         _sort_new(world, main, entry, got, rows)
         _file_runs(world, main, got, rows)
         _read_watches(world, main, entry, got)
@@ -260,12 +263,74 @@ def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[
                 kept.append(run)
             continue
         filed.note_filed(entry, [row.get("filed") for row in ended["results"]])  # 前のバージョンの結果の行は起票を持たない
-        for row in ended["results"]:
+        copied = _copy_moved(world, main, run, ended["results"])
+        filed.note_filed(entry, [row.get("filed") for row in copied])
+        _mark_met(entry, {(row["issue"], row["text"]) for row in copied if row["checked"]})  # 写して済んだ行を、この周に起票し直さない
+        for row in [*ended["results"], *copied]:  # 写した行も、`verify.retry` の秒が過ぎるまで集め直さない
             if row["result"] in (verify_results.UNVERIFIED, verify_results.FAILED):
                 got["tried"][verify_plan.line_key(row)] = _cycle_time().isoformat(timespec="seconds")
         if ended["state"] == verify_steps.WAITING:
             kept.append({**run, "state": WAITING, "retry_at": ended["retry_at"]})
     got["runs"] = kept
+
+
+def _moved_rows(rows: Sequence[dict[str, Any]], by_text: Mapping[str, Mapping[str, Any]], current: set[str]) -> list[dict[str, Any]]:
+    """確かめの Issue の行 `rows` のうち、元の行が今の行 `current` に無く、同じ文の行が別の Issue にある（`by_text`）ものを、移った先の
+    Issue へ付け替えた行。移った行が無ければ `rows` のまま。"""
+    out = []
+    for row in rows:
+        moved = by_text.get(_same_text(row))
+        gone = verify_plan.line_key(row) not in current
+        out.append({**row, "issue": moved["issue"]} if gone and moved is not None and moved["issue"] != row["issue"] else row)
+    return out
+
+
+def _same_text(row: Mapping[str, Any]) -> str:
+    return " ".join(str(row["text"]).split())
+
+
+def _follow_moves(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
+    """確かめの Issue に入れた行が次のバージョンの確認のまとめ へ移ったら、新しく起票せずに行を移った先へ付け替える（#6961）。仕分けと
+    試した時刻も移った先の行へ引き継ぐ（AI で仕分け直さない）。確かめの Issue の本文の行も書き換え、次の回の `ndf verify` は移った先へ
+    結果を書く。書き換えられなくても、移る前の行に書いた結果は終わったときに写す（`_copy_moved`）。"""
+    current = {verify_plan.line_key(r) for r in rows}
+    taken = _in_runs(got)
+    by_text = {_same_text(r): r for r in rows if verify_plan.line_key(r) not in taken}
+    for run in got["runs"]:
+        moved = _moved_rows(run["rows"], by_text, current)
+        if moved == run["rows"]:
+            continue
+        _carry_keys(got, run["rows"], moved)
+        run["rows"] = moved
+        try:
+            world.extend_verify(main, run["issue"], run["environment"], moved)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 書き換えられなければ、終わったときに結果を写す
+            _warn(main, f"確かめの Issue #{run['issue']} の移った行を書き換えられない", exc)
+
+
+def _carry_keys(got: dict[str, Any], rows: Sequence[Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> None:
+    """移る前の行 `rows` の仕分けと試した時刻を、移った先の行 `moved`（同じ並び）へ引き継ぐ。"""
+    keys = {verify_plan.line_key(old): verify_plan.line_key(new) for old, new in zip(rows, moved)}
+    for kept in (got["sorts"], got["tried"]):
+        for old, new in keys.items():
+            if old != new and old in kept:
+                kept[new] = kept.pop(old)
+
+
+def _copy_moved(world: World, main: str, run: Mapping[str, Any], results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """`ndf verify` が移る前の行に書いた結果 `results` を、確かめの Issue `run` の移った先の行へ写し、写した結果を返す（#6961）。"""
+    rows = {_same_text(r): r for r in run["rows"]}
+    copied = []
+    for result in results:
+        row = rows.get(_same_text(result))
+        if row is None or row["issue"] == result["issue"]:
+            continue
+        try:
+            got = world.copy_verified(main, run, row, result)
+            copied.append({"issue": row["issue"], "text": row["text"], **got})
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 写せなければ移った先の行は残り、次の確かめで確かめ直す
+            _warn(main, f"#{row['issue']} へ確かめの結果を写せない", exc)
+    return copied
 
 
 def _drop_closed(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
