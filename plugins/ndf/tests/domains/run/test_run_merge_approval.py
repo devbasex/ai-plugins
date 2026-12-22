@@ -65,6 +65,27 @@ def test_承認の後に作業ブランチへコミットが足されるとマ�
     assert (data["status"], outside.heads) == ("done", [data["merge_approved_head"]])
 
 
+def test_承認を待つ間に別の場所から_PR_へ足されても_回答なしの走り直しは新しい先頭の材料で質問し_マージしない(
+    repo: Path, tmp_path: Path
+) -> None:
+    """作業場所は PR の先頭より古い。早送りしないと、古い先頭の材料のまま問い続ける（#6590）。"""
+    outside = _light(repo, "early")
+    data = run_with_mode(repo, outside)
+    shown, other = data["approval"]["head"], tmp_path / "other"
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
+    git(other, "switch", data["branch"])
+    (other / "b.txt").write_text("足した\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-m", "PR へ足す")
+    git(other, "push")
+    moved = git(other, "rev-parse", "HEAD").strip()
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["approval"]["head"]) == ("waiting", "approve_merge", moved)
+    assert moved != shown and data["approvals"] == [] and "merge" not in outside.calls
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], outside.heads) == ("done", [moved])
+
+
 def _push_base(tmp_path: Path, name: str, text: str) -> None:
     """承認を待つ間に、マージ先が進む。"""
     other = tmp_path / "other"

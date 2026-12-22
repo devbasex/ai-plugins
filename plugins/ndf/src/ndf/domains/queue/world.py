@@ -40,14 +40,14 @@ from pathlib import Path
 from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts, identity, process_group
-from ndf.adapters import ci, git, github, github_actions, github_queue
+from ndf.adapters import git, github, github_actions, github_queue
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.ask import window
-from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
+    approval_world,
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, holds,
     judge_materials, ndf_bug, open_list, open_pulls, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage,
@@ -176,7 +176,12 @@ def _started_name(key: int) -> str:
 
 
 class World(
-    debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_world.ReleaseAskOps, open_pulls.OpenPullsOps, slot_world.SlotOps
+    approval_world.ApprovalOps,
+    debt_world.DebtPatrolOps,
+    doc_split_world.DocSplitOps,
+    release_ask_world.ReleaseAskOps,
+    open_pulls.OpenPullsOps,
+    slot_world.SlotOps,
 ):
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
@@ -723,24 +728,6 @@ class World(
     def approval(self, main: str, number: int) -> dict[str, Any]:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""
         return next((dict(row["approval"]) for row in self._rows(main, [number]) if "approval" in row), {})
-
-    def approval_unready(self, main: str, material: Mapping[str, Any]) -> Optional[str]:
-        """承認をまだ問わない理由: PR の今の先頭が材料の先頭（`head`）と違う・マージ先と衝突している・必須のチェックが通っていない。
-        揃っていれば None。PR は材料の `pr`（版上げ）か `pulls` の先頭（Issue）の URL（#6399）。"""
-        urls = [material[k] for k in ("pr",) if k in material] or [*(material["pulls"] if "pulls" in material else [])]
-        shown = material.get("head")
-        if not urls or shown is None:
-            return "承認の材料に PR か先頭が無い"
-        url = urls[0]
-        hub = self._hub(main)
-        pull = hub.pull(int(str(url).rsplit("/", 1)[1]))
-        if pull.head_sha != shown:
-            return f"PR の今の先頭 {pull.head_sha[:12]} は材料の先頭 {str(shown)[:12]} と違う"
-        if pull.mergeable is False:
-            return "PR がマージ先と衝突している"
-        required = measure_ci.required_contexts(hub.branch_rules(pull.base_ref))
-        verdict = ci.read(hub.check_runs(pull.head_sha), required, []).verdict
-        return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
 
     def settled_on_github(self, main: str, note: Mapping[str, Any]) -> bool:
         """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
