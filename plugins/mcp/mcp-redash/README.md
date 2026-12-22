@@ -40,12 +40,19 @@ codex plugin add mcp-redash@ai-plugins
 
 ## 環境変数
 
-プロジェクトの `.env` に設定してください。
+プロジェクトの `.env` に設定し、`.env` を読み込んだシェルから Claude Code（または Codex）を起動してください。
 
 ```bash
 REDASH_URL=https://redash.example.com
 REDASH_API_KEY=your-api-key
 ```
+
+```bash
+set -a; . ./.env; set +a
+claude
+```
+
+MCP サーバーへ値が届くのは、ランタイムを起動したシェルの環境変数だけです。ランタイムも MCP サーバーも `.env` を読みません。`.env` を書き換えたら、読み込み直してから起動し直してください。
 
 ## 使い方
 
@@ -80,7 +87,7 @@ REDASH_API_KEY=your-api-key
 | `/redash add <suffix>` | 任意 suffix の Redash MCP を project `.mcp.json` に追加 |
 | `/redash remove <suffix>` | 指定 suffix の Redash MCP を project `.mcp.json` から削除 |
 | `/redash list` | 有効な Redash MCP を一覧表示 |
-| `/redash status` | 設定状況の詳細確認（環境変数の未設定警告付き） |
+| `/redash status` | 設定状況の詳細確認（環境変数の未設定と、`.env` にだけあって届かない値を警告） |
 | `/redash-guide` | 使い方ガイドを表示 |
 
 ## suffix と環境変数の対応
@@ -136,7 +143,7 @@ plugins/mcp/mcp-redash/
 
 - `.env` ファイルがプロジェクトルートにあるか確認
 - 変数名が正しい形式か確認（`REDASH_{SUFFIX}_URL`）
-- `/redash status` で設定状況を確認
+- `/redash status` で設定状況を確認。「.env にありますが、環境変数に読み込まれていない」と出たら、`.env` を読み込んだシェルから起動し直す
 
 ### `/redash add` でエラーが出る
 
@@ -145,7 +152,7 @@ plugins/mcp/mcp-redash/
 
 ### suffix 付き MCP が動かない
 
-- 対応する環境変数が `.env` に設定されているか `/redash status` で確認
+- 対応する環境変数が設定され、起動したシェルへ読み込まれているか `/redash status` で確認（値は表示しない）
 - Redash の URL と API Key が正しいか確認
 
 ## 参考リンク

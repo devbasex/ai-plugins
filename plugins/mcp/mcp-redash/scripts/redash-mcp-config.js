@@ -261,7 +261,8 @@ function cmdAdd(suffix) {
   console.log(`  ${env.url}`);
   console.log(`  ${env.key}`);
   console.log('');
-  console.log('プロジェクトの .env に設定してください。');
+  console.log('プロジェクトの .env に設定し、.env を読み込んだシェルから起動し直してください。');
+  console.log('  例: set -a; . ./.env; set +a');
 }
 
 function cmdRemove(suffix) {
@@ -359,12 +360,39 @@ function cmdStatus() {
   }
 }
 
+// .env に値のある変数の名前だけを返す。値は返さない
+function dotenvNames() {
+  const dotenvPath = path.join(PROJECT_ROOT, '.env');
+  if (!fs.existsSync(dotenvPath)) {
+    return new Set();
+  }
+  const names = new Set();
+  for (const line of fs.readFileSync(dotenvPath, 'utf-8').split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (match && match[2].replace(/^(['"])(.*)\1\s*$/, '$2').trim() !== '') {
+      names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+// MCP サーバーへ値が届くのは、ランタイムを起動したシェルの環境変数だけである。
+// .env はランタイムもサーバーも読まないので、.env にだけある値は「届かない」と分けて伝える
 function printEnvWarnings(vars) {
   const missing = vars.filter((v) => !process.env[v]);
-  if (missing.length > 0) {
-    for (const v of missing) {
+  if (missing.length === 0) {
+    return;
+  }
+  const inDotenv = dotenvNames();
+  for (const v of missing) {
+    if (inDotenv.has(v)) {
+      console.log(`  ⚠ ${v} は .env にありますが、環境変数に読み込まれていないため MCP サーバーへ届きません`);
+    } else {
       console.log(`  ⚠ ${v} が未設定です`);
     }
+  }
+  if (missing.some((v) => inDotenv.has(v))) {
+    console.log('    .env を読み込んだシェルから起動し直してください（例: set -a; . ./.env; set +a）');
   }
 }
 

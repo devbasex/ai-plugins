@@ -22,7 +22,7 @@ allowed-tools:
 | `add <suffix>` | 任意 suffix の Redash MCP をプロジェクトの `.mcp.json` に追加する |
 | `remove <suffix>` | 指定 suffix の Redash MCP をプロジェクトの `.mcp.json` から削除する |
 | `list` | 現在有効な Redash MCP を一覧表示する |
-| `status` | 各 MCP が必要とする環境変数と、未設定の警告を表示する |
+| `status` | 各 MCP が必要とする環境変数と、未設定・`.env` にだけあって届かない値の警告を表示する |
 
 ## 実行方法
 

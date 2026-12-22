@@ -17,6 +17,12 @@ REDASH_URL=https://redash.example.com
 REDASH_API_KEY=your-api-key
 ```
 
+`.env` を読み込んだシェルから Claude Code（または Codex）を起動してください。ランタイムも MCP サーバーも `.env` を読まず、値が届くのは起動したシェルの環境変数だけです。
+
+```bash
+set -a; . ./.env; set +a
+```
+
 プラグインインストール後、`/mcp` に `redash` が自動的に表示されます。
 
 ## 複数環境の追加
@@ -32,7 +38,7 @@ dev / stg / prod など複数の Redash を使う場合:
 
 ### 2. 環境変数を設定
 
-`.env` に追加分の変数を設定します。
+`.env` に追加分の変数を設定し、`.env` を読み込み直してから起動し直します。
 
 ```bash
 # デフォルト
@@ -54,6 +60,8 @@ REDASH_STG_API_KEY=your-stg-api-key
 /redash list     # 有効な MCP 一覧
 /redash status   # 環境変数の設定状況
 ```
+
+`status` は値を表示しません。`.env` にだけあって環境変数に読み込まれていない値は、「未設定」と分けて「MCP サーバーへ届きません」と伝えます。
 
 ## suffix 命名ルール
 
