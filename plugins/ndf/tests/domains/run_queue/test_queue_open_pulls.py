@@ -11,7 +11,7 @@ from ndf.core.json_files import write_json
 from ndf.domains.queue import open_pulls, plan, shape, starts
 from ndf.domains.queue import world as world_mod
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import record
+from ndf.domains.run import halt, record
 
 from .test_queue_plan import MAIN, OTHER, Fake, _entry, answer
 from .test_queue_waits import _items
@@ -31,7 +31,7 @@ def _row(number: int, ref: str, repo: str = REPO, draft: bool = False, labels: t
 
 
 def _pulls(count: int, limit: int = 6) -> dict[str, Any]:
-    return {"limit": limit, "pulls": [{"pr": 100 + i, "issue": i} for i in range(count)]}
+    return {"limit": limit, "pulls": [{"pr": 100 + i, "issue": i} for i in range(count)], "skipped": []}
 
 
 def _starts(concurrency: int = 4, **repo: Any) -> list[tuple[str, int, str]]:
@@ -63,7 +63,51 @@ def test_外の口は_GitHub_の開いている_PR_とリポジトリの設定�
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: Hub())
     monkeypatch.setattr(world, "limits", lambda main: {"open_pulls": 3})
-    assert world.open_pulls(MAIN) == {"limit": 3, "pulls": [{"pr": 21, "issue": 7}]}
+    monkeypatch.setattr(world, "issue_facts", lambda main, numbers: [{"issue": n, "title": "t", "closed": False} for n in numbers])
+    assert world.open_pulls(MAIN) == {"limit": 3, "pulls": [{"pr": 21, "issue": 7}], "skipped": []}
+
+
+def test_閉じた_Issue_の_PR_は上限に数えず_理由と一緒に残す(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Hub:
+        repo = REPO
+
+        def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+            return [_row(21, "run/7"), _row(23, "run/9")]
+
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_hub", lambda main: Hub())
+    monkeypatch.setattr(world, "limits", lambda main: {"open_pulls": 3})
+    monkeypatch.setattr(world, "issue_facts", lambda main, numbers: [{"issue": n, "title": "t", "closed": n == 9} for n in numbers])
+    got = world.open_pulls(MAIN)
+    assert got["pulls"] == [{"pr": 21, "issue": 7}]
+    assert got["skipped"] == [{"pr": 23, "issue": 9, "why": open_pulls.CLOSED}]
+    assert open_pulls.room({open_pulls.KEY: got, "running": []}) == 2
+
+
+def _read(*issues: int, closed: tuple[int, ...] = ()) -> dict[str, Any]:
+    """読んだばかりの開いている PR（PR の番号は Issue の番号 + 100）。"""
+    found = {"limit": 6, "pulls": [{"pr": 100 + n, "issue": n} for n in issues if n not in closed]}
+    return {**found, "skipped": [{"pr": 100 + n, "issue": n, "why": open_pulls.CLOSED} for n in closed]}
+
+
+def test_人が止めた実行と着手の条件を待つ_Issue_の_PR_は数えず_流し直したらまた数える() -> None:
+    got = open_pulls.sort_out(_read(1, 2, 3, 4, closed=(4,)), running=[3], stopped=[1], waiting=[2])
+    assert got["pulls"] == [{"pr": 103, "issue": 3}]
+    assert [(p["issue"], p["why"]) for p in got["skipped"]] == [(1, "stopped"), (2, "waiting"), (4, "closed")]
+    again = open_pulls.sort_out(_read(1, 2, 3, 4, closed=(4,)), running=[3, 1], stopped=[], waiting=[2])  # 次の周: #1 を流し直した
+    assert again["pulls"] == [{"pr": 101, "issue": 1}, {"pr": 103, "issue": 3}]
+    assert [(p["issue"], p["why"]) for p in again["skipped"]] == [(2, "waiting"), (4, "closed")]
+
+
+def test_周は人が止めた実行の_PR_を上限に数えず_空いた分だけ新しい_Issue_を始める(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1, 2, 3]), answer()], concurrency=2)
+    plan.turn(tmp_path, world, [MAIN])
+    world.calls.clear()
+    world.states[2] = ("stopped_by_user", "run", halt.REASON)
+    world.open_prs = {"limit": 2, "pulls": [{"pr": 21, "issue": 1}, {"pr": 22, "issue": 2}], "skipped": []}
+    state = plan.turn(tmp_path, world)
+    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 3)]
+    assert state["repos"][MAIN]["open_pulls"]["skipped"] == [{"pr": 22, "issue": 2, "why": "stopped"}]
 
 
 def test_上限の既定は_6_件で_リポジトリの設定で変えられる(tmp_path: Path) -> None:
@@ -120,3 +164,11 @@ def test_status_は上限で始めていないことと数えた_PR_を出す(tm
     assert waits == {"#1": ["open_pulls"], "#2": ["slot"]}
     assert got["metrics"]["repos"][0]["open_pulls"] == _pulls(6)
     assert "上限 6 件に達した" in got["summary"] and "#105" in got["summary"]
+
+
+def test_status_は上限に数えなかった_PR_と理由を出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    found = open_pulls.sort_out(_read(1, 2, 4, closed=(4,)), running=[], stopped=[1], waiting=[2])
+    got = _items(tmp_path, monkeypatch, open_pulls=found)
+    assert got["metrics"]["repos"][0]["open_pulls"]["skipped"] == found["skipped"]
+    for pr, why in (("#101", "人が ndf run --stop で止めた"), ("#102", "着手の条件を待つ"), ("#104", "Issue が閉じている")):
+        assert pr in got["summary"] and why in got["summary"]

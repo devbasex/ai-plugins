@@ -23,7 +23,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。
 版上げの項目は、出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
-`metrics.repos` の `open_pulls` に出る（#6979）。"""
+`metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
 from __future__ import annotations
 
@@ -507,6 +507,17 @@ def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
     return said
 
 
+def _pulls_skipped_said(metrics: Mapping[str, Any]) -> list[str]:
+    """開いている PR の上限に数えなかった PR と理由（#6999）。"""
+    said = []
+    for row in metrics["repos"]:
+        found = row[open_pulls.KEY]
+        if found is not None and "skipped" in found and found["skipped"]:  # 前の形の計画には `skipped` が無い
+            listed = "・".join(f"#{p['pr']}（#{p['issue']}。{open_pulls.WHYS[p['why']]}）" for p in found["skipped"])
+            said.append(f"。{row['repo']} の開いている PR の上限に数えなかった PR: {listed}")
+    return said
+
+
 def _usage_said(metrics: Mapping[str, Any]) -> list[str]:
     """すべてのアカウントが上限なら、リセットまで始めないこと。"""
     usage = metrics["usage"]
@@ -533,7 +544,7 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
-_STATE_CLAUSES = (_outside_said, _pulls_full_said, _usage_said, _window_said, _newer_said)
+_STATE_CLAUSES = (_outside_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
 
 
 def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:
