@@ -21,12 +21,14 @@
 | --- | --- | --- | --- | --- |
 | 無い・続ける会話でない | どれでも | - | 新しく始める | 無い |
 | 続ける会話 | 続ける会話でない | - | 新しく始める | `setting` |
+| 続ける会話 | 続ける会話 | 前の会話が文脈の上限を超えて失敗した（`Prompt is too long`。#6917） | 新しく始める | `context` |
 | 続ける会話 | 続ける会話 | 終わりから時間が過ぎた | 新しく始める | `idle` |
 | 続ける会話 | 続ける会話 | 会話の記録を読めない | 新しく始める | `lost` |
 | 続ける会話 | 続ける会話 | 文脈の量が上限を超えた | 新しく始める | `context` |
 | 続ける会話 | 続ける会話 | どれにも当たらない | 続ける | 無い |
 
 続けようとした会話を起動したアカウントで読めなければ、呼び手が新しく始め、理由を `account` にする。
+続けた会話が文脈の上限を超えて失敗したら、呼び手が新しく始めてもう一度呼び、理由を `context` にする（#6917）。
 """
 
 from __future__ import annotations
@@ -160,16 +162,24 @@ class Carry(NamedTuple):
 
 
 def carry(
-    form: str, prior: Optional[Mapping[str, Any]], idle: float = 0.0, context: Optional[int] = None, bounds: tuple[float, int] = (0.0, 0)
+    form: str,
+    prior: Optional[Mapping[str, Any]],
+    idle: float = 0.0,
+    context: Optional[int] = None,
+    bounds: tuple[float, int] = (0.0, 0),
+    overflowed: bool = False,
 ) -> Carry:
     """今の形 `form` の呼び出しが、同じ会話のキーの前の呼び出し `prior`（記録の `talk_calls` の 1 件。無ければ None）の会話を続けるか。
 
     `idle` は前の呼び出しの終わりからの秒、`context` は前の会話の文脈の量（会話の記録を読めなければ None）、
-    `bounds` は新しく始める区切り（秒と文脈の量の上限）。この 3 つは、今の形が続ける会話のときだけ読む。"""
+    `bounds` は新しく始める区切り（秒と文脈の量の上限）、`overflowed` は前の会話が文脈の上限を超えて失敗したか（#6917）。
+    この 4 つは、今の形が続ける会話のときだけ読む。"""
     if prior is None or prior.get("form") != RESUME or not prior.get("session"):
         return Carry(None)
     if form != RESUME:
         return Carry(None, SETTING)
+    if overflowed:
+        return Carry(None, CONTEXT)
     if idle > bounds[0]:
         return Carry(None, IDLE)
     if context is None:

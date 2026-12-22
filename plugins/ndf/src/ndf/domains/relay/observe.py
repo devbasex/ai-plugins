@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import agents, claude
-from ndf.adapters.transcript import TIMESTAMP
+from ndf.adapters.transcript import SYNTHETIC_MODEL, TIMESTAMP, json_line
 from ndf.domains.relay import procinfo, signals
 
 # 認証の失敗の引き金（Claude Code 2.1.330 の端末の実測。#3864 の判断 13）。これだけでは替えず、会話の記録で確かめる。
@@ -126,24 +126,50 @@ def _is_shell(args: list[str]) -> bool:
 
 
 def context_tokens(path: Path, size: int) -> Optional[int]:
-    """会話の記録の末尾 `size` バイトから、最後の応答の文脈の量。読めなければ None。"""
+    """会話の記録の末尾 `size` バイトから、最後の応答の文脈の量。読めなければ None。
+
+    合成応答（API の失敗の記録。使用量がどれも 0）は応答に数えない。数えると、失敗した呼び出しの文脈の量を 0 と読み違える（#6917）。"""
     if not path.is_file():
         return None
-    for line in reversed(agents.tail(path, size).splitlines()):
-        total = _usage_total(line)
+    for row in _rows_backward(path, size):
+        total = _usage_total(row)
         if total is not None:
             return total
     return None
 
 
-def _usage_total(line: str) -> Optional[int]:
-    try:
-        row = json.loads(line)
-    except ValueError:  # noqa: NDF401 ファイル: 末尾で切れた行は数えない
-        return None
-    message = row.get("message") if isinstance(row, dict) else None
+def prompt_too_long(path: Path, size: int) -> bool:
+    """会話の記録の末尾 `size` バイトで、最後の応答より後に、文脈の上限を超えて失敗した合成応答（`claude.PROMPT_TOO_LONG`）があるか（#6917）。
+
+    記録が無い・読めなければ偽。"""
+    if not path.is_file():
+        return False
+    for row in _rows_backward(path, size):
+        if _usage_total(row) is not None:
+            return False
+        if _synthetic(row) and claude.PROMPT_TOO_LONG in json.dumps(row["message"].get("content"), ensure_ascii=False):
+            return True
+    return False
+
+
+def _rows_backward(path: Path, size: int) -> Iterator[dict[str, Any]]:
+    """会話の記録の末尾 `size` バイトの JSON の object の行を、新しい順に。末尾で切れた行は飛ばす。"""
+    for line in reversed(agents.tail(path, size).splitlines()):
+        row = json_line(line)  # 末尾で切れた行は目印（object でない）になり、数えない
+        if isinstance(row, dict):
+            yield row
+
+
+def _synthetic(row: Mapping[str, Any]) -> bool:
+    message = row.get("message")
+    return isinstance(message, dict) and message.get("model") == SYNTHETIC_MODEL
+
+
+def _usage_total(row: Mapping[str, Any]) -> Optional[int]:
+    """応答の行の文脈の量。使用量を持たない行と合成応答は None。"""
+    message = row.get("message")
     usage = message.get("usage") if isinstance(message, dict) else None
-    if not isinstance(usage, dict):
+    if not isinstance(usage, dict) or _synthetic(row):
         return None
     return sum(int(usage[k]) for k in USAGE_KEYS if isinstance(usage.get(k), int))
 

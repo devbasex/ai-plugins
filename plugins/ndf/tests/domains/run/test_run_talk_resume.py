@@ -113,6 +113,11 @@ def test_前の会話を続けるか_新しく始める理由は_前の呼び出
     assert talk_form_decide.carry(form, prior, idle, context, BOUNDS) == expected
 
 
+@pytest.mark.parametrize(("idle", "context"), [(60, 10), (3601, 10), (60, None)])
+def test_前の会話が文脈の上限を超えて失敗していれば_区切りによらず理由_context_で新しく始める(idle: float, context: Optional[int]) -> None:
+    assert talk_form_decide.carry("resume", RESUMED, idle, context, BOUNDS, overflowed=True) == talk_form_decide.Carry(None, "context")
+
+
 # --- 続ける会話の口 ----------------------------------
 
 
@@ -169,6 +174,48 @@ def test_替えたアカウントで前の会話を読めなければ新しい�
     second = _call(repo, _prior(first, _ago(60)))
     assert [s.resume for s in fake.sessions[1:]] == [True, False]
     assert second.talk is not None and (second.talk.reset, second.answer) == ("account", GOOD)
+    assert second.talk.session != first.talk.session
+
+
+def _failed_talk(path: Path, context: int) -> None:
+    """文脈の量が `context` の応答の後に、文脈の上限を超えて失敗した合成応答（使用量がどれも 0）を足した会話の記録（#6917）。"""
+    _write_talk(path, context)
+    zero = {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    text = f"{claude.PROMPT_TOO_LONG} · the request is ~1184841 tokens (limit 1000000)"
+    row = {
+        "type": "assistant",
+        "isApiErrorMessage": True,
+        "message": {"model": "<synthetic>", "usage": zero, "content": [{"type": "text", "text": text}]},
+    }
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def test_前の会話が文脈の上限を超えて失敗した記録を持てば_流し直しは新しい会話で始める(repo: Path, fake: Claude) -> None:
+    first = _call(repo, None)
+    assert first.talk is not None
+    _failed_talk(Path(first.talk.transcript or ""), 1000)
+    second = _call(repo, _prior(first, _ago(60)))
+    assert second.talk is not None
+    assert (second.talk.reset, fake.sessions[1].resume) == ("context", False)
+    assert second.talk.session != first.talk.session
+
+
+def test_失敗した呼び出しの合成応答は文脈の量に数えず_前の応答の量を区切りに当てる(tmp_path: Path) -> None:
+    path = tmp_path / "s.jsonl"
+    _failed_talk(path, 605_138)
+    assert observe.context_tokens(path, 4096) == 605_138
+
+
+def test_続けた会話が文脈の上限を超えて失敗したら_新しい会話でもう一度呼び_理由を_context_にする(repo: Path, fake: Claude) -> None:
+    first = _call(repo, None)
+    assert first.talk is not None
+    _write_talk(Path(first.talk.transcript or ""), 1000)
+    too_long = claude.ClaudeReply.failed(f"{claude.PROMPT_TOO_LONG} · the request is ~1185331 tokens", "claude が誤りで終えた", 0.0)
+    fake.replies = [too_long, _cumulative(0.5, 50)]
+    second = _call(repo, _prior(first, _ago(60)))
+    assert [s.resume for s in fake.sessions[1:]] == [True, False]
+    assert second.talk is not None and (second.talk.reset, second.answer) == ("context", GOOD)
     assert second.talk.session != first.talk.session
 
 

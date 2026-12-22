@@ -54,6 +54,8 @@ DONT_ASK = ["--permission-mode", "dontAsk"]
 RESTRICTED = "--restricted"
 # 続けようとした会話が無いときに claude が出す文言（2026-11-21 に claude 2.1.330 で確かめた。#4013）
 NO_CONVERSATION = "No conversation found with session ID"
+# 会話の文脈が上限を超えて、claude が要求を送れなかったときの文言（2026-12-21 に nd-factory#1597 の `ndf run` で確かめた。#6917）
+PROMPT_TOO_LONG = "Prompt is too long"
 # 結果の行の 1 回の呼び出しで文脈に入ったトークンの項目
 CONTEXT_FIELDS = transcript.USAGE_KEYS
 # 主モデルを選ぶときに足すトークンの項目（`modelUsage` のモデルごとの値）
