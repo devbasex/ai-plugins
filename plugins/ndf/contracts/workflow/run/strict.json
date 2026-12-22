@@ -17,7 +17,7 @@
     {"id": "review", "label": "AI が設計と差分をまとめてレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 2, "rules": "\n- 設計も見る: 差分にある設計の文書と、実装・既存のコードとの食い違い（existing_code）と、決めたこと・前提・戻し方の誤りで、上の観点の害を生むもの。設計の文の読みやすさや、異常系の網羅は指摘にしない", "must": ["critical", "major"], "repair": "fix"},
     {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},
     {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
-    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "reject": "build"},
+    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "seconds": 5400, "interval": 30, "repair": "fix", "reject": "build"},
     {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
     {"id": "deploy", "label": "本番へのデプロイの結果を待つ", "run": "deploy"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}

@@ -52,7 +52,7 @@ def test_siblings_of_the_same_definition_are_one_row_and_the_names_are_listed_be
     assert _row(shared, "run.steps.<ai_step>.model")[2] == "ユーザー・所有PC・リポジトリ・個人設定"
     assert _row(shared, "run.steps.<plain_step>.seconds")[1] == "`workflow/run#steps.<plain_step>.seconds` の値"
     assert "| `run.steps.build." not in shared
-    assert "- `<plain_step>` は `run.steps` の `check`・`pr`・`verify`・`merge`" in shared
+    assert "- `<plain_step>` は `run.steps` の `check`・`pr`・`verify`・`approve_merge`・`merge`" in shared
 
 
 def test_files_without_scoped_keys_and_untracked_files_have_no_table(copy):

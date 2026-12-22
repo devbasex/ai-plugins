@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.domains.run.flow import Job, definition_file, restart_review
+from ndf.domains.run.flow import KEPT_APPROVAL, Job, definition_file, restart_review
 
 
 def risks() -> str:
@@ -46,5 +46,6 @@ def switch(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if picked is None:  # stay か、この工程で選べない向き
         job.say(f"モード {job.data.get('mode')} のまま進む: {answer['reason']}")
         return
-    again = restart_review(job.data) if answer["toward"] == "up" else {}  # 上げた先の観点で、レビューをやり直す
+    # 上げた先の観点で、レビューも、CI の失敗を直す前の承認も取り直す
+    again = {KEPT_APPROVAL: None, **restart_review(job.data)} if answer["toward"] == "up" else {}
     job.save(switch={"mode": picked["mode"], "step": picked["step"], "toward": answer["toward"], "reason": answer["reason"]}, **again)

@@ -539,6 +539,9 @@
             "verify": {
               "$ref": "#/$defs/plain_step"
             },
+            "approve_merge": {
+              "$ref": "#/$defs/plain_step"
+            },
             "merge": {
               "$ref": "#/$defs/plain_step"
             }

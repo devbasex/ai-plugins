@@ -51,7 +51,7 @@ from ndf.domains.run import switch as mode_switch
 from ndf.domains.run import claims
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
-from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file
+from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file, drop_kept
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import NO_COMMENTS, Ahead, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
@@ -450,6 +450,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
     マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
+    drop_kept(job)  # 前の CI の失敗は、再実行で通ったか、直して承認を移した。この後の衝突へ持ち越さない
     try:
         gate.refuse_draft(job)
         _merge_in_turn(job, step)
@@ -508,7 +509,10 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
                 gate.land(job, step, job.data["pr"], head, [])
                 return
             job.say(f"{behind} → マージ先を作業場所へマージする")
-            _take_base(job, Git(tree), step["seconds"], job.outside.fallen_log(head, checks))
+            fallen = job.outside.fallen_log(head, checks)
+            if fallen is not None:
+                gate.keep_approval(job, head)
+            _take_base(job, Git(tree), step["seconds"], fallen)
 
 
 def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, checks: Optional[Sequence[str]]) -> order.Turn:

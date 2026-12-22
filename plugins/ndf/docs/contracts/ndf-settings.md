@@ -357,7 +357,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`split`・`split_built`・`review`・`switch_deploy`・`fix`・`fix_commit`・`resolve`
-- `<plain_step>` は `run.steps` の `check`・`pr`・`verify`・`merge`
+- `<plain_step>` は `run.steps` の `check`・`pr`・`verify`・`approve_merge`・`merge`
 
 ## `.ndf/settings.local.json`（scoped-settings-local）
 
