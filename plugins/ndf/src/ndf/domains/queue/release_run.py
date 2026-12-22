@@ -9,6 +9,8 @@
 `ndf supervisor` が起動した `ndf run`（Issue ごと）も、起動の直後にプロセスの番号を同じ保存先へ書く（`run_mark`）。起動の耐久ステップの
 結果を記録する前に計画のプロセスが落ちると、再開でステップを流し直すので、動いている 1 本目をこの記録で見つけて 2 本目を起動しない（#6295）。
 記録には起動した時刻も残し、流し直した `ndf run` を前の実行の古い記録で固まっていると読まないようにする（`started_at`。#6756）。
+Issue ごとの `ndf run` の標準エラーも同じ保存先の `queue-run-<番号>.err` に、前の回の分に足して残す（`run_errors`）。プロセスが
+例外かシグナルで終わった理由を、流し直した後も読めるようにする（#6983）。
 """
 
 from __future__ import annotations
@@ -46,6 +48,14 @@ def outputs(folder: Path) -> Iterator[tuple[IO[bytes], IO[bytes]]]:
 def run_mark(number: int) -> str:
     """`ndf supervisor` が起動した Issue `number` の `ndf run` のプロセスの記録の名前。"""
     return f"queue-run-{number}.json"
+
+
+@contextmanager
+def run_errors(folder: Path, number: int) -> Iterator[IO[bytes]]:
+    """`ndf supervisor` が起動する Issue `number` の `ndf run` の標準エラーの書き込み先。前の回の分に足す（#6983）。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / f"queue-run-{number}.err").open("ab") as err:
+        yield err
 
 
 def note_started(folder: Path, pid: int, name: str = STARTED) -> None:

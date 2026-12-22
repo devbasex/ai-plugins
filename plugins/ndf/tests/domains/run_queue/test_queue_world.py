@@ -410,10 +410,26 @@ def test_承認の材料は_ndf_run_の記録から読み_人の回答は_approv
     )
     assert world.approval("/repo", 4) == material
     started: list[tuple[str, ...]] = []
-    monkeypatch.setattr(world, "_start", lambda main, key, *args: started.append(args))
+    monkeypatch.setattr(world, "_start", lambda main, key, *args, **_kw: started.append(args))
     world.answer("/repo", 4, True, None)
     world.answer("/repo", 5, False, "文言を直す")
     assert started == [("4", "--approve"), ("5", "--reject", "文言を直す")]
+
+
+def test_6983_Issue_の_ndf_run_の標準エラーは_番号ごとのファイルに前の回の分へ足して残す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
+    monkeypatch.setattr(world, "_alive", lambda main, key: True)  # スロットを渡す手順は見ない
+
+    def started(main: str, key: int, *args: str, err: Any = None, **_kw: Any) -> None:
+        err.write(f"{key} の回の標準エラー\n".encode())
+
+    monkeypatch.setattr(world, "_start", started)
+    world.launch("/repo", 4)
+    world.launch("/repo", 4)  # 落ちた実行を流し直しても、前の回の理由は消えない
+    assert (tmp_path / "queue-run-4.err").read_text(encoding="utf-8") == "4 の回の標準エラー\n" * 2
 
 
 def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ごとに返し_届かない失敗は切れとみなさない(

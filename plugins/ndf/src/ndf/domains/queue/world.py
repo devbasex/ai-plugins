@@ -713,7 +713,8 @@ class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_w
         """Issue の `ndf run` を、スロットを使っているとして起動する（#6641）。"""
         if not self._alive(main, number):
             self.give_slot(main, number)
-        self._start(main, number, str(number), *args)
+        with release_run.run_errors(self._run_folder(main), number) as err:  # 終わった理由を読めるように残す（#6983）
+            self._start(main, number, str(number), *args, err=err)
 
     def give_slot(self, main: str, number: int) -> None:
         """Issue `number` の `ndf run` にスロットを渡す。"""
@@ -724,8 +725,7 @@ class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_w
         folder = self._run_folder(main) if numbers else Path()
         return {n: queue_slot.slot_state(folder, n) for n in numbers}
 
-    def launch(self, main: str, number: int) -> None:
-        self._start_issue(main, number)
+    launch = _start_issue  # 計画が Issue の `ndf run` を始めるとき・流し直すときの口
 
     def approval(self, main: str, number: int) -> dict[str, Any]:
         """承認を待つ `ndf run` の、何を承認するかと読む材料（記録の `approval`）。記録が無ければ空。"""

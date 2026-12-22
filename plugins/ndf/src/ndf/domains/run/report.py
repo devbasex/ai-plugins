@@ -446,12 +446,15 @@ def progress_rows(
 def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]:
     """進み具合の行に止まりの記録を添える。ほかのマシンの子の記録で始めなかった Issue は、記録が落ちた（`lost`）ままなので、
     止まりと理由に替える（`ndf supervisor` が続きを起動し直し続けない。#6184）。
-    緊急停止で止めた Issue も記録は進行中のまま残るので、人の止まり（`stopped_by_user`）と緊急停止の理由・止めた工程に替える（#6425）。"""
+    緊急停止で止めた Issue も記録は進行中のまま残るので、人の止まり（`stopped_by_user`）と緊急停止の理由・止めた工程に替える（#6425）。
+    例外かシグナルで終わったプロセスの Issue は、落ちた（`lost`）まま、終わった理由を出す（#6983）。"""
     out = {**row, "stop": dict(note)}
     if row["result"] == LOST and note.get("kind") == stops.FOREIGN_CHILD:
         out.update(result=flow.STOPPED, reason=note.get("detail"))
     if row["result"] == LOST and note.get("kind") == stops.EMERGENCY:
         out.update(result=flow.USER_STOP, reason=note.get("detail"), step=note.get("step"), halted_by=note.get("by"))
+    if row["result"] == LOST and note.get("kind") == stops.ENDED:  # 落ちたままで、終わった理由を出す（#6983）
+        out["reason"] = note.get("detail")
     return out
 
 

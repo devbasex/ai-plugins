@@ -1,10 +1,14 @@
 """`ndf run` が Issue を並べて進める所: 進める Issue を選び、前の回の残りを片付け、決めた数まで同時に流して、終わるまで待つ。
 
 引数の読み取りは `cli`、進め終えた結果の組み立ては `outcome`、1 つの Issue の工程は `flow` が持つ。
+流している途中にプロセスが例外かシグナル（SIGTERM・SIGHUP）か Ctrl+C で終わるときは、途中の Issue ごとに理由を標準エラーと
+止まりの記録（`stops.ENDED`）に残す（`_note_ended`。#6983）。
 """
 
 from __future__ import annotations
 
+import os
+import signal
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -51,7 +55,8 @@ def run_all(
     stops.unset(folder, [j.number for j in ready])
     queued.write(folder, [j.number for j in ready])  # スロットが空くまで始めない Issue も `--status` に待機で出す（#6343）
     pool = ThreadPoolExecutor(max_workers=concurrency or workflow["concurrency"])
-    with children.handling_signals():  # SIGTERM・SIGHUP を受けたら、起動した子を止めてから終わる
+    # SIGTERM・SIGHUP を受けたら、理由を残し、起動した子を止めてから終わる
+    with children.handling_signals(lambda signum: _note_ended(ready, f"シグナル {signal.Signals(signum).name} を受けた")):
         _advance_all(pool, ready, main)
     return jobs
 
@@ -155,15 +160,38 @@ def _claim_and_run(job: flow.Job, main: Path) -> None:
         claims.unlock_finished([job], outside)
 
 
+def _claim_noted(job: flow.Job, main: Path) -> None:
+    """`_claim_and_run` を行い、例外が抜けて `ndf run` が終わるなら、その理由を残してから上げ直す（#6983）。"""
+    try:
+        _claim_and_run(job, main)
+    except Exception as exc:
+        _note_ended([job], f"例外 {type(exc).__name__}: {exc}")
+        raise
+
+
+def _note_ended(jobs: Sequence[flow.Job], cause: str) -> None:
+    """流している途中（記録が `running`）の Issue ごとに、`ndf run` のプロセスが `cause` で終わることを標準エラーと止まりの記録に残す。
+    記録は工程の途中の `running` のまま残るので、`ndf run --status` は `lost` の行に理由を出す。
+    既にある止まりの記録（緊急停止など、止めた側が先に書いた理由）は上書きしない（#6983）。"""
+    running = [j for j in jobs if j.data.get("status") == flow.RUNNING]
+    noted = stops.read(running[0].folder, [j.number for j in running]) if running else {}
+    for job in running:
+        detail = f"ndf run のプロセス {os.getpid()} が工程 {job.data.get('step')} の途中で終わった（{cause}）"
+        job.say(detail)
+        if job.number not in noted:
+            stops.write(job.folder, [job.number], stops.ended_note(cause), detail)
+
+
 def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path) -> None:
     """止まっていない Issue を並べて進め、すべて終わるまで待つ。Ctrl+C なら起動した子を止め、始めていない Issue へ進まない。
 
     途中で終わっても、始めなかった Issue を待機のまま残さない。"""
     try:
-        futures = [pool.submit(_claim_and_run, job, main) for job in jobs]
+        futures = [pool.submit(_claim_noted, job, main) for job in jobs]
         for future in futures:
             future.result()
     except KeyboardInterrupt:  # Ctrl+C は新しい組で動く子に届かないので、止めてから伝える
+        _note_ended(jobs, "Ctrl+C を受けた")
         children.stop_live()
         raise
     finally:
