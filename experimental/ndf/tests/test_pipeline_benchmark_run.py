@@ -209,6 +209,36 @@ def test_problem_whose_answer_fails_here_is_a_harness_error():
     assert [r["failure"] for r in rows] == ["harness_error", "harness_error", "stopped"]
 
 
+def _harness(tmp_path, results: str) -> run.Harness:
+    """公式の採点の代わり。採点は `results` を results.json に書いて落ち、イメージを消す呼び出しは calls に残す。"""
+    folder = tmp_path / "harness-temp"
+    (folder / "harness").mkdir(parents=True)
+    python = folder / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$1" = -c ]; then echo "removed $3" >> {folder}/calls; exit 0; fi\n'
+        'while [ "$1" != --output_dir ]; do shift; done\n'
+        f"printf '%s' '{results}' > \"$2/results.json\"; exit 1\n",
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    return run.Harness(folder)
+
+
+def test_problem_that_runs_out_of_disk_is_recorded_as_a_harness_error_and_frees_its_image(tmp_path):
+    harness = _harness(tmp_path, "")  # ディスクが尽きて、公式の採点が results.json を書き切れなかった
+    rows = run.grade_rows([_solved("single")], lambda i, f: b"d", harness.grade)
+    assert [r["failure"] for r in rows] == ["harness_error"]
+    assert (harness.folder / "calls").read_text().split() == ["removed", "i"]
+
+
+def test_image_is_kept_for_the_solutions_while_the_answer_passes(tmp_path):
+    harness = _harness(tmp_path, json.dumps({"success_ids": ["i"]}))
+    assert harness.grade("i", None, "gold", False) == "resolved"
+    assert not (harness.folder / "calls").exists()
+
+
 def test_answer_that_does_not_apply_stops_grading_instead_of_scoring():
     with pytest.raises(RuntimeError):
         _graded({"gold": "patch_failed"})
