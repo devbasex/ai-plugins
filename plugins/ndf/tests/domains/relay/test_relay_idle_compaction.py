@@ -79,6 +79,14 @@ def test_resolve_warns_when_the_limit_reaches_auto_compaction(monkeypatch, capsy
     assert len(got["warnings"]) == 1 and str(auto) in got["warnings"][0]
 
 
+def test_resolve_has_no_warning_with_the_defaults(monkeypatch, capsys):
+    # 7023: 何も設定していなければ、運用上限は自動圧縮の窓を下回り、警告を出さない
+    monkeypatch.delenv("NDF_CONTEXT_LIMIT", raising=False)
+    assert cli.main(["context", "resolve"]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert got["metrics"] == {"decide_from": 400_000, "limit": 450_000} and "warnings" not in got
+
+
 def test_resolve_has_no_warning_below_auto_compaction(monkeypatch, capsys):
     auto = int(limits.value(context_thresholds.AUTO_COMPACT, "count"))
     assert "warnings" not in _resolve(monkeypatch, capsys, auto - 1)

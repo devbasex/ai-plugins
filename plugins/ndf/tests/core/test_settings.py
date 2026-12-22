@@ -171,7 +171,7 @@ def test_a_wrong_shape_or_version_stops_with_the_file_name(world: World, key: st
 
 def test_a_broken_file_stops_and_a_wrong_environment_value_is_ignored(world: World):
     got = world.get("relay.context_limit", NDF_CONTEXT_LIMIT="many")
-    assert got.value == 350000 and ("launch", "many", "invalid") in _unused(got)
+    assert got.value == 450000 and ("launch", "many", "invalid") in _unused(got)
     world.put("pc", {}).write_text("{", encoding="utf-8")
     with pytest.raises(st.SettingsError, match="pc.json"):
         world.get("relay.context_limit")

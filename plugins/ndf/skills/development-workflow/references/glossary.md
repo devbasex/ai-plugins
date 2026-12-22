@@ -11,7 +11,7 @@
 | --- | --- | --- | --- |
 | 工程 | `ndf run` が 1 件の Issue を通す手順の 1 つ。要求・設計・実装・レビュー・リリースなど | `contracts/workflow/run/<モード>.json` の行 | [../SKILL.md](../SKILL.md) |
 | セッション | ラッパーが起動する claude の 1 回の起動（1 つの会話）。番号を付けて「セッション 4」と呼ぶ。ndf-next のブロックで次のセッションへ切り替わる | セッションの境の行 `── ndf-relay: セグメント 2 ──`、`log.jsonl` の `section` | [relay.md](relay.md) |
-| context window | 1 回の会話が保持する文脈の全体と、その量 | 判断開始の値（既定 300,000）・運用上限（既定 350,000。`NDF_CONTEXT_LIMIT`） | [context-window.md](context-window.md) の「用語」と「運用上限で hook が止める」 |
+| context window | 1 回の会話が保持する文脈の全体と、その量 | 判断開始の値（既定 400,000）・運用上限（既定 450,000。`NDF_CONTEXT_LIMIT`） | [context-window.md](context-window.md) の「用語」と「運用上限で hook が止める」 |
 | カットポイント | context window を切ってよい時点 | — | [context-window.md](context-window.md) の「切ってよい点」 |
 
 ## 役割

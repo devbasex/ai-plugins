@@ -32,6 +32,7 @@ from ndf.domains.relay import (
     account_dir,
     account_fresh,
     accounts,
+    auto_compact,
     idle_compaction,
     key_helper,
     launch_inputs,
@@ -240,6 +241,14 @@ class LaunchSteps:
             return argv
         return account_choice.with_settings(argv, idle_compaction.SETTINGS)
 
+    def _auto_compact(self, argv: list[str], env: Mapping[str, str], decl: Any) -> list[str]:
+        """子に自動圧縮の窓を渡す（#7023）。渡さないときは理由を記録に残す。従量の接続が別の claude を指しうるので、候補ごとに決める。"""
+        why = auto_compact.unsent_reason((*self.s.args, *self.s.first_args), account_choice.version_env(env, decl), self.s.cwd)
+        if why is not None:
+            self._log({"kind": "auto_compact", "reason": why})
+            return argv
+        return auto_compact.with_window(argv)
+
     def _gate_before(self, name: Optional[str], req: Launch, env: Mapping[str, str], decl: Any) -> Gate:
         """候補の実行ファイルを解き、下限の確かめと同じ実行ファイルなら記録からバージョンを読む。前提が無ければ何も解かない。"""
         if not self.rewake.ready:
@@ -377,6 +386,7 @@ class LaunchSteps:
         env = self._env_for(None, launch, req.session_id)
         gate = self._gate_before(None, req, env, None)
         on = self._registered(gate)
+        argv = self._auto_compact(argv, env, None)
         argv = account_choice.with_settings(argv, self.rewake.settings) if on else argv
         hold = req.choice.hold
         # 取得の間に端末へ打った入力も、確かめていない送り先へ送らない。子の起動と案内の前に捨て、捨てられなければ起動しない
@@ -436,6 +446,7 @@ class LaunchSteps:
             self._skip(name, found)
             return None
         gate, helper = found
+        argv = self._auto_compact(argv, env, gate.decl)
         use = account_choice.with_settings(argv, self.rewake.settings) if self._registered(gate) else argv
         if helper is not None:
             got = account_choice.key_target(
