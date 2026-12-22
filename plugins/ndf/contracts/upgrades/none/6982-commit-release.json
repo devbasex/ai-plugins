@@ -1,0 +1,7 @@
+{
+  "since": "12.6.7",
+  "reason": "版番号のファイルを持たない日付と時刻の trunk で、タグと GitHub Release と版上げでの承認を書けるようにした（R4・R8・R10 を緩めた）。新しく書けるようにした組み合わせのうち、人のマージ（merge.actor: human）とレビューでの承認（approval.via: review）は R13 で禁じた（今まで書けなかった組み合わせだけに当たる）。今の設定はそのまま通り、直さなくてよい",
+  "keys": {
+    "project.branch_strategy": "c112f12d25b9"
+  }
+}

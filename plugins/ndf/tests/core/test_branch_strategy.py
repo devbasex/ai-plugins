@@ -66,6 +66,26 @@ def test_each_rule_rejects_its_input(rule, kind, edit):
     assert rule in [f["rule"] for f in bs.validate(s)]
 
 
+def test_datetime_trunk_without_a_version_file_may_tag_and_ask_on_the_release():
+    """版番号のファイルを持たない日付と時刻の trunk は、タグと GitHub Release を持ち、版上げで承認を求められる（R4・R8 の外。#6982）。"""
+    s = section("web-trunk")
+    s["release"].update(version_form="datetime", tag="v{version}", github_release=True)
+    s["approval"].update(target="release_pr")
+    s["sprint"].update(integrate="check")
+    assert bs.validate(s) == []
+
+
+@pytest.mark.parametrize("key,value", [("merge", {"actor": "human"}), ("approval", {"via": "review"})])
+def test_datetime_trunk_without_a_version_file_rejects_human_merge_and_review(key, value):
+    """版上げの PR を作らない形には人のマージも GitHub のレビューも無いので、`merge.actor: human` と `approval.via: review` は R13 に落ちる（#6982）。"""
+    s = section("web-trunk")
+    s["release"].update(version_form="datetime", tag="v{version}", github_release=True)
+    s["approval"].update(target="release_pr")
+    s["sprint"].update(integrate="check")
+    s[key].update(value)
+    assert "R13" in [f["rule"] for f in bs.validate(s)]
+
+
 def test_shape_failure_names_the_pointer():
     s = section("docs")
     s["merge"]["method"] = 3

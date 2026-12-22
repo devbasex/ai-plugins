@@ -192,15 +192,23 @@ def _recommend(risks: Sequence[str], fixes: Sequence[str]) -> dict[str, Any]:
     return {"choice": "approve", "reason": "直すコードも、確かめていない変更も無い"}
 
 
+class Landing(NamedTuple):
+    """本番へ出すもの: 版上げの PR の URL（PR を作らない形では空）・承認する先頭のコミット・入る本番ブランチ。"""
+
+    pr: str
+    head: str
+    base: str
+
+
 def release_material(
     what: str,
-    pull: github.Pull,
+    landing: Landing,
     repo: str,
     numbers: Sequence[int],
     records: Sequence[Mapping[str, Any]],
     unrecorded: Optional[Mapping[int, Unrecorded]] = None,
 ) -> dict[str, Any]:
-    """版上げの PR `pull` を本番ブランチへマージする前に読む材料。`numbers` は含む PR、`records` は `ndf run` の記録（`report.issue_records`）。
+    """本番へ出す `landing`（版上げの PR か、タグを作るコミット）の承認の前に読む材料。`numbers` は含む PR、`records` は `ndf run` の記録（`report.issue_records`）。
 
     記録の無い PR は、`unrecorded` の PR と Issue から検証の状態を読み（#6422）、読めなかった PR だけを記録が無いと書く。
     材料の `recommend` は、承認してよいか直すべきかの推奨と理由である。"""
@@ -228,9 +236,9 @@ def release_material(
             fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
     return {
         "what": what,
-        "pr": pull_url(repo, pull.number),
+        "pr": landing.pr,
         "pulls": _named([pull_url(repo, n) for n in numbers], "含む PR は見つからなかった（版上げのコミットだけ）"),
-        **_landing_items(pull.head_sha, pull.base_ref, deploys, risks),
+        **_landing_items(landing.head, landing.base, deploys, risks),
         "recommend": _recommend(risks, fixes),
     }
 
