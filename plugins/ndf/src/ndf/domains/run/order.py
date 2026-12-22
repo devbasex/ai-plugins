@@ -449,6 +449,14 @@ def _issue_list(numbers: Sequence[int]) -> str:
     return "・".join(f"#{n}" for n in numbers)
 
 
+# スロットの取り直しの待ちの文: ndf supervisor が書いた空きスロットの有無（まだ書いていなければ None）→ 文（#7000）
+_SLOT_TEXT = {
+    False: "ndf supervisor のスロットに空きが無い。空くのを待っている",
+    True: "ndf supervisor のスロットに空きはあり、渡されるのを待っている",
+    None: "ndf supervisor のスロットを求め、空きを確かめるのを待っている",
+}
+
+
 def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
     """記録の `waiting` を、待っている相手と待った分で書く。"""
     spent = f"{(at - datetime.fromisoformat(waiting['since'])).total_seconds() / 60:.0f} 分"
@@ -458,8 +466,8 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
         return f"{_issue_list(waiting['issues'])} が衝突を解き終えるのを待っている（先にマージすると、また衝突させる。{spent}）"
     if waiting["kind"] == test_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
         return f"テストのスロットの待機（{spent}）"
-    if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）
-        return f"ndf supervisor のスロットが空くのを待っている（{spent}）"
+    if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）。空きの有無を分ける（#7000）
+        return f"{_SLOT_TEXT[waiting.get(queue_slot.ROOM)]}（{spent}）"
     if waiting["kind"] == check_waits.KIND:  # マージを断った必須のチェックが終わるのを待っている（#6822）
         return f"{waiting['reason']}（{spent}）"
     fixer = f"{_issue_list(waiting['issues'])} が直すのを" if waiting["issues"] else "直るのを"

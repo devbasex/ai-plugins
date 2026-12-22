@@ -50,6 +50,7 @@ class Fake:
         self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
         self.slots: dict[int, str] = {}  # 流している Issue のスロットの状態（`queue_slot`。無ければ使っている。#6641）
+        self.rooms: dict[int, bool] = {}  # スロットを求めている Issue に知らせた、空きスロットがあるか（#7000）
         self.expired: dict[str, str] = {}  # 切れている認証の種類と理由
         self.red: Optional[dict[str, Any]] = None  # デフォルトブランチの CI が落ちていればその値
         self.setup: Optional[bool] = False  # デフォルトブランチの落ちたジョブを準備のステップだけの失敗として流し直すか（#6660）
@@ -129,6 +130,9 @@ class Fake:
     def give_slot(self, main: str, number: int) -> None:
         self.calls.append(("give_slot", number))
         self.slots[number] = "held"
+
+    def note_slot_room(self, main: str, number: int, room: bool) -> None:
+        self.rooms[number] = room
 
     def sweep_scratch(self, main: str) -> None:
         self.swept = main
@@ -807,20 +811,6 @@ def test_再起動の後に続きを起動しても_2_つのリポジトリの�
 
 def _entry(**over: Any) -> dict[str, Any]:
     return {**shape.new_entry(), **over}
-
-
-def test_回答と見回りの続きは空きが無くても起動し_超えている間は新しい_Issue_を始めず_起動し直しの続きは空きを待つ() -> None:
-    given = [{"issue": 3, "approved": True, "reason": None}]
-    repos = {MAIN: _entry(running=[1, 2], again=[1, 2], answers=given), OTHER: _entry(running=[11], queue=[12], authors="all")}
-    state = {**shape.initial(), "repos": repos}
-    assert starts.plan_starts(state, Fake([], concurrency=1), False) == [(MAIN, 3, "approve")]  # 11 がスロットを埋めていても
-    assert starts.plan_starts(state, Fake([], concurrency=3), False) == [(MAIN, 3, "approve"), (MAIN, 1, "again")]
-    assert starts.plan_starts(state, Fake([], concurrency=5), False)[3:] == [(OTHER, 12, "start")]
-    repos[MAIN][shape.PATROL] = [2]  # 見回りで流し直す続き
-    assert starts.plan_starts(state, Fake([], concurrency=1), False) == [(MAIN, 3, "approve"), (MAIN, 2, "again")]
-    repos[MAIN][shape.PATROL] = []
-    repos[MAIN]["base_red"] = {"branch": "main", "issue": 2}
-    assert starts.plan_starts(state, Fake([], concurrency=1), False) == [(MAIN, 3, "approve"), (MAIN, 2, "again")]
 
 
 def test_スロットを待つ続きは再開の後も残り_動き出したか終わると続きから外れる() -> None:

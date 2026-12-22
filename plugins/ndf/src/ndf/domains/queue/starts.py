@@ -122,15 +122,12 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     `ndf run` が作った開いている PR が上限に達したリポジトリ（`open_pulls.full`）は、キューから新しい Issue を始めない。
     デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。"""
-    usage = state.get("usage")
-    if resting or (usage is not None and usage["state"] == LIMITED):
+    room = _room(state, world, resting)
+    if room is None:
         return []
-    out: list[tuple[str, int, str]] = []
-    limit = concurrency.effective_limit(state, world) if usage is None else usage["slots"]
+    limit, ready = room
     free = limit - slots_used(state)
-    # 認証が切れたリポジトリは始めない
-    ready = {main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")}
-    out += [(main, number, GIVE_SLOT) for main, entry in ready.items() for number in _slot_wanted(entry)][: max(free, 0)]
+    out = _gives(ready, free)
     given = len(out)
     free -= given
     resumed_verify: dict[str, list[int]] = {}  # この周に起動する ndf verify の続き（環境の parallel に数える）
@@ -145,6 +142,28 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     free -= len(queued)
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
     return out + queued + _discover_starts(roomy, world, free)
+
+
+def slot_gives(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
+    """AI の工程へ戻るためにスロットを求めた `ndf run` のうち、今の空きスロットで渡すもの（`plan_starts` の先頭と同じ順と上限）。
+    判断の終わりを待たずに渡すのに使う（#7000）。"""
+    room = _room(state, world, resting)
+    return [] if room is None else _gives(room[1], room[0] - slots_used(state))
+
+
+def _room(state: Mapping[str, Any], world: World, resting: bool) -> Optional[tuple[int, dict[str, Any]]]:
+    """同時に流す上限と、始めてよいリポジトリ（優先の高い順）。中断の間（`resting`）と、すべてのアカウントが上限の間は None。"""
+    usage = state.get("usage")
+    if resting or (usage is not None and usage["state"] == LIMITED):
+        return None
+    limit = concurrency.effective_limit(state, world) if usage is None else usage["slots"]
+    # 認証が切れたリポジトリは始めない
+    return limit, {main: entry for main, entry in priority.by_priority(state["repos"]) if not entry.get("auth")}
+
+
+def _gives(ready: Mapping[str, Any], free: int) -> list[tuple[str, int, str]]:
+    """始めてよいリポジトリ `ready` でスロットを求めた `ndf run` に、`free` 本の空きスロットを渡す（#6641）。"""
+    return [(main, number, GIVE_SLOT) for main, entry in ready.items() for number in _slot_wanted(entry)][: max(free, 0)]
 
 
 def _discover_starts(roomy: Mapping[str, Any], world: World, free: int) -> list[tuple[str, int, str]]:

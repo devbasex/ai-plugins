@@ -816,7 +816,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     happened += _resume_settled(world, main, entry)
     happened += new_in_scope(entry)
     answers.recheck(world, main, entry)
-    _read_slots(world, main, entry)
+    read_slots(world, main, entry)
     with _keep_previous("開いている PR を読めない"):  # 上限に達したら新しい Issue を始めない（#6979）
         stopped = [s["issue"] for s in entry["stuck"] if s.get("state") == halt.USER_STOP]
         # 人が止めた実行と着手の条件を待つ Issue の PR は数えない（#6999）
@@ -837,7 +837,7 @@ def _stop_stalled(world: World, main: str, entry: dict[str, Any], states: dict[i
     _mark_frozen(world, main, [n for n in stalled if n not in unconfirmed], states)
 
 
-def _read_slots(world: World, main: str, entry: dict[str, Any]) -> None:
+def read_slots(world: World, main: str, entry: dict[str, Any]) -> None:
     """流している `ndf run`（流し直すものを除く）のスロットの状態を読み、マージを待つ実行と取り直しを待つ実行を残す。"""
     slots = world.run_slots(main, [n for n in entry["running"] if n not in entry[AGAIN]])
     entry[CI_WAITING] = [n for n, got in slots.items() if got in (queue_slot.FREED, queue_slot.WANTED)]  # マージを待つ間は数えない（#6641）

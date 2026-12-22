@@ -5,7 +5,8 @@
 
 - `held`: スロットを使っている。`ndf supervisor` が、`ndf run` を起動する前と、待っている `ndf run` にスロットを渡すときに書く
 - `freed`: 返した。`ndf run` が、`merge` の工程に入るときに書く
-- `wanted`: 取り直すのを待っている。`ndf run` が、マージの前に落ちて AI の工程へ戻るときに書き、`held` になるまで進まない
+- `wanted`: 取り直すのを待っている。`ndf run` が、マージの前に落ちて AI の工程へ戻るときに書き、`held` になるまで進まない。
+  待つ間は `ndf supervisor` だけが、空きスロットがあるか（`room`）を書き足す（待ちの文が、空きが無いのか渡されるのを待つのかを分ける。#7000）
 
 `ndf supervisor` の外で起動した `ndf run`（環境変数 `NDF_QUEUE_SLOT` が無い）は、スロットを渡す相手がいないので何も待たない。
 進み具合の行（`ndf run --status`・`ndf supervisor --status`）は、流している Issue のスロットの状態を `slot` に出し、状態を書いていない
@@ -31,6 +32,8 @@ HELD, FREED, WANTED = "held", "freed", "wanted"
 NONE = "no_slot"
 # 進み具合の行の `waiting` の種類（`order.waiting_text` が読む）
 KIND = "queue_slot"
+# 取り直すのを待つ間に `ndf supervisor` が書き足す、空きスロットがあるかの項目（`waiting` にも写す。#7000）
+ROOM = "room"
 # スロットを返す工程の実装の名前と、返したまま行う工程（AI もテストも動かさない）の実装の名前
 FREEING = "merge"
 WITHOUT = frozenset({"approve_merge", "deploy", "wrap_up", "tidy"})
@@ -85,7 +88,17 @@ def wait_slot(folder: Path, number: int) -> None:
     halt.wait_until(lambda: slot_state(folder, number) == HELD or halt.requested(folder, number), math.inf)
 
 
+def note_room(folder: Path, number: int, room: bool) -> None:
+    """取り直すのを待つ Issue `number` に、空きスロットがあるか（`room`）を書き足す（`ndf supervisor` が書く。#7000）。
+    待っていないか、同じ値なら書かない。"""
+    found = read_json(_slot_file(folder, number))
+    if found is not None and found["state"] == WANTED and found.get(ROOM) != room:
+        write_json(_slot_file(folder, number), {**found, ROOM: room})
+
+
 def slot_waiting(folder: Path, number: int) -> Optional[dict[str, Any]]:
     """Issue `number` がスロットを取り直すのを待っていれば、待ち（種類・待ち始めた時刻）。待っていなければ None。"""
     found = read_json(_slot_file(folder, number))
-    return {"kind": KIND, "issues": [], "since": found["at"]} if found is not None and found["state"] == WANTED else None
+    if found is None or found["state"] != WANTED:
+        return None
+    return {"kind": KIND, "issues": [], "since": found["at"], **({ROOM: found[ROOM]} if ROOM in found else {})}

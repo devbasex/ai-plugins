@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 from ndf.domains.queue import (
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, pause, queue_order, release_ask_world, release_run, run_progress, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import move_issue_first, tend_locks
@@ -175,7 +175,9 @@ def _started_name(key: int) -> str:
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
 
 
-class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_world.ReleaseAskOps, open_pulls.OpenPullsOps):
+class World(
+    debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_world.ReleaseAskOps, open_pulls.OpenPullsOps, slot_world.SlotOps
+):
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
     `concurrency` は、上限を設定に書いていないとき（`concurrency.saved_limit` が無い）に同時に流す `ndf run` の数、`account` は AI を起動するアカウントの明示の名前。"""
@@ -715,15 +717,6 @@ class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_w
             self.give_slot(main, number)
         with release_run.run_errors(self._run_folder(main), number) as err:  # 終わった理由を読めるように残す（#6983）
             self._start(main, number, str(number), *args, err=err)
-
-    def give_slot(self, main: str, number: int) -> None:
-        """Issue `number` の `ndf run` にスロットを渡す。"""
-        queue_slot.hold_slot(self._run_folder(main), number)
-
-    def run_slots(self, main: str, numbers: Sequence[int]) -> dict[int, Optional[str]]:
-        """流している `numbers` の、スロットの状態（`queue_slot`。#6641）。"""
-        folder = self._run_folder(main) if numbers else Path()
-        return {n: queue_slot.slot_state(folder, n) for n in numbers}
 
     launch = _start_issue  # 計画が Issue の `ndf run` を始めるとき・流し直すときの口
 

@@ -11,7 +11,7 @@ from typing import Any, Optional
 import pytest
 from ndf.contracts import result
 from ndf.domains.queue import run_progress
-from ndf.domains.run import flow, halt, queue_slot, report, steps
+from ndf.domains.run import flow, halt, order, queue_slot, report, steps
 from ndf.domains.run.outside import Conflict, Failed
 
 from .test_run import Fake, drive
@@ -102,7 +102,7 @@ def test_スロットを待つ実行は_長く待っても止まりとみなさ�
     drive(repo, supervised)
     (row,) = rows
     assert result.emit(result.result("run", result.OK, "進み具合", items=[row])) == 0  # `ndf run --status` の形に通る
-    assert row["waiting"]["kind"] == queue_slot.KIND and "スロットが空くのを待っている" in row["reason"]
+    assert row["waiting"]["kind"] == queue_slot.KIND and "ndf supervisor のスロット" in row["reason"]
     later = datetime.now(timezone.utc) + timedelta(days=2)
     assert run_progress.stalled_reason(row, later) is None
 
@@ -176,3 +176,24 @@ def test_merge_の工程で先の_PR_のマージを待つ行は_ほかの_Issue
     assert report.merge_phase(data, None) == report.WAITING_CI
     fixing = {**data, "times": [{"step": "merge", "start": "t", "end": "u"}, {"step": "fix", "start": "u", "end": None}]}
     assert report.merge_phase(fixing, None) == report.FIXING
+
+
+@pytest.mark.parametrize(
+    ("room", "text"),
+    [
+        (False, "ndf supervisor のスロットに空きが無い。空くのを待っている（3 分）"),
+        (True, "ndf supervisor のスロットに空きはあり、渡されるのを待っている（3 分）"),
+        (None, "ndf supervisor のスロットを求め、空きを確かめるのを待っている（3 分）"),
+    ],
+)
+def test_スロットの待ちの文は_空きが無いのと_空きはあり渡されるのを待つのを分ける(tmp_path: Path, room: Optional[bool], text: str) -> None:
+    """#7000: 空きがあるのに止まって見えないよう、ndf supervisor が書いた空きの有無で文を分ける。"""
+    queue_slot.hold_slot(tmp_path, 7)
+    queue_slot.give_back(tmp_path, 7)
+    queue_slot._write_slot(tmp_path, 7, queue_slot.WANTED)  # ndf run が取り直しを求めた（`wait_slot` は渡されるまで戻らない）
+    if room is not None:
+        queue_slot.note_room(tmp_path, 7, room)
+    waiting = queue_slot.slot_waiting(tmp_path, 7)
+    assert waiting is not None
+    later = datetime.fromisoformat(waiting["since"]) + timedelta(minutes=3)
+    assert order.waiting_text(waiting, later) == text
