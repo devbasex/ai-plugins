@@ -167,3 +167,36 @@ def test_upgrade_without_owned_record_removes_nothing(env):
     result = run(env)
     assert result.returncode == 0, result.stderr
     assert browser_dirs(env) == {"chromium-1148", "chromium-1155"}
+
+
+MCP_CONFIG = Path(__file__).resolve().parents[1] / ".mcp.json"
+
+
+def start_mcp_server(env: dict[str, str]) -> Path:
+    """.mcp.json のとおりに MCP サーバーを起動し、偽の npx が受け取ったブラウザの置き場を返す。
+
+    Codex は .mcp.json の値の中の `${...}` を展開せず、Claude Code は既定値の中の `${HOME}` を展開しない。
+    どちらのランタイムも command・args をそのまま起動し、Codex は env_vars に書いた変数だけを渡す。
+    """
+    server = json.loads(MCP_CONFIG.read_text())["mcpServers"]["playwright"]
+    seen = Path(env["CALLS_LOG"]).with_name("seen-browsers-path")
+    passed = {"PATH": env["PATH"], "HOME": env["HOME"], "SEEN": str(seen)}
+    passed |= {name: env[name] for name in server.get("env_vars", []) if name in env}
+    Path(env["PATH"].split(os.pathsep)[0], "npx").write_text('#!/bin/sh\nprintf %s "$PLAYWRIGHT_BROWSERS_PATH" > "$SEEN"\n')
+    result = subprocess.run([server["command"], *server["args"]], env=passed, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return Path(seen.read_text())
+
+
+@pytest.mark.parametrize("custom_path", [True, False], ids=["PLAYWRIGHT_BROWSERS_PATH を設定", "設定しない"])
+def test_mcp_server_looks_where_hook_installed(env, custom_path):
+    if not custom_path:
+        del env["PLAYWRIGHT_BROWSERS_PATH"]
+    env["NPX_INSTALLS"] = "chromium-1148"
+    assert run(env).returncode == 0
+
+    browsers = start_mcp_server(env)
+
+    expected = Path(env["PLAYWRIGHT_BROWSERS_PATH"]) if custom_path else Path(env["HOME"]) / ".cache" / "ms-playwright"
+    assert browsers == expected
+    assert (browsers / "chromium-1148").is_dir()
