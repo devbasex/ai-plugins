@@ -6,7 +6,8 @@
   （工程を行うあいだ `owned_by_issue` で Issue を決め、`launches` の中の起動を記録する）
 - 本体が始まるとき（起動し直しを含む）、`stop_recorded` で前の回の記録に残る組を止めてから工程を始める。同じマシンの作り直す前の
   コンテナの記録は消し、ほかのマシンの記録は断る
-- SIGTERM・SIGHUP を受けたら、このプロセスが起動して動いている組だけを止めてから、同じシグナルで終わる（`handling_signals`）。
+- SIGTERM・SIGHUP を受けたら、受けたことを呼び手に渡し（理由を残す。#6983）、このプロセスが起動して動いている組だけを止めてから、
+  同じシグナルで終わる（`handling_signals`）。
   Ctrl+C（KeyboardInterrupt）は呼び手が `stop_live` を打つ。SIGKILL は次の起動の `stop_recorded` が拾う
 - 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
 - 工程を行うあいだだけ専用の一時領域（`scratch`）を持ち、子へ渡す値を `scratch_env` で返す。子が作るコンテナに Issue のラベルを付ける
@@ -18,6 +19,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import signal
@@ -185,8 +187,9 @@ def stop_live() -> list[int]:
 
 
 @contextmanager
-def handling_signals() -> Iterator[None]:
-    """この中で SIGTERM・SIGHUP を受けたら、子の組を止めてから既定の動作に戻して同じシグナルで終わる。抜けたら元の処理に戻す。
+def handling_signals(on_signal: Callable[[int], None] = lambda _signum: None) -> Iterator[None]:
+    """この中で SIGTERM・SIGHUP を受けたら、シグナルの番号を `on_signal` に渡し、子の組を止めてから既定の動作に戻して同じシグナルで終わる。
+    抜けたら元の処理に戻す。
 
     メインのスレッドの外では処理を替えられないので、何もしない。
     止めている途中のフラグ（`stop_live` が立てる）はこの中の 1 回の実行のもので、抜けるときに消す。残すと、同じプロセスで後に
@@ -198,7 +201,8 @@ def handling_signals() -> Iterator[None]:
         finally:
             _closing.clear()
         return
-    before = {sig: signal.signal(sig, _on_signal) for sig in SIGNALS}
+    handler = functools.partial(_on_signal, on_signal)
+    before = {sig: signal.signal(sig, handler) for sig in SIGNALS}
     try:
         yield
     finally:
@@ -207,11 +211,14 @@ def handling_signals() -> Iterator[None]:
         _closing.clear()
 
 
-def _on_signal(signum: int, _frame: Any) -> None:
-    stop_live()
-    scratch.close_live()
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
+def _on_signal(on_signal: Callable[[int], None], signum: int, _frame: Any) -> None:
+    try:
+        on_signal(signum)
+    finally:  # 理由を残せなくても、子を止めて終わる
+        stop_live()
+        scratch.close_live()
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
 
 
 def _child_record(path: Path) -> Optional[dict[str, Any]]:

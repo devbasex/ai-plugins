@@ -15,6 +15,7 @@
 | `foreign_child` | 前の回の子の記録がほかのマシンのもので、止めたかを確かめられないので始めなかった（#6184） | `host` |
 | `no_change` | AI が差分を作らずに終わった。作るものが残っていないかを `ndf supervisor` が判断する前で、人の対処が必要な失敗と違う（#6392） | なし |
 | `emergency_stop` | 工程の境目を待たずに、プロセスごと止めた（緊急停止。#6425）。もう一度実行すると、止めた工程の頭からやり直す | `step`・`by` |
+| `process_ended` | `ndf run` のプロセスが、工程の途中で例外かシグナルを受けて終わった。記録は `running` のまま残り、`--status` は `lost` の行に理由を出す（#6983） | `cause` |
 
 `relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
 """
@@ -34,7 +35,8 @@ FOLDER = "stops"
 USAGE_LIMIT = claude.Failure.USAGE_LIMIT.value
 LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "input_wait", "relaunch_limit", "check_missing"
 NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND, EMERGENCY = "ndf_fault", "foreign_child", "no_change", "emergency_stop"
-KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND, EMERGENCY)
+ENDED = "process_ended"
+KINDS = (LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND, EMERGENCY, ENDED)
 # AI が差分を作らずに終わった止まりの理由。原因は Issue ごとに違う（本文が足りない・もう直っているなど）ので、`ndf supervisor` は同じ失敗として数えない（#6292）
 NO_CHANGE = "AI が何も変えなかった"
 # コードの誤りでだけ起きる例外の型。外の失敗（`OSError`・`ValueError`・GitHub・git の例外など）と、これらを継いだ別の型は入れない（#6075）
@@ -67,6 +69,10 @@ def no_change_note() -> dict[str, Any]:
 
 def emergency_note(step: Optional[str], by: dict[str, Any]) -> dict[str, Any]:
     return {"kind": EMERGENCY, "step": step, "by": by}
+
+
+def ended_note(cause: str) -> dict[str, Any]:
+    return {"kind": ENDED, "cause": cause}
 
 
 def fault_note(exc: BaseException) -> Optional[dict[str, Any]]:
