@@ -43,6 +43,8 @@ def job_item(job: flow.Job) -> dict[str, Any]:
     row["docs"], row["mode"] = data.get("docs"), data.get("mode")
     if data.get("ci_reruns"):
         row["ci_reruns"] = data["ci_reruns"]
+    if data.get("base_moves"):  # 続けるときに変えた宛て先（#7022）
+        row["base_moves"] = data["base_moves"]
     if job.restarted is not None:
         row["restarted"] = job.restarted
     if state == flow.PARTIAL:

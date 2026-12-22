@@ -34,7 +34,7 @@ class OnGitHub(Fake):
             raise self.merge_errors.pop(0)
         return self.merged
 
-    def reviewed(self, pr: int, head: str) -> bool:
+    def reviewed(self, pr: int, head: str, since: Optional[str] = None) -> bool:
         return self.approved
 
 
@@ -240,6 +240,18 @@ def test_待ちが済んだかは_マージか閉じたか_先頭への承認で
     assert not on_github.settled(hub, review)
     hub.row.merged = True
     assert on_github.settled(hub, merge)
+
+
+def test_7022_下限の時刻があれば_それより後の承認だけを数える(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, head, at = Hub("APPROVED"), "a" * 40, "2026-12-22T10:00:00+09:00"
+    review = {"state": "APPROVED", "user": {"login": "boss"}, "commit_id": head, "submitted_at": "2026-12-22T00:59:59Z"}
+    monkeypatch.setattr(hub, "reviews", lambda number: [review])
+    note = on_github.wait_note(on_github.REVIEW, "o/r", 70, head, at)
+    assert at in note["how"]
+    assert on_github.head_reviewed(hub, 70, head)
+    assert not on_github.head_reviewed(hub, 70, head, at) and not on_github.settled(hub, note)
+    review["submitted_at"] = "2026-12-22T01:00:01Z"
+    assert on_github.head_reviewed(hub, 70, head, at) and on_github.settled(hub, note)
 
 
 class QueuedChecks(Hub):

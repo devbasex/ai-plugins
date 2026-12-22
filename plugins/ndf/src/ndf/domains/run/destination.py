@@ -3,18 +3,22 @@
 フェーズとブランチ戦略は、メインディレクトリの worktree でなく、取得した宛て先のブランチの設定から読む。
 メインディレクトリが宛て先と違うブランチを開いていても、宛て先へマージした設定を効かせるためである。
 宛て先（`base`）を決める最初の 1 回だけは、メインディレクトリの設定（無ければリモートの既定ブランチ）から読み、記録の `remote`・`base` に残す。
+続けるときは、最初に行う工程の中で、GitHub で移した PR の宛て先と、リモートから消えた宛て先に合わせる（`follow_moved`。#7022）。
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git, GitError
 from ndf.core import branch_strategy, places
-from ndf.domains.run.flow import Job
+from ndf.domains.run import flow
+from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Failed
 
 # 承認の明示の設定が無ければ人の承認を置かず、AI にモードを選ばせないフェーズ（初期開発）
@@ -52,6 +56,55 @@ def ref(job: Job) -> str:
             git.fetch_branch_or_raise(remote, base)
         job.save(remote=remote, base=base)
     return f"{job.data['remote']}/{job.data['base']}"
+
+
+def follow_moved(job: Job) -> None:
+    """記録の宛て先を、PR の今の宛て先に合わせる。PR が無い（閉じた）か、その宛て先がリモートに無ければ、今の設定の宛て先にする（#7022）。
+
+    見るのは `ndf run` の 1 回の実行で 1 度だけ（`Job.base_followed`）。変えたことは出力と記録の `base_moves` に残す。
+    開いた PR の宛て先が変わったら、前の宛て先への承認と、まだ使っていない承認の回答は使わず、承認の工程へ戻す（`gate.hold_to_approved`）。"""
+    if job.base_followed or "base" not in job.data:
+        return
+    git, remote, before, pr = Git(job.main), job.data["remote"], job.data["base"], job.data.get("pr")
+    base = (job.outside.pull_base(pr) if pr is not None else None) or before
+    why = f"PR #{pr} の宛て先が GitHub で変わっている"
+    if git.remote_head(remote, base) is None:
+        why, base = f"{base} がリモートに無い", main_base(job.main, git, remote)
+    if base != before:
+        with SHARED:
+            git.fetch_branch_or_raise(remote, base)
+        text = f"宛て先を {before} から {base} に変えた（{why}）"
+        moved = {"from": before, "to": base, "reason": why, "step": job.data.get("step"), "at": flow.now()}
+        stale = _approval_to_reask(job.data, text) if pr is not None and job.outside.pull_open(pr) else {}
+        past = job.data["base_moves"] if "base_moves" in job.data else []  # 宛て先を変えていない記録は項目を持たない
+        job.save(base=base, base_moves=[*past, moved], **stale)
+        job.say(text)
+    job.base_followed = True
+
+
+def moved_at(job: Job) -> Optional[str]:
+    """最後に宛て先を変えた時刻（記録の `base_moves`）。変えていなければ None。これより前のレビューの承認は、前の宛て先への承認として数えない。"""
+    moves = job.data.get("base_moves")
+    return str(moves[-1]["at"]) if moves else None
+
+
+def _approval_to_reask(data: Mapping[str, Any], why: str) -> dict[str, Any]:
+    """記録 `data` の承認を消し、`why` を理由に聞き直させる記録の値。まだ使っていない却下の回答は残す。"""
+    given = data.get("answer")
+    return {"merge_approved_head": None, "reask": why, "answer": None if given is None or given["approved"] else given}
+
+
+def on_current_base(action: Action) -> Action:
+    """工程の実装 `action` を、記録の宛て先を今のものに合わせてから（`follow_moved`）行う形にする。
+
+    工程（耐久ステップ）の中で合わせるので、落ちた実行を記録した入力から流し直すときも、残りの工程が新しい宛て先で動く。"""
+
+    @functools.wraps(action)
+    def act(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+        follow_moved(job)
+        action(job, step, failure)
+
+    return act
 
 
 def project_at(main: Path, at: str) -> dict[str, Any]:
