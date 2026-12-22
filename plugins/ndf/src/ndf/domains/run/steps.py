@@ -15,13 +15,14 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ndf.adapters import git_index
-from ndf.adapters.git import MERGE_HEAD, Git
+from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import (
     children,
     ci_rerun,
+    collide,
     compose,
     criteria_marks,
     debt,
@@ -228,12 +229,15 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """PR を出す。出す前に Issue の本文を読み直し、流している間の書き換えと足された着手の条件を見る（`claims.recheck_body`。#6544）。"""
+    """PR を出す。出す前に Issue の本文を読み直し、流している間の書き換えと足された着手の条件を見る（`claims.recheck_body`。#6544）。
+    マージの工程で衝突を解き終えたなら、push の前にマージ先が進んで衝突していないかを確かめる（`_settle_newer_base`。#6969）。"""
     claims.recheck_body(job, job.outside)
     git, data = Git(job.tree), job.data
     commit_pending(job, git, lambda: f"{data['commit']}\n\nRefs {job.outside.tracker().ref(job.number)}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
         _settle_unchanged(job)
+    if order.resolving(job):
+        _settle_newer_base(job, step, git)
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
     title, body = _pull_text(job)
@@ -439,6 +443,8 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
     AI が衝突を解く間は、CI の通った後の PR に追い越させる（`order.start_resolving`）。衝突を解くのは順番が来たときだけで、
     前の CI が落ちていれば、その失敗も一緒に直してから push する（`_take_base`。#6820）。
+    後の PR は、追い越すと衝突を解いている PR をまた衝突させるなら待つ（`collide`）。解き終えて push する前にマージ先が進んで
+    衝突するなら、PR の工程が続けて解いてから push する（`_settle_newer_base`。#6969）。
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
     マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
@@ -446,12 +452,18 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         gate.refuse_draft(job)
         _merge_in_turn(job, step)
     except Conflict:
-        order.start_resolving(job)
+        order.start_resolving(job, *_resolving_from(job, Git(job.tree)))
         raise
     except (Failed, Edited):
         order.step_aside(job)
         raise
     order.drop_turn(job)
+
+
+def _resolving_from(job: Job, git: Git) -> tuple[Optional[str], Optional[str]]:
+    """衝突を解き始める PR の、push した作業ブランチの先頭と、解くマージ先（`order.start_resolving` に渡す。#6969）。"""
+    remote = job.data["remote"]
+    return git.commit_or_none(f"refs/remotes/{remote}/{job.data['branch']}"), git.commit_or_none(f"{remote}/{job.data['base']}")
 
 
 def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
@@ -504,7 +516,8 @@ def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, 
         why = f"PR #{pr} をいまマージできるかを読めない"
         return bool(call_or_say(job, why, lambda: outside.can_merge(pr, head, checks, repaired), otherwise=False))
 
-    turn = order.wait_turn(job, files, step["seconds"], step["interval"], merged, ready)
+    overtaking = order.Overtaking(ready, collide.checker(job)) if checks is not None else order.Overtaking()
+    turn = order.wait_turn(job, files, step["seconds"], step["interval"], merged, overtaking)
     if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged):
         return order.Turn.MERGED
     return turn
@@ -521,6 +534,28 @@ def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
     check(job, step, None)
     while not prior.push(job, git):  # リモートの続きをマージしたら、合わせた結果も検査する
         check(job, step, None)
+
+
+def _settle_newer_base(job: Job, step: Mapping[str, Any], git: Git) -> None:
+    """push の前にマージ先が進んでいて、マージすると衝突するなら、続けてマージして解く（`_take_base` が `Conflict` を上げる）。
+
+    衝突を解き終えた先頭を push すると、CI を 1 回流してから、また衝突を解くことになるためである（#6969）。作り直すファイルだけの衝突は数えない。"""
+    theirs = _fetch_base(job, git)
+    if git.is_ancestor(theirs, "HEAD"):
+        return
+    try:
+        conflicted = collide.conflicted(job, git, "HEAD", theirs)
+    except GitError as exc:
+        job.say(f"push の前に、進んだマージ先と衝突するかを試せない（試さずに push する）: {exc}")
+        return
+    if not conflicted:
+        return
+    job.say(f"push の前にマージ先が進み、{', '.join(sorted(conflicted))} で衝突する → 続けて解いてから push する")
+    try:
+        _take_base(job, git, step["seconds"], None)
+    except Conflict:
+        order.start_resolving(job, *_resolving_from(job, git))  # 解くマージ先と、解き始めた時刻を新しくする
+        raise
 
 
 def _fetch_base(job: Job, git: Git) -> str:

@@ -152,7 +152,10 @@ def test_いまマージできる_PR_は_衝突を解いている相手を待た
     _keep(resolver, order.start_landing)
     _keep(resolver, order.start_resolving)
     asked: list[bool] = []
-    assert order.wait_turn(green, FILES, 60, 60, ready=lambda repaired: not asked.append(repaired)) is order.Turn.OVERTAKE
+    assert (
+        order.wait_turn(green, FILES, 60, 60, overtaking=order.Overtaking(lambda repaired: not asked.append(repaired)))
+        is order.Turn.OVERTAKE
+    )
     assert asked == [False]
     _keep(green, order.start_landing)
     _keep(resolver, lambda job: order.claim_turn(job, FILES))
@@ -165,14 +168,14 @@ def test_CI_の失敗を直して戻った_PR_は_CI_の結果を待たずに追
     _keep(resolver, order.start_resolving)
     _keep(returned, order.step_aside)
     order.claim_turn(returned, FILES)
-    assert order.wait_turn(returned, FILES, 60, 60, ready=lambda repaired: repaired) is order.Turn.OVERTAKE
+    assert order.wait_turn(returned, FILES, 60, 60, overtaking=order.Overtaking(lambda repaired: repaired)) is order.Turn.OVERTAKE
 
 
 def test_CI_を待ってマージする相手は追い越さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     landing, green = _in_line(tmp_path, 1, 1), _in_line(tmp_path, 2, 2)
     _keep(landing, order.start_landing)
     seen = _waits(monkeypatch, _merged(tmp_path, 1))
-    assert order.wait_turn(green, FILES, 60, 60, ready=lambda _repaired: True) is order.Turn.MINE
+    assert order.wait_turn(green, FILES, 60, 60, overtaking=order.Overtaking(lambda _repaired: True)) is order.Turn.MINE
     assert len(seen) == 1
 
 
@@ -189,7 +192,7 @@ def test_急ぎの_PR_もマージできるなら後の_PR_は急ぎを先に通
         flow.keep(urgent)
 
     seen = _waits(monkeypatch, urgent_conflicts)
-    assert order.wait_turn(green, FILES, 60, 60, ready=lambda _repaired: True) is order.Turn.OVERTAKE
+    assert order.wait_turn(green, FILES, 60, 60, overtaking=order.Overtaking(lambda _repaired: True)) is order.Turn.OVERTAKE
     assert len(seen) == 1  # 急ぎがマージできないと分かるまでは待つ
 
 

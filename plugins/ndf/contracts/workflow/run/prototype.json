@@ -12,7 +12,7 @@
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "need_review", "label": "レビューが必要な差分かを見分ける", "run": "need_review", "prompt": "need_review.md", "schema": "need_review.schema.json", "seconds": 600},
     {"id": "review", "label": "AI が危ない変更の差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 2, "reread": ["critical"], "must": ["critical", "major"], "repair": "fix"},
-    {"id": "pr", "label": "PR を出す", "run": "pr", "repair": "fix_commit", "conflict": "resolve"},
+    {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},
     {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "explicit": true},
     {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
     {"id": "deploy", "label": "本番へのデプロイの結果を待つ", "run": "deploy"},
