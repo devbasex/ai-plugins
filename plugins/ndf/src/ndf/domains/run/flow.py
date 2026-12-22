@@ -217,7 +217,14 @@ class Job:
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":
         found = record.read(folder, number)
-        return cls(number, folder, main, outside, first_record(number) if found is None else {**first_record(number), **found})
+        job = cls(number, folder, main, outside, first_record(number))
+        if found is not None:
+            job.restore(found)
+        return job
+
+    def restore(self, data: Mapping[str, Any]) -> None:
+        """残した記録 `data` を今の記録にする。前のバージョンの記録に無い項目は、始めの記録（`first_record`）で補う（#7014）。"""
+        self.data = {**first_record(self.number), **data}
 
     def save(self, **values: Any) -> None:
         """記録を変える。流れの中なら、今の記録を実行のイベントへ書く（読み出しはこれを読む）。"""
@@ -501,7 +508,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
 
     out = record.act(job, name, guarded)
     # 回復で戻す出力は落ちたプロセスが書いたものなので、進めるプロセスは今のものを残す（残さないと `--status` が lost と返す。#6353）
-    job.data = {**out["data"], **_owner()}
+    job.restore({**out["data"], **_owner()})
     if out["error"] is not None:
         raise out["error"]
     return out["value"]

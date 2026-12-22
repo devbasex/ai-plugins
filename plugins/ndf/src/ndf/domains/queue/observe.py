@@ -81,10 +81,12 @@ from ndf.domains.queue import (
 from ndf.domains.queue.failures import (
     count_failure,
     drop_closed_failures,
+    drop_repeated,
     forget_finished,
     forget_user_stops,
     release_older_repeated,
     release_version_stops,
+    same_failure_key,
 )
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE_WHY, SCOPE
@@ -109,6 +111,7 @@ from ndf.domains.queue.shape import (
     FINISHED,
     FIX_ENDED,
     KNOWN,
+    LAUNCH,
     LOOSE,
     NEWER_VERSION,
     NOTICED,
@@ -120,6 +123,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RETRY,
     RELEASE_RUN,
     RELEASE_STOP,
+    REPEATED,
     RERUNS,
     RETRIED,
     RUNNING,
@@ -752,6 +756,39 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     return happened
 
 
+def _planned_stops(entry: Mapping[str, Any]) -> dict[int, set[str]]:
+    """計画が止まりか流すのをやめた種類として持つ Issue と、その失敗の種類（`same_failure_key`）。
+
+    起動の失敗（`LAUNCH`）は `ndf run` の記録に残らず、記録の理由は前の実行のものなので入れない。"""
+    kinds = {s["issue"]: {same_failure_key(s.get("step"), s["reason"])} for s in entry["stuck"]}
+    for item in entry[REPEATED]:
+        for n in item["issues"]:
+            kinds.setdefault(n, set()).add(item["kind"])
+    skipped = {*entry["running"], *waiting_issues(entry), *(s["issue"] for s in entry["stuck"] if s.get("state") == LAUNCH)}
+    return {n: found for n, found in sorted(kinds.items()) if n not in skipped}
+
+
+def _replace_stops(
+    world: World, main: str, entry: dict[str, Any], planned: Mapping[int, set[str]], states: Mapping[int, tuple[Any, ...]]
+) -> list[str]:
+    """人が直に流した `ndf run` が計画の理由（`planned`）と別の理由で止まっていれば、計画の止まりを新しい理由に替え、
+    判断へ渡す出来事を返す（#7014）。
+
+    比べるのは失敗で止まった記録だけにする。固まった実行を計画が止めた記録（人の止まりか、落ちたと読める）の理由は、
+    計画が持つ「固まっている」より原因から遠い。"""
+    happened: list[str] = []
+    for n, kinds in planned.items():
+        got, step, reason = states[n]
+        if got not in (flow.STOPPED, CHECK_MISSING) or reason == run_progress.NO_RECORD or kinds == {same_failure_key(step, reason)}:
+            continue
+        drop_repeated(entry, {n})
+        _keep, event = _put_stuck(entry, {"issue": n, "state": got, "step": step, "reason": reason}, False)
+        happened += [] if event is None else [event]
+        if got != CHECK_MISSING:  # CI の側の止まりは、Issue の失敗として数えない
+            happened += count_failure(world, main, entry, n, step, reason)
+    return happened
+
+
 def continue_reason(left: int) -> str:
     """続きのある partial の理由（`--wait` と `--status` の reason。#6608）。`left` は残りの受け入れ条件の件数。"""
     return f"続きがある（残り {left} 件）"
@@ -802,7 +839,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)
     read_release_hold(world, main, entry)
-    states = world.run_states(main, entry["running"])
+    planned = _planned_stops(entry)
+    states = world.run_states(main, [*entry["running"], *planned])
     _stop_stalled(world, main, entry, states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in {*locked_issues(entry), *entry[AGAIN]}]:
@@ -812,6 +850,7 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
+    happened += _replace_stops(world, main, entry, planned, states)
     happened += _resume_settled(world, main, entry)
     happened += new_in_scope(entry)
     answers.recheck(world, main, entry)

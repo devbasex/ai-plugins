@@ -24,6 +24,8 @@ CHECK_MISSING = stops.CHECK_MISSING
 # 記録の変わらない `ndf run`（`STALLED`）を止めたら、工程の境目に来ずにプロセスごと終わった（固まっていた）状態。
 # `CHECK_MISSING` と同じ回数まで、判断を待たずに止まった工程から流し直す（#6424）
 FROZEN = "frozen"
+# 計画が `ndf run` を起動できなかった止まり。`ndf run` の記録には残らない
+LAUNCH = "launch"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
