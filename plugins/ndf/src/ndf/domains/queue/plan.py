@@ -9,7 +9,8 @@
    判断の時期が来た・空いたスロットと流せる Issue があれば進む。無ければメッセージ（人の要望・中断・再開）を `queue.rest` の間隔まで待って読み直す
 2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から設定の `queue.judge_interval_seconds` の秒が経った（人の要望・範囲の変化・初めての判断は
    待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
-   間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）
+   間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）。
+   判断の間も、AI の工程へ戻るためにスロットを求めた `ndf run` へは、空いたスロットを判断の終わりを待たずに渡す（`_giving_slots`。#7000）
 3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・キューを並べ替える（`queue_apply`）。流している Issue は止めない
 4. 流す: スロットが空いていれば、止まった `ndf run` の続きとキューの先頭から `ndf run` を 1 件ずつ起動する（`queue_start_run`）
 
@@ -32,8 +33,10 @@ import copy
 import os
 import re
 import sys
+import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
@@ -61,7 +64,16 @@ from ndf.domains.queue import (
     wish_runs,
 )
 from ndf.domains.queue.notices import notify_people
-from ndf.domains.queue.observe import guard_repo, look_repo, observe_repo, read_facts, read_release_hold, read_scope, read_usage
+from ndf.domains.queue.observe import (
+    guard_repo,
+    look_repo,
+    observe_repo,
+    read_facts,
+    read_release_hold,
+    read_scope,
+    read_slots,
+    read_usage,
+)
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
 from ndf.domains.queue.settle import named_with, settle_answer
@@ -76,6 +88,7 @@ from ndf.domains.queue.shape import (
     RELEASE_ASK,
     RELEASE_WITHDRAWN,
     RELEASE_RUN,
+    SLOT_WANTED,
     START,
     STOCKTAKE_AT,
     STOCKTAKE_RUN,
@@ -89,7 +102,7 @@ from ndf.domains.queue.shape import (
     new_entry,
     release_state,
 )
-from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start
+from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start, slot_gives
 from ndf.domains.relay import queue_window
 from ndf.domains.run import ai, on_github, record, talks
 from ndf.domains.run.spend import Spend
@@ -262,10 +275,11 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         got = durable.recv(TOPIC, limits.value(LIMIT, "interval"))
         if got is not None:
             _absorb(state, got)
-    for main, seen in looked["repos"].items():
-        if seen["due"]:
-            state = queue_apply(main, state, seen, queue_judge(main, state, seen))
-            _publish(state)
+    with _giving_slots(state):  # 判断は AI を呼んで長引くので、スロットを求めた ndf run を待たせない（#7000）
+        for main, seen in looked["repos"].items():
+            if seen["due"]:
+                state = queue_apply(main, state, seen, queue_judge(main, state, seen))
+                _publish(state)
     for main, number, kind in queue_plan_starts(state):
         entry = state["repos"][main]
         told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
@@ -279,6 +293,47 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             events.note_start(state, main, f"#{number}", failed)
         _publish(state)
     return _carry_over(state)
+
+
+@contextmanager
+def _giving_slots(state: Mapping[str, Any]) -> Iterator[None]:
+    """この中（判断の間）、AI の工程へ戻るためにスロットを求めた `ndf run` へ、空いたスロットを `queue.rest` の間隔で渡し続ける（#7000）。
+    渡す順と上限は周の最後の起動と同じ（`slot_gives`）。抜ける前に渡すのを止めるので、周の最後の起動と同時には渡さない。
+    渡したことは計画に写さず、周の最後の起動と次の周がスロットの状態を読み直して数える。"""
+    stop = threading.Event()
+    giver = threading.Thread(target=_give_while, args=(copy.deepcopy(dict(state)), stop), name="queue-slot-giver", daemon=True)
+    giver.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        giver.join()
+
+
+def _give_while(state: dict[str, Any], stop: threading.Event) -> None:
+    """`stop` まで、スロットの状態を読み直して空いたスロットを渡す。読めなければ渡すのをやめ、周の最後の起動に任せる。"""
+    world: World = _ctx["world"]
+    interval = limits.value(LIMIT, "interval")
+    while True:
+        try:
+            for main, entry in state["repos"].items():
+                read_slots(world, main, entry)
+            gives = slot_gives(state, world, paused(_ctx["folder"]) is not None)
+        except Exception as exc:  # noqa: BLE001 ファイル: スロットの状態が読めなくても判断は続け、周の最後の起動で渡す
+            print(f"判断の間にスロットを渡すのをやめる（周の最後に渡す）: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            return
+        for main, number, kind in gives:
+            _launch(main, number, kind, None, ())
+        if stop.wait(interval):
+            return
+
+
+def _note_slot_room(state: Mapping[str, Any], world: World, resting: bool) -> None:
+    """スロットを求めている `ndf run` に、今の空きスロットで渡せるか（渡されるのを待つか、空きが無いか）を知らせる（#7000）。"""
+    given = {(main, number) for main, number, _kind in slot_gives(state, world, resting)}
+    for main, entry in state["repos"].items():
+        for number in entry[SLOT_WANTED]:
+            world.note_slot_room(main, number, (main, number) in given)
 
 
 def _hold_unjudged(state: dict[str, Any], happened: Mapping[str, list[str]]) -> None:
@@ -381,9 +436,9 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         seen["due"] = bool(seen["reasons"]) and (bool(wished) or trigger.judge_due(entry["last"], at, gap))
         repos[main] = seen
     usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
-    wake = any(r["due"] for r in repos.values()) or bool(
-        plan_starts(_with_looked(state, {"repos": repos, "usage": usage}), world, pause is not None)
-    )
+    measured = _with_looked(state, {"repos": repos, "usage": usage})
+    _note_slot_room(measured, world, pause is not None)
+    wake = any(r["due"] for r in repos.values()) or bool(plan_starts(measured, world, pause is not None))
     resting = not wake and pause is None
     idle = events.idle_reason(state, any(world.releasing(main) for main in repos)) if resting else None
     return {"repos": repos, "usage": usage, "wake": wake, events.IDLE: idle}
@@ -486,10 +541,12 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
 
 @durable.step
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
-    """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。"""
+    """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。
+    判断の間に渡したスロットと、新しく求められたスロットも数えるよう、スロットの状態を読み直す（#7000）。"""
     state = copy.deepcopy(dict(state))
     _ctx["world"].fresh_issues()  # 判断の間に変わった Issue を流さない（差分だけを読む）
     for main, entry in state["repos"].items():
+        read_slots(_ctx["world"], main, entry)
         if entry["queue"]:
             read_scope(_ctx["world"], main, entry)
     return plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
@@ -501,6 +558,11 @@ def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = Non
     スロットを求めた `ndf run` ならスロットを渡すだけ。#6641。棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
     承認した版上げの幅か、棚卸しの差分の起点。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。
     起動できたかは計画の履歴に残す（`history`。#6642）。"""
+    return _launch(main, number, kind, told, ranks)
+
+
+def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int]) -> Optional[str]:
+    """`queue_start_run` の中身（判断の間にスロットを渡す口も使う。#7000）。"""
     clock = time.monotonic()
     failed = _start(main, number, kind, told, ranks)
     process = kind if kind in CHILDREN else history.RUN if kind in (START, AGAIN, APPROVE, REJECT, GIVE_SLOT) else history.RELEASE
