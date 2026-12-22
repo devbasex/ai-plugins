@@ -10,7 +10,8 @@ from typing import Any, Optional
 import pytest
 from strategy_fixture import section
 
-from ndf.domains.run import flow, on_github, outcome
+from ndf.domains.run import advance, flow, on_github, outcome
+from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Answer, Behind, Failed, Outside
 
 from .conftest import git
@@ -192,7 +193,11 @@ def test_レビューで承認する設定の本番へ移した_PR_は_前の宛
     assert note["since"] == data["base_moves"][-1]["at"]
     assert not on_github.settled(hub, note)  # ndf supervisor も続きを流さない
     job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
-    assert outcome.conclude([job], [], repo, None, False, None) != 0  # 出す結果を fixture `_checked_emit` がスキーマに照らす
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "_sweep", lambda main: [])
+    monkeypatch.setattr(run_cli, "_prune", lambda main: [])
+    monkeypatch.setattr(advance, "run_all", lambda *_args: [job])
+    assert run_cli.main(["7"]) != 0  # 出す結果を fixture `_checked_emit` がスキーマに照らす
 
     review["submitted_at"] = "2999-01-01T00:00:00Z"
     assert on_github.settled(hub, note)
