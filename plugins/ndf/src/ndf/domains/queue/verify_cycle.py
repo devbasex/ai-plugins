@@ -213,6 +213,16 @@ def _sync_queue(entry: dict[str, Any], got: Mapping[str, Any]) -> None:
 _KEEP_FIRST = (RUNNING, WAITING, QUEUED)
 
 
+def _kept_runs(runs: Sequence[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """番号ごとに、`_KEEP_FIRST` の前の状態の記録を 1 件残す。並びは番号が最初に出た順。"""
+    kept: dict[int, dict[str, Any]] = {}
+    for run in runs:
+        other = kept.get(run["issue"])
+        if other is None or _KEEP_FIRST.index(run["state"]) < _KEEP_FIRST.index(other["state"]):
+            kept[run["issue"]] = run
+    return kept
+
+
 def _fold_runs(world: World, main: str, got: dict[str, Any]) -> None:
     """前のバージョンが同じ確かめの Issue を使い回して重ねた記録（#6923）を 1 番号 1 件に畳む。残すのは流している・待つステップ・流すのを待つの順に
     前の状態の記録で、行は Issue の本文の確かめる行に合わせる。本文に無い行は確かめの Issue から外れるので、この周の起票で新しい確かめの Issue に入る。
@@ -221,11 +231,7 @@ def _fold_runs(world: World, main: str, got: dict[str, Any]) -> None:
     doubled = {n for n in numbers if numbers.count(n) > 1}
     if not doubled:
         return
-    folded: dict[int, dict[str, Any]] = {}
-    for run in got["runs"]:
-        kept = folded.get(run["issue"])
-        if kept is None or _KEEP_FIRST.index(run["state"]) < _KEEP_FIRST.index(kept["state"]):
-            folded[run["issue"]] = run
+    folded = _kept_runs(got["runs"])
     for number in doubled:
         run = folded[number]
         try:

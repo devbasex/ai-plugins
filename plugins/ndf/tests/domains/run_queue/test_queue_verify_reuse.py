@@ -104,3 +104,50 @@ def test_スロットを使う_ndf_verify_の数は流している確かめの_I
     _waits(entry, RESTART)
     verify_cycle.observe_verify(world, MAIN, entry)
     assert verify_cycle.running_verifies(entry) == [1861, 1862] and shape.verifying(entry) == 2
+
+
+class Unreadable(Reusing):
+    """確かめの Issue の本文を読めない。"""
+
+    def verify_rows(self, main: str, number: int) -> list[dict[str, Any]]:
+        raise RuntimeError("gh が落ちた")
+
+
+def _texts(got: Mapping[str, Any]) -> list[tuple[int, str, list[str]]]:
+    return [(r["issue"], r["state"], [x["text"] for x in r["rows"]]) for r in got["runs"]]
+
+
+def test_同じ番号の記録が無ければ_畳まずに記録の並びと行のままにする() -> None:
+    runs = [{**_run(n, "trial-session"), "rows": _rows(RESTART)} for n in (1861, 1862)]
+    got = {"runs": list(runs)}
+    verify_cycle._fold_runs(Unreadable({}), MAIN, got)
+    assert got["runs"] == runs
+
+
+def test_後に並ぶ記録の状態が前なら_その記録を最初の記録の位置に残し_行は本文にあるものを記録の順に残す() -> None:
+    world = Reusing({1861: [STATUS, RESTART], 1862: [RESTART]})
+    got = {
+        "runs": [
+            {**_run(1861, "trial-session", verify_cycle.QUEUED), "rows": _rows(RESTART)},
+            {**_run(1862, "trial-session", verify_cycle.QUEUED), "rows": _rows(RESTART)},
+            {**_run(1861, "trial-session", shape.WAITING), "rows": _rows(STATUS, REMEASURE)},
+            {**_run(1861, "trial-session", shape.RUNNING), "rows": _rows(STATUS)},
+        ]
+    }
+    verify_cycle._fold_runs(world, MAIN, got)
+    assert _texts(got) == [
+        (1861, shape.RUNNING, [RESTART, STATUS]),  # 本文の順でなく記録の順
+        (1862, verify_cycle.QUEUED, [RESTART]),
+    ]
+
+
+def test_本文を読めなければ_残す記録の行のままにして警告を出す(capsys: Any) -> None:
+    got = {
+        "runs": [
+            {**_run(1861, "trial-session", verify_cycle.QUEUED), "rows": _rows(RESTART)},
+            {**_run(1861, "trial-session", shape.WAITING), "rows": _rows(STATUS)},
+        ]
+    }
+    verify_cycle._fold_runs(Unreadable({}), MAIN, got)
+    assert _texts(got) == [(1861, shape.WAITING, [STATUS])]
+    assert "確かめの Issue #1861 の本文を読めない" in capsys.readouterr().err

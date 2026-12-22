@@ -307,7 +307,7 @@ def test_i9_target_env_writes_a_settings_file_and_keeps_the_original(tmp_path):
     value = got.argv[got.argv.index("--settings") + 1]
     assert value == str(got.settings_file) and got.settings_file.parent == account_choice.settings_path(s.state_dir)
     assert (got.settings_file.stat().st_mode & 0o777) == 0o600 and own.read_text() == before
-    assert "1000" not in json.dumps(got.argv) and _settings_of(got.argv)["env"] == {"BASH_DEFAULT_TIMEOUT_MS": "1000"}
+    assert "BASH_DEFAULT_TIMEOUT_MS" not in json.dumps(got.argv) and _settings_of(got.argv)["env"] == {"BASH_DEFAULT_TIMEOUT_MS": "1000"}
     assert got.settings_file.name.removesuffix(".json") == got.pin_file.name.removesuffix(".pin.json")
 
 
