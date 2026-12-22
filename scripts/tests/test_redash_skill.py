@@ -85,3 +85,31 @@ def test_an_unknown_operation_fails(tmp_path, arguments):
     r = _run(tmp_path, arguments)
     assert r.returncode != 0
     assert not (tmp_path / ".mcp.json").exists()
+
+
+@pytest.mark.parametrize("existing", [{}, {"$schema": "https://example.com/mcp.schema.json"}])
+def test_add_writes_under_mcp_servers_when_the_file_lacks_them(tmp_path, existing):
+    """#6948: mcpServers の無い既存の .mcp.json でも、Claude Code が読む mcpServers の下へ書く。"""
+    (tmp_path / "home").mkdir()
+    (tmp_path / ".mcp.json").write_text(json.dumps(existing), encoding="utf-8")
+
+    added = _run(tmp_path, "add dev")
+    assert added.returncode == 0, added.stderr
+    data = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
+    assert data == {**existing, "mcpServers": {"redash-dev": data["mcpServers"]["redash-dev"]}}
+    assert data["mcpServers"]["redash-dev"]["command"] == "npx"
+
+
+def test_list_and_status_ignore_redash_servers_outside_mcp_servers(tmp_path):
+    """#6948: 一番上の階層の redash-* は Claude Code が読まないので、登録済みと表示しない。"""
+    (tmp_path / "home").mkdir()
+    (tmp_path / ".mcp.json").write_text(json.dumps({"redash-dev": {"command": "npx"}}), encoding="utf-8")
+
+    listed = _run(tmp_path, "list")
+    assert listed.returncode == 0, listed.stderr
+    assert "redash-dev" not in listed.stdout
+
+    status = _run(tmp_path, "status")
+    assert status.returncode == 0, status.stderr
+    assert "redash-dev" not in status.stdout
+    assert "追加の Redash MCP はありません。" in status.stdout
