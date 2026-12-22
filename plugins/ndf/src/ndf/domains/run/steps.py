@@ -310,7 +310,7 @@ def commit_pending(job: Job, git: Git, message: Callable[[], str]) -> None:
 
     文はコミットするときだけ組む（Issue の参照を引くのは、変更があるときだけにする）。"""
     git.run("add", "-A")
-    if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
+    if git.run("status", "--porcelain") or git.commit_or_none(MERGE_HEAD) is not None:
         done = git.attempt("commit", "-m", _harmless(job, message()))
         if done.returncode != 0:  # hook の出力を直す工程へ渡す。理由は毎回変わる出力を含めず、同じ失敗と数えられる形にする（#6245）
             raise Failed("commit の hook が断った", f"## git commit の hook\n{(done.stdout + done.stderr).strip()}")

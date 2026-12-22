@@ -74,7 +74,7 @@ END_OF_OPTIONS = "--end-of-options"
 FULL_TREE = "--full-tree"
 # 参照の更新がぶつかった `fetch` を打つ回数の上限と、もう一度打つまでの秒
 FETCH_ATTEMPTS, FETCH_RETRY_SECONDS = 5, 0.2
-# 進行中のマージの相手を指す参照
+# 進行中のマージの相手を指す参照。`show-ref --verify` は見つけないので（git 2.39.5）、`has_ref` でなく `commit_or_none` で読む（#6955）
 MERGE_HEAD = "MERGE_HEAD"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
 # 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）

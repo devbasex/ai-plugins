@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.contracts import limits
 from ndf.core import durable_calls, settings
 from ndf.domains.run import (
@@ -232,14 +232,21 @@ class Job:
         """作業場所（`prepare` の工程が記録に残す）。"""
         return Path(self.data["worktree"])
 
+    def changed_since(self) -> str:
+        """この Issue の変更の起点のコミット。マージ先から分かれた所で、マージの途中（衝突を直した後）ならマージ先の側（`MERGE_HEAD`）。
+
+        途中のマージの作業場所には、マージ先の変更も入っている。分かれた所から数えると、それも自分の変更に数えてしまう（#6955）。"""
+        git = Git(self.tree)
+        return git.commit_or_none(MERGE_HEAD) or git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD")
+
     def worktree_diff(self, only: Sequence[str] = ()) -> str:
-        """マージ先から分かれた所からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。
+        """この Issue の変更の起点（`changed_since`）からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。
 
         AI に渡すだけなので、UTF-8 でないファイル（Shift_JIS など）の行は置換文字にして止まらない。削除の本文は出さない（#6175）。"""
         git = Git(self.tree)
         git.run("add", "-A")
-        base = git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD")
-        return git.run_bytes("diff", "--irreversible-delete", base, "--", *(f":(literal){p}" for p in only)).decode("utf-8", "replace")
+        paths = (f":(literal){p}" for p in only)
+        return git.run_bytes("diff", "--irreversible-delete", self.changed_since(), "--", *paths).decode("utf-8", "replace")
 
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""

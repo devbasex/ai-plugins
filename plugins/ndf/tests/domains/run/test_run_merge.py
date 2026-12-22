@@ -34,6 +34,50 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
 
 
+def test_衝突を直した後の見分けとレビューには_マージ先の変更を載せず_この_Issue_の変更だけを載せる(repo: Path, tmp_path: Path) -> None:
+    outside, other = Fake(repo), tmp_path / "other"
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
+
+    def moved(*args: object, **kwargs: object) -> Answer:
+        if not outside.prompts:  # 実装の間に、マージ先の同じ行が変わり、関係の無いファイルが入る
+            (other / "a.txt").write_text("other\n")
+            (other / "unrelated.py").write_text("x = 1\n")
+            git(other, "add", "-A")
+            git(other, "commit", "-m", "別の変更")
+            git(other, "push")
+        return Fake.ask(outside, *args, **kwargs)  # type: ignore[arg-type]
+
+    outside.ask = moved  # type: ignore[method-assign]
+    outside.merge_errors = [Behind("衝突")]
+    outside.picks = ["skip", "review"]
+    assert drive(repo, outside)["status"] == "done"
+    triaged, reviewed = outside.triaged[1], outside.prompts[-1]
+    for prompt in (triaged, reviewed):
+        assert "+++ b/a.txt" in prompt and "unrelated.py" not in prompt
+
+
+def test_衝突を自分の側で解いて変更が残らなくても_途中のマージをコミットする(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
+
+    class Kept(Fake):
+        def ask(self, *args: Any, **kwargs: Any) -> Answer:
+            answer = super().ask(*args, **kwargs)
+            if len(self.prompts) == 1:  # 実装の間に、マージ先の同じ行が変わる
+                (other / "a.txt").write_text("other\n")
+                git(other, "commit", "-am", "別の変更")
+                git(other, "push")
+            else:
+                (args[1] / "a.txt").write_text("1\n")  # 衝突を、実装した中身のまま解く
+            return answer
+
+    outside = Kept(repo)
+    outside.merge_errors = [Behind("衝突")]
+    assert drive(repo, outside)["status"] == "done"
+    parents = git(tmp_path / "origin.git", "log", "-1", "--format=%P", outside.heads[-1]).split()
+    assert len(parents) == 2  # PR の先頭がマージのコミットになる
+
+
 @pytest.mark.parametrize(
     ("failing", "states", "repairs"),
     [(1, ["done"], 1), (4, ["stopped", "done"], 3)],  # 直しの上限で止まっても、次の実行が検査から続けて push する
