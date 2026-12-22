@@ -509,6 +509,12 @@
             "need_review": {
               "$ref": "#/$defs/ai_step"
             },
+            "split": {
+              "$ref": "#/$defs/ai_step"
+            },
+            "split_built": {
+              "$ref": "#/$defs/ai_step"
+            },
             "review": {
               "$ref": "#/$defs/ai_step"
             },
@@ -553,6 +559,21 @@
             "applies": "now",
             "since": "12.4.50",
             "description_en": "Paths (gitignore patterns from the repository root) whose changes are always reviewed in the initial phase, without asking the AI"
+          }
+        },
+        "split_files": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 25,
+          "description": "1 つの PR で変えるファイルの数の目安（生成物と文書（.md）は数えない）。着手の前の見積もりが超えたら、単独でマージできる Issue に分けて順番（after:）を付ける。実装の後に 2 倍を超えたら、PR を出す前に分けられるかを見直す。0 なら分けない",
+          "x-ndf": {
+            "scopes": [
+              "repo"
+            ],
+            "applies": "now",
+            "unit": "ファイル",
+            "since": "12.6.8",
+            "description_en": "Target number of files changed in one pull request, excluding generated files and documents (.md). Issues estimated above it are split into independently mergeable issues ordered with after:, and a change over twice the target is reviewed for splitting before the pull request. 0 disables splitting"
           }
         },
         "talk": {

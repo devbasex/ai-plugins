@@ -128,7 +128,7 @@ def test_止まった後に作業場所とブランチが消えても_流し直�
     _drop_tree(repo, swept=True)
     data = drive(repo, outside)
     assert data["status"] == "done", data.get("reason")
-    assert _stepped(data)[:4] == ["prepare", "build", "prepare", "build"]  # 止まった工程の前に作業場所をもう一度作った
+    assert _stepped(data)[:5] == ["split", "prepare", "build", "prepare", "build"]  # 止まった工程の前に作業場所をもう一度作った
     assert outside.heads and git(repo, "merge-base", "--is-ancestor", "origin/main", outside.heads[-1]) == ""
 
 

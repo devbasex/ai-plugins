@@ -45,6 +45,8 @@ class Fake(Outside):
         self.decided: list[str] = []  # 切り替えの工程へ渡した指示
         self.picks: list[str] = []  # 初期開発の見分けの工程で選ぶ値。尽きたら skip（#6873）
         self.triaged: list[str] = []  # 見分けの工程へ渡した指示
+        self.sized: list[str] = []  # 分ける工程へ渡した指示（#6981）
+        self.split_answer: dict = {"files": ["a.txt"], "scope": None, "rest": [], "keep": None}  # 分ける工程の回答
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
@@ -80,6 +82,9 @@ class Fake(Outside):
 
     def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
         """切り替えの工程と見分けの工程の AI の代わり。`switches` の向き・`picks` の値を順に選ぶ。"""
+        if schema.endswith("split.schema.json"):
+            self.sized.append(prompt)
+            return self.split_answer, Spend(), None
         if schema.endswith("need_review.schema.json"):
             self.triaged.append(prompt)
             return {"pick": self.picks.pop(0) if self.picks else "skip", "reason": "見分けた理由"}, Spend(), None
@@ -316,7 +321,9 @@ def test_テスト_実装_設計_レビューの順に進み_本番へのマー�
         _strict(outside)
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("waiting", mode, "approve_merge")
-    assert [t["step"] for t in data["times"]][:7] == ["mode", "prepare", "write_tests", "build", "switch_build", "write_design", "check"]
+    assert [t["step"] for t in data["times"]][:9] == [
+        "mode", "split", "prepare", "write_tests", "build", "switch_build", "write_design", "check", "split_built",
+    ]  # fmt: skip
     assert [c for c in outside.calls if c != "mode"] == ["ask", "ask", "ask", "check", "review", "pr"]
     tests, build, design = [p for p in outside.prompts if "Issue #7" in p and "モードを" not in p][:3]
     assert "受け入れ条件を写したテストだけ" in tests and "先に書いてある受け入れ条件のテストを通す" in build
@@ -925,12 +932,14 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     first.failing = 1  # 1 回直す
     data = drive(repo, first, 7)
     assert [t["step"] for t in data["times"]] == [
+        "split",
         "prepare",
         "build",
         "docs",
         "check",
         "fix",
         "check",
+        "split_built",
         "need_review",
         "review",
         "pr",

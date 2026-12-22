@@ -1,0 +1,151 @@
+"""`ndf run` の、大きい変更を単独でマージできる Issue へ分ける工程（#6981）。
+
+大きい PR は長く開いたままになり、ほかの PR と衝突してマージをやり直す。そこで、変えるファイルの数を設定の目安（`LIMIT_KEY`）と比べる。
+数えるのは、生成物（設定の `workflow.regenerate`）と文書（`.md`）を除いたファイルである。
+
+- 着手の前（`estimate_size`）: 変える見込みのファイルを数える。モードを選ぶ AI が挙げたファイル（記録の `mode_files`）が目安に収まれば AI を呼ばない。
+  ほかは読むだけの AI に見積もりと分け方を返させる
+- 実装の後（`review_size`）: 作業場所の差分が目安の `OVER` 倍を超えたときだけ、PR を出す前に AI に分けられるかを見直させる。見直すのは 1 回だけ
+
+目安を超え、AI が分け方を返せば、この Issue は最初の範囲（`scope`）だけを作り、残り（`rest`）を順に起票して前の Issue を待つ `after:` を付ける。
+実装の後なら、範囲を絞るために実装の工程へ戻る（`Narrowed`）。分けると意味を失う変更（機械的な一括の置き換えなど）は、AI が返す理由を
+記録に残して分けない。決めたことは記録の `split` に残す。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf.adapters.git import Git
+from ndf.domains.run import regenerate, step_settings
+from ndf.domains.run.docs import changed_files
+from ndf.domains.run.flow import Edited, Job, definition_file, now
+from ndf.domains.run.need_review import DOC_SUFFIX
+
+# 決めたことを残す記録の項目
+KEY = "split"
+# 1 つの PR で変えるファイルの数の目安の設定のキー（0 なら分けない）
+LIMIT_KEY = "run.split_files"
+# 実装の後に見直す倍率。見積もりの外れで毎回見直さないよう、目安を大きく超えたときだけにする
+OVER = 2
+# 分けた Issue の本文に足す章
+ORIGIN_HEADING = "## 分けた元"
+
+
+class Narrowed(Edited):
+    """実装の後に変更を分けた。この Issue の範囲を絞るため、理由を持って実装の工程へ戻る。"""
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (Narrowed, (self.reason,))  # 工程の失敗として記録へ書き、回復で読み戻す
+
+
+def counted_files(job: Job, files: Sequence[str]) -> list[str]:
+    """`files` のうち目安に数えるもの（生成物と文書を除く）。"""
+    return [f for f in regenerate.without_generated(job, files) if not f.endswith(DOC_SUFFIX)]
+
+
+def limit(job: Job) -> int:
+    """目安のファイルの数。0 なら分けない。"""
+    return int(step_settings.opened(job.main).resolve(LIMIT_KEY).value)
+
+
+def estimate_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """着手の前に変えるファイルの数を見積もり、目安を超えれば分ける。決めた後に流し直しても見積もり直さない（起票の途中で落ちたら見積もり直す）。"""
+    most = limit(job)
+    if "reason" in job.data[KEY] or most == 0:
+        job.skip()
+        return
+    named = job.data.get("mode_files")
+    size = None if named is None else len(counted_files(job, named))
+    if size is not None and size <= most:
+        _keep_whole(job, size, most, "モードを選ぶ AI が挙げたファイルが目安に収まる")
+        return
+    how = (
+        "1. リポジトリ（この作業場所）を読み、Issue を実装するときに変える見込みのファイルを挙げる\n2. 目安を超えるなら、下の決まりで分ける"
+    )
+    answer = _ask_split(job, step, job.main, how, "変える見込みのファイル", most)
+    _decide_split(job, answer, most, built=False)
+
+
+def review_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """実装の後に差分が目安の `OVER` 倍を超えていれば、PR を出す前に分けられるかを AI に見直させる。見直すのは 1 回だけ。"""
+    most, before = limit(job), job.data[KEY]
+    git = Git(job.tree)
+    git.run("add", "-A")
+    files = counted_files(job, changed_files(git, job.changed_since()))
+    if most == 0 or before.get("built") or len(files) <= most * OVER:
+        job.skip()
+        return
+    how = f"実装の差分が目安を大きく超えた（{len(files)} 件）。PR を出す前に、分けられるかを見直す。変えたファイル:\n" + "\n".join(
+        f"- {f}" for f in files
+    )
+    answer = _ask_split(job, step, job.tree, how, "変えたファイル", most)
+    _decide_split(job, {**answer, "files": files}, most, built=True)
+
+
+def _ask_split(job: Job, step: Mapping[str, Any], cwd: Path, how: str, files_what: str, most: int) -> dict[str, Any]:
+    prompt = job.prompt(step, how=how, files_what=files_what, limit=most)
+    answer, spent, account = job.outside.decide(prompt, cwd, step, definition_file(step["schema"]))
+    job.charge(spent, account)
+    return answer
+
+
+def _decide_split(job: Job, answer: Mapping[str, Any], most: int, built: bool) -> None:
+    """AI の回答から、分けるかを決めて記録に残す。実装の後に分けたら `Narrowed` で実装の工程へ戻る。"""
+    size = len(counted_files(job, answer["files"]))
+    if size <= most:
+        _keep_whole(job, size, most, "目安に収まる", built)
+    elif answer["keep"]:
+        _keep_whole(job, size, most, f"分けない: {answer['keep']}", built)
+    elif answer["rest"] and answer["scope"]:
+        _divide(job, size, most, answer["scope"], answer["rest"], built)
+    else:
+        _keep_whole(job, size, most, "目安を超えたが、AI が分け方を返さなかった", built)
+
+
+def _save(job: Job, **values: Any) -> None:
+    """記録の `split` に `values` を重ねて残す（着手の前に分けた範囲を、実装の後の見直しで消さない）。"""
+    job.save(**{KEY: {**job.data[KEY], **values}})
+
+
+def _keep_whole(job: Job, size: int, most: int, reason: str, built: bool = False) -> None:
+    _save(job, files=size, limit=most, reason=reason, built=built)
+    job.say(f"変えるファイルは {size} 件（目安 {most} 件）: {reason}")
+
+
+def _divide(job: Job, size: int, most: int, scope: str, rest: Sequence[Mapping[str, str]], built: bool) -> None:
+    """残り `rest` を順に起票し、前の Issue を待つ `after:` を付ける。この Issue は `scope` だけを作る。
+
+    起票の途中で落ちても、もう一度行えば同じ題の Issue を作り直さない（`Tracker.file` の `after` の後に作ったものを使う）。"""
+    tracker = job.outside.tracker()
+    since = job.data[KEY].get("since") or now()
+    _save(job, files=size, limit=most, since=since, built=built)
+    parts, previous = [], tracker.ref(job.number)
+    for at, part in enumerate(rest, start=2):
+        text = (
+            f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{len(rest) + 1}）。"
+            "この Issue だけでマージできる形で作り、途中の機能はフィーチャートグルで隠すか、呼ばれない形で入れる。\n"
+        )
+        url = tracker.file(part["title"], text, since)
+        number = int(url.rstrip("/").rsplit("/", 1)[-1])
+        tracker.wait_on(number, [f"after: {previous}"])
+        parts.append(url)
+        previous = tracker.ref(number)
+    reason = f"目安 {most} 件を超える {size} 件なので分けた: {', '.join(parts)}"
+    _save(job, scope=scope, parts=parts, reason=reason)
+    job.say(reason)
+    if built:
+        raise Narrowed(f"差分が目安を大きく超えたので、この Issue の範囲を絞る。{reason}")
+
+
+def build_note(data: Mapping[str, Any]) -> str:
+    """分けた Issue の実装の AI へ渡す範囲の文。分けていなければ空。"""
+    found = data[KEY]
+    if not found.get("scope"):
+        return ""
+    return (
+        f"この Issue は大きいので分けた。この作業では次の範囲だけを作り、単独でマージできる形にする（途中の機能はフィーチャートグルで隠すか、"
+        f"呼ばれない形で入れる）。残りは {', '.join(found['parts'])} が順に作るので、その受け入れ条件は unmet に書かない: {found['scope']}"
+    )
