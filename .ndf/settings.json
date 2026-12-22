@@ -4,8 +4,8 @@
   "verify": {
     "environments": {
       "nd-factory": {
-        "about": "nd-factory のセッションのコンテナ（画面のある会話・バトラー・ndf supervisor が動く所）。NDF の版の動きを、このコンテナの記録と devbasex/nd-factory の Issue・PR から読んで確かめる。画面そのものは操作しない",
-        "reach": "このコンテナのシェルで読む: 中継の記録（NDF の状態の置き場 ${NDF_STATE_HOME:-${XDG_STATE_HOME:-~/.local/state}}/ndf の relay/wrappers/session の log.jsonl・activity.json）・/work/.nd の記録（butler.log・queue.log・run.log・conversation/）・ndf supervisor --status・gh issue list/view -R devbasex/nd-factory・gh pr view -R devbasex/nd-factory",
+        "about": "nd-factory のセッションのコンテナ（画面のある会話・バトラー・ndf supervisor が動く所）。NDF の版の動きを、このコンテナの記録と devbasex/nd-factory の Issue・PR から読んで確かめる。画面そのものは操作しない。書き込むのは mktemp -d で作る使い捨てのディレクトリの中だけで、利用者の設定・.mcp.json と動いている会話は変えない",
+        "reach": "このコンテナのシェルで読む: 中継の記録（NDF の状態の置き場 ${NDF_STATE_HOME:-${XDG_STATE_HOME:-~/.local/state}}/ndf の relay/wrappers/session の log.jsonl・activity.json）・/work/.nd の記録（butler.log・queue.log・run.log・conversation/）・ndf supervisor --status・gh issue list/view -R devbasex/nd-factory・gh pr view -R devbasex/nd-factory。Claude Code の MCP の一覧は、リポジトリの根から使い捨てのディレクトリで見る（接続先と鍵は作り物の値だけ）: d=$(mktemp -d) c=$(mktemp -d) r=$PWD; echo '{}' > $d/.mcp.json; (cd $d && env -u CLAUDE_PROJECT_DIR -u WORKSPACE_ROOT -u GIT_WORK_TREE PROJECT_ROOT=$d node $r/plugins/mcp/mcp-redash/scripts/redash-mcp-config.js add dev && cat .mcp.json && CLAUDE_CONFIG_DIR=$c REDASH_DEV_URL=http://127.0.0.1:9 REDASH_DEV_API_KEY=dummy claude mcp list); rm -rf $d $c（一覧に redash-dev の行が出れば読まれている。「Pending approval」は承認の前の印で、読まれていることに変わりはない）",
         "parallel": 1,
         "needs_env": ["ND_RELAY_CONTAINER_NAME"]
       },
