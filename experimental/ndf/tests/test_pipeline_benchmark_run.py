@@ -209,14 +209,14 @@ def test_problem_whose_answer_fails_here_is_a_harness_error():
     assert [r["failure"] for r in rows] == ["harness_error", "harness_error", "stopped"]
 
 
-def _harness(tmp_path, monkeypatch, results: str, removed: int = 0) -> run.Harness:
-    """公式の採点の代わり。採点は `results` を results.json に書いて落ちる。docker はイメージを消す呼び出しを calls に残し、`removed` で終わる。"""
+def _harness(tmp_path, monkeypatch, results: str, removed: int = 0, log: str = "") -> run.Harness:
+    """公式の採点の代わり。採点は `results` を results.json に書き、`log` を出して落ちる。docker はイメージを消す呼び出しを calls に残し、`removed` で終わる。"""
     folder = tmp_path / "harness-temp"
     (folder / "harness").mkdir(parents=True)
     python = folder / "venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.write_text(
-        f"#!/bin/sh\nwhile [ \"$1\" != --output_dir ]; do shift; done\nprintf '%s' '{results}' > \"$2/results.json\"; exit 1\n",
+        f"#!/bin/sh\nwhile [ \"$1\" != --output_dir ]; do shift; done\nprintf '%s' '{results}' > \"$2/results.json\"; echo '{log}'; exit 1\n",
         encoding="utf-8",
     )
     docker = tmp_path / "tools" / "docker"
@@ -254,9 +254,18 @@ def test_image_is_kept_for_the_solutions_while_the_answer_passes(tmp_path, monke
     assert not (harness.folder / "calls").exists()
 
 
-def test_answer_that_does_not_apply_stops_grading_instead_of_scoring():
-    with pytest.raises(RuntimeError):
-        _graded({"gold": "patch_failed"})
+def test_answer_that_does_not_apply_is_recorded_as_a_harness_error():
+    rows = _graded({"gold": "patch_failed"})
+    assert [r["failure"] for r in rows] == ["harness_error", "harness_error", "stopped"]
+
+
+def test_answer_that_does_not_apply_shows_the_output_and_frees_its_image(tmp_path, monkeypatch, capsys):
+    harness = _harness(tmp_path, monkeypatch, json.dumps({"failure_ids": ["i"]}), log=run.PATCH_REJECTED)
+    rows = run.grade_rows([_solved("single")], lambda i, f: b"d", harness.grade)
+    assert [r["failure"] for r in rows] == ["harness_error"]
+    assert (harness.folder / "calls").read_text().split() == ["image", "rm", "-f", "starryzhang/sweb.eval.x86_64.i"]
+    err = capsys.readouterr().err
+    assert run.PATCH_REJECTED in err and "ディスクの空き" in err
 
 
 def test_rerun_skips_recorded_pairs_and_one_failure_does_not_stop_the_rest(tmp_path):

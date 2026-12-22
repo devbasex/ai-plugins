@@ -405,7 +405,8 @@ class Harness(NamedTuple):
         )  # fmt: skip
         got = verdict(instance_id, official_results(out / "results.json"), done.stdout)
         print(f"{instance_id} {label}: 採点に {time.monotonic() - start:.0f} 秒", file=sys.stderr, flush=True)
-        if got == "harness_error":  # イメージを消す前に出す。ディスクが尽きたなら、どの段で尽きたかを空きと出力の末尾で見る
+        # イメージを消す前に出す。どの段で落ちたかを、ディスクの空きと出力の末尾で見る
+        if got == "harness_error" or (patch is None and got == "patch_failed"):
             free = shutil.disk_usage(self.folder).free / 2**30
             print(
                 f"{instance_id} {label}: 採点の環境の誤り（ディスクの空き {free:.1f} GB）\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}",
@@ -416,6 +417,12 @@ class Harness(NamedTuple):
         if patch is None and got == "tests_failed":
             report = json.loads((out / instance_id / "report.json").read_text(encoding="utf-8"))
             print(f"{instance_id}: 正解の差分がこのマシンで通らない（{tally(report)}）", file=sys.stderr)
+        if patch is None and got == "patch_failed":
+            print(
+                f"{instance_id}: 正解の差分が当たらない。全問で当たらないなら、TMPDIR が Docker のデーモンから見える場所かを確かめる"
+                "（公式の採点は差分をマウントで渡す）",
+                file=sys.stderr,
+            )
         return got
 
     def remove_image(self, instance_id: str) -> None:
@@ -474,18 +481,13 @@ Grade = Callable[[str, Optional[bytes], str, bool], str]
 
 
 def grade_rows(rows: list[dict[str, Any]], patches: Callable[[str, str], bytes], grade: Grade) -> list[dict[str, Any]]:
-    """同じ問題の行をまとめて採点する。正解の差分がこのマシンで通らない問題は、解けたかを決められないので採点の環境の誤りにする。"""
+    """同じ問題の行をまとめて採点する。正解の差分がこのマシンで通らないか当たらない問題は、解けたかを決められないので採点の環境の誤りにする。"""
     given = {r["form"]: patches(r["instance_id"], r["form"]) for r in rows if r["failure"] is None}
     verdicts = {form: "no_patch" for form, patch in given.items() if not patch.strip()}
     pending = [r for r in rows if r["form"] in given.keys() - verdicts.keys()]
     if pending:
         instance_id = pending[0]["instance_id"]
-        gold = grade(instance_id, None, "gold", False)
-        if gold == "patch_failed":
-            raise RuntimeError(
-                "正解の差分も当たらない。TMPDIR が Docker のデーモンから見える場所かを確かめる（公式の採点は差分をマウントで渡す）"
-            )
-        valid = gold == "resolved"
+        valid = grade(instance_id, None, "gold", False) == "resolved"
         for at, r in enumerate(pending, 1):
             verdicts[r["form"]] = grade(instance_id, given[r["form"]], r["form"], at == len(pending)) if valid else "harness_error"
     out = []
