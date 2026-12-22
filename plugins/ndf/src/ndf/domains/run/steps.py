@@ -443,7 +443,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
     AI が衝突を解く間は、CI の通った後の PR に追い越させる（`order.start_resolving`）。衝突を解くのは順番が来たときだけで、
     前の CI が落ちていれば、その失敗も一緒に直してから push する（`_take_base`。#6820）。
-    後の PR は、追い越すと衝突を解いている PR をまた衝突させるなら待つ（`collide`）。解き終えて push する前にマージ先が進んで
+    後の PR は、追い越すと衝突を解いている PR をまた衝突させるなら待つ（`collide`）。ファイルが重なっても実際に衝突しない先の PR は待たない（`collide.apart`。#6980）。解き終えて push する前にマージ先が進んで
     衝突するなら、PR の工程が続けて解いてから push する（`_settle_newer_base`。#6969）。
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
@@ -473,8 +473,8 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
     while True:
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
-        order.claim_turn(job, files)
         head = Git(tree).run("rev-parse", "HEAD").strip()
+        order.claim_turn(job, files, head)
         turn = _await_turn(job, step, files, head, checks if overtakes else None)
         if turn is order.Turn.MERGED:
             # 外でマージされた: 本文と承認は読み直さず、作業ブランチの先頭が入ったことだけを確かめて終える（#6790）
@@ -516,7 +516,8 @@ def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, 
         why = f"PR #{pr} をいまマージできるかを読めない"
         return bool(call_or_say(job, why, lambda: outside.can_merge(pr, head, checks, repaired), otherwise=False))
 
-    overtaking = order.Overtaking(ready, collide.checker(job)) if checks is not None else order.Overtaking()
+    apart = collide.apart(job)
+    overtaking = order.Overtaking(ready, collide.checker(job), apart) if checks is not None else order.Overtaking(apart=apart)
     turn = order.wait_turn(job, files, step["seconds"], step["interval"], merged, overtaking)
     if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged):
         return order.Turn.MERGED

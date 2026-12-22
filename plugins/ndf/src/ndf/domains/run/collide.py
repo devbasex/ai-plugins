@@ -1,4 +1,4 @@
-"""マージで、衝突を解いている先の PR をまた衝突させるかを、`git merge-tree` で試す（#6969）。
+"""マージで、衝突を解いている先の PR をまた衝突させるか（#6969）と、順番を待つ先の PR と実際に衝突するか（#6980）を、`git merge-tree` で試す。
 
 ファイルの重なりでなく、実際に衝突するかで決める。マージで作り直すファイル（`regenerate`）は、AI を呼ばずに解けるので数えない。
 先の PR の先頭と、解き始めたときのマージ先は、押さえ（`order.RESOLVING_HEAD`・`order.RESOLVING_BASE`）から読む。手元に無いコミットは取ってくる。
@@ -53,3 +53,42 @@ def checker(job: Job) -> order.Collides:
             return False
 
     return collides
+
+
+def apart(job: Job) -> order.Apart:
+    """`order.wait_turn` に渡す、先の相手の押さえ（Issue の番号 → 押さえ）のうち、自分の先頭とマージしても衝突しない相手の番号を返す関数（#6980）。
+
+    先の PR の先頭（`order.HEAD`）を、いまのマージ先とすでに衝突しているほかに、自分の先頭と新しく衝突させるかで試す。自分の先頭・相手の先頭・
+    マージ先の組ごとに結果を使い回し、どれかが動けば試し直す。先頭を押さえから読めないか、試せなければ衝突しないとはみなさない（ファイルの重なりで待つ）。"""
+    git, remote = Git(job.tree), job.data["remote"]
+    seen: dict[tuple[str, str, str], bool] = {}
+
+    def clear(claims: Mapping[int, Mapping[str, Any]]) -> set[int]:
+        heads = {n: h[order.HEAD] for n, h in claims.items() if h.get(order.HEAD)}
+        if not heads:
+            return set()
+        try:
+            with destination.SHARED:
+                git.fetch_branch_or_raise(remote, job.data["base"])
+            mine, since = git.rev_parse("HEAD"), git.rev_parse(f"{remote}/{job.data['base']}")
+        except GitError as exc:
+            job.say(f"先の PR と衝突するかを試せない（ファイルの重なりで待つ）: {exc}")
+            return set()
+        return {n for n, head in heads.items() if _clean(n, (mine, since, head))}
+
+    def _clean(number: int, key: tuple[str, str, str]) -> bool:
+        if key not in seen:
+            seen[key] = _clean_now(number, key)
+        return seen[key]
+
+    def _clean_now(number: int, key: tuple[str, str, str]) -> bool:
+        try:
+            if git.missing_objects([key[2]]):
+                with destination.SHARED:
+                    git.fetch_commits(remote, [key[2]])
+            return not new_conflicts(job, git, *key)
+        except GitError as exc:
+            job.say(f"#{number} と衝突するかを試せない（ファイルの重なりで待つ）: {exc}")
+            return False
+
+    return clear
