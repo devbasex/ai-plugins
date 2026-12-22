@@ -95,6 +95,7 @@ ssh_port = 22
 ssh_user = "ubuntu"
 ssh_key = "~/.ssh/id_rsa"
 # ssh_passphrase = "鍵のパスフレーズ（暗号化されている場合）"
+# ssh_keepalive_interval = 60  # 長く使わない間に踏み台の接続が切れる場合
 ```
 
 マルチホップSSH（多段踏み台）にも対応しています。
@@ -118,6 +119,8 @@ ssh_proxy_jump = "bastion.company.com,admin@jump2.internal:2222"
 | `ssh_password` | ※ | パスワード認証用 |
 | `ssh_passphrase` | No | 秘密鍵のパスフレーズ |
 | `ssh_proxy_jump` | No | マルチホップ（カンマ区切り） |
+| `ssh_keepalive_interval` | No | keep-alive を送る間隔（秒）。0 か未指定なら送らない |
+| `ssh_keepalive_count_max` | No | 応答が無いまま送る keep-alive の上限（デフォルト: 3） |
 
 ※ `ssh_key` または `ssh_password` のいずれかが必須
 
@@ -172,6 +175,5 @@ Task(
 
 ## 参考リンク
 
-- [takemi-ohama/dbhub](https://github.com/takemi-ohama/dbhub) - 現在使用中のフォーク版（SSH keep-alive対応）
-- [@bytebase/dbhub](https://www.npmjs.com/package/@bytebase/dbhub) - 本家パッケージ
+- [@bytebase/dbhub](https://www.npmjs.com/package/@bytebase/dbhub) - 起動するパッケージ（`.mcp.json` が `npx` で起動する本家。SSH keep-alive は本家の `ssh_keepalive_interval` で設定する）
 - [Bytebase](https://www.bytebase.com/)
