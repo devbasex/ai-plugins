@@ -25,7 +25,7 @@ AI が確かめられない行の仕分け（`verify_plan` の 5 つ）も、こ
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Optional, Protocol
 
 from ndf import identity
@@ -73,6 +73,28 @@ class Issues(verifications.Issues, Protocol):
     def add_label(self, number: int, name: str) -> None: ...
 
     def changed_rows(self, since: str) -> list[dict[str, Any]]: ...
+
+    def refile(self, number: int, title: str, text: str) -> None: ...
+
+
+def file_verify(issues: Issues, environment: str, rows: Sequence[Mapping[str, Any]], since: str, busy: Collection[int] = ()) -> int:
+    """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。同じ題の Issue は開いているものだけを使い回す
+    （閉じた Issue は `ndf verify` が前の回の結果で終え、足した行を確かめない。#6643）。計画の記録にある番号 `busy`（流している・待つステップ・
+    流し直しを待つ）は使い回さない。使い回したときは、本文の確かめる行を `rows` に書き直す（#6923）。"""
+    title, text = verify_plan.verify_issue_title(environment), verify_plan.verify_issue_text(environment, rows)
+    reused: list[int] = []
+
+    def usable(found: dict[str, Any]) -> bool:
+        if not verify_plan.open_issue(found) or int(found["number"]) in busy:
+            return False
+        reused.append(int(found["number"]))
+        return True
+
+    number = int(issues.file(title, text, since, usable).rsplit("/", 1)[1])
+    if reused:
+        issues.refile(number, title, text)
+    issues.add_label(number, verify_plan.VERIFY_LABEL)
+    return number
 
 
 def _watch_lines(lines: Any) -> list[str]:

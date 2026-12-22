@@ -34,7 +34,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, Optional, Union
@@ -925,15 +925,13 @@ class World(debt_world.DebtPatrolOps, doc_split_world.DocSplitOps, release_ask_w
         context = verify_usage.usage_context(self._verify_context(), str(settled["by"]))
         return verify_results.apply_result(self._issues(main), row, settled, context)
 
-    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
-        """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。同じ題の Issue は開いているものだけを使い回す
-        （閉じた Issue は `ndf verify` が前の回の結果で終え、足した行を確かめない。#6643）。"""
-        issues = self._issues(main)
-        title, text = verify_plan.verify_issue_title(environment), verify_plan.verify_issue_text(environment, rows)
-        url = issues.file(title, text, self._verify_context()["since"], verify_plan.open_issue)
-        number = int(url.rsplit("/", 1)[1])
-        issues.add_label(number, verify_plan.VERIFY_LABEL)
-        return number
+    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]], busy: Collection[int] = ()) -> int:
+        """環境 `environment` の確かめの Issue を起票し、番号を返す（`verify_results.file_verify`。#6643・#6923）。"""
+        return verify_results.file_verify(self._issues(main), environment, rows, self._verify_context()["since"], busy)
+
+    def verify_rows(self, main: str, number: int) -> list[dict[str, Any]]:
+        """確かめの Issue `number` の本文にある確かめる行（`issue`・`text`）。"""
+        return verify_plan.verify_issue_rows(self._issues(main).body(number))[1]
 
     def extend_verify(self, main: str, number: int, environment: str, rows: Sequence[Mapping[str, Any]]) -> None:
         """流していない確かめの Issue の確かめる行を `rows` に書き換える。"""

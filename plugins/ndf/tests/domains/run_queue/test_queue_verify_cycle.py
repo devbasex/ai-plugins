@@ -41,7 +41,7 @@ class Verifying(Fake):
         self.calls.append(("apply_sort", row["issue"], sorted_["sort"]))
         return {"sort": sorted_["sort"], "closed": False, "filed": None}
 
-    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]]) -> int:
+    def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]], busy: Any = ()) -> int:
         self.filed += 1
         self.calls.append(("file_verify", environment, tuple(r["issue"] for r in rows), self.filed))
         return self.filed
