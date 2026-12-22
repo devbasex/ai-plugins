@@ -394,26 +394,23 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     計画の起動の経路に任せることだけを書き、`--seated` を外す指示は書かない（それは頼む側が守る取り決めで、外すときは起動の許可が数えた `--held`
     も渡す。利用者が直接外すと実行中の作業を持つレーンが数に入らず上限を超える）。
     """
-    entry = entries.get(name)
-    legacy = entry is not None and "seat" not in entry
-    if legacy and all(entry.get(k) == req.get(k) for k in ("role",)):
+    entry = entries[name] if name in entries else {"seat": None}  # 行が無ければ、席も役も空の行と同じに断る
+    role, asked = {"role": entry.get("role")}, {"role": req.get("role")}
+    legacy = "seat" not in entry
+    if legacy and role == asked:
         return None
-    if entry is not None and entry.get("seat") == seat:
+    held = entry.get("seat")
+    if held == seat:
         return None
     # 別の作業の行を持つ名前では、打ち直すと上限に空きがあればその作業のラッパーを止めて置き換えるので、不一致の中身と確かめる先だけを示す
     check = f"`ndf relay ls` で {name} の登録（role・seat）を確かめる。別の作業のレーンなら止めずに残す"
     if legacy:
-        got = {k: entry.get(k) for k in ("role",)}
-        asked = {k: req.get(k) for k in ("role",)}
-        return Outcome(False, f"{name} の登録は席を書く前のバージョンのもので、役割 {got} が要求 {asked} と違う。{check}", "refused")
-    held = None if entry is None else entry.get("seat")
+        return Outcome(False, f"{name} の登録は席を書く前のバージョンのもので、役割 {role} が要求 {asked} と違う。{check}", "refused")
     if held:
         return Outcome(False, f"{name} の登録の席は {held} で、要求の席 {seat} と違う。{check}", "refused")
     # 席が空でも、登録の役が値を持ち要求と違えば別の作業の行である。`no-seat` を返すと頼む側の打ち直しが置き換えるので、項目なしで断る
-    differs = {} if entry is None else {k: entry.get(k) for k in ("role",) if entry.get(k) is not None and entry.get(k) != req.get(k)}
-    if differs:
-        asked = {k: req.get(k) for k in differs}
-        return Outcome(False, f"{name} の登録は席が空で、役割 {differs} が要求 {asked} と違う。{check}", "refused")
+    if role["role"] is not None and role != asked:
+        return Outcome(False, f"{name} の登録は席が空で、役割 {role} が要求 {asked} と違う。{check}", "refused")
     items = [{"refusal": named_cap.NO_SEAT, "name": name}]
     why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。`ndf relay spawn` で起動し直す"
     return Outcome(False, why, "refused", items)
