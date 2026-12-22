@@ -21,7 +21,9 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。
 流している Issue の項目は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ。
 スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。
-版上げの項目は、出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。"""
+版上げの項目は、出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
+`ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
+`metrics.repos` の `open_pulls` に出る（#6979）。"""
 
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ from ndf.domains.queue import (
     discover,
     doc_split,
     holds,
+    open_pulls,
     plan,
     priority,
     referee,
@@ -459,6 +462,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "blocked_total": len(_blocked_only(entry)),
         FACTS_AT: entry[FACTS_AT],
         "next_release": release_outlook(state, main),
+        open_pulls.KEY: entry[open_pulls.KEY],  # 数えた開いている PR と上限（#6979）
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES)},
     }
 
@@ -482,6 +486,11 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
         counts = Counter(why for row in metrics["repos"] for why, numbers in row[scope.OUTSIDE_WHY].items() for _ in numbers)
         whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items())
         said += f"。流してよい範囲の外なので流さない Issue が {outside} 件ある（{whys}）"
+    for row in metrics["repos"]:  # 開いている PR が上限に達したリポジトリ（#6979）
+        if open_pulls.full(row):
+            found = row[open_pulls.KEY]
+            prs = "・".join(f"#{p['pr']}" for p in found["pulls"])
+            said += f"。{row['repo']} は ndf run が作った開いている PR（{prs or 'なし'}）と PR を出す前の ndf run が上限 {found['limit']} 件に達したので、新しい Issue を始めない"
     if (usage := metrics["usage"]) is not None and usage["state"] == LIMITED:
         said += f"。すべてのアカウントが上限なので、リセット（{usage[RESETS] or '分からない時刻'}）まで新しい ndf run を始めない"
     if (found := metrics["window"]) is not None and found["watched"] is False:

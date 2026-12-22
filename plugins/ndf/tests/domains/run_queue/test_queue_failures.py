@@ -209,7 +209,15 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "queue": [2],
         "running": [1],
     }
-    repo |= {"leaving": False, "blocked_total": 0, "facts_at": None, "next_release": outlook, "doc_split": None, "settings_upgrades": None}
+    repo |= {
+        "leaving": False,
+        "blocked_total": 0,
+        "facts_at": None,
+        "next_release": outlook,
+        "open_pulls": None,
+        "doc_split": None,
+        "settings_upgrades": None,
+    }
     assert got["metrics"]["repos"] == [repo]
     assert (got["metrics"]["state"], got["metrics"]["stopping"], got["metrics"]["usage"]) == ("running", 0, None)
 
@@ -279,7 +287,7 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
         "facts": [{"issue": 1}], "facts_at": "前", "authors": "all", "in_scope": [1], "outside_why": {"scope": [2]},
     }  # fmt: skip
     entry = copy.deepcopy(before)
-    world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "issue_facts", "in_scope")
+    world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "issue_facts", "in_scope", "open_pulls")
     assert observe.observe_repo(world, MAIN, entry, None) == []
     assert entry == before
     assert capsys.readouterr().err.splitlines() == [
@@ -287,6 +295,7 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
         "Issue の依存を読めない: 届かない",
         "Issue の題と blocked by を読めない: 届かない",
         "流してよい範囲の Issue を読めない: 届かない",
+        "開いている PR を読めない: 届かない",
     ]
 
 

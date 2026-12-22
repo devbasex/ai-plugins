@@ -70,6 +70,7 @@ from ndf.domains.queue import (
     filed,
     history,
     holds,
+    open_pulls,
     referee,
     release_run,
     run_progress,
@@ -816,6 +817,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     happened += new_in_scope(entry)
     answers.recheck(world, main, entry)
     _read_slots(world, main, entry)
+    with _keep_previous("開いている PR を読めない"):  # 上限に達したら新しい Issue を始めない（#6979）
+        entry[open_pulls.KEY] = world.open_pulls(main)
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
     return happened

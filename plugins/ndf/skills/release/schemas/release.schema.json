@@ -197,6 +197,12 @@
           "default": 2,
           "description": "自動の PATCH を、前のバージョンから何時間は出さずにまとめるか（#6076）。0 なら待たない。利用先が待っている直しがあるときと、人が出すと回答したときは待たない"
         },
+        "open_pulls": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 6,
+          "description": "ndf run が作った開いている PR（head が run/<番号>。ほかのマシンのものと、CI・マージ・衝突の解消を待つものを含む。人の承認だけを待つ ndf: drafted の下書きは除く）がこの数に達したら、ndf supervisor はキューから新しい Issue を始めない。デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは衝突の解消と CI の失敗の直しに先に使う（#6979）"
+        },
         "authors": {
           "x-ndf": {"class": "guard"},
           "type": "string",
