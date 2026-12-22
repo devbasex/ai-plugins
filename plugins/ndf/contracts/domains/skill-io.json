@@ -421,6 +421,14 @@
       "meaning": "Skill の使われ方を集計する"
     },
     {
+      "id": "slack-post",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "利用者の Chrome の Slack の画面を CDP で操作し、利用者の投稿として送る"
+    },
+    {
       "id": "statusline",
       "args": [
         "status",
