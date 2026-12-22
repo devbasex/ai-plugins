@@ -229,10 +229,11 @@ class Merging(Fake):
         self.waiting.set()
 
 
-@pytest.mark.parametrize(("line", "calls"), [(20, ["merge"]), (0, ["merge", "merge"])])
-def test_ファイルの重なる_2_本を並行して流すと_後の_PR_は先の_PR_のマージを待ち_解き直さずにマージされる(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, line: int, calls: list[str]
+@pytest.mark.parametrize(("line", "calls", "order_"), [(20, ["merge"], [8, 7]), (0, ["merge", "merge"], [7, 8])])
+def test_ファイルの重なる_2_本を並行して流すと_衝突する後の_PR_だけが先の_PR_のマージを待ち_解き直さずにマージされる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, line: int, calls: list[str], order_: list[int]
 ) -> None:
+    """別の行なら衝突しないので、後の PR は待たずに、先の PR が CI を待つ間に先にマージされる（#6980）。"""
     (repo / "a.txt").write_text("".join(f"{n}\n" for n in range(21)))
     git(repo, "commit", "-qam", "長くする")
     git(repo, "push", "-q")
@@ -253,7 +254,7 @@ def test_ファイルの重なる_2_本を並行して流すと_後の_PR_は先
         two = pool.submit(drive, repo, second, 8)
         got = [one.result(60), two.result(60)]
     assert [d["status"] for d in got] == ["done", "done"]
-    assert merged == [7, 8]  # 後の PR は追い越さない
+    assert merged == order_  # 衝突する後の PR は追い越さない
     assert [c for c in first.calls if c == "merge"] == ["merge"]
     assert [c for c in second.calls if c == "merge"] == calls  # 同じ行なら先の PR の後に 1 回だけ解き、解き直さない
     assert [d["conflicts"] for d in got] == [0, len(calls) - 1]

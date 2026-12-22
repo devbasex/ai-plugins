@@ -31,6 +31,11 @@ CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を�
 デフォルトブランチの CI が落ちている間は、`ndf supervisor` が記録の保存先の `merge-hold.json` に止める求め（pid・開始時刻・ホスト・マシン・直す Issue・理由）を書く（#5894）。
 直す Issue のほかの `ndf run` は、マージの前にこれを読み、求めが消えるまで待つ（上限で進まない）。求めは書いたプロセスが生きているときだけ効く（ほかのマシンの求めは確かめられないので効くとみなし、同じマシンの作り直す前のコンテナの求めは効かない）。
 直す Issue は順番も待たない（先の PR が、直すのを待っているため）。
+
+変えたファイルが重なっても、実際に衝突しない PR の組は互いに待たない（#6980）。押さえには PR の先頭（`head`）も書き、順番を待つ PR は
+読み直すたびに、先の PR の先頭と自分の先頭を `git merge-tree` で試す（呼び手の `apart`）。衝突しない相手は待たず、CI が通った順にマージする。
+衝突を解いている相手は、上の追い越しの決まり（#6969）に任せて試さない。試せないときは、今までどおりファイルの重なりで待つ。
+文面では衝突しないが合わせると壊れる変更は、マージ先の push の CI が見つけ、上のマージの止め（#5894）で受ける。
 """
 
 from __future__ import annotations
@@ -67,6 +72,8 @@ WAITING_FOR = "waiting_for"
 LANDING, FIXING, RESOLVING, REPAIRED, UNREADY = "landing", "fixing", "resolving", "repaired", "unready"
 # `resolving` の押さえのキー: push した作業ブランチの先頭・解き始めたときのマージ先・解き始めた時刻（`time.time`。#6969）
 RESOLVING_HEAD, RESOLVING_BASE, RESOLVING_AT = "resolving_head", "resolving_base", "resolving_at"
+# 押さえのキー: 押さえたときの作業ブランチの先頭（後の PR が、実際に衝突するかを試す。#6980）
+HEAD = "turn_head"
 # 押さえのうち、このマシンのプロセスだけが読む項目（ロックには書かない）
 _LOCAL = ("pid", "start", RELAUNCHED)
 # ほかの Issue の押さえに `_live_claims` が添えるキー: 承認か人のマージを待って止まっている
@@ -76,6 +83,8 @@ MUTUAL_READS = 3
 
 # 衝突を解いている先の押さえを、自分の先頭（真）かいまのマージ先（偽）のマージがまた衝突させるか（#6969）
 Collides = Callable[[Mapping[str, Any], bool], bool]
+# 先の相手の押さえ（Issue の番号 → 押さえ）のうち、自分の先頭とマージしても衝突しないと試せた相手の番号（#6980）
+Apart = Callable[[Mapping[int, Mapping[str, Any]]], set[int]]
 
 
 class Turn(Enum):
@@ -91,8 +100,8 @@ def pr_files(job: Job) -> list[str]:
     return regenerate.without_generated(job, Git(job.tree).changed_files(f"{job.data['remote']}/{job.data['base']}", "HEAD"))
 
 
-def claim_turn(job: Job, files: Sequence[str]) -> None:
-    """マージの順番を押さえる。押さえ直しても始めの時刻は変えない（順番を保つ）。
+def claim_turn(job: Job, files: Sequence[str], head: Optional[str] = None) -> None:
+    """マージの順番を押さえる。押さえ直しても始めの時刻は変えない（順番を保つ）。作業ブランチの先頭 `head` も書く（渡さなければ前の値を残す。#6980）。
 
     別のプロセスが書いた押さえは、止まっていた間に後の PR が進んでいるので、列の最後に付け直す。ただしマージの承認が済んだ PR と、
     新しいバージョンで起動し直した実行（押さえの `relaunched`。#6772）は位置を保つ。"""
@@ -104,6 +113,9 @@ def claim_turn(job: Job, files: Sequence[str]) -> None:
         flags = {LANDING: bool(held.get(LANDING)), REPAIRED: bool(held.get(FIXING) or held.get(REPAIRED))}
     pid = os.getpid()
     hold = {"pid": pid, "start": process_start.recorded_start(pid), "files": sorted(files), "since": since}
+    head = head or (held.get(HEAD) if same else None)
+    if head:
+        hold[HEAD] = head
     _put_hold(job, {**hold, **{k: True for k, on in flags.items() if on}})
 
 
@@ -323,13 +335,20 @@ def _never_collides(_hold: Mapping[str, Any], _mine: bool) -> bool:
     return False
 
 
+def _never_apart(_claims: Mapping[int, Mapping[str, Any]]) -> set[int]:
+    """衝突を試さず、ファイルの重なる相手をみな待つ待ち。"""
+    return set()
+
+
 @dataclass(frozen=True)
 class Overtaking:
     """先の相手を追い越すかを呼び手へ聞く: いまマージできるか（`ready`。CI の失敗を直して戻ったかを渡す）と、衝突を解いている相手の
-    押さえを、自分の先頭（真）かいまのマージ先（偽）のマージがまた衝突させるか（`collides`。#6969）。"""
+    押さえを、自分の先頭（真）かいまのマージ先（偽）のマージがまた衝突させるか（`collides`。#6969）と、先の相手のうち自分の先頭と
+    マージしても衝突しないので待たない相手（`apart`。#6980）。"""
 
     ready: Callable[[bool], bool] = _never_ready
     collides: Collides = _never_collides
+    apart: Apart = _never_apart
 
 
 _NO_OVERTAKING = Overtaking()
@@ -358,16 +377,18 @@ def wait_turn(
     待っていた PR が一度に衝突を解き始めるためである（#6820）。
     待つ間に自分の PR がマージされたら（`merged`）待つのをやめ、いまマージできれば（`overtaking.ready`）衝突を解いている相手を追い越す（`_can_overtake`）。
     ただし相手をまた衝突させるなら（`overtaking.collides`）、解き終えるのを待つ（`_resolvers_to_wait`。#6969）。
-    NDF の新しいバージョンが入ったら `Relaunch` を上げる。互いに待つ形が続いたら、番号の大きい相手は待たない（#6812）。"""
+    NDF の新しいバージョンが入ったら `Relaunch` を上げる。互いに待つ形が続いたら、番号の大きい相手は待たない（#6812）。
+    衝突を解いていない先の相手のうち、自分の先頭とマージしても衝突しない相手（`overtaking.apart`）は待たない（#6980）。"""
     deadline, since = time.monotonic() + seconds, now()
     told: Optional[tuple[list[int], list[int]]] = None  # 知らせた、待つ相手
+    told_apart: set[int] = set()  # 知らせた、衝突しないので待たない相手
     reads: Counter[int] = Counter()
     skipped: set[int] = set()  # 上限を過ぎて追い越した、止まっている相手
     turn = Turn.MINE
     try:
         while not _fixes_base(job):
             claims = _claims_before(job, files)
-            leaving = _passed(job, claims, reads)
+            leaving = _passed(job, claims, reads) | _clear_of(job, claims, overtaking.apart, told_apart)
             if time.monotonic() >= deadline:
                 leaving |= _skip_parked(job, claims, skipped, seconds)
             claims = {n: h for n, h in claims.items() if n not in leaving}
@@ -394,6 +415,15 @@ def wait_turn(
     if told is not None:
         claim_turn(job, files)  # 待つ間に近づいたロックの期限を延ばす
     return turn
+
+
+def _clear_of(job: Job, claims: Mapping[int, Mapping[str, Any]], apart: Apart, told: set[int]) -> set[int]:
+    """衝突を解いていない先の相手のうち、衝突しないので待たない相手。新しく見つけた相手を知らせ、`told` に足す。"""
+    clear = apart({n: h for n, h in claims.items() if not h.get(RESOLVING)})
+    if clear - told:
+        job.say(f"変えたファイルは重なるが、{_issue_list(sorted(clear - told))} とは衝突しない → 待たない")
+        told |= clear
+    return clear
 
 
 def _tell_wait(job: Job, first: list[int], back: list[int], since: str) -> None:
