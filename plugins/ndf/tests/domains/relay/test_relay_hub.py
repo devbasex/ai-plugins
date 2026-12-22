@@ -674,3 +674,43 @@ def test_4036_a_stopped_row_carries_no_activity(ctx):
     ctx.tmux.kill("t1")
     row = hub.listing(ctx, activity=True)[0]
     assert row["running"] is False and (row["turn_done"], row["moved"], row["background"]) == (None, None, None)
+
+
+FIRST_SESSION = "999180cc-0000-4000-8000-000000000001"
+LATEST_SESSION = "9785cd4b-0000-4000-8000-000000000002"
+
+
+def _ran_section(ctx, name, section, session_id):
+    """ラッパーが区切りを重ねて `section` 番目の会話 `session_id` を動かしていた状態にする。"""
+    d = registry.wrapper_dir(ctx.state_dir, name)
+    registry.write_state(d, {**registry.read_state(d), "section": section, "session_id": session_id})
+
+
+@pytest.mark.parametrize("option", ["--resume", "--session-id"])
+def test_restart_continues_the_latest_conversation_after_a_cut(ctx, option):
+    # #6949: 区切りで会話が替わった後の restart は、登録の古い会話へ巻き戻らず、ラッパーが最後に動かしていた会話を再開する
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "args": ["--model", "opus", option, FIRST_SESSION]}).ok
+    _ran_section(ctx, "t1", 2, LATEST_SESSION)
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert got.ok, got.summary
+    launched = ctx.tmux.commands[-1][ctx.tmux.commands[-1].index("--") + 1 :]
+    assert launched == ["--resume", LATEST_SESSION, "--model", "opus"]
+    # 登録も新しい会話へ進め、次の restart（区切る前に打ったもの）も同じ会話を続ける
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["args"] == launched
+
+
+def test_restart_without_a_cut_keeps_the_registered_arguments(ctx):
+    # #6949: 会話を 1 つも区切っていなければ、今までどおり登録の引数で起動する
+    args = ["--resume", FIRST_SESSION]
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "args": args}).ok
+    _ran_section(ctx, "t1", 1, FIRST_SESSION)
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+    assert ctx.tmux.commands[-1][-2:] == args
+
+
+def test_restart_of_a_fresh_start_without_a_cut_starts_fresh_again(ctx):
+    # #6949: 会話を指さずに始めて区切っていなければ、今までどおり新しい会話で起動する（最初の会話の ID を足さない）
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "args": ["--model", "opus"]}).ok
+    _ran_section(ctx, "t1", 1, LATEST_SESSION)
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+    assert ctx.tmux.commands[-1][-2:] == ["--model", "opus"]

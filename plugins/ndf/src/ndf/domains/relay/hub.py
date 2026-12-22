@@ -47,7 +47,7 @@ from ndf import identity
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.core import settings as core_settings
-from ndf.domains.relay import hub_decide, named_cap, observe, procinfo, registry, session_env, signals, switch_decide
+from ndf.domains.relay import claude_args, hub_decide, named_cap, observe, procinfo, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -458,11 +458,25 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     unstopped = _await_exit(ctx, name, target)
     if unstopped is not None:
         return unstopped
-    entry = {**_current(entry), "version": ctx.version}
+    entry = {**_current(entry), "args": _latest_args(ctx, name, entry), "version": ctx.version}
     got = _launch(ctx, name, entry, env)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
     return got
+
+
+def _latest_args(ctx: Context, name: str, entry: Mapping[str, Any]) -> list[str]:
+    """起動し直す引数。会話を区切った後なら、登録の会話の指定（`--resume`・`--session-id`）を外し、ラッパーが最後に動かしていた
+    会話（`wrapper.json` の `session_id`）の `--resume` にする。区切っていない（`section` が 2 未満）か会話の ID が読めなければ登録の引数のまま（#6949）。
+    """
+    args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
+    state = registry.state_or_none(registry.wrapper_dir(ctx.state_dir, name))
+    if state is None:
+        return args
+    section, session = state.get("section"), state.get("session_id")
+    if not isinstance(section, int) or section < 2 or not isinstance(session, str) or not signals.SESSION_ID_RE.fullmatch(session):
+        return args
+    return claude_args.resuming(args, session)
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":
