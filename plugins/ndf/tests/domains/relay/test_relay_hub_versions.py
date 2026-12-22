@@ -190,3 +190,33 @@ def test_4575_launching_without_a_previous_state_file_leaves_no_prev_file(ctx):
     d = registry.wrapper_dir(ctx.state_dir, "t3")
     assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
     assert not (d / registry.PREV_STATE_FILE).exists()
+
+
+def _legacy_row(ctx, name):
+    """席を書く前のバージョンが書いた行（`seat` のキーが無い。役は lane）。"""
+    assert hub.submit(ctx, {"kind": "spawn", "name": name, "role": "lane"}).ok
+    entries = registry.read_registry(hub.hub_dir(ctx.state_dir))
+    entries[name].pop("seat")
+    registry.save_registry(hub.hub_dir(ctx.state_dir), entries)
+
+
+def test_the_reasons_of_refused_continuing_starts(ctx):
+    """現状固定: 続きの起動を断る 4 つの経路の理由の文（席を確かめる手の構造を直す前の値。#7001）。"""
+    check = "`ndf relay ls` で {} の登録（role・seat）を確かめる。別の作業のレーンなら止めずに残す"
+    named_cap.write_cap(ctx.environ, 3)
+    _legacy_row(ctx, "t1")
+    got = hub.submit(ctx, replace_request("t1", seated=True, role="other"))
+    assert got.summary == (
+        "t1 の登録は席を書く前のバージョンのもので、役割 {'role': 'lane'} が要求 {'role': 'other'} と違う。" + check.format("t1")
+    )
+    assert hub.submit(ctx, replace_request("t2")).ok
+    got = hub.submit(ctx, replace_request("t2", seat="lane:x:r2", seated=True))
+    assert got.summary == "t2 の登録の席は lane:x:r1 で、要求の席 lane:x:r2 と違う。" + check.format("t2")
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t3", "role": "lane"}).ok
+    got = hub.submit(ctx, replace_request("t3", seated=True, role="other"))
+    assert got.summary == "t3 の登録は席が空で、役割 {'role': 'lane'} が要求 {'role': 'other'} と違う。" + check.format("t3")
+    got = hub.submit(ctx, replace_request("t9", seated=True))
+    assert (got.summary, got.items) == (
+        "t9 の登録に席 lane:x:r1 が無い（登録が無いか席が空）。`ndf relay spawn` で起動し直す",
+        [{"refusal": named_cap.NO_SEAT, "name": "t9"}],
+    )
