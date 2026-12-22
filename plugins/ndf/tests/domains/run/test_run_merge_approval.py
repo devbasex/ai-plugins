@@ -211,7 +211,7 @@ def test_版上げの_PR_の承認を待つと材料を返し_Issue_を省いた
 
     asked: list[bool] = []
 
-    def release(level: str, main: Path, rows: object, approve: bool) -> dict:
+    def release(level: str, main: Path, rows: object, approve: bool, _commit: str | None) -> dict:
         asked.append(approve)
         if not approve:
             raise run_release.ApprovalWaiting({"what": "本番へのリリース", "pr": "https://github.com/o/r/pull/9"})
