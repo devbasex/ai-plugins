@@ -16,6 +16,9 @@
 始めの時刻によらず先にマージさせる（二重にマージしない）。`landing` は、衝突を解いて押さえ直しても、マージされるまで残す（#6820）。
 AI が衝突を解く間は押さえに `resolving` を付ける。順番を待つ PR は、いまマージできるかを読み直すたびに確かめ、できなければ押さえに `unready` を
 付ける。先の相手がどれも `resolving` か `unready` なら、マージできる PR は待たずに追い越す（`Turn.OVERTAKE`。#6820）。
+ただし、衝突を解いている相手を自分のマージがまた衝突させるなら（`git merge-tree` で試す。呼び手の `collides`）、解き終えるのを待つ。
+相手が解き始めてから上限の時間を過ぎても解き終えなければ、まだ誰も相手をまた衝突させていない間だけ追い越す（1 件だけ）。急ぎの Issue は待たない（#6969）。
+そのため `resolving` の押さえには、相手の push した先頭・解き始めたときのマージ先・解き始めた時刻も書く。
 CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を譲り、後の PR を先にマージさせる。押さえた時刻は残すので、直して戻れば列の元の位置に着く（#6271）。
 待つ間は、待っている相手と待ち始めた時刻を記録の `waiting` に残し、`--status` が相手を出す（#6271）。待つ間も読み直すたびに工程の中の動きとして
 知らせ（`pulse`）、記録の最後に変わった時刻を進める。`ndf supervisor` は、待っているのに記録が古いままの `ndf run` を固まったとみなす（#6424）。
@@ -38,6 +41,7 @@ import socket
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
 from datetime import datetime
@@ -54,19 +58,24 @@ from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Halted, Job, appr
 BASE_HOLD = "merge-hold.json"
 # 列の先頭へ移した時刻のフォルダ（記録の保存先の中）と、その時刻（`time.time`）を持つ押さえのキー（#6790）
 FIRST, FRONT = "merge-first", "front"
-# 記録の `waiting` の `kind`: 先の PR のマージを待つ・デフォルトブランチの CI の直しを待つ
-TURN, BASE = "turn", "base"
+# 記録の `waiting` の `kind`: 先の PR のマージを待つ・デフォルトブランチの CI の直しを待つ・先の PR が衝突を解き終えるのを待つ（#6969）
+TURN, BASE, RESOLVE = "turn", "base", "resolve"
 # 押さえのキー: その Issue が順番を待っている相手の番号（#6812）
 WAITING_FOR = "waiting_for"
 # 押さえのキー: 順番を待ち終えてマージを始めた・CI か検査の失敗を直している・AI が衝突を解いている・その失敗を直して戻った・
 # 順番を待っているが、衝突か CI でいまはマージできない（#6820）
 LANDING, FIXING, RESOLVING, REPAIRED, UNREADY = "landing", "fixing", "resolving", "repaired", "unready"
+# `resolving` の押さえのキー: push した作業ブランチの先頭・解き始めたときのマージ先・解き始めた時刻（`time.time`。#6969）
+RESOLVING_HEAD, RESOLVING_BASE, RESOLVING_AT = "resolving_head", "resolving_base", "resolving_at"
 # 押さえのうち、このマシンのプロセスだけが読む項目（ロックには書かない）
 _LOCAL = ("pid", "start", RELAUNCHED)
 # ほかの Issue の押さえに `_live_claims` が添えるキー: 承認か人のマージを待って止まっている
 PARKED = "parked"
 # 互いに待っているとみなすまでに、続けて読む回数。列の順が変わった直後は、相手の `waiting_for` がまだ古いことがある
 MUTUAL_READS = 3
+
+# 衝突を解いている先の押さえを、自分の先頭（真）かいまのマージ先（偽）のマージがまた衝突させるか（#6969）
+Collides = Callable[[Mapping[str, Any], bool], bool]
 
 
 class Turn(Enum):
@@ -124,9 +133,21 @@ def stop_landing(job: Job) -> None:
     _flag(job, off=[LANDING])
 
 
-def start_resolving(job: Job) -> None:
-    """AI が衝突を解く間、押さえに `resolving` を付ける。マージできる後の PR が追い越せる。`claim_turn` で押さえ直すと外れる（#6820）。"""
-    _flag(job, RESOLVING)
+def start_resolving(job: Job, head: Optional[str] = None, since: Optional[str] = None) -> None:
+    """AI が衝突を解く間、押さえに `resolving` を付ける。マージできる後の PR が追い越せる。`claim_turn` で押さえ直すと外れる（#6820）。
+
+    push した先頭 `head` と、解くマージ先 `since` と、解き始めた時刻も書き、後の PR がまた衝突させるかを試せるようにする（#6969）。"""
+    held = job.data.get("hold")
+    if held is None:
+        return
+    shas = {k: v for k, v in ((RESOLVING_HEAD, head), (RESOLVING_BASE, since)) if v}
+    _put_hold(job, {**held, RESOLVING: True, RESOLVING_AT: time.time(), **shas})
+
+
+def resolving(job: Job) -> bool:
+    """AI が衝突を解いている（押さえに `resolving` が付いている）か。"""
+    held = job.data.get("hold")
+    return bool(held and held.get(RESOLVING))
 
 
 def step_aside(job: Job) -> None:
@@ -217,7 +238,7 @@ def _live_claims(job: Job) -> dict[int, dict[str, Any]]:
 def _turn_waits(data: Mapping[str, Any]) -> list[int]:
     """記録の Issue が、順番を待っている相手の番号。待っていなければ空。"""
     waiting = data.get("waiting")
-    return waiting["issues"] if waiting and waiting["kind"] == TURN else []
+    return waiting["issues"] if waiting and waiting["kind"] in (TURN, RESOLVE) else []
 
 
 def _in_force(data: Mapping[str, Any]) -> bool:
@@ -249,13 +270,29 @@ def _can_overtake(job: Job, claims: Mapping[int, Mapping[str, Any]], ready: Call
     """先の相手 `claims` がどれも衝突を解いているかマージできずに待っていて、自分はいまマージできるか。マージできなければ押さえに `unready` を付ける。
 
     `ready` には、CI の失敗を直して戻ったか（CI の結果を待たずに追い越してよいか）を渡す。"""
-    if not all(h.get(RESOLVING) or h.get(UNREADY) for h in claims.values()):
+    if not _none_mergeable(claims):
         return False
     held = job.data.get("hold")
     if ready(held is not None and REPAIRED in held):
         return True
     _flag(job, UNREADY)
     return False
+
+
+def _none_mergeable(claims: Mapping[int, Mapping[str, Any]]) -> bool:
+    """先の相手がどれも衝突を解いているか、マージできずに待っているか。"""
+    return all(h.get(RESOLVING) or h.get(UNREADY) for h in claims.values())
+
+
+def _resolvers_to_wait(job: Job, claims: Mapping[int, Mapping[str, Any]], collides: Collides, seconds: float) -> list[int]:
+    """衝突を解いている先の相手のうち、自分がマージするとまた衝突させるので、解き終えるのを待つ相手（#6969）。
+
+    急ぎの Issue は待たない。解き始めてから `seconds` を過ぎた相手は、いまのマージ先がまだ相手をまた衝突させていなければ待たない（1 件だけ追い越す）。"""
+    if read_json(_first_path(job.folder, job.number)) is not None:
+        return []
+    late = time.time() - seconds
+    resolving = {n: h for n, h in claims.items() if h.get(RESOLVING) and collides(h, True)}
+    return sorted(n for n, h in resolving.items() if (RESOLVING_AT in h and h[RESOLVING_AT] > late) or collides(h, False))
 
 
 def _passed(job: Job, claims: Mapping[int, Mapping[str, Any]], reads: Counter[int]) -> set[int]:
@@ -281,6 +318,23 @@ def _never_ready(_repaired: bool) -> bool:
     return False
 
 
+def _never_collides(_hold: Mapping[str, Any], _mine: bool) -> bool:
+    """衝突を試さない待ち（追い越しを衝突で止めない）。"""
+    return False
+
+
+@dataclass(frozen=True)
+class Overtaking:
+    """先の相手を追い越すかを呼び手へ聞く: いまマージできるか（`ready`。CI の失敗を直して戻ったかを渡す）と、衝突を解いている相手の
+    押さえを、自分の先頭（真）かいまのマージ先（偽）のマージがまた衝突させるか（`collides`。#6969）。"""
+
+    ready: Callable[[bool], bool] = _never_ready
+    collides: Collides = _never_collides
+
+
+_NO_OVERTAKING = Overtaking()
+
+
 def _merged_outside(job: Job, merged: Callable[[], bool]) -> bool:
     """待つ間に自分の PR がマージされたか。`ndf run --stop` の求めがあれば `Halted` を上げる。"""
     if halt.requested(job.folder, job.number):
@@ -297,14 +351,16 @@ def wait_turn(
     seconds: float,
     interval: float,
     merged: Callable[[], bool] = _never_merged,
-    ready: Callable[[bool], bool] = _never_ready,
+    overtaking: Overtaking = _NO_OVERTAKING,
 ) -> Turn:
     """先にマージさせる Issue が無くなるまで待つ。待つ間も `ndf run --stop` の求めで止まる。
     `seconds` を過ぎたら、承認か人のマージを待って止まっている相手だけを、知らせて追い越す。動いている相手は待ち続ける。追い越すと、
     待っていた PR が一度に衝突を解き始めるためである（#6820）。
-    待つ間に自分の PR がマージされたら（`merged`）待つのをやめ、いまマージできれば（`ready`）衝突を解いている相手を追い越す（`_can_overtake`）。
+    待つ間に自分の PR がマージされたら（`merged`）待つのをやめ、いまマージできれば（`overtaking.ready`）衝突を解いている相手を追い越す（`_can_overtake`）。
+    ただし相手をまた衝突させるなら（`overtaking.collides`）、解き終えるのを待つ（`_resolvers_to_wait`。#6969）。
     NDF の新しいバージョンが入ったら `Relaunch` を上げる。互いに待つ形が続いたら、番号の大きい相手は待たない（#6812）。"""
-    deadline, told, since = time.monotonic() + seconds, None, now()
+    deadline, since = time.monotonic() + seconds, now()
+    told: Optional[tuple[list[int], list[int]]] = None  # 知らせた、待つ相手
     reads: Counter[int] = Counter()
     skipped: set[int] = set()  # 上限を過ぎて追い越した、止まっている相手
     turn = Turn.MINE
@@ -320,15 +376,15 @@ def wait_turn(
             if _merged_outside(job, merged):
                 return Turn.MERGED
             first = sorted(claims)
-            if _can_overtake(job, claims, ready):
+            back = _resolvers_to_wait(job, claims, overtaking.collides, seconds) if _none_mergeable(claims) else []
+            if not back and _can_overtake(job, claims, overtaking.ready):
                 job.say(f"{_issue_list(first)} はまだマージできない → 先にマージする")
                 turn = Turn.OVERTAKE
                 break
             check_version(job)
-            if first != told:
-                job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
-                job.save(waiting={"kind": TURN, "issues": first, "since": since})
-                told = first
+            if (first, back) != told:
+                _tell_wait(job, first, back, since)
+                told = (first, back)
             _share_place(job, first)
             pulse.seen(time.monotonic())  # 待っているのも動きに数え、記録の時刻を進める
             time.sleep(interval)
@@ -338,6 +394,16 @@ def wait_turn(
     if told is not None:
         claim_turn(job, files)  # 待つ間に近づいたロックの期限を延ばす
     return turn
+
+
+def _tell_wait(job: Job, first: list[int], back: list[int], since: str) -> None:
+    """待つ相手を知らせ、記録の `waiting` に書く。衝突を解き終えるのを待つ相手 `back` がいれば、その相手を書く（#6969）。"""
+    if back:
+        job.say(f"衝突を解いている {_issue_list(back)} を、先にマージするとまた衝突させる → 解き終えるのを待つ")
+        job.save(waiting={"kind": RESOLVE, "issues": back, "since": since})
+        return
+    job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
+    job.save(waiting={"kind": TURN, "issues": first, "since": since})
 
 
 def _skip_parked(job: Job, claims: Mapping[int, Mapping[str, Any]], skipped: set[int], seconds: float) -> set[int]:
@@ -358,6 +424,8 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
     spent = f"{(at - datetime.fromisoformat(waiting['since'])).total_seconds() / 60:.0f} 分"
     if waiting["kind"] == TURN:
         return f"{_issue_list(waiting['issues'])} のマージを待っている（{spent}）"
+    if waiting["kind"] == RESOLVE:
+        return f"{_issue_list(waiting['issues'])} が衝突を解き終えるのを待っている（先にマージすると、また衝突させる。{spent}）"
     if waiting["kind"] == test_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
         return f"テストのスロットの待機（{spent}）"
     if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）

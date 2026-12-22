@@ -381,7 +381,7 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
 # ほかの Issue のマージかデフォルトブランチの直しを待つ・CI とマージを待つ
 RESOLVING, FIXING, WAITING_SLOT, WAITING_OTHERS, WAITING_CI = "resolving_conflict", "fixing", "waiting_slot", "waiting_others", "waiting_ci"
 # 記録の `waiting` の種類 → マージの工程の中の待ち
-_WAIT_PHASE = {queue_slot.KIND: WAITING_SLOT, order.TURN: WAITING_OTHERS, order.BASE: WAITING_OTHERS}
+_WAIT_PHASE = {queue_slot.KIND: WAITING_SLOT, order.TURN: WAITING_OTHERS, order.RESOLVE: WAITING_OTHERS, order.BASE: WAITING_OTHERS}
 
 
 def merge_phase(data: Mapping[str, Any], waiting: Optional[Mapping[str, Any]]) -> str:

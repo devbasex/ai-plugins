@@ -49,7 +49,7 @@ def _job(folder: Path, number: int = 7) -> flow.Job:
 
 def _swap_sleep(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], None]) -> None:
     """`order` の待ちだけを差し替える。`time.sleep` そのものを替えると、記録の DB のスレッドの待ちまで数えてしまう。"""
-    monkeypatch.setattr(order, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+    monkeypatch.setattr(order, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic, time=time.time))
 
 
 def test_変えたファイルが重なる押さえだけを先にし_重ならなければ待たない(tmp_path: Path) -> None:
