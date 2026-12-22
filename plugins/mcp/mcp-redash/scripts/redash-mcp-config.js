@@ -114,11 +114,19 @@ function normalizeWritableMcpJson(data) {
     delete normalized.mcp_servers;
     return normalized;
   }
+  // Claude Code・Kiro は mcpServers の下しか読まないので、ファイルが無いときと同じ形にそろえる
+  if (!isCodexRuntime() && isPlainObject(data)) {
+    return { ...data, mcpServers: {} };
+  }
   return data;
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function serverMap(data, create) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+  if (!isPlainObject(data)) {
     return null;
   }
 
@@ -140,7 +148,8 @@ function serverMap(data, create) {
       : null;
   }
 
-  return data;
+  // 一番上の階層をサーバーの表として読むのは Codex の形だけ
+  return isCodexRuntime() ? data : null;
 }
 
 function readMcpJson() {
