@@ -104,7 +104,7 @@ def test_only_listed_versions_get_the_cache_rewake_and_others_get_the_watch(tmp_
 
 def test_registration_lands_right_after_the_head(tmp_path, gate):
     argv, _, _ = _first(tmp_path)
-    assert argv[1] == "--session-id" and argv[3] == "--settings" and argv[5:7] == ["--model", "x"]
+    assert argv[1] == "--session-id" and argv[3:6:2] == ["--autocompact", "--settings"] and argv[7:9] == ["--model", "x"]
 
 
 def test_launch_record_says_whether_the_registration_was_given(tmp_path, gate, monkeypatch):

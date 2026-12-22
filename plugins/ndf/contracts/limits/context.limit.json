@@ -1,6 +1,6 @@
 {
   "summary": "運用上限の既定。文脈の量がこれ以上なら guard が止め、中継のラッパーが引継ぎを頼む（token。設定 relay.context_limit と NDF_CONTEXT_LIMIT で替える。#3995・#6247）",
-  "count": 350000,
+  "count": 450000,
   "read_by": [
     "ndf.domains.relay.context_thresholds"
   ]

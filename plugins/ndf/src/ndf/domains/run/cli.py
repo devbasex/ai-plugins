@@ -1,6 +1,6 @@
 """サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
 
-    ndf run <Issue の番号>... [--concurrency <数>] [--account <名前>] [--release <patch|minor|major>] [--approve | --reject <理由>]
+    ndf run <Issue の番号>... [--concurrency <数>] [--account <名前>] [--release <patch|minor|major> [--commit <コミット>]] [--approve | --reject <理由>]
     ndf run --report [<Issue の番号>...]
     ndf run --status [<Issue の番号>...]
     ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
@@ -17,7 +17,8 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 承認の工程（承認が必要なリポジトリの本番へのマージの承認）では止まり、結果の `items` の `approval` に
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
 承認を版上げの PR で取る設定（`approval.target: release_pr`）では、Issue の PR でなく版上げの PR のマージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
-利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。
+版上げの PR を作らないリポジトリでは、`--commit` で出すコミットを渡せる。省けば必須のチェックがすべて通った最も新しいコミットを選ぶ（#7020）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 ブランチ戦略の設定が `merge.actor: human` なら人のマージを、`approval.via: review` なら GitHub のレビューの承認を待って止まり（材料の `on_github`）、済んだ後の実行が続きから進む（#6011）。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
@@ -107,6 +108,11 @@ def _parser() -> argparse.ArgumentParser:
         "--release",
         choices=["patch", "minor", "major"],
         help="すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う",
+    )
+    p.add_argument(
+        "--commit",
+        metavar="コミット",
+        help="--release で出すコミット（版上げの PR を作らない形だけ）。省けば、必須のチェックがすべて通った最も新しいコミットを選ぶ",
     )
     answer = p.add_mutually_exclusive_group()
     answer.add_argument(
@@ -317,6 +323,8 @@ def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Opt
         parser.error("--fix には PR の本文（経緯）のファイルを --body-file で渡す")
     if not args.issues and args.release is None and args.fix is None:
         parser.error("Issue の番号か --release か --fix を渡す")
+    if args.commit is not None and args.release is None:
+        parser.error("--commit は --release と一緒に渡す")
     answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
     if answer is not None and not args.issues and not (args.approve and args.release is not None):
         parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
@@ -366,4 +374,5 @@ def _main_body(argv: list[str]) -> int:
         jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account, args.restart) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
-    return outcome.conclude(jobs, notes, main_dir, args.release, args.approve, args.detached)
+    ask = None if args.release is None else outcome.ReleaseAsk(args.release, args.approve, args.commit)
+    return outcome.conclude(jobs, notes, main_dir, ask, args.detached)

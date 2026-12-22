@@ -67,6 +67,27 @@ def test_承認の後に作業ブランチへコミットが足されるとマ�
     assert (data["status"], outside.heads) == ("done", [data["merge_approved_head"]])
 
 
+def test_承認を待つ間に別の場所から_PR_へ足されても_回答なしの走り直しは新しい先頭の材料で質問し_マージしない(
+    repo: Path, tmp_path: Path
+) -> None:
+    """作業場所は PR の先頭より古い。早送りしないと、古い先頭の材料のまま問い続ける（#6590）。"""
+    outside = _light(repo, "early")
+    data = run_with_mode(repo, outside)
+    shown, other = data["approval"]["head"], tmp_path / "other"
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(other))
+    git(other, "switch", data["branch"])
+    (other / "b.txt").write_text("足した\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-m", "PR へ足す")
+    git(other, "push")
+    moved = git(other, "rev-parse", "HEAD").strip()
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"], data["approval"]["head"]) == ("waiting", "approve_merge", moved)
+    assert moved != shown and data["approvals"] == [] and "merge" not in outside.calls
+    data = approved_at(repo, outside, "approve_merge")
+    assert (data["status"], outside.heads) == ("done", [moved])
+
+
 def _push_base(tmp_path: Path, name: str, text: str) -> None:
     """承認を待つ間に、マージ先が進む。"""
     other = tmp_path / "other"
@@ -264,6 +285,27 @@ def test_CI_の再実行で通った後にマージ先と衝突し_解いて中�
     _asks_again(data, shown, outside, f"++{len(outside.prompts)}")
 
 
+def test_CI_を再実行する間に人が_PR_へ_push_したら_早送りした先頭へ承認を引き継がずに聞き直す(repo: Path, tmp_path: Path) -> None:
+    """早送り（#6590）で入った人のコミットへ、CI の失敗で残した承認を移さない。"""
+    outside = _light(repo, "production")
+    shown = run_with_mode(repo, outside)["approval"]["head"]
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    job.save(merge_approved_head=shown)
+    gate.keep_approval(job, shown)
+    assert job.data[flow.KEPT_APPROVAL] == shown
+    other = tmp_path / "person"
+    git(tmp_path, "clone", "-q", "-b", "run/7", str(tmp_path / "origin.git"), str(other))
+    (other / "b.txt").write_text("人の直し\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "人の直し")
+    git(other, "push", "-q")
+    asking = next(s for s in flow.load("light")["steps"] if s["id"] == "approve_merge")
+    with pytest.raises(flow.Waiting) as waiting:
+        gate.approve_merge(job, asking, None)
+    assert waiting.value.approval["head"] == _head(job.data) != shown
+    assert "+人の直し" in waiting.value.approval["reask"]
+
+
 def test_CI_を再実行する間に人がコミットを足したら_承認を引き継がずに聞き直す(repo: Path) -> None:
     """CI の失敗で残した承認は、直しの外で変わった中身へは移さない。"""
     outside = _light(repo, "production")
@@ -360,7 +402,7 @@ def test_版上げの_PR_の承認を待つと材料を返し_Issue_を省いた
 
     asked: list[bool] = []
 
-    def release(level: str, main: Path, rows: object, approve: bool) -> dict:
+    def release(level: str, main: Path, rows: object, approve: bool, _commit: str | None) -> dict:
         asked.append(approve)
         if not approve:
             raise run_release.ApprovalWaiting({"what": "本番へのリリース", "pr": "https://github.com/o/r/pull/9"})

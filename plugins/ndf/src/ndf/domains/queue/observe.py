@@ -81,10 +81,12 @@ from ndf.domains.queue import (
 from ndf.domains.queue.failures import (
     count_failure,
     drop_closed_failures,
+    drop_repeated,
     forget_finished,
     forget_user_stops,
     release_older_repeated,
     release_version_stops,
+    same_failure_key,
 )
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import AUTHORS, INSIDE, OUTSIDE_WHY, SCOPE
@@ -109,6 +111,7 @@ from ndf.domains.queue.shape import (
     FINISHED,
     FIX_ENDED,
     KNOWN,
+    LAUNCH,
     LOOSE,
     NEWER_VERSION,
     NOTICED,
@@ -120,6 +123,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RETRY,
     RELEASE_RUN,
     RELEASE_STOP,
+    REPEATED,
     RERUNS,
     RETRIED,
     RUNNING,
@@ -160,7 +164,7 @@ def _sort_run(
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせずキューの先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
-    スロットを待つ続きは続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
+    スロットを待つ続きは（承認の材料を作り直す続きも。#6590）続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
@@ -178,11 +182,12 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
-    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
-        return False, None
-    if got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
+    resumed = got in (report.LOST, NEWER_VERSION) or (waited and got == flow.WAITING)
+    if resumed or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
         entry[AGAIN].append(number)
         return True, None
+    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
+        return False, None
     if got in (CHECK_MISSING, FROZEN) and (waited or entry[RETRIED].count(number) < retries):
         if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
             entry[RETRIED].append(number)
@@ -256,9 +261,7 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]
             continue
         with _keep_previous(f"#{row['issue']} の PR の承認とマージを読めない"):
             if world.settled_on_github(main, note):
-                drop_row(entry, APPROVALS, row["issue"])
-                entry["running"].append(row["issue"])
-                entry[AGAIN].append(row["issue"])
+                answers.resume_waiting(entry, row["issue"])
     run = entry[RELEASE_RUN]
     if release_state(entry) != WAITING or on_github.KEY not in run["approval"]:
         return happened
@@ -753,6 +756,39 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     return happened
 
 
+def _planned_stops(entry: Mapping[str, Any]) -> dict[int, set[str]]:
+    """計画が止まりか流すのをやめた種類として持つ Issue と、その失敗の種類（`same_failure_key`）。
+
+    起動の失敗（`LAUNCH`）は `ndf run` の記録に残らず、記録の理由は前の実行のものなので入れない。"""
+    kinds = {s["issue"]: {same_failure_key(s.get("step"), s["reason"])} for s in entry["stuck"]}
+    for item in entry[REPEATED]:
+        for n in item["issues"]:
+            kinds.setdefault(n, set()).add(item["kind"])
+    skipped = {*entry["running"], *waiting_issues(entry), *(s["issue"] for s in entry["stuck"] if s.get("state") == LAUNCH)}
+    return {n: found for n, found in sorted(kinds.items()) if n not in skipped}
+
+
+def _replace_stops(
+    world: World, main: str, entry: dict[str, Any], planned: Mapping[int, set[str]], states: Mapping[int, tuple[Any, ...]]
+) -> list[str]:
+    """人が直に流した `ndf run` が計画の理由（`planned`）と別の理由で止まっていれば、計画の止まりを新しい理由に替え、
+    判断へ渡す出来事を返す（#7014）。
+
+    比べるのは失敗で止まった記録だけにする。固まった実行を計画が止めた記録（人の止まりか、落ちたと読める）の理由は、
+    計画が持つ「固まっている」より原因から遠い。"""
+    happened: list[str] = []
+    for n, kinds in planned.items():
+        got, step, reason = states[n]
+        if got not in (flow.STOPPED, CHECK_MISSING) or reason == run_progress.NO_RECORD or kinds == {same_failure_key(step, reason)}:
+            continue
+        drop_repeated(entry, {n})
+        _keep, event = _put_stuck(entry, {"issue": n, "state": got, "step": step, "reason": reason}, False)
+        happened += [] if event is None else [event]
+        if got != CHECK_MISSING:  # CI の側の止まりは、Issue の失敗として数えない
+            happened += count_failure(world, main, entry, n, step, reason)
+    return happened
+
+
 def continue_reason(left: int) -> str:
     """続きのある partial の理由（`--wait` と `--status` の reason。#6608）。`left` は残りの受け入れ条件の件数。"""
     return f"続きがある（残り {left} 件）"
@@ -803,16 +839,18 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)
     read_release_hold(world, main, entry)
-    states = world.run_states(main, entry["running"])
+    planned = _planned_stops(entry)
+    states = world.run_states(main, [*entry["running"], *planned])
     _stop_stalled(world, main, entry, states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
-    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in locked_issues(entry)]:
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in {*locked_issues(entry), *entry[AGAIN]}]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     _wait_added(world, main, entry, states)
     fix = fix_of(entry)
     if fix in entry["running"] and states[fix][0] in FINISHED:
         entry[BASE_RED][FIX_ENDED] = True
     happened = _settle_runs(world, main, entry, states)
+    happened += _replace_stops(world, main, entry, planned, states)
     happened += _resume_settled(world, main, entry)
     happened += new_in_scope(entry)
     answers.recheck(world, main, entry)

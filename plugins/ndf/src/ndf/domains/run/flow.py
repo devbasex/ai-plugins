@@ -219,7 +219,14 @@ class Job:
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":
         found = record.read(folder, number)
-        return cls(number, folder, main, outside, first_record(number) if found is None else {**first_record(number), **found})
+        job = cls(number, folder, main, outside, first_record(number))
+        if found is not None:
+            job.restore(found)
+        return job
+
+    def restore(self, data: Mapping[str, Any]) -> None:
+        """残した記録 `data` を今の記録にする。前のバージョンの記録に無い項目は、始めの記録（`first_record`）で補う（#7014）。"""
+        self.data = {**first_record(self.number), **data}
 
     def save(self, **values: Any) -> None:
         """記録を変える。流れの中なら、今の記録を実行のイベントへ書く（読み出しはこれを読む）。"""
@@ -235,11 +242,13 @@ class Job:
         return Path(self.data["worktree"])
 
     def changed_since(self) -> str:
-        """この Issue の変更の起点のコミット。マージ先から分かれた所で、マージの途中（衝突を直した後）ならマージ先の側（`MERGE_HEAD`）。
+        """この Issue の変更の起点のコミット。マージ先から分かれた所で、マージの途中（衝突を直した後）なら、マージをコミットした後に分かれる所。
 
-        途中のマージの作業場所には、マージ先の変更も入っている。分かれた所から数えると、それも自分の変更に数えてしまう（#6955）。"""
+        途中のマージの作業場所には、相手（`MERGE_HEAD`）の変更も入っている。相手がマージ先に含まれれば、起点は相手になり、マージ先の変更を
+        自分の変更に数えない（#6955）。相手が作業ブランチの続きなら、push 済みの自分の変更を差分に残す（#6922）。"""
         git = Git(self.tree)
-        return git.commit_or_none(MERGE_HEAD) or git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD")
+        merging = git.commit_or_none(MERGE_HEAD)
+        return git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD", *([merging] if merging else []))
 
     def worktree_diff(self, only: Sequence[str] = ()) -> str:
         """この Issue の変更の起点（`changed_since`）からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。
@@ -512,7 +521,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
 
     out = record.act(job, name, guarded)
     # 回復で戻す出力は落ちたプロセスが書いたものなので、進めるプロセスは今のものを残す（残さないと `--status` が lost と返す。#6353）
-    job.data = {**out["data"], **_owner()}
+    job.restore({**out["data"], **_owner()})
     if out["error"] is not None:
         raise out["error"]
     return out["value"]

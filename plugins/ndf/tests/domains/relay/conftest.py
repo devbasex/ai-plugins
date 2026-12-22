@@ -8,10 +8,17 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pytest
+from ndf.adapters import cli_floor
 from ndf.contracts import limits
 from ndf.domains.relay import account_effective, accounts, made_files, wrapper, wrapper_launch
 from relay_children import Patrol
 from relay_hub_fakes import hub_context
+
+
+@pytest.fixture(autouse=True)
+def installed_claude(monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストを流す機械に claude が無くても古くても、子の起動の引数（`--autocompact`）が変わらないよう、下限以上の claude が入っていることにする（#7023）。"""
+    monkeypatch.setattr(cli_floor, "meets", lambda *a, **k: True)
 
 
 def _hold_lock(path: Path) -> int:

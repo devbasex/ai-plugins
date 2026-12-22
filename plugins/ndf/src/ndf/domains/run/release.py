@@ -33,7 +33,9 @@
 どちらも次の実行が GitHub を読み直して続ける（`on_github`。#6011）。
 
 版番号のファイルを持たず（`version_store.kind` が `none`）バージョンが日付と時刻の `trunk` のリポジトリ（`tags_commit`）は、版上げの PR を
-作らない。元の先頭のコミットを固定し、必須のチェックが通ってから承認を求め、承認の後にそのコミットへタグと GitHub Release を作る（`_release_commit`。#6982）。
+作らない。出すコミットを選んで固定し、承認の後にそのコミットへタグと GitHub Release を作る（`_release_commit`。#6982）。
+コミットは `--commit` で渡す。渡さなければ、必須のチェックがすべて通った最も新しいコミットを選ぶ（`_pick_commit`。#7020）。
+どちらも、動いているチェックは終わるのを待ってから決める（`_check_reader`）。
 """
 
 from __future__ import annotations
@@ -124,13 +126,14 @@ class _Run:
         return version_store.load(root, self.strategy, self.hub.repo)
 
 
-def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), approve: bool = False) -> dict:
+def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), approve: bool = False, commit: Optional[str] = None) -> dict:
     """版上げの PR の元になるブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。
 
     `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。
-    `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。"""
+    `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。
+    `commit` は出すコミット。版上げの PR を作らない形（`tags_commit`）だけが受け取る（#7020）。"""
     with lock.hold_release(repo) as held:
-        return _on_transient(held, lambda: _release_locked(level, held, repo, runs, approve))
+        return _on_transient(held, lambda: _release_locked(level, held, repo, runs, approve, commit))
 
 
 def _on_transient(held: lock.Held, call: Callable[[], T]) -> T:
@@ -167,11 +170,17 @@ def _extend_lock(held: Optional[lock.Held]) -> None:
         raise ReleaseError("版上げのロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを進める")
 
 
-def _release_locked(level: str, held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any]], approve: bool) -> dict:
+def _release_locked(
+    level: str, held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any]], approve: bool, commit: Optional[str]
+) -> dict:
     """版上げのロックを持って、GitHub から読んだ続きの位置から出す。待ちの前後ごとにロックを延ばす。"""
     run = _start_run(repo, held)
     if tags_commit(run.strategy):
-        return _release_commit(run, level, approve)
+        return _release_commit(run, level, approve, commit)
+    if commit is not None:
+        raise ReleaseError(
+            "出すコミット（--commit）を渡せるのは、版上げの PR を作らない形（版番号のファイルを持たない日付と時刻の trunk）だけである"
+        )
     if _sync_back(run):
         run = _start_run(repo, held)  # 前の実行が戻さずに止まった版上げを、起点の先頭に含める
     store = run.store(run.git.workdir())
@@ -212,40 +221,122 @@ def tags_commit(strategy: branch_strategy.Strategy) -> bool:
     return strategy.release_strategy == "trunk" and not strategy.has_version_number and strategy.version_form == version_decide.DATETIME
 
 
-def _release_commit(run: _Run, level: str, approve: bool) -> dict:
-    """元の先頭のコミットを固定して承認を取り、承認の後にそのコミットへタグと GitHub Release を作る（`tags_commit` の形。#6982）。
+def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str]) -> dict:
+    """出すコミットを固定して承認を取り、承認の後にそのコミットへタグと GitHub Release を作る（`tags_commit` の形。#6982）。
 
-    固定したコミットは承認を待つ記録に残し、待つ間に元の先頭が進んでも、次の実行はそのコミットを続ける（聞き直さない）。
-    必須のチェックが通らなければ承認を求めない。同じバージョンのタグが別のコミットにあれば、上書きせずに止まる。
+    出すコミットは、渡された `commit`、承認を待つ記録のコミット、`_pick_commit` が選んだものの順に決める（#7020）。固定したコミットは
+    記録に残し、待つ間に元の先頭が進んでも、次の実行はそのコミットを続ける（聞き直さない）。違う `commit` を渡されたら、承認を取り直す。
+    必須のチェックが通っていなければ承認を求めない。同じバージョンのタグが別のコミットにあれば、上書きせずに止まる。
     タグは強制せずに送るので、間に別の実行が同じ名前のタグを作っても上書きしない。
+    承認が必要かは、選んだコミットでなく元の先頭の設定で決める（承認を求める前の古いコミットを選んで、承認を抜けられないようにする）。
 
     この形には人のマージも GitHub のレビューも無いので、`merge.actor: human` と `approval.via: review` は設定の規則（R13）が禁じ、
     ここでも見つけたら何も作らずに止まる（人の承認の経路を経ずに本番へ出さない）。"""
     _refuse_human_route(run)
     path = places.prepare("ndf-run", run.git.workdir()) / APPROVAL_FILE
     held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    run = replace(run, tip=str(held["commit"]) if "commit" in held else run.tip)
+    tags = gather.RemoteTags(run.git, run.remote).names()
+    last = names_decide.highest_tag(run.formats, run.unit.name, tags)
+    last_tag = None if last is None else last[0]
+    wanted = commit if commit is not None else held.get("commit")
+    chosen = _pick_commit(run, last_tag) if wanted is None else _checked_commit(run, str(wanted), last_tag)
+    head, run = run, replace(run, tip=chosen)
+    run.keep_lock()
     version = _next_version(run, "", level)
-    tag, tags, tagged = _commit_tag(run, version)
+    tag, tagged = _commit_tag(run, version, tags)
     released = _release_url(run, version)
     if released is not None:  # 作った後に止まった実行の続き
         path.unlink(missing_ok=True)
-        return {"version": version, "pr": "", "release": released}
-    numbers = _pulls_since(run, run.store(run.git.workdir()))
-    last = names_decide.highest_tag(run.formats, run.unit.name, tags)
-    if not numbers and tagged is None and last is not None:  # 前の Release の後に入った PR が無い
-        shown = _release_url(run, last[1])  # 前のタグに Release が無ければ空
-        return {"version": last[1], "pr": "", "release": "" if shown is None else shown}
-    _await_checks(run, run.tip, run.target, f"コミット {run.tip[:12]}")
-    run.keep_lock()
-    if _guarded(run) and not ("commit" in held and (held.get("approved") or approve)):
-        _hold_commit(run, path, level, version, tag)
+        return {"version": version, "pr": "", "release": released, "commit": chosen}
+    if _guarded(head) and not (held.get("commit") == chosen and (held.get("approved") or approve)):
+        _hold_commit(run, path, level, version, tag, head.tip)
+    # 作っている途中で止まっても、次の実行が同じコミットの続きから進む
+    path.write_text(json.dumps({"commit": chosen, "approved": True}) + "\n", encoding="utf-8")
     if tagged is None:
         run.git.run("push", "--quiet", run.remote, f"{run.tip}:{git.TAGS}{tag}")
-    body = "\n\n".join(n.block for n in _change_notes(run, version, numbers))
+    body = "\n\n".join(n.block for n in _change_notes(run, version, _pulls_since(run, run.store(run.git.workdir()))))
     made = run.hub.rest("POST", f"/repos/{run.hub.repo}/releases", {"tag_name": tag, "name": f"{run.unit.name} v{version}", "body": body})
     path.unlink(missing_ok=True)
-    return {"version": version, "pr": "", "release": str(made["html_url"])}
+    return {"version": version, "pr": "", "release": str(made["html_url"]), "commit": chosen}
+
+
+def left_out(repo: Path, commit: str, pulls: Mapping[int, int]) -> list[int]:
+    """Issue の番号 → PR の番号 `pulls` のうち、PR のマージが出したコミット `commit` の履歴に含まれない Issue の番号（#7020）。
+
+    コミットの題でなく、GitHub が返すマージのコミットで見る（題から PR を読めないマージを、含まれたと取り違えない）。"""
+    main_dir, remote = git.Git(repo).main_and_remote()
+    repo_git = git.Git(main_dir)
+    hub = github.GitHub(repo_git.remote_repo(remote), github.client())
+    merges = {number: repo_git.commit_or_none(hub.pull(pr).merge_sha) for number, pr in pulls.items()}
+    return [number for number, sha in merges.items() if sha is None or not repo_git.is_ancestor(sha, commit)]
+
+
+def _pick_commit(run: _Run, last_tag: Optional[str]) -> str:
+    """前の Release（タグ `last_tag`）より新しいコミットのうち、必須のチェックがすべて通った最も新しいもの（#7020）。
+    無ければ、無い理由を添えて `ReleaseError`。見るのは本番ブランチの first-parent の履歴だけで、PR の側のコミットは選ばない。
+    チェックが動いているコミットは、終わるのを待ってから決める。待たずに古い方へ進むと、マージした直後の変更を落として出すためである。"""
+    span = run.tip if last_tag is None else f"{git.TAGS}{last_tag}..{run.tip}"
+    count = int(limits.value("run.release-pick", "count"))
+    newer = run.git.run("rev-list", "--first-parent", f"--max-count={count}", git.END_OF_OPTIONS, span).split()
+    since = "" if last_tag is None else f"前の Release（{last_tag}）より新しい "
+    if not newer:
+        raise ReleaseError(f"{since}{run.target} のコミットが無いので、出すものが無い")
+    unpassed, reasons = _check_reader(run), []
+    for sha in newer:
+        reason = unpassed(sha)
+        if reason is None:
+            return sha
+        reasons.append(reason)
+    raise ReleaseError(
+        f"{since}{run.target} のコミットを新しい順に {len(newer)} 件見たが、必須のチェックがすべて通ったものが無い"
+        f"（最も新しい {newer[0][:12]} は {reasons[0]}）。CI を通してから実行し直すか、出すコミットを --commit で渡す"
+    )
+
+
+def _checked_commit(run: _Run, wanted: str, last_tag: Optional[str]) -> str:
+    """渡されたか記録に残したコミット `wanted` の完全な SHA。本番ブランチに含まれない・前の Release（タグ `last_tag`）より古い・必須のチェックが
+    通っていないなら、理由を添えて `ReleaseError`（#7020）。
+
+    含まれるかは first-parent の履歴で見る。PR の側のコミットは PR のチェックが通っているが、本番ブランチのほかの変更を欠くためである。"""
+    sha = run.git.commit_or_none(wanted)
+    if sha is None or sha not in run.git.run("rev-list", "--first-parent", git.END_OF_OPTIONS, run.tip).split():
+        raise ReleaseError(f"コミット {wanted} は本番ブランチ {run.target} に含まれない（PR の側のコミットでなく、マージのコミットを渡す）")
+    if last_tag is not None:
+        shipped = run.git.rev_parse(f"{git.TAGS}{last_tag}")
+        if sha != shipped and run.git.is_ancestor(sha, shipped):
+            raise ReleaseError(f"コミット {sha[:12]} は前の Release（{last_tag}）より古いので出さない。出すコミットを --commit で渡し直す")
+    reason = _check_reader(run)(sha)
+    if reason is not None:
+        raise ReleaseError(f"コミット {sha[:12]} の必須のチェックが通っていない: {reason}")
+    return sha
+
+
+def _check_reader(run: _Run) -> Callable[[str], Optional[str]]:
+    """コミットの必須のチェックが通っていない理由（すべて通っていれば None）を返す関数。
+
+    チェックが動いているか待機中なら、終わるまで待って読む。失敗したコミットと、チェックが 1 つも無く、これから作る check suite も
+    無いコミット（push で CI を流さないリポジトリの先頭など）は待たない。待つ上限（`test-run.ci-wait`）は
+    読むコミットの全体で 1 つで、使い切ったら、残りのコミットは待たずに読む。"""
+    required = measure_ci.required_contexts(run.hub.branch_rules(run.target))
+    budget = limits.seconds("test-run.ci-wait")
+    started: Optional[float] = None
+    spent = False
+
+    def coming(sha: str, reading: ci.Reading) -> bool:
+        return reading.listed or any(state != "completed" for state in ci.check_suite_states(run.hub, sha).values())
+
+    def unpassed(sha: str) -> Optional[str]:
+        nonlocal started, spent
+        if not required:
+            return None
+        read = ci.watch_head(run.hub, sha, required, [])
+        watch = ci.Watch(read, budget, decided=lambda now: spent or not coming(sha, now), started=started)
+        started = watch.started
+        reading = watch.run().reading
+        spent = spent or (reading.verdict == ci.Verdict.PENDING and watch.remaining() <= 0) or reading.only_queued
+        return None if reading.verdict == ci.Verdict.PASSED else _reading_note(reading)
+
+    return unpassed
 
 
 def _refuse_human_route(run: _Run) -> None:
@@ -257,27 +348,38 @@ def _refuse_human_route(run: _Run) -> None:
         )
 
 
-def _commit_tag(run: _Run, version: str) -> tuple[str, frozenset[str], Optional[str]]:
-    """`_release_commit` が作るタグの名前と、リモートのタグの名前と、そのタグが既に指すコミット（無ければ None）。
+def _commit_tag(run: _Run, version: str, tags: frozenset[str]) -> tuple[str, Optional[str]]:
+    """`_release_commit` が作るタグの名前と、そのタグが既に指すコミット（リモートのタグ `tags` に無ければ None）。
     タグの書式か GitHub Release の設定が無いか、同じタグが別のコミットにあれば、何も作らずに止まる。"""
     tag = run.formats.tag_of(run.unit.name, version)
     if tag is None or not forms_decide.facts_of(run.strategy.section, run.strategy.production).github_release:
         raise ReleaseError("版上げの PR を作らない形は、タグの書式（release.tag）と GitHub Release（release.github_release）の設定が必要")
-    tags = gather.RemoteTags(run.git, run.remote).names()
     tagged = run.git.rev_parse(f"{git.TAGS}{tag}") if tag in tags else None
     if tagged is not None and tagged != run.tip:
         raise ReleaseError(f"v{version} のタグ {tag} が別のコミット {tagged[:12]} に既にある。上書きせずに止める")
-    return tag, tags, tagged
+    return tag, tagged
 
 
-def _hold_commit(run: _Run, path: Path, level: str, version: str, tag: str) -> NoReturn:
-    """固定したコミットと承認の材料を承認を待つ記録（`path`）に残し、承認を待って止まる（`_release_commit`）。"""
+def _hold_commit(run: _Run, path: Path, level: str, version: str, tag: str, head: str) -> NoReturn:
+    """`head` は元の先頭で、材料に、まだ出さない変更の件数を載せるのに使う（#7020）。固定したコミットと承認の材料を承認を待つ記録（`path`）に残し、承認を待って止まる（`_release_commit`）。"""
     material = _release_material(run, version, gate.Landing("", run.tip, run.target), report.issue_records(path.parent))
     commit = f"https://github.com/{run.hub.repo}/commit/{run.tip}"
     material |= {"commit": commit, "into": f"承認すると {run.tip[:12]} に {tag} のタグと GitHub Release を作り、本番へ反映され得る"}
+    material["unreleased"] = _unreleased_note(run, head)
     waiting = {"commit": run.tip, "approved": False, "level": level, "approval": material}
     path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
     raise ApprovalWaiting(material)
+
+
+def _unreleased_note(run: _Run, head: str) -> str:
+    """選んだコミット（`run.tip`）と元の先頭 `head` の差（まだ出さない変更の件数）の 1 行。"""
+    commits = len(run.git.run("rev-list", "--first-parent", f"{run.tip}..{head}").split())
+    if not commits:
+        return f"選んだ {run.tip[:12]} は {run.target} の先頭で、まだ出さない変更は 0 件"
+    pulls = len(gather.included(run.git, run.tip, head, run.strategy.production, run.formats))
+    return (
+        f"{run.target} の先頭 {head[:12]} は選んだ {run.tip[:12]} より進んでいて、まだ出さない変更は PR {pulls} 件（コミット {commits} 件）"
+    )
 
 
 def next_versions(repo: Path) -> dict[str, str]:
@@ -575,20 +677,20 @@ def _guarded(run: _Run) -> bool:
 
 
 def _await_ci(run: _Run, pull: github.Pull) -> None:
-    """PR の先頭のコミットの必須のチェックが通るまで待つ。"""
-    _await_checks(run, pull.head_sha, pull.base_ref, f"#{pull.number}")
-
-
-def _await_checks(run: _Run, sha: str, branch: str, what: str) -> None:
-    """コミット `sha` の、ブランチ `branch` の必須のチェックが通るまで待つ。通らなければ `what` を挙げて `ReleaseError`。"""
-    required = measure_ci.required_contexts(run.hub.branch_rules(branch))
+    """PR の先頭のコミットの必須のチェックが通るまで待つ。通らなければ `ReleaseError`。"""
+    required = measure_ci.required_contexts(run.hub.branch_rules(pull.base_ref))
     if not required:
         return
-    watch = ci.Watch(ci.watch_head(run.hub, sha, required, []), limits.seconds("test-run.ci-wait"))
+    watch = ci.Watch(ci.watch_head(run.hub, pull.head_sha, required, []), limits.seconds("test-run.ci-wait"))
     reading = watch.run().reading
     if reading.verdict != ci.Verdict.PASSED:
-        names = [c.name for c in reading.failed_other] or reading.running + reading.queued + reading.missing
-        raise ReleaseError(f"{what} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
+        raise ReleaseError(f"#{pull.number} の CI が通らない: {_reading_note(reading)}")
+
+
+def _reading_note(reading: ci.Reading) -> str:
+    """通っていない必須のチェックの、判定と名前。"""
+    names = [c.name for c in reading.failed_other] or reading.running + reading.queued + reading.missing
+    return f"{', '.join(names)}（{reading.verdict}）"
 
 
 def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: str) -> github.Pull:

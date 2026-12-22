@@ -8,7 +8,8 @@
 まだ問うていないもの（`held`）は受けない。
 
 承認を問うのは、PR の今の先頭が材料の先頭と同じで、必須のチェックが通り、マージ先と衝突していないときだけである（`ask_issue`・`ask_release`）。
-揃わない間は理由を `held` に残して知らせず、周ごとに読み直す（`recheck`）。
+揃わない間は理由を `held` に残して知らせず、周ごとに読み直す（`recheck`）。PR の先頭が材料の先頭から進んだ Issue は、回答を付けずに `ndf run` を
+流し直し、承認の工程に新しい先頭の材料を作らせる。同じ先頭で流し直すのは 1 回だけにする（`_remake`。#6590）。
 
 コマンドは今の計画を読んで確かめてから回っている周へ送り、周は受け取るときにもう一度確かめて書く（送った後に待ちが変わっても、
 違う先頭を承認にしない）。Issue への回答は `answers` に置き、周はその場で `ndf run <番号> --approve`（却下なら `--reject <理由>`）を起動する。
@@ -17,11 +18,13 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.ask import window
 from ndf.domains.queue.shape import (
+    AGAIN,
     ANSWERS,
     APPROVALS,
     APPROVED,
@@ -29,8 +32,10 @@ from ndf.domains.queue.shape import (
     RELEASE_HELD,
     RELEASE_RUN,
     RELEASE_STOP,
+    REMADE,
     WAITING,
     drop_row,
+    held_here,
     release_row,
     release_state,
     replace_row,
@@ -88,10 +93,38 @@ def ask_release(world: World, main: str, level: str, got: Mapping[str, Any]) -> 
     return release_row(level, **{**got, "reason": question, HELD: held})
 
 
+def resume_waiting(entry: dict[str, Any], number: int) -> None:
+    """承認を待つ Issue の続きを、回答を付けずに起動させる（承認とはみなさない）。"""
+    drop_row(entry, APPROVALS, number)
+    entry["running"].append(number)
+    entry[AGAIN].append(number)
+
+
+def _remake(world: World, main: str, entry: dict[str, Any], row: Mapping[str, Any]) -> None:
+    """PR の先頭が材料の先頭から進んでいれば、`ndf run` を承認の工程から流し直し、新しい先頭の材料で問わせる（#6590）。
+
+    流し直しても材料が合わない（作業場所と PR が分かれている）ときに繰り返さないよう、同じ PR の先頭では 1 回だけ流し直す。"""
+    try:
+        head = world.moved_head(main, row["approval"])
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、保留のまま次の周で読み直す
+        print(f"#{row['issue']} の PR の先頭を読めない: {exc}", file=sys.stderr, flush=True)
+        return
+    tried = {"issue": row["issue"], "head": head}
+    if head is None or tried in entry[REMADE]:
+        return
+    replace_row(entry, REMADE, tried)
+    resume_waiting(entry, row["issue"])
+
+
 def recheck(world: World, main: str, entry: dict[str, Any]) -> None:
-    """承認をまだ問わない Issue と版上げを読み直し、揃ったものを問う。Issue は記録の材料も読み直す（先頭が進めば新しい材料で問う）。"""
-    for row in [r for r in entry[APPROVALS] if r.get(HELD)]:
-        replace_row(entry, APPROVALS, ask_issue(world, main, row["issue"], row["step"]))
+    """承認をまだ問わない Issue と版上げを読み直し、揃ったものを問う。Issue は記録の材料も読み直し、先頭が進んでいれば作り直させる。"""
+    remade = entry.setdefault(REMADE, [])  # 前の形の計画の途中の周には項目が無い
+    entry[REMADE] = [r for r in remade if r["issue"] in held_here(entry)]
+    for held in [r for r in entry[APPROVALS] if r.get(HELD)]:
+        row = ask_issue(world, main, held["issue"], held["step"])
+        replace_row(entry, APPROVALS, row)
+        if row[HELD]:
+            _remake(world, main, entry, row)
     run = entry[RELEASE_RUN]
     if release_state(entry) == WAITING and run.get(HELD):
         entry[RELEASE_RUN] = ask_release(world, main, run["level"], {k: v for k, v in run.items() if k != "level"})

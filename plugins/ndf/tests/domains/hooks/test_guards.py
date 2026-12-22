@@ -223,16 +223,16 @@ def test_context_limit_does_not_record_relay_when_it_did_not_judge(tmp_path):
 @pytest.mark.parametrize(
     ("tokens", "env", "denied"),
     [
-        (299_999, None, False),
-        (300_000, None, False),
-        (349_999, None, False),
-        (350_000, None, True),
+        (399_999, None, False),
+        (400_000, None, False),
+        (449_999, None, False),
+        (450_000, None, True),
         (599_999, "600000", False),
         (600_000, "600000", True),
     ],
 )
 def test_context_limit_stops_at_the_operating_limit(tmp_path, monkeypatch, tokens, env, denied):
-    # #3995 の 3995:4・3995:9: PreToolUse は運用上限（350,000。NDF_CONTEXT_LIMIT で替える）から止め、判断開始の値（300,000）では止めない
+    # #3995 の 3995:4・3995:9: PreToolUse は運用上限（450,000。NDF_CONTEXT_LIMIT で替える）から止め、判断開始の値（400,000）では止めない
     if env is not None:
         monkeypatch.setenv("NDF_CONTEXT_LIMIT", env)
     usage_transcript(tmp_path, tokens)
@@ -268,14 +268,14 @@ def _linked(common, worktree):
 
 def test_context_limit_skips_a_subagent(tmp_path):
     # #3995 の 3995:15: 入力に agent_id があれば（サブエージェント）運用上限を超えても判定しない
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     payload = {**bash(tmp_path, "ls"), "agent_id": "a0123", "agent_type": "ndf:worker"}
     assert call_entry("claude", "PreToolUse", payload) is None
 
 
 def test_context_limit_judges_with_only_the_agent_type(tmp_path):
     # #3995 の 3995:15: agent_type だけ（--agent で起動した主の会話）なら判定する
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     payload = {**bash(tmp_path, "ls"), "agent_type": "ndf:supervisor"}
     assert deny_reason(call_entry("claude", "PreToolUse", payload)) is not None
 
@@ -293,7 +293,7 @@ def test_context_limit_skips_conversations_outside_ndf_without_reading(tmp_path,
     cwd.mkdir()
     if repo == "no-ndf":
         (cwd / ".git").mkdir()
-    line = {"type": "assistant", "message": {"usage": {"input_tokens": 350_000}}}
+    line = {"type": "assistant", "message": {"usage": {"input_tokens": 450_000}}}
     (cwd / "transcript.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
     assert call_entry("claude", "PreToolUse", bash(cwd, "ls")) is None
     assert counted_tail["n"] == 0
@@ -307,7 +307,7 @@ def test_context_limit_judges_a_worktree_by_the_main_directory(tmp_path):
     worktree = tmp_path / "wt"
     _linked(main / ".git", worktree)
     assert not (worktree / ".ndf").exists()
-    line = {"type": "assistant", "message": {"usage": {"input_tokens": 350_000}}}
+    line = {"type": "assistant", "message": {"usage": {"input_tokens": 450_000}}}
     (worktree / "transcript.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
     assert deny_reason(call_entry("claude", "PreToolUse", bash(worktree, "ls"))) is not None
 
@@ -528,7 +528,7 @@ def test_passes_expands_a_quoted_tilde_like_the_cli(handoff_repos, monkeypatch):
 
 def test_handoff_bash_judges_once_per_tool_call(tmp_path, monkeypatch):
     # #3995: 運用上限で通す連結の判定は、同じ呼び出しの中で 1 回だけ
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     (tmp_path / ".ndf" / "handoff").mkdir()
     calls = []
     real = context_limit._handoff_bash
@@ -588,7 +588,7 @@ def test_ndf_args_pass_matches_where_the_cli_writes(tmp_path, monkeypatch, capsy
 
 def test_context_limit_passes_the_handoff_calls_at_the_operating_limit(tmp_path):
     # #3995 の 3995:6: 運用上限で、引継ぎ文書の Read・TaskStop・引継ぎ文書の確かめは通り、ほかの呼び出しは止まる
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     (tmp_path / ".ndf" / "handoff").mkdir()
     read = sample("claude", "PreToolUse", tmp_path, tool_name="Read", tool_input={"file_path": ".ndf/handoff/next.md"})
     stop_task = sample("claude", "PreToolUse", tmp_path, tool_name="TaskStop", tool_input={"task_id": "x"})
@@ -613,7 +613,7 @@ def test_context_limit_passes_the_handoff_calls_at_the_operating_limit(tmp_path)
 )
 def test_context_limit_loads_only_task_stop_at_the_operating_limit(tmp_path, query, passes):
     # #6376: 遅延読み込みの TaskStop は読み込めないと使えない。ほかの Tool を求める ToolSearch は止める
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     payload = sample("claude", "PreToolUse", tmp_path, tool_name="ToolSearch", tool_input={"query": query, "max_results": 5})
     assert (deny_reason(call_entry("claude", "PreToolUse", payload)) is None) is passes
 
@@ -639,7 +639,7 @@ def _asked_calls(text, main):
 
 def test_every_call_the_guidance_asks_for_passes_at_the_operating_limit(tmp_path):
     # #6376: 拒否の文とラッパーが引継ぎを頼む文が求める呼び出しは、どれも上限の後に通る。文に操作を足して通す一覧に足さなければ落ちる
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     (tmp_path / ".ndf" / "handoff").mkdir()
     reason = deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, "ls")))
     asked = _asked_calls(reason, tmp_path)
@@ -651,16 +651,16 @@ def test_every_call_the_guidance_asks_for_passes_at_the_operating_limit(tmp_path
 
 def test_context_limit_keeps_denying_different_calls(tmp_path):
     # #3995 の 3995:6・決定 6: 運用上限の拒否は数えず、同じ入力の中で違う呼び出しを 3 回続けても 3 回とも止める
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     read = sample("claude", "PreToolUse", tmp_path, tool_name="Read", tool_input={"file_path": str(tmp_path / "README.md")})
     for payload in (bash(tmp_path, "ls"), bash(tmp_path, "pwd"), read):
         assert deny_reason(call_entry("claude", "PreToolUse", payload)) is not None
 
 
 def test_hook_off_context_limit_neither_judges_nor_notifies(tmp_path, monkeypatch, counted_tail):
-    # #3995 の 3995:11・テスト設計の 11: NDF_HOOK_OFF=context-limit なら 350,000 でも判定も知らせもせず、会話の記録を読まない
+    # #3995 の 3995:11・テスト設計の 11: NDF_HOOK_OFF=context-limit なら 450,000 でも判定も知らせもせず、会話の記録を読まない
     monkeypatch.setenv("NDF_HOOK_OFF", "context-limit")
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     assert call_entry("claude", "PreToolUse", bash(tmp_path, "ls")) is None
     assert call_entry("claude", "PostToolUse", sample("claude", "PostToolUse", tmp_path)) is None
     assert counted_tail["n"] == 0
@@ -733,7 +733,7 @@ def test_context_limit_reason_reaches_the_end_with_a_quoted_main_directory_outsi
 
 def test_context_limit_reason_does_not_carry_the_context_size(tmp_path):
     # #3995: 拒否の文に文脈の量を入れない（呼び出しごとに同じ文）
-    usage_transcript(tmp_path, 350_000)
+    usage_transcript(tmp_path, 450_000)
     first = deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, "ls")))
     usage_transcript(tmp_path, 700_000)
     assert deny_reason(call_entry("claude", "PreToolUse", bash(tmp_path, "ls"))) == first

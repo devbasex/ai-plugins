@@ -115,8 +115,13 @@ def forget_finished(entry: dict[str, Any], number: int) -> None:
 def drop_closed_failures(entry: dict[str, Any], closed: set[int]) -> None:
     """閉じた Issue `closed` を、失敗の数と流すのをやめた種類から外す。Issue が残らない種類は外す（#6679）。"""
     _forget(entry, closed)
+    drop_repeated(entry, closed)
+
+
+def drop_repeated(entry: dict[str, Any], numbers: set[int]) -> None:
+    """流すのをやめた種類から Issue `numbers` を外す。Issue が残らない種類は外す。"""
     for item in entry[REPEATED]:
-        item["issues"] = [n for n in item["issues"] if n not in closed]
+        item["issues"] = [n for n in item["issues"] if n not in numbers]
     entry[REPEATED] = [r for r in entry[REPEATED] if r["issues"]]
 
 
