@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -34,7 +35,7 @@ class OnGitHub(Fake):
             raise self.merge_errors.pop(0)
         return self.merged
 
-    def reviewed(self, pr: int, head: str, since: Optional[str] = None) -> bool:
+    def reviewed(self, pr: int, head: str, since: Optional[str] = None, bots: Sequence[str] = ()) -> bool:
         return self.approved
 
 
@@ -252,6 +253,82 @@ def test_7022_下限の時刻があれば_それより後の承認だけを数�
     assert not on_github.head_reviewed(hub, 70, head, at) and not on_github.settled(hub, note)
     review["submitted_at"] = "2026-12-22T01:00:01Z"
     assert on_github.head_reviewed(hub, 70, head, at) and on_github.settled(hub, note)
+
+
+BOT = "github-actions[bot]"
+
+
+class BotHub(Hub):
+    """bot と人のレビューを持つ GitHub。権限の照会は、GitHub と同じく bot に `none` を返す（#7047）。"""
+
+    def __init__(self, decision: Optional[str], *rows: tuple[str, str, str]):
+        super().__init__(decision)
+        self.rows = rows
+
+    def reviews(self, number: int) -> list[dict]:
+        return [
+            {"state": state, "user": {"login": login}, "commit_id": commit, "submitted_at": f"2026-12-22T01:00:0{i}Z"}
+            for i, (login, state, commit) in enumerate(self.rows)
+        ]
+
+    def permission(self, login: str) -> str:
+        return "none" if login.endswith("[bot]") else "write"
+
+
+HEAD, OLD = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize(
+    ("decision", "rows", "bots", "want"),
+    [
+        ("APPROVED", [(BOT, "APPROVED", HEAD)], [BOT], True),
+        ("APPROVED", [(BOT, "APPROVED", HEAD)], [], False),
+        ("APPROVED", [(BOT, "APPROVED", HEAD)], ["other[bot]"], False),
+        ("APPROVED", [(BOT, "APPROVED", OLD)], [BOT], False),  # 承認の後に先頭が進んだ
+        ("APPROVED", [(BOT, "APPROVED", HEAD), (BOT, "DISMISSED", HEAD)], [BOT], False),
+        ("CHANGES_REQUESTED", [(BOT, "APPROVED", HEAD), ("boss", "CHANGES_REQUESTED", HEAD)], [BOT], False),
+        ("REVIEW_REQUIRED", [(BOT, "APPROVED", HEAD)], [BOT], False),
+        (None, [(BOT, "APPROVED", HEAD)], [BOT], False),  # 必須のレビューが無いので、GitHub の側で足りたと言えない
+        ("APPROVED", [("boss", "APPROVED", HEAD), (BOT, "APPROVED", OLD)], [BOT], True),  # 人の承認は bot の古い承認で消えない
+    ],
+)
+def test_7047_設定した_bot_の承認は_先頭へのもので_reviewDecision_が足りるときだけ数える(
+    decision: Optional[str], rows: list[tuple[str, str, str]], bots: list[str], want: bool
+) -> None:
+    hub = BotHub(decision, *rows)
+    note = on_github.wait_note(on_github.REVIEW, "o/r", 70, HEAD, bots=bots)
+    assert (on_github.head_reviewed(hub, 70, HEAD, bots=bots), on_github.settled(hub, note)) == (want, want)
+
+
+def test_7047_宛て先を変える前の_bot_の承認は数えない() -> None:
+    hub = BotHub("APPROVED", (BOT, "APPROVED", HEAD))
+    assert on_github.head_reviewed(hub, 70, HEAD, "2026-12-22T00:59:59Z", [BOT])
+    assert not on_github.head_reviewed(hub, 70, HEAD, "2026-12-22T01:00:01Z", [BOT])
+
+
+@pytest.mark.parametrize("where", ["宛て先", "作業ブランチ"])
+def test_7047_設定した_bot_の承認でマージへ進み_作業ブランチで足した_bot_は効かない(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    trusted = where == "宛て先"
+    _declare(repo, "web-trunk", approval={"via": "review"} | ({"bots": [BOT]} if trusted else {}))
+    outside = OnGitHub(repo)
+    monkeypatch.setattr(outside, "reviewed", lambda *args: Outside.reviewed(outside, *args))
+    hub = BotHub("REVIEW_REQUIRED")
+    monkeypatch.setattr(outside, "_hub", lambda: hub)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+    assert data["approval"]["on_github"].get("bots") == ([BOT] if trusted else None)
+    tree = repo / ".worktrees/run/7"
+    if not trusted:
+        path = tree / ".ndf/project.json"
+        project = json.loads(path.read_text())
+        project["branch_strategy"]["approval"]["bots"] = [BOT]
+        path.write_text(json.dumps(project))
+        git(tree, "commit", "-qam", "bot を足す")
+    hub.decision, hub.rows = "APPROVED", ((BOT, "APPROVED", git(tree, "rev-parse", "HEAD").strip()),)
+    assert run_with_mode(repo, outside)["status"] == ("done" if trusted else "waiting")
+    assert ("merge" in outside.calls) == trusted
 
 
 class QueuedChecks(Hub):

@@ -593,9 +593,20 @@ def _remove_place(run: _Run, path: Path) -> None:
         run.git.run("worktree", "remove", "--force", str(path))
 
 
+def _approval_bots(run: _Run, pull: github.Pull) -> tuple[str, ...]:
+    """PR `pull` のレビューの承認を数える bot の login（`approval.bots`）。
+
+    版上げの元（`run.strategy`）でなく、PR の宛て先のブランチの設定から読む。開発のブランチで足した bot の承認で、本番へ出さないためである（#7047）。"""
+    try:
+        return branch_strategy.load_at_ref(run.git.workdir(), f"{run.remote}/{pull.base_ref}", run.git).approval_bots
+    except branch_strategy.StrategyError:  # 宛て先に使える設定がまだ無ければ、bot を数えず人の承認を待つ
+        return ()
+
+
 def _held_on_github(run: _Run, pull: github.Pull, wait: str, version: Optional[str]) -> ApprovalWaiting:
     """PR `pull` の、GitHub の上の承認かマージ（`wait`）を待つ。`version` の版上げの PR なら承認の材料も見せる。None なら本番ブランチを戻す PR。"""
-    note = on_github.wait_note(wait, run.hub.repo, pull.number, pull.head_sha)
+    bots = _approval_bots(run, pull) if wait == on_github.REVIEW else ()
+    note = on_github.wait_note(wait, run.hub.repo, pull.number, pull.head_sha, bots=bots)
     if version is None:
         what = f"{run.target} を {pull.base_ref} へ戻す PR のマージ"
         return ApprovalWaiting({"what": what, "pr": note["url"], "head": pull.head_sha, on_github.KEY: note})
@@ -649,7 +660,7 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
     if run.strategy.merge_actor == "human" or not _guarded(run):
         return
     if run.strategy.approval_via == "review":
-        if not on_github.head_reviewed(run.hub, pull.number, pull.head_sha):
+        if not on_github.head_reviewed(run.hub, pull.number, pull.head_sha, bots=_approval_bots(run, pull)):
             raise _held_on_github(run, pull, on_github.REVIEW, version)
         return
     folder = places.prepare("ndf-run", run.git.workdir())
