@@ -116,12 +116,20 @@ def note_escalated(state: dict[str, Any], main: str, before: Sequence[Mapping[st
             add_event(state, ESCALATED, main, f"#{e['issue']}", f"{e['what']}: {e['reason']}")
 
 
-def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str]) -> None:
-    """起動の結果を写す。起動できれば流すものが無い状態を終え、できなければ止まりとして足す。"""
-    if failed is None:
-        state[IDLE] = False
-    else:
+def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str], resumed: bool = False) -> None:
+    """起動の結果を写す。起動できれば流すものが無い状態を終え、できなければ止まりとして足す。
+
+    待つステップで止めていた `ndf verify` の続き（`resumed`）は、待ち終わったかを見るだけで終わることがあるので、起動では終えない。
+    先へ進んだと分かったときに `end_idle` で終える（#7042）。"""
+    if failed is not None:
         add_event(state, STUCK, main, name, failed)
+    elif not resumed:
+        end_idle(state)
+
+
+def end_idle(state: dict[str, Any]) -> None:
+    """流すものが無い状態を終える。次に流すものが無くなれば、また足す。"""
+    state[IDLE] = None
 
 
 def idle_reason(state: Mapping[str, Any], releasing: bool) -> Optional[str]:
@@ -144,7 +152,8 @@ def new_version(entry: Mapping[str, Any], seen: Mapping[str, Any]) -> Optional[s
 
 
 def note_looked(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
-    """測った値から、新しく出たバージョンと、流すものが無い状態に入ったことを足す。流せない間は 1 回だけ足す。"""
+    """測った値から、新しく出たバージョンと、流すものが無い状態に入ったことを足す。流せない間は、理由（キューの件数を含む）が
+    変わらなければ 1 回だけ足す。"""
     for main, seen in looked["repos"].items():
         entry, version = state["repos"][main], _measured_version(seen)
         if new_version(entry, seen) is not None:
@@ -152,6 +161,6 @@ def note_looked(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
         if version is not None:
             entry[VERSION] = version
     reason = looked.get(IDLE)
-    if reason is not None and not state.get(IDLE):
+    if reason is not None and reason != state.get(IDLE):
         add_event(state, IDLE, None, "queue", reason)
-        state[IDLE] = True
+        state[IDLE] = reason
