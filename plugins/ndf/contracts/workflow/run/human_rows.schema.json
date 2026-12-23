@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/human_rows.schema.json",
+  "title": "ndf run が人の確認の行に添える手順を書かせる AI の回答",
+  "description": "ndf run の検査の工程で、実装の AI が手順の無い human: の行を残したときに、AI が行ごとに返す手順と行える場所。行の文はワークフローが組む",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rows"],
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["row", "open_at", "do", "good", "place", "detail"],
+        "properties": {
+          "row": {"type": "integer", "minimum": 1, "description": "手順の無い行の一覧の番号"},
+          "open_at": {"type": "string", "minLength": 1, "description": "開く所（画面の URL か、たどり方）"},
+          "do": {"type": "string", "minLength": 1, "description": "すること（行う操作）"},
+          "good": {"type": "string", "minLength": 1, "description": "よい状態（何が出れば済みか）"},
+          "place": {"enum": ["スマートフォン", "PC のブラウザー", "特定の OS の実機", "権限の要る設定", "場面が来たとき"], "description": "行える場所"},
+          "detail": {"type": ["string", "null"], "description": "行える場所の補足（OS の名前・要る権限・待つ場面）。無ければ null"}
+        }
+      }
+    }
+  }
+}

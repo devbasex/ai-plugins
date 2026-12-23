@@ -46,6 +46,8 @@ class Fake(Outside):
         self.picks: list[str] = []  # 初期開発の見分けの工程で選ぶ値。尽きたら skip（#6873）
         self.triaged: list[str] = []  # 見分けの工程へ渡した指示
         self.sized: list[str] = []  # 分ける工程へ渡した指示（#6981）
+        self.guiding: list[str] = []  # 人の確認の行に手順を書かせる指示（#7055）
+        self.guides: list[dict] = []  # その回答の行
         self.split_answer: dict = {  # 分ける工程の回答
             "files": ["a.txt"], "mechanical": False, "scope": None, "scope_files": [], "rest": [], "why": None, "keep": None,
         }  # fmt: skip
@@ -89,6 +91,9 @@ class Fake(Outside):
         if schema.endswith("split.schema.json"):
             self.sized.append(prompt)
             return self.split_answer, Spend(), None
+        if schema.endswith("human_rows.schema.json"):
+            self.guiding.append(prompt)
+            return {"rows": self.guides}, Spend(0.125), None
         if schema.endswith("need_review.schema.json"):
             self.triaged.append(prompt)
             return {"pick": self.picks.pop(0) if self.picks else "skip", "reason": "見分けた理由"}, Spend(), None

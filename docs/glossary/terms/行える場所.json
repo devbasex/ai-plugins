@@ -1,0 +1,7 @@
+{
+  "term": "行える場所",
+  "context": "ndf-parallel",
+  "meaning": "着手の条件の `human:` の行に手順と一緒に添える、人がその確認を行える場所。`スマートフォン`・`PC のブラウザー`・`特定の OS の実機`・`権限の要る設定`・`場面が来たとき` のどれか 1 つ",
+  "source": "docs/ndf/detail/run.md",
+  "code": "place"
+}
