@@ -21,7 +21,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。
 流している Issue の項目は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ。
 スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。
-版上げの項目は、出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
+版上げの項目は、手で始めたものも計画が始めたものも同じ形で 1 つだけ出し、ステップ・PR・始めた時刻を持つ（#7043）。出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
 `metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
@@ -49,6 +49,7 @@ from ndf.domains.queue import (
     plan,
     priority,
     referee,
+    release_run,
     run_progress,
     scope,
     start_waits,
@@ -105,7 +106,7 @@ from ndf.domains.queue.shape import (
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
-from ndf.domains.run import check_waits, material, order, queue_slot, report, stops, talks
+from ndf.domains.run import flow, material, queue_slot, release_progress, report, stops, talks
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -293,23 +294,65 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], "version": version}
         refused = {REFUSED: ask[REFUSED]} if REFUSED in ask else {}  # 断った理由と受け取れる文の例（#6880）
         items.append({**asked, **scope, **refused, **material.release_items(ask)})
-    if (run := entry[RELEASE_RUN]) is not None:
-        approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
-        shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
-        version = run["approval"].get("version") if "approval" in run else None  # 承認を待つ版上げの PR だけが持つ
-        row = {"kind": "release", "name": run["level"], "repo": main, "result": shown, "version": version}
-        reason = _release_wait(main) if run["state"] == RUNNING and run["reason"] is None else run["reason"]
-        items.append({**row, "reason": reason, **approval})
-    return items
+    return items + _release_run_items(main, entry)
 
 
-def _release_wait(main: str) -> Optional[str]:
-    """流している版上げが、マージを断った必須のチェックの終わるのを待っていれば、その理由と待った分（`check_waits`。#6822）。"""
+# 残した進み具合の状態 → 版上げの項目の result。承認待ちは、計画が拾って問うまで問わない
+_OF_PROGRESS = {flow.RUNNING: "running", flow.WAITING: APPROVAL_HELD, flow.STOPPED: "stuck", report.LOST: "stuck"}
+
+
+def _release_run_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """リポジトリ 1 つの版上げの項目（多くて 1 つ）。計画が始めたものも手で始めたものも、ステップ・PR・始めた時刻を持つ同じ形にする（#7043）。
+
+    流している版上げは残した進み具合から出し、計画の状態と重ねない。流していなければ計画の状態を先に出し、計画に無い手で始めたものの
+    止まりと承認待ちだけを、進み具合から出す。計画が「動いている」のままでも、始めたプロセスが消えていれば止まりにする。"""
+    run = entry[RELEASE_RUN]
     try:
-        got = check_waits.checks_waiting(places.resolve("ndf-run", Path(main)), check_waits.RELEASE)
-    except places.PlaceError:  # noqa: NDF401 ファイル: 消えたリポジトリの待ちは読めない。ほかの項目はそのまま出す
-        return None
-    return None if got is None else order.waiting_text(got, datetime.now(timezone.utc))
+        folder = places.resolve("ndf-run", Path(main))
+        progress = release_progress.read(folder)
+        waiting = release_progress.wait_reason(folder)
+    except places.PlaceError:  # ファイル: 消えたリポジトリの進み具合は読めない。ほかの項目はそのまま出す
+        progress = waiting = None
+    if progress is not None and (progress["result"] == flow.RUNNING or _progress_leads(folder, entry, progress)):
+        return [_progress_item(main, progress)]
+    if run is None:
+        return []
+    approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
+    shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
+    version = run["approval"].get("version") if "approval" in run else None  # 承認を待つ版上げの PR だけが持つ
+    same = progress is not None and (_from_plan(folder, progress) or (version is not None and version == progress["version"]))
+    facts = {k: progress[k] if progress is not None and same else None for k in _PROGRESS_FACTS}
+    reason = waiting if run["state"] == RUNNING and run["reason"] is None else run["reason"]
+    return [
+        {"kind": "release", "name": run["level"], "repo": main, "result": shown, "version": version, **facts, "reason": reason, **approval}
+    ]
+
+
+# 進み具合から版上げの項目へ写す値
+_PROGRESS_FACTS = ("step", "pr", "started_at")
+
+
+def _progress_item(main: str, progress: Mapping[str, Any]) -> dict[str, Any]:
+    """残した進み具合だけから組む版上げの項目。"""
+    row = {"kind": "release", "name": progress["level"], "repo": main, "result": _OF_PROGRESS[progress["result"]]}
+    approval = {"approval": _with_links(progress["approval"])} if "approval" in progress else {}
+    return {**row, **{k: progress[k] for k in ("version", *_PROGRESS_FACTS, "reason")}, **approval}
+
+
+def _progress_leads(folder: Path, entry: Mapping[str, Any], progress: Mapping[str, Any]) -> bool:
+    """流していない進み具合を、計画の状態の代わりに出すか。計画に版上げが無ければ手で始めたものだけ（承認待ちは、人が「まだ出さない」と
+    回答したか、そのバージョンが出ていれば出さない）、計画が「動いている」なら、計画が始めたプロセスがもう終わったときだけ。"""
+    run = entry[RELEASE_RUN]
+    if run is not None:
+        return run["state"] == RUNNING and _from_plan(folder, progress)
+    settled = progress["result"] == flow.WAITING and (entry[RELEASE_STOP] is not None or entry["version"] == progress["version"])
+    return not progress["by_queue"] and not settled
+
+
+def _from_plan(folder: Path, progress: Mapping[str, Any]) -> bool:
+    """進み具合が、計画が最後に始めた版上げのものか。前に始めた版上げの残りを、始めたばかりの版上げのものと取り違えない。"""
+    launched = release_run.started_at(folder) if progress["by_queue"] else None
+    return launched is not None and datetime.fromisoformat(progress["started_at"]) >= launched
 
 
 def _item_extras(

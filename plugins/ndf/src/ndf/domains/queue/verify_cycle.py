@@ -103,13 +103,14 @@ def _warn(main: str, what: str, exc: Exception) -> None:
     print(f"{main} の確かめのサイクル: {what}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
 
-def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
-    """確かめのサイクルの周ごとの読み取り。外の操作の失敗は、計画を止めずに次の周でやり直す。"""
+def observe_verify(world: World, main: str, entry: dict[str, Any]) -> bool:
+    """確かめのサイクルの周ごとの読み取り。外の操作の失敗は、計画を止めずに次の周でやり直す。終わった `ndf verify` に、待ち終わったかを
+    見ただけでないものがあれば真（`_read_verify_ends`）。"""
     got = entry[VERIFY] = verify_of(entry)
     _fold_runs(world, main, got)
-    _read_verify_ends(world, main, entry, got)
+    moved = _read_verify_ends(world, main, entry, got)
     if entry["leaving"]:
-        return
+        return moved
     try:
         got["enabled"], got["envs"] = world.verify_settings(main)
     except settings.SettingsError as exc:  # 読めない間は確かめを起動しない（既定へ倒さない）
@@ -126,6 +127,7 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> None:
         _file_runs(world, main, got, rows)
         _read_watches(world, main, entry, got)
     _sync_queue(entry, got)
+    return moved
 
 
 def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> list[dict[str, Any]]:
@@ -261,9 +263,10 @@ def _fold_runs(world: World, main: str, got: dict[str, Any]) -> None:
     got["runs"] = list(folded.values())
 
 
-def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
-    """流していた `ndf verify` が終わっていれば結果を読む。待つステップで終わったら待たせ、済んだら外す。"""
-    kept = []
+def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> bool:
+    """流していた `ndf verify` が終わっていれば結果を読む。待つステップで終わったら待たせ、済んだら外す。行の結果を書いた・手順を終えた・
+    落ちたものが 1 つでもあれば真、待ち終わったかを見ただけなら偽（#7042）。"""
+    kept, moved = [], False
     for run in got["runs"]:
         if run["state"] != RUNNING or world.verifying(main, run["issue"]):
             kept.append(run)
@@ -271,6 +274,7 @@ def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[
         ended = world.verify_result(main, run["issue"])
         error = f"{KIND} が結果を出さずに終わった" if ended is None else None
         history.note_end(entry, KIND, f"#{run['issue']}", error, history.child_usage(ended))
+        moved = moved or ended is None or ended["state"] != verify_steps.WAITING or bool(ended["results"])
         if ended is None:  # 結果を出さずに落ちた。記録から続きを流し直す
             run = {**run, "state": QUEUED, "tries": run["tries"] + 1}
             if run["tries"] < TRIES:
@@ -286,6 +290,7 @@ def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[
         if ended["state"] == verify_steps.WAITING:
             kept.append({**run, "state": WAITING, "retry_at": ended["retry_at"]})
     got["runs"] = kept
+    return moved
 
 
 def _moved_rows(rows: Sequence[dict[str, Any]], by_text: Mapping[str, Mapping[str, Any]], current: set[str]) -> list[dict[str, Any]]:

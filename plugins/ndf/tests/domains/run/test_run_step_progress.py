@@ -58,13 +58,13 @@ def test_済みの_Issue_は工程の並びと状態と秒を返し_すること
     monkeypatch.chdir(repo)
     (item,) = _status(capsys, "7")
     assert _states(item) == {
-        "mode": "done", "split": "done", "prepare": "done", "build": "done", "docs": "skipped", "check": "done", "fix": "done",
-        "split_built": "skipped", "need_review": "done", "review": "skipped",
+        "mode": "done", "split": "done", "prepare": "done", "build": "done", "split_built": "skipped", "check": "done", "fix": "done",
+        "need_review": "done", "review": "skipped", "docs": "skipped", "check_docs": "skipped", "review_docs": "skipped",
         "pr": "done", "approve_merge": "skipped", "merge": "done", "deploy": "skipped", "close": "done",
     }  # fmt: skip
     assert list(_states(item)) == [
-        "mode", "split", "prepare", "build", "docs", "check", "fix", "split_built", "need_review", "review", "pr", "approve_merge",
-        "merge", "deploy", "close",
+        "mode", "split", "prepare", "build", "split_built", "check", "fix", "need_review", "review", "docs", "check_docs", "review_docs", "pr",
+        "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
     rows = {s["id"]: s for s in item["step_progress"]}
     assert (rows["check"]["retries"], rows["build"]["retries"], rows["check"]["label"]) == (1, 0, "検査を流す")

@@ -287,10 +287,11 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         ranks = (
             list(entry[DISCOVER_RANKS]) if kind == stocktake.KIND and DISCOVER_RANKS in entry else []
         )  # 課題発見が起票した Issue に順位を付けさせる（#6576）
+        resumed = number in dict(verify_cycle.waiting_verifies(entry))  # 起動の結果を写す前に読む（#7042）
         failed = queue_start_run(main, number, kind, told, ranks)
         state = settle_start(state, main, number, kind, failed)
         if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
-            events.note_start(state, main, f"#{number}", failed)
+            events.note_start(state, main, f"#{number}", failed, resumed)
         _publish(state)
     return _carry_over(state)
 
@@ -383,7 +384,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         happened[main] += doc_split.observe_split(world, main, entry, pause is not None)  # 衝突しやすい文書を断片へ切り替える（#6837）
         happened[main] += upgrade_issue.observe_upgrades(world, main, entry, pause is not None)  # 新しいバージョンに設定を合わせる（#6855）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
-        verify_cycle.observe_verify(world, main, entry)  # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
+        # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
+        if verify_cycle.observe_verify(world, main, entry):  # 待つだけで終わらなかった（#7042）
+            events.end_idle(state)
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
         events.note_ended(state, main, before)
         history.write_ended(_ctx["folder"], main, entry)

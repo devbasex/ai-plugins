@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/review_docs.schema.json",
+  "title": "ndf run の文書を読む AI の回答",
+  "description": "ndf run の文書の簡易レビューの工程（review_docs）で、AI が文書の差分をコードの差分と照らして返す指摘。指摘が無ければ findings は空",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "back",
+    "back_reason"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "severity",
+          "aspect",
+          "path",
+          "line",
+          "body"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "major",
+              "minor"
+            ],
+            "description": "重要度。critical は従うか動かすと取り返しがつかない害が出る、major は直さないと読み手が誤った操作か判断をするか普段の使い方で害が出る、minor はほか"
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "contradicts_code",
+              "outdated",
+              "misleading",
+              "code"
+            ],
+            "description": "観点（コードと食い違う記述・古くなったのに直していない記述・読み手が誤って操作する記述・文書でなくコードの問題）"
+          },
+          "path": {
+            "type": "string",
+            "description": "場所のファイル（リポジトリの根からのパス）"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "場所の行。ファイル全体なら null"
+          },
+          "body": {
+            "type": "string",
+            "description": "中身。何が誤りで、どう直すか"
+          }
+        }
+      }
+    },
+    "back": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "fix",
+        "build",
+        null
+      ],
+      "description": "コードの critical の指摘があるときの戻り先。fix はその場の直し、build は実装からのやり直し。無ければ null"
+    },
+    "back_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "戻り先を選んだ理由。戻らなければ null"
+    }
+  }
+}

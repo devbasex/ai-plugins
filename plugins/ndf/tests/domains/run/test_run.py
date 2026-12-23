@@ -49,6 +49,8 @@ class Fake(Outside):
         self.split_answer: dict = {  # 分ける工程の回答
             "files": ["a.txt"], "mechanical": False, "scope": None, "scope_files": [], "rest": [], "why": None, "keep": None,
         }  # fmt: skip
+        self.doc_reads: list[str] = []  # 文書の簡易レビューへ渡した指示（#7032）
+        self.doc_answer: dict = {"findings": [], "back": None, "back_reason": None}  # 文書の簡易レビューの回答
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
@@ -90,6 +92,9 @@ class Fake(Outside):
         if schema.endswith("need_review.schema.json"):
             self.triaged.append(prompt)
             return {"pick": self.picks.pop(0) if self.picks else "skip", "reason": "見分けた理由"}, Spend(), None
+        if schema.endswith("review_docs.schema.json"):
+            self.doc_reads.append(prompt)
+            return self.doc_answer, Spend(), None
         self.decided.append(prompt)
         return {"toward": self.switches.pop(0) if self.switches else "stay", "reason": "切り替えを決めた理由"}, Spend(), None
 
@@ -937,13 +942,15 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
         "split",
         "prepare",
         "build",
-        "docs",
+        "split_built",
         "check",
         "fix",
         "check",
-        "split_built",
         "need_review",
         "review",
+        "docs",
+        "check_docs",
+        "review_docs",
         "pr",
         "approve_merge",
         "merge",

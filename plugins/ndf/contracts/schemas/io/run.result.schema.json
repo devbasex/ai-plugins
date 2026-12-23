@@ -52,13 +52,13 @@
     },
     "items": {
       "type": "array",
-      "description": "Issue ごとの結果",
+      "description": "Issue ごとの結果と、--status の版上げの行",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"const": "issue"},
-          "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
+          "kind": {"enum": ["issue", "release"], "description": "release は --status で Issue の番号を省いたときの版上げ（--release）の行で、多くて 1 つ。始めてから終わるまで出し、出し終えたら消える。result は running・waiting（承認待ち）・stopped（失敗）・lost（プロセスが消えた）で、止まったものは次の版上げを始めるまで残る。step・pr・version・started_at・updated_at・reason と、waiting なら approval を持つ（#7043）"},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）。release は幅（patch・minor・major）"},
           "result": {"type": "string", "enum": ["done", "partial", "skipped_closed", "closed_after_stop", "stopped", "running", "waiting", "lost", "queued", "stopped_by_user", "requested", "not_running", "refused"], "description": "最後まで進んだか、マージしたが満たしていない受け入れ条件が残り Issue を開いたまま残したか（partial）、始める前に Issue が閉じていたので流さなかったか（skipped_closed）、途中で止まったか、承認の工程で回答を待っているか（waiting）、人が --stop で止めたか（stopped_by_user。失敗の stopped・異常終了の lost と別）。--report では、進めている途中で終わった記録の running もある。--status では進めている途中の running と、進めていたプロセスが落ちて進んでいない lost と、渡されたが同時に流す数のスロットが空かずにまだ始めていない queued（待機）もあり、止まった後に Issue が閉じたもの（closed_after_stop。止まりの理由によらない。済みで人の対処は必要ない）は stopped でなく closed_after_stop で出す。--stop では、止めた stopped_by_user・止める求めを書いたが待ちの上限までに止まりを確かめられない requested・待ちの上限までに工程の境目に来ないのでプロセスを終わらせた lost・動いていないので何もしていない not_running・別のホストで動いていて止められない refused"},
           "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
           "usd": {"type": "number", "description": "API の単価で換算した AI の費用（USD）。機械が読む値で、人が読む報告には tokens と usd_metered を使う"},
@@ -104,7 +104,7 @@
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
           "unmet_code": {"type": "boolean", "description": "--status: result が partial のとき: 残りにコードの作業があるか。真なら ndf run で続きを流せる"},
           "conditions": {"type": ["string", "null"], "description": "--status: result が partial のとき: PR を書いた時点の Issue の受け入れ条件と進行のハッシュ値。前のバージョンの記録では null"},
-          "step": {"type": ["string", "null"], "description": "止まった工程（--status では今の工程。モードを決めた直後なら null）"},
+          "step": {"type": ["string", "null"], "description": "止まった工程（--status では今の工程。モードを決めた直後なら null）。release は版上げのステップ: PR を作る（open_pr）・CI を待つ（wait_ci）・承認を待つ（wait_approval）・マージ（merge）・公開（publish。GitHub Release を待つ）・デプロイを待つ（wait_deploy）・開発のブランチへ戻す（sync_back）"},
           "reason": {"type": ["string", "null"], "description": "停止理由（--status では止まっていなければ null）"},
           "worktree": {"type": ["string", "null"], "description": "止まった作業場所"},
           "ask": {
@@ -151,7 +151,7 @@
               "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"}
             }
           },
-          "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
+          "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程（release は版上げ）を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
           "merged": {"type": "boolean", "description": "--status: 止まった（stopped）か止まった後に閉じた（closed_after_stop）Issue の PR を、マージの工程がマージしたか。真なら閉じた後も作業場所・ブランチ・ロックのラベルの片付けが残る"},
           "halted_by": {
@@ -234,7 +234,7 @@
           "steps": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "--report: 工程（直す工程も）の id ごとの秒の合計"},
           "repairs": {"type": "integer", "description": "--report: AI が失敗を直した回数（前の起動の分を含む）"},
           "breakdown": {"type": "object", "additionalProperties": false, "properties": {"ai": {"type": "integer"}, "check": {"type": "integer"}, "ci": {"type": "integer"}, "queue": {"type": "integer"}, "human": {"type": "integer"}, "stopped": {"type": "integer"}, "other": {"type": "integer"}}, "description": "--report: 最初の工程の始まりから最後の工程の終わりまでの秒の内訳。AI の作業 ai・検査 check・CI の待ち ci（マージの工程の merge queue に入る前と、検証ブランチ・デプロイの待ち）・merge queue の待ち queue・人の回答の待ち human（承認の回答を待って止まった間）・止まり stopped（ほかの工程の間の空き）・その他 other"},
-          "version": {"type": ["string", "null"], "description": "--report: 最後の工程を行った NDF のバージョン。記録していなければ null"},
+          "version": {"type": ["string", "null"], "description": "--report: 最後の工程を行った NDF のバージョン。記録していなければ null。--status の release: 出すバージョン。決まる前なら null"},
           "week": {"type": ["string", "null"], "description": "--report: マージした週（マージまで通っていなければ最後に終わった工程の週。ISO 8601 の週、UTC。例 2026-W51）。終わった工程が無ければ null"},
           "usd_estimated": {"type": "number", "description": "--report: usd のうち、AI を止めた・期限切れで費用を読めずに見込みの額で数えた分（USD）"},
           "children": {"type": "array", "items": {"type": "integer"}, "description": "--stop: 止めた子（AI と検査のコマンド）のプロセスの組の番号"},

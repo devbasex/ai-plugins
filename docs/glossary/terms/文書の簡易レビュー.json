@@ -1,0 +1,7 @@
+{
+  "term": "文書の簡易レビュー",
+  "context": "ndf-workflow",
+  "meaning": "`ndf run` が初期開発のモードで文書を書いた後に、読むだけの AI が文書の差分をコードの差分と照らして 1 回だけ読む工程。コードと食い違う記述・古くなったのに直していない記述・読み手が誤って操作する記述だけを指摘にする。コードのレビュー（`review`）とは別に行う",
+  "code": "review_docs",
+  "source": "docs/ndf/detail/run.md"
+}
