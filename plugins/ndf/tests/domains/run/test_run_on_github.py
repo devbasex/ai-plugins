@@ -102,6 +102,29 @@ def test_人がマージする設定では_検証ブランチへの_PR_も人の
     assert not {"merge", "merge qa"} & set(outside.calls)
 
 
+def test_検証ブランチだけを_NDF_がマージする設定なら_人のマージを待つのは本番への_PR_だけ(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _with_verify(repo, origin)
+    path = repo / ".ndf/project.json"
+    project = json.loads(path.read_text())
+    project["branch_strategy"]["merge"]["actor"] = "human"
+    project["branch_strategy"]["branches"]["verify"][0]["merge_actor"] = "ndf"
+    path.write_text(json.dumps({**project, "phase": "production"}))
+    git(repo, "commit", "-qam", "検証ブランチは NDF がマージする")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+    class Both(OnGitHub, VerifyFake):
+        def __init__(self) -> None:
+            VerifyFake.__init__(self, repo, origin)
+            self.issue_text = LIGHT
+            self.merged = self.approved = False
+
+    outside = Both()
+    data = run_with_mode(repo, outside)
+    assert (data["status"], data["step"]) == ("waiting", "merge"), data.get("reason")
+    assert "merge qa" in outside.calls and "merge" not in outside.calls
+
+
 def test_承認をレビューで取る設定では_回答でなく先頭のレビューの承認を待つ(repo: Path) -> None:
     _declare(repo, "web-trunk", approval={"via": "review"})
     outside = OnGitHub(repo)

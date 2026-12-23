@@ -470,12 +470,13 @@ def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str, since
     return Waiting({**found, on_github.KEY: note})
 
 
-def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence[str]) -> Optional[str]:
+def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence[str], into: Optional[str] = None) -> Optional[str]:
     """PR `pr` を先頭 `head` でマージする。人がマージする設定ならマージを送らず、マージされていなければ必須のチェックが通った後に待つ。
+    `into` は検証ブランチへの PR のマージ先で、マージする主体をその検証ブランチの設定から読む（#7046）。
     レビューの承認が足りずにマージできないときも、直す工程へ渡さずに待つ。CI で断られたら（失敗にログがある）、承認を残す（`keep_approval`）。
 
     マージされるのを待ち始めた時刻（`Outside.merge`）を返す。人がマージしたか、前の実行でもうマージされていれば None。"""
-    if destination.merges_by_human(job):
+    if destination.merges_by_human(job, into):
         if not job.outside.merged_by_human(pr, head, checks, step["seconds"], step["interval"]):
             raise _waiting_on_github(job, on_github.MERGE, "PR のマージ", pr, head)
         return None

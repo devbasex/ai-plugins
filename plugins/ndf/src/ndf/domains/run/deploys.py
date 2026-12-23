@@ -1,6 +1,7 @@
 """`ndf run` の本番へのデプロイの見届け: 本番ブランチへ入れた後、設定の届け先（`release.deliveries`・`release.cd`）の結果を待つ（#6014）。
 
 Issue の PR を本番ブランチへ直接マージする設定では工程 `deploy`（`steps`）が、版上げの PR を出す設定ではリリース（`release`）が使う。
+検証ブランチのデプロイの結果を `command` で読む設定では、工程 `verify` も使う（`await_verified`。#7046）。
 1 つの届け先の結果の読み方と待ちの上限は、リリース記録と同じ `delivery_confirm` に任せる。
 """
 
@@ -17,6 +18,7 @@ from ndf.contracts import limits
 from ndf.core import branch_strategy
 from ndf.domains.release import delivery_confirm, gather, record_decide, record_unversioned
 from ndf.domains.run import destination
+from ndf.domains.run.ai import Failed
 
 
 def awaited(strategy: branch_strategy.Strategy, bumped: bool) -> list[Mapping[str, Any]]:
@@ -48,12 +50,29 @@ def undelivered(hub: GitHub, git: Git, remote: str, pull: Pull, rows: Sequence[M
         base, _ = record_unversioned.pull_base(hub, git, pull.number, pull.merge_sha)
         targets = record_decide.targets_of(rows, *record_unversioned.scope_paths(git, base, pull.merge_sha, push))
         rows = [r for r in rows if r["target"] in targets]
-    reach = delivery_confirm.Reach(hub, pull.base_ref)
+    return _unconfirmed(delivery_confirm.Reach(hub, pull.base_ref), git, push.after, rows, wait)
+
+
+def await_verified(hub: GitHub, git: Git, remote: str, pr: int, branch: str, result: Mapping[str, Any]) -> str:
+    """検証ブランチ `branch` へマージした PR `pr` のデプロイを、`result` の `command` で終わるまで読み、通ったことの記録の文を返す。
+
+    読み方・渡す環境変数・上限の秒は本番の届け先の `result` と同じ。落ちたか上限に当たれば `Failed`（実行し直すと待ちから続く）。"""
+    commit = hub.pull(pr).merge_sha
+    with destination.SHARED:
+        gather.fetch(git, remote, branch)
+    left = _unconfirmed(delivery_confirm.Reach(hub, branch), git, commit, [{"target": branch, "result": result}], wait=True)
+    if left:
+        raise Failed(f"#{pr} は {branch} へマージしたが、デプロイを確かめられない: {' / '.join(left)}")
+    return f"結果を読むコマンドが成功を返した（コミット {commit[:12]}）"
+
+
+def _unconfirmed(reach: delivery_confirm.Reach, git: Git, after: str, rows: Sequence[Mapping[str, Any]], wait: bool) -> list[str]:
+    """コミット `after` の届け先 `rows` の結果を読み、通らなかったものの理由を返す。`command` は `after` を取り出した作業場所で実行する。"""
     commands = any(r["result"].get("command") for r in rows)
-    with delivery_confirm.after_tree(reach, git, push.after) if commands else nullcontext() as tree:
+    with delivery_confirm.after_tree(reach, git, after) if commands else nullcontext() as tree:
         reach = reach._replace(workdir=tree)
-        found = [(r, delivery_confirm.confirm_delivery(reach, r, push.after, observed=False, wait=wait, runnable=True)) for r in rows]
-    return [f"{r['target']}（{_result_source(r)}。コミット {push.after[:12]}）: {got.reason}" for r, got in found if got.state != "ok"]
+        found = [(r, delivery_confirm.confirm_delivery(reach, r, after, observed=False, wait=wait, runnable=True)) for r in rows]
+    return [f"{r['target']}（{_result_source(r)}。コミット {after[:12]}）: {got.reason}" for r, got in found if got.state != "ok"]
 
 
 def _result_source(row: Mapping[str, Any]) -> Optional[str]:

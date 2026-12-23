@@ -279,3 +279,26 @@ def test_project_phase_reads_the_declared_value_or_none():
     assert bs.project_phase({}) is None
     assert bs.project_phase({"version": 1, "phase": "early"}) == "early"
     assert bs.project_phase({"version": 1, "phase": "x"}) is None
+
+
+@pytest.mark.parametrize(
+    ("row", "passes"),
+    [
+        (
+            {
+                "include_base": True,
+                "merge_actor": "ndf",
+                "deploy": {"command": "./s {revision}", "env": ["AWS_PROFILE"], "timeout_seconds": 9},
+            },
+            True,
+        ),
+        ({"deploy": "deploy-qa.yml"}, True),
+        ({"merge_actor": "bot"}, False),
+        ({"deploy": {"env": ["AWS_PROFILE"]}}, False),  # command が無い
+        ({"deploy": {"command": "./s", "env": ["GH_TOKEN"]}}, False),  # 本番の届け先と同じく予約した名前は渡せない
+    ],
+)
+def test_verify_branch_settings_shape(row, passes):
+    strategy = section("web-trunk")
+    strategy["branches"]["verify"] = [{"branch": "qa/epsilon", **row}]
+    assert (bs.validate(strategy) == []) is passes
