@@ -46,6 +46,8 @@ from ndf.testing import slots, wait_marks
 ANSWER_SCHEMA = "workflow/run/answer.schema.json"
 # 失敗の記録として AI へ渡す出力の末尾の文字数（失敗 1 件ごと）
 TAIL = 12000
+# 値の無いことを表す語だけの文字列。`{{null}}`・`<none>` のように、記号と空白で囲んだものを含む
+NO_VALUE_WORD = re.compile(r"[\W_]*(?:null|none|nil|undefined)[\W_]*", re.IGNORECASE)
 
 
 class Conflict(Failed):
@@ -117,7 +119,9 @@ def _has_value(value: Any) -> bool:
 
 
 def _has_reason(blocked: str) -> bool:
-    """回答の `blocked` に理由があるか。JSON として読めれば中の値で、読めなければ文として見る。"""
+    """回答の `blocked` に理由があるか。値の無いことを表す語だけなら無い。ほかは、JSON として読めれば中の値で、読めなければ文として見る。"""
+    if NO_VALUE_WORD.fullmatch(blocked):
+        return False
     try:
         return _has_value(json.loads(blocked))
     except ValueError:
@@ -152,7 +156,8 @@ class Outside:
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
 
-        `blocked` が空白だけ（改行など。#6339）か、理由の値を持たない JSON の文字列（`{"reason": null}` など。#6757）なら、
+        `blocked` が空白だけ（改行など。#6339）か、理由の値を持たない JSON の文字列（`{"reason": null}` など。#6757）か、
+        値の無いことを表す語を記号で囲んだだけの文字列（`{{null}}` など。#7067）なら、
         理由が無いので進められたと扱う。
         直す工程（定義に `then` を持つ）が `ci_rerun` を返したら、`blocked` にも理由があっても止まらない（#6362）。"""
         answer, spent, used, talk = call_talk(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
