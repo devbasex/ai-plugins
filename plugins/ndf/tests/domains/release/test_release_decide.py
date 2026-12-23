@@ -245,6 +245,13 @@ def test_issue_6422_datetime_version_is_the_commit_time_in_japan(committed: str,
     assert version_decide.datetime_version(committed) == want
 
 
+def test_issue_7099_datetime_version_is_not_raised_by_level() -> None:
+    """日付と時刻のバージョンは、出し済みのバージョンより新しければそのまま使い、新しくなければ、幅で上げずに止まる。"""
+    assert version_decide.clear_of("2026.10.05-1231", "2026.10.05-1230", "patch", "production") == "2026.10.05-1231"
+    with pytest.raises(version_decide.VersionError, match="2026.10.05-1230"):
+        version_decide.clear_of("2026.10.05-1230", "2026.10.05-1230", "patch", "production")
+
+
 def test_issue_6422_datetime_versions_are_read_ordered_and_named() -> None:
     """日付と時刻のバージョンも、名前・題から読み戻せ、日付と時刻の順に並び、前の版数より大きい。"""
     assert version_decide.highest(["0.0.14", "2027.01.05-0903", "2026.12.31-2359"]) == "2027.01.05-0903"

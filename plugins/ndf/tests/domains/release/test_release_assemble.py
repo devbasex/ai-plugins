@@ -431,6 +431,21 @@ def test_collect_dev_channel_plans_dev_version(tmp_path: Path) -> None:
     assert facts.channel == "dev" and facts.changes == (changes_decide.Change("kit", ("tools/kit/a.py",), ()),)
 
 
+def test_issue_7099_datetime_plan_is_the_commit_time_in_japan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`version_form` が datetime なら、材料も組み立ても、幅でなく版上げの起点のコミットの時刻（日本時間）を次のバージョンにする。"""
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-10-06T00:03:00+00:00")
+    work = _develop_at(tmp_path, "2026.10.05-1230")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    got = _plugin_on_develop()
+    got["release"]["version_form"] = "datetime"
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), Strategy(got))
+    assert [p[:3] for p in facts.planned] == [("kit", "2026.10.05-1230", "2026.10.06-0903")]
+    built = assemble.assemble(work, _hub(tmp_path), _target("production", "major"), Strategy(got))
+    assert (built.branch, built.version) == ("release/v2026.10.06-0903", "2026.10.06-0903")
+    shown = git_sandbox.sh(work, "show", "origin/release/v2026.10.06-0903:tools/kit/.claude-plugin/plugin.json")
+    assert json.loads(shown)["version"] == "2026.10.06-0903"
+
+
 def test_issue_3615_dev_channel_needs_the_dev_row_of_the_setting(tmp_path: Path) -> None:
     """設定の channels に dev の行が無ければ、開発版のチャネルの材料も PR も組まずに止まる（本番ブランチ宛てに開発版を作らない）。"""
     got = _plugin_on_develop()
