@@ -169,8 +169,8 @@ def _group_units(seen: Sequence[_Seen], observed: Optional[str] = None) -> list[
 
 
 def _unknown_after(unknown: Sequence[UnitValue], same: Sequence[UnitValue], changed: datetime) -> list[UnitValue]:
-    """モデルの分からない単位 `unknown` のうち、`changed`（今と異なるモデルの最後の割り付け）より後に今のモデル（`same`）を観測した
-    最初の単位以降に割り付けたもの。そのような単位が無ければ空。"""
+    """モデルの分からないユニット `unknown` のうち、`changed`（今と異なるモデルの最後の割り付け）より後に今のモデル（`same`）を観測した
+    最初のユニット以降に割り付けたもの。そのようなユニットが無ければ空。"""
     after = [u.at for u in same if u.at > changed]
     return [u for u in unknown if u.at >= min(after)] if after else []
 

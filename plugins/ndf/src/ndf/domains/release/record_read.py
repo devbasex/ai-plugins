@@ -269,7 +269,7 @@ def read_with_map(
 def _maps_of(
     hub: GitHub, number: int, rep: record_decide.Record, comments: Sequence[Authored], ensure: Optional[Ensure]
 ) -> tuple[Optional[acceptance_record_decide.AcceptanceMap], Optional[acceptance_record_decide.AcceptanceMap]]:
-    """代表の値と単位の対応の記録（訂正の前の最初のものと、選んだもの）。無ければ `ensure`（あれば）が足した記録。"""
+    """代表の値とユニットの対応の記録（訂正の前の最初のものと、選んだもの）。無ければ `ensure`（あれば）が足した記録。"""
     found = acceptance_record_decide.candidate_comments(comments, rep.version, rep.unit, hub.trusts)
     first, mapped = acceptance_record_decide.valid_maps(found, rep.version, rep.unit)
     if mapped is None and ensure is not None:
@@ -284,7 +284,7 @@ def _pairs_to_test(
     numbers: Sequence[int],
     mapped: Optional[acceptance_record_decide.AcceptanceMap],
 ) -> list[dict[str, Any]]:
-    """代表の反映の記録がある届け先と課題 `numbers` のうち、テストする組。対応の記録があれば、その確認対象のハッシュ値で見る。"""
+    """代表の反映の記録がある届け先と Issue `numbers` のうち、テストする組。対応の記録があれば、その確認対象のハッシュ値で見る。"""
     checks = record_decide.verifications_of(got.verifications, rep.version, rep.unit)
     held = mapped.targets if mapped is not None else None
     return record_decide.to_test(_released_targets(got.releases, rep, targets), numbers, checks, held)
