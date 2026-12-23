@@ -12,7 +12,7 @@ from ndf.adapters import git as git_mod
 from ndf.domains.release import names_decide
 from ndf.domains.release import version_store as store_mod
 
-from ._fakes import commit_files, configure
+from ._fakes import commit_files, configure, init_repo
 
 UNIT = store_mod.Unit("app", "")
 
@@ -47,6 +47,13 @@ def test_tag_and_none_have_no_file(tmp_path: Path, make) -> None:
 def test_published_tag_store_has_no_file(tmp_path: Path) -> None:
     store = store_mod.only_published(_tag(tmp_path), lambda: {"v1.0.0"})
     assert store_mod.version_file(store, UNIT) is None
+
+
+def test_issue_7097_tag_store_reads_the_datetime_version_as_written(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    git_sandbox.sh(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    git_sandbox.sh(repo, "tag", "v2026.10.05-1230")
+    assert _tag(tmp_path).read(git_mod.Git(repo), "HEAD", UNIT) == "2026.10.05-1230"
 
 
 @pytest.mark.parametrize(

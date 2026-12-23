@@ -355,12 +355,11 @@ def _plan(
 
     `shown` は文言に書く範囲の終点（参照の名前か、参照の無いときは SHA）。"""
     target, setting = run.target, run.setting
-    planned = gather.clear_shipped(
-        gather.plan_bumps(scope, change_list, decl, target.level, target.channel),
-        gather.shipped(scope.repo_git, published, scope.store, setting.formats, scope.units, target.ref(target.production)),
-        target.level,
-        target.channel,
-    )
+    tip = scope.until if setting.kind == SpanKind.BASE else target.ref(target.production)
+    scope = scope._replace(committed=gather.bump_time(scope.repo_git, setting.strategy.version_form, tip))
+    bumps = gather.plan_bumps(scope, change_list, decl, target.level, target.channel)
+    released = gather.shipped(scope.repo_git, published, scope.store, setting.formats, scope.units, target.ref(target.production))
+    planned = gather.clear_shipped(bumps, released, target.level, target.channel)
     if not planned:
         sinces = sorted(set(scope.since_by_unit.values()))
         span = f"{sinces[0]}..{shown}" if len(sinces) == 1 else f"単位ごとの起点..{shown}"

@@ -141,6 +141,18 @@ def test_issue_5119_assemble_puts_unmerged_sprint_pulls_in_the_release_pull(tmp_
     assert json.loads(git_sandbox.sh(work, "show", "origin/release/v1.0.1:pb/.claude-plugin/plugin.json"))["version"] == "2.0.1"
 
 
+def test_issue_7099_datetime_version_with_unmerged_pulls_is_the_production_tip_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--prs` で組むときの日付と時刻のバージョンは、作業場所で作ったマージの時刻でなく、本番ブランチの先頭のコミットの時刻になる。"""
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-10-06T00:03:00+00:00")
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    setting = {**TRUNK_PLUGIN, "release": {**TRUNK_PLUGIN["release"], "version_form": "datetime"}}
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(setting))
+    assert built.version == "2026.10.06-0903"
+
+
 def test_issue_5119_only_the_changed_unit_is_bumped(tmp_path: Path) -> None:
     """上げるユニットはスプリントの PR の変化から決まり、変えていないユニットは上げない。"""
     work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})

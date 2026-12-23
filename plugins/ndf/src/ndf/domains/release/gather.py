@@ -58,13 +58,15 @@ class BumpLookup(NamedTuple):
 
 
 class Scope(NamedTuple):
-    """バージョンアップの計画を読む範囲: 保存先と単位と、単位ごとの範囲の起点（`since_by_unit`）と終点（`until`）。"""
+    """バージョンアップの計画を読む範囲: 保存先と単位と、単位ごとの範囲の起点（`since_by_unit`）と終点（`until`）と、
+    日付と時刻の形の設定での版上げの起点のコミットの時刻（`committed`。`bump_time` の値）。"""
 
     repo_git: git_mod.Git
     store: store_mod.VersionStore
     units: Sequence[store_mod.Unit]
     since_by_unit: Mapping[str, str]
     until: str
+    committed: Optional[str] = None
 
 
 def fetch(repo_git: git_mod.Git, remote: str, name: str) -> None:
@@ -397,6 +399,18 @@ def changes(
     return changes_decide.changes(paths_by_unit, {u.name: u.dir for u in units}, decl.undistributed)
 
 
+def committed_at(repo_git: git_mod.Git, commit: str) -> str:
+    """コミットの時刻（ISO 8601）。"""
+    return repo_git.run("show", "-s", "--format=%cI", commit).strip()
+
+
+def bump_time(repo_git: git_mod.Git, version_form: str, tip: str) -> Optional[str]:
+    """`version_decide.next_version` へ渡す、版上げの起点のコミット `tip`（版上げの元になるブランチの先頭）の時刻。
+    バージョンの形 `version_form` が日付と時刻でなければ None。作業場所で PR やスプリントを集めた先頭は、組むたびに時刻が
+    変わるので渡さない（#7099）。"""
+    return committed_at(repo_git, tip) if version_form == version_decide.DATETIME else None
+
+
 def plan_bumps(
     scope: Scope, change_list: Sequence[changes_decide.Change], decl: NdfSettings, level: str, channel: str
 ) -> list[version_decide.Planned]:
@@ -407,7 +421,8 @@ def plan_bumps(
         if unit.name in wanted:
             current = scope.store.read(scope.repo_git, scope.until, unit) or store_mod.INITIAL
             since = scope.repo_git.rev_parse(scope.since_by_unit[unit.name])
-            out.append(version_decide.Planned(unit.name, current, version_decide.next_version(current, level, channel), since))
+            following = version_decide.next_version(current, level, channel, scope.committed)
+            out.append(version_decide.Planned(unit.name, current, following, since))
     return out
 
 

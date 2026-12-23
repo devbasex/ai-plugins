@@ -75,6 +75,12 @@ def test_highest_tag_skips_suffixes_and_other_formats() -> None:
     assert names_decide.highest_tag(names, "app", ["other"]) is None
 
 
+def test_issue_7097_highest_tag_keeps_the_datetime_form() -> None:
+    names = names_decide.NameFormats("v{version}")
+    tags = ["v2026.10.05-1230", "v2026.10.04-2359"]
+    assert names_decide.highest_tag(names, "app", tags) == ("v2026.10.05-1230", "2026.10.05-1230")
+
+
 def test_several_units_need_a_tag_format_with_the_unit() -> None:
     """バージョンの単位が 2 つ以上なら、タグの書式は `{plugin}` を含む（含まなければ別の単位のタグを読むので止める）。"""
     names_decide.NameFormats("v{version}").require_unit_names(["app"])

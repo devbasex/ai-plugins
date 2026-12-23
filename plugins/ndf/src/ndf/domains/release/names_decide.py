@@ -155,8 +155,8 @@ def highest_tag(formats: NameFormats, unit: str, tags: Iterable[str]) -> Optiona
     for name in tags:
         got = formats.version_of_tag(unit, name)
         if got is not None and not version_decide.is_dev(got):
-            found.append((version_decide.parse(got), name))
+            found.append((version_decide.parse(got), name, version_decide.normal(got)))  # 比べる値と返す文字列を分ける（#7097）
     if not found:
         return None
-    top, name = max(found)
-    return name, str(top)
+    _, name, version = max(found)
+    return name, version

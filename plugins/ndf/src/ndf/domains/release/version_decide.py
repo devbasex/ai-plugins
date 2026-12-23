@@ -124,8 +124,11 @@ def dev_next(current: str, level: str) -> str:
     return f"{production_next(current, level)}-{DEV_LABEL}.1"
 
 
-def next_version(current: str, level: str, channel: str) -> str:
-    """チャネルに合わせた次のバージョン。"""
+def next_version(current: str, level: str, channel: str, committed: Optional[str] = None) -> str:
+    """チャネルに合わせた次のバージョン。`committed`（日付と時刻の形の設定での、版上げの起点のコミットの時刻）を渡せば、幅にも
+    チャネルにもよらず、その時刻のバージョンにする（#6422）。"""
+    if committed is not None:
+        return datetime_version(committed)
     if channel == PRODUCTION:
         return production_next(current, level)
     if channel == DEV:
@@ -143,18 +146,22 @@ def clear_of(planned: str, shipped: Optional[str], level: str, channel: str) -> 
     """次のバージョン `planned` を、出し済みのバージョン `shipped` より大きくする（#2554）。
 
     `planned` の基底が `shipped` より大きければそのまま。大きくなければ、`shipped` を上げる幅で上げたバージョン（開発版の
-    チャネルなら、それに `-dev.1`）へ繰り上げる。`shipped` が None（まだ出していない）ならそのまま。
+    チャネルなら、それに `-dev.1`）へ繰り上げる。`shipped` が None（まだ出していない）ならそのまま。日付と時刻の形は幅で
+    繰り上げられないので、大きくなければ `VersionError`。
     """
     if shipped is None or parse(base_of(planned)) > parse(base_of(shipped)):
         return planned
+    if is_datetime(planned):
+        raise VersionError(f"次のバージョン {planned} が出し済みの {shipped} より新しくない（版上げの起点に新しいコミットが必要）")
     raised = production_next(base_of(shipped), level)
     return raised if channel == PRODUCTION else f"{raised}-{DEV_LABEL}.1"
 
 
 def level_between(before: str, after: str) -> Optional[str]:
-    """タグかバージョン `before` から `after` へ上がった幅。どちらかを読めないか、上がっていなければ None。"""
+    """タグかバージョン `before` から `after` へ上がった幅。どちらかを読めないか日付と時刻の形か、上がっていなければ None。"""
     found = [_VERSION_TAIL.search(name) for name in (before, after)]
-    names = [got[0] for got in found if got is not None and semver.Version.is_valid(got[0])]  # 日付の形などのタグを除く
+    # 日付の形などのタグを除く（`2026.12.23-1130` は Semantic Versioning としても正しいので、日付と時刻の形かも見る。#7098）
+    names = [got[0] for got in found if got is not None and semver.Version.is_valid(got[0]) and not is_datetime(got[0])]
     if len(names) != len(found):
         return None
     old, new = map(parse, names)

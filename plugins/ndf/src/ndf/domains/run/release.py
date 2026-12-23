@@ -425,9 +425,8 @@ def next_versions(repo: Path) -> dict[str, str]:
 
 def _next_version(run: _Run, current: str, level: str) -> str:
     """次のバージョン。日付と時刻の形の設定では、幅によらず版上げの元になるブランチの先頭のコミットの時刻（日本時間）にする（#6422）。"""
-    if run.strategy.version_form == version_decide.DATETIME:
-        return version_decide.datetime_version(run.git.run("show", "-s", "--format=%cI", run.tip))
-    return version_decide.next_version(current, level, version_decide.PRODUCTION)
+    committed = gather.bump_time(run.git, run.strategy.version_form, run.tip)
+    return version_decide.next_version(current, level, version_decide.PRODUCTION, committed)
 
 
 def _next_pull(run: _Run, current: str, level: str) -> tuple[str, Optional[github.Pull]]:
@@ -907,7 +906,7 @@ def _check_flags(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
         tags = gather.RemoteTags(run.git, run.remote).names()
         released = [v for v in (run.formats.version_of_tag(run.unit.name, t) for t in tags) if v is not None]
         found = flag_debt.due_flags(flags, version, released)
-        rows = flag_debt.file_due(_tracker(run), found, version, _committed_at(run, pull.merge_sha))
+        rows = flag_debt.file_due(_tracker(run), found, version, gather.committed_at(run.git, pull.merge_sha))
         return {"flags": rows} if rows else {}
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す
         return {"flags_error": f"{type(exc).__name__}: {exc}"}
@@ -918,18 +917,13 @@ def _tracker(run: _Run) -> trackers.Tracker:
     return trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
 
 
-def _committed_at(run: _Run, commit: str) -> str:
-    """`commit` の時刻（ISO 8601）。"""
-    return run.git.run("show", "-s", "--format=%cI", commit).strip()
-
-
 def _file_debt(run: _Run, filed: trackers.Tracker, version: str, text: str, until: str) -> str:
     """負債のリファクタリングの Issue の URL。同じユニットの版上げの題か巡回の題の開いた Issue があれば起票せず、題と本文を最新の測定で
     書き直し、測りの差をコメントに残す。`ndf run` が流している最中の Issue なら、書き直さずにコメントだけ足す。無ければ起票する（#6534・#6685）。"""
     title = debt.TITLE.format(unit=run.unit.name, version=version)
     row = debt.latest_open(filed.open_rows(), run.unit.name)
     if row is None:
-        return filed.file(title, text, _committed_at(run, until))
+        return filed.file(title, text, gather.committed_at(run.git, until))
     return debt.rewrite_open(filed, row, debt.Rewrite(title, text), debt.running_by_lock(run.git, run.remote))
 
 
