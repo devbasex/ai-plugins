@@ -47,6 +47,8 @@ class Fake(Outside):
         self.triaged: list[str] = []  # 見分けの工程へ渡した指示
         self.sized: list[str] = []  # 分ける工程へ渡した指示（#6981）
         self.split_answer: dict = {"files": ["a.txt"], "scope": None, "rest": [], "keep": None}  # 分ける工程の回答
+        self.guiding: list[str] = []  # 人の確認の行に手順を書かせる指示（#7055）
+        self.guides: list[dict] = []  # その回答の行
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
@@ -85,6 +87,9 @@ class Fake(Outside):
         if schema.endswith("split.schema.json"):
             self.sized.append(prompt)
             return self.split_answer, Spend(), None
+        if schema.endswith("human_rows.schema.json"):
+            self.guiding.append(prompt)
+            return {"rows": self.guides}, Spend(0.125), None
         if schema.endswith("need_review.schema.json"):
             self.triaged.append(prompt)
             return {"pick": self.picks.pop(0) if self.picks else "skip", "reason": "見分けた理由"}, Spend(), None

@@ -18,7 +18,7 @@ from .conftest import git
 from .test_run import Fake, _with_phase
 
 BODY = "表を出す\n\n## 受け入れ条件\n\n- [ ] 一覧に出る\n- [ ] 実機で見える\n"
-LEFT = "human: 実機で見える"
+LEFT = "human: 実機で見える 【開く所】 一覧の画面 【すること】 開き直す 【よい状態】 表が出る 【行える場所】 スマートフォン"
 # 条件の形で書いてあるが、AI がコードを書けば満たせると回答する残り（check: と human: だけの残りはコードの作業にしない。#6687）
 CODE_LEFT = "after: #9 の後に一覧へ出す"
 

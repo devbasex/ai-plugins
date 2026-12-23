@@ -101,7 +101,9 @@ def test_満たせなかった条件があれば_チケットを閉じず_着手
 ) -> None:
     repo, fake = redmine_repo
     outside = RedmineFake(repo)
-    outside.unmet = ("human: 本番の画面で件数を確かめる",)
+    outside.unmet = (
+        "human: 本番の画面で件数を確かめる 【開く所】 一覧の画面 【すること】 開き直す 【よい状態】 表が出る 【行える場所】 スマートフォン",
+    )
     data = drive(repo, outside)
     assert data["status"] == "done" and fake.issues[7]["status_id"] == 1
     tracker = outside.tracker()

@@ -30,6 +30,8 @@ from ndf.domains.run import (
     deploys,
     destination,
     gate,
+    human_guide,
+    human_rows,
     leftover,
     material,
     need_review,
@@ -170,6 +172,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         glossary=terms.guide(tree),
         environments=", ".join(step_settings.environment_names(found)) or "設定に無い（verify.environments）",
         settle_rule=step_settings.settle_rule(found),
+        human_form=human_guide.FORM,
         **paths,
         **extra,
     )
@@ -230,6 +233,8 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    """残す `human:` の行に手順があるか（`human_rows`。#7055）と、設定の検査のコマンドを確かめる。"""
+    human_rows.add_guides(job, step)
     tree = job.tree
     git = Git(tree)
     marks = [line for line in git.attempt("diff", "--check", "HEAD").stdout.splitlines() if line.endswith("leftover conflict marker")]

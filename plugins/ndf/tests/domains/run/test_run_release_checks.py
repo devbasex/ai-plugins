@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ndf.domains.queue import start_waits, verify_plan
-from ndf.domains.run import release_checks, remeasure, start_conditions
+from ndf.domains.run import human_guide, release_checks, remeasure, start_conditions
 from ndf.domains.run.issues import GitHubIssues
 
 WAITING = {"nodes": [{"name": start_conditions.LABEL}]}
@@ -121,6 +121,20 @@ def test_release_closes_the_original_issues_and_moves_the_previous_summary_rows(
     release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4")  # もう一度実行しても閉じ直さず、行を重ねない
     assert len(hub.comments[3]) == 1 and len(hub.comments[50]) == 1
     assert [c["text"] for c in start_conditions.read_conditions(_summary(hub)["body"])] == rows
+
+
+def test_手順と行える場所は_元の_Issue_からまとめへも_次のまとめへも行と一緒に移る() -> None:
+    guide = human_guide.Guide("https://example.com/list", "絞り込みを押す", "件数が減る", "特定の OS の実機", "iOS")
+    old = human_guide.with_guide("human: 起動を見る", guide._replace(place="スマートフォン", detail=None))
+    hub = Hub()
+    hub.add(50, _conditions(f"- {old}（#1・PR #2）"), (start_conditions.LABEL, release_checks.LABEL), "v1.2.3 の確認")
+    hub.add(3, _conditions(f"- {human_guide.with_guide('human: 件数を見る', guide)}"))
+    _gathered(hub)
+    release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4")
+    rows = [c["text"] for c in start_conditions.read_conditions(_summary(hub)["body"]) if c["kind"] == start_conditions.HUMAN]
+    assert [human_guide.without_guide(r) for r in rows] == ["human: 件数を見る", "human: 起動を見る"]
+    assert [human_guide.read_guide(r) for r in rows] == [guide, guide._replace(place="スマートフォン", detail=None)]
+    assert release_checks.row_origins(rows) == [1, 3]
 
 
 def test_rows_of_the_previous_summary_are_not_moved_into_a_closed_summary() -> None:

@@ -7,7 +7,8 @@
 - `after: owner/repo#番号`（`#番号` なら同じリポジトリ。Issue の URL も可）: 名指しした Issue が閉じた。種類の名前を `closed` にしないのは、
   GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
-- `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた
+- `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた。`ndf run` が残す行は、
+  手順と行える場所を同じ行に添える（`human_guide`。#7055）
 - `decide: 決めること（選択肢か、承認する対象のファイル・PR）`: レフェリー（`ndf supervisor`）が指針と MVV で決めたか（`queue.referee`。#6488）、
   決められずに上げた質問（`queue.decisions`）に回答があったか、行頭のチェックを付けた。設計の承認・方針の選択のような、決めれば進む条件である（#6437）
 - `check: <環境の名前>: 確かめること`: AI が環境（設定の `verify.environments`）で確かめて、行頭のチェックを付けた（#6386）。
@@ -25,7 +26,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Optional, Protocol
 
 from ndf import identity
-from ndf.domains.run import design_gate
+from ndf.domains.run import design_gate, human_guide
 
 HEADING = "## 着手の条件"
 # `ndf verify` が確かめの結果（日時・環境・見たもの）を書く見出し（#6386）
@@ -149,12 +150,19 @@ def conditions_settled(body: Optional[str], labels: Iterable[str]) -> bool:
 
 def conditions_section(unmet: Iterable[str]) -> str:
     """満たせなかった受け入れ条件 `unmet` を `## 着手の条件` の章にする。条件の形で書かれていない行は `human` にする。
-    空白と句読点を除いた文が前の行と同じ行は足さない（同じ趣旨の行を重ねない。#6386）。"""
+    空白と句読点を除いた文が前の行と同じ行は足さない（同じ趣旨の行を重ねない。#6386）。手順を添えた行があれば、同じ文の
+    手順の無い行も足さない（#7055）。"""
     rows: dict[str, str] = {}
     for item in unmet:
         row = rendered(item)
-        rows.setdefault(_NOISE.sub("", row), row)
-    return f"{HEADING}\n\n" + "\n".join(rows.values()) + "\n"
+        rows.setdefault(same_point(row), row)
+    guided = {same_point(human_guide.without_guide(row)) for row in rows.values() if human_guide.read_guide(row) is not None}
+    return f"{HEADING}\n\n" + "\n".join(row for key, row in rows.items() if key not in guided) + "\n"
+
+
+def same_point(text: str) -> str:
+    """同じ趣旨の行を見分けるための、空白と句読点を除いた文。"""
+    return _NOISE.sub("", text)
 
 
 def typed(item: str) -> bool:

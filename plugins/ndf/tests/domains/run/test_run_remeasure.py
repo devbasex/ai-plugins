@@ -70,11 +70,10 @@ def test_ndf_run_は_AI_が測り直しを残りに書かなくても_日付を�
         "title": "直す",
         "body": f"速くする\n\n## 受け入れ条件\n\n- [ ] 速い\n- [ ] {ROW}\n",
     }
-    outside.unmet = ("human: 実機で見える",)
+    left = "human: 実機で見える 【開く所】 一覧の画面 【すること】 開き直す 【よい状態】 表が出る 【行える場所】 スマートフォン"
+    outside.unmet = (left,)
     before = datetime.now(timezone.utc).date()
     data = drive(repo, outside)
     after = datetime.now(timezone.utc).date()
     assert flow.issue_result(data) == flow.PARTIAL and "close" not in outside.calls
-    assert outside.waited in [
-        [(7, ["human: 実機で見える", remeasure.dated(ROW, before + timedelta(days=n))])] for n in range((after - before).days + 1)
-    ]
+    assert outside.waited in [[(7, [left, remeasure.dated(ROW, before + timedelta(days=n))])] for n in range((after - before).days + 1)]
