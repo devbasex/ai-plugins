@@ -34,7 +34,7 @@ from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.run import approval_text, criteria_edits, leftover, start_conditions
 from ndf.domains.run.criteria_edits import Edit
-from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, fact_row, referenced_numbers
+from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, Waiter, fact_row, referenced_numbers
 from ndf.domains.tickets import read, write
 from ndf.domains.tickets.context import TicketsContext
 
@@ -263,6 +263,23 @@ class RedmineIssues:
 
     def remove_blocker(self, number: int, blocker_id: int) -> None:
         """対応先なし。"""
+
+    def waiters(self, number: int) -> list[Waiter]:
+        """本文の `after: #番号` でチケット `number` を待つ、設定のプロジェクトの開いたチケット。blocked by は対応先が無い。"""
+        me = (None, number)
+        return [Waiter(None, r["number"], by_body=True) for r in self.open_rows() if me in start_conditions.after_refs(r["body"], None)]
+
+    def wait_also(self, waiter: Waiter, numbers: Sequence[int]) -> None:
+        """`waiter` の `## 着手の条件` に、チケット `numbers` を待つ `after:` を足す。もう待っているものは足さない。"""
+        start_conditions.add_afters(self, waiter.number, None, [f"{start_conditions.AFTER}: #{n}" for n in numbers])
+
+    def share_parent(self, number: int, others: Sequence[int]) -> None:
+        """チケット `number` に親チケットがあれば、`others` も同じ親の子にする。"""
+        parent = issues_redmine.parent_of(self.ctx, number)
+        if parent is None:
+            return
+        for n in others:
+            issues_redmine.set_parent(self.ctx, n, parent, issues_redmine.parent_of(self.ctx, n))
 
     # --- `ndf supervisor` の一覧 ---
 

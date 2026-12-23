@@ -17,7 +17,7 @@ import re
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import github, publish
@@ -43,6 +43,16 @@ Ref = tuple[Optional[str], int]
 # 人の要望で待たせている Issue の待つ相手の読み取り（`hold_states`）の、閉じているか・始まっているかのキー
 CLOSED, STARTED = "closed", "started"
 _REFS = re.compile(r"^Refs\s+(\S*#([1-9][0-9]*))\s*$", re.MULTILINE)
+
+
+class Waiter(NamedTuple):
+    """ある Issue が閉じるのを待つ、開いた Issue。`repo` は管理先と同じリポジトリなら None。待ち方は本文の `after:`（`by_body`）と
+    GitHub の blocked by（`by_blocker`）で、両方のこともある。"""
+
+    repo: Optional[str]
+    number: int
+    by_body: bool = False
+    by_blocker: bool = False
 
 
 def referenced_numbers(body: str, ref: Callable[[int], str]) -> list[int]:
@@ -312,6 +322,57 @@ class GitHubIssues:
     def remove_blocker(self, number: int, blocker_id: int) -> None:
         """Issue `number` の blocked by から、id が `blocker_id` の Issue を外す。"""
         self.hub.rest("DELETE", self._path(number, f"/dependencies/blocked_by/{int(blocker_id)}"))
+
+    # --- 分けた Issue を待つ Issue と親（`split`。#7095） ---
+
+    def _elsewhere(self, repo: Optional[str]) -> GitHubIssues:
+        """リポジトリ `repo` の Issue の操作。None ならこのリポジトリ。"""
+        return self if repo is None else GitHubIssues.of(self.hub.of_repo(repo))
+
+    def waiters(self, number: int) -> list[Waiter]:
+        """Issue `number` を、本文の `after:` か blocked by で待つ開いた Issue（ほかのリポジトリのものも含む）。
+
+        本文で待つ Issue は、GitHub が名指しされた側に残す相互参照から探す。ほかのリポジトリの Issue も 1 つの一覧で読める。"""
+        blocked = {(issue_repo(r), r["number"]) for r in self.blocking_rows(number) if r["state"] == issues_gh.OPEN}
+        events = self.hub.pages(self._path(number, "/timeline"))
+        naming = [e["source"]["issue"] for e in events if e.get("event") == "cross-referenced"]
+        me = (self.repo.lower(), number)
+        named = {
+            (issue_repo(r), r["number"])
+            for r in naming
+            if r["state"] == issues_gh.OPEN and "pull_request" not in r and me in start_conditions.after_refs(r["body"], issue_repo(r))
+        }
+        return [
+            Waiter(None if repo.lower() == me[0] else repo, n, (repo, n) in named, (repo, n) in blocked)
+            for repo, n in sorted(blocked | named)
+        ]
+
+    def wait_also(self, waiter: Waiter, numbers: Sequence[int]) -> None:
+        """`waiter` に、このリポジトリの Issue `numbers` も待つ条件を、今の待ち方と同じ形で足す。もう待っているものは足さない。"""
+        there = self._elsewhere(waiter.repo)
+        if waiter.by_body:
+            own = "" if waiter.repo is None else self.repo
+            afters = [f"{start_conditions.AFTER}: {own}#{n}" for n in numbers]
+            start_conditions.add_afters(there, waiter.number, there.repo, afters)
+        if waiter.by_blocker:
+            for n in numbers:
+                there.add_blocker(waiter.number, self.issue_id(n))
+
+    def share_parent(self, number: int, others: Sequence[int]) -> None:
+        """Issue `number` に親の Issue（ほかのリポジトリのものも含む）があれば、`others` も同じ親の子にする。"""
+        parent = self._parent_of(number)
+        if parent is None:
+            return
+        subs = f"/repos/{issue_repo(parent)}/issues/{parent['number']}/sub_issues"
+        for n in others:
+            now = self._parent_of(n)
+            if now is None or now["html_url"] != parent["html_url"]:
+                self.hub.rest("POST", subs, {"sub_issue_id": self.issue_id(n), "replace_parent": True})
+
+    def _parent_of(self, number: int) -> Optional[dict[str, Any]]:
+        """Issue の親の REST の行。親が無ければ None。"""
+        found: Optional[dict[str, Any]] = issues_gh.get_or_none(self.hub, self._path(number, "/parent"))
+        return found
 
     # --- `ndf supervisor` の一覧 ---
 
