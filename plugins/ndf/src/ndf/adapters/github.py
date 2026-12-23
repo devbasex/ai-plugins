@@ -21,7 +21,7 @@ import dataclasses
 import os
 import subprocess
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Optional, TypeVar
@@ -135,6 +135,14 @@ def graphql_batch_size() -> int:
 def branch_file_room(taken: int) -> int:
     """`GitHub.branch_file_with` の最初の要求に、既存の選択 `taken` 件の後ろへ並べられる件数（超えた分は後の要求へ回る）。"""
     return max(graphql_batch_size() - 1 - taken, 0)
+
+
+def _tolerated(exc: GitHubError, aliases: Mapping[str, str], tolerate: Collection[str]) -> dict[str, Any]:
+    """`tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答（誤りが指した選択は None）。
+    でなければ `exc` を送出する。`aliases` は別名 → 選択名。"""
+    told = {alias: k in tolerate for alias, k in aliases.items()}
+    repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
+    return {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
 
 
 def _batches(items: Sequence[T], batch: str = "github.graphql-batch") -> Iterator[Sequence[T]]:
@@ -786,10 +794,7 @@ class GitHub:
         try:
             data = self.graphql(github_pulls.branch_file_query(body), variables, **strict)
         except GitHubError as exc:
-            # `tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
-            told = {alias: k in tolerate for alias, k in aliases.items()}
-            repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
-            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
+            data = _tolerated(exc, aliases, tolerate)
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in aliases.items()}
