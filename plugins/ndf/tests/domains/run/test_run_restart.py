@@ -136,3 +136,22 @@ def test_restart_には_Issue_の番号を渡し_承認の回答と一緒に渡�
     argv = ["--restart", *extra] if not extra else ["7", "--restart", *extra]
     with pytest.raises(SystemExit):
         run_cli.main(argv)
+
+
+# NOTE: 現状固定（#7039 のリファクタリングの前に、一緒に渡せない引数の断り方と、先に出る理由を固定する）。
+@pytest.mark.parametrize(
+    ("argv", "told"),
+    [
+        (["--fix", "x"], "--fix には PR の本文（経緯）のファイルを --body-file で渡す"),
+        ([], "Issue の番号か --release か --fix を渡す"),
+        (["--approve"], "Issue の番号か --release か --fix を渡す"),
+        (["7", "--commit", "abc"], "--commit は --release と一緒に渡す"),
+        (["--release", "patch", "--reject", "理由"], "--reject には Issue の番号を、--approve には Issue の番号か --release を渡す"),
+        (["--release", "patch", "--restart"], "--restart には Issue の番号を渡し、--approve・--reject・--fix と一緒に渡さない"),
+        (["7", "--restart", "--approve"], "--restart には Issue の番号を渡し、--approve・--reject・--fix と一緒に渡さない"),
+    ],
+)
+def test_現状固定_引数の組み合わせの誤りは理由を出して終わる(argv: list[str], told: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as ended:
+        run_cli.main(argv)
+    assert ended.value.code == 2 and f"error: {told}" in capsys.readouterr().err

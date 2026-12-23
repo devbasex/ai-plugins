@@ -535,3 +535,13 @@ def test_ndf_verify_は前のバージョンが記録した手順のリストか
     monkeypatch.setattr(verify_run, "verify_make_plan", lambda _environment, _rows: old)
     got = verify_run.run_verify(tmp_path, 201, outside)["metrics"]["verify"]
     assert outside.asked == ["見る"] and {r["result"] for r in got["results"]} == {"passed"}
+
+
+# NOTE: 現状固定（#7039 のリファクタリングの前に、結果を出さずに終わった `ndf verify` の扱いを固定する）。
+@pytest.mark.parametrize(("tries", "left"), [(0, [(verify_cycle.QUEUED, 1)]), (1, [(verify_cycle.QUEUED, 2)]), (2, [])])
+def test_現状固定_結果を出さずに終わった_ndf_verify_は上限の回数まで続きを流し直し_超えたら外す(
+    tries: int, left: list[tuple[str, int]]
+) -> None:
+    entry = _entry([{**_run(201, "trial-session", shape.RUNNING), "tries": tries}])
+    verify_cycle.observe_verify(Verifying(), MAIN, entry)
+    assert [(r["state"], r["tries"]) for r in verify_cycle.verify_of(entry)["runs"]] == left
