@@ -39,7 +39,7 @@ import tenacity
 from filelock import FileLock, Timeout
 
 from ndf import identity
-from ndf.adapters import git
+from ndf.adapters import git, outward
 from ndf.contracts import limits
 from ndf.core import places
 
@@ -161,9 +161,11 @@ def _lock_commit(g: git.Git, lock: Lock, parent: Optional[str]) -> Lock:
 
 
 def _push(g: git.Git, remote: str, number: int, sha: str, expect: str) -> git.Completed:
-    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。git の結果をそのまま返す（断られた理由は標準エラーにある）。"""
+    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。git の結果をそのまま返す（断られた理由は標準エラーにある）。
+    ref の条件が取り直しを見分けるので、外へ書く前のロックの確かめ（`flow`）は打たない。"""
     target = f"{sha}:{lock_ref(number)}" if sha else f":{lock_ref(number)}"
-    return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={lock_ref(number)}:{expect}", remote, target)
+    with outward.checked_by(None):
+        return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={lock_ref(number)}:{expect}", remote, target)
 
 
 def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> bool:
@@ -287,6 +289,10 @@ class Held:
     g: git.Git
     remote: str
     lock: Lock
+
+    def lapsed(self) -> bool:
+        """最後に延ばしてから上限の設定 `run.lock` の秒が過ぎ、別のマシンが取り直せるようになったか。"""
+        return self.lock.expired(_utc_now())
 
     def keep(self, step: Optional[str] = None) -> bool:
         """期限を延ばす。`step` を渡せば、その工程へ今進んだことも書く。別のマシンに取り直されていれば False。

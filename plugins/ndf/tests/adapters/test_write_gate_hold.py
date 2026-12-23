@@ -13,9 +13,10 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
+import httpx
 import pytest
 
-from ndf.adapters import write_gate
+from ndf.adapters import outward, write_gate
 from ndf.adapters.write_gate import CONTENT, WRITE
 
 from . import test_write_gate as base
@@ -289,3 +290,39 @@ def test_async_unsent_cleanup_survives_a_cancelled_caller(gate, path, monkeypatc
     assert _send_lock_is_free(path)
     assert record(path)["sent_next"] == before["sent_next"]
     assert record(path)["next"] == before["next"]
+
+
+# 外へ書く直前の確かめ（#7019）
+
+
+def _pass_sync(gate, request) -> None:
+    with gate.acquire(request):
+        pass
+
+
+def _pass_async(gate, request) -> None:
+    async def send() -> None:
+        async with gate.async_acquire(request):
+            pass
+
+    asyncio.run(send())
+
+
+@pytest.mark.parametrize("send", [_pass_sync, _pass_async])
+def test_a_write_refused_by_the_outward_check_is_not_sent_and_withdraws(gate, path, monkeypatch, send):
+    seed(path)
+    calls = _spy_exits(gate, monkeypatch)
+    merge = httpx.Request("PUT", "https://api.github.com/repos/o/r/pulls/1/merge")
+
+    def refuse() -> None:
+        raise _Boom("ロックを取り直された")
+
+    with outward.checked_by(refuse):
+        send(gate, httpx.Request("GET", "https://api.github.com/repos/o/r"))  # 読み取りは確かめない
+        with pytest.raises(_Boom, match="取り直された"):
+            send(gate, merge)
+
+    assert calls == ["withdraw"]
+    assert _send_lock_is_free(path)
+    send(gate, merge)  # 確かめの外では送る
+    assert calls == ["withdraw", "sent"]

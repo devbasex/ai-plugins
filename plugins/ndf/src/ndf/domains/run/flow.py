@@ -34,6 +34,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 記録の形を読めない（工程の定義に無い工程・読めないモード・値の型の違い）なら、続けずに理由を記録して止まる。
 工程の境目ごとに、マシン間のロック（`lock`）を掛けていれば期限を延ばして今の工程を書き、別のマシンに取り直されていれば止まる（#5926）。
 工程の中でも、子の AI の会話の記録が伸びた・CI と merge queue の状態が変わったら（`pulse`）、記録の `updated_at` を進めてロックを延ばす（#6211）。
+工程の中で長く止まってロックの期限が過ぎていれば、外へ書く次のコマンドの前（`outward`）にロックを確かめ直す（#7019）。
 工程の境目・直す工程の前・工程が失敗したときに、外から止める求め（`ndf run --stop`。`halt`）を読み、あれば記録を `stopped_by_user` にして止まる（#5874）。
 緊急停止（`--stop --now`）で止めた Issue は、もう一度実行すると途中の工程の実行を捨て、止めた工程の頭からやり直す（`after_emergency`。#6425）。
 続きから進むときに作業場所が消えていたら（片付け・人の削除・コンテナの作り直し）、作業場所を作る工程をもう一度行ってから続ける（#6256）。
@@ -52,6 +53,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
+from ndf.adapters import outward
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.contracts import limits
 from ndf.core import durable_calls, settings
@@ -217,6 +219,8 @@ class Job:
     restarted: Optional[dict[str, Any]] = None
     # この実行で、記録の宛て先を PR の今の宛て先に合わせたか（`destination.follow_moved`。#7022）
     base_followed: bool = False
+    # この実行の間に、別のマシンがロックを取り直したか。取り直された後は、工程も外への書き込みも進めない（#7019）
+    lock_lost: bool = False
 
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":
@@ -501,8 +505,13 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         outputs = job.data.setdefault("outputs", {})  # この項目を持たない前のバージョンの記録も続ける
         outputs.pop(name, None)
         try:
-            # 工程が起動した子を、この Issue の子として記録する（#5882）。工程の中の動きを記録の時刻とロックへ映す（#6211）
-            with children.owned_by_issue(job.folder, job.number), pulse.watch_step(lambda: _record_progress(job)):
+            # 工程が起動した子を、この Issue の子として記録する（#5882）。工程の中の動きを記録の時刻とロックへ映す（#6211）。
+            # 長く止まって戻ったら、外へ書く前にロックを確かめ直す（#7019）
+            with (
+                children.owned_by_issue(job.folder, job.number),
+                pulse.watch_step(lambda: _record_progress(job)),
+                outward.checked_by(lambda: _recheck_lock(job)),
+            ):
                 return call()
         except (Waiting, Rejected, Unapproved):
             job.data["times"][-1]["held"] = True  # 工程の失敗でなく、人の承認のために進まなかった
@@ -548,6 +557,14 @@ def _record_progress(job: Job) -> None:
         keep_lock(job)
     except GitError as exc:
         job.say(f"工程の進みを記録できない（次の動きで書き直す）: {exc}")
+
+
+def _recheck_lock(job: Job) -> None:
+    """工程の中で外へ書く直前。長く止まって（コンテナの一時停止・PC のスリープ）ロックの期限が過ぎていれば、延ばして確かめ直す（#7019）。
+
+    別のマシンに取り直されていれば `Failed` を上げ、その書き込みを打たせない。工程がその失敗を受け流しても、後の書き込みも止める。"""
+    if job.lock_lost or (job.held is not None and job.held.lapsed()):
+        keep_lock(job)
 
 
 def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:
@@ -718,6 +735,9 @@ def _check_halt(job: Job) -> None:
 def keep_lock(job: Job) -> None:
     """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。
     延ばせなければ、期限の後に別のマシンが同じ Issue を流さないよう、新しい工程を始めずに理由を添えて止まる。"""
+    lost = f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す"
+    if job.lock_lost:
+        raise Failed(lost)
     if job.held is None:
         return
     try:
@@ -725,8 +745,8 @@ def keep_lock(job: Job) -> None:
     except (lock.LockError, GitError) as exc:
         raise Failed(f"#{job.number} のロックを延ばせないので進めない: {exc}") from exc
     if not kept:
-        job.held = None
-        raise Failed(f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す")
+        job.held, job.lock_lost = None, True
+        raise Failed(lost)
 
 
 def check_version(job: Job) -> None:
