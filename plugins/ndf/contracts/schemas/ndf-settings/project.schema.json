@@ -394,7 +394,7 @@
     },
     "BranchStrategy": {
       "title": "BranchStrategy",
-      "description": "ブランチ戦略の設定（#3672）。.ndf/project.json のセクション branch_strategy。解析の branch-strategy サブコマンドだけが作る・更新する・移す・消す。組み合わせの規則は allOf の R2〜R10。値の等しさを比べる R1（trunk ⇔ base と production が同じ）は JSON Schema で書けないため、読む部品の validate が同じ番号で確かめる",
+      "description": "ブランチ戦略の設定（#3672）。.ndf/project.json のセクション branch_strategy。解析の branch-strategy サブコマンドだけが作る・更新する・移す・消す。組み合わせの規則は allOf の R3〜R10。値の等しさを比べる R1（trunk ⇔ base と production が同じ）は JSON Schema で書けないため、読む部品の validate が同じ番号で確かめる",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -833,7 +833,8 @@
                 "merge-queue",
                 "strict",
                 "direct"
-              ]
+              ],
+              "description": "マージの方式。merge-queue は merge queue を使う。strict は head が本番ブランチの HEAD を含むときだけマージする。direct は最新の本番ブランチを含まない head もマージする（リリース方式が trunk でも書ける）"
             },
             "commit": {
               "enum": [
@@ -870,33 +871,6 @@
         }
       },
       "allOf": [
-        {
-          "title": "R2",
-          "if": {
-            "required": [
-              "release_strategy"
-            ],
-            "properties": {
-              "release_strategy": {
-                "const": "trunk"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "merge": {
-                "properties": {
-                  "method": {
-                    "enum": [
-                      "merge-queue",
-                      "strict"
-                    ]
-                  }
-                }
-              }
-            }
-          }
-        },
         {
           "title": "R3",
           "if": {

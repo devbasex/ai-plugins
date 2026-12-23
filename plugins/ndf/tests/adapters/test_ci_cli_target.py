@@ -159,8 +159,7 @@ QUEUE_RULES = [{"type": "merge_queue", "parameters": {"merge_method": "MERGE", "
 
 def _section(deliveries: str = "auto", method: str = "merge-queue", commit: str = "merge") -> dict:
     """`ndf ci merge` でマージする本番の設定（`main`）。`deliveries` は `auto` か `manual`（届け先が手動だけ）。"""
-    # trunk の設定は direct を受けない（スキーマの R2）ので、direct は本番が main の web-develop で組む
-    got = strategy_fixture.section("web-develop" if method == "direct" else "web-trunk")
+    got = strategy_fixture.section("web-trunk")
     rows = (
         [dict(r, kind="manual") for r in ISSUE_4795_RELEASE["deliveries"]] if deliveries == "manual" else ISSUE_4795_RELEASE["deliveries"]
     )
@@ -205,6 +204,16 @@ def test_4795_direct_merges_with_the_declared_method(monkeypatch) -> None:
     hub = _method_hub(monkeypatch, _section(method="direct"))
     assert ci_cli.main(_merge_cmd()) == 0
     assert hub.merged == [7] and hub.methods == ["merge"]
+
+
+def test_7021_trunk_direct_merges_a_stale_head_when_the_ruleset_does_not_ask_for_the_latest(monkeypatch) -> None:
+    """必須のチェックだけを求める（最新の `main` を含むことは求めない）ruleset の `main` へ、`main` の HEAD を含まない PR を入れる。"""
+    section = _section(method="direct")
+    hub = _method_hub(monkeypatch, section, contains=False)
+    hub.rules_of = {"main": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": False}}]}
+    assert section["release_strategy"] == "trunk"
+    assert ci_cli.main(_merge_cmd()) == 0
+    assert hub.merged == [7] and hub.refs == []
 
 
 def test_4795_a_queue_with_another_method_is_refused_before_enqueueing(monkeypatch) -> None:

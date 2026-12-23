@@ -49,7 +49,6 @@ def test_five_kinds_pass_schema(kind):
     [
         ("R1", "web-trunk", lambda s: s["branches"].update(base="develop")),
         ("R1", "web-develop", lambda s: s["branches"].update(base="main")),
-        ("R2", "docs", lambda s: s["merge"].update(method="direct")),
         ("R3", "plugin", lambda s: s["merge"].update(admin=True)),
         ("R4", "plugin", lambda s: s["release"].update(version_store={"kind": "none"}, tag=None, github_release=False)),
         ("R5", "web-develop", lambda s: s["approval"].update(target="production_pr")),
@@ -64,6 +63,13 @@ def test_each_rule_rejects_its_input(rule, kind, edit):
     s = section(kind)
     edit(s)
     assert rule in [f["rule"] for f in bs.validate(s)]
+
+
+@pytest.mark.parametrize("kind", ["web-trunk", "docs", "plugin"])
+def test_7021_trunk_takes_the_direct_merge(kind):
+    s = section(kind)
+    s["merge"]["method"] = "direct"
+    assert s["release_strategy"] == "trunk" and bs.validate(s) == []
 
 
 def test_datetime_trunk_without_a_version_file_may_tag_and_ask_on_the_release():
@@ -137,10 +143,10 @@ def test_of_project_stops_with_the_same_reason_as_load(make_repo):
         bs.of_project({"version": 1})
     assert "ndf project branch-strategy init" in without.value.reason and without.value.exit_id == bs.PRECONDITION
     bad = section("docs")
-    bad["merge"]["method"] = "direct"
+    bad["merge"]["admin"] = True
     with pytest.raises(bs.StrategyError) as broken:
         bs.of_project({"version": 1, "branch_strategy": bad})
-    assert "R2 `" in broken.value.reason and broken.value.exit_id == bs.VIOLATION
+    assert "R3 `" in broken.value.reason and broken.value.exit_id == bs.VIOLATION
 
 
 def test_load_stops_without_section(make_repo):
@@ -152,11 +158,11 @@ def test_load_stops_without_section(make_repo):
 
 def test_load_stops_on_schema_and_broken_json(make_repo):
     bad = section("docs")
-    bad["merge"]["method"] = "direct"
+    bad["merge"]["admin"] = True
     root = make_repo({"project.json": {"version": 1, "branch_strategy": bad}})
     with pytest.raises(bs.StrategyError) as e:
         bs.load(root)
-    assert "がスキーマに落ちる: " in e.value.reason and "R2 `" in e.value.reason and e.value.exit_id == bs.VIOLATION
+    assert "がスキーマに落ちる: " in e.value.reason and "R3 `" in e.value.reason and e.value.exit_id == bs.VIOLATION
     (root / ".ndf" / "project.json").write_text("{", encoding="utf-8")
     with pytest.raises(bs.StrategyError) as e:
         bs.load(root)

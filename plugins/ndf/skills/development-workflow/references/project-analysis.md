@@ -311,7 +311,7 @@ ndf project protect --digest <ハッシュ>
 
 | ruleset の名前 | 作る条件 | 中身 |
 | --- | --- | --- |
-| `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須（承認の数は `approval.via`、マージの方式は `merge.commit`）・必須のチェック・`merge.method` が `merge-queue` なら merge queue、`strict` なら最新の要求。迂回は管理者の PR の形だけ |
+| `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須（承認の数は `approval.via`、マージの方式は `merge.commit`）・必須のチェック・`merge.method` が `merge-queue` なら merge queue、`strict` なら最新の要求、`direct` ならどちらも求めない。迂回は管理者の PR の形だけ |
 | `protect release tags` | `release.tag` があるとき | その形のタグの更新と削除の禁止（作るのは CD） |
 
 - 必須のチェックは `ci.required_checks` を使い、無ければ Pull Request で動く workflow のジョブの名前から決める

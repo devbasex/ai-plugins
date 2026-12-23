@@ -291,7 +291,7 @@ def decide_merge_method(facts: Optional[RuleFacts], release_strategy: str) -> Me
         if trunk:
             return Measured(
                 why="conflict",
-                candidates=["merge-queue", "strict"],
+                candidates=["direct", "merge-queue", "strict"],
                 evidence=[{"source": "ruleset", "ref": "present", "value": "no queue, no up-to-date"}],
             )
         v = "direct"
@@ -433,7 +433,7 @@ def _cd_key(s: Samples) -> Measured:
 def _preset_matches(row: dict, pointer: str, value: Any, presets_row: dict) -> bool:
     got = json_pointer.value_of(row, pointer)
     if pointer == "/merge/method" and got == "merge-queue":
-        return value in ("merge-queue", presets_row.get("merge_method_without_queue"))
+        return value in ("merge-queue", "direct", presets_row.get("merge_method_without_queue"))
     if pointer == "/release/version_store":
         return obj(got).get("kind") == obj(value).get("kind")
     return bs.canonical_json(got) == bs.canonical_json(value)
