@@ -37,6 +37,8 @@
 作らない。出すコミットを選んで固定し、承認の後にそのコミットへタグと GitHub Release を作る（`_release_commit`。#6982）。
 コミットは `--commit` で渡す。渡さなければ、必須のチェックがすべて通った最も新しいコミットを選ぶ（`_pick_commit`。#7020）。
 どちらも、動いているチェックは終わるのを待ってから決める（`_check_reader`）。
+
+ロックを取ってから終わるまで、今のステップ・PR・始めた時刻を `--status` が読む記録に残す（`release_progress`。#7043）。
 """
 
 from __future__ import annotations
@@ -73,6 +75,7 @@ from ndf.domains.run import (
     on_github,
     pull_marks,
     release_checks,
+    release_progress,
     report,
     step_settings,
     trackers,
@@ -143,8 +146,13 @@ def release(level: str, repo: Path, runs: Sequence[Mapping[str, Any]] = (), appr
     `runs` は `ndf run` の記録の集計（`report.rows`）。入った Issue の時間と費用の中央値を PR の本文に載せる。
     `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。
     `commit` は出すコミット。版上げの PR を作らない形（`tags_commit`）だけが受け取る（#7020）。"""
-    with lock.hold_release(repo) as held:
+    with lock.hold_release(repo) as held, release_progress.recording(places.prepare("ndf-run", repo), level):
         return _on_transient(held, lambda: _release_locked(level, held, repo, runs, approve, commit))
+
+
+def _at_step(run: _Run, step: str, **facts: Any) -> None:
+    """版上げのステップが `step` へ進んだことを、`--status` が読む記録に残す。`facts` は分かった `pr`・`version`（`release_progress`）。"""
+    release_progress.note_moved(places.resolve("ndf-run", run.git.workdir()), step=step, **facts)
 
 
 def _on_transient(held: lock.Held, call: Callable[[], T]) -> T:
@@ -194,6 +202,7 @@ def _release_locked(
         )
     if _sync_back(run):
         run = _start_run(repo, held)  # 前の実行が戻さずに止まった版上げを、起点の先頭に含める
+    _at_step(run, release_progress.OPEN_PR)
     store = run.store(run.git.workdir())
     current = _current_version(run, store)
     version, pull = current, _pull(run, current)
@@ -205,23 +214,28 @@ def _release_locked(
             if not numbers and released is not None:
                 last = _pull(run, current)
                 release_checks.move_on_release(_tracker(run), current)  # 確認を移さずに止まった実行の続き
+                _at_step(run, release_progress.WAIT_DEPLOY, version=current, pr=None if last is None else last.number)
                 _await_deploys(run, last)  # デプロイが落ちて止まった実行の続きを、出し終えたことにしない
                 return _released_row(run, current, last, released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
+        _at_step(run, release_progress.WAIT_CI, version=version, pr=pull.number)
         _gather_checks(run, version)
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
         asked = _asked_file(run).is_file()  # 承認の確認より後に届いた求めは、消さずに次の版上げへ残す
         _hold_for_approval(run, level, version, pull, approve)
+        _at_step(run, release_progress.MERGE)
         pull = _land_pull(run, pull, version, run.strategy.merge_commit)
         if asked:
             _asked_file(run).unlink(missing_ok=True)
+    _at_step(run, release_progress.PUBLISH, version=version, pr=pull.number)
     release_checks.move_on_release(_tracker(run), version)
     run.keep_lock()
     released = _await_release(run, version, pull)
     run.keep_lock()
+    _at_step(run, release_progress.WAIT_DEPLOY)
     _await_deploys(run, pull)
     run.keep_lock()
     row = {**_released_row(run, version, pull, released), "debt": {**_check_debt(run, version, pull), **_check_flags(run, version, pull)}}
@@ -253,10 +267,12 @@ def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str])
     last = names_decide.highest_tag(run.formats, run.unit.name, tags)
     last_tag = None if last is None else last[0]
     wanted = commit if commit is not None else held.get("commit")
+    _at_step(run, release_progress.WAIT_CI)  # 版上げの PR を作らないので、出すコミットの CI の待ちから始まる
     chosen = _pick_commit(run, last_tag) if wanted is None else _checked_commit(run, str(wanted), last_tag)
     head, run = run, replace(run, tip=chosen)
     run.keep_lock()
     version = _next_version(run, "", level)
+    _at_step(run, release_progress.WAIT_CI, version=version)
     tag, tagged = _commit_tag(run, version, tags)
     released = _release_url(run, version)
     if released is not None:  # 作った後に止まった実行の続き
@@ -265,6 +281,7 @@ def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str])
     asked = _asked_file(run).is_file()
     if _guarded(head) and not (held.get("commit") == chosen and (held.get("approved") or approve)):
         _hold_commit(run, path, level, version, tag, head.tip)
+    _at_step(run, release_progress.PUBLISH, version=version)
     # 作っている途中で止まっても、次の実行が同じコミットの続きから進む
     path.write_text(json.dumps({"commit": chosen, "approved": True}) + "\n", encoding="utf-8")
     if tagged is None:
@@ -764,6 +781,7 @@ def _sync_back(run: _Run) -> bool:
     if not _sync_due(run):
         return False
     base = run.strategy.base
+    _at_step(run, release_progress.SYNC_BACK)
     run.keep_lock()
     pull = _sync_pull(run, base)
     try:
