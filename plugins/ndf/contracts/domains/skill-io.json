@@ -413,6 +413,14 @@
       "meaning": "再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える）"
     },
     {
+      "id": "satellite",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "nd-factory のセッションを外の会話から監視して報告し、頼まれた介入と、フロントでしかできない設定を利用者の Chrome で代行する"
+    },
+    {
       "id": "skill-stats",
       "args": [],
       "ndf_settings": [],
