@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from ndf import process_start
+from ndf.core import issue_body
 from ndf.domains.run import advance, flow
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Failed
@@ -89,6 +90,7 @@ def test_restart_の結果に片付けたものが並び_Issue_の進行に_1_�
     assert out["items"][0]["restarted"] == {"worktree": stopped["worktree"], "branch": "run/7", "closed_pr": 70}
     [(number, line)] = again.progress
     assert number == 7 and line.startswith("- 最初からやり直した") and "PR #70 を閉じた" in line
+    assert issue_body.human_progress(line) == []  # 人の作業の結果と読まれない（#7102）
 
 
 def test_restart_は前の作業場所とブランチを消してから作り直す(repo: Path, stopped: dict, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from ndf import contracts
-from ndf.domains.queue import start_waits, verify_plan, verify_results, verify_steps
+from ndf.core import issue_body
+from ndf.domains.queue import start_waits, verify_plan, verify_results, verify_run, verify_steps
 from ndf.domains.run import remeasure
 from ndf.domains.run import start_conditions as sc
 
@@ -324,3 +326,14 @@ def test_上限を超えて待つと後の行を確かめられなかったと�
     verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT, lambda j: None)
     assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(seconds=601), lambda j: None) == verify_steps.FINISHED
     assert ai.called == [] and job["answers"][RESTART]["result"] == verify_results.UNVERIFIED
+
+
+@pytest.mark.parametrize("written", [[], [{"result": "passed", "issue": 101, "text": RESTART}]], ids=["行が無い", "通った"])
+def test_確かめの_Issue_を閉じるときに進行へ書く結果は_人の作業の結果と読まれない(
+    monkeypatch: pytest.MonkeyPatch, written: list[dict[str, Any]]
+) -> None:
+    issues = Issues({900: "確かめる\n"})
+    monkeypatch.setitem(verify_run._ctx, "outside", SimpleNamespace(issues=issues))
+    verify_run.verify_close(900, written)
+    progress = sc.section_text(issues.bodies[900], "## 進行")
+    assert 900 in issues.closed and progress and issue_body.human_progress(progress) == []

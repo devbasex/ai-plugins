@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.core import places
+from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.ask import intake, store
 from ndf.domains.queue import cli as queue_cli
@@ -152,6 +152,7 @@ def test_オーガナイザーが回答した_取り下げた質問はフロン�
     observe.note_intake(world, str(main))  # type: ignore[arg-type] 次のサイクルは残し直さない
     progress = start_conditions.section_text(world.issues.bodies[123], leftover.PROGRESS_SECTION).splitlines()
     assert len(progress) == 1 and progress[0].startswith(expected)
+    assert issue_body.human_progress(progress[0]) == []  # 人の作業の結果と読まれない（#7102）
 
 
 def test_オーガナイザーが決めることに回答すると_回答の行がオーガナイザーの名で_1_行だけ残る(

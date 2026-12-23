@@ -28,6 +28,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.github_limits import GitHubError
+from ndf.core import issue_body
 from ndf.domains.run import outcome, record, regenerate, report, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
@@ -244,7 +245,7 @@ def _or_progress(job: Job, failure: str, write: Callable[[], None]) -> None:
         if exc.recoverable:
             raise
         job.say(f"{failure}: {exc}")
-        job.outside.add_progress(job.number, f"- {failure}（ndf run が分けたとき。手で直す）")
+        job.outside.add_progress(job.number, issue_body.progress_line(issue_body.SPLIT_FAILED, f"{failure}（手で直す）"))
 
 
 def build_note(data: Mapping[str, Any]) -> str:

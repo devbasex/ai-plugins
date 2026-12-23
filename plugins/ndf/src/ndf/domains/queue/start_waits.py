@@ -5,7 +5,8 @@
 
 - 本文はラベルで絞った開いている Issue の一覧（REST 1 回）で読み、更新時刻（`updated_at`）が前の周と同じ Issue は読み直さない
 - `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
-- `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に書かれた `## 進行` で揃う
+- `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に人が書いた `## 進行` で揃う。NDF が書いた行（`issue_body.PROGRESS_HEADS`）では
+  揃わない（#7102）
 - `decide` も本文だけで決まる。行頭のチェックで揃う。人へは `ndf ask` の質問で聞き、回答でチェックを付ける（`queue.decisions`。#6437）
 - `check` も本文だけで決まる。AI が環境で確かめて付けた行頭のチェックで揃う（`queue.verify_results`。#6386）
 
@@ -23,6 +24,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
+from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover, lock, release_checks
@@ -94,12 +96,12 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     """本文から条件待ちの行を作る。`progress` は条件を初めて読んだときの `## 進行`（人の作業が済んだかを比べる元）。"""
     progress = leftover.progress_of(row["body"])
     first = progress if old is None else old["progress"]
+    said = issue_body.human_progress(progress)
+    reported = bool(said) and said != issue_body.human_progress(first)  # 人が結果を書いた
     kept = {} if old is None else {(c["kind"], c["text"]): c for c in old["awaiting"]}
     found = read_conditions(row["body"]) or [{"kind": HUMAN, "text": NO_CONDITIONS, "checked": False}]
     for c in found:
-        c["met"] = (c["kind"] == HUMAN and (c["checked"] or (bool(progress) and progress != first))) or (
-            c["kind"] in (DECIDE, CHECK) and c["checked"]
-        )
+        c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK) and c["checked"])
         prev = kept.get((c["kind"], c["text"]))
         if c["kind"] not in (HUMAN, DECIDE, CHECK) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})

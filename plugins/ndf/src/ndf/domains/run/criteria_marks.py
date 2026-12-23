@@ -22,6 +22,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.core import issue_body
 from ndf.core.issue_sections import HEADING
 from ndf.domains.run import design_gate, start_conditions
 
@@ -39,10 +40,8 @@ TEST, FILE, LINK = "テスト", "ファイル", "Issue・PR"
 RECORD = "承認の記録"
 # `decide:` の行を承認で満たした記録を書く章の見出しの頭（`ndf supervisor` の判断の追記）
 NOTES_HEADING = "## ndf supervisor の追記"
-# レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
-REFEREE_DECIDED = "レフェリーが決めた"
 # `ndf ask` の回答のうち、承認を表す選択肢
-APPROVE = "承認する"
+APPROVE = issue_body.APPROVE
 _DECIDE = f"{start_conditions.DECIDE}:"
 # `ndf ask` の承認の回答を本文へ写した行（#6597）: `- 承認する: decide: <判断>（<回答者>・<時刻>）`。後ろに回答の補足が続いてよい
 _ANSWERED = re.compile(rf"^[-*]\s+{APPROVE}:\s*(?P<judgement>{_DECIDE}.*?)（[^（）・]+・\d{{4}}-\d{{2}}-\d{{2}}[^（）]*）(?:\s.*)?$")

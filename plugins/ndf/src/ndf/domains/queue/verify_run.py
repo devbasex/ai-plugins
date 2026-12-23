@@ -33,7 +33,7 @@ from ndf import cli, contracts
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.contracts import limits, result
-from ndf.core import durable, durable_calls, places, settings
+from ndf.core import durable, durable_calls, issue_body, places, settings
 from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
 from ndf.domains.run import record, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, call_ai
@@ -281,7 +281,8 @@ def verify_close(number: int, written: Sequence[Mapping[str, Any]]) -> None:
     issues = _ctx["outside"].issues
     if issues.is_closed(number):
         return
-    shown = "\n".join(f"- {verify_results.RESULT_WORDS[r['result']]}: #{r['issue']} {r['text']}" for r in written) or "- 確かめる行が無い"
+    texts = [f"{verify_results.RESULT_WORDS[r['result']]}: #{r['issue']} {r['text']}" for r in written] or ["確かめる行が無い"]
+    shown = "\n".join(issue_body.progress_line(issue_body.VERIFY_RESULT, text) for text in texts)
     issues.put_in_body(number, "## 進行", f"## 進行\n\n{shown}\n")
     issues.close(number, "確かめる行が全部終わった（ndf verify）")
 
