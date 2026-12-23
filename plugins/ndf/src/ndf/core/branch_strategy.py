@@ -144,6 +144,12 @@ class Strategy:
         return self.section["approval"]["via"]
 
     @property
+    def approval_bots(self) -> tuple[str, ...]:
+        """レビューの承認を数える bot の login（`approval.bots`。無ければ空で、bot の承認を数えない）。"""
+        approval = self.section["approval"]
+        return tuple(approval["bots"]) if "bots" in approval else ()
+
+    @property
     def version_store(self) -> dict:
         """版数の保存先（`release.version_store`。書き換えない）。"""
         return self.section["release"]["version_store"]

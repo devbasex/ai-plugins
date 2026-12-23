@@ -319,7 +319,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     targets, what = destination.verify_targets(job), _merge_what(job, step)
     if not held and destination.reviewed_on_github(job):
         since = destination.moved_at(job)
-        if not job.outside.reviewed(job.data["pr"], head, since):
+        if not job.outside.reviewed(job.data["pr"], head, since, destination.approval_bots(job)):
             _refuse_fallen(job, head)
             raise _waiting_on_github(job, on_github.REVIEW, what, job.data["pr"], head, since)
         job.save(merge_approved_head=head, reask=None)
@@ -463,7 +463,8 @@ def _changed_since(job: Job, approved: str, head: str) -> Optional[str]:
 def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str, since: Optional[str] = None) -> Waiting:
     """GitHub の上の承認かマージ（`wait`）を待つ。Issue の PR なら承認の材料も見せ、検証ブランチへの PR なら PR だけを見せる。
     `since` は、数えるレビューの承認の下限の時刻。"""
-    note = on_github.wait_note(wait, job.outside.repo, pr, head, since)
+    bots = destination.approval_bots(job) if wait == on_github.REVIEW else ()
+    note = on_github.wait_note(wait, job.outside.repo, pr, head, since, bots)
     if pr != job.data["pr"]:
         return Waiting({"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note})
     found = _merge_waiting(job, what, head, destination.verify_targets(job)).approval

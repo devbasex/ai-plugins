@@ -86,6 +86,21 @@ def test_datetime_trunk_without_a_version_file_rejects_human_merge_and_review(ke
     assert "R13" in [f["rule"] for f in bs.validate(s)]
 
 
+@pytest.mark.parametrize(
+    "approval,ok",
+    [
+        ({"via": "review", "bots": ["github-actions[bot]"]}, True),
+        ({"via": "gate", "bots": ["github-actions[bot]"]}, False),
+        ({"via": "review", "bots": ["boss"]}, False),
+        ({"via": "review", "bots": []}, False),
+    ],
+)
+def test_7047_approval_bots_takes_only_bots_with_review(approval, ok):
+    declared = section("web-trunk")
+    declared["approval"] |= approval
+    assert (bs.validate(declared) == []) is ok
+
+
 def test_shape_failure_names_the_pointer():
     s = section("docs")
     s["merge"]["method"] = 3

@@ -729,6 +729,25 @@
                 "gate",
                 "review"
               ]
+            },
+            "bots": {
+              "type": "array",
+              "description": "via が review のとき、人のほかに承認を数える bot の login（例 github-actions[bot]）。先頭のコミットへの承認で、GitHub の reviewDecision が APPROVED のときだけ数える。PR の宛て先のブランチの設定から読む。無ければ bot の承認を数えない",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+\\[bot\\]$"
+              }
+            }
+          },
+          "dependentSchemas": {
+            "bots": {
+              "properties": {
+                "via": {
+                  "const": "review"
+                }
+              }
             }
           }
         },
