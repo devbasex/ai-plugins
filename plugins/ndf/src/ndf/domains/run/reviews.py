@@ -12,12 +12,12 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
 from ndf.adapters.secret_lines import redact
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.domains.run import destination, need_review
-from ndf.domains.run.flow import Job, definition_file, restart_review
+from ndf.domains.run.flow import Job, definition_file, diff_text, restart_review
 from ndf.domains.run.outside import Failed, Review
 
 # 指示の大きさの上限（バイト数）の方針
@@ -208,7 +208,10 @@ def _previous_note(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]]
 
 def _earlier_text(git: Git, title: str, findings: Sequence[Mapping[str, Any]], tree: Optional[str]) -> str:
     lines = finding_lines(findings) or "（指摘は無かった）"
-    fixed = "" if tree is None else git.attempt("diff", "--staged", tree).stdout
+    try:
+        fixed = "" if tree is None else diff_text(git, "--staged", tree)
+    except GitError:  # 前のレビューの tree が残っていない。指摘だけでも読み直せるので止めない
+        fixed = ""
     return f"{title}:\n{lines}\n\n直した差分:\n```diff\n{fixed or '（読めない）'}\n```"
 
 

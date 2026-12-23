@@ -223,6 +223,13 @@ def definition_file(name: str) -> str:
     return f"workflow/run/{name}"
 
 
+def diff_text(git: Git, *args: str) -> str:
+    """AI の指示に載せる差分（`git diff` の引数は `args`）。読めなければ `GitError`。
+
+    AI に渡すだけなので、UTF-8 でないファイル（Shift_JIS など）の行は置換文字にして止まらない。削除の本文は出さない（#6175）。"""
+    return git.run_bytes("diff", "--irreversible-delete", *args).decode("utf-8", "replace")
+
+
 @dataclass
 class Job:
     """1 つの Issue の作業。`folder` は記録の DB の保存先、`data` は今の記録。"""
@@ -276,13 +283,11 @@ class Job:
         return git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD", *([merging] if merging else []))
 
     def worktree_diff(self, only: Sequence[str] = ()) -> str:
-        """この Issue の変更の起点（`changed_since`）からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。
-
-        AI に渡すだけなので、UTF-8 でないファイル（Shift_JIS など）の行は置換文字にして止まらない。削除の本文は出さない（#6175）。"""
+        """この Issue の変更の起点（`changed_since`）からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。"""
         git = Git(self.tree)
         git.run("add", "-A")
         paths = (f":(literal){p}" for p in only)
-        return git.run_bytes("diff", "--irreversible-delete", self.changed_since(), "--", *paths).decode("utf-8", "replace")
+        return diff_text(git, self.changed_since(), "--", *paths)
 
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""
