@@ -201,6 +201,19 @@ def prefix_fits(doc: Any, branch: str) -> Optional[bool]:
     return re.match(re.escape(prefix) + r"\d+-", branch) is not None
 
 
+def run_issue(branch: str, main: Path) -> Optional[int]:
+    """`ndf run` の作業ブランチの名前の Issue の番号。`run/<番号>` と、`redmine` では `<branch_prefix><番号>-` で始まる名前（#7045）。ほかは None。
+
+    後の形は `ndf worktree create --ticket` が作る作業の全体のブランチと同じで、名前だけでは見分けられない。"""
+    found = re.fullmatch(r"run/(\d+)", branch)
+    if found is None:
+        doc = _project_doc(main)
+        if prefix_fits(doc, branch) is not True:
+            return None
+        found = re.match(re.escape(_issues_section(doc)["redmine"]["branch_prefix"]) + r"(\d+)-", branch)
+    return int(found[1]) if found else None
+
+
 def is_work_branch(branch: str, main: Path) -> bool:
     """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
     return branch.startswith("sprint/") or prefix_fits(_project_doc(main), branch) is True

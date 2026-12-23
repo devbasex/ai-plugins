@@ -29,6 +29,7 @@
 承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
 ブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）ではフェーズによらず、`trunk` では承認が必要なリポジトリだけで待つ。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
 先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
+人が要望で版上げの承認を求めていれば（`ask_approval`）、承認を求めない設定でも同じ所で待つ（#7037）。
 承認を GitHub のレビューで取る設定（`approval.via: review`）はレビューを、人がマージする設定（`merge.actor: human`）は人のマージを待ち、
 どちらも次の実行が GitHub を読み直して続ける（`on_github`。#6011）。
 
@@ -47,6 +48,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, NoReturn, Optional, TypeVar
@@ -71,6 +73,7 @@ from ndf.domains.run import (
     gate,
     lock,
     on_github,
+    pull_marks,
     release_checks,
     release_progress,
     report,
@@ -83,6 +86,14 @@ from ndf.domains.worktree import repo as worktrees
 T = TypeVar("T")
 # 版上げの PR の承認の記録（`ndf run` の記録の保存先に置く）
 APPROVAL_FILE = "release-approval.json"
+# 人が要望で、次の版上げの承認を求めたことを示すファイル（同じ保存先に置く。#7037）
+ASKED_FILE = "release-approval-asked"
+
+
+def ask_approval(folder: Path) -> None:
+    """次の版上げに、設定によらず人の承認を求めるファイルを残す（`folder` は `ndf run` の記録の保存先）。動いている版上げも、マージの直前に読む。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ASKED_FILE).touch()
 
 
 class ReleaseError(Exception):
@@ -213,9 +224,12 @@ def _release_locked(
         run.keep_lock()
         _await_ci(run, pull)
         run.keep_lock()
+        asked = _asked_file(run).is_file()  # 承認の確認より後に届いた求めは、消さずに次の版上げへ残す
         _hold_for_approval(run, level, version, pull, approve)
         _at_step(run, release_progress.MERGE)
         pull = _land_pull(run, pull, version, run.strategy.merge_commit)
+        if asked:
+            _asked_file(run).unlink(missing_ok=True)
     _at_step(run, release_progress.PUBLISH, version=version, pr=pull.number)
     release_checks.move_on_release(_tracker(run), version)
     run.keep_lock()
@@ -264,6 +278,7 @@ def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str])
     if released is not None:  # 作った後に止まった実行の続き
         path.unlink(missing_ok=True)
         return {"version": version, "pr": "", "release": released, "commit": chosen}
+    asked = _asked_file(run).is_file()
     if _guarded(head) and not (held.get("commit") == chosen and (held.get("approved") or approve)):
         _hold_commit(run, path, level, version, tag, head.tip)
     _at_step(run, release_progress.PUBLISH, version=version)
@@ -274,6 +289,8 @@ def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str])
     body = "\n\n".join(n.block for n in _change_notes(run, version, _pulls_since(run, run.store(run.git.workdir()))))
     made = run.hub.rest("POST", f"/repos/{run.hub.repo}/releases", {"tag_name": tag, "name": f"{run.unit.name} v{version}", "body": body})
     path.unlink(missing_ok=True)
+    if asked:
+        _asked_file(run).unlink(missing_ok=True)
     return {"version": version, "pr": "", "release": str(made["html_url"]), "commit": chosen}
 
 
@@ -563,7 +580,10 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
     body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *(r for r in reports if r), *([measured] if measured else [])])
-    return run.hub.pull(run.hub.create_pull(branch, run.target, title, body))
+    number = run.hub.create_pull(branch, run.target, title, body)
+    settings = partial(destination.project_at, run.git.workdir(), f"{run.remote}/{run.target}")
+    pull_marks.put_on(lambda: run.hub, number, settings, pull_marks.OTHER, lambda text: print(text, file=sys.stderr, flush=True))
+    return run.hub.pull(number)
 
 
 def _change_notes(run: _Run, version: str, numbers: list[int]) -> Sequence[notes_decide.UnitNotes]:
@@ -695,8 +715,14 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
     raise ApprovalWaiting(material)
 
 
+def _asked_file(run: _Run) -> Path:
+    return places.resolve("ndf-run", run.git.workdir()) / ASKED_FILE
+
+
 def _guarded(run: _Run) -> bool:
-    """元の先頭の設定で、本番へ出す前に承認が必要か（`destination.production_guarded`）。"""
+    """本番へ出す前に承認が必要か。人が要望で求めた（`ask_approval`）か、元の先頭の設定が求める（`destination.production_guarded`）。"""
+    if _asked_file(run).is_file():
+        return True
     try:
         project = destination.project_at(run.git.workdir(), run.tip)
     except destination.Failed as exc:  # 読めない設定を「承認なし」と取り違えない

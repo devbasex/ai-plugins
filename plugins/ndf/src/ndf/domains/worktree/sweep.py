@@ -3,7 +3,7 @@
 人も AI も消す時期を選ばずに済むよう、マージの後のクリーンアップ（`merged`）と退避先の回収（`trash`）を 1 つにまとめる。
 
 1. ローカルブランチの head の PR を GitHub から 1 回のクエリで読み、消すかを決める（`sweep_decide.verdict`）。
-   PR の無い `ndf run` のブランチ（`run/<番号>`）は Issue の状態も 1 回のクエリで読み、閉じていれば消す（#6751）。
+   PR の無い `ndf run` のブランチ（`tracker.run_issue`）は Issue の状態も 1 回のクエリで読み、閉じていれば消す（#6751）。
    メインディレクトリが checkout しているブランチ・リモートの既定ブランチ・今の位置の worktree のブランチは見ない。
    実行中の `ndf run` のブランチは、同じ名前のマージ済みの PR があっても残す（呼び手が渡す `in_use`。#5981）。
    ブランチ戦略の設定が読めれば、ベースブランチ・本番ブランチと、本番に含まれる前のスプリントブランチも残す（`merged.keep_reason`）
@@ -30,7 +30,7 @@ from typing import Any, Callable, Iterable, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError, WorktreeEntry
 from ndf.adapters.github import Pull
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.worktree import mainlock, merged, ndf_settings, outcomes, sweep_decide, trash
 
@@ -39,8 +39,6 @@ BRANCH, REMOTE, TRASH, CROSS_LOGS = "branch", "remote_branch", "trash", "cross_l
 # cross-review の作業の名前（worktree と記録のフォルダ `<名前>-logs` の名前。保存先は `cross-work`）
 REVIEW_NAME = "review-pr-{number}"
 REVIEW_LOGS = re.compile(r"review-pr-(\d+)-logs")
-# `ndf run` が Issue ごとに作る作業ブランチ（`run.steps.prepare`）
-ISSUE_BRANCH = re.compile(r"run/(\d+)")
 
 
 class PullReader(Protocol):
@@ -114,20 +112,13 @@ def _drop_remote(main: Git, remote: str, branch: str, pull: Pull, rec: merged.Re
     rec.add(REMOTE, branch, outcomes.DELETED, restore=f"PR #{pull.number} の Restore branch")
 
 
-def issue_of(branch: str) -> Optional[int]:
-    """`ndf run` の作業ブランチ `branch` の Issue の番号。ほかのブランチは None。"""
-    found = ISSUE_BRANCH.fullmatch(branch)
-    return int(found[1]) if found else None
-
-
 def closed_on_github(hub: PullReader) -> Callable[[Iterable[int]], set[int]]:
     """GitHub の Issue のうち閉じた番号を返す関数。読めない番号（Issue でない・無い）は閉じたとみなさない。"""
     return lambda numbers: {n for n, node in hub.nodes(numbers, "issue", "state").items() if node.get("state") == "CLOSED"}
 
 
-def _issue_fields(branch: str, trees: list[WorktreeEntry]) -> dict[str, Any]:
-    """残した `ndf run` の作業ブランチの項目に添える Issue の番号と worktree（`kept_issue_items`）。ほかのブランチは空。"""
-    n = issue_of(branch)
+def _issue_fields(n: Optional[int], trees: list[WorktreeEntry]) -> dict[str, Any]:
+    """残した `ndf run` の作業ブランチの項目に添える Issue の番号 `n` と worktree（`kept_issue_items`）。ほかのブランチは空。"""
     return {"issue": n, "worktrees": [str(w.path) for w in trees]} if n is not None else {}
 
 
@@ -137,9 +128,10 @@ def _unremoved_reason(items: list[dict[str, Any]]) -> str:
     return f"worktree を外せなかったため残す（{why}）" if why else "worktree を外せなかったため残す"
 
 
-def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, remote: str, rec: merged.Record) -> None:
+def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, rec: merged.Record, number: Optional[int]) -> None:
+    """worktree を外してブランチを消す。`number` は `ndf run` の作業ブランチの Issue の番号（ほかのブランチは None）。"""
     trees = [w for w in main.worktrees() if w.branch == branch]
-    issue = _issue_fields(branch, trees)
+    issue = _issue_fields(number, trees)
     left = _unpushed(main, branch, pulls)
     if left:
         rec.add(BRANCH, branch, outcomes.KEPT, f"どこにも push していないコミットが {left} 件ある", **issue)
@@ -151,7 +143,7 @@ def _remove_branch(main: Git, branch: str, pulls: list[Pull], verdict: str, remo
         rec.add(BRANCH, branch, outcomes.KEPT, _unremoved_reason(rec.items[start:]), **issue)
         return
     if _delete_pushed(main, branch, rec) and verdict == sweep_decide.CLOSED:
-        _drop_remote(main, remote, branch, pulls[0], rec)
+        _drop_remote(main, main.remote(), branch, pulls[0], rec)
 
 
 def _release_ref(main: Git, strategy: Optional[Strategy], remote: str) -> Optional[str]:
@@ -184,9 +176,11 @@ def _branch_pulls(
     skip = _protected(main, main_dir, cwd, remote)
     names = [b for b in main.run("for-each-ref", "--format=%(refname:short)", "refs/heads").split() if b not in skip]
     found = hub.pulls_by_head(names) if names else {}
-    bare = [n for b in names if not found[b] and (n := issue_of(b)) is not None]
-    shut = (closed or closed_on_github(hub))(bare) if bare else set()
-    return [(b, [p for p in found[b] if not p.cross_repository], issue_of(b) in shut) for b in names]
+    issues = {b: n for b in names if not found[b] and (n := tracker.run_issue(b, main_dir)) is not None}
+    if closed is None and tracker.kind_of(main_dir) != tracker.REDMINE:  # チケットの番号で、別物の GitHub の Issue を読まない（#7045）
+        closed = closed_on_github(hub)
+    shut = closed(issues.values()) if issues and closed is not None else set()
+    return [(b, [p for p in found[b] if not p.cross_repository], issues.get(b) in shut) for b in names]
 
 
 def sweep(
@@ -198,7 +192,8 @@ def sweep(
     closed: Optional[Callable[[Iterable[int]], set[int]]] = None,
 ) -> merged.Record:
     """片付けを行い、記録を返す。`items` の `kept` は、消さずに知らせるもの。
-    `closed` は渡した Issue の番号のうち閉じたものを返す（Issue の管理先。無ければ GitHub の Issue を読む）。
+    `closed` は渡した Issue の番号のうち閉じたものを返す（Issue の管理先。無ければ GitHub の Issue を読み、
+    管理先が Redmine なら、閉じたかを確かめられないので閉じていないとみなす）。
 
     `in_use` はブランチを実行中の `ndf run` が使っているか（`run.report.branch_in_use`）。途中で始まった実行も見るよう、消す直前に呼ぶ。"""
     main = Git(main_dir)
@@ -215,7 +210,7 @@ def sweep(
             if keep is not None:
                 rec.add(BRANCH, branch, outcomes.KEPT, keep)
                 continue
-            _remove_branch(main, branch, pulls, verdict, remote, rec)
+            _remove_branch(main, branch, pulls, verdict, rec, tracker.run_issue(branch, main_dir))
         ref = _release_ref(main, strategy, remote)
         for name in trash.sweep(main, ref) if ref is not None else []:
             rec.add(TRASH, name, outcomes.REMOVED, f"退避元のブランチが {ref} に入った")

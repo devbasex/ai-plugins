@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, Optional
 
 import fake_redmine
 import pytest
 from ndf.adapters import redmine
 from ndf.domains import tickets
-from ndf.domains.run import criteria_marks, design_gate
-from ndf.domains.run.outside import Outside
+from ndf.adapters.github import Pull
+from ndf.domains.run import branches, criteria_marks, design_gate, flow, report, restart
+from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.spend import Spend
 from ndf.domains.tickets import context_of, read
+from ndf.domains.worktree import sweep
 
 from .conftest import git
 from .test_run import Fake, drive
@@ -34,12 +38,27 @@ class RedmineFake(Fake):
     wait_on = Outside.wait_on
     start_settled = Outside.start_settled
     approval_required = Outside.approval_required
+    note_in_issue = Outside.note_in_issue
     issue_closed = _REAL["issue_closed"]
     append_to_issue = _REAL["append_to_issue"]
     mark_running = _REAL["mark_running"]
 
+    summaries = ("add-filter",)  # 作業ブランチの要約を作る AI の回答。呼ぶたびに次を返す
+
+    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
+        if not schema.endswith("branch.schema.json"):
+            return super().decide(prompt, cwd, step, schema)
+        self.named.append(prompt)
+        return {"summary": self.summaries[len(self.named) - 1]}, Spend(), None
+
+    def __init__(self, main: Path):
+        super().__init__(main)
+        self.named: list[str] = []
+        self.pushed: list[str] = []
+
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         self.calls.append("pr")
+        self.pushed.append(branch)
         self.bodies.append(body)
         return self.next_pr
 
@@ -110,3 +129,148 @@ def test_受け入れ条件の行は_人の文を書き換えずに_NDF_のま�
     before = tracker.body(7)
     tracker.add_criterion(7, design_gate.CRITERION)
     assert tracker.body(7).startswith(before.rstrip()) and criteria_marks.has_design(tracker.body(7))
+
+
+def _remote_heads(repo: Path) -> set[str]:
+    return set(git(repo.parent / "origin.git", "for-each-ref", "--format=%(refname:short)", "refs/heads").split())
+
+
+def _stop_at_merge(repo: Path) -> RedmineFake:
+    outside = RedmineFake(repo)
+    outside.merge_errors = [Failed("CI が終わらない")]
+    assert drive(repo, outside)["step"] == "merge"
+    return outside
+
+
+def test_作業ブランチは接頭辞と番号と要約の名前になり_マージの後に手元とリモートから消える(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, fake = redmine_repo
+    outside = RedmineFake(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["branch"], outside.pushed) == ("done", "feature/7-add-filter", ["feature/7-add-filter"])
+    assert "一覧に絞り込みを足す" in outside.named[0]
+    assert Path(data["worktree"]) == repo / ".worktrees/feature/7-add-filter" and not Path(data["worktree"]).exists()
+    assert _remote_heads(repo) == {"main"} and not git(repo, "branch", "--list", "feature/*")
+    assert outside.tracker().body(7).startswith("受け入れ条件: 絞り込みで件数が減る")  # 人の文は書き換えない
+
+
+def test_中断した実行は_題が変わり記録を失っても_別のマシンでも_同じ名前のブランチから続ける(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, fake = redmine_repo
+    _stop_at_merge(repo)
+    head = git(repo.parent / "origin.git", "rev-parse", "feature/7-add-filter").strip()
+    fake.issues[7]["subject"] = "別の題"
+    read.reset_cache()
+    git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(repo.parent / "b"))
+    again = RedmineFake(repo.parent / "b")
+    data = drive(repo.parent / "b", again)
+    assert (data["status"], data["branch"], data["prior"], again.named) == ("done", "feature/7-add-filter", head, [])
+
+
+def test_始めからやり直しても同じ名前を使う(redmine_repo: tuple[Path, fake_redmine.FakeRedmine]) -> None:
+    repo, _fake = redmine_repo
+    _stop_at_merge(repo)
+    outside = RedmineFake(repo)
+    outside.close_pull = lambda pr: None  # type: ignore[method-assign]
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    assert restart.start_over(job)["branch"] == "feature/7-add-filter"
+    assert _remote_heads(repo) == {"main"}
+    data = drive(repo, outside)
+    assert (data["status"], data["branch"], outside.named) == ("done", "feature/7-add-filter", [])
+
+
+def test_前のバージョンの_run_の名前がリモートに残っていれば_その名前のまま続ける(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, _fake = redmine_repo
+    git(repo, "checkout", "-qb", "run/7")
+    (repo / "b.txt").write_text("前の作業\n")
+    git(repo, "add", "b.txt")
+    git(repo, "commit", "-qm", "前の作業")
+    git(repo, "push", "-q", "origin", "run/7")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-qD", "run/7")
+    outside = RedmineFake(repo)
+    data = drive(repo, outside)
+    assert (data["status"], data["branch"], data["prior"], outside.named) == ("done", "run/7", head, [])
+
+
+def test_マージ済みの_PR_は_残した名前でも前のバージョンの名前でも見つかる(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, _fake = redmine_repo
+    outside = RedmineFake(repo)
+    pulls: dict[str, Pull] = {}
+    outside.merged_pull = pulls.get  # type: ignore[method-assign, assignment]
+
+    def merged(number: int, ref: str) -> None:
+        pulls[ref] = Pull(number, "closed", True, "h", ref, "main", "", "", "u", "MEMBER")
+
+    def found() -> Optional[int]:
+        pull = branches.merged_pull(outside, repo, 7)
+        return pull.number if pull else None
+
+    assert found() is None
+    merged(60, "run/7")
+    assert found() == 60
+    drive(repo, outside)  # 名前をチケットに残す
+    assert found() == 60
+    merged(70, "feature/7-add-filter")
+    assert found() == 70
+
+
+def test_チケットの本文の名前は_この番号の形だけを受ける(redmine_repo: tuple[Path, fake_redmine.FakeRedmine]) -> None:
+    repo, _fake = redmine_repo
+    outside = RedmineFake(repo)
+    outside.note_in_issue(7, branches.HEADING, "`feature/8-other`")
+    assert drive(repo, outside)["branch"] == "feature/7-add-filter"
+
+
+class SweepHub:
+    """`merged` のブランチだけにマージ済みの PR がある GitHub。GitHub の Issue は読ませない。"""
+
+    def __init__(self, *merged: str) -> None:
+        self.merged = merged
+
+    def pulls_by_head(self, names: Any) -> dict[str, list[Pull]]:
+        return {b: [Pull(1, "closed", True, "", b, "main", "", "", "u", "MEMBER")] if b in self.merged else [] for b in names}
+
+
+def test_片付けは_実行中のものを残し_マージ済みと閉じたチケットのものを消す(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, _fake = redmine_repo
+    for name in ("feature/7-a", "feature/8-b", "feature/9-c", "feature/x"):
+        git(repo, "branch", name)
+    hub = SweepHub("feature/7-a", "feature/8-b")
+
+    def left() -> set[str]:
+        return set(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()) - {"main"}
+
+    sweep.sweep(repo, hub, lambda b: b == "feature/7-a")  # type: ignore[arg-type]
+    assert left() == {"feature/7-a", "feature/9-c", "feature/x"}  # 管理先を渡さなければ、GitHub の #9 で代えない
+    asked: list[int] = []
+    sweep.sweep(repo, hub, lambda b: False, closed=lambda ns: set(asked.extend(ns) or asked))  # type: ignore[arg-type, func-returns-value]
+    assert asked == [9] and left() == {"feature/x"}
+
+
+def test_実行中のチケットのブランチは使っているとみなす(redmine_repo: tuple[Path, fake_redmine.FakeRedmine]) -> None:
+    repo, _fake = redmine_repo
+    seen: list[bool] = []
+
+    class Asks(RedmineFake):
+        def ask(self, *args: Any, **kwargs: Any) -> Any:
+            folder = repo / ".ndf/run"
+            seen.extend(report.branch_in_use(folder, b, repo) for b in ("feature/7-add-filter", "feature/8-x"))
+            return super().ask(*args, **kwargs)
+
+    job = flow.Job.open(7, repo / ".ndf/run", repo, Asks(repo))
+    job.data["mode_reason"] = "テスト"
+    (repo / ".ndf/run").mkdir(exist_ok=True)
+    from ndf.domains.run import steps
+
+    flow.run(job, lambda job, step: "prototype", steps.ACTIONS)
+    assert job.data["status"] == "done" and seen == [True, False]

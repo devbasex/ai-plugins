@@ -162,7 +162,7 @@ def _parser() -> argparse.ArgumentParser:
 def _sweep(main: Path) -> list[str]:
     """マージ・クローズの後に残ったものを片付け、消さずに残したものを知らせる文を返す。片付けに失敗しても Issue は進める。"""
     try:
-        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", main))
+        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", main), main=main)
         rec = sweep.sweep(main, github.GitHub(git.Git(main).remote_repo(), github.client()), in_use, Path.cwd())
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、Issue の作業は止めずに知らせる
         return [advance.say(f"片付けに失敗した: {exc}")]

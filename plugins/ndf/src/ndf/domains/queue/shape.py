@@ -130,11 +130,11 @@ DISK = "disk"
 
 def initial() -> dict[str, Any]:
     """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
-    `events` は番号つきの事象、`idle` は流すものが無いことを事象に足した後か（`events`）、
+    `events` は番号つきの事象、`idle` は事象に足した流すものが無い理由（流すものがあれば None。`events`）、
     `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）。"""
     return {
         "cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None,
-        "events": [], "idle": False, NEWER_VERSION: None,
+        "events": [], "idle": None, NEWER_VERSION: None,
     }  # fmt: skip
 
 

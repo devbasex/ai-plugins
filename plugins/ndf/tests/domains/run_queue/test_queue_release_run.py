@@ -98,6 +98,47 @@ def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認
     assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "running", "reason": None}
 
 
+OPEN = judge_materials.repo_rules({"phase": "initial", "branch_strategy": section("plugin")}, "main")
+ASKING = "patch で出す。承認はオーナーに求める"
+
+
+def test_7037_承認を求める要望は_設定が不要でも_版上げの前に求めを残し_承認の行を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert OPEN["approval"]["production"] is False
+    world = Releasing([answer(), answer(release="patch", release_answered=True, release_approval=True), answer()], [WAITING], OPEN)
+    plan.turn(tmp_path, world, [MAIN])
+    _turn_with_wish(tmp_path, world, ASKING)
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")  # 起動した版上げの結果は次の周で読む
+    kinds = [c for c in world.calls if c[0] in ("require_release_approval", "release")]
+    assert kinds == [("require_release_approval",), ("release", "patch")]
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["name"], item["result"]) == ("patch", "asking")
+
+
+def test_7037_承認の求めを残せなければ_版上げを起動せず_理由を返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = answer(release="patch", release_answered=True, release_approval=True)
+    world = Releasing([answer(), said, answer(release="patch")], [], OPEN)
+
+    def broken(_main: str) -> None:
+        raise OSError("書けない")
+
+    monkeypatch.setattr(world, "require_release_approval", broken)
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, ASKING)
+    assert "書けない" in state["judgments"][-1]["errors"][-1]
+    _turn_with_wish(tmp_path, world, "#1 を先に")  # 後の判断が自動の patch を選んでも、人が出すと回答するまで出さない
+    assert world.released() == []
+
+
+def test_7037_もう動いている版上げに届いた承認の求めは_止められないことがあると返す(tmp_path: Path) -> None:
+    world = Releasing([answer(release="patch"), answer(release_approval=True)], [], OPEN)
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, ASKING)
+    assert ("require_release_approval",) in world.calls  # 承認の確認の前なら、動いている版上げもこれを読んで止まる
+    assert "もう動いている" in state["judgments"][-1]["errors"][-1]
+
+
 @pytest.mark.parametrize("wish", ["12.2.1 はまだ出さない", f"{PULL} はまだ出さない"])
 def test_まだ出さないと回答した版上げの_PR_は待つのをやめ_続きを起動しない(tmp_path: Path, wish: str) -> None:
     world = Releasing([answer(release="patch"), answer(release_answered=True)], [WAITING])

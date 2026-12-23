@@ -184,6 +184,9 @@ class Fake:
     def require_approval(self, main: str, number: int) -> None:
         self.calls.append(("require_approval", number))
 
+    def require_release_approval(self, main: str) -> None:
+        self.calls.append(("require_release_approval",))
+
     def unblock(self, main: str, issue: int, by: int, repo: Optional[str]) -> str:
         """`fixed` が偽なら、外しても依存が残る（#6769）。"""
         target = repo or "o/r"

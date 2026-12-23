@@ -37,9 +37,10 @@
 既定ブランチに置けば既存の利用者も新しい利用者も登録し直さなくてよい。開発版のチャネル（`develop`）は
 10.27.75 の後でやめた（#3672）。
 
-**正式版は、`main` から切った版上げの Pull Request（`release/v<版>`）のマージで出す。** リリース承認ゲートは
-初期開発のフェーズでは求めない（[開発指針](docs/development-guideline.md)）。正式版は `ndf run --release <幅>` で、
-版上げの PR の作成から CI・マージ・CD によるタグと GitHub Release までを人の承認なしで出す。
+**正式版は、`main` から切った版上げの Pull Request（`release/v<版>`）のマージで出す。** 正式版は
+`ndf run --release <幅>` で出す。版上げの PR を作って CI を待ち、マージの前で止まって人の承認を求める
+（`.ndf/project.json` の `deploy_environments` の `approval: true`）。承認の後に、マージと CD によるタグと
+GitHub Release まで進む。`main` へのふだんの PR のマージには承認を求めない。
 `main` の ruleset はレビューの承認を求めない。マージは NDF が merge queue で行い、管理者の迂回を使わない。
 
 **版を上げるのは、まとめて出す Pull Request のマージの後を基本とし、安定版の直しは正式版の PATCH として早く出してよい。**

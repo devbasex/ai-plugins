@@ -525,6 +525,10 @@ class World(
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
         self._issues(main).require_approval(number)
 
+    def require_release_approval(self, main: str) -> None:
+        """次の版上げに、設定によらず人の承認を求める（`release.ask_approval`。#7037）。"""
+        release.ask_approval(self._run_folder(main))
+
     def require_design(self, main: str, number: int) -> None:
         """Issue の受け入れ条件に、設計の承認を待つ行（`design_gate.CRITERION`）を足す。もう設計の承認の行があれば足さない（#6587）。"""
         issues = self._issues(main)
