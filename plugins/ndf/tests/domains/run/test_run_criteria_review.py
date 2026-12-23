@@ -166,3 +166,19 @@ def test_条件の章が無ければ作って足し_見直しの間に人が書�
     added = criteria_edits.Edit(None, "一覧が出る", "条件が無い")
     body, done = criteria_edits.revised("本文", [added, criteria_edits.Edit("消えた条件", "x", "y")])
     assert (body, done) == ("本文\n\n## 受け入れ条件\n\n- [ ] 一覧が出る\n", [added])
+
+
+def test_直しは両方の章の同じ文に当て_済んだ条件と無くなった行には当てず_漏れた条件は始めの章へ足す() -> None:
+    # 現状固定（#7110）: 構造を直す前の出力をそのまま期待値にした
+    swap, done, gone = (criteria_edits.Edit(old, new, "理由") for old, new in (("乙", "乙2"), ("丙", "丙2"), ("無い", "x")))
+    added, known = (criteria_edits.Edit(None, new, "理由") for new in ("丁", "甲"))
+    both = "## 受け入れ条件\n\n- [ ] 甲\n- [ ] 乙\n\n## 期待する結果\n\n- [ ] 乙\n- [x] 丙\n\n## メモ\n\nx\n"
+    assert criteria_edits.revised(both, [swap, done, gone, added, known]) == (
+        "## 受け入れ条件\n\n- [ ] 甲\n- [ ] 乙2\n- [ ] 丁\n\n## 期待する結果\n\n- [ ] 乙2\n- [x] 丙\n\n## メモ\n\nx\n",
+        [swap, swap, added, known],
+    )
+    second = "## 期待する結果\n\n- [ ] 乙\n"
+    assert criteria_edits.revised(second, [added, swap]) == ("## 期待する結果\n\n- [ ] 乙2\n- [ ] 丁\n", [swap, added])
+    none = "## メモ\n\nx\n"
+    assert criteria_edits.revised(none, [added]) == ("## メモ\n\nx\n\n## 受け入れ条件\n\n- [ ] 丁\n", [added])
+    assert criteria_edits.revised(none, [swap]) == (none, [])

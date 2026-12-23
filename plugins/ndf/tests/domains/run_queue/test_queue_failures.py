@@ -267,6 +267,30 @@ def test_人への知らせは_バージョン種別の食い違い_版上げの
     ]
 
 
+def test_人への知らせは_まだ問わない承認を除き_足りない変数とやめた群を繰り返しの前後に並べる() -> None:
+    # 現状固定（#7110）: 構造を直す前の出力をそのまま期待値にした
+    human = {"kind": start_conditions.HUMAN, "text": "実機で確かめる", "met": False}
+    entry = {
+        **new_entry(),
+        "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL, "held": True}],
+        "release_run": shape.release_row("minor", shape.WAITING, "承認するか", approval={"pr": "p", "head": "h"}, held=True),
+        "waits": [{"issue": 7, "awaiting": [human]}],
+        "verify_cycle": {"missing_env": {"staging": ["A", "B"]}},
+        "repeated": [{"kind": "落ちた", "issues": [8]}],
+        "ab_stops": [{"arm": "resume", "reason": "高い"}],
+    }
+    got = notices._notices({**initial(), "repos": {MAIN: entry}}, None)
+    assert [row[0] for row in got] == [
+        f"{MAIN}|human|7|実機で確かめる。済んだら、その行の先頭を `- [x]` にするか、本文の `## 進行` に結果を書く",
+        f"{MAIN}|needs_env|staging|A,B",
+        f"{MAIN}|repeated|落ちた|#8",
+        f"{MAIN}|ab|resume",
+    ]
+    text = "確かめの環境 staging の行を待たせている: 手段が無い（足りない環境変数: A, B）。変数を渡せば次の確かめで流す"
+    assert got[1][1:] == (MAIN, "human_work", "staging", text)
+    assert got[3][1:] == (MAIN, "failure", "resume", "A/B テストの群 resume をやめ、残りを fresh に割り当てる: 高い")
+
+
 def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(plan._ctx, "folder", tmp_path)  # 判断の行を書く先。ほかのテストが残した値に頼らない
     noted = {"verifying": [{"issue": 5, "reason": "残り"}], "rules": {"approval": {}}, "repo": "o/r", "foreign": [{"issue": 6}]}
