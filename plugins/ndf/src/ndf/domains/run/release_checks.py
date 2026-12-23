@@ -22,11 +22,10 @@ from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters import github
-from ndf.adapters.github_pulls import issue_link
-from ndf.domains.backlog import issues_gh
 from ndf.domains.run import remeasure, start_conditions
+from ndf.domains.run.issues import referenced_numbers
 from ndf.domains.run.start_conditions import CHECK, HEADING, HUMAN
+from ndf.domains.run.trackers import Tracker
 
 _NAMESPACE = identity.FIXED_WORDS["workflow_namespace"]
 # まとめの Issue のラベル（バージョンをまたいで前のまとめを探す）と、本文の目印（条件待ちの読み取りは本文だけを読むので、本文で見分ける）
@@ -37,7 +36,6 @@ TITLE = "v{version} の確認"
 ORIGINS = "## 元の Issue"
 # まとめに移す行の種類（確認）。ほかの条件（`after:`・`count:`・`decide:`）が残る Issue はまとめず、閉じない
 CONFIRMS = (CHECK, HUMAN)
-_REFS = re.compile(r"^Refs\s+#([1-9][0-9]*)\s*$", re.MULTILINE)
 _ORIGIN = re.compile(r"^\s*[-*]\s+#([1-9][0-9]*)")
 # まとめの確認の行の末尾に添える元の Issue と PR（`summary_body` が書き、`row_origins` が読む）
 _ROW_ORIGIN = "（#{issue}・PR #{pr}）"
@@ -56,11 +54,6 @@ def title_of(version: str) -> str:
     return TITLE.format(version=version)
 
 
-def referenced(body: str) -> list[int]:
-    """PR の本文の `Refs #<番号>` が指す Issue の番号（出た順・重複なし）。閉じずに残した Issue を `ndf run` はこの形で指す。"""
-    return list(dict.fromkeys(int(n) for n in _REFS.findall(body)))
-
-
 def confirm_rows(body: Optional[str]) -> list[dict[str, Any]]:
     """本文の `## 着手の条件` のチェックの無い行。確認（`check:`・`human:`）だけが残っていなければ空（まとめず、閉じない）。"""
     left = [c for c in start_conditions.read_conditions(body) if not c["checked"]]
@@ -68,16 +61,15 @@ def confirm_rows(body: Optional[str]) -> list[dict[str, Any]]:
 
 
 def origins_of(pulls: Mapping[int, Sequence[int]], issues: Mapping[int, Mapping[str, Any]]) -> list[Origin]:
-    """含む PR → 指す Issue の番号 `pulls` と、Issue の番号 → GraphQL の節点（`state`・`body`・`labels`）`issues` から、まとめる元の Issue
+    """含む PR → 指す Issue の番号 `pulls` と、Issue の番号 → 行（`Tracker.rows_of`）`issues` から、まとめる元の Issue
     （番号の順）。開いていて条件待ちのラベルが付き、確認だけが残る Issue に限る。2 本の PR が同じ Issue を指せば、先の PR を添える。"""
     found: dict[int, Origin] = {}
     for pr in sorted(pulls):
         for number in pulls[pr]:
-            node = issues[number]  # 読めない番号の節点は空
-            if number in found or node.get("state") != "OPEN":
+            if number in found or number not in issues or issues[number]["state"] != "open":  # 読めない番号の行は無い
                 continue
-            labels = {label["name"] for label in node["labels"]["nodes"]}
-            rows = confirm_rows(node["body"])
+            labels = {label["name"] for label in issues[number]["labels"]}
+            rows = confirm_rows(issues[number]["body"])
             if start_conditions.LABEL in labels and rows:
                 found[number] = Origin(number, pr, rows)
     return [found[n] for n in sorted(found)]
@@ -129,32 +121,27 @@ def rows_left(body: Optional[str]) -> dict[str, int]:
     return {kind: sum(1 for c in left if c["kind"] == kind) for kind in CONFIRMS}
 
 
-# --- GitHub ---
+# --- Issue の管理先 ---
 
 
-def _summaries(hub: github.GitHub) -> list[dict[str, Any]]:
-    """まとめの Issue（ラベル `LABEL`。開いたものも閉じたものも。REST の行）。"""
-    return [r for r in hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "labels": LABEL}) if "pull_request" not in r]
+def summary_of(issues: Tracker, version: str) -> Optional[dict[str, Any]]:
+    """`version` のまとめの Issue（一覧の行）。無ければ None。"""
+    return next((r for r in issues.labeled_rows(LABEL) if r["title"] == title_of(version)), None)
 
 
-def summary_of(hub: github.GitHub, version: str) -> Optional[dict[str, Any]]:
-    """`version` のまとめの Issue（REST の行）。無ければ None。"""
-    return next((r for r in _summaries(hub) if r["title"] == title_of(version)), None)
-
-
-def gather_into(hub: github.GitHub, version: str, gate: str, pulls: Mapping[int, str]) -> Optional[int]:
+def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, str]) -> Optional[int]:
     """含む PR（番号 → 本文）`pulls` から `version` のまとめの Issue を起票し、番号を返す。もうあれば起票せずにその番号、
     まとめる行が無ければ None。"""
-    found = summary_of(hub, version)
+    found = summary_of(issues, version)
     if found is not None:
         return int(found["number"])
-    refs = {pr: referenced(body) for pr, body in pulls.items()}
+    refs = {pr: referenced_numbers(body, issues.ref) for pr, body in pulls.items()}
     wanted = sorted({n for found_ in refs.values() for n in found_})
-    nodes = hub.nodes(wanted, "issue", "number state body labels(first: 50) { nodes { name } }") if wanted else {}
-    origins = origins_of(refs, nodes)
+    origins = origins_of(refs, issues.rows_of(wanted))
     if not origins:
         return None
-    return issues_gh.create_issue(hub, title_of(version), summary_body(version, gate, origins), [start_conditions.LABEL, LABEL])
+    made = issues.create(title_of(version), summary_body(version, gate, origins), [start_conditions.LABEL, LABEL])
+    return int(made["number"])
 
 
 def _dated_body(body: str) -> str:
@@ -165,46 +152,50 @@ def _dated_body(body: str) -> str:
     return body
 
 
-def move_on_release(hub: github.GitHub, version: str) -> Optional[int]:
+def _put_conditions(issues: Tracker, number: int, body: str) -> None:
+    """Issue `number` の `## 着手の条件` を、書き換えた本文 `body` の同じ章に置き換える（ほかの文には触らない）。"""
+    issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.conditions_text(body)}\n")
+
+
+def move_on_release(issues: Tracker, version: str) -> Optional[int]:
     """リリースした `version` のまとめの Issue へ確認を移す: 元の Issue を閉じ、前のバージョンのまとめの残りを移して前のまとめを閉じる。
     まとめの Issue の番号を返す（無ければ何もせず None）。"""
-    rows = _summaries(hub)
+    rows = issues.labeled_rows(LABEL)
     found = next((r for r in rows if r["title"] == title_of(version)), None)
     if found is None:
         return None
     number = int(found["number"])
-    _close_origins(hub, version, number, found["body"])
+    _close_origins(issues, version, number, found["body"])
     if found["state"] != "open":  # 確認が済んで閉じたまとめへは移さない（移した行が読まれずに残る）
         return number
     if _dated_body(found["body"]) != found["body"]:
-        issues_gh.patch_issue(hub, number, {"body": _dated_body(hub.issue_body(number).body)})
+        _put_conditions(issues, number, _dated_body(issues.body(number)))
     for old in (r for r in rows if r["state"] == "open" and int(r["number"]) != number):
-        _take_over(hub, version, number, old)
+        _take_over(issues, version, number, old)
     return number
 
 
-def _close_origins(hub: github.GitHub, version: str, number: int, body: str) -> None:
+def _close_origins(issues: Tracker, version: str, number: int, body: str) -> None:
     """まとめの Issue `number`（本文 `body`）へ確認を移した元の Issue のうち、開いているものを閉じる。"""
     for origin in origin_numbers(body):
-        if issues_gh.issue_state(hub, origin) == "open":
+        if not issues.is_closed(origin):
             note = f"v{version} のリリースと同時に閉じる。残っていた確認は #{number}（{title_of(version)}）へ移した。"
-            issues_gh.close_with_comment(hub, origin, note)
+            issues.close_with_note(origin, note)
 
 
-def _take_over(hub: github.GitHub, version: str, number: int, old: dict[str, Any]) -> None:
+def _take_over(issues: Tracker, version: str, number: int, old: dict[str, Any]) -> None:
     """前のまとめ `old` の済んでいない確認の行をまとめの Issue `number` へ移し、前のまとめを閉じる。"""
     moved = [c["text"] for c in start_conditions.read_conditions(old["body"]) if not c["checked"] and c["kind"] in CONFIRMS]
     if moved:
-        body = hub.issue_body(number).body
-        issues_gh.patch_issue(hub, number, {"body": _dated_body(carried(body, moved))})
-    issues_gh.close_with_comment(hub, int(old["number"]), f"残っていた確認は #{number}（{title_of(version)}）へ移した。")
+        _put_conditions(issues, number, _dated_body(carried(issues.body(number), moved)))
+    issues.close_with_note(int(old["number"]), f"残っていた確認は #{number}（{title_of(version)}）へ移した。")
 
 
-def confirmations_note(hub: github.GitHub, version: str) -> str:
+def confirmations_note(issues: Tracker, version: str) -> str:
     """版上げの PR の承認の材料に載せる、まとめの Issue の残りの数。"""
-    found = summary_of(hub, version)
+    found = summary_of(issues, version)
     if found is None:
         return f"v{version} にまとめる確認は無い"
     left = rows_left(found["body"])
     total = sum(left.values())
-    return f"{title_of(version)} {issue_link(hub.repo, int(found['number']))}: 残り {total} 件（AI が確かめる {left[CHECK]} 件・人の確認 {left[HUMAN]} 件）"
+    return f"{title_of(version)} {issues.link(int(found['number']))}: 残り {total} 件（AI が確かめる {left[CHECK]} 件・人の確認 {left[HUMAN]} 件）"

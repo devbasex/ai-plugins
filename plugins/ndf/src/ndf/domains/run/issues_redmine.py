@@ -14,6 +14,10 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | マイルストーン | 対象バージョン | 対応先（名前で照らす） |
 | ラベル `ndf: running (<マシン>)` | なし | 対応先なし。ロックの SSOT は git の ref で、ラベルは人が見る補助だけだから |
 | blocked by（依存） | なし | 対応先なし。関連（relations）は redmine-cli の口が無く、まだ読み書きしない |
+| ラベル（NDF が起票した Issue の目印 `ndf: discovered`・`ndf: release-checks`） | 章 `MARKS` の行 | 対応先。一覧は全部の状態のチケットを読み、マーカーで絞る |
+| 閉じた理由（「やらない」= not planned） | 状態 `statuses.rejected` | 読み取りだけ。ほかの終了の状態は完了とみなす |
+| 起票の本文の `## 着手の条件` | NDF のまとまりの同じ章 | 対応先。NDF が後から書き換える章なので、人の文に置かない |
+| 待つ相手が始まったか（`ndf: running` のラベル・閉じる PR） | なし | 対応先なし。閉じたかだけを読む（流している最中かは計画とロックで見る） |
 | `ndf: go`（作成者の絞り） | なし | 対応先なし。チケットを書けるのはプロジェクトのメンバーだけなので、作成者で絞らない |
 | closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs redmine#<番号>` にし、マージの後に `close` で閉じる |
 """
@@ -27,9 +31,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import issue_body, issue_sections, tracker
-from ndf.domains.backlog import issues_redmine
-from ndf.domains.run import approval_text, start_conditions
-from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, GitHubIssues, Ref, fact_row
+from ndf.domains.backlog import issues_gh, issues_redmine
+from ndf.domains.run import approval_text, leftover, start_conditions
+from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, fact_row, referenced_numbers
 from ndf.domains.tickets import read, write
 from ndf.domains.tickets.context import TicketsContext
 
@@ -52,6 +56,18 @@ def marks_of(body: Optional[str]) -> list[str]:
 
 def _marks_section(names: Sequence[str]) -> str:
     return f"{MARKS}\n\n" + "".join(f"- {name}\n" for name in names) if names else ""
+
+
+def _filed_description(text: str, labels: Sequence[str]) -> str:
+    """起票するチケットの説明。本文 `text` の `## 着手の条件` の章とマーカー `labels` は、NDF が後から書き換えられるよう NDF のまとまりに置く。"""
+    conditions = start_conditions.conditions_text(text)
+    sections = [] if conditions is None else [f"{start_conditions.HEADING}\n\n{conditions}\n"]
+    if labels:
+        sections.append(_marks_section(labels))
+    if not sections:
+        return text
+    human = start_conditions.drop_section(text, start_conditions.HEADING).rstrip()
+    return f"{human}\n\n{issue_body.encode_block(chr(10).join(sections))}"
 
 
 @dataclass(frozen=True)
@@ -81,6 +97,12 @@ class RedmineIssues:
     def _rewrite(self, number: int, change: Callable[[str], str]) -> None:
         issue_body.rewrite(self._bodies(), issue_body.BodyLocks(self.main), number, change)
 
+    def _state_of(self, ticket: tracker.Ticket) -> str:
+        """チケットの状態（`issues_gh.STATES` の語）。状態 `statuses.rejected` は「やらない」、ほかの終了の状態は完了とみなす。"""
+        if not ticket.is_closed:
+            return issues_gh.OPEN
+        return issues_gh.NOT_PLANNED if ticket.status_id == self.ctx.cfg.statuses[issues_redmine.REJECTED] else issues_gh.COMPLETED
+
     def _row(self, ticket: tracker.Ticket) -> dict[str, Any]:
         """チケットを、`ndf supervisor` が読む Issue の一覧の 1 件（GitHub の REST の行と同じキー）にする。"""
         body = issue_body.store_view(ticket.description)
@@ -90,7 +112,7 @@ class RedmineIssues:
             "number": int(ticket.number),
             "title": ticket.subject,
             "body": body,
-            "state": "closed" if ticket.is_closed else "open",
+            **issues_gh.state_fields(self._state_of(ticket)),
             "labels": [{"name": n} for n in names],
             "milestone": None if version is None else {"title": version},
             "user": {"login": ticket.author_name, "id": ticket.author_id},
@@ -136,6 +158,11 @@ class RedmineIssues:
         line = approval_text.asking_line(body, number)
         return None if line is None else f"本文の文「{line}」"
 
+    def closing_numbers(self, body: str) -> list[int]:
+        """PR の本文 `body` が、マージの後に閉じるとするチケットの番号。closing keywords の対応先が無いので `Refs redmine#<番号>` を読み、
+        満たせなかった条件を残す PR（閉じない）なら空。"""
+        return [] if leftover.read_note(body) is not None else referenced_numbers(body, self.ref)
+
     # --- 書き込み ---
 
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
@@ -144,7 +171,14 @@ class RedmineIssues:
             row = self._row(found)
             if row["title"] == title and reusable(row):
                 return str(row["html_url"])
-        return self._url(issues_redmine.create_issue(self.ctx, title, text, _keyed_origin(title)).number)
+        return str(self.create(title, text)["html_url"])
+
+    def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
+        """チケットを作り、番号と URL（`number`・`html_url`）を返す。`labels` は同じ起票でマーカーとして付ける。
+        題と本文が前の起票と同じなら送り直さずにその番号を返し、題だけが同じ（閉じた後の再発など）なら新しく作る。"""
+        made = issues_redmine.create_issue(self.ctx, title, _filed_description(text, labels), _keyed_origin(f"{title}\n{text}"))
+        number = made.number
+        return {"number": int(number), "html_url": self._url(number)}
 
     def refile(self, number: int, title: str, text: str) -> None:
         """題と人の文（NDF が起票したチケットでは本文の全部）を `title`・`text` に書き直す。NDF のまとまりは残す（#6534）。"""
@@ -169,6 +203,10 @@ class RedmineIssues:
     def close(self, number: int, note: str) -> None:
         """チケットを終了の状態（`statuses.done`）にし、`note` を同じ更新の注記に書く。閉じていれば送らない。"""
         issues_redmine.close_with_comment(self.ctx, number, note, issues_redmine.DONE, _keyed_origin(note))
+
+    def close_with_note(self, number: int, note: str) -> None:
+        """`close` と同じ（閉じるときは、いつも理由を注記に書く）。"""
+        self.close(number, note)
 
     def reopen(self, number: int) -> bool:
         """閉じていれば開き直す（`statuses.reopen`）。開き直したか。"""
@@ -236,6 +274,14 @@ class RedmineIssues:
         """条件待ちのマーカーの付いた開いたチケット（一覧の行）。"""
         return [r for r in self.open_rows() if start_conditions.LABEL in marks_of(r["body"])]
 
+    def labeled_rows(self, name: str) -> list[dict[str, Any]]:
+        """マーカー `name` の付いたチケット（開いたものも閉じたものも。一覧の行）。"""
+        return [r for r in self._list({"status_id": "*"}) if name in marks_of(r["body"])]
+
+    def rows_of(self, numbers: Sequence[int]) -> dict[int, dict[str, Any]]:
+        """番号 → チケットの一覧の行。読めない番号は入らない。"""
+        return {int(t.number): self._row(t) for query in read.number_queries(numbers) for t in read.ticket_list(self.ctx, query)}
+
     def condition_states(self, refs: Sequence[Ref], queries: Sequence[str]) -> tuple[dict[Ref, bool], dict[str, int]]:
         """同じリポジトリの名指し（`#<番号>`）はチケットの開閉で、ほかのリポジトリの Issue と検索の件数は GitHub で読む。"""
         own = [ref for ref in refs if ref[0] is None]
@@ -247,6 +293,15 @@ class RedmineIssues:
         states = read.closed_states(self.ctx, [n for _, n in own])
         closed.update({ref: states.closed[ref[1]] for ref in own if ref[1] in states.closed})
         return closed, counts
+
+    def hold_states(self, refs: Sequence[tuple[str, int]]) -> dict[tuple[str, int], dict[str, bool]]:
+        """人の要望で待つ相手が、閉じているか・始まっているか。コードのリポジトリを指す相手はチケットの開閉で、ほかのリポジトリの Issue は
+        GitHub で読む。チケットの「始まった」は閉じたかだけで決める（ラベルと閉じる PR の対応先が無い）。"""
+        own = [ref for ref in refs if ref[0] == self.repo]
+        others = [ref for ref in refs if ref[0] != self.repo]
+        found = self.code.hold_states(others) if others else {}
+        closed = read.closed_states(self.ctx, [n for _, n in own]).closed
+        return {**found, **{ref: {CLOSED: closed[ref[1]], STARTED: closed[ref[1]]} for ref in own if ref[1] in closed}}
 
     def issue_facts(self, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """チケットごとの題と閉じているか。blocked by は対応先が無いので空。"""

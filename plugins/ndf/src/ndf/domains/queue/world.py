@@ -415,9 +415,8 @@ class World(
         return [row["number"] for row in self._open_rows(main, self._issues(main)) if judge_materials.sub_issues(row)["total"]]
 
     def hold_states(self, main: str, refs: Sequence[holds.Ref]) -> dict[holds.Ref, dict[str, bool]]:
-        """人の要望で待たせている Issue の待つ相手（別のリポジトリも可）が、閉じているか・始まっているか（1 回の GraphQL。#6628）。"""
-        query, variables = holds.hold_query(refs)
-        return holds.hold_answer(self._hub(main).graphql(query, variables), refs, lock.LABEL)
+        """人の要望で待たせている Issue の待つ相手（別のリポジトリも可）が、閉じているか・始まっているか（管理先の `hold_states`。#6628）。"""
+        return self._issues(main).hold_states(refs)
 
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）と、ラベル `ndf: running (<マシン>)` があるか（#6804）。"""

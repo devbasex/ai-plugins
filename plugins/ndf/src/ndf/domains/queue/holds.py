@@ -14,16 +14,15 @@ blocked by で足りるが、始まるまでは blocked by で表せない。
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.domains.queue.shape import HOLDS, held_here, locked_issues, repeated_issues, verifying_issues, waiting_issues
+from ndf.domains.run.issues import CLOSED, STARTED
 
 # 待つ条件: 相手が始まる・閉じる
 STARTS, CLOSES = "start", "close"
 UNTIL_TEXT = {STARTS: "始まる", CLOSES: "閉じる"}
-# 相手の読み取り（`hold_query` の結果）の、閉じているか・始まっているかのキー
-CLOSED, STARTED = "closed", "started"
 
 Ref = tuple[str, int]
 
@@ -81,33 +80,6 @@ def settle_holds(
 def refs_to_read(entry: Mapping[str, Any]) -> list[Ref]:
     """これから読む、待つ相手（リポジトリ・番号。重なりなし）。"""
     return list(dict.fromkeys((h["repo"], h["number"]) for h in holds_of(entry) if h["repo"]))
-
-
-def hold_query(refs: Sequence[Ref]) -> tuple[str, dict[str, Any]]:
-    """待つ相手の状態・ラベル・閉じる PR の数を 1 回で読む GraphQL と変数。"""
-    parts, params, values = [], [], {}
-    for i, (owner_name, number) in enumerate(refs):
-        owner, name = owner_name.split("/", 1)
-        params += [f"$o{i}: String!", f"$n{i}: String!", f"$i{i}: Int!"]
-        values.update({f"o{i}": owner, f"n{i}": name, f"i{i}": number})
-        issue = "issue(number: $i{0}) {{ state labels(first: 50) {{ nodes {{ name }} }} closedByPullRequestsReferences(first: 1, includeClosedPrs: true) {{ totalCount }} }}"
-        parts.append(f"h{i}: repository(owner: $o{i}, name: $n{i}) {{ {issue.format(i)} }}")
-    return f"query({', '.join(params)}) {{ {' '.join(parts)} }}", values
-
-
-def hold_answer(data: Mapping[str, Any], refs: Sequence[Ref], running_label: str) -> dict[Ref, dict[str, bool]]:
-    """`hold_query` の応答から、相手 → 閉じているか・始まっているか。読めなかった相手（権限が無い・無い番号）は入らない。"""
-    out: dict[Ref, dict[str, bool]] = {}
-    for i, ref in enumerate(refs):
-        got = data.get(f"h{i}")
-        if got is None or got.get("issue") is None:
-            continue
-        found = got["issue"]
-        closed = found["state"] == "CLOSED"
-        running = any(label["name"].startswith(running_label) for label in found["labels"]["nodes"])
-        pulled = found["closedByPullRequestsReferences"]["totalCount"] > 0
-        out[ref] = {CLOSED: closed, STARTED: closed or running or pulled}
-    return out
 
 
 def _condition_met(row: Mapping[str, Any], states: Mapping[Ref, Mapping[str, bool]], here: Optional[str], busy: set[int]) -> bool:

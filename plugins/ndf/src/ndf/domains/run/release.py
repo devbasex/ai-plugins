@@ -52,7 +52,7 @@ from typing import Any, NoReturn, Optional, TypeVar
 import tenacity
 
 from ndf.adapters import ci, git, github, github_merge
-from ndf.adapters.github_pulls import closing_keyword_issues, pull_url
+from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
@@ -193,7 +193,7 @@ def _release_locked(
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
                 last = _pull(run, current)
-                release_checks.move_on_release(run.hub, current)  # 確認を移さずに止まった実行の続き
+                release_checks.move_on_release(_tracker(run), current)  # 確認を移さずに止まった実行の続き
                 _await_deploys(run, last)  # デプロイが落ちて止まった実行の続きを、出し終えたことにしない
                 return _released_row(run, current, last, released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
@@ -204,7 +204,7 @@ def _release_locked(
         run.keep_lock()
         _hold_for_approval(run, level, version, pull, approve)
         pull = _land_pull(run, pull, version, run.strategy.merge_commit)
-    release_checks.move_on_release(run.hub, version)
+    release_checks.move_on_release(_tracker(run), version)
     run.keep_lock()
     released = _await_release(run, version, pull)
     run.keep_lock()
@@ -560,7 +560,7 @@ def _gather_checks(run: _Run, version: str) -> None:
     まとめの Issue は、版上げの PR のマージを検索の件数で待ってから確かめ始める。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     gate = f"is:pr is:merged head:{run.formats.branch_of(version)}"
-    release_checks.gather_into(run.hub, version, gate, {f.number: f.body for f in gather.pull_facts(run.hub, numbers)})
+    release_checks.gather_into(_tracker(run), version, gate, {f.number: f.body for f in gather.pull_facts(run.hub, numbers)})
 
 
 def _write_version(run: _Run, path: Path, version: str) -> None:
@@ -625,15 +625,15 @@ def _release_material(run: _Run, version: str, landing: gate.Landing, records: S
     material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, unrecorded)
     if step_settings.settled_on_staging(step_settings.opened(run.git.workdir())):
         material = gate.with_staging(material, _staged_issues(run, numbers))
-    return {"version": version, **material, "confirmations": release_checks.confirmations_note(run.hub, version)}
+    return {"version": version, **material, "confirmations": release_checks.confirmations_note(_tracker(run), version)}
 
 
 def _issues_closed_by(run: _Run, facts: Sequence[materials_decide.PullFact]) -> dict[int, list[dict[str, Any]]]:
     """PR ごとの、本文が閉じる Issue の番号・状態・本文（読めない Issue は落とす）。"""
-    linked = {f.number: closing_keyword_issues(f.body, run.hub.repo) for f in facts}
-    wanted = sorted({n for found in linked.values() for n in found})
-    issues = run.hub.nodes(wanted, "issue", "number state body") if wanted else {}
-    return {pr: [issues[n] for n in found if issues.get(n)] for pr, found in linked.items()}
+    tracker = _tracker(run)
+    linked = {f.number: tracker.closing_numbers(f.body) for f in facts}
+    issues = tracker.rows_of(sorted({n for found in linked.values() for n in found}))
+    return {pr: [issues[n] for n in found if n in issues] for pr, found in linked.items()}
 
 
 def _pull_checks(run: _Run, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:
@@ -870,7 +870,7 @@ def _check_flags(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
 
 
 def _tracker(run: _Run) -> trackers.Tracker:
-    """負債の Issue を起票する管理先。"""
+    """Issue の管理先のアダプター（負債の起票・確認のまとめ・閉じる Issue の読み取り）。"""
     return trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
 
 
