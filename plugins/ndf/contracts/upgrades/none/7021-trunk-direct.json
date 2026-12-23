@@ -1,0 +1,7 @@
+{
+  "since": "12.7.1",
+  "reason": "リリース方式が trunk の設定でも、最新のマージ先を含むことを求めないマージ（merge.method: direct）を書けるようにした。今の設定はそのまま通り、直さなくてよい",
+  "keys": {
+    "project.branch_strategy": "1804986c5052"
+  }
+}

@@ -190,6 +190,11 @@ def test_decide_merge_method(facts, rs, want):
     assert (m.why or m.value) == want
 
 
+def test_7021_a_trunk_ruleset_without_queue_or_latest_offers_direct():
+    m = strategy_measure.decide_merge_method(RF(True, 0, False, False), "trunk")
+    assert "direct" in m.candidates
+
+
 def test_pick_kind_ambiguous_and_queue_matches_strict():
     presets = bw.load_presets()
     m = {
@@ -200,6 +205,9 @@ def test_pick_kind_ambiguous_and_queue_matches_strict():
         "/merge/method": strategy_measure.Measured("strict"),
     }
     assert strategy_measure.pick_kind(m, presets) == ("plugin", [])
+    m["/merge/method"] = strategy_measure.Measured("direct")  # trunk でも選べる（#7021）
+    assert strategy_measure.pick_kind(m, presets) == ("plugin", [])
+    m["/merge/method"] = strategy_measure.Measured("strict")
     m["/release/version_store"] = strategy_measure.Measured({"kind": "json", "path": "p", "pointer": "/v"})
     kind, cands = strategy_measure.pick_kind(m, presets)
     assert kind is None and cands

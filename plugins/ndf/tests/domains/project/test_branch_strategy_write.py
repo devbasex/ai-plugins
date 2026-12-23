@@ -99,7 +99,7 @@ def test_plan_write_rejects_without_writing(tmp_path):
     root = make_repo(tmp_path, {"project.json": {"version": 1}})
     before = (root / ".ndf" / "project.json").read_bytes()
     bad = section("docs")
-    bad["merge"]["method"] = "direct"
+    bad["merge"]["admin"] = True
     plan = bw.plan_write(root, bad)
     assert plan.failed and plan.diff == []
     with pytest.raises(bw.WriteError):

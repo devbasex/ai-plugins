@@ -5,7 +5,7 @@
 
 - `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
-- 組み合わせの規則 R2〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 と、環境の名前の参照を比べる R11（#5465）は
+- 組み合わせの規則 R3〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 と、環境の名前の参照を比べる R11（#5465）は
   JSON Schema で書けないので `validate` が同じ番号で確かめる
 
 スキーマの SSOT はコントラクト（`contracts/schemas/ndf-settings/project.schema.json`）である。

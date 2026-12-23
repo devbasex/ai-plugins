@@ -79,7 +79,7 @@ ndf project protect --digest <ハッシュ>  # 差分を見て承認したら、
 
 | ruleset の名前 | 作る条件 | 中身 |
 | --- | --- | --- |
-| `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須・必須のチェック・`merge.method` が `merge-queue` なら merge queue（`strict` なら最新の要求） |
+| `protect <本番ブランチ>` | いつも | 削除と強制 push の禁止・PR 必須・必須のチェック・`merge.method` が `merge-queue` なら merge queue（`strict` なら最新の要求。`direct` ならどちらも求めない） |
 | `protect release tags` | `release.tag` があるとき | その形のタグの更新と削除の禁止 |
 
 - 打つ人（`gh auth login` のアカウント）は、リポジトリの admin の権限を持っている必要がある（ruleset を作るため）

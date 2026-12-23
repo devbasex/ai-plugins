@@ -160,6 +160,13 @@ def test_運用中の_trunk_は_approval_target_が示すときだけ_Issue_の_
     assert (data["status"], "approval" in data) == (("waiting", True) if asks else ("done", False))
 
 
+def test_7021_最新の_main_を求めない_trunk_の_main_へ_マージして終える(repo: Path) -> None:
+    _declare(repo, "web-trunk", "initial", merge={"method": "direct"})
+    outside = OnGitHub(repo)
+    assert run_with_mode(repo, outside)["status"] == "done"
+    assert "merge" in outside.calls
+
+
 class Hub:
     """マージを断る GitHub。`sent` は送ったマージの数。"""
 
