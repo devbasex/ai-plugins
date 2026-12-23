@@ -116,7 +116,7 @@ def test_分けると意味を失う変更は_理由を記録して分けない(
     assert data["split"]["reason"] == "分けない: 関数名の一括の改名で、分けると途中のバージョンが通らない"
 
 
-def test_実装の後に目安を大きく超えたら_PR_の前に見直し_分けたら範囲を絞りに実装へ戻る(repo: Path) -> None:
+def test_実装の後に目安を大きく超えたら_検査の前に見直し_分けたら範囲を絞りに実装へ戻る(repo: Path) -> None:
     _limit(repo, 1)
     outside = Splits(repo, "src/a.py", "src/b.py", "README.md")
     outside.split_answer = _answer(["src/a.py"])  # 着手の前は目安に収まる見積もり
@@ -136,6 +136,9 @@ def test_実装の後に目安を大きく超えたら_PR_の前に見直し_分
     assert outside.filed.waits == {100: ["after: #7"]}
     stepped = [t["step"] for t in data["times"]]
     assert stepped.count("build") == 2 and stepped.count("split_built") == 2  # 2 回目は見直さない
+    # 検査の前に見直し、検査・レビュー・文書は分けた後にだけ行う（#7032）
+    assert stepped[2:7] == ["build", "split_built", "build", "split_built", "check"]
+    assert all(stepped.count(s) == 1 for s in ("check", "need_review", "review", "docs", "check_docs", "review_docs"))
     assert "範囲を絞る" in outside.prompts[-1] and "最初の範囲" in outside.prompts[-1]
     assert len(outside.sized) == 2 and outside.calls.index("pr") > 2
 

@@ -6,12 +6,16 @@
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
 
+工程が `keep_unchanged` を持てば（`prototype`）、コードが前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない。
+直す工程（`fix_docs`）として呼ばれたら、直す理由（文書の検査の失敗・簡易レビューの指摘・CI の失敗）を渡す（#7032）。
+
 一式を断片（`docs/<対象>/fragments/`。#6088）で置くリポジトリでは、詳細設計書は `parts/detail/<名前>/` のディレクトリで、
 `covers` は先頭の断片の frontmatter から読む。AI には既存の断片へ行を足さずに新しい断片を足させる。
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 import shutil
 from pathlib import Path
@@ -23,11 +27,20 @@ from ndf.domains.manifests import front_matter
 from ndf.domains.records import doc_parts, spec
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.run import skill_files, terms
-from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.flow import RERUN_REASON, Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
 from ndf.testing.related import is_test_file
 
 ROOT = doc_parts.ROOT
+# 変えても動作が変わらない文書の拡張子（`requirements.txt` のように動作を決めるものがある `.txt` などは数えない）
+DOC_SUFFIX = ".md"
+# 文書の工程の結果を残す記録の項目: `files`（書いたファイル）・`unchecked`（そのうち文書の検査をまだ通していないもの）・
+# `code`（書いたときのコードの差分の `changes_hash`）
+STATE = "docs_state"
+# 文書の AI を呼ぶ前の index の tree を持つ記録の項目。AI が途中で落ちて書き残した文書も、次の回で書いたものに数える
+STARTED = "docs_from"
+# 文書の工程が、直す理由を受けて直した中身の一覧を残す記録の項目（PR の本文に載せる）
+FIXES = "docs_fixes"
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
 # まとめの文書を版上げで組み立てる設定での、まとめの文書の扱いと読み方（PARTS_GUIDE の読み方の文を置き換える。#6835）
 PARTS_READ = "組み立てた全体は `git fetch` の後に `git show {remote}/docs:docs/<対象>/<文書のパス>.md` で読む。"
@@ -94,6 +107,43 @@ def covers_of(chapter: Path) -> list[str]:
 def changed_files(git: Git, since: str, paths: Iterable[str] = ()) -> list[str]:
     """`since` から index までに変えたファイルのパス。消したものと、改名の前の名前も含む。"""
     return [p for p in git.run("diff", "--staged", "--name-only", "--no-renames", "-z", since, "--", *paths).split("\0") if p]
+
+
+def changes_hash(diff: str) -> str:
+    """差分の、足した行と消した行（ファイルの名前を含む）だけのハッシュ値。マージ先をマージして文脈の行がずれても変わらない。"""
+    changed = "\n".join(line for line in diff.splitlines() if line.startswith(("+", "-")))
+    return hashlib.sha256(changed.encode()).hexdigest()
+
+
+def doc_files(files: Iterable[str]) -> list[str]:
+    """`files` のうち文書（文書の一式の下か、Markdown）。"""
+    return [f for f in files if f.startswith(f"{ROOT}/") or f.endswith(DOC_SUFFIX)]
+
+
+def written_docs(data: Mapping[str, Any]) -> set[str]:
+    """文書の工程が書いた文書。まだ書いていなければ空。"""
+    return set(doc_files(data[STATE]["files"])) if STATE in data else set()
+
+
+def _code_hash(job: Job, written: Iterable[str]) -> str:
+    """文書の一式と、文書の工程が書いた文書 `written` を除いた、この Issue の差分のハッシュ値。"""
+    skipped = set(doc_files(written))
+    code = [f for f in changed_files(Git(job.tree), job.changed_since()) if not f.startswith(f"{ROOT}/") and f not in skipped]
+    return changes_hash(job.worktree_diff(only=code) if code else "")
+
+
+def _code_unchanged(job: Job) -> bool:
+    """コードが、前に文書を書いたときから変わっていないか。まだ書いていなければ偽。"""
+    state = job.data.get(STATE)
+    return state is not None and state["code"] == _code_hash(job, state["files"])
+
+
+def _note_written(job: Job, git: Git, before: str) -> None:
+    """文書の工程が、始める前の index の tree `before` から変えたファイルと、書いたときのコードを記録に残す。"""
+    now = [f for f in git.run("diff", "--name-only", "--no-renames", "-z", before, git.run("write-tree").strip()).split("\0") if f]
+    past = job.data[STATE] if STATE in job.data else {"files": [], "unchecked": []}
+    files = sorted({*past["files"], *now})
+    job.save(**{STATE: {"files": files, "unchecked": sorted({*past["unchecked"], *now}), "code": _code_hash(job, files)}, STARTED: None})
 
 
 def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -> Match:
@@ -192,20 +242,27 @@ def _drop_drafts(git: Git, tree: Path, drafts: Sequence[Path], draft_files: Sequ
 
 
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。"""
+    """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。
+
+    `failure` は直す工程として呼ばれたときの直す理由で、あれば書き直す所が無くても AI を呼ぶ。"""
     tree = job.tree
     git = Git(tree)
     found_chapters = chapters(tree)
     explain = step.get("explain")
-    if not found_chapters and not explain:
+    needed = explain or failure is not None  # 書き直す章が無くても AI を呼ぶ
+    if not found_chapters and not needed:
         job.skip()
         job.save(docs="文書の一式が無い")
         return
     git.run("add", "-A")
+    before = git.run("write-tree").strip()
+    if failure is None and step.get("keep_unchanged") and _code_unchanged(job):
+        job.skip()
+        return
     since = job.changed_since()
     found = match_chapters(git, tree, found_chapters, since)
     drafts = draft_dirs(tree, job.number)
-    if not found.owned and not found.unowned and not drafts and not explain:
+    if not found.owned and not found.unowned and not drafts and not needed:
         job.skip()
         job.save(docs="文書だけの変更")
         return
@@ -225,6 +282,9 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     )
     if explain:
         prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
+    if failure is not None:
+        prompt += "\n" + skill_files.load_prompt(definition_file(step["reason"]), job.say, tree).format(failure=failure)
+    job.save(**{STARTED: job.data.get(STARTED) or before})
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, job.talk_step(step))
     git.run("add", "-A")
@@ -232,3 +292,8 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     explained = _explained(job, answer, list(written)) if explain else {}
     written += _drop_drafts(git, tree, drafts, draft_files, written)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
+    _note_written(job, git, job.data[STARTED])
+    if failure is not None:
+        untouched = git.run("write-tree").strip() == before
+        fixes = job.data[FIXES] if FIXES in job.data else []
+        job.save(**{FIXES: [*fixes, answer.summary], RERUN_REASON: answer.ci_rerun if untouched else None})

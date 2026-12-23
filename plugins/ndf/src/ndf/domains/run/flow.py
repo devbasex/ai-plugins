@@ -20,6 +20,8 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 失敗した工程の出力の末尾は記録の `outputs`（工程 → 末尾）に、次にその工程を行うまで残す（`ndf run --status <番号>` が読む。#5999）。
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
+文書だけの失敗（`DocsFailed`）は、工程に `docs_repair` があれば文書を直す工程へ渡し、`docs_repairs` 回まで別に数える（#7032）。
+工程の `after` は、続きから進むときに最後の実装の後で済んでいるはずの工程で、済んでいなければそこから進める（`_first_step`。#7032）。
 解いた衝突の回数は、再実行をまたいで `conflicts` へ数える（解き直しの多さを比べる材料）。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
@@ -100,6 +102,10 @@ BUILD = "ai"
 RERUN = "rerun_ci"
 # 工程の定義で、衝突を渡す直す工程のキー（`repair` は失敗を渡す直す工程）
 CONFLICT = "conflict"
+# 文書だけの失敗（`DocsFailed`）を渡す直す工程のキー（#7032）
+DOCS_REPAIR = "docs_repair"
+# 直す工程を指すキーの全部。直した回数の記録と上限は、どれもキーに `s` を付けた名前で持つ
+REPAIR_KINDS = ("repair", CONFLICT, DOCS_REPAIR)
 # 直す工程の AI が、CI の再実行で直る失敗と見分けた理由を持つ記録の項目（再実行を頼むと空に戻る）
 RERUN_REASON = "ci_rerun"
 # 承認の後にマージを CI で断られ、承認を有効なまま直しているときの、承認した先頭を持つ記録の項目（#7024）
@@ -151,6 +157,10 @@ class Edited(Exception):
 
     def __reduce__(self) -> tuple[Any, ...]:
         return (Edited, (self.reason,))  # 工程の失敗として記録へ書き、回復で読み戻す
+
+
+class DocsFailed(Failed):
+    """文書を直せば済む失敗。工程に `docs_repair` があれば、コードでなく文書を直す工程へ渡す（#7032）。"""
 
 
 class Unapproved(Exception):
@@ -418,6 +428,7 @@ def first_record(number: int) -> dict[str, Any]:
         "times": [],
         "repairs": 0,
         "conflicts": 0,
+        "docs_repairs": 0,
         "reviews": 0,
         "review_fixes": 0,
         "review_findings": [],
@@ -811,6 +822,19 @@ def _act_if_on(job: Job, step: Mapping[str, Any], action: Action) -> None:
     action(job, step, None)
 
 
+def _first_step(job: Job, workflow: Mapping[str, Any]) -> str:
+    """続きから進める工程。記録の工程が `after` を持ち、その工程が最後の実装の後にまだ通っていなければ、`after` の工程から進める。
+
+    文書を検査の前に書いていたバージョンの記録が、検査とレビューを通らずに PR へ進まないためである（#7032）。"""
+    at = job.data.get("step") or workflow["steps"][0]["id"]
+    needed = next((s["after"] for s in workflow["steps"] if s["id"] == at and "after" in s), None)
+    if needed is None:
+        return str(at)
+    builds = {s["id"] for s in workflow["steps"] if s["run"] == BUILD}
+    last = next((t["step"] for t in reversed(job.data["times"]) if t["ok"] and t["step"] in {needed, *builds}), None)
+    return str(at if last == needed else needed)
+
+
 def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) -> None:
     # 落ちたプロセスが残したマージの待ち（`order` の `waiting`）は消す。残ると、固まっても止まりと見分けられない
     job.save(
@@ -819,11 +843,11 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         relaunch=None,
         waiting=None,
         **_resume_fields(job),
-        step=job.data.get("step") or workflow["steps"][0]["id"],
+        step=_first_step(job, workflow),
     )
     drop_kept(job)  # 止まっている間に、人が作業場所を変えたかもしれない
     queue_slot.forget_stale(job.folder, job.number)
-    used = {"repair": 0, CONFLICT: 0}  # 直した回数と、衝突を解いた回数
+    used = dict.fromkeys(REPAIR_KINDS, 0)
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
     launched = step_settings.opened(job.main)  # 直す回数の上限は起動のときの設定で決める（#6247）
     workflow = step_settings.with_counts(workflow, launched)
@@ -868,20 +892,20 @@ def _repair(
 ) -> None:
     """失敗した工程 `step` を直す工程で直し、記録の工程を直した後の工程にする。直せない・上限なら失敗を上げる。
 
-    `used` は直した回数と衝突を解いた回数で、ここで数える。
+    `used` は直す工程のキー（`REPAIR_KINDS`）ごとの回数で、ここで数える。
     直す工程の AI が CI の再実行で直る失敗と返したら（記録の `ci_rerun`）、落ちたジョブを再実行し、失敗した工程からやり直す（#6362）。"""
-    kind = CONFLICT if isinstance(failed, Conflict) and CONFLICT in step else "repair"
+    kind = next((k for k, sort in ((CONFLICT, Conflict), (DOCS_REPAIR, DocsFailed)) if isinstance(failed, sort) and k in step), "repair")
     _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
     if failed.log is None or kind not in step:
         raise failed
-    limit = workflow["conflicts" if kind == CONFLICT else "repairs"]
+    limit = workflow[f"{kind}s"]
     if used[kind] >= limit:
         if kind == "repair":
             job.save(**{ab_decide.CAPPED: True})  # 群を途中でやめる条件が数える（#6567）
         raise Failed(f"{used[kind]} 回直しても通らない: {failed.reason}") from failed
     _move_slot(job, workflow["repair"][step[kind]]["run"])  # 待つ間に止めた直しを、直した回数に数えない
     used[kind] += 1
-    job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs）と解いた衝突の回数（conflicts）
+    job.save(**{f"{kind}s": job.data[f"{kind}s"] + 1})  # 直した回数（repairs・docs_repairs）と解いた衝突の回数（conflicts）
     repair = step_settings.with_step(step[kind], workflow["repair"][step[kind]], step_settings.opened(job.main))
     job.say(f"{failed.reason} → {repair['label']}（{used[kind]}/{limit} 回目）")
     log = failed.log
