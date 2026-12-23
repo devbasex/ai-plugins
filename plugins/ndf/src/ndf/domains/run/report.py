@@ -554,6 +554,11 @@ def medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def delivery_wait_median(items: Sequence[Mapping[str, Any]]) -> Optional[float]:
+    """マージまで終わった Issue の、CI とデプロイの待ちと merge queue を合わせた時間の中央値。無ければ None。"""
+    return _rounded(statistics.median, [i["breakdown"][CI] + i["breakdown"][QUEUE] for i in items if i["lead_seconds"] is not None])
+
+
 def resume_medians(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """止まりから再開までの回数と時間の中央値。マージまで通っていない Issue の分も数える。"""
     waits = [s for i in items for s in i["resume_seconds"]]

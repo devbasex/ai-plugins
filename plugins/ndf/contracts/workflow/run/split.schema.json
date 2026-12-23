@@ -5,23 +5,32 @@
   "description": "ndf run の分ける工程（着手の前と、実装の後に目安を大きく超えたとき）で、AI が返す見積もりと分け方。分けるかはワークフローが、files のうち生成物と文書を除いた数と設定の run.split_files の目安で決める",
   "type": "object",
   "additionalProperties": false,
-  "required": ["files", "scope", "rest", "keep"],
+  "required": ["files", "mechanical", "scope", "scope_files", "rest", "why", "keep"],
   "properties": {
     "files": {"type": "array", "items": {"type": "string"}, "description": "変える（見込みの）ファイル（リポジトリの根からのパス）"},
+    "mechanical": {"type": "boolean", "description": "変更の全体が、振る舞いを変えない機械的な変更（言い換え・名前の変更・書式の統一）か。真なら、ファイルの数によらず分けない"},
     "scope": {"type": ["string", "null"], "description": "分けるとき、この Issue で作る最初の範囲（単独でマージできる形）。分けないなら null"},
+    "scope_files": {"type": "array", "items": {"type": "string"}, "description": "分けるとき、scope で変える見込みのファイル。分けないなら空"},
     "rest": {
       "type": "array",
-      "description": "分けるとき、この Issue の後に順に作る Issue（題と本文）。分けないなら空",
+      "description": "分けるとき、残りを作る Issue（作る順）。分けないなら空",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "body"],
+        "required": ["title", "body", "files", "needs"],
         "properties": {
           "title": {"type": "string", "minLength": 1},
-          "body": {"type": "string", "minLength": 1, "description": "受け入れ条件（`## 期待する結果` の箇条書き）を含む本文"}
+          "body": {"type": "string", "minLength": 1, "description": "受け入れ条件（`## 期待する結果` の箇条書き）を含む本文"},
+          "files": {"type": "array", "items": {"type": "string"}, "description": "この範囲で変える見込みのファイル。先の範囲と重なれば、先の範囲のマージを待つ"},
+          "needs": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "description": "先にマージされていないと作れない範囲の番号（scope が 1、rest の先頭が 2。自分より前だけ）。無ければ空"
+          }
         }
       }
     },
-    "keep": {"type": ["string", "null"], "description": "目安を超えても分けない理由（機械的な一括の置き換えなど、分けると意味を失う変更）。分けるか、目安に収まるなら null"}
+    "why": {"type": ["string", "null"], "description": "分ける理由（待ちが増えても分ける方が良い理由）。1 列にしか流せない分け方で null なら、分けずに 1 つの PR にする。分けないなら null"},
+    "keep": {"type": ["string", "null"], "description": "機械的な変更のほかで、目安を超えても分けない理由（分けると意味を失う変更など）。分けるか、目安に収まるなら null"}
   }
 }
