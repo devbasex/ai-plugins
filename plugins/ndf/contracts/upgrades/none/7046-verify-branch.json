@@ -1,0 +1,7 @@
+{
+  "since": "12.7.1",
+  "reason": "検証ブランチ（branches.verify）ごとに、ベースブランチの先頭をマージするか（include_base）・マージする主体（merge_actor）・デプロイの結果を読むコマンド（deploy の object の形）を書けるようにした。どれも書かなければ今の動きのままなので、今の設定は直さなくてよい",
+  "keys": {
+    "project.branch_strategy": "7da79ef07245"
+  }
+}
