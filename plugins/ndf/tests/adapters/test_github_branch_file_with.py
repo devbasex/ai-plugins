@@ -89,13 +89,11 @@ VARS = {"owner": "o", "name": "r", "ref": "refs/heads/main", "path": PATH}
 ALIAS_VARS = {"owner": "o", "name": "r"}
 
 
-def test_without_selections_sends_the_same_query_as_branch_file():
+def test_without_selections_sends_only_the_query_of_the_file():
     wire = Wire([_first()])
     got = _hub(wire).branch_file_with("main", PATH, {})
     assert got == (FileAt(REPO, "{}", "c1", TIP), {}, [])
-    plain = Wire([_first()])
-    _hub(plain).branch_file("main", PATH)
-    assert wire.seen == plain.seen == [(_flat(github_pulls.BRANCH_FILE), VARS)]
+    assert wire.seen == [(_flat(github_pulls.BRANCH_FILE), VARS)]
     assert wire.seen[0][0] == _first_query("")
 
 
@@ -210,9 +208,9 @@ def test_5133_branch_file_reads_the_setting_and_the_tip_from_the_same_branch_com
     """設定の本文と HEAD は、`refs/heads/` 付きのブランチの同じ `target` の下から読む（同名のタグに取り違えず、別々のコミットに分かれない）。
     ブランチが無ければ HEAD も本文も None、ファイルが無ければ HEAD だけを返す（#5133）。"""
     wire = Wire([_first()])
-    assert _hub(wire).branch_file("main", PATH) == FileAt(REPO, "{}", "c1", TIP)
+    assert _hub(wire).branch_file_with("main", PATH, {})[0] == FileAt(REPO, "{}", "c1", TIP)
     assert "object(expression" not in wire.seen[0][0] and wire.seen[0][1]["ref"] == "refs/heads/main"
     no_branch = {"viewer": VIEWER, "repository": {"nameWithOwner": REPO, "config": None}}
-    assert _hub(Wire([no_branch])).branch_file("main", PATH) == FileAt(REPO, None, None, None)
+    assert _hub(Wire([no_branch])).branch_file_with("main", PATH, {})[0] == FileAt(REPO, None, None, None)
     no_file = {"viewer": VIEWER, "repository": {"nameWithOwner": REPO, "config": _at_tip(None)}}
-    assert _hub(Wire([no_file])).branch_file("main", PATH) == FileAt(REPO, None, None, TIP)
+    assert _hub(Wire([no_file])).branch_file_with("main", PATH, {})[0] == FileAt(REPO, None, None, TIP)

@@ -763,19 +763,16 @@ class GitHub:
             resp = self.api.request("GET", path)
         return bytes(resp.content)
 
-    def branch_file(self, base: str, path: str) -> FileAt:
-        """ブランチ `base` のファイル `path` の本文と blob の oid を、応答のリポジトリ名と合わせて 1 回の GraphQL で読む（#4409 の決定 3）。
-
-        同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
-        （読めなかった結果を同じ実行の中で読み直さない）。"""
-        return self.branch_file_with(base, path, {})[0]
-
     def branch_file_with(
         self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = (), every_error: bool = False
     ) -> tuple[FileAt, dict[str, Any], list[Unread]]:
-        """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
+        """ブランチ `base` のファイル `path` の本文と blob の oid を、応答のリポジトリ名と合わせて 1 回の GraphQL で読み（#4409 の決定 3）、
+        `repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
 
-        返すのは `branch_file` の値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
+        同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
+        （読めなかった結果を同じ実行の中で読み直さない）。
+
+        返すのはファイルの値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
         選択の `Unread` である。1 回の要求に載せる件数の上限（`github.graphql-batch`）には設定も 1 件と数え、最初の要求は設定と
         選択を上限−1 件まで載せる。最初の要求の失敗は `GitHubError` を送出する（設定を読めない）。残りの選択は `aliased_partial`
         で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。"""
@@ -806,7 +803,7 @@ class GitHub:
         self._viewer.append(Viewer(login if isinstance(login, str) else "", account_id_of(node)))
 
     def viewer(self) -> Viewer:
-        """この token の利用者（1 回だけ読む。`branch_file` が読んでいれば、空だったときも要求を送らない）。
+        """この token の利用者（1 回だけ読む。`branch_file_with` が読んでいれば、空だったときも要求を送らない）。
 
         GraphQL の `viewer` で読むので、GitHub App のインストールトークンと Actions の `GITHUB_TOKEN` ではボットを返す。
         読めなければアカウント ID が 0（呼び手は証跡を数えも書きもしない）。届かない・上限は投げ直す。"""

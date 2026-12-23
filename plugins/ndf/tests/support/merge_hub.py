@@ -185,17 +185,14 @@ class MergeHub:
         self.calls.append("pull")
         return self.pulls_of[number]
 
-    def branch_file(self, base: str, path: str) -> FileAt:
-        self.calls.append("branch_file")
-        text, oid = self.files.get(base, (None, None))
-        return FileAt(self.file_repo or self.repo, text, oid, self.config_tip)
-
     def branch_file_with(
         self, base: str, path: str, selections: dict[str, str], tolerate: Any = (), every_error: bool = False
     ) -> tuple[FileAt, dict[str, Any], list[Any]]:
-        """`branch_file` と同じ値に、選択ごとの応答と、失敗した後続の要求の空の並びを添える。PR の状態（`pullRequest(number)`）と
+        """ブランチのファイルの値に、選択ごとの応答と、失敗した後続の要求の空の並びを添える。PR の状態（`pullRequest(number)`）と
         HEAD の設定（`object(expression)`）だけに応じ、ほかの選択は None（読めない）にする。"""
-        found = self.branch_file(base, path)
+        self.calls.append("branch_file")
+        text, oid = self.files.get(base, (None, None))
+        found = FileAt(self.file_repo or self.repo, text, oid, self.config_tip)
         out: dict[str, Any] = {}
         for key, sel in selections.items():
             number = re.search(r"pullRequest\(number: (\d+)\)", sel)

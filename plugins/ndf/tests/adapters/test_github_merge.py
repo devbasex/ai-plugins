@@ -251,7 +251,7 @@ def _the_dequeue_after_enqueue_uses_the_queue_state_id():
 
 def _branch_file_reads_text_and_oid_with_the_repository_name():
     wire = Wire()
-    got = _hub(wire).branch_file("main", PATH)
+    got = _hub(wire).branch_file_with("main", PATH, {})[0]
     assert got == FileAt(REPO, "{}", "c1", "t" * 40)
     assert wire.seen == [("GRAPHQL", "file")]
 
@@ -268,7 +268,7 @@ def _viewer_after_branch_file_sends_no_request(viewer, want):
     """r1-7・r2-5: マージ先の設定の読み取りが同じ要求で利用者を読むので、空だったときも利用者の読み取りの要求を増やさない。"""
     wire = Wire(viewer=viewer)
     hub = _hub(wire)
-    hub.branch_file("main", PATH)
+    hub.branch_file_with("main", PATH, {})
     assert hub.viewer() == want
     assert wire.seen == [("GRAPHQL", "file")]
 
