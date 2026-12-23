@@ -1,10 +1,11 @@
-"""`ndf run` の AI の回答の `blocked`（#6339・#6757）: 空白だけか、理由の値を持たない JSON の文字列なら進められたと扱い、理由があれば今までどおり止まる。
+"""`ndf run` の AI の回答の `blocked`（#6339・#6757・#7067）: 空白だけか、理由の値を持たない JSON の文字列か、値の無いことを表す語だけなら進められたと扱い、理由があれば今までどおり止まる。
 
 AI の起動（`call_ai`）は回答を返すだけの偽に差し替え、実の claude を使わない。
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -35,6 +36,25 @@ def test_blocked_が理由の値を持たない_JSON_なら進められないと
 ) -> None:
     got = _ask(tmp_path, monkeypatch, blocked)
     assert (got.summary, got.title) == ("s", "t")
+
+
+@pytest.mark.parametrize(
+    "blocked",
+    ["{{null}}", "{null}", "<null>", "[none]", '"null"', "`None`", "「null」", "__NULL__", "\n{{ null }}\n", "none", "nil", "<undefined>"],
+)
+def test_blocked_が値の無いことを表す語を記号で囲んだだけなら進められないと扱わない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    got = _ask(tmp_path, monkeypatch, blocked)
+    assert (got.summary, got.title) == ("s", "t")
+
+
+@pytest.mark.parametrize(
+    "blocked", ["API が null を返すので進められない", "null が返る", "{{null}} が返る", "値が <null>", "nullable", "null none", "{{token}}"]
+)
+def test_理由の文に値の無いことを表す語があっても止まり_理由が残る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str) -> None:
+    with pytest.raises(Failed, match=re.escape(blocked)):
+        _ask(tmp_path, monkeypatch, blocked)
 
 
 @pytest.mark.parametrize(
