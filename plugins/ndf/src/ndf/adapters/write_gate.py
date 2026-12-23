@@ -66,7 +66,6 @@ CONTENT_MINUTE = "github.content-window.minute"
 CONTENT_HOUR = "github.content-window.hour"
 WINDOWS = (CONTENT_MINUTE, CONTENT_HOUR)
 SEND_LOCK = "github.write-send-lock"
-PR_LOCK = "github.pr-publish-lock"
 # 記録のロックを待つ上限の方針
 RECORD_LOCK = "github.write-record-lock"
 # 記録を最後に書いた時刻が今よりこの秒を越えて先なら、壁時計が戻ったとみなす
@@ -77,7 +76,6 @@ SHARED_TMP = Path("/tmp")
 # 非同期の経路で送信のロックを持つ手順と取り消しの後始末を進める専用のスレッド。送信のロックを待たないので、ここが埋まって止まることはない
 _FINISHER = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ndf-write-gate-finish")
 SEND_LOCK_FILE = "write-gate.send.lock"
-PR_LOCK_DIR = "pr"
 RECORD_VERSION = 2
 # 前の形。`next`・`sent_next`・`blocked_until`・`written_at` を引き継ぎ、内容を作る書き込みの時刻の一覧を空として読む
 OLD_VERSION = 1
@@ -499,17 +497,6 @@ def gate_of(throttler: BaseThrottler) -> Optional[WriteGate]:
     if isinstance(throttler, WriteGate):
         return throttler
     return throttler.gate if isinstance(throttler, Within) else None
-
-
-def pr_lock(repo: str, pr: int) -> FileLock:
-    """同じ PR の公開のロック。取るたびに別のインスタンスを作り、待つ上限は `github.pr-publish-lock` の秒。
-
-    GitHub はリポジトリ名の大文字と小文字を区別しないので、小文字にそろえてからファイル名にする。
-    """
-    name = f"{repo.lower().replace('/', '__')}__{pr}.lock"
-    held = slot_pool.lock(gate_path().parent / PR_LOCK_DIR / name)
-    held.timeout = limits.value(PR_LOCK, "lock")
-    return held
 
 
 class WriteGate(BaseThrottler):
