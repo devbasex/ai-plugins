@@ -58,7 +58,7 @@ def test_covers_で受け持つテストのファイルは章に残る(repo: Pat
     assert _match(repo, ["test/a.ts"], ["test/**"]).owned == {"docs/app/detail/one.md": ["test/a.ts"]}
 
 
-def test_2_本の章が受け持つファイルと_受け持ちの無いコードを分け_文書の置き場の変更は数えない(repo: Path) -> None:
+def test_2_本の章が受け持つファイルと_受け持ちの無いコードを分け_文書の保存先の変更は数えない(repo: Path) -> None:
     # 現状固定（#7110）: 構造を直す前の出力をそのまま期待値にした
     (repo / "docs/web/detail").mkdir(parents=True)
     (repo / "docs/web/detail/two.md").write_text('---\ncovers: ["src/a.ts", "lib/**"]\n---\n# two\n')
