@@ -309,7 +309,7 @@ LOST = "lost"
 NEWER_VERSION = "newer_version"
 
 
-def _alive(data: Mapping[str, Any]) -> bool:
+def owner_alive(data: Mapping[str, Any]) -> bool:
     """記録を進めていたプロセスが動いているか。開始時刻も同じかで、pid の使い回しと区別する。生存を確かめられない記録は動いているとみなす。
     番号の無い記録は前のバージョンのもので、落ちたとみなす。記録はリポジトリの中にあり、別のホストの記録は作り直す前のコンテナのもの
     なので落ちたとみなす（そのホストの pid をこのホストで確かめない。#6151）。"""
@@ -319,7 +319,7 @@ def _alive(data: Mapping[str, Any]) -> bool:
 
 
 def owner_confirmed(data: Mapping[str, Any]) -> bool:
-    """記録を進めていたプロセスが、このホストで動いていると確かめられるか。確かめられない記録は偽（`_alive` と違い、動いているとみなさない）。"""
+    """記録を進めていたプロセスが、このホストで動いていると確かめられるか。確かめられない記録は偽（`owner_alive` と違い、動いているとみなさない）。"""
     here = "pid" in data and data.get("host") == socket.gethostname()
     return here and process_start.still_running(data["pid"], data.get("pid_start")) is True
 
@@ -327,7 +327,7 @@ def owner_confirmed(data: Mapping[str, Any]) -> bool:
 def busy_elsewhere(data: Mapping[str, Any]) -> bool:
     """記録が進行中で、進めているのがこのプロセスでない動いているプロセスか（同じ Issue を 2 つのプロセスで進めない。#5855）。"""
     mine = data.get("pid") == os.getpid() and data.get("host") == socket.gethostname()
-    return data.get("status") == flow.RUNNING and not mine and _alive(data)
+    return data.get("status") == flow.RUNNING and not mine and owner_alive(data)
 
 
 def branch_in_use(folder: Path, branch: str) -> bool:
@@ -338,14 +338,14 @@ def branch_in_use(folder: Path, branch: str) -> bool:
     data = record.read(folder, int(found[1])) if found else None
     if data is None:
         return False
-    return detach.relaunching(data) is not None or (data.get("status") == flow.RUNNING and _alive(data))
+    return detach.relaunching(data) is not None or (data.get("status") == flow.RUNNING and owner_alive(data))
 
 
 def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     """1 つの Issue の進み具合。状態の語は `ndf run` の結果の items の `result` と同じで、落ちたプロセスの記録は `lost`。
     最後に変わった時刻は記録の `updated_at`（記録を変えるたびに書く）。"""
     state = flow.issue_result(data)
-    if state == flow.RUNNING and not _alive(data):
+    if state == flow.RUNNING and not owner_alive(data):
         state = LOST
     out = {
         "kind": "issue",
@@ -435,7 +435,7 @@ def progress_rows(
         if with_steps:
             got["step_progress"] = step_progress.step_rows(data, got["result"])
             got["talks"] = talks.rows(talks.calls_of(data), retention.closed_at(data))  # 会話の対応（#6564・#6565）
-    waiting = {n: note for n, note in queued.read(folder, numbers).items() if _alive(note)}
+    waiting = {n: note for n, note in queued.read(folder, numbers).items() if owner_alive(note)}
     for number, place in queued.positions(waiting).items():
         rows[number] = _queued_row(rows.get(number), number, place, waiting[number])
     for number, note in notes.items():

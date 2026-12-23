@@ -31,6 +31,7 @@ Issue を 1 件だけ指すと、工程ごとの経過（状態・始まり・�
 止まりの記録（`stops`。ログインが無い・利用上限・端末の入力待ち・起動し直しの上限）のある Issue には、種類の値つきで `stop` に添える。
 Issue の記録が無い（始める前に止まった）Issue も、止まりの記録があれば `stopped` の行で出す（#5875）。
 同時に流す数のスロットが空かずにまだ始めていない Issue は、待機の記録（`queued`）から `queued` の行で並び順（`position`）付きで出す（#6343）。
+Issue の番号を省けば、版上げ（`--release`）の行も、ステップ・PR・始めた時刻を付けて出す（`release_progress`。#7043）。
 `--detach` は、打つごとに専用の tmux のサーバーを起動し、その中のシェルの繰り返しで同じ引数の `ndf run` を動かして、すぐに戻る（`detach`）。
 承認の回答（`--approve`・`--reject`）は最初の 1 回だけに付け、起動し直しには付けない（次の承認を人が読まずに通さない。#5876）。
 別のプロセスが進めている Issue（記録が進行中で、進めていたプロセスが動いている）は進めず、止まりとして返す。
@@ -83,6 +84,7 @@ from ndf.domains.run import (
     outcome,
     quickfix,
     record,
+    release_progress,
     report,
     retention,
     reverts,
@@ -245,6 +247,9 @@ def _progress(numbers: list[int], main: Path) -> int:
             item["tmux"] = attached[int(item["name"][1:])].fields()
     metrics = {"status_version": report.STATUS_VERSION, "issues": len(items)}
     summary = f"{len(items)} 件の Issue の進み具合を出した"
+    if not numbers and (releases := release_progress.progress_items(folder)):  # 版上げは Issue を持たない（#7043）
+        items += releases
+        summary += "。版上げの進み具合もある"
     columns = (*report.STATUS_COLUMNS, report.STEP_COLUMN) if one else report.STATUS_COLUMNS
     return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=warnings), columns=columns)
 
