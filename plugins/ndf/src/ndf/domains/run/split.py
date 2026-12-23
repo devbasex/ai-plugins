@@ -188,7 +188,7 @@ def _divide(job: Job, built: bool) -> None:
     plan, size, most = found[PLAN], found["files"], found["limit"]
     rest, waits = plan["rest"], plan["waits"]
     count = len(rest) + 1
-    parts, refs = [], [tracker.ref(job.number)]
+    parts, numbers = [], [job.number]
     for at, (part, before) in enumerate(zip(rest, waits), start=2):
         text = (
             f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{count}）。"
@@ -197,9 +197,10 @@ def _divide(job: Job, built: bool) -> None:
         url = tracker.file(part["title"], text, found["since"])
         number = int(url.rstrip("/").rsplit("/", 1)[-1])
         if before:
-            tracker.wait_on(number, [f"after: {refs[n - 1]}" for n in before])
+            # 着手の条件は、どの管理先でも `#番号` を同じ管理先の番号として読む（PR に書く `tracker.ref` の形は読まない。#7086）
+            tracker.wait_on(number, [f"after: #{numbers[n - 1]}" for n in before])
         parts.append(url)
-        refs.append(tracker.ref(number))
+        numbers.append(number)
     why = [plan["why"]] if plan["why"] else []
     order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
     wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), count)}"

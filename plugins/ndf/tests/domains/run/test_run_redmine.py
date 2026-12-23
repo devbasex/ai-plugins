@@ -12,6 +12,7 @@ import pytest
 from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.adapters.github import Pull
+from ndf.domains.queue import start_waits
 from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, report, restart
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -20,6 +21,7 @@ from ndf.domains.worktree import sweep
 
 from .conftest import git
 from .test_run import Fake, drive
+from .test_run_split import _answer, _code
 
 URL = "https://redmine.example.test"
 REDMINE = {
@@ -113,6 +115,29 @@ def test_満たせなかった条件があれば_チケットを閉じず_着手
     assert not tracker.start_settled(7)  # 待ちのマーカーが付いている
     tracker.unlabel_waiting(7)
     assert tracker.start_settled(7)
+
+
+def test_分けた残りのチケットは_先のチケットを待つ条件を持ち_先が閉じると揃う(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    """#7086: 管理先の参照の形（`redmine#<番号>`）で書くと、着手の条件が読めずに人の作業待ちになる。"""
+    repo, _fake = redmine_repo
+    outside = RedmineFake(repo)
+    outside.split_answer = _answer(_code(26), rest=2)
+    data = drive(repo, outside)
+    first, second = (int(url.rsplit("/", 1)[1]) for url in data["split"]["parts"])
+    tracker = outside.tracker()
+
+    def unmet() -> dict[int, list[tuple[str, int]]]:
+        waits = start_waits.refreshed_waits(tracker.waiting_rows(), [])
+        refs = [(None, number) for number in (7, first)]
+        start_waits.mark_reads(waits, *tracker.condition_states(refs, []), "2026-12-23T00:00:00+00:00")
+        return {w["issue"]: [(c["kind"], c.get("number")) for c in start_waits.unmet_of(w)] for w in waits}
+
+    assert data["status"] == "done" and tracker.is_closed(7)
+    assert unmet() == {first: [], second: [("after", first)]}  # 7 は閉じ、1 つ目の残りはまだ開いている
+    tracker.close(first, "済んだ")
+    assert unmet() == {second: []}
 
 
 def test_承認の前にマージしないマーカーは_説明のマーカーか本文の求めで読む(redmine_repo: tuple[Path, fake_redmine.FakeRedmine]) -> None:
