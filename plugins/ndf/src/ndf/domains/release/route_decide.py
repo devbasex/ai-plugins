@@ -52,18 +52,3 @@ def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool:
     """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめの PR の対象（`bundle_pull_unsupported`）のときだけ真。
     ブランチ名だけでは決めない（対象外の設定でリリース記録を省く例外を効かせない）。"""
     return names_decide.is_bundle_branch(head_ref) and bundle_pull_unsupported(strategy) is None
-
-
-def unhandled_reason(strategy: Strategy, production: str, base_ref: str, head_ref: str) -> Optional[str]:
-    """CD の workflow が PR（マージ先 `base_ref`・head `head_ref`）を扱わない理由（`release-steps approval-check` と同じ規則）。
-    扱うなら None。`production` は本番ブランチ（workflow が渡す値）。
-
-    `trunk` ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）と、まとめの PR
-    （`is_bundle_pull`。#5119）だけである（#3672）。まとめの PR も承認の対象で、承認のコメントで CD が起動する設定では
-    まとめの PR も CD が入れる。"""
-    if base_ref != production:
-        return f"本番ブランチ {production} 宛てでない（{base_ref}）"
-    formats = names_decide.formats_of(strategy.section["release"])
-    if strategy.release_strategy == "trunk" and not formats.is_release_branch(head_ref) and not is_bundle_pull(strategy, head_ref):
-        return f"版上げの PR でもまとめの PR でもない（head {head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
-    return None

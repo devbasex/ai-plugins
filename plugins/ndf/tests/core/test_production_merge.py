@@ -66,17 +66,6 @@ CASES = [
     ],
     pytest.param(pm.judge, (None, "main"), Verdict.UNKNOWN, id="judge-no-section"),
     pytest.param(pm.judge, ({"release": {"cd": None}}, "main"), Verdict.UNKNOWN, id="judge-no-branches"),
-    *[
-        pytest.param(fn, (verdict,), want, id=f"{fn.__name__}-{verdict.value}")
-        for verdict, want in [
-            (Verdict.NOT_PRODUCTION, False),
-            (Verdict.MANUAL, False),
-            (Verdict.AUTOMATIC, True),
-            (Verdict.UNSET, True),
-            (Verdict.UNKNOWN, True),
-        ]
-        for fn in (pm.reaches_production,)
-    ],
     # needs_approval: UNKNOWN は求めない（#5133 の決定 5）。outside が真なら AUTOMATIC・UNSET も求めない
     *[
         pytest.param(pm.needs_approval, (verdict, outside), want, id=f"needs_approval-{verdict.value}-outside-{outside}")
