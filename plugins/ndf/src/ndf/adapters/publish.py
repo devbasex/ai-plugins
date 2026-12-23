@@ -381,15 +381,6 @@ class Publisher:
         if unread:
             self._seen.update({r.lower(): v for r, v in self.hub.visibilities(unread).items()})
 
-    def _read_with_target(self, texts: Sequence[str]) -> None:
-        """書き先の公開範囲をまだ読んでいなければ、本文の参照先と同じ 1 回の照会で読む。"""
-        if self._visibility is not None:
-            return
-        refs, _ = self._sort_refs(texts, False)
-        got = self.hub.visibilities({self.hub.repo, *(r for r in refs if r.lower() not in self._seen)})
-        self._visibility = got[self.hub.repo]
-        self._seen.update({r.lower(): v for r, v in got.items()})
-
     def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
         """書く本文（題と本文など）を検査した結果と、落とした所の種類ごとの件数の和。
 
@@ -447,25 +438,6 @@ class Publisher:
     def comment(self, number: int, body: str) -> Published:
         (safe,), dropped = self.guarded(body)
         made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues/{int(number)}/comments", {"body": safe})
-        made_id = made.get("id")
-        return Published(
-            int(number), str(made["html_url"]), dropped, made_id if isinstance(made_id, int) and not isinstance(made_id, bool) else 0
-        )
-
-    def comment_unchanged(
-        self, number: int, body: str, exposed_before: bool = False, steady: Optional[Steady] = None
-    ) -> Optional[Published]:
-        """検査しても変わらない本文だけをコメントで足す。伏せる所があれば何も書かずに None（本文のハッシュを別に持つ呼び手が、
-        持っているハッシュと違う本文を書かないため）。検査は 1 回だけ。
-
-        `exposed_before` は、呼び手が同じ書き先を公開（か読めない）と先に確かめていれば真にする。このときは書き先と参照先の公開範囲を
-        1 回の照会で読む。偽なら書き先を先に読み、非公開・内部の書き先では本文の参照先の名前を照会に含めない。"""
-        if exposed_before:
-            self._read_with_target([body])
-        (safe,), dropped = self.guarded(body, steady=steady)
-        if safe != body:
-            return None
-        made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues/{int(number)}/comments", {"body": body})
         made_id = made.get("id")
         return Published(
             int(number), str(made["html_url"]), dropped, made_id if isinstance(made_id, int) and not isinstance(made_id, bool) else 0
