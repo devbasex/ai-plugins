@@ -138,7 +138,8 @@
                   "url": {"type": "string", "description": "PR の URL"},
                   "head": {"type": "string", "description": "待ち始めたときの PR の先頭"},
                   "how": {"type": "string", "description": "何を待っているかの文"},
-                  "since": {"type": "string", "description": "PR の宛て先を変えた後のレビューの承認を待つときだけある。この時刻（UTC の ISO 8601）より後に出された承認だけを数える"}
+                  "since": {"type": "string", "description": "PR の宛て先を変えた後のレビューの承認を待つときだけある。この時刻（UTC の ISO 8601）より後に出された承認だけを数える"},
+                  "bots": {"type": "array", "items": {"type": "string"}, "description": "レビューの承認を待ち、設定（approval.bots）に bot があるときだけある。人のほかに承認を数える bot の login"}
                 }
               },
               "design": {"$ref": "../../schemas/approval-material.schema.json#/$defs/design"},

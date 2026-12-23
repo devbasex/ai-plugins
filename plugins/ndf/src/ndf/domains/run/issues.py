@@ -13,6 +13,7 @@ run・queue の各所はこのアダプターの口だけを呼び、GitHub の 
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
@@ -20,7 +21,7 @@ from typing import Any, Optional
 
 from ndf import identity
 from ndf.adapters import github, publish
-from ndf.adapters.github_pulls import issue_link
+from ndf.adapters.github_pulls import closing_keyword_issues, issue_link
 from ndf.core import issue_sections
 from ndf.domains.backlog import issues_gh
 from ndf.domains.run import approval_text, criteria_marks, lock, start_conditions
@@ -38,6 +39,14 @@ NO_COMMENTS = "（ndf run の決まり: この Issue のコメントは、書き
 ALREADY_TAKEN = "already been taken"
 # 名指しした Issue（リポジトリ。同じリポジトリなら None・番号）
 Ref = tuple[Optional[str], int]
+# 人の要望で待たせている Issue の待つ相手の読み取り（`hold_states`）の、閉じているか・始まっているかのキー
+CLOSED, STARTED = "closed", "started"
+_REFS = re.compile(r"^Refs\s+(\S*#([1-9][0-9]*))\s*$", re.MULTILINE)
+
+
+def referenced_numbers(body: str, ref: Callable[[int], str]) -> list[int]:
+    """PR の本文の `Refs <参照>` が指す番号（出た順・重複なし）。`ref` は管理先の参照の形（`Tracker.ref`）で、ほかの形の参照は数えない。"""
+    return list(dict.fromkeys(int(n) for shown, n in _REFS.findall(body) if shown == ref(int(n))))
 
 
 def facts_selection(number: int) -> str:
@@ -86,6 +95,33 @@ def condition_answer(data: Mapping[str, Any], refs: Sequence[Ref], queries: Sequ
             closed[ref] = found["issue"]["state"] == "CLOSED"
     counts = {q: int(data[f"s{i}"]["issueCount"]) for i, q in enumerate(queries) if data.get(f"s{i}") is not None}
     return closed, counts
+
+
+def hold_query(refs: Sequence[tuple[str, int]]) -> tuple[str, dict[str, Any]]:
+    """待つ相手の状態・ラベル・閉じる PR の数を 1 回で読む GraphQL と変数。"""
+    parts, params, values = [], [], {}
+    for i, (owner_name, number) in enumerate(refs):
+        owner, name = owner_name.split("/", 1)
+        params += [f"$o{i}: String!", f"$n{i}: String!", f"$i{i}: Int!"]
+        values.update({f"o{i}": owner, f"n{i}": name, f"i{i}": number})
+        issue = "issue(number: $i{0}) {{ state labels(first: 50) {{ nodes {{ name }} }} closedByPullRequestsReferences(first: 1, includeClosedPrs: true) {{ totalCount }} }}"
+        parts.append(f"h{i}: repository(owner: $o{i}, name: $n{i}) {{ {issue.format(i)} }}")
+    return f"query({', '.join(params)}) {{ {' '.join(parts)} }}", values
+
+
+def hold_answer(data: Mapping[str, Any], refs: Sequence[tuple[str, int]], running_label: str) -> dict[tuple[str, int], dict[str, bool]]:
+    """`hold_query` の応答から、相手 → 閉じているか・始まっているか。読めなかった相手（権限が無い・無い番号）は入らない。"""
+    out: dict[tuple[str, int], dict[str, bool]] = {}
+    for i, ref in enumerate(refs):
+        got = data.get(f"h{i}")
+        if got is None or got.get("issue") is None:
+            continue
+        found = got["issue"]
+        closed = found["state"] == "CLOSED"
+        running = any(label["name"].startswith(running_label) for label in found["labels"]["nodes"])
+        pulled = found["closedByPullRequestsReferences"]["totalCount"] > 0
+        out[ref] = {CLOSED: closed, STARTED: closed or running or pulled}
+    return out
 
 
 def _already_blocked(exc: github.GitHubError) -> bool:
@@ -164,6 +200,10 @@ class GitHubIssues:
         line = approval_text.asking_line(raw["body"], number)
         return None if line is None else f"本文の文「{line}」"
 
+    def closing_numbers(self, body: str) -> list[int]:
+        """PR の本文 `body` が、マージで閉じるとする Issue の番号（closing keywords）。"""
+        return closing_keyword_issues(body, self.repo)
+
     # --- 書き込み ---
 
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
@@ -205,6 +245,10 @@ class GitHubIssues:
     def close(self, number: int, note: str) -> None:
         """Issue を閉じる。`note` は書かない（マージした PR の `Closes` が Issue のタイムラインに残る）。"""
         self.hub.close_issue(number)
+
+    def close_with_note(self, number: int, note: str) -> None:
+        """`note` をコメントに書いてから Issue を完了として閉じる（閉じる理由が PR に残らないとき）。"""
+        issues_gh.close_with_comment(self.hub, number, note)
 
     def reopen(self, number: int) -> bool:
         """Issue が閉じていれば開き直す。開き直したか（#6094）。"""
@@ -272,6 +316,20 @@ class GitHubIssues:
         query = {"state": "open", "labels": start_conditions.LABEL, "per_page": 100}
         return self.hub.pages(f"/repos/{self.hub.repo}/issues", query)
 
+    def labeled_rows(self, name: str) -> list[dict[str, Any]]:
+        """ラベル `name` の付いた Issue（開いたものも閉じたものも。PR を除く REST の行）。"""
+        rows = self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "labels": name})
+        return [r for r in rows if "pull_request" not in r]
+
+    def rows_of(self, numbers: Sequence[int]) -> dict[int, dict[str, Any]]:
+        """番号 → Issue の番号・状態・本文・ラベル（REST の行と同じキー）。読めない番号は入らない。"""
+        nodes = self.hub.nodes(numbers, "issue", "number state body labels(first: 50) { nodes { name } }") if numbers else {}
+        return {
+            n: {"number": n, "state": found["state"].lower(), "body": found["body"], "labels": found["labels"]["nodes"]}
+            for n, found in nodes.items()
+            if found
+        }
+
     def search(self, query: str) -> list[dict[str, Any]]:
         """GitHub の Issue と PR の検索 `query` に合うもの（先頭の 100 件）。"""
         return list(self.hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"])
@@ -284,6 +342,11 @@ class GitHubIssues:
         """名指しした Issue が閉じたかと、検索の件数を 1 回の GraphQL で読む。"""
         query, variables = condition_query(refs, queries, self.hub.repo)
         return condition_answer(self.hub.graphql(query, variables), refs, queries)
+
+    def hold_states(self, refs: Sequence[tuple[str, int]]) -> dict[tuple[str, int], dict[str, bool]]:
+        """人の要望で待つ相手（別のリポジトリも可）が、閉じているか・始まっているか（1 回の GraphQL。#6628）。"""
+        query, variables = hold_query(refs)
+        return hold_answer(self.hub.graphql(query, variables), refs, lock.LABEL)
 
     def issue_facts(self, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """Issue ごとの題と、開いた blocked by の相手（リポジトリと番号）。読めない番号は入らない。"""

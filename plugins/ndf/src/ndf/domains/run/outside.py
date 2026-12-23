@@ -413,9 +413,10 @@ class Outside:
             self._await_checks(hub, pull, checks, seconds)
         return hub.pull(pr).merged
 
-    def reviewed(self, pr: int, head: str, since: Optional[str] = None) -> bool:
-        """PR の先頭 `head` が GitHub のレビューで承認されているか。`since` があれば、その時刻より後の承認だけを数える。"""
-        return on_github.head_reviewed(self._hub(), pr, head, since)
+    def reviewed(self, pr: int, head: str, since: Optional[str] = None, bots: Sequence[str] = ()) -> bool:
+        """PR の先頭 `head` が GitHub のレビューで承認されているか。`since` があれば、その時刻より後の承認だけを数える。
+        `bots` は、人のほかに承認を数える bot の login。"""
+        return on_github.head_reviewed(self._hub(), pr, head, since, bots)
 
     def _ready(self, hub: github.GitHub, pr: int, head: str, seconds: float, interval: float) -> Optional[github.Pull]:
         """先頭が `head` になった PR。マージ済みなら None。

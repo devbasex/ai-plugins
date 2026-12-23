@@ -448,7 +448,7 @@
             },
             "verify": {
               "type": "array",
-              "description": "検証ブランチ（#5784）。ndf run はモードの工程の定義の verify の工程で、作業ブランチのコミットを cherry-pick した PR をそれぞれへ出してマージし、deploy の workflow がそのマージのコミットで通るまで待つ。deploy が無ければデプロイを待たない",
+              "description": "検証ブランチ（#5784）。ndf run はモードの工程の定義の verify の工程で、作業ブランチのコミットを cherry-pick した PR をそれぞれへ出してマージし、deploy の workflow か command がそのマージのコミットで通るまで待つ。deploy が無ければデプロイを待たない",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -461,9 +461,44 @@
                     "minLength": 1
                   },
                   "deploy": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "検証環境へデプロイする GitHub Actions の workflow のファイル名。検証ブランチへの push で起動する"
+                    "description": "検証環境へのデプロイの結果の読み方。文字列は、検証ブランチへの push で起動する GitHub Actions の workflow のファイル名。object は、結果を読むコマンド（GitHub Actions 以外のデプロイ。#7046）",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "command"
+                        ],
+                        "properties": {
+                          "command": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "マージのコミットを取り出した作業場所で実行する。{revision} をそのコミットに置き換える。終了コードは 0 が成功・1 が失敗・75 が未完了（間を置いて実行し直す）で、release.deliveries[].result.command と同じ"
+                          },
+                          "timeout_seconds": {
+                            "$ref": "#/$defs/DeliveryTimeout"
+                          },
+                          "env": {
+                            "$ref": "#/$defs/DeliveryEnv"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "include_base": {
+                    "type": "boolean",
+                    "description": "検証ブランチへの PR に、ベースブランチ（base）の先頭をマージするか。マージは短命ブランチの中だけで行う。無ければマージしない（#7046）"
+                  },
+                  "merge_actor": {
+                    "enum": [
+                      "ndf",
+                      "human"
+                    ],
+                    "description": "この検証ブランチへの PR をマージする主体。無ければ merge.actor に従う（#7046）"
                   }
                 }
               }
@@ -755,6 +790,25 @@
                 "gate",
                 "review"
               ]
+            },
+            "bots": {
+              "type": "array",
+              "description": "via が review のとき、人のほかに承認を数える bot の login（例 github-actions[bot]）。先頭のコミットへの承認で、GitHub の reviewDecision が APPROVED のときだけ数える。PR の宛て先のブランチの設定から読む。無ければ bot の承認を数えない",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+\\[bot\\]$"
+              }
+            }
+          },
+          "dependentSchemas": {
+            "bots": {
+              "properties": {
+                "via": {
+                  "const": "review"
+                }
+              }
             }
           }
         },
@@ -1819,6 +1873,39 @@
       "title": "Delivery",
       "type": "object"
     },
+    "DeliveryEnv": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "title": "result.env の予約した名前",
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "not": {
+              "pattern": "^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_.*|NDF_.*)$"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "結果を読むコマンド（command）へ渡す環境変数の名前。PATH・HOME・LANG・LC_ALL・TZ・TMPDIR のほかはここに書いた名前だけを渡す。GitHub・git・NDF の操作に使う名前（not の pattern）は書けない（#4580）"
+    },
+    "DeliveryTimeout": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Timeout Seconds"
+    },
     "DeliveryResult": {
       "additionalProperties": false,
       "description": "CD の結果を読む手段（結果の読み方）。`workflow` と `command` の両方を書くと、読む側（lib/delivery.py）が読めない設定として止める。",
@@ -1848,37 +1935,10 @@
           "title": "Command"
         },
         "timeout_seconds": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Timeout Seconds"
+          "$ref": "#/$defs/DeliveryTimeout"
         },
         "env": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "title": "result.env の予約した名前",
-                "type": "string",
-                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-                "not": {
-                  "pattern": "^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_.*|NDF_.*)$"
-                }
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "結果を読むコマンド（command）へ渡す環境変数の名前。PATH・HOME・LANG・LC_ALL・TZ・TMPDIR のほかはここに書いた名前だけを渡す。GitHub・git・NDF の操作に使う名前（not の pattern）は書けない（#4580）"
+          "$ref": "#/$defs/DeliveryEnv"
         }
       },
       "title": "DeliveryResult",

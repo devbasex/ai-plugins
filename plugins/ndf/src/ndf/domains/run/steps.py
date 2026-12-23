@@ -389,6 +389,7 @@ def _close_line(job: Job) -> str:
 def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """ブランチ戦略の設定の検証ブランチ（`branches.verify`）ごとに、作業ブランチのコミットを cherry-pick した PR を出してマージし、デプロイを待つ。
 
+    検証ブランチごとに、ベースブランチをマージするか（`include_base`）・マージする主体（`merge_actor`）・デプロイの結果の読み方（`deploy`）を変えられる（#7046）。
     進みは記録の `verify`（検証ブランチ → `pr`・`merged`・`deploy`）に残し、もう一度実行すると終わった所を飛ばす。設定が無ければ何もしない。
     工程の途中で落ちた実行の回復では、落ちる前に書いた進みから続ける（マージ済みの PR を作り直さない。#6293）。"""
     strategy = destination.base_strategy(job)
@@ -403,7 +404,7 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         name = target["branch"]
         row = done.setdefault(name, {})
         if "pr" not in row:
-            row.update(_pick_onto(job, name))
+            row.update(_pick_onto(job, name, bool(target.get("include_base"))))
             row["pr"] = job.outside.create_pr(
                 row["branch"], name, _harmless(job, f"{job.data['title']}（{name}）"), _verify_body(job, name)
             )
@@ -411,47 +412,82 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             job.save(verify=done)
             job.say(f"{name} へ PR #{row['pr']} を出した")
         if not row.get("merged"):
-            try:
-                checks = job.outside.required_checks(name)
-                gate.land(job, step, row["pr"], row["head"], checks)
-            except Behind as behind:
-                raise Failed(f"{name} への PR #{row['pr']} が検証ブランチと衝突しているか遅れている（{behind}）") from behind
+            _land_verified(job, step, target, row)
             row["merged"] = True
             job.save(verify=done)
             with _SHARED:
                 Git(job.main).attempt("push", job.data["remote"], "--delete", row["branch"])  # GitHub がマージの後に消していれば失敗する
         if "deploy" not in row:
-            workflow = target.get("deploy")
-            row["deploy"] = job.outside.await_deploy(workflow, name, row["pr"], step["seconds"], step["interval"]) if workflow else None
+            row["deploy"] = _await_verified(job, step, name, row["pr"], target.get("deploy"))
             job.save(verify=done)
             job.say(f"{name} のデプロイ: {row['deploy'] or 'workflow の設定が無いので待たない'}")
 
 
-def _pick_onto(job: Job, target: str) -> dict[str, str]:
+def _land_verified(job: Job, step: Mapping[str, Any], target: Mapping[str, Any], row: dict[str, Any]) -> None:
+    """検証ブランチ `target` への PR をマージする。ベースブランチをマージする設定で、必須のチェックに落ちたか衝突したら、記録 `row` から
+    PR を外して、次の実行で最新のベースブランチをマージし直させる（同じ短命ブランチへ push するので、PR は同じものを使う。#7046）。"""
+    name, pr = target["branch"], row["pr"]
+    try:
+        gate.land(job, step, pr, row["head"], job.outside.required_checks(name), into=name)
+    except (Behind, Failed) as failed:
+        behind = isinstance(failed, Behind)
+        if target.get("include_base") and (behind or failed.log is not None):
+            del row["pr"]
+        if behind:
+            raise Failed(f"{name} への PR #{pr} が検証ブランチと衝突しているか遅れている（{failed}）") from failed
+        raise
+
+
+def _await_verified(job: Job, step: Mapping[str, Any], name: str, pr: int, how: Any) -> Optional[str]:
+    """検証ブランチ `name` のデプロイを設定の `deploy`（`how`）で待ち、通ったことを示す URL か文を返す。設定が無ければ None。"""
+    if how is None:
+        return None
+    if isinstance(how, str):
+        return job.outside.await_deploy(how, name, pr, step["seconds"], step["interval"])
+    return deploys.await_verified(job.outside.pull_reader(), Git(job.main), job.data["remote"], pr, name, how)
+
+
+def _pick_onto(job: Job, target: str, include_base: bool) -> dict[str, str]:
     """作業ブランチのコミット（マージを除く）を `target` の上へ移した短命ブランチを push し、ブランチ名と先頭を返す。
 
     移すのは `rebase --onto`（`<base>..HEAD` の cherry-pick と同じ）。作業ブランチへ検証ブランチをマージしない（起点を汚さないため）。
-    衝突したら取り消して止まる。"""
+    `include_base` なら、短命ブランチの中で `target` の先頭へベースブランチの先頭をマージし、その上へ移す（#7046）。
+    衝突したら短命ブランチを捨てて止まる。"""
     data = job.data
     remote, short = data["remote"], f"{data['branch']}-for-{target.replace('/', '-')}"
+    onto, where = f"{remote}/{target}", target
     head = Git(job.tree).rev_parse("HEAD")
     place, git = places.resolve("worktrees", job.main) / short, Git(job.main)
     with _SHARED:
         git.fetch_branch_or_raise(remote, target)
+        if include_base:
+            git.fetch_branch_or_raise(remote, data["base"])
         git.attempt("worktree", "remove", "--force", str(place))  # 前の実行が途中で落ちて残したもの
         git.run("worktree", "add", "--no-track", "-B", short, str(place), head)
     try:
         work = Git(place)
-        moved = work.attempt("rebase", "--onto", f"{remote}/{target}", f"{remote}/{data['base']}")
+        if include_base:
+            onto, where = _with_base(job, work, onto, target), f"{data['base']} をマージした {target}"
+        moved = work.attempt("rebase", "--onto", onto, f"{remote}/{data['base']}", short)
         if moved.returncode != 0:
             work.attempt("rebase", "--abort")
-            raise Failed(f"{target} の上へ作業ブランチのコミットを移すと衝突した: {(moved.stdout + moved.stderr).strip()[-2000:]}")
+            raise Failed(f"{where} の上へ作業ブランチのコミットを移すと衝突した: {(moved.stdout + moved.stderr).strip()[-2000:]}")
         work.run("push", "--force", remote, short)
         return {"branch": short, "head": work.rev_parse("HEAD")}
     finally:
         with _SHARED:
             git.attempt("worktree", "remove", "--force", str(place))
             git.attempt("branch", "-D", short)
+
+
+def _with_base(job: Job, work: Git, onto: str, target: str) -> str:
+    """短命ブランチの作業場所 `work` で、検証ブランチの先頭 `onto` へベースブランチをマージしたコミット。衝突したら `Failed`。"""
+    base = job.data["base"]
+    work.run("switch", "--quiet", "--detach", onto)
+    merged = work.attempt("merge", "-m", f"{target} へ {base} をマージする", f"{job.data['remote']}/{base}")
+    if merged.returncode != 0:
+        raise Failed(f"{target} へ {base} をマージすると衝突した: {(merged.stdout + merged.stderr).strip()[-2000:]}")
+    return work.rev_parse("HEAD")
 
 
 def _verify_body(job: Job, target: str) -> str:

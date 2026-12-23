@@ -29,8 +29,8 @@ _DECISION = (
     "query($owner: String!, $name: String!, $number: Int!) {"
     " repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewDecision } } }"
 )
-# GitHub の `reviewDecision`: 必須のレビューの承認が足りない・変更の要求が残っている
-_REQUIRED, _CHANGES = "REVIEW_REQUIRED", "CHANGES_REQUESTED"
+# GitHub の `reviewDecision`: 必須のレビューの承認が足りない・変更の要求が残っている・足りている
+_REQUIRED, _CHANGES, _APPROVED = "REVIEW_REQUIRED", "CHANGES_REQUESTED", "APPROVED"
 # 人ごとの最後の判定として数えるレビューの状態（コメントだけのレビューは判定に数えない）
 REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 
@@ -39,16 +39,17 @@ class ReviewMissing(Exception):
     """GitHub のレビューの承認が足りないので、PR をマージできない。コードの失敗ではないので、AI に直させず人を待つ。"""
 
 
-def wait_note(wait: str, repo: str, pr: int, head: str, since: Optional[str] = None) -> dict[str, Any]:
+def wait_note(wait: str, repo: str, pr: int, head: str, since: Optional[str] = None, bots: Sequence[str] = ()) -> dict[str, Any]:
     """承認の材料の `on_github` の値。`wait` は待つもの（`MERGE`・`REVIEW`）、`how` は人へ見せる文。
 
-    `since` は、その時刻より後の承認のレビューだけを数えるときにだけ持つ（`review_commit`）。"""
+    `since` は、その時刻より後の承認のレビューだけを数えるときにだけ、`bots` は、承認を数える bot があるときにだけ持つ（`head_reviewed`）。"""
     url = pull_url(repo, pr)
     note = {"wait": wait, "pr": pr, "url": url, "head": head, "how": _HOW[wait].format(url=url, head=head[:12])}
-    if since is None:
-        return note
-    how = f"{note['how']}。PR の宛て先を変えたので、{since} より後の承認だけを数える"
-    return {**note, "how": how, "since": since}
+    if bots:
+        note |= {"how": f"{note['how']}。設定した bot（{', '.join(bots)}）の承認も数える", "bots": list(bots)}
+    if since is not None:
+        note |= {"how": f"{note['how']}。PR の宛て先を変えたので、{since} より後の承認だけを数える", "since": since}
+    return note
 
 
 def _decision(hub: github.GitHub, pr: int) -> Optional[str]:
@@ -61,10 +62,10 @@ def _reviewed_since(review: dict[str, Any], since: Optional[str]) -> bool:
     return since is None or datetime.fromisoformat(text_of(review.get("submitted_at"))) > datetime.fromisoformat(since)
 
 
-def review_commit(hub: github.GitHub, number: int, since: Optional[str] = None) -> str | None:
-    """`approval.via: review` の承認: write 以上の権限を持つ人の最新の承認のレビューのコミット（無ければ None）。
+def _approvals(hub: github.GitHub, number: int, since: Optional[str]) -> dict[str, dict]:
+    """承認しているレビューの書き手（人か bot）の login → そのレビュー。権限は見ない。
 
-    人ごとに最後の判定（`REVIEW_VERDICTS`）だけを数え、承認の後に同じ人が変更要求していれば前の承認を使わない（GitHub の
+    書き手ごとに最後の判定（`REVIEW_VERDICTS`）だけを数え、承認の後に同じ書き手が変更要求していれば前の承認を使わない（GitHub の
     レビューの判定と同じ数え方）。`since` があれば、その時刻より後の承認だけを使う。前の宛て先への承認で、新しい宛て先へ
     マージしないためである（#7022）。"""
     last: dict[str, dict] = {}
@@ -72,23 +73,30 @@ def review_commit(hub: github.GitHub, number: int, since: Optional[str] = None) 
         if r.get("state") in REVIEW_VERDICTS:
             user = r.get("user")
             last[text_of(user.get("login")) if isinstance(user, dict) else ""] = r
-    got = [
-        r
+    return {
+        login: r
         for login, r in last.items()
-        if r.get("state") == "APPROVED"
-        and text_of(r.get("commit_id"))
-        and login
-        and _reviewed_since(r, since)
-        and hub.permission(login) in WRITE_PERMISSIONS
-    ]
-    if not got:
-        return None
-    return text_of(max(got, key=lambda r: text_of(r.get("submitted_at")))["commit_id"]).lower()
+        if r.get("state") == "APPROVED" and text_of(r.get("commit_id")) and login and _reviewed_since(r, since)
+    }
 
 
-def head_reviewed(hub: github.GitHub, pr: int, head: str, since: Optional[str] = None) -> bool:
-    """write 以上の権限を持つ人の最新の承認（`since` があれば、その時刻より後のもの）が先頭 `head` を指し、GitHub の求めるレビューも足りているか。"""
-    return review_commit(hub, pr, since) == head.lower() and _decision(hub, pr) not in (_REQUIRED, _CHANGES)
+def _commit(review: dict[str, Any]) -> str:
+    return text_of(review["commit_id"]).lower()
+
+
+def head_reviewed(hub: github.GitHub, pr: int, head: str, since: Optional[str] = None, bots: Sequence[str] = ()) -> bool:
+    """`approval.via: review` の承認が、PR の先頭 `head` にあるか（`since` があれば、その時刻より後の承認だけを数える）。
+
+    write 以上の権限を持つ人の最新の承認が `head` を指し、GitHub の求めるレビューも足りていれば真。
+    設定の bot（`bots`。`approval.bots`）の承認は、`head` を指し、GitHub の `reviewDecision` が `APPROVED` のときだけ数える。
+    bot は権限の照会が `none` を返すので、権限でなく設定で信用を決める（#7047）。"""
+    approvals = _approvals(hub, pr, since)
+    if any(login in bots and _commit(r) == head.lower() for login, r in approvals.items()) and _decision(hub, pr) == _APPROVED:
+        return True
+    people = [r for login, r in approvals.items() if login not in bots and hub.permission(login) in WRITE_PERMISSIONS]
+    if not people or _commit(max(people, key=lambda r: text_of(r.get("submitted_at")))) != head.lower():
+        return False
+    return _decision(hub, pr) not in (_REQUIRED, _CHANGES)
 
 
 def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:
@@ -96,7 +104,8 @@ def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:
     pull = hub.pull(note["pr"])
     if pull.merged or pull.state != "open":
         return True
-    return note["wait"] == REVIEW and head_reviewed(hub, pull.number, pull.head_sha, note.get("since"))
+    bots = note["bots"] if "bots" in note else ()
+    return note["wait"] == REVIEW and head_reviewed(hub, pull.number, pull.head_sha, note.get("since"), bots)
 
 
 def send_merge(

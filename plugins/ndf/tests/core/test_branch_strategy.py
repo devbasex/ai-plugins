@@ -86,6 +86,21 @@ def test_datetime_trunk_without_a_version_file_rejects_human_merge_and_review(ke
     assert "R13" in [f["rule"] for f in bs.validate(s)]
 
 
+@pytest.mark.parametrize(
+    "approval,ok",
+    [
+        ({"via": "review", "bots": ["github-actions[bot]"]}, True),
+        ({"via": "gate", "bots": ["github-actions[bot]"]}, False),
+        ({"via": "review", "bots": ["boss"]}, False),
+        ({"via": "review", "bots": []}, False),
+    ],
+)
+def test_7047_approval_bots_takes_only_bots_with_review(approval, ok):
+    declared = section("web-trunk")
+    declared["approval"] |= approval
+    assert (bs.validate(declared) == []) is ok
+
+
 def test_shape_failure_names_the_pointer():
     s = section("docs")
     s["merge"]["method"] = 3
@@ -279,3 +294,26 @@ def test_project_phase_reads_the_declared_value_or_none():
     assert bs.project_phase({}) is None
     assert bs.project_phase({"version": 1, "phase": "early"}) == "early"
     assert bs.project_phase({"version": 1, "phase": "x"}) is None
+
+
+@pytest.mark.parametrize(
+    ("row", "passes"),
+    [
+        (
+            {
+                "include_base": True,
+                "merge_actor": "ndf",
+                "deploy": {"command": "./s {revision}", "env": ["AWS_PROFILE"], "timeout_seconds": 9},
+            },
+            True,
+        ),
+        ({"deploy": "deploy-qa.yml"}, True),
+        ({"merge_actor": "bot"}, False),
+        ({"deploy": {"env": ["AWS_PROFILE"]}}, False),  # command が無い
+        ({"deploy": {"command": "./s", "env": ["GH_TOKEN"]}}, False),  # 本番の届け先と同じく予約した名前は渡せない
+    ],
+)
+def test_verify_branch_settings_shape(row, passes):
+    strategy = section("web-trunk")
+    strategy["branches"]["verify"] = [{"branch": "qa/epsilon", **row}]
+    assert (bs.validate(strategy) == []) is passes

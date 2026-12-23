@@ -85,7 +85,8 @@ class Strategy:
 
     @property
     def verify_branches(self) -> list[dict]:
-        """検証ブランチ（`branches.verify`。無ければ空。書き換えない）。1 件は `branch` と、あれば `deploy` の workflow。"""
+        """検証ブランチ（`branches.verify`。無ければ空。書き換えない）。1 件は `branch` と、あれば `deploy`（workflow の名前か、
+        結果を読む `command` の object）・`include_base`・`merge_actor`。"""
         branches = self.section["branches"]
         return branches["verify"] if "verify" in branches else []
 
@@ -116,6 +117,11 @@ class Strategy:
     def merge_actor(self) -> str:
         return self.section["merge"]["actor"]
 
+    def merge_actor_into(self, branch: str) -> str:
+        """`branch` への PR をマージする主体。検証ブランチの `merge_actor`、無ければ `merge.actor`（#7046）。"""
+        row = next((v for v in self.verify_branches if v["branch"] == branch), {})
+        return str(row["merge_actor"]) if "merge_actor" in row else self.merge_actor
+
     @property
     def merge_method(self) -> str:
         return self.section["merge"]["method"]
@@ -136,6 +142,12 @@ class Strategy:
     @property
     def approval_via(self) -> str:
         return self.section["approval"]["via"]
+
+    @property
+    def approval_bots(self) -> tuple[str, ...]:
+        """レビューの承認を数える bot の login（`approval.bots`。無ければ空で、bot の承認を数えない）。"""
+        approval = self.section["approval"]
+        return tuple(approval["bots"]) if "bots" in approval else ()
 
     @property
     def version_store(self) -> dict:

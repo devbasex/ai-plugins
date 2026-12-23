@@ -196,6 +196,11 @@ def closed_state(row: Mapping[str, Any]) -> str:
     return NOT_PLANNED if row["state_reason"] == NOT_PLANNED else COMPLETED
 
 
+def state_fields(state: str) -> dict[str, Optional[str]]:
+    """状態 `state`（`STATES` のどれか）を表す、REST の Issue の行の項目（`closed_state` の逆）。"""
+    return {"state": OPEN, "state_reason": None} if state == OPEN else {"state": "closed", "state_reason": state}
+
+
 def close_with_comment(gh: GitHub, n: int, body: str) -> None:
     """証拠をコメントに書いてから Issue を閉じる。"""
     gh.rest("POST", _issue_path(gh, n, "/comments"), {"body": body})

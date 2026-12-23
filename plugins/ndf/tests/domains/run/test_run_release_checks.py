@@ -9,6 +9,7 @@ from typing import Any
 
 from ndf.domains.queue import start_waits, verify_plan
 from ndf.domains.run import release_checks, remeasure, start_conditions
+from ndf.domains.run.issues import GitHubIssues
 
 WAITING = {"nodes": [{"name": start_conditions.LABEL}]}
 GATE = "is:pr is:merged head:release/v1.2.4"
@@ -69,7 +70,7 @@ def _summary(hub: Hub, version: str = "1.2.4") -> dict[str, Any]:
 
 def _gathered(hub: Hub) -> int | None:
     pulls = {5: "変更\n\nRefs #3\n", 6: "変更\n\nRefs #4\n", 7: "変更\n\nRefs #3\n"}
-    return release_checks.gather_into(hub, "1.2.4", GATE, pulls)
+    return release_checks.gather_into(GitHubIssues.of(hub), "1.2.4", GATE, pulls)
 
 
 def test_rows_of_the_included_issues_go_into_one_issue_grouped_by_environment() -> None:
@@ -112,12 +113,12 @@ def test_release_closes_the_original_issues_and_moves_the_previous_summary_rows(
     hub.add(50, f"{release_checks.MARK}\n{old}", (start_conditions.LABEL, release_checks.LABEL), "v1.2.3 の確認")
     hub.add(3, _conditions("- human: 画面を見る"))
     number = _gathered(hub)
-    assert release_checks.move_on_release(hub, "1.2.4") == number
+    assert release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4") == number
     assert hub.rows[3]["state"] == "closed" and f"#{number}" in hub.comments[3][0]
     assert hub.rows[50]["state"] == "closed" and f"#{number}" in hub.comments[50][0]
     rows = [c["text"] for c in start_conditions.read_conditions(_summary(hub)["body"])]
     assert rows[-1] == "human: 前のバージョンの確認（#1・PR #2）" and "check: screen: 済んだ（#1・PR #2）" not in rows
-    release_checks.move_on_release(hub, "1.2.4")  # もう一度実行しても閉じ直さず、行を重ねない
+    release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4")  # もう一度実行しても閉じ直さず、行を重ねない
     assert len(hub.comments[3]) == 1 and len(hub.comments[50]) == 1
     assert [c["text"] for c in start_conditions.read_conditions(_summary(hub)["body"])] == rows
 
@@ -128,24 +129,24 @@ def test_rows_of_the_previous_summary_are_not_moved_into_a_closed_summary() -> N
     hub.add(3, _conditions("- human: 画面を見る"))
     number = _gathered(hub)
     hub.rows[number]["state"] = "closed"
-    release_checks.move_on_release(hub, "1.2.4")
+    release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4")
     assert hub.rows[50]["state"] == "open" and 50 not in hub.comments
 
 
 def test_release_without_a_summary_changes_nothing() -> None:
     hub = Hub()
     hub.add(3, _conditions("- human: 画面を見る"))
-    assert release_checks.move_on_release(hub, "1.2.4") is None
+    assert release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4") is None
     assert hub.rows[3]["state"] == "open" and hub.comments == {}
 
 
 def test_approval_material_names_the_rows_left() -> None:
     hub = Hub()
-    assert release_checks.confirmations_note(hub, "1.2.4") == "v1.2.4 にまとめる確認は無い"
+    assert release_checks.confirmations_note(GitHubIssues.of(hub), "1.2.4") == "v1.2.4 にまとめる確認は無い"
     hub.add(3, _conditions("- human: 画面を見る", "- check: screen: 件数を見る"))
     hub.add(4, _conditions("- check: device: 起動する"))
     _gathered(hub)
-    note = release_checks.confirmations_note(hub, "1.2.4")
+    note = release_checks.confirmations_note(GitHubIssues.of(hub), "1.2.4")
     assert "残り 3 件（AI が確かめる 2 件・人の確認 1 件）" in note
     assert f"issues/{_summary(hub)['number']}" in note
 
@@ -179,12 +180,12 @@ def test_測り直しの行はまとめで日付を外し_リリースの日か�
     hub.add(3, _conditions(f"- {remeasure.dated(row, date(2020, 1, 1))}"))  # マージの日から数えた日付
     _gathered(hub)
     assert f"- {row}（#3・PR #5）" in _summary(hub)["body"]
-    release_checks.move_on_release(hub, "1.2.4")
+    release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4")
     released = _summary(hub)["body"]
     assert remeasure.undated(row) not in released and "2020-01-15" not in released
     rows = [c for c in start_conditions.read_conditions(released) if c["kind"] == start_conditions.CHECK]
     assert len(rows) == 1 and remeasure.undated(rows[0]["text"]) == f"{row}（#3・PR #5）" != rows[0]["text"]
-    release_checks.move_on_release(hub, "1.2.4")
+    release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4")
     assert _summary(hub)["body"] == released
 
 
@@ -196,6 +197,6 @@ def test_a_previous_summary_with_no_rows_left_is_closed_without_changing_the_new
     hub.add(3, _conditions("- human: 画面を見る"))
     number = _gathered(hub)
     before = _summary(hub)["body"]
-    assert release_checks.move_on_release(hub, "1.2.4") == number
+    assert release_checks.move_on_release(GitHubIssues.of(hub), "1.2.4") == number
     assert _summary(hub)["body"] == before
     assert hub.rows[50]["state"] == "closed" and hub.comments[50] == [f"残っていた確認は #{number}（v1.2.4 の確認）へ移した。"]

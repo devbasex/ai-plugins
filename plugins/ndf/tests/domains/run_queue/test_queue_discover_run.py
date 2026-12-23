@@ -417,8 +417,8 @@ def test_GitHub_の_Issue_を読めなければ調べる_AI_を呼ばずに止�
     got = run(tmp_path, outside, ["design"], by="plan")
     assert outside.looked == [] and outside.checked == [] and outside.filed == []  # 費用の掛かる AI を呼ばない
     body = got["metrics"]["discover"]
-    assert body["errors"] == ["GitHub の Issue を読めないので調べない（GitHubError: HTTP 401）"] and body["usd"] == 0
-    assert "止まった所: GitHub の Issue を読めない" in got["summary"]
+    assert body["errors"] == ["Issue を読めないので調べない（GitHubError: HTTP 401）"] and body["usd"] == 0
+    assert "止まった所: Issue を読めない" in got["summary"]
     saved = dr.read_discover_record(tmp_path)
     assert (saved["empty"], saved["turn"], saved["places"]) == (1, 0, {}) and saved["at"]  # 間隔は延び、観点の順と場所は進めない
 

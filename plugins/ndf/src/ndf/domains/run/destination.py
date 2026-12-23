@@ -178,16 +178,25 @@ def verify_targets(job: Job) -> list[str]:
     return [] if found is None else [t["branch"] for t in found.verify_branches]
 
 
-def merges_by_human(job: Job) -> bool:
-    """PR を人がマージする設定（`merge.actor` が `human`）か。設定が無ければ偽。"""
+def merges_by_human(job: Job, into: Optional[str] = None) -> bool:
+    """PR を人がマージする設定（`merge.actor` が `human`）か。設定が無ければ偽。
+    `into` は検証ブランチへの PR のマージ先で、その検証ブランチの `merge_actor` を先に見る（#7046）。"""
     found = base_strategy(job)
-    return found is not None and found.merge_actor == "human"
+    if found is None:
+        return False
+    return (found.merge_actor if into is None else found.merge_actor_into(into)) == "human"
 
 
 def reviewed_on_github(job: Job) -> bool:
     """承認を GitHub のレビューで取る設定（`approval.via` が `review`）か。設定が無ければ偽。"""
     found = base_strategy(job)
     return found is not None and found.approval_via == "review"
+
+
+def approval_bots(job: Job) -> tuple[str, ...]:
+    """レビューの承認を数える bot の login（`approval.bots`）。設定が無ければ空。"""
+    found = base_strategy(job)
+    return () if found is None else found.approval_bots
 
 
 def approved_at_release(job: Job) -> bool:
