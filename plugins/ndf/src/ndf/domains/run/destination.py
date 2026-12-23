@@ -190,6 +190,12 @@ def reviewed_on_github(job: Job) -> bool:
     return found is not None and found.approval_via == "review"
 
 
+def approval_bots(job: Job) -> tuple[str, ...]:
+    """レビューの承認を数える bot の login（`approval.bots`）。設定が無ければ空。"""
+    found = base_strategy(job)
+    return () if found is None else found.approval_bots
+
+
 def approved_at_release(job: Job) -> bool:
     """本番へ入れる承認を版上げの PR で取る設定（`approval.target` が `release_pr`）か。設定が無ければ偽（Issue の PR で取る）。"""
     found = base_strategy(job)

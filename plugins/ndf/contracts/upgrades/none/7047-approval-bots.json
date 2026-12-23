@@ -1,0 +1,7 @@
+{
+  "since": "12.7.0",
+  "reason": "承認を GitHub のレビューで取る設定（approval.via: review）で、承認を数える bot の login を approval.bots に書けるようにした。書かなければ今までどおり bot の承認を数えない。今の設定はそのまま通り、直さなくてよい",
+  "keys": {
+    "project.branch_strategy": "9c14ff79fe0f"
+  }
+}
