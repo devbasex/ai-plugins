@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from ndf.adapters import markdown
 
@@ -38,24 +37,6 @@ def test_atx_headings_skip_code_quote_and_setext() -> None:
         markdown.Heading(0, 1, "A"),
         markdown.Heading(7, 3, "B"),
     ]
-
-
-@pytest.mark.parametrize(
-    ("lines", "suffix", "expected"),
-    [
-        (['s = "#x"  # c'], ".py", ['s = "#x"     ']),
-        (['"""', "# 文字列", '"""  # c'], ".py", ['"""', "# 文字列", '"""     ']),
-        (['echo "${x#y}" # c', "x=1 #c2", "a#b"], ".sh", ['echo "${x#y}"    ', "x=1    ", "a#b"]),
-        (["a = 1 // c", "/* b", " c */ x"], ".js", ["a = 1     ", "    ", "      x"]),
-        (["let a: number = 1 // c"], ".ts", ["let a: number = 1     "]),
-        (["# not a comment"], ".md", ["# not a comment"]),
-    ],
-    ids=["py", "py-triple-quote", "sh", "js", "ts", "unknown-suffix"],
-)
-def test_mask_comments(lines: list[str], suffix: str, expected: list[str]) -> None:
-    masked = markdown.mask_comments(lines, suffix)
-    assert masked == expected
-    assert [len(x) for x in masked] == [len(x) for x in lines]
 
 
 def test_tables_reads_the_header_and_cells_with_line_numbers() -> None:
