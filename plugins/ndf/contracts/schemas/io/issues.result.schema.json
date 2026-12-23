@@ -90,6 +90,13 @@
           },
           "description": "収集の注記（candidates）"
         },
+        "in_scope": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "サブリポジトリの棚卸しが見た、流してよい範囲の中の Issue（candidates）。範囲で絞らなければ無い"
+        },
         "order": {
           "type": "array",
           "items": {

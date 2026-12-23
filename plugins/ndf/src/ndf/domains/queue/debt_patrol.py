@@ -7,6 +7,7 @@
 | 契機 | 前に測ってから（測りの記録 `debt.RECORD`。版上げの測りも書く）ベースブランチへマージした PR が決めた本数に達したか、決めた日数がたった。記録が無ければ測る（起点を決める）。0 はその契機で測らない | `queue.debt_merged_pulls`・`queue.debt_days`。書かなければフェーズごとの既定（`queue.debt-patrol` の `phases`） |
 | コードが変わった | 前に測ったコミットから今の先頭までに、測る範囲（`debt` の `paths`・`exclude`）の差分の行がある。無ければ測らず、記録の時刻だけを今にする | — |
 | 重ねない | このリポジトリで測りを流していない | — |
+| サブリポジトリでない | サブリポジトリでは自動で測らない（#7103） | `queue.sub_repository` |
 
 終わった回が起票か追記した Issue は、課題発見が起票した Issue と同じく流してよい範囲へ入れ（`filed`）、差分の棚卸しに順位を付けさせ、判断へ出来事として渡す。
 判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。
@@ -90,6 +91,8 @@ def _settle_ended(world: World, state: dict[str, Any], main: str, entry: dict[st
 
 
 def _launch_if_due(world: World, main: str, entry: dict[str, Any]) -> None:
+    if world.is_sub_repository(main):  # サブリポジトリでは自動で測らない（#7103）
+        return
     measured = world.debt_record(main)
     since = _counted_from(measured, entry.get(DEBT_LAST))
     trigger = due_trigger(world.debt_timing(main), since, lambda at: world.debt_merged(main, at), datetime.now(timezone.utc))

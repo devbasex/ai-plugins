@@ -7,6 +7,8 @@
 1. 差分の棚卸し（Skill `backlog-refinement` の `--depth diff`。`--since-ref` は呼び手が入力に書いた起点）を流す
 2. 見直しと大整理を起動するか（`ndf issues due review|overhaul` と同じ判定）を見て、起動するものだけを流す。両方なら大整理を先にする
 
+サブリポジトリ（`queue.sub_repository`）では、流してよい範囲（`queue.scope`）の中の Issue だけを見る。`ndf issues` が候補・順位・反映を範囲で絞る（#7103）。
+
 深さごとに AI（`Bash` で `ndf issues` を打つ）を 1 回呼び、直した件数・閉じた件数・人の判断待ち（承認の要る反映）を回答させる。
 承認の要る反映は無人の経路の決まりどおり行わせず、`ndf supervisor` が人の判断待ちを `ndf ask` の質問にする。
 
@@ -17,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -27,7 +30,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.domains.backlog import cli as backlog_cli
-from ndf.domains.backlog import depth, state
+from ndf.domains.backlog import depth, state, sub_scope
 from ndf.domains.backlog.cli_input import ndf_settings
 from ndf.domains.backlog.model import DIFF, OVERHAUL, REVIEW
 from ndf.domains.queue import events, release_run
@@ -205,16 +208,25 @@ def ended(folder: Path) -> dict[str, Any]:
     return {**out, **used, "error": None if status == result.OK else summary, **busy}
 
 
-def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = ()) -> Ask:
+def scope_line(scope: Optional[str]) -> str:
+    """棚卸しの AI に見せる、見てよい Issue の範囲（サブリポジトリでは流してよい範囲の中だけ。#7103）。"""
+    if scope is None:
+        return "開いているすべての Issue"
+    return f"`{scope}` の付いた Issue だけ（このリポジトリはサブリポジトリである）"
+
+
+def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = (), scope: Optional[str] = None) -> Ask:
     """深さ 1 つを AI に流させる口。差分の棚卸しの秒は `queue.stocktake-run`、見直し・大整理は `ndf issues depth-limits` の秒。
-    `ranks` は差分の棚卸しで順位を付けさせる、課題発見が起票した番号（#6576）。"""
+    `ranks` は差分の棚卸しで順位を付けさせる、課題発見が起票した番号（#6576）、`scope` はサブリポジトリの棚卸しが見てよい範囲（#7103）。"""
     skill = skill_files.root() / "backlog-refinement" / "SKILL.md"
 
     def ask(name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
         seconds = limits.seconds(LIMIT) if name == DIFF else depth.depth_seconds(ndf_settings(), name)
         shown = ", ".join(str(n) for n in approved) or "なし"
         ranked = ", ".join(str(n) for n in ranks) if name == DIFF else ""
-        prompt = contracts.load_text(PROMPT).format(depth=name, skill=skill, since_ref=since, approved=shown, ranks=ranked or "なし")
+        prompt = contracts.load_text(PROMPT).format(
+            depth=name, skill=skill, since_ref=since, approved=shown, ranks=ranked or "なし", scope=scope_line(scope)
+        )
         answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, Launch(account, TOOLS, (main, skill.parent.parent)))
         return answer, spent
 
@@ -231,4 +243,5 @@ def main(main_dir: Path) -> dict[str, Any]:
     """`ndf supervisor --stocktake` の本体。"""
     inputs = read_inputs(main_dir)
     ranks = [int(n) for n in inputs[RANKS]] if RANKS in inputs else []
-    return stocktake(main_dir, ai_ask(main_dir, inputs[ACCOUNT], ranks), due_of(main_dir), lock.hold_stocktake)
+    scope = sub_scope.stocktake_scope(main_dir, os.environ)
+    return stocktake(main_dir, ai_ask(main_dir, inputs[ACCOUNT], ranks, scope), due_of(main_dir), lock.hold_stocktake)

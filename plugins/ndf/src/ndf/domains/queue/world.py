@@ -508,6 +508,10 @@ class World(
         """リポジトリの流してよい範囲（その clone の個人設定の `queue.scope`）。決めていなければ None。"""
         return scope_of(main, os.environ)
 
+    def is_sub_repository(self, main: str) -> bool:
+        """リポジトリをサブリポジトリとして扱うか（その clone の個人設定の `queue.sub_repository`。#7103）。"""
+        return core_settings.is_sub_repository(Path(main), os.environ)
+
     def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
         """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""
         issues = self._issues(main)

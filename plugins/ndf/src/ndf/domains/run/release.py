@@ -24,7 +24,7 @@
 前のバージョンのまとめの残りを移す（`release_checks`。#6453）。承認の材料には、まとめの残りの数（`confirmations`）を載せる。
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
-外す時機を過ぎたフィーチャートグルも数え、フラグごとに起票する（`flag_debt`。#6710）。
+外す時機を過ぎたフィーチャートグルも数え、フラグごとに起票する（`flag_debt`。#6710）。サブリポジトリ（`queue.sub_repository`）では、どちらも測らず起票しない（#7103）。
 
 承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
 ブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）ではフェーズによらず、`trunk` では承認が必要なリポジトリだけで待つ。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
@@ -44,6 +44,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -60,6 +61,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places
+from ndf.core.settings import SettingsError, is_sub_repository
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, trusted_steps, version_decide, version_store
@@ -88,6 +90,8 @@ T = TypeVar("T")
 APPROVAL_FILE = "release-approval.json"
 # 人が要望で、次の版上げの承認を求めたことを示すファイル（同じ保存先に置く。#7037）
 ASKED_FILE = "release-approval-asked"
+# 負債を測らなかった理由（`skipped`）
+SUB_REPOSITORY = "サブリポジトリ（queue.sub_repository）なので、負債を測らず起票しない"
 
 
 def ask_approval(folder: Path) -> None:
@@ -238,7 +242,7 @@ def _release_locked(
     _at_step(run, release_progress.WAIT_DEPLOY)
     _await_deploys(run, pull)
     run.keep_lock()
-    row = {**_released_row(run, version, pull, released), "debt": {**_check_debt(run, version, pull), **_check_flags(run, version, pull)}}
+    row = {**_released_row(run, version, pull, released), "debt": _debt_row(run, version, pull)}
     _sync_back(run)
     return row
 
@@ -858,6 +862,18 @@ def _await_deploys(run: _Run, pull: Optional[github.Pull]) -> None:
     left = deploys.undelivered(run.hub, run.git, run.remote, pull, rows)
     if left:
         raise ReleaseError(f"#{pull.number} は {pull.base_ref} へマージしたが、デプロイを確かめられない: {' / '.join(left)}")
+
+
+def _debt_row(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
+    """出した後の負債の測定（`_check_debt`・`_check_flags`）の結果。サブリポジトリでは測らず起票もしない（#7103）。
+
+    バージョンは出し済みなので、設定を読めなくても止めずに理由を返す。"""
+    try:
+        if is_sub_repository(Path(run.git.workdir()), os.environ):
+            return {"skipped": SUB_REPOSITORY}
+    except SettingsError as exc:
+        return {"error": f"サブリポジトリかを読めないので測らない: {exc}"}
+    return {**_check_debt(run, version, pull), **_check_flags(run, version, pull)}
 
 
 def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:

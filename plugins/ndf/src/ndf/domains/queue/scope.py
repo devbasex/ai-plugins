@@ -16,7 +16,7 @@ from ndf.core.json_files import read_json
 from ndf.domains.queue.priority import repo_settings
 from ndf.domains.settings import write
 
-KEY = "queue.scope"
+KEY = settings.ISSUE_SCOPE
 # 前のバージョンが状態の保存先に覚えた範囲のファイル（メインディレクトリ → 範囲。`kind` は MILESTONE か LABEL、`name` は題か名前）
 OLD_FILE = "scope.json"
 MILESTONE, LABEL = "milestone", "label"
