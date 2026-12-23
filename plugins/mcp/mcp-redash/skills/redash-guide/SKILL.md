@@ -36,6 +36,8 @@ dev / stg / prod など複数の Redash を使う場合:
 /redash add stg
 ```
 
+Codex はプロジェクトの `.mcp.json` を読みません。Codex で実行したときは、表示された定義を `~/.codex/config.toml` にも書いてください。
+
 ### 2. 環境変数を設定
 
 `.env` に追加分の変数を設定し、`.env` を読み込み直してから起動し直します。
