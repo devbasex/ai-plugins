@@ -10,6 +10,7 @@
 目安を超え、AI が分け方を返せば、この Issue は最初の範囲（`scope`）だけを作り、残り（`rest`）を起票する。先に作る Issue の結果を使うか、
 同じファイルを変える Issue にだけ、先の Issue を待つ `after:` を付ける。実装の後なら、範囲を絞るために実装の工程へ戻る（`Narrowed`）。
 決めたことは記録の `split` に残し、分けた理由は Issue の本文にも書く（`REASON_HEADING`）。
+決めた分け方は起票の前に記録へ残し（`PLAN`）、途中で落ちたら AI に聞き直さずに続きから分ける（#7085）。
 
 次の変更は、目安を超えても分けずに、理由を記録に残す（#7050）。分けると、CI の待ちが件数の分だけ増えるためである。
 
@@ -24,12 +25,14 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
-from ndf.domains.run import outcome, regenerate, report, step_settings
+from ndf.domains.run import outcome, record, regenerate, report, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
 
 # 決めたことを残す記録の項目
 KEY = "split"
+# 起票を始めてから済むまでだけ `KEY` に残す、決めた分け方。聞き直すと題が変わり、起票が重なる
+PLAN = "division"
 # 1 つの PR で変えるファイルの数の目安の設定のキー（0 なら分けない）
 LIMIT_KEY = "run.split_files"
 # 実装の後に見直す倍率。見積もりの外れで毎回見直さないよう、目安を大きく超えたときだけにする
@@ -58,7 +61,9 @@ def limit(job: Job) -> int:
 
 
 def estimate_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """着手の前に変えるファイルの数を見積もり、目安を超えれば分ける。決めた後に流し直しても見積もり直さない（起票の途中で落ちたら見積もり直す）。"""
+    """着手の前に変えるファイルの数を見積もり、目安を超えれば分ける。決めた後に流し直しても見積もり直さない。"""
+    if _resume_divide(job, built=False):
+        return
     most = limit(job)
     if "reason" in job.data[KEY] or most == 0:
         job.skip()
@@ -77,6 +82,8 @@ def estimate_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
 
 def review_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """実装の後に差分が目安の `OVER` 倍を超えていれば、PR を出す前に分けられるかを AI に見直させる。見直すのは 1 回だけ。"""
+    if _resume_divide(job, built=True):
+        return
     most, before = limit(job), job.data[KEY]
     git = Git(job.tree)
     git.run("add", "-A")
@@ -125,7 +132,9 @@ def _decide_split(job: Job, answer: Mapping[str, Any], most: int, built: bool) -
         if _single_file_line(waits) and not answer["why"]:
             _keep_whole(job, size, most, "分けない: 分けても 1 列にしか流せず、それでも分ける理由を AI が返さなかった", built)
         else:
-            _divide(job, size, most, answer, waits, built)
+            plan = {"scope": answer["scope"], "rest": answer["rest"], "why": answer["why"], "waits": waits}
+            _save(job, files=size, limit=most, since=job.data[KEY].get("since") or now(), **{PLAN: plan})
+            _divide(job, built)
     else:
         _keep_whole(job, size, most, "目安を超えたが、AI が分け方を返さなかった", built)
 
@@ -156,33 +165,50 @@ def _keep_whole(job: Job, size: int, most: int, reason: str, built: bool = False
     job.say(f"変えるファイルは {size} 件（目安 {most} 件）: {reason}")
 
 
-def _divide(job: Job, size: int, most: int, answer: Mapping[str, Any], waits: Sequence[Sequence[int]], built: bool) -> None:
-    """残り `rest` を順に起票し、`waits` の範囲を待つ `after:` を付ける。この Issue は `scope` だけを作り、分けた理由を本文に書く。
+def _resume_divide(job: Job, built: bool) -> bool:
+    """途中で落ちた分割が記録に残っていれば、残した分け方で続きを行う。行ったか（実装の後なら `Narrowed` を上げる）。
 
-    起票の途中で落ちても、もう一度行えば同じ題の Issue を作り直さない（`Tracker.file` の `after` の後に作ったものを使う）。"""
+    プロセスが落ちた後の流し直しでは、工程は前の工程の出力から始まるので、落ちる前に書いた記録から読む（`record.interrupted`）。"""
+    before = record.interrupted()
+    if before is not None and PLAN in before[KEY]:
+        job.save(**{KEY: before[KEY]})  # この流し直しも途中で落ちたときのために、すぐ残す
+    if PLAN not in job.data[KEY]:
+        return False
+    _divide(job, built)
+    return True
+
+
+def _divide(job: Job, built: bool) -> None:
+    """記録に残した分け方（`PLAN`）の残り `rest` を順に起票し、`waits` の範囲を待つ `after:` を付ける。この Issue は `scope` だけを作り、分けた理由を本文に書く。
+
+    途中で落ちても、もう一度行えば同じ題の Issue を作り直さない（`Tracker.file` の `after` の後に作ったものを使う）。
+    見直し済み（`built`）と範囲は、すべて済んでから残す。"""
     tracker = job.outside.tracker()
-    since = job.data[KEY].get("since") or now()
-    _save(job, files=size, limit=most, since=since, built=built)
-    count = len(answer["rest"]) + 1
+    found = job.data[KEY]
+    plan, size, most = found[PLAN], found["files"], found["limit"]
+    rest, waits = plan["rest"], plan["waits"]
+    count = len(rest) + 1
     parts, refs = [], [tracker.ref(job.number)]
-    for at, (part, before) in enumerate(zip(answer["rest"], waits), start=2):
+    for at, (part, before) in enumerate(zip(rest, waits), start=2):
         text = (
             f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{count}）。"
             "この Issue だけでマージできる形で作り、途中の機能はフィーチャートグルで隠すか、呼ばれない形で入れる。\n"
         )
-        url = tracker.file(part["title"], text, since)
+        url = tracker.file(part["title"], text, found["since"])
         number = int(url.rstrip("/").rsplit("/", 1)[-1])
         if before:
             tracker.wait_on(number, [f"after: {refs[n - 1]}" for n in before])
         parts.append(url)
         refs.append(tracker.ref(number))
-    why = [answer["why"]] if answer["why"] else []
+    why = [plan["why"]] if plan["why"] else []
     order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
     wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), count)}"
     reason = f"目安 {most} 件を超える {size} 件なので分けた（{'。'.join([*why, order, wait])}）: {', '.join(parts)}"
     job.outside.note_in_issue(job.number, REASON_HEADING, reason)
-    _save(job, scope=answer["scope"], parts=parts, reason=reason)
     job.say(reason)
+    # ここでは書き出さず、工程の終わりの保存（`record.act`）に任せる。先に書くと、build へ戻る前に落ちたときに済んだ分割と読まれる
+    kept = {k: v for k, v in job.data[KEY].items() if k != PLAN}
+    job.data[KEY] = {**kept, "scope": plan["scope"], "parts": parts, "reason": reason, "built": built}
     if built:
         raise Narrowed(f"差分が目安を大きく超えたので、この Issue の範囲を絞る。{reason}")
 

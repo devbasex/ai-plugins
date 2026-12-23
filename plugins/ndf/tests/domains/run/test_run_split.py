@@ -9,7 +9,8 @@ from typing import Any, Optional, Sequence
 
 import pytest
 
-from ndf.domains.run import flow, split, steps
+from ndf.adapters.github_limits import GitHubError
+from ndf.domains.run import flow, record, split, steps
 from ndf.domains.run.outside import Answer
 
 from .conftest import git
@@ -23,6 +24,7 @@ class Tracker:
         self.real = real
         self.filed: list[tuple[str, str]] = []
         self.waits: dict[int, list[str]] = {}
+        self.falls: list[BaseException | None] = []  # `file` を呼ぶたびに先頭から取り、例外ならその回を失敗させる
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.real, name)
@@ -31,6 +33,9 @@ class Tracker:
         return f"#{number}"
 
     def file(self, title: str, text: str, after: str, reusable: Any = None) -> str:
+        fall = self.falls.pop(0) if self.falls else None
+        if fall is not None:
+            raise fall
         found = next((i for i, (t, _) in enumerate(self.filed) if t == title), None)
         if found is None:
             self.filed.append((title, text))
@@ -198,6 +203,101 @@ def test_実装の後に目安を大きく超えたら_検査の前に見直し_
     assert all(stepped.count(s) == 1 for s in ("check", "need_review", "review", "docs", "check_docs", "review_docs"))
     assert "範囲を絞る" in outside.prompts[-1] and "最初の範囲" in outside.prompts[-1]
     assert len(outside.sized) == 2 and outside.calls.index("pr") > 2
+
+
+class BuiltSplits(Splits):
+    """着手の前は目安（1 件）に収まり、実装の後の見直しで残り 2 件に分ける。見直すたびに AI が違う題を返す。"""
+
+    def __init__(self, main: Path):
+        super().__init__(main, "src/a.py", "src/b.py", "src/c.py")
+        self.split_answer = _answer(["src/a.py"])
+
+    def decide(self, prompt: str, cwd: Path, step: Any, schema: str) -> tuple[dict, Any, Optional[str]]:
+        answer = super().decide(prompt, cwd, step, schema)
+        self.split_answer = _answer(["src/a.py"], rest=2)
+        for part in self.split_answer["rest"]:
+            part["title"] += f"（{len(self.sized)} 回目の題）"
+        return answer
+
+
+def _assert_split_once(outside: BuiltSplits, data: dict[str, Any]) -> None:
+    """残りの Issue が 1 件ずつあり、範囲を絞るために build へ戻ってから最後まで進んだ。"""
+    assert data["status"] == "done", data["reason"]
+    assert [title for title, _ in outside.filed.filed] == ["残り 1（1 回目の題）", "残り 2（1 回目の題）"]
+    assert outside.filed.waits == {100: ["after: #7"], 101: ["after: #100"]}
+    assert data["split"]["built"] and len(data["split"]["parts"]) == 2 and split.PLAN not in data["split"]
+    stepped = [t["step"] for t in data["times"]]
+    assert stepped.count("build") == 2 and stepped.index("check") > len(stepped) - 1 - stepped[::-1].index("build")
+    assert "範囲を絞る" in outside.prompts[-1] and "最初の範囲" in outside.prompts[-1]
+
+
+def _limits_without_wait(monkeypatch: pytest.MonkeyPatch, attempts: int) -> None:
+    real = flow.limits.value
+    fixed = {"attempts": attempts, "interval": 0}
+    monkeypatch.setattr(flow.limits, "value", lambda name, key, *a: fixed[key] if name == flow.TRANSIENT else real(name, key, *a))
+
+
+@pytest.mark.parametrize("fallen", ["起票", "after の付与", "理由の書き込み"])
+def test_実装の後の分割が一時的な失敗で落ちても_リトライで続きから分けて_build_へ戻る(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, fallen: str
+) -> None:
+    _limit(repo, 1)
+    _limits_without_wait(monkeypatch, 4)
+    outside = BuiltSplits(repo)
+    if fallen == "起票":
+        outside.filed.falls = [None, GitHubError("Bad Gateway", 502)]
+    else:
+        owner, name = (outside.filed, "wait_on") if fallen == "after の付与" else (outside, "note_in_issue")
+        real = getattr(owner, name)
+
+        def fall_once(*args: Any) -> None:
+            monkeypatch.setattr(owner, name, real)
+            raise GitHubError("Bad Gateway", 502)
+
+        monkeypatch.setattr(owner, name, fall_once)
+    data = drive(repo, outside)
+    _assert_split_once(outside, data)
+    assert len(outside.sized) == 2  # 着手の前と実装の後の 1 回ずつ。リトライでは分け方を聞き直さない
+    assert [t["step"] for t in data["times"]].count("split_built") == 3  # 失敗・続き・分けた後の見直さない 1 回
+
+
+def test_実装の後の分割の途中で止まっても_再実行で続きから分ける(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _limit(repo, 1)
+    _limits_without_wait(monkeypatch, 1)
+    outside = BuiltSplits(repo)
+    outside.filed.falls = [None, GitHubError("Bad Gateway", 502)]
+    stopped = drive(repo, outside)
+    assert (stopped["status"], stopped["step"], len(outside.filed.filed)) == ("stopped", "split_built", 1)
+    _assert_split_once(outside, drive(repo, outside))
+    assert len(outside.sized) == 2
+
+
+def test_落ちた実行の流し直しでは_途中の記録に残した分け方で続きから分ける(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """プロセスが落ちると、工程は前の工程の出力から始まり、分け方は途中の記録（`record.interrupted`）にだけ残る。"""
+    outside = BuiltSplits(repo)
+    outside.filed.falls = [None, GitHubError("Bad Gateway", 502)]
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    before = dict(job.data[split.KEY])
+    rest = _answer([], rest=2)
+    with pytest.raises(GitHubError):
+        split._decide_split(job, {**rest, "files": _code(3)}, 1, built=True)
+    left = {**job.data}
+    job.data = {**job.data, split.KEY: before}
+    monkeypatch.setattr(record, "interrupted", lambda: left)
+    with pytest.raises(split.Narrowed):
+        split.review_size(job, {}, None)
+    assert ([title for title, _ in outside.filed.filed], outside.sized) == (["残り 1", "残り 2"], [])
+    assert job.data[split.KEY]["built"]
+
+
+def test_着手の前の分割が一時的な失敗で落ちても_聞き直さずに続きから分ける(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _limits_without_wait(monkeypatch, 4)
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(26), rest=2)
+    outside.filed.falls = [None, GitHubError("Bad Gateway", 502)]
+    data = drive(repo, outside)
+    assert (data["status"], len(outside.sized)) == ("done", 1)
+    assert [title for title, _ in outside.filed.filed] == ["残り 1", "残り 2"]
 
 
 def test_実装の後の差分が目安の_2_倍までなら_AI_に見直させない(repo: Path) -> None:
