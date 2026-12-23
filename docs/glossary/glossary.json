@@ -3620,7 +3620,7 @@
     {
       "term": "gws",
       "context": "ndf-google-workspace",
-      "meaning": "Google Workspace CLI（npm の @googleworkspace/cli）。Google の公式サポート外の CLI で、NDF の Google Workspace の操作はすべてこれで行う",
+      "meaning": "Google Workspace CLI（npm の @googleworkspace/cli）。Google の公式サポート外の CLI で、公式の gwscli が無く gws しか無い環境の Google Workspace の操作に使う",
       "source": "docs/ndf/detail/external-services.md"
     },
     {

@@ -179,7 +179,7 @@
       "ndf_settings": [],
       "env": [],
       "result": "none",
-      "meaning": "文書の保存先（Google Drive・Notion・Confluence・SharePoint・リポジトリ）ごとの読み書きの手順を持つ。gws での Google Drive の操作と Notion のページの書き方も持つ"
+      "meaning": "文書の保存先（Google Drive・Notion・Confluence・SharePoint・リポジトリ）ごとの読み書きの手順を持つ。gwscli（gws しか無い環境では gws）での Google Drive の操作と Notion のページの書き方も持つ"
     },
     {
       "id": "external-ai",

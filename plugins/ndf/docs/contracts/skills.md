@@ -21,7 +21,7 @@
 | `document-rebuild` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 既存の文書を作り直す手順 |
 | `document-sources` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の材料の集め方と出典の残し方 |
 | `document-style` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の書き方の規則 |
-| `document-systems` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の保存先（Google Drive・Notion・Confluence・SharePoint・リポジトリ）ごとの読み書きの手順を持つ。gws での Google Drive の操作と Notion のページの書き方も持つ |
+| `document-systems` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の保存先（Google Drive・Notion・Confluence・SharePoint・リポジトリ）ごとの読み書きの手順を持つ。gwscli（gws しか無い環境では gws）での Google Drive の操作と Notion のページの書き方も持つ |
 | `external-ai` | 内部（予告なく変えてよい） | 引数を受けない | — | `runtime-policy` | — | none | 外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順 |
 | `fix` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `review` | — | none | 人が打つエントリポイント。pr-review --fix と同じく、Pull Request のレビューの指摘を振り分けて直す |
 | `install-wrapper` | 内部（予告なく変えてよい） | `install`<br>`uninstall`<br>`status` | — | — | — | none | Claude Code の中継（ラッパー）を入れる・外す・状態を見る |
