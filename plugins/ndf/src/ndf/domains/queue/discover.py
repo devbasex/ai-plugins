@@ -7,6 +7,7 @@
 | きっかけ | 着手できる待機の Issue がしきい値を下回るか、前回から決まった時間がたった | `queue.discover_below`・`queue.discover_interval_seconds` |
 | 最短の間隔 | 前回（人の呼び出しを含む）から最短の間隔が過ぎた。起票の無かった回（GitHub を読めずに止まった回を含む）が続くと、続いた回数だけ倍にする（上限はきっかけの時間） | `queue.discover_min_seconds` |
 | 重ねない | このリポジトリで課題発見を流していない | — |
+| サブリポジトリでない | サブリポジトリでは自動で始めない（#7103） | `queue.sub_repository` |
 
 前回の時刻と起票の無かった回の続いた数は、`ndf discover` が残す回の記録（人の呼び出しでも進む）と、計画が起動した時刻の新しいほうで数える
 （結果を出さずに落ちた回も、最短の間隔の中では起動し直さない）。
@@ -85,6 +86,8 @@ def discover_startable(main: str, entry: Mapping[str, Any], world: World, ready:
     if entry["leaving"] or discovering(entry) or world.discovering(main):
         return False
     try:
+        if world.is_sub_repository(main):  # サブリポジトリでは自動で始めない。人が打つ `ndf discover` は止めない（#7103）
+            return False
         timing, record = world.discover_timing(main), world.discover_record(main)
     except (settings.SettingsError, OSError, ValueError) as exc:  # 設定と記録の誤り: 計画は止めずに課題発見だけを起動しない
         print(f"{main} の課題発見の時期を決められない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)

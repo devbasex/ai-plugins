@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -32,7 +33,8 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.redmine import PASSING_KINDS as _TRANSIENT
 from ndf.adapters.redmine import RedmineError
 from ndf.contracts import causes, limits, result
-from ndf.core import tracker
+from ndf.core import places, tracker
+from ndf.core.settings import SettingsError
 from ndf.domains.backlog import (
     actions,
     actions_decide,
@@ -50,6 +52,7 @@ from ndf.domains.backlog import (
     settle,
     settle_decide,
     state,
+    sub_scope,
 )
 from ndf.domains.backlog import tables as tables_mod
 from ndf.domains.backlog import selection_decide as sel
@@ -59,7 +62,9 @@ from ndf.domains.tickets import TicketsContext, context_of
 TOOL = top.tool_of(__name__)
 # 集める候補の件数の上限の既定の方針（contracts/limits/）
 CANDIDATES = "backlog.candidates"
-PLAN_KEYS = {"repo", "rank", "rejected", "reschedule", "reparent", "actions", "create"}
+# plan のうち、今ある Issue へ書く並びのキーと、plan のすべてのキー
+WRITTEN = ("rejected", "reschedule", "reparent", "actions")
+PLAN_KEYS = {"repo", "rank", "create", *WRITTEN}
 
 
 def hub(repo: str) -> github.GitHub:
@@ -108,6 +113,19 @@ def _repo(a: argparse.Namespace) -> str:
     return a.repo if a.repo else Git(Path.cwd()).remote_repo()
 
 
+def _stocktake_scope(src: Source) -> Optional[str]:
+    """サブリポジトリの棚卸しが見てよい範囲。絞らなければ None（#7103）。
+
+    設定は実行した所の clone のものなので、`--repo` で別のリポジトリを名指ししたときと、git の外では当てない。"""
+    try:
+        main = places.main_dir(Path.cwd())
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外では clone の設定が無いので、絞らない
+        return None
+    found = sub_scope.stocktake_scope(main, os.environ)
+    named_other = found is not None and src.issues is issues_gh and src.repo != Git(main).remote_repo()
+    return None if named_other else found
+
+
 def _sd(a: argparse.Namespace, repo: str) -> Path:
     return state.state_dir(Path.cwd(), repo, a.state_dir)
 
@@ -142,7 +160,8 @@ def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
     repo = src.repo
     sd = _sd(a, repo)
     carried, weak_carry = _carried(sd)
-    issues = src.issues.open_issues(src.target)
+    scope = _stocktake_scope(src)
+    issues = sub_scope.covered(scope, src.issues.open_issues(src.target))
     by_num = {i["number"]: i for i in issues}
     stored = state.read(sd, "backlog-estimates", {})
     since = collect.ref_time(Git(Path.cwd()), a.since_ref) if a.since_ref else None
@@ -157,6 +176,9 @@ def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
     metrics = {"repo": repo, "open": len(issues), "candidates": len(picked.keep), "limit": a.limit, "depth": a.depth,
                "since_ref": a.since_ref, "since": since, "deferred": picked.deferred, "carry": picked.carry, "deferred_unscored": picked.unscored_only,
                "carried": sorted(set(carried) & set(by_num)), "by_route": counts, "notes": notes}  # fmt: skip
+    if scope is not None:
+        notes.append(f"サブリポジトリなので、範囲（{scope}）の中の Issue だけを見た")
+        metrics[sub_scope.IN_SCOPE] = sorted(by_num)  # apply は、ここに無い Issue へ書かない
     state.write(sd, "backlog-candidates", {"metrics": metrics, "items": items})
     summary = f"候補 {len(picked.keep)} 件（open {len(issues)} 件中）: " + "・".join(f"{r} {c}" for r, c in counts.items() if c)
     if picked.deferred:
@@ -200,7 +222,7 @@ def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
     repo = src.repo
     sd = _sd(a, repo)
     since = _since(a)
-    issues = src.issues.open_issues(src.target)
+    issues = sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target))
     redmine = src.issues is issues_redmine
     ranked = rank_board(a, sd, issues, None if redmine else src.target, since)
     if redmine:
@@ -265,6 +287,15 @@ def _check_repo(sd: Path, repo: str, plan: dict[str, Any]) -> None:
         raise Stop("precondition", f"plan の repo {plan['repo']} は記録のリポジトリ {recorded} と違う（1 件も書いていない）")
 
 
+def _check_scope(sd: Path, plan: dict[str, Any]) -> None:
+    """範囲で絞った候補の記録があり、plan が範囲の外の Issue へ書くなら、1 件も書かずに precondition で止める（#7103）。"""
+    metrics = _previous_metrics(sd)
+    outside = sub_scope.outside_numbers(plan, WRITTEN, metrics[sub_scope.IN_SCOPE]) if sub_scope.IN_SCOPE in metrics else []
+    if outside:
+        shown = ", ".join(f"#{n}" for n in outside)
+        raise Stop("precondition", f"サブリポジトリの棚卸しは範囲の外の Issue へ書かない（1 件も書いていない）: {shown}")
+
+
 def _read_plan(path: str) -> dict[str, Any]:
     """plan を読み、形を確かめる（オブジェクトであること・知らないキー・actions と create の形）。"""
     plan = read_json(path)
@@ -288,6 +319,7 @@ def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
     sd = _sd(a, repo)
     _check_repo(sd, repo, plan)
     reparent.entries_of(plan)
+    _check_scope(sd, plan)
     metrics, holds, board = _checked_rank(sd, plan)
     journal = actions.Journal(sd)
     if metrics:
@@ -556,6 +588,8 @@ def run(a: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, _redmine_kind(exc), str(exc))
     except tracker.WriteError as exc:
         return result.stopped(TOOL, "transient" if exc.kind == "unknown" else "precondition", str(exc))
+    except SettingsError as exc:
+        return result.stopped(TOOL, "invalid", str(exc))
     except (tracker.ConfigError, tracker.CopyUnavailable) as exc:
         return result.stopped(TOOL, "invalid" if isinstance(exc, tracker.ConfigError) else "precondition", str(exc))
 

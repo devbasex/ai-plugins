@@ -74,6 +74,7 @@ class Fake:
         self.counts: dict[str, int] = {}  # 着手の条件の検索の件数
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
+        self.is_sub_repository = lambda main: False  # サブリポジトリとして扱うか（`test_queue_sub_repository` が確かめる。#7103）
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.ab_stops = lambda main: []  # A/B テストで途中でやめた群（#6567）
