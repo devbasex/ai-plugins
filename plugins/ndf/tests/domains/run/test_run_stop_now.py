@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import multiprocessing
 import subprocess
@@ -46,9 +47,25 @@ def _gone(pid: int) -> bool:
         return True
 
 
-@pytest.mark.parametrize("ai", [False, True], ids=["子が無く待っている", "AI が動いている"])
+def _break_wait(monkeypatch: pytest.MonkeyPatch, pid: int) -> None:
+    """プロセス `pid` の終わりを待つと、`pidfd_open` の失敗と同じ `OSError` を投げる（#7082）。"""
+    wait = psutil.Process.wait
+
+    def broken(self: psutil.Process, timeout: Optional[float] = None) -> Optional[int]:
+        if self.pid == pid:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return wait(self, timeout)
+
+    monkeypatch.setattr(psutil.Process, "wait", broken)
+
+
+@pytest.mark.parametrize(
+    ("ai", "broken_wait"),
+    [(False, False), (True, False), (True, True)],
+    ids=["子が無く待っている", "AI が動いている", "止めた子の終わりを待てない"],
+)
 def test_固まった_ndf_run_を緊急停止すると子も残らず_もう一度実行すると止めた工程の頭から続く(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, ai: bool
+    repo: Path, monkeypatch: pytest.MonkeyPatch, ai: bool, broken_wait: bool
 ) -> None:
     _with_phase(repo, "initial")
     monkeypatch.chdir(repo)
@@ -76,6 +93,8 @@ def test_固まった_ndf_run_を緊急停止すると子も残らず_もう一�
         _wait_for(lambda: not ai or any(children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")))
         recorded = [json.loads(p.read_text())["pid"] for p in children.issue_folder(folder, 7).glob(f"*{children.SUFFIX}")]
         same_group = [int((tree / "gh.pid").read_text())] if ai else []
+        if broken_wait:
+            _break_wait(monkeypatch, same_group[0])
         assert run_cli.main(["--stop", "--now", "7"]) == 0
     finally:
         child.join(30)
