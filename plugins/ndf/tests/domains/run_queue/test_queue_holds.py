@@ -9,7 +9,7 @@ import pytest
 from ndf.core import durable
 from ndf.domains.queue import holds, plan, shape, status
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.run import record
+from ndf.domains.run import issues, record
 
 from .test_queue_plan import MAIN, Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
 from .test_queue_plan import _turn_with_wish
@@ -99,7 +99,7 @@ def test_同じリポジトリの相手は_流し始めたら始まったとす�
 
 def test_相手の状態は_閉じた_流している_閉じる_PR_があるのどれかで始まったと読む() -> None:
     refs = [("o/x", 1), ("o/x", 2), ("o/y", 3), ("o/y", 4)]
-    query, values = holds.hold_query(refs)
+    query, values = issues.hold_query(refs)
     assert "closedByPullRequestsReferences" in query and values["o2"] == "o" and values["n2"] == "y" and values["i3"] == 4
 
     def issue(state: str, labels: list[str], pulls: int) -> dict[str, Any]:
@@ -107,7 +107,7 @@ def test_相手の状態は_閉じた_流している_閉じる_PR_があるの�
         return {"issue": {"state": state, "labels": {"nodes": nodes}, "closedByPullRequestsReferences": {"totalCount": pulls}}}
 
     data = {"h0": issue("CLOSED", [], 0), "h1": issue("OPEN", ["ndf: running (m1)"], 0), "h2": issue("OPEN", [], 1), "h3": None}
-    got = holds.hold_answer(data, refs, "ndf: running")
+    got = issues.hold_answer(data, refs, "ndf: running")
     assert {r: s[holds.STARTED] for r, s in got.items()} == {("o/x", 1): True, ("o/x", 2): True, ("o/y", 3): True}
     assert got[("o/x", 2)][holds.CLOSED] is False
 

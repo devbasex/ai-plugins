@@ -525,7 +525,7 @@ class Turn:
 def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Optional[str], by: str, budget: Budget) -> dict[str, Any]:
     """`aspects` の観点で 1 回調べて起票し、結果 JSON を返す。`place` は人が絞った場所（無ければ観点ごとに差分の最も大きい場所）、
     `by` は呼び手（`human` か `plan`）。回の記録を更新する（人の呼び出しでも前回の時刻は進む）。
-    GitHub の目印は調べる AI を呼ぶ前に読み、読めなければ AI を呼ばずに、起票の無かった回として記録を進める（観点の順は進めない）。"""
+    Issue の目印は調べる AI を呼ぶ前に読み、読めなければ AI を呼ばずに、起票の無かった回として記録を進める（観点の順は進めない）。"""
     record = read_discover_record(folder)
     turn = Turn(budget)
     unread = _unread_marks(outside)
@@ -544,8 +544,8 @@ def _unread_marks(outside: Outside) -> Optional[str]:
     """開いた Issue と「やらない」で閉じた Issue の目印を読む（費用が掛からないので AI より先に）。読めなければその理由。"""
     try:
         outside.marked()
-    except (github.GitHubError, GitError, OSError) as exc:  # 外部コマンド: 読めない回は AI を呼ばずに errors へ残して終える
-        return f"GitHub の Issue を読めないので調べない（{type(exc).__name__}: {exc}）"
+    except (*trackers.FAILURES, GitError) as exc:  # 外部コマンド: 読めない回は AI を呼ばずに errors へ残して終える
+        return f"Issue を読めないので調べない（{type(exc).__name__}: {exc}）"
     return None
 
 
@@ -553,7 +553,7 @@ def _read_discovered(outside: Outside, turn: Turn) -> Optional[list[dict[str, An
     """ラベル `ndf: discovered` の Issue の観点ごとの数と割合（`discovered.discovered_counts`）。読めなければ理由を `errors` に残して None。"""
     try:
         return outside.counts()
-    except (github.GitHubError, GitError, OSError) as exc:  # 外部コマンド: 数を読めなくても、起票した回の結果は出す
+    except (*trackers.FAILURES, GitError) as exc:  # 外部コマンド: 数を読めなくても、起票した回の結果は出す
         turn.errors.append(f"起票した Issue の観点ごとの数を読めない（{type(exc).__name__}: {exc}）")
         return None
 
@@ -732,7 +732,7 @@ def _file(outside: Outside, passed: Sequence[tuple[dict[str, Any], dict[str, Any
         conditions = start_conditions(rules[0], owners(candidate["paths"], rules[1]))
         try:
             filed.append(outside.file(f"{TITLE}{candidate['title'].strip()}", discovered_text(candidate, verdict), conditions))
-        except (github.GitHubError, OSError) as exc:
+        except trackers.FAILURES as exc:
             turn.drop(candidate, f"{NOT_FILED}（{type(exc).__name__}: {exc}）")
     return filed, private
 
@@ -768,6 +768,10 @@ class RealOutside:
         if self._hub is None:
             self._hub = github.GitHub(self.git.remote_repo(), github.client())
         return self._hub
+
+    def _issues(self) -> trackers.Tracker:
+        """Issue の管理先のアダプター（起票・目印・起票の数を読み書きする）。"""
+        return trackers.open_tracker(self.main, self.hub)
 
     def _tracked(self) -> list[str]:
         if self._files is None:
@@ -850,7 +854,7 @@ class RealOutside:
 
     def counts(self) -> list[dict[str, Any]]:
         """ラベル `ndf: discovered` の Issue（開いた・閉じたの全部）の観点ごとの数と割合。"""
-        return discovered.read_counts(self.hub())
+        return discovered.read_counts(self._issues())
 
     def _ci(self) -> str:
         try:
@@ -905,11 +909,10 @@ class RealOutside:
 
     def marked(self) -> list[dict[str, Any]]:
         if self._marked is None:
-            hub = self.hub()
-            opened = hub.pages(f"/repos/{hub.repo}/issues", {"state": "open", "labels": LABEL})
-            query = f'repo:{hub.repo} is:issue is:closed reason:"not planned" label:"{LABEL}"'
-            closed = hub.rest("GET", "/search/issues", params={"q": query, "per_page": 100})["items"]
-            self._marked = [*marked_rows(opened, OPEN), *marked_rows(closed, NOT_PLANNED)]
+            rows = self._issues().labeled_rows(LABEL)
+            self._marked = [
+                m for state in (OPEN, NOT_PLANNED) for m in marked_rows([r for r in rows if issues_gh.closed_state(r) == state], state)
+            ]
         return self._marked
 
     def public(self) -> bool:
@@ -917,9 +920,9 @@ class RealOutside:
         return hub.visibilities([hub.repo]).get(hub.repo) != "PRIVATE"
 
     def file(self, title: str, body: str, conditions: Sequence[str]) -> int:
-        tracker = trackers.open_tracker(self.main, self.hub)
+        tracker = self._issues()
         number = int(tracker.file(title, body, datetime.now(timezone.utc).isoformat(timespec="seconds")).rsplit("/", 1)[1])
-        issues_gh.add_labels(self.hub(), number, [LABEL])
+        tracker.add_label(number, LABEL)
         if conditions:
             tracker.wait_on(number, conditions)
         return number

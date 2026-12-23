@@ -218,12 +218,17 @@ def _report_repo(main: Path) -> Optional[str]:
         return None
 
 
+def _issues_at(main: Path) -> trackers.Tracker:
+    """`main` の Issue の管理先のアダプター。"""
+    return trackers.open_tracker(main, lambda: github.GitHub(git.Git(main).remote_repo(), github.client()))
+
+
 def _discovered(main: Path) -> tuple[Optional[list[dict]], list[str]]:
     """課題発見が起票した Issue（ラベル `ndf: discovered`）の、観点ごとの完了・「やらない」・開いている数と割合（#6602）。
     読めなければ None と知らせる文（ほかの集計は止めない）。"""
     try:
-        counts = discovered.read_counts(github.GitHub(git.Git(main).remote_repo(), github.client()))
-    except Exception as exc:  # noqa: BLE001 ネットワーク: GitHub のどの失敗でも、記録の集計は出して知らせる
+        counts = discovered.read_counts(_issues_at(main))
+    except Exception as exc:  # noqa: BLE001 ネットワーク: Issue の管理先のどの失敗でも、記録の集計は出して知らせる
         return None, [f"課題発見が起票した Issue を読めず、観点ごとの数を出さなかった: {exc}"]
     return counts, []  # ラベルは課題発見が Issue にだけ付ける
 
@@ -249,8 +254,7 @@ def _closed_issues(main: Path, numbers: list[int]) -> tuple[set[int], list[str]]
     if not numbers:
         return set(), []
     try:
-        tracker = trackers.open_tracker(main, lambda: github.GitHub(git.Git(main).remote_repo(), github.client()))
-        return {f["issue"] for f in tracker.issue_facts(numbers) if f["closed"]}, []
+        return {f["issue"] for f in _issues_at(main).issue_facts(numbers) if f["closed"]}, []
     except Exception as exc:  # noqa: BLE001 ネットワーク: Issue の管理先のどの失敗でも、進み具合は止まりのまま出して知らせる
         return set(), [f"Issue が閉じたかを読めず、止まりのまま出した: {exc}"]
 

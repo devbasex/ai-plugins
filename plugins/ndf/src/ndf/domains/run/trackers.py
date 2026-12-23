@@ -11,10 +11,14 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf.adapters import github
+from ndf.adapters.redmine import RedmineError
 from ndf.core import tracker
 from ndf.domains import tickets
 from ndf.domains.run.issues import GitHubIssues, Ref
 from ndf.domains.run.issues_redmine import RedmineIssues
+
+# 管理先の読み書きの失敗（GitHub・Redmine・チケットの設定とコピー・ロック）。管理先によらず、失敗を記録して続ける所が捕まえる
+FAILURES = (github.GitHubError, RedmineError, tracker.WriteError, tracker.ConfigError, tracker.CopyUnavailable, OSError)
 
 
 class Tracker(Protocol):
@@ -39,7 +43,11 @@ class Tracker(Protocol):
 
     def approval_required(self, number: int) -> Optional[str]: ...
 
+    def closing_numbers(self, body: str) -> list[int]: ...
+
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = ...) -> str: ...
+
+    def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]: ...
 
     def refile(self, number: int, title: str, text: str) -> None: ...
 
@@ -52,6 +60,8 @@ class Tracker(Protocol):
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None: ...
 
     def close(self, number: int, note: str) -> None: ...
+
+    def close_with_note(self, number: int, note: str) -> None: ...
 
     def reopen(self, number: int) -> bool: ...
 
@@ -77,7 +87,13 @@ class Tracker(Protocol):
 
     def waiting_rows(self) -> list[dict[str, Any]]: ...
 
+    def labeled_rows(self, name: str) -> list[dict[str, Any]]: ...
+
+    def rows_of(self, numbers: Sequence[int]) -> dict[int, dict[str, Any]]: ...
+
     def condition_states(self, refs: Sequence[Ref], queries: Sequence[str]) -> tuple[dict[Ref, bool], dict[str, int]]: ...
+
+    def hold_states(self, refs: Sequence[tuple[str, int]]) -> dict[tuple[str, int], dict[str, bool]]: ...
 
     def issue_facts(self, numbers: Sequence[int]) -> list[dict[str, Any]]: ...
 

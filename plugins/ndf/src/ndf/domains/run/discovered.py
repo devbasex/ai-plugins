@@ -15,7 +15,7 @@ from ndf import identity
 from ndf.domains.backlog import issues_gh
 
 if TYPE_CHECKING:
-    from ndf.adapters.github import GitHub
+    from ndf.domains.run.trackers import Tracker
 
 # 観点 → 名前（Skill `issue-discovery` の `references/<観点>.md` が観点ごとの基準を持つ）
 ASPECTS = {"design": "設計", "bug": "不具合", "nonfunctional": "非機能", "development": "開発"}
@@ -28,9 +28,9 @@ _HEADING = re.compile(re.escape(HEADING).replace(re.escape("{name}"), r"(\S+?)")
 STATE_NAMES = {issues_gh.COMPLETED: "直った", issues_gh.NOT_PLANNED: "やらない", issues_gh.OPEN: "開いている"}
 
 
-def read_counts(hub: GitHub) -> list[dict[str, Any]]:
-    """ラベル `LABEL` の Issue（開いた・閉じたの全部）を読み、観点ごとの数と割合（`discovered_counts`）にする。読めなければ GitHub の例外。"""
-    return discovered_counts(hub.pages(f"/repos/{hub.repo}/issues", {"state": "all", "labels": LABEL}))
+def read_counts(issues: Tracker) -> list[dict[str, Any]]:
+    """ラベル `LABEL` の Issue（開いた・閉じたの全部）を読み、観点ごとの数と割合（`discovered_counts`）にする。読めなければ管理先の例外。"""
+    return discovered_counts(issues.labeled_rows(LABEL))
 
 
 def counts_line(counts: Sequence[Mapping[str, Any]]) -> str:
