@@ -63,7 +63,6 @@ from ndf.domains.relay.wrapper_guard import GuardSteps
 from ndf.domains.relay.wrapper_handoff import HandoffSteps
 from ndf.domains.relay.wrapper_launch import (
     LAUNCH_FAILED,
-    SPUN,
     STOP_REASON,
     TAKEOVER,
     Ended,
