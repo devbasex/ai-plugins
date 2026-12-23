@@ -317,19 +317,25 @@ def _release_run_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, An
         return [_progress_item(main, progress)]
     if run is None:
         return []
-    approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
-    shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
     version = run["approval"].get("version") if "approval" in run else None  # 承認を待つ版上げの PR だけが持つ
     same = progress is not None and (_from_plan(folder, progress) or (version is not None and version == progress["version"]))
-    facts = {k: progress[k] if progress is not None and same else None for k in _PROGRESS_FACTS}
-    reason = waiting if run["state"] == RUNNING and run["reason"] is None else run["reason"]
-    return [
-        {"kind": "release", "name": run["level"], "repo": main, "result": shown, "version": version, **facts, "reason": reason, **approval}
-    ]
+    return [_plan_item(main, run, version, progress if same else None, waiting)]
 
 
 # 進み具合から版上げの項目へ写す値
 _PROGRESS_FACTS = ("step", "pr", "started_at")
+
+
+def _plan_item(
+    main: str, run: Mapping[str, Any], version: Optional[str], progress: Optional[Mapping[str, Any]], waiting: Optional[str]
+) -> dict[str, Any]:
+    """計画の状態から組む版上げの項目。`progress` は同じ版上げの進み具合（無ければ None）、`waiting` は進み具合が持つ待っている理由。"""
+    approval = {"approval": _with_links(run["approval"])} if run["state"] == WAITING else {}
+    shown = APPROVAL_HELD if run.get(HELD) else _OF_RELEASE_RUN[run["state"]][1]
+    facts = {k: None if progress is None else progress[k] for k in _PROGRESS_FACTS}
+    reason = waiting if run["state"] == RUNNING and run["reason"] is None else run["reason"]
+    row = {"kind": "release", "name": run["level"], "repo": main, "result": shown, "version": version}
+    return {**row, **facts, "reason": reason, **approval}
 
 
 def _progress_item(main: str, progress: Mapping[str, Any]) -> dict[str, Any]:
