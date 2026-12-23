@@ -165,10 +165,14 @@ def _group_units(seen: Sequence[_Seen], observed: Optional[str] = None) -> list[
     current = observed if observed is not None else max(known, key=lambda s: s.evaluated).value.model
     same = [s.value for s in known if s.value.model == current]
     changed = [s.value.at for s in known if s.value.model != current]
-    if not changed:
-        return same + unknown
-    after = [u.at for u in same if u.at > max(changed)]
-    return same + ([u for u in unknown if u.at >= min(after)] if after else [])
+    return same + (_unknown_after(unknown, same, max(changed)) if changed else unknown)
+
+
+def _unknown_after(unknown: Sequence[UnitValue], same: Sequence[UnitValue], changed: datetime) -> list[UnitValue]:
+    """モデルの分からない単位 `unknown` のうち、`changed`（今と異なるモデルの最後の割り付け）より後に今のモデル（`same`）を観測した
+    最初の単位以降に割り付けたもの。そのような単位が無ければ空。"""
+    after = [u.at for u in same if u.at > changed]
+    return [u for u in unknown if u.at >= min(after)] if after else []
 
 
 def _in_range(at: datetime, start: datetime, end: Optional[datetime]) -> bool:
