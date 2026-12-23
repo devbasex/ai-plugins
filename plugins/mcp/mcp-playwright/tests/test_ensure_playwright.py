@@ -70,12 +70,17 @@ def write_flag(env: dict[str, str], checked_at: datetime, version: str = "1.50.0
     return flag
 
 
+def place_browser(env: dict[str, str], dir_name: str = "chromium-1148") -> None:
+    (Path(env["PLAYWRIGHT_BROWSERS_PATH"]) / dir_name).mkdir(parents=True)
+
+
 def browser_dirs(env: dict[str, str]) -> set[str]:
     root = Path(env["PLAYWRIGHT_BROWSERS_PATH"])
     return {p.name for p in root.iterdir()} if root.exists() else set()
 
 
 def test_first_run_installs_with_setup_message_and_second_run_is_silent(env):
+    env["NPX_INSTALLS"] = "chromium-1148"
     first = run(env)
     assert first.returncode == 0, first.stderr
     assert "インストール中" in first.stdout
@@ -89,6 +94,7 @@ def test_first_run_installs_with_setup_message_and_second_run_is_silent(env):
 
 
 def test_recently_checked_flag_skips_registry(env):
+    place_browser(env)
     write_flag(env, datetime.now(timezone.utc) - timedelta(hours=1))
     result = run(env)
     assert result.returncode == 0
@@ -97,6 +103,7 @@ def test_recently_checked_flag_skips_registry(env):
 
 
 def test_stale_flag_with_same_version_checks_registry_silently_and_refreshes(env):
+    place_browser(env)
     flag = write_flag(env, datetime.now(timezone.utc) - timedelta(days=2))
     result = run(env)
     assert result.returncode == 0
@@ -106,7 +113,21 @@ def test_stale_flag_with_same_version_checks_registry_silently_and_refreshes(env
     assert datetime.now(timezone.utc) - checked_at < timedelta(hours=1)
 
 
+@pytest.mark.parametrize("age", [timedelta(hours=1), timedelta(days=2)], ids=["24 時間以内", "24 時間より前"])
+@pytest.mark.parametrize("remaining", [[], ["chromium_headless_shell-1148", "ffmpeg-1011"]], ids=["置き場が無い", "Chromium だけ無い"])
+def test_flag_without_chromium_dir_reinstalls(env, age, remaining):
+    for dir_name in remaining:
+        place_browser(env, dir_name)
+    write_flag(env, datetime.now(timezone.utc) - age)
+    env["NPX_INSTALLS"] = "chromium-1148"
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert "インストール中" in result.stdout
+    assert "chromium-1148" in browser_dirs(env)
+
+
 def test_stale_flag_with_new_version_reinstalls(env):
+    place_browser(env)
     write_flag(env, datetime.now(timezone.utc) - timedelta(days=2), version="1.49.0")
     result = run(env)
     assert result.returncode == 0
@@ -115,6 +136,7 @@ def test_stale_flag_with_new_version_reinstalls(env):
 
 
 def test_offline_with_installed_browser_continues_with_one_line(env):
+    place_browser(env)
     write_flag(env, datetime.now(timezone.utc) - timedelta(days=2), version="1.49.0")
     env["NPM_FAIL"] = "1"
     result = run(env)
@@ -159,9 +181,7 @@ def test_upgrade_removes_old_browsers_installed_by_plugin_and_keeps_others(env):
 
 
 def test_upgrade_without_owned_record_removes_nothing(env):
-    root = Path(env["PLAYWRIGHT_BROWSERS_PATH"])
-    root.mkdir()
-    (root / "chromium-1148").mkdir()
+    place_browser(env)
     write_flag(env, datetime.now(timezone.utc) - timedelta(days=2), version="1.49.0")
     env["NPX_INSTALLS"] = "chromium-1155"
     result = run(env)

@@ -52,8 +52,13 @@ function removeReplacedBrowserDirs(ownedDirs, addedDirs) {
   return kept;
 }
 
+function hasChromiumDir() {
+  return listBrowserDirs().some((name) => browserKind(name) === 'chromium');
+}
+
+// 記録があっても、置き場に Chromium のディレクトリが無ければ（キャッシュの掃除など）、記録が無いものとして扱う
 function readInstalledFlag() {
-  if (!fs.existsSync(FLAG_FILE)) {
+  if (!fs.existsSync(FLAG_FILE) || !hasChromiumDir()) {
     return null;
   }
   try {
