@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.core import issue_paths, issue_sections, places
+from ndf.core import issue_body, issue_paths, issue_sections, places
 from ndf.domains.ask import files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
@@ -34,7 +34,7 @@ from ndf.domains.run import criteria_marks, design_gate, leftover, start_conditi
 from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
-APPROVE, CHANGE, DROP = criteria_marks.APPROVE, "変更要求", "作らない"
+APPROVE, CHANGE, DROP = issue_body.APPROVE, issue_body.CHANGE, issue_body.DROP
 # 選ぶと利用者に起きること（設計の承認・ほかの決めること）。本文の見出しとコマンドの引数は出さない（#6563）
 OPTIONS = (
     {"label": APPROVE, "changes": "この設計で作り始める"},
@@ -54,7 +54,7 @@ FIXES = "## 直す所"
 # 回答の項目の、行の文の名前（質問の `decide` と、判断の回答の `decide`・`to_check`）
 CONDITION = "condition"
 # レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
-DECIDED = criteria_marks.REFEREE_DECIDED
+DECIDED = issue_body.REFEREE_DECIDED
 # 人だけが回答する決めること（オーガナイザーが代わりに承認しない。#6518）の、行の文に含まれる語
 GATE_WORDS = (design_gate.NAME, "リリースの承認", "取り返しのつかない")
 # 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
@@ -287,9 +287,8 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
     _check_criteria(issues, number, condition, f"{option}: {stamp}")
-    start_conditions.add_line(
-        issues, number, leftover.PROGRESS_SECTION, f"- {option}: {condition}（{stamp}）" + (f" {note}" if note else "")
-    )
+    said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
+    start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, said)
     if option == CHANGE and note:
         start_conditions.add_line(issues, number, FIXES, f"- {note}（{stamp}）")
     closed = option == DROP and not issues.is_closed(number)
@@ -314,7 +313,7 @@ def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
 
 def decided_line(condition: str, choice: str, reason: str) -> str:
     """レフェリーが決めたことと理由の 1 行（本文の `## 進行` に足す）。人が後から覆せることを添える（#6488）。"""
-    return f"- {DECIDED}: {condition} → {choice}（理由: {reason}。覆すときは Issue のコメントで戻す）"
+    return issue_body.progress_line(DECIDED, f"{condition} → {choice}（理由: {reason}。覆すときは Issue のコメントで戻す）")
 
 
 def decide_in_issue(issues: verifications.Issues, number: int, condition: str, choice: str, reason: str) -> bool:

@@ -192,6 +192,30 @@ WAITING_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
 CONDITION_ROW = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
 # マージ後の確かめの行。揃うと流さずに閉じるので、着手を待たせない
 _CONFIRM = "check:"
+# NDF が `## 進行` に書く行の頭（#7102）。人の作業（`human:`）は人が `## 進行` に結果を書くと済んだと読む（`queue.start_waits`）ので、
+# NDF が書いた行で済んだと読まないよう、NDF はこの一覧の頭で始まる 1 行（`progress_line`）だけを書く。書く所を足すときは頭もここに足す。
+# レフェリーが決めたこと（#6488・#6505）
+REFEREE_DECIDED = "レフェリーが決めた"
+# オーガナイザーが受け付けで捌いた質問（#6518）
+ORGANIZER_ANSWERED, ORGANIZER_RETRACTED = "オーガナイザーが回答した", "オーガナイザーが取り下げた"
+# `ndf run --restart` が片付けたもの（#6481）
+RESTARTED = "最初からやり直した"
+# `ndf run` が Issue を分けたときに GitHub へ書けなかったこと（#7095）
+SPLIT_FAILED = "ndf run が分けたときに書けなかった"
+# `ndf verify` が確かめの Issue を閉じるときの結果
+VERIFY_RESULT = "ndf verify の結果"
+# 決めることの質問（`ndf ask`）の回答の選択肢。回答は `<選択肢>: decide: <判断>` の行で写す（#6437）
+APPROVE, CHANGE, DROP = "承認する", "変更要求", "作らない"
+PROGRESS_HEADS = (
+    REFEREE_DECIDED,
+    ORGANIZER_ANSWERED,
+    ORGANIZER_RETRACTED,
+    RESTARTED,
+    SPLIT_FAILED,
+    VERIFY_RESULT,
+    *(f"{option}: decide" for option in (APPROVE, CHANGE, DROP)),
+)
+_HEAD_STARTS = tuple(f"- {head}:" for head in PROGRESS_HEADS)
 
 
 def section_pattern(heading: str) -> re.Pattern[str]:
@@ -284,6 +308,17 @@ def join_body(split: SplitBody) -> str:
     """人の文（前と後ろ）の後ろに、区切りの行と NDF のセクションの中身を並べる（GitHub の本文と同じ形）。まとまりが無ければ人の文だけ。"""
     human = split.before + split.after
     return f"{human}\n{SECTIONS_SEPARATOR}\n{split.sections}" if split.sections else human
+
+
+def progress_line(head: str, text: str) -> str:
+    """`## 進行` に書く 1 行。`text` の改行は空白にする。2 行目からは頭を持たず、人の行と見分けられないためである。"""
+    return f"- {head}: {' '.join(text.split())}"
+
+
+def human_progress(progress: Optional[str]) -> list[str]:
+    """`## 進行` の中身 `progress` のうち、NDF が書いた行と空行を除いた、人が書いた行。"""
+    lines = [] if progress is None else [line.strip() for line in progress.splitlines()]
+    return [line for line in lines if line and not line.startswith(_HEAD_STARTS)]
 
 
 # --- Redmine の本文の保存先（#5418）---

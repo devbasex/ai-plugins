@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.core import issue_body
 from ndf.domains.run import flow, quickfix, steps
 from ndf.domains.run.claims import call_or_say
 
@@ -49,7 +50,7 @@ def start_over(job: flow.Job) -> dict[str, Any]:
         if "step" not in job.data:
             break
     job.restarted = cleared
-    line = f"- 最初からやり直した（{flow.now()}）: {_cleared_text(cleared)}"
+    line = issue_body.progress_line(issue_body.RESTARTED, f"{_cleared_text(cleared)}（{flow.now()}）")
     call_or_say(job, "`## 進行` に書けない", lambda: job.outside.add_progress(job.number, line))
     job.say(f"最初の工程からやり直す（{_cleared_text(cleared)}）")
     return cleared

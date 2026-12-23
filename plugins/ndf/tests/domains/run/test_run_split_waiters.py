@@ -11,6 +11,7 @@ from typing import Any, Optional
 import pytest
 
 from ndf.adapters.github_limits import GitHubError
+from ndf.core import issue_body
 from ndf.domains.run import issues, start_conditions
 
 from .test_run import Fake, drive
@@ -177,6 +178,7 @@ def test_別のリポジトリの_Issue_に書けなければ_元の_Issue_の�
     _split(repo, outside)
     progress = start_conditions.section_text(hub.rows["o/r", 7]["body"], "## 進行")
     assert progress is not None and "o/other#20" in progress and f"#{LAST}" in progress
+    assert issue_body.human_progress(progress) == []  # 人の作業の結果と読まれない（#7102）
     assert hub.afters(20, "o/other") == ["after: o/r#7"]
     assert hub.afters(21) == ["after: #7", f"after: #{LAST}"]
 

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import events, notices, observe, plan, shape, start_waits, status, wait
+from ndf.domains.queue import decisions, events, notices, observe, plan, shape, start_waits, status, wait
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.run import record
+from ndf.domains.run import leftover, record
 
 from .test_queue_plan import MAIN, Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
+from .test_queue_verifications import Issues
 
 CLOSED = "## 着手の条件\n\n- after: o/x#3\n"
 COUNT = "## 着手の条件\n\n- count: `is:closed` >= 2\n"
@@ -182,3 +185,42 @@ def test_前に問うと残した質問も_本文の人の作業を待つ_Issue_
     assert [i["result"] for i in _status(tmp_path, monkeypatch, entry)] == [status.HUMAN_WORK]
     assert notices._repo_notices(MAIN, entry)[0][2] == "human_work"
     assert len(notices._repo_notices(MAIN, entry)) == 1
+
+
+ASKED_DECIDE = "decide: 通知の文面に英語も足すか"
+CHOSEN_BY_HUMAN = "## 着手の条件\n\n- human: 作るなら開発者が選ぶ\n"
+ANSWER_AT = "2026-12-23T00:00:00+00:00"
+
+
+def _answered_line(option: str) -> str:
+    """`ndf ask` の回答を写した Issue の `## 進行`。"""
+    issues = Issues(f"## 着手の条件\n\n- {ASKED_DECIDE}\n")
+    answer = {"option": option, "note": "1 行目\n2 行目", "by": "オーナー", "at": ANSWER_AT}
+    decisions.apply_answer({"answer": answer, decisions.DECIDE: {"issue": 123, decisions.CONDITION: ASKED_DECIDE}}, issues)
+    return leftover.progress_of(issues.bodies[123]) or ""
+
+
+NDF_LINES = {
+    "レフェリー": lambda: decisions.decided_line(
+        "棚卸しの判断待ち（前倒し: 利用先が待つ）", "前倒しを反映する", "Value 5\n作るかは human: の行のとおり開発者が選ぶ"
+    ),
+    **{f"回答の{o['label']}": partial(_answered_line, o["label"]) for o in decisions.OPTIONS},
+}
+
+
+@pytest.mark.parametrize("before", ["", "\n## 進行\n\n前の記録\n"], ids=["進行が無い", "前の記録がある"])
+@pytest.mark.parametrize("written", NDF_LINES.values(), ids=NDF_LINES.keys())
+def test_NDF_が進行に書いた行だけが増えても_人が選ぶ前の_Issue_は始まらず_人が結果を書くと始まる(
+    written: Callable[[], str], before: str
+) -> None:
+    """条件待ちになった後にレフェリーが棚卸しの判断を `## 進行` に書くと、人が選ぶ前に始まった（#7102）。"""
+    world = Fake([])
+    world.waiting[5] = {"updated_at": "t1", "body": CHOSEN_BY_HUMAN + before}
+    entry = _waiting(world)
+    noted = CHOSEN_BY_HUMAN + (before or "\n## 進行\n\n") + f"{written()}\n"
+    world.waiting[5] = {"updated_at": "t2", "body": noted}
+    observe.read_waits(world, MAIN, entry)  # type: ignore[arg-type]
+    assert ([w["issue"] for w in entry[shape.WAITS]], entry["queue"], world.calls) == ([5], [], [])
+    world.waiting[5] = {"updated_at": "t3", "body": f"{noted}- 作ると決めた\n"}
+    observe.read_waits(world, MAIN, entry)  # type: ignore[arg-type]
+    assert (entry[shape.WAITS], entry["queue"]) == ([], [5])

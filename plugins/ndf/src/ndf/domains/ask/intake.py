@@ -126,15 +126,6 @@ def settled_by_organizer(question: Mapping[str, Any]) -> bool:
     return question["state"] == files.ANSWERED and question["answer"]["by"] == ORGANIZER
 
 
-def settled_line(question: Mapping[str, Any]) -> str:
-    """オーガナイザーが回答した・取り下げた質問を、Issue の本文の `## 進行` に残す 1 行。"""
-    if question["state"] == files.RETRACTED:
-        retraction = question[files.RETRACTED]
-        return f"- {ORGANIZER}が取り下げた: {question['question']}（理由: {retraction['reason']}・{retraction['at']}）"
-    answer = question["answer"]
-    return f"- {ORGANIZER}が回答した: {question['question']} → {files.said(answer)}（{answer['at']}）"
-
-
 def unnoted(folder: Path, repo: str) -> list[dict[str, Any]]:
     """リポジトリ `repo` から出し、オーガナイザーが回答した・取り下げ、まだ Issue に残していない質問（出した順）。
     決めることへの回答は、回答を Issue へ写すとき（`decisions.apply_answer`）に回答の行が残るので除く。"""
