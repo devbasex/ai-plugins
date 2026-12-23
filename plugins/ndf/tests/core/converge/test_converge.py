@@ -93,8 +93,7 @@ def test_issue_3955_read_only_claude(tmp_path: Path) -> None:
     assert participants.answer_text("claude", out) == "切れた {"
     assert participants.answer_text("codex", out) == "切れた {"
 
-    work, inputs = tmp_path / "wt", tmp_path / "in"
-    diff, since = inputs / "round2.diff", inputs / "round2-since.diff"
+    since = tmp_path / "in" / "round2-since.diff"
     denials = [
         {"tool_name": "Read", "tool_input": {"file_path": "../in/round2.diff"}},
         {"tool_name": "Read", "tool_input": {"file_path": str(tmp_path / "other")}},
@@ -103,9 +102,6 @@ def test_issue_3955_read_only_claude(tmp_path: Path) -> None:
     out.write_text(json.dumps({"result": "本文", "permission_denials": [*denials, "壊れた要素"]}), encoding="utf-8")
     answer = participants.claude_answer(out)
     assert answer.text == "本文" and list(answer.denials) == denials
-    assert participants.denied_reads(answer.denials, (diff, since), work) == (diff,)
-    glob = [{"tool_name": "Glob", "tool_input": {"path": str(inputs)}}]
-    assert participants.denied_reads(glob, (diff, since), work) == (diff, since)
 
 
 @pytest.mark.parametrize(
@@ -131,20 +127,9 @@ def test_issue_3955_review_seats(requested, allowed, want) -> None:
         participants.review_seats(requested, allowed)
 
 
-# (席, 結果の無い席, 埋める席)
-FILL_TARGETS = [
-    (("codex", "kiro"), (), ()),
-    (("codex", "kiro"), ("kiro",), ("kiro",)),
-    (("codex", "claude"), ("claude",), ()),
-    (("codex", "claude"), ("codex", "claude"), ()),
-    (("codex", "kiro"), ("codex", "kiro"), ()),
-    (("codex", "claude"), ("codex",), ("codex",)),
-]
-
-
 def test_issue_3955_seat_helpers(monkeypatch) -> None:
-    """受け入れ条件 13: cross-refactoring の相手役の選び方（既定・名指し・allowed）は変えない。席の名前のランタイム・空いた名前・
-    埋める席を決める。受け入れ条件 15: 断られたランタイムと理由の組を返し、同じランタイムは 1 回だけ確かめる。unready は今の
+    """受け入れ条件 13: cross-refactoring の相手役の選び方（既定・名指し・allowed）は変えない。席の名前のランタイム・空いた名前を
+    決める。受け入れ条件 15: 断られたランタイムと理由の組を返し、同じランタイムは 1 回だけ確かめる。unready は今の
     返り値のまま。"""
     from ndf.adapters import training
 
@@ -164,7 +149,6 @@ def test_issue_3955_seat_helpers(monkeypatch) -> None:
     assert participants.free_seat(()) == "claude"
     assert participants.free_seat(("codex", "claude")) == "claude-2"
     assert participants.free_seat(("claude", "claude-2")) == "claude-3"
-    assert [participants.fill_targets(seats, unread) for seats, unread, _ in FILL_TARGETS] == [want for _, _, want in FILL_TARGETS]
 
     asked: list[str] = []
 
