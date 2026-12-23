@@ -5,7 +5,7 @@
 
 - 着手の前（`estimate_size`）: 変える見込みのファイルを数える。モードを選ぶ AI が挙げたファイル（記録の `mode_files`）が目安に収まれば AI を呼ばない。
   ほかは読むだけの AI に見積もりと分け方を返させる
-- 実装の後（`review_size`）: 作業場所の差分が目安の `OVER` 倍を超えたときだけ、PR を出す前に AI に分けられるかを見直させる。見直すのは 1 回だけ
+- 実装の後（`review_size`）: 作業場所の差分が目安の `OVER` 倍を超えたときだけ、PR を出す前（`prototype` では検査の前）に AI に分けられるかを見直させる。見直すのは 1 回だけ
 
 目安を超え、AI が分け方を返せば、この Issue は最初の範囲（`scope`）だけを作り、残り（`rest`）を順に起票して前の Issue を待つ `after:` を付ける。
 実装の後なら、範囲を絞るために実装の工程へ戻る（`Narrowed`）。分けると意味を失う変更（機械的な一括の置き換えなど）は、AI が返す理由を
@@ -20,9 +20,8 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.domains.run import regenerate, step_settings
-from ndf.domains.run.docs import changed_files
+from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
-from ndf.domains.run.need_review import DOC_SUFFIX
 
 # 決めたことを残す記録の項目
 KEY = "split"

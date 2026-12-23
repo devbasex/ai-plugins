@@ -211,7 +211,7 @@ def test_衝突は直す回数と別に数え_文書の_AI_をやり直さない
     flow.drive(job, workflow, actions)
     assert job.data["status"] == "done"  # 衝突 4 回と CI 3 回は、どちらも上限（5 回・3 回）の内
     assert (job.data["repairs"], [t["step"] for t in job.data["times"]].count("resolve")) == (3, 4)
-    assert "docs" not in [t["step"] for t in job.data["times"]][4:]  # 直した後は check から進め、文書をやり直さない
+    assert all(t["skipped"] for t in job.data["times"] if t["step"] == "docs")  # 直した後に通っても、文書の AI を呼ばない
 
 
 def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマージする(monkeypatch: pytest.MonkeyPatch) -> None:

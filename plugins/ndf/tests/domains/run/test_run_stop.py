@@ -97,7 +97,9 @@ def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最�
     assert again.data["status"] == flow.DONE
     steps = [t["step"] for t in again.data["times"]]
     assert steps.count("prepare") == 1 and steps.count("build") == 1  # 済んだ工程はやり直さず、止まった check から続く
-    assert steps[-9:] == ["check", "split_built", "need_review", "review", "pr", "approve_merge", "merge", "deploy", "close"]
+    assert steps[-11:] == [
+        "check", "need_review", "review", "docs", "check_docs", "review_docs", "pr", "approve_merge", "merge", "deploy", "close",
+    ]  # fmt: skip
 
 
 def test_動いていない番号を渡しても何もせず_not_running_で知らせる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

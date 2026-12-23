@@ -165,6 +165,9 @@
         "needs": [],
         "ci_jobs": [
           ".github/workflows/runtime-plugin-validate.yml#doc-line-limit-check"
+        ],
+        "paths": [
+          "**/*.md"
         ]
       },
       {
@@ -174,7 +177,10 @@
         "command": "plugins/ndf/bin/ndf records glossary render --check",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/glossary.yml"
+          ".github/workflows/glossary.yml#glossary-check"
+        ],
+        "paths": [
+          "docs"
         ]
       },
       {
@@ -184,7 +190,10 @@
         "command": "plugins/ndf/bin/ndf records glossary meanings",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/glossary.yml"
+          ".github/workflows/glossary.yml#glossary-check"
+        ],
+        "paths": [
+          "docs"
         ]
       },
       {
@@ -194,7 +203,10 @@
         "command": "plugins/ndf/bin/ndf records glossary sources",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/glossary.yml"
+          ".github/workflows/glossary.yml#glossary-check"
+        ],
+        "paths": [
+          "docs"
         ]
       },
       {
@@ -204,7 +216,10 @@
         "command": "plugins/ndf/bin/ndf records docs build --check",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/glossary.yml"
+          ".github/workflows/glossary.yml#glossary-check"
+        ],
+        "paths": [
+          "docs"
         ]
       },
       {

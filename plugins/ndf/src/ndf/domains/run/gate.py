@@ -23,7 +23,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
-from ndf.domains.run import design_gate, destination, leftover, material, on_github, prior, start_conditions
+from ndf.domains.run import design_gate, destination, doc_checks, leftover, material, on_github, prior, start_conditions
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.flow import KEPT_APPROVAL, Job, Rejected, Unapproved, Waiting, take_answer
@@ -350,7 +350,7 @@ def _refuse_fallen(job: Job, head: str) -> None:
     checks = means.decide(destination.config_in(job.tree)).required
     log = call_or_say(job, "承認を求める前に CI の結果を読めない", lambda: job.outside.fallen_log(head, checks))
     if log is not None:
-        raise Failed(f"PR #{job.data['pr']} の必須のチェックが落ちているので、承認を求めない", log)
+        raise doc_checks.for_docs(job, Failed(f"PR #{job.data['pr']} の必須のチェックが落ちているので、承認を求めない", log))
 
 
 def keep_approval(job: Job, head: str) -> None:

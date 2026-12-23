@@ -1,0 +1,13 @@
+{
+  "since": "12.7.1",
+  "reason": "初期開発（prototype）で、レビューの後に文書を書き、文書の検査（check_docs）・文書の簡易レビュー（review_docs）・文書の直し（fix_docs）を行う工程の、時間の上限・モデル・考える深さ。既定で働き、書かなくてよい",
+  "keys": {
+    "run.steps.check_docs.seconds": "4817ae709e19",
+    "run.steps.fix_docs.effort": "dccfac429079",
+    "run.steps.fix_docs.model": "f49daf9219d1",
+    "run.steps.fix_docs.seconds": "4817ae709e19",
+    "run.steps.review_docs.effort": "dccfac429079",
+    "run.steps.review_docs.model": "f49daf9219d1",
+    "run.steps.review_docs.seconds": "4817ae709e19"
+  }
+}

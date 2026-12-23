@@ -11,33 +11,24 @@ AI が失敗したら工程の失敗として止まり、見分けないまま�
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters import paths
 from ndf.adapters.git import Git
 from ndf.domains.run import step_settings, switch
-from ndf.domains.run.docs import changed_files
+from ndf.domains.run.docs import DOC_SUFFIX, changed_files, changes_hash, written_docs
 from ndf.domains.run.flow import Job, definition_file
 from ndf.testing.related import is_test_file
 
-# 見分けの結果を残す記録の項目: `needed`（レビューするか）・`reason`・`changes`（AI が見分けた差分の `_changes_hash`。聞いていなければ None）
+# 見分けの結果を残す記録の項目: `needed`（レビューするか）・`reason`・`changes`（AI が見分けた差分の `docs.changes_hash`。聞いていなければ None）
 KEY = "review_need"
 # レビューする差分のパスを挙げる設定のキー
 PATHS_KEY = "run.review_paths"
 # AI の回答の `pick` の、レビューしない側の値
 SKIP = "skip"
-# 変えても動作が変わらない文書の拡張子（`requirements.txt` のように動作を決めるものがある `.txt` などは数えず、AI に聞く）
-DOC_SUFFIX = ".md"
 # 理由に並べるパスの件数の上限
 SHOWN = 5
-
-
-def _changes_hash(diff: str) -> str:
-    """差分の、足した行と消した行（ファイルの名前を含む）だけのハッシュ値。マージ先をマージして文脈の行がずれても変わらない。"""
-    changed = "\n".join(line for line in diff.splitlines() if line.startswith(("+", "-")))
-    return hashlib.sha256(changed.encode()).hexdigest()
 
 
 def _touched_note(touched: Sequence[str]) -> str:
@@ -57,7 +48,8 @@ def need_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     git = Git(job.tree)
     git.run("add", "-A")
     changed = changed_files(git, job.changed_since())
-    code = [p for p in changed if not p.endswith(DOC_SUFFIX) and not is_test_file(p)]
+    docs = written_docs(job.data)  # 文書の工程の後に戻ってきたとき、書いた文書を変わった中身と数えない（#7032）
+    code = [p for p in changed if not p.endswith(DOC_SUFFIX) and not is_test_file(p) and p not in docs]
     touched = paths.matching(changed, step_settings.opened(job.main).resolve(PATHS_KEY).value)
     if touched:
         _keep_decision(job, True, _touched_note(touched))
@@ -69,7 +61,7 @@ def need_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
 
 def _ask_pick(job: Job, step: Mapping[str, Any], diff: str) -> None:
     """文書とテストを除いた差分 `diff` で AI に選ばせる。前にしないと決めた差分から中身が変わっていなければ聞かない。"""
-    before, changes = job.data.get(KEY), _changes_hash(diff)
+    before, changes = job.data.get(KEY), changes_hash(diff)
     if before is not None and before["changes"] == changes:
         job.skip()
         return

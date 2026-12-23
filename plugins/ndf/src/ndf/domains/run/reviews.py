@@ -17,11 +17,13 @@ from ndf.adapters.secret_lines import redact
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.domains.run import destination, need_review
-from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.flow import Job, definition_file, restart_review
 from ndf.domains.run.outside import Failed, Review
 
 # 指示の大きさの上限（バイト数）の方針
 PROMPT_LIMIT = "run.review-prompt"
+# 文書の簡易レビューが直しへ渡したコードの指摘と、指摘したときの tree を持つ記録の項目（読み直すと空に戻る。#7032）
+HANDED = "review_handed"
 
 
 def review_line(f: Mapping[str, Any]) -> str:
@@ -39,12 +41,17 @@ def _focus(job: Job) -> str:
     return f"- このリポジトリの次の観点は必ず確かめる。指摘にする範囲と重要度は、ほかの決まりのとおりに決める\n{rows}"
 
 
-def _check_fits(prompt: str, diff: str) -> None:
+def prompt_fits(prompt: str) -> bool:
+    """レビューの指示が上限（`PROMPT_LIMIT`）に収まるか。"""
+    return len(prompt.encode()) <= int(limits.value(PROMPT_LIMIT, "count"))
+
+
+def check_fits(prompt: str, diff: str) -> None:
     """レビューの指示 `prompt` が上限（`PROMPT_LIMIT`）を超えたら、AI を呼ばずに `Failed` で止まる（#6922）。`diff` は指示に載せた差分。
 
     直しの AI に渡しても差分は小さくならないので、`log` を持たせずに人へ返す。"""
-    size, most = len(prompt.encode()), int(limits.value(PROMPT_LIMIT, "count"))
-    if size > most:
+    if not prompt_fits(prompt):
+        size, most = len(prompt.encode()), int(limits.value(PROMPT_LIMIT, "count"))
         raise Failed(
             f"レビューの指示が {size:,} バイト（うち差分が {len(diff.encode()):,} バイト）で、モデルが読める量を超えそうなので"
             f"（上限 {most:,} バイト）、AI を呼ばずに止まった。Issue を分けるか、作業場所の差分から不要な変更を除いて、もう一度実行する"
@@ -90,14 +97,14 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.save(review_done=True)
         return
     diff = job.worktree_diff()
-    earlier = _earlier_round(Git(job.tree), job.data, past) if here > 1 else "無し（1 回目のレビュー）"
+    earlier = _previous_note(Git(job.tree), job.data, past, here)
     rules = step["rules"] if "rules" in step else ""
     prompt = job.prompt(step, worktree=job.tree, rules=rules, focus=_focus(job), diff=diff, previous=earlier)
-    _check_fits(prompt, diff)
+    check_fits(prompt, diff)
     found, tree = _review_untouched(job, step, prompt)
-    must = _must_of(found.findings, step)
+    must = must_of(found.findings, step)
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
-    job.charge(found.spent, found.account, reviews=rounds, review_findings=kept, review_tree=tree)
+    job.charge(found.spent, found.account, reviews=rounds, review_findings=kept, review_tree=tree, **{HANDED: None})
     if must and here < step["rounds"]:
         job.save(review_fixes=job.data["review_fixes"] + 1, review_fixed=[*_fixed_rounds(job.data), rounds])
         raise _to_fix(must)
@@ -107,7 +114,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 def _needs_reread(job: Job, step: Mapping[str, Any], last: Sequence[Mapping[str, Any]], here: int) -> bool:
     """前の回の指摘 `last` に、直した後に読み直す重要度（`reread`）があるか。`last` をまだ直す工程へ渡していなければ、渡し直す失敗を送出する。"""
     if here <= step["rounds"] and not _handed(job.data, step):  # 直す工程が落ちたか、その前に止まっていた。読まずに直しへ渡し直す
-        raise _to_fix(_must_of(last, step))
+        raise _to_fix(must_of(last, step))
     return any(f["severity"] in step["reread"] for f in last)
 
 
@@ -117,7 +124,7 @@ def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, A
     if grave:
         raise Failed(
             f"{here} 回レビューしても {'・'.join(step['reread'])} の指摘が {len(grave)} 件残ったので、マージせずに止まる。"
-            f"作業場所で直してもう一度実行すると読み直す:\n{_finding_lines(grave)}"
+            f"作業場所で直してもう一度実行すると読み直す:\n{finding_lines(grave)}"
         )
     job.save(review_done=True)
     if not must:
@@ -126,22 +133,22 @@ def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, A
         job.say(f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
     raise Failed(
-        f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{_finding_lines(must)}"
+        f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った。直すか、もう一度実行して PR に残して進める:\n{finding_lines(must)}"
     )
 
 
-def _must_of(findings: Sequence[Mapping[str, Any]], step: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+def must_of(findings: Sequence[Mapping[str, Any]], step: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """指摘のうち、工程が直させる重要度（`must`）のもの。"""
     return [f for f in findings if f["severity"] in step["must"]]
 
 
-def _finding_lines(findings: Sequence[Mapping[str, Any]]) -> str:
+def finding_lines(findings: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(review_line(f) for f in findings)
 
 
 def _to_fix(must: Sequence[Mapping[str, Any]]) -> Failed:
     """指摘 `must` を直す工程へ渡す失敗。"""
-    return Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{_finding_lines(must)}")
+    return Failed(f"レビューで直すべき指摘が {len(must)} 件ある", f"レビューの指摘（直した後の検査から進め直す）:\n{finding_lines(must)}")
 
 
 def _handed(data: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
@@ -181,12 +188,29 @@ def code_reviewed(data: Mapping[str, Any]) -> Optional[Reviewed]:
     return Reviewed(data["reviews"], _fixed_rounds(data), data["review_findings"]) if data["reviews"] else None
 
 
-def _earlier_round(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]]) -> str:
-    """指示に載せる前の回の指摘と、前の回のレビューから直した差分。"""
-    last = [f for f in past if f["round"] == data["reviews"]]
-    lines = "\n".join(review_line(f) for f in last) or "（指摘は無かった）"
-    fixed = git.attempt("diff", "--staged", data["review_tree"]).stdout if "review_tree" in data else ""
-    return f"{data['reviews']} 回目の指摘:\n{lines}\n\n直した差分:\n```diff\n{fixed or '（読めない）'}\n```"
+def reopen(data: Mapping[str, Any], findings: Sequence[Mapping[str, Any]], tree: str, reason: str) -> dict[str, Any]:
+    """文書の段階で見つかったコードの指摘 `findings` を直した後に、レビューの工程でもう一度読ませる記録の値（#7032）。
+
+    `tree` は指摘したときの作業場所の tree。レビューしないと見分けていた差分も、`reason` を理由にレビューする。"""
+    needed = {need_review.KEY: {"needed": True, "reason": reason, "changes": None}} if need_review.why_not(data) is not None else {}
+    return {**needed, **restart_review(data), HANDED: {"findings": list(findings), "tree": tree}}
+
+
+def _previous_note(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]], here: int) -> str:
+    """指示に載せる前の回の指摘と、そこから直した差分。1 回目なら、文書の簡易レビューから渡された指摘（`HANDED`）があればそれを載せる。"""
+    if here > 1:
+        last = [f for f in past if f["round"] == data["reviews"]]
+        return _earlier_text(git, f"{data['reviews']} 回目の指摘", last, data["review_tree"] if "review_tree" in data else None)
+    handed = data.get(HANDED)
+    return (
+        "無し（1 回目のレビュー）" if handed is None else _earlier_text(git, "文書の簡易レビューの指摘", handed["findings"], handed["tree"])
+    )
+
+
+def _earlier_text(git: Git, title: str, findings: Sequence[Mapping[str, Any]], tree: Optional[str]) -> str:
+    lines = finding_lines(findings) or "（指摘は無かった）"
+    fixed = "" if tree is None else git.attempt("diff", "--staged", tree).stdout
+    return f"{title}:\n{lines}\n\n直した差分:\n```diff\n{fixed or '（読めない）'}\n```"
 
 
 def review_note(data: Mapping[str, Any]) -> str:
