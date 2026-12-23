@@ -1,6 +1,6 @@
 """`ndf run` のレビューの工程（`review`）。`steps.ACTIONS` から選ばれる。
 
-設計の文書とコードの差分をまとめて AI に読ませ、工程の `must` の重要度の指摘を直す工程へ渡す。設計の観点を足すのは工程が `rules` を持つ strict だけ。
+コードの差分を AI に読ませ、工程の `must` の重要度の指摘を直す工程へ渡す。設計の文書は後で書くので、文書のレビュー（`doc_review`）が見る。
 初期開発（`prototype`）では、見分けの工程（`need_review`）が必要と決めた差分だけをレビューする（#6873）。
 リポジトリの `.ndf/review.json` に観点（`focus`）があれば、どのモードの指示にも載せる。
 レビューの AI は読むだけの Tool で起動し（`Outside.review`）、差分は指示に載せる。それでも作業場所が変われば、変更を捨てて止まる（`_review_untouched`）。
@@ -76,7 +76,7 @@ def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[R
 
 
 def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI に設計とコードの差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+    """AI にコードの差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
 
     2 回目からは前の回の指摘と、前の回のレビューから直した差分を指示に載せる。指摘は回の番号（`round`）を付けて記録の
     `review_findings` へ足していき、どの回の指摘も PR に残す。
@@ -98,8 +98,7 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         return
     diff = job.worktree_diff()
     earlier = _previous_note(Git(job.tree), job.data, past, here)
-    rules = step["rules"] if "rules" in step else ""
-    prompt = job.prompt(step, worktree=job.tree, rules=rules, focus=_focus(job), diff=diff, previous=earlier)
+    prompt = job.prompt(step, worktree=job.tree, focus=_focus(job), diff=diff, previous=earlier)
     check_fits(prompt, diff)
     found, tree = _review_untouched(job, step, prompt)
     must = must_of(found.findings, step)

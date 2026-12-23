@@ -23,7 +23,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
-from ndf.domains.run import design_gate, destination, doc_checks, leftover, material, on_github, prior, start_conditions
+from ndf.domains.run import design_gate, destination, doc_checks, doc_review, leftover, material, on_github, prior, start_conditions
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.flow import KEPT_APPROVAL, Job, Rejected, Unapproved, Waiting, take_answer
@@ -92,6 +92,7 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
     if order is not None and "reason" in order:
         risks.append(f"テストの順序: テストが実装より前のコミットにあるかを確かめられない（{order['reason']}）")
     risks += [f"残したレビューの指摘: {review_line(f)[2:]}" for f in _listed(data, "review_findings")]
+    risks += doc_review.left_risks(data)
     risks += [f"満たしていない受け入れ条件: {u}" for u in _listed(data, "unmet")]
     out = {
         "what": what,

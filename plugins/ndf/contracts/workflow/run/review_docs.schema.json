@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workflow/run/review_docs.schema.json",
   "title": "ndf run の文書を読む AI の回答",
-  "description": "ndf run の文書の簡易レビューの工程（review_docs）で、AI が文書の差分をコードの差分と照らして返す指摘。指摘が無ければ findings は空",
+  "description": "ndf run の文書の簡易レビューの工程（review_docs）で、AI が文書の差分をコードの差分と Issue の受け入れ条件に照らして返す指摘。指摘が無ければ findings は空",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -39,13 +39,15 @@
               "contradicts_code",
               "outdated",
               "misleading",
+              "contradicts_criteria",
+              "design",
               "code"
             ],
-            "description": "観点（コードと食い違う記述・古くなったのに直していない記述・読み手が誤って操作する記述・文書でなくコードの問題）"
+            "description": "観点（コードと食い違う記述・古くなったのに直していない記述・読み手が誤って操作する記述・受け入れ条件と食い違う記述・設計に書いた決めたことや前提の誤り（standard・strict だけが使う）・文書でなくコードの問題）"
           },
           "path": {
             "type": "string",
-            "description": "場所のファイル（リポジトリの根からのパス）"
+            "description": "場所のファイル（リポジトリの根からのパス。設計と仕様の変化の説明への指摘なら「設計と仕様の変化の説明」）"
           },
           "line": {
             "type": [

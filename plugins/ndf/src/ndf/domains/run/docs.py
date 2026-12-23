@@ -6,8 +6,11 @@
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
 
-工程が `keep_unchanged` を持てば（`prototype`）、コードが前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない。
+工程が `keep_unchanged` を持てば、コードが前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない（実装からやり直すか
+モードを切り替えた後は、変わっていなくても書き直す。`flow.restart_docs`）。
 直す工程（`fix_docs`）として呼ばれたら、直す理由（文書の検査の失敗・簡易レビューの指摘・CI の失敗）を渡す（#7032）。
+文書は Issue の受け入れ条件と合わせて書かせる。コードが受け入れ条件と違う所は、文書を合わせずに返させ、記録の `MISMATCHES` に残して
+文書のレビューへ渡す（#7033）。
 
 一式を断片（`docs/<対象>/fragments/`。#6088）で置くリポジトリでは、詳細設計書は `parts/detail/<名前>/` のディレクトリで、
 `covers` は先頭の断片の frontmatter から読む。AI には既存の断片へ行を足さずに新しい断片を足させる。
@@ -16,6 +19,7 @@ Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があ
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable, Mapping, Sequence
 import shutil
 from pathlib import Path
@@ -27,7 +31,7 @@ from ndf.domains.manifests import front_matter
 from ndf.domains.records import doc_parts, spec
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.run import skill_files, terms
-from ndf.domains.run.flow import RERUN_REASON, Job, definition_file
+from ndf.domains.run.flow import DESIGN_NOTE, DOCS_REDO, RERUN_REASON, Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
 from ndf.testing.related import is_test_file
 
@@ -41,6 +45,8 @@ STATE = "docs_state"
 STARTED = "docs_from"
 # 文書の工程が、直す理由を受けて直した中身の一覧を残す記録の項目（PR の本文に載せる）
 FIXES = "docs_fixes"
+# 文書を書いた AI が見つけた、コードが受け入れ条件と違う所の一覧を残す記録の項目（#7033）
+MISMATCHES = "docs_mismatches"
 SHARED = ("requirements.md", "design.md", "plan.md", "mock")
 # まとめの文書を版上げで組み立てる設定での、まとめの文書の扱いと読み方（PARTS_GUIDE の読み方の文を置き換える。#6835）
 PARTS_READ = "組み立てた全体は `git fetch` の後に `git show {remote}/docs:docs/<対象>/<文書のパス>.md` で読む。"
@@ -197,12 +203,29 @@ def _bullets(rows: Iterable[str]) -> str:
 
 def _explained(job: Job, answer: Answer, files: list[str]) -> dict[str, Any]:
     """記録に残す設計（要約と書き直した文書）と承認の材料。設計の回答の項目を、実装の回答のものより優先する。設計の回答が null にした項目（受け入れ条件の可否など）は実装の回答を残す。"""
-    note: dict[str, Any] = {"design_note": {"summary": answer.summary, "files": files}}
+    note: dict[str, Any] = {DESIGN_NOTE: {"summary": answer.summary, "files": files}}
     if answer.material is None:
         return note
     later = {k: v for k, v in answer.material.items() if v is not None}
     built = job.data.get("approval_material")
     return {**note, "approval_material": later if built is None else {**built, **later}}
+
+
+def explanation(data: Mapping[str, Any]) -> Optional[str]:
+    """設計の要約と、承認の材料のうち文書の工程が実物から書く項目（受け入れ条件の可否を除く）。説明を書いていなければ None。"""
+    note = data.get(DESIGN_NOTE)
+    if note is None:
+        return None
+    material = data.get("approval_material")
+    told = {} if material is None else {k: v for k, v in material.items() if k != "criteria"}
+    return f"{note['summary']}\n\n```json\n{json.dumps(told, ensure_ascii=False, indent=2)}\n```"
+
+
+def unmet_here(data: Mapping[str, Any]) -> str:
+    """Issue の受け入れ条件のうち、この作業で満たさないと決まっているもの（分けた Issue の範囲の外と、実装の AI が返した残り）。"""
+    scope = data["split"].get("scope")
+    rows = [f"この Issue は分けたので、この作業で作るのは次の範囲だけ: {scope}"] if scope else []
+    return _bullets([*rows, *(data["unmet"] if "unmet" in data else [])])
 
 
 def _targets(tree: Path, chapters: Sequence[Path], found: Match, drafts: Sequence[Path]) -> list[Path]:
@@ -241,6 +264,42 @@ def _drop_drafts(git: Git, tree: Path, drafts: Sequence[Path], draft_files: Sequ
     return [f"{d.relative_to(tree)}/ を消した" for d in drafts]
 
 
+def _targets_text(job: Job, found: Match, targets: Sequence[Path], documented: bool) -> dict[str, str]:
+    """指示へ差し込む、書き直させる文書の一覧と置き方。`documented` は文書の一式があるか。"""
+    return dict(
+        chapters=_owned_bullets(found),
+        shared=_shared_bullets(job.tree, targets),
+        layout=_layout(job, targets),
+        unowned=_bullets(found.unowned if documented else []),  # 一式が無いリポジトリに一式を作らせない
+        doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
+    )
+
+
+def _writing_prompt(job: Job, step: Mapping[str, Any], failure: Optional[str], **listed: str) -> str:
+    """文書の AI へ渡す指示。説明を書く工程なら説明の指示を、直す工程なら前の説明と直す理由を後ろに足す。`listed` は指示へ差し込む一覧。"""
+    tree, explain = job.tree, step.get("explain")
+    prompt = job.prompt(step, worktree=tree, left=unmet_here(job.data), glossary=terms.guide(tree), **listed)
+    if explain:
+        prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
+    if failure is not None:
+        told = explanation(job.data) if explain else None
+        prompt += "" if told is None else f"\n# 前に書いた設計と仕様の変化の説明\n\n{told}\n"
+        prompt += "\n" + skill_files.load_prompt(definition_file(step["reason"]), job.say, tree).format(failure=failure)
+    return prompt
+
+
+def _note_answer(job: Job, answer: Answer, failure: Optional[str], fixed: str, rerun: Optional[str]) -> None:
+    """コードが受け入れ条件と違う所と、直す工程なら直した中身 `fixed`・CI の再実行を求める理由 `rerun` を記録に残す。
+
+    説明を書く工程の回答の要約は、直した中身でなく設計の要約なので、`fixed` には題を渡す。"""
+    if failure is None:
+        job.save(**{MISMATCHES: list(answer.unmet), DOCS_REDO: False})
+        return
+    fixes, known = (job.data[k] if k in job.data else [] for k in (FIXES, MISMATCHES))
+    found = [*known, *(m for m in answer.unmet if m not in known)]
+    job.save(**{FIXES: [*fixes, fixed], MISMATCHES: found, RERUN_REASON: rerun})
+
+
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。
 
@@ -256,7 +315,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         return
     git.run("add", "-A")
     before = git.run("write-tree").strip()
-    if failure is None and step.get("keep_unchanged") and _code_unchanged(job):
+    if failure is None and step.get("keep_unchanged") and not job.data.get(DOCS_REDO) and _code_unchanged(job):
         job.skip()
         return
     since = job.changed_since()
@@ -268,32 +327,17 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         return
     draft_files = _draft_files(tree, drafts)
     targets = _targets(tree, found_chapters, found, drafts)
-    prompt = skill_files.load_prompt(definition_file(step["prompt"]), job.say, tree).format(
-        worktree=tree,
-        since=since,
-        number=job.number,
-        chapters=_owned_bullets(found),
-        shared=_shared_bullets(tree, targets),
-        layout=_layout(job, targets),
-        unowned=_bullets(found.unowned if found_chapters else []),  # 一式が無いリポジトリに一式を作らせない
-        doubled=_bullets(f"{path}: {', '.join(names)}" for path, names in found.doubled.items()),
-        drafts=_bullets(draft_files),
-        glossary=terms.guide(tree),
-    )
-    if explain:
-        prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
-    if failure is not None:
-        prompt += "\n" + skill_files.load_prompt(definition_file(step["reason"]), job.say, tree).format(failure=failure)
+    listed = _targets_text(job, found, targets, bool(found_chapters))
+    prompt = _writing_prompt(job, step, failure, since=since, drafts=_bullets(draft_files), **listed)
     job.save(**{STARTED: job.data.get(STARTED) or before})
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, job.talk_step(step))
     git.run("add", "-A")
+    # 何も変えずに CI の再実行を求めた回の回答は、設計の説明ではない
+    rerun = answer.ci_rerun if failure is not None and git.run("write-tree").strip() == before else None
     written = changed_files(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
-    explained = _explained(job, answer, list(written)) if explain else {}
+    explained = _explained(job, answer, list(written)) if explain and rerun is None else {}
     written += _drop_drafts(git, tree, drafts, draft_files, written)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
     _note_written(job, git, job.data[STARTED])
-    if failure is not None:
-        untouched = git.run("write-tree").strip() == before
-        fixes = job.data[FIXES] if FIXES in job.data else []
-        job.save(**{FIXES: [*fixes, answer.summary], RERUN_REASON: answer.ci_rerun if untouched else None})
+    _note_answer(job, answer, failure, answer.title if explain else answer.summary, rerun)

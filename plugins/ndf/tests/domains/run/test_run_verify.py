@@ -92,9 +92,9 @@ def test_standard_は検証ブランチへ_cherry_pick_の_PR_を出しデプロ
     assert outside.calls == [
         "ask",
         "ask",
-        "ask",
         "check",
         "review",
+        "ask",
         "pr",
         "pr qa/epsilon",
         "merge qa",
