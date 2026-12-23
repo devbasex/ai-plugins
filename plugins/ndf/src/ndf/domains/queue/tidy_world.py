@@ -50,7 +50,7 @@ class Tidier:
         def closed(numbers: Iterable[int]) -> set[int]:
             return {f["issue"] for f in issues.issue_facts(sorted(numbers)) if f["closed"]}
 
-        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", repo))
+        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", repo), main=repo)
         rec = sweep.sweep(repo, hub(), in_use, repo, closed=closed)
         for item in issue_containers.sweep(repo, closed):
             print(f"{main} のコンテナ {item['name']}: {item['result']}（{item['reason']}）", file=sys.stderr, flush=True)

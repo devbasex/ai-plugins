@@ -4,7 +4,8 @@
 開いている PR が増えて互いに衝突する。そこで GitHub の開いている PR を数え、リポジトリの設定の `queue.open_pulls`（既定 6）に達したら、
 キューから新しい Issue を始めない。このマシンで流していてまだ PR を出していない `ndf run` も上限に数える。GitHub から数えるのは:
 
-- head が `run/<Issue の番号>` の、このリポジトリの開いている PR。どのマシンの `ndf run` が作ったものも GitHub から読むので数える
+- head が `ndf run` の作業ブランチの、このリポジトリの開いている PR。Redmine の `<branch_prefix><番号>-` の名前は人も使うので、
+  本文が `ndf run` の書く `Issue: ` の行で始まるものだけを数え、検証ブランチへの短命ブランチの PR は数えない（#7045）。どのマシンの `ndf run` が作ったものも GitHub から読むので数える
 - CI・マージ・衝突の解消を待つものを含む
 - 人の承認だけを待つ PR（`ndf run` が下書きにしたマーカーのラベル `ndf: drafted` のある下書き。#6300・#6361）は数えない。
   数えると、承認が遅れたときに開発全体が止まる
@@ -18,11 +19,14 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters.github_pulls import text_of
+from ndf.core import tracker
 from ndf.domains.run.issues import DRAFTED_LABEL
+from ndf.domains.run.pr_text import ISSUE_LINE
 
 # リポジトリの設定（`queue`）のキーと、計画のリポジトリの項目
 # （`{"limit": 上限, "pulls": [{"pr", "issue"}], "skipped": [{"pr", "issue", "why"}]}`。まだ読めていなければ None）
@@ -30,22 +34,27 @@ KEY = "open_pulls"
 # 数えなかった理由（#6999）: Issue が閉じている・人が `ndf run --stop` で止めた・着手の条件を待つ
 CLOSED, STOPPED, WAITING = "closed", "stopped", "waiting"
 WHYS = {CLOSED: "Issue が閉じている", STOPPED: "人が ndf run --stop で止めた", WAITING: "着手の条件を待つ"}
-# `ndf run` の作業ブランチ（`steps.prepare`）
-_BRANCH = re.compile(r"^run/(\d+)$")
 
 
-def run_pulls(rows: Iterable[Mapping[str, Any]], repo: str) -> list[dict[str, int]]:
-    """GitHub の REST の開いている PR の行 `rows` のうち、上限に数えるもの（PR と Issue の番号。PR の番号の順）。`repo` は `owner/name`。"""
-    out = []
+def run_pulls(rows: Iterable[Mapping[str, Any]], repo: str, main: Path) -> list[dict[str, int]]:
+    """GitHub の REST の開いている PR の行 `rows` のうち、上限に数えるもの（PR と Issue の番号。PR の番号の順）。`repo` は `owner/name`、
+    `main` は設定を読むメインディレクトリ。"""
+    rows, out = list(rows), []
+    refs = {str(row["head"]["ref"]) for row in rows}
     for row in rows:
         head = row["head"]
-        got = _BRANCH.match(str(head["ref"]))
+        ref = str(head["ref"])
+        number = tracker.run_issue(ref, main)
         # 版上げ・人のブランチ・消えたフォーク・フォークは数えない
-        if got is None or head["repo"] is None or head["repo"]["full_name"] != repo:
+        if number is None or head["repo"] is None or head["repo"]["full_name"] != repo:
             continue
         if row["draft"] and DRAFTED_LABEL in {label["name"] for label in row["labels"]}:  # 人の承認だけを待つ
             continue
-        out.append({"pr": int(row["number"]), "issue": int(got[1])})
+        if not ref.startswith("run/") and (
+            not text_of(row["body"]).startswith(ISSUE_LINE) or any(ref.startswith(f"{other}-for-") for other in refs)
+        ):
+            continue
+        out.append({"pr": int(row["number"]), "issue": number})
     return sorted(out, key=lambda p: p["pr"])
 
 
@@ -55,7 +64,7 @@ class OpenPullsOps:
     def open_pulls(self: Any, main: str) -> dict[str, Any]:
         """`ndf run` が作った開いている PR（ほかのマシンのものを含む）と、リポジトリの設定の上限（計画の項目 `KEY` の形）。"""
         hub = self._hub(main)
-        pulls = run_pulls(hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}), hub.repo)
+        pulls = run_pulls(hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}), hub.repo, Path(main))
         facts = self.issue_facts(main, sorted({p["issue"] for p in pulls})) if pulls else []
         closed = {f["issue"] for f in facts if f.get("closed")}
         return {

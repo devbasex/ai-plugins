@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.domains.run import criteria_marks, design_gate, flow, leftover, lock, order, start_conditions
+from ndf.domains.run import branches, criteria_marks, design_gate, flow, leftover, lock, order, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -83,7 +83,7 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
     if "pr" in job.data:
         return True
     try:
-        pull = outside.merged_pull(f"run/{job.number}")
+        pull = branches.merged_pull(outside, job.main, job.number)
         found = None if pull is None else leftover.read_note(pull.body)
         if pull is None or found is None:
             return True

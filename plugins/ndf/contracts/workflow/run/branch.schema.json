@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/branch.schema.json",
+  "title": "ndf run が作業ブランチの名前の要約を作る AI の回答",
+  "description": "ndf run の prepare の工程が、Issue の管理先が Redmine のリポジトリで、チケットの題からブランチの名前 <branch_prefix><番号>-<要約> の要約を作らせる（#7045）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 50,
+      "description": "英小文字と数字を - でつないだ要約（例: csv-encoding）"
+    }
+  }
+}

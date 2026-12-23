@@ -142,6 +142,13 @@ def add_labels(gh: GitHub, n: int, labels: list[str]) -> None:
     gh.rest("POST", _issue_path(gh, n, "/labels"), {"labels": labels})
 
 
+def add_assignees(gh: GitHub, n: int, logins: list[str]) -> list[str]:
+    """Issue か PR に担当者を足し、付かなかった名前を返す（GitHub は、担当者にできない利用者を失敗にせずに無視する）。"""
+    raw = gh.rest("POST", _issue_path(gh, n, "/assignees"), {"assignees": logins})
+    now = {text_of(a["login"]).lower() for a in raw["assignees"]}
+    return [name for name in logins if name.lower() not in now]
+
+
 def remove_label(gh: GitHub, n: int, label: str) -> None:
     """ラベルを外す。名前の `/` を別のパスにしないため、パスの 1 区切りとして符号化する。"""
     gh.rest("DELETE", _issue_path(gh, n, f"/labels/{quote(label, safe='')}"))

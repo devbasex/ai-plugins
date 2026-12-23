@@ -22,7 +22,7 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import places
-from ndf.domains.run import claims, destination, flow, prior, report, steps
+from ndf.domains.run import claims, destination, flow, prior, pull_marks, report, steps
 from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.trackers import Tracker
@@ -89,6 +89,7 @@ def open_pull(main: Path, outside: Outside, branch: str, story: str, title: Opti
         fields = dict(remote=remote, base=base, branch=branch, pr=number, title=subject, commit=subject, summary=story)
         job.save(**{KEY: {"branch": branch}}, mode=MODE, mode_reason=reason, **fields)
         flow.keep(job)
+    pull_marks.put_on(outside.pull_reader, number, lambda: destination.project(job), pull_marks.FIX, job.say)
     job.say(f"即時修正の PR {pull_url(outside.repo, number)} を出した")
     return number
 

@@ -1,0 +1,6 @@
+{
+  "term": "PR の変更の種類",
+  "context": "ndf-workflow",
+  "meaning": "ndf run が出す PR のラベルを選ぶ軸。不具合の修正（fix）・機能の追加か変更（feature）・文書だけ（docs）・リファクタリング（refactoring）・ほか（other）の 5 つで、実装の AI が選ぶ。文書のテンプレートを選ぶ「変更の種類」とも、NDF のプランが出す PR を分ける「PR の種類」とも別の軸",
+  "source": "plugins/ndf/contracts/workflow/run/answer.schema.json"
+}

@@ -20,6 +20,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.secret_lines import redact
 from ndf.core import json_pointer, places, uv_share
 from ndf.domains.run import (
+    branches,
     children,
     ci_rerun,
     collide,
@@ -35,6 +36,7 @@ from ndf.domains.run import (
     order,
     pr_text,
     prior,
+    pull_marks,
     record,
     refactoring,
     regenerate,
@@ -97,9 +99,10 @@ def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """作業場所を作り依存を用意する。commit の hook に要る道具が足りなければ、何も作らずに止まる（#5812）。"""
     refuse_missing_tools(job)
-    git, branch = Git(job.main), f"run/{job.number}"
-    tree = places.resolve("worktrees", job.main) / branch
+    git = Git(job.main)
     destination.ref(job)
+    branch = _branch_name(job, git, step)
+    tree = places.resolve("worktrees", job.main) / branch
     remote, base = job.data["remote"], job.data["base"]
     with _SHARED:
         git.fetch_branch_or_raise(remote, base)
@@ -112,6 +115,17 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     job.save(branch=branch, worktree=str(tree))
     claims.note_waits(job, job.outside)  # 流している間に足された着手の条件を、PR とマージの前に見分ける（#6544）
     ready_deps(job, created)
+
+
+def _branch_name(job: Job, git: Git, step: Mapping[str, Any]) -> str:
+    """作業ブランチの名前。新しく決めた名前は、別のマシンも続けられるようにチケットの本文へ残す（`branches`。#7045）。"""
+    known = branches.known_name(job, git)
+    if known is not None:
+        return known
+    name = branches.new_name(job, step)
+    failure = "作業ブランチの名前をチケットに残せない（別のマシンからは続けられない）"
+    call_or_say(job, failure, lambda: job.outside.note_in_issue(job.number, branches.HEADING, f"`{name}`"))
+    return name
 
 
 def refuse_missing_tools(job: Job) -> None:
@@ -210,7 +224,7 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         # その Issue 自身を待つ `after:` の行は揃わないので、着手の条件に書かずに残りの作業にする（#6670）
         code = answer.unmet_code or start_conditions.waits_on_self(answer.unmet, job.outside.repo, job.number)
         left = {"unmet": remeasure.kept_unmet(body, answer.unmet), leftover.CODE: code, leftover.CONDITIONS: conditions}
-        job.save(title=answer.title, summary=answer.summary, feedback=None, **left)
+        job.save(title=answer.title, summary=answer.summary, feedback=None, change_kind=answer.change_kind, **left)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
 
@@ -250,10 +264,17 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             job.outside.update_pr(data["pr"], title, body)
             return
         job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
-    job.save(pr=job.outside.create_pr(data["branch"], data["base"], title, body))
+    number = job.outside.create_pr(data["branch"], data["base"], title, body)
+    _mark_pull(job, number)  # 記録より先に付ける（間で落ちても、流し直しが同じ PR に付け直す）
+    job.save(pr=number)
     if gate.approval_asked(job):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
         gate.hold_draft(job)
     job.say(f"PR #{data['pr']} を出した")
+
+
+def _mark_pull(job: Job, pr: int, verify: bool = False) -> None:
+    """出した PR に、設定の担当者とラベルを付ける（`pull_marks`。#7045）。"""
+    pull_marks.put_on(job.outside.pull_reader, pr, lambda: destination.project(job), job.data.get("change_kind"), job.say, verify)
 
 
 def _settle_unchanged(job: Job) -> None:
@@ -275,7 +296,7 @@ def _settle_unchanged(job: Job) -> None:
         raise Failed(f"{stops.NO_CHANGE}（満たされない受け入れ条件: {' / '.join(left)}）", note=stops.no_change_note())
     if not criteria_marks.open_criteria(body):  # 判定する行が無い
         raise Failed(stops.NO_CHANGE, note=stops.no_change_note())
-    merged = job.outside.merged_pull(job.data["branch"])
+    merged = branches.merged_pull(job.outside, job.main, job.number, job.data["branch"])
     if merged is None:
         raise Failed(f"{stops.NO_CHANGE}（受け入れ条件は満たされているが、マージした PR が見つからない）", note=stops.no_change_note())
     url = pull_url(job.outside.repo, merged.number)
@@ -350,7 +371,7 @@ def _harmless(job: Job, text: str) -> str:
 
 def _issue_line(job: Job) -> str:
     """PR の本文の先頭に置く、元の Issue へのリンク。`Closes`・`Refs` と違い、満たせなかった条件や宛て先のブランチによらず同じ形で載せる（#6034）。"""
-    return f"Issue: {job.outside.tracker().link(job.number)}\n\n"
+    return f"{pr_text.ISSUE_LINE}{job.outside.tracker().link(job.number)}\n\n"
 
 
 def _close_line(job: Job) -> str:
@@ -387,6 +408,7 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             row["pr"] = job.outside.create_pr(
                 row["branch"], name, _harmless(job, f"{job.data['title']}（{name}）"), _verify_body(job, name)
             )
+            _mark_pull(job, row["pr"], verify=True)
             job.save(verify=done)
             job.say(f"{name} へ PR #{row['pr']} を出した")
         if not row.get("merged"):

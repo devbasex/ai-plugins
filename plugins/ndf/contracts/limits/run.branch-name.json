@@ -1,0 +1,7 @@
+{
+  "summary": "ndf run が、Redmine のチケットの題から作業ブランチの名前の要約を AI に作らせる 1 回の呼び出しの上限の秒（#7045）。まだ実測が無い仮の値で、同じく短い判断の呼び出し（queue.judge）に合わせた。工程の設定 run.steps.prepare.seconds があればそちらを使う",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.run.branches"
+  ]
+}

@@ -11,6 +11,11 @@
     "pr_title": {"type": "string", "description": "PR の題（1 行）"},
     "blocked": {"type": ["string", "null"], "description": "進められない理由。進められたら null"},
     "ci_rerun": {"type": ["string", "null"], "description": "失敗を直す工程だけが書く: 落ちたのが CI だけで、コードでなく CI の再実行で直る一時的な失敗（道具の取得の 504 など）と見分けた理由。ほかの工程と、コードで直す失敗では null"},
+    "change_kind": {
+      "type": ["string", "null"],
+      "enum": ["fix", "feature", "docs", "refactoring", "other", null],
+      "description": "コードを書く工程だけが書く: この PR の変更の種類。fix は不具合の修正、feature は機能の追加か変更、docs は文書だけ、refactoring は振る舞いを変えない構造の変更、other はほか。ほかの工程では null"
+    },
     "unmet": {"type": "array", "items": {"type": "string"}, "description": "この作業で満たせなかった受け入れ条件（Issue の操作が必要なものなど）。すべて満たしたら空。空でなければ PR はマージしても Issue は閉じない"},
     "unmet_code": {"type": "boolean", "description": "unmet に、このリポジトリのコードか文書をもう一度書けば満たせる条件があるか。真なら ndf run がこの Issue の続きを流す。残りが実機・人の確認か、Issue・外のサービスの操作だけなら（unmet が空のときも）偽"},
     "approval_material": {

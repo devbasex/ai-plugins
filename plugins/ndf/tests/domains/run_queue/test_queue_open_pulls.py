@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,7 @@ def _starts(concurrency: int = 4, **repo: Any) -> list[tuple[str, int, str]]:
     return starts.plan_starts(state, Fake([], concurrency=concurrency), False)
 
 
-def test_CI_マージ_衝突を待つ_PR_もほかのマシンの_PR_も数え_人の承認だけを待つ下書きと_ndf_run_でない_PR_は数えない() -> None:
+def test_CI_マージ_衝突を待つ_PR_もほかのマシンの_PR_も数え_人の承認だけを待つ下書きと_ndf_run_でない_PR_は数えない(tmp_path: Path) -> None:
     rows = [
         _row(11, "run/1"),  # CI・マージ・衝突の解消を待つ（どのマシンが作ったかは問わない）
         _row(12, "run/2", draft=True, labels=("ndf: drafted",)),  # 人の承認だけを待つ設計の PR
@@ -49,7 +50,21 @@ def test_CI_マージ_衝突を待つ_PR_もほかのマシンの_PR_も数え_�
         _row(16, "run/4", repo="fork/r"),  # フォークの同名ブランチ
         {**_row(17, "run/5"), "head": {"ref": "run/5", "repo": None}},  # 消えたフォーク
     ]
-    assert open_pulls.run_pulls(rows, REPO) == [{"pr": 11, "issue": 1}, {"pr": 13, "issue": 3}]
+    assert open_pulls.run_pulls(rows, REPO, tmp_path) == [{"pr": 11, "issue": 1}, {"pr": 13, "issue": 3}]
+
+
+def test_Redmine_の接頭辞の名前は_ndf_run_が出した_PR_だけを数え_検証ブランチへの_PR_は数えない(tmp_path: Path) -> None:
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf/project.json").write_text(json.dumps({"issues": {"primary": "redmine", "redmine": {"branch_prefix": "feature/"}}}))
+    ours, human = {"body": "Issue: redmine#7\n\n要約"}, {"body": None}
+    rows = [
+        {**_row(11, "feature/7-add-x"), **ours},
+        {**_row(12, "feature/7-add-x-for-qa"), **ours},
+        {**_row(13, "feature/8-by-hand"), **human},
+        {**_row(14, "feature/x"), **ours},
+        _row(15, "run/9"),  # 前のバージョンの名前
+    ]
+    assert open_pulls.run_pulls(rows, REPO, tmp_path) == [{"pr": 11, "issue": 7}, {"pr": 15, "issue": 9}]
 
 
 def test_外の口は_GitHub_の開いている_PR_とリポジトリの設定の上限を読む(monkeypatch: pytest.MonkeyPatch) -> None:
