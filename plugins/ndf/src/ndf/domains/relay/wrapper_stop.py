@@ -29,6 +29,7 @@ from ndf.domains.relay import (
 )
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.account_registry import METERED
+from ndf.domains.relay.launch_target import Target
 from ndf.domains.relay.wrapper_auth import auth_fix
 from ndf.domains.relay.wrapper_busy import Busy
 from ndf.domains.relay.wrapper_launch import CHILD_ALIVE, Ended
@@ -192,6 +193,13 @@ class StopSteps:
     def typed(prompt: str) -> bytes:
         """最初のプロンプトを子の端末へ打つバイト列（貼り付けの括りで 1 つの入力にし、改行で送る）。"""
         return b"\x1b[200~" + prompt.encode() + b"\x1b[201~\r"
+
+    def _note_first_input(self, sec: Section, prompt: str, target: Target) -> None:
+        """起動の引数で最初のプロンプト `prompt` を送った時刻を残す。キーの子は初回のプロンプトの有無によらず、最初の払い出しを
+        見届けるまで入力を保留する（未確認の接続先へ会話を送らない）。"""
+        sec.input_at = self.wall.now() if prompt and target.held is None and not target.dropped else None
+        if target.helper is not None:
+            sec.held = [] if target.held is None else [self.typed(target.held)]
 
     def _first_payout(self, sec: Section) -> None:
         """最初の払い出しを見届けたら保留した入力を順に送る。`relay.key-helper` の `first` を過ぎても見届けなければ、設定の当たり

@@ -755,24 +755,13 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         except Halt as halt:
             got = halt.ended
         if not isinstance(got, Launched):
-            # 起動しなかった子の hook は動かないので、外すのにロックは要らない
-            signals.set_launch(self.dir, None)
-            if req.prompt:
-                markers.take(self.s.state_dir, req.session_id)
-            ended = self._not_launched(got, prev)
-            if got == SPUN and prev is not None:
-                # 起動先を試した後で再起動ループに当たった終わりにも、止まった手に応じた打ち直しの文を添える（PR 5266 の r1-8）
-                ended = ended._replace(reason=ended.reason + self._spin_again(prev, req.kind))
-            return ended
+            return self._withdraw(req, got, prev)
         target, child = got
         started = self.clock()
         self.section = Section(
             req.number, req.session_id, target.account, child, launch, last_output=started, started_at=started, target=target
         )
-        self.section.input_at = self.wall.now() if req.prompt and target.held is None and not target.dropped else None
-        # キーの子は初回のプロンプトの有無によらず、最初の払い出しを見届けるまで入力を保留する（未確認の接続先へ会話を送らない）
-        if target.helper is not None:
-            self.section.held = [] if target.held is None else [StopSteps.typed(target.held)]
+        self._note_first_input(self.section, req.prompt, target)
         self.section.wall_started = begun
         wrapper_winsize.fit(child)  # 起動の途中で端末の大きさが変わった分を取りこぼさない
         self._advance(prev, req.kind, target.account, started)

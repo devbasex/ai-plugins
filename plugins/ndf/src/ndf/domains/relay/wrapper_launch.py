@@ -210,6 +210,7 @@ class LaunchSteps:
     _inputs: Callable[[float, bool], launch_inputs.Inputs]
     _length: Callable[[Section, float], float]
     _start: Callable[..., Optional[Ended]]
+    _spin_again: Callable[[Section, Optional[str]], str]
     rewake: RewakePlan = RewakePlan()
     rewake_used: dict[str, Any] = {}
     reader: launch_inputs.Reader
@@ -508,6 +509,18 @@ class LaunchSteps:
             raise Halt(Ended("refused", CHILD_ALIVE.format(pid=exc.pid, seconds=limits.seconds("relay.child-exit")))) from exc
         except OSError as exc:
             raise Halt(Ended("precondition", LAUNCH_FAILED.format(why=exc))) from exc
+
+    def _withdraw(self, req: Launch, got: Union[str, Ended, None], prev: Optional[Section]) -> Ended:
+        """子を起動しなかったので、起動の記録と置いたマーカーを外し、停止理由を返す。"""
+        # 起動しなかった子の hook は動かないので、外すのにロックは要らない
+        signals.set_launch(self.dir, None)
+        if req.prompt:
+            markers.take(self.s.state_dir, req.session_id)
+        ended = self._not_launched(got, prev)
+        if got == SPUN and prev is not None:
+            # 起動先を試した後で再起動ループに当たった終わりにも、止まった手に応じた打ち直しの文を添える（PR 5266 の r1-8）
+            ended = ended._replace(reason=ended.reason + self._spin_again(prev, req.kind))
+        return ended
 
     def _not_launched(self, got: Union[str, Ended, None], prev: Optional[Section]) -> Ended:
         """子を起動しなかった終わり。None は起動先が尽きた、`SPUN` は再起動ループの検出、`Ended` はそのまま。"""
