@@ -50,13 +50,9 @@ codex plugin add mcp-dbhub@ai-plugins
 
 ## 設定
 
-2つの設定方法があり、`dbhub.toml`が優先されます。
+接続先は `dbhub.toml` で設定します。プロジェクトルート（＝MCP サーバの実行ディレクトリ）に配置してください。雛形は [dbhub.toml.example](./dbhub.toml.example) にあります。
 
-### 方法1: dbhub.toml（複数DB対応・推奨）
-
-プロジェクトルート（＝MCP サーバの実行ディレクトリ）に `dbhub.toml` を配置します。
-
-> `.mcp.json` が `--config=dbhub.toml` を渡すことで読み込まれます。**dbhub 本体は `dbhub.toml` を自動検出しません**（`--config` を外すと、設定なしと判定されて起動直後に終了します）。
+> `.mcp.json` が `--config=dbhub.toml` を渡すことで読み込まれます。**dbhub 本体は `dbhub.toml` を自動検出しません**（`--config` を外すと、設定なしと判定されて起動直後に終了します）。`dbhub.toml` が無いと、指定したファイルが無いという誤りで起動が止まります。
 
 ```toml
 # 単一データベース
@@ -81,7 +77,7 @@ dsn = "mysql://user:password@staging-db:3306/myapp_stg"
 
 複数ソース定義時、ツール名に自動でサフィックスが付与されます（例: `execute_sql_production`, `execute_sql_staging`）。
 
-#### SSH踏み台設定（TOML内）
+### SSH踏み台設定
 
 ソースごとにSSH踏み台を定義できます。
 
@@ -124,28 +120,6 @@ ssh_proxy_jump = "bastion.company.com,admin@jump2.internal:2222"
 
 ※ `ssh_key` または `ssh_password` のいずれかが必須
 
-### 方法2: .env（単一DB・簡易設定）
-
-`dbhub.toml`が存在しない場合、`.env`の環境変数にフォールバックします。
-
-```bash
-# データベース接続文字列
-DBHUB_DSN=mysql://user:password@db-host:3306/dbname
-
-# SSH踏み台（必要な場合）
-DBHUB_SSH_HOST=bastion.example.com
-DBHUB_SSH_PORT=22
-DBHUB_SSH_USER=ubuntu
-DBHUB_SSH_KEY=~/.ssh/id_rsa
-```
-
-DSNのホスト名は踏み台から見た内部ホスト名を指定してください。
-
-### 優先順位
-
-1. `dbhub.toml`（`.mcp.json` の `--config=dbhub.toml` で読み込まれる）
-2. `.env`の`DBHUB_DSN`環境変数（tomlが無い場合のフォールバック）
-
 ## 使用例
 
 ```bash
@@ -170,7 +144,7 @@ Task(
 
 ## 注意事項
 
-- `dbhub.toml`と`.env`は`.gitignore`に追加し、認証情報をコミットしないでください
+- `dbhub.toml`は`.gitignore`に追加し、認証情報をコミットしないでください
 - SSH踏み台経由の場合、DSNのホスト名は踏み台から見た内部ホスト名を指定します
 
 ## 参考リンク
