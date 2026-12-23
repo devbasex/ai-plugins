@@ -18,6 +18,7 @@ from .conftest import git
 from .test_run import Fake, _with_phase, approved_at, run_with_mode
 from .test_run_verify import VerifyFake, _with_verify, drive_standard
 
+OURS = Path(__file__).resolve().parents[5] / ".ndf/project.json"  # このリポジトリの設定
 LIGHT = {"title": "文言を直す", "body": "画面の文言だけを変える"}
 
 
@@ -367,6 +368,17 @@ def test_初期開発の_trunk_は_環境に承認の明示の設定があると
         return
     assert (data["status"], data["step"], "merge" in outside.calls) == ("waiting", "approve_merge", False)
     assert approved_at(repo, outside, "approve_merge")["status"] == "done"
+
+
+@pytest.mark.skipif(not OURS.is_file(), reason="プラグインだけを写した実行にはリポジトリの設定が無い")
+def test_7037_このリポジトリの設定では_Issue_の_PR_のマージは承認で止まらない(repo: Path) -> None:
+    ours = json.loads(OURS.read_text(encoding="utf-8"))
+    path = repo / ".ndf/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "branch_strategy": ours["branch_strategy"]}))
+    _with_phase(repo, ours["phase"])
+    outside = Fake(repo)
+    data = run_with_mode(repo, outside)
+    assert (data["status"], "approval" in data, "merge" in outside.calls) == ("done", False, True), data.get("reason")
 
 
 def test_本番でない開発のブランチへのマージでは止まらない(repo: Path) -> None:
