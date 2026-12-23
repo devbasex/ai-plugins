@@ -237,14 +237,11 @@ def read_with_map(
     got, rep = representative_of(hub, number, select, comments)
     version = _selected_version(select, got)
     targets = got.authoritative.get(version) if version is not None else None
+    listed = list(targets) if targets is not None else None
     if rep is None:  # 正の一覧の記録が無い（後の正でない記録だけ・負けた側の記録だけ）。正の一覧は返す
-        return _records_outputs(select, targets=list(targets) if targets is not None else None, verifications=got.verifications), None
+        return _records_outputs(select, targets=listed, verifications=got.verifications), None
     releases = [r for r in got.releases if (r.version, r.unit) == (rep.version, rep.unit)]
-    first, mapped = acceptance_record_decide.valid_maps(
-        acceptance_record_decide.candidate_comments(comments, rep.version, rep.unit, hub.trusts), rep.version, rep.unit
-    )
-    if mapped is None and ensure is not None:
-        first = mapped = ensure(number, rep)  # 足した記録で続け、コメントを読み直さない（#5418）
+    first, mapped = _maps_of(hub, number, rep, comments, ensure)
     extra: dict[str, Any] = {}
     if mapped is not None:
         issues = acceptance_record_decide.map_issues(mapped)
@@ -254,21 +251,43 @@ def read_with_map(
     pairs = None
     if bodies or issues is not None:
         numbers = list(issues) if issues is not None else _issues_of(hub, views)
-        checks = record_decide.verifications_of(got.verifications, rep.version, rep.unit)
-        held = mapped.targets if mapped is not None else None
-        pairs = record_decide.to_test(_released_targets(got.releases, rep, targets), numbers, checks, held)
+        pairs = _pairs_to_test(got, rep, targets, numbers, mapped)
     outputs = _records_outputs(
         select,
         **extra,
         release=rep.as_json(),
         releases=_unique([r.as_json() for r in releases]),
-        targets=list(targets) if rep.targets is not None and targets is not None else None,
+        targets=listed if rep.targets is not None else None,
         verifications=got.verifications,
         bodies=views if bodies else None,
         to_test=pairs,
         **{RELEASED_AT: _released_at(hub, comments, releases)},
     )
     return outputs, mapped
+
+
+def _maps_of(
+    hub: GitHub, number: int, rep: record_decide.Record, comments: Sequence[Authored], ensure: Optional[Ensure]
+) -> tuple[Optional[acceptance_record_decide.AcceptanceMap], Optional[acceptance_record_decide.AcceptanceMap]]:
+    """代表の値と単位の対応の記録（訂正の前の最初のものと、選んだもの）。無ければ `ensure`（あれば）が足した記録。"""
+    found = acceptance_record_decide.candidate_comments(comments, rep.version, rep.unit, hub.trusts)
+    first, mapped = acceptance_record_decide.valid_maps(found, rep.version, rep.unit)
+    if mapped is None and ensure is not None:
+        first = mapped = ensure(number, rep)  # 足した記録で続け、コメントを読み直さない（#5418）
+    return first, mapped
+
+
+def _pairs_to_test(
+    got: Candidates,
+    rep: record_decide.Record,
+    targets: Optional[tuple[str, ...]],
+    numbers: Sequence[int],
+    mapped: Optional[acceptance_record_decide.AcceptanceMap],
+) -> list[dict[str, Any]]:
+    """代表の反映の記録がある届け先と課題 `numbers` のうち、テストする組。対応の記録があれば、その確認対象のハッシュ値で見る。"""
+    checks = record_decide.verifications_of(got.verifications, rep.version, rep.unit)
+    held = mapped.targets if mapped is not None else None
+    return record_decide.to_test(_released_targets(got.releases, rep, targets), numbers, checks, held)
 
 
 def _released_at(hub: GitHub, comments: Sequence[Authored], releases: Sequence[record_decide.Record]) -> Optional[str]:
