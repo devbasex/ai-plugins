@@ -182,21 +182,33 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
-    resumed = got in (report.LOST, NEWER_VERSION) or (waited and got == flow.WAITING)
-    if resumed or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON)):
+    if _paused_or_lost(got, reason) or (waited and got == flow.WAITING):
         entry[AGAIN].append(number)
         return True, None
-    if got in FINISHED or got == flow.WAITING:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
+    if got in {*FINISHED, flow.WAITING}:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
         return False, None
-    if got in (CHECK_MISSING, FROZEN) and (waited or entry[RETRIED].count(number) < retries):
-        if not waited:  # スロットを待つ間に読み直しても、流し直した回数に数えない
-            entry[RETRIED].append(number)
-        entry[AGAIN].append(number)
-        entry[PATROL].append(number)
+    if got in (CHECK_MISSING, FROZEN) and _patrol_again(entry, number, waited, retries):
         return True, None
     if got in STUCK:
         return _put_stuck(entry, {"issue": number, "state": got, "step": step, "reason": reason}, known)
     return True, None
+
+
+def _patrol_again(entry: dict[str, Any], number: int, waited: bool, retries: int) -> bool:
+    """見回りで流し直す続きに置いたか。流し直した回数が `retries` に達していれば置かずに偽。
+    スロットを待つ間（`waited`）に読み直しても、流し直した回数に数えない。"""
+    if not waited:
+        if entry[RETRIED].count(number) >= retries:
+            return False
+        entry[RETRIED].append(number)
+    entry[AGAIN].append(number)
+    entry[PATROL].append(number)
+    return True
+
+
+def _paused_or_lost(got: Optional[str], reason: Optional[str]) -> bool:
+    """失敗でなく中断で終わった実行か（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）。続きを起動する。"""
+    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON))
 
 
 def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str]) -> bool:
@@ -731,24 +743,41 @@ def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> N
         entry[RELEASE_RUN] = release_row(run["level"], FAILED, reason)
 
 
-def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
-    """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
-    running, happened = entry["running"], []
-    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
-    sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
-    for n, left in sorted(_code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]).items()):
-        drop_row(entry, VERIFYING, n)  # 残りにコードの作業がある partial は確かめ待ちに置かず、次の判断が流す（#6557）
-        reason = continue_reason(left)
-        replace_row(entry, CONTINUES, {"issue": n, "reason": reason})
-        happened.append(f"#{n} の{reason}")  # キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6608）
-    for n in (n for n in running if states[n][0] in FINISHED):
-        forget_finished(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
-    failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
-    happened += failed.values()
+def _count_failures(
+    world: World, main: str, entry: dict[str, Any], failed: Iterable[int], states: Mapping[int, tuple[Any, ...]]
+) -> list[str]:
+    """止まった Issue `failed` を失敗として数え、判断へ渡す出来事を返す。"""
+    happened: list[str] = []
     for n in failed:
         got, step, reason = states[n]
         if got not in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まりは、Issue の失敗として数えない
             happened += count_failure(world, main, entry, n, step, reason)
+    return happened
+
+
+def _put_continues(entry: dict[str, Any], lefts: Mapping[int, int]) -> list[str]:
+    """残りにコードの作業がある partial の Issue（番号 → 残り）を、続きを流すのを待つ Issue へ置き、判断へ渡す出来事を返す。"""
+    happened = []
+    for n, left in sorted(lefts.items()):
+        drop_row(entry, VERIFYING, n)  # 残りにコードの作業がある partial は確かめ待ちに置かず、次の判断が流す（#6557）
+        reason = continue_reason(left)
+        replace_row(entry, CONTINUES, {"issue": n, "reason": reason})
+        happened.append(f"#{n} の{reason}")  # キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6608）
+    return happened
+
+
+def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
+    """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
+    running = entry["running"]
+    happened: list[str] = []
+    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
+    sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
+    happened += _put_continues(entry, _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]))
+    for n in running:
+        if states[n][0] in FINISHED:
+            forget_finished(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
+    failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
+    happened += [*failed.values(), *_count_failures(world, main, entry, failed, states)]
     entry["running"] = [n for n in running if sorted_runs[n][0]]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
     if _queue_freed(entry, running, failed, states):
