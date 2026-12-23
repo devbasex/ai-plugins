@@ -66,7 +66,6 @@ terminal = [
     { name = "ptyprocess" },
 ]
 textparse = [
-    { name = "pygments" },
     { name = "unidiff" },
 ]
 versions = [
@@ -103,7 +102,6 @@ requires-dist = [
     { name = "psutil", marker = "extra == 'procs'", specifier = "==7.2.2" },
     { name = "ptyprocess", marker = "extra == 'terminal'", specifier = "==0.7.0" },
     { name = "pydantic", marker = "extra == 'schema'", specifier = "==2.14.3" },
-    { name = "pygments", marker = "extra == 'textparse'", specifier = "==2.21.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "python-dotenv", marker = "extra == 'notify'", specifier = "==1.2.4" },
