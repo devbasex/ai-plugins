@@ -36,14 +36,9 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 
-def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
-    """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
+def _release_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
+    """バージョンを出すかの質問・バージョン種別の食い違い・版上げの承認待ちか失敗の知らせ（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
-    for key, kind, rows, how in (
-        ("ask", "question", open_asks(entry), "（ndf supervisor --ask で回答する）"),
-        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
-    ):
-        out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
     if (ask := entry.get(RELEASE_ASK)) is not None:  # 取り下げた後のもう一度の質問も知らせるよう、キーに前のバージョンを入れる（#6874）
         out.append((f"{main}|release|{ask['level']}|{ask.get('since')}", main, "approval", ask["level"], ask["question"]))
     if (gap := entry.get(RELEASE_MISMATCH)) is not None:
@@ -56,6 +51,18 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         run = entry[RELEASE_RUN]
         text = f"{run['level']} の版上げ（ndf run --release）が失敗した: {run['reason']}"
         out.append((f"{main}|release_failed|{run['reason']}", main, "release_failed", run["level"], text))
+    return out
+
+
+def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
+    """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
+    out: list[tuple[str, str, str, str, str]] = []
+    for key, kind, rows, how in (
+        ("ask", "question", open_asks(entry), "（ndf supervisor --ask で回答する）"),
+        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
+    ):
+        out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
+    out += _release_notices(main, entry)
     for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
         what = start_waits.human_work_text(w)
         out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))
