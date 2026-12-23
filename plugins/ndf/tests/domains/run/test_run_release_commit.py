@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+import functools
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import git_sandbox
 import pytest
 
+from ndf.adapters import ci
 from ndf.core import places
 from ndf.domains.queue import release_run
+from ndf.domains.run import cli as run_cli
+from ndf.domains.run import outcome
 from ndf.domains.run import release as run_release
 
 from . import test_run_release
@@ -81,7 +86,7 @@ def test_6982_approval_tags_the_pinned_commit_and_makes_the_release(tagged: Simp
         run_release.release("patch", tagged.work)
     _commit(tagged, monkeypatch, "Merge pull request #7 from o/more", "2027-01-06T00:00:00+00:00")
     got = run_release.release("patch", tagged.work, approve=True)
-    assert got == {"version": VERSION, "pr": "", "release": f"https://example.invalid/{TAG}"}
+    assert got == {"version": VERSION, "pr": "", "release": f"https://example.invalid/{TAG}", "commit": pinned}
     assert _tag_commit(tagged) == pinned
     (made,) = tagged.releases
     assert made["tag_name"] == TAG and "速くなる（#5）" in made["body"] and "（#7）" not in made["body"]
@@ -91,7 +96,7 @@ def test_6982_approval_tags_the_pinned_commit_and_makes_the_release(tagged: Simp
 
 def test_6982_failed_required_check_does_not_ask(tagged: SimpleNamespace) -> None:
     tagged.hub.conclusion = "failure"
-    with pytest.raises(run_release.ReleaseError, match="CI が通らない") as stopped:
+    with pytest.raises(run_release.ReleaseError, match="必須のチェックがすべて通ったものが無い.*test") as stopped:
         run_release.release("patch", tagged.work)
     assert not isinstance(stopped.value, run_release.ApprovalWaiting)
     assert release_run.waiting_by_hand(places.resolve("ndf-run", tagged.work), run_release.APPROVAL_FILE) is None
@@ -115,8 +120,9 @@ def test_6982_initial_phase_makes_the_release_without_asking(tagged: SimpleNames
     got = run_release.release("patch", tagged.work)
     assert got["release"].startswith("https://example.invalid/sample--v") and len(tagged.releases) == 1
     assert _tag_commit(tagged, f"sample--v{got['version']}") == git_sandbox.sh(tagged.origin, "rev-parse", "main", strip=True)
-    # 新しい変更が無いまま同じコマンドを実行し直しても、2 つ目の Release を作らずに出した Release を返す
-    assert run_release.release("patch", tagged.work) == got
+    # 新しいコミットが無いまま同じコマンドを実行し直しても、2 つ目の Release を作らず、出すものが無いと言って止まる（#7020）
+    with pytest.raises(run_release.ReleaseError, match="出すものが無い"):
+        run_release.release("patch", tagged.work)
     assert len(tagged.releases) == 1
 
 
@@ -139,3 +145,207 @@ def test_6982_human_merge_or_review_approval_stops_without_tagging(
         run_release.release("patch", tagged.work, approve=True)
     assert not isinstance(stopped.value, run_release.ApprovalWaiting)
     assert _tag_commit(tagged) == "" and tagged.releases == []
+
+
+def _checks(tagged: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, passed: set[str]) -> None:
+    """`passed` のコミットだけに、通った必須のチェックがある（ほかのコミットではチェックが 1 つも動いていない）。"""
+    real = test_run_release.Hub(tagged.origin).check_runs
+    monkeypatch.setattr(tagged.hub, "check_runs", lambda sha: real(sha) if sha in passed else [])
+    monkeypatch.setattr(ci, "check_suite_states", lambda *_: {})
+
+
+@pytest.fixture
+def ahead(tagged: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """#6 の後に #7 と #8 が入り、必須のチェックが #6 のコミット（`checked`）だけで通ったリポジトリ。"""
+    tagged.checked = git_sandbox.sh(tagged.origin, "rev-parse", "main", strip=True)
+    tagged.unchecked = _commit(tagged, monkeypatch, "Merge pull request #7 from o/more", "2027-01-06T00:00:00+00:00")
+    tagged.head = _commit(tagged, monkeypatch, "Merge pull request #8 from o/most", "2027-01-07T00:00:00+00:00")
+    _checks(tagged, monkeypatch, {tagged.checked})
+    return tagged
+
+
+def _asked(made: SimpleNamespace, **given: object) -> dict:
+    with pytest.raises(run_release.ApprovalWaiting) as asked:
+        run_release.release("patch", made.work, **given)
+    return asked.value.approval
+
+
+def test_7020_picks_the_newest_commit_with_passed_checks(ahead: SimpleNamespace) -> None:
+    """先頭にチェックの結果が無くても、通った最も新しいコミットを選び、材料に先頭との差を出す。承認の後はそのコミットを出す。"""
+    approval = _asked(ahead)
+    assert (approval["head"], approval["version"]) == (ahead.checked, VERSION)
+    assert approval["pulls"] == ["https://github.com/o/r/pull/5", "https://github.com/o/r/pull/6"]
+    assert ahead.head[:12] in approval["unreleased"] and "PR 2 件（コミット 2 件）" in approval["unreleased"]
+    run_release.release("patch", ahead.work, approve=True)
+    assert _tag_commit(ahead) == ahead.checked
+
+
+def test_7020_nothing_passed_after_the_last_release_stops(ahead: SimpleNamespace) -> None:
+    """前の Release の後に、チェックの通ったコミットが無ければ、前の Release を挙げて止まる。"""
+    _asked(ahead)
+    run_release.release("patch", ahead.work, approve=True)
+    with pytest.raises(run_release.ReleaseError, match=f"前の Release（{TAG}）より新しい.*2 件見たが"):
+        run_release.release("patch", ahead.work)
+    assert len(ahead.releases) == 1
+
+
+def test_7020_given_commit_is_released_instead_of_the_newest(ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """渡したコミットを、より新しい通ったコミットがあっても選ぶ。承認を待つコミットと違うコミットを渡せば、承認を付けても聞き直す。"""
+    _checks(ahead, monkeypatch, {ahead.checked, ahead.head})
+    assert _asked(ahead)["head"] == ahead.head
+    approval = _asked(ahead, approve=True, commit=ahead.checked[:12])
+    assert approval["head"] == ahead.checked and ahead.releases == []
+    run_release.release("patch", ahead.work, approve=True)
+    assert _tag_commit(ahead) == ahead.checked
+
+
+def test_7020_given_commit_without_passed_checks_stops(ahead: SimpleNamespace) -> None:
+    with pytest.raises(run_release.ReleaseError, match=f"{ahead.unchecked[:12]} の必須のチェックが通っていない: test"):
+        run_release.release("patch", ahead.work, commit=ahead.unchecked)
+    assert ahead.releases == []
+
+
+def test_7020_given_commit_outside_the_production_branch_stops(ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """main に無いコミットと、マージした PR の側のコミットは、チェックが通っていても出さない。"""
+    git_sandbox.sh(ahead.work, "checkout", "-q", "-b", "side", ahead.checked)
+    git_sandbox.sh(ahead.work, "commit", "-q", "--allow-empty", "-m", "PR の側")
+    side = git_sandbox.sh(ahead.work, "rev-parse", "HEAD", strip=True)
+    _checks(ahead, monkeypatch, {ahead.checked, side})
+    for merged in (False, True):
+        if merged:
+            git_sandbox.sh(ahead.work, "checkout", "-q", "main")
+            git_sandbox.sh(ahead.work, "merge", "-q", "--no-ff", "-m", "Merge pull request #9 from o/side", "side")
+            git_sandbox.sh(ahead.work, "push", "-q", "origin", "main")
+        for commit in (side, "0" * 40):
+            with pytest.raises(run_release.ReleaseError, match="main に含まれない"):
+                run_release.release("patch", ahead.work, commit=commit)
+    assert _asked(ahead)["head"] == ahead.checked  # 選ぶときも PR の側のコミットは候補にしない
+
+
+def test_7020_commit_older_than_the_last_release_stops(ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    _asked(ahead)
+    run_release.release("patch", ahead.work, approve=True)
+    older = git_sandbox.sh(ahead.origin, "rev-parse", f"{ahead.checked}^", strip=True)
+    with pytest.raises(run_release.ReleaseError, match="より古い"):
+        run_release.release("patch", ahead.work, commit=older)
+
+
+def test_7020_older_commit_does_not_skip_the_approval_the_head_requires(tagged: SimpleNamespace) -> None:
+    """承認が不要な設定だった頃のコミット（#5）を渡しても、先頭の設定が承認を求めるなら承認を待つ。"""
+    older = git_sandbox.sh(tagged.origin, "rev-parse", "main^", strip=True)
+    assert _asked(tagged, commit=older)["head"] == older
+    assert tagged.releases == []
+
+
+def test_7020_lost_answer_of_the_release_continues_the_same_commit(tagged: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Release を作った応答だけが失われて止まっても、次の実行は出した Release を返す（出すものが無いと止まらず、2 つ目も作らない）。"""
+    real = tagged.hub.rest
+
+    def lost(method: str, path: str, payload: dict | None = None) -> dict:
+        got = real(method, path, payload)
+        if method == "POST" and path.endswith("/releases"):
+            raise RuntimeError("応答が失われた")
+        return got
+
+    _asked(tagged)
+    monkeypatch.setattr(tagged.hub, "rest", lost)
+    with pytest.raises(RuntimeError, match="応答が失われた"):
+        run_release.release("patch", tagged.work, approve=True)
+    assert run_release.release("patch", tagged.work)["version"] == VERSION
+    assert len(tagged.releases) == 1
+
+
+def test_7020_commit_is_refused_when_the_release_makes_a_bump_pull(made: SimpleNamespace) -> None:
+    with pytest.raises(run_release.ReleaseError, match="--commit"):
+        run_release.release("patch", made.work, commit="main")
+    assert made.hub.created == []
+
+
+def test_7020_cli_passes_the_commit_and_requires_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_cli.places, "main_dir", lambda _: tmp_path)
+    monkeypatch.setattr(run_cli, "_sweep", lambda _: [])
+    monkeypatch.setattr(run_cli, "_prune", lambda _: [])
+    given: list[tuple] = []
+    monkeypatch.setattr(outcome, "recorded_rows", lambda *_: [])
+    monkeypatch.setattr(run_release, "release", lambda level, _main, _rows, approve, commit: given.append((level, approve, commit)) or {})
+    assert run_cli.main(["--release", "patch", "--commit", "abc1234"]) == 0
+    assert given == [("patch", False, "abc1234")]
+    with pytest.raises(SystemExit):
+        run_cli.main(["101", "--commit", "abc1234"])
+
+
+def _running_head(ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, listed: bool, ends: str | None) -> list[float]:
+    """先頭のコミットの `test` を、`#6` が通った後も動いているものにする（`listed` が偽なら、check suite だけがあってチェックはまだ現れない）。
+    最初の待ちで `ends` の結論になる（None なら終わらない）。時計は待った秒だけ進む。待った秒の並びを返す。"""
+    real = test_run_release.Hub(ahead.origin).check_runs
+    slept: list[float] = []
+
+    def runs(sha: str) -> list[dict]:
+        if sha != ahead.head:
+            return real(sha) if sha == ahead.checked else []
+        if slept and ends is not None:
+            return [{**real(sha)[0], "conclusion": ends}]
+        return [{**real(sha)[0], "status": "in_progress", "conclusion": None, "completed_at": None}] if listed else []
+
+    monkeypatch.setattr(ahead.hub, "check_runs", runs)
+    monkeypatch.setattr(ci, "check_suite_states", lambda _hub, sha: {1: "queued"} if sha == ahead.head else {})
+    monkeypatch.setattr(ci, "Watch", functools.partial(ci.Watch, clock=lambda: sum(slept), sleep=slept.append))
+    return slept
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_7020_waits_for_the_running_checks_of_the_newest_commit(
+    ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    """マージの直後でチェックが動いているか、まだ現れていない先頭は、終わるのを待って選ぶ（通った古いコミットへ進まない）。"""
+    slept = _running_head(ahead, monkeypatch, listed, "success")
+    assert _asked(ahead)["head"] == ahead.head
+    assert slept
+
+
+@pytest.mark.parametrize("ends", ["failure", None])
+def test_7020_falls_back_after_the_running_checks_do_not_pass(
+    ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ends: str | None
+) -> None:
+    """待ったチェックが落ちたか、上限まで終わらなければ、通った古いコミットを選ぶ。"""
+    slept = _running_head(ahead, monkeypatch, True, ends)
+    assert _asked(ahead)["head"] == ahead.checked
+    assert ends is not None or sum(slept) == run_release.limits.seconds("test-run.ci-wait")
+
+
+def test_7020_given_commit_waits_for_its_running_checks(ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    _running_head(ahead, monkeypatch, True, "success")
+    assert _asked(ahead, commit=ahead.head)["head"] == ahead.head
+
+
+def _jobs(ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[outcome.flow.Job]:
+    """#6・#8 の PR をマージした Issue #106・#108。"""
+    merges = {6: ahead.checked, 8: ahead.head}
+    monkeypatch.setattr(ahead.hub, "pull", lambda number: SimpleNamespace(merge_sha=merges[number]))
+    monkeypatch.setattr(outcome, "recorded_rows", lambda *_: [])
+    monkeypatch.setattr(outcome.flow, "keep", lambda _: None)
+    monkeypatch.setattr(outcome.flow.record, "write_event", lambda _: None)
+    done = {"status": outcome.flow.DONE}
+    return [
+        outcome.flow.Job(100 + pr, folder, ahead.work, SimpleNamespace(), {**outcome.flow.first_record(100 + pr), **done, "pr": pr})
+        for pr in merges
+    ]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_7020_only_issues_in_the_released_commit_are_recorded_as_released(
+    ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], readable: bool
+) -> None:
+    """出したコミットにマージが含まれない Issue と、含まれるかを確かめられない Issue は、リリース済みと記録せず、結果で知らせる。"""
+    monkeypatch.setattr(run_release, "_guarded", lambda _: False)  # 承認が不要なリポジトリ
+    jobs = _jobs(ahead, monkeypatch, tmp_path)
+    if not readable:
+        monkeypatch.setattr(ahead.hub, "pull", lambda _: (_ for _ in ()).throw(RuntimeError("読めない")))
+    assert outcome.conclude(jobs, [], ahead.work, outcome.ReleaseAsk("patch", False, None), None) == 0
+    out = json.loads(capsys.readouterr().out)
+    left = ["#108"] if readable else ["#106", "#108"]
+    assert _tag_commit(ahead) == ahead.checked == out["metrics"]["release"]["commit"]
+    assert out["metrics"]["release"]["left_out"] == left
+    assert [f"#{j.number}" for j in jobs if not j.data.get("released")] == left
+    assert left[-1] in out["summary"] and left[-1] in out["warnings"][0]

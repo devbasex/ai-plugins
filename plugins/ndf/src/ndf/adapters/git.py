@@ -727,8 +727,9 @@ class Git:
             raise GitError(f"{', '.join(refs)} をコミットへ解決できない: {got!r}")
         return got
 
-    def merge_base(self, a: str, b: str) -> str:
-        return self.run("merge-base", "--", a, b).strip()
+    def merge_base(self, a: str, *others: str) -> str:
+        """`a` と、`others` をすべてマージしたものが分かれた所のコミット。"""
+        return self.run("merge-base", "--", a, *others).strip()
 
     def _probe(self, what: str, *args: str) -> bool:
         """真偽を終了コードで返す探り（0 は真・1 は偽）。それ以外は `GitError`（`what` を確かめられない）。"""

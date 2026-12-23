@@ -75,6 +75,7 @@ class Fake:
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.ab_stops = lambda main: []  # A/B テストで途中でやめた群（#6567）
+        self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
         self.verify_settings = lambda main: (False, {})  # 確かめを流すかと環境。偽なら確かめのサイクル（#6386）は何もしない
@@ -231,6 +232,9 @@ class Fake:
 
     def approval_unready(self, main: str, material: Any) -> Optional[str]:
         return self.unready
+
+    def moved_head(self, main: str, material: Any) -> Optional[str]:
+        return self.moved
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         self.calls.append(("answer", number, approved, reason))

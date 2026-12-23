@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.run import flow, material, need_review
+from ndf.contracts import limits
+from ndf.domains.run import flow, material, need_review, reviews
 from ndf.domains.run.outside import Answer, Failed
 
 from .conftest import git
@@ -88,6 +89,23 @@ def test_動作を決めるファイルは文書とテストに数えず_AI_に�
     outside = Writes(repo, "README.md", path)
     drive(repo, outside)
     assert len(outside.triaged) == 1
+
+
+def test_指示がモデルの上限を超えそうなら_AI_を呼ばずに_大きさと次にすることを示して止まる(repo: Path) -> None:
+    most = int(limits.value(reviews.PROMPT_LIMIT, "count"))
+
+    class Huge(Fake):
+        def ask(self, *args: Any, **kwargs: Any) -> Answer:
+            answer = super().ask(*args, **kwargs)
+            (args[1] / "a.txt").write_text("あ" * (most // 3) + "\n")  # 文字数では上限より小さく、バイト数で上限を超える
+            return answer
+
+    outside = Huge(repo)
+    outside.picks = ["review"]
+    data = drive(repo, outside)
+    assert (data["status"], data["step"], data["reviews"], data["repairs"]) == ("stopped", "review", 0, 0)
+    assert outside.calls == ["ask", "check"]  # レビューも直しの AI も呼ばない
+    assert f"{most:,} バイト" in data["reason"] and "差分" in data["reason"] and "分け" in data["reason"]
 
 
 def test_critical_は直した後に_1_回だけ読み直し_消えていれば進む(repo: Path) -> None:

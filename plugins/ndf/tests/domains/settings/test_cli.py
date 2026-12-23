@@ -181,7 +181,7 @@ def test_list_and_get_return_the_value_the_scope_and_the_unused_values(tmp_path:
     assert [(u["scope"], u["value"], u["reason"]) for u in got["unused"]] == [
         ("repo", 400000, "larger"),
         ("user", 300000, "larger"),
-        ("default", 350000, "overridden"),
+        ("default", 450000, "overridden"),
     ]
 
     listed = _out(capsys, "list", "--root", str(root))
@@ -210,7 +210,7 @@ def test_schema_returns_every_key_with_what_a_screen_needs(capsys):
     assert (limit["type"], limit["minimum"], limit["default"], limit["unit"], limit["env"]) == (
         "integer",
         1,
-        350000,
+        450000,
         "token",
         "NDF_CONTEXT_LIMIT",
     )

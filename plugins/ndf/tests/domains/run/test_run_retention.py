@@ -23,6 +23,9 @@ class _Job:
         self.data.update(values)
         record.write_event(self.data)
 
+    def restore(self, data: dict[str, Any]) -> None:
+        self.data = data
+
 
 def test_期間より古い記録が周ごとに消え_report_の集計の値は変わらない(repo: Path) -> None:
     folder = repo / ".ndf/run"

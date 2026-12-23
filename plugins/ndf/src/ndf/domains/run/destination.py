@@ -89,9 +89,10 @@ def moved_at(job: Job) -> Optional[str]:
 
 
 def _approval_to_reask(data: Mapping[str, Any], why: str) -> dict[str, Any]:
-    """記録 `data` の承認を消し、`why` を理由に聞き直させる記録の値。まだ使っていない却下の回答は残す。"""
+    """記録 `data` の承認（CI の失敗を直す間に残したものも）を消し、`why` を理由に聞き直させる記録の値。まだ使っていない却下の回答は残す。"""
     given = data.get("answer")
-    return {"merge_approved_head": None, "reask": why, "answer": None if given is None or given["approved"] else given}
+    unused = None if given is None or given["approved"] else given
+    return {"merge_approved_head": None, flow.KEPT_APPROVAL: None, "reask": why, "answer": unused}
 
 
 def on_current_base(action: Action) -> Action:

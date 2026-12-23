@@ -1,7 +1,8 @@
 {
-  "summary": "Claude Code の通常の自動圧縮が動く量（1M のモデルの既定。token）。運用上限がこれ以上なら、中継の切り替えより先に自動圧縮が動くので ndf relay context resolve が警告する（#6289）",
-  "count": 367000,
+  "summary": "中継の子の claude に --autocompact で渡す自動圧縮の窓（token。実際に動くのは窓の約 33,000 手前。#7023）。運用上限がこれ以上なら、中継の切り替えより先に自動圧縮が動くので ndf relay context resolve が警告する（#6289）",
+  "count": 600000,
   "read_by": [
+    "ndf.domains.relay.auto_compact",
     "ndf.domains.relay.context_thresholds"
   ]
 }

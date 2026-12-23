@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
-from ndf.domains.run import children, flow, outcome, record
+from ndf.domains.run import children, flow, outcome, record, split, steps
+from ndf.domains.run.outside import Conflict
 
 from .test_run import Fake, drive
 
@@ -33,6 +34,38 @@ def test_工程の途中で落ちても_同じコマンドで済んだ工程を�
     assert (data["status"], again.calls) == ("done", ["merge", "close"])  # 実装・検査・PR は繰り返さない
     assert [t["step"] for t in data["times"]] == [s["id"] for s in flow.load("prototype")["steps"]]
     assert record._latest_runs(repo / ".ndf/run", [7])[7].workflow_id == f"{record.PREFIX}7-1"  # 落ちた実行を同じ ID で流し直した
+
+
+@pytest.mark.parametrize("died", ["ask", "command"], ids=["実装の途中", "検査の途中"])
+def test_項目の無い古い記録の途中の回を引き継いでも_実装と直しと衝突の解消まで進む(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, died: str
+) -> None:
+    import multiprocessing
+    import signal
+
+    folder = repo / ".ndf/run"
+    folder.mkdir()
+
+    def old_version() -> None:
+        """分ける工程と記録の `split` がまだ無いバージョンの `ndf run`（#6981 の前）。工程 `died` の途中で落ちる。"""
+        first, workflow = flow.first_record, flow.load("prototype")
+        monkeypatch.setattr(flow, "first_record", lambda number: {k: v for k, v in first(number).items() if k != split.KEY})
+        monkeypatch.setattr(split, "build_note", lambda data: "")
+        workflow["steps"] = [s for s in workflow["steps"] if s["run"] not in ("estimate_size", "review_size")]
+        outside = Fake(repo)
+        setattr(outside, died, lambda *_args, **_named: os.kill(os.getpid(), signal.SIGKILL))
+        flow.drive(flow.Job.open(7, folder, repo, outside), workflow, steps.ACTIONS)
+
+    child = multiprocessing.get_context("fork").Process(target=old_version)
+    child.start()
+    child.join(60)
+    assert child.exitcode == -signal.SIGKILL
+    assert split.KEY not in record.read(folder, 7)
+    again = Fake(repo)
+    again.failing = 1  # 検査が 1 回落ちて、直す工程へ進む
+    again.merge_errors = [Conflict("main と衝突した", "衝突した所")]
+    data = drive(repo, again)
+    assert (data["status"], data["reason"], data["repairs"], data["conflicts"]) == ("done", None, 1, 1)
 
 
 def test_落ちた実行の続きを流している間は_status_が_running_で_別のプロセスは同じ_Issue_を流さない(

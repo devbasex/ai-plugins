@@ -51,7 +51,7 @@ from ndf.domains.run import switch as mode_switch
 from ndf.domains.run import claims
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import docs
-from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file
+from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file, drop_kept
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import NO_COMMENTS, Ahead, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
@@ -451,6 +451,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
     マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
+    drop_kept(job)  # 前の CI の失敗は、再実行で通ったか、直して承認を移した。この後の衝突へ持ち越さない
     try:
         gate.refuse_draft(job)
         _merge_in_turn(job, step)
@@ -474,7 +475,7 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
     checks = means.decide(destination.config_in(tree)).required
     overtakes = True  # 追い越してもマージできなかったら、この工程では自分の番まで待つ
     while True:
-        _catch_up(job, Git(tree))  # 作業場所が PR の先頭より古いまま、古い先頭を待ち続けない（#7011）
+        prior.catch_up(job, Git(tree))  # 作業場所が PR の先頭より古いまま、古い先頭を待ち続けない（#7011）
         _push_checked(job, step, Git(tree))  # 前の実行が検査で止まり、push せずに残したマージも含む
         files = order.pr_files(job)
         head = Git(tree).run("rev-parse", "HEAD").strip()
@@ -494,7 +495,7 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
                 job.data["times"][-1]["queued"] = queued
             return
         except Ahead as ahead:  # 読んだ後にリモートの作業ブランチが進んだ
-            if not _catch_up(job, Git(tree)):
+            if not prior.catch_up(job, Git(tree)):
                 raise
             job.say(f"{ahead} → 早送りしてからマージし直す")
             order.stop_landing(job)
@@ -509,7 +510,10 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
                 gate.land(job, step, job.data["pr"], head, [])
                 return
             job.say(f"{behind} → マージ先を作業場所へマージする")
-            _take_base(job, Git(tree), step["seconds"], job.outside.fallen_log(head, checks))
+            fallen = job.outside.fallen_log(head, checks)
+            if fallen is not None:
+                gate.keep_approval(job, head)
+            _take_base(job, Git(tree), step["seconds"], fallen)
 
 
 def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, checks: Optional[Sequence[str]]) -> order.Turn:
@@ -531,23 +535,6 @@ def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, 
     if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged):
         return order.Turn.MERGED
     return turn
-
-
-def _catch_up(job: Job, git: Git) -> bool:
-    """作業場所の先頭がリモートの作業ブランチの祖先なら、その先頭へ早送りする。早送りしたか（#7011）。
-
-    手元とリモートが分かれていれば何もしない（続く `_push_checked` が、今のマージの手順 `prior.push` で合わせる）。"""
-    remote, branch = job.data["remote"], job.data["branch"]
-    tip = git.remote_head(remote, branch)
-    if tip is None or tip == git.rev_parse("HEAD"):
-        return False
-    with _SHARED:
-        git.fetch_branch_or_raise(remote, branch)
-    if not git.is_ancestor("HEAD", tip):
-        return False
-    git.run("merge", "--ff-only", tip)
-    job.say(f"作業場所の先頭がリモートの {branch}（{tip[:12]}）より古いので、早送りした")
-    return True
 
 
 def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:

@@ -31,11 +31,11 @@ def _value(decide_from: int, limit: int):
 
 @pytest.mark.parametrize("value", [limits.value, tables.policy_value], ids=["limits", "tables"])
 def test_defaults_come_from_the_limits_table(value):
-    # 環境変数が無ければ、上限の設定の 2 つの値（300,000・350,000）と出所 default（ラッパーと guard の引き方のどちらでも）
+    # 環境変数が無ければ、上限の設定の 2 つの値（400,000・450,000）と出所 default（ラッパーと guard の引き方のどちらでも）
     got = thresholds({}, value)
-    assert (got.decide_from, got.limit) == (300_000, 350_000)
+    assert (got.decide_from, got.limit) == (400_000, 450_000)
     assert got.sources == {"decide_from": "default", "limit": "default"}
-    assert got.as_dict() == {"decide_from": 300_000, "limit": 350_000, "sources": got.sources}
+    assert got.as_dict() == {"decide_from": 400_000, "limit": 450_000, "sources": got.sources}
 
 
 def test_values_follow_the_given_table():
@@ -47,9 +47,9 @@ def test_values_follow_the_given_table():
 @pytest.mark.parametrize(
     ("raw", "decide_from", "limit", "decide_source"),
     [
-        ("600000", 300_000, 600_000, "default"),
-        ("300000", 300_000, 300_000, "default"),
-        ("299999", 299_999, 299_999, "env"),
+        ("600000", 400_000, 600_000, "default"),
+        ("400000", 400_000, 400_000, "default"),
+        ("399999", 399_999, 399_999, "env"),
     ],
 )
 def test_env_overrides_the_limit_and_lowers_the_decide_from(raw, decide_from, limit, decide_source):
@@ -63,7 +63,7 @@ def test_env_overrides_the_limit_and_lowers_the_decide_from(raw, decide_from, li
 def test_env_that_is_not_a_positive_integer_is_ignored(raw):
     # 正の整数でない値は無視して既定で続け、出所に ignored を書く（guard とラッパーを落とさない）
     got = thresholds({"NDF_CONTEXT_LIMIT": raw}, limits.value)
-    assert (got.decide_from, got.limit) == (300_000, 350_000)
+    assert (got.decide_from, got.limit) == (400_000, 450_000)
     assert got.sources == {"decide_from": "default", "limit": "default", "ignored": "NDF_CONTEXT_LIMIT"}
 
 
@@ -96,13 +96,13 @@ def _resolve(monkeypatch, capsys, env: str | None) -> dict:
 
 
 def test_resolve_returns_the_two_defaults(monkeypatch, capsys):
-    # 設定も環境変数も無ければ、判断開始の値 300,000・運用上限 350,000・出所 default
+    # 設定も環境変数も無ければ、判断開始の値 400,000・運用上限 450,000・出所 default
     got = _resolve(monkeypatch, capsys, None)
-    assert got["items"] == [{"decide_from": 300_000, "limit": 350_000, "sources": {"decide_from": "default", "limit": "default"}}]
-    assert got["metrics"] == {"decide_from": 300_000, "limit": 350_000}
+    assert got["items"] == [{"decide_from": 400_000, "limit": 450_000, "sources": {"decide_from": "default", "limit": "default"}}]
+    assert got["metrics"] == {"decide_from": 400_000, "limit": 450_000}
 
 
-@pytest.mark.parametrize(("raw", "decide_from", "limit"), [("600000", 300_000, 600_000), ("200000", 200_000, 200_000)])
+@pytest.mark.parametrize(("raw", "decide_from", "limit"), [("600000", 400_000, 600_000), ("200000", 200_000, 200_000)])
 def test_resolve_reads_the_env_limit(monkeypatch, capsys, raw, decide_from, limit):
     # NDF_CONTEXT_LIMIT は resolve の運用上限も替え、判断開始の値を同じ値まで下げる
     got = _resolve(monkeypatch, capsys, raw)
@@ -173,7 +173,7 @@ def test_a_broken_settings_file_stops_the_command_but_the_hook_runs_with_the_def
     with pytest.raises(settings.SettingsError):
         thresholds({}, limits.value, opened)
     got = context_thresholds.lenient({}, tables.policy_value, opened)
-    assert (got.decide_from, got.limit, got.sources["limit"]) == (300_000, 350_000, "default")
+    assert (got.decide_from, got.limit, got.sources["limit"]) == (400_000, 450_000, "default")
     assert "settings.json" in got.sources["unread"]
 
 

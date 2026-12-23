@@ -1,0 +1,41 @@
+"""`ndf supervisor` の外の口（`world.World`）のうち、承認の材料の PR の今の状態を読む口（#6399・#6590）。`World` が継ぐ。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Optional
+
+from ndf.adapters import ci, github
+from ndf.domains.project import measure_ci
+
+
+class ApprovalOps:
+    """承認を問えるかと、PR の先頭が進んだかの読み取り。"""
+
+    def approval_unready(self: Any, main: str, material: Mapping[str, Any]) -> Optional[str]:
+        """承認をまだ問わない理由: PR の今の先頭が材料の先頭（`head`）と違う・マージ先と衝突している・必須のチェックが通っていない。
+        揃っていれば None。PR は材料の `pr`（版上げ）か `pulls` の先頭（Issue）の URL（#6399）。"""
+        shown, hub = material.get("head"), self._hub(main)
+        pull = self._approval_pull(hub, material)
+        if pull is None or shown is None:
+            return "承認の材料に PR か先頭が無い"
+        if pull.head_sha != shown:
+            return f"PR の今の先頭 {pull.head_sha[:12]} は材料の先頭 {str(shown)[:12]} と違う"
+        if pull.mergeable is False:
+            return "PR がマージ先と衝突している"
+        required = measure_ci.required_contexts(hub.branch_rules(pull.base_ref))
+        verdict = ci.read(hub.check_runs(pull.head_sha), required, []).verdict
+        return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
+
+    @staticmethod
+    def _approval_pull(hub: github.GitHub, material: Mapping[str, Any]) -> Optional[github.Pull]:
+        """承認の材料の PR（版上げは `pr`、Issue は `pulls` の先頭）の今の状態。材料に PR が無ければ None。"""
+        urls = [material[k] for k in ("pr",) if k in material] or [*(material["pulls"] if "pulls" in material else [])]
+        return hub.pull(int(str(urls[0]).rsplit("/", 1)[1])) if urls else None
+
+    def moved_head(self: Any, main: str, material: Mapping[str, Any]) -> Optional[str]:
+        """開いている PR の先頭が承認の材料の先頭と違えば、PR の今の先頭。同じ・材料に PR か先頭が無い・PR が開いていなければ None（#6590）。"""
+        shown, pull = material.get("head"), self._approval_pull(self._hub(main), material)
+        if pull is None or shown is None or pull.state != "open" or pull.head_sha == shown:
+            return None
+        return pull.head_sha

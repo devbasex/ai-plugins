@@ -28,6 +28,9 @@ class Job:
         self.data.update(values)
         record.write_event(self.data)
 
+    def restore(self, data: dict[str, Any]) -> None:
+        self.data = data
+
 
 def _count(job: Any) -> None:
     job.save(turns=job.data.get("turns", 0) + 1)

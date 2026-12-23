@@ -39,7 +39,7 @@ def test_each_scoped_key_row_shows_the_default_scopes_merge_applies_and_descript
         "すぐ",
         "前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる）",
     ]
-    assert _row(shared, "relay.context_limit")[1:5] == ["`350000`", "ユーザー・所有PC・リポジトリ・個人設定・起動ごと", "小さい方", "すぐ"]
+    assert _row(shared, "relay.context_limit")[1:5] == ["`450000`", "ユーザー・所有PC・リポジトリ・個人設定・起動ごと", "小さい方", "すぐ"]
     assert _row(shared, "run.repairs")[3:5] == ["小さい方", "次の起動から"]
     assert _row(shared, "verify.environments")[3] == "下のキーごとに重ねる（`deep`）"
     assert _row(shared, "queue.priority")[1:3] == ["—", "個人設定"]
@@ -52,7 +52,7 @@ def test_siblings_of_the_same_definition_are_one_row_and_the_names_are_listed_be
     assert _row(shared, "run.steps.<ai_step>.model")[2] == "ユーザー・所有PC・リポジトリ・個人設定"
     assert _row(shared, "run.steps.<plain_step>.seconds")[1] == "`workflow/run#steps.<plain_step>.seconds` の値"
     assert "| `run.steps.build." not in shared
-    assert "- `<plain_step>` は `run.steps` の `check`・`pr`・`verify`・`merge`" in shared
+    assert "- `<plain_step>` は `run.steps` の `check`・`pr`・`verify`・`approve_merge`・`merge`" in shared
 
 
 def test_files_without_scoped_keys_and_untracked_files_have_no_table(copy):

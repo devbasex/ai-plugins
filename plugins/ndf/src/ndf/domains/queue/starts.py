@@ -35,6 +35,7 @@ from ndf.domains.queue.shape import (
     CI_WAITING,
     DISK,
     FAILED,
+    LAUNCH,
     PATROL,
     RELEASE_ASK,
     RELEASE_HELD,
@@ -374,5 +375,5 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         entry["release"] = None
         return state
     if failed is not None:
-        entry["stuck"].append({"issue": number, "state": "launch", "reason": failed})
+        entry["stuck"].append({"issue": number, "state": LAUNCH, "reason": failed})
     return state

@@ -103,6 +103,16 @@ def test_一時的な失敗と返ったら_落ちたジョブだけを再実行�
     assert outcome.job_item(flow.Job(7, repo, repo, outside, data))["ci_reruns"] == [row]
 
 
+def test_承認を求める前に_CI_が一時的な失敗で落ちていたら_再実行して通ってから承認を求める(repo: Path) -> None:
+    hub = Actions()
+    outside = Flaky(repo, hub)
+    outside.required = "ラベル"
+    outside.fallen_log = lambda head, checks: None if hub.green else LOG  # type: ignore[method-assign]
+    data = drive(repo, outside)
+    assert (data["status"], data["step"], data["repairs"]) == ("waiting", "approve_merge", 0), data["reason"]
+    assert hub.posts == ["/repos/o/r/actions/runs/9/rerun-failed-jobs"] and "merge" not in outside.calls
+
+
 def test_上限の回数を超えたら_理由と回数を示して止まる(repo: Path) -> None:
     hub = Actions(passes=None)
     outside = Flaky(repo, hub)

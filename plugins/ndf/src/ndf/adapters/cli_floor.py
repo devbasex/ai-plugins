@@ -203,6 +203,12 @@ def version(name: str, argv0: str, env: Optional[Mapping[str, str]] = None, cwd:
     return version_at(name, resolve(argv0, env, cwd), env, cwd) if name in facts.ids(TABLE) else None
 
 
+def meets(name: str, argv0: str, env: Optional[Mapping[str, str]] = None, cwd: Optional[Path] = None) -> bool:
+    """`argv0` で起動する外部 CLI `name` が、下限以上と確かめられるか。`require` と違い、バージョンを読めなければ偽。"""
+    found = version(name, argv0, env, cwd)
+    return found is not None and semver.Version.parse(found) >= semver.Version.parse(str(facts.row(TABLE, name)["min_version"]))
+
+
 def version_record_key(path: Optional[str]) -> Optional[tuple[tuple[str, int, int], bool]]:
     """実行ファイルのバージョンの記録のキー（実パス・更新時刻・大きさ）と、そのキーが記録に在るか。`--version` を打たない。無ければ None（#4068）。"""
     if path is None:

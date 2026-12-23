@@ -24,6 +24,8 @@ CHECK_MISSING = stops.CHECK_MISSING
 # 記録の変わらない `ndf run`（`STALLED`）を止めたら、工程の境目に来ずにプロセスごと終わった（固まっていた）状態。
 # `CHECK_MISSING` と同じ回数まで、判断を待たずに止まった工程から流し直す（#6424）
 FROZEN = "frozen"
+# 計画が `ndf run` を起動できなかった止まり。`ndf run` の記録には残らない
+LAUNCH = "launch"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
@@ -35,6 +37,8 @@ RETRIED = "retried"
 PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
 APPROVALS, ANSWERS = "approvals", "answers"
+# 計画のリポジトリの、承認の材料を作り直すために `ndf run` を流し直した Issue と、そのときの PR の先頭の項目（#6590）
+REMADE = "remade"
 # 承認・却下のオプション（`ndf supervisor` と、回答を渡す `ndf run` で同じ名前。#6399）
 APPROVE_OPTION, REJECT_OPTION = "--approve", "--reject"
 # 計画のリポジトリの、確かめ待ち・同じ失敗で流すのをやめた種類・失敗の種類ごとの止まった Issue・バージョンを出すかの質問の項目
@@ -139,6 +143,7 @@ def new_entry() -> dict[str, Any]:
 
     `failures` は失敗の種類ごとの止まった Issue、`repeated` は回数に達して流すのをやめた種類と止まった Issue、
     `verifying` は partial で終わった確かめ待ちの Issue、`continues` は残りにコードの作業がある partial で終わり、続きを流すのを待つ Issue（#6608）、`approvals` は承認を待つ Issue と材料、`answers` は渡す前の人の回答、
+    `remade` は PR の先頭が進んだので承認の材料を作り直させた Issue と、そのときの PR の先頭（同じ先頭では 1 回だけ。#6590）、
     `locked` は他のマシンが流している Issue とマシンの名前・今の工程・最後に進んだ時刻、`blocked` は開いた blocked by を待つ Issue（#5926。確かめ待ちの相手だけなら入らない。#6117）。
     `unblock` は、流すと決めた・止まった Issue のうち blocked by が閉じるのを待つもの（#6068）。`parents` は子の Issue を持つので流さない Issue（#6127）。
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
@@ -178,7 +183,7 @@ def new_entry() -> dict[str, Any]:
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
         RELEASE_RETRY: None,
-        FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
+        FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],

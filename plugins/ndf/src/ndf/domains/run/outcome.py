@@ -9,7 +9,7 @@ import importlib
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.contracts import result
@@ -81,14 +81,36 @@ def recorded_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, A
     return report.rows(folder, flow.load(WORKFLOW)["lead_until"], numbers)
 
 
-def _release(level: str, main: Path, jobs: Sequence[flow.Job], approve: bool) -> dict[str, Any]:
-    """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
+class ReleaseAsk(NamedTuple):
+    """`--release` の求め: 幅・`--approve` か・`--commit` の出すコミット（省けば None。#7020）。"""
+
+    level: str
+    approve: bool
+    commit: Optional[str]
+
+
+def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dict[str, Any], str]:
+    """バージョンを上げて出し、結果と、出したコミットに含まれない Issue の知らせ（無ければ空）を返す。
+    出した Issue は記録に残し、もう一度実行しても 2 度出さない。含まれない Issue は出したと記録しない（#7020）。"""
     rows = recorded_rows(places.prepare("ndf-run", main))
-    out = importlib.import_module("ndf.domains.run.release").release(level, main, rows, approve)
+    release = importlib.import_module("ndf.domains.run.release")
+    out = release.release(ask.level, main, rows, ask.approve and not jobs, ask.commit)
+    pulls = {j.number: j.data["pr"] for j in jobs if j.data.get("pr") is not None} if "commit" in out else {}
+    missed, why = list(pulls), "マージが含まれない"
+    if pulls:
+        try:
+            missed = release.left_out(main, out["commit"], pulls)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 出した後なので失敗にせず、確かめられない Issue を出したと記録しない
+            why = f"マージが含まれるかを確かめられない（{exc}）"
     for job in jobs:
-        job.save(released=True)
-        flow.keep(job)
-    return out
+        if job.number not in missed:
+            job.save(released=True)
+            flow.keep(job)
+    if not missed:
+        return out, ""
+    names = [f"#{n}" for n in missed]
+    note = f"リリースした v{out['version']} のコミット {out['commit'][:12]} に {'・'.join(names)} の{why}ので、リリース済みと記録していない"
+    return {**out, "left_out": names}, note
 
 
 def _relaunch_stop(jobs: Sequence[flow.Job], fields: Mapping[str, Any], mark: Optional[str]) -> Optional[int]:
@@ -135,10 +157,10 @@ def _already_released(jobs: Sequence[flow.Job]) -> bool:
     return bool(jobs) and all(j.data.get("released") for j in jobs)
 
 
-def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: Optional[str], approve: bool, mark: Optional[str]) -> int:
-    """進め終えた `jobs` の結果 JSON を出して終了コードを返す。止まった Issue が無ければ、先に幅 `level` のリリースを行う。
+def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, ask: Optional[ReleaseAsk], mark: Optional[str]) -> int:
+    """進め終えた `jobs` の結果 JSON を出して終了コードを返す。止まった Issue が無ければ、先に `ask` のリリースを行う。
 
-    `approve` は `--approve`、`mark` は `--detached` のマーカー、`notes` は結果の `warnings`。"""
+    `ask` は `--release` を省けば None、`mark` は `--detached` のマーカー、`notes` は結果の `warnings`。"""
     items = [job_item(j) for j in jobs]
     left = [i for i in items if i["result"] not in (flow.DONE, flow.PARTIAL, flow.CLOSED)]
     metrics = _counts_of(items, len(left))
@@ -152,9 +174,11 @@ def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, level: 
         return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields), columns=COLUMNS)
     partial = metrics["partial"] = sum(1 for i in items if i["result"] == flow.PARTIAL)
     summary = _finished_summary(metrics["done"], partial, metrics[flow.CLOSED]) if items else "リリースした"
-    if level is not None and not _already_released(jobs):
+    if ask is not None and not _already_released(jobs):
         try:
-            metrics["release"] = _release(level, main, jobs, approve and not jobs)
+            metrics["release"], note = _release(ask, main, jobs)
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
-            return _release_stop(exc, level, summary, fields)
+            return _release_stop(exc, ask.level, summary, fields)
+        if note:
+            summary, fields["warnings"] = f"{summary}。{note}", [*notes, note]
     return result.emit(result.result(TOOL, result.OK, summary, **fields), columns=COLUMNS)

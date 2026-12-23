@@ -69,6 +69,24 @@ def push(job: flow.Job, git: Git) -> bool:
     return True
 
 
+def catch_up(job: flow.Job, git: Git) -> bool:
+    """作業場所の先頭がリモートの作業ブランチの祖先なら、その先頭へ早送りする。早送りしたか（#7011）。
+
+    手元とリモートが分かれていれば何もしない（マージの工程の push（`push`）が合わせる）。"""
+    remote, branch = job.data["remote"], job.data["branch"]
+    tip = git.remote_head(remote, branch)
+    if tip is None or tip == git.rev_parse("HEAD"):
+        return False
+    with destination.SHARED:
+        git.fetch_branch_or_raise(remote, branch)
+    if not git.is_ancestor("HEAD", tip):
+        return False
+    flow.drop_kept(job)  # 早送りで入るコミットは、承認した中身にも AI の直しにも入っていない
+    git.run("merge", "--ff-only", tip)
+    job.say(f"作業場所の先頭がリモートの {branch}（{tip[:12]}）より古いので、早送りした")
+    return True
+
+
 def _shares_work(job: flow.Job, git: Git, tip: str) -> bool:
     """`tip` と今の作業が、マージ先に無いコミットを共有するか（どちらも同じ作業の続きか）。"""
     mine = ("rev-list", "--count", "HEAD", f"^{job.data['remote']}/{job.data['base']}")
@@ -78,6 +96,7 @@ def _shares_work(job: flow.Job, git: Git, tip: str) -> bool:
 def _merge_continuation(job: flow.Job, git: Git, tip: str) -> None:
     branch = job.data["branch"]
     job.say(f"リモートの {branch} に続きのコミット（{tip}）があるので、作業場所へマージする")
+    flow.drop_kept(job)  # 人が足したコミットは、承認した中身にも AI の直しにも入っていない
     merged = git.attempt("merge", "-m", f"リモートの {branch} をマージする", tip)
     if merged.returncode != 0:
         files = git.run("status", "--short")

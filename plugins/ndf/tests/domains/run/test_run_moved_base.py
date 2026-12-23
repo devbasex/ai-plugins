@@ -10,7 +10,7 @@ from typing import Any, Optional
 import pytest
 from strategy_fixture import section
 
-from ndf.domains.run import advance, flow, on_github, outcome
+from ndf.domains.run import advance, destination, flow, gate, on_github, outcome
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Answer, Behind, Failed, Outside
 
@@ -159,6 +159,22 @@ def test_承認の無い宛て先から本番へ移した_PR_は_マージの前
     assert "develop から main" in data["approval"]["reask"]
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
     assert run_with_mode(repo, outside)["status"] == "done"
+
+
+def test_CI_の失敗を直す間に残した承認も_宛て先を変えたら引き継がずに聞き直す(develop: Path) -> None:
+    outside = Moved(develop)
+    outside.merge_errors = [Failed("CI が落ちた")]
+    drive(develop, outside)
+    job = flow.Job.open(7, develop / ".ndf/run", develop, outside)
+    head = git(job.tree, "rev-parse", "HEAD").strip()
+    job.save(merge_approved_head=head)
+    gate.keep_approval(job, head)
+    assert job.data[flow.KEPT_APPROVAL] == head
+    outside.target = "main"
+    destination.follow_moved(job)
+    assert (job.data["base"], job.data["merge_approved_head"], job.data[flow.KEPT_APPROVAL]) == ("main", None, None)
+    with pytest.raises(flow.Unapproved, match="develop から main"):
+        gate.hold_to_approved(job, head)
 
 
 def test_レビューで承認する設定の本番へ移した_PR_は_前の宛て先への承認でマージせず_移した後の承認を待つ(
