@@ -1,0 +1,9 @@
+{
+  "since": "12.7.1",
+  "reason": "作り始める前に受け入れ条件を見直す工程（review_criteria）の時間の上限・モデル・考える深さ。既定（900 秒・claude の既定）で働き、書かなくてよい",
+  "keys": {
+    "run.steps.review_criteria.effort": "dccfac429079",
+    "run.steps.review_criteria.model": "f49daf9219d1",
+    "run.steps.review_criteria.seconds": "4817ae709e19"
+  }
+}

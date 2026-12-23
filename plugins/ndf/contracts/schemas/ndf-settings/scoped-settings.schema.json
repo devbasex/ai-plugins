@@ -509,6 +509,9 @@
             "need_review": {
               "$ref": "#/$defs/ai_step"
             },
+            "review_criteria": {
+              "$ref": "#/$defs/ai_step"
+            },
             "split": {
               "$ref": "#/$defs/ai_step"
             },

@@ -194,7 +194,7 @@ def test_実装の後に目安を大きく超えたら_検査の前に見直し_
     stepped = [t["step"] for t in data["times"]]
     assert stepped.count("build") == 2 and stepped.count("split_built") == 2  # 2 回目は見直さない
     # 検査の前に見直し、検査・レビュー・文書は分けた後にだけ行う（#7032）
-    assert stepped[2:7] == ["build", "split_built", "build", "split_built", "check"]
+    assert stepped[3:8] == ["build", "split_built", "build", "split_built", "check"]
     assert all(stepped.count(s) == 1 for s in ("check", "need_review", "review", "docs", "check_docs", "review_docs"))
     assert "範囲を絞る" in outside.prompts[-1] and "最初の範囲" in outside.prompts[-1]
     assert len(outside.sized) == 2 and outside.calls.index("pr") > 2

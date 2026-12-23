@@ -12,7 +12,7 @@ import pytest
 from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.adapters.github import Pull
-from ndf.domains.run import branches, criteria_marks, design_gate, flow, report, restart
+from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, report, restart
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.tickets import context_of, read
@@ -131,6 +131,18 @@ def test_受け入れ条件の行は_人の文を書き換えずに_NDF_のま�
     before = tracker.body(7)
     tracker.add_criterion(7, design_gate.CRITERION)
     assert tracker.body(7).startswith(before.rstrip()) and criteria_marks.has_design(tracker.body(7))
+
+
+def test_受け入れ条件の直しと質問は_人の文を書き換えずに_NDF_のまとまりへ残す(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, _fake = redmine_repo
+    tracker = RedmineFake(repo).tracker()
+    before = tracker.body(7)
+    tracker.revise_criteria(7, [criteria_edits.Edit("速い", "1 秒で開く", "可否が決まらない")], ["decide: 上限を決める"])
+    body = tracker.body(7)
+    assert body.startswith(before.rstrip()) and "- 直した: 「速い」→「1 秒で開く」（理由: 可否が決まらない）" in body
+    assert "- decide: 上限を決める" in body and not tracker.start_settled(7)  # 条件待ちのマーカーが付く
 
 
 def _remote_heads(repo: Path) -> set[str]:

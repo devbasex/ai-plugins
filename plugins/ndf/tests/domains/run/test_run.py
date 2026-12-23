@@ -51,6 +51,8 @@ class Fake(Outside):
         self.split_answer: dict = {  # 分ける工程の回答
             "files": ["a.txt"], "mechanical": False, "scope": None, "scope_files": [], "rest": [], "why": None, "keep": None,
         }  # fmt: skip
+        self.criteria_read: list[str] = []  # 受け入れ条件の見直しの工程へ渡した指示（#7034）
+        self.criteria_answers: list[dict] = []  # その回答。尽きたら直しも質問も無し
         self.doc_reads: list[str] = []  # 文書の簡易レビューへ渡した指示（#7032）
         self.doc_answer: dict = {"findings": [], "back": None, "back_reason": None}  # 文書の簡易レビューの回答
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
@@ -92,6 +94,9 @@ class Fake(Outside):
         if schema.endswith("split.schema.json"):
             self.sized.append(prompt)
             return self.split_answer, Spend(), None
+        if schema.endswith("review_criteria.schema.json"):
+            self.criteria_read.append(prompt)
+            return self.criteria_answers.pop(0) if self.criteria_answers else {"edits": [], "questions": []}, Spend(), None
         if schema.endswith("human_rows.schema.json"):
             self.guiding.append(prompt)
             return {"rows": self.guides}, Spend(0.125), None
@@ -941,6 +946,7 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     first.failing = 1  # 1 回直す
     data = drive(repo, first, 7)
     assert [t["step"] for t in data["times"]] == [
+        "review_criteria",
         "split",
         "prepare",
         "build",

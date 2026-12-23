@@ -1,0 +1,7 @@
+{
+  "term": "受け入れ条件の見直し",
+  "context": "ndf-workflow",
+  "meaning": "`ndf run` が作り始める前に、読むだけの AI が Issue の受け入れ条件を、実行して確かめられる文か・矛盾と漏れが無いか・既存の要求と MVV に反しないかで見直す工程。意味を変えない直しは Issue の本文に書いて直した所を残し、意味を変える直しと人にしか決められない点は `decide:` の行で人へ問う",
+  "code": "review_criteria",
+  "source": "docs/ndf/detail/run.md"
+}
