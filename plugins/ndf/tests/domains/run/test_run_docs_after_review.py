@@ -316,3 +316,19 @@ def test_文書に関わる検査は_対象の書き方で選ぶ() -> None:
     project = {"test": {"suites": [*SUITES, glob, test, unit]}}
     assert doc_checks.docs_commands(project, [DOC]) == [DOCS_CHECK, WHOLE_CHECK, "lines", "doc-test"]
     assert doc_checks.docs_commands(project, ["README.md"]) == [WHOLE_CHECK, "lines"]
+
+
+# NOTE: 現状固定（#7039 のリファクタリングの前に、文書だけを変えた Issue で文書の工程を省くことを固定する）。
+def test_現状固定_文書の一式だけを変えたら_文書の_AI_を呼ばずに工程を省く(docs_repo: Path) -> None:
+    class OnlyDocs(Writes):
+        def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+            assert step["prompt"] == "build.md"
+            self.calls.append("build")
+            (worktree / "docs/app/memo.md").write_text("# 覚え書き\n")
+            return Answer(self.summary, "題", Spend())
+
+    outside = OnlyDocs(docs_repo)
+    data = drive(docs_repo, outside)
+    assert data["status"] == "done", data["reason"]
+    assert data["docs"] == "文書だけの変更" and "docs" not in outside.calls
+    assert [t["skipped"] for t in data["times"] if t["step"] == "docs"] == [True]

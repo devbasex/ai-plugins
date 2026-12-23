@@ -326,14 +326,18 @@ def main(argv: list[str]) -> int:
         record.stop_dbos()  # 記録の DB を閉じる（走っている実行が記録を終えるのを待つ）
 
 
-def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[tuple[bool, Optional[str]]]:
-    """引数の組み合わせを確かめ、承認の回答（承認か・却下の理由）を返す。回答が無ければ None。"""
+def _check_target(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """流す対象（Issue の番号・`--release`・`--fix`）と、対象に付ける引数の組み合わせを確かめる。"""
     if args.fix is not None and args.body_file is None:
         parser.error("--fix には PR の本文（経緯）のファイルを --body-file で渡す")
     if not args.issues and args.release is None and args.fix is None:
         parser.error("Issue の番号か --release か --fix を渡す")
     if args.commit is not None and args.release is None:
         parser.error("--commit は --release と一緒に渡す")
+
+
+def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[tuple[bool, Optional[str]]]:
+    """回答の引数の組み合わせを確かめ、承認の回答（承認か・却下の理由）を返す。回答が無ければ None。"""
     answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
     if answer is not None and not args.issues and not (args.approve and args.release is not None):
         parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
@@ -365,6 +369,7 @@ def _main_body(argv: list[str]) -> int:
     aside = _aside(parser, args)
     if aside is not None:
         return aside
+    _check_target(parser, args)
     answer = _answer_of(parser, args)
     main_dir = places.main_dir(Path.cwd())
     # 分離して動かす（--detach）か、その tmux の中で止めた Issue を外してログインを確かめる（--detached）

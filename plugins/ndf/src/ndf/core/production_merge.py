@@ -40,8 +40,6 @@ GATES = (STOP, DEFER, STALE)
 
 # 承認が要る値（`ndf ci merge` の扱い。`UNKNOWN` は工程の PR かを見分けられないので求めない。#5133 の決定 5）
 _NEEDS_APPROVAL = frozenset({Verdict.AUTOMATIC, Verdict.UNSET})
-# 本番へ反映され得る値（承認資料の行と証跡の値。`UNKNOWN` を含む）
-_REACHES = frozenset({Verdict.AUTOMATIC, Verdict.UNSET, Verdict.UNKNOWN})
 
 
 def on_channel(row: object, channel: str) -> bool:
@@ -95,8 +93,3 @@ def judge(section: object, base: str) -> Verdict:
 def needs_approval(v: Verdict, outside: bool = False) -> bool:
     """`ndf ci merge` がマージの前に承認の証跡を求めるか。`outside` は工程の PR と決まらなかったこと（呼ぶ側が決める）。"""
     return v in _NEEDS_APPROVAL and not outside
-
-
-def reaches_production(v: Verdict) -> bool:
-    """承認資料の行と証跡の「本番へ反映されるか」の値。"""
-    return v in _REACHES

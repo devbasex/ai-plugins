@@ -1,11 +1,10 @@
-"""Markdown のコードブロック・見出し・表とコードのコメントを扱うアダプター。
+"""Markdown のコードブロック・見出し・表を扱うアダプター。
 
-Markdown の解析は markdown-it-py、コードの字句は pygments だけが行う。正規表現で ``` の囲みや `#` を数えない。
+Markdown の解析は markdown-it-py だけが行う。正規表現で ``` の囲みや `#` を数えない。
 
 - `code_lines` はコードブロック（囲みとインデント）の中の行かどうかを返す。引用や箇条の中のコードも含む
 - `atx_headings` は文書の最上位の ATX の見出し（`## 題`）を返す。コードブロックと引用の中の `#` は見出しにしない
 - `gfm_tables` は文書の最上位の GFM の表を、見出しの欄と行ごとの欄の文で返す
-- `mask_comments` はコードの行のコメントを同じ幅の空白に置き換える
 """
 
 from __future__ import annotations
@@ -15,12 +14,6 @@ from typing import NamedTuple
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
-from pygments.lexers import get_lexer_for_filename
-from pygments.token import Comment
-
-
-# コメントを空白にする拡張子（字句解析器は pygments が拡張子から選ぶ）
-COMMENT_SUFFIXES = (".py", ".sh", ".js", ".ts")
 
 
 class Heading(NamedTuple):
@@ -115,30 +108,3 @@ def _rows_to_close(tokens: tuple[Token, ...], start: int) -> list[TableRow]:
         elif token.type == "inline" and rows:
             rows[-1] = rows[-1]._replace(cells=(*rows[-1].cells, token.content))
     return rows
-
-
-def mask_comments(lines: list[str], suffix: str) -> list[str]:
-    """コードの行のコメントを同じ幅の空白に置き換える。
-
-    戻り値の行の数と各行の長さは入力と同じ。pygments の `Comment` の字だけが空白になり、文字列の中の `#` は
-    残る。`COMMENT_SUFFIXES` に無い拡張子は入力をそのまま返す。
-    """
-    if suffix not in COMMENT_SUFFIXES:
-        return list(lines)
-    text = "\n".join(lines)
-    lexer = get_lexer_for_filename(f"code{suffix}", stripnl=False, ensurenl=False)
-    chars = list(text)
-    # 行末のコメントを改行までと読む字句解析器があるため、末尾に改行を足して読む（位置は変わらない）
-    for start, kind, value in lexer.get_tokens_unprocessed(text + "\n"):
-        if kind not in Comment:
-            continue
-        for i in range(start, min(start + len(value), len(chars))):
-            if chars[i] != "\n":
-                chars[i] = " "
-    masked = "".join(chars)
-    out: list[str] = []
-    pos = 0
-    for line in lines:
-        out.append(masked[pos : pos + len(line)])
-        pos += len(line) + 1
-    return out

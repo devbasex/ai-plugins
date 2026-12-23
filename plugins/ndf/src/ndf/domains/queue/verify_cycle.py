@@ -276,21 +276,27 @@ def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[
         history.note_end(entry, KIND, f"#{run['issue']}", error, history.child_usage(ended))
         moved = moved or ended is None or ended["state"] != verify_steps.WAITING or bool(ended["results"])
         if ended is None:  # 結果を出さずに落ちた。記録から続きを流し直す
-            run = {**run, "state": QUEUED, "tries": run["tries"] + 1}
-            if run["tries"] < TRIES:
-                kept.append(run)
+            if run["tries"] + 1 < TRIES:
+                kept.append({**run, "state": QUEUED, "tries": run["tries"] + 1})
             continue
-        filed.note_filed(entry, [row.get("filed") for row in ended["results"]])  # 前のバージョンの結果の行は起票を持たない
-        copied = _copy_moved(world, main, run, ended["results"])
-        filed.note_filed(entry, [row.get("filed") for row in copied])
-        _mark_met(entry, {(row["issue"], row["text"]) for row in copied if row["checked"]})  # 写して済んだ行を、この周に起票し直さない
-        for row in [*ended["results"], *copied]:  # 写した行も、`verify.retry` の秒が過ぎるまで集め直さない
-            if row["result"] in (verify_results.UNVERIFIED, verify_results.FAILED):
-                got["tried"][verify_plan.line_key(row)] = _cycle_time().isoformat(timespec="seconds")
+        _take_results(world, main, entry, got, run, ended["results"])
         if ended["state"] == verify_steps.WAITING:
             kept.append({**run, "state": WAITING, "retry_at": ended["retry_at"]})
     got["runs"] = kept
     return moved
+
+
+def _take_results(
+    world: World, main: str, entry: dict[str, Any], got: dict[str, Any], run: Mapping[str, Any], results: Sequence[Mapping[str, Any]]
+) -> None:
+    """`ndf verify` の行の結果 `results` を計画へ写す（起票したもの・移った先の行の結果・集め直すのを待つ行）。"""
+    filed.note_filed(entry, [row.get("filed") for row in results])  # 前のバージョンの結果の行は起票を持たない
+    copied = _copy_moved(world, main, run, results)
+    filed.note_filed(entry, [row.get("filed") for row in copied])
+    _mark_met(entry, {(row["issue"], row["text"]) for row in copied if row["checked"]})  # 写して済んだ行を、この周に起票し直さない
+    for row in [*results, *copied]:  # 写した行も、`verify.retry` の秒が過ぎるまで集め直さない
+        if row["result"] in (verify_results.UNVERIFIED, verify_results.FAILED):
+            got["tried"][verify_plan.line_key(row)] = _cycle_time().isoformat(timespec="seconds")
 
 
 def _moved_rows(rows: Sequence[dict[str, Any]], by_text: Mapping[str, Mapping[str, Any]], current: set[str]) -> list[dict[str, Any]]:

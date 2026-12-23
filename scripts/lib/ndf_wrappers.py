@@ -43,7 +43,7 @@ GROUPS = {
     "versions": ["semver"],
     "bump": ["bumpversion"],
     "pathmatch": ["pathspec"],
-    "textparse": ["unidiff", "pygments"],
+    "textparse": ["unidiff"],
     "yamlio": ["ruamel.yaml"],
     "waits": ["tenacity"],
     "notify": ["slack_sdk", "dotenv", "httpx"],
