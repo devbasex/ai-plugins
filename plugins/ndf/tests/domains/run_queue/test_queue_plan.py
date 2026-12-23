@@ -68,6 +68,8 @@ class Fake:
         self.share_release_ask = self.release_asked_by = lambda main: None  # MINOR・MAJOR を人に問うている、ほかのマシンの名前（#6874）
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
         self.waiting: dict[int, dict[str, Any]] = {}  # 条件待ちのラベルの付いた Issue の本文の更新時刻と本文（#6154）
+        self.queued_rows = lambda main, numbers: []  # 始める直前の本文に条件が無い（`test_queue_unready_starts` が確かめる。#7093）
+        self.tick_human = lambda main, number, texts: self.calls.append(("tick_human", number, tuple(texts)))
         self.closed_refs: set[tuple[Optional[str], int]] = set()  # 着手の条件で名指しした Issue のうち閉じたもの
         self.counts: dict[str, int] = {}  # 着手の条件の検索の件数
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）

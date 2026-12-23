@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional, Sequence
 
 import pytest
 
 from ndf.adapters.github_limits import GitHubError
-from ndf.domains.run import flow, record, split, steps
+from ndf.domains.run import flow, issues, record, split, start_conditions, steps
 from ndf.domains.run.outside import Answer
 
 from .conftest import git
@@ -100,6 +101,21 @@ def test_見積もりが目安を超えれば_残りを順に起票して_after_
     assert "目安は 25 件" in outside.sized[0]  # 既定の目安を AI に伝える
     build = outside.prompts[0]
     assert "最初の範囲" in build and "unmet に書かない" in build and "フィーチャートグル" in build
+
+
+def test_分割が着手の条件を足す_Issue_には_キューにあっても始まらないよう_本文より先に条件待ちのラベルを付ける() -> None:
+    """分割は `wait_on` だけで条件を足す（上のテスト）。その `wait_on` が、本文だけの書かれた間を作らない（#7093）。"""
+    writes: list[tuple[str, str, Any]] = []
+    hub = SimpleNamespace(
+        repo="o/r",
+        issue_body=lambda _number: SimpleNamespace(body="残り"),
+        rest=lambda method, path, payload: writes.append((method, path, payload)),
+    )
+    issues.GitHubIssues.of(hub).wait_on(100, ["after: #7"])  # type: ignore[arg-type]
+    assert writes == [
+        ("POST", "/repos/o/r/issues/100/labels", {"labels": [start_conditions.LABEL]}),
+        ("PATCH", "/repos/o/r/issues/100", {"body": "残り\n\n## 着手の条件\n\n- after: #7\n"}),
+    ]
 
 
 def test_振る舞いを変えない機械的な変更は_AI_が分け方を返しても_目安を超えたまま分けない(repo: Path) -> None:

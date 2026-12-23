@@ -132,13 +132,14 @@ def reschedule(
 
 
 def _write(gh: Any, n: int, d: ad.Diff, done: ad.Diff) -> None:
-    """GitHub へ書き込む。書けた分を `done` に足していき、途中で失敗したら書けた分までを残して失敗を投げる。"""
-    if d.patch:
-        issues_gh.patch_issue(gh, n, d.patch)
-        done.patch = d.patch
+    """GitHub へ書き込む。書けた分を `done` に足していき、途中で失敗したら書けた分までを残して失敗を投げる。
+    ラベルを先に足す。条件を足した本文だけが残り、条件待ちのラベルの無い Issue にしないためである（#7093）。"""
     if d.add:
         issues_gh.add_labels(gh, n, d.add)
         done.add = d.add
+    if d.patch:
+        issues_gh.patch_issue(gh, n, d.patch)
+        done.patch = d.patch
     for lb in d.remove:
         issues_gh.remove_label(gh, n, lb)
         done.remove.append(lb)

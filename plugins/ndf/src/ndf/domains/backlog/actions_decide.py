@@ -22,6 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from ndf.core import issue_body
 from ndf.domains.backlog import model
 
 VERDICTS = ("そのまま", "追記が要る", "書き直しが要る", "閉じてよい", "やらない", "重複", "ルートコーズ", "要判断")
@@ -161,16 +162,24 @@ def changed_since_plan(act: dict[str, Any], cur: dict[str, Any], rec: Optional[d
     return cur["updated_at"] != act["updated_at"] and now != act["digest"] and not own
 
 
+def _waiting_label(before: str, after: str) -> list[str]:
+    """本文を `before` から `after` へ変えると、着手を待たせる条件が増えるなら、条件待ちのラベル。"""
+    known = issue_body.blocking_start(before)
+    return [issue_body.WAITING_LABEL] if any(text not in known for text in issue_body.blocking_start(after)) else []
+
+
 def diff(cur: dict[str, Any], ch: dict[str, Any]) -> Diff:
-    """今の課題と比べて、書き込みが要る (PATCH の中身, 足すラベル, 外すラベル)。"""
+    """今の Issue と比べて、必要な書き込み (PATCH の中身, 足すラベル, 外すラベル)。本文に、着手を待たせる条件を足すなら、キューに
+    ある Issue も始まらないよう、条件待ちのラベルも足す（#7093）。"""
     patch = {k: ch[k] for k in ("title", "body") if k in ch and ch[k] != cur[k]}
     if "state" in ch and ch["state"] != cur["state"]:
         patch["state"] = ch["state"]
         if "state_reason" in ch:
             patch["state_reason"] = ch["state_reason"]
     have = set(cur["labels"])
-    add = [lb for lb in (ch["add_labels"] if "add_labels" in ch else []) if lb not in have]
-    remove = [lb for lb in (ch["remove_labels"] if "remove_labels" in ch else []) if lb in have]
+    waits = _waiting_label(cur["body"], patch["body"]) if "body" in patch else []
+    add = [lb for lb in dict.fromkeys([*(ch["add_labels"] if "add_labels" in ch else []), *waits]) if lb not in have]
+    remove = [lb for lb in (ch["remove_labels"] if "remove_labels" in ch else []) if lb in have and lb not in waits]
     return Diff(patch, add, remove)
 
 

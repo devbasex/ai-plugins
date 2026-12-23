@@ -22,6 +22,7 @@ from typing import NamedTuple, Optional, Protocol
 
 from filelock import FileLock, Timeout
 
+from ndf import identity
 from ndf.adapters.git import Git
 from ndf.adapters.github import BODY_FIELDS, GitHub, client
 from ndf.adapters.redmine import Kind, RedmineError
@@ -180,6 +181,36 @@ def rewrite(
         return _rewrite_locked(store, issue, change, verify, retries)
     finally:
         lock.release()
+
+
+# --- 本文の章と `## 着手の条件` の行（条件の種類ごとの読み方は `ndf.domains.run.start_conditions`）---
+
+START_HEADING = "## 着手の条件"
+# 条件待ちの目印のラベル
+WAITING_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
+# 条件の 1 行（1 つ目の組は行頭のチェック、2 つ目は文）
+CONDITION_ROW = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
+# マージ後の確かめの行。揃うと流さずに閉じるので、着手を待たせない
+_CONFIRM = "check:"
+
+
+def section_pattern(heading: str) -> re.Pattern[str]:
+    """本文の見出し `heading` の章（次の `## ` の見出しまで）に当たる形。GitHub の画面で書き換えた本文の改行（`\\r\\n`）でも当たる。
+    当たらないと、章を書くたびに同じ見出しを末尾に足してしまう（#6437）。"""
+    return re.compile(rf"^{re.escape(heading)}[ \t]*\r?\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def section_text(body: Optional[str], heading: str) -> Optional[str]:
+    """本文の見出し `heading` の章の中身（次の `## ` の見出しまで。改行は `\\n` にそろえる）。見出しが無ければ None。"""
+    found = section_pattern(heading).search(body) if body else None
+    return None if found is None else found[1].replace("\r\n", "\n").strip()
+
+
+def blocking_start(body: Optional[str]) -> list[str]:
+    """本文の `## 着手の条件` の、着手を待たせる（`check:` でない）行のうち、行頭のチェックの無い行の文（#7093）。"""
+    section = section_text(body, START_HEADING)
+    rows = [] if section is None else [CONDITION_ROW.match(line) for line in section.splitlines()]
+    return [r[2] for r in rows if r is not None and r[1] not in ("x", "X") and not r[2].startswith(_CONFIRM)]
 
 
 # --- Redmine の本文の NDF のまとまり（#5418）。HTTP も Redmine も読まない純粋な関数 ---

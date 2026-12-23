@@ -423,6 +423,10 @@ class World(
         rows = self._issues(main).waiting_rows()
         return [{**{k: r[k] for k in ("number", "updated_at", "body")}, "running": start_waits.running_of(r)} for r in rows if is_issue(r)]
 
+    def queued_rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
+        """これから始める Issue の番号と本文（`waiting_rows` と同じ形。更新時刻は持たない。#7093）。"""
+        return [{"number": n, "updated_at": None, "body": row["body"]} for n, row in self._issues(main).rows_of(numbers).items()]
+
     def condition_states(
         self, main: str, refs: Sequence[start_waits.Ref], queries: Sequence[str]
     ) -> tuple[dict[start_waits.Ref, bool], dict[str, int]]:
@@ -480,6 +484,13 @@ class World(
             raise ValueError(f"#{number} の本文の着手の条件に、チェックの付いていない「{condition}」の行が無い")
         heading = start_conditions.HEADING
         issues.put_in_body(number, heading, f"{heading}\n\n{start_conditions.section_text(changed, heading)}\n")
+
+    def tick_human(self, main: str, number: int, texts: Sequence[str]) -> None:
+        """本文の `## 進行` で済んだ `human:` の行 `texts` に、行頭のチェックを付ける（#7093）。"""
+        issues = self._issues(main)
+        section = start_conditions.tick_human(issues.body(number), texts, start_waits.TICKED)
+        if section is not None:
+            issues.put_in_body(number, start_conditions.HEADING, section)
 
     def unlabel_waiting(self, main: str, number: int) -> None:
         """条件が揃った Issue から、ラベル `ndf: waiting` を外す。"""
@@ -547,8 +558,8 @@ class World(
         return before
 
     def wait_added(self, main: str, number: int) -> dict[str, Any]:
-        """流している間に着手の条件が足されて止まった Issue `number` に、本文を変えずに条件待ちのラベルを付け、
-        条件待ちの一覧の行（番号・本文の更新時刻・本文）を返す（#6617）。更新時刻は持たせず、次の周が本文を読み直す。"""
+        """流している間（#6617）かキューにある間（#7093）に着手の条件が足された Issue `number` に、本文を変えずに条件待ちのラベルを付け、
+        条件待ちの一覧の行（番号・本文の更新時刻・本文）を返す。更新時刻は持たせず、次の周が本文を読み直す。"""
         issues = self._issues(main)
         issues.add_label(number, start_conditions.LABEL)
         return {"number": number, "updated_at": None, "body": issues.body(number)}

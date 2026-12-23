@@ -22,17 +22,18 @@ from __future__ import annotations
 
 import operator
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any, Optional, Protocol
 
-from ndf import identity
+from ndf.core import issue_body
+from ndf.core.issue_body import section_text
 from ndf.domains.run import design_gate, human_guide
 
-HEADING = "## 着手の条件"
+HEADING = issue_body.START_HEADING
 # `ndf verify` が確かめの結果（日時・環境・見たもの）を書く見出し（#6386）
 RESULTS_HEADING = "## 確かめの結果"
 # 条件待ちの目印のラベル。`ndf run` と人が付け、条件が揃ったら `ndf supervisor` が外す
-LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
+LABEL = issue_body.WAITING_LABEL
 # 条件の種類: 名指しした Issue が閉じた・検索の件数が達した・人の作業が済んだ・人が決めた・AI が環境で確かめた
 AFTER, COUNT, HUMAN, DECIDE, CHECK = "after", "count", "human", "decide", "check"
 # 件数の比べ方
@@ -47,7 +48,6 @@ COMPARE: dict[str, Callable[[int, int], bool]] = {
 ENVIRONMENTS_KEY = "verify.environments"
 # 検索の範囲をすでに絞っている修飾子。どれも無ければこのリポジトリに絞る
 _SCOPED = re.compile(r"(?:^|\s)(?:repo|org|user):")
-_LINE = re.compile(r"^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*\S)\s*$")
 _KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}|{DECIDE}|{CHECK}):\s*(.*)$")
 _ENV = re.compile(r"^([\w.-]+):\s*(\S.*)$")
 # 同じ趣旨の行を見分けるときに除く文字（空白と句読点）
@@ -57,18 +57,6 @@ _REF = re.compile(rf"^{_ISSUE}$")
 # `after:` の行の頭の Issue（後ろに文が続いてもよい。#6670）
 _AFTER_HEAD = re.compile(rf"^{AFTER}:\s*{_ISSUE}(?!\d)")
 _COUNT = re.compile(rf"^`([^`]+)`\s*({'|'.join(re.escape(op) for op in sorted(COMPARE, key=len, reverse=True))})\s*(\d+)$")
-
-
-def _section_pattern(heading: str) -> re.Pattern[str]:
-    """本文の見出し `heading` の章（次の `## ` の見出しまで）に当たる形。GitHub の画面で書き換えた本文の改行（`\\r\\n`）でも当たる。
-    当たらないと、章を書くたびに同じ見出しを末尾に足してしまう（#6437）。"""
-    return re.compile(rf"^{re.escape(heading)}[ \t]*\r?\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
-
-
-def section_text(body: Optional[str], heading: str) -> Optional[str]:
-    """本文の見出し `heading` の章の中身（次の `## ` の見出しまで。改行は `\\n` にそろえる）。見出しが無ければ None。"""
-    found = _section_pattern(heading).search(body) if body else None
-    return None if found is None else found[1].replace("\r\n", "\n").strip()
 
 
 def conditions_text(body: Optional[str]) -> Optional[str]:
@@ -107,7 +95,7 @@ def condition_of(line: str) -> Optional[dict[str, Any]]:
     （同じリポジトリなら None）と `number`、`count` は `query`・`op`・`threshold`、`check` は `environment`（環境の名前）と
     `what`（確かめること）を足す。環境の名前の無い `check:` は形の読めない行として `human` にする。
     設計の承認（`design_gate`）は、古い形の行も `decide: 設計の承認: <PR>` の文で読み、`design`（設計の PR）を足す（#6490）。"""
-    found = _LINE.match(line)
+    found = issue_body.CONDITION_ROW.match(line)
     if found is None:
         return None
     text, checked = found[2], found[1] in ("x", "X")
@@ -212,7 +200,7 @@ def rendered(item: str) -> str:
 
 def put_section(body: str, section: str, heading: str = HEADING) -> str:
     """本文 `body` の見出し `heading`（既定は `## 着手の条件`）の章を `section` に置き換える。無ければ末尾に足す。"""
-    found = _section_pattern(heading).search(body)
+    found = issue_body.section_pattern(heading).search(body)
     if found is None:
         return f"{body.rstrip()}\n\n{section}" if body.strip() else section
     tail = body[found.end() :]
@@ -237,7 +225,7 @@ def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
 
 def drop_section(body: str, heading: str) -> str:
     """本文 `body` から見出し `heading` の章を消す。無ければそのまま。"""
-    found = _section_pattern(heading).search(body)
+    found = issue_body.section_pattern(heading).search(body)
     return body if found is None else (body[: found.start()] + body[found.end() :]).rstrip() + "\n"
 
 
@@ -245,7 +233,7 @@ def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (H
     """本文の `## 着手の条件` の、種類が `kinds`（既定は人の回答で済む `human:`・`decide:`）で文が `text` の行（`human: ` を省いてもよい）の
     先頭を `- [x]` にし、末尾に `note` を足した本文。行が無ければ None。チェック済みの行は変えない（同じ回答を 2 回記録しても 1 回と同じ）。
     AI の確かめ（`ndf verify`）は `kinds` を `check:` だけにし、人にしかできない行にチェックを付けない（#6386）。"""
-    found = _section_pattern(HEADING).search(body)
+    found = issue_body.section_pattern(HEADING).search(body)
     if found is None:
         return None
     wanted = {same_text(text), f"{HUMAN}: {' '.join(text.split())}"}
@@ -260,10 +248,24 @@ def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (H
     return None
 
 
+def tick_human(body: str, texts: Collection[str], note: str) -> Optional[str]:
+    """本文の `## 着手の条件` の、文が `texts` のどれかと同じ `human:` の行にチェックと `note` を付けた章。付ける行が無ければ None（#7093）。"""
+    section = conditions_text(body)
+    if section is None:
+        return None
+    lines = section.split("\n")
+    rows = [condition_of(line) for line in lines]
+    ticked = [
+        f"- [x] {c['text']}（{note}）" if c is not None and c["kind"] == HUMAN and not c["checked"] and c["text"] in texts else line
+        for line, c in zip(lines, rows, strict=True)
+    ]
+    return None if ticked == lines else f"{HEADING}\n\n" + "\n".join(ticked) + "\n"
+
+
 def human_to_check(body: str, text: str, environment: str) -> Optional[str]:
     """本文の `## 着手の条件` の、チェックの付いていない `human:` の行 `text` を `check: <environment>: <すること>` にした本文。
     行が無ければ None。レフェリーが、AI が環境で確かめられる人の作業を確かめに直す（#6488）。"""
-    found = _section_pattern(HEADING).search(body)
+    found = issue_body.section_pattern(HEADING).search(body)
     if found is None:
         return None
     lines = found[1].split("\n")

@@ -66,6 +66,7 @@ from ndf.domains.queue import (
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.queue.observe import (
     guard_repo,
+    hold_unready,
     look_repo,
     observe_repo,
     read_facts,
@@ -545,6 +546,7 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
 @durable.step
 def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
     """これから起動するもの（リポジトリ・Issue の番号・種類）。判断の間に本文やラベルが変わった Issue を流さないよう、範囲を読み直して選ぶ（#6000）。
+    本文の着手の条件が揃っていない Issue は始めずに条件待ちへ戻し、空いた分で次の Issue を選び直す（#7093）。計画の条件待ちの行は、次の周がラベルから読む。
     判断の間に渡したスロットと、新しく求められたスロットも数えるよう、スロットの状態を読み直す（#7000）。"""
     state = copy.deepcopy(dict(state))
     _ctx["world"].fresh_issues()  # 判断の間に変わった Issue を流さない（差分だけを読む）
@@ -552,7 +554,12 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
         read_slots(_ctx["world"], main, entry)
         if entry["queue"]:
             read_scope(_ctx["world"], main, entry)
-    return plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
+    while True:
+        out = plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
+        begun = {main: [n for m, n, kind in out if m == main and kind == START] for main in state["repos"]}
+        held = [hold_unready(_ctx["world"], main, state["repos"][main], numbers) for main, numbers in begun.items() if numbers]
+        if not any(held):
+            return out
 
 
 @durable.step

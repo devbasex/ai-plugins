@@ -9,6 +9,9 @@
 - `decide` も本文だけで決まる。行頭のチェックで揃う。人へは `ndf ask` の質問で聞き、回答でチェックを付ける（`queue.decisions`。#6437）
 - `check` も本文だけで決まる。AI が環境で確かめて付けた行頭のチェックで揃う（`queue.verify_results`。#6386）
 
+ラベルが外れてキューにある間に本文へ条件が足されることがあるので、キューから始める直前にも本文を読み、揃っていなければ始めずに
+ラベルを付けて条件待ちへ戻す（`queued_waits`・`observe.hold_unready`。#7093）。`## 進行` で済んだ `human` の行には、揃ったときにチェックを付ける。
+
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし `check:` の行を持つ Issue と、バージョンごとの確認のまとめ（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
@@ -20,10 +23,21 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
+from ndf.core.issue_body import blocking_start
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
 from ndf.domains.run import leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
-from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, DECIDE, HEADING, HUMAN, LABEL, reached, read_conditions
+from ndf.domains.run.start_conditions import (
+    AFTER,
+    CHECK,
+    COUNT,
+    DECIDE,
+    HEADING,
+    HUMAN,
+    LABEL,
+    reached,
+    read_conditions,
+)
 
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
@@ -31,6 +45,8 @@ COUNT_EVERY = "queue.count"
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
 # マージ後の確かめが済んだ Issue を閉じる理由（#6386）
 VERIFIED = "マージ後の確かめが済んだ"
+# `## 進行` に結果が書かれて済んだ `human:` の行に、チェックと一緒に足す文（#7093）
+TICKED = "本文の `## 進行` で済んだ"
 # 人の作業が済んだことの書き方（`--status` と知らせに添える）
 HUMAN_DONE = "済んだら、その行の先頭を `- [x]` にするか、本文の `## 進行` に結果を書く"
 
@@ -45,6 +61,22 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
         old = before.get(row["number"])
         out.append(dict(old) if old is not None and old["updated_at"] == row["updated_at"] else _wait_row(row, old))
     return out
+
+
+def queued_waits(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """これから始めるキューの Issue `rows`（番号・`updated_at`・本文）のうち、着手を待たせる行が残るものの、条件待ちの行（#7093）。
+    `after`・`count` は、まだ読んでいないので揃っていないとする。"""
+    return refreshed_waits([r for r in rows if blocking_start(r["body"])], [])
+
+
+def blocks_start(row: Mapping[str, Any]) -> bool:
+    """着手を待たせる条件が、まだ揃っていないか。`check` はマージ後の確かめで、揃うと流さずに閉じるので待たせない。"""
+    return any(c["kind"] != CHECK for c in unmet_of(row))
+
+
+def unticked_human(row: Mapping[str, Any]) -> list[str]:
+    """`## 進行` に結果が書かれて済んだ、行頭のチェックの無い `human:` の行の文。"""
+    return [c["text"] for c in row["awaiting"] if c["kind"] == HUMAN and c["met"] and not c["checked"]]
 
 
 def running_of(row: Mapping[str, Any]) -> bool:
