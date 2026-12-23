@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+import pytest
+
 from ndf.domains.run import flow, split, steps
 from ndf.domains.run.outside import Answer
 
@@ -63,9 +65,18 @@ def _limit(repo: Path, files: int) -> None:
     (repo / ".ndf/settings.json").write_text(json.dumps({"version": 1, "run": {"split_files": files}}), encoding="utf-8")
 
 
-def _answer(files: list[str], rest: int = 0, keep: Optional[str] = None) -> dict[str, Any]:
-    parts = [{"title": f"残り {n}", "body": f"## 期待する結果\n\n- [ ] 残り {n}"} for n in range(1, rest + 1)]
-    return {"files": files, "scope": "最初の範囲" if rest else None, "rest": parts, "keep": keep}
+def _answer(
+    files: list[str], rest: int = 0, keep: Optional[str] = None, why: Optional[str] = "レビューの負担が減る", mechanical: bool = False
+) -> dict[str, Any]:
+    """分ける工程の回答。`rest` 件の残りは、どれもすぐ前の範囲に依存する（1 列にしか流せない）。"""
+    parts = [
+        {"title": f"残り {n}", "body": f"## 期待する結果\n\n- [ ] 残り {n}", "files": [f"src/part{n}.py"], "needs": [n]}
+        for n in range(1, rest + 1)
+    ]
+    scope = "最初の範囲" if rest else None
+    return {
+        "files": files, "mechanical": mechanical, "scope": scope, "scope_files": ["src/first.py"], "rest": parts, "why": why, "keep": keep,
+    }  # fmt: skip
 
 
 def _code(count: int) -> list[str]:
@@ -84,6 +95,52 @@ def test_見積もりが目安を超えれば_残りを順に起票して_after_
     assert "目安は 25 件" in outside.sized[0]  # 既定の目安を AI に伝える
     build = outside.prompts[0]
     assert "最初の範囲" in build and "unmet に書かない" in build and "フィーチャートグル" in build
+
+
+def test_振る舞いを変えない機械的な変更は_AI_が分け方を返しても_目安を超えたまま分けない(repo: Path) -> None:
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(340), rest=17, mechanical=True)
+    data = drive(repo, outside)
+    assert (data["status"], outside.filed.filed, outside.notes) == ("done", [], [])
+    assert data["split"]["files"] == 340 and "機械的な変更" in data["split"]["reason"]
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["順に依存する", "どれも同じファイルを変える"])
+def test_1_列にしか流せない分け方は_分ける理由が無ければ_1_つの_PR_にする(repo: Path, shared: bool) -> None:
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(26), rest=2, why=None)
+    if shared:
+        outside.split_answer["scope_files"] = ["words.json"]
+        for part in outside.split_answer["rest"]:
+            part.update(files=["words.json"], needs=[])
+    data = drive(repo, outside)
+    assert (data["status"], outside.filed.filed) == ("done", [])
+    assert "1 列にしか流せず" in data["split"]["reason"]
+
+
+def test_並べて流せる_Issue_は_先の_Issue_を待たせずに分ける(repo: Path) -> None:
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(26), rest=3, why=None)
+    first, second, third = outside.split_answer["rest"]
+    first["needs"] = []
+    second.update(needs=[], files=["src/first.py", "docs/a.md"])  # この Issue と同じファイルを変える
+    third.update(needs=[2], files=["docs/a.md"])  # 文書の重なりでは待たない
+    data = drive(repo, outside)
+    assert len(data["split"]["parts"]) == 3
+    assert outside.filed.waits == {101: ["after: #7"], 102: ["after: #100"]}
+
+
+def test_待ちの見込みを_AI_に渡し_分けた理由を_Issue_に書く(repo: Path) -> None:
+    (repo / ".ndf/run").mkdir()
+    for number, minutes in ((3, 8), (4, 10), (5, 30)):
+        merged = {"step": "merge", "start": "2026-12-14T00:00:00+00:00", "end": f"2026-12-14T00:{minutes:02}:00+00:00", "ok": True}
+        (repo / f".ndf/run/{number}.json").write_text(json.dumps({"issue": number, "status": "done", "times": [merged]}))
+    outside = Splits(repo)
+    outside.split_answer = _answer(_code(26), rest=2)
+    data = drive(repo, outside)
+    assert "1 件あたり 10.0 分" in outside.sized[0]  # 過去の Issue の中央値
+    assert outside.notes == [(7, split.REASON_HEADING, data["split"]["reason"])]
+    assert "レビューの負担が減る" in data["split"]["reason"] and "10.0 分 × 3 件 = 30.0 分" in data["split"]["reason"]
 
 
 def test_目安に収まる見積もりは分けない(repo: Path) -> None:
@@ -110,10 +167,10 @@ def test_生成物と文書は数えない(repo: Path) -> None:
 
 def test_分けると意味を失う変更は_理由を記録して分けない(repo: Path) -> None:
     outside = Splits(repo)
-    outside.split_answer = _answer(_code(80), keep="関数名の一括の改名で、分けると途中のバージョンが通らない")
+    outside.split_answer = _answer(_code(80), keep="呼び出しの約束を一度に変えるので、分けると途中のバージョンが通らない")
     data = drive(repo, outside)
     assert (data["status"], outside.filed.filed) == ("done", [])
-    assert data["split"]["reason"] == "分けない: 関数名の一括の改名で、分けると途中のバージョンが通らない"
+    assert data["split"]["reason"] == "分けない: 呼び出しの約束を一度に変えるので、分けると途中のバージョンが通らない"
 
 
 def test_実装の後に目安を大きく超えたら_PR_の前に見直し_分けたら範囲を絞りに実装へ戻る(repo: Path) -> None:

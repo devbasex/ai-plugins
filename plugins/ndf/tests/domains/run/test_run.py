@@ -46,7 +46,9 @@ class Fake(Outside):
         self.picks: list[str] = []  # 初期開発の見分けの工程で選ぶ値。尽きたら skip（#6873）
         self.triaged: list[str] = []  # 見分けの工程へ渡した指示
         self.sized: list[str] = []  # 分ける工程へ渡した指示（#6981）
-        self.split_answer: dict = {"files": ["a.txt"], "scope": None, "rest": [], "keep": None}  # 分ける工程の回答
+        self.split_answer: dict = {  # 分ける工程の回答
+            "files": ["a.txt"], "mechanical": False, "scope": None, "scope_files": [], "rest": [], "why": None, "keep": None,
+        }  # fmt: skip
         self.waited: list[tuple[int, list[str]]] = []  # 本文の着手の条件に書いた Issue と残り（#6154）
         self.settled = False  # 本文の着手の条件が揃った後か（条件待ちのラベルが外れた）
         self.updated: list[tuple[int, str, str]] = []  # 出した PR へ書き直した題と本文（#6236）
