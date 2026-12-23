@@ -54,6 +54,8 @@ claude
 
 MCP サーバーへ値が届くのは、ランタイムを起動したシェルの環境変数だけです。ランタイムも MCP サーバーも `.env` を読みません。`.env` を書き換えたら、読み込み直してから起動し直してください。
 
+`.mcp.json` の `env` に書いた `${...}` は Codex では展開されず、Codex は環境変数も MCP サーバーへ引き継ぎません。そのため同梱の `redash` は `env` を書かず、`env_vars` で `REDASH_URL` と `REDASH_API_KEY` の名前だけを指定しています。Claude Code は起動したシェルの環境変数をそのまま引き継ぎます。
+
 ## 使い方
 
 ### 基本（1環境）
@@ -79,6 +81,17 @@ MCP サーバーへ値が届くのは、ランタイムを起動したシェル�
 # 不要になったら削除
 /redash remove dev
 ```
+
+Codex はプロジェクトの `.mcp.json` を読まないので、`/redash add` だけでは追加した環境を使えません。Codex で `redash` の Skill から `add dev` を実行すると、`~/.codex/config.toml` に書く定義も表示します。次の形の定義を書き、`.env` を読み込んだシェルから Codex を起動し直してください。
+
+```toml
+[mcp_servers.redash-dev]
+command = "sh"
+args = ["-c", 'REDASH_URL="$REDASH_DEV_URL" REDASH_API_KEY="$REDASH_DEV_API_KEY" exec npx -y @suthio/redash-mcp']
+env_vars = ["REDASH_DEV_URL", "REDASH_DEV_API_KEY"]
+```
+
+不要になったら、`remove dev` に加えて `config.toml` の定義も消してください。
 
 ## スラッシュコマンド
 
@@ -152,6 +165,7 @@ plugins/mcp/mcp-redash/
 
 ### suffix 付き MCP が動かない
 
+- Codex では、`~/.codex/config.toml` に定義を書いたか確認（「複数環境」を参照）
 - 対応する環境変数が設定され、起動したシェルへ読み込まれているか `/redash status` で確認（値は表示しない）
 - Redash の URL と API Key が正しいか確認
 

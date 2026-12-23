@@ -60,10 +60,32 @@ function isKiroRuntime() {
   return Boolean(process.env.KIRO_WORKSPACE_ROOT) || normalizedDir.includes(runtimePath);
 }
 
+// Codex は、自分が起動するコマンドに CODEX_THREAD_ID を渡す
 function isCodexRuntime() {
-  const normalizedDir = path.normalize(__dirname);
-  const runtimePath = path.join('mcp', 'codex') + path.sep;
-  return Boolean(process.env.CODEX_WORKSPACE_ROOT) || normalizedDir.includes(runtimePath);
+  return Boolean(process.env.CODEX_THREAD_ID);
+}
+
+// Codex はプロジェクトの .mcp.json を読まず、env の値の中の ${...} も展開しない。
+// env_vars で渡した変数を sh が REDASH_URL・REDASH_API_KEY へ移し替える定義にし、利用者が config.toml に書く
+function codexConfigToml(suffix) {
+  const env = envName(suffix);
+  return [
+    `[mcp_servers.${mcpName(suffix)}]`,
+    'command = "sh"',
+    `args = ["-c", 'REDASH_URL="$${env.url}" REDASH_API_KEY="$${env.key}" exec npx -y ${MCP_PACKAGE}']`,
+    `env_vars = ["${env.url}", "${env.key}"]`,
+  ].join('\n');
+}
+
+function printCodexGuide(suffix) {
+  if (!isCodexRuntime()) {
+    return;
+  }
+  console.log('');
+  console.log('⚠ Codex は .mcp.json を読まないため、このままでは Codex から使えません。');
+  console.log('Codex で使うには、次の定義を ~/.codex/config.toml に書いてください:');
+  console.log('');
+  console.log(codexConfigToml(suffix));
 }
 
 function resolveProjectRoot() {
@@ -101,10 +123,6 @@ function resolveProjectRoot() {
   }
 }
 
-function createMcpJson() {
-  return isCodexRuntime() ? {} : { mcpServers: {} };
-}
-
 function normalizeWritableMcpJson(data) {
   if (Object.prototype.hasOwnProperty.call(data, 'mcpServers')) {
     return data;
@@ -114,8 +132,8 @@ function normalizeWritableMcpJson(data) {
     delete normalized.mcp_servers;
     return normalized;
   }
-  // Claude Code・Kiro は mcpServers の下しか読まないので、ファイルが無いときと同じ形にそろえる
-  if (!isCodexRuntime() && isPlainObject(data)) {
+  // ランタイムは mcpServers の下しか読まないので、ファイルが無いときと同じ形にそろえる
+  if (isPlainObject(data)) {
     return { ...data, mcpServers: {} };
   }
   return data;
@@ -148,8 +166,7 @@ function serverMap(data, create) {
       : null;
   }
 
-  // 一番上の階層をサーバーの表として読むのは Codex の形だけ
-  return isCodexRuntime() ? data : null;
+  return null;
 }
 
 function readMcpJson() {
@@ -231,7 +248,7 @@ function cmdAdd(suffix) {
   }
 
   if (data === null) {
-    data = createMcpJson();
+    data = { mcpServers: {} };
   } else {
     data = normalizeWritableMcpJson(data);
   }
@@ -244,6 +261,7 @@ function cmdAdd(suffix) {
 
   if (servers[name]) {
     console.log(`${name} は既に登録されています。変更はありません。`);
+    printCodexGuide(suffix);
     process.exit(0);
   }
 
@@ -263,6 +281,7 @@ function cmdAdd(suffix) {
   console.log('');
   console.log('プロジェクトの .env に設定し、.env を読み込んだシェルから起動し直してください。');
   console.log('  例: set -a; . ./.env; set +a');
+  printCodexGuide(suffix);
 }
 
 function cmdRemove(suffix) {
@@ -348,6 +367,10 @@ function cmdStatus() {
       console.log(`[${name}] (project)`);
       console.log(`  環境変数: ${env.url}, ${env.key}`);
       printEnvWarnings([env.url, env.key]);
+      if (isCodexRuntime()) {
+        console.log('  ⚠ Codex は .mcp.json を読みません。~/.codex/config.toml に定義が無ければ使えません');
+        console.log(`    書く定義は /redash add ${suffix} で表示します`);
+      }
       console.log('');
     }
     if (names.length === 0) {

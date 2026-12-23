@@ -3,10 +3,7 @@
     "redash": {
       "command": "npx",
       "args": ["-y", "@suthio/redash-mcp"],
-      "env": {
-        "REDASH_URL": "${REDASH_URL}",
-        "REDASH_API_KEY": "${REDASH_API_KEY}"
-      }
+      "env_vars": ["REDASH_URL", "REDASH_API_KEY"]
     }
   }
 }
