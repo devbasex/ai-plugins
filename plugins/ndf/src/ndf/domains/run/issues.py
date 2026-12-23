@@ -24,7 +24,8 @@ from ndf.adapters import github, publish
 from ndf.adapters.github_pulls import closing_keyword_issues, issue_link
 from ndf.core import issue_sections
 from ndf.domains.backlog import issues_gh
-from ndf.domains.run import approval_text, criteria_marks, lock, start_conditions
+from ndf.domains.run import approval_text, criteria_edits, criteria_marks, lock, start_conditions
+from ndf.domains.run.criteria_edits import Edit
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
 # 付けるのは人か `ndf supervisor`（`--ask` の要望を判断が読んだとき）。本文に書いた求めは、ラベルが無くても同じに扱う（#6334）
@@ -241,6 +242,17 @@ class GitHubIssues:
         changed = criteria_marks.checked_body(self.body(number), done)
         if changed is not None:
             self.hub.rest("PATCH", self._path(number), {"body": changed})
+
+    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str]) -> None:
+        """受け入れ条件に直し `edits` を当て、当てた所の記録と、人へ問う `questions` を 1 回の書き込みで本文に残す（#7034）。
+        問うことがあれば、`wait_on` と同じ理由で条件待ちのラベルを先に付ける。"""
+        if questions:
+            self.add_label(number, start_conditions.LABEL)
+        before = self.body(number)
+        body, done = criteria_edits.revised(before, edits)
+        body = criteria_edits.with_questions(criteria_edits.with_notes(body, done), questions)
+        if body != before:
+            self.hub.rest("PATCH", self._path(number), {"body": body})
 
     def close(self, number: int, note: str) -> None:
         """Issue を閉じる。`note` は書かない（マージした PR の `Closes` が Issue のタイムラインに残る）。"""

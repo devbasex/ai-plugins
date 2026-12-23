@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/review_criteria.schema.json",
+  "title": "ndf run が受け入れ条件を見直させる AI の回答",
+  "description": "ndf run の受け入れ条件の見直しの工程で、AI が返す直しと人へ問うこと。本文へ当てるか人へ問うかは、ワークフローが changes_meaning で決める",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["edits", "questions"],
+  "properties": {
+    "edits": {
+      "type": "array",
+      "description": "受け入れ条件の直し。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["row", "text", "why", "changes_meaning"],
+        "properties": {
+          "row": {"type": ["integer", "null"], "minimum": 1, "description": "見直す条件の一覧の番号。漏れていた条件を足すなら null"},
+          "text": {"type": "string", "pattern": "\\S", "description": "直した後の条件の文"},
+          "why": {"type": "string", "pattern": "\\S", "description": "直す理由"},
+          "changes_meaning": {"type": "boolean", "description": "人が書いた条件の意味を変えるか。真なら本文を直さず、decide: の行で人へ問う"}
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "description": "人にしか決められない点。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ask", "why"],
+        "properties": {
+          "ask": {"type": "string", "pattern": "\\S", "description": "決めること（選択肢と推す案を含む）"},
+          "why": {"type": "string", "pattern": "\\S", "description": "人にしか決められない理由"}
+        }
+      }
+    }
+  }
+}

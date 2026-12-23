@@ -78,8 +78,8 @@ def test_どのモードも_検査とレビューの後に文書を書き_文書
     assert (data["status"], data["step"], data["mode"]) == ("waiting", "approve_merge", mode), data["reason"]
     assert outside.calls == [*BUILDS[mode], *DOCS, "pr"]
     order = {
-        "standard": ["split", "prepare", "write_tests", "build", "split_built", "switch_build", "check", "review", "switch_deploy", "write_design"],
-        "strict": ["split", "prepare", "write_tests", "build", "split_built", "switch_build", "check", "review", "write_design"],
+        "standard": ["review_criteria", "split", "prepare", "write_tests", "build", "split_built", "switch_build", "check", "review", "switch_deploy", "write_design"],
+        "strict": ["review_criteria", "split", "prepare", "write_tests", "build", "split_built", "switch_build", "check", "review", "write_design"],
         "light": ["prepare", "build", "check", "review", "switch_deploy", "docs"],
         "hotfix": ["prepare", "build", "check", "switch_deploy", "docs"],
     }[mode]  # fmt: skip

@@ -51,7 +51,7 @@ def test_項目の無い古い記録の途中の回を引き継いでも_実装�
         first, workflow = flow.first_record, flow.load("prototype")
         monkeypatch.setattr(flow, "first_record", lambda number: {k: v for k, v in first(number).items() if k != split.KEY})
         monkeypatch.setattr(split, "build_note", lambda data: "")
-        workflow["steps"] = [s for s in workflow["steps"] if s["run"] not in ("estimate_size", "review_size")]
+        workflow["steps"] = [s for s in workflow["steps"] if s["run"] not in ("review_criteria", "estimate_size", "review_size")]
         outside = Fake(repo)
         setattr(outside, died, lambda *_args, **_named: os.kill(os.getpid(), signal.SIGKILL))
         flow.drive(flow.Job.open(7, folder, repo, outside), workflow, steps.ACTIONS)

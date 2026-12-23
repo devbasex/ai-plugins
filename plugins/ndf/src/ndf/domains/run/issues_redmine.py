@@ -32,7 +32,8 @@ from typing import Any, Optional
 
 from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
-from ndf.domains.run import approval_text, leftover, start_conditions
+from ndf.domains.run import approval_text, criteria_edits, leftover, start_conditions
+from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, fact_row, referenced_numbers
 from ndf.domains.tickets import read, write
 from ndf.domains.tickets.context import TicketsContext
@@ -199,6 +200,13 @@ class RedmineIssues:
 
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
         """何もしない。受け入れ条件は人の文（説明の NDF のまとまりの外）にあり、書き換えない。根拠は閉じるときの注記に書く（#6457）。"""
+
+    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str]) -> None:
+        """直し `edits` の前後の文と、人へ問う `questions` を NDF のまとまりに書く。受け入れ条件の行は人の文にあり、書き換えない（#7034）。
+        後の工程の AI は、まとまりの直した後の文を本文と一緒に読む。"""
+        if questions:
+            self._mark(number, start_conditions.LABEL, True)
+        self._rewrite(number, lambda body: criteria_edits.with_questions(criteria_edits.with_notes(body, edits), questions))
 
     def close(self, number: int, note: str) -> None:
         """チケットを終了の状態（`statuses.done`）にし、`note` を同じ更新の注記に書く。閉じていれば送らない。"""

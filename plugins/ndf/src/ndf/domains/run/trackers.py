@@ -14,6 +14,7 @@ from ndf.adapters import github
 from ndf.adapters.redmine import RedmineError
 from ndf.core import tracker
 from ndf.domains import tickets
+from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import GitHubIssues, Ref
 from ndf.domains.run.issues_redmine import RedmineIssues
 
@@ -58,6 +59,8 @@ class Tracker(Protocol):
     def put_in_body(self, number: int, heading: str, section: str) -> None: ...
 
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None: ...
+
+    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str]) -> None: ...
 
     def close(self, number: int, note: str) -> None: ...
 

@@ -113,7 +113,7 @@ def test_done_の記録がある開いた_Issue_は_新しい実行として最�
     outside.unmet = ()
     data = machines("a", outside)
     assert (before["status"], data["status"], len(merged)) == (flow.DONE, flow.DONE, 2)
-    assert [t["step"] for t in data["times"]][:3] == ["mode", "split", "prepare"]
+    assert [t["step"] for t in data["times"]][:4] == ["mode", "review_criteria", "split", "prepare"]
     assert outside.calls == ["ask", "check", "pr", "merge", "close"] and "別の失敗を直す" in outside.prompts[0]
     assert data["usd"] == before["usd"] * 2  # 費用は前の実行から引き継ぐ
 
