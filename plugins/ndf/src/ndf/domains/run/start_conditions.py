@@ -207,6 +207,13 @@ def put_section(body: str, section: str, heading: str = HEADING) -> str:
     return body[: found.start()] + section + (f"\n{tail}" if tail else "")
 
 
+def after_refs(body: Optional[str], repo: Optional[str]) -> set[tuple[Optional[str], int]]:
+    """本文の `## 着手の条件` の `after:` が名指しする Issue（リポジトリ・番号）。`#番号` だけの行は `repo` の Issue とする。
+    リポジトリの名前は大文字と小文字を区別しないので、小文字にそろえる。"""
+    named = ((c["repo"] or repo, c["number"]) for c in read_conditions(body) if c["kind"] == AFTER)
+    return {(None if owner is None else owner.lower(), number) for owner, number in named}
+
+
 class _Sections(Protocol):
     """本文を読み、章を置き換えられる Issue の管理先（`trackers.Tracker`・`verifications.Issues`）。"""
 
@@ -221,6 +228,23 @@ def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
     kept = [] if not found else found.splitlines()
     if line not in kept:
         issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
+
+
+class _Labeled(_Sections, Protocol):
+    """`_Sections` のうち、ラベルも足せるもの（`trackers.Tracker`）。"""
+
+    def add_label(self, number: int, name: str) -> None: ...
+
+
+def add_afters(issues: _Labeled, number: int, repo: Optional[str], afters: Iterable[str]) -> None:
+    """Issue `number` の `## 着手の条件` に、`after:` の条件 `afters` のうちまだ待っていないものを足す（ほかの行は残す）。
+    `repo` は `#番号` だけの行が指すリポジトリ。足すときは条件待ちのラベルを先に付ける（`wait_on` と同じ理由）。"""
+    now = after_refs(issues.body(number), repo)
+    missing = [line for line in map(rendered, afters) if not after_refs(f"{HEADING}\n\n{line}\n", repo) <= now]
+    if missing:
+        issues.add_label(number, LABEL)
+    for line in missing:
+        add_line(issues, number, HEADING, line)
 
 
 def drop_section(body: str, heading: str) -> str:

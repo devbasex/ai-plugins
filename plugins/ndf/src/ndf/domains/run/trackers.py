@@ -15,7 +15,7 @@ from ndf.adapters.redmine import RedmineError
 from ndf.core import tracker
 from ndf.domains import tickets
 from ndf.domains.run.criteria_edits import Edit
-from ndf.domains.run.issues import GitHubIssues, Ref
+from ndf.domains.run.issues import GitHubIssues, Ref, Waiter
 from ndf.domains.run.issues_redmine import RedmineIssues
 
 # 管理先の読み書きの失敗（GitHub・Redmine・チケットの設定とコピー・ロック）。管理先によらず、失敗を記録して続ける所が捕まえる
@@ -83,6 +83,12 @@ class Tracker(Protocol):
     def add_blocker(self, number: int, blocker_id: int) -> None: ...
 
     def remove_blocker(self, number: int, blocker_id: int) -> None: ...
+
+    def waiters(self, number: int) -> list[Waiter]: ...
+
+    def wait_also(self, waiter: Waiter, numbers: Sequence[int]) -> None: ...
+
+    def share_parent(self, number: int, others: Sequence[int]) -> None: ...
 
     def open_rows(self) -> list[dict[str, Any]]: ...
 

@@ -13,7 +13,7 @@ from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.adapters.github import Pull
 from ndf.domains.queue import start_waits
-from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, report, restart
+from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, report, restart, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.tickets import context_of, read
@@ -138,6 +138,24 @@ def test_分けた残りのチケットは_先のチケットを待つ条件を�
     assert unmet() == {first: [], second: [("after", first)]}  # 7 は閉じ、1 つ目の残りはまだ開いている
     tracker.close(first, "済んだ")
     assert unmet() == {second: []}
+
+
+def test_元のチケットを待つチケットに_残りの最後を待つ条件を足し_残りを同じ親の子にする(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    """#7095: 元のチケットは最初の範囲だけで閉じるので、待つ相手を残りの最後まで延ばす。"""
+    repo, fake = redmine_repo
+    fake.add(3, subject="親", description="親")
+    fake.add(8, subject="待つチケット", description="先のチケットの後に作る")
+    fake.issues[7]["parent"] = 3
+    outside = RedmineFake(repo)
+    outside.tracker().wait_on(8, ["after: #7"])
+    outside.split_answer = _answer(_code(26), rest=2)
+    data = drive(repo, outside)
+    first, last = (int(url.rsplit("/", 1)[1]) for url in data["split"]["parts"])
+    waiting = {r["number"]: [c["text"] for c in start_conditions.read_conditions(r["body"])] for r in outside.tracker().waiting_rows()}
+    assert waiting == {8: ["after: #7", f"after: #{last}"], first: ["after: #7"], last: [f"after: #{first}"]}
+    assert [fake.issues[n]["parent"] for n in (first, last)] == [3, 3]
 
 
 def test_承認の前にマージしないマーカーは_説明のマーカーか本文の求めで読む(redmine_repo: tuple[Path, fake_redmine.FakeRedmine]) -> None:

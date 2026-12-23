@@ -11,6 +11,7 @@
 同じファイルを変える Issue にだけ、先の Issue を待つ `after:` を付ける。実装の後なら、範囲を絞るために実装の工程へ戻る（`Narrowed`）。
 決めたことは記録の `split` に残し、分けた理由は Issue の本文にも書く（`REASON_HEADING`）。
 決めた分け方は起票の前に記録へ残し（`PLAN`）、途中で落ちたら AI に聞き直さずに続きから分ける（#7085）。
+この Issue は最初の範囲だけで閉じるので、この Issue を待つ開いた Issue には残りの Issue を待つ条件を足し、残りは同じ親の子にする（#7095）。
 
 次の変更は、目安を超えても分けずに、理由を記録に残す（#7050）。分けると、CI の待ちが件数の分だけ増えるためである。
 
@@ -20,14 +21,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
+from ndf.adapters.github_limits import GitHubError
 from ndf.domains.run import outcome, record, regenerate, report, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
+from ndf.domains.run.trackers import Tracker
 
 # 決めたことを残す記録の項目
 KEY = "split"
@@ -201,6 +205,7 @@ def _divide(job: Job, built: bool) -> None:
             tracker.wait_on(number, [f"after: #{numbers[n - 1]}" for n in before])
         parts.append(url)
         numbers.append(number)
+    _tie_rest(job, tracker, numbers, waits)
     why = [plan["why"]] if plan["why"] else []
     order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
     wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), count)}"
@@ -212,6 +217,34 @@ def _divide(job: Job, built: bool) -> None:
     job.data[KEY] = {**kept, "scope": plan["scope"], "parts": parts, "reason": reason, "built": built}
     if built:
         raise Narrowed(f"差分が目安を大きく超えたので、この Issue の範囲を絞る。{reason}")
+
+
+def _tie_rest(job: Job, tracker: Tracker, numbers: Sequence[int], waits: Sequence[Sequence[int]]) -> None:
+    """この Issue（`numbers` の先頭）を待つ開いた Issue に、残りの最後の Issue も待つ条件を足し、残りをこの Issue と同じ親の子にする（#7095）。
+
+    並べて流せる残りがあれば、ほかの残りが待たない Issue をどれも待たせる（最後の Issue だけでは、残りがすべて済んだと分からない）。
+    残りの Issue 自身には足さない。足すと待ちが輪になる。"""
+    awaited = {n for before in waits for n in before}
+    last = [number for at, number in enumerate(numbers[1:], start=2) if at not in awaited]
+    shown = "・".join(tracker.ref(n) for n in last)
+    for waiter in tracker.waiters(job.number):
+        if waiter.repo is None and waiter.number in numbers:
+            continue
+        name = tracker.ref(waiter.number) if waiter.repo is None else f"{waiter.repo}#{waiter.number}"
+        _or_progress(job, f"{name} に {shown} を待つ条件を足せない", partial(tracker.wait_also, waiter, last))
+    rest = "・".join(tracker.ref(n) for n in numbers[1:])
+    _or_progress(job, f"{rest} を、この Issue と同じ親の子にできない", partial(tracker.share_parent, job.number, numbers[1:]))
+
+
+def _or_progress(job: Job, failure: str, write: Callable[[], None]) -> None:
+    """GitHub への書き込み `write` を行う。権限が無いなど、やり直しても通らない失敗なら、`failure` を Issue の `## 進行` に残して続ける。"""
+    try:
+        write()
+    except GitHubError as exc:
+        if exc.recoverable:
+            raise
+        job.say(f"{failure}: {exc}")
+        job.outside.add_progress(job.number, f"- {failure}（ndf run が分けたとき。手で直す）")
 
 
 def build_note(data: Mapping[str, Any]) -> str:

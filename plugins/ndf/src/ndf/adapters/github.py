@@ -217,6 +217,10 @@ class GitHub:
         token の利用者（`viewer`）の読んだ値は、元の読み書きと共有する。"""
         return GitHub(self.repo, github_limits.deadline_client(self.api, remaining), _viewer=self._viewer, gate=self.gate)
 
+    def of_repo(self, repo: str) -> GitHub:
+        """同じ接続で、別のリポジトリ `repo`（`<所有者>/<リポジトリ>`）を読み書きする GitHub。"""
+        return GitHub(repo, self.api, _viewer=self._viewer, gate=self.gate)
+
     def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す（`every_error` なら `NOT_FOUND` も送出し `paths` に載せる）。
         HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。

@@ -46,6 +46,12 @@ class Tracker:
     def wait_on(self, number: int, unmet: Sequence[str]) -> None:
         self.waits[number] = list(unmet)
 
+    def waiters(self, number: int) -> list[issues.Waiter]:
+        return []  # 元の Issue を待つ Issue は test_run_split_waiters で確かめる
+
+    def share_parent(self, number: int, others: Sequence[int]) -> None:
+        pass
+
 
 class Splits(Fake):
     """分ける工程の回答を `split_answer` で返し、起票を `Tracker` へ渡す。実装の 1 回目で `files` を書く。"""
