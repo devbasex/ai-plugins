@@ -19,13 +19,23 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from ndf.domains.relay import account_choice, account_decide, accounts, launch_inputs, observe, signals
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.launch_target import Choice
 
 Section = Any  # `wrapper.Section`（import の輪を作らないよう型の名前だけで受ける）
+
+
+class Picks(NamedTuple):
+    """見回り 1 回の替え先の判断。`answered` は上限の会話が応答を終えて入力を待つか、`safe` は見回りの替えで止めてよい時点か。"""
+
+    limit: Optional[Pick] = None
+    answered: bool = False
+    auth: Optional[Pick] = None
+    guard: Optional[Pick] = None
+    safe: bool = False
 
 
 class GuardSteps:
@@ -43,6 +53,26 @@ class GuardSteps:
     _inputs: Callable[[float, bool], launch_inputs.Inputs]
     _explicit: Callable[[], tuple[str, ...]]
     _spins: Callable[[Optional[str], Optional[str]], bool]
+    _auth_seen: Callable[[Section, str], bool]
+    _auth_pick: Callable[[Section], Pick]
+
+    def _picks(self, sec: Section, screen: str, alive: bool, idle: float) -> Picks:
+        """上限・認証の失敗・見回りの順に、当たった 1 つの替え先を決める。止める必要の立った子ではどれも読まない。"""
+        if sec.must_end:
+            return Picks()
+        key = sec.target is not None and sec.target.helper is not None  # キーの子の認証の失敗は `_key_auth` が止める
+        # 上限の見回りでも先に確かめる（上限の手も `auth_at` で今のアカウントを除く）
+        seen = not key and self._auth_seen(sec, screen)
+        limit = self._limit_pick(sec, screen)
+        if limit is not None:  # 上限が先（替え先の確定を上書きしない）
+            # 上限とみなす値に達した会話は、止めてよい時点で引継ぎを書かせてから替える（#6653。読むのは上限の見回りだけ）
+            return Picks(limit, answered=alive and self._answered(sec))
+        if seen:
+            return Picks(auth=self._auth_pick(sec))
+        if not alive:  # 子が終わった後に会話を別のアカウントで再開しない
+            return Picks()
+        guard = self._guard_pick(sec, self.wall.now())
+        return Picks(guard=guard, safe=guard is not None and guard.kind == "switch" and self._safe_point(sec, idle))
 
     def _limit_pick(self, sec: Section, screen: str) -> Optional[Pick]:
         """上限の後の判断（モジュールの説明の「上限」）。上限でなければ None。"""
