@@ -22,6 +22,7 @@ from ndf.domains.ask.files import ASKED_AT
 from ndf.domains.queue import wish_runs
 from ndf.domains.queue.shape import (
     APPROVED,
+    BUSY,
     FAILED,
     RELEASE_ANSWER,
     RELEASE_ASK,
@@ -31,6 +32,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     RELEASE_STOP,
     RELEASE_WITHDRAWN,
+    RUNNING,
     VERSIONED,
     WAITING,
     release_state,
@@ -261,6 +263,25 @@ def _ask_release(world: World, main: str, entry: dict[str, Any], level: str, ans
     entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope, **kept}
 
 
+def _require_approval(world: World, main: str, entry: dict[str, Any], errors: list[str]) -> bool:
+    """人の要望が版上げの承認を求めたので、設定によらず版上げを承認の前で止めさせる（#7037）。止められるなら真。
+
+    求めを残せなければ、承認なしで出さないよう「まだ出さない」の止めを置き、理由を返す。"""
+    try:
+        world.require_release_approval(main)
+    except Exception as exc:  # noqa: BLE001 ファイル: 残せない求めを受けたことにして、承認なしで出さない
+        why = f"版上げの承認の求めを残せないので、版上げを起動しない: {exc}"
+        errors.append(why)
+        entry[RELEASE_ASK] = entry["release"] = entry[RELEASE_HELD] = entry[RELEASE_ANSWER] = None
+        entry[RELEASE_STOP] = {"until": None, "evidence": why}
+        return False
+    if release_state(entry) in (RUNNING, BUSY):
+        errors.append(
+            "版上げがもう動いている。承認の確認を過ぎているか、ほかのマシンの版上げなら、このバージョンは承認の前で止められない（求めは次の版上げに効く）"
+        )
+    return True
+
+
 def settle_release_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> None:
@@ -283,14 +304,20 @@ def settle_release_answer(
     「まだ出さない」は添えた条件（`release_until`）と一緒に `RELEASE_STOP` へ残し、人が出すと回答するか条件の Issue が閉じるまで、
     もう一度問わず出さない。質問が出ている間は、判断の種別が PATCH でも出さずに質問を残す。新しいバージョンが出て取り下げた質問への回答は
     受け取らず、理由を残す（#6874）。条件が満ちた判断で 1 回だけもう一度問う（#6110）。
-    失敗した版上げは、人が `--ask` で対処済みと回答し、判断の AI が `release_resolved` で示したら計画から外す（#6384）。"""
+    失敗した版上げは、人が `--ask` で対処済みと回答し、判断の AI が `release_resolved` で示したら計画から外す（#6384）。
+    人の要望が版上げの承認を求めていれば（`release_approval`）、設定が承認を求めなくても承認の前で止める（`_require_approval`。#7037）。"""
     entry.setdefault(RELEASE_ASK, None)
     entry.setdefault(RELEASE_STOP, None)
     entry.setdefault(RELEASE_ANSWER, None)
     answer = judged["answer"]
     level = answer["release"]
+    wants_approval = bool(wishes) and bool(answer.get("release_approval"))  # 前のバージョンの判断の回答は持たない
     if release_disabled(judged):
+        if wants_approval:
+            errors.append("このリポジトリの設定は版上げの PR を作らないので、版上げの承認の求めは受け取らない")
         return _drop_release(entry, level, errors)
+    if wants_approval and release_state(entry) != APPROVED and not _require_approval(world, main, entry, errors):
+        return None
     if release_state(entry) == FAILED and wishes and answer.get("release_resolved"):
         entry[RELEASE_RUN] = None  # 人が対処済みと回答した失敗は消す。続く版上げは判断の種別のとおりに決める（#6384）
     if release_state(entry) == WAITING:

@@ -94,6 +94,20 @@ def test_6982_approval_tags_the_pinned_commit_and_makes_the_release(tagged: Simp
     assert release_run.waiting_by_hand(places.resolve("ndf-run", tagged.work), run_release.APPROVAL_FILE) is None
 
 
+def test_7037_要望が承認を求めれば_PR_を作らない形も_設定が不要でも承認の前にタグを作らない(tagged: SimpleNamespace) -> None:
+    project = json.loads((tagged.work / ".ndf/project.json").read_text())
+    test_run_release._write(tagged.work, ".ndf/project.json", {**project, "phase": "initial"})
+    git_sandbox.sh(tagged.work, "commit", "-qam", "Merge pull request #7 from o/phase")
+    git_sandbox.sh(tagged.work, "push", "-q", "origin", "main")
+    folder = places.resolve("ndf-run", tagged.work)
+    run_release.ask_approval(folder)
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", tagged.work)
+    assert tagged.releases == [] and git_sandbox.sh(tagged.origin, "tag", "--list", "sample--v2*", strip=True) == ""
+    run_release.release("patch", tagged.work, approve=True)
+    assert len(tagged.releases) == 1 and not (folder / run_release.ASKED_FILE).exists()
+
+
 def test_6982_failed_required_check_does_not_ask(tagged: SimpleNamespace) -> None:
     tagged.hub.conclusion = "failure"
     with pytest.raises(run_release.ReleaseError, match="必須のチェックがすべて通ったものが無い.*test") as stopped:

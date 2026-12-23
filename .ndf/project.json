@@ -531,6 +531,14 @@
         "ref": "main"
       }
     ],
+    "deploy_environments": [
+      {
+        "name": "production",
+        "role": "production",
+        "channel": "production",
+        "approval": true
+      }
+    ],
     "approval": {
       "target": "release_pr",
       "via": "gate"

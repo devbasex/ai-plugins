@@ -168,7 +168,7 @@ def test_cli_write_answers_keeps_the_declared_section(tmp_path, capsys):
 def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     """ai-plugins の `.ndf/project.json` のセクションは、`init --kind plugin` に ai-plugins の測った事実を渡した結果と一致する。
     移行が持ち込んだ利用者の値（届け先 `release.deliveries`）と、既定を持たず利用者が書く
-    マージの起動のしかた（`release.cd.merge_on`。#4795 の設計書の「入出力のコントラクト」）だけが init の外にある。"""
+    マージの起動のしかた（`release.cd.merge_on`。#4795 の設計書の「入出力のコントラクト」）と、利用者が決めた本番の承認（`deploy_environments`。#7037）だけが init の外にある。"""
     declared = json.loads((REPO_ROOT / ".ndf" / "project.json").read_text(encoding="utf-8"))[bs.SECTION]
     facts = {"production": "main", "plugin": "ndf", "runtimes": ["claude", "codex"], "workflow": "release-cd.yml", "merge_queue": True}
     init, questions = bw.init_values("plugin", facts, bw.load_presets())
@@ -176,6 +176,7 @@ def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     carried = copy.deepcopy(declared)
     carried["release"].pop("deliveries", None)
     carried["release"]["cd"].pop("merge_on", None)
+    carried.pop("deploy_environments")
     assert carried == init
 
 
