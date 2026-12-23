@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Any, Optional
 
 from ndf.adapters import ci, github, github_merge
@@ -38,10 +39,16 @@ class ReviewMissing(Exception):
     """GitHub のレビューの承認が足りないので、PR をマージできない。コードの失敗ではないので、AI に直させず人を待つ。"""
 
 
-def wait_note(wait: str, repo: str, pr: int, head: str) -> dict[str, Any]:
-    """承認の材料の `on_github` の値。`wait` は待つもの（`MERGE`・`REVIEW`）、`how` は人へ見せる文。"""
+def wait_note(wait: str, repo: str, pr: int, head: str, since: Optional[str] = None) -> dict[str, Any]:
+    """承認の材料の `on_github` の値。`wait` は待つもの（`MERGE`・`REVIEW`）、`how` は人へ見せる文。
+
+    `since` は、その時刻より後の承認のレビューだけを数えるときにだけ持つ（`review_commit`）。"""
     url = pull_url(repo, pr)
-    return {"wait": wait, "pr": pr, "url": url, "head": head, "how": _HOW[wait].format(url=url, head=head[:12])}
+    note = {"wait": wait, "pr": pr, "url": url, "head": head, "how": _HOW[wait].format(url=url, head=head[:12])}
+    if since is None:
+        return note
+    how = f"{note['how']}。PR の宛て先を変えたので、{since} より後の承認だけを数える"
+    return {**note, "how": how, "since": since}
 
 
 def _decision(hub: github.GitHub, pr: int) -> Optional[str]:
@@ -49,11 +56,17 @@ def _decision(hub: github.GitHub, pr: int) -> Optional[str]:
     return None if found is None else str(found)
 
 
-def review_commit(hub: github.GitHub, number: int) -> str | None:
+def _reviewed_since(review: dict[str, Any], since: Optional[str]) -> bool:
+    """レビューが時刻 `since` より後に出されたか。`since` が None なら真。"""
+    return since is None or datetime.fromisoformat(text_of(review.get("submitted_at"))) > datetime.fromisoformat(since)
+
+
+def review_commit(hub: github.GitHub, number: int, since: Optional[str] = None) -> str | None:
     """`approval.via: review` の承認: write 以上の権限を持つ人の最新の承認のレビューのコミット（無ければ None）。
 
     人ごとに最後の判定（`REVIEW_VERDICTS`）だけを数え、承認の後に同じ人が変更要求していれば前の承認を使わない（GitHub の
-    レビューの判定と同じ数え方）。"""
+    レビューの判定と同じ数え方）。`since` があれば、その時刻より後の承認だけを使う。前の宛て先への承認で、新しい宛て先へ
+    マージしないためである（#7022）。"""
     last: dict[str, dict] = {}
     for r in sorted((r for r in hub.reviews(number) if isinstance(r, dict)), key=lambda r: text_of(r.get("submitted_at"))):
         if r.get("state") in REVIEW_VERDICTS:
@@ -62,16 +75,20 @@ def review_commit(hub: github.GitHub, number: int) -> str | None:
     got = [
         r
         for login, r in last.items()
-        if r.get("state") == "APPROVED" and text_of(r.get("commit_id")) and login and hub.permission(login) in WRITE_PERMISSIONS
+        if r.get("state") == "APPROVED"
+        and text_of(r.get("commit_id"))
+        and login
+        and _reviewed_since(r, since)
+        and hub.permission(login) in WRITE_PERMISSIONS
     ]
     if not got:
         return None
     return text_of(max(got, key=lambda r: text_of(r.get("submitted_at")))["commit_id"]).lower()
 
 
-def head_reviewed(hub: github.GitHub, pr: int, head: str) -> bool:
-    """write 以上の権限を持つ人の最新の承認が先頭 `head` を指し、GitHub の求めるレビューも足りているか。"""
-    return review_commit(hub, pr) == head.lower() and _decision(hub, pr) not in (_REQUIRED, _CHANGES)
+def head_reviewed(hub: github.GitHub, pr: int, head: str, since: Optional[str] = None) -> bool:
+    """write 以上の権限を持つ人の最新の承認（`since` があれば、その時刻より後のもの）が先頭 `head` を指し、GitHub の求めるレビューも足りているか。"""
+    return review_commit(hub, pr, since) == head.lower() and _decision(hub, pr) not in (_REQUIRED, _CHANGES)
 
 
 def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:
@@ -79,7 +96,7 @@ def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:
     pull = hub.pull(note["pr"])
     if pull.merged or pull.state != "open":
         return True
-    return note["wait"] == REVIEW and head_reviewed(hub, pull.number, pull.head_sha)
+    return note["wait"] == REVIEW and head_reviewed(hub, pull.number, pull.head_sha, note.get("since"))
 
 
 def send_merge(

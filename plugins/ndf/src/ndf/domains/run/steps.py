@@ -79,6 +79,7 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
+    destination.follow_moved(job)
     if not destination.guarded(destination.base_phase(job)):
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
@@ -727,7 +728,7 @@ def _wait_on_design(job: Job, designs: list[str]) -> None:
 
 
 ACTIONS: dict[str, Action] = {
-    f.__name__: f
+    f.__name__: destination.on_current_base(f)
     for f in (
         prepare,
         write_tests,

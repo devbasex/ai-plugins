@@ -294,7 +294,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     作業場所がリモートの作業ブランチより古ければ、早送りしてから先頭を読む。回答なしで走り直せば、新しい先頭の材料で問う（#6590）。
     工程の `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ待つ。
     承認を版上げの PR で取る設定と、人がマージする設定（マージが承認を兼ね、材料はマージの工程が見せる）では待たない。
-    承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。
+    承認を GitHub のレビューで取る設定では、回答でなく、先頭を承認したレビューを待つ。PR の宛て先を変えた後は、変えた時刻より後の承認だけを数える（#7022）。
     Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、フェーズ・モード・設定・マージ先によらず、
     PR を下書きにして回答（`ndf run <番号> --approve`）を待ち、承認で下書きを外す（#6300）。待つ間に指定が外れたら、回答を待たずに外す（#6361）。
     待つ材料の `asked_by` に指定の出どころを出す（#6359）。
@@ -307,6 +307,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         _release_draft(job)
         _tell_unheeded(job)
     if not held and not _approval_needed(job, step):
+        job.save(reask=None)
         job.skip()
         return
     git = Git(job.tree)
@@ -317,9 +318,10 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     _note_moved(job, head)
     targets, what = destination.verify_targets(job), _merge_what(job, step)
     if not held and destination.reviewed_on_github(job):
-        if not job.outside.reviewed(job.data["pr"], head):
+        since = destination.moved_at(job)
+        if not job.outside.reviewed(job.data["pr"], head, since):
             _refuse_fallen(job, head)
-            raise _waiting_on_github(job, on_github.REVIEW, what, job.data["pr"], head)
+            raise _waiting_on_github(job, on_github.REVIEW, what, job.data["pr"], head, since)
         job.save(merge_approved_head=head, reask=None)
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
@@ -422,8 +424,12 @@ def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:
 
 
 def hold_to_approved(job: Job, head: str) -> None:
-    """承認した先頭と違う先頭はマージしない。承認を消して `Unapproved` で承認の工程へ戻る。"""
+    """承認した先頭と違う先頭はマージしない。承認を消して `Unapproved` で承認の工程へ戻る。
+
+    承認の工程の後に PR の宛て先が変わり、聞き直す理由（記録の `reask`）が残っていても戻る（`destination.follow_moved`。#7022）。"""
     approved = job.data.get("merge_approved_head")
+    if approved is None and job.data.get("reask"):
+        raise Unapproved(job.data["reask"])
     if approved is None or approved == head:
         return
     if _changed_since(job, approved, head) is None:
@@ -454,9 +460,10 @@ def _changed_since(job: Job, approved: str, head: str) -> Optional[str]:
     return "。承認した差分から変わった所:\n" + "\n".join(moved[:SHOWN_LINES]) + cut
 
 
-def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str) -> Waiting:
-    """GitHub の上の承認かマージ（`wait`）を待つ。Issue の PR なら承認の材料も見せ、検証ブランチへの PR なら PR だけを見せる。"""
-    note = on_github.wait_note(wait, job.outside.repo, pr, head)
+def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str, since: Optional[str] = None) -> Waiting:
+    """GitHub の上の承認かマージ（`wait`）を待つ。Issue の PR なら承認の材料も見せ、検証ブランチへの PR なら PR だけを見せる。
+    `since` は、数えるレビューの承認の下限の時刻。"""
+    note = on_github.wait_note(wait, job.outside.repo, pr, head, since)
     if pr != job.data["pr"]:
         return Waiting({"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note})
     found = _merge_waiting(job, what, head, destination.verify_targets(job)).approval

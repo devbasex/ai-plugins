@@ -215,6 +215,8 @@ class Job:
     held: Optional[lock.Held] = None
     # `--restart` で片付けたもの（作業場所・ブランチ・閉じた PR）。この回の結果の items にだけ出し、記録には残さない（#6481）
     restarted: Optional[dict[str, Any]] = None
+    # この実行で、記録の宛て先を PR の今の宛て先に合わせたか（`destination.follow_moved`。#7022）
+    base_followed: bool = False
 
     @classmethod
     def open(cls, number: int, folder: Path, main: Path, outside: Outside) -> "Job":

@@ -166,7 +166,7 @@ def tidy(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     steps.clean_up(job, bool(job.data[KEY].get("own_tree")))
 
 
-ACTIONS: dict[str, Action] = {**steps.ACTIONS, "adopt": adopt, "push": push, "tidy": tidy}
+ACTIONS: dict[str, Action] = {**steps.ACTIONS, **{f.__name__: destination.on_current_base(f) for f in (adopt, push, tidy)}}
 
 
 def actions_of(job: Job) -> Mapping[str, Action]:

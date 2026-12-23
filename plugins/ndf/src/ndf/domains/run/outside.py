@@ -297,6 +297,11 @@ class Outside:
         """PR が開いているか（マージ済みか閉じていれば偽。#6291）。"""
         return self._hub().pull(pr).state == "open"
 
+    def pull_base(self, pr: int) -> Optional[str]:
+        """PR の今の宛て先のブランチ。マージせずに閉じた PR なら None（#7022）。"""
+        pull = self._hub().pull(pr)
+        return pull.base_ref if pull.merged or pull.state == "open" else None
+
     def close_pull(self, pr: int) -> None:
         """PR をマージせずに閉じる（`--restart`。#6481）。"""
         self._hub().close_pull(pr)
@@ -408,9 +413,9 @@ class Outside:
             self._await_checks(hub, pull, checks, seconds)
         return hub.pull(pr).merged
 
-    def reviewed(self, pr: int, head: str) -> bool:
-        """PR の先頭 `head` が GitHub のレビューで承認されているか。"""
-        return on_github.head_reviewed(self._hub(), pr, head)
+    def reviewed(self, pr: int, head: str, since: Optional[str] = None) -> bool:
+        """PR の先頭 `head` が GitHub のレビューで承認されているか。`since` があれば、その時刻より後の承認だけを数える。"""
+        return on_github.head_reviewed(self._hub(), pr, head, since)
 
     def _ready(self, hub: github.GitHub, pr: int, head: str, seconds: float, interval: float) -> Optional[github.Pull]:
         """先頭が `head` になった PR。マージ済みなら None。
