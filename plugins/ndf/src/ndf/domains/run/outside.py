@@ -61,6 +61,7 @@ class Answer(NamedTuple):
     unmet_code: bool = False  # `unmet` に、コードを書けば満たせる条件があるか（#6059）
     ci_rerun: Optional[str] = None  # 直す工程が、コードでなく CI の再実行で直る失敗と見分けた理由（#6362）
     talk: Optional[Talked] = None  # 会話の記録。工程の定義に会話のキー（`talk`）が無ければ None（#6564）
+    change_kind: Optional[str] = None  # PR のラベルを選ぶ変更の種類。書かない工程では None（#7045）
 
 
 class Mode(NamedTuple):
@@ -155,9 +156,8 @@ class Outside:
         if blocked is not None and _has_reason(blocked) and not wants_rerun:
             raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
-        return Answer(
-            answer["summary"], answer["pr_title"], spent, unmet, used, material, answer["unmet_code"], rerun if wants_rerun else None, talk
-        )
+        code, kind = answer["unmet_code"], answer.get("change_kind")
+        return Answer(answer["summary"], answer["pr_title"], spent, unmet, used, material, code, rerun if wants_rerun else None, talk, kind)
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""

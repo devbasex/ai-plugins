@@ -1,0 +1,14 @@
+{
+  "since": "12.7.1",
+  "reason": "ndf run が出す PR に付ける担当者とラベル。既定（付けない）は今までと同じ動きで、書かなくてよい。担当者かラベルの無い PR をチェックが落とすリポジトリが workflow.pull_request へ書く",
+  "keys": {
+    "project.workflow.pull_request.assignees": "c10d522fb1e5",
+    "project.workflow.pull_request.labels": "c10d522fb1e5",
+    "project.workflow.pull_request.labels_by_kind.docs": "c10d522fb1e5",
+    "project.workflow.pull_request.labels_by_kind.feature": "c10d522fb1e5",
+    "project.workflow.pull_request.labels_by_kind.fix": "c10d522fb1e5",
+    "project.workflow.pull_request.labels_by_kind.other": "c10d522fb1e5",
+    "project.workflow.pull_request.labels_by_kind.refactoring": "c10d522fb1e5",
+    "project.workflow.pull_request.verify_branches": "f56777819c8b"
+  }
+}

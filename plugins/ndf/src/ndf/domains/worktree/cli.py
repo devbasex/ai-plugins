@@ -193,7 +193,7 @@ def _sweep(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
         # `ndf run` が片付け（この領域）を import するので、逆向きは打ったときにだけ読み込む
         report = importlib.import_module("ndf.domains.run.report")
-        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", where.main_dir))
+        in_use = functools.partial(report.branch_in_use, places.resolve("ndf-run", where.main_dir), main=where.main_dir)
         rec = sweep.sweep(where.main_dir, _hub(Git(where.main_dir)), in_use, args.cwd)
     except Timeout as exc:
         return result.stopped(TOOL, "transient", f"ほかの処理が排他を持っていて取れないので片付けない（あとでもう一度実行する）: {exc}")

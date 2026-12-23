@@ -20,6 +20,8 @@ from ndf.contracts.closing import defuse
 
 # GitHub の PR の本文の上限は 65,536 文字。数え方の差で断られないよう余裕を取る
 LIMIT = 60_000
+# 本文の先頭に置く、元の Issue へのリンクの行の頭（`ndf run` が出した PR と見分ける。#7045）
+ISSUE_LINE = "Issue: "
 # `Docs:` の行にパスを並べる件数の上限。超えたら先頭のディレクトリごとの数にする
 DOCS_LISTED = 50
 # 縮めたセクションの末尾に付けるマーカー

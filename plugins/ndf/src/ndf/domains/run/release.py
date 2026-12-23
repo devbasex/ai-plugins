@@ -45,6 +45,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, NoReturn, Optional, TypeVar
@@ -69,6 +70,7 @@ from ndf.domains.run import (
     gate,
     lock,
     on_github,
+    pull_marks,
     release_checks,
     report,
     step_settings,
@@ -546,7 +548,10 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
     body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *(r for r in reports if r), *([measured] if measured else [])])
-    return run.hub.pull(run.hub.create_pull(branch, run.target, title, body))
+    number = run.hub.create_pull(branch, run.target, title, body)
+    settings = partial(destination.project_at, run.git.workdir(), f"{run.remote}/{run.target}")
+    pull_marks.put_on(lambda: run.hub, number, settings, pull_marks.OTHER, lambda text: print(text, file=sys.stderr, flush=True))
+    return run.hub.pull(number)
 
 
 def _change_notes(run: _Run, version: str, numbers: list[int]) -> Sequence[notes_decide.UnitNotes]:

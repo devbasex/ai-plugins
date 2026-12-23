@@ -182,7 +182,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）",
+      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、ndf run が出す PR の担当者とラベル（pull_request）",
       "properties": {
         "assembled_docs": {
           "type": "string",
@@ -207,6 +207,58 @@
           "x-ndf": {
             "class": "guard"
           }
+        },
+        "pull_request": {
+          "type": "object",
+          "description": "ndf run が出す PR（ndf run --fix の PR と版上げの PR を含む）に付ける担当者とラベル（#7045）。書かなければ付けない。付けられなければ理由を出して続ける。設定は PR の宛て先のブランチから読む",
+          "properties": {
+            "assignees": {
+              "type": "array",
+              "description": "担当者（Assignees）の GitHub の login。@me は PR を出した人（ndf run が使う GitHub の token の利用者）",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "labels": {
+              "type": "array",
+              "description": "いつも付けるラベル",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "labels_by_kind": {
+              "type": "object",
+              "description": "PR の変更の種類ごとに足すラベル。種類は実装の AI が選ぶ（fix は不具合の修正、feature は機能の追加か変更、docs は文書だけ、refactoring は振る舞いを変えない構造の変更、other はほか）。ndf run --fix の PR は fix、版上げの PR は other",
+              "properties": {
+                "fix": {
+                  "$ref": "#/$defs/LabelNames"
+                },
+                "feature": {
+                  "$ref": "#/$defs/LabelNames"
+                },
+                "docs": {
+                  "$ref": "#/$defs/LabelNames"
+                },
+                "refactoring": {
+                  "$ref": "#/$defs/LabelNames"
+                },
+                "other": {
+                  "$ref": "#/$defs/LabelNames"
+                }
+              },
+              "additionalProperties": false
+            },
+            "verify_branches": {
+              "type": "boolean",
+              "default": false,
+              "description": "検証ブランチ（branch_strategy の branches.verify）宛ての PR にも、同じ担当者とラベルを付けるか"
+            }
+          },
+          "additionalProperties": false
         },
         "regenerate": {
           "type": "array",
@@ -294,6 +346,15 @@
     }
   ],
   "$defs": {
+    "LabelNames": {
+      "type": "array",
+      "description": "PR に付けるラベルの名前",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
     "SplitDocs": {
       "type": "object",
       "description": "衝突しやすい文書を断片へ切り替えるかの設定",
@@ -1935,7 +1996,7 @@
           "type": "object"
         },
         "branch_prefix": {
-          "description": "作業の全体のブランチの接頭辞（例: feature/）。英小文字・数字・ハイフン・/ で書き、/ で終える。NDF の接頭辞（sprint/・feat/・design/・release/）と重ならない",
+          "description": "作業の全体のブランチと、ndf run の作業ブランチの接頭辞（例: feature/）。英小文字・数字・ハイフン・/ で書き、/ で終える。NDF の接頭辞（sprint/・feat/・design/・release/）と重ならない",
           "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*/$",
           "type": "string"
         },
