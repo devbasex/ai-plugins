@@ -17,9 +17,10 @@ from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
 from ndf.domains.relay import observe
-from ndf.domains.run import ai, flow, lock, pulse, report, steps
+from ndf.domains.run import ai, flow, lock, prior, pulse, report, steps
 from ndf.domains.run.outside import Answer, Outside
 
+from .conftest import git
 from .test_run import Fake, _with_phase
 
 T0 = datetime(2026, 12, 15, tzinfo=timezone.utc)
@@ -116,6 +117,91 @@ def test_ロックの期限が_30_分でも_60_分を超える工程の間は切
     assert data["status"] == "done"
     assert outside.expires[-1][0] - T0 > timedelta(minutes=60)
     assert all(now < expires for now, expires in outside.expires)  # 工程の間ずっと期限の中
+
+
+def _frozen_run(repo: Path, monkeypatch: pytest.MonkeyPatch, taken_over: bool) -> tuple[dict[str, Any], Fake, list[str]]:
+    """工程 pr が `git push` を打つ直前に、ロックの期限を超えて凍って戻る実行を流す（コンテナの一時停止・PC のスリープ。#7019）。
+
+    `taken_over` なら、凍っている間に別のマシン b がその clone からロックを取り直す。記録・偽物・打った `git push`（ロックの ref を除く）を返す。"""
+    clock, taker = Clock(monkeypatch), None
+    if taken_over:
+        git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(repo.parent / "b"))
+        taker = git_adapter.Git(repo.parent / "b")
+    pushes: list[str] = []
+    spawn = subprocess.run
+
+    def watched(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        if list(argv[:2]) == ["git", "push"] and not any(lock.PREFIX in a for a in argv):
+            pushes.append(" ".join(argv))
+        return spawn(argv, *args, **kwargs)
+
+    monkeypatch.setattr(git_adapter.subprocess, "run", watched)
+    g = git_adapter.Git(repo)
+    mine = lock.take_lock(g, "origin", 7, "a").lock
+    assert mine is not None
+    outside, push = Fake(repo), prior.push
+
+    def frozen(job: flow.Job, tree: git_adapter.Git) -> bool:
+        assert job.data["step"] == "pr"
+        monkeypatch.setattr(prior, "push", push)  # 凍るのは 1 回だけ
+        clock.elapsed += limits.seconds(lock.LIMIT) + 1
+        if taker is not None:
+            assert lock.take_lock(taker, "origin", 7, "b").lock is not None
+        return push(job, tree)
+
+    monkeypatch.setattr(prior, "push", frozen)
+    return _drive(repo, outside, lock.Held(g, "origin", mine)), outside, pushes
+
+
+def test_長く凍って戻った工程は_別のマシンが取り直していれば_push_せずに理由を残して止まる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data, outside, pushes = _frozen_run(repo, monkeypatch, taken_over=True)
+    assert data["status"] == "stopped" and "別のマシンが取り直した" in data["reason"]
+    assert data["step"] == "pr" and "merge" not in outside.calls
+    assert pushes == []
+    assert lock.read_locks(git_adapter.Git(repo), "origin")[7].machine == "b"
+
+
+def test_長く凍って戻った工程は_取り直されていなければ_ロックを延ばしてから_push_して進む(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    keep = lock.Held.keep
+
+    def kept(self: lock.Held, step: Optional[str] = None) -> bool:
+        lapsed = self.lapsed()
+        done = keep(self, step)
+        order.extend(["期限の後に延ばした"] if lapsed and not self.lapsed() else [])
+        return done
+
+    monkeypatch.setattr(lock.Held, "keep", kept)
+    start = git_adapter._launch
+
+    def launched(spawn: Any, args: list[str], *rest: Any, **options: Any) -> Any:
+        done = start(spawn, args, *rest, **options)
+        order.extend(["push"] if args[0] == "push" and not any(lock.PREFIX in a for a in args) else [])
+        return done
+
+    monkeypatch.setattr(git_adapter, "_launch", launched)
+    data, _, pushes = _frozen_run(repo, monkeypatch, taken_over=False)
+    assert data["status"] == "done" and pushes
+    assert order[:2] == ["期限の後に延ばした", "push"]
+
+
+def test_ロックを失った失敗を工程が受け流しても_後の書き込みと次の工程を進めない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(monkeypatch)
+    g = git_adapter.Git(repo)
+    mine = lock.take_lock(g, "origin", 7, "a").lock
+    assert mine is not None
+    job = flow.Job(7, repo / ".ndf/run", repo, Fake(repo), {"step": "build"}, lock.Held(g, "origin", mine))
+    flow._recheck_lock(job)
+    assert job.held is not None and job.held.lock == mine  # 期限の中では、保存先へ確かめに行かない
+    clock.elapsed = limits.seconds(lock.LIMIT) + 1
+    assert lock.take_lock(g, "origin", 7, "b").lock is not None
+    for check in (flow._recheck_lock, flow._recheck_lock, flow.keep_lock):
+        with pytest.raises(flow.Failed, match="別のマシンが取り直した"):
+            check(job)
 
 
 def test_子の_AI_の会話の記録が伸びたら動きとして映し_秒の上限より短い間は書かない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

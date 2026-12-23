@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator, Mapping
 from enum import StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import http
+from ndf.adapters import http, outward
 from ndf.contracts import limits
 
 # redmine-cli の導入の案内
@@ -255,6 +255,8 @@ class Client:
         why = hooks.on_start() if hooks.on_start is not None else None
         if why is not None:
             raise RedmineError(Kind.blocked, f"送る前の判定が止めた: {why}")
+        if req.method != "GET":
+            outward.before_write()
         if hooks.on_send is not None:
             hooks.on_send()
         total = limits.seconds(LIMIT_POLICY)

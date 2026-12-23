@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.adapters import outward
 from ndf.adapters.git_isolated import git_with_env, isolated_env
 
 # 出力と URL の読み取りは `git_parse` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
@@ -188,7 +189,10 @@ def _launch(spawn: Callable[..., Any], args: list[str], cwd: Optional[Path], env
     """git の起動の共通部分。環境変数は `os.environ`・`NO_PROMPT`・`env` の順に重ね、起動できなければ `GitError`。
 
     `spawn` は `subprocess.run` か `subprocess.Popen`。標準入出力の扱いは `io_options` で呼ぶ側が決める。呼び手の `GIT_CONFIG` は外す
-    （`git config` の読む先だけを変えるので、列挙した外部の駆動と、後の操作が起動する駆動が食い違う。PR 5197 の r7-1）。"""
+    （`git config` の読む先だけを変えるので、列挙した外部の駆動と、後の操作が起動する駆動が食い違う。PR 5197 の r7-1）。
+    `push` は起動の直前に外へ書く確かめを打つ（`outward`）。"""
+    if args[0] == "push":
+        outward.before_write()
     full = {**{k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, **NO_PROMPT, **(env if env is not None else {})}
     try:
         return spawn(["git", *args], cwd=cwd, env=full, **io_options)
