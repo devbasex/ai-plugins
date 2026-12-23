@@ -300,6 +300,21 @@ def _note_answer(job: Job, answer: Answer, failure: Optional[str], fixed: str, r
     job.save(**{FIXES: [*fixes, fixed], MISMATCHES: found, RERUN_REASON: rerun})
 
 
+def _kept_unchanged(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> bool:
+    """文書を書いた後にコードが変わっていないので、書き直さなくてよいか。直す工程（`failure` がある）と、書き直しを求めた記録があるときは偽。"""
+    return failure is None and bool(step.get("keep_unchanged")) and not job.data.get(DOCS_REDO) and _code_unchanged(job)
+
+
+def _rerun_reason(git: Git, answer: Answer, failure: Optional[str], before: str) -> Optional[str]:
+    """直す工程が何も変えずに（作業場所が `before` のまま）返した、CI の再実行を求める理由。ほかは None。"""
+    return answer.ci_rerun if failure is not None and git.run("write-tree").strip() == before else None
+
+
+def _changed_docs(git: Git, tree: Path, since: str, targets: Sequence[Path]) -> list[str]:
+    """書き直させた対象のうち、`since` から変わったファイル。対象が無ければ空。"""
+    return changed_files(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
+
+
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。
 
@@ -315,13 +330,13 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         return
     git.run("add", "-A")
     before = git.run("write-tree").strip()
-    if failure is None and step.get("keep_unchanged") and not job.data.get(DOCS_REDO) and _code_unchanged(job):
+    if _kept_unchanged(job, step, failure):
         job.skip()
         return
     since = job.changed_since()
     found = match_chapters(git, tree, found_chapters, since)
     drafts = draft_dirs(tree, job.number)
-    if not found.owned and not found.unowned and not drafts and not needed:
+    if not (found.owned or found.unowned or drafts or needed):
         job.skip()
         job.save(docs="文書だけの変更")
         return
@@ -333,10 +348,9 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, job.talk_step(step))
     git.run("add", "-A")
-    # 何も変えずに CI の再実行を求めた回の回答は、設計の説明ではない
-    rerun = answer.ci_rerun if failure is not None and git.run("write-tree").strip() == before else None
-    written = changed_files(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
-    explained = _explained(job, answer, list(written)) if explain and rerun is None else {}
+    rerun = _rerun_reason(git, answer, failure, before)
+    written = _changed_docs(git, tree, since, targets)
+    explained = _explained(job, answer, list(written)) if explain and rerun is None else {}  # 再実行を求めた回答は、設計の説明ではない
     written += _drop_drafts(git, tree, drafts, draft_files, written)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
     _note_written(job, git, job.data[STARTED])
