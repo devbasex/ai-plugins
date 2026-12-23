@@ -1,27 +1,31 @@
 {
-  "summary": "ndf run の工程の定義（軽微の light。振る舞いもプログラムの構造も変えない局所の変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。approve_merge は承認が必要なリポジトリ（承認の明示の設定を先に見て、無ければ初期開発でないとき。phase が無いものを含む）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程（verify。ブランチ戦略の設定の検証ブランチへ PR を出してマージし、デプロイを待つ。設定が無ければ何もしない）の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
+  "summary": "ndf run の工程の定義（軽微の light。振る舞いもプログラムの構造も変えない局所の変更）。項目の意味は prototype.json の summary と同じ。rules はモードで変わる書き方の決まりで、build の指示へ差し込む。文書の工程（docs）は、検査とレビューが済んで中身が決まったコードに合わせて書くため、PR の直前に置き、文書の検査（check_docs）・文書のレビュー（review_docs）・文書の直し（fix_docs）で仕上げる（仕組みと戻り先は prototype と同じ）。approve_merge は承認が必要なリポジトリ（承認の明示の設定を先に見て、無ければ初期開発でないとき。phase が無いものを含む）で本番ブランチへマージする前に人の承認を待つ工程で、検証ブランチの工程（verify。ブランチ戦略の設定の検証ブランチへ PR を出してマージし、デプロイを待つ。設定が無ければ何もしない）の後に置く。merge の approve は、承認した先頭とマージする先頭が違うときに戻り、もう一度承認を求める工程",
   "concurrency": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,
   "conflicts": 5,
+  "docs_repairs": 3,
   "lead_until": "merge",
   "steps": [
     {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
     {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "振る舞いもプログラムの構造も変えない。関連する既存のテストを流して確かめる"},
-    {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800},
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 1, "must": ["critical", "major"], "repair": "fix"},
-    {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "write_design", "when": "{risks}のどれかに触れる"}}},
+    {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "check", "when": "{risks}のどれかに触れる"}}},
+    {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800, "keep_unchanged": true, "after": "check"},
+    {"id": "check_docs", "label": "変えた文書に関わる検査を流す", "run": "check_docs", "seconds": 1200, "docs_repair": "fix_docs"},
+    {"id": "review_docs", "label": "AI が文書の差分をコードと照らして 1 回だけ読む", "run": "review_docs", "prompt": "review_docs.md", "schema": "review_docs.schema.json", "seconds": 900, "must": ["critical", "major"], "repair": "fix", "docs_repair": "fix_docs"},
     {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},
     {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
-    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "seconds": 5400, "interval": 30, "repair": "fix"},
-    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
+    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "seconds": 5400, "interval": 30, "repair": "fix", "docs_repair": "fix_docs"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "docs_repair": "fix_docs", "conflict": "resolve", "approve": "approve_merge"},
     {"id": "deploy", "label": "本番へのデプロイの結果を待つ", "run": "deploy"},
     {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
   ],
   "repair": {
     "fix": {"label": "AI が失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"},
     "fix_commit": {"label": "AI が commit の hook の失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "pr"},
+    "fix_docs": {"label": "AI が文書を直す", "run": "docs", "prompt": "docs.md", "reason": "fix_docs.md", "seconds": 1800, "then": "check_docs"},
     "resolve": {"label": "AI がマージ先との衝突を解く", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"}
   }
 }

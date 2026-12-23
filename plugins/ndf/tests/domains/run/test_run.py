@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 import pytest
 from ndf.adapters.github import Pull
@@ -64,11 +64,12 @@ class Fake(Outside):
         self.finished: set[int] = set()  # マージ済みか閉じた PR（#6291）
         self.next_pr = 70  # 次に出す PR の番号
 
-    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+    def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
         self.calls.append("ask")
         self.envs.append(env)
         self.prompts.append(prompt)
-        (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
+        if step["prompt"] != "docs.md":  # 文書の工程はコードを変えない
+            (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
         return Answer(self.summary, "題", Spend(0.5), self.unmet)
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
@@ -325,7 +326,7 @@ def _log(tree: str) -> list[str]:
 
 
 @pytest.mark.parametrize("mode", ["standard", "strict"])
-def test_テスト_実装_設計_レビューの順に進み_本番へのマージの承認で_1_回だけ止まる(repo: Path, mode: str) -> None:
+def test_テスト_実装_レビュー_設計の順に進み_本番へのマージの承認で_1_回だけ止まる(repo: Path, mode: str) -> None:
     _with_phase(repo, "early")
     outside = TestsFirst(repo)
     outside.issue_text = FEATURE
@@ -333,15 +334,11 @@ def test_テスト_実装_設計_レビューの順に進み_本番へのマー�
         _strict(outside)
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("waiting", mode, "approve_merge")
-    assert [t["step"] for t in data["times"]][:9] == [
-        "mode", "split", "prepare", "write_tests", "build", "switch_build", "write_design", "check", "split_built",
-    ]  # fmt: skip
-    assert [c for c in outside.calls if c != "mode"] == ["ask", "ask", "ask", "check", "review", "pr"]
-    tests, build, design = [p for p in outside.prompts if "Issue #7" in p and "モードを" not in p][:3]
+    assert [c for c in outside.calls if c != "mode"] == ["ask", "ask", "check", "review", "ask", "pr"]
+    tests, build, review, design = [p for p in outside.prompts if "Issue #7" in p and "モードを" not in p]
     assert "受け入れ条件を写したテストだけ" in tests and "先に書いてある受け入れ条件のテストを通す" in build
     assert "決めたこと・捨てた案・前提" in design and FEATURE["body"] in design
-    review = outside.prompts[-1]
-    assert "+テスト" in review and ("設計も見る" in review) == (mode == "strict")  # 先にコミットしたテストもレビューの差分に載る
+    assert "+テスト" in review and "設計も見る" not in review  # 先にコミットしたテストもレビューの差分に載る
     data = approved_at(repo, outside, "approve_merge")
     assert (data["status"], [a["step"] for a in data["approvals"]]) == ("done", ["approve_merge"])
 
@@ -391,9 +388,9 @@ def test_却下すると理由を渡して実装からやり直し_設計とレ�
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が書かれていない")
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")
-    assert outside.calls == ["ask", "ask", "check", "review", "ask", "check", "review"]  # 実装 → 設計 → レビュー → 直し。PR は同じ
+    assert outside.calls == ["ask", "check", "review", "ask", "check", "review", "ask"]  # 実装 → レビュー → 直し → 設計。PR は同じ
     assert "却下された" in outside.prompts[0] and "危険が書かれていない" in outside.prompts[0]
-    assert "無し（1 回目のレビュー）" in outside.prompts[2] and "1 回目の指摘" not in outside.prompts[2]
+    assert "無し（1 回目のレビュー）" in outside.prompts[1] and "1 回目の指摘" not in outside.prompts[1]
     assert (data["approvals"][0]["reason"], data["feedback"], data["unmet"]) == ("危険が書かれていない", None, [])
     [(pr, _, body)] = outside.updated  # 最初は Refs で出した PR を、作り直した後の条件（満たした）で Closes に書き直す（#6236）
     assert pr == 70 and body.rstrip().endswith("Closes #7") and "上限" not in body
@@ -435,7 +432,7 @@ def test_文書の一式があれば_実物から書く設計に変えたファ�
 
     outside.ask = ask  # type: ignore[method-assign]
     data = run_with_mode(repo, outside)
-    prompt = outside.prompts[2]  # テスト・実装・設計
+    prompt = next(p for p in outside.prompts if "設計と仕様の変化の説明" in p)
     assert "- docs/app/detail/a.md（変えたファイル: a.txt）" in prompt and "- docs/app/requirements.md" in prompt
     assert "other.md" not in prompt and "要求定義書・設計書・詳細設計書" in prompt
     assert data["approval"]["design"] == {"state": "known", "summary": "要約", "files": ["docs/app/detail/a.md"]}
@@ -472,9 +469,9 @@ def test_standard_はレビューの指摘を直して検査から進め直し_P
     run_with_mode(repo, outside)
     data = approved_at(repo, outside, "approve_merge")
     assert (data["status"], data["mode"]) == ("done", "standard")
-    assert outside.calls == ["mode", "ask", "ask", "ask", "check", "review", "ask", "check", "review", "pr", "merge", "close"]
-    assert "引数の形が変わる" in outside.prompts[5] and "気になる" not in outside.prompts[5]  # 直すのは must の重要度だけ
-    assert "指針 3" not in outside.prompts[4] and "読みやすさ" in outside.prompts[4]
+    assert outside.calls == ["mode", "ask", "ask", "check", "review", "ask", "check", "review", "ask", "pr", "merge", "close"]
+    assert "引数の形が変わる" in outside.prompts[4] and "気になる" not in outside.prompts[4]  # 直すのは must の重要度だけ
+    assert "指針 3" not in outside.prompts[3] and "読みやすさ" in outside.prompts[3]
     assert (data["reviews"], data["review_fixes"], data["repairs"]) == (2, 1, 1)
     shown = (
         "指摘:\n- [major] a.txt:1（public_contract）引数の形が変わる（1 回目）\n- [minor] a.txt（external_exposure）気になる（1 回目）\n"
@@ -488,10 +485,10 @@ def test_2_回目のレビューには_1_回目の指摘と直した差分を渡
     outside.issue_text = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
     outside.findings = [[MAJOR, MINOR], []]
     run_with_mode(repo, outside)
-    first, second = outside.prompts[4], outside.prompts[6]  # mode・テスト・実装・設計・レビュー・直し・レビュー
-    assert "無し（1 回目のレビュー）" in first and "+4" in first
+    first, second = outside.prompts[3], outside.prompts[5]  # mode・テスト・実装・レビュー・直し・レビュー
+    assert "無し（1 回目のレビュー）" in first and "+3" in first
     assert "1 回目の指摘:\n- [major] a.txt:1（public_contract）引数の形が変わる\n- [minor]" in second
-    assert "-4\n+6" in second  # 直しの AI が a.txt を 4 から 6 へ変えた差分
+    assert "-3\n+5" in second  # 直しの AI が a.txt を 3 から 5 へ変えた差分
 
 
 def test_レビューの_AI_が作業場所を変えたら変更を捨てて止まる(repo: Path) -> None:
@@ -553,7 +550,7 @@ def test_上限まで指摘が残れば初期開発の外では止まり_再実�
     again.issue_text = outside.issue_text  # 本文は変えない（変えると PR の前の読み直しで実装へ戻る。#6544）
     assert run_with_mode(repo, again)["step"] == "approve_merge"
     assert approved_at(repo, again, "approve_merge")["status"] == "done"
-    assert again.calls == ["pr", "merge", "close"]
+    assert again.calls == ["ask", "pr", "merge", "close"]  # 残した指摘を直さずに、設計を書いて PR へ進む
     assert "- [major] a.txt:1（public_contract）引数の形が変わる" in again.bodies[0]
 
 

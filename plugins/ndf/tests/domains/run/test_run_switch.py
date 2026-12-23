@@ -10,16 +10,16 @@ FEATURE = {"title": "機能を足す", "body": "一覧に絞り込みを足す"}
 WORDING = {"title": "文言を直す", "body": "画面の文言だけを変える"}
 
 
-def test_standard_は実装の後に危険に触れると分かれば_strict_へ上げ_設計とレビューを_strict_で進める(repo: Path) -> None:
+def test_standard_は実装の後に危険に触れると分かれば_strict_へ上げ_検査から_strict_で進める(repo: Path) -> None:
     _with_phase(repo, "early")
     outside = Fake(repo)
     outside.issue_text = FEATURE
     outside.switches = ["up"]
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_merge")
-    assert outside.calls == ["mode", "ask", "ask", "ask", "check", "review", "pr"]  # テスト → 実装 → 切り替え → 設計 → 検査 → レビュー
+    assert outside.calls == ["mode", "ask", "ask", "check", "review", "ask", "pr"]  # テスト → 実装 → 切り替え → 検査 → レビュー → 設計
     assert "up: 秘密・権限" in outside.decided[0] and "down: " in outside.decided[0] and "+3" in outside.decided[0]
-    assert "戻し方を書く" in outside.prompts[3] and "設計も見る" in outside.prompts[4]
+    assert "戻し方を書く" in outside.prompts[4]
     assert [(m["after"], m["toward"], m["from"], m["mode"]) for m in data["mode_switches"]] == [
         ("switch_build", "up", "standard", "strict")
     ]
@@ -41,15 +41,15 @@ def test_standard_は実装の後に局所の変更に収まると分かれば_l
     assert data["approval"]["design"]["state"] == "none"
 
 
-def test_light_はデプロイの前に危険に触れると分かれば_strict_へ上げ_設計とレビューからやり直す(repo: Path) -> None:
+def test_light_はデプロイの前に危険に触れると分かれば_strict_へ上げ_検査とレビューからやり直す(repo: Path) -> None:
     _with_phase(repo, "early")
     outside = Fake(repo)
     outside.issue_text = WORDING
     outside.switches = ["up"]
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_merge")
-    assert outside.calls == ["mode", "ask", "check", "review", "ask", "check", "review", "pr"]  # 切り替えの後は設計から
-    assert "設計も見る" in outside.prompts[-1] and "無し（1 回目のレビュー）" in outside.prompts[-1]  # strict の観点で新しく読む
+    assert outside.calls == ["mode", "ask", "check", "review", "check", "review", "ask", "pr"]  # 切り替えの後は検査から
+    assert "無し（1 回目のレビュー）" in outside.prompts[-2]  # strict で新しく読む
     assert len(outside.decided) == 1
     assert data["mode_switches"][0]["after"] == "switch_deploy"
 

@@ -21,7 +21,8 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 記録を変えるたびに時刻を `updated_at` に残す（`ndf run --status` の最後に変わった時刻）。
 進めるプロセスの番号・開始時刻・ホスト名を記録の `pid`・`pid_start`・`host` に残し、`ndf run --status` が落ちたプロセスの記録を見分ける。
 文書だけの失敗（`DocsFailed`）は、工程に `docs_repair` があれば文書を直す工程へ渡し、`docs_repairs` 回まで別に数える（#7032）。
-工程の `after` は、続きから進むときに最後の実装の後で済んでいるはずの工程で、済んでいなければそこから進める（`_first_step`。#7032）。
+工程の `after` は、続きから進むときに最後の実装とモードの切り替えの後で済んでいるはずの工程で、済んでいなければそこから進める（`_first_step`。#7032）。
+モードを切り替えるか、実装からやり直すときは、文書と説明を書き直させ、文書のレビューも取り直させる（`restart_docs`。#7033）。
 解いた衝突の回数は、再実行をまたいで `conflicts` へ数える（解き直しの多さを比べる材料）。
 承認の工程は、回答が無ければ `Waiting` を上げ、記録を `waiting` にして止まる（何を承認するかと読む材料は記録の `approval`）。
 回答（`answer`）は記録の `approvals` に残し、承認なら次の工程へ、却下なら工程の `reject` の工程（実装）へ理由（記録の `feedback`）を持って戻る。`reject` の無い工程なら止まる。
@@ -100,6 +101,10 @@ PATCH = "run-relaunch"
 RELAUNCHED = "relaunched"
 # コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
 BUILD = "ai"
+# 文書のレビューの結果を持つ記録の項目（中身は `doc_review`）と、コードが変わっていなくても文書を書き直させる記録の項目（#7033）
+DOCS_READ, DOCS_REDO = "docs_review", "docs_redo"
+# 実物から書いた設計の要約と、書き直した文書を持つ記録の項目
+DESIGN_NOTE = "design_note"
 # CI の落ちたジョブを再実行する工程の名前と実装の名前（#6362）。定義の並びには無く、直す工程の AI の回答で入る
 RERUN = "rerun_ci"
 # 工程の定義で、衝突を渡す直す工程のキー（`repair` は失敗を渡す直す工程）
@@ -151,7 +156,11 @@ class Settled(Exception):
 
 
 class Edited(Exception):
-    """PR を出す前かマージの前に、Issue の本文の人が書いた所が書き換えられた。`reason` を持って実装の工程へ戻る（#6544）。"""
+    """PR を出す前かマージの前に、Issue の本文の人が書いた所が書き換えられた。`reason` を持って実装の工程へ戻る（#6544）。
+
+    `docs_read` は、文書のレビューの結果を持ち続け、作り直した後に読み直させないか（#7033）。"""
+
+    docs_read = False
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -361,9 +370,14 @@ def restart_review(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"review_done": False, "review_start": data["reviews"]}
 
 
-def restart_build(data: Mapping[str, Any], reason: str) -> dict[str, Any]:
-    """理由 `reason` を持って実装の工程からやり直すときの記録の値。レビュー・検証ブランチでの確かめ・承認を、作り直した中身で取り直させる。"""
-    return {"feedback": reason, "verify": {}, KEPT_APPROVAL: None, **restart_review(data)}
+def restart_docs(read_again: bool = True) -> dict[str, Any]:
+    """文書と、設計と仕様の変化の説明を書き直させる記録の値。`read_again` なら文書のレビューも取り直させる（#7033）。"""
+    return {DOCS_REDO: True, DESIGN_NOTE: None, **({DOCS_READ: None} if read_again else {})}
+
+
+def restart_build(data: Mapping[str, Any], reason: str, read_docs_again: bool = True) -> dict[str, Any]:
+    """理由 `reason` を持って実装の工程からやり直すときの記録の値。レビュー・文書・検証ブランチでの確かめ・承認を、作り直した中身で取り直させる。"""
+    return {"feedback": reason, "verify": {}, KEPT_APPROVAL: None, **restart_review(data), **restart_docs(read_docs_again)}
 
 
 def drop_kept(job: Job) -> None:
@@ -784,6 +798,7 @@ def _switch(job: Job) -> dict[str, Any]:
         mode_switches=[*job.data["mode_switches"], moved],
         switch=None,
         step=to["step"],
+        **restart_docs(),
     )
     job.say(f"モードを {before} から {to['mode']} へ切り替えた: {to['reason']}")
     return workflow
@@ -843,15 +858,16 @@ def _act_if_on(job: Job, step: Mapping[str, Any], action: Action) -> None:
 
 
 def _first_step(job: Job, workflow: Mapping[str, Any]) -> str:
-    """続きから進める工程。記録の工程が `after` を持ち、その工程が最後の実装の後にまだ通っていなければ、`after` の工程から進める。
+    """続きから進める工程。記録の工程が `after` を持ち、その工程が最後の実装とモードの切り替えの後にまだ通っていなければ、`after` の工程から進める。
 
-    文書を検査の前に書いていたバージョンの記録が、検査とレビューを通らずに PR へ進まないためである（#7032）。"""
+    文書を検査の前に書き、切り替えの後に文書から進めていたバージョンの記録が、検査とレビューを通らずに PR へ進まないためである（#7032・#7033）。"""
     at = job.data.get("step") or workflow["steps"][0]["id"]
     needed = next((s["after"] for s in workflow["steps"] if s["id"] == at and "after" in s), None)
     if needed is None:
         return str(at)
-    builds = {s["id"] for s in workflow["steps"] if s["run"] == BUILD}
-    last = next((t["step"] for t in reversed(job.data["times"]) if t["ok"] and t["step"] in {needed, *builds}), None)
+    before = {s["id"] for s in workflow["steps"] if s["run"] == BUILD}
+    before |= {m["after"] for m in job.data["mode_switches"][-1:]}  # 切り替えた工程の前の検査は、切り替える前のモードのもの
+    last = next((t["step"] for t in reversed(job.data["times"]) if t["ok"] and t["step"] in {needed, *before}), None)
     return str(at if last == needed else needed)
 
 
@@ -892,7 +908,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
             continue
         except Edited as edited:
             build = next((s["id"] for s in workflow["steps"] if s["run"] == BUILD), None)
-            _go_back(job, steps, build, edited, **restart_build(job.data, edited.reason))
+            _go_back(job, steps, build, edited, **restart_build(job.data, edited.reason, not edited.docs_read))
             continue
         except Settled as settled:
             job.save(status=DONE, reason=str(settled))

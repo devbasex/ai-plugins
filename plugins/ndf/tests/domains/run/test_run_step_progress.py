@@ -135,10 +135,10 @@ def test_直す工程の実行中は_渡した工程が失敗で_戻って通る
 
 
 def test_モードを切り替えた_Issue_は切り替える前に通った工程の後に先の工程が並ぶ() -> None:
-    switched = [{"from": "standard", "mode": "light", "after": "switch_build", "step": "docs", "toward": "down"}]
-    times = [_time("prepare", 0, 1), _time("build", 1, 2), _time("switch_build", 2, 3), _time("docs", 3, None, ok=False)]
-    ids = list(_rows("docs", times, mode="light", mode_switches=switched))
-    assert ids[:7] == ["mode", "split", "prepare", "write_tests", "build", "switch_build", "docs"]
+    switched = [{"from": "standard", "mode": "light", "after": "switch_build", "step": "check", "toward": "down"}]
+    times = [_time("prepare", 0, 1), _time("build", 1, 2), _time("switch_build", 2, 3), _time("check", 3, None, ok=False)]
+    ids = list(_rows("check", times, mode="light", mode_switches=switched))
+    assert ids[:8] == ["mode", "split", "prepare", "write_tests", "build", "split_built", "switch_build", "check"]
     assert "write_design" not in ids and ids[-1] == "close"
 
 

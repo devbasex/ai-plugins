@@ -150,6 +150,8 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "week": reached["week"],
         **{k: data[k] for k in flow.SPENT},
         "repairs": data["repairs"],
+        "docs_repairs": data["docs_repairs"],
+        "mode": data.get("mode"),
         "resume_seconds": [_seconds(r["stopped_at"], r["resumed_at"]) for r in data["resumes"]],
         "causes": causes(data["summary"]) if "summary" in data else [],  # AI が書く前に止まった記録には本文が無い
         **ab_decide.measures(data),  # A/B テストの群と比べる数（#6567）
