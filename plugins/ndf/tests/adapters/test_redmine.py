@@ -13,7 +13,7 @@ import httpx
 import pytest
 import redmine_cli_fake
 
-from ndf.adapters import http, redmine
+from ndf.adapters import http, outward, redmine
 
 from ._http_helpers import TracingTransport
 
@@ -96,6 +96,20 @@ def test_cli_time_limit_is_timeout_with_sent(monkeypatch: pytest.MonkeyPatch) ->
         redmine.Client(runner=slow).ticket(5)
     assert info.value.kind == "timeout" and info.value.sent is True
     assert "秒" in str(info.value)
+
+
+def test_write_refused_by_the_outward_check_is_not_sent_but_reads_are() -> None:
+    client, transport = _client(lambda request: _json(200, {"issue": _raw_issue()}))
+    sent: list[int] = []
+
+    def refuse() -> None:
+        raise RuntimeError("ロックを取り直された")
+
+    with outward.checked_by(refuse):
+        client.ticket(5)
+        with pytest.raises(RuntimeError, match="取り直された"):
+            client.update(5, {"notes": "注記"}, http.SendHooks(on_send=lambda: sent.append(1)))
+    assert [r.method for r in transport.seen] == ["GET"] and sent == []
 
 
 def test_cli_auth_failure_without_response_is_auth() -> None:

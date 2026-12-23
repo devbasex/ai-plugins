@@ -44,7 +44,7 @@ import time
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, closing, contextmanager, nullcontext
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, closing, contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
@@ -53,6 +53,7 @@ from filelock import FileLock, Timeout
 from githubkit.throttling import BaseThrottler
 
 from ndf import slot_pool
+from ndf.adapters import outward
 from ndf.adapters.run_log import diag
 from ndf.contracts import limits
 
@@ -179,6 +180,18 @@ class Unsent(Exception):
     def __init__(self, cause: BaseException) -> None:
         super().__init__(str(cause))
         self.cause = cause
+
+
+class _Refused(Unsent):
+    """外へ書く直前の確かめ（`outward`）が止めた。順番の口（`passing`）が確かめの出した例外へ戻す。"""
+
+
+def _check_outward() -> None:
+    """順番を取った後、送る直前に外へ書く確かめ（`outward`）を打つ。確かめが止めれば `_Refused` で予約を取り消させる。"""
+    try:
+        outward.before_write()
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 送らずに出る理由はどの例外でも、予約を取り消してから元の例外へ戻す
+        raise _Refused(exc) from None
 
 
 def _bounded(remaining: Optional[Callable[[], float]], cap: float) -> tuple[float, bool]:
@@ -528,9 +541,15 @@ class WriteGate(BaseThrottler):
     def passing(self, request: httpx.Request, remaining: Optional[Callable[[], float]] = None) -> Generator[None, Any, Any]:
         """書き込みなら順番を取ってから通す（`remaining` があれば予算の中で。収まらなければ `Busy`）。読み取りはすぐ通す。"""
         writes = classified(request)
-        gate = nullcontext() if writes is None else self.hold(writes.kind, writes.count, remaining)
-        with gate:
+        if writes is None:
             yield
+            return
+        try:
+            with self.hold(writes.kind, writes.count, remaining):
+                _check_outward()
+                yield
+        except _Refused as refused:
+            raise refused.cause from None
 
     @asynccontextmanager
     async def async_passing(self, request: httpx.Request, remaining: Optional[Callable[[], float]] = None) -> AsyncGenerator[None, Any]:
@@ -539,8 +558,12 @@ class WriteGate(BaseThrottler):
         if writes is None:
             yield
             return
-        async with self.async_hold(writes.kind, writes.count, remaining):
-            yield
+        try:
+            async with self.async_hold(writes.kind, writes.count, remaining):
+                _check_outward()
+                yield
+        except _Refused as refused:
+            raise refused.cause from None
 
     @asynccontextmanager
     async def async_hold(self, kind: str, count: int = 1, remaining: Optional[Callable[[], float]] = None) -> AsyncGenerator[None, Any]:
