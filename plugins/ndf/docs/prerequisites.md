@@ -27,8 +27,9 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 | codex（Codex CLI） | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 0.122.0 | `npm install -g @openai/codex` の後に `codex login` |
 | kiro-cli | cross-review・cross-refactoring の既定のレビュー役、`external-ai` | 記載なし（2.18.0・2.24.1 で確かめた） | 認証は `kiro-cli whoami` で確かめる |
 | agy（Antigravity CLI） | cross-review・cross-refactoring で名指ししたときのレビュー役（`--reviewer agy`） | 記載なし | 認証は `agy models` で確かめる |
-| gws（Google Workspace CLI） | Google Drive・Docs・Slides への書き出しと読み込み（`document-systems` の Skill の `references/google-workspace.md`） | 記載なし | `npm install -g @googleworkspace/cli`。同意を取って NDF が入れることもある |
-| node・npm | gws と codex の導入、リリースの形「スライド」（pptx の生成） | 記載なし | — |
+| `gwscli`（Google の公式の Google Workspace CLI） | Google Drive・Docs・Slides への書き出しと読み込み（`document-systems` の Skill の `references/google-workspace.md`） | 記載なし（手順は 1.0.24 で確かめた） | `npm install -g @googleworkspace/gwscli`（Node.js 22 以上）。無ければ AI が入れることもある |
+| gws（コミュニティーの Google Workspace CLI） | `gwscli` が無く gws しか無い環境での、同じ操作（`references/google-workspace-gws.md`） | 記載なし | 新しく入れなくてよい |
+| node・npm | `gwscli` と codex の導入、リリースの形「スライド」（pptx の生成） | 記載なし | — |
 | docker（compose を含む） | worktree ごとのテストの環境（`ndf worktree testenv`）、`ndf run` の検査がリポジトリの compose の環境を使うとき（Issue ごとに `COMPOSE_PROJECT_NAME` を分け、終わったら消す）、`chrome-cdp` の中継 | 記載なし | `NDF_DOCKER_COMMAND` で別のコマンドに替えられる |
 | aws（AWS CLI） | Agent Wrapper のアカウントを Bedrock で使うとき | 記載なし | — |
 | ant（Anthropic CLI） | Agent Wrapper に登録した API キーの消費を、組織の管理用のサインイン（`org:admin`）で Anthropic から読むとき（#5935） | 記載なし（2.19.0 で確かめた） | 入れ方は下の「ant の入れ方」。Claude Code の `claude` とは別のツールで、Claude Console（platform.claude.com）の組織にサインインする |

@@ -151,10 +151,10 @@ node <資料>/slides/build-deck.js <出力>.pptx [<theme.json>]
 
 `gdrive` のとき:
 
-1. pptx を Google Slides へ変換する。新しく作るときは pptx を上げて `mimeType` を指定して複製し、既にある
-   Google Slides は同じ URL のまま差し替える（置く場所と手段は `document-systems` の `system-gdrive.md`）
+1. pptx を Google Slides へ変換する。既にある Google Slides を同じ URL のまま差し替えられるかは、使う CLI で変わる
+   （置く場所と手段は `document-systems` の `system-gdrive.md`）
 2. ページごとのサムネイルを取り、全ページを見る（`layout-review`）
-3. 文字あふれ・重なりは `layout-review` の変更要求先へ戻し、作り直してから 1. の差し替えで同じ URL に上げ直す
+3. 文字あふれ・重なりは `layout-review` の変更要求先へ戻し、作り直してから 1. の手段で上げ直す（URL が変わったら、新しい URL を伝える）
 
 ## 開発版のデプロイ
 
