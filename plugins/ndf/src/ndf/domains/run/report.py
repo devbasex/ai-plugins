@@ -40,7 +40,7 @@ from types import MappingProxyType
 from typing import Any, Optional
 
 from ndf import process_start
-from ndf.core import settings
+from ndf.core import settings, tracker
 from ndf.domains.run import (
     ab_decide, check_waits, detach, flow, leftover, order, queue_slot, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
 )  # fmt: skip
@@ -330,12 +330,14 @@ def busy_elsewhere(data: Mapping[str, Any]) -> bool:
     return data.get("status") == flow.RUNNING and not mine and _alive(data)
 
 
-def branch_in_use(folder: Path, branch: str) -> bool:
+def branch_in_use(folder: Path, branch: str, main: Path) -> bool:
     """`branch` が、実行中の `ndf run`（このプロセスも含む）の Issue のものか。片付け（`worktree.sweep`）が消さずに残す（#5981）。
 
-    新しいバージョンで起動し直すために止まった Issue（記録の `relaunch`）も、すぐに続きを流すので実行中とみなす。"""
+    新しいバージョンで起動し直すために止まった Issue（記録の `relaunch`）も、すぐに続きを流すので実行中とみなす。
+    `main` の設定が `redmine` なら、`<branch_prefix><番号>-` で始まる名前もその Issue のものとみなす（#7045）。"""
     found = _BRANCH.match(branch)
-    data = record.read(folder, int(found[1])) if found else None
+    number = int(found[1]) if found else tracker.run_issue(branch, main)
+    data = record.read(folder, number) if number is not None else None
     if data is None:
         return False
     return detach.relaunching(data) is not None or (data.get("status") == flow.RUNNING and _alive(data))

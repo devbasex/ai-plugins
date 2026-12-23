@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -103,3 +104,15 @@ def test_rerun_does_not_commit_the_prepare_twice(made: SimpleNamespace, tmp_path
     tip = git_sandbox.sh(made.origin, "rev-parse", "main^1", strip=True)  # 版上げの前の main
     assert git_sandbox.sh(made.origin, "rev-list", "--count", f"{tip}..release/v1.2.4", strip=True) == "1"
     assert _show(made, "main") == "一\n二\n"
+
+
+def test_版上げの_PR_に設定のラベルが付く(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = made.work / ".ndf/project.json"
+    setting = {"labels": ["auto"], "labels_by_kind": {"other": ["release"]}}
+    test_run_release._write(made.work, ".ndf/project.json", {**json.loads(path.read_text()), "workflow": {"pull_request": setting}})
+    git_sandbox.sh(made.work, "commit", "-qam", "PR の設定")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+    marked: list[tuple[int, list[str]]] = []
+    monkeypatch.setattr(run_release.pull_marks.issues_gh, "add_labels", lambda hub, pr, labels: marked.append((pr, labels)))
+    run_release.release("patch", made.work)
+    assert marked == [(9, ["auto", "release"])]

@@ -97,5 +97,5 @@ def test_どの片付けの入り口も_実行中の作業場所だけを残し_
 def test_検証ブランチへの短命ブランチも実行中の_Issue_のものとみなし_ほかの名前は見ない(merged: Path) -> None:
     folder = merged / ".ndf/run"
     _leave(merged, 8, status=flow.RUNNING, pid=os.getpid(), host=socket.gethostname(), pid_start=process_start.recorded_start(os.getpid()))
-    assert report.branch_in_use(folder, "run/8-for-qa-epsilon")
-    assert not any(report.branch_in_use(folder, b) for b in ("run/80", "feat/8", "run/8x"))
+    assert report.branch_in_use(folder, "run/8-for-qa-epsilon", merged)
+    assert not any(report.branch_in_use(folder, b, merged) for b in ("run/80", "feat/8", "run/8x"))

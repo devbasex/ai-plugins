@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
+from ndf.domains.release import delivery_confirm
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Failed, Outside
 from strategy_fixture import section
@@ -141,8 +144,6 @@ def test_検証ブランチへの_cherry_pick_が衝突したら止まる(repo: 
 
 
 def test_デプロイの待ちはマージのコミットの実行が終わるまで読み直し_落ちたら理由を返す(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-
     from ndf.domains.run import outside as outside_mod
 
     asked: list[tuple[str, str, str]] = []
@@ -193,3 +194,126 @@ def test_検証ブランチのデプロイを待つ間に落ちても_再開で�
     assert data["status"] == "done", data.get("reason")
     assert again.calls == ["deploy deploy-qa.yml", "merge", "close"]  # 検証ブランチへの PR を作り直さず、マージもし直さない
     assert data["verify"]["qa/epsilon"]["pr"] == 80
+
+
+def _change(main: Path, name: str, text: str, *branches: str) -> None:
+    """ファイル `name` を `text` にしたコミットを、リモートのブランチ `branches` のそれぞれの先頭へ足す。"""
+    for branch in branches:
+        git(main, "fetch", "-q", "origin")
+        git(main, "checkout", "-q", "--detach", f"origin/{branch}")
+        (main / name).write_text(text)
+        git(main, "add", name)  # 記録の DB（.ndf/run）を含めない
+        git(main, "commit", "-qm", f"{branch} の {name}")
+        git(main, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    git(main, "checkout", "-q", "main")
+
+
+def _set_verify(main: Path, origin: Path, **row: object) -> None:
+    """検証ブランチ qa/epsilon の設定へ `row` を足して main へ入れる。"""
+    _with_verify(main, origin)
+    path = main / ".ndf/project.json"
+    project = json.loads(path.read_text())
+    project["branch_strategy"]["branches"]["verify"][0] |= row
+    path.write_text(json.dumps(project))
+    git(main, "commit", "-qam", "検証ブランチごとの設定")
+    git(main, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+
+def _contains(origin: Path, base: str, head: str) -> bool:
+    return git(origin, "merge-base", base, head).strip() == git(origin, "rev-parse", base).strip()
+
+
+@pytest.mark.parametrize("include", [True, False])
+def test_ベースブランチをマージする設定なら_検証ブランチへの_PR_の先頭がベースブランチの先頭を含む(
+    repo: Path, tmp_path: Path, include: bool
+) -> None:
+    origin = tmp_path / "origin.git"
+    _set_verify(repo, origin, include_base=include)
+    _change(repo, "qa.txt", "検証ブランチだけ\n", "qa/epsilon")
+    outside = VerifyFake(repo, origin)
+    data = drive_standard(repo, outside)
+    assert data["status"] == "done", data.get("reason")
+    head = data["verify"]["qa/epsilon"]["head"]
+    assert _contains(origin, "main", head) is include
+    assert _contains(origin, "qa/epsilon", head)
+    assert "qa.txt" not in git(origin, "ls-tree", "--name-only", outside.heads[-1])  # 作業ブランチには検証ブランチを混ぜない
+
+
+def test_ベースブランチのマージが衝突したら_短命ブランチを捨て_相手のブランチを示して止まる(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _set_verify(repo, origin, include_base=True)
+    _change(repo, "b.txt", "qa\n", "qa/epsilon")
+    _change(repo, "b.txt", "main\n", "main")
+    data = drive_standard(repo, VerifyFake(repo, origin))
+    assert (data["status"], data["step"]) == ("stopped", "verify")
+    assert "qa/epsilon へ main をマージすると衝突した" in data["reason"] and "b.txt" in data["reason"]
+    assert not (repo / ".worktrees/run/7-for-qa-epsilon").exists()
+    assert not git(repo, "branch", "--list", "run/7-for-qa-epsilon")
+    assert not git(origin, "branch", "--list", "run/7-for-qa-epsilon")
+    work = Path(data["worktree"])
+    assert git(work, "rev-parse", "HEAD") == git(origin, "rev-parse", "run/7")  # 作業ブランチは PR に出したまま
+    assert not git(work, "status", "--porcelain")
+
+
+def test_ベースブランチが進んで検証ブランチへの_PR_が落ちたら_もう一度の実行でマージし直す(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _set_verify(repo, origin, include_base=True)
+
+    class Fallen(VerifyFake):
+        def merge(self, pr: int, *args: object) -> None:  # type: ignore[override]
+            if pr == 80:
+                raise Failed("#80 の CI が 1 件落ちた", "main を含まない")
+            super().merge(pr, *args)  # type: ignore[arg-type]
+
+    data = drive_standard(repo, Fallen(repo, origin))
+    assert (data["status"], data["step"]) == ("stopped", "verify")
+    _change(repo, "new.txt", "進んだ\n", "main")
+    again = drive_standard(repo, VerifyFake(repo, origin))
+    assert again["status"] == "done", again.get("reason")
+    assert "new.txt" in git(origin, "ls-tree", "--name-only", again["verify"]["qa/epsilon"]["head"])
+
+
+class CommandFake(VerifyFake):
+    """検証ブランチへの PR を origin へマージし、結果を読むコマンドは本物の部品で実行させる。"""
+
+    def merge(self, pr: int, head: str, *args: object) -> None:  # type: ignore[override]
+        if pr == 80:
+            git(self.origin, "update-ref", "refs/heads/qa/epsilon", head)
+        super().merge(pr, head, *args)  # type: ignore[arg-type]
+
+    def pull_reader(self) -> SimpleNamespace:  # type: ignore[override]
+        return SimpleNamespace(pull=lambda pr: SimpleNamespace(merge_sha=git(self.origin, "rev-parse", "qa/epsilon").strip()))
+
+
+def test_検証ブランチのデプロイの結果をコマンドで読み_落ちたら止まり_もう一度の実行で待ちから続く(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin, state = tmp_path / "origin.git", tmp_path / "state"
+    state.write_text("1")
+    monkeypatch.setenv("QA_STATE", str(state))
+    monkeypatch.setenv("QA_OTHER", "渡さない")
+    command = 'test "$(git rev-parse HEAD)" = {revision} && test -z "$QA_OTHER" || exit 9; exit $(cat "$QA_STATE")'
+    _set_verify(repo, origin, deploy={"command": command, "env": ["QA_STATE"], "timeout_seconds": 60})
+    data = drive_standard(repo, CommandFake(repo, origin))
+    assert (data["status"], data["step"]) == ("stopped", "verify")
+    assert "qa/epsilon へマージしたが" in data["reason"] and "CD の結果が失敗（failure）" in data["reason"]
+    state.write_text("0")
+    again = CommandFake(repo, origin)
+    data = drive_standard(repo, again)
+    assert data["status"] == "done", data.get("reason")
+    assert again.calls == ["merge", "close"]  # 検証ブランチへの PR を出し直さず、マージもし直さない
+    assert "成功を返した" in data["verify"]["qa/epsilon"]["deploy"]
+
+
+def test_検証ブランチのデプロイの結果を読むコマンドが上限の秒までに終わらなければ_理由を示して止まる(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(
+        delivery_confirm.Reach.__new__, "__defaults__", (None, lambda: float(next(clock)), lambda s: None, subprocess.run, None)
+    )
+    origin = tmp_path / "origin.git"
+    _set_verify(repo, origin, deploy={"command": "exit 75", "timeout_seconds": 350})
+    data = drive_standard(repo, CommandFake(repo, origin))
+    assert (data["status"], data["step"]) == ("stopped", "verify")
+    assert "待ちの上限（350 秒）に当たった" in data["reason"]
