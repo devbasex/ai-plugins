@@ -39,6 +39,22 @@ def test_verdicts_are_reflected_and_not_written_twice(repo_dir, fake, run_issues
     assert again["metrics"]["already"] == [1, 2] and len(fake.writes) == writes
 
 
+WAITS = "本文\n\n## 着手の条件\n\n- after: #9\n"
+
+
+def test_adding_a_start_condition_adds_the_waiting_label_before_the_body(repo_dir, fake, run_issues, tmp_path):
+    """キューにある Issue の本文に着手の条件を足すと、条件待ちのラベルも付く。条件を増やさない直しには付けない（#7093）。"""
+    fake.issue(1, body="本文")
+    fake.issue(2, body=WAITS)
+    fake.issue(3, body="本文")
+    bodies = {1: WAITS, 2: f"{WAITS}\n## 補足\n\n追記", 3: WAITS.replace("- after", "- [x] after")}
+    plan = {"actions": [_act(fake, n, "追記が要る", {"body": body}) for n, body in bodies.items()]}
+    assert _apply(run_issues, tmp_path, plan)["metrics"]["applied"] == [1, 2, 3]
+    assert [fake.issues[n]["labels"] for n in (1, 2, 3)] == [["ndf: waiting"], [], []]
+    first = [w for w in fake.writes if "/issues/1" in str(w)]
+    assert "labels" in str(first[0]) and "着手の条件" in str(first[1])  # 本文だけが書かれた間に始まらない
+
+
 def test_wont_do_waits_for_approval_as_a_gate(repo_dir, fake, run_issues, tmp_path):
     fake.issue(4)
     plan = {"actions": [_act(fake, 4, "やらない", {"state": "closed", "state_reason": "not_planned"})]}
@@ -178,9 +194,9 @@ def _stub_plan(gh: StubRest) -> dict:
     return {"actions": [act]}
 
 
-def _written(labels: list[str]) -> str:
-    """StubRest の課題へ本文「新」と `labels` を書いた後の要約値。"""
-    return model.snapshot_digest({"title": "題", "body": "新", "state": "open", "milestone": None, "labels": labels})
+def _written(labels: list[str], body: str = "新") -> str:
+    """StubRest の Issue へ本文 `body` と `labels` を書いた後の要約値。"""
+    return model.snapshot_digest({"title": "題", "body": body, "state": "open", "milestone": None, "labels": labels})
 
 
 def _journal_rows(tmp_path: Path) -> list[dict]:
@@ -190,7 +206,7 @@ def _journal_rows(tmp_path: Path) -> list[dict]:
 def test_write_order_and_applied_record(tmp_path):
     gh = StubRest(["old", "stale", "keep"])
     got = actions.apply_actions(gh, actions.Journal(tmp_path), _stub_plan(gh))
-    assert gh.writes == [("PATCH", "", {"body": "新"}), ("POST", "/labels", {"labels": ["bug"]}),
+    assert gh.writes == [("POST", "/labels", {"labels": ["bug"]}), ("PATCH", "", {"body": "新"}),
                          ("DELETE", "/labels/old", None), ("DELETE", "/labels/stale", None)]  # fmt: skip
     assert got["buckets"]["applied"] == [9] and got["items"][0]["reason"] == "body, +bug, -old, -stale"
     digest = _written(["keep", "bug"])
@@ -202,7 +218,7 @@ def test_write_order_and_applied_record(tmp_path):
 def test_write_failing_first_leaves_no_record(tmp_path):
     gh = StubRest(["old", "stale"], fail_at=1)
     got = actions.apply_actions(gh, actions.Journal(tmp_path), _stub_plan(gh))
-    assert got["buckets"]["failed"] == [9] and got["failed"] == [{"number": 9, "error": "落ちた: PATCH /repos/acme/widgets/issues/9"}]
+    assert got["buckets"]["failed"] == [9] and got["failed"] == [{"number": 9, "error": "落ちた: POST /repos/acme/widgets/issues/9/labels"}]
     assert gh.writes == [] and _journal_rows(tmp_path) == []
 
 
@@ -210,8 +226,8 @@ def test_write_failing_midway_records_partial_digest_and_resumes(tmp_path):
     gh = StubRest(["old", "stale"], fail_at=4)
     plan = _stub_plan(gh)
     got = actions.apply_actions(gh, actions.Journal(tmp_path), plan)
-    # 本文・ラベルの追加・1 つ目の外しまで書けて、2 つ目の外しで落ちる
-    assert got["buckets"]["failed"] == [9] and [w[0] for w in gh.writes] == ["PATCH", "POST", "DELETE"]
+    # ラベルの追加・本文・1 つ目の外しまで書けて、2 つ目の外しで落ちる
+    assert got["buckets"]["failed"] == [9] and [w[0] for w in gh.writes] == ["POST", "PATCH", "DELETE"]
     assert _journal_rows(tmp_path) == [{"result": "partial", "digest": _written(["stale", "bug"])}]
     # 打ち直しは自分の書き込みを並行の更新と取り違えず、残りだけを書く
     again = actions.apply_actions(gh, actions.Journal(tmp_path), plan)
@@ -220,11 +236,11 @@ def test_write_failing_midway_records_partial_digest_and_resumes(tmp_path):
     assert _journal_rows(tmp_path)[0]["result"] == "applied" and _journal_rows(tmp_path)[0]["remove_labels"] == ["stale"]
 
 
-def test_write_failing_after_patch_records_partial(tmp_path):
+def test_write_failing_after_labels_records_partial(tmp_path):
     gh = StubRest(["old"], fail_at=2)
     got = actions.apply_actions(gh, actions.Journal(tmp_path), _stub_plan(gh))
-    assert got["buckets"]["failed"] == [9] and gh.writes == [("PATCH", "", {"body": "新"})]
-    assert _journal_rows(tmp_path) == [{"result": "partial", "digest": _written(["old"])}]
+    assert got["buckets"]["failed"] == [9] and gh.writes == [("POST", "/labels", {"labels": ["bug"]})]
+    assert _journal_rows(tmp_path) == [{"result": "partial", "digest": _written(["old", "bug"], body="元")}]
 
 
 def test_apply_adds_the_rank_section_to_a_description_without_one(repo_dir, fake, run_issues, tmp_path):

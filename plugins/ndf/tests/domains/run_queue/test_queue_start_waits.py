@@ -121,6 +121,8 @@ def test_人の作業は本文の進行を書いても済む() -> None:
     world.waiting[5] = {"updated_at": "t2", "body": f"{HUMAN}\n## 進行\n\nmacOS で通った\n"}
     observe.read_waits(world, MAIN, entry)  # type: ignore[arg-type]
     assert (entry[shape.WAITS], entry["queue"]) == ([], [5])
+    # 始める直前に本文だけを読んでも済んだと分かるよう、ラベルを外す前にチェックを付ける（#7093）
+    assert world.calls == [("tick_human", 5, ("human: macOS の実機で手順を行う",)), ("unlabel", 5)]
 
 
 def _status(folder: Path, monkeypatch: pytest.MonkeyPatch, entry: dict[str, Any]) -> list[dict[str, Any]]:

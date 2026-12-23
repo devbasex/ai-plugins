@@ -380,9 +380,7 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("条件待ちの Issue を読めない"):
         rows = start_waits.written_rows(world.waiting_rows(main), {*entry["running"], *locked_issues(entry)})
         waits = start_waits.refreshed_waits(rows, entry[WAITS])
-        refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
-        if refs or queries:
-            start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
+        _read_conditions(world, main, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)
     freed: list[int] = []
@@ -395,12 +393,39 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
                 closed.add(row["issue"])
             continue
         with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
+            done = start_waits.unticked_human(row)
+            if done:  # 始める直前に本文だけを読んでも、済んだと分かるようにする（#7093）
+                world.tick_human(main, row["issue"], done)
             world.unlabel_waiting(main, row["issue"])
             freed.append(row["issue"])
     start_waits.free_waits(entry, start_waits.rejudge_people(entry, freed))
     waiting = waiting_issues(entry)
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in waiting]
     _restore_stuck(world, main, entry, sorted(before - waiting - closed - set(entry["queue"])))
+
+
+def _read_conditions(world: World, main: str, waits: Sequence[Mapping[str, Any]]) -> None:
+    """条件待ちの行 `waits` の、名指しした Issue の状態と、読む時期の来た検索の件数を読んで写す。"""
+    refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
+    if refs or queries:
+        start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
+
+
+def hold_unready(world: World, main: str, entry: dict[str, Any], numbers: Sequence[int]) -> bool:
+    """キューから始める直前の Issue `numbers` の本文を読み、着手の条件が揃っていないものにラベルを付けて条件待ちへ戻す。戻したものがあるか（#7093）。
+    ラベルが外れてキューにある間に、本文へ条件が足されることがあるためである。本文を読めなければ、キューに入ったときに揃っていたとして始める。
+    ラベルを付けられなくても始めず、次の周で付け直す。"""
+    waits: list[dict[str, Any]] = []
+    with _keep_previous("これから始める Issue の着手の条件を読めない"):
+        waits = start_waits.queued_waits(world.queued_rows(main, numbers))
+    with _keep_previous("これから始める Issue が名指しした Issue と検索を読めない（揃っていないとする）"):
+        _read_conditions(world, main, waits)
+    waits = [w for w in waits if start_waits.blocks_start(w)]
+    for row in waits:
+        with _keep_previous(f"#{row['issue']} に条件待ちのラベルを付けられない"):
+            world.wait_added(main, row["issue"])
+    entry[WAITS] = [*entry[WAITS], *waits]
+    return bool(waits)
 
 
 def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
