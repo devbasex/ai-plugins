@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import errno
 import os
 import signal
 import subprocess
+import sys
 
+import psutil
 import pytest
 
 from ndf import process_group
@@ -67,3 +70,50 @@ def test_a_second_interrupt_while_stopping_still_kills_and_reaps(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         process_group.stop_group(Proc())
     assert sent == [(424242, signal.SIGTERM), (424242, signal.SIGKILL)] and len(waited) == 1
+
+
+@pytest.mark.parametrize("reused", [False, True], ids=["待てない子が生きている", "待てない子の番号が使い回された"])
+def test_a_process_that_cannot_be_waited_does_not_stop_the_kill(monkeypatch, reused):
+    """待つ間に子の 1 つで OSError が起きても、残りと子孫の組へ SIGKILL を送る。番号を使い回した別のプロセスへは送らない（#7082）。"""
+    code = (
+        "import signal, subprocess, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print(subprocess.Popen(['sleep', '600'], start_new_session=True).pid, subprocess.Popen(['sleep', '600']).pid, flush=True)\n"
+        "time.sleep(600)\n"
+    )
+    top = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    leader, broken = map(int, top.stdout.readline().split())
+    wait, is_running, kill, killpg = psutil.Process.wait, psutil.Process.is_running, os.kill, os.killpg
+    killed, killed_groups = set(), set()
+
+    def broken_wait(self, timeout=None):
+        if self.pid == broken:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return wait(self, timeout)
+
+    def record_kill(pid, sig):
+        if sig == signal.SIGKILL:
+            killed.add(pid)
+        kill(pid, sig)
+
+    def record_killpg(pgid, sig):
+        if sig == signal.SIGKILL:
+            killed_groups.add(pgid)
+        killpg(pgid, sig)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(psutil.Process, "wait", broken_wait)
+            patch.setattr(psutil.Process, "is_running", lambda self: not (reused and self.pid == broken) and is_running(self))
+            patch.setattr(os, "kill", record_kill)
+            patch.setattr(os, "killpg", record_killpg)
+            stopped = process_group.stop_process_tree(top.pid, 0.0)
+    finally:
+        for pid in (leader, broken):
+            process_group.signal_process(pid, signal.SIGKILL)
+        top.kill()
+        top.wait()
+        top.stdout.close()
+    assert set(stopped) == {top.pid, leader, broken}
+    assert killed == {top.pid, leader} | (set() if reused else {broken})
+    assert killed_groups == {leader}

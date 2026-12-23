@@ -131,15 +131,37 @@ def stop_process_tree(pid: int, grace: float) -> list[int]:
         return []
     leaders = [p.pid for p in tree[1:] if _leads_group(p.pid)]
     signal_process(pid, signal.SIGTERM)
-    _gone, left = psutil.wait_procs(tree, timeout=grace)
+    left = _wait_processes(tree, grace)
     if left:
         log.warning("猶予の間に終わらないプロセスへ SIGKILL を送る", extra={"pids": [p.pid for p in left], "grace_seconds": grace})
     for proc in left:
         signal_process(proc.pid, signal.SIGKILL)
     for leader in leaders:
         signal_group(leader, signal.SIGKILL)
-    psutil.wait_procs(left, timeout=grace)
+    _wait_processes(left, grace)
     return [p.pid for p in tree]
+
+
+def _wait_processes(procs: list[psutil.Process], grace: float) -> list[psutil.Process]:
+    """`procs` が終わるのを猶予 `grace` の秒まで待ち、残ったものを返す。
+
+    待つ間に終わったプロセスの番号が別のプロセスのスレッドに使い回されると、`pidfd_open` が `OSError`（EINVAL）を投げる（#7082）。
+    まとめての待ちが投げたら、同じ期限の中で 1 つずつ待ち直す。待てないものは、元のプロセスが生きているときだけ残りに数える
+    （番号を使い回した別のプロセスへ SIGKILL を送らない）。
+    """
+    deadline = time.monotonic() + grace
+    try:
+        return psutil.wait_procs(procs, timeout=grace)[1]
+    except OSError as exc:  # 外部コマンド: 待てないプロセスが混じる。1 つずつ待ち直す
+        log.warning("プロセスの終わりをまとめて待てないので 1 つずつ待つ", extra={"pids": [p.pid for p in procs], "error": str(exc)})
+    left: list[psutil.Process] = []
+    for proc in procs:
+        try:
+            left += psutil.wait_procs([proc], timeout=max(deadline - time.monotonic(), 0.0))[1]
+        except OSError:  # 外部コマンド: このプロセスだけ待てない
+            if proc.is_running():
+                left.append(proc)
+    return left
 
 
 def signal_process(pid: int, sig: int) -> None:
