@@ -39,7 +39,7 @@ def _passed_steps(workflow: Mapping[str, Any], start: Optional[str], end: Option
     rows: dict[str, dict[str, Any]] = {}
     for step in workflow["steps"][0 if start is None else ids.index(start) : len(ids) if end is None else ids.index(end) + 1]:
         rows[step["id"]] = dict(step)
-        for name in (step[kind] for kind in ("repair", "conflict") if kind in step):
+        for name in (step[kind] for kind in flow.REPAIR_KINDS if kind in step):
             rows.setdefault(name, {"id": name, **workflow["repair"][name], "repairs": True})
     return rows
 

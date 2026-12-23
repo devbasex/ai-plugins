@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -101,6 +102,11 @@ def _conflict_watch(hub: github.GitHub, pr: int) -> Callable[[ci.Reading, float]
 def check_heading(check: ci.Check) -> str:
     """失敗の記録で、落ちたチェック 1 件のログの前に置く見出し。"""
     return f"## {check.name}: {check.conclusion}\n"
+
+
+def fallen_names(log: str) -> set[str]:
+    """失敗の記録 `log` に見出し（`check_heading`）のある、落ちたチェックの名前。"""
+    return set(re.findall(r"^## (.+): [a-z_]+$", log, re.MULTILINE))
 
 
 def _has_value(value: Any) -> bool:

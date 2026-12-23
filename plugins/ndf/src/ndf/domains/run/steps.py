@@ -29,6 +29,8 @@ from ndf.domains.run import (
     debt,
     deploys,
     destination,
+    doc_checks,
+    doc_review,
     gate,
     leftover,
     material,
@@ -236,11 +238,7 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if marks:
         raise Failed("衝突マーカーが残っている", "\n".join(marks))
     git.run("add", "-A")  # 新しいファイルも検査の対象にする
-    logs = []
-    for command in check_commands(destination.config_in(tree)):
-        out = job.outside.command(command, tree, step["seconds"], env=_compose_env(job))
-        if out is not None:
-            logs.append(f"## {command}\n{out}")
+    logs = doc_checks.failure_logs(job, check_commands(destination.config_in(tree)), step["seconds"])
     if logs:
         raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))
 
@@ -350,7 +348,7 @@ def _pull_text(job: Job) -> tuple[str, str]:
     note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
     mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
     told = [Part(f"{reviews.redacted_lines(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
-    shown = [Part(mode), Part(reviews.review_note(data)), Part(ci_rerun.note(data)), Part(note)]
+    shown = [Part(mode), Part(reviews.review_note(data)), Part(doc_review.docs_review_note(data)), Part(ci_rerun.note(data)), Part(note)]
     body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
     return _harmless(job, data["title"]), _harmless(job, body)
 
@@ -516,7 +514,10 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     except Conflict:
         order.start_resolving(job, *_resolving_from(job, Git(job.tree)))
         raise
-    except (Failed, Edited):
+    except Failed as failed:
+        order.step_aside(job)
+        raise doc_checks.for_docs(job, failed) from failed
+    except Edited:
         order.step_aside(job)
         raise
     order.drop_turn(job)
@@ -799,6 +800,8 @@ ACTIONS: dict[str, Action] = {
         split.review_size,
         reviews.review,
         docs,
+        doc_checks.check_docs,
+        doc_review.review_docs,
         pr,
         verify,
         merge,

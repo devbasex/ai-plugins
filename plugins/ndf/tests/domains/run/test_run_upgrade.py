@@ -52,8 +52,8 @@ def test_新しいバージョンが現れると次の工程を始めずに止�
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     entry = tmp_path / "12.0.2/bin/ndf"
-    # 分ける・準備・実装・文書・検査・見直し・見分け・レビューの後、PR の前に上がる
-    checks = iter([None] * 8 + [upgrade.Newer("12.0.1", "12.0.2", entry)])
+    # 分ける・準備・実装・見直し・検査・見分け・レビュー・文書・文書の検査・文書の簡易レビューの後、PR の前に上がる
+    checks = iter([None] * 10 + [upgrade.Newer("12.0.1", "12.0.2", entry)])
     monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: next(checks, None))
     old = Fake(repo)
     data = drive(repo, old)

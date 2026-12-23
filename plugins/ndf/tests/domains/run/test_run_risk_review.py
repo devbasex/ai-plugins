@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.run import flow, material, need_review, reviews
+from ndf.domains.run import docs, flow, material, reviews
 from ndf.domains.run.outside import Answer, Failed
 
 from .conftest import git
@@ -62,7 +62,7 @@ def test_条件に当たらない差分はレビューせず_工程の並びも_
     assert outside.calls == ["ask", "check", "pr", "merge", "close"] and len(outside.triaged) == 1
     ids = [t["step"] for t in data["times"]]
     assert [i for i in ids if i not in ("need_review", "review")] == [
-        "split", "prepare", "build", "docs", "check", "split_built", "pr", "approve_merge", "merge", "deploy", "close",
+        "split", "prepare", "build", "split_built", "check", "docs", "check_docs", "review_docs", "pr", "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
     assert _times(data, "review")[0]["skipped"] is True
     assert "Review: していない（見分けた理由）" in outside.bodies[0]
@@ -208,7 +208,5 @@ def test_リポジトリの観点をレビューの指示に載せる(repo: Path
 
 def test_マージ先をマージして文脈の行だけがずれても_同じ差分とみなす() -> None:
     before = "--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n 前\n+足した\n"
-    assert need_review._changes_hash(before) == need_review._changes_hash(
-        before.replace("@@ -1,2 +1,3 @@\n 前", "@@ -9,2 +9,3 @@\n 別の行")
-    )
-    assert need_review._changes_hash(before) != need_review._changes_hash(before.replace("足した", "変えた"))
+    assert docs.changes_hash(before) == docs.changes_hash(before.replace("@@ -1,2 +1,3 @@\n 前", "@@ -9,2 +9,3 @@\n 別の行"))
+    assert docs.changes_hash(before) != docs.changes_hash(before.replace("足した", "変えた"))
