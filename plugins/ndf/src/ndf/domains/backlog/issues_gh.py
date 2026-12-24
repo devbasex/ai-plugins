@@ -13,7 +13,11 @@ from ndf.adapters import github_create
 from ndf.adapters.github import PER_PAGE, GitHub, GitHubError, text_of
 from ndf.contracts import limits
 
-ISSUE_FIELDS = "number title body createdAt updatedAt milestone { title } labels(first: 50) { nodes { name } } parent { number }"
+# 担当者は 1 つの Issue に 10 人まで付く
+ISSUE_FIELDS = (
+    "number title body createdAt updatedAt milestone { title } labels(first: 50) { nodes { name } } parent { number }"
+    " holders: assignees(first: 10) { nodes { databaseId } }"
+)
 _CLOSED_PAGE = (
     "query($owner: String!, $name: String!, $since: DateTime!, $after: String) { repository(owner: $owner, name: $name) {"
     f" issues(states: [CLOSED], filterBy: {{since: $since}}, first: {PER_PAGE}, after: $after) {{"
@@ -66,6 +70,7 @@ def _issue(raw: dict[str, Any]) -> dict[str, Any]:
         "created_at": text_of(raw["createdAt"]),
         "updated_at": text_of(raw["updatedAt"]),
         "parent": int(parent["number"]) if isinstance(parent, dict) else None,
+        "holders": [int(a["databaseId"]) for a in raw["holders"]["nodes"]],
     }
 
 
@@ -121,7 +126,7 @@ def set_milestone(gh: GitHub, n: int, number: Optional[int]) -> None:
 
 
 def issue(gh: GitHub, n: int) -> dict[str, Any]:
-    """Issue の今の題・本文・状態・マイルストーン・ラベル・更新の時刻（REST）。"""
+    """Issue の今の題・本文・状態・マイルストーン・ラベル・更新の時刻・担当者（REST）。"""
     raw = _issue_raw(gh, n)
     labels = raw["labels"] if isinstance(raw.get("labels"), list) else []
     return {
@@ -132,7 +137,14 @@ def issue(gh: GitHub, n: int) -> dict[str, Any]:
         "milestone": _milestone_title(raw.get("milestone")),
         "labels": [text_of(lb["name"]) if isinstance(lb, dict) else text_of(lb) for lb in labels],
         "updated_at": text_of(raw.get("updated_at")),
+        "holders": [int(a["id"]) for a in github_create.assigned(raw)],
     }
+
+
+def my_id(gh: GitHub) -> Optional[int]:
+    """Issue の担当者と照らす本人（token の利用者）の ID。読めないか、担当者になれないボットなら None（#7113）。"""
+    me = gh.viewer()
+    return None if me.account_id <= 0 or me.login.endswith("[bot]") else me.account_id
 
 
 def patch_issue(gh: GitHub, n: int, patch: dict[str, Any]) -> None:

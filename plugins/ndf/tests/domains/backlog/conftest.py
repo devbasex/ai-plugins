@@ -17,6 +17,8 @@ from ndf.adapters import github
 from ndf.domains.backlog import cli
 
 REPO = "acme/widgets"
+ME, OTHER = 7, 77
+LOGINS = {ME: "me", OTHER: "alice"}
 
 
 class FakeHub:
@@ -36,6 +38,9 @@ class FakeHub:
         # 説明の長さの上限（超えたら 422）。None なら上限なし
         self.max_description: int | None = None
         self.next_number = 500
+        # この token の利用者（None なら読めない）と、Issue ごとの担当者（利用者の ID）
+        self.me: int | None = ME
+        self.assigned: dict[int, list[int]] = {}
 
     def issue(self, n: int, title: str = "", body: str = "", milestone: str | None = None, labels: tuple[str, ...] = (),
               updated: str = "2026-11-01T00:00:00Z", state: str = "open", parent: int | None = None,
@@ -51,9 +56,12 @@ class FakeHub:
         return {"number": n, "title": i["title"], "body": i["body"], "createdAt": "2026-10-01T00:00:00Z", "updatedAt": i["updated"],
                 "milestone": {"title": i["milestone"]} if i["milestone"] else None,
                 "labels": {"nodes": [{"name": lb} for lb in i["labels"]]},
+                "holders": {"nodes": [{"databaseId": who} for who in self.assigned.get(n, [])]},
                 "parent": {"number": i["parent"]} if i["parent"] else None}  # fmt: skip
 
     def graphql(self, query: str) -> dict[str, Any]:
+        if "viewer" in query:
+            return {"viewer": None if self.me is None else {"login": LOGINS[self.me], "databaseId": self.me}}
         if "milestones(" in query:
             nodes = [{"number": v, "title": k, "description": self.descriptions.get(v, "")} for k, v in self.milestones.items()]
             return {"repository": {"milestones": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}
@@ -112,8 +120,9 @@ class FakeHub:
         i = self.issues.get(n)
         if not i:
             return httpx.Response(404, json={})
+        held = [{"id": who, "login": LOGINS[who]} for who in self.assigned.get(n, [])]
         return httpx.Response(200, json={"number": n, "id": i["id"], "state": i["state"], "title": i["title"], "body": i["body"],
-                                         "labels": [{"name": lb} for lb in i["labels"]], "updated_at": i["updated"],
+                                         "labels": [{"name": lb} for lb in i["labels"]], "updated_at": i["updated"], "assignees": held,
                                          "milestone": {"title": i["milestone"]} if i["milestone"] else None})  # fmt: skip
 
     def _parent(self, m: re.Match, body: Any, params: Any) -> httpx.Response:

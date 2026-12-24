@@ -168,7 +168,8 @@ class StubRest:
     repo = "acme/widgets"
 
     def __init__(self, labels: list[str], fail_at: int | None = None) -> None:
-        self.cur = {"title": "題", "body": "元", "state": "open", "milestone": None, "labels": list(labels), "updated_at": UPDATED}
+        self.cur = {"title": "題", "body": "元", "state": "open", "milestone": None, "assignees": [], "labels": list(labels),
+                    "updated_at": UPDATED}  # fmt: skip
         self.fail_at = fail_at
         self.writes: list[tuple[str, str, object]] = []
 

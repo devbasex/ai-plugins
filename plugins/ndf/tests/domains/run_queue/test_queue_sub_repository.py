@@ -69,7 +69,7 @@ def test_サブでは契機に当たっても負債を自動で測らない(clon
     assert world.launched() == ([] if sub else [("debt", "マージ 10 本")])
 
 
-@pytest.mark.parametrize(("sub", "seen"), [(False, "開いているすべての Issue"), (True, SCOPE)])
+@pytest.mark.parametrize(("sub", "seen"), [(False, "本人の担当と、担当者のいないものだけ"), (True, SCOPE)])
 def test_サブの棚卸しの指示は_流してよい範囲の中だけを見せる(clone: Path, monkeypatch: pytest.MonkeyPatch, sub: bool, seen: str) -> None:
     _set(clone, "queue.scope", SCOPE)
     _set(clone, "queue.sub_repository", str(sub).lower())

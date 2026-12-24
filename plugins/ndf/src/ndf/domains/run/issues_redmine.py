@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.redmine import Kind, RedmineError
 from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.run import approval_text, criteria_edits, leftover, start_conditions
@@ -342,12 +341,7 @@ class RedmineIssues:
 
     def my_id(self) -> Optional[int]:
         """チケットの担当者と照らす本人（API キーの利用者）の ID。利用者を読む権限か口が無ければ None（#7113）。"""
-        try:
-            return read.current_user(self.ctx)
-        except RedmineError as exc:
-            if exc.kind in (Kind.forbidden, Kind.not_found):
-                return None
-            raise
+        return read.known_user(self.ctx)
 
     def assignees(self, number: int) -> list[dict[str, Any]]:
         """チケットの担当者（`id` と、`login` に名前）。1 人かグループで、いなければ空（#7115）。"""

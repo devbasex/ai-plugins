@@ -87,6 +87,14 @@
           "type": "boolean",
           "description": "打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す"
         },
+        "--take-ready": {
+          "type": "boolean",
+          "description": "担当者のいない Issue のうち、着手の条件が揃っていて流せるものを本人に付ける"
+        },
+        "--skip": {
+          "type": "string",
+          "description": "--take-ready で付けない Issue の番号（棚卸しで人の判断待ちにしたもの。例 \"12 34\"）"
+        },
         "--stocktake": {
           "type": "boolean"
         },
