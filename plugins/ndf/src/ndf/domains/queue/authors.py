@@ -94,9 +94,14 @@ def _author_faults(hub: GitHub, rows: Sequence[Mapping[str, Any]], label: str) -
     return {n: why for n, why in faults.items() if why is not None}
 
 
+def holders(row: Mapping[str, Any]) -> list[int]:
+    """Issue の一覧の 1 件の担当者の利用者 ID。いなければ空。"""
+    return [a["id"] for a in row["assignees"]]
+
+
 def _assignee_faults(rows: Sequence[Mapping[str, Any]], me: int) -> dict[int, str]:
     """`rows` のうち、利用者 ID `me` が担当者に含まれない Issue → 範囲の外にある理由。"""
-    held = {r["number"]: [a["id"] for a in r["assignees"]] for r in rows}
+    held = {r["number"]: holders(r) for r in rows}
     return {n: OTHER_ASSIGNEE if ids else NO_ASSIGNEE for n, ids in held.items() if me not in ids}
 
 

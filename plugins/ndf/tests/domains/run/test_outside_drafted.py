@@ -10,7 +10,7 @@ from ndf.domains.run.outside import Outside
 
 
 class _Hub:
-    """PR（Issue の REST）のラベルの読み書きだけを持つ偽物。"""
+    """PR（Issue の REST）のラベルの読み書きだけを持つ偽物。担当者はいない（GitHub は空でも `assignees` を返す）。"""
 
     repo = "o/r"
 
@@ -20,7 +20,7 @@ class _Hub:
 
     def rest(self, method: str, path: str, *args: Any, **kwargs: Any) -> Any:
         self.sent.append((method, path))
-        return {"labels": [{"name": n} for n in self.labels]}
+        return {"labels": [{"name": n} for n in self.labels], "assignees": []}
 
 
 def _outside(hub: _Hub) -> Outside:

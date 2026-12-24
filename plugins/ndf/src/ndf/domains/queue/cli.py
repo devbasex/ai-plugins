@@ -13,6 +13,7 @@
     ndf supervisor --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
     ndf supervisor --report [--days <日数>]                              # 処理の種類ごとの回数・失敗・所要・使用量をバージョンごとに出す
+    ndf supervisor --take-ready [--skip <番号の並び>]                    # 担当者のいない Issue のうち、今流せるものを本人に付ける
     ndf supervisor --leave                                             # 打った所のリポジトリを計画から外す
     ndf supervisor --export <ファイル> [--repo <ディレクトリ>]...           # 続きのある実行の記録を 1 ファイルへ書き出す（別の PC で続ける）
     ndf supervisor --import <ファイル>                                   # 書き出した記録を、同じパスのリポジトリへ読み戻す
@@ -94,6 +95,7 @@ from ndf.domains.queue import (
     status,
     stocktake_run,
     stop,
+    take_ready,
     wait,
     wish_runs,
 )
@@ -144,6 +146,17 @@ def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:
         help="何も進めず、計画の履歴と ndf run の記録から、バージョンと処理の種類ごとの回数・失敗・所要・使用量を集計して出す",
     )
     p.add_argument("--days", type=int, metavar="日数", help="--report の、今から遡って数える日数（1 以上）。省けば履歴を残す日数")
+
+
+def _add_repo_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """打った所のリポジトリへの操作（計画から外す・担当者のいない Issue を本人に付ける `take_ready`。#7118）のオプション。"""
+    one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
+    one.add_argument(
+        take_ready.OPTION, action="store_true", help="担当者のいない Issue のうち、着手の条件が揃っていて流せるものを本人に付ける"
+    )
+    p.add_argument(
+        "--skip", metavar="番号の並び", help='--take-ready で付けない Issue の番号（棚卸しで人の判断待ちにしたもの。例 "12 34"）'
+    )
 
 
 def _add_carry_options(p: argparse.ArgumentParser, one: Any) -> None:
@@ -231,7 +244,7 @@ def _parser() -> argparse.ArgumentParser:
         help="止める。流している ndf run を工程の境目で止めてから、スーパーバイザーと --detach の繰り返しを終わらせる。"
         "次の ndf supervisor（--detach）で続きから回る",
     )
-    one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
+    _add_repo_options(p, one)
     _add_carry_options(p, one)
     _add_child_options(one)
     p.add_argument(
@@ -271,6 +284,8 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--after は --wait と一緒に渡す")
     if args.days is not None and not args.report:
         parser.error("--days は --report と一緒に渡す")
+    if args.skip is not None and not args.take_ready:
+        parser.error(f"--skip は {take_ready.OPTION} と一緒に渡す")
     if args.repo and args.export is None:
         parser.error("--repo は --export と一緒に渡す")
     for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency), ("--days", args.days)):
@@ -278,7 +293,9 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
     others = (args.ask, args.order, args.approve, args.reject, args.export, args.import_file)
-    if adding and (any(o is not None for o in others) or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave))):
+    if adding and (
+        any(o is not None for o in others) or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready))
+    ):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 
@@ -591,6 +608,9 @@ def _dispatch(argv: list[str]) -> int:
         return result.emit(stocktake_run.main(main_dir))
     if args.debt:
         return result.emit(debt_run.main(main_dir))
+    if args.take_ready:
+        skip = [int(n) for n in re.findall(r"\d+", args.skip)] if args.skip is not None else []
+        return result.emit(take_ready.take_result(TOOL, _tracker_at(main_dir), main_dir, os.environ, skip))
     if args.export is not None:  # 読むだけでマウントした所でも打てるよう、保存先を用意する前に行う
         return result.emit(_export(args, main_dir))
     folder = places.prepare("ndf-queue", main_dir)

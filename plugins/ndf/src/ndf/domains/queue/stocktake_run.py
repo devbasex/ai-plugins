@@ -9,6 +9,8 @@
 
 サブリポジトリ（`queue.sub_repository`）では、流してよい範囲（`queue.scope`）の中の Issue だけを見る。`ndf issues` が候補・順位・反映を範囲で絞る（#7103）。
 
+3. 深さが止まらずに終われば、担当者のいない実行できる Issue を本人に付ける（`take_ready`。#7118）。AI には付けさせない
+
 深さごとに AI（`Bash` で `ndf issues` を打つ）を 1 回呼び、直した件数・閉じた件数・人の判断待ち（承認の要る反映）を回答させる。
 承認の要る反映は無人の経路の決まりどおり行わせず、`ndf supervisor` が人の判断待ちを `ndf ask` の質問にする。
 
@@ -20,12 +22,13 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli, contracts
+from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits, result
 from ndf.core import places
@@ -33,8 +36,8 @@ from ndf.domains.backlog import cli as backlog_cli
 from ndf.domains.backlog import depth, state, sub_scope
 from ndf.domains.backlog.cli_input import ndf_settings
 from ndf.domains.backlog.model import DIFF, OVERHAUL, REVIEW
-from ndf.domains.queue import events, release_run
-from ndf.domains.run import lock, pulse, skill_files
+from ndf.domains.queue import events, release_run, take_ready
+from ndf.domains.run import lock, pulse, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
@@ -57,6 +60,8 @@ KEY = events.STOCKTAKE
 SINCE = "since"
 # 入力の、AI を起動するアカウントの明示の名前のキー（無ければ None で、起動ごとに登録簿から選ぶ）
 ACCOUNT = "ai_account"
+# 結果の、本人に付けた Issue の番号と、付けられなかった理由（無ければ None）のキー（#7118。前のバージョンの結果には無い）
+ASSIGNED, ASSIGN_NOTE = "assigned", "assign_note"
 # 結果の、ほかが棚卸しのロックを持っていたときに、そのロックが同じ差分の起点の棚卸しを進めていたかのキー（#6648）
 SAME = "same"
 # 入力の、課題発見が起票して差分の棚卸しで順位を付けさせる Issue の番号のキー（#6576。前の形の入力には無い）
@@ -64,6 +69,8 @@ RANKS = "ranks"
 
 # 深さ・起点・承認した番号 → AI の回答と使用量
 Ask = Callable[[str, str, Sequence[int]], tuple[dict[str, Any], Spend]]
+# 付けない番号（人の判断待ち）→ 本人に付けた Issue
+Assign = Callable[[Collection[int]], take_ready.Assigned]
 
 
 def _inputs_folder(main: Path) -> Path:
@@ -102,13 +109,16 @@ def read_inputs(main: Path) -> dict[str, Any]:
     return dict(json.loads((_inputs_folder(main) / IN).read_text(encoding="utf-8")))
 
 
-def stocktake(main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Callable[[Path], AbstractContextManager[Any]]) -> dict[str, Any]:
+def stocktake(
+    main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Callable[[Path], AbstractContextManager[Any]], assign: Assign
+) -> dict[str, Any]:
     """棚卸しを 1 回流し、結果 JSON を返す。`ask` は深さ 1 つを AI に流させる口、`due` は深さを起動する条件（空なら起動しない）、
-    `hold` はリポジトリの棚卸しのロック。"""
+    `hold` はリポジトリの棚卸しのロック、`assign` は担当者のいない実行できる Issue を本人に付ける口。"""
     inputs = read_inputs(main)
     since, approved = str(inputs[SINCE]), [int(n) for n in inputs["approved"]]
     rows: list[dict[str, Any]] = []
     spent = Spend()
+    assigned = take_ready.Assigned([])
     try:
         with hold(main) as held, pulse.watch_step(lambda: _keep_lock(held)):
             held.keep(diff_step(since))  # 断られたほかのマシンが、同じ差分を進めているかをロックから読む（#6648）
@@ -116,19 +126,28 @@ def stocktake(main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Calla
                 row, used = _run_depth(ask, name, since, approved)
                 rows.append(row)
                 spent += used
+            if all(r["error"] is None for r in rows):
+                assigned = assign({p["issue"] for r in rows for p in r["pending"]})
     except lock.Busy as exc:
         same = exc.holder is not None and exc.holder.step == diff_step(since)
         busy = {lock.BUSY: {"reason": str(exc), SAME: same}}
         return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: {**_totals(since, rows, spent), **busy}})
     except lock.LockError as exc:
         return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: _totals(since, rows, spent)})
-    metrics = {KEY: _totals(since, rows, spent)}
+    metrics = {KEY: {**_totals(since, rows, spent), ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note}}
     failed = next((r for r in rows if r["error"] is not None), None)
     if failed is not None:
         return result.stopped(TOOL, "precondition", f"{failed['depth']} の棚卸しが止まった: {failed['error']}", metrics=metrics)
     got = metrics[KEY]
-    said = f"棚卸し（{'・'.join(r['depth'] for r in rows)}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件"
+    said = f"棚卸し（{'・'.join(r['depth'] for r in rows)}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件{assigned_text(got)}"
     return result.result(TOOL, result.OK, said, metrics=metrics)
+
+
+def assigned_text(got: Mapping[str, Any]) -> str:
+    """本人に付けた Issue の番号と、付けられなかった理由の文。どちらも無ければ空。"""
+    numbers = got[ASSIGNED] if ASSIGNED in got else []
+    said = f"・本人に付けた {len(numbers)} 件（{' '.join(f'#{n}' for n in numbers)}）" if numbers else ""
+    return f"{said}。{got[ASSIGN_NOTE]}" if got.get(ASSIGN_NOTE) else said
 
 
 def diff_step(since: str) -> str:
@@ -205,14 +224,16 @@ def ended(folder: Path) -> dict[str, Any]:
         return {**empty_result(None), "error": reason}
     busy = {lock.BUSY: body[lock.BUSY]} if lock.BUSY in body else {}
     used = {k: body[k] for k in Spend().fields() if k in body}  # 前のバージョンの子の結果には無い項目がある
-    return {**out, **used, "error": None if status == result.OK else summary, **busy}
+    charged = {k: body[k] for k in (ASSIGNED, ASSIGN_NOTE) if k in body}
+    return {**out, **used, **charged, "error": None if status == result.OK else summary, **busy}
 
 
 def scope_line(scope: Optional[str]) -> str:
     """棚卸しの AI に見せる、見てよい Issue の範囲（サブリポジトリでは流してよい範囲の中だけ。#7103）。"""
+    held = "本人の担当と、担当者のいないものだけ（ほかの人の担当は `ndf issues` が除く）"
     if scope is None:
-        return "開いているすべての Issue"
-    return f"`{scope}` の付いた Issue だけ（このリポジトリはサブリポジトリである）"
+        return f"開いている Issue のうち、{held}"
+    return f"`{scope}` の付いた Issue のうち、{held}。このリポジトリはサブリポジトリである"
 
 
 def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = (), scope: Optional[str] = None) -> Ask:
@@ -239,9 +260,26 @@ def due_of(main: Path) -> Callable[[str], list[str]]:
     return lambda name: backlog_cli.due_now(saved, name)[0]
 
 
+def assign_of(main: Path) -> Assign:
+    """担当者のいない実行できる Issue を本人に付ける口。付けられなくても棚卸しの結果を失わず、理由を結果に残す。"""
+
+    def assign(skip: Collection[int]) -> take_ready.Assigned:
+        try:
+            return take_ready.take_ready(trackers.open_tracker(main, lambda: hub_of(main)), main, os.environ, skip)
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
+            return take_ready.Assigned([], f"担当者のいない Issue を本人に付けられない: {type(exc).__name__}: {exc}")
+
+    return assign
+
+
+def hub_of(main: Path) -> github.GitHub:
+    """コードのリポジトリの GitHub の読み書き。"""
+    return backlog_cli.hub(Git(main).remote_repo())
+
+
 def main(main_dir: Path) -> dict[str, Any]:
     """`ndf supervisor --stocktake` の本体。"""
     inputs = read_inputs(main_dir)
     ranks = [int(n) for n in inputs[RANKS]] if RANKS in inputs else []
     scope = sub_scope.stocktake_scope(main_dir, os.environ)
-    return stocktake(main_dir, ai_ask(main_dir, inputs[ACCOUNT], ranks, scope), due_of(main_dir), lock.hold_stocktake)
+    return stocktake(main_dir, ai_ask(main_dir, inputs[ACCOUNT], ranks, scope), due_of(main_dir), lock.hold_stocktake, assign_of(main_dir))

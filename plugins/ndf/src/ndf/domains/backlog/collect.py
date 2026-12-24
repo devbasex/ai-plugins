@@ -147,7 +147,7 @@ def collect(issues: list[dict[str, Any]], cwd: Path, ask: Ask, stored: Mapping[s
     found = Found(i["number"] for i in issues)
     missing = sorted(set(ask.manual) - found.open)
     if missing:
-        found.notes.append("--add のうち open でない課題は外した: " + " ".join(f"#{n}" for n in missing))
+        found.notes.append("--add のうち open でないか、見る範囲の外の Issue は外した: " + " ".join(f"#{n}" for n in missing))
     found.add(ask.manual, sel.MANUAL)
     found.add(ask.carried, sel.CARRIED)
     found.add((i["number"] for i in issues if i["milestone"] is None), sel.NO_MILESTONE)

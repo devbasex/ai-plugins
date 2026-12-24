@@ -1,7 +1,7 @@
 ---
 name: backlog-refinement
 description: "Tidy the issue list, rank what to start, estimate a task from past runs, and look back on a released change. Use when the issue list has drifted, when sizing a task, or after a release（課題の棚卸し・issueの整理・やらないと決める・着手の順位を決める・工数を見積もる・振り返り）."
-argument-hint: "[--depth diff|review|overhaul] [--repo owner/repo]"
+argument-hint: "[--depth diff|review|overhaul] [--repo owner/repo] [--all-assignees]"
 allowed-tools:
   - Bash
   - Read
@@ -51,6 +51,12 @@ allowed-tools:
 **着手の直前は判断が歪む場所である。** 実装を担う側には締め切りがあり、そこで「この課題は
 成り立たない」と気づいても、止める判断は自分の作業を遅らせる。判断を下す人が、その判断で
 損をする立場にある。
+
+## 担当者で決まる範囲
+
+**ふだんの棚卸しは、本人の担当と、担当者のいない Issue だけを扱う。** ほかの人の担当の Issue は調べず、順位を付けず、書き換えない。引数
+`--all-assignees` で指示されたときだけ、`candidates`・`rank`・`apply` のすべてに同じ引数を付け、すべての Issue を扱う。
+場面ごとの扱いは [references/assignees.md](references/assignees.md) にある。
 
 ## 用語
 
@@ -105,7 +111,7 @@ allowed-tools:
 
 ## 手順
 
-**5 つの手順に分け、区分の決定と反映を分ける。**
+**6 つの手順に分け、区分の決定と反映を分ける。**
 
 | 手順 | 何をするか | 分担 | 書き込み |
 | --- | --- | --- | --- |
@@ -114,10 +120,11 @@ allowed-tools:
 | 2B | 全体で突き合わせて区分と見積の段階を確定する | **しない** | なし |
 | 2C | 順位を算出する | しない | なし（記録だけ） |
 | 3 | 反映する | 依存の無いものだけ割る | あり |
+| 4 | 担当者のいない実行できる Issue を本人に付ける | しない | あり（担当者だけ） |
 
 **ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を完了報告へ載せる。設定を変えるかはブランチ運用の方針で、このリファインメントの範囲の外なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
 
-**手順 1 で対象が 0 件なら、そこで飛ばす。** 飛ばしたことを報告へ残す。
+**手順 1 で対象が 0 件なら、手順 4 まで飛ばす。** 飛ばしたことを報告へ残す。
 
 **候補の収集（手順 1）・順位の算出（手順 2C）・反映（手順 3）は `ndf issues` が持ち、区分と見積の段階の
 決定（手順 2A / 2B）と報告の組み立てを LLM が持つ。** 出力はどれも 1 行の結果 JSON で、記録は状態の保存先
@@ -166,7 +173,7 @@ allowed-tools:
 **起票者は問わない。** 絞ると、未設定のまま溜まる課題を誰も見ないことになる。
 
 ```bash
-ndf issues candidates --since-ref <前のリリースのタグ> [--depth diff|review] [--add 12,34] [--limit N]
+ndf issues candidates --since-ref <前のリリースのタグ> [--depth diff|review] [--add 12,34] [--limit N] [--all-assignees]
 ```
 
 機械の候補・マイルストーン・親 issue・コミットの件名の 4 経路は `candidates` が集める（`items[].routes` が
@@ -281,7 +288,7 @@ open の全件へ広げる（`--depth review`）。
 ### 手順 2C: 順位を算出する
 
 ```bash
-ndf issues rank --scores scores.json [--sizes sizes.json] [--capacity N] [--milestones <題>,<題>] [--approved 12,34] [--depth diff|review] [--since-ref <前のリリースのタグ>]
+ndf issues rank --scores scores.json [--sizes sizes.json] [--capacity N] [--milestones <題>,<題>] [--approved 12,34] [--depth diff|review] [--since-ref <前のリリースのタグ>] [--all-assignees]
 ```
 
 差分の棚卸しでは `--depth diff` と、手順 1 と同じ `--since-ref` を渡す。見積がどこにも無い課題のうち、起点のコミットの時刻以前に
@@ -314,7 +321,7 @@ Size は、課題の最新の見積もりの記録（手順 2B で [見積もり
 plan の `repo`（任意）には書き込み先の `<所有者>/<名前>` を書く。`apply` はそれを記録のリポジトリと照らす（下の 4 つ目）。
 
 ```bash
-ndf issues apply --plan plan.json [--run-id <id>]
+ndf issues apply --plan plan.json [--run-id <id>] [--all-assignees]
 ```
 
 - **本文は全文を書き直す。** コメントの追記ではなく本体を直す
@@ -360,6 +367,11 @@ ndf issues apply --plan plan.json [--run-id <id>]
 - **クラスタの親 issue は、まとめ用の Issue に使わず、まとめ用の Issue を新しく起票する。** 親 issue は同じ修正レイヤーを指す課題の集まりで、
   要求が同じとは限らない。親子の関係を付け替えると、元の親が元の課題の親の欄から消えるためである
 - 要求が別の課題はまとめない。同じ修正レイヤーを指すだけの組は、今までどおり親 issue で結ぶ
+
+### 手順 4: 担当者のいない Issue を本人に付ける
+
+`ndf supervisor --take-ready [--skip "12 34"]` を棚卸しをするリポジトリの clone の中で打つ。今流せる Issue に本人が付き、番号が `metrics.assigned` に返る。
+`--skip` には「要判断」か「やらない」の承認待ちの番号を渡す。**無人の経路では打たない**（`ndf supervisor` が行う）。選び方は [references/assignees.md](references/assignees.md) にある。
 
 ## 自動で反映してよい変更と、返す変更
 
@@ -462,6 +474,7 @@ ndf issues apply --plan plan.json [--run-id <id>]
 | クラスタ | 処理したクラスタの数と、クラスタごとの親 issue の番号・子 issue の番号 |
 | 反映 | 直した件数・閉じた件数・返した件数 |
 | 未設定のまま残った課題 | 件数と理由（主題が合わず重要度も低い / 1 件しか残らない / 複数に当てはまる） |
+| 本人に付けた Issue | 手順 4 の `metrics.assigned` の番号。付けられなかったものは番号と理由。0 件なら 0 件と書く |
 | 待った回数 | 外部への書き込みの制限に当たった回数と、待った長さ |
 | 順位 | マイルストーンごとの件数と切り出しの境界（課題の番号と Size の和 / 容量）。容量が無ければ境界を書かない |
 | 前倒し・後ろ倒し | 候補ごとの移す元と先・扱い（自動 / 承認 / 承認済み）・境界との差。退けたものも並べる |

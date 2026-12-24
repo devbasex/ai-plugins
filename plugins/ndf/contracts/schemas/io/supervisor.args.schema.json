@@ -91,6 +91,14 @@
           "type": "boolean",
           "description": "打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す"
         },
+        "--take-ready": {
+          "type": "boolean",
+          "description": "担当者のいない Issue のうち、着手の条件が揃っていて流せるものを本人に付ける"
+        },
+        "--skip": {
+          "type": "string",
+          "description": "--take-ready で付けない Issue の番号（棚卸しで人の判断待ちにしたもの。例 \"12 34\"）"
+        },
         "--export": {
           "type": "string",
           "description": "ndf run と計画の記録のうち、続きのある実行と済んだ Issue の最後の記録だけを 1 ファイル（SQLite）へ書き出す。元の記録は変えない。対象は打った所と計画のリポジトリ。スーパーバイザーと ndf run を止めてから打つ"

@@ -98,6 +98,7 @@ def _as_issue(ticket: Ticket) -> dict[str, Any]:
         tracker=tracker,
         priority=priority,
         fixed_version=version,
+        holders=[] if ticket.assigned_to_id is None else [ticket.assigned_to_id],
     )
 
 
@@ -130,6 +131,10 @@ def issue_state(ctx: TicketsContext, n: int) -> str:
 def parent_of(ctx: TicketsContext, n: int) -> Optional[int]:
     """親チケットの番号（無ければ `None`）。"""
     return read.ticket(ctx, n).parent_id
+
+
+# チケットの担当者と照らす本人（`issues_gh.my_id` と同じ役目）
+my_id = read.known_user
 
 
 # --- 対象バージョン ---

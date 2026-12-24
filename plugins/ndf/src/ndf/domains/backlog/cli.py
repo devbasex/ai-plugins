@@ -1,9 +1,9 @@
 """`ndf issues` のサブコマンド（課題の棚卸しと、解消する Issue を閉じる操作）。
 
-    ndf issues candidates [--add 12,34] [--limit 10] [--depth diff|review] [--since-ref <ref>]
+    ndf issues candidates [--add 12,34] [--limit 10] [--depth diff|review] [--since-ref <ref>] [--all-assignees]
     ndf issues rank --scores <JSON> [--sizes <JSON>] [--capacity N] [--milestones <題>,<題>] [--approved 12,34] [--depth diff|review]
-                    [--since-ref <ref>]
-    ndf issues apply --plan <JSON> [--run-id <id>]
+                    [--since-ref <ref>] [--all-assignees]
+    ndf issues apply --plan <JSON> [--run-id <id>] [--all-assignees]
     ndf issues revert --run <id>
     ndf issues depth-limits <review|overhaul>
     ndf issues depth-record --depth <review|overhaul> --event <timed_out|ran> [--left 12,34]
@@ -11,6 +11,7 @@
     ndf issues settle --file <JSON> [--base <ブランチ>] [--dry-run]
     ndf issues handoff-check --file <文> [--names <名前の一覧>]
 
+`candidates`・`rank`・`apply` は、本人の担当と担当者のいない Issue だけを扱う。`--all-assignees` を付けると、担当者に関わらず扱う（`charge`）。
 `handoff-check` のほかのサブコマンドは `--repo`（省けば origin のリモート）と `--state-dir`（省けばメインディレクトリの保存先）を受ける。
 `handoff-check` は外へ渡す文から、渡せないもの（内輪の名前・URL・パス・秘密の形）と人が決めるもの（金額・割合・メールアドレス・
 敬称の付いた名前）を見つける（`handoff`）。GitHub もファイルの書き込みも使わず、文と名前を結果にもログにも写さない。
@@ -38,6 +39,7 @@ from ndf.core.settings import SettingsError
 from ndf.domains.backlog import (
     actions,
     actions_decide,
+    charge,
     collect,
     depth,
     due_decide,
@@ -161,7 +163,9 @@ def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
     sd = _sd(a, repo)
     carried, weak_carry = _carried(sd)
     scope = _stocktake_scope(src)
-    issues = sub_scope.covered(scope, src.issues.open_issues(src.target))
+    in_scope = sub_scope.covered(scope, src.issues.open_issues(src.target))
+    view = charge.view_of(src.issues, src.target, in_scope, a.all_assignees)
+    issues = view.issues
     by_num = {i["number"]: i for i in issues}
     stored = state.read(sd, "backlog-estimates", {})
     since = collect.ref_time(Git(Path.cwd()), a.since_ref) if a.since_ref else None
@@ -178,12 +182,12 @@ def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
                "carried": sorted(set(carried) & set(by_num)), "by_route": counts, "notes": notes}  # fmt: skip
     if scope is not None:
         notes.append(f"サブリポジトリなので、範囲（{scope}）の中の Issue だけを見た")
-        metrics[sub_scope.IN_SCOPE] = sorted(by_num)  # apply は、ここに無い Issue へ書かない
+        metrics[sub_scope.IN_SCOPE] = sorted(i["number"] for i in in_scope)  # apply は、ここに無い Issue へ書かない
     state.write(sd, "backlog-candidates", {"metrics": metrics, "items": items})
     summary = f"候補 {len(picked.keep)} 件（open {len(issues)} 件中）: " + "・".join(f"{r} {c}" for r, c in counts.items() if c)
     if picked.deferred:
         summary += f"。上限 {a.limit} 件を超えた {len(picked.deferred)} 件は次の回が持ち越しとして拾う"
-    return result.result(TOOL, result.OK, summary, items, metrics)
+    return result.result(TOOL, result.OK, summary, items, metrics, warnings=view.notes)
 
 
 # ---------------- rank ----------------
@@ -202,8 +206,8 @@ def _rank_metrics(repo: str, depth: str, board: rank_decide.Board, got: dict[str
     }
 
 
-def _save_rank(sd: Path, metrics: dict[str, Any], got: dict[str, Any], kept: dict[str, Any]) -> None:
-    state.write(sd, "backlog-rank", {"metrics": metrics, "milestones": got["milestones"], "board": got["board"]})
+def _save_rank(sd: Path, metrics: dict[str, Any], got: dict[str, Any], kept: dict[str, Any], shared: list[str]) -> None:
+    state.write(sd, "backlog-rank", {"metrics": metrics, "milestones": got["milestones"], "board": got["board"], charge.SHARED: shared})
     state.write(sd, "backlog-estimates", kept)
 
 
@@ -222,9 +226,12 @@ def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
     repo = src.repo
     sd = _sd(a, repo)
     since = _since(a)
-    issues = sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target))
+    in_scope = sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target))
+    view = charge.view_of(src.issues, src.target, in_scope, a.all_assignees)
+    issues = view.issues
     redmine = src.issues is issues_redmine
     ranked = rank_board(a, sd, issues, None if redmine else src.target, since)
+    ranked.warnings.extend(view.notes)
     if redmine:
         ranked.warnings.append(issues_redmine.UNSUPPORTED["rank_table"])
     board = ranked.board
@@ -233,7 +240,7 @@ def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
     except rank_decide.CycleError as exc:
         raise Stop("invalid", str(exc), [{"number": n} for n in exc.numbers]) from exc
     metrics = _rank_metrics(repo, a.depth, board, got, ranked)
-    _save_rank(sd, metrics, got, ranked.kept)
+    _save_rank(sd, metrics, got, ranked.kept, view.shared)
     excluded = ranked.excluded
     summary = (f"順位を {len(board.estimates)} 件で算出した: 前倒し {len(got['forward'])} 件・後ろ倒し {len(got['backward'])} 件・"
                f"外した {len(excluded)} 件・見直しへ回した {len(ranked.left_for_review)} 件・戻した見積 {len(ranked.restored)} 件")  # fmt: skip
@@ -249,17 +256,18 @@ def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
 
 
 class _CheckedRank(NamedTuple):
-    """plan が照らす rank.json の metrics と、検証で保留にした番号（移動を承認待ちで止める課題）と、表を組み直す値。"""
+    """plan が照らす rank.json の metrics と、検証で保留にした番号（移動を承認待ちで止める課題）と、表を組み直す値と、表を書かないマイルストーンの題。"""
 
     metrics: dict[str, Any]
     holds: set[int]
     board: dict[str, Any]
+    shared: list[str]
 
 
 def _checked_rank(sd: Path, plan: dict[str, Any]) -> _CheckedRank:
     """plan が照らす rank.json の metrics と保留。順位（rank）・却下・移動を持つ plan は rank.json と同じ digest を要る。"""
     if not (plan.get("rank") or plan.get("rejected") or plan.get("reschedule")):
-        return _CheckedRank({}, set(), {})
+        return _CheckedRank({}, set(), {}, [])
     rank = state.read(sd, "backlog-rank", None)
     if not isinstance(rank, dict) or not isinstance(rank.get("metrics"), dict):
         raise Stop("precondition", "rank.json が無い（rank を打ってから plan を作る）")
@@ -273,7 +281,7 @@ def _checked_rank(sd: Path, plan: dict[str, Any]) -> _CheckedRank:
     checked = plan_decide.check(plan, metrics)
     if checked.errors:
         raise Stop("invalid", "plan の誤り（1 件も書いていない）: " + " / ".join(checked.errors))
-    return _CheckedRank(metrics, checked.holds if metrics else set(), rank["board"])
+    return _CheckedRank(metrics, checked.holds if metrics else set(), rank["board"], rank[charge.SHARED] if charge.SHARED in rank else [])
 
 
 def _check_repo(sd: Path, repo: str, plan: dict[str, Any]) -> None:
@@ -294,6 +302,23 @@ def _check_scope(sd: Path, plan: dict[str, Any]) -> None:
     if outside:
         shown = ", ".join(f"#{n}" for n in outside)
         raise Stop("precondition", f"サブリポジトリの棚卸しは範囲の外の Issue へ書かない（1 件も書いていない）: {shown}")
+
+
+def _check_charge(src: Source, plan: dict[str, Any]) -> None:
+    """plan が、今ほかの人だけが担当している Issue へ書くなら、1 件も書かずに precondition で止める（#7118）。"""
+    others = charge.held_by_others(src.issues, src.target, sub_scope.outside_numbers(plan, WRITTEN, ()))
+    if others:
+        shown = ", ".join(f"#{n}" for n in others)
+        raise Stop("precondition", f"ほかの人の担当の Issue へは書かない（1 件も書いていない。書くなら {charge.OPTION} を付ける）: {shown}")
+
+
+def _write_tables(src: Source, tables: list[dict[str, Any]], shared: list[str]) -> dict[str, Any]:
+    """順位の表を書く。Redmine と、ほかの人の担当の Issue があるマイルストーン `shared` の表は、書かずに理由を返す。"""
+    if src.issues is issues_redmine:
+        return tables_mod.not_written(tables)
+    left = [t["title"] for t in tables if t["title"] in shared]
+    got = tables_mod.write(src.target, [t for t in tables if t["title"] not in shared])
+    return {**got, issues_redmine.NOT_DONE: issues_redmine.not_done("rank_table", charge.SHARED_TABLE, milestones=left)} if left else got
 
 
 def _read_plan(path: str) -> dict[str, Any]:
@@ -320,7 +345,9 @@ def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
     _check_repo(sd, repo, plan)
     reparent.entries_of(plan)
     _check_scope(sd, plan)
-    metrics, holds, board = _checked_rank(sd, plan)
+    if not a.all_assignees:
+        _check_charge(src, plan)
+    metrics, holds, board, shared = _checked_rank(sd, plan)
     journal = actions.Journal(sd)
     if metrics:
         state.write(sd, "backlog-rejected", plan_decide.rejected_after(state.read(sd, "backlog-rejected", []), plan, metrics))
@@ -332,9 +359,10 @@ def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
     parents = reparent.apply(gh, sd, plan, run_id, mod, repo)
     # 表は rank の時点の所属に、実際に済んだ移動を重ね、閉じた Issue を除いて組み直す（退けた・保留の移動は動かさない）。Redmine は書かない
     retable = rank_decide.retable(board, moves.placed, set(acted["gone"])) if plan.get("rank") else None
-    tables = {} if retable is None else (tables_mod.not_written(retable) if mod is issues_redmine else tables_mod.write(gh, retable))
+    tables = {} if retable is None else _write_tables(src, retable, shared)
     # sd は <保存先>/<repo> なので、打ち直しには保存先（親）を渡す
-    again = ["--repo", repo, "--plan", str(Path(a.plan).resolve()), "--run-id", run_id, "--state-dir", str(sd.parent)]
+    again = ["--repo", repo, "--plan", str(Path(a.plan).resolve()), "--run-id", run_id, "--state-dir", str(sd.parent),
+             *([charge.OPTION] if a.all_assignees else [])]  # fmt: skip
     return _apply_outcome(repo, run_id, again, {"acted": acted, "made": made, "moved": moves.moved, "move_failed": moves.failed,
                                                 "holds": holds, "parents": parents, "tables": tables, "unmoved": moves.unmoved})  # fmt: skip
 
@@ -348,7 +376,7 @@ def _apply_failures(got: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _not_done(got: dict[str, Any]) -> list[dict[str, Any]]:
-    """行わなかった操作（Redmine に対応先が無い・名前から 1 つに決められない対象バージョン）と理由。GitHub では空。"""
+    """行わなかった操作（ほかの人の担当の Issue があるマイルストーンの順位の表・Redmine に対応先が無い・名前から 1 つに決められない対象バージョン）と理由。"""
     key = issues_redmine.NOT_DONE
     table = [got["tables"][key]] if got["tables"] and key in got["tables"] else []
     return [*got["acted"][key], *got["made"][key], *table, *got["unmoved"]]
@@ -514,6 +542,11 @@ def _add_depth_and_since_ref(p: argparse.ArgumentParser, since_ref_help: str) ->
     p.add_argument("--since-ref", help=since_ref_help)
 
 
+def _add_all_assignees(p: argparse.ArgumentParser) -> None:
+    """candidates・rank・apply が共有する、担当者の制約を外す引数を足す。"""
+    p.add_argument(charge.OPTION, action="store_true", help="ほかの人の担当の Issue も扱う（省けば本人の担当と担当者のいない Issue だけ）")
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--repo", help="<所有者>/<名前>（省けば origin）")
@@ -524,6 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--add", type=numbers, default=[], help="必ず候補に入れる番号（カンマ区切り。上限で切らない）")
     c.add_argument("--limit", type=int, default=int(limits.value(CANDIDATES, "count")))
     _add_depth_and_since_ref(c, "差分の起点（タグか SHA）")
+    _add_all_assignees(c)
     r = sub.add_parser("rank", parents=[common], help="順位を算出する")
     r.add_argument("--scores", help='見積の入力（{"issues": [...]}）')
     r.add_argument("--sizes", help='見積もりの記録から決めた Size（{"issues": [{"number", "size"}]}。size は尺度の値か "over"）')
@@ -533,9 +567,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--approved", type=numbers, default=[])
     _add_depth_and_since_ref(r, "差分の棚卸しの起点（タグか SHA）。見積が無く起点以前に作られた課題を見直しへ回す（diff だけ）")
+    _add_all_assignees(r)
     ap = sub.add_parser("apply", parents=[common], help="plan を反映する（手順 3）")
     ap.add_argument("--plan", required=True)
     ap.add_argument("--run-id")
+    _add_all_assignees(ap)
     rv = sub.add_parser("revert", parents=[common], help="付け直しを戻す")
     rv.add_argument("--run", required=True)
     dl = sub.add_parser("depth-limits", parents=[common], help="深さの 1 回の秒の上限")

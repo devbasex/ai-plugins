@@ -25,6 +25,10 @@
         },
         "--run-id": {
           "type": "string"
+        },
+        "--all-assignees": {
+          "type": "boolean",
+          "description": "ほかの人の担当の Issue も扱う（省けば本人の担当と担当者のいない Issue だけ）"
         }
       },
       "required": [
@@ -67,6 +71,10 @@
         "--since-ref": {
           "type": "string",
           "description": "差分の起点（タグか SHA）"
+        },
+        "--all-assignees": {
+          "type": "boolean",
+          "description": "ほかの人の担当の Issue も扱う（省けば本人の担当と担当者のいない Issue だけ）"
         }
       },
       "required": [
@@ -244,6 +252,10 @@
         "--since-ref": {
           "type": "string",
           "description": "差分の棚卸しの起点（タグか SHA）。見積が無く起点以前に作られた課題を見直しへ回す（diff だけ）"
+        },
+        "--all-assignees": {
+          "type": "boolean",
+          "description": "ほかの人の担当の Issue も扱う（省けば本人の担当と担当者のいない Issue だけ）"
         }
       },
       "required": [

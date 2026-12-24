@@ -23,6 +23,7 @@
 | `tables.py` | 順位の表をマイルストーンの説明へ書く |
 | `settle.py` | 証拠を GitHub で確かめて閉じる |
 | `collect.py` | 候補の経路の収集 |
+| `charge.py` | 見る Issue を担当者で絞る |
 | `cli.py` | `ndf issues` のサブコマンド |
 | `cli_input.py` | サブコマンドが読む入力（JSON・設定・順位の算出の入力）と、サブコマンドを止める例外 |
 """

@@ -77,6 +77,16 @@ def current_user(ctx: TicketsContext) -> int:
     return _process_once(("user", ctx.state, ctx.cfg.endpoint), lambda: client_of(ctx).current_user())
 
 
+def known_user(ctx: TicketsContext) -> Optional[int]:
+    """チケットの担当者と照らす本人（キーの利用者）の ID。利用者を読む権限か口が無ければ None（#7113）。"""
+    try:
+        return current_user(ctx)
+    except RedmineError as exc:
+        if exc.kind in (Kind.forbidden, Kind.not_found):
+            return None
+        raise
+
+
 def statuses(ctx: TicketsContext) -> dict[int, bool]:
     """状態の ID ごとの `is_closed`（1 プロセスに 1 回読む）。"""
     return _process_once(("statuses", ctx.state, ctx.cfg.endpoint), lambda: client_of(ctx).statuses())

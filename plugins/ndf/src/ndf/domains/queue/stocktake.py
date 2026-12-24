@@ -11,7 +11,7 @@ Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見�
 流している棚卸しは AI を呼ぶので、同時に流す数の上限に 1 本と数え（`shape.slots_used`）、スロットが空いたときだけ起動する。流している
 `ndf run` は止めない。見直しと大整理の判定、1 つのリポジトリにつき 1 本の排他は子プロセスが持つ。
 
-終わった棚卸しの結果（直した件数・閉じた件数・人の判断待ち）は `STOCKTAKE_LAST` に残して `--status` に出し、事象にして `--wait` に出す。
+終わった棚卸しの結果（直した件数・閉じた件数・人の判断待ち・本人に付けた Issue の番号）は `STOCKTAKE_LAST` に残して `--status` に出し、事象にして `--wait` に出す。
 人の判断待ち（承認の要る反映）は、人の承認へ直に出さずにレフェリーへ渡す（`referee.settle_stocktake`。#6505）。取り返しのつきにくい
 やらない（Issue を閉じる）だけは、1 件ずつ `ndf ask` の質問にしてオーナーへ出す。承認の回答とレフェリーが反映すると決めた番号は、
 次の棚卸しへ渡す（`World.stocktake`）。
@@ -29,7 +29,7 @@ from ndf.contracts import limits
 from ndf.core import settings
 from ndf.domains.queue import events, history, referee
 from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
-from ndf.domains.queue.stocktake_run import SAME, SINCE, empty_result
+from ndf.domains.queue.stocktake_run import ASSIGNED, SAME, SINCE, assigned_text, empty_result
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     RETRYING,
@@ -181,7 +181,8 @@ def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> No
 
 def counts(got: Mapping[str, Any]) -> dict[str, Any]:
     """項目に添える棚卸しの結果の値（`--wait` は、事象がこの値を持つかで棚卸しの項目と見分ける）。"""
-    return {"fixed": got["fixed"], "closed": got["closed"], "pending": [dict(p) for p in got["pending"]]}
+    charged = {ASSIGNED: list(got[ASSIGNED])} if ASSIGNED in got else {}
+    return {"fixed": got["fixed"], "closed": got["closed"], "pending": [dict(p) for p in got["pending"]], **charged}
 
 
 def _depth_names(got: Mapping[str, Any]) -> str:
@@ -190,7 +191,7 @@ def _depth_names(got: Mapping[str, Any]) -> str:
 
 def result_text(got: Mapping[str, Any]) -> str:
     """棚卸しの結果の 1 文。"""
-    said = f"棚卸し（{_depth_names(got)}。差分の起点 {got[SINCE]}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件"
+    said = f"棚卸し（{_depth_names(got)}。差分の起点 {got[SINCE]}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件{assigned_text(got)}"
     return said if got["error"] is None else f"{said}。止まった: {got['error']}"
 
 
