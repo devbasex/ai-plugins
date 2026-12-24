@@ -288,6 +288,8 @@ def test_chosen_path_takes_the_new_shape_and_warns_when_both_are_present() -> No
 @pytest.mark.parametrize(
     "line",
     [
+        "元の Issue: #R123",
+        "元の Issue: #R123 https://redmine.example.com/redmine/issues/123",
         "元の Issue: redmine#123",
         "元の Issue: redmine#123 https://redmine.example.com/redmine/issues/123",
         "元の Issue: https://redmine.example.com/redmine/issues/123",

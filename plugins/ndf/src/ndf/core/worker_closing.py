@@ -2,7 +2,7 @@
 
 `ndf.core.worker` から分けた。コミットの件名と本文に closing keywords があれば止める。`--ticket` の番号を `#<番号>` だけの形か
 closing keywords の形で書いたコミットと PR の題・本文（`--title`・`--body-file`）も止める。Redmine のチケットを管理する
-リポジトリ（`tracker.ref_prefix` が `redmine`）では `--ticket` を必須にし、`（redmine#番号）` の形へ直すよう案内する。
+リポジトリ（`tracker.ref_prefix` が `redmine`）では `--ticket` を必須にし、`（#R番号）` の形へ直すよう案内する。
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def closing_commits(repo: git.Git, base: str, numbers: Collection[int] = ()) -> 
 
 
 def ref_prefix_of(cwd: Path) -> str:
-    """作業場所のメインディレクトリの参照の接頭辞（`tracker.ref_prefix`）。git の作業場所でなければ空（今の `#<番号>` の形）。
+    """作業場所のメインディレクトリの参照の種類（`tracker.ref_prefix`）。git の作業場所でなければ空。
 
     メインディレクトリは `.git` の配置から求め、git を起動しない（`tracker.redmine_main`）。"""
     return tracker.REDMINE if tracker.redmine_main(cwd) is not None else ""
@@ -74,7 +74,7 @@ def _items(hits: Sequence[ClosingHit]) -> list[dict[str, Any]]:
 def _refused_detail(hits: Sequence[ClosingHit], prefix: str) -> str:
     return (
         f"closing keywords か `#番号` だけの参照を持つコミットか PR の題・本文が {len(hits)} 件ある（push しない）。"
-        f"件名と本文の語を `… （{prefix}#番号）` の参照の形へ直してから、もう一度実行する: "
+        f"件名と本文の語を `… （{tracker.mark_of(prefix)}番号）` の参照の形へ直してから、もう一度実行する: "
         + "; ".join(f"{h.sha[:12]} {h.subject!r} → {', '.join(h.words)}" for h in hits)
     )
 

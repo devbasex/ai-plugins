@@ -7,6 +7,7 @@ from pathlib import Path
 
 from backlog_estimates import estimate_row as _est
 
+from ndf.adapters.git import Git
 from ndf.domains.backlog import collect
 
 AFTER, BEFORE = "2999-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
@@ -71,3 +72,11 @@ def test_child_depending_on_its_parent_does_not_make_a_cycle(repo_dir, fake, run
     scores = tmp_path / "s.json"
     scores.write_text(json.dumps({"issues": rows}))
     assert run_issues("rank", "--repo", "acme/widgets", "--scores", str(scores))["status"] == "ok"
+
+
+def test_コミットの件名が指す番号を_Redmine_の新旧の書き方からも拾う(tmp_path: Path, git_in) -> None:
+    git_in(tmp_path, "init", "-q")
+    subjects = ("起点", "直す （#1）", "直す （#R2）", "直す （redmine#3）", "直す （R#4）")
+    for subject in subjects:
+        git_in(tmp_path, "commit", "-q", "--allow-empty", "-m", subject, identity=True)
+    assert collect.commit_refs(Git(tmp_path), f"HEAD~{len(subjects) - 1}") == {1, 2, 3, 4}

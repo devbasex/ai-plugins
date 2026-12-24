@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 from ndf import contracts
+from ndf.core import tracker
 from ndf.domains.ask import shape, window_kind
 from ndf.domains.ask.window_kind import CLI, SCREEN
 
@@ -42,9 +43,11 @@ _TOOL = "ask"
 Target = Union[int, str]
 
 
-def target_name(target: Target) -> str:
-    """承認の対象（Issue の番号か `release`）の、人が読む名前。"""
-    return "版上げの PR" if target == RELEASE else f"#{target}"
+def target_name(target: Target, ticket: Optional[tracker.TicketLink] = None) -> str:
+    """承認の対象（Issue の番号か `release`）の、人が読む名前。`ticket` は Redmine のチケットなら、その名前と URL（#7145）。"""
+    if target == RELEASE:
+        return "版上げの PR"
+    return f"#{target}" if ticket is None else ticket.name
 
 
 def pinned_commit(approval: Mapping[str, Any]) -> Optional[str]:
@@ -55,7 +58,7 @@ def pinned_commit(approval: Mapping[str, Any]) -> Optional[str]:
 def _gate_name(gate: Gate) -> str:
     """問う承認ゲートの対象の、人が読む名前。PR を作らないリリースは、バージョンとコミットで呼ぶ。"""
     commit = pinned_commit(gate.approval)
-    return target_name(gate.target) if commit is None else f"バージョン {gate.approval['version']}（{commit}）"
+    return target_name(gate.target, gate.ticket) if commit is None else f"バージョン {gate.approval['version']}（{commit}）"
 
 
 def supervisor_answer(target: Target, head: Any) -> str:
@@ -80,12 +83,15 @@ def _approval_pull(approval: Mapping[str, Any]) -> Optional[re.Match[str]]:
     return next((m for u in found if isinstance(u, str) and (m := _PULL.fullmatch(u))), None)
 
 
-def approval_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> list[dict[str, str]]:
+def approval_links(
+    approval: Mapping[str, Any], issue: Optional[int] = None, ticket: Optional[tracker.TicketLink] = None
+) -> list[dict[str, str]]:
     """承認の行のリンク: PR・Issue・差分・CI の結果。PR は必ず 1 つ持ち、PR が無ければ空。
     PR を作らないリリースは、出すコミットの差分と CI の結果だけを持つ（材料の `pulls` は含む PR で、承認の対象ではない。#7133）。
 
     Issue は PR と同じリポジトリで指す。主リポジトリでなくサブリポジトリの PR なら、そのサブリポジトリの Issue になる
-    （nd-factory の #1327 と同じ筋）。`ndf run` は Issue と PR を同じリポジトリ（Issue の管理先）で扱うためである。"""
+    （nd-factory の #1327 と同じ筋）。`ndf run` は Issue と PR を同じリポジトリ（Issue の管理先）で扱うためである。
+    Redmine のチケット（`ticket`）は、Redmine の URL で指す。URL が分からなければ、GitHub の同じ番号の Issue を指さないよう省く（#7145）。"""
     commit = pinned_commit(approval)
     if commit is not None:
         return [make_link("diff", commit, f"コミット {str(approval['head'])[:12]}"), make_link("ci", f"{commit}/checks", "CI の結果")]
@@ -94,7 +100,9 @@ def approval_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> 
         return []
     url, repo = pull.group(0), pull.group("repo")
     out = [make_link("pr", url, f"PR #{pull.group('number')}")]
-    if issue is not None:
+    if ticket is not None:
+        out += [make_link("issue", ticket.url, f"チケット {ticket.name}")] if ticket.url is not None else []
+    elif issue is not None:
         out.append(make_link("issue", f"{repo}/issues/{issue}", f"Issue #{issue}"))
     diff = approval.get("diff")
     out.append(make_link("diff", diff if isinstance(diff, str) and diff else f"{url}/files", "差分"))
@@ -111,6 +119,8 @@ class Gate:
     approval: Mapping[str, Any]
     rerun: str
     source: str = GATE_SOURCE
+    # Redmine のチケットの承認なら、チケットの名前と URL（#7145）
+    ticket: Optional[tracker.TicketLink] = None
 
 
 @dataclass(frozen=True)
@@ -231,7 +241,7 @@ class Cli(Window):
         ]
         row = {"question": f"{what}を承認するか（材料は approval）", "header": "承認", "multiSelect": False, "options": options}
         asked = {"questions": [row], "metadata": {"source": gate.source}}
-        lines = self.link(approval_links(gate.approval, _gate_issue(gate.target)))
+        lines = self.link(approval_links(gate.approval, _gate_issue(gate.target), gate.ticket))
         why = f"{what}を、材料とリンクを本文に書いてから ask_user_question を入力にして AskUserQuestion で問う"
         return Asked(self.name, why, metrics={"ask_user_question": asked, "link_lines": lines})
 
@@ -255,7 +265,7 @@ class Screen(Window):
         head = gate.approval.get("head")
         what = str(gate.approval["what"]).replace("\n", " ")
         line = f"{_gate_name(gate)} の{what}の承認を待つ（先頭 {str(head)[:12]}）。{supervisor_answer(gate.target, head)}"
-        links = self.link(approval_links(gate.approval, _gate_issue(gate.target)))
+        links = self.link(approval_links(gate.approval, _gate_issue(gate.target), gate.ticket))
         why = "AskUserQuestion で問わずに応答を終え、フロントの回答が ndf supervisor --approve・--reject で届くのを待つ"
         return Asked(self.name, why, metrics={"approval_line": line, "links": links})
 

@@ -187,3 +187,9 @@ def test_status_は上限に数えなかった_PR_と理由を出す(tmp_path: P
     assert got["metrics"]["repos"][0]["open_pulls"]["skipped"] == found["skipped"]
     for pr, why in (("#101", "人が ndf run --stop で止めた"), ("#102", "着手の条件を待つ"), ("#104", "Issue が閉じている")):
         assert pr in got["summary"] and why in got["summary"]
+
+
+def test_計画の番号の名前は_チケットを_R_つきで_計画で流す_PR_と管理先の記録が無いときを番号だけで書く() -> None:
+    entry = {**shape.new_entry(), open_pulls.PLANNED: [{"pr": 70, "why": "人の PR"}]}
+    assert [shape.issue_name(entry, n) for n in (7, 70)] == ["#7", "#70"]
+    assert [shape.issue_name({**entry, shape.TRACKER: "redmine"}, n) for n in (7, 70)] == ["#R7", "#70"]

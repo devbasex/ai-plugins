@@ -83,13 +83,14 @@ def test_every_write_is_sent_directly_without_a_question(world: World, ndf: Any)
 # --- show・edit ---
 
 
-def test_show_returns_human_text_sections_times_parent_and_notes(world: World, ndf: Any) -> None:
+@pytest.mark.parametrize("ref", ["#R5", "redmine#5", "R#5"])
+def test_show_returns_human_text_sections_times_parent_and_notes(world: World, ndf: Any, ref: str) -> None:
     block = issue_body.encode_block(SECTIONS)
     world.fake.add(5, description=f"前\n{block}\n後", status=5, parent=3, closed_on="2026-12-09T02:00:00Z", tracker_id=2, fixed_version=4)
     note = issue_body.encode_block("振り返り: <URL>", "retro")
     world.fake._journal(world.fake.issues[5], 7, note)
     world.fake._journal(world.fake.issues[5], 8, "人の注記")
-    out = ndf("show", "redmine#5")
+    out = ndf("show", ref)
     got = out["metrics"]
     assert got["description"] == f"前\n{write.BLOCK_MARK}\n後" and got["sections"] == SECTIONS
     assert got["created_on"] == fake_redmine.STAMP and got["closed_on"] == "2026-12-09T02:00:00Z" and got["is_closed"] is True

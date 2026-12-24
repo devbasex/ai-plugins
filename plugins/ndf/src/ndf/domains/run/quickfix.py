@@ -26,13 +26,13 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import Pull, pull_url
 from ndf.core import places, pull_setting
-from ndf.domains.run import claims, destination, flow, prior, pull_marks, report, steps
+from ndf.domains.run import claims, destination, flow, prior, pull_marks, record, report, steps
 from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.trackers import Tracker
 
 # 即時修正の記録の項目（直しのブランチ・作業場所を自分で作ったか・切り替えた Issue）。あれば即時修正の記録
-KEY = "quick_fix"
+KEY = record.QUICK_FIX
 # 工程の定義の名前（`contracts/workflow/run/quickfix.json`）
 MODE = "quickfix"
 # PR の本文の先頭に置くマーカー。`"ndf run --fix" in:body` で即時修正の PR を探せる

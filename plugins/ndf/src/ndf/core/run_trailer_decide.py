@@ -11,13 +11,15 @@
 モード: standard
 ```
 
-Redmine のチケットを管理するリポジトリでは、番号を `redmine#<番号>` で書いて読む（引数 `prefix`。#5418 の受け入れ条件 21）。
+Redmine のチケットを管理するリポジトリでは、番号を `#R<番号>` か前の形の `redmine#<番号>` で読む（引数 `prefix`。#5418 の受け入れ条件 21・#7145）。
 """
 
 from __future__ import annotations
 
 import re
 from typing import NamedTuple, Optional
+
+from ndf.core import tracker
 
 # 「通した工程」のセクションの見出し
 HEADING = "## 通した工程"
@@ -28,11 +30,11 @@ _LINE = re.compile(rf"^({'|'.join(map(re.escape, TRAILER_WORDS))}): ?(.*)$")
 
 
 def _number(prefix: str) -> re.Pattern[str]:
-    return re.compile(rf"^{re.escape(prefix)}#([1-9][0-9]*)$")
+    return re.compile(rf"^{tracker.ref_forms(prefix)}([1-9][0-9]*)$")
 
 
 def _table(prefix: str) -> re.Pattern[str]:
-    return re.compile(rf"^{re.escape(prefix)}#([1-9][0-9]*) (\S+)$")
+    return re.compile(rf"^{tracker.ref_forms(prefix)}([1-9][0-9]*) (\S+)$")
 
 
 class Trailer(NamedTuple):
@@ -57,7 +59,7 @@ def _section_lines(body: str) -> list[str]:
 def parse_trailer(body: str, prefix: str = "") -> Optional[Trailer]:
     """PR の本文の「通した工程」から実行の行を読む。対象の Issue・実行・モードの行が無いか、値の形が違えば None。
 
-    番号は `run_lines` に渡したのと同じ `prefix` の形（`{prefix}#<番号>`）だけを読む。"""
+    番号は `prefix` の種類の形（`tracker.ref_forms`）だけを読む。"""
     found: dict[str, list[str]] = {word: [] for word in TRAILER_WORDS}
     for line in _section_lines(body):
         m = _LINE.match(line)

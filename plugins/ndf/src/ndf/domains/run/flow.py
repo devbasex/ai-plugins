@@ -59,7 +59,7 @@ from ndf import contracts, process_start
 from ndf.adapters import outward
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.contracts import limits
-from ndf.core import durable_calls, settings
+from ndf.core import durable_calls, settings, tracker
 from ndf.domains.run import (
     ab_decide,
     children,
@@ -264,6 +264,15 @@ class Job:
         """記録を変える。流れの中なら、今の記録を実行のイベントへ書く（読み出しはこれを読む）。"""
         self.data.update(values, updated_at=now())
         record.write_event(self.data)
+
+    @property
+    def name(self) -> str:
+        """人が読む文に書く番号。Redmine のチケットは `#R<番号>`、GitHub の Issue と即時修正の PR は `#<番号>`（#7145）。"""
+        return f"#{self.number}" if record.QUICK_FIX in self.data else tracker.shown_ref(self.main, self.number)
+
+    def ticket(self) -> Optional[tracker.TicketLink]:
+        """Redmine のチケットの作業なら、その名前と URL。GitHub の Issue と即時修正の PR は None。"""
+        return None if record.QUICK_FIX in self.data else tracker.ticket_link(self.main, self.number, os.environ)
 
     def say(self, text: str) -> None:
         print(f"#{self.number} {text}", file=sys.stderr, flush=True)

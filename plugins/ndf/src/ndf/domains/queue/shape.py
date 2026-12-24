@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
+from ndf.core import tracker
 from ndf.domains.queue import open_pulls, priority
 from ndf.domains.queue.scope import ALL, ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, INSIDE, NAMED, OUTSIDE_WHY, SCOPE, narrowed
 from ndf.domains.run import flow, halt, queue_slot, report, stops, talks
@@ -127,6 +128,8 @@ RETRYING, RETRY_LIMIT = "retrying", 3
 TALK_CALLS = talks.CALLS
 # A/B テストで途中でやめた群と理由（`ab_decide.stops`。周ごとに `ndf run` の記録から読み直す。#6567）
 AB_STOPS = "ab_stops"
+# 計画のリポジトリの、Issue の管理先の種類（`tracker.kind_of` の値。周ごとに設定から読む）の項目。人が読む文の番号の書き方を決める（`issue_name`。#7145）
+TRACKER = "tracker"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
 
@@ -184,7 +187,8 @@ def new_entry() -> dict[str, Any]:
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
-    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。"""
+    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。
+    `tracker` は Issue の管理先の種類（まだ読めていないか GitHub なら None。#7145）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
@@ -196,8 +200,15 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
-        open_pulls.KEY: None, open_pulls.PLANNED: [],
+        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None,
     }  # fmt: skip
+
+
+def issue_name(entry: Mapping[str, Any], number: int) -> str:
+    """計画が持つ番号を、人が読む文に書く形。管理先が Redmine ならチケットは `#R<番号>`、計画で流す PR は GitHub の番号なので `#<番号>`（#7145）。
+    項目の `name` などの機械が読む値と、知らせのキーには使わない。"""
+    kind = entry.get(TRACKER)  # 前の形の計画の途中の周には項目が無い
+    return f"{tracker.mark_of(None if number in open_pulls.planned(entry) else kind)}{int(number)}"
 
 
 def drop_row(entry: dict[str, Any], key: str, number: int) -> None:

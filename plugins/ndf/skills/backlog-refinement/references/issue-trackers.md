@@ -68,16 +68,23 @@ redmine auth login          # 資格情報を CLI に保存する。または環
 
 | 書く所・読む所 | GitHub Issues | Redmine |
 | --- | --- | --- |
-| チケット 123 を指す形 | `#123` | `redmine#123`。設定に `url` があれば `<url>/issues/123` も書いてよい |
-| コミットのメッセージ | `件名 （#123）` | `件名 （redmine#123）` |
-| Pull Request の本文 | マージ先が既定ブランチなら `Refs #123`。ほかのブランチなら closing keywords を本文だけに書く | マージ先によらず `Refs redmine#123` |
-| 要求仕様書の「元の Issue」の行 | Issue の URL | `元の Issue: redmine#123`。設定に `url` があれば URL も足す |
+| チケット 123 を指す形 | `#123` | `#R123`。設定に `url` があれば `<url>/issues/123` も書いてよい |
+| コミットのメッセージ | `件名 （#123）` | `件名 （#R123）` |
+| Pull Request の本文 | マージ先が既定ブランチなら `Refs #123`。ほかのブランチなら closing keywords を本文だけに書く | マージ先によらず `Refs #R123` |
+| 要求仕様書の「元の Issue」の行 | Issue の URL | `元の Issue: #R123`。設定に `url` があれば URL も足す |
 | push の前の検査 | `ndf worker closing-check --base origin/<宛て先>` | 同じコマンドに `--ticket <番号>` を付ける（必須。複数なら繰り返す） |
 | Pull Request を作る・直す前の検査 | 無し | 下のコマンド |
-| マージした Pull Request の本文から拾う参照 | closing keywords と `Refs #123` | `Refs redmine#123` だけ |
+| マージした Pull Request の本文から拾う参照 | closing keywords と `Refs #123` | `Refs #R123`。前の書き方の `Refs redmine#123` と `Refs R#123` も拾う |
 
 **Redmine では、チケット番号を `#123` だけの形と closing keywords の形で書かない。** GitHub は、同じ番号の無関係な Issue か
-Pull Request にリンクし、closing keywords ならその Issue を閉じてしまう。`gh pr create`・`gh pr edit` の前に、題と本文も検査する。
+Pull Request にリンクし、closing keywords ならその Issue を閉じてしまう。`#R123` は GitHub のどの Issue・Pull Request にもリンクしない。
+会話の文・コミット・Pull Request の本文・Issue では、Redmine のチケットは `#R番号`、GitHub の Pull Request は `#番号` と書く。
+
+- `ndf tickets` の番号の引数と着手の条件の `after:` は、`#R123`・`redmine#123`・`R#123` のどれも読む
+- シェルでは引用符で囲む（`ndf tickets show '#R123'`）。囲まないと `#` から後がコメントになる
+- NDF が Redmine の本文に書いて読み戻す行（`after: #123` など）は `#番号` のままである。Redmine がチケットへリンクする
+
+`gh pr create`・`gh pr edit` の前に、題と本文も検査する。
 
 ```bash
 ndf worker closing-check --base origin/<宛て先> --ticket <番号> --title "<題>" --body-file <本文のファイル>
@@ -92,7 +99,7 @@ ndf worker closing-check --base origin/<宛て先> --ticket <番号> --title "<�
 | 作成と完了の時刻を読む | `gh issue view <番号> --json createdAt,closedAt` | `ndf tickets show <番号>` の `metrics` の `created_on`・`closed_on` |
 | コメントを読む | `gh issue view <番号> --json comments` | `ndf tickets show <番号>` の `items`。注記ごとに種類（`kind`）・作成時刻（`created_on`）・本文（`text`）を持つ |
 | 開いたチケットを全件読む | `gh issue list --state open --limit 1000 --json number,title,labels,milestone,body` | `ndf tickets list`。`items` の各行が本文・トラッカー・対象バージョン・親チケットを持つ。全ページを読むので件数を指定しない |
-| 実装の Pull Request を引く | `gh issue view <番号> --json closedByPullRequestsReferences` | `gh pr list --state all --search "redmine#<番号> in:body" --json number,title,state,body`。本文に `redmine#<番号>` がある行だけを使う |
+| 実装の Pull Request を引く | `gh issue view <番号> --json closedByPullRequestsReferences` | `gh pr list --state all --search "<参照> in:body" --json number,title,state,body` を、`<参照>` を `#R<番号>` と前の書き方の `redmine#<番号>` にして 2 回打つ。本文にその参照がある行だけを使う |
 
 Redmine のリポジトリでは、工程の対象の番号をすべてチケット番号として読む。同じ番号の GitHub の Issue は別のものなので読まない。
 
@@ -156,7 +163,7 @@ Redmine では次のとおりにする。
 - 変える先の状態は、設定の `issues.redmine.statuses` の `done`・`rejected`・`reopen` の ID である
 - 既に閉じているチケットには送らない。結果の `metrics.skipped` が `already_closed` になる
 
-重複では、残す側に由来の注記を書いてから、閉じる側を `rejected` にする。理由のファイルには残す側を `redmine#<番号>` で書く。
+重複では、残す側に由来の注記を書いてから、閉じる側を `rejected` にする。理由のファイルには残す側を `#R<番号>` で書く。
 
 ```bash
 ndf tickets note <残す側> --kind origin --key <閉じる側の番号>-duplicate --file <由来を書いたファイル>
@@ -221,10 +228,10 @@ ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <
 
 | 載せる所 | GitHub Issues | Redmine |
 | --- | --- | --- |
-| 要求仕様書の「リクエスト（原文）」の欄 | Issue の原文を引用してよい | 原文を書かず、チケットの参照と読んだ日付を書く。例: `redmine#123（2026-12-09 に読んだ）` |
+| 要求仕様書の「リクエスト（原文）」の欄 | Issue の原文を引用してよい | 原文を書かず、チケットの参照と読んだ日付を書く。例: `#R123（2026-12-09 に読んだ）` |
 | 要求・受け入れ条件・「起票者の推定」・設計書・詳細設計書・実装計画 | Issue の原文を引用してよい | 作業に必要な事実を書き直して載せる |
 | Pull Request の題と本文・コミットのメッセージ・振り返りのコメント | Issue の題と原文を使ってよい | 書き直した事実と参照だけを載せる。題を載せるときも書き直す |
-| チケットの URL | 書いてよい | 設定に `url` があるときだけ書く。無ければ `redmine#123` だけを書く |
+| チケットの URL | 書いてよい | 設定に `url` があるときだけ書く。無ければ `#R123` だけを書く |
 
 **Redmine の題・本文・注記の原文は、GitHub に置くどの文書にも載せない。** Redmine と GitHub のリポジトリでは読める人の範囲が違いうるためである。
 原文を確かめる人は Redmine を開く。書き直した内容は、Pull Request のレビューで人が読む。追加の承認は求めない。
