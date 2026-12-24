@@ -14,6 +14,8 @@
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
     ndf supervisor --report [--days <日数>]                              # 処理の種類ごとの回数・失敗・所要・使用量をバージョンごとに出す
     ndf supervisor --leave                                             # 打った所のリポジトリを計画から外す
+    ndf supervisor --export <ファイル> [--repo <ディレクトリ>]...           # 続きのある実行の記録を 1 ファイルへ書き出す（別の PC で続ける）
+    ndf supervisor --import <ファイル>                                   # 書き出した記録を、同じパスのリポジトリへ読み戻す
 
 計画の SSOT は耐久ワークフロー（DBOS）の記録で、状態の保存先の `queue/` に 1 つ置く（マシンごとに 1 本。`plan`）。
 スーパーバイザーはマシンに 1 つで、番号を `runner.json` に残す。別のプロセスが回していれば始めず、打った所のリポジトリを
@@ -56,6 +58,8 @@
 アカウントの使用率で同時に流す数を絞っている間は `metrics.usage` に絞り方（`limited`・`near`）・同時に流す数・いちばん早いリセットの
 時刻を出す（#5891。絞っていなければ null）。
 `--report` は何も進めず、計画の履歴（`history`）と、計画のリポジトリの `ndf run` の記録から、直近の日数の処理を数える（`history_report`。#6642）。
+`--export` は計画と、計画のリポジトリ・打った所・`--repo` の `ndf run` の記録を写して絞り、1 ファイルにする。元の記録は変えない。
+`--import` はそれを置く。既にある記録は上書きせずに断る（`carry`。#7123）。
 """
 
 from __future__ import annotations
@@ -74,6 +78,7 @@ from ndf.core import places, settings
 from ndf.domains.ask import intake
 from ndf.domains.queue import (
     answers,
+    carry,
     concurrency,
     debt_run,
     history,
@@ -136,6 +141,40 @@ def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:
     p.add_argument("--days", type=int, metavar="日数", help="--report の、今から遡って数える日数（1 以上）。省けば履歴を残す日数")
 
 
+def _add_carry_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """記録を別の PC へ運ぶ引数（`carry`。#7123）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        "--export",
+        metavar="ファイル",
+        help="ndf run と計画の記録のうち、続きのある実行と済んだ Issue の最後の記録だけを 1 ファイル（SQLite）へ書き出す。元の記録は変えない。"
+        "対象は打った所と計画のリポジトリ。スーパーバイザーと ndf run を止めてから打つ",
+    )
+    one.add_argument(
+        "--import",
+        dest="import_file",
+        metavar="ファイル",
+        help="--export で書いたファイルの記録を、書き出したときと同じパスのリポジトリと状態の保存先へ置く。既に記録があれば上書きせずに断る",
+    )
+    p.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        metavar="ディレクトリ",
+        help="--export で、計画に無いリポジトリの記録も書き出す（繰り返して渡せる）",
+    )
+
+
+def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """事象を待つ引数。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        "--wait",
+        action="store_true",
+        help="人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。"
+        "背景で打ち、戻るたびに利用者へ短く報告して next を実行する",
+    )
+    p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
+
+
 def _add_child_options(one: Any) -> None:
     """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）のオプション。人は打たない。"""
     for child in (stocktake_run.OPTION, debt_run.OPTION):
@@ -170,12 +209,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
     one = p.add_mutually_exclusive_group()
     one.add_argument("--status", action="store_true", help="何も進めず、計画の状態を出す")
-    one.add_argument(
-        "--wait",
-        action="store_true",
-        help="人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。"
-        "背景で打ち、戻るたびに利用者へ短く報告して next を実行する",
-    )
+    _add_wait_options(p, one)
     one.add_argument(
         "--ask",
         metavar="要望",
@@ -193,6 +227,7 @@ def _parser() -> argparse.ArgumentParser:
         "次の ndf supervisor（--detach）で続きから回る",
     )
     one.add_argument("--leave", action="store_true", help="打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す")
+    _add_carry_options(p, one)
     _add_child_options(one)
     p.add_argument(
         "--within",
@@ -200,7 +235,6 @@ def _parser() -> argparse.ArgumentParser:
         metavar="秒",
         help="--pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）",
     )
-    p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
     return p
 
 
@@ -232,11 +266,13 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--after は --wait と一緒に渡す")
     if args.days is not None and not args.report:
         parser.error("--days は --report と一緒に渡す")
+    if args.repo and args.export is None:
+        parser.error("--repo は --export と一緒に渡す")
     for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency), ("--days", args.days)):
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    others = (args.ask, args.order, args.approve, args.reject)
+    others = (args.ask, args.order, args.approve, args.reject, args.export, args.import_file)
     if adding and (any(o is not None for o in others) or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave))):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
@@ -526,6 +562,12 @@ def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Opti
     return None
 
 
+def _export(args: argparse.Namespace, main_dir: Path) -> dict[str, Any]:
+    """`--export`: 計画・打った所・`--repo` の記録を書き出す（`carry`。#7123）。"""
+    repos = [main_dir, *(places.main_dir(Path(r)) for r in args.repo)]
+    return carry.export(TOOL, Path(args.export), places.resolve("ndf-queue", main_dir), repos)
+
+
 def _dispatch(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -535,7 +577,11 @@ def _dispatch(argv: list[str]) -> int:
         return result.emit(stocktake_run.main(main_dir))
     if args.debt:
         return result.emit(debt_run.main(main_dir))
+    if args.export is not None:  # 読むだけでマウントした所でも打てるよう、保存先を用意する前に行う
+        return result.emit(_export(args, main_dir))
     folder = places.prepare("ndf-queue", main_dir)
+    if args.import_file is not None:
+        return result.emit(carry.import_(TOOL, Path(args.import_file), folder))
     _adopt_old(folder)
     done = _answer_once(args, folder, main_dir)
     if done is not None:

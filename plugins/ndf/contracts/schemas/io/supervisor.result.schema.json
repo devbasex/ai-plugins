@@ -37,6 +37,21 @@
           "required": ["from", "to", "entrypoint"],
           "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "entrypoint": {"type": "string"}}
         },
+        "records": {
+          "type": "array",
+          "description": "--export・--import: 書き出した・読み戻した記録。record は run（ndf run の記録）・verify（確かめの記録）・queue（計画の記録）、repo はメインディレクトリのパス（queue は null）、bytes は大きさ、continuing は --export の run だけで、続きのある Issue の番号",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["record", "repo", "bytes"],
+            "properties": {
+              "record": {"type": "string", "enum": ["run", "verify", "queue"]},
+              "repo": {"type": ["string", "null"]},
+              "bytes": {"type": "integer"},
+              "continuing": {"type": "array", "items": {"type": "integer"}}
+            }
+          }
+        },
         "sent_to": {"type": "string", "description": "--ask・--leave・回っている計画へリポジトリを足したとき: メッセージを送った周の実行の ID"},
         "woke_by": {"type": "string", "enum": ["event", "timeout", "gone"], "description": "--wait: 戻った理由。知らせる事象が出た・上限の秒を過ぎた・計画を回しているプロセスが居ない（このときだけ next が無い）"},
         "after": {"type": "integer", "description": "--wait: この番号より後の事象を返した"},
