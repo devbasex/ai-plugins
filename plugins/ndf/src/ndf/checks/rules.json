@@ -184,6 +184,7 @@
       "ndf.domains.relay.context_thresholds.thresholds.value": {"arg": "name", "index": 0},
       "ndf.domains.relay.context_thresholds.lenient.value": {"arg": "name", "index": 0},
       "ndf.domains.relay.context_thresholds.auto_compact_first.value": {"arg": "name", "index": 0},
+      "ndf.domains.relay.context_extension.offer.value": {"arg": "name", "index": 0},
       "ndf.domains.relay.keep_cache.ratios.get": {"arg": "name", "index": 0},
       "ndf.process_group._grace": {"arg": "grace_key", "index": 0},
       "ndf.process_group.stop_group": {"arg": "grace_key", "index": 1},

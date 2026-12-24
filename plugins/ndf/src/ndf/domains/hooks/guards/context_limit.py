@@ -13,6 +13,9 @@ PostToolUse では、文脈の量が判断開始の値（`decide_from`）以上�
 会話の記録も読まない。文脈の量と判定の対象かどうかは、同じ呼び出し（`tool_use_id`）・同じ `cwd` の PreToolUse が数え手の
 `memo` に覚えた値を使い、読み直さない（#3995 の決定 3）。
 
+上限の延長を出す中継の会話では、延長の回答が決まるまで運用上限を超えても止めず、延ばした会話では 2 つの値を延ばした量だけ
+高く読む（状態のファイルは `ndf.domains.relay.context_extension`。#7141）。
+
 計測のマーカー `under_relay` は判定したときだけ書く（判定しなかった行と中継の外を見分ける。#2789）。
 
 サブエージェント（入力の `agent_id`）と、メインディレクトリに `.ndf` の無い会話は判定せず、会話の記録も読まない（#3995 の 3995:15）。
@@ -24,6 +27,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -34,6 +38,7 @@ from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.maindir import _repo_root, main_dir_of
 from ndf.domains.hooks.transcript_tail import context_tokens
 from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
+from ndf.domains.relay import context_extension
 from ndf.domains.relay.context_thresholds import Thresholds, lenient
 from ndf.domains.relay.signals import keys_known, relay_dir
 from ndf.values import DQUOTE_ESCAPABLE
@@ -46,6 +51,7 @@ _UNQUOTED_SPECIAL = frozenset("~*?[{(")
 _NAME = "context-limit"
 # 判断開始の値を知らせた回数を数える数え手の `counts` のキー（利用者の入力ごとに数え直す）
 NOTICE_KEY = "context-limit:notice"
+EXTENDED_NOTICE_KEY = f"{NOTICE_KEY}:extended"
 # PreToolUse が読んだ文脈の量を `tool_use_id` ごとに覚える数え手の `memo` のキー
 MEMO_KEY = "context-limit:tokens"
 # 同じ入力の中で覚えておく `tool_use_id` の数の上限（1 つの応答の並列の呼び出しの数より大きく取る）
@@ -65,12 +71,22 @@ def _main(cwd: str) -> Optional[str]:
     return str(main) if main is not None and (main / identity.FIXED_WORDS["ndf_settings_dir"]).is_dir() else None
 
 
+def _extension(ctx) -> dict:
+    """この会話の上限の延長の状態（中継の外・延長を出さない中継では空。#7141）。"""
+    return context_extension.of_session(ctx.env, ctx.session_id)
+
+
+def _notice_key(ctx) -> str:
+    """判断開始の値の知らせを数えるキー。延ばした会話は別に数え、延ばした値に達したらもう一度知らせる。"""
+    return EXTENDED_NOTICE_KEY if _extension(ctx).get("status") == context_extension.EXTENDED else NOTICE_KEY
+
+
 def thresholds_of(ctx) -> Thresholds:
-    """`cwd` から見た設定の 2 つの値。設定のファイルが読めなければ止めずに上限の設定の値で動く（出所の `unread`）。"""
+    """`cwd` から見た設定の 2 つの値（上限を延ばした会話では延ばした値）。設定のファイルが読めなければ止めずに上限の設定の値で動く（出所の `unread`）。"""
     root = _repo_root(Path(os.path.realpath(ctx.cwd)))
     main = main_dir_of(root) if root is not None else None
     opened = settings.Settings(root, main, ctx.env) if main is not None else settings.Settings(None, None, ctx.env)
-    return lenient(ctx.env, tables.policy_value, opened)
+    return context_extension.applied(lenient(ctx.env, tables.policy_value, opened), _extension(ctx))
 
 
 def _settings_notes(t: Thresholds) -> dict[str, object]:
@@ -356,7 +372,7 @@ def _cwd_digest(cwd: str) -> str:
 def _remember(ctx, svc, tokens: int) -> None:
     """この入力の後にまだ知らせていなければ、同じ呼び出しの PostToolUse のために文脈の量と `cwd` のダイジェストを覚える。"""
     item = _tool_use_id(ctx)
-    if item is not None and svc.counter.data["counts"].get(NOTICE_KEY, 0) == 0:  # noqa: NDF502 ファイル: 知らせる前は 0 回
+    if item is not None and svc.counter.data["counts"].get(_notice_key(ctx), 0) == 0:  # noqa: NDF502 ファイル: 知らせる前は 0 回
         svc.counter.remember(MEMO_KEY, item, {"tokens": tokens, "cwd": _cwd_digest(ctx.cwd)}, MEMO_KEEP)
 
 
@@ -373,9 +389,9 @@ def _remembered(ctx, svc) -> Optional[int]:
     return got["tokens"]
 
 
-def _noticed(svc) -> bool:
+def _noticed(ctx, svc) -> bool:
     """この入力の後に知らせ済みか、数え手が使えないなら真。"""
-    return not svc.counter.usable or svc.counter.data["counts"].get(NOTICE_KEY, 0) > 0  # noqa: NDF502 ファイル: 知らせる前は 0 回
+    return not svc.counter.usable or svc.counter.data["counts"].get(_notice_key(ctx), 0) > 0  # noqa: NDF502 ファイル: 知らせる前は 0 回
 
 
 def _post(ctx, svc) -> Verdict | None:
@@ -384,7 +400,7 @@ def _post(ctx, svc) -> Verdict | None:
     知らせ済みか数え手が使えなければ、リポジトリを探さず会話の記録も読まずに終える。PreToolUse が覚えた値があれば
     会話の記録を読み直さず、リポジトリは知らせる直前にだけ探す。
     """
-    if _noticed(svc):
+    if _noticed(ctx, svc):
         return None
     tokens = _remembered(ctx, svc)
     checked = tokens is None
@@ -399,7 +415,7 @@ def _post(ctx, svc) -> Verdict | None:
         return passing(context_tokens=tokens, **_settings_notes(t))
     if not checked and _main(ctx.cwd) is None:
         return None
-    if svc.counter.bump(NOTICE_KEY) == 1:
+    if svc.counter.bump(_notice_key(ctx)) == 1:
         return advise(_notice(tokens, t))
     return passing(context_tokens=tokens, **_settings_notes(t))
 
@@ -417,7 +433,8 @@ def check(ctx, svc) -> Verdict | None:
         return None
     _remember(ctx, svc, tokens)
     t = thresholds_of(ctx)
-    if tokens < t.limit or _passes(ctx, svc.params):
+    waiting = context_extension.passes_limit(_extension(ctx), tokens, time.time())
+    if tokens < t.limit or waiting or _passes(ctx, svc.params):
         return passing(context_tokens=tokens, **_settings_notes(t))
     # コントラクトの誤りで名前を引けなければ、拒否は保ったまま中継の外の案内にする（#4126 の決定 3）
     under = keys_known() and relay_dir(ctx.env) is not None

@@ -1,7 +1,8 @@
 {
-  "summary": "ndf relay answer が、ラッパーが回答の 1 行を会話へ入力した結果を待つ上限の秒と、回答の要求の取り下げの排他を待つ上限の秒（#4304・#5151）",
+  "summary": "ndf relay answer が、ラッパーが回答の 1 行を会話へ入力した結果を待つ上限の秒と、回答の要求の取り下げの排他を待つ上限の秒（#4304・#5151）。上限の延長の回答の排他を待つ上限の秒（#7141）",
   "seconds": 30,
   "read_by": [
-    "ndf.domains.relay.cli"
+    "ndf.domains.relay.cli",
+    "ndf.domains.relay.cli_context"
   ]
 }

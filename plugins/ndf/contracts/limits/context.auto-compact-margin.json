@@ -1,0 +1,7 @@
+{
+  "summary": "Claude Code の自動要約が窓（context.auto-compact）の何 token 手前で動くか。延ばした運用上限が窓 − この値を超えるなら延長を出さない（#7141）",
+  "count": 33000,
+  "read_by": [
+    "ndf.domains.relay.context_extension"
+  ]
+}

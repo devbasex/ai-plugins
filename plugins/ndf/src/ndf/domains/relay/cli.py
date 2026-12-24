@@ -9,6 +9,7 @@
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
     ndf relay context resolve | record | calibrate | report   # 文脈の切り替えの 2 つの値・判定の記録・見込み・作業ごとの集計
+    ndf relay context extension <名前> [--answer extend | decline]   # 上限の延長の待ちを読む・回答を渡す（#7141）
     ndf relay cache report [--since <日時>]                   # 起床の記録の集計（#4068）
     ndf relay mark <session_id>                               # 子へ入力を送る前に中継のマーカーを立てる
                                                               # （docs/ndf/detail/hooks.md の「決めたことと理由」）
@@ -50,6 +51,7 @@ from ndf.domains.relay import (
     accounts,
     again,
     claude_args,
+    context_extension,
     context_thresholds,
     hub,
     markers,
@@ -354,10 +356,10 @@ def _cwd(environ: Mapping[str, str]) -> tuple[Path, Optional[str]]:
         return Path(label), label
 
 
-def _context_limit(environ: Mapping[str, str], cwd: Path, cwd_lost: Optional[str]) -> int:
-    """作業ディレクトリから見た設定の運用上限（消えていればリポジトリの無い設定）。設定のファイルが読めなければ `SettingsError`。"""
+def _thresholds(environ: Mapping[str, str], cwd: Path, cwd_lost: Optional[str]) -> context_thresholds.Thresholds:
+    """作業ディレクトリから見た設定の判断開始の値と運用上限（消えていればリポジトリの無い設定）。設定のファイルが読めなければ `SettingsError`。"""
     opened = settings.Settings(None, None, environ) if cwd_lost else scopes.opened_at(cwd)
-    return context_thresholds.thresholds(environ, limits.value, opened).limit
+    return context_thresholds.thresholds(environ, limits.value, opened)
 
 
 def _session_args(rest: list[str], parsed: Optional[claude_args.Parsed]) -> dict[str, Any]:
@@ -382,6 +384,7 @@ def wrapper_settings(
     ident = identity.load()
     environ = dict(os.environ)
     cwd, cwd_lost = _cwd(environ)
+    applied = _thresholds(environ, cwd, cwd_lost)
     raw = ident.manifest["version"]  # identity.load() が name と同じ読み取りで得たバージョン。読み直さない（#3909）
     updater = plugin_update.Updater(
         root=ident.root,
@@ -404,7 +407,8 @@ def wrapper_settings(
         stall=limits.seconds("relay.stall"),
         background_wait=limits.seconds("relay.background-wait"),
         spin=hub.spin_of(environ),
-        context_limit=_context_limit(environ, cwd, cwd_lost),
+        context_limit=applied.limit,
+        extension=context_extension.offer(environ, applied, limits.value),
         need=account_choice.need(account_lease.TALK),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
         update=updater,
