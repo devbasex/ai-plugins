@@ -138,13 +138,13 @@ class Outside:
 
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
-        self._pulls_as_issues = False
+        self._pulls_as_issues = self._keeps_body = False
 
-    def pulls_as_issues(self) -> "Outside":
+    def pulls_as_issues(self, keeps_body: bool = False) -> "Outside":
         """Issue の代わりに PR を読み書きする写し。即時修正（`quickfix`）の記録の番号は PR の番号なので、
-        Issue の管理先（Redmine など）でなく、コードのリポジトリの GitHub で読む（#6393）。"""
+        Issue の管理先（Redmine など）でなく、コードのリポジトリの GitHub で読む（#6393）。`keeps_body` なら、作者が書いた PR の本文に書き足さない（#7119）。"""
         twin = copy.copy(self)
-        twin._pulls_as_issues = True
+        twin._pulls_as_issues, twin._keeps_body = True, keeps_body
         return twin
 
     def _launch(
@@ -306,7 +306,8 @@ class Outside:
 
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""
-        self.tracker().append(number, section)
+        if not self._keeps_body:
+            self.tracker().append(number, section)
 
     def create_pr(self, branch: str, base: str, title: str, body: str, assignees: github_create.Assignees) -> int:
         """PR の番号。ブランチの開いた PR があれば、作らずに（担当者も変えずに）その番号を返す。"""
@@ -341,6 +342,8 @@ class Outside:
 
     def note_in_issue(self, number: int, heading: str, text: str) -> None:
         """Issue の本文の見出し `heading` の章を `text` にする。もう同じなら書かない（#6587）。"""
+        if self._keeps_body:
+            return
         issues_of = self.tracker()
         if start_conditions.section_text(issues_of.body(number), heading) != text:
             issues_of.put_in_body(number, heading, f"{heading}\n\n{text}\n")

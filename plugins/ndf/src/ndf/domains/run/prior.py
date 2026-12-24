@@ -2,7 +2,7 @@
 
 作業場所を作るときは、マージ先に無いコミットがあればそこから続ける（`start_point`）。ロックを取り直したかどうかによらない。前の実行の記録は、別のマシンにあるか、失われていることがあるため。
 push がリモートのコミットで拒まれたら（`push`）、今の作業と続きの関係（マージ先に無いコミットを共有する）ならマージし、別々に作った作業なら、
-前のコミットの ID を Issue に残してから置き換える。別々の実装をマージすると、同じ機能が二重に入るためである。
+前のコミットの ID を Issue に残してから置き換える（人か bot が出した PR では置き換えず、作者の先頭に合わせる。#7119）。別々の実装をマージすると、同じ機能が二重に入るためである。
 """
 
 from __future__ import annotations
@@ -13,6 +13,19 @@ from typing import Any
 from ndf.adapters.git import Git, GitError
 from ndf.domains.run import destination, flow
 from ndf.domains.run.outside import Conflict
+
+# 記録の項目: 人か bot が出した PR を流しているか（#7119）。真なら、記録の `branch` は作者のブランチで、手元のブランチとは名前が違う
+AUTHORS_PULL = "authors_pull"
+
+
+def is_authors_pull(data: Mapping[str, Any]) -> bool:
+    """人か bot が出した PR の記録か。作者のブランチは強制 push で書き換えず、PR の本文も書き換えない。"""
+    return AUTHORS_PULL in data
+
+
+def local_branch(job: flow.Job) -> str:
+    """作業場所が開いている手元のブランチ。作者の PR では `run/<PR の番号>` にし、同じ名前の手元のブランチと、それを開いた作業場所に触れない。"""
+    return f"run/{job.number}" if is_authors_pull(job.data) else str(job.data["branch"])
 
 
 def start_point(job: flow.Job, git: Git, branch: str) -> str:
@@ -51,7 +64,7 @@ def push(job: flow.Job, git: Git) -> bool:
     マージが衝突したら、マーカーを残して `Conflict`。ロックを別のマシンに取り直されていれば、相手の作業に触らずに止まる。"""
     remote, branch = job.data["remote"], job.data["branch"]
     try:
-        git.run("push", remote, branch)
+        git.run("push", remote, f"{local_branch(job)}:refs/heads/{branch}" if is_authors_pull(job.data) else branch)
         return True
     except GitError:
         tip = git.remote_head(remote, branch)
@@ -64,6 +77,9 @@ def push(job: flow.Job, git: Git) -> bool:
     flow.keep_lock(job)
     if _shares_work(job, git, tip):
         _merge_continuation(job, git, tip)
+        return False
+    if is_authors_pull(job.data):
+        _follow_author(job, git, tip)
         return False
     _overwrite_prior(job, git, tip)
     return True
@@ -104,6 +120,13 @@ def _merge_continuation(job: flow.Job, git: Git, tip: str) -> None:
             f"リモートの {branch} と衝突した",
             f"リモートの {branch}（{tip}）をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}",
         )
+
+
+def _follow_author(job: flow.Job, git: Git, tip: str) -> None:
+    """作者が書き直した（rebase など）ブランチの先頭 `tip` に、作業場所を合わせる。作者の作業を置き換えず、手元で足した直しを捨てる（#7119）。"""
+    flow.drop_kept(job)  # 作者が書き直した中身は、承認した中身と違いうる
+    job.say(f"作者が {job.data['branch']} を書き直したので、手元の {git.rev_parse('HEAD')[:12]} を捨てて {tip[:12]} から続ける")
+    git.run("reset", "--hard", tip)
 
 
 def _overwrite_prior(job: flow.Job, git: Git, tip: str) -> None:

@@ -222,7 +222,8 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。
     `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
-    rows += [("queued", n, None) for n in entry["queue"]]
+    pulls = open_pulls.planned(entry)  # 計画で流す PR は、流すと決めた理由を出す（#7119）
+    rows += [("queued", n, pulls.get(n)) for n in entry["queue"]]
     rows += _blocked_rows(entry)
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]

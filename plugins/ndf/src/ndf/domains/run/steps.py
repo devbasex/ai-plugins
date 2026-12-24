@@ -363,7 +363,12 @@ def rerun_ci(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI の落ちたジョブを再実行して待ち、再実行した事実と理由を PR の本文へ映す（`ci_rerun`。#6362）。"""
     if "pr" not in job.data or failure is None:  # 直す工程の後にだけ入るので、失敗の記録は必ずある
         raise Failed(f"AI が CI の再実行で直ると返したが、PR がまだ無い: {job.data[RERUN_REASON]}")
-    ci_rerun.rerun_fallen(job, step, failure, lambda j: j.outside.update_pr(j.data["pr"], *_pull_text(j)))
+
+    def show(done: Job) -> None:
+        if not prior.is_authors_pull(done.data):  # 作者が書いた題と本文は書き換えない（#7119）
+            done.outside.update_pr(done.data["pr"], *_pull_text(done))
+
+    ci_rerun.rerun_fallen(job, step, failure, show)
 
 
 def _harmless(job: Job, text: str) -> str:
@@ -774,7 +779,7 @@ def clean_up(job: Job, own_tree: bool = True) -> None:
     with _SHARED:
         if own_tree:
             git.attempt("worktree", "remove", "--force", job.data["worktree"])
-        git.attempt("branch", "-D", branch)  # 残した作業場所が開いているブランチは消えない
+        git.attempt("branch", "-D", prior.local_branch(job))  # 残した作業場所が開いているブランチは消えない
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 

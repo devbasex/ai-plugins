@@ -1,0 +1,7 @@
+{
+  "term": "計画で流す PR",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor の計画で流すと決めた、対応する Issue の無い、人か bot が出した開いている PR。計画のリポジトリの項目 planned_pulls に番号と理由で残り、Issue と同じキューの順に ndf run <PR の番号> --pull で流す。ndf run が作った PR を数える「開いている PR の上限」では待たせない",
+  "code": "planned_pulls",
+  "source": "plugins/ndf/src/ndf/domains/queue/planned_pulls.py"
+}

@@ -25,15 +25,30 @@ from typing import Any, Optional
 
 from ndf.adapters.github_pulls import text_of
 from ndf.core import tracker
+from ndf.domains.run import quickfix
 from ndf.domains.run.issues import DRAFTED_LABEL
 from ndf.domains.run.pr_text import ISSUE_LINE
 
 # リポジトリの設定（`queue`）のキーと、計画のリポジトリの項目
 # （`{"limit": 上限, "pulls": [{"pr", "issue"}], "skipped": [{"pr", "issue", "why"}]}`。まだ読めていなければ None）
 KEY = "open_pulls"
+# 計画のリポジトリの、流すと決めた、人か bot が出した開いている PR の項目（`{"pr": 番号, "why": 理由}` の行。`planned_pulls`。#7119）
+PLANNED = "planned_pulls"
+# 判断の材料に PR と一緒に載せる、PR の扱いの決まり（PR が無い計画の判断の指示を変えないよう、指示の文書には書かない）
+PLANNED_RULE = "流すと決めた開いている PR（issues には無い）。優先順位を見て queue に Issue と並べ、close・merge・drop・append に入れない"
 # 数えなかった理由（#6999）: Issue が閉じている・人が `ndf run --stop` で止めた・着手の条件を待つ
 CLOSED, STOPPED, WAITING = "closed", "stopped", "waiting"
 WHYS = {CLOSED: "Issue が閉じている", STOPPED: "人が ndf run --stop で止めた", WAITING: "着手の条件を待つ"}
+
+
+def planned(entry: Mapping[str, Any]) -> dict[int, str]:
+    """計画で流すと決めた PR → 理由（#7119）。"""
+    return {row["pr"]: row["why"] for row in entry[PLANNED]} if PLANNED in entry else {}  # 前の形の計画の途中の周には項目が無い
+
+
+def planned_material(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """判断の材料に足す、計画で流すと決めた PR。無ければ項目ごと足さない。"""
+    return {PLANNED: {"rule": PLANNED_RULE, "pulls": entry[PLANNED]}} if planned(entry) else {}
 
 
 def run_pulls(rows: Iterable[Mapping[str, Any]], repo: str, main: Path) -> list[dict[str, int]]:
@@ -73,6 +88,19 @@ class OpenPullsOps:
             "skipped": [{**p, "why": CLOSED} for p in pulls if p["issue"] in closed],
         }
 
+    def pull_open(self: Any, main: str, number: int) -> bool:
+        """PR が開いているか（計画で流す PR。#7119）。"""
+        return bool(self._hub(main).pull(number).state == "open")
+
+    def launch_pull(self: Any, main: str, number: int) -> None:
+        """計画で流す PR の `ndf run <番号> --pull` を起動する（続きも同じコマンド）。流せない PR なら、理由を持って `quickfix.Refused`。
+        マージの後に落ちた続きは片付けが残るので、開いていない PR でも起動する。"""
+        pull = self._hub(main).pull(number)
+        refused = quickfix.pull_refusal(pull) if pull.state == "open" else None
+        if refused is not None:
+            raise quickfix.Refused(refused)
+        self._start_issue(main, number, "--pull")
+
 
 def sort_out(found: Mapping[str, Any], running: Iterable[int], stopped: Iterable[int], waiting: Iterable[int]) -> dict[str, Any]:
     """読んだ開いている PR `found` を、上限に数えるものと数えないもの（`skipped`）へ分ける（#6999）。人が止めた Issue `stopped` と
@@ -96,7 +124,7 @@ def room(entry: Mapping[str, Any]) -> Optional[int]:
     found = entry.get(KEY)
     if found is None:
         return None
-    with_pull = {p["issue"] for p in found["pulls"]}
+    with_pull = {*(p["issue"] for p in found["pulls"]), *planned(entry)}  # 計画で流す PR は、もう開いているので増えない（#7119）
     return int(found["limit"]) - len(found["pulls"]) - len([n for n in entry["running"] if n not in with_pull])
 
 

@@ -2,6 +2,7 @@
 
     ndf run --fix <ブランチ> --body-file <経緯のファイル> [--title <題>]   # PR を出して流す
     ndf run <PR の番号> [--approve | --reject <理由>]                       # 止まった所から続ける・承認に回答する
+    ndf run <PR の番号> --pull                                               # 人か bot が出した開いている PR を流す（#7119）
     ndf run <PR の番号> --to-issue <理由>                                    # 条件を外れたので Issue へ切り替える
 
 記録・ロック・承認の番号は PR の番号にする。GitHub では Issue と PR が 1 つの番号の並びを持つので、Issue の記録と重ならず、
@@ -10,6 +11,9 @@
 
 経緯（何が起きたか・原因・確かめたこと）は PR の本文に残す。本文に見出しが揃っていなければ、PR を出さずに断る。
 再発を防ぐテストを差分に含めるか、本文に再現手順の見出しを書く。PR の本文の先頭には、後から探せるマーカー（`MARK`）を置く。
+
+`--pull` は、人か bot が出した開いている PR を同じ工程で流す（`take_pull`）。計画（`ndf supervisor`）が、流すと決めた PR に使う。
+作者のブランチには、検査・CI の失敗と衝突を直すコミットだけを足し、題・本文・ラベル・担当者は変えない。
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
-from ndf.adapters.github_pulls import pull_url
+from ndf.adapters.github_pulls import Pull, pull_url
 from ndf.core import places, pull_setting
 from ndf.domains.run import claims, destination, flow, prior, pull_marks, report, steps
 from ndf.domains.run.flow import Action, Job
@@ -95,6 +99,32 @@ def open_pull(main: Path, outside: Outside, branch: str, story: str, title: Opti
     return number
 
 
+def pull_refusal(pull: Pull) -> Optional[str]:
+    """人か bot が出した PR を流せない理由。流せるなら None。フォークの PR は、直しを作者のブランチへ push できないので流せない。"""
+    if pull.state != "open":
+        return f"PR #{pull.number} は開いていない"
+    return f"PR #{pull.number} はフォークから出ているので、直しを push できない" if pull.cross_repository else None
+
+
+def take_pull(main: Path, outside: Outside, number: int) -> None:
+    """人か bot が出した開いている PR `number` の記録を作る（#7119）。記録があれば何もしない（何度実行しても同じ結果）。"""
+    job = Job.open(number, places.prepare("ndf-run", main), main, outside)
+    if is_fix(job.data):
+        return
+    if "status" in job.data:
+        raise Refused(f"#{number} は Issue として流した記録がある")
+    pull = outside.pull_reader().pull(number)
+    refused = pull_refusal(pull)
+    if refused is not None:
+        raise Refused(refused)
+    fields = dict(remote=Git(main).remote(), base=pull.base_ref, branch=pull.head_ref, pr=number)
+    fields.update(title=pull.title, commit=pull.title, summary=pull.body)
+    reason = "人か bot が出した PR（ndf run --pull）。PR の中身はそのまま、検査・CI・承認・マージの決まりを通す"
+    job.save(**{KEY: {"branch": pull.head_ref}, prior.AUTHORS_PULL: True}, mode=MODE, mode_reason=reason, **fields)
+    flow.keep(job)
+    job.say(f"PR {pull_url(outside.repo, number)} を流す")
+
+
 def to_issue(job: Job, issues: Tracker, reason: str) -> int:
     """即時修正の条件を外れた PR を Issue へ切り替え、Issue の番号を返す。
 
@@ -119,7 +149,7 @@ def to_issue(job: Job, issues: Tracker, reason: str) -> int:
         job.save(**{KEY: fix})
         flow.keep(job)
     number = fix["issue"]
-    Git(job.main).run("push", data["remote"], f"refs/heads/{data['branch']}:refs/heads/run/{number}")
+    Git(job.main).run("push", data["remote"], f"refs/heads/{prior.local_branch(job)}:refs/heads/run/{number}")
     job.outside.append_to_issue(job.number, f"## Issue に切り替えた\n\n{fix['issue_url']} で続ける。理由: {reason}")
     job.outside.close_issue(job.number)
     claims.let_go(job, job.main, job.outside)
@@ -142,14 +172,18 @@ def adopt(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
     保存先の下の作業場所なら、片付けの工程が消す（記録の `quick_fix` の `own_tree`）。会話が別の所で開いた作業場所は残す。"""
     steps.refuse_missing_tools(job)
-    git, branch = Git(job.main), job.data["branch"]
+    git, branch = Git(job.main), prior.local_branch(job)
     own = places.resolve("worktrees", job.main) / branch
     with destination.SHARED:
         git.fetch_branch_or_raise(job.data["remote"], job.data["base"])
         opened = next((w.path for w in git.worktrees() if w.branch == branch and not w.prunable), None)
         if opened is None:
             git.run("worktree", "prune")
-            git.run("worktree", "add", str(own), branch)
+            if prior.is_authors_pull(job.data):  # 作者のブランチの今の先頭から、手元のブランチを作る（#7119）
+                git.fetch_branch_or_raise(job.data["remote"], job.data["branch"])
+                git.run("worktree", "add", "-B", branch, str(own), f"{job.data['remote']}/{job.data['branch']}")
+            else:
+                git.run("worktree", "add", str(own), branch)
     tree = opened or own
     job.save(worktree=str(tree), **{KEY: {**job.data[KEY], "own_tree": Path(tree) == own}})
     steps.ready_deps(job, opened is None)
