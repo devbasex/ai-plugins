@@ -63,7 +63,6 @@ from ndf.domains.relay.wrapper_guard import GuardSteps
 from ndf.domains.relay.wrapper_handoff import HandoffSteps
 from ndf.domains.relay.wrapper_launch import (
     LAUNCH_FAILED,
-    SPUN,
     STOP_REASON,
     TAKEOVER,
     Ended,
@@ -398,17 +397,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         screen = observe.plain(bytes(sec.screen))
         now = self.clock()
         spin = self._spin(sec, now)
-        key = sec.target is not None and sec.target.helper is not None  # キーの子の認証の失敗は `_key_auth` が止める
         self._forget_tried(sec)
-        # 上限の見回りでも先に確かめる（上限の手も `auth_at` で今のアカウントを除く）
-        seen = not sec.must_end and not key and self._auth_seen(sec, screen)
-        limit = None if sec.must_end else self._limit_pick(sec, screen)
-        # 上限とみなす値に達した会話は、止めてよい時点で引継ぎを書かせてから替える（#6653。読むのは上限の見回りだけ）
-        answered = limit is not None and alive and self._answered(sec)
-        auth = self._auth_pick(sec) if seen and limit is None else None  # 上限が先（替え先の確定を上書きしない）
-        # 見回りは上限も認証の失敗も無く子が動いている見回りだけ（子が終わった後に会話を別のアカウントで再開しない）
-        guard = self._guard_pick(sec, self.wall.now()) if not sec.must_end and limit is None and auth is None and alive else None
-        safe = guard is not None and guard.kind == "switch" and self._safe_point(sec, now - sec.last_output)
+        picks = self._picks(sec, screen, alive, now - sec.last_output)
         state = switch_decide.SectionState(
             question=question,
             question_forwarded=forwarded,
@@ -425,16 +415,16 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             context_tokens=observe.context_tokens(self._transcript(sec), self.s.transcript_bytes),
             context_limit=self.s.context_limit,
             handover_asked=sec.handover_asked,
-            limit_pick=limit,
-            limit_hard=limit is not None and sec.limit_hard,
-            limit_answered=answered,
-            limit_same=limit is not None and limit.kind == "switch" and limit.account == sec.account,
-            auth_pick=auth,
+            limit_pick=picks.limit,
+            limit_hard=picks.limit is not None and sec.limit_hard,
+            limit_answered=picks.answered,
+            limit_same=picks.limit is not None and picks.limit.kind == "switch" and picks.limit.account == sec.account,
+            auth_pick=picks.auth,
             spin=spin,
             spin_seen=self.streak.seen,
             spin_held=self.spin_held,
-            guard_pick=guard,
-            safe=safe,
+            guard_pick=picks.guard,
+            safe=picks.safe,
             must_end=sec.must_end,
             drift_pick=self._revoked_pick(sec, self.wall.now()) if sec.must_end else None,
             metered=account_decide.metered(sec.account),
@@ -755,24 +745,13 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         except Halt as halt:
             got = halt.ended
         if not isinstance(got, Launched):
-            # 起動しなかった子の hook は動かないので、外すのにロックは要らない
-            signals.set_launch(self.dir, None)
-            if req.prompt:
-                markers.take(self.s.state_dir, req.session_id)
-            ended = self._not_launched(got, prev)
-            if got == SPUN and prev is not None:
-                # 起動先を試した後で再起動ループに当たった終わりにも、止まった手に応じた打ち直しの文を添える（PR 5266 の r1-8）
-                ended = ended._replace(reason=ended.reason + self._spin_again(prev, req.kind))
-            return ended
+            return self._withdraw(req, got, prev)
         target, child = got
         started = self.clock()
         self.section = Section(
             req.number, req.session_id, target.account, child, launch, last_output=started, started_at=started, target=target
         )
-        self.section.input_at = self.wall.now() if req.prompt and target.held is None and not target.dropped else None
-        # キーの子は初回のプロンプトの有無によらず、最初の払い出しを見届けるまで入力を保留する（未確認の接続先へ会話を送らない）
-        if target.helper is not None:
-            self.section.held = [] if target.held is None else [StopSteps.typed(target.held)]
+        self._note_first_input(self.section, req.prompt, target)
         self.section.wall_started = begun
         wrapper_winsize.fit(child)  # 起動の途中で端末の大きさが変わった分を取りこぼさない
         self._advance(prev, req.kind, target.account, started)

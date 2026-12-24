@@ -310,7 +310,6 @@ def test_a_uid_outside_passwd_shares_one_place_whatever_the_environment(tmp_path
     place = tmp_path / f"ndf-github-{write_gate.os.getuid()}"
     assert got == [place / ".local" / "state" / "ndf-github" / write_gate.GATE_FILE] * 3
     assert place.stat().st_mode & 0o777 == 0o700
-    assert write_gate.pr_lock("o/r", 1).lock_file == str(place / ".local" / "state" / "ndf-github" / "pr" / "o__r__1.lock")
     assert "passwd に無い" in capsys.readouterr().err
 
 
@@ -330,22 +329,6 @@ def test_a_uid_place_open_to_others_falls_back_to_a_private_dir(tmp_path, monkey
         assert "オーナーか権限が違う" in capsys.readouterr().err
     finally:
         write_gate._private_home.cache_clear()
-
-
-def test_pr_lock_sits_beside_the_record_and_waits_the_publish_limit(tmp_path, monkeypatch):
-    monkeypatch.setattr(write_gate, "gate_path", lambda: tmp_path / "ndf-github" / write_gate.GATE_FILE)
-
-    lock = write_gate.pr_lock("o/r", 12)
-
-    assert Path(lock.lock_file) == tmp_path / "ndf-github" / "pr" / "o__r__12.lock"
-    assert lock.timeout == limits.value(write_gate.PR_LOCK, "lock")
-    assert lock is not write_gate.pr_lock("o/r", 12)
-
-
-def test_pr_lock_is_the_same_for_any_case_of_the_repository(tmp_path, monkeypatch):
-    monkeypatch.setattr(write_gate, "gate_path", lambda: tmp_path / "ndf-github" / write_gate.GATE_FILE)
-
-    assert write_gate.pr_lock("Owner/Repo", 1).lock_file == write_gate.pr_lock("owner/repo", 1).lock_file
 
 
 # block

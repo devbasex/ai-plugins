@@ -21,7 +21,7 @@ import dataclasses
 import os
 import subprocess
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Optional, TypeVar
@@ -135,6 +135,14 @@ def graphql_batch_size() -> int:
 def branch_file_room(taken: int) -> int:
     """`GitHub.branch_file_with` の最初の要求に、既存の選択 `taken` 件の後ろへ並べられる件数（超えた分は後の要求へ回る）。"""
     return max(graphql_batch_size() - 1 - taken, 0)
+
+
+def _tolerated(exc: GitHubError, aliases: Mapping[str, str], tolerate: Collection[str]) -> dict[str, Any]:
+    """`tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答（誤りが指した選択は None）。
+    でなければ `exc` を送出する。`aliases` は別名 → 選択名。"""
+    told = {alias: k in tolerate for alias, k in aliases.items()}
+    repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
+    return {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
 
 
 def _batches(items: Sequence[T], batch: str = "github.graphql-batch") -> Iterator[Sequence[T]]:
@@ -763,19 +771,16 @@ class GitHub:
             resp = self.api.request("GET", path)
         return bytes(resp.content)
 
-    def branch_file(self, base: str, path: str) -> FileAt:
-        """ブランチ `base` のファイル `path` の本文と blob の oid を、応答のリポジトリ名と合わせて 1 回の GraphQL で読む（#4409 の決定 3）。
-
-        同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
-        （読めなかった結果を同じ実行の中で読み直さない）。"""
-        return self.branch_file_with(base, path, {})[0]
-
     def branch_file_with(
         self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = (), every_error: bool = False
     ) -> tuple[FileAt, dict[str, Any], list[Unread]]:
-        """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
+        """ブランチ `base` のファイル `path` の本文と blob の oid を、応答のリポジトリ名と合わせて 1 回の GraphQL で読み（#4409 の決定 3）、
+        `repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
 
-        返すのは `branch_file` の値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
+        同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
+        （読めなかった結果を同じ実行の中で読み直さない）。
+
+        返すのはファイルの値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
         選択の `Unread` である。1 回の要求に載せる件数の上限（`github.graphql-batch`）には設定も 1 件と数え、最初の要求は設定と
         選択を上限−1 件まで載せる。最初の要求の失敗は `GitHubError` を送出する（設定を読めない）。残りの選択は `aliased_partial`
         で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。"""
@@ -789,10 +794,7 @@ class GitHub:
         try:
             data = self.graphql(github_pulls.branch_file_query(body), variables, **strict)
         except GitHubError as exc:
-            # `tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
-            told = {alias: k in tolerate for alias, k in aliases.items()}
-            repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
-            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
+            data = _tolerated(exc, aliases, tolerate)
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in aliases.items()}
@@ -806,7 +808,7 @@ class GitHub:
         self._viewer.append(Viewer(login if isinstance(login, str) else "", account_id_of(node)))
 
     def viewer(self) -> Viewer:
-        """この token の利用者（1 回だけ読む。`branch_file` が読んでいれば、空だったときも要求を送らない）。
+        """この token の利用者（1 回だけ読む。`branch_file_with` が読んでいれば、空だったときも要求を送らない）。
 
         GraphQL の `viewer` で読むので、GitHub App のインストールトークンと Actions の `GITHUB_TOKEN` ではボットを返す。
         読めなければアカウント ID が 0（呼び手は証跡を数えも書きもしない）。届かない・上限は投げ直す。"""

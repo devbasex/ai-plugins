@@ -207,6 +207,14 @@ def _last_in(group: Sequence[Mapping[str, Any]], span: _Span) -> bool:
     return span.has(max(group, key=lambda r: r["at"]))
 
 
+def _add_steps(tally: Mapping[tuple, _Tally], rows: Sequence[Mapping[str, Any]], span: _Span, rule: Mapping[str, Any]) -> None:
+    """最後の行が期間 `span` に入るステップを数える。ステップを持つ層は `rule` の `step_layers`。"""
+    stepped = [r for r in rows if r["layer"] in rule["step_layers"] and "run_id" in r and "step" in r]
+    for group in _grouped(stepped, lambda r: (r["run_id"], r["step"])):
+        if _last_in(group, span):
+            _add_step(tally, group)
+
+
 def _launch_items(launches: Sequence[tuple[Mapping[str, Any], Optional[float]]], span: _Span, stage: Optional[str]) -> list[dict]:
     """起動の値・成功率・やり直し率の区分ごとの値（設計書の「期間と区分」の表）。`launches` は `launch_id` ごとに 1 行にした組。"""
     rule = model_choice.records_rule()
@@ -219,10 +227,7 @@ def _launch_items(launches: Sequence[tuple[Mapping[str, Any], Optional[float]]],
     for group in _grouped(rows, lambda r: r["request_id"] if "request_id" in r else id(r)):
         if _last_in(group, span):
             _add_request(tally, group, rule)
-    stepped = [r for r in rows if r["layer"] in rule["step_layers"] and "run_id" in r and "step" in r]
-    for group in _grouped(stepped, lambda r: (r["run_id"], r["step"])):
-        if _last_in(group, span):
-            _add_step(tally, group)
+    _add_steps(tally, rows, span, rule)
     return [_launch_item(k, t) for k, t in sorted(tally.items(), key=lambda kv: str(kv[0])) if stage in (None, k[0])]
 
 

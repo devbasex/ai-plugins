@@ -152,17 +152,23 @@ def _note_written(job: Job, git: Git, before: str) -> None:
     job.save(**{STATE: {"files": files, "unchecked": sorted({*past["unchecked"], *now}), "code": _code_hash(job, files)}, STARTED: None})
 
 
-def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -> Match:
-    """`since` から変えたファイルを、詳細設計書の `covers` と照らす。どこも受け持たない文書（`.md`）とテストのファイルは数えない。
-
-    テストは詳細設計書の受け持ちにしない（AI が `covers` へ足して文書の検査で落ちるため）。`covers` で受け持っていれば `owned` には残す。"""
-    changed = [p for p in changed_files(git, since) if not p.startswith(f"{ROOT}/")]
+def _owners(git: Git, tree: Path, chapters: Sequence[Path], since: str, changed: Sequence[str]) -> dict[str, list[str]]:
+    """変えたファイル `changed` → `covers` で受け持つ詳細設計書（`chapters` の順。無ければ空）。"""
     owners: dict[str, list[str]] = {p: [] for p in changed}
     for chapter in chapters:
         globs = [f":(glob){g}" for g in covers_of(chapter)]
         for path in changed_files(git, since, globs) if globs else []:
             if path in owners:
                 owners[path].append(str(chapter.relative_to(tree)))
+    return owners
+
+
+def match_chapters(git: Git, tree: Path, chapters: Sequence[Path], since: str) -> Match:
+    """`since` から変えたファイルを、詳細設計書の `covers` と照らす。どこも受け持たない文書（`.md`）とテストのファイルは数えない。
+
+    テストは詳細設計書の受け持ちにしない（AI が `covers` へ足して文書の検査で落ちるため）。`covers` で受け持っていれば `owned` には残す。"""
+    changed = [p for p in changed_files(git, since) if not p.startswith(f"{ROOT}/")]
+    owners = _owners(git, tree, chapters, since, changed)
     owned: dict[str, list[str]] = {}
     for path, names in owners.items():
         for name in names:

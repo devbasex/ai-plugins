@@ -231,7 +231,7 @@ class MergeOutcome(NamedTuple):
 
 
 class FileAt(NamedTuple):
-    """ブランチのファイルの読み取り（`GitHub.branch_file`）。`repo` は応答のリポジトリ名、無いファイルは `text`・`oid` が None。"""
+    """ブランチのファイルの読み取り（`GitHub.branch_file_with`）。`repo` は応答のリポジトリ名、無いファイルは `text`・`oid` が None。"""
 
     repo: str
     text: Optional[str]

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import NamedTuple, Optional
 
 from ndf.core import issue_sections
@@ -62,19 +62,25 @@ def revised(body: str, edits: Sequence[Edit]) -> tuple[str, list[Edit]]:
     swaps = {e.old: e for e in edits if e.old is not None}
     done: list[Edit] = []
     for heading in HEADINGS:
-        section = start_conditions.section_text(body, heading)
-        lines = [] if section is None else section.splitlines()
-        hits = [(i, head, swaps[text]) for i, head, text in _rows(section) if text in swaps and _editable(head, text)]
-        for i, head, edit in hits:
-            lines[i] = f"{head}{edit.new}"
-            done.append(edit)
-        if hits:
-            body = start_conditions.put_section(body, _section(heading, lines), heading)
+        body, swapped = _swapped(body, heading, swaps)
+        done += swapped
     added = [e for e in edits if e.old is None]
     if added:
         heading = next((h for h in HEADINGS if start_conditions.section_text(body, h) is not None), HEADINGS[0])
         body = with_lines(body, heading, [f"- [ ] {e.new}" for e in added])
     return body, [*done, *added]
+
+
+def _swapped(body: str, heading: str, swaps: Mapping[str, Edit]) -> tuple[str, list[Edit]]:
+    """章 `heading` の直せる条件の文を `swaps`（今の文 → 直し）で置き換えた本文と、当てた直し。当てる行が無ければ本文を変えない。"""
+    section = start_conditions.section_text(body, heading)
+    hits = [(i, head, swaps[text]) for i, head, text in _rows(section) if text in swaps and _editable(head, text)]
+    if section is None or not hits:
+        return body, []
+    lines = section.splitlines()
+    for i, head, edit in hits:
+        lines[i] = f"{head}{edit.new}"
+    return start_conditions.put_section(body, _section(heading, lines), heading), [edit for _, _, edit in hits]
 
 
 def with_notes(body: str, edits: Sequence[Edit]) -> str:

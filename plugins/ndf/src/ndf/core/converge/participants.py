@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -141,15 +141,6 @@ def review_seats(requested: Sequence[str], allowed: Optional[Collection[str]], f
         return Seats(chosen)
     reason = f"allowed の相手役 {len(chosen)}" + (f"（{'・'.join(chosen)}）" if chosen else "")
     return Seats((*chosen, *added), tuple(added), reason)
-
-
-def fill_targets(seats: Sequence[str], unread: Collection[str]) -> tuple[str, ...]:
-    """起動し直しの後に claude で埋める席（`seats` の順）。結果の無い席が 0 か全員か、claude の席を含めば空
-    （全員なら precondition、claude の席を含めば incomplete_reviewers を呼び手が決める）。"""
-    missing = tuple(s for s in seats if s in unread)
-    if not missing or len(missing) == len(seats) or any(runtime_of(s) == FIXER for s in missing):
-        return ()
-    return missing
 
 
 # リポジトリのランタイムの設定（表 ndf-files の行）と形
@@ -325,29 +316,6 @@ def answer_text(runtime: str, out: Path) -> str:
     answer = agents.codex_answer_path(out)
     written = runtime == "codex" and answer.is_file() and bool(agents.codex_events(out))
     return agents.tail(answer if written else out)
-
-
-# `READ_TOOLS` の Tool ごとの、読む場所を指す引数の名前（相対パスは claude の作業ディレクトリから解決される）
-READ_PATH_ARGS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path",)}
-
-
-def denied_reads(denials: Sequence[Mapping[str, Any]], required: Sequence[Path], workdir: Path) -> tuple[Path, ...]:
-    """`denials`（`ClaudeAnswer.denials`）のうち、`READ_TOOLS` で `required` のファイル（か、それを含むディレクトリ）を読む
-    呼び出しが拒否された `required` のファイル。引数のパスは claude の作業ディレクトリ `workdir` から解決する（PR 4461 の r1-1・r2-3）。"""
-    wanted = [Path(os.path.normpath(os.path.abspath(p))) for p in required]
-    hit: set[Path] = set()
-    for d in denials:
-        tool = str(d.get("tool_name"))
-        names = READ_PATH_ARGS[tool] if tool in READ_PATH_ARGS else ()
-        args = d.get("tool_input")
-        if not isinstance(args, dict):
-            continue
-        for name in names:
-            value = args.get(name)
-            if isinstance(value, str) and value:
-                denied = Path(os.path.normpath(Path(workdir, value)))
-                hit |= {w for w in wanted if denied == w or denied in w.parents}
-    return tuple(w for w in wanted if w in hit)
 
 
 def _decode_at(decoder: json.JSONDecoder, text: str, at: int) -> Any:

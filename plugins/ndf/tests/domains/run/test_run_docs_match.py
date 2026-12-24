@@ -56,3 +56,13 @@ def test_一部の文書だけを断片へ分けた対象でも_まだ分けて�
 
 def test_covers_で受け持つテストのファイルは章に残る(repo: Path) -> None:
     assert _match(repo, ["test/a.ts"], ["test/**"]).owned == {"docs/app/detail/one.md": ["test/a.ts"]}
+
+
+def test_2_本の章が受け持つファイルと_受け持ちの無いコードを分け_文書の保存先の変更は数えない(repo: Path) -> None:
+    # 現状固定（#7110）: 構造を直す前の出力をそのまま期待値にした
+    (repo / "docs/web/detail").mkdir(parents=True)
+    (repo / "docs/web/detail/two.md").write_text('---\ncovers: ["src/a.ts", "lib/**"]\n---\n# two\n')
+    (repo / "docs/web/detail/three.md").write_text("# covers の無い章\n")
+    got = _match(repo, ["src/a.ts", "src/b.ts", "lib/c.ts", "tool.ts", "README.md"], ["src/**"])
+    one, two = "docs/app/detail/one.md", "docs/web/detail/two.md"
+    assert got == docs.Match({one: ["src/a.ts", "src/b.ts"], two: ["lib/c.ts", "src/a.ts"]}, ["tool.ts"], {"src/a.ts": [one, two]})

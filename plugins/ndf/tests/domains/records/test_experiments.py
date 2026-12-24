@@ -10,6 +10,7 @@ import logging
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -230,6 +231,24 @@ def test_units_without_a_known_model_do_not_count_when_the_current_model_was_not
     changed = _unit("u1", 0, 1.0, 1.0, _day(1), "B")
     lost = ([_assign("u2", 0, _day(2)), _outcome("u2", 0.0, _day(2))], [_launch("l-u2", None, _day(2), assign_id="u2")])
     assert [u.assign_id for u in _values(first, changed, lost)] == ["u0"]
+
+
+def test_the_observed_model_decides_the_current_model_of_the_group():
+    # 現状固定（#7110）: 構造を直す前の出力をそのまま期待値にした
+    def lost(name: str, n: int) -> tuple:
+        return [_assign(name, 0, _day(n)), _outcome(name, 0.0, _day(n))], [_launch(f"l-{name}", None, _day(n), assign_id=name)]
+
+    def kept(units: list[tuple], model: Optional[str]) -> list[str]:
+        rows, usage = ([r for u in units for r in u[i]] for i in (0, 1))
+        observed = (
+            None if model is None else {seen.group: model for seen in ex.unit_pool(rows, ex.usage_index(usage), where=WHERE, start=_day(0))}
+        )
+        found = ex.unit_values(rows, ex.usage_index(usage), where=WHERE, now=NOW, window_days=60, observed=observed)
+        return [u.assign_id for u in found]
+
+    units = [_unit("u0", 0, 1.0, 1.0, _day(0), "A"), _unit("u1", 0, 1.0, 1.0, _day(1), "B"), lost("u2", 2)]
+    assert (kept(units, None), kept(units, "A"), kept(units, "C")) == (["u1", "u2"], ["u0"], [])
+    assert (kept([lost("u2", 2)], None), kept([lost("u2", 2)], "C")) == (["u2"], ["u2"])
 
 
 # --- 効果指標の記録 ---
