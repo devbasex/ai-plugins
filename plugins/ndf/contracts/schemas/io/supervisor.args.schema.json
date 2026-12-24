@@ -39,6 +39,10 @@
           "type": "boolean",
           "description": "人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。背景で打ち、戻るたびに利用者へ短く報告して next を実行する"
         },
+        "--after": {
+          "type": "integer",
+          "description": "--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号"
+        },
         "--ask": {
           "type": "string",
           "description": "人の要望を送る。次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。計画にあるほかのリポジトリの Issue は owner/repo#番号 で挙げる"
@@ -87,6 +91,21 @@
           "type": "boolean",
           "description": "打った所のリポジトリを計画から外す。流している ndf run は終わるまで流す"
         },
+        "--export": {
+          "type": "string",
+          "description": "ndf run と計画の記録のうち、続きのある実行と済んだ Issue の最後の記録だけを 1 ファイル（SQLite）へ書き出す。元の記録は変えない。対象は打った所と計画のリポジトリ。スーパーバイザーと ndf run を止めてから打つ"
+        },
+        "--import": {
+          "type": "string",
+          "description": "--export で書いたファイルの記録を、書き出したときと同じパスのリポジトリと状態の保存先へ置く。既に記録があれば上書きせずに断る"
+        },
+        "--repo": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "--export で、計画に無いリポジトリの記録も書き出す（繰り返して渡せる）"
+        },
         "--stocktake": {
           "type": "boolean"
         },
@@ -96,10 +115,6 @@
         "--within": {
           "type": "number",
           "description": "--pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）"
-        },
-        "--after": {
-          "type": "integer",
-          "description": "--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号"
         }
       }
     }

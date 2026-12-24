@@ -202,12 +202,12 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     return dict(durable.start(queue_cycle, f"{PREFIX}{n}", n, state))
 
 
-def forget_cycles(folder: Path, n: int) -> list[str]:
-    """周 `n` を始める前に、終わった周のうち直近の `queue.keep-cycles` 件より前を記録の DB から消し、消した ID を返す（#6234）。
+def forget_cycles(folder: Path, n: int, kept: Optional[int] = None) -> list[str]:
+    """周 `n` を始める前に、終わった周のうち直近の `kept` 件（省けば `queue.keep-cycles`）より前を記録の DB から消し、消した ID を返す（#6234）。
 
     周は 1 回ごとに計画の全体を入力・出力・イベントとその履歴・ステップの出力へ書くので、消さないと DB が周の数に比例して太る。
     次の周は前の周の最後の計画だけを入力に始めるので、古い周を消しても計画は続く。"""
-    kept = int(limits.value(KEEP, "count"))
+    kept = int(limits.value(KEEP, "count")) if kept is None else kept
     with durable.records_reader(record.database_url(folder)) as client:
         rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
         gone = [
