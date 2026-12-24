@@ -366,7 +366,7 @@
             "me",
             "all"
           ],
-          "default": "all",
+          "default": "me",
           "description": "計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる",
           "x-ndf": {
             "scopes": [

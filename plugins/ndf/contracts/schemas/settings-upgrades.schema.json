@@ -15,6 +15,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["since", "gain", "steps", "approval", "keys"],
+      "not": {"required": ["set_any", "record_only"]},
       "properties": {
         "since": {"$ref": "#/$defs/Since"},
         "initial": {"const": true, "description": "初めの組（この仕組みより前からある機能と設定）の項目"},
@@ -33,6 +34,7 @@
           "items": {"type": "string", "minLength": 1},
           "description": "どれかがリポジトリの設定に書いてあれば済みとみなすキー。無ければ、改名表の旧いキーが残っていないときに済みとみなす"
         },
+        "record_only": {"const": true, "description": "済んだかを今の設定から決められない項目（Issue の担当者など、設定の外でする対応）。記録があるまで残る"},
         "elsewhere": {"type": "string", "minLength": 1, "description": "対応の Issue を作るほかの仕組みの説明。あれば、残る項目として数えず、対応の Issue にも載せない"},
         "keys": {"$ref": "#/$defs/Keys"}
       }

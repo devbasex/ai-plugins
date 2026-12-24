@@ -102,6 +102,7 @@ def world_of(monkeypatch: pytest.MonkeyPatch, hub: Hub, **limits: Any) -> world_
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_hub", lambda main: hub)
     monkeypatch.setattr(world, "limits", lambda main: {**LIMITS, **limits})
+    monkeypatch.setattr(world, "assignee", lambda main: "all")  # 担当者の絞り（既定）は test_queue_assignee.py が見る
     return world
 
 

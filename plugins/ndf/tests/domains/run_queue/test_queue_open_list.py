@@ -60,6 +60,7 @@ def world_of(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hub: Hub) -> world
     monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
     monkeypatch.setattr(world, "rules", lambda main: judge_materials.repo_rules({}, "main"))
     monkeypatch.setattr(world, "limits", lambda main: {"authors": "all", "go_label": "go"})
+    monkeypatch.setattr(world, "assignee", lambda main: "all")  # 担当者の絞り（既定）は test_queue_assignee.py が見る
     monkeypatch.setattr(world_mod.report, "progress_rows", lambda folder, numbers=(): [])
     monkeypatch.setattr(world, "_base", lambda main: SimpleNamespace(branch="main"))
     monkeypatch.setattr(world_mod.base_span, "pulls_merged_after", lambda hub, branch, at: [])

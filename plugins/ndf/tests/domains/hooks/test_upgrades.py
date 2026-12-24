@@ -33,6 +33,7 @@ def _record(repo, ids):
 @pytest.mark.parametrize("runtime", ["claude", "codex"])
 def test_残る項目があるときだけ案内が出て_記録すると出ない(repo, runtime):
     left = [i.id for i in upgrades.open_items(upgrades.folder_repo(repo))]
+    assert "queue-assignee" in left  # 済んだかを設定から決められない項目も数える
     (repo / "src").mkdir()
     lines = [line for line in _start(repo / "src", runtime).splitlines() if line.startswith(HEAD)]
     assert len(lines) == 1 and f"{len(left)} 件" in lines[0] and "ndf settings upgrades" in lines[0] and len(lines[0]) < 200

@@ -88,7 +88,7 @@ def test_途中で止まっても済んだ項目を飛ばして続きから進�
     _run(repo, done="boundary-paths")
     states = _states(_run(repo))
     assert states["boundary-paths"] == "done"
-    assert {k for k, s in states.items() if s == "open"} == {"branch-strategy", "mvv", "project-tests"}
+    assert {k for k, s in states.items() if s == "open"} == {"branch-strategy", "mvv", "project-tests", "queue-assignee"}
 
 
 def test_行わないと決めた項目は理由とともに残り_また出ない(repo: Path) -> None:
@@ -98,6 +98,15 @@ def test_行わないと決めた項目は理由とともに残り_また出な�
     assert _rows(repo)["mvv"]["reason"] == "試作なので決めない"
     row = next(i for i in _run(repo)["items"] if i.get("id") == "mvv")
     assert (row["state"], row["reason"]) == ("declined", "試作なので決めない") and "steps" not in row
+
+
+def test_開いている_Issue_へ担当者を付ける案内が出て_絞らない方法も載り_記録すると消える(repo: Path) -> None:
+    _run(repo, _run(repo)["metrics"]["digest"])  # 旧いキーが残っていなくても、記録するまでは済みにならない
+    row = next(i for i in _run(repo)["items"] if i.get("id") == "queue-assignee")
+    assert (row["state"], row["approval"]) == ("open", False) and "担当者を付ける" in row["gain"]
+    assert "ndf supervisor --take-ready" in row["steps"] and "ndf settings set queue.assignee all --scope local" in row["steps"]
+    _run(repo, done="queue-assignee")
+    assert _states(_run(repo))["queue-assignee"] == "done" == _rows(repo)["queue-assignee"]["state"]
 
 
 def test_利用者が既定から変えた値を黙って変えない(repo: Path) -> None:

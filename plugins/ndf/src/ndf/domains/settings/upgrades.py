@@ -120,9 +120,9 @@ def _item_named(name: str) -> upgrades.Item:
 
 
 def done(top: Path, main: Path, name: str) -> dict[str, Any]:
-    """項目を済みと記録する。今の設定で済んでいなければ断る。"""
+    """項目を済みと記録する。今の設定で済んでいなければ断る。設定から決められない項目（`record_only`）は、打った人の判断で記録する。"""
     item = _item_named(name)
-    if not upgrades.is_done(item, _repo_at(top)):
+    if not item.record_only and not upgrades.is_done(item, _repo_at(top)):
         wanted = f"{'・'.join(item.set_any)} のどれも書いていない" if item.set_any else "旧いキーが残っている"
         raise write.Refused("refused", f"{name} はまだ済んでいない（{wanted}）。行わないなら --decline と --reason で記録する")
     _put_rows(top, main, {name: {"state": upgrades.DONE}})

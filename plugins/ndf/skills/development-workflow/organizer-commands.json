@@ -9,7 +9,7 @@
   },
   "commands": {
     "plan": {
-      "when": "開いている Issue を流し続ける計画を始める・止まった計画を回し直す",
+      "when": "開いている Issue を流し続ける計画を始める・止まった計画を回し直す（決めなければ、本人が担当の Issue だけを流す。担当者のいない Issue は、本人を付けるか番号を挙げて頼む。担当者で絞らないなら、人に確かめてから ndf settings set queue.assignee all --scope local）",
       "command": "ndf supervisor --detach",
       "avoid": null,
       "window": null,

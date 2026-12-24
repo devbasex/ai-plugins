@@ -155,12 +155,19 @@ Issue #123 の実装からマージまでを進め、止まるのは本番へ出
 /ndf:development-workflow #120 #130
 ```
 
-開いている Issue を任せて流し続けるときは、「`ndf supervisor` で流し続けて」と頼みます。スーパーバイザー（`ndf supervisor`）が開いている Issue を優先の順にキューへ並べ、スロットが空くたびに次を流します。旧い名前の `ndf queue` も移行の間は同じように動き、新しい名前を標準エラーで案内します。端末で直接打つこともできます（tmux が必要です）。
+開いている Issue を任せて流し続けるときは、「`ndf supervisor` で流し続けて」と頼みます。スーパーバイザー（`ndf supervisor`）が、開いている Issue のうち自分が担当のものを優先の順にキューへ並べ、スロットが空くたびに次を流します。旧い名前の `ndf queue` も移行の間は同じように動き、新しい名前を標準エラーで案内します。端末で直接打つこともできます（tmux が必要です）。
 
 ```bash
 ndf supervisor --detach          # キューを流し始める
 ndf supervisor --status          # 今の状態と、回答を待っている質問を見る
 ndf supervisor --ask "#120 を承認する"   # 要望と承認を伝える
+```
+
+既定では、自分が担当者に入っている Issue だけを流します。担当者のいない Issue とほかの人の担当の Issue は流れません。担当者のいない Issue を流すには、自分を担当者に付けるか、`ndf run 120` のように番号を挙げて頼みます。
+担当者で絞らないなら、次を打ちます。設定が効くのは、打った clone だけです。
+
+```bash
+ndf settings set queue.assignee all --scope local
 ```
 
 仕組みの詳細は [docs/ndf/detail/queue.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/detail/queue.md) にあります。
