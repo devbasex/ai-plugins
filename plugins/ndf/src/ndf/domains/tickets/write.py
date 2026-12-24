@@ -61,7 +61,7 @@ OWNED: dict[str, frozenset[str]] = {
 }
 # 内容のファイルと下書きが持てる、起票の項目
 CONTENT = ("subject", "description", "parent_issue_id")
-# 属性の変更で送れる項目（担当者は起票の直後に本人を付ける `assign_self` が、題はリファクタリングの Issue の書き直しで送る。#6534）
+# 属性の変更で送れる項目（担当者は本人を付ける `assign_self` が、題はリファクタリングの Issue の書き直しで送る。#6534）
 ATTRS = frozenset({"fixed_version_id", "parent_issue_id", "subject", "assigned_to_id"})
 _LOCK_KINDS = ("lock", "field")
 # 送ったが結果が分からない失敗の種類（ヘッダーを書き終えた後の無応答・5xx・番号の無い成功の応答）
@@ -606,16 +606,14 @@ def create(
         return _confirm_new_ticket(ctx, client, reply.number, sent, job)
 
 
-def assign_self(ctx: TicketsContext, made: WriteResult) -> None:
-    """今起票したチケット `made` に、本人（キーの利用者）を担当者に付ける（#7114）。前に起票したチケット（`sent` が偽）は変えない。
+def assign_self(ctx: TicketsContext, number: int) -> None:
+    """チケット `number` の担当者を本人（キーの利用者）にする（#7114・#7115）。人が替えた担当者を戻さないよう、今起票したものか担当者のいないものにだけ呼ぶ。
 
-    付けられなくても起票は済んでいるので、止めずに標準エラーへ知らせる。"""
-    if not made.sent:
-        return
+    付けられなくても止めず、標準エラーへ知らせる。"""
     try:
-        set_attrs(ctx, made.number, {"assigned_to_id": read.current_user(ctx)})
-    except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、起票したチケットの番号を失わずに知らせる
-        print(f"チケット #{made.number} に担当者を付けられない: {exc}", file=sys.stderr, flush=True)
+        set_attrs(ctx, number, {"assigned_to_id": read.current_user(ctx)})
+    except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、起票したチケットの番号を失わず、流すのも止めずに知らせる
+        print(f"チケット #{number} に担当者を付けられない: {exc}", file=sys.stderr, flush=True)
 
 
 # --- 状態の変更 ---

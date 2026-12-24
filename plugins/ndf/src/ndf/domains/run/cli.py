@@ -38,6 +38,8 @@ Issue の番号を省けば、版上げ（`--release`）の行も、ステップ
 工程を始める Issue にはマシン間のロック（`lock`。git ref `refs/ndf/lock/<番号>`）を掛け、他のマシンが流している Issue は進めず、
 その理由で止まりとして返す。期限の切れたロックは取り直し、push 済みのブランチがあればそこから続ける。done・partial で外し、止まった
 Issue は掛けたままにする（#5926）。ロックを取った後に Issue が閉じていれば、流さずにロックを外して `skipped_closed` で返す（#5979）。
+担当者に関わらず流す。ロックを取った後、担当者がいなければ本人を付け、ほかの人の担当なら担当者を変えずにそのことを標準エラーへ出す
+（`assignees`。`--detach` では結果の `warnings` にも出す）。付けられなくても理由を知らせて流す（#7115）。
 記録が done でも Issue が開いていれば、記録を始めからに戻し、新しい実行として最初の工程から流す（#6099）。
 工程の境目で NDF の導入に新しいバージョンがあれば、新しい工程を始めずに止まり、終了コードの表の `relaunch` で終わる（#5856）。
 結果は `stopped`（`cause.kind` が `relaunch`）で、バージョンと新しい `bin/ndf` を `metrics.relaunch` に返す。`--detach` の繰り返しは
@@ -76,6 +78,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.run import (
     advance,
+    assignees,
     detach,
     discovered,
     flow,
@@ -291,9 +294,13 @@ def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
     missing = detach.tmux_missing(os.environ)
     if missing is not None:
         return result.emit(result.deps_missing(TOOL, missing))
+    folder = places.prepare("ndf-run", main)
+    # 標準エラーは tmux の中に出るので、ほかの人の担当は、流し始める前にここで知らせる（#7115）。即時修正の番号は PR なので除く
+    fixes = {n for n in numbers if (found := record.read(folder, n)) is not None and quickfix.is_fix(found)}
+    notes = assignees.notes_before_run(lambda: _issues_at(main), [n for n in numbers if n not in fixes])
     rest = [a for a in argv if a != "--detach"]
-    got = detach.start_detached(rest, numbers, main, places.prepare("ndf-run", main), os.environ)
-    return result.emit(detach.launched_result(TOOL, got, metrics={"issues": len(numbers)}))
+    got = detach.start_detached(rest, numbers, main, folder, os.environ)
+    return result.emit(detach.launched_result(TOOL, got, metrics={"issues": len(numbers)}, warnings=notes))
 
 
 def _inside_detached(args: argparse.Namespace) -> Optional[int]:

@@ -434,6 +434,14 @@ class GitHubIssues:
         me = self.hub.viewer()
         return None if me.account_id <= 0 or me.login.endswith("[bot]") else me.account_id
 
+    def assignees(self, number: int) -> list[dict[str, Any]]:
+        """Issue の担当者（`id`・`login`）。いなければ空（#7115）。"""
+        return github_create.assigned(self._raw(number))
+
+    def assign_me(self, number: int) -> None:
+        """Issue に本人を担当者として足す。付けられなければ理由を標準エラーへ出す（#7115）。"""
+        github_create.assign_me(self.hub, number)
+
     def set_milestone(self, number: int, name: str) -> None:
         """Issue に題 `name` のマイルストーンを付ける。"""
         issues_gh.set_milestone(self.hub, number, issues_gh.milestones(self.hub)[name])

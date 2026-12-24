@@ -27,6 +27,7 @@ def _outside(**over: Any) -> Any:
         "issue_closed": lambda n: False,
         "pull_merged": lambda pr: False,
         "mark_running": lambda *a: None,
+        "take_charge": lambda n: None,
         "merged_pull": lambda b: None,
     }
     return SimpleNamespace(**{**calls, "append_to_issue": lambda *a: None, **over})
@@ -115,11 +116,11 @@ def test_承認待ちでない続きの記録は_ロックを取れなくても�
     assert kept == []
 
 
-def test_状態もラベルも本文も触れなくても_ロックを取り直して進める(
+def test_状態もラベルも担当者も本文も触れなくても_ロックを取り直して進める(
     tmp_path: Path, claimed: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     job = _job(tmp_path)
-    broken = _outside(issue_closed=_broken, mark_running=_broken, append_to_issue=_broken)
+    broken = _outside(issue_closed=_broken, mark_running=_broken, take_charge=_broken, append_to_issue=_broken)
     assert claims.lock_all([job], tmp_path, broken) == set()
     assert job.held is not None and job.held.lock == NEW
     assert job.data == {"took_over": {"machine": "b", "at": "前", "expires": "切れた"}}
@@ -127,6 +128,7 @@ def test_状態もラベルも本文も触れなくても_ロックを取り直�
         "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",  # ロックを取る前
         "#7 Issue の状態を読めないので、開いているとみなして進める: 届かない",  # 取った後の読み直し
         "#7 ラベルを付けられない: 届かない",
+        "#7 担当者を確かめられないが、そのまま流す: 届かない",
         "#7 期限の切れた b のロックを取り直した",
         "#7 取り直したことを本文に書けない: 届かない",
     ]
