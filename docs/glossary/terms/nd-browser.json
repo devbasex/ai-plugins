@@ -1,0 +1,6 @@
+{
+  "term": "nd-browser",
+  "context": "playwright-kit",
+  "meaning": "nd-factory のセッションのコンテナにあるコマンド。会話を開いている PC の Chrome に、nd-factory の拡張機能を通してつなぐ。操作できるのは、利用者が許可したオリジンのタブだけである",
+  "source": "plugins/ndf/skills/chrome-cdp/references/nd-browser.md"
+}
