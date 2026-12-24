@@ -3,6 +3,7 @@
   "count": 600000,
   "read_by": [
     "ndf.domains.relay.auto_compact",
+    "ndf.domains.relay.context_extension",
     "ndf.domains.relay.context_thresholds"
   ]
 }

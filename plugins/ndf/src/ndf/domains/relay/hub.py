@@ -47,7 +47,18 @@ from ndf import identity
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.core import settings as core_settings
-from ndf.domains.relay import claude_args, hub_decide, named_cap, observe, procinfo, registry, session_env, signals, switch_decide
+from ndf.domains.relay import (
+    claude_args,
+    context_extension,
+    hub_decide,
+    named_cap,
+    observe,
+    procinfo,
+    registry,
+    session_env,
+    signals,
+    switch_decide,
+)
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -544,6 +555,9 @@ def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Map
     env = session_env.child_env(environ, state_dir)
     for key in (*PER_WRAPPER_ENV, *_launch_setting_envs()):
         env.setdefault(key, "")
+    # 延長に回答する口の名乗りは子の会話へ渡さない変数なので、頼んだ側の値を入れ直す（会話が起動するラッパーは名乗らない。#7141）
+    claim = context_extension.claimed_env()
+    env[claim] = environ[claim] if claim in environ else ""
     # 役割は登録簿の項目だけから決め、役割の無いラッパーには空文字を入れる（頼んだ側やサーバーのグローバル環境の役割を継がない）
     env.update({"NDF_RELAY_NAME": name, "NDF_RELAY_SPAWNED": "1", "NDF_RELAY_ROLE": str(entry.get("role") or "")})  # noqa: NDF501 利用者の入力: 役割の無い登録は空文字
     return env

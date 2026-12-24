@@ -1,0 +1,8 @@
+{
+  "summary": "文脈の上限の延長（#7141）。count は「延長する」の回答で判断開始の値と運用上限に足す量（token）、seconds は切り替えの前に回答を待つ上限の秒（3 分）",
+  "count": 100000,
+  "seconds": 180,
+  "read_by": [
+    "ndf.domains.relay.context_extension"
+  ]
+}

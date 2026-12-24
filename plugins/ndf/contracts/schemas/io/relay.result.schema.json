@@ -257,7 +257,7 @@
               "string",
               "null"
             ],
-            "description": "複製・エントリポイントの状態（install）か、ラッパーの状態（hub ls）、登録の状態（account list・check）、引継ぎの進み waiting・asked・done・not_done（handoff）"
+            "description": "複製・エントリポイントの状態（install）か、ラッパーの状態（hub ls）、登録の状態（account list・check）、引継ぎの進み waiting・asked・done・not_done（handoff）、上限の延長の状態 none・ready・waiting・extended・declined・expired・withheld（context extension）"
           },
           "account": {
             "type": [
@@ -275,7 +275,7 @@
               "string",
               "null"
             ],
-            "description": "次の手の理由（decide）か、ラッパーの状態の理由（hub ls）、再起動の理由（context record）、確かめの失敗の区分（account add-bedrock・add-api-key・check）、引継ぎが済まなかった理由（handoff）"
+            "description": "次の手の理由（decide）か、ラッパーの状態の理由（hub ls）、再起動の理由（context record）、確かめの失敗の区分（account add-bedrock・add-api-key・check）、引継ぎが済まなかった理由（handoff）、延長の回答を受けない理由（context extension。受けるなら null）"
           },
           "prompt": {
             "type": "string",
@@ -283,7 +283,7 @@
           },
           "name": {
             "type": "string",
-            "description": "名前つきのラッパー（hub・handoff）"
+            "description": "名前つきのラッパー（hub・handoff・context extension）"
           },
           "running": {
             "type": [
@@ -380,15 +380,15 @@
           },
           "decide_from": {
             "type": "integer",
-            "description": "判断開始の値（context resolve・record）"
+            "description": "判断開始の値（context resolve・record・extension。extension は今その会話で効く値）"
           },
           "limit": {
             "type": "integer",
-            "description": "運用上限（context resolve・record）"
+            "description": "運用上限（context resolve・record・extension。extension は今その会話で効く値）"
           },
           "sources": {
             "type": "object",
-            "description": "値ごとの出所（context resolve・record）"
+            "description": "値ごとの出所（context resolve・record・extension。延ばした会話では extended に延ばした量）"
           },
           "at": {
             "type": "string",
@@ -407,7 +407,7 @@
               "string",
               "null"
             ],
-            "description": "記録したセッション（context record）・ラッパーの今のセグメントのセッション（hub ls）"
+            "description": "記録したセッション（context record）・ラッパーの今のセグメントのセッション（hub ls・context extension）"
           },
           "transcript": {
             "type": [
@@ -443,7 +443,7 @@
               "integer",
               "null"
             ],
-            "description": "コンテキストの量（context record）"
+            "description": "コンテキストの量（context record）。延長の回答を待ち始めた時の量（context extension。待っていなければ null）"
           },
           "window": {
             "type": [
@@ -498,6 +498,20 @@
           "passed_once": {
             "type": "boolean",
             "description": "一度通したか（context record）"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "延長の回答を待ち始めた時刻（context extension。待っていなければ null）"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "延長の回答を待つ期限の時刻（context extension。待っていなければ null）"
           },
           "restore_context": {
             "type": [

@@ -147,6 +147,11 @@ def record_row(session_id: Optional[str], work: str, applied: ct.Thresholds, eve
     return row
 
 
+def extension_row(session_id: str, applied: ct.Thresholds, event: str, tokens: Optional[int]) -> dict[str, Any]:
+    """中継のラッパーが書く、上限の延長の結果の行（#7141）。`context` は決まった時の文脈の量、2 つの値は決まった後に効くもの。"""
+    return {**record_row(session_id, "", applied, event, None), "source": "relay", "relay": True, "context": tokens}
+
+
 def append(repo: str, row: Mapping[str, Any], environ: Mapping[str, str]) -> Path:
     """判定の記録へ 1 行を追記し、書いたファイルを返す（1 回の書き込みで 1 行。排他は取らない）。書けなければ `OSError`。"""
     path = decisions_path(repo, environ)

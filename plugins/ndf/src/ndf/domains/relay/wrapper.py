@@ -37,6 +37,7 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
+    context_extension,
     handoff_ask,
     launch_inputs,
     launch_target,
@@ -58,6 +59,7 @@ from ndf.domains.relay.wrapper_again import AT_HANDOVER, AT_SAME, AT_START, AT_S
 from ndf.domains.relay.wrapper_answer import AnswerSteps
 from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
+from ndf.domains.relay.wrapper_extension import ExtensionSteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
 from ndf.domains.relay.wrapper_handoff import HandoffSteps
@@ -140,6 +142,7 @@ class Settings:
     handover: Optional[str] = None
     # 引継ぎと見回りの替えでバックグラウンドの作業を待つ上限の秒（`relay.background-wait`。0 は待ち続ける。#6436）
     background_wait: float = 0.0
+    extension: Optional[context_extension.Offer] = None  # 文脈の上限の延長（出さない中継は None。#7141）
 
 
 @dataclass
@@ -250,7 +253,19 @@ def exit_code(child: PtyProcess) -> Optional[int]:
     return None
 
 
-class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, UpdateSteps, HandoffSteps):
+class Wrapper(
+    AgainSteps,
+    GuardSteps,
+    AuthSteps,
+    StopSteps,
+    LaunchSteps,
+    FetchSteps,
+    BusySteps,
+    AnswerSteps,
+    UpdateSteps,
+    HandoffSteps,
+    ExtensionSteps,
+):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
     def __init__(
@@ -430,7 +445,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             metered=account_decide.metered(sec.account),
             answer_line=answer_line,
         )
-        return self._with_background(sec, state)
+        return self._with_background(sec, self._with_extension(sec, state))
 
     @staticmethod
     def _length(sec: Section, now: float) -> float:
@@ -537,6 +552,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         """今の子の会話の ID が変わっていれば追う。会話の記録・再開（`--resume`）・`wrapper.json` はこの ID を使う。"""
         if isinstance(session, str) and session != sec.session_id and signals.SESSION_ID_RE.fullmatch(session):
             self._log({"kind": "session_moved", "from": sec.session_id, "to": session})
+            context_extension.follow_conversation(self.dir, sec.session_id, session)
             sec.session_id = session
 
     def _age(self, written_at: str) -> float:
@@ -737,6 +753,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         if req.prompt:
             markers.mark(self.s.state_dir, req.session_id)
         signals.set_launch(self.dir, launch)
+        context_extension.begin_extension(self.dir, req.session_id, self.s.extension)
         self.rewake_used = {}  # 今の起動の記録は登録なし。登録を渡す候補だけが `_rewake_child` で書き直す
         signals.drop_other_busy(self.dir, launch)  # 今の起動の記録は子の SessionStart の hook が書く（#4049）
         self.rewake = self._rewake_plan(env)  # 起床の hook の登録の前提（#4068）

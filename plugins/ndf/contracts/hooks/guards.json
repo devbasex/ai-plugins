@@ -61,7 +61,7 @@
     },
     {
       "name": "context-limit",
-      "summary": "PostToolUse で判断開始の値（上限の設定の context.decide-from）を超えたことを利用者の入力ごとに 1 度知らせ、PreToolUse で、文脈の量が運用上限（上限の設定の context.limit・NDF_CONTEXT_LIMIT）以上の呼び出しを、引継ぎに要るものを除いて止め続ける（拒否を数えない。SF12・#3995）",
+      "summary": "PostToolUse で判断開始の値（上限の設定の context.decide-from）を超えたことを利用者の入力ごとに 1 度知らせ、PreToolUse で、文脈の量が運用上限（上限の設定の context.limit・NDF_CONTEXT_LIMIT）以上の呼び出しを、引継ぎに要るものを除いて止め続ける（拒否を数えない。SF12・#3995）。上限の延長の回答を待つ間は止めず、延ばした会話では 2 つの値を延ばした量だけ高く読む（#7141）",
       "module": "ndf.domains.hooks.guards.context_limit",
       "events": ["PreToolUse", "PostToolUse"],
       "tools": [],
