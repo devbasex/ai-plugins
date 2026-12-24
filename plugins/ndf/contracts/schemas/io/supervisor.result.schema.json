@@ -153,7 +153,9 @@
             "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},
             "unverified": {"$ref": "../../schemas/approval-material.schema.json#/$defs/unverified"},
             "rollback": {"$ref": "../../schemas/approval-material.schema.json#/$defs/rollback"},
-            "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"}
+            "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"},
+            "user_impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/user_impact"},
+            "level_reason": {"$ref": "../../schemas/approval-material.schema.json#/$defs/level_reason"}
           }},
           "user_impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/user_impact"},
           "included_pulls": {"$ref": "../../schemas/approval-material.schema.json#/$defs/included_pulls"},

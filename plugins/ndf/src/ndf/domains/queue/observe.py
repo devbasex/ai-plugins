@@ -123,6 +123,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RETRY,
     RELEASE_RUN,
     RELEASE_STOP,
+    RELEASE_TOLD,
     REPEATED,
     RERUNS,
     RETRIED,
@@ -151,6 +152,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.run.ci_rerun import LIMIT as RERUN_LIMIT
 from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks
+from ndf.domains.run import material as approval_material
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -483,8 +485,9 @@ def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
     """待たせている自動の PATCH を、まだ待たせるかを測り直して計画へ写す（#6076）。読めない間は待たせたままにする。
     版上げが動いている間は、その前のバージョンから測ってしまうので測らない。
 
-    MINOR・MAJOR を人へ問うている間は、そのことをほかのマシンへ知らせ、ほかのマシンが問うている間は自動の PATCH を待たせる（#6874）。"""
-    if entry.get(RELEASE_ASK) is not None:
+    MINOR・MAJOR を人へ問うている間（版上げの承認を待つ間も。#7138）は、そのことをほかのマシンへ知らせ、ほかのマシンが問うている間は
+    自動の PATCH を待たせる（#6874）。"""
+    if entry.get(RELEASE_ASK) is not None or (release_state(entry) == WAITING and entry[RELEASE_RUN]["level"] != AUTO_LEVEL):
         with _keep_previous("バージョンを出すかを問うていることを、ほかのマシンへ知らせられない"):
             world.share_release_ask(main)
     automatic = entry["release"] == AUTO_LEVEL and entry.get(RELEASE_ANSWER) is None and release_state(entry) in (None, FAILED)
@@ -701,6 +704,15 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
+def _with_told(level: str, approval: Mapping[str, Any], told: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """MINOR・MAJOR の版上げの承認の材料に、判断の AI の材料 `told`（利用者への影響・種別の理由・元に戻す方法）を足す（#7138）。
+    別の種別の材料は使わず、取れなかったとする。本番ブランチを戻す PR（バージョンを持たない）には足さない。"""
+    if level == AUTO_LEVEL or "version" not in approval:
+        return dict(approval)
+    given = told["release_material"] if told is not None and told["level"] == level else None
+    return {**approval, **approval_material.told_release_items(given)}
+
+
 def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     """起動した版上げが終わっていれば結果を読み、承認待ちなら人への質問に、失敗なら理由つきで計画に残す。完了なら外す（#6010）。
     一時的な失敗は、上限の設定の回数までは失敗として残さず、間を置いて同じ幅で流し直す（`release_run.next_retry`。#6622）。
@@ -724,6 +736,8 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     if got["state"] == BUSY:  # ほかが版上げを進めている。止まりにせず、ロックが外れるのを待つ（#6648）
         entry[RELEASE_RUN] = release_row(level, BUSY, got["reason"])
         return
+    if got["state"] == WAITING:
+        got["approval"] = _with_told(level, got["approval"], entry.get(RELEASE_TOLD))
     if got["state"] == WAITING and on_github.KEY in got["approval"]:
         got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
     elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）
@@ -742,7 +756,8 @@ def _adopt_release_by_hand(world: World, main: str, entry: dict[str, Any]) -> No
     with _keep_previous("手で打った版上げの承認待ちを読めない"):
         got = world.waiting_release(main)
         if got is not None:
-            entry[RELEASE_RUN] = answers.ask_release(world, main, got["level"], {"state": WAITING, "approval": got["approval"]})
+            approval = _with_told(got["level"], got["approval"], None)  # 判断を通っていないので、材料は取れなかったとする
+            entry[RELEASE_RUN] = answers.ask_release(world, main, got["level"], {"state": WAITING, "approval": approval})
             entry["release"] = None
 
 

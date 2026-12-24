@@ -1,10 +1,10 @@
 """`ndf supervisor` の判断の回答のうち、バージョンを出す扱いを計画へ写す（`settle` から分けた。#6121）。
 
-PATCH は出し、MINOR・MAJOR は質問（`RELEASE_ASK`）にする。人の「まだ出さない」は止め（`RELEASE_STOP`）に残す（#6110）。
+PATCH は出し、MINOR・MAJOR は質問（`RELEASE_ASK`）にする。ただし版上げが承認を待つなら、どの種別も問わずに起動する（#7138）。人の「まだ出さない」は止め（`RELEASE_STOP`）に残す（#6110）。
 
 バージョンを出す回答も、人の要望が質問のバージョン（版上げの PR の承認待ちでは PR かバージョン）を挙げたときだけ受け取る。判断の AI が
 回答と読んでも、挙げていなければ出さない（#6010）。本番へ入れる前に承認が必要なリポジトリでは、版上げの PR が `ndf run --release` で
-承認を待つので、起動の前には PATCH を問わず、その PR の承認だけを問う（`shape.RELEASE_RUN`。#6011）。その PR が GitHub の上の
+承認を待つので、起動の前にはどのバージョン種別も問わず、その承認だけを問う（`shape.RELEASE_RUN`。#6011・#7138）。その PR が GitHub の上の
 レビューかマージを待つなら、会話の承認では進めない。
 
 判断の回答のほかの扱いと共通の、外の操作の失敗の集め方（`collect_failure`）と要望が挙げた Issue（`named_issues`）もここに置く。
@@ -31,6 +31,7 @@ from ndf.domains.queue.shape import (
     RELEASE_PR,
     RELEASE_RUN,
     RELEASE_STOP,
+    RELEASE_TOLD,
     RELEASE_WITHDRAWN,
     RUNNING,
     VERSIONED,
@@ -264,6 +265,33 @@ def _ask_release(world: World, main: str, entry: dict[str, Any], level: str, ans
     entry[RELEASE_ASK] = {"level": level, "question": question, **told, **scope, **kept}
 
 
+def _wants_approval(answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> bool:
+    """人の要望が版上げの承認を求めているか（#7037）。前のバージョンの判断の回答は `release_approval` を持たない。"""
+    return bool(wishes) and bool(answer.get("release_approval"))
+
+
+def _approved_on_release(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> bool:
+    """起動した版上げが、本番へ入れる前に人の承認を待つか（設定が求めるか、人の要望が求めた）。決まりが無ければ偽（#7138）。"""
+    guarded = "rules" in judged and bool(judged["rules"]["approval"]["production"])
+    return guarded or _wants_approval(judged["answer"], wishes)
+
+
+def _plan_approved(entry: dict[str, Any], level: str) -> None:
+    """MINOR・MAJOR を、起動の前に問わずに次に出すバージョンにする。出すかは版上げの承認で決まる（#7138）。
+    版上げが動いているか、ほかが進めていれば、同じ変更をもう一度出さないよう、終わった後の判断に任せる。"""
+    if release_state(entry) in (RUNNING, BUSY):
+        return
+    entry["release"] = level
+    entry[RELEASE_ASK] = entry[RELEASE_HELD] = entry[RELEASE_WITHDRAWN] = None
+
+
+def _keep_told(entry: dict[str, Any], answer: Mapping[str, Any]) -> None:
+    """次に出す MINOR・MAJOR の材料を、版上げの承認に載せるために残す（#7138）。"""
+    level = answer["release"]
+    if level not in (None, AUTO_LEVEL) and entry["release"] == level:
+        entry[RELEASE_TOLD] = {"level": level, "release_material": answer.get("release_material")}
+
+
 def _require_approval(world: World, main: str, entry: dict[str, Any], errors: list[str]) -> bool:
     """人の要望が版上げの承認を求めたので、設定によらず版上げを承認の前で止めさせる（#7037）。止められるなら真。
 
@@ -287,7 +315,7 @@ def settle_release_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> None:
     """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
-    本番へ入れる前に承認が必要なリポジトリでは、版上げの PR が承認を待つので、PATCH は質問にせず起動する（同じ承認を 2 回求めない。#6010・#6011）。
+    本番へ入れる前に承認が必要なリポジトリでは、版上げが承認を待つので、どの種別も質問にせず起動する（同じリリースに 2 回問わない。#6010・#6011・#7138）。
     版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。`ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
     版上げの PR を作らないリポジトリ（`release_disabled`）では、AI が出すと回答しても出さない（#6010）。
 
@@ -312,7 +340,7 @@ def settle_release_answer(
     entry.setdefault(RELEASE_ANSWER, None)
     answer = judged["answer"]
     level = answer["release"]
-    wants_approval = bool(wishes) and bool(answer.get("release_approval"))  # 前のバージョンの判断の回答は持たない
+    wants_approval = _wants_approval(answer, wishes)
     if release_disabled(judged):
         if wants_approval:
             errors.append("このリポジトリの設定は版上げの PR を作らないので、版上げの承認の求めは受け取らない")
@@ -326,6 +354,7 @@ def settle_release_answer(
     if release_state(entry) == APPROVED:
         return  # 承認した版上げの続きを起動するまで、ほかの版上げに置き換えない
     _settle_level(world, main, entry, judged, wishes, errors)
+    _keep_told(entry, answer)
 
 
 def _settle_level(
@@ -354,6 +383,8 @@ def _settle_level(
     if entry[RELEASE_ANSWER] is not None:
         return _retry_answered(entry, level)
     if level not in (None, AUTO_LEVEL):
+        if _approved_on_release(judged, wishes):
+            return _plan_approved(entry, level)
         return _ask_release(world, main, entry, level, answer, errors)
     if level is not None:
         _plan_patch(world, main, entry, unversioned, replied, errors)

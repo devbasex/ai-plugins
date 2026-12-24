@@ -13,6 +13,8 @@ from .test_queue_plan import MAIN, Fake, answer
 
 # 本番へ入れる前に承認が必要なリポジトリの決まり
 GATED = judge_materials.repo_rules({"phase": "production", "branch_strategy": section("web-develop")}, "develop")
+# 承認が不要なリポジトリの決まり（MINOR・MAJOR は起動の前に問う）
+OPEN = judge_materials.repo_rules({"phase": "initial", "branch_strategy": section("plugin")}, "main")
 NOT_YET = [{"text": "12.3.0 はまだ出さない"}]
 PULL = "https://github.com/o/r/pull/19"
 
@@ -24,11 +26,11 @@ def _close() -> Any:
 
 
 def _settle(world: Fake, entry: dict[str, Any], wishes: list[dict[str, Any]], **over: Any) -> list[str]:
-    return settle.settle_answer(world, MAIN, entry, {"answer": answer(**over), "rules": GATED}, wishes)
+    return settle.settle_answer(world, MAIN, entry, {"answer": answer(**over), "rules": OPEN}, wishes)
 
 
 def _asked() -> dict[str, Any]:
-    """承認が必要なリポジトリで、minor を出すかを問うている計画。"""
+    """承認が不要なリポジトリで、minor を出すかを問うている計画。"""
     entry = shape.new_entry()
     assert _settle(Fake([]), entry, [], release="minor") == []
     assert entry["release_ask"] is not None

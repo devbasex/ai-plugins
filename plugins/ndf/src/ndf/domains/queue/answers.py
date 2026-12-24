@@ -94,7 +94,7 @@ def ask_release(world: World, main: str, level: str, got: Mapping[str, Any]) -> 
         question = f"版上げの PR {material['pr']} の承認はまだ問わない（{held}）。揃えば問う"
     else:
         question = (
-            f"版上げの PR {material['pr']} を本番へマージするか（バージョン {material['version']}。何を承認するかと材料は approval）。"
+            f"バージョン {material['version']} を出し、版上げの PR {material['pr']} を本番へマージするか（何を承認するかと材料は approval）。"
             f"{how_to_answer(RELEASE, material['head'])}"
         )
     return release_row(level, **{**got, "reason": question, HELD: held})

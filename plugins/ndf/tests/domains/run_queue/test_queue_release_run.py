@@ -363,16 +363,11 @@ def test_承認が必要な_trunk_でも_PATCH_は起動の前に問わず_版�
     assert "--approve release --head" in _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["reason"]
 
 
-@pytest.mark.parametrize(("phase", "level", "other", "wish"), [
-    ("production", "minor", "12.2.1", "12.3.0"), ("initial", "minor", "12.2.1", "12.3.0"),
-])  # fmt: skip
-def test_バージョンを出す質問は_質問のバージョンを挙げた回答だけで通る(
-    tmp_path: Path, phase: str, level: str, other: str, wish: str
-) -> None:
-    """MINOR は、フェーズによらず起動の前に問う。"""
-    rules = judge_materials.repo_rules({"phase": phase, "branch_strategy": section("plugin")}, "main")
+@pytest.mark.parametrize(("level", "other", "wish"), [("minor", "12.2.1", "12.3.0"), ("major", "12.3.0", "13.0.0")])
+def test_バージョンを出す質問は_質問のバージョンを挙げた回答だけで通る(tmp_path: Path, level: str, other: str, wish: str) -> None:
+    """承認が不要なリポジトリの MINOR・MAJOR は、起動の前に 1 回問う。"""
     yes = answer(release=level, release_answered=True)
-    world = Releasing([answer(release=level), yes, yes, yes], [], rules)
+    world = Releasing([answer(release=level), yes, yes, yes], [], OPEN)
     ask = plan.turn(tmp_path, world, [MAIN])["repos"][MAIN]["release_ask"]
     assert wish in ask["question"]
     for text in ("#1 を先に", f"{other} で出す"):  # 関係の無い要望と、AI が返した種別と違うバージョン
@@ -382,6 +377,7 @@ def test_バージョンを出す質問は_質問のバージョンを挙げた�
         assert wish in state["judgments"][-1]["errors"][-1] and wish in state["repos"][MAIN]["release_ask"][settle_release.REFUSED]
     state = _turn_with_wish(tmp_path, world, f"v{wish} で出す")
     assert state["repos"][MAIN]["release_ask"] is None and world.released() == [("release", level)]
+    assert [kind for kind, _ in world.notices if kind == "approval"] == ["approval"]
 
 
 def _production_pr() -> dict[str, Any]:
