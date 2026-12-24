@@ -18,7 +18,7 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | 閉じた理由（「やらない」= not planned） | 状態 `statuses.rejected` | 読み取りだけ。ほかの終了の状態は完了とみなす |
 | 起票の本文の `## 着手の条件` | NDF のまとまりの同じ章 | 対応先。NDF が後から書き換える章なので、人の文に置かない |
 | 待つ相手が始まったか（`ndf: running` のラベル・閉じる PR） | なし | 対応先なし。閉じたかだけを読む（流している最中かは計画とロックで見る） |
-| 担当者（`assignees`） | 担当者（`assigned_to`。1 人） | 読み取りだけ。グループの担当は、本人の担当とみなさない |
+| 担当者（`assignees`） | 担当者（`assigned_to`。1 人） | 対応先。本人を付けるのは、担当者がいないときだけ（#7115）。グループの担当は、本人の担当とみなさない |
 | `ndf: go`（作成者の絞り） | なし | 対応先なし。チケットを書けるのはプロジェクトのメンバーだけなので、作成者で絞らない |
 | closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs redmine#<番号>` にし、マージの後に `close` で閉じる |
 """
@@ -119,7 +119,7 @@ class RedmineIssues:
             "labels": [{"name": n} for n in names],
             "milestone": None if version is None else {"title": version},
             "user": {"login": ticket.author_name, "id": ticket.author_id},
-            "assignees": [] if ticket.assigned_to_id is None else [{"id": ticket.assigned_to_id}],
+            "assignees": [] if ticket.assigned_to_id is None else [{"id": ticket.assigned_to_id, "login": ticket.assigned_to_name}],
             "author_association": "MEMBER",
             "html_url": self._url(ticket.number),
             "created_at": ticket.created_on,
@@ -348,6 +348,14 @@ class RedmineIssues:
             if exc.kind in (Kind.forbidden, Kind.not_found):
                 return None
             raise
+
+    def assignees(self, number: int) -> list[dict[str, Any]]:
+        """チケットの担当者（`id` と、`login` に名前）。1 人かグループで、いなければ空（#7115）。"""
+        return list(self._row(read.ticket(self.ctx, number))["assignees"])
+
+    def assign_me(self, number: int) -> None:
+        """チケットの担当者を本人にする。付けられなければ理由を標準エラーへ出す（#7115）。"""
+        write.assign_self(self.ctx, number)
 
     def set_milestone(self, number: int, name: str) -> None:
         """題 `name` の対象バージョンを割り当てる（同じ名前が 2 つあれば `AmbiguousVersion`）。"""

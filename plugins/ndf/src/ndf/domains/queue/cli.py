@@ -40,6 +40,7 @@
 渡した Issue が今のキューで占める位置に渡した順で入れ直し、渡した後に始まった・外れた Issue は無視し、足された Issue は位置を保って残す。
 結果の `metrics.queue` は当てはめた後の今の並び。人が並べた Issue どうしの前後は、次の判断で AI が崩さない。後から `--ask` で順を頼めば、新しい方に従う。
 `--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
+担当者に関わらず流し、ほかの人の担当なら送った結果の `warnings` で知らせる。担当者がいなければ、流し始めるときに本人を付ける（#7115）。
 `owner/repo#番号` は計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る。計画に無いリポジトリなら断る（#6715）。
 判断の後、要望ごとの反映・断りと理由を `--wait` の事象（`kind` が `wish`）と `--status` の `judgments` の `wishes` に出す（`wish_runs`。#6486）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
@@ -61,12 +62,13 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import cli
 from ndf.contracts import limits, result
@@ -94,6 +96,9 @@ from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record, spend
 from ndf.domains.settings import write
+
+if TYPE_CHECKING:
+    from ndf.domains.run import trackers
 
 TOOL = cli.tool_of(__name__)
 
@@ -267,13 +272,19 @@ def _report_unsent(folder: Path, then: str) -> int:
     return result.emit(result.stopped(TOOL, "precondition", why))
 
 
-def _run_refusal(main: Path, numbers: list[int]) -> Optional[str]:
-    """`main` の Issue の管理先で `numbers` を引き、流せないものがあれば断る理由（外の口は、要望を送るときだけ読む）。"""
+def _tracker_at(main: Path) -> trackers.Tracker:
+    """`main` の Issue の管理先のアダプター（外の口は、要望を送るときだけ読む）。"""
     hub = importlib.import_module("ndf.adapters.github")
     git = importlib.import_module("ndf.adapters.git")
-    tracker = importlib.import_module("ndf.domains.run.trackers").open_tracker(
+    found: trackers.Tracker = importlib.import_module("ndf.domains.run.trackers").open_tracker(
         main, lambda: hub.GitHub(git.Git(main).remote_repo(), hub.client())
     )
+    return found
+
+
+def _run_refusal(main: Path, numbers: list[int]) -> Optional[str]:
+    """`main` の Issue の管理先で `numbers` を引き、流せないものがあれば断る理由。"""
+    tracker = _tracker_at(main)
     return wish_runs.send_refusal(tracker.repo, numbers, tracker.issue_facts(numbers))
 
 
@@ -317,6 +328,9 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
             warnings.append(f"流すと頼んだ Issue が開いているかを読めず、確かめずに送った: {type(exc).__name__}: {exc}")
         if why is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"要望を送らない: {why}"))
+    notes = importlib.import_module("ndf.domains.run.assignees").notes_before_run
+    for target, said in texts.items():  # 名指しした Issue は担当者に関わらず流すので、ほかの人の担当なら流す前に知らせる（#7115）
+        warnings += notes(functools.partial(_tracker_at, Path(target)), wish_runs.run_numbers(said))
     for target, said in texts.items():
         sent = runner.send_or_wait(folder, {"kind": "request", "repo": target, "text": said, "at": record.now()})
         if sent is None:

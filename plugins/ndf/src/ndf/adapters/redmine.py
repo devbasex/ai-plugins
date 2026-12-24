@@ -193,7 +193,7 @@ def to_ticket(raw: Mapping[str, Any]) -> dict[str, Any]:
     }
     for key in ("status", "tracker", "priority", "assigned_to", _Field.category, "fixed_version", "project", "parent"):
         out[f"{key}_id"], name = _id_name(raw, key)
-        if key in ("status", "tracker", "priority", "fixed_version"):
+        if key in ("status", "tracker", "priority", "assigned_to", "fixed_version"):
             out[f"{key}_name"] = name
     for key in ("start_date", "due_date", "estimated_hours", "done_ratio", "closed_on"):
         out[key] = raw.get(key)

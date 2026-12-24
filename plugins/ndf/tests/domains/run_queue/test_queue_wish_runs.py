@@ -88,6 +88,16 @@ class _Tracker:
     def issue_facts(self, numbers: list[int]) -> list[dict[str, Any]]:
         return [{"issue": n, "title": "t", "closed": n in self.closed, "blocked_by": []} for n in numbers if n in self.known]
 
+    def ref(self, number: int) -> str:
+        return f"#{number}"
+
+    def my_id(self) -> int:
+        return 1
+
+    def assignees(self, number: int) -> list[dict[str, Any]]:
+        """#5 は本人、#6 はほかの人が担当し、ほかは担当者がいない。"""
+        return {5: [{"id": 1, "login": "me"}], 6: [{"id": 2, "login": "alice"}]}.get(number, [])
+
 
 def _sent(monkeypatch: pytest.MonkeyPatch, known: set[int], closed: set[int]) -> list[dict[str, Any]]:
     """送った要望を貯める。"""
@@ -121,6 +131,18 @@ def test_開いた_Issue_を流すと頼む要望と_流すと頼まない要望
     assert queue_cli.main(["--ask", "#9 はやらない"]) == 0  # 流すと頼まない要望は番号を確かめない
     assert _last(capsys)["status"] == "ok"
     assert [m["text"] for m in sent] == ["#5 を流す", "#9 はやらない"]
+
+
+def test_流すと頼んだ_Issue_がほかの人の担当なら_そのことを知らせて送る(
+    repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sent = _sent(monkeypatch, known={4, 5, 6}, closed=set())
+    assert queue_cli.main(["--ask", "#4 と #5 と #6 を流す"]) == 0
+    (note,) = _last(capsys)["warnings"]
+    assert "#6" in note and "alice" in note
+    assert len(sent) == 1
 
 
 class _Named(_Tracker):

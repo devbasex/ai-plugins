@@ -1,13 +1,14 @@
 """GitHub の Issue と PR を作る口（#7114）。NDF が作る Issue と PR は、すべてここを通って担当者が付く。
 
-作った後に担当者を足す。付けられなくても作ったものはそのまま返し、付けられなかったことを標準エラーへ出す。既にある Issue と PR には触れない。
+作った後に担当者を足す。付けられなくても作ったものはそのまま返し、付けられなかったことを標準エラーへ出す。
+既にある Issue には、`assign_me` を呼んだときだけ本人を足す（#7115）。
 REST で直に作る処理をほかに書くと、`tests/adapters/test_github_create.py` が落ちる。
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ndf.adapters.github import GitHub, text_of
@@ -33,6 +34,16 @@ def create_pull(hub: GitHub, head: str, base: str, title: str, body: str, assign
     return made
 
 
+def assign_me(hub: GitHub, number: int) -> None:
+    """既にある Issue に本人を担当者として足す（#7115）。付けられなくても止めず、理由を標準エラーへ出す。"""
+    _put_assignees(hub, number, lambda: [ME])
+
+
+def assigned(raw: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """REST の Issue の行 `raw` の担当者（`id`・`login`）。"""
+    return [{"id": a["id"], "login": text_of(a["login"])} for a in raw["assignees"]]
+
+
 def _put_assignees(hub: GitHub, number: int, assignees: Assignees) -> None:
     where = f"{hub.repo}#{number}"
     try:
@@ -44,7 +55,7 @@ def _put_assignees(hub: GitHub, number: int, assignees: Assignees) -> None:
             _tell(
                 f"{where} の担当者にできない: {', '.join(missing)}（GitHub が受け付けなかった。リポジトリに書き込める利用者かを確かめる）"
             )
-    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、作った Issue と PR を失わずに知らせる
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、Issue と PR を失わず、流すのも止めずに知らせる
         _tell(f"{where} に担当者を付けられない: {exc}")
 
 

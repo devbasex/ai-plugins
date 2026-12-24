@@ -53,10 +53,11 @@ def _no_metric_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_lock_marks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ロックの補助のラベルと本文の追記・Issue の状態・マージ済みの PR・PR の宛て先・CI と衝突の読み取り（GitHub）を、テストの偽物の外では送らない。"""
+    """ロックの補助のラベルと担当者・本文の追記・Issue の状態・マージ済みの PR・PR の宛て先・CI と衝突の読み取り（GitHub）を、テストの偽物の外では送らない。"""
     from ndf.domains.run.outside import Outside
 
     monkeypatch.setattr(Outside, "mark_running", lambda self, number, who, on: None)
+    monkeypatch.setattr(Outside, "take_charge", lambda self, number: None)
     monkeypatch.setattr(Outside, "issue_closed", lambda self, number: False)
     monkeypatch.setattr(Outside, "merged_pull", lambda self, branch: None)
     monkeypatch.setattr(Outside, "pull_base", lambda self, pr: None)

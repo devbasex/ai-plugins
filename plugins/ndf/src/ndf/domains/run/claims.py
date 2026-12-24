@@ -67,6 +67,8 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         return False
     if not closed:
         call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, who, True))
+        if note := call_or_say(job, "担当者を確かめられないが、そのまま流す", lambda: outside.take_charge(job.number)):
+            job.say(note)
     if (old := got.took_over) is not None:
         job.data = {**job.data, "took_over": {"machine": old.machine, "at": old.at, "expires": old.expires}}
         job.say(f"期限の切れた {old.machine} のロックを取り直した")

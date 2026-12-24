@@ -171,7 +171,8 @@ def set_parent(ctx: TicketsContext, n: int, parent: Optional[int], current: Opti
 def create_issue(ctx: TicketsContext, title: str, body: str, origin: str = _ORIGIN) -> WriteResult:
     """設定のプロジェクトへ起票し、本人を担当者に付ける（#7114）。結果の `number` が番号。"""
     made = write.create(ctx, dict(subject=title, description=body), origin)
-    write.assign_self(ctx, made)
+    if made.sent:  # 前に起票したチケットの担当者は変えない
+        write.assign_self(ctx, made.number)
     return made
 
 
