@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "items": {
+    "boundary-paths": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "branch-strategy": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "glossary": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "mvv": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "old-keys": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "phase": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "project-tests": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "queue-assignee": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "regenerate": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "verify-environments": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    },
+    "worktree-deps": {
+      "state": "done",
+      "ndf_version": "12.10.0"
+    }
+  }
+}
