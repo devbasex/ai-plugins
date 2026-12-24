@@ -98,6 +98,29 @@ def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認
     assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "running", "reason": None}
 
 
+def test_7133_PR_を作らないリリースの承認待ちは_止まりにせず_バージョンとコミットを挙げて問う(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = "a" * 40
+    commit = f"https://github.com/o/r/commit/{head}"
+    # `pulls` は含む PR で、承認の対象ではない
+    approval = {**APPROVAL, "pr": "", "head": head, "commit": commit, "pulls": ["https://github.com/o/r/pull/5"]}
+    yes = answer(release="patch", release_answered=True)
+    world = Releasing([answer(release="patch"), yes, yes], [{"state": "waiting", "approval": approval}])
+    monkeypatch.setattr(world, "approval_unready", world_mod.World(1).approval_unready)  # 問えるかの判定は本物で確かめる
+    plan.turn(tmp_path, world, [MAIN])
+    state = _turn_with_wish(tmp_path, world, "#5 を先に")  # 含む PR を挙げても、承認にしない
+    assert "人の要望がバージョン 12.2.1 を挙げていない" in state["judgments"][-1]["errors"][-1]
+    (item,) = _items(state, monkeypatch, tmp_path)
+    assert (item["result"], item["version"]) == ("asking", "12.2.1")
+    assert "12.2.1" in item["reason"] and commit in item["reason"] and "版上げの PR" not in item["reason"]
+    assert f"--approve release --head {head}" in item["reason"]
+    assert [(link["kind"], link["url"]) for link in item["approval"]["links"]] == [("diff", commit), ("ci", f"{commit}/checks")]
+    assert [kind for kind, text in world.notices if commit in text] == ["approval"]
+    _turn_with_wish(tmp_path, world, "12.2.1 を承認する")
+    assert world.released() == [("release", "patch"), ("release", "patch", "approve")]
+
+
 OPEN = judge_materials.repo_rules({"phase": "initial", "branch_strategy": section("plugin")}, "main")
 ASKING = "patch で出す。承認はオーナーに求める"
 

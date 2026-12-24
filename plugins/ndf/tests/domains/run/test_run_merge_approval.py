@@ -427,6 +427,7 @@ def test_版上げの_PR_の承認を待つと材料を返し_Issue_を省いた
     assert run_cli.main(["--release", "patch"]) != 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["metrics"]["release"]["approval"]["pr"] == "https://github.com/o/r/pull/9"
+    assert [g["name"] for g in out["gaps"]] == ["https://github.com/o/r/pull/9"]
     # フロントのある会話では AskUserQuestion の入力を返さず、承認待ちの行を 1 行だけ返す（#6475・#6487）
     ask = out["metrics"]["release"]["ask"]
     assert (ask["window"], "ask_user_question" in ask) == ("screen", False)

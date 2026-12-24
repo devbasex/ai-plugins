@@ -127,7 +127,8 @@ def _settle_release_approval(
     run = entry[RELEASE_RUN]
     pull, version = run["approval"]["pr"], run["approval"].get("version")  # 本番ブランチを戻す PR はバージョンを持たない
     if not _answers_release(wishes, {version} - {None}, pull):
-        errors.append(f"版上げの PR への回答は、人の要望が {pull} かバージョン {version} を挙げていないので受け取らない")
+        where, named = ("版上げの PR", f" {pull} かバージョン") if pull else ("リリースの承認", "バージョン")  # PR を作らない形は PR が空
+        errors.append(f"{where}への回答は、人の要望が{named} {version} を挙げていないので受け取らない")
     elif answer["release"] is None:
         entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, answer, errors)
     elif on_github.KEY in run["approval"]:

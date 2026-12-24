@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.adapters import ci, github
+from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
 
 
@@ -14,7 +15,10 @@ class ApprovalOps:
 
     def approval_unready(self: Any, main: str, material: Mapping[str, Any]) -> Optional[str]:
         """承認をまだ問わない理由: PR の今の先頭が材料の先頭（`head`）と違う・マージ先と衝突している・必須のチェックが通っていない。
-        揃っていれば None。PR は材料の `pr`（版上げ）か `pulls` の先頭（Issue）の URL（#6399）。"""
+        揃っていれば None。PR は材料の `pr`（版上げ）か `pulls` の先頭（Issue）の URL（#6399）。
+        PR を作らないリリースは、版上げが必須のチェックの通ったコミットを固定してから承認を求め、承認の後にも確かめ直すので、いつも問える（#7133）。"""
+        if window.pinned_commit(material) is not None:
+            return None
         shown, hub = material.get("head"), self._hub(main)
         pull = self._approval_pull(hub, material)
         if pull is None or shown is None:

@@ -8,6 +8,7 @@
 まだ問うていないもの（`held`）は受けない。
 
 承認を問うのは、PR の今の先頭が材料の先頭と同じで、必須のチェックが通り、マージ先と衝突していないときだけである（`ask_issue`・`ask_release`）。
+版上げの PR を作らないリリースは、バージョンと固定したコミットを挙げて問う（#7133）。
 揃わない間は理由を `held` に残して知らせず、周ごとに読み直す（`recheck`）。PR の先頭が材料の先頭から進んだ Issue は、回答を付けずに `ndf run` を
 流し直し、承認の工程に新しい先頭の材料を作らせる。同じ先頭で流し直すのは 1 回だけにする（`_remake`。#6590）。
 
@@ -83,7 +84,13 @@ def ask_release(world: World, main: str, level: str, got: Mapping[str, Any]) -> 
     """承認を待つ版上げの項目の値（`got` は `ndf run --release` の結果）。"""
     material = got["approval"]
     held = _unready(world, main, material)
-    if held:
+    commit = window.pinned_commit(material)
+    if commit is not None:
+        question = (
+            f"コミット {commit} をバージョン {material['version']} として本番へ出すか（何を承認するかと材料は approval）。"
+            f"{how_to_answer(RELEASE, material['head'])}"
+        )
+    elif held:
         question = f"版上げの PR {material['pr']} の承認はまだ問わない（{held}）。揃えば問う"
     else:
         question = (
