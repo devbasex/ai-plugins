@@ -18,7 +18,7 @@ from ndf.adapters import git_index
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.secret_lines import redact
-from ndf.core import json_pointer, places, uv_share
+from ndf.core import json_pointer, places, pull_setting, uv_share
 from ndf.domains.run import (
     branches,
     children,
@@ -268,7 +268,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             job.outside.update_pr(data["pr"], title, body)
             return
         job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
-    number = job.outside.create_pr(data["branch"], data["base"], title, body)
+    number = job.outside.create_pr(data["branch"], data["base"], title, body, pull_setting.assignees(lambda: destination.project(job)))
     _mark_pull(job, number)  # 記録より先に付ける（間で落ちても、流し直しが同じ PR に付け直す）
     job.save(pr=number)
     if gate.approval_asked(job):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
@@ -277,7 +277,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _mark_pull(job: Job, pr: int, verify: bool = False) -> None:
-    """出した PR に、設定の担当者とラベルを付ける（`pull_marks`。#7045）。"""
+    """出した PR に、設定のラベルを付ける（`pull_marks`。#7045）。担当者は PR を作るときに付く（#7114）。"""
     pull_marks.put_on(job.outside.pull_reader, pr, lambda: destination.project(job), job.data.get("change_kind"), job.say, verify)
 
 
@@ -410,7 +410,11 @@ def verify(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         if "pr" not in row:
             row.update(_pick_onto(job, name, bool(target.get("include_base"))))
             row["pr"] = job.outside.create_pr(
-                row["branch"], name, _harmless(job, f"{job.data['title']}（{name}）"), _verify_body(job, name)
+                row["branch"],
+                name,
+                _harmless(job, f"{job.data['title']}（{name}）"),
+                _verify_body(job, name),
+                pull_setting.assignees(lambda: destination.project(job), verify=True),
             )
             _mark_pull(job, row["pr"], verify=True)
             job.save(verify=done)

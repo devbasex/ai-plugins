@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters import github, publish
+from ndf.adapters import github, github_create, publish
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import GitError
 from ndf.contracts import limits, result
-from ndf.core import places
+from ndf.core import places, pull_setting
 from ndf.core.converge import participants
 from ndf.domains.run import destination
 from ndf.domains.run.ai import Failed, Launch, call_ai
@@ -166,7 +166,9 @@ def create_pr(main: Path, branch: str, base: str, title: str, body: str) -> int:
     """`branch` から `base` への PR を作り、番号を返す。本文はコメントと同じ検査を通す。"""
     writer = publish.Publisher(remote_hub(main))
     (safe_title, safe_body), _ = writer.guarded(title, body)
-    return writer.hub.create_pull(branch, base, safe_title, safe_body)
+    assignees = pull_setting.assignees(lambda: destination.project_at(main, f"{Git(main).remote()}/{base}"))
+    made = github_create.create_pull(writer.hub, branch, base, safe_title, safe_body, assignees)
+    return int(made["number"])
 
 
 def emit(tool: str, body: Callable[[], dict[str, Any]]) -> int:

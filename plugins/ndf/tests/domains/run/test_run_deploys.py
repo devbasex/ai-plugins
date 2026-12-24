@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from strategy_fixture import section
 
+from ndf.adapters.github_create import Assignees
 from ndf.domains.run import deploys
 
 from .conftest import git
@@ -28,7 +29,7 @@ class DeployFake(Fake):
         self.conclusion = conclusion
         self.asked: list[tuple[str, str, str]] = []
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         self.calls.append("pr")
         self.bodies.append(body)
         return 70

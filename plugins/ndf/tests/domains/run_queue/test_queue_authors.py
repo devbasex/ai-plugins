@@ -74,7 +74,7 @@ class Hub(github.GitHub):
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
         if method == "POST":
-            return {"html_url": "https://github.com/o/r/issues/900"}
+            return {"number": 900, "html_url": "https://github.com/o/r/issues/900", "assignees": [{"login": "me"}]}
         if path == "/repos/o/r":
             return {"owner": {"login": "o", "type": "Organization"}}
         if path.startswith("/orgs/o/memberships/"):

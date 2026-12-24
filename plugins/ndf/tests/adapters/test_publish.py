@@ -270,8 +270,8 @@ def test_publisher_reads_visibilities_once_and_drops_private_refs_on_a_public_ta
     assert PRIVATE_REPO not in payload["title"] and PRIVATE_REPO not in payload["body"]
     assert payload["labels"] == ["bug"] and out.number == 9
     assert out.dropped["private_ref"] == 3
-    # 書き先の公開範囲で 1 回、本文の参照の公開範囲で 1 回
-    assert len(fake.queries) == 2
+    # 書き先の公開範囲で 1 回、本文の参照の公開範囲で 1 回（担当者にする本人の照会は数えない）
+    assert len([q for q in fake.queries if "visibility" in q]) == 2
 
 
 def test_publisher_treats_unreadable_repos_as_not_public() -> None:

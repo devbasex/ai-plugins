@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 import fake_redmine
 import pytest
+from ndf.adapters.github_create import Assignees
 from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.adapters.github import Pull
@@ -58,7 +59,7 @@ class RedmineFake(Fake):
         self.named: list[str] = []
         self.pushed: list[str] = []
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         self.calls.append("pr")
         self.pushed.append(branch)
         self.bodies.append(body)

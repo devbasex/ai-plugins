@@ -23,7 +23,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from ndf.adapters import run_log
+from ndf.adapters import github_create, run_log
 from ndf.adapters.github import GitHub, same_repo
 from ndf.adapters.github_pulls import PUBLIC, UNKNOWN
 
@@ -432,7 +432,7 @@ class Publisher:
         (safe_title, safe_body), dropped = self.guarded(title, body)
         if mark:
             safe_body = f"{safe_body.rstrip()}\n\n{mark}\n"
-        made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", {"title": safe_title, "body": safe_body, "labels": list(labels)})
+        made = github_create.create_issue(self.hub, safe_title, safe_body, labels)
         return Published(int(made["number"]), str(made["html_url"]), dropped)
 
     def comment(self, number: int, body: str) -> Published:

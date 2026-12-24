@@ -44,9 +44,10 @@ from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import github_create
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.publish import Publisher
-from ndf.core import branch_strategy, release_config
+from ndf.core import branch_strategy, pull_setting, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import (
     assembled_pulls,
@@ -319,9 +320,10 @@ def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
     return repo_git.rev_parse("HEAD")
 
 
-def _open_pr(hub: GitHub, branch: str, base: str, title: str) -> tuple[int, str]:
-    """本文を空にして PR を作る。本文は、作った PR の HEAD とマージ先の設定を読み直してから書く（`_published_facts`）。"""
-    made = hub.rest("POST", f"/repos/{hub.repo}/pulls", {"title": title, "head": branch, "base": base, "body": ""})
+def _open_pr(hub: GitHub, branch: str, merge: _Merge, title: str) -> tuple[int, str]:
+    """本文を空にして、マージ先 `merge` への PR を作る。担当者はマージ先の設定に従う（#7114）。本文は、作った PR の HEAD とマージ先の設定を読み直してから書く（`_published_facts`）。"""
+    assignees = pull_setting.assignees(lambda: json.loads(merge.file.text or "{}"))
+    made = github_create.create_pull(hub, branch, merge.base_ref, title, "", assignees)
     return int(made["number"]), str(made["html_url"])
 
 
@@ -866,7 +868,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
         publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
         run = _Run(hub, target, setting, merge, pulled, decl)
         branch, version, title, facts = _build(run, work, publisher, span, pins, repo_git)
-    number, url = _open_pr(hub, branch, target.pr_base, title)
+    number, url = _open_pr(hub, branch, merge, title)
     facts = _published_facts(hub, target, facts, number, repo_git)
     # 変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）
     publisher.edit_body(number, materials_decide.render(facts), steady=notes_decide.inner_spans)

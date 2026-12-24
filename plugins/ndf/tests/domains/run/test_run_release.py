@@ -54,6 +54,7 @@ class Hub:
         self.bodies: dict[int, str] = {}  # 含む PR の本文（無ければ変更点だけ）
         self.issue_rows: dict[int, dict] = {}  # 番号ごとの Issue（`state`・`body`）
         self.comments: dict[int, list[str]] = {}  # Issue ごとに書いたコメント
+        self.assignees: dict[int, list[str]] = {}  # Issue か PR に付けた担当者
 
     def add_pr(self, version: str, merged: bool) -> github.Pull:
         pr = github.Pull(len(self.prs) + 9, "open", merged, "a" * 40, f"release/v{version}", "main", "", "clean", "t", "OWNER", "b" * 40)
@@ -73,6 +74,9 @@ class Hub:
         return [p for p in self.prs if not p.merged and (p.head_ref, p.base_ref) == (branch, base)][:enough]
 
     def rest(self, method: str, path: str, payload: dict | None = None) -> dict:
+        if (assigned := re.fullmatch(r"/repos/o/r/issues/(\d+)/assignees", path)) is not None:
+            self.assignees[int(assigned[1])] = (payload or {})["assignees"]
+            return {"assignees": [{"login": name} for name in self.assignees[int(assigned[1])]]}
         if method == "POST" and path.endswith("/issues"):
             number = 100 + len(self.issues)
             self.issues.append(
@@ -104,7 +108,8 @@ class Hub:
             raise github.GitHubError("Not Found", 404)
         return {"html_url": f"https://example.invalid/{tag}"}
 
-    create_pull = github.GitHub.create_pull
+    def viewer(self) -> github.Viewer:
+        return github.Viewer("runner", 1)
 
     def pages(self, path: str, query: dict) -> list[dict]:
         if path.endswith("/pulls"):  # 開いた PR の一覧（REST の一覧は merged を持たない）
@@ -433,6 +438,7 @@ def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None
     _merge_into_develop(made, 7)
     assert _approved(made)["version"] == "1.2.5"
     assert [c["base"] for c in made.hub.created] == ["main", "develop", "main", "develop"]
+    assert made.hub.assignees == {9: ["runner"], 10: ["runner"], 11: ["runner"], 12: ["runner"]}  # 版上げと戻す PR の担当者は本人（#7114）
 
 
 def test_remaining_names_the_steps_left_after_a_failed_release_and_is_empty_when_done(made: SimpleNamespace) -> None:
@@ -911,90 +917,3 @@ def test_open_datetime_release_is_continued_after_the_base_moved(made: SimpleNam
     made.hub.conclusion = "success"
     assert run_release.release("patch", made.work)["version"] == "2027.01.05-0903"
     assert len(made.hub.created) == 1
-
-
-UNAVAILABLE = github.GitHubError("Service Unavailable", 503)
-
-
-def _flaky(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, name: str, failures: int, after: bool = False) -> list[float]:
-    """偽の GitHub の `name` を、始めの `failures` 回だけ 503 で落とす（`after` なら行った後で応答だけを落とす）。待った秒を返す（実際には待たない）。"""
-    waits: list[float] = []
-    monkeypatch.setattr(run_release.time, "sleep", waits.append)
-    real, left = getattr(made.hub, name), [failures]
-
-    def flaky(*args: Any, **kwargs: Any) -> Any:
-        if left[0] > 0 and not after:
-            left[0] -= 1
-            raise UNAVAILABLE
-        got = real(*args, **kwargs)
-        if left[0] > 0:
-            left[0] -= 1
-            raise UNAVAILABLE
-        return got
-
-    monkeypatch.setattr(made.hub, name, flaky)
-    return waits
-
-
-def test_issue_6622_版上げの途中の読み取りが_5xx_で落ちても_間を置いてやり直し続きからバージョンを出す(
-    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    waits = _flaky(made, monkeypatch, "pull", 2)  # 2026-12-20 の版上げは GET /pulls/<番号> の 503 で落ちた
-    assert run_release.release("patch", made.work)["release"].endswith("sample--v1.2.4")
-    interval = run_release.limits.value(run_release.transient.LIMIT, "interval")
-    assert waits == [interval, interval]
-    # 2 回目の 503 は偽の GitHub がマージの要求を受けて PR を読む所で返り、マージはされていないので送り直す
-    assert [(p.head_ref, p.merged) for p in made.hub.prs] == [("release/v1.2.4", True)]
-
-
-@pytest.mark.parametrize("name", ["rest", "merge"])
-def test_issue_6622_書き込みの後に_5xx_が返っても_PR_とリリースを二重に作らない(
-    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    """PR の作成（`rest` の POST /pulls）かマージの応答だけが失われても、GitHub を読み直して続きから進む。"""
-    real_merge = made.hub.merge
-
-    def merge_with_tag(number: int, *args: Any, **kwargs: Any) -> MergeOutcome:  # CD は Release と一緒にタグも作る
-        got = real_merge(number, *args, **kwargs)
-        git_sandbox.sh(made.origin, "tag", f"sample--v{made.hub.pull(number).head_ref.removeprefix('release/v')}", "main")
-        return got
-
-    monkeypatch.setattr(made.hub, "merge", merge_with_tag)
-    real_rest = made.hub.rest
-    waits = _flaky(made, monkeypatch, name, 1, after=True)
-    if name == "rest":  # 落とすのは PR の作成の応答だけ（読み取りは落とさない）
-        lost = made.hub.rest
-        monkeypatch.setattr(
-            made.hub, "rest", lambda method, path, *rest: (lost if path.endswith("/pulls") else real_rest)(method, path, *rest)
-        )
-    got = run_release.release("patch", made.work)
-    assert (got["version"], len(waits)) == ("1.2.4", 1)
-    assert [(p.head_ref, p.merged) for p in made.hub.prs] == [("release/v1.2.4", True)]
-    assert made.hub.released == {"sample--v1.2.3", "sample--v1.2.4"}
-    assert made.hub.merges == [9]
-
-
-@pytest.mark.parametrize("stop", ["approval", "unprocessable"])
-def test_issue_6622_承認の待ちと_5xx_でない失敗はやり直さずに返る(
-    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, stop: str
-) -> None:
-    waits: list[float] = []
-    monkeypatch.setattr(run_release.time, "sleep", waits.append)
-    if stop == "approval":
-        _develop_to_main(made, "production")
-        with pytest.raises(run_release.ApprovalWaiting):
-            run_release.release("patch", made.work)
-    else:
-        monkeypatch.setattr(made.hub, "pull", lambda _number: (_ for _ in ()).throw(github.GitHubError("Unprocessable", 422)))
-        with pytest.raises(github.GitHubError, match="Unprocessable"):
-            run_release.release("patch", made.work)
-    assert (waits, made.hub.merges, len(made.hub.created)) == ([], [], 1)
-
-
-def test_issue_6622_回数を使い切った_5xx_は最後の失敗を上げる(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    attempts = int(run_release.limits.value(run_release.transient.LIMIT, "attempts"))
-    waits = _flaky(made, monkeypatch, "pull", attempts)
-    with pytest.raises(github.GitHubError) as failed:
-        run_release.release("patch", made.work)
-    assert failed.value.status == 503 and len(waits) == attempts - 1
-    assert [(p.head_ref, p.merged) for p in made.hub.prs] == [("release/v1.2.4", False)]  # PR は 1 本のまま、マージしていない

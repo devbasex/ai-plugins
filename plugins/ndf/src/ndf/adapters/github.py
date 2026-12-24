@@ -547,10 +547,6 @@ class GitHub:
         """Issue を閉じる（閉じていても失敗しない）。"""
         self.rest("PATCH", f"/repos/{self.repo}/issues/{int(number)}", {"state": "closed"})
 
-    def create_pull(self, head: str, base: str, title: str, body: str) -> int:
-        """PR を作り、番号を返す。"""
-        return int(self.rest("POST", f"/repos/{self.repo}/pulls", {"head": head, "base": base, "title": title, "body": body})["number"])
-
     def close_pull(self, number: int) -> None:
         """PR `number` をマージせずに閉じる（閉じていても失敗しない）。"""
         self.rest("PATCH", f"/repos/{self.repo}/pulls/{int(number)}", {"state": "closed"})

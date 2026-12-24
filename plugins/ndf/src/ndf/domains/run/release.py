@@ -56,11 +56,11 @@ from typing import Any, NoReturn, Optional, TypeVar
 
 import tenacity
 
-from ndf.adapters import ci, git, github, github_merge
+from ndf.adapters import ci, git, github, github_create, github_merge
 from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
-from ndf.core import branch_strategy, places
+from ndf.core import branch_strategy, places, pull_setting
 from ndf.core.settings import SettingsError, is_sub_repository
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
@@ -583,8 +583,8 @@ def _open_bump_pull(run: _Run, version: str, numbers: list[int], measured: str) 
         _remove_place(run, path)
         run.git.attempt("branch", "-D", branch)
     body = f"{title}\n\n" + "\n\n".join([*(n.block for n in notes), *(r for r in reports if r), *([measured] if measured else [])])
-    number = run.hub.create_pull(branch, run.target, title, body)
     settings = partial(destination.project_at, run.git.workdir(), f"{run.remote}/{run.target}")
+    number = int(github_create.create_pull(run.hub, branch, run.target, title, body, pull_setting.assignees(settings))["number"])
     pull_marks.put_on(lambda: run.hub, number, settings, pull_marks.OTHER, lambda text: print(text, file=sys.stderr, flush=True))
     return run.hub.pull(number)
 
@@ -830,8 +830,10 @@ def _sync_pull(run: _Run, base: str) -> github.Pull:
     if found:
         return found[0]
     title = included_decide.SYNC_TITLE.format(production=run.target, base=base)
+    settings = partial(destination.project_at, run.git.workdir(), f"{run.remote}/{base}")
     try:
-        return run.hub.pull(run.hub.create_pull(run.target, base, title, ""))
+        made = github_create.create_pull(run.hub, run.target, base, title, "", pull_setting.assignees(settings))
+        return run.hub.pull(int(made["number"]))
     except github.GitHubError as exc:
         found = run.hub.open_pulls_of_head(run.target, 1, base) if exc.status == HTTPStatus.UNPROCESSABLE_ENTITY else []
         if not found:

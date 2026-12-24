@@ -102,6 +102,7 @@ def test_assemble_builds_branch_and_pull_with_materials(tmp_path: Path) -> None:
     assert json.loads(shown)["version"] == "1.2.4"
     create = next(p for m, path, p in hub.requests if (m, path) == ("POST", "/repos/o/r/pulls"))
     assert (create["head"], create["base"]) == ("release/v1.2.4", "main")
+    assert ("POST", "/repos/o/r/issues/9/assignees", {"assignees": [hub.viewer().login]}) in hub.requests  # 担当者は本人（#7114）
     body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
     assert "- #5 直した（CI 2/2（スキップ 1））" in body and f"`{built.facts.head}`" in body
     (block,) = notes_decide.blocks(body)

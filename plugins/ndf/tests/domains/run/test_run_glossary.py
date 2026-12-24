@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from ndf.adapters.github_create import Assignees
 from ndf.domains.records import glossary
 from ndf.domains.run import flow, steps, terms
 from ndf.domains.run.outside import Answer
@@ -44,7 +45,7 @@ def test_用語集の使い方を指示に載せ_AI_が足した語から文書�
         source.write_text(json.dumps(g, ensure_ascii=False), encoding="utf-8")
         return Fake.ask(outside, prompt, worktree, step, env)
 
-    def create_pr(branch: str, base: str, title: str, body: str) -> int:  # PR を出す時点の作業場所を確かめる
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:  # PR を出す時点の作業場所を確かめる
         worktree = Path(job.data["worktree"])
         shown["stale"] = glossary.render(worktree, check=True)
         shown["words"] = git(worktree, "show", "HEAD:docs/words/c.md")

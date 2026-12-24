@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
 import pytest
+from ndf.adapters.github_create import Assignees
 from ndf.adapters.github import Pull
 from ndf.adapters.secret_lines import redact
 from ndf.domains.run import flow, steps
@@ -127,7 +128,7 @@ class Fake(Outside):
         self.dropped.append((worktree, worktree.exists()))
         return []
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         self.calls.append("pr")
         self.bases.append(base)
         self.bodies.append(body)
@@ -673,7 +674,7 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
             (worktree / "docs/app/detail/one.md").write_text("直した\n")
         return Fake.ask(outside, prompt, worktree, step)
 
-    def create_pr(branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         bodies.append(body)
         return 70
 
@@ -706,7 +707,7 @@ def test_文書を_2000_件以上変えても_PR_を作れ_Docs_の行はディ�
                 (worktree / f"docs/app/detail/page-with-a-long-name-{i:05d}.md").write_text("書いた\n")
         return Fake.ask(outside, prompt, worktree, step)
 
-    def create_pr(branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         if len(body) > 65_536:
             raise Failed("422 body is too long (maximum is 65536 characters)")
         bodies.append(body)
@@ -735,7 +736,7 @@ def test_PR_の本文と題とコミットは_その_Issue_のほかを閉じず
     def ask(prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         return Fake.ask(outside, prompt, worktree, step)._replace(title="題 [ci skip] closes #5778")
 
-    def create_pr(branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         shown.update(title=title, body=body, log=git(Path(job.data["worktree"]), "log", "--format=%B", "origin/main..HEAD"))
         return 70
 
@@ -755,8 +756,8 @@ def test_上限を超える本文は長いセクションから縮め_Issue_と�
     outside.unmet = ("Issue に表を残す",)
     bodies: list[str] = []
 
-    def create_pr(branch: str, base: str, title: str, body: str) -> int:  # 要約ごと縮むので、要約を丸ごと求める確かめを外す
-        bodies.append(body)
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
+        bodies.append(body)  # 要約ごと縮むので、要約を丸ごと求める確かめを外す
         return 70
 
     outside.create_pr = create_pr  # type: ignore[method-assign]
@@ -846,7 +847,7 @@ def test_下書きを_AI_に渡して一式へ写させ_同じ_PR_で消す(repo
     job = flow.Job.open(7, folder, repo, outside)
     shown: dict[str, str] = {}
 
-    def create_pr(branch: str, base: str, title: str, body: str) -> int:  # PR を出す時点のコミットの中身を残す
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:  # PR を出す時点のコミットの中身を残す
         worktree = Path(job.data["worktree"])
         shown["tracked"] = git(worktree, "ls-tree", "-r", "--name-only", "HEAD")
         shown["glossary"] = git(worktree, "show", "HEAD:glossary.json")

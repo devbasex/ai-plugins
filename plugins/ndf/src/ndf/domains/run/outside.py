@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
-from ndf.adapters import ci, github, github_merge
+from ndf.adapters import ci, github, github_create, github_merge
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
@@ -303,11 +303,11 @@ class Outside:
         """Issue の本文の末尾にセクションを足す。"""
         self.tracker().append(number, section)
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
-        """PR の番号。ブランチの開いた PR があれば、作らずにその番号を返す。"""
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: github_create.Assignees) -> int:
+        """PR の番号。ブランチの開いた PR があれば、作らずに（担当者も変えずに）その番号を返す。"""
         hub = self._hub()
         found = hub.open_pulls_of_head(branch, 1)
-        return found[0].number if found else hub.create_pull(branch, base, title, body)
+        return found[0].number if found else int(github_create.create_pull(hub, branch, base, title, body, assignees)["number"])
 
     def pull_open(self, pr: int) -> bool:
         """PR が開いているか（マージ済みか閉じていれば偽。#6291）。"""
