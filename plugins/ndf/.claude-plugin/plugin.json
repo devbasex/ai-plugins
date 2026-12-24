@@ -1,7 +1,7 @@
 {
   "name": "ndf",
-  "version": "12.8.0",
-  "description": "Claude Code plugin (v12.8.0): 8 specialized agents and 43 focused NDF skills for PR/review workflows, cross-review, Docker container access, statusline, external AI delegation (Codex/agy), and optional Slack notifications.",
+  "version": "12.9.0",
+  "description": "Claude Code plugin (v12.9.0): 8 specialized agents and 43 focused NDF skills for PR/review workflows, cross-review, Docker container access, statusline, external AI delegation (Codex/agy), and optional Slack notifications.",
   "author": {
     "name": "takemi-ohama",
     "url": "https://github.com/takemi-ohama"
