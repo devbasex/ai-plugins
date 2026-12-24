@@ -133,7 +133,7 @@ def parse_doc(path: str, raw: bytes, *, commit: Optional[str], repo: str) -> Doc
     if issue not in named:
         reason = (
             f"{path} の最初の ## より前に「元の Issue: https://github.com/{repo}/issues/{issue}」の行が無い"
-            f"（Redmine のチケットなら「元の Issue: {tracker.github_ref(issue)}」）"
+            f"（Redmine のチケットなら「元の Issue: {tracker.ticket_ref(issue)}」）"
         )
         raise RequirementsError("check_failed", reason, [{"kind": "origin_issue", "name": f"#{issue}", "reason": reason}])
     others = sorted(named - {issue})

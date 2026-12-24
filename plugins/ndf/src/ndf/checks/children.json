@@ -71,7 +71,7 @@
     "RN1": {"issue": 5741, "packages": ["ndf.domains.run"], "needs": ["X0", "X1", "D1", "AD1", "B1", "M2", "M8", "S1e", "RN3"], "order": 9, "lane": "l5741", "closed": false},
     "RN2": {"issue": 5880, "packages": ["ndf.domains.queue"], "needs": ["X0", "D1", "AD1", "B1", "M2", "S1e", "RN1", "RN3"], "order": 10, "lane": "l5880", "closed": false},
     "SF1": {"issue": 6737, "packages": ["ndf.domains.safety"], "needs": ["X0", "D1", "PL1"], "order": 6, "lane": "l6737", "closed": false},
-    "RN3": {"issue": 5995, "packages": ["ndf.domains.ask"], "needs": ["X0", "D1", "AD1", "AD3", "C2", "M3a", "PL1"], "order": 6, "lane": "l5995", "closed": false}
+    "RN3": {"issue": 5995, "packages": ["ndf.domains.ask"], "needs": ["X0", "D1", "AD1", "AD3", "C2", "C3", "M3a", "PL1"], "order": 6, "lane": "l5995", "closed": false}
   },
   "tables": {
     "contracts/causes/": ["D1", "D1+"],

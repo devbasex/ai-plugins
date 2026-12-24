@@ -136,7 +136,7 @@ def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, st
     found = summary_of(issues, version)
     if found is not None:
         return int(found["number"])
-    refs = {pr: referenced_numbers(body, issues.ref) for pr, body in pulls.items()}
+    refs = {pr: referenced_numbers(body, issues.referenced) for pr, body in pulls.items()}
     wanted = sorted({n for found_ in refs.values() for n in found_})
     origins = origins_of(refs, issues.rows_of(wanted))
     if not origins:

@@ -23,7 +23,7 @@ from ndf.adapters.github import Authored, GitHub, Pull, text_of
 from ndf.adapters.github_pulls import PULL_FIELDS, closing_keyword_issues
 from ndf.adapters.publish import Publisher
 from ndf.core import run_trailer_decide
-from ndf.core import issue_sections
+from ndf.core import issue_sections, tracker
 from ndf.core.requirements_decide import Doc, needs_requirements
 from ndf.domains.release import record_decide
 from ndf.domains.release.acceptance_record_decide import (
@@ -44,12 +44,12 @@ MERGED_FIELDS = f"{PULL_FIELDS} mergedAt mergeCommit {{ oid parents(first: 1) {{
 
 
 def _refs(prefix: str) -> re.Pattern[str]:
-    """本文の `Refs {prefix}#<番号>` の行（`progress.issue_values.requirements_refs` と `pr` のテンプレートが書く形）。"""
-    return re.compile(rf"^Refs((?:\s+{re.escape(prefix)}#[1-9][0-9]*)+)\s*$", re.MULTILINE)
+    """本文の `Refs` の行。番号の形は `tracker.ref_forms`（`progress.issue_values.requirements_refs` と `pr` のテンプレートが書く形）。"""
+    return re.compile(rf"^Refs((?:\s+{tracker.ref_forms(prefix)}[1-9][0-9]*)+)\s*$", re.MULTILINE)
 
 
 def _ref_number(prefix: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<!\S){re.escape(prefix)}#([1-9][0-9]*)")
+    return re.compile(rf"(?<!\S){tracker.ref_forms(prefix)}([1-9][0-9]*)")
 
 
 # 対応の記録を足せないときの案内（Issue の管理先が Redmine で、redmine-cli を使えないプロセス）
@@ -73,7 +73,7 @@ class _Facts(NamedTuple):
 
 
 def referenced_issues(body: str, repo: str, prefix: str = "") -> tuple[int, ...]:
-    """「通した工程」の行が無い PR の Issue: 本文の `Refs {prefix}#<番号>` の行と closing keywords の番号（小さい順・重複なし）。
+    """「通した工程」の行が無い PR の Issue: 本文の `Refs` の行（番号の形は `tracker.ref_forms`）と closing keywords の番号（小さい順・重複なし）。
 
     `prefix` が空でなければ（`redmine`）`Refs` の行だけを読み、GitHub の closing keywords の番号は拾わない（#5418）。"""
     number = _ref_number(prefix)
@@ -136,7 +136,7 @@ ReadBodies = Callable[[Sequence[int]], Mapping[int, Optional[str]]]
 class IssueSource(NamedTuple):
     """対応の記録を作るときの Issue の読み先（#5418）。呼び出し側が管理先で選ぶ（`github_issues`・`acceptance_ensure.issue_source_of`）。
 
-    `read` は本文の読み取り、`prefix` は参照の接頭辞（`tracker.ref_prefix`）、`defer` は対応の記録を後回しにするか
+    `read` は本文の読み取り、`prefix` は参照の種類（`tracker.ref_prefix`）、`defer` は対応の記録を後回しにするか
     （本文を読むキーを持たない CD。`acceptance_ensure.defers_acceptance`）。"""
 
     read: ReadBodies
@@ -159,7 +159,7 @@ def build_map(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], c
 
     含めた PR と `確認の表` の Issue の本文を各 1 回のまとめた読み取りで読む。信用しない書き手の PR の本文からは
     「通した工程」の行を読まない。マージしていない PR があれば `AcceptanceError`。`source` は Issue の本文の読み先と参照の接頭辞
-    （`redmine` なら `redmine#<番号>` の形だけを読む。#5418）。"""
+    （`redmine` なら `#R<番号>`・`redmine#<番号>` の形だけを読む。#5418）。"""
     if not commit:
         raise AcceptanceError(f"値 {rec.version} の本番へ入れたコミットが読めない。対応の記録を作れない")
     facts = _pull_facts(hub, rec.included, release, commit)

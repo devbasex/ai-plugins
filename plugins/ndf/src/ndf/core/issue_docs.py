@@ -131,14 +131,14 @@ def chosen_path(new: str, legacy: str, present: Container[str]) -> tuple[Optiona
     return (legacy, None) if legacy in present else (None, None)
 
 
-# Redmine のチケットの「元の Issue」の行（#5418）: `redmine#<N>`（設定に `url` があれば後ろに `<url>/issues/<N>`）と、
+# Redmine のチケットの「元の Issue」の行（#5418）: `#R<N>` か前の形の `redmine#<N>`（設定に `url` があれば後ろに `<url>/issues/<N>`）と、
 # GitHub でない `<url>/issues/<N>` だけの行
-_TICKET_ORIGIN = re.compile(rf"元の Issue: {tracker.REDMINE}#(\d+)(?:\s+https://\S+/issues/(\d+))?\s*")
+_TICKET_ORIGIN = re.compile(rf"元の Issue: {tracker.TICKET_MARK_FORMS}(\d+)(?:\s+https://\S+/issues/(\d+))?\s*")
 _TICKET_URL_ORIGIN = re.compile(r"元の Issue: https://(?!github\.com/)\S+/issues/(\d+)\s*")
 
 
 def _origin_number(line: str, github: re.Pattern[str]) -> Optional[int]:
-    """「元の Issue」の 1 行が指す番号。読めない形か、`redmine#<N>` と URL の番号が食い違えば None。"""
+    """「元の Issue」の 1 行が指す番号。読めない形か、`#R<N>` と URL の番号が食い違えば None。"""
     m = github.fullmatch(line) or _TICKET_URL_ORIGIN.fullmatch(line)
     if m:
         return int(m.group(1))
@@ -151,7 +151,7 @@ def _origin_number(line: str, github: re.Pattern[str]) -> Optional[int]:
 def origin_issues(text: str, repo: str) -> frozenset[int]:
     """最初の `##` より前の「元の Issue」の行が指す番号の集合。
 
-    読む形は `元の Issue: https://github.com/<repo>/issues/<N>` と、Redmine のチケットの `元の Issue: redmine#<N>`
+    読む形は `元の Issue: https://github.com/<repo>/issues/<N>` と、Redmine のチケットの `元の Issue: #R<N>`
     （後ろに `<url>/issues/<N>` を足した形を含む）・`元の Issue: <url>/issues/<N>`（GitHub でない URL）である（#5418）。
     `repo` の大文字と小文字の違いは同じものとして扱う。コードブロックの中の行は読まない。
     """

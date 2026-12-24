@@ -4,7 +4,7 @@
 `ndf supervisor` はラベルの付いた Issue の条件を読み、揃うまで流さず、揃ったらラベルを外して流す（`queue.start_waits`）。
 人もこの形で書き、ラベルを付ければ同じに扱われる。条件は 1 行に 1 つで、全部が揃ったら着手できる:
 
-- `after: owner/repo#番号`（`#番号` なら同じリポジトリ。Issue の URL も可）: 名指しした Issue が閉じた。種類の名前を `closed` にしないのは、
+- `after: owner/repo#番号`（`#番号` なら同じリポジトリ。Redmine のチケットは `#R番号`・`redmine#番号`・`R#番号` も同じ。Issue の URL も可）: 名指しした Issue が閉じた。種類の名前を `closed` にしないのは、
   GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
 - `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、本文の `## 進行` を書いた。`ndf run` が残す行は、
@@ -25,7 +25,7 @@ import re
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any, Optional, Protocol
 
-from ndf.core import issue_body
+from ndf.core import issue_body, tracker
 from ndf.core.issue_body import section_text
 from ndf.domains.run import design_gate, human_guide
 
@@ -52,7 +52,7 @@ _KIND = re.compile(rf"^({AFTER}|{COUNT}|{HUMAN}|{DECIDE}|{CHECK}):\s*(.*)$")
 _ENV = re.compile(r"^([\w.-]+):\s*(\S.*)$")
 # 同じ趣旨の行を見分けるときに除く文字（空白と句読点）
 _NOISE = re.compile(r"[\s、。，．,.・:：;；!！?？「」『』（）()]+")
-_ISSUE = r"(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)"
+_ISSUE = rf"(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|{tracker.TICKET_MARK_FORMS}|#)(\d+)"
 _REF = re.compile(rf"^{_ISSUE}$")
 # `after:` の行の頭の Issue（後ろに文が続いてもよい。#6670）
 _AFTER_HEAD = re.compile(rf"^{AFTER}:\s*{_ISSUE}(?!\d)")

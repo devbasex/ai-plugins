@@ -34,8 +34,8 @@ TICKET_7 = "## 受け入れ条件の確認\n\n" + _table(
 TICKET_9 = "## 受け入れ条件の確認\n\n" + _table("issues/9/requirements.md", f"| 1 | リリース後 | — | `{CR3}` |")
 TRAILER = f"""## 通した工程
 
-対象の Issue: redmine#7 redmine#9
-確認の表: redmine#7 issues/7/requirements.md
+対象の Issue: #R7 redmine#9
+確認の表: #R7 issues/7/requirements.md
 確認の表: redmine#9 issues/9/requirements.md
 実行: {RUN}
 モード: standard
@@ -55,7 +55,7 @@ def _hub(**more: Any) -> FakeHub:
     released = pull(RELEASE, head="r" * 40, base="main", ref=f"release/v{VERSION}", merged=True)._replace(merge_sha=MERGE)
     nodes = {
         11: merged_node(11, TRAILER),
-        12: merged_node(12, "直した\n\nRefs redmine#8\n"),
+        12: merged_node(12, "直した\n\nRefs #R8\n"),
         7: {"body": "別の Issue"},
         9: {"body": "別の Issue"},
     }
@@ -260,5 +260,5 @@ def test_an_unknown_commit_stops_and_asks_for_it(world) -> None:
 # --- 読む側のコマンド（`ndf records`。リリース記録だけがある #11） ---
 
 
-REQUIREMENTS = "元の Issue: redmine#7\n\n## 受け入れ条件\n\n- [ ] 1 つ目\n"
+REQUIREMENTS = "元の Issue: #R7\n\n## 受け入れ条件\n\n- [ ] 1 つ目\n"
 SHOW = ("requirements", "show", "--issue", "7", "--release", "11", "--version", VERSION)

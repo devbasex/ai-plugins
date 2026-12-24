@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import notify as slack
+from ndf.core import tracker
 from ndf.domains.ask import window
 
 SRC = Path(window.__file__).resolve().parents[2]
@@ -112,3 +113,11 @@ def test_工程と計画と_ndf_ask_は口を通してだけ人に触れる(patt
     allowed = {"domains/ask/window.py", "domains/ask/window_kind.py", "adapters/notify.py"}
     allowed |= keepers if "publish_question" in pattern else set()
     assert _uses(pattern) - allowed == set()
+
+
+def test_Redmine_のチケットの承認はチケットの番号で質問し_GitHub_の_Issue_でなくチケットへリンクする() -> None:
+    ticket = tracker.TicketLink("#R12", "https://redmine.example.test/issues/12")
+    asked = window.of({}).ask(window.Gate(12, SUB_APPROVAL, "ndf run 12", ticket=ticket))
+    assert "#R12" in asked.metrics["ask_user_question"]["questions"][0]["question"]
+    assert any("#R12" in line and str(ticket.url) in line for line in asked.metrics["link_lines"])
+    assert "PR #70: https://github.com/o/sub/pull/70" in asked.metrics["link_lines"]

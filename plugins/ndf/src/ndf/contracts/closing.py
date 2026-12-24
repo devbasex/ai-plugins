@@ -18,6 +18,9 @@ CLOSING = re.compile(
     re.IGNORECASE,
 )
 
+# Redmine のチケットの番号の前に置く記号。`#` の後が数字でないので、GitHub は参照（closing keywords の指し先も）と読まない（#7145）
+TICKET_MARK = "#R"
+
 
 def defuse(text: str, kept: Callable[[str], bool] = lambda ref: False) -> str:
     """closing keywords の語を外して参照だけを残す（`Fixes #12` → `#12`）。指し先 `kept(ref)` が真の組は残す。

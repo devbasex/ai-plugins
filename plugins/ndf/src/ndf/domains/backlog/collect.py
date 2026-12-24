@@ -26,8 +26,8 @@ from ndf.adapters.git import Git, GitError
 from ndf.domains.backlog import estimates_decide, model
 from ndf.domains.backlog import selection_decide as sel
 
-_ISSUE_REF = re.compile(r"#(\d+)\b")
-_PARENT_REF = re.compile(r"親[^\n#]{0,20}#(\d+)\b")
+_ISSUE_REF = re.compile(r"#R?(\d+)\b")
+_PARENT_REF = re.compile(r"親[^\n#]{0,20}#R?(\d+)\b")
 # 本文の言及として数えるパスの最短の長さ（短い名前は無関係の語に当たる）
 MIN_PATH = 6
 # 消えた識別子として拾う語の形と最短の長さ。記号か小文字→大文字の切れ目を含まない語は、ありふれた単語と区別できない

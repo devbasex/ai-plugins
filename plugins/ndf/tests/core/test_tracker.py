@@ -141,7 +141,9 @@ def cfg(tmp_path: Path) -> tracker.RedmineConfig:
 @pytest.mark.parametrize(
     "text",
     [
+        "#R123",
         "redmine#123",
+        "R#123",
         "#123",
         "123",
         "https://redmine.example.com/redmine/issues/123",
@@ -150,7 +152,7 @@ def cfg(tmp_path: Path) -> tracker.RedmineConfig:
         "https://redmine.example.com/redmine/issues/123.json",
     ],
 )
-def test_parse_ref_accepts_four_forms(cfg: tracker.RedmineConfig, text: str) -> None:
+def test_parse_ref_accepts_every_form(cfg: tracker.RedmineConfig, text: str) -> None:
     assert tracker.parse_ref(text, cfg) == 123
 
 
@@ -226,3 +228,30 @@ def test_is_work_branch_does_not_raise_on_a_broken_redmine_setting(tmp_path: Pat
     main = _main(tmp_path, {"issues": {"primary": "redmine"}})
     assert tracker.is_work_branch("sprint/x", main) is True
     assert tracker.is_work_branch("feature/1-x", main) is False
+
+
+@pytest.mark.parametrize("text", ["12", "#12", "#R12", "redmine#12", "R#12"])
+def test_issue_number_reads_every_form(text: str) -> None:
+    assert tracker.issue_number(text) == 12
+
+
+@pytest.mark.parametrize("text", ["", "R12", "#r12", "o/r#12", "#R12a"])
+def test_issue_number_rejects_other_forms(text: str) -> None:
+    with pytest.raises(ValueError, match="Issue の番号として読めない"):
+        tracker.issue_number(text)
+
+
+def test_the_written_number_follows_the_tracker(tmp_path: Path) -> None:
+    main = _main(tmp_path, CFG)
+    assert tracker.shown_ref(main, 12) == "#R12"
+    assert tracker.ticket_link(main, 12, ENV) == ("#R12", "https://redmine.example.com/redmine/issues/12")
+    main = _main(tmp_path, {"issues": {"primary": "redmine"}})  # 壊れた設定でも名前は出し、リンクだけを省く
+    assert tracker.ticket_link(main, 12, ENV) == ("#R12", None)
+    main = _main(tmp_path, {"issues": {"primary": "github"}})
+    assert (tracker.shown_ref(main, 12), tracker.ticket_link(main, 12, ENV)) == ("#12", None)
+
+
+def test_the_writing_rule_is_given_only_on_redmine(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    assert "`#R番号`" in tracker.writing_rule(_main(tmp_path, CFG))
+    assert tracker.writing_rule(_main(tmp_path, {"issues": {"primary": "github"}})) == ""

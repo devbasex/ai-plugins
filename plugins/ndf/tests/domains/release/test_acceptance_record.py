@@ -421,7 +421,7 @@ def test_holder_acceptance_stops_on_an_edited_trusted_record() -> None:
 
 
 def test_referenced_issues_of_redmine_read_only_the_ticket_refs() -> None:
-    # #5418: `redmine` では `Refs redmine#<番号>` だけを拾い、GitHub の `Refs #<番号>` と closing keywords の番号は拾わない
-    body = "本文\n\nRefs redmine#123 redmine#7\nRefs #9\nCloses #11\n"
-    assert acceptance_record.referenced_issues(body, "o/r", prefix="redmine") == (7, 123)
+    # #5418: `redmine` では `Refs #R<番号>` と前の `Refs redmine#<番号>` だけを拾い、GitHub の `Refs #<番号>` と closing keywords の番号は拾わない
+    body = "本文\n\nRefs redmine#123 #R7\nRefs R#8\nRefs #9\nCloses #11\n"
+    assert acceptance_record.referenced_issues(body, "o/r", prefix="redmine") == (7, 8, 123)
     assert acceptance_record.referenced_issues(body, "o/r") == (9, 11)

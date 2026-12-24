@@ -14,7 +14,7 @@ from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.adapters.github import Pull
 from ndf.domains.queue import start_waits
-from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, report, restart, start_conditions
+from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, record, report, restart, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.tickets import context_of, read
@@ -93,7 +93,7 @@ def test_チケットの本文で実装し_PR_をマージして_チケットを
     assert "絞り込みで件数が減る" in outside.prompts[0]  # チケットの本文を AI へ渡す
     body = outside.bodies[0]
     assert body.startswith(f"Issue: {URL}/issues/7\n\n")
-    assert "Refs redmine#7" in body and "Closes" not in body  # GitHub の #7 を閉じない
+    assert "Refs #R7" in body and "Closes" not in body  # GitHub の #7 を閉じない
     ticket = fake.issues[7]
     assert ticket["status_id"] == 5  # 設定の done の状態
     assert any("https://github.com/o/r/pull/70" in j["notes"] for j in ticket["journals"])
@@ -121,7 +121,7 @@ def test_満たせなかった条件があれば_チケットを閉じず_着手
 def test_分けた残りのチケットは_先のチケットを待つ条件を持ち_先が閉じると揃う(
     redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
 ) -> None:
-    """#7086: 管理先の参照の形（`redmine#<番号>`）で書くと、着手の条件が読めずに人の作業待ちになる。"""
+    """#7086: 管理先の参照の形（`#R<番号>`）で書くと、着手の条件が読めずに人の作業待ちになる。"""
     repo, _fake = redmine_repo
     outside = RedmineFake(repo)
     outside.split_answer = _answer(_code(26), rest=2)
@@ -332,3 +332,17 @@ def test_実行中のチケットのブランチは使っているとみなす(r
 
     flow.run(job, lambda job, step: "prototype", steps.ACTIONS)
     assert job.data["status"] == "done" and seen == [True, False]
+
+
+def test_作業の番号の名前は_チケットを_R_つきで_即時修正の_PR_と_GitHub_の_Issue_を番号だけで書く(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine],
+) -> None:
+    repo, _fake = redmine_repo
+    folder = repo / ".ndf/run"
+    ticket, fix = (flow.Job.open(n, folder, repo, RedmineFake(repo)) for n in (7, 70))
+    fix.data[record.QUICK_FIX] = {}
+    assert (ticket.name, ticket.ticket()) == ("#R7", ("#R7", f"{URL}/issues/7"))
+    assert (fix.name, fix.ticket()) == ("#70", None)
+    assert record.shown_number(folder, 7) == "#R7"
+    (repo / ".ndf/project.json").write_text("{}")  # 管理先を決めていないリポジトリは GitHub と同じ
+    assert (ticket.name, ticket.ticket(), record.shown_number(folder, 7)) == ("#7", None, "#7")

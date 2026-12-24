@@ -40,7 +40,7 @@ def test_a_missing_procedure_stops_before_launch(tmp_path):
 
 def test_issue_4285_the_rules_of_a_kind_without_documents_are_unchanged(tmp_path):
     # 受け入れ条件 11: 文書を書かない作業の規則文は、規則・手順・手順書・書き手の付いた本文だけからなる（退行テスト）
-    rules = "\n".join(worker.WORK_RULES).format(pr_body_draft=worker.pr_body_draft(tmp_path), state_dir=tmp_path, ref_prefix="")
+    rules = "\n".join(worker.WORK_RULES).format(pr_body_draft=worker.pr_body_draft(tmp_path), state_dir=tmp_path, ref_mark="#")
     rules += "\n" + contracts.load_text(worker.COPY_DUP_RULE).strip()
     assert worker.system_prompt("impl", tmp_path, tmp_path / "skills") == rules
     assert worker.system_prompt("fix-push", tmp_path, tmp_path / "skills") == rules
@@ -88,7 +88,7 @@ def test_rules_keep_the_whole_test_suite_out_of_the_work(tmp_path):
 
 
 def test_rules_of_redmine_point_commits_at_the_ticket_ref(tmp_path):
-    # #5418: `redmine` ではコミットでチケットを `件名 （redmine#12）` の形で指す。`（#12）` の指示を残すと closing-check が止める
-    text = worker.system_prompt("impl", tmp_path / "state", tmp_path / "skills", ref_prefix="redmine")
-    assert "`件名 （redmine#12）`" in text and "`件名 （#12）`" not in text
+    # #5418: `redmine` ではコミットでチケットを `件名 （#R12）` の形で指す。`（#12）` の指示を残すと closing-check が止める
+    text = worker.system_prompt("impl", tmp_path / "state", tmp_path / "skills", ref_mark="#R")
+    assert "`件名 （#R12）`" in text and "`件名 （#12）`" not in text
     assert "`件名 （#12）`" in worker.system_prompt("impl", tmp_path / "state", tmp_path / "skills")

@@ -15,11 +15,18 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
-from ndf.contracts.closing import CLOSING
+from ndf.contracts.closing import CLOSING, TICKET_MARK
 from ndf.core import places
 
-# 管理先の値 `redmine`。GitHub に書く参照の接頭辞（`redmine#<番号>`）も同じ語である
+# 管理先の値 `redmine`
 REDMINE = "redmine"
+# 人に見せる文と GitHub に書く文で、番号の前に置く記号（管理先の値 → 記号。表に無い管理先は GitHub と同じ `#`）。GitHub は `#` の後が数字の形だけを
+# 参照と読むので、`#R12` は GitHub の同じ番号の Issue・PR へのリンクにならない（#7145）
+_ISSUE_MARK = "#"
+_TICKET_MARKS = {REDMINE: TICKET_MARK}
+# チケットの番号の前に付く記号として読む形（正規表現）: `#R12` と、前に書いた `redmine#12`・人が書く `R#12`
+TICKET_MARK_FORMS = r"(?:#R|(?:\bredmine|\bR)#)"
+_NUMBER_FORM = re.compile(rf"(?:{TICKET_MARK_FORMS}|#)?([0-9]+)")
 SUMMARY_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _PREFIX_FORM = re.compile(r"[a-z0-9-]+(/[a-z0-9-]+)*/")
 _BARE = re.compile(r"(?<![\w/#])#(\d+)\b")
@@ -143,10 +150,10 @@ def _ticket_base(cfg: RedmineConfig) -> str:
 
 
 def parse_ref(text: str, cfg: RedmineConfig) -> int:
-    """`redmine#123`・`<url>/issues/123`・`#123`・`123` をチケット番号にする。誤りは `RefError`。"""
-    hint = "redmine#<番号> か <url>/issues/<番号> で書く"
+    """`#R123`・`redmine#123`・`R#123`・`<url>/issues/123`・`#123`・`123` をチケット番号にする。誤りは `RefError`。"""
+    hint = "#R<番号> か <url>/issues/<番号> で書く"
     value = text.strip()
-    simple = re.fullmatch(r"(?:redmine)?#?(\d+)", value)
+    simple = _NUMBER_FORM.fullmatch(value)
     if simple:
         return int(simple.group(1))
     base = _ticket_base(cfg)
@@ -163,18 +170,87 @@ def parse_ref(text: str, cfg: RedmineConfig) -> int:
     return int(found.group(2))
 
 
-def github_ref(number: int) -> str:
-    """GitHub に書く参照。"""
-    return f"{REDMINE}#{int(number)}"
+def issue_number(text: str) -> int:
+    """コマンドの引数の番号（`12`・`#12`・`#R12`・`redmine#12`・`R#12`）。ほかの形は `ValueError`（argparse の `type` に渡す）。"""
+    found = _NUMBER_FORM.fullmatch(text.strip())
+    if found is None:
+        raise ValueError(f"Issue の番号として読めない: {text!r}")
+    return int(found[1])
+
+
+def mark_of(kind: Optional[str]) -> str:
+    """管理先 `kind`（`kind_of` の値）の番号の前に置く記号（`#R` か `#`）。"""
+    return _TICKET_MARKS[kind] if kind in _TICKET_MARKS else _ISSUE_MARK
+
+
+def ticket_ref(number: int) -> str:
+    """Redmine のチケットの参照（`#R<番号>`）。"""
+    return f"{mark_of(REDMINE)}{int(number)}"
+
+
+def is_ticket_ref(text: str) -> bool:
+    """`text` がチケットの参照（`#R12`・`redmine#12`・`R#12`）か。`#12` だけの形は GitHub の番号なので偽。"""
+    return re.fullmatch(rf"{TICKET_MARK_FORMS}[0-9]+", text) is not None
+
+
+def shown_ref(main: Path | str, number: int) -> str:
+    """メインディレクトリ `main` のリポジトリの Issue の番号を、人が読む文に書く形（Redmine なら `#R<番号>`、ほかは `#<番号>`）。
+    GitHub の PR の番号には使わない（管理先によらず `#<番号>`）。"""
+    return f"{mark_of(kind_of(Path(main)))}{int(number)}"
+
+
+class TicketLink(NamedTuple):
+    """人が読む文に書くチケットの名前（`#R<番号>`）と URL（接続先が分からなければ None）。"""
+
+    name: str
+    url: Optional[str]
+
+
+def ticket_link(main: Path | str, number: int, env: Mapping[str, str]) -> Optional[TicketLink]:
+    """`main` のリポジトリの管理先が Redmine なら、チケット `number` の名前と URL。ほかの管理先は None。"""
+    if kind_of(Path(main)) != REDMINE:
+        return None
+    try:
+        cfg = redmine_config(Path(main), env)
+    except ConfigError:  # 設定が壊れていても、名前は出してリンクだけを省く
+        return TicketLink(ticket_ref(number), None)
+    base = cfg.url or cfg.endpoint
+    return TicketLink(ticket_ref(number), None if base is None else f"{base}/issues/{int(number)}")
+
+
+def number_rule(cwd: Path) -> str:
+    """`cwd`（メインディレクトリか作業場所）のリポジトリで書く番号の決まりの 1 文。管理先が Redmine でなければ空（#7145）。"""
+    if redmine_main(cwd) is None:
+        return ""
+    return (
+        "番号の書き方: このリポジトリの Issue は Redmine のチケットである。人が読む文・コミット・PR の本文・Issue では、チケットは `#R番号`"
+        "（例: `#R12`）、GitHub の PR は `#番号` と書き、チケットを `#番号` だけで書かない。"
+    )
+
+
+def writing_rule(cwd: Path) -> str:
+    """`cwd` で動く AI へ渡す指示の末尾に足す、番号の書き方の決まり。管理先が Redmine でなければ空（#7145）。"""
+    rule = number_rule(cwd)
+    if not rule:
+        return ""
+    return (
+        f"\n\n{rule}上の材料と指示に `#番号` とあっても、それがチケットなら `#R番号` に直して書く。"
+        "回答の JSON の番号の欄と、`after: #番号` の行の形は変えない。\n"
+    )
 
 
 def ref_prefix(main: Path) -> str:
-    """GitHub に書く参照の接頭辞。`redmine` のリポジトリなら `redmine`、ほかは空（今の `#<番号>` の形）。"""
+    """PR の本文などから拾う参照の種類。`redmine` のリポジトリなら `redmine`、ほかは空（`ref_forms` へ渡す）。"""
     return REDMINE if kind_of(main) == REDMINE else ""
 
 
+def ref_forms(prefix: str) -> str:
+    """`ref_prefix` の種類 `prefix` の、番号の前に付く記号として読む形（正規表現）。空なら GitHub の `#` だけ。"""
+    return TICKET_MARK_FORMS if prefix == REDMINE else _ISSUE_MARK
+
+
 def bare_refs(text: str, numbers: Collection[int]) -> tuple[str, ...]:
-    """対象の番号を `#<番号>` だけの形か closing keywords の形で書いた箇所（`redmine#<番号>` は返さない）。"""
+    """対象の番号を `#<番号>` だけの形か closing keywords の形で書いた箇所（`#R<番号>`・`redmine#<番号>` は返さない）。"""
     wanted = {int(n) for n in numbers}
     found: list[str] = []
     for line in text.splitlines():
@@ -309,7 +385,7 @@ class Ticket:
     def of(cls, raw: Mapping[str, Any], read_at: str) -> "Ticket":
         """`to_ticket` の辞書から作る。`is_closed` が決まっていなければ `ValueError`（`read.with_closed` を通す）。"""
         if not isinstance(raw.get("is_closed"), bool):
-            raise ValueError(f"チケット #{raw.get('number')} の is_closed が決まっていない（read.with_closed を通す）")
+            raise ValueError(f"チケット {ticket_ref(raw['number'])} の is_closed が決まっていない（read.with_closed を通す）")
         notes = tuple(Note(j["id"], j["user_id"], j["created_on"], j["notes"], tuple(j["details"])) for j in raw["journals"])
         return cls(dict(raw), read_at, notes)
 

@@ -81,7 +81,7 @@ def test_バージョンの確認は_チケットから集めて_Redmine_に起�
     issues = _tracker(world)
     _waiting(world, 3, "human: 画面を見る")
     _waiting(world, 4, "check: device: 実機で起動する")
-    pulls = {5: "変更\n\nRefs redmine#3\n", 6: "変更\n\nRefs #4\n"}  # `#4` は GitHub の番号で、チケットではない
+    pulls = {5: "変更\n\nRefs #R3\n", 6: "変更\n\nRefs #4\n"}  # `#4` は GitHub の番号で、チケットではない
     old = release_checks.gather_into(issues, "1.2.3", GATE, pulls)
     assert old is not None and release_checks.gather_into(issues, "1.2.3", GATE, pulls) == old
     assert [r["number"] for r in issues.waiting_rows()] == [3, 4, old]
@@ -107,11 +107,12 @@ def test_同じ起票を送り直しても増えず_同じ題で本文の違う�
     assert issues.create("課題発見: 遅い", "再発", [discovered.LABEL])["number"] != first
 
 
-def test_PR_が閉じるチケットは_Redmine_の参照で読み_満たせなかった条件を残す_PR_は閉じるとしない(world: World) -> None:
+@pytest.mark.parametrize("ref", ["#R3", "redmine#3", "R#3"])
+def test_PR_が閉じるチケットは_Redmine_の参照で読み_満たせなかった条件を残す_PR_は閉じるとしない(world: World, ref: str) -> None:
     issues = _tracker(world)
-    assert issues.closing_numbers("Closes #9\n\nRefs redmine#3\n") == [3]
+    assert issues.closing_numbers(f"Closes #9\n\nRefs {ref}\n") == [3]
     note = leftover.pull_note({"unmet": ["human: 見る"], "unmet_code": False})
-    assert issues.closing_numbers(f"{note}\n\nRefs redmine#3\n") == []
+    assert issues.closing_numbers(f"{note}\n\nRefs {ref}\n") == []
 
 
 def test_待つ相手がこのリポジトリのチケットなら_開閉を_Redmine_で読む(world: World) -> None:

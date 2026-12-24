@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from ndf.domains.run import start_conditions as sc
 
 BODY = (
@@ -115,3 +116,9 @@ def test_番号だけで書いた設計の_PR_は_Issue_と同じリポジトリ
 
     issue = "https://github.com/o/r/issues/3"
     assert [design_gate.link_of(pr, issue) for pr in ("#12", "o/r#12", PR)] == [PR, PR, PR]
+
+
+@pytest.mark.parametrize("ref", ["#12", "#R12", "redmine#12", "R#12"])
+def test_after_の相手は_Redmine_のチケットのどの書き方でも同じ番号と読む(ref: str) -> None:
+    got = sc.read_conditions(f"## 着手の条件\n\n- after: {ref}\n")
+    assert [(c["kind"], c["repo"], c["number"]) for c in got] == [("after", None, 12)]

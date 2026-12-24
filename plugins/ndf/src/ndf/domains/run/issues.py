@@ -42,7 +42,7 @@ ALREADY_TAKEN = "already been taken"
 Ref = tuple[Optional[str], int]
 # 人の要望で待たせている Issue の待つ相手の読み取り（`hold_states`）の、閉じているか・始まっているかのキー
 CLOSED, STARTED = "closed", "started"
-_REFS = re.compile(r"^Refs\s+(\S*#([1-9][0-9]*))\s*$", re.MULTILINE)
+_REFS = re.compile(r"^Refs\s+(\S*#R?([1-9][0-9]*))\s*$", re.MULTILINE)
 
 
 class Waiter(NamedTuple):
@@ -55,9 +55,9 @@ class Waiter(NamedTuple):
     by_blocker: bool = False
 
 
-def referenced_numbers(body: str, ref: Callable[[int], str]) -> list[int]:
-    """PR の本文の `Refs <参照>` が指す番号（出た順・重複なし）。`ref` は管理先の参照の形（`Tracker.ref`）で、ほかの形の参照は数えない。"""
-    return list(dict.fromkeys(int(n) for shown, n in _REFS.findall(body) if shown == ref(int(n))))
+def referenced_numbers(body: str, is_ref: Callable[[str], bool]) -> list[int]:
+    """PR の本文の `Refs <参照>` が指す番号（出た順・重複なし）。`is_ref` は管理先の参照か（`Tracker.referenced`）で、ほかの参照は数えない。"""
+    return list(dict.fromkeys(int(n) for shown, n in _REFS.findall(body) if is_ref(shown)))
 
 
 def facts_selection(number: int) -> str:
@@ -176,8 +176,12 @@ class GitHubIssues:
         return issue_link(self.repo, number)
 
     def ref(self, number: int) -> str:
-        """PR の本文とコミットのメッセージに書く参照（`#<番号>`）。"""
+        """PR の本文とコミットのメッセージに書く参照で、人が読む文にも使う（`#<番号>`）。"""
         return f"#{int(number)}"
+
+    def referenced(self, shown: str) -> bool:
+        """`Refs` の参照 `shown` がこのリポジトリの Issue を指すか（`#<番号>`）。"""
+        return shown.removeprefix("#").isdigit()
 
     # --- 読み取り ---
 

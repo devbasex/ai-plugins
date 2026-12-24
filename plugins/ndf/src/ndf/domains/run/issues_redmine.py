@@ -20,7 +20,7 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | 待つ相手が始まったか（`ndf: running` のラベル・閉じる PR） | なし | 対応先なし。閉じたかだけを読む（流している最中かは計画とロックで見る） |
 | 担当者（`assignees`） | 担当者（`assigned_to`。1 人） | 対応先。本人を付けるのは、担当者がいないときだけ（#7115）。グループの担当は、本人の担当とみなさない |
 | `ndf: go`（作成者の絞り） | なし | 対応先なし。チケットを書けるのはプロジェクトのメンバーだけなので、作成者で絞らない |
-| closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs redmine#<番号>` にし、マージの後に `close` で閉じる |
+| closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs #R<番号>` にし、マージの後に `close` で閉じる |
 """
 
 from __future__ import annotations
@@ -128,12 +128,16 @@ class RedmineIssues:
     # --- 参照 ---
 
     def link(self, number: int) -> str:
-        """チケットの URL。GitHub に書いてよい URL（`issues.redmine.url`）が無ければ `redmine#<番号>`。"""
-        return self._url(number) if self.ctx.cfg.url else tracker.github_ref(number)
+        """チケットの URL。GitHub に書いてよい URL（`issues.redmine.url`）が無ければ `#R<番号>`。"""
+        return self._url(number) if self.ctx.cfg.url else tracker.ticket_ref(number)
 
     def ref(self, number: int) -> str:
-        """PR の本文とコミットのメッセージに書く参照（`redmine#<番号>`。GitHub の同じ番号の Issue と取り違えない）。"""
-        return tracker.github_ref(number)
+        """PR の本文とコミットのメッセージに書く参照で、人が読む文にも使う（`#R<番号>`。GitHub の同じ番号の Issue・PR と取り違えない。#7145）。"""
+        return tracker.ticket_ref(number)
+
+    def referenced(self, shown: str) -> bool:
+        """`Refs` の参照 `shown` がチケットを指すか（`#R<番号>` と、前に書いた `redmine#<番号>`・`R#<番号>`）。"""
+        return tracker.is_ticket_ref(shown)
 
     # --- 読み取り ---
 
@@ -162,9 +166,9 @@ class RedmineIssues:
         return None if line is None else f"本文の文「{line}」"
 
     def closing_numbers(self, body: str) -> list[int]:
-        """PR の本文 `body` が、マージの後に閉じるとするチケットの番号。closing keywords の対応先が無いので `Refs redmine#<番号>` を読み、
+        """PR の本文 `body` が、マージの後に閉じるとするチケットの番号。closing keywords の対応先が無いので `Refs #R<番号>` を読み、
         満たせなかった条件を残す PR（閉じない）なら空。"""
-        return [] if leftover.read_note(body) is not None else referenced_numbers(body, self.ref)
+        return [] if leftover.read_note(body) is not None else referenced_numbers(body, self.referenced)
 
     # --- 書き込み ---
 

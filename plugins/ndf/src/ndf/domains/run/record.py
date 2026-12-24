@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.core import durable, durable_calls, durable_locks
+from ndf.core import durable, durable_calls, durable_locks, tracker
 from ndf.domains.run import upgrade
 
 FILE = "dbos.sqlite"
@@ -41,6 +41,8 @@ EVENT = "data"
 RUN_KEY = "run-issues"
 PREFIX = "run-issue-"
 _ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
+# 即時修正の記録の項目（`quickfix`）。この項目のある記録の番号は、Issue でなく PR の番号
+QUICK_FIX = "quick_fix"
 # 期間を過ぎて実行を消した Issue の最後の記録を残す表（DBOS の表ではない。`retention`。#5889）
 ARCHIVE = "ndf_run_archive"
 
@@ -55,6 +57,14 @@ class Job(Protocol):
     def save(self, **values: Any) -> None: ...
 
     def restore(self, data: dict[str, Any]) -> None: ...
+
+
+def shown_number(folder: Path, number: int) -> str:
+    """記録の保存先 `folder` の番号を、人が読む文に書く形。Redmine のチケットは `#R<番号>`、GitHub の Issue と即時修正の PR は `#<番号>`（#7145）。"""
+    if tracker.redmine_main(folder) is None:
+        return f"#{number}"
+    found = read(folder, number)
+    return f"#{number}" if found is not None and QUICK_FIX in found else tracker.ticket_ref(number)
 
 
 Body = Callable[[Any], None]

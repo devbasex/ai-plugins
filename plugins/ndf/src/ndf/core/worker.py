@@ -61,7 +61,7 @@ from ndf import cli, contracts, identity
 from ndf.adapters import claude, claude_choice, run_log
 from ndf.contracts import causes, exit_codes, facts, limits, result, worker_paths
 from ndf.contracts.exit_codes import OK
-from ndf.core import durable_locks, worker_append, worker_choice, worker_closing, worker_write
+from ndf.core import durable_locks, tracker, worker_append, worker_choice, worker_closing, worker_write
 from ndf.core.worker_guard import WorkerError, check_held
 from ndf.core.worker_outcome import checked_outcome, require_outputs
 
@@ -93,7 +93,7 @@ WORK_RULES = (
     "- 作業の中で全体テストを打たない。範囲テストまでで終え、全体テストはプランの後段のステップに任せる",
     "- 応答を終える前に、指示された結果ファイルを書く。書かずに終えると同じ会話で再起動される",
     "- コミットの件名と本文に GitHub の closing keywords（close・closes・closed・fix・fixes・fixed・resolve・resolves・"
-    "resolved の後ろに `#番号` か課題の URL。`Fix: #12` のように `:` を挟んでも、`Fix:#12` のように空白が無くても閉じる）を書かない。課題は `件名 （{ref_prefix}#12）` の参照の形で指す",
+    "resolved の後ろに `#番号` か課題の URL。`Fix: #12` のように `:` を挟んでも、`Fix:#12` のように空白が無くても閉じる）を書かない。課題は `件名 （{ref_mark}12）` の参照の形で指す",
     "- closing keywords を書いてよいのは、工程が PR 本文に置く「閉じる課題」のセクションだけである。それ以外の文書・コメント・コミットには書かない",
     "- PR 本文の下書きを書くときは、本文をヒアドキュメントで `ndf worker draft --state-dir {state_dir}` へ渡して {pr_body_draft} に置く"
     "（`Write`・`Edit` の Tool とリダイレクトで書かない）。PR を作るステップがこの下書きを本文へ載せる",
@@ -189,13 +189,11 @@ def skills_section(kind: str, skills_dir: Path) -> str:
     return "\n\n".join(parts)
 
 
-def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = (), ref_prefix: str = "") -> str:
+def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = (), ref_mark: str = "#") -> str:
     """worker へ渡す規則文（規則・手順書・書き手の付いた本文）。
 
-    `ref_prefix` はコミットで Issue を指す参照の接頭辞（`redmine` なら `件名 （redmine#12）` と指示する。#5418）。"""
-    rules = "\n".join(WORK_RULES).format(
-        pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)), ref_prefix=ref_prefix
-    )
+    `ref_mark` は Issue の番号の前に置く記号（`tracker.mark_of`。`redmine` なら `件名 （#R12）` と指示する。#5418・#7145）。"""
+    rules = "\n".join(WORK_RULES).format(pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)), ref_mark=ref_mark)
     rules += "\n" + contracts.load_text(COPY_DUP_RULE).strip()
     procedure = "\n".join(KIND_RULES.get(kind, ()))  # noqa: NDF502 利用者の入力: 手順を足さない作業種別は空
     parts = [rules, procedure, skills_section(kind, skills_dir)]
@@ -509,8 +507,8 @@ def _cmd_run(a: argparse.Namespace) -> int:
             owned=a.result_dir_id is not None,
             **worker_choice.choice_inputs(a.kind, a.unit, a.mode),
         )
-        prefix = worker_closing.ref_prefix_of(handoff.cwd)
-        prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, prefix)
+        mark = tracker.mark_of(worker_closing.ref_prefix_of(handoff.cwd))
+        prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, mark)
         done, report = _deliver(handoff, prompt_text, root, wd)
     metrics: dict[str, Any] = {"attempts": done.attempts, **({"launch": done.launch} if done.launch else {})}
     if handoff.kind in RECORD_KINDS and done.cause is None:

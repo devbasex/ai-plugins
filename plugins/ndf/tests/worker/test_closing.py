@@ -107,13 +107,14 @@ def test_closing_check_of_redmine_refuses_bare_refs_in_commits_and_guides_to_the
     code = worker.main(["closing-check", "--base", "base", "--cwd", str(tmp_path), "--ticket", "123"])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["cause"]["kind"] == "refused" and code == causes.exit_code("refused")
-    assert "（redmine#番号）" in out["cause"]["detail"]
+    assert "（#R番号）" in out["cause"]["detail"]
 
 
-def test_closing_check_of_redmine_refuses_a_bare_ref_in_the_title_and_the_body(redmine_check, tmp_path, capsys):
-    redmine_check(("直す （redmine#123）", ""))
+@pytest.mark.parametrize("ref", ["#R123", "redmine#123", "R#123"])
+def test_closing_check_of_redmine_refuses_a_bare_ref_in_the_title_and_the_body(redmine_check, tmp_path, capsys, ref):
+    redmine_check((f"直す （{ref}）", ""))
     body = tmp_path / "body.md"
-    body.write_text("Refs redmine#123\n", encoding="utf-8")
+    body.write_text(f"Refs {ref}\n", encoding="utf-8")
     args = ["closing-check", "--base", "base", "--cwd", str(tmp_path), "--ticket", "123", "--body-file", str(body)]
     assert worker.main([*args, "--title", "直す"]) == 0
     capsys.readouterr()
