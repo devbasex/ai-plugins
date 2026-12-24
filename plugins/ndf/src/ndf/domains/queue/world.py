@@ -633,7 +633,7 @@ class World(
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {k: entry.get(k) for k in PLAN_KEYS},
+            "plan": {**{k: entry.get(k) for k in PLAN_KEYS}, **open_pulls.planned_material(entry)},
             "stocktake": stocktake,
             "issues": opened,
             "held": {**held, "count": len(kept)},

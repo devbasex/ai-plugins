@@ -7,6 +7,7 @@
     ndf run --stop <Issue の番号>...      # 流している Issue を止める（#5874）
     ndf run --stop --now <Issue の番号>...  # 工程の境目を待たずに止める（緊急停止。#6425）
     ndf run --fix <ブランチ> --body-file <経緯のファイル> [--title <題>]   # 起票せずに即時修正の PR を出して流す（#6393）
+    ndf run <PR の番号>... --pull   # 人か bot が出した開いている PR を、即時修正と同じ工程で流す（#7119）
     ndf run <PR の番号> --to-issue <理由>  # 即時修正の条件を外れた PR を Issue へ切り替える（#6393）
     ndf run <Issue の番号>... --restart   # 止まった実行の作業場所・ブランチ・PR を片付けて最初の工程から流す（#6481）
 
@@ -53,6 +54,7 @@ Issue は掛けたままにする（#5926）。ロックを取った後に Issue
 `--status` は緊急停止で止めた Issue を `stopped_by_user` で出し、`stop`（`kind` が `emergency_stop`）に止めた工程を添える。
 `--fix` は、会話が直してコミットしたブランチを push して PR を出し、PR の番号で記録を作って検査・CI・マージ・片付けまで流す（`quickfix`）。
 PR の本文（`--body-file`）に経緯の見出しが揃わない・再発を防ぐテストも再現手順も無ければ、PR を出さずに `precondition` で止まる。
+`--pull` は、人か bot が出した開いている PR の番号で記録を作り、同じ工程で流す（`quickfix.take_pull`。#7119）。
 続き・承認の回答・`--status`・`--stop` は、PR の番号を Issue の番号の代わりに渡す。`--to-issue` は PR の経緯を写して起票し、直しのコミットを
 Issue の作業ブランチへ引き継いで PR を閉じる。
 止まった Issue に `--reject <理由>` を添えると、承認を待っていなくても、理由を渡して実装の工程からやり直す。続きから始める Issue の本文が、
@@ -102,6 +104,24 @@ from ndf.domains.worktree import sweep
 TOOL = cli.tool_of(__name__)
 
 
+def _add_pull_options(p: argparse.ArgumentParser) -> None:
+    """Issue の無い PR（即時修正と、人か bot が出した PR）の引数を足す。"""
+    p.add_argument(
+        "--fix", metavar="ブランチ",
+        help="起票せずに即時修正する。直しをコミットしたブランチを push して PR を出し、PR の番号で検査・CI・マージ・片付けまで進める",
+    )  # fmt: skip
+    p.add_argument("--body-file", metavar="ファイル", help="--fix の PR の本文（経緯: 何が起きたか・原因・確かめたこと）")
+    p.add_argument("--title", metavar="題", help="--fix の PR の題。省けばブランチの最後のコミットの題")
+    p.add_argument(
+        "--pull", action="store_true",
+        help="人か bot が出した開いている PR（番号を Issue の代わりに渡す）を、即時修正と同じ検査・CI・承認・マージ・片付けで流す。題と本文は変えない",
+    )  # fmt: skip
+    p.add_argument(
+        "--to-issue", metavar="理由",
+        help="即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える",
+    )  # fmt: skip
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=f"ndf {TOOL}", description="Issue の番号を渡すと、実装からマージまでを進める。もう一度実行すると続きから進む"
@@ -142,16 +162,7 @@ def _parser() -> argparse.ArgumentParser:
         "--now", action="store_true",
         help="--stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す",
     )  # fmt: skip
-    p.add_argument(
-        "--fix", metavar="ブランチ",
-        help="起票せずに即時修正する。直しをコミットしたブランチを push して PR を出し、PR の番号で検査・CI・マージ・片付けまで進める",
-    )  # fmt: skip
-    p.add_argument("--body-file", metavar="ファイル", help="--fix の PR の本文（経緯: 何が起きたか・原因・確かめたこと）")
-    p.add_argument("--title", metavar="題", help="--fix の PR の題。省けばブランチの最後のコミットの題")
-    p.add_argument(
-        "--to-issue", metavar="理由",
-        help="即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える",
-    )  # fmt: skip
+    _add_pull_options(p)
     p.add_argument(
         "--restart", action="store_true",
         help="止まった実行の開いた PR を閉じ、作業場所とブランチを消し、記録を新しく始めて最初の工程から流す。動いている実行と PR がマージ済みの実行には断る",
@@ -289,14 +300,14 @@ def _to_issue(number: int, reason: str, main: Path, account: Optional[str]) -> i
     return result.emit(result.result(TOOL, result.OK, summary, items=[item], metrics={"issues": 1}))
 
 
-def _detach(argv: list[str], numbers: list[int], main: Path) -> int:
+def _detach(argv: list[str], numbers: list[int], main: Path, pulls: bool) -> int:
     """会話と分離した専用の tmux のサーバーの中の繰り返しで `ndf run <argv>`（`--detach` を除く）を動かし、すぐに戻る。"""
     missing = detach.tmux_missing(os.environ)
     if missing is not None:
         return result.emit(result.deps_missing(TOOL, missing))
     folder = places.prepare("ndf-run", main)
     # 標準エラーは tmux の中に出るので、ほかの人の担当は、流し始める前にここで知らせる（#7115）。即時修正の番号は PR なので除く
-    fixes = {n for n in numbers if (found := record.read(folder, n)) is not None and quickfix.is_fix(found)}
+    fixes = {n for n in numbers if pulls or (found := record.read(folder, n)) is not None and quickfix.is_fix(found)}
     notes = assignees.notes_before_run(lambda: _issues_at(main), [n for n in numbers if n not in fixes])
     rest = [a for a in argv if a != "--detach"]
     got = detach.start_detached(rest, numbers, main, folder, os.environ)
@@ -341,6 +352,8 @@ def _check_target(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("Issue の番号か --release か --fix を渡す")
     if args.commit is not None and args.release is None:
         parser.error("--commit は --release と一緒に渡す")
+    if args.pull and (not args.issues or args.fix is not None):
+        parser.error("--pull には PR の番号を渡し、--fix と一緒に渡さない")
 
 
 def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[tuple[bool, Optional[str]]]:
@@ -370,6 +383,17 @@ def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optiona
     return _stop_issues(args.issues, places.main_dir(Path.cwd()), args.now)
 
 
+def _open_pulls(args: argparse.Namespace, main_dir: Path) -> None:
+    """即時修正の PR を出す（`--fix`）か、人か bot が出した PR（`--pull`）の記録を作り、流す番号に揃える。"""
+    outside = advance.make_outside(main_dir, args.account).pulls_as_issues()
+    if args.pull:
+        for number in args.issues:
+            quickfix.take_pull(main_dir, outside, number)
+        return
+    story = Path(args.body_file).read_text(encoding="utf-8")
+    args.issues = [*args.issues, quickfix.open_pull(main_dir, outside, args.fix, story, args.title)]
+
+
 def _main_body(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -380,17 +404,16 @@ def _main_body(argv: list[str]) -> int:
     answer = _answer_of(parser, args)
     main_dir = places.main_dir(Path.cwd())
     # 分離して動かす（--detach）か、その tmux の中で止めた Issue を外してログインを確かめる（--detached）
-    early = _detach(argv, args.issues, main_dir) if args.detach else _inside_detached(args) if args.detached else None
+    early = _detach(argv, args.issues, main_dir, args.pull) if args.detach else _inside_detached(args) if args.detached else None
     if early is not None:
         return early
     notes = _sweep(main_dir) + _prune(main_dir)
-    if args.fix is not None:
+    if args.fix is not None or args.pull:
         try:
-            outside = advance.make_outside(main_dir, args.account).pulls_as_issues()
-            story = Path(args.body_file).read_text(encoding="utf-8")
-            args.issues = [*args.issues, quickfix.open_pull(main_dir, outside, args.fix, story, args.title)]
-        except (quickfix.Refused, Failed, OSError) as exc:
-            return result.emit(result.stopped(TOOL, "precondition", f"即時修正を始められない: {exc}"))
+            _open_pulls(args, main_dir)
+        except (quickfix.Refused, Failed, github.GitHubError, OSError) as exc:
+            refused = advance.say(f"{'PR を流せない' if args.pull else '即時修正を始められない'}: {exc}")
+            return result.emit(result.stopped(TOOL, "precondition", refused))
     try:
         jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account, args.restart) if args.issues else []
     except flow.NotWaiting as exc:

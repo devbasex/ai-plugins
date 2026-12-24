@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 from ndf.adapters.github_create import Assignees
+from ndf.adapters.github_pulls import Pull
 from ndf.core import places
-from ndf.domains.run import advance, flow, order, quickfix
+from ndf.domains.run import advance, flow, order, prior, quickfix
 from ndf.domains.run import cli as run_cli
+from ndf.domains.run.outside import Failed, Outside
 
 from .conftest import git
 from .test_run import Fake, _with_phase
@@ -182,3 +184,142 @@ def test_条件を外れたら経緯と直しを引き継いで_Issue_へ切り�
     again = flow.Job.open(pr, folder, repo, outside.pulls_as_issues())
     assert again.data["status"] == flow.CLOSED
     assert quickfix.to_issue(again, outside, "もう一度") == 90 and len(outside.filed) == 1
+
+
+APPEND = Outside.append_to_issue  # conftest が差し替える前の本物
+
+
+class AuthorsFake(FixFake):
+    """作者（人か bot）が出した開いている PR #70 を持つ GitHub の差し替え。`fork`・`state` は PR の値。"""
+
+    __test__ = False
+    fork, state = False, "open"
+
+    def __init__(self, main: Path):
+        super().__init__(main)
+        self.appended: list[int] = []  # PR の本文へ書き足した番号
+
+    def pull_reader(self) -> Any:
+        head = git(self.main, "ls-remote", "origin", "refs/heads/bot/bump").split()[0]
+        pull = Pull(70, self.state, False, head, "bot/bump", "main", "作者の本文", "clean", "bot", "NONE", title="依存を上げる", cross_repository=self.fork)  # fmt: skip
+        return SimpleNamespace(pull=lambda number: pull)
+
+    def tracker(self) -> Any:
+        return SimpleNamespace(append=lambda number, section: self.appended.append(number), closes_on_merge=True)
+
+
+def _authors_branch(main: Path) -> str:
+    """作者が push したブランチ。同じ名前の手元のブランチは古いままで、会話が開いて未保存の変更を持つ。"""
+    _fix_branch(main, "old.txt", branch="bot/bump")
+    git(main, "push", "-q", "origin", "bot/bump")
+    author = main.parent / "author"
+    git(main.parent, "clone", "-q", "-b", "bot/bump", str(main.parent / "origin.git"), str(author))
+    (author / "b.txt").write_text("新しい\n")
+    git(author, "add", "-A")
+    git(author, "commit", "-qm", "依存を上げる")
+    git(author, "push", "-q")
+    return git(author, "rev-parse", "HEAD").strip()
+
+
+def _take(repo: Path, monkeypatch: pytest.MonkeyPatch, outside: AuthorsFake, *args: str) -> int:
+    _patch(monkeypatch, outside)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "_sweep", lambda main: [])
+    return run_cli.main(["70", "--pull", *args])
+
+
+def test_人か_bot_が出した_PR_を_検査とマージと片付けまで流し_作者の先頭のままマージする(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _with_phase(repo, "initial")
+    head = _authors_branch(repo)
+    opened = tmp_path / "conversation"
+    git(repo, "worktree", "add", "-q", str(opened), "bot/bump")
+    (opened / "memo.txt").write_text("書きかけ\n")
+    outside = AuthorsFake(repo)
+    assert _take(repo, monkeypatch, outside) == 0
+    assert (outside.calls, outside.heads) == (["check", "merge"], [head])  # PR を作らず、題と本文も書き換えない
+    assert outside.updated == [] and (opened / "memo.txt").exists()  # 作者の名前の手元の作業場所には触れない
+    assert git(repo, "branch", "--list", "run/70") == "" and "run/70" not in git(repo, "worktree", "list")
+
+
+def test_人か_bot_が出した_PR_も承認が必要なリポジトリではマージの前に止まり_承認で続く(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _with_phase(repo, "early")
+    _authors_branch(repo)
+    outside = AuthorsFake(repo)
+    assert _take(repo, monkeypatch, outside) != 0
+    item = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"][0]
+    assert (item["name"], item["result"], item["step"], "merge" in outside.calls) == ("#70", "waiting", "approve_merge", False)
+    assert run_cli.main(["70", "--approve"]) == 0 and "merge" in outside.calls
+
+
+def test_検査が落ちれば_AI_の直しを作者のブランチへ足して流す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_phase(repo, "initial")
+    head = _authors_branch(repo)
+    outside = AuthorsFake(repo)
+    outside.failing = 1
+    assert _take(repo, monkeypatch, outside) == 0
+    assert outside.calls == ["check", "ask", "check", "merge"]
+    [merged] = outside.heads
+    assert git(repo, "rev-parse", f"{merged}^").strip() == head  # 作者のコミットの上に 1 つ足しただけ
+
+
+def test_CI_が落ちた_PR_はマージせず_直しを足して_CI_を待ち直してからマージする(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_phase(repo, "initial")
+    head = _authors_branch(repo)
+    outside = AuthorsFake(repo)
+    outside.merge_errors = [Failed("#70 の CI が 1 件落ちた", "落ちたログ")]
+    assert _take(repo, monkeypatch, outside) == 0
+    assert outside.calls == ["check", "merge", "ask", "check", "merge"]
+    assert outside.heads[0] == head != outside.heads[1]
+
+
+def test_作者がブランチを書き直したら_置き換えずに作者の先頭から続ける(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_phase(repo, "initial")
+    _authors_branch(repo)
+    outside = AuthorsFake(repo)
+    _patch(monkeypatch, outside)
+    quickfix.take_pull(repo, outside.pulls_as_issues(), 70)
+    author, real, rewritten = repo.parent / "author", prior.push, []
+
+    def rewrite_then_push(job: flow.Job, work: Any) -> bool:
+        if not rewritten:  # 検査の間に、作者が rebase して強制 push した
+            git(author, "reset", "-q", "--hard", "origin/main")
+            (author / "c.txt").write_text("書き直した\n")
+            git(author, "add", "-A")
+            git(author, "commit", "-qm", "書き直した")
+            git(author, "push", "-q", "--force")
+            rewritten.append(git(author, "rev-parse", "HEAD").strip())
+        return real(job, work)
+
+    monkeypatch.setattr(prior, "push", rewrite_then_push)
+    [job] = advance.run_all([70], None, repo)
+    assert (job.data["status"], outside.heads) == ("done", rewritten)
+
+
+@pytest.mark.parametrize(("attr", "value", "why"), [("fork", True, "フォーク"), ("state", "closed", "開いていない")])
+def test_フォークの_PR_と開いていない_PR_は記録を作らずに断る(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], attr: str, value: Any, why: str
+) -> None:
+    _authors_branch(repo)
+    outside = AuthorsFake(repo)
+    setattr(outside, attr, value)
+    assert _take(repo, monkeypatch, outside) != 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["cause"]["kind"] == "precondition" and why in out["cause"]["detail"]
+    assert outside.calls == []
+
+
+def test_同じ_PR_を何度渡しても記録を書き換えず_作者の本文に書き足さない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _authors_branch(repo)
+    outside = AuthorsFake(repo)
+    _patch(monkeypatch, outside)
+    quickfix.take_pull(repo, outside.pulls_as_issues(), 70)
+    outside.state = "closed"
+    quickfix.take_pull(repo, outside.pulls_as_issues(), 70)
+    job = advance._opened(70, places.prepare("ndf-run", repo), repo, outside)
+    assert (job.data["branch"], job.data["title"]) == ("bot/bump", "依存を上げる")
+    APPEND(job.outside, 70, "## 知らせ")
+    assert outside.appended == []

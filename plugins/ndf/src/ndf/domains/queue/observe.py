@@ -498,7 +498,7 @@ def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
     """計画に出る Issue の題と blocked by の相手を、読んだ時刻と一緒に計画へ残す（`--status` が使う。#5998）。読めなければ前の値のまま。"""
-    numbers = shown_issues(entry)
+    numbers = [n for n in shown_issues(entry) if n not in open_pulls.planned(entry)]  # PR は Issue の管理先で読まない（#7119）
     if not numbers:
         return
     with _keep_previous("Issue の題と blocked by を読めない"):

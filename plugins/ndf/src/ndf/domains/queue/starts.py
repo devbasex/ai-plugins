@@ -197,12 +197,16 @@ def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: i
 
 def _pulls_capped(entry: Mapping[str, Any]) -> Mapping[str, Any]:
     """リポジトリのキューを、デフォルトブランチを直す Issue と、開いている PR の上限までの残り（`open_pulls.room`）の件数の着手できる Issue に
-    切り詰める。上限を超えた分の急ぎの Issue は `_urgent_starts` が始める（#6979）。"""
+    切り詰める。計画で流す PR はもう開いているので残す（#7119）。上限を超えた分の急ぎの Issue は `_urgent_starts` が始める（#6979）。"""
     left = open_pulls.room(entry)
     if left is None:
         return entry
-    fix = fix_of(entry)
-    return {**entry, "queue": [n for n in entry["queue"] if n == fix] + [n for n in ready_queue(entry) if n != fix][: max(left, 0)]}
+    fix, pulls = fix_of(entry), open_pulls.planned(entry)
+    room = [n for n in ready_queue(entry) if n != fix and n not in pulls][: max(left, 0)]
+    return {
+        **entry,
+        "queue": [n for n in entry["queue"] if n == fix] + [n for n in entry["queue"] if n != fix and (n in pulls or n in room)],
+    }
 
 
 def _slot_wanted(entry: Mapping[str, Any]) -> list[int]:
@@ -254,7 +258,8 @@ def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[st
     """キューの Issue `number` を、空きスロットがあっても `plan_starts` が始めない、リポジトリと Issue の理由の種類（#6795）。
     計画の全体にかかる理由（中断・アカウントの上限・`merge_full`）は含まない。`own` はこのマシンの計画のリポジトリの名前。"""
     kinds = [LEAVING] if entry["leaving"] else []
-    kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in urgent_issues(entry) and number != fix_of(entry) else []
+    exempt = {*urgent_issues(entry), fix_of(entry), *open_pulls.planned(entry)}  # 開いている PR の上限で待たせないもの
+    kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in exempt else []
     kinds += [DISK_WAIT] if entry.get(DISK) else []
     kinds += [OUTSIDE] if number in outside_scope(entry, [number]) else []
     return kinds + ([FOREIGN_WAIT] if number in foreign_split(entry, own)[1] else [])

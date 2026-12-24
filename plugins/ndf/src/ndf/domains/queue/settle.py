@@ -53,7 +53,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import authors, holds, queue_order, referee, wish_runs
+from ndf.domains.queue import authors, holds, open_pulls, queue_order, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import INSIDE, NAMED, OUTSIDE_WHY, SCOPE
@@ -267,7 +267,7 @@ def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mappi
     steps = {s["issue"]: s.get("step") for s in entry["stuck"]}
     for item in answer["append"]:
         text = approval_text.without_asks(item["text"], item["issue"]) if at_release else item["text"]
-        if not text:
+        if not text or item["issue"] in open_pulls.planned(entry):  # 作者が書いた PR の本文には書き足さない（#7119）
             continue
         with _collect_failure(errors, f"#{item['issue']} の本文に追記できない"):
             world.append(main, item["issue"], text, steps.get(item["issue"]))
@@ -404,6 +404,14 @@ def _add_refusals(errors: list[str], chosen: Sequence[int], held: set[int], why:
     errors += [f"#{n} {why}" for n in chosen if n in held]
 
 
+def _refuse_closing(entry: Mapping[str, Any], closing: Sequence[int], approving: set[int], errors: list[str]) -> set[int]:
+    """承認か回答を待つ Issue（`approving`）と計画で流す PR（#7119）を返す。判断が閉じると選んだもの（`closing`）は、閉じない理由を `errors` へ足す。"""
+    pulls = set(open_pulls.planned(entry))
+    _add_refusals(errors, closing, approving, "は承認か回答を待つので閉じない")
+    _add_refusals(errors, closing, pulls - approving, "は計画で流す PR なので閉じない")
+    return approving | pulls
+
+
 def _settle_repeated(
     entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], closed: set[int], errors: list[str]
 ) -> set[int]:
@@ -454,12 +462,12 @@ def settle_answer(
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = _outside_chosen(entry, answer, removals, errors)
     approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}  # 承認・回答を待つ Issue も閉じない（#6235）
-    _add_refusals(errors, closing, approving, "は承認か回答を待つので閉じない")
+    unclosable = _refuse_closing(entry, closing, approving, errors)
     _wait_for_people(world, main, entry, answer, wishes, errors)
     people = set(entry[PEOPLE])
     waiting = waiting_issues(entry) | people  # 条件待ちの Issue はもう一度問わず流さない（#6330）
     # 人の作業を待つ Issue は、人が挙げたときだけ閉じる。計画が起票した確かめの Issue は閉じない（#6624）
-    untouched = running | verifying | outside | approving | (people - _named(wishes)) | verify_filed(entry)
+    untouched = running | verifying | outside | unclosable | (people - _named(wishes)) | verify_filed(entry)
     questions = _close_questions(judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
     asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）

@@ -73,6 +73,10 @@
           "type": "string",
           "description": "--fix の PR の題。省けばブランチの最後のコミットの題"
         },
+        "--pull": {
+          "type": "boolean",
+          "description": "人か bot が出した開いている PR（番号を Issue の代わりに渡す）を、即時修正と同じ検査・CI・承認・マージ・片付けで流す。題と本文は変えない"
+        },
         "--to-issue": {
           "type": "string",
           "description": "即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える"

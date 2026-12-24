@@ -54,6 +54,8 @@ from ndf.domains.queue import (
     events,
     filed,
     history,
+    open_pulls,
+    planned_pulls,
     priority,
     queue_order,
     release_answer,
@@ -285,6 +287,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         entry = state["repos"][main]
         told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
         told = entry[STOCKTAKE_RUN][stocktake.SINCE] if kind == stocktake.KIND else told
+        told = open_pulls.PLANNED if kind in (START, AGAIN) and number in open_pulls.planned(entry) else told
         ranks = (
             list(entry[DISCOVER_RANKS]) if kind == stocktake.KIND and DISCOVER_RANKS in entry else []
         )  # 課題発見が起票した Issue に順位を付けさせる（#6576）
@@ -389,6 +392,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if verify_cycle.observe_verify(world, main, entry):  # 待つだけで終わらなかった（#7042）
             events.end_idle(state)
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
+        planned_pulls.observe_pulls(world, main, entry)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）
         events.note_ended(state, main, before)
         history.write_ended(_ctx["folder"], main, entry)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
@@ -563,7 +567,10 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
             read_scope(_ctx["world"], main, entry)
     while True:
         out = plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
-        begun = {main: [n for m, n, kind in out if m == main and kind == START] for main in state["repos"]}
+        begun = {  # 計画で流す PR は、着手の条件を持たない（#7119）
+            main: [n for m, n, kind in out if m == main and kind == START and n not in open_pulls.planned(entry)]
+            for main, entry in state["repos"].items()
+        }
         held = [hold_unready(_ctx["world"], main, state["repos"][main], numbers) for main, numbers in begun.items() if numbers]
         if not any(held):
             return out
@@ -573,7 +580,7 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
 def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None, ranks: Sequence[int] = ()) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
     スロットを求めた `ndf run` ならスロットを渡すだけ。#6641。棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
-    承認した版上げの幅か、棚卸しの差分の起点。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。
+    承認した版上げの幅か、棚卸しの差分の起点か、計画で流す PR であること（`open_pulls.PLANNED`。#7119）。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。
     起動できたかは計画の履歴に残す（`history`。#6642）。"""
     return _launch(main, number, kind, told, ranks)
 
@@ -602,7 +609,7 @@ def _start(main: str, number: int, kind: str, told: Optional[str], ranks: Sequen
         if kind in children:
             children[kind]()
         elif kind in (START, AGAIN):
-            world.launch(main, number)
+            (world.launch_pull if told == open_pulls.PLANNED else world.launch)(main, number)
         elif kind in (APPROVE, REJECT):
             world.answer(main, number, kind == APPROVE, told)
         elif kind == APPROVE_RELEASE:

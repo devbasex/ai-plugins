@@ -17,7 +17,7 @@ from typing import Optional
 
 from ndf.adapters import git
 from ndf.core import places
-from ndf.domains.run import children, claims, flow, halt, outcome, queued, quickfix, report, restart, steps, stops
+from ndf.domains.run import children, claims, flow, halt, outcome, prior, queued, quickfix, report, restart, steps, stops
 from ndf.domains.run.outside import Outside
 
 
@@ -70,7 +70,7 @@ def _opened(number: int, folder: Path, main: Path, outside: Outside) -> flow.Job
     """記録を読んだ作業。即時修正の記録（番号は PR の番号）なら、PR を Issue の代わりに読み書きする口を持たせる（#6393）。"""
     job = flow.Job.open(number, folder, main, outside)
     if quickfix.is_fix(job.data):
-        job.outside = outside.pulls_as_issues()
+        job.outside = outside.pulls_as_issues(keeps_body=prior.is_authors_pull(job.data))
     return job
 
 

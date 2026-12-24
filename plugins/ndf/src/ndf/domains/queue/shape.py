@@ -179,7 +179,8 @@ def new_entry() -> dict[str, Any]:
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
-    `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。"""
+    `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
+    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
@@ -191,7 +192,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
-        open_pulls.KEY: None,
+        open_pulls.KEY: None, open_pulls.PLANNED: [],
     }  # fmt: skip
 
 
@@ -309,10 +310,10 @@ def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
     """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
-    人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。"""
+    人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。"""
     if not narrowed(entry):
         return set()
-    return set(numbers) - {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry)}
+    return set(numbers) - {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry), *open_pulls.planned(entry)}
 
 
 def verify_filed(entry: Mapping[str, Any]) -> set[int]:
