@@ -48,7 +48,7 @@ class Repo(NamedTuple):
 @dataclass(frozen=True)
 class Item:
     """対応の項目 1 件。`keys` は受け持つ設定のキー → 定義のダイジェスト（検査だけが使う）。`set_any` のどれかを書いてあれば済み。
-    `set_any` が無い項目は、旧いキーが残っていなければ済み。`files` があれば、当たるファイルのあるリポジトリだけに当てはまる。"""
+    `set_any` が無い項目は、旧いキーが残っていなければ済み。`record_only` の項目は、済んだかを設定から決められないので、記録があるまで残る。`files` があれば、当たるファイルのあるリポジトリだけに当てはまる。"""
 
     id: str
     since: str
@@ -60,6 +60,7 @@ class Item:
     files: tuple[str, ...] = ()
     set_any: tuple[str, ...] = ()
     elsewhere: Optional[str] = None
+    record_only: bool = False
 
 
 class Found(NamedTuple):
@@ -122,6 +123,8 @@ def _is_set(repo: Repo, key: str) -> bool:
 
 def is_done(item: Item, repo: Repo) -> bool:
     """今の設定で、項目の対応が済んでいるか。"""
+    if item.record_only:
+        return False
     return any(_is_set(repo, key) for key in item.set_any) if item.set_any else repo.old_keys is not None and not repo.old_keys()
 
 
@@ -136,7 +139,7 @@ def _state_now(item: Item, repo: Repo) -> str:
 def survey_items(repo: Repo) -> list[Found]:
     """項目ごとの判定。記録があればその判定を使い、無ければ今の設定から決める。"""
     rows = decided_rows(repo)
-    shown = [i for i in all_items() if i.set_any or repo.old_keys is not None]
+    shown = [i for i in all_items() if i.set_any or i.record_only or repo.old_keys is not None]
     return [Found(i, rows[i.id]["state"], rows[i.id]) if i.id in rows else Found(i, _state_now(i, repo), None) for i in shown]
 
 

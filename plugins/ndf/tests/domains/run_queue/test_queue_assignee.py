@@ -1,5 +1,5 @@
 """`ndf supervisor` の計画の対象を担当者で絞る（設定 `queue.assignee`。#7113）: 本人が担当者に含まれる Issue だけを新しく流し、
-名指し・デフォルトブランチを直す Issue・依存の相手・流している実行は担当者に関わらず扱う。決めなければ絞らない。"""
+名指し・デフォルトブランチを直す Issue・依存の相手・流している実行は担当者に関わらず扱う。決めなければ絞り、`all` で外す（#7120）。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import pytest
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.domains.queue import authors, plan, shape, status
+from ndf.domains.queue.world import World
 from ndf.domains.run import record
 from ndf.domains.settings import write
 from tickets_world import joined
@@ -41,20 +42,32 @@ ROWS = [issue(1, ME), issue(2), issue(3, OTHER), issue(4, OTHER, ME)]
 LEFT = {"no_assignee": [2], "other_assignee": [3]}
 
 
-def test_GitHub_では本人が担当者に含まれる_Issue_だけが範囲に入り_外れた理由が分かれる(monkeypatch: pytest.MonkeyPatch) -> None:
+def by_settings(monkeypatch: pytest.MonkeyPatch, world: World) -> None:
+    """`world_of` が外した担当者の絞りを、本物の設定から読むように戻す。"""
+    monkeypatch.delattr(world, "assignee")
+
+
+def test_設定を書かなくても_GitHub_では本人が担当者に含まれる_Issue_だけが範囲に入り_外れた理由が分かれる(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = world_of(monkeypatch, Hub(ROWS, "PRIVATE"))
-    monkeypatch.setattr(world, "assignee", lambda main: "me")
+    by_settings(monkeypatch, world)
     assert world.in_scope(MAIN, None) == authors.Inside("all", [1, 4], LEFT)
 
 
-def test_Redmine_では_API_キーの利用者が担当者のチケットだけが範囲に入る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_設定を書かなくても_Redmine_では_API_キーの利用者が担当者のチケットだけが範囲に入り_all_で外れる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     w = joined(tmp_path, monkeypatch)
     w.fake.add(1, assigned_to_id=w.fake.user)
     w.fake.add(2)
     w.fake.add(3, assigned_to_id=OTHER)
     world = redmine_world_of(monkeypatch, tmp_path, ListHub([]))
-    monkeypatch.setattr(world, "assignee", lambda main: "me")
+    by_settings(monkeypatch, world)
+    git_sandbox.sh(w.main, "init", "-q")
     assert world.in_scope(str(w.main), None) == authors.Inside("all", [1], LEFT)
+    assert write.set_value(w.main, "queue.assignee", "all", "local", None, None)["status"] == result.OK
+    assert world.in_scope(str(w.main), None) == authors.Inside("all", [], {})
 
 
 def test_人の決めた範囲と作成者とは_すべてを満たすものだけが入り_理由は範囲_作成者_担当者の順に採る(
@@ -89,15 +102,15 @@ def test_本人を読めないかボットなら_絞らずにそのことを返�
     assert world.in_scope(MAIN, None) == authors.Inside("all", [], {}, unread=True)
 
 
-def test_設定は_clone_の個人設定で決まり_決めなければ絞らず一覧も読まない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_clone_の個人設定で_all_にすると担当者で絞らず_一覧も読まない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git_sandbox.sh(tmp_path, "init", "-q")
     hub = Hub(ROWS, "PRIVATE")
     world = world_of(monkeypatch, hub)
+    by_settings(monkeypatch, world)
+    assert write.set_value(tmp_path, "queue.assignee", "all", "local", None, None)["status"] == result.OK
     assert (world.in_scope(str(tmp_path), None), hub.read) == (authors.Inside("all", [], {}), [])
     assert write.set_value(tmp_path, "queue.assignee", "me", "local", None, None)["status"] == result.OK
     assert world.in_scope(str(tmp_path), None).numbers == [1, 4]
-    assert write.set_value(tmp_path, "queue.assignee", "all", "local", None, None)["status"] == result.OK
-    assert world.in_scope(str(tmp_path), None) == authors.Inside("all", [], {})
 
 
 class Assigned(Fake):

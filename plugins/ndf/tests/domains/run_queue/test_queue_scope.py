@@ -161,6 +161,7 @@ def test_範囲の中の_Issue_は一覧のマイルストーンとラベルで�
     monkeypatch.setattr(world, "_hub", lambda main: Hub())
     monkeypatch.setattr(issues.issues_gh, "milestones", lambda hub: {"03 今": 7})
     monkeypatch.setattr(world, "limits", lambda main: {"authors": "all", "go_label": "ndf: go"})
+    monkeypatch.setattr(world, "assignee", lambda main: "all")  # 担当者の絞り（既定）は test_queue_assignee.py が見る
     assert (world.in_scope("/repo", NOW), world.in_scope("/repo", label)) == (
         authors.Inside("all", [1], {"scope": [2, 3]}),
         authors.Inside("all", [2], {"scope": [1, 3]}),

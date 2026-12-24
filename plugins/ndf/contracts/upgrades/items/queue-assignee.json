@@ -1,0 +1,10 @@
+{
+  "since": "12.9.1",
+  "gain": "計画（ndf supervisor）が、NDF を動かしている本人の担当の Issue だけを流し、ほかの人の Issue を先に進めない。担当者のいない Issue は流れなくなるので、開いている Issue に担当者を付ける",
+  "steps": "`ndf supervisor --take-ready` を打ち、担当者のいない Issue のうち今流せるものに本人を付ける。ほかの人が進める Issue には、Issue の管理先で先にその人を付けておく。条件を待っている Issue には、条件が揃った後の棚卸しで本人が付く。担当者がいないために外れた番号は、計画を回した後の `ndf supervisor --status` の `outside_why` の `no_assignee` で分かる。担当者で絞りたくなければ、計画を回す clone ごとに `ndf settings set queue.assignee all --scope local` を打つ。どちらかを済ませたら `ndf settings upgrades --done queue-assignee` で記録する",
+  "approval": false,
+  "record_only": true,
+  "keys": {
+    "queue.assignee": "f9fe66e0df9a"
+  }
+}
