@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     queue_order,
     release_answer,
     stocktake,
+    stocktake_pulls,
     trigger,
     upgrade_issue,
     verify_cycle,
@@ -224,17 +225,25 @@ def _publish(state: Mapping[str, Any]) -> None:
     durable_calls.set_event(record.EVENT, dict(state))
 
 
+def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
+    """人が決めた並び順（#6624）か、棚卸しが扱いを決めた PR（#7121）を、リポジトリの計画へ書く。"""
+    if message["kind"] == ORDER:
+        queue_order.set_order(entry, [int(n) for n in message["issues"]])
+    else:
+        planned_pulls.plan_settled(entry, message["rows"])
+
+
 def _absorb(state: dict[str, Any], message: Any) -> None:
-    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答と人が決めた並び順は判断を通さずに
-    その場で書く（#6399・#6624）。ほか（中断・再開）は休みを終えるだけ。
+    """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答と人が決めた並び順と
+    棚卸しが扱いを決めた PR は判断を通さずにその場で書く（#6399・#6624・#7121）。ほか（中断・再開）は休みを終えるだけ。
 
     要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
-    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, ORDER, answers.ANSWER):
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, ORDER, answers.ANSWER, stocktake_pulls.MESSAGE):
         return
     main = str(message["repo"])
-    if message["kind"] == ORDER:
+    if message["kind"] in (ORDER, stocktake_pulls.MESSAGE):
         if main in state["repos"]:  # 送る前にコマンドが確かめている。送った後に外したリポジトリには当てはめない
-            queue_order.set_order(state["repos"][main], [int(n) for n in message["issues"]])
+            _absorb_decided(state["repos"][main], message)
         return
     if message["kind"] == answers.ANSWER:
         why = "計画に無い" if main not in state["repos"] else answers.record_answer(state["repos"][main], message)

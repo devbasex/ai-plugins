@@ -1,7 +1,7 @@
 """`ndf supervisor` が計画で流す、人か bot が出した開いている PR（#7119）。
 
-流すと決めた PR は、計画のリポジトリの項目 `planned_pulls` に `{"pr": 番号, "why": 理由}` の行で残る。この項目へ行を足す所はまだ無く、
-空なら何も読まず、計画を変えない。周ごとに次を行う。
+流すと決めた PR は、計画のリポジトリの項目 `planned_pulls` に `{"pr": 番号, "why": 理由}` の行で残る。行を足すのは棚卸し
+だけである（`plan_settled`。#7121）。空なら何も読まず、計画を変えない。周ごとに次を行う。
 
 - まだ流していない PR をキューへ行の順に足す。キューの中の順は、Issue と同じく判断と `ndf supervisor --order` で決まる
 - マージされたか閉じられた PR を、項目・キュー・止まりから外す
@@ -13,13 +13,26 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from ndf.domains.queue import filed, stocktake_pulls
 from ndf.domains.queue.open_pulls import PLANNED, planned
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, drop_number, drop_row, escalated_rows, held_here, repeated_issues
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
+
+
+def plan_settled(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> None:
+    """棚卸しが扱いを反映した PR の行 `rows` から、進める PR と、作った Issue を計画へ入れる。もう入っている PR は重ねない。
+
+    PR は次に `observe_pulls` がキューへ足し、Issue は流してよい範囲へ入れて（`filed`）、キューへ入れるかを判断に任せる。"""
+    for row in stocktake_pulls.handed(rows):
+        if row["action"] == stocktake_pulls.FILE:
+            filed.note_filed(entry, [row["issue"]])
+        elif row["pr"] not in planned(entry):
+            entry[PLANNED] = [*entry[PLANNED], {"pr": row["pr"], "why": row["reason"]}]
 
 
 def observe_pulls(world: World, main: str, entry: dict[str, Any]) -> None:

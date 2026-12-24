@@ -25,6 +25,8 @@
         "tokens": {"$ref": "../../schemas/usage.schema.json#/$defs/tokens", "description": "--wait: 前の待ちからの判断の AI のトークンの量"},
         "used": {"$ref": "../../schemas/usage.schema.json#/$defs/used", "description": "--wait: 前の待ちからの判断の AI の使用量の、人が読む 1 行"},
         "assigned": {"type": "array", "items": {"type": "integer"}, "description": "--take-ready: 担当者のいない Issue のうち、本人に付けたものの番号（#7118）"},
+        "pulls": {"type": "array", "items": {"type": "object", "required": ["pr"]}, "description": "--pulls: 対応する Issue の無い開いている PR と、扱いを決める材料。--settle-pulls: PR ごとの扱い（action）・理由（reason）・結び付けたか作った Issue（issue）・本人に付けたか（assigned）・反映しなかった理由（error）（#7121）"},
+        "issues": {"type": "array", "items": {"type": "object", "required": ["issue", "title"]}, "description": "--pulls: PR を結び付けてよい、開いている Issue の番号と題（#7121）"},
         "days": {"type": "integer", "description": "--report: 集計した日数（今から遡る）"},
         "by_kind": {"type": "array", "description": "--report: バージョンを分けない、処理の種類ごとの集計。項目は items の process の行から kind と version を除いたもの", "items": {"type": "object", "required": ["name", "count", "failed", "seconds", "usd", "tokens"]}},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},
@@ -163,7 +165,8 @@
           "fixed": {"type": "integer", "description": "stocktake: 本文を直した Issue の数"},
           "closed": {"type": "integer", "description": "stocktake: 閉じた Issue の数"},
           "pending": {"type": "array", "description": "stocktake: 人の判断待ち（承認の要る反映。issue・action（やらない・前倒し・後ろ倒し・そのほか）・reason・depth）。1 件ずつ ndf ask の質問にする"},
-          "assigned": {"type": "array", "items": {"type": "integer"}, "description": "stocktake: 担当者のいない実行できる Issue のうち、本人に付けたものの番号（#7118）。途中で止まれば空。始めなかった棚卸しと、前のバージョンの棚卸しには無い"}
+          "assigned": {"type": "array", "items": {"type": "integer"}, "description": "stocktake: 担当者のいない実行できる Issue のうち、本人に付けたものの番号（#7118）。途中で止まれば空。始めなかった棚卸しと、前のバージョンの棚卸しには無い"},
+          "triaged": {"type": "array", "items": {"type": "object", "required": ["pr", "action", "reason", "assigned", "error"]}, "description": "stocktake: 対応する Issue の無い PR ごとの扱い（proceed・link・file・close・ask）と理由・結び付けたか作った Issue・本人に付けたか・反映しなかった理由（#7121）。始めなかった棚卸しと、前のバージョンの棚卸しには無い"}
         }
       }
     }

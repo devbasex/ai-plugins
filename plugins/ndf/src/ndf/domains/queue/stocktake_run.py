@@ -11,6 +11,9 @@
 
 3. 深さが止まらずに終われば、担当者のいない実行できる Issue を本人に付ける（`take_ready`。#7118）。AI には付けさせない
 
+4. 対応する Issue の無い開いている PR があれば、AI に扱いを決めさせて反映する（`stocktake_pulls`。#7121）。進める PR はマージせず、
+   結果に載せて計画へ渡す。前の棚卸しで人に聞くと決めてから変わっていない PR は、聞き直さずに前の行を引き継ぐ
+
 深さごとに AI（`Bash` で `ndf issues` を打つ）を 1 回呼び、直した件数・閉じた件数・人の判断待ち（承認の要る反映）を回答させる。
 承認の要る反映は無人の経路の決まりどおり行わせず、`ndf supervisor` が人の判断待ちを `ndf ask` の質問にする。
 
@@ -32,11 +35,13 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits, result
 from ndf.core import places
+from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import cli as backlog_cli
 from ndf.domains.backlog import depth, state, sub_scope
 from ndf.domains.backlog.cli_input import ndf_settings
 from ndf.domains.backlog.model import DIFF, OVERHAUL, REVIEW
-from ndf.domains.queue import events, release_run, take_ready
+from ndf.domains.queue import events, open_pulls, release_run, stocktake_pulls, take_ready
+from ndf.domains.queue.shape import STOCKTAKE_LAST
 from ndf.domains.run import lock, pulse, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
@@ -62,6 +67,12 @@ SINCE = "since"
 ACCOUNT = "ai_account"
 # 結果の、本人に付けた Issue の番号と、付けられなかった理由（無ければ None）のキー（#7118。前のバージョンの結果には無い）
 ASSIGNED, ASSIGN_NOTE = "assigned", "assign_note"
+# 結果の、対応する Issue の無い PR ごとの扱い（`stocktake_pulls` の行）と、知らせる文（無ければ None）のキー（#7121。前のバージョンの結果には無い）
+PULLS, PULLS_NOTE = "triaged", "triage_note"
+# PR の行の、人に聞くと前の棚卸しが決めてから変わっていないので、引き継いだことの項目
+CARRIED = "carried"
+# PR の扱いを決める AI に許す Tool。材料は外の人の文を含みうるので、読むだけにする
+PULL_TOOLS = READ_TOOLS
 # 結果の、ほかが棚卸しのロックを持っていたときに、そのロックが同じ差分の起点の棚卸しを進めていたかのキー（#6648）
 SAME = "same"
 # 入力の、課題発見が起票して差分の棚卸しで順位を付けさせる Issue の番号のキー（#6576。前の形の入力には無い）
@@ -71,6 +82,8 @@ RANKS = "ranks"
 Ask = Callable[[str, str, Sequence[int]], tuple[dict[str, Any], Spend]]
 # 付けない番号（人の判断待ち）→ 本人に付けた Issue
 Assign = Callable[[Collection[int]], take_ready.Assigned]
+# 対応する Issue の無い PR の扱いを決めて反映した結果
+Pulls = Callable[[], stocktake_pulls.Settled]
 
 
 def _inputs_folder(main: Path) -> Path:
@@ -110,15 +123,20 @@ def read_inputs(main: Path) -> dict[str, Any]:
 
 
 def stocktake(
-    main: Path, ask: Ask, due: Callable[[str], list[str]], hold: Callable[[Path], AbstractContextManager[Any]], assign: Assign
+    main: Path,
+    ask: Ask,
+    due: Callable[[str], list[str]],
+    hold: Callable[[Path], AbstractContextManager[Any]],
+    assign: Assign,
+    pulls: Pulls,
 ) -> dict[str, Any]:
     """棚卸しを 1 回流し、結果 JSON を返す。`ask` は深さ 1 つを AI に流させる口、`due` は深さを起動する条件（空なら起動しない）、
-    `hold` はリポジトリの棚卸しのロック、`assign` は担当者のいない実行できる Issue を本人に付ける口。"""
+    `hold` はリポジトリの棚卸しのロック、`assign` は担当者のいない実行できる Issue を本人に付ける口、`pulls` は対応する Issue の無い PR の扱いを決めて反映する口。"""
     inputs = read_inputs(main)
     since, approved = str(inputs[SINCE]), [int(n) for n in inputs["approved"]]
     rows: list[dict[str, Any]] = []
     spent = Spend()
-    assigned = take_ready.Assigned([])
+    assigned, settled = take_ready.Assigned([]), stocktake_pulls.Settled([])
     try:
         with hold(main) as held, pulse.watch_step(lambda: _keep_lock(held)):
             held.keep(diff_step(since))  # 断られたほかのマシンが、同じ差分を進めているかをロックから読む（#6648）
@@ -128,13 +146,16 @@ def stocktake(
                 spent += used
             if all(r["error"] is None for r in rows):
                 assigned = assign({p["issue"] for r in rows for p in r["pending"]})
+                settled = pulls()
+                spent += settled.spent
     except lock.Busy as exc:
         same = exc.holder is not None and exc.holder.step == diff_step(since)
         busy = {lock.BUSY: {"reason": str(exc), SAME: same}}
         return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: {**_totals(since, rows, spent), **busy}})
     except lock.LockError as exc:
         return result.stopped(TOOL, "precondition", f"棚卸しを始めない: {exc}", metrics={KEY: _totals(since, rows, spent)})
-    metrics = {KEY: {**_totals(since, rows, spent), ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note}}
+    charged = {ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note, PULLS: settled.rows, PULLS_NOTE: settled.note}
+    metrics = {KEY: {**_totals(since, rows, spent), **charged}}
     failed = next((r for r in rows if r["error"] is not None), None)
     if failed is not None:
         return result.stopped(TOOL, "precondition", f"{failed['depth']} の棚卸しが止まった: {failed['error']}", metrics=metrics)
@@ -144,10 +165,11 @@ def stocktake(
 
 
 def assigned_text(got: Mapping[str, Any]) -> str:
-    """本人に付けた Issue の番号と、付けられなかった理由の文。どちらも無ければ空。"""
+    """本人に付けた Issue の番号と付けられなかった理由、対応する Issue の無い PR の扱いの文。どれも無ければ空。"""
     numbers = got[ASSIGNED] if ASSIGNED in got else []
     said = f"・本人に付けた {len(numbers)} 件（{' '.join(f'#{n}' for n in numbers)}）" if numbers else ""
-    return f"{said}。{got[ASSIGN_NOTE]}" if got.get(ASSIGN_NOTE) else said
+    more = [got.get(ASSIGN_NOTE), stocktake_pulls.rows_text(got[PULLS]) if PULLS in got else None, got.get(PULLS_NOTE)]
+    return "。".join([said, *(m for m in more if m)])
 
 
 def diff_step(since: str) -> str:
@@ -224,7 +246,7 @@ def ended(folder: Path) -> dict[str, Any]:
         return {**empty_result(None), "error": reason}
     busy = {lock.BUSY: body[lock.BUSY]} if lock.BUSY in body else {}
     used = {k: body[k] for k in Spend().fields() if k in body}  # 前のバージョンの子の結果には無い項目がある
-    charged = {k: body[k] for k in (ASSIGNED, ASSIGN_NOTE) if k in body}
+    charged = {k: body[k] for k in (ASSIGNED, ASSIGN_NOTE, PULLS, PULLS_NOTE) if k in body}
     return {**out, **used, **charged, "error": None if status == result.OK else summary, **busy}
 
 
@@ -272,14 +294,46 @@ def assign_of(main: Path) -> Assign:
     return assign
 
 
+def pulls_of(main: Path, account: Optional[str], entry: Optional[Mapping[str, Any]]) -> Pulls:
+    """対応する Issue の無い PR の扱いを AI に決めさせて反映する口。`entry` は計画のリポジトリの項目（計画に無ければ None）。
+    できなくても棚卸しの結果を失わず、理由を結果に残す。"""
+    last = None if entry is None else entry[STOCKTAKE_LAST]
+    asked = {r["pr"]: r for r in (last[PULLS] if last and PULLS in last else []) if r["action"] == stocktake_pulls.ASK}
+
+    def run() -> stocktake_pulls.Settled:
+        spent = Spend()
+        try:
+            hub = hub_of(main)
+            tracker = trackers.open_tracker(main, lambda: hub)
+            desk = stocktake_pulls.Desk(hub, tracker, main, os.environ, () if entry is None else open_pulls.planned(entry))
+            board = stocktake_pulls.read_board(desk)
+            kept = [{**asked[n], CARRIED: True} for n, p in board.pulls.items() if n in asked and asked[n]["updated_at"] == p["updated_at"]]
+            desk = desk._replace(skip={*desk.skip, *(r["pr"] for r in kept)})
+            board = board._replace(pulls={n: p for n, p in board.pulls.items() if n not in desk.skip})
+            if not board.pulls:
+                return stocktake_pulls.Settled(kept, board.note)
+            material = json.dumps(stocktake_pulls.material(board, hub.repo), ensure_ascii=False, indent=1)
+            prompt = contracts.load_text(stocktake_pulls.PROMPT).format(material=material)
+            launch = Launch(account, PULL_TOOLS, (main,))
+            answer, spent, _account = call_ai(prompt, main, limits.seconds(LIMIT), stocktake_pulls.SCHEMA, launch)
+            settled = stocktake_pulls.settle(desk, answer)
+            return settled._replace(rows=[*kept, *settled.rows], spent=spent)
+        except Exception as exc:  # noqa: BLE001 ネットワーク: GitHub と AI のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
+            spent = exc.spent if isinstance(exc, Failed) else spent
+            return stocktake_pulls.Settled([], f"対応する Issue の無い PR の扱いを決められない: {type(exc).__name__}: {exc}", spent)
+
+    return run
+
+
 def hub_of(main: Path) -> github.GitHub:
     """コードのリポジトリの GitHub の読み書き。"""
     return backlog_cli.hub(Git(main).remote_repo())
 
 
-def main(main_dir: Path) -> dict[str, Any]:
-    """`ndf supervisor --stocktake` の本体。"""
+def main(main_dir: Path, entry: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """`ndf supervisor --stocktake` の本体。`entry` は計画のリポジトリの項目（計画に無ければ None）。"""
     inputs = read_inputs(main_dir)
     ranks = [int(n) for n in inputs[RANKS]] if RANKS in inputs else []
     scope = sub_scope.stocktake_scope(main_dir, os.environ)
-    return stocktake(main_dir, ai_ask(main_dir, inputs[ACCOUNT], ranks, scope), due_of(main_dir), lock.hold_stocktake, assign_of(main_dir))
+    ask, pulls = ai_ask(main_dir, inputs[ACCOUNT], ranks, scope), pulls_of(main_dir, inputs[ACCOUNT], entry)
+    return stocktake(main_dir, ask, due_of(main_dir), lock.hold_stocktake, assign_of(main_dir), pulls)

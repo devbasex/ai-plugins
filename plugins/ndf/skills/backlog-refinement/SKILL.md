@@ -55,7 +55,7 @@ allowed-tools:
 ## 担当者で決まる範囲
 
 **ふだんの棚卸しは、本人の担当と、担当者のいない Issue だけを扱う。** ほかの人の担当の Issue は調べず、順位を付けず、書き換えない。引数
-`--all-assignees` で指示されたときだけ、`candidates`・`rank`・`apply` のすべてに同じ引数を付け、すべての Issue を扱う。
+`--all-assignees` で指示されたときだけ、`candidates`・`rank`・`apply` と手順 4 の PR のコマンドのすべてに同じ引数を付け、すべての Issue と PR を扱う。
 場面ごとの扱いは [references/assignees.md](references/assignees.md) にある。
 
 ## 用語
@@ -120,7 +120,7 @@ allowed-tools:
 | 2B | 全体で突き合わせて区分と見積の段階を確定する | **しない** | なし |
 | 2C | 順位を算出する | しない | なし（記録だけ） |
 | 3 | 反映する | 依存の無いものだけ割る | あり |
-| 4 | 担当者のいない実行できる Issue を本人に付ける | しない | あり（担当者だけ） |
+| 4 | 担当者のいない実行できる Issue を本人に付け、対応する Issue の無い開いている PR の扱いを決める | しない | あり |
 
 **ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を完了報告へ載せる。設定を変えるかはブランチ運用の方針で、このリファインメントの範囲の外なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
 
@@ -368,10 +368,11 @@ ndf issues apply --plan plan.json [--run-id <id>] [--all-assignees]
   要求が同じとは限らない。親子の関係を付け替えると、元の親が元の課題の親の欄から消えるためである
 - 要求が別の課題はまとめない。同じ修正レイヤーを指すだけの組は、今までどおり親 issue で結ぶ
 
-### 手順 4: 担当者のいない Issue を本人に付ける
+### 手順 4: 担当者のいない Issue を本人に付け、対応する Issue の無い PR の扱いを決める
 
 `ndf supervisor --take-ready [--skip "12 34"]` を棚卸しをするリポジトリの clone の中で打つ。今流せる Issue に本人が付き、番号が `metrics.assigned` に返る。
 `--skip` には「要判断」か「やらない」の承認待ちの番号を渡す。**無人の経路では打たない**（`ndf supervisor` が行う）。選び方は [references/assignees.md](references/assignees.md) にある。
+次に、対応する Issue の無い開いている PR を `ndf supervisor --pulls` で拾い、扱いと理由を決めて `--settle-pulls` で反映する（[references/pulls.md](references/pulls.md)）。その場でマージしない。
 
 ## 自動で反映してよい変更と、返す変更
 
@@ -475,6 +476,7 @@ ndf issues apply --plan plan.json [--run-id <id>] [--all-assignees]
 | 反映 | 直した件数・閉じた件数・返した件数 |
 | 未設定のまま残った課題 | 件数と理由（主題が合わず重要度も低い / 1 件しか残らない / 複数に当てはまる） |
 | 本人に付けた Issue | 手順 4 の `metrics.assigned` の番号。付けられなかったものは番号と理由。0 件なら 0 件と書く |
+| 対応する Issue の無い PR | PR ごとの扱いと理由、本人に付けた番号、反映できなかった理由。0 件なら 0 件と書く |
 | 待った回数 | 外部への書き込みの制限に当たった回数と、待った長さ |
 | 順位 | マイルストーンごとの件数と切り出しの境界（課題の番号と Size の和 / 容量）。容量が無ければ境界を書かない |
 | 前倒し・後ろ倒し | 候補ごとの移す元と先・扱い（自動 / 承認 / 承認済み）・境界との差。退けたものも並べる |

@@ -1,0 +1,7 @@
+{
+  "term": "PR の扱い",
+  "context": "ndf-issue-upkeep",
+  "meaning": "棚卸しが、対応する Issue の無い開いている PR ごとに 1 つ選ぶもの。そのまま進める（proceed）・関わる Issue に結び付ける（link）・Issue を作って計画に入れる（file）・閉じる（close）・人に聞く（ask）の 5 つで、理由と一緒に棚卸しの結果に出す",
+  "code": "HANDLINGS",
+  "source": "plugins/ndf/src/ndf/domains/queue/stocktake_pulls.py"
+}
