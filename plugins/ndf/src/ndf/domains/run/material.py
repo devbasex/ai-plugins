@@ -182,13 +182,16 @@ def _included_pulls(ask: Mapping[str, Any]) -> Item:
     return known_item(items=ask["pulls"]) if ask["pulls"] else none_item("前のバージョンの後に入った PR は無い")
 
 
-def release_items(ask: Mapping[str, Any]) -> dict[str, Item]:
-    """バージョンを出す質問 `ask`（計画の `release_ask`）の材料。前の形の計画の質問は `release_material` を持たない。"""
-    given = ask.get("release_material")
+def told_release_items(given: Optional[Mapping[str, Any]]) -> dict[str, Item]:
+    """判断の AI の回答の `release_material` の項目: 利用者への影響・バージョン種別の理由・元に戻す方法。版上げの承認にも載せる（#7138）。"""
     told = ToldRelease() if given is None else ToldRelease(**given)
     return dict(
         user_impact=_told_item(told.user_impact),
-        included_pulls=_included_pulls(ask),
         level_reason=unavailable_item(NOT_TOLD) if told.level_reason is None else known_item(text=told.level_reason),
         rollback=_told_item(told.rollback),
     )
+
+
+def release_items(ask: Mapping[str, Any]) -> dict[str, Item]:
+    """バージョンを出す質問 `ask`（計画の `release_ask`）の材料。前の形の計画の質問は `release_material` を持たない。"""
+    return {**told_release_items(ask.get("release_material")), "included_pulls": _included_pulls(ask)}
