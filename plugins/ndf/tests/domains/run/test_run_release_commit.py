@@ -12,6 +12,7 @@ import git_sandbox
 import pytest
 
 from ndf.adapters import ci
+from ndf.contracts import exit_codes
 from ndf.core import places
 from ndf.domains.queue import release_run
 from ndf.domains.run import cli as run_cli
@@ -273,6 +274,31 @@ def test_7020_commit_is_refused_when_the_release_makes_a_bump_pull(made: SimpleN
     with pytest.raises(run_release.ReleaseError, match="--commit"):
         run_release.release("patch", made.work, commit="main")
     assert made.hub.created == []
+
+
+def test_7133_承認を求めると_欠けの名前がバージョンの_incomplete_で終わり_計画は承認待ちと読む(
+    tagged: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """結果は形の検査を通り、承認の材料・続け方・出すコミットへのリンクを持つ。承認の行は含む PR を承認の対象として挙げない。"""
+    monkeypatch.chdir(tagged.work)
+    monkeypatch.setenv("NDF_ASK_SCREEN", "1")
+    monkeypatch.setattr(run_cli, "_sweep", lambda _: [])
+    monkeypatch.setattr(run_cli, "_prune", lambda _: [])
+    pinned = git_sandbox.sh(tagged.origin, "rev-parse", "main", strip=True)
+    commit = f"https://github.com/o/r/commit/{pinned}"
+    code = run_cli.main(["--release", "patch"])
+    line = capsys.readouterr().out.strip().splitlines()[-1]
+    out = json.loads(line)
+    assert (code, out["cause"]["kind"]) == (exit_codes.code_of("incomplete"), "incomplete")
+    assert [(g["kind"], g["name"]) for g in out["gaps"]] == [("release", VERSION)]
+    assert "--release patch --approve" in out["cause"]["detail"]
+    release = out["metrics"]["release"]
+    assert (release["approval"]["version"], release["approval"]["commit"]) == (VERSION, commit)
+    assert VERSION in release["ask"]["approval_line"] and "版上げの PR" not in release["ask"]["approval_line"]
+    assert [link["url"] for link in release["ask"]["links"]] == [commit, f"{commit}/checks"]
+    folder = places.prepare("ndf-run", tagged.work)
+    (folder / release_run.OUT).write_text(line + "\n", encoding="utf-8")
+    assert release_run.ended_release(folder) == {"state": "waiting", "approval": release["approval"]}
 
 
 def test_7020_cli_passes_the_commit_and_requires_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

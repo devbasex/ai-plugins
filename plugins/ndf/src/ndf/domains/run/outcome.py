@@ -142,7 +142,8 @@ def _release_stop(exc: Exception, level: str, summary: str, fields: Mapping[str,
     fields["metrics"]["release"] = {"approval": exc.approval, **_gate_ask(window.RELEASE, exc.approval, f"ndf run --release {level}")}
     how = f"済んだ後に --release {level}" if on_github.KEY in exc.approval else f"利用者が承認した後にだけ --release {level} --approve"
     detail = f"{exc}。{how}（Issue の番号は省く）を添えてもう一度実行すると続きから進む"
-    gaps = [{"kind": "release", "name": exc.approval["pr"], "reason": str(exc)}]
+    name = exc.approval["pr"] or exc.approval["version"]  # 版上げの PR を作らない形は PR が空（#7133）
+    gaps = [{"kind": "release", "name": name, "reason": str(exc)}]
     return result.emit(result.stopped(TOOL, "incomplete", detail, gaps=gaps, **fields), columns=COLUMNS)
 
 
