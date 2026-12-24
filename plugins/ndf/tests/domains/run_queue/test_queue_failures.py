@@ -204,6 +204,8 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "priority": None,
         "scope": None,
         "authors": None,
+        "assignee": "all",
+        "assignee_note": None,
         "outside": 0,
         "outside_why": {},
         "queue": [2],

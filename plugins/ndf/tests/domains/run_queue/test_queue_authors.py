@@ -109,24 +109,26 @@ def world_of(monkeypatch: pytest.MonkeyPatch, hub: Hub, **limits: Any) -> world_
 def test_公開リポジトリでは書き込み権限のある人と_ndf_queue_自身の_Issue_だけが範囲に入り_ほかの_bot_は入らない(
     monkeypatch: pytest.MonkeyPatch, visibility: str
 ) -> None:
-    assert world_of(monkeypatch, Hub(ROWS, visibility)).in_scope(MAIN, None) == ("write", [1, 2, 6], {"no_label": [3, 4, 5, 7]})
+    assert world_of(monkeypatch, Hub(ROWS, visibility)).in_scope(MAIN, None) == authors.Inside(
+        "write", [1, 2, 6], {"no_label": [3, 4, 5, 7]}
+    )
 
 
 def test_非公開リポジトリは作成者で絞らず_一覧も読まない(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub(ROWS, "PRIVATE")
-    assert world_of(monkeypatch, hub).in_scope(MAIN, None) == ("all", [], {})
+    assert world_of(monkeypatch, hub).in_scope(MAIN, None) == authors.Inside("all", [], {})
     assert hub.read == []
 
 
 def test_設定で公開リポジトリをだれでもに_非公開リポジトリを書き込み権限のある人に変えられる(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert world_of(monkeypatch, Hub(ROWS), authors="all").in_scope(MAIN, None) == ("all", [], {})
+    assert world_of(monkeypatch, Hub(ROWS), authors="all").in_scope(MAIN, None) == authors.Inside("all", [], {})
     assert world_of(monkeypatch, Hub(ROWS, "PRIVATE"), authors="write").in_scope(MAIN, None).numbers == [1, 2, 6]
 
 
 def test_人が決めた範囲と作成者の両方を満たす_Issue_だけが範囲に入る(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [row(1, "writer", "MEMBER", ("now",)), row(2, "writer", "MEMBER"), row(3, "outsider", "NONE", ("now",))]
     got = world_of(monkeypatch, Hub(rows)).in_scope(MAIN, {"kind": "label", "name": "now"})
-    assert got == ("write", [1], {"scope": [2], "no_label": [3]})
+    assert got == authors.Inside("write", [1], {"scope": [2], "no_label": [3]})
 
 
 @pytest.mark.parametrize(
@@ -152,7 +154,7 @@ def test_ラベルはオーナーグループのメンバーが付け_その後�
     monkeypatch: pytest.MonkeyPatch, found: dict[str, Any], why: Optional[str]
 ) -> None:
     hub = Hub([row(4, "github-actions[bot]", "NONE", ("ndf: go",))], marks={4: found})
-    assert world_of(monkeypatch, hub).in_scope(MAIN, None) == ("write", [] if why else [4], {why: [4]} if why else {})
+    assert world_of(monkeypatch, hub).in_scope(MAIN, None) == authors.Inside("write", [] if why else [4], {why: [4]} if why else {})
 
 
 class Public(Fake):

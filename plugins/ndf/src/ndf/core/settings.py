@@ -57,6 +57,8 @@ CONTAINER_ENV = identity.env_name("in-container")
 COPIED = "copied"
 # リポジトリの流してよい範囲と、サブリポジトリとして扱うか（`is_sub_repository`）のキー。`ndf supervisor` と棚卸しが読む
 ISSUE_SCOPE = "queue.scope"
+# 計画の対象を担当者で絞るかのキー（#7113）
+ISSUE_ASSIGNEE = "queue.assignee"
 SUB_REPOSITORY = "queue.sub_repository"
 META = ("version", "$schema", COPIED)
 # hook の読み方で読めなかった設定の理由（理由 → None。同じ理由は 1 つにまとめる）。hook の計測の記録へ渡す（`take_unread`）

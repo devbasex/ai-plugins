@@ -18,6 +18,7 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | 閉じた理由（「やらない」= not planned） | 状態 `statuses.rejected` | 読み取りだけ。ほかの終了の状態は完了とみなす |
 | 起票の本文の `## 着手の条件` | NDF のまとまりの同じ章 | 対応先。NDF が後から書き換える章なので、人の文に置かない |
 | 待つ相手が始まったか（`ndf: running` のラベル・閉じる PR） | なし | 対応先なし。閉じたかだけを読む（流している最中かは計画とロックで見る） |
+| 担当者（`assignees`） | 担当者（`assigned_to`。1 人） | 読み取りだけ。グループの担当は、本人の担当とみなさない |
 | `ndf: go`（作成者の絞り） | なし | 対応先なし。チケットを書けるのはプロジェクトのメンバーだけなので、作成者で絞らない |
 | closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs redmine#<番号>` にし、マージの後に `close` で閉じる |
 """
@@ -30,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters.redmine import Kind, RedmineError
 from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.run import approval_text, criteria_edits, leftover, start_conditions
@@ -117,6 +119,7 @@ class RedmineIssues:
             "labels": [{"name": n} for n in names],
             "milestone": None if version is None else {"title": version},
             "user": {"login": ticket.author_name, "id": ticket.author_id},
+            "assignees": [] if ticket.assigned_to_id is None else [{"id": ticket.assigned_to_id}],
             "author_association": "MEMBER",
             "html_url": self._url(ticket.number),
             "created_at": ticket.created_on,
@@ -336,6 +339,15 @@ class RedmineIssues:
     def trust_source(self) -> None:
         """作成者と書き込み権限を確かめる口は無い（対応先なし。チケットを書けるのはプロジェクトのメンバーだけ）。"""
         return None
+
+    def my_id(self) -> Optional[int]:
+        """チケットの担当者と照らす本人（API キーの利用者）の ID。利用者を読む権限か口が無ければ None（#7113）。"""
+        try:
+            return read.current_user(self.ctx)
+        except RedmineError as exc:
+            if exc.kind in (Kind.forbidden, Kind.not_found):
+                return None
+            raise
 
     def set_milestone(self, number: int, name: str) -> None:
         """題 `name` の対象バージョンを割り当てる（同じ名前が 2 つあれば `AmbiguousVersion`）。"""

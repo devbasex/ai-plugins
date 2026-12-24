@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
-from ndf.core import places
+from ndf.core import places, settings
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
@@ -132,6 +132,10 @@ REQUEUE_WHY = "開いた blocked by が閉じたら、判断を待たずにキ�
 # オーガナイザーへ上げたものの種類 → `--status` の理由の頭（並びは出す順）。閉じた Issue の作業場所は、未保存の変更があるので消せない
 # （確かめと削除のリクエスト。#6751）
 ESCALATED_WORDS = {referee.STUCK_KIND: "止まりが直らない", referee.WORKTREE_KIND: "作業場所を消せない"}
+
+
+# 結果の metrics のリポジトリの、担当者の絞りについて知らせることの項目（`_assignee_note`）
+ASSIGNEE_NOTE = "assignee_note"
 
 
 def stop_text(stop: Mapping[str, Any]) -> str:
@@ -499,10 +503,29 @@ def _intake_count() -> int:
     return sum(intake.triage(q) is not None for q in found)
 
 
+def _assignee_note(entry: Mapping[str, Any]) -> Optional[str]:
+    """担当者で絞る設定のリポジトリで人へ知らせること: 本人を読めないので絞っていない・担当者のために対象が 0 件（直し方を添える）。
+    無ければ None（#7113）。"""
+    if entry[scope.ASSIGNEE] != scope.ME:
+        return None
+    if entry[scope.ASSIGNEE_UNREAD]:
+        return "担当者で絞る設定だが、Issue の管理先から本人を読めない（token の利用者がボットのときも）ので、担当者で絞らずに流す"
+    left = entry[scope.OUTSIDE_WHY]
+    free, others = (len(left[why]) if why in left else 0 for why in (authors.NO_ASSIGNEE, authors.OTHER_ASSIGNEE))
+    if entry[scope.INSIDE] or not free + others:
+        return None
+    return (
+        f"本人が担当の Issue が 0 件なので、名指しした Issue のほかは新しく流さない（担当者なし {free} 件・ほかの人の担当 {others} 件）。"
+        f"直すには、流す Issue の担当者に本人を付けるか、ndf settings set {settings.ISSUE_ASSIGNEE} {scope.ALL} --scope local で担当者で絞るのをやめる"
+    )
+
+
 def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
         scope.AUTHORS: entry[scope.AUTHORS],
+        scope.ASSIGNEE: entry[scope.ASSIGNEE],
+        ASSIGNEE_NOTE: _assignee_note(entry),
         "outside": sum(map(len, entry[scope.OUTSIDE_WHY].values())),
         scope.OUTSIDE_WHY: entry[scope.OUTSIDE_WHY],
         "queue": entry["queue"],
@@ -542,6 +565,11 @@ def _outside_said(metrics: Mapping[str, Any]) -> list[str]:
     counts = Counter(why for row in metrics["repos"] for why, numbers in row[scope.OUTSIDE_WHY].items() for _ in numbers)
     whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items())
     return [f"。流してよい範囲の外なので流さない Issue が {outside} 件ある（{whys}）"]
+
+
+def _assignee_said(metrics: Mapping[str, Any]) -> list[str]:
+    """担当者の絞りについてリポジトリごとに知らせること（`_assignee_note`）。"""
+    return [f"。{row['repo']} は{row[ASSIGNEE_NOTE]}" for row in metrics["repos"] if row[ASSIGNEE_NOTE]]
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -593,7 +621,7 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
-_STATE_CLAUSES = (_outside_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
+_STATE_CLAUSES = (_outside_said, _assignee_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
 
 
 def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:

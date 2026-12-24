@@ -76,7 +76,7 @@ from ndf.domains.queue.observe import (
     read_usage,
 )
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.scope import INSIDE, NAMED, SCOPE
+from ndf.domains.queue.scope import ASSIGNEE, ASSIGNEE_UNREAD, INSIDE, NAMED, SCOPE, limits_of
 from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -372,9 +372,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state[concurrency.MERGE_LIMIT] = concurrency.saved_merge_limit(os.environ)
     for main, entry in state["repos"].items():
         world.sync_main(main)  # マージの後の設定を読む（#6619）
-        entry[priority.RANK], allowed = world.rank(main), world.scope(main)
-        if entry.get(SCOPE) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
-            entry[SCOPE], entry[INSIDE] = allowed, []
+        entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))
+        if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
+            (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
         before, escalated = list(entry["running"]), escalated_rows(entry)
         happened[main] = observe_repo(world, main, entry, pause)
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
@@ -432,7 +432,7 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         if entry["leaving"]:
             continue
         wished = [f"{history.WISH}{w['text']}" for w in state["wishes"] if w["repo"] == main]
-        if entry["last"] is not None and entry["last"].get(SCOPE) != entry.get(SCOPE):
+        if entry["last"] is not None and limits_of(entry["last"]) != limits_of(entry):
             wished.append("流してよい範囲が変わった")
         earlier = [e for e in entry[UNJUDGED] if e not in happened[main]]
         seen = look_repo(world, main, entry, [*earlier, *happened[main], *wished], at, pause is not None)
@@ -519,7 +519,14 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     if "error" in judged:
         judgment["error"] = judged["error"]
     else:
-        entry["last"] = {"commit": seen["metrics"]["commit"], "at": judged["began"], SCOPE: entry.get(SCOPE), INSIDE: list(entry[INSIDE])}
+        allowed, assignee = limits_of(entry)
+        entry["last"] = {
+            "commit": seen["metrics"]["commit"],
+            "at": judged["began"],
+            SCOPE: allowed,
+            ASSIGNEE: assignee,
+            INSIDE: list(entry[INSIDE]),
+        }
         wishes = [w for w in state["wishes"] if w["repo"] == main]
         state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         entry[UNJUDGED] = []  # 貯めた出来事は、この判断へ渡した

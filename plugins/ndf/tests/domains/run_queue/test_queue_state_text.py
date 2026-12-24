@@ -19,7 +19,7 @@ _BASE = (
 
 
 def _metrics(**extra: Any) -> dict[str, Any]:
-    repo = {"repo": "o/r", "outside": 0, scope.OUTSIDE_WHY: {}, "running": [], open_pulls.KEY: None}
+    repo = {"repo": "o/r", "outside": 0, status.ASSIGNEE_NOTE: None, scope.OUTSIDE_WHY: {}, "running": [], open_pulls.KEY: None}
     return {
         "state": "running",
         "running": 2,
@@ -48,12 +48,27 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
         {
             "repo": "o/a",
             "outside": 3,
+            status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {authors.NO_LABEL: [5, 6], authors.OTHER_SCOPE: [7]},
             "running": [9],
             open_pulls.KEY: {"limit": 2, "pulls": [{"pr": 11, "issue": 1}]},
         },
-        {"repo": "o/b", "outside": 0, scope.OUTSIDE_WHY: {}, "running": [], open_pulls.KEY: {"limit": 0, "pulls": []}},
-        {"repo": "o/c", "outside": 0, scope.OUTSIDE_WHY: {}, "running": [], open_pulls.KEY: {"limit": 5, "pulls": []}},
+        {
+            "repo": "o/b",
+            "outside": 0,
+            status.ASSIGNEE_NOTE: None,
+            scope.OUTSIDE_WHY: {},
+            "running": [],
+            open_pulls.KEY: {"limit": 0, "pulls": []},
+        },
+        {
+            "repo": "o/c",
+            "outside": 0,
+            status.ASSIGNEE_NOTE: None,
+            scope.OUTSIDE_WHY: {},
+            "running": [],
+            open_pulls.KEY: {"limit": 5, "pulls": []},
+        },
     ]
     metrics = _metrics(
         repos=repos,

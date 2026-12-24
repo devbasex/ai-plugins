@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from ndf.domains.queue import shape, start_waits
+from ndf.domains.queue import authors, shape, start_waits
 from tickets_world import joined
 
 from .test_queue_open_list import Hub, world_of
@@ -26,7 +26,7 @@ def test_チケットの一覧から計画の材料を作り_範囲_人の作業
     main = str(w.main)
 
     world.fresh_issues()
-    assert world.in_scope(main, {"kind": "milestone", "name": "今"}) == ("all", [7], {"scope": [8]})
+    assert world.in_scope(main, {"kind": "milestone", "name": "今"}) == authors.Inside("all", [7], {"scope": [8]})
     entry = {**shape.new_entry(), "scope": None, "authors": "all", "in_scope": [], "last": None, shape.STOCKTAKE_AT: None}
     got = world.materials(main, entry, {"reasons": [], "metrics": None}, [])
     assert [(i["number"], i["milestone"]) for i in got["issues"]] == [(7, "今"), (8, None)]
