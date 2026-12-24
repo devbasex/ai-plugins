@@ -46,6 +46,14 @@ def _ready_numbers(tracker: Tracker, main: Path, env: Mapping[str, str], skip: C
     return sorted(r["number"] for r in rows if r["number"] not in outside)
 
 
+def take_one(tracker: Tracker, me: int, number: int) -> Optional[bool]:
+    """担当者のいない Issue か PR に本人 `me` を付け、付いたかを読んで返す。もう担当者がいれば変えずに None。"""
+    if tracker.assignees(number):
+        return None
+    tracker.assign_me(number)
+    return me in [a["id"] for a in tracker.assignees(number)]
+
+
 def take_ready(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Collection[int] = ()) -> Assigned:
     """担当者のいない、実行できる Issue を本人に付ける。`skip` は、この回の棚卸しが人の判断待ちにした番号。
 
@@ -56,12 +64,10 @@ def take_ready(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Colle
     taken: set[int] = set()
 
     def take(row: dict[str, Any]) -> Optional[str]:
-        number = row["number"]
-        if tracker.assignees(number):
-            taken.add(number)
-            return None
-        tracker.assign_me(number)
-        return None if me in [a["id"] for a in tracker.assignees(number)] else "担当者に本人が付かなかった"
+        got = take_one(tracker, me, row["number"])
+        if got is None:
+            taken.add(row["number"])
+        return "担当者に本人が付かなかった" if got is False else None
 
     done, failed = actions.each_number([{"number": n} for n in _ready_numbers(tracker, main, env, skip)], take)
     why = "・".join(f"#{f['number']}（{f['error']}）" for f in failed)

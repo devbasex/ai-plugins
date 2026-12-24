@@ -99,6 +99,18 @@
           "type": "string",
           "description": "--take-ready で付けない Issue の番号（棚卸しで人の判断待ちにしたもの。例 \"12 34\"）"
         },
+        "--pulls": {
+          "type": "boolean",
+          "description": "対応する Issue の無い開いている PR（本人の担当と担当者のいないもの）を、扱いを決める材料と一緒に出す。何も変えない"
+        },
+        "--settle-pulls": {
+          "type": "string",
+          "description": "決めた PR の扱いのファイル（contracts/workflow/queue/stocktake-pulls.schema.json の形）を反映する。進める PR は本人に付けて計画へ渡し、ここではマージしない"
+        },
+        "--all-assignees": {
+          "type": "boolean",
+          "description": "--pulls・--settle-pulls で、ほかの人の担当の PR と、書き込み権限の無い人の PR も扱う"
+        },
         "--export": {
           "type": "string",
           "description": "ndf run と計画の記録のうち、続きのある実行と済んだ Issue の最後の記録だけを 1 ファイル（SQLite）へ書き出す。元の記録は変えない。対象は打った所と計画のリポジトリ。スーパーバイザーと ndf run を止めてから打つ"

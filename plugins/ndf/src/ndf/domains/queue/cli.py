@@ -14,6 +14,8 @@
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
     ndf supervisor --report [--days <日数>]                              # 処理の種類ごとの回数・失敗・所要・使用量をバージョンごとに出す
     ndf supervisor --take-ready [--skip <番号の並び>]                    # 担当者のいない Issue のうち、今流せるものを本人に付ける
+    ndf supervisor --pulls [--all-assignees]                            # 対応する Issue の無い開いている PR を、扱いを決める材料と一緒に出す
+    ndf supervisor --settle-pulls <JSON> [--all-assignees]              # 決めた PR の扱いを反映し、進める PR を計画へ渡す（マージしない）
     ndf supervisor --leave                                             # 打った所のリポジトリを計画から外す
     ndf supervisor --export <ファイル> [--repo <ディレクトリ>]...           # 続きのある実行の記録を 1 ファイルへ書き出す（別の PC で続ける）
     ndf supervisor --import <ファイル>                                   # 書き出した記録を、同じパスのリポジトリへ読み戻す
@@ -79,6 +81,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.domains.ask import intake
+from ndf.domains.backlog import actions, charge, cli_input
 from ndf.domains.queue import (
     answers,
     carry,
@@ -86,6 +89,7 @@ from ndf.domains.queue import (
     debt_run,
     history,
     history_report,
+    open_pulls,
     pause,
     plan,
     priority,
@@ -93,6 +97,7 @@ from ndf.domains.queue import (
     runner,
     scope,
     status,
+    stocktake_pulls,
     stocktake_run,
     stop,
     take_ready,
@@ -156,6 +161,26 @@ def _add_repo_options(p: argparse.ArgumentParser, one: Any) -> None:
     )
     p.add_argument(
         "--skip", metavar="番号の並び", help='--take-ready で付けない Issue の番号（棚卸しで人の判断待ちにしたもの。例 "12 34"）'
+    )
+
+
+def _add_triage_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """対応する Issue の無い PR を棚卸しする引数（`stocktake_pulls`。#7121）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        stocktake_pulls.LIST_OPTION,
+        action="store_true",
+        help="対応する Issue の無い開いている PR（本人の担当と担当者のいないもの）を、扱いを決める材料と一緒に出す。何も変えない",
+    )
+    one.add_argument(
+        stocktake_pulls.SETTLE_OPTION,
+        metavar="JSON",
+        help="決めた PR の扱いのファイル（contracts/workflow/queue/stocktake-pulls.schema.json の形）を反映する。"
+        "進める PR は本人に付けて計画へ渡し、ここではマージしない",
+    )
+    p.add_argument(
+        charge.OPTION,
+        action="store_true",
+        help="--pulls・--settle-pulls で、ほかの人の担当の PR と、書き込み権限の無い人の PR も扱う",
     )
 
 
@@ -245,6 +270,7 @@ def _parser() -> argparse.ArgumentParser:
         "次の ndf supervisor（--detach）で続きから回る",
     )
     _add_repo_options(p, one)
+    _add_triage_options(p, one)
     _add_carry_options(p, one)
     _add_child_options(one)
     p.add_argument(
@@ -286,15 +312,18 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         parser.error("--days は --report と一緒に渡す")
     if args.skip is not None and not args.take_ready:
         parser.error(f"--skip は {take_ready.OPTION} と一緒に渡す")
+    if args.all_assignees and not args.pulls and args.settle_pulls is None:
+        parser.error(f"{charge.OPTION} は {stocktake_pulls.LIST_OPTION} か {stocktake_pulls.SETTLE_OPTION} と一緒に渡す")
     if args.repo and args.export is None:
         parser.error("--repo は --export と一緒に渡す")
     for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency), ("--days", args.days)):
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    others = (args.ask, args.order, args.approve, args.reject, args.export, args.import_file)
+    others = (args.ask, args.order, args.approve, args.reject, args.settle_pulls, args.export, args.import_file)
     if adding and (
-        any(o is not None for o in others) or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready))
+        any(o is not None for o in others)
+        or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls))
     ):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
@@ -392,13 +421,18 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, warnings=warnings))
 
 
+def _planned_entry(folder: Path, main: Path) -> Optional[dict[str, Any]]:
+    """今の計画の、打った所のリポジトリの項目。計画が無いか、計画に無ければ None。"""
+    found = plan.last_cycle(folder)
+    return found.data["repos"].get(str(main)) if found is not None and found.data else None
+
+
 def _send_order(folder: Path, main: Path, text: str) -> int:
     """人が決めた待機中の並び順を回っている周へ送り、当てはめた後の今の並びを返す（#6624）。"""
     given = [int(n) for n in re.findall(r"\d+", text)]
     if not given:
         return result.emit(result.stopped(TOOL, "invalid", f"並び順に Issue の番号が無い: {text}"))
-    found = plan.last_cycle(folder)
-    entry = found.data["repos"].get(str(main)) if found is not None and found.data else None
+    entry = _planned_entry(folder, main)
     if entry is None:
         return result.emit(result.stopped(TOOL, "precondition", f"計画に {main} が無い。ndf supervisor で加えてから並べる"))
     sent = runner.send_or_wait(folder, {"kind": plan.ORDER, "repo": str(main), "issues": given})
@@ -419,8 +453,7 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     if approved and intake.organizer_session(os.environ):
         why = "フロントの会話の AI（オーガナイザー）は代わりに承認しない。承認はフロントの人が打つ（形を確かめて人へ出すまで）"
         return result.emit(result.stopped(TOOL, "refused", f"{answers.target_name(target)} の承認を記録しない: {why}"))
-    found = plan.last_cycle(folder)
-    entry = found.data["repos"].get(str(main)) if found is not None and found.data else None
+    entry = _planned_entry(folder, main)
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
     if why is not None:
         return result.emit(result.stopped(TOOL, "precondition", f"{answers.target_name(target)} への回答を記録しない: {why}"))
@@ -431,6 +464,55 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     what = "承認" if approved else "却下"
     summary = f"{answers.target_name(target)} の{what}を {sent} へ送った。判断を待たずに ndf run へ渡す"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}))
+
+
+def _pull_desk(folder: Path, main: Path, everyone: bool) -> stocktake_pulls.Desk:
+    """対応する Issue の無い PR を読み書きする口。計画がもう持つ PR は扱わない。"""
+    entry = _planned_entry(folder, main)
+    skip = open_pulls.planned(entry) if entry is not None else ()
+    return stocktake_pulls.Desk(stocktake_run.hub_of(main), _tracker_at(main), main, os.environ, skip, everyone)
+
+
+def _list_pulls(folder: Path, main: Path, everyone: bool) -> dict[str, Any]:
+    """`--pulls`: 対応する Issue の無い PR と、扱いを決める材料（#7121）。"""
+    desk = _pull_desk(folder, main, everyone)
+    board = stocktake_pulls.read_board(desk)
+    summary = f"対応する Issue の無い開いている PR {len(board.pulls)} 件" + "".join(f" #{n}" for n in board.pulls)
+    found = stocktake_pulls.material(board, desk.hub.repo)
+    return result.result(TOOL, result.OK, summary, metrics=found, warnings=[board.note] if board.note else [])
+
+
+def _settle_pulls(folder: Path, main: Path, path: str, everyone: bool) -> int:
+    """`--settle-pulls`: 決めた扱いを反映し、進める PR と作った Issue を回っている計画へ渡す（#7121）。計画へ渡すものがあるのに
+    計画が回っていなければ、何も変えずに止まる。"""
+    answer = cli_input.read_json(path)
+    wrong = stocktake_pulls.decision_errors(answer)
+    if wrong:
+        return result.emit(result.stopped(TOOL, "invalid", f"PR の扱いの誤り（1 件も変えていない）: {' / '.join(wrong)}"))
+    if stocktake_pulls.needs_plan(answer) and (_planned_entry(folder, main) is None or runner.live_runner(folder) is None):
+        why = (
+            f"回っている計画に {main} が無いので、進める PR と作る Issue を渡せない（1 件も変えていない）。ndf supervisor で加えてから打つ"
+        )
+        return result.emit(result.stopped(TOOL, "precondition", why))
+    got = stocktake_pulls.settle(_pull_desk(folder, main, everyone), answer)
+    rows = stocktake_pulls.handed(got.rows)
+    message = {"kind": stocktake_pulls.MESSAGE, "repo": str(main), "rows": rows}
+    if rows and runner.send_or_wait(folder, message) is None:
+        return _report_unsent(folder, "もう一度打つ")
+    summary = stocktake_pulls.rows_text(got.rows) or "扱いを決めた PR は無い"
+    return result.emit(result.result(TOOL, result.OK, summary, metrics={"pulls": got.rows}, warnings=[got.note] if got.note else []))
+
+
+def _triage_pulls(args: argparse.Namespace, folder: Path, main: Path) -> int:
+    """`--pulls`・`--settle-pulls`。GitHub か Issue の管理先を読めなければ、理由を返して止まる。"""
+    try:
+        if args.pulls:
+            return result.emit(_list_pulls(folder, main, args.all_assignees))
+        return _settle_pulls(folder, main, args.settle_pulls, args.all_assignees)
+    except cli_input.Stop as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
+    except actions.ERRORS as exc:
+        return result.emit(result.stopped(TOOL, "precondition", f"対応する Issue の無い PR を読めない: {exc}"))
 
 
 def _request_pause(folder: Path, within: Optional[float]) -> int:
@@ -605,7 +687,7 @@ def _dispatch(argv: list[str]) -> int:
     _check_args(parser, args)
     main_dir = places.main_dir(Path.cwd())
     if args.stocktake:
-        return result.emit(stocktake_run.main(main_dir))
+        return result.emit(stocktake_run.main(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
     if args.debt:
         return result.emit(debt_run.main(main_dir))
     if args.take_ready:
@@ -616,6 +698,8 @@ def _dispatch(argv: list[str]) -> int:
     folder = places.prepare("ndf-queue", main_dir)
     if args.import_file is not None:
         return result.emit(carry.import_(TOOL, Path(args.import_file), folder))
+    if args.pulls or args.settle_pulls is not None:
+        return _triage_pulls(args, folder, main_dir)
     _adopt_old(folder)
     done = _answer_once(args, folder, main_dir)
     if done is not None:

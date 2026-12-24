@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/stocktake-pulls.schema.json",
+  "title": "棚卸しが決めた、対応する Issue の無い PR の扱い",
+  "description": "PR ごとの扱いと理由（#7121）。反映は ndf supervisor が行う。ndf supervisor --settle-pulls に渡すファイルも同じ形",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decisions"],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pr", "action", "reason", "issue", "issue_title", "issue_body", "evidence"],
+        "properties": {
+          "pr": {"type": "integer", "minimum": 1},
+          "action": {
+            "type": "string",
+            "enum": ["proceed", "link", "file", "close", "ask"],
+            "description": "proceed: そのまま進める・link: 関わる Issue に結び付ける・file: Issue を作って計画に入れる・close: 閉じる・ask: 人に聞く"
+          },
+          "reason": {"type": "string", "minLength": 1, "description": "その扱いにした理由。設定の言語（Claude Code の設定の language。無ければ PR と同じ言語）で書く"},
+          "issue": {"type": ["integer", "null"], "minimum": 1, "description": "link のとき、結び付ける開いている Issue の番号。ほかは null"},
+          "issue_title": {"type": ["string", "null"], "description": "file のとき、作る Issue の題。ほかは null"},
+          "issue_body": {"type": ["string", "null"], "description": "file のとき、作る Issue の本文（直すことと、期待する結果）。PR へのリンクはスクリプトが足す。ほかは null"},
+          "evidence": {"type": ["string", "null"], "description": "close のとき、置き換わったか不要だと示すもの（置き換えた PR の番号・今のコードの場所など）。ほかは null"}
+        }
+      }
+    }
+  }
+}

@@ -15,7 +15,20 @@ import pytest
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.ask import store
-from ndf.domains.queue import events, plan, shape, starts, status, stocktake, stocktake_asks, stocktake_run, take_ready, trigger, wait
+from ndf.domains.queue import (
+    events,
+    plan,
+    shape,
+    starts,
+    status,
+    stocktake,
+    stocktake_asks,
+    stocktake_pulls,
+    stocktake_run,
+    take_ready,
+    trigger,
+    wait,
+)
 from ndf.domains.run import lock, spend
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -191,6 +204,10 @@ def _none(skip: Collection[int]) -> take_ready.Assigned:
     return take_ready.Assigned([])
 
 
+def _no_pulls() -> stocktake_pulls.Settled:
+    return stocktake_pulls.Settled([])
+
+
 def _ai(blocked: Optional[str] = None) -> tuple[list[tuple[str, str, tuple[int, ...]]], stocktake_run.Ask]:
     asked: list[tuple[str, str, tuple[int, ...]]] = []
 
@@ -204,7 +221,7 @@ def _ai(blocked: Optional[str] = None) -> tuple[list[tuple[str, str, tuple[int, 
 
 def test_差分の棚卸しの後に判定し_両方起動するなら大整理を先に流す(records: Path) -> None:
     asked, ask = _ai()
-    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: ["count"], _held, _none)
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: ["count"], _held, _none, _no_pulls)
     assert [a[0] for a in asked] == ["diff", "overhaul", "review"]
     assert asked[0] == ("diff", "v1.0.0", (7,))  # 起点と、人が承認した番号を渡す
     body = got["metrics"][stocktake_run.KEY]
@@ -215,13 +232,13 @@ def test_起動しない深さは流さず_差分の棚卸しが止まれば判�
     asked, ask = _ai()
     judged: list[str] = []
     got = stocktake_run.stocktake(
-        Path("/repo"), ask, lambda name: judged.append(name) or ([] if name == "overhaul" else ["carry"]), _held, _none
+        Path("/repo"), ask, lambda name: judged.append(name) or ([] if name == "overhaul" else ["carry"]), _held, _none, _no_pulls
     )
     assert ([a[0] for a in asked], judged) == (["diff", "review"], ["overhaul", "review"])
     assert got["status"] == result.OK
     asked, ask = _ai(blocked="gh の認証が切れている")
     judged.clear()
-    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: judged.append(name) or ["count"], _held, _none)
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: judged.append(name) or ["count"], _held, _none, _no_pulls)
     assert ([a[0] for a in asked], judged, got["status"]) == (["diff"], [], result.STOPPED)
 
 
@@ -232,13 +249,17 @@ def test_棚卸しの後に担当者のいない_Issue_を本人に付け_番号
         skipped.append(set(skip))
         return take_ready.Assigned([4, 5], "本人に付けられなかった Issue: #6")
 
-    got = stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: ["count"], _held, assign)
+    row = {"pr": 70, "action": "proceed", "reason": "依存の更新", "issue": None, "assigned": True, "error": None}
+    pulls = stocktake_pulls.Settled([row], None, spend.Spend(0.2))
+    got = stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: ["count"], _held, assign, lambda: pulls)
+    assert got["metrics"][stocktake_run.KEY]["usd"] == pytest.approx(0.5)  # PR の扱いを決めた分も棚卸しの使用量に数える
     assert skipped == [{9}]  # 人の判断待ちの番号には付けない
     (records / stocktake_run.OUT).write_text(f"{json.dumps(got)}\n", encoding="utf-8")
     ended = stocktake_run.ended(records)
     assert stocktake.counts(ended)["assigned"] == [4, 5]
     assert "本人に付けた 2 件（#4 #5）" in stocktake.result_text(ended) and "#6" in stocktake.result_text(ended)
-    stopped = stocktake_run.stocktake(Path("/repo"), _ai(blocked="認証切れ")[1], lambda name: [], _held, assign)
+    assert stocktake.counts(ended)["triaged"] == [row] and "#70 そのまま進める（依存の更新）" in stocktake.result_text(ended)
+    stopped = stocktake_run.stocktake(Path("/repo"), _ai(blocked="認証切れ")[1], lambda name: [], _held, assign, _no_pulls)
     assert (len(skipped), stopped["status"]) == (1, result.STOPPED)  # 止まった棚卸しの後には付けない
 
 
@@ -259,7 +280,7 @@ def test_ほかのマシンが棚卸しのロックを持てば_何もせずに�
         raise lock.LockError("他のマシン b が棚卸しを進めている")
         yield
 
-    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: ["count"], taken, _none)
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda name: ["count"], taken, _none, _no_pulls)
     assert asked == [] and got["status"] == result.STOPPED and "他のマシン b" in got["summary"]
 
 
@@ -355,7 +376,7 @@ def _busy_stocktake(tmp_path: Path, holder: Optional[lock.Lock]) -> dict[str, An
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(stocktake_run, "_inputs_folder", lambda main: folder)
-        got = stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: [], taken, _none)
+        got = stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: [], taken, _none, _no_pulls)
     (folder / stocktake_run.OUT).write_text(f"{__import__('json').dumps(got)}\n", encoding="utf-8")
     return stocktake_run.ended(folder)
 
@@ -399,5 +420,5 @@ def test_issue_6648_棚卸しのロックに差分の起点を書き_断られ�
     def held(main: Path) -> Iterator[Any]:
         yield type("Held", (), {"keep": lambda self, step=None: kept.append(step) or True})()
 
-    stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: [], held, _none)
+    stocktake_run.stocktake(Path("/repo"), _ai()[1], lambda name: [], held, _none, _no_pulls)
     assert kept[0] == stocktake_run.diff_step("v1.0.0") == "diff v1.0.0"

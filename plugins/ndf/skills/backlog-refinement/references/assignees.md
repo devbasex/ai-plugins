@@ -10,7 +10,7 @@ API キーの利用者）である。ほかの人の担当の Issue は、その
 | 場面 | 扱い |
 | --- | --- |
 | 担当者が 2 人以上いて、本人が含まれる | 本人の担当として扱う |
-| 引数 `--all-assignees` で指示された | `candidates`・`rank`・`apply` のすべてに `--all-assignees` を付け、担当者に関わらずすべての Issue を扱う。指示が無ければ付けない |
+| 引数 `--all-assignees` で指示された | `candidates`・`rank`・`apply` のすべてに `--all-assignees` を付け、担当者に関わらずすべての Issue を扱う。PR のコマンドにも付ける（[pulls.md](pulls.md)）。指示が無ければ付けない |
 | 結果の `warnings` に、本人を読めないと出た | 担当者で絞られていない。そのことを完了報告に書く |
 | `apply` が、ほかの人の担当の Issue があるとして止まった（`precondition`） | 1 件も書いていない。`summary` の番号を plan から外してもう一度実行する |
 | ほかの人の担当の Issue があるマイルストーンの順位の表 | `apply` は書かず、`not_done` に返す。その人の Issue の行が消えるためである。順位は完了報告に書く |

@@ -15,6 +15,9 @@ Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見�
 人の判断待ち（承認の要る反映）は、人の承認へ直に出さずにレフェリーへ渡す（`referee.settle_stocktake`。#6505）。取り返しのつきにくい
 やらない（Issue を閉じる）だけは、1 件ずつ `ndf ask` の質問にしてオーナーへ出す。承認の回答とレフェリーが反映すると決めた番号は、
 次の棚卸しへ渡す（`World.stocktake`）。
+
+対応する Issue の無い PR（`stocktake_pulls`。#7121）は、扱いと理由を同じ結果に出す。進めると決めた PR と作った Issue を計画へ入れ、
+人に聞くと決めた PR は人に問う事象にする。
 """
 
 from __future__ import annotations
@@ -27,9 +30,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import events, history, referee
+from ndf.domains.queue import events, history, planned_pulls, referee, stocktake_pulls
 from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
-from ndf.domains.queue.stocktake_run import ASSIGNED, SAME, SINCE, assigned_text, empty_result
+from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     RETRYING,
@@ -106,6 +109,7 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
         **tried(entry.get(STOCKTAKE_LAST), got["error"], upgrade.OWN_VERSION),
     }
     events.note_stocktake(state, main, got["error"] is None, _depth_names(got), result_text(got), counts(got))
+    _take_pulls(state, main, entry, got)
     failed = []
     for row in got["pending"]:
         if row["action"] != WONT_DO:
@@ -122,6 +126,15 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
             file=sys.stderr,
             flush=True,
         )
+
+
+def _take_pulls(state: dict[str, Any], main: str, entry: dict[str, Any], got: Mapping[str, Any]) -> None:
+    """棚卸しが扱いを決めた PR を計画へ写す（#7121）。人に聞く PR は、前の棚卸しで聞いてから変わっていなければ重ねて問わない。"""
+    rows = got[PULLS] if PULLS in got else []
+    planned_pulls.plan_settled(entry, rows)
+    for row in rows:
+        if row["action"] == stocktake_pulls.ASK and row["error"] is None and not row.get(CARRIED):
+            events.add_event(state, events.ASKING, main, f"#{row['pr']}", stocktake_pulls.asking_text(row))
 
 
 def _resume_busy(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -181,7 +194,7 @@ def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> No
 
 def counts(got: Mapping[str, Any]) -> dict[str, Any]:
     """項目に添える棚卸しの結果の値（`--wait` は、事象がこの値を持つかで棚卸しの項目と見分ける）。"""
-    charged = {ASSIGNED: list(got[ASSIGNED])} if ASSIGNED in got else {}
+    charged = {k: list(got[k]) for k in (ASSIGNED, PULLS) if k in got}
     return {"fixed": got["fixed"], "closed": got["closed"], "pending": [dict(p) for p in got["pending"]], **charged}
 
 
