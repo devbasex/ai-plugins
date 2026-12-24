@@ -1,4 +1,4 @@
-"""流してよい範囲のうち、Issue の作成者で決まる分（#6000）。
+"""流してよい範囲のうち、Issue の作成者（#6000）と担当者（#7113）で決まる分。
 
 公開リポジトリではだれでも Issue を作成できるので、設定 `queue.authors` が既定（`auto`）なら、書き込み権限のある人が作成した Issue だけを
 範囲に入れる。ほかの人の Issue は、オーナーグループのメンバー（組織の owner。組織の無いリポジトリでは admin）が流してよいラベル
@@ -6,6 +6,9 @@
 
 - `ndf supervisor` 自身（GitHub の token の利用者。GitHub App でもよい）が作成した Issue は、範囲に入る
 - ほかの bot が作成した Issue は、外の人の Issue と同じく、流してよいラベルが無ければ入らない。bot の本文には外の人の文が入りうるため
+
+設定 `queue.assignee` が `me` なら、NDF が使っている管理先の利用者（本人）が担当者に含まれる Issue だけを範囲に入れる。対応する PR の
+担当者が違っても、いなくても、Issue の担当者だけで決める。本人を読めない管理先では絞らず、そのことを `Inside.unread` で返す。
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import publish
 from ndf.adapters.github import Authored, GitHub
-from ndf.domains.queue.scope import ALL, is_issue, scope_covers
+from ndf.domains.queue.scope import ALL, ME, is_issue, scope_covers
 
 # 設定の `queue.authors` の値（だれが作成した Issue を流してよいか）。AUTO は公開リポジトリなら WRITE、ほかは `scope.ALL`
 AUTO, WRITE = "auto", "write"
@@ -24,11 +27,14 @@ AUTO, WRITE = "auto", "write"
 ACTIONS_BOT = "github-actions[bot]"
 # 開いている Issue が流してよい範囲の外にある理由（計画の `outside_why` のキー）→ 人が読む文（#6134）
 OTHER_SCOPE, NO_LABEL, NOT_OWNER, CHANGED = "scope", "no_label", "not_owner", "changed"
+NO_ASSIGNEE, OTHER_ASSIGNEE = "no_assignee", "other_assignee"
 WHYS = {
     OTHER_SCOPE: "人が決めた範囲に合わない",
     NO_LABEL: "流してよいラベルが無い",
     NOT_OWNER: "流してよいラベルを付けた人が、オーナーグループのメンバーと確かめられない",
     CHANGED: "流してよいラベルを付けた後に本文か題が変わった",
+    NO_ASSIGNEE: "担当者がいない",
+    OTHER_ASSIGNEE: "ほかの人が担当している",
 }
 # 流してよいラベルの付いた Issue の、本文を最後に変えた時刻・ラベルを付けた出来事・最後に題を変えた出来事
 _LABEL_FIELDS = (
@@ -40,11 +46,13 @@ _LABEL_FIELDS = (
 
 class Inside(NamedTuple):
     """流してよい範囲の読み取り。`authors` は効いている値（WRITE か ALL）、`numbers` は範囲の中の開いている Issue、
-    `outside` は範囲の外の開いている Issue の番号を、外にある理由（`WHYS` のキー）ごとに分けたもの。範囲も作成者も絞っていなければ一覧を読まず、どちらも空。"""
+    `outside` は範囲の外の開いている Issue の番号を、外にある理由（`WHYS` のキー）ごとに分けたもの。範囲も作成者も担当者も絞っていなければ一覧を読まず、どちらも空。
+    `unread` は、担当者で絞る設定なのに本人を読めず、絞らなかったか。"""
 
     authors: str
     numbers: list[int]
     outside: dict[str, list[int]]
+    unread: bool = False
 
 
 def authors_rule(hub: GitHub, limits: Mapping[str, Any]) -> str:
@@ -86,6 +94,12 @@ def _author_faults(hub: GitHub, rows: Sequence[Mapping[str, Any]], label: str) -
     return {n: why for n, why in faults.items() if why is not None}
 
 
+def _assignee_faults(rows: Sequence[Mapping[str, Any]], me: int) -> dict[int, str]:
+    """`rows` のうち、利用者 ID `me` が担当者に含まれない Issue → 範囲の外にある理由。"""
+    held = {r["number"]: [a["id"] for a in r["assignees"]] for r in rows}
+    return {n: OTHER_ASSIGNEE if ids else NO_ASSIGNEE for n, ids in held.items() if me not in ids}
+
+
 def effective_rule(hub: Optional[GitHub], limits: Mapping[str, Any]) -> str:
     """効いている値。作成者を確かめる GitHub `hub` が無い管理先（Redmine。#6347）では作成者で絞らない（`ALL`）。"""
     return ALL if hub is None else authors_rule(hub, limits)
@@ -111,17 +125,23 @@ def read_inside(
     open_rows: Callable[[], Sequence[Mapping[str, Any]]],
     scope: Optional[Mapping[str, str]],
     limits: Mapping[str, Any],
+    assignee: str = ALL,
+    my_id: Callable[[], Optional[int]] = lambda: None,
 ) -> Inside:
-    """開いている Issue の一覧（REST の行の形。`open_rows`）から、人が決めた範囲 `scope` と作成者の両方で、流してよい範囲の中の Issue を選ぶ。
-    `hub` は作成者を確かめる GitHub（管理先の `trust_source`）。"""
+    """開いている Issue の一覧（REST の行の形。`open_rows`）から、人が決めた範囲 `scope`・作成者・担当者のすべてを満たす、流してよい範囲の中の Issue を選ぶ。
+    `hub` は作成者を確かめる GitHub（管理先の `trust_source`）、`assignee` は設定 `queue.assignee` の値、`my_id` は本人の利用者 ID を読む口（管理先の `my_id`）。
+    外にある理由は、範囲・作成者・担当者の順に最初に当たったものにする。担当者のための数を、担当者を付ければ流れる Issue の数にするため。"""
     rule = effective_rule(hub, limits)
-    if scope is None and rule == ALL:
-        return Inside(rule, [], {})
+    me = my_id() if assignee == ME else None
+    unread = assignee == ME and me is None
+    if scope is None and rule == ALL and me is None:
+        return Inside(rule, [], {}, unread)
     opened = [r for r in open_rows() if is_issue(r)]
     rows = [r for r in opened if scope is None or scope_covers(scope, r)]
-    faults = _author_faults(hub, rows, limits["go_label"]) if rule == WRITE and hub is not None else {}
+    faults = {} if me is None else _assignee_faults(rows, me)
+    faults.update(_author_faults(hub, rows, limits["go_label"]) if rule == WRITE and hub is not None else {})
     inside = {r["number"] for r in rows} - set(faults)
     outside: dict[str, list[int]] = {}
     for number in sorted({r["number"] for r in opened} - inside):
         outside.setdefault(faults[number] if number in faults else OTHER_SCOPE, []).append(number)
-    return Inside(rule, sorted(inside), outside)
+    return Inside(rule, sorted(inside), outside, unread)

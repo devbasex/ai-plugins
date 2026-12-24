@@ -162,8 +162,8 @@ def test_範囲の中の_Issue_は一覧のマイルストーンとラベルで�
     monkeypatch.setattr(issues.issues_gh, "milestones", lambda hub: {"03 今": 7})
     monkeypatch.setattr(world, "limits", lambda main: {"authors": "all", "go_label": "ndf: go"})
     assert (world.in_scope("/repo", NOW), world.in_scope("/repo", label)) == (
-        ("all", [1], {"scope": [2, 3]}),
-        ("all", [2], {"scope": [1, 3]}),
+        authors.Inside("all", [1], {"scope": [2, 3]}),
+        authors.Inside("all", [2], {"scope": [1, 3]}),
     )
     world.put_in_scope("/repo", 9, NOW)
     world.put_in_scope("/repo", 9, label)

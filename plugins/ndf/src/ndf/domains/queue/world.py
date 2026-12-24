@@ -54,7 +54,7 @@ from ndf.domains.queue import (
 )  # fmt: skip
 from ndf.domains.queue.own_locks import move_issue_first, tend_locks
 from ndf.domains.queue.priority import RANK, rank_of
-from ndf.domains.queue.scope import AUTHORS, INSIDE, MILESTONE, NAMED, OUTSIDE_WHY, SCOPE, is_issue, scope_of
+from ndf.domains.queue.scope import JUDGE_KEYS, MILESTONE, assignee_of, is_issue, scope_of
 from ndf.domains.queue.shape import (
     APPROVE_OPTION,
     REJECT_OPTION,
@@ -116,11 +116,7 @@ USAGE_PROMPT, USAGE_SCHEMA = "workflow/verify/usage.md", "workflow/verify/usage.
 # 直るので、マージの直後には古い（#6557）
 PLAN_KEYS = (
     RANK,
-    SCOPE,
-    AUTHORS,
-    INSIDE,
-    OUTSIDE_WHY,
-    NAMED,
+    *JUDGE_KEYS,
     "queue",
     ORDER,
     "running",
@@ -508,14 +504,20 @@ class World(
         """リポジトリの流してよい範囲（その clone の個人設定の `queue.scope`）。決めていなければ None。"""
         return scope_of(main, os.environ)
 
+    def assignee(self, main: str) -> str:
+        """リポジトリの計画の対象を担当者で絞るか（その clone の個人設定の `queue.assignee`。#7113）。"""
+        return assignee_of(main, os.environ)
+
     def is_sub_repository(self, main: str) -> bool:
         """リポジトリをサブリポジトリとして扱うか（その clone の個人設定の `queue.sub_repository`。#7103）。"""
         return core_settings.is_sub_repository(Path(main), os.environ)
 
     def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
-        """人が決めた範囲 `scope` と作成者（#6000）の両方で、流してよい範囲の中の開いている Issue。"""
+        """人が決めた範囲 `scope`・作成者（#6000）・担当者（#7113）で、流してよい範囲の中の開いている Issue。"""
         issues = self._issues(main)
-        return authors.read_inside(issues.trust_source(), lambda: self._open_rows(main, issues), scope, self.limits(main))
+        return authors.read_inside(
+            issues.trust_source(), lambda: self._open_rows(main, issues), scope, self.limits(main), self.assignee(main), issues.my_id
+        )
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""

@@ -17,6 +17,8 @@ from ndf.domains.queue.priority import repo_settings
 from ndf.domains.settings import write
 
 KEY = settings.ISSUE_SCOPE
+# 設定 `queue.assignee` の、本人が担当者の Issue だけを流す値（絞らない値は `ALL`。#7113）
+ME = "me"
 # 前のバージョンが状態の保存先に覚えた範囲のファイル（メインディレクトリ → 範囲。`kind` は MILESTONE か LABEL、`name` は題か名前）
 OLD_FILE = "scope.json"
 MILESTONE, LABEL = "milestone", "label"
@@ -27,6 +29,10 @@ ALL = "all"
 SCOPE, AUTHORS, INSIDE, OUTSIDE_WHY = "scope", "authors", "in_scope", "outside_why"
 # 計画のリポジトリの、人が要望で名指しして流すと決めた Issue の項目。範囲の外でも範囲に入れる（#6134）
 NAMED = "named"
+# 計画のリポジトリの、担当者で絞るか（ME か ALL）と、照らす本人を管理先から読めないので絞っていないかの項目（#7113）
+ASSIGNEE, ASSIGNEE_UNREAD = "assignee", "assignee_unread"
+# 判断の材料に載せる、流してよい範囲の項目
+JUDGE_KEYS = (SCOPE, AUTHORS, ASSIGNEE, ASSIGNEE_UNREAD, INSIDE, OUTSIDE_WHY, NAMED)
 
 
 def parse_scope(text: str) -> Optional[dict[str, str]]:
@@ -43,6 +49,24 @@ def scope_of(main: str, env: Mapping[str, str]) -> Optional[dict[str, str]]:
     """リポジトリの流してよい範囲。決めていなければ None。設定のファイルが読めなければ `settings.SettingsError`。"""
     got = repo_settings(main, env).resolve(KEY)
     return None if got.scope == settings.DEFAULT else parse_scope(str(got.value))
+
+
+def assignee_of(main: str, env: Mapping[str, str]) -> str:
+    """リポジトリの計画の対象を担当者で絞るか（ME か ALL）。設定のファイルが読めなければ `settings.SettingsError`。"""
+    return str(repo_settings(main, env).resolve(settings.ISSUE_ASSIGNEE).value)
+
+
+def limits_of(entry: Mapping[str, Any]) -> tuple[Any, str]:
+    """人が決めた、計画のリポジトリの範囲と担当者の絞り方。変わったかを比べるのに使う。前の形の計画は担当者で絞っていない。"""
+    return entry.get(SCOPE), entry[ASSIGNEE] if ASSIGNEE in entry else ALL
+
+
+def narrowed(entry: Mapping[str, Any]) -> bool:
+    """計画のリポジトリが、人の決めた範囲・作成者・担当者のどれかで絞られているか。絞られていなければ `INSIDE` は使わない。
+    作成者の絞り方をまだ読めていない（None）間は絞られているとみなす。前の形の計画の途中の周には項目が無い。"""
+    scope, assignee = limits_of(entry)
+    by_author = AUTHORS in entry and entry[AUTHORS] != ALL
+    return scope is not None or by_author or (assignee == ME and not entry.get(ASSIGNEE_UNREAD))
 
 
 def _text(scope: Mapping[str, str]) -> str:

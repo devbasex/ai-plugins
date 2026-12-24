@@ -360,6 +360,23 @@
             "description_en": "Issues the queue may run: milestone:<title> or label:<name>"
           }
         },
+        "assignee": {
+          "type": "string",
+          "enum": [
+            "me",
+            "all"
+          ],
+          "default": "all",
+          "description": "計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる",
+          "x-ndf": {
+            "scopes": [
+              "local"
+            ],
+            "applies": "now",
+            "since": "12.8.1",
+            "description_en": "Whether the queue runs only the issues assigned to the tracker user NDF works as (me) or any issue (all)"
+          }
+        },
         "sub_repository": {
           "type": "boolean",
           "default": false,

@@ -430,6 +430,11 @@ class GitHubIssues:
         """作成者と書き込み権限を確かめる GitHub（`queue.authors`。#6000）。"""
         return self.hub
 
+    def my_id(self) -> Optional[int]:
+        """Issue の担当者と照らす本人（token の利用者）の ID。読めないか、担当者になれないボットなら None（#7113）。"""
+        me = self.hub.viewer()
+        return None if me.account_id <= 0 or me.login.endswith("[bot]") else me.account_id
+
     def set_milestone(self, number: int, name: str) -> None:
         """Issue に題 `name` のマイルストーンを付ける。"""
         issues_gh.set_milestone(self.hub, number, issues_gh.milestones(self.hub)[name])

@@ -337,6 +337,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue |
+| `queue.assignee` | `"all"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
 | `queue.sub_repository` | `false` | 個人設定 | 上書き | すぐ | このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票を自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る） |
 | `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
 | `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く。needs_env（任意）は届く手段に要る環境変数の名前の一覧で、値は持たない。1 つでも渡っていなければ、その環境の行を AI に渡さず、確かめの Issue も作らずに待たせる |
@@ -364,7 +365,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 
 メインディレクトリ（既定ブランチの worktree）・個人・内部（予告なく変えてよい）・[scoped-settings-local.schema.json](../../contracts/schemas/ndf-settings/scoped-settings-local.schema.json)。読む工程: `ndf settings・ndf supervisor`（その clone の値を共有設定に重ねるとき（リポジトリの優先と流してよい範囲など））
 
-その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope・queue.sub_repository など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く
+その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope・queue.assignee・queue.sub_repository など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
