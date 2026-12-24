@@ -22,6 +22,8 @@ from ndf.domains.run import flow, record, talks
 
 # 記録が流している途中の状態（進行中・承認待ち）
 LIVE = (flow.RUNNING, flow.WAITING)
+# 記録が済んだ状態。ほか（止まり・一部だけ済んだものを含む）は続きがある
+FINISHED = (flow.DONE, flow.CLOSED)
 
 
 def _expired(last: record.Last, updated_ms: Optional[int], cutoff: datetime) -> bool:
@@ -55,10 +57,7 @@ def drop_talks(folder: Path, now: Optional[datetime] = None) -> Dropped:
         return Dropped([], {})
     gone: list[Path] = []
     failed: dict[int, str] = {}
-    for number, last in record._latest_runs(folder).items():
-        data = last.data
-        if data is None:
-            continue
+    for number, data in record.read_all(folder).items():  # 別の PC から読み戻した記録は、期間の前でも退避の表にある（`keep_unfinished`）
         try:
             gone.extend(_drop_expired(data, now))
         except Exception as exc:  # noqa: BLE001 ファイル: 1 件の Issue の記録と会話の記録のどの失敗でも、ほかの Issue の片付けは続ける
@@ -92,3 +91,18 @@ def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = No
         ids = [r.workflow_id for r in rows if (got := record._issue_and_turn(r.workflow_id)) is not None and got[0] in gone]
         client.delete_workflows(ids, delete_children=False)
     return gone
+
+
+def keep_unfinished(folder: Path) -> list[int]:
+    """記録の DB の**写し**を、続きのある Issue の最後の実行と、済んだ Issue の最後の記録（退避の表）だけにする（`queue.carry`。#7123）。
+    続きのある Issue の番号を返す。
+
+    続きがあるかは、DBOS の状態だけでなく記録の状態で見分ける。止まり・承認待ちで終えた実行は、DBOS の上では `SUCCESS` である。"""
+    latest = record._latest_runs(folder)
+    done = {n: last.data for n, last in latest.items() if last.status == "SUCCESS" and last.data and last.data.get("status") in FINISHED}
+    record.archive(folder, done)
+    kept = {last.workflow_id for n, last in latest.items() if n not in done}
+    with durable.records_reader(record.database_url(folder)) as client:
+        rows = client.list_workflows(workflow_id_prefix=[record.PREFIX], load_input=False, load_output=False)
+        client.delete_workflows([r.workflow_id for r in rows if r.workflow_id not in kept], delete_children=False)
+    return sorted(set(latest) - set(done))

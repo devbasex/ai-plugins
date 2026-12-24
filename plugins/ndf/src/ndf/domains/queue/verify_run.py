@@ -55,6 +55,7 @@ ROW_ID = "R{}"
 _ROW_ID = re.compile(r"^\s*R(\d+)\b")
 # 記録の保存先（`ndf run` の記録の保存先の下）・回の ID の頭・結果の metrics のキー
 FOLDER, PREFIX, KEY = "verify", "verify-", "verify"
+_ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
 _ctx: dict[str, Any] = {}
 
 
@@ -102,6 +103,15 @@ def _saved_job(folder: Path, workflow_id: str) -> Optional[dict[str, Any]]:
     return dict(found) if found else None
 
 
+def keep_last_turns(folder: Path) -> None:
+    """記録の DB の**写し**を、確かめの Issue ごとの最後の回だけにする（`carry`。#7123）。次の回も、済んだかの見分けも、最後の回だけを読む。"""
+    with durable.records_reader(record.database_url(folder)) as client:
+        rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
+        turns = sorted((int(got[1]), int(got[2]), r.workflow_id) for r in rows if (got := _ID.match(r.workflow_id)))
+        kept = {number: workflow_id for number, _turn, workflow_id in turns}
+        client.delete_workflows([workflow_id for number, _turn, workflow_id in turns if workflow_id != kept[number]], delete_children=False)
+
+
 def run_verify(folder: Path, number: int, outside: Outside) -> dict[str, Any]:
     """確かめの Issue `number` を 1 回流し、結果 JSON を返す。前の回が待つステップで終わっていれば、その記録から続ける。"""
     record.launch_for(folder)
@@ -114,7 +124,8 @@ def run_verify(folder: Path, number: int, outside: Outside) -> dict[str, Any]:
         got = last.output  # 済んだ確かめは確かめ直さない
     else:
         job = None if last is None else last.output["job"] if last.output is not None else _saved_job(folder, last.workflow_id)
-        got = durable.start(verify_workflow, f"{PREFIX}{number}-{len(turns) + 1}", number, job)
+        turn = turns[-1][0] + 1 if turns else 1  # 別の PC から読み戻した記録には、最後の回だけがある（`keep_last_turns`）
+        got = durable.start(verify_workflow, f"{PREFIX}{number}-{turn}", number, job)
     return _verify_result(number, got)
 
 
