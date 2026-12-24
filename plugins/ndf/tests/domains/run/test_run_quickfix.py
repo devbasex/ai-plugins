@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from ndf.adapters.github_create import Assignees
 from ndf.core import places
 from ndf.domains.run import advance, flow, order, quickfix
 from ndf.domains.run import cli as run_cli
@@ -27,7 +28,7 @@ class FixFake(Fake):
         super().__init__(main)
         self.filed: list[tuple[str, str]] = []  # 起票した Issue の題と本文
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         self.calls.append("pr")
         self.bases.append(base)
         self.bodies.append(body)

@@ -74,7 +74,9 @@ def test_every_write_is_sent_directly_without_a_question(world: World, ndf: Any)
     ):
         before = _writes(world)
         out = ndf(*argv)
-        assert out["status"] == "ok" and out["metrics"]["sent"] is True and _writes(world) == before + 1, argv
+        assert out["status"] == "ok" and out["metrics"]["sent"] is True and _writes(world) == before + (2 if argv[0] == "create" else 1), (
+            argv
+        )  # 起票は担当者も付ける
     assert world.fake.issues[5]["status_id"] == 5 and world.fake.issues[5]["parent"] == 6
 
 
@@ -196,8 +198,14 @@ def test_parent_needs_exactly_one_of_number_and_none(ndf: Any) -> None:
 def test_create_again_with_the_same_key_stays_one_ticket(world: World, ndf: Any) -> None:
     path = _content(world, parent_issue_id=3)
     first, again = (ndf("create", "--file", path, "--key", "5-a")["metrics"] for _ in range(2))
-    assert first["number"] == again["number"] == 101 and again["sent"] is False and _writes(world) == 1
+    assert first["number"] == again["number"] == 101 and again["sent"] is False and world.fake.count("POST", r".*") == 1
     assert world.fake.issues[101]["parent"] == 3
+
+
+@pytest.mark.parametrize(("field", "want"), [((), 7), (("--field", "assigned_to_id=8"), 8)], ids=["本人", "渡した利用者"])
+def test_created_ticket_is_assigned_to_the_key_user_unless_given(world: World, ndf: Any, field: tuple[str, ...], want: Any) -> None:
+    number = ndf("create", "--file", _content(world), "--key", "5-a", *field)["metrics"]["number"]
+    assert world.fake.issues[number]["assigned_to_id"] == want
 
 
 def test_rejected_create_is_finished_with_draft_and_field(world: World, ndf: Any) -> None:

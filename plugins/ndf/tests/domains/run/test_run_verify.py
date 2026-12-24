@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 import pytest
+from ndf.adapters.github_create import Assignees
 from ndf.domains.release import delivery_confirm
 from ndf.domains.run import flow, steps
 from ndf.domains.run.outside import Failed, Outside
@@ -27,9 +28,9 @@ class VerifyFake(Fake):
         self.picked: dict[str, list[str]] = {}
         self.deploy_errors: list[Exception] = []
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
         if base == "main":
-            return super().create_pr(branch, base, title, body)
+            return super().create_pr(branch, base, title, body, assignees)
         self.calls.append(f"pr {base}")
         self.picked[base] = git(self.origin, "log", "--format=%s%n%b", f"{base}..{branch}").split()
         assert body.startswith("Issue: https://github.com/o/r/issues/7\n\n")

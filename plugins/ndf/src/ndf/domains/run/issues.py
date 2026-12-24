@@ -20,7 +20,7 @@ from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters import github, publish
+from ndf.adapters import github, github_create, publish
 from ndf.adapters.github_pulls import closing_keyword_issues, issue_link
 from ndf.core import issue_sections
 from ndf.domains.backlog import issues_gh
@@ -225,9 +225,8 @@ class GitHubIssues:
         return str(self.create(title, text)["html_url"])
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
-        """Issue を作り、REST の行を返す。`labels` があれば作るときに付ける。"""
-        payload = {"title": title, "body": text} | ({"labels": list(labels)} if labels else {})
-        return dict(self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", payload))
+        """Issue を作り、REST の行を返す。`labels` があれば作るときに付ける。担当者は本人（#7114）。"""
+        return github_create.create_issue(self.hub, title, text, labels)
 
     def refile(self, number: int, title: str, text: str) -> None:
         """Issue の題と本文を `title`・`text` に書き直す（#6534）。"""

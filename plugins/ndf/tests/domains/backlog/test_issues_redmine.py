@@ -167,7 +167,24 @@ def test_set_version_and_parent_send_only_a_change(redmine_world: World) -> None
 
 def test_create_issue_files_in_the_configured_project(redmine_world: World) -> None:
     got = ir.create_issue(redmine_world.ctx, "新しい題", "本文", "backlog:create:x")
-    assert redmine_world.fake.issues[got.number]["subject"] == "新しい題"
+    made = redmine_world.fake.issues[got.number]
+    assert made["subject"] == "新しい題" and made["assigned_to_id"] == redmine_world.fake.user  # 担当者は本人（#7114）
+
+
+def test_create_issue_keeps_the_ticket_and_tells_when_the_assignee_is_refused(
+    redmine_world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    redmine_world.fake.rules.append((lambda r: r.method == "PUT", fake_redmine.status(422)))
+    got = ir.create_issue(redmine_world.ctx, "新しい題", "本文", "backlog:create:x")
+    assert "assigned_to_id" not in redmine_world.fake.issues[got.number]
+    assert f"#{got.number} に担当者を付けられない" in capsys.readouterr().err
+
+
+def test_create_issue_again_does_not_change_the_assignee(redmine_world: World) -> None:
+    number = ir.create_issue(redmine_world.ctx, "新しい題", "本文", "backlog:create:x").number
+    redmine_world.fake.issues[number]["assigned_to_id"] = 8  # 人が担当者を替えた
+    assert ir.create_issue(redmine_world.ctx, "新しい題", "本文", "backlog:create:x").number == number
+    assert redmine_world.fake.issues[number]["assigned_to_id"] == 8
 
 
 def _versions() -> list[ir.Version]:

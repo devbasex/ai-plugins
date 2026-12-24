@@ -210,11 +210,11 @@
         },
         "pull_request": {
           "type": "object",
-          "description": "ndf run が出す PR（ndf run --fix の PR と版上げの PR を含む）に付ける担当者とラベル（#7045）。書かなければ付けない。付けられなければ理由を出して続ける。設定は PR の宛て先のブランチから読む",
+          "description": "ndf run が出す PR（ndf run --fix の PR と版上げの PR を含む）に付ける担当者とラベル（#7045）。書かなければ、担当者は本人で、ラベルは付けない。付けられなければ理由を出して続ける。設定は PR の宛て先のブランチから読む",
           "properties": {
             "assignees": {
               "type": "array",
-              "description": "担当者（Assignees）の GitHub の login。@me は PR を出した人（ndf run が使う GitHub の token の利用者）",
+              "description": "新しく出す PR の担当者（Assignees）の GitHub の login。書かなければ本人、空の一覧ならだれも付けない（#7114）。@me は PR を出した人（ndf run が使う GitHub の token の利用者）",
               "items": {
                 "type": "string",
                 "minLength": 1

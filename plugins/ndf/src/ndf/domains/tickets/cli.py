@@ -265,6 +265,8 @@ def _on_create(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
         doc = _load_draft(ctx, args.draft, _Want("create", ctx.cfg.project, args.key))
         extra = _draft_extra(write.Op.create, doc, args.draft, extra)
         done = write.create(ctx, doc["fields"], doc["source"], args.resend, doc["keep_last"], extra)
+    if "assigned_to_id" not in extra:
+        write.assign_self(ctx, done)
     return _write_outcome(done, "を起票した" if done.sent else "は起票済み")
 
 

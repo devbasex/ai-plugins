@@ -1,4 +1,4 @@
-"""`ndf run` が出した PR に、設定 `workflow.pull_request` の担当者とラベルを付ける（#7045）。GitHub の REST だけを偽物にする。"""
+"""`ndf run` が出した PR に、設定 `workflow.pull_request` のラベルと、設定か本人の担当者が付く（#7045・#7114）。GitHub の REST だけを偽物にする。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from ndf.adapters import github_create
 from ndf.adapters.github import Viewer
+from ndf.adapters.github_create import Assignees
 from ndf.domains.run import flow, pull_marks, quickfix
 from ndf.domains.run.outside import Answer
 
@@ -32,6 +34,8 @@ class Hub:
         return Viewer("runner", 1)
 
     def rest(self, method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if path.endswith("/pulls"):
+            return {"number": 70 if body["base"] == "main" else 80}
         number, what = path.split("/")[-2:]
         if what in self.refuses:
             raise RuntimeError(f"{what} は断られた")
@@ -54,6 +58,10 @@ class Marked(Fake):
 
     def pull_reader(self) -> Any:
         return self.hub
+
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
+        super().create_pr(branch, base, title, body, assignees)
+        return int(github_create.create_pull(self.hub, branch, base, title, body, assignees)["number"])  # type: ignore[arg-type]
 
     def ask(self, *args: Any, **kwargs: Any) -> Answer:
         return super().ask(*args, **kwargs)._replace(change_kind=self.kind)
@@ -93,10 +101,10 @@ def test_GitHub_が黙って無視した担当者と_設定の書き誤りと_�
     assert not wrong.got and "labels" in lines[0]
 
 
-def test_設定が無ければ_GitHub_へ何も送らない(repo: Path) -> None:
+def test_設定が無ければ本人だけが担当者に付く(repo: Path) -> None:
     hub = Hub()
     assert drive(repo, Marked(repo, hub))["status"] == "done"
-    assert hub.got == {}
+    assert hub.got == {(70, "assignees"): ["runner"]}
 
 
 @pytest.mark.parametrize("verify", [None, False, True])
@@ -109,11 +117,19 @@ def test_検証ブランチ宛ての_PR_に付けるかは_verify_branches_で�
     git(repo, "push", "-q", "-f", "origin", "HEAD:refs/heads/qa/epsilon")
     hub, outside = Hub(), VerifyFake(repo, origin)
     outside.pull_reader = lambda: hub  # type: ignore[method-assign, assignment, return-value]
+    made = outside.create_pr
+
+    def create_pr(branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
+        made(branch, base, title, body, assignees)
+        return int(github_create.create_pull(hub, branch, base, title, body, assignees)["number"])  # type: ignore[arg-type]
+
+    outside.create_pr = create_pr  # type: ignore[method-assign]
     (repo / ".ndf/run").mkdir(exist_ok=True)
     job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
     flow.drive(job, flow.load("light"), steps.ACTIONS)
     assert job.data["status"] == "done", job.data.get("reason")
-    assert sorted(hub.got) == [(70, "labels"), *([(80, "labels")] if verify else [])]
+    assert sorted(k for k in hub.got if k[1] == "labels") == [(70, "labels"), *([(80, "labels")] if verify else [])]
+    assert (hub.got[(70, "assignees")], hub.got[(80, "assignees")]) == (["runner"], ["runner"])
 
 
 def test_即時修正の_PR_には不具合の修正のラベルが付く(repo: Path) -> None:
@@ -121,6 +137,6 @@ def test_即時修正の_PR_には不具合の修正のラベルが付く(repo: 
     _fix_branch(repo, "a.txt", "tests/test_a.txt")
     hub = Hub()
     outside = Marked(repo, hub)
-    outside.create_pr = lambda *_: 70  # type: ignore[method-assign, assignment, return-value]
+    outside.create_pr = lambda *given: int(github_create.create_pull(hub, *given)["number"])  # type: ignore[method-assign, assignment, arg-type]
     quickfix.open_pull(repo, outside.pulls_as_issues(), "fix/css", STORY, None)
     assert hub.got == {(70, "assignees"): ["runner", "octocat"], (70, "labels"): ["auto", "bug"]}

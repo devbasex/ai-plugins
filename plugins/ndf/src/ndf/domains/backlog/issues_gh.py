@@ -9,6 +9,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, Optional
 from urllib.parse import quote
 
+from ndf.adapters import github_create
 from ndf.adapters.github import PER_PAGE, GitHub, GitHubError, text_of
 from ndf.contracts import limits
 
@@ -142,21 +143,14 @@ def add_labels(gh: GitHub, n: int, labels: list[str]) -> None:
     gh.rest("POST", _issue_path(gh, n, "/labels"), {"labels": labels})
 
 
-def add_assignees(gh: GitHub, n: int, logins: list[str]) -> list[str]:
-    """Issue か PR に担当者を足し、付かなかった名前を返す（GitHub は、担当者にできない利用者を失敗にせずに無視する）。"""
-    raw = gh.rest("POST", _issue_path(gh, n, "/assignees"), {"assignees": logins})
-    now = {text_of(a["login"]).lower() for a in raw["assignees"]}
-    return [name for name in logins if name.lower() not in now]
-
-
 def remove_label(gh: GitHub, n: int, label: str) -> None:
     """ラベルを外す。名前の `/` を別のパスにしないため、パスの 1 区切りとして符号化する。"""
     gh.rest("DELETE", _issue_path(gh, n, f"/labels/{quote(label, safe='')}"))
 
 
 def create_issue(gh: GitHub, title: str, body: str, labels: list[str]) -> int:
-    """Issue を起票し、番号を返す。"""
-    return int(gh.rest("POST", f"/repos/{gh.repo}/issues", {"title": title, "body": body, "labels": labels})["number"])
+    """Issue を起票し、番号を返す。担当者は本人。"""
+    return int(github_create.create_issue(gh, title, body, labels)["number"])
 
 
 def issue_state(gh: GitHub, n: int) -> str:

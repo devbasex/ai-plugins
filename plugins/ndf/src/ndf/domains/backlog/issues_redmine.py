@@ -169,8 +169,10 @@ def set_parent(ctx: TicketsContext, n: int, parent: Optional[int], current: Opti
 
 
 def create_issue(ctx: TicketsContext, title: str, body: str, origin: str = _ORIGIN) -> WriteResult:
-    """設定のプロジェクトへ起票する。結果の `number` が番号。"""
-    return write.create(ctx, dict(subject=title, description=body), origin)
+    """設定のプロジェクトへ起票し、本人を担当者に付ける（#7114）。結果の `number` が番号。"""
+    made = write.create(ctx, dict(subject=title, description=body), origin)
+    write.assign_self(ctx, made)
+    return made
 
 
 def close_with_comment(ctx: TicketsContext, n: int, body: str, which: str = REJECTED, origin: str = _ORIGIN) -> WriteResult:

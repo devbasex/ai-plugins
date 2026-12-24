@@ -21,7 +21,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
-from ndf.core import places
+from ndf.core import places, pull_setting
 from ndf.domains.run import claims, destination, flow, prior, pull_marks, report, steps
 from ndf.domains.run.flow import Action, Job
 from ndf.domains.run.outside import Outside
@@ -82,7 +82,8 @@ def open_pull(main: Path, outside: Outside, branch: str, story: str, title: Opti
         raise Refused(f"PR の本文が即時修正の決まりに足りない: {' / '.join(problems)}")
     subject = title or git.run("log", "-1", "--format=%s", branch).strip()
     git.run("push", remote, branch)
-    number = outside.create_pr(branch, base, subject, f"{MARK}\n\n{story}")
+    assignees = pull_setting.assignees(lambda: destination.project_at(main, f"{remote}/{base}"))
+    number = outside.create_pr(branch, base, subject, f"{MARK}\n\n{story}", assignees)
     job = Job.open(number, places.prepare("ndf-run", main), main, outside)
     if not is_fix(job.data):
         reason = "即時修正（ndf run --fix）。原因が分かり、コントラクトと方針を変えず、revert 1 回で戻せる直し"

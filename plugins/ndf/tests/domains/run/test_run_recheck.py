@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
+from ndf.adapters.github_create import Assignees
 from ndf.domains.run import advance, claims, flow, leftover
 from ndf.domains.run.outside import Answer
 from ndf.domains.run.spend import Spend
@@ -39,8 +40,8 @@ class Editing(Fake):
         self._edit("ask")
         return answer
 
-    def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
-        number = super().create_pr(branch, base, title, body)
+    def create_pr(self, branch: str, base: str, title: str, body: str, assignees: Assignees) -> int:
+        number = super().create_pr(branch, base, title, body, assignees)
         self._edit("pr")
         return number
 
