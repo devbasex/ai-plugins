@@ -78,5 +78,5 @@ def test_コミットの件名が指す番号を_Redmine_の新旧の書き方�
     git_in(tmp_path, "init", "-q")
     subjects = ("起点", "直す （#1）", "直す （#R2）", "直す （redmine#3）", "直す （R#4）")
     for subject in subjects:
-        git_in(tmp_path, "commit", "-q", "--allow-empty", "-m", subject)
+        git_in(tmp_path, "commit", "-q", "--allow-empty", "-m", subject, identity=True)
     assert collect.commit_refs(Git(tmp_path), f"HEAD~{len(subjects) - 1}") == {1, 2, 3, 4}
