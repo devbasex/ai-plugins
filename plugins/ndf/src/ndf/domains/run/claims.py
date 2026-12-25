@@ -121,7 +121,8 @@ def redo_if_edited(job: flow.Job, outside: Outside) -> None:
     """止まった Issue の本文の人が書いた所が、前の実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（#6252）。
 
     `ndf supervisor` と `ndf run` が足す章では戻さない（`leftover.authored_hash`）。本文かモードの定義を読めなければ、知らせて続きから進める。
-    マージの承認が済んだ Issue は戻さない。実装をやり直すと、承認した中身を書き換えるため（#6350）。やり直すなら人が `--reject` で求める。"""
+    マージの承認が済んだ Issue は戻さない。実装をやり直すと、承認した中身を書き換えるため（#6350）。やり直すなら人が `--reject` で求める。
+    承認かマージを待つ間に PR がマージされた Issue も戻さない（#7180）。"""
     read = job.data.get(leftover.AUTHORED)
     if read is None:
         return
@@ -131,6 +132,9 @@ def redo_if_edited(job: flow.Job, outside: Outside) -> None:
         return
     if flow.approved(job.data):
         job.say("承認の後に Issue の本文が人の手で書き換えられたが、承認した中身を書き換えないよう、実装からやり直さずに続きから進める")
+        return
+    if job.data["status"] == flow.WAITING and own_pull_merged(job, outside):
+        job.say("Issue の本文が人の手で書き換えられたが、待つ間に PR がマージされたので、実装からやり直さずに続きから進める")
         return
     flow.redo_build(job, "前の実装の工程の後に、Issue の本文が人の手で書き換えられた。今の本文の前提に合わせる")
 

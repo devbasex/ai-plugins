@@ -37,6 +37,7 @@ from ndf.domains.run import (
     human_rows,
     leftover,
     material,
+    merged_outside,
     need_review,
     order,
     pr_text,
@@ -521,11 +522,13 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     衝突するなら、PR の工程が続けて解いてから push する（`_settle_newer_base`。#6969）。
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
-    マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。"""
+    マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。
+    工程に入った時にもう外でマージされていれば、作業ブランチを push し直さずに終える（`merged_outside`。#7180）。"""
     drop_kept(job)  # 前の CI の失敗は、再実行で通ったか、直して承認を移した。この後の衝突へ持ち越さない
     try:
-        gate.refuse_draft(job)
-        _merge_in_turn(job, step)
+        if not merged_outside.passed_at_merge(job):
+            gate.refuse_draft(job)
+            _merge_in_turn(job, step)
     except Conflict:
         order.start_resolving(job, *_resolving_from(job, Git(job.tree)))
         raise
@@ -765,7 +768,7 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         else:
             _wait_on_design(job, start_conditions.design_approvals(unmet))
     else:
-        job.outside.close_issue(job.number, f"ndf run が {pull_url(job.outside.repo, job.data['pr'])} をマージして終えた。")
+        job.outside.close_issue(job.number, merged_outside.closing_note(job))
     clean_up(job)
 
 

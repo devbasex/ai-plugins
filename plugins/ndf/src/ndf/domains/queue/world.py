@@ -753,16 +753,16 @@ class World(
         """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
         return on_github.settled(self._hub(main), dict(note))
 
-    def pull_ended(self, main: str, url: str) -> Optional[str]:
-        """承認の材料の PR（URL）が外でマージされたか閉じられたかを、人へ見せる文で返す。開いている・このリポジトリの PR でなければ None（#6390）。"""
+    def pull_ended(self, main: str, url: str) -> Optional[on_github.Ended]:
+        """承認の材料の PR（URL）が外でマージされたか閉じられたかを返す。開いている・このリポジトリの PR でなければ None（#6390）。"""
         hub = self._hub(main)
         number = url.rpartition("/")[2]
         if not number.isdigit() or url != pull_url(hub.repo, int(number)):
             return None
         pull = hub.pull(int(number))
         if pull.merged:
-            return f"PR {url} が外でマージされた"
-        return None if pull.state == "open" else f"PR {url} がマージされずに閉じられた"
+            return on_github.Ended(True, f"PR {url} が外でマージされた")
+        return None if pull.state == "open" else on_github.Ended(False, f"PR {url} がマージされずに閉じられた")
 
     def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
