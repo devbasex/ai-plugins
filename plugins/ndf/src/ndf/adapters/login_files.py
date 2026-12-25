@@ -36,11 +36,17 @@ def home_of(env: Mapping[str, str]) -> Path:
     return Path(home) if home else Path.home()
 
 
+def oauth_account(folder: Path) -> Optional[dict]:
+    """claude の設定ファイル `<folder>/.claude.json` にあるログインのアカウントの項目。無い・読めなければ None。"""
+    state = read_object(folder / CLAUDE_STATE)
+    account = None if state is None else state.get("oauthAccount")
+    return account if isinstance(account, dict) else None
+
+
 def claude_login(env: Mapping[str, str]) -> Login:
     conf = env.get("CLAUDE_CONFIG_DIR")
-    state = read_object((Path(conf) if conf else home_of(env)) / CLAUDE_STATE)
-    account = None if state is None else state.get("oauthAccount")
-    return Login(conf or str(home_of(env) / ".claude"), account.get("accountUuid") if isinstance(account, dict) else None)
+    account = oauth_account(Path(conf) if conf else home_of(env))
+    return Login(conf or str(home_of(env) / ".claude"), None if account is None else account.get("accountUuid"))
 
 
 def codex_login(env: Mapping[str, str]) -> Login:

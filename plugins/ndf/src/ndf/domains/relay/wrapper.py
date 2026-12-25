@@ -390,7 +390,7 @@ class Wrapper(
         choice = self._initial(at)
         ended = self._start(Launch(1, first, choice, text, self.s.first_resume, handover_to=handover), (launch, env))
         if ended is not None and ended.cause == "account_unavailable" and choice.takeover is not None:
-            return self._take_over(first, choice.names[0], choice.takeover, prompt)
+            return self._take_over(first, next(iter(choice.names), None), choice.takeover, prompt)
         if ended is None and handover:
             sec = self._current()
             sec.handover_asked = sec.target is not None and not sec.target.dropped
