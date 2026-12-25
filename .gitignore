@@ -81,5 +81,8 @@ issues/approval-*.md
 # 断片から組み立てる文書と、用語集から作る文書。追跡せず、CI が組み立てて docs のブランチへ置く（#6088）
 /docs/ndf/*
 !/docs/ndf/fragments/
+# テスト手順書とマニュアルは断片にせず、1 本のファイルで置く（#7193）
+!/docs/ndf/test-procedure/
+!/docs/ndf/manual/
 /docs/glossary.md
 /docs/glossary/*.md

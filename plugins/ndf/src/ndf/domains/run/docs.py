@@ -12,6 +12,8 @@ Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があ
 文書は Issue の受け入れ条件と合わせて書かせる。コードが受け入れ条件と違う所は、文書を合わせずに返させ、記録の `MISMATCHES` に残して
 文書のレビューへ渡す（#7033）。
 
+画面か人の操作する手順が変わっていれば、非エンジニアが読むテスト手順書とマニュアルも書かせる（`guides`。#7193）。
+
 一式を断片（`docs/<対象>/fragments/`。#6088）で置くリポジトリでは、詳細設計書は `parts/detail/<名前>/` のディレクトリで、
 `covers` は先頭の断片の frontmatter から読む。AI には既存の断片へ行を足さずに新しい断片を足させる。
 """
@@ -30,7 +32,7 @@ from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
 from ndf.domains.records import doc_parts, spec
 from ndf.domains.records import spec_decide as sd
-from ndf.domains.run import skill_files, terms
+from ndf.domains.run import guides, skill_files, terms
 from ndf.domains.run.flow import DESIGN_NOTE, DOCS_REDO, RERUN_REASON, Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
 from ndf.testing.related import is_test_file
@@ -144,7 +146,7 @@ def _code_unchanged(job: Job) -> bool:
     return state is not None and state["code"] == _code_hash(job, state["files"])
 
 
-def _note_written(job: Job, git: Git, before: str) -> None:
+def note_written(job: Job, git: Git, before: str) -> None:
     """文書の工程が、始める前の index の tree `before` から変えたファイルと、書いたときのコードを記録に残す。"""
     now = [f for f in git.run("diff", "--name-only", "--no-renames", "-z", before, git.run("write-tree").strip()).split("\0") if f]
     past = job.data[STATE] if STATE in job.data else {"files": [], "unchecked": []}
@@ -282,11 +284,12 @@ def _targets_text(job: Job, found: Match, targets: Sequence[Path], documented: b
 
 
 def _writing_prompt(job: Job, step: Mapping[str, Any], failure: Optional[str], **listed: str) -> str:
-    """文書の AI へ渡す指示。説明を書く工程なら説明の指示を、直す工程なら前の説明と直す理由を後ろに足す。`listed` は指示へ差し込む一覧。"""
+    """文書の AI へ渡す指示。テスト手順書とマニュアルの章と、説明を書く工程なら説明の指示を、直す工程なら前の説明と直す理由を後ろに足す。`listed` は指示へ差し込む一覧。"""
     tree, explain = job.tree, step.get("explain")
     prompt = job.prompt(step, worktree=tree, left=unmet_here(job.data), glossary=terms.guide(tree), **listed)
     if explain:
         prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
+    prompt += "\n" + guides.writing_prompt(job)
     if failure is not None:
         told = explanation(job.data) if explain else None
         prompt += "" if told is None else f"\n# 前に書いた設計と仕様の変化の説明\n\n{told}\n"
@@ -329,10 +332,10 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git = Git(tree)
     found_chapters = chapters(tree)
     explain = step.get("explain")
-    needed = explain or failure is not None  # 書き直す章が無くても AI を呼ぶ
+    needed = explain or failure is not None or job.data.get(guides.CHANGED)  # 書き直す章が無くても AI を呼ぶ
     if not found_chapters and not needed:
         job.skip()
-        job.save(docs="文書の一式が無い")
+        job.save(docs="文書の一式が無い", **guides.unwritten(guides.UNTOUCHED))
         return
     git.run("add", "-A")
     before = git.run("write-tree").strip()
@@ -344,7 +347,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     drafts = draft_dirs(tree, job.number)
     if not (found.owned or found.unowned or drafts or needed):
         job.skip()
-        job.save(docs="文書だけの変更")
+        job.save(docs="文書だけの変更", **guides.unwritten(guides.UNTOUCHED))
         return
     draft_files = _draft_files(tree, drafts)
     targets = _targets(tree, found_chapters, found, drafts)
@@ -359,5 +362,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     explained = _explained(job, answer, list(written)) if explain and rerun is None else {}  # 再実行を求めた回答は、設計の説明ではない
     written += _drop_drafts(git, tree, drafts, draft_files, written)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
-    _note_written(job, git, job.data[STARTED])
+    if failure is None:  # 直す工程は、前に書いたものの一覧と意図を変えない
+        job.save(**guides.answer_record(job, answer.guides))
+    note_written(job, git, job.data[STARTED])
     _note_answer(job, answer, failure, answer.title if explain else answer.summary, rerun)

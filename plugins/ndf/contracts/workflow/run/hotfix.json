@@ -12,6 +12,7 @@
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "check", "when": "{risks}のどれかに触れる"}}},
     {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800, "keep_unchanged": true, "after": "check"},
+    {"id": "read_guides", "label": "事情を知らない AI がテスト手順書とマニュアルを読み、伝わらない所を直す", "run": "read_guides", "prompt": "read_guides.md", "schema": "read_guides.schema.json", "compare": {"prompt": "compare_guides.md", "schema": "compare_guides.schema.json"}, "fix": {"prompt": "fix_guides.md"}, "seconds": 900, "rounds": 2},
     {"id": "check_docs", "label": "変えた文書に関わる検査を流す", "run": "check_docs", "seconds": 1200, "docs_repair": "fix_docs"},
     {"id": "review_docs", "label": "AI が文書の差分をコードと照らして 1 回だけ読む", "run": "review_docs", "prompt": "review_docs.md", "schema": "review_docs.schema.json", "seconds": 900, "must": ["critical", "major"], "repair": "fix", "docs_repair": "fix_docs"},
     {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},

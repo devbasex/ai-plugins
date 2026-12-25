@@ -359,7 +359,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `features.beginner_mode` | `false` | ユーザー・所有PC・起動ごと | 小さい方 | すぐ | ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため） |
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
-- `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`review_criteria`・`split`・`split_built`・`review`・`switch_deploy`・`review_docs`・`fix`・`fix_docs`・`fix_commit`・`resolve`
+- `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`review_criteria`・`split`・`split_built`・`review`・`switch_deploy`・`read_guides`・`review_docs`・`fix`・`fix_docs`・`fix_commit`・`resolve`
 - `<plain_step>` は `run.steps` の `check`・`check_docs`・`pr`・`verify`・`approve_merge`・`merge`
 
 ## `.ndf/settings.local.json`（scoped-settings-local）

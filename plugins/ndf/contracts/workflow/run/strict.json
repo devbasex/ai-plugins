@@ -17,6 +17,7 @@
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "review", "label": "AI が差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 2, "must": ["critical", "major"], "repair": "fix"},
     {"id": "write_design", "label": "AI が実物から設計と仕様の変化の説明を書く", "run": "docs", "prompt": "docs.md", "explain": "design.md", "seconds": 1800, "rules": "要求定義書・設計書・詳細設計書の該当する所へ、決めたこと・捨てた案・前提・危険・戻し方を書く", "keep_unchanged": true, "after": "check"},
+    {"id": "read_guides", "label": "事情を知らない AI がテスト手順書とマニュアルを読み、伝わらない所を直す", "run": "read_guides", "prompt": "read_guides.md", "schema": "read_guides.schema.json", "compare": {"prompt": "compare_guides.md", "schema": "compare_guides.schema.json"}, "fix": {"prompt": "fix_guides.md"}, "seconds": 900, "rounds": 2},
     {"id": "check_docs", "label": "変えた文書に関わる検査を流す", "run": "check_docs", "seconds": 1200, "docs_repair": "fix_docs"},
     {"id": "review_docs", "label": "AI が文書の差分をコードと照らして 1 回だけ読む", "run": "review_docs", "prompt": "review_docs.md", "schema": "review_docs.schema.json", "seconds": 900, "rules": "\n- 設計も見る: 設計の文書と「設計と仕様の変化の説明」に書いた、決めたこと・捨てた案・前提・危険・戻し方が、実装・既存のコードと合っているか（design）と、前提と戻し方の誤りで害を生むもの（design）", "must": ["critical", "major"], "repair": "fix", "docs_repair": "fix_docs"},
     {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},

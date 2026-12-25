@@ -59,11 +59,11 @@ def test_済みの_Issue_は工程の並びと状態と秒を返し_すること
     (item,) = _status(capsys, "7")
     assert _states(item) == {
         "mode": "done", "review_criteria": "done", "split": "done", "prepare": "done", "build": "done", "split_built": "skipped", "check": "done", "fix": "done",
-        "need_review": "done", "review": "skipped", "docs": "skipped", "check_docs": "skipped", "review_docs": "skipped",
+        "need_review": "done", "review": "skipped", "docs": "skipped", "read_guides": "skipped", "check_docs": "skipped", "review_docs": "skipped",
         "pr": "done", "approve_merge": "skipped", "merge": "done", "deploy": "skipped", "close": "done",
     }  # fmt: skip
     assert list(_states(item)) == [
-        "mode", "review_criteria", "split", "prepare", "build", "split_built", "check", "fix", "need_review", "review", "docs", "check_docs", "review_docs", "pr",
+        "mode", "review_criteria", "split", "prepare", "build", "split_built", "check", "fix", "need_review", "review", "docs", "read_guides", "check_docs", "review_docs", "pr",
         "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
     rows = {s["id"]: s for s in item["step_progress"]}

@@ -20,6 +20,8 @@ SCHEMA = "human_rows.schema.json"
 # 行える場所。手の空いた時に行いやすい順に、回答の形が持つ
 PLACES: tuple[str, ...] = tuple(contracts.load_json(f"workflow/run/{SCHEMA}")["properties"]["rows"]["items"]["properties"]["place"]["enum"])
 _OPEN, _DO, _GOOD, _PLACE = "【開く所】", "【すること】", "【よい状態】", "【行える場所】"
+# 手順の見出し。人がする確認の行と、テスト手順書（`guides`）で同じものを使う
+HEADINGS = (_OPEN, _DO, _GOOD)
 # 行の形（AI の指示に載せる）
 FORM = (
     f"human: 人がすること {_OPEN} 開く画面の URL か場所 {_DO} 行う操作 {_GOOD} 何が出ればよいか "

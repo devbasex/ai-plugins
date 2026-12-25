@@ -1,0 +1,9 @@
+{
+  "since": "12.14.0",
+  "reason": "テスト手順書とマニュアルを、事情を知らない AI に読ませて直す工程（read_guides）の、時間の上限・モデル・考える深さ。既定で働き、書かなくてよい",
+  "keys": {
+    "run.steps.read_guides.effort": "dccfac429079",
+    "run.steps.read_guides.model": "f49daf9219d1",
+    "run.steps.read_guides.seconds": "4817ae709e19"
+  }
+}

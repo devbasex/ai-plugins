@@ -1,0 +1,7 @@
+{
+  "term": "マニュアル",
+  "context": "ndf-workflow",
+  "meaning": "人の操作する手順か画面の構成に変更があるときに、新しい操作の流れを書く、エンジニアでない人が読む文書。`docs/<対象>/manual/<機能>.md` に置く",
+  "code": "manual",
+  "source": "docs/ndf/detail/run.md"
+}

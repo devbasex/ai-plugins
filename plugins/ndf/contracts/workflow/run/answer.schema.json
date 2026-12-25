@@ -16,6 +16,33 @@
       "enum": ["fix", "feature", "docs", "refactoring", "other", null],
       "description": "コードを書く工程だけが書く: この PR の変更の種類。fix は不具合の修正、feature は機能の追加か変更、docs は文書だけ、refactoring は振る舞いを変えない構造の変更、other はほか。ほかの工程では null"
     },
+    "operation_changed": {"type": ["boolean", "null"], "description": "コードを書く工程だけが書く: 画面・画面の構成・人の操作する手順（人が打つコマンドを含む）のどれかを変えたか。ほかの工程では null"},
+    "guides": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["written", "reason", "no_capture"],
+      "description": "文書の工程だけが書く: エンジニアでない人が読むテスト手順書とマニュアルの結果。ほかの工程では null",
+      "properties": {
+        "written": {
+          "type": "array",
+          "description": "書いたか直した文書。無ければ空",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "path", "purpose", "steps", "good"],
+            "properties": {
+              "kind": {"enum": ["テスト手順書", "マニュアル"], "description": "文書の種類"},
+              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からのパス"},
+              "purpose": {"type": "string", "minLength": 1, "description": "読む人に伝えたい意図: 何をする資料か"},
+              "steps": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "読む人に伝えたい意図: どの順で何をするか"},
+              "good": {"type": "string", "minLength": 1, "description": "読む人に伝えたい意図: 何が出ればよいか"}
+            }
+          }
+        },
+        "reason": {"type": ["string", "null"], "description": "書かなかった種類があれば、その理由の 1 文。両方書いたら null"},
+        "no_capture": {"type": ["string", "null"], "description": "画面の文書にキャプチャを貼れなかった理由の 1 文。貼ったか、画面の無い文書なら null"}
+      }
+    },
     "unmet": {"type": "array", "items": {"type": "string"}, "description": "この作業で満たせなかった受け入れ条件（Issue の操作が必要なものなど）。すべて満たしたら空。空でなければ PR はマージしても Issue は閉じない。文書を書く工程では、コードが受け入れ条件と違う所の一覧"},
     "unmet_code": {"type": "boolean", "description": "unmet に、このリポジトリのコードか文書をもう一度書けば満たせる条件があるか。真なら ndf run がこの Issue の続きを流す。残りが実機・人の確認か、Issue・外のサービスの操作だけなら（unmet が空のときも）偽"},
     "approval_material": {

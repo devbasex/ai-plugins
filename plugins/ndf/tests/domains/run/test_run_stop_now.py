@@ -122,11 +122,12 @@ def test_固まった_ndf_run_を緊急停止すると子も残らず_もう一�
     assert steps.count("prepare") == 1 and steps.count("build") == 1  # 済んだ工程はやり直さない
     stopped, *_ = [t for t in again.data["times"] if t["step"] == "check"]
     assert stopped["ok"] is False and stopped["end"] is not None  # 止めた工程の時刻は閉じ、頭からやり直した
-    assert steps.count("check") == 2 and steps[-11:] == [
+    assert steps.count("check") == 2 and steps[-12:] == [
         "check",
         "need_review",
         "review",
         "docs",
+        "read_guides",
         "check_docs",
         "review_docs",
         "pr",

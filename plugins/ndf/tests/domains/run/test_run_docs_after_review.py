@@ -86,7 +86,7 @@ def test_レビューまで済んだコードに合わせて文書を書き_文�
     assert data["status"] == "done", data["reason"]
     assert outside.calls == ["build", *CHECKED, "review", "docs", *DOCS_CHECKED, "review_docs", *FINISH]
     assert [t["step"] for t in data["times"]] == [
-        "review_criteria", "split", "prepare", "build", "split_built", "check", "need_review", "review", "docs", "check_docs", "review_docs",
+        "review_criteria", "split", "prepare", "build", "split_built", "check", "need_review", "review", "docs", "read_guides", "check_docs", "review_docs",
         "pr", "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
     assert f"+++ b/{DOC}" in outside.doc_reads[0] and "+++ b/a.txt" in outside.doc_reads[0]
