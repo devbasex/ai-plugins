@@ -13,6 +13,7 @@ from typing import Optional
 
 from ndf.adapters.redmine import Runner
 from ndf.core import places, tracker
+from ndf.domains.tickets import ticket_filter
 
 
 @dataclass(frozen=True)
@@ -23,12 +24,14 @@ class TicketsContext:
     - `cfg`: `issues.redmine` の設定と環境変数 `REDMINE_SERVER`
     - `state`: `tickets/<所有者>/<リポジトリ>/`（書き込みの記録・下書き・コピーを置く。リポジトリの外）
     - `runner`: テストが渡す redmine-cli の偽物（実際のサーバーへは接続しない）
+    - `filter`: このリポジトリの対象にするチケットの抽出条件（#7178）。無ければ設定のプロジェクトのすべてが対象
     """
 
     main: Path
     cfg: tracker.RedmineConfig
     state: Path
     runner: Optional[Runner] = None
+    filter: Optional[ticket_filter.TicketFilter] = None
 
     @property
     def endpoint_id(self) -> Optional[str]:
@@ -52,7 +55,8 @@ def context_of(
     state: Optional[Path] = None,
     runner: Optional[Runner] = None,
 ) -> TicketsContext:
-    """文脈を作る。`env` を省けば `os.environ`、`state` を省けば保存先の表から求める。"""
+    """文脈を作る。設定の誤り（抽出条件の形も）は `ConfigError`。`env` を省けば `os.environ`、`state` を省けば保存先の表から求める。"""
     env = os.environ if env is None else env
     cfg = tracker.redmine_config(main, env)
-    return TicketsContext(main=main, cfg=cfg, state=tickets_state_dir(main) if state is None else state, runner=runner)
+    rule = next((ticket_filter.read_filter(raw, tracker.FILTER_KEY) for raw in tracker.written_filter(main)), None)
+    return TicketsContext(main=main, cfg=cfg, state=tickets_state_dir(main) if state is None else state, runner=runner, filter=rule)

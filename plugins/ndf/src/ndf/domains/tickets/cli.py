@@ -2,7 +2,7 @@
 
     ndf tickets show <番号>                                        # 題・人が書いた本文・NDF のセクション・注記を読む
     ndf tickets search <語>                                        # 開いた・閉じたチケットを検索する
-    ndf tickets list [--state open|closed|all] [--parent <番号>]   # 設定のプロジェクトのチケットを全件読む
+    ndf tickets list [--state open|closed|all] [--parent <番号>]   # このリポジトリの対象のチケットを全件読む
     ndf tickets create (--file <JSON> --key <キー> | --draft <識別子>) [--field k=v…] [--resend]
     ndf tickets note <番号> (--kind retro|origin --key <キー> --file <内容> | --draft <識別子>) [--resend]
     ndf tickets edit <番号> --file <本文> --since <履歴の番号>      # 人が書いた本文だけを置き換える
@@ -249,7 +249,8 @@ def _on_list(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
     if parent is not None:
         params |= dict(parent_id=str(parent))
     shape = _result_shape()["items"]["items"]["properties"]
-    rows = [_ticket_row(t, shape) for t in read.ticket_list(ctx, params)]
+    listed = read.target_tickets if parent is None else read.ticket_list  # 親を名指ししたら、抽出条件の外の子も出す
+    rows = [_ticket_row(t, shape) for t in listed(ctx, params)]
     return result.result(TOOL, result.OK, f"チケットを {len(rows)} 件読んだ", items=rows, metrics={"tickets": len(rows)})
 
 
@@ -384,7 +385,7 @@ def _read_parsers(sub: Any) -> None:
     p = sub.add_parser("search", help="設定のプロジェクトの開いた・閉じたチケットを検索する")
     p.add_argument("words", help="検索する語")
     p.set_defaults(handler=_on_search)
-    p = sub.add_parser("list", help="設定のプロジェクトのチケットを全件読む（サブプロジェクトは含めない）")
+    p = sub.add_parser("list", help="このリポジトリの対象のチケットを全件読む（抽出条件 issues.redmine.filter があれば当たるものだけ）")
     p.add_argument("--state", default="open", choices=("open", "closed", "all"), help="開閉での絞り込み")
     p.add_argument(f"--{PARENT}", default=None, help="この番号を親に持つチケットだけにする")
     p.set_defaults(handler=_on_list)

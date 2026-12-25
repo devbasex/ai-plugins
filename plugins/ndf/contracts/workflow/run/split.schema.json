@@ -31,6 +31,16 @@
       }
     },
     "why": {"type": ["string", "null"], "description": "分ける理由（待ちが増えても分ける方が良い理由）。1 列にしか流せない分け方で null なら、分けずに 1 つの PR にする。分けないなら null"},
-    "keep": {"type": ["string", "null"], "description": "機械的な変更のほかで、目安を超えても分けない理由（分けると意味を失う変更など）。分けるか、目安に収まるなら null"}
+    "keep": {"type": ["string", "null"], "description": "機械的な変更のほかで、目安を超えても分けない理由（分けると意味を失う変更など）。分けるか、目安に収まるなら null"},
+    "operation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["title", "body"],
+      "description": "指示が求めたときだけ書く: コードの変更と混ざる操作を行う運用の Issue。混ざっていなければ null",
+      "properties": {
+        "title": {"type": "string", "minLength": 1},
+        "body": {"type": "string", "minLength": 1, "description": "操作の受け入れ条件（`## 期待する結果` の箇条書き）と `## 手順` を含む本文"}
+      }
+    }
   }
 }

@@ -75,6 +75,7 @@ from ndf.domains.queue.shape import (
     CI_WAITING,
     CONTINUES,
     DISK,
+    FILTER_FAULT,
     ESCALATED,
     FACTS,
     FACTS_AT,
@@ -117,6 +118,8 @@ from ndf.domains.run import flow, material, queue_slot, release_progress, report
 AUTH_STOPPED = "auth_stopped"
 # ディスクの空きが下限を下回り、新しい Issue を始めないリポジトリの項目の result（#6751）
 DISK_LOW = "disk_low"
+# 対象のチケットの抽出条件を使えないので、新しい Issue を始めないリポジトリの結果（#7178）
+FILTER_STOPPED = "filter_stopped"
 # 承認を待つが、PR の先頭・CI・衝突が揃うまで問わない項目の result（#6399）
 APPROVAL_HELD = "approval_held"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない。
@@ -509,6 +512,15 @@ def _disk_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]
     ]
 
 
+def _filter_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """対象のチケットの抽出条件を使えず、判断と新しい Issue を止めているリポジトリの項目（#7178）。"""
+    return [
+        {"kind": FILTER_FAULT, "name": main, "repo": main, "result": FILTER_STOPPED, "reason": entry[FILTER_FAULT]}
+        for main, entry in entries.items()
+        if entry.get(FILTER_FAULT)
+    ]
+
+
 def _request_items() -> list[dict[str, Any]]:
     """回答を待つ検証リクエストの項目。name は ID、reason は 1 文と回答の仕方。"""
     folder = places.resolve("ndf-ask", Path.cwd())
@@ -673,7 +685,7 @@ def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[M
     """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・リクエストの項目。"""
     own = frozenset(e["name"] for e in entries.values() if e["name"])
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
-    return items + _auth_items(entries, runner) + _disk_items(entries) + _request_items()
+    return items + _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _request_items()
 
 
 def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:

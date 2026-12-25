@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from ndf.core import tracker
 from ndf.domains.queue import open_pulls, priority
-from ndf.domains.queue.scope import ALL, ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, INSIDE, NAMED, OUTSIDE_WHY, SCOPE, narrowed
+from ndf.domains.queue.scope import ALL, ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, FILTERED, INSIDE, NAMED, OUTSIDE_WHY, SCOPE, narrowed
 from ndf.domains.run import flow, halt, queue_slot, report, stops, talks
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
@@ -135,6 +135,8 @@ AB_STOPS = "ab_stops"
 TRACKER = "tracker"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
+# 対象のチケットの抽出条件（`issues.redmine.filter`）が誤っている・読めない・当たるものが無い理由（使えていれば None）。ある間は新しく始めない（#7178）
+FILTER_FAULT = "filter_fault"
 
 
 def initial() -> dict[str, Any]:
@@ -189,6 +191,7 @@ def new_entry() -> dict[str, Any]:
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
+    `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に書いた（#7175）。
     `tracker` は Issue の管理先の種類（まだ読めていないか GitHub なら None。#7145）。"""
@@ -198,11 +201,11 @@ def new_entry() -> dict[str, Any]:
         RELEASE_RETRY: None, RELEASE_TOLD: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
+        SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None,
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [],
     }  # fmt: skip
 
@@ -331,7 +334,7 @@ def urgent_issues(entry: Mapping[str, Any]) -> set[int]:
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
-    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも絞っていなければ空。
+    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
     人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。"""

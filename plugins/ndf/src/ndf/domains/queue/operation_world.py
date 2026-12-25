@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from ndf.domains.queue import operations
@@ -22,6 +23,16 @@ class OperationOps:
             operations.brief(r["number"], r["title"], r["body"])
             for r in rows
             if operation.LABEL in {label["name"] for label in r["labels"]}
+        ]
+
+    def operations_among(self: Any, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
+        """Issue `numbers` のうち、開いている運用の Issue（`operations` と同じ形）。対象のチケットの抽出条件（#7178）の外の Issue も番号で読む。"""
+        if not operation.HANDS_OVER:
+            return []
+        return [
+            operations.brief(number, r["title"], r["body"])
+            for number, r in self._issues(main).rows_of(numbers).items()
+            if r["state"] == "open" and operation.LABEL in {label["name"] for label in r["labels"]}
         ]
 
     def operation(self: Any, main: str, number: int) -> dict[str, Any]:

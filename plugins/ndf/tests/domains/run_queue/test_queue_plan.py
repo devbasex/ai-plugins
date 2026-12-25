@@ -78,7 +78,7 @@ class Fake:
         self.assignee, self.is_sub_repository, self.operations = lambda main: scope_mod.ALL, lambda main: False, lambda main: []
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
-        self.ab_stops = lambda main: []  # A/B テストで途中でやめた群（#6567）
+        self.ab_stops, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
         self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）

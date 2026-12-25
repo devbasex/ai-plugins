@@ -47,6 +47,31 @@ Redmine の設定の例（メインディレクトリの `.ndf/project.json`）:
 - `include_subprojects`（任意・既定 `false`）を `true` にすると、`ndf tickets search`・`ndf tickets list`・棚卸し・起票の探索が
   子プロジェクトのチケットも含める。チケットを子プロジェクトに分けて管理するなら `true` にする。`false` のままだと、子プロジェクトのチケットは
   検索しても 0 件になり、重複を見落とす
+- `filter`（任意）は、このリポジトリの対象にするチケットの抽出条件である。1 つの Redmine のプロジェクトに、ほかのリポジトリの
+  チケットが混ざるときに書く
+
+抽出条件の例（`issues.redmine` の中に書く）:
+
+```json
+{"filter": {
+  "projects": [{"id": 12, "name": "web", "include_subprojects": true}],
+  "trackers": {"include": [{"id": 1, "name": "バグ"}, {"id": 2, "name": "機能"}]},
+  "categories": {"exclude": [{"id": 30, "name": "見積"}]},
+  "custom_fields": [{"id": 7, "name": "リポジトリ", "include": [{"value": "web-front"}]}],
+  "words": {"include": ["画面"], "exclude": ["検証用"]},
+  "decided": {"on": "2026-12-25", "reason": "カスタムフィールド 7 で分かれる", "matched": 42}}}
+```
+
+- 書ける条件は `projects`・`trackers`・`categories`・`versions`（対象バージョン）・`parents`（直接の親チケット）・`custom_fields`・
+  `words`（題と、人が書いた本文の語）である。`words` は、ほかの条件で見分けられないときだけ使う
+- 違う条件はすべて、1 つの条件の `include` の中はどれかを満たすチケットが対象になる。`exclude` のどれかに当たれば外れる
+- `name` は読む人のためのもので、判定には使わない。`decided` は決めた日・理由・件数の記録（任意）。公開のリポジトリに
+  チケットの題・本文・人の名前を書かない
+- `projects` を書かなければ `project` と `include_subprojects` を使う。書くなら、起票先の `project` を含める
+- NDF の起票には、条件ごとに `include` の先頭の値が付く。起票先のプロジェクトで使える値を先頭に書く
+- 計画・棚卸し・課題発見・確かめ・`ndf tickets list` は、当たるチケットだけを扱う。`ndf tickets search`・番号の名指し・
+  `ndf tickets list --parent`・待つ相手の状態は絞らない
+- 条件の形が誤っている・当たるチケットが閉じたものを含めて 1 件も無いと、理由を出して止まる。プロジェクトの全部へは広げない
 
 **NDF は Redmine の API キーを扱わない。** チケットの読み書きは redmine-cli（`redmine`）に任せ、接続先と資格情報は CLI の管理に従う
 （#5574）。`gh` が資格情報を持つのと同じ形である。
@@ -98,7 +123,7 @@ ndf worker closing-check --base origin/<宛て先> --ticket <番号> --title "<�
 | 進行を読む | `gh issue view <番号> --json body` の `## 進行` | `ndf tickets show <番号>` の `metrics.sections` にある `## 進行` |
 | 作成と完了の時刻を読む | `gh issue view <番号> --json createdAt,closedAt` | `ndf tickets show <番号>` の `metrics` の `created_on`・`closed_on` |
 | コメントを読む | `gh issue view <番号> --json comments` | `ndf tickets show <番号>` の `items`。注記ごとに種類（`kind`）・作成時刻（`created_on`）・本文（`text`）を持つ |
-| 開いたチケットを全件読む | `gh issue list --state open --limit 1000 --json number,title,labels,milestone,body` | `ndf tickets list`。`items` の各行が本文・トラッカー・対象バージョン・親チケットを持つ。全ページを読むので件数を指定しない |
+| 開いたチケットを全件読む | `gh issue list --state open --limit 1000 --json number,title,labels,milestone,body` | `ndf tickets list`（抽出条件に当たるものだけ）。`items` の各行が本文・トラッカー・対象バージョン・親チケットを持つ。全ページを読むので件数を指定しない |
 | 実装の Pull Request を引く | `gh issue view <番号> --json closedByPullRequestsReferences` | `gh pr list --state all --search "<参照> in:body" --json number,title,state,body` を、`<参照>` を `#R<番号>` と前の書き方の `redmine#<番号>` にして 2 回打つ。本文にその参照がある行だけを使う |
 
 Redmine のリポジトリでは、工程の対象の番号をすべてチケット番号として読む。同じ番号の GitHub の Issue は別のものなので読まない。
@@ -117,6 +142,7 @@ Redmine では次のとおりにする。
 - **内容のファイルは JSON で書く。** 例: `{"subject": "<題>", "description": "<本文>", "parent_issue_id": 100}`。親チケットが無ければ `parent_issue_id` を省く
 - **由来のキーは `<元のチケット番号>-<範囲外の項目の短い名前>` にする。** 例: `123-csv-encoding`。起票にも由来の注記にも同じ値を使う。
   同じキーで実行し直しても 2 件にならない。元のチケット番号だけにすると、同じ重複先へ残す 2 件目の由来が書かれない
+- **`ndf tickets search` は、抽出条件（セクション 1 の `filter`）では絞らない。** 対象の外にある同じチケットも、起票の前に分かる
 - **`ndf tickets search` の対象は、`include_subprojects` が `false`（既定）なら設定の `project` だけである。** 子プロジェクトのチケットは出ないので、
   子プロジェクトに分けて管理するリポジトリでは `true` にしてから重複を確かめる
 - **検索が `incomplete` で止まったら、重複が無いと判断しない。** 結果を読み切れていないので、語を絞って検索し直す
@@ -192,7 +218,7 @@ ndf tickets status <閉じる側> rejected --key duplicate-<残す側の番号> 
 | すること | GitHub Issues | Redmine |
 | --- | --- | --- |
 | 親子を結ぶ | 下のコマンド | `ndf tickets parent <子> <親>`（外すときは `<親>` の代わりに `--none`） |
-| 親の子を読む | `gh api "repos/<所有者>/<リポジトリ>/issues/<親>/sub_issues" --jq '.[].number'` | `ndf tickets list --parent <親>`（開いた子だけ。閉じた子も読むなら `--state all` を付ける） |
+| 親の子を読む | `gh api "repos/<所有者>/<リポジトリ>/issues/<親>/sub_issues" --jq '.[].number'` | `ndf tickets list --parent <親>`（開いた子だけ。抽出条件の外の子も出る。閉じた子も読むなら `--state all` を付ける） |
 | 子の親を読む | 下のコマンド | `ndf tickets show <子>` の `metrics.parent` |
 | マイルストーンの説明を読む | `gh api "repos/<所有者>/<リポジトリ>/milestones" --jq '.[] \| {title,description}'` | 当たるものが無い |
 

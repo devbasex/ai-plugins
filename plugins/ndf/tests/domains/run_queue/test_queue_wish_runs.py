@@ -94,6 +94,9 @@ class _Tracker:
     def my_id(self) -> int:
         return 1
 
+    def outside_target(self, number: int) -> bool:
+        return False
+
     def assignees(self, number: int) -> list[dict[str, Any]]:
         """#5 は本人、#6 はほかの人が担当し、ほかは担当者がいない。"""
         return {5: [{"id": 1, "login": "me"}], 6: [{"id": 2, "login": "alice"}]}.get(number, [])

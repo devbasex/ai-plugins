@@ -1,0 +1,7 @@
+{
+  "since": "12.13.2",
+  "reason": "Redmine の対象のチケットの抽出条件（issues.redmine.filter）を足した。書かなければ今の動きのままで、今の設定は直さなくてよい",
+  "keys": {
+    "project.issues": "4e0b2d1a86f9"
+  }
+}

@@ -23,6 +23,7 @@ from ndf.contracts import limits
 from ndf.core import actors
 from ndf.domains.ask import files, verify
 from ndf.domains.queue import events, verifications
+from ndf.domains.queue.scope import FILTERED
 from ndf.domains.queue.shape import (
     FACTS,
     HANDED,
@@ -32,6 +33,7 @@ from ndf.domains.queue.shape import (
     drop_row,
     handed_issues,
     locked_issues,
+    named_in_plan,
     replace_row,
     waiting_issues,
 )
@@ -42,7 +44,7 @@ HAND = "hand"
 # 計画の、同時に渡す数の上限の項目
 HAND_LIMIT = "hand_limit"
 # 次の手順を持つ項目のキー（事象・結果の JSON）と、操作のコマンドが周へ送るメッセージの種類
-KEY = MESSAGE = "operation"
+KEY = MESSAGE = operation.KEY
 # メッセージの中身（`what`）: 後で・済み・手順を済ませた（休んでいる周を進めるだけ）
 LATER, DONE, STEP_DONE = "later", "done", "step_done"
 # 「後で」の Issue を渡し直すまでの秒の方針
@@ -57,6 +59,8 @@ class Reader(Protocol):
     """運用の Issue の題と次の手順を読み、マシン間のロックを取る外の口（`operation_world`・`own_locks`）。"""
 
     def operations(self, main: str) -> list[dict[str, Any]]: ...
+
+    def operations_among(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]: ...
 
     def operation(self, main: str, number: int) -> Optional[dict[str, Any]]: ...
 
@@ -132,9 +136,12 @@ def _put_back(entry: dict[str, Any], number: int, at: int) -> None:
 
 
 def refresh_marked(world: Reader, main: str, entry: dict[str, Any]) -> None:
-    """開いている運用の Issue と次の手順を読み直す。読めなければ前の値のまま。"""
+    """開いている運用の Issue と次の手順を読み直す。読めなければ前の値のまま。
+    対象のチケットの抽出条件で絞っていれば、人が名指しした条件の外の Issue も番号で読む（#7178）。"""
     try:
-        entry[OPERATIONS] = world.operations(main)
+        found = world.operations(main)
+        outside = named_in_plan(entry) - {r["issue"] for r in found} if entry.get(FILTERED) else set()
+        entry[OPERATIONS] = [*found, *(world.operations_among(main, sorted(outside)) if outside else [])]
     except Exception as exc:  # noqa: BLE001 外部コマンド: 管理先のどの失敗でも、計画は止めずに次の周で読み直す
         print(f"運用の Issue を読めない: {exc}", file=sys.stderr, flush=True)
 
@@ -226,7 +233,10 @@ def settle_hand(state: dict[str, Any], main: str, number: int, taken: Mapping[st
     if taken["retry_at"] is not None:
         replace_row(entry, POSTPONED, {"issue": number, "until": taken["retry_at"]})
         return
-    row = taken["row"] or marked_row(entry, number) or brief(number, None, None)
+    known = marked_row(entry, number)
+    row = taken["row"] or known or brief(number, None, None)
+    if row["title"] is None and known is not None:
+        row = {**row, "title": known["title"]}  # 抽出条件の外の Issue の題は、本文の読み直しでは分からない（#7178）
     entry["queue"] = [n for n in entry["queue"] if n != number]
     replace_row(entry, OPERATIONS, row)
     replace_row(entry, HANDED, {"issue": number, "answer": None})

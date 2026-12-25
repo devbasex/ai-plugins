@@ -8,6 +8,8 @@ SSOT は管理先（GitHub か Redmine）に置いたまま、読みの写しだ
   変わらなければ同じ URL なので、githubkit の ETag の読み直しが 304 で返り、上限に数えられない
 - 差分に写しの中の Issue が閉じた行があれば、全部を読み直す。閉じたことで、ほかの Issue の blocked by と子の Issue の集計が
   `updated_at` を変えずに変わりうるため
+- 対象のチケットの抽出条件（`Tracker.target_filter`。#7178）があれば、差分のたびに、写しの中で変わって条件から外れたものを写しから外す。
+  条件そのものが変わったときと、外したら 1 件も残らないときは、全部を読み直す
 - blocked by を外しても `updated_at` は変わらない。頼まれた Issue の blocked by を読み直し、残らなければ写しの集計を 0 にする（`recheck`。#6792）
 """
 
@@ -40,6 +42,7 @@ class OpenList:
         self._since: Optional[str] = None
         self._full_at: Optional[float] = None
         self._fresh = False
+        self._filter: Any = None
 
     def stale(self) -> None:
         """次に読むときに GitHub と合わせる（周の始めに呼ぶ）。"""
@@ -64,16 +67,23 @@ class OpenList:
         if not self._merge_changes(issues):
             full = issues.open_rows()
             self._rows = {row["number"]: row for row in full}
-            self._since, self._full_at = _newest_stamp(full, None), self._clock()
+            self._since, self._full_at, self._filter = _newest_stamp(full, None), self._clock(), issues.target_filter
 
     def _merge_changes(self, issues: Tracker) -> bool:
-        """前回からの差分を写しへ重ねる。全部を読み直すとき（初め・間隔が過ぎた・写しの中の Issue が閉じた）は重ねずに偽。"""
+        """前回からの差分を写しへ重ねる。全部を読み直すとき（初め・間隔が過ぎた・抽出条件が変わった・写しの中の Issue が閉じた・条件に当たる Issue が残らない）は重ねずに偽。"""
         if self._since is None or self._full_at is None or self._clock() - self._full_at >= limits.seconds(FULL):
+            return False
+        if issues.target_filter != self._filter:
             return False
         changed = issues.changed_rows(self._since)
         if any(r["state"] != "open" and r["number"] in self._rows for r in changed):
             return False
+        left = issues.left_target(self._rows.keys() - {r["number"] for r in changed}, self._since)
         # 写しに無い閉じた行は、写しより前に閉じていたので重ねない
-        self._rows.update({r["number"]: r for r in changed if r["state"] == "open"})
+        rows = {**self._rows, **{r["number"]: r for r in changed if r["state"] == "open"}}
+        rows = {number: row for number, row in rows.items() if number not in left}
+        if left and not rows:
+            return False
+        self._rows = rows
         self._since = _newest_stamp(changed, self._since)
         return True

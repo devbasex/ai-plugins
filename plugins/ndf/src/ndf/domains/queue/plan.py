@@ -86,6 +86,7 @@ from ndf.domains.queue.shape import (
     AGAIN,
     DISCOVER_RANKS,
     DISK,
+    FILTER_FAULT,
     HANDED,
     NEWER_VERSION,
     ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
@@ -484,8 +485,7 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
-        if DISK in seen:
-            state["repos"][main][DISK] = seen[DISK]
+        state["repos"][main].update({key: seen[key] for key in (DISK, FILTER_FAULT) if key in seen})
         entry = state["repos"][main]
         waiting = (
             release_state(entry) == WAITING and on_github.KEY not in entry[RELEASE_RUN]["approval"]

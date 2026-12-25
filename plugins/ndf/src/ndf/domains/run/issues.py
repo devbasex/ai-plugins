@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
@@ -225,12 +225,20 @@ class GitHubIssues:
 
     # --- 書き込み ---
 
-    def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
-        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。"""
+    def file(
+        self,
+        title: str,
+        text: str,
+        after: str,
+        reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
+        labels: Sequence[str] = (),
+    ) -> str:
+        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。
+        `labels` は作るときに付ける。"""
         for found in self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": after}):
             if found.get("title") == title and reusable(found):
                 return str(found["html_url"])
-        return str(self.create(title, text)["html_url"])
+        return str(self.create(title, text, labels)["html_url"])
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
         """Issue を作り、REST の行を返す。`labels` があれば作るときに付ける。担当者は本人（#7114）。"""
@@ -394,6 +402,19 @@ class GitHubIssues:
     def changed_rows(self, since: str) -> list[dict[str, Any]]:
         """`since` の後に変わった Issue と PR（閉じたものも含む）。"""
         return self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": since, "per_page": 100})
+
+    @property
+    def target_filter(self) -> None:
+        """対象の Issue の抽出条件。Issue はリポジトリに紐づくので無い（#7178）。"""
+        return None
+
+    def left_target(self, numbers: Collection[int], since: str) -> set[int]:
+        """抽出条件が無いので、対象から外れる Issue は無い。"""
+        return set()
+
+    def outside_target(self, number: int) -> bool:
+        """抽出条件が無いので、対象の外の Issue は無い。"""
+        return False
 
     def waiting_rows(self) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた、開いている Issue と PR の一覧（REST の行。#6154）。"""

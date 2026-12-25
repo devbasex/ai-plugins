@@ -24,15 +24,20 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import NamedTuple, Optional
 
-from ndf import identity
+from ndf import contracts, identity
 from ndf.core import issue_body, settings
 
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: operation"
 HEADING = "## 手順"
+# 運用の Issue の項目のキー（分ける工程の AI の回答と記録・計画の事象と結果の JSON）
+KEY = "operation"
 # 手順を行う人
 AI, HUMAN = "AI", "人"
 # 計画（`ndf supervisor`）が、順番の来た運用の Issue をオーガナイザーへ渡すか（`queue.operations`。#7175）
+# オフの間は、棚卸しと `ndf run` の Issue の分割も、ラベルを付けず、AI への指示に足さない（#7176）
 HANDS_OVER: bool = True
+# `human:`・`check:` と運用の Issue の使い分け（棚卸しと分割の指示に差し込む）
+USE = "workflow/run/operation_use.md"
 # 同時に人へ渡す運用の Issue の数の設定
 LIMIT_KEY = "queue.max_operations"
 
@@ -56,6 +61,13 @@ class Step(NamedTuple):
 def hand_limit(env: Mapping[str, str]) -> int:
     """同時に人へ渡す運用の Issue の数。設定のファイルが読めなければ `settings.SettingsError`。"""
     return int(settings.Settings(None, None, env).resolve(LIMIT_KEY).value)
+
+
+def prompt_rules(name: str) -> str:
+    """AI への指示に足す、運用の Issue の決まり（指示のファイル `name` に使い分けを差し込む）。`HANDS_OVER` がオフなら空。"""
+    if not HANDS_OVER:
+        return ""
+    return contracts.load_text(name).rstrip("\n").format(use=contracts.load_text(USE).rstrip("\n"), label=LABEL)
 
 
 def reason_not_run() -> str:

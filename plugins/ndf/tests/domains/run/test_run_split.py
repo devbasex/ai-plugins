@@ -11,7 +11,7 @@ from typing import Any, Optional, Sequence
 import pytest
 
 from ndf.adapters.github_limits import GitHubError
-from ndf.domains.run import flow, issues, record, split, start_conditions, steps
+from ndf.domains.run import flow, issues, operation, record, split, start_conditions, steps
 from ndf.domains.run.outside import Answer
 
 from .conftest import git
@@ -33,7 +33,7 @@ class Tracker:
     def ref(self, number: int) -> str:
         return f"#{number}"
 
-    def file(self, title: str, text: str, after: str, reusable: Any = None) -> str:
+    def file(self, title: str, text: str, after: str, reusable: Any = None, labels: Sequence[str] = ()) -> str:
         fall = self.falls.pop(0) if self.falls else None
         if fall is not None:
             raise fall
@@ -336,7 +336,8 @@ def test_目安を_0_にすると分けず_AI_も呼ばない(repo: Path) -> Non
     assert (data["status"], outside.sized, data["split"]) == ("done", [], {})
 
 
-def test_モードを選ぶ_AI_が挙げたファイルが目安に収まれば_見積もりの_AI_を呼ばない(repo: Path) -> None:
+def test_モードを選ぶ_AI_が挙げたファイルが目安に収まれば_見積もりの_AI_を呼ばない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operation, "HANDS_OVER", False)  # オンなら操作が混ざるかを AI に見させる（`test_run_split_operation`）
     outside = Splits(repo)
     folder = repo / ".ndf/run"
     folder.mkdir()
