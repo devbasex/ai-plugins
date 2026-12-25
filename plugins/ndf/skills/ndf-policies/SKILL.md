@@ -1,6 +1,6 @@
 ---
 name: ndf-policies
-description: "Branch policy and the steps for a cherry-pick or deploy PR to an environment branch (qa/staging/release). Use when a fix must reach qa or staging; run the steps only on explicit request（qaにも同じ修正を適用・stagingへデプロイ・cherry-pick・ブランチ運用の原則）."
+description: "Branch policy and the steps for a cherry-pick or deploy PR to an environment branch (qa/staging/release). Use when a fix must reach qa or staging（qaにも同じ修正を適用・stagingへデプロイ・cherry-pick・ブランチ運用の原則）."
 allowed-tools:
   - Bash(sh *restraint.sh*)
 ---

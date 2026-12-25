@@ -15,7 +15,7 @@ CALL = re.compile(r"(?:^|(?<=\s))!`([^`]+)`", re.M)
 # 設計書（nd-factory の mission-freedom.md の「ai-plugins で要る変更」）の表の Skill ごとの、縛りの文の一部
 RESTRAINED = {
     "chrome-cdp": ["対象の origin の Cookie だけ", "利用者のタブを閉じない・移動しない", "利用者に確かめてから行う"],
-    "theme": ["1 回に 1 つ", "質問を 1 つだけ", "人が決めていないことを、決めたことに書かない"],
+    "theme": ["1 回に 1 つ", "質問を 1 つだけ", "AI が代わりに決めると", "人が決めていないことを、決めたことに書かない"],
     "ndf-policies": ["明示して頼んだときだけ"],
     "pr": ["直接コミット禁止", "同意を確認してから", "リクエストを同意とみなす"],
     "official-skills-autoloader": ["同意が得られていない", "同意なしに行いません", "インストールしてよろしいですか"],
@@ -27,6 +27,8 @@ RESTRAINED = {
     "requirements-design": ["利用者へ一覧で示す", "箇条書きにして質問する", "ndf-ask:cost"],
     "release": ["運用者に確認する", "決まらなければ止めて報告する"],
 }
+# 頭書きに書くと行いの縛りになる語（同意・承認・明示の指示・先に示す・1 つずつ問う）
+RESTRAINT_WORDS = re.compile(r"explicit|approv|consent|permission|confirm|one question|showing|同意|承認|明示|許可|確認|確かめ", re.I)
 # ミッションのセッションでも残る、承認ゲートの回答と共通原則の C3〜C5 の文
 KEPT = {
     "chrome-cdp": [
@@ -81,3 +83,11 @@ def test_本文が呼ぶ縛りと_縛りのファイルの項目が同じ順に�
     called = [c.split()[2:4] for c in CALL.findall((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))]
     written = re.findall(r"^<!-- restraint: (\S+) -->$", (SKILLS / name / "restraints.md").read_text(encoding="utf-8"), re.M)
     assert sorted(called) == sorted([name, w] for w in written)
+
+
+@pytest.mark.parametrize("name", RESTRAINED)
+def test_AIに渡る頭書きに_行いの縛りの語が無い(name: str) -> None:
+    """頭書きは出し分けられない。`disable-model-invocation: true` の Skill の頭書きは、Claude Code が AI に渡さない。"""
+    head = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
+    passed = [] if "disable-model-invocation: true" in head else re.findall(r"^(?:description|when_to_use): .*$", head, re.M)
+    assert [w for line in passed for w in RESTRAINT_WORDS.findall(line)] == []
