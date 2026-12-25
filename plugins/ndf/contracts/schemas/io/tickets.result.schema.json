@@ -198,7 +198,7 @@
         },
         "error": {
           "type": "string",
-          "description": "停止理由の種類（例: no_key・not_found・rejected・unknown・conflict・field・config）"
+          "description": "停止理由の種類（例: no_key・not_found・rejected・unknown・conflict・field・filter・config）"
         },
         "errors": {
           "type": "array",

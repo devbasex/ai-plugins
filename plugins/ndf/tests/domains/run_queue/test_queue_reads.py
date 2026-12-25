@@ -50,6 +50,7 @@ def test_使用率と認証の読み取りの失敗は種類を添えて知ら�
         "reasons": [],
         "error": "RuntimeError: 届かない",
         "disk": None,
+        "filter_fault": None,
     }  # 空きは起点の失敗と別に確かめる（#6751）
     assert capsys.readouterr().err.splitlines() == [
         "アカウントの使用率を読めない: RuntimeError: 届かない",

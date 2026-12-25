@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import move_issue_first, tend_locks
@@ -178,6 +178,7 @@ class World(
     release_ask_world.ReleaseAskOps,
     open_pulls.OpenPullsOps,
     slot_world.SlotOps,
+    ticket_target.TargetOps,
 ):
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 
@@ -417,7 +418,7 @@ class World(
     def waiting_rows(self, main: str) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた開いている Issue の番号・本文の更新時刻・本文（#6154）と、ラベル `ndf: running (<マシン>)` があるか（#6804）。"""
         rows = self._issues(main).waiting_rows()
-        return [{**{k: r[k] for k in ("number", "updated_at", "body")}, "running": start_waits.running_of(r)} for r in rows if is_issue(r)]
+        return [start_waits.waits_row(r) for r in rows if is_issue(r)]
 
     def queued_rows(self, main: str, numbers: Sequence[int]) -> list[dict[str, Any]]:
         """これから始める Issue の番号と本文（`waiting_rows` と同じ形。更新時刻は持たない。#7093）。"""
@@ -511,13 +512,6 @@ class World(
     def is_sub_repository(self, main: str) -> bool:
         """リポジトリをサブリポジトリとして扱うか（その clone の個人設定の `queue.sub_repository`。#7103）。"""
         return core_settings.is_sub_repository(Path(main), os.environ)
-
-    def in_scope(self, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
-        """人が決めた範囲 `scope`・作成者（#6000）・担当者（#7113）で、流してよい範囲の中の開いている Issue。"""
-        issues = self._issues(main)
-        return authors.read_inside(
-            issues.trust_source(), lambda: self._open_rows(main, issues), scope, self.limits(main), self.assignee(main), issues.my_id
-        )
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""

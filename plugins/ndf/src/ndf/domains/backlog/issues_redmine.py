@@ -1,7 +1,7 @@
 """Redmine のチケットの棚卸し向けの読み書き（`issues_gh` と同じ役目の関数を、Redmine の語で行う。#5418 の決定 9・14）。
 
-- 読み取りは `domains/tickets/read.py` の `ticket_list`・`version_list`・`ticket` だけ、書き込みは `write.py` の関数だけを使う
-- 一覧は設定のプロジェクトだけ（`include_subprojects` が偽なら、`read.ticket_list` が `subproject_id=!*` を付けてサブプロジェクトを含めない）
+- 読み取りは `domains/tickets/read.py` の `open_targets`・`target_tickets`・`version_list`・`ticket` だけ、書き込みは `write.py` の関数だけを使う
+- 一覧はこのリポジトリの対象だけ（`read.target_tickets`。抽出条件が無ければ設定のプロジェクトだけで、`include_subprojects` が偽なら、`read.ticket_list` が `subproject_id=!*` を付けてサブプロジェクトを含めない）
 - 棚卸しの形では、マイルストーンは対象バージョンの名前、ラベルはトラッカーと優先度の名前（名前で分類する）
 - 対象バージョンは名前でなく ID と所有するプロジェクトで持つ（同じ名前のバージョンが共有で 2 つ見えることがある）
 - 対応先の無い操作は関数を置かず、`UNSUPPORTED` に理由を持たせる。呼び出し側が行わずに報告へ出す
@@ -103,14 +103,13 @@ def _as_issue(ticket: Ticket) -> dict[str, Any]:
 
 
 def open_issues(ctx: TicketsContext) -> list[dict[str, Any]]:
-    """設定のプロジェクトの開いたチケットを番号の順にすべて読む（サブプロジェクトのチケットは含めない）。"""
-    found = read.ticket_list(ctx, dict(project_id=ctx.cfg.project, status_id="open"))
-    return sorted((_as_issue(t) for t in found), key=lambda i: i["number"])
+    """このリポジトリの対象の開いたチケットを番号の順にすべて読む。"""
+    return sorted((_as_issue(t) for t in read.open_targets(ctx)), key=lambda i: i["number"])
 
 
 def closed_since(ctx: TicketsContext, since: str) -> list[dict[str, Any]]:
-    """`since`（ISO 8601）以降に閉じた、設定のプロジェクトのチケットの番号と対象バージョンの名前。"""
-    found = read.ticket_list(ctx, dict(project_id=ctx.cfg.project, status_id="closed", closed_on=f">={since}"))
+    """`since`（ISO 8601）以降に閉じた、このリポジトリの対象のチケットの番号と対象バージョンの名前。"""
+    found = read.target_tickets(ctx, dict(status_id="closed", closed_on=f">={since}"))
     return [
         dict(number=int(t.number), milestone=_name_of(t, "fixed_version"))
         for t in found

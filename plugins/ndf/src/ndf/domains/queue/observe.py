@@ -75,6 +75,7 @@ from ndf.domains.queue import (
     release_run,
     run_progress,
     start_waits,
+    ticket_target,
     trigger,
     verifications,
 )
@@ -89,7 +90,7 @@ from ndf.domains.queue.failures import (
     same_failure_key,
 )
 from ndf.domains.queue.pause import overdue
-from ndf.domains.queue.scope import ASSIGNEE_UNREAD, AUTHORS, INSIDE, OUTSIDE_WHY, SCOPE
+from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import AUTO_LEVEL
 from ndf.domains.queue.shape import (
     BUSY,
@@ -102,6 +103,7 @@ from ndf.domains.queue.shape import (
     CI_WAITING,
     CONTINUES,
     DISK,
+    FILTER_FAULT,
     DONE,
     FROZEN,
     ESCALATED,
@@ -141,7 +143,6 @@ from ndf.domains.queue.shape import (
     failed_pulls,
     fix_of,
     locked_issues,
-    named_in_plan,
     put_fix_first,
     release_row,
     release_state,
@@ -391,7 +392,8 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     before = waiting_issues(entry)
     with _keep_previous("条件待ちの Issue を読めない"):
-        rows = start_waits.written_rows(world.waiting_rows(main), {*entry["running"], *locked_issues(entry)})
+        found = ticket_target.waiting_with_named(world, main, entry)
+        rows = start_waits.written_rows(found, {*entry["running"], *locked_issues(entry)})
         waits = start_waits.refreshed_waits(rows, entry[WAITS])
         _read_conditions(world, main, waits)
         entry[WAITS] = waits
@@ -476,9 +478,7 @@ def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequenc
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
     """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
     with _keep_previous("流してよい範囲の Issue を読めない"):
-        entry[AUTHORS], entry[INSIDE], outside, entry[ASSIGNEE_UNREAD] = world.in_scope(main, entry[SCOPE])
-        named = named_in_plan(entry)  # 名指しした Issue は流す
-        entry[OUTSIDE_WHY] = {why: left for why, numbers in outside.items() if (left := [n for n in numbers if n not in named])}
+        ticket_target.copy_scope(entry, world.in_scope(main, entry[SCOPE]))
 
 
 def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -989,7 +989,8 @@ def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Seque
     expired = _check_auth(world, main, entry)
     checked = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
     checked.update(_disk_reason(world, main, entry))  # 作業場所を作るときだけでなく、読み直しのたびに空きを確かめる（#6751）
-    if expired:
+    checked[FILTER_FAULT] = ticket_target.fault_reason(world, main, entry)
+    if expired or checked[FILTER_FAULT]:
         return {"metrics": None, "reasons": [], **checked}
     try:
         measured = world.measure(main, entry["last"])

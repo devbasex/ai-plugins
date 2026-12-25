@@ -47,12 +47,13 @@ _LABEL_FIELDS = (
 class Inside(NamedTuple):
     """流してよい範囲の読み取り。`authors` は効いている値（WRITE か ALL）、`numbers` は範囲の中の開いている Issue、
     `outside` は範囲の外の開いている Issue の番号を、外にある理由（`WHYS` のキー）ごとに分けたもの。範囲も作成者も担当者も絞っていなければ一覧を読まず、どちらも空。
-    `unread` は、担当者で絞る設定なのに本人を読めず、絞らなかったか。"""
+    `unread` は、担当者で絞る設定なのに本人を読めず、絞らなかったか。`filtered` は、管理先の対象の抽出条件（`issues.redmine.filter`。#7178）で一覧を絞ったか。"""
 
     authors: str
     numbers: list[int]
     outside: dict[str, list[int]]
     unread: bool = False
+    filtered: bool = False
 
 
 def authors_rule(hub: GitHub, limits: Mapping[str, Any]) -> str:

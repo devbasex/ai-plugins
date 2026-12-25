@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -19,8 +19,9 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import redmine
 from ndf.adapters.redmine import Client, Kind, RedmineError, SearchResult
 from ndf.contracts import limits
-from ndf.core import places
-from ndf.core.tracker import CopyUnavailable, Ticket
+from ndf.core import issue_body, places
+from ndf.core.tracker import FILTER_KEY, ConfigError, CopyUnavailable, Ticket
+from ndf.domains.tickets import ticket_filter
 from ndf.domains.tickets.context import TicketsContext
 
 # 100 件ずつ読む（Redmine の 1 ページの上限）
@@ -201,17 +202,89 @@ def ticket(ctx: TicketsContext, number: int) -> Ticket:
 def ticket_list(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optional[int] = None) -> list[Ticket]:
     """一覧を全ページ読む（キーが必須。コピーは置き換えない）。`project_id` があれば、設定の `include_subprojects` が偽のとき
     サブプロジェクトのチケットは含めない。"""
-    sent = dict(params)
-    if "project_id" in sent:
-        sent.update(subproject_params(ctx))
-    client = client_of(ctx)
+    return list(_iter_tickets(ctx, {**params, **(subproject_params(ctx) if "project_id" in params else {})}, max_pages))
+
+
+def _iter_tickets(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optional[int] = None) -> Iterator[Ticket]:
+    """条件 `params` のままの一覧を、読めた順に返す（読む側が途中でやめれば、残りのページは読まない）。"""
     now = _read_clock().isoformat()
-    return [Ticket.of(with_closed(ctx, raw), now) for raw in client.tickets(sent, max_pages)]
+    for raw in client_of(ctx).tickets(params, max_pages):
+        yield Ticket.of(with_closed(ctx, raw), now)
 
 
 def subproject_params(ctx: TicketsContext) -> dict[str, str]:
     """一覧の条件に足す、サブプロジェクトの扱い。含めない設定なら `subproject_id=!*`、含める設定なら何も足さない。"""
     return {} if ctx.cfg.include_subprojects else {"subproject_id": "!*"}
+
+
+# --- 抽出条件（`issues.redmine.filter`。#7178）---
+
+
+def _project_params(ctx: TicketsContext, rule: ticket_filter.TicketFilter) -> list[dict[str, str]]:
+    """条件の対象のプロジェクトごとの、一覧の条件。条件にプロジェクトが無ければ設定の `project`。"""
+    if not rule.projects:
+        return [{"project_id": ctx.cfg.project, **subproject_params(ctx)}]
+    return [{"project_id": str(p.id), **({} if p.include_subprojects else {"subproject_id": "!*"})} for p in rule.projects]
+
+
+def _is_target(rule: ticket_filter.TicketFilter, found: Ticket) -> bool:
+    """プロジェクトのほかの条件に当たるか。NDF が後から書き換える NDF のまとまりは、語の条件で見ない。"""
+    split = issue_body.split_body(found.description)
+    return not ticket_filter.misses(rule, found.raw, f"{found.subject}\n{split.before}{split.after}")
+
+
+def target_tickets(ctx: TicketsContext, params: Mapping[str, str]) -> list[Ticket]:
+    """一覧の条件 `params` に合うチケットのうち、このリポジトリの対象のもの（キーが必須）。抽出条件が無ければ設定のプロジェクトのすべて。"""
+    rule = ctx.filter
+    if rule is None:
+        return ticket_list(ctx, {"project_id": ctx.cfg.project, **params})
+    found: dict[int, Ticket] = {}
+    for project in _project_params(ctx, rule):
+        found.update({int(t.number): t for t in _iter_tickets(ctx, {**params, **project}) if _is_target(rule, t)})
+    return list(found.values())
+
+
+def open_targets(ctx: TicketsContext) -> list[Ticket]:
+    """このリポジトリの対象の開いたチケット。抽出条件に当たるチケットが、閉じたものも含めて 1 件も無ければ `ConfigError`。
+
+    条件の書き誤りを、流すチケットが無くなったことと取り違えないためである。"""
+    found = target_tickets(ctx, {"status_id": "open"})
+    if not found and ctx.filter is not None:
+        _need_any_target(ctx, ctx.filter)
+    return found
+
+
+def _need_any_target(ctx: TicketsContext, rule: ticket_filter.TicketFilter) -> None:
+    pages = int(limits.value("redmine.request", "pages"))
+    for project in _project_params(ctx, rule):
+        try:
+            if any(_is_target(rule, t) for t in _iter_tickets(ctx, {"status_id": "*", "sort": "updated_on:desc", **project}, pages)):
+                return
+        except RedmineError as exc:
+            if exc.kind != Kind.too_many:
+                raise
+    raise ConfigError(
+        f"{FILTER_KEY} に当たるチケットが 1 件も無い（閉じたものも含めて、プロジェクトごとに新しい {pages * _CHUNK} 件まで調べた）。"
+        "プロジェクトの全部には広げない。条件を直す"
+    )
+
+
+def targets_among(ctx: TicketsContext, numbers: Collection[int]) -> set[int]:
+    """番号 `numbers`（閉じたものも含む）のうち、このリポジトリの対象のもの。抽出条件が無ければ読まずにすべて。"""
+    if ctx.filter is None:
+        return set(numbers)
+    return {int(t.number) for query in number_queries(sorted(numbers)) for t in target_tickets(ctx, query)}
+
+
+def left_targets(ctx: TicketsContext, numbers: Collection[int], since: str) -> set[int]:
+    """対象だった番号 `numbers` のうち、`since` の後に変わって対象から外れたもの。
+
+    対象の一覧の差分には外れたチケットが現れないので、番号で読む。抽出条件が無ければ読まずに空。"""
+    if ctx.filter is None:
+        return set()
+    queries = [{**query, "updated_on": f">={since}"} for query in number_queries(sorted(numbers))]
+    changed = {int(t.number) for query in queries for t in ticket_list(ctx, query)}
+    return changed - targets_among(ctx, changed)
 
 
 def number_queries(numbers: Sequence[int]) -> Iterator[dict[str, str]]:
@@ -221,9 +294,17 @@ def number_queries(numbers: Sequence[int]) -> Iterator[dict[str, str]]:
 
 
 def search_all(ctx: TicketsContext, words: str) -> SearchResult:
-    """設定のプロジェクトの開いた・閉じたチケットを検索する（キーが必須）。`include_subprojects` が真なら子プロジェクトも含める。"""
+    """設定のプロジェクトの開いた・閉じたチケットを検索する（キーが必須）。`include_subprojects` が真なら子プロジェクトも含める。
+
+    重複を探すためのものなので、抽出条件では絞らない。条件のプロジェクトは、設定のプロジェクトに足して探す。"""
     pages = int(limits.value("redmine.request", "pages"))
-    return client_of(ctx).search(ctx.cfg.project, words, pages, ctx.cfg.include_subprojects)
+    client = client_of(ctx)
+    mine = client.search(ctx.cfg.project, words, pages, ctx.cfg.include_subprojects)
+    if ctx.filter is None or not ctx.filter.projects:
+        return mine
+    got = [mine, *(client.search(str(p.id), words, pages, p.include_subprojects) for p in ctx.filter.projects)]
+    rows = {row["number"]: row for found in got for row in found.results}
+    return SearchResult(list(rows.values()), all(found.complete for found in got))
 
 
 def version_list(ctx: TicketsContext) -> list[Version]:

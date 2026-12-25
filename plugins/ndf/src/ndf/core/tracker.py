@@ -27,6 +27,8 @@ _TICKET_MARKS = {REDMINE: TICKET_MARK}
 # チケットの番号の前に付く記号として読む形（正規表現）: `#R12` と、前に書いた `redmine#12`・人が書く `R#12`
 TICKET_MARK_FORMS = r"(?:#R|(?:\bredmine|\bR)#)"
 _NUMBER_FORM = re.compile(rf"(?:{TICKET_MARK_FORMS}|#)?([0-9]+)")
+# 抽出条件の設定のキー
+FILTER_KEY = "issues.redmine.filter"
 SUMMARY_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _PREFIX_FORM = re.compile(r"[a-z0-9-]+(/[a-z0-9-]+)*/")
 _BARE = re.compile(r"(?<![\w/#])#(\d+)\b")
@@ -125,6 +127,19 @@ def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     if not isinstance(include, bool):
         raise ConfigError(f"issues.redmine.include_subprojects は true か false で書く: {include!r}")
     return RedmineConfig(url, url is not None, endpoint, project, statuses, prefix, include)
+
+
+def written_filter(main: Path) -> tuple[Any, ...]:
+    """管理先が Redmine なら、書かれた対象のチケットの抽出条件（`FILTER_KEY`。#7178）の 1 件。書かれていなければ空。形は確かめない。"""
+    issues = _issues_section(_project_doc(main))
+    raw = issues.get("redmine")
+    written = issues.get("primary") == REDMINE and isinstance(raw, Mapping) and "filter" in raw
+    return (raw["filter"],) if written else ()
+
+
+def has_filter(main: Path) -> bool:
+    """抽出条件が書かれているか。形の誤った条件も「書かれている」。"""
+    return bool(written_filter(main))
 
 
 def endpoint_of(url: str) -> str:
@@ -313,7 +328,7 @@ def endpoint_key(url: str) -> str:
 
 class WriteError(Exception):
     """書き込みが反映済みにならずに停止した。`kind` は停止理由（`field`・`unknown`・`rejected`・`unconfirmed`・`mismatch`・`conflict`・
-    `invalid`・`lock`・`redmine`）、`number` は対象か起票した番号、`fields` は断った・反映されなかった項目の名前、`ident` は下書きの識別子、
+    `filter`（起票の内容が抽出条件に当たらない）・`invalid`・`lock`・`redmine`）、`number` は対象か起票した番号、`fields` は断った・反映されなかった項目の名前、`ident` は下書きの識別子、
     `errors` は 422 で Redmine が返した理由の文。
     """
 

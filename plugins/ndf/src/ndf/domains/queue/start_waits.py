@@ -81,6 +81,11 @@ def unticked_human(row: Mapping[str, Any]) -> list[str]:
     return [c["text"] for c in row["awaiting"] if c["kind"] == HUMAN and c["met"] and not c["checked"]]
 
 
+def waits_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Issue の一覧の 1 件の番号・本文の更新時刻・本文と、流しているマシンのラベルがあるか。"""
+    return {**{k: row[k] for k in ("number", "updated_at", "body")}, "running": running_of(row)}
+
+
 def running_of(row: Mapping[str, Any]) -> bool:
     """Issue の一覧の 1 件にラベル `ndf: running (<マシン>)` があるか。ラベルを持たない管理先（Redmine）の行は無いと読む（#6804）。"""
     return "labels" in row and any(str(label["name"]).startswith(lock.LABEL) for label in row["labels"])

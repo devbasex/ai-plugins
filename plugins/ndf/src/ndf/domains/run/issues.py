@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
@@ -402,6 +402,19 @@ class GitHubIssues:
     def changed_rows(self, since: str) -> list[dict[str, Any]]:
         """`since` の後に変わった Issue と PR（閉じたものも含む）。"""
         return self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": since, "per_page": 100})
+
+    @property
+    def target_filter(self) -> None:
+        """対象の Issue の抽出条件。Issue はリポジトリに紐づくので無い（#7178）。"""
+        return None
+
+    def left_target(self, numbers: Collection[int], since: str) -> set[int]:
+        """抽出条件が無いので、対象から外れる Issue は無い。"""
+        return set()
+
+    def outside_target(self, number: int) -> bool:
+        """抽出条件が無いので、対象の外の Issue は無い。"""
+        return False
 
     def waiting_rows(self) -> list[dict[str, Any]]:
         """ラベル `ndf: waiting` の付いた、開いている Issue と PR の一覧（REST の行。#6154）。"""

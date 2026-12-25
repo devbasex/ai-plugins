@@ -39,6 +39,8 @@ class FakeRedmine(httpx.BaseTransport):
         self.force_closed: Optional[bool] = None
         # プロジェクトで使えるバージョン（`/projects/<識別子>/versions.json` の `versions`）
         self.versions: list[dict[str, Any]] = []
+        # 子プロジェクトの ID → 親プロジェクトの ID
+        self.parents: dict[int, int] = {}
 
     # --- 状態の用意 ---
 
@@ -113,7 +115,7 @@ class FakeRedmine(httpx.BaseTransport):
         if found:
             return _ok({"project": {"id": 9, "identifier": found.group(1)}})
         if re.fullmatch(r"/projects/[\w-]+/search\.json", path):
-            return self._search(query)
+            return self._search(path.split("/")[2], query)
         if path == "/issues.json" and method == "GET":
             return self._list(query)
         if path == "/issues.json" and method == "POST":
@@ -140,7 +142,7 @@ class FakeRedmine(httpx.BaseTransport):
             "project": {"id": issue["project_id"], "name": "P"},
             "author": {"id": issue["author"], "name": "作者"},
             "created_on": issue["created_on"],
-            "updated_on": STAMP,
+            "updated_on": issue.get("updated_on", STAMP),
             "closed_on": issue.get("closed_on"),
             "journals": issue["journals"],
         }
@@ -162,6 +164,10 @@ class FakeRedmine(httpx.BaseTransport):
         rows = sorted(self.issues.values(), key=lambda i: -i["id"])
         if "author_id" in query:
             rows = [i for i in rows if i["author"] == int(query["author_id"][0])]
+        if "project_id" in query:
+            rows = self._in_project(rows, query["project_id"][0], query.get("subproject_id") != ["!*"])
+        if "updated_on" in query:
+            rows = [i for i in rows if i.get("updated_on", STAMP) >= query["updated_on"][0].removeprefix(">=")]
         if "issue_id" in query:
             wanted = {int(x) for x in query["issue_id"][0].split(",")}
             rows = [i for i in rows if i["id"] in wanted]
@@ -180,12 +186,20 @@ class FakeRedmine(httpx.BaseTransport):
             {"issues": [self.render({**i, "journals": []}) for i in page], "total_count": len(rows), "offset": offset, "limit": limit}
         )
 
-    def _search(self, query: dict[str, list[str]]) -> httpx.Response:
+    def _in_project(self, rows: list[dict[str, Any]], project: str, descend: bool) -> list[dict[str, Any]]:
+        """プロジェクト（ID か識別子。識別子はどれも 9）のチケット。`descend` なら子プロジェクトのものも。"""
+        wanted = {int(project) if project.isdigit() else 9}
+        while descend and (more := {c for c, p in self.parents.items() if p in wanted} - wanted):
+            wanted |= more
+        return [i for i in rows if i["project_id"] in wanted]
+
+    def _search(self, project: str, query: dict[str, list[str]]) -> httpx.Response:
         """題・本文・注記に語を含むチケット。`open_issues` があれば（値によらず）開いたチケットだけにする（Redmine と同じ）。"""
         word = query["q"][0]
         rows = [
             i for i in self.issues.values() if word in "\n".join((i["subject"], i["description"], *(j["notes"] for j in i["journals"])))
         ]
+        rows = self._in_project(rows, project, query.get("scope") == ["subprojects"])
         if "open_issues" in query:
             rows = [i for i in rows if not STATUSES[i["status_id"]][1]]
         limit, offset = int(query["limit"][0]), int(query["offset"][0])
