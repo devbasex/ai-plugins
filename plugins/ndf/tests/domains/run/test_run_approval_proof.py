@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from approval_evidence import Proofs
+from approval_evidence import Proofs, mission_sessions
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import release as run_release
 
@@ -35,6 +35,7 @@ def _waiting(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     return json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"][0]["approval"]
 
 
+@mission_sessions
 @pytest.mark.parametrize(
     "changed",
     [
@@ -50,8 +51,14 @@ def _waiting(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     ids=["証拠が無い", "別の Issue", "別のリポジトリ", "別の種類", "違う先頭", "先頭が無い", "却下", "知らないバージョン"],
 )
 def test_証拠の無い_Issue_の承認は受けず_待ったままにする(
-    held: Fake, proofs: Proofs, capsys: pytest.CaptureFixture[str], changed: dict[str, Any] | None
+    held: Fake,
+    proofs: Proofs,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    changed: dict[str, Any] | None,
+    mission: str,
 ) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     head = _waiting(capsys)["head"]
     if changed is not None:
         proofs.put(**{"head": head} | changed)
@@ -85,8 +92,12 @@ def _asked(where: SimpleNamespace, approve: bool = False) -> run_release.Approva
     return waiting.value
 
 
+@mission_sessions
 @pytest.mark.parametrize("changed", [None, {"issue": 7}, {"head": OTHER}], ids=["証拠が無い", "別のリクエスト", "違う先頭"])
-def test_証拠の無い版上げの承認は受けず_承認を待ち続ける(made: SimpleNamespace, proofs: Proofs, changed: dict[str, Any] | None) -> None:
+def test_証拠の無い版上げの承認は受けず_承認を待ち続ける(
+    made: SimpleNamespace, proofs: Proofs, monkeypatch: pytest.MonkeyPatch, changed: dict[str, Any] | None, mission: str
+) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     _develop_to_main(made, "production")
     approval = _asked(made).approval
     if changed is not None:
@@ -98,7 +109,11 @@ def test_証拠の無い版上げの承認は受けず_承認を待ち続ける(
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
 
 
-def test_版上げの_PR_を作らないリリースも_証拠のある承認だけを受ける(tagged: SimpleNamespace, proofs: Proofs) -> None:
+@mission_sessions
+def test_版上げの_PR_を作らないリリースも_証拠のある承認だけを受ける(
+    tagged: SimpleNamespace, proofs: Proofs, monkeypatch: pytest.MonkeyPatch, mission: str
+) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     approval = _asked(tagged).approval
     assert "証拠が無い" in str(_asked(tagged, approve=True))
     proofs.put(issue=None, head=approval["head"], pull_request=approval["pulls"][0])  # nd-factory は含む PR が 1 つならそれを書く

@@ -9,6 +9,9 @@ from typing import Any
 import pytest
 from ndf.domains.ask import approval_proof
 
+# 証拠を求めるかは `mode` のファイルだけで決まり、AI が自分で変えられる環境変数では外れない（#7163）
+mission_sessions = pytest.mark.parametrize("mission", ["1", ""], ids=["ミッションのセッション", "環境変数を外した"])
+
 
 class Proofs:
     """証拠の保存先。`mode` を置けば証拠を求める。"""

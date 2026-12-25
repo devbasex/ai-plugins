@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from approval_evidence import Proofs
+from approval_evidence import Proofs, mission_sessions
 from ndf.domains.ask import cli, intake, shape, verify, window
 
 GIVEN = {
@@ -65,6 +65,7 @@ def _of_question(ident: str, **changed: Any) -> dict[str, Any]:
     return {"request_id": ident, "kind": "irreversible", "issue": None, "answer": "消す"} | changed
 
 
+@mission_sessions
 @pytest.mark.parametrize(
     "changed",
     [
@@ -77,7 +78,10 @@ def _of_question(ident: str, **changed: Any) -> dict[str, Any]:
     ],
     ids=["証拠が無い", "別の質問", "別の選択肢", "文だけの回答", "別の種類", "知らないバージョン"],
 )
-def test_本人の回答の証拠が無い回答は受けない(proofs: Proofs, capsys: pytest.CaptureFixture[str], changed: dict[str, Any] | None) -> None:
+def test_本人の回答の証拠が無い回答は受けない(
+    proofs: Proofs, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, changed: dict[str, Any] | None, mission: str
+) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     ident = _asked(capsys)
     if changed is not None:
         proofs.put(**_of_question(ident, **changed))

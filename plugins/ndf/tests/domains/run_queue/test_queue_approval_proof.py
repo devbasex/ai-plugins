@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from approval_evidence import Proofs
+from approval_evidence import Proofs, mission_sessions
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import shape
 
@@ -32,6 +32,7 @@ def sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]
     return messages
 
 
+@mission_sessions
 @pytest.mark.parametrize(("target", "issue"), [("7", 7), ("release", None)])
 @pytest.mark.parametrize("changed", [None, {"issue": 8}, {"head": "f" * 40}], ids=["証拠が無い", "別のリクエスト", "違う先頭"])
 def test_証拠の無い承認は送らず_証拠のある承認と却下だけを送る(
@@ -42,7 +43,9 @@ def test_証拠の無い承認は送らず_証拠のある承認と却下だけ�
     target: str,
     issue: int | None,
     changed: dict[str, Any] | None,
+    mission: str,
 ) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     approve = ["--approve", target, "--head", HEAD]
     proofs = Proofs(tmp_path / "approvals", monkeypatch)
     proofs.demand()
