@@ -419,5 +419,7 @@ def _main_body(argv: list[str]) -> int:
         jobs = advance.run_all(args.issues, args.concurrency, main_dir, answer, args.account, args.restart) if args.issues else []
     except flow.NotWaiting as exc:
         parser.error(str(exc))
+    except advance.Unproven as exc:
+        return result.emit(result.stopped(TOOL, "refused", str(exc)))
     ask = None if args.release is None else outcome.ReleaseAsk(args.release, args.approve, args.commit)
     return outcome.conclude(jobs, notes, main_dir, ask, args.detached)
