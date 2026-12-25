@@ -302,7 +302,7 @@ def test_判断の出力は材料のうち計画へ写す項目を持ち_材料�
         monkeypatch.setitem(plan._ctx, "world", world)
         state = {**initial(), "repos": {MAIN: new_entry()}}
         got = plan.queue_judge.__wrapped__(MAIN, state, {"reasons": [], "metrics": {}})  # type: ignore[attr-defined]
-        assert {k: v for k, v in got.items() if k not in ("answer", "usd", "usd_metered", "tokens", "began")} == materials
+        assert {k: v for k, v in got.items() if k not in ("answer", "usd", "usd_metered", "tokens", "began", "shown")} == materials
 
 
 def test_共有するものを読めなければ_理由を標準エラーに出し_前の値のまま続ける(

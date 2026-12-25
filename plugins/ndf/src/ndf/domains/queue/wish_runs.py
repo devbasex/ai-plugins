@@ -12,7 +12,8 @@
 
 流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
 「#45 はやらない」「#3 を流さない」の番号は流すと頼んだことにしない。
-急ぎと指定したかも同じく句ごとに、急ぎの語（`_URGENT`）で決める（`urgent_numbers`。#6820）。
+急ぎと指定したかも同じく句ごとに、急ぎの語（`_URGENT`）で決める（`urgent_numbers`。#6820）。番号を挙げない要望でも、急ぎの語か
+「今すぐ」（`_NOW`）があれば、ほかの要望とまとめるのを待たずに判断する（`hurried`。#7197）。
 """
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ _FIRST = re.compile(r"先に|先頭|最優先|優先|急|順")
 # Issue を急ぎと指定する語と、その打ち消し（#6820）
 _URGENT = re.compile(r"急ぎ|急ぐ|急いで|至急|最優先|緊急")
 _NOT_URGENT = re.compile(r"急ぎ(?:では|じゃ)?な|急がな|急がず|(?:最優先|緊急|至急)(?:では|じゃ)な|外す|外して")
+# 番号を挙げずに急ぐと頼む語（判断を待たせない。#7197）
+_NOW = re.compile(r"今すぐ|いますぐ|すぐに|直ちに")
 # `#` を付けずに書いた番号（「6825 は待たせる」）。日付・時刻・版数・`owner/repo#番号` の中の数は除く（#6830）
 _BARE = re.compile(r"(?<![A-Za-z0-9_#/:.-])(\d+)(?![A-Za-z0-9_:.-])")
 # 要望ごとの結果と、それを並べる判断の記録の項目
@@ -86,6 +89,11 @@ def urgent_numbers(text: str) -> list[int]:
     """要望の文 `text` が急ぎと指定した、リポジトリを付けない Issue の番号（挙げた順。#6820）。"""
     clauses = [c for c in _CLAUSE.split(text) if _URGENT.search(c) and not _NOT.search(c) and not _NOT_URGENT.search(c)]
     return list(dict.fromkeys(n for c in clauses for n in issue_numbers(c)))
+
+
+def hurried(text: str) -> bool:
+    """要望の文 `text` が急ぐか。急ぐ要望は、続けて届く要望を待たずに判断する（#7197）。"""
+    return any((_URGENT.search(c) or _NOW.search(c)) and not _NOT_URGENT.search(c) for c in _CLAUSE.split(text))
 
 
 def names_repo(text: str) -> bool:

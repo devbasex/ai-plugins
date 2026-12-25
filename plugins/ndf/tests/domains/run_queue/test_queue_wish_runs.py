@@ -62,19 +62,19 @@ def test_流せない_Issue_を頼んだ要望は断りと理由が_wait_の事�
     world.with_children = {4}  # 子の Issue を持つ Issue は ndf run では終えられない
     plan.turn(tmp_path, world, [MAIN])
     after = wait.newest_seq(tmp_path)
-    _turn_with_wish(tmp_path, world, "#4 を流す")
-    _turn_with_wish(tmp_path, world, "#2 を先に")
+    _turn_with_wish(tmp_path, world, "#4 を早めに流す")
+    _turn_with_wish(tmp_path, world, "#2 を早めに")
     seen = wait.wait_events(tmp_path, after, lambda: False)
     got = wait.wait_result("supervisor", seen)
     spec_model.result_validator("supervisor").validate(got)
     wishes = [(i["name"], i["result"], i["reason"]) for i in got["items"] if i["kind"] == "wish"]
-    assert [(name, result) for name, result, _reason in wishes] == [("#4 を流す", "refused"), ("#2 を先に", "reflected")]
+    assert [(name, result) for name, result, _reason in wishes] == [("#4 を早めに流す", "refused"), ("#2 を早めに", "reflected")]
     assert "子の Issue" in str(wishes[0][2])
     assert "断った要望" in got["summary"]
     assert any(e["kind"] in wait.events.WAKE for e in seen.found)
     shown = status.state_result("supervisor", tmp_path, None)
     rows = [w for j in shown["metrics"]["judgments"] for w in j.get("wishes", [])]
-    assert [(w["text"], w["result"]) for w in rows] == [("#4 を流す", "refused"), ("#2 を先に", "reflected")]
+    assert [(w["text"], w["result"]) for w in rows] == [("#4 を早めに流す", "refused"), ("#2 を早めに", "reflected")]
 
 
 class _Tracker:

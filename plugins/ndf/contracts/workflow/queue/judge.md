@@ -6,7 +6,9 @@
 
 判断と、材料にする値:
 
-0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、前の判断の後に変わっていない（前の判断のとおりに扱う。全文が必要ならリポジトリから読む）。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
+0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、本文が前の判断の後に変わっていない。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
+
+   前の判断から変わっていない行は、中身を載せずに `unchanged` に並べる（`issues` は番号・題・ラベル・マイルストーン、`waits`・`facts`・`runs`・`verifying`・`check_waits` は Issue の番号、`verify_environments` は環境の名前）。前の判断のとおりに扱い、載っていないことを理由に外さない・閉じない・人に問わない。`unchanged` の Issue も開いていて流せる候補なので、順番を決める材料にし、queue に入れてよい。中身のある行は、変わった・`wishes` か `reasons` が番号で挙げた・まだ捌いていないもの
 
 1. 閉じる（済んでいる・ほかで直った・やらない）: Issue が指すファイルや関数がその後のマージで変わったか、その番号を `Closes`・`Refs` で指す PR があるか。リポジトリのファイルを読んで確かめ、根拠の値（PR の番号・変わったファイル）を evidence に書く
    `rules.phase` が `initial`（初期開発）でないなら（null も運用中として扱う）、Issue は利用者からの報告もあり得るので、済んでいる・ほかで直ったとするのは、報告された事象が起きなくなったと確かめられた Issue だけにする。ファイルが変わった・関係する PR があるだけでは入れない。close に入れても、`wishes` が `#番号` で挙げていない Issue は、ndf supervisor が閉じずに evidence を添えて人に問う（`plan` の `asks`）。`wishes` に閉じてよいと回答があれば close に入れ、閉じないと回答があれば入れない。回答が無い間は、根拠が変わらなければ同じ Issue を close に入れ直す

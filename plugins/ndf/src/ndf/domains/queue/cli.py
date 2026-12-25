@@ -47,6 +47,8 @@
 `--order` は打った所のリポジトリの待機中の並び順を番号の並び（例 `"1576 1542 1601"`）で受け、判断の AI を通さずに計画へ書く（`queue_order`。#6624）。
 渡した Issue が今のキューで占める位置に渡した順で入れ直し、渡した後に始まった・外れた Issue は無視し、足された Issue は位置を保って残す。
 結果の `metrics.queue` は当てはめた後の今の並び。人が並べた Issue どうしの前後は、次の判断で AI が崩さない。後から `--ask` で順を頼めば、新しい方に従う。
+`--ask` の要望が、流す・待機中の順を変えるだけの決まった形の文（例「#1 を流す」「#1 を #2 より先に」。最後に「理由: …」を添えてよい）なら、
+AI を呼ばずにすぐ反映する（`plain_wishes`。#7197）。ほかの要望は、急ぎの語（急ぎ・至急・今すぐなど）が無ければ、続けて届く要望を約 2 分待って 1 回で判断する。
 `--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
 担当者に関わらず流し、ほかの人の担当なら送った結果の `warnings` で知らせる。担当者がいなければ、流し始めるときに本人を付ける（#7115）。
 `owner/repo#番号` は計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る。計画に無いリポジトリなら断る（#6715）。
@@ -261,7 +263,7 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument(
         "--ask",
         metavar="要望",
-        help="人の要望を送る。次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。"
+        help="人の要望を送る。流す・順を変えるだけの決まった形の文（例「#1 を #2 より先に流す。理由: …」）は AI を呼ばずにすぐ、ほかは次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。"
         "計画にあるほかのリポジトリの Issue は owner/repo#番号 で挙げる",
     )
     _add_report_options(p, one)
@@ -434,7 +436,7 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
         sent = runner.send_or_wait(folder, {"kind": "request", "repo": target, "text": said, "at": record.now()})
         if sent is None:
             return _report_unsent(folder, "送る")
-    summary = f"要望を {sent} へ送った。次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める"
+    summary = f"要望を {sent} へ送った。流す・順を変えるだけの要望はすぐに、ほかは次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, warnings=warnings))
 
 
