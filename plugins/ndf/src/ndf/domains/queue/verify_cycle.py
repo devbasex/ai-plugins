@@ -13,6 +13,7 @@
    確かめの Issue に入れた行が次のバージョンの確認のまとめ へ移ったら（同じ文の行が別の Issue に現れ、元の行が無くなった）、起票し直さずに
    その確かめの Issue の行を移った先へ付け替え、移る前の行に書いた結果は移った先の行へ写す（#6961）。
    確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）。
+   AI のステップが時間切れになった行は、集め直すときにマーカーを付け、次の回でほかの行と組ませない（#7188）。
    流すのを待つ確かめの Issue はキューの後ろに入れ、通常の Issue との並びが目安（3 : 2）からかたよったら並べ直す（`queue_order`。#6624）
 4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
    同じ時に、「確かめの手段が足りない」の Issue の待つ行から、元の Issue が閉じた行と済んだ行を外す（#6572）
@@ -53,6 +54,7 @@ from ndf.domains.queue import (
     verify_usage,
 )
 from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
+from ndf.domains.queue.verify_plan import new_verify, verify_of
 from ndf.domains.run import ai, release_checks, remeasure
 from ndf.domains.run.spend import Spend
 
@@ -63,36 +65,8 @@ if TYPE_CHECKING:
 KIND = verify_run.TOOL
 # 確かめの Issue の状態: 流すのを待つ（流していない）・流している（`shape.RUNNING`）・待つステップで終わった（`shape.WAITING`）
 QUEUED = VERIFY_FILED
-# 確かめられなかった・通らなかった行を集め直すまでの秒の方針
-RETRY = "verify.retry"
 # 結果を出さずに終わった `ndf verify` を流し直す回数の上限
 TRIES = 3
-
-
-def new_verify() -> dict[str, Any]:
-    """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
-    直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、
-    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
-    `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）。"""
-    return {
-        "enabled": False,
-        "envs": {},
-        "missing_env": {},
-        "runs": [],
-        "sorts": {},
-        "tried": {},
-        "watch": [],
-        "watch_at": None,
-        "usage_at": None,
-    }
-
-
-def verify_of(entry: Mapping[str, Any]) -> dict[str, Any]:
-    """計画のリポジトリの `verify`。前の形の計画の途中の周と、まだ読んでいないリポジトリには項目が無いので、初めの値を補う。"""
-    found = entry.get(VERIFY)
-    if found is None:
-        return new_verify()
-    return {k: v for k, v in {**new_verify(), **found}.items() if k != "slots"}  # 前の形の計画の `slots`（#6624 でやめた）は捨てる
 
 
 def _cycle_time() -> datetime:
@@ -294,6 +268,10 @@ def _take_results(
     copied = _copy_moved(world, main, run, results)
     filed.note_filed(entry, [row.get("filed") for row in copied])
     _mark_met(entry, {(row["issue"], row["text"]) for row in copied if row["checked"]})  # 写して済んだ行を、この周に起票し直さない
+    late = {verify_plan.line_key(r) for r in [*results, *copied] if r.get(verify_results.TIMED_OUT)}  # 前のバージョンの結果の行は持たない
+    got["late"].update(
+        {key: (got["late"][key] if key in got["late"] else 0) + 1 for key in late}
+    )  # 1 回の ndf verify で 2 つのステップが時間切れになっても 1 回と数える
     for row in [*results, *copied]:  # 写した行も、`verify.retry` の秒が過ぎるまで集め直さない
         if row["result"] in (verify_results.UNVERIFIED, verify_results.FAILED):
             got["tried"][verify_plan.line_key(row)] = _cycle_time().isoformat(timespec="seconds")
@@ -336,7 +314,7 @@ def _follow_moves(world: World, main: str, got: dict[str, Any], rows: Sequence[M
 def _carry_keys(got: dict[str, Any], rows: Sequence[Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> None:
     """移る前の行 `rows` の仕分けと試した時刻を、移った先の行 `moved`（同じ並び）へ引き継ぐ。"""
     keys = {verify_plan.line_key(old): verify_plan.line_key(new) for old, new in zip(rows, moved)}
-    for kept in (got["sorts"], got["tried"]):
+    for kept in (got["sorts"], got["tried"], got["late"]):
         for old, new in keys.items():
             if old != new and old in kept:
                 kept[new] = kept.pop(old)
@@ -352,7 +330,8 @@ def _copy_moved(world: World, main: str, run: Mapping[str, Any], results: Sequen
             continue
         try:
             got = world.copy_verified(main, run, row, result)
-            copied.append({"issue": row["issue"], "text": row["text"], **got})
+            late = {verify_results.TIMED_OUT: True} if result.get(verify_results.TIMED_OUT) else {}
+            copied.append({"issue": row["issue"], "text": row["text"], **got, **late})
         except Exception as exc:  # noqa: BLE001 外部コマンド: 写せなければ移った先の行は残り、次の確かめで確かめ直す
             _warn(main, f"#{row['issue']} へ確かめの結果を写せない", exc)
     return copied
@@ -418,10 +397,16 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
         at = got["tried"].get(key)
         if row["environment"] in got["missing_env"]:  # 手段の環境変数が渡るまで起票しない
             return False
-        return key not in taken and (at is None or (now - datetime.fromisoformat(at)).total_seconds() >= limits.seconds(RETRY))
+        return key not in taken and (at is None or now >= verify_plan.regather_at(at))
 
     for environment, found in verify_plan.by_environment([r for r in rows if fresh(r)], got["sorts"]).items():
-        plain = [{k: r[k] for k in ("issue", "text", "environment", "what")} for r in found]
+        plain = [
+            {
+                **{k: r[k] for k in ("issue", "text", "environment", "what")},
+                **({verify_plan.ALONE: True} if verify_plan.line_key(r) in got["late"] else {}),
+            }
+            for r in found
+        ]
         queued = next(
             (run for run in got["runs"] if run["environment"] == environment and run["state"] == QUEUED and not run["tries"]), None
         )

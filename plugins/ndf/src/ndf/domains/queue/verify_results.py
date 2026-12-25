@@ -49,6 +49,8 @@ SORT_WORDS = {
 WATCH_FAILED = "## 期待と違ったことを見る行"
 # 検証困難から切り出した、起きたことを検知して閉じる Issue の目印のラベル（キューに入れない）
 WATCH_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: watch"
+# AI のステップが時間切れになって確かめられなかった行の、回答と結果の項目（次の回は、ほかの行と組ませない。#7188）
+TIMED_OUT = "step_timeout"
 NO_EVIDENCE = "通ったと返したが、見たもの（出力の抜き書きか画面の写し）が無い"
 # 測り直しで良くならなかった改善の Issue の題の頭・題の文字数の上限（GitHub の 256 文字に収める）・受け入れ条件・決めること（#6713）
 INEFFECTIVE_TITLE = "測り直しで良くならなかった: "
@@ -252,7 +254,8 @@ def write_answers(
     out = []
     for row in rows:
         answer = by_text[row["text"]] if row["text"] in by_text else unverified_answer(row["text"], "AI の回答にこの行が無い")
-        out.append(apply_result(issues, row, judged(answer, exists), context))
+        late = {TIMED_OUT: True} if answer.get(TIMED_OUT) else {}
+        out.append({**apply_result(issues, row, judged(answer, exists), context), **late})
     return out
 
 

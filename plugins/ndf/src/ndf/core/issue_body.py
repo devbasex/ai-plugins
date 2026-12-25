@@ -186,6 +186,8 @@ def rewrite(
 # --- 本文の章と `## 着手の条件` の行（条件の種類ごとの読み方は `ndf.domains.run.start_conditions`）---
 
 START_HEADING = "## 着手の条件"
+# 確かめの Issue の目印のラベル
+VERIFY_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: verify"
 # 条件待ちの目印のラベル
 WAITING_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: waiting"
 # 条件の 1 行（1 つ目の組は行頭のチェック、2 つ目は文）

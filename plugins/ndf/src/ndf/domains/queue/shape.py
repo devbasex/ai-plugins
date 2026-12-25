@@ -349,6 +349,12 @@ def verify_filed(entry: Mapping[str, Any]) -> set[int]:
     return {run["issue"] for run in got["runs"] if run["state"] == VERIFY_FILED} if got else set()
 
 
+def verify_issues(entry: Mapping[str, Any]) -> set[int]:
+    """計画が持つ確かめの Issue（流すのを待つ・流している・待つステップで止めている。#7188）。"""
+    got = entry.get(VERIFY)  # 前の形の計画の途中の周には項目が無い
+    return {run["issue"] for run in got["runs"]} if got else set()
+
+
 def put_fix_first(entry: dict[str, Any]) -> None:
     """直す Issue をキューの先頭に 1 件だけ置く（流しているなら置かない）。
     同じコミットの同じ失敗で流し終えた Issue は、流し直しても変わらないので置かない（判断がキューへ入れれば流す。#6099）。"""

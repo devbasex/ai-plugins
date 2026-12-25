@@ -8,7 +8,7 @@ from pathlib import Path
 from backlog_apply import apply_plan
 
 from ndf.adapters.github import GitHubError
-from ndf.domains.backlog import actions, model, table_decide
+from ndf.domains.backlog import actions, actions_decide, model, table_decide
 
 UPDATED = "2026-11-01T00:00:00Z"
 
@@ -253,3 +253,13 @@ def test_apply_adds_the_rank_section_to_a_description_without_one(repo_dir, fake
     got = _apply(run_issues, tmp_path, {"rank": ranked["metrics"]["digest"]})
     assert got["status"] == "ok" and got["metrics"]["tables"]["written"] == ["01"]
     assert fake.descriptions[1].startswith("目的\n\n### 順位\n\n| 順位 |")
+
+
+def test_the_body_of_a_verify_issue_is_not_rewritten(repo_dir, fake, run_issues, tmp_path):
+    """`ndf verify` は「確かめる行」のセクションだけを読むので、棚卸しが本文に行を足しても確かめられずに残る（#7188）。"""
+    fake.issue(6, body="## 確かめる行\n\n- #1: check: ci: 見る", labels=("ndf: verify",))
+    appended = {"body": "## 確かめる行\n\n- #1: check: ci: 見る\n\n## 追記\n\n- #2: check: ci: 見る"}
+    verdict = next(v for v in actions_decide.VERDICTS if v.startswith("追記"))
+    got = _apply(run_issues, tmp_path, {"actions": [_act(fake, 6, verdict, appended)]})
+    assert got["metrics"]["returned"] == [6] and got["metrics"]["applied"] == []
+    assert fake.issues[6]["body"].endswith("- #1: check: ci: 見る") and fake.writes == []

@@ -73,6 +73,10 @@ class Failed(Exception):
         return {"text": text[-KEPT_TAIL:], "truncated": len(text) > KEPT_TAIL}
 
 
+class TimedOut(Failed):
+    """AI の 1 回の呼び出しが、上限の秒を超えた（`ndf verify` が次の回の組み方を決める。#7188）。"""
+
+
 class Launch(NamedTuple):
     """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
 
@@ -259,7 +263,8 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
     got = CALLERS[form.form](call, prompt, cwd, seconds, launch._replace(schema=schema_name))
     reply, spent, used = got.reply, got.spent, got.account
     if not reply.ok:
-        raise Failed(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
+        kind = TimedOut if reply.failure is claude.Failure.TIMEOUT else Failed
+        raise kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
     talked = None

@@ -631,6 +631,8 @@ class World(
                 "verify_issues": sorted(verify_filed(entry)),
                 **queue_order.mix(entry["queue"] if "queue" in entry else [], verify_filed(entry)),
             },
+            # 残る `check:` の行を確かめる予定: 入っている確かめの Issue か、次に集め直す時刻（#7188）
+            "check_waits": verify_plan.check_waits(entry),
             # `human:` の行を `check:` に直す先の環境（#6488）
             "verify_environments": _read_or_error(lambda: self.verify_settings(main)[1]),
         }
