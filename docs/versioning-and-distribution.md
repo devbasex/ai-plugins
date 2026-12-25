@@ -2,7 +2,7 @@
 
 NDF プラグインの版数の付け方と、正式版のリリースの手順・実測・一覧を持つ。**この主題の正本である。**
 判断の基準（何を選ぶか）は [AGENTS.md](../AGENTS.md) の「版とリリースの方針」にあり、この文書は
-どう動くかとどう確かめるかを扱う。リリース済み版ごとの判断は文書の一式（[ndf/fragments/](ndf/fragments/)）の「決めたことと理由」にある（v10.17.51 までは [archive/version-decisions/](archive/version-decisions/)）。
+どう動くかとどう確かめるかを扱う。リリース済み版ごとの判断は文書の一式（[ndf/fragments/](ndf/fragments/)）の「決めたことと理由」にある。
 
 ## チャネルと ref
 
@@ -202,8 +202,8 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 `runtime-smoke-scope`）が `scripts/ci-heavy-skip.py` で行い、次のどちらかのときだけ省く。
 
 - 差分が版数と説明だけ（版上げの `release/v<版>` → `main`）。説明は
-  `README.md`・`AGENTS.md`・`plugins/**/README.md`・この文書・`docs/metrics/ndf-token-usage/`
-  の記録で、`plugin.json` と `marketplace.json` は `version` / `description` の行だけ
+  `README.md`・`AGENTS.md`・`plugins/**/README.md`・この文書で、
+  `plugin.json` と `marketplace.json` は `version` / `description` の行だけ
 - 宛先のブランチの全体の検査（`main-checks.yml`）を通ったコミットがあり、head がそこから版数と説明しか
   変えていない
 
@@ -216,8 +216,9 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 **版上げの PR のマージが `release` の「本番リリース」である。** そちらには承認が要る。スプリントの Pull Request の
 `main` へのマージは承認なしで進めてよい（`/ndf:release`）。
 
-**版ごとのトークン消費の記録は、リリースの手順から外した。** 手元で集計すると 5 分を超えても終わらず、CD で集計すると
-会話の記録が無いので表が空になるためである。要るときに [手引き](metrics/ndf-token-usage/README.md) のコマンドを打つ。
+**版ごとのトークン消費は、リリースの手順では集計しない。** 手元で集計すると 5 分を超えても終わらず、CD で集計すると
+会話の記録が無いので表が空になるためである。集計値をコミットしない理由は[リリースの詳細設計](ndf/fragments/detail/release/04550-6601.md)にある。
+要るときに手元で `python3 scripts/token-usage.py --min-version <版> --by version` を打つ。
 
 **正式版のリリースタグと GitHub Release は CD が作る。** タグは利用者が過去の版へ戻るときの目印になる。
 `main` へのマージで `.github/workflows/release-cd.yml` が `ndf release-steps publish --revision <マージのコミット>` を走らせ、
@@ -335,7 +336,7 @@ Pull Request で上限に収まった指示書の読み込み量が版上げの�
 8. テストを実行
 9. **正式版として `main` を進めた後、CD がリリースタグと GitHub Release を作ったことを確かめる**（手で打たない。上の「正式版を出す」）
 
-**すべての版数を機械的に置換しない。** 履歴（`docs/archive/version-decisions/`、確定仕様、`CLAUDE.md` の
+**すべての版数を機械的に置換しない。** 履歴（確定仕様、`CLAUDE.md` の
 現行版の段落、`docs/development-history/`）、記録（`issues/`）、意図的に前の版を指す文（取り消しの説明）は
 そのまま残す。現行版を指しているかは文脈で決まる。**チェックが突き合わせるのは、周囲の固定の語で
 位置を決めた記載だけである。** 履歴と記録は最初から走査に入らない。

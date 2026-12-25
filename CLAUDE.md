@@ -31,12 +31,12 @@ skills/     → 実行可能なワークフロー
 
 ## NDF の Skill 構成
 
-配る Skill は `plugins/ndf/manifests/` が唯一の基準（数と内訳は manifests の行数が持つ）。ブラウザ自動テストの 4 個は `playwright-kit` プラグインへ分離した（`plugins/playwright-kit/`）。frontmatter の書き方は `plugins/ndf/skills/AUTHORING.md` の規約に従い、`python3 scripts/check-skill-frontmatter.py` でチェックする。10 系までの利用実績と維持・統合・削除の判定は `docs/archive/ndf-skill-inventory/` に残っている（書き足さない）。
+配る Skill は `plugins/ndf/manifests/` が唯一の基準（数と内訳は manifests の行数が持つ）。ブラウザ自動テストの 4 個は `playwright-kit` プラグインへ分離した（`plugins/playwright-kit/`）。frontmatter の書き方は `plugins/ndf/skills/AUTHORING.md` の規約に従い、`python3 scripts/check-skill-frontmatter.py` でチェックする。Skill を維持・統合・削除する判定の基準も同じ規約が持つ。
 
 ## 版ごとの判断の記録
 
 **リリース済み版の判断と理由は、文書の一式（[docs/ndf/fragments/](docs/ndf/fragments/)）の「決めたことと理由」が持つ。**
-v10.17.51 までは [docs/archive/version-decisions/](docs/archive/version-decisions/) にあり、以後は書き足さない。
+v10.17.51 までの記録は、対象の 10 系のコードがもう無いのでファイルとして持たない（読むときは `git show b0dbdb1ba:docs/archive/version-decisions/README.md` のように、消す前のコミットを引く）。
 変更点は版上げの PR の本文と GitHub Release が持つ。これらの参照に `@` を付けない（全セッションが毎回読むことになる）。
 
 - `CLAUDE.md` に残すのは現行版で決めたことだけ。リリースした版の段落はその主題の文書の一式の断片へ移す（手順は `release`）

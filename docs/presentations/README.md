@@ -30,16 +30,18 @@
 
 `2026-10-17-skill-plugin-development` の成果物は Google Slides で、pptx は生成スクリプトから作り直せるためコミットしません。
 
-`2026-08-06-ai-plugins-intro` は、当時の Marp（Markdown からスライドを作る変換器）で作った記録です。書き出した PDF と HTML
-（[pdf](2026-08-06-ai-plugins-intro.pdf) / [html](2026-08-06-ai-plugins-intro.html)）を同じディレクトリに残しています。
-HTML は画像を data URI として埋め込んだ単一ファイルで、ブラウザで開いて `p` を押すと台本の読めるプレゼンタービューになります。
+`2026-08-06-ai-plugins-intro` は、当時の Marp（Markdown からスライドを作る変換器）で作った記録です。書き出した PDF
+（[pdf](2026-08-06-ai-plugins-intro.pdf)）を同じディレクトリに置いています。HTML 版と公開ページの一覧は、
+GitHub Pages で出さず、開く経路が無いので持ちません。
+
+**資料はここに残し、ほかの場所へ移しません。** GitHub の URL（Markdown と PDF）が外から参照されている
+見込みがあり、移すとリンクが切れるためです。
 
 ## ディレクトリ構成
 
 ```
 docs/presentations/
 ├── README.md
-├── index.html                       # 公開ページの入口（資料一覧）
 ├── 2026-10-17-skill-plugin-development/
 │   ├── README.md                    # 成果物・トーン＆マナー・生成と確認の手順
 │   ├── notes.md                     # 構成メモ（ページごとの見出し・役割・根拠と尺）
@@ -47,7 +49,6 @@ docs/presentations/
 │   └── slides/                      # 生成スクリプト・theme.json・写した枠組み（lib/）
 ├── 2026-08-06-ai-plugins-intro.md   # 2026-08-06 の資料（記録）
 ├── 2026-08-06-ai-plugins-intro.pdf
-├── 2026-08-06-ai-plugins-intro.html
 ├── diagrams/                        # 2026-08-06 の資料の図版のソース（Mermaid）
 └── images/                          # diagrams/ から作った PNG
 ```
@@ -60,4 +61,4 @@ docs/presentations/
 - Google Slides への変換とページごとのサムネイルでの確認は `form-slide.md` の「変換と確認」の順に行う
 - `slides/lib/` は書き換えない。トーン＆マナーは `slides/theme.json` に書く
 - 生成した pptx と `node_modules/` はコミットしない（`.gitignore`）
-- 資料の一覧（この README の表）へ足す。公開ページに載せる場合は `index.html` の資料一覧にも追加する
+- 資料の一覧（この README の表）へ足す
