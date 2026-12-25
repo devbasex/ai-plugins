@@ -20,7 +20,7 @@ description: "Before asking the user to decide or approve, lay out the findings,
 | --- | --- |
 | 承認ゲート | 設計の承認・リリースの前（`ndf-gate:1` / `ndf-gate:2`） |
 | レッドラインの操作 | 強制 push・他のリポジトリへの起票・`.ndf/` の書き換え（`ndf-ask:redline:<番号>`） |
-| 区分に当たる質問 | 有料の資源の起動（`ndf-ask:cost`）・対話のログイン（`ndf-ask:human-action`） |
+| 区分に当たる質問 | 有料の資源の起動（`ndf-ask:cost`）・会話の中で済ませられないログイン（`ndf-ask:human-action`） |
 | 下位の担当が「判断が要る」で止まった | 実装の担当が、設計に無い前提に当たって止まった。会話が区分に当たるかを見て、当たらなければ決める |
 
 **材料から 1 つに決まるなら聞かない。** 慣例の既定があるもの、コードや記録を読めば決まるものは、
@@ -45,9 +45,9 @@ description: "Before asking the user to decide or approve, lay out the findings,
 
 **どちらの会話でも**:
 
-- **人に操作してもらう確認（本人のログインなど）は、質問でなく検証リクエストで出す。** 書式は `development-workflow` の [verification-request.md](../development-workflow/references/verification-request.md) にある。決めるだけのものは質問で出す
+- **人に操作してもらう確認（本人だけが持つ権限での操作など）は、質問でなく検証リクエストで出す。** 書式は `development-workflow` の [verification-request.md](../development-workflow/references/verification-request.md) にある。決めるだけのものは質問で出す
 - **推奨を 1 番目の選択肢にする。** 承認ゲートでも並びだけを入れ替える
-- **例外は認可コードの入力の待ちだけ。** 認可の URL を本文に出して、貼られるコードを待つ（AskUserQuestion を通さない）
+- **例外はログインの待ちだけ。** 認可の URL を本文に出し、許可されるか、認可コードか戻り先の URL が貼られるのを待つ（AskUserQuestion を通さない）。手順は `url-login` の Skill（[SKILL.md](../url-login/SKILL.md)）が持つ
 
 ## `ndf ask` で聞く
 

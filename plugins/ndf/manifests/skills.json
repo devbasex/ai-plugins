@@ -47,6 +47,7 @@
     {"name": "statusline", "runtimes": ["claude"], "why": "Claude Code の設定の statusline を切り替える"},
     {"name": "tdd-cycle", "runtimes": ["claude", "codex"]},
     {"name": "theme", "runtimes": ["claude", "codex"]},
+    {"name": "url-login", "runtimes": ["claude", "codex"]},
     {"name": "worktree", "runtimes": ["claude", "codex"]}
   ]
 }

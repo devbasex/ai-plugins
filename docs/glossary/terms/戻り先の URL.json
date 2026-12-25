@@ -1,0 +1,6 @@
+{
+  "term": "戻り先の URL",
+  "context": "ndf-google-workspace",
+  "meaning": "OAuth の許可の後にブラウザが移る URL（redirect_uri に認可コードと state が付いたもの）。`127.0.0.1` へ戻る形のログインでは、利用者がアドレス欄から会話に貼り、AI が照らして渡す",
+  "source": "plugins/ndf/skills/url-login/SKILL.md"
+}

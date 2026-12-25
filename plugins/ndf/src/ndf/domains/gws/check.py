@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | authenticated | ok | 0 | 操作へ進む |
 | missing | gate | 10 | 承認資料を示して同意を求め、同意を得たら `--install` で打ち直す（routes の approved） |
-| unauthenticated | gate | 11 | 利用者に `gws auth login` を頼み、終えたら打ち直す（routes の retry） |
+| unauthenticated | gate | 11 | `gws auth login` の URL を会話に出し、終えたら打ち直す（routes の retry） |
 | uninstallable | stopped | 3 | npm（Node.js）を入れてから打ち直す |
 
 - 導入の同意のフラグ（`--install`）があるときだけ `npm install -g @googleworkspace/cli` を打つ（利用者の環境へ入れるため）。`sudo` を打たず、PATH と

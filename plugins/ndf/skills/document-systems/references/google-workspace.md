@@ -49,9 +49,9 @@ gwscli version                           # 初めて打つときに dl.google.co
    | 権限（スコープ）の一覧 | 操作へ進む |
    | `No logged in user found.` | 環境変数 `GWSCLI_OAUTH_TOKEN` があれば操作へ進む（`auth status` はこの変数を見ない）。無ければ 2. へ |
 
-2. **利用者に頼む**: ブラウザでの承認が必要なため、エージェントは `gwscli auth login` を打たない。次を頼み（問うときの `metadata.source` は `ndf-ask:human-action`）、終えたと伝えられたら 1. をもう一度打つ
+2. **ログインする**: `url-login` の Skill（[SKILL.md](../../url-login/SKILL.md)）の「`127.0.0.1` へ戻る形」で、エージェントが次のコマンドを背景で起動し、URL を会話に出す。終わったら 1. をもう一度打つ
 
-   | 権限 | 頼むコマンド（Claude Code では頭に `! ` を付ける） |
+   | 権限 | 起動するコマンド |
    | --- | --- |
    | 読み取りだけ（初めはこれ） | `gwscli auth login drive docs slides sheets --bundle=readonly`（使うサービスだけに絞る） |
    | 書き込みを足す（頼まれたときだけ） | `gwscli auth login "drive create_file"` のように、使う操作を名指しする。前の権限に足される |
@@ -59,17 +59,16 @@ gwscli version                           # 初めて打つときに dl.google.co
    - 初めての利用者は、先に OAuth クライアントが必要である。[Personal mode のページ](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true) でクライアントを作って JSON を落とし、`gwscli auth setup --oauth_client_file=<JSON のパス>` で登録するよう頼む
    - 必要な権限は `gwscli auth login --print-scope-only <サービス> <操作>` で前もって見られる（ログインはしない）
 
-3. **操作が認証で落ちたとき**（終了コード 1）: 出力が `Run gwscli auth login ...` なら、その操作の権限を 2. の形で頼む。`invalid_grant` なら失効しているので、ログインし直しを頼む。ほかの理由（管理者の制限・環境が操作を許していない）は、出力をそのまま示して止まる。権限を広げて避けない
+3. **操作が認証で落ちたとき**（終了コード 1）: 出力が `Run gwscli auth login ...` なら、その操作の権限を 2. の形で足す。`invalid_grant` なら失効しているので、2. でログインし直す。ほかの理由（管理者の制限・環境が操作を許していない）は、出力をそのまま示して止まる。権限を広げて避けない
 
 ### コンテナの中での認証
 
-`gwscli auth login` は、コンテナの中の `127.0.0.1` のポート（起動ごとに変わる）でブラウザからの callback を 5 分まで待つ。手元のブラウザからは届かないことがある。利用者に次を頼む。
+`gwscli auth login` は、コンテナの中の `127.0.0.1` のポート（起動ごとに変わる）でブラウザからの callback を 5 分まで待つ。手元のブラウザからは届かないことがある。
 
-1. コンテナの中で `gwscli auth login ...` を打ち、出た URL を手元のブラウザで開いて承認する。終わるまでコマンドを止めない
-2. ブラウザが `http://127.0.0.1:<ポート>/?...` に接続できなければ、アドレス欄の URL の全体をコピーし、**同じコンテナの別の端末**で `curl '<コピーした URL>'` を打つ（`&` を含むので一重引用符で囲む）
-3. `gwscli auth login` が終了コード 0 で終わったことを確かめる
-
-URL は 1 回だけ使える認可コードを含む。会話に貼らず、利用者が自分で打つ。エージェントは URL を受け取らない。
+- **許可の後にブラウザが移った `http://127.0.0.1:<ポート>/?...` の URL は、会話に貼ってよい。** 入っている認可コードは 1 回だけ使え、使った後は無効になる
+- 背景での起動・貼られた URL の照らし合わせと渡し方・終了コードの確かめ・時間切れのときの出し直しは、`url-login` の [127.0.0.1 へ戻る形](../../url-login/SKILL.md#127001-へ戻る形) に従う
+- 5 分では足りないときは、同じ Skill の「待つ時間に上限があるとき」で作ったトークンを `GWSCLI_OAUTH_TOKEN` で渡す
+- 利用者が自分の端末で打つ方法も選べる（同じ Skill の「会話で済ませられないとき」）
 
 ## 操作の対応表
 
