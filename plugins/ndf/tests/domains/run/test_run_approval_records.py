@@ -71,11 +71,16 @@ TICKED = f"- [x] {DESIGN}（承認する: オーナー・2026-12-19T10:17Z）"
         _notes(f"- 承認する: {DESIGN}（オーナー・2026-12-19T10:17:00+00:00） 名前は後で揃える"),
         OPEN.replace("表を出す", f"表を出す\n\n{leftover.PROGRESS_SECTION}\n\n- 承認する: {DESIGN}（回答した人の名前なし・2026-12-19）"),
         f"{OPEN}\n## 着手の条件\n\n{TICKED}\n",
-        f"{OPEN}\n## 着手の条件\n\n- [x] {DESIGN}（変更要求: オーナー・2026-12-19）\n",  # チェックはどの回答でも決まった記録
     ],
 )
 def test_承認と読むのは_ndf_ask_の回答を写した行か_着手の条件のチェックの付いた行だけ(body: str) -> None:
     assert _approved(_notes(INCIDENT) + body) is True
+
+
+@pytest.mark.parametrize("heading", ["## 着手の条件", "## 受け入れ条件"])
+def test_変更要求でチェックの付いた行は_設計の承認の記録と読まない(heading: str) -> None:
+    row = f"- [x] {DESIGN}（変更要求: オーナー・2026-12-19）"
+    assert leftover.design_waits([DESIGN], f"本文\n\n{heading}\n\n{row}\n") is True  # #7192
 
 
 def test_受け入れ条件のチェックの付いた行も承認の記録と読む() -> None:

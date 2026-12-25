@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -15,7 +16,7 @@ from ndf.domains.queue import decisions, notices, observe, plan, referee, settle
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
 
-from ndf.domains.run import start_conditions
+from ndf.domains.run import leftover, start_conditions
 
 from .test_queue_plan import Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
 from .test_queue_verifications import Issues
@@ -47,6 +48,14 @@ class World(Fake):
 
     def unlabel_waiting(self, main: str, number: int) -> None:
         self.calls.append(("unlabel", number))
+
+    merged = True  # 設計の PR がマージ済みか
+
+    def design_merged(self, main: str, number: int, design: str) -> bool:
+        return self.merged
+
+    def queued_rows(self, main: str, numbers: Any) -> list[dict[str, Any]]:
+        return [{"number": n, "updated_at": None, "body": self.issues.bodies[n]} for n in numbers]
 
     design: Optional[decisions.Design] = None
 
@@ -280,6 +289,81 @@ def test_設計を承認すると受け入れ条件と着手の条件の両方�
     assert "- [x] decide: 設計の承認: <この設計の PR の URL>（承認する: オーナー・" in body
     assert f"- [x] {DESIGN}（承認する: オーナー・" in body and "- [ ] 画面でキーを登録できる" in body
     assert (entry[shape.WAITS], entry["queue"]) == ([], [123])
+
+
+# 設計の PR がマージされ、設計の承認のほかに、マージ後の確かめと人の作業が残った Issue（devbasex/nd-factory#2045・#7192）
+CHECK_LEFT = f"- [ ] {start_conditions.CHECK}: github-actions: 画面を開いて見る"
+LEFT_CHECKS = f"{LEFT_DESIGN}{CHECK_LEFT}\n- [ ] human: 実機で見る\n"
+FIXED_DESIGN = DESIGN.replace("/12", "/13")
+
+
+def _changed(main: Path, world: World) -> dict[str, Any]:
+    """設計の承認の質問に「変更要求」と回答した後のサイクルまで進めた計画。"""
+    entry = _cycle(world, main)
+    entry[shape.VERIFYING] = [{"issue": 123, "reason": "残りの条件"}]
+    _answer(main, decisions.CHANGE, "表の 3 行目の語を直す")
+    return _cycle(world, main, entry)
+
+
+def test_マージ済みの設計への変更要求は_確かめの行が残っていても_確かめ待ちから外して流し_閉じない(main: Path) -> None:
+    world = World(LEFT_CHECKS)
+    entry = _changed(main, world)
+    assert (entry[shape.WAITS], entry[shape.VERIFYING], entry["queue"]) == ([], [], [123])
+    assert world.calls == [("unlabel", 123)] and world.issues.closed == []
+    assert "## 直す所\n\n- 表の 3 行目の語を直す（オーナー・" in world.issues.bodies[123]
+    assert not observe.hold_unready(world, str(main), entry, [123])  # type: ignore[arg-type]  # 始める直前にも条件待ちへ戻さない
+    left = {"unmet": [DESIGN, CHECK_LEFT.removeprefix("- [ ] ")], "unmet_code": False, "conditions": None}
+    assert not leftover.waits(left, world.issues.bodies[123])  # 判断の材料も確かめ待ちに載せない
+
+
+def test_確かめの行だけが残る設計への変更要求は_確かめが済んでいても閉じずに流す(main: Path) -> None:
+    world = World(f"{LEFT_DESIGN}{CHECK_LEFT.replace('[ ]', '[x]')}\n")
+    assert _changed(main, world)["queue"] == [123] and world.issues.closed == []
+
+
+def test_マージしていない設計への変更要求は_ほかの着手の条件が揃うまで待つ(main: Path) -> None:
+    world = World(LEFT_CHECKS)
+    world.merged = False
+    entry = _changed(main, world)
+    assert entry["queue"] == [] and [w["issue"] for w in entry[shape.WAITS]] == [123]
+
+
+def test_設計を直した_PR_の承認を新しい質問で聞き_前の回答を承認と数えない(main: Path) -> None:
+    world = World(LEFT_CHECKS)
+    entry = _changed(main, world)
+    assert "- [ ] decide: 設計の承認: <この設計の PR の URL>" in world.issues.bodies[123]  # 受け入れ条件は満たしたことにしない
+    # 直した設計の PR がマージされ、`ndf run` が残りを着手の条件に書き直した
+    world.issues.put_in_body(123, start_conditions.HEADING, start_conditions.conditions_section([FIXED_DESIGN]))
+    entry["queue"] = []
+    entry = _cycle(world, main, entry)
+    first, second = decisions.asked(str(main)).values()
+    assert (first["state"], second["state"]) == (store.ANSWERED, store.WAITING)
+    assert second["decide"]["condition"] == FIXED_DESIGN and entry["queue"] == []
+    assert leftover.design_waits([DESIGN], world.issues.bodies[123])
+    store.settle(
+        places.prepare("ndf-ask", main), second["id"], store.ANSWERED, {"option": decisions.APPROVE, "note": None, "by": "オーナー"}
+    )
+    entry = _cycle(world, main, entry)
+    assert entry["queue"] == [123] and not leftover.design_waits([DESIGN], world.issues.bodies[123])
+
+
+@pytest.mark.parametrize(("design", "merged"), [("#12", True), ("https://github.com/o/r/pull/12", False)])
+def test_設計の_PR_がマージ済みかは_承認の行が指す_PR_から読む(monkeypatch: pytest.MonkeyPatch, design: str, merged: bool) -> None:
+    read: list[tuple[str, int]] = []
+
+    class Hub:
+        def __init__(self, repo: str, client: object) -> None:
+            self.repo = repo
+
+        def pull(self, number: int) -> SimpleNamespace:
+            read.append((self.repo, number))
+            return SimpleNamespace(merged=merged)
+
+    monkeypatch.setattr(world_mod.github, "GitHub", Hub)
+    monkeypatch.setattr(world_mod.github, "client", lambda: None)
+    monkeypatch.setattr(world_mod.World, "_issues", lambda self, main: SimpleNamespace(link=lambda n: f"https://github.com/o/r/issues/{n}"))
+    world = world_mod.World.__new__(world_mod.World)
+    assert world.design_merged("main", 123, design) is merged and read == [("o/r", 12)]
 
 
 # 設計の PR の本文（`ndf run` が AI の summary から組む形）。要点は「なぜ」「変わる」の見出しの下から取る（#6563）

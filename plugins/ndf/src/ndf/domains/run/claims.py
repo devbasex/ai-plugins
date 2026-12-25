@@ -179,10 +179,13 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
 def hold_for_design(job: flow.Job, body: Optional[str]) -> None:
     """マージ済みの PR の続き（記録の `before`）は、その残りか受け入れ条件に決まっていない設計の承認があれば、マージに進まず止まる（#6551）。
     設計の承認を待つ Issue は計画が流さないが、ラベルを手で外した・計画の外で流したときも、承認の前に作りを入れないためである。
+    「変更要求」の回答で設計を直す PR は、承認の前にマージして、直した設計の承認を問うので止めない（#7192）。
     本文 `body` を読めなければ（None）止めない（`recheck_body` と同じく今までどおり進む）。
     止まりの理由には、待っている設計の PR と、承認を書く行の形を出す（#6554）。"""
     before = job.data.get("before")
-    if body is None or before is None or not leftover.design_waits(before["unmet"], body):
+    if body is None or before is None or criteria_marks.redesign_of(body) is not None:
+        return
+    if not leftover.design_waits(before["unmet"], body):
         return
     found = criteria_marks.waiting_design(body, before["unmet"])
     pr = found or "<設計の PR の URL>"

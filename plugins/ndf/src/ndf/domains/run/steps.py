@@ -230,7 +230,10 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if written:
         # その Issue 自身を待つ `after:` の行は揃わないので、着手の条件に書かずに残りの作業にする（#6670）
         code = answer.unmet_code or start_conditions.waits_on_self(answer.unmet, job.outside.repo, job.number)
-        left = {"unmet": remeasure.kept_unmet(body, answer.unmet), leftover.CODE: code, leftover.CONDITIONS: conditions}
+        unmet = remeasure.kept_unmet(body, answer.unmet)
+        if criteria_marks.redesign_of(body) is not None:  # 直した設計の承認を、AI の回答によらず新しく問う（#7192）
+            unmet = start_conditions.asking_design(unmet)
+        left = {"unmet": unmet, leftover.CODE: code, leftover.CONDITIONS: conditions}
         job.save(title=answer.title, summary=answer.summary, feedback=None, change_kind=answer.change_kind, **left)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
