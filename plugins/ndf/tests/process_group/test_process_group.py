@@ -117,3 +117,39 @@ def test_a_process_that_cannot_be_waited_does_not_stop_the_kill(monkeypatch, reu
     assert set(stopped) == {top.pid, leader, broken}
     assert killed == {top.pid, leader} | (set() if reused else {broken})
     assert killed_groups == {leader}
+
+
+@pytest.mark.parametrize("ends_by", [signal.SIGTERM, signal.SIGKILL], ids=["SIGTERM で終わる", "SIGKILL で終わる"])
+def test_a_process_that_cannot_be_waited_has_ended_when_the_stop_returns(monkeypatch, ends_by):
+    """終わりを待てないプロセスは、シグナルの後すぐには終わらなくても、終わったのを状態で見てから戻る（#7163 の CI の失敗）。"""
+    clock, sent, ends_at = [0.0], [], []
+
+    class Unwaitable:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def children(self, recursive=False):
+            return []
+
+        def wait(self, timeout=None):
+            raise OSError(errno.EINVAL, "Invalid argument")
+
+        def is_running(self):
+            return True
+
+        def status(self):
+            return psutil.STATUS_ZOMBIE if ends_at and clock[0] >= ends_at[0] else psutil.STATUS_SLEEPING
+
+    def kill(pid, sig):
+        sent.append(sig)
+        if sig == ends_by:
+            ends_at.append(clock[0] + 1.0)  # シグナルから終わるまでの遅れ
+
+    with monkeypatch.context() as patch:
+        patch.setattr(psutil, "Process", Unwaitable)
+        patch.setattr(os, "kill", kill)
+        patch.setattr(process_group.time, "monotonic", lambda: clock[0])
+        patch.setattr(process_group.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        process_group.stop_process_tree(424242, 3.0)
+        assert Unwaitable(424242).status() == psutil.STATUS_ZOMBIE
+    assert sent == ([signal.SIGTERM] if ends_by == signal.SIGTERM else [signal.SIGTERM, signal.SIGKILL])

@@ -100,7 +100,7 @@ def _entry(argv: List[str], text: str, run: _Run) -> str:
         record["error"] = "input_shape"
         return ""
     record["tool"] = payload.get("tool_name")
-    off = tables.off_names(os.environ.get("NDF_HOOK_OFF"))
+    off = tables.off_names(os.environ)
     run.runtime, run.event, run.payload, run.off = runtime, event, payload, off
     return _guards(runtime, event, payload, off, run)
 

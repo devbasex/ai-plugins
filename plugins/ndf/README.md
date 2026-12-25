@@ -170,8 +170,11 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `relay-marker` | Stop | 中継の下で、残るバックグラウンドの作業の件数を記録し、最後の応答の `ndf-next` のブロックを中継へ渡す（作業が残る間は渡さずに応答を続けさせる） |
 | `turn`・`session`・`unattended` | UserPromptSubmit・SessionStart ほか | 数え手の数え直し・hook の予算の検査・人のいない実行の報告 |
 
-**guard を止めるのは環境変数 `NDF_HOOK_OFF` だけです。** 名前をカンマでつなぐか、`all` ですべてを止めます
+**利用者が guard を止めるのは環境変数 `NDF_HOOK_OFF` です。** 名前をカンマでつなぐか、`all` ですべてを止めます
 （例 `NDF_HOOK_OFF=sleep,heredoc`）。
+
+nd-factory のミッションのセッションでは、環境変数 `NDF_MISSION_SESSION` が、操作を止める guard だけ（`contracts/hooks/guards.json` の
+`mission_off` の 11 個）と、Skill の本文の行いの縛りを外します。承認ゲートの回答は、このセッションでも人が行います。
 
 Codex の hook は Codex 側で明示的に有効化するまで実行されません。`~/.codex/config.toml` の `[hooks.state]` に対象 hook の
 `enabled = true` が必要です。`/hooks` で対象 hook を確認し、利用するプロジェクトで有効化してください。

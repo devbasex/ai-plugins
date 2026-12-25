@@ -15,7 +15,7 @@
 | `cross-review` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `project` | — | report | 複数の AI ランタイムで Pull Request をレビューし、指摘が無くなるまで修正と再レビューを回す |
 | `decision-request` | 内部（予告なく変えてよい） | 引数を受けない | — | `ask` | — | none | 人へ判断を求める前に、経緯・根拠・選択肢を示す手順 |
 | `design` | 内部（予告なく変えてよい） | 引数を受けない | — | `backlog` | — | none | 領域ごとの設計の観点と手順 |
-| `development-workflow` | 公開 | `#[1-9][0-9]*` | — | `ask`・`backlog`・`glossary`・`handoff`・`mvv`・`mvv-body`・`project`・`release`・`worktree`・`worktree-local` | `NDF_FACTORY_RUN`・`NDF_VERSION`・`NDF_STATE_HOME`・`NDF_ISSUE_REQUEST_FILE`・`NDF_MVV_STATE_DIR`・`GH_TOKEN`・`NDF_ASK_SCREEN` | block | 課題を指して、要求から本番のリリースまでの開発の工程を回す |
+| `development-workflow` | 公開 | `#[1-9][0-9]*` | — | `ask`・`backlog`・`glossary`・`handoff`・`mvv`・`mvv-body`・`project`・`release`・`worktree`・`worktree-local` | `NDF_FACTORY_RUN`・`NDF_VERSION`・`NDF_STATE_HOME`・`NDF_ISSUE_REQUEST_FILE`・`NDF_MVV_STATE_DIR`・`GH_TOKEN`・`NDF_ASK_SCREEN`・`NDF_MISSION_SESSION` | block | 課題を指して、要求から本番のリリースまでの開発の工程を回す |
 | `docker-container-access` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | コンテナへの接続と localhost の経路の失敗を調べる |
 | `document-drafting` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の下書きを書く手順 |
 | `document-rebuild` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 既存の文書を作り直す手順 |

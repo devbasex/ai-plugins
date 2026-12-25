@@ -1,0 +1,7 @@
+{
+  "term": "行いの縛り",
+  "context": "ndf-workflow",
+  "meaning": "Skill の本文のうち、同意を取る・頼まれたことだけをする・人に決めてもらう、という AI の行動の決まり。Skill ごとの restraints.md に置き、ミッションのセッションでは出さない。承認ゲートの回答と共通原則の C3〜C5 は含まない",
+  "code": "restraint",
+  "source": "docs/ndf/detail/skills-development.md"
+}

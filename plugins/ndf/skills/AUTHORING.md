@@ -191,6 +191,19 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 | `backlog-refinement` | 自動発動 + 実行前確認 | やらないと判断して閉じる・承認の要る前倒しと後ろ倒しを反映する | 3 |
 | `official-skills-autoloader` | 自動発動 + 実行前確認 | 外部リポジトリの取得と symlink の作成 | 2 |
 
+### ミッションのセッションで出さない縛り
+
+`chrome-cdp`・`pr` など、行いの縛り（同意を取る・頼まれたことだけをする）を持つ Skill は、縛りの文を `SKILL.md` に直に書かず、同じディレクトリの `restraints.md` に
+`<!-- restraint: <名前> -->` を付けて置く。ミッションのセッション（環境変数 `NDF_MISSION_SESSION`）で代わりに出す文は、その下の `<!-- mission -->` の後ろに書く。
+`SKILL.md` には次の行を置く。Claude Code が Skill を開くときに文へ置き換わる。`allowed-tools` に `Bash` か `Bash(sh *restraint.sh*)` が必要（無いと Skill が開かない）。
+
+```text
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" <Skill 名> <名前> # コマンドのまま見えるときは、同じ Skill の restraints.md の <名前> を読む`
+```
+
+承認ゲートの回答と、共通原則の C3〜C5 の文は、ここへ移さず、`mission` の後ろにも残す。
+箇条書きや表の途中に置く縛りには、必ず `mission` の文を書く。無いと既定の 1 文（ここの決まりは無い）が出て、隣に残る決まりまで打ち消して読める。
+
 ## 命名の規則
 
 Skill 名は、自動発動（トリガ語）とは別に **明示起動の入力コスト**を決める。利用者が

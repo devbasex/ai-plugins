@@ -146,8 +146,8 @@ def _wait_processes(procs: list[psutil.Process], grace: float) -> list[psutil.Pr
     """`procs` が終わるのを猶予 `grace` の秒まで待ち、残ったものを返す。
 
     待つ間に終わったプロセスの番号が別のプロセスのスレッドに使い回されると、`pidfd_open` が `OSError`（EINVAL）を投げる（#7082）。
-    まとめての待ちが投げたら、同じ期限の中で 1 つずつ待ち直す。待てないものは、元のプロセスが生きているときだけ残りに数える
-    （番号を使い回した別のプロセスへ SIGKILL を送らない）。
+    まとめての待ちが投げたら、同じ期限の中で 1 つずつ待ち直す。待てないものは、元のプロセスの状態を期限まで間隔ごとに見て、
+    生きているときだけ残りに数える（番号を使い回した別のプロセスへ SIGKILL を送らず、終わる前に戻らない）。
     """
     deadline = time.monotonic() + grace
     try:
@@ -159,9 +159,28 @@ def _wait_processes(procs: list[psutil.Process], grace: float) -> list[psutil.Pr
         try:
             left += psutil.wait_procs([proc], timeout=max(deadline - time.monotonic(), 0.0))[1]
         except OSError:  # 外部コマンド: このプロセスだけ待てない
-            if proc.is_running():
+            if not _ends_by(proc, deadline):
                 left.append(proc)
     return left
+
+
+def _ends_by(proc: psutil.Process, deadline: float) -> bool:
+    """終わりを待てない `proc` の状態を `deadline` まで間隔ごとに見て、終わったか（回収されていないものも終わりに数える）を返す。"""
+    _, interval = _grace(STOP_TREE)
+    while _original_running(proc):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        time.sleep(min(interval, left))
+    return True
+
+
+def _original_running(proc: psutil.Process) -> bool:
+    """`proc` が元のプロセスのまま動いているか。番号が使い回されたか、終わっていれば偽。"""
+    try:
+        return proc.is_running() and proc.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: 見る間に終わった
+        return False
 
 
 def signal_process(pid: int, sig: int) -> None:

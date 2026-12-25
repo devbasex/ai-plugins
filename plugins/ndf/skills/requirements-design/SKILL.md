@@ -1,6 +1,8 @@
 ---
 name: requirements-design
 description: "Turn a vague request into verifiable acceptance criteria before implementing. Use when the done-condition is unclear（受け入れ条件・要求を整理・成功条件）."
+allowed-tools:
+  - Bash(sh *restraint.sh*)
 ---
 
 # 要求と受け入れ条件
@@ -56,11 +58,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
    （欠けたものだけを書く。在るファイルは書き換えない）
 3. 語の候補を集める。追跡しているファイル（`git ls-files`）の「用語」の表の 1 列目・繰り返し現れる短い太字・型の名前を
    拾い、用語集にある語を除く
-   - 1 件以上（既に文書かコードのあるプロジェクト）: 候補から領域の語を選び、語・意味・コンテキストの案を添えて
-     利用者へ一覧で示す
-   - 0 件（スクラッチのプロジェクト）: リクエスト文から語とコンテキストを大まかに起動し、同じ形で示す
-4. 利用者が採った語だけを用語集のファイルへ書き、`ndf records glossary render` で文書を作り直す。
-   採る語が 0 件でもよい（ほぼ空の用語集のまま設計へ進める）
+   !`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" requirements-design glossary-pick # コマンドのまま見えるときは、同じ Skill の restraints.md の glossary-pick を読む`
 
 ### 0a. 変更の種類を決める
 
@@ -145,7 +143,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 
 | 状況 | 対応 |
 | --- | --- |
-| 課金・外部公開・安全性（レッドライン）に関わる | 利用者に質問して止まる。`metadata.source` は費用なら `ndf-ask:cost`、外部へ出すなら `ndf-ask:irreversible` かレッドラインの番号（`ndf-ask:redline:C5` など。[asking.md](../development-workflow/references/asking.md)） |
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" requirements-design redline-row # コマンドのまま見えるときは、同じ Skill の restraints.md の redline-row を読む`
 | 選択を誤ると手戻りが大きいが、上のどれにも当たらない | 問わずに最も筋の通る案を選び、要求の「起票者の推定」に理由とともに記録して進む |
 | 誤っても局所的に直せる | **前提として明記**して進める |
 
@@ -175,8 +173,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 2. 当たった語を分ける
    - `unregistered`（「用語」の表にあって用語集に無い語）: 採るなら用語集へ足し、採らないなら用語集の語へ言い換える
    - `deprecated`（廃止した語）: 用語集の語へ言い換える
-3. 用語集を変えたら `ndf records glossary render` で文書を作り直し、`ndf records glossary meanings` が `ok` になり、当たりが 0 件になるまで繰り返す。採るかを決められない語は
-   利用者へ一覧で示す
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" requirements-design undecided-words # コマンドのまま見えるときは、同じ Skill の restraints.md の undecided-words を読む`
 
 ### 4. 受け入れ条件を観測可能な形で書く
 
@@ -280,8 +277,7 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 - 「どちらの解釈でも実装が成り立つ」点が残っており、前提としても書かれていない
 - 完了の判定手段（コマンド・確認手順）が決まっていない
 
-止まるべきときは、決められない点だけを箇条書きにして質問する。全体を作り直させる質問には
-しない。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" requirements-design stop-and-ask # コマンドのまま見えるときは、同じ Skill の restraints.md の stop-and-ask を読む`
 
 ## 変更の途中で要求が変わったとき
 

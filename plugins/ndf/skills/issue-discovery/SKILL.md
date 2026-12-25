@@ -11,7 +11,7 @@ allowed-tools:
 # 課題発見
 
 開発中のシステムを、プロジェクトの MVV に照らして 4 つの観点（設計・不具合・非機能・開発）で調べ、根拠のそろった問題だけを Issue にする。
-**利用者が明示的に指示したときだけ実行する。** 起票は他者が読む新しい内容を外へ出す操作なので、`/ndf:issue-discovery` を打ったことを実行の指示とする。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" issue-discovery explicit-only # コマンドのまま見えるときは、同じ Skill の restraints.md の explicit-only を読む`
 
 工程は `ndf discover` が進める。この Skill の会話は、コマンドを打って結果を読み上げるだけで、自分で問題を探したり起票したりしない。
 `ndf supervisor` も、待機の Issue が少ないときなどに同じコマンドを子プロセスで打つ（`--plan`）。サブリポジトリ（個人設定の `queue.sub_repository` が真）では自動で打たない。
