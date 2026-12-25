@@ -29,8 +29,8 @@ from ndf.adapters import http, private_rows
 from ndf.adapters.redmine import Client, Kind, RedmineError, lf
 from ndf.contracts import limits
 from ndf.core import issue_body
-from ndf.core.tracker import ConfigError, Note, Overwrite, Ticket, WriteError, WriteResult
-from ndf.domains.tickets import read
+from ndf.core.tracker import FILTER_KEY, ConfigError, Note, Overwrite, Ticket, WriteError, WriteResult, ticket_ref
+from ndf.domains.tickets import read, ticket_filter
 from ndf.domains.tickets.context import TicketsContext
 
 LOCK_LIMIT = "tickets.write-lock"
@@ -262,6 +262,8 @@ def _same_value(sent: Any, got: Any) -> bool:
         return got in ("", None)
     if isinstance(sent, (list, tuple)):
         return isinstance(got, list) and [str(x) for x in sent] == [str(x) for x in got]
+    if isinstance(got, list) and len(got) == 1:  # 複数の値を持てるカスタムフィールドは、1 つの値も並びで返す
+        return _same_value(sent, got[0])
     a, b = (lf(v) if isinstance(v, str) else v for v in (sent, got))
     if str(a) == str(b):
         return True
@@ -563,11 +565,34 @@ def _confirm_new_ticket(ctx: TicketsContext, client: Client, number: int, sent: 
 def _build_create(
     ctx: TicketsContext, content: Mapping[str, Any], extras: Mapping[str, Any], ident: str, keep_last: Optional[str]
 ) -> dict[str, Any]:
-    sent: dict[str, Any] = {**extras, "project_id": read.project_id(ctx), "subject": content["subject"]}
-    sent["description"] = issue_body.with_id_line(content["description"] if "description" in content else "", ident, keep_last)
-    if "parent_issue_id" in content and content["parent_issue_id"] is not None:
-        sent["parent_issue_id"] = content["parent_issue_id"]
-    return sent
+    """送る項目。抽出条件があれば、条件に当たる値を足す（#7178）。渡された値のために当たらなければ、送らずに `WriteError("filter")`。"""
+    rule, subject = ctx.filter, content["subject"]
+    given = {**extras, **{k: v for k, v in content.items() if k == "parent_issue_id" and v is not None}}
+    text = ticket_filter.filing_text(rule, subject, content["description"] if "description" in content else "")
+    sent = {**ticket_filter.filing_fields(rule, given), "project_id": read.project_id(ctx), "subject": subject}
+    bad = [] if rule is None else _filing_misses(rule, sent, text)
+    if bad:
+        raise WriteError("filter", f"起票の内容が {FILTER_KEY} の {'・'.join(bad)} に当たらないので送らない", fields=tuple(bad))
+    return {**sent, "description": issue_body.with_id_line(text, ident, keep_last)}
+
+
+def _filing_misses(rule: ticket_filter.TicketFilter, sent: Mapping[str, Any], text: str) -> list[str]:
+    """起票が満たさない条件の名前。子プロジェクトを含む条件では、起票先が入るかを起票の後に確かめる（`_tell_if_outside`）。"""
+    split = issue_body.split_body(text)
+    bad = ticket_filter.filing_misses(rule, sent, f"{sent['subject']}\n{split.before}{split.after}")
+    mine = not rule.projects or any(p.include_subprojects or p.id == sent["project_id"] for p in rule.projects)
+    return bad if mine else [ticket_filter.PROJECTS, *bad]
+
+
+def _tell_if_outside(ctx: TicketsContext, number: int) -> None:
+    """起票したチケットが抽出条件の外なら、標準エラーへ知らせる。Redmine が決めた値（既定のトラッカーなど）は、起票の後にしか分からないためである。"""
+    try:
+        if number in read.targets_among(ctx, [number]):
+            return
+        why = f"{FILTER_KEY} に当たらず、計画と棚卸しに入らない"
+    except RedmineError as exc:  # 外部コマンド: 確かめられなくても、起票したチケットの番号を失わずに知らせる
+        why = f"{FILTER_KEY} に当たるかを確かめられない: {exc}"
+    print(f"起票したチケット {ticket_ref(number)} は {why}", file=sys.stderr, flush=True)
 
 
 def create(
@@ -603,7 +628,9 @@ def create(
             return found
         reply = _send_logged(ctx, job, lambda: client.create(sent, http.SendHooks()))
         _log_write_row(ctx, job, Phase.unconfirmed, reply.number)
-        return _confirm_new_ticket(ctx, client, reply.number, sent, job)
+        made = _confirm_new_ticket(ctx, client, reply.number, sent, job)
+        _tell_if_outside(ctx, made.number)
+        return made
 
 
 def assign_self(ctx: TicketsContext, number: int) -> None:

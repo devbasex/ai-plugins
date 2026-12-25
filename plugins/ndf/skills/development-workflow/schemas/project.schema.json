@@ -1994,6 +1994,432 @@
       "title": "Environment",
       "type": "object"
     },
+    "IssuesRedmineFilter": {
+      "additionalProperties": false,
+      "title": "IssuesRedmineFilter",
+      "type": "object",
+      "description": "このリポジトリの対象にするチケットの抽出条件（#7178）。違う条件はすべて、1 つの条件の include の中はどれかを満たすチケットだけを、計画・棚卸し・課題発見・確かめが扱う。無ければ設定の project のすべて。当たるチケットが 1 件も無い・形が誤っていると、全部へは広げずに止まる",
+      "anyOf": [
+        {
+          "required": [
+            "projects"
+          ]
+        },
+        {
+          "required": [
+            "trackers"
+          ]
+        },
+        {
+          "required": [
+            "categories"
+          ]
+        },
+        {
+          "required": [
+            "versions"
+          ]
+        },
+        {
+          "required": [
+            "parents"
+          ]
+        },
+        {
+          "required": [
+            "custom_fields"
+          ]
+        },
+        {
+          "required": [
+            "words"
+          ]
+        }
+      ],
+      "properties": {
+        "projects": {
+          "description": "対象のプロジェクト。書かなければ issues.redmine の project と include_subprojects を使う。NDF の起票先（project）を含める",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "include_subprojects"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "読む人のための名前（判定には使わない）"
+              },
+              "include_subprojects": {
+                "type": "boolean",
+                "description": "子プロジェクトのチケットも対象にするか"
+              }
+            }
+          }
+        },
+        "trackers": {
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "トラッカーの ID",
+          "type": "object",
+          "properties": {
+            "include": {
+              "description": "どれかに当たるものを対象にする。NDF の起票には先頭の値を付ける",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            },
+            "exclude": {
+              "description": "どれかに当たるものを外す",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "categories": {
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "カテゴリの ID",
+          "type": "object",
+          "properties": {
+            "include": {
+              "description": "どれかに当たるものを対象にする。NDF の起票には先頭の値を付ける",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            },
+            "exclude": {
+              "description": "どれかに当たるものを外す",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "versions": {
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "対象バージョンの ID",
+          "type": "object",
+          "properties": {
+            "include": {
+              "description": "どれかに当たるものを対象にする。NDF の起票には先頭の値を付ける",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            },
+            "exclude": {
+              "description": "どれかに当たるものを外す",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parents": {
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "親チケットの番号（直接の親だけを見る。孫は当たらない）",
+          "type": "object",
+          "properties": {
+            "include": {
+              "description": "どれかに当たるものを対象にする。NDF の起票には先頭の値を付ける",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            },
+            "exclude": {
+              "description": "どれかに当たるものを外す",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "読む人のための名前（判定には使わない）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "custom_fields": {
+          "description": "カスタムフィールド。項目ごとに 1 つ",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "include"
+                ]
+              },
+              {
+                "required": [
+                  "exclude"
+                ]
+              }
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "読む人のための名前（判定には使わない）"
+              },
+              "include": {
+                "description": "どれかに当たるものを対象にする。NDF の起票には先頭の値を付ける",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Redmine の API が返す値（選択肢が ID を持つ項目では ID の文字列）"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "読む人のための名前（判定には使わない）"
+                    }
+                  }
+                }
+              },
+              "exclude": {
+                "description": "どれかに当たるものを外す",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Redmine の API が返す値（選択肢が ID を持つ項目では ID の文字列）"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "読む人のための名前（判定には使わない）"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "words": {
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "題と、人が書いた本文の語（大文字と小文字を区別しない）。ほかの条件で見分けられないときだけ使う",
+          "type": "object",
+          "properties": {
+            "include": {
+              "description": "どれかに当たるものを対象にする。NDF の起票には先頭の値を付ける",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "exclude": {
+              "description": "どれかに当たるものを外す",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "decided": {
+          "description": "条件を決めた記録（任意。判定には使わない）。チケットの題・本文・人の名前を書かない",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on",
+            "reason",
+            "matched"
+          ],
+          "properties": {
+            "on": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "決めた日"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "description": "決めた理由"
+            },
+            "matched": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "そのとき当たった件数"
+            }
+          }
+        }
+      }
+    },
     "IssuesRedmine": {
       "additionalProperties": false,
       "description": "primary が redmine のときの Redmine の設定。チケットの読み書きは redmine-cli（redmine コマンド）に任せ、資格情報は redmine auth login か環境変数 REDMINE_SERVER・REDMINE_API_KEY で CLI に渡す（#5574）",
@@ -2038,6 +2464,9 @@
           "default": false,
           "description": "子プロジェクトのチケットを検索・一覧・棚卸し・起票の探索に含めるか。既定は false（設定のプロジェクトだけ）",
           "type": "boolean"
+        },
+        "filter": {
+          "$ref": "#/$defs/IssuesRedmineFilter"
         }
       },
       "required": [

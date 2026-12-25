@@ -21,13 +21,15 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | 待つ相手が始まったか（`ndf: running` のラベル・閉じる PR） | なし | 対応先なし。閉じたかだけを読む（流している最中かは計画とロックで見る） |
 | 担当者（`assignees`） | 担当者（`assigned_to`。1 人） | 対応先。本人を付けるのは、担当者がいないときだけ（#7115）。グループの担当は、本人の担当とみなさない |
 | `ndf: go`（作成者の絞り） | なし | 対応先なし。チケットを書けるのはプロジェクトのメンバーだけなので、作成者で絞らない |
+| リポジトリの Issue の一覧 | 設定のプロジェクトのうち、抽出条件（`issues.redmine.filter`）に当たるチケット（#7178） | 対応先。番号の名指しと待つ相手は、条件の外でも読む |
 | closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs #R<番号>` にし、マージの後に `close` で閉じる |
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping, Sequence
+import sys
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -37,7 +39,7 @@ from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.run import approval_text, criteria_edits, leftover, operation, start_conditions
 from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, Waiter, fact_row, referenced_numbers
-from ndf.domains.tickets import read, write
+from ndf.domains.tickets import read, ticket_filter, write
 from ndf.domains.tickets.context import TicketsContext
 
 # GitHub のラベルの代わりに、NDF のまとまりに置く章（1 行に 1 つの名前）
@@ -178,11 +180,20 @@ class RedmineIssues:
     # --- 書き込み ---
 
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
-        """`title` のチケットを作り、URL を返す。`after` より後に更新されたチケットに同じ題で `reusable` なものがあれば作らずにその URL。"""
+        """`title` のチケットを作り、URL を返す。`after` より後に更新されたチケットに同じ題で `reusable` なものがあれば作らずにその URL。
+
+        探すのは抽出条件で絞らない。条件の外の同じ題は使うと計画に入らないので、そのチケットを知らせてから作る（#7178）。"""
         for found in read.ticket_list(self.ctx, dict(project_id=self.ctx.cfg.project, status_id="*", updated_on=f">={after}")):
             row = self._row(found)
-            if row["title"] == title and reusable(row):
+            if row["title"] != title or not reusable(row):
+                continue
+            if not self.outside_target(row["number"]):
                 return str(row["html_url"])
+            print(
+                f"{tracker.FILTER_KEY} の外に同じ題のチケット {self.ref(row['number'])} がある。条件の中に起票する",
+                file=sys.stderr,
+                flush=True,
+            )
         return str(self.create(title, text)["html_url"])
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
@@ -194,7 +205,7 @@ class RedmineIssues:
 
     def refile(self, number: int, title: str, text: str) -> None:
         """題と人の文（NDF が起票したチケットでは本文の全部）を `title`・`text` に書き直す。NDF のまとまりは残す（#6534）。"""
-        issues_redmine.edit_body(self.ctx, number, text)
+        issues_redmine.edit_body(self.ctx, number, ticket_filter.filing_text(self.ctx.filter, title, text))
         write.set_attrs(self.ctx, number, {"subject": title})
 
     def comment(self, number: int, text: str) -> None:
@@ -287,9 +298,13 @@ class RedmineIssues:
         """対応先なし。"""
 
     def waiters(self, number: int) -> list[Waiter]:
-        """本文の `after: #番号` でチケット `number` を待つ、設定のプロジェクトの開いたチケット。blocked by は対応先が無い。"""
+        """本文の `after: #番号` でチケット `number` を待つ、このリポジトリの対象の開いたチケット。blocked by は対応先が無い。"""
         me = (None, number)
-        return [Waiter(None, r["number"], by_body=True) for r in self.open_rows() if me in start_conditions.after_refs(r["body"], None)]
+        return [
+            Waiter(None, r["number"], by_body=True)
+            for r in self._list({"status_id": "open"})
+            if me in start_conditions.after_refs(r["body"], None)
+        ]
 
     def wait_also(self, waiter: Waiter, numbers: Sequence[int]) -> None:
         """`waiter` の `## 着手の条件` に、チケット `numbers` を待つ `after:` を足す。もう待っているものは足さない。"""
@@ -306,20 +321,35 @@ class RedmineIssues:
     # --- `ndf supervisor` の一覧 ---
 
     def _list(self, query: Mapping[str, str]) -> list[dict[str, Any]]:
-        found = read.ticket_list(self.ctx, dict(query, project_id=self.ctx.cfg.project))
+        return self._sorted_rows(read.target_tickets(self.ctx, query))
+
+    def _sorted_rows(self, found: Sequence[tracker.Ticket]) -> list[dict[str, Any]]:
         return [self._row(t) for t in sorted(found, key=lambda t: int(t.number))]
 
     def open_rows(self) -> list[dict[str, Any]]:
-        """設定のプロジェクトの開いたチケットの一覧。"""
-        return self._list({"status_id": "open"})
+        """このリポジトリの対象の開いたチケットの一覧。抽出条件に当たるチケットが 1 件も無ければ `ConfigError`（`read.open_targets`）。"""
+        return self._sorted_rows(read.open_targets(self.ctx))
 
     def changed_rows(self, since: str) -> list[dict[str, Any]]:
-        """`since` の後に変わったチケット（閉じたものも含む）。"""
+        """`since` の後に変わった、このリポジトリの対象のチケット（閉じたものも含む）。"""
         return self._list({"status_id": "*", "updated_on": f">={since}"})
+
+    @property
+    def target_filter(self) -> Optional[ticket_filter.TicketFilter]:
+        """対象のチケットの抽出条件（`issues.redmine.filter`）。無ければ None（#7178）。"""
+        return self.ctx.filter
+
+    def left_target(self, numbers: Collection[int], since: str) -> set[int]:
+        """対象だったチケット `numbers` のうち、`since` の後に変わって抽出条件から外れたもの。"""
+        return read.left_targets(self.ctx, numbers, since)
+
+    def outside_target(self, number: int) -> bool:
+        """チケットが抽出条件の外か。"""
+        return number not in read.targets_among(self.ctx, [number])
 
     def waiting_rows(self) -> list[dict[str, Any]]:
         """条件待ちのマーカーの付いた開いたチケット（一覧の行）。"""
-        return [r for r in self.open_rows() if start_conditions.LABEL in marks_of(r["body"])]
+        return [r for r in self._list({"status_id": "open"}) if start_conditions.LABEL in marks_of(r["body"])]
 
     def labeled_rows(self, name: str) -> list[dict[str, Any]]:
         """マーカー `name` の付いたチケット（開いたものも閉じたものも。一覧の行）。"""

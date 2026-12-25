@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
@@ -17,6 +17,7 @@ from ndf.domains import tickets
 from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import GitHubIssues, Ref, Waiter
 from ndf.domains.run.issues_redmine import RedmineIssues
+from ndf.domains.tickets import ticket_filter
 
 # 管理先の読み書きの失敗（GitHub・Redmine・チケットの設定とコピー・ロック）。管理先によらず、失敗を記録して続ける所が捕まえる
 FAILURES = (github.GitHubError, RedmineError, tracker.WriteError, tracker.ConfigError, tracker.CopyUnavailable, OSError)
@@ -99,6 +100,13 @@ class Tracker(Protocol):
     def open_rows(self) -> list[dict[str, Any]]: ...
 
     def changed_rows(self, since: str) -> list[dict[str, Any]]: ...
+
+    @property
+    def target_filter(self) -> Optional[ticket_filter.TicketFilter]: ...
+
+    def left_target(self, numbers: Collection[int], since: str) -> set[int]: ...
+
+    def outside_target(self, number: int) -> bool: ...
 
     def waiting_rows(self) -> list[dict[str, Any]]: ...
 
