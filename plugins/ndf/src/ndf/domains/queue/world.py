@@ -48,9 +48,9 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
-    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, holds,
+    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
-    verifications, verify_plan, verify_results, verify_run, verify_usage,
+    verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
@@ -166,6 +166,8 @@ def _started_name(key: int) -> str:
         return discover_run.STARTED
     if key == debt_world.DEBT_KEY:
         return debt_run.STARTED
+    if key == watch_health_world.HEALTH_KEY:
+        return health.STARTED
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
@@ -181,6 +183,7 @@ class World(
     operation_world.OperationOps,
     slot_world.SlotOps,
     ticket_target.TargetOps,
+    watch_health_world.HealthOps,
 ):
     """外の操作。`main` はリポジトリのメインディレクトリのパス（文字列）。テストは同じ名前の操作を持つ偽物に差し替える。
 

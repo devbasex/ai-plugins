@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "health-item.schema.json",
+  "title": "健全さの見張りの見るもの",
+  "description": "contracts/workflow/queue/health/<ID>.json（見るもの 1 つにつき 1 ファイル）の形（#7198）。ID はファイルの名前で、設定 workflow.health.items のキーと、測るモジュール ndf.domains.queue.health_<ID の - を _ へ替えたもの> の名前になる",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["what", "title", "unit", "target", "guide"],
+  "properties": {
+    "what": {"type": "string", "minLength": 1, "description": "見るもの（測る値が何か）"},
+    "title": {"type": "string", "minLength": 1, "description": "起票する Issue の題。先頭には共通の語が付く。開いている同じ問題の Issue を見分けるので、値を入れない"},
+    "unit": {"type": "string", "description": "値に添える表記（MB・分など）"},
+    "target": {"type": "number", "minimum": 0, "description": "目標の値の既定"},
+    "threshold": {"type": "number", "minimum": 0, "description": "これを超えたら直すか起票する値の既定。無ければ目標と同じ"},
+    "enabled": {"type": "boolean", "default": true, "description": "設定に書かないリポジトリで見るか"},
+    "file": {"type": "string", "minLength": 1, "description": "読む数字のファイルの場所の既定（メインディレクトリからの相対パス）"},
+    "fixes": {"type": "boolean", "default": false, "description": "モジュールが、人の承認を求めずに自分で直す関数 fix_health を持つか"},
+    "operation": {"type": "boolean", "default": false, "description": "起票する Issue が運用の Issue（コードを変えずに終わる）か。真なら guide に「## 手順」を書く"},
+    "guide": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"},
+      "description": "起票する Issue に載せる、行うことと受け入れ条件の章（見出しから書く。1 要素が 1 行）"
+    }
+  }
+}

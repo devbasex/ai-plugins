@@ -214,7 +214,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-| `workflow` | object | — | — | 任意 | 工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、ndf run が出す PR の担当者とラベル（pull_request） |
+| `workflow` | object | — | — | 任意 | 工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、健全さの見張りの目標としきい値（health）と、ndf run が出す PR の担当者とラベル（pull_request） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
 
@@ -339,7 +339,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue |
 | `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
-| `queue.sub_repository` | `false` | 個人設定 | 上書き | すぐ | このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票を自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る） |
+| `queue.sub_repository` | `false` | 個人設定 | 上書き | すぐ | このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る） |
 | `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
 | `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く。needs_env（任意）は届く手段に要る環境変数の名前の一覧で、値は持たない。1 つでも渡っていなければ、その環境の行を AI に渡さず、確かめの Issue も作らずに待たせる |
 | `verify.settled_at` | `"release"` | リポジトリ | 上書き | すぐ | 確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる |

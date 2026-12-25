@@ -182,7 +182,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、ndf run が出す PR の担当者とラベル（pull_request）",
+      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、健全さの見張りの目標としきい値（health）と、ndf run が出す PR の担当者とラベル（pull_request）",
       "properties": {
         "assembled_docs": {
           "type": "string",
@@ -297,6 +297,13 @@
           "x-ndf": {
             "class": "guard"
           }
+        },
+        "health": {
+          "$ref": "#/$defs/Health",
+          "description": "ndf supervisor の健全さの見張り（#7198）の、見るものごとの目標・しきい値と、同時に開く Issue の上限。書かなければ既定の値で見張る。設定は PR のマージ先のブランチから読む",
+          "x-ndf": {
+            "class": "guard"
+          }
         }
       },
       "additionalProperties": false
@@ -373,6 +380,55 @@
           },
           "uniqueItems": true,
           "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "Health": {
+      "type": "object",
+      "description": "健全さの見張りの設定",
+      "properties": {
+        "max_open": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "見張りが起票した Issue を同時に開く件数の上限。書かなければ上限の設定 queue.health の count"
+        },
+        "items": {
+          "type": "object",
+          "description": "見るものの ID → その設定。ID は contracts/workflow/queue/health/ のファイルの名前（git-cleanup など）。書かない見るものは既定の値で見張る",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/HealthItem"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "HealthItem": {
+      "type": "object",
+      "description": "見るもの 1 つの設定。書かない値は、見るものの定義の既定",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "偽なら、このリポジトリでは見ない"
+        },
+        "target": {
+          "type": "number",
+          "minimum": 0,
+          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB）"
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "description": "これを超えたら直すか起票する値"
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "リポジトリが数えた数字を読むファイルの場所（メインディレクトリからの相対パス）。ファイルを読む見るものだけが使う"
         }
       },
       "additionalProperties": false

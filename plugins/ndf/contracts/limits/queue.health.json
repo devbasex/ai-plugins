@@ -1,0 +1,11 @@
+{
+  "summary": "ndf supervisor の健全さの見張り（#7198）: interval 秒ごとに測り、測り自体が失敗したら seconds 秒後に測り直す。見張りが起票した Issue を同時に開く件数は count 件まで（設定 workflow.health.max_open で変える）。前の値から ratio の割合より大きく動いたら、良くなった・悪くなったとみなす。仮の値で、起票の数を見て決め直す",
+  "interval": 86400,
+  "seconds": 3600,
+  "count": 3,
+  "ratio": 0.1,
+  "read_by": [
+    "ndf.domains.queue.health",
+    "ndf.domains.queue.watch_health"
+  ]
+}

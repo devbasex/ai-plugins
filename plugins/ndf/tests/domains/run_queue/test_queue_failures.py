@@ -218,6 +218,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "next_release": outlook,
         "open_pulls": None,
         "doc_split": None,
+        "health": None,
         "settings_upgrades": None,
     }
     assert got["metrics"]["repos"] == [repo]

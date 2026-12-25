@@ -396,14 +396,14 @@
         "sub_repository": {
           "type": "boolean",
           "default": false,
-          "description": "このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票を自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）",
+          "description": "このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）",
           "x-ndf": {
             "scopes": [
               "local"
             ],
             "applies": "now",
             "since": "12.7.1",
-            "description_en": "Treat this repository as a sub repository: no automatic issue discovery or debt measurement, and the stocktake reads only the issues in queue.scope"
+            "description_en": "Treat this repository as a sub repository: no automatic issue discovery, debt measurement, or health measurement, and the stocktake reads only the issues in queue.scope"
           }
         }
       }

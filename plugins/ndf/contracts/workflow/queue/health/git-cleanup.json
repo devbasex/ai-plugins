@@ -1,0 +1,20 @@
+{
+  "what": "clone の Git の掃除（まとまっていないオブジェクトの量）",
+  "title": "clone の Git の掃除が止まっている",
+  "unit": "MB",
+  "target": 50,
+  "threshold": 200,
+  "fixes": true,
+  "operation": true,
+  "guide": [
+    "## 手順",
+    "",
+    "- [ ] AI: 根拠に載せた失敗の理由を読み、原因（ディスクの空きの不足・壊れたオブジェクト・残った `gc.pid` など）を確かめて取り除く",
+    "- [ ] AI: 根拠に載せたマシンの clone のメインディレクトリで `git -c gc.cruftPacks=true gc` を実行し、終了コードが 0 になるのを確かめる",
+    "",
+    "## 受け入れ条件",
+    "",
+    "- [ ] `git count-objects -v` の `size`（KiB）が目標の値以下である",
+    "- [ ] Git の共通ディレクトリに `gc.log` が無い"
+  ]
+}
