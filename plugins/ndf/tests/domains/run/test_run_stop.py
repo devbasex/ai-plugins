@@ -97,8 +97,8 @@ def test_2_件のうち_1_件を止めると子が残らず_もう_1_件は最�
     assert again.data["status"] == flow.DONE
     steps = [t["step"] for t in again.data["times"]]
     assert steps.count("prepare") == 1 and steps.count("build") == 1  # 済んだ工程はやり直さず、止まった check から続く
-    assert steps[-11:] == [
-        "check", "need_review", "review", "docs", "check_docs", "review_docs", "pr", "approve_merge", "merge", "deploy", "close",
+    assert steps[-12:] == [
+        "check", "need_review", "review", "docs", "read_guides", "check_docs", "review_docs", "pr", "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
 
 

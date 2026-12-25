@@ -570,6 +570,9 @@
             "switch_deploy": {
               "$ref": "#/$defs/ai_step"
             },
+            "read_guides": {
+              "$ref": "#/$defs/ai_step"
+            },
             "review_docs": {
               "$ref": "#/$defs/ai_step"
             },

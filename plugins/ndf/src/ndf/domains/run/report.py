@@ -66,7 +66,7 @@ AI, CHECK, CI, QUEUE, HUMAN, STOP, OTHER = "ai", "check", "ci", "queue", "human"
 KINDS = (AI, CHECK, CI, QUEUE, HUMAN, STOP, OTHER)
 _KIND = {
     **dict.fromkeys(("mode", "build", "docs", "write_tests", "write_design", "switch_build", "switch_deploy"), AI),
-    **dict.fromkeys(("need_review", "review", "review_docs", "review_criteria", "split", "split_built"), AI),
+    **dict.fromkeys(("need_review", "review", "read_guides", "review_docs", "review_criteria", "split", "split_built"), AI),
     **dict.fromkeys(("fix", "fix_docs", "resolve"), AI),
     **dict.fromkeys(("check", "check_docs"), CHECK),
     **dict.fromkeys(("merge", "rerun_ci", "verify", "deploy"), CI),

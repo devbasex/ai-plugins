@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/read_guides.schema.json",
+  "title": "ndf run の資料を初めて読む AI の回答",
+  "description": "テスト手順書かマニュアルを、事情を知らない AI が読んで返す回答",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "purpose",
+    "steps",
+    "good",
+    "unclear"
+  ],
+  "properties": {
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "description": "何をする資料か"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "どの順で何をするか"
+    },
+    "good": {
+      "type": "string",
+      "minLength": 1,
+      "description": "何が出ればよいか"
+    },
+    "unclear": {
+      "type": "array",
+      "description": "迷った所と、文の決まりに反する所。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quote",
+          "why"
+        ],
+        "properties": {
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "description": "資料の文"
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "description": "何が分からないか・どの決まりに反するか"
+          }
+        }
+      }
+    }
+  }
+}

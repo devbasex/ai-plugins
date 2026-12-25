@@ -276,7 +276,7 @@ def test_新しいバージョンへの切り替えで起動し直した実行�
 ) -> None:
     """CI の失敗を直す前の境目で新しいバージョンへ切り替わり、別のプロセスとして起動し直しても列の位置を保つ（#6772）。"""
     newer = upgrade.Newer("12.0.1", "12.0.2", tmp_path / "12.0.2/bin/ndf")
-    checks = iter([None] * 14 + [newer])  # merge の工程で CI が落ち、直す工程へ移る前に上がる
+    checks = iter([None] * 15 + [newer])  # merge の工程で CI が落ち、直す工程へ移る前に上がる
     monkeypatch.setattr(flow.upgrade, "installed_newer", lambda _main: next(checks, None))
     outside = Fake(repo)
     outside.merge_errors = [Failed("CI の e2e が落ちた", "ログ")]

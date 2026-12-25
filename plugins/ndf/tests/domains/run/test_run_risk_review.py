@@ -62,7 +62,7 @@ def test_条件に当たらない差分はレビューせず_工程の並びも_
     assert outside.calls == ["ask", "check", "pr", "merge", "close"] and len(outside.triaged) == 1
     ids = [t["step"] for t in data["times"]]
     assert [i for i in ids if i not in ("need_review", "review")] == [
-        "review_criteria", "split", "prepare", "build", "split_built", "check", "docs", "check_docs", "review_docs", "pr", "approve_merge", "merge", "deploy", "close",
+        "review_criteria", "split", "prepare", "build", "split_built", "check", "docs", "read_guides", "check_docs", "review_docs", "pr", "approve_merge", "merge", "deploy", "close",
     ]  # fmt: skip
     assert _times(data, "review")[0]["skipped"] is True
     assert "Review: していない（見分けた理由）" in outside.bodies[0]

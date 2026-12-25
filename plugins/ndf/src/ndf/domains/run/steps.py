@@ -33,6 +33,8 @@ from ndf.domains.run import (
     doc_checks,
     doc_review,
     gate,
+    guide_review,
+    guides,
     human_guide,
     human_rows,
     leftover,
@@ -231,7 +233,8 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         # その Issue 自身を待つ `after:` の行は揃わないので、着手の条件に書かずに残りの作業にする（#6670）
         code = answer.unmet_code or start_conditions.waits_on_self(answer.unmet, job.outside.repo, job.number)
         left = {"unmet": remeasure.kept_unmet(body, answer.unmet), leftover.CODE: code, leftover.CONDITIONS: conditions}
-        job.save(title=answer.title, summary=answer.summary, feedback=None, change_kind=answer.change_kind, **left)
+        told = {"change_kind": answer.change_kind, guides.CHANGED: answer.operation_changed}
+        job.save(title=answer.title, summary=answer.summary, feedback=None, **told, **left)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
 
@@ -355,7 +358,8 @@ def _pull_text(job: Job) -> tuple[str, str]:
     note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
     mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
     told = [Part(f"{reviews.redacted_lines(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
-    shown = [Part(mode), Part(reviews.review_note(data)), Part(doc_review.docs_review_note(data)), Part(ci_rerun.note(data)), Part(note)]
+    read = [Part(reviews.review_note(data)), Part(doc_review.docs_review_note(data)), Part(guide_review.guides_note(data))]
+    shown = [Part(mode), *read, Part(ci_rerun.note(data)), Part(note)]
     body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
     return _harmless(job, data["title"]), _harmless(job, body)
 
@@ -819,6 +823,7 @@ ACTIONS: dict[str, Action] = {
         split.review_size,
         reviews.review,
         docs,
+        guide_review.read_guides,
         doc_checks.check_docs,
         doc_review.review_docs,
         pr,

@@ -19,6 +19,7 @@ PROMPTS = {
     "build.md": ("refactoring", "problem-solving", "logging-guidelines", "quality-gates"),
     "design.md": ("design", "ml-model-structure", "logging-guidelines"),
     "docs.md": ("document-style",),
+    "guides.md": ("document-drafting",),
     "fix.md": ("problem-solving", "pr-review"),
     "review.md": ("qa-security-scan",),
 }

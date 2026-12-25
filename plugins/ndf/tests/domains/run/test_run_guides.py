@@ -1,0 +1,166 @@
+"""文書の工程が書くテスト手順書とマニュアル（#7193）: 書くかどうか・既にあるものを直すこと・事情を知らない AI に読ませて直す回数・PR に残す行。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.domains.run import flow, human_guide
+from ndf.domains.run.outside import Answer
+from ndf.domains.run.spend import Spend
+
+from .conftest import git
+from .test_run import Fake, drive
+from .test_run_docs_after_review import docs_repo  # noqa: F401
+
+PROCEDURE, MANUAL = "docs/app/test-procedure/search.md", "docs/app/manual/search.md"
+GAP = {"path": MANUAL, "body": "どのボタンを押すか分からない"}
+
+
+def _guide(kind: str, path: str) -> dict[str, Any]:
+    return {"kind": kind, "path": path, "purpose": "秘めた意図", "steps": ["絞り込みを押す"], "good": "件数が減る"}
+
+
+class Guides(Fake):
+    """画面か操作を変えたかを `changed` で返し、文書の工程で `writes`（種類 → パス）を書く AI。`gaps` は比べるたびの伝わらなかった所。"""
+
+    def __init__(self, main: Path, changed: Optional[bool], writes: dict[str, str]) -> None:
+        super().__init__(main)
+        self.changed, self.writes = changed, writes
+        self.reason: Optional[str] = None
+        self.no_capture: Optional[str] = None
+        self.gaps: list[list[dict[str, str]]] = []
+        self.reads: list[tuple[str, list[str]]] = []  # 読む AI へ渡した指示と、その場所にあったファイル
+        self.compared: list[str] = []
+        self.docs_asked: list[str] = []
+        self.fixed: list[str] = []
+        self.pushed: dict[str, str] = {}  # PR を出したときの作業ブランチの、2 つの文書の保存先のファイルと中身
+
+    def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+        if step["prompt"] == "fix_guides.md":
+            self.fixed.append(prompt)
+            (worktree / MANUAL).write_text(f"直した {len(self.fixed)}\n")
+            return Answer("直した", "題", Spend())
+        answer = super().ask(prompt, worktree, step, env)
+        if step["prompt"] != "docs.md":
+            return answer._replace(operation_changed=self.changed)
+        self.docs_asked.append(prompt)
+        for path in self.writes.values():
+            (worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / path).write_text("新しい操作\n\n![一覧の画面](images/list.png)\n")
+            (worktree / path).parent.joinpath("images").mkdir(exist_ok=True)
+            (worktree / path).parent.joinpath("images/list.png").write_bytes(b"\x89PNG\x00\xff")
+        written = [_guide(kind, path) for kind, path in self.writes.items()]
+        return answer._replace(guides={"written": written, "reason": self.reason, "no_capture": self.no_capture})
+
+    def create_pr(self, branch: str, *args: Any) -> int:
+        names = git(self.main, "ls-tree", "-r", "--name-only", f"origin/{branch}", "docs/app/manual/", "docs/app/test-procedure/")
+        self.pushed = {n: git(self.main, "show", f"origin/{branch}:{n}") if n.endswith(".md") else "" for n in names.splitlines()}
+        return super().create_pr(branch, *args)
+
+    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple:
+        if schema.endswith("read_guides.schema.json"):
+            self.reads.append((prompt, sorted(p.relative_to(cwd).as_posix() for p in cwd.rglob("*") if p.is_file())))
+            return {"purpose": "読んだ回答", "steps": [], "good": "分からない", "unclear": []}, Spend(), None
+        if schema.endswith("compare_guides.schema.json"):
+            self.compared.append(prompt)
+            return {"gaps": self.gaps.pop(0) if self.gaps else []}, Spend(), None
+        return super().decide(prompt, cwd, step, schema)
+
+
+BOTH = {"テスト手順書": PROCEDURE, "マニュアル": MANUAL}
+
+
+@pytest.mark.parametrize("kind", ["テスト手順書", "マニュアル"])
+def test_画面か操作に変更があれば_文書の一式が無くても文書の工程が書き_同じ_PR_に入る(repo: Path, kind: str) -> None:
+    outside = Guides(repo, True, {kind: BOTH[kind]})
+    outside.reason, outside.no_capture = "もう一方に当たる変更が無い", "ブラウザーが無い"
+    data = drive(repo, outside)
+    assert data["status"] == "done", data["reason"]
+    assert len(outside.docs_asked) == 1
+    assert BOTH[kind] in outside.pushed
+    body = outside.bodies[0]
+    assert f"- {kind}: `{BOTH[kind]}`" in body
+    assert "書かなかったものの理由: もう一方に当たる変更が無い" in body and "画面のキャプチャは取れなかった: ブラウザーが無い" in body
+    assert "事情を知らない AI に読ませた: 1 回。伝わらない所は無い" in body
+
+
+def test_一式の無いリポジトリで画面も操作も変えていなければ_文書の_AI_も読む_AI_も呼ばず_理由を_PR_に_1_行で残す(repo: Path) -> None:
+    outside = Guides(repo, False, {})
+    data = drive(repo, outside)
+    assert (data["status"], outside.docs_asked, outside.reads, outside.compared) == ("done", [], [], [])
+    assert (
+        "テスト手順書とマニュアル: 書いていない（コードを書いた AI が、画面と人の操作する手順を変えたと返していない）\n"
+        in outside.bodies[0]
+    )
+
+
+def test_文書の_AI_がどちらの変更も無いと決めたら_読む_AI_を呼ばず_理由を_PR_に_1_行で残す(docs_repo: Path) -> None:  # noqa: F811
+    outside = Guides(docs_repo, False, {})
+    outside.reason = "中の作りだけの\n変更"
+    data = drive(docs_repo, outside)
+    assert (data["status"], len(outside.docs_asked), outside.reads, outside.compared) == ("done", 1, [], [])
+    assert "テスト手順書とマニュアル: 書いていない（中の作りだけの 変更）\n" in outside.bodies[0]
+
+
+def test_既にあるマニュアルは_文書の_AI_に示してそれを直させ_古い説明を残さない(docs_repo: Path) -> None:  # noqa: F811
+    (docs_repo / MANUAL).parent.mkdir(parents=True)
+    (docs_repo / MANUAL).write_text("古い操作\n")
+    git(docs_repo, "add", "-A")
+    git(docs_repo, "commit", "-m", "マニュアル")
+    git(docs_repo, "push")
+    outside = Guides(docs_repo, True, {"マニュアル": MANUAL})
+    assert drive(docs_repo, outside)["status"] == "done"
+    assert f"## 既にあるもの\n\n- {MANUAL}\n" in outside.docs_asked[0]
+    assert sorted(outside.pushed) == ["docs/app/manual/images/list.png", MANUAL] and "古い操作" not in outside.pushed[MANUAL]
+
+
+def test_読む_AI_には文書_1_本と画像だけを渡し_意図は比べる_AI_にだけ渡す(docs_repo: Path) -> None:  # noqa: F811
+    outside = Guides(docs_repo, True, BOTH)
+    outside.issue_text = {"title": "Issue の題", "body": "Issue の経緯"}
+    assert drive(docs_repo, outside)["status"] == "done"
+    assert len(outside.reads) == 2
+    for prompt, files in outside.reads:
+        assert "新しい操作" in prompt and files == ["images/list.png"]
+        assert not any(word in prompt for word in ("Issue の題", "Issue の経緯", "秘めた意図", "diff --git", PROCEDURE, MANUAL))
+    assert len(outside.compared) == 1 and "秘めた意図" in outside.compared[0] and "読んだ回答" in outside.compared[0]
+
+
+def test_文の決まりは書く_AI_と読む_AI_の両方へ渡し_手順の見出しは人の確認の行と同じにする(docs_repo: Path) -> None:  # noqa: F811
+    outside = Guides(docs_repo, True, {"マニュアル": MANUAL})
+    drive(docs_repo, outside)
+    rules = flow.contracts.load_text(flow.definition_file("guide_rules.md")).strip()
+    assert rules in outside.docs_asked[0] and rules in outside.reads[0][0]
+    assert all(h in human_guide.FORM and h in outside.docs_asked[0] for h in human_guide.HEADINGS)
+
+
+def test_伝わらない所は直して読ませ直し_伝わったら終わる(docs_repo: Path) -> None:  # noqa: F811
+    outside = Guides(docs_repo, True, {"マニュアル": MANUAL})
+    outside.gaps = [[GAP]]
+    data = drive(docs_repo, outside)
+    assert (data["status"], len(outside.reads), len(outside.fixed)) == ("done", 2, 1)
+    assert GAP["body"] in outside.fixed[0] and "直した 1" in outside.reads[1][0]
+    assert outside.pushed[MANUAL] == "直した 1\n"
+    assert f"`{MANUAL}`: {GAP['body']} → 直した" in outside.bodies[0]
+
+
+def test_読ませて直すのは上限の回数までで_残った指摘は止まらずに_PR_に残る(docs_repo: Path) -> None:  # noqa: F811
+    outside = Guides(docs_repo, True, {"マニュアル": MANUAL})
+    outside.gaps = [[GAP]] * 9
+    data = drive(docs_repo, outside)
+    most = next(s for s in flow.load("prototype")["steps"] if s["id"] == "read_guides")["rounds"]
+    assert (data["status"], len(outside.reads), len(outside.fixed)) == ("done", most, most - 1)
+    assert f"事情を知らない AI に読ませた: {most} 回" in outside.bodies[0]
+    assert f"{GAP['body']} → 直さずに残した" in outside.bodies[0]
+
+
+def test_書いたと返されたファイルが無ければ_書いたものに数えず_PR_に残す(docs_repo: Path) -> None:  # noqa: F811
+    outside = Guides(docs_repo, True, {"マニュアル": MANUAL})
+    (docs_repo / ".gitignore").write_text("/docs/app/manual/\n")
+    git(docs_repo, "add", "-A")
+    git(docs_repo, "commit", "-m", "除外")
+    git(docs_repo, "push")
+    data = drive(docs_repo, outside)
+    assert (data["status"], outside.reads) == ("done", [])
+    assert f"書いていない（{MANUAL} は、書いたと返されたが Git の管理の中に無い）" in outside.bodies[0]

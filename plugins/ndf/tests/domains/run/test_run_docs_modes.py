@@ -83,7 +83,16 @@ def test_どのモードも_検査とレビューの後に文書を書き_文書
         "light": ["prepare", "build", "check", "review", "switch_deploy", "docs"],
         "hotfix": ["prepare", "build", "check", "switch_deploy", "docs"],
     }[mode]  # fmt: skip
-    assert [t["step"] for t in data["times"]] == ["mode", *order, "check_docs", "review_docs", "pr", "verify", "approve_merge"]
+    assert [t["step"] for t in data["times"]] == [
+        "mode",
+        *order,
+        "read_guides",
+        "check_docs",
+        "review_docs",
+        "pr",
+        "verify",
+        "approve_merge",
+    ]
     assert approved_at(docs_repo, outside, "approve_merge")["status"] == "done"
 
 
