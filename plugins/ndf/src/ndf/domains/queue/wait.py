@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.contracts import limits, result
-from ndf.domains.queue import events, plan
+from ndf.domains.queue import events, operations, plan
 from ndf.domains.run import spend
 from ndf.domains.queue.shape import APPROVALS, CONTINUES, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
 
@@ -36,6 +36,8 @@ _LABELS = (
     (events.NDF_BUG, "NDF の不具合として起票した"),
     (events.FILED_OUTSIDE, "範囲の外に起票した（理由は reason）"),
     (events.ESCALATED, "オーガナイザーへ上げた（中身は reason）"),
+    (events.HANDED, "渡された運用の Issue（次の手順は reason）"),
+    (events.OPERATION_ANSWERED, "運用の Issue のリクエストに回答が来た（中身は reason）"),
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),
     (events.WISH_REFUSED, "断った要望（理由は reason）"),
@@ -103,7 +105,8 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"]}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
     kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
-    return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"]}
+    more = {k: event[k] for k in ("title", operations.KEY)} if operations.KEY in event else {}  # 運用の Issue の題と次の手順（#7175）
+    return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"], **more}
 
 
 def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:

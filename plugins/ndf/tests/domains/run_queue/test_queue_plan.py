@@ -75,7 +75,7 @@ class Fake:
         self.ranks: dict[str, int] = {}  # リポジトリの優先（clone の個人設定の queue.priority）
         self.scopes: dict[str, dict[str, str]] = {}  # リポジトリの流してよい範囲（clone の個人設定の queue.scope）
         # 担当者で絞るか（`test_queue_assignee`。#7113）と、サブリポジトリとして扱うか（`test_queue_sub_repository`。#7103）
-        self.assignee, self.is_sub_repository = lambda main: scope_mod.ALL, lambda main: False
+        self.assignee, self.is_sub_repository, self.operations = lambda main: scope_mod.ALL, lambda main: False, lambda main: []
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.ab_stops = lambda main: []  # A/B テストで途中でやめた群（#6567）
@@ -145,7 +145,7 @@ class Fake:
     def newer_version(self, main: str, numbers: Any) -> Optional[dict[str, Any]]:
         return None
 
-    def locks(self, main: str) -> dict[int, lock.Lock]:
+    def locks(self, main: str, handed: Any = ()) -> dict[int, lock.Lock]:
         return {}
 
     def parents(self, main: str) -> list[int]:

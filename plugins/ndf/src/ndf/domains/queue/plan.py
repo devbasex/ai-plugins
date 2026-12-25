@@ -55,6 +55,7 @@ from ndf.domains.queue import (
     filed,
     history,
     open_pulls,
+    operations,
     planned_pulls,
     priority,
     queue_order,
@@ -85,9 +86,11 @@ from ndf.domains.queue.shape import (
     AGAIN,
     DISCOVER_RANKS,
     DISK,
+    HANDED,
     NEWER_VERSION,
     ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
     PATROL,
+    POSTPONED,
     RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_WITHDRAWN,
@@ -108,7 +111,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start, slot_gives
 from ndf.domains.relay import queue_window
-from ndf.domains.run import ai, on_github, record, talks
+from ndf.domains.run import ai, on_github, operation, record, talks
 from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
@@ -226,9 +229,13 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
-    """人が決めた並び順（#6624）か、棚卸しが扱いを決めた PR（#7121）を、リポジトリの計画へ書く。"""
+    """人が決めた並び順（#6624）か、運用の Issue の操作（#7175）か、棚卸しが扱いを決めた PR（#7121）を、リポジトリの計画へ書く。"""
     if message["kind"] == ORDER:
-        queue_order.set_order(entry, [int(n) for n in message["issues"]])
+        given = [int(n) for n in message["issues"]]
+        queue_order.set_order(entry, given)
+        operations.recall(entry, given)
+    elif message["kind"] == operations.MESSAGE:
+        operations.absorb(entry, message)
     else:
         planned_pulls.plan_settled(entry, message["rows"])
 
@@ -238,10 +245,11 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     棚卸しが扱いを決めた PR は判断を通さずにその場で書く（#6399・#6624・#7121）。ほか（中断・再開）は休みを終えるだけ。
 
     要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
-    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, ORDER, answers.ANSWER, stocktake_pulls.MESSAGE):
+    decided = (ORDER, stocktake_pulls.MESSAGE, operations.MESSAGE)
+    if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, answers.ANSWER, *decided):
         return
     main = str(message["repo"])
-    if message["kind"] in (ORDER, stocktake_pulls.MESSAGE):
+    if message["kind"] in decided:
         if main in state["repos"]:  # 送る前にコマンドが確かめている。送った後に外したリポジトリには当てはめない
             _absorb_decided(state["repos"][main], message)
         return
@@ -253,7 +261,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     if message["kind"] == LEAVE:
         if main in state["repos"]:
             dropped = {"queue": [], UNBLOCK: [], "release": None, RELEASE_ASK: None, RELEASE_ANSWER: None, RELEASE_RUN: None}
-            dropped[RELEASE_WITHDRAWN] = None
+            dropped.update({RELEASE_WITHDRAWN: None, HANDED: [], POSTPONED: []})
             state["repos"][main].update({"leaving": True, **dropped})
             state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         return
@@ -261,6 +269,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     entry["leaving"] = False
     if message["kind"] == "request":
         state["wishes"].append(message)
+        operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
 @durable.workflow
@@ -294,6 +303,10 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
                 _publish(state)
     for main, number, kind in queue_plan_starts(state):
         entry = state["repos"][main]
+        if kind == operations.HAND:  # 運用の Issue は起動せず、オーガナイザーへ渡す（#7175）
+            operations.settle_hand(state, main, number, queue_take_operation(main, number))
+            _publish(state)
+            continue
         told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
         told = entry[STOCKTAKE_RUN][stocktake.SINCE] if kind == stocktake.KIND else told
         told = open_pulls.PLANNED if kind in (START, AGAIN) and number in open_pulls.planned(entry) else told
@@ -382,6 +395,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     happened: dict[str, list[str]] = {}
     state[concurrency.LIMIT] = concurrency.saved_limit(os.environ) or world.concurrency
     state[concurrency.MERGE_LIMIT] = concurrency.saved_merge_limit(os.environ)
+    state[operations.HAND_LIMIT] = operation.hand_limit(os.environ)
     for main, entry in state["repos"].items():
         world.sync_main(main)  # マージの後の設定を読む（#6619）
         entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))
@@ -389,6 +403,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
         before, escalated = list(entry["running"]), escalated_rows(entry)
         happened[main] = observe_repo(world, main, entry, pause)
+        operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
         stocktake.observe(world, state, main, entry)
         happened[main] += debt_patrol.observe_debt(
@@ -574,15 +589,22 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
         read_slots(_ctx["world"], main, entry)
         if entry["queue"]:
             read_scope(_ctx["world"], main, entry)
+            operations.refresh_marked(_ctx["world"], main, entry)
     while True:
         out = plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)
         begun = {  # 計画で流す PR は、着手の条件を持たない（#7119）
-            main: [n for m, n, kind in out if m == main and kind == START and n not in open_pulls.planned(entry)]
+            main: [n for m, n, kind in out if m == main and kind in (START, operations.HAND) and n not in open_pulls.planned(entry)]
             for main, entry in state["repos"].items()
         }
         held = [hold_unready(_ctx["world"], main, state["repos"][main], numbers) for main, numbers in begun.items() if numbers]
         if not any(held):
             return out
+
+
+@durable.step
+def queue_take_operation(main: str, number: int) -> dict[str, Any]:
+    """運用の Issue のロックを取り、今の題と次の手順を読む（`operations.take_operation`。#7175）。"""
+    return operations.take_operation(_ctx["world"], main, number)
 
 
 @durable.step

@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が、人が「後で」とした運用の Issue（ラベル ndf: operation）を、もう一度オーガナイザーへ渡すまでの秒（#7175）。この間も人が番号を挙げて流すと頼めば、すぐに渡し直す。同じ日に何度も頼まないための仮の値で、実績を見て決め直す",
+  "seconds": 43200,
+  "read_by": [
+    "ndf.domains.queue.operations"
+  ]
+}

@@ -19,6 +19,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 `waits` に環境の待ち（`environment`）を出す（#6624）。
 確かめの Issue の項目は、待機中・流している間・待つステップのどれでも、確かめる元の Issue の番号（`verifies`）と環境の名前（`environment`）を持つ（#6667）。
 バージョンの確認のまとめの項目は、確認がまだ残る元の Issue の番号を `verifies` に持つ（`environment` は持たない。#6720）。
+オーガナイザーへ渡している運用の Issue は `handed` として、次の手順と行う人を reason と `operation` に、回答を待つ検証リクエストを `asks` に出す（#7175）。
 流している Issue の項目は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ。
 スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。
 版上げの項目は、手で始めたものも計画が始めたものも同じ形で 1 つだけ出し、ステップ・PR・始めた時刻を持つ（#7043）。出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
@@ -46,6 +47,7 @@ from ndf.domains.queue import (
     doc_split,
     holds,
     open_pulls,
+    operations,
     plan,
     priority,
     referee,
@@ -56,6 +58,7 @@ from ndf.domains.queue import (
     starts,
     stocktake,
     upgrade_issue,
+    verifications,
     verify_cycle,
 )
 from ndf.domains.queue.account_usage import LIMITED, RESETS
@@ -76,6 +79,7 @@ from ndf.domains.queue.shape import (
     FACTS,
     FACTS_AT,
     FAILED,
+    HANDED,
     NEWER_VERSION,
     RELEASE_ASK,
     RELEASE_HELD,
@@ -90,6 +94,7 @@ from ndf.domains.queue.shape import (
     ci_waiting,
     discovering,
     escalated_rows,
+    handed_issues,
     initial,
     locked_issues,
     new_entry,
@@ -123,6 +128,8 @@ NO_WATCH = "窓口の会話（{session}）には起床の hook の登録が無�
 SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
 # 待っている理由の種類: 確かめの Issue の環境が、同じ環境を同時に使う数（`parallel`）に達している（#6624）
 ENVIRONMENT = "environment"
+# 待っている理由の種類: 運用の Issue の、同時に渡す数が上限・「後で」にして渡し直さない間（#7175）
+HANDS_FULL, POSTPONED_WAIT = "operations_full", "postponed"
 # 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
 WAITING_ON = "waiting_on"
 # blocked by でキューに入らない Issue の項目の result と、リポジトリごとに出す件数の上限（全体の件数は `blocked_total`）
@@ -200,10 +207,14 @@ def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
 def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
     空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
-    if number in urgent_issues(entry):  # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
-        common = [kind for kind in common if kind != starts.MERGE_FULL]
+    given = number in operations.marked_issues(entry)  # オーガナイザーへ渡す運用の Issue。スロットを使わない（#7175）
+    # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
+    skipped = {starts.MERGE_FULL} if given or number in urgent_issues(entry) else set()
+    skipped |= set() if given else {HANDS_FULL}
+    common = [kind for kind in common if kind not in skipped]
     kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
     kinds += starts.queue_holds(entry, number, set(own))
+    kinds += [POSTPONED_WAIT] if number in operations.postponed_issues(entry) else []
     waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f["blocked_by"] for f in entry[FACTS] if f["issue"] == number), [])})
@@ -269,6 +280,25 @@ def _decision_questions(main: str, entry: Mapping[str, Any]) -> dict[decisions.K
         return decisions.asked(main)
     except places.PlaceError:  # ファイル: 消えたリポジトリの質問は読めない。回答の仕方を添えずに出す
         return {}
+
+
+def _handed_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """オーガナイザーへ渡している運用の Issue の項目: 次の手順と行う人・回答を待つ検証リクエストの ID（#7175）。
+    渡している Issue が無ければ、状態の保存先を読まない。"""
+    if not (given := handed_issues(entry)):
+        return []
+    try:
+        requests = verifications.waiting_requests(main)
+    except places.PlaceError:  # ファイル: 消えたリポジトリのリクエストは読めない。ID を添えずに出す
+        requests = {}
+    items = []
+    for number in given:
+        ids = [q["id"] for q in (requests[number] if number in requests else ())]
+        item = {"kind": "issue", "name": f"#{number}", "repo": main, "result": HANDED, "reason": operations.handed_text(entry, number, ids)}
+        row = operations.marked_row(entry, number)
+        step = {} if row is None else {operations.KEY: operations.step_fields(row)}
+        items.append({**item, **step, **({"asks": ids} if ids else {})})
+    return items
 
 
 def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]], up: set[decisions.Key]) -> tuple[str, int, str]:
@@ -389,6 +419,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: fro
     リポジトリの名前（ほかのリポジトリが起票した Issue を見分ける）。"""
     asked = _decision_questions(main, entry)
     items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry, asked)]
+    items += _handed_items(main, entry)
     extras = _item_extras(main, entry, asked)
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
         held = APPROVAL_HELD if a.get(HELD) else "asking"
@@ -626,7 +657,7 @@ _STATE_CLAUSES = (_outside_said, _assignee_said, _pulls_full_said, _pulls_skippe
 
 
 def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:
-    """計画の全体にかかる、まだ流していない Issue が待っている理由の種類（中断・アカウントの上限・マージ待ちで満杯）。"""
+    """計画の全体にかかる、まだ流していない Issue が待っている理由の種類（中断・アカウントの上限・マージ待ちで満杯・運用の Issue の同時に渡す数が上限）。"""
     usage = state.get("usage")
     common = [PAUSED] if pausing else []
     limited = usage is not None and usage["state"] == LIMITED
@@ -635,7 +666,7 @@ def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing:
     common += (
         [starts.MERGE_FULL] if not limited and slots is not None and starts.merge_full({**state, "repos": entries}, int(slots)) else []
     )
-    return common
+    return common + ([HANDS_FULL] if operations.hand_room({**state, "repos": entries}) <= 0 else [])
 
 
 def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:

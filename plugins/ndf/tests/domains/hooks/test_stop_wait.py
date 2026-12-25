@@ -502,3 +502,10 @@ def test_5823_the_false_positive_types_of_the_rule_are_not_prose_waits(reply):
 )
 def test_5823_real_waits_stay_prose_waits(reply):
     assert reply_wait.reply_kind(reply) == "prose_wait"
+
+
+def test_stop_wait_pushes_back_human_work_asked_only_in_prose(tmp_path, monkeypatch):
+    """運用の Issue の人の手順を会話の文だけで頼んで終えると変更要求、検証リクエストの出し方を返す（#7175）。"""
+    Judge(monkeypatch, kind="report")
+    got = _check(tmp_path, "登録の画面を開いて送信してください。終わったら教えてください。")
+    assert got.kind == "pushback" and "verification" in got.reason

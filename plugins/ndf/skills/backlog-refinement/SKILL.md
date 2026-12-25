@@ -32,6 +32,7 @@ allowed-tools:
 | --- | --- |
 | 課題 1 件か作業の説明の工数を見積もる | [references/estimate.md](references/estimate.md)（規約は [references/estimate-rules.md](references/estimate-rules.md)） |
 | 出した変更の進め方を振り返り、起票の取りこぼしを拾う | [references/retrospective.md](references/retrospective.md) |
+| 運用の Issue（コードを変えない操作）と、`human:`・`check:` の行を使い分ける | [references/referee.md](references/referee.md) の「運用の Issue と `human:`・`check:` を分ける」 |
 | レフェリーとして、止まった Issue を捌き、`decide:` の行を指針と MVV で決める（`ndf supervisor` の判断の AI が読む） | [references/referee.md](references/referee.md) |
 
 ## 深さ

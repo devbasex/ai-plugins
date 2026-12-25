@@ -91,6 +91,10 @@ gh issue comment <番号> --repo <起票先> --body "由来: <由来>"
 リポジトリへの起票と、設定が無いとき）は下の骨格を使う。**種類（不具合・機能・調査・運用）を 1 つ決め、種類のラベル
 （既定は `bug`・`enhancement`・`investigation`・`operation`。選んだ定義に `kind_labels` があればそちら。別のリポジトリへの起票に今のプロジェクトの `kind_labels` を付けない）を 1 つだけ付ける。** 課題管理ツールでラベルに当たるものは [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](../backlog-refinement/references/issue-trackers.md#7-github-だけの概念の対応先) にある。下の骨格から、その種類で
 必須でないセクションは削る（不具合なら目的・対象範囲・受け入れ条件は該当時、機能・調査なら事象から環境までは不要）。
+**コードを変えずに外部のサービスや設定の操作だけで終わる Issue は、運用の Issue にする**（起票先が NDF の計画を使うリポジトリのとき）。ラベル
+`ndf: operation` を種類のラベルに足し、`## 手順` を書く。コードの変更の後に残る確かめは、運用の Issue にせず、その Issue の `human:` か
+`check:` の行にする。両方が必要な Issue は 2 つに分ける。使い分けと手順の書き方は `development-workflow` の
+[operation-issue.md](../development-workflow/references/operation-issue.md) にある。
 起票する前に、種類の必須の項目と、起票者の推定・由来がそろい空でないこと、種類のラベルがちょうど 1 つであることを確かめる。
 
 **由来のセクションには、見つけた場所（ファイルと行、または Pull Request とレビューの指摘）と、この変更の範囲外とした理由を書く。**

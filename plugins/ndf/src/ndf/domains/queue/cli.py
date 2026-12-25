@@ -16,6 +16,9 @@
     ndf supervisor --take-ready [--skip <番号の並び>]                    # 担当者のいない Issue のうち、今流せるものを本人に付ける
     ndf supervisor --pulls [--all-assignees]                            # 対応する Issue の無い開いている PR を、扱いを決める材料と一緒に出す
     ndf supervisor --settle-pulls <JSON> [--all-assignees]              # 決めた PR の扱いを反映し、進める PR を計画へ渡す（マージしない）
+    ndf supervisor --step-done <番号> --steps "<手順の番号>" --result <結果>  # 運用の Issue の手順に、済みと結果を付ける
+    ndf supervisor --later <番号>                                       # 渡された運用の Issue を後回しにし、キューへ戻す
+    ndf supervisor --done <番号>                                        # 運用の Issue を閉じる（受け入れ条件か手順が残れば閉じない）
     ndf supervisor --leave                                             # 打った所のリポジトリを計画から外す
     ndf supervisor --export <ファイル> [--repo <ディレクトリ>]...           # 続きのある実行の記録を 1 ファイルへ書き出す（別の PC で続ける）
     ndf supervisor --import <ファイル>                                   # 書き出した記録を、同じパスのリポジトリへ読み戻す
@@ -90,6 +93,8 @@ from ndf.domains.queue import (
     history,
     history_report,
     open_pulls,
+    operation_commands,
+    operations,
     pause,
     plan,
     priority,
@@ -272,6 +277,7 @@ def _parser() -> argparse.ArgumentParser:
     _add_repo_options(p, one)
     _add_triage_options(p, one)
     _add_carry_options(p, one)
+    operation_commands.add_options(p, one)
     _add_child_options(one)
     p.add_argument(
         "--within",
@@ -293,7 +299,9 @@ def _answer_target(text: str) -> answers.Target:
 
 
 def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """承認の回答の引数の組を確かめる。"""
+    """承認の回答と、運用の Issue の操作（#7175）の引数の組を確かめる。"""
+    if (wrong := operation_commands.arg_problem(args)) is not None:
+        parser.error(wrong)
     answering = args.approve is not None or args.reject is not None
     if answering != (args.head is not None):
         parser.error("--head は --approve か --reject と一緒に渡す（どちらにも必要）")
@@ -320,7 +328,16 @@ def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> No
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    others = (args.ask, args.order, args.approve, args.reject, args.settle_pulls, args.export, args.import_file)
+    others = (
+        args.ask,
+        args.order,
+        args.approve,
+        args.reject,
+        args.settle_pulls,
+        args.export,
+        args.import_file,
+        operation_commands.named_number(args),
+    )
     if adding and (
         any(o is not None for o in others)
         or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls))
@@ -560,13 +577,16 @@ def _wait_and_report(folder: Path, after: Optional[int]) -> int:
 def _claim_window(folder: Path, main: Path) -> list[str]:
     """打った会話を計画の窓口にする（#6162）。会話の外で打ったなら窓口を変えない。
 
-    窓口にした会話に起床の hook の登録が無ければ、見張りが付かないことを結果の `warnings` に載せる文を返す（#6180）。"""
+    窓口にした会話に起床の hook の登録が無ければ、見張りが付かないことを、渡したままの運用の Issue があれば次の手順を、
+    結果の `warnings` に載せる文で返す（#6180）。"""
     session = queue_window.session_of(os.environ)
     if session is None:
         return []
     watched = signals.watch_registered(os.environ)
     queue_window.claim(folder, session, main, wait.newest_seq(folder), watched)
-    return [] if watched else [NO_WATCH]
+    found = plan.last_cycle(folder)  # 前の会話が受け取った運用の Issue は、新しい窓口が続きから進める（#7175）
+    handed = operations.handed_notes(found.data) if found is not None and found.data else []
+    return [*handed, *([] if watched else [NO_WATCH])]
 
 
 def _leave(folder: Path, main: Path) -> int:
@@ -652,6 +672,20 @@ def main(argv: list[str]) -> int:
         record.stop_dbos()
 
 
+def _send_to_plan(args: argparse.Namespace, folder: Path, main_dir: Path) -> Optional[int]:
+    """人かオーガナイザーが決めたこと（要望・並び順・承認の回答・運用の Issue の操作）を計画へ送り、終了コードを返す。ほかの操作なら None。"""
+    if args.ask is not None:
+        return _send_wish(folder, main_dir, args.ask)
+    if args.order is not None:
+        return _send_order(folder, main_dir, args.order)
+    if args.approve is not None or args.reject is not None:
+        return _send_answer(folder, main_dir, args)
+    if operation_commands.named_number(args) is not None:
+        entry = _planned_entry(folder, main_dir)
+        return result.emit(operation_commands.operate(args, operation_commands.Desk(TOOL, folder, main_dir, entry, _tracker_at(main_dir))))
+    return None
+
+
 def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Optional[int]:
     """計画を回さずに 1 回で終わる操作（状態・待ち・要望・回答・中断・止める・外す）を行い、終了コードを返す。ほかの操作なら None。"""
     if args.status:
@@ -660,19 +694,13 @@ def _answer_once(args: argparse.Namespace, folder: Path, main_dir: Path) -> Opti
         return _report(folder, main_dir, args.days)
     if args.wait:
         return _wait_and_report(folder, args.after)
-    if args.ask is not None:
-        return _send_wish(folder, main_dir, args.ask)
-    if args.order is not None:
-        return _send_order(folder, main_dir, args.order)
-    if args.approve is not None or args.reject is not None:
-        return _send_answer(folder, main_dir, args)
     if args.pause:
         return _request_pause(folder, args.within)
     if args.stop:
         return result.emit(stop.stop_result(TOOL, folder, args.within, os.environ))
     if args.leave:
         return _leave(folder, main_dir)
-    return None
+    return _send_to_plan(args, folder, main_dir)
 
 
 def _export(args: argparse.Namespace, main_dir: Path) -> dict[str, Any]:

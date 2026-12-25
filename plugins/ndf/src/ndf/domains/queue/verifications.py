@@ -9,6 +9,9 @@
 | 期待と違う | 不具合として起票し、結果の行に起票した Issue の URL を書く（起票した Issue の本文は元の Issue を指す） |
 | できない | 結果の行に理由を書く |
 
+リクエストに `operation_steps` があれば、運用の Issue（`run.operation`。#7175）の作業のリクエストとして扱う。期待どおりなら、挙げた手順に
+済みと結果の 1 行を付ける。期待と違っても不具合は起票しない（次にすることはオーガナイザーが決める）。
+
 どの回答も、本文の `## 検証リクエストの結果` に 1 行を足す。途中で失敗しても、同じ回答で始めからやり直すと同じ結果になる
 （チェック済みの行・同じ結果の行・同じ題の起票を重ねない）。
 """
@@ -16,13 +19,13 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
 from ndf.core import places
-from ndf.domains.ask import files, verify
-from ndf.domains.run import start_conditions
+from ndf.domains.ask import files, store, verify
+from ndf.domains.run import operation, start_conditions
 
 RESULTS = "## 検証リクエストの結果"
 
@@ -38,6 +41,8 @@ class Issues(Protocol):
 
     def put_in_body(self, number: int, heading: str, section: str) -> None: ...
 
+    def put_steps(self, number: int, section: str) -> None: ...
+
     def is_closed(self, number: int) -> bool: ...
 
     def close(self, number: int, note: str) -> None: ...
@@ -45,25 +50,49 @@ class Issues(Protocol):
 
 def unapplied(main: str) -> list[dict[str, Any]]:
     """リポジトリ `main` から出し、回答が来て、まだ Issue を変えていない検証リクエスト（出した順）。"""
+    return [q for q in _requests_from(main) if q["state"] == files.ANSWERED and q["issue"] is None]
+
+
+def waiting_requests(main: str) -> dict[int, list[dict[str, Any]]]:
+    """対象の Issue の番号 → リポジトリ `main` から出し、回答を待っている検証リクエスト（出した順）。"""
+    found: dict[int, list[dict[str, Any]]] = {}
+    for question in (q for q in _requests_from(main) if q["state"] == files.WAITING):
+        found.setdefault(verify.target_issue(question), []).append(question)
+    return found
+
+
+def retract_requests(main: str, number: int, why: str, left: Collection[int] = ()) -> None:
+    """Issue `number` の、回答を待つ検証リクエストを取り下げる。まだ済んでいない手順 `left` を頼んでいるものは残す。"""
+    waiting = waiting_requests(main)
+    for question in waiting[number] if number in waiting else ():
+        request = question["request"]
+        if not left or (verify.STEPS in request and not set(left) & set(request[verify.STEPS])):
+            store.settle(places.resolve("ndf-ask", Path(main)), question["id"], store.RETRACTED, {"reason": why})
+
+
+def _requests_from(main: str) -> list[dict[str, Any]]:
+    """リポジトリ `main` から出した検証リクエスト（出した順）。"""
     folder = places.resolve("ndf-ask", Path(main))
     names = os.listdir(folder) if folder.is_dir() else []
     found = [q for n in names if (q := files.question_at(folder, n)) is not None]
-    rows = [q for q in found if q.get("kind") == verify.KIND and q["repo"] == main and q["state"] == files.ANSWERED and q["issue"] is None]
-    return sorted(rows, key=lambda q: q["asked_at"])
+    return sorted((q for q in found if q.get("kind") == verify.KIND and q["repo"] == main), key=lambda q: q["asked_at"])
 
 
 def change_issue(question: Mapping[str, Any], issues: Issues) -> dict[str, Any]:
     """回答で対象の Issue を変え、変えた結果（`ask.schema.json` の `applied`）を返す。"""
     answer, request = question["answer"], question["request"]
-    number = int(request["target"]["ref"].lstrip("#"))
+    number, work = verify.target_issue(question), verify.STEPS in request
     stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
-    filed = _file_bug(question, issues, number) if answer["option"] == verify.DIFFERENT else None
+    filed = _file_bug(question, issues, number) if answer["option"] == verify.DIFFERENT and not work else None
     body = issues.body(number)
     checked = None
     if answer["option"] == verify.AS_EXPECTED and "condition" in request:
         checked = start_conditions.check_condition(body, request["condition"], f"{verify.AS_EXPECTED}: {stamp}")
     if checked is not None and checked != body:
         issues.put_in_body(number, start_conditions.HEADING, _section_of(checked, start_conditions.HEADING))
+        body = issues.body(number)
+    if work and answer["option"] == verify.AS_EXPECTED:
+        _finish_steps(issues, number, body, request, f"{verify.AS_EXPECTED}: {stamp}")
         body = issues.body(number)
     extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}") if v)
     line = f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
@@ -75,6 +104,14 @@ def change_issue(question: Mapping[str, Any], issues: Issues) -> dict[str, Any]:
     if closed:
         issues.close(number, f"検証リクエスト「{request['title']}」が期待どおりで、着手の条件がすべて済んだ")
     return {"issue": issues.link(number), "checked": checked is not None, "closed": closed, "filed": filed, "at": files.now()}
+
+
+def _finish_steps(issues: Issues, number: int, body: str, request: Mapping[str, Any], result: str) -> None:
+    """運用の Issue の、リクエストが挙げた手順に済みと結果を付ける。今の本文に無い番号は飛ばす（本文が後で書き換わったとき）。"""
+    count = len(operation.steps_of(body))
+    section = operation.finished_steps(body, [n for n in request[verify.STEPS] if n <= count], result)
+    if section is not None:
+        issues.put_steps(number, section)
 
 
 def keep_result(main: str, ident: str, applied: Mapping[str, Any]) -> None:

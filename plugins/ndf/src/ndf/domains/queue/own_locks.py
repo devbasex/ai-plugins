@@ -1,5 +1,6 @@
 """このマシンが持つ Issue のロックを、延ばすか外す: `ndf run` が動いている Issue のロックは延ばし、閉じた Issue のロックは外す（#5994）。
 
+運用の Issue は `ndf run` が動かないので、オーガナイザーへ渡すときにこのマシンの計画がロックを取り、渡している間だけ延ばす（`LockOps`。#7175）。
 止まった・人の回答を待つ・並べただけの Issue のロックは延ばさず、期限で外れるのに任せる。流していない Issue を、空きのある別のマシンから塞がない（#6127）。
 
 1 件の失敗は知らせて、残りのロックを続ける（1 件の失敗で、ほかのロックの期限を切らさない）。
@@ -8,29 +9,83 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Protocol
 
 from ndf.adapters import git
+from ndf.domains.queue import run_progress
+from ndf.domains.queue.shape import HANDED, handed_issues
 from ndf.domains.run import flow, lock, order
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.trackers import Tracker
 
 
+class Reader(Protocol):
+    """マシン間のロックを読む外の口（`LockOps`）。"""
+
+    def locks(self, main: str, handed: Sequence[int] = ()) -> dict[int, lock.Lock]: ...
+
+
+class LockOps:
+    """外の口（`world.World`）のうち、マシン間のロックを読み書きする口。`World` が継ぐ。"""
+
+    def locks(self: Any, main: str, handed: Sequence[int] = ()) -> dict[int, lock.Lock]:
+        """他のマシンが流している Issue → そのロック。このマシンのロックは、`ndf run` が動いて進んでいる Issue と、オーガナイザーへ
+        渡している運用の Issue（`handed`）のものだけを延ばし、閉じた Issue と渡すのをやめた Issue のものを外す。
+        記録が長く変わらないもの（`run_progress.stalled_reason`）は延ばさない。"""
+        repo_git, who = self._git(main), lock.machine()
+        remote = repo_git.remote()
+        found = lock.read_locks(repo_git, remote)
+        own = {n: held for n, held in found.items() if held.machine == who}
+        if own:
+            rows = self._rows(main, list(own))
+            states = run_progress.read_states(rows, list(own), **self._watch(main))
+            active = {n: next((r for r in rows if int(r["name"][1:]) == n), {}) for n in own if states[n][0] == flow.RUNNING}
+            tend_locks(repo_git, self._issues(main), remote, own, {**{n: {} for n in own if n in handed}, **active})
+        for number in (n for n in handed if n not in found):  # 計画が止まっている間に、別のマシンが取り直して外した
+            _take_handed(repo_git, remote, number)
+        return lock.running_elsewhere(found, who)
+
+    def lock_operation(self: Any, main: str, number: int) -> bool:
+        """運用の Issue `number` をオーガナイザーへ渡す前に、ロックを取る。取れなければ偽。
+        ロックの工程に `handed` と書き、渡すのをやめたロックを見分けて外せるようにする（`tend_locks`）。"""
+        repo_git = self._git(main)
+        return _take_handed(repo_git, repo_git.remote(), number)
+
+
+def locked_rows(world: Reader, main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """計画の `locked` の行: 他のマシンが流している Issue。読むついでに、このマシンのロックを延ばすか外す（`LockOps.locks`）。"""
+    others = sorted(world.locks(main, handed_issues(entry)).items())
+    return [{"issue": n, "machine": lk.machine, "step": lk.step, "progressed_at": lk.progressed_at} for n, lk in others]
+
+
+def _take_handed(repo_git: git.Git, remote: str, number: int) -> bool:
+    """渡す運用の Issue のロックを取る。別のマシンが持っているか、保存先に届かなければ、知らせて偽。"""
+    try:
+        got = lock.take_lock(repo_git, remote, number, lock.machine(), step=HANDED)
+    except (git.GitError, lock.LockError) as exc:
+        print(f"運用の Issue #{number} のロックを取れない: {exc}", file=sys.stderr, flush=True)
+        return False
+    return got.lock is not None
+
+
 def tend_locks(
     repo_git: git.Git, issues: Tracker, remote: str, own: Mapping[int, lock.Lock], active: Mapping[int, Mapping[str, Any]]
 ) -> None:
-    """`own`（このマシンのロック）のうち、`active`（今動いている `ndf run` の Issue → 進み具合の行。記録がまだ無ければ空）のものだけを延ばし、
+    """`own`（このマシンのロック）のうち、`active`（今動いている `ndf run` の Issue → 進み具合の行。記録がまだ無いものと、渡している運用の Issue は空）のものだけを延ばし、
     今の工程と最後に進んだ時刻を書く。
 
     動いている Issue は、自分の PR のマージで閉じて片付けの途中のことがあるので、閉じていても外さない。
+    渡すのをやめた運用の Issue（後回し・済み・ラベルが外れた・計画から外した）のロックは、期限を待たずに外す（#7175）。
     動いていない Issue のマージの順番の押さえは、ほかのマシンが待ち続けないように、期限を延ばさずに消す（#6083）。"""
     for number, held in own.items():
         try:
             if number in active:
                 lock.renew(repo_git, remote, _with_progress(held, active[number]))
+            elif held.step == HANDED:
+                lock.unlock(repo_git, remote, held)  # 外せなければ次の周でやり直す
             elif _is_closed(issues, number):
                 _drop_lock(repo_git, issues, remote, held)
             elif held.turn is not None:

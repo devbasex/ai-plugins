@@ -14,7 +14,7 @@ from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import INSIDE, is_issue, milestone_title, narrowed
-from ndf.domains.queue.shape import RELEASE_PR, VERSIONED
+from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues
 from ndf.domains.run import destination, flow, leftover, start_conditions
 from ndf.domains.run.trackers import Tracker
 
@@ -102,12 +102,13 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
 
 
 def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, list[int]]:
-    """開いている Issue `numbers` のうち流せないものを、理由ごと（範囲の外・ほかのマシンのロック・blocked by）に分ける（#6155）。
+    """開いている Issue `numbers` のうち流せないものを、理由ごと（範囲の外・ほかのマシンのロック・blocked by・オーガナイザーへ渡している運用の Issue）に分ける（#6155・#7175）。
 
     1 つの Issue は最初に当たった理由にだけ入る。範囲でも作成者でも担当者でも絞っていなければ（`scope.narrowed`）、範囲の外は無い。"""
     limited = narrowed(entry)
     inside, locked, blocked = set(entry[INSIDE]), {lk["issue"] for lk in entry["locked"]}, set(entry["blocked"])
     tests = {"outside": lambda n: limited and n not in inside, "locked": locked.__contains__, "blocked": blocked.__contains__}
+    tests["handed"] = set(handed_issues(entry)).__contains__
     held: dict[str, list[int]] = {reason: [] for reason in tests}
     for n in numbers:
         reason = next((r for r, test in tests.items() if test(n)), None)

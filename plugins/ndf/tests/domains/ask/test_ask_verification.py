@@ -134,3 +134,19 @@ def test_AI_の中で動くコマンドからは回答を記録しない(
     monkeypatch.setenv("CLAUDECODE", "1")
     assert _run(capsys, "answer", ident, "--option", "期待どおり", "--by", "オーナー")["cause"]["kind"] == "refused"
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
+
+
+def test_同じ運用の_Issue_の作業のリクエストは_回答を待つ間は_1_件だけ出せる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    first = _open(capsys, _given(operation_steps=[2]))
+    ident = first["items"][0]["id"]
+    second = _open(capsys, _given(operation_steps=[3]))
+    assert (second["status"], ident in second["summary"]) == ("stopped", True)
+    other = _given(operation_steps=[1], target={"ref": "#124", "title": "別", "version": "無し"})
+    assert _open(capsys, other)["status"] == "ok"
+    _run(capsys, "retract", ident, "--reason", "まとめ直す")
+    assert _open(capsys, _given(operation_steps=[2, 3]))["status"] == "ok"
+
+
+def test_後でに添えた文は_後での後ろに残る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    answered = _run(capsys, "answer", _asked(capsys), "--option", "できない", "--later", "--note", "明日する")
+    assert answered["items"][0]["answer"]["note"] == "後で: 明日する"
