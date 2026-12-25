@@ -45,6 +45,7 @@ from ndf.domains.queue import (
     decisions,
     discover,
     doc_split,
+    health,
     holds,
     open_pulls,
     operations,
@@ -588,7 +589,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         FACTS_AT: entry[FACTS_AT],
         "next_release": release_outlook(state, main),
         open_pulls.KEY: entry[open_pulls.KEY],  # 数えた開いている PR と上限（#6979）
-        **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES)},
+        **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
     }
 
 

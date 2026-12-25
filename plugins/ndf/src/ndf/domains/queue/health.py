@@ -1,0 +1,155 @@
+"""健全さの見張り（#7198）の測り: 見るものの定義と設定を読み、`ndf supervisor --health` の子プロセスで 1 回ずつ測る。AI を呼ばない。
+
+見るものは、定義 `contracts/workflow/queue/health/<ID>.json` と、測るモジュール `health_<ID の - を _ へ替えたもの>.py` の 1 組を置くと増える。
+モジュールは `measure_health(asked) -> Reading` を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ。
+
+しきい値を超え、自分で直せるものは、承認を求めずに直して測り直す。Issue の読み書きはせず、結果 JSON を標準出力の最後の 1 行に出す。
+起票するかは、結果を読む計画の側（`watch_health`）が決める。
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf import cli, contracts
+from ndf.contracts import limits, result
+from ndf.core import branch_strategy, json_pointer
+from ndf.domains.queue import debt_run, release_run
+from ndf.domains.run import destination
+
+# 結果 JSON の tool と、計画がこの子プロセスを起動するオプション（`ndf supervisor --health`）
+TOOL = cli.tool_of(f"{__package__}.cli")
+OPTION = "--health"
+# 結果の metrics のキーと、計画のリポジトリの項目
+KEY = "health"
+POLICY = "queue.health"
+# 起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
+STARTED, OUT, ERR = "health-run.json", "health-run.out", "health-run.err"
+# 見るものの定義の保存先（コントラクトの保存先の下）と形
+ITEMS = "workflow/queue/health"
+ITEM_SCHEMA = contracts.schema_path("health-item")
+# 設定の位置と、その形
+SETTING = "/workflow/health"
+SETTING_SCHEMA = branch_strategy.SCHEMA + "#/$defs/Health"
+
+
+class Reading(NamedTuple):
+    """1 回測った結果。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）。"""
+
+    value: float
+    evidence: tuple[str, ...] = ()
+    broken: Optional[str] = None
+
+
+class Asked(NamedTuple):
+    """測るモジュールへ渡すもの。`main` はメインディレクトリ、`file` は読む数字のファイル（決めていなければ None）。"""
+
+    main: Path
+    target: float
+    threshold: float
+    file: Optional[Path]
+
+
+@dataclass(frozen=True)
+class Item:
+    """見るもの 1 つの定義。項目の意味は `health-item.schema.json` にある。"""
+
+    id: str
+    what: str
+    title: str
+    unit: str
+    target: float
+    guide: tuple[str, ...]
+    threshold: Optional[float] = None
+    enabled: bool = True
+    file: Optional[str] = None
+    fixes: bool = False
+    operation: bool = False
+
+
+def health_items() -> dict[str, Item]:
+    """見るものの ID → 定義。形の誤りは `ContractError`。"""
+    found = {}
+    for path in sorted((contracts.contracts_dir() / ITEMS).glob("*.json")):
+        raw = contracts.load_json(f"{ITEMS}/{path.name}")
+        contracts.require_schema(raw, ITEM_SCHEMA, contracts.ContractError, path.name)
+        found[path.stem] = Item(id=path.stem, **{**raw, "guide": tuple(raw["guide"])})
+    return found
+
+
+def asked_of(main: Path, item: Item, chosen: Mapping[str, Any]) -> Optional[Asked]:
+    """見るもの `item` に、リポジトリの設定 `chosen` を重ねた値。見ないなら None。目標だけを緩めたら、しきい値も目標まで緩める。"""
+    got = {"enabled": item.enabled, "target": item.target, "file": item.file, **chosen}
+    if not got["enabled"]:
+        return None
+    target = float(got["target"])
+    if "threshold" in chosen:
+        threshold = float(chosen["threshold"])
+    else:
+        threshold = target if item.threshold is None else max(target, item.threshold)
+    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"])
+
+
+def _exceeds(reading: Reading, asked: Asked) -> bool:
+    return reading.broken is not None or reading.value > asked.threshold
+
+
+def _measure_item(item: Item, asked: Asked) -> dict[str, Any]:
+    """見るもの 1 つを測り、しきい値を超えて自分で直せるなら直して測り直した行。`fixed` は直す前の値と行ったこと（直さなければ None）。"""
+    module = importlib.import_module(f"{__package__}.health_{item.id.replace('-', '_')}")
+    reading, fixed = module.measure_health(asked), None
+    if item.fixes and _exceeds(reading, asked):
+        before = reading.value
+        try:
+            said = module.fix_health(asked)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 直せなかった理由を根拠に載せ、計画の側が起票する
+            said = f"自分で直せなかった: {type(exc).__name__}: {exc}"
+        reading, fixed = module.measure_health(asked), {"before": before, "said": said}
+    over = _exceeds(reading, asked)
+    return {"value": reading.value, "evidence": list(reading.evidence), "broken": reading.broken, "over": over, "fixed": fixed}
+
+
+def _measured_row(main: Path, item: Item, asked: Asked) -> dict[str, Any]:
+    base = {"id": item.id, "bounds": [asked.target, asked.threshold]}
+    try:
+        return {**base, **_measure_item(item, asked), "error": None}
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 1 つを測れなくても、ほかの見るものは測る
+        return {**base, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def measure_all(main: Path) -> dict[str, Any]:
+    """設定で見ることにしたものをすべて測る。結果 JSON を返す。設定はベースブランチの先頭から読む。"""
+    try:
+        setting = json_pointer.value_of(destination.project_at(main, debt_run.patrol_base(main).head), SETTING, {})
+        contracts.require_schema(setting, SETTING_SCHEMA, contracts.ContractError, SETTING)
+        chosen = setting["items"] if "items" in setting else {}
+        items = health_items()
+        asked = {i.id: asked_of(main, i, chosen[i.id] if i.id in chosen else {}) for i in items.values()}
+        most = setting["max_open"] if "max_open" in setting else int(limits.value(POLICY, "count"))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、理由を返して測り直しを待つ
+        said = f"健全さを測れない: {type(exc).__name__}: {exc}"
+        return result.stopped(TOOL, "precondition", said, metrics={KEY: _unmeasured(said)})
+    rows = [_measured_row(main, items[name], one) for name, one in asked.items() if one is not None]
+    unknown = sorted(set(chosen) - set(items))
+    over = [r["id"] for r in rows if r["error"] is None and r["over"]]
+    said = (
+        f"{len(rows)} 件を測り、{'・'.join(over)} がしきい値を超えている" if over else f"{len(rows)} 件を測り、しきい値を超えたものは無い"
+    )
+    return result.result(TOOL, result.OK, said, metrics={KEY: {"rows": rows, "unknown": unknown, "max_open": most, "error": None}})
+
+
+def _unmeasured(reason: str) -> dict[str, Any]:
+    return {"rows": [], "unknown": [], "max_open": 0, "error": reason}
+
+
+def measured_result(folder: Path) -> dict[str, Any]:
+    """計画が読む、終わった測りの結果（metrics の `health`）。測れていなければ `error` に理由。"""
+    try:
+        return dict(json.loads(release_run.written_last(folder / OUT))["metrics"][KEY])
+    except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた測りは結果 JSON を出さない
+        return _unmeasured(f"健全さの測りが結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}")
