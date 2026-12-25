@@ -12,7 +12,7 @@ import fake_redmine
 import pytest
 from ndf.domains.queue import observe, plan, shape, start_waits, starts, status, verify_results
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import assignees, release_checks, trackers
+from ndf.domains.run import assignees, operation, release_checks, trackers
 from ndf.domains.run.issues_redmine import MARKS
 from tickets_world import World, joined, project
 
@@ -147,8 +147,9 @@ def test_条件の外の同じ題は使い回さず_知らせてから起票し_
     m = made({"words": {"include": ["画面"]}})
     tracker = m.tracker()
     m.tickets.fake.add(30, "まとめ")
-    url = tracker.file("まとめ", "本文", "2026-12-01T00:00:00Z")
+    url = tracker.file("まとめ", "本文", "2026-12-01T00:00:00Z", labels=[operation.LABEL])
     number = int(url.rsplit("/", 1)[1])
+    assert tracker.is_operation(number)
     assert number != 30 and "#R30" in capsys.readouterr().err
     assert tracker.file("まとめ", "本文", "2026-12-01T00:00:00Z") == url
     tracker.refile(number, "新しいまとめ", "別の本文")

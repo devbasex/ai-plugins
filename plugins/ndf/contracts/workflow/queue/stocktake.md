@@ -19,7 +19,7 @@
 - `reason` と `summary` は、設定の言語（Claude Code の設定の `language`。無ければ Issue と同じ言語）で書く
 - 見直し・大整理を起動するかの判定（`ndf issues due`）は `ndf supervisor` が行った。この会話で `ndf issues due` をもう一度実行したり、ほかの深さを流したりしない
 - 打ち切りと走り切りの記録（`ndf issues depth-record`）は、見直し・大整理では Skill のとおりに残す
-- 作業場所はメインディレクトリである。ファイルを変えず、ブランチを作らず、コミットしない。Issue の読み書きは Skill が使う `ndf issues` のサブコマンドで行う
+- 作業場所はメインディレクトリである。ファイルを変えず、ブランチを作らず、コミットしない。Issue の読み書きは Skill が使う `ndf issues` のサブコマンドで行う{operation}
 
 返す値:
 

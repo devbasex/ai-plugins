@@ -179,8 +179,16 @@ class RedmineIssues:
 
     # --- 書き込み ---
 
-    def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
+    def file(
+        self,
+        title: str,
+        text: str,
+        after: str,
+        reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
+        labels: Sequence[str] = (),
+    ) -> str:
         """`title` のチケットを作り、URL を返す。`after` より後に更新されたチケットに同じ題で `reusable` なものがあれば作らずにその URL。
+        `labels` は作るときにマーカーとして付ける。
 
         探すのは抽出条件で絞らない。条件の外の同じ題は使うと計画に入らないので、そのチケットを知らせてから作る（#7178）。"""
         for found in read.ticket_list(self.ctx, dict(project_id=self.ctx.cfg.project, status_id="*", updated_on=f">={after}")):
@@ -194,7 +202,7 @@ class RedmineIssues:
                 file=sys.stderr,
                 flush=True,
             )
-        return str(self.create(title, text)["html_url"])
+        return str(self.create(title, text, labels)["html_url"])
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
         """チケットを作り、番号と URL（`number`・`html_url`）を返す。`labels` は同じ起票でマーカーとして付ける。
