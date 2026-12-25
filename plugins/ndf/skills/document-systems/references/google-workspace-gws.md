@@ -24,15 +24,17 @@ gws（npm の `@googleworkspace/cli`）はコミュニティーの CLI で、Goo
 
 2. **入れない**（`missing` のとき）: 新しく入れるのは `gwscli` である。[google-workspace.md](google-workspace.md) の「導入」へ戻る。利用者が gws を名指しして導入を頼んだときだけ、`routes` の `approved`（`ndf gws check --install`）を打ち、`presentation_path` の資料（取得元・入る先・戻し方）を報告に添える。失敗（終了コード 1）は `summary` と `items` を示して止まり、`sudo` でやり直さない
 
-3. **ログインする**（`unauthenticated` のとき）: `url-login` の Skill（[SKILL.md](../../url-login/SKILL.md)）の「`127.0.0.1` へ戻る形」で、エージェントが `gws auth login` を背景で起動し、URL を会話に出す。終わったら `routes` の `retry`（1. と同じ `ndf gws check`）を打つ
+3. **ログインする**（`unauthenticated` のとき）: `url-login` の Skill の [Google の形を選ぶ](../../url-login/SKILL.md#google-の形を選ぶ)に従い、エージェントが形を決めて始める
 
+   - デバイスの形（貼るものが無い）になったら、その手順で得たトークンを `GOOGLE_WORKSPACE_CLI_TOKEN` で渡して 4. へ進む
+   - `127.0.0.1` へ戻る形になったら、`gws auth login` を背景で起動し、URL を会話に出す。終わったら `routes` の `retry`（1. と同じ `ndf gws check`）を打つ
    - `metrics.client_config_exists` が `false` のときは、その前に `gws auth setup`（gcloud が要る）か OAuth クライアントの `client_secret.json` の用意を頼む（`summary` にも同じ案内がある）
 
-   トークンは gws が自分の設定ディレクトリに置く。エージェントはトークンと `client_secret.json` を読まない・書かない。
+   `gws auth login` のトークンは gws が自分の設定ディレクトリに置く。エージェントはトークンと `client_secret.json` を読まない・書かない。
 
 4. **操作する**（`authenticated` のとき）: 下の対応表のコマンドを打つ。終了コードが 0 でなければ、gws の出力を示して止まる
 
-### コンテナの中での認証
+### コンテナの中での認証（`127.0.0.1` へ戻る形）
 
 `gws auth login` は、コンテナの中の `127.0.0.1` の空いたポート（起動ごとに変わり、固定できない）でブラウザからの callback を待つ。手元のブラウザからは届かないことがある（VS Code の Dev Container では、ポートが自動で転送されると、そのまま届く）。
 
