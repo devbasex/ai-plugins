@@ -66,7 +66,7 @@ class GitHub:
             if (fall := self.falls.pop(tail, None)) is not None:
                 raise fall
         if number is None:
-            return self.add(FIRST + sum(r["number"] >= FIRST for (o, _), r in self.rows.items() if o == repo), payload["body"], title=payload["title"])  # fmt: skip
+            return self.add(FIRST + sum(r["number"] >= FIRST for (o, _), r in self.rows.items() if o == repo), payload["body"], title=payload["title"], labels=payload.get("labels", []))  # fmt: skip
         row = self.rows[repo, number]
         if tail == "parent":
             if row["parent"] is None:
