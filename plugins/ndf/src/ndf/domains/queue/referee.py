@@ -75,7 +75,7 @@ def prune_decisions(entry: dict[str, Any]) -> None:
 
 
 def escalate_gates(entry: dict[str, Any]) -> None:
-    """条件待ちの `decide:` の行のうち人だけが回答するもの（`decisions.GATE_WORDS`）を、判断の AI を待たずにオーガナイザーへ上げる（#6640）。
+    """条件待ちの `decide:` の行のうち人だけが回答するもの（`decisions.is_gate`）を、判断の AI を待たずにオーガナイザーへ上げる（#6640）。
     上げた行は同じ周で質問になる。既に上げた行は重ねない。"""
     up = escalated_decisions(entry)
     for number, text in sorted(_open_lines(entry, start_waits.decisions_of) - up):

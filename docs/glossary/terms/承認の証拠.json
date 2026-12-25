@@ -1,0 +1,7 @@
+{
+  "term": "承認の証拠",
+  "context": "ndf-factory",
+  "meaning": "nd-factory のミッションのセッションで、本人がフロントで回答したことを示すファイル。nd ランタイムが root で置き、NDF が `ndf` のコマンドで打たれた承認と突き合わせる。リリースの PR に置くコメントの「承認の証跡」とは別のもの",
+  "code": "approval_proof",
+  "source": "plugins/ndf/src/ndf/domains/ask/approval_proof.py"
+}

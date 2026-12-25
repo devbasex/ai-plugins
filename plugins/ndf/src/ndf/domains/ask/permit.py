@@ -18,6 +18,8 @@ from ndf.adapters import secret_lines
 from ndf.domains.ask import files
 
 SOURCE = "ndf-ask:guard"
+# 取り返しのつかない操作を表す語（操作の種類の名前と、決めることの行の文に含まれる）
+IRREVERSIBLE = "取り返しのつかない"
 ALLOW, REFUSE = "許す", "許さない"
 HUMAN_ONLY = "守りの質問の回答は、許す人だけが記録する。AI の中で動くコマンドからは受けない（回答を待つ）"
 # 質問の文に載せる操作の字数の上限。全文は根拠（evidence）に残す
@@ -51,6 +53,11 @@ def unspent_question(folder: Path, op: Operation) -> Optional[dict[str, Any]]:
 
 def is_permitted(question: Mapping[str, Any]) -> bool:
     return question["state"] == files.ANSWERED and question["answer"]["option"] == ALLOW
+
+
+def is_irreversible(question: Mapping[str, Any]) -> bool:
+    """守りの質問が、取り返しのつかない操作を通してよいかを問うものか。guard でなく `ndf ask open` で出した質問は操作を持たず、通す操作が無いので偽。"""
+    return "operation" in question and any(IRREVERSIBLE in kind for kind in question["operation"]["kinds"])
 
 
 def spend_permit(folder: Path, ident: str) -> bool:

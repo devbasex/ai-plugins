@@ -27,7 +27,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.core import issue_body, issue_paths, issue_sections, places
-from ndf.domains.ask import files, intake, store, window
+from ndf.domains.ask import approval_proof, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
 from ndf.domains.run import criteria_marks, design_gate, leftover, start_conditions
@@ -52,11 +52,9 @@ NO_REASON = "推す理由は無い"
 POINTS = 5
 FIXES = "## 直す所"
 # 回答の項目の、行の文の名前（質問の `decide` と、判断の回答の `decide`・`to_check`）
-CONDITION = "condition"
+CONDITION = approval_proof.CONDITION
 # レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
 DECIDED = issue_body.REFEREE_DECIDED
-# 人だけが回答する決めること（オーガナイザーが代わりに承認しない。#6518）の、行の文に含まれる語
-GATE_WORDS = (design_gate.NAME, "リリースの承認", "取り返しのつかない")
 # 決めることの文の中の、ファイルらしい語（拡張子を持つパス）。リポジトリにあれば根拠に添える
 _PATH = re.compile(r"[\w./-]+\.[A-Za-z0-9]+")
 _URL = re.compile(r"https?://\S+")
@@ -230,7 +228,7 @@ def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
 def is_gate(condition: str) -> bool:
     """決めることの行が、人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）か。"""
     found = start_conditions.condition_of(f"- {condition}")
-    return (found is not None and "design" in found) or any(word in condition for word in GATE_WORDS)
+    return (found is not None and "design" in found) or any(word in condition for word in approval_proof.GATE_WORDS)
 
 
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:

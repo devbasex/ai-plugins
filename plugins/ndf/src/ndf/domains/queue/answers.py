@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.ask import window
+from ndf.adapters.git import Git
+from ndf.domains.ask import approval_proof, window
 from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
@@ -187,6 +189,14 @@ def answer_refusal(entry: Mapping[str, Any], target: Target, head: str) -> Optio
     if len(head) < SHORTEST_HEAD or not shown.startswith(head):
         return f"回答した先頭 {head} は今の先頭 {shown[:12]} と違う"
     return None
+
+
+def proof_refusal(main: Path, entry: Mapping[str, Any], target: Target) -> Optional[str]:
+    """承認を待つ対象（`answer_refusal` を通ったもの）の承認に、本人の回答の証拠が無ければ、受けない理由（#7162）。"""
+    row = _waiting_row(entry, target)
+    if row is None or not approval_proof.demanded():
+        return None
+    return approval_proof.approval_refusal(Git(main).remote_repo(), None if target == RELEASE else int(target), row["approval"].get("head"))
 
 
 def approve_release(entry: dict[str, Any]) -> None:

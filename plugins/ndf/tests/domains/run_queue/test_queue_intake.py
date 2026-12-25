@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from approval_evidence import Proofs
 from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.ask import intake, store
@@ -208,3 +209,25 @@ def test_オーガナイザーが時間内に捌かない質問はフロント�
     monkeypatch.setattr(intake.limits, "seconds", lambda name: 0.0)  # 時間を過ぎた後にフロントが一覧を読む
     assert _listed(capsys) == [asked["id"]]
     assert _listed(capsys, "--intake") == [asked["id"]]  # オーガナイザーはまだ捌ける
+
+
+def test_証拠を求める所でも_オーガナイザーは承認でない決めることと棚卸しの質問に回答できる(
+    main: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], organizer: None
+) -> None:
+    Proofs(tmp_path / "approvals", monkeypatch).demand()
+    asked = _stocktake_question(main)
+    assert _ask(capsys, "answer", asked["id"], "--option", stocktake_asks.APPROVE)["items"][0]["answer"]["by"] == intake.ORGANIZER
+    _cycle(World(f"本文\n\n## 着手の条件\n\n- {DECIDE_LINE}\n"), main)
+    (decided,) = decisions.asked(str(main)).values()
+    assert _ask(capsys, "answer", decided["id"], "--option", decisions.APPROVE)["items"][0]["answer"]["by"] == intake.ORGANIZER
+
+
+@pytest.mark.parametrize("screen", ["1", ""], ids=["受け付けを通る", "受け付けを通らない"])
+def test_証拠を求める所では_設計の承認の質問に証拠の無い回答を受けない(
+    main: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], screen: str
+) -> None:
+    Proofs(tmp_path / "approvals", monkeypatch).demand()
+    monkeypatch.setenv("NDF_ASK_SCREEN", screen)
+    _cycle(World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n"), main)
+    (decided,) = decisions.asked(str(main)).values()
+    assert _ask(capsys, "answer", decided["id"], "--option", decisions.APPROVE)["cause"]["kind"] == "refused"

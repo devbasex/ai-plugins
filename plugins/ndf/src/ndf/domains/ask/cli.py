@@ -15,6 +15,7 @@
 検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
 `list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
+nd-factory のミッションのセッションでは、設計の承認と取り返しのつかない操作の質問への回答を、本人の回答の証拠と照らす（`approval_proof`。#7162）。
 守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
@@ -31,7 +32,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import files, intake, permit, shape, store, verify, window
+from ndf.domains.ask import approval_proof, files, intake, permit, shape, store, verify, window
 
 TOOL = cli.tool_of(__name__)
 
@@ -196,7 +197,7 @@ def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optio
         return "invalid", "--option か --note を渡す"
     if option is not None and option not in labels:
         return "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"
-    refused = intake.organizer_refusal(question, os.environ)
+    refused = intake.organizer_refusal(question, os.environ) or approval_proof.question_refusal(question, option)
     return None if refused is None else ("refused", refused)
 
 

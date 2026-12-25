@@ -52,7 +52,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, NoReturn, Optional, TypeVar
+from typing import Any, Optional, TypeVar
 
 import tenacity
 
@@ -62,6 +62,7 @@ from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places, pull_setting
 from ndf.core.settings import SettingsError, is_sub_repository
+from ndf.domains.ask import approval_proof
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, trusted_steps, version_decide, version_store
@@ -105,12 +106,13 @@ class ReleaseError(Exception):
 
 
 class ApprovalWaiting(ReleaseError):
-    """版上げの PR の本番へのマージの承認を待つ。`approval` は何を承認するかと読む材料。"""
+    """版上げの PR の本番へのマージの承認を待つ。`approval` は何を承認するかと読む材料、`refused` は渡された承認を受けなかった理由。"""
 
-    def __init__(self, approval: dict[str, Any]):
+    def __init__(self, approval: dict[str, Any], refused: Optional[str] = None):
         github_note = approval.get(on_github.KEY)
         where = approval["pr"] or approval.get("commit")  # PR を作らない形は、タグを作るコミットを挙げる
-        super().__init__(f"{approval['what']}の承認を待っている: {where}" if github_note is None else github_note["how"])
+        waits = f"{approval['what']}の承認を待っている: {where}" if github_note is None else github_note["how"]
+        super().__init__(waits if refused is None else f"{refused}。{waits}")
         self.approval = approval
 
 
@@ -283,8 +285,9 @@ def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str])
         path.unlink(missing_ok=True)
         return {"version": version, "pr": "", "release": released, "commit": chosen}
     asked = _asked_file(run).is_file()
-    if _guarded(head) and not (held.get("commit") == chosen and (held.get("approved") or approve)):
-        _hold_commit(run, path, level, version, tag, head.tip)
+    accepted, refused = _accepted(run, held, held.get("commit") == chosen, approve)
+    if _guarded(head) and not accepted:
+        raise ApprovalWaiting(_hold_commit(run, path, level, version, tag, head.tip), refused)
     _at_step(run, release_progress.PUBLISH, version=version)
     # 作っている途中で止まっても、次の実行が同じコミットの続きから進む
     path.write_text(json.dumps({"commit": chosen, "approved": True}) + "\n", encoding="utf-8")
@@ -398,15 +401,24 @@ def _commit_tag(run: _Run, version: str, tags: frozenset[str]) -> tuple[str, Opt
     return tag, tagged
 
 
-def _hold_commit(run: _Run, path: Path, level: str, version: str, tag: str, head: str) -> NoReturn:
-    """`head` は元の先頭で、材料に、まだ出さない変更の件数を載せるのに使う（#7020）。固定したコミットと承認の材料を承認を待つ記録（`path`）に残し、承認を待って止まる（`_release_commit`）。"""
+def _accepted(run: _Run, held: Mapping[str, Any], same: bool, approve: bool) -> tuple[bool, Optional[str]]:
+    """承認を待つ記録 `held` を承認済みとするかと、渡された承認 `approve` を受けない理由（本人の回答の証拠が無い。#7162）。
+    `same` は、記録の対象が今の対象と同じか。"""
+    if not same or held.get("approved") or not approve:
+        return same and bool(held.get("approved")), None
+    refused = approval_proof.approval_refusal(run.hub.repo, None, held.get("head") or held.get("commit"))
+    return refused is None, refused
+
+
+def _hold_commit(run: _Run, path: Path, level: str, version: str, tag: str, head: str) -> dict[str, Any]:
+    """`head` は元の先頭で、材料に、まだ出さない変更の件数を載せるのに使う（#7020）。固定したコミットと承認の材料を承認を待つ記録（`path`）に残し、材料を返す（`_release_commit`）。"""
     material = _release_material(run, version, gate.Landing("", run.tip, run.target), report.issue_records(path.parent))
     commit = f"https://github.com/{run.hub.repo}/commit/{run.tip}"
     material |= {"commit": commit, "into": f"承認すると {run.tip[:12]} に {tag} のタグと GitHub Release を作り、本番へ反映され得る"}
     material["unreleased"] = _unreleased_note(run, head)
     waiting = {"commit": run.tip, "approved": False, "level": level, "approval": material}
     path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
-    raise ApprovalWaiting(material)
+    return material
 
 
 def _unreleased_note(run: _Run, head: str) -> str:
@@ -707,7 +719,8 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
     path = folder / APPROVAL_FILE
     held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     same = (held.get("pr"), held.get("head")) == (pull.number, pull.head_sha)
-    if same and (held.get("approved") or approve):
+    accepted, refused = _accepted(run, held, same, approve)
+    if accepted:
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return
     material = _release_material(run, version, _landing(run, pull), report.issue_records(folder))
@@ -715,7 +728,7 @@ def _hold_for_approval(run: _Run, level: str, version: str, pull: github.Pull, a
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     waiting = {"pr": pull.number, "head": pull.head_sha, "approved": False, "level": level, "approval": material}
     path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
-    raise ApprovalWaiting(material)
+    raise ApprovalWaiting(material, refused)
 
 
 def _asked_file(run: _Run) -> Path:

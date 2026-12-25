@@ -474,6 +474,8 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
     if why is not None:
         return result.emit(result.stopped(TOOL, "precondition", f"{answers.target_name(target)} への回答を記録しない: {why}"))
+    if approved and entry is not None and (why := answers.proof_refusal(main, entry, target)) is not None:
+        return result.emit(result.stopped(TOOL, "refused", why))
     message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
     sent = runner.send_or_wait(folder, {**message, "reason": args.reason, "at": record.now()})
     if sent is None:

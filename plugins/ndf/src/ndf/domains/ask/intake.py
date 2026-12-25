@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
-from ndf.domains.ask import files, shape, store, verify, window_kind
+from ndf.domains.ask import approval_proof, files, shape, store, verify, window_kind
 
 LIMIT = "ask.intake"
 # 受け付けの状態: オーガナイザーが捌くのを待つ・人へ出した
@@ -103,6 +103,8 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], la
         return "受け付けでオーガナイザーが捌くのを待っている質問ではない"
     if reshaped["source"] != question["source"]:
         return f"区分（source）は変えない: {question['source']}"
+    if approval_proof.needs_proof(question) and "reversible" in reshaped:
+        return "戻し方（reversible）を足さない。足すと、本人の回答の証拠が要る質問でなくなる"
     labels = sorted(o["label"] for o in question["options"])
     if sorted(o["label"] for o in reshaped["options"]) != labels:
         # 選択肢の名前で回答を Issue へ写すので、名前は変えず、変わること・比べる観点・見本を書き直す

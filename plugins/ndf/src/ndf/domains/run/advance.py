@@ -17,8 +17,13 @@ from typing import Optional
 
 from ndf.adapters import git
 from ndf.core import places
+from ndf.domains.ask import approval_proof
 from ndf.domains.run import children, claims, flow, halt, outcome, prior, queued, quickfix, report, restart, steps, stops
 from ndf.domains.run.outside import Outside
+
+
+class Unproven(Exception):
+    """承認に、本人の回答の証拠が無い（`approval_proof`）。"""
 
 
 def say(text: str) -> str:
@@ -76,11 +81,15 @@ def _opened(number: int, folder: Path, main: Path, outside: Outside) -> flow.Job
 
 def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
     """どの Issue にも承認の回答を記録する。却下（`--reject`）なら、承認を待っていない止まった Issue は理由を持って実装の工程へ戻す（#6252）。
-    回答も戻しもできない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`。"""
+    回答も戻しもできない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`、証拠の無い承認が 1 つでもあれば `Unproven`（#7162）。"""
     rebuilt = [j for j in jobs if not approved and not flow.takes_answer(j) and flow.build_step(j) is not None]
     others = [j for j in jobs if not flow.takes_answer(j) and j not in rebuilt]
     if others:
         raise flow.NotWaiting(f"回答で進む承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
+    for job in jobs if approved else ():
+        refused = approval_proof.approval_refusal(job.outside.repo, job.number, job.data["approval"].get("head"))
+        if refused is not None:
+            raise Unproven(refused)
     for job in jobs:
         if job in rebuilt:
             flow.redo_build(job, f"利用者がやり直しを求めた: {reason}")
