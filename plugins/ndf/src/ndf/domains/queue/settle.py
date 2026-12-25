@@ -82,6 +82,7 @@ from ndf.domains.queue.shape import (
     repeated_issues,
     urgent_issues,
     verify_filed,
+    verify_issues,
     waiting_issues,
 )
 from ndf.domains.run import approval_text, destination, halt, on_github
@@ -264,11 +265,16 @@ def _require_approvals(
 
 def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], at_release: bool, errors: list[str]) -> None:
     """判断の AI が返した補足を Issue の本文へ追記する。止まった Issue へは、止まった工程を添えて前の補足を置き換えさせる（#6245）。
-    承認を版上げの PR で取る設定（`at_release`）では、効かない約束になる、承認の前にマージしないと求める文を除く（#6587）。"""
+    承認を版上げの PR で取る設定（`at_release`）では、効かない約束になる、承認の前にマージしないと求める文を除く（#6587）。
+    確かめの Issue へは追記しない。`ndf verify` が読むのは「確かめる行」のセクションだけで、セクションの外に足した行は確かめられずに残る（#7188）。"""
+    checks = verify_issues(entry)
     steps = {s["issue"]: s.get("step") for s in entry["stuck"]}
     for item in answer["append"]:
         text = approval_text.without_asks(item["text"], item["issue"]) if at_release else item["text"]
         if not text or item["issue"] in open_pulls.planned(entry):  # 作者が書いた PR の本文には書き足さない（#7119）
+            continue
+        if item["issue"] in checks:
+            errors.append(f"#{item['issue']} は確かめの Issue なので追記しない。元の Issue に残る check: の行は、ndf supervisor が集め直す")
             continue
         with _collect_failure(errors, f"#{item['issue']} の本文に追記できない"):
             world.append(main, item["issue"], text, steps.get(item["issue"]))

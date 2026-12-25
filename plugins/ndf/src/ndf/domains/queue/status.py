@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     upgrade_issue,
     verifications,
     verify_cycle,
+    verify_plan,
 )
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
@@ -261,7 +262,8 @@ def _blocked_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str
 def _held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> list[tuple[str, int, Optional[str]]]:
     """条件待ち・人の要望で待たせている・オーガナイザーへ上げた・他のマシンが持つ・流すのをやめた・回答した Issue の行。"""
     up = referee.escalated_decisions(entry)
-    rows = [_waiting_item(w, asked, up) for w in entry[WAITS]]
+    checks = verify_plan.check_waits(entry)
+    rows = [_with_regather(_waiting_item(w, asked, up), checks) for w in entry[WAITS]]
     rows += [(WAITING_ON, n, text) for n, text in holds.hold_texts(entry).items()]  # 人の要望で待たせている（#6628・#6830）
     rows += [
         (ESCALATED, e["issue"], f"{words}（{e['what']}）: {e['reason']}")
@@ -315,6 +317,13 @@ def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     if start_waits.human_work_of(row):
         return HUMAN_WORK, row["issue"], start_waits.human_work_text(row)
     return WAITING_ON, row["issue"], f"着手の条件が揃うのを待つ: {start_waits.wait_text(row)}"
+
+
+def _with_regather(item: tuple[str, int, str], checks: list[dict[str, Any]]) -> tuple[str, int, str]:
+    """条件待ちの行 `item` の理由に、確かめられなかった `check:` の行を次に集める時刻を足す（#7188）。待つ行が無ければそのまま。"""
+    result_, number, reason = item
+    text = verify_plan.regather_text([c for c in checks if c["issue"] == number])
+    return item if text is None else (result_, number, f"{reason}。{text}")
 
 
 def _with_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> dict[str, Any]:

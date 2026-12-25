@@ -14,7 +14,7 @@ from filelock import Timeout
 
 from ndf.adapters.github import GitHubError
 from ndf.adapters.redmine import RedmineError
-from ndf.core.issue_body import LockError
+from ndf.core.issue_body import VERIFY_LABEL, LockError
 from ndf.core.tracker import WriteError
 from ndf.domains.backlog import issues_gh, issues_redmine, model, state
 from ndf.domains.backlog import actions_decide as ad
@@ -197,6 +197,11 @@ def _one(gh: Any, act: dict[str, Any], key: str, journal: Journal, issues: Modul
     if ad.changed_since_plan(act, cur, rec):
         return ad.SKIPPED, f"plan の後に書き換わった（updated_at {act['updated_at']} → {cur['updated_at']}）"
     d = ad.diff(cur, ad.changes_of(act))
+    if "body" in d.patch and VERIFY_LABEL in cur["labels"]:
+        return (
+            ad.RETURNED_BUCKET,
+            "確かめの Issue の本文は ndf supervisor が書くので、書き換えない（元の Issue に残る check: の行は集め直される）",
+        )
     redmine = issues is issues_redmine
     not_done: list[Unsupported] = []
     if redmine:

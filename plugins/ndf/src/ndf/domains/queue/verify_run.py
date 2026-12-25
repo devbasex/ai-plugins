@@ -14,17 +14,22 @@ docs/ndf/detail/queue-verify.md の「流れ」の 4〜7 と「続きから進�
 
 AI のステップの回答は、そのステップを終えたその時に元の Issue へ書く（`verify_results.write_answers`）。全部のステップが済んだら、回答の無い行を
 確かめられなかったとして書き、確かめの Issue を閉じる。
+
+AI のステップが期限（`verify.ai`）を超えても、済んだ行の結果は残す（#7188）。AI は 1 行済むごとに結果を途中の記録のファイルへ足し、失敗したら
+ここがそのファイルを読む。結果の無い行だけを時間切れとし、次の回では、その行をほかの行と組ませない（`settle_plan` の `alone`）。
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import os
 import re
 import subprocess
+import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional, Protocol
@@ -36,7 +41,7 @@ from ndf.contracts import limits, result
 from ndf.core import durable, durable_calls, issue_body, places, settings
 from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
 from ndf.domains.run import record, start_conditions, step_settings, trackers, upgrade
-from ndf.domains.run.ai import Failed, Launch, call_ai
+from ndf.domains.run.ai import Failed, Launch, TimedOut, call_ai
 from ndf.domains.run.spend import Spend
 
 TOOL = cli.tool_of(__name__)
@@ -53,10 +58,22 @@ TOOLS = stocktake_run.TOOLS
 # 手順の AI へ渡す行の番号（`R1` から）と、AI が返した行の文から番号を読む形
 ROW_ID = "R{}"
 _ROW_ID = re.compile(r"^\s*R(\d+)\b")
+# 手順の AI へ渡す、ほかの行と組ませない行に添える文（#7188）
+ALONE_NOTE = "（前の回で時間切れになった。この行だけの AI のステップにする）"
+# AI のステップの AI が、済んだ行の結果を 1 行ずつ足す途中の記録のファイル（#7188）
+KEPT = "rows.jsonl"
 # 記録の保存先（`ndf run` の記録の保存先の下）・回の ID の頭・結果の metrics のキー
 FOLDER, PREFIX, KEY = "verify", "verify-", "verify"
 _ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
 _ctx: dict[str, Any] = {}
+
+
+class StepFailed(Failed):
+    """AI のステップの失敗。`answers` は失敗するまでに済んだ行の回答、`late` は期限を超えたか（#7188）。使用量は足し終えているので持たない。"""
+
+    def __init__(self, failed: Failed, answers: Sequence[Mapping[str, Any]]) -> None:
+        super().__init__(failed.reason)
+        self.answers, self.late = answers, isinstance(failed, TimedOut)
 
 
 class Outside(Protocol):
@@ -207,7 +224,8 @@ def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> dic
         steps = _ctx["outside"].plan(environment, about, rows)
     except Failed as exc:
         return {"steps": [], "reason": f"手順に入らなかった（手順の AI が失敗した: {exc.reason}）"}
-    return {"steps": settle_plan(steps, [str(r["text"]) for r in rows]), "reason": None}
+    alone = {str(r["text"]) for r in rows if r.get(verify_plan.ALONE)}
+    return {"steps": settle_plan(steps, [str(r["text"]) for r in rows], alone), "reason": None}
 
 
 def _bare(text: str) -> str:
@@ -235,15 +253,18 @@ def match_row(said: str, texts: Sequence[str]) -> Optional[str]:
     return next((t for t in texts if _same_row(said, t)), None)
 
 
-def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str]) -> list[dict[str, Any]]:
+def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str], alone: Collection[str] = ()) -> list[dict[str, Any]]:
     """AI の手順を直す: 知らない種類のステップ・待つものの無い待つステップを外し、AI のステップの行を確かめの Issue の行（`match_row`）
-    だけにする。どの AI のステップにも入らなかった行は捨てず、行ごとに 1 つの AI のステップを末尾に足す。"""
+    だけにする。前の回で時間切れになった行 `alone` は、ほかの行と一緒のステップから外す（#7188）。どの AI のステップにも入らなかった行は捨てず、
+    行ごとに 1 つの AI のステップを末尾に足す。"""
     out: list[dict[str, Any]] = []
     for step in steps:
         if step["kind"] == verify_steps.WAIT and ("seconds" in step or "until" in step):
             out.append({k: step[k] for k in ("kind", "seconds", "until", "cap") if k in step})
         elif step["kind"] == verify_steps.AI:
             kept = list(dict.fromkeys(t for t in (match_row(str(r), texts) for r in step["rows"]) if t is not None))
+            if len(kept) > 1:
+                kept = [t for t in kept if t not in alone]
             if kept:
                 out.append({"kind": verify_steps.AI, "do": str(step["do"]), "rows": kept})
     planned = {t for step in out if step["kind"] == verify_steps.AI for t in step["rows"]}
@@ -253,11 +274,14 @@ def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str]) -> lis
 
 @durable.step
 def verify_ask(environment: str, index: int, step: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """AI のステップを 1 つ流し、行ごとの回答を返す。AI が失敗したら、ステップの行を確かめられなかったとする。"""
+    """AI のステップを 1 つ流し、行ごとの回答を返す。AI が失敗したら、済んだ行の回答は残し（#7188）、ほかの行を確かめられなかったとする。"""
     try:
         return _ctx["outside"].step(environment, _environment_about(environment), step)
     except Failed as exc:
-        return [verify_results.unverified_answer(t, f"AI のステップ {index + 1} が失敗した: {exc.reason}") for t in step["rows"]]
+        done = {str(a["row"]): dict(a) for a in exc.answers} if isinstance(exc, StepFailed) else {}
+        late = {verify_results.TIMED_OUT: True} if isinstance(exc, StepFailed) and exc.late else {}
+        reason = f"AI のステップ {index + 1} が失敗した: {exc.reason}"
+        return [done[t] if t in done else {**verify_results.unverified_answer(t, reason), **late} for t in step["rows"]]
 
 
 @durable.step
@@ -298,6 +322,27 @@ def verify_close(number: int, written: Sequence[Mapping[str, Any]]) -> None:
     issues.close(number, "確かめる行が全部終わった（ndf verify）")
 
 
+def _kept_answer(line: str) -> Optional[dict[str, Any]]:
+    """途中の記録の 1 行の回答。決まった形でなければ None。"""
+    try:
+        answer = json.loads(line)
+    except ValueError:  # noqa: NDF401 外部コマンド: AI が書きかけで止まった行。残りの行の回答は使う
+        return None
+    return None if contracts.schema_errors({"rows": [answer]}, STEP_SCHEMA) else answer
+
+
+def kept_answers(path: Path, texts: Sequence[str]) -> list[dict[str, Any]]:
+    """途中の記録 `path` から、ステップの行 `texts` の済んだ回答。決まった形でない行（書きかけで止まった最後の行など）と、知らない行は読まない。
+    同じ行が 2 度あれば後のものを採る。"""
+    found: dict[str, dict[str, Any]] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []:
+        answer = _kept_answer(line)
+        text = None if answer is None else match_row(str(answer["row"]), texts)
+        if answer is not None and text is not None:
+            found[text] = {**answer, "row": text}
+    return list(found.values())
+
+
 class RealOutside:
     """`ndf verify` の本物の外の口。"""
 
@@ -312,15 +357,26 @@ class RealOutside:
         return self._environments.get(name)
 
     def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        shown = "\n".join(f"- {ROW_ID.format(i)}: {r['text']}" for i, r in enumerate(rows, 1))
-        prompt = contracts.load_text(PLAN_PROMPT).format(environment=environment, about=dict(about), rows=shown)
+        shown = "\n".join(
+            f"- {ROW_ID.format(i)}: {r['text']}{ALONE_NOTE if r.get(verify_plan.ALONE) else ''}" for i, r in enumerate(rows, 1)
+        )
+        prompt = contracts.load_text(PLAN_PROMPT).format(
+            environment=environment, about=dict(about), rows=shown, seconds=f"{ai_seconds():g}"
+        )
         answer = self._ask(prompt, PLAN_SCHEMA, "Read,Grep,Glob")
         return list(answer["steps"])
 
     def step(self, environment: str, about: Mapping[str, Any], step: Mapping[str, Any]) -> list[dict[str, Any]]:
         shown = "\n".join(f"- {t}" for t in step["rows"])
-        prompt = contracts.load_text(STEP_PROMPT).format(environment=environment, about=dict(about), do=step["do"], rows=shown)
-        answer = self._ask(prompt, STEP_SCHEMA, TOOLS)
+        folder = verify_folder(self.main)
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="step-", dir=folder) as scratch:  # AI が書ける、作業場所の中に置く
+            kept = Path(scratch) / KEPT
+            given = {"environment": environment, "about": dict(about), "do": step["do"], "rows": shown, "kept": kept}
+            try:
+                answer = self._ask(contracts.load_text(STEP_PROMPT).format(**given), STEP_SCHEMA, TOOLS)
+            except Failed as failed:
+                raise StepFailed(failed, kept_answers(kept, step["rows"])) from failed
         return list(answer["rows"])
 
     def _ask(self, prompt: str, schema: str, tools: str) -> dict[str, Any]:

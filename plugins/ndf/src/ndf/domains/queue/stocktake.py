@@ -30,8 +30,8 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings
-from ndf.domains.queue import events, history, planned_pulls, referee, stocktake_pulls
-from ndf.domains.queue.stocktake_asks import AFTER, WONT_DO
+from ndf.domains.queue import events, history, planned_pulls, referee, stocktake_pulls, verify_plan
+from ndf.domains.queue.stocktake_asks import AFTER, OTHER, WONT_DO
 from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
@@ -102,6 +102,9 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
     if busy is not None:  # ほかが棚卸しを進めていた。止まりにせず、知らせず、外れるのを待つ（#6648）
         entry[STOCKTAKE_RUN] = {**entry[STOCKTAKE_RUN], "state": BUSY, "why": busy["reason"], SAME: busy[SAME]}
         return
+    # 残りが確かめる予定のある check: の行だけの Issue は、待てば確かめ直すので、「漏れた」という調べのリクエストにしない（#7188）
+    awaiting = verify_plan.awaiting_checks(entry)
+    got = {**got, "pending": [p for p in got["pending"] if p["action"] != OTHER or p["issue"] not in awaiting]}
     entry[STOCKTAKE_RUN] = None
     entry[STOCKTAKE_LAST] = {
         "at": now.isoformat(timespec="seconds"),

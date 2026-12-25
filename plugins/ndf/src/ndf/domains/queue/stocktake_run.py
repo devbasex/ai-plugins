@@ -42,7 +42,7 @@ from ndf.domains.backlog import cli as backlog_cli
 from ndf.domains.backlog import depth, state, sub_scope
 from ndf.domains.backlog.cli_input import ndf_settings
 from ndf.domains.backlog.model import DIFF, OVERHAUL, REVIEW
-from ndf.domains.queue import events, open_pulls, release_run, stocktake_operations, stocktake_pulls, take_ready
+from ndf.domains.queue import events, open_pulls, release_run, stocktake_operations, stocktake_pulls, take_ready, verify_plan
 from ndf.domains.queue.shape import STOCKTAKE_LAST
 from ndf.domains.run import lock, operation, pulse, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
@@ -288,9 +288,16 @@ def scope_line(scope: Optional[str]) -> str:
     return f"`{scope}` の付いた Issue のうち、{held}。このリポジトリはサブリポジトリである"
 
 
-def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = (), scope: Optional[str] = None) -> Ask:
+def ai_ask(
+    main: Path,
+    account: Optional[str],
+    ranks: Sequence[int] = (),
+    scope: Optional[str] = None,
+    checks: Sequence[Mapping[str, Any]] = (),
+) -> Ask:
     """深さ 1 つを AI に流させる口。差分の棚卸しの秒は `queue.stocktake-run`、見直し・大整理は `ndf issues depth-limits` の秒。
-    `ranks` は差分の棚卸しで順位を付けさせる、課題発見が起票した番号（#6576）、`scope` はサブリポジトリの棚卸しが見てよい範囲（#7103）。"""
+    `ranks` は差分の棚卸しで順位を付けさせる、課題発見が起票した番号（#6576）、`scope` はサブリポジトリの棚卸しが見てよい範囲（#7103）、
+    `checks` は残る `check:` の行を確かめる予定（`verify_plan.check_waits`。#7188）。"""
     skill = skill_files.root() / "backlog-refinement" / "SKILL.md"
 
     def ask(name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
@@ -304,6 +311,7 @@ def ai_ask(main: Path, account: Optional[str], ranks: Sequence[int] = (), scope:
             approved=shown,
             ranks=ranked or "なし",
             scope=scope_line(scope),
+            checks=json.dumps(list(checks), ensure_ascii=False) if checks else "なし",
             operation=operation.prompt_rules(OPERATION_RULES),
         )
         answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, Launch(account, TOOLS, (main, skill.parent.parent)))
@@ -383,6 +391,7 @@ def main(main_dir: Path, entry: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     inputs = read_inputs(main_dir)
     ranks = [int(n) for n in inputs[RANKS]] if RANKS in inputs else []
     scope = sub_scope.stocktake_scope(main_dir, os.environ)
-    ask, pulls = ai_ask(main_dir, inputs[ACCOUNT], ranks, scope), pulls_of(main_dir, inputs[ACCOUNT], entry)
+    checks = [] if entry is None else verify_plan.check_waits(entry)
+    ask, pulls = ai_ask(main_dir, inputs[ACCOUNT], ranks, scope, checks), pulls_of(main_dir, inputs[ACCOUNT], entry)
     label = label_of(main_dir, scope) if operation.HANDS_OVER else None
     return stocktake(main_dir, ask, due_of(main_dir), lock.hold_stocktake, After(assign_of(main_dir), pulls, label))

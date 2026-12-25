@@ -2,6 +2,6 @@
   "summary": "ndf verify で確かめられなかった・通らなかった check: の行を、ndf supervisor が新しい確かめの Issue へ集め直すまでの秒（#6386）。同じ行へ AI を繰り返し使わないため",
   "seconds": 86400,
   "read_by": [
-    "ndf.domains.queue.verify_cycle"
+    "ndf.domains.queue.verify_plan"
   ]
 }

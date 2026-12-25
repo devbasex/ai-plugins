@@ -8,7 +8,9 @@ docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と待機
   理由の無い「検証困難」は「確かめられる」に戻す。仕分けは行の文のハッシュ値ごとに使い回し、新しい行と文が変わった行だけを AI に渡す。
   「手段が足りない」の仕分けだけは、その環境の設定の値のハッシュ値を添えて残し、値が変わったら（無かった環境ができたときを含む）仕分け直す（#6619）
 - まとめる: 「確かめられる」行を環境ごとに 1 つの確かめの Issue にまとめる
-- 起票する: 環境ごとの確かめの Issue（ラベル `ndf: verify`）の本文に、環境の名前と確かめる行（元の Issue の番号と行の文）を書き、`ndf verify` が読む
+- 起票する: 環境ごとの確かめの Issue（ラベル `ndf: verify`）の本文に、環境の名前と確かめる行（元の Issue の番号と行の文）を書き、`ndf verify` が読む。
+  前の回の AI のステップが時間切れになった行にはマーカー（`ALONE_MARK`）を付け、`ndf verify` がほかの行と組ませずに流す（#7188）
+- 集め直しを待つ: 確かめられなかった・通らなかった行を次に集める時刻（`regather_at`）と、レフェリー・棚卸しの材料にする残りの行を確かめる予定（`check_waits`。#7188）
 - 手段を待つ: 環境の設定の `needs_env`（届く手段に要る環境変数の名前）が 1 つでも渡っていない環境の行は、仕分けも起票もせずに待たせ、
   渡った後の周で流す（`missing_env`。値は読まず、名前の有無だけを見る。#6665）
 - 選ぶ: 確かめの Issue は待機中のキューに入り、ほかの Issue と同じくキューの順に流れる（別枠と下限は持たない。#6624）。
@@ -21,10 +23,12 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, Optional
 
-from ndf import identity
-from ndf.core import settings
+from ndf.contracts import limits
+from ndf.core import issue_body, settings
+from ndf.domains.queue.shape import VERIFY, WAITS
 from ndf.domains.run import remeasure
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, ENVIRONMENTS_KEY, section_text
 
@@ -34,9 +38,15 @@ ENABLED_KEY = "verify.enabled"
 VERIFIABLE, WORK, LACKING, PEOPLE, DUPLICATE, DIFFICULT = "verifiable", "work", "lacking", "people", "duplicated", "difficult"
 SORTS = (VERIFIABLE, WORK, LACKING, PEOPLE, DUPLICATE, DIFFICULT)
 # 確かめの Issue の目印のラベル（`ndf run` は流さず、`ndf verify` だけが拾う）と、本文の見出し
-VERIFY_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: verify"
+VERIFY_LABEL = issue_body.VERIFY_LABEL
 ENVIRONMENT_HEADING, ROWS_HEADING = "## 環境", "## 確かめる行"
-_ROW = re.compile(r"^\s*-\s+#(\d+):\s+(.*\S)\s*$")
+# 確かめる行の番号の後ろに付ける、ほかの行と組ませずに流すマーカーと、その行の項目の名前（#7188）
+ALONE_MARK, ALONE = "（単独のステップ）", "alone"
+_ROW = re.compile(rf"^\s*-\s+#(\d+)({ALONE_MARK})?:\s+(.*\S)\s*$")
+# 単独のステップでも時間切れになったと見る、時間切れの回数（1 回目の後は単独で流す。#7188）
+LATE_TWICE = 2
+# 確かめられなかった・通らなかった行を集め直すまでの秒の方針
+RETRY = "verify.retry"
 
 
 def configured(found: settings.Settings) -> tuple[bool, dict[str, Any]]:
@@ -78,6 +88,80 @@ def checkable_rows(waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             if c["kind"] == CHECK and not c["met"]
         ]
     return out
+
+
+def new_verify() -> dict[str, Any]:
+    """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
+    直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、`late` は行のキー → AI のステップが時間切れになった回数（#7188）、
+    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
+    `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）。"""
+    return {
+        "enabled": False,
+        "envs": {},
+        "missing_env": {},
+        "runs": [],
+        "sorts": {},
+        "tried": {},
+        "late": {},
+        "watch": [],
+        "watch_at": None,
+        "usage_at": None,
+    }
+
+
+def verify_of(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """計画のリポジトリの `verify`。前の形の計画の途中の周と、まだ読んでいないリポジトリには項目が無いので、初めの値を補う。"""
+    found = entry.get(VERIFY)
+    if found is None:
+        return new_verify()
+    return {k: v for k, v in {**new_verify(), **found}.items() if k != "slots"}  # 前の形の計画の `slots`（#6624 でやめた）は捨てる
+
+
+def regather_at(tried_at: str) -> datetime:
+    """`tried_at` に確かめられなかった・通らなかった行を、次に集めてよい時刻。"""
+    return datetime.fromisoformat(tried_at) + timedelta(seconds=limits.seconds(RETRY))
+
+
+def check_waits(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """計画のリポジトリ `entry` の条件待ちに残る `check:` の行のうち、確かめる予定のあるもの（`issue`・`text`）。確かめの Issue に入っている行は
+    その番号 `filed_in`、集め直しを待つ行は次に集める時刻 `regather_at` を持つ（当たらない方は None）。`timeouts` は AI のステップが
+    時間切れになった回数（#7188）。
+
+    確かめを流さない設定の間・手段が足りない行・手段の環境変数が無い環境の行は集め直されないので、入れない。"""
+    got = verify_of(entry)
+    if not got["enabled"]:
+        return []
+    taken = {line_key(r): run["issue"] for run in got["runs"] for r in run["rows"]}
+    out = []
+    for row in checkable_rows(entry[WAITS]):
+        key = line_key(row)
+        found = {"issue": row["issue"], "text": row["text"], "filed_in": taken.get(key), "regather_at": None}
+        found["timeouts"] = got["late"][key] if key in got["late"] else 0
+        if key not in taken:
+            stays = key in got["sorts"] and got["sorts"][key]["sort"] != VERIFIABLE
+            if key not in got["tried"] or stays or row["environment"] in got["missing_env"]:
+                continue
+            found["regather_at"] = regather_at(got["tried"][key]).isoformat()
+        out.append(found)
+    return out
+
+
+def awaiting_checks(entry: Mapping[str, Any]) -> set[int]:
+    """残る着手の条件が、確かめる予定のある `check:` の行（`check_waits`）だけの Issue。待てば済むので、調べを頼まない。2 回時間切れになった行
+    （2 回目は単独のステップ）は、待っても同じ所で終わるので含めない（#7188）。"""
+    placed = {(r["issue"], r["text"]) for r in check_waits(entry) if r["timeouts"] < LATE_TWICE}
+    left = {w["issue"]: [(w["issue"], c["text"]) for c in w["awaiting"] if not c["met"]] for w in entry[WAITS]}
+    return {number for number, rows in left.items() if rows and placed.issuperset(rows)}
+
+
+def regather_text(rows: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """Issue 1 件の `check_waits` の行 `rows` から、集め直しを待つ行の数と、次に集める時刻（早い順）の文。待つ行が無ければ None。"""
+    times = sorted(r["regather_at"] for r in rows if r["regather_at"] is not None)
+    if not times:
+        return None
+    return (
+        f"確かめられなかった・通らなかった check: の {len(times)} 行は、{'・'.join(dict.fromkeys(times))} から次の確かめの Issue へ集め直す"
+    )
 
 
 def environment_key(environments: Mapping[str, Any], name: str) -> str:
@@ -159,8 +243,8 @@ def open_issue(row: Mapping[str, Any]) -> bool:
 
 
 def verify_issue_text(environment: str, rows: Sequence[Mapping[str, Any]]) -> str:
-    """確かめの Issue の本文: 環境の名前と、確かめる行（元の Issue の番号と行の文）。"""
-    lines = "\n".join(f"- #{r['issue']}: {r['text']}" for r in rows)
+    """確かめの Issue の本文: 環境の名前と、確かめる行（元の Issue の番号と行の文）。ほかの行と組ませない行（`alone`）にはマーカーを付ける。"""
+    lines = "\n".join(f"- #{r['issue']}{ALONE_MARK if r.get(ALONE) else ''}: {r['text']}" for r in rows)
     return (
         "ndf supervisor が環境ごとにまとめた、マージ後の確かめ（ndf verify が流す）。結果は元の Issue の `## 確かめの結果` に書く。\n\n"
         f"{ENVIRONMENT_HEADING}\n\n{environment}\n\n{ROWS_HEADING}\n\n{lines}\n"
@@ -168,8 +252,9 @@ def verify_issue_text(environment: str, rows: Sequence[Mapping[str, Any]]) -> st
 
 
 def verify_issue_rows(body: str) -> tuple[str, list[dict[str, Any]]]:
-    """確かめの Issue の本文から、環境の名前と確かめる行（`issue`・`text`）。読めなければ環境は空。"""
+    """確かめの Issue の本文から、環境の名前と確かめる行（`issue`・`text`。マーカーのある行は `alone` も）。読めなければ環境は空。"""
     environment, listed = section_text(body, ENVIRONMENT_HEADING), section_text(body, ROWS_HEADING)
     lines = [] if listed is None else listed.splitlines()
-    rows = [{"issue": int(found[1]), "text": found[2]} for line in lines if (found := _ROW.match(line)) is not None]
+    found_rows = [found for line in lines if (found := _ROW.match(line)) is not None]
+    rows = [{"issue": int(f[1]), "text": f[3], **({ALONE: True} if f[2] else {})} for f in found_rows]
     return ("" if environment is None else environment.strip()), rows

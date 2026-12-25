@@ -8,6 +8,7 @@
 - 人が `ndf ask` で承認した Issue の番号（`ndf issues rank` の `--approved` に渡す。空なら無い）: {approved}
 - 課題発見（`ndf discover`）が起票した Issue の番号（差分に無くても、ほかの Issue と同じ基準で順位を付ける。なしなら無い）: {ranks}
 - 見てよい Issue: {scope}
+- 残る `check:` の行を確かめる予定（JSON。`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数。なしなら無い）: {checks}
 
 決まり:
 
@@ -15,6 +16,8 @@
 - 見てよい Issue の外の Issue は、直さず・閉じず・順位を付けず・`pending` に載せない。範囲へ入れる（範囲のラベルかマイルストーンを付ける）こともしない
 - 見てよい Issue の外を見る引数（`--all-assignees`）を使わない。担当者も付けない（`ndf supervisor --take-ready` を実行しない）。担当者のいない実行できる Issue は、この会話が終わった後に `ndf supervisor` が本人に付ける
 - 開いている PR の扱いは決めない（`ndf supervisor --pulls`・`--settle-pulls` を実行しない）。対応する Issue の無い PR は、この会話が終わった後に `ndf supervisor` が別の会話で決める
+- 上の「確かめる予定」にある `check:` の行は、`ndf supervisor` が確かめるか、`regather_at` の時刻から集め直す。どの確かめにも載っていない・漏れたと読まず、それを理由に `pending` に載せない。`timeouts` が 2 以上の行は単独のステップでも時間切れになったので、行を場面ごとに分けるかの調べを「そのほか」で載せてよい
+- ラベル `ndf: verify` の Issue（確かめの Issue）の本文を書き換えず、行も足さない。`ndf verify` は「確かめる行」のセクションだけを読み、そのセクションは `ndf supervisor` が書く
 - 反映の種類がやらない・前倒し・後ろ倒しのどれにも決まらないものは「そのほか」にする。そのほかは人の承認にならず、レフェリーへの調べのリクエストになる。`reason` に、何を調べてほしいかを書く
 - `reason` と `summary` は、設定の言語（Claude Code の設定の `language`。無ければ Issue と同じ言語）で書く
 - 見直し・大整理を起動するかの判定（`ndf issues due`）は `ndf supervisor` が行った。この会話で `ndf issues due` をもう一度実行したり、ほかの深さを流したりしない
