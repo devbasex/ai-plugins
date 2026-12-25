@@ -1,6 +1,6 @@
 ---
 name: theme
-description: "Discuss an open-ended theme or vision one question per turn, keeping decisions with reasons and one next question in theme.md. Use when the user wants to think through a vision, direction or rethink that has no fixed end（テーマの相談・構想を考える・方向の見直し・theme.md の続き）."
+description: "Discuss an open-ended theme or vision, keeping decisions with reasons and one next question in theme.md. Use when the user wants to think through a vision, direction or rethink that has no fixed end（テーマの相談・構想を考える・方向の見直し・theme.md の続き）."
 allowed-tools:
   - Bash(sh *restraint.sh*)
   - Bash(ndf records theme *)
@@ -61,7 +61,7 @@ allowed-tools:
 !`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" theme one-question # コマンドのまま見えるときは、同じ Skill の restraints.md の one-question を読む`
 - 選択肢は theme.md と会話から立つ案にし、推奨があれば 1 番目に置く。決まった回答の無い質問でも、案を 2 つ以上置く（自由な回答は「その他」で受ける）
 - 問う前に、判断の材料（分かっていること・案ごとに変わること）を本文に短く書く（`decision-request` の「示すもの」）
-- この Skill の質問は、利用者のテーマの中身を聞くものである。AI が代わりに決めると「人が決めたこと」にならないので、`development-workflow` の `references/asking.md` の「AI が自分で決める」に当たらず、区分を付けずに問う
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" theme ask-not-decide # コマンドのまま見えるときは、同じ Skill の restraints.md の ask-not-decide を読む`
 
 ### 3. 回答を書き分ける
 

@@ -170,13 +170,13 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 | 守り方 | 選ぶ条件 | 実装 |
 | --- | --- | --- |
 | 明示指示専用 | 質問のどれかが「はい」で、**利用者が `/ndf:<name>` で明示起動する運用が定着している**（自然文でのリクエストがほぼない） | `disable-model-invocation: true` + `description` に明示指示専用と明記（Codex の `openai.yaml` はビルドで自動生成） |
-| 自動発動 + 実行前確認 | 質問のどれかが「はい」で、**日常的に自然文でリクエストされる**。明示指示専用にすると Skill が使われず、エージェントが独自手順で同じ操作を実行してしまう | 暗黙起動を許し、その手順の**直前に対象の一覧提示と利用者の同意**を必須手順として `SKILL.md` 本文へ固定し、同意の質問の区分を書く。`description` にも確認を取る旨を書く |
+| 自動発動 + 実行前確認 | 質問のどれかが「はい」で、**日常的に自然文でリクエストされる**。明示指示専用にすると Skill が使われず、エージェントが独自手順で同じ操作を実行してしまう | 暗黙起動を許し、その手順の**直前に対象の一覧提示と利用者の同意**を必須手順として `SKILL.md` 本文へ固定し、同意の質問の区分を書く。`description` には書かない（下の「ミッションのセッションで出さない縛り」） |
 | 自動発動 + 事後の報告 | **3 つとも「いいえ」** | 実行前確認を置かない。**止まる条件（git やサービスの拒否）だけを本文へ書き、消した対象と戻し方を完了報告の必須項目にする** |
 
 前 2 つの選び分けの材料は
 棚卸ジャーナル（NDF のリポジトリの `docs/archive/ndf-skill-inventory/01-ledger-and-criteria.md`）の実測起動数と、そのうち明示起動が占める割合である。
 明示起動がほぼ全数なら前者、自然文のリクエストが多い、あるいは Skill を使わず独自手順で実行された形跡があるなら後者を選ぶ。
-**実行前確認を置く Skill では、安全性の担保を frontmatter ではなく本文の手順と `description` に置く**（Codex と Kiro は `disable-model-invocation` を解釈せず、Claude Code でもそれは発動制御であって実行前確認ではない）。提示するのは**何を消すか / 何を外部へ書き込むか**の一覧で、対象を示さない「実行してよいですか」は同意になっていない。
+**実行前確認を置く Skill では、安全性の担保を frontmatter ではなく本文の手順に置く**（Codex と Kiro は `disable-model-invocation` を解釈せず、Claude Code でもそれは発動制御であって実行前確認ではない）。提示するのは**何を消すか / 何を外部へ書き込むか**の一覧で、対象を示さない「実行してよいですか」は同意になっていない。
 
 現時点の適用:
 
@@ -200,6 +200,8 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 ```text
 !`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" <Skill 名> <名前> # コマンドのまま見えるときは、同じ Skill の restraints.md の <名前> を読む`
 ```
+
+**縛りは `description` と `when_to_use` に書かない。** 頭書きは出し分けられず、ミッションのセッションでも AI に渡る。`disable-model-invocation: true` の Skill だけは、Claude Code が頭書きを AI に渡さないので、明示指示専用である旨を `description` に残す。
 
 承認ゲートの回答と、共通原則の C3〜C5 の文は、ここへ移さず、`mission` の後ろにも残す。
 箇条書きや表の途中に置く縛りには、必ず `mission` の文を書く。無いと既定の 1 文（ここの決まりは無い）が出て、隣に残る決まりまで打ち消して読める。
