@@ -81,3 +81,11 @@ def test_続けて流した記録は累計になる() -> None:
         "cache_read_input_tokens": 7,
         spend.UNREAD: 1,
     }
+
+
+def test_応答の回数は結果の_num_turns_を読み_会話を続けた呼び出しでも引かない() -> None:
+    reply = claude.parse_reply('{"result": "{}", "num_turns": 7, "total_cost_usd": 2.0, "modelUsage": {}, "usage": {"input_tokens": 9}}')
+    first = spend.of_reply(reply, metered=False)
+
+    assert (first + first).turns == 14
+    assert spend.since(first, spend.session_total(reply)).turns == 7  # num_turns は起動 1 回分で、累計ではない

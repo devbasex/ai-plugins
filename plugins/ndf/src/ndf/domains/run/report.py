@@ -14,6 +14,8 @@ JSON のファイルに記録していた前の形の記録（`<保存先>/<番�
 群ごとの集計（#6567）は、A/B テストの群（記録の `arm`）で Issue を分け、見当違いの数（レビューの `critical`・`major` の指摘と直した回数）・
 直す回数の上限で止まった割合・費用の中央値・着手からマージまでの中央値・`fresh` に戻した呼び出しの割合を出す（`ab_decide.arm_summary`）。
 群を割り当てていない Issue は数えない。
+工程ごとの使用量（#7196）は、工程の記録（`times`）の `step_spent` と `ai_calls` から、工程別（`by_step`）と、工程を行った NDF のバージョン別（`by_version_step`）に出す。
+呼び出しと応答の回数は、記録した工程の分だけを数え、どの回も記録していなければ None（0 と見せない）。
 フィーチャートグルごとの集計（#6709）は、工程の記録（`times` の `features`）に残したフラグの値で Issue を On と Off に分け、
 時間・費用の中央値と手戻り率・見当違いの数を出す。フラグを引く工程まで進んでいない Issue と、途中で値の変わった Issue は数えない。
 PR を出してからマージまでの時間（#6824）は、最初に通った PR の工程（`pr`）の終わりから、着手からマージまでと同じ終わりまで。PR の工程の無い定義なら None。
@@ -110,6 +112,67 @@ def features_used(times: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any
     return out
 
 
+def _usage_sum(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """AI を呼んだ工程の記録（`times` の要素）の、行った回数・呼び出しと応答の回数・換算の額・トークンの量の合計。"""
+    calls = [c for t in runs for c in (t[flow.AI_CALLS] if flow.AI_CALLS in t else [])]
+    turns = [c[spend.TURNS] for c in calls if c[spend.TURNS] is not None]
+    spent = [t[flow.STEP_SPENT] for t in runs]
+    return {
+        "runs": len(runs),
+        "calls": len(calls) if calls else None,
+        "turns": sum(turns) if turns else None,
+        "usd": round(sum(s[spend.USD] for s in spent), 4),
+        "tokens": spend.summed(s[spend.TOKENS] for s in spent),
+    }
+
+
+def step_usage(times: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """工程の記録 `times` の、AI を呼んだ工程の使用量（#7196）。工程を行ったバージョンと工程の組ごとに、初めて行った順で並べる。"""
+    groups: dict[tuple[Optional[str], str], list[Mapping[str, Any]]] = {}
+    for t in times:
+        if flow.STEP_SPENT in t:
+            groups.setdefault((t.get("version"), t["step"]), []).append(t)
+    return [{"version": version, "step": step, **_usage_sum(g)} for (version, step), g in groups.items()]
+
+
+def _added(values: Sequence[Optional[int]]) -> Optional[int]:
+    """読めた値の和。どれも読めなければ None。"""
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
+
+
+def per_step(items: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> list[dict[str, Any]]:
+    """集計した行の工程の使用量（`step_usage`）を `keys`（`step` か、`version` と `step`）で分けた合計と、1 つの Issue に新しく読ませた量の
+    中央値（`new_read_median`）。`keys` の最後（工程）の中は、新しく読ませた量の多い順に並べる（#7196）。"""
+    groups: dict[tuple[Any, ...], dict[str, list[Mapping[str, Any]]]] = {}
+    for i in items:
+        for used in i["step_usage"]:
+            groups.setdefault(tuple(used[k] for k in keys), {}).setdefault(i["name"], []).append(used)
+    out = []
+    for key, by_issue in groups.items():
+        rows = [u for g in by_issue.values() for u in g]
+        out.append(
+            {
+                **dict(zip(keys, key, strict=True)),
+                "issues": len(by_issue),
+                "runs": sum(u["runs"] for u in rows),
+                **{k: _added([u[k] for u in rows]) for k in ("calls", "turns")},
+                "usd": round(sum(u["usd"] for u in rows), 4),
+                "tokens": spend.summed(u["tokens"] for u in rows),
+                "new_read_median": _rounded(statistics.median, [sum(map(spend.new_read, g)) for g in by_issue.values()]),
+            }
+        )
+    return sorted(out, key=lambda r: (*(str(r[k]) for k in keys[:-1]), -spend.new_read(r)))
+
+
+def _read_cell(row: Mapping[str, Any]) -> str:
+    """表の、工程ごとに新しく読ませた量の列（例: `build=213k docs=93k`）。"""
+    total: Counter[str] = Counter()
+    for used in row["step_usage"]:
+        total[used["step"]] += spend.new_read(used)
+    return " ".join(f"{step}={spend.short_count(n)}" for step, n in total.items()) or "-"
+
+
 # PR を出す工程（PR を出してからマージまでの始まり）
 PR_STEP = "pr"
 
@@ -147,6 +210,7 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
         "steps": dict(steps),
         "breakdown": breakdown(data["times"]),
         "version": last_version(data["times"]),
+        "step_usage": step_usage(data["times"]),
         "week": reached["week"],
         **{k: data[k] for k in flow.SPENT},
         "repairs": data["repairs"],
@@ -601,6 +665,7 @@ COLUMNS = (
     ("止まりから再開", lambda r: " ".join(minutes(s) for s in r["resume_seconds"]) or "-"),
     ("原因の PR", lambda r: " ".join(f"#{n}" for n in r["causes"]) or "-"),
     ("工程ごと（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["steps"].items())),
+    ("工程ごとに読ませた量", _read_cell),
     ("時間の内訳（分）", lambda r: " ".join(f"{k}={v / 60:.1f}" for k, v in r["breakdown"].items() if v)),
     ("バージョン", "version"),
     ("週", "week"),
