@@ -101,6 +101,14 @@ def open_criteria(body: str) -> list[str]:
     return [text for _, text in _open_rows(body.split("\n"))]
 
 
+def unchecked_criteria(body: str) -> list[str]:
+    """`open_criteria` のうち、同じ文の行にどこでもチェックが付いていない条件。Redmine では人の文の行を書き換えられず、
+    チェックの付いた行は NDF のまとまりの同じ章に足すためである（#7174）。"""
+    lines = body.split("\n")
+    checked = {_comparable(text) for _, text in _open_rows(lines, _CHECKED)}
+    return [text for _, text in _open_rows(lines) if _comparable(text) not in checked]
+
+
 def checked_body(body: str, done: Mapping[str, str]) -> Optional[str]:
     """本文の受け入れ条件のうち、確かめた条件 `done`（`tested_criteria`）に当たる行の先頭を `- [x]` にした本文。変える行が無ければ None。"""
     lines = body.split("\n")

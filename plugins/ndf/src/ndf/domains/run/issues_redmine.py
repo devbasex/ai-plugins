@@ -10,6 +10,7 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | 本文 | 説明（description） | 対応先。NDF の章は説明の末尾の NDF のまとまり（`core/issue_body.RedmineBodies`）に置き、人の文は書き換えない |
 | 閉じる・開き直す | 状態の遷移（`issues.redmine.statuses` の `done`・`reopen`） | 対応先。閉じるときは理由の注記を同じ更新で付ける（`## 進行` に当たる記録） |
 | ラベル `ndf: waiting`・`ndf: approve-before-merge` | NDF のまとまりの章 `MARKS` の行 | 対応先。人が付けるときは承認の求めを本文に書く（`approval_text`） |
+| ラベル `ndf: operation`（運用の Issue。#7174） | 章 `MARKS` の行 | 対応先。`## 手順` は NDF のまとまりにだけ書き、人の文の同じ章は書き換えない |
 | ラベル（範囲の `label:<名前>`） | 章 `MARKS` の行と、トラッカー・優先度の名前 | トラッカー・優先度は読み取りだけ（棚卸しと同じ） |
 | マイルストーン | 対象バージョン | 対応先（名前で照らす） |
 | ラベル `ndf: running (<マシン>)` | なし | 対応先なし。ロックの SSOT は git の ref で、ラベルは人が見る補助だけだから |
@@ -33,7 +34,7 @@ from typing import Any, Optional
 
 from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
-from ndf.domains.run import approval_text, criteria_edits, leftover, start_conditions
+from ndf.domains.run import approval_text, criteria_edits, leftover, operation, start_conditions
 from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, Waiter, fact_row, referenced_numbers
 from ndf.domains.tickets import read, write
@@ -157,6 +158,10 @@ class RedmineIssues:
         body = self.body(number)
         return start_conditions.conditions_settled(body, marks_of(body))
 
+    def is_operation(self, number: int) -> bool:
+        """運用の Issue か（マーカー `operation.LABEL`。#7174）。"""
+        return operation.LABEL in marks_of(self.body(number))
+
     def approval_required(self, number: int) -> Optional[str]:
         """承認の前にマージしないマーカーか、本文にその求めがあれば、その出どころ（マーカーか、当たった本文の文。#6359）。無ければ None。"""
         body = self.body(number)
@@ -203,6 +208,17 @@ class RedmineIssues:
     def put_in_body(self, number: int, heading: str, section: str) -> None:
         """NDF のまとまりの見出し `heading` の章を `section` に置き換える。無ければ末尾に足す。"""
         self._rewrite(number, lambda body: start_conditions.put_section(body, section, heading))
+
+    def put_steps(self, number: int, section: str) -> None:
+        """NDF のまとまりの `## 手順` の章を `section` に置き換える。無ければ足す。人の文の同じ章は書き換えない（#7174）。"""
+
+        def change(body: str) -> str:
+            human, mark, own = body.rpartition(issue_body.SECTIONS_SEPARATOR)
+            if not mark:
+                return f"{body.rstrip(chr(10))}\n\n{section}" if body.strip() else section
+            return human + mark + start_conditions.put_section(own, section, operation.HEADING)
+
+        self._rewrite(number, change)
 
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
         """何もしない。受け入れ条件は人の文（説明の NDF のまとまりの外）にあり、書き換えない。根拠は閉じるときの注記に書く（#6457）。"""

@@ -24,7 +24,7 @@ from ndf.adapters import github, github_create, publish
 from ndf.adapters.github_pulls import closing_keyword_issues, issue_link
 from ndf.core import issue_sections
 from ndf.domains.backlog import issues_gh
-from ndf.domains.run import approval_text, criteria_edits, criteria_marks, lock, start_conditions
+from ndf.domains.run import approval_text, criteria_edits, criteria_marks, lock, operation, start_conditions
 from ndf.domains.run.criteria_edits import Edit
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
@@ -206,6 +206,10 @@ class GitHubIssues:
         raw = self._raw(number)
         return start_conditions.conditions_settled(raw["body"], (label["name"] for label in raw["labels"]))
 
+    def is_operation(self, number: int) -> bool:
+        """運用の Issue か（ラベル `operation.LABEL`。#7174）。"""
+        return operation.LABEL in {label["name"] for label in self._raw(number)["labels"]}
+
     def approval_required(self, number: int) -> Optional[str]:
         """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があれば、その出どころ
         （ラベルか、当たった本文の文。#6359）。どちらも無ければ None。"""
@@ -249,6 +253,10 @@ class GitHubIssues:
         """Issue の本文の見出し `heading` の章を `section` に置き換える。無ければ末尾に足す（同じ章を積まない。#6245）。"""
         body = self.body(number)
         self.hub.rest("PATCH", self._path(number), {"body": start_conditions.put_section(body, section, heading)})
+
+    def put_steps(self, number: int, section: str) -> None:
+        """運用の Issue の `## 手順` の章を `section` に置き換える。無ければ末尾に足す（#7174）。"""
+        self.put_in_body(number, operation.HEADING, section)
 
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
         """本文の受け入れ条件のうち、確かめた条件 `done`（`criteria_marks.tested_criteria`）の行の先頭を `- [x]` にする（#6457）。"""

@@ -25,6 +25,7 @@ def _job(tmp_path: Path, **data: Any) -> flow.Job:
 def _outside(**over: Any) -> Any:
     calls = {
         "issue_closed": lambda n: False,
+        "is_operation": lambda n: False,
         "pull_merged": lambda pr: False,
         "mark_running": lambda *a: None,
         "take_charge": lambda n: None,
