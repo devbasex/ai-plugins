@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 # このファイルから 4 つ上がプラグインの根（src/ndf/domains/hooks/tables.py）
 PLUGIN_ROOT = Path(__file__).resolve().parents[4]
@@ -116,9 +116,11 @@ def event_spec(runtime: str, event: str) -> Optional[dict[str, Any]]:
     return rt["events"].get(event) if rt else None
 
 
-def off_names(value: Optional[str]) -> frozenset:
-    """`NDF_HOOK_OFF` の値から止める guard の名前。`all` は全部。"""
-    return frozenset(n.strip() for n in (value or "").split(",") if n.strip())  # noqa: NDF501 利用者の入力: 未設定は止める guard が無い
+def off_names(env: Mapping[str, str]) -> frozenset:
+    """止める guard の名前。`NDF_HOOK_OFF` の値（`all` は全部）と、ミッションのセッション（`NDF_MISSION_SESSION`）なら
+    表の `mission_off`（Claude の操作を断つ guard）。"""
+    named = frozenset(n.strip() for n in (env.get("NDF_HOOK_OFF") or "").split(",") if n.strip())  # noqa: NDF501 利用者の入力: 未設定は止める guard が無い
+    return named | frozenset(load("hooks/guards.json")["mission_off"]) if env.get("NDF_MISSION_SESSION") else named
 
 
 def is_off(name: str, off: frozenset) -> bool:

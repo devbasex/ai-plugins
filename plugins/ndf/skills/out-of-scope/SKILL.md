@@ -2,6 +2,7 @@
 name: out-of-scope
 description: "Capture a finding outside the current scope as an issue at the moment it is found. Use when a defect or improvement appears outside what this change fixes（範囲外の課題・その場で起票・対象外と判断した指摘）."
 allowed-tools:
+  - Bash(sh *restraint.sh*)
   - Bash(gh *)
   - Read
   - Grep
@@ -64,8 +65,7 @@ gh repo view --json nameWithOwner --jq .nameWithOwner   # 開発対象リポジ�
 ```
 
 開発対象リポジトリと上流リポジトリ（[references/issue-target.md](references/issue-target.md) の「上流リポジトリの名前」）から、
-同じファイルの判断表で起票先を選ぶ。上流リポジトリを 1 つに決められなければ推測せず、候補を示して利用者に聞く（候補に他の
-リポジトリが入るため、`AskUserQuestion` の `metadata.source` は `ndf-ask:redline:C5`）。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" out-of-scope upstream # コマンドのまま見えるときは、同じ Skill の restraints.md の upstream を読む`
 
 ### 4. 重複を確かめる
 
@@ -143,10 +143,7 @@ gh issue create --repo <起票先> --title "<対象>: <何が起きるか>" \
   --body-file <本文のファイル> --label <種類のラベル> [--label <名前>]...
 ```
 
-**打つ前に、起票先・題・本文・ラベルを承認資料として確かめる。** 起票先が開発対象と別のリポジトリ（他のリポジトリへの公開）なら
-利用者に示して同意（`AskUserQuestion` の `metadata.source` は `ndf-ask:redline:C5`）を取ってから打ち、同じリポジトリなら
-問わずに AI が確かめて打つ。示した後に中身を変えたら示し直す。人に問えない起動では起動指示に従うが、**別のリポジトリへの
-起票は打たず、承認資料を添えて人へ戻す**（他のリポジトリへの公開）。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" out-of-scope before-filing # コマンドのまま見えるときは、同じ Skill の restraints.md の before-filing を読む`
 
 両方にまたがる課題の順序は [references/issue-target.md](references/issue-target.md) にある。
 

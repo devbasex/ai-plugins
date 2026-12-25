@@ -1,7 +1,7 @@
 """guard の表を順に呼び、判定を 1 つにまとめ、注入を切り、出力をコントラクト表の形にする
 （docs/ndf/detail/hooks.md の「決めたことと理由」）。
 
-- 表（`contracts/hooks/guards.json`）のうち、事象と Tool が当たり、`NDF_HOOK_OFF` で止めておらず、ランタイムの
+- 表（`contracts/hooks/guards.json`）のうち、事象と Tool が当たり、`NDF_HOOK_OFF` かミッションのセッションで止めておらず、ランタイムの
   コントラクト表で外していない行を `order` の昇順に呼ぶ。`strict` の行はエントリポイントが先に呼ぶので、ここでは呼ばない
 - 締め切りの残りが余白を下回ったら、残りの guard を呼ばずに通す
 - guard の例外はその guard を `pass` にして、計測に例外の種類を書く

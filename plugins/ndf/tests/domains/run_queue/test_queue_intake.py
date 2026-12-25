@@ -169,12 +169,14 @@ def test_オーガナイザーが決めることに回答すると_回答の行�
     assert entry["queue"] == [123]
 
 
+@pytest.mark.parametrize("mission", ["", "1"], ids=["開発", "ミッションのセッション"])  # #7163
 @pytest.mark.parametrize(
     "line", [DESIGN, "decide: リリースの承認をする", "decide: 取り返しのつかない操作（本番のデータを消す）をしてよいか"]
 )
 def test_設計の承認_リリースの承認_取り返しのつかない操作は_オーガナイザーが代わりに承認できず_人へ出せる(
-    main: Path, capsys: pytest.CaptureFixture[str], organizer: None, line: str
+    main: Path, capsys: pytest.CaptureFixture[str], organizer: None, line: str, mission: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     world = World(f"本文\n\n## 着手の条件\n\n- {line}\n")
     _cycle(world, main)
     (decided,) = decisions.asked(str(main)).values()
@@ -185,7 +187,11 @@ def test_設計の承認_リリースの承認_取り返しのつかない操作
     assert "ndf ask answer" not in str(intake.triage(decided))  # 捌き方の案内にも、回答する道を出さない
 
 
-def test_フロントの会話の_AI_は_ndf_supervisor_の承認を打てない(main: Path, capsys: pytest.CaptureFixture[str], organizer: None) -> None:
+@pytest.mark.parametrize("mission", ["", "1"], ids=["開発", "ミッションのセッション"])  # #7163
+def test_フロントの会話の_AI_は_ndf_supervisor_の承認を打てない(
+    main: Path, capsys: pytest.CaptureFixture[str], organizer: None, mission: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
     assert queue_cli.main(["--approve", "release", "--head", "0123456789abcdef"]) != 0
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert got["cause"]["kind"] == "refused" and "代わりに承認しない" in got["cause"]["detail"]

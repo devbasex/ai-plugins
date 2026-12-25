@@ -105,8 +105,7 @@ allowed-tools:
 2 の決め方は [references/milestones.md](references/milestones.md)、3 の必要条件は
 [references/no-work.md](references/no-work.md)、4 の条件と書き方は
 [references/grouping.md](references/grouping.md)、5 の段階の付け方は [references/ranking.md](references/ranking.md) にある。
-**マイルストーンの順序そのものは人が決める。** 順位付けは集計値（遅延コストの合計・最大・閾値以上の件数）を示すだけで、
-順序を書き換えない。**手順 1 では読まない**
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement milestone-order # コマンドのまま見えるときは、同じ Skill の restraints.md の milestone-order を読む`
 （対象を選ぶ手順では、どの判断も起きない）。手順 2A は 4 の「修正レイヤーの決め方」だけを読む。
 
 ## 手順
@@ -122,7 +121,7 @@ allowed-tools:
 | 3 | 反映する | 依存の無いものだけ割る | あり |
 | 4 | 担当者のいない実行できる Issue を本人に付け、対応する Issue の無い開いている PR の扱いを決める | しない | あり |
 
-**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を完了報告へ載せる。設定を変えるかはブランチ運用の方針で、このリファインメントの範囲の外なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement branch-strategy # コマンドのまま見えるときは、同じ Skill の restraints.md の branch-strategy を読む`
 
 **手順 1 で対象が 0 件なら、手順 4 まで飛ばす。** 飛ばしたことを報告へ残す。
 
@@ -222,7 +221,7 @@ open の全件へ広げる（`--depth review`）。
 | **やらない** | **課題は成り立つが、抱える費用が直す費用を下回る**（[references/no-work.md](references/no-work.md)） | **`wontfix` を付け、理由と再検討条件を添えて閉じる** |
 | 重複 | 他の課題と同じもの | 手順 2B で SSOT を決める |
 | **ルートコーズ** | **修正レイヤーが現象レイヤーと違う。現れている場所では直さない**（[references/grouping.md](references/grouping.md)） | **修正レイヤーと修正方針を記録する。同じ修正レイヤーを指すものが 2 件以上なら親 issue をつくって結び付ける** |
-| **要判断** | **自動で決められない** | **人へ返す。反映しない** |
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement needs-decision # コマンドのまま見えるときは、同じ Skill の restraints.md の needs-decision を読む`
 
 **「閉じてよい」と「書き直しが要る」には実行結果を添える**（`problem-solving` の `references/negative-claims.md`）。読んだ
 だけで直っていると判断しない。
@@ -309,7 +308,7 @@ Size は、課題の最新の見積もりの記録（手順 2B で [見積もり
 | 0（容量あり） | 候補を plan に入れて手順 3 へ |
 | 0（容量なし） | 順位の表だけを反映する。境界と候補は出ないため、`next` に従って容量を渡す |
 | 6（`incomplete`。`excluded` あり） | 深さによらず返る。外れた課題（`gaps`。形が違う・段階が尺度に無い・根拠が空・UBV が実害の目安の帯の外・見積が無い）に手順 2B で段階を付けて打ち直す。記録（`rank.json`）は書くが、この `rank` の `digest` を入れた plan は `apply` が終了コード 3 で止める |
-| 2（`invalid`） | 依存の循環なら、循環する課題の依存の記述を人へ返す（どちらを先にするかは人が決める）。設定の誤り・読めない `--since-ref` は直して打ち直す |
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement cycle # コマンドのまま見えるときは、同じ Skill の restraints.md の cycle を読む`
 
 マイルストーンの無いリポジトリでは算出を飛ばす（`metrics.skipped`）。
 
@@ -386,17 +385,15 @@ ndf issues apply --plan plan.json [--run-id <id>] [--all-assignees]
 | マイルストーンの中の順位（説明の `### 順位` の表） | よい |
 | 前倒し（実害の観測があり、UBV か RR/OE が自動の閾値以上） | よい（`rank` の扱いが「自動」） |
 | **ほかの前倒しと、すべての後ろ倒し** | **AI が一括で決め、理由を記録してから行う** |
-| **マイルストーンの順序（連番と着手の順序）を変える** | **返す。集計値を材料として示すだけ** |
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement milestone-order-row # コマンドのまま見えるときは、同じ Skill の restraints.md の milestone-order-row を読む`
 | ラベルの説明に照らして重要度を付け替える | よい |
 | 前提が反転した課題の質問を立て直す | よい |
 | **やらないと判断して閉じる** | **AI が一括で決め、理由を記録してから行う** |
 | **親 issue を作る** | **AI が一括で決め、理由を記録してから行う** |
 | **子 issue を親 issue へ結び付ける（サブイシュー関係を張る / 子 issue の本文へ 1 行を足す）** | **AI が一括で決め、理由を記録してから行う** |
-| **起票の意図が現在も要るかを判断できない** | **返す** |
-| **正しい読み方が複数ある** | **返す** |
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement return-rows # コマンドのまま見えるときは、同じ Skill の restraints.md の return-rows を読む`
 
-**分かれ目は、判断の材料が本文の外にあるかどうかである。** ラベルの説明・依存の記述・実物の
-状態に照らして 1 つに決まるものは反映し、決まらないものだけを返す。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement return-line # コマンドのまま見えるときは、同じ Skill の restraints.md の return-line を読む`
 
 ### 重要度と質問の形を変えるときの基準
 
@@ -412,7 +409,7 @@ ndf issues apply --plan plan.json [--run-id <id>] [--all-assignees]
 
 **質問を立て直すのは、前提が反転したときに限る。** **立て直すのは質問の形であって、主旨では
 ない。** 何が困るかは変えない。**主旨まで変わるなら、それは別の課題である。** 元の課題を
-閉じて新しく起票する判断になるため、返す。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" backlog-refinement new-issue # コマンドのまま見えるときは、同じ Skill の restraints.md の new-issue を読む`
 
 ## 外部への書き込みの制限
 

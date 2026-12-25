@@ -1,0 +1,7 @@
+{
+  "term": "ミッションのセッション",
+  "context": "ndf-workflow",
+  "meaning": "nd-factory で、利用者が会話で頼んだことを Claude ができる範囲のすべてで行うセッション。nd-factory が環境変数 NDF_MISSION_SESSION を渡し、NDF は Claude の操作を断つ guard と Skill の行いの縛りを外す。承認ゲートの回答は人が行う",
+  "code": "mission_session",
+  "source": "plugins/ndf/contracts/domains/env.json"
+}

@@ -9,7 +9,7 @@ allowed-tools:
 
 # 公式Skill自動ローダー
 
-ユーザーの要求から必要なAnthropic公式Skillを特定し、未インストールなら**同意を得たうえで**インストール→読込して作業を進めます。利用者はインストール手順そのものを調べる必要はありませんが、**外部リポジトリの取得とホームディレクトリへの書き込みは同意なしに行いません**。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" official-skills-autoloader intro # コマンドのまま見えるときは、同じ Skill の restraints.md の intro を読む`
 
 ## 対応マッピング
 
@@ -34,14 +34,7 @@ allowed-tools:
 
 導入先のランタイムは `plugins/ndf/manifests/claude-skills.txt` のみとする。Codex / Kiro の manifest には載せない。
 
-## インストール前の同意取得（必須）
-
-この Skill は自然文のリクエストでも起動する。インストールは**外部のマーケットプレイスの登録**と
-**Claude Code のプラグインの導入**を伴い、利用者が明示的に頼んでいない操作になりうる。
-**ステップ3 を実行する前に、以下の 4 点を一覧で提示して利用者の同意を得る。同意が得られなければ
-インストールを行わず、その Skill を使わない方法で作業を続けるか、作業を中断する。** 同意は `AskUserQuestion` で質問し、
-`metadata.source` に `ndf-ask:legal`（取得する Skill のライセンスへの同意）を付ける（区分の SSOT は
-`development-workflow` の `references/asking.md`）。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" official-skills-autoloader consent # コマンドのまま見えるときは、同じ Skill の restraints.md の consent を読む`
 
 公式 Skill は、Anthropic のマーケットプレイス `anthropic-agent-skills`（GitHub の `anthropics/skills`）が
 プラグインとして配る。`docx`・`pptx`・`xlsx`・`pdf` はプラグイン `document-skills`、`claude-api` はプラグイン `claude-api`、ほかはプラグイン `example-skills` にある（取得元の `.claude-plugin/marketplace.json`、2026-11-15 に確認）。
@@ -53,27 +46,7 @@ allowed-tools:
 | 入れるプラグイン | `document-skills@anthropic-agent-skills`・`claude-api@anthropic-agent-skills`・`example-skills@anthropic-agent-skills` のどれか |
 | 導入の範囲 | `user`（既定。`~/.claude/` の下）。プロジェクトに限るなら `project` |
 
-提示例:
-
-```
-公式 Skill `pptx` が未インストールです。インストールしてよろしいですか。
-- 取得元: https://github.com/anthropics/skills （マーケットプレイス anthropic-agent-skills）
-- 入れるプラグイン: document-skills@anthropic-agent-skills
-- 導入の範囲: user
-- 対象 Skill: pptx
-```
-
-規則:
-
-- 「インストールしてよいですか」だけを尋ねるのは確認にならない。**上記 4 点を必ず示す**
-- 利用者が `/ndf:official-skills-autoloader pptx` のように対象を指定して明示起動した場合や、
-  「公式 Skill を入れて」のようにリクエスト自体がインストールを含む場合は、そのリクエストを同意とみなす。
-  それでも取得元・入れるプラグイン・導入の範囲は提示する
-- **暗黙起動（「スライドを作って」等）の場合は、提示のうえ明示的な同意を得てから実行する**
-- すでにインストール済み（ステップ2 が `INSTALLED`）ならインストールは発生しないため、
-  同意取得は不要。ステップ4 へ進む
-- ライセンスがプロプライエタリな Skill（`docx` / `pptx` / `xlsx` / `pdf`）では、
-  「注意事項 > ライセンス」の制約もあわせて提示する
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" official-skills-autoloader consent-rules # コマンドのまま見えるときは、同じ Skill の restraints.md の consent-rules を読む`
 
 ## 動作手順
 
@@ -97,8 +70,7 @@ fi
 
 ### ステップ3: 未インストールならインストール
 
-**「インストール前の同意取得（必須）」を先に実施し、同意を得てからこのコマンドを実行する。**
-同意が得られていない状態でこのブロックを実行してはならない。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" official-skills-autoloader consent-step # コマンドのまま見えるときは、同じ Skill の restraints.md の consent-step を読む`
 
 ```bash
 PLUGIN="<document-skills・claude-api・example-skills のどれか>@anthropic-agent-skills"
@@ -106,7 +78,7 @@ claude plugin marketplace add anthropics/skills
 claude plugin install "$PLUGIN"   # プロジェクトに限るなら --scope project を足す
 ```
 
-同意を得たうえで実行し、ユーザーには「公式Skill `<name>` を準備しています...」と一言伝える。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" official-skills-autoloader consent-tell # コマンドのまま見えるときは、同じ Skill の restraints.md の consent-tell を読む`
 
 ### ステップ4: SKILL.mdを読み込んで実行
 

@@ -13,31 +13,14 @@ allowed-tools:
 
 このプロジェクトのコードを commit, push し、GitHub で Pull Request を作る。既に PR があれば本文を最新の変更内容に書き直す。
 
-**制約**: デフォルトブランチ(main, masterなど)で直接コミット禁止
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" pr default-branch # コマンドのまま見えるときは、同じ Skill の restraints.md の default-branch を読む`
 
 ## 引数
 
 `/ndf:pr [--draft] [base] ["メッセージ"]`。`--draft` はドラフト PR、既知のベース名（既定ブランチ・ブランチ戦略の設定の `branches.base` /
 `qa/*` / `release/*` / `staging/*` 等）はベース、それ以外はコミットメッセージ。既定のマージ先はブランチ戦略の設定のベースブランチ（`branches.base`）で、非ドラフト。
 
-## push / PR 作成前の同意取得（必須）
-
-push と PR 作成は取り消しに追加の操作が要る書き込みである。自然文のリクエストでも起動するため、この手順で守る。
-
-**手順 3（push）と手順 4（PR 作成）の直前に、手順 1 で確かめた次の内容を提示する。**
-
-- push 先のブランチ名と、PR の宛て先ブランチ
-- コミット対象のファイル一覧と変更量（`git status --short` と `git diff --stat`）
-- 使用するコミットメッセージ
-- 既存 PR の有無（新規作成なのか、既存 PR の更新なのか）
-
-同意の扱い:
-
-- リクエストが push と PR 作成まで明示的に含む（`/ndf:pr` の明示起動、「コミットしてPRを作って」等）なら、
-  リクエストを同意とみなす。提示は行い、結果報告に含める
-- 作業の流れで暗黙に起動したとき、push 先が fork・他のリポジトリなら、提示したうえで**明示的な同意を得てから push する**
-  （`AskUserQuestion` の `metadata.source` は `ndf-ask:redline:C5`）。同意が無ければ commit までで止める
-- 暗黙に起動して push 先が開発対象と同じリポジトリなら、問わずに AI が決め、決めたことと理由を結果報告に書く
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" pr consent # コマンドのまま見えるときは、同じ Skill の restraints.md の consent を読む`
 - 宛て先ブランチが既定ブランチ以外の場合は、手順 1 の誘導を優先する
 
 ## 手順
@@ -56,10 +39,7 @@ git diff --stat HEAD                                           # 変更量
 gh pr view --json number,url,baseRefName,state                 # 既存 PR（無ければ 1 で終わる）
 ```
 
-- 今のブランチがベースブランチ（ブランチ戦略の設定の `branches.base`）か既定ブランチ: `/ndf:worktree` で worktree を用意し、
-  そこへ移ってから打ち直す（入れ子の worktree は作らない）
-- 宛て先が既定ブランチでも設定のブランチでもない検証ブランチ（`qa/*` 等）: 警告を出して
-  `ndf-policies` の [references/cherry-pick.md](../ndf-policies/references/cherry-pick.md) の手順へ誘導し、利用者が明示的に継続を指示したときだけ進める
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" pr branch # コマンドのまま見えるときは、同じ Skill の restraints.md の branch を読む`
 - ツールのパス（既定は `.serena/project.yml`・`.serena/serena_config.yml`。`.ndf/worktree.json` の `tool_paths` で足し引きする。
   `worktree` の [ndf-settings.md](../worktree/references/ndf-settings.md) の「ツールが書き換えるファイルを追跡しているリポジトリ」）は
   コミット対象から外す
@@ -82,9 +62,7 @@ ndf worker closing-check --base origin/<宛て先>   # 送るコミットに clo
 `closing-check` に足す引数は、同じ参照の「push の前の検査」の行にある。`closing-check` が止まったら、`items` の `sha` と `words` のコミットのメッセージを書き直してから（`git commit --amend` か
 `git rebase`）打ち直す。
 
-### 3. 同意の確認と push
-
-「push / PR 作成前の同意取得」に従って提示し、同意を確認してから打つ。
+!`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" pr push-consent # コマンドのまま見えるときは、同じ Skill の restraints.md の push-consent を読む`
 
 ```bash
 git push -u origin "$(git branch --show-current)"
