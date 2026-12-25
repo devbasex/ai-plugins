@@ -23,7 +23,18 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
-from ndf.domains.run import design_gate, destination, doc_checks, doc_review, leftover, material, on_github, prior, start_conditions
+from ndf.domains.run import (
+    design_gate,
+    destination,
+    doc_checks,
+    doc_review,
+    leftover,
+    material,
+    merged_outside,
+    on_github,
+    prior,
+    start_conditions,
+)
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.flow import KEPT_APPROVAL, Job, Rejected, Unapproved, Waiting, take_answer
@@ -302,12 +313,17 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     ただし承認を版上げの PR で取る設定で、マージ先が `branches.base` のIssue の PR は、指定があっても問わない（承認は版上げの PR で取る。#6434）。
     指定が効かないことは、出力と Issue に出す（`_tell_unheeded`。#6587）。
     承認を求める前に、先頭の必須のチェックが落ちていれば `Failed` で直す工程へ渡す（`_refuse_fallen`）。承認の後にマージを CI で
-    断られて直した先頭（記録の `KEPT_APPROVAL`）は、聞き直さずに承認を移す（#7024）。"""
+    断られて直した先頭（記録の `KEPT_APPROVAL`）は、聞き直さずに承認を移す（#7024）。
+    人が PR を GitHub で直接マージしていれば、待たずに次の工程へ進み、マージせずに閉じていれば止まる（`merged_outside`。#7180）。
+    却下の回答があれば、そちらを先に扱う。"""
     held = approval_asked(job)
+    needed = bool(held) or _approval_needed(job, step)
+    if merged_outside.passed_at_approval(job, step, needed):
+        return
     if not held:
         _release_draft(job)
         _tell_unheeded(job)
-    if not held and not _approval_needed(job, step):
+    if not needed:
         job.save(reask=None)
         job.skip()
         return
@@ -319,11 +335,7 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     _note_moved(job, head)
     targets, what = destination.verify_targets(job), _merge_what(job, step)
     if not held and destination.reviewed_on_github(job):
-        since = destination.moved_at(job)
-        if not job.outside.reviewed(job.data["pr"], head, since, destination.approval_bots(job)):
-            _refuse_fallen(job, head)
-            raise _waiting_on_github(job, on_github.REVIEW, what, job.data["pr"], head, since)
-        job.save(merge_approved_head=head, reask=None)
+        _await_review(job, what, head)
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
         hold_draft(job)
@@ -341,6 +353,15 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         _refuse_fallen(job, head)
         raise _merge_waiting(job, what, head, targets, held)
     _release_draft(job)
+    job.save(merge_approved_head=head, reask=None)
+
+
+def _await_review(job: Job, what: str, head: str) -> None:
+    """先頭 `head` を承認したレビューがあれば承認にし、無ければ待つ。PR の宛て先を変えた後は、変えた時刻より後の承認だけを数える（#7022）。"""
+    since = destination.moved_at(job)
+    if not job.outside.reviewed(job.data["pr"], head, since, destination.approval_bots(job)):
+        _refuse_fallen(job, head)
+        raise _waiting_on_github(job, on_github.REVIEW, what, job.data["pr"], head, since)
     job.save(merge_approved_head=head, reask=None)
 
 

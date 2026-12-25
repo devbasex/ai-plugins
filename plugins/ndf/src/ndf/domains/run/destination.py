@@ -88,6 +88,11 @@ def moved_at(job: Job) -> Optional[str]:
     return str(moves[-1]["at"]) if moves else None
 
 
+def merge_approved(data: Mapping[str, Any], head: str) -> bool:
+    """記録 `data` で、NDF が先頭 `head` の承認を得ているか。"""
+    return bool(data.get("merge_approved_head") == head)
+
+
 def _approval_to_reask(data: Mapping[str, Any], why: str) -> dict[str, Any]:
     """記録 `data` の承認（CI の失敗を直す間に残したものも）を消し、`why` を理由に聞き直させる記録の値。まだ使っていない却下の回答は残す。"""
     given = data.get("answer")

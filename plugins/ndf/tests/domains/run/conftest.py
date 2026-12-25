@@ -62,6 +62,7 @@ def _no_lock_marks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Outside, "is_operation", lambda self, number: False)
     monkeypatch.setattr(Outside, "merged_pull", lambda self, branch: None)
     monkeypatch.setattr(Outside, "pull_base", lambda self, pr: None)
+    monkeypatch.setattr(Outside, "ended_pull", lambda self, pr: None)
     monkeypatch.setattr(Outside, "ci_checks", lambda self, commit: [])
     monkeypatch.setattr(Outside, "can_merge", lambda self, pr, head, checks, repaired: False, raising=False)
     monkeypatch.setattr(Outside, "fallen_log", lambda self, head, checks: None, raising=False)

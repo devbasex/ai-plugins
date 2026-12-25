@@ -328,6 +328,11 @@ class Outside:
         pull = self._hub().pull(pr)
         return pull.base_ref if pull.merged or pull.state == "open" else None
 
+    def ended_pull(self, pr: int) -> Optional[github.Pull]:
+        """マージされたか、マージされずに閉じた PR。開いていれば None（#7180）。"""
+        pull = self._hub().pull(pr)
+        return pull if pull.merged or pull.state != "open" else None
+
     def close_pull(self, pr: int) -> None:
         """PR をマージせずに閉じる（`--restart`。#6481）。"""
         self._hub().close_pull(pr)

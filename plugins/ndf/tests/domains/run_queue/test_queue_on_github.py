@@ -1,14 +1,16 @@
 """`ndf supervisor` は、GitHub の上の承認かマージを待つ `ndf run` を、済んだら人の回答なしで続きから流す（#6011）。
-会話で回答を受ける承認待ちは、外でマージか閉じられたら、人の承認とは記録せずに外す（#6390）。"""
+会話で回答を受ける承認待ちは、外でマージか閉じられたら、人の承認とは記録せずに外す（#6390）。マージされていれば続きを流す（#7180）。"""
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from ndf.domains.queue import observe, settle, shape
+from ndf.domains.queue import observe, plan, settle, shape, status
 from ndf.domains.queue import world as world_mod
+from ndf.domains.queue.scope import ALL
 from ndf.domains.run import on_github
 
 from .test_queue_plan import MAIN, MATERIAL, Fake, answer
@@ -49,9 +51,9 @@ PULL = MATERIAL["pulls"][0]
 class Ended(Fake):
     """外でマージされたか閉じられた PR（URL と人へ見せる文）を返す偽物（#6390）。"""
 
-    ended_pulls: dict[str, str] = {}
+    ended_pulls: dict[str, on_github.Ended] = {}
 
-    def pull_ended(self, main: str, url: str) -> str | None:
+    def pull_ended(self, main: str, url: str) -> on_github.Ended | None:
         return self.ended_pulls.get(url)
 
 
@@ -65,22 +67,48 @@ def _asking() -> tuple[Ended, dict[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    ("ended", "closed", "said"),
+    ("ended", "closed", "said", "resumed"),
     [
-        ({PULL: f"PR {PULL} が外でマージされた"}, set(), f"PR {PULL} が外でマージされた"),
-        ({PULL: f"PR {PULL} がマージされずに閉じられた"}, set(), f"PR {PULL} がマージされずに閉じられた"),
-        ({}, {1}, "Issue #1 が閉じた"),
+        ({PULL: on_github.Ended(True, "外でマージされた")}, set(), "外でマージされた", [1]),
+        ({PULL: on_github.Ended(True, "外でマージされた")}, {1}, "外でマージされた", [1]),  # マージで Issue も閉じた（#7180）
+        ({PULL: on_github.Ended(False, "マージされずに閉じられた")}, set(), "マージされずに閉じられた", []),
+        ({}, {1}, "Issue #1 が閉じた", []),
     ],
 )
-def test_会話で回答を受ける承認待ちは_外でマージか閉じられたら次の見回りで外れ_人の承認とは記録しない(
-    ended: dict[str, str], closed: set[int], said: str
+def test_会話で回答を受ける承認待ちは_外でマージか閉じられたら次の見回りで外れ_人の承認とは記録せず_マージされたものだけ続きを流す(
+    ended: dict[str, on_github.Ended], closed: set[int], said: str, resumed: list[int]
 ) -> None:
     world, entry = _asking()
     world.ended_pulls, world.closed = ended, closed
     happened = observe.observe_repo(world, MAIN, entry, None)  # type: ignore[arg-type]
     assert happened == [f"#1 の承認待ちを外した（{said}。人の承認ではない）"]
-    assert (entry["approvals"], entry["answers"], entry["running"], entry["again"]) == ([], [], [], [])
-    assert not [c for c in world.calls if c[0] in ("answer", "launch")]  # 承認の回答も続きの起動もしない
+    assert (entry["approvals"], entry["answers"], entry["running"], entry["again"]) == ([], [], resumed, resumed)
+    assert not [c for c in world.calls if c[0] == "answer"]  # 承認の回答とはしない
+
+
+@pytest.mark.parametrize("on_review", [True, False])
+def test_7180_承認を待つ間に外でマージされると_status_の待ちの項目が次の周で外れて続きが流れる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_review: bool
+) -> None:
+    world, entry = Ended([]), {**shape.new_entry(), "authors": ALL, "running": [1]}
+    if on_review:
+        note = on_github.wait_note(on_github.REVIEW, "o/r", 9, "a" * 40)
+        monkeypatch.setattr(world, "approval", lambda _main, _number: {**MATERIAL, on_github.KEY: note})
+        monkeypatch.setattr(world, "settled_on_github", lambda _main, _note: bool(world.ended_pulls), raising=False)
+    world.states[1] = ("waiting", "approve_merge", "承認を待っている")
+
+    def shown_after_round() -> list[tuple[str, str]]:
+        observe.observe_repo(world, MAIN, entry, None)  # type: ignore[arg-type]
+        state = {**shape.initial(), "repos": {str(tmp_path): entry}}
+        monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+        return [(i["name"], i["result"]) for i in status.state_result("queue", tmp_path, None)["items"]]
+
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    monkeypatch.setattr(status.places, "resolve", lambda kind, main: tmp_path / kind)  # `tmp_path` は git のリポジトリでない
+    assert shown_after_round() == [("#1", "asking")]
+    world.ended_pulls = {PULL: on_github.Ended(True, "外でマージされた")}
+    assert "asking" not in [result for _, result in shown_after_round()]
+    assert (entry["again"], entry["answers"]) == ([1], [])
 
 
 def test_開いたままの承認待ちは残る() -> None:
@@ -113,4 +141,5 @@ def test_承認の材料の_PR_の状態を読む(monkeypatch: pytest.MonkeyPatc
     world = world_mod.World(1)
     pull = SimpleNamespace(merged=merged, state=state)
     monkeypatch.setattr(world, "_hub", lambda main: SimpleNamespace(repo="o/r", pull=lambda number: pull))
-    assert world.pull_ended(MAIN, url) == said
+    ended = world.pull_ended(MAIN, url)
+    assert ended == (None if said is None else on_github.Ended(merged, said))

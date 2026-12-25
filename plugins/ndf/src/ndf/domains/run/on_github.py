@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import ci, github, github_merge
 from ndf.adapters.github import WRITE_PERMISSIONS, text_of
@@ -33,6 +33,13 @@ _DECISION = (
 _REQUIRED, _CHANGES, _APPROVED = "REVIEW_REQUIRED", "CHANGES_REQUESTED", "APPROVED"
 # 人ごとの最後の判定として数えるレビューの状態（コメントだけのレビューは判定に数えない）
 REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+
+
+class Ended(NamedTuple):
+    """外で終わった承認待ち: PR がマージされたか（`merged`。閉じただけなら偽）と、人へ見せる文（`said`）。"""
+
+    merged: bool
+    said: str
 
 
 class ReviewMissing(Exception):

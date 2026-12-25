@@ -29,6 +29,7 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     APPROVED,
+    FACTS,
     RELEASE_ANSWER,
     RELEASE_HELD,
     RELEASE_RUN,
@@ -105,6 +106,32 @@ def resume_waiting(entry: dict[str, Any], number: int) -> None:
     drop_row(entry, APPROVALS, number)
     entry["running"].append(number)
     entry[AGAIN].append(number)
+
+
+def _ended_outside(world: World, main: str, entry: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[on_github.Ended]:
+    """会話で回答を受ける承認待ちの、承認する PR が外でマージされたか閉じられたか、Issue が閉じたか。どれでもなければ None（#6390）。
+    PR を先に読む。マージで一緒に閉じた Issue も、続きを流すためである（#7180）。"""
+    material = row["approval"]
+    for url in material["pulls"] if "pulls" in material else []:  # 記録の無い `ndf run` の材料は空
+        ended = world.pull_ended(main, url)
+        if ended is not None:
+            return ended
+    if any(f["issue"] == row["issue"] and f.get("closed") for f in entry[FACTS]):
+        return on_github.Ended(False, f"Issue #{row['issue']} が閉じた")
+    return None
+
+
+def drop_ended(world: World, main: str, entry: dict[str, Any], row: Mapping[str, Any]) -> list[str]:
+    """外で済んだ承認待ちを外し、判断へ渡す出来事を返す（済んでいなければ空）。人の承認（`answers`）とは記録しない（#6390）。
+    PR がマージされていれば、デプロイの確認と片付けのために続きを起動する（#7180）。閉じただけなら起動しない。"""
+    ended = _ended_outside(world, main, entry, row)
+    if ended is None:
+        return []
+    if ended.merged:
+        resume_waiting(entry, row["issue"])
+    else:
+        drop_row(entry, APPROVALS, row["issue"])
+    return [f"#{row['issue']} の承認待ちを外した（{ended.said}。人の承認ではない）"]
 
 
 def _remake(world: World, main: str, entry: dict[str, Any], row: Mapping[str, Any]) -> None:
