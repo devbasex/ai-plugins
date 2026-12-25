@@ -216,7 +216,7 @@ await browser.close();                      // CDP の接続を切るだけ。�
 
 ### Cookie を取り出して headless で回す
 
-経路 A〜C だけでできる。`nd-browser` の接続からは Cookie を取り出せない。
+どの経路でもできる。`nd-browser` では、先にタブを 1 つ開いておく。
 
 ```js
 const origin = new URL(process.env.TARGET_URL).origin;
@@ -224,7 +224,7 @@ const cookies = await context.cookies(origin);          // 渡した origin の 
 fs.writeFileSync('.auth/state.json', JSON.stringify({ cookies, origins: [] }));
 ```
 
-#### `Browser context management is not supported` で拒まれたとき
+#### `Browser context management is not supported` で拒まれたとき（経路 A〜C）
 
 Chrome の起動のしかたによっては、ブラウザ全体への命令が拒まれる。`connectOverCDP` は接続の直後に `Browser.setDownloadBehavior` を送るので、そこで失敗する。`Storage.getCookies` も同じ理由で通らない。
 
@@ -261,6 +261,6 @@ Playwright のテストでは `use: { storageState: '.auth/state.json' }` で読
 
 ## 完了報告に書くこと
 
-- 使った経路（`nd-browser` / A / B / C）と、立てた・使った中継か転送（名前と待ち受けアドレス）。経路 C は転送を切ったか。`nd-browser` は許可されたオリジンと、接続を切ったか（URL は書かない）
+- 使った経路（`nd-browser` / A / B / C）と、立てた・使った中継か転送（名前と待ち受けアドレス）。経路 C は転送を切ったか。`nd-browser` は操作したサイトと、接続を切ったか（URL は書かない）
 - 取り出した Cookie の origin と件数（値は書かない）
 - 利用者に頼んだ設定と、まだ済んでいないもの
