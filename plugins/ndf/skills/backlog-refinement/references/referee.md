@@ -60,3 +60,11 @@
 `human:` の行のうち、設定の `verify.environments` の環境で AI が確かめられるもの（画面の表示・検証環境の API の応答など）は、
 環境の名前を添えて返す。スクリプトが行を `check: <環境>: <確かめること>` に書き換え、`ndf verify` が確かめる。
 実機・本物のアカウント・認証の変更のように、人の手でしかできないものは `human:` のまま残す。
+
+## 運用の Issue と `human:`・`check:` を分ける
+
+- Issue の全体が、コードを変えない操作で終わるなら、運用の Issue（ラベル `ndf: operation`）にする。`human:` の行で待たせない
+- コードの Issue をマージした後に残る確かめは、`human:` か `check:` のままにする。確かめだけを運用の Issue へ分けない
+- コードの変更と独立した操作が 1 つの Issue に混ざっていれば、2 つに分け、後になる方が `after:` で先を待つ
+
+使い分けの表は `development-workflow` の [operation-issue.md](../../development-workflow/references/operation-issue.md) にある。

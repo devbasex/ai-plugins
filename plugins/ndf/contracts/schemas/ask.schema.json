@@ -807,6 +807,16 @@
           "type": "string",
           "pattern": "\\S",
           "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
+        },
+        "operation_steps": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "運用の Issue（ラベル ndf: operation）の作業を頼むとき: このリクエストで済む、本文の `## 手順` の番号（1 から）。回答が「期待どおり」なら、その手順に済みと結果を付ける。「期待と違う」でも不具合を起票しない。同じ Issue のリクエストが回答を待っている間は、もう 1 件を出せない（#7175）"
         }
       }
     },
@@ -870,6 +880,16 @@
           "type": "string",
           "pattern": "\\S",
           "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
+        },
+        "operation_steps": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "運用の Issue（ラベル ndf: operation）の作業を頼むとき: このリクエストで済む、本文の `## 手順` の番号（1 から）。回答が「期待どおり」なら、その手順に済みと結果を付ける。「期待と違う」でも不具合を起票しない。同じ Issue のリクエストが回答を待っている間は、もう 1 件を出せない（#7175）"
         }
       }
     },

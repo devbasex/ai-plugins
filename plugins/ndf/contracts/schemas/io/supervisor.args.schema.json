@@ -126,6 +126,26 @@
           },
           "description": "--export で、計画に無いリポジトリの記録も書き出す（繰り返して渡せる）"
         },
+        "--step-done": {
+          "type": "integer",
+          "description": "運用の Issue の手順（--steps の番号）に、済みと結果（--result の 1 行）を付ける。AI の手順を終えたときに打つ"
+        },
+        "--later": {
+          "type": "integer",
+          "description": "渡された運用の Issue を後回しにし、キューの最後へ戻す。失敗にも止まりにも数えない"
+        },
+        "--done": {
+          "type": "integer",
+          "description": "運用の Issue を閉じる。済んでいない受け入れ条件か手順があれば、閉じずに残りを返す"
+        },
+        "--steps": {
+          "type": "string",
+          "description": "--step-done の、済んだ手順の番号（1 から。例 \"1 2\"）"
+        },
+        "--result": {
+          "type": "string",
+          "description": "--step-done の、本文に残す結果の 1 行。秘密の値と個人の情報は書かない"
+        },
         "--stocktake": {
           "type": "boolean"
         },

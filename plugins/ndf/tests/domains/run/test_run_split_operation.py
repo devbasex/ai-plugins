@@ -27,6 +27,11 @@ def on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operation, "HANDS_OVER", False)
+
+
+@pytest.fixture
 def outside(repo: Path) -> Splits:
     return Splits(repo)
 
@@ -101,6 +106,7 @@ def test_実装の後の見直しでは操作を分け直さず_起票済みの�
     assert handed in outside.prompts[-1]
 
 
+@pytest.mark.usefixtures("off")
 def test_トグルがオフの間は_AI_が操作を返しても分けず_指示にも足さない(repo: Path, outside: Splits) -> None:
     outside.split_answer = {**_answer(_code(1)), "operation": OPERATION}
     data: dict[str, Any] = drive(repo, outside)

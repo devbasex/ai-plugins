@@ -49,10 +49,10 @@ from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage,
 )  # fmt: skip
-from ndf.domains.queue.own_locks import move_issue_first, tend_locks
+from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, MILESTONE, assignee_of, is_issue, scope_of
 from ndf.domains.queue.shape import (
@@ -175,8 +175,10 @@ class World(
     approval_world.ApprovalOps,
     debt_world.DebtPatrolOps,
     doc_split_world.DocSplitOps,
+    LockOps,
     release_ask_world.ReleaseAskOps,
     open_pulls.OpenPullsOps,
+    operation_world.OperationOps,
     slot_world.SlotOps,
     ticket_target.TargetOps,
 ):
@@ -387,20 +389,6 @@ class World(
         （記録の `relaunch`）。前のバージョンの止まりは、もう起動し直しているので数えない。"""
         rows = self._rows(main, numbers)
         return next((r[NEWER_VERSION] for r in rows if NEWER_VERSION in r and r[NEWER_VERSION]["from"] == upgrade.OWN_VERSION), None)
-
-    def locks(self, main: str) -> dict[int, lock.Lock]:
-        """他のマシンが流している Issue → そのロック。このマシンのロックは、`ndf run` が動いて進んでいる Issue の
-        ものだけを延ばし、閉じた Issue のものを外す。記録が長く変わらないもの（`run_progress.stalled_reason`）は延ばさない。"""
-        repo_git, who = self._git(main), lock.machine()
-        remote = repo_git.remote()
-        found = lock.read_locks(repo_git, remote)
-        own = {n: held for n, held in found.items() if held.machine == who}
-        if own:
-            rows = self._rows(main, list(own))
-            states = run_progress.read_states(rows, list(own), **self._watch(main))
-            active = {n: next((r for r in rows if int(r["name"][1:]) == n), {}) for n in own if states[n][0] == flow.RUNNING}
-            tend_locks(repo_git, self._issues(main), remote, own, active)
-        return lock.running_elsewhere(found, who)
 
     def blocked(self, main: str, recheck: Sequence[int] = ()) -> list[int]:
         """開いた blocked by を待つ、開いている Issue（`judge_materials.blocked_issues`）。`recheck` は写しの集計を読み直す Issue（#6792）。"""

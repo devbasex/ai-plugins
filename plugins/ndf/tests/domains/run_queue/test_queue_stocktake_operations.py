@@ -27,6 +27,11 @@ def on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(operation, "HANDS_OVER", True)
 
 
+@pytest.fixture
+def off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operation, "HANDS_OVER", False)
+
+
 class Labeling(Assigning):
     """ラベルを足せる GitHub。`broken` の Issue には足せない。"""
 
@@ -112,6 +117,7 @@ def test_棚卸しの指示に_使い分けと番号の返し方を足す(tmp_pa
     assert operation.LABEL in prompt and "`operations`" in prompt and contracts.load_text(operation.USE).strip() in prompt
 
 
+@pytest.mark.usefixtures("off")
 def test_トグルがオフの間は_棚卸しの指示に足さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prompt = _prompt(monkeypatch, tmp_path)
     assert not [word for word in ("運用の Issue", "`operations`", "{operation}") if word in prompt]
@@ -128,6 +134,7 @@ def test_ラベルを付ける口は_トグルがオンのときだけ棚卸し�
     assert (given[0].label is not None) is on
 
 
+@pytest.mark.usefixtures("off")
 def test_トグルがオフなら_AI_が番号を返しても結果は今と同じ形である(records: Path) -> None:  # noqa: F811
     plain = _run(dict(ANSWER), None)
     assert _run({**ANSWER, "operations": [1]}, None) == plain

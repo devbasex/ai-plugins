@@ -46,6 +46,9 @@ class Issues:
 
         self.bodies[number] = put_section(self.bodies[number], section, heading)
 
+    def put_steps(self, number: int, section: str) -> None:
+        self.put_in_body(number, "## 手順", section)
+
     def is_closed(self, number: int) -> bool:
         return number in self.closed
 

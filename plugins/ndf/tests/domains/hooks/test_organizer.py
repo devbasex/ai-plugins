@@ -20,6 +20,8 @@ ALL_EVENTS = {
         {"kind": "issue", "name": "#1", "result": "asking", "approval": {"pr": "https://github.com/o/r/pull/2"}},
         {"kind": "issue", "name": "#3", "result": "escalated", "reason": "決めること"},
         {"kind": "issue", "name": "#4", "result": "human_work", "reason": "human: API キーを発行する"},
+        {"kind": "issue", "name": "#5", "result": "handed", "reason": "次の手順 1（人）"},
+        {"kind": "issue", "name": "#6", "result": "operation_answered", "reason": "期待どおり"},
     ],
     "metrics": {"newer_version": {"from": "12.4.17", "to": "12.4.18", "entrypoint": "/x/bin/ndf"}},
 }
@@ -108,10 +110,11 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     lines = _lines(_supervisor(_repo(tmp_path, {"nd-doc": NDF_DOC}), ALL_EVENTS))
     heads = organizer.catalog()["events"]
     assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e != "intake"]
-    approval, escalated, human, newer = lines
+    approval, escalated, human, newer, handed, answered = lines
     assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
     assert '`ndf supervisor --ask "<要望>"`' in escalated and '`ndf supervisor --ask "<要望>"`' in human
     assert "`ndf supervisor --detach`" in newer
+    assert "`ndf ask open --file <JSON>`" in handed and "`ndf supervisor --done <番号>`" in answered
 
 
 @pytest.mark.parametrize(

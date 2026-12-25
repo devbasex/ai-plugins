@@ -99,6 +99,11 @@ def _open_question(args: argparse.Namespace) -> int:
         question, bad = shape.with_excerpts(given, Path.cwd())
     if bad:
         return _report_bad(bad)
+    if request:
+        home = str(places.main_dir(Path.cwd()))
+        waiting = [q for q in store.questions(places.prepare("ndf-ask", Path.cwd()), False) if q["repo"] == home]
+        if (refused := verify.together_problem(given, waiting)) is not None:
+            return result.emit(result.stopped(TOOL, "precondition", f"検証リクエストを出していない: {refused}"))
     asked = window.of(os.environ).ask(question)
     return _emit_question(asked.item, asked.summary, following=asked.next, **asked.metrics)
 
@@ -174,7 +179,7 @@ def _option_in_note(labels: list[str], note: Optional[str]) -> tuple[Optional[st
 
 def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """検証リクエストに回答する。同じ回答を 2 回渡しても 1 回だけ効く。"""
-    note = verify.LATER if args.later and args.option == verify.CANNOT and args.note is None else args.note
+    note = verify.later_note(args.note) if args.later and args.option == verify.CANNOT else args.note
     if verify.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", verify.HUMAN_ONLY))
     refused = verify.answer_problem(question, args.option, note, args.step)

@@ -144,7 +144,13 @@ def test_判断の材料の字数は流せる候補の数に比例し_開いた_
     assert size_400 == size_800
     assert size_40 == pytest.approx(2 * size_400, rel=0.05)
     assert [i["number"] for i in got["issues"]] == list(range(1, 21))
-    assert got["held"] == {"outside": list(range(21, 401)), "locked": [], "blocked": [], "count": 380}  # 流せない Issue は番号と件数だけ
+    assert got["held"] == {
+        "outside": list(range(21, 401)),
+        "locked": [],
+        "blocked": [],
+        "handed": [],
+        "count": 380,
+    }  # 流せない Issue は番号と件数だけ
     assert got["stocktake"] is False
 
 

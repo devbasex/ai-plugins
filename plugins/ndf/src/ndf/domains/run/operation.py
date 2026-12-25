@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import NamedTuple, Optional
@@ -28,11 +29,13 @@ from ndf.core import issue_body, settings
 
 LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: operation"
 HEADING = "## 手順"
+# 運用の Issue の項目のキー（分ける工程の AI の回答と記録・計画の事象と結果の JSON）
+KEY = "operation"
 # 手順を行う人
 AI, HUMAN = "AI", "人"
-# 計画（`ndf supervisor`）が、順番の来た運用の Issue をオーガナイザーへ渡すか。渡す仕組みができるまでオフにする（#7175）
+# 計画（`ndf supervisor`）が、順番の来た運用の Issue をオーガナイザーへ渡すか（`queue.operations`。#7175）
 # オフの間は、棚卸しと `ndf run` の Issue の分割も、ラベルを付けず、AI への指示に足さない（#7176）
-HANDS_OVER: bool = False
+HANDS_OVER: bool = True
 # `human:`・`check:` と運用の Issue の使い分け（棚卸しと分割の指示に差し込む）
 USE = "workflow/run/operation_use.md"
 # 同時に人へ渡す運用の Issue の数の設定
@@ -105,6 +108,12 @@ def next_step(steps: Iterable[Step]) -> Optional[Step]:
     return next((step for step in steps if not step.done), None)
 
 
+def steps_together(steps: Sequence[Step]) -> list[int]:
+    """次に行う手順と、続けて同じ人が行う手順の番号（1 から）。人の手順なら、この分を 1 件のリクエストにまとめる（#7175）。"""
+    left = [(i, step) for i, step in enumerate(steps, 1) if not step.done]
+    return [i for i, _step in itertools.takewhile(lambda row: row[1].who == left[0][1].who, left)]
+
+
 def _note_line(name: str, text: str) -> str:
     return f"  - {name}: {' '.join(text.split())}"
 
@@ -119,6 +128,15 @@ def steps_section(steps: Iterable[Step]) -> str:
         if step.result is not None:
             lines.append(_note_line("結果", step.result))
     return f"{HEADING}\n\n" + "\n".join(lines) + "\n"
+
+
+def finished_steps(body: str, numbers: Iterable[int], result: str) -> Optional[str]:
+    """本文の `numbers` 番目（1 から）の手順に済みと結果を付けた `## 手順` の章（`finished_section`）。変わる手順が無ければ None。
+    その番号の手順が無ければ `IndexError`。"""
+    done = body
+    for number in numbers:
+        done = finished_section(done, number - 1, result)
+    return None if steps_of(done) == steps_of(body) else done
 
 
 def finished_section(body: str, index: int, result: str) -> str:

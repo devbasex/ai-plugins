@@ -142,7 +142,7 @@ def test_他のマシンがロックを取った_Issue_の承認の質問は出�
     """古い先頭の承認の質問を残すと、承認しても戻ってきて本物の質問と並ぶ（#6396）。他のマシンの行（locked）だけが出る。"""
     world = Fake([])
     taken = {n: SimpleNamespace(machine="b", step="approve_merge", progressed_at="t") for n in (3, 9)}
-    monkeypatch.setattr(world, "locks", lambda main: taken)
+    monkeypatch.setattr(world, "locks", lambda main, handed: taken)
     world.states = {3: WAITING, 4: WAITING}
     entry = _entry(running=[3, 4], queue=[5], approvals=[{"issue": 9, "approval": {}}, {"issue": 7, "approval": {}}])
     observe.observe_repo(world, MAIN, entry, None)

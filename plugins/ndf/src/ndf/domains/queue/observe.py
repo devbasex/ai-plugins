@@ -71,6 +71,8 @@ from ndf.domains.queue import (
     history,
     holds,
     open_pulls,
+    operations,
+    own_locks,
     referee,
     release_run,
     run_progress,
@@ -273,11 +275,10 @@ def _keep_previous(failure: str) -> Iterator[None]:
 
 
 def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
-    """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンの動いている `ndf run` のロックを延ばす。
+    """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンの動いている `ndf run` と渡している運用の Issue のロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
     with _keep_previous("ロックを読めない"):
-        others = sorted(world.locks(main).items())
-        entry["locked"] = [{"issue": n, "machine": lk.machine, "step": lk.step, "progressed_at": lk.progressed_at} for n, lk in others]
+        entry["locked"] = own_locks.locked_rows(world, main, entry)
         _drop_taken_approvals(entry)
     with _keep_previous("Issue の依存を読めない"):
         entry["blocked"] = sorted(world.blocked(main))
@@ -311,9 +312,9 @@ def apply_verifications(world: World, main: str, entry: dict[str, Any]) -> None:
     条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。起票した不具合は流してよい範囲へ入れる（#6683）。"""
     for question in verifications.unapplied(main):
         with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
-            got = world.apply_verification(main, question)
-            verifications.keep_result(main, question["id"], got)
+            verifications.keep_result(main, question["id"], got := world.apply_verification(main, question))
             filed.note_filed(entry, [got["filed"]])
+            operations.note_reply(entry, question)  # 運用の Issue なら --wait が戻る（#7175）
 
 
 def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -369,8 +370,7 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
     before = waiting_issues(entry)
     with _keep_previous("条件待ちの Issue を読めない"):
-        found = ticket_target.waiting_with_named(world, main, entry)
-        rows = start_waits.written_rows(found, {*entry["running"], *locked_issues(entry)})
+        rows = start_waits.written_rows(ticket_target.waiting_with_named(world, main, entry), {*entry["running"], *locked_issues(entry)})
         waits = start_waits.refreshed_waits(rows, entry[WAITS])
         _read_conditions(world, main, waits)
         entry[WAITS] = waits

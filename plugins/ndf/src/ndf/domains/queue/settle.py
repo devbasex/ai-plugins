@@ -73,6 +73,7 @@ from ndf.domains.queue.shape import (
     VERIFYING,
     WAITS,
     drop_row,
+    handed_issues,
     held_here,
     named_in_plan,
     outside_scope,
@@ -177,7 +178,7 @@ def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int
 def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], queue: list[int], errors: list[str]) -> list[int]:
     """まとめ用の Issue を起票し、キューの中の組をそれに置き換えたキューを返す。流してよい範囲の外の Issue を含む組はまとめない。
     流している Issue を含む組もまとめない（元の Issue が流れ続け、同じ中身を 2 本流すことになる。#6235）。"""
-    running = set(entry["running"])
+    running = {*entry["running"], *handed_issues(entry)}
     for merge in answer["merge"]:
         flowing = sorted(running.intersection(merge["issues"]))
         if flowing:
@@ -451,7 +452,7 @@ def settle_answer(
     # 止まった Issue はレフェリーが捌き、流す・閉じる・追記・依存を回答の項目にして同じ口で行う（#6488）
     answer = referee.settle_stuck(world, main, entry, wish_runs.with_requested(judged["answer"], wishes), wishes, errors)
     judged = {**judged, "answer": answer}
-    running = set(entry["running"])
+    running = {*entry["running"], *handed_issues(entry)}  # オーガナイザーへ渡している Issue も同じに扱う（#7175）
     entry.setdefault(UNBLOCK, [])
     named_before = named_in_plan(entry)
     entry[NAMED] = named_with(entry, wishes)  # この判断の間は、名指しした Issue をすべて範囲に入れる

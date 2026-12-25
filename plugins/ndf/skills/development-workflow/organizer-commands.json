@@ -5,7 +5,9 @@
     "escalated": {"head": "レフェリーが対処を頼んだ（会話に対処を頼む）", "result": "escalated"},
     "human_work": {"head": "人の作業（human: の行）が増えた", "result": "human_work"},
     "newer_version": {"head": "NDF の新しいバージョンが出て計画が止まった", "metric": "newer_version"},
-    "intake": {"head": "受け付けに質問が入った（自分で回答する・形を直して人へ出す・取り下げるのどれかにする）", "metric": "intake"}
+    "intake": {"head": "受け付けに質問が入った（自分で回答する・形を直して人へ出す・取り下げるのどれかにする）", "metric": "intake"},
+    "handed": {"head": "運用の Issue を渡された（進め方は operation-issue.md）", "result": "handed"},
+    "operation_answered": {"head": "運用の Issue の作業に人が回答した（次の手順から続ける）", "result": "operation_answered"}
   },
   "commands": {
     "plan": {
@@ -56,6 +58,34 @@
       "avoid": "設計の承認・リリースの承認・取り返しのつかない操作に代わりに回答する（形を確かめて人へ出す）",
       "window": "screen",
       "events": ["intake"]
+    },
+    "operation_ask": {
+      "when": "運用の Issue の人の手順を頼む（続けて行う手順を 1 件の検証リクエストにまとめ、operation_steps に手順の番号を入れる）",
+      "command": "ndf ask open --file <JSON>",
+      "avoid": "AI が代われる手順を頼む・会話の文だけで頼む・秘密の値や個人の情報を書く",
+      "window": null,
+      "events": ["handed"]
+    },
+    "operation_step": {
+      "when": "運用の Issue の AI の手順を終えた",
+      "command": "ndf supervisor --step-done <番号> --steps \"<手順の番号>\" --result \"<結果>\"",
+      "avoid": "支払い・公開・削除・権限の付与など、元に戻せないか他の人に届く操作を、人が名指しで頼んでいないのに行う",
+      "window": null,
+      "events": []
+    },
+    "operation_later": {
+      "when": "人が運用の Issue を後にすると言った・別の Issue を待つと分かった（待つ相手は本文の着手の条件に after: で書いてから打つ）",
+      "command": "ndf supervisor --later <番号>",
+      "avoid": "回答が遅いだけのとき（渡したまま待ってよい）",
+      "window": null,
+      "events": []
+    },
+    "operation_done": {
+      "when": "運用の Issue の受け入れ条件をすべて確かめ、本文の行にチェックを付けた（残りがあれば閉じずに返る）",
+      "command": "ndf supervisor --done <番号>",
+      "avoid": "確かめていない受け入れ条件にチェックを付けて閉じる",
+      "window": null,
+      "events": ["operation_answered"]
     },
     "verify": {
       "when": "確かめの Issue を手で流す（ふだんは ndf supervisor が流す）",

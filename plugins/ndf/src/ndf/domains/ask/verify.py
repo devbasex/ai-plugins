@@ -9,13 +9,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.domains.ask.files import VERIFICATION
 
 KIND, SOURCE = VERIFICATION, "ndf-ask:verification"
 AS_EXPECTED, DIFFERENT, CANNOT, LATER = "期待どおり", "期待と違う", "できない", "後で"
+# リクエストの、運用の Issue の手順の番号の項目（#7175）
+STEPS = "operation_steps"
 OPTIONS = (
     {"label": AS_EXPECTED, "changes": "着手の条件の行にチェックを付け、回答した人と日時を書く。残りの条件が無ければ Issue を閉じる"},
     {"label": DIFFERENT, "changes": "違った手順の番号と起きたことを添える。不具合として起票し、元の Issue へつなぐ"},
@@ -35,6 +37,34 @@ def stored(given: Mapping[str, Any]) -> dict[str, Any]:
     """出す検証リクエストを、残す形（`ask.schema.json` の `verification` の、ID と状態の前まで）にする。"""
     request = {k: v for k, v in given.items() if k != "kind"}
     return {"kind": KIND, "source": SOURCE, "question": f"検証リクエスト: {given['title']}", "request": request, "options": list(OPTIONS)}
+
+
+def target_issue(question: Mapping[str, Any]) -> int:
+    """検証リクエストの対象の Issue か PR の番号。"""
+    return int(question["request"]["target"]["ref"].lstrip("#"))
+
+
+def later_note(note: Optional[str]) -> str:
+    """「できない」に `--later` を付けた回答の、残す理由。添えた文があれば後ろに残す。"""
+    return LATER if note is None else f"{LATER}: {note}"
+
+
+def is_later(answer: Mapping[str, Any]) -> bool:
+    """「後で」の回答か（`later_note` の形。画面から「後で」とだけ書いた回答も当たる）。"""
+    note = answer["note"]
+    return answer["option"] == CANNOT and note is not None and (note.strip() == LATER or note.startswith(f"{LATER}:"))
+
+
+def together_problem(given: Mapping[str, Any], waiting: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """同じ運用の Issue の作業のリクエストが、もう回答を待っているか。待っていれば断る理由（続けて行う作業を別々に頼まない。#7175）。
+    `waiting` は同じリポジトリから出し、回答を待っている質問。"""
+    for q in waiting:
+        if STEPS in given and q.get("kind") == KIND and STEPS in q["request"] and q["request"]["target"]["ref"] == given["target"]["ref"]:
+            return (
+                f"{given['target']['ref']} の作業のリクエスト {q['id']} が回答を待っている。人が続けて行う作業は 1 件にまとめる。"
+                f"足すことがあれば `ndf ask retract {q['id']} --reason まとめ直す` で取り下げ、まとめた 1 件を出し直す"
+            )
+    return None
 
 
 def answer_guide(ident: str) -> str:

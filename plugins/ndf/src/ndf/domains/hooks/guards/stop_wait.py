@@ -35,6 +35,7 @@ REASON = (
     "人へ問えるのは承認ゲートと、development-workflow の references/asking.md の「区分」に当たる質問だけである。"
     "当たらなければ人へ回さず推奨の案で決め、決めたことと理由を報告に 1 行で書いて続ける。"
     "当たるときだけ、区分を付けて AskUserQuestion（metadata.source）か ndf ask（source）で出し直す（材料は本文に書いてよい）。"
+    "人にしてもらう操作は、ndf ask open の検証リクエスト（kind が verification）で出す。"
     "人の回答を待っていない（引用・ほかの場所の待ちの報告）なら、質問の形の文を書き換えて終える。"
 )
 # 計測と待ちの知らせへ渡す理由。応答の本文（当たった文）を含めない

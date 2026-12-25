@@ -6,7 +6,7 @@
 
 判断と、材料にする値:
 
-0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、前の判断の後に変わっていない（前の判断のとおりに扱う。全文が必要ならリポジトリから読む）。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
+0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、前の判断の後に変わっていない（前の判断のとおりに扱う。全文が必要ならリポジトリから読む）。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
 
 1. 閉じる（済んでいる・ほかで直った・やらない）: Issue が指すファイルや関数がその後のマージで変わったか、その番号を `Closes`・`Refs` で指す PR があるか。リポジトリのファイルを読んで確かめ、根拠の値（PR の番号・変わったファイル）を evidence に書く
    `rules.phase` が `initial`（初期開発）でないなら（null も運用中として扱う）、Issue は利用者からの報告もあり得るので、済んでいる・ほかで直ったとするのは、報告された事象が起きなくなったと確かめられた Issue だけにする。ファイルが変わった・関係する PR があるだけでは入れない。close に入れても、`wishes` が `#番号` で挙げていない Issue は、ndf supervisor が閉じずに evidence を添えて人に問う（`plan` の `asks`）。`wishes` に閉じてよいと回答があれば close に入れ、閉じないと回答があれば入れない。回答が無い間は、根拠が変わらなければ同じ Issue を close に入れ直す
@@ -15,6 +15,7 @@
 4. 順番: 優先順位と意味の依存（ある Issue の結果を前提にする Issue を後ろへ）。直近の停止理由と衝突も見る
    `plan` の `order` は、人が `ndf supervisor --order` で決めた並び順。この Issue どうしの前後は変えない（変えても ndf supervisor が人の順に戻す）。間に新しい Issue を入れるのはよい。`wishes` が順を頼んだときは、新しい方（要望）に従う
    `queue_mix` の `verify_issues` は、ndf supervisor が起票した確かめの Issue（マージ後に残る `check:` の行を環境ごとにまとめたもの。ndf verify で流れる）。ほかの Issue と同じく queue に並べ、close に入れない。通常の Issue と確かめの Issue がどちらもあるときは、先頭の 5 件で 3 : 2 を目安に混ぜ、どちらも後回しにし続けない。片方が足りなければ、ある方で埋める。`queue_mix` の `skewed` が true なら今の並びはかたよっている。かたよった並びを返すと、ndf supervisor が人の並べていない Issue を目安の順に並べ直す
+   ラベル `ndf: operation` の Issue（運用の Issue）は、コードを変えずに人とオーガナイザーが進めるもの。ほかの Issue と同じ優先順位で queue に並べる（順番が来ると、ndf supervisor がコードを書かずにオーガナイザーへ渡す）。ndf run で終えられないことを理由に外さず、merge にも close にも入れない
    `plan` の `priority` は、このマシンでのこのリポジトリの優先（小さいほど先。null は最後）。ndf supervisor が優先の高いリポジトリのキューからスロットを埋めるので、queue にはこのリポジトリの流せる Issue を漏らさず並べる。前のキュー（`plan` の `queue`）から外す Issue は、理由を添えて drop に書く（queue にも drop にも無い前のキューの Issue は、ndf supervisor が queue の後ろに残す）。優先を理由に意味の依存・ロックの扱いを変えない
    `plan` の `scope` は、人が決めた流してよい範囲（`kind` が milestone なら `issues` の `milestone`、label なら `labels` が `name` と合う Issue だけ。null はすべて）。範囲の外の Issue は close・merge・queue・ask に入れない（入れてもスクリプトが流さず、閉じない）。範囲は人が `ndf supervisor --scope` で変える
    `plan` の `named` は、人の要望が `#番号` で名指しした Issue（前の要望で流すと決めたものを含む）。人の明示の指示なので、`scope`・`authors`・`assignee`・`filtered` の外でも、`in_scope` に無くても範囲の中として扱い、範囲の外を理由に外さない。流すかは要望の文のとおりに決める（要望が流すと求めていれば queue に入れる。ほかの Issue の条件や「やらない」として挙がっただけなら入れない）

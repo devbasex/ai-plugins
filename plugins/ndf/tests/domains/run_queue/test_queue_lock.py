@@ -46,7 +46,7 @@ class Machine(Fake):
         _git(origin.parent, "clone", "-q", str(origin), str(clone))
         self.g, self.who, self.stale = git_adapter.Git(clone), who, False
 
-    def locks(self, main: str) -> dict[int, lock.Lock]:
+    def locks(self, main: str, handed: Any = ()) -> dict[int, lock.Lock]:
         return {} if self.stale else lock.running_elsewhere(lock.read_locks(self.g, "origin"), self.who)
 
     def launch(self, main: str, number: int) -> None:

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, discover, holds, open_pulls, priority, release_run, stocktake, verify_cycle
+from ndf.domains.queue import concurrency, discover, holds, open_pulls, operations, priority, release_run, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -124,7 +124,9 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     流している `ndf run` の続きは止めない（#6751）。
 
     `ndf run` が作った開いている PR が上限に達したリポジトリ（`open_pulls.full`）は、キューから新しい Issue を始めない。
-    デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。"""
+    デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。
+
+    運用の Issue は起動せず、順番が来たらオーガナイザーへ渡す（`_hand_starts`。#7175）。"""
     room = _room(state, world, resting)
     if room is None:
         return []
@@ -145,7 +147,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, resumed_verify)
     free -= len(queued)
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
-    return out + queued + _discover_starts(roomy, world, free)
+    return out + queued + _discover_starts(roomy, world, free) + _hand_starts(state, ready, queued)
 
 
 def slot_gives(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
@@ -168,6 +170,27 @@ def _room(state: Mapping[str, Any], world: World, resting: bool) -> Optional[tup
 def _gives(ready: Mapping[str, Any], free: int) -> list[tuple[str, int, str]]:
     """始めてよいリポジトリ `ready` でスロットを求めた `ndf run` に、`free` 本の空きスロットを渡す（#6641）。"""
     return [(main, number, GIVE_SLOT) for main, entry in ready.items() for number in _slot_wanted(entry)][: max(free, 0)]
+
+
+def _hand_starts(
+    state: Mapping[str, Any], ready: Mapping[str, Mapping[str, Any]], begun: list[tuple[str, int, str]]
+) -> list[tuple[str, int, str]]:
+    """順番の来た運用の Issue を、同時に渡す数の残り（`operations.hand_room`）だけ選ぶ（#7175）。スロットも開いている PR の数も使わない。
+
+    順番が来たのは、キューの前にある Issue がこの周に始まる `begun` か、空きスロットがあっても始められないものだけになったとき。"""
+    room = operations.hand_room(state)
+    own = {e["name"] for e in state["repos"].values() if e["name"]}
+    out: list[tuple[str, int, str]] = []
+    for main, entry in ready.items():
+        if entry.get(FILTER_FAULT):  # 対象かを確かめられない Issue は渡さない（#7178）
+            continue
+        passed = _unstartable(entry) | operations.postponed_issues(entry) | {n for m, n, _kind in begun if m == main}
+        for number in (n for n in entry["queue"] if n not in passed):
+            if number in operations.marked_issues(entry):
+                out.append((main, number, operations.HAND))
+            elif not queue_holds(entry, number, own) and verify_cycle.busy_environment(entry, number) is None:
+                break  # 空きスロットを待つ Issue が前にある
+    return out[: max(room, 0)]
 
 
 def _discover_starts(roomy: Mapping[str, Any], world: World, free: int) -> list[tuple[str, int, str]]:
@@ -261,9 +284,10 @@ def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[st
     """キューの Issue `number` を、空きスロットがあっても `plan_starts` が始めない、リポジトリと Issue の理由の種類（#6795）。
     計画の全体にかかる理由（中断・アカウントの上限・`merge_full`）は含まない。`own` はこのマシンの計画のリポジトリの名前。"""
     kinds = [LEAVING] if entry["leaving"] else []
+    given = number in operations.marked_issues(entry)  # 運用の Issue は PR も作業場所も作らない（#7175）
     exempt = {*urgent_issues(entry), fix_of(entry), *open_pulls.planned(entry)}  # 開いている PR の上限で待たせないもの
-    kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in exempt else []
-    kinds += [DISK_WAIT] if entry.get(DISK) else []
+    kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in exempt and not given else []
+    kinds += [DISK_WAIT] if entry.get(DISK) and not given else []
     kinds += [FILTER_WAIT] if entry.get(FILTER_FAULT) else []
     kinds += [OUTSIDE] if number in outside_scope(entry, [number]) else []
     return kinds + ([FOREIGN_WAIT] if number in foreign_split(entry, own)[1] else [])
@@ -306,7 +330,12 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: l
 
 
 def _held_back(entry: Mapping[str, Any]) -> set[int]:
-    """キューのうち今は流さない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
+    """キューのうち、今は `ndf run` で流さない Issue（`_unstartable` と、オーガナイザーへ渡す運用の Issue。#7175）。"""
+    return _unstartable(entry) | operations.marked_issues(entry)
+
+
+def _unstartable(entry: Mapping[str, Any]) -> set[int]:
+    """キューのうち今は始めない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
     人の要望で待たせている（#6814）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
     queue = entry["queue"]

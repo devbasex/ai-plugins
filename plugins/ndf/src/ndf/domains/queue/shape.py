@@ -113,6 +113,9 @@ VERIFY_FILED = "filed"
 ORDER = "order"
 # 計画のリポジトリの、人が要望で急ぎと指定した Issue の項目。マージ待ちが満杯でも空きスロットがあれば始める（`wish_runs.urgent_numbers`。#6820）
 URGENT = "urgent"
+# 計画のリポジトリの、運用の Issue（ラベル `ndf: operation`。#7175）の項目: 開いている運用の Issue の題と次の手順・オーガナイザーへ渡している
+# Issue と届いた回答・後回しにした Issue と渡し直してよい時刻・まだ事象にしていない検証リクエストの回答（`operations`）
+OPERATIONS, HANDED, POSTPONED, OPERATION_ANSWERS = "operations", "handed", "postponed", "operation_answers"
 # レフェリーがオーガナイザーへ上げたもの（決められなかった `decide:` の行・直らなかった止まり）と、止まりごとに捌いた回数（`referee`。#6488）
 ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
 # 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
@@ -190,7 +193,7 @@ def new_entry() -> dict[str, Any]:
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
-    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。
+    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に書いた（#7175）。
     `tracker` は Issue の管理先の種類（まだ読めていないか GitHub なら None。#7145）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
@@ -203,7 +206,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
-        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None,
+        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [],
     }  # fmt: skip
 
 
@@ -278,10 +281,16 @@ def verifying_issues(entry: Mapping[str, Any]) -> set[int]:
     return {v["issue"] for v in entry[VERIFYING]}
 
 
+def handed_issues(entry: Mapping[str, Any]) -> list[int]:
+    """オーガナイザーへ渡している運用の Issue（#7175）。前の形の計画の途中の周には項目が無いので空。"""
+    return [row["issue"] for row in entry[HANDED]] if HANDED in entry else []
+
+
 def held_here(entry: Mapping[str, Any]) -> list[int]:
     """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
-    return [*entry["running"], *entry[AGAIN], *(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in asked), *entry["queue"]]
+    rows = [*entry["stuck"], *asked]
+    return [*entry["running"], *entry[AGAIN], *(r["issue"] for r in rows), *handed_issues(entry), *entry["queue"]]
 
 
 def escalated_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:

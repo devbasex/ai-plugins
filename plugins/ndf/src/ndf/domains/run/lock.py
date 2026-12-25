@@ -201,10 +201,11 @@ def _fetch_locks(g: git.Git, remote: str) -> dict[int, Lock]:
     return out
 
 
-def take_lock(g: git.Git, remote: str, number: int, who: str, now: Optional[datetime] = None) -> Got:
+def take_lock(g: git.Git, remote: str, number: int, who: str, now: Optional[datetime] = None, step: Optional[str] = None) -> Got:
     """Issue にロックを掛ける。自分のロックなら延ばし、期限の切れた他人のロックは取り直す。取り合いに負けたらオーナーを返す。
+    `step` は始めに書く今の工程（`ndf run` は工程の境目で書くので渡さない）。
     保存先の読み書きの失敗は、上限の設定の回数までやり直す（一時的な失敗で止めない）。"""
-    return _retrying_store()(_try_lock, g, remote, number, who, now or _utc_now())
+    return _retrying_store()(_try_lock, g, remote, number, who, now or _utc_now(), step)
 
 
 def _retrying_store() -> tenacity.Retrying:
@@ -222,12 +223,12 @@ def read_turns(g: git.Git, remote: str) -> dict[int, Lock]:
     return {number: held for number, held in found.items() if held.turn is not None and not held.expired(at)}
 
 
-def _try_lock(g: git.Git, remote: str, number: int, who: str, now: datetime) -> Got:
+def _try_lock(g: git.Git, remote: str, number: int, who: str, now: datetime, step: Optional[str]) -> Got:
     current = _fetch_locks(g, remote).get(number)
     if current is not None and current.machine != who and not current.expired(now):
         return Got(None, holder=current)
     mine = current is not None and current.machine == who
-    fresh = Lock(number, "", who, "", "", progressed_at=_iso(now))
+    fresh = Lock(number, "", who, "", "", step=step, progressed_at=_iso(now))
     new = _lock_commit(g, _lasting(fresh, now), current.sha if mine else None)
     pushed = _push(g, remote, number, new.sha, current.sha if current is not None else "")
     if pushed.returncode == 0:

@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 import fake_redmine
 import pytest
-from ndf.domains.queue import observe, plan, shape, start_waits, starts, status, verify_results
+from ndf.domains.queue import observe, operations, plan, shape, start_waits, starts, status, verify_results
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import assignees, operation, release_checks, trackers
 from ndf.domains.run.issues_redmine import MARKS
@@ -190,3 +190,26 @@ def test_条件の無い設定は_対象の外を持たず_余分に読まない
 def test_計画の判断は停止理由が無ければ今までどおり進む() -> None:
     got = observe.look_repo(Fake([]), MAIN, _entry(), [], datetime.now(timezone.utc), False)  # type: ignore[arg-type]
     assert got["filter_fault"] is None and got["metrics"] is not None
+
+
+def test_運用の_Issue_も_条件を使えない間は渡さず_直ると渡す() -> None:
+    row = operations.brief(7, "申し込む", "## 手順\n\n- [ ] AI: 送る\n")
+    entry = _entry(queue=[7], authors="all", operations=[row])
+    state = {**shape.initial(), "repos": {MAIN: {**entry, "filter_fault": "条件に当たるチケットが無い"}}}
+    assert starts.plan_starts(state, Fake([]), False) == []  # type: ignore[arg-type]
+    assert starts.queue_holds(state["repos"][MAIN], 7, set()) == ["filter_fault"]
+    state["repos"][MAIN] = entry
+    assert starts.plan_starts(state, Fake([]), False) == [(MAIN, 7, operations.HAND)]  # type: ignore[arg-type]
+
+
+def test_名指しした運用の_Issue_は_条件の外でも見分けて題と手順を渡す(made: Callable[..., Made]) -> None:
+    m = made()
+    m.tickets.fake.add(10, "申し込む", f"## 手順\n\n- [ ] AI: 送る\n\n{MARKS}\n\n- {operation.LABEL}\n", tracker_id=2)
+    entry = m.scoped(_entry(queue=[10], named=[9, 10]))
+    operations.refresh_marked(m.world, m.main, entry)
+    assert operations.marked_issues(entry) == {10}
+    state = {**shape.initial(), "repos": {m.main: entry}}
+    taken = {"row": operations.read_row(m.world, m.main, 10), "retry_at": None}
+    operations.settle_hand(state, m.main, 10, taken)
+    (row,) = entry["operations"]
+    assert (row["title"], row["step"]["text"], entry["queue"]) == ("申し込む", "送る", [])
