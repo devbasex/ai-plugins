@@ -23,6 +23,11 @@
         }
       }
     },
+    "operations": {
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1},
+      "description": "指示が求めたときだけ書く: 全体が操作だけの Issue（運用の Issue）の番号"
+    },
     "summary": {"type": "string", "minLength": 1},
     "blocked": {"type": ["string", "null"]}
   }

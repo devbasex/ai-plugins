@@ -80,6 +80,12 @@ def test_運用の_Issue_のマーカーは_付けると読める(tracker: track
     assert tracker.is_operation(7)
 
 
+def test_Redmine_でも_起票と同時に運用の_Issue_のマーカーを付けられる(redmine: World) -> None:
+    tracker = _redmine(redmine)
+    url = tracker.file("ストアへ登録する", "本文", "2026-01-01T00:00:00Z", labels=[operation.LABEL])
+    assert tracker.is_operation(int(url.rsplit("/", 1)[-1]))
+
+
 def test_手順の行う人と理由と済みと結果を読み_次の手順は済んでいない最初のもの() -> None:
     steps = operation.steps_of(BODY)
     submit = Step(HUMAN, "登録の画面で送信する 【開く所】 登録の画面", why="本人の認証が必要")

@@ -17,6 +17,10 @@
 
 - 振る舞いを変えない機械的な変更（言い換え・名前の変更・書式。AI が `mechanical` で返す）と、分けると意味を失う変更（`keep`）
 - 分けても 1 列にしか流せず、それでも分ける理由（`why`）を AI が返さない変更
+
+コードの変更と、マージの後に行う操作が混ざる Issue は、ファイルの数によらず、操作だけの残りを運用の Issue（`operation`）に分ける（#7176）。
+運用の Issue はラベルを付けて起票し、コードを作る Issue のすべてを `after:` で待つ。見るのは着手の前だけで、混ざるかは AI が読まないと
+分からないので、モードを選ぶ AI の挙げたファイルが目安に収まっても AI を呼ぶ。目安が 0 なら見ない。トグル `operation.HANDS_OVER` がオフの間は行わない。
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.github_limits import GitHubError
 from ndf.core import issue_body
-from ndf.domains.run import outcome, record, regenerate, report, step_settings
+from ndf.domains.run import operation, outcome, record, regenerate, report, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
 from ndf.domains.run.trackers import Tracker
@@ -38,10 +42,16 @@ from ndf.domains.run.trackers import Tracker
 KEY = "split"
 # 起票を始めてから済むまでだけ `KEY` に残す、決めた分け方。聞き直すと題が変わり、起票が重なる
 PLAN = "division"
+# 運用の Issue に分ける操作の、AI の回答（題と本文）と決めた分け方の項目。起票した後は、その URL を残す記録の項目
+OPERATION = "operation"
+# 操作だけを分け、コードは分けないときに、この Issue で作る範囲
+CODE_SCOPE = "コードの変更のすべて（マージの後に行う、外部のサービスや設定の操作は除く）"
 # 1 つの PR で変えるファイルの数の目安の設定のキー（0 なら分けない）
 LIMIT_KEY = "run.split_files"
 # 実装の後に見直す倍率。見積もりの外れで毎回見直さないよう、目安を大きく超えたときだけにする
 OVER = 2
+# 操作の分け方を AI に求める指示
+OPERATION_RULES = "workflow/run/split_operation.md"
 # 分けた Issue の本文に足す章
 ORIGIN_HEADING = "## 分けた元"
 # 分けた理由を書く、元の Issue の本文の章。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
@@ -75,13 +85,13 @@ def estimate_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         return
     named = job.data.get("mode_files")
     size = None if named is None else len(counted_files(job, named))
-    if size is not None and size <= most:
+    if size is not None and size <= most and not operation.HANDS_OVER:
         _keep_whole(job, size, most, "モードを選ぶ AI が挙げたファイルが目安に収まる")
         return
     how = (
         "1. リポジトリ（この作業場所）を読み、Issue を実装するときに変える見込みのファイルを挙げる\n2. 目安を超えるなら、下の決まりで分ける"
     )
-    answer = _ask_split(job, step, job.main, how, "変える見込みのファイル", most)
+    answer = _ask_split(job, step, job.main, how, most, built=False)
     _decide_split(job, answer, most, built=False)
 
 
@@ -99,12 +109,16 @@ def review_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     how = f"実装の差分が目安を大きく超えた（{len(files)} 件）。PR を出す前に、分けられるかを見直す。変えたファイル:\n" + "\n".join(
         f"- {f}" for f in files
     )
-    answer = _ask_split(job, step, job.tree, how, "変えたファイル", most)
+    if OPERATION in before:
+        how += f"\n\nマージの後に行う操作は {before[OPERATION]} が行うので、分け方に入れない。"
+    answer = _ask_split(job, step, job.tree, how, most, built=True)
     _decide_split(job, {**answer, "files": files}, most, built=True)
 
 
-def _ask_split(job: Job, step: Mapping[str, Any], cwd: Path, how: str, files_what: str, most: int) -> dict[str, Any]:
-    prompt = job.prompt(step, how=how, files_what=files_what, limit=most, wait=_wait_text(_wait_seconds(job)))
+def _ask_split(job: Job, step: Mapping[str, Any], cwd: Path, how: str, most: int, built: bool) -> dict[str, Any]:
+    files_what = "変えたファイル" if built else "変える見込みのファイル"
+    rules = "" if built else operation.prompt_rules(OPERATION_RULES)
+    prompt = job.prompt(step, how=how, files_what=files_what, limit=most, wait=_wait_text(_wait_seconds(job)), operation=rules)
     answer, spent, account = job.outside.decide(prompt, cwd, step, definition_file(step["schema"]))
     job.charge(spent, account)
     return answer
@@ -126,22 +140,35 @@ def _wait_text(seconds: Optional[float], count: Optional[int] = None) -> str:
 def _decide_split(job: Job, answer: Mapping[str, Any], most: int, built: bool) -> None:
     """AI の回答から、分けるかを決めて記録に残す。実装の後に分けたら `Narrowed` で実装の工程へ戻る。"""
     size = len(counted_files(job, answer["files"]))
-    if size <= most:
-        _keep_whole(job, size, most, "目安に収まる", built)
-    elif answer["mechanical"]:
-        _keep_whole(job, size, most, "分けない: 振る舞いを変えない機械的な変更", built)
-    elif answer["keep"]:
-        _keep_whole(job, size, most, f"分けない: {answer['keep']}", built)
-    elif answer["rest"] and answer["scope"]:
-        waits = _part_waits(job, answer["scope_files"], answer["rest"])
-        if _single_file_line(waits) and not answer["why"]:
-            _keep_whole(job, size, most, "分けない: 分けても 1 列にしか流せず、それでも分ける理由を AI が返さなかった", built)
-        else:
-            plan = {"scope": answer["scope"], "rest": answer["rest"], "why": answer["why"], "waits": waits}
-            _save(job, files=size, limit=most, since=job.data[KEY].get("since") or now(), **{PLAN: plan})
-            _divide(job, built)
+    waits = _part_waits(job, answer["scope_files"], answer["rest"])
+    whole = _whole_reason(answer, size, most, waits)
+    handed = answer.get(OPERATION) if operation.HANDS_OVER and not built else None
+    if whole is not None and handed is None:
+        _keep_whole(job, size, most, whole, built)
+        return
+    if whole is None:
+        plan = {"scope": answer["scope"], "rest": answer["rest"], "why": answer["why"], "waits": waits}
     else:
-        _keep_whole(job, size, most, "目安を超えたが、AI が分け方を返さなかった", built)
+        plan = {"scope": CODE_SCOPE, "rest": [], "why": None, "waits": []}
+    if handed is not None:
+        plan[OPERATION] = handed
+    _save(job, files=size, limit=most, since=job.data[KEY].get("since") or now(), **{PLAN: plan})
+    _divide(job, built)
+
+
+def _whole_reason(answer: Mapping[str, Any], size: int, most: int, waits: Sequence[Sequence[int]]) -> Optional[str]:
+    """コードの変更を分けずに 1 つの PR にする理由。分けるなら None。"""
+    if size <= most:
+        return "目安に収まる"
+    if answer["mechanical"]:
+        return "分けない: 振る舞いを変えない機械的な変更"
+    if answer["keep"]:
+        return f"分けない: {answer['keep']}"
+    if not (answer["rest"] and answer["scope"]):
+        return "目安を超えたが、AI が分け方を返さなかった"
+    if _single_file_line(waits) and not answer["why"]:
+        return "分けない: 分けても 1 列にしか流せず、それでも分ける理由を AI が返さなかった"
+    return None
 
 
 def _part_waits(job: Job, scope_files: Sequence[str], rest: Sequence[Mapping[str, Any]]) -> list[list[int]]:
@@ -191,15 +218,21 @@ def _divide(job: Job, built: bool) -> None:
     tracker = job.outside.tracker()
     found = job.data[KEY]
     plan, size, most = found[PLAN], found["files"], found["limit"]
-    rest, waits = plan["rest"], plan["waits"]
+    rest, waits, handed = plan["rest"], plan["waits"], plan.get(OPERATION)
+    codes = len(rest) + 1
+    if handed is not None:  # 運用の Issue は、コードを作る Issue のすべてを待つ
+        rest, waits = [*rest, handed], [*waits, list(range(1, codes + 1))]
     count = len(rest) + 1
     parts, numbers = [], [job.number]
     for at, (part, before) in enumerate(zip(rest, waits), start=2):
-        text = (
-            f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{count}）。"
-            "この Issue だけでマージできる形で作り、途中の機能はフィーチャートグルで隠すか、呼ばれない形で入れる。\n"
+        operates = part is handed
+        how = (
+            "コードを変えず、コードの Issue のマージの後に操作だけを行う。"
+            if operates
+            else "この Issue だけでマージできる形で作り、途中の機能はフィーチャートグルで隠すか、呼ばれない形で入れる。"
         )
-        url = tracker.file(part["title"], text, found["since"])
+        text = f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{count}）。{how}\n"
+        url = tracker.file(part["title"], text, found["since"], labels=[operation.LABEL] if operates else [])
         number = int(url.rstrip("/").rsplit("/", 1)[-1])
         if before:
             # 着手の条件は、どの管理先でも `#番号` を同じ管理先の番号として読む（PR に書く `tracker.ref` の形は読まない。#7086）
@@ -207,15 +240,22 @@ def _divide(job: Job, built: bool) -> None:
         parts.append(url)
         numbers.append(number)
     _tie_rest(job, tracker, numbers, waits)
-    why = [plan["why"]] if plan["why"] else []
-    order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
-    wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), count)}"
-    reason = f"目安 {most} 件を超える {size} 件なので分けた（{'。'.join([*why, order, wait])}）: {', '.join(parts)}"
+    whys = []
+    if codes > 1:
+        order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
+        wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), codes)}"
+        details = "。".join([*([plan["why"]] if plan["why"] else []), order, wait])
+        whys.append(f"目安 {most} 件を超える {size} 件なので分けた（{details}）")
+    if handed is not None:
+        whys.append("コードの変更と操作が混ざるので、操作だけの残りを運用の Issue に分けた")
+    reason = f"{'。'.join(whys)}: {', '.join(parts)}"
     job.outside.note_in_issue(job.number, REASON_HEADING, reason)
     job.say(reason)
     # ここでは書き出さず、工程の終わりの保存（`record.act`）に任せる。先に書くと、build へ戻る前に落ちたときに済んだ分割と読まれる
     kept = {k: v for k, v in job.data[KEY].items() if k != PLAN}
     job.data[KEY] = {**kept, "scope": plan["scope"], "parts": parts, "reason": reason, "built": built}
+    if handed is not None:
+        job.data[KEY][OPERATION] = parts[-1]
     if built:
         raise Narrowed(f"差分が目安を大きく超えたので、この Issue の範囲を絞る。{reason}")
 
@@ -253,7 +293,10 @@ def build_note(data: Mapping[str, Any]) -> str:
     found = data[KEY]
     if not found.get("scope"):
         return ""
+    parts, handed = found["parts"], found.get(OPERATION)
+    why = "コードの変更と操作が混ざる" if parts == [handed] else "大きい"
+    others = parts if handed is None or handed in parts else [*parts, handed]  # 実装の後にもう一度分けると、parts は新しい残りだけになる
     return (
-        f"この Issue は大きいので分けた。この作業では次の範囲だけを作り、単独でマージできる形にする（途中の機能はフィーチャートグルで隠すか、"
-        f"呼ばれない形で入れる）。残りは {', '.join(found['parts'])} が作るので、その受け入れ条件は unmet に書かない: {found['scope']}"
+        f"この Issue は{why}ので分けた。この作業では次の範囲だけを作り、単独でマージできる形にする（途中の機能はフィーチャートグルで隠すか、"
+        f"呼ばれない形で入れる）。残りは {', '.join(others)} が作るので、その受け入れ条件は unmet に書かない: {found['scope']}"
     )

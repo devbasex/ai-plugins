@@ -225,12 +225,20 @@ class GitHubIssues:
 
     # --- 書き込み ---
 
-    def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
-        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。"""
+    def file(
+        self,
+        title: str,
+        text: str,
+        after: str,
+        reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
+        labels: Sequence[str] = (),
+    ) -> str:
+        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。
+        `labels` は作るときに付ける。"""
         for found in self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": after}):
             if found.get("title") == title and reusable(found):
                 return str(found["html_url"])
-        return str(self.create(title, text)["html_url"])
+        return str(self.create(title, text, labels)["html_url"])
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
         """Issue を作り、REST の行を返す。`labels` があれば作るときに付ける。担当者は本人（#7114）。"""
