@@ -701,9 +701,9 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
     state = plan.turn(tmp_path, world)  # 1 が partial で終わり、キューが空いたので判断する
     entry = state["repos"][MAIN]
     assert [c[0] for c in world.calls] == ["judge"]  # 判断が閉じる・流すと回答しても行わない
-    assert (entry["running"], entry["queue"]) == ([], [])
-    assert entry["verifying"] == [{"issue": 1, "reason": "実機で確かめる"}]
-    assert state["judgments"][-1]["errors"] == ["#1 は partial で確かめ待ちなので閉じない"]
+    assert (entry["running"], entry["queue"], entry["verifying"]) == ([], [], [{"issue": 1, "reason": "実機で確かめる"}])
+    whys = ("閉じない", "、残りの条件が満たされるまで流さない")
+    assert state["judgments"][-1]["errors"] == [f"#1 は partial で確かめ待ちなので{why}" for why in whys]
     world.materials = lambda main, entry, looked, wishes: {  # type: ignore[method-assign]
         "reasons": looked["reasons"], "verifying": [{"issue": 1, "reason": "実機で確かめる", "progress": "実機で確かめた"}]
     }  # fmt: skip

@@ -452,6 +452,11 @@ class World(
         files = tuple(r["filename"] for r in rows if r["status"] != "removed")
         return decisions.Design(url, pull.title, pull.body, pull.head_sha, files), ""
 
+    def design_merged(self, main: str, number: int, design: str) -> bool:
+        """Issue `number` の設計の承認の行が指す設計の PR `design` が、マージ済みか（#7192）。"""
+        found = decisions.pull_of(design_gate.link_of(design, self._issues(main).link(number)))
+        return found is not None and bool(github.GitHub(found[0], github.client()).pull(found[1]).merged)
+
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
         if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):

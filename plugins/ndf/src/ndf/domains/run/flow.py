@@ -352,11 +352,11 @@ class Job:
         return arm
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
-        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残りを足す。
+        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残り、設計を直す指示を足す。
 
         指示が指す Skill の文書は、あるものだけを残す（`skill_files`）。作業場所（作る前ならメインディレクトリ）に MVV があれば読ませる（#5775）。"""
         issue = self.outside.issue(self.number)
-        body = issue["body"] + leftover.before_text(self.data.get("before"))
+        body = issue["body"] + leftover.before_text(self.data.get("before")) + leftover.redesign_text(issue["body"])
         tree = Path(self.data["worktree"]) if self.data.get("worktree") else self.main  # 作業場所を作る前の工程は、メインディレクトリで読む
         text = skill_files.load_prompt(definition_file(step["prompt"]), self.say, tree)
         return text.format(number=self.number, title=issue["title"], body=body, **values)

@@ -32,8 +32,10 @@ def condition(pr: str) -> str:
     return f"decide: {NAME}: {pr}"
 
 
-# 作る前の承認の要望を受けて受け入れ条件に足す行の文（#6587）。PR の URL は、設計の PR のマージの後に `ndf run` が埋める
-CRITERION = f"{condition('<この設計の PR の URL>')}（最初の PR は設計の文書だけにし、作りはこの承認の後に別の PR で入れる）"
+# これから出す PR を指す、設計の承認の行の文。PR の URL は、PR のマージの後に `ndf run` が埋める（`start_conditions.with_design_pr`）
+THIS_PR = condition("<この設計の PR の URL>")
+# 作る前の承認の要望を受けて受け入れ条件に足す行の文（#6587）
+CRITERION = f"{THIS_PR}（最初の PR は設計の文書だけにし、作りはこの承認の後に別の PR で入れる）"
 
 
 def pr_of(kind: Optional[str], rest: str) -> Optional[str]:

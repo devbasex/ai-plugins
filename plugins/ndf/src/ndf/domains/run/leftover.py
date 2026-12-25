@@ -13,7 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.core import issue_sections
+from ndf.core import issue_body, issue_sections
 from ndf.domains.run import criteria_marks, start_conditions
 from ndf.domains.run.issues import NO_COMMENTS
 
@@ -87,9 +87,12 @@ def only_checks(unmet: Sequence[str]) -> bool:
 def waits(left: Mapping[str, Any], body: Optional[str]) -> bool:
     """残り `left`（`unmet`・`unmet_code`・`conditions`）のある Issue を流さずに確かめを待つか。`body` は今の Issue の本文。
 
+    設計に「変更要求」の回答があれば、設計を直すので待たない（`criteria_marks.redesign_of`。#7192）。
     残りか受け入れ条件に決まっていない設計の承認があれば（`design_waits`）、コードの作業が残っていても待つ（#6551）。
     ほかは、残りにコードの作業があるか（`code_left`）、マージした後に受け入れ条件か `## 進行` が書き換えられていれば偽。
     条件のハッシュ値を持たない前のバージョンの残りは、`## 進行` が書かれるまで待つ。"""
+    if criteria_marks.redesign_of(body) is not None:
+        return False
     if design_waits(left["unmet"], body):
         return True
     if code_left(left):
@@ -144,4 +147,16 @@ def before_text(before: Optional[Mapping[str, Any]]) -> str:
     return (
         f"\n\n## マージ済みの PR（ndf run）\n\nPR #{before['pr']} がマージ済みで、次の条件が残った。マージ済みの変更は作り直さず、"
         f"この残りと、PR の後に書き換えられた受け入れ条件だけを作る。\n\n{lines}"
+    )
+
+
+def redesign_text(body: str) -> str:
+    """設計に「変更要求」の回答がある Issue の本文 `body` の後ろに足す、設計を直す指示（#7192）。回答が無ければ空。"""
+    design = criteria_marks.redesign_of(body)
+    if design is None:
+        return ""
+    return (
+        f"\n\n## 設計への変更要求（ndf run）\n\nマージ済みの設計 {design} に、人が「{issue_body.CHANGE}」と回答した。この PR では、本文の `{issue_body.FIXES}` と "
+        f"`{PROGRESS_SECTION}` の回答に沿って設計の文書を直す（マージ済みの変更でも、設計は直してよい）。作りは入れず、残りとして unmet に書く。"
+        "直した設計の承認の行は `ndf run` が足すので、前の回答を承認と数えない。"
     )

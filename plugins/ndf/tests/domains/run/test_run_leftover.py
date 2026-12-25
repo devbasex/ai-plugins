@@ -288,6 +288,49 @@ def test_設計が承認されると_残りの作りを_マージ済みの_PR_�
     assert "close" in outside.calls and "- 作りの残りが未実装" in outside.prompts[0]
 
 
+CHANGED = f"""{BODY}
+## 着手の条件
+
+- [x] {DESIGN}（変更要求: オーナー・2026-12-25T10:00:00+00:00）
+- [ ] {LEFT}
+
+## 直す所
+
+- 表の 3 行目の語を直す（オーナー・2026-12-25T10:00:00+00:00）
+"""
+
+
+class Redesign(Shared):
+    """2 本目の PR で設計を直す GitHub。AI は残りに `answered` だけを書くが、PR は Issue を閉じない（`unmet` があるときの形）。"""
+
+    answered: tuple[str, ...] = ()
+
+    def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+        return super().ask(prompt, worktree, step, env)._replace(unmet=list(self.answered))
+
+
+@pytest.mark.parametrize("who", ["a", "b"])
+@pytest.mark.parametrize(
+    ("code", "unmet", "waited"),
+    [
+        (False, (), []),  # AI が承認の行を書かなくても問う
+        (False, (DESIGN, LEFT), [LEFT]),  # AI が前の設計の PR の行を写しても、直した PR の承認にする
+        (True, ("作りの残りが未実装",), []),  # 作りの残りは承認の後に流す
+    ],
+)
+def test_設計に変更要求があると_直す所を_AI_へ渡して新しい_PR_で直し_その_PR_の承認を問う(
+    machines: Any, who: str, code: bool, unmet: tuple[str, ...], waited: list[str]
+) -> None:
+    merged: list[Pull] = []
+    _design_merged(machines, merged)
+    outside = Redesign(machines.places[who], merged, CHANGED)
+    outside.next_pr, outside.settled, outside.code, outside.answered = 71, True, code, unmet  # ndf supervisor が条件待ちのラベルを外した
+    data = machines(who, outside)
+    assert (data["status"], len(merged)) == (flow.DONE, 2) and "close" not in outside.calls
+    assert "- 表の 3 行目の語を直す" in outside.prompts[0] and "## 設計への変更要求（ndf run）" in outside.prompts[0]
+    assert outside.waited == [(7, [DESIGN.replace("/70", "/71"), *waited])]
+
+
 def test_承認の前にラベルが外れて流れても_設計の承認が決まるまでマージに進まず止まる(machines: Any) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)
