@@ -465,6 +465,14 @@
       "meaning": "テーマの相談を 1 回に 1 つの質問で進め、決めたことと理由・次に考えることを theme.md に残す"
     },
     {
+      "id": "url-login",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "認証の URL を会話に出し、コードか戻り先の URL を会話で受けて、CLI のログインを終える"
+    },
+    {
       "id": "worktree",
       "args": [],
       "ndf_settings": [

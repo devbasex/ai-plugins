@@ -4,7 +4,7 @@
 gws（npm の `@googleworkspace/cli`）はコミュニティーの CLI で、Google の公式サポート外である。バージョンは 0.x である。
 
 **[google-workspace.md](google-workspace.md) の「守ること」は gws でも同じに守る。** gws は書き込みの前に確認を求めないので、本人の確認はエージェントが取る。
-読み取りだけで足りるなら、下の `gws auth login` に `--readonly` を付けて頼む。
+読み取りだけで足りるなら、下の `gws auth login` に `--readonly` を付ける。
 
 ## 流れ
 
@@ -18,18 +18,15 @@ gws（npm の `@googleworkspace/cli`）はコミュニティーの CLI で、Goo
    | --- | --- | --- |
    | 0 | `authenticated` | 4. の操作へ進む |
    | 10 | `missing` | 2. `gwscli` の導入へ戻る |
-   | 11 | `unauthenticated` | 3. 認証を案内する（`routes` の `retry` が打ち直しのコマンド） |
+   | 11 | `unauthenticated` | 3. ログインする（`routes` の `retry` が打ち直しのコマンド） |
    | 3 | `uninstallable` | npm（Node.js）が無く導入できない。理由を示して止まる |
    | 1・2 | — | `summary` と `items` を示して止まる |
 
 2. **入れない**（`missing` のとき）: 新しく入れるのは `gwscli` である。[google-workspace.md](google-workspace.md) の「導入」へ戻る。利用者が gws を名指しして導入を頼んだときだけ、`routes` の `approved`（`ndf gws check --install`）を打ち、`presentation_path` の資料（取得元・入る先・戻し方）を報告に添える。失敗（終了コード 1）は `summary` と `items` を示して止まり、`sudo` でやり直さない
 
-3. **認証を案内する**（`unauthenticated` のとき）: ブラウザでの承認が必要なため、エージェントは `gws auth login` を打たない。利用者に次を頼み（問うときの `metadata.source` は `ndf-ask:human-action`）、終えたと伝えられたら `routes` の `retry`（1. と同じ `ndf gws check`）を打つ
+3. **ログインする**（`unauthenticated` のとき）: `url-login` の Skill（[SKILL.md](../../url-login/SKILL.md)）の「`127.0.0.1` へ戻る形」で、エージェントが `gws auth login` を背景で起動し、URL を会話に出す。終わったら `routes` の `retry`（1. と同じ `ndf gws check`）を打つ
 
-   - Claude Code: `! gws auth login`
-   - ほかのランタイム: 別の端末で `gws auth login`
    - `metrics.client_config_exists` が `false` のときは、その前に `gws auth setup`（gcloud が要る）か OAuth クライアントの `client_secret.json` の用意を頼む（`summary` にも同じ案内がある）
-   - コンテナの中では、`gws auth login` を頼むときに「コンテナの中での認証」の手順も伝える。`ndf gws check` がコンテナの中と見分けると、`summary` に `curl` の案内が付く（Docker と Podman を見分ける。ほかのコンテナで付かなければ、エージェントが判断して伝える）
 
    トークンは gws が自分の設定ディレクトリに置く。エージェントはトークンと `client_secret.json` を読まない・書かない。
 
@@ -37,19 +34,11 @@ gws（npm の `@googleworkspace/cli`）はコミュニティーの CLI で、Goo
 
 ### コンテナの中での認証
 
-`gws auth login` は、コンテナの中の `127.0.0.1` の空いたポート（起動ごとに変わり、固定できない）でブラウザからの callback を待つ。コンテナの外のブラウザの `localhost` はコンテナではないため、承認しても callback が届かないことがある。利用者に次を頼む。
+`gws auth login` は、コンテナの中の `127.0.0.1` の空いたポート（起動ごとに変わり、固定できない）でブラウザからの callback を待つ。手元のブラウザからは届かないことがある（VS Code の Dev Container では、ポートが自動で転送されると、そのまま届く）。
 
-1. コンテナの中で `gws auth login` を打ち、出た URL を手元のブラウザで開いて承認する。終わるまでコマンドを止めない
-2. ブラウザに「You may now close this window.」と出たら、callback は届いている（VS Code の Dev Container では、VS Code がポートを自動で転送すると、そのまま届く）。4. へ進む
-3. ブラウザが `http://localhost:<ポート>/?code=...` に接続できないときは、アドレス欄の URL の全体をコピーし、**同じコンテナの別の端末**で打つ。URL は `&` を含むので一重引用符で囲む
-
-   ```bash
-   curl '<コピーした URL>'
-   ```
-
-   - URL は 1 回だけ使える認可コードを含む。会話に貼らず、利用者が自分で打つ。エージェントは URL を受け取らない
-   - `gws auth login` をもう一度実行するとポートが変わり、前の URL は使えない。新しい URL で承認からやり直す
-4. `gws auth login` が終了コード 0 で終わったことを確かめる。ブラウザや `curl` の「Success」は callback が届いたことだけを示し、その後のトークンの取得は失敗することがある
+- **許可の後にブラウザが移った `http://localhost:<ポート>/?code=...` の URL は、会話に貼ってよい。** 入っている認可コードは 1 回だけ使え、使った後は無効になる
+- 背景での起動・貼られた URL の照らし合わせと渡し方・終了コードの確かめ・時間切れのときの出し直しは、`url-login` の [127.0.0.1 へ戻る形](../../url-login/SKILL.md#127001-へ戻る形) に従う。gws が出す URL には `state` が無いので、照らすのは宛て先だけになる（0.22.5 で確かめた）
+- 利用者が自分の端末で打つ方法も選べる（同じ Skill の「会話で済ませられないとき」）
 
 ## 操作の対応表
 

@@ -44,18 +44,18 @@ def unauthenticated_code() -> int:
 
 
 def login_request(retry: str) -> str:
-    """利用者に `gws auth login` を頼む案内の文（Claude Code とほかのランタイムでのログインの打ち方）。`retry` は終えた後に実行するもの。
+    """`gws auth login` の URL を会話に出してログインする案内の文。`retry` は終えた後に実行するもの。
 
-    コンテナの中では、ブラウザが callback の URL に接続できないときの手（URL をコンテナの中で curl で打つ）を足す。
+    コンテナの中では、ブラウザが callback の URL に接続できないときの手（会話で受けた URL をコンテナの中で curl で打つ）を足す。
     """
     callback = ""
     if any(marker.exists() for marker in CONTAINER_MARKERS):
         callback = (
             "承認の後にブラウザが `http://localhost:<ポート>/` に接続できなければ、`gws auth login` を待たせたまま、アドレス欄の URL の全体を"
-            "コピーし、同じコンテナの別の端末で `curl '<URL>'` を打つよう伝え（URL は認可コードを含むので会話に貼らない）、"
+            "会話に貼ってもらい、宛て先を照らして同じコンテナの中で `curl '<URL>'` を打ち、"
         )
     return (
-        "利用者に `gws auth login` を頼み（Claude Code では `! gws auth login`、ほかのランタイムでは別の端末で打つ）、"
+        "`gws auth login` を背景で起動して、出た URL を会話に出し（手順は Skill の url-login）、"
         f"{callback}終えたら {retry} をもう一度実行する"
     )
 
