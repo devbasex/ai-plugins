@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
-from ndf.adapters import cli_floor
+from ndf.adapters import cli_floor, login_files
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import limits
 from ndf.domains.hooks import registration, tables
@@ -42,6 +42,7 @@ from ndf.domains.relay import (
     observe,
     registry,
     session_env,
+    session_owner,
     signals,
     stop_signal,
     switch_decide,
@@ -76,7 +77,9 @@ RESUME_HELD = (
 # 利用者が `--resume` で渡した会話を最後に動かしたアカウントを使えないときの引継ぎ（#6360）。別のアカウントで `--resume` すると
 # Claude Code が確認画面で止まるので、新しい会話を始めて前の会話の記録を読ませる
 TAKEOVER = "takeover"  # 引継ぎの起動の理由（`Launch.reason`）
-TAKEOVER_LINE = "ndf-relay: 会話 {session} を最後に動かしたアカウント {name} で続けられない（{why}）。新しい会話へ引き継ぐ"
+TAKEOVER_LINE = "ndf-relay: 会話 {session} を元のアカウント{name}で続けられない（{why}）。新しい会話へ引き継ぐ"
+# 会話ログのオーナーと同じ登録がこの PC に無いときの理由（オーナーの ID は出さない。#7183）
+OWNER_MISSING = "会話ログのオーナーのアカウントが、この PC に登録されていない"
 TAKEOVER_PROMPT = (
     "前の会話 {session} を動かしていたアカウントを使えないので、新しい会話へ引き継いだ。前の会話の記録は {transcript} にある。"
     "記録は大きいことがあるので全体は読まず、末尾から必要な分だけを読んで、目的・利用者の指示・途中の作業をつかむ。{then}"
@@ -147,6 +150,11 @@ def recorded_version(exe: Optional[str], env: Mapping[str, str], cwd: Path) -> O
     """`--version` の記録に在れば読んだバージョン。記録に無ければ None（打たない）。"""
     found = cli_floor.version_record_key(exe)
     return cli_floor.version_at("claude", exe, env, cwd) if found is not None and found[1] else None
+
+
+def _account_text(name: Optional[str]) -> str:
+    """選んだ理由の文に入れる起動先の呼び名。"""
+    return account_decide.DEFAULT_LOGIN if name is None else f"アカウント {name} "
 
 
 @contextlib.contextmanager
@@ -582,15 +590,18 @@ class LaunchSteps:
     ) -> tuple[account_decide.Pick, Choice]:
         """`--resume` で渡された会話 `session` の起動の要求（#6360）。`pick`・`others` は空きの順の選択と要求。
 
-        別のアカウントで開くと Claude Code が確認画面で止まるので、最後に動かしたアカウントだけで開く。使えなければ `others` を
+        別のアカウントで開くと Claude Code が確認画面で止まるので、`_opener` が決めたアカウントだけで開く。使えなければ `others` を
         引継ぎの要求（`Choice.takeover`）にする。上限で、ほかに起動先が無ければ、同じアカウントで開いて上限の待ちに任せる。
-        記録から分からなければ `others` のまま。"""
-        last = registry.last_run(self.s.state_dir, session)
-        if last is None:
-            reason = f"{pick.reason}。会話 {session} を最後に動かしたアカウントは記録から分からない"
+        記録からも会話ログからも分からなければ `others` のまま。"""
+        found = self._opener(session, inputs, pick.account, others)
+        if found is None:
+            reason = f"{pick.reason}。会話 {session} を最後に動かしたアカウントは記録から分からない（会話ログのオーナーからも決まらない）"
             return pick._replace(reason=reason), others
-        name = last.account
-        head = f"会話 {session} を最後に動かした{account_decide.DEFAULT_LOGIN if name is None else f'アカウント {name} '}"
+        name, head = found
+        if head is None:
+            self.last_skip = OWNER_MISSING
+            reason = f"会話 {session} を再開しない（{OWNER_MISSING}）。新しい会話へ引き継ぐ。{pick.reason}"
+            return pick._replace(reason=reason), Choice((), last=True, rows=others.rows, takeover=others)
         if name is None:
             return account_decide.Pick("keep", None, f"{head}で再開する"), Choice(())
         code = inputs.excluded(name, rows=others.rows)
@@ -602,10 +613,38 @@ class LaunchSteps:
         pinned = Choice((name,), fixed=alone, last=True, rows=others.rows, takeover=others)
         return account_decide.Pick("switch", name, f"{head}で再開する{note}", (name,)), pinned
 
-    def _take_over(self, session: str, name: str, choice: Choice, prompt: str) -> Optional[Ended]:
-        """会話 `session` を最後に動かしたアカウント `name` で開けないとき、新しい会話へ引き継いで起動する（#6360）。"""
+    def _opener(
+        self, session: str, inputs: launch_inputs.Inputs, usual: Optional[str], others: Choice
+    ) -> Optional[tuple[Optional[str], Optional[str]]]:
+        """会話 `session` を開くアカウント（None は既定のログイン）と、選んだ理由の文の頭。決まらなければ None。オーナーと同じ登録が
+        無いと分かれば、理由の文の頭を None にする（開かずに引き継ぐ）。
+
+        確認画面を出すかは会話ログのオーナーだけで決まるので（`session_owner`）、ラッパーの記録と食い違えばオーナーを採る（#7183）。
+        オーナーか、記録のアカウントの本人が読めなければ記録に従う。記録が無く、空きの順の起動先 `usual` の
+        本人も読めなければ、オーナーと違うと言い切れないので決めない。"""
+        last = registry.last_run(self.s.state_dir, session)
+        owner = session_owner.last_owner(self._transcript_of(session), self.s.transcript_bytes)
+        people = self._people(inputs) if owner is not None else {}
+        same = session_owner.openers(owner, people) if owner is not None else []
+        if last is not None and (last.account in same or people.get(last.account) is None):
+            return last.account, f"会話 {session} を最後に動かした{_account_text(last.account)}"
+        if same:
+            name = next((n for n in same if n is not None and inputs.excluded(n, rows=others.rows) is None), same[0])
+            differs = f"（記録の{_account_text(last.account)}と食い違う）" if last is not None else ""
+            return name, f"会話 {session} の会話ログのオーナー{differs}の{_account_text(name)}"
+        return None if last is None and people.get(usual) is None else (None, None)
+
+    def _people(self, inputs: launch_inputs.Inputs) -> dict[Optional[str], Optional[session_owner.Person]]:
+        """登録済みアカウントと既定のログイン（None。最後に置く）の本人。既定のログインが環境の認証を引き継ぐなら、本人は分からない。"""
+        env = session_env.child_env(self.s.environ, self.s.state_dir, None, decided=True)
+        config = env.get("CLAUDE_CONFIG_DIR")
+        default = None if session_env.inherited_auth(env) else session_owner.logged_in(Path(config) if config else login_files.home_of(env))
+        return {**{n: session_owner.logged_in(reg.account_dir(self.store, n)) for n in inputs.registered}, None: default}
+
+    def _take_over(self, session: str, name: Optional[str], choice: Choice, prompt: str) -> Optional[Ended]:
+        """会話 `session` を元のアカウント `name`（登録が無ければ None）で開けないとき、新しい会話へ引き継いで起動する（#6360）。"""
         new = str(uuid.uuid4())
-        self._say(TAKEOVER_LINE.format(session=session, name=name, why=self.last_skip))
+        self._say(TAKEOVER_LINE.format(session=session, name=f" {name} " if name else "", why=self.last_skip))
         self._log({"kind": TAKEOVER, "from": session, "to": new, "account": name, "reason": self.last_skip})
         return self._start(Launch(1, new, choice, self._takeover_prompt(session, prompt), resume=False, reason=TAKEOVER))
 
@@ -617,9 +656,13 @@ class LaunchSteps:
         docs = bool(path) and shutil.which(switch_decide.SHARED_DOC_COMMAND, path=path) is not None
         return switch_decide.handover_prompt(docs, limit)
 
+    def _transcript_of(self, session: str) -> Path:
+        """会話 `session` の会話の記録のパス。"""
+        return self.s.cwd / observe.transcript_path(self.s.environ, self.s.cwd, session)
+
     def _takeover_prompt(self, session: str, prompt: str) -> str:
         """引継ぎの新しい会話へ送る最初の入力。前の会話の記録の場所と、利用者の起動時のプロンプト（無ければ入力を待つ指示）を渡す。"""
-        transcript = self.s.cwd / observe.transcript_path(self.s.environ, self.s.cwd, session)
+        transcript = self._transcript_of(session)
         then = TAKEOVER_SAID.format(prompt=prompt) if prompt else TAKEOVER_WAIT
         return TAKEOVER_PROMPT.format(session=session, transcript=transcript, then=then)
 
