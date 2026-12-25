@@ -10,8 +10,6 @@
 
 **記録は走査から外す。** 記録は起きたことをそのまま残すもので、読みやすさのために分ける
 対象ではない。分けると、当時の 1 件がどこまでだったかが読み取れなくなる。
-
-**書式が 1 ファイルであることを前提にする文書も外す。** 外した理由は `EXEMPT` に書く。
 """
 
 from __future__ import annotations
@@ -29,17 +27,7 @@ RECORD_PREFIXES = (
     "issues/",
     "docs/development-history/",
     "docs/presentations/",
-    # 版ごとのトークン消費の記録。集計した時点の値をスクリプトが 1 組（.md / .json）で書き、以後は追随しない
-    "docs/metrics/ndf-token-usage/",
 )
-
-# 書式が 1 ファイルであることを前提にする文書。理由を値に書く。
-EXEMPT: dict[str, str] = {
-    "docs/archive/scripts-map/inventory.md": (
-        "スクリプト 618 本をファイル単位で 1 つの表に並べる一覧で、置き場をまたいで見比べることを前提にする。"
-        "分けると利用先・利用元をたどるたびに文書を行き来する（利用者の指示、2026-11-11）"
-    ),
-}
 
 
 def tracked_markdown(root: Path) -> list[str]:
@@ -82,43 +70,21 @@ def measure(root: Path, paths: list[str]) -> tuple[list[tuple[int, str]], list[t
             continue
         count = line_count(target)
         counts.append((count, rel))
-        if count > LIMIT and rel not in EXEMPT:
+        if count > LIMIT:
             over.append((count, rel))
     return counts, over
-
-
-def exemption_problems(root: Path) -> tuple[list[str], list[str]]:
-    """要らなくなった除外。基準を下回った文書と、指し先を失った文書。"""
-    # **除外は片方向ではない。** 基準を下回った文書も、指し先を失った文書も、除外
-    # そのものが要らなくなっている（後者は #417 の 6）。
-    stale = sorted(rel for rel in EXEMPT if (root / rel).is_file() and line_count(root / rel) <= LIMIT)
-    missing = sorted(rel for rel in EXEMPT if not (root / rel).is_file())
-    return stale, missing
 
 
 def print_report(counts: list[tuple[int, str]]) -> None:
     print(f"走査: {len(counts)} 本 / 上限 {LIMIT} 行")
     for count, rel in sorted(counts, reverse=True)[:10]:
-        mark = "  (除外)" if rel in EXEMPT else ""
-        print(f"{count:5d}  {rel}{mark}")
+        print(f"{count:5d}  {rel}")
 
 
-def print_errors(over: list[tuple[int, str]], stale: list[str], missing: list[str]) -> None:
+def print_errors(over: list[tuple[int, str]]) -> None:
     for count, rel in sorted(over, reverse=True):
         print(
-            f"ERROR: {rel} が分割の基準を超えている（{count} 行 / 上限 {LIMIT} 行）。"
-            "セクションごとに分割するか、書式が 1 ファイルを前提にするなら EXEMPT へ"
-            "理由とともに足す",
-            file=sys.stderr,
-        )
-    for rel in stale:
-        print(
-            f"ERROR: {rel} は基準を下回っているのに EXEMPT に残っている。除外を外す",
-            file=sys.stderr,
-        )
-    for rel in missing:
-        print(
-            f"ERROR: {rel} は EXEMPT に載っているのに存在しない。除外を外す",
+            f"ERROR: {rel} が分割の基準を超えている（{count} 行 / 上限 {LIMIT} 行）。セクションごとに分割する",
             file=sys.stderr,
         )
 
@@ -141,7 +107,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     counts, over = measure(root, paths)
-    stale, missing = exemption_problems(root)
 
     # 除外の後に 1 件も残らないなら、チェックは働いていない。`git ls-files` が非空でも
     # 起こりうるため、走査対象の有無とは別に見る（#417 の 2）。
@@ -154,9 +119,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.report:
         print_report(counts)
-    print_errors(over, stale, missing)
+    print_errors(over)
 
-    if over or stale or missing:
+    if over:
         return 1
     print(f"Markdown line limits are satisfied ({len(counts)} files, limit {LIMIT})")
     return 0

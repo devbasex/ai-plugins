@@ -92,7 +92,7 @@
 | worktree | 開発の変更を行う git worktree。課題ごとに 1 つ切る | `.worktrees/<ブランチ名>`、`/ndf:worktree` | [worktree](../../worktree/SKILL.md) |
 | メインディレクトリ | リポジトリを clone したディレクトリ。`issues/` `docs/` と各ランタイムの設定は、ここで編集してよい | `git rev-parse --git-common-dir` の親 | [worktree](../../worktree/SKILL.md) の用語の表 |
 | リリースブランチ | 本番チャネルへ入れる変更を集め、バージョンを上げるブランチ | `release/v<バージョン>` | [release-steps.md](../../release/references/release-steps.md) |
-| 安定版と実験版 | NDF の変更の 2 つの経路。既定で働くもの（安定版）は工程どおりに、呼んだときだけ働くもの（実験版）はその場で実装して使ってから入れる | stable / experimental、ジャーナル `docs/ndf-experiments.md` | NDF のリポジトリの `AGENTS.md` の「安定版と実験版」 |
+| 安定版と実験版 | NDF の変更の 2 つの経路。既定で働くもの（安定版）は工程どおりに、呼んだときだけ働くもの（実験版）はその場で実装して使ってから入れる | stable / experimental | NDF のリポジトリの `AGENTS.md` の「安定版と実験版」 |
 | 範囲外の課題 | この変更の受け入れ条件にも直す対象にも入らない課題。見つけたその場で issue にする | `/ndf:out-of-scope` | [out-of-scope](../../out-of-scope/SKILL.md) |
 | 棚卸し | 既存の課題の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。スクラムのバックログリファインメントに当たる | `/ndf:backlog-refinement`、`ndf issues` | [backlog-refinement](../../backlog-refinement/SKILL.md) の「用語」 |
 | 実装計画 | どの順で、どのタスクに分けて作るかと、その理由を書く文書 | 文書の一式の `plan.md` | [文書の役割の表](../../requirements-design/references/document-roles.md) |

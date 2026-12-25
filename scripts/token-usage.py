@@ -1139,7 +1139,7 @@ def collect(
 ) -> tuple[list[Session], int, dict]:
     """記録を 1 回読み、外部 CLI と帳簿の行を寄せてから版で絞る。（会話, 寄せ先の無い外部 CLI の件数, 読み飛ばした件数）を返す。
 
-    `token-usage-snapshot.py` が読み込みを 1 回にするために関数として呼ぶ。`usage_root` を渡したときだけ
+    `usage_root` を渡したときだけ
     使用量の帳簿を読み、寄せ先の無い行の件数を読み飛ばした件数の「帳簿の寄せ先が無い」に数える。
     """
     sessions, seats, skipped = read_claude(claude_root, idle_cap, until, since)

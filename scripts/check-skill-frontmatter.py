@@ -202,8 +202,7 @@ NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # description を二重引用符で書いたか（Kiro は未引用のコロンで検出に失敗する）。YAML の値は引用符を外して返るため、字面で見る
 DOUBLE_QUOTED_DESC_RE = re.compile(r'^description:[ \t]*"', re.MULTILINE)
 # 廃止した旧書式（`Triggers: 'a', 'b'`）。残っていたら失敗させる。ラベルと引用符の分だけ
-# 長いうえ、実測では description 末尾の列挙は暗黙起動へ届きにくかった
-# （docs/archive/ndf-skill-inventory/02-frontmatter-and-triggers.md）。
+# 長いうえ、実測では description 末尾の列挙は暗黙起動へ届きにくかった（AUTHORING.md「トリガ語の書式」）。
 LEGACY_TRIGGER_RE = re.compile(
     # ラベルの直後に引用符付きの語が続くものだけを旧書式と見なす。
     # 「This will trigger: ...」のような一般名詞としての用法で失敗させないため。

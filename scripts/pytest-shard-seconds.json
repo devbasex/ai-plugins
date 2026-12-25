@@ -690,7 +690,6 @@
   "scripts/tests/test_sync_version_mentions.py": 6.3,
   "scripts/tests/test_token_usage.py": 8.0,
   "scripts/tests/test_token_usage_ledger.py": 1.0,
-  "scripts/tests/test_token_usage_snapshot.py": 2.6,
   "scripts/tests/test_validate_manifests_shapes.py": 1.3,
   "scripts/tests/test_validate_manifests_version.py": 3.1,
   "scripts/tests/test_validate_mcp_codex_servers.py": 1.6,
