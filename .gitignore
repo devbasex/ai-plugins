@@ -59,6 +59,10 @@ ${SERENA_HOME}/
 # pytest が実行のたびに作る作業領域
 .pytest_cache/
 
+# テストの計測の出力（coverage。並列に流すと .coverage.<ホスト名> も作られる）
+.coverage
+.coverage.*
+
 # 開発用の作業ツリー
 .worktrees/
 

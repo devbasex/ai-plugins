@@ -188,12 +188,16 @@ class DocSplitOps:
         """ベースブランチを取得し直して、NDF の新しいバージョンへの対応で残る項目を選ぶ（#6855）。"""
         return upgrade_look.left_at(Path(main), debt_run.patrol_base(Path(main)).head)
 
-    def titled_open(self: Any, main: str, head: str) -> Optional[int]:
-        """題が `head` で始まる開いている Issue の番号（ほかのマシンが作ったものも含む）。作成者で絞るリポジトリでは、外の人の Issue を数えない。"""
+    def titled_all(self: Any, main: str, head: str) -> dict[int, str]:
+        """題が `head` で始まる開いている Issue の番号 → 題（ほかのマシンが作ったものも含む）。作成者で絞るリポジトリでは、外の人の Issue を数えない。"""
         issues = self._issues(main)
         usable = authors.reusable(issues.trust_source(), self.limits(main))
         rows = (r for r in self._open_rows(main, issues) if is_issue(r) and str(r["title"]).startswith(head))
-        return next((int(r["number"]) for r in rows if usable(dict(r))), None)
+        return {int(r["number"]): str(r["title"]) for r in rows if usable(dict(r))}
+
+    def titled_open(self, main: str, head: str) -> Optional[int]:
+        """題が `head` で始まる開いている Issue の番号（`titled_all` の最初の 1 件）。無ければ None。"""
+        return next(iter(self.titled_all(main, head)), None)
 
     def open_pull_count(self: Any, main: str) -> int:
         """開いている PR の数。Issue の管理先が GitHub でなくても、PR は GitHub で数える。"""

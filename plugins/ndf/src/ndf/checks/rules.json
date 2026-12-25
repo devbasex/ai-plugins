@@ -212,7 +212,7 @@
     "max_chars": 80,
     "min_body_nodes": 20,
     "kept": [],
-    "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions", "failure_of"]
+    "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions", "failure_of", "measure_health", "fix_health"]
   },
   "internal_names": {
     "writers": {"write_record": 0, "append": null, "append_locked": null}

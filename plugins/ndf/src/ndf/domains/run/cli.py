@@ -214,6 +214,8 @@ def _report(numbers: list[int], main: Path) -> int:
         "issues": len(items),
         **spend.total(items),
         "by_version": report.per_version(items),
+        "by_step": report.per_step(items, ("step",)),
+        "by_version_step": report.per_step(items, ("version", "step")),
         "by_week": report.per_week(items),
         "by_arm": report.per_arm(items),
         "by_feature": report.per_feature(items),

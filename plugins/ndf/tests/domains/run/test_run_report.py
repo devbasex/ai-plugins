@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.run import flow, report, reverts, upgrade
+from ndf.domains.records.usage_decide import Usage
+from ndf.domains.run import flow, report, reverts, spend, upgrade
 from ndf.domains.run.outside import Answer, Failed
 from ndf.domains.run.spend import Spend
 
@@ -299,3 +300,65 @@ def test_report_は課題発見が起票した_Issue_を観点ごとに数え_�
     assert run_cli.main(["--report"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert "discovered" not in out["metrics"] and "HTTP 401" in out["warnings"][0] and "issues" in out["metrics"]
+
+
+def _asked(step: str, version: str, *replies: tuple[int, Optional[int]]) -> dict[str, Any]:
+    """AI を呼んだ工程の記録。`replies` は呼び出しごとの（新しく読ませた量, 応答の回数）。"""
+    spents = [Spend(1.0, tokens=Usage(0, 10, read, 5), turns=turns or 0) for read, turns in replies]
+    total = sum(spents, Spend())
+    calls = [spend.call_record(s, "2026-12-14T00:05:00+00:00") for s in spents]
+    return _t(step, "00:00", "10:00", version=version, **{flow.STEP_SPENT: spend.charged(None, total), flow.AI_CALLS: calls})
+
+
+def _used(issue: int, *times: dict[str, Any]) -> dict[str, Any]:
+    return report.row({**flow.first_record(issue), "times": list(times)}, "merge")
+
+
+def test_工程ごとの使用量を_工程別とバージョン別に_読ませた量の多い順で出す() -> None:
+    items = [
+        _used(1, _asked("docs", "12.14.0", (100, 3)), _asked("build", "12.14.0", (200, 5), (50, 2)), _t("check", "10:00", "11:00")),
+        _used(2, _asked("build", "12.15.0", (90, 4))),
+    ]
+    steps = report.per_step(items, ("step",))
+    assert [(s["step"], s["issues"], s["runs"], s["calls"], s["turns"], s["new_read_median"]) for s in steps] == [
+        ("build", 2, 2, 3, 11, 170),
+        ("docs", 1, 1, 1, 3, 100),
+    ]
+    assert (steps[0]["tokens"]["cache_creation_input_tokens"], steps[0]["tokens"]["output_tokens"], steps[0]["usd"]) == (340, 30, 3.0)
+    versions = report.per_step(items, ("version", "step"))
+    assert [(v["version"], v["step"], v["calls"]) for v in versions] == [
+        ("12.14.0", "build", 2),
+        ("12.14.0", "docs", 1),
+        ("12.15.0", "build", 1),
+    ]
+
+
+def test_応答の回数を記録していない工程は_0_でなく空にする() -> None:
+    old = _asked("build", "12.14.0", (100, 1))
+    del old[flow.AI_CALLS]  # 呼び出しごとの記録を足す前のバージョンの記録
+    [got] = report.per_step([_used(1, old)], ("step",))
+    assert (got["runs"], got["calls"], got["turns"], got["new_read_median"]) == (1, None, None, 100)
+    [got] = report.per_step([_used(1, _asked("build", "12.15.0", (100, None)))], ("step",))
+    assert (got["calls"], got["turns"]) == (1, None)
+
+
+def test_呼び出しごとの使用量を工程の記録に残し_report_に出す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    class Counted(Fake):
+        def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
+            return super().ask(prompt, worktree, step, env)._replace(spent=Spend(1.0, tokens=Usage(1, 2, 30, 4), turns=6))
+
+    data = drive(repo, Counted(repo), 7)
+    [build] = [t for t in data["times"] if t["step"] == "build"]
+    [call] = build[flow.AI_CALLS]
+    assert (call["turns"], call["tokens"]["cache_creation_input_tokens"], call["tokens"]["output_tokens"]) == (6, 30, 2)
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    [step] = [s for s in out["metrics"]["by_step"] if s["step"] == "build"]
+    assert (step["calls"], step["turns"], step["new_read_median"]) == (1, 6, 31)
+    assert {s["version"] for s in out["metrics"]["by_version_step"]} == {upgrade.OWN_VERSION}
+    assert out["items"][0]["step_usage"]

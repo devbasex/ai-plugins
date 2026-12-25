@@ -76,7 +76,6 @@
       "exclude": [
         "docs/presentations/**",
         "docs/articles/**",
-        "docs/archive/**",
         "docs/development-history/**",
         "docs/metrics/**",
         ".ndf/mvv.md",

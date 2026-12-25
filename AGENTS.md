@@ -83,12 +83,12 @@ Pull Request ごとには上げない。担い手と時期の決まりは `relea
 | 何が当たるか | 既定で働くもの。hook・Skill 本文の手順・結果 JSON の契約・リリースと版・承認ゲート | 呼んだときだけ働くもの。補助のスクリプト・新しい選択肢・閾値・手順の工夫 |
 | 保存先 | 今の場所 | リポジトリの根の `experimental/ndf/`（`plugins/ndf/` の外） |
 | 経路 | `ndf run` が選ぶモードどおり | その場で実装し、手元で 1 回使ってから PR → CI → マージ。課題は起票しない |
-| 記録 | 課題と Pull Request | 11.x の台帳は未定。10 系の台帳は [docs/archive/ndf-experiments.md](docs/archive/ndf-experiments.md) にある |
+| 記録 | 課題と Pull Request | 入れた Pull Request の本文。台帳のファイルは持たない |
 
 - **実験版の保存先は、保存先の表（`plugins/ndf/contracts/domains/locations.json` の項目 `experimental`）が持つ。** Claude Code も Codex も `plugins/ndf/` を丸ごと配るため、その外に置く。呼ぶときは `python3 experimental/ndf/<名前>.py` と打ち、`bin/` にエントリポイントを置かない
 - **実験版は、マージの前から worktree のパスで呼んでよい。** リリースを待たずに実践で使うためである
 - **既定で動くもの（コード・hook・設定と、Skill とエージェントの本文）から実験版を参照しない。** 参照すると既定の振る舞いに実験版が漏れる。参照は `ndf check` の規則 `experimental` が落とす。README は利用者向けの説明なので、実験版の保存先を紹介してよい
-- **効いた実験版は安定版の経路で本体へ移す。** 使われなかった実験版は消す。どちらも台帳の「行き先」に書く
+- **効いた実験版は安定版の経路で本体へ移す。** 使われなかった実験版は消す。どちらも、移すか消す Pull Request の本文に、使った結果と理由を書く
 - 実験版を足すと決めるのは AI でよい。既定の振る舞いを変えたくなった時点で安定版の経路へ移る
 - **安定版の直しは正式版の PATCH で届ける。** 実験版は既定で動くものの直しを載せられないため、実験版の経路は変えない
 
@@ -137,11 +137,9 @@ ai-plugins/
 | [docs/development-guideline.md](docs/development-guideline.md) | NDF の開発指針（優先すること・検査を掛ける範囲・Issue の棚卸しの基準）。手続きの 6 つの目的と、変更を分ける 5 つの軸は [docs/ndf/methodology.md](https://github.com/devbasex/ai-plugins/blob/docs/docs/ndf/methodology.md) |
 | [docs/plugin-development-guide.md](docs/plugin-development-guide.md) | プラグイン開発ガイド（構造、plugin.json、検証） |
 | [docs/versioning-and-distribution.md](docs/versioning-and-distribution.md) | 版とリリース（チャネル、版の付け方、ランタイムごとの取得と導入、版数を持つ箇所、過去の版へ戻る）。版数の扱いの正本 |
-| [docs/archive/ndf-experiments.md](docs/archive/ndf-experiments.md) | 10 系の NDF の実験版の台帳（試した仕組み・使った結果・行き先）。11.0.0 で archive へ移した |
 | [docs/presentations/](docs/presentations/) | 勉強会などで使うスライド資料。生成スクリプト（pptxgenjs）・台本・構成メモを資料ごとのディレクトリに置く（作り方は `release` の `form-slide.md`）。**発表日時点の記録で、以後の構成変更には追随しない** |
 | [docs/articles/](docs/articles/README.md) | 社外ブログへ載せる記事の正本。**書いた日時点の記録で、以後の構成変更には追随しない** |
 | [docs/claude-code-skills-survey/](docs/claude-code-skills-survey/01-findings.md) | Claude Code Skills調査レポート（3 本） |
-| [docs/ndf-12-survey/](docs/ndf-12-survey/README.md) | NDF 12 に向けた調査（11.0 の振り返り 4 本と、目指すことの調査 1 本）。**書いた日時点の記録で、以後の構成変更には追随しない** |
 | [docs/development-history/](docs/development-history/) | 2026-09-02 までの開発履歴と知見。**以降の振り返りは、起点の issue か Pull Request のコメントに残す**（`backlog-refinement` の `references/retrospective.md`） |
 | [plugins/ndf/README.md](plugins/ndf/README.md) | NDFプラグイン（Claude Code・Codex 共通） |
 

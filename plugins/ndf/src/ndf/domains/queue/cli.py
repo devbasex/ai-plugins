@@ -92,6 +92,7 @@ from ndf.domains.queue import (
     carry,
     concurrency,
     debt_run,
+    health,
     history,
     history_report,
     open_pulls,
@@ -226,8 +227,8 @@ def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
 
 
 def _add_child_options(one: Any) -> None:
-    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）のオプション。人は打たない。"""
-    for child in (stocktake_run.OPTION, debt_run.OPTION):
+    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）のオプション。人は打たない。"""
+    for child in (stocktake_run.OPTION, debt_run.OPTION, health.OPTION):
         one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
 
 
@@ -720,8 +721,9 @@ def _dispatch(argv: list[str]) -> int:
     main_dir = places.main_dir(Path.cwd())
     if args.stocktake:
         return result.emit(stocktake_run.main(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
-    if args.debt:
-        return result.emit(debt_run.main(main_dir))
+    child = next((run for on, run in ((args.debt, debt_run.main), (args.health, health.measure_all)) if on), None)
+    if child is not None:
+        return result.emit(child(main_dir))
     if args.take_ready:
         skip = [int(n) for n in re.findall(r"\d+", args.skip)] if args.skip is not None else []
         return result.emit(take_ready.take_result(TOOL, _tracker_at(main_dir), main_dir, os.environ, skip))

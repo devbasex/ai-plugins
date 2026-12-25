@@ -43,6 +43,9 @@ def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
 class Fake:
     """偽の外の口。`answers` を順に AI の回答として返し、起動した `ndf run` の状態は `states` が持つ。"""
 
+    # 健全さの測りは終わらず（`test_queue_health`。#7198）、新しいバージョンに合わせていない設定は無い（`test_queue_upgrades`。#6855）
+    health_measure, health_running, upgrades_left = (lambda self, main: None), (lambda self, main: True), (lambda self, main: [])
+
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
@@ -104,9 +107,6 @@ class Fake:
 
     def split_look(self, main: str) -> SplitLook:
         return SplitLook("main", True, [], [], None, False)  # 文書を断片へ切り替えない（`test_queue_doc_split` が確かめる。#6837）
-
-    def upgrades_left(self, main: str) -> list[Any]:
-        return []  # 新しいバージョンに合わせていない設定は無い（`test_queue_upgrades` が確かめる。#6855）
 
     def open_pulls(self, main: str) -> dict[str, Any]:
         return self.open_prs

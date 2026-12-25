@@ -19,7 +19,7 @@
 
 ## 目指すこと: 変更し続けられること
 
-**NDF が開発で目指すのは、次の変更を、速く・安全に・見込みどおりに入れられ、入れた後も動かし続けられる状態を、システムの寿命のあいだ保つことである。** 保守性・運用のしやすさ・改修のしやすさ・負債を溜めないことは、どれもこの言い換えである。1 回動くコードを作るだけなら Vibe coding でも足りる。長く使うソフトウェアでは、時間の軸を持たないことが高くつく。根拠の研究・主張・ISO の基準は [NDF 12 の材料: Vibe coding でない開発が目指すこと](ndf-12-survey/05-professional-engineering.md) にある。
+**NDF が開発で目指すのは、次の変更を、速く・安全に・見込みどおりに入れられ、入れた後も動かし続けられる状態を、システムの寿命のあいだ保つことである。** 保守性・運用のしやすさ・改修のしやすさ・負債を溜めないことは、どれもこの言い換えである。1 回動くコードを作るだけなら Vibe coding でも足りる。長く使うソフトウェアでは、時間の軸を持たないことが高くつく。根拠は、内部の品質を下げても速くならないこと（[Fowler](https://martinfowler.com/articles/is-quality-worth-cost.html)・[Code Red](https://arxiv.org/abs/2203.04374)）、AI で速さは上がっても安定性は下がり、体感は当てにならないこと（[DORA 2025](https://cloud.google.com/blog/products/ai-machine-learning/announcing-the-2025-dora-report)・[METR](https://arxiv.org/abs/2507.09089)）、品質管理と情報セキュリティの基準がトレーサビリティと変更管理を求めること（ISO 9001・ISO/IEC 27001。P7）である。
 
 例: 2026-12-13 の 12.1 の作業では、5 本のレーンが互いの変更を知らずに `domains/run/` と `adapters/ci.py` を書き換え、main との衝突が同じ所で繰り返した（P2 が崩れた）。直すたびに文書の AI をやり直して待ちが延び、直す回数の上限で止まった Issue も出た。速さだけを見ていると、この手戻りは指標に表れない（P6）。
 
@@ -281,7 +281,7 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 | 文書の一式 | `docs/<対象>/fragments/` の断片（今は `docs/ndf/`。組み立てた文書は `docs` のブランチ） | `ndf run` の工程「文書」が、コードの変更と同じ PR で書き直す | 機能を消す PR で、同じ工程が章を消す |
 | 指針と手引き | `docs/development-guideline.md`・`docs/versioning-and-distribution.md`・`docs/plugin-development-guide.md`・`docs/project-overview.md` | 決まりを変える PR で直す | 一式か別の指針へ移したら消す |
 | 生成物 | 用語集の文書（`docs` のブランチの `docs/glossary.md`・`docs/glossary/*.md`。追跡しない）・`docs/metrics/` | 生成のスクリプトだけが書く。手で直さない | 元のデータと一緒に |
-| 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/ndf-12-survey/`・`docs/claude-code-skills-survey/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/`・`docs/archive/` | 書いた日の内容のまま直さない | 消さない |
+| 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/claude-code-skills-survey/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/` | 書いた日の内容のまま直さない | 使われなくなったら、今も効く決定を受け持つ文書へ短く移してから消す。消したものは Git の履歴で読む |
 
 - 新しい文書は、上の種類のどれかに置く。どの種類にも当たらない文書は作らず、一式の章にする
 
