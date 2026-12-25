@@ -396,8 +396,13 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     _restore_stuck(world, main, entry, sorted(before - waiting - closed - set(entry["queue"])))
 
 
-def _read_conditions(world: World, main: str, waits: Sequence[Mapping[str, Any]]) -> None:
-    """条件待ちの行 `waits` の、名指しした Issue の状態と、読む時期の来た検索の件数を読んで写す。"""
+def _read_conditions(world: World, main: str, waits: Sequence[dict[str, Any]]) -> None:
+    """条件待ちの行 `waits` の、名指しした Issue の状態と、読む時期の来た検索の件数を読んで写す。
+    「変更要求」の回答がある設計の PR がマージ済みかも読む。読めなければ、次の周で読み直す（#7192）。"""
+    for row in waits:
+        if (design := row.get(start_waits.REDESIGN)) is not None and start_waits.unmet_of(row):
+            with _keep_previous(f"#{row['issue']} の設計の PR を読めない"):
+                row[start_waits.REDESIGNING] = world.design_merged(main, row["issue"], design)
     refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
     if refs or queries:
         start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())

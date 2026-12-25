@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from ndf.domains.queue import scope as scope_mod
-from ndf.domains.queue import settle, shape
+from ndf.domains.queue import settle, shape, wish_runs
 from ndf.domains.run import record, upgrade
 
 from .test_queue_plan import MAIN, MATERIAL, Fake, answer
@@ -40,3 +40,13 @@ def test_閉じない理由と流さない理由は_理由ごとに回答の順�
         "#6 は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるか、人の要望が番号を挙げて流し直すと頼むまで流さない",
     ]
     assert entry["queue"] == [7]
+
+
+def test_確かめ待ちの_Issue_を判断がキューへ入れて除いたら_要望の断りに確かめ待ちと書く() -> None:
+    # 判断が「queue に入れた」と書いたのに、「キューに入らなかった」とだけ断られた（devbasex/nd-factory#2045・#7192）
+    entry = {**shape.new_entry(), scope_mod.AUTHORS: scope_mod.ALL, shape.VERIFYING: [{"issue": 1, "reason": "check: 実機で見る"}]}
+    wishes = [{"text": "#1 を流す", "at": "t"}]
+    errors = settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[1])}, wishes)
+    (row,) = wish_runs.outcomes(entry, wishes, errors, [1])
+    assert (entry["queue"], row["result"]) == ([], wish_runs.REFUSED)
+    assert row["reasons"] == ["#1 は partial で確かめ待ちなので、残りの条件が満たされるまで流さない"]

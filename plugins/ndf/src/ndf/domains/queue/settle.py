@@ -14,7 +14,7 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 `partial`（マージしたが満たしていない受け入れ条件が残った）で終わった Issue は、閉じず、流し直さず、キューの外の
 確かめ待ち（`verifying`）に置く。判断の AI が閉じる・キューへ入れると回答しても、スクリプトが行わない。Issue の本文の `## 進行` に
 人か AI が確かめの結果を書くと、材料で分かり、確かめ待ちを外れる（#5906）。残りにコードの作業があるか、マージの後に受け入れ条件が書き換えられた Issue は、
-材料が確かめ待ちに載せないので流し直せる（`leftover.waits`。#6059）。
+材料が確かめ待ちに載せないので流し直せる（`leftover.waits`。#6059）。マージ済みの設計に「変更要求」の回答がある Issue も、設計を直すので載せない（#7192）。
 
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、キューへ入れない。流している Issue はまとめず、
 承認・回答を待つ Issue は閉じない（#6235）。まとめ用の Issue は範囲へ入れる（#5958）。
@@ -106,11 +106,16 @@ def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: 
         drop_row(entry, APPROVALS, number)
 
 
-def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any]) -> set[int]:
-    """確かめ待ちを材料で直し、閉じない・流さない Issue の番号を返す。`## 進行` が書かれた Issue は確かめ待ちを外れる。"""
+def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any], errors: list[str]) -> set[int]:
+    """確かめ待ちを材料で直し、閉じない・流さない Issue の番号を返す。`## 進行` が書かれた Issue は確かめ待ちを外れる。
+    判断が閉じる・流すと選んだものは、行わない理由を `errors` へ足す（着手の条件も待つ Issue の流さない理由は、そちらで足す。#7192）。"""
     if VERIFYING in judged:
         entry[VERIFYING] = [{"issue": v["issue"], "reason": v["reason"]} for v in judged[VERIFYING] if not v.get("progress")]
-    return {v["issue"] for v in entry[VERIFYING]}
+    verifying, answer = {v["issue"] for v in entry[VERIFYING]}, judged["answer"]
+    _add_refusals(errors, [c["issue"] for c in answer["close"]], verifying, "は partial で確かめ待ちなので閉じない")
+    why = "は partial で確かめ待ちなので、残りの条件が満たされるまで流さない"
+    _add_refusals(errors, answer["queue"], verifying - waiting_issues(entry), why)
+    return verifying
 
 
 def _umbrella_body(merge: Mapping[str, Any]) -> str:
@@ -463,9 +468,8 @@ def settle_answer(
     named_before = named_in_plan(entry)
     entry[NAMED] = named_with(entry, wishes)  # この判断の間は、名指しした Issue をすべて範囲に入れる
     candidates = _unblock_candidates(entry, answer)
-    verifying = _settle_verifying(entry, judged)
+    verifying = _settle_verifying(entry, judged, errors)
     closing = [c["issue"] for c in answer["close"]]
-    _add_refusals(errors, closing, verifying, "は partial で確かめ待ちなので閉じない")
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = _outside_chosen(entry, answer, removals, errors)
     approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}  # 承認・回答を待つ Issue も閉じない（#6235）

@@ -207,6 +207,8 @@ SPLIT_FAILED = "ndf run が分けたときに書けなかった"
 # `ndf verify` が確かめの Issue を閉じるときの結果
 VERIFY_RESULT = "ndf verify の結果"
 # 決めることの質問（`ndf ask`）の回答の選択肢。回答は `<選択肢>: decide: <判断>` の行で写す（#6437）
+# 「変更要求」の回答の、直す所を写す本文の見出し
+FIXES = "## 直す所"
 APPROVE, CHANGE, DROP = "承認する", "変更要求", "作らない"
 PROGRESS_HEADS = (
     REFEREE_DECIDED,

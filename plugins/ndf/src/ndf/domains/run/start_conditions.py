@@ -166,12 +166,23 @@ def with_design_pr(unmet: Iterable[str], pr: str) -> list[str]:
     設計の承認と読まず、承認の質問が出ないためである。"""
     filled = []
     for item in unmet:
-        text = " ".join(item.split())
-        kind = _KIND.match(text)
-        head, rest = (None, text) if kind is None else (kind[1], kind[2].strip())
+        head, rest = _split_kind(item)
         linkless = design_gate.asks(head, rest) and design_gate.pr_of(head, rest) is None
         filled.append(design_gate.condition(pr) if linkless else item)
     return filled
+
+
+def _split_kind(item: str) -> tuple[Optional[str], str]:
+    """条件の 1 行 `item` の種類（読めなければ None）と、種類の後の文。"""
+    text = " ".join(item.split())
+    kind = _KIND.match(text)
+    return (None, text) if kind is None else (kind[1], kind[2].strip())
+
+
+def asking_design(unmet: Iterable[str]) -> list[str]:
+    """設計を直した PR の残り `unmet` に、その PR の設計の承認の行（`design_gate.THIS_PR`）を必ず入れたもの（#7192）。
+    AI が書いた設計の承認の行は除く。前の設計の PR を指す行のままだと、回答の済んだ質問と読んで新しい質問を出さないためである。"""
+    return [design_gate.THIS_PR, *(u for u in unmet if not design_gate.asks(*_split_kind(u)))]
 
 
 def waits_on_self(unmet: Iterable[str], repo: str, number: int) -> bool:

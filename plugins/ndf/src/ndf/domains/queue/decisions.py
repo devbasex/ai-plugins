@@ -13,6 +13,8 @@
 
 チェックは、`## 着手の条件` の行と、`## 受け入れ条件` の同じ判断の `decide:` の行の両方に付ける（#6524）。受け入れ条件の行が
 残ると、`ndf run` が満たされない条件と見て止まり、計画が同じ承認をもう一度問うためである。
+設計の承認への「変更要求」では、受け入れ条件の行にチェックを付けない。設計がマージ済みなら、ほかの条件が残っていてもこのサイクルで流して
+設計を直し（`start_waits`）、直した PR の承認を新しい質問として出す（#7192）。
 
 途中で落ちても、同じ回答で始めからやり直すと同じ結果になる（チェック済みの行・同じ行・閉じた Issue を重ねない）。
 """
@@ -50,7 +52,7 @@ OTHER_OPTIONS = (
 NO_REASON = "推す理由は無い"
 # 質問の「分かったこと」に出す要点の数の上限
 POINTS = 5
-FIXES = "## 直す所"
+FIXES = issue_body.FIXES
 # 回答の項目の、行の文の名前（質問の `decide` と、判断の回答の `decide`・`to_check`）
 CONDITION = approval_proof.CONDITION
 # レフェリーが決めたことを本文の `## 進行` と行のチェックに残すときの頭（#6488）
@@ -225,10 +227,15 @@ def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
         return []
 
 
+def _names_design(condition: str) -> bool:
+    """決めることの行が、設計の PR を指す設計の承認か。"""
+    found = start_conditions.condition_of(f"- {condition}")
+    return found is not None and "design" in found
+
+
 def is_gate(condition: str) -> bool:
     """決めることの行が、人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）か。"""
-    found = start_conditions.condition_of(f"- {condition}")
-    return (found is not None and "design" in found) or any(word in condition for word in approval_proof.GATE_WORDS)
+    return _names_design(condition) or any(word in condition for word in approval_proof.GATE_WORDS)
 
 
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:
@@ -284,7 +291,8 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
-    _check_criteria(issues, number, condition, f"{option}: {stamp}")
+    if option != CHANGE or not _names_design(condition):  # 直した設計の承認をもう一度問うので、満たしたことにしない（#7192）
+        _check_criteria(issues, number, condition, f"{option}: {stamp}")
     said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
     start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, said)
     if option == CHANGE and note:

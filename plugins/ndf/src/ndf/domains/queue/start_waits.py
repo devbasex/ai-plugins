@@ -15,6 +15,7 @@
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし `check:` の行を持つ Issue と、バージョンごとの確認のまとめ（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
+ただしマージ済みの設計に「変更要求」の回答がある Issue は、ほかの条件が残っていても流して設計を直す（`redesigning`。#7192）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
 
@@ -27,7 +28,7 @@ from typing import Any, Optional
 from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
-from ndf.domains.run import leftover, lock, release_checks
+from ndf.domains.run import criteria_marks, leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import (
     AFTER,
@@ -43,6 +44,8 @@ from ndf.domains.run.start_conditions import (
 
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
+# 条件待ちの行の項目の名前: 「変更要求」の回答がある設計の PR と、その PR がマージ済みで設計を直すために流すか（#7192）
+REDESIGN, REDESIGNING = "redesign", "redesigning"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
 # マージ後の確かめが済んだ Issue を閉じる理由（#6386）
@@ -61,7 +64,8 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
     out: list[dict[str, Any]] = []
     for row in rows:
         old = before.get(row["number"])
-        out.append(dict(old) if old is not None and old["updated_at"] == row["updated_at"] else _wait_row(row, old))
+        same = old is not None and old["updated_at"] == row["updated_at"] and REDESIGN in old  # 前のバージョンが読んだ行は読み直す（#7192）
+        out.append(dict(old) if old is not None and same else _wait_row(row, old))
     return out
 
 
@@ -111,7 +115,14 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         if c["kind"] not in (HUMAN, DECIDE, CHECK) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
     confirms = row["body"] is not None and release_checks.MARK in row["body"]
-    return {"issue": row["number"], "updated_at": row["updated_at"], "progress": first, "awaiting": found, "confirms": confirms}
+    return {
+        "issue": row["number"],
+        "updated_at": row["updated_at"],
+        "progress": first,
+        "awaiting": found,
+        "confirms": confirms,
+        REDESIGN: criteria_marks.redesign_of(row["body"]),
+    }
 
 
 def _open_of_kind(waits: Iterable[Mapping[str, Any]], kind: str) -> list[dict[str, Any]]:
@@ -140,13 +151,15 @@ def mark_reads(waits: Sequence[Mapping[str, Any]], closed: Mapping[Ref, bool], c
 
 
 def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """まだ揃っていない条件。"""
-    return [c for c in row["awaiting"] if not c["met"]]
+    """まだ揃っていない条件。設計を直すために流す Issue は、直した後に待つので空。"""
+    return [] if row.get(REDESIGNING) else [c for c in row["awaiting"] if not c["met"]]
 
 
 def verified(row: Mapping[str, Any]) -> bool:
     """条件に `check:` の行を持つか、バージョンごとの確認のまとめ（`confirms`。#6453）か。どちらも確認だけが残っていたので、揃っても `ndf run` へ
-    流し直さずに閉じる（#6386）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
+    流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は、直すので閉じない（#7192）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
+    if row.get(REDESIGN) is not None:
+        return False
     return bool(row.get("confirms")) or any(c["kind"] == CHECK for c in row["awaiting"])
 
 

@@ -14,6 +14,7 @@ PR の本文の「確かめたこと」は、同じ回答が受け入れ条件�
 人が手で書くときもこの形だけを読み、文に「承認」の語が何回出るかでは決めない。「承認の後に行う」のような、これからの承認を書いた文を
 承認済みと読まないためである。どちらの形にも当たらない行は、承認されていない側へ倒す。
 設計の承認は、文の書き方（`設計の承認: <PR>`・`設計の承認（オーナー）`）が違っても 1 つの Issue に 1 つの判断として照らす。
+設計の承認への「変更要求」の回答は、チェックが付いていても決まった記録と読まない。設計を直した PR の承認を、もう一度問うためである（#7192）。
 """
 
 from __future__ import annotations
@@ -45,6 +46,8 @@ APPROVE = issue_body.APPROVE
 _DECIDE = f"{start_conditions.DECIDE}:"
 # `ndf ask` の承認の回答を本文へ写した行（#6597）: `- 承認する: decide: <判断>（<回答者>・<時刻>）`。後ろに回答の補足が続いてよい
 _ANSWERED = re.compile(rf"^[-*]\s+{APPROVE}:\s*(?P<judgement>{_DECIDE}.*?)（[^（）・]+・\d{{4}}-\d{{2}}-\d{{2}}[^（）]*）(?:\s.*)?$")
+# 「変更要求」の回答でチェックの付いた行に、回答者と時刻の前に付く文（`queue.decisions.apply_answer` が書く。#7192）
+_CHANGED = f"（{issue_body.CHANGE}: "
 # `## 着手の条件`・`## 受け入れ条件` のチェックの付いた行
 _TICKED = re.compile(r"^\s*[-*]\s+\[[xX]\]\s")
 _LINK = re.compile(r"^<?https?://\S+/(?:issues|pull)/\d+\S*?>?$")
@@ -182,8 +185,24 @@ def _decision_records(lines: Sequence[str], headings: Sequence[str]) -> list[tup
 
 
 def _decided(want: str, lines: Sequence[str], headings: Sequence[str]) -> Optional[str]:
-    """判断の照らす形 `want` の決まった記録の行（`_decision_records`）。記録と決められなければ None（承認されていない側へ倒す）。"""
-    return next((record for text, record in _decision_records(lines, headings) if _same_judgement(want, text)), None)
+    """判断の照らす形 `want` の決まった記録の行（`_decision_records`）。記録と決められなければ None（承認されていない側へ倒す）。
+    設計の承認への「変更要求」は、直した設計の承認をもう一度問うので記録に数えない（#7192）。"""
+    records = [record for text, record in _decision_records(lines, headings) if _same_judgement(want, text)]
+    return next((r for r in records if want != design_gate.NAME or _CHANGED not in r), None)
+
+
+def redesign_of(body: Optional[str]) -> Optional[str]:
+    """「変更要求」と回答があり、まだ直していない設計の PR。無ければ None（#7192）。
+    `## 着手の条件` の最後の設計の承認の行で決める。直した PR がマージされると、`ndf run` がその PR の承認を待つ行に書き換える。"""
+    section = start_conditions.conditions_text(body)
+    if section is None:
+        return None
+    rows = [(start_conditions.condition_of(line), line) for line in section.splitlines()]
+    designs = [(c, line) for c, line in rows if c is not None and "design" in c]
+    if not designs:
+        return None
+    last, line = designs[-1]
+    return str(last["design"]) if last["checked"] and _CHANGED in line else None
 
 
 def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
@@ -201,7 +220,7 @@ def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
 
 def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> bool:
     """設計の承認が決まっていないか（#6551）。本文の受け入れ条件のチェックの無い行か、残り `unmet` に設計の承認があり、
-    同じ判断の決まった記録（`approved_decisions` と同じ `_decision_records`。チェックはどの回答でも。受け入れ条件は #6554）が無ければ真（#6597）。"""
+    同じ判断の決まった記録（`approved_decisions` と同じ `_decision_records`。「変更要求」を除く。受け入れ条件は #6554）が無ければ真（#6597）。"""
     lines = body.split("\n")
     asked = [*(text for _, text in _open_rows(lines)), *unmet]
     if not any(_judgement(text) == design_gate.NAME for text in asked):
