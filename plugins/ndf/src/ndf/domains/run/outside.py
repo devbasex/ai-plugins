@@ -267,6 +267,10 @@ class Outside:
         """Issue が閉じているか。"""
         return self.tracker().is_closed(number)
 
+    def is_operation(self, number: int) -> bool:
+        """運用の Issue か（#7174）。"""
+        return self.tracker().is_operation(number)
+
     def take_charge(self, number: int) -> Optional[str]:
         """Issue に担当者がいなければ本人を付け、ほかの人の担当なら知らせる文を返す（#7115）。即時修正の PR の担当者は設定が決めるので触れない。"""
         return None if self._pulls_as_issues else assignees_mod.take_charge(self.tracker(), number)

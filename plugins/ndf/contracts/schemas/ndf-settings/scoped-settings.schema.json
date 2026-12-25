@@ -191,6 +191,22 @@
             "description_en": "ndf supervisor starts no new issue while running plus merge-waiting ndf run processes reach this number (issues marked urgent still start). Unset means twice queue.concurrency"
           }
         },
+        "max_operations": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "運用の Issue（ラベル ndf: operation）を、オーガナイザーが同時に人へ渡す数の上限",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.13.2",
+            "description_en": "Maximum number of operation issues (label ndf: operation) handed to a person at the same time"
+          }
+        },
         "judge_interval_seconds": {
           "type": "number",
           "minimum": 0,

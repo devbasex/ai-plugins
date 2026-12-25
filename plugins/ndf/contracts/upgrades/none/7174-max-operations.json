@@ -1,0 +1,7 @@
+{
+  "since": "12.13.2",
+  "reason": "運用の Issue を同時に人へ渡す数の上限。既定の 1 件で働き、リポジトリに置けないので、書かなくてよい",
+  "keys": {
+    "queue.max_operations": "bd87d7a8ce4e"
+  }
+}

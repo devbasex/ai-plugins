@@ -1,6 +1,7 @@
 """`ndf run` が進める Issue にマシン間のロック（`lock`）を掛け、終わったら外す（#5926）。
 
 ロックを掛けられなければ、その Issue を止める（二重に流さない。#6015）。
+運用の Issue（`operation`）は、オーガナイザーが進めるので、ロックを取らずに止める（#7174）。
 マージ済みの PR の残りが確かめだけの Issue は、どのマシンの PR でも流さない（`leftover`。#6059）。ラベルや本文を書けない失敗では止めず、知らせて進める。
 """
 
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.domains.run import branches, criteria_marks, design_gate, flow, leftover, lock, order, start_conditions
+from ndf.domains.run import branches, criteria_marks, design_gate, flow, leftover, lock, operation, order, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -48,6 +49,9 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
     if _issue_closed(job, outside) and not own_pull_merged(job, outside):
         _hold_own_lock(job, repo_git, remote, who)
         return _skip_closed(job, outside)
+    if call_or_say(job, "運用の Issue かを読めないので、そのまま流す", lambda: outside.is_operation(job.number)):
+        _stop_unlocked(job, operation.reason_not_run())
+        return False
     try:
         with _TAKING:
             got = lock.take_lock(repo_git, remote, job.number, who)
