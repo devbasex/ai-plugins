@@ -16,7 +16,8 @@
 **値は設定に書かない。** `.ndf/document.json` の `auth` に書くのは環境変数の名前だけである。
 
 **CLI の経路は認証が済んでいないと動かない。** 利用者がブラウザから承認する。**取得と描画は、読み取りだけの権限
-（`gwscli auth login drive docs slides sheets --bundle=readonly`）で足りる。** 書き込みの権限は、投稿するときに足す。
+（`gwscli auth login drive docs slides sheets --bundle=readonly`）で足りる。** 投稿まで頼まれているときは、
+要る操作を 1 回のログインにまとめる（[google-workspace.md](google-workspace.md) の「認証」）。
 CI で動かすなら、`GWSCLI_OAUTH_TOKEN` にトークンを渡す前提を先に用意する。
 
 ## マージの手段と取れないもの

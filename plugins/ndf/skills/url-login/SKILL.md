@@ -32,20 +32,11 @@ allowed-tools:
 
 | 認証の形 | 起動の例 | 利用者から受けるもの |
 | --- | --- | --- |
-| デバイスの形 | `aws sso login --use-device-code`・`gh auth login`・`gh auth refresh`・Google は `python3 assets/url_login.py device` | 無い |
+| デバイスの形 | `aws sso login --use-device-code`・`gh auth login`・`gh auth refresh` | 無い |
 | コードを貼る形 | `gcloud auth login --no-launch-browser` | ページに出たコード |
 | `127.0.0.1` へ戻る形 | `gwscli auth login`・`gws auth login` | 許可の後のページのアドレス欄の URL |
 
-表に無い CLI は `--help` で見分ける。選べるなら、貼るものの無いデバイスの形を使う。
-
-### Google の形を選ぶ
-
-上から順に見て、エージェントが決める。利用者に選ばせない。
-
-1. 頼まれた操作が次の権限だけで足り、利用者の OAuth クライアントの JSON のパスが分かれば、[デバイスの形（Google）](#デバイスの形google)で始める。足りないのに、この中の権限で代えない
-   - `openid`・`email`・`profile`
-   - `https://www.googleapis.com/auth/` に続けて `drive.file`（そのアプリで作ったか開いたファイルだけ）・`drive.appdata`・`youtube`・`youtube.readonly`
-2. 権限が足りない（Drive の全体の読み取り・Gmail・カレンダー・スプレッドシートなど）、クライアントが無い、`device` が終了コード 3 で止まった、のどれかなら、[`127.0.0.1` へ戻る形](#127001-へ戻る形)で始める
+Google Workspace は、下の「Google の認証（gwscli）」の順で進める。表に無い CLI は `--help` で見分ける。選べるなら、貼るものの無いデバイスの形を使う。
 
 ## 2. 起動して、URL を会話に出す
 
@@ -80,26 +71,6 @@ https://accounts.google.com/...
 2. **会話に出すもの**: URL・入力するコード・渡る権限（`gh auth login` の既定は `repo`・`read:org`・`gist`、`aws` はプロファイルのアカウントとロール）
 3. **受けるもの・渡し方**: 無い。許可が済むとコマンドが自分で終わる
 4. **成功の確かめ方**: コマンドが終了コード 0 で終わり、`gh auth status`・`aws sts get-caller-identity --profile <プロファイル>` が通る
-
-### デバイスの形（Google）
-
-種類が「テレビと入力が限られたデバイス」（TVs and Limited Input devices）の OAuth クライアントが必要である。JSON の中身は読まず、パスだけをスクリプトに渡す。
-
-1. **起動**: `python3 assets/url_login.py device --client <JSON のパス> --scope <権限>`（権限ごとに `--scope` を付ける）。すぐに終わり、開く URL・入れるコード・渡る権限・期限・作業用のディレクトリが出る。続けて、待つ処理を背景で打つ
-
-   ```bash
-   python3 assets/url_login.py wait --dir <作業用のディレクトリ> >"$dir/login.txt" 2>&1
-   ```
-
-2. **会話に出すもの**: URL・入れるコード・渡る権限・期限
-3. **受けるもの・渡し方**: 無い。許可が済むと `wait` が自分で終わり、アクセストークンを作業用のディレクトリの `token`（0600）に置く
-4. **成功の確かめ方**: `wait` が終了コード 0 で終わり、「欠けた権限」の行が出ない（利用者は許可の画面で一部を外せる）
-5. **使う**: [トークンを使う](#トークンを使うgoogle)
-
-`device` が終了コード 3 で止まったら、そのまま `127.0.0.1` へ戻る形で始める。理由が `invalid_client` なら、次のことを会話で 1 回だけ伝える。作ることを先へ進む条件にしない。
-
-- 対応するクライアントを作ると、次から URL を貼らずに済む
-- 作り方: Google Cloud のコンソールの[「クライアント」](https://console.cloud.google.com/auth/clients)で、クライアントの作成を選び、アプリケーションの種類に「テレビと入力が限られたデバイス」を選ぶ。作ったら JSON をダウンロードし、中身は貼らずに、置いた場所のパスだけを知らせる
 
 ### コードを貼る形
 
@@ -143,35 +114,51 @@ https://accounts.google.com/...
 
 `assets/` は、この `SKILL.md` と同じディレクトリにある。
 
-## 待つ時間に上限があるとき（Google）
+## Google の認証（gwscli）
 
-待ち受けるコマンドが、利用者が会話を見る前に切れるなら、待ち受けずに許可の URL を作る。利用者の OAuth クライアント（デスクトップ アプリ）の JSON のパスが必要になる。中身は読まず、パスだけをスクリプトに渡す。
+Google Workspace の操作は、利用者が環境変数 `GWSCLI_OAUTH_CLIENT_FILE` で渡した OAuth クライアント（デスクトップ アプリ）の JSON と `gwscli` で認証する。**利用者が許可するのは最初の 1 回だけである。** JSON の中身とトークンは読まず、出力もしない。パスだけをコマンドに渡す。
 
-1. **起動**: `python3 assets/url_login.py start --client <JSON のパス> --scope <権限>`（権限ごとに `--scope` を付ける）。許可の URL・渡る権限・作業用のディレクトリが出る。PKCE（S256）と `state` の値は、そのディレクトリのファイル（0600）に置かれる
-   - 必要な権限は `gwscli auth login --print-scope-only <サービス> <操作>` で見られる
+1. **確かめる**: `gwscli auth status` を打つ。未認証でも終了コードは 0 なので、出力で見分ける。権限（スコープ）の一覧が出て、操作に要る権限（`gwscli auth login --print-scope-only "<操作>"` で見られる）が入っていれば、何も頼まずに使う。`No logged in user found.` でも、環境変数 `GWSCLI_OAUTH_TOKEN` があれば操作へ進む（`auth status` はこの変数を見ない）
+2. **クライアントを登録する**: 未登録（`~/.config/gwscli/client_credentials.json` が無い）で `GWSCLI_OAUTH_CLIENT_FILE` があれば、エージェントが登録する。利用者にクライアントの作成や登録を頼まない
+
+   ```bash
+   printf 'Y\n' | gwscli auth setup --oauth_client_file="$GWSCLI_OAUTH_CLIENT_FILE"
+   ```
+
+   - `Y` は「保存済みのトークンを消してよいか」への回答である。渡さないと、登録せずに終了コード 0 で終わる。`Successfully configured` が出たことを確かめる
+   - **登録済みなら打たない。** 保存されたログインが消え、許可のやり直しになる
+   - 登録も変数も無いときだけ、[Personal mode のページ](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true) でクライアントを作って JSON を落とし、置いた場所を知らせるよう頼む
+3. **権限を見て、まとめて 1 回で頼む**: ログインの前に、頼まれた作業で使う操作をすべて挙げ（上げた後の共有範囲の確認のような、確かめの操作も含める）、要る権限を見る。操作ごとにログインを分けると、利用者がそのたびに許可することになる
+
+   ```bash
+   gwscli auth login --print-scope-only "drive create_file" "drive get_file_permissions"
+   ```
+
+   - 頼まれていない操作は加えない
+   - 広い権限（Drive 全体の読み取りなど）が入るときは、どの操作のために、何の目的で必要かを、URL と一緒に利用者に示す。例: 「Drive 全体の読み取り: 上げたファイルの共有範囲を確かめるため（`drive get_file_permissions` が求めます）」
+4. **ログインする**: 3. で挙げた操作をすべて並べて `gwscli auth login "<操作>" "<操作>" ...` を背景で起動し、URL を会話に出す。戻り先の URL を会話で受けて、待っているコマンドへ渡す（手順は上の「`127.0.0.1` へ戻る形」）
+5. **5 分の期限が切れたら**、4. を起動し直して新しい URL を出す
+6. **次からは 1. で終わる。** ログインは `gwscli` が保存し、期限の切れたトークンは `gwscli` がコマンドの実行のときに更新する。許可をもう一度頼むのは、権限を足すときと、ログインが失効したか消えたとき（ホームディレクトリが残らないコンテナの作り直しなど）だけである
+
+保存したログインを消すのは `gwscli auth logout` である（クライアントの登録は残る）。
+
+### 最後の手段: 1 時間だけの許可
+
+**`url_login.py start`・`finish` を使うのは、`gwscli` を使えない（導入できない・動かない）ときと、5 分の期限の中で許可できないことが続いたときだけである。** 更新用のトークンを残さないので、約 1 時間で切れるたびに、利用者が許可をやり直すことになる。
+
+1. **起動**: `python3 assets/url_login.py start --client "$GWSCLI_OAUTH_CLIENT_FILE" --scope <権限>`（変数が無ければ JSON のパスを書く。権限ごとに `--scope` を付ける）。許可の URL・渡る権限・作業用のディレクトリが出る。PKCE（S256）と `state` の値は、そのディレクトリのファイル（0600）に置かれる
 2. **会話に出すもの**: 許可の URL と渡る権限
 3. **受けるもの**: 許可の後の「接続できません」のページのアドレス欄の URL の全体
 4. **渡し方**: `python3 assets/url_login.py finish --dir <作業用のディレクトリ> <"$dir/returned.txt"`。宛て先と `state` を照らし、認可コードをアクセストークンに替えて、作業用のディレクトリの `token`（0600）に置く
-5. **成功の確かめ方**: 終了コード 0 で終わり、「欠けた権限」の行が出ない（利用者は許可の画面で一部を外せる）
-6. **使う**: [トークンを使う](#トークンを使うgoogle)
-
-## トークンを使う（Google）
-
-操作のコマンドに、環境変数でトークンを渡す。gws しか無い環境では、変数の名前を `GOOGLE_WORKSPACE_CLI_TOKEN` にする。
-
-```bash
-GWSCLI_OAUTH_TOKEN="$(cat <作業用のディレクトリ>/token)" gwscli ...
-```
-
-トークンは約 1 時間で切れ、更新用のトークンは残さない。使い終えたら作業用のディレクトリを消す
+5. **成功の確かめ方**: 終了コード 0 で、出た「渡った権限」に頼んだ権限がそろっている（利用者は許可の画面で一部を外せる）
+6. **使う**: `GWSCLI_OAUTH_TOKEN="$(cat <作業用のディレクトリ>/token)" gwscli ...`。`gwscli` を使えなければ、Google の API を呼ぶ処理にこのファイルを読ませる（トークンをコマンドの引数に書かない）。使い終えたら作業用のディレクトリを消す
 
 ## うまくいかないとき
 
 | 起きたこと | すること |
 | --- | --- |
-| 時間切れ・コードの期限切れ・使用済みで、URL が使えない | 起動からやり直し、新しい URL を出す。続けて切れるなら、上の「待つ時間に上限があるとき」へ替える |
+| 時間切れ・コードの期限切れ・使用済みで、URL が使えない | 起動からやり直し、新しい URL を出す。Google で続けて切れるなら、上の「最後の手段: 1 時間だけの許可」へ替える |
 | `check` か `finish` が、宛て先か `state` の違いで止まった | 渡さない。前に出した URL のものなら、今の URL で許可し直してもらう |
-| `wait` が Google の窓口の失敗で止まった | 作業用のディレクトリが残っていれば、同じ `wait` をもう一度実行する。URL とコードはそのまま使える |
 | 許可されなかった（`access_denied`） | 待っているコマンドを止める。権限を広げたり言い換えたりして頼み直さず、できなくなる作業を伝える |
 | 管理者の制限で断られた | 出力をそのまま示して止まる |
 

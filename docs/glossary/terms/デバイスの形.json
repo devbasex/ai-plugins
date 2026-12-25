@@ -1,6 +1,0 @@
-{
-  "term": "デバイスの形",
-  "context": "ndf-google-workspace",
-  "meaning": "CLI のログインの形の 1 つ（OAuth のデバイス認可）。利用者が URL を開いて短いコードを入れて許可すると、待っているコマンドが自分で終わる。会話に貼るものが無い",
-  "source": "plugins/ndf/skills/url-login/SKILL.md"
-}
