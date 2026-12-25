@@ -37,6 +37,15 @@ from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
 SYSTEM = "あなたは、渡された作業場所の中だけでコードを書く開発者です。頼まれたことだけを行い、決められた JSON で返します。"
+# AI に新しく読ませる量の大半はファイルの丸ごとの表示だったので、必要な範囲だけを読ませる（#7196）
+READING = (
+    "ファイルを読むときは、先に Grep で場所を見つけ、必要な関数か章の範囲だけを読みます。大きいファイルや、何本ものファイルを一度に丸ごと表示しません。"
+    "差分は、変えたファイルの一覧を先に見て、必要なファイルの分だけを読みます。指示が読むように挙げた文書は、全体を読みます。"
+)
+# Bash の 1 回の出力の上限（文字数）と、それを Claude Code に渡す環境変数。2026-12-25 に 2.1.358 で、超えた出力の全文がファイルに残り、
+# 会話には先頭の 2KB だけが入ることを確かめた（#7196）
+OUTPUT_LIMIT = "run.bash-output"
+OUTPUT_ENV = "BASH_MAX_OUTPUT_LENGTH"
 # 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
 KEPT_TAIL = 4000
 # 続ける会話を新しく始める区切り（秒と文脈の量。#6565）と、文脈の量を読む会話の記録の末尾の大きさ
@@ -250,7 +259,7 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
     回答が無い・決まった形でなければ、どの形でも `Failed`。"""
     schema = dict(contracts.load_schema(schema_name))
     call = claude.ClaudeCall(
-        system=SYSTEM,
+        system=_system(launch.tools),
         permission=claude.Permission.TOOLS,
         tools=launch.tools,
         json_schema=schema,
@@ -291,9 +300,28 @@ def _talk_form(launch: Launch, cwd: Path, call: claude.ClaudeCall) -> talk_form_
     return talk_form_decide.decide(setting, key, ready, launch.arm)
 
 
+def _uses_bash(tools: str) -> bool:
+    return bash_gate.TOOL in tools.split(",")
+
+
+def _output_limit() -> int:
+    return int(limits.value(OUTPUT_LIMIT, "count"))
+
+
+def _system(tools: str) -> str:
+    """AI の役割とファイルの読み方の指示。Bash を許す起動には、1 回の出力の上限も書く（#7196）。"""
+    capped = f"Bash の 1 回の出力が {_output_limit()} 文字を超えると、会話には先頭だけが入るので、超えないように分けて読みます。"
+    return SYSTEM + READING + (capped if _uses_bash(tools) else "")
+
+
+def _output_env(tools: str) -> dict[str, str]:
+    """Bash を許す起動の環境へ重ねる、1 回の出力の上限（#7196）。Bash を許さなければ空。"""
+    return {OUTPUT_ENV: str(_output_limit())} if _uses_bash(tools) else {}
+
+
 def _test_gate(tools: str) -> Optional[dict[str, Any]]:
     """Bash を許す起動に渡す、テストをスロットに入れる Bash の前の hook の設定（#6374）。Bash を許さなければ None。"""
-    if bash_gate.TOOL not in tools.split(","):
+    if not _uses_bash(tools):
         return None
     return bash_gate.settings(identity.ROOT / "bin" / result.ENTRY)
 
@@ -346,7 +374,7 @@ def _launch(
     call: claude.ClaudeCall, prompt: str, seconds: float, cwd: Path, launch: Launch, picked: Optional[account.Chosen]
 ) -> claude.ClaudeReply:
     """選んだ起動先で AI を 1 回起動する。API キーなら、動いている間は使用の届けを置く。"""
-    env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env()}
+    env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env(), **_output_env(launch.tools)}
     if picked is not None:
         env.update(picked.env)
     store = reg.store_dir(reg.with_shared(os.environ))

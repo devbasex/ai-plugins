@@ -410,6 +410,7 @@ class ClaudeReply(NamedTuple):
     `session_cost_usd` は会話の累計である（2026-11-27 に Claude Code 2.1.332 で同じ会話を 2 回再開して測った）。
     `launched` は子プロセスを起動できたか（スロット・下限で止まった起動と、起動に失敗した起動は偽）、
     `launched_at`・`seconds` は起動した時刻（UTC）とかかった秒。`denials` は結果の `permission_denials` の要素（辞書だけ）。
+    `turns` は結果の `num_turns`（起動 1 回分の応答の回数。会話を続けても累計にならない。2026-12-25 に Claude Code 2.1.358 で確かめた）。
     `account` は中継の確かめを当てた起動の起動先の名前（替え先で実行し直したら替え先。確かめを当てない起動は None。#5857）。
     """
 
@@ -428,6 +429,7 @@ class ClaudeReply(NamedTuple):
     seconds: Optional[float] = None
     denials: tuple[dict[str, Any], ...] = ()
     account: Optional[str] = None
+    turns: Optional[int] = None
 
     @classmethod
     def failed(cls, raw: str, error: str, cost: float = 0.0, failure: Optional[Failure] = None) -> "ClaudeReply":
@@ -521,6 +523,7 @@ def _with_usage(reply: ClaudeReply, payload: Mapping[str, Any]) -> ClaudeReply:
         usage=usage if isinstance(usage, Mapping) else None,
         model_usage=models if isinstance(models, Mapping) else None,
         session_cost_usd=_total_cost(payload),
+        turns=_int(payload.get("num_turns")),
     )
 
 

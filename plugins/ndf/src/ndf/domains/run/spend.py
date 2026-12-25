@@ -21,6 +21,8 @@ from ndf.domains.records.usage_decide import Usage, usage_of
 UNREAD = "unread"
 # 記録・結果の使用量の項目の名前: 換算の額・そのうち見込みで数えた額・従量の接続で払った額・トークンの量・人が読む 1 行
 USD, ESTIMATED, PAID, TOKENS, USED = "usd", "usd_estimated", "usd_metered", "tokens", "used"
+# 呼び出し 1 回の記録の、応答の回数の項目（#7196）
+TURNS = "turns"
 
 
 @dataclass(frozen=True)
@@ -28,13 +30,15 @@ class Spend:
     """AI の呼び出し 1 回以上の使用量。
 
     `usd` は API の単価で換算した額（機械が読む `usd`）、`estimated_usd` はそのうち額を読めずに見込みで数えた分、
-    `metered_usd` はそのうち従量の接続で実際に払った分。`tokens` は読めた呼び出しのトークンの量、`unread` は読めなかった呼び出しの数。"""
+    `metered_usd` はそのうち従量の接続で実際に払った分。`tokens` は読めた呼び出しのトークンの量、`unread` は読めなかった呼び出しの数、
+    `turns` は読めた応答の回数（`claude -p` の結果の `num_turns`）。"""
 
     usd: float = 0.0
     estimated_usd: float = 0.0
     metered_usd: float = 0.0
     tokens: Usage = field(default_factory=Usage)
     unread: int = 0
+    turns: int = 0
 
     def __add__(self, other: Spend) -> Spend:
         return Spend(
@@ -43,6 +47,7 @@ class Spend:
             self.metered_usd + other.metered_usd,
             self.tokens.plus(other.tokens),
             self.unread + other.unread,
+            self.turns + other.turns,
         )
 
     def tokens_record(self) -> dict[str, int]:
@@ -67,9 +72,10 @@ def of_reply(reply: Any, metered: bool) -> Spend:
     if tokens is None:
         tokens = usage_of(reply.usage)
     paid = reply.cost if metered else 0.0
+    turns = 0 if reply.turns is None else reply.turns
     if tokens is None:
-        return Spend(reply.cost, 0.0, paid, Usage(), int(bool(reply.launched)))
-    return Spend(reply.cost, 0.0, paid, tokens)
+        return Spend(reply.cost, 0.0, paid, Usage(), int(bool(reply.launched)), turns)
+    return Spend(reply.cost, 0.0, paid, tokens, turns=turns)
 
 
 def session_total(reply: Any) -> dict[str, Any]:
@@ -88,7 +94,9 @@ def since(spent: Spend, before: Optional[Mapping[str, Any]]) -> Spend:
         return spent
     usd = float(before[USD])
     paid = max(spent.metered_usd - usd, 0.0) if spent.metered_usd else 0.0
-    return Spend(max(spent.usd - usd, 0.0), spent.estimated_usd, paid, spent.tokens.minus(Usage(**before[TOKENS])), spent.unread)
+    return Spend(
+        max(spent.usd - usd, 0.0), spent.estimated_usd, paid, spent.tokens.minus(Usage(**before[TOKENS])), spent.unread, spent.turns
+    )
 
 
 def _models_total(models: Optional[Mapping[str, Any]]) -> Optional[Usage]:
@@ -126,6 +134,11 @@ def charged(data: Optional[Mapping[str, Any]], spent: Spend) -> dict[str, Any]:
     }
 
 
+def call_record(spent: Spend, at: str) -> dict[str, Any]:
+    """AI の呼び出し 1 回の記録（時刻・換算の額・トークンの量・応答の回数）。応答の回数を読めなければ None（#7196）。"""
+    return {"at": at, USD: round(spent.usd, 4), TOKENS: spent.tokens_record(), TURNS: None if spent.turns == 0 else spent.turns}
+
+
 # 記録の使用量の項目（`charged` が足し、もう一度流すときも引き継いで累計にする）
 RECORDED = tuple(charged(None, Spend()))
 
@@ -142,6 +155,12 @@ def main_tokens(row: Mapping[str, Any]) -> int:
     """行の入力・キャッシュの書き込み・出力の和（キャッシュの読み取りを除く量）。"""
     got = _tokens_of(row)
     return got.input_tokens + got.cache_creation_input_tokens + got.output_tokens
+
+
+def new_read(row: Mapping[str, Any]) -> int:
+    """行の、AI に新しく読ませた量（入力とキャッシュの書き込みの和。キャッシュの読み取りを除く。#7196）。"""
+    got = _tokens_of(row)
+    return got.input_tokens + got.cache_creation_input_tokens
 
 
 def _tokens_of(row: Mapping[str, Any]) -> Usage:

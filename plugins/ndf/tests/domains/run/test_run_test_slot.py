@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import claude
+from ndf.contracts import limits
 from ndf.domains.run import ai, children, order, test_waits
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
@@ -124,3 +125,18 @@ def test_ai_allowed_to_use_bash_is_launched_with_the_bash_hook_only():
     assert list(settings["hooks"]) == ["PreToolUse"] and settings["hooks"]["PreToolUse"][0]["matcher"] == "Bash"
     assert argv[argv.index("--setting-sources") + 1] == ""  # ほかの設定とプラグインの hook は今までどおり読まない
     assert ai._test_gate("Read,Grep") is None
+
+
+@pytest.mark.parametrize("tools, capped", [("Read,Bash", True), ("Read,Grep", False)])
+def test_bash_output_is_capped_only_for_an_ai_allowed_to_use_bash(tmp_path, monkeypatch, tools, capped):
+    seen = []
+
+    def fake_call(args, prompt, seconds, cwd, options):
+        seen.append((options.env.get(ai.OUTPUT_ENV), args[args.index("--system-prompt") + 1]))
+        return claude.ClaudeReply(True, {"findings": []}, "", 0.1)
+
+    monkeypatch.setattr(claude, "call_claude", fake_call)
+    ai.call_ai("p", tmp_path, 1, "workflow/run/review.schema.json", ai.Launch(None, tools))
+    limit = str(int(limits.value(ai.OUTPUT_LIMIT, "count")))
+    [(env, system)] = seen
+    assert (env, limit in system) == ((limit, True) if capped else (None, False))

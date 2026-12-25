@@ -21,6 +21,7 @@ from ndf.domains.run import reviews
 from ndf.domains.run.docs import FIXES, MISMATCHES, changed_files, doc_files, explanation, unmet_here
 from ndf.domains.run.flow import DOCS_READ, DOCS_REPAIR, DocsFailed, Edited, Job, definition_file
 from ndf.domains.run.outside import Failed
+from ndf.testing.related import is_test_file
 
 # 読んだ結果を残す記録の項目: `findings`・`back`・`back_reason`（AI の回答）・`tree`（読んだ作業場所の tree）・
 # `docs_must`（文書の工程へ渡す重要度）・`told`（読ませた、文書を書いた AI が返した受け入れ条件と違う所）・`code_at`・`docs_at`（コードと文書の指摘を直しへ渡したときの `times` の長さ。まだなら None）
@@ -69,9 +70,9 @@ def _read(job: Job, step: Mapping[str, Any]) -> bool:
     told = _told_mismatches(job.data)
     if not docs and explanation(job.data) is None and not told:
         return False
-    code = [f for f in changed if f not in set(docs)]
+    code = [f for f in changed if f not in set(docs) and not is_test_file(f)]  # テストの差分は文書と照らさない（#7196）
     diff = job.worktree_diff(only=docs) if docs else "（文書は変えていない）"
-    prompt = _docs_prompt(job, step, diff, job.worktree_diff(only=code) if code else "（コードは変えていない）")
+    prompt = _docs_prompt(job, step, diff, job.worktree_diff(only=code) if code else "（テストのほかのコードは変えていない）")
     if not reviews.prompt_fits(prompt):  # 文書を読むには足りるので、コードはファイルの名前だけを渡して自分で読ませる
         names = "\n".join(code)
         prompt = _docs_prompt(job, step, diff, f"差分が大きいので載せない。変えたファイルを Read で読む:\n{names}")

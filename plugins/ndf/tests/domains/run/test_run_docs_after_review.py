@@ -332,3 +332,15 @@ def test_現状固定_文書の一式だけを変えたら_文書の_AI_を呼�
     assert data["status"] == "done", data["reason"]
     assert data["docs"] == "文書だけの変更" and "docs" not in outside.calls
     assert [t["skipped"] for t in data["times"] if t["step"] == "docs"] == [True]
+
+
+def test_文書の簡易レビューには_テストの差分を渡さない(docs_repo: Path) -> None:
+    class Tested(Writes):
+        def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+            (worktree / "test_a.py").write_text("def test_a(): ...\n")
+            return super().ask(prompt, worktree, step, env)
+
+    outside = Tested(docs_repo)
+    data = drive(docs_repo, outside)
+    assert data["status"] == "done", data["reason"]
+    assert "+++ b/a.txt" in outside.doc_reads[0] and "test_a.py" not in outside.doc_reads[0]

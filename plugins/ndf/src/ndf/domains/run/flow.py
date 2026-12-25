@@ -123,6 +123,8 @@ LOST_TREE = "lost_tree"
 SPENT = spend.RECORDED
 # 記録の `times` の工程に残す、その工程の AI の使用量の項目（`spend.charged` の形。AI を呼ばない工程には無い。#6642）
 STEP_SPENT = "step_spent"
+# 記録の `times` の工程に残す、その工程の AI の呼び出しの一覧（`spend.call_record` の形。AI を呼ばない工程には無い。#7196）
+AI_CALLS = "ai_calls"
 # 記録の値の型（読めない形の記録を見分ける）
 _TYPES: dict[str, type | tuple[type, ...]] = {"usd": (int, float), "times": list, "repairs": int, "conflicts": int, "approvals": list}
 
@@ -321,6 +323,7 @@ class Job:
         used = [*self.data["accounts"], {"step": step, "account": account}] if account else None
         if times := self.data["times"]:  # バージョンと工程ごとの集計のため、工程にも残す（#6642）
             times[-1][STEP_SPENT] = spend.charged(times[-1].get(STEP_SPENT), spent)
+            times[-1].setdefault(AI_CALLS, []).append(spend.call_record(spent, now()))
         called = {"step": step, **talk._asdict(), "at": now(), "usd": round(spent.usd, 4)} if talk else None
         self.save(
             **spend.charged(self.data, spent),
