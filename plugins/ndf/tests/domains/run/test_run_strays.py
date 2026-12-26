@@ -74,6 +74,21 @@ def test_工程のコマンドが別のセッションで起動したプロセ�
     assert _notes(folder) == [(7, 1)]
 
 
+def test_止めている間に起動した子も残さない(folder: Path, tree: Path) -> None:
+    (tree / "server.sh").write_text(
+        """trap 'setsid sleep 60 >/dev/null 2>&1 & echo $! > pid; exit' TERM
+sleep 60 &
+touch ready
+wait
+"""
+    )
+    with children.owned_by_issue(folder, 7):
+        start = "setsid bash server.sh >/dev/null 2>&1 & until [ -e ready ]; do sleep 0.01; done"
+        assert Outside(tree, "o/r", "Read").command(start, tree, 30) is None
+    assert not _running(int((tree / "pid").read_text()))
+    assert [number for number, _ in _notes(folder)] == [7]
+
+
 def _running(pid: int) -> bool:
     """`pid` が動いているか（親に回収されていない終わったプロセスは数えない）。"""
     try:

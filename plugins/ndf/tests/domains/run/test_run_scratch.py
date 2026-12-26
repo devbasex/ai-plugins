@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Iterator, Optional
 
+import psutil
 import pytest
 from ndf import process_group
 from ndf.adapters import claude
@@ -64,6 +65,21 @@ def _running_child(folder: Path) -> tuple[Optional[Path], int]:
     _wait_for(lambda: _written(folder) is not None and len(_child_records(folder)) == 1)
     [record] = _child_records(folder)
     return _written(folder), json.loads(record.read_text())["pid"]
+
+
+def _group_running(pgid: int) -> bool:
+    """組 `pgid` に動いている成員が残るか。
+
+    本体が落ちた子は init が回収する。回収の時期は止めた側に決められないので、終わって回収を待つものは数えない。
+    """
+    return any(_runs_in(proc, pgid) for proc in psutil.process_iter())
+
+
+def _runs_in(proc: psutil.Process, pgid: int) -> bool:
+    try:
+        return os.getpgid(proc.pid) == pgid and proc.status() != psutil.STATUS_ZOMBIE
+    except (psutil.NoSuchProcess, ProcessLookupError):
+        return False
 
 
 @pytest.fixture
@@ -133,7 +149,7 @@ def test_SIGTERM_で終わる本体は一時領域を消してから終わる(tm
     body.terminate()
     assert body.wait(timeout=30) == -signal.SIGTERM
     assert area is not None and not area.exists() and _areas(folder) == []
-    assert not process_group.group_alive(child)  # SIGTERM を無視する子も、本体が止めてから終わる
+    assert not _group_running(child)  # SIGTERM を無視する子も、本体が止めてから終わる
 
 
 def test_SIGKILL_で落ちた本体の一時領域は次の起動で消える(
@@ -147,7 +163,7 @@ def test_SIGKILL_で落ちた本体の一時領域は次の起動で消える(
     assert area.exists()
     [job] = advance.run_all([7], None, repo)
     assert job.data["status"] == flow.DONE
-    assert not process_group.group_alive(child) and not area.exists() and _areas(folder) == []
+    assert not _group_running(child) and not area.exists() and _areas(folder) == []
 
 
 def test_SIGKILL_で落ちた本体の子と一時領域は_supervisor_の周で消える(
@@ -157,7 +173,7 @@ def test_SIGKILL_で落ちた本体の子と一時領域は_supervisor_の周で
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: folder)
     world.sweep_scratch("/repo")
-    assert not process_group.group_alive(child) and not area.exists() and _areas(folder) == []
+    assert not _group_running(child) and not area.exists() and _areas(folder) == []
 
 
 def test_動いているほかの_Issue_と別のホストの一時領域は消さない(tmp_path: Path) -> None:

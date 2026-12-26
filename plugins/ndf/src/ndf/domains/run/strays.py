@@ -27,6 +27,8 @@ from ndf.domains.relay import signals
 from ndf.domains.run import scratch
 
 RECORD = "stopped-processes.jsonl"
+# 終わった工程の一時領域を使うプロセスを見直す回数の上限（子を作り続けるものがあっても、工程の終わりを止めない。残りは supervisor の周で止める）
+_ROUNDS = 5
 
 
 class _Seen(NamedTuple):
@@ -38,10 +40,23 @@ class _Seen(NamedTuple):
 
 
 def stop_users(made: scratch.Scratch) -> None:
-    """終わった工程の一時領域 `made` を環境変数か作業ディレクトリに持つプロセスを止める。"""
+    """終わった工程の一時領域 `made` を環境変数か作業ディレクトリに持つプロセスを止める。
+
+    見つけてから止め終わるまでの間に、止める相手が新しい子を起動することがあるので、新しいものが無くなるまで見直す。"""
+    stopped: set[psutil.Process] = set()
+    for _ in range(_ROUNDS):
+        found = [proc for proc in _users(made) if proc not in stopped]
+        if not found:
+            break
+        process_group.stop_processes(found)
+        stopped.update(found)
+    _record_stopped(made.record.parent.parent, made.path.name, len(stopped))
+
+
+def _users(made: scratch.Scratch) -> list[psutil.Process]:
+    """一時領域 `made` を環境変数か作業ディレクトリに持つ、動いているプロセス。"""
     area = made.path.resolve()  # 作業ディレクトリはリンクを解いたパスで読める
-    found = [s.proc for s in _processes() if any(t.is_relative_to(made.path) for t in s.temps) or s.cwd.is_relative_to(area)]
-    _stop_noted(made.record.parent.parent, made.path.name, found)
+    return [s.proc for s in _processes() if any(t.is_relative_to(made.path) for t in s.temps) or s.cwd.is_relative_to(area)]
 
 
 def stop_forgotten(folder: Path, main: Path) -> None:
@@ -55,7 +70,8 @@ def stop_forgotten(folder: Path, main: Path) -> None:
         if name is not None and seen.cwd.is_relative_to(root):
             found[name].append(seen.proc)
     for name, procs in found.items():
-        _stop_noted(folder, name, procs)
+        process_group.stop_processes(procs)
+        _record_stopped(folder, name, len(procs))
 
 
 def _processes() -> list[_Seen]:
@@ -82,12 +98,11 @@ def _finished_area(folder: Path, temps: Sequence[Path]) -> Optional[str]:
     return None if not names or any(scratch.has_record(folder, name) for name in names) else names[0]
 
 
-def _stop_noted(folder: Path, name: str, procs: list[psutil.Process]) -> None:
-    """名前 `name` の一時領域を使う `procs` を止め、数と Issue の番号を記録の保存先 `folder` に残す。無ければ何もしない。"""
+def _record_stopped(folder: Path, name: str, count: int) -> None:
+    """名前 `name` の一時領域を使うプロセスを止めた数 `count` と Issue の番号を、記録の保存先 `folder` に残す。0 なら何もしない。"""
     match = scratch.NAME_RE.match(name)
-    if not procs or match is None:
+    if not count or match is None:
         return
     number = int(match[1])
-    process_group.stop_processes(procs)
-    signals.append_jsonl(folder / RECORD, {"issue": number, "scratch": name, "stopped": len(procs)})
-    print(f"#{number} の終わった工程が残したプロセスを {len(procs)} 個止めた", file=sys.stderr, flush=True)
+    signals.append_jsonl(folder / RECORD, {"issue": number, "scratch": name, "stopped": count})
+    print(f"#{number} の終わった工程が残したプロセスを {count} 個止めた", file=sys.stderr, flush=True)
