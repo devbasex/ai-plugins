@@ -160,7 +160,11 @@ def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
         metavar="コミット",
         help="--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）",
     )
-    p.add_argument("--reason", metavar="理由", help="--reject の理由")
+    p.add_argument(
+        "--reason",
+        metavar="理由",
+        help="--reject の理由。release で一部の Issue だけ直すなら「#<番号>: <直す所>」を 1 件ずつ改行で並べる（直しの Issue を起票し、閉じるまで出さない）",
+    )
 
 
 def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:

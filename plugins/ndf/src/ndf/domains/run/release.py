@@ -102,6 +102,14 @@ def ask_approval(folder: Path) -> None:
     (folder / ASKED_FILE).touch()
 
 
+def withdraw(hub: github.GitHub, folder: Path, pull: str) -> None:
+    """承認を待つ版上げを取り下げる（#7280）。版上げの PR `pull`（URL。作らない形なら空）を閉じ、承認を待つ記録（固定したコミットも）を消す。
+    次の版上げは、その時の先頭から PR かコミットを選び直し、もう一度承認を求める。`folder` は `ndf run` の記録の保存先。2 度呼んでもよい。"""
+    if pull:
+        hub.close_pull(int(pull.rsplit("/", 1)[1]))
+    (folder / APPROVAL_FILE).unlink(missing_ok=True)
+
+
 class ReleaseError(Exception):
     """バージョンを出せなかった。原因を直して同じコマンドを実行し直すと、続きから進む。"""
 

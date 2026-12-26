@@ -61,6 +61,7 @@ from ndf.domains.queue import (
     plan,
     priority,
     referee,
+    release_fixes,
     release_run,
     run_progress,
     scope,
@@ -118,6 +119,7 @@ from ndf.domains.queue.shape import (
     new_entry,
     open_asks,
     outside_scope,
+    release_changes,
     repeated_issues,
     run_slot,
     shown_issues,
@@ -167,7 +169,9 @@ ASSIGNEE_NOTE = "assignee_note"
 
 
 def stop_text(entry: Mapping[str, Any], stop: Mapping[str, Any]) -> str:
-    """計画の項目 `entry` に人の「まだ出さない」（`stop`）を残していることと、その解き方（#6110）。"""
+    """計画の項目 `entry` に人の「まだ出さない」（`stop`）を残していることと、その解き方（#6110）。変更要求の直しを待つなら、待っている Issue（#7280）。"""
+    if release_changes(entry):
+        return release_fixes.fixes_text(entry)
     until = f"か、{issue_name(entry, stop['until'])} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
     return (
         "人が「まだ出さない」と回答したので、バージョンを出すかをもう一度問わず、出さない。"

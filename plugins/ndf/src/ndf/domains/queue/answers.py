@@ -15,6 +15,7 @@
 コマンドは今の計画を読んで確かめてから回っている周へ送り、周は受け取るときにもう一度確かめて書く（送った後に待ちが変わっても、
 違う先頭を承認にしない）。Issue への回答は `answers` に置き、周はその場で `ndf run <番号> --approve`（却下なら `--reject <理由>`）を起動する。
 版上げの承認は承認した版上げにして `ndf run --release <幅> --approve` を起動し、版上げの却下は「まだ出さない」の止めにする。
+却下の理由が `#<Issue>: <直す所>` の形で一部の Issue だけの変更要求を挙げていれば、直しの Issue が閉じるまでの止めにする（`release_fixes`。#7280）。
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.adapters.git import Git
 from ndf.core import tracker
 from ndf.domains.ask import approval_proof, window
+from ndf.domains.queue import release_fixes
 from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
@@ -47,7 +49,7 @@ from ndf.domains.queue.shape import (
     release_state,
     replace_row,
 )
-from ndf.domains.run import on_github
+from ndf.domains.run import on_github, release_change
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -231,6 +233,8 @@ def record_answer(entry: dict[str, Any], message: Mapping[str, Any]) -> Optional
         drop_row(entry, APPROVALS, int(target))
     elif message["approved"]:
         approve_release(entry)
+    elif changes := release_change.parse_changes(str(message["reason"])):
+        release_fixes.hold_for_fixes(entry, changes, message["reason"])
     else:  # PR は開いたまま残り、人が出すと回答するまで、もう一度問わず出さない
         entry[RELEASE_RUN], entry[RELEASE_ANSWER] = None, None
         entry[RELEASE_STOP] = {"until": None, "evidence": message["reason"]}

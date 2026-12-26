@@ -27,6 +27,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "release": None,
         "release_answered": False,
         "release_until": None,
+        "release_changes": [],
         "release_resolved": False,
         "release_approval": False,
         "release_material": None,

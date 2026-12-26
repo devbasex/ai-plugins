@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "theme_clashes", "policy_order", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_changes", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "theme_clashes", "policy_order", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -231,6 +231,19 @@
     "release": {"type": ["string", "null"], "enum": ["patch", "minor", "major", null], "description": "バージョンを出すならそのバージョン種別。出さなければ null。patch は ndf supervisor がそのまま出し、minor・major は人に問う（rules.approval.production が true なら版上げの承認の 1 回だけ、false なら起動の前に plan の release_ask で）。版数を持たないリポジトリ（rules.release.versioned が false）は本番へ出すなら patch"},
     "release_answered": {"type": "boolean", "description": "plan の release_ask（バージョンを出すかの質問）か release_run（版上げの PR の承認待ち）への人の回答が、質問のバージョンか PR を挙げて wishes にあるか、質問も承認待ちも無いときに自動の PATCH を今すぐ出す・まだ出さない、またはバージョン種別か次のバージョンを挙げて出すという要望が wishes にあれば true。release はその回答のバージョン種別（まだ出さないなら null）。回答が無ければ false"},
     "release_until": {"type": ["integer", "null"], "description": "人がまだ出さないと回答し、ある Issue の完了（マージ）までと条件を添えたときの、その Issue の番号。ndf supervisor はその Issue が閉じるか人が出すと回答するまでもう一度問わない（plan の release_stop）。条件が無いか、まだ出さないの回答でなければ null"},
+    "release_changes": {
+      "type": "array",
+      "description": "版上げの承認（plan の release_run が waiting）への人の回答が、一部の Issue だけに直しを求めたときの、Issue の番号と直す所。wishes が #番号 で挙げた Issue だけを書く。ndf supervisor が 1 件ずつ直しの Issue を起票して先頭で流し、すべて閉じるまでそのリリースを出さない。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "text"],
+        "properties": {
+          "issue": {"type": "integer", "description": "変更要求の付いた Issue の番号"},
+          "text": {"type": "string", "minLength": 1, "description": "直す所（人の文のまま）"}
+        }
+      }
+    },
     "release_resolved": {"type": "boolean", "description": "plan の release_run が failed（版上げの失敗）で、wishes が人が原因を直して対処済みと回答し、失敗の表示を消すと求めていれば true。ndf supervisor は release_run を外す（版上げは起動しない）。それ以外は false"},
     "release_approval": {"type": "boolean", "description": "wishes が版上げ（バージョンを出すこと）の前に人の承認を求めていれば true（例「patch で出す。承認はオーナーに求める」）。ndf supervisor は、rules.approval.production が false でも、次の版上げを版上げの PR のマージの前で止めて人に承認を問う。1 つの Issue の PR の承認の求め（require_approval）や、版上げを承認するという回答では true にしない。それ以外は false"},
     "release_material": {

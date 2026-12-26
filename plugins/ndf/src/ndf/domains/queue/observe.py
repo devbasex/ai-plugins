@@ -75,6 +75,7 @@ from ndf.domains.queue import (
     operations,
     own_locks,
     referee,
+    release_fixes,
     release_run,
     run_progress,
     start_waits,
@@ -913,6 +914,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _recheck_busy_release(world, main, entry)
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)
+    with _keep_previous("リリースの変更要求の直しを進められない"):  # 済んだ所は計画に残り、次の周が続きから行う（#7280）
+        release_fixes.observe_fixes(world, main, entry)
     read_release_hold(world, main, entry)
     planned = _planned_stops(entry)
     states = world.run_states(main, [*entry["running"], *planned])
