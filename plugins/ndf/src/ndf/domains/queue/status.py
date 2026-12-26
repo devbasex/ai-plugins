@@ -819,6 +819,6 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),
         "intake": _intake_count(),
-        "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.tests_of(main, entry)],  # #7246
+        "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.listed_tests(main, entry)],  # #7246
     }
     return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)

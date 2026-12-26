@@ -36,6 +36,10 @@
         "--later": {
           "type": "boolean",
           "description": "検証リクエストの「できない」の理由を「後で」にする"
+        },
+        "--substitution": {
+          "type": "string",
+          "description": "検証リクエストで、必要な環境の代わりに別の環境で確かめたことを 1 文で添える（Issue の結果に残す）"
         }
       },
       "required": [
