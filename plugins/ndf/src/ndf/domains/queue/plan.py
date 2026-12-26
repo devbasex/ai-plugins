@@ -8,7 +8,9 @@
 1. 休む（確かめのサイクル。AI を使わない）: 流している `ndf run` の状態を読み（`queue_observe`）、起点を測る（`queue_look`。`trigger`）。
    判断の時期が来た・空いたスロットと流せる Issue があれば進む。無ければメッセージ（人の要望・中断・再開）を `queue.rest` の間隔まで待って読み直す
 2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から設定の `queue.judge_interval_seconds` の秒が経った（人の要望・範囲の変化・初めての判断は
-   待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
+   この間隔を待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
+   材料は、前の判断から変わった分だけにする（`judge_diff`。#7197）。流す・順を変えるだけの要望は、判断の前に AI を呼ばずに反映し（`plain_wishes`）、
+   ほかの要望は急ぎでなければ `queue.wish-gather` の秒だけ待って、続けて届いた要望と出来事を 1 回の判断にまとめる。
    間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）。
    判断の間も、AI の工程へ戻るためにスロットを求めた `ndf run` へは、空いたスロットを判断の終わりを待たずに渡す（`_giving_slots`。#7000）
 3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・キューを並べ替える（`queue_apply`）。流している Issue は止めない
@@ -54,8 +56,10 @@ from ndf.domains.queue import (
     events,
     filed,
     history,
+    judge_diff,
     open_pulls,
     operations,
+    plain_wishes,
     planned_pulls,
     priority,
     queue_order,
@@ -81,7 +85,7 @@ from ndf.domains.queue.observe import (
     read_usage,
 )
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.scope import ASSIGNEE, ASSIGNEE_UNREAD, INSIDE, NAMED, SCOPE, limits_of
+from ndf.domains.queue.scope import ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, INSIDE, NAMED, SCOPE, limits_of
 from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -126,6 +130,8 @@ LIMIT = "queue.rest"
 JUDGE_KEY = "queue.judge_interval_seconds"
 # 設定に書いていないときの、AI の判断の最短の間隔（#6185）
 JUDGE_INTERVAL = "queue.judge-interval"
+# 急ぎでない要望を、続けて届く要望とまとめるために待つ秒（#7197）
+WISH_GATHER = "queue.wish-gather"
 # 記録の DB に残す終わった周の数（#6234）
 KEEP = "queue.keep-cycles"
 _ID = re.compile(rf"^{PREFIX}(\d+)$")
@@ -433,6 +439,15 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     return state, happened
 
 
+def _wishes_ready(wishes: Sequence[Mapping[str, Any]], at: datetime) -> bool:
+    """届いた要望を判断へ渡すか: 急ぐ要望があるか、最初の要望から `queue.wish-gather` の秒が経った（#7197）。届いた時刻の無い要望は待たせない。"""
+    gather = limits.seconds(WISH_GATHER)
+    return gather == 0 or any(
+        "at" not in w or wish_runs.hurried(str(w["text"])) or (at - datetime.fromisoformat(w["at"])).total_seconds() >= gather
+        for w in wishes
+    )
+
+
 def judge_gap() -> float:
     """AI の判断の最短の間隔の秒。設定に書いていなければ上限の設定の値。"""
     got = settings.Settings(None, None, os.environ).resolve(JUDGE_KEY)
@@ -442,13 +457,38 @@ def judge_gap() -> float:
 @durable.step
 def queue_guard(state: dict[str, Any]) -> dict[str, Any]:
     """デフォルトブランチの CI が落ちていればマージを止めて直す Issue を先頭に入れ、通っていれば止めを外す（#5894）。
-    ジョブの所要時間が上限に近ければ Issue にする（`ci_time`。#6484）。"""
+    ジョブの所要時間が上限に近ければ Issue にする（`ci_time`。#6484）。流す・順を変えるだけの要望もここで反映する（`_reflect_wishes`。#7197。
+    ステップを分けると、前のバージョンで始めた周を続けられない）。"""
     world: World = _ctx["world"]
     state = copy.deepcopy(state)
     for main, entry in state["repos"].items():
         guard_repo(world, main, entry)
         ci_time.watch_ci_time(world, main, entry)
+    if paused(_ctx["folder"]) is None:
+        for main in state["repos"]:
+            _reflect_wishes(world, state, main)
     return state
+
+
+def _reflect_wishes(world: World, state: dict[str, Any], main: str) -> None:
+    """リポジトリに届いた要望が、流す・順を変えるだけのものばかりなら、AI を呼ばずに反映する（`plain_wishes`。#7197）。
+    判断の基準点（`last`）と貯めた出来事は変えない。初めての判断の前・外している途中・認証が切れている間と、流してよい範囲をまだ読めていない間は、要望を残す。"""
+    entry = state["repos"][main]
+    wishes = [w for w in state["wishes"] if w["repo"] == main]
+    if entry["last"] is None or entry["leaving"] or entry["auth"] or entry[AUTHORS] is None:
+        return
+    queue = plain_wishes.reordered(entry, wishes)
+    if queue is None:
+        return
+    state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
+    escalated = escalated_rows(entry)
+    errors = settle_answer(world, main, entry, {"answer": plain_wishes.answer_of(entry, queue)}, wishes)
+    events.note_escalated(state, main, escalated)
+    outcomes = wish_runs.outcomes(entry, wishes, errors, queued=queue)
+    read_facts(world, main, entry)
+    judgment = {"at": record.now(), "repo": main, "reasons": [f"{history.WISH}{w['text']}" for w in wishes], "metrics": None, "usd": 0.0}
+    state["judgments"] = [*state["judgments"], {**judgment, "errors": errors, wish_runs.WISHES: outcomes}][-KEPT:]
+    events.note_wishes(state, main, outcomes)
 
 
 @durable.step
@@ -462,13 +502,16 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
     for main, entry in state["repos"].items():
         if entry["leaving"]:
             continue
-        wished = [f"{history.WISH}{w['text']}" for w in state["wishes"] if w["repo"] == main]
-        if entry["last"] is not None and limits_of(entry["last"]) != limits_of(entry):
+        wishes = [w for w in state["wishes"] if w["repo"] == main]
+        wished = [f"{history.WISH}{w['text']}" for w in wishes]
+        moved = entry["last"] is not None and limits_of(entry["last"]) != limits_of(entry)
+        if moved:
             wished.append("流してよい範囲が変わった")
         earlier = [e for e in entry[UNJUDGED] if e not in happened[main]]
         seen = look_repo(world, main, entry, [*earlier, *happened[main], *wished], at, pause is not None)
-        # 判断は最短の間隔を待つ。人の要望・範囲の変化は待たない（#6185）
-        seen["due"] = bool(seen["reasons"]) and (bool(wished) or trigger.judge_due(entry["last"], at, gap))
+        # 判断は最短の間隔を待つ。範囲の変化は待たない（#6185）。人の要望は、続けて届く要望と出来事をまとめる間だけ待つ（#7197）
+        ready = _wishes_ready(wishes, at) if wishes else trigger.judge_due(entry["last"], at, gap)
+        seen["due"] = bool(seen["reasons"]) and (moved or entry["last"] is None or ready)
         repos[main] = seen
     usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
     measured = _with_looked(state, {"repos": repos, "usage": usage})
@@ -512,14 +555,15 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     try:
         materials = world.materials(main, entry, seen, wishes)
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
-        answer, spent, talk = world.judge(main, materials, prior)
+        told = judge_diff.changed(materials, entry["last"])  # 前の判断から変わった分だけを渡す（#7197）
+        answer, spent, talk = world.judge(main, told.materials, prior)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         error = f"{type(exc).__name__}: {exc}"
         used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
         history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, error=error, usage=used.fields()))
         return {"error": error, **Spend().fields()}
     history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, usage=spent.fields()))
-    out = {"answer": answer, **spent.fields(), "began": began, **({"talk": talk} if talk else {})}
+    out = {"answer": answer, **spent.fields(), "began": began, judge_diff.SHOWN: told.shown, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
     # 棚卸しの周か（#6155）
@@ -557,6 +601,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
             ASSIGNEE: assignee,
             INSIDE: list(entry[INSIDE]),
         }
+        if judge_diff.SHOWN in judged:  # 前のバージョンのステップの出力は持たない
+            entry["last"][judge_diff.SHOWN] = judged[judge_diff.SHOWN]
         wishes = [w for w in state["wishes"] if w["repo"] == main]
         state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
         entry[UNJUDGED] = []  # 貯めた出来事は、この判断へ渡した

@@ -18,6 +18,8 @@ from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues
 from ndf.domains.run import destination, flow, leftover, start_conditions
 from ndf.domains.run.trackers import Tracker
 
+# 判断の AI の回答の形
+SCHEMA = "workflow/queue/judge.schema.json"
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
 
@@ -136,6 +138,11 @@ def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional
     if not waits and (not progress or row.get(leftover.CODE)):
         return None
     return {"issue": issue["number"], "reason": unmet_text(row), "progress": None if waits else progress}
+
+
+def has_check_result(row: Mapping[str, Any]) -> bool:
+    """確かめ待ちの行（`_verifying_row`）に、確かめの結果が書かれているか。"""
+    return bool(row["progress"])
 
 
 def _checks_left(issue: Mapping[str, Any], row: Mapping[str, Any]) -> bool:

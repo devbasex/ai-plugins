@@ -90,7 +90,7 @@ from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 
 PROMPT = "workflow/queue/judge.md"
-SCHEMA = "workflow/queue/judge.schema.json"
+SCHEMA = judge_materials.SCHEMA
 LIMIT = "queue.judge"
 # 進まない `ndf run` に止める求めを書いてから、緊急停止へ切り替えるまでの秒の方針（#6425）
 STOP_NOW = "queue.stop-now"
@@ -665,7 +665,7 @@ class World(
             print(line, file=sys.stderr, flush=True)
 
         policy = skill_files.policy_section(Path(main), say)
-        shown = json.dumps(materials, ensure_ascii=False, indent=1)
+        shown = json.dumps(materials, ensure_ascii=False, separators=(",", ":"))  # 字下げの空白も読ませる量になる（#7197）
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
         repo = self._git(main).remote_repo()
         arm = ab_decide.judge_arm(datetime.now(timezone.utc).date(), self._ab_stopped[main])

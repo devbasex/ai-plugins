@@ -116,7 +116,7 @@ def test_周が最後に読んだ後に届いた要望は_次の周が読む(tmp
     ended = plan.last_cycle(tmp_path)
     assert ended is not None and ended.status not in durable.WAITING
     with durable.records_reader(record.database_url(tmp_path)) as client:  # 終わり際に届いた（周はもう読まない）
-        client.send(ended.workflow_id, {"kind": "request", "repo": MAIN, "text": "#3 を流す", "at": "t"}, plan.TOPIC)
+        client.send(ended.workflow_id, {"kind": "request", "repo": MAIN, "text": "#3 を早めに流す", "at": "t"}, plan.TOPIC)
     world.calls.clear()
     plan.turn(tmp_path, world)
     assert [c for c in world.calls if c[0] == "judge"]  # 次の周が要望を読んで判断した
