@@ -14,7 +14,7 @@ allowed-tools:
 !`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" issue-discovery explicit-only # コマンドのまま見えるときは、同じ Skill の restraints.md の explicit-only を読む`
 
 工程は `ndf discover` が進める。この Skill の会話は、コマンドを打って結果を読み上げるだけで、自分で問題を探したり起票したりしない。
-`ndf supervisor` も、待機の Issue が少ないときなどに同じコマンドを子プロセスで打つ（`--plan`）。サブリポジトリ（個人設定の `queue.sub_repository` が真）では自動で打たず、人が打って起票した Issue も流してよい範囲へ入れない。
+`ndf supervisor` も、待機の Issue が少ないときなどに同じコマンドを子プロセスで打つ（`--plan`）。サブリポジトリでは、メインの設定 `queue.sub_patrols` で課題発見を選んだときだけ、その頻度で打つ。サブリポジトリで人が打って起票した Issue も流してよい範囲へ入れない。
 
 ## 引数
 

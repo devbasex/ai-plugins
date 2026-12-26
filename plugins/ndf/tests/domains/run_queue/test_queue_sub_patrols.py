@@ -23,7 +23,6 @@ from .test_queue_plan import MAIN
 from .test_queue_sub_reason import LABEL, Sub
 
 TOOL = "example/tool"
-ON = {"NDF_FEATURE_SUB_PATROLS": "1"}
 WEEK = 604800
 
 
@@ -57,7 +56,7 @@ def places(tmp_path: Path) -> Places:
 
 
 def _all(mains: list[Path], sub: Path, name: str = TOOL) -> dict[str, Optional[Patrol]]:
-    return {kind: sub_patrols.patrol_for(mains, name, sub, kind, ON) for kind in KINDS}
+    return {kind: sub_patrols.patrol_for(mains, name, sub, kind, {}) for kind in KINDS}
 
 
 def _running(found: Mapping[str, Optional[Patrol]]) -> list[str]:
@@ -125,8 +124,8 @@ def test_バージョンを持つサブリポジトリの棚卸しは_間隔を�
     main = places.repo("main", {"sub_patrols": {TOOL: {STOCKTAKE: {}}, "example/lib": {STOCKTAKE: {"interval_seconds": 60}}}})
     project = json.loads((Path(__file__).parents[5] / ".ndf/project.json").read_text(encoding="utf-8"))
     (sub / ".ndf/project.json").write_text(json.dumps(project), encoding="utf-8")  # バージョンを持つ、このリポジトリの設定
-    assert sub_patrols.patrol_for([main], TOOL, sub, STOCKTAKE, ON) == Patrol(True, True)
-    assert sub_patrols.patrol_for([main], "example/lib", sub, STOCKTAKE, ON) == Patrol(True, True, frequency={"interval_seconds": 60})
+    assert sub_patrols.patrol_for([main], TOOL, sub, STOCKTAKE, {}) == Patrol(True, True)
+    assert sub_patrols.patrol_for([main], "example/lib", sub, STOCKTAKE, {}) == Patrol(True, True, frequency={"interval_seconds": 60})
 
 
 def test_2_つのメインが選んだ種類は短い方の頻度になり_0_は短いとみなさない(places: Places) -> None:
@@ -143,11 +142,10 @@ def test_2_つのメインが選んだ種類は短い方の頻度になり_0_は
 
 def test_設定で決めないリポジトリは_None_になり今の動きのまま(places: Places) -> None:
     main, sub, plain = places.repo("main", {"sub_patrols": {TOOL: {}}}), places.repo("sub"), places.repo("plain")
-    assert sub_patrols.patrol_for([main], TOOL, sub, DISCOVER, {}) is None  # フラグが Off（既定）
-    assert sub_patrols.patrol_for([plain], TOOL, sub, DISCOVER, ON) is None  # 設定を持つメインが無い
+    assert sub_patrols.patrol_for([plain], TOOL, sub, DISCOVER, {}) is None  # 設定を持つメインが無い
     other = places.repo("other", {"sub_patrols": {}})
-    assert sub_patrols.patrol_for([main], "example/other", other, DISCOVER, ON) is None  # 自分もメイン
-    assert sub_patrols.patrol_for([main], TOOL, other, DISCOVER, ON) == OFF  # 書かれていればサブリポジトリ
+    assert sub_patrols.patrol_for([main], "example/other", other, DISCOVER, {}) is None  # 自分もメイン
+    assert sub_patrols.patrol_for([main], TOOL, other, DISCOVER, {}) == OFF  # 書かれていればサブリポジトリ
 
 
 def test_同じ設定を持つ別の_clone_でも同じ種類と頻度になる(places: Places) -> None:
@@ -170,7 +168,7 @@ def test_同じ設定を持つ別の_clone_でも同じ種類と頻度になる(
 def test_誤った種類や頻度の値は_どこが誤りかを示して断る(places: Places, value: Any, where: tuple[str, ...]) -> None:
     main, sub = places.repo("main", {"sub_patrols": value}), places.repo("sub")
     with pytest.raises(SettingsError) as caught:
-        sub_patrols.patrol_for([main], TOOL, sub, DISCOVER, ON)
+        sub_patrols.patrol_for([main], TOOL, sub, DISCOVER, {})
     assert all(part in str(caught.value) for part in (".ndf/settings.json", sub_patrols.KEY, *where))
     refused = write.set_value(places.repo("empty"), sub_patrols.KEY, json.dumps(value), "repo", None, None)  # 書くときも断る
     assert refused["status"] != result.OK and all(part in json.dumps(refused, ensure_ascii=False) for part in where)
