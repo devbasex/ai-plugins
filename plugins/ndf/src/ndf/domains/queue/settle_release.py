@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.ask.files import ASKED_AT
-from ndf.domains.queue import wish_runs
+from ndf.domains.queue import release_fixes, wish_runs
 from ndf.domains.queue.shape import (
     APPROVED,
     BUSY,
@@ -37,10 +37,11 @@ from ndf.domains.queue.shape import (
     VERSIONED,
     WAITING,
     issue_name,
+    release_changes,
     release_state,
 )
 from ndf.domains.queue.answers import HELD, approve_release
-from ndf.domains.run import on_github, record
+from ndf.domains.run import on_github, record, release_change
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -119,11 +120,23 @@ def _answers_release(wishes: Sequence[Mapping[str, Any]], versions: set[str], pu
     return bool(pull) and (int(pull.rsplit("/", 1)[1]) in named_issues(wishes) or re.search(rf"{re.escape(pull)}(?!\d)", said) is not None)
 
 
+def _told_changes(
+    entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> list[dict[str, Any]]:
+    """判断の AI が回答から読んだ、一部の Issue だけの変更要求（`release_changes`）。人の要望が番号を挙げていない Issue の分は受け取らない（#7280）。"""
+    told = answer["release_changes"] if "release_changes" in answer else []  # 前のバージョンの判断の回答は持たない
+    named = named_issues(wishes)
+    for number in sorted({c["issue"] for c in told} - named):
+        errors.append(f"リリースの変更要求は、人の要望が {issue_name(entry, number)} を挙げていないので受け取らない")
+    return release_change.merge_changes([c for c in told if c["issue"] in named])
+
+
 def _settle_release_approval(
     world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> None:
     """承認を待つ版上げの PR への回答を計画へ写す。承認なら `ndf run --release <幅> --approve` で続け、まだ出さないなら待つのをやめ、
-    止め（`RELEASE_STOP`）を残す（PR は開いたまま残り、止めが解けて出すと決めたときにもう一度承認を求める。#6110）。"""
+    止め（`RELEASE_STOP`）を残す（PR は開いたまま残り、止めが解けて出すと決めたときにもう一度承認を求める。#6110）。
+    一部の Issue だけの変更要求なら、直しの Issue が閉じるまでの止めにする（`release_fixes`。#7280）。"""
     if not answer.get("release_answered"):
         return
     run = entry[RELEASE_RUN]
@@ -131,9 +144,18 @@ def _settle_release_approval(
     if not _answers_release(wishes, {version} - {None}, pull):
         where, named = ("版上げの PR", f" {pull} かバージョン") if pull else ("リリースの承認", "バージョン")  # PR を作らない形は PR が空
         errors.append(f"{where}への回答は、人の要望が{named} {version} を挙げていないので受け取らない")
+    elif answer["release"] is None and (changes := _told_changes(entry, answer, wishes, errors)):
+        release_fixes.hold_for_fixes(entry, changes, answer["evidence"])
     elif answer["release"] is None:
         entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, entry, answer, errors)
-    elif on_github.KEY in run["approval"]:
+    else:
+        _approve_waiting(entry, pull, errors)
+
+
+def _approve_waiting(entry: dict[str, Any], pull: str, errors: list[str]) -> None:
+    """承認を待つ版上げを承認にする。会話の承認で進めない版上げと、まだ問うていない版上げは、理由を残して承認にしない。"""
+    run = entry[RELEASE_RUN]
+    if on_github.KEY in run["approval"]:
         errors.append(f"版上げの {pull} は GitHub の上の承認かマージを待つので、会話の承認では進めない")
     elif run.get(HELD):
         errors.append(f"版上げの {pull} はまだ承認を問うていない（{run[HELD]}）ので、承認にしない")
@@ -342,6 +364,10 @@ def settle_release_answer(
     answer = judged["answer"]
     level = answer["release"]
     wants_approval = _wants_approval(answer, wishes)
+    if release_changes(entry):  # 直しが閉じるまで、どの回答と判断でも出さない（#7280）
+        if wishes and answer.get("release_answered"):
+            errors.append(release_fixes.fixes_text(entry))
+        return None
     if release_disabled(judged):
         if wants_approval:
             errors.append("このリポジトリの設定は版上げの PR を作らないので、版上げの承認の求めは受け取らない")

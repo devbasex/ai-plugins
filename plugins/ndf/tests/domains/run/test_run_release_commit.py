@@ -214,6 +214,15 @@ def test_7020_given_commit_is_released_instead_of_the_newest(ahead: SimpleNamesp
     assert _tag_commit(ahead) == ahead.checked
 
 
+def test_7280_取り下げると_固定したコミットを捨てて_直しを含む先頭の承認を求める(
+    tagged: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _asked(tagged)
+    fixed = _commit(tagged, monkeypatch, "Merge pull request #7 from o/fix", "2027-01-05T01:03:00+00:00")
+    run_release.withdraw(tagged.hub, places.resolve("ndf-run", tagged.work), "")
+    assert _asked(tagged, approve=True)["head"] == fixed and tagged.releases == []
+
+
 def test_7020_given_commit_without_passed_checks_stops(ahead: SimpleNamespace) -> None:
     with pytest.raises(run_release.ReleaseError, match=f"{ahead.unchecked[:12]} の必須のチェックが通っていない: test"):
         run_release.release("patch", ahead.work, commit=ahead.unchecked)

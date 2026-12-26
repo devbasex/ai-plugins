@@ -3,7 +3,7 @@
 要望が続く間も後ろへ送られ続けず、負債を早く減らすためである。当たるのは、題が計画の起票の形（`planned_title`）の開いている Issue だけで、
 人が起票したリファクタリングの Issue は、ほかの Issue と同じ決まりで並べる。
 
-- 前に置くのは、人が番号で順を決めた Issue（`person_placed`）と、動作を止めている不具合だけにする。不具合は、判断の AI が理由を添えて
+- 前に置くのは、人が番号で順を決めた Issue（`person_placed`）と、リリースを止めている変更要求の直しの Issue（#7280）と、動作を止めている不具合だけにする。不具合は、判断の AI が理由を添えて
   挙げたもの（`stopping_bugs`）と、デフォルトブランチを直す Issue である（落ちた理由は計画の `base_red` が持つ）
 - 流している Issue と同じファイルを触る間は、順番を下げずに待つ（`theme_files.clash_holders`）。その間、同じファイルを触るほかの Issue も
   始めない（`behind`）。前に置ける Issue と、コードを変えない運用の Issue・確かめの Issue は始める
@@ -26,6 +26,7 @@ from ndf.domains.queue.shape import (
     fix_of,
     issue_name,
     outside_scope,
+    release_fixes,
     verify_issues,
 )
 from ndf.domains.run import debt, flag_debt
@@ -90,7 +91,7 @@ def split_queue(entry: Mapping[str, Any]) -> tuple[list[int], list[int]]:
         return [], list(queue)
     placed = [n for n in queue if n in _person_placed(entry, True)]
     ends = [i for i, n in enumerate(placed) if n in debts]
-    before = {fix_of(entry), *stopping_whys(entry), *(placed[: ends[-1] + 1] if ends else placed)}
+    before = {fix_of(entry), *release_fixes(entry), *stopping_whys(entry), *(placed[: ends[-1] + 1] if ends else placed)}
     before -= set(placed[ends[-1] + 1 :]) if ends else set()
     head = [n for n in queue if n in before]
     head += [n for n in debts if n not in before]
@@ -103,7 +104,7 @@ def behind(entry: Mapping[str, Any], number: int, starting: Collection[int], bar
     `starting` はこの周に始めると決めた Issue、`barred` は同じファイルのほかの理由で始められない Issue。始められない理由がほかにある
     リファクタリングの Issue のためには待たせない。"""
     debts = leading(entry)
-    if not debts or number in {fix_of(entry), *stopping_whys(entry), *_person_placed(entry, True)}:
+    if not debts or number in {fix_of(entry), *release_fixes(entry), *stopping_whys(entry), *_person_placed(entry, True)}:
         return []
     if number in operations.marked_issues(entry) | verify_issues(entry):
         return []

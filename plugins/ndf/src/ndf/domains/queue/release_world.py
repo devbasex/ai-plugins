@@ -57,3 +57,7 @@ class ReleaseOps:
     def require_release_approval(self: Any, main: str) -> None:
         """次の版上げに、設定によらず人の承認を求める（`release.ask_approval`。#7037）。"""
         release.ask_approval(self._run_folder(main))
+
+    def withdraw_release(self: Any, main: str, pull: str) -> None:
+        """変更要求の付いた、承認を待つ版上げを取り下げる（`release.withdraw`。#7280）。"""
+        release.withdraw(self._hub(main), self._run_folder(main), pull)

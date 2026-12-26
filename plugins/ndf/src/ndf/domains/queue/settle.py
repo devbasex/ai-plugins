@@ -53,7 +53,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import authors, filed, holds, instructions, open_pulls, queue_order, referee, wish_runs
+from ndf.domains.queue import authors, filed, holds, instructions, open_pulls, queue_order, referee, release_fixes, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import NAMED, OUTSIDE_WHY
@@ -205,6 +205,7 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
             if world.is_sub_repository(main):  # まとめた Issue の必要な理由を写す（#7104）
                 world.give_reason(main, number, merge["issues"])
             filed.put_number(world, main, entry, number)
+            release_fixes.move_fixes(entry, merge["issues"], [number])
             spots = [queue.index(n) for n in merge["issues"] if n in queue]
             queue = [n for n in queue if n not in merge["issues"]]
             queue.insert(min(spots) if spots else len(queue), number)

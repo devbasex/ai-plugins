@@ -62,10 +62,11 @@ def _gate_name(gate: Gate) -> str:
 
 
 def supervisor_answer(target: Target, head: Any) -> str:
-    """フロントが承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。"""
+    """フロントが承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。リリースには、一部の Issue だけ直すときの書き方を添える（#7280）。"""
+    part = "。一部の Issue だけ直すなら、理由に「#<Issue の番号>: <直す所>」を 1 件ずつ改行で並べる" if target == RELEASE else ""
     return (
         f"ndf supervisor --approve {target} --head {head} で承認し、"
-        f"却下は ndf supervisor --reject {target} --head {head} --reason <理由> で回答する"
+        f"却下は ndf supervisor --reject {target} --head {head} --reason <理由> で回答する{part}"
     )
 
 

@@ -108,6 +108,9 @@ class Hub:
             raise github.GitHubError("Not Found", 404)
         return {"html_url": f"https://example.invalid/{tag}"}
 
+    def close_pull(self, number: int) -> None:
+        self.prs = [p._replace(state="closed") if p.number == number else p for p in self.prs]
+
     def viewer(self) -> github.Viewer:
         return github.Viewer("runner", 1)
 
@@ -786,6 +789,23 @@ def test_bump_pull_without_a_required_review_waits(made: SimpleNamespace) -> Non
     with pytest.raises(run_release.ApprovalWaiting) as waiting:
         run_release.release("patch", made.work)
     assert (waiting.value.approval["on_github"]["wait"], made.hub.merges) == ("review", [])
+
+
+def test_7280_取り下げた版上げは_直しを含む_PR_を作り直し_渡された承認では出さない(made: SimpleNamespace) -> None:
+    _develop_to_main(made, "early")
+    with pytest.raises(run_release.ApprovalWaiting) as first:
+        run_release.release("patch", made.work)
+    folder = places.resolve("ndf-run", made.work)
+    for _ in range(2):  # 途中で落ちてやり直しても同じ結果になる
+        run_release.withdraw(made.hub, folder, first.value.approval["pr"])
+    _merge_into_develop(made, 7)
+    with pytest.raises(run_release.ApprovalWaiting) as again:
+        run_release.release("patch", made.work, approve=True)
+    assert again.value.approval["pr"] != first.value.approval["pr"]
+    assert any(p.endswith("/pull/7") for p in again.value.approval["pulls"])  # 直しの PR を含む
+    assert made.hub.merges == []
+    run_release.release("patch", made.work, approve=True)
+    assert made.hub.merges[0] == int(again.value.approval["pr"].rsplit("/", 1)[1])
 
 
 def test_head_moved_after_asking_is_not_approved(made: SimpleNamespace) -> None:

@@ -13,7 +13,7 @@ import pytest
 from ndf.core import places
 from ndf.domains.ask import store
 from ndf.domains.queue import decisions, design_moves, observe, referee, shape
-from ndf.domains.run import claims, issues, requirement_gate, start_conditions
+from ndf.domains.run import claims, issues, release_change, requirement_gate, start_conditions
 
 
 from .test_run import drive
@@ -216,6 +216,11 @@ def test_変更要求は承認と読まず_直した要求を新しい質問_1_�
         ("ai_improvement", "遅い所を直す", BODY),
         ("other", "依存を上げる", BODY),
         ("new_feature", "見張りを足す", f"{BODY}\n## 課題発見（ndf discover。観点: 設計）\n\n重なりがある\n"),
+        (
+            "new_feature",
+            "リリースの変更要求",
+            f"{BODY}\n{release_change.fix_body('#12', '1.3.0', 'https://github.com/o/r/pull/19', '色を直す')}",
+        ),
         ("new_feature", "リファクタリング: 一覧", BODY),
     ],
 )

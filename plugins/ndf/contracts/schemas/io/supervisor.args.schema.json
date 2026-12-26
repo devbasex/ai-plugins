@@ -81,7 +81,7 @@
         },
         "--reason": {
           "type": "string",
-          "description": "--reject の理由"
+          "description": "--reject の理由。release で一部の Issue だけ直すなら「#<番号>: <直す所>」を 1 件ずつ改行で並べる（直しの Issue を起票し、閉じるまで出さない）"
         },
         "--pause": {
           "type": "boolean",

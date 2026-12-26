@@ -140,6 +140,15 @@ def test_デフォルトブランチを直す_Issue_は_リファクタリング
     assert planned([DEBT, 1, 2], base_red=red)["queue"] == [2, DEBT, 1]
 
 
+def test_7280_リリースを止めている直しの_Issue_は_リファクタリングより前に置き_同じファイルを触っても待たせない() -> None:
+    fixes = [{"issue": 12, "text": "ボタンの色を直す", shape.FILED: 2}]
+    stop = {"until": None, "evidence": "#12 の変更要求", shape.FIXES: fixes}
+    entry = planned([DEBT, 1, 2], {2: SHARED}, **{shape.RELEASE_STOP: stop})
+    assert (entry["queue"], started(entry, concurrency=1)) == ([2, DEBT, 1], [2])
+    entry = planned([DEBT, 1, 2], {2: SHARED, 9: SHARED}, running=[9], **{shape.RELEASE_STOP: stop})
+    assert DEBT not in started(entry) and 2 in started(entry)  # #9 を待つリファクタリングの後には回さない
+
+
 def test_確かめの_Issue_は_先頭の組の後ろで目安どおりに混ざる() -> None:
     runs = [{"issue": n, "state": shape.VERIFY_FILED} for n in (61, 62)]
     entry = planned([61, 62, 1, 2, 3, DEBT], **{shape.VERIFY: {"runs": runs}})
