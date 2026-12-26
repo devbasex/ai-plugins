@@ -1,0 +1,9 @@
+{
+  "summary": "健全さの見張りのうち、ndf run の記録から数えるもの（#7204）の範囲: 直近 seconds 秒にマージした Issue を数え、count 件より少なければ測らない（少ない件数の中央値と割合は、1 件で大きく動くため）。仮の値で、起票の数を見て決め直す",
+  "seconds": 604800,
+  "count": 10,
+  "read_by": [
+    "ndf.domains.queue.health_idle_steps",
+    "ndf.domains.queue.merged_runs"
+  ]
+}

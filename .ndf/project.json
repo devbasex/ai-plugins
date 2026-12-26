@@ -605,6 +605,13 @@
     }
   },
   "workflow": {
+    "health": {
+      "items": {
+        "idle-steps": {
+          "enabled": true
+        }
+      }
+    },
     "regenerate": [
       {
         "paths": [

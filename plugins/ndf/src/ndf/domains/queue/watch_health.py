@@ -50,6 +50,14 @@ def _number_line(item: Item, row: Mapping[str, Any], last: Optional[float]) -> s
     return f"{now}（前の値 {before}・目標 {target}・しきい値 {threshold}）"
 
 
+def _part_lines(parts: Mapping[str, float], last: Optional[Mapping[str, Any]]) -> list[str]:
+    """値の内訳を、前の内訳と並べた根拠の行。前の内訳に無い名前（新しい内訳か、内訳を残していない記録）の前の値は出さない。"""
+    before = last["parts"] if last is not None and "parts" in last else {}
+    return [
+        f"{name}: {_with_unit(now, '')}（前の値 {_with_unit(before[name] if name in before else None, '')}）" for name, now in parts.items()
+    ]
+
+
 def _evidence(item: Item, row: Mapping[str, Any]) -> str:
     fixed = row["fixed"]
     tried = [] if fixed is None else [f"自分で直した結果（直す前の値は {_with_unit(fixed['before'], item.unit)}）: {fixed['said']}"]
@@ -95,6 +103,7 @@ class _Settling:
     ) -> tuple[str, Optional[int]]:
         """結果の文と、起票した Issue の番号（起票しなければ None）を返す。`kept` は見るものの記録で、起票・測り直しのたびに書き換える。"""
         value = None if last is None else last["value"]
+        row = {**row, "evidence": [*row["evidence"], *_part_lines(row["parts"], last)]}
         said = [_number_line(item, row, value)]
         if row["fixed"] is not None:
             said.append(row["fixed"]["said"])
@@ -173,7 +182,7 @@ def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: di
             text, number = settling.settle(items[name], row, kept, last)
         except Exception as exc:  # noqa: BLE001 外部コマンド: Issue を読み書きできなくても、値を残して次の間隔で見直す
             text, number = f"Issue に反映できない: {type(exc).__name__}: {exc}", None
-        kept["log"] = [*kept["log"], {"at": record.now(), "value": row["value"], "over": row["over"]}][-KEPT:]
+        kept["log"] = [*kept["log"], {"at": record.now(), "value": row["value"], "over": row["over"], "parts": row["parts"]}][-KEPT:]
         kept_items[name] = kept
         said.append(f"{name}: {text}")
         filed += [] if number is None else [number]

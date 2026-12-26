@@ -176,7 +176,12 @@ def pathspecs(debt: Mapping) -> list[str]:
 
 def numstat(repo_git: git.Git, *args: str) -> list[tuple[int, int]]:
     """`git diff --numstat <args>` の、ファイルごとの追加した行数と削除した行数（バイナリは 0 と 0）。"""
-    rows = [r.split("\t", 2) for r in repo_git.run("diff", "--numstat", *args).splitlines()]
+    return stat_rows(repo_git.run("diff", "--numstat", *args).splitlines())
+
+
+def stat_rows(lines: Iterable[str]) -> list[tuple[int, int]]:
+    """git の `--numstat` の行 `lines` の、追加した行数と削除した行数（バイナリは 0 と 0）。"""
+    rows = [r.split("\t", 2) for r in lines]
     return [(0, 0) if plus == "-" else (int(plus), int(minus)) for plus, minus, _path in rows]
 
 
