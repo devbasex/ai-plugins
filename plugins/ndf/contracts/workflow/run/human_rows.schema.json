@@ -12,14 +12,15 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["row", "open_at", "do", "good", "place", "detail"],
+        "required": ["row", "open_at", "do", "good", "place", "os", "detail"],
         "properties": {
           "row": {"type": "integer", "minimum": 1, "description": "手順の無い行の一覧の番号"},
           "open_at": {"type": "string", "minLength": 1, "description": "開く所（画面の URL か、たどり方）"},
           "do": {"type": "string", "minLength": 1, "description": "すること（行う操作）"},
           "good": {"type": "string", "minLength": 1, "description": "よい状態（何が出れば済みか）"},
           "place": {"enum": ["スマートフォン", "PC のブラウザー", "特定の OS の実機", "権限の要る設定", "場面が来たとき"], "description": "行える場所"},
-          "detail": {"type": ["string", "null"], "description": "行える場所の補足（OS の名前・要る権限・待つ場面）。無ければ null"}
+          "os": {"enum": ["macOS", "Windows", "Linux", "iPhone", "Android", "iPad", null], "description": "place が「特定の OS の実機」のときの OS。ほかの行える場所なら null"},
+          "detail": {"type": ["string", "null"], "description": "行える場所の補足（OS のバージョン・要る権限・待つ場面）。無ければ null"}
         }
       }
     }

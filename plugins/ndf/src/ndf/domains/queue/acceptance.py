@@ -93,8 +93,10 @@ def _waiting_tests(wait: Mapping[str, Any], repository: str, unarrived: Mapping[
                 "origin_issue": row["issue"],
                 "text": row["text"],
                 "place": row["place"],
+                "os": row["os"],
                 "detail": row["detail"],
                 "steps": None if row["open_at"] is None else {k: row[k] for k in _STEPS},
+                "procedure": row["procedure"],
                 "wait": late or _ai_wait(start_waits.unmet_of(wait), row["issue"]),
             }
         )
