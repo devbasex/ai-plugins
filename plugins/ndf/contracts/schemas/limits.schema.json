@@ -100,6 +100,8 @@
     "pulls": {"type": "integer", "minimum": 1, "description": "PR の数の境（queue.doc-split）"},
     "conflicts": {"type": "integer", "minimum": 1, "description": "衝突した Issue の数の境（queue.doc-split）"},
     "pending": {"type": "integer", "minimum": 0, "description": "開いている PR の数の上限（queue.doc-split）"},
+    "changed": {"type": "integer", "minimum": 1, "description": "コードの変更の行数の境（queue.doc-patrol）"},
+    "stale": {"type": "integer", "minimum": 1, "description": "文書より後に変わったコードの行数の境（queue.doc-patrol）"},
     "start": {"type": "integer", "minimum": 0, "description": "始まりの値"}
   }
 }

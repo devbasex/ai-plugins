@@ -48,7 +48,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
-    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, health, holds,
+    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -160,14 +160,12 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
 
 def _started_name(key: int) -> str:
     """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
-    if key == STOCKTAKE_KEY:
-        return stocktake_run.STARTED
-    if key == DISCOVER_KEY:
-        return discover_run.STARTED
-    if key == debt_world.DEBT_KEY:
-        return debt_run.STARTED
-    if key == watch_health_world.HEALTH_KEY:
-        return health.STARTED
+    children = {
+        STOCKTAKE_KEY: stocktake_run, DISCOVER_KEY: discover_run, debt_world.DEBT_KEY: debt_run, watch_health_world.HEALTH_KEY: health,
+        doc_patrol_world.DOC_KEY: doc_patrol_run,
+    }  # fmt: skip
+    if key in children:
+        return str(children[key].STARTED)
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
@@ -176,6 +174,7 @@ def _started_name(key: int) -> str:
 class World(
     approval_world.ApprovalOps,
     debt_world.DebtPatrolOps,
+    doc_patrol_world.DocPatrolOps,
     doc_split_world.DocSplitOps,
     LockOps,
     release_ask_world.ReleaseAskOps,

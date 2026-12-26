@@ -182,7 +182,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、健全さの見張りの目標としきい値（health）と、ndf run が出す PR の担当者とラベル（pull_request）",
+      "description": "工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、健全さの見張りの目標としきい値（health）と、利用者向けの文書の巡回（doc_patrol）と、ndf run が出す PR の担当者とラベル（pull_request）",
       "properties": {
         "assembled_docs": {
           "type": "string",
@@ -304,6 +304,13 @@
           "x-ndf": {
             "class": "guard"
           }
+        },
+        "doc_patrol": {
+          "$ref": "#/$defs/DocPatrol",
+          "description": "ndf supervisor の、利用者向けの文書の巡回（#7224）。巡回する文書の目次の場所と、始める契機。書かなければ巡回しない。設定は PR のマージ先のブランチから読む",
+          "x-ndf": {
+            "class": "guard"
+          }
         }
       },
       "additionalProperties": false
@@ -380,6 +387,39 @@
           },
           "uniqueItems": true,
           "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "DocPatrol": {
+      "type": "object",
+      "description": "利用者向けの文書の巡回の設定",
+      "required": ["catalog"],
+      "properties": {
+        "catalog": {
+          "type": "string",
+          "pattern": "^[^/]",
+          "description": "巡回する文書の目次のファイルの場所（リポジトリの根からの相対パス）。形は contracts/schemas/doc-catalog.schema.json"
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[\\w.-]+/[\\w.-]+$",
+          "description": "目次のあるリポジトリ（owner/repo）。書かなければこのリポジトリ。1 つの目次に複数のリポジトリの文書を載せるとき、目次を持たない側に書く"
+        },
+        "changed_lines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "前の巡回からのコードの変更（追加と削除の和。範囲は .ndf/release.json の debt の paths・exclude）がこの行数を超えたら巡回する。0 はこの契機で始めない。書かなければ上限の設定 queue.doc-patrol の changed"
+        },
+        "on_release": {
+          "type": "boolean",
+          "default": true,
+          "description": "本番のリリース（新しいタグ）で巡回するか"
+        },
+        "min_days": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "前の巡回から次の巡回までの最短の日数。書かなければ上限の設定 queue.doc-patrol の interval（3 日）"
         }
       },
       "additionalProperties": false

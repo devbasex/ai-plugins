@@ -89,8 +89,7 @@ def patrol(main: Path, trigger: str) -> dict[str, Any]:
         base = patrol_base(main)
         repo_git, remote = base.git, base.git.remote()
         gather.fetch_tags(repo_git, remote)
-        strategy = _strategy_if_declared(main, base)
-        formats = names_decide.NameFormats(None) if strategy is None else names_decide.formats_of(strategy.section["release"])
+        strategy, formats = strategy_and_formats(main, base)
         hub = github.GitHub(repo_git.remote_repo(remote), github.client())
         record = debt.read_measured(folder)
         since = str(record["commit"]) if record is not None else _last_version(main, base, strategy, formats, hub.repo)
@@ -122,6 +121,12 @@ def patrol(main: Path, trigger: str) -> dict[str, Any]:
 
 def _metrics(since: Optional[str], head: Optional[str], reasons: list[str], issue: str) -> dict[str, Any]:
     return {"since": since, "head": head, "exceeded": reasons, "filed": [issue] if issue else [], "error": None}
+
+
+def strategy_and_formats(main: Path, base: base_span.Base) -> tuple[Optional[branch_strategy.Strategy], names_decide.NameFormats]:
+    """先頭のコミットのブランチ戦略（`_strategy_if_declared`）と、範囲の PR を読むのに使うブランチとタグの名前の形。"""
+    strategy = _strategy_if_declared(main, base)
+    return strategy, names_decide.NameFormats(None) if strategy is None else names_decide.formats_of(strategy.section["release"])
 
 
 def _strategy_if_declared(main: Path, base: base_span.Base) -> Optional[branch_strategy.Strategy]:

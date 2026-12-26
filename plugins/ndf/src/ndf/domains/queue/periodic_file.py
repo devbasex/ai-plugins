@@ -31,9 +31,10 @@ def looked_lately(kept: Mapping[str, Any], every: float) -> bool:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(kept["at"])).total_seconds() < every
 
 
-def plan_filed(entry: dict[str, Any], numbers: Sequence[int]) -> None:
-    """起票した Issue を計画へ入れる: 周の終わりに流してよい範囲へ入れ（#6683）、課題発見と同じ差分の棚卸しに順位を付けさせる。"""
-    note_filed(entry, numbers)
+def plan_filed(entry: dict[str, Any], numbers: Sequence[int], wished: bool = False) -> None:
+    """起票した Issue を計画へ入れる: 周の終わりに流してよい範囲へ入れ（#6683）、課題発見と同じ差分の棚卸しに順位を付けさせる。
+    `wished` はオーナーの要望から出た起票で、サブリポジトリでも範囲へ入れる。"""
+    note_filed(entry, numbers, wished=wished)
     entry[DISCOVER_RANKS] = sorted({*entry[DISCOVER_RANKS], *numbers})
 
 

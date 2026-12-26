@@ -1,0 +1,11 @@
+{
+  "summary": "ndf supervisor の文書の巡回（#7224）: 前の巡回から interval 秒がたつまで次を始めない（設定 workflow.doc_patrol.min_days で変える）。前の巡回からのコードの変更（追加と削除の和）が changed 行を超えたら始める（同 changed_lines）。1 回の AI の呼び出しに渡す PR は count 本まで、時間は seconds 秒まで。文書の説明するコードが、文書より後に stale 行を超えて変わったら AI に読ませる。仮の値で、最初の 5 回の実測で決め直す",
+  "interval": 259200,
+  "seconds": 1800,
+  "count": 45,
+  "changed": 3000,
+  "stale": 500,
+  "read_by": [
+    "ndf.domains.queue.doc_patrol_run"
+  ]
+}
