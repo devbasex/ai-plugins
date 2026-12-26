@@ -143,7 +143,8 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
             error = f"#{row['issue']} に書けない: {type(exc).__name__}: {exc}"
             break
     _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), answers, len(written)), error, usage)
-    filed.note_filed(entry, [w.get("filed") for w in written])  # 通らなかった行の不具合も範囲へ入れる（#6683）
+    for w in written:
+        filed.note_filed(entry, [w.get("filed")], w["issue"])  # 通らなかった行の不具合も範囲へ入れる（#6683）
     if error is not None:
         return written
     done = {(w["issue"], w["text"]) for w in written if w["checked"]}
@@ -264,9 +265,11 @@ def _take_results(
     world: World, main: str, entry: dict[str, Any], got: dict[str, Any], run: Mapping[str, Any], results: Sequence[Mapping[str, Any]]
 ) -> None:
     """`ndf verify` の行の結果 `results` を計画へ写す（起票したもの・移った先の行の結果・集め直すのを待つ行）。"""
-    filed.note_filed(entry, [row.get("filed") for row in results])  # 前のバージョンの結果の行は起票を持たない
+    for row in results:
+        filed.note_filed(entry, [row.get("filed")], row["issue"])  # 前のバージョンの結果の行は起票を持たない
     copied = _copy_moved(world, main, run, results)
-    filed.note_filed(entry, [row.get("filed") for row in copied])
+    for row in copied:
+        filed.note_filed(entry, [row.get("filed")], row["issue"])
     _mark_met(entry, {(row["issue"], row["text"]) for row in copied if row["checked"]})  # 写して済んだ行を、この周に起票し直さない
     late = {verify_plan.line_key(r) for r in [*results, *copied] if r.get(verify_results.TIMED_OUT)}  # 前のバージョンの結果の行は持たない
     got["late"].update(
@@ -375,7 +378,7 @@ def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any
         sorted_ = verify_plan.settle_sort(row, answers[key], got["envs"])
         if sorted_["sort"] != verify_plan.VERIFIABLE:  # 仕分けを残すので、手段が足りない行（行は残る）も 1 回だけ書く
             try:
-                filed.note_filed(entry, [world.apply_sort(main, row, sorted_)["filed"]])
+                filed.note_filed(entry, [world.apply_sort(main, row, sorted_)["filed"]], row["issue"])
             except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ仕分けを残さず、次の周で仕分け直す
                 _warn(main, f"#{row['issue']} の仕分けを書けない", exc)
                 continue
@@ -439,7 +442,7 @@ def _read_watches(world: World, main: str, entry: dict[str, Any], got: dict[str,
         for row in rows:
             verdict = verify_results.watch_verdict(row["body"], counts)
             if verdict is not None:
-                filed.note_filed(entry, [world.settle_watch(main, row["number"], verdict)])
+                filed.note_filed(entry, [world.settle_watch(main, row["number"], verdict)], row["number"])
         world.prune_lacking(main)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ次の時期に読み直す
         _warn(main, "切り出した Issue を読めない", exc)

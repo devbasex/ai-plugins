@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import events, start_waits
+from ndf.domains.queue import events, filed, start_waits
 from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
 from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
@@ -184,6 +184,7 @@ def _split_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[s
     if not item.get("issues"):
         raise ValueError("分けた Issue が回答に無い")
     made = [world.umbrella(main, part["title"], part["body"]) for part in item["issues"]]
+    filed.put_derived(world, main, entry, made, item["issue"])
     parts = " ".join(f"#{n}" for n in made)
     answer["close"] = [
         *answer["close"],
@@ -195,6 +196,7 @@ def _file_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[st
     if not item.get("issues"):
         raise ValueError("起票する Issue が回答に無い")
     made = world.umbrella(main, item["issues"][0]["title"], item["issues"][0]["body"])
+    filed.put_derived(world, main, entry, [made], item["issue"])
     world.block(main, item["issue"], made)  # 起票した直しが閉じたら、判断を待たずに流し直す（`unblock`）
     entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 

@@ -11,7 +11,19 @@ from typing import Any, Optional
 
 from ndf.core import tracker
 from ndf.domains.queue import open_pulls, priority
-from ndf.domains.queue.scope import ALL, ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, FILTERED, INSIDE, NAMED, OUTSIDE_WHY, SCOPE, narrowed
+from ndf.domains.queue.scope import (
+    ALL,
+    ASSIGNEE,
+    ASSIGNEE_UNREAD,
+    AUTHORS,
+    FILTERED,
+    INSIDE,
+    NAMED,
+    NEEDS_REASON,
+    OUTSIDE_WHY,
+    SCOPE,
+    narrowed,
+)
 from ndf.domains.run import flow, halt, queue_slot, report, stops, talks
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
@@ -162,7 +174,7 @@ def new_entry() -> dict[str, Any]:
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
     `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、
     `outside_why` は範囲の外の Issue の番号を、外にある理由（`authors.WHYS`）ごとに分けたもの（#6134）。
-    `assignee` は担当者で絞るか（`me` か `all`）、`assignee_unread` は照らす本人を管理先から読めないので絞っていないか（#7113）。
+    `assignee` は担当者で絞るか（`me` か `all`）、`assignee_unread` は照らす本人を管理先から読めないので絞っていないか（#7113）。`needs_reason` はサブリポジトリなので、本文に必要な理由の無い Issue を流さないか（#7104）。
     `named` は人が要望で名指しして流すと決めた Issue で、計画が持つ間は範囲の外でも流す（#6134）。
     `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。`release_retry` は一時的な失敗で流し直す版上げ（無ければ None。#6622）。
     `release_told` は判断の AI が MINOR・MAJOR を出すと決めたときの材料（無ければ None。#7138）。
@@ -202,7 +214,7 @@ def new_entry() -> dict[str, Any]:
         RELEASE_RETRY: None, RELEASE_TOLD: None,
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
+        SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
@@ -335,7 +347,7 @@ def urgent_issues(entry: Mapping[str, Any]) -> set[int]:
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
-    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でも絞っていなければ空。
+    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でもサブリポジトリの必要な理由でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
     人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。"""

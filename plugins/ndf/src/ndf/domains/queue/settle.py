@@ -53,10 +53,10 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import authors, holds, open_pulls, queue_order, referee, wish_runs
+from ndf.domains.queue import authors, filed, holds, open_pulls, queue_order, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
-from ndf.domains.queue.scope import INSIDE, NAMED, OUTSIDE_WHY, SCOPE
+from ndf.domains.queue.scope import NAMED, OUTSIDE_WHY
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
 from ndf.domains.queue.settle_release import named_issues as _named
 from ndf.domains.queue.settle_release import settle_release_answer
@@ -194,9 +194,9 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
             continue
         with _collect_failure(errors, f"{', '.join(f'#{n}' for n in merge['issues'])} をまとめられない"):
             number = world.umbrella(main, merge["title"], _umbrella_body(merge))
-            if entry.get(SCOPE) is not None:
-                world.put_in_scope(main, number, entry[SCOPE])
-            entry[INSIDE] = sorted({*entry[INSIDE], number})
+            if world.is_sub_repository(main):  # まとめた Issue の必要な理由を写す（#7104）
+                world.give_reason(main, number, merge["issues"])
+            filed.put_number(world, main, entry, number)
             spots = [queue.index(n) for n in merge["issues"] if n in queue]
             queue = [n for n in queue if n not in merge["issues"]]
             queue.insert(min(spots) if spots else len(queue), number)
@@ -381,6 +381,16 @@ def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, An
     _keep_urgent(entry, wishes)
 
 
+def _give_named_reasons(world: World, main: str, entry: Mapping[str, Any], before: set[int], errors: list[str]) -> None:
+    """サブリポジトリで、人の要望がこの判断で名指しして流すと決めた Issue の本文に、必要な理由を残す（#7104）。
+    名指しは計画が持つ間しか残らないので、条件待ちなどで一度外れても流せて、分かれた Issue にも理由を写せるようにする。書けなくても流す。"""
+    named = sorted(named_in_plan(entry) - before - set(open_pulls.planned(entry)))
+    with _collect_failure(errors, f"{' '.join(f'#{n}' for n in named)} の本文に必要な理由を書けない"):
+        if named and world.is_sub_repository(main):
+            for number in named:
+                world.give_reason(main, number, [])
+
+
 def _wait_for_people(
     world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> None:
@@ -510,5 +520,6 @@ def settle_answer(
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     _settle_unblock(entry, candidates, answer, never, errors)
     _keep_named(entry, named_before, answer, wishes)
+    _give_named_reasons(world, main, entry, named_before, errors)
     referee.settle_lines(world, main, entry, answer, errors)
     return errors
