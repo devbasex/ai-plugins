@@ -217,7 +217,8 @@ def test_承認の記録のある_decide_の行だけが残る_Issue_を流し�
     assert f"（{criteria_marks.RECORD}）" in why and "2026-12-19T10:17Z" in why
 
 
-def test_承認の記録の無い_decide_の行が残れば今まで通り止まる(repo: Path) -> None:
+def test_承認の記録の無い_decide_の行が残れば今まで通り止まる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NDF_FEATURE_REQUIREMENT_APPROVAL", "0")  # 要求の承認に置き換えない（#7077）
     outside = _Issue(repo, [], changes=False)
     outside.issue_text = {
         "title": "直す",

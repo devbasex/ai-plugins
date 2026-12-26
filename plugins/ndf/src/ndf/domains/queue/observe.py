@@ -67,6 +67,7 @@ from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
     answers,
     decisions,
+    design_moves,
     filed,
     history,
     holds,
@@ -291,6 +292,8 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     note_intake(world, main)
     read_waits(world, main, entry)
     read_holds(world, main, entry)
+    with _keep_previous("設計の承認を要求の承認に置き換えられない"):
+        design_moves.replace_designs(world, main, entry)
     ask_decisions(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)

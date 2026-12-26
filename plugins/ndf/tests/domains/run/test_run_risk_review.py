@@ -156,7 +156,8 @@ def test_見分けかレビューの_AI_が失敗したら_レビュー済みと
     kept = {"decide": outside.decide, "review": outside.review}
 
     def fall(*args: Any) -> Any:
-        if str(args[-1]).endswith(("review_criteria.schema.json", "split.schema.json")):  # 着手の前の工程の AI は落とさない（#6981・#7034）
+        # 着手の前の工程の AI は落とさない（#6981・#7034・#7077）
+        if str(args[-1]).endswith(("need_approval.schema.json", "review_criteria.schema.json", "split.schema.json")):
             return kept["decide"](*args)
         raise Failed("AI が時間の上限で終わった")
 

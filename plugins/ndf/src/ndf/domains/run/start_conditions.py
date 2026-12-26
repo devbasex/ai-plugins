@@ -225,7 +225,7 @@ def after_refs(body: Optional[str], repo: Optional[str]) -> set[tuple[Optional[s
     return {(None if owner is None else owner.lower(), number) for owner, number in named}
 
 
-class _Sections(Protocol):
+class Sections(Protocol):
     """本文を読み、章を置き換えられる Issue の管理先（`trackers.Tracker`・`verifications.Issues`）。"""
 
     def body(self, number: int) -> str: ...
@@ -233,7 +233,7 @@ class _Sections(Protocol):
     def put_in_body(self, number: int, heading: str, section: str) -> None: ...
 
 
-def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
+def add_line(issues: Sections, number: int, heading: str, line: str) -> None:
     """Issue `number` の本文の見出し `heading` の章の末尾に `line` を足す。同じ行があれば足さない。"""
     found = section_text(issues.body(number), heading)
     kept = [] if not found else found.splitlines()
@@ -241,8 +241,8 @@ def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
         issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
 
 
-class _Labeled(_Sections, Protocol):
-    """`_Sections` のうち、ラベルも足せるもの（`trackers.Tracker`）。"""
+class _Labeled(Sections, Protocol):
+    """`Sections` のうち、ラベルも足せるもの（`trackers.Tracker`）。"""
 
     def add_label(self, number: int, name: str) -> None: ...
 

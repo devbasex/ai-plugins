@@ -24,7 +24,6 @@ from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import (
-    design_gate,
     destination,
     doc_checks,
     doc_review,
@@ -33,6 +32,7 @@ from ndf.domains.run import (
     merged_outside,
     on_github,
     prior,
+    requirement_gate,
     start_conditions,
 )
 from ndf.domains.run.ai import Failed
@@ -431,7 +431,7 @@ def _tell_unheeded(job: Job) -> None:
     # この文を次の実行が指定と読まないよう、`approval_text` が当てる言い回しを避ける
     text = (
         f"{source}は効かない。承認を版上げの PR で取る設定なので、この Issue の PR は承認を待たずに {job.data['base']} へ入る。"
-        f"作る前の承認が必要なら、受け入れ条件に `- [ ] {design_gate.CRITERION}` を足す"
+        f"作る前の承認が必要なら、受け入れ条件に `- [ ] {requirement_gate.criterion()}` を足す"
     )
     job.say(text)
     if source.endswith(BY_LABEL):

@@ -164,7 +164,7 @@
     "require_approval": {
       "type": "array",
       "items": {"type": "integer"},
-      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf supervisor がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定では、ラベルの代わりに受け入れ条件へ decide: 設計の承認 の行を足す（#6587）。要望が無ければ空"
+      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf supervisor がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定では、ラベルの代わりに受け入れ条件へ decide: 要求の承認 の行を足す（#6587・#7077）。要望が無ければ空"
     },
     "wait_human": {
       "type": "array",

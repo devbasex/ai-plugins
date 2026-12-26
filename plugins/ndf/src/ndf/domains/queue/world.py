@@ -83,7 +83,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
+    ab_decide, children, debt, design_gate, design_move, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
@@ -445,7 +445,7 @@ class World(
     def _design(self, url: str) -> tuple[Optional[decisions.Design], str]:
         """設計の PR `url` の題・本文・先頭のコミットと、変えて残っているファイル。読めなければ None と読めなかった理由
         （質問は止めずに、読めなかった理由を分かったことに書いて出す）。"""
-        found = decisions.pull_of(url)
+        found = design_gate.pull_of(url)
         if found is None:
             return None, f"{url} は PR の URL でない"
         hub = github.GitHub(found[0], github.client())
@@ -459,7 +459,7 @@ class World(
 
     def design_merged(self, main: str, number: int, design: str) -> bool:
         """Issue `number` の設計の承認の行が指す設計の PR `design` が、マージ済みか（#7192）。"""
-        found = decisions.pull_of(design_gate.link_of(design, self._issues(main).link(number)))
+        found = design_gate.pull_of(design_gate.link_of(design, self._issues(main).link(number)))
         return found is not None and bool(github.GitHub(found[0], github.client()).pull(found[1]).merged)
 
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
@@ -538,11 +538,13 @@ class World(
         """次の版上げに、設定によらず人の承認を求める（`release.ask_approval`。#7037）。"""
         release.ask_approval(self._run_folder(main))
 
-    def require_design(self, main: str, number: int) -> None:
-        """Issue の受け入れ条件に、設計の承認を待つ行（`design_gate.CRITERION`）を足す。もう設計の承認の行があれば足さない（#6587）。"""
-        issues = self._issues(main)
-        if not criteria_marks.has_design(issues.body(number)):
-            issues.add_criterion(number, design_gate.CRITERION)
+    def require_requirement(self, main: str, number: int) -> None:
+        """Issue の受け入れ条件に、要求の承認を求める行を足す（`design_move.ask_requirement`。#6587・#7077）。"""
+        design_move.ask_requirement(self._issues(main), number)
+
+    def replace_design(self, main: str, number: int) -> bool:
+        """Issue の決まっていない設計の承認を、要求の承認に置き換える（#7077）。"""
+        return design_move.replace_design(self._issues(main), number)
 
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
         """人の作業 `work` を本文の `## 着手の条件` の末尾に足し、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
