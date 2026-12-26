@@ -7,7 +7,7 @@
 1. 差分の棚卸し（Skill `backlog-refinement` の `--depth diff`。`--since-ref` は呼び手が入力に書いた起点）を流す
 2. 見直しと大整理を起動するか（`ndf issues due review|overhaul` と同じ判定）を見て、起動するものだけを流す。両方なら大整理を先にする
 
-サブリポジトリ（`queue.sub_repository`）では、流してよい範囲（`queue.scope`）の中の Issue だけを見る。`ndf issues` が候補・順位・反映を範囲で絞る（#7103）。
+サブリポジトリ（`core/sub_repository`）では、流してよい範囲（`queue.scope`）の中の Issue だけを見る。`ndf issues` が候補・順位・反映を範囲で絞る（#7103）。
 
 3. 深さが止まらずに終われば、担当者のいない実行できる Issue を本人に付ける（`take_ready`。#7118）。AI には付けさせない
 

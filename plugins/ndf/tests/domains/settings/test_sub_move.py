@@ -110,6 +110,27 @@ def test_worktreeを渡しても_計画が読むメインディレクトリへ�
     assert _queue(tmp_path / "work/.ndf/settings.json") == {}
 
 
+@pytest.mark.parametrize("queue", [{}, {"sub_repository": False}])
+def test_前のキーが真でなければ_何も書かない(pair: Pair, capsys, queue: dict[str, Any]):
+    pair.put(pair.local, {"queue": queue})
+    before = pair.files()
+    assert _move(pair, capsys)["status"] == "ok" and pair.files() == before
+
+
+def test_前のキーが残っていても_ほかの設定を読み書きでき_残った値は変わらない(pair: Pair, capsys):
+    def settings(*args: str) -> dict[str, Any]:
+        assert cli.main([*args, "--root", str(pair.sub)]) == 0
+        return json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    settings("set", "queue.scope", "label:other", "--scope", "local")
+    settings("set", "queue.discover_below", "5", "--scope", "repo")
+    assert settings("get", "queue.scope")["items"][0]["value"] == "label:other"
+    assert "queue.sub_repository" not in {item["key"] for item in settings("list")["items"]}
+    assert _queue(pair.local) == {"sub_repository": True, "scope": "label:other"}
+    settings("unset", "queue.scope", "--scope", "local")
+    assert _queue(pair.local) == {"sub_repository": True}
+
+
 def test_メインと同じリポジトリは断る(pair: Pair, capsys):
     pair.sub = pair.main
     before = pair.shared.read_bytes()

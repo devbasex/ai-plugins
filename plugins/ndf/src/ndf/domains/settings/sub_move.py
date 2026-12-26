@@ -1,7 +1,8 @@
 """`ndf settings move-sub-repository`: サブリポジトリの clone の個人設定 `queue.sub_repository` を、メインリポジトリの共有の設定
 `queue.sub_patrols` へ移す（#7305）。
 
-今の動きを保つため、棚卸しと文書の巡回だけを選んだ形で書く。メインに同じサブリポジトリの設定がもうあれば、その値を残す。メインへ書いてから
+移す元は、今の定義に無い前のキーである（#7320）。`OLD` で、個人設定のファイルから直接読んで消す。読むのはこのコマンドだけである。
+前の動きを保つため、棚卸しと文書の巡回だけを選んだ形で書く。メインに同じサブリポジトリの設定がもうあれば、その値を残す。メインへ書いてから
 個人設定を消すので、途中で止まっても、もう一度実行すれば続きから移る。
 """
 
@@ -14,10 +15,13 @@ from ndf.adapters import git
 from ndf.contracts import internal, result
 from ndf.core import places
 from ndf.core import settings as core
-from ndf.core.sub_repository import KEPT_PATROLS, KEY, PATROLS_KEY
+from ndf.core.sub_repository import KEPT_PATROLS, PATROLS_KEY
 from ndf.domains.settings import scopes, write
 
 NAME = "move-sub-repository"
+KEY = "queue.sub_repository"
+# 前のキーの位置。設定の定義（`core.definitions`）には無い
+OLD = core.Definition(KEY, core.SHARED_FILE, tuple(KEY.split(".")), False, {"type": "boolean"}, core.Rules(scopes=(core.LOCAL,)))
 # 書けないか、場所や設定を読めない理由になる例外（`OSError` は排他の時間切れを含む）
 FAILURES = (write.Refused, core.SettingsError, internal.InternalError, git.GitError, places.PlaceError, OSError)
 
@@ -51,7 +55,7 @@ def move_setting(root: Path, main: Path, by: Optional[str] = None) -> dict[str, 
             raise write.Refused("invalid", f"サブリポジトリが git のリポジトリでない: {root}")
         if source.main == target.main:
             raise write.Refused("invalid", f"--main と --root が同じリポジトリを指している: {target.main}")
-        if not source.resolve(KEY).value:
+        if not any(w.scope == core.LOCAL and w.value is True for w in source.written(OLD)):
             return result.result(scopes.TOOL, result.OK, f"{KEY} が真でないので、移すものは無い", metrics=scopes.stamp())
         name = git.Git(source.main).remote_repo()
         added = _add_to_main(target, name, by)
@@ -60,7 +64,9 @@ def move_setting(root: Path, main: Path, by: Optional[str] = None) -> dict[str, 
     items = [] if added is None else [write.change_item(PATROLS_KEY, added)]
     done = f"メインの {PATROLS_KEY} に {name} を" + ("書いた" if added is not None else "書かず、もうある値を残した")
     try:
-        items.append(write.change_item(KEY, write.change_key(source, KEY, core.LOCAL, write.UNSET, by=by)))
+        items.append(
+            write.change_item(KEY, write.commit_change(source, OLD, write.write_target(source, OLD, core.LOCAL), write.UNSET, None, by))
+        )
     except FAILURES as exc:
         return result.stopped(
             scopes.TOOL, "invalid", f"{done}が、個人設定の {KEY} を消せない: {exc}。直して、もう一度実行する", items=items

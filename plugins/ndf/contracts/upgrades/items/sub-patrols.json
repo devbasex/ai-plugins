@@ -1,7 +1,7 @@
 {
   "since": "12.20.0",
-  "gain": "サブリポジトリ（主なリポジトリを支える別のリポジトリ）で自動で動く巡回の種類と頻度を、メインリポジトリの共有の設定で決められ、PC や clone を替えても同じに動く。clone ごとの個人設定 queue.sub_repository は、この設定に置き換わる",
-  "steps": "このリポジトリの clone で `ndf settings get queue.sub_repository` を打つ。値が true なら、メインリポジトリの場所を渡して `ndf settings move-sub-repository --main <メインリポジトリの場所>` を打つ。同じリポジトリの clone がほかにもあれば、clone ごとに打つ。移した後も、自動で動くのは棚卸しと文書の巡回だけである。メインリポジトリの .ndf/settings.json の変更を PR でマージし、`ndf supervisor` の計画に、メインリポジトリとこのリポジトリの両方を入れておく。メインに queue.sub_patrols を初めて書くと、同じ計画のほかのリポジトリもサブリポジトリとして扱われるので、独立したリポジトリでは先に `ndf settings set queue.sub_patrols '{}' --scope repo` を打つ。値が false なら移すものは無い。どちらでも、済んだら `ndf settings upgrades --done sub-patrols` で記録する",
+  "gain": "サブリポジトリ（主なリポジトリを支える別のリポジトリ）で自動で動く巡回の種類と頻度を、メインリポジトリの共有の設定で決められ、PC や clone を替えても同じに動く。clone ごとの個人設定 queue.sub_repository は、この設定に置き換わり、読まれなくなった",
+  "steps": "このリポジトリの clone の .ndf/settings.local.json で、queue の sub_repository を見る。値が true なら、移すまでサブリポジトリとして扱われないので、メインリポジトリの場所を渡して `ndf settings move-sub-repository --main <メインリポジトリの場所>` を打つ。同じリポジトリの clone がほかにもあれば、clone ごとに打つ。移した後も、自動で動くのは棚卸しと文書の巡回だけである。メインリポジトリの .ndf/settings.json の変更を PR でマージし、`ndf supervisor` の計画に、メインリポジトリとこのリポジトリの両方を入れておく。メインに queue.sub_patrols を初めて書くと、同じ計画のほかのリポジトリもサブリポジトリとして扱われるので、独立したリポジトリでは先に `ndf settings set queue.sub_patrols '{}' --scope repo` を打つ。値が false か、キーかファイルが無ければ、移すものは無い。どちらでも、済んだら `ndf settings upgrades --done sub-patrols` で記録する",
   "approval": false,
   "record_only": true,
   "keys": {

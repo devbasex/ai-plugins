@@ -1,4 +1,4 @@
-"""流してよい範囲（`queue.scope`）の中の Issue を分けると、サブリポジトリ（`queue.sub_repository`）でなくても、残りの Issue が範囲に入り、
+"""流してよい範囲（`queue.scope`）の中の Issue を分けると、サブリポジトリでなくても、残りの Issue が範囲に入り、
 必要な理由の行が写る（#7296）。サブリポジトリの動きは `test_run_split_sub_repository` が確かめる。"""
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ OUTSIDE: dict[str, dict[str, Any]] = {LABEL: {"labels": ["other"]}, MILESTONE: {
 
 def _outside(repo: Path, scope: str, **origin: Any) -> Splits:
     """サブリポジトリでないリポジトリの範囲を `scope` にし、分ける Issue に `origin` を重ねる。"""
-    _local(repo, sub_repository=False, scope=scope)
+    _local(repo, scope=scope)
     outside = Splits(repo)
     outside.hub.rows["o/r", 7].update(origin)
     return outside

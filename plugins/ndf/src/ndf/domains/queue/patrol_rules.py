@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 def patrol_rule(world: World, state: Mapping[str, Any], main: str, entry: Mapping[str, Any], kind: str) -> Optional[Patrol]:
-    """計画のほかのリポジトリの設定で決まる、`main` の巡回 `kind` の決まり。その設定で決めないなら None（個人設定 `queue.sub_repository` で決める）。"""
+    """計画のほかのリポジトリの設定で決まる、`main` の巡回 `kind` の決まり。その設定で決めないなら None（サブリポジトリとして扱わない）。"""
     others = [other for other, row in state["repos"].items() if other != main and not row["leaving"]]
     return world.sub_patrol(others, main, entry["name"], kind)
 

@@ -166,7 +166,7 @@ allowed-tools:
 取りこぼす（3 件）。担当が足す経路がこれを拾う。**候補は広めに出して落とす**
 （`out-of-scope` が「迷ったら起票する側へ倒す」としたのと同じ考え方である）。
 
-**サブリポジトリ（メインの設定 `queue.sub_patrols` か、個人設定の `queue.sub_repository` で決まる）では、流してよい範囲（`queue.scope`）の中の Issue だけを見る。** `candidates` と
+**サブリポジトリ（メインの設定 `queue.sub_patrols` で決まる）では、流してよい範囲（`queue.scope`）の中の Issue だけを見る。** `candidates` と
 `rank` は範囲の外を返さず、`apply` は範囲の外の番号を持つ plan を断る。課題管理ツールから直接読んだときも、範囲の外は対象にせず、
 範囲のラベルかマイルストーンを付けない。`ndf supervisor` は、範囲の中でも本文に `必要な理由: 要望` か `必要な理由: owner/repo#番号`（メインの Issue）の
 行が無い Issue を流さない。棚卸しは、この行を推測で足さない。

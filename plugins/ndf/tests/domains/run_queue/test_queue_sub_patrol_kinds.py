@@ -54,12 +54,13 @@ def _ago(days: float) -> str:
 
 
 class Planned(SubPatrolOps, Sub):
-    """1 つの計画の外の口。子プロセスは起動を記録し、`turn` が終わらせる。サブリポジトリの個人設定は `sub`、コードの変更は `lines` 行。"""
+    """1 つの計画の外の口。子プロセスは起動を記録し、`turn` が終わらせる。コードの変更は `lines` 行。"""
 
     share_docs, doc_record, doc_setting = (DocPatrolOps.share_docs, DocPatrolOps.doc_record, DocPatrolOps.doc_setting)
 
-    def __init__(self, folder: Path, sub: bool) -> None:
-        super().__init__(sub=sub)
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+        self.is_sub_repository = lambda main: sub_repository.read_rule(self._run_folder(main)) is not None
         self.folder, self.started, self.active = folder, list[str](), set[str]()
         self.changed, self.measured, self.since = (0, list[Optional[Sequence[str]]](), list[str]())
         self.failing = False
@@ -163,8 +164,8 @@ class Planned(SubPatrolOps, Sub):
 class Plan:
     """計画 1 つ: メインと、サブリポジトリの clone を持ち、`turn` で 3 種類の巡回の 1 周を流す。"""
 
-    def __init__(self, root: Path, name: str, mains: list[Path], subs: Mapping[str, Path], sub: bool = True) -> None:
-        self.world, self.state = Planned(root / f"{name}-runs", sub), shape.initial()
+    def __init__(self, root: Path, name: str, mains: list[Path], subs: Mapping[str, Path]) -> None:
+        self.world, self.state = Planned(root / f"{name}-runs"), shape.initial()
         for main in mains:
             self.state["repos"][str(main)] = {**shape.new_entry(), "name": f"example/{main.name}"}
         for repo, clone in subs.items():
@@ -245,10 +246,9 @@ def _rule(days: float, lines: int) -> dict[str, Any]:
     ("chosen", "started"),
     [({HEALTH: {}}, [HEALTH]), ({STOCKTAKE: {}}, [STOCKTAKE]), ({DOCS: {}}, [DOCS]), ({DISCOVER: {}}, []), ({DEBT: {}}, [])],
 )
-@pytest.mark.parametrize("sub", [True, False])  # clone の個人設定 `queue.sub_repository` によらない
-def test_選んだ種類だけが動く(places: Places, tmp_path: Path, chosen: Any, started: list[str], sub: bool) -> None:  # noqa: F811
+def test_選んだ種類だけが動く(places: Places, tmp_path: Path, chosen: Any, started: list[str]) -> None:  # noqa: F811
     main, clone = (places.repo("main", {"sub_patrols": {TOOL: chosen}}), places.repo("sub", project=CATALOG))
-    assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub).turn(clone) == started
+    assert Plan(tmp_path, "a", [main], {TOOL: clone}).turn(clone) == started
 
 
 def test_設定に書いていないサブリポジトリでは_見張りだけが止まり_棚卸しは流してよい範囲の中だけを見る(
@@ -262,15 +262,9 @@ def test_設定に書いていないサブリポジトリでは_見張りだけ�
     assert sub_scope.stocktake_scope(clone, {}) == "label:needs"
 
 
-@pytest.mark.parametrize(("sub", "started"), [(True, [STOCKTAKE, DOCS]), (False, ALL)])
-def test_メインに設定が無ければ個人設定で決まり_共有の記録も使わない(
-    places: Places,  # noqa: F811
-    tmp_path: Path,
-    sub: bool,
-    started: list[str],
-) -> None:
+def test_メインに設定が無ければどの種類も動き_共有の記録も使わない(places: Places, tmp_path: Path) -> None:  # noqa: F811
     main, clone = (places.repo("main"), places.repo("sub", project=CATALOG))
-    assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub).turn(clone) == started
+    assert Plan(tmp_path, "a", [main], {TOOL: clone}).turn(clone) == ALL
     assert [patrol_record.read_patrol(clone, kind) for kind in ALL] == [None, None, None]
 
 
@@ -361,7 +355,7 @@ def test_自分の間隔を持つ見るものは_ほかと別に数え_書いた
     main = places.repo("main", {"sub_patrols": {TOOL: {HEALTH: {"interval_seconds": 2 * DAY}}}})
     items = {ITEM: {"every_hours": 24 * 7}, "repo-size": {"every_hours": 1}}
     clone = places.repo("sub", project={"workflow": {"health": {"items": items}}})
-    found = Planned(tmp_path, True).sub_patrol([str(main)], str(clone), TOOL, HEALTH)
+    found = Planned(tmp_path).sub_patrol([str(main)], str(clone), TOOL, HEALTH)
     assert found is not None
     assert found.frequency == {"interval_seconds": 2 * DAY, ITEM: 7 * DAY, "repo-size": 2 * DAY}
     _past(clone, 3, f"{HEALTH}-{ITEM}", f"{HEALTH}-repo-size")
@@ -467,11 +461,10 @@ def test_選んだ巡回が起票した_Issue_は範囲に入り_必要な理由
     assert need_reason.reason_of(plan.world.body(FILED[kind])) is not None
 
 
-@pytest.mark.parametrize("sub", [True, False])
 @pytest.mark.parametrize("kind", [HEALTH, STOCKTAKE])
-def test_選んでいない種類の起票は範囲に入らない(places: Places, tmp_path: Path, kind: str, sub: bool) -> None:  # noqa: F811
+def test_選んでいない種類の起票は範囲に入らない(places: Places, tmp_path: Path, kind: str) -> None:  # noqa: F811
     main, clone = (places.repo("main", {"sub_patrols": {TOOL: {DOCS: {}}}}), places.repo("sub"))
-    plan = Plan(tmp_path, "a", [main], {TOOL: clone}, sub)
+    plan = Plan(tmp_path, "a", [main], {TOOL: clone})
     plan.world.add(80)
     filed.note_filed(plan.entry(clone), [80], patrol=kind)
     filed.put_filed(plan.world, plan.state, str(clone), plan.entry(clone))  # type: ignore[arg-type]

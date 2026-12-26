@@ -38,7 +38,7 @@ class Timed(Planned):
 
 def _planned(root: Path, main: Path, subs: dict[str, Path], lines: int = 0) -> Plan:
     made = Plan(root, "a", [main], subs)
-    made.world = Timed(root / "a-runs", True)
+    made.world = Timed(root / "a-runs")
     made.world.changed = lines
     return made
 

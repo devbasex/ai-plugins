@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/scoped-settings-local.schema.json",
   "title": "スコープを持つ設定の個人設定（.ndf/settings.local.json）",
-  "description": "その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope・queue.assignee・queue.sub_repository など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く",
+  "description": "その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope・queue.assignee など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く",
   "type": "object",
   "additionalProperties": false,
   "properties": {
