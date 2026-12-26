@@ -75,7 +75,7 @@
         "intake": {"type": "integer", "description": "--status: オーガナイザーの受け付けで、捌くのを待つ質問の数（フロントに出ていない。ndf ask list --intake で読む。#6518）"},
         "acceptance_tests": {
           "type": "array",
-          "description": "--status: 受け入れテスト（作りが済んだ Issue と確認の Issue に残る human: の行）を 1 件ずつ。「期待と違う」で起票した不具合が開いている行は入らない（#7246）",
+          "description": "--status: 受け入れテスト（作りが済んだ Issue と確認の Issue に残る human: の行）を 1 件ずつ。「期待と違う」で起票した不具合が開いている行と、行の ID を付けた検証リクエストが回答を待っている行は入らない（#7246・#7247）",
           "items": {
             "type": "object",
             "additionalProperties": false,

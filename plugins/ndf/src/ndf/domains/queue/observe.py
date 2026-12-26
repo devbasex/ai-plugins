@@ -325,9 +325,9 @@ def apply_verifications(world: World, main: str, entry: dict[str, Any]) -> None:
     条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。起票した不具合は流してよい範囲へ入れる（#6683）。"""
     for question in verifications.unapplied(main):
         with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
-            verifications.keep_result(main, question["id"], got := world.apply_verification(main, question))
-            filed.note_filed(entry, [got["filed"]], verify.target_issue(question))
-            operations.note_reply(entry, question)  # 運用の Issue なら --wait が戻る（#7175）
+            if (got := verifications.apply_once(main, question, world.apply_verification)) is not None:
+                filed.note_filed(entry, [got["filed"]], verify.target_issue(question))
+                operations.note_reply(entry, question)  # 運用の Issue なら --wait が戻る（#7175）
 
 
 def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
