@@ -21,9 +21,8 @@ crc = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(crc)
 
-# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブを外した（#4883）8 個
-REQUIRED_8 = [
-    "guard",
+# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブ（#4883）と宛先の検査 guard（#7053）を外した 7 個
+REQUIRED_7 = [
     "pytest",
     "runtime-smoke (claude)",
     "runtime-smoke (codex)",
@@ -32,7 +31,7 @@ REQUIRED_8 = [
     "skill-repo-assumptions-check",
     "runtime-plugin-validate",
 ]
-# 承認ゲート 2 で ruleset へ足した 6 つ（#653）。足した後の必須は 14 個（pr-body-decisions-check と instruction-files-check は 10 系のスクリプトを打つ検査で、外した）
+# 承認ゲート 2 で ruleset へ足した 6 つ（#653）。足した後の必須は 13 個（pr-body-decisions-check と instruction-files-check は 10 系のスクリプトを打つ検査で、外した）
 ADDED_6 = [
     "doc-line-limit-check",
     "glossary-check",
@@ -43,7 +42,7 @@ ADDED_6 = [
 ]
 # #7052 で ruleset へ足した 2 つ
 ADDED_2 = ["ndf-contracts-check", "repo-secrets-check"]
-REQUIRED_16 = REQUIRED_8 + ADDED_6 + ADDED_2
+REQUIRED_15 = REQUIRED_7 + ADDED_6 + ADDED_2
 
 
 def rules(*contexts: str) -> list[dict]:
@@ -113,14 +112,14 @@ SIMPLE = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n"
 # --- 名前の決め方（AC6 / I2） -----------------------------------------------
 
 
-def test_this_repository_reports_every_check_added_after_the_first_eight(tmp_path, capsys):
-    """AC6: 必須が最初の 8 個だけなら、後から足したチェックがすべて「未登録」で出る。"""
+def test_this_repository_reports_every_check_added_after_the_first_seven(tmp_path, capsys):
+    """AC6: 必須が最初の 7 個だけなら、後から足したチェックがすべて「未登録」で出る。"""
     allow = json.loads((REPO / "scripts" / "required-checks-allow.json").read_text(encoding="utf-8"))
     (tmp_path / "allow.json").write_text(
         json.dumps({"version": 1, "not_required": allow["not_required"], "awaiting": allow["awaiting"], "statuses": allow["statuses"]}),
         encoding="utf-8",
     )
-    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_8)), encoding="utf-8")
+    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_7)), encoding="utf-8")
     code = crc.main(
         [
             "--root",
@@ -424,12 +423,12 @@ def test_the_job_runs_only_on_pull_requests():
 def test_project_required_checks_match_the_ruleset():
     """ndf project protect が ruleset へ足す元の設定に、必須のチェックがすべてある（#7052）。"""
     project = json.loads((REPO / ".ndf" / "project.json").read_text(encoding="utf-8"))
-    assert sorted(project["ci"]["required_checks"]) == sorted(REQUIRED_16)
+    assert sorted(project["ci"]["required_checks"]) == sorted(REQUIRED_15)
 
 
 def test_cli_runs_as_a_script(tmp_path):
     rules_file = tmp_path / "rules.json"
-    rules_file.write_text(json.dumps(rules(*REQUIRED_16)), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules(*REQUIRED_15)), encoding="utf-8")
     p = subprocess.run(
         [sys.executable, str(CHECK), "--root", str(REPO), "--repo", "o/r", "--branch", "develop", "--rules-file", str(rules_file)],
         capture_output=True,

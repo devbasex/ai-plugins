@@ -253,10 +253,6 @@
         "reason": "ndf records glossary の 2 つの検査（render --check と meanings）と、文書の断片の組み立ての検査（ndf records docs build --check）を続けて打つ。手元では同じ 3 行を 1 つずつ打つ"
       },
       {
-        "job": ".github/workflows/pr-base-guard.yml",
-        "reason": "Pull Request の宛先を見る。項目の変更で結果が変わらない"
-      },
-      {
         "job": ".github/workflows/runtime-plugin-authenticated-smoke.yml",
         "reason": "手動で起動し、秘密を使う"
       },
@@ -294,7 +290,6 @@
     "required_checks": [
       "doc-line-limit-check",
       "glossary-check",
-      "guard",
       "lint",
       "ndf-contracts-check",
       "pytest",
