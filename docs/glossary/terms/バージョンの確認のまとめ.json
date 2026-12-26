@@ -1,7 +1,7 @@
 {
   "term": "バージョンの確認のまとめ",
   "context": "ndf-parallel",
-  "meaning": "版上げの PR を作ったときに起票する、題が「v<バージョン> の確認」の Issue（ラベル `ndf: release-checks`）。含む PR の Issue に残った確認の行（check: と human:）を、元の Issue と PR を添えて環境ごとに並べて持つ。版上げの PR のマージまで count: の行で待ち、マージと同時に元の Issue を閉じ、前のバージョンのまとめに残った行を移して前のまとめを閉じる。check: の行は ndf verify が確かめ、揃ったら ndf run へ流さずに閉じる",
+  "meaning": "版上げの PR を作ったときに、同じ機会に済ませられる確認ごとに分けて起票する、題が「v<バージョン> の確認: <機会>」の Issue（ラベル `ndf: release-checks`）。含む PR の Issue に残った確認の行を、元の Issue と PR を添えて持つ。check: の行は環境ごと、human: の行は行える場所ごとに分ける。版上げの PR のマージまで count: の行で待ち、マージと同時に元の Issue を閉じる。前のバージョンのものは移さずに残す。check: の行は ndf verify が確かめ、行が揃ったものから ndf run へ流さずに閉じる",
   "source": "plugins/ndf/src/ndf/domains/run/release_checks.py",
   "code": "release_checks"
 }

@@ -683,14 +683,14 @@ def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> 
     assert again.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
-def test_checks_left_in_included_issues_move_to_one_issue_and_the_originals_close_on_release(made: SimpleNamespace) -> None:
-    """含む PR が閉じずに残した Issue の確認を「v<バージョン> の確認」に集め、版上げのマージと同時に元の Issue を閉じる（#6453）。"""
+def test_checks_left_in_included_issues_move_to_check_issues_and_the_originals_close_on_release(made: SimpleNamespace) -> None:
+    """含む PR が閉じずに残した Issue の確認をバージョンの確認の Issue に分け、版上げのマージと同時に元の Issue を閉じる（#6453）。"""
     made.hub.bodies[5] = "## 利用者向けの変化\n\n- 速くなる\n\nRefs #3\n"
     labels = {"nodes": [{"name": run_release.release_checks.start_conditions.LABEL}]}
     made.hub.issue_rows[3] = {"number": 3, "state": "OPEN", "body": "## 着手の条件\n\n- human: 実機で画面を見る\n", "labels": labels}
     run_release.release("patch", made.work)
     (summary,) = made.hub.issues
-    assert summary["title"] == "v1.2.4 の確認" and "- human: 実機で画面を見る（#3・PR #5）" in summary["body"]
+    assert summary["title"].startswith("v1.2.4 の確認: ") and "- human: 実機で画面を見る（#3・PR #5）" in summary["body"]
     assert made.hub.issue_rows[3]["state"] == "CLOSED" and f"#{summary['number']}" in made.hub.comments[3][0]
 
 

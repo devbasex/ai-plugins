@@ -261,7 +261,7 @@ def test_人への知らせは_バージョン種別の食い違い_版上げの
     }
     second = {**new_entry(), "release_run": shape.release_row("patch", shape.FAILED, "落ちた")}
     state = {**initial(), "repos": {"/a": first, "/b": second}}
-    what = "実機で確かめる。済んだら、その行の先頭を `- [x]` にするか、本文の `## 進行` に結果を書く"
+    what = "実機で確かめる。済んだ行ごとに、その行の先頭を `- [x]` にする"
     assert notices._notices(state, None) == [
         ("/a|release-mismatch|v2.0.0", "/a", "question", "v2.0.0", "種別が違う"),
         ("/a|release_approval|https://x/pull/3|abc", "/a", "approval", "minor", "承認するか"),

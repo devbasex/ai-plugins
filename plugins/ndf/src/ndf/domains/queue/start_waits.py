@@ -6,7 +6,7 @@
 - 本文はラベルで絞った開いている Issue の一覧（REST 1 回）で読み、更新時刻（`updated_at`）が前の周と同じ Issue は読み直さない
 - `after` の名指しした Issue の状態と `count` の検索の件数は、1 回の GraphQL にまとめて読む。`count` は条件ごとに `queue.count` の秒に 1 回まで
 - `human` は本文だけで決まる。行頭のチェックか、条件を初めて読んだ後に人が書いた `## 進行` で揃う。NDF が書いた行（`issue_body.PROGRESS_HEADS`）では
-  揃わない（#7102）
+  揃わない（#7102）。`human` の行が 2 つ以上あれば、どの行の結果かを見分けられないので、行頭のチェックだけで揃う（#7065）
 - `decide` も本文だけで決まる。行頭のチェックで揃う。人へは `ndf ask` の質問で聞き、回答でチェックを付ける（`queue.decisions`。#6437）
 - `check` も本文だけで決まる。AI が環境で確かめて付けた行頭のチェックで揃う（`queue.verify_results`。#6386）
 
@@ -14,7 +14,7 @@
 ラベルを付けて条件待ちへ戻す（`queued_waits`・`observe.hold_unready`。#7093）。`## 進行` で済んだ `human` の行には、揃ったときにチェックを付ける。
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
-ただし `check:` の行を持つ Issue と、バージョンごとの確認のまとめ（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
+ただし `check:` の行を持つ Issue と、バージョンの確認の Issue（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
 ただしマージ済みの設計に「変更要求」の回答がある Issue は、ほかの条件が残っていても流して設計を直す（`redesigning`。#7192）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
@@ -54,6 +54,8 @@ VERIFIED = "マージ後の確かめが済んだ"
 TICKED = "本文の `## 進行` で済んだ"
 # 人の作業が済んだことの書き方（`--status` と知らせに添える）
 HUMAN_DONE = "済んだら、その行の先頭を `- [x]` にするか、本文の `## 進行` に結果を書く"
+# 人の行が 2 つ以上ある Issue の書き方。`## 進行` の結果は、どの行のものかを見分けられない（#7065）
+HUMAN_DONE_EACH = "済んだ行ごとに、その行の先頭を `- [x]` にする"
 
 
 def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -106,9 +108,10 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     progress = leftover.progress_of(row["body"])
     first = progress if old is None else old["progress"]
     said = issue_body.human_progress(progress)
-    reported = bool(said) and said != issue_body.human_progress(first)  # 人が結果を書いた
     kept = {} if old is None else {(c["kind"], c["text"]): c for c in old["awaiting"]}
     found = read_conditions(row["body"]) or [{"kind": HUMAN, "text": NO_CONDITIONS, "checked": False}]
+    alone = sum(c["kind"] == HUMAN for c in found) == 1  # 2 つ以上なら、`## 進行` の結果がどの行のものか分からない（#7065）
+    reported = alone and bool(said) and said != issue_body.human_progress(first)  # 人が結果を書いた
     for c in found:
         c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK) and c["checked"])
         prev = kept.get((c["kind"], c["text"]))
@@ -156,7 +159,7 @@ def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def verified(row: Mapping[str, Any]) -> bool:
-    """条件に `check:` の行を持つか、バージョンごとの確認のまとめ（`confirms`。#6453）か。どちらも確認だけが残っていたので、揃っても `ndf run` へ
+    """条件に `check:` の行を持つか、バージョンの確認の Issue（`confirms`。#6453）か。どちらも確認だけが残っていたので、揃っても `ndf run` へ
     流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は、直すので閉じない（#7192）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
     if row.get(REDESIGN) is not None:
         return False
@@ -180,7 +183,8 @@ def wait_text(row: Mapping[str, Any]) -> str:
 
 def human_work_text(row: Mapping[str, Any]) -> str:
     """人がすることと、済んだことの書き方。"""
-    return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE}"
+    alone = sum(c["kind"] == HUMAN for c in row["awaiting"]) == 1
+    return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE if alone else HUMAN_DONE_EACH}"
 
 
 def human_rows_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -190,7 +194,7 @@ def human_rows_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _human_row(text: str, issue: int) -> dict[str, Any]:
     """`human:` の行の文 `text` を分けた形。手順か行える場所の欠けた行は、書きかけの手順を文に残し、手順と行える場所をどれも None にする。
-    元の Issue は、確認のまとめの行なら末尾が指す Issue、ほかは行のある Issue `issue`。"""
+    元の Issue は、バージョンの確認の Issue の行なら末尾が指す Issue、ほかは行のある Issue `issue`。"""
     guide = human_guide.read_guide(text)
     what = release_checks.without_origin(text) if guide is None else human_guide.without_guide(text)
     steps = dict.fromkeys(human_guide.Guide._fields) if guide is None else guide._asdict()
