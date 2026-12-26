@@ -120,6 +120,19 @@ def _slow_themes(entry: Mapping[str, Any], mix: Mapping[str, int], now: datetime
     return sorted(found, key=advanced)
 
 
+def _movable_behind(entry: Mapping[str, Any], queue: Sequence[int], spots: Collection[int], start: int) -> list[int]:
+    """位置 `start` から後ろの、動かしてよく、止まりもロックも無い Issue（キューの順）。"""
+    stopped = {*entry["blocked"], *locked_issues(entry)}
+    return [queue[i] for i in sorted(spots) if i >= start and queue[i] not in stopped]
+
+
+def _nexts_of(slow: Sequence[Mapping[str, Any]], head: Collection[int], movable: Sequence[int]) -> list[int]:
+    """先頭 `head` に 1 件も無いテーマごとの、動かしてよい Issue `movable` の最初の 1 件（無いテーマは飛ばす）。"""
+    absent = [set(t["left"]) for t in slow if set(t["left"]).isdisjoint(head)]
+    firsts = (next((n for n in movable if n in left), None) for left in absent)
+    return [n for n in firsts if n is not None]
+
+
 def _newly_mixed(entry: Mapping[str, Any], queue: Sequence[int], spots: Collection[int], now: datetime) -> list[dict[str, Any]]:
     """先頭の設定の件数の中に、残りが少ないか進んでいないテーマの Issue が足りなければ、混ぜる Issue と位置。先頭にもうあるものも、
     押し出さないよう位置を残す。足りていれば空。"""
@@ -129,9 +142,7 @@ def _newly_mixed(entry: Mapping[str, Any], queue: Sequence[int], spots: Collecti
     head, slow = list(queue[: mix["head"]]), _slow_themes(entry, mix, now)
     known = {n for t in slow for n in t["left"]} | {row["issue"] for row in entry[MIXED]}
     there = [i for i, n in enumerate(head) if n in known]
-    stopped = {*entry["blocked"], *locked_issues(entry)}
-    movable = [queue[i] for i in sorted(spots) if i >= len(head) and queue[i] not in stopped]
-    nexts = [n for t in slow if not set(t["left"]) & set(head) and (n := next((m for m in movable if m in t["left"]), None)) is not None]
+    nexts = _nexts_of(slow, head, _movable_behind(entry, queue, spots, len(head)))
     free = [i for i in sorted(spots, reverse=True) if i < len(head) and i not in there]
     added = list(zip(nexts[: max(0, mix["count"] - len(there))], free))
     kept = [(head[i], i) for i in there if i in spots] if added else []
