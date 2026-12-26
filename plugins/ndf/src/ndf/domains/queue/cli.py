@@ -51,6 +51,7 @@
 AI を呼ばずにすぐ反映する（`plain_wishes`。#7197）。ほかの要望は、急ぎの語（急ぎ・至急・今すぐなど）が無ければ、続けて届く要望を約 2 分待って 1 回で判断する。
 `--ask` で `#番号` を挙げて流すと頼んだ Issue は、判断の AI が入れなくてもキューへ足す。閉じている・無い番号なら送らずに理由を返す。
 担当者に関わらず流し、ほかの人の担当なら送った結果の `warnings` で知らせる。担当者がいなければ、流し始めるときに本人を付ける（#7115）。
+`#番号` は、Redmine のチケットの `#R番号`・`redmine#番号`・`R#番号` でもよい。`--approve`・`--reject`・`--order` の番号も同じである（#7152）。
 `owner/repo#番号` は計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る。計画に無いリポジトリなら断る（#6715）。
 判断の後、要望ごとの反映・断りと理由を `--wait` の事象（`kind` が `wish`）と `--status` の `judgments` の `wishes` に出す（`wish_runs`。#6486）。
 `--detach` は `ndf run --detach` と同じく、専用の tmux のサーバーの中で動かしてすぐに戻る。
@@ -85,6 +86,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
+from ndf.core import tracker as issue_tracker
 from ndf.domains.ask import intake
 from ndf.domains.backlog import actions, charge, cli_input
 from ndf.domains.queue import (
@@ -112,7 +114,7 @@ from ndf.domains.queue import (
     wait,
     wish_runs,
 )
-from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION
+from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION, issue_name
 from ndf.domains.relay import queue_window, signals
 from ndf.domains.run import detach, flow, record, spend
 from ndf.domains.settings import write
@@ -292,13 +294,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _answer_target(text: str) -> answers.Target:
-    """回答の対象: Issue の番号（`#` を付けてもよい）か `release`。"""
+    """回答の対象: Issue の番号（`#`・`#R`・`redmine#`・`R#` を付けてもよい）か `release`。"""
     if text == answers.RELEASE:
         return text
-    digits = text.removeprefix("#")
-    if not digits.isdigit():
-        raise argparse.ArgumentTypeError(f"Issue の番号か {answers.RELEASE} を渡す: {text}")
-    return int(digits)
+    try:
+        return issue_tracker.issue_number(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Issue の番号か {answers.RELEASE} を渡す: {text}") from None
 
 
 def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -387,7 +389,7 @@ def _tracker_at(main: Path) -> trackers.Tracker:
 def _run_refusal(main: Path, numbers: list[int]) -> Optional[str]:
     """`main` の Issue の管理先で `numbers` を引き、流せないものがあれば断る理由。"""
     tracker = _tracker_at(main)
-    return wish_runs.send_refusal(tracker.repo, numbers, tracker.issue_facts(numbers))
+    return wish_runs.send_refusal(tracker.repo, numbers, tracker.issue_facts(numbers), issue_tracker.kind_of(main))
 
 
 def _repo_name(main: str) -> str:
@@ -460,9 +462,11 @@ def _send_order(folder: Path, main: Path, text: str) -> int:
         return _report_unsent(folder, "並べる")
     queue = queue_order.apply_order(entry["queue"], given)
     ignored = [n for n in dict.fromkeys(given) if n not in queue]
-    summary = f"待機中の並び順を {sent} へ送った。判断を待たずに当てはめる。今の並び: {' '.join(f'#{n}' for n in queue) or '（空）'}"
+    summary = (
+        f"待機中の並び順を {sent} へ送った。判断を待たずに当てはめる。今の並び: {' '.join(issue_name(entry, n) for n in queue) or '（空）'}"
+    )
     if ignored:
-        summary += f"。今のキューに無いので無視した: {' '.join(f'#{n}' for n in ignored)}"
+        summary += f"。今のキューに無いので無視した: {' '.join(issue_name(entry, n) for n in ignored)}"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent, "queue": queue, "ignored": ignored}))
 
 
@@ -470,13 +474,14 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     """承認の回答を、今の計画で確かめてから回っている周へ送る。受けなければ送らずに理由を返す（#6399）。"""
     approved = args.approve is not None
     target = args.approve if approved else args.reject
+    entry = _planned_entry(folder, main)
+    name = answers.shown_target_in(str(main), entry, target)
     if approved and intake.organizer_session(os.environ):
         why = "フロントの会話の AI（オーガナイザー）は代わりに承認しない。承認はフロントの人が打つ（形を確かめて人へ出すまで）"
-        return result.emit(result.stopped(TOOL, "refused", f"{answers.target_name(target)} の承認を記録しない: {why}"))
-    entry = _planned_entry(folder, main)
+        return result.emit(result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {why}"))
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
     if why is not None:
-        return result.emit(result.stopped(TOOL, "precondition", f"{answers.target_name(target)} への回答を記録しない: {why}"))
+        return result.emit(result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: {why}"))
     if approved and entry is not None and (why := answers.proof_refusal(main, entry, target)) is not None:
         return result.emit(result.stopped(TOOL, "refused", why))
     message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
@@ -484,7 +489,7 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     if sent is None:
         return _report_unsent(folder, "回答する")
     what = "承認" if approved else "却下"
-    summary = f"{answers.target_name(target)} の{what}を {sent} へ送った。判断を待たずに ndf run へ渡す"
+    summary = f"{name} の{what}を {sent} へ送った。判断を待たずに ndf run へ渡す"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}))
 
 

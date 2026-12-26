@@ -327,11 +327,11 @@ def test_人の判断待ちは_1_件ずつ質問にし_同じ質問を_2_度出�
 
 def test_人に問う質問は承認した後に何が起きるかを書き_そのほかは質問にしない() -> None:
     link = "https://github.com/o/r/issues/12"
-    later = stocktake_asks.stocktake_question({"issue": 12, "action": "後ろ倒し", "reason": "急がない", "depth": "diff"}, link)
+    later = stocktake_asks.stocktake_question({"issue": 12, "action": "後ろ倒し", "reason": "急がない", "depth": "diff"}, link, "#12")
     approve = next(o for o in later["options"] if o["label"] == stocktake_asks.APPROVE)
     assert "次の棚卸しが Issue を直近から次のマイルストーンへ移す" in approve["changes"]
     with pytest.raises(ValueError, match="人に問わない"):
-        stocktake_asks.stocktake_question({"issue": 12, "action": "そのほか", "reason": "調べる", "depth": "diff"}, link)
+        stocktake_asks.stocktake_question({"issue": 12, "action": "そのほか", "reason": "調べる", "depth": "diff"}, link, "#12")
 
 
 def test_棚卸しの指示は理由と要約を設定の言語で書かせる() -> None:
