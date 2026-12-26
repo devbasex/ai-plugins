@@ -36,9 +36,9 @@ ADDED_4 = [
     "required-checks-check",
     "script-structure-check",
 ]
-# #7052 で ruleset へ足したもののうち、light-checks にまとめていない 1 つ。足した後の必須は 9 個（light-checks は追加待ち）
-ADDED_1 = ["ndf-contracts-check"]
-REQUIRED_9 = REQUIRED_4 + ADDED_4 + ADDED_1
+# #7052 で ruleset へ足した ndf-contracts-check と、軽い検査をまとめて #7326 で足した light-checks。足した後の必須は 10 個
+ADDED_2 = ["ndf-contracts-check", "light-checks"]
+REQUIRED_10 = REQUIRED_4 + ADDED_4 + ADDED_2
 
 
 def rules(*contexts: str) -> list[dict]:
@@ -133,7 +133,7 @@ def test_this_repository_reports_every_check_added_after_the_first_four(tmp_path
     lines = capsys.readouterr().out.splitlines()
     unregistered = sorted(line.split("（")[0].removeprefix("未登録: ") for line in lines if line.startswith("未登録: "))
     assert code == 1
-    assert unregistered == sorted(ADDED_4 + ADDED_1)
+    assert unregistered == sorted(ADDED_4 + ADDED_2)
     notices = [line for line in lines if line.startswith("追加待ち: ")]
     assert len(notices) == len(allow["awaiting"])
     assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [
@@ -426,14 +426,14 @@ def test_the_job_runs_only_on_pull_requests():
 
 
 def test_project_required_checks_match_the_ruleset():
-    """ndf project protect が ruleset へ足す元の設定に、必須のチェックと、足すのを待つ light-checks がすべてある（#7052・#7129）。"""
+    """ndf project protect が ruleset へ足す元の設定に、必須のチェックがすべてある（#7052・#7326）。"""
     project = json.loads((REPO / ".ndf" / "project.json").read_text(encoding="utf-8"))
-    assert sorted(project["ci"]["required_checks"]) == sorted([*REQUIRED_9, "light-checks"])
+    assert sorted(project["ci"]["required_checks"]) == sorted(REQUIRED_10)
 
 
 def test_cli_runs_as_a_script(tmp_path):
     rules_file = tmp_path / "rules.json"
-    rules_file.write_text(json.dumps(rules(*REQUIRED_9)), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules(*REQUIRED_10)), encoding="utf-8")
     p = subprocess.run(
         [sys.executable, str(CHECK), "--root", str(REPO), "--repo", "o/r", "--branch", "develop", "--rules-file", str(rules_file)],
         capture_output=True,
