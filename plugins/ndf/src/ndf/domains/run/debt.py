@@ -11,7 +11,7 @@
 行数と集中は起票のきっかけにだけ使い、本文（`contracts/workflow/run/refactoring_issue.md`）は関数を簡単にすることと重複をまとめることを先に促す。
 ファイルを分けただけでは、次のバージョンで変更がまた集まるためである。
 起票した Issue は次の波で `ndf run` に通す。同じバージョンの Issue が既にあれば作らない。同じユニットの開いた Issue が前のバージョンのものなら、
-起票せずにその Issue を最新の測定で書き直す（#6534）。
+起票せずにその Issue を最新の測定で書き直す（#6534）。書き直しても、起票した時の値は本文の表に引き継ぐ（#7269）。
 
 版上げのほかに `ndf supervisor` の巡回も同じ物差しで測る（#6685）。どちらの契機も、測ったコミットと時刻を測りの記録（`RECORD`）に残し、
 巡回は前に測ったコミットから続けて比べる。前からある負債は、リポジトリの全体の今の値を上限と比べる全体の測り（`debt_audit`。#6153）が起票する。
@@ -136,15 +136,17 @@ class Rewrite(NamedTuple):
 
 def rewrite_open(filed: Tracker, row: Mapping[str, Any], new: Rewrite, running: Callable[[int], bool]) -> str:
     """開いている負債の Issue `row` を今回の測り `new` で書き直し、どの測りから書き直したかをコメントに残す（`new.detail` があれば添える）。
-    `ndf run` が流している最中（`running`）か、受け持つ所を決めて起票した全体の測りの Issue（#6153）なら、本文は書き直さず、測りをコメントに足すだけにする（#6534）。同じ題なら何もしない。Issue の URL を返す。"""
+    `ndf run` が流している最中（`running`）か、受け持つ所を決めて起票した全体の測りの Issue（#6153）なら、本文は書き直さず、測りをコメントに足すだけにする（#6534）。
+    どちらも、今回の本文の表には `row` の本文の起票した時の値を引き継ぐ（#7269）。同じ題なら何もしない。Issue の URL を返す。"""
     number, before, label = int(row["number"]), measured_label(str(row["title"])), measured_label(new.title)
+    text = refactoring.carry_filed(row["body"], new.text)
     if row["title"] != new.title:
         if _fullmatch(AUDIT_TITLE, str(row["title"])) is not None:
-            filed.comment(number, f"{label} の測定（全体の測りの Issue なので本文は変えない）\n\n{new.detail or new.text}")
+            filed.comment(number, f"{label} の測定（全体の測りの Issue なので本文は変えない）\n\n{new.detail or text}")
         elif running(number):
-            filed.comment(number, f"{label} の測定（流している最中なので本文は {before} のまま）\n\n{new.text}")
+            filed.comment(number, f"{label} の測定（流している最中なので本文は {before} のまま）\n\n{text}")
         else:
-            filed.refile(number, new.title, new.text)
+            filed.refile(number, new.title, text)
             filed.comment(number, f"{before} の測定を {label} の測定へ書き直した" + (f"\n\n{new.detail}" if new.detail else ""))
     return str(row["html_url"])
 
@@ -258,7 +260,7 @@ def body(
     return contracts.load_text(definition_file("refactoring_issue.md")).format(
         span=span,
         reasons=bullets(reasons),
-        measured=refactoring.table(before, measured.after, debt),
+        measured=refactoring.growth_table(before, measured.after, debt),
         net=f"+{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
         over=over,
         functions=bullets(
