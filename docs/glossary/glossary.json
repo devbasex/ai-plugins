@@ -7397,32 +7397,10 @@
       "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-closed-children-subcommands.md"
     },
     {
-      "term": "機能の対応表",
-      "context": "ndf-rebuild",
-      "meaning": "旧いプラグインの機能 1 つを 1 行に持ち、ルートの子・作らない理由・試走の結果を持つ表。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/features.json` で、ndf-next のリリース対象に置かない",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-repo-neutral-defaults.md"
-    },
-    {
-      "term": "実地の結果",
-      "context": "ndf-rebuild",
-      "meaning": "NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・未実行（実行して確かめていない）のどれだったか。CI のテストと入れ替えの前の試走の結果は含まない"
-    },
-    {
-      "term": "実地の記録",
-      "context": "ndf-rebuild",
-      "meaning": "実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/`"
-    },
-    {
       "term": "子の表",
       "context": "ndf-rebuild",
       "meaning": "#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に必要な子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である",
       "source": "docs/ndf/detail/settings.md"
-    },
-    {
-      "term": "入れ替えの前の試走",
-      "context": "ndf-rebuild",
-      "meaning": "プラグインの入れ替え（S2 #3304）の前に、`plugins/ndf-next/` だけを読む起動でスプリントを流し、機能の対応表の行ごとに機能が届くかを確かめること（T2 #3411）",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-closed-children-subcommands.md"
     },
     {
       "term": "移す",
