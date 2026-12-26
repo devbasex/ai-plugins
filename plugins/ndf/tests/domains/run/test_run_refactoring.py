@@ -45,6 +45,20 @@ def test_複雑な関数が増えたら_関数を名指しし_優先する種類
     assert "#9 が直した不具合（原因は #7）" in text
 
 
+def test_書き直した表は_測れた指標だけ起票からの差を出し_上限を変えた指標は比べない() -> None:
+    def shot(*complexities: int, gaps: tuple[cm.Gap, ...] = ()) -> cm.Snapshot:
+        return cm.Snapshot({"a.py": 9}, tuple(cm.Function("a.py", f"f{i}", 1, c, 9) for i, c in enumerate(complexities)), gaps=gaps)
+
+    gap = cm.Gap("complexity", "python", cm.TOOL_TIMEOUT)
+    filed = refactoring.growth_table(shot(), shot(20), SETTINGS)
+    grown = refactoring.growth_table(shot(20, 20), shot(20, 20, 30), SETTINGS)
+    assert "| 複雑度 15 超の関数の数 | 1 | 3 | +2 | +1 |" in refactoring.carry_filed(filed, grown)
+    unmeasured = refactoring.growth_table(shot(20), shot(gaps=(gap,)), SETTINGS)
+    assert "| 複雑度 15 超の関数の数 | 1 | — | — | — |" in refactoring.carry_filed(filed, unmeasured)
+    stricter = refactoring.growth_table(shot(20), shot(20), {**SETTINGS, "max_complexity": 10})
+    assert "| 複雑度 10 超の関数の数 | — | 1 | — | +0 |" in refactoring.carry_filed(filed, stricter)
+
+
 def test_片方のバージョンだけ測れなかった複雑度は比べず_増えたことにしない() -> None:
     gap = cm.Gap("complexity", "php", cm.TOOL_TIMEOUT)
     found = _measured(cm.Snapshot({"b.php": 9}, gaps=(gap,)), cm.Snapshot({"b.php": 9}, (cm.Function("b.php", "f", 1, 30, 9),)))

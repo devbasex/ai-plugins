@@ -49,6 +49,7 @@ from ndf.domains.queue import (
     arrival,
     authors,
     concurrency,
+    debt_first,
     decisions,
     discover,
     doc_patrol,
@@ -104,6 +105,7 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     REPEATED,
     RUNNING,
+    DEBTS,
     THEMES,
     UNBLOCK,
     VERIFYING,
@@ -247,7 +249,7 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], o
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
-    if clashing := theme_files.clash_holders(entry, number):  # 同じファイルを変えそうな、同じテーマの先の Issue（#7242）
+    if clashing := starts.file_holders(entry, number):  # 同じファイルを変えそうな先の Issue（#7242・#7254）
         waits.append({"kind": theme_files.SAME_FILES, "issues": [{"repo": entry["name"], "number": n} for n in clashing]})
     if (busy := verify_cycle.busy_environment(entry, number)) is not None:
         waits.append({"kind": ENVIRONMENT, "environment": busy})
@@ -267,7 +269,10 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
     pulls = open_pulls.planned(entry)  # 計画で流す PR は、流すと決めた理由を出す（#7119）
-    rows += [("queued", n, pulls.get(n)) for n in entry["queue"]]
+    whys = {n: f"動作を止めている不具合なので、リファクタリングより前に流す: {why}" for n, why in debt_first.stopping_whys(entry).items()}
+    whys.update({row["issue"]: row["text"] for row in debt_first.debt_states(entry)})  # 起票からの日数（#7254）
+    whys.update(pulls)
+    rows += [("queued", n, whys.get(n)) for n in entry["queue"]]
     rows += _blocked_rows(entry)
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
@@ -640,6 +645,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "queue": entry["queue"],
         "running": entry["running"],
         THEMES: entry[THEMES],  # 残りのあるテーマごとの済み・残り・最後に進んだ日・人の指示（#7231）
+        DEBTS: debt_first.debt_states(entry),  # リファクタリングの Issue ごとの、起票から始まるまでの日数（#7254）
         "leaving": entry["leaving"],
         "blocked_total": len(_blocked_only(entry)),
         FACTS_AT: entry[FACTS_AT],
@@ -682,6 +688,16 @@ def _outside_said(metrics: Mapping[str, Any]) -> list[str]:
 def _assignee_said(metrics: Mapping[str, Any]) -> list[str]:
     """担当者の絞りについてリポジトリごとに知らせること（`_assignee_note`）。"""
     return [f"。{row['repo']} は{row[ASSIGNEE_NOTE]}" for row in metrics["repos"] if row[ASSIGNEE_NOTE]]
+
+
+def _debts_said(metrics: Mapping[str, Any]) -> list[str]:
+    """計画が起票したリファクタリングの Issue ごとの、起票から始まるまでの日数（#7254）。"""
+    listed = [
+        f"{row['repo']} の {tracker.shown_ref(row['repo'], debt['issue'])} は{debt['text']}"
+        for row in metrics["repos"]
+        for debt in row[DEBTS]
+    ]
+    return [f"。リファクタリング: {'、'.join(listed)}"] if listed else []
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -735,7 +751,7 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
-_STATE_CLAUSES = (_outside_said, _assignee_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
+_STATE_CLAUSES = (_debts_said, _outside_said, _assignee_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
 
 
 def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:

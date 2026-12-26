@@ -19,7 +19,15 @@ _BASE = (
 
 
 def _metrics(**extra: Any) -> dict[str, Any]:
-    repo = {"repo": "o/r", "outside": 0, status.ASSIGNEE_NOTE: None, scope.OUTSIDE_WHY: {}, "running": [], open_pulls.KEY: None}
+    repo = {
+        "repo": "o/r",
+        "outside": 0,
+        status.ASSIGNEE_NOTE: None,
+        scope.OUTSIDE_WHY: {},
+        "running": [],
+        "debts": [],
+        open_pulls.KEY: None,
+    }
     return {
         "state": "running",
         "running": 2,
@@ -47,6 +55,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
     repos = [
         {
             "repo": "o/a",
+            "debts": [],
             "outside": 3,
             status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {authors.NO_LABEL: [5, 6], authors.OTHER_SCOPE: [7]},
@@ -55,6 +64,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
         },
         {
             "repo": "o/b",
+            "debts": [],
             "outside": 0,
             status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {},
@@ -63,6 +73,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
         },
         {
             "repo": "o/c",
+            "debts": [],
             "outside": 0,
             status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {},

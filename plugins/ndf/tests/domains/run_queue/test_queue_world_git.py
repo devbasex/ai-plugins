@@ -203,6 +203,8 @@ def test_材料には前に判断した後に入った_PR_と計画の決まっ�
         "escalated",
         "stocktake_pending",
         "facts",
+        "debts",
+        "stopping_bugs",
     ]
     assert got["plan"]["queue"] == got["plan"]["named"] == [4] and got["plan"]["running"] is None
 
