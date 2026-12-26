@@ -9,7 +9,7 @@
 | 形を直して人へ出す | `ndf ask forward <ID> --file <JSON> --language <言語>` | 出る | 人の回答を写す |
 | 取り下げる | `ndf ask retract <ID> --reason <理由>` | 出ない | 1 行残る |
 
-人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに回答できない（人へ出すか
+人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに回答できない（人へ出すか
 取り下げるだけ）。受け付けに置いてから `ask.intake` の秒を過ぎても捌かれない質問は、止まらないよう、そのままフロントに出す。
 窓口が `cli`（オーガナイザーがいない）なら受け付けを通さず、今の道で人へ出す。
 """
@@ -83,7 +83,7 @@ def organizer_refusal(question: Mapping[str, Any], env: Mapping[str, str]) -> Op
     """オーガナイザーが受け付けの質問に回答してよいか。断るなら理由。"""
     if not organizer_session(env) or question.get("intake") is None or not question["intake"]["gate"]:
         return None
-    return "人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに承認しない。形を確かめて `ndf ask forward` で人へ出す"
+    return "人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに承認しない。形を確かめて `ndf ask forward` で人へ出す"
 
 
 def _language_problem(reshaped: Mapping[str, Any], language: str) -> Optional[str]:

@@ -24,7 +24,7 @@ import psutil
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.run import children, detach, flow, halt, report, stops
+from ndf.domains.run import children, detach, flow, halt, record, report, stops
 
 # 緊急停止の SIGTERM から SIGKILL までの猶予の秒
 NOW = "run.stop-now"
@@ -51,7 +51,9 @@ def stop_now(
     items, busy, emptied = _take_busy(folder, numbers, environ)
     others = _same_process(folder, busy)
     items += [_stop_now_one(folder, data, reason) for data in busy]
-    notes = [f"同じプロセスで流していた #{n} も止まった。同じ番号でもう一度実行すると続きから進む" for n in others]
+    notes = [
+        f"同じプロセスで流していた {record.shown_number(folder, n)} も止まった。同じ番号でもう一度実行すると続きから進む" for n in others
+    ]
     return items, notes + _close_emptied(folder, environ, emptied, halt.wait_end())
 
 

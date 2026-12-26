@@ -272,14 +272,15 @@ class GitHubIssues:
         if changed is not None:
             self.hub.rest("PATCH", self._path(number), {"body": changed})
 
-    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str]) -> None:
-        """受け入れ条件に直し `edits` を当て、当てた所の記録と、人へ問う `questions` を 1 回の書き込みで本文に残す（#7034）。
+    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
+        """受け入れ条件に直し `edits` を当て、当てた所の記録と、人へ問う `questions` と要求の承認の材料 `material`（#7075）を 1 回の書き込みで本文に残す（#7034）。
         問うことがあれば、`wait_on` と同じ理由で条件待ちのラベルを先に付ける。"""
         if questions:
             self.add_label(number, start_conditions.LABEL)
         before = self.body(number)
         body, done = criteria_edits.revised(before, edits)
-        body = criteria_edits.with_questions(criteria_edits.with_notes(body, done), questions)
+        body = criteria_edits.with_material(criteria_edits.with_notes(body, done), material)
+        body = criteria_edits.with_questions(body, questions)
         if body != before:
             self.hub.rest("PATCH", self._path(number), {"body": body})
 

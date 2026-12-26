@@ -9,8 +9,9 @@ from pathlib import Path
 import httpx
 import pytest
 from ndf.adapters import github
+from ndf.core import tracker
 from ndf.domains.queue import discover_run
-from ndf.domains.run import discovered, issues_redmine, leftover, release_checks, start_conditions, trackers
+from ndf.domains.run import discovered, gate, issues_redmine, leftover, release_checks, start_conditions, trackers
 from tickets_world import World, joined
 
 GATE = "is:pr is:merged head:release/v1.2.4"
@@ -86,7 +87,7 @@ def test_バージョンの確認は_チケットから分けて_Redmine_に起�
     assert release_checks.gather_into(issues, "1.2.3", GATE, pulls) == []
     assert [r["number"] for r in issues.waiting_rows()] == [3, 4, old]
     rows = [c["text"] for c in start_conditions.read_conditions(issues.body(old))]
-    assert rows == [f"count: `{GATE}` >= 1", "human: 画面を見る（#3・PR #5）"]
+    assert rows == [f"count: `{GATE}` >= 1", "human: 画面を見る（#R3・PR #5）"]
     assert "残り 1 件" in release_checks.confirmations_note(issues, "1.2.3")
     release_checks.move_on_release(issues, "1.2.3")
 
@@ -96,8 +97,10 @@ def test_バージョンの確認は_チケットから分けて_Redmine_に起�
     for _ in range(2):  # もう一度実行しても 1 回と同じ
         release_checks.move_on_release(issues, "1.2.4")
     assert [issues.is_closed(n) for n in (3, 4, old, device, human)] == [True, True, False, False, False]
-    assert f"#{device}" in "".join(j["notes"] for j in world.fake.issues[4]["journals"])
+    assert f"#R{device}" in "".join(j["notes"] for j in world.fake.issues[4]["journals"])
     body = issues.body(device)
+    rows = [c["text"] for c in start_conditions.read_conditions(body)]
+    assert "check: device: 実機で起動する（#R4・PR #6）" in rows and release_checks.row_origins(rows) == [4]
     assert release_checks.MARK in body and release_checks.origin_numbers(body) == [4]
 
 
@@ -121,3 +124,15 @@ def test_待つ相手がこのリポジトリのチケットなら_開閉を_Red
     world.fake.add(4, status=5)
     got = _tracker(world).hold_states([("o/r", 3), ("o/r", 4)])
     assert got == {("o/r", 3): {"closed": False, "started": False}, ("o/r", 4): {"closed": True, "started": True}}
+
+
+def test_前に_番号だけで書いたまとめの行からも_元のチケットを拾う() -> None:
+    assert release_checks.origin_numbers(f"{release_checks.ORIGINS}\n\n- #3（PR #5）\n- #R4（PR #6）\n") == [3, 4]
+    assert release_checks.row_origins(["human: 見る（#3・PR #5）", "human: 見る（redmine#4・PR #6）"]) == [3, 4]
+
+
+@pytest.mark.parametrize(("primary", "shown"), [("redmine", "#R3"), ("github", "#3")])
+def test_検証環境の証跡は_管理先の書き方の番号で出る(world: World, primary: str, shown: str) -> None:
+    ref = _tracker(world).ref if primary == "redmine" else tracker.issue_ref
+    rows = gate.staging_rows([{"number": 3, "body": "## 着手の条件\n\n- check: qa: 一覧を見る\n"}], ref)
+    assert rows.left == [f"{shown}: check: qa: 一覧を見る"]

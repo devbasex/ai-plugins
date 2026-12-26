@@ -355,7 +355,7 @@ def update_body(ctx: TicketsContext, number: int, description: str, read_ticket:
         client.update(number, {"description": description}, http.SendHooks())
         found = _read_back(ctx, client, number)
     if found.description != sent:
-        raise WriteError("mismatch", f"チケット #{number} の本文が送った値と違う", number=number, fields=("description",))
+        raise WriteError("mismatch", f"チケット {ticket_ref(number)} の本文が送った値と違う", number=number, fields=("description",))
     changed = sent != read_ticket.description
     return WriteResult(
         number,
@@ -380,7 +380,7 @@ def edit_human(ctx: TicketsContext, number: int, human: str, since: int) -> Writ
         last = changes[-1]
         raise WriteError(
             "conflict",
-            f"チケット #{number} の本文が `show` の後に変わっている（履歴 {last['id']}・利用者 {last['user_id']}・{last['created_on']}）。`show` から読み直す",
+            f"チケット {ticket_ref(number)} の本文が `show` の後に変わっている（履歴 {last['id']}・利用者 {last['user_id']}・{last['created_on']}）。`show` から読み直す",
             number=number,
         )
     split = issue_body.split_body(found.description)
@@ -409,7 +409,7 @@ def set_attrs(ctx: TicketsContext, number: int, attrs: Mapping[str, Any]) -> Wri
     wrong, unverified = verify_sent(after.raw, change)
     if wrong or unverified:
         names = tuple(wrong + unverified)
-        raise WriteError("mismatch", f"チケット #{number} の {'・'.join(names)} が反映されていない", number=number, fields=names)
+        raise WriteError("mismatch", f"チケット {ticket_ref(number)} の {'・'.join(names)} が反映されていない", number=number, fields=names)
     return WriteResult(number, closed=after.is_closed)
 
 
@@ -554,7 +554,7 @@ def _confirm_new_ticket(ctx: TicketsContext, client: Client, number: int, sent: 
         names = tuple(wrong + unverified)
         raise WriteError(
             Phase.unconfirmed,
-            f"チケット #{number} を作ったが、{'・'.join(names)} を確かめられない。もう一度実行しても POST しない",
+            f"チケット {ticket_ref(number)} を作ったが、{'・'.join(names)} を確かめられない。もう一度実行しても POST しない",
             number=number,
             fields=names,
         )
@@ -640,7 +640,7 @@ def assign_self(ctx: TicketsContext, number: int) -> None:
     try:
         set_attrs(ctx, number, {"assigned_to_id": read.current_user(ctx)})
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、起票したチケットの番号を失わず、流すのも止めずに知らせる
-        print(f"チケット #{number} に担当者を付けられない: {exc}", file=sys.stderr, flush=True)
+        print(f"チケット {ticket_ref(number)} に担当者を付けられない: {exc}", file=sys.stderr, flush=True)
 
 
 # --- 状態の変更 ---
@@ -733,7 +733,9 @@ def _finish_status_change(ctx: TicketsContext, client: Client, job: Job, plan: _
     if plan.need_note:
         _log_write_row(ctx, job, Phase.applied if seen else Phase.unknown, number)
     if bad:
-        raise WriteError("mismatch", f"チケット #{number} の {'・'.join(bad)} が反映されていない", number=number, fields=tuple(bad))
+        raise WriteError(
+            "mismatch", f"チケット {ticket_ref(number)} の {'・'.join(bad)} が反映されていない", number=number, fields=tuple(bad)
+        )
     if plan.need_note and not seen:
         raise WriteError("unknown", f"状態は反映されたが、読み直しで理由の注記 {job.ident} が見えない", number=number, ident=job.ident)
     return WriteResult(number, skipped=plan.skipped, closed=after.is_closed, ident=job.ident)

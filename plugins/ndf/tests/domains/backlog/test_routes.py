@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from backlog_estimates import estimate_row as _est
 
 from ndf.adapters.git import Git
@@ -27,6 +28,15 @@ def _since(repo_dir: Path, git_in) -> str:
     (repo_dir / "lib.py").write_text("def new_helper():\n    return 1\n")
     git_in(repo_dir, "commit", "-q", "-am", "rename")
     return base
+
+
+@pytest.mark.parametrize(("primary", "shown"), [("redmine", "#R9"), ("github", "#9")])
+def test_the_note_on_dropped_issues_writes_the_number_of_the_tracker(repo_dir: Path, primary: str, shown: str):
+    """外した番号は、管理先が Redmine なら `#R番号` で知らせる（#7151）。"""
+    (repo_dir / ".ndf").mkdir(exist_ok=True)
+    (repo_dir / ".ndf/project.json").write_text(json.dumps({"issues": {"primary": primary}}), encoding="utf-8")
+    ask = collect.Ask(None, [9], [], collect.model.DIFF)
+    assert collect.collect([], repo_dir, ask, {}).notes[0].endswith(f"外した: {shown}")
 
 
 def test_candidates_pick_identifier_sub_issue_and_closed_milestone(repo_dir, git_in, fake, run_issues):

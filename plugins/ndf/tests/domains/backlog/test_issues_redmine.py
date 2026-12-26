@@ -177,7 +177,7 @@ def test_create_issue_keeps_the_ticket_and_tells_when_the_assignee_is_refused(
     redmine_world.fake.rules.append((lambda r: r.method == "PUT", fake_redmine.status(422)))
     got = ir.create_issue(redmine_world.ctx, "新しい題", "本文", "backlog:create:x")
     assert "assigned_to_id" not in redmine_world.fake.issues[got.number]
-    assert f"#{got.number} に担当者を付けられない" in capsys.readouterr().err
+    assert f"#R{got.number} に担当者を付けられない" in capsys.readouterr().err
 
 
 def test_create_issue_again_does_not_change_the_assignee(redmine_world: World) -> None:

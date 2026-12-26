@@ -17,10 +17,10 @@ from ndf.core.json_files import read_json
 from ndf.domains.ask import permit
 
 PLACE = Path("/opt/nd-session/approvals")
-# 証拠の `kind`。本番へのマージとリリースの承認は `release`、`ndf ask` の質問は設計の承認か取り返しのつかない操作
-RELEASE, QUESTION_KINDS = "release", ("design", "irreversible")
-# 人だけが回答する決めること（設計の承認・リリースの承認・取り返しのつかない操作）の、`decide:` の行の文に含まれる語（#6518）。`CONDITION` は質問の `decide` が行の文を持つ項目
-GATE_WORDS = ("設計の承認", "リリースの承認", permit.IRREVERSIBLE)
+# 証拠の `kind`。本番へのマージとリリースの承認は `release`、`ndf ask` の質問は設計の承認・要求の承認・取り返しのつかない操作
+RELEASE, QUESTION_KINDS = "release", ("design", "requirement", "irreversible")
+# 人だけが回答する決めること（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）の、`decide:` の行の文に含まれる語（#6518）。`CONDITION` は質問の `decide` が行の文を持つ項目
+GATE_WORDS = ("設計の承認", "要求の承認", "リリースの承認", permit.IRREVERSIBLE)
 CONDITION = "condition"
 # 取り返しのつかない操作の承認を求める区分（Skill `development-workflow` の asking.md の「区分」）
 _IRREVERSIBLE_SOURCE = re.compile(r"ndf-ask:(irreversible|redline:.+)")
@@ -59,7 +59,7 @@ def approval_refusal(repo: str, issue: Optional[int], head: Optional[str]) -> Op
 
 
 def needs_proof(question: Mapping[str, Any]) -> bool:
-    """回答に証拠が要る質問か。設計の承認と取り返しのつかない操作だけに求める。
+    """回答に証拠が要る質問か。設計の承認・要求の承認・取り返しのつかない操作だけに求める。
     戻し方（`reversible`）を持つ質問には、nd ランタイムが証拠を書かないので求めない（証拠の形の決まり）。"""
     return demanded() and question.get("reversible") is None and _is_human_only(question)
 
@@ -76,7 +76,7 @@ def _is_human_only(question: Mapping[str, Any]) -> bool:
 
 
 def question_refusal(question: Mapping[str, Any], option: Optional[str]) -> Optional[str]:
-    """設計の承認・取り返しのつかない操作の質問への回答 `option`（文だけなら None）を受けない理由。受けるなら None。"""
+    """設計の承認・要求の承認・取り返しのつかない操作の質問への回答 `option`（文だけなら None）を受けない理由。受けるなら None。"""
     if not needs_proof(question):
         return None
     proof = _proof_at(PLACE / f"{question['id']}.json")

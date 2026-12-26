@@ -11,7 +11,7 @@ from typing import Any
 
 from ndf.adapters import git_merge
 from ndf.adapters.git import Git, GitError
-from ndf.domains.run import destination, order, regenerate
+from ndf.domains.run import destination, order, record, regenerate
 from ndf.domains.run.flow import Job
 
 
@@ -88,7 +88,7 @@ def apart(job: Job) -> order.Apart:
                     git.fetch_commits(remote, [key[2]])
             return not new_conflicts(job, git, *key)
         except GitError as exc:
-            job.say(f"#{number} と衝突するかを試せない（ファイルの重なりで待つ）: {exc}")
+            job.say(f"{record.shown_number(job.folder, number)} と衝突するかを試せない（ファイルの重なりで待つ）: {exc}")
             return False
 
     return clear

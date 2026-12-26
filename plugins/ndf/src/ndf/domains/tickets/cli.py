@@ -217,7 +217,7 @@ def _write_outcome(done: WriteResult, what: str) -> Outcome:
     if done.overwritten is None:
         warnings.append("人の編集を上書きしたかを履歴から確かめられなかった")
     note = "" if done.skipped is None else f"（送らなかったもの: {done.skipped}）"
-    return result.result(TOOL, result.OK, f"チケット #{done.number} {what}{note}", metrics=metrics, warnings=warnings)
+    return result.result(TOOL, result.OK, f"チケット {tracker.ticket_ref(done.number)} {what}{note}", metrics=metrics, warnings=warnings)
 
 
 # --- 読み取り ---
@@ -231,7 +231,9 @@ def _on_show(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
         "read_at": found.read_at,
     }
     notes = [_note_row(n) for n in found.notes if n.text]
-    return result.result(TOOL, result.OK, f"チケット #{found.number} を読んだ（注記 {len(notes)} 件）", items=notes, metrics=metrics)
+    return result.result(
+        TOOL, result.OK, f"チケット {tracker.ticket_ref(found.number)} を読んだ（注記 {len(notes)} 件）", items=notes, metrics=metrics
+    )
 
 
 def _on_search(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
@@ -411,7 +413,7 @@ _ERRORS: dict[type[Exception], str] = {
 
 # --- 引数 ---
 
-_NUMBER_HELP = "チケットの番号（123・redmine#123・チケットの URL）"
+_NUMBER_HELP = "チケットの番号（123・#R123・redmine#123・R#123・チケットの URL）"
 
 
 def _add_resume(p: argparse.ArgumentParser) -> None:

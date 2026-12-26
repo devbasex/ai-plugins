@@ -242,12 +242,17 @@ class RedmineIssues:
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
         """何もしない。受け入れ条件は人の文（説明の NDF のまとまりの外）にあり、書き換えない。根拠は閉じるときの注記に書く（#6457）。"""
 
-    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str]) -> None:
-        """直し `edits` の前後の文と、人へ問う `questions` を NDF のまとまりに書く。受け入れ条件の行は人の文にあり、書き換えない（#7034）。
+    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
+        """直し `edits` の前後の文と、人へ問う `questions` と要求の承認の材料 `material`（#7075）を NDF のまとまりに書く。受け入れ条件の行は人の文にあり、書き換えない（#7034）。
         後の工程の AI は、まとまりの直した後の文を本文と一緒に読む。"""
         if questions:
             self._mark(number, start_conditions.LABEL, True)
-        self._rewrite(number, lambda body: criteria_edits.with_questions(criteria_edits.with_notes(body, edits), questions))
+
+        def change(body: str) -> str:
+            noted = criteria_edits.with_material(criteria_edits.with_notes(body, edits), material)
+            return criteria_edits.with_questions(noted, questions)
+
+        self._rewrite(number, change)
 
     def close(self, number: int, note: str) -> None:
         """チケットを終了の状態（`statuses.done`）にし、`note` を同じ更新の注記に書く。閉じていれば送らない。"""

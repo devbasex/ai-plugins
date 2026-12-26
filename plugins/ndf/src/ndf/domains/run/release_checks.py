@@ -18,11 +18,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.core import tracker
 from ndf.domains.run import human_guide, remeasure, start_conditions
 from ndf.domains.run.issues import referenced_numbers
 from ndf.domains.run.start_conditions import CHECK, HEADING, HUMAN
@@ -42,12 +43,14 @@ _SPLIT_READ = re.compile(_SPLIT.format(count="([0-9]+)"))
 ORIGINS = "## 元の Issue"
 # 集める行の種類（確認）。ほかの条件（`after:`・`count:`・`decide:`）が残る Issue は集めず、閉じない
 CONFIRMS = (CHECK, HUMAN)
-_ORIGIN = re.compile(r"^\s*[-*]\s+#([1-9][0-9]*)")
+# 元の Issue の番号として読む形。Redmine のチケットは `#R<番号>` と書くが、前に書いた `#<番号>` の行も読む（#7151）
+_ISSUE = rf"(?:{tracker.TICKET_MARK_FORMS}|#)([1-9][0-9]*)"
+_ORIGIN = re.compile(rf"^\s*[-*]\s+{_ISSUE}")
 # 確認の行の末尾に添える元の Issue と PR（`checks_body` が書き、`row_origins` が読む）
-_ROW_ORIGIN = "（#{issue}・PR #{pr}）"
-_ROW_ORIGIN_READ = re.compile(r"（#([1-9][0-9]*)・PR #[1-9][0-9]*）$")
+_ROW_ORIGIN = "（{issue}・PR #{pr}）"
+_ROW_ORIGIN_READ = re.compile(rf"（{_ISSUE}・PR #[1-9][0-9]*）$")
 # チェックと一緒に足した文（`（…）`）が後ろに続いてもよい、行の文と元の Issue
-_ROW_READ = re.compile(r"^(.*)（#([1-9][0-9]*)・PR #[1-9][0-9]*）")
+_ROW_READ = re.compile(rf"^(.*)（{_ISSUE}・PR #[1-9][0-9]*）")
 
 
 class Origin(NamedTuple):
@@ -102,10 +105,11 @@ def _by_occasion(origins: Iterable[Origin]) -> dict[str, list[Origin]]:
     return {name: groups[name] for name in sorted(groups)}
 
 
-def checks_body(version: str, gate: str, origins: Sequence[Origin], count: int) -> str:
-    """分けた Issue 1 件の本文。`gate` は版上げの PR のマージを待つ検索（`count:` の行の検索）、`count` はそのバージョンで分けた Issue の数。"""
-    rows = [f"- {remeasure.undated(r['text'])}{_ROW_ORIGIN.format(issue=o.issue, pr=o.pr)}" for o in origins for r in o.rows]
-    listed = "".join(f"- #{o.issue}（PR #{o.pr}）\n" for o in origins)
+def checks_body(version: str, gate: str, origins: Sequence[Origin], count: int, ref: Callable[[int], str] = tracker.issue_ref) -> str:
+    """分けた Issue 1 件の本文。`gate` は版上げの PR のマージを待つ検索（`count:` の行の検索）、`count` はそのバージョンで分けた Issue の数、
+    `ref` は元の Issue の番号を管理先の書き方にする関数（`Tracker.ref`）。"""
+    rows = [f"- {remeasure.undated(r['text'])}{_ROW_ORIGIN.format(issue=ref(o.issue), pr=o.pr)}" for o in origins for r in o.rows]
+    listed = "".join(f"- {ref(o.issue)}（PR #{o.pr}）\n" for o in origins)
     return (
         f"{MARK}\n{_SPLIT.format(count=count)}\nv{version} に含まれる PR の残っている確認のうち、同じ機会に済ませられるものである。"
         "すべての行が済むと、ほかの確認の Issue を待たずに閉じる。元の Issue はリリース（版上げの PR のマージ）と同時に閉じる。"
@@ -193,10 +197,11 @@ def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, st
     groups = _by_occasion(o._replace(rows=[r for r in o.rows if (o.issue, remeasure.undated(r["text"])) not in filed]) for o in found)
     count = len(own) + len(groups)
     labels = [start_conditions.LABEL, LABEL]
-    return [
-        int(issues.create(f"{title_of(version)}: {name}"[:_TITLE_CHARS], checks_body(version, gate, group, count), labels)["number"])
-        for name, group in groups.items()
-    ]
+    made = []
+    for name, group in groups.items():
+        body = checks_body(version, gate, group, count, issues.ref)
+        made.append(int(issues.create(f"{title_of(version)}: {name}"[:_TITLE_CHARS], body, labels)["number"]))
+    return made
 
 
 def _dated_body(body: str) -> str:
@@ -227,7 +232,7 @@ def _close_origins(issues: Tracker, version: str, rows: Sequence[Mapping[str, An
     moved: dict[int, list[str]] = {}
     for row in rows:
         for origin in origin_numbers(row["body"]):
-            moved.setdefault(origin, []).append(f"#{row['number']}（{row['title']}）")
+            moved.setdefault(origin, []).append(f"{issues.ref(int(row['number']))}（{row['title']}）")
     for origin, places in moved.items():
         if not issues.is_closed(origin):
             issues.close_with_note(origin, f"v{version} のリリースと同時に閉じる。残っていた確認は {'・'.join(places)} へ移した。")

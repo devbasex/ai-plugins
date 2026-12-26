@@ -10,6 +10,9 @@
 - 意味を変える直し（`changes_meaning`）は当てず、`questions` と一緒に `## 着手の条件` の `decide:` の行にして人へ質問し、
   条件待ちで止まる（`claims.ADDED_WAITS`。`ndf supervisor` は失敗に数えずに回答を待つ）。回答の後はこの工程から続き、決まったとおりに直す
 
+フィーチャートグル `features.requirement_approval` が On なら、要求の承認が必要な Issue（`need_approval`）では、`prototype` でもいつも見直し、
+人へ問うことを承認の材料にまとめて、`decide: 要求の承認` の行 1 つで人の承認を待つ（`requirement_gate`。#7075）。承認されるまで後の工程へ進まない。
+
 マージ済みの PR の残りを作る続きの回（記録の `before`）では見直さない。前の回が見直した条件で作り始めているためである。
 """
 
@@ -18,10 +21,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.run import claims, criteria_edits, leftover, start_conditions
+from ndf import contracts
+from ndf.domains.run import claims, criteria_edits, leftover, need_approval, requirement_gate, start_conditions
 from ndf.domains.run.criteria_edits import Edit, one_line
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
+from ndf.domains.run.requirement_gate import Decision
 
 # 見直しの結果を残す記録の項目: `edits`（直しの件数）・`asked`（人へ問うた `decide:` の行の文）
 KEY = "criteria_review"
@@ -31,20 +36,76 @@ UNCLEAR = "unclear"
 
 def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """受け入れ条件を AI に見直させ、直しを Issue の本文へ書く。人へ問うことが残れば、回答を待って止まる。"""
-    body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+    issue = job.outside.issue(job.number)
+    body = issue["body"].removesuffix(NO_COMMENTS)
     _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
-    if job.data.get("before") or not _needs_review(step, body):
+    if job.data.get("before"):
+        job.skip()
+        return
+    if job.feature(requirement_gate.FEATURE) and need_approval.need_approval(job, step, {**issue, "body": body}):
+        # 材料をまとめる前に人が行を書いて承認した Issue は、承認の不要な Issue と同じに見直す
+        if requirement_gate.material_of(body) is not None or not requirement_gate.is_approved(body):
+            _review_for_approval(job, step, body)
+            return
+    if not _needs_review(step, body):
         job.skip()
         return
     rows = criteria_edits.editable_rows(body)
+    edits, questions = sorted_answer(rows, _ask_review(job, step, rows))
+    _write_review(job, edits, _not_asked(body, questions))
+
+
+def _review_for_approval(job: Job, step: Mapping[str, Any], body: str) -> None:
+    """要求の承認が必要な Issue の見直し（#7075）。人へ問うことは、承認の材料の「決めること」にまとめ、要求の承認の行 1 つで待つ。
+
+    承認の後は、決めることが無ければ見直さずに進み、あれば決まったとおりに条件を直して進む。直す間に新しい決めることが出れば、もう一度承認を求める。"""
+    waiting, approved = requirement_gate.open_condition(body), requirement_gate.is_approved(body)
+    if waiting is not None and requirement_gate.material_of(body) is not None:
+        raise _waiting([waiting])
+    if approved and not requirement_gate.has_decisions(body):
+        job.skip()
+        return
+    rows = criteria_edits.editable_rows(body)
+    text = contracts.load_text(definition_file(step[need_approval.STEP]["material"])).rstrip("\n")
+    answer = _ask_review(job, step, rows, "\n\n" + text.format(heading=requirement_gate.HEADING))
+    edits, decisions = _for_approval(rows, answer, body if approved else None)
+    if approved and not decisions:
+        _write_review(job, edits, [])
+        return
+    if answer.get("material") is None:
+        raise Failed("AI の回答に要求の承認の材料（material）が無いので、承認を求められない")
+    _write_review(job, edits, [requirement_gate.next_condition(body)], requirement_gate.render_material(answer["material"], decisions))
+
+
+def _for_approval(rows: Sequence[str], answer: Mapping[str, Any], decided: Optional[str]) -> tuple[list[Edit], list[Decision]]:
+    """AI の回答を、本文へ当てる直しと、要求の承認で人が決めることに分ける。`decided` は、決めることが承認された本文（承認の前なら None）。
+    承認された決めることは、もう一度質問せずに、直しなら当てる。"""
+    edits, changes = split_edits(rows, answer)
+    material = answer.get("material")
+    given = [] if material is None else material["to_decide"]
+    asks = {_change_ask(change): change for change in changes}
+    found = [
+        *(Decision(ask, "変える", change.why) for ask, change in asks.items()),
+        *(Decision(*(one_line(d[k]) for k in ("ask", "pick", "why"))) for d in given),
+        *(Decision(one_line(q["ask"]), "", one_line(q["why"])) for q in answer["questions"]),
+    ]
+    settled = {d.ask for d in found if decided is not None and requirement_gate.already_decided(decided, d.ask)}
+    return [*edits, *(change for ask, change in asks.items() if ask in settled)], [d for d in found if d.ask not in settled]
+
+
+def _ask_review(job: Job, step: Mapping[str, Any], rows: Sequence[str], approval: str = "") -> dict[str, Any]:
+    """条件 `rows` を AI に見直させた回答。`approval` は要求の承認の材料を求める指示で、不要なら空。"""
     listed = "\n".join(f"{i}. {text}" for i, text in enumerate(rows, start=1)) or "（無い）"
-    prompt = job.prompt(step, rows=listed, note=criteria_edits.NOTE_HEADING)
+    prompt = job.prompt(step, rows=listed, note=criteria_edits.NOTE_HEADING, approval=approval)
     answer, spent, account = job.outside.decide(prompt, job.main, step, definition_file(step["schema"]))
     job.charge(spent, account)
-    edits, questions = sorted_answer(rows, answer)
-    questions = _not_asked(body, questions)
+    return answer
+
+
+def _write_review(job: Job, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
+    """直し・人へ問う行・承認の材料を本文に書いて記録に残す。問う行があれば、回答を待って止まる。"""
     if edits or questions:
-        job.outside.revise_criteria(job.number, edits, questions)
+        job.outside.revise_criteria(job.number, edits, questions, material)
     job.save(**{KEY: {"edits": len(edits), "asked": questions}})
     job.say(f"受け入れ条件を見直した: 直した所 {len(edits)} 件・人へ問うこと {len(questions)} 件")
     if questions:
@@ -57,20 +118,28 @@ def _needs_review(step: Mapping[str, Any], body: str) -> bool:
     return any(word in text for text in criteria_edits.editable_rows(body) for word in step[UNCLEAR])
 
 
-def sorted_answer(rows: Sequence[str], answer: Mapping[str, Any]) -> tuple[list[Edit], list[str]]:
-    """AI の回答を、本文へ当てる直しと、人へ問う `decide:` の行の文に分ける。`rows` は AI に見せた条件の文。
+def split_edits(rows: Sequence[str], answer: Mapping[str, Any]) -> tuple[list[Edit], list[Edit]]:
+    """AI の回答の直しを、意味を変えないものと変えるものに分ける。`rows` は AI に見せた条件の文。
     一覧に無い番号の直しと、文の変わらない直しは捨てる。"""
-    edits, questions = [], []
+    kept: list[Edit] = []
+    changing: list[Edit] = []
     for given in answer["edits"]:
         row, new, why = given["row"], one_line(given["text"]), one_line(given["why"])
         if row is not None and (row > len(rows) or rows[row - 1] == new):
             continue
-        old = None if row is None else rows[row - 1]
-        if given["changes_meaning"]:
-            change = f"に「{new}」を足すか" if old is None else f"「{old}」を「{new}」に変えるか"
-            questions.append(_decide_line(f"受け入れ条件{change}", why))
-        else:
-            edits.append(Edit(old, new, why))
+        (changing if given["changes_meaning"] else kept).append(Edit(None if row is None else rows[row - 1], new, why))
+    return kept, changing
+
+
+def _change_ask(edit: Edit) -> str:
+    """意味を変える直しを人へ問う文。"""
+    return f"受け入れ条件に「{edit.new}」を足すか" if edit.old is None else f"受け入れ条件「{edit.old}」を「{edit.new}」に変えるか"
+
+
+def sorted_answer(rows: Sequence[str], answer: Mapping[str, Any]) -> tuple[list[Edit], list[str]]:
+    """AI の回答を、本文へ当てる直しと、人へ問う `decide:` の行の文に分ける（`split_edits`）。"""
+    edits, changes = split_edits(rows, answer)
+    questions = [_decide_line(_change_ask(change), change.why) for change in changes]
     questions += [_decide_line(one_line(q["ask"]), one_line(q["why"])) for q in answer["questions"]]
     return edits, questions
 

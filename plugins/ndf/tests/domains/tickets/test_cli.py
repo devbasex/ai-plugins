@@ -100,6 +100,23 @@ def test_show_returns_human_text_sections_times_parent_and_notes(world: World, n
     assert out["items"][0]["created_on"] == fake_redmine.STAMP
 
 
+@pytest.mark.parametrize("mark", ["#R", "redmine#", "R#"])
+def test_every_number_argument_reads_the_ticket_marks_and_the_text_writes_the_ticket_mark(world: World, ndf: Any, mark: str) -> None:
+    """どの書き方で渡しても同じチケットを扱い、文では `#R<番号>` と書く（#7151）。"""
+    world.fake.add(5, description="人の文")
+    world.fake.add(6)
+    text = _file(world, "t.txt", "新しい文")
+    for argv in (
+        ("show", f"{mark}5"),
+        ("note", f"{mark}5", "--kind", "retro", "--key", "c1", "--file", text),
+        ("parent", f"{mark}5", f"{mark}6"),
+        ("status", f"{mark}5", "done", "--key", "pr-1", "--note-file", text),
+    ):
+        out = ndf(*argv)
+        assert out["metrics"]["number"] == 5 and "チケット #R5 " in out["summary"], argv
+    assert [i["number"] for i in ndf("list", "--state", "all", "--parent", f"{mark}6")["items"]] == [5]
+
+
 def test_show_without_key_reads_the_copy_and_stops_without_one(world: World, ndf: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     world.fake.add(5, "題")
     ndf("show", 5)
@@ -107,7 +124,12 @@ def test_show_without_key_reads_the_copy_and_stops_without_one(world: World, ndf
     sent = len(world.fake.requests)
     assert ndf("show", 5)["metrics"]["subject"] == "題"
     out = ndf("show", 6)
-    assert out["code"] == 2 and "ndf tickets show 6" in out["cause"]["detail"] and len(world.fake.requests) == sent
+    assert (
+        out["code"] == 2
+        and "チケット #R6 " in out["cause"]["detail"]
+        and "ndf tickets show 6" in out["cause"]["detail"]
+        and len(world.fake.requests) == sent
+    )
 
 
 def test_without_the_cli_the_command_says_how_to_get_it(world: World, ndf: Any, monkeypatch: pytest.MonkeyPatch) -> None:

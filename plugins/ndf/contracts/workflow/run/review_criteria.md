@@ -27,12 +27,12 @@
   - changes_meaning: 人が書いた条件の意味を変えるか。真なら、本文を直さずに人へ問う
 - questions: Issue・リポジトリ・MVV・指針を読んでも決まらず、人にしか決められない点だけ。edits と同じことは書かない。無ければ空
   - ask: 決めること。選択肢と推す案を入れた 1 文
-  - why: 人にしか決められない理由の 1 文
+  - why: 人にしか決められない理由の 1 文{approval}
 
 # 見直す条件
 
 {rows}
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}

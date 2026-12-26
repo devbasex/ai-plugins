@@ -90,7 +90,7 @@ def test_本人の回答の証拠が無い回答は受けない(
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 
 
-@pytest.mark.parametrize("kind", ["design", "irreversible"])
+@pytest.mark.parametrize("kind", ["design", "requirement", "irreversible"])
 def test_本人の回答の証拠と合う回答は受ける(proofs: Proofs, capsys: pytest.CaptureFixture[str], kind: str) -> None:
     ident = _asked(capsys)
     proofs.put(**_of_question(ident, kind=kind))
@@ -110,6 +110,7 @@ def test_戻し方のある質問と検証リクエストへの回答は_証拠�
         ({"source": "ndf-ask:redline:C4"}, None, "stopped"),
         ({"source": "ndf-ask:cost"}, None, "ok"),
         ({"source": "ndf-ask:decision", "decide": {"issue": 7, "condition": "decide: 設計の承認: #9"}}, None, "stopped"),
+        ({"source": "ndf-ask:decision", "decide": {"issue": 7, "condition": "decide: 要求の承認"}}, None, "stopped"),
         ({"source": "ndf-ask:decision", "decide": {"issue": 7, "condition": "decide: 色を選ぶ"}}, None, "ok"),
         ({"source": "ndf-ask:guard", "operation": {"kinds": ["公開", "取り返しのつかない操作"], "digest": "a" * 64}}, None, "stopped"),
         ({"source": "ndf-ask:guard", "operation": {"kinds": ["公開"], "digest": "a" * 64}}, None, "ok"),
@@ -121,6 +122,7 @@ def test_戻し方のある質問と検証リクエストへの回答は_証拠�
         "レッドライン",
         "費用",
         "設計の承認",
+        "要求の承認",
         "ほかの決めること",
         "戻せない操作の守り",
         "ほかの守り",
@@ -129,7 +131,7 @@ def test_戻し方のある質問と検証リクエストへの回答は_証拠�
         "受け付けのほか",
     ],
 )
-def test_証拠を求めるのは_戻し方の無い質問のうち設計の承認と取り返しのつかない操作だけ(
+def test_証拠を求めるのは_戻し方の無い質問のうち設計の承認と要求の承認と取り返しのつかない操作だけ(
     proofs: Proofs, capsys: pytest.CaptureFixture[str], more: dict[str, Any], held: bool | None, status: str
 ) -> None:
     entry = None if held is None else {"state": intake.HELD, "issue": 7, "gate": held}

@@ -7,7 +7,7 @@
   "docs_repairs": 3,
   "lead_until": "merge",
   "steps": [
-    {"id": "review_criteria", "label": "AI が受け入れ条件を見直し、直した所を Issue に残す", "run": "review_criteria", "prompt": "review_criteria.md", "schema": "review_criteria.schema.json", "seconds": 900},
+    {"id": "review_criteria", "label": "AI が受け入れ条件を見直し、直した所を Issue に残す", "run": "review_criteria", "prompt": "review_criteria.md", "schema": "review_criteria.schema.json", "seconds": 900, "approval": {"prompt": "need_approval.md", "schema": "need_approval.schema.json", "seconds": 600, "kinds": ["new_feature", "usability", "owner_wish"], "material": "requirement_material.md"}},
     {"id": "split", "label": "AI が変えるファイルの数を見積もり、目安を超えれば Issue を分ける", "run": "estimate_size", "prompt": "split.md", "schema": "split.schema.json", "seconds": 600},
     {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
     {"id": "write_tests", "label": "AI がテストを先に書く", "run": "write_tests", "prompt": "test.md", "seconds": 3600, "rules": "受け入れ条件を確かめるテストを書く", "refactoring": {"prompt": "refactoring_test.md"}},

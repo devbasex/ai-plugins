@@ -205,8 +205,8 @@ def test_ticket_failure_messages_name_the_cause() -> None:
         return str(info.value)
 
     assert "401" in fail(401) and "redmine auth status" in fail(401)
-    assert "403" in fail(403) and "#42" in fail(403)
-    assert "404" in fail(404) and "#42" in fail(404)
+    assert "403" in fail(403) and "#R42" in fail(403)
+    assert "404" in fail(404) and "#R42" in fail(404)
 
 
 def test_ticket_unreadable_body_is_bad_body() -> None:
