@@ -193,7 +193,7 @@ def candidate_row(found: Found, c: Candidate) -> Json:
     }
 
 
-def reason_of(found: Found, c: Candidate) -> str:
+def choice_reason(found: Found, c: Candidate) -> str:
     """選んだ理由。設定に残るので、チケットの題・本文・人の名前を入れない。"""
     if not c.total:
         return f"{c.label}で決めた。見本のチケットが無く、リポジトリの名前と README だけで選んだので、根拠が弱い"
@@ -243,7 +243,7 @@ def write_filter(ctx: TicketsContext, found: Found, c: Candidate) -> bool:
     digest = ticket_filter.conditions_digest(c.doc)
     if now is not None and ticket_filter.conditions_digest(now) == digest:
         return False
-    decided = {"on": date.today().isoformat(), "reason": reason_of(found, c), "matched": len(c.opened), ticket_filter.SCAN: digest}
+    decided = {"on": date.today().isoformat(), "reason": choice_reason(found, c), "matched": len(c.opened), ticket_filter.SCAN: digest}
     doc = {**c.doc, ticket_filter.DECIDED: decided}
     scan_rules.rule_of(doc)
 

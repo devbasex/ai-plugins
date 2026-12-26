@@ -295,12 +295,12 @@ def _on_scan(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
     report = {
         **found.metrics,
         "chosen": None if chosen is None else scan.candidate_row(found, chosen),
-        "reason": None if chosen is None else scan.reason_of(found, chosen),
+        "reason": None if chosen is None else scan.choice_reason(found, chosen),
         "difference": None if chosen is None else scan.difference(found, chosen),
         "options": [scan.candidate_row(found, c) for c in scan.options_of(found)],
         "written": written,
     }
-    head = "候補が割れて決められない" if chosen is None else scan.reason_of(found, chosen)
+    head = "候補が割れて決められない" if chosen is None else scan.choice_reason(found, chosen)
     metrics = {"scan": report, **asked.metrics}
     return result.result(TOOL, result.OK, f"{head}。{then}", metrics=metrics, warnings=found.warnings, next=asked.next)
 
