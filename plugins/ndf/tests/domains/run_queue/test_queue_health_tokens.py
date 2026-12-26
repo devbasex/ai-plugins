@@ -209,7 +209,7 @@ def test_設定が無ければ_1_日_1_回_設定で頻度を変えるとその�
     monkeypatch.setattr(health.destination, "project_at", lambda main, _ref: json.loads((main / ".ndf/project.json").read_text()))
     world, entry = Watching({}), {**shape.new_entry(), **_entry(hours)}
     world.health_intervals = lambda main: health.base_intervals(kept.main)  # type: ignore[method-assign]
-    watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+    watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
     assert world.measured == int(due)
     assert bool(_measured(kept, entry)[health.LOOKED]) == due
 
@@ -258,7 +258,7 @@ def _cycle(world: Advising, entry: dict[str, Any], *rows: dict[str, Any], days: 
         entry[health.KEY][health.LOOKED] = {ITEM: (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}
     out: list[str] = []
     for _ in range(3 if world.rows else 2):
-        out += watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+        out += watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
         if entry[health.KEY]["run"] is None:
             break
     return out
@@ -284,7 +284,7 @@ def test_AI_に聞けなければ起票せず_次の間隔で聞き直す() -> N
     world, entry = Advising(_row("judge", 12)), shape.new_entry()
     world.failed = "上限に当たった"
     assert _cycle(world, entry) == [] and world.filed == [] and "上限に当たった" in entry[health.KEY]["said"]
-    watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+    watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
     assert len(world.asked) == 1  # 間隔がたつまで聞き直さない
     world.failed = None
     assert len(_cycle(world, entry)) == 1 and len(world.filed) == 1

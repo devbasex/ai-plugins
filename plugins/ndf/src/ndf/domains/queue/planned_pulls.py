@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from ndf.domains.queue import filed, stocktake_pulls
 from ndf.domains.queue.open_pulls import PLANNED, planned
 from ndf.domains.queue.shape import ANSWERS, APPROVALS, drop_number, drop_row, escalated_rows, held_here, repeated_issues
+from ndf.domains.queue.sub_patrols import STOCKTAKE
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -30,7 +31,7 @@ def plan_settled(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> No
     PR は次に `observe_pulls` がキューへ足し、Issue は流してよい範囲へ入れて（`filed`）、キューへ入れるかを判断に任せる。"""
     for row in stocktake_pulls.handed(rows):
         if row["action"] == stocktake_pulls.FILE:
-            filed.note_filed(entry, [row["issue"]])
+            filed.note_filed(entry, [row["issue"]], patrol=STOCKTAKE)
         elif row["pr"] not in planned(entry):
             entry[PLANNED] = [*entry[PLANNED], {"pr": row["pr"], "why": row["reason"]}]
 

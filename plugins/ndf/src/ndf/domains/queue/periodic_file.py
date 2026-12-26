@@ -24,10 +24,10 @@ class Patrol(NamedTuple):
     what: str
 
 
-def plan_filed(entry: dict[str, Any], numbers: Sequence[int], wished: bool = False) -> None:
+def plan_filed(entry: dict[str, Any], numbers: Sequence[int], wished: bool = False, patrol: Optional[str] = None) -> None:
     """起票した Issue を計画へ入れる: 周の終わりに流してよい範囲へ入れ（#6683）、課題発見と同じ差分の棚卸しに順位を付けさせる。
-    `wished` はオーナーの要望から出た起票で、サブリポジトリでも範囲へ入れる。"""
-    note_filed(entry, numbers, wished=wished)
+    `wished` はオーナーの要望から出た起票で、サブリポジトリでも範囲へ入れる。`patrol` は起票した巡回の種類（`note_filed`）。"""
+    note_filed(entry, numbers, wished=wished, patrol=patrol)
     entry[DISCOVER_RANKS] = sorted({*entry[DISCOVER_RANKS], *numbers})
 
 

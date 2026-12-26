@@ -11,6 +11,10 @@ Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見�
 流している棚卸しは AI を呼ぶので、同時に流す数の上限に 1 本と数え（`shape.slots_used`）、スロットが空いたときだけ起動する。流している
 `ndf run` は止めない。見直しと大整理の判定、1 つのリポジトリにつき 1 本の排他は子プロセスが持つ。
 
+メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリでは、棚卸しを選んだもの（設定に書いていないものを含む）だけを、その設定に間隔があれば
+間隔で、無ければ新しいバージョンごとに流す。周の読み取りで決まりを計画に写し（`RULE`）、ほかの計画と共有する記録に始めると書けたものだけを待たせる。
+記録には、棚卸しが済ませた所（間隔ならデフォルトブランチの先頭、リリースならそのバージョン。`TO`）も残す（#7271）。
+
 終わった棚卸しの結果（直した件数・閉じた件数・人の判断待ち・本人に付けた Issue の番号）は `STOCKTAKE_LAST` に残して `--status` に出し、事象にして `--wait` に出す。
 人の判断待ち（承認の要る反映）は、人の承認へ直に出さずにレフェリーへ渡す（`referee.settle_stocktake`。#6505）。取り返しのつきにくい
 やらない（Issue を閉じる）だけは、1 件ずつ `ndf ask` の質問にしてオーナーへ出す。承認の回答とレフェリーが反映すると決めた番号は、
@@ -29,7 +33,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.core import tracker
-from ndf.domains.queue import events, history, planned_pulls, referee, stocktake_pulls, verify_plan
+from ndf.domains.queue import elapsed, events, history, planned_pulls, referee, stocktake_pulls, verify_plan
+from ndf.domains.queue.patrol_rules import finish_shared, patrol_rule
 from ndf.domains.queue.stocktake_asks import AFTER, OTHER, WONT_DO
 from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result, interval
 from ndf.domains.queue.shape import (
@@ -45,15 +50,24 @@ from ndf.domains.queue.shape import (
     stocktaking,
     tried,
 )
+from ndf.domains.queue.sub_patrols import INTERVAL, STOCKTAKE
 from ndf.domains.run import lock, upgrade
 
 if TYPE_CHECKING:
+    from ndf.domains.queue.patrol_record import Record
     from ndf.domains.queue.world import World
 
 # 起動の種類・事象の種類・項目の種類（`ndf supervisor` の --status と --wait の items の kind）
 KIND = events.STOCKTAKE
 # 待たせている棚卸しの状態（流しているものは `shape.RUNNING`）と、ほかが進める棚卸しのロックが外れるのを待つ状態（#6648）
 DUE, BUSY = "due", "busy"
+# 新しいバージョンの棚卸しを、ほかの計画と共有する記録に書いてから待たせるまでの状態
+CLAIMING = "claiming"
+# 計画のリポジトリの、メインリポジトリの設定で決まる棚卸しの決まりの項目。その設定で決めなければ None。
+# 値は動かすか（`runs`）と間隔の秒（`interval`。新しいバージョンごとなら None）
+RULE = "stocktake_rule"
+# 待たせている棚卸しの、共有の記録に残す、済ませた所のキー（共有しない棚卸しには無い）
+TO = "to"
 
 
 def due_row(since: str, why: str) -> dict[str, Any]:
@@ -67,9 +81,12 @@ def note_releases(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
     for main, seen in looked["repos"].items():
         entry = state["repos"][main]
         version = events.new_version(entry, seen)
-        if version is not None and entry.get(STOCKTAKE_RUN) is None:
+        rule = entry.get(RULE)
+        by_release = rule is None or (rule["runs"] and rule["interval"] is None)
+        if version is not None and by_release and entry.get(STOCKTAKE_RUN) is None:
             since = str(entry[events.VERSION])
-            entry[STOCKTAKE_RUN] = due_row(since, f"バージョン {version} が出た（差分の起点は前のバージョン {since}）")
+            row = due_row(since, f"バージョン {version} が出た（差分の起点は前のバージョン {since}）")
+            entry[STOCKTAKE_RUN] = row if rule is None else {**row, "state": CLAIMING, TO: version}
 
 
 def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
@@ -77,8 +94,73 @@ def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any
     now = datetime.now(timezone.utc)
     _read_ended(world, state, main, entry, now)
     _resume_busy(world, main, entry)
-    if not entry["leaving"]:
+    if entry["leaving"]:
+        return
+    entry[RULE] = _read_rule(world, state, main, entry)
+    if entry[RULE] is None:
         _schedule_by_interval(world, main, entry, now)
+        return
+    try:
+        _claim_release(world, main, entry)
+        _schedule_shared(world, main, entry, now)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で決め直す
+        print(f"{main} の棚卸しを流すかを決められない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+
+def _read_rule(world: World, state: Mapping[str, Any], main: str, entry: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """メインリポジトリの設定で決まる決まり（`RULE` の値）。読めない間は流さない。"""
+    try:
+        rule = patrol_rule(world, state, main, entry, STOCKTAKE)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"{main} の棚卸しの決まりを読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return {"runs": False, "interval": None}
+    return None if rule is None else {"runs": rule.runs, "interval": rule.frequency.get(INTERVAL)}
+
+
+def patrols(entry: Mapping[str, Any]) -> bool:
+    """棚卸しを自動で流すリポジトリか（メインリポジトリの設定が、棚卸しを選んでいないサブリポジトリだけ偽）。"""
+    rule = entry.get(RULE)  # 前のバージョンの計画は項目を持たない
+    return rule is None or bool(rule["runs"])
+
+
+def _claim_release(world: World, main: str, entry: dict[str, Any]) -> None:
+    """新しいバージョンの棚卸しを、共有の記録に始めると書けたら待たせる。ほかの計画がそのバージョンを済ませていれば外し、流している間は次の周で見直す。"""
+    run = entry.get(STOCKTAKE_RUN)
+    if run is None or run["state"] != CLAIMING:
+        return
+    seen = world.patrol_record(main, STOCKTAKE) if patrols(entry) else None
+    if not patrols(entry) or (seen is not None and seen.commit == run[TO]):
+        entry[STOCKTAKE_RUN] = None
+    elif world.begin_patrol(main, STOCKTAKE, seen):
+        entry[STOCKTAKE_RUN] = {**run, "state": DUE}
+
+
+def _shared_since(since: Optional[Mapping[str, Any]], seen: Optional[Record]) -> Optional[Mapping[str, Any]]:
+    """手元の基準 `since` と、ほかの計画と共有する前回の記録のうち、新しいほうの基準。記録がまだ済ませた所を持たなければ、起点は手元のまま。"""
+    if seen is None or (since is not None and seen.before(since["at"])):
+        return since
+    commit = seen.commit or (None if since is None else since["commit"])
+    return None if commit is None else {"at": seen.at, "commit": commit}
+
+
+def _schedule_shared(world: World, main: str, entry: dict[str, Any], now: datetime) -> None:
+    """メインリポジトリの設定の間隔が、ほかの計画の棚卸しも含めた前回から過ぎ、始めると書けたら、差分の棚卸しを待たせる。初めて見たリポジトリは今を基準にする。"""
+    seconds = entry[RULE]["interval"]
+    if not patrols(entry) or seconds is None or entry.get(STOCKTAKE_RUN) is not None or world.stocktaking(main):
+        return
+    since: Optional[Mapping[str, Any]] = entry.get(STOCKTAKE_SINCE)
+    if since is not None and elapsed.looked_lately(since, seconds):
+        return
+    seen = world.patrol_record(main, STOCKTAKE)
+    since = entry[STOCKTAKE_SINCE] = _shared_since(since, seen)
+    if since is not None and elapsed.looked_lately(since, seconds):
+        return
+    head = world.head(main)
+    if since is not None:
+        if not world.begin_patrol(main, STOCKTAKE, seen):
+            return
+        entry[STOCKTAKE_RUN] = {**due_row(str(since["commit"]), f"前の基準（{since['at']}）から、設定の間隔が過ぎた"), TO: head}
+    entry[STOCKTAKE_SINCE] = {"at": now.isoformat(timespec="seconds"), "commit": head}
 
 
 def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str, Any], now: datetime) -> None:
@@ -93,6 +175,8 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
     if busy is not None:  # ほかが棚卸しを進めていた。止まりにせず、知らせず、外れるのを待つ（#6648）
         entry[STOCKTAKE_RUN] = {**entry[STOCKTAKE_RUN], "state": BUSY, "why": busy["reason"], SAME: busy[SAME]}
         return
+    if TO in entry[STOCKTAKE_RUN]:
+        finish_shared(world, main, STOCKTAKE, None if got["error"] is not None else entry[STOCKTAKE_RUN][TO])
     # 残りが確かめる予定のある check: の行だけの Issue は、待てば確かめ直すので、「漏れた」という調べのリクエストにしない（#7188）
     awaiting = verify_plan.awaiting_checks(entry)
     got = {**got, "pending": [p for p in got["pending"] if p["action"] != OTHER or p["issue"] not in awaiting]}
@@ -143,7 +227,11 @@ def _resume_busy(world: World, main: str, entry: dict[str, Any]) -> None:
     except Exception as exc:  # noqa: BLE001 外部コマンド: git のどの失敗でも、待ったまま次の周で読み直す
         print(f"{main} のほかが進める棚卸しのロックを読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return
-    entry[STOCKTAKE_RUN] = None if run[SAME] else due_row(str(run[SINCE]), f"ほかが進めていた棚卸しが終わった（差分の起点 {run[SINCE]}）")
+    shared = {TO: run[TO]} if TO in run else {}
+    if run[SAME] and shared:
+        finish_shared(world, main, STOCKTAKE, run[TO])
+    waiting = {**due_row(str(run[SINCE]), f"ほかが進めていた棚卸しが終わった（差分の起点 {run[SINCE]}）"), **shared}
+    entry[STOCKTAKE_RUN] = None if run[SAME] else waiting
 
 
 def _schedule_by_interval(world: World, main: str, entry: dict[str, Any], now: datetime) -> None:
@@ -213,7 +301,7 @@ def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     続けて決めた回数失敗するまで次の時期に流し直す（`RETRYING`）として出し、前のバージョンで起きた失敗は出さない（#6633）。"""
     items = []
     if (run := entry.get(STOCKTAKE_RUN)) is not None:
-        shown = {RUNNING: "running", BUSY: "locked", DUE: "queued"}[run["state"]]
+        shown = {RUNNING: "running", BUSY: "locked", DUE: "queued", CLAIMING: "queued"}[run["state"]]
         items.append({"kind": KIND, "name": "diff", "repo": main, "result": shown, "reason": run["why"]})
     if (last := entry.get(STOCKTAKE_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:
         said = result_text(last, partial(issue_name, entry))

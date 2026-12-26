@@ -228,8 +228,9 @@ def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
 
 
 def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
-    """順位を付けさせる番号があり、待たせている・流している棚卸しが無ければ、今の先頭を起点に差分の棚卸しを待たせる。"""
-    if not entry.get(DISCOVER_RANKS) or entry.get(STOCKTAKE_RUN) is not None or entry["leaving"]:
+    """順位を付けさせる番号があり、待たせている・流している棚卸しが無ければ、今の先頭を起点に差分の棚卸しを待たせる。
+    メインリポジトリの設定が棚卸しを選んでいないサブリポジトリでは待たせない（#7271）。"""
+    if not entry.get(DISCOVER_RANKS) or entry.get(STOCKTAKE_RUN) is not None or entry["leaving"] or not stocktake.patrols(entry):
         return
     try:
         head = world.head(main)
