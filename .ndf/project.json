@@ -598,7 +598,8 @@
     "health": {
       "items": {
         "idle-steps": {
-          "enabled": true
+          "enabled": true,
+          "threshold": 1
         }
       }
     },
