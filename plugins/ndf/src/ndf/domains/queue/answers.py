@@ -208,7 +208,10 @@ def proof_refusal(main: Path, entry: Mapping[str, Any], target: Target) -> Optio
     row = _waiting_row(entry, target)
     if row is None or not approval_proof.demanded():
         return None
-    return approval_proof.approval_refusal(Git(main).remote_repo(), None if target == RELEASE else int(target), row["approval"].get("head"))
+    repo, head = Git(main).remote_repo(), row["approval"].get("head")
+    if target == RELEASE:
+        return approval_proof.approval_refusal(repo, None, head, approval_proof.RELEASE_NAME)
+    return approval_proof.approval_refusal(repo, int(target), head, issue_name(entry, int(target)))
 
 
 def approve_release(entry: dict[str, Any]) -> None:

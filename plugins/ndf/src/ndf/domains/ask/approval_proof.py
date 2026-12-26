@@ -22,6 +22,8 @@ RELEASE, QUESTION_KINDS = "release", ("design", "requirement", "irreversible")
 # 人だけが回答する決めること（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）の、`decide:` の行の文に含まれる語（#6518）。`CONDITION` は質問の `decide` が行の文を持つ項目
 GATE_WORDS = ("設計の承認", "要求の承認", "リリースの承認", permit.IRREVERSIBLE)
 CONDITION = "condition"
+# 承認を受けない理由の文に書く、リリースの承認の対象の名前
+RELEASE_NAME = "リリース"
 # 取り返しのつかない操作の承認を求める区分（Skill `development-workflow` の asking.md の「区分」）
 _IRREVERSIBLE_SOURCE = re.compile(r"ndf-ask:(irreversible|redline:.+)")
 
@@ -44,8 +46,9 @@ def _is_for(proof: Mapping[str, Any], repo: str, issue: Optional[int], head: Opt
     return bool(proof["repository"].lower() == repo.lower())
 
 
-def approval_refusal(repo: str, issue: Optional[int], head: Optional[str]) -> Optional[str]:
-    """本番へのマージかリリースの承認を受けない理由。受けるなら None。`issue` は版上げなら None、`head` は承認の材料の先頭（材料に無ければ None）。
+def approval_refusal(repo: str, issue: Optional[int], head: Optional[str], name: str) -> Optional[str]:
+    """本番へのマージかリリースの承認を受けない理由。受けるなら None。`issue` は版上げなら None、`head` は承認の材料の先頭（材料に無ければ None）、
+    `name` は理由の文に書く対象の名前（Issue の番号は、呼び手が管理先の書き方にする）。
 
     同じ先頭へ何度か回答していれば、最後の回答だけを数える（承認の後の却下を、前の承認で打ち消させない）。"""
     if not demanded():
@@ -54,7 +57,6 @@ def approval_refusal(repo: str, issue: Optional[int], head: Optional[str]) -> Op
     last = max(found, key=lambda p: datetime.fromisoformat(p["answered_at"]), default=None)
     if last is not None and last["answer"] == "approved":
         return None
-    name = "リリース" if issue is None else f"#{issue}"
     return f"{name} の先頭 {str(head)[:12]} を本人が承認した証拠が無いので、承認を受けない（本人がフロントで回答するのを待つ）"
 
 
