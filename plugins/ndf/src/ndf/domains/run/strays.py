@@ -1,0 +1,93 @@
+"""終わった `ndf run` の工程が残したプロセスを見つけて止め、止めた数を記録する（#7213）。
+
+工程の子の組（`children`）を止めても、子が別の組・別のセッションで起動したもの（AI の Bash のコマンド・Playwright の `webServer` と
+ブラウザーなど）は残る。どの子孫も工程の専用の一時領域（`scratch`）のパスを環境変数 `TMPDIR` などで引き継ぐので、それで見分ける。
+
+- `stop_users`: 終わった工程の一時領域を環境変数か作業ディレクトリに持つプロセスを止める（一時領域を消す前に `children` が呼ぶ）
+- `stop_forgotten`: 一時領域を消した後にも残るプロセスを、`ndf supervisor` の周で止める。記録の無い一時領域は終わった工程のものである
+
+作業ディレクトリが作業場所にあるだけのプロセスは、人が開いたシェルかもしれないので止めない。
+止めた数と Issue の番号は、記録の保存先の `stopped-processes.jsonl` へ 1 行ずつ足す。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from collections import defaultdict
+from collections.abc import Sequence
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+import psutil
+
+from ndf import process_group
+from ndf.domains.relay import signals
+from ndf.domains.run import scratch
+
+RECORD = "stopped-processes.jsonl"
+
+
+class _Seen(NamedTuple):
+    """動いているプロセス 1 つと、環境変数の一時領域のパス・作業ディレクトリ。"""
+
+    proc: psutil.Process
+    temps: list[Path]
+    cwd: Path
+
+
+def stop_users(made: scratch.Scratch) -> None:
+    """終わった工程の一時領域 `made` を環境変数か作業ディレクトリに持つプロセスを止める。"""
+    area = made.path.resolve()  # 作業ディレクトリはリンクを解いたパスで読める
+    found = [s.proc for s in _processes() if any(t.is_relative_to(made.path) for t in s.temps) or s.cwd.is_relative_to(area)]
+    _stop_noted(made.record.parent.parent, made.path.name, found)
+
+
+def stop_forgotten(folder: Path, main: Path) -> None:
+    """メインディレクトリ `main` の下で動き、環境変数の一時領域の記録が `folder` に無いプロセスを止める。
+
+    一時領域の記録は、子を起動する前に書き、子を止めた後に消す。`main` の外で動くものは、ほかのリポジトリの実行かもしれないので止めない。"""
+    root = main.resolve()
+    found: defaultdict[str, list[psutil.Process]] = defaultdict(list)
+    for seen in _processes():
+        name = _finished_area(folder, seen.temps)
+        if name is not None and seen.cwd.is_relative_to(root):
+            found[name].append(seen.proc)
+    for name, procs in found.items():
+        _stop_noted(folder, name, procs)
+
+
+def _processes() -> list[_Seen]:
+    """このプロセスのほかの、動いていて読めるプロセス。"""
+    return [seen for proc in psutil.process_iter() if proc.pid != os.getpid() and (seen := _seen_or_none(proc)) is not None]
+
+
+def _seen_or_none(proc: psutil.Process) -> Optional[_Seen]:
+    """プロセス `proc` の一時領域のパスと作業ディレクトリ。終わったか権限が無くて読めなければ None（止める相手と確かめられない）。"""
+    try:
+        environ = proc.environ()
+        return _Seen(proc, [Path(environ[name]) for name in scratch.NAMES if name in environ], Path(proc.cwd()))
+    except (psutil.Error, OSError):  # noqa: NDF401 外部コマンド: 終わった・権限の無いプロセスは止めない
+        return None
+
+
+def _finished_area(folder: Path, temps: Sequence[Path]) -> Optional[str]:
+    """環境変数のパス `temps` が指す、終わった工程の一時領域の名前。一時領域を指さないか、どれかの記録が `folder` に残れば None。
+
+    工程の中で動かした `ndf run`（NDF のテストなど）の一時領域は外の工程の一時領域の中にあるので、パスの途中の名前もすべて見る。
+    このプロセス自身がその工程の中で動いていれば、その一時領域は終わっていない。"""
+    own = Path(tempfile.gettempdir()).parts
+    names = [part for path in temps for part in path.parts if scratch.NAME_RE.match(part) and part not in own]
+    return None if not names or any(scratch.has_record(folder, name) for name in names) else names[0]
+
+
+def _stop_noted(folder: Path, name: str, procs: list[psutil.Process]) -> None:
+    """名前 `name` の一時領域を使う `procs` を止め、数と Issue の番号を記録の保存先 `folder` に残す。無ければ何もしない。"""
+    match = scratch.NAME_RE.match(name)
+    if not procs or match is None:
+        return
+    number = int(match[1])
+    process_group.stop_processes(procs)
+    signals.append_jsonl(folder / RECORD, {"issue": number, "scratch": name, "stopped": len(procs)})
+    print(f"#{number} の終わった工程が残したプロセスを {len(procs)} 個止めた", file=sys.stderr, flush=True)

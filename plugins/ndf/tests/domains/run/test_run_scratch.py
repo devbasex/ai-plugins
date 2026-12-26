@@ -150,18 +150,14 @@ def test_SIGKILL_で落ちた本体の一時領域は次の起動で消える(
     assert not process_group.group_alive(child) and not area.exists() and _areas(folder) == []
 
 
-def test_SIGKILL_で落ちた本体の一時領域は子が終わった後の_queue_の周で消える(
+def test_SIGKILL_で落ちた本体の子と一時領域は_supervisor_の周で消える(
     dead_run: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder, area, child = dead_run
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda main: folder)
     world.sweep_scratch("/repo")
-    assert area.exists()  # 残った子がまだ使っている
-    process_group.signal_group(child, signal.SIGKILL)
-    _wait_for(lambda: not process_group.group_alive(child))
-    world.sweep_scratch("/repo")
-    assert not area.exists() and _areas(folder) == []
+    assert not process_group.group_alive(child) and not area.exists() and _areas(folder) == []
 
 
 def test_動いているほかの_Issue_と別のホストの一時領域は消さない(tmp_path: Path) -> None:

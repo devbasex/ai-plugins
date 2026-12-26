@@ -12,9 +12,10 @@
 - 外から止める求め（`ndf run --stop`。`halt`）のある Issue の子は、起動した直後にその場で止める（#5874）
 - 工程を行うあいだだけ専用の一時領域（`scratch`）を持ち、子へ渡す値を `scratch_env` で返す。子が作るコンテナに Issue のラベルを付ける
   docker の差し込み（`worktree.docker_shim`）も一時領域に置く。工程が終われば消し、落ちた本体が残した分は
-  `sweep_scratch` が、オーナーも子も動いていないことを確かめて消す（#5970）
+  `sweep_scratch` が、オーナーが動いていないことを確かめて消す（#5970）
+- 一時領域を消す前に、それを環境変数か作業ディレクトリに持つプロセスを、別の組・別のセッションで起動したものも止める（`strays`。#7213）
 
-止めるのは、このプロセスが起動した組と、渡された Issue の記録の組だけで、同じマシンで別に流している `ndf run` の子は止めない。
+止めるのは、このプロセスが起動した組と、渡された Issue の記録の組と、終わった工程の一時領域を使うプロセスだけで、同じマシンで別に流している `ndf run` の子は止めない。
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import process_group, process_start
 from ndf.core.json_files import write_json
-from ndf.domains.run import halt, lock, scratch
+from ndf.domains.run import halt, lock, scratch, strays
 from ndf.domains.worktree import docker_shim
 
 FOLDER = "children"
@@ -71,13 +72,22 @@ def issue_folder(folder: Path, number: int) -> Path:
 
 @contextmanager
 def owned_by_issue(folder: Path, number: int) -> Iterator[None]:
-    """この中で起動した子を、記録の保存先 `folder` の Issue `number` の子として記録し、専用の一時領域を渡す。抜けるときに一時領域を消す。"""
+    """この中で起動した子を、記録の保存先 `folder` の Issue `number` の子として記録し、専用の一時領域を渡す。
+    抜けるときに、一時領域を使うプロセスを止めてから一時領域を消す。"""
     made = scratch.create_scratch(folder, number)
     token = _owner.set(_Owner(folder, number, made))
     try:
         yield
     finally:
         _owner.reset(token)
+        _end_scratch(made)
+
+
+def _end_scratch(made: scratch.Scratch) -> None:
+    """工程が終わった一時領域を使うプロセスを止め、一時領域を消す。止められなくても消す。"""
+    try:
+        strays.stop_users(made)
+    finally:
         scratch.close_scratch(made)
 
 
@@ -97,15 +107,13 @@ def scratch_env() -> dict[str, str]:
 
 
 def sweep_scratch(folder: Path) -> list[Path]:
-    """落ちた本体が残した一時領域を消し、消せなかったパスを返す。その Issue の子がまだ動いていれば、使っているので残す。"""
-    unused = [made for made in scratch.abandoned(folder) if not _children_running(folder, made.number)]
-    return [made.path for made in unused if not scratch.remove_scratch(made)]
-
-
-def _children_running(folder: Path, number: int) -> bool:
-    """Issue `number` の記録に、動いている子の組があるか。"""
-    records = [_child_record(p) for p in issue_folder(folder, number).glob(f"*{SUFFIX}")]
-    return any(r is not None and r["host"] == socket.gethostname() and _recorded_group_alive(r) for r in records)
+    """落ちた本体が残した一時領域を、それを使うプロセスを止めてから消し、消せなかったパスを返す。"""
+    left = []
+    for made in scratch.abandoned(folder):
+        strays.stop_users(made)
+        if not scratch.remove_scratch(made):
+            left.append(made.path)
+    return left
 
 
 def _recorded_group_alive(record: dict[str, Any]) -> bool:
@@ -216,7 +224,8 @@ def _on_signal(on_signal: Callable[[int], None], signum: int, _frame: Any) -> No
         on_signal(signum)
     finally:  # 理由を残せなくても、子を止めて終わる
         stop_live()
-        scratch.close_live()
+        for made in scratch.live_scratches():
+            _end_scratch(made)
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)
 

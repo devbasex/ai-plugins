@@ -131,15 +131,29 @@ def stop_process_tree(pid: int, grace: float) -> list[int]:
         return []
     leaders = [p.pid for p in tree[1:] if _leads_group(p.pid)]
     signal_process(pid, signal.SIGTERM)
-    left = _wait_processes(tree, grace)
-    if left:
-        log.warning("猶予の間に終わらないプロセスへ SIGKILL を送る", extra={"pids": [p.pid for p in left], "grace_seconds": grace})
-    for proc in left:
-        signal_process(proc.pid, signal.SIGKILL)
+    left = _kill_unfinished(tree, grace)
     for leader in leaders:
         signal_group(leader, signal.SIGKILL)
     _wait_processes(left, grace)
     return [p.pid for p in tree]
+
+
+def stop_processes(procs: list[psutil.Process]) -> None:
+    """自分の子でないプロセス `procs` を、組を見ずに 1 つずつ、SIGTERM から猶予の後の SIGKILL までの手順で止める（#7213）。"""
+    grace, _ = _grace(STOP_TREE)
+    for proc in procs:
+        signal_process(proc.pid, signal.SIGTERM)
+    _wait_processes(_kill_unfinished(procs, grace), grace)
+
+
+def _kill_unfinished(procs: list[psutil.Process], grace: float) -> list[psutil.Process]:
+    """`procs` のうち猶予 `grace` の秒の間に終わらないものへ SIGKILL を送り、送ったものを返す。"""
+    left = _wait_processes(procs, grace)
+    if left:
+        log.warning("猶予の間に終わらないプロセスへ SIGKILL を送る", extra={"pids": [p.pid for p in left], "grace_seconds": grace})
+    for proc in left:
+        signal_process(proc.pid, signal.SIGKILL)
+    return left
 
 
 def _wait_processes(procs: list[psutil.Process], grace: float) -> list[psutil.Process]:
