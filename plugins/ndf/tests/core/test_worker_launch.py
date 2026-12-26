@@ -140,14 +140,6 @@ def test_read_only_partner_arguments_are_unchanged(tmp_path: Path, monkeypatch, 
     assert list(argv) == [a.replace("{wt}", str(tmp_path)) for a in expected]
 
 
-def test_read_only_claude_partner_is_a_minimal_launch_with_read_tools(tmp_path: Path) -> None:
-    """claude の読むだけの担当は最小構成（利用者の設定と MCP を読まない）で、読む Tool だけを許す。"""
-    argv = participants.read_only_launch("sys", tmp_path, "読む", tmp_path / "s", 30.0).argv
-    assert list(argv[1:8]) == ["-p", "--output-format", "json", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]
-    assert argv[argv.index("--tools") + 1] == participants.READ_TOOLS == argv[argv.index("--allowed-tools") + 1]
-    assert argv[-1] == "読む"
-
-
 # 退行を縛る（#2944 の Task 1）: 値を選ぶ処理を入れる前の、worker と cross-refactoring の起動の引数
 
 

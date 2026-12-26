@@ -11,9 +11,8 @@
 - 始める前に担当すべての学習の設定のバックアップを確かめる（`unready`）。無いか期限切れならその場で確かめ、
   それでも起動できない担当があれば、提案やレビューを流す前に止める（#3907）
 - cross-review の席（`review_seats`）: 名指しが無く、`allowed` の中の相手役が `SEAT_COUNT` に満たなければ、足りない席を
-  claude の読むだけの起動（席の名前 `claude`・`claude-2`…）で埋める。席の名前からランタイムを引くのは `runtime_of` だけ（#3955）
-- claude の読むだけの起動（`read_only_launch`）と、その出力から本文を取り出す処理（`answer_text`）は cross-refactoring と
-  cross-review の席の claude が共有する（#3955）
+  claude の読むだけの起動（席の名前 `claude`・`claude-2`…）で埋める。claude の席かは `is_claude_seat` が見分ける（#3955）
+- 担当の出力から本文を取り出す処理（`answer_text`）は cross-refactoring と cross-review の席が共有する（#3955）
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Collection, Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -112,11 +110,6 @@ def is_claude_seat(seat: str) -> bool:
     return seat == FIXER or (head == FIXER and num.isdigit())
 
 
-def runtime_of(seat: str) -> str:
-    """席の名前のランタイム（`claude-<数>` は claude、ほかはそのまま）。"""
-    return FIXER if is_claude_seat(seat) else seat
-
-
 def free_seat(taken: Collection[str]) -> str:
     """`claude`・`claude-2`・`claude-3`… のうち `taken` に無い最初の席の名前。"""
     n = 1
@@ -205,65 +198,12 @@ def _review_args(agent: str, row: dict[str, Any], worktree: Path) -> tuple[str, 
     return tuple(out)
 
 
-def _review_limit(timeout: Optional[float]) -> float:
-    """監視の上限。`timeout` を省けば相手役の監視の上限（`REVIEW_TIMEOUT`）。"""
-    return timeout if timeout is not None else limits.seconds(REVIEW_TIMEOUT)
-
-
 def review_launch(agent: str, worktree: Path, prompt: str, stem: Path, timeout: Optional[float] = None) -> agents.Launch:
     """相手役 `agent` の読むだけの 1 回の起動。出力は `stem` の名前のファイルへ書く。"""
     row = facts.row(RUNTIMES, agent)
     args = _review_args(agent, row, worktree)
     limit = timeout if timeout is not None else limits.seconds(REVIEW_TIMEOUT)
     return agents.Launch(agent, (agents.executable(agent), *args, prompt), worktree, agents.AgentPaths.at(stem), limit)
-
-
-def _reading_call(system: str, readable: Sequence[Path]) -> claude.ClaudeCall:
-    """`READ_TOOLS` だけを許した、会話を残さない最小構成の呼び出し。"""
-    return claude.ClaudeCall(system=system, permission=claude.Permission.TOOLS, tools=READ_TOOLS, readable=tuple(readable))
-
-
-def _launch_call(call: claude.ClaudeCall, workdir: Path, prompt: str, stem: Path, timeout: Optional[float]) -> agents.Launch:
-    return agents.Launch(FIXER, (*claude.claude_args(call), prompt), workdir, agents.AgentPaths.at(stem), _review_limit(timeout))
-
-
-def read_only_launch(
-    system: str, workdir: Path, prompt: str, stem: Path, timeout: Optional[float] = None, readable: Sequence[Path] = ()
-) -> agents.Launch:
-    """`READ_TOOLS` だけを許した、会話を残さない最小構成の `claude -p` の 1 回の起動（修正担当とは別のプロセスと会話）。
-    `readable` を渡すと、読める場所を `workdir` とそれらだけに限る（#3955）。`timeout` を省けば相手役の監視の上限。"""
-    return _launch_call(_reading_call(system, readable), workdir, prompt, stem, timeout)
-
-
-class ClaudeReader(NamedTuple):
-    """claude の席の読むだけの起動だけが使う値（`read_only_launch` の `system`・`readable`）。"""
-
-    system: str
-    readable: Sequence[Path] = ()
-
-
-def reading_launch(
-    seat: str, reader: ClaudeReader, workdir: Path, prompt: str, stem: Path, timeout: Optional[float] = None
-) -> agents.Launch:
-    """席 `seat` の読むだけの 1 回の起動。claude の席は `read_only_launch`（`reader` を使う）、ほかは `review_launch`。"""
-    if runtime_of(seat) != FIXER:
-        return review_launch(seat, workdir, prompt, stem, timeout)
-    return read_only_launch(reader.system, workdir, prompt, stem, timeout, readable=reader.readable)
-
-
-def with_choice(spec: agents.Launch, choice: Optional[Any]) -> agents.Launch:
-    """相手役か修正担当の起動 `spec` に、選んだ値（`claude_choice.pick_values` の Choice）の引数と環境を、最後の引数（質問）の前に足す。
-
-    ランタイムの表に `usage_args` があれば（codex）、使用量を出力から取る引数も足し、回答を `agents.codex_answer_path` へ書かせる。
-    `choice` が None の起動（cross-refactoring・値を選ばない起動）は変えない。
-    """
-    if choice is None:
-        return spec
-    row = facts.row(RUNTIMES, spec.agent)
-    usage = row["usage_args"] if "usage_args" in row else []
-    answer = str(agents.codex_answer_path(spec.paths.out))
-    added = (*choice.cli_args(), *(a.replace("{answer}", answer) for a in usage))
-    return agents.adding_env(replace(spec, argv=(*spec.argv[:-1], *added, spec.argv[-1])), choice.env_changes())
 
 
 class ClaudeAnswer(NamedTuple):
@@ -348,8 +288,3 @@ def listed_of(text: str, key: str) -> Optional[list[dict[str, Any]]]:
             return found
         at = text.rfind("{", 0, at)
     return None
-
-
-def findings_of(text: str) -> Optional[list[dict[str, Any]]]:
-    """相手役の出力の最後の `{"findings": [...]}` の指摘。見つからなければ None（空の指摘と分ける）。"""
-    return listed_of(text, "findings")

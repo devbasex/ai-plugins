@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Callable, Collection, Mapping, Sequence
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
@@ -147,7 +148,37 @@ def _already_blocked(exc: github.GitHubError) -> bool:
     return exc.status == 422 and any(ALREADY_TAKEN in reason for reason in (*exc.reasons, str(exc)))
 
 
-class GitHubIssues:
+class ReusedFiling(ABC):
+    """同じ題の Issue があれば作らずに使う起票（`file`）。どの管理先でも同じ手順で、候補の読み方・使えるかの追加の確かめ・作り方だけが違う。"""
+
+    @abstractmethod
+    def _updated_since(self, after: str) -> Iterable[dict[str, Any]]:
+        """`after`（ISO 8601）より後に更新された、開いているものも閉じたものも含む Issue（REST の行の形）。"""
+
+    @abstractmethod
+    def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]: ...
+
+    def _usable(self, row: Mapping[str, Any]) -> bool:
+        """同じ題の Issue `row` を、新しく作る代わりに使ってよいか。"""
+        return True
+
+    def file(
+        self,
+        title: str,
+        text: str,
+        after: str,
+        reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
+        labels: Sequence[str] = (),
+    ) -> str:
+        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。
+        `labels` は作るときに付ける。"""
+        for found in self._updated_since(after):
+            if found.get("title") == title and reusable(found) and self._usable(found):
+                return str(found["html_url"])
+        return str(self.create(title, text, labels)["html_url"])
+
+
+class GitHubIssues(ReusedFiling):
     """GitHub Issues を Issue の管理先にするリポジトリの Issue の操作。`connect` はコードと同じリポジトリの GitHub を作る
     （参照の文だけを作るときは token を読まないよう、初めて読み書きするときに呼ぶ）。`repo`（`<所有者>/<リポジトリ>`）を省けば、作った GitHub から読む。"""
 
@@ -232,20 +263,8 @@ class GitHubIssues:
 
     # --- 書き込み ---
 
-    def file(
-        self,
-        title: str,
-        text: str,
-        after: str,
-        reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
-        labels: Sequence[str] = (),
-    ) -> str:
-        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。
-        `labels` は作るときに付ける。"""
-        for found in self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": after}):
-            if found.get("title") == title and reusable(found):
-                return str(found["html_url"])
-        return str(self.create(title, text, labels)["html_url"])
+    def _updated_since(self, after: str) -> Iterable[dict[str, Any]]:
+        return self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": after})
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
         """Issue を作り、REST の行を返す。`labels` があれば作るときに付ける。担当者は本人（#7114）。"""

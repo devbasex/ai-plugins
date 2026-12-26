@@ -350,39 +350,41 @@ def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error(f"{SOURCE_OPTION} は --ask と一緒に渡す")
 
 
+def _check_companions(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """ほかの引数と一緒でなければ意味の無い引数を、単独で渡していたら断る。"""
+    for option, given, beside, wanted in (
+        ("--within", args.within is not None, (args.pause, args.stop), "--pause か --stop"),
+        ("--after", args.after is not None, (args.wait,), "--wait"),
+        ("--days", args.days is not None, (args.report,), "--report"),
+        ("--skip", args.skip is not None, (args.take_ready,), take_ready.OPTION),
+        (
+            charge.OPTION,
+            args.all_assignees,
+            (args.pulls, args.settle_pulls is not None),
+            f"{stocktake_pulls.LIST_OPTION} か {stocktake_pulls.SETTLE_OPTION}",
+        ),
+        ("--repo", args.repo, (args.export is not None,), "--export"),
+    ):
+        if given and not any(beside):
+            parser.error(f"{option} は {wanted} と一緒に渡す")
+
+
+def _doing_other(args: argparse.Namespace) -> bool:
+    """リポジトリを計画へ加えるのではない操作を頼んでいるか。"""
+    valued = (args.ask, args.order, args.approve, args.reject, args.settle_pulls, args.export, args.import_file)
+    flags = (args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls)
+    return any(flags) or any(v is not None for v in (*valued, operation_commands.named_number(args)))
+
+
 def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """一緒に渡せない引数を断る。"""
     _check_answer_args(parser, args)
-    if args.within is not None and not (args.pause or args.stop):
-        parser.error("--within は --pause か --stop と一緒に渡す")
-    if args.after is not None and not args.wait:
-        parser.error("--after は --wait と一緒に渡す")
-    if args.days is not None and not args.report:
-        parser.error("--days は --report と一緒に渡す")
-    if args.skip is not None and not args.take_ready:
-        parser.error(f"--skip は {take_ready.OPTION} と一緒に渡す")
-    if args.all_assignees and not args.pulls and args.settle_pulls is None:
-        parser.error(f"{charge.OPTION} は {stocktake_pulls.LIST_OPTION} か {stocktake_pulls.SETTLE_OPTION} と一緒に渡す")
-    if args.repo and args.export is None:
-        parser.error("--repo は --export と一緒に渡す")
+    _check_companions(parser, args)
     for option, value in (("--priority", args.priority), ("--concurrency", args.concurrency), ("--days", args.days)):
         if value is not None and value < 1:
             parser.error(f"{option} は 1 以上の整数を渡す")
     adding = args.concurrency is not None or args.priority is not None or "scope" in args
-    others = (
-        args.ask,
-        args.order,
-        args.approve,
-        args.reject,
-        args.settle_pulls,
-        args.export,
-        args.import_file,
-        operation_commands.named_number(args),
-    )
-    if adding and (
-        any(o is not None for o in others)
-        or any((args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls))
-    ):
+    if adding and _doing_other(args):
         parser.error("--concurrency・--priority・--scope はリポジトリを計画へ加えるとき（--resume・--detach を含む）に渡す")
 
 

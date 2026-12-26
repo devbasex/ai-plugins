@@ -51,7 +51,6 @@ import logging
 import os
 import sqlite3
 import time
-from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -61,7 +60,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, TypeVar
 
 from ndf.adapters import run_log
-from ndf.contracts import causes, limits
+from ndf.contracts import limits
 from ndf.core import durable_locks as locks
 from ndf.core import durable_retry as retry_parts
 from ndf.core import store_relocate, places
@@ -254,18 +253,17 @@ def _serializer_class(base: type) -> type:
 
 
 class _Deferred:
-    """DBOS を読む前に付けた `workflow`・`step`（`retry` はリトライする止まりの種類）。`_load` が DBOS のデコレータを当て、呼ぶとそれへ渡す。"""
+    """DBOS を読む前に付けた `workflow`・`step`。`_load` が DBOS のデコレータを当て、呼ぶとそれへ渡す。"""
 
-    def __init__(self, fn: Callable[..., Any], kind: str, retry: str | None = None) -> None:
+    def __init__(self, fn: Callable[..., Any], kind: str) -> None:
         functools.update_wrapper(self, fn)
         self.fn = fn
         self.kind = kind
-        self.retry = retry
         self.real: Callable[..., Any] | None = None
 
     def bind(self) -> None:
         if self.real is None:
-            self.real = _apply(self.fn, self.kind, self.retry)
+            self.real = _apply(self.fn, self.kind)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         _load()
@@ -274,11 +272,6 @@ class _Deferred:
 
 
 _deferred: list[_Deferred] = []
-# リトライの値として再試行の方針から読む項目（回数・最初の間隔・倍率。頭打ちの秒は DBOS が持たないので読まない）
-RETRY_KEYS = ("attempts", "interval", "factor")
-# 耐久ステップの名前（装飾した時点で登録する）と、リトライする止まりの種類ごとのステップの名前
-_steps: set[str] = set()
-_retrying: defaultdict[str, set[str]] = defaultdict(set)
 # `_load` が結ぶ名前。モジュールの属性として読まれたときも `__getattr__` が `_load` を呼んでから返す
 _LAZY_NAMES = frozenset({"DBOS", "DBOSClient", "SetEnqueueOptions", "SetWorkflowID", "_dbos_runtime", "DBOS_SCHEMA"})
 _loaded = False
@@ -324,34 +317,15 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _retry_values(kind: str) -> dict[str, float]:
-    """止まりの種類 `kind` の再試行の方針（停止理由の表の `retry`）から `RETRY_KEYS` を読む。無ければ `ContractError`。"""
-    name = causes.row(kind).retry
-    if not name:
-        raise limits.LimitsError(f"止まりの種類 {kind} は再試行の方針を持たない")
-    return {key: limits.value(name, key) for key in RETRY_KEYS}
+def _apply(fn: Callable[..., R], kind: str) -> Callable[..., R]:
+    """DBOS のデコレータを当てる唯一の関数。"""
+    return getattr(DBOS, kind)()(fn)  # type: ignore[no-any-return]
 
 
-def _apply(fn: Callable[..., R], kind: str, retry: str | None) -> Callable[..., R]:
-    """DBOS のデコレータを当てる唯一の関数。`retry` があれば、その種類の例外だけをリトライする（値は当てる時点で読む）。"""
-    if retry is None:
-        return getattr(DBOS, kind)()(fn)  # type: ignore[no-any-return]
-    values = _retry_values(retry)
-    return DBOS.step(  # type: ignore[no-any-return]
-        retries_allowed=True,
-        max_attempts=int(values["attempts"]),
-        interval_seconds=values["interval"],
-        backoff_rate=values["factor"],
-        should_retry=lambda exc: getattr(exc, "kind", None) == retry,
-    )(fn)
-
-
-def _decorate(fn: Callable[..., R], kind: str, retry: str | None = None) -> Callable[..., R]:
-    if kind == "step":
-        _steps.add(fn.__qualname__)
+def _decorate(fn: Callable[..., R], kind: str) -> Callable[..., R]:
     if _loaded:
-        return _apply(fn, kind, retry)
-    item = _Deferred(fn, kind, retry)
+        return _apply(fn, kind)
+    item = _Deferred(fn, kind)
     _deferred.append(item)
     return item
 
@@ -370,30 +344,6 @@ def workflow(fn: Callable[..., R]) -> Callable[..., R]:
 def step(fn: Callable[..., R]) -> Callable[..., R]:
     """関数を耐久ステップにする。済んだ呼び出しは回復のときに流し直さず、記録した結果を返す。"""
     return _decorate(fn, "step")
-
-
-def retrying_step(kind: str) -> Callable[[Callable[..., R]], Callable[..., R]]:
-    """止まりの種類 `kind`（例外の属性 `kind`）の例外だけをリトライする耐久ステップにするデコレータを返す。
-
-    回数・間隔・倍率は `kind` の再試行の方針から読む。ほかの例外（属性 `kind` を持たないものを含む）は 1 回で投げ、
-    上限を超えれば DBOS が `DBOSMaxStepRetriesExceeded` を記録する。DBOS をロードする前に付けても後に付けても同じリトライが付く。
-    """
-
-    def decorate(fn: Callable[..., R]) -> Callable[..., R]:
-        _retrying[kind].add(fn.__qualname__)
-        return _decorate(fn, "step", kind)
-
-    return decorate
-
-
-def retrying_names(kind: str) -> frozenset[str]:
-    """`retrying_step(kind)` を付けたステップの名前（DBOS の `function_name`、関数の `__qualname__`）。"""
-    return frozenset(_retrying[kind])
-
-
-def step_names() -> frozenset[str]:
-    """`step` か `retrying_step` を付けたステップの名前。"""
-    return frozenset(_steps)
 
 
 def start(fn: Callable[..., R], workflow_id: str, *args: Any) -> R:
@@ -666,13 +616,6 @@ def _report_retired(root: Path, moved: Path) -> int:
     pending_count = len(_pending_in(moved))
     log.warning("旧い保存先を退避した", extra={"from": str(root), "to": str(moved), "pending": pending_count})
     return pending_count
-
-
-def release_store(root: Path) -> None:
-    """`prepare_store` が持った保存先の共有のロックを放す（テストと、保存先を使い終えたプロセスが呼ぶ）。"""
-    handle = _held_stores.pop(root, None)
-    if handle is not None:
-        handle.close()
 
 
 # --- キーごとのファイルの検査と退避（docs/ndf/detail/relay.md の「決めたことと理由」） -----------------------------------------
@@ -982,12 +925,3 @@ def session(
             _relocation = None
         if sqlite:
             retire(root, run_key)
-
-
-def cancel_before_launch(database_url: str, workflow_id: str) -> None:
-    """DBOS を起動せずに耐久ワークフローとその子を取り消す。
-
-    `launch` の前に呼ぶ。起動した後に取り消しても、回復で流れ始めた耐久ステップは止まらない。
-    """
-    with records_reader(database_url) as client:
-        client.cancel_workflow(workflow_id, cancel_children=True)

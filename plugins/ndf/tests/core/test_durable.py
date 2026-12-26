@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from contextlib import contextmanager
 
@@ -11,6 +12,8 @@ import pytest
 
 from ndf.core import durable
 from ndf.core.durable_locks import StoreBusy, StoreStopped
+
+from ._durable_helpers import release_store
 
 performed: list[int] = []
 
@@ -39,7 +42,7 @@ def launched(tmp_path):
     performed.clear()
     with durable.session(root, "test-key"):
         yield root
-    durable.release_store(root)
+    release_store(root)
 
 
 def test_run_name_is_a_valid_dbos_app_name_and_stable():
@@ -71,7 +74,7 @@ def test_launch_names_executor_and_application_after_the_key(tmp_path):
     root = tmp_path / "state"
     with durable.session(root, "named-key"):
         durable.start(flow, "wf-named", [])
-    durable.release_store(root)
+    release_store(root)
 
     name = durable.run_name("named-key")
     retired = root / "dbos" / "retired" / f"{name}.sqlite"
@@ -83,7 +86,7 @@ def test_session_records_the_revision_in_the_app_version(tmp_path):
     root = tmp_path / "state"
     with durable.session(root, "revised-key", revision=2):
         durable.start(flow, "wf-revised", [])
-    durable.release_store(root)
+    release_store(root)
 
     retired = root / "dbos" / "retired" / f"{durable.run_name('revised-key')}.sqlite"
     (record,) = durable.workflows(f"sqlite:///{retired}")
@@ -116,7 +119,7 @@ def test_session_calls_before_after_the_lock_and_before_dbos_starts(tmp_path, or
     root = tmp_path / "state"
     with durable.session(root, "k", before=lambda: ordered.append("before")):
         ordered.append("body")
-    durable.release_store(root)
+    release_store(root)
     assert ordered == ["lock", "before", "sweep", "launch", "body", "shutdown", "retire", "unlock"]
 
 
@@ -129,7 +132,7 @@ def test_session_does_not_start_dbos_when_before_fails(tmp_path, ordered):
     with pytest.raises(RuntimeError, match="書けない"):
         with durable.session(root, "k", before=fail):
             ordered.append("body")
-    durable.release_store(root)
+    release_store(root)
     assert ordered == ["lock", "unlock"]
 
 
@@ -159,13 +162,29 @@ def _count(name: str) -> None:
         raise raising.get(name, _busy)()
 
 
+# リトライの上限（1 回目を含む）
+ATTEMPTS = 3
+
+
+def retried_when_busy(fn: Callable[[], str]) -> Callable[[], str]:
+    """`StoreBusy` だけを DBOS がリトライするステップ。リトライの記録（前のバージョンの記録にもある）の読みと伏せ字を確かめるために作る。
+    DBOS は遅れてロードするので、初めて呼んだときに当てる。"""
+
+    @functools.cache
+    def applied() -> Callable[[], str]:
+        busy = dict(should_retry=lambda exc: isinstance(exc, StoreBusy))
+        return durable.DBOS.step(retries_allowed=True, max_attempts=ATTEMPTS, interval_seconds=0, backoff_rate=2, **busy)(fn)
+
+    return functools.wraps(fn)(lambda: applied()())
+
+
 @durable.step
 def plain_before() -> str:
     _count("plain_before")
     return "before"
 
 
-@durable.retrying_step("store_busy")
+@retried_when_busy
 def busy_once() -> str:
     _count("busy_once")
     return "busy_once"
@@ -236,7 +255,7 @@ def fork_now(counted, monkeypatch):
     return counted
 
 
-def test_retrying_step_retries_its_kind_and_the_run_succeeds(counted):
+def test_a_retried_step_and_the_run_succeeds(counted):
     fail_until["busy_once"] = 1
     assert durable.start(busy_flow, "wf-busy-once") == ["before", "busy_once"]
     assert durable.status("wf-busy-once") == "SUCCESS"
@@ -247,7 +266,7 @@ def test_retrying_step_retries_its_kind_and_the_run_succeeds(counted):
 @pytest.mark.parametrize(
     "make", [lambda: StoreUnreachable("つながらない"), lambda: ValueError("種類を持たない")], ids=["other-kind", "no-kind"]
 )
-def test_retrying_step_does_not_retry_other_exceptions(counted, make):
+def test_failure_of_a_step_that_was_not_retried(counted, make):
     fail_until["busy_once"] = 1
     raising["busy_once"] = make
     with pytest.raises(type(make())):
@@ -261,11 +280,10 @@ def test_retrying_step_does_not_retry_other_exceptions(counted, make):
 
 
 def test_failure_reads_the_exceeded_step_and_fork_reruns_only_it(fork_now):
-    attempts = int(durable._retry_values("store_busy")["attempts"])
-    fail_until["busy_once"] = attempts
+    fail_until["busy_once"] = ATTEMPTS
     with pytest.raises(Exception):
         durable.start(busy_flow, "wf-exceeded")
-    assert calls == {"plain_before": 1, "busy_once": attempts}
+    assert calls == {"plain_before": 1, "busy_once": ATTEMPTS}
     assert durable.status("wf-exceeded") == "ERROR"
 
     found = durable.failure("wf-exceeded")
@@ -276,7 +294,7 @@ def test_failure_reads_the_exceeded_step_and_fork_reruns_only_it(fork_now):
 
     # 混雑が解けた後、失敗したステップから流し直す。前のステップは流れず（I3）、元の記録は ERROR のまま（I1）
     assert durable.fork("wf-exceeded", found.function_id, "wf-exceeded-2") == ["before", "busy_once"]
-    assert calls == {"plain_before": 1, "busy_once": attempts + 1}
+    assert calls == {"plain_before": 1, "busy_once": ATTEMPTS + 1}
     assert durable.status("wf-exceeded") == "ERROR"
     assert durable.status("wf-exceeded-2") == "SUCCESS"
 
@@ -293,8 +311,7 @@ def test_fork_from_the_first_step_reruns_everything(fork_now):
 
 def test_exceeded_retry_history_keeps_only_type_and_kind(counted):
     body = "利用者の回答の本文 user@example.com"
-    attempts = int(durable._retry_values("store_busy")["attempts"])
-    fail_until["busy_once"] = attempts
+    fail_until["busy_once"] = ATTEMPTS
     raising["busy_once"] = lambda: _busy(f"書き込みが待った {calls['busy_once']} 回目 {body}")
     with pytest.raises(Exception):
         durable.start(busy_flow, "wf-history")
@@ -304,7 +321,7 @@ def test_exceeded_retry_history_keeps_only_type_and_kind(counted):
         assert type(recorded).__name__ == "DBOSMaxStepRetriesExceeded"
         assert [(type(e), e.type_name, e.kind) for e in recorded.errors] == [
             (durable.retry_parts.RetriedError, "StoreBusy", "store_busy")
-        ] * attempts
+        ] * ATTEMPTS
         assert body not in repr(recorded.errors) and "回目" not in repr(recorded.errors)
     found = durable.failure("wf-history")
     assert found is not None and (found.error_type, found.kind, found.retried) == ("StoreBusy", "store_busy", True)
@@ -356,8 +373,7 @@ def wraps_in_exception() -> None:
 )
 def test_nested_exceeded_retry_history_keeps_only_type_and_kind(counted, flow, nested):
     body = "利用者の回答の本文 user@example.com"
-    attempts = int(durable._retry_values("store_busy")["attempts"])
-    fail_until["busy_once"] = attempts
+    fail_until["busy_once"] = ATTEMPTS
     raising["busy_once"] = lambda: _busy(f"書き込みが待った {body}")
     wid = f"wf-nested-{flow.__name__}"
     try:
@@ -369,7 +385,7 @@ def test_nested_exceeded_retry_history_keeps_only_type_and_kind(counted, flow, n
         assert type(recorded).__name__ == "DBOSMaxStepRetriesExceeded"
         assert [(type(e), e.type_name, e.kind) for e in recorded.errors] == [
             (durable.retry_parts.RetriedError, "StoreBusy", "store_busy")
-        ] * attempts
+        ] * ATTEMPTS
         assert body not in repr(recorded.errors)
 
 
@@ -449,65 +465,6 @@ def test_last_offset_finds_the_last_row(rows):
 
     assert durable.retry_parts.last_offset(has) == rows - 1
     assert len(asked) <= 2 * rows.bit_length() + 2
-
-
-def test_retrying_names_lists_only_retrying_steps():
-    assert "busy_once" in durable.retrying_names("store_busy")
-    assert "plain_before" not in durable.retrying_names("store_busy")
-    assert {"busy_once", "plain_before"} <= durable.step_names()
-
-
-def test_retry_values_come_from_the_store_busy_limits():
-    real = durable._retry_values.__wrapped__  # conftest が間隔を 0 秒へ差し替えた元
-    assert real("store_busy") == {"attempts": 3, "interval": 30, "factor": 2}
-    assert durable._retry_values("store_busy") == {"attempts": 3, "interval": 0, "factor": 2}
-
-
-def test_apply_passes_the_retry_values_to_dbos(monkeypatch):
-    durable._load()
-    seen: dict = {}
-
-    def fake_step(**kwargs):
-        seen.update(kwargs)
-        return lambda fn: fn
-
-    monkeypatch.setattr(durable.DBOS, "step", fake_step)
-    monkeypatch.setattr(durable, "_retry_values", lambda kind: {"attempts": 5, "interval": 7, "factor": 3})
-
-    def late() -> None: ...
-
-    durable.retrying_step("store_busy")(late)
-    assert {k: seen[k] for k in ("retries_allowed", "max_attempts", "interval_seconds", "backoff_rate")} == {
-        "retries_allowed": True,
-        "max_attempts": 5,
-        "interval_seconds": 7,
-        "backoff_rate": 3,
-    }
-    assert seen["should_retry"](_busy()) is True
-    assert seen["should_retry"](StoreUnreachable("x")) is False
-    assert seen["should_retry"](ValueError("x")) is False
-    assert late.__qualname__ in durable.retrying_names("store_busy")
-
-
-late_steps: list[Callable[[], str]] = []
-
-
-@durable.workflow
-def late_flow() -> str:
-    return late_steps[0]()
-
-
-def test_step_decorated_after_dbos_loaded_retries_the_same(counted):
-    assert durable._loaded
-
-    def late_busy() -> str:
-        _count("late_busy")
-        return "late"
-
-    late_steps[:] = [durable.retrying_step("store_busy")(late_busy)]
-    fail_until["late_busy"] = 1
-    assert durable.start(late_flow, "wf-late") == "late"
-    assert calls["late_busy"] == 2
 
 
 def test_retry_warning_drops_the_exception_text_and_otlp_is_off(counted, monkeypatch):

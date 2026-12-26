@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ndf.core import durable
+from ._durable_helpers import release_store
 
 
 @pytest.fixture
@@ -14,7 +14,7 @@ def root(tmp_path):
     """チェックアウトの保存先。終わったら `prepare_store` が持った共有のロックを放す。"""
     path = tmp_path / "ndf" / "state"
     yield path
-    durable.release_store(path)
+    release_store(path)
 
 
 @pytest.fixture
