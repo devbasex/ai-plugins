@@ -21,23 +21,24 @@ crc = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(crc)
 
-# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブを外し（#4883）、
-# light-checks にまとめたジョブを外した（#7129）5 個
-REQUIRED_5 = [
-    "guard",
+# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブ（#4883）と宛先の検査 guard（#7053）を外し、
+# light-checks にまとめたジョブを外した（#7129）4 個
+REQUIRED_4 = [
     "pytest",
     "runtime-smoke (claude)",
     "runtime-smoke (codex)",
     "runtime-plugin-validate",
 ]
-# 承認ゲート 2 で ruleset へ足したもの（#653）のうち、今もジョブがある 4 つ。足した後の必須は 9 個（light-checks は追加待ち）
+# 承認ゲート 2 で ruleset へ足したもの（#653）のうち、今もジョブがある 4 つ
 ADDED_4 = [
     "glossary-check",
     "lint",
     "required-checks-check",
     "script-structure-check",
 ]
-REQUIRED_9 = REQUIRED_5 + ADDED_4
+# #7052 で ruleset へ足したもののうち、light-checks にまとめていない 1 つ。足した後の必須は 9 個（light-checks は追加待ち）
+ADDED_1 = ["ndf-contracts-check"]
+REQUIRED_9 = REQUIRED_4 + ADDED_4 + ADDED_1
 
 
 def rules(*contexts: str) -> list[dict]:
@@ -107,14 +108,14 @@ SIMPLE = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n"
 # --- 名前の決め方（AC6 / I2） -----------------------------------------------
 
 
-def test_this_repository_reports_only_the_checks_missing_from_the_ruleset(tmp_path, capsys):
-    """AC6: 5 個の必須と宣言だけで、差は後から ruleset へ足した 4 つだけ。"""
+def test_this_repository_reports_every_check_added_after_the_first_four(tmp_path, capsys):
+    """AC6: 必須が最初の 4 個だけなら、後から足したチェックがすべて「未登録」で出る。"""
     allow = json.loads((REPO / "scripts" / "required-checks-allow.json").read_text(encoding="utf-8"))
     (tmp_path / "allow.json").write_text(
         json.dumps({"version": 1, "not_required": allow["not_required"], "awaiting": allow["awaiting"], "statuses": allow["statuses"]}),
         encoding="utf-8",
     )
-    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_5)), encoding="utf-8")
+    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_4)), encoding="utf-8")
     code = crc.main(
         [
             "--root",
@@ -132,17 +133,12 @@ def test_this_repository_reports_only_the_checks_missing_from_the_ruleset(tmp_pa
     lines = capsys.readouterr().out.splitlines()
     unregistered = sorted(line.split("（")[0].removeprefix("未登録: ") for line in lines if line.startswith("未登録: "))
     assert code == 1
-    assert unregistered == sorted(
-        [
-            "lint",
-            "glossary-check",
-            "script-structure-check",
-            "required-checks-check",
-        ]
-    )
+    assert unregistered == sorted(ADDED_4 + ADDED_1)
     notices = [line for line in lines if line.startswith("追加待ち: ")]
     assert len(notices) == len(allow["awaiting"])
-    assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [f"失敗 4 件・知らせ {len(notices)} 件"]
+    assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [
+        f"失敗 {len(unregistered)} 件・知らせ {len(notices)} 件"
+    ]
 
 
 def test_matrix_expression_in_name_is_substituted():
@@ -279,6 +275,7 @@ def test_awaiting_is_a_notice_and_becomes_added(repo, capsys):
     repo.allow({"awaiting": [{"name": "a", "reason": "r"}]})
     code, lines, _ = repo.run(capsys)
     assert code == 0 and lines[0].startswith("追加待ち: a（")
+    assert "reason" in lines[0].split("→")[1]
     repo.required(["a"])
     code, lines, _ = repo.run(capsys)
     assert code == 0 and lines[0].startswith("追加済み: a（")
@@ -426,6 +423,12 @@ def test_the_job_runs_only_on_pull_requests():
     job = wf["jobs"]["required-checks-check"]
     assert job["if"] == "github.event_name == 'pull_request'"
     assert dict(job["permissions"]) == {"contents": "read"}
+
+
+def test_project_required_checks_match_the_ruleset():
+    """ndf project protect が ruleset へ足す元の設定に、必須のチェックと、足すのを待つ light-checks がすべてある（#7052・#7129）。"""
+    project = json.loads((REPO / ".ndf" / "project.json").read_text(encoding="utf-8"))
+    assert sorted(project["ci"]["required_checks"]) == sorted([*REQUIRED_9, "light-checks"])
 
 
 def test_cli_runs_as_a_script(tmp_path):

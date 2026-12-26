@@ -8,7 +8,7 @@ MVV を基準に決まった選択肢から選んで返し、このモジュー�
 | --- | --- |
 | `decide`（条件待ちの `decide:` の行） | 人だけが回答する行（設計の承認など）は判断を待たずに上げ、回答を写さない（#6640）。決めたら行にチェックを付け、決めたことと理由を本文の `## 進行` に 1 行で残す。決まらなければオーガナイザーへ 1 件上げる。当たる行が 1 つに決まらない回答は反映せず、その Issue に残る行をオーガナイザーへ上げる（#6560） |
 | `to_check`（条件待ちの `human:` の行） | 設定の `verify.environments` にある環境で確かめられるなら、行を `check: <環境>:` に書き換える |
-| `stuck`（止まった Issue） | 種類ごとに 流し直す・分ける・起票する・閉じる。同じ止まりを `TRIES` 回捌いても直らなければ、捌かずにオーガナイザーへ上げる |
+| `stuck`（止まった Issue） | 種類ごとに 流し直す・分ける・起票する・閉じる。同じ止まりを `TRIES` 回捌いても直らなければ、回答によらず、捌かずにオーガナイザーへ上げる（#7331） |
 | `stocktake`（棚卸しの人の判断待ち。#6505） | 前倒し・後ろ倒し・反映しないと決めたら、決めたことと理由を本文の `## 進行` に 1 行で残し、反映するなら番号を次の棚卸しへ渡す。やらない（閉じる）と決めたら人に問う。決まらなければ、前倒し・後ろ倒しは人へ質問にし、反映の種類が決まらない「そのほか」はオーガナイザーへ 1 件上げる（人の承認にしない） |
 
 回答の `condition` は、行の頭の種類（`decide: `・`human: `）の有無と空白の揺れを問わずに条件待ちの行と比べる（#6560）。
@@ -20,11 +20,11 @@ MVV を基準に決まった選択肢から選んで返し、このモジュー�
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import events, filed, release_fixes, start_waits
 from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
-from ndf.domains.queue.failures import same_failure_key
+from ndf.domains.queue.failures import forget_issue, same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
 from ndf.domains.queue.shape import (
     ESCALATED,
@@ -36,6 +36,7 @@ from ndf.domains.queue.shape import (
     escalated_stops,
     held_here,
     issue_name,
+    repeated_issues,
 )
 from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, WONT_DO
 from ndf.domains.run.start_conditions import DECIDE, HUMAN
@@ -246,16 +247,23 @@ def _stuck_items(answer: Mapping[str, Any], stuck: Mapping[int, Any]) -> dict[in
     return items
 
 
-def _tries_or_escalate(entry: dict[str, Any], number: int, row: Mapping[str, Any]) -> Optional[int]:
-    """止まり `row` を捌いた回数。`TRIES` 回捌いた止まりは捌かずにオーガナイザーへ上げ、None を返す。"""
+def _tries_of(entry: Mapping[str, Any], row: Mapping[str, Any]) -> int:
+    """止まり `row` をレフェリーが捌いた回数。"""
     key = stop_key(row)
-    tries = entry[REFEREE_TRIES][key] if key in entry[REFEREE_TRIES] else 0
-    if tries >= TRIES:
-        escalate(
-            entry, STUCK_KIND, number, f"{row.get('step')}: {row.get('reason')}", f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった"
-        )
-        return None
-    return tries
+    return entry[REFEREE_TRIES][key] if key in entry[REFEREE_TRIES] else 0
+
+
+def _escalate_tried(entry: dict[str, Any]) -> None:
+    """`TRIES` 回捌いても直らない止まりを、回答に捌きがあるかによらずオーガナイザーへ上げ、失敗の数から外す（#7331）。
+    複数の Issue にまたがる同じ失敗として流すのをやめた Issue は、人へ知らせてあるので重ねて上げない。"""
+    shared = repeated_issues(entry)
+    for row in entry["stuck"]:
+        number, tries = row["issue"], _tries_of(entry, row)
+        if tries < TRIES or number in shared:
+            continue
+        reason = f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった"
+        escalate(entry, STUCK_KIND, number, f"{row.get('step')}: {row.get('reason')}", reason)
+        forget_issue(entry, number)
 
 
 def settle_stuck(
@@ -263,7 +271,7 @@ def settle_stuck(
 ) -> dict[str, Any]:
     """回答の `stuck` で止まった Issue を捌き、流す・閉じる・追記を足した回答を返す。起票した直しは、止まった Issue の blocked by に足す。
 
-    キューへ入れただけの止まった Issue も流し直しとして数える。同じ止まりを `TRIES` 回捌いた後にまた止まれば、捌かずにオーガナイザーへ上げ、
+    キューへ入れただけの止まった Issue も流し直しとして数える。同じ止まりを `TRIES` 回捌いた後にまた止まれば、回答に無くても、捌かずにオーガナイザーへ上げ、
     止まりから外して流さない。止まった Issue を人に問う回答（`ask`）は問わない。"""
     out = {**answer, **{k: list(answer[k]) for k in ("queue", "close", "append", "ask")}}
     entry.setdefault(ESCALATED, [])  # 前の形の計画の途中の周には項目が無い
@@ -276,17 +284,18 @@ def settle_stuck(
     asked = [a["issue"] for a in out["ask"] if a["issue"] in stuck]
     errors += [f"{issue_name(entry, n)} は止まった Issue なので人に問わず、レフェリーが捌く" for n in dict.fromkeys(asked)]
     out["ask"] = [a for a in out["ask"] if a["issue"] not in stuck]
+    _escalate_tried(entry)
+    up = escalated_stops(entry)
     for number, item in _stuck_items(answer, stuck).items():
         row = stuck.get(number)
         if row is None:
             errors.append(f"{issue_name(entry, number)} は止まった Issue に無いので、止まりとして捌かない")
             continue
-        tries = _tries_or_escalate(entry, number, row)
-        if tries is None:
+        if number in up:
             continue
         with collect_failure(errors, f"{issue_name(entry, number)} の止まりを捌けない（{item['action']}）"):
             _ACTIONS[item["action"]](world, main, entry, item, out)
-            entry[REFEREE_TRIES][stop_key(row)] = tries + 1
+            entry[REFEREE_TRIES][stop_key(row)] = _tries_of(entry, row) + 1
     _hold_escalated(entry, out, errors)
     return out
 

@@ -18,8 +18,7 @@
   ],
   "awaiting": [
     {"name": "light-checks", "reason": "プラグインと文書の軽い検査 6 つをまとめたジョブ（#7129）。元のジョブの名前は、このジョブを足す PR のマージの前に ruleset の必須から外す。この名前は、ジョブが main に入った後に利用者が承認ゲート 2 で足す（#7326）。先に足すと、このジョブを持たない PR が止まる"},
-    {"name": "ndf-contracts-check", "reason": "エントリポイントの契約の一覧の構造チェック（#2336）。ruleset の必須への追加は承認ゲート 2 で利用者が行う"},
-    {"name": "ndf/renovate-gate", "reason": "依存の PR の関門（#3370 の受け入れ条件 9・決定 8）。renovate-gate.yml が main に入って状態を付け始めた後に、main の ruleset の必須へ出元 GitHub Actions のアプリ（15368）に限って足すのは利用者が承認ゲート 2 で行う。足す前に開いている PR は workflow の再実行で状態を得る"}
+    {"name": "ndf/renovate-gate", "reason": "依存の PR の関門（#3370 の受け入れ条件 9・決定 8）。必須へは足さない（#7052）。出元を GitHub Actions のアプリ（15368）に限って足す決まりだが、ndf project protect は名前だけを足し、出元を限れない"}
   ],
   "statuses": [
     {"name": "ndf/renovate-gate", "workflow": ".github/workflows/renovate-gate.yml", "reason": "ジョブの名前でなく、renovate-gate が API で PR の先端へ付ける commit status の名前で必須になる（#3370 の決定 8）"},

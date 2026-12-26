@@ -5,6 +5,11 @@
 # API の単価で換算したドルはサブスクリプションの実態と合わないので出さない（#6351）
 input=$(cat)
 
+# ファイルの更新の時刻 (Unix 秒)。GNU / BSD の stat の両方に対応。読めなければ何も出さない
+file_mtime() {
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null
+}
+
 # claude root のパスを取得（project_dir を優先し、なければ current_dir を使用）
 # jq 不在や無効な JSON 入力時に stderr が statusLine 描画に漏れないよう 2>/dev/null で抑制
 claude_root=$(echo "$input" | jq -r '.workspace.project_dir // .workspace.current_dir // empty' 2>/dev/null)
@@ -97,8 +102,8 @@ if [ -n "$total_input" ]; then
       IFS=$'\t' read -r model tokens state <<<"$st"
       [ "$state" = "done" ] && continue
       if [ "$state" = idle ]; then
-        # 30 秒以上書き足されていなければ終わったとみなす (GNU / BSD の stat の両方に対応)
-        mtime=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)
+        # 30 秒以上書き足されていなければ終わったとみなす
+        mtime=$(file_mtime "$f")
         [ -n "$mtime" ] && [ $((now - mtime)) -ge 30 ] && continue
       fi
       # 説明の先頭 4 文字をラベルにする。種類名は general-purpose がほとんどで見分けに使えない。
@@ -139,7 +144,8 @@ else
   auth_cache="${NDF_STATUSLINE_AUTH_CACHE:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.ndf-statusline-auth.json}"
   cache_age=999
   if [ -f "$auth_cache" ]; then
-    cache_age=$(( $(date +%s) - $(stat -c %Y "$auth_cache" 2>/dev/null || echo 0) ))
+    mtime=$(file_mtime "$auth_cache")
+    [ -n "$mtime" ] && cache_age=$(( $(date +%s) - mtime ))
   fi
   if [ "$cache_age" -ge 60 ]; then
     auth_out=""

@@ -1,7 +1,7 @@
 """メインリポジトリの設定（`queue.sub_patrols`）で決まるリポジトリを、clone の個人設定によらずサブリポジトリとして扱う（#7273）。
 
 計画の周（`queue_observe`）が残す記録を、棚卸し・本人への割り当てなど、計画の外のプロセスの判定が読む。設定と記録は一時の git の本物を使う。
-フィーチャートグルが Off なら、個人設定 `queue.sub_repository` だけで決まる。"""
+メインの設定で決まらなければ、個人設定 `queue.sub_repository` で決まる。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import git_sandbox
 import pytest
 from ndf.contracts import result
 from ndf.core.sub_repository import is_sub_repository
@@ -21,7 +22,7 @@ from ndf.domains.queue.sub_patrol_world import SubPatrolOps
 from ndf.domains.queue.sub_patrols import DEBT, DISCOVER
 from ndf.domains.queue.world import World
 from ndf.domains.run.issues import GitHubIssues
-from ndf.domains.settings import write
+from ndf.domains.settings import sub_move, write
 
 from .test_queue_sub_patrols import TOOL, Places, places  # noqa: F401 fixture も持ち込む
 from .test_queue_sub_reason import LABEL, Sub
@@ -29,8 +30,8 @@ from .test_queue_take_ready import Assigning, issue
 
 NEEDED = "必要な理由: 要望"
 CHOSEN = {"sub_patrols": {TOOL: {DISCOVER: {}}}}
-# フィーチャートグルと個人設定ごとの、サブリポジトリとして扱うか
-CASES = [("1", False, True), ("1", True, True), ("0", False, False), ("0", True, True)]
+# メインの設定と個人設定ごとの、サブリポジトリとして扱うか
+CASES: list[tuple[dict[str, Any], bool, bool]] = [(CHOSEN, False, True), (CHOSEN, True, True), ({}, False, False), ({}, True, True)]
 
 
 class Cycling(SubPatrolOps, Sub):
@@ -71,34 +72,30 @@ def cycle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return run
 
 
-@pytest.mark.parametrize(("toggle", "personal", "sub"), CASES)
+@pytest.mark.parametrize(("chosen", "personal", "sub"), CASES)
 def test_計画は_必要な理由の無い_Issue_を_サブリポジトリのときだけその周から流さない(
     places: Places,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
     cycle: Any,
-    toggle: str,
+    chosen: dict[str, Any],
     personal: bool,
     sub: bool,
 ) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", toggle)
-    main, clone = places.repo("main", CHOSEN), places.repo("sub")
+    main, clone = places.repo("main", chosen), places.repo("sub")
     _personal(clone, personal)
     entry = cycle(clone, main)
     assert (entry[NEEDS_REASON], entry[INSIDE]) == (sub, [1] if sub else [1, 2])
     assert not is_sub_repository(main, os.environ)
 
 
-@pytest.mark.parametrize(("toggle", "personal", "sub"), CASES)
+@pytest.mark.parametrize(("chosen", "personal", "sub"), CASES)
 def test_計画の外の棚卸しと割り当ても_同じ判定で範囲と理由を絞る(
     places: Places,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
     cycle: Any,
-    toggle: str,
+    chosen: dict[str, Any],
     personal: bool,
     sub: bool,
 ) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", toggle)
-    main, clone = places.repo("main", CHOSEN), places.repo("sub")
+    main, clone = places.repo("main", chosen), places.repo("sub")
     _personal(clone, personal)
     cycle(clone, main)
     assert sub_scope.stocktake_scope(clone, os.environ) == ("label:needs" if sub else None)
@@ -108,10 +105,8 @@ def test_計画の外の棚卸しと割り当ても_同じ判定で範囲と理�
 
 def test_メインの設定が変われば次の周で決め直し_読めない間は前の判定を保つ(
     places: Places,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
     cycle: Any,
 ) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "1")
     main, clone = places.repo("main", CHOSEN), places.repo("sub")
     seen = []
     for queue in (CHOSEN, {"sub_patrols": {TOOL: {DEBT: {"days": "毎日"}}}}, {}):
@@ -121,11 +116,12 @@ def test_メインの設定が変われば次の周で決め直し_読めない�
     assert seen == [True, True, False]
 
 
-def test_トグルを_Off_に戻すと_次の周から個人設定で決まる(places: Places, monkeypatch: pytest.MonkeyPatch, cycle: Any) -> None:  # noqa: F811
-    main, clone = places.repo("main", CHOSEN), places.repo("sub")
-    seen = []
-    for toggle in ("1", "0"):
-        monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", toggle)
-        cycle(clone, main)
-        seen.append(is_sub_repository(clone, os.environ))
-    assert seen == [True, False]
+def test_個人設定から移した後も_次の周から同じ範囲と理由で絞る(places: Places, cycle: Any) -> None:  # noqa: F811
+    main, clone = places.repo("main"), places.repo("sub")
+    git_sandbox.sh(clone, "remote", "set-url", "origin", f"https://github.com/{TOOL}.git")
+    _personal(clone, True)
+    assert sub_move.move_setting(clone, main)["status"] == result.OK
+    entry = cycle(clone, main)
+    assert "sub_repository" not in (clone / ".ndf/settings.local.json").read_text(encoding="utf-8")
+    assert (entry[NEEDS_REASON], entry[INSIDE]) == (True, [1])
+    assert sub_scope.stocktake_scope(clone, os.environ) == "label:needs"

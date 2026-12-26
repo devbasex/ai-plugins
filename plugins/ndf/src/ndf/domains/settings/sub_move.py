@@ -2,7 +2,7 @@
 `queue.sub_patrols` へ移す（#7305）。
 
 今の動きを保つため、棚卸しと文書の巡回だけを選んだ形で書く。メインに同じサブリポジトリの設定がもうあれば、その値を残す。メインへ書いてから
-個人設定を消すので、途中で止まっても、もう一度実行すれば続きから移る。メインのフィーチャートグル `features.sub_patrols` が Off なら何も書かない。
+個人設定を消すので、途中で止まっても、もう一度実行すれば続きから移る。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from ndf.adapters import git
 from ndf.contracts import internal, result
 from ndf.core import places
 from ndf.core import settings as core
-from ndf.core.sub_repository import KEPT_PATROLS, KEY, PATROLS_FEATURE, PATROLS_KEY
+from ndf.core.sub_repository import KEPT_PATROLS, KEY, PATROLS_KEY
 from ndf.domains.settings import scopes, write
 
 NAME = "move-sub-repository"
@@ -46,8 +46,6 @@ def move_setting(root: Path, main: Path, by: Optional[str] = None) -> dict[str, 
     """`root` のサブリポジトリの個人設定を、`main` のメインリポジトリの共有の設定へ移す。"""
     try:
         target = _opened_main(main)
-        if not target.feature(PATROLS_FEATURE):
-            raise write.Refused("refused", f"メインリポジトリの {core.FEATURES}.{PATROLS_FEATURE} が Off なので、何も書かない")
         source = scopes.opened_at(root)
         if source.main is None:
             raise write.Refused("invalid", f"サブリポジトリが git のリポジトリでない: {root}")

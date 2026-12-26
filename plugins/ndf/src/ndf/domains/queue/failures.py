@@ -1,7 +1,7 @@
 """`ndf supervisor` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたらその種類を流すのをやめて人に知らせる。
 
 同じ種類の失敗（同じ工程・同じ理由の止まり。時刻・所要時間など実行ごとに変わる値は除いて比べる）が `queue.same_failures` 回続いたら、その種類で止まった Issue をキューへ戻さず、
-計画の `repeated` に残す（#5893）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
+計画の `repeated` に残す（#5893）。1 つの Issue だけで続く間は共通の原因とみなさず、レフェリーの回数（`referee.TRIES`）で扱う（#7331）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
 （起票は `ndf_bug`。#6075）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
 失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`forget_user_stops`。#6017）。
 
@@ -13,7 +13,7 @@ NDF の新しいバージョンのための止まりも失敗ではない。前�
 原因が環境（認証・ネットワーク・ディスク）ならバージョンを待っても直らないので、人の要望が `#番号` で挙げ、判断が流すと決めた Issue の種類も
 同じく外して数え直す（`release_named_repeated`。#6364）。閉じた Issue はキューへ戻さない。
 数えるのは、直近の `_WINDOW` の中に起きた、開いている Issue の失敗だけにする。閉じた Issue と、後で済んだ（`done`・`partial`・`closed`）実行の
-前の失敗は、続いた失敗ではないので数えず、流すのをやめた種類の Issue にも入れない（`forget_finished`・`drop_closed_failures`。#6679）。
+前の失敗は、続いた失敗ではないので数えず、流すのをやめた種類の Issue にも入れない（`forget_issue`・`drop_closed_failures`。#6679）。
 AI が何も変えなかったなど、原因が Issue ごとに違う理由（`_PER_ISSUE`）は種類に束ねず、止まりとして判断へ渡すだけにする。
 流すのをやめた種類に後から加わった Issue も、判断へ渡す出来事にする（知らせは `notices` が Issue の並びごとに出す）。
 """
@@ -25,7 +25,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, issue_name, repeated_issues
+from ndf.domains.queue.shape import FAILURES, LOST_RUNS, REPEATED, VERIFYING, held_here, issue_name, repeated_issues, replace_row
 from ndf.domains.run import halt, record, stops, upgrade
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動
 _PER_ISSUE = (stops.NO_CHANGE,)
 # 同じ失敗として数える失敗の起きた時刻の幅。これより前の失敗は、続いた失敗に数えない（#6679）
 _WINDOW = timedelta(days=1)
-# 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
+# 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号・プロセスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
 _VARYING = (
     (re.compile(r"\x1b\[[0-9;?]*[A-Za-z]"), ""),
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"), "<日時>"),
@@ -46,6 +46,7 @@ _VARYING = (
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|m|h)\b"), "<所要時間>"),
     (re.compile(r"\d+(?:\.\d+)?\s?(?:秒|分|時間)"), "<所要時間>"),
     (re.compile(r"(?<=/)\d+\b"), "<番号>"),
+    (re.compile(r"(?<=プロセス )\d+\b"), "<番号>"),
 )
 
 
@@ -64,7 +65,7 @@ def same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
 
 
 def count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
-    """止まりを種類ごとに数え、`queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
+    """止まりを種類ごとに数え、複数の Issue にまたがって `queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
     if reason is not None and reason.startswith(_PER_ISSUE):
         return []
     kind = same_failure_key(step, reason)
@@ -80,14 +81,37 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
         *_recent_open_failures(world, main, entry, failures[kind] if kind in failures else []),
         {"issue": number, "at": record.now()},
     ]
-    limit = int(world.limits(main)["same_failures"])
-    if len(failures[kind]) < limit:
+    count = len(failures[kind])
+    issues = sorted({row["issue"] for row in failures[kind]})
+    if count < int(world.limits(main)["same_failures"]) or len(issues) == 1:  # 1 つの Issue だけの繰り返しはレフェリーが扱う（#7331）
         return []
-    issues = sorted({row["issue"] for row in failures.pop(kind)})
+    del failures[kind]
     repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "version": upgrade.OWN_VERSION})
-    message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(issue_name(entry, n) for n in issues)} を流すのをやめた"
+    message = f"同じ失敗（{kind}）が {count} 回続いた。{' '.join(issue_name(entry, n) for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
+
+
+def note_lost(entry: dict[str, Any], number: int, step: Optional[str], retries: int) -> bool:
+    """プロセスが消えた（`report.LOST`）Issue `number` の続きを起動してよいか。よければ、工程 `step` で続けて起動した回数に数える。
+    同じ工程で `retries` 回起動していれば、数えずに偽を返す（#7330）。"""
+    times = next((row["times"] for row in entry[LOST_RUNS] if row["issue"] == number and row["step"] == step), 0)
+    if times >= retries:
+        return False
+    replace_row(entry, LOST_RUNS, {"issue": number, "step": step, "times": times + 1})
+    return True
+
+
+def forget_lost_elsewhere(entry: dict[str, Any], number: int, step: Optional[str]) -> None:
+    """読んだ工程 `step` が前に落ちた工程と違えば、工程が進んだので、Issue `number` の落ちた回数を外して数え直す（#7330）。
+    動いている間の状態は工程を持たない（None）ので、外さない。"""
+    if step is not None:
+        entry[LOST_RUNS] = [row for row in entry[LOST_RUNS] if row["issue"] != number or row["step"] == step]
+
+
+def lost_reason(reason: Optional[str]) -> str:
+    """プロセスが消えた止まりの理由。終わった理由の記録（`stops.ENDED`）があればその文（`reason`）、無ければ無いことを書く（#7330）。"""
+    return f"同じ工程で続けて落ちた: {reason or 'ndf run のプロセスが、終わった理由を残さずに消えた'}"
 
 
 def _recent_open_failures(world: World, main: str, entry: dict[str, Any], rows: list[Any]) -> list[dict[str, Any]]:
@@ -107,8 +131,8 @@ def _failed_issue_closed(world: World, main: str, entry: dict[str, Any], number:
         return False
 
 
-def forget_finished(entry: dict[str, Any], number: int) -> None:
-    """済んだ実行の Issue `number` の前の失敗を、失敗の数から外す（#6679）。"""
+def forget_issue(entry: dict[str, Any], number: int) -> None:
+    """実行が済んだか（#6679）、オーガナイザーへ上げた（#7331）Issue `number` の前の失敗を、失敗の数から外す。"""
     _forget(entry, {number})
 
 

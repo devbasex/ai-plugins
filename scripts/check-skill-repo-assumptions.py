@@ -88,7 +88,6 @@ DOC_WORDS: dict[str, str] = {
     "check-plugin-links": r"check-plugin-links",
     "validate-runtime-plugins": r"validate-runtime-plugins",
     "runtime-smoke-test": r"runtime-smoke-test",
-    "check-pr-base": r"check-pr-base",
     "claude-plugin-dir": r"\.claude-plugin",
     "codex-plugin-dir": r"\.codex-plugin",
     "marketplace-json": r"marketplace\.json",

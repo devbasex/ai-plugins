@@ -90,7 +90,7 @@
         },
         "--main": {
           "type": "string",
-          "description": "メインリポジトリの場所。features.sub_patrols が On でなければ何も書かない"
+          "description": "メインリポジトリの場所"
         },
         "--by": {
           "type": "string",
