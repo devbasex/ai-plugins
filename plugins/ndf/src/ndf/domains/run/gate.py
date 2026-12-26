@@ -165,7 +165,7 @@ def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[s
 
 
 class StagingRows(NamedTuple):
-    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `<Issue の番号>: <行>`）。"""
+    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `<Issue の参照>: <行>`）。"""
 
     done: list[str]
     left: list[str]

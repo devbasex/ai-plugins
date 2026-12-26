@@ -25,6 +25,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import http, outward
 from ndf.contracts import limits
+from ndf.contracts.closing import TICKET_MARK
 
 # redmine-cli の導入の案内
 CLI_HOME = "https://github.com/aarondpn/redmine-cli"
@@ -291,8 +292,8 @@ class Client:
 
     def ticket(self, number: int, journals: bool = True) -> dict[str, Any]:
         """チケット 1 件を読む（`journals` が真なら注記と履歴も）。"""
-        data = self._read(f"/issues/{int(number)}.json", f"チケット #{number}", {"include": "journals"} if journals else None)
-        return to_ticket(_node(data, "issue", f"チケット #{number}"))
+        data = self._read(f"/issues/{int(number)}.json", f"チケット {TICKET_MARK}{number}", {"include": "journals"} if journals else None)
+        return to_ticket(_node(data, "issue", f"チケット {TICKET_MARK}{number}"))
 
     def _pages(
         self, path: str, what: str, params: Mapping[str, str], key: str, max_pages: Optional[int]
@@ -378,7 +379,7 @@ class Client:
 
     def update(self, number: int, fields: Mapping[str, Any], hooks: http.SendHooks) -> Reply:
         """`{"issue": fields}` でチケットを更新する（成功は 200 か 204）。"""
-        req = _Request("PUT", f"/issues/{int(number)}.json", f"チケット #{number}", body={"issue": dict(fields)}, ok=(200, 204))
+        req = _Request("PUT", f"/issues/{int(number)}.json", f"チケット {TICKET_MARK}{number}", body={"issue": dict(fields)}, ok=(200, 204))
         status, _, _ = self._call(req, hooks)
         return Reply(status, int(number))
 

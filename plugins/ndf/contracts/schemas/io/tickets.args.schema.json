@@ -50,7 +50,7 @@
         },
         "number": {
           "type": "string",
-          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "description": "チケットの番号（123・#R123・redmine#123・R#123・チケットの URL）",
           "x-ndf-positional": true
         },
         "--file": {
@@ -106,7 +106,7 @@
         },
         "number": {
           "type": "string",
-          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "description": "チケットの番号（123・#R123・redmine#123・R#123・チケットの URL）",
           "x-ndf-positional": true
         },
         "--kind": {
@@ -149,12 +149,12 @@
         },
         "number": {
           "type": "string",
-          "description": "子のチケットの番号（123・redmine#123・チケットの URL）",
+          "description": "子のチケットの番号（123・#R123・redmine#123・R#123・チケットの URL）",
           "x-ndf-positional": true
         },
         "parent": {
           "type": "string",
-          "description": "親のチケットの番号（123・redmine#123・チケットの URL）",
+          "description": "親のチケットの番号（123・#R123・redmine#123・R#123・チケットの URL）",
           "x-ndf-positional": true
         },
         "--none": {
@@ -221,7 +221,7 @@
         },
         "number": {
           "type": "string",
-          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "description": "チケットの番号（123・#R123・redmine#123・R#123・チケットの URL）",
           "x-ndf-positional": true
         }
       },
@@ -240,7 +240,7 @@
         },
         "number": {
           "type": "string",
-          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "description": "チケットの番号（123・#R123・redmine#123・R#123・チケットの URL）",
           "x-ndf-positional": true
         },
         "to": {

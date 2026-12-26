@@ -21,7 +21,7 @@ from ndf.adapters import redmine
 from ndf.adapters.redmine import Client, Kind, RedmineError, SearchResult
 from ndf.contracts import limits
 from ndf.core import issue_body, places
-from ndf.core.tracker import FILTER_KEY, ConfigError, CopyUnavailable, Ticket
+from ndf.core.tracker import FILTER_KEY, ConfigError, CopyUnavailable, Ticket, ticket_ref
 from ndf.domains.tickets import ticket_filter
 from ndf.domains.tickets.context import TicketsContext
 
@@ -102,7 +102,7 @@ def with_closed(ctx: TicketsContext, raw: Mapping[str, Any]) -> dict[str, Any]:
     known = statuses(ctx)
     status_id = out.get("status_id")
     if status_id not in known:
-        raise RedmineError(Kind.unknown_status, f"チケット #{out.get('number')} の状態 {status_id} が状態の一覧に無い")
+        raise RedmineError(Kind.unknown_status, f"チケット {ticket_ref(out['number'])} の状態 {status_id} が状態の一覧に無い")
     out["is_closed"] = known[status_id]
     return out
 
@@ -170,7 +170,9 @@ def read_copy(ctx: TicketsContext, number: int) -> Ticket:
     """今の接続先のコピー。無ければ `CopyUnavailable`。"""
     found = _load_copy_doc(ctx, number)
     if found is None:
-        raise CopyUnavailable(f"チケット #{number} のコピーが無い（redmine-cli を使える会話で `ndf tickets show {number}` を打つ）")
+        raise CopyUnavailable(
+            f"チケット {ticket_ref(number)} のコピーが無い（redmine-cli を使える会話で `ndf tickets show {number}` を打つ）"
+        )
     return found[0]
 
 

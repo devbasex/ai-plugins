@@ -123,7 +123,8 @@ Pull Request にリンクし、closing keywords ならその Issue を閉じて�
 
 - `ndf tickets` の番号の引数と着手の条件の `after:` は、`#R123`・`redmine#123`・`R#123` のどれも読む
 - シェルでは引用符で囲む（`ndf tickets show '#R123'`）。囲まないと `#` から後がコメントになる
-- NDF が Redmine の本文に書いて読み戻す行（`after: #123` など）は `#番号` のままである。Redmine がチケットへリンクする
+- NDF が Redmine の本文に書いて読み戻す `after: #123` の行は `#番号` のままである。Redmine がチケットへリンクする。バージョンの確認の
+  まとめの元のチケットは、GitHub の Pull Request の番号と並ぶので `#R番号` と書く
 
 `gh pr create`・`gh pr edit` の前に、題と本文も検査する。
 

@@ -63,7 +63,7 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         reason = f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
         _stop_unlocked(job, reason, taken_over=True)
         return False
-    job.held = lock.Held(repo_git, remote, got.lock)
+    job.held = lock.Held(repo_git, remote, got.lock, job.name)
     closed = _issue_closed(job, outside)
     if closed and not own_pull_merged(job, outside):
         return _skip_closed(job, outside)
@@ -245,7 +245,7 @@ def _hold_own_lock(job: flow.Job, repo_git: git.Git, remote: str, who: str) -> N
         job.say(f"掛けたままのロックを確かめられない（期限で外れる）: {exc}")
         return
     if found is not None and found.machine == who:
-        job.held = lock.Held(repo_git, remote, found)
+        job.held = lock.Held(repo_git, remote, found, job.name)
 
 
 def _skip_closed(job: flow.Job, outside: Outside) -> bool:
