@@ -3,6 +3,7 @@
 まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）には、待っている理由を種類の値で `waits` に並べる。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
+人の作業待ちの項目は、人の作業を 1 件ずつ分けた形（文・手順・行える場所・元の Issue）を `human_rows` に持つ（#7064）。
 人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue は、条件待ち（`waiting_on`。reason は待つ相手と条件）として出す（#6628）。決めるだけの `decide:` の行が残れば、人の作業より先に
 レフェリーが決めるのを待つ条件待ち（`waiting_on`）として出し、レフェリーが決められずにオーガナイザーへ上げた行は、オーガナイザーへ上げたもの
 （`escalated`。reason は決めることと回答の仕方）として出す（#6437・#6488）。直らずにオーガナイザーへ上げた止まりも `escalated` で出す。
@@ -419,6 +420,7 @@ def _item_extras(
     facts = running_facts(main, entry)
     return [
         (("asking", ESCALATED), "asks", asks),
+        ((HUMAN_WORK,), "human_rows", {f"#{w['issue']}": start_waits.human_rows_of(w) for w in entry[WAITS]}),
         (("running",), "reason", facts["reason"]),
         (("running",), "slot", running_slots(entry)),
         (("running",), "merge_phase", facts["merge_phase"]),
