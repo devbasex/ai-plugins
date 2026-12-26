@@ -202,7 +202,7 @@ class Themed(Fake):
         self.theme_rows = lambda main: [themes.theme_row(i, REPO) for i in self.issues]
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-        return {**super().materials(main, entry, looked, wishes), "issues": [{"number": n} for n in (1, 3, 4)]}
+        return {**super().materials(main, entry, looked, wishes), "issues": [{"number": n, "body": None} for n in (1, 3, 4)]}
 
     def judge(self, main: str, materials: Any, prior: Any = None) -> Any:
         self.asked.append(materials[themes.UNKNOWN])

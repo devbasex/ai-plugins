@@ -130,6 +130,8 @@ URGENT = "urgent"
 OPERATIONS, HANDED, POSTPONED, OPERATION_ANSWERS = "operations", "handed", "postponed", "operation_answers"
 # レフェリーがオーガナイザーへ上げたもの（決められなかった `decide:` の行・直らなかった止まり）と、止まりごとに捌いた回数（`referee`。#6488）
 ESCALATED, REFEREE_TRIES = "escalated", "referee_tries"
+# オーガナイザーへ上げたものの種類のうち、直らなかった止まり（ほかの種類は `referee`）
+STUCK_KIND = "stuck"
 # 棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（`referee.settle_stocktake`。#6505）
 STOCKTAKE_PENDING = "stocktake_pending"
 # 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
@@ -152,6 +154,9 @@ THEMES, THEME_LINKS = "themes", "theme_links"
 # プロジェクトの指針の優先順位（判断の AI の回答と同じ項目）・前の方に混ぜて始まるのを待つ Issue と位置・混ぜ方の設定（`theme_order`）
 INSTRUCTED, ASKED_FIRST = "instructed", "asked_first"
 POLICY_ORDER, MIXED, THEME_MIX = "policy_order", "mixed", "theme_mix"
+# 計画のリポジトリの、テーマの残りの Issue が変えそうなファイル・判断の AI が回答した同じファイルを変えそうな相手（`theme_files`）と、
+# オーガナイザーへ知らせ済みの止まりのキー（`theme_stalls`）の項目（#7242）
+THEME_FILES, THEME_CLASHES, THEME_TOLD = "theme_files", "theme_clashes", "theme_told"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
 # `facts` の行の、待つ相手の Issue の項目
@@ -221,7 +226,7 @@ def new_entry() -> dict[str, Any]:
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
-    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` とテーマの並べ方の項目は行に書いた（#7231・#7241）。"""
+    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` ・テーマの並べ方の項目・`theme_` で始まるほかの項目は行に書いた（#7231・#7241・#7242）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
@@ -233,7 +238,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
-        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None,
+        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [],
     }  # fmt: skip
 
 
@@ -323,6 +328,11 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 def escalated_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """レフェリーがオーガナイザーへ上げたもの（#6488）。前の形の計画には項目が無いので空。"""
     return list(entry[ESCALATED]) if ESCALATED in entry else []
+
+
+def escalated_stops(entry: Mapping[str, Any]) -> set[int]:
+    """直らずにオーガナイザーへ上げた止まりの Issue。"""
+    return {e["issue"] for e in escalated_rows(entry) if e["kind"] == STUCK_KIND}
 
 
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:

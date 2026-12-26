@@ -74,6 +74,23 @@ def _retry_after(resp: httpx.Response) -> float | None:
     return float(raw.strip())
 
 
+def read_header(url: str, name: str, timeout: float, transport: httpx.BaseTransport | None = None) -> str:
+    """`url` を 1 回 GET した応答のヘッダー `name` の値。状態の番号は見ない（断る応答にもヘッダーは載る）。読めないか、ヘッダーが無ければ
+    `FetchError`（理由に URL を載せない）。転送は追わず、本文は読まない。"""
+    try:
+        with httpx.Client(transport=transport, timeout=timeout) as client, client.stream("GET", url) as resp:
+            value = resp.headers.get(name)
+    except (httpx.InvalidURL, httpx.UnsupportedProtocol) as e:
+        raise FetchError(_BAD_URL) from e
+    except httpx.TimeoutException as e:
+        raise FetchError(_timeout_reason(timeout)) from e
+    except httpx.TransportError as e:
+        raise FetchError(_connect_reason(e)) from e
+    if value is None:
+        raise FetchError(f"応答（HTTP {resp.status_code}）にヘッダー {name} が無い")
+    return value
+
+
 def post_json(
     url: str,
     body: dict[str, Any],

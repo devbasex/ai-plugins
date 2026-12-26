@@ -35,6 +35,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "counterparts": [],
         "themes": [],
         "policy_order": [],
+        "theme_clashes": [],
         "evidence": "値",
         **over,
     }

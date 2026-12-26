@@ -12,6 +12,7 @@ from ndf.domains.hooks import organizer
 from ._hooks import advise_text, call_entry, records, sample
 
 NDF_DOC = {"when": "設計書をフロントで開く", "command": "nd-doc open <パス>", "events": ["approval"]}
+THEME_EVENTS = ("theme_held", "rerun_wanted")
 # 4 つの出来事をすべて持つ `ndf supervisor` の結果
 ALL_EVENTS = {
     "tool": "queue",
@@ -118,13 +119,23 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     受け付け（intake）のコマンドはフロントだけの行なので、フロントの無い会話には添えない。"""
     lines = _lines(_supervisor(_repo(tmp_path, {"nd-doc": NDF_DOC}), ALL_EVENTS))
     heads = organizer.catalog()["events"]
-    assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e != "intake"]
+    assert [line.split(": `", 1)[0] for line in lines] == [
+        f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e not in ("intake", *THEME_EVENTS)
+    ]
     approval, escalated, human, newer, handed, answered = lines
     assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
     wish = '`ndf supervisor --ask "<要望>" --source <person|organizer>`'
     assert wish in escalated and wish in human
     assert "`ndf supervisor --detach`" in newer
     assert "`ndf ask open --file <JSON>`" in handed and "`ndf supervisor --done <番号>`" in answered
+
+
+@pytest.mark.parametrize("event", THEME_EVENTS)
+def test_theme_event_suggests_asking_the_plan(tmp_path, event):
+    """テーマの残りを待たせている止まりと流し直しの頼みに、計画へ頼むコマンドを添える（#7242）。"""
+    result = {"tool": "queue", "items": [{"kind": "issue", "name": "#7", "result": event}], "metrics": {}}
+    (line,) = _lines(_supervisor(_repo(tmp_path), result, "ndf supervisor --wait"))
+    assert '`ndf supervisor --ask "<要望>" --source <person|organizer>`' in line
 
 
 @pytest.mark.parametrize(

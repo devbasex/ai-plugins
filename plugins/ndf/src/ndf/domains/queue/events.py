@@ -36,11 +36,13 @@ WISH_REFLECTED, WISH_REFUSED = "wish_reflected", "wish_refused"
 WISHES = {WISH_REFLECTED: REFLECTED, WISH_REFUSED: REFUSED}
 # 運用の Issue をオーガナイザーへ渡した・その検証リクエストに人が回答した（`operations`。#7175）
 HANDED, OPERATION_ANSWERED = "handed", "operation_answered"
+# テーマの残りを待たせている止まりがある・人が止めた実行の、止めた理由が無くなった（`theme_stalls`。#7242）
+THEME_HELD, RERUN_WANTED = "theme_held", "rerun_wanted"
 # 待ちを終える事象
 WAKE = frozenset(
     {
         *(ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, FILED_OUTSIDE, WISH_REFUSED),
-        *(ESCALATED, HANDED, OPERATION_ANSWERED),
+        *(ESCALATED, HANDED, OPERATION_ANSWERED, THEME_HELD, RERUN_WANTED),
     }
 )
 # 人への知らせの種類（`notices`）→ 事象の種類

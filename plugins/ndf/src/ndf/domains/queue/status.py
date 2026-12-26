@@ -27,6 +27,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 版上げの項目は、手で始めたものも計画が始めたものも同じ形で 1 つだけ出し、ステップ・PR・始めた時刻を持つ（#7043）。出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
 主リポジトリとサブリポジトリの対になる Issue のうち、片方だけ済んだ組は、済んでからの日数（`days`）を持つ `pair` の項目に出す。口を作る側を待つ
 使う側は `waits` に `counterpart`（済むのを待つ）か `counterpart_version`（変更を含むバージョンが出るのを待つ）を持つ（#7229）。
+同じファイルを変えそうな、同じテーマの先の Issue が終わるのを待つ Issue は `waits` に `same_files` と相手の Issue を持つ（#7242）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
 `metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
@@ -34,7 +35,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -44,6 +45,7 @@ from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
+    arrival,
     authors,
     concurrency,
     decisions,
@@ -65,6 +67,7 @@ from ndf.domains.queue import (
     start_waits,
     starts,
     stocktake,
+    theme_files,
     upgrade_issue,
     verifications,
     verify_cycle,
@@ -236,8 +239,12 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], o
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
+    if clashing := theme_files.clash_holders(entry, number):  # 同じファイルを変えそうな、同じテーマの先の Issue（#7242）
+        waits.append({"kind": theme_files.SAME_FILES, "issues": [{"repo": entry["name"], "number": n} for n in clashing]})
     if (busy := verify_cycle.busy_environment(entry, number)) is not None:
         waits.append({"kind": ENVIRONMENT, "environment": busy})
+    if verify_cycle.held_for_arrival(entry, number):
+        waits.append({"kind": arrival.ARRIVAL})  # 確かめの Issue の変更が、確かめる環境に届くのを待つ（#7245）
     return waits or [{"kind": SLOT}]
 
 
@@ -277,7 +284,8 @@ def _held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[s
     """条件待ち・人の要望で待たせている・オーガナイザーへ上げた・他のマシンが持つ・流すのをやめた・回答した Issue の行。"""
     up = referee.escalated_decisions(entry)
     checks = verify_plan.check_waits(entry)
-    rows = [_with_regather(_waiting_item(w, asked, up), checks) for w in entry[WAITS]]
+    late = verify_cycle.arrivals_by_issue(entry)
+    rows = [_with_arrival(_with_regather(_waiting_item(w, asked, up), checks), late) for w in entry[WAITS]]
     rows += [(WAITING_ON, n, text) for n, text in holds.hold_texts(entry).items()]  # 人の要望で待たせている（#6628・#6830）
     rows += [
         (ESCALATED, e["issue"], f"{words}（{e['what']}）: {e['reason']}")
@@ -338,6 +346,13 @@ def _with_regather(item: tuple[str, int, str], checks: list[dict[str, Any]]) -> 
     result_, number, reason = item
     text = verify_plan.regather_text([c for c in checks if c["issue"] == number])
     return item if text is None else (result_, number, f"{reason}。{text}")
+
+
+def _with_arrival(item: tuple[str, int, str], late: Mapping[int, Sequence[Mapping[str, str]]]) -> tuple[str, int, str]:
+    """条件待ちの行 `item` の理由に、変更が届くのを待つ `check:` の行の、待っているものと説明を足す（#7245）。"""
+    result_, number, reason = item
+    texts = dict.fromkeys(arrival.arrival_text(r) for r in (late[number] if number in late else ()))
+    return (result_, number, f"{reason}。{' / '.join(texts)}") if texts else item
 
 
 def _with_links(approval: Mapping[str, Any], issue: Optional[int] = None, ticket: Optional[tracker.TicketLink] = None) -> dict[str, Any]:
@@ -456,10 +471,13 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: fro
         items.append({**asked, "approval": _with_links(a["approval"], a["issue"], ticket)})
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
+    late = {f"#{n}": rows for n, rows in verify_cycle.arrivals_by_issue(entry).items()}
     for item in items:
         item["title"] = titles.get(item["name"])
         if (origin := targets.get(item["name"])) is not None:  # 確認の Issue: 確かめる元の Issue と環境（#6667・#6720）
             item.update(origin)
+        if item["name"] in late:  # 変更が届くのを待つ行（#7245）
+            item["arrivals"] = late[item["name"]]
         for results, key, found in extras:  # 後の行が前の行の値を上書きする
             if item["result"] in results and item["name"] in found:
                 item[key] = found[item["name"]]

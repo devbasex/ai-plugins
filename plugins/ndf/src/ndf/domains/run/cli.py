@@ -165,6 +165,10 @@ def _parser() -> argparse.ArgumentParser:
         "--now", action="store_true",
         help="--stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す",
     )  # fmt: skip
+    p.add_argument(
+        "--reason", metavar="理由",
+        help="--stop で止める理由。止まりの記録に残す。待っている Issue を #番号 で挙げると、すべて閉じたときに ndf supervisor が流し直しをオーガナイザーに頼む",
+    )  # fmt: skip
     _add_pull_options(p)
     p.add_argument(
         "--restart", action="store_true",
@@ -283,9 +287,10 @@ def _closed_issues(main: Path, numbers: list[int]) -> tuple[set[int], list[str]]
         return set(), [f"Issue が閉じたかを読めず、止まりのまま出した: {exc}"]
 
 
-def _stop_issues(numbers: list[int], main: Path, now: bool = False) -> int:
+def _stop_issues(numbers: list[int], main: Path, now: bool = False, why: Optional[str] = None) -> int:
     """別のプロセスが流している Issue を止める（`stop`）。`now` なら工程の境目を待たない。動いていない番号には何もせず、結果の items で知らせる。"""
-    items, notes = (stop.stop_now if now else stop.stop_issues)(places.resolve("ndf-run", main), numbers, os.environ)
+    reason = halt.with_why(halt.NOW_REASON if now else halt.REASON, why)
+    items, notes = (stop.stop_now if now else stop.stop_issues)(places.resolve("ndf-run", main), numbers, os.environ, reason)
     done = sum(1 for i in items if i["result"] == halt.USER_STOP)
     summary = f"{len(items)} 件のうち {done} 件を止めた"
     metrics = {"issues": len(items), halt.USER_STOP: done}
@@ -382,11 +387,13 @@ def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optiona
         return _to_issue(args.issues[0], args.to_issue, places.main_dir(Path.cwd()), args.account)
     if args.now and not args.stop:
         parser.error("--now は --stop と一緒に渡す")
+    if args.reason is not None and not args.stop:
+        parser.error("--reason は --stop と一緒に渡す")
     if not args.stop:
         return None
     if not args.issues:
         parser.error("--stop には止める Issue の番号を渡す")
-    return _stop_issues(args.issues, places.main_dir(Path.cwd()), args.now)
+    return _stop_issues(args.issues, places.main_dir(Path.cwd()), args.now, args.reason)
 
 
 def _open_pulls(args: argparse.Namespace, main_dir: Path) -> None:

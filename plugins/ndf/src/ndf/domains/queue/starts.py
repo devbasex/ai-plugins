@@ -24,7 +24,19 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, discover, holds, open_pulls, operations, pairs, priority, release_run, stocktake, verify_cycle
+from ndf.domains.queue import (
+    concurrency,
+    discover,
+    holds,
+    open_pulls,
+    operations,
+    pairs,
+    priority,
+    release_run,
+    stocktake,
+    theme_files,
+    verify_cycle,
+)
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -188,7 +200,7 @@ def _hand_starts(
         for number in (n for n in entry["queue"] if n not in passed):
             if number in operations.marked_issues(entry):
                 out.append((main, number, operations.HAND))
-            elif not queue_holds(entry, number, own) and verify_cycle.busy_environment(entry, number) is None:
+            elif not queue_holds(entry, number, own) and not verify_cycle.verify_blocked(entry, number):
                 break  # 空きスロットを待つ Issue が前にある
     return out[: max(room, 0)]
 
@@ -244,7 +256,7 @@ def _queued_starts(
     state: Mapping[str, Any], ready: Mapping[str, Mapping[str, Any]], free: int, taken: Mapping[str, list[int]]
 ) -> list[tuple[str, int, str]]:
     """始めてよいリポジトリ `ready` のキューから、`free` 本の空きで起動する Issue と種類（確かめの Issue は `ndf verify`）。
-    `taken` はリポジトリごとの、この周に起動すると決めた `ndf verify` の続き。
+    `taken` はリポジトリごとの、この周に先に起動すると決めたもの。
     ほかのリポジトリの Issue が待つ口を作る側は、待つ Issue がキューで占める位置で起動する（`pairs.wanted_first`。#7229）。"""
     order: list[tuple[str, int]] = []
     fixes: set[tuple[str, int]] = set()
@@ -257,12 +269,18 @@ def _queued_starts(
         order += [(main, number) for number in started]
         fixes |= {(main, number) for number in entry["queue"][:1] if number == fix_of(entry)}
         later += [(main, number, START) for number in others]
+    begun = {main: list(numbers) for main, numbers in taken.items()}
+    ordered = [(main, number, verify_cycle.kind_of(ready[main], number) or START) for main, number in pairs.wanted_first(state, order)]
     out: list[tuple[str, int, str]] = []
-    for main, number in pairs.wanted_first(state, order):
-        if free > 0 or (main, number) in fixes:  # デフォルトブランチを直す Issue は空きを待たない
-            out.append((main, number, verify_cycle.kind_of(ready[main], number) or START))
-            free -= 1
-    return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
+    for main, number, kind in [*ordered, *later]:  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
+        if free <= 0 and (main, number) not in fixes:  # デフォルトブランチを直す Issue は空きを待たない
+            continue
+        if theme_files.clash_holders(ready[main], number, begun[main]):  # この周に始める Issue とも、同じファイルを変えさせない（#7242）
+            continue
+        out.append((main, number, kind))
+        begun[main].append(number)
+        free -= 1
+    return out
 
 
 def _urgent_starts(
@@ -331,7 +349,7 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: l
     for number in ordered:
         if len(picked) >= free:
             break
-        if verify_cycle.busy_environment(entry, number, [*taken, *picked]) is None:
+        if not verify_cycle.verify_blocked(entry, number, [*taken, *picked]):
             picked.append(number)
     return started + picked, [n for n in queue if n in others]
 
@@ -343,7 +361,8 @@ def _held_back(entry: Mapping[str, Any]) -> set[int]:
 
 def _unstartable(entry: Mapping[str, Any]) -> set[int]:
     """キューのうち今は始めない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
-    人の要望で待たせている（#6814）・対になる Issue の口を作る側を待つ（#7229）。
+    人の要望で待たせている（#6814）・対になる Issue の口を作る側を待つ（#7229）・
+    同じファイルを変えそうな同じテーマの先の Issue を待つ（急ぎの Issue も待つ。#7242）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
     queue = entry["queue"]
     return (
@@ -353,6 +372,7 @@ def _unstartable(entry: Mapping[str, Any]) -> set[int]:
         | waiting_issues(entry)
         | holds.holding(entry)
         | pairs.held_consumers(entry)
+        | theme_files.held_by_files(entry)
         | verify_cycle.verify_held(entry)
     )
 

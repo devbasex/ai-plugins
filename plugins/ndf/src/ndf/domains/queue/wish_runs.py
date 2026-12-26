@@ -61,20 +61,20 @@ _WITHDRAWN = "の版上げの質問は取り下げたので、回答を受け取
 _REMOVED = "を blocked by 待ち（unblock）から外した"
 
 
-def _issue_refs(text: str) -> list[Ref]:
+def issues_named(text: str) -> list[Ref]:
     """文 `text` が挙げた Issue（挙げた順。重なりは 1 つ）。"""
     return list(dict.fromkeys((found[1], int(found[2])) for found in _ISSUE.finditer(text)))
 
 
 def _run_refs(text: str) -> list[Ref]:
     """要望の文 `text` が流すと頼んだ Issue（挙げた順。重なりは 1 つ）。"""
-    found = [ref for clause in CLAUSE.split(text) if _RUN.search(clause) and not NOT_RUN.search(clause) for ref in _issue_refs(clause)]
+    found = [ref for clause in CLAUSE.split(text) if _RUN.search(clause) and not NOT_RUN.search(clause) for ref in issues_named(clause)]
     return list(dict.fromkeys(found))
 
 
 def issue_numbers(text: str) -> list[int]:
     """文 `text` がリポジトリを付けずに `#番号` で挙げた Issue の番号（挙げた順）。"""
-    return [n for repo, n in _issue_refs(text) if repo is None]
+    return [n for repo, n in issues_named(text) if repo is None]
 
 
 def mentioned_numbers(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
@@ -102,7 +102,7 @@ def hurried(text: str) -> bool:
 
 def names_repo(text: str) -> bool:
     """文 `text` に `owner/repo#番号` があるか。"""
-    return any(repo is not None for repo, _n in _issue_refs(text))
+    return any(repo is not None for repo, _n in issues_named(text))
 
 
 def unplanned_refusal(text: str, names: Mapping[str, str]) -> Optional[str]:
@@ -133,7 +133,7 @@ def texts_by_repo(text: str, main: str, names: Mapping[str, str]) -> dict[str, s
     mains = {name.lower(): key for key, name in reversed(names.items())}  # 同じリポジトリの clone が 2 つあれば先のもの
     mains[names[main].lower()] = main
     asked = [main if repo is None else mains[repo.lower()] for repo, _n in _run_refs(text)]
-    own = any(repo is None or repo.lower() == names[main].lower() for repo, _n in _issue_refs(text))
+    own = any(repo is None or repo.lower() == names[main].lower() for repo, _n in issues_named(text))
     targets = dict.fromkeys([*([main] if own or not asked else []), *asked])
     return {target: _text_for(text, names[main], names[target]) for target in targets}
 
