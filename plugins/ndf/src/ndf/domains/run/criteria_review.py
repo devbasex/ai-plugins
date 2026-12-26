@@ -1,8 +1,8 @@
 """`ndf run` の、Issue の受け入れ条件を AI が見直す工程（`review_criteria`。#7034）。`steps.ACTIONS` から選ばれる。
 
 変えるファイルの数の見積もり（`split`）とテストを書く工程の前に置き、後の工程は見直した後の条件を読む。
-`standard`・`strict` ではいつも見直す。`prototype` の工程の定義は確かめられない文の語（`unclear`）を持ち、受け入れ条件が無いか、
-その語を含む条件があるときだけ見直す。`light`・`hotfix` の定義にはこの工程が無い。
+`standard`・`strict` ではいつも見直す。`prototype` の工程の定義は確かめられない文の語（`unclear`）を持ち、受け入れ条件が、
+ほかの章の箇条書きの数以下か（`criteria_edits.outnumbered`。#7199）、その語を含む条件があるときだけ見直す。`light`・`hotfix` の定義にはこの工程が無い。
 
 読むだけの AI が、行ごとの直し（`edits`）と人にしか決められない点（`questions`）を返し、本文はスクリプトが書く。
 
@@ -18,14 +18,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.domains.run import claims, criteria_edits, start_conditions
+from ndf.domains.run import claims, criteria_edits, leftover, start_conditions
 from ndf.domains.run.criteria_edits import Edit, one_line
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
 
 # 見直しの結果を残す記録の項目: `edits`（直しの件数）・`asked`（人へ問うた `decide:` の行の文）
 KEY = "criteria_review"
-# 工程の定義の、確かめられない文の語。あれば、受け入れ条件が無いか、語を含む条件があるときだけ見直す
+# 工程の定義の、確かめられない文の語。あれば、受け入れ条件がほかの章の箇条書きの数以下か、語を含む条件があるときだけ見直す
 UNCLEAR = "unclear"
 
 
@@ -52,7 +52,7 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
 
 
 def _needs_review(step: Mapping[str, Any], body: str) -> bool:
-    if UNCLEAR not in step or not criteria_edits.has_criteria(body):
+    if UNCLEAR not in step or criteria_edits.outnumbered(leftover.authored_text(body)):
         return True
     return any(word in text for text in criteria_edits.editable_rows(body) for word in step[UNCLEAR])
 

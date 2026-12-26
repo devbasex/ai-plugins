@@ -350,7 +350,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `run.steps.<ai_step>.effort` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使う考える深さ（effort）。無ければ claude の既定 |
 | `run.steps.<plain_step>.seconds`（秒） | `workflow/run#steps.<plain_step>.seconds` の値 | 所有PC・リポジトリ | 大きい方 | 次の工程から | 工程の時間の上限 |
 | `run.review_paths` | `[]` | リポジトリ | 上書き | すぐ | 初期開発（prototype）で、触れたら AI の見分けに頼らずにレビューするパス（認証・権限・データの移行など）。gitignore の書き方で、リポジトリの根から見たパスの全体に当てる（!で始めれば外す）。文書とテストのパスにも効く |
-| `run.split_files`（ファイル） | `25` | リポジトリ | 上書き | すぐ | 1 つの PR で変えるファイルの数の目安（生成物と文書（.md）は数えない）。着手の前の見積もりが超えたら、単独でマージできる Issue に分けて順番（after:）を付ける。実装の後に 2 倍を超えたら、PR を出す前に分けられるかを見直す。0 なら分けない |
+| `run.split_files`（ファイル） | `25` | リポジトリ | 上書き | すぐ | 1 つの PR で変えるファイルの数の目安（生成物と文書（.md）は数えない）。着手の前の見積もりが超えたら、単独でマージできる Issue に分けて順番（after:）を付ける。実装の後に 2 倍（見積もりが目安に収まっていれば 1.5 倍）を超えたら、PR を出す前に分けられるかを見直す。0 なら分けない |
 | `run.talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じ Issue の前の会話を claude -p --resume で続ける。secretary は Issue ごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、モードごとに着手した順に fresh・resume・secretary を回して Issue に割り当て、流し直しても替えない（途中でやめた群は fresh にする） |
 | `notify.slack_channel` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知を送る Slack のチャンネル。無ければ通知しない |
 | `notify.slack_mention` | — | ユーザー・所有PC・個人設定・起動ごと | 上書き | すぐ | 通知に付ける Slack のメンション |

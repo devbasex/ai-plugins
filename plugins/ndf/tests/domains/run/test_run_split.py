@@ -227,6 +227,21 @@ def test_実装の後に目安を大きく超えたら_検査の前に見直し_
     assert len(outside.sized) == 2 and outside.calls.index("pr") > 2
 
 
+@pytest.mark.parametrize(
+    ("estimated", "changed", "reviews"),
+    [(2, 4, True), (2, 3, False), (3, 4, False)],
+    ids=["収まる見積もりから1.5倍を超えた", "1.5倍まで", "超える見積もりから2倍まで"],
+)
+def test_実装の後に見直すのは_目安の_2_倍_見積もりが目安に収まっていれば_1_5_倍を超えたときだけ(
+    repo: Path, estimated: int, changed: int, reviews: bool
+) -> None:
+    _limit(repo, 2)
+    outside = Splits(repo, *_code(changed - 1))  # ほかに、偽の AI が 1 件を書く
+    outside.split_answer = _answer(_code(estimated), keep="分けると途中のバージョンが通らない")
+    assert drive(repo, outside)["status"] == "done"
+    assert len(outside.sized) == 1 + reviews  # 着手の前の見積もりと、実装の後の見直し
+
+
 class BuiltSplits(Splits):
     """着手の前は目安（1 件）に収まり、実装の後の見直しで残り 2 件に分ける。見直すたびに AI が違う題を返す。"""
 
@@ -320,13 +335,6 @@ def test_着手の前の分割が一時的な失敗で落ちても_聞き直さ�
     data = drive(repo, outside)
     assert (data["status"], len(outside.sized)) == ("done", 1)
     assert [title for title, _ in outside.filed.filed] == ["残り 1", "残り 2"]
-
-
-def test_実装の後の差分が目安の_2_倍までなら_AI_に見直させない(repo: Path) -> None:
-    _limit(repo, 2)
-    outside = Splits(repo, "src/a.py", "src/b.py", "src/c.py")
-    data = drive(repo, outside)
-    assert data["status"] == "done" and len(outside.sized) == 1  # 着手の前の見積もりだけ
 
 
 def test_目安を_0_にすると分けず_AI_も呼ばない(repo: Path) -> None:

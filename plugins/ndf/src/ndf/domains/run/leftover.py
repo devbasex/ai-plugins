@@ -56,16 +56,21 @@ def conditions_hash(body: str) -> str:
 
 
 def authored_hash(body: str) -> str:
-    """Issue の本文のうち人が書いた所のハッシュ値。NDF が足す章（`NDF_HEADINGS` で始まる見出しから次の `## ` まで）と空白の違いでは変わらない。
+    """Issue の本文のうち人が書いた所（`authored_text`）のハッシュ値。空白の違いでは変わらない。
 
     実装の工程が読んだ本文と、続きから始める時の本文を比べ、人の手で変わったかを見分ける（#6252）。"""
+    return hashlib.sha256(" ".join(authored_text(body).split()).encode()).hexdigest()[:16]
+
+
+def authored_text(body: str) -> str:
+    """Issue の本文のうち人が書いた所。NDF が足す章（`NDF_HEADINGS` で始まる見出しから次の `## ` まで）を除く。"""
     kept, ours = [], False
     for line in body.removesuffix(NO_COMMENTS).splitlines():
         if line.startswith("## "):
             ours = line.startswith(NDF_HEADINGS)
         if not ours:
             kept.append(line)
-    return hashlib.sha256(" ".join(" ".join(kept).split()).encode()).hexdigest()[:16]
+    return "\n".join(kept)
 
 
 def code_left(left: Mapping[str, Any]) -> bool:
