@@ -12,6 +12,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import result
 from ndf.core.issue_body import blocking_start
+from ndf.core.settings import is_sub_repository
 from ndf.domains.backlog import actions
 from ndf.domains.backlog.actions_decide import DECISION_LABEL
 from ndf.domains.queue import authors, judge_materials, start_waits
@@ -39,9 +40,11 @@ def _startable(row: Mapping[str, Any]) -> bool:
 
 
 def _ready_numbers(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Collection[int]) -> list[int]:
-    """担当者のいない Issue のうち、着手の条件が揃い、計画が流してよい範囲（`queue.scope`・`queue.authors`）にあるもの。"""
+    """担当者のいない Issue のうち、着手の条件が揃い、計画が流してよい範囲（`queue.scope`・`queue.authors`・サブリポジトリの必要な理由）にあるもの。"""
     rows = [r for r in tracker.open_rows() if is_issue(r) and not authors.holders(r) and r["number"] not in skip and _startable(r)]
     inside = authors.read_inside(tracker.trust_source(), lambda: rows, scope_of(str(main), env), ndf_settings.load(main).queue)
+    if is_sub_repository(main, env):
+        inside = authors.require_reason(inside, rows)
     outside = {n for numbers in inside.outside.values() for n in numbers}
     return sorted(r["number"] for r in rows if r["number"] not in outside)
 

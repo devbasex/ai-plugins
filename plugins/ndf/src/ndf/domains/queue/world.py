@@ -54,7 +54,7 @@ from ndf.domains.queue import (
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
-from ndf.domains.queue.scope import JUDGE_KEYS, MILESTONE, assignee_of, is_issue, scope_of
+from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of
 from ndf.domains.queue.shape import (
     APPROVE_OPTION,
     REJECT_OPTION,
@@ -83,7 +83,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, queue_slot, release,
+    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
@@ -513,11 +513,11 @@ class World(
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
-        issues = self._issues(main)
-        if scope["kind"] == MILESTONE:
-            issues.set_milestone(number, scope["name"])
-        else:
-            issues.add_label(number, scope["name"])
+        trackers.put_in_scope(self._issues(main), number, scope["kind"], scope["name"])
+
+    def give_reason(self, main: str, number: int, origins: Sequence[int]) -> None:
+        """サブリポジトリの Issue の本文に、元の Issue から写した必要な理由を書く（`need_reason.give`。#7104）。"""
+        need_reason.give(self._issues(main), number, origins)
 
     def block(self, main: str, issue: int, by: int) -> None:
         """`issue` の blocked by に `by` を足す。"""

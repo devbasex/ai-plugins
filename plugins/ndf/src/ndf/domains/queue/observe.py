@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import issue_body, places
-from ndf.domains.ask import files, intake
+from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
     answers,
     decisions,
@@ -313,7 +313,7 @@ def apply_verifications(world: World, main: str, entry: dict[str, Any]) -> None:
     for question in verifications.unapplied(main):
         with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
             verifications.keep_result(main, question["id"], got := world.apply_verification(main, question))
-            filed.note_filed(entry, [got["filed"]])
+            filed.note_filed(entry, [got["filed"]], verify.target_issue(question))
             operations.note_reply(entry, question)  # 運用の Issue なら --wait が戻る（#7175）
 
 

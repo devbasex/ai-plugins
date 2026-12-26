@@ -9,6 +9,8 @@
 
 設定 `queue.assignee` が `me` なら、NDF が使っている管理先の利用者（本人）が担当者に含まれる Issue だけを範囲に入れる。対応する PR の
 担当者が違っても、いなくても、Issue の担当者だけで決める。本人を読めない管理先では絞らず、そのことを `Inside.unread` で返す。
+
+サブリポジトリ（設定 `queue.sub_repository`）では、本文に必要な理由の行（`need_reason`）がある Issue だけを範囲に入れる（#7104）。
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import publish
 from ndf.adapters.github import Authored, GitHub
 from ndf.domains.queue.scope import ALL, ME, is_issue, scope_covers
+from ndf.domains.run import need_reason
 
 # 設定の `queue.authors` の値（だれが作成した Issue を流してよいか）。AUTO は公開リポジトリなら WRITE、ほかは `scope.ALL`
 AUTO, WRITE = "auto", "write"
@@ -28,6 +31,7 @@ ACTIONS_BOT = "github-actions[bot]"
 # 開いている Issue が流してよい範囲の外にある理由（計画の `outside_why` のキー）→ 人が読む文（#6134）
 OTHER_SCOPE, NO_LABEL, NOT_OWNER, CHANGED = "scope", "no_label", "not_owner", "changed"
 NO_ASSIGNEE, OTHER_ASSIGNEE = "no_assignee", "other_assignee"
+NO_REASON = "no_reason"
 WHYS = {
     OTHER_SCOPE: "人が決めた範囲に合わない",
     NO_LABEL: "流してよいラベルが無い",
@@ -35,6 +39,7 @@ WHYS = {
     CHANGED: "流してよいラベルを付けた後に本文か題が変わった",
     NO_ASSIGNEE: "担当者がいない",
     OTHER_ASSIGNEE: "ほかの人が担当している",
+    NO_REASON: "サブリポジトリで流す必要な理由（要望か、メインの Issue の番号）の行が本文に無い",
 }
 # 流してよいラベルの付いた Issue の、本文を最後に変えた時刻・ラベルを付けた出来事・最後に題を変えた出来事
 _LABEL_FIELDS = (
@@ -54,6 +59,7 @@ class Inside(NamedTuple):
     outside: dict[str, list[int]]
     unread: bool = False
     filtered: bool = False
+    needs_reason: bool = False
 
 
 def authors_rule(hub: GitHub, limits: Mapping[str, Any]) -> str:
@@ -151,3 +157,13 @@ def read_inside(
     for number in sorted({r["number"] for r in opened} - inside):
         outside.setdefault(faults[number] if number in faults else OTHER_SCOPE, []).append(number)
     return Inside(rule, sorted(inside), outside, unread)
+
+
+def require_reason(found: Inside, open_rows: Sequence[Mapping[str, Any]]) -> Inside:
+    """サブリポジトリの流してよい範囲: `found`（`read_inside`）の外でない開いている Issue のうち、本文に必要な理由のあるもの（#7104）。
+    `open_rows` は開いている Issue の一覧。ほかの理由で外にある Issue の理由は変えない。"""
+    left = {n for numbers in found.outside.values() for n in numbers}
+    rows = [r for r in open_rows if is_issue(r) and r["number"] not in left]
+    lacking = sorted(r["number"] for r in rows if need_reason.reason_of(r["body"]) is None)
+    inside = sorted({r["number"] for r in rows} - set(lacking))
+    return found._replace(numbers=inside, outside={**found.outside, **({NO_REASON: lacking} if lacking else {})}, needs_reason=True)

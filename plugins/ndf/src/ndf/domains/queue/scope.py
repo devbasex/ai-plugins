@@ -33,8 +33,10 @@ NAMED = "named"
 ASSIGNEE, ASSIGNEE_UNREAD = "assignee", "assignee_unread"
 # 計画のリポジトリの、Issue の一覧が管理先の対象の抽出条件（`issues.redmine.filter`）で絞られているかの項目（#7178）
 FILTERED = "filtered"
+# 計画のリポジトリがサブリポジトリなので、本文に必要な理由（`need_reason`）の無い Issue を流さないかの項目（#7104）
+NEEDS_REASON = "needs_reason"
 # 判断の材料に載せる、流してよい範囲の項目
-JUDGE_KEYS = (SCOPE, AUTHORS, ASSIGNEE, ASSIGNEE_UNREAD, FILTERED, INSIDE, OUTSIDE_WHY, NAMED)
+JUDGE_KEYS = (SCOPE, AUTHORS, ASSIGNEE, ASSIGNEE_UNREAD, FILTERED, NEEDS_REASON, INSIDE, OUTSIDE_WHY, NAMED)
 
 
 def parse_scope(text: str) -> Optional[dict[str, str]]:
@@ -64,11 +66,16 @@ def limits_of(entry: Mapping[str, Any]) -> tuple[Any, str]:
 
 
 def narrowed(entry: Mapping[str, Any]) -> bool:
-    """計画のリポジトリが、人の決めた範囲・作成者・担当者・対象の抽出条件のどれかで絞られているか。絞られていなければ `INSIDE` は使わない。
+    """計画のリポジトリが、人の決めた範囲・作成者・担当者・対象の抽出条件・サブリポジトリの必要な理由のどれかで絞られているか。絞られていなければ `INSIDE` は使わない。
     作成者の絞り方をまだ読めていない（None）間は絞られているとみなす。前の形の計画の途中の周には項目が無い。"""
     scope, assignee = limits_of(entry)
     by_author = AUTHORS in entry and entry[AUTHORS] != ALL
-    return scope is not None or by_author or bool(entry.get(FILTERED)) or (assignee == ME and not entry.get(ASSIGNEE_UNREAD))
+    return (
+        scope is not None
+        or by_author
+        or bool(entry.get(FILTERED) or entry.get(NEEDS_REASON))
+        or (assignee == ME and not entry.get(ASSIGNEE_UNREAD))
+    )
 
 
 def _text(scope: Mapping[str, str]) -> str:

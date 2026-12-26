@@ -22,10 +22,14 @@
 コードの変更と、マージの後に行う操作が混ざる Issue は、ファイルの数によらず、操作だけの残りを運用の Issue（`operation`）に分ける（#7176）。
 運用の Issue はラベルを付けて起票し、コードを作る Issue のすべてを `after:` で待つ。見るのは着手の前だけで、混ざるかは AI が読まないと
 分からないので、モードを選ぶ AI の挙げたファイルが目安に収まっても AI を呼ぶ。目安が 0 なら見ない。トグル `operation.HANDS_OVER` がオフの間は行わない。
+
+サブリポジトリ（個人設定 `queue.sub_repository`）では、残りの Issue の本文にこの Issue の必要な理由を写し、流してよい範囲（`queue.scope`）へ
+入れる。理由の無い Issue は、`ndf supervisor` が流さないためである（`need_reason`。#7104）。
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
@@ -34,10 +38,12 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.github_limits import GitHubError
 from ndf.core import issue_body
-from ndf.domains.run import operation, outcome, record, regenerate, report, step_settings
+from ndf.core.settings import is_sub_repository
+from ndf.domains.backlog import sub_scope
+from ndf.domains.run import need_reason, operation, outcome, record, regenerate, report, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
-from ndf.domains.run.trackers import Tracker
+from ndf.domains.run.trackers import Tracker, put_in_scope
 
 # 決めたことを残す記録の項目
 KEY = "split"
@@ -227,6 +233,7 @@ def _divide(job: Job, built: bool) -> None:
     if handed is not None:  # 運用の Issue は、コードを作る Issue のすべてを待つ
         rest, waits = [*rest, handed], [*waits, list(range(1, codes + 1))]
     count = len(rest) + 1
+    reason_section = _reason_section(job, tracker)
     parts, numbers = [], [job.number]
     for at, (part, before) in enumerate(zip(rest, waits), start=2):
         operates = part is handed
@@ -235,12 +242,14 @@ def _divide(job: Job, built: bool) -> None:
             if operates
             else "この Issue だけでマージできる形で作り、途中の機能はフィーチャートグルで隠すか、呼ばれない形で入れる。"
         )
-        text = f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{count}）。{how}\n"
+        text = f"{part['body']}\n\n{ORIGIN_HEADING}\n\n{tracker.ref(job.number)} から分けた（{at}/{count}）。{how}\n{reason_section}"
         url = tracker.file(part["title"], text, found["since"], labels=[operation.LABEL] if operates else [])
         number = int(url.rstrip("/").rsplit("/", 1)[-1])
         if before:
             # 着手の条件は、どの管理先でも `#番号` を同じ管理先の番号として読む（PR に書く `tracker.ref` の形は読まない。#7086）
             tracker.wait_on(number, [f"after: #{numbers[n - 1]}" for n in before])
+        if reason_section:
+            _put_part_in_scope(job, tracker, number)
         parts.append(url)
         numbers.append(number)
     _tie_rest(job, tracker, numbers, waits)
@@ -262,6 +271,23 @@ def _divide(job: Job, built: bool) -> None:
         job.data[KEY][OPERATION] = parts[-1]
     if built:
         raise Narrowed(f"差分が目安を大きく超えたので、この Issue の範囲を絞る。{reason}")
+
+
+def _reason_section(job: Job, tracker: Tracker) -> str:
+    """残りの Issue の本文に足す、この Issue から写した必要な理由の章。サブリポジトリでなければ空（#7104）。"""
+    if not is_sub_repository(job.main, os.environ):
+        return ""
+    return f"\n{need_reason.reason_section(need_reason.copied_reason(tracker, [job.number]))}"
+
+
+def _put_part_in_scope(job: Job, tracker: Tracker, number: int) -> None:
+    """サブリポジトリで分けた Issue を、流してよい範囲へ入れる。範囲を決めていなければ付けるものが無い（#7104）。"""
+    scope = sub_scope.stocktake_scope(job.main, os.environ)
+    if scope is None:
+        return
+    kind, _, name = scope.partition(":")
+    put = partial(put_in_scope, tracker, number, kind, name.strip())
+    _or_progress(job, f"{tracker.ref(number)} を流してよい範囲（{scope}）へ入れられない", put)
 
 
 def _tie_rest(job: Job, tracker: Tracker, numbers: Sequence[int], waits: Sequence[Sequence[int]]) -> None:

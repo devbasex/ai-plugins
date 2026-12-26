@@ -135,6 +135,14 @@ class Tracker(Protocol):
     def add_label(self, number: int, name: str) -> None: ...
 
 
+def put_in_scope(issues: Tracker, number: int, kind: str, name: str) -> None:
+    """Issue `number` に、流してよい範囲（設定 `queue.scope` の `<kind>:<name>`）のマイルストーンかラベルを付ける。"""
+    if kind == "milestone":
+        issues.set_milestone(number, name)
+    else:
+        issues.add_label(number, name)
+
+
 def _redmine(main: Path, code: GitHubIssues) -> Tracker:
     return RedmineIssues(tickets.context_of(main), tickets.ticket_io(main), main, code)
 
