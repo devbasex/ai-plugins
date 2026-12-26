@@ -7,9 +7,6 @@ name: Script structure
 # 同じワークフローの ndf-contracts-check は、Skill の下のスキーマが契約のスキーマ（plugins/ndf/contracts/schemas/ndf-settings/）の
 # コピーと同じかと、コードが引く上限の方針が plugins/ndf/contracts/limits/ にあるかを確かめる。
 #
-# script-structure-check の 2 つ目の手順は、#3672 の削除の一覧（scripts/legacy-branch-decl.json）の各行のパスに、旧いブランチ
-# 戦略の宣言のキーが残っていないかを照らす（受け入れ条件 21）。
-#
 # script-structure-check の後半の手順は、Issue の記載項目の定義（plugins/ndf/contracts/schemas/ndf-settings/issue-items.schema.json）と、
 # GitHub のフォーム・out-of-scope の本文の骨格・仕様のテンプレートが食い違っていないかを確かめる（#2737 の一致の検査）。
 #
@@ -114,8 +111,6 @@ jobs:
           update-environment: false
       - name: Check the script structure
         run: python3 scripts/check-script-structure.py
-      - name: Check that the legacy branch declaration keys are removed
-        run: python3 scripts/check-legacy-branch-decl.py
       # 差分で足した外部の Action の uses: の SHA が、注記のタグが指すコミットと同じか（#3691 の決定 13・不変条件 I10）。
       # uses: の行が変わらなければ gh を呼ばずに skipped で終わる。初回の PR と Dependabot の PR の両方に効く
       - name: Check that changed action pins match their version notes

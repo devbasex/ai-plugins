@@ -281,7 +281,7 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 | 文書の一式 | `docs/<対象>/fragments/` の断片（今は `docs/ndf/`。組み立てた文書は `docs` のブランチ） | `ndf run` の工程「文書」が、コードの変更と同じ PR で書き直す | 機能を消す PR で、同じ工程が章を消す |
 | 指針と手引き | `docs/development-guideline.md`・`docs/versioning-and-distribution.md`・`docs/plugin-development-guide.md`・`docs/project-overview.md` | 決まりを変える PR で直す | 一式か別の指針へ移したら消す |
 | 生成物 | 用語集の文書（`docs` のブランチの `docs/glossary.md`・`docs/glossary/*.md`。追跡しない）・`docs/metrics/` | 生成のスクリプトだけが書く。手で直さない | 元のデータと一緒に |
-| 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/claude-code-skills-survey/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/` | 書いた日の内容のまま直さない | 使われなくなったら、今も効く決定を受け持つ文書へ短く移してから消す。消したものは Git の履歴で読む |
+| 日付の記録 | `docs/presentations/`・`docs/articles/`・`docs/claude-code-skills-official-reference/`・`docs/development-history/` | 書いた日の内容のまま直さない | 使われなくなったら、今も効く決定を受け持つ文書へ短く移してから消す。消したものは Git の履歴で読む |
 
 - 新しい文書は、上の種類のどれかに置く。どの種類にも当たらない文書は作らず、一式の章にする
 

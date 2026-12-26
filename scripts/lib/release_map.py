@@ -1,7 +1,6 @@
 """PR と時刻を「載った版」（PR が載った正式版）へ寄せる（#1316 の決定 1・2・11）。
 
-計測のスクリプト（`scripts/token-usage.py` の軸 `release` と `scripts/measure/claude-p-usage.py`）が呼ぶ
-唯一の寄せ方。寄せる順は次のとおり:
+計測のスクリプト（`scripts/token-usage.py` の軸 `release`）が呼ぶ唯一の寄せ方。寄せる順は次のとおり:
 
 1. 本番ブランチのコミットの行 `Ndf-Unit-Pulls: <plugin> <版> ...`（件名を問わない）か、その単位の行が無ければ
    件名 `Release: <plugin> v<版>` のコミットの `Ndf-Included-Pulls` に PR の番号が載っていれば、その版
@@ -133,12 +132,6 @@ class ReleaseMap:
         self.versions = sorted(releases, key=lambda r: r.tagged_at)
         self.commits = commits
         self.prs = {p["number"]: p for p in prs}
-        self.by_branch: dict[str, list[dict]] = {}
-        self.by_issue: dict[int, list[dict]] = {}
-        for p in prs:
-            self.by_branch.setdefault(p.get("headRefName") or "", []).append(p)
-            for n in re.findall(r"#(\d+)", p.get("title") or ""):
-                self.by_issue.setdefault(int(n), []).append(p)
         self._counts: dict[str | None, set[int]] | None = None
 
     @classmethod
@@ -182,15 +175,3 @@ class ReleaseMap:
                     continue
                 self._counts.setdefault(self.version_of_pr(n)[0], set()).add(n)
         return set(self._counts.get(version, set()))
-
-    def merged_pr_of_issues(self, issues: list[int]) -> list[int]:
-        """課題を題に持つマージ済みの PR のうち、番号の最も小さい 1 件（無ければ空）。"""
-        found = [p["number"] for i in issues for p in self.by_issue.get(i, []) if p.get("mergedAt")]
-        return sorted(set(found))[:1]
-
-    def window(self, version: str) -> tuple[float | None, float]:
-        """版の期間（前の正式版のタグの時刻, この版のタグの時刻]。"""
-        for i, r in enumerate(self.versions):
-            if r.version == version:
-                return (self.versions[i - 1].tagged_at if i else None), r.tagged_at
-        raise KeyError(version)
