@@ -85,6 +85,33 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "move-sub-repository",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--main": {
+          "type": "string",
+          "description": "メインリポジトリの場所。features.sub_patrols が On でなければ何も書かない"
+        },
+        "--by": {
+          "type": "string",
+          "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "サブリポジトリの根。省けば今の場所"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--main"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "receive",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

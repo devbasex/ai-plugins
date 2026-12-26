@@ -9,6 +9,10 @@
     ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--root <リポジトリ>]
     ndf settings receive --scope user|pc [--by <人>] < コピーの全体
 
+    ndf settings move-sub-repository --main <メインリポジトリ> [--by <人>] [--root <サブリポジトリ>]
+                                                                   個人設定 queue.sub_repository を、メインの共有の設定
+                                                                   queue.sub_patrols へ移す（`sub_move`。#7305）
+
     ndf settings upgrades [--apply <ハッシュ> | --done <ID> | --decline <ID> --reason <理由>] [--root <リポジトリ>]
                                                                    新しいバージョンへの対応の項目を示し、記録する（`upgrades`。#6855）
 
@@ -28,11 +32,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import settings as core
-from ndf.domains.settings import migration, scopes, upgrades, write
+from ndf.domains.settings import migration, scopes, sub_move, upgrades, write
 from ndf.testing import capacity  # noqa: F401 マシンから決まる既定（`resources.test_slots.*`）を設定の部品へ登録する
 from ndf.values import SHA256_HEX
 
@@ -79,6 +84,10 @@ def _parser() -> argparse.ArgumentParser:
     rc = sub.add_parser("receive", help="ユーザーか所有PC の設定のコピーの全体を標準入力から受け取って置き換える")
     rc.add_argument("--scope", required=True, choices=[core.USER, core.PC], help="置き換えるコピーのスコープ")
     rc.add_argument("--by", help=by)
+    mv = sub.add_parser(sub_move.NAME, help="個人設定 queue.sub_repository を、メインリポジトリの共有の設定 queue.sub_patrols へ移す")
+    mv.add_argument("--main", required=True, help="メインリポジトリの場所。features.sub_patrols が On でなければ何も書かない")
+    mv.add_argument("--by", help=by)
+    mv.add_argument("--root", default=".", help="サブリポジトリの根。省けば今の場所")
     return p
 
 
@@ -97,10 +106,17 @@ def main(argv: list[str]) -> int:
         return result.emit(write.set_value(root, args.key, args.value, args.scope, args.if_revision, args.by))
     if args.cmd == "unset":
         return result.emit(write.unset_value(root, args.key, args.scope, args.if_revision, args.by))
+    if args.cmd == sub_move.NAME:
+        return result.emit(sub_move.move_setting(root, Path(args.main), args.by))
+    return result.emit(_by_digest(root, args))
+
+
+def _by_digest(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """差分を示してから、そのハッシュを受けて書くサブコマンド（`upgrades`・`migrate`）。"""
     if args.apply is not None and not SHA256_HEX.fullmatch(args.apply):
-        return result.emit(result.stopped(TOOL, "invalid", f"--apply の値は 64 桁の小文字の 16 進: {args.apply[:16]}"))
+        return result.stopped(TOOL, "invalid", f"--apply の値は 64 桁の小文字の 16 進: {args.apply[:16]}")
     if args.cmd == upgrades.NAME:
-        return result.emit(upgrades.run(root, args.apply, args.done, args.decline, args.reason))
+        return upgrades.run(root, args.apply, args.done, args.decline, args.reason)
     if args.apply is None:
-        return result.emit(migration.plan(root))
-    return result.emit(migration.apply(root, args.apply))
+        return migration.plan(root)
+    return migration.apply(root, args.apply)

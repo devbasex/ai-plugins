@@ -21,16 +21,16 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.core import settings
-from ndf.domains.queue import debt_run, discover_run, doc_patrol_run, events, health, judge_materials, stocktake_run
+from ndf.core import settings, sub_repository
+from ndf.domains.queue import debt_run, discover_run, doc_patrol_run, health, judge_materials, stocktake_run
 from ndf.domains.queue.shape import VERSIONED
 from ndf.domains.run import destination
 from ndf.domains.settings import write
 
-KEY, FEATURE = "queue.sub_patrols", "sub_patrols"
+KEY, FEATURE = sub_repository.PATROLS_KEY, sub_repository.PATROLS_FEATURE
 SAME_AS_MAIN = "same_as_main"
 # 巡回の種類（設定に書く語）
-DISCOVER, DEBT, HEALTH, STOCKTAKE, DOCS = "discover", "debt", "health", events.STOCKTAKE, "docs"
+DISCOVER, DEBT, HEALTH, STOCKTAKE, DOCS = "discover", "debt", "health", sub_repository.STOCKTAKE, sub_repository.DOCS
 # 種類の、人が読む名前
 LABELS = {
     DISCOVER: "課題発見",
@@ -41,7 +41,7 @@ LABELS = {
 }
 KINDS = tuple(LABELS)
 # 設定に書いていないサブリポジトリでも、今と同じく動かす種類
-UNLISTED = (STOCKTAKE, DOCS)
+UNLISTED = sub_repository.KEPT_PATROLS
 # 頻度の項目。数え方は今の設定（秒・本・日・行）と同じ
 INTERVAL, MERGED, DAYS, AUDIT_DAYS, LINES = "interval_seconds", "merged_pulls", "days", "audit_days", "changed_lines"
 # 課題発見の、待っている Issue が少なくなったときにも始めるしきい値と、最短の間隔。`same_as_main` のときだけ頻度に入る

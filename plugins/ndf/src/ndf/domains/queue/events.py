@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.core import sub_repository
 from ndf.domains.queue.open_pulls import planned
 from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, in_flight, waiting_issues
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
@@ -25,7 +26,7 @@ ASKING, STUCK, DONE = "asking", "stuck", "done"
 HUMAN_WORK = "human_work"
 RELEASED, NDF_BUG, PAUSED, JUDGED = "released", "ndf_bug", "paused", "judged"
 # 棚卸しが終わった（#6439）
-STOCKTAKE = "stocktake"
+STOCKTAKE = sub_repository.STOCKTAKE
 # 課題発見が終わった（#6576）
 DISCOVERED = "discovered"
 # 計画が流す中で起票した Issue を、流してよい範囲へ入れられなかった（#6683。`filed`）
