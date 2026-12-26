@@ -117,6 +117,25 @@ def test_redmine_config_names_the_broken_field(tmp_path: Path, patch: dict[str, 
     assert field in str(err.value)
 
 
+def test_redmine_config_reports_the_first_broken_field_in_a_fixed_order(tmp_path: Path) -> None:
+    """現状固定: 今の実装の文と、複数が壊れているときに言う順を期待値にした（#7309）。"""
+    doc = _with(url=1, project=2, statuses={"done": True, "rejected": 6, "reopen": 2}, branch_prefix="release/x/", include_subprojects=1)
+    said = []
+    for key in ("url", "project", "statuses", "branch_prefix", "include_subprojects"):
+        with pytest.raises(tracker.ConfigError) as err:
+            tracker.redmine_config(_main(tmp_path, doc), ENV)
+        said.append(str(err.value))
+        doc["issues"]["redmine"][key] = {**CFG["issues"]["redmine"], "include_subprojects": True}[key]
+    assert said == [
+        "issues.redmine.url は https:// で始まる URL で書く: 1",
+        "issues.redmine.project は文字列で書く",
+        "issues.redmine.statuses.done は整数で書く: True",
+        "issues.redmine.branch_prefix 'release/x/' は NDF の接頭辞 'release/' と重なる",
+        "issues.redmine.include_subprojects は true か false で書く: 1",
+    ]
+    assert tracker.redmine_config(_main(tmp_path, doc), ENV).include_subprojects is True
+
+
 def test_redmine_config_takes_redmine_server_as_the_cli_reads_it(tmp_path: Path) -> None:
     """`REDMINE_SERVER` は redmine-cli が読む値なので、NDF は形を縛らず末尾の `/` だけを除いて識別に使う。"""
     assert tracker.redmine_config(_main(tmp_path, CFG), {"REDMINE_SERVER": "http://x.example.com/"}).endpoint == "http://x.example.com"

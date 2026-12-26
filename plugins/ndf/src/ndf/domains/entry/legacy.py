@@ -44,8 +44,11 @@ EXPANDS = re.compile(r"[$`*?]|^~")
 # シェルで語を区切る文字（空白と制御演算子・リダイレクトの文字）
 BLANKS = frozenset(" \t\n")
 OPERATORS = frozenset(";&|()<>")
+WORD_ENDS = BLANKS | OPERATORS
 # 引用の外でエスケープか引用を始める文字
 QUOTING = frozenset("\\'\"")
+# 引用の外で閉じる文字 → 開く文字。1 語の中で組になると、パス名の展開（`accoun[t]`）かブレース展開（`{c,d}`・`{1..3}`）になる
+EXPANSION_OPENERS = {"]": "[", "}": "{"}
 NO_RECORD = (
     "前のバージョンの NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
     "隣に旧い {copy} が無くても、同じ設定ディレクトリを使うほかのコンテナの前のバージョンの NDF が使っていないことを確かめてから削除する"
@@ -398,39 +401,40 @@ def _script_words(text: str) -> set[str] | None:
     ブレース（`/accounts/{c,d}/ndf/<名前>`）を含む語は、パス名の展開やブレース展開で値が決まり呼ぶ先を確定できないので、
     これも None。単独の `{`・`}`（関数の本体の区切り）は語の中で組にならないので展開ではない。"""
     words: set[str] = set()
-    word: list[str] = []
-    started = False  # 語が始まったか（空の引用 `''` だけの語も 1 語）
-    bracket = False  # 引用の外の `[` が今の語にあったか
-    brace = False  # 引用の外の `{` が今の語にあったか（`{c,d}`・`{1..3}` のブレース展開）
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c in BLANKS or c in OPERATORS:
-            if started:
-                words.add("".join(word))
-                word, started, bracket, brace = [], False, False, False
+    i = 0
+    while i < len(text):
+        if text[i] in WORD_ENDS:
             i += 1
-            continue
-        if c == "#" and not started:
+        elif text[i] == "#":
             end = text.find("\n", i)
-            i = n if end < 0 else end
-            continue
-        started = True
+            i = len(text) if end < 0 else end
+        else:
+            word, i = _script_word(text, i)
+            if word is None:
+                return None
+            words.add(word)
+    return words
+
+
+def _script_word(text: str, i: int) -> tuple[str | None, int]:
+    """`text[i]` から始まる 1 語（空の引用 `''` だけの語も 1 語）の引用とエスケープを外した形と、その次の位置。シェルと同じに
+    解けない引用か、展開で値が決まるブラケット・ブレースを含む語は None。"""
+    word: list[str] = []
+    bare: set[str] = set()  # 今の語に、引用の外で出た文字
+    while i < len(text) and text[i] not in WORD_ENDS:
+        c = text[i]
         if c in QUOTING:
             part, i = _quoted_part(text, i)
             if part is None:
-                return None
+                return None, i
             word.append(part)
             continue
-        if (c == "]" and bracket) or (c == "}" and brace):
-            return None
-        bracket = bracket or c == "["
-        brace = brace or c == "{"
+        if c in EXPANSION_OPENERS and EXPANSION_OPENERS[c] in bare:
+            return None, i
+        bare.add(c)
         word.append(c)
         i += 1
-    if started:
-        words.add("".join(word))
-    return words
+    return "".join(word), i
 
 
 def _quoted_part(text: str, i: int) -> tuple[str | None, int]:

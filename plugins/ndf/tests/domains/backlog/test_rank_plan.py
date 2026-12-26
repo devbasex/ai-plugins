@@ -331,6 +331,26 @@ def test_retable_drops_closed_issues_and_recomputes_the_boundary():
     assert 2 not in _numbers(near) and near["boundary"]["number"] == 3
 
 
+def test_retable_drops_closed_issues_from_sub_issues_and_edges_and_keeps_the_settings():
+    """現状固定: 今の実装の出力を期待値にした（#7309）。"""
+    ests = [_est(10, 20, size=13), _est(11, 5), _est(12, 5), _est(13, 1)]
+    quality = {"label": "quality", "ratio": 0.2, "min": 1}
+    issues = {e.number: {"milestone": NEAR, "labels": ["quality"] if e.number == 13 else [], "created_at": "2026-10-01"} for e in ests}
+    board = rank_decide.Board(issues, {e.number: e for e in ests}, Config(capacity=40, quality=quality), [NEAR, NEXT],
+                              sub_issues={10: [11, 12]}, edges=frozenset({(12, 11)}), sized=frozenset({12}))  # fmt: skip
+    snap = rank_decide.compute(board)["board"]
+
+    def seen(gone: set[int]) -> tuple:
+        near, nxt = rank_decide.retable(snap, {13: NEXT}, gone)
+        assert _numbers(nxt) == [13] and nxt["rows"][0]["quality_slot"] is True
+        sources = {r["number"]: r["sources"]["size"] for r in near["rows"]}
+        return _numbers(near), near["large_slot"]["issue"], near["large_slot"]["slice"], sources
+
+    assert seen(set()) == ([11, 10, 12], 10, 11, {11: "llm", 10: "llm", 12: "records"})
+    assert seen({11}) == ([10, 12], 10, 12, {10: "llm", 12: "records"})
+    assert seen({10}) == ([11, 12], None, None, {11: "llm", 12: "records"})
+
+
 def test_cycle_across_milestones_is_refused():
     # 別々のマイルストーンにある #1 → #2 → #1 の輪も、未所属の課題の輪も止める
     for location in ({1: NEAR, 2: NEXT}, {1: None, 2: None}):
