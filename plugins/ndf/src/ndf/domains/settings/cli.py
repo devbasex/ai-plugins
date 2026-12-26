@@ -85,7 +85,7 @@ def _parser() -> argparse.ArgumentParser:
     rc.add_argument("--scope", required=True, choices=[core.USER, core.PC], help="置き換えるコピーのスコープ")
     rc.add_argument("--by", help=by)
     mv = sub.add_parser(sub_move.NAME, help="個人設定 queue.sub_repository を、メインリポジトリの共有の設定 queue.sub_patrols へ移す")
-    mv.add_argument("--main", required=True, help="メインリポジトリの場所。features.sub_patrols が On でなければ何も書かない")
+    mv.add_argument("--main", required=True, help="メインリポジトリの場所")
     mv.add_argument("--by", help=by)
     mv.add_argument("--root", default=".", help="サブリポジトリの根。省けば今の場所")
     return p

@@ -27,7 +27,7 @@ class Pair:
             git_sandbox.sh(root, "init", "-q")
             git_sandbox.sh(root, "remote", "add", "origin", f"https://github.com/{name}.git")
         self.shared, self.local = self.main / ".ndf/settings.json", self.sub / ".ndf/settings.local.json"
-        self.put(self.shared, {"features": {"sub_patrols": True}})
+        self.put(self.shared, {})
         self.put(self.local, {"queue": {"sub_repository": True, "scope": "label:needs"}})
 
     def put(self, path: Path, data: dict[str, Any]) -> None:
@@ -40,7 +40,6 @@ class Pair:
 @pytest.fixture
 def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pair:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.delenv("NDF_FEATURE_SUB_PATROLS", raising=False)
     return Pair(tmp_path)
 
 
@@ -57,7 +56,7 @@ def _queue(path: Path) -> dict[str, Any]:
 
 def test_移すと_メインに棚卸しと文書の巡回だけが書かれ_個人設定から消える(pair: Pair, capsys):
     others = {"example/lib": "same_as_main"}
-    pair.put(pair.shared, {"features": {"sub_patrols": True}, "queue": {"discover_below": 3, "sub_patrols": others}})
+    pair.put(pair.shared, {"queue": {"discover_below": 3, "sub_patrols": others}})
     assert _move(pair, capsys)["status"] == "ok"
     assert _queue(pair.shared) == {"discover_below": 3, "sub_patrols": {**others, TOOL: KEPT}}
     assert _queue(pair.local) == {"scope": "label:needs"}
@@ -72,7 +71,7 @@ def test_移すと_メインに棚卸しと文書の巡回だけが書かれ_個
 
 
 def test_メインにもうある設定は_値を変えずに個人設定だけを消す(pair: Pair, capsys):
-    pair.put(pair.shared, {"features": {"sub_patrols": True}, "queue": {"sub_patrols": {TOOL.lower(): {"discover": {}}}}})
+    pair.put(pair.shared, {"queue": {"sub_patrols": {TOOL.lower(): {"discover": {}}}}})
     before = pair.shared.read_bytes()
     assert _move(pair, capsys)["status"] == "ok"
     assert pair.shared.read_bytes() == before and "sub_repository" not in _queue(pair.local)
@@ -100,14 +99,6 @@ def test_個人設定を消せなければ理由を返し_もう一度実行す�
         assert _move(pair, capsys)["status"] == "stopped"
     assert _queue(pair.shared)["sub_patrols"] == {TOOL: KEPT} and _queue(pair.local)["sub_repository"] is True
     assert _move(pair, capsys)["status"] == "ok" and "sub_repository" not in _queue(pair.local)
-
-
-def test_トグルがOffなら_何も書かずに理由を返す(pair: Pair, capsys):
-    pair.put(pair.shared, {})
-    before = pair.files()
-    got = _move(pair, capsys)
-    assert (got["status"], got["cause"]["kind"]) == ("stopped", "refused") and "features.sub_patrols" in got["summary"]
-    assert pair.files() == before
 
 
 def test_worktreeを渡しても_計画が読むメインディレクトリへ書く(pair: Pair, capsys, tmp_path: Path):

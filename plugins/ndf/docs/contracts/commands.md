@@ -374,7 +374,7 @@
 | `ndf settings get` | `key`（string・必須・位置）: キーの名前（例: worktree.disk.free_floor_gib）<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings migrate` | `--root`（string・必須）: リポジトリの根<br>`--apply`（string・任意）: 承認した差分のハッシュ（migrate が示した 64 桁の 16 進） |
-| `ndf settings move-sub-repository` | `--main`（string・必須）: メインリポジトリの場所。features.sub_patrols が On でなければ何も書かない<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: サブリポジトリの根。省けば今の場所 |
+| `ndf settings move-sub-repository` | `--main`（string・必須）: メインリポジトリの場所<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: サブリポジトリの根。省けば今の場所 |
 | `ndf settings receive` | `--scope`（string・必須・値 `user`・`pc`）: 置き換えるコピーのスコープ<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前 |
 | `ndf settings schema` | 引数を受けない |
 | `ndf settings set` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`value`（string・必須・位置）: 値。文字列のキーならそのまま、ほかは JSON として読む<br>`--scope`（string・必須・値 `pc`・`repo`・`local`・`container`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |

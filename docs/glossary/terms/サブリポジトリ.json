@@ -1,7 +1,7 @@
 {
   "term": "サブリポジトリ",
   "context": "ndf-parallel",
-  "meaning": "プロジェクトの主リポジトリでないリポジトリ。ndf supervisor の計画では、clone の個人設定 `queue.sub_repository` が真のものをそう扱い、課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは流してよい範囲の中の Issue だけを見る。流すのは、本文に必要な理由（要望か、主リポジトリの Issue の番号）がある Issue と、人が名指しした Issue だけである",
+  "meaning": "プロジェクトの主リポジトリでないリポジトリ。ndf supervisor の計画では、主リポジトリの設定 `queue.sub_patrols` で決まるもの（決まらなければ、clone の個人設定 `queue.sub_repository` が真のもの）をそう扱い、主リポジトリが選んだ種類の巡回（選んでいなければ棚卸しと文書の巡回）だけを自動で始め、棚卸しは流してよい範囲の中の Issue だけを見る。流すのは、本文に必要な理由（要望か、主リポジトリの Issue の番号）がある Issue と、人が名指しした Issue だけである",
   "source": "docs/ndf/detail/queue.md",
   "code": "sub_repository"
 }

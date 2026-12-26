@@ -11,6 +11,7 @@ from typing import TypeVar
 import git_sandbox
 import pytest
 from ndf.contracts import result
+from ndf.core import places, sub_repository
 from ndf.core.sub_repository import is_sub_repository
 from ndf.domains.backlog import sub_scope
 from ndf.domains.queue import debt_patrol, discover, shape, stocktake_run
@@ -72,7 +73,7 @@ def test_サブでは契機に当たっても負債を自動で測らない(clon
 @pytest.mark.parametrize(("sub", "seen"), [(False, "本人の担当と、担当者のいないものだけ"), (True, SCOPE)])
 def test_サブの棚卸しの指示は_流してよい範囲の中だけを見せる(clone: Path, monkeypatch: pytest.MonkeyPatch, sub: bool, seen: str) -> None:
     _set(clone, "queue.scope", SCOPE)
-    _set(clone, "queue.sub_repository", str(sub).lower())
+    sub_repository.write_rule(places.resolve("ndf-run", clone), False if sub else None)
     prompts: list[str] = []
 
     def call_ai(prompt: str, *_args: object) -> tuple[dict[str, object], Spend, None]:

@@ -88,7 +88,7 @@ def test_途中で止まっても済んだ項目を飛ばして続きから進�
     _run(repo, done="boundary-paths")
     states = _states(_run(repo))
     assert states["boundary-paths"] == "done"
-    assert {k for k, s in states.items() if s == "open"} == {"branch-strategy", "mvv", "project-tests", "queue-assignee"}
+    assert {k for k, s in states.items() if s == "open"} == {"branch-strategy", "mvv", "project-tests", "queue-assignee", "sub-patrols"}
 
 
 def test_行わないと決めた項目は理由とともに残り_また出ない(repo: Path) -> None:
@@ -107,6 +107,13 @@ def test_開いている_Issue_へ担当者を付ける案内が出て_絞らな
     assert "ndf supervisor --take-ready" in row["steps"] and "ndf settings set queue.assignee all --scope local" in row["steps"]
     _run(repo, done="queue-assignee")
     assert _states(_run(repo))["queue-assignee"] == "done" == _rows(repo)["queue-assignee"]["state"]
+
+
+def test_サブリポジトリの巡回の設定へ移すコマンドが案内され_記録すると消える(repo: Path) -> None:
+    row = next(i for i in _run(repo)["items"] if i.get("id") == "sub-patrols")
+    assert row["state"] == "open" and "ndf settings move-sub-repository --main" in row["steps"]
+    _run(repo, done="sub-patrols")
+    assert _states(_run(repo))["sub-patrols"] == "done"
 
 
 def test_利用者が既定から変えた値を黙って変えない(repo: Path) -> None:
