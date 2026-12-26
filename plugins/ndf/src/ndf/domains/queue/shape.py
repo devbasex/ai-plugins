@@ -46,6 +46,8 @@ AGAIN, START = "again", "start"
 CI_WAITING, SLOT_WANTED = "ci_waiting", "slot_wanted"
 # 計画のリポジトリの、`CHECK_MISSING`・`FROZEN` で流し直した Issue の項目（流し直しごとに 1 つ並べ、回数を数える）
 RETRIED = "retried"
+# 計画のリポジトリの、プロセスが消えて（`report.LOST`）続きを起動した Issue と、最後に落ちた工程・その工程で続けて起動した回数の項目（#7330）
+LOST_RUNS = "lost_runs"
 # 計画のリポジトリの、見回りで流し直す続き（`AGAIN` のうち `CHECK_MISSING` で流し直すもの）の項目。スロットの空きを待たずに起動する（#6098）
 PATROL = "patrol"
 # 計画のリポジトリの承認待ち（材料を添えて人に質問する Issue）と、`ndf run` へ渡す前の人の回答の項目
@@ -206,7 +208,7 @@ def new_entry() -> dict[str, Any]:
     `release_run` は起動した版上げ（`release_row`。無ければ None。#6010）。`release_retry` は一時的な失敗で流し直す版上げ（無ければ None。#6622）。
     `release_told` は判断の AI が MINOR・MAJOR を出すと決めたときの材料（無ければ None。#7138）。
     `release_withdrawn` は新しいバージョンが出て取り下げた、バージョンを出すかの質問（無ければ None。#6874）。
-    `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）。
+    `retried` は必須のチェックが現れずに止まって流し直した Issue（1 回ごとに 1 つ。#6061）、`lost_runs` はプロセスが消えて続きを起動した Issue と、落ちた工程・その工程で続けて起動した回数（#7330）。
     `patrol` は続きのうち、見回りで流し直すもの（スロットの空きを待たない。#6098）。
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
     `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
@@ -241,7 +243,7 @@ def new_entry() -> dict[str, Any]:
         RELEASE_RETRY: None, RELEASE_TOLD: None, PAIR_SIDE: None, PAIR_WAITS: [], PAIR_RELEASES: [], PAIR_CHECKED: [],
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
-        SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
+        SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
