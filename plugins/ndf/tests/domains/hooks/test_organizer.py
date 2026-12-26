@@ -121,7 +121,8 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     assert [line.split(": `", 1)[0] for line in lines] == [f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e != "intake"]
     approval, escalated, human, newer, handed, answered = lines
     assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
-    assert '`ndf supervisor --ask "<要望>"`' in escalated and '`ndf supervisor --ask "<要望>"`' in human
+    wish = '`ndf supervisor --ask "<要望>" --source <person|organizer>`'
+    assert wish in escalated and wish in human
     assert "`ndf supervisor --detach`" in newer
     assert "`ndf ask open --file <JSON>`" in handed and "`ndf supervisor --done <番号>`" in answered
 

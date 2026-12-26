@@ -14,9 +14,9 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import cli_floor
 from ndf.adapters.github_limits import GitHubError
+from ndf.adapters.github_trust import ASSOCIATION_FIELD
 from ndf.contracts import limits
 from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
-
 
 # github.com の URL の先頭（PR の URL を組む・本文の URL からリポジトリを読む）
 GITHUB_URL = "https://github.com/"
@@ -205,7 +205,7 @@ class Authored(NamedTuple):
         edited = isinstance(created, str) and isinstance(updated, str) and updated != created
         written = _time_of(created)
         user = raw["user"]
-        association = text_of(raw["author_association"]).upper()
+        association = text_of(raw[ASSOCIATION_FIELD]).upper()
         comment_id = raw.get("id")
         comment_id = comment_id if isinstance(comment_id, int) and not isinstance(comment_id, bool) else 0
         return cls(
@@ -255,7 +255,7 @@ class Pull(NamedTuple):
             number=int(raw["number"]), state=text_of(raw["state"]).lower(), merged=bool(raw["merged"]), head_sha=text_of(head["sha"]),
             head_ref=text_of(head["ref"]), base_ref=text_of(base["ref"]), body=text_of(raw["body"]), title=text_of(raw.get("title")),
             merge_state=text_of(raw["mergeable_state"]).lower(), author=_login(raw["user"]),
-            association=text_of(raw["author_association"]).upper(), merge_sha=text_of(raw.get("merge_commit_sha")) if raw["merged"] else "",
+            association=text_of(raw[ASSOCIATION_FIELD]).upper(), merge_sha=text_of(raw.get("merge_commit_sha")) if raw["merged"] else "",
             cross_repository=_from_fork(head, base), mergeable=_mergeable_of(raw.get("mergeable")),
             created_at=text_of(raw.get("created_at")),
         )  # fmt: skip

@@ -25,8 +25,8 @@
       "events": ["approval", "escalated", "human_work"]
     },
     "wish": {
-      "when": "人の要望・決めることの回答・人の作業が済んだことを計画へ渡す（「#番号 を流す」と挙げた Issue は担当者に関わらず流れ、担当者がいなければ流し始めるときに本人が付く。ほかの人の担当なら結果の warnings に出るので、人へ伝える）",
-      "command": "ndf supervisor --ask \"<要望>\"",
+      "when": "人の要望・決めることの回答・人の作業が済んだことを計画へ渡す（「#番号 を流す」と挙げた Issue は担当者に関わらず流れ、担当者がいなければ流し始めるときに本人が付く。ほかの人の担当なら結果の warnings に出るので、人へ伝える）。人の指示を伝えるときだけ --source person を付け、自分の判断なら organizer にする",
+      "command": "ndf supervisor --ask \"<要望>\" --source <person|organizer>",
       "avoid": "人に聞かずに決めることへ回答する",
       "window": null,
       "events": ["escalated", "human_work"]

@@ -49,7 +49,7 @@ _FORMS = tuple(
     )
 )
 _HEAD = re.compile(r"^\s*(?:オーナーの)?(?:指示|要望)[:：]\s*")
-_WHY = re.compile(r"(?:^|(?<=[。\n]))\s*理由[:：]")
+WHY = re.compile(r"(?:^|(?<=[。\n]))\s*理由[:：]")
 _SENTENCE = re.compile(r"[。\n]")
 
 
@@ -87,7 +87,7 @@ def _after_wish(entry: Mapping[str, Any], queue: list[int], text: str) -> Option
     """要望の文 `text` を反映したキュー。決まりで読めない文があれば None。"""
     if names_repo(text):
         return None
-    said, *whys = _WHY.split(_HEAD.sub("", text), maxsplit=1)
+    said, *whys = WHY.split(_HEAD.sub("", text), maxsplit=1)
     if any(set(issue_numbers(why)) - set(issue_numbers(said)) for why in whys):  # 理由が別の Issue にも触れていれば、頼みかもしれない
         return None
     sentences = [s.strip() for s in _SENTENCE.split(said) if s.strip()]

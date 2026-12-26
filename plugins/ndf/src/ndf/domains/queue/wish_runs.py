@@ -11,7 +11,7 @@
   括弧の中（Issue の題や説明）の語と、済んだマージ（「マージ済み」）は、マージの順の頼みに数えない（#6830）
 - 判断の後: 流すと頼んだ Issue を判断が要望のとおり待たせた（計画の `holds`）なら、キューに無くても反映とする（#6830）
 
-流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`_NOT`）が無い句が挙げた番号で決める。
+流すと頼んだかは、要望の文を句ごとに分け、流す語（`_RUN`）があり打ち消しの語（`NOT_RUN`）が無い句が挙げた番号で決める。
 「#45 はやらない」「#3 を流さない」の番号は流すと頼んだことにしない。
 急ぎと指定したかも同じく句ごとに、急ぎの語（`_URGENT`）で決める（`urgent_numbers`。#6820）。番号を挙げない要望でも、急ぎの語か
 「今すぐ」（`_NOW`）があれば、ほかの要望とまとめるのを待たずに判断する（`hurried`。#7197）。
@@ -30,14 +30,14 @@ from ndf.domains.queue.shape import APPROVALS, issue_name
 # 文が挙げた Issue: リポジトリ（`owner/repo`。付けていなければ None）と番号
 Ref = tuple[Optional[str], int]
 # 要望の文の句の区切り
-_CLAUSE = re.compile(r"[。、,，;；\n]")
+CLAUSE = re.compile(r"[。、,，;；\n]")
 # リポジトリを付けない番号の前の記号: `#` か、Redmine のチケットの記号。`owner/repo#R番号` と `my-redmine#番号` のように、名前に続く記号は後の形で読まない
 OWN_MARK = rf"(?:(?<![A-Za-z0-9._-]){tracker.TICKET_MARK_FORMS}|#)"
 # `#番号`（`OWN_MARK`）か `owner/repo#番号`。日本語の文に続けて書いた owner を取り違えないよう、ASCII の文字だけを読む
 _ISSUE = re.compile(rf"(?:([A-Za-z0-9-]+/[A-Za-z0-9._-]+)#|{OWN_MARK})(\d+)")
 # 流すと頼む語・流さないと頼む語
 _RUN = re.compile(r"流す|流して|流そう|流したい|流し直")
-_NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
+NOT_RUN = re.compile(r"流さない|やらない|止め|やめ|後回し")
 # マージの順を頼む句の、マージを指す語（「マージされたら」などの済んだ後の話と「マージ先」は除く）と、順を指す語
 _MERGE = re.compile(r"マージ(?!され|した|済|して(?:から|いる)|後|の後|先(?!に|頭))|通す|通して(?!から)|通したい")
 # 括弧の中（Issue の題や説明を添えた所）。マージの順の頼みを読む前に外す（#6830）
@@ -68,7 +68,7 @@ def _issue_refs(text: str) -> list[Ref]:
 
 def _run_refs(text: str) -> list[Ref]:
     """要望の文 `text` が流すと頼んだ Issue（挙げた順。重なりは 1 つ）。"""
-    found = [ref for clause in _CLAUSE.split(text) if _RUN.search(clause) and not _NOT.search(clause) for ref in _issue_refs(clause)]
+    found = [ref for clause in CLAUSE.split(text) if _RUN.search(clause) and not NOT_RUN.search(clause) for ref in _issue_refs(clause)]
     return list(dict.fromkeys(found))
 
 
@@ -91,13 +91,13 @@ def run_numbers(text: str) -> list[int]:
 
 def urgent_numbers(text: str) -> list[int]:
     """要望の文 `text` が急ぎと指定した、リポジトリを付けない Issue の番号（挙げた順。#6820）。"""
-    clauses = [c for c in _CLAUSE.split(text) if _URGENT.search(c) and not _NOT.search(c) and not _NOT_URGENT.search(c)]
+    clauses = [c for c in CLAUSE.split(text) if _URGENT.search(c) and not NOT_RUN.search(c) and not _NOT_URGENT.search(c)]
     return list(dict.fromkeys(n for c in clauses for n in issue_numbers(c)))
 
 
 def hurried(text: str) -> bool:
     """要望の文 `text` が急ぐか。急ぐ要望は、続けて届く要望を待たずに判断する（#7197）。"""
-    return any((_URGENT.search(c) or _NOW.search(c)) and not _NOT_URGENT.search(c) for c in _CLAUSE.split(text))
+    return any((_URGENT.search(c) or _NOW.search(c)) and not _NOT_URGENT.search(c) for c in CLAUSE.split(text))
 
 
 def names_repo(text: str) -> bool:
@@ -191,7 +191,7 @@ def _withdrawn_reasons(text: str, errors: Sequence[str]) -> list[str]:
 def _asks_merge_first(text: str) -> bool:
     """要望の文 `text` に、先にマージすると頼む句があるか。"""
     said = _ASIDE.sub("", text)
-    return any(_MERGE.search(c) and _FIRST.search(c) and not _NOT.search(c) for c in _CLAUSE.split(said))
+    return any(_MERGE.search(c) and _FIRST.search(c) and not NOT_RUN.search(c) for c in CLAUSE.split(said))
 
 
 def _order_reasons(text: str, moves: Sequence[int], errors: Sequence[str]) -> list[str]:

@@ -327,6 +327,10 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.concurrency`（件） | `5` | 所有PC | 上書き | すぐ | 同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える |
 | `queue.merge_full`（件） | — | 所有PC | 上書き | すぐ | 流している ndf run の数とマージを待つ数の合計がこの数に達したら、キューから新しい Issue を始めない（人が急ぎと指定した Issue は始める）。書かなければ同時に流す上限（queue.concurrency）の 2 倍で、書けば上限が変わっても変わらない |
 | `queue.max_operations`（件） | `1` | ユーザー・所有PC | 上書き | すぐ | 運用の Issue（ラベル ndf: operation）を、オーガナイザーが同時に人へ渡す数の上限 |
+| `queue.theme_mix_left`（件） | `2` | 所有PC・リポジトリ | 上書き | すぐ | 残りがこの件数以下の Issue のテーマを、人の指示が無くてもキューの前の方に混ぜる |
+| `queue.theme_mix_days`（日） | `7` | 所有PC・リポジトリ | 上書き | すぐ | この日数進んでいない Issue のテーマの次の 1 件を、人の指示が無くてもキューの前の方に混ぜる |
+| `queue.theme_mix_head`（件） | `5` | 所有PC・リポジトリ | 上書き | すぐ | Issue のテーマを混ぜる、キューの先頭の件数（このうち queue.theme_mix_count 件） |
+| `queue.theme_mix_count`（件） | `1` | 所有PC・リポジトリ | 上書き | すぐ | キューの先頭の queue.theme_mix_head 件のうち、残りの少ないテーマと進んでいないテーマの Issue を入れる件数。0 なら混ぜない |
 | `queue.judge_interval_seconds`（秒） | `300` | 所有PC | 上書き | すぐ | AI の判断を回す最短の間隔 |
 | `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、リポジトリごとに UTC の日ごとに fresh・resume・secretary を回す（途中でやめた群は fresh にする） |
 | `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |

@@ -6,6 +6,7 @@
     ndf supervisor --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf supervisor --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
     ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
+    ndf supervisor --ask "<要望>" --source person|organizer              # 人の指示を伝えた要望か、オーガナイザー自身の判断かのフラグを付ける
     ndf supervisor --order "<番号の並び>"                               # 打った所のリポジトリの待機中の並び順を決める（判断の AI を通さない）
     ndf supervisor --approve <番号|release> --head <コミット>             # 承認を待つ Issue か版上げの PR を承認する（判断の AI を通さない）
     ndf supervisor --reject <番号|release> --head <コミット> --reason <理由>  # 却下する
@@ -98,6 +99,7 @@ from ndf.domains.queue import (
     health,
     history,
     history_report,
+    instructions,
     open_pulls,
     operation_commands,
     operations,
@@ -124,6 +126,13 @@ if TYPE_CHECKING:
     from ndf.domains.run import trackers
 
 TOOL = cli.tool_of(__name__)
+# 要望が、人の指示を伝えたものか、オーガナイザー自身の判断かを示すオプション（#7241）
+SOURCE_OPTION = "--source"
+# 要望が人の指示を伝えたものか → 送った結果に添える、Issue のテーマの扱い
+_THEME_NOTES = {
+    True: "。人の指示なので、挙げた Issue のテーマの残りをまとめて前へ上げる",
+    False: f"。人の指示のフラグ（{SOURCE_OPTION} {instructions.PERSON}）が無いので、Issue のテーマは前へ上げない",
+}
 
 
 def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
@@ -235,6 +244,22 @@ def _add_child_options(one: Any) -> None:
         one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
 
 
+def _add_ask_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """要望を送る引数。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        "--ask",
+        metavar="要望",
+        help="人の要望を送る。流す・順を変えるだけの決まった形の文（例「#1 を #2 より先に流す。理由: …」）は AI を呼ばずにすぐ、ほかは次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。"
+        "計画にあるほかのリポジトリの Issue は owner/repo#番号 で挙げる",
+    )
+    p.add_argument(
+        SOURCE_OPTION,
+        choices=(instructions.PERSON, instructions.ORGANIZER),
+        help="--ask の要望が、人の指示を伝えたもの（person）か、オーガナイザー自身の判断（organizer）か。person のときだけ、挙げた Issue の"
+        "テーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う。どちらでも要望の中身は反映する",
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="マシンに 1 本の並行開発計画を保ち、判断して ndf run を流し続ける")
     p.add_argument(
@@ -264,12 +289,7 @@ def _parser() -> argparse.ArgumentParser:
     one = p.add_mutually_exclusive_group()
     one.add_argument("--status", action="store_true", help="何も進めず、計画の状態を出す")
     _add_wait_options(p, one)
-    one.add_argument(
-        "--ask",
-        metavar="要望",
-        help="人の要望を送る。流す・順を変えるだけの決まった形の文（例「#1 を #2 より先に流す。理由: …」）は AI を呼ばずにすぐ、ほかは次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。"
-        "計画にあるほかのリポジトリの Issue は owner/repo#番号 で挙げる",
-    )
+    _add_ask_options(p, one)
     _add_report_options(p, one)
     _add_answer_options(p, one)
     one.add_argument("--pause", action="store_true", help="中断する。流している ndf run は工程の境目で止まる")
@@ -313,6 +333,8 @@ def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error("--head は --approve か --reject と一緒に渡す（どちらにも必要）")
     if (args.reject is not None) != (args.reason is not None):
         parser.error("--reason は --reject と一緒に渡す（--reject には必要）")
+    if args.source is not None and args.ask is None:
+        parser.error(f"{SOURCE_OPTION} は --ask と一緒に渡す")
 
 
 def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -411,9 +433,10 @@ def _planned_names(folder: Path, main: Path) -> dict[str, str]:
     return {home: planned[home] if home in planned else _repo_name(home), **planned}
 
 
-def _send_wish(folder: Path, main: Path, text: str) -> int:
+def _send_wish(folder: Path, main: Path, text: str, source: Optional[str]) -> int:
     """要望を回っている周へ送る。流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（#6486）。
-    `owner/repo#番号` で挙げた Issue は、計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る（#6715）。"""
+    `owner/repo#番号` で挙げた Issue は、計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る（#6715）。
+    `source` は人の指示を伝えたものか、オーガナイザー自身の判断か（`instructions`。#7241）。"""
     warnings: list[str] = []
     texts = {str(main): text}
     if wish_runs.names_repo(text):
@@ -437,10 +460,12 @@ def _send_wish(folder: Path, main: Path, text: str) -> int:
     for target, said in texts.items():  # 名指しした Issue は担当者に関わらず流すので、ほかの人の担当なら流す前に知らせる（#7115）
         warnings += notes(functools.partial(_tracker_at, Path(target)), wish_runs.run_numbers(said))
     for target, said in texts.items():
-        sent = runner.send_or_wait(folder, {"kind": "request", "repo": target, "text": said, "at": record.now()})
+        sent = runner.send_or_wait(
+            folder, {"kind": "request", "repo": target, "text": said, "at": record.now(), instructions.SAID_BY: source}
+        )
         if sent is None:
             return _report_unsent(folder, "送る")
-    summary = f"要望を {sent} へ送った。流す・順を変えるだけの要望はすぐに、ほかは次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める"
+    summary = f"要望を {sent} へ送った。流す・順を変えるだけの要望はすぐに、ほかは次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める{_THEME_NOTES[source == instructions.PERSON]}"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}, warnings=warnings))
 
 
@@ -458,7 +483,7 @@ def _send_order(folder: Path, main: Path, text: str) -> int:
     entry = _planned_entry(folder, main)
     if entry is None:
         return result.emit(result.stopped(TOOL, "precondition", f"計画に {main} が無い。ndf supervisor で加えてから並べる"))
-    sent = runner.send_or_wait(folder, {"kind": plan.ORDER, "repo": str(main), "issues": given})
+    sent = runner.send_or_wait(folder, {"kind": plan.ORDER, "repo": str(main), "issues": given, "at": record.now()})
     if sent is None:
         return _report_unsent(folder, "並べる")
     queue = queue_order.apply_order(entry["queue"], given)
@@ -686,7 +711,7 @@ def main(argv: list[str]) -> int:
 def _send_to_plan(args: argparse.Namespace, folder: Path, main_dir: Path) -> Optional[int]:
     """人かオーガナイザーが決めたこと（要望・並び順・承認の回答・運用の Issue の操作）を計画へ送り、終了コードを返す。ほかの操作なら None。"""
     if args.ask is not None:
-        return _send_wish(folder, main_dir, args.ask)
+        return _send_wish(folder, main_dir, args.ask, args.source)
     if args.order is not None:
         return _send_order(folder, main_dir, args.order)
     if args.approve is not None or args.reject is not None:

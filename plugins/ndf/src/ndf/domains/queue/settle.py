@@ -53,7 +53,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import authors, filed, holds, open_pulls, queue_order, referee, wish_runs
+from ndf.domains.queue import authors, filed, holds, instructions, open_pulls, queue_order, referee, wish_runs
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import NAMED, OUTSIDE_WHY
@@ -388,6 +388,7 @@ def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, An
     held = {*held_here(entry), *entry[UNBLOCK], *(v["issue"] for v in entry[VERIFYING])}
     entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held)
     _keep_urgent(entry, wishes)
+    instructions.keep_asked(entry, wishes)
 
 
 def _give_named_reasons(world: World, main: str, entry: Mapping[str, Any], before: set[int], errors: list[str]) -> None:
@@ -458,11 +459,12 @@ def _settle_repeated(
 
 def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
     """判断のキュー `queue` に、人が並べた Issue どうしの前後を当てはめ直し、通常の Issue と確かめの Issue のかたよりを直したキュー（#6624）。
-    この判断に届いた要望が挙げた Issue は、人の並び順から外す（後から頼んだ方に従う）。"""
+    この判断に届いた要望が挙げた Issue は、人の並び順から外す（後から頼んだ方に従う）。要望が前後を頼んだ Issue は、並べた後の順で入れ直す（#7241）。"""
     named = _named(wishes)
     pinned = [n for n in entry.setdefault(ORDER, []) if n not in named and n in queue]  # 前の形の計画の途中の周には項目が無い
     queue = queue_order.balance(queue_order.apply_order(queue, pinned), verify_filed(entry), set(pinned))
-    entry[ORDER] = pinned
+    related = instructions.ordered_in(wishes)  # 要望が頼んだ前後を、テーマの並び（`theme_order`）で崩さない
+    entry[ORDER] = [n for n in queue if n in {*pinned, *related}]
     return queue
 
 

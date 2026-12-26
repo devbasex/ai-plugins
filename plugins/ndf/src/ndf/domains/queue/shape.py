@@ -148,6 +148,10 @@ TRACKER = "tracker"
 # 計画のリポジトリの、残りのある Issue のテーマの行（済みの数・残りの Issue・始めた日・最後に進んだ日・人の指示）と、閉じると読めなくなる
 # blocked by の相手と判断の AI の回答で知ったつながりの項目（`themes`。#7231）
 THEMES, THEME_LINKS = "themes", "theme_links"
+# 計画のリポジトリの、テーマの並べ方に使う項目（#7241）: Issue ごとの最後の人の指示・人の指示のフラグの無い要望が先に流すと頼んだ Issue と時刻（`instructions`）、
+# プロジェクトの指針の優先順位（判断の AI の回答と同じ項目）・前の方に混ぜて始まるのを待つ Issue と位置・混ぜ方の設定（`theme_order`）
+INSTRUCTED, ASKED_FIRST = "instructed", "asked_first"
+POLICY_ORDER, MIXED, THEME_MIX = "policy_order", "mixed", "theme_mix"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
 # `facts` の行の、待つ相手の Issue の項目
@@ -217,7 +221,7 @@ def new_entry() -> dict[str, Any]:
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
-    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` は行に書いた（#7231）。"""
+    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` とテーマの並べ方の項目は行に書いた（#7231・#7241）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
@@ -229,7 +233,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
-        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [],
+        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None,
     }  # fmt: skip
 
 

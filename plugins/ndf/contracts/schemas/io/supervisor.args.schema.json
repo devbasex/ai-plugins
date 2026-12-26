@@ -47,6 +47,14 @@
           "type": "string",
           "description": "人の要望を送る。流す・順を変えるだけの決まった形の文（例「#1 を #2 より先に流す。理由: …」）は AI を呼ばずにすぐ、ほかは次の判断で反映する。#番号 を挙げて流すと頼んだ開いた Issue はキューに入れる。閉じた・無い番号なら送らずに断る。計画にあるほかのリポジトリの Issue は owner/repo#番号 で挙げる"
         },
+        "--source": {
+          "type": "string",
+          "enum": [
+            "person",
+            "organizer"
+          ],
+          "description": "--ask の要望が、人の指示を伝えたもの（person）か、オーガナイザー自身の判断（organizer）か。person のときだけ、挙げた Issue のテーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う。どちらでも要望の中身は反映する"
+        },
         "--report": {
           "type": "boolean",
           "description": "何も進めず、計画の履歴と ndf run の記録から、バージョンと処理の種類ごとの回数・失敗・所要・使用量を集計して出す"
