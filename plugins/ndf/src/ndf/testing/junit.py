@@ -1,4 +1,4 @@
-"""JUnit の XML から落ちたテストを読む（#3616。入出力を持たない）。
+"""JUnit の XML から落ちたテスト（#3616）と、テストごとの秒（#7202）を読む（入出力を持たない）。
 
 落ちたテストは `<testcase>` の子に `<failure>` か `<error>` を持つもの（`<skipped>` だけのものは数えない）。
 ファイルの書き場所はランナーごとに違う（testcase の `file`・testsuite の `file`・testcase の `classname`・
@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import NamedTuple, Optional
 
 # ファイルの候補の順。(属性を読む要素, 属性の名前)。要素は testcase か、最も近い testsuite
@@ -112,15 +112,37 @@ def _tried() -> str:
     return "・".join(f"{where} の {attr}" for where, attr in CANDIDATE_ATTRS)
 
 
+def _parsed(xml: bytes) -> ET.Element:
+    try:
+        return ET.fromstring(xml)  # noqa: S314 CI の成果物の JUnit を読むだけで、外部実体は展開しない
+    except ET.ParseError as exc:
+        raise JunitError(f"JUnit の XML として読めない: {exc}") from exc
+
+
+def _case_seconds(case: ET.Element) -> float:
+    """testcase の所要の秒。書いていなければ 0。"""
+    text = _attr(case, "time").replace(",", "")  # 桁区切りを入れる道具がある
+    try:
+        return float(text) if text else 0.0
+    except ValueError as exc:
+        raise JunitError(f"testcase「{_attr(case, 'name')}」の time を読めない: {exc}") from exc
+
+
+def junit_seconds(xmls: Iterable[bytes]) -> dict[str, float]:
+    """XML のテスト（`<classname か file>::<name>`）→ 所要の秒。同じ名前の testcase は、長い方の 1 件にする。
+
+    読めない XML は `JunitError`。"""
+    cases = (case for xml in xmls for case, _suite in _cases(_parsed(xml), None))
+    named = sorted((f"{_attr(c, 'classname') or _attr(c, 'file')}::{_attr(c, 'name')}", _case_seconds(c)) for c in cases)
+    return dict(named)  # 秒の昇順に並ぶので、長い方が残る
+
+
 def junit_failures(xml: bytes, tracked: frozenset[str]) -> JunitFailures:
     """XML 1 本の落ちた testcase を `<ファイル>::<name>` と、ファイルを決められない testcase の理由へ分ける。
 
     読めない XML は `JunitError`。
     """
-    try:
-        root = ET.fromstring(xml)  # noqa: S314 CI の成果物の JUnit を読むだけで、外部実体は展開しない
-    except ET.ParseError as exc:
-        raise JunitError(f"JUnit の XML として読めない: {exc}") from exc
+    root = _parsed(xml)
     nodes: set[str] = set()
     unresolved: list[str] = []
     for case, suite in _failed_cases(root):

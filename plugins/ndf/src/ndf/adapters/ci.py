@@ -492,6 +492,19 @@ def _read_zips(github: GitHub, hits: list[dict], tracked: frozenset[str]) -> _Ru
     return _RunJunit(tuple(sorted(nodes)), True, "", fetched)
 
 
+def junit_hits(arts: Sequence[dict], glob: str) -> list[dict]:
+    """成果物の一覧 `arts` のうち、名前が `glob` に当たり、期限の切れていないもの。"""
+    return [a for a in arts if fnmatch.fnmatchcase(text_of(a.get("name")), glob) and not a.get("expired")]
+
+
+def oversize_reason(hits: Sequence[dict]) -> str:
+    """取得しない大きさの成果物があれば、その理由。無ければ空。"""
+    big = next((a for a in hits if _artifact_size(a) > junit.MAX_ARTIFACT_BYTES), None)
+    if big is None:
+        return ""
+    return f"成果物 {text_of(big.get('name'))} が {_artifact_size(big)} バイトで上限 {junit.MAX_ARTIFACT_BYTES} を超える"
+
+
 def _read_run_junit(github: GitHub, run_id: int, glob: str, tracked: frozenset[str], room: int) -> _RunJunit:
     """1 つのワークフローの実行の成果物から落ちたテストを読み、その実行を「成果物から読めた」とするかを決める。
 
@@ -501,15 +514,14 @@ def _read_run_junit(github: GitHub, run_id: int, glob: str, tracked: frozenset[s
         arts = github.run_artifacts(run_id)
     except GitHubError as exc:
         return _RunJunit((), False, f"成果物の一覧を読めない: {exc}", 0)
-    hits = [a for a in arts if fnmatch.fnmatchcase(text_of(a.get("name")), glob) and not a.get("expired")]
+    hits = junit_hits(arts, glob)
     if not hits:
         return _RunJunit((), False, f"JUnit の成果物（{glob}）に当たる成果物が無い", 0)
     if len(hits) > room:
         return _RunJunit((), False, f"当たる成果物 {len(hits)} 本が取得のスロットの残り {room} 本を超える（上限 github.failed-logs）", 0)
-    big = [a for a in hits if _artifact_size(a) > junit.MAX_ARTIFACT_BYTES]
+    big = oversize_reason(hits)
     if big:
-        name = text_of(big[0].get("name"))
-        return _RunJunit((), False, f"成果物 {name} が {_artifact_size(big[0])} バイトで上限 {junit.MAX_ARTIFACT_BYTES} を超える", 0)
+        return _RunJunit((), False, big, 0)
     return _read_zips(github, hits, tracked)
 
 

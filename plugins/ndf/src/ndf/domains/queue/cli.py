@@ -750,9 +750,11 @@ def _dispatch(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     _check_args(parser, args)
     main_dir = places.main_dir(Path.cwd())
-    if args.stocktake:
-        return result.emit(stocktake_run.main(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
-    children = ((args.debt, debt_run.main), (args.health, health.measure_all), (args.doc_patrol, doc_patrol_run.main))
+    planned = ((args.stocktake, stocktake_run.main), (args.health, health.measure_all))  # 計画の項目も読む測り
+    with_entry = next((run for on, run in planned if on), None)
+    if with_entry is not None:
+        return result.emit(with_entry(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
+    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main))
     child = next((run for on, run in children if on), None)
     if child is not None:
         return result.emit(child(main_dir))
