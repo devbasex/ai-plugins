@@ -24,6 +24,7 @@ from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import (
+    design_ahead,
     destination,
     doc_checks,
     doc_review,
@@ -439,7 +440,10 @@ def _tell_unheeded(job: Job) -> None:
 
 
 def _approval_needed(job: Job, step: Mapping[str, Any]) -> bool:
-    """設定とフェーズで、この PR のマージの前に `approve_merge` が承認を待つか（Issue ごとの指定は見ない）。"""
+    """設定とフェーズで、この PR のマージの前に `approve_merge` が承認を待つか（Issue ごとの指定は見ない）。
+    設計だけの PR は、マージの後に設計の承認を取るので待たない（#7278）。コードが入らないことは `steps.check` が確かめる。"""
+    if job.data.get(design_ahead.DRAWING):
+        return False
     judge = destination.explicit_approval if step.get("explicit") else destination.production_guarded
     if not judge(destination.project(job)) or job.data["base"] != destination.production(job):
         return False

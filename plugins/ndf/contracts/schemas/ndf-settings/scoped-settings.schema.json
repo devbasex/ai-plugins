@@ -1053,7 +1053,7 @@
         "design_first": {
           "type": "boolean",
           "default": false,
-          "description": "ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残すか。本文に判定があれば、それに従う。light と hotfix では判定しない。Off なら判定しない",
+          "description": "ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残し、作る前の承認を分けるか。先に作る Issue は設計の承認だけを求め、先に作らない Issue は prototype なら承認を求めず、ほかは要求の承認を求める。本文に判定があれば、それに従う。light と hotfix では判定しない。Off なら判定しない",
           "x-ndf": {
             "scopes": ["user", "pc", "repo", "local", "launch"],
             "merge": "min",

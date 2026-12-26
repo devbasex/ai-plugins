@@ -29,7 +29,7 @@ from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
 from ndf.domains.queue import acceptance_rows
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, issue_name, repeated_issues, waiting_issues
-from ndf.domains.run import criteria_marks, human_guide, leftover, lock, release_checks
+from ndf.domains.run import criteria_marks, design_first, design_move, human_guide, leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import (
     AFTER,
@@ -49,6 +49,8 @@ COUNT_EVERY = "queue.count"
 REDESIGN, REDESIGNING = "redesign", "redesigning"
 # 条件待ちの行の項目の名前: 要求の承認を待つか、承認の後にまだ作っていないか（`criteria_marks.builds_next`。#7077）
 BUILDS = "builds"
+# 条件待ちの行の項目の名前: 先に作るかの判定（まだなら None）と、初期開発か（`UNNEEDED` の添字）ごとの必要でなくなった作る前の承認（`design_move.unneeded`。#7278）
+FIRST, UNNEEDED = "design_first", "unneeded"
 # 条件待ちの行の項目の名前: 検証リクエストの「期待と違う」で起票した不具合（`acceptance_rows.bugs_in`。#7246）
 BUGS = "bugs"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
@@ -71,7 +73,7 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
     out: list[dict[str, Any]] = []
     for row in rows:
         old = before.get(row["number"])
-        same = old is not None and old["updated_at"] == row["updated_at"] and BUILDS in old  # 前のバージョンが読んだ行は読み直す（#7192）
+        same = old is not None and old["updated_at"] == row["updated_at"] and FIRST in old  # 前のバージョンが読んだ行は読み直す（#7192）
         out.append(dict(old) if old is not None and same else _wait_row(row, old))
     return out
 
@@ -123,6 +125,8 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         prev = kept.get((c["kind"], c["text"]))
         if c["kind"] not in (HUMAN, DECIDE, CHECK) and not c["met"] and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
+    verdict = design_first.first_in(row["body"])
+    body = "" if row["body"] is None else row["body"]
     confirms = row["body"] is not None and release_checks.MARK in row["body"]
     return {
         "issue": row["number"],
@@ -132,6 +136,8 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         "confirms": confirms,
         REDESIGN: criteria_marks.redesign_of(row["body"]),
         BUILDS: row["body"] is not None and criteria_marks.builds_next(row["body"]),
+        FIRST: verdict,
+        UNNEEDED: [list(design_move.unneeded(body, verdict, initial)) for initial in (False, True)],
         BUGS: acceptance_rows.bugs_in(row["body"]),
     }
 

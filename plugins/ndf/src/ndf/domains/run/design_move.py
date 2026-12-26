@@ -9,12 +9,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Optional, Protocol
+from typing import NamedTuple, Optional, Protocol
 
 from ndf.adapters import github, github_queue
 from ndf.adapters.github_pulls import pull_url
 from ndf.core.issue_sections import HEADING as CRITERIA
-from ndf.domains.run import criteria_marks, design_gate, leftover, requirement_gate, start_conditions
+from ndf.domains.run import criteria_marks, design_first, design_gate, leftover, requirement_gate, start_conditions
 
 # 着手の条件の設計の承認の行に、チェックと一緒に足す文
 REPLACED = "要求の承認に置き換えた"
@@ -42,6 +42,12 @@ def is_waiting(body: str, unmet: Sequence[str] = ()) -> bool:
     return unanswered or criteria_marks.redesign_of(body) is not None or leftover.design_waits(unmet, body)
 
 
+def design_approved(body: str) -> bool:
+    """本文 `body` に、設計を承認した記録があるか。「変更要求」の回答と、要求の承認に置き換えた行・取り下げた行は承認と読まない（#7278）。"""
+    records = criteria_marks.design_records(body, (leftover.PROGRESS_SECTION, criteria_marks.NOTES_HEADING))
+    return any(not criteria_marks.asks_change(r) and REPLACED not in r and requirement_gate.WITHDRAWN not in r for r in records)
+
+
 def replace_design(issues: start_conditions.Sections, number: int, unmet: Sequence[str] = ()) -> bool:
     """Issue `number` の決まっていない設計の承認を、要求の承認に置き換える。設計の承認を待っていなければ何も変えずに偽。"""
     body = issues.body(number)
@@ -56,6 +62,69 @@ def replace_design(issues: start_conditions.Sections, number: int, unmet: Sequen
         heading = start_conditions.HEADING
         issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join(map(_replaced_row, section.strip("\n").splitlines())) + "\n")
     return True
+
+
+class Approvals(NamedTuple):
+    """作る前の承認（要求の承認・設計の承認）のうち、当てはまるもの。"""
+
+    requirement: bool
+    design: bool
+
+
+def unneeded(body: str, first: Optional[bool], initial: bool) -> Approvals:
+    """本文 `body` で待っている作る前の承認のうち、先に作るかの判定 `first`（まだなら None）で必要でなくなったもの（#7278）。
+
+    先に作る Issue は設計の承認だけを取る。初期開発のモード（`initial`）では、先に作らない Issue はどちらも取らない。判定がまだでも、
+    どちらに決まっても要求の承認は必要ない。人が受け入れ条件で求めた要求の承認は、初期開発でも残す。一度取り下げた後にまた求めた承認も、
+    初期開発で選ばないモードを人が指定した Issue なので残す（取り下げと質問を繰り返さない）。"""
+    asked = criteria_marks.requirement_pending(body)
+    spared = initial and not criteria_marks.requirement_named(body) and not requirement_gate.is_withdrawn(body)
+    return Approvals(asked and (first is True or spared), initial and first is False and is_waiting(body))
+
+
+def withdraw(issues: start_conditions.Sections, number: int, gone: Approvals) -> None:
+    """Issue `number` の必要でなくなった承認 `gone` の行に、必要でなくなったと書いてチェックを付ける。
+
+    設計の承認から移し替えた要求の承認なら、先に作らないと判定したときを除き、承認の済んでいない設計を先に設計の承認へ戻す。
+    戻さないと、どちらの承認も無いまま実装へ進む。"""
+    body = issues.body(number)
+    design = criteria_marks.requirement_design(body)
+    if gone.requirement and design is not None and design_first.first_in(body) is not False:
+        _restore_design(issues, number, design)
+    for heading in (CRITERIA, start_conditions.HEADING):
+        section = start_conditions.section_text(issues.body(number), heading)
+        rows = [] if section is None else section.splitlines()
+        ticked = [_withdrawn_row(row, gone) for row in rows]
+        if ticked != rows:
+            issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join(ticked) + "\n")
+
+
+def _restore_design(issues: start_conditions.Sections, number: int, design: str) -> None:
+    """Issue `number` の着手の条件に、要求の承認に置き換えた設計の PR `design` の承認を待つ行を戻す。要求の承認の材料は、設計の承認の材料に写す。
+    要求の承認の行を取り下げる前に書く。途中で落ちても、もう一度行えば同じ結果になる。"""
+    body, material = issues.body(number), design_gate.MATERIAL_HEADING
+    kept = requirement_gate.material_of(body)
+    if kept and start_conditions.section_text(body, material) is None:
+        issues.put_in_body(number, material, f"{material}\n\n{kept}\n")
+    row = design_gate.condition(design)
+    section = start_conditions.conditions_text(body)
+    # 同じ設計の置き換えた行を残すと、チェックの付いた同じ条件と読まれて、承認を待たない
+    rows = [line for line in ("" if section is None else section).splitlines() if not _asks_design(line, row)]
+    heading = start_conditions.HEADING
+    issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*rows, f"- {row}"]) + "\n")
+
+
+def _asks_design(line: str, row: str) -> bool:
+    found = start_conditions.condition_of(line)
+    return found is not None and found["text"] == row
+
+
+def _withdrawn_row(line: str, gone: Approvals) -> str:
+    found = start_conditions.condition_of(line)
+    if found is None or (found["checked"] and not criteria_marks.asks_change(line)) or requirement_gate.WITHDRAWN in line:
+        return line
+    requirement, design = requirement_gate.is_requirement(found["text"]), criteria_marks.mentions_design(found["text"])
+    return f"- [x] {found['text']}（{requirement_gate.WITHDRAWN}）" if gone.requirement and requirement or gone.design and design else line
 
 
 def _replaced_row(line: str) -> str:

@@ -151,6 +151,11 @@ def _judgement(text: str) -> Optional[str]:
     return design_gate.NAME if design_gate.asks(start_conditions.DECIDE, rest) else _comparable(rest)
 
 
+def mentions_design(text: str) -> bool:
+    """条件の行の文 `text` が、設計の PR へのリンクの有無によらず設計の承認か。"""
+    return _judgement(text) == design_gate.NAME
+
+
 def _same_judgement(want: str, text: str) -> bool:
     """判断の照らす形 `want` と、文 `text` が同じ判断を指すか。チェックの付いた行は後ろに回答者・時刻が続いてよい。"""
     got = _judgement(text)
@@ -193,6 +198,12 @@ def _decided(want: str, lines: Sequence[str], headings: Sequence[str]) -> Option
     設計と要求の承認への「変更要求」は、直した後にもう一度問うので記録に数えない（#7192）。"""
     records = [record for text, record in _decision_records(lines, headings) if _same_judgement(want, text)]
     return next((r for r in records if want not in _GATES or not asks_change(r)), None)
+
+
+def design_records(body: str, headings: Sequence[str]) -> list[str]:
+    """設計の承認の、決まった記録の行（`_decision_records`）。「変更要求」の回答と、ほかの承認へ移したか取り下げた行も含む。"""
+    records = _decision_records(body.split("\n"), headings)
+    return [record for text, record in records if _same_judgement(design_gate.NAME, text)]
 
 
 def asks_change(line: str) -> bool:
@@ -250,7 +261,8 @@ def decision_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -
 def _requirement_criteria(body: str) -> list[str]:
     """本文の受け入れ条件の、要求の承認の行（チェックの有無によらない）。"""
     lines = body.split("\n")
-    return [text for row in (_OPEN, _CHECKED) for _, text in _open_rows(lines, row) if _judgement(text) == requirement_gate.NAME]
+    found = [text for row in (_OPEN, _CHECKED) for _, text in _open_rows(lines, row) if _judgement(text) == requirement_gate.NAME]
+    return [text for text in found if requirement_gate.WITHDRAWN not in text]
 
 
 def has_requirement(body: str) -> bool:
@@ -269,6 +281,12 @@ def requirement_pending(body: str) -> bool:
 def builds_next(body: str) -> bool:
     """要求の承認を待っているか、承認の後にまだ作っていないか（#7077）。着手の条件の要求の承認の行は、作った後の残りで書き直される。"""
     return requirement_gate.has_condition(body) or requirement_pending(body)
+
+
+def requirement_named(body: str) -> bool:
+    """人が、作る前の承認を受け入れ条件で求めているか。設計の承認から移し替えた行（材料の設計の PR を持つ）は、人が求めたと数えない（#7278）。"""
+    rows = [text for _, text in _open_rows(body.split("\n")) if _judgement(text) == requirement_gate.NAME]
+    return any(design_gate.pr_in(text) is None for text in rows)
 
 
 def requirement_design(body: str) -> Optional[str]:

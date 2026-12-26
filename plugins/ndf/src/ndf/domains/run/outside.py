@@ -318,6 +318,10 @@ class Outside:
         """決まっていない設計の承認を、要求の承認に置き換える（`design_move`。#7077）。`unmet` はマージ済みの PR の残り。"""
         return design_move.replace_design(self.tracker(), number, unmet)
 
+    def withdraw_approvals(self, number: int, gone: design_move.Approvals) -> None:
+        """先に作るかの判定で必要でなくなった、作る前の承認の行を取り下げる（#7278）。"""
+        design_move.withdraw(self.tracker(), number, gone)
+
     def design_text(self, design: str) -> Optional[str]:
         """設計の PR `design` の題・本文・文書の差分。PR が無ければ None（#7077）。"""
         return design_move.design_text(self.repo, design)

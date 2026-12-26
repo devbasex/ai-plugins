@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.adapters import github, github_queue
 from ndf.domains.queue import decisions
-from ndf.domains.run import design_gate, design_move
+from ndf.domains.run import approved_design, design_gate, design_move
 
 
 class DesignOps:
@@ -35,6 +36,22 @@ class DesignOps:
     def require_requirement(self: Any, main: str, number: int) -> None:
         """Issue の受け入れ条件に、要求の承認を求める行を足す（`design_move.ask_requirement`。#6587・#7077）。"""
         design_move.ask_requirement(self._issues(main), number)
+
+    def withdraw_approvals(self: Any, main: str, number: int, gone: design_move.Approvals) -> None:
+        """Issue の、先に作るかの判定で必要でなくなった作る前の承認を取り下げる（#7278）。"""
+        design_move.withdraw(self._issues(main), number, gone)
+
+    def keep_approved_design(self: Any, main: str, question: Mapping[str, Any]) -> None:
+        """設計を先に作った Issue の設計を承認する回答なら、承認した中身（PR・コミット・ファイル）を本文に残す（#7278）。
+        設計の PR を読めなければ例外にし、回答を写す前に止めて次のサイクルでやり直す。"""
+        issues, decided = self._issues(main), question[decisions.DECIDE]
+        number = int(decided["issue"])
+        if not decisions.approves_ahead(issues.body(number), question):
+            return
+        design, unread = self._design(decisions.design_url(decided[decisions.CONDITION], issues.link(number)))
+        if design is None:
+            raise RuntimeError(f"承認した設計の PR を読めない: {unread}")
+        issues.put_in_body(number, approved_design.HEADING, decisions.approved_section(design))
 
     def replace_design(self: Any, main: str, number: int) -> bool:
         """Issue の決まっていない設計の承認を、要求の承認に置き換える（#7077）。"""

@@ -15,6 +15,9 @@
 承認した受け入れ条件と決めることのスナップショットを本文に残し、作り始める前に照らす。意味が変わっていれば、承認を取り直す（`requirement_snapshot`。#7076）。
 
 フィーチャートグル `features.design_first` が On なら、始めに、設計書か画面モックを先に作るかを判定する（`design_judge`。#7261）。
+先に作る Issue では、要求の承認を求めずに、人へ問うことを設計の承認の材料にまとめて残し、設計書か画面モックだけを作る回にする（`design_ahead`。#7278）。
+設計の承認の後の回は、決まったとおりに条件を直して実装へ進む。先に作らない Issue に要求の承認を求めるかは、工程の定義の `design_first.requirement` で
+決める（`prototype` は求めず、待っていた承認を取り下げる）。
 
 マージ済みの PR の残りを作る続きの回（記録の `before`）では見直さない。前の回が見直した条件で作り始めているためである。
 ただし、要求の承認の後に意味が変わっていれば、続きの回でも承認を取り直す。設計の承認を待つ Issue は、始めに要求の承認へ置き換えるので
@@ -32,6 +35,8 @@ from ndf.domains.run import (
     claims,
     criteria_edits,
     criteria_marks,
+    design_ahead,
+    design_gate,
     design_judge,
     design_move,
     leftover,
@@ -40,6 +45,7 @@ from ndf.domains.run import (
     requirement_snapshot,
     start_conditions,
 )
+from ndf.domains.run.design_ahead import Stage
 from ndf.domains.run.criteria_edits import Edit, one_line
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
@@ -49,11 +55,19 @@ from ndf.domains.run.requirement_gate import Decision
 KEY = "criteria_review"
 # 工程の定義の、確かめられない文の語。あれば、受け入れ条件がほかの章の箇条書きの数以下か、語を含む条件があるときだけ見直す
 UNCLEAR = "unclear"
+# 承認の名前 → 設計の文書と実装の順序についての、材料をまとめる AI への指示
+_ORDERS = {
+    requirement_gate.NAME: "設計の文書だけの PR を先に出す・設計の承認を待つ、という条件は、承認の後にすぐ作るので、edits で作るものの条件に書き直す"
+    "（意味を変える直しに数えない）",
+    design_gate.NAME: "設計書か画面モックは、この見直しの後に作って、material と一緒に見せる。mock には「この後に作る」と書く",
+}
 
 
 def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """受け入れ条件を AI に見直させ、直しを Issue の本文へ書く。人へ問うことが残れば、回答を待って止まる。"""
     design_judge.judge_first(job, step)
+    if _settle_before_coding(job, step):
+        return
     guarded = job.feature(requirement_gate.FEATURE)
     issue = job.outside.issue(job.number)
     if guarded and design_move.is_waiting(issue["body"], left := _merged_unmet(job)):
@@ -77,6 +91,75 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
         _review_for_approval(job, step, body, changed)
     if requirement_snapshot.snapshot_of(body) is None:  # ここへ進むのは承認の後だけ
         requirement_snapshot.keep_snapshot(job)
+
+
+def _settle_before_coding(job: Job, step: Mapping[str, Any]) -> bool:
+    """先に作るかの判定で、要求の承認を求めない Issue の見直しを済ませたか（#7278）。求める Issue と、判定していない Issue なら偽。"""
+    body, left = _issue_body(job), _merged_unmet(job)
+    first = design_judge.follows_first(job, body, left)
+    initial = not step[design_judge.STEP]["requirement"]
+    judged = first or design_judge.KEY in job.data
+    unasked = first or judged and initial and not criteria_marks.requirement_named(body)
+    if not judged:
+        return False
+    # 見直しへ戻った理由（`VerdictChanged`）は、まだ始めていない実装の AI に、前の実装の直しとして渡さない
+    fresh = {} if job.data.get("worktree") else {"feedback": None}
+    job.save(**{design_ahead.UNASKED: unasked, design_ahead.DRAWING: False}, **fresh)
+    gone = design_move.unneeded(body, first, initial)
+    if any(gone):
+        job.outside.withdraw_approvals(job.number, gone)
+        job.say("先に作るかの判定で必要でなくなった、作る前の承認を取り下げた")
+        body = _issue_body(job)
+    if not unasked:
+        return False
+    _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
+    if first:
+        _review_ahead(job, step, body, left)
+    elif job.data.get("before"):
+        job.skip()
+    else:
+        _review_alone(job, step, body)
+    return True
+
+
+def _issue_body(job: Job) -> str:
+    return str(job.outside.issue(job.number)["body"]).removesuffix(NO_COMMENTS)
+
+
+def _review_ahead(job: Job, step: Mapping[str, Any], body: str, left: Sequence[str]) -> None:
+    """設計書か画面モックを先に作る Issue の見直し（#7278）。設計だけの回なら承認の材料を残し、承認の後の回なら決まったとおりに条件を直す。"""
+    stage = design_ahead.design_stage(body, left, bool(job.data.get("before")))
+    if stage is Stage.WAIT:
+        design = str(criteria_marks.waiting_design(body, left))
+        row = design_gate.condition(design_gate.link_of(design, pull_url(job.outside.repo, 0)))
+        job.outside.revise_criteria(job.number, [], _not_asked(body, [row]))
+        raise _waiting([row])
+    drawing = stage is Stage.DRAW
+    job.save(**{design_ahead.DRAWING: drawing})
+    ready = start_conditions.section_text(body, design_ahead.HEADING) is not None
+    if KEY in job.data and ready or not (drawing or requirement_gate.material_decisions(body, design_ahead.HEADING)):
+        job.skip()
+        return
+    rows = criteria_edits.editable_rows(body)
+    answer = _ask_review(job, step, rows, f"\n\n{_material_asks(step, design_ahead.HEADING, design_gate.NAME)}")
+    edits, decisions = _for_approval(rows, answer, None if drawing else body, design_ahead.HEADING)
+    if not drawing:  # 承認の後に新しく決めることが出れば、設計の承認をやり直さずに、その点だけを問う
+        _write_review(job, edits, _not_asked(body, [_decide_line(_decision_ask(d), d.why) for d in decisions]))
+        return
+    if answer.get("material") is None:
+        raise Failed("AI の回答に承認の材料（material）が無いので、設計の承認の資料を作れない")
+    material = requirement_gate.render_design_material(answer["material"], decisions, design_ahead.HEADING)
+    _write_review(job, edits, [], material)
+
+
+def _decision_ask(decision: Decision) -> str:
+    return f"{decision.ask} → 推す案: {decision.pick}" if decision.pick else decision.ask
+
+
+def _material_asks(step: Mapping[str, Any], heading: str, name: str) -> str:
+    """承認 `name` の材料を章 `heading` に書かせる、AI の指示。"""
+    text = contracts.load_text(definition_file(step[need_approval.STEP]["material"])).rstrip("\n")
+    return text.format(heading=heading, name=name, order=_ORDERS[name])
 
 
 def _merged_unmet(job: Job) -> list[str]:
@@ -115,8 +198,7 @@ def _review_for_approval(job: Job, step: Mapping[str, Any], body: str, changed: 
         job.skip()
         return
     rows = criteria_edits.editable_rows(body)
-    text = contracts.load_text(definition_file(step[need_approval.STEP]["material"])).rstrip("\n")
-    asks = text.format(heading=requirement_gate.HEADING)
+    asks = _material_asks(step, requirement_gate.HEADING, requirement_gate.NAME)
     answer = _ask_review(job, step, rows, f"\n\n{asks}" + ("" if approved else _design_note(job, body)))
     edits, decisions = _for_approval(rows, answer, body if approved else None)
     if approved and not decisions:
@@ -138,8 +220,10 @@ def _design_note(job: Job, body: str) -> str:
     return f"\n\n# 材料の設計の PR {design}\n\n" + ("PR が見つからないので、Issue の本文だけで材料をまとめる" if text is None else text)
 
 
-def _for_approval(rows: Sequence[str], answer: Mapping[str, Any], decided: Optional[str]) -> tuple[list[Edit], list[Decision]]:
-    """AI の回答を、本文へ当てる直しと、要求の承認で人が決めることに分ける。`decided` は、決めることが承認された本文（承認の前なら None）。
+def _for_approval(
+    rows: Sequence[str], answer: Mapping[str, Any], decided: Optional[str], heading: str = requirement_gate.HEADING
+) -> tuple[list[Edit], list[Decision]]:
+    """AI の回答を、本文へ当てる直しと、章 `heading` を材料にする承認で人が決めることに分ける。`decided` は、決めることが承認された本文（承認の前なら None）。
     承認された決めることは、もう一度質問せずに、直しなら当てる。"""
     edits, changes = split_edits(rows, answer)
     material = answer.get("material")
@@ -150,7 +234,7 @@ def _for_approval(rows: Sequence[str], answer: Mapping[str, Any], decided: Optio
         *(Decision(*(one_line(d[k]) for k in ("ask", "pick", "why"))) for d in given),
         *(Decision(one_line(q["ask"]), "", one_line(q["why"])) for q in answer["questions"]),
     ]
-    settled = {d.ask for d in found if decided is not None and requirement_gate.already_decided(decided, d.ask)}
+    settled = {d.ask for d in found if decided is not None and requirement_gate.already_decided(decided, d.ask, heading)}
     return [*edits, *(change for ask, change in asks.items() if ask in settled)], [d for d in found if d.ask not in settled]
 
 
@@ -165,9 +249,9 @@ def _ask_review(job: Job, step: Mapping[str, Any], rows: Sequence[str], approval
 
 def _write_review(job: Job, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
     """直し・人へ問う行・承認の材料を本文に書いて記録に残す。問う行があれば、回答を待って止まる。"""
-    if edits or questions:
+    if edits or questions or material:
         job.outside.revise_criteria(job.number, edits, questions, material)
-    if material:
+    if material and not job.data.get(design_ahead.UNASKED):
         requirement_snapshot.keep_snapshot(job)
     job.save(**{KEY: {"edits": len(edits), "asked": questions}})
     job.say(f"受け入れ条件を見直した: 直した所 {len(edits)} 件・人へ問うこと {len(questions)} 件")

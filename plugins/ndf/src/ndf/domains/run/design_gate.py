@@ -15,6 +15,8 @@ from typing import Optional
 from ndf.adapters.github_pulls import pull_url
 
 NAME = "設計の承認"
+# 設計の承認の材料を書く章（#7278）。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
+MATERIAL_HEADING = "## ndf run がまとめた設計の承認の材料"
 # 古い形の目印: 承認ゲートの区分と、nd-factory が読む工程の名前
 _OLD = re.compile(r"ndf-gate:1(?!\d)|\bapprove_design\b")
 # 新しい形の頭（#6670）: 名前の後に括弧書き（`（オーナー）` など）を 1 つ置いてよく、その後は行末・区切り（`:`・`。`・`、`・空白）。

@@ -296,6 +296,8 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     note_intake(world, main)
     read_waits(world, main, entry)
     read_holds(world, main, entry)
+    with _keep_previous("必要でなくなった作る前の承認を取り下げられない"):
+        design_moves.withdraw_unneeded(world, main, entry)
     with _keep_previous("設計の承認を要求の承認に置き換えられない"):
         design_moves.replace_designs(world, main, entry)
     ask_decisions(world, main, entry)
