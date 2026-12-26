@@ -418,7 +418,7 @@
         "target": {
           "type": "number",
           "minimum": 0,
-          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB）"
+          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、idle-steps と unused-features は件数）"
         },
         "threshold": {
           "type": "number",
@@ -428,7 +428,13 @@
         "file": {
           "type": "string",
           "minLength": 1,
-          "description": "リポジトリが数えた数字を読むファイルの場所（メインディレクトリからの相対パス）。ファイルを読む見るものだけが使う"
+          "description": "リポジトリが数えた数字を読むファイルの場所（メインディレクトリからの相対パス）。ファイルを読む見るもの（unused-features）だけが使う。書かなければ見ない"
+        },
+        "ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "数える境の割合（0〜1）。idle-steps だけが使い、動いた件数の割合がこれ以下の工程を数える"
         }
       },
       "additionalProperties": false

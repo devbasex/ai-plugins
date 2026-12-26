@@ -30,8 +30,8 @@ TITLE = f"{watch_health.TITLE_HEAD}{health.health_items()[ITEM].title}"
 # --- 測り（子プロセスの中身） ---------------------------------------------------------
 
 
-@pytest.fixture
-def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+@pytest.fixture(name="clone")
+def _clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """まとまっていないオブジェクトのある clone。ベースブランチの先頭は手元の先頭にする。"""
     place = tmp_path / "clone"
     place.mkdir()
@@ -146,7 +146,15 @@ def test_子プロセスのオプションで測り_結果_JSON_を計画が読�
 
 def _row(value: float, over: Optional[bool] = None, **more: Any) -> dict[str, Any]:
     """測りの結果の 1 行。既定のしきい値は 200 MB。"""
-    base = {"id": ITEM, "bounds": [50, 200], "evidence": ["マシン m の clone `r`"], "broken": None, "fixed": None, "error": None}
+    base = {
+        "id": ITEM,
+        "bounds": [50, 200],
+        "evidence": ["マシン m の clone `r`"],
+        "parts": {},
+        "broken": None,
+        "fixed": None,
+        "error": None,
+    }
     return {**base, "value": value, "over": value > 200 if over is None else over, **more}
 
 

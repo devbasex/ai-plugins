@@ -1,7 +1,7 @@
 """健全さの見張り（#7198）の測り: 見るものの定義と設定を読み、`ndf supervisor --health` の子プロセスで 1 回ずつ測る。AI を呼ばない。
 
 見るものは、定義 `contracts/workflow/queue/health/<ID>.json` と、測るモジュール `health_<ID の - を _ へ替えたもの>.py` の 1 組を置くと増える。
-モジュールは `measure_health(asked) -> Reading` を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ。
+モジュールは `measure_health(asked) -> Optional[Reading]`（測る材料が無く、見張らないなら None）を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ。
 
 しきい値を超え、自分で直せるものは、承認を求めずに直して測り直す。Issue の読み書きはせず、結果 JSON を標準出力の最後の 1 行に出す。
 起票するかは、結果を読む計画の側（`watch_health`）が決める。
@@ -14,6 +14,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
@@ -39,20 +40,24 @@ SETTING_SCHEMA = branch_strategy.SCHEMA + "#/$defs/Health"
 
 
 class Reading(NamedTuple):
-    """1 回測った結果。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）。"""
+    """1 回測った結果。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
+    `parts` は値の内訳（名前 → 数。計画に残し、前の値と並べて根拠に載せる）。"""
 
     value: float
     evidence: tuple[str, ...] = ()
     broken: Optional[str] = None
+    parts: Mapping[str, float] = MappingProxyType({})
 
 
 class Asked(NamedTuple):
-    """測るモジュールへ渡すもの。`main` はメインディレクトリ、`file` は読む数字のファイル（決めていなければ None）。"""
+    """測るモジュールへ渡すもの。`main` はメインディレクトリ、`file` は読む数字のファイル、`ratio` は数える境の割合
+    （どちらも決めていなければ None）。"""
 
     main: Path
     target: float
     threshold: float
     file: Optional[Path]
+    ratio: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,7 @@ class Item:
     threshold: Optional[float] = None
     enabled: bool = True
     file: Optional[str] = None
+    ratio: Optional[float] = None
     fixes: bool = False
     operation: bool = False
 
@@ -84,7 +90,7 @@ def health_items() -> dict[str, Item]:
 
 def asked_of(main: Path, item: Item, chosen: Mapping[str, Any]) -> Optional[Asked]:
     """見るもの `item` に、リポジトリの設定 `chosen` を重ねた値。見ないなら None。目標だけを緩めたら、しきい値も目標まで緩める。"""
-    got = {"enabled": item.enabled, "target": item.target, "file": item.file, **chosen}
+    got = {"enabled": item.enabled, "target": item.target, "file": item.file, "ratio": item.ratio, **chosen}
     if not got["enabled"]:
         return None
     target = float(got["target"])
@@ -92,17 +98,20 @@ def asked_of(main: Path, item: Item, chosen: Mapping[str, Any]) -> Optional[Aske
         threshold = float(chosen["threshold"])
     else:
         threshold = target if item.threshold is None else max(target, item.threshold)
-    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"])
+    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"], got["ratio"])
 
 
 def _exceeds(reading: Reading, asked: Asked) -> bool:
     return reading.broken is not None or reading.value > asked.threshold
 
 
-def _measure_item(item: Item, asked: Asked) -> dict[str, Any]:
-    """見るもの 1 つを測り、しきい値を超えて自分で直せるなら直して測り直した行。`fixed` は直す前の値と行ったこと（直さなければ None）。"""
+def _measure_item(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
+    """見るもの 1 つを測り、しきい値を超えて自分で直せるなら直して測り直した行。`fixed` は直す前の値と行ったこと（直さなければ None）。
+    測る材料が無ければ None。"""
     module = importlib.import_module(f"{__package__}.health_{item.id.replace('-', '_')}")
     reading, fixed = module.measure_health(asked), None
+    if reading is None:
+        return None
     if item.fixes and _exceeds(reading, asked):
         before = reading.value
         try:
@@ -111,13 +120,21 @@ def _measure_item(item: Item, asked: Asked) -> dict[str, Any]:
             said = f"自分で直せなかった: {type(exc).__name__}: {exc}"
         reading, fixed = module.measure_health(asked), {"before": before, "said": said}
     over = _exceeds(reading, asked)
-    return {"value": reading.value, "evidence": list(reading.evidence), "broken": reading.broken, "over": over, "fixed": fixed}
+    return {
+        "value": reading.value,
+        "evidence": list(reading.evidence),
+        "parts": dict(reading.parts),
+        "broken": reading.broken,
+        "over": over,
+        "fixed": fixed,
+    }
 
 
-def _measured_row(main: Path, item: Item, asked: Asked) -> dict[str, Any]:
+def _measured_row(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
     base = {"id": item.id, "bounds": [asked.target, asked.threshold]}
     try:
-        return {**base, **_measure_item(item, asked), "error": None}
+        got = _measure_item(item, asked)
+        return None if got is None else {**base, **got, "error": None}
     except Exception as exc:  # noqa: BLE001 外部コマンド: 1 つを測れなくても、ほかの見るものは測る
         return {**base, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -134,7 +151,8 @@ def measure_all(main: Path) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、理由を返して測り直しを待つ
         said = f"健全さを測れない: {type(exc).__name__}: {exc}"
         return result.stopped(TOOL, "precondition", said, metrics={KEY: _unmeasured(said)})
-    rows = [_measured_row(main, items[name], one) for name, one in asked.items() if one is not None]
+    seen = [_measured_row(items[name], one) for name, one in asked.items() if one is not None]
+    rows = [row for row in seen if row is not None]
     unknown = sorted(set(chosen) - set(items))
     over = [r["id"] for r in rows if r["error"] is None and r["over"]]
     said = (

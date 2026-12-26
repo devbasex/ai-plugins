@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unused-features.schema.json",
+  "title": "使われない機能の数",
+  "description": "リポジトリが自分で数えて書き、健全さの見張り unused-features が読むファイルの形（#7204）。場所は設定 workflow.health.items.unused-features.file で決める",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["counted_at", "unused"],
+  "properties": {
+    "counted_at": {"type": "string", "format": "date-time", "description": "数えた時刻（ISO 8601）"},
+    "unused": {"type": "integer", "minimum": 0, "description": "使われない機能の数"},
+    "total": {"type": "integer", "minimum": 0, "description": "数えた機能の全体の数"},
+    "days": {"type": "integer", "minimum": 1, "description": "使われたかを見た期間（日）"},
+    "names": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "根拠に載せる、使われない機能の名前。全部でなくてよい"
+    }
+  },
+  "examples": [{"counted_at": "2026-12-26T00:00:00+00:00", "unused": 2, "total": 40, "days": 30, "names": ["CSV の書き出し", "下書きの共有"]}]
+}
