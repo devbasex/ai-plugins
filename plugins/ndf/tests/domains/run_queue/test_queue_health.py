@@ -244,6 +244,21 @@ def test_測れなければ理由を残し_いつもの間隔を待たずに測�
     assert world.measured == 2
 
 
+@pytest.mark.parametrize("missing", [health.TABLES, health.LOOKED])
+def test_前のバージョンの測りの結果が残っていても_周を落とさず測り直す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    world, entry = Watching(_row(10)), shape.new_entry()
+    old = {key: value for key, value in world.health_result(MAIN).items() if key != missing}
+    (tmp_path / health.OUT).write_text(json.dumps({"metrics": {health.KEY: old}}))
+    monkeypatch.setattr(world, "health_result", lambda _main: health.measured_result(tmp_path))
+    _observe(world, entry)
+    assert entry[health.KEY]["run"] is None and "前のバージョン" in entry[health.KEY]["error"]
+    entry[health.KEY]["at"] = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
+    assert world.measured == 2
+
+
 def test_超えたら根拠を添えて_1_件だけ起票し_開いている間は数値を足す() -> None:
     world, entry = Watching(_row(100)), shape.new_entry()
     _observe(world, entry)

@@ -16,7 +16,7 @@
 （`health_advice`）を起動し、終わった次の周で回答を載せて起票する。1 回の測りで聞くのは、しきい値に対して値のいちばん大きい 1 件だけである。聞けなければ起票せず、
 次の間隔の測りで聞き直す。
 
-定義の `cost` が真の見るものは、起票とコメントの文から額・アカウント・資源の識別子を伏せ（`cost_text`）、起票した Issue を本筋の開発の Issue より
+定義の `cost` が真の見るものは、起票とコメントの文から額・アカウント・資源の識別子・計画にあるほかのリポジトリの名前を伏せ（`cost_text`）、起票した Issue を本筋の開発の Issue より
 後の順に並べる（`behind_issues`）。
 
 メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリでは、健全さの見張りを選んだものだけを、その設定の間隔で測る。前に測った時刻はほかの計画と
@@ -31,6 +31,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
@@ -141,10 +142,10 @@ def _after_fix(item: Item, row: Mapping[str, Any], before: float) -> tuple[bool,
 
 class _Settling:
     """1 回の測りの結果を、見るものごとに Issue へ反映する。`opened` は見張りが起票した開いている Issue の番号 → 題、
-    `asks` は、起票の前に減らし方を AI に聞く行。`advice` は AI が回答した行（聞く前は None）。"""
+    `asks` は、起票の前に減らし方を AI に聞く行。`advice` は AI が回答した行（聞く前は None）、`others` は計画にあるほかのリポジトリの名前。"""
 
-    def __init__(self, world: World, main: str, most: int, advice: Optional[Sequence[str]] = None) -> None:
-        self.world, self.main, self.most = world, main, most
+    def __init__(self, world: World, main: str, most: int, others: Sequence[str], advice: Optional[Sequence[str]] = None) -> None:
+        self.world, self.main, self.most, self.others = world, main, most, others
         self.name = partial(tracker.shown_ref, main)  # Issue の番号を、人が読む文に書く形
         self.opened: dict[int, str] = world.titled_all(main, TITLE_HEAD)
         self.asks: list[dict[str, Any]] = []
@@ -240,14 +241,34 @@ class _Settling:
         self.world.comment(self.main, number, self._shown(item, row, text))
 
     def _shown(self, item: Item, row: Mapping[str, Any], text: str) -> str:
-        """Issue に書く文。費用を減らす見るものなら、額・アカウント・資源の識別子を伏せる。"""
+        """Issue に書く文。費用を減らす見るものなら、額・アカウント・資源の識別子・ほかのリポジトリの名前を伏せる。"""
         resources = row["names"] if "names" in row else ()
-        return cost_text.without_identifiers(text, self.world.private_names(), resources) if item.cost else text
+        return cost_text.without_identifiers(text, self.world.private_names(), resources, self.others) if item.cost else text
 
 
-def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: dict[str, Any]) -> tuple[list[str], list[int], list[Any]]:
+def _shown_repo(world: World, main: str, entry: Mapping[str, Any]) -> str:
+    """計画のリポジトリの `owner/repo`。リモートを読めなければディレクトリの名前。"""
+    if entry["name"] is not None:
+        return str(entry["name"])
+    try:
+        return world.repo_name(main)
+    except Exception:  # noqa: BLE001 外部コマンド: リモートを読めなくても、分かる名前を伏せて起票を続ける
+        return Path(main).name
+
+
+def _other_repos(world: World, state: Mapping[str, Any], main: str, entry: Mapping[str, Any]) -> list[str]:
+    """計画にある、起票先でないリポジトリの `owner/repo` と名前。起票先と同じ名前は含めない。"""
+    own = _shown_repo(world, main, entry)
+    found = {_shown_repo(world, key, one) for key, one in state["repos"].items() if key != main}
+    kept = {own.lower(), own.rpartition("/")[2].lower()}
+    return sorted(name for full in found for name in {full, full.rpartition("/")[2]} if name.lower() not in kept)
+
+
+def _settle_rows(
+    world: World, main: str, got: Mapping[str, Any], kept_items: dict[str, Any], others: Sequence[str]
+) -> tuple[list[str], list[int], list[Any]]:
     """測りの結果の行を順に反映し、結果の文と、起票した Issue の番号と、減らし方を AI に聞く行を返す。`kept_items` は行ごとの記録で、書き換える。"""
-    settling, items = _Settling(world, main, got["max_open"]), health.health_items()
+    settling, items = _Settling(world, main, got["max_open"], others), health.health_items()
     said, filed = [f"設定の workflow.health.items に知らない見るものがある: {name}" for name in got["unknown"]], list[int]()
     for row in got["rows"]:
         name = row["id"]
@@ -268,7 +289,7 @@ def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: di
     return said, filed, settling.asks
 
 
-def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any]) -> list[str]:
+def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any], others: Sequence[str]) -> list[str]:
     """終わった測りの結果を計画と Issue へ反映し、判断へ渡す出来事を返す。減らし方を AI に聞くものがあれば、しきい値に対して値のいちばん大きい 1 件を聞き始める。"""
     got, items, filed, asks = world.health_result(main), dict(kept["items"]), list[int](), list[Any]()
     said, error, run = "", got["error"], None
@@ -276,7 +297,7 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
         finish_shared(world, main, kind)
     if error is None:
         try:
-            texts, filed, asks = _settle_rows(world, main, got, items)
+            texts, filed, asks = _settle_rows(world, main, got, items, others)
             said = " / ".join(texts) or "しきい値を超えたものは無い"
         except Exception as exc:  # noqa: BLE001 外部コマンド: 開いている Issue を読めなくても、計画は止めずに測り直す
             error = f"見張りの Issue を読めない: {type(exc).__name__}: {exc}"
@@ -297,7 +318,7 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
     return _plan_filed(main, entry, filed)
 
 
-def _reflect_advice(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any]) -> list[str]:
+def _reflect_advice(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any], others: Sequence[str]) -> list[str]:
     """AI に減らし方を聞き終えた行を起票し、判断へ渡す出来事を返す。聞けなければ起票せず、次の間隔の測りを待つ。"""
     ask, got, items = kept["run"][ASK], world.health_advised(main), dict(kept["items"])
     row, number, error = ask["row"], None, got["error"]
@@ -305,7 +326,7 @@ def _reflect_advice(world: World, main: str, entry: dict[str, Any], kept: Mappin
     if error is None:
         one = dict(items[row["id"]])
         try:
-            settling = _Settling(world, main, ask["most"], got["lines"])
+            settling = _Settling(world, main, ask["most"], others, got["lines"])
             said, number = settling.settle(health.health_items()[row["item"]], row, one, ask["last"])
             items[row["id"]] = one
         except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔の測りから見直す
@@ -384,7 +405,8 @@ def observe_health(world: World, state: Mapping[str, Any], main: str, entry: dic
     if kept["run"] is not None:
         if world.health_running(main):
             return []
-        return (_reflect_advice if ASK in kept["run"] else _reflect_ended)(world, main, entry, kept)
+        others = _other_repos(world, state, main, entry)
+        return (_reflect_advice if ASK in kept["run"] else _reflect_ended)(world, main, entry, kept, others)
     if entry["leaving"] or paused or (kept["error"] is not None and elapsed.looked_lately(kept, limits.seconds(POLICY))):
         return []
     try:
