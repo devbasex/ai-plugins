@@ -11,7 +11,7 @@ from typing import TypeVar
 import git_sandbox
 import pytest
 from ndf.contracts import result
-from ndf.core.settings import is_sub_repository
+from ndf.core.sub_repository import is_sub_repository
 from ndf.domains.backlog import sub_scope
 from ndf.domains.queue import debt_patrol, discover, shape, stocktake_run
 from ndf.domains.queue.world import World

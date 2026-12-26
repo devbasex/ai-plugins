@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from ndf import contracts
 from ndf.adapters import private_rows
 from ndf.core import json_files, places
 from ndf.domains.hooks import queue_watch
@@ -20,6 +21,7 @@ from ndf.domains.queue import (
     health,
     health_advice,
     history,
+    history_report,
     judge_materials,
     plan,
     shape,
@@ -159,6 +161,7 @@ def test_状態のリポジトリの項目に_測った時刻と表を出す() -
         ([("judge", 8, 1), ("judge", 5, 9), ("build", 92, 1)], {}, []),  # 前の期間の途中から数え始めた
         ([("build", 100, 1), ("build", 1, 13)], {}, []),  # 本筋は、割合でも増え方でも超えない
         ([("docs", 60, 1), ("fix", 40, 1), ("docs", 1, 13)], {}, []),
+        ([("read_guides", 60, 1), ("build", 40, 1), ("read_guides", 1, 13)], {}, []),
         ([("review", 11, 1), ("build", 89, 1)], {}, ["token-use/run.review"]),
         ([("judge", 11, 1), ("build", 89, 1)], {"threshold": 20}, []),
     ],
@@ -170,6 +173,13 @@ def test_本筋の外の先だけが_割合か増え方で超える(
     for name, tokens, days in uses:
         (kept.plan if name == "judge" else kept.step)(name, tokens * 100, days)
     assert _over(_measured(kept)) == want
+
+
+def test_本筋の工程の_ID_は_どれも工程の定義にある() -> None:
+    modes = [json_files.read_json(path) for path in (contracts.contracts_dir() / "workflow/run").glob("*.json")]
+    flows = [mode for mode in modes if mode is not None and "steps" in mode]
+    known = {step["id"] for mode in flows for step in mode["steps"]} | {name for mode in flows for name in mode["repair"]}
+    assert token_use.MAIN_STEPS - {history_report.UNSPLIT} <= known
 
 
 def test_AI_を使った記録が無ければ_行も表も出さずに終わる(kept: Records) -> None:
@@ -251,14 +261,17 @@ class Advising(Watching):
         return ["acct-one"]
 
 
-def _cycle(world: Advising, entry: dict[str, Any], *rows: dict[str, Any], days: float = 2) -> list[str]:
+def _cycle(
+    world: Advising, entry: dict[str, Any], *rows: dict[str, Any], days: float = 2, repos: Optional[Mapping[str, Any]] = None
+) -> list[str]:
     """間隔がたった後に測り、AI に聞いていれば回答を反映するまで。"""
     world.rows = list(rows) or world.rows
     if entry[health.KEY] is not None:
         entry[health.KEY][health.LOOKED] = {ITEM: (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}
+    state = {**shape.initial(), "repos": {**(repos or {}), MAIN: entry}}
     out: list[str] = []
     for _ in range(3 if world.rows else 2):
-        out += watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
+        out += watch_health.observe_health(world, state, MAIN, entry)  # type: ignore[arg-type]
         if entry[health.KEY]["run"] is None:
             break
     return out
@@ -322,6 +335,23 @@ def test_起票と数値を足す文に_額とアカウントと資源の識別�
     _cycle(world, entry)
     for text in (world.filed[0][1], world.comments[0][1]):
         assert not [secret for secret in SECRETS if secret in text] and "割合は 12%" in text
+
+
+def test_起票先でない計画のリポジトリの名前は_題と本文とコメントで伏せ_起票先の名前は残す() -> None:
+    entry = {**shape.new_entry(), "name": "acme/tool"}
+    repos = {
+        "/work/x": {**shape.new_entry(), "name": "acme/secret-app"},
+        "/work/hidden-api": shape.new_entry(),  # まだ名前を読んでおらず、リモートも読めない
+        "/work/fork": {**shape.new_entry(), "name": "other/Tool"},  # 起票先と同じ名前
+    }
+    said = "acme/secret-app#5 と Secret-App の `/work/hidden-api/a.py` と other/tool を、acme/tool の secret-app-2 で読む"
+    world = Advising(_row("wake", 12, label=f"応答 {said}", evidence=[said]))
+    world.lines = [*LINES, said]
+    _cycle(world, entry, repos=repos)
+    _cycle(world, entry, repos=repos)
+    for text in (*world.filed[0][:2], world.comments[0][1]):
+        assert not [name for name in ("acme/secret-app", "Secret-App", "hidden-api", "other/tool") if name in text]
+        assert "acme/tool の secret-app-2" in text  # 起票先と、名前の一部が同じだけの語
 
 
 def test_伏せる検査は_Issue_の番号とファイルの場所と件数を残す() -> None:

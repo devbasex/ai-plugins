@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import publish
@@ -133,6 +133,22 @@ def open_notice(hub: Optional[GitHub], limits: Mapping[str, Any], rows: Sequence
     return next((r["number"] for r in same if usable(dict(r)) or r["user"]["login"] == ACTIONS_BOT), None)
 
 
+def _outside_faults(hub: Optional[GitHub], rows: Sequence[Mapping[str, Any]], label: str, me: Optional[int]) -> dict[int, str]:
+    """人が決めた範囲の Issue `rows` のうち、作成者か担当者で外にあるもの → 理由。両方に当たれば作成者の理由を採る。
+    `hub` が None なら作成者を、`me` が None なら担当者を問わない。"""
+    by_assignee = {} if me is None else _assignee_faults(rows, me)
+    by_author = {} if hub is None else _author_faults(hub, rows, label)
+    return {**by_assignee, **by_author}
+
+
+def _by_fault(numbers: Iterable[int], faults: Mapping[int, str]) -> dict[str, list[int]]:
+    """範囲の外の Issue `numbers` を、外にある理由ごとに分ける。`faults` に無いものは、人が決めた範囲の外である。"""
+    outside: dict[str, list[int]] = {}
+    for number in sorted(numbers):
+        outside.setdefault(faults[number] if number in faults else OTHER_SCOPE, []).append(number)
+    return outside
+
+
 def read_inside(
     hub: Optional[GitHub],
     open_rows: Callable[[], Sequence[Mapping[str, Any]]],
@@ -151,13 +167,9 @@ def read_inside(
         return Inside(rule, [], {}, unread)
     opened = [r for r in open_rows() if is_issue(r)]
     rows = [r for r in opened if scope is None or scope_covers(scope, r)]
-    faults = {} if me is None else _assignee_faults(rows, me)
-    faults.update(_author_faults(hub, rows, limits["go_label"]) if rule == WRITE and hub is not None else {})
+    faults = _outside_faults(hub if rule == WRITE else None, rows, limits["go_label"], me)
     inside = {r["number"] for r in rows} - set(faults)
-    outside: dict[str, list[int]] = {}
-    for number in sorted({r["number"] for r in opened} - inside):
-        outside.setdefault(faults[number] if number in faults else OTHER_SCOPE, []).append(number)
-    return Inside(rule, sorted(inside), outside, unread)
+    return Inside(rule, sorted(inside), _by_fault({r["number"] for r in opened} - inside, faults), unread)
 
 
 def require_reason(found: Inside, open_rows: Sequence[Mapping[str, Any]]) -> Inside:

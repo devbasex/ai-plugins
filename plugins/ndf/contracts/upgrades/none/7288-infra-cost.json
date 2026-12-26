@@ -1,0 +1,7 @@
+{
+  "since": "12.20.0",
+  "reason": "健全さの見張りにインフラの費用（infra-cost）を足し、測り方のコマンド command と見込みの値 expected を書けるようにした。書かなければ測らずに理由を状態に出すだけなので、見張りたいときだけ書けばよい",
+  "keys": {
+    "project.workflow.health": "4be2bc329f9a"
+  }
+}

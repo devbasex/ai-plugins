@@ -1,4 +1,4 @@
-"""サブリポジトリ（個人設定 `queue.sub_repository`）で、Issue を流してよい必要な理由の行（#7104）。
+"""サブリポジトリ（`core/sub_repository`）で、Issue を流してよい必要な理由の行（#7104）。
 
 サブリポジトリの `ndf supervisor` は、本文に次のどちらかの 1 行がある Issue だけを、流してよい範囲の中とみなす。
 

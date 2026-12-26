@@ -458,7 +458,7 @@
         "target": {
           "type": "number",
           "minimum": 0,
-          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、pr-ci-time は分、test-growth と token-use は %、ほかは件数）。pr-ci-time は、書かなければ測った値を記録するだけにし、threshold を書いても起票しない"
+          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、pr-ci-time は分、test-growth と token-use は %、infra-cost は使われていない日数、ほかは件数）。pr-ci-time は、書かなければ測った値を記録するだけにし、threshold を書いても起票しない"
         },
         "threshold": {
           "type": "number",
@@ -474,7 +474,7 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1,
-          "description": "割合の境（0〜1）。idle-steps は、動いた件数の割合がこれ以下の工程を数える。token-use は、前の期間からの増え方がこれを超えた先を、割合がしきい値の中でも起票する。ほかの見るものは使わない"
+          "description": "割合の境（0〜1）。idle-steps は、動いた件数の割合がこれ以下の工程を数える。token-use は、前の期間からの増え方がこれを超えた先を、割合がしきい値の中でも起票する。infra-cost は、見込みか前の期間からの増え方がこれを超えた費用か使用量を起票する。ほかの見るものは使わない"
         },
         "least": {
           "type": "number",
@@ -485,6 +485,17 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "測る間隔の時間。書かなければ 1 日 1 回測る"
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1},
+          "description": "infra-cost の測り方: 読むだけのコマンドと引数。メインディレクトリでシェルを通さずに打ち、標準出力の形は contracts/schemas/infra-cost.schema.json が決める。読むだけの権限で動かす。delete・update など資源を消すか設定を変える語があれば打たない。書かなければ測らず、理由を状態に出す"
+        },
+        "expected": {
+          "type": "object",
+          "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+          "description": "infra-cost の見込みの値: 測りの結果の label → 期間あたりの費用か使用量。書いた label は、前の期間でなくこの値からの増え方を見る。公開のリポジトリでは額が見えるので、使用量で書く"
         }
       },
       "additionalProperties": false

@@ -55,11 +55,10 @@ FEATURE_ENV = "NDF_FEATURE_"
 CONTAINER_ENV = identity.env_name("in-container")
 # キーに数えない最上位の項目（`copied` はユーザーと所有PC のコピーの出どころ）
 COPIED = "copied"
-# リポジトリの流してよい範囲と、サブリポジトリとして扱うか（`is_sub_repository`）のキー。`ndf supervisor` と棚卸しが読む
+# リポジトリの流してよい範囲のキー。`ndf supervisor` と棚卸しが読む
 ISSUE_SCOPE = "queue.scope"
 # 計画の対象を担当者で絞るかのキー（#7113）
 ISSUE_ASSIGNEE = "queue.assignee"
-SUB_REPOSITORY = "queue.sub_repository"
 META = ("version", "$schema", COPIED)
 # hook の読み方で読めなかった設定の理由（理由 → None。同じ理由は 1 つにまとめる）。hook の計測の記録へ渡す（`take_unread`）
 _UNREAD: dict[str, None] = {}
@@ -506,14 +505,6 @@ class Settings:
         if rule is not None and need and data.get("version") not in rule["enum"]:
             raise SettingsError(f"{self.shown(path)} の version {data.get('version')!r} を知らない（読めるのは {rule['enum']}）")
         return data
-
-
-def is_sub_repository(main: Path, env: Mapping[str, str]) -> bool:
-    """メインディレクトリ `main` のリポジトリをサブリポジトリとして扱うか（個人設定。#7103）。設定のファイルが読めなければ `SettingsError`。
-
-    版上げ・棚卸し・`ndf supervisor` の 3 つの領域が同じ判定を使うので、ここに置く。"""
-    root = main if main.is_dir() else None
-    return bool(Settings(root, root, env).resolve(SUB_REPOSITORY).value)
 
 
 def read_leniently(read: Callable[[], _T], fallback: _T) -> _T:

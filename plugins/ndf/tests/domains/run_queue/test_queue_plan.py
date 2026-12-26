@@ -44,7 +44,7 @@ class Fake:
     """偽の外の口。`answers` を順に AI の回答として返し、起動した `ndf run` の状態は `states` が持つ。"""
 
     # サブリポジトリの設定は無く（`test_queue_sub_patrol_runs`・`test_queue_sub_patrol_kinds`。#7270・#7271）、文書の巡回の設定（#7224）も無い
-    health_measure = doc_setting = sub_patrol = finish_patrol = note_debt_rule = lambda *_: None
+    health_measure = doc_setting = sub_patrol = finish_patrol = note_sub_rule = lambda *_: None
     # 健全さの測りは始まらず（`test_queue_health`。#7198）、新しいバージョンに合わせていない設定（`test_queue_upgrades`。#6855）は無い
     health_running, health_intervals, upgrades_left = (lambda *_: True), (lambda *_: {}), (lambda *_: [])
 

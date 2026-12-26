@@ -1,0 +1,7 @@
+{
+  "summary": "健全さの見張りの infra-cost（#7288）: 設定に書いた測り方のコマンド 1 回の時間の上限。超えたら測れなかった理由を残し、次の間隔で測り直す。仮の値で、実測で決め直す",
+  "seconds": 600,
+  "read_by": [
+    "ndf.domains.queue.health_infra_cost"
+  ]
+}

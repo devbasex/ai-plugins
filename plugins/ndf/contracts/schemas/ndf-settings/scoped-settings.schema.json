@@ -475,7 +475,7 @@
         "sub_repository": {
           "type": "boolean",
           "default": false,
-          "description": "このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。流すのは、本文に「必要な理由: 要望」か「必要な理由: owner/repo#番号」（メインの Issue）の行がある Issue と、人が名指しした Issue だけで、自分の起票は、流した Issue から分かれたものとその確かめだけを範囲へ入れる",
+          "description": "このリポジトリをサブリポジトリとして扱うか。メインリポジトリの queue.sub_patrols で決まるリポジトリでは、この値によらずサブリポジトリとして扱う。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。流すのは、本文に「必要な理由: 要望」か「必要な理由: owner/repo#番号」（メインの Issue）の行がある Issue と、人が名指しした Issue だけで、自分の起票は、流した Issue から分かれたものとその確かめだけを範囲へ入れる",
           "x-ndf": {
             "scopes": [
               "local"
@@ -487,7 +487,7 @@
         },
         "sub_patrols": {
           "type": "object",
-          "description": "このリポジトリをメインとする、サブリポジトリごとの巡回（features.sub_patrols が On のときだけ使う）。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。書いていないサブリポジトリは、棚卸しと文書の巡回だけを今と同じく行う。{} だけを書いたリポジトリも、ほかのメインのサブリポジトリとしては扱わない",
+          "description": "このリポジトリをメインとする、サブリポジトリごとの巡回（features.sub_patrols が On のときだけ使う）。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、queue.sub_repository の値によらず、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書き、自分の features.sub_patrols も On にすると、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる",
           "propertyNames": {
             "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
           },
@@ -585,7 +585,7 @@
             ],
             "applies": "now",
             "since": "12.19.0",
-            "description_en": "Patrols per sub repository (owner/repo): same_as_main, or the chosen kinds (discover, debt, health, stocktake, docs) with their frequencies; used only while features.sub_patrols is on"
+            "description_en": "Patrols per sub repository (owner/repo): same_as_main, or the chosen kinds (discover, debt, health, stocktake, docs) with their frequencies; used only while features.sub_patrols is on. Every other repository in the plan, listed or not, is then treated as a sub repository regardless of queue.sub_repository; an unlisted independent repository opts out with its own {} and features.sub_patrols on"
           }
         }
       }
@@ -1095,7 +1095,7 @@
         "sub_patrols": {
           "type": "boolean",
           "default": false,
-          "description": "サブリポジトリの巡回の種類と頻度を、メインリポジトリの設定 queue.sub_patrols で決めるか。メインリポジトリごとに見る。Off なら queue.sub_patrols を使わず、queue.sub_repository だけで決める",
+          "description": "サブリポジトリの巡回の種類と頻度を、メインリポジトリの設定 queue.sub_patrols で決めるか。メインリポジトリごとに見る。On にすると、メインに queue.sub_patrols があれば、計画に入れたほかのリポジトリは、名前を書いていなくても queue.sub_repository の値によらずサブリポジトリとして扱い、必要な理由の行の無い Issue を流さず、棚卸しを queue.scope の範囲の中に絞る。外し方は queue.sub_patrols の説明にある。Off なら queue.sub_patrols を使わず、queue.sub_repository だけで決める",
           "x-ndf": {
             "scopes": [
               "user",
@@ -1109,7 +1109,7 @@
             "since": "12.19.0",
             "on_since": null,
             "issue": 7256,
-            "description_en": "Whether the main repository's queue.sub_patrols decides which patrols run in its sub repositories and how often"
+            "description_en": "Whether the main repository's queue.sub_patrols decides which patrols run in its sub repositories and how often, and which repositories are treated as sub repositories regardless of queue.sub_repository"
           }
         }
       }

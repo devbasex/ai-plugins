@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import limits
+from ndf.core import sub_repository
 from ndf.core.json_files import write_json
 from ndf.domains.queue import patrol_record, sub_patrols
 from ndf.domains.run import debt, need_reason
@@ -66,9 +67,9 @@ class SubPatrolOps:
             debt.write_measured(folder, shared.commit, debt.PATROLLED, "", shared.at)
         return shared
 
-    def note_debt_rule(self: Any, main: str, measured: Optional[bool]) -> None:
-        """版上げの後の測定（`ndf run --release`）が読む、負債を測るかの決まりを書く（`debt.write_rule`）。"""
-        debt.write_rule(self._run_folder(main), measured)
+    def note_sub_rule(self: Any, main: str, measured: Optional[bool]) -> None:
+        """サブリポジトリとして扱うかの判定と、版上げの後の測定が読む、負債を測るかの決まりを書く（`sub_repository.write_rule`）。"""
+        sub_repository.write_rule(self._run_folder(main), measured)
 
     def give_patrol_reason(self: Any, main: str, number: int, kind: str) -> None:
         """メインが選んだ巡回が起票した Issue の本文に、必要な理由を書く。"""

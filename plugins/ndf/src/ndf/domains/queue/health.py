@@ -57,6 +57,11 @@ def health_interval() -> float:
     return limits.value(POLICY, "interval")
 
 
+def on_one_line(text: str) -> str:
+    """改行と続く空白を 1 つの空白にした文（根拠と本文の 1 行に載せる）。"""
+    return " ".join(text.split())
+
+
 class Reading(NamedTuple):
     """1 回測った結果。`value` が None なら、しきい値と比べず、内訳と根拠だけを残す。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
     `parts` は値の内訳（名前 → 数。計画に残し、前の値と並べて根拠に載せる）。"""
@@ -68,11 +73,20 @@ class Reading(NamedTuple):
 
 
 class Part(NamedTuple):
-    """見るものを分けた 1 行。`id` は見るものの中で行を見分ける名前、`label` は Issue の題に添える名前。"""
+    """見るものを分けた 1 行。`id` は見るものの中で行を見分ける名前、`label` は Issue の題に添える名前。
+    `bounds`（目標としきい値）と `unit` は、行ごとに違う見るものだけが持つ（無ければ見るもののもの）。`names` は Issue に書かない資源の名前。
+    `base` は、値が増え方のときに比べた元の量（起票したら計画に残し、`Asked.tracked` で次の測りへ渡す。Issue には書かない）。
+    `ages` は、時間がたつだけで値が増えるときのフラグ（値の増加を悪化とみなさない）。`until_within` は、しきい値の中に戻るまで良くなったとみなさないフラグ。"""
 
     id: str
     label: str
     reading: Reading
+    bounds: Optional[tuple[float, float]] = None
+    unit: Optional[str] = None
+    names: tuple[str, ...] = ()
+    base: Optional[float] = None
+    ages: bool = False
+    until_within: bool = False
 
 
 class Split(NamedTuple):
@@ -86,7 +100,9 @@ class Asked(NamedTuple):
     """測るモジュールへ渡すもの。`main` はメインディレクトリ、`file` は読む数字のファイル、`ratio` は数える境の割合
     （どちらも決めていなければ None）、
     `least` は数える境の値（使わない見るものでは 0）、`log` は計画に残した、この見るものの前の記録（古い順）。
-    `target` が None なら目標が無く、`threshold` も None で、測った値を記録するだけにする。"""
+    `target` が None なら目標が無く、`threshold` も None で、測った値を記録するだけにする。
+    `command` と `expected` は設定に書いた測り方のコマンドと見込みの値、`tracked` は続きを見ている行（起票した Issue があるか、
+    閉じても良くならなかったもの）の `Part.id` → 起票したときの `Part.base`（Issue が無いか、量を持たない行は None）。"""
 
     main: Path
     target: Optional[float]
@@ -95,6 +111,9 @@ class Asked(NamedTuple):
     ratio: Optional[float] = None
     least: float = 0
     log: Sequence[Mapping[str, Any]] = ()
+    command: Optional[Sequence[str]] = None
+    expected: Mapping[str, float] = MappingProxyType({})
+    tracked: Mapping[str, Optional[float]] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -144,7 +163,8 @@ def health_items() -> dict[str, Item]:
 def asked_of(main: Path, item: Item, chosen: Mapping[str, Any], log: Sequence[Mapping[str, Any]] = ()) -> Optional[Asked]:
     """見るもの `item` に、リポジトリの設定 `chosen` を重ねた値。見ないなら None。目標だけを緩めたら、しきい値も目標まで緩める。
     目標の既定を持たない見るものは、設定に目標を書くまでしきい値も使わない。"""
-    got = {"enabled": item.enabled, "target": item.target, "file": item.file, "ratio": item.ratio, "least": item.least, **chosen}
+    got = {"enabled": item.enabled, "target": item.target, "file": item.file, "ratio": item.ratio, "least": item.least}
+    got |= {"command": None, "expected": {}, **chosen}
     if not got["enabled"]:
         return None
     target = None if got["target"] is None else float(got["target"])
@@ -155,7 +175,8 @@ def asked_of(main: Path, item: Item, chosen: Mapping[str, Any], log: Sequence[Ma
         threshold = float(chosen["threshold"])
     else:
         threshold = target if item.threshold is None else max(target, item.threshold)
-    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"], got["ratio"], got["least"], log)
+    file = None if got["file"] is None else main / got["file"]
+    return Asked(main, target, threshold, file, got["ratio"], got["least"], log, got["command"], got["expected"])
 
 
 def _exceeds(reading: Reading, asked: Asked) -> bool:
@@ -200,9 +221,28 @@ def _measured_rows(item: Item, asked: Asked) -> tuple[list[dict[str, Any]], list
     except Exception as exc:  # noqa: BLE001 外部コマンド: 1 つを測れなくても、ほかの見るものは測る
         return [{**base, "error": f"{type(exc).__name__}: {exc}"}], []
     if isinstance(got, Split):
-        rows = [{**base, "id": f"{item.id}/{p.id}", "label": p.label, **_row_values(p.reading, asked)} for p in got.parts]
-        return rows, [dict(row) for row in got.table]
+        return [_part_row(base, p, asked) for p in got.parts], [dict(row) for row in got.table]
     return ([] if got is None else [{**base, **got}]), []
+
+
+def _part_row(base: Mapping[str, Any], part: Part, asked: Asked) -> dict[str, Any]:
+    """分けて測った 1 行。目標・しきい値を行が持てば、それと比べる。"""
+    if part.bounds is not None:
+        asked = asked._replace(target=part.bounds[0], threshold=part.bounds[1])
+    own = {"id": f"{base['id']}/{part.id}", "label": part.label, "bounds": [asked.target, asked.threshold]}
+    marks = {"base": part.base, "ages": part.ages, "until_within": part.until_within}
+    return {**base, **own, "unit": part.unit, "names": list(part.names), **marks, **_row_values(part.reading, asked)}
+
+
+def _tracked_parts(entry: Optional[Mapping[str, Any]], name: str) -> dict[str, Optional[float]]:
+    """見るもの `name` を分けた行のうち、計画の項目 `entry` で続きを見ているもの（`Asked.tracked` の形）。"""
+    kept = None if entry is None else entry.get(KEY)  # 前のバージョンの計画は項目を持たない
+    items = {} if kept is None else kept["items"]
+    return {
+        row.removeprefix(f"{name}/"): one["base"] if "base" in one else None  # 前のバージョンの記録は持たない
+        for row, one in items.items()
+        if row.startswith(f"{name}/") and (one["issue"] is not None or one["unhelped"] is not None)
+    }
 
 
 def _logs(entry: Optional[Mapping[str, Any]]) -> dict[str, Sequence[Mapping[str, Any]]]:
@@ -287,7 +327,11 @@ def measure_all(main: Path, entry: Optional[Mapping[str, Any]] = None) -> dict[s
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、理由を返して測り直しを待つ
         said = f"健全さを測れない: {type(exc).__name__}: {exc}"
         return result.stopped(TOOL, "precondition", said, metrics={KEY: _unmeasured(said)})
-    seen = {name: _measured_rows(items[name], one) for name, one in asked.items() if one is not None}
+    seen = {
+        name: _measured_rows(items[name], one._replace(tracked=_tracked_parts(entry, name)))
+        for name, one in asked.items()
+        if one is not None
+    }
     rows = [row for found, _table in seen.values() for row in found]
     tables = {name: table for name, (_rows, table) in seen.items() if table}
     unknown = sorted(set(chosen) - set(items))
@@ -306,6 +350,9 @@ def _unmeasured(reason: str) -> dict[str, Any]:
 def measured_result(folder: Path) -> dict[str, Any]:
     """計画が読む、終わった測りの結果（metrics の `health`）。測れていなければ `error` に理由。"""
     try:
-        return dict(json.loads(release_run.written_last(folder / OUT))["metrics"][KEY])
+        got = dict(json.loads(release_run.written_last(folder / OUT))["metrics"][KEY])
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた測りは結果 JSON を出さない
         return _unmeasured(f"健全さの測りが結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}")
+    if missing := _unmeasured("").keys() - got.keys():  # 測りの途中か、結果を読む前にバージョンを上げた
+        return _unmeasured(f"前のバージョンの測りの結果なので測り直す（無い項目: {'・'.join(sorted(missing))}）")
+    return got

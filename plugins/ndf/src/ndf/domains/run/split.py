@@ -24,7 +24,7 @@
 分からないので、モードを選ぶ AI の挙げたファイルが目安に収まっても AI を呼ぶ。目安が 0 なら見ない。トグル `operation.HANDS_OVER` がオフの間は行わない。
 
 この Issue が流してよい範囲（`queue.scope`）の中にあれば、残りの Issue も範囲へ入れ、必要な理由の行があれば本文に写す（#7296）。
-サブリポジトリ（個人設定 `queue.sub_repository`）では、この Issue が範囲の外でも、理由の行が無くても、範囲へ入れて理由を書く。
+サブリポジトリ（`core/sub_repository`）では、この Issue が範囲の外でも、理由の行が無くても、範囲へ入れて理由を書く。
 どちらかが欠けた Issue は、`ndf supervisor` が流さないためである（`need_reason`。#7104）。
 """
 
@@ -39,7 +39,7 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.github_limits import GitHubError
 from ndf.core import issue_body
-from ndf.core.settings import is_sub_repository
+from ndf.core.sub_repository import is_sub_repository
 from ndf.domains.backlog import sub_scope
 from ndf.domains.run import need_reason, operation, outcome, record, regenerate, report, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files

@@ -61,7 +61,8 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places, pull_setting
-from ndf.core.settings import SettingsError, is_sub_repository
+from ndf.core.settings import SettingsError
+from ndf.core.sub_repository import is_sub_repository, read_rule
 from ndf.domains.ask import approval_proof
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
@@ -896,11 +897,11 @@ def _await_deploys(run: _Run, pull: Optional[github.Pull]) -> None:
 
 def _debt_row(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
     """出した後の負債の測定（`_check_debt`・`_check_flags`）の結果。サブリポジトリでは測らず起票もしない（#7103）。
-    メインリポジトリの設定で決まるサブリポジトリでは、計画が残した決まり（`debt.read_rule`）に従う（#7270）。
+    メインリポジトリの設定で決まるサブリポジトリでは、計画が残した決まり（`read_rule`）に従う（#7270）。
 
     バージョンは出し済みなので、設定を読めなくても止めずに理由を返す。"""
     try:
-        measured = debt.read_rule(places.resolve("ndf-run", run.git.workdir()))
+        measured = read_rule(places.resolve("ndf-run", run.git.workdir()))
         if measured is False:
             return {"skipped": UNCHOSEN}
         if measured is None and is_sub_repository(Path(run.git.workdir()), os.environ):
