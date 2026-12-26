@@ -2,6 +2,6 @@
   "summary": "ndf supervisor が、リリースを持たない（rules.release.versioned が偽か、リリースの形が無い）リポジトリで差分の棚卸しを流す間隔の秒（#6439）。リリースのあるリポジトリは版上げの後に流すので使わない。設定のキー queue.stocktake_interval_seconds で変える。仮の値（7 日）で、棚卸しで直した・閉じた件数を見て決め直す",
   "seconds": 604800,
   "read_by": [
-    "ndf.domains.queue.stocktake"
+    "ndf.domains.queue.stocktake_run"
   ]
 }

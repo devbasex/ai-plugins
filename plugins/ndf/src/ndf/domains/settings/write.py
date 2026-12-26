@@ -159,12 +159,13 @@ def check_value(value: Any, found: core.Definition) -> None:
     """値が秘密の形でなく、キーのスキーマの全体に合うか。外れれば `Refused`。値は文に出さない。"""
     if _has_secret(value):
         raise Refused("refused", f"{found.key} の値が秘密（token・API キー）の形に当たるので書かない。秘密は今の保存先のまま使う")
-    errors = _value_errors(value, found)
+    errors = value_errors(value, found)
     if errors:
         raise Refused("invalid", f"{found.key} の値がスキーマに合わない: {'; '.join(errors)}")
 
 
-def _value_errors(value: Any, found: core.Definition) -> list[str]:
+def value_errors(value: Any, found: core.Definition) -> list[str]:
+    """値がキーのスキーマの全体に合わない所（`<場所>: <理由>`）。空なら合う。"""
     schema = core.file_schema(found.file)
     node = {**found.schema, "$defs": schema["$defs"]} if "$defs" in schema else found.schema
     errors = contracts.validator_errors(Draft202012Validator(node), value)
@@ -278,7 +279,7 @@ def check_copy(data: Any) -> list[str]:
             continue
         if found.rules.class_ != core.NORMAL:
             raise Refused("refused", f"{key} は守りかコマンドのキーなので、ユーザー・所有PC に置けない")
-        errors = _value_errors(value, found)
+        errors = value_errors(value, found)
         if errors:
             raise Refused("invalid", f"受け取った中身の {key} がスキーマに合わない: {'; '.join(errors)}")
     return core.unknown_names(data)

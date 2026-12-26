@@ -1,0 +1,7 @@
+{
+  "term": "サブリポジトリの巡回の記録",
+  "context": "ndf-parallel",
+  "meaning": "同じサブリポジトリを持つ計画が共有する、巡回の種類ごとの前回の時期（始めた時刻・流しているとみなす期限・最後に成功した巡回が見たコミット）。サブリポジトリのリモートの git ref refs/ndf/patrol/<種類> に持ち、読んだときから変わっていなければ書けるので、同時に始めても 1 つの計画だけが巡回する",
+  "source": "plugins/ndf/src/ndf/domains/queue/patrol_record.py",
+  "code": "refs/ndf/patrol/"
+}

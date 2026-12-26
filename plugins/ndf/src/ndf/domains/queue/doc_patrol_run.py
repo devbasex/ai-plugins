@@ -72,6 +72,11 @@ class Setting(NamedTuple):
         return self.min_days * DAY
 
 
+def default_lines() -> int:
+    """設定に書いていないときの、巡回を始めるコードの変更の行数。"""
+    return int(limits.value(POLICY, "changed"))
+
+
 def setting_at(main: Path, at: str) -> Optional[Setting]:
     """ref `at` の設定。書いていなければ None（巡回しない）。形の誤りは `ContractError`。"""
     raw = json_pointer.value_of(destination.project_at(main, at), SETTING, None)
@@ -81,11 +86,18 @@ def setting_at(main: Path, at: str) -> Optional[Setting]:
     kept = Setting(
         catalog=raw["catalog"],
         repository=None,
-        changed_lines=int(limits.value(POLICY, "changed")),
+        changed_lines=default_lines(),
         on_release=True,
         min_days=limits.value(POLICY, "interval") / DAY,
     )
     return kept._replace(**raw)
+
+
+def base_setting(main: Path) -> Optional[Setting]:
+    """取得してあるベースブランチの先頭の設定。書いていなければ None。"""
+    repo_git = git.Git(main)
+    remote = repo_git.remote()
+    return setting_at(main, f"{remote}/{destination.main_base(main, repo_git, remote)}")
 
 
 # --- 記録 ---

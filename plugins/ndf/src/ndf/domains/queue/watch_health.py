@@ -218,7 +218,7 @@ def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool 
     kept = dict(EMPTY) if found is None else {**EMPTY, **found}
     if kept["run"] is not None:
         return [] if world.health_running(main) else _reflect_ended(world, main, entry, kept)
-    every = limits.value(POLICY, "interval" if kept["error"] is None else "seconds")
+    every = health.health_interval() if kept["error"] is None else limits.seconds(POLICY)
     if entry["leaving"] or paused or periodic_file.looked_lately(kept, every):
         return []
     try:

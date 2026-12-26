@@ -484,6 +484,109 @@
             "since": "12.7.1",
             "description_en": "Treat this repository as a sub repository: no automatic issue discovery, debt measurement, or health measurement, the stocktake reads only the issues in queue.scope, and only issues whose body states why they are needed are run"
           }
+        },
+        "sub_patrols": {
+          "type": "object",
+          "description": "このリポジトリをメインとする、サブリポジトリごとの巡回（features.sub_patrols が On のときだけ使う）。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。書いていないサブリポジトリは、棚卸しと文書の巡回だけを今と同じく行う。{} だけを書いたリポジトリも、ほかのメインのサブリポジトリとしては扱わない",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "object"
+            ],
+            "if": {
+              "type": "string"
+            },
+            "then": {
+              "const": "same_as_main"
+            },
+            "else": {
+              "additionalProperties": false,
+              "properties": {
+                "discover": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "課題発見",
+                  "properties": {
+                    "interval_seconds": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "前回の課題発見からの間隔（秒）"
+                    }
+                  }
+                },
+                "debt": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "負債の測定とリファクタリング。0 はその契機で測らない",
+                  "properties": {
+                    "merged_pulls": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "前に測ってからマージした PR の本数"
+                    },
+                    "days": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "前に測ってからの日数"
+                    },
+                    "audit_days": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "リポジトリの全体を測る間隔（日）"
+                    }
+                  }
+                },
+                "health": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "健全さの見張り",
+                  "properties": {
+                    "interval_seconds": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "前に測ってからの間隔（秒）"
+                    }
+                  }
+                },
+                "stocktake": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "棚卸し",
+                  "properties": {
+                    "interval_seconds": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "前の差分の棚卸しからの間隔（秒）"
+                    }
+                  }
+                },
+                "docs": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "文書の巡回",
+                  "properties": {
+                    "changed_lines": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "前の巡回から後のコードの変更の行数"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "x-ndf": {
+            "scopes": [
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.19.0",
+            "description_en": "Patrols per sub repository (owner/repo): same_as_main, or the chosen kinds (discover, debt, health, stocktake, docs) with their frequencies; used only while features.sub_patrols is on"
+          }
         }
       }
     },
@@ -973,6 +1076,26 @@
             "on_since": null,
             "issue": 6737,
             "description_en": "Whether ndf safety check inspects the destinations, volume, cost and forbidden methods of what is being built, in every mode"
+          }
+        },
+        "sub_patrols": {
+          "type": "boolean",
+          "default": false,
+          "description": "サブリポジトリの巡回の種類と頻度を、メインリポジトリの設定 queue.sub_patrols で決めるか。メインリポジトリごとに見る。Off なら queue.sub_patrols を使わず、queue.sub_repository だけで決める",
+          "x-ndf": {
+            "scopes": [
+              "user",
+              "pc",
+              "repo",
+              "local",
+              "launch"
+            ],
+            "merge": "min",
+            "applies": "now",
+            "since": "12.19.0",
+            "on_since": null,
+            "issue": 7256,
+            "description_en": "Whether the main repository's queue.sub_patrols decides which patrols run in its sub repositories and how often"
           }
         }
       }

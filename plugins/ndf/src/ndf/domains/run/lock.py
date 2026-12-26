@@ -39,11 +39,12 @@ import tenacity
 from filelock import FileLock, Timeout
 
 from ndf import identity
-from ndf.adapters import git, outward
+from ndf.adapters import git
 from ndf.contracts import limits
 from ndf.core import places
+from ndf.domains.run import ref_notes
 
-_NS = identity.FIXED_WORDS["workflow_namespace"]
+_NS = ref_notes.NAMESPACE
 PREFIX = f"refs/{_NS}/lock/"
 LIMIT = "run.lock"
 # 版上げのロックの番号（Issue の番号は 1 から）と、ref の末尾の名前
@@ -59,8 +60,6 @@ MACHINE_ENV = identity.env_name("machine")
 LABEL = f"{_NS}: running"
 # 結果 JSON の metrics の、ロックをほかが持っていて始めなかったことのキー（版上げは `release`、棚卸しは `stocktake` の値の中。#6648）
 BUSY = "busy"
-# ロックのコミットを作る名前（利用者の git の設定が無くても作れるようにする）
-_WHO = ("-c", f"user.name={_NS}", "-c", f"user.email={_NS}@localhost")
 
 
 class LockError(Exception):
@@ -154,18 +153,12 @@ def _lock_commit(g: git.Git, lock: Lock, parent: Optional[str]) -> Lock:
     """`lock` の中身を書いたコミットを作り、それを指すロックを返す。"""
     body = {k: v for k, v in asdict(lock).items() if k not in ("number", "sha")}
     message = f"{_NS} lock #{lock.number}\n" + json.dumps(body)
-    tree = g.run_bytes("mktree", stdin=b"").decode().strip()
-    # 押さえのファイルが多いと引数の長さの上限を超えるので、標準入力で渡す
-    sha = g.run_bytes(*_WHO, "commit-tree", tree, "-F", "-", *(("-p", parent) if parent else ()), stdin=message.encode()).decode().strip()
-    return replace(lock, sha=sha)
+    return replace(lock, sha=ref_notes.commit_note(g, message, parent))
 
 
 def _push(g: git.Git, remote: str, number: int, sha: str, expect: str) -> git.Completed:
-    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。git の結果をそのまま返す（断られた理由は標準エラーにある）。
-    ref の条件が取り直しを見分けるので、外へ書く前のロックの確かめ（`flow`）は打たない。"""
-    target = f"{sha}:{lock_ref(number)}" if sha else f":{lock_ref(number)}"
-    with outward.checked_by(None):
-        return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={lock_ref(number)}:{expect}", remote, target)
+    """ロックの ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする（`ref_notes.push_note`）。"""
+    return ref_notes.push_note(g, remote, lock_ref(number), sha, expect)
 
 
 def _push_lock(g: git.Git, remote: str, number: int, sha: str, expect: str) -> bool:
@@ -185,19 +178,15 @@ def read_locks(g: git.Git, remote: str) -> dict[int, Lock]:
 
 def _fetch_locks(g: git.Git, remote: str) -> dict[int, Lock]:
     """リモートのすべてのロック。版上げのロックは番号 `RELEASE`、棚卸しのロックは `STOCKTAKE` で返す。"""
-    done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, f"+{PREFIX}*:{PREFIX}*")
-    if done.returncode != 0:
-        raise LockError(f"ロックを読めない: {done.stderr.strip()}")
-    rows = g.ref_rows("%(refname)%00%(objectname)%00%(contents)%00", PREFIX.rstrip("/"))
-    if rows.returncode != 0:
-        raise LockError(f"ロックを読めない: {rows.stderr.strip()}")
-    parts = rows.stdout.split("\0")
+    try:
+        notes = ref_notes.fetch_notes(g, remote, PREFIX)
+    except ref_notes.NoteError as exc:
+        raise LockError(f"ロックを読めない: {exc}") from exc
     out: dict[int, Lock] = {}
-    for name, sha, text in zip(parts[0::3], parts[1::3], parts[2::3]):
-        tail = name.strip().removeprefix(PREFIX)
+    for tail, note in notes.items():
         if tail.isdigit() or tail in _NUMBERS:
             number = _NUMBERS[tail] if tail in _NUMBERS else int(tail)
-            out[number] = _parse_lock(number, sha.strip(), text.strip())
+            out[number] = _parse_lock(number, note.sha, note.text)
     return out
 
 
