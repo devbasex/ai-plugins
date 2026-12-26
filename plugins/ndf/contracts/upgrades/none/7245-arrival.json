@@ -1,0 +1,7 @@
+{
+  "since": "12.18.0",
+  "reason": "変更が確かめる環境に届いたかの調べ方。書かなければ、GitHub Release を作るかと verify.settled_at から決まるので、環境で動いているものを見て決めたいときだけ書けばよい",
+  "keys": {
+    "verify.arrival": "4dba17285796"
+  }
+}

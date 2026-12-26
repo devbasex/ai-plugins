@@ -472,6 +472,64 @@
             "description_en": "Environments the AI may use to verify conditions: about, reach, parallel and optional needs_env (names of required environment variables) per name"
           }
         },
+        "arrival": {
+          "type": "object",
+          "default": {},
+          "description": "変更が確かめる環境に届いたかの調べ方。届くまで check: の行を確かめ始めない。by が session_ndf なら、変更を含む最初の GitHub Release のバージョンと、入っている NDF・動いている会話の NDF のバージョンを比べる。commit_header なら、環境変数 url_env（名前だけを書き、URL は書かない）の URL の応答のヘッダー header にあるコミットが、変更のマージのコミットを含むかを見る。書かなければ、GitHub Release を作るリポジトリは変更を含む Release の公開で、作らないリポジトリと verify.settled_at が staging のリポジトリはマージで、届いたとする",
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "enum": [
+                "session_ndf",
+                "commit_header"
+              ]
+            },
+            "url_env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "header": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]+$"
+            }
+          },
+          "oneOf": [
+            {
+              "maxProperties": 0
+            },
+            {
+              "properties": {
+                "by": {
+                  "const": "session_ndf"
+                }
+              },
+              "required": [
+                "by"
+              ],
+              "maxProperties": 1
+            },
+            {
+              "properties": {
+                "by": {
+                  "const": "commit_header"
+                }
+              },
+              "required": [
+                "by",
+                "url_env",
+                "header"
+              ]
+            }
+          ],
+          "x-ndf": {
+            "scopes": [
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.18.0",
+            "description_en": "How to tell that a change has reached the environment where it is verified: ndf_version (release tag vs the NDF the sessions use) or commit_header (commit in a response header of the URL held by the environment variable url_env)"
+          }
+        },
         "settled_at": {
           "type": "string",
           "enum": [

@@ -221,6 +221,14 @@ def running(state_dir: Path) -> list[hub_decide.Running]:
     return [hub_decide.Running(d.name, _version(d)) for d in _busy_dirs(wrappers_dir(state_dir))]
 
 
+def conversation_versions(state_dir: Path) -> dict[str, Optional[str]]:
+    """この NDF のラッパーで動いている会話の、ラッパーの名前 → 会話が使う NDF のバージョン（分からなければ None。#7245）。
+
+    会話は始めたときのバージョンの Skill と hook を使い続けるので、ラッパーのバージョン（`running`）とも、入っている NDF とも違いうる。"""
+    launches = {d: signals.current_launch(d) for d in _busy_dirs(wrappers_dir(state_dir))}
+    return {d.name: signals.conversation_version(d, launch) for d, launch in launches.items() if launch is not None}
+
+
 def _version(directory: Path) -> Optional[str]:
     """ラッパーの状態に書かれたバージョン。状態が無いかバージョンが文字でなければ None。"""
     state = read_state(directory)
