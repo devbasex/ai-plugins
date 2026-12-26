@@ -13,6 +13,7 @@ import os
 import uuid
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -219,15 +220,18 @@ def subproject_params(ctx: TicketsContext) -> dict[str, str]:
 
 # --- 抽出条件（`issues.redmine.filter`。#7178）---
 
+# 設定のプロジェクトのすべてが当たる条件
+WHOLE = ticket_filter.TicketFilter((), {}, {}, ticket_filter.Choice())
 
-def _project_params(ctx: TicketsContext, rule: ticket_filter.TicketFilter) -> list[dict[str, str]]:
+
+def project_params(ctx: TicketsContext, rule: ticket_filter.TicketFilter) -> list[dict[str, str]]:
     """条件の対象のプロジェクトごとの、一覧の条件。条件にプロジェクトが無ければ設定の `project`。"""
     if not rule.projects:
         return [{"project_id": ctx.cfg.project, **subproject_params(ctx)}]
     return [{"project_id": str(p.id), **({} if p.include_subprojects else {"subproject_id": "!*"})} for p in rule.projects]
 
 
-def _is_target(rule: ticket_filter.TicketFilter, found: Ticket) -> bool:
+def fits_filter(rule: ticket_filter.TicketFilter, found: Ticket) -> bool:
     """プロジェクトのほかの条件に当たるか。NDF が後から書き換える NDF のまとまりは、語の条件で見ない。"""
     split = issue_body.split_body(found.description)
     return not ticket_filter.misses(rule, found.raw, f"{found.subject}\n{split.before}{split.after}")
@@ -239,9 +243,36 @@ def target_tickets(ctx: TicketsContext, params: Mapping[str, str]) -> list[Ticke
     if rule is None:
         return ticket_list(ctx, {"project_id": ctx.cfg.project, **params})
     found: dict[int, Ticket] = {}
-    for project in _project_params(ctx, rule):
-        found.update({int(t.number): t for t in _iter_tickets(ctx, {**params, **project}) if _is_target(rule, t)})
+    for project in project_params(ctx, rule):
+        found.update({int(t.number): t for t in _iter_tickets(ctx, {**params, **project}) if fits_filter(rule, t)})
     return list(found.values())
+
+
+def recent_query(status: str) -> dict[str, str]:
+    """状態が `status` のチケットを、新しく変わった順に読む一覧の条件。"""
+    return {"status_id": status, "sort": "updated_on:desc"}
+
+
+class Capped(NamedTuple):
+    """上限つきで読んだ一覧。`pages` は使ったページ数、`complete` は読み切ったか。"""
+
+    tickets: list[Ticket]
+    pages: int
+    complete: bool
+
+
+def capped_tickets(ctx: TicketsContext, rule: Optional[ticket_filter.TicketFilter], params: Mapping[str, str], pages: int) -> Capped:
+    """条件 `rule` のプロジェクトの中のチケットを、合わせて `pages` ページまで読む（ほかの条件は見ない）。`rule` が無ければ見えるすべてから読む。"""
+    scopes: list[dict[str, str]] = [{}] if rule is None else project_params(ctx, rule)
+    found: dict[int, Ticket] = {}
+    used, complete = 0, True
+    for i, project in enumerate(scopes):
+        room = -(-(pages - used) // (len(scopes) - i))  # 残りのプロジェクトで分ける（切り上げ）
+        got = list(islice(_iter_tickets(ctx, {**params, **project}), room * _CHUNK))
+        used += min(room, len(got) // _CHUNK + 1)
+        complete = complete and len(got) < room * _CHUNK
+        found.update({int(t.number): t for t in got})
+    return Capped(list(found.values()), used, complete)
 
 
 def open_targets(ctx: TicketsContext) -> list[Ticket]:
@@ -256,9 +287,9 @@ def open_targets(ctx: TicketsContext) -> list[Ticket]:
 
 def _need_any_target(ctx: TicketsContext, rule: ticket_filter.TicketFilter) -> None:
     pages = int(limits.value("redmine.request", "pages"))
-    for project in _project_params(ctx, rule):
+    for project in project_params(ctx, rule):
         try:
-            if any(_is_target(rule, t) for t in _iter_tickets(ctx, {"status_id": "*", "sort": "updated_on:desc", **project}, pages)):
+            if any(fits_filter(rule, t) for t in _iter_tickets(ctx, {**recent_query("*"), **project}, pages)):
                 return
         except RedmineError as exc:
             if exc.kind != Kind.too_many:

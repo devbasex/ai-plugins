@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from typing import Any, NamedTuple
 
 import fake_redmine
 import pytest
-from ndf.domains.queue import observe, operations, plan, shape, start_waits, starts, status, verify_results
+from ndf.domains.queue import notices, observe, operations, plan, shape, start_waits, starts, status, verify_results
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import assignees, operation, release_checks, trackers
 from ndf.domains.run.issues_redmine import MARKS
@@ -213,3 +214,23 @@ def test_名指しした運用の_Issue_は_条件の外でも見分けて題と
     operations.settle_hand(state, m.main, 10, taken)
     (row,) = entry["operations"]
     assert (row["title"], row["step"]["text"], entry["queue"]) == ("申し込む", "送る", [])
+
+
+@pytest.mark.parametrize(
+    ("issues", "times"),
+    [
+        ({"primary": "redmine", "redmine": {"project": "sample"}}, 1),
+        ({"primary": "redmine", "redmine": {"project": "sample", "filter": BUG}}, 0),
+        ({"primary": "github"}, 0),
+    ],
+    ids=["条件が無い", "条件がある", "GitHub の Issue"],
+)
+def test_走査の案内は_条件の無い_Redmine_のリポジトリに_1_回だけ出る(tmp_path: Path, issues: dict[str, Any], times: int) -> None:
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"issues": issues}), encoding="utf-8")
+    fake, state = Fake([]), {**shape.initial(), "repos": {str(tmp_path): _entry()}}
+    said: list[str] = []
+    fake.notify = lambda main, kind, text: said.append(text) or True  # type: ignore[method-assign,func-returns-value]
+    for _ in range(3):
+        notices.notify_people(fake, state, None)  # type: ignore[arg-type]
+    assert len([t for t in said if "ndf tickets scan" in t]) == times

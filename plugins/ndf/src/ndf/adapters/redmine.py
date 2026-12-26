@@ -193,11 +193,12 @@ def to_ticket(raw: Mapping[str, Any]) -> dict[str, Any]:
     }
     for key in ("status", "tracker", "priority", "assigned_to", _Field.category, "fixed_version", "project", "parent"):
         out[f"{key}_id"], name = _id_name(raw, key)
-        if key in ("status", "tracker", "priority", "assigned_to", "fixed_version"):
+        if key != "parent":  # Redmine は親チケットの名前を返さない
             out[f"{key}_name"] = name
     for key in ("start_date", "due_date", "estimated_hours", "done_ratio", "closed_on"):
         out[key] = raw.get(key)
     out["custom_fields"] = {int(f["id"]): f.get("value") for f in _array(raw, "custom_fields")}
+    out["custom_field_names"] = {int(f["id"]): f.get("name") for f in _array(raw, "custom_fields")}
     author_id, author_name = _id_name(raw, "author")
     out["author_id"] = 0 if author_id is None else author_id
     out["author_name"] = "" if author_name is None else author_name
