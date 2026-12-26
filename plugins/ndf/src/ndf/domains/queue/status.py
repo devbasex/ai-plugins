@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -44,6 +44,7 @@ from ndf.core import places, settings
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
+    arrival,
     authors,
     concurrency,
     decisions,
@@ -237,6 +238,8 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], o
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
     if (busy := verify_cycle.busy_environment(entry, number)) is not None:
         waits.append({"kind": ENVIRONMENT, "environment": busy})
+    if verify_cycle.held_for_arrival(entry, number):
+        waits.append({"kind": arrival.ARRIVAL})  # 確かめの Issue の変更が、確かめる環境に届くのを待つ（#7245）
     return waits or [{"kind": SLOT}]
 
 
@@ -276,7 +279,8 @@ def _held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[s
     """条件待ち・人の要望で待たせている・オーガナイザーへ上げた・他のマシンが持つ・流すのをやめた・回答した Issue の行。"""
     up = referee.escalated_decisions(entry)
     checks = verify_plan.check_waits(entry)
-    rows = [_with_regather(_waiting_item(w, asked, up), checks) for w in entry[WAITS]]
+    late = verify_cycle.arrivals_by_issue(entry)
+    rows = [_with_arrival(_with_regather(_waiting_item(w, asked, up), checks), late) for w in entry[WAITS]]
     rows += [(WAITING_ON, n, text) for n, text in holds.hold_texts(entry).items()]  # 人の要望で待たせている（#6628・#6830）
     rows += [
         (ESCALATED, e["issue"], f"{words}（{e['what']}）: {e['reason']}")
@@ -337,6 +341,13 @@ def _with_regather(item: tuple[str, int, str], checks: list[dict[str, Any]]) -> 
     result_, number, reason = item
     text = verify_plan.regather_text([c for c in checks if c["issue"] == number])
     return item if text is None else (result_, number, f"{reason}。{text}")
+
+
+def _with_arrival(item: tuple[str, int, str], late: Mapping[int, Sequence[Mapping[str, str]]]) -> tuple[str, int, str]:
+    """条件待ちの行 `item` の理由に、変更が届くのを待つ `check:` の行の、待っているものと説明を足す（#7245）。"""
+    result_, number, reason = item
+    texts = dict.fromkeys(arrival.arrival_text(r) for r in (late[number] if number in late else ()))
+    return (result_, number, f"{reason}。{' / '.join(texts)}") if texts else item
 
 
 def _with_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> dict[str, Any]:
@@ -453,10 +464,13 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: fro
         items.append({**asked, "approval": _with_links(a["approval"], a["issue"])})
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
+    late = {f"#{n}": rows for n, rows in verify_cycle.arrivals_by_issue(entry).items()}
     for item in items:
         item["title"] = titles.get(item["name"])
         if (origin := targets.get(item["name"])) is not None:  # 確認の Issue: 確かめる元の Issue と環境（#6667・#6720）
             item.update(origin)
+        if item["name"] in late:  # 変更が届くのを待つ行（#7245）
+            item["arrivals"] = late[item["name"]]
         for results, key, found in extras:  # 後の行が前の行の値を上書きする
             if item["result"] in results and item["name"] in found:
                 item[key] = found[item["name"]]

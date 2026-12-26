@@ -13,6 +13,7 @@ docs/ndf/detail/queue-verify.md の「流れ」「仕分け」「上限と待機
 - 集め直しを待つ: 確かめられなかった・通らなかった行を次に集める時刻（`regather_at`）と、レフェリー・棚卸しの材料にする残りの行を確かめる予定（`check_waits`。#7188）
 - 手段を待つ: 環境の設定の `needs_env`（届く手段に要る環境変数の名前）が 1 つでも渡っていない環境の行は、仕分けも起票もせずに待たせ、
   渡った後の周で流す（`missing_env`。値は読まず、名前の有無だけを見る。#6665）
+- 届くのを待つ: 変更が確かめる環境に届いていない行（`unarrived`。判定は `arrival`）は、仕分けも起票もせずに待たせる（#7245）
 - 選ぶ: 確かめの Issue は待機中のキューに入り、ほかの Issue と同じくキューの順に流れる（別枠と下限は持たない。#6624）。
   違う環境は並列に、同じ環境は `parallel` を超えない数まで流す
 """
@@ -94,12 +95,13 @@ def checkable_rows(waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 def new_verify() -> dict[str, Any]:
     """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
     直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、`late` は行のキー → AI のステップが時間切れになった回数（#7188）、
-    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
+    `missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`unarrived` は行のキー → 変更が届くのを待つ理由（`arrival.Wait`。#7245）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
     `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）。"""
     return {
         "enabled": False,
         "envs": {},
         "missing_env": {},
+        "unarrived": {},
         "runs": [],
         "sorts": {},
         "tried": {},
@@ -126,7 +128,7 @@ def regather_at(tried_at: str) -> datetime:
 def check_waits(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """計画のリポジトリ `entry` の条件待ちに残る `check:` の行のうち、確かめる予定のあるもの（`issue`・`text`）。確かめの Issue に入っている行は
     その番号 `filed_in`、集め直しを待つ行は次に集める時刻 `regather_at` を持つ（当たらない方は None）。`timeouts` は AI のステップが
-    時間切れになった回数（#7188）。
+    時間切れになった回数（#7188）。変更が届くのを待つ行は、待っているものと説明 `arrival` を持つ（#7245）。
 
     確かめを流さない設定の間・手段が足りない行・手段の環境変数が無い環境の行は集め直されないので、入れない。"""
     got = verify_of(entry)
@@ -138,11 +140,14 @@ def check_waits(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         key = line_key(row)
         found = {"issue": row["issue"], "text": row["text"], "filed_in": taken.get(key), "regather_at": None}
         found["timeouts"] = got["late"][key] if key in got["late"] else 0
+        late = got["unarrived"].get(key)
+        if late is not None:
+            found["arrival"] = late
         if key not in taken:
             stays = key in got["sorts"] and got["sorts"][key]["sort"] != VERIFIABLE
-            if key not in got["tried"] or stays or row["environment"] in got["missing_env"]:
+            if stays or row["environment"] in got["missing_env"] or (key not in got["tried"] and late is None):
                 continue
-            found["regather_at"] = regather_at(got["tried"][key]).isoformat()
+            found["regather_at"] = regather_at(got["tried"][key]).isoformat() if key in got["tried"] else None
         out.append(found)
     return out
 
@@ -163,6 +168,11 @@ def regather_text(rows: Sequence[Mapping[str, Any]]) -> Optional[str]:
     return (
         f"確かめられなかった・通らなかった check: の {len(times)} 行は、{'・'.join(dict.fromkeys(times))} から次の確かめの Issue へ集め直す"
     )
+
+
+def unarrived_rows(rows: Sequence[Mapping[str, Any]], unarrived: Mapping[str, Any]) -> list[dict[str, str]]:
+    """行 `rows` のうち変更が届くのを待つものの、文と、待っているものと説明（#7245）。"""
+    return [{"text": str(r["text"]), **unarrived[key]} for r in rows if (key := line_key(r)) in unarrived]
 
 
 def environment_key(environments: Mapping[str, Any], name: str) -> str:

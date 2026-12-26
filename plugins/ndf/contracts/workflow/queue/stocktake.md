@@ -8,7 +8,7 @@
 - 人が `ndf ask` で承認した Issue の番号（`ndf issues rank` の `--approved` に渡す。空なら無い）: {approved}
 - 課題発見（`ndf discover`）が起票した Issue の番号（差分に無くても、ほかの Issue と同じ基準で順位を付ける。なしなら無い）: {ranks}
 - 見てよい Issue: {scope}
-- 残る `check:` の行を確かめる予定（JSON。`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数。なしなら無い）: {checks}
+- 残る `check:` の行を確かめる予定（JSON。`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数、`arrival` は変更が確かめる環境に届くのを待っていることと説明。なしなら無い）: {checks}
 - 人の確認を待っている `human:` の行（JSON。`issue` は行のある Issue、`text` は行の文。なしなら無い）: {humans}
 
 決まり:

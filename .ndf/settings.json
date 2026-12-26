@@ -2,6 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/devbasex/ai-plugins/main/plugins/ndf/contracts/schemas/ndf-settings/scoped-settings.schema.json",
   "version": 1,
   "verify": {
+    "arrival": {"by": "session_ndf"},
     "environments": {
       "nd-factory": {
         "about": "nd-factory のセッションのコンテナ（画面のある会話・バトラー・ndf supervisor が動く所）。NDF の版の動きを、このコンテナの記録と devbasex/nd-factory の Issue・PR から読んで確かめる。画面そのものは操作しない。書き込むのは mktemp -d で作る使い捨てのディレクトリの中だけで、利用者の設定・.mcp.json と動いている会話は変えない",

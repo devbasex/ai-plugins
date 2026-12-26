@@ -48,7 +48,7 @@ _ISSUE = rf"(?:{tracker.TICKET_MARK_FORMS}|#)([1-9][0-9]*)"
 _ORIGIN = re.compile(rf"^\s*[-*]\s+{_ISSUE}")
 # 確認の行の末尾に添える元の Issue と PR（`checks_body` が書き、`row_origins` が読む）
 _ROW_ORIGIN = "（{issue}・PR #{pr}）"
-_ROW_ORIGIN_READ = re.compile(rf"（{_ISSUE}・PR #[1-9][0-9]*）$")
+_ROW_ORIGIN_READ = re.compile(rf"（{_ISSUE}・PR #([1-9][0-9]*)）$")
 # チェックと一緒に足した文（`（…）`）が後ろに続いてもよい、行の文と元の Issue
 _ROW_READ = re.compile(rf"^(.*)（{_ISSUE}・PR #[1-9][0-9]*）")
 
@@ -128,6 +128,12 @@ def origin_numbers(body: Optional[str]) -> list[int]:
 def row_origins(texts: Iterable[str]) -> list[int]:
     """確認の行の文 `texts` の末尾が指す元の Issue の番号（重ねず、小さい順。#6720）。"""
     return sorted({int(m[1]) for m in map(_ROW_ORIGIN_READ.search, texts) if m is not None})
+
+
+def row_pull(text: str) -> Optional[int]:
+    """確認の行の文 `text` の末尾が指す PR の番号。元の Issue と PR を添えていない行は None。"""
+    found = _ROW_ORIGIN_READ.search(text)
+    return None if found is None else int(found[2])
 
 
 def without_origin(text: str) -> str:
