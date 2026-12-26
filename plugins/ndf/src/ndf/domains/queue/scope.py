@@ -99,16 +99,3 @@ def adopt_old_scopes(folder: Path, env: Mapping[str, str]) -> None:
 def is_issue(row: Mapping[str, Any]) -> bool:
     """REST の Issue の一覧の 1 件が Issue か（一覧は PR も返す）。"""
     return str(row["html_url"]).rsplit("/", 2)[-2] == "issues"
-
-
-def milestone_title(issue: Mapping[str, Any]) -> Optional[str]:
-    """Issue の一覧の 1 件のマイルストーンの題。無ければ None。"""
-    found = issue.get("milestone")
-    return None if found is None else str(found["title"])
-
-
-def scope_covers(scope: Mapping[str, str], issue: Mapping[str, Any]) -> bool:
-    """Issue の一覧の 1 件が範囲の中か。"""
-    if scope["kind"] == MILESTONE:
-        return milestone_title(issue) == scope["name"]
-    return scope["name"] in [label["name"] for label in issue["labels"]]

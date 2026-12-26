@@ -169,6 +169,9 @@
         "--doc-patrol": {
           "type": "boolean"
         },
+        "--reflect-answers": {
+          "type": "boolean"
+        },
         "--within": {
           "type": "number",
           "description": "--pause・--stop の時間の上限。過ぎたら工程の境目を待たずに ndf run のプロセスと子を止める（緊急停止）"

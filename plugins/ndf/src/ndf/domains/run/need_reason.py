@@ -7,6 +7,7 @@
   `#番号` だけの行は、このリポジトリの Issue を指すので理由とみなさない
 
 流した Issue から分かれた Issue と、その確かめが起票した Issue には、元の Issue の理由を写す（`copied_reason`）。
+分けた残りの Issue には、サブリポジトリでなくても、元の Issue に行があれば写す（`split`。#7296）。
 """
 
 from __future__ import annotations

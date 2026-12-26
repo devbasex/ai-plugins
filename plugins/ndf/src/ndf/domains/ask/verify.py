@@ -2,7 +2,10 @@
 
 書式の SSOT は Skill `development-workflow` の `references/verification-request.md`、形は `contracts/schemas/ask.schema.json` の
 `verification_input`（出す形）と `verification`（残した形）にある。出す・読む・待つ・取り下げるは質問と同じ口（`store`）を使い、
-ここは回答の確かめと、人が読む形への書き出しを持つ。回答で対象の Issue を変えるのは `ndf supervisor`（`queue.verifications`）である。
+ここは回答の確かめと、人が読む形への書き出しを持つ。回答で対象の Issue を変えるのは `ndf supervisor`（`queue.verifications`）で、計画が
+動いていなければ、`ndf ask answer` が子プロセスで同じ後処理を呼ぶ（`reflect`。#7247）。
+
+リクエストが受け入れテストの行の ID（`TEST_ID`）を持っていても、オーガナイザーの受け付けには置かない（`window.Window.ask`）。
 
 回答の記録は人だけが行う。AI のランタイムの中で動くコマンド（環境変数 `AI_MARKERS` がある）からは受けない。
 """
@@ -19,6 +22,10 @@ KIND, SOURCE = VERIFICATION, "ndf-ask:verification"
 AS_EXPECTED, DIFFERENT, CANNOT, LATER = "期待どおり", "期待と違う", "できない", "後で"
 # リクエストの、運用の Issue の手順の番号の項目（#7175）
 STEPS = "operation_steps"
+# リクエストの、受け入れテストの行の ID の項目（`queue.acceptance` の行の `id`。#7247）
+TEST_ID = "acceptance_test_id"
+# 回答の、必要な環境の代わりに別の環境で確かめたことの項目（#7247）
+SUBSTITUTION = "substitution"
 OPTIONS = (
     {"label": AS_EXPECTED, "changes": "着手の条件の行にチェックを付け、回答した人と日時を書く。残りの条件が無ければ Issue を閉じる"},
     {"label": DIFFERENT, "changes": "違った手順の番号と起きたことを添える。不具合として起票し、元の Issue へつなぐ"},

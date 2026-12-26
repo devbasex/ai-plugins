@@ -22,6 +22,7 @@ QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-recei
 # オーガナイザーの受け付け（#6518）: 形を直して人へ出した質問・回答か取り下げを Issue に残したマーカー
 FORWARDED, NOTED = "ask-forwarded", "ask-noted"
 SPENT = "ask-spent"  # 守りの質問（`permit`）の許しを使ったマーカー（#6703）
+APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
 # 質問を残した時刻の項目
 ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）

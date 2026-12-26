@@ -272,7 +272,7 @@ def test_前に測ってから差分が無くても_全体を測って起票し_
      ("CLOSED", "DUPLICATE", "not_planned")],
 )  # fmt: skip
 def test_Issue_の閉じた理由を読む(state: str, reason: str | None, want: str) -> None:
-    node = {"state": state, "stateReason": reason, "body": "", "labels": {"nodes": []}}
+    node = {"state": state, "stateReason": reason, "body": "", "labels": {"nodes": []}, "milestone": None}
     hub = SimpleNamespace(nodes=lambda *_: {5: node}, repo="o/r")
     assert debt_audit.issues_gh.closed_state(GitHubIssues(lambda: hub, "o/r").rows_of([5])[5]) == want  # type: ignore[arg-type, return-value]
 

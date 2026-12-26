@@ -14,7 +14,7 @@ from typing import Any, Optional
 from ndf.contracts import limits
 from ndf.core.json_files import write_json
 from ndf.domains.queue import patrol_record, sub_patrols
-from ndf.domains.run import need_reason
+from ndf.domains.run import debt, need_reason
 
 # 始めた巡回を、終わりを記録できなくても流しているとみなす秒の、上限の設定の名前
 LIMIT = "queue.sub-patrol"
@@ -50,6 +50,21 @@ class SubPatrolOps:
         if claimed.is_file():
             patrol_record.end_patrol(Path(main), kind, patrol_record.Record(**json.loads(claimed.read_text(encoding="utf-8"))), commit)
             claimed.unlink()
+
+    def share_debt(self: Any, main: str, kind: str) -> Optional[patrol_record.Record]:
+        """負債の測りの記録（起点のコミットと時刻）を、手元とほかの計画と共有する記録の新しいほうにそろえ、共有する記録を返す。
+        手元が新しいのは、版上げの後の測定が書いたとき。ほかの計画が先に書いていれば、次の周でそろえる。"""
+        folder, shared = self._run_folder(main), patrol_record.read_patrol(Path(main), kind)
+        mine = debt.read_measured(folder)
+        if mine is not None and (shared is None or shared.commit != mine["commit"]) and (shared is None or shared.before(mine["at"])):
+            return patrol_record.note_patrol(Path(main), kind, shared, str(mine["at"]), str(mine["commit"])) or shared
+        if shared is not None and shared.commit is not None and (mine is None or shared.commit != mine["commit"]):
+            debt.write_measured(folder, shared.commit, debt.PATROLLED, "", shared.at)
+        return shared
+
+    def note_debt_rule(self: Any, main: str, measured: Optional[bool]) -> None:
+        """版上げの後の測定（`ndf run --release`）が読む、負債を測るかの決まりを書く（`debt.write_rule`）。"""
+        debt.write_rule(self._run_folder(main), measured)
 
     def give_patrol_reason(self: Any, main: str, number: int, kind: str) -> None:
         """メインが選んだ巡回が起票した Issue の本文に、必要な理由を書く。"""

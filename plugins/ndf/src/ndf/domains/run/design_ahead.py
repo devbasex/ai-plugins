@@ -1,0 +1,82 @@
+"""先に作ると判定した Issue（`design_first`）の、設計書と画面モックだけを作る回（#7278）。本文と記録を読んで返すだけの純粋な関数。
+
+先に作る Issue は、2 つの PR で進む。
+
+1. 設計だけの回: 受け入れ条件を見直して承認の材料（`HEADING`）を残し、設計書か画面モックだけを作り、AI がレビューしてからマージする。
+   残りに設計の承認の行（`design_gate`）を書いて終わり、`ndf supervisor` が材料と一緒に質問を 1 件だけ出す
+2. 承認の後の続きの回: 「決めること」を決まったとおりに受け入れ条件へ直してから、実装する
+
+どちらの回かは、本文の設計の承認の行と、マージ済みの PR の残りで決める（`design_stage`）。「変更要求」の回答の後は、設計だけの回をもう一度行う。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from enum import Enum
+from pathlib import PurePosixPath
+from typing import Any
+
+from ndf.domains.run import approved_design, criteria_marks, design_first, design_gate, design_move, requirement_gate
+
+# 設計の承認の材料を書く章
+HEADING = design_gate.MATERIAL_HEADING
+# 記録の項目: この回で作るのが設計だけか
+DRAWING = "drawing_design"
+# 記録の項目: 作る前の要求の承認を求めないと決めたか
+UNASKED = "requirement_unasked"
+# 設計の PR に入れてよいファイル: 設計の文書を置くディレクトリの下か、文書と画像
+_FOLDERS = re.compile(r"(?:docs|issues)/")
+_IMAGES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"})
+_TEXTS = frozenset({".md", ".mdx", ".rst", ".adoc"})
+
+
+class Stage(Enum):
+    """先に作る Issue が、今どこにいるか。"""
+
+    DRAW = "設計書か画面モックを作る"
+    WAIT = "設計の承認を待つ"
+    BUILD = "承認した設計で実装する"
+
+
+def design_stage(body: str, left: Sequence[str], continuing: bool) -> Stage:
+    """先に作る Issue の本文 `body` と、マージ済みの PR の残り `left` から決める段階。`continuing` はマージ済みの PR の続きの回か。"""
+    if criteria_marks.redesign_of(body) is not None:
+        return Stage.DRAW
+    if design_move.is_waiting(body, left):  # 設計の PR をまだ出していなければ、行に PR のリンクが無い
+        return Stage.DRAW if criteria_marks.waiting_design(body, left) is None else Stage.WAIT
+    return Stage.BUILD if _design_done(body, continuing) else Stage.DRAW
+
+
+def _design_done(body: str, continuing: bool) -> bool:
+    """待つ設計の承認の無い本文 `body` で、設計の承認が済んでいるか。
+
+    要求の承認に置き換えた設計は、その要求の承認が済むまで承認していない。取り下げた設計の承認も、承認と数えない。
+    設計の承認の行が 1 つも無い続きの回は、設計を先に作らずに実装を始めているので、済んだとする。"""
+    if approved_design.approved_of(body) is not None or design_move.design_approved(body):
+        return True
+    return requirement_gate.is_approved(body) if criteria_marks.has_design(body) else continuing
+
+
+def outside_design(files: Sequence[str]) -> list[str]:
+    """設計だけの回で変えたファイル `files` のうち、設計の文書でも画面モックでもないもの。"""
+    return [f for f in files if not _FOLDERS.match(f) and PurePosixPath(f).suffix.lower() not in _IMAGES | _TEXTS]
+
+
+def is_mock(path: str) -> bool:
+    """画面モックのファイル（静的な HTML と、それを撮った画像）か。"""
+    return PurePosixPath(path).suffix.lower() in _IMAGES | {".html"}
+
+
+def drawing_note(data: Mapping[str, Any], body: str) -> str:
+    """設計だけの回の AI の指示で本文の後ろに足す、作るものと作らないもの。ほかの回と、設計を直す回（`leftover.redesign_text`）では空。"""
+    if not data.get(DRAWING) or criteria_marks.redesign_of(body) is not None:
+        return ""
+    makes = "・".join(data[design_first.KEY]["makes"] or design_first.MAKES.values())
+    return (
+        f"\n\n## 先に作る設計（ndf run）\n\nこの Issue は、実装の前に {makes} を作り、人の承認を取る。この PR では {makes} だけを作り、コード・テスト・設定は変えない。\n\n"
+        "- 保存先はリポジトリの決まりに従う。決まりが無ければ、設計書は `issues/<Issue の番号>/design.md`、画面モックは `issues/<Issue の番号>/mock/` の静的な HTML と、それを撮った PNG にする\n"
+        f"- 本文の `{HEADING}` の「決めること」は、推す案で書く。新しく人が決めることが出たら、`decide: <決めること> → 推す案: <案>（理由: <理由>）` の形で unmet に書く。設計の承認の質問に一緒に載る\n"
+        "- 受け入れ条件は満たしたと数えず、実装の残りとして unmet に書く。設計の承認の行は `ndf run` が足す\n"
+        "- summary には、設計で決めたことと理由・捨てた案・危険を、承認する人が 1 画面で読める量で書く"
+    )

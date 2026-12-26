@@ -429,6 +429,7 @@ class World(
 
     def apply_decision(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
         """人が回答した決めることの質問で対象の Issue を変え、変えた結果を返す（#6437）。"""
+        self.keep_approved_design(main, question)
         return decisions.apply_answer(question, self._issues(main))
 
     def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:

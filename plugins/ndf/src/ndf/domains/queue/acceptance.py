@@ -9,6 +9,8 @@
 AI の確認は、チェックの無い `check:`・`after:`・`count:` の行で、末尾が元の Issue を指すものはその Issue の行だけを、指さないものは
 Issue の全部の行を待たせる。
 
+行の ID を付けた検証リクエストが回答を待っている行も外す（`listed_tests`。#7247）。
+
 周ごとの読み取り（`observe_acceptance`）が、作りが済んだ Issue と届くのを待つ行を計画に残し、`tests_of` は計画だけから一覧を組む。
 """
 
@@ -20,8 +22,9 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.adapters.github_pulls import issue_link
-from ndf.core import tracker
-from ndf.domains.queue import acceptance_rows, arrival, start_waits, verify_cycle, verify_plan
+from ndf.core import places, tracker
+from ndf.domains.ask import files
+from ndf.domains.queue import acceptance_rows, arrival, start_waits, verifications, verify_cycle, verify_plan
 from ndf.domains.queue.shape import ACCEPTANCE, FACTS, WAITS
 from ndf.domains.run import release_checks
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT
@@ -53,7 +56,20 @@ def observe_acceptance(world: World, main: str, entry: dict[str, Any]) -> None:
         kept = entry.get(ACCEPTANCE)
         built |= set() if kept is None else set(kept["built"]) & set(asked)
     rows = [{"issue": w["issue"], "text": c["text"]} for w in found if w["issue"] in built for c in start_waits.human_work_of(w)]
-    entry[ACCEPTANCE] = {"built": sorted(built), "unarrived": verify_cycle.unarrived(world, main, rows) if rows else {}}
+    unarrived = verify_cycle.unarrived(world, main, rows) if rows else {}
+    entry[ACCEPTANCE] = {"built": sorted(built), "unarrived": unarrived, "read_at": files.now()}
+
+
+def listed_tests(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """一覧に出す受け入れテストの行: `tests_of` から、行の ID を付けた検証リクエストで人へ頼んでいる行を除く。"""
+    rows = tests_of(main, entry)
+    if not rows:
+        return []
+    try:
+        taken = verifications.taken_tests(main, entry[ACCEPTANCE].get("read_at"))
+    except places.PlaceError:  # ファイル: 消えたリポジトリのリクエストは読めない。行をそのまま出す
+        return rows
+    return [row for row in rows if row["id"] not in taken]
 
 
 def tests_of(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:

@@ -65,6 +65,7 @@ JSON
 | 戻し方 | `rollback` | 途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」 | ○ |
 | 着手の条件 | `condition` | 「期待どおり」でチェックを付ける、対象の Issue の `## 着手の条件` の行の文 | 当たるときだけ |
 | 運用の Issue の手順 | `operation_steps` | [運用の Issue](operation-issue.md) の作業を頼むとき、このリクエストで済む `## 手順` の番号（1 から。例 `[2, 3]`） | 運用の Issue では必ず |
+| 受け入れテストの行の ID | `acceptance_test_id` | [受け入れテスト](acceptance-test.md)の行の `id`。回答を待つ間、その行は `ndf supervisor --status` の一覧から外れる | 受け入れテストでは必ず |
 
 必須の欄が欠けたリクエストと、「こうなれば正しい」の無い手順があるリクエストは、`ndf ask open` が出さずに欠けた所を返す。
 
@@ -81,7 +82,9 @@ JSON
 ## 回答
 
 回答は人が `ndf ask answer <ID>`（かフロント）で記録する。AI の中で動くコマンドからは受けない（`ndf ask` が断る）。
-回答の後、`ndf supervisor` が次のサイクルで対象の Issue を変える。
+回答の後、`ndf supervisor` が次のサイクルで対象の Issue を変える。計画が動いていなければ、`ndf ask answer` がその場で変える。
+Issue を変えられなくても回答は残る。同じ回答をもう一度渡すか、次に `ndf supervisor` が動いたときにやり直す。
+必要な環境の代わりに別の環境で確かめたときは、`--substitution "スマートフォンの実機の代わりに、macOS の Chrome で確認した"` のように添える。Issue の結果に残る。
 
 | 回答 | 添えるもの | その後に NDF がすること |
 | --- | --- | --- |

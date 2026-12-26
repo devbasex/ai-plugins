@@ -7,7 +7,10 @@
 | きっかけ | 着手できる待機の Issue がしきい値を下回るか、前回から決まった時間がたった | `queue.discover_below`・`queue.discover_interval_seconds` |
 | 最短の間隔 | 前回（人の呼び出しを含む）から最短の間隔が過ぎた。起票の無かった回（GitHub を読めずに止まった回を含む）が続くと、続いた回数だけ倍にする（上限はきっかけの時間） | `queue.discover_min_seconds` |
 | 重ねない | このリポジトリで課題発見を流していない | — |
-| サブリポジトリでない | サブリポジトリでは自動で始めない（#7103） | `queue.sub_repository` |
+| サブリポジトリでない | サブリポジトリでは自動で始めない（#7103）。メインリポジトリの設定で決まるサブリポジトリは、その設定に従う（下） | `queue.sub_repository`・`queue.sub_patrols` |
+
+メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリでは、選んだものだけを、その設定の頻度で始める。前回の時期はほかの計画と共有し、
+周の読み取りで決まりと共有の記録を計画に写し（`SHARED`）、起動の直前に、読んだ記録がそのまま残っている計画だけが始める（`launch_discover`。#7270）。
 
 前回の時刻と起票の無かった回の続いた数は、`ndf discover` が残す回の記録（人の呼び出しでも進む）と、計画が起動した時刻の新しいほうで数える
 （結果を出さずに落ちた回も、最短の間隔の中では起動し直さない）。
@@ -27,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.core import settings
 from ndf.domains.queue import discover_run, events, history, stocktake
 from ndf.domains.queue.filed import note_filed
+from ndf.domains.queue.patrol_rules import finish_shared, patrol_rule
 from ndf.domains.queue.shape import (
     DISCOVER_LAST,
     DISCOVER_RANKS,
@@ -40,6 +44,7 @@ from ndf.domains.queue.shape import (
     retry_text,
     tried,
 )
+from ndf.domains.queue.sub_patrols import BELOW, DISCOVER, INTERVAL, MIN_SECONDS
 from ndf.domains.run import discovered, upgrade
 
 if TYPE_CHECKING:
@@ -51,6 +56,11 @@ KIND = discover_run.TOOL
 NOTICE = "done"
 # 呼ぶ時期の設定（`ndf discover` の側が持つ。計画の外の口からも読む）
 Timing, timing_of = discover_run.Timing, discover_run.timing_of
+# 計画のリポジトリの、メインリポジトリの設定で決まる課題発見の決まりと、ほかの計画と共有する前回の記録の項目。その設定で決めなければ None。
+# 値は動かすか（`runs`）・頻度（`frequency`）・前回始めた時刻（`at`。無ければ None）・読んだ記録のコミット（`seen`。無ければ空）
+SHARED = "discover_shared"
+# 起動の直前に、ほかの計画が先に始めていたときの、起動しなかった理由（失敗ではない）
+TAKEN = "ほかの計画が先に課題発見を始めた"
 
 
 def gap(timing: Timing, empty: int) -> float:
@@ -87,13 +97,55 @@ def discover_startable(main: str, entry: Mapping[str, Any], world: World, ready:
     if entry["leaving"] or discovering(entry) or world.discovering(main):
         return False
     try:
-        if world.is_sub_repository(main):  # サブリポジトリでは自動で始めない。人が打つ `ndf discover` は止めない（#7103）
+        shared = entry.get(SHARED)
+        # サブリポジトリでは自動で始めない。人が打つ `ndf discover` は止めない（#7103）
+        if world.is_sub_repository(main) if shared is None else not shared["runs"]:
             return False
-        timing, record = world.discover_timing(main), world.discover_record(main)
+        timing = world.discover_timing(main) if shared is None else _chosen_timing(shared["frequency"])
+        record = world.discover_record(main)
     except (settings.SettingsError, OSError, ValueError) as exc:  # 設定と記録の誤り: 計画は止めずに課題発見だけを起動しない
         print(f"{main} の課題発見の時期を決められない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return False
-    return discover_reason(timing, record, launched_at(entry), ready, datetime.now(timezone.utc)) is not None
+    launched = launched_at(entry) if shared is None else shared["at"]
+    return discover_reason(timing, record, launched, ready, datetime.now(timezone.utc)) is not None
+
+
+def _chosen_timing(frequency: Mapping[str, float]) -> Timing:
+    """メインリポジトリの設定で決まる時期。待っている Issue のしきい値は、`same_as_main` のときだけある。"""
+    below, least = (frequency[k] if k in frequency else 0 for k in (BELOW, MIN_SECONDS))
+    return Timing(int(below), frequency[INTERVAL], least)
+
+
+def _read_discover_rule(world: World, state: Mapping[str, Any], main: str, entry: dict[str, Any]) -> None:
+    """メインリポジトリの設定で決まる決まりと、ほかの計画と共有する前回の記録を計画に写す。読めない間は始めない。"""
+    try:
+        rule = patrol_rule(world, state, main, entry, DISCOVER)
+        seen = world.patrol_record(main, DISCOVER) if rule is not None and rule.runs else None
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、計画は止めずに次の周で読み直す
+        print(f"{main} の課題発見の決まりを読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        entry[SHARED] = {"runs": False, "frequency": {}, "at": None, "seen": ""}
+        return
+    entry[SHARED] = None
+    if rule is not None:
+        at, sha = (None, "") if seen is None else (seen.at, seen.sha)
+        entry[SHARED] = {"runs": rule.runs, "frequency": dict(rule.frequency), "at": at, "seen": sha}
+
+
+def seen_commit(entry: Mapping[str, Any]) -> Optional[str]:
+    """起動に添える、時期を決めるのに読んだ共有の記録のコミット（まだ無ければ空）。ほかの計画と共有しないなら None。"""
+    shared = entry.get(SHARED)
+    return None if shared is None else str(shared["seen"])
+
+
+def launch_discover(world: World, main: str, commit: Optional[str]) -> Optional[str]:
+    """課題発見を起動する。`commit`（`seen_commit`）があれば、共有の記録がそのまま残っていて、始めると書けたときだけ起動する。
+    ほかの計画が先に始めていれば起動せずに `TAKEN` を返す。"""
+    if commit is not None and not world.discovering(main):  # 起動の耐久ステップを流し直したときは、動いている 1 本をそのまま使う
+        seen = world.patrol_record(main, DISCOVER)
+        if ("" if seen is None else seen.sha) != commit or not world.begin_patrol(main, DISCOVER, seen):
+            return TAKEN
+    world.discover(main)
+    return None
 
 
 def settle_discover_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> None:
@@ -104,6 +156,8 @@ def settle_discover_launch(state: dict[str, Any], main: str, failed: Optional[st
         entry[DISCOVER_RUN] = {"state": RUNNING, "at": now}
         return
     entry[DISCOVER_RUN] = None
+    if failed == TAKEN:
+        return
     error = f"課題発見を起動できない: {failed}"
     last = {"at": now, "filed": [], "dropped": [], "private": 0, "error": error}
     entry[DISCOVER_LAST] = {**last, **tried(entry.get(DISCOVER_LAST), error, upgrade.OWN_VERSION)}
@@ -115,6 +169,7 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
     happened: list[str] = []
     if discovering(entry) and not world.discovering(main):
         got = world.discover_result(main)
+        finish_shared(world, main, DISCOVER)
         history.note_end(entry, KIND, None, got["error"], history.child_usage(got))
         entry[DISCOVER_RUN] = None
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -122,13 +177,15 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
         events.add_event(state, events.STUCK if got["error"] else events.DISCOVERED, main, KIND, discover_text(got))
         _notify_ended(world, main, got)
         filed = [int(n) for n in got["filed"]]
-        note_filed(entry, filed)  # 周の終わりに流してよい範囲へ入れる（#6683）
+        note_filed(entry, filed, patrol=DISCOVER)  # 周の終わりに流してよい範囲へ入れる（#6683）
         kept = entry[DISCOVER_RANKS] if DISCOVER_RANKS in entry else []  # 前の形の計画には項目が無い
         entry[DISCOVER_RANKS] = sorted({*kept, *filed})
         if filed:
             happened.append(
                 f"課題発見が {'・'.join(issue_name(entry, n) for n in filed)} を起票した（ほかの Issue と同じく、待機へ入れるかを決める）"
             )
+    if not entry["leaving"] and not discovering(entry):
+        _read_discover_rule(world, state, main, entry)
     _settle_by_hand(world, main, entry)
     _rank_filed(world, main, entry)
     return happened

@@ -143,6 +143,19 @@ def put_in_scope(issues: Tracker, number: int, kind: str, name: str) -> None:
         issues.add_label(number, name)
 
 
+def milestone_title(issue: Mapping[str, Any]) -> Optional[str]:
+    """Issue の一覧の 1 件のマイルストーンの題。無ければ None。"""
+    found = issue.get("milestone")
+    return None if found is None else str(found["title"])
+
+
+def scope_covers(scope: Mapping[str, str], issue: Mapping[str, Any]) -> bool:
+    """Issue の一覧の 1 件が範囲の中か。"""
+    if scope["kind"] == "milestone":
+        return milestone_title(issue) == scope["name"]
+    return scope["name"] in [label["name"] for label in issue["labels"]]
+
+
 def _redmine(main: Path, code: GitHubIssues) -> Tracker:
     return RedmineIssues(tickets.context_of(main), tickets.ticket_io(main), main, code)
 

@@ -19,6 +19,8 @@ from .test_run_split import _answer, _code, _limits_without_wait
 
 # 分ける Issue（7）と、起票される残りの番号
 FIRST, LAST = 100, 101
+# マイルストーンの番号 → 題
+MILESTONES = {3: "09 次に出す分", 4: "10 その次に出す分"}
 
 
 class GitHub:
@@ -35,12 +37,25 @@ class GitHub:
     def add(self, number: int, body: str = "", repo: str = "o/r", **more: Any) -> dict[str, Any]:
         url = f"https://github.com/{repo}/issues/{number}"
         row = {"id": len(self.rows) + 9000, "number": number, "title": f"題 {number}", "body": body, "html_url": url, "state": "open",
-               "labels": [], "blocked_by": [], "parent": None, **more}  # fmt: skip
+               "labels": [], "blocked_by": [], "parent": None, "milestone": None, **more}  # fmt: skip
         self.rows[repo, number] = row
         return row
 
     def issue_body(self, number: int) -> Any:
         return type("Authored", (), {"body": self.rows[self.repo, number]["body"]})
+
+    def nodes(self, numbers: Any, node: str, fields: str) -> dict[int, dict[str, Any]]:
+        """GraphQL の Issue。ラベルは名前だけで持つので、GraphQL の形にして返す。"""
+        rows = {n: self.rows[self.repo, n] for n in numbers}
+        return {
+            n: {"state": "OPEN", "stateReason": None, "body": r["body"], "labels": {"nodes": [{"name": x} for x in r["labels"]]}, "milestone": r["milestone"]}
+            for n, r in rows.items()
+        }  # fmt: skip
+
+    def repository(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """マイルストーンの一覧（`MILESTONES`）。"""
+        rows = [{"number": number, "title": title} for number, title in MILESTONES.items()]
+        return {"milestones": {"nodes": rows, "pageInfo": {"hasNextPage": False}}}
 
     def pages(self, path: str, query: Optional[dict] = None) -> list[dict[str, Any]]:
         repo, number, tail = self._parsed(path)
@@ -82,6 +97,8 @@ class GitHub:
             next(r for r in self.rows.values() if r["id"] == payload["sub_issue_id"])["parent"] = (repo, number)
         elif method == "PATCH":
             row.update(payload)
+            if "milestone" in payload:
+                row["milestone"] = {"title": MILESTONES[payload["milestone"]]}
         return row
 
     @staticmethod

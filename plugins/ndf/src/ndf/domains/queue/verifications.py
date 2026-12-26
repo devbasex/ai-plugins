@@ -1,7 +1,7 @@
 """`ndf supervisor` の検証リクエストの後処理: 人の回答で、対象の Issue を変える（#6389）。
 
 回答は `ndf ask answer`（かフロント）が状態の保存先に残す。ここはサイクルごとにまだ Issue へ写していない回答を読み、次を行ってから
-結果のファイル（`ask-applied`）を書く。書いた回答は読み直さない。
+結果のファイル（`ask-applied`）を書く。書いた回答は読み直さない。計画が動いていなければ、同じ後処理を `ndf ask answer` が呼ぶ（`reflect_answers`。#7247）。
 
 | 回答 | 対象の Issue に行うこと |
 | --- | --- |
@@ -19,10 +19,12 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
+from ndf import slot_pool
 from ndf.core import places
 from ndf.domains.ask import files, store, verify
 from ndf.domains.queue import acceptance_rows
@@ -83,7 +85,7 @@ def _result_line(question: Mapping[str, Any], stamp: str, body: str, filed: Opti
     """章 `RESULTS` に書く 1 行。`filed` は起票した不具合の URL で、本文 `body` の条件の行とつなぐマーカーも書く。"""
     answer, request = question["answer"], question["request"]
     mark = acceptance_rows.bug_mark(body, request["condition"], filed) if filed is not None and "condition" in request else None
-    extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}", mark) if v)
+    extra = "".join(f" {v}" for v in (answer["note"], answer.get(verify.SUBSTITUTION), filed and f"不具合: {filed}", mark) if v)
     return f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
 
 
@@ -131,13 +133,51 @@ def keep_result(main: str, ident: str, applied: Mapping[str, Any]) -> None:
     files.publish_record(files.question_file(places.resolve("ndf-ask", Path(main)), files.APPLIED, ident), applied)
 
 
+def apply_once(
+    main: str, question: Mapping[str, Any], change: Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
+) -> Optional[Mapping[str, Any]]:
+    """回答した `question` で Issue を変える `change` を 1 回だけ行い、結果を残して返す。先に済んでいるか、ほかのプロセスが変えている間なら None。"""
+    folder, ident = places.resolve("ndf-ask", Path(main)), question["id"]
+    held = slot_pool.try_lock(files.question_file(folder, files.APPLYING, ident))
+    if held is None:
+        return None
+    try:
+        if files.question_file(folder, files.APPLIED, ident).exists():
+            return None
+        applied = change(main, question)
+        keep_result(main, ident, applied)
+        return applied
+    finally:
+        held.release()
+
+
+def taken_tests(main: str, read_at: Optional[str]) -> set[str]:
+    """受け入れテストの一覧から外す行の ID（#7247）: 行の ID を付けた検証リクエストが回答を待っているものと、回答で済みか不具合になったことを、
+    計画がまだ本文から読んでいないもの。`read_at` は計画が一覧の材料を読んだ時刻（無ければ None）。"""
+    return {q["request"][verify.TEST_ID] for q in _requests_from(main) if verify.TEST_ID in q["request"] and _takes_row(q, read_at)}
+
+
+def _takes_row(question: Mapping[str, Any], read_at: Optional[str]) -> bool:
+    if question["state"] == files.WAITING:
+        return True
+    # 「できない」の行と、着手の条件を持たないリクエスト（人の操作の後に AI が続ける）の行は残る
+    if question["state"] != files.ANSWERED or question["answer"]["option"] == verify.CANNOT or "condition" not in question["request"]:
+        return False
+    applied = question["issue"]
+    if applied is None:
+        return True
+    unread = read_at is None or datetime.fromisoformat(read_at) < datetime.fromisoformat(applied["at"])
+    return unread and (applied["checked"] or applied["filed"] is not None)
+
+
 def _file_bug(question: Mapping[str, Any], issues: Issues, number: int) -> str:
     """「期待と違う」を不具合として起票し、URL を返す。同じ題の Issue をリクエストの後に作っていれば、作らずにその URL。"""
     answer, request = question["answer"], question["request"]
     step = request["steps"][answer["step"] - 1]
+    replaced = f"- 代えた環境: {answer[verify.SUBSTITUTION]}\n" if verify.SUBSTITUTION in answer else ""
     text = (
         f"検証リクエストの手順 {answer['step']} が期待と違った。\n\n- 元の Issue: {issues.link(number)}\n"
-        f"- 開く所: {step['open']}\n- すること: {step['do']}\n- 期待: {step['expect']}\n- 起きたこと: {answer['note']}\n\n"
+        f"- 開く所: {step['open']}\n- すること: {step['do']}\n- 期待: {step['expect']}\n- 起きたこと: {answer['note']}\n{replaced}\n"
         f"{verify.request_text(question)}"
     )
     return issues.file(f"検証で期待と違った: {request['title']}", text, question["asked_at"])

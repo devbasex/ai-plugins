@@ -10,9 +10,9 @@ from typing import Any, Optional
 import pytest
 from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import authors, plan, scope, shape, starts
+from ndf.domains.queue import authors, plan, shape, starts
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import issues, record
+from ndf.domains.run import issues, record, trackers
 
 from .test_queue_plan import MAIN, Fake, answer
 
@@ -34,7 +34,7 @@ class Scoped(Fake):
 
     def in_scope(self, main: str, wanted: Any) -> authors.Inside:
         rows = [{"number": n, "milestone": None if t is None else {"title": t}, "labels": []} for n, t in self.titles.items()]
-        return authors.Inside("all", [r["number"] for r in rows if wanted is None or scope.scope_covers(wanted, r)], {})
+        return authors.Inside("all", [r["number"] for r in rows if wanted is None or trackers.scope_covers(wanted, r)], {})
 
     def put_in_scope(self, main: str, number: int, wanted: Any) -> None:
         self.titles[number] = wanted["name"]
