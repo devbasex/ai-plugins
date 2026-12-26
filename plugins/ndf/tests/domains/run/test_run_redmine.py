@@ -14,7 +14,7 @@ from ndf.adapters import redmine
 from ndf.domains import tickets
 from ndf.adapters.github import Pull
 from ndf.domains.queue import start_waits
-from ndf.domains.run import branches, criteria_edits, criteria_marks, design_gate, flow, record, report, restart, start_conditions
+from ndf.domains.run import branches, criteria_edits, criteria_marks, requirement_gate, flow, record, report, restart, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.tickets import context_of, read
@@ -173,8 +173,8 @@ def test_受け入れ条件の行は_人の文を書き換えずに_NDF_のま�
     repo, _fake = redmine_repo
     tracker = RedmineFake(repo).tracker()
     before = tracker.body(7)
-    tracker.add_criterion(7, design_gate.CRITERION)
-    assert tracker.body(7).startswith(before.rstrip()) and criteria_marks.has_design(tracker.body(7))
+    tracker.add_criterion(7, requirement_gate.criterion())
+    assert tracker.body(7).startswith(before.rstrip()) and criteria_marks.has_requirement(tracker.body(7))
 
 
 def test_受け入れ条件の直しと質問は_人の文を書き換えずに_NDF_のまとまりへ残す(

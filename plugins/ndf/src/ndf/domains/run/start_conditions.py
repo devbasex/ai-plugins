@@ -8,7 +8,8 @@
   GitHub が PR の本文やコミットのメッセージの `closed: #番号` を Issue を閉じる指示（closing keywords）と読むため（#6229）
 - `count: \\`検索\\` >= 件数`: GitHub の Issue の検索の件数がしきい値に達した（`repo:` などの絞りが無ければこのリポジトリに絞る）
 - `human: 人がすること`: 人が行頭のチェックを付けた（`- [x] human: …`）か、`human:` の行が 1 つだけの本文の `## 進行` を書いた。`ndf run` が残す行は、
-  手順と行える場所を同じ行に添える（`human_guide`。#7055）
+  手順と行える場所を同じ行に添える（`human_guide`。#7055）。棚卸しは、前提の無くなった行に、理由と根拠を添えてチェックを付ける
+  （不要のマーカー。`queue.stocktake_unneeded`。#7066）
 - `decide: 決めること（選択肢か、承認する対象のファイル・PR）`: レフェリー（`ndf supervisor`）が指針と MVV で決めたか（`queue.referee`。#6488）、
   決められずに上げた質問（`queue.decisions`）に回答があったか、行頭のチェックを付けた。設計の承認・方針の選択のような、決めれば進む条件である（#6437）
 - `check: <環境の名前>: 確かめること`: AI が環境（設定の `verify.environments`）で確かめて、行頭のチェックを付けた（#6386）。
@@ -225,7 +226,7 @@ def after_refs(body: Optional[str], repo: Optional[str]) -> set[tuple[Optional[s
     return {(None if owner is None else owner.lower(), number) for owner, number in named}
 
 
-class _Sections(Protocol):
+class Sections(Protocol):
     """本文を読み、章を置き換えられる Issue の管理先（`trackers.Tracker`・`verifications.Issues`）。"""
 
     def body(self, number: int) -> str: ...
@@ -233,7 +234,7 @@ class _Sections(Protocol):
     def put_in_body(self, number: int, heading: str, section: str) -> None: ...
 
 
-def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
+def add_line(issues: Sections, number: int, heading: str, line: str) -> None:
     """Issue `number` の本文の見出し `heading` の章の末尾に `line` を足す。同じ行があれば足さない。"""
     found = section_text(issues.body(number), heading)
     kept = [] if not found else found.splitlines()
@@ -241,8 +242,8 @@ def add_line(issues: _Sections, number: int, heading: str, line: str) -> None:
         issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*kept, line]) + "\n")
 
 
-class _Labeled(_Sections, Protocol):
-    """`_Sections` のうち、ラベルも足せるもの（`trackers.Tracker`）。"""
+class _Labeled(Sections, Protocol):
+    """`Sections` のうち、ラベルも足せるもの（`trackers.Tracker`）。"""
 
     def add_label(self, number: int, name: str) -> None: ...
 

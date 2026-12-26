@@ -73,8 +73,6 @@ _WANTED = ("なぜ", "変わ", "理由", "何をしたいか", "概要")
 # 要点にしない行: PR の本文の Issue への参照・付記・署名・表・コメント
 _SKIP = re.compile(r"^(Issue|Closes|Fixes|Resolves|Refs|Docs|Mode|Caused-by):|^🤖|^<!--|^\||^>")
 _MARK = re.compile(r"^(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?")
-# 設計の PR の URL（リポジトリと番号）
-_PULL = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)")
 
 Key = tuple[int, str]
 
@@ -128,12 +126,6 @@ def design_url(condition: str, link: str) -> Optional[str]:
     return None if found is None or "design" not in found else design_gate.link_of(found["design"], link)
 
 
-def pull_of(url: str) -> Optional[tuple[str, int]]:
-    """PR の URL のリポジトリ（owner/repo）と番号。PR の URL でなければ None。"""
-    found = _PULL.match(url)
-    return None if found is None else (found["repo"], int(found["number"]))
-
-
 def decision_question(main: str, number: int, link: str, condition: str, facts: Facts = Facts()) -> dict[str, Any]:
     """Issue `number` の決めること `condition` を聞く質問（`ask.schema.json` の `question` の、ID と状態の前まで）。
     人が読んで判断できるよう、決めることは Issue の題で書き、URL と行の文はリンクと根拠へ回す。どの欄も同じ文を重ねない（#6563）。"""
@@ -148,6 +140,8 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     elif requirement_gate.is_requirement(condition):
         question, blocked, options = f"{named}の要求を承認するか", f"承認するまで #{number} は作り始めない", REQUIREMENT_OPTIONS
         points = requirement_gate.question_points(facts.body)
+        material = criteria_marks.requirement_design(facts.body)
+        links += [] if material is None else [window.make_link("pr", design_gate.link_of(material, link), "材料の設計の PR")]
         links += [window.make_link(_link_kind(u), u, u) for u in dict.fromkeys(_URL.findall("\n".join(points)))]
     else:
         question = f"{named}について決める: {' '.join(_URL.sub('', what).split())}"
@@ -185,7 +179,7 @@ def _design_points(design: Optional[Design], unread: str) -> list[str]:
 
 def _design_links(pull: str, design: Optional[Design]) -> list[dict[str, str]]:
     """設計の PR と、PR が変えて残っている設計書（PR の先頭のコミットのファイル）へのリンク。"""
-    got = pull_of(pull)
+    got = design_gate.pull_of(pull)
     title = "設計の PR" + (f" #{got[1]}" if got is not None else "") + (f" {design.title}" if design is not None and design.title else "")
     out = [window.make_link("pr", pull, title)]
     if design is None or got is None:
@@ -237,7 +231,7 @@ def _file_excerpt(path: str, main: Path) -> list[dict[str, Any]]:
         return []
 
 
-def _names_design(condition: str) -> bool:
+def names_design(condition: str) -> bool:
     """決めることの行が、設計の PR を指す設計の承認か。"""
     found = start_conditions.condition_of(f"- {condition}")
     return found is not None and "design" in found
@@ -245,7 +239,7 @@ def _names_design(condition: str) -> bool:
 
 def is_gate(condition: str) -> bool:
     """決めることの行が、人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）か。"""
-    return _names_design(condition) or any(word in condition for word in approval_proof.GATE_WORDS)
+    return names_design(condition) or any(word in condition for word in approval_proof.GATE_WORDS)
 
 
 def keep_decision(main: str, question: Mapping[str, Any]) -> str:
@@ -253,6 +247,20 @@ def keep_decision(main: str, question: Mapping[str, Any]) -> str:
     decided = question[DECIDE]
     held = intake.entry(os.environ, decided["issue"], is_gate(decided[CONDITION]))
     return str(window.put_question(question, Path(main), Path(main), intake=held)["id"])
+
+
+def waiting_designs(main: str) -> dict[int, list[str]]:
+    """Issue の番号 → リポジトリ `main` から出し、回答を待っている設計の承認の質問の ID（#7077）。"""
+    found: dict[int, list[str]] = {}
+    for (number, condition), q in asked(main).items():
+        if q["state"] == files.WAITING and names_design(condition):
+            found.setdefault(number, []).append(q["id"])
+    return found
+
+
+def retract_decision(main: str, ident: str, why: str) -> None:
+    """回答を待っている決めることの質問を取り下げる。先に回答が来ていれば何も変えない。"""
+    store.settle(_folder(main), ident, files.RETRACTED, {"reason": why})
 
 
 def decision_guide(ident: str) -> str:
@@ -302,7 +310,7 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
     # 直した設計と要求の承認はもう一度問うので、満たしたことにしない（#7192・#7075）
-    if option != CHANGE or not (_names_design(condition) or requirement_gate.is_requirement(condition)):
+    if option != CHANGE or not (names_design(condition) or requirement_gate.is_requirement(condition)):
         _check_criteria(issues, number, condition, f"{option}: {stamp}")
     said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
     start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, said)

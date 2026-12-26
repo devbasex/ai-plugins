@@ -25,6 +25,8 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 流している Issue の項目は、スロットの状態（`slot`）を持ち、マージの工程にいれば、その中で何をしているか（`merge_phase`）を持つ。
 スロットを使っている数（`metrics.running`）の内訳を `metrics.running_by` に出す（#6766）。
 版上げの項目は、手で始めたものも計画が始めたものも同じ形で 1 つだけ出し、ステップ・PR・始めた時刻を持つ（#7043）。出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
+主リポジトリとサブリポジトリの対になる Issue のうち、片方だけ済んだ組は、済んでからの日数（`days`）を持つ `pair` の項目に出す。口を作る側を待つ
+使う側は `waits` に `counterpart`（済むのを待つ）か `counterpart_version`（変更を含むバージョンが出るのを待つ）を持つ（#7229）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
 `metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
@@ -52,6 +54,7 @@ from ndf.domains.queue import (
     holds,
     open_pulls,
     operations,
+    pairs,
     plan,
     priority,
     referee,
@@ -88,6 +91,8 @@ from ndf.domains.queue.shape import (
     FAILED,
     HANDED,
     NEWER_VERSION,
+    BLOCKED_BY,
+    PAIR_WAITS,
     RELEASE_ASK,
     RELEASE_HELD,
     RELEASE_RUN,
@@ -135,7 +140,7 @@ STATE_FORMAT = 1
 # 窓口の会話に計画の見張りが付かないことの 1 文（#6506）
 NO_WATCH = "窓口の会話（{session}）には起床の hook の登録が無いので、会話が止まっても計画の見張り（ndf supervisor --wait）は付かない"
 # 待っている理由の種類: 待機（ほかの理由が無い）・前工程待ち（blocked by）・アカウントの上限・認証切れ・中断中・ほかのマシンが流している
-SLOT, BLOCKED_BY, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "blocked_by", "account_limit", "auth", "paused", "other_machine"
+SLOT, ACCOUNT_LIMIT, AUTH, PAUSED, OTHER_MACHINE = "slot", "account_limit", "auth", "paused", "other_machine"
 # 待っている理由の種類: 確かめの Issue の環境が、同じ環境を同時に使う数（`parallel`）に達している（#6624）
 ENVIRONMENT = "environment"
 # 待っている理由の種類: 運用の Issue の、同時に渡す数が上限・「後で」にして渡し直さない間（#7175）
@@ -148,7 +153,7 @@ BLOCKED, BLOCKED_SHOWN = "blocked", 20
 REQUEUE_WHY = "開いた blocked by が閉じたら、判断を待たずにキューの先頭へ戻す"
 # オーガナイザーへ上げたものの種類 → `--status` の理由の頭（並びは出す順）。閉じた Issue の作業場所は、未保存の変更があるので消せない
 # （確かめと削除のリクエスト。#6751）
-ESCALATED_WORDS = {referee.STUCK_KIND: "止まりが直らない", referee.WORKTREE_KIND: "作業場所を消せない"}
+ESCALATED_WORDS = {referee.STUCK_KIND: "止まりが直らない", referee.WORKTREE_KIND: "作業場所を消せない", referee.LOOP_KIND: "待ちが輪になる"}
 
 
 # 結果の metrics のリポジトリの、担当者の絞りについて知らせることの項目（`_assignee_note`）
@@ -227,7 +232,8 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], o
     kinds += [POSTPONED_WAIT] if number in operations.postponed_issues(entry) else []
     waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
     if number in entry["blocked"]:
-        waits.append({"kind": BLOCKED_BY, "issues": next((f["blocked_by"] for f in entry[FACTS] if f["issue"] == number), [])})
+        waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
+    waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
     if (busy := verify_cycle.busy_environment(entry, number)) is not None:
         waits.append({"kind": ENVIRONMENT, "environment": busy})
     return waits or [{"kind": SLOT}]
@@ -721,6 +727,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     for item in items:
         if "waits" in item:  # まだ流していない Issue。始まらない Issue は None で、理由は `waits` が持つ（#7228）
             item[start_forecast.KEY] = forecast.get((item["repo"], int(item["name"][1:])))
+    items += pairs.half_items({**state, "repos": entries})  # 片方だけ済んだ組と日数（#7229）
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"
     env = os.environ

@@ -12,8 +12,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
+
+from ndf.core import tracker
 
 FORWARD, BACKWARD = "前倒し", "後ろ倒し"
 DIRECTIONS = (FORWARD, BACKWARD)
@@ -274,54 +277,55 @@ def _step_ok(c: str, step: Any, cfg: Config) -> bool:
     return step in cfg.scale or (c == "size" and step == OVER_SCALE)
 
 
-def _column(n: int, c: str, col: Any, cfg: Config, given: bool) -> tuple[Any, Optional[str], bool]:
-    """列 1 つの (段階, 根拠, 旧い形か)。`given` でなければ旧い形（段階だけの値）も根拠の無い見積として読む。"""
+def _column(issue: str, c: str, col: Any, cfg: Config, given: bool) -> tuple[Any, Optional[str], bool]:
+    """列 1 つの (段階, 根拠, 旧い形か)。`issue` は誤りの文に書く Issue の番号。`given` でなければ旧い形（段階だけの値）も根拠の無い見積として読む。"""
     name = COLUMN_NAMES[c]
     if isinstance(col, dict) and "step" in col:
         step, why, legacy = col["step"], col.get("why"), False
     elif not given and not isinstance(col, dict) and col is not None:
         step, why, legacy = col, None, True
     else:
-        raise EstimateError(f'#{n} の {name} は {{"step", "why"}} で書く: {col!r}')
+        raise EstimateError(f'{issue} の {name} は {{"step", "why"}} で書く: {col!r}')
     if not _step_ok(c, step, cfg):
         allowed = f"尺度 {list(cfg.scale)}" + (f" か {OVER_SCALE!r}" if c == "size" else "")
-        raise EstimateError(f"#{n} の {name} が{allowed}に無い: {step!r}")
+        raise EstimateError(f"{issue} の {name} が{allowed}に無い: {step!r}")
     if why is not None and not isinstance(why, str):
-        raise EstimateError(f"#{n} の {name} の根拠（why）は文字列で書く: {why!r}")
+        raise EstimateError(f"{issue} の {name} の根拠（why）は文字列で書く: {why!r}")
     why = why.strip() if why else None
     if given and not why:
-        raise EstimateError(f"#{n} の {name} の根拠（why）が空")
+        raise EstimateError(f"{issue} の {name} の根拠（why）が空")
     return step, why, legacy
 
 
-def parse_estimate(raw: Any, cfg: Config, *, given: bool) -> Estimate:
+def parse_estimate(raw: Any, cfg: Config, *, given: bool, shown: Callable[[int], str] = tracker.issue_ref) -> Estimate:
     """見積の 1 件を確かめて読む。形・段階・根拠・区分の帯が合わなければ `EstimateError`（理由の文）。
 
     `given`（この回の入力）なら 4 列のすべてに根拠を要る。記録から戻すとき（`given` でない）は根拠の無い列と
-    旧い形（段階だけの値）も受け、旧い形の見積は `restored` にする。区分を持つ見積は、どちらでも帯を確かめる。
+    旧い形（段階だけの値）も受け、旧い形の見積は `restored` にする。区分を持つ見積は、どちらでも帯を確かめる。`shown` は理由の文に書く番号の書き方。
     """
     if not isinstance(raw, dict) or not isinstance(raw.get("number"), int):
         raise EstimateError("見積は number（整数）を持つオブジェクトで書く")
     n = raw["number"]
+    issue = shown(n)
     steps: dict[str, Any] = {}
     why: dict[str, str] = {}
     legacy = False
     for c in COLUMNS:
-        steps[c], w, old = _column(n, c, raw.get(c), cfg, given)
+        steps[c], w, old = _column(issue, c, raw.get(c), cfg, given)
         legacy = legacy or old
         if w:
             why[c] = w
     ubv_col = raw.get("ubv")
     impact = ubv_col.get("impact") if isinstance(ubv_col, dict) else None
     if impact is not None and not isinstance(impact, str):
-        raise EstimateError(f"#{n} の UBV の区分（impact）は文字列で書く: {impact!r}")
+        raise EstimateError(f"{issue} の UBV の区分（impact）は文字列で書く: {impact!r}")
     mitigation = raw["mitigation"] if raw.get("mitigation") is not None else NO_MITIGATION
     if mitigation not in MITIGATIONS:
-        raise EstimateError(f"#{n} の退避策の状態（mitigation）は {' / '.join(MITIGATIONS)} のどれか: {mitigation!r}")
+        raise EstimateError(f"{issue} の退避策の状態（mitigation）は {' / '.join(MITIGATIONS)} のどれか: {mitigation!r}")
     if impact is not None and cfg.harm_guide:
         err = check_band(steps["ubv"], impact, mitigation, cfg)
         if err:
-            raise EstimateError(f"#{n} の {err}")
+            raise EstimateError(f"{issue} の {err}")
     digest = raw["digest"] if isinstance(raw.get("digest"), str) else None
     return Estimate(n, steps["ubv"], steps["tc"], steps["rr_oe"], steps["size"], digest, _flag(raw, "waiting_decision"),
                     _flag(raw, "observed_harm"), why, impact, mitigation, legacy)  # fmt: skip

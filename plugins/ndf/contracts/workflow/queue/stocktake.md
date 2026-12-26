@@ -9,6 +9,7 @@
 - 課題発見（`ndf discover`）が起票した Issue の番号（差分に無くても、ほかの Issue と同じ基準で順位を付ける。なしなら無い）: {ranks}
 - 見てよい Issue: {scope}
 - 残る `check:` の行を確かめる予定（JSON。`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数。なしなら無い）: {checks}
+- 人の確認を待っている `human:` の行（JSON。`issue` は行のある Issue、`text` は行の文。なしなら無い）: {humans}
 
 決まり:
 
@@ -17,6 +18,7 @@
 - 見てよい Issue の外を見る引数（`--all-assignees`）を使わない。担当者も付けない（`ndf supervisor --take-ready` を実行しない）。担当者のいない実行できる Issue は、この会話が終わった後に `ndf supervisor` が本人に付ける
 - 開いている PR の扱いは決めない（`ndf supervisor --pulls`・`--settle-pulls` を実行しない）。対応する Issue の無い PR は、この会話が終わった後に `ndf supervisor` が別の会話で決める
 - 上の「確かめる予定」にある `check:` の行は、`ndf supervisor` が確かめるか、`regather_at` の時刻から集め直す。どの確かめにも載っていない・漏れたと読まず、それを理由に `pending` に載せない。`timeouts` が 2 以上の行は単独のステップでも時間切れになったので、行を場面ごとに分けるかの調べを「そのほか」で載せてよい
+- 上の `human:` の行ごとに、確かめる前提（対象の画面・機能・設定・手順）が今もあるかを、リポジトリの今のコードと履歴（`git log`）、Issue と PR で見る。前提が無くなり、無くしたマージ済みの PR か閉じた Issue を名指しできる行だけを `unneeded` に返す。根拠を名指しできない行・前提の一部が残る行・まだ済んでいないだけの行は返さない。マーカーは `ndf supervisor` が付けるので、本文を自分で書き換えず、`pending` にも載せない
 - ラベル `ndf: verify` の Issue（確かめの Issue）の本文を書き換えず、行も足さない。`ndf verify` は「確かめる行」のセクションだけを読み、そのセクションは `ndf supervisor` が書く
 - 反映の種類がやらない・前倒し・後ろ倒しのどれにも決まらないものは「そのほか」にする。そのほかは人の承認にならず、レフェリーへの調べのリクエストになる。`reason` に、何を調べてほしいかを書く
 - `reason` と `summary` は、設定の言語（Claude Code の設定の `language`。無ければ Issue と同じ言語）で書く
@@ -29,5 +31,6 @@
 - `fixed`: 本文を直した（訂正・見積の段階の付与・付け直しを含む）Issue の数
 - `closed`: 閉じた Issue の数
 - `pending`: 人の判断待ち。1 件ごとに Issue の番号・反映の種類（やらない・前倒し・後ろ倒し・そのほか）・理由（設定の言語で書く）
+- `unneeded`: 前提の無くなった `human:` の行。1 件ごとに Issue の番号・行の文（渡した `text` のまま）・理由・根拠の PR か Issue
 - `summary`: 何をしたかの 1〜3 文
 - `blocked`: 進められなかった理由。進められたら null

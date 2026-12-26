@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     judge_diff,
     open_pulls,
     operations,
+    pair_settle,
     plain_wishes,
     planned_pulls,
     priority,
@@ -444,6 +445,8 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if not entry["running"]:
             del state["repos"][main]
             happened.pop(main)
+    for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
+        happened[main] += found
     notify_people(world, state, pause)
     return state, happened
 
@@ -562,7 +565,7 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
-        materials = world.materials(main, entry, seen, wishes)
+        materials = {**world.materials(main, entry, seen, wishes), **pair_settle.to_judge(state, main)}
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
         told = judge_diff.changed(materials, entry["last"])  # 前の判断から変わった分だけを渡す（#7197）
         answer, spent, talk = world.judge(main, told.materials, prior)
@@ -619,7 +622,9 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         if judged.get("stocktake"):
             entry[STOCKTAKE_AT] = record.now()
         escalated = escalated_rows(entry)
-        judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
+        judgment["errors"] = pair_settle.settle_judged(
+            world, state, main, judged["answer"], lambda: settle_answer(world, main, entry, judged, wishes)
+        )
         events.note_escalated(state, main, escalated)
         answer = judged["answer"]
         outcomes = wish_runs.outcomes(  # 要望ごとの反映と断り（#6486・#6790・#6792）

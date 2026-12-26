@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
+from ndf.core import tracker
 from ndf.domains.backlog import model
 from ndf.domains.backlog.model import APPROVAL, APPROVED, AUTO, BACKWARD, FORWARD, SLOT_FIT, SLOT_NONE, SLOT_SPLIT, Config, Row
 
@@ -27,8 +28,12 @@ class CycleError(ValueError):
     """依存の辺が輪になっている。"""
 
     def __init__(self, numbers: list[int]) -> None:
-        super().__init__("依存が輪になっている: " + " → ".join(f"#{n}" for n in numbers))
         self.numbers = numbers
+        super().__init__(self.text())
+
+    def text(self, shown: Callable[[int], str] = tracker.issue_ref) -> str:
+        """人が読む理由の文。`shown` は Issue の番号の書き方。"""
+        return "依存が輪になっている: " + " → ".join(map(shown, self.numbers))
 
 
 @dataclass(frozen=True)

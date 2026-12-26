@@ -1,0 +1,7 @@
+{
+  "term": "使う側",
+  "context": "ndf-parallel",
+  "meaning": "対になる Issue のうち、口を作る側の口を使う方。ndf supervisor は、口を作る側の変更を含むバージョンが出るまで始めない。口が無くても今のとおり動く形で先に作れるものは待たせない",
+  "source": "docs/ndf/detail/queue.md",
+  "code": "consumer"
+}

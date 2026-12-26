@@ -38,7 +38,7 @@ from ndf import cli, contracts
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.contracts import limits, result
-from ndf.core import durable, durable_calls, issue_body, places, settings
+from ndf.core import durable, durable_calls, issue_body, places, settings, tracker
 from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
 from ndf.domains.run import record, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, TimedOut, call_ai
@@ -143,16 +143,17 @@ def run_verify(folder: Path, number: int, outside: Outside) -> dict[str, Any]:
         job = None if last is None else last.output["job"] if last.output is not None else _saved_job(folder, last.workflow_id)
         turn = turns[-1][0] + 1 if turns else 1  # 別の PC から読み戻した記録には、最後の回だけがある（`keep_last_turns`）
         got = durable.start(verify_workflow, f"{PREFIX}{number}-{turn}", number, job)
-    return _verify_result(number, got)
+    return _verify_result(number, outside.issues.ref(number), got)
 
 
-def _verify_result(number: int, got: Mapping[str, Any]) -> dict[str, Any]:
+def _verify_result(number: int, name: str, got: Mapping[str, Any]) -> dict[str, Any]:
+    """回の結果 JSON。`name` は人が読む文に書く確かめの Issue の番号。"""
     counts = Counter(str(row["result"]) for row in got["results"])
     shown = "・".join(f"{verify_results.RESULT_WORDS[k]} {v} 行" for k, v in sorted(counts.items())) or "書いた結果なし"
     said = (
-        f"確かめの Issue #{number}: {shown}"
+        f"確かめの Issue {name}: {shown}"
         if got["state"] == verify_steps.FINISHED
-        else f"確かめの Issue #{number}: 待つステップで止めた（次は {got['retry_at']}）"
+        else f"確かめの Issue {name}: 待つステップで止めた（次は {got['retry_at']}）"
     )
     metrics = {KEY: {"issue": number, "state": got["state"], "retry_at": got["retry_at"], "results": list(got["results"])}}
     return result.result(TOOL, result.OK, said, metrics=metrics)
@@ -316,7 +317,7 @@ def verify_close(number: int, written: Sequence[Mapping[str, Any]]) -> None:
     issues = _ctx["outside"].issues
     if issues.is_closed(number):
         return
-    texts = [f"{verify_results.RESULT_WORDS[r['result']]}: #{r['issue']} {r['text']}" for r in written] or ["確かめる行が無い"]
+    texts = [f"{verify_results.RESULT_WORDS[r['result']]}: {issues.ref(r['issue'])} {r['text']}" for r in written] or ["確かめる行が無い"]
     shown = "\n".join(issue_body.progress_line(issue_body.VERIFY_RESULT, text) for text in texts)
     issues.put_in_body(number, "## 進行", f"## 進行\n\n{shown}\n")
     issues.close(number, "確かめる行が全部終わった（ndf verify）")
@@ -409,7 +410,12 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=f"ndf {TOOL}", description="環境ごとにまとめたマージ後の確かめ（確かめの Issue）を流し、結果を元の Issue に書く"
     )
-    p.add_argument("issue", type=int, nargs="?", help="確かめの Issue の番号（ndf supervisor が環境ごとに起票する）")
+    p.add_argument(
+        "issue",
+        type=tracker.issue_number,
+        nargs="?",
+        help="確かめの Issue の番号（ndf supervisor が環境ごとに起票する。Redmine のチケットは #R番号・redmine#番号・R#番号 でもよい）",
+    )
     p.add_argument(
         "--usage", action="store_true", help="確かめに行く前に、このマシンの利用の記録で済んだマージ後の確認の行を 1 回拾う（#6675）"
     )

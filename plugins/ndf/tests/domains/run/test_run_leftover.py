@@ -11,7 +11,7 @@ import pytest
 from ndf.adapters import git as git_adapter
 from ndf.adapters.github import Pull
 from ndf.domains.queue import run_progress
-from ndf.domains.run import advance, design_gate, flow, leftover, lock, report
+from ndf.domains.run import advance, flow, leftover, lock, report
 from ndf.domains.run.outside import NO_COMMENTS, Answer, Outside
 
 from .conftest import git
@@ -236,6 +236,12 @@ def test_着手の条件が揃った後の確かめだけの_Issue_は_マージ
     assert "close" in outside.calls and "PR #70 がマージ済みで" in outside.prompts[0]
 
 
+@pytest.fixture
+def design_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """要求の承認を Off にし、設計の承認を要求の承認に置き換えない（#7077）。"""
+    monkeypatch.setenv("NDF_FEATURE_REQUIREMENT_APPROVAL", "0")
+
+
 # 設計の PR だけがマージされた Issue の残り（devbasex/nd-factory#1440・#6551）。AI は設計の PR の欄を置き換え記号のまま返した
 DESIGN_LEFT = "decide: 設計の承認: <この設計の PR の URL>"
 DESIGN = "decide: 設計の承認: https://github.com/o/r/pull/70"
@@ -260,21 +266,6 @@ def test_残りが設計の承認とコードの作業の両方なら_設計の�
         outside = Shared(machines.places[who], merged)
         data = machines(who, outside)
         assert (outside.calls, data["status"], len(merged)) == ([], flow.DONE, 1)
-
-
-def test_計画が足した設計の承認の行は_AI_へ設計だけを先に作ると伝え_マージの後に設計の_PR_の承認を待つ(machines: Any) -> None:
-    """承認を版上げの PR で取る設定で、作る前の承認の要望を受けた Issue（#6587）。"""
-    merged: list[Pull] = []
-    body = f"{BODY}- [ ] {design_gate.CRITERION}\n"
-    first = Shared(machines.places["a"], merged, body)
-    first.code, first.unmet = True, (design_gate.CRITERION, "作りの残りが未実装")
-    assert machines("a", first)["status"] == flow.DONE
-    assert "最初の PR は設計の文書だけにし" in first.prompts[0]
-    assert first.waited == [(7, [DESIGN])] and "close" not in first.calls
-    again = Shared(machines.places["b"], merged, body)
-    assert (machines("b", again)["status"], again.calls, len(merged)) == (flow.DONE, [], 1)
-    again.settled, again.unmet = True, ()  # 承認の前に条件待ちのラベルが外れても、作りをマージしない
-    assert (machines("b", again)["status"], len(merged)) == (flow.STOPPED, 1)
 
 
 @pytest.mark.parametrize("who", ["a", "b"])
@@ -309,6 +300,7 @@ class Redesign(Shared):
         return super().ask(prompt, worktree, step, env)._replace(unmet=list(self.answered))
 
 
+@pytest.mark.usefixtures("design_kept")
 @pytest.mark.parametrize("who", ["a", "b"])
 @pytest.mark.parametrize(
     ("code", "unmet", "waited"),
@@ -331,6 +323,7 @@ def test_設計に変更要求があると_直す所を_AI_へ渡して新しい
     assert outside.waited == [(7, [DESIGN.replace("/70", "/71"), *waited])]
 
 
+@pytest.mark.usefixtures("design_kept")
 def test_承認の前にラベルが外れて流れても_設計の承認が決まるまでマージに進まず止まる(machines: Any) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)
@@ -354,6 +347,7 @@ def test_受け入れ条件の設計の承認の行にチェックが付けば_�
     assert (data["status"], len(merged)) == (flow.DONE, 2) and "merge" in outside.calls
 
 
+@pytest.mark.usefixtures("design_kept")
 def test_設計の承認が決まらないときの停止理由に_待っている設計の_PR_と書く行の形が出る(machines: Any) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)

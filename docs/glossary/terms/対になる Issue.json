@@ -1,0 +1,7 @@
+{
+  "term": "対になる Issue",
+  "context": "ndf-parallel",
+  "meaning": "主リポジトリとサブリポジトリの Issue のうち、口を作る側と使う側の 1 つずつの組。ndf supervisor が 1 つの計画に両方の種類のリポジトリを持つときだけ作り、順番と着手をそろえて決める",
+  "source": "docs/ndf/detail/queue.md",
+  "code": "pairs"
+}

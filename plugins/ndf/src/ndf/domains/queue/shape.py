@@ -147,6 +147,12 @@ AB_STOPS = "ab_stops"
 TRACKER = "tracker"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
+# `facts` の行の、待つ相手の Issue の項目
+BLOCKED_BY = "blocked_by"
+# 計画の、主リポジトリとサブリポジトリの対になる Issue の組の項目と、組から作るリポジトリごとの項目: リポジトリの種類・口を作る側を待つので
+# 今は始めない使う側・済んだ口を作る側のうち、変更を含むバージョンがまだ出ていないもの・相手が必要かを確かめた Issue（`pairs`。#7229）
+PAIRS = "pairs"
+PAIR_SIDE, PAIR_WAITS, PAIR_RELEASES, PAIR_CHECKED = "pair_side", "pair_waits", "pair_releases", "pair_checked"
 # 対象のチケットの抽出条件（`issues.redmine.filter`）が誤っている・読めない・当たるものが無い理由（使えていれば None）。ある間は新しく始めない（#7178）
 FILTER_FAULT = "filter_fault"
 
@@ -154,10 +160,11 @@ FILTER_FAULT = "filter_fault"
 def initial() -> dict[str, Any]:
     """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
     `events` は番号つきの事象、`idle` は事象に足した流すものが無い理由（流すものがあれば None。`events`）、
+    `pairs` は主リポジトリとサブリポジトリの対になる Issue の組（`pair_scan.new_row`。#7229）、
     `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）。"""
     return {
         "cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None,
-        "events": [], "idle": None, NEWER_VERSION: None,
+        "events": [], "idle": None, NEWER_VERSION: None, PAIRS: [],
     }  # fmt: skip
 
 
@@ -206,12 +213,12 @@ def new_entry() -> dict[str, Any]:
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
-    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に書いた（#7175）。
+    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
     `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
-        RELEASE_RETRY: None, RELEASE_TOLD: None,
+        RELEASE_RETRY: None, RELEASE_TOLD: None, PAIR_SIDE: None, PAIR_WAITS: [], PAIR_RELEASES: [], PAIR_CHECKED: [],
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
