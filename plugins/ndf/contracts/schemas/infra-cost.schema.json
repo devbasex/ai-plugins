@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "infra-cost.schema.json",
+  "title": "インフラの費用の測りの結果",
+  "description": "リポジトリが設定 workflow.health.items.infra-cost.command に書いた読むだけのコマンドが標準出力に出し、健全さの見張り infra-cost が読む形（#7288）。値はこのマシンの中だけで比べ、Issue には割合・日数・件数と label だけを書く",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["days", "resources"],
+  "properties": {
+    "days": {"type": "integer", "minimum": 1, "description": "now と last が数えた期間の長さ（日）。2 つは同じ長さにする。起票した Issue が開いている間は変えない（起票したときの量と比べて測り直すため）"},
+    "resources": {
+      "type": "array",
+      "description": "見張る費用・使用量・資源。直した後も測り直せるよう、しきい値の中のものも出す",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label"],
+        "anyOf": [{"required": ["now"]}, {"required": ["unused_days"]}],
+        "dependentRequired": {"last": ["now"], "expires": ["now"]},
+        "properties": {
+          "label": {"type": "string", "minLength": 1, "description": "Issue の題と本文に書く呼び名（「検証用のデータベース」など）。資源の名前・アカウント・額を書かない。同じ呼び名のものは 1 つにまとめて数えるので、now を同じ数え方にそろえる"},
+          "name": {"type": "string", "minLength": 1, "description": "資源の名前か識別子。AI がリポジトリの中の定義を探すときに使い、Issue には伏せて書く"},
+          "now": {"type": "number", "minimum": 0, "description": "直近の期間の費用か使用量。保存なら今の量"},
+          "last": {"type": "number", "minimum": 0, "description": "前の期間の同じ値。保存なら期間の初めの量"},
+          "unused_days": {"type": "number", "minimum": 0, "description": "最後に使われてからの日数。使われていれば 0。使う側が無いなら、作ってからの日数"},
+          "expires": {"type": "boolean", "description": "保存に、古いものを消す期限があるか。偽で、前の期間より増えていれば、減らす対象にする"}
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "days": 7,
+      "resources": [
+        {"label": "検証用のデータベース", "name": "example-db", "unused_days": 40},
+        {"label": "アプリケーションのログ", "now": 130, "last": 100, "expires": false},
+        {"label": "テーブルの読み取り", "now": 900, "last": 300}
+      ]
+    }
+  ]
+}

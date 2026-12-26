@@ -20,6 +20,7 @@ from ndf.domains.queue import (
     discover_run,
     doc_patrol_run,
     events,
+    health_infra_cost,
     history,
     judge_materials,
     stocktake_pulls,
@@ -28,7 +29,7 @@ from ndf.domains.queue import (
     token_use,
     verify_run,
 )
-from ndf.domains.queue.health import Asked, Part, Reading, Split
+from ndf.domains.queue.health import Asked, Part, Reading, Split, on_one_line
 from ndf.domains.queue.token_use import Source
 from ndf.domains.run import ai_samples
 from ndf.domains.run.ai_samples import Sample
@@ -49,7 +50,7 @@ _SCHEMAS = {
         verify_run.STEP_SCHEMA,
     ),
     token_use.DOCS: (doc_patrol_run.ANSWER,),
-    history.HEALTH: (ANSWER,),
+    history.HEALTH: (ANSWER, health_infra_cost.ANSWER),
 }
 
 
@@ -100,18 +101,14 @@ def advice_prompt(main: Path, row: Mapping[str, Any]) -> str:
 
 def advice_lines(answer: Mapping[str, Any]) -> list[str]:
     """AI の回答を、Issue の本文の行にする。"""
-    script = [f"- {_line(one['what'])}: {_line(one['how'])}" for one in answer["by_script"]]
-    judged = [f"- {_line(one['what'])}（スクリプトで決められない理由: {_line(one['why'])}）" for one in answer["by_ai"]]
+    script = [f"- {on_one_line(one['what'])}: {on_one_line(one['how'])}" for one in answer["by_script"]]
+    judged = [f"- {on_one_line(one['what'])}（スクリプトで決められない理由: {on_one_line(one['why'])}）" for one in answer["by_ai"]]
     none = ["- （見つからなかった）"]
     return [
-        *("## 原因の見立て", "", _line(answer["cause"]), ""),
+        *("## 原因の見立て", "", on_one_line(answer["cause"]), ""),
         *("## スクリプトで決まる所（機械化する）", "", *(script or none), ""),
         *("## AI の判断が要る所（AI に残す）", "", *(judged or none), ""),
     ]
-
-
-def _line(text: str) -> str:
-    return " ".join(text.split())
 
 
 def _samples(main: Path, source: str) -> list[Sample]:

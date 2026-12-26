@@ -10,10 +10,10 @@
 | 見張りが起票した Issue が、上限の件数だけ開いている | 起票せず、次の間隔で見直す |
 | 起票した Issue が閉じた | 次の間隔（定義に `settle_days` があれば、その日数の後）で測り直し、良くなったかを、閉じた Issue にコメントで残す |
 | 比べる値がまだ無い（値が None） | 理由と内訳だけを残し、起票も測り直しもしない |
-| 閉じても良くならなかった | 値がさらに悪くなるまで起票し直さない（人が行わないと決めて閉じた Issue を、繰り返し起票しない） |
+| 閉じても良くならなかった | 値がさらに悪くなるまで起票し直さない（人が行わないと決めて閉じた Issue を、繰り返し起票しない）。時間がたつだけで値が増える行（`Part.ages`）は、しきい値の中に戻るまで起票し直さない |
 
-測るのに AI は呼ばない。定義の `advice` が真の見るもの（`token-use`。#7275）だけは、起票すると決めた後に、減らし方を AI に 1 回聞く子プロセス
-（`health_advice`）を起動し、終わった次の周で回答を載せて起票する。1 回の測りで聞くのは、値のいちばん大きい 1 件だけである。聞けなければ起票せず、
+測るのに AI は呼ばない。定義の `advice` が真の見るもの（`token-use`（#7275）・`infra-cost`（#7288））だけは、起票すると決めた後に、減らし方を AI に 1 回聞く子プロセス
+（`health_advice`）を起動し、終わった次の周で回答を載せて起票する。1 回の測りで聞くのは、しきい値に対して値のいちばん大きい 1 件だけである。聞けなければ起票せず、
 次の間隔の測りで聞き直す。
 
 定義の `cost` が真の見るものは、起票とコメントの文から額・アカウント・資源の識別子を伏せ（`cost_text`）、起票した Issue を本筋の開発の Issue より
@@ -51,17 +51,33 @@ NO_TARGET = "目標の設定が無い"
 # 測りの失敗の理由・行ごとの記録・見るものごとの最後に測った時刻・見るものごとの `--status` に出す表
 EMPTY: Mapping[str, Any] = {"run": None, "at": None, "said": None, "error": None, "items": {}, LOOKED: {}, TABLES: {}}
 ASK = "ask"
-# 見るもの 1 つの記録: 測った値の並び・起票した Issue と、そのときの値・閉じたのを見つけた時刻・閉じても良くならなかったときの値
-FRESH: Mapping[str, Any] = {"log": [], "issue": None, "before": None, "closed": None, "unhelped": None}
+# 見るもの 1 つの記録: 測った値の並び・起票した Issue と、そのときの値と、値が増え方なら比べた元の量・閉じたのを見つけた時刻・閉じても良くならなかったときの値
+FRESH: Mapping[str, Any] = {"log": [], "issue": None, "before": None, "base": None, "closed": None, "unhelped": None}
 
 
 def _with_unit(value: Optional[float], unit: str) -> str:
     return "—" if value is None else f"{value:,.1f} {unit}".rstrip()
 
 
+def _split_value(row: Mapping[str, Any], name: str) -> Any:
+    """分けて測った行だけが持つ値。分けない行と、前のバージョンが計画に残した行は持たないので None。"""
+    return row[name] if name in row else None
+
+
+def _unit(item: Item, row: Mapping[str, Any]) -> str:
+    """行の値に添える表記。行が持たなければ、見るもののもの。"""
+    own = _split_value(row, "unit")
+    return item.unit if own is None else str(own)
+
+
+def _excess(row: Mapping[str, Any]) -> float:
+    """値がしきい値の何倍か（表記の違う行の大きさを比べる）。しきい値が 0 か無ければ、値のまま。"""
+    return float(row["value"]) / (row["bounds"][1] or 1)
+
+
 def _number_line(item: Item, row: Mapping[str, Any], last: Optional[float]) -> str:
     """測った値を、前の値・目標・しきい値と並べた 1 文。"""
-    now, before, target, threshold = (_with_unit(value, item.unit) for value in (row["value"], last, *row["bounds"]))
+    now, before, target, threshold = (_with_unit(value, _unit(item, row)) for value in (row["value"], last, *row["bounds"]))
     return f"{now}（前の値 {before}・目標 {target}・しきい値 {threshold}）"
 
 
@@ -75,7 +91,7 @@ def _part_lines(parts: Mapping[str, float], last: Optional[Mapping[str, Any]]) -
 
 def _evidence(item: Item, row: Mapping[str, Any]) -> str:
     fixed = row["fixed"]
-    tried = [] if fixed is None else [f"自分で直した結果（直す前の値は {_with_unit(fixed['before'], item.unit)}）: {fixed['said']}"]
+    tried = [] if fixed is None else [f"自分で直した結果（直す前の値は {_with_unit(fixed['before'], _unit(item, row))}）: {fixed['said']}"]
     return "\n".join(f"- {line}" for line in [*row["evidence"], *tried])
 
 
@@ -86,7 +102,7 @@ def _issue_title(item: Item, row: Mapping[str, Any]) -> str:
 
 def _health_issue(item: Item, row: Mapping[str, Any], last: Optional[float], advice: Sequence[str]) -> str:
     """起票する Issue の本文。`advice` は AI が回答した減らし方の行。"""
-    now, before, target, threshold = (_with_unit(value, item.unit) for value in (row["value"], last, *row["bounds"]))
+    now, before, target, threshold = (_with_unit(value, _unit(item, row)) for value in (row["value"], last, *row["bounds"]))
     return contracts.load_text(BODY).format(
         id=item.id,
         what=item.what,
@@ -101,8 +117,9 @@ def _health_issue(item: Item, row: Mapping[str, Any], last: Optional[float], adv
 
 def _after_fix(item: Item, row: Mapping[str, Any], before: float) -> tuple[bool, str]:
     """直しが入った後の値 `row` が、起票したときの値 `before` から良くなったかと、その文。"""
-    target = row["bounds"][0]
-    better = (not row["over"] and target is not None) or row["value"] < before * (1 - limits.value(POLICY, "ratio"))
+    target, unit = row["bounds"][0], _unit(item, row)
+    reduced = not _split_value(row, "until_within") and row["value"] < before * (1 - limits.value(POLICY, "ratio"))
+    better = (not row["over"] and target is not None) or reduced
     if target is None:
         state = NO_TARGET
     else:
@@ -110,7 +127,7 @@ def _after_fix(item: Item, row: Mapping[str, Any], before: float) -> tuple[bool,
     moved = "良くなった" if better else "良くなっていない"
     return (
         better,
-        f"直しが入った後の測り直し: {moved}。{state}。起票したときは {_with_unit(before, item.unit)}、今は {_with_unit(row['value'], item.unit)}",
+        f"直しが入った後の測り直し: {moved}。{state}。起票したときは {_with_unit(before, unit)}、今は {_with_unit(row['value'], unit)}",
     )
 
 
@@ -140,7 +157,7 @@ class _Settling:
             said.append(self._remeasured(item, row, kept))
             if kept["closed"] is not None:
                 return "。".join(said), None
-        number = kept["issue"] or next((n for n, title in self.opened.items() if title == _issue_title(item, row)), None)
+        number = kept["issue"] or next((n for n, title in self.opened.items() if title == self._title(item, row)), None)
         if number is not None:
             said.append(self._add_numbers(item, row, kept, last, number))
             return "。".join(said), None
@@ -166,19 +183,23 @@ class _Settling:
         if elapsed.looked_lately({"at": kept["closed"]}, timedelta(days=item.settle_days).total_seconds()):
             return f"Issue {self.name(number)} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
         better, said = _after_fix(item, row, kept["before"])
-        self._comment(item, number, f"{said}\n\n{_evidence(item, row)}")
-        kept.update(issue=None, before=None, closed=None, unhelped=None if better else row["value"])
+        self._comment(item, row, number, f"{said}\n\n{_evidence(item, row)}")
+        unhelped = None if better else max(kept["before"], row["value"])  # 測り直しの時だけ低い値を、悪くなったかの元にしない
+        kept.update(issue=None, before=None, base=None, closed=None, unhelped=unhelped)
         return f"{self.name(number)} の{said}"
 
     def _add_numbers(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[Mapping[str, Any]], number: int) -> str:
         """開いている Issue に値を足す。しきい値の中の値は、中に戻ったときに 1 回だけ足す。"""
         if kept["issue"] is None:  # ほかのマシンが作ったか、起票の直後に落ちた
-            kept.update(issue=number, before=row["value"])
+            if _split_value(row, "base") is not None and not row["over"]:  # 増えた後の量と比べた値では、直ったかを言えない
+                return f"Issue {self.name(number)} が開いている"
+            kept.update(issue=number, before=row["value"], base=_split_value(row, "base"))
         kept["closed"] = None  # 開き直した Issue は、もう一度閉じてから測り直す
         if row["over"] or (last is not None and last["over"]):
             state = "しきい値を超えている" if row["over"] else NO_TARGET if row["bounds"][0] is None else "しきい値の中に戻った"
             self._comment(
                 item,
+                row,
                 number,
                 f"健全さの見張りの値: {_number_line(item, row, last and last['value'])}。{state}\n\n{_evidence(item, row)}",
             )
@@ -187,6 +208,8 @@ class _Settling:
     def _reason_not_filed(self, row: Mapping[str, Any], kept: Mapping[str, Any]) -> Optional[str]:
         """しきい値を超えていても起票しない理由。起票するなら None。"""
         unhelped = kept["unhelped"]
+        if unhelped is not None and _split_value(row, "ages"):
+            return "前の Issue で良くならなかったので、しきい値の中に戻るまで起票しない"
         if unhelped is not None and row["value"] <= unhelped * (1 + limits.value(POLICY, "ratio")):
             return "前の Issue で良くならなかったので、さらに悪くなるまで起票しない"
         if len(self.opened) >= self.most:
@@ -194,19 +217,24 @@ class _Settling:
         return None
 
     def _file(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[float]) -> int:
-        title, body = _issue_title(item, row), self._shown(item, _health_issue(item, row, last, () if self.advice is None else self.advice))
+        body = self._shown(item, row, _health_issue(item, row, last, () if self.advice is None else self.advice))
+        title = self._title(item, row)
         labels = [operation.LABEL] if item.operation and operation.HANDS_OVER else []
         number = self.world.file_new(self.main, title, body, labels)
         self.opened[number] = title
-        kept.update(issue=number, before=row["value"], unhelped=None)
+        kept.update(issue=number, before=row["value"], base=_split_value(row, "base"), unhelped=None)
         return number
 
-    def _comment(self, item: Item, number: int, text: str) -> None:
-        self.world.comment(self.main, number, self._shown(item, text))
+    def _title(self, item: Item, row: Mapping[str, Any]) -> str:
+        return self._shown(item, row, _issue_title(item, row))
 
-    def _shown(self, item: Item, text: str) -> str:
+    def _comment(self, item: Item, row: Mapping[str, Any], number: int, text: str) -> None:
+        self.world.comment(self.main, number, self._shown(item, row, text))
+
+    def _shown(self, item: Item, row: Mapping[str, Any], text: str) -> str:
         """Issue に書く文。費用を減らす見るものなら、額・アカウント・資源の識別子を伏せる。"""
-        return cost_text.without_identifiers(text, self.world.private_names()) if item.cost else text
+        resources = row["names"] if "names" in row else ()
+        return cost_text.without_identifiers(text, self.world.private_names(), resources) if item.cost else text
 
 
 def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: dict[str, Any]) -> tuple[list[str], list[int], list[Any]]:
@@ -233,7 +261,7 @@ def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: di
 
 
 def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any]) -> list[str]:
-    """終わった測りの結果を計画と Issue へ反映し、判断へ渡す出来事を返す。減らし方を AI に聞くものがあれば、値のいちばん大きい 1 件を聞き始める。"""
+    """終わった測りの結果を計画と Issue へ反映し、判断へ渡す出来事を返す。減らし方を AI に聞くものがあれば、しきい値に対して値のいちばん大きい 1 件を聞き始める。"""
     got, items, filed, asks = world.health_result(main), dict(kept["items"]), list[int](), list[Any]()
     said, error, run = "", got["error"], None
     if error is None:
@@ -243,7 +271,7 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
         except Exception as exc:  # noqa: BLE001 外部コマンド: 開いている Issue を読めなくても、計画は止めずに測り直す
             error = f"見張りの Issue を読めない: {type(exc).__name__}: {exc}"
     if asks:
-        ask = max(asks, key=lambda one: float(one["row"]["value"]))
+        ask = max(asks, key=lambda one: _excess(one["row"]))
         try:
             world.health_advise(main, ask["row"])
             run = {"at": record.now(), ASK: ask}
