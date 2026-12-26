@@ -13,7 +13,7 @@
 閉じたことで、コードの差分とマージの数を見ない。増えの測りの契機と重なれば、全体の測りを先に流す。
 
 終わった回が起票か追記した Issue は、課題発見が起票した Issue と同じく流してよい範囲へ入れ（`filed`）、差分の棚卸しに順位を付けさせ、判断へ出来事として渡す。
-判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。
+判断がその Issue を待機に入れ、待機では先頭の組で流す（`debt_first`。#7254）。
 """
 
 from __future__ import annotations
@@ -112,7 +112,7 @@ def _settle_ended(world: World, state: dict[str, Any], main: str, entry: dict[st
     if not got["filed"]:
         return []
     return [
-        f"負債の{'全体' if audited else '巡回'}の測りが上限を超え、{'・'.join(got['filed'])} に載せた（ほかの Issue と同じく、待機へ入れるかを決める）"
+        f"負債の{'全体' if audited else '巡回'}の測りが上限を超え、{'・'.join(got['filed'])} に載せた（待機に入れる。並びは ndf supervisor が先頭の組にする）"
     ]
 
 

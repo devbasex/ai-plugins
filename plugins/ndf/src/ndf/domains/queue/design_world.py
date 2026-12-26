@@ -39,7 +39,7 @@ class DesignOps:
 
     def withdraw_approvals(self: Any, main: str, number: int, gone: design_move.Approvals) -> None:
         """Issue の、先に作るかの判定で必要でなくなった作る前の承認を取り下げる（#7278）。"""
-        design_move.withdraw(self._issues(main), number, gone)
+        design_move.withdraw_approvals(self._issues(main), number, gone)
 
     def keep_approved_design(self: Any, main: str, question: Mapping[str, Any]) -> None:
         """設計を先に作った Issue の設計を承認する回答なら、承認した中身（PR・コミット・ファイル）を本文に残す（#7278）。

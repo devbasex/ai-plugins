@@ -32,6 +32,7 @@ from ndf.domains.queue.shape import (
     PAIRS,
     UNBLOCK,
     WAITS,
+    debt_issues,
     fix_of,
     locked_issues,
     named_in_plan,
@@ -308,14 +309,14 @@ def _spot(order: Sequence[tuple[str, int]], at: int, used: Place) -> Optional[in
 
 def wanted_first(state: Mapping[str, Any], order: Iterable[tuple[str, int]]) -> list[tuple[str, int]]:
     """これから起動する Issue の並び（リポジトリの優先の順）で、ほかのリポジトリの使う側が待つ口を作る側を、使う側の位置まで前へ出した並び。
-    口を作る側のリポジトリで急ぎの Issue などが前にあれば、追い越さないので動かさない。"""
+    口を作る側のリポジトリで急ぎの Issue・リファクタリングの Issue などが前にあれば、追い越さないので動かさない。"""
     out = list(order)
     for at, made, used in _wanted_providers(state):
         item = (made.main, made.number)
         if item not in out:
             continue
         now, entry = out.index(item), made.entry
-        first = {*urgent_issues(entry), fix_of(entry)} | (_ordered(entry) if made.number in _ordered(entry) else set())
+        first = {*urgent_issues(entry), *debt_issues(entry), fix_of(entry)} | (_ordered(entry) if made.number in _ordered(entry) else set())
         spot = _spot(out[:now], at, used)
         if spot is not None and not any(m == made.main and n in first for m, n in out[:now]):
             out.insert(spot, out.pop(now))

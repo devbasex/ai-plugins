@@ -82,7 +82,7 @@ def unneeded(body: str, first: Optional[bool], initial: bool) -> Approvals:
     return Approvals(asked and (first is True or spared), initial and first is False and is_waiting(body))
 
 
-def withdraw(issues: start_conditions.Sections, number: int, gone: Approvals) -> None:
+def withdraw_approvals(issues: start_conditions.Sections, number: int, gone: Approvals) -> None:
     """Issue `number` の必要でなくなった承認 `gone` の行に、必要でなくなったと書いてチェックを付ける。
 
     設計の承認から移し替えた要求の承認なら、先に作らないと判定したときを除き、承認の済んでいない設計を先に設計の承認へ戻す。

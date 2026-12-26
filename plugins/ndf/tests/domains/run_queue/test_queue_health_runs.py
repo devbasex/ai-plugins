@@ -168,7 +168,16 @@ def test_しきい値は見るものごとに設定で決められる(name: str)
 
 
 def _measured(name: str, value: float, parts: dict[str, float]) -> dict[str, Any]:
-    base = {"id": name, "bounds": [1, 5], "evidence": ["根拠の行"], "broken": None, "fixed": None, "error": None}
+    base = {
+        "id": name,
+        "item": name,
+        "label": None,
+        "bounds": [1, 5],
+        "evidence": ["根拠の行"],
+        "broken": None,
+        "fixed": None,
+        "error": None,
+    }
     return {**base, "value": value, "over": value > 5, "parts": parts}
 
 

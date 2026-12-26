@@ -25,6 +25,8 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import (
     design_ahead,
+    design_docs,
+    design_rows,
     destination,
     doc_checks,
     doc_review,
@@ -48,8 +50,6 @@ NO_RISK = "未検証の危険: 残したレビューの指摘・満たしてい�
 NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
 # 効かない指定のことを書く Issue の本文の見出し。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
 UNHEEDED_HEADING = "## ndf run からの知らせ（承認の指定）"
-# 聞き直すときに見せる、承認した差分から変わった所の行数の上限
-SHOWN_LINES = 80
 
 
 def into(branch: str) -> str:
@@ -125,7 +125,7 @@ def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str], asked
         out["into"] = f"{job.data['base']} へマージする"
     risks = [r for r in out["risks"] if r != NO_RISK]
     asked = {"asked_by": asked_by} if asked_by else {}
-    return Waiting({**out, **asked, **material.merge_items(job, head, risks)})
+    return Waiting({**out, **asked, **material.merge_items(job, head, risks), **design_rows.merge_rows(job, head)})
 
 
 class Unrecorded(NamedTuple):
@@ -483,8 +483,7 @@ def _changed_since(job: Job, approved: str, head: str) -> Optional[str]:
     if before == after:
         return None
     moved = list(difflib.unified_diff(before, after, "承認した差分", "今の差分", n=0, lineterm=""))
-    cut = f"\n…（ほか {len(moved) - SHOWN_LINES} 行）" if len(moved) > SHOWN_LINES else ""
-    return "。承認した差分から変わった所:\n" + "\n".join(moved[:SHOWN_LINES]) + cut
+    return "。承認した差分から変わった所:\n" + design_docs.shown_lines(moved)
 
 
 def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str, since: Optional[str] = None) -> Waiting:

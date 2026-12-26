@@ -22,7 +22,7 @@ import sys
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import events, history, periodic_file
+from ndf.domains.queue import elapsed, events, history, periodic_file
 from ndf.domains.queue.doc_patrol_run import KEY, Setting
 from ndf.domains.run import record
 
@@ -76,7 +76,7 @@ def _changed_trigger(world: World, main: str, setting: Setting, past: dict[str, 
 
 
 def _within(at: Optional[str], seconds: float) -> bool:
-    return periodic_file.looked_lately({"at": at}, seconds)
+    return elapsed.looked_lately({"at": at}, seconds)
 
 
 def _issue_running(entry: dict[str, Any], last: Optional[dict[str, Any]]) -> bool:

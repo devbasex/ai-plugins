@@ -51,6 +51,7 @@ from ndf.domains.queue import (
     answers,
     ci_time,
     concurrency,
+    debt_first,
     debt_patrol,
     discover,
     doc_patrol,
@@ -68,6 +69,7 @@ from ndf.domains.queue import (
     planned_pulls,
     priority,
     queue_order,
+    referee,
     release_answer,
     stocktake,
     stocktake_pulls,
@@ -114,6 +116,7 @@ from ndf.domains.queue.shape import (
     SLOT_WANTED,
     START,
     STOCKTAKE_AT,
+    STOPPING_BUGS,
     STOCKTAKE_RUN,
     TALK_CALLS,
     THEME_MIX,
@@ -481,7 +484,7 @@ def _arrange_queues(state: Mapping[str, Any]) -> None:
     """どのリポジトリのキューも、Issue のテーマごとに続けて並べる（`theme_order`。#7241）。"""
     ranks, now = pairs.front_ranks(state), datetime.now(timezone.utc)
     for main, entry in state["repos"].items():
-        theme_order.arrange_themes(entry, now, ranks[main])
+        theme_order.arrange_themes(entry, now, ranks[main], watch_health.behind_issues(entry))
 
 
 def _wishes_ready(wishes: Sequence[Mapping[str, Any]], at: datetime) -> bool:
@@ -611,7 +614,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
         history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, error=error, usage=used.fields()))
         return {"error": error, **Spend().fields()}
-    history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, usage=spent.fields()))
+    kind = history.REFEREE if referee.settles(answer) else history.JUDGE
+    history.write(_ctx["folder"], main, row._replace(kind=kind, seconds=time.monotonic() - clock, usage=spent.fields()))
     out = {"answer": answer, **spent.fields(), "began": began, judge_diff.SHOWN: told.shown, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
@@ -619,6 +623,16 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     keys = (VERIFYING, "rules", "repo", "foreign", "stocktake", themes.UNKNOWN, theme_files.UNKNOWN)
     out.update({key: copy.deepcopy(materials[key]) for key in keys if key in materials})
     return out
+
+
+def _keep_order_facts(main: str, entry: dict[str, Any], answer: Mapping[str, Any], at: str) -> None:
+    """回答のうち、並べ方に使う値を計画に残す: プロジェクトの指針の優先順位（#7241）と、動作を止めている不具合。
+    動作を止めている不具合としてリファクタリングより前に置く Issue を計画に残し、理由を後から読めるよう履歴にも書く（#7254）。"""
+    if POLICY_ORDER in answer:  # 前のバージョンの判断の回答は持たない
+        entry[POLICY_ORDER] = answer[POLICY_ORDER]
+    if STOPPING_BUGS in answer:  # 前のバージョンの判断の回答は持たない
+        for row in debt_first.keep_stopping(entry, answer[STOPPING_BUGS], at):
+            history.write(_ctx["folder"], main, history.Row(history.STOPPING_BUG, history.END, f"#{row['issue']}", reason=row["why"]))
 
 
 @durable.step
@@ -660,14 +674,13 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
             entry[STOCKTAKE_AT] = record.now()
         if themes.UNKNOWN in judged:
             themes.keep_told(entry, judged[themes.UNKNOWN], judged["answer"]["themes"])
-        if POLICY_ORDER in judged["answer"]:  # 前のバージョンの判断の回答は持たない
-            entry[POLICY_ORDER] = judged["answer"][POLICY_ORDER]
         if theme_files.UNKNOWN in judged:
             theme_files.keep_clashes(entry, judged[theme_files.UNKNOWN], judged["answer"]["theme_clashes"])
         escalated = escalated_rows(entry)
         judgment["errors"] = pair_settle.settle_judged(
             world, state, main, judged["answer"], lambda: settle_answer(world, main, entry, judged, wishes)
         )
+        _keep_order_facts(main, entry, judged["answer"], judgment["at"])
         _arrange_queues(state)
         events.note_escalated(state, main, escalated)
         answer = judged["answer"]

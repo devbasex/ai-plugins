@@ -97,6 +97,7 @@ from ndf.domains.queue import (
     debt_run,
     doc_patrol_run,
     health,
+    health_advice,
     history,
     history_report,
     instructions,
@@ -160,7 +161,11 @@ def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
         metavar="コミット",
         help="--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）",
     )
-    p.add_argument("--reason", metavar="理由", help="--reject の理由")
+    p.add_argument(
+        "--reason",
+        metavar="理由",
+        help="--reject の理由。release で一部の Issue だけ直すなら「#<番号>: <直す所>」を 1 件ずつ改行で並べる（直しの Issue を起票し、閉じるまで出さない）",
+    )
 
 
 def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:
@@ -239,8 +244,8 @@ def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
 
 
 def _add_child_options(one: Any) -> None:
-    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と文書の巡回（`doc_patrol_run`。#7224）のオプション。人は打たない。"""
-    for child in (stocktake_run.OPTION, debt_run.OPTION, health.OPTION, doc_patrol_run.OPTION):
+    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と減らし方を AI に聞く 1 回（`health_advice`。#7275）と文書の巡回（`doc_patrol_run`。#7224）のオプション。人は打たない。"""
+    for child in (stocktake_run.OPTION, debt_run.OPTION, health.OPTION, health_advice.OPTION, doc_patrol_run.OPTION):
         one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
 
 
@@ -754,7 +759,7 @@ def _dispatch(argv: list[str]) -> int:
     with_entry = next((run for on, run in planned if on), None)
     if with_entry is not None:
         return result.emit(with_entry(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
-    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main))
+    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main), (args.health_advice, health_advice.main))
     child = next((run for on, run in children if on), None)
     if child is not None:
         return result.emit(child(main_dir))

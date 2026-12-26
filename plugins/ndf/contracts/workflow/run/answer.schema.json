@@ -17,6 +17,43 @@
       "description": "コードを書く工程だけが書く: この PR の変更の種類。fix は不具合の修正、feature は機能の追加か変更、docs は文書だけ、refactoring は振る舞いを変えない構造の変更、other はほか。ほかの工程では null"
     },
     "operation_changed": {"type": ["boolean", "null"], "description": "コードを書く工程だけが書く: 画面・画面の構成・人の操作する手順（人が打つコマンドを含む）のどれかを変えたか。ほかの工程では null"},
+    "design_docs": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["chapters", "no_chapters", "screen_changed", "mocks"],
+      "description": "文書の工程だけが、指示に「設計書の章と画面モック」の章があるときに書く: 実装に合わせて整えた設計書の章と画面モック。ほかでは null",
+      "properties": {
+        "chapters": {
+          "type": "array",
+          "description": "直した設計書の章。無ければ空",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "chapter", "change"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からのパス"},
+              "chapter": {"type": "string", "minLength": 1, "description": "直した章の見出し"},
+              "change": {"type": "string", "minLength": 1, "description": "何がどう変わったかの 1 文"}
+            }
+          }
+        },
+        "no_chapters": {"type": ["string", "null"], "description": "chapters が空のとき、直さなかった理由の 1 文。空でなければ null"},
+        "screen_changed": {"type": "boolean", "description": "画面の見た目・配置・操作の流れのどれかが変わるか"},
+        "mocks": {
+          "type": "array",
+          "description": "画面モックか、作った画面のスクリーンショット。画面が変わらなければ空",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "screen"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からのパス"},
+              "screen": {"type": "string", "minLength": 1, "description": "どの画面の、どの状態か"}
+            }
+          }
+        }
+      }
+    },
     "guides": {
       "type": ["object", "null"],
       "additionalProperties": false,

@@ -19,13 +19,14 @@ blocked by に足してキューから外す（計画の `blocked` に入り、�
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue import (
     concurrency,
+    debt_first,
     discover,
     holds,
     open_pulls,
@@ -275,7 +276,7 @@ def _queued_starts(
     for main, number, kind in [*ordered, *later]:  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
         if free <= 0 and (main, number) not in fixes:  # デフォルトブランチを直す Issue は空きを待たない
             continue
-        if theme_files.clash_holders(ready[main], number, begun[main]):  # この周に始める Issue とも、同じファイルを変えさせない（#7242）
+        if file_holders(ready[main], number, begun[main]):  # この周に始める Issue とも、同じファイルを変えさせない（#7242）
             continue
         out.append((main, number, kind))
         begun[main].append(number)
@@ -293,7 +294,7 @@ def _urgent_starts(
     """人が急ぎと指定した Issue のうち、マージ待ちの上限で `queued` に入らなかったものを、`free` 本の空きスロットで起動する（#6820）。"""
     begun = {main: [n for m, n, _kind in queued if m == main] for main in ready}
     rest = {
-        main: {**entry, "queue": [n for n in entry["queue"] if n in urgent_issues(entry) and n not in begun[main]]}
+        main: {**entry, "queue": [n for n in ready_queue(entry) if n in urgent_issues(entry) and n not in begun[main]]}
         for main, entry in ready.items()
     }
     return _queued_starts(state, rest, free, {main: [*taken[main], *begun[main]] for main in ready}) if free > 0 else []
@@ -344,7 +345,10 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: l
         started, free, queue = [fix], free - 1, queue[1:]
     queue = [n for n in queue if n not in skip]
     mine, others = foreign_split(entry, own)
-    ordered = [n for n in queue if n in mine] + [n for n in queue if n not in mine | others]
+    ends = [i for i, n in enumerate(queue) if n in debt_first.leading(entry)]
+    lead = queue[: ends[-1] + 1] if ends else []  # 今始められるリファクタリングの Issue までは、起票元で追い越させない（#7254）
+    ordered = [n for n in queue if n in lead] + [n for n in queue if n in mine and n not in lead]
+    ordered = [n for n in ordered if n not in others] + [n for n in queue if n not in {*lead, *mine, *others}]
     picked: list[int] = []
     for number in ordered:
         if len(picked) >= free:
@@ -361,18 +365,26 @@ def _held_back(entry: Mapping[str, Any]) -> set[int]:
 
 def _unstartable(entry: Mapping[str, Any]) -> set[int]:
     """キューのうち今は始めない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
-    人の要望で待たせている（#6814）・対になる Issue の口を作る側を待つ（#7229）・
+    人の要望で待たせている（#6814）・対になる Issue の口を作る側を待つ（#7229）・同じファイルを触る先の Issue を待つリファクタリングの Issue の後に回る（#7254）・
     同じファイルを変えそうな同じテーマの先の Issue を待つ（急ぎの Issue も待つ。#7242）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
-    queue = entry["queue"]
+    return _barred(entry) | {n for n in entry["queue"] if file_holders(entry, n)}
+
+
+def file_holders(entry: Mapping[str, Any], number: int, starting: Collection[int] = ()) -> list[int]:
+    """Issue `number` を今は始めない、同じファイルを変えそうな相手（`theme_files.clash_holders`）か、先に流すリファクタリングの Issue（`debt_first.behind`）。"""
+    return theme_files.clash_holders(entry, number, starting) or debt_first.behind(entry, number, starting, lambda: _barred(entry))
+
+
+def _barred(entry: Mapping[str, Any]) -> set[int]:
+    """キューのうち、同じファイルを変えそうなことのほかの理由で、今は始めない Issue。"""
     return (
         locked_issues(entry)
         | set(entry["blocked"])
-        | outside_scope(entry, queue)
+        | outside_scope(entry, entry["queue"])
         | waiting_issues(entry)
         | holds.holding(entry)
         | pairs.held_consumers(entry)
-        | theme_files.held_by_files(entry)
         | verify_cycle.verify_held(entry)
     )
 

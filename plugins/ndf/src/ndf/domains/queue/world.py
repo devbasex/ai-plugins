@@ -48,7 +48,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
-    account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -56,7 +56,7 @@ from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of
 from ndf.domains.queue.shape import (
-    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, ORDER, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
+    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, ORDER, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
     RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS, verify_filed,
 )  # fmt: skip
 from ndf.domains.release import ndf_settings
@@ -116,6 +116,8 @@ PLAN_KEYS = (
     ESCALATED,
     STOCKTAKE_PENDING,
     FACTS,
+    DEBTS,
+    STOPPING_BUGS,
 )
 
 
@@ -605,10 +607,10 @@ class World(
             "downstream": pairs.with_releases(_read_or_error(lambda: self.downstream(main)), entry),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
-            # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。`queue_order.mix`。#6624）
+            # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。先頭の組の後ろで測る。`queue_order.mix`。#6624・#7254）
             "queue_mix": {
                 "verify_issues": sorted(verify_filed(entry)),
-                **queue_order.mix(entry["queue"] if "queue" in entry else [], verify_filed(entry)),
+                **queue_order.mix(debt_first.split_queue(entry)[1] if "queue" in entry else [], verify_filed(entry)),
             },
             # 残る `check:` の行を確かめる予定: 入っている確かめの Issue か、次に集め直す時刻（#7188）
             "check_waits": verify_plan.check_waits(entry),

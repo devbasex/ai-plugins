@@ -49,6 +49,7 @@ from ndf.domains.queue import (
     arrival,
     authors,
     concurrency,
+    debt_first,
     decisions,
     discover,
     doc_patrol,
@@ -61,6 +62,7 @@ from ndf.domains.queue import (
     plan,
     priority,
     referee,
+    release_fixes,
     release_run,
     run_progress,
     scope,
@@ -69,6 +71,7 @@ from ndf.domains.queue import (
     starts,
     stocktake,
     theme_files,
+    token_use,
     upgrade_issue,
     verifications,
     verify_cycle,
@@ -103,6 +106,7 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     REPEATED,
     RUNNING,
+    DEBTS,
     THEMES,
     UNBLOCK,
     VERIFYING,
@@ -118,6 +122,7 @@ from ndf.domains.queue.shape import (
     new_entry,
     open_asks,
     outside_scope,
+    release_changes,
     repeated_issues,
     run_slot,
     shown_issues,
@@ -167,7 +172,9 @@ ASSIGNEE_NOTE = "assignee_note"
 
 
 def stop_text(entry: Mapping[str, Any], stop: Mapping[str, Any]) -> str:
-    """計画の項目 `entry` に人の「まだ出さない」（`stop`）を残していることと、その解き方（#6110）。"""
+    """計画の項目 `entry` に人の「まだ出さない」（`stop`）を残していることと、その解き方（#6110）。変更要求の直しを待つなら、待っている Issue（#7280）。"""
+    if release_changes(entry):
+        return release_fixes.fixes_text(entry)
     until = f"か、{issue_name(entry, stop['until'])} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
     return (
         "人が「まだ出さない」と回答したので、バージョンを出すかをもう一度問わず、出さない。"
@@ -246,7 +253,7 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], o
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
-    if clashing := theme_files.clash_holders(entry, number):  # 同じファイルを変えそうな、同じテーマの先の Issue（#7242）
+    if clashing := starts.file_holders(entry, number):  # 同じファイルを変えそうな先の Issue（#7242・#7254）
         waits.append({"kind": theme_files.SAME_FILES, "issues": [{"repo": entry["name"], "number": n} for n in clashing]})
     if (busy := verify_cycle.busy_environment(entry, number)) is not None:
         waits.append({"kind": ENVIRONMENT, "environment": busy})
@@ -266,7 +273,10 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
     pulls = open_pulls.planned(entry)  # 計画で流す PR は、流すと決めた理由を出す（#7119）
-    rows += [("queued", n, pulls.get(n)) for n in entry["queue"]]
+    whys = {n: f"動作を止めている不具合なので、リファクタリングより前に流す: {why}" for n, why in debt_first.stopping_whys(entry).items()}
+    whys.update({row["issue"]: row["text"] for row in debt_first.debt_states(entry)})  # 起票からの日数（#7254）
+    whys.update(pulls)
+    rows += [("queued", n, whys.get(n)) for n in entry["queue"]]
     rows += _blocked_rows(entry)
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
@@ -620,6 +630,14 @@ def _doc_patrol(last: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
     return None if last is None else {k: last[k] for k in ("at", "trigger", "read", *Spend().fields(), "summary")}
 
 
+def _token_use(kept: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
+    """AI を使った先ごとの、直近の期間と前の期間のトークンの量・割合・回数の表（#7275）。まだ測っていなければ None。"""
+    tables = kept[health.TABLES] if kept is not None and health.TABLES in kept else {}
+    if token_use.ITEM not in tables or kept is None:
+        return None
+    return {"at": kept[health.LOOKED][token_use.ITEM], "days": token_use.period().days, "rows": tables[token_use.ITEM]}
+
+
 def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
@@ -631,12 +649,14 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "queue": entry["queue"],
         "running": entry["running"],
         THEMES: entry[THEMES],  # 残りのあるテーマごとの済み・残り・最後に進んだ日・人の指示（#7231）
+        DEBTS: debt_first.debt_states(entry),  # リファクタリングの Issue ごとの、起票から始まるまでの日数（#7254）
         "leaving": entry["leaving"],
         "blocked_total": len(_blocked_only(entry)),
         FACTS_AT: entry[FACTS_AT],
         "next_release": release_outlook(state, main),
         open_pulls.KEY: entry[open_pulls.KEY],  # 数えた開いている PR と上限（#6979）
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
+        token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
     }
 
@@ -672,6 +692,16 @@ def _outside_said(metrics: Mapping[str, Any]) -> list[str]:
 def _assignee_said(metrics: Mapping[str, Any]) -> list[str]:
     """担当者の絞りについてリポジトリごとに知らせること（`_assignee_note`）。"""
     return [f"。{row['repo']} は{row[ASSIGNEE_NOTE]}" for row in metrics["repos"] if row[ASSIGNEE_NOTE]]
+
+
+def _debts_said(metrics: Mapping[str, Any]) -> list[str]:
+    """計画が起票したリファクタリングの Issue ごとの、起票から始まるまでの日数（#7254）。"""
+    listed = [
+        f"{row['repo']} の {tracker.shown_ref(row['repo'], debt['issue'])} は{debt['text']}"
+        for row in metrics["repos"]
+        for debt in row[DEBTS]
+    ]
+    return [f"。リファクタリング: {'、'.join(listed)}"] if listed else []
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -725,7 +755,7 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
-_STATE_CLAUSES = (_outside_said, _assignee_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
+_STATE_CLAUSES = (_debts_said, _outside_said, _assignee_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
 
 
 def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:

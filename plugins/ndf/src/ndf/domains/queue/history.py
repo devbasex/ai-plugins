@@ -11,8 +11,9 @@
 | `ok`・`reason`・`error` | 成否・起動した種類か判断の起点・失敗の理由 |
 | `usage` | AI の使用量（`Spend.fields` の項目。AI を呼ばない行は None） |
 
-判断と、確かめのサイクルが利用の記録を AI に突き合わせさせた 1 回（`verify_usage`。#6966）と、文書の巡回の 1 回（`doc_patrol`。#7224）は `end` の 1 行だけを書く。`ndf run` と `ndf verify` の中の工程は書かない（`ndf run` の工程はその記録が持つ）。文は秘密を伏せた最初の 1 行だけを書き、
-人の要望の文と Issue の本文は書かない。起動の耐久ステップが落ちて流し直されると、同じ起動の行が 2 つになることがある。
+判断と、確かめのサイクルが利用の記録を AI に突き合わせさせた 1 回（`verify_usage`。#6966）と、文書の巡回の 1 回（`doc_patrol`。#7224）と、健全さの見張りが AI に聞いた 1 回（`health`。#7275）と、判断の AI が動作を止めている不具合としてリファクタリングの前に置いた Issue と理由（`stopping_bug`。#7254）は `end` の 1 行だけを書く。`ndf run` と `ndf verify` の中の工程は書かない（`ndf run` の工程はその記録が持つ）。文は秘密を伏せた最初の 1 行だけを書き、
+人の要望の文と Issue の本文は書かない。判断は 1 回の呼び出しで計画の順とレフェリーの捌きの両方を決めるので、捌いたものがあれば種類を `referee`、無ければ `judge` にする。
+起動の耐久ステップが落ちて流し直されると、同じ起動の行が 2 つになることがある。
 履歴を書けなくても計画は止めない。
 """
 
@@ -37,9 +38,11 @@ FOLDER = "history"
 SETTING = "queue.history_days"
 KEEP = "queue.history"
 # 処理の種類のうち、計画の側に起動の種類の語が無いもの（ほかは起動の種類の語をそのまま使う）
-JUDGE, RUN, RELEASE, USAGE, DOC_PATROL = "judge", "run", "release", "verify_usage", "doc_patrol"
+JUDGE, RUN, RELEASE, USAGE, DOC_PATROL, STOPPING_BUG = "judge", "run", "release", "verify_usage", "doc_patrol", "stopping_bug"
+# 判断のうち、上がってきたものをレフェリーとして捌いた 1 回（#7275）と、健全さの見張りが AI に聞いた 1 回
+REFEREE, HEALTH = "referee", "health"
 # 起動の行が無く、終わりの行で回数を数える処理
-END_ONLY = (JUDGE, USAGE, DOC_PATROL)
+END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG)
 LAUNCH, END = "launch", "end"
 # 周の間に読んだ終わりを、履歴へ書くまで置くリポジトリの項目（計画の記録には残さない）
 ENDED = "history_ended"

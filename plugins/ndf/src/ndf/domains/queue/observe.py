@@ -65,7 +65,9 @@ from ndf.contracts import limits
 from ndf.core import issue_body, places
 from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
+    debt_first,
     answers,
+    base_fix_text,
     decisions,
     design_moves,
     filed,
@@ -75,6 +77,7 @@ from ndf.domains.queue import (
     operations,
     own_locks,
     referee,
+    release_fixes,
     release_run,
     run_progress,
     start_waits,
@@ -305,6 +308,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     read_scope(world, main, entry)
     with _keep_previous("テーマを読めない"):
         themes.put_themes(entry, rows := world.theme_rows(main))
+        debt_first.put_debts(entry, rows, datetime.now(timezone.utc))
         theme_files.put_files(entry, rows, lambda numbers: world.run_files(main, numbers))
 
 
@@ -524,41 +528,15 @@ def drop_closed(entry: dict[str, Any]) -> None:
     entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed or e["kind"] == referee.WORKTREE_KIND]
 
 
-def _failed_list(names: Sequence[str]) -> str:
-    return "\n".join(f"- {name}" for name in names)
-
-
-def _fix_body(red: Mapping[str, Any]) -> str:
-    return (
-        f"デフォルトブランチ {red['branch']} の最新のコミット {red['commit']} の CI が落ちている。直るまで ndf supervisor はほかの "
-        f"ndf run のマージを止めている。\n\n## 落ちたチェック\n\n{_failed_list(red['failed'])}\n"
-    )
-
-
-_FAILED_HEADING = "## 落ちたチェック"
-
-
-def _loose_section(red: Mapping[str, Any], loose: Sequence[str]) -> str:
-    """今の失敗（コミットと落ちたチェック）の章。開き直すたびにこの章を置き換える（#6504）。"""
-    return f"{_FAILED_HEADING}\n\nコミット {red['commit']} で落ちたチェック:\n\n{_failed_list(loose)}\n"
-
-
-def _loose_body(red: Mapping[str, Any], loose: Sequence[str]) -> str:
-    return (
-        f"デフォルトブランチ {red['branch']} の最新のコミットで、必須でないか定期実行（schedule）で動いたチェックが"
-        f"落ちている。ndf supervisor はほかの ndf run のマージを止めない。\n\n{_loose_section(red, loose)}"
-    )
-
-
 def _open_fix(world: World, main: str, entry: Mapping[str, Any], red: Mapping[str, Any]) -> Optional[int]:
     """開いた直す Issue の番号。無ければ起票し、閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く（#6094）。
     起票か開き直しができなければ None（閉じた Issue を流さない。次の間隔でやり直す）。"""
     fix = fix_of(entry)
     try:
         if fix is None:
-            fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", _fix_body(red))
+            fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", base_fix_text.base_fix_body(red))
         elif entry[BASE_RED].get("failed") != red["failed"]:
-            world.append(main, fix, _fix_body(red))
+            world.append(main, fix, base_fix_text.base_fix_body(red))
         world.reopen(main, fix)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
         print(f"{main} のデフォルトブランチを直す Issue を開けない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
@@ -580,8 +558,10 @@ def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Ma
     if seen is not None and seen["commit"] == red["commit"] and set(loose) <= set(seen["failed"]):
         return
     try:
-        number = world.notice(main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", _loose_body(red, loose))
-        world.rewrite(main, number, _FAILED_HEADING, _loose_section(red, loose))
+        number = world.notice(
+            main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", base_fix_text.loose_body(red, loose)
+        )
+        world.rewrite(main, number, base_fix_text.FAILED_HEADING, base_fix_text.loose_section(red, loose))
         world.reopen(main, number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔で起票し直す
         print(f"{main} の必須でないチェックの失敗を起票できない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
@@ -915,6 +895,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _recheck_busy_release(world, main, entry)
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)
+    with _keep_previous("リリースの変更要求の直しを進められない"):  # 済んだ所は計画に残り、次の周が続きから行う（#7280）
+        release_fixes.observe_fixes(world, main, entry)
     read_release_hold(world, main, entry)
     planned = _planned_stops(entry)
     states = world.run_states(main, [*entry["running"], *planned])

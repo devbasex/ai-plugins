@@ -23,6 +23,7 @@ from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.run import (
+    ai_samples,
     assignees as assignees_mod,
     check_waits,
     children,
@@ -46,7 +47,7 @@ from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 from ndf.testing import limits as test_limits
 from ndf.testing import slots, wait_marks
 
-ANSWER_SCHEMA = "workflow/run/answer.schema.json"
+ANSWER_SCHEMA = ai_samples.WRITING
 # 失敗の記録として AI へ渡す出力の末尾の文字数（失敗 1 件ごと）
 TAIL = 12000
 # 値の無いことを表す語だけの文字列。`{{null}}`・`<none>` のように、記号と空白で囲んだものを含む
@@ -70,6 +71,7 @@ class Answer(NamedTuple):
     change_kind: Optional[str] = None  # PR のラベルを選ぶ変更の種類。書かない工程では None（#7045）
     operation_changed: Optional[bool] = None  # 画面か人の操作する手順を変えたか。コードを書く工程だけが返す（#7193）
     guides: Optional[dict[str, Any]] = None  # 書いたテスト手順書とマニュアル。文書の工程だけが返す（#7193）
+    design_docs: Optional[dict[str, Any]] = None  # 整えた設計書の章と画面モック。文書の工程だけが返す（#7279）
 
 
 class Mode(NamedTuple):
@@ -174,7 +176,7 @@ class Outside:
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         code, kind = answer["unmet_code"], answer.get("change_kind")
         ci = rerun if wants_rerun else None
-        told = (answer.get("operation_changed"), answer.get("guides"))
+        told = (answer.get("operation_changed"), answer.get("guides"), answer.get("design_docs"))
         return Answer(answer["summary"], answer["pr_title"], spent, unmet, used, material, code, ci, talk, kind, *told)
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
@@ -320,7 +322,7 @@ class Outside:
 
     def withdraw_approvals(self, number: int, gone: design_move.Approvals) -> None:
         """先に作るかの判定で必要でなくなった、作る前の承認の行を取り下げる（#7278）。"""
-        design_move.withdraw(self.tracker(), number, gone)
+        design_move.withdraw_approvals(self.tracker(), number, gone)
 
     def design_text(self, design: str) -> Optional[str]:
         """設計の PR `design` の題・本文・文書の差分。PR が無ければ None（#7077）。"""

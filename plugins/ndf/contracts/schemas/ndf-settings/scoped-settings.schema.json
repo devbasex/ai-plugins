@@ -1053,7 +1053,7 @@
         "design_first": {
           "type": "boolean",
           "default": false,
-          "description": "ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残し、作る前の承認を分けるか。先に作る Issue は設計の承認だけを求め、先に作らない Issue は prototype なら承認を求めず、ほかは要求の承認を求める。本文に判定があれば、それに従う。light と hotfix では判定しない。Off なら判定しない",
+          "description": "ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残し、作る前の承認を分けるか。先に作る Issue は設計の承認だけを求め、先に作らない Issue は prototype なら承認を求めず、ほかは要求の承認を求める。本文に判定があれば、それに従う。実装の後は、設計書の章と画面モックを実装に合わせて整えさせ、整うまで PR を出さず、本番へ入れる前の承認の資料に Issue ごとに並べる。light と hotfix の Issue では、どれも行わない。Off ならどれも行わない",
           "x-ndf": {
             "scopes": ["user", "pc", "repo", "local", "launch"],
             "merge": "min",
@@ -1061,7 +1061,7 @@
             "since": "12.18.1",
             "on_since": null,
             "issue": 7261,
-            "description_en": "Whether ndf run judges, before coding, if the design document or screen mock must be made first and records the verdict in the issue"
+            "description_en": "Whether ndf run judges, before coding, if the design document or screen mock must be made first and records the verdict in the issue; after coding, it also requires the design chapters and screen mocks to match the code and lists them in the approval before production"
           }
         },
         "requirement_approval": {

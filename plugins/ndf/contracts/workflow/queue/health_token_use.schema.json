@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/health_token_use.schema.json",
+  "title": "トークンの消費を減らす見立て",
+  "description": "健全さの見張り token-use（#7275）で、本筋の外の先がしきい値を超えたときに AI が返す、機械化できる所と AI に残す所",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cause", "by_script", "by_ai"],
+  "properties": {
+    "cause": {"type": "string", "minLength": 1, "description": "消費が大きい原因の見立て（1〜3 文）"},
+    "by_script": {
+      "type": "array",
+      "description": "スクリプトで決まる所（決まった規則で結果が決まる・材料を絞れる・呼ばずに済む）。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "how"],
+        "properties": {
+          "what": {"type": "string", "minLength": 1, "description": "今 AI に渡しているもののうち、スクリプトで決まること"},
+          "how": {"type": "string", "minLength": 1, "description": "どの値からどう決めるか"}
+        }
+      }
+    },
+    "by_ai": {
+      "type": "array",
+      "description": "AI の判断が要る所。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "why"],
+        "properties": {
+          "what": {"type": "string", "minLength": 1, "description": "AI に残す判断"},
+          "why": {"type": "string", "minLength": 1, "description": "スクリプトで決められない理由"}
+        }
+      }
+    }
+  }
+}

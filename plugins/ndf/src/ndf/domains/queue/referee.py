@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import events, filed, start_waits
+from ndf.domains.queue import events, filed, release_fixes, start_waits
 from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
 from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
@@ -57,6 +57,15 @@ LOOP_KIND = "pair_loop"
 SKIP = "反映しない"
 # 人だけが回答する `decide:` の行（設計の承認など）を、判断の AI を待たずにオーガナイザーへ上げるときの理由（#6640）
 GATE_REASON = "人だけが回答する承認なので、レフェリーは決めずに人へ聞く"
+
+
+# 判断の回答のうち、レフェリーとして捌いたものの項目（モジュールの docstring の表）
+SETTLED = ("decide", "to_check", STUCK_KIND, events.STOCKTAKE)
+
+
+def settles(answer: Mapping[str, Any]) -> bool:
+    """判断の回答に、レフェリーとして捌いたものがあるか（計画の履歴の種類を分ける。#7275）。"""
+    return any(_answer_rows(answer, key) for key in SETTLED)
 
 
 def _answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
@@ -194,6 +203,7 @@ def _split_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[s
         raise ValueError("分けた Issue が回答に無い")
     made = [world.umbrella(main, part["title"], part["body"]) for part in item["issues"]]
     filed.put_derived(world, main, entry, made, item["issue"])
+    release_fixes.move_fixes(entry, [item["issue"]], made)
     parts = " ".join(issue_name(entry, n) for n in made)
     answer["close"] = [
         *answer["close"],

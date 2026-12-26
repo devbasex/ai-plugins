@@ -5,6 +5,9 @@
 
 しきい値を超え、自分で直せるものは、承認を求めずに直して測り直す。Issue の読み書きはせず、結果 JSON を標準出力の最後の 1 行に出す。
 起票するかは、結果を読む計画の側（`watch_health`）が決める。
+
+1 つの見るものを、使った先ごとのように分けて起票するときは、`Reading` の代わりに `Split`（分けた行と、`--status` に出す表）を返す（#7275）。
+見るものごとに測る間隔を持ち（設定 `every_hours`。既定は 1 日 1 回）、間隔のたったものだけを測る（`due_items`）。
 """
 
 from __future__ import annotations
@@ -15,12 +18,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Union
 
 from ndf import cli, contracts
+from ndf.adapters import git
 from ndf.contracts import limits, result
 from ndf.core import branch_strategy, json_pointer
-from ndf.domains.queue import debt_run, release_run
+from ndf.domains.queue import debt_run, elapsed, release_run
 from ndf.domains.run import destination
 
 # 結果 JSON の tool と、計画がこの子プロセスを起動するオプション（`ndf supervisor --health`）
@@ -28,6 +32,8 @@ TOOL = cli.tool_of(f"{__package__}.cli")
 OPTION = "--health"
 # 結果の metrics のキーと、計画のリポジトリの項目
 KEY = "health"
+# 計画のリポジトリの項目 `health` の、見るものごとの最後に測った時刻（結果の metrics では、測った見るものの ID）と、見るものごとの `--status` に出す表
+LOOKED, TABLES = "looked", "tables"
 POLICY = "queue.health"
 # 起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
 STARTED, OUT, ERR = "health-run.json", "health-run.out", "health-run.err"
@@ -57,6 +63,21 @@ class Reading(NamedTuple):
     evidence: tuple[str, ...] = ()
     broken: Optional[str] = None
     parts: Mapping[str, float] = MappingProxyType({})
+
+
+class Part(NamedTuple):
+    """見るものを分けた 1 行。`id` は見るものの中で行を見分ける名前、`label` は Issue の題に添える名前。"""
+
+    id: str
+    label: str
+    reading: Reading
+
+
+class Split(NamedTuple):
+    """分けて測った結果。`table` は `--status` に出す表の行で、起票しない相手も含む。"""
+
+    parts: tuple[Part, ...]
+    table: tuple[Mapping[str, Any], ...] = ()
 
 
 class Asked(NamedTuple):
@@ -92,6 +113,14 @@ class Item:
     settle_days: float = 0
     fixes: bool = False
     operation: bool = False
+    every_hours: Optional[float] = None
+    cost: bool = False
+    advice: bool = False
+
+    @property
+    def module(self) -> str:
+        """測るモジュールの名前。"""
+        return f"{__package__}.health_{self.id.replace('-', '_')}"
 
 
 def named_lines(lines: Sequence[str]) -> tuple[str, ...]:
@@ -132,13 +161,25 @@ def _exceeds(reading: Reading, asked: Asked) -> bool:
     return reading.broken is not None or beyond
 
 
-def _measure_item(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
-    """見るもの 1 つを測り、しきい値を超えて自分で直せるなら直して測り直した行。`fixed` は直す前の値と行ったこと（直さなければ None）。
-    測る材料が無ければ None。"""
-    module = importlib.import_module(f"{__package__}.health_{item.id.replace('-', '_')}")
+def _row_values(reading: Reading, asked: Asked, fixed: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """測った結果の、行に書く値。`fixed` は直す前の値と行ったこと（直さなければ None）。"""
+    return {
+        "value": reading.value,
+        "evidence": list(reading.evidence),
+        "parts": dict(reading.parts),
+        "broken": reading.broken,
+        "over": _exceeds(reading, asked),
+        "fixed": fixed,
+        "error": None,
+    }
+
+
+def _measure_item(item: Item, asked: Asked) -> Union[None, dict[str, Any], Split]:
+    """見るもの 1 つを測り、しきい値を超えて自分で直せるなら直して測り直した値。分けて測るものは `Split` のまま返す。測る材料が無ければ None。"""
+    module = importlib.import_module(item.module)
     reading, fixed = module.measure_health(asked), None
-    if reading is None:
-        return None
+    if reading is None or isinstance(reading, Split):
+        return reading
     if item.fixes and _exceeds(reading, asked):
         before = reading.value
         try:
@@ -146,24 +187,20 @@ def _measure_item(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
         except Exception as exc:  # noqa: BLE001 外部コマンド: 直せなかった理由を根拠に載せ、計画の側が起票する
             said = f"自分で直せなかった: {type(exc).__name__}: {exc}"
         reading, fixed = module.measure_health(asked), {"before": before, "said": said}
-    over = _exceeds(reading, asked)
-    return {
-        "value": reading.value,
-        "evidence": list(reading.evidence),
-        "parts": dict(reading.parts),
-        "broken": reading.broken,
-        "over": over,
-        "fixed": fixed,
-    }
+    return _row_values(reading, asked, fixed)
 
 
-def _measured_row(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
-    base = {"id": item.id, "bounds": [asked.target, asked.threshold]}
+def _measured_rows(item: Item, asked: Asked) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """見るもの 1 つの行と、`--status` に出す表の行。"""
+    base = {"id": item.id, "item": item.id, "label": None, "bounds": [asked.target, asked.threshold]}
     try:
         got = _measure_item(item, asked)
-        return None if got is None else {**base, **got, "error": None}
     except Exception as exc:  # noqa: BLE001 外部コマンド: 1 つを測れなくても、ほかの見るものは測る
-        return {**base, "error": f"{type(exc).__name__}: {exc}"}
+        return [{**base, "error": f"{type(exc).__name__}: {exc}"}], []
+    if isinstance(got, Split):
+        rows = [{**base, "id": f"{item.id}/{p.id}", "label": p.label, **_row_values(p.reading, asked)} for p in got.parts]
+        return rows, [dict(row) for row in got.table]
+    return ([] if got is None else [{**base, **got}]), []
 
 
 def _logs(entry: Optional[Mapping[str, Any]]) -> dict[str, Sequence[Mapping[str, Any]]]:
@@ -172,32 +209,70 @@ def _logs(entry: Optional[Mapping[str, Any]]) -> dict[str, Sequence[Mapping[str,
     return {} if kept is None else {name: one["log"] for name, one in kept["items"].items()}
 
 
+def _chosen_items(raw: Any) -> Mapping[str, Mapping[str, Any]]:
+    """設定 `workflow.health` に書いた、見るものの ID → 設定。形の誤りは `ContractError`。"""
+    contracts.require_schema(raw, SETTING_SCHEMA, contracts.ContractError, SETTING)
+    return raw["items"] if "items" in raw else {}
+
+
+def _measure_every(items: Mapping[str, Item], chosen: Mapping[str, Mapping[str, Any]]) -> dict[str, float]:
+    """見ることにしたものの ID → 測る間隔の秒。"""
+    out = {}
+    for item in items.values():
+        got = {"enabled": item.enabled, "every_hours": item.every_hours, **(chosen[item.id] if item.id in chosen else {})}
+        if got["enabled"]:
+            out[item.id] = health_interval() if got["every_hours"] is None else got["every_hours"] * 3600
+    return out
+
+
+def base_intervals(main: Path) -> dict[str, float]:
+    """見ることにしたものの ID → 測る間隔の秒。設定は、取得してあるベースブランチの先頭から読む。"""
+    repo_git = git.Git(main)
+    remote = repo_git.remote()
+    raw = json_pointer.value_of(destination.project_at(main, f"{remote}/{destination.main_base(main, repo_git, remote)}"), SETTING, {})
+    return _measure_every(health_items(), _chosen_items(raw))
+
+
+def due_items(kept: Optional[Mapping[str, Any]], every: Mapping[str, float]) -> list[str]:
+    """前に測ってから間隔のたった見るもの。`kept` は計画のリポジトリの項目 `health`（無ければすべて測る）。
+
+    見るものごとの時刻（`looked`）を持たない前のバージョンの項目は、全体を測った時刻を使う。"""
+    if kept is None:
+        return list(every)
+    looked = kept[LOOKED] if LOOKED in kept else {}
+    whole = kept["at"] if not looked and kept["error"] is None else None
+    return [
+        name for name, seconds in every.items() if not elapsed.looked_lately({"at": looked[name] if name in looked else whole}, seconds)
+    ]
+
+
 def measure_all(main: Path, entry: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
-    """設定で見ることにしたものをすべて測る。結果 JSON を返す。設定はベースブランチの先頭から、前の記録は計画の項目 `entry` から読む。"""
+    """設定で見ることにしたもののうち、間隔のたったものを測る。結果 JSON を返す。設定はベースブランチの先頭から、前の記録は計画の項目 `entry` から読む。"""
     try:
         setting = json_pointer.value_of(destination.project_at(main, debt_run.patrol_base(main).head), SETTING, {})
-        contracts.require_schema(setting, SETTING_SCHEMA, contracts.ContractError, SETTING)
-        chosen = setting["items"] if "items" in setting else {}
-        items, logs = health_items(), _logs(entry)
+        chosen, items, logs = _chosen_items(setting), health_items(), _logs(entry)
+        due = due_items(None if entry is None else entry.get(KEY), _measure_every(items, chosen))
         asked = {
-            i.id: asked_of(main, i, chosen[i.id] if i.id in chosen else {}, logs[i.id] if i.id in logs else ()) for i in items.values()
+            name: asked_of(main, items[name], chosen[name] if name in chosen else {}, logs[name] if name in logs else ()) for name in due
         }
         most = setting["max_open"] if "max_open" in setting else int(limits.value(POLICY, "count"))
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、理由を返して測り直しを待つ
         said = f"健全さを測れない: {type(exc).__name__}: {exc}"
         return result.stopped(TOOL, "precondition", said, metrics={KEY: _unmeasured(said)})
-    seen = [_measured_row(items[name], one) for name, one in asked.items() if one is not None]
-    rows = [row for row in seen if row is not None]
+    seen = {name: _measured_rows(items[name], one) for name, one in asked.items() if one is not None}
+    rows = [row for found, _table in seen.values() for row in found]
+    tables = {name: table for name, (_rows, table) in seen.items() if table}
     unknown = sorted(set(chosen) - set(items))
     over = [r["id"] for r in rows if r["error"] is None and r["over"]]
     said = (
         f"{len(rows)} 件を測り、{'・'.join(over)} がしきい値を超えている" if over else f"{len(rows)} 件を測り、しきい値を超えたものは無い"
     )
-    return result.result(TOOL, result.OK, said, metrics={KEY: {"rows": rows, "unknown": unknown, "max_open": most, "error": None}})
+    metrics = {"rows": rows, "unknown": unknown, "max_open": most, "error": None, LOOKED: list(seen), TABLES: tables}
+    return result.result(TOOL, result.OK, said, metrics={KEY: metrics})
 
 
 def _unmeasured(reason: str) -> dict[str, Any]:
-    return {"rows": [], "unknown": [], "max_open": 0, "error": reason}
+    return {"rows": [], "unknown": [], "max_open": 0, "error": reason, LOOKED: [], TABLES: {}}
 
 
 def measured_result(folder: Path) -> dict[str, Any]:

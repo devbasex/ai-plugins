@@ -32,7 +32,7 @@ from ndf.contracts import limits, result
 from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, children, pulse, secretary, talk_form_decide, talks, test_waits
+from ndf.domains.run import account, ai_samples, children, pulse, secretary, talk_form_decide, talks, test_waits
 from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
@@ -276,6 +276,7 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
         raise kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
+    ai_samples.keep_sample(cwd, schema_name, prompt, reply.answer)
     talked = None
     if launch.talk is not None:
         talked = Talked(
