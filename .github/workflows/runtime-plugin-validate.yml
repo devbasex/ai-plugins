@@ -18,50 +18,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  runtime-plugin-build-check:
+  # プラグインと文書の軽い検査。準備を 1 回で済ませるため 1 つのジョブで続けて打つ（#7129）。
+  # 前の検査が落ちても残りを打ち、どれが落ちたかは手順の名前で読む
+  light-checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: bash scripts/build-runtime-plugins.sh --check
-
-  skill-frontmatter-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: python3 scripts/check-skill-frontmatter.py
-
-  skill-repo-assumptions-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: python3 scripts/check-skill-repo-assumptions.py
-
-  skill-shell-vars-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: python3 scripts/check-skill-shell-vars.py
-
-  repo-secrets-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: python3 scripts/check-repo-secrets.py
+      - name: build
+        if: ${{ !cancelled() }}
+        run: bash scripts/build-runtime-plugins.sh --check
+      - name: frontmatter
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-skill-frontmatter.py
+      - name: repo-assumptions
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-skill-repo-assumptions.py
+      - name: shell-vars
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-skill-shell-vars.py
+      - name: repo-secrets
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-repo-secrets.py
+      - name: doc-line-limit
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-doc-line-limit.py --root .
 
   runtime-plugin-validate:
     runs-on: ubuntu-latest
@@ -79,15 +62,6 @@ jobs:
           . tests/runtime-smoke/cli-versions.env
           npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION:?}"
       - run: bash scripts/validate-runtime-plugins.sh
-
-  doc-line-limit-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: python3 scripts/check-doc-line-limit.py --root .
 
   # ワークフローのジョブから決まるチェックの名前と、宛先のブランチの必須のチェックを突き合わせる（#653）。
   # 宛先のブランチは Pull Request でしか決まらないため、ほかの出来事では起動しない。必須の一覧は読むだけで書き込まない

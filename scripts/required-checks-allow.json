@@ -17,6 +17,7 @@
     {"name": "renovate-gate-merge-queue", "reason": "renovate-gate.yml の merge_group でだけ動き、キューのコミットへ ndf/renovate-gate を付ける。PR の出来事では飛ばす"}
   ],
   "awaiting": [
+    {"name": "light-checks", "reason": "プラグインと文書の軽い検査 6 つをまとめたジョブ（#7129）。元のジョブの名前は、このジョブを足す PR のマージの前に ruleset の必須から外す。この名前は、ジョブが main に入った後に利用者が承認ゲート 2 で足す（#7326）。先に足すと、このジョブを持たない PR が止まる"},
     {"name": "ndf/renovate-gate", "reason": "依存の PR の関門（#3370 の受け入れ条件 9・決定 8）。必須へは足さない（#7052）。出元を GitHub Actions のアプリ（15368）に限って足す決まりだが、ndf project protect は名前だけを足し、出元を限れない"}
   ],
   "statuses": [
