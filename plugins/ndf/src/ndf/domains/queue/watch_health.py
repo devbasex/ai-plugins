@@ -8,7 +8,7 @@
 | しきい値を超え、同じ問題の Issue が開いていない | 根拠を添えて 1 件だけ起票し、流してよい範囲へ入れて判断へ渡す。担当者は起票の口が付ける |
 | 同じ問題の Issue が開いている（ほかのマシンが作ったものも含む） | 起票せず、測った値を前の値と並べてコメントで足す |
 | 見張りが起票した Issue が、上限の件数だけ開いている | 起票せず、次の間隔で見直す |
-| 起票した Issue が閉じた | 次の間隔で測り直し、良くなったかを、閉じた Issue にコメントで残す |
+| 起票した Issue が閉じた | 次の間隔（定義に `settle_days` があれば、その日数の後）で測り直し、良くなったかを、閉じた Issue にコメントで残す |
 | 閉じても良くならなかった | 値がさらに悪くなるまで起票し直さない（人が行わないと決めて閉じた Issue を、繰り返し起票しない） |
 
 Issue の題には値を入れず、開いている同じ問題の Issue を題で見分ける。見るものを増やす手順は `health` にある。
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
@@ -125,11 +126,14 @@ class _Settling:
         return "。".join([*said, f"Issue #{number} を作った"]), number
 
     def _remeasured(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any]) -> str:
-        """起票した Issue が閉じた後: 初めは閉じたことだけを残し、次の間隔の値で、良くなったかを Issue に残す。"""
+        """起票した Issue が閉じた後: 初めは閉じたことだけを残し、次の間隔の値で、良くなったかを Issue に残す。
+        直近の期間を数える見るものは、閉じる前の分が期間から出る日数（`settle_days`）だけ待つ。"""
         number = kept["issue"]
         if kept["closed"] is None:
             kept["closed"] = record.now()
-            return f"Issue #{number} が閉じたので、次の間隔で測り直す"
+            return f"Issue #{number} が閉じたので、{f'{item.settle_days:g} 日後' if item.settle_days else '次の間隔'}に測り直す"
+        if periodic_file.looked_lately({"at": kept["closed"]}, timedelta(days=item.settle_days).total_seconds()):
+            return f"Issue #{number} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
         better, said = _after_fix(item, row, kept["before"])
         self.world.comment(self.main, number, f"{said}\n\n{_evidence(item, row)}")
         kept.update(issue=None, before=None, closed=None, unhelped=None if better else row["value"])

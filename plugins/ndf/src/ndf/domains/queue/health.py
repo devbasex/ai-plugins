@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import importlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -38,6 +38,11 @@ ITEM_SCHEMA = contracts.schema_path("health-item")
 SETTING = "/workflow/health"
 SETTING_SCHEMA = branch_strategy.SCHEMA + "#/$defs/Health"
 
+# 根拠に名前を並べるファイルの数の上限
+NAMED = 20
+# 内訳に並べて計画に残すファイルとディレクトリの数の上限
+MOST_PARTS = 10
+
 
 class Reading(NamedTuple):
     """1 回測った結果。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
@@ -51,13 +56,15 @@ class Reading(NamedTuple):
 
 class Asked(NamedTuple):
     """測るモジュールへ渡すもの。`main` はメインディレクトリ、`file` は読む数字のファイル、`ratio` は数える境の割合
-    （どちらも決めていなければ None）。"""
+    （どちらも決めていなければ None）、
+    `least` は数える境の値（使わない見るものでは 0）。"""
 
     main: Path
     target: float
     threshold: float
     file: Optional[Path]
     ratio: Optional[float] = None
+    least: float = 0
 
 
 @dataclass(frozen=True)
@@ -74,8 +81,16 @@ class Item:
     enabled: bool = True
     file: Optional[str] = None
     ratio: Optional[float] = None
+    least: float = 0
+    settle_days: float = 0
     fixes: bool = False
     operation: bool = False
+
+
+def named_lines(lines: Sequence[str]) -> tuple[str, ...]:
+    """根拠に並べるファイルの行。上限を超えた分は数だけにする。"""
+    more = len(lines) - NAMED
+    return (*lines[:NAMED], *([f"ほか {more} 個"] if more > 0 else []))
 
 
 def health_items() -> dict[str, Item]:
@@ -90,7 +105,7 @@ def health_items() -> dict[str, Item]:
 
 def asked_of(main: Path, item: Item, chosen: Mapping[str, Any]) -> Optional[Asked]:
     """見るもの `item` に、リポジトリの設定 `chosen` を重ねた値。見ないなら None。目標だけを緩めたら、しきい値も目標まで緩める。"""
-    got = {"enabled": item.enabled, "target": item.target, "file": item.file, "ratio": item.ratio, **chosen}
+    got = {"enabled": item.enabled, "target": item.target, "file": item.file, "ratio": item.ratio, "least": item.least, **chosen}
     if not got["enabled"]:
         return None
     target = float(got["target"])
@@ -98,7 +113,7 @@ def asked_of(main: Path, item: Item, chosen: Mapping[str, Any]) -> Optional[Aske
         threshold = float(chosen["threshold"])
     else:
         threshold = target if item.threshold is None else max(target, item.threshold)
-    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"], got["ratio"])
+    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"], got["ratio"], got["least"])
 
 
 def _exceeds(reading: Reading, asked: Asked) -> bool:

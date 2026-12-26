@@ -17,10 +17,15 @@ GC_LOG = "gc.log"
 KIB_PER_MB = 1024
 
 
+def object_counts(git: Git) -> dict[str, str]:
+    """`git count-objects -v` の項目 → 値（大きさは KiB）。"""
+    return dict(line.split(": ", 1) for line in git.run("count-objects", "-v").splitlines())
+
+
 def measure_health(asked: Asked) -> Reading:
     """まとまっていないオブジェクトの量と、自動の掃除が止まっているかを測る。"""
     git = Git(asked.main)
-    counts = dict(line.split(": ", 1) for line in git.run("count-objects", "-v").splitlines())
+    counts = object_counts(git)
     log = places.common_dir(asked.main) / GC_LOG
     failed = log.read_text(encoding="utf-8", errors="replace").strip() if log.is_file() else ""
     evidence = [
