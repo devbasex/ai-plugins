@@ -313,34 +313,48 @@ def due_items(kept: Optional[Mapping[str, Any]], every: Mapping[str, float]) -> 
     ]
 
 
+class _MeasurePlan(NamedTuple):
+    """1 回の測りで測るもの。`asked` は測るものの ID → 渡すもの（見ないものは None）、`unknown` は設定にあって定義に無い ID、`max_open` は開いておく Issue の件数の上限。"""
+
+    items: Mapping[str, Item]
+    asked: Mapping[str, Optional[Asked]]
+    unknown: list[str]
+    max_open: int
+
+
+def _measure_plan(main: Path, entry: Optional[Mapping[str, Any]]) -> _MeasurePlan:
+    """ベースブランチの先頭の設定と、計画の項目 `entry` の前の記録から決めた、測るもの。設定・git の失敗は投げる。"""
+    setting = json_pointer.value_of(destination.project_at(main, debt_run.patrol_base(main).head), SETTING, {})
+    chosen, items, logs = _chosen_items(setting), health_items(), _logs(entry)
+    every, told = _measure_every(items, chosen), _told_due(debt_run.patrol_folder(main))
+    due = due_items(None if entry is None else entry.get(KEY), every) if told is None else [name for name in told if name in every]
+    asked = {name: asked_of(main, items[name], chosen[name] if name in chosen else {}, logs[name] if name in logs else ()) for name in due}
+    most = setting["max_open"] if "max_open" in setting else int(limits.value(POLICY, "count"))
+    return _MeasurePlan(items, asked, sorted(set(chosen) - set(items)), most)
+
+
+def _over_sentence(rows: Sequence[Mapping[str, Any]]) -> str:
+    """測った行の数と、しきい値を超えた行の ID を言う 1 文。"""
+    over = [r["id"] for r in rows if r["error"] is None and r["over"]]
+    return f"{len(rows)} 件を測り、" + (f"{'・'.join(over)} がしきい値を超えている" if over else "しきい値を超えたものは無い")
+
+
 def measure_all(main: Path, entry: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
     """設定で見ることにしたもののうち、間隔のたったものか、計画が決めたもの（`write_due`）を測る。結果 JSON を返す。設定はベースブランチの先頭から、前の記録は計画の項目 `entry` から読む。"""
     try:
-        setting = json_pointer.value_of(destination.project_at(main, debt_run.patrol_base(main).head), SETTING, {})
-        chosen, items, logs = _chosen_items(setting), health_items(), _logs(entry)
-        every, told = _measure_every(items, chosen), _told_due(debt_run.patrol_folder(main))
-        due = due_items(None if entry is None else entry.get(KEY), every) if told is None else [name for name in told if name in every]
-        asked = {
-            name: asked_of(main, items[name], chosen[name] if name in chosen else {}, logs[name] if name in logs else ()) for name in due
-        }
-        most = setting["max_open"] if "max_open" in setting else int(limits.value(POLICY, "count"))
+        plan = _measure_plan(main, entry)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、理由を返して測り直しを待つ
         said = f"健全さを測れない: {type(exc).__name__}: {exc}"
         return result.stopped(TOOL, "precondition", said, metrics={KEY: _unmeasured(said)})
     seen = {
-        name: _measured_rows(items[name], one._replace(tracked=_tracked_parts(entry, name)))
-        for name, one in asked.items()
+        name: _measured_rows(plan.items[name], one._replace(tracked=_tracked_parts(entry, name)))
+        for name, one in plan.asked.items()
         if one is not None
     }
     rows = [row for found, _table in seen.values() for row in found]
     tables = {name: table for name, (_rows, table) in seen.items() if table}
-    unknown = sorted(set(chosen) - set(items))
-    over = [r["id"] for r in rows if r["error"] is None and r["over"]]
-    said = (
-        f"{len(rows)} 件を測り、{'・'.join(over)} がしきい値を超えている" if over else f"{len(rows)} 件を測り、しきい値を超えたものは無い"
-    )
-    metrics = {"rows": rows, "unknown": unknown, "max_open": most, "error": None, LOOKED: list(seen), TABLES: tables}
-    return result.result(TOOL, result.OK, said, metrics={KEY: metrics})
+    metrics = {"rows": rows, "unknown": plan.unknown, "max_open": plan.max_open, "error": None, LOOKED: list(seen), TABLES: tables}
+    return result.result(TOOL, result.OK, _over_sentence(rows), metrics={KEY: metrics})
 
 
 def _unmeasured(reason: str) -> dict[str, Any]:
