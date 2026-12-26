@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
     account_state, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -387,6 +387,10 @@ class World(
     def theme_rows(self, main: str) -> list[dict[str, Any]]:
         """テーマを決めるための、開いている Issue と閉じた Issue の行（`themes.theme_row`。#7231）。"""
         return self._closed[main].rows(issues := self._issues(main), self._open_rows(main, issues))
+
+    def run_files(self, main: str, numbers: Sequence[int]) -> dict[int, list[str]]:
+        """始めた Issue の作業場所で変わっているファイル（`theme_files.run_files`。#7242）。"""
+        return theme_files.run_files(report.issue_records(self._run_folder(main), numbers)) if numbers else {}
 
     def hold_states(self, main: str, refs: Sequence[holds.Ref]) -> dict[holds.Ref, dict[str, bool]]:
         """人の要望で待たせている Issue の待つ相手（別のリポジトリも可）が、閉じているか・始まっているか（管理先の `hold_states`。#6628）。"""

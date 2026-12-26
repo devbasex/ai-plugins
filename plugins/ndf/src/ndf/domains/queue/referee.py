@@ -26,7 +26,16 @@ from ndf.domains.queue import events, filed, start_waits
 from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
 from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
-from ndf.domains.queue.shape import ESCALATED, REFEREE_TRIES, STOCKTAKE_PENDING, WAITS, escalated_rows, held_here
+from ndf.domains.queue.shape import (
+    ESCALATED,
+    REFEREE_TRIES,
+    STOCKTAKE_PENDING,
+    STUCK_KIND,
+    WAITS,
+    escalated_rows,
+    escalated_stops,
+    held_here,
+)
 from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, WONT_DO
 from ndf.domains.run.start_conditions import DECIDE, HUMAN
 
@@ -38,7 +47,7 @@ TRIES = 2
 # 止まりの捌き方: 流し直す・分ける・起票する・閉じる
 RETRY, SPLIT, FILE, CLOSE = "retry", "split", "file", "close"
 # オーガナイザーへ上げたものの種類: 決められなかった `decide:` の行・直らなかった止まり・反映の種類が決まらない棚卸しの判断待ち
-DECIDE_KIND, STUCK_KIND, STOCKTAKE_KIND = "decide", "stuck", events.STOCKTAKE
+DECIDE_KIND, STOCKTAKE_KIND = "decide", events.STOCKTAKE
 # オーガナイザーへ上げたものの種類: 閉じた Issue の作業場所を、未保存の変更があるので消せない（確かめて消すリクエスト。#6751）
 WORKTREE_KIND = "closed_worktree"
 # オーガナイザーへ上げたものの種類: 対になる Issue の待ちが輪になるので、互いを待たせずに流す（#7229）
@@ -83,11 +92,6 @@ def escalate_gates(entry: dict[str, Any]) -> None:
     for number, text in sorted(_open_lines(entry, start_waits.decisions_of) - up):
         if is_gate(text):
             escalate(entry, DECIDE_KIND, number, text, GATE_REASON)
-
-
-def escalated_stops(entry: Mapping[str, Any]) -> set[int]:
-    """直らずにオーガナイザーへ上げた止まりの Issue。"""
-    return {e["issue"] for e in escalated_rows(entry) if e["kind"] == STUCK_KIND}
 
 
 def _open_lines(entry: Mapping[str, Any], read: Callable[[Mapping[str, Any]], list[dict[str, Any]]]) -> set[tuple[int, str]]:

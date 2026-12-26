@@ -59,10 +59,11 @@
 14. 人の作業（`plan` の `waits` の、まだ済んでいない `human:` の行）: 材料の `verify_environments`（設定の `verify.environments`。環境の名前 → about・reach）のどれかで AI が確かめられるものは、`to_check` に行の文（`condition`。`human:` から行の終わりまでそのまま）と環境の名前を返す。ndf supervisor が行を `check: <環境>:` に書き換え、ndf verify が確かめる。実機・本物のアカウント・認証の変更のように人の手でしかできないものは返さない
 15. 棚卸しの判断待ち（`plan` の `stocktake_pending`。棚卸しが承認の要る反映として残した Issue・反映の種類 `action`・理由）: あなたはレフェリーとして、指針と MVV で決まるものを決め、`stocktake` に Issue の番号・決めた反映（`choice`。前倒し・後ろ倒し・やらない・反映しない）・理由（`reason`。当たる指針の項目か MVV の番号を挙げる）を返す。前倒し・後ろ倒し・反映しないは、ndf supervisor が決めたことと理由を Issue の `## 進行` に 1 行で残し、反映するなら次の棚卸しへ渡す。やらない（閉じる）は取り返しがつきにくいので、決めても人に問う。`action` が「そのほか」の判断待ちは反映の種類が決まっていないので、Issue を読んで調べ、種類を決めるか反映しないにする。決まらないものは `choice` を null にし、理由を書く（前倒し・後ろ倒しは人へ質問にし、そのほかはオーガナイザーへ 1 件として上がる）。棚卸しの判断待ちを ask に入れない
 16. テーマ（`themes`・`theme_unknown`）: `themes` は、1 つのテーマを分けた Issue の組をスクリプトが決めたもの（`issue` はテーマを指す番号、`done` は済みの数、`left` は残りの Issue、`started_at`・`advanced_at` は始めた日と最後に進んだ日、`instructed_at`・`instruction` は人の指示が最後に入った時刻と文で、まだ空）。`theme_unknown` は、スクリプトでは決まらなかった Issue。題と本文から、同じ機能か同じ構想を分けたものと分かるときだけ、回答の themes に書く。似た言葉があるだけなら書かない。書かない Issue はどのテーマでもないと計画に残し、もう一度は問わない。テーマは queue の順の材料にしない（順は 4 のとおりに決める）
+17. ぶつかり（`theme_clash_unknown`）: 残りが 2 件以上あるテーマの、本文に変えるファイルの書かれていない Issue。同じテーマの残り（`themes` の `left`）のうち、題と本文から、同じ画面・同じ処理・同じ設定を変えるなど、同じファイルを変えそうと分かる相手だけを、回答の theme_clashes に 1 組ずつ書く。ndf supervisor は、先に始めた Issue が終わるまで、もう一方を始めない。同じテーマというだけでは書かない。書かない Issue は並べて流し、もう一度は問わない。queue の順は変えない
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・evidence。根拠の値と文は、Issue と同じ言語で書く。
+{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・theme_clashes・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

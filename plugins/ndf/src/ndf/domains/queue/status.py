@@ -27,6 +27,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 版上げの項目は、手で始めたものも計画が始めたものも同じ形で 1 つだけ出し、ステップ・PR・始めた時刻を持つ（#7043）。出すバージョンを `version` に持ち、質問への回答を断ったら理由と受け取れる文の例を `refused_answer` に持つ（#6880）。
 主リポジトリとサブリポジトリの対になる Issue のうち、片方だけ済んだ組は、済んでからの日数（`days`）を持つ `pair` の項目に出す。口を作る側を待つ
 使う側は `waits` に `counterpart`（済むのを待つ）か `counterpart_version`（変更を含むバージョンが出るのを待つ）を持つ（#7229）。
+同じファイルを変えそうな、同じテーマの先の Issue が終わるのを待つ Issue は `waits` に `same_files` と相手の Issue を持つ（#7242）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
 `metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
@@ -65,6 +66,7 @@ from ndf.domains.queue import (
     start_waits,
     starts,
     stocktake,
+    theme_files,
     upgrade_issue,
     verifications,
     verify_cycle,
@@ -235,6 +237,8 @@ def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], o
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
+    if clashing := theme_files.clash_holders(entry, number):  # 同じファイルを変えそうな、同じテーマの先の Issue（#7242）
+        waits.append({"kind": theme_files.SAME_FILES, "issues": [{"repo": entry["name"], "number": n} for n in clashing]})
     if (busy := verify_cycle.busy_environment(entry, number)) is not None:
         waits.append({"kind": ENVIRONMENT, "environment": busy})
     return waits or [{"kind": SLOT}]

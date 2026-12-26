@@ -247,3 +247,14 @@ def test_止めない_Issue_も流すプロセスは終わらせず_求めを残
         frozen.wait()
     assert [i["result"] for i in items] == [halt.REQUESTED]
     assert halt.requested(tmp_path, 1023)
+
+
+def test_止めた理由を添えると_止める求めに残り_stop_が無ければ受け取らない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _frozen_records(monkeypatch, os.getpid(), [7, 8])  # 8 も流すプロセスなので終わらせない
+    monkeypatch.setattr(stop_mod.report, "busy_elsewhere", lambda data: True)
+    monkeypatch.chdir(repo)
+    assert run_cli.main(["--stop", "7", "--reason", "#50 の直しを\n待つ"]) == 0
+    asked = halt.read(repo / ".ndf/run", 7)
+    assert asked is not None and asked["reason"] == f"{halt.REASON}。止めた理由: #50 の直しを 待つ"
+    with pytest.raises(SystemExit):
+        run_cli.main(["7", "--reason", "#50 を待つ"])

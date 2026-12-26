@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
 from ndf.core import tracker
-from ndf.domains.queue import judge_materials
+from ndf.domains.queue import judge_materials, theme_files
 from ndf.domains.queue.shape import FACTS, THEME_LINKS, THEMES, verify_filed
 from ndf.domains.run import start_conditions
 
@@ -60,6 +60,7 @@ def theme_row(issue: Mapping[str, Any], repo: str) -> dict[str, Any]:
         "split_from": [int(n) for n in _SPLIT.findall(body)] if body else [],
         "parent": int(parent.rsplit("/", 1)[-1]) if own else None,
         "waits": sorted(waits),
+        "files": theme_files.named_files(body),
     }
 
 
