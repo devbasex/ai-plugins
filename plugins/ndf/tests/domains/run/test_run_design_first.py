@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.run import approved_design, design_first, design_judge, leftover, requirement_gate, start_conditions
+from ndf.domains.run import approved_design, design_first, design_judge, flow, leftover, requirement_gate, start_conditions
 from ndf.domains.run.approved_design import ApprovedDesign
 from ndf.domains.run.design_first import DOCUMENT, MOCK, UnreadableVerdict, Verdict
 
 from .test_run_requirement_approval import BODY, World, _review
 from .test_run_requirement_approval import _keep_labels as _keep_labels  # noqa: PLC0414 autouse の fixture
-from .test_run_requirement_snapshot import FIRST, _approve, _drive, _Edited
+from .test_run_requirement_snapshot import _drive, _Edited
 
 MOCK_FIRST = {"screen_mock": True, "design_document": False, "row": "新しいページかパネルを作る", "reason": "一覧のページを\n足す"}
 WRITTEN = "- 先に作る（画面モック）: 新しいページかパネルを作る（理由: 一覧のページを 足す）"
@@ -76,40 +76,28 @@ def test_トグルが_Off_なら判定せず_本文も変えない(repo: Path) -
     assert outside.design_asked == [] and design_judge.KEY not in data and _written(outside) is None
 
 
-def test_承認を待つ間に人が書き換えた判定に_実装を始める前なら従う(repo: Path) -> None:
-    _set(repo, approval=True)
-    outside = _issue(repo, BODY, "new_feature", _review(to_decide=[]))
-    assert _drive(repo, outside)["status"] == "stopped" and _written(outside) == WRITTEN
-    outside.swap = (WRITTEN, "- 先に作らない（作ってから直す）")
-    outside.rewrite()
-    _approve(outside, FIRST)
-    data = _drive(repo, outside)
-    assert data["status"] == "done", data["reason"]
-    assert data[design_judge.KEY] == {"first": False, "makes": [], "why": "作ってから直す"} and len(outside.design_asked) == 1
-
-
 def test_見直しの後_作業場所を作る前の書き換えにも従う(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _set(repo)
-    outside = _issue(repo)
-    decide = outside.decide
+    outside = _issue(repo, BODY, "other", _review())
+    reread = design_judge.reread
 
-    def rewriting(prompt: str, cwd: Path, step: object, schema: str) -> Any:
-        if schema.endswith("split.schema.json") and outside.swap is None and WRITTEN in outside.body:
-            outside.swap = (WRITTEN, "- 先に作る（設計書）")
-            outside.rewrite()
-        return decide(prompt, cwd, step, schema)
+    def rewriting(job: flow.Job) -> None:
+        outside.swap = (WRITTEN, "- 先に作る（設計書）")
+        outside.rewrite()
+        reread(job)
 
-    monkeypatch.setattr(outside, "decide", rewriting)
+    monkeypatch.setattr(design_judge, "reread", rewriting)
     assert _drive(repo, outside)[design_judge.KEY] == {"first": True, "makes": [DOCUMENT], "why": ""}
 
 
 def test_実装を始めた後の書き換えには従わない(repo: Path) -> None:
     _set(repo)
-    outside = _issue(repo)
-    outside.swap = (WRITTEN, "- 先に作らない")  # PR を出すときに書き換わる
+    body = _with("- 先に作らない")
+    outside = _issue(repo, body)
+    outside.swap = ("- 先に作らない", WRITTEN)  # PR を出すときに書き換わる
     data = _drive(repo, outside)
     assert data["status"] == "done", data["reason"]
-    assert _written(outside) == "- 先に作らない" and data[design_judge.KEY]["first"] is True
+    assert _written(outside) == WRITTEN and data[design_judge.KEY]["first"] is False
 
 
 def test_判定の章を読めなければ_書き方を示して止まり_人の文を上書きしない(repo: Path) -> None:

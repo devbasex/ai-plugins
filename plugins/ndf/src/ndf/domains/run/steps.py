@@ -29,6 +29,7 @@ from ndf.domains.run import (
     criteria_review,
     debt,
     deploys,
+    design_ahead,
     design_judge,
     design_move,
     destination,
@@ -64,7 +65,7 @@ from ndf.domains.run import (
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run import claims
 from ndf.domains.run.claims import call_or_say
-from ndf.domains.run.docs import docs
+from ndf.domains.run.docs import changed_files, docs
 from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file, drop_kept
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import NO_COMMENTS, Ahead, Answer, Behind, Conflict, Failed
@@ -98,7 +99,7 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
     if _asks_requirement(job):
-        job.save(mode_reason="作り始める前に要求の承認を求めるので、受け入れ条件の見直しの工程のあるモードにする")
+        job.save(mode_reason="作り始める前に人の承認を取る Issue なので、受け入れ条件の見直しの工程のあるモードにする")
         return requirement_snapshot.REVIEWING_MODE
     picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
     job.charge(picked.spent, picked.account, mode_reason=picked.reason, mode_files=picked.files)
@@ -110,6 +111,8 @@ def _asks_requirement(job: Job) -> bool:
     """本文に、まだ承認されていない要求の承認の行か、要求の承認に置き換える設計の承認があるか（#7077）。
     見直しの工程の無いモード（`light`・`hotfix`）で、承認を求めないまま作らないために見る。"""
     body = job.outside.issue(job.number)["body"]
+    if start_conditions.section_text(body, design_ahead.HEADING) is not None:  # 設計の承認で決めたことを、条件へ直してから作る（#7278）
+        return True
     if criteria_marks.has_requirement(body):
         return criteria_marks.requirement_pending(body)
     return requirement_gate.turned_on(job.main) and design_move.is_waiting(body)
@@ -250,13 +253,33 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         # その Issue 自身を待つ `after:` の行は揃わないので、着手の条件に書かずに残りの作業にする（#6670）
         code = answer.unmet_code or start_conditions.waits_on_self(answer.unmet, job.outside.repo, job.number)
         unmet = remeasure.kept_unmet(body, answer.unmet)
-        if criteria_marks.redesign_of(body) is not None:  # 直した設計の承認を、AI の回答によらず新しく問う（#7192）
+        if job.data.get(design_ahead.DRAWING):
+            answer, unmet, code = _design_left(job, answer, unmet)
+        elif criteria_marks.redesign_of(body) is not None:  # 直した設計の承認を、AI の回答によらず新しく問う（#7192）
             unmet = start_conditions.asking_design(unmet)
         left = {"unmet": unmet, leftover.CODE: code, leftover.CONDITIONS: conditions}
         told = {"change_kind": answer.change_kind, guides.CHANGED: answer.operation_changed}
         job.save(title=answer.title, summary=answer.summary, feedback=None, **told, **left)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
+
+
+def _design_left(job: Job, answer: Answer, unmet: Sequence[str]) -> tuple[Answer, list[str], bool]:
+    """設計だけの回の AI の回答を、承認の後に実装する残りにする（回答・残り・コードの作業が残るか。#7278）。
+
+    残りにはこの PR の設計の承認の行を必ず入れる。AI が書いた、ほかの人が決めることは別の質問にせず、承認の材料の「決めること」へ移す。
+    受け入れ条件は、まだ実装していないので、確かめたと数えない。"""
+    rows = [" ".join(u.split()) for u in start_conditions.asking_design(unmet)]
+    asks = [u for u in rows[1:] if u.startswith(f"{start_conditions.DECIDE}:")]
+    if asks:
+        body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+        kept = start_conditions.section_text(body, design_ahead.HEADING)
+        rows_kept = [] if kept is None else kept.splitlines()
+        added = [requirement_gate.decision_row(u.partition(":")[2].strip()) for u in asks]
+        text = "\n".join(dict.fromkeys([*rows_kept, *added]))
+        job.outside.note_in_issue(job.number, design_ahead.HEADING, text)
+    told = None if answer.material is None else {**answer.material, "criteria": None}
+    return answer._replace(material=told), [u for u in rows if u not in asks], True
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -268,6 +291,11 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if marks:
         raise Failed("衝突マーカーが残っている", "\n".join(marks))
     git.run("add", "-A")  # 新しいファイルも検査の対象にする
+    if job.data.get(design_ahead.DRAWING) and (extra := design_ahead.outside_design(changed_files(git, job.changed_since()))):
+        rows = "\n".join(f"- {path}" for path in extra)
+        raise Failed(
+            "設計だけを作る回なのに、設計の承認の前にほかのファイルを変えた", f"次の変更を取り消し、残りとして unmet に書く:\n{rows}"
+        )
     logs = [*doc_checks.failure_logs(job, check_commands(destination.config_in(tree)), step["seconds"]), *debt.worsened_logs(job)]
     if logs:
         raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))

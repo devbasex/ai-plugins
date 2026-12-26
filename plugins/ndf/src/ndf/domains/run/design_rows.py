@@ -10,7 +10,7 @@ from typing import Any, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github_pulls import GITHUB_URL
-from ndf.domains.run import design_docs, design_judge, flow
+from ndf.domains.run import design_ahead, design_docs, design_judge, flow
 from ndf.domains.run.material import NOT_TOLD, Item, known_item, none_item, unavailable_item
 
 # 承認の材料の項目
@@ -36,6 +36,8 @@ def _design_row(data: Optional[Mapping[str, Any]], repo: str, pr: int, head: str
         return {"issue": None, "pr": pr, "title": None, **unavailable_item("ndf run の記録が無い")}
     note = data.get(design_docs.KEY)
     about = {"issue": data["issue"], "pr": pr, "title": None if note is None else note["title"]}
+    if data.get(design_ahead.DRAWING):
+        return {**about, **none_item("設計書か画面モックだけを作った PR で、設計の承認で確かめる")}
     if note is None:
         return {**about, **_unnoted(data.get("mode"))}
 

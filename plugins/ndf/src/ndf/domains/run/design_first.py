@@ -17,6 +17,8 @@ from typing import Any, NamedTuple, Optional
 from ndf.domains.run import criteria_edits, start_conditions
 
 HEADING = "## 先に作るか"
+# 従う判定を残す記録の項目: `first`・`makes`・`why`（`Verdict`）
+KEY = "design_first"
 MOCK, DOCUMENT = "画面モック", "設計書"
 # AI の回答（`design_first.schema.json`）の真偽の項目から、本文に書く名前へ
 MAKES = {"screen_mock": MOCK, "design_document": DOCUMENT}
@@ -47,6 +49,13 @@ def verdict_line(verdict: Verdict) -> str:
     made = f"（{'・'.join(verdict.makes)}）" if verdict.makes else ""
     why = f": {verdict.why}" if verdict.why else ""
     return f"- 先に作{'る' if verdict.first else 'らない'}{made}{why}"
+
+
+def first_in(body: Optional[str]) -> Optional[bool]:
+    """本文の判定が先に作るか。判定が無いか、1 つに決まらなければ None。"""
+    text = start_conditions.section_text(body, HEADING)
+    rows = [] if text is None else [row["how"] for row in _ROW.finditer(text)]
+    return rows == ["る"] if len(rows) == 1 else None
 
 
 def verdict_of(body: Optional[str]) -> Optional[Verdict]:

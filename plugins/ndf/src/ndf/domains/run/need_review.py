@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from ndf.adapters import paths
 from ndf.adapters.git import Git
-from ndf.domains.run import step_settings, switch
+from ndf.domains.run import design_ahead, step_settings, switch
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files, changes_hash, written_docs
 from ndf.domains.run.flow import Job, definition_file
 from ndf.testing.related import is_test_file
@@ -44,6 +44,9 @@ def need_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     before = job.data.get(KEY)
     if job.data.get("review_done") or (before is not None and before["needed"]):
         job.skip()
+        return
+    if job.data.get(design_ahead.DRAWING):
+        _keep_decision(job, True, "人が承認する設計なので、文書と画面モックだけでも読む")
         return
     git = Git(job.tree)
     git.run("add", "-A")

@@ -33,6 +33,8 @@ CHANGED = "前の承認から変わったこと"
 DESIGN = "材料の設計"
 # 質問に出す受け入れ条件の頭
 CRITERION = "受け入れ条件"
+# 先に作るかの判定（`design_judge`）で必要でなくなった承認の行に、チェックと一緒に足す文（#7278）
+WITHDRAWN = "先に作るかの判定で、この承認は必要でなくなった"
 NO_MATERIAL = "承認の材料がまだ本文に無い。Issue を開いて読む"
 _CONDITION = re.compile(rf"^{start_conditions.DECIDE}:\s*{NAME}(?::\s*\d+ 回目)?(?=$|[\s（(])")
 # チェックが付いていても承認と読まない回答（行の後ろの `（<回答>: <回答者>・<時刻>）`）
@@ -49,9 +51,9 @@ class Decision(NamedTuple):
     why: str
 
 
-def turned_on(main: Path) -> bool:
-    """メインディレクトリ `main` のリポジトリで、要求の承認のフィーチャートグルが On か。"""
-    return bool(settings.Settings(main, main, os.environ).feature(FEATURE))
+def turned_on(main: Path, feature: str = FEATURE) -> bool:
+    """メインディレクトリ `main` のリポジトリで、フィーチャートグル `feature`（既定は要求の承認）が On か。"""
+    return bool(settings.Settings(main, main, os.environ).feature(feature))
 
 
 def criterion(design: Optional[str] = None) -> str:
@@ -64,8 +66,18 @@ def is_requirement(condition: str) -> bool:
     return _CONDITION.match(condition) is not None
 
 
-def _rows(body: Optional[str]) -> list[dict[str, Any]]:
+def _written_rows(body: Optional[str]) -> list[dict[str, Any]]:
     return [c for c in start_conditions.read_conditions(body) if is_requirement(c["text"])]
+
+
+def _rows(body: Optional[str]) -> list[dict[str, Any]]:
+    """要求の承認の行。取り下げた行（`WITHDRAWN`）は、承認を求めていないので除く。"""
+    return [c for c in _written_rows(body) if WITHDRAWN not in c["text"]]
+
+
+def is_withdrawn(body: Optional[str]) -> bool:
+    """本文に、取り下げた要求の承認の行があるか。"""
+    return len(_written_rows(body)) > len(_rows(body))
 
 
 def has_condition(body: Optional[str]) -> bool:
@@ -86,10 +98,26 @@ def open_condition(body: Optional[str]) -> Optional[str]:
 
 
 def next_condition(body: Optional[str]) -> str:
-    """これから承認を求める行の文。回答を待つ行があればその文、前の回の回答があれば次の回の文。"""
-    count = len(_rows(body)) + 1
+    """これから承認を求める行の文。回答を待つ行があればその文、前の回の回答か取り下げた行があれば次の回の文。"""
+    count = len(_written_rows(body)) + 1
     first = f"{start_conditions.DECIDE}: {NAME}"
     return open_condition(body) or (first if count == 1 else f"{first}: {count} 回目")
+
+
+def decision_row(text: str) -> str:
+    """承認の材料の「決めること」の 1 行。"""
+    return f"- {DECISION}: {text}"
+
+
+def render_design_material(material: Mapping[str, Any], decisions: Sequence[Decision], heading: str) -> str:
+    """設計の承認の材料の章 `heading`（#7278）。画面のモックは、設計の PR が実物を持つので書かない。"""
+    line = criteria_edits.one_line
+    rows = [
+        f"- {PURPOSE}: {line(material['purpose'])}",
+        *(f"- {KEPT}: {line(kept)}" for kept in material["kept_as_is"]),
+        *(decision_row(_decision_text(d)) for d in decisions),
+    ]
+    return f"{heading}\n\n" + "\n".join(rows) + "\n"
 
 
 def render_material(material: Mapping[str, Any], decisions: Sequence[Decision], changed: Optional[str] = None) -> str:
@@ -101,7 +129,7 @@ def render_material(material: Mapping[str, Any], decisions: Sequence[Decision], 
         f"- {PURPOSE}: {line(material['purpose'])}",
         *([] if changed is None else [f"- {CHANGED}: {line(changed)}"]),
         *(f"- {KEPT}: {line(kept)}" for kept in material["kept_as_is"]),
-        *(f"- {DECISION}: {_decision_text(d)}" for d in decisions),
+        *(decision_row(_decision_text(d)) for d in decisions),
         f"- {MOCK}:\n\n{mock}",
     ]
     return f"{HEADING}\n\n" + "\n".join(rows) + "\n"
@@ -117,26 +145,26 @@ def material_of(body: Optional[str]) -> Optional[str]:
     return start_conditions.section_text(body, HEADING)
 
 
-def _material_rows(body: Optional[str]) -> list[str]:
-    found = material_of(body)
+def _material_rows(body: Optional[str], heading: str = HEADING) -> list[str]:
+    found = start_conditions.section_text(body, heading)
     return [] if found is None else found.splitlines()
 
 
-def material_decisions(body: Optional[str]) -> list[str]:
-    """承認の材料の「決めること」の行。"""
-    return [row for row in _material_rows(body) if row.startswith(f"- {DECISION}: ")]
+def material_decisions(body: Optional[str], heading: str = HEADING) -> list[str]:
+    """承認の材料の章 `heading` の「決めること」の行。"""
+    return [row for row in _material_rows(body, heading) if row.startswith(f"- {DECISION}: ")]
 
 
-def already_decided(body: Optional[str], ask: str) -> bool:
+def already_decided(body: Optional[str], ask: str, heading: str = HEADING) -> bool:
     """承認の材料の「決めること」に、`ask` がもうあるか（空白と句読点の違いは問わない）。"""
     head = start_conditions.same_point(f"{DECISION}: {ask}")
-    return any(start_conditions.same_point(row.removeprefix("- ")).startswith(head) for row in _material_rows(body))
+    return any(start_conditions.same_point(row.removeprefix("- ")).startswith(head) for row in _material_rows(body, heading))
 
 
-def question_points(body: Optional[str]) -> list[str]:
-    """承認の質問に出す材料: 何のために作るか・本文の今の受け入れ条件・変えないこと・決めること・画面のモック。"""
+def question_points(body: Optional[str], heading: str = HEADING) -> list[str]:
+    """承認の質問に出す、章 `heading` の材料: 何のために作るか・本文の今の受け入れ条件・変えないこと・決めること・画面のモック。"""
     items: list[str] = []
-    for row in _material_rows(body):
+    for row in _material_rows(body, heading):
         if row.startswith("- "):
             items.append(row.removeprefix("- "))
         elif items and row.strip():  # 画面のモックの続きの行

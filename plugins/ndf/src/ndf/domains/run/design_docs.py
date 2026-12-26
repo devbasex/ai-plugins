@@ -18,7 +18,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_merge import merged_tree
 from ndf.adapters.git_parse import FULL_SHA
 from ndf.adapters.secret_lines import redact
-from ndf.domains.run import approved_design, design_judge, flow
+from ndf.domains.run import approved_design, design_ahead, design_judge, flow
 from ndf.domains.run.approved_design import ApprovedDesign
 from ndf.domains.run.outside import NO_COMMENTS
 
@@ -35,8 +35,8 @@ Item = dict[str, Any]
 
 
 def tidies(job: flow.Job, step: Mapping[str, Any]) -> bool:
-    """工程 `step` が、設計書の章と画面モックを整える（確かめる）か。"""
-    return bool(step.get(STEP)) and job.feature(design_judge.FEATURE)
+    """工程 `step` が、設計書の章と画面モックを整える（確かめる）か。設計だけの回（`design_ahead`）は、合わせる実装がまだ無いので行わない。"""
+    return bool(step.get(STEP)) and not job.data.get(design_ahead.DRAWING) and job.feature(design_judge.FEATURE)
 
 
 def approved_in_issue(job: flow.Job) -> Optional[ApprovedDesign]:

@@ -1,0 +1,426 @@
+"""先に作るかの判定で分かれる、作る前の承認（#7278）: 先に作る Issue は設計の承認だけを、先に作らない Issue はモードに合わせて求める。
+
+`ndf run` の工程と `ndf supervisor` の周を、同じ 1 つの Issue の本文でつないで流す。設計の PR の番号は 70 になる。"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
+from ndf.domains.ask import store
+from ndf.domains.queue import decisions, design_moves, observe, plan, shape, status
+from ndf.domains.queue.design_world import DesignOps
+from ndf.domains.run import approved_design, criteria_marks, design_ahead, design_first, flow, requirement_gate, start_conditions, steps
+from ndf.domains.run.outside import Answer, Outside
+
+from .test_run_requirement_approval import BODY, ROW, _answer, _asked, _review, _Run
+from .test_run_requirement_approval import World as _World
+from .test_run_requirement_approval import _keep_labels as _keep_labels  # noqa: PLC0414 autouse の fixture
+
+PR = "https://github.com/o/r/pull/70"
+DESIGN = f"decide: 設計の承認: {PR}"
+FIRST = "- 先に作る（画面モック・設計書）: 新しいページかパネルを作る"
+LATER = "- 先に作らない: 今ある部品を足すだけ"
+MODES = ["prototype", "standard", "strict"]
+
+
+def _with(row: str, body: str = BODY) -> str:
+    return f"{body}\n{design_first.HEADING}\n\n{row}\n"
+
+
+class World(DesignOps, _World):
+    """設計の PR 70 が設計書と画面モックを持つ、`ndf supervisor` の外の口。"""
+
+    unread = ""
+
+    def _issues(self, main: str) -> Any:
+        return self.issues
+
+    def _design(self, url: str) -> tuple[Optional[decisions.Design], str]:
+        files = ("docs/list.md", "issues/7/mock/list.html", "issues/7/mock/list--pc.png")
+        return (None, self.unread) if self.unread else (decisions.Design(url, "一覧の設計", "## なぜ\n\n表が長い", "a" * 40, files), "")
+
+    def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:
+        link = self.issues.link(number)
+        pull = decisions.design_url(condition, link)
+        facts = decisions.Facts("絞り込み", self.body, reason, *((None, "") if pull is None else self._design(pull)))
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
+
+    def apply_decision(self, main: str, question: dict[str, Any]) -> dict[str, Any]:
+        self.keep_approved_design(main, question)
+        return super().apply_decision(main, question)
+
+    def design_merged(self, main: str, number: int, design: str) -> bool:
+        return True
+
+    @property
+    def body(self) -> str:
+        return self.issues.bodies[123]
+
+
+class Run(_Run):
+    """設計だけの回では `drawn` のファイルを、ほかの回ではコードを書く `ndf run`。"""
+
+    note_in_issue = Outside.note_in_issue
+    drawn = ("docs/list.md", "issues/7/mock/list--pc.png")
+    asks: tuple[str, ...] = ()
+
+    def wait_on(self, number: int, unmet: Sequence[str]) -> None:
+        self.github.body = start_conditions.put_section(self.github.body, start_conditions.conditions_section(unmet))
+
+    def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+        self.unmet = ("100 件まで出るは未実装", *self.asks) if drawing(prompt) else ()
+        answer = super().ask(prompt, worktree, step, env)
+        if not drawing(prompt):
+            return answer
+        (worktree / "a.txt").write_text("0\n")  # 元の偽物が書くコードを、元の中身に戻す
+        for name in self.drawn:
+            (worktree / name).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / name).write_text(f"{len(self.prompts)}\n")
+        met = [{"criterion": "100 件まで出る", "met": True, "test": "test_a"}]
+        told = {"criteria": met, **dict.fromkeys(("behavior", "impact", "unverified", "rollback"))}
+        return answer._replace(material=told)
+
+    def design_text(self, design: str) -> Optional[str]:
+        return "## 一覧の設計"
+
+    @property
+    def coded(self) -> bool:
+        """設計だけの回のほかで、コードを書く AI を呼んだか。"""
+        return any("次の Issue をこの作業場所で実装" in p and not drawing(p) for p in self.prompts)
+
+
+def drawing(prompt: str) -> bool:
+    return "## 先に作る設計（ndf run）" in prompt or "## 設計への変更要求（ndf run）" in prompt
+
+
+@pytest.fixture
+def main(repo: Path) -> Path:
+    (repo / ".ndf/run").mkdir(exist_ok=True)
+    _toggle(repo)
+    return repo
+
+
+def _toggle(main: Path, on: bool = True, approval: bool = True) -> None:
+    features = {design_first.KEY: on, requirement_gate.FEATURE: approval}
+    (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": features}), encoding="utf-8")
+
+
+def _drive(main: Path, outside: Run, mode: str = "prototype", merged: bool = False, left: Any = None) -> dict[str, Any]:
+    """Issue 7 を流す。`merged` なら、マージした PR の残りを作る続きの回にする（`claims` と同じ形）。`left` は、記録に無い残り。"""
+    job = flow.Job.open(7, main / ".ndf/run", main, outside)
+    if merged:
+        before = {k: job.data[k] for k in ("pr", "unmet", "unmet_code", "conditions")}
+        flow.reset_record(job)
+        job.data = {**job.data, "before": before}
+    elif left is not None:
+        job.data = {**job.data, "before": left}
+
+    def choose(job: flow.Job, step: Any) -> str:
+        job.save(mode_reason="決めた理由")
+        return mode
+
+    flow.run(job, choose, steps.ACTIONS)
+    return job.data
+
+
+def _built(data: dict[str, Any], mode: str) -> bool:
+    """実装の PR を出したか。運用中のモードでは、本番へのマージの承認（作った後の承認）で止まる。"""
+    return bool(data["status"] == ("done" if mode == "prototype" else "waiting") and "pr" in data)
+
+
+def _cycle(world: World, main: Path, entry: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    entry = entry if entry is not None else {**shape.new_entry(), "authors": "all"}
+    observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    design_moves.withdraw_unneeded(world, str(main), entry)  # type: ignore[arg-type]
+    design_moves.replace_designs(world, str(main), entry)  # type: ignore[arg-type]
+    observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    return entry
+
+
+def _initial(main: Path) -> None:
+    (main / ".ndf/project.json").write_text(json.dumps({"phase": "initial"}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_先に作る_Issue_は_設計と_AI_のレビューの後に設計の承認を_1_件だけ求め_承認されるまで実装しない(main: Path, mode: str) -> None:
+    world = World(_with(FIRST))
+    outside = Run(main, world, "new_feature", _review(), _review(to_decide=[]))
+    data = _drive(main, outside, mode)
+    assert data["status"] == "done", data["reason"]
+    assert (outside.calls.count("ask"), outside.calls.count("review"), outside.coded) == (1, 1, False)
+    assert outside.calls.index("ask") < outside.calls.index("review") and "close" not in outside.calls
+    entry = _cycle(world, main)
+    entry = _cycle(world, main, entry)  # 設計の承認は、要求の承認へ置き換えない
+    (asked,) = _asked(main)
+    assert asked["decide"]["condition"] == DESIGN and entry["queue"] == [] and outside.kinds_asked == []
+    assert "- [ ] 100 件まで出る" in world.body  # 設計だけの回は、受け入れ条件を満たしたと数えない
+    assert _drive(main, outside, mode, merged=True)["status"] == "stopped" and not outside.coded  # 計画の外で流しても作らない
+
+    _answer(main, decisions.APPROVE)
+    assert _cycle(world, main, entry)["queue"] == [123]
+    data = _drive(main, outside, mode)
+    assert _built(data, mode), data["reason"]
+    assert outside.coded and len(_asked(main)) == 1 and not criteria_marks.has_requirement(world.body)
+
+
+def test_設計の承認の資料に_設計書とモック_受け入れ条件_決めることが載り_承認した設計を本文に残す(main: Path) -> None:
+    world = World(_with(FIRST))
+    outside = Run(main, world, "new_feature", _review(), _review(to_decide=[]))
+    outside.asks = ("decide: 列の幅を固定するか → 推す案: 固定しない（理由: 語が切れる）",)
+    _drive(main, outside)
+    entry = _cycle(world, main)
+    (asked,) = _asked(main)  # 設計を書く AI が見つけた決めることも、別の質問にしない
+    assert asked["findings"] == [
+        "表が長い",
+        "何のために作るか: 一覧から目当ての行をすぐ見つけられる",
+        "受け入れ条件: 名前を入れて絞り込むと、名前に語を含む行だけが出る",
+        "受け入れ条件: 100 件まで出る",
+        "変えないこと: 一覧の並び順",
+        "決めること: 絞り込みの履歴を残すか残さないか → 推す案: 残さない（理由: 後から消せない）",
+        "決めること: 列の幅を固定するか → 推す案: 固定しない（理由: 語が切れる）",
+    ]
+    assert [link["title"] for link in asked["links"] if link["kind"] == "doc"] == [
+        "docs/list.md",
+        "issues/7/mock/list.html",
+        "issues/7/mock/list--pc.png",
+    ]
+    _answer(main, decisions.APPROVE)
+    world.unread = "GitHub が落ちている"
+    entry = _cycle(world, main, entry)
+    assert entry["queue"] == [] and approved_design.approved_of(world.body) is None  # 記録を残せるまで進めない
+    world.unread = ""
+    assert _cycle(world, main, entry)["queue"] == [123]
+    kept = approved_design.approved_of(world.body)
+    assert kept is not None and (kept.pull, kept.commit, len(kept.files)) == (PR, "a" * 40, 3)
+
+
+def test_設計の承認で決まったとおりに_受け入れ条件を直してから実装する(main: Path) -> None:
+    world = World(_with(FIRST))
+    edit = {"row": 2, "text": "50 件まで出る", "why": "遅い", "changes_meaning": True}
+    outside = Run(main, world, "other", _review(edit, to_decide=[]), _review(edit, to_decide=[]))
+    _drive(main, outside)
+    assert "- [ ] 100 件まで出る" in world.body
+    entry = _cycle(world, main)
+    _answer(main, decisions.APPROVE)
+    _cycle(world, main, entry)
+    data = _drive(main, outside, merged=True)
+    assert data["status"] == "done", data["reason"]
+    assert "- [ ] 50 件まで出る" in world.body and "50 件まで出る" in outside.prompts[-1]
+
+
+def test_変更要求の後は_設計だけを直して_新しい_PR_の承認を求める(main: Path) -> None:
+    world = World(_with(FIRST))
+    outside = Run(main, world, "other", *(_review(to_decide=[]) for _ in range(2)))
+    _drive(main, outside)
+    entry = _cycle(world, main)
+    _answer(main, decisions.CHANGE, "列を減らす")
+    entry = _cycle(world, main, entry)
+    assert entry["queue"] == [123]
+    outside.next_pr = 71
+    data = _drive(main, outside, merged=True)
+    assert data["status"] == "done", data["reason"]
+    entry["queue"] = []
+    entry = _cycle(world, main, entry)
+    (waiting,) = [q for q in _asked(main) if q["state"] == store.WAITING]
+    assert waiting["decide"]["condition"] == DESIGN.replace("/70", "/71") and entry["queue"] == [] and not outside.coded
+
+
+def test_設計だけの回でコードを変えたら_承認の前にマージしない(main: Path) -> None:
+    outside = Run(main, World(_with(FIRST)), "other", _review())
+    outside.drawn = ("docs/list.md", "src/list.py")
+    data = _drive(main, outside)
+    assert data["status"] == "stopped" and "pr" not in data
+    assert "src/list.py" in outside.prompts[-1] and "- docs/list.md" not in outside.prompts[-1]  # 直す AI に、取り消すファイルを渡す
+
+
+@pytest.mark.parametrize(("path", "stray"), [("docs/a.html", False), ("README.md", False), ("a/b.PNG", False), ("web/a.html", True)])
+def test_設計の_PR_に入れてよいのは_文書と画像と_文書のディレクトリの下だけ(path: str, stray: bool) -> None:
+    assert design_ahead.outside_design([path]) == ([path] if stray else [])
+
+
+def test_prototype_で先に作らない_Issue_は_作る前の承認を求めずに実装する(main: Path) -> None:
+    world = World(_with(LATER))
+    outside = Run(main, world, "new_feature", _review())
+    data = _drive(main, outside)
+    _cycle(world, main)
+    assert data["status"] == "done", data["reason"]
+    assert (outside.coded, outside.kinds_asked, _asked(main)) == (True, [], [])
+
+
+@pytest.mark.parametrize("mode", ["standard", "strict"])
+def test_standard_の類で先に作らない_Issue_は_要求の承認を求める(main: Path, mode: str) -> None:
+    world = World(_with(LATER))
+    outside = Run(main, world, "new_feature", _review(to_decide=[]))
+    assert _drive(main, outside, mode)["status"] == "stopped" and not outside.coded
+    entry = _cycle(world, main)
+    (asked,) = _asked(main)
+    assert asked["decide"]["condition"] == ROW
+    _answer(main, decisions.APPROVE)
+    _cycle(world, main, entry)
+    assert _built(_drive(main, outside, mode), mode) and outside.coded
+
+
+def test_設計の承認を待つ間は流している_Issue_に数えず_status_に設計の承認を待っていると出る(
+    main: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(_with(FIRST))
+    _drive(main, Run(main, world, "other", _review()))
+    entry = _cycle(world, main)
+    assert (entry["running"], entry["queue"], [w["issue"] for w in entry[shape.WAITS]]) == ([], [], [123])
+    state = {**shape.initial(), "repos": {str(main): entry}}
+    monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
+    monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
+    (item,) = [i for i in status.state_result("queue", main, None)["items"] if i["kind"] == "issue"]
+    assert item["name"] == "#123" and DESIGN in item["reason"] and item["asks"] == [q["id"] for q in _asked(main)]
+
+
+@pytest.mark.parametrize("row", [None, LATER, FIRST])
+def test_要求の承認を待つ_prototype_の_Issue_は_質問を取り下げて流し_判定に従って進む(main: Path, row: Optional[str]) -> None:
+    _initial(main)
+    _toggle(main, on=False)
+    world = World(BODY if row is None else _with(row))
+    outside = Run(main, world, "new_feature", _review(), _review())
+    _drive(main, outside)
+    entry = _cycle(world, main)
+    assert [q["state"] for q in _asked(main)] == [store.WAITING]  # トグルを On にする前に出した質問
+
+    _toggle(main)
+    entry = _cycle(world, main, entry)
+    assert [q["state"] for q in _asked(main)] == [store.RETRACTED]
+    assert _cycle(world, main, entry)["queue"] == [123]
+    data = _drive(main, outside)
+    assert data["status"] == "done", data["reason"]
+    assert (len(outside.design_asked), outside.coded) == (int(row is None), row != FIRST)
+    assert [q["state"] for q in _asked(main)] == [store.RETRACTED]
+
+
+# マージ済みの設計の PR 70 の残り
+LEFT = {"pr": 70, "unmet": [DESIGN, "作りの残りが未実装"], "unmet_code": True, "conditions": None}
+
+
+def _moved(main: Path, row: Optional[str]) -> tuple[World, Run, dict[str, Any]]:
+    """設計の承認の質問を出した後に、要求の承認に置き換えた Issue。"""
+    _toggle(main, on=False, approval=False)
+    waiting = f"{BODY}\n## 着手の条件\n\n- {DESIGN}\n"
+    world = World(waiting if row is None else _with(row, waiting))
+    entry = _cycle(world, main)
+    _toggle(main, on=False)
+    entry = _cycle(world, main, entry)
+    assert f"- [ ] {ROW}（材料の設計: {PR}）" in world.body and [q["state"] for q in _asked(main)] == [store.RETRACTED]
+    outside = Run(main, world, "other", _review(), _review())
+    return world, outside, entry
+
+
+@pytest.mark.parametrize(("row", "initial"), [(None, True), (FIRST, True), (FIRST, False)])
+def test_要求の承認に置き換えた設計は_承認の前にトグルを_On_にすると_設計の承認へ戻して待つ(
+    main: Path, row: Optional[str], initial: bool
+) -> None:
+    if initial:
+        _initial(main)
+    world, outside, entry = _moved(main, row)
+    assert _drive(main, outside, left=LEFT)["status"] == "stopped"  # 要求の承認の材料をまとめて待つ
+    entry["queue"] = []
+    entry = _cycle(world, main, entry)
+
+    _toggle(main)
+    for _ in range(3):
+        entry = _cycle(world, main, entry)
+    (question,) = [q for q in _asked(main) if q["state"] == store.WAITING]
+    assert question["decide"]["condition"] == DESIGN and entry["queue"] == [] and not criteria_marks.has_requirement(world.body)
+    assert any(point.startswith("決めること: ") for point in question["findings"])  # 要求の承認の材料にあったもの
+    assert _drive(main, outside)["status"] == "stopped" and not outside.coded  # 計画の外で流しても作らない
+
+    _answer(main, decisions.APPROVE)
+    assert _cycle(world, main, entry)["queue"] == [123]
+    data = _drive(main, outside)
+    assert data["status"] == "done" and outside.coded, data["reason"]
+
+
+@pytest.mark.parametrize(("row", "asks"), [(None, ROW), (FIRST, DESIGN)])
+def test_要求の承認に置き換えた設計は_承認の前に_ndf_run_だけで流しても_実装しない(main: Path, row: Optional[str], asks: str) -> None:
+    _initial(main)
+    world, outside, _ = _moved(main, row)
+    _toggle(main)
+    assert _drive(main, outside, left=LEFT)["status"] == "stopped" and not outside.coded
+    assert [c["text"] for c in start_conditions.read_conditions(world.body) if not c["checked"] and c["kind"] == "decide"] == [asks]
+
+
+@pytest.mark.parametrize(
+    ("rows", "stage"),
+    [
+        (f"- [x] {DESIGN}（承認する: オーナー・2026-12-26）", design_ahead.Stage.BUILD),
+        (f"- [x] {DESIGN}（要求の承認に置き換えた）", design_ahead.Stage.DRAW),
+        (f"- [x] {DESIGN}（{requirement_gate.WITHDRAWN}）", design_ahead.Stage.DRAW),
+        (f"- [x] {DESIGN}（要求の承認に置き換えた）\n- [x] {ROW}（承認する: オーナー・2026-12-26）", design_ahead.Stage.BUILD),
+        (f"- [x] {DESIGN}（要求の承認に置き換えた）\n- {ROW}", design_ahead.Stage.DRAW),
+    ],
+)
+@pytest.mark.parametrize("continuing", [True, False])
+def test_置き換えたか取り下げた設計の承認は_続きの回でも承認と数えない(rows: str, stage: design_ahead.Stage, continuing: bool) -> None:
+    assert design_ahead.design_stage(f"{BODY}\n## 着手の条件\n\n{rows}\n", [], continuing) is stage
+
+
+def test_運用中のリポジトリの要求の承認と_人が受け入れ条件で求めた承認は_取り下げない(main: Path) -> None:
+    waiting = f"\n## 着手の条件\n\n- {ROW}\n"
+    world = World(f"{BODY}{waiting}")
+    _cycle(world, main)
+    assert [q["state"] for q in _asked(main)] == [store.WAITING] and world.body == f"{BODY}{waiting}"
+    _initial(main)
+    world.issues.bodies[123] = named = f"{BODY}- [ ] {ROW}\n{waiting}"
+    _cycle(world, main)
+    assert [q["state"] for q in _asked(main)] == [store.WAITING] and world.body == named
+
+
+def test_設計の承認を待つ間に先に作らないと書き換えると_prototype_は承認を取り下げて実装する(main: Path) -> None:
+    _initial(main)
+    world = World(_with(FIRST))
+    outside = Run(main, world, "other", _review())
+    _drive(main, outside)
+    entry = _cycle(world, main)
+    world.issues.bodies[123] = world.body.replace(FIRST, LATER)
+    entry = _cycle(world, main, entry)
+    assert [q["state"] for q in _asked(main)] == [store.RETRACTED]
+    assert _cycle(world, main, entry)["queue"] == [123]
+    data = _drive(main, outside, merged=True)
+    assert data["status"] == "done" and outside.coded, data["reason"]
+
+
+@pytest.mark.parametrize(("before", "after", "coded"), [(LATER, FIRST, False), (FIRST, LATER, True)])
+def test_見直しの後_作業場所を作る前に判定を書き換えると_書き換えた判定の承認に従う(
+    main: Path, monkeypatch: pytest.MonkeyPatch, before: str, after: str, coded: bool
+) -> None:
+    world = World(_with(before))
+    outside = Run(main, world, "other", _review(), _review())
+    reread, swaps = steps.design_judge.reread, [after]
+
+    def rewriting(job: flow.Job) -> None:
+        if swaps:
+            world.issues.bodies[123] = world.body.replace(before, swaps.pop())
+        reread(job)
+
+    monkeypatch.setattr(steps.design_judge, "reread", rewriting)
+    data = _drive(main, outside)
+    assert data["status"] == "done", data["reason"]
+    assert outside.coded is coded and (start_conditions.section_text(world.body, design_ahead.HEADING) is not None)
+    _cycle(world, main)
+    assert [q["decide"]["condition"] for q in _asked(main)] == ([] if coded else [DESIGN])
+    assert all("前の実装をやり直す" not in p for p in outside.prompts)
+
+
+def test_トグルが_Off_なら_本文に判定があっても_要求の承認を求め_設計の承認を要求の承認へ置き換える(main: Path) -> None:
+    _toggle(main, on=False)
+    _initial(main)
+    world = World(_with(FIRST))
+    outside = Run(main, world, "new_feature", _review())
+    assert _drive(main, outside)["status"] == "stopped" and not outside.coded
+    _cycle(world, main)
+    (asked,) = _asked(main)
+    assert asked["decide"]["condition"] == ROW
+    moved = World(_with(FIRST, f"{BODY}\n## 着手の条件\n\n- {DESIGN}\n"))
+    _cycle(moved, main)
+    assert f"- [ ] {ROW}（材料の設計: {PR}）" in moved.body

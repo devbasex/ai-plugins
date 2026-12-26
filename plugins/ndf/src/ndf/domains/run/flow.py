@@ -63,6 +63,7 @@ from ndf.core import durable_calls, settings, tracker
 from ndf.domains.run import (
     ab_decide,
     children,
+    design_ahead,
     halt,
     leftover,
     lock,
@@ -357,11 +358,12 @@ class Job:
         return arm
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
-        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残り、設計を直す指示を足す。
+        """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残り、設計だけを作るか直す指示を足す。
 
         指示が指す Skill の文書は、あるものだけを残す（`skill_files`）。作業場所（作る前ならメインディレクトリ）に MVV があれば読ませる（#5775）。"""
         issue = self.outside.issue(self.number)
         body = issue["body"] + leftover.before_text(self.data.get("before")) + leftover.redesign_text(issue["body"])
+        body += design_ahead.drawing_note(self.data, issue["body"])
         tree = Path(self.data["worktree"]) if self.data.get("worktree") else self.main  # 作業場所を作る前の工程は、メインディレクトリで読む
         text = skill_files.load_prompt(definition_file(step["prompt"]), self.say, tree)
         return text.format(name=self.name, title=issue["title"], body=body, **values)
@@ -867,10 +869,14 @@ def _move_slot(job: Job, run: str) -> None:
 
 
 def _act_if_on(job: Job, step: Mapping[str, Any], action: Action) -> None:
-    """工程 `step` を行う。工程の `feature` のフラグが Off なら、行わずに省いたと記録する（#6709）。"""
+    """工程 `step` を行う。工程の `feature` のフラグが Off なら、行わずに省いたと記録する（#6709）。設計だけの回では、コードを前提にする工程（`coded`）も省く（#7278）。"""
     name = step.get("feature")
     if name is not None and not job.feature(name):
         job.say(f"フラグ {name} が Off なので飛ばす")
+        job.skip()
+        return
+    if job.data.get(design_ahead.DRAWING) and "coded" in step:
+        job.say("設計だけを作る回なので飛ばす")
         job.skip()
         return
     action(job, step, None)
