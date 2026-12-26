@@ -75,6 +75,29 @@ PROCESS_PREFIXES = ("sprint/", "design/")
 NDF_PREFIXES = (*PROCESS_PREFIXES, "feat/", "release/")
 
 
+def _statuses(found: Any) -> dict[str, int]:
+    """`issues.redmine.statuses` を確かめた、終わり方 → チケットのステータスの ID。"""
+    if not isinstance(found, Mapping):
+        raise ConfigError("issues.redmine.statuses は done・rejected・reopen を持つ表で書く")
+    statuses: dict[str, int] = {}
+    for key in ("done", "rejected", "reopen"):
+        value = found.get(key)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ConfigError(f"issues.redmine.statuses.{key} は整数で書く: {value!r}")
+        statuses[key] = value
+    return statuses
+
+
+def _branch_prefix(prefix: Any) -> str:
+    """`issues.redmine.branch_prefix` を確かめた、チケットのブランチの接頭辞。NDF が作るブランチの接頭辞とは重ねられない。"""
+    if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
+        raise ConfigError(f"issues.redmine.branch_prefix は英小文字・数字・ハイフン・/ で書き、/ で終える: {prefix!r}")
+    for own in NDF_PREFIXES:
+        if prefix.startswith(own) or own.startswith(prefix):
+            raise ConfigError(f"issues.redmine.branch_prefix {prefix!r} は NDF の接頭辞 {own!r} と重なる")
+    return prefix
+
+
 def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_SERVER` が無くてもここでは止めない。"""
     raw = issues_section(project_doc(main)).get("redmine")
@@ -86,21 +109,8 @@ def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     project = raw.get("project")
     if not isinstance(project, str) or not project:
         raise ConfigError("issues.redmine.project は文字列で書く")
-    found = raw.get("statuses")
-    if not isinstance(found, Mapping):
-        raise ConfigError("issues.redmine.statuses は done・rejected・reopen を持つ表で書く")
-    statuses: dict[str, int] = {}
-    for key in ("done", "rejected", "reopen"):
-        value = found.get(key)
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ConfigError(f"issues.redmine.statuses.{key} は整数で書く: {value!r}")
-        statuses[key] = value
-    prefix = raw.get("branch_prefix")
-    if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
-        raise ConfigError(f"issues.redmine.branch_prefix は英小文字・数字・ハイフン・/ で書き、/ で終える: {prefix!r}")
-    for own in NDF_PREFIXES:
-        if prefix.startswith(own) or own.startswith(prefix):
-            raise ConfigError(f"issues.redmine.branch_prefix {prefix!r} は NDF の接頭辞 {own!r} と重なる")
+    statuses = _statuses(raw.get("statuses"))
+    prefix = _branch_prefix(raw.get("branch_prefix"))
     include = raw["include_subprojects"] if "include_subprojects" in raw else False
     if not isinstance(include, bool):
         raise ConfigError(f"issues.redmine.include_subprojects は true か false で書く: {include!r}")
