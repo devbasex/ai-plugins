@@ -19,7 +19,7 @@ from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import tracker
 from ndf.domains.queue import periodic_file
-from ndf.domains.queue.doc_split_world import ASSEMBLE, POLICY, TITLE_HEAD, SplitLook, SplitTarget
+from ndf.domains.queue.doc_split_world import ASSEMBLE, DAY, POLICY, TITLE_HEAD, SplitLook, SplitTarget
 from ndf.domains.records import doc_parts
 
 if TYPE_CHECKING:
@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 DOC_SPLIT = "doc_split"
 PATROL = periodic_file.Patrol(DOC_SPLIT, "衝突しやすい文書")
 BODY = "workflow/queue/doc_split_issue.md"
-DAY = 24 * 3600
 # まとめの文書の置き方の指示（まだ決まっていないリポジトリで選ばせる 2 つと、今の置き方を保つもの）
 MODES = "workflow/queue/doc_split_modes.json"
 

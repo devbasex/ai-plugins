@@ -418,7 +418,7 @@
         "target": {
           "type": "number",
           "minimum": 0,
-          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、idle-steps と unused-features は件数）"
+          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、ほかは件数）"
         },
         "threshold": {
           "type": "number",
@@ -435,6 +435,11 @@
           "minimum": 0,
           "maximum": 1,
           "description": "数える境の割合（0〜1）。idle-steps だけが使い、動いた件数の割合がこれ以下の工程を数える"
+        },
+        "least": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "数える境の値。この値以上のファイルを数える（code-conflicts は衝突した Issue の件数、code-changes は変えた PR の本数、large-files は MB、stale-files は変わっていない日数）。ほかの見るものは使わない"
         }
       },
       "additionalProperties": false

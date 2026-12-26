@@ -33,6 +33,7 @@ from ndf.domains.run.issues import GitHubIssues
 
 # 衝突しやすい文書を選ぶ基準の方針・断片に分けない文書の表
 POLICY = "queue.doc-split"
+DAY = 24 * 3600
 WHOLE = "whole-docs"
 # 行わない選び方の設定の位置と、その形
 SETTING = "/workflow/split_docs"
