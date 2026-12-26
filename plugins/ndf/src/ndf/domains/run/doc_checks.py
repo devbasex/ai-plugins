@@ -5,7 +5,8 @@
 
 - 静的解析: `paths` が無ければリポジトリの全体を見るので流す。あれば、変えたファイルを含むものだけを流す
 - テスト: 手元で流す設定（`means.decide`）で、`paths` が文書だけのものを流す
-- CI の失敗: 落ちたチェックがどれも、`paths` が文書だけの suite の `ci_jobs`（`<ワークフロー>#<ジョブ>`）のジョブなら、文書を直せば済むとみなす
+- CI の失敗: 落ちたチェックがどれも、`paths` が文書だけの suite の `ci_jobs`（`<ワークフロー>#<ジョブ>`）のジョブなら、文書を直せば済むとみなす。
+  ほかの suite と同じジョブは除く
 """
 
 from __future__ import annotations
@@ -95,13 +96,15 @@ def _check_designs(job: Job) -> None:
         raise DocsFailed("設計書の章と画面モックが実装に合わせて整っていない", "\n".join(f"- {gap}" for gap in found))
 
 
+def _ci_job_names(suites: Sequence[Suite]) -> set[str]:
+    """suite の `ci_jobs`（`<ワークフロー>#<ジョブ>`）に書いたジョブの名前。"""
+    return {j.partition("#")[2] for s in suites for j in (s["ci_jobs"] if "ci_jobs" in s else [])}
+
+
 def for_docs(job: Job, failed: Failed) -> Failed:
-    """CI の失敗 `failed` の落ちたチェックが、どれも文書だけの検査のものなら `DocsFailed` にして返す。ほかはそのまま返す。"""
+    """CI の失敗 `failed` の落ちたチェックが、どれも文書だけの検査のものなら `DocsFailed` にして返す。ほかはそのまま返す。
+    ほかの検査も流すジョブは、どの検査が落ちたかをチェックの名前で見分けられないので、文書だけの検査に数えない。"""
     names = set() if failed.log is None else fallen_names(failed.log)
-    docs = {
-        j.partition("#")[2]
-        for s in _declared_suites(destination.config_in(job.tree))
-        if _only_docs(s)
-        for j in (s["ci_jobs"] if "ci_jobs" in s else [])
-    }
+    suites = _declared_suites(destination.config_in(job.tree))
+    docs = _ci_job_names([s for s in suites if _only_docs(s)]) - _ci_job_names([s for s in suites if not _only_docs(s)])
     return DocsFailed(failed.reason, failed.log) if names and names <= docs else failed

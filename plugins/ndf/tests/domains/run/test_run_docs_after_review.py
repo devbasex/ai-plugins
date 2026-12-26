@@ -250,6 +250,18 @@ def test_CI_でほかの検査も落ちたら_今と同じくコードの直し�
     assert (data["status"], outside.calls.count("fix"), outside.calls.count("fix_docs")) == ("done", 1, 0)
 
 
+def test_CI_で文書の検査がほかの検査と同じジョブなら_コードの直しへ渡す(docs_repo: Path) -> None:
+    """ジョブの名前だけでは、文書とコードのどちらの検査が落ちたかを見分けられない（#7129）。"""
+    shared = [{**suite, "ci_jobs": [".github/workflows/x.yml#light"]} for suite in SUITES]
+    (docs_repo / ".ndf/project.json").write_text(json.dumps({"test": {"suites": shared}}))
+    git(docs_repo, "commit", "-am", "検査を 1 つのジョブにまとめる")
+    git(docs_repo, "push")
+    outside = Writes(docs_repo)
+    outside.merge_errors = [Failed("CI が落ちた", "## light: failure\n秘密らしい値")]
+    data = drive(docs_repo, outside)
+    assert (data["status"], outside.calls.count("fix"), outside.calls.count("fix_docs")) == ("done", 1, 0)
+
+
 def test_CI_の文書の失敗が一時的なら_文書を直さずに再実行へ回す(docs_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ndf.domains.run import steps
 
