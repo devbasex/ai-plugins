@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -195,6 +195,11 @@ def shown_ref(main: Path | str, number: int) -> str:
     """メインディレクトリ `main` のリポジトリの Issue の番号を、人が読む文に書く形（Redmine なら `#R<番号>`、ほかは `#<番号>`）。
     GitHub の PR の番号には使わない（管理先によらず `#<番号>`）。"""
     return f"{mark_of(kind_of(Path(main)))}{int(number)}"
+
+
+def ref_in(cwd: Path) -> Callable[[int], str]:
+    """`cwd`（リポジトリの中のどこか）のリポジトリの Issue の番号を、人が読む文に書く関数（Redmine なら `ticket_ref`、ほかと git の外は `issue_ref`）。"""
+    return issue_ref if redmine_main(cwd) is None else ticket_ref
 
 
 class TicketLink(NamedTuple):

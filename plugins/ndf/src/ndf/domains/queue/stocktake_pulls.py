@@ -279,16 +279,16 @@ def asking_text(row: Mapping[str, Any]) -> str:
     return f"対応する Issue の無い PR #{row['pr']}「{row['title']}」をどう扱うか: {row['reason']}。{how}"
 
 
-def rows_text(rows: Sequence[Mapping[str, Any]]) -> str:
-    """結果の行の文: PR ごとの扱いと理由、本人に付けた番号。無ければ空。"""
+def rows_text(rows: Sequence[Mapping[str, Any]], shown: Callable[[int], str] = tracker.issue_ref) -> str:
+    """結果の行の文: PR ごとの扱いと理由、本人に付けた番号。無ければ空。`shown` は結び付けた Issue の番号の書き方で、PR には使わない。"""
     if not rows:
         return ""
-    said = "・".join(_one_text(r) for r in rows)
+    said = "・".join(_one_text(r, shown) for r in rows)
     mine = [f"#{r['pr']}" for r in rows if r["assigned"]]
     return f"対応する Issue の無い PR {len(rows)} 件: {said}" + (f"。本人に付けた PR: {' '.join(mine)}" if mine else "")
 
 
-def _one_text(row: Mapping[str, Any]) -> str:
-    to = f" #{row['issue']}" if row["issue"] is not None else ""
+def _one_text(row: Mapping[str, Any], shown: Callable[[int], str]) -> str:
+    to = f" {shown(row['issue'])}" if row["issue"] is not None else ""
     failed = f"。反映していない: {row['error']}" if row["error"] is not None else ""
     return f"#{row['pr']} {HANDLINGS[row['action']]}{to}（{row['reason']}{failed}）"

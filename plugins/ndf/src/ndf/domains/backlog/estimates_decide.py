@@ -14,10 +14,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any, NamedTuple, Optional
 
+from ndf.core import tracker
 from ndf.domains.backlog import model
 from ndf.domains.backlog.model import Config, Estimate, EstimateError
 
@@ -63,12 +64,14 @@ def _fresh(raw: Any, digest: str) -> bool:
 
 
 class Sources(NamedTuple):
-    """見積の出どころ（採る順）: この回の入力・記録（estimates.json）・前回の順位の記録（rank.json）・説明の順位の表。"""
+    """見積の出どころ（採る順）: この回の入力・記録（estimates.json）・前回の順位の記録（rank.json）・説明の順位の表。
+    `shown` は外した理由の文に書く Issue の番号の書き方。"""
 
     given: Mapping[int, Any]
     stored: Mapping[str, Any]
     previous: Mapping[int, Any]
     tables: Mapping[int, Any]
+    shown: Callable[[int], str] = tracker.issue_ref
 
 
 def _pick(n: int, src: Sources, cfg: Config, digests: Optional[Mapping[int, str]]) -> tuple[Any, Optional[str], bool]:
@@ -117,7 +120,7 @@ def estimates(
                 excluded.append({"number": n, "reason": why})
             continue
         try:
-            est = model.parse_estimate({**raw, "number": n}, cfg, given=is_given)
+            est = model.parse_estimate({**raw, "number": n}, cfg, given=is_given, shown=src.shown)
         except EstimateError as exc:
             excluded.append({"number": n, "reason": str(exc)})
             continue
@@ -132,14 +135,16 @@ def unscored(numbers: list[int], stored: Mapping[str, Any], digests: Mapping[int
     return [n for n in numbers if not _fresh(stored.get(str(n)), digests[n])]
 
 
-def overlay_sizes(ests: Mapping[int, Estimate], sizes: Mapping[int, Any], cfg: Config) -> tuple[dict[int, Estimate], list[int]]:
+def overlay_sizes(
+    ests: Mapping[int, Estimate], sizes: Mapping[int, Any], cfg: Config, shown: Callable[[int], str] = tracker.issue_ref
+) -> tuple[dict[int, Estimate], list[int]]:
     """見積もりの記録から決めた Size を重ねた見積と、重ねた課題の番号。尺度にもマーカーにも無い値は `EstimateError`。"""
     out = dict(ests)
     sized = []
     for n in sorted(set(sizes) & set(ests)):
         size = sizes[n]
         if size != model.OVER_SCALE and size not in cfg.scale:
-            raise EstimateError(f"--sizes の #{n} の Size が尺度 {list(cfg.scale)} か {model.OVER_SCALE!r} でない: {size!r}")
+            raise EstimateError(f"--sizes の {shown(n)} の Size が尺度 {list(cfg.scale)} か {model.OVER_SCALE!r} でない: {size!r}")
         out[n] = replace(ests[n], size=size)
         sized.append(n)
     return out, sized

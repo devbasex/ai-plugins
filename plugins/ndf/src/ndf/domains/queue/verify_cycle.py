@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.core import settings
+from ndf.core import settings, tracker
 from ndf.domains.queue import (
     filed,
     history,
@@ -139,8 +139,8 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
         try:
             written.append({"issue": row["issue"], "text": row["text"], **world.apply_usage(main, row, settled)})
         except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ位置を進めず、次の周で書き直す（同じ結果を 2 回書いても 1 回と同じ）
-            _warn(main, f"#{row['issue']} に利用の記録の確かめを書けない", exc)
-            error = f"#{row['issue']} に書けない: {type(exc).__name__}: {exc}"
+            _warn(main, f"{tracker.shown_ref(main, row['issue'])} に利用の記録の確かめを書けない", exc)
+            error = f"{tracker.shown_ref(main, row['issue'])} に書けない: {type(exc).__name__}: {exc}"
             break
     _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), answers, len(written)), error, usage)
     for w in written:
@@ -187,7 +187,7 @@ def _drop_from_runs(world: World, main: str, got: dict[str, Any], done: set[tupl
             world.extend_verify(main, run["issue"], run["environment"], kept)
             run["rows"] = kept
         except Exception as exc:  # noqa: BLE001 外部コマンド: 外せなければ、ndf verify が確かめ直す（結果は同じ行に重ねない）
-            _warn(main, f"確かめの Issue #{run['issue']} から済んだ行を外せない", exc)
+            _warn(main, f"確かめの Issue {tracker.shown_ref(main, run['issue'])} から済んだ行を外せない", exc)
 
 
 def _sync_queue(entry: dict[str, Any], got: Mapping[str, Any]) -> None:
@@ -231,7 +231,7 @@ def _fold_runs(world: World, main: str, got: dict[str, Any]) -> None:
         try:
             listed = {(r["issue"], r["text"]) for r in world.verify_rows(main, number)}
         except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ残す記録の行のままにする
-            _warn(main, f"確かめの Issue #{number} の本文を読めない", exc)
+            _warn(main, f"確かめの Issue {tracker.shown_ref(main, number)} の本文を読めない", exc)
             continue
         rows = {(r["issue"], r["text"]): r for other in got["runs"] if other["issue"] == number for r in other["rows"]}
         folded[number] = {**run, "rows": [r for key, r in rows.items() if key in listed]}
@@ -311,7 +311,7 @@ def _follow_moves(world: World, main: str, got: dict[str, Any], rows: Sequence[M
         try:
             world.extend_verify(main, run["issue"], run["environment"], moved)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 書き換えられなければ、終わったときに結果を写す
-            _warn(main, f"確かめの Issue #{run['issue']} の移った行を書き換えられない", exc)
+            _warn(main, f"確かめの Issue {tracker.shown_ref(main, run['issue'])} の移った行を書き換えられない", exc)
 
 
 def _carry_keys(got: dict[str, Any], rows: Sequence[Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> None:
@@ -336,7 +336,7 @@ def _copy_moved(world: World, main: str, run: Mapping[str, Any], results: Sequen
             late = {verify_results.TIMED_OUT: True} if result.get(verify_results.TIMED_OUT) else {}
             copied.append({"issue": row["issue"], "text": row["text"], **got, **late})
         except Exception as exc:  # noqa: BLE001 外部コマンド: 写せなければ移った先の行は残り、次の確かめで確かめ直す
-            _warn(main, f"#{row['issue']} へ確かめの結果を写せない", exc)
+            _warn(main, f"{tracker.shown_ref(main, row['issue'])} へ確かめの結果を写せない", exc)
     return copied
 
 
@@ -351,7 +351,7 @@ def _drop_closed(world: World, main: str, entry: dict[str, Any], got: dict[str, 
             if world.issue_closed(main, run["issue"]):
                 closed.add(run["issue"])
         except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ外さず、次の周で読み直す
-            _warn(main, f"確かめの Issue #{run['issue']} が閉じたかを読めない", exc)
+            _warn(main, f"確かめの Issue {tracker.shown_ref(main, run['issue'])} が閉じたかを読めない", exc)
     if closed:
         got["runs"] = [run for run in got["runs"] if run["issue"] not in closed]
         entry["queue"] = [n for n in entry["queue"] if n not in closed]
@@ -380,7 +380,7 @@ def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any
             try:
                 filed.note_filed(entry, [world.apply_sort(main, row, sorted_)["filed"]], row["issue"])
             except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ仕分けを残さず、次の周で仕分け直す
-                _warn(main, f"#{row['issue']} の仕分けを書けない", exc)
+                _warn(main, f"{tracker.shown_ref(main, row['issue'])} の仕分けを書けない", exc)
                 continue
         got["sorts"][key] = sorted_
 
@@ -529,4 +529,4 @@ def settle_verify_launch(state: dict[str, Any], main: str, number: int, failed: 
                 run["state"] = RUNNING
                 entry["queue"] = [n for n in entry["queue"] if n != number]
             else:
-                print(f"{main} の確かめの Issue #{number} を起動できない: {failed}", file=sys.stderr, flush=True)
+                print(f"{main} の確かめの Issue {tracker.shown_ref(main, number)} を起動できない: {failed}", file=sys.stderr, flush=True)

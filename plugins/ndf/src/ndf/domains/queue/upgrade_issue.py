@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts, identity
 from ndf.contracts import limits
-from ndf.core import upgrades
+from ndf.core import tracker, upgrades
 from ndf.domains.queue import periodic_file
 
 if TYPE_CHECKING:
@@ -44,12 +44,15 @@ def _file_upgrades(world: World, main: str, issues: dict[str, int]) -> tuple[str
     if not left:
         return "残る項目は無い", None
     if (number := world.titled_open(main, TITLE_HEAD)) is not None:
-        return f"対応の Issue #{number} が開いている", None
+        return f"対応の Issue {tracker.shown_ref(main, number)} が開いている", None
     if all(i.id in issues for i in left):
-        return f"前の Issue で記録しなかった項目だけが残っている: {'・'.join(f'{i.id}（#{issues[i.id]}）' for i in left)}", None
+        return (
+            f"前の Issue で記録しなかった項目だけが残っている: {'・'.join(f'{i.id}（{tracker.shown_ref(main, issues[i.id])}）' for i in left)}",
+            None,
+        )
     number = world.umbrella(main, *_upgrade_text(left))
     issues.update({i.id: number for i in left})
-    return f"{len(left)} 件の項目の対応の Issue #{number} を作った", number
+    return f"{len(left)} 件の項目の対応の Issue {tracker.shown_ref(main, number)} を作った", number
 
 
 def observe_upgrades(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
@@ -58,4 +61,6 @@ def observe_upgrades(world: World, main: str, entry: dict[str, Any], paused: boo
     number = periodic_file.observe_and_file(PATROL, main, every, entry, paused, lambda issues: _file_upgrades(world, main, issues))
     if number is None:
         return []
-    return [f"NDF の新しいバージョンに設定を合わせる Issue #{number} を作った（ほかの Issue と同じく、待機へ入れるかを決める）"]
+    return [
+        f"NDF の新しいバージョンに設定を合わせる Issue {tracker.shown_ref(main, number)} を作った（ほかの Issue と同じく、待機へ入れるかを決める）"
+    ]

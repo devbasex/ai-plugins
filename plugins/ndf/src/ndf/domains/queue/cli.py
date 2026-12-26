@@ -526,7 +526,7 @@ def _settle_pulls(folder: Path, main: Path, path: str, everyone: bool) -> int:
     message = {"kind": stocktake_pulls.MESSAGE, "repo": str(main), "rows": rows}
     if rows and runner.send_or_wait(folder, message) is None:
         return _report_unsent(folder, "もう一度打つ")
-    summary = stocktake_pulls.rows_text(got.rows) or "扱いを決めた PR は無い"
+    summary = stocktake_pulls.rows_text(got.rows, functools.partial(issue_tracker.shown_ref, main)) or "扱いを決めた PR は無い"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"pulls": got.rows}, warnings=[got.note] if got.note else []))
 
 
