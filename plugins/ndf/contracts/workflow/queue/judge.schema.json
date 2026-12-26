@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_approval", "release_material", "ndf_bugs", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_approval", "release_material", "ndf_bugs", "themes", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -276,6 +276,19 @@
           "title": {"type": "string", "minLength": 1, "description": "NDF の不具合の題。同じ形の不具合には同じ題を付ける（題で 2 回目を見分けて追記する）"},
           "body": {"type": "string", "minLength": 1, "description": "NDF の何がどう誤ったか。利用先の業務の中身・組織名・環境の値（パス・ホスト名・アカウント）は書かない"},
           "evidence": {"type": "string", "minLength": 1, "description": "NDF の不具合と判断した根拠の値（工程・止まりの理由・NDF のファイル）"}
+        }
+      }
+    },
+    "themes": {
+      "type": "array",
+      "description": "材料の theme_unknown の Issue のうち、ほかの Issue と同じテーマのもの。どのテーマでもない Issue は書かない。theme_unknown が空なら空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "with"],
+        "properties": {
+          "issue": {"type": "integer", "description": "theme_unknown の Issue"},
+          "with": {"type": "integer", "description": "同じテーマの Issue。themes の行の issue か、theme_unknown のほかの Issue"}
         }
       }
     },

@@ -40,6 +40,11 @@ def free_of_blockers(facts: Sequence[Mapping[str, Any]]) -> list[int]:
     return [f["issue"] for f in facts if not f["closed"] and not f["blocked_by"]]
 
 
+def blocker_pairs(facts: Sequence[Mapping[str, Any]], repo: Optional[str]) -> list[tuple[int, int]]:
+    """Issue ごとの事実（`Tracker.issue_facts`）から、同じリポジトリ `repo` の中の、待つ Issue と開いた blocked by の相手の組。"""
+    return [(f["issue"], by["number"]) for f in facts for by in f["blocked_by"] if by["repo"] == repo]
+
+
 def without_blockers(issue: Mapping[str, Any]) -> dict[str, Any]:
     """Issue の一覧の 1 件の、開いた blocked by の数を 0 にした行（読み直して blocked by が残らないと分かった Issue。#6792）。"""
     summary = issue.get("issue_dependencies_summary")

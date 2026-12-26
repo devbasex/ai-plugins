@@ -1,0 +1,7 @@
+{
+  "term": "Issue のテーマ",
+  "context": "ndf-parallel",
+  "meaning": "1 つの機能か構想を分けた Issue の組。ndf supervisor が、題の「<名前> n/m」・本文の「#番号 から分けた」・親子の Issue・after: と blocked by から決め、決まらない Issue だけを判断の AI に問う。済み・残り・始めた日・最後に進んだ日を、計画と判断の材料と --status に載せる。人が続けて考える構想の文書（theme.md）の「テーマ」とは別のもの",
+  "source": "plugins/ndf/src/ndf/domains/queue/themes.py",
+  "code": "themes"
+}

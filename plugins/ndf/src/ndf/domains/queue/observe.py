@@ -77,6 +77,7 @@ from ndf.domains.queue import (
     release_run,
     run_progress,
     start_waits,
+    themes,
     ticket_target,
     trigger,
     verifications,
@@ -294,6 +295,8 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     ask_decisions(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
+    with _keep_previous("テーマを読めない"):
+        themes.put_themes(entry, world.theme_rows(main))
 
 
 def _drop_taken_approvals(entry: dict[str, Any]) -> None:
