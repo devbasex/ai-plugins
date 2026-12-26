@@ -112,6 +112,12 @@ def test_compare_tip_is_one_get_and_returns_the_compared_tip() -> None:
     assert hub.compare_tip("main", "a" * 40) == (False, "t" * 40) and len(hub.sent) == 1
 
 
+def test_7339_merge_base_は比較の応答の分岐点を返す() -> None:
+    path = f"/repos/{REPO}/compare/main...{'a' * 40}"
+    hub = _Sent({("GET", path): {"status": "diverged", "merge_base_commit": {"sha": "f" * 40}}})
+    assert hub.merge_base("main", "a" * 40) == "f" * 40
+
+
 def _ref_hub(update: object) -> _Sent:
     return _Sent({("GRAPHQL", "query"): {"repository": {"id": "R1"}}, ("GRAPHQL", "mutation"): update})
 

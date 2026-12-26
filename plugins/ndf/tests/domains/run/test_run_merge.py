@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -239,6 +241,13 @@ def test_push_の直後に古い_HEAD_が返っても_push_した_HEAD_でマー
     assert merged == [("new", "merge")]  # 古い HEAD を前提にマージせず、渡した方式で送る
 
 
+def settings_at(required: dict[str, list[str]], path: str, params: dict[str, Any]) -> dict[str, Any]:
+    """GitHub の内容の API の応答: `params` の `ref` の時点の、必須のチェックが `required[ref]` の設定。"""
+    assert path.endswith("/contents/.ndf/project.json")
+    text = json.dumps({"ci": {"required_checks": required[params["ref"]]}})
+    return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
+
+
 @pytest.mark.parametrize("appears", [True, False])
 def test_名前の違う集計のジョブを待ってマージし_実行が終わっても現れなければ種類を分けて止まる(
     monkeypatch: pytest.MonkeyPatch, appears: bool
@@ -257,11 +266,11 @@ def test_名前の違う集計のジョブを待ってマージし_実行が終�
     merged: list[str] = []
     hub = SimpleNamespace(
         repo="o/r",
-        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new", mergeable=True),
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new", base_ref="main", mergeable=True),
         in_merge_queue=lambda pr: False,
         repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
         check_runs=lambda sha: next(reads, shards),
-        rest=lambda *a, **k: suites,
+        rest=lambda method, path, **k: settings_at({"main": ["e2e"]}, path, **k) if "/contents/" in path else suites,
         merge=lambda pr, expect_head, method: (
             merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="", pending=())
         ),
@@ -279,6 +288,48 @@ def test_名前の違う集計のジョブを待ってマージし_実行が終�
         out.merge(641, "new", ["e2e"], 60, 1)
     assert stopped.value.note == {"kind": "check_missing", "checks": ["e2e"]}
     assert merged == []
+
+
+@pytest.mark.parametrize(
+    ("at_fork", "at_base", "lint", "stops_on"),
+    [
+        pytest.param(["lint", "guard"], ["lint"], "success", None, id="マージ先で必須でなくなったチェックは待たない"),
+        pytest.param(["lint", "guard"], ["lint"], "failure", "CI が 1 件落ちた", id="残りの必須のチェックが落ちれば止まる"),
+        pytest.param(["lint", "guard"], ["lint", "guard"], "success", "guard が現れない", id="マージ先でも必須なら止まる"),
+        pytest.param(["lint"], ["lint"], "success", "guard が現れない", id="作業ブランチが足したチェックなら止まる"),
+    ],
+)
+def test_7339_現れない必須のチェックは_マージ先のブランチの今の設定と照らしてから止まる(
+    monkeypatch: pytest.MonkeyPatch, at_fork: list[str], at_base: list[str], lint: str, stops_on: Optional[str]
+) -> None:
+    from types import SimpleNamespace
+
+    done = {"started_at": "2026-12-14T10:00:00Z", "completed_at": "2026-12-14T10:13:08Z", "status": "completed"}
+    runs = [{"id": 1, "name": "lint", "conclusion": lint, "check_suite": {"id": 5}, **done}]
+    suites = {"check_suites": [{"id": 5, "status": "completed"}]}
+    merged: list[str] = []
+    hub = SimpleNamespace(
+        repo="o/r",
+        pull=lambda pr: SimpleNamespace(number=pr, merged=False, head_sha="new", base_ref="main", mergeable=True),
+        in_merge_queue=lambda pr: False,
+        repository=lambda query, variables: {"pullRequest": {"reviewDecision": None}},
+        check_runs=lambda sha: runs,
+        job_log=lambda job: "",
+        merge_base=lambda base, head: {("main", "new"): "fork"}[(base, head)],
+        rest=lambda method, path, **k: settings_at({"main": at_base, "fork": at_fork}, path, **k) if "/contents/" in path else suites,
+        merge=lambda pr, expect_head, method: (
+            merged.append(expect_head) or SimpleNamespace(merged=True, behind=False, kind="merged", detail="", pending=())
+        ),
+    )
+    out = Outside(Path("."), "o/r", "Read")
+    monkeypatch.setattr(out, "_hub", lambda: hub)
+    monkeypatch.setattr(out, "_await_queue", lambda *a: None)
+    if stops_on is None:
+        out.merge(7338, "new", ["lint", "guard"], 60, 1)
+    else:
+        with pytest.raises(Failed, match=stops_on):
+            out.merge(7338, "new", ["lint", "guard"], 60, 1)
+    assert merged == ([] if stops_on else ["new"])
 
 
 class Conflicting:
