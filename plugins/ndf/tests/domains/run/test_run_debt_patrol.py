@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -103,6 +104,63 @@ def test_流している最中の負債の_Issue_は書き直さずにコメン�
     assert (issue["title"], issue["body"]) == (OLD_DEBT, "前の測定")
     (comment,) = made.hub.comments[old["number"]]
     assert comment.startswith(f"main {_head(made)[:12]} の測定（流している最中なので本文は v1.2.3 のまま）")
+
+
+def _grow(made: SimpleNamespace, pull: int) -> None:
+    """重複しない 20 行のコードを main へ足す。"""
+    (made.work / f"src/more{pull}.py").write_text("".join(f"more_{pull}_{i} = {i}\n" for i in range(20)), encoding="utf-8")
+    git_sandbox.sh(made.work, "add", "src")
+    git_sandbox.sh(made.work, "commit", "-q", "-m", f"Merge pull request #{pull} from o/more")
+    git_sandbox.sh(made.work, "push", "-q", "origin", "main")
+
+
+def _growth(body: str) -> dict[str, list[str]]:
+    """本文の積み重ねの表の、指標ごとの値（起票した時・今・起票からの差・直近の測りの増え）。"""
+    lines = body.splitlines()
+    start = lines.index("| 指標 | 起票した時 | 今 | 起票からの差 | 直近の測りの増え |") + 2
+    rows = [line.strip("| ").split(" | ") for line in lines[start : lines.index("", start)]]
+    return {label: values for label, *values in rows}
+
+
+LINES = "コードの行数（空行を除く）"
+
+
+def test_巡回と版上げのどちらが書き直しても_起票した時の値を引き継ぎ_起票からの差と直近の増えを本文の表に載せる(
+    made: SimpleNamespace,
+) -> None:
+    _debt_over_the_limit(made)
+    _patrol(made)
+    (issue,) = made.hub.issues
+    filed = _growth(issue["body"])
+    assert filed[LINES] == ["18", "18", "+0", "+18"]
+    _grow(made, 7)
+    run_release.release("patch", made.work)  # 前のバージョンから比べるので、直近の増えは 38 行
+    released = _growth(issue["body"])
+    assert "v1.2.4" in issue["title"] and released[LINES] == ["18", "38", "+20", "+38"]
+    git_sandbox.sh(made.work, "fetch", "-q", "origin")
+    git_sandbox.sh(made.work, "reset", "-q", "--hard", "origin/main")
+    _grow(made, 8)
+    _patrol(made)  # 版上げのマージから比べるので、直近の増えは 20 行
+    patrolled = _growth(issue["body"])
+    assert _head(made)[:12] in issue["title"] and patrolled[LINES] == ["18", "58", "+40", "+20"]
+    assert list(filed) == list(released) == list(patrolled) and len(made.hub.issues) == 1
+
+
+OLD_TABLE = "| 指標 | 全体の前 | 全体の後 |\n| --- | --- | --- |\n| 重複の塊の数 | 1 | 2 |"
+
+
+@pytest.mark.parametrize("body", [OLD_TABLE, None], ids=["前の形の表", "空の本文"])
+@pytest.mark.parametrize("measure", [_patrol, lambda made: run_release.release("patch", made.work)], ids=["巡回", "版上げ"])
+def test_起票した時の値が本文に無い_Issue_も_題と本文を今回の測定に書き直す(
+    made: SimpleNamespace, measure: Callable[[SimpleNamespace], object], body: str | None
+) -> None:
+    _debt_over_the_limit(made)
+    old = GitHubIssues.of(made.hub).create(OLD_DEBT, "")
+    (issue,) = made.hub.issues
+    issue["body"] = body
+    measure(made)
+    assert issue["title"] != OLD_DEBT and issue["number"] == old["number"]
+    assert _growth(issue["body"])[LINES] == ["—", "18", "—", "+18"]
 
 
 def test_測れなければ記録を書かずに理由を返す(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

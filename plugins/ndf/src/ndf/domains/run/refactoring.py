@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -32,6 +32,11 @@ SMELLS = ("dead_code", "duplication", "scattered_config", "conditional_chain", "
 _VIEWPOINT = re.compile(r"^\| `\w+` \| ([^|]+?) — ", re.MULTILINE)
 _NAME = re.compile(r"^\| `(\w+)` \| ([^|]+?) \|$", re.MULTILINE)
 NOT_MEASURED = "—"
+# 起票の本文の積み重ねの表の見出しと、指標の 1 行（書き直すときに、前の本文から起票した時の値を読む。#7269）
+GROWTH_HEAD = ("指標", "起票した時", "今", "起票からの差", "直近の測りの増え")
+_GROWTH_ROW = re.compile(
+    r"^\| (?P<label>[^|]+) \| (?P<filed>\d+|—) \| (?P<now>\d+|—) \| (?:[+-]\d+|—) \| (?P<recent>[+-]\d+|—) \|", re.MULTILINE
+)
 # 複雑度の上限の、設定 `debt` のキー
 MAX_COMPLEXITY = "max_complexity"
 
@@ -110,6 +115,10 @@ def _metric_rows(over: int) -> list[_Metric]:
     ]
 
 
+# 起票の本文の積み重ねの表だけに足す行。直すと増えることがあるので、悪くした指標には数えない
+_CODE_LINES = _Metric("", "コードの行数（空行を除く）", lambda s, at: sum(n for p, n in s.files.items() if at(p)))
+
+
 def _cell(found: Snapshot, metric: _Metric, touched: Optional[Collection[str]]) -> str:
     """表の 1 マス。範囲の言語のどれも測れなければ `NOT_MEASURED`。"""
 
@@ -132,15 +141,49 @@ def worsened(before: Snapshot, after: Snapshot, debt: Mapping[str, Any], touched
     return found
 
 
-def table(before: Snapshot, after: Snapshot, debt: Mapping[str, Any], touched: Optional[Collection[str]] = None) -> str:
-    """指標の前後の表と、測れなかった指標の理由。`touched` があれば、触った範囲の列も並べる。"""
-    scopes = [("全体", None)] if touched is None else [("触った範囲", touched), ("全体", None)]
+def table(before: Snapshot, after: Snapshot, debt: Mapping[str, Any], touched: Collection[str]) -> str:
+    """触った範囲 `touched` と全体の指標の前後の表と、測れなかった指標の理由。"""
+    scopes = [("触った範囲", touched), ("全体", None)]
     metrics = _metric_rows(debt[MAX_COMPLEXITY])
     header = ["指標", *(f"{name}の{when}" for name, _ in scopes for when in ("前", "後"))]
     rows = [[m.label, *(_cell(s, m, paths) for _, paths in scopes for s in (before, after))] for m in metrics]
+    return "\n".join([*mdtable.table(header, rows), *_gap_notes(before, after, metrics)])
+
+
+def growth_table(before: Snapshot, after: Snapshot, debt: Mapping[str, Any]) -> str:
+    """起票の本文の、全体の指標の積み重ねの表（`GROWTH_HEAD`）と、測れなかった指標の理由。今の値を起票した時の値として組む。
+    開いている Issue を書き直すときは `carry_filed` が起票した時の値を引き継ぐ。前後で測れた言語が違う指標は、直近の増えを出さない。"""
+    metrics = [*_metric_rows(debt[MAX_COMPLEXITY]), _CODE_LINES]
+    rows = []
+    for m in metrics:
+        old, now = (_cell(s, m, None) for s in (before, after))
+        recent = _growth(old, now) if before.gaps_of(m.id) == after.gaps_of(m.id) else NOT_MEASURED
+        rows.append([m.label, now, now, _growth(now, now), recent])
+    return "\n".join([*mdtable.table(GROWTH_HEAD, rows), *_gap_notes(before, after, metrics)])
+
+
+def carry_filed(old: Optional[str], new: str) -> str:
+    """今回の測りの本文 `new` の積み重ねの表へ、開いている Issue の本文 `old` の起票した時の値を引き継ぐ。
+    `old` に値の無い指標（この表の無い、前に起票した Issue など）は、起票した時の値と差を `NOT_MEASURED` にする（#7269）。"""
+    filed = {row["label"]: row["filed"] for row in _GROWTH_ROW.finditer(old)} if old is not None else {}
+
+    def carried(row: re.Match[str]) -> str:
+        was = filed[row["label"]] if row["label"] in filed else NOT_MEASURED
+        return f"| {row['label']} | {was} | {row['now']} | {_growth(was, row['now'])} | {row['recent']} |"
+
+    return _GROWTH_ROW.sub(carried, new)
+
+
+def _growth(old: str, new: str) -> str:
+    """表の 2 マスの差。どちらかに値が無ければ `NOT_MEASURED`。"""
+    return NOT_MEASURED if NOT_MEASURED in (old, new) else f"{int(new) - int(old):+}"
+
+
+def _gap_notes(before: Snapshot, after: Snapshot, metrics: Sequence[_Metric]) -> list[str]:
+    """表の下に置く、測れなかった指標と理由の行。無ければ空。"""
     labels = {m.id: m.label for m in reversed(metrics)}
     gaps: dict[tuple[str, str], set[str]] = defaultdict(set)
     for gap in (*before.gaps, *after.gaps):
         gaps[labels[gap.metric], gap.reason].add(gap.language)
     notes = [f"- {label}（{'・'.join(sorted(languages))}）: {reason}" for (label, reason), languages in gaps.items()]
-    return "\n".join([*mdtable.table(header, rows), *(["", "測れなかった指標と理由:", "", *notes] if notes else [])])
+    return ["", "測れなかった指標と理由:", "", *notes] if notes else []
