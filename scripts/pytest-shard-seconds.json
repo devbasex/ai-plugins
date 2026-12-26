@@ -667,7 +667,6 @@
   "scripts/tests/test_notion_writing_backticks.py": 0.0,
   "scripts/tests/test_plugin_deps.py": 46.2,
   "scripts/tests/test_plugin_families.py": 0.0,
-  "scripts/tests/test_pr_base_guard.py": 19.8,
   "scripts/tests/test_pytest_child_cleanup.py": 9.0,
   "scripts/tests/test_pytest_shard.py": 0.1,
   "scripts/tests/test_redash_skill.py": 0.4,
