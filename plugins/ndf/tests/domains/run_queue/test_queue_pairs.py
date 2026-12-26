@@ -479,7 +479,7 @@ def test_判断の指示は_材料に組があるときだけ_組の分を足す
 
 def test_最新のバージョンの時刻は_タグから読み_タグが無ければ_None(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git_sandbox.sh(tmp_path, "init", "-q")
-    git_sandbox.sh(tmp_path, "commit", "-q", "--allow-empty", "-m", "a")
+    git_sandbox.sh(tmp_path, "commit", "-q", "--allow-empty", "-m", "a", identity=True)
     repo = git.Git(tmp_path)
     monkeypatch.setattr(base_span.gather, "fetch_tags", lambda *_: None)
     monkeypatch.setattr(git.Git, "remote", lambda _self: "origin")
