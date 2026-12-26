@@ -47,9 +47,12 @@ def _editable(head: str, text: str) -> bool:
     return "[x]" not in head.lower() and not start_conditions.typed(text)
 
 
-def has_criteria(body: str) -> bool:
-    """本文に受け入れ条件が 1 つでもあるか（チェックの有無によらない）。"""
-    return any(_rows(start_conditions.section_text(body, h)) for h in HEADINGS)
+def outnumbered(authored: str) -> bool:
+    """本文のうち人が書いた所 `authored`（`leftover.authored_text`）で、受け入れ条件（チェックの有無によらない）が無いか、ほかの章の箇条書きの数以下か。
+
+    直すことや守ることを条件より多く並べた Issue では、対応する条件の無い決めごとが残りやすい（#7199）。"""
+    criteria = sum(len(_rows(start_conditions.section_text(authored, h))) for h in HEADINGS)
+    return len(_rows(authored)) - criteria >= criteria
 
 
 def editable_rows(body: str) -> list[str]:

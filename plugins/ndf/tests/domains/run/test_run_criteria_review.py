@@ -141,11 +141,15 @@ def test_回答の済んだ質問は_AI_が返しても出し直さない(repo: 
         ("prototype", "## 期待する結果\n\n- 100 件まで出る\n", False),
         ("prototype", "## 期待する結果\n\n- 使いやすくなる\n", True),
         ("prototype", "条件はまだ無い\n", True),
+        # 条件の無い決めごとが残りやすい本文（#7199）。NDF が足す章の行は数えない
+        ("prototype", "## 何をするか\n\n- 一覧に出す\n- 名前を添える\n\n## 受け入れ条件\n\n- [ ] 一覧に出る\n- [x] 開く\n", True),
+        ("prototype", "## 何をするか\n\n- 一覧に出す\n\n## 受け入れ条件\n\n- [ ] 一覧に出る\n- [x] 開く\n", False),
+        ("prototype", "## 受け入れ条件\n\n- [ ] 100 件まで出る\n\n## 着手の条件\n\n- [x] after: #3\n- [x] after: #4\n", False),
         ("standard", "## 受け入れ条件\n\n- [ ] 100 件まで出る\n", True),
         ("strict", "## 受け入れ条件\n\n- [ ] 100 件まで出る\n", True),
     ],
 )
-def test_prototype_は条件が無いか確かめられない文のときだけ_standard_と_strict_はいつも見直す(
+def test_prototype_は条件がほかの章の箇条書きより少ないか確かめられない文のときだけ_standard_と_strict_はいつも見直す(
     repo: Path, monkeypatch: pytest.MonkeyPatch, mode: str, criteria: str, reviews: bool
 ) -> None:
     outside = _Issue(repo, criteria, monkeypatch=monkeypatch)

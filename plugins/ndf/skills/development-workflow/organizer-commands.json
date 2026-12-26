@@ -93,6 +93,48 @@
       "avoid": "計画が回っている間",
       "window": null,
       "events": []
+    },
+    "pause": {
+      "when": "計画を一時止める（マシンの再起動・急ぎの割り込みの前。流している ndf run は工程の境目で止まる）。続けるときは ndf supervisor --resume --detach",
+      "command": "ndf supervisor --pause",
+      "avoid": "1 件だけ止めたいとき（ndf run --stop <番号> で止める）",
+      "window": null,
+      "events": []
+    },
+    "order": {
+      "when": "人が待機中の Issue の順番を番号で決めた",
+      "command": "ndf supervisor --order \"<番号の並び>\"",
+      "avoid": "人が順番を決めていないのに並べ替える（順番は計画が決める）",
+      "window": null,
+      "events": []
+    },
+    "carry": {
+      "when": "止まっている計画と実行の続きを、別の PC で進める（別の PC では、同じパスのリポジトリで ndf supervisor --import <ファイル>）",
+      "command": "ndf supervisor --export <ファイル>",
+      "avoid": "計画が回っている間",
+      "window": "cli",
+      "events": []
+    },
+    "stocktake": {
+      "when": "人が Issue の棚卸しを頼んだ・Issue の一覧が現状とずれた（担当者のいない Issue と、対応する Issue の無い PR の扱いも決める）",
+      "command": "/ndf:backlog-refinement",
+      "avoid": "計画が回っている間に、頼まれていないのに始める（棚卸しは計画も自分で行う）",
+      "window": null,
+      "events": []
+    },
+    "decision": {
+      "when": "人に決めること・承認を聞く前に、材料と推す案をそろえる",
+      "command": "/ndf:decision-request",
+      "avoid": "材料から 1 つに決まることを聞く",
+      "window": null,
+      "events": []
+    },
+    "finding": {
+      "when": "今の作業の範囲に入らない不具合や改善を見つけた",
+      "command": "/ndf:out-of-scope",
+      "avoid": "起票せずに即時修正できるとき（ndf run --fix）",
+      "window": null,
+      "events": []
     }
   }
 }

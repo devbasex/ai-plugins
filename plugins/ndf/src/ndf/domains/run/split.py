@@ -5,7 +5,8 @@
 
 - 着手の前（`estimate_size`）: 変える見込みのファイルを数える。モードを選ぶ AI が挙げたファイル（記録の `mode_files`）が目安に収まれば AI を呼ばない。
   ほかは読むだけの AI に見積もりと分け方を返させる
-- 実装の後（`review_size`）: 作業場所の差分が目安の `OVER` 倍を超えたときだけ、検査の前に AI に分けられるかを見直させる。見直すのは 1 回だけ
+- 実装の後（`review_size`）: 作業場所の差分が目安の `OVER` 倍を超えたときだけ、検査の前に AI に分けられるかを見直させる。見直すのは 1 回だけ。
+  着手の前の見積もりが目安に収まり、分けるかをまだ考えていない変更は、`UNASKED_OVER` 倍から見直す（#7199）
 
 目安を超え、AI が分け方を返せば、この Issue は最初の範囲（`scope`）だけを作り、残り（`rest`）を起票する。先に作る Issue の結果を使うか、
 同じファイルを変える Issue にだけ、先の Issue を待つ `after:` を付ける。実装の後なら、範囲を絞るために実装の工程へ戻る（`Narrowed`）。
@@ -50,6 +51,8 @@ CODE_SCOPE = "コードの変更のすべて（マージの後に行う、外部
 LIMIT_KEY = "run.split_files"
 # 実装の後に見直す倍率。見積もりの外れで毎回見直さないよう、目安を大きく超えたときだけにする
 OVER = 2
+# 着手の前の見積もりが目安に収まっていたときの倍率。分けない理由がまだ無いので、早めに見直す
+UNASKED_OVER = 1.5
 # 操作の分け方を AI に求める指示
 OPERATION_RULES = "workflow/run/split_operation.md"
 # 分けた Issue の本文に足す章
@@ -96,14 +99,15 @@ def estimate_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
 
 
 def review_size(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """実装の後に差分が目安の `OVER` 倍を超えていれば、PR を出す前に分けられるかを AI に見直させる。見直すのは 1 回だけ。"""
+    """実装の後に差分が目安を大きく（`OVER`・`UNASKED_OVER` 倍）超えていれば、PR を出す前に分けられるかを AI に見直させる。見直すのは 1 回だけ。"""
     if _resume_divide(job, built=True):
         return
     most, before = limit(job), job.data[KEY]
     git = Git(job.tree)
     git.run("add", "-A")
     files = counted_files(job, changed_files(git, job.changed_since()))
-    if most == 0 or before.get("built") or len(files) <= most * OVER:
+    over = OVER if "files" in before and before["files"] > most else UNASKED_OVER
+    if most == 0 or before.get("built") or len(files) <= most * over:
         job.skip()
         return
     how = f"実装の差分が目安を大きく超えた（{len(files)} 件）。PR を出す前に、分けられるかを見直す。変えたファイル:\n" + "\n".join(
