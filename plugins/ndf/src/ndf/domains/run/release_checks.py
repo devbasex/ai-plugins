@@ -141,6 +141,13 @@ def without_origin(text: str) -> str:
     return _ROW_ORIGIN_READ.sub("", text)
 
 
+def split_origin(text: str) -> tuple[str, Optional[int]]:
+    """確認の行の文 `text` を、元の Issue の添え書きより前の文と、元の Issue の番号に分ける。添え書きが無ければ番号は None。
+    添え書きの後ろに、済んだことや日付の文が続いてもよい。"""
+    found = _ROW_READ.match(text)
+    return (text, None) if found is None else (found[1], int(found[2]))
+
+
 def rows_left(body: Optional[str]) -> dict[str, int]:
     """確認の Issue の残りの確認の数: AI が確かめる行（`check`）・人の確認（`human`）。"""
     left = [c for c in start_conditions.read_conditions(body) if not c["checked"]]

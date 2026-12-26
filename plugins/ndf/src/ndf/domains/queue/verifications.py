@@ -6,7 +6,7 @@
 | 回答 | 対象の Issue に行うこと |
 | --- | --- |
 | 期待どおり | 着手の条件の行（リクエストの `condition`）にチェックと回答した人・日時を書く。条件がすべてチェック済みなら Issue を閉じる |
-| 期待と違う | 不具合として起票し、結果の行に起票した Issue の URL を書く（起票した Issue の本文は元の Issue を指す） |
+| 期待と違う | 不具合として起票し、結果の行に起票した Issue の URL と、条件の行とつなぐマーカー（`acceptance_rows`。#7246）を書く（起票した Issue の本文は元の Issue を指す） |
 | できない | 結果の行に理由を書く |
 
 リクエストに `operation_steps` があれば、運用の Issue（`run.operation`。#7175）の作業のリクエストとして扱う。期待どおりなら、挙げた手順に
@@ -25,6 +25,7 @@ from typing import Any, Protocol
 
 from ndf.core import places
 from ndf.domains.ask import files, store, verify
+from ndf.domains.queue import acceptance_rows
 from ndf.domains.run import operation, start_conditions
 
 RESULTS = "## 検証リクエストの結果"
@@ -94,7 +95,8 @@ def change_issue(question: Mapping[str, Any], issues: Issues) -> dict[str, Any]:
     if work and answer["option"] == verify.AS_EXPECTED:
         _finish_steps(issues, number, body, request, f"{verify.AS_EXPECTED}: {stamp}")
         body = issues.body(number)
-    extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}") if v)
+    mark = acceptance_rows.bug_mark(body, request["condition"], filed) if filed is not None and "condition" in request else None
+    extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}", mark) if v)
     line = f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
     results = start_conditions.section_text(body, RESULTS)
     kept = [] if results is None else results.splitlines()

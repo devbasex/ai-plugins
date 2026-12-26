@@ -229,13 +229,22 @@ def _wait_of(commits: Optional[Sequence[str]], judge: Judge) -> Optional[arrival
 class ArrivalOps:
     """確かめる行の変更が届いたかの読み取り。"""
 
+    def built_issues(self: Any, main: str, numbers: Sequence[int]) -> set[int]:
+        """Issue `numbers` のうち、本文で指すマージ済みの PR があるもの（作りが済んだ Issue。#7246）。"""
+        kept = self._built[main]
+        kept.refresh(datetime.now(timezone.utc))
+        changes = [Change(n, None) for n in numbers]
+        if unread := [c for c in changes if c not in kept.commits]:
+            kept.commits.update(merged_commits(self._hub(main), self._issues(main), unread))
+        return {c.issue for c in changes if kept.commits[c]}
+
     def arrivals(self: Any, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, arrival.Wait]:
-        """`check:` の行 `rows` のうち、変更がまだ届いていないものの、行のキー（`verify_plan.line_key`）→ 待っているものと説明。"""
+        """確かめる行 `rows`（`check:`・`human:`）のうち、変更がまだ届いていないものの、行のキー（`verify_plan.line_key`）→ 待っているものと説明。"""
         found = core_settings.Settings(Path(main), Path(main), os.environ)
         setting = arrival_setting(found)
         strategy = declared_strategy(Path(main))
         method = arrival.method_of(setting, step_settings.settled_on_staging(found), makes_release(strategy))
-        if not rows or method == arrival.BY_MERGE:  # `check:` の行は、マージの後にだけ残る
+        if not rows or method == arrival.BY_MERGE:  # 確かめる行は、マージの後にだけ残る
             return {}
         repo_git, hub, kept = self._git(main), self._hub(main), self._arrived[main]
         renewed = kept.refresh(datetime.now(timezone.utc))
