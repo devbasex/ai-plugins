@@ -207,6 +207,70 @@
             "description_en": "Maximum number of operation issues (label ndf: operation) handed to a person at the same time"
           }
         },
+        "theme_mix_left": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 2,
+          "description": "残りがこの件数以下の Issue のテーマを、人の指示が無くてもキューの前の方に混ぜる",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.17.1",
+            "description_en": "Issue themes with at most this many open issues are mixed into the front of the queue without a new instruction"
+          }
+        },
+        "theme_mix_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 7,
+          "description": "この日数進んでいない Issue のテーマの次の 1 件を、人の指示が無くてもキューの前の方に混ぜる",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "日",
+            "applies": "now",
+            "since": "12.17.1",
+            "description_en": "The next issue of a theme with no progress for this many days is mixed into the front of the queue"
+          }
+        },
+        "theme_mix_head": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5,
+          "description": "Issue のテーマを混ぜる、キューの先頭の件数（このうち queue.theme_mix_count 件）",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.17.1",
+            "description_en": "Size of the queue head into which slow themes are mixed"
+          }
+        },
+        "theme_mix_count": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1,
+          "description": "キューの先頭の queue.theme_mix_head 件のうち、残りの少ないテーマと進んでいないテーマの Issue を入れる件数。0 なら混ぜない",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "件",
+            "applies": "now",
+            "since": "12.17.1",
+            "description_en": "How many issues of slow themes are kept in the queue head. 0 disables the mixing"
+          }
+        },
         "judge_interval_seconds": {
           "type": "number",
           "minimum": 0,

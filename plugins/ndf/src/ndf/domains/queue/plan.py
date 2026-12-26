@@ -57,10 +57,12 @@ from ndf.domains.queue import (
     events,
     filed,
     history,
+    instructions,
     judge_diff,
     open_pulls,
     operations,
     pair_settle,
+    pairs,
     plain_wishes,
     planned_pulls,
     priority,
@@ -70,6 +72,7 @@ from ndf.domains.queue import (
     stocktake_pulls,
     theme_files,
     theme_stalls,
+    theme_order,
     themes,
     trigger,
     upgrade_issue,
@@ -101,6 +104,7 @@ from ndf.domains.queue.shape import (
     NEWER_VERSION,
     ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
     PATROL,
+    POLICY_ORDER,
     POSTPONED,
     RELEASE_ANSWER,
     RELEASE_ASK,
@@ -111,6 +115,7 @@ from ndf.domains.queue.shape import (
     STOCKTAKE_AT,
     STOCKTAKE_RUN,
     TALK_CALLS,
+    THEME_MIX,
     TRACKER,
     UNBLOCK,
     UNJUDGED,
@@ -247,6 +252,7 @@ def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
     if message["kind"] == ORDER:
         given = [int(n) for n in message["issues"]]
         queue_order.set_order(entry, given)
+        instructions.note_order(entry, message)
         operations.recall(entry, given)
     elif message["kind"] == operations.MESSAGE:
         operations.absorb(entry, message)
@@ -276,6 +282,8 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
                 file=sys.stderr,
                 flush=True,
             )
+        elif entry is not None:
+            instructions.note_rejected(entry, message)
         return
     if message["kind"] == LEAVE:
         if main in state["repos"]:
@@ -288,6 +296,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     entry["leaving"] = False
     if message["kind"] == "request":
         state["wishes"].append(message)
+        instructions.note_wish(entry, message)
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
@@ -427,6 +436,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     for main, entry in state["repos"].items():
         world.sync_main(main)  # マージの後の設定を読む（#6619）
         entry[TRACKER] = tracker.kind_of(Path(main))
+        entry[THEME_MIX] = theme_order.mix_settings(main, os.environ)
         entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))
         if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
@@ -459,9 +469,17 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             happened.pop(main)
     for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
         happened[main] += found
+    _arrange_queues(state)
     notify_people(world, state, pause)
     theme_stalls.note_stalls(world, state)  # テーマの残りを待たせている止まりは、オーガナイザーへだけ知らせる（#7242）
     return state, happened
+
+
+def _arrange_queues(state: Mapping[str, Any]) -> None:
+    """どのリポジトリのキューも、Issue のテーマごとに続けて並べる（`theme_order`。#7241）。"""
+    ranks, now = pairs.front_ranks(state), datetime.now(timezone.utc)
+    for main, entry in state["repos"].items():
+        theme_order.arrange_themes(entry, now, ranks[main])
 
 
 def _wishes_ready(wishes: Sequence[Mapping[str, Any]], at: datetime) -> bool:
@@ -508,6 +526,7 @@ def _reflect_wishes(world: World, state: dict[str, Any], main: str) -> None:
     state["wishes"] = [w for w in state["wishes"] if w["repo"] != main]
     escalated = escalated_rows(entry)
     errors = settle_answer(world, main, entry, {"answer": plain_wishes.answer_of(entry, queue)}, wishes)
+    _arrange_queues(state)
     events.note_escalated(state, main, escalated)
     outcomes = wish_runs.outcomes(entry, wishes, errors, queued=queue)
     read_facts(world, main, entry)
@@ -639,12 +658,15 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
             entry[STOCKTAKE_AT] = record.now()
         if themes.UNKNOWN in judged:
             themes.keep_told(entry, judged[themes.UNKNOWN], judged["answer"]["themes"])
+        if POLICY_ORDER in judged["answer"]:  # 前のバージョンの判断の回答は持たない
+            entry[POLICY_ORDER] = judged["answer"][POLICY_ORDER]
         if theme_files.UNKNOWN in judged:
             theme_files.keep_clashes(entry, judged[theme_files.UNKNOWN], judged["answer"]["theme_clashes"])
         escalated = escalated_rows(entry)
         judgment["errors"] = pair_settle.settle_judged(
             world, state, main, judged["answer"], lambda: settle_answer(world, main, entry, judged, wishes)
         )
+        _arrange_queues(state)
         events.note_escalated(state, main, escalated)
         answer = judged["answer"]
         outcomes = wish_runs.outcomes(  # 要望ごとの反映と断り（#6486・#6790・#6792）

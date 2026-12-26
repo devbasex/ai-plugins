@@ -20,16 +20,18 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
 from ndf.core import tracker
-from ndf.domains.queue import judge_materials, theme_files
-from ndf.domains.queue.shape import FACTS, THEME_LINKS, THEMES, verify_filed
+from ndf.domains.queue import instructions, judge_materials, theme_files
+from ndf.domains.queue.shape import FACTS, INSTRUCTED, THEME_LINKS, THEMES, verify_filed
 from ndf.domains.run import start_conditions
 
 # 判断の材料の、AI にテーマを問う Issue の番号の項目
 UNKNOWN = "theme_unknown"
 # つながりを知った所（計画の `theme_links` の `by`）: blocked by の相手・判断の AI
 BLOCKER, JUDGE = "blocker", "judge"
-# 人の指示が最後に入った時刻と、そのもとの文の項目。値はまだ入れない（#7241 が入れる）
+# 人の指示が最後に入った時刻と、そのもとの文の項目（`instructions`。#7241）
 INSTRUCTED_AT, INSTRUCTION = "instructed_at", "instruction"
+# 判断の材料に載せる、人の指示のもとの文の文字数の上限。並びはスクリプトが決めるので、長い要望の全文は渡さない（計画には全文を残す）
+SHOWN_LENGTH = 100
 # `ndf run` が分けた Issue の本文に書く形（`run.split`）。ほかの Issue の説明に出る「#番号 から分けた #番号」は拾わない
 _SPLIT = re.compile(rf"(?:^|。)[ \t]*(?:{tracker.TICKET_MARK_FORMS}|#)(\d+) から分けた(?=[（(。]|\s*$)", re.MULTILINE)
 # 題の「<名前> n/m」。名前の後ろの番号と括弧（`<名前> 12（3/3）`）は名前に含めない
@@ -60,6 +62,7 @@ def theme_row(issue: Mapping[str, Any], repo: str) -> dict[str, Any]:
         "split_from": [int(n) for n in _SPLIT.findall(body)] if body else [],
         "parent": int(parent.rsplit("/", 1)[-1]) if own else None,
         "waits": sorted(waits),
+        "said": instructions.said_in(issue),
         "files": theme_files.named_files(body),
     }
 
@@ -161,11 +164,11 @@ def _theme_name(members: Sequence[Mapping[str, Any]]) -> str:
     return str(max(names, key=names.count) if names else members[0]["title"])
 
 
-def _theme(members: Sequence[Mapping[str, Any]], before: Mapping[int, Mapping[str, Any]]) -> dict[str, Any]:
-    """1 つのテーマの行。`members` は番号の順の Issue の行、`before` は前の計画のテーマ（人の指示を引き継ぐ）。"""
+def _theme(members: Sequence[Mapping[str, Any]], said: Mapping[int, Mapping[str, Any]]) -> dict[str, Any]:
+    """1 つのテーマの行。`members` は番号の順の Issue の行、`said` は Issue ごとの最後の人の指示。"""
     first = members[0]["number"]
     done = [row["closed_at"] for row in members if row["closed_at"]]
-    kept = before[first] if first in before else {INSTRUCTED_AT: None, INSTRUCTION: None}
+    last = max((said[row["number"]] for row in members if row["number"] in said), key=lambda row: row["at"], default=None)
     return {
         "issue": first,
         "name": _theme_name(members),
@@ -173,8 +176,8 @@ def _theme(members: Sequence[Mapping[str, Any]], before: Mapping[int, Mapping[st
         "left": [row["number"] for row in members if not row["closed_at"]],
         "started_at": min(row["created_at"] for row in members),
         "advanced_at": max(done, default=None),
-        INSTRUCTED_AT: kept[INSTRUCTED_AT],
-        INSTRUCTION: kept[INSTRUCTION],
+        INSTRUCTED_AT: last["at"] if last else None,
+        INSTRUCTION: last["text"] if last else None,
     }
 
 
@@ -191,24 +194,27 @@ def _live_groups(by_number: Mapping[int, Mapping[str, Any]], links: Sequence[Map
 
 
 def put_themes(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> None:
-    """Issue の行（`theme_row`。閉じたものも含む）から、残りのあるテーマを作り直して計画へ書く。キューの順は変えない。"""
+    """Issue の行（`theme_row`。閉じたものも含む）から、残りのあるテーマを作り直して計画へ書く。キューの順は `theme_order` が変える。"""
     checks = verify_filed(entry)  # 確かめの Issue は、いくつものテーマの行を集めるので組に入れない
     by_number = {row["number"]: row for row in rows if row["number"] not in checks}
     for key in (THEMES, THEME_LINKS):
         entry.setdefault(key, [])  # 前の形の計画の途中の周には項目が無い
     links = _with_blockers(entry)
     live = _live_groups(by_number, links)
-    before = {theme["issue"]: theme for theme in entry[THEMES]}
-    entry[THEMES] = [_theme([by_number[n] for n in group], before) for group in live]
+    instructions.take_bodies(entry, by_number.values())
+    said = {row["issue"]: row for row in entry.setdefault(INSTRUCTED, [])}
+    entry[THEMES] = [_theme([by_number[n] for n in group], said) for group in live]
     kept = {n for group in live for n in group} | {n for n, row in by_number.items() if not row["closed_at"]}
     entry[THEME_LINKS] = [link for link in links if link["issue"] in kept]
+    entry[INSTRUCTED] = [row for row in entry[INSTRUCTED] if row["issue"] in {*kept, *entry["queue"]}]
 
 
 def theme_material(entry: Mapping[str, Any], issues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """判断の材料のテーマの行と、AI にテーマを問う Issue。`issues` は材料に載せた Issue の行。"""
     settled = {n for theme in entry[THEMES] for n in theme["left"]} | {link["issue"] for link in entry[THEME_LINKS] if link["by"] == JUDGE}
     settled |= verify_filed(entry)
-    return {THEMES: entry[THEMES], UNKNOWN: [row["number"] for row in issues if row["number"] not in settled]}
+    rows = [{**t, INSTRUCTION: t[INSTRUCTION] and t[INSTRUCTION][:SHOWN_LENGTH]} for t in entry[THEMES]]
+    return {THEMES: rows, UNKNOWN: [row["number"] for row in issues if row["number"] not in settled]}
 
 
 def keep_told(entry: dict[str, Any], asked: Sequence[int], told: Sequence[Mapping[str, Any]]) -> None:

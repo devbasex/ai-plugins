@@ -1,0 +1,10 @@
+{
+  "since": "12.17.1",
+  "reason": "Issue のテーマをキューの前の方に混ぜる割合と件数。既定（残り 2 件以下か 7 日進んでいないテーマから、先頭の 5 件のうち 1 件）で働くので、変えたいリポジトリだけが書けばよい",
+  "keys": {
+    "queue.theme_mix_count": "1b3c202f85a2",
+    "queue.theme_mix_days": "98ce215acf45",
+    "queue.theme_mix_head": "cf880c3f5415",
+    "queue.theme_mix_left": "8e3a59c58e60"
+  }
+}

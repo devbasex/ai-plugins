@@ -124,7 +124,8 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     ]
     approval, escalated, human, newer, handed, answered = lines
     assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
-    assert '`ndf supervisor --ask "<要望>"`' in escalated and '`ndf supervisor --ask "<要望>"`' in human
+    wish = '`ndf supervisor --ask "<要望>" --source <person|organizer>`'
+    assert wish in escalated and wish in human
     assert "`ndf supervisor --detach`" in newer
     assert "`ndf ask open --file <JSON>`" in handed and "`ndf supervisor --done <番号>`" in answered
 
@@ -134,7 +135,7 @@ def test_theme_event_suggests_asking_the_plan(tmp_path, event):
     """テーマの残りを待たせている止まりと流し直しの頼みに、計画へ頼むコマンドを添える（#7242）。"""
     result = {"tool": "queue", "items": [{"kind": "issue", "name": "#7", "result": event}], "metrics": {}}
     (line,) = _lines(_supervisor(_repo(tmp_path), result, "ndf supervisor --wait"))
-    assert '`ndf supervisor --ask "<要望>"`' in line
+    assert '`ndf supervisor --ask "<要望>" --source <person|organizer>`' in line
 
 
 @pytest.mark.parametrize(
