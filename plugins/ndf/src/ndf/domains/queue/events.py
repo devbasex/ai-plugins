@@ -7,15 +7,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.domains.queue.open_pulls import planned
 from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, in_flight, waiting_issues
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
 KEPT = 500
+# `name` が Issue でなく PR の番号である事象だけが持つ項目。人が読む文の番号の書き方を分ける（#7219）
+PULL = "pull"
 # 事象の種類。質問・止まり・同じ失敗・確かめ待ち・オーガナイザーへ上げたもの（`ESCALATED`。#6488）は `ndf supervisor --status` の項目の result と同じ語
 ASKING, STUCK, DONE = "asking", "stuck", "done"
 # 人の作業待ち（本文の `human:` の行）。人が回答すれば進む質問（asking）と分ける（#6423）
@@ -58,10 +61,19 @@ def last_number(state: Mapping[str, Any]) -> int:
 def add_event(
     state: dict[str, Any], kind: str, repo: Optional[str], name: str, reason: Optional[str] = None, used: Optional[Mapping[str, Any]] = None
 ) -> None:
-    """事象を 1 件足す。`name` は Issue の番号（`#<番号>`）・バージョンなど。`used` は判断の使用量（`Spend.fields` の項目）。"""
+    """事象を 1 件足す。`name` は Issue の番号（`#<番号>`）・バージョンなど。`used` は判断の使用量（`Spend.fields` の項目）。
+    計画で流す PR の事象には、`name` が PR の番号であることを残す（`mark_pull`）。"""
     spent = Spend().fields() if used is None else {k: used[k] for k in Spend().fields()}
     event = {"seq": last_number(state) + 1, "kind": kind, "repo": repo, "name": name, "reason": reason, **spent}
     state[EVENTS] = [*events_of(state), event][-KEPT:]
+    entry = state["repos"][repo] if repo in state["repos"] else {}
+    if name in {f"#{n}" for n in planned(entry)}:
+        mark_pull(state)
+
+
+def mark_pull(state: dict[str, Any]) -> None:
+    """最後に足した事象の `name` が PR の番号であることを残す。PR は済むと計画から外れるので、読むときに計画からは見分けられない（#7219）。"""
+    state[EVENTS][-1][PULL] = True
 
 
 def note_stocktake(state: dict[str, Any], main: str, done: bool, name: str, reason: str, found: Mapping[str, Any]) -> None:
@@ -70,8 +82,9 @@ def note_stocktake(state: dict[str, Any], main: str, done: bool, name: str, reas
     state[EVENTS][-1].update(found)
 
 
-def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
+def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: Collection[int] = ()) -> None:
     """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・続きがある（#6608）・止まったに分けて足す。
+    `pulls` は、流していたもののうち計画で流す PR（済むと計画から外れるので、外れる前に読んだもの）。
 
     承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）と、
     流している間に足された着手の条件を待つ Issue（#6617）は変化としない。"""
@@ -90,6 +103,8 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int]) -> None:
         if kind == DONE and number in waiting_issues(entry):  # 足された着手の条件を待つ（#6617）。終わっていない
             continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
+        if number in pulls:
+            mark_pull(state)
 
 
 def note_notice(state: dict[str, Any], main: str, kind: str, name: str, text: str) -> None:

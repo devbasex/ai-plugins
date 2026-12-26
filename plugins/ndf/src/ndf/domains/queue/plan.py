@@ -419,7 +419,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))
         if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
-        before, escalated = list(entry["running"]), escalated_rows(entry)
+        before, escalated, pulls = list(entry["running"]), escalated_rows(entry), open_pulls.planned(entry)
         happened[main] = observe_repo(world, main, entry, pause)
         operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
@@ -437,7 +437,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             events.end_idle(state)
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
         planned_pulls.observe_pulls(world, main, entry)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）
-        events.note_ended(state, main, before)
+        events.note_ended(state, main, before, pulls)
         history.write_ended(_ctx["folder"], main, entry)
     for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
         entry = state["repos"][main]

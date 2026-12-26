@@ -25,7 +25,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, repeated_issues
+from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, issue_name, repeated_issues
 from ndf.domains.run import halt, record, stops, upgrade
 
 if TYPE_CHECKING:
@@ -74,10 +74,10 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
             if number in item["issues"]:
                 return []
             item["issues"] = sorted({*item["issues"], number})
-            return [f"同じ失敗（{kind}）で流すのをやめた種類に #{number} が加わった"]
+            return [f"同じ失敗（{kind}）で流すのをやめた種類に {issue_name(entry, number)} が加わった"]
     failures = entry[FAILURES]
     failures[kind] = [
-        *_recent_open_failures(world, main, failures[kind] if kind in failures else []),
+        *_recent_open_failures(world, main, entry, failures[kind] if kind in failures else []),
         {"issue": number, "at": record.now()},
     ]
     limit = int(world.limits(main)["same_failures"])
@@ -85,25 +85,25 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
         return []
     issues = sorted({row["issue"] for row in failures.pop(kind)})
     repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "version": upgrade.OWN_VERSION})
-    message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(f'#{n}' for n in issues)} を流すのをやめた"
+    message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(issue_name(entry, n) for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
 
 
-def _recent_open_failures(world: World, main: str, rows: list[Any]) -> list[dict[str, Any]]:
+def _recent_open_failures(world: World, main: str, entry: dict[str, Any], rows: list[Any]) -> list[dict[str, Any]]:
     """種類の前の失敗 `rows` のうち、`_WINDOW` の中に起きた、開いている Issue のもの。前の形の計画の失敗は番号だけで時刻を持たないので外す。"""
     since = datetime.now(timezone.utc) - _WINDOW
     recent = [row for row in rows if isinstance(row, dict) and datetime.fromisoformat(row["at"]) >= since]
-    closed = {row["issue"] for row in recent if _failed_issue_closed(world, main, row["issue"])}
+    closed = {row["issue"] for row in recent if _failed_issue_closed(world, main, entry, row["issue"])}
     return [row for row in recent if row["issue"] not in closed]
 
 
-def _failed_issue_closed(world: World, main: str, number: int) -> bool:
+def _failed_issue_closed(world: World, main: str, entry: dict[str, Any], number: int) -> bool:
     """Issue `number` が閉じているか。読めなければ開いているとみなし、今までどおり数える。"""
     try:
         return world.issue_closed(main, number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなくても失敗の数え方を止めない
-        print(f"#{number} が閉じているかを読めない。開いているとみなして数える: {exc}", file=sys.stderr, flush=True)
+        print(f"{issue_name(entry, number)} が閉じているかを読めない。開いているとみなして数える: {exc}", file=sys.stderr, flush=True)
         return False
 
 
