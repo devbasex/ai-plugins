@@ -163,6 +163,9 @@
         "--health": {
           "type": "boolean"
         },
+        "--health-advice": {
+          "type": "boolean"
+        },
         "--doc-patrol": {
           "type": "boolean"
         },

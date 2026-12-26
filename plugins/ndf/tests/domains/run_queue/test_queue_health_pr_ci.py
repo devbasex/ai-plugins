@@ -87,7 +87,7 @@ def _measure(
     (place / ".ndf/project.json").write_text(json.dumps(project))
     git_sandbox.sh(place, "commit", "-qam", "設定", "--allow-empty", identity=True)
     pr_ci.read_pr_ci.cache_clear()
-    got = health.measure_all(place, {health.KEY: {"items": {name: {"log": log}}}})["metrics"][health.KEY]
+    got = health.measure_all(place, {health.KEY: {**watch_health.EMPTY, "items": {name: {"log": log}}}})["metrics"][health.KEY]
     [row] = got["rows"]
     assert row["error"] is None
     return dict(row)
@@ -150,6 +150,8 @@ def test_目標を設定していなければ_時間を記録するだけで起�
 def test_起票した後に目標の設定を消しても_良くなったとはみなさない() -> None:
     row = {
         "id": TIME,
+        "item": TIME,
+        "label": None,
         "bounds": [7, 7],
         "evidence": [],
         "parts": {},
@@ -231,7 +233,7 @@ def test_子プロセスの測りは_計画に残した前の記録と比べる(
 ) -> None:
     hub.add("c", 5, tests={"a": 1, "b": 1})
     _measure(clone, GROWTH)
-    entry = {health.KEY: {"items": {GROWTH: {"log": [_counted(30.5, 1)]}}}}
+    entry = {health.KEY: {**watch_health.EMPTY, "items": {GROWTH: {"log": [_counted(30.5, 1)]}}}}
     monkeypatch.setattr(queue_cli, "_planned_entry", lambda _folder, _main: entry)
     monkeypatch.chdir(clone)
     assert queue_cli.main([health.OPTION]) == 0

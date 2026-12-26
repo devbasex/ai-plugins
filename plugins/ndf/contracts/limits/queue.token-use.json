@@ -1,0 +1,8 @@
+{
+  "summary": "健全さの見張りの token-use（#7275）: 直近 seconds 秒と、その前の同じ長さの期間の消費を比べる。前の期間の初めの interval 秒の内に記録が無い先は、期間の途中から数え始めたとみなし、増え方を比べない。仮の値で、起票の数を見て決め直す",
+  "seconds": 604800,
+  "interval": 172800,
+  "read_by": [
+    "ndf.domains.queue.token_use"
+  ]
+}

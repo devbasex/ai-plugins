@@ -69,6 +69,7 @@ from ndf.domains.queue import (
     starts,
     stocktake,
     theme_files,
+    token_use,
     upgrade_issue,
     verifications,
     verify_cycle,
@@ -620,6 +621,14 @@ def _doc_patrol(last: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
     return None if last is None else {k: last[k] for k in ("at", "trigger", "read", *Spend().fields(), "summary")}
 
 
+def _token_use(kept: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
+    """AI を使った先ごとの、直近の期間と前の期間のトークンの量・割合・回数の表（#7275）。まだ測っていなければ None。"""
+    tables = kept[health.TABLES] if kept is not None and health.TABLES in kept else {}
+    if token_use.ITEM not in tables or kept is None:
+        return None
+    return {"at": kept[health.LOOKED][token_use.ITEM], "days": token_use.period().days, "rows": tables[token_use.ITEM]}
+
+
 def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
@@ -637,6 +646,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "next_release": release_outlook(state, main),
         open_pulls.KEY: entry[open_pulls.KEY],  # 数えた開いている PR と上限（#6979）
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
+        token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
     }
 

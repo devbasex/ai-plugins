@@ -126,7 +126,16 @@ def test_しきい値と境の値は見るものごとに設定で決められ�
 
 
 def _measured(name: str, value: float) -> dict[str, Any]:
-    base = {"id": name, "bounds": [1, 5], "evidence": [f"`{CODE}`: {value} 件"], "broken": None, "fixed": None, "error": None}
+    base = {
+        "id": name,
+        "item": name,
+        "label": None,
+        "bounds": [1, 5],
+        "evidence": [f"`{CODE}`: {value} 件"],
+        "broken": None,
+        "fixed": None,
+        "error": None,
+    }
     return {**base, "value": value, "over": value > 5, "parts": {f"`{CODE}`": value}}
 
 

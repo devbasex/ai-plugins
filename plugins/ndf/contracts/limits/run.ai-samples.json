@@ -1,0 +1,8 @@
+{
+  "summary": "AI の呼び出しの実例（#7275）: 回答の形ごとに、直近の count 件の入力と回答を残す。健全さの見張りの token-use が、機械化できる所を AI に見立てさせるときに載せる件数も同じ",
+  "count": 3,
+  "read_by": [
+    "ndf.domains.queue.health_token_use",
+    "ndf.domains.run.ai_samples"
+  ]
+}
