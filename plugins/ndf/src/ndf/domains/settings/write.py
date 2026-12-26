@@ -341,7 +341,7 @@ def change_key(
     書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。"""
     found = core.definition(key)
     opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
-    return _commit(opened, found, write_target(opened, found, scope), value, if_revision, by)
+    return commit_change(opened, found, write_target(opened, found, scope), value, if_revision, by)
 
 
 def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
@@ -351,10 +351,10 @@ def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
     opened = core.Settings(None, None, env)
     found = core.definition(key)
     opened.resolve(key)
-    return _commit(opened, found, write_target(opened, found, core.PC, own=True), value, None, None)
+    return commit_change(opened, found, write_target(opened, found, core.PC, own=True), value, None, None)
 
 
-def _commit(
+def commit_change(
     opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str], by: Optional[str]
 ) -> Change:
     """確かめた書く先 `place` へ値を書き、変わったら記録を残す。"""
@@ -377,7 +377,7 @@ def adopt(opened: core.Settings, key: str, scope: str, value: Any) -> bool:
     if any(w.scope == scope for w in opened.written(found)):
         return False
     opened.resolve(key)
-    return _commit(opened, found, write_target(opened, found, scope, own=True), value, None, ADOPTED_BY).changed
+    return commit_change(opened, found, write_target(opened, found, scope, own=True), value, None, ADOPTED_BY).changed
 
 
 def adopt_retired(env: Mapping[str, str], key: str) -> bool:
@@ -392,7 +392,7 @@ def adopt_retired(env: Mapping[str, str], key: str) -> bool:
         return False
     opened = core.Settings(None, None, env)
     moved = adopt(opened, key, core.PC, value)
-    _commit(opened, core.definition(key), Target(core.CONTAINER, path, at, None), UNSET, None, ADOPTED_BY)
+    commit_change(opened, core.definition(key), Target(core.CONTAINER, path, at, None), UNSET, None, ADOPTED_BY)
     return moved
 
 

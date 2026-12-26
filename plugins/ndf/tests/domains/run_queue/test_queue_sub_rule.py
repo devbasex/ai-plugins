@@ -1,7 +1,7 @@
 """メインリポジトリの設定（`queue.sub_patrols`）で決まるリポジトリを、clone の個人設定によらずサブリポジトリとして扱う（#7273）。
 
 計画の周（`queue_observe`）が残す記録を、棚卸し・本人への割り当てなど、計画の外のプロセスの判定が読む。設定と記録は一時の git の本物を使う。
-メインの設定で決まらなければ、個人設定 `queue.sub_repository` で決まる。"""
+前の個人設定 `queue.sub_repository` が残っていても読まない（#7320）。"""
 
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ from .test_queue_take_ready import Assigning, issue
 
 NEEDED = "必要な理由: 要望"
 CHOSEN = {"sub_patrols": {TOOL: {DISCOVER: {}}}}
-# メインの設定と個人設定ごとの、サブリポジトリとして扱うか
-CASES: list[tuple[dict[str, Any], bool, bool]] = [(CHOSEN, False, True), (CHOSEN, True, True), ({}, False, False), ({}, True, True)]
+# メインの設定と、残った前の個人設定ごとの、サブリポジトリとして扱うか
+CASES: list[tuple[dict[str, Any], bool, bool]] = [(CHOSEN, False, True), (CHOSEN, True, True), ({}, False, False), ({}, True, False)]
 
 
 class Cycling(SubPatrolOps, Sub):
@@ -49,8 +49,9 @@ def _set_main(main: Path, queue: Mapping[str, Any]) -> None:
 
 
 def _personal(clone: Path, sub: bool) -> None:
-    for key, value in {"queue.sub_repository": json.dumps(sub), "queue.scope": "label:needs"}.items():
-        assert write.set_value(clone, key, value, "local", None, None)["status"] == result.OK
+    """前の個人設定が残った clone で、ほかの個人設定を書く。"""
+    (clone / ".ndf/settings.local.json").write_text(json.dumps({"version": 1, "queue": {"sub_repository": sub}}), encoding="utf-8")
+    assert write.set_value(clone, "queue.scope", "label:needs", "local", None, None)["status"] == result.OK
 
 
 @pytest.fixture

@@ -13,12 +13,10 @@ from typing import Optional
 
 from ndf.core import places
 from ndf.core.json_files import write_json
-from ndf.core.settings import Settings
 
-KEY = "queue.sub_repository"
 # メインリポジトリの共有の設定で、サブリポジトリごとの巡回を決めるキー
 PATROLS_KEY = "queue.sub_patrols"
-# 個人設定だけで決めるサブリポジトリでも動く巡回の種類（棚卸しと文書の巡回）
+# メインリポジトリの設定に名前を書いていないサブリポジトリでも動く巡回の種類（棚卸しと文書の巡回）
 STOCKTAKE, DOCS = "stocktake", "docs"
 KEPT_PATROLS = (STOCKTAKE, DOCS)
 # 計画が残す決まりのファイル（`ndf run` の記録の保存先の中。リポジトリごとに 1 つ）
@@ -40,9 +38,5 @@ def read_rule(folder: Path) -> Optional[bool]:
 
 
 def is_sub_repository(main: Path, env: Mapping[str, str]) -> bool:
-    """メインディレクトリ `main` のリポジトリをサブリポジトリとして扱うか。メインリポジトリの設定で決まるなら、個人設定によらず真。
-    決まらなければ個人設定 `queue.sub_repository` の値。設定のファイルが読めなければ `SettingsError`。"""
-    if (main / ".git").exists() and read_rule(places.resolve("ndf-run", main, env)) is not None:
-        return True
-    root = main if main.is_dir() else None
-    return bool(Settings(root, root, env).resolve(KEY).value)
+    """メインディレクトリ `main` のリポジトリをサブリポジトリとして扱うか。計画が残した決まり（メインリポジトリの設定で決まるか）だけで決める。"""
+    return (main / ".git").exists() and read_rule(places.resolve("ndf-run", main, env)) is not None

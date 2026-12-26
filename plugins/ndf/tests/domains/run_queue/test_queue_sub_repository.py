@@ -1,4 +1,4 @@
-"""サブリポジトリとして扱うリポジトリ（個人設定 `queue.sub_repository`）では、`ndf supervisor` が課題発見と負債の測りを自動で始めず、棚卸しの AI に
+"""サブリポジトリとして扱うリポジトリ（計画が残した決まりがある）では、`ndf supervisor` が課題発見と負債の測りを自動で始めず、棚卸しの AI に
 流してよい範囲の中だけを見せる（#7103）。決めていなければ今までどおりに始める。外の口（`World`）は偽物に差し替える。"""
 
 from __future__ import annotations
@@ -35,33 +35,34 @@ def clone(tmp_path: Path) -> Path:
     return main
 
 
-def _set(clone: Path, key: str, value: str) -> None:
-    assert write.set_value(clone, key, value, "local", None, None)["status"] == result.OK
+def _decide(clone: Path, sub: bool) -> None:
+    """メインの設定で決まるサブリポジトリか、決まらないリポジトリかを、計画と同じ記録に残す。"""
+    sub_repository.write_rule(places.resolve("ndf-run", clone), False if sub else None)
 
 
 def test_サブとして扱うかはリポジトリごとに決まり_決めなければサブでない(clone: Path, tmp_path: Path) -> None:
     assert not is_sub_repository(clone, os.environ)
-    _set(clone, "queue.sub_repository", "true")
+    _decide(clone, True)
     assert is_sub_repository(clone, os.environ)
     assert not is_sub_repository(tmp_path, os.environ)  # ほかのリポジトリには効かない
 
 
 def _reads_clone(world: _World) -> _World:
-    """サブリポジトリとして扱うかを、本物の `World` と同じく clone の個人設定から読ませる。"""
+    """サブリポジトリとして扱うかを、本物の `World` と同じく 計画が残した記録から読ませる。"""
     world.is_sub_repository = functools.partial(World.is_sub_repository, world)  # type: ignore[arg-type,assignment]
     return world
 
 
 @pytest.mark.parametrize("sub", [False, True])
 def test_サブでは時期が来ても課題発見を自動で始めない(clone: Path, sub: bool) -> None:
-    _set(clone, "queue.sub_repository", str(sub).lower())
+    _decide(clone, sub)
     world = _reads_clone(Discovering())
     assert discover.discover_startable(str(clone), shape.new_entry(), world, 0) is not sub  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("sub", [False, True])
 def test_サブでは契機に当たっても負債を自動で測らない(clone: Path, sub: bool) -> None:
-    _set(clone, "queue.sub_repository", str(sub).lower())
+    _decide(clone, sub)
     world = _reads_clone(Patrolling())
     world.merged = 10
     state = shape.initial()
@@ -72,8 +73,8 @@ def test_サブでは契機に当たっても負債を自動で測らない(clon
 
 @pytest.mark.parametrize(("sub", "seen"), [(False, "本人の担当と、担当者のいないものだけ"), (True, SCOPE)])
 def test_サブの棚卸しの指示は_流してよい範囲の中だけを見せる(clone: Path, monkeypatch: pytest.MonkeyPatch, sub: bool, seen: str) -> None:
-    _set(clone, "queue.scope", SCOPE)
-    sub_repository.write_rule(places.resolve("ndf-run", clone), False if sub else None)
+    assert write.set_value(clone, "queue.scope", SCOPE, "local", None, None)["status"] == result.OK
+    _decide(clone, sub)
     prompts: list[str] = []
 
     def call_ai(prompt: str, *_args: object) -> tuple[dict[str, object], Spend, None]:

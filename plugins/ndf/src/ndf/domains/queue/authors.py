@@ -10,7 +10,7 @@
 設定 `queue.assignee` が `me` なら、NDF が使っている管理先の利用者（本人）が担当者に含まれる Issue だけを範囲に入れる。対応する PR の
 担当者が違っても、いなくても、Issue の担当者だけで決める。本人を読めない管理先では絞らず、そのことを `Inside.unread` で返す。
 
-サブリポジトリ（設定 `queue.sub_repository`）では、本文に必要な理由の行（`need_reason`）がある Issue だけを範囲に入れる（#7104）。
+サブリポジトリ（`core/sub_repository`）では、本文に必要な理由の行（`need_reason`）がある Issue だけを範囲に入れる（#7104）。
 """
 
 from __future__ import annotations

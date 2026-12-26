@@ -33,10 +33,11 @@ def _ago(days: float) -> str:
 
 
 class Planned(SubPatrolOps, Sub):
-    """1 つの計画の外の口。課題発見と測りは起動を記録し、`end` で終わる。サブリポジトリの個人設定は `sub`。"""
+    """1 つの計画の外の口。課題発見と測りは起動を記録し、`end` で終わる。サブリポジトリかは、本物と同じく計画が残した決まりで決まる。"""
 
-    def __init__(self, folder: Path, sub: bool = True) -> None:
-        super().__init__(sub=sub)
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+        self.is_sub_repository = lambda main: sub_repository.read_rule(self._run_folder(main)) is not None
         self.folder, self.started, self.active = folder, list[str](), False
         self.filed: list[int] = []
 
@@ -96,8 +97,8 @@ class Planned(SubPatrolOps, Sub):
 class Plan:
     """計画 1 つ: メインと、サブリポジトリの clone を持ち、`turn` で課題発見と負債の測りの 1 周を流す。"""
 
-    def __init__(self, root: Path, name: str, mains: list[Path], subs: Mapping[str, Path], sub: bool = True) -> None:
-        self.world, self.state = Planned(root / f"{name}-runs", sub), shape.initial()
+    def __init__(self, root: Path, name: str, mains: list[Path], subs: Mapping[str, Path]) -> None:
+        self.world, self.state = Planned(root / f"{name}-runs"), shape.initial()
         for main in mains:
             self.state["repos"][str(main)] = {**shape.new_entry(), "name": f"example/{main.name}"}
         for repo, clone in subs.items():
@@ -146,22 +147,20 @@ def _set_main(main: Path, queue: Mapping[str, Any]) -> None:
     ("chosen", "started"),
     [({DISCOVER: {}}, [DISCOVER]), ({DEBT: GROWTH}, [DEBT]), ({}, []), ({DISCOVER: {}, DEBT: GROWTH}, [DEBT, DISCOVER])],
 )
-@pytest.mark.parametrize("sub", [True, False])  # clone の個人設定 `queue.sub_repository` によらない
-def test_選んだ種類だけが動く(places: Places, tmp_path: Path, chosen: Any, started: list[str], sub: bool) -> None:  # noqa: F811
+def test_選んだ種類だけが動く(places: Places, tmp_path: Path, chosen: Any, started: list[str]) -> None:  # noqa: F811
     main, clone = places.repo("main", {"sub_patrols": {TOOL: chosen}}), places.repo("sub")
-    assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub).turn(clone) == started
+    assert Plan(tmp_path, "a", [main], {TOOL: clone}).turn(clone) == started
 
 
-def test_設定に書いていないサブリポジトリでは始まらず_メインに設定が無ければ個人設定で決まる(
+def test_設定に書いていないサブリポジトリでは始まらず_メインに設定が無ければ始まる(
     places: Places,  # noqa: F811
     tmp_path: Path,
 ) -> None:
     main, clone = places.repo("main", {"sub_patrols": {LIB: {DISCOVER: {}, DEBT: {}}}}), places.repo("sub")
-    assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub=False).turn(clone) == []
+    assert Plan(tmp_path, "a", [main], {TOOL: clone}).turn(clone) == []
     _set_main(main, {})
-    assert Plan(tmp_path, "b", [main], {TOOL: clone}, sub=False).turn(clone) == [DEBT, DISCOVER]
+    assert Plan(tmp_path, "b", [main], {TOOL: clone}).turn(clone) == [DEBT, DISCOVER]
     assert patrol_record.read_patrol(clone, DISCOVER) is None  # 共有の記録も使わない
-    assert Plan(tmp_path, "c", [main], {TOOL: clone}).turn(clone) == []  # `queue.sub_repository` で止まる
 
 
 # --- 頻度 ---
@@ -303,16 +302,14 @@ def test_選んだ種類の巡回の起票は_必要な理由つきで範囲へ�
 
 
 @pytest.mark.parametrize(("chosen", "inside"), [({DEBT: {}}, [88]), ({DISCOVER: {}}, [])])
-@pytest.mark.parametrize("sub", [True, False])
 def test_版上げの後の測定の起票は_負債を選んだサブリポジトリだけで範囲へ入る(
     places: Places,  # noqa: F811
     tmp_path: Path,
     chosen: Any,
     inside: list[int],
-    sub: bool,
 ) -> None:
     main, clone = places.repo("main", {"sub_patrols": {TOOL: chosen}}), places.repo("sub")
-    plan = Plan(tmp_path, "a", [main], {TOOL: clone}, sub)
+    plan = Plan(tmp_path, "a", [main], {TOOL: clone})
     entry = plan.state["repos"][str(clone)]
     plan.world.add(88)
     entry[shape.RELEASE_RUN] = shape.release_row("patch", shape.RUNNING, None)

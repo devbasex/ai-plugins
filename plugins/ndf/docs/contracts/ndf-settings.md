@@ -342,10 +342,9 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.history_days`（日） | `90` | 所有PC | 上書き | すぐ | 計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す |
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
-| `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる（queue.sub_repository によらない） |
+| `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる |
 | `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
-| `queue.sub_repository` | `false` | 個人設定 | 上書き | すぐ | このリポジトリをサブリポジトリとして扱うか。メインリポジトリの queue.sub_patrols で決まるリポジトリでは、この値によらずサブリポジトリとして扱う。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。流すのは、本文に「必要な理由: 要望」か「必要な理由: owner/repo#番号」（メインの Issue）の行がある Issue と、人が名指しした Issue だけで、自分の起票は、流した Issue から分かれたものとその確かめだけを範囲へ入れる |
-| `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、queue.sub_repository の値によらず、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる |
+| `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる |
 | `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
 | `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く。needs_env（任意）は届く手段に要る環境変数の名前の一覧で、値は持たない。1 つでも渡っていなければ、その環境の行を AI に渡さず、確かめの Issue も作らずに待たせる |
 | `verify.arrival` | `{}` | リポジトリ | 上書き | すぐ | 変更が確かめる環境に届いたかの調べ方。届くまで check: の行を確かめ始めない。by が session_ndf なら、変更を含む最初の GitHub Release のバージョンと、入っている NDF・動いている会話の NDF のバージョンを比べる。commit_header なら、環境変数 url_env（名前だけを書き、URL は書かない）の URL の応答のヘッダー header にあるコミットが、変更のマージのコミットを含むかを見る。書かなければ、GitHub Release を作るリポジトリは変更を含む Release の公開で、作らないリポジトリと verify.settled_at が staging のリポジトリはマージで、届いたとする |
@@ -375,7 +374,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 
 メインディレクトリ（既定ブランチの worktree）・個人・内部（予告なく変えてよい）・[scoped-settings-local.schema.json](../../contracts/schemas/ndf-settings/scoped-settings-local.schema.json)。読む工程: `ndf settings・ndf supervisor`（その clone の値を共有設定に重ねるとき（リポジトリの優先と流してよい範囲など））
 
-その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope・queue.assignee・queue.sub_repository など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く
+その clone の値。git が追跡しない。共有設定（settings.json）と同じ形で書き、キーごとに置けるスコープに個人設定（local）があるものだけを使う（queue.priority・queue.scope・queue.assignee など）。ndf settings set --scope local・ndf supervisor --priority・--scope が書く
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |

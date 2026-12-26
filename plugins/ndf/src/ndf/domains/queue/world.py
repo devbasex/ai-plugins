@@ -489,7 +489,7 @@ class World(
         return assignee_of(main, os.environ)
 
     def is_sub_repository(self, main: str) -> bool:
-        """リポジトリをサブリポジトリとして扱うか（計画が残した決まりか、その clone の個人設定。`core/sub_repository`）。"""
+        """リポジトリをサブリポジトリとして扱うか（計画が残した決まりがあるか。`core/sub_repository`）。"""
         return sub_repository.is_sub_repository(Path(main), os.environ)
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
