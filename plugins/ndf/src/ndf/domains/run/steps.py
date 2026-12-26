@@ -29,6 +29,7 @@ from ndf.domains.run import (
     criteria_review,
     debt,
     deploys,
+    design_judge,
     design_move,
     destination,
     doc_checks,
@@ -122,6 +123,7 @@ def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:
 def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """作業場所を作り依存を用意する。commit の hook に要る道具が足りなければ、何も作らずに止まる（#5812）。"""
     refuse_missing_tools(job)
+    design_judge.reread(job)  # 作業場所を作ると実装を始めたことになり、人の書き換えを読まなくなる（#7261）
     git = Git(job.main)
     destination.ref(job)
     branch = _branch_name(job, git, step)

@@ -13,12 +13,16 @@
 1. 閉じる（済んでいる・ほかで直った・やらない）: Issue が指すファイルや関数がその後のマージで変わったか、その番号を `Closes`・`Refs` で指す PR があるか。リポジトリのファイルを読んで確かめ、根拠の値（PR の番号・変わったファイル）を evidence に書く
    `rules.phase` が `initial`（初期開発）でないなら（null も運用中として扱う）、Issue は利用者からの報告もあり得るので、済んでいる・ほかで直ったとするのは、報告された事象が起きなくなったと確かめられた Issue だけにする。ファイルが変わった・関係する PR があるだけでは入れない。close に入れても、`wishes` が `#番号` で挙げていない Issue は、ndf supervisor が閉じずに evidence を添えて人に問う（`plan` の `asks`）。`wishes` に閉じてよいと回答があれば close に入れ、閉じないと回答があれば入れない。回答が無い間は、根拠が変わらなければ同じ Issue を close に入れ直す
 2. まとめる: 変える見込みのファイルが重なるか、根本原因が同じか
-3. リファクタリングを入れる: 負債の Issue（題が「リファクタリング:」で始まる）は、キューに入れるだけ。新しく作らない
+3. リファクタリングを入れる: 負債の Issue（題が「リファクタリング:」で始まる）は、新しく作らない。そのうち計画が起票したもの（`plan` の `debts`）は、閉じる・子の Issue や blocked by を待つなどの流せない理由が無ければ、必ず queue に入れる。ほかの Issue とまとめない（merge に入れない）。急ぎではないことを理由に後ろへ下げない・外さない（ndf supervisor が待機の先頭の組に置き直し、`wishes` が挙げていなければ外さない）。人が起票したものは、ほかの Issue と同じ決まりで並べる
+   その前に置けるのは、次の 2 つだけ。ほかを前に並べても、ndf supervisor がリファクタリングの後ろに置く
+   - 人が番号で順を決めた Issue（`plan` の `order` と、`wishes` が先に流すと挙げた Issue）
+   - 動作を止めている不具合。使う人か計画の動作が今止まっていて、直すまで進めないもの。当たる Issue を queue に入れ、止まっている動作と確かめた根拠を `stopping_bugs` に書く。優先順位が高いだけの不具合・遅いだけの不具合は入れない。`plan` の `stopping_bugs` は前に挙げたもので、今も当たれば毎回返す。デフォルトブランチを直す Issue は ndf supervisor が先頭に置くので、書かなくてよい
+   流している Issue と同じファイルを触る間は、ndf supervisor が順番を下げずに待たせ、終わるとすぐに流す。その間、同じファイルを触る別の Issue は、上の 2 つを除いて始めず、リファクタリングの後に回す。待っていることを理由に並びを変えない
 4. 順番: 優先順位と意味の依存（ある Issue の結果を前提にする Issue を後ろへ）。直近の停止理由と衝突も見る
-   同じテーマ（`themes`）の Issue は続けて並べる。間に別のテーマを入れるのは、先の Issue のマージを待つ間・ぶつかりを避けるとき・人が決めた並び順か急ぎの指定があるとき・下の「前の方に混ぜる」とき・確かめの Issue を混ぜるときだけ。テーマの間は、人の指示が最後に入った（`instructed_at` の新しい）ものを先にする。残りの少ないテーマと長く進んでいないテーマの次の 1 件は、人の指示が無くても前の方に混ぜる。これより先に効くのは、`plan` の `order`・人の急ぎの指定と、プロジェクトの指針が決めた優先順位
+   同じテーマ（`themes`）の Issue は続けて並べる。間に別のテーマを入れるのは、先の Issue のマージを待つ間・ぶつかりを避けるとき・人が決めた並び順か急ぎの指定があるとき・3 の先頭の組・下の「前の方に混ぜる」とき・確かめの Issue を混ぜるときだけ。テーマの間は、人の指示が最後に入った（`instructed_at` の新しい）ものを先にする。残りの少ないテーマと長く進んでいないテーマの次の 1 件は、人の指示が無くても前の方に混ぜる。これより先に効くのは、3 の先頭の組・`plan` の `order`・人の急ぎの指定と、プロジェクトの指針が決めた優先順位
    この並びは、あなたの queue を受け取った ndf supervisor がスクリプトで作り直す（混ぜる割合と件数は設定）。あなたが決めるのは、同じテーマの中の順（意味の依存・衝突）と、人の指示の無いテーマの間の順。プロジェクトの指針が優先順位を決めているときは、queue に入れる Issue のうち当たるものすべてと順位を policy_order に返す。決めていなければ空にし、自分の判断の優先順位を入れない
    `plan` の `order` は、人が `ndf supervisor --order` で決めた並び順。この Issue どうしの前後は変えない（変えても ndf supervisor が人の順に戻す）。間に新しい Issue を入れるのはよい。`wishes` が順を頼んだときは、新しい方（要望）に従う
-   `queue_mix` の `verify_issues` は、ndf supervisor が起票した確かめの Issue（マージ後に残る `check:` の行を環境ごとにまとめたもの。ndf verify で流れる）。ほかの Issue と同じく queue に並べ、close に入れない。通常の Issue と確かめの Issue がどちらもあるときは、先頭の 5 件で 3 : 2 を目安に混ぜ、どちらも後回しにし続けない。片方が足りなければ、ある方で埋める。`queue_mix` の `skewed` が true なら今の並びはかたよっている。かたよった並びを返すと、ndf supervisor が人の並べていない Issue を目安の順に並べ直す
+   `queue_mix` の `verify_issues` は、ndf supervisor が起票した確かめの Issue（マージ後に残る `check:` の行を環境ごとにまとめたもの。ndf verify で流れる）。ほかの Issue と同じく queue に並べ、close に入れない。通常の Issue と確かめの Issue がどちらもあるときは、3 の先頭の組の後ろの 5 件で 3 : 2 を目安に混ぜ（先頭の組が無ければキューの先頭から数える）、どちらも後回しにし続けない。片方が足りなければ、ある方で埋める。`queue_mix` の `skewed` が true なら今の並びはかたよっている。かたよった並びを返すと、ndf supervisor が人の並べていない Issue を目安の順に並べ直す
    ラベル `ndf: operation` の Issue（運用の Issue）は、コードを変えずに人とオーガナイザーが進めるもの。ほかの Issue と同じ優先順位で queue に並べる（順番が来ると、ndf supervisor がコードを書かずにオーガナイザーへ渡す）。ndf run で終えられないことを理由に外さず、merge にも close にも入れない
    `plan` の `priority` は、このマシンでのこのリポジトリの優先（小さいほど先。null は最後）。ndf supervisor が優先の高いリポジトリのキューからスロットを埋めるので、queue にはこのリポジトリの流せる Issue を漏らさず並べる。前のキュー（`plan` の `queue`）から外す Issue は、理由を添えて drop に書く（queue にも drop にも無い前のキューの Issue は、ndf supervisor が queue の後ろに残す）。優先を理由に意味の依存・ロックの扱いを変えない
    `plan` の `scope` は、人が決めた流してよい範囲（`kind` が milestone なら `issues` の `milestone`、label なら `labels` が `name` と合う Issue だけ。null はすべて）。範囲の外の Issue は close・merge・queue・ask に入れない（入れてもスクリプトが流さず、閉じない）。範囲は人が `ndf supervisor --scope` で変える
@@ -65,7 +69,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_changes・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・theme_clashes・policy_order・evidence。根拠の値と文は、Issue と同じ言語で書く。
+{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_changes・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・theme_clashes・stopping_bugs・policy_order・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

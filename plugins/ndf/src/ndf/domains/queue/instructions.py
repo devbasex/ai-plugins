@@ -28,8 +28,8 @@ from ndf.core import issue_body
 from ndf.domains.queue import authors
 from ndf.domains.queue.plain_wishes import WHY
 from ndf.domains.queue.scope import AUTHORS, OUTSIDE_WHY
-from ndf.domains.queue.shape import ASKED_FIRST, INSTRUCTED, THEMES, UNBLOCK, replace_row
-from ndf.domains.queue.wish_runs import CLAUSE, NOT_RUN, OWN_MARK, issue_numbers
+from ndf.domains.queue.shape import ASKED_FIRST, INSTRUCTED, PERSON_PLACED, THEMES, UNBLOCK, debt_issues, drop_row, replace_row
+from ndf.domains.queue.wish_runs import CLAUSE, NOT_RUN, OWN_MARK, issue_numbers, urgent_numbers
 from ndf.domains.run import need_reason
 
 # 要望のメッセージの、だれの判断かの項目と値: 人の指示を伝えたもの・オーガナイザー自身の判断
@@ -53,6 +53,11 @@ _LATER = re.compile(
 )
 # 先に流す・順を変えると頼む語
 _FORWARD = re.compile(r"流す|流して|流そう|流したい|流し直|先に|先頭|優先|急|至急|前に")
+# 人が番号で順を決めたとみなす語（「#1 を流す」だけは、順を決めていない）・後に回す句（「#1 を後回しに」）・別の Issue の次に置く句。後の 2 つは、
+# 目印の Issue と置き直す Issue を分けて読む
+_PLACE_FIRST = re.compile(r"先に|先頭|最初|優先|急|前に|この順|順で|順に")
+_PLACE_LATER = re.compile(r"^(?P<moved>[^をは]*)[をは](?P<place>.*(?:より(?:も)?(?:後|あと)|の(?:後|あと|次)|後回し|後ろ|最後).*)$")
+_PLACE_NEXT = re.compile(rf"(?P<anchor>{OWN_MARK}\d+)\s*の次")
 # 要望の文に名前があればテーマを挙げたとみなす、名前の長さの下限（1 文字の名前は、ほかの語の一部と見分けられない）
 _NAME_LENGTH = 2
 
@@ -111,11 +116,15 @@ def _keep_said(entry: dict[str, Any], numbers: Iterable[int], at: str, text: str
             replace_row(entry, INSTRUCTED, {"issue": number, "at": at, "text": text})
 
 
-def _raising(text: str) -> list[str]:
-    """要望の文 `text` のうち、挙げた Issue かテーマを前へ上げる句。理由の文・後に回す文・流さない句と、順の目印は除く。"""
+def _forward_clauses(text: str) -> list[str]:
+    """要望の文 `text` の句。理由の文・後に回す文・流さない句は除く。"""
     said = WHY.split(text, maxsplit=1)[0]
-    clauses = [c for s in _SENTENCE.split(said) if not _LATER.search(s) for c in CLAUSE.split(s) if not NOT_RUN.search(c)]
-    return [_ANCHOR.sub("", c) for c in clauses]
+    return [c for s in _SENTENCE.split(said) if not _LATER.search(s) for c in CLAUSE.split(s) if not NOT_RUN.search(c)]
+
+
+def _raising(text: str) -> list[str]:
+    """要望の文 `text` のうち、挙げた Issue かテーマを前へ上げる句。順の目印は除く。"""
+    return [_ANCHOR.sub("", c) for c in _forward_clauses(text)]
 
 
 def note_wish(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
@@ -134,6 +143,7 @@ def note_order(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
     at = utc(message["at"]) if "at" in message else None  # 前のバージョンのコマンドが送ったメッセージは時刻を持たない
     if at is not None:
         _keep_said(entry, message["issues"], at, "並べ替え: " + " ".join(f"#{n}" for n in message["issues"]))
+    _keep_place(entry, message["issues"], True)
 
 
 def note_rejected(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
@@ -151,6 +161,36 @@ def ordered_in(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
     """要望が、別の Issue との前後か後に回すことを頼んだ Issue（目印の Issue も含む）。だれの判断でも、頼んだ前後をテーマの並びで崩さない。"""
     said = [s for w in wishes for s in _SENTENCE.split(WHY.split(str(w["text"]), maxsplit=1)[0])]
     return {n for s in said if _ANCHOR.search(s) or _LATER.search(s) for n in issue_numbers(s)}
+
+
+def _keep_place(entry: dict[str, Any], numbers: Iterable[int], first: bool) -> None:
+    """人が番号を挙げて、先に流す（`first` が偽なら後に回す）と決めた Issue を、始まるまで残す（`debt_first`。#7254）。"""
+    held = {*entry["queue"], *(entry[UNBLOCK] if UNBLOCK in entry else [])}
+    entry[PERSON_PLACED] = [r for r in entry.setdefault(PERSON_PLACED, []) if r["issue"] in held]  # 前の形の計画の途中の周には項目が無い
+    for number in dict.fromkeys(numbers):
+        drop_row(entry, PERSON_PLACED, number)
+        entry[PERSON_PLACED] += [{"issue": number, "first": first}] if number in held else []
+
+
+def _place_wish(entry: dict[str, Any], text: str) -> None:
+    """人の要望の文 `text` が決めた順を残す。別の Issue の次に置く頼みは、目印の Issue が先に流すものなら、同じく先に流す。"""
+    clauses = [_ANCHOR.sub("", c) for c in _forward_clauses(text) if _PLACE_FIRST.search(c)]
+    _keep_place(entry, [*(n for c in clauses for n in issue_numbers(c)), *urgent_numbers(text)], True)
+    for clause in CLAUSE.split(WHY.split(text, maxsplit=1)[0]):
+        anchors = {n for found in _PLACE_NEXT.finditer(clause) for n in issue_numbers(found["anchor"])}
+        if anchors:
+            firsts = {r["issue"] for r in entry[PERSON_PLACED] if r["first"]} - debt_issues(entry)
+            _keep_place(entry, [n for n in issue_numbers(clause) if n not in anchors], anchors <= firsts)
+        elif (later := _PLACE_LATER.match(clause)) is not None:
+            _keep_place(entry, issue_numbers(later["moved"]), False)
+
+
+def keep_placed(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
+    """人の指示を伝えた要望が、番号を挙げて決めた順を残す。オーガナイザー自身の判断は、人が決めた順に数えない。"""
+    _keep_place(entry, [], True)  # 始まった Issue を外す
+    for wish in wishes:
+        if wish.get(SAID_BY) == PERSON:
+            _place_wish(entry, str(wish["text"]))
 
 
 def keep_asked(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:

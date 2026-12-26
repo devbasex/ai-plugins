@@ -1,9 +1,11 @@
 """会話に出した URL で認証を済ませるときの、URL を作る・照らす・トークンに替える処理。
 
+    python3 url_login.py url --output <ログインのコマンドの出力のファイル>
     python3 url_login.py check --output <ログインのコマンドの出力のファイル> < <貼られた URL のファイル>
     python3 url_login.py start --client <OAuth クライアントの JSON> --scope <権限> [--scope <権限> ...]
     python3 url_login.py finish --dir <start が出したディレクトリ> < <貼られた URL のファイル>
 
+url は、待ち受け中のコマンドの出力から、会話に出す許可の URL だけを、端末の制御文字を除いて出す。
 check は、待ち受け中のコマンドが出した許可の URL と、貼られた URL の宛て先・`state` が同じことを確かめる。
 start は、待ち受けるコマンドを使わずに、Google の許可の URL を PKCE（S256）と `state` を付けて作る。finish は、貼られた URL を照らして
 認可コードをアクセストークンに替え、ファイル（0600）に置く。トークン・認可コード・クライアントの秘密は出力しない。
@@ -73,13 +75,19 @@ def verify_return(returned: str, redirect_uri: str, state: Optional[str]) -> str
     return params["code"][0]
 
 
-def check(output: Path, returned: str) -> None:
-    urls = re.findall(r"https://\S+", output.read_text(encoding="utf-8", errors="replace"))
-    issued = [params for params in map(query, urls) if "redirect_uri" in params]
+def issued_url(output: Path) -> str:
+    """コマンドが最後に出した許可の URL。端末のリンクは同じ URL を制御文字でつないで 2 回出すので、制御文字でも区切る。"""
+    urls = re.findall(r"https://[^\s\x00-\x1f\x7f-\x9f]+", output.read_text(encoding="utf-8", errors="replace"))
+    issued = [url for url in urls if "redirect_uri" in query(url)]
     if not issued:
         raise Stop("コマンドの出力に、戻り先のある許可の URL が無い")
-    state = issued[-1].get("state", [None])[0]
-    verify_return(returned, issued[-1]["redirect_uri"][0], state)
+    return issued[-1]
+
+
+def check(output: Path, returned: str) -> None:
+    issued = query(issued_url(output))
+    state = issued.get("state", [None])[0]
+    verify_return(returned, issued["redirect_uri"][0], state)
     print("宛て先と state が、出した URL と同じ" if state is not None else "宛て先が、出した URL と同じ（出した URL に state が無い）")
 
 
@@ -176,6 +184,8 @@ def finish(directory: Path, returned: str) -> None:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="会話に出した URL で認証を済ませる")
     commands = parser.add_subparsers(dest="command", required=True)
+    zero = commands.add_parser("url", help="待ち受け中のコマンドの出力から、許可の URL を取り出す")
+    zero.add_argument("--output", type=Path, required=True)
     one = commands.add_parser("check", help="貼られた URL を、待ち受け中のコマンドが出した URL と照らす")
     one.add_argument("--output", type=Path, required=True)
     two = commands.add_parser("start", help="許可の URL を作る")
@@ -187,6 +197,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.command == "start":
             start(args.client, args.scope)
+        elif args.command == "url":
+            print(issued_url(args.output))
         elif args.command == "check":
             check(args.output, sys.stdin.read().strip())
         else:

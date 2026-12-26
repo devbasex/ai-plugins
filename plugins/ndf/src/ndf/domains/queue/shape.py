@@ -161,6 +161,9 @@ POLICY_ORDER, MIXED, THEME_MIX = "policy_order", "mixed", "theme_mix"
 # 計画のリポジトリの、テーマの残りの Issue が変えそうなファイル・判断の AI が回答した同じファイルを変えそうな相手（`theme_files`）と、
 # オーガナイザーへ知らせ済みの止まりのキー（`theme_stalls`）の項目（#7242）
 THEME_FILES, THEME_CLASHES, THEME_TOLD = "theme_files", "theme_clashes", "theme_told"
+# 計画のリポジトリの、リファクタリングの Issue を待機の先頭の組で流すための項目（`debt_first`。#7254）: 計画が起票した開いている Issue と起票・
+# 始めた時刻・判断の AI が動作を止めている不具合として理由を添えた Issue・人が番号を挙げて先に流すか後に回すと決めた Issue
+DEBTS, STOPPING_BUGS, PERSON_PLACED = "debts", "stopping_bugs", "person_placed"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
 # `facts` の行の、待つ相手の Issue の項目
@@ -230,7 +233,7 @@ def new_entry() -> dict[str, Any]:
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
-    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` ・テーマの並べ方の項目・`theme_` で始まるほかの項目は行に書いた（#7231・#7241・#7242）。"""
+    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` ・テーマの並べ方の項目・`theme_` で始まるほかの項目は行に書いた（#7231・#7241・#7242）。`debts`・`stopping_bugs`・`person_placed` も行に書いた（#7254）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
@@ -242,7 +245,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
-        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [],
+        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [],
     }  # fmt: skip
 
 
@@ -362,6 +365,11 @@ def requeue_unblocked(entry: dict[str, Any]) -> None:
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
     """デフォルトブランチを直す Issue の番号。CI が通っている・まだ起票できていなければ None。"""
     return None if entry[BASE_RED] is None else entry[BASE_RED]["issue"]
+
+
+def debt_issues(entry: Mapping[str, Any]) -> set[int]:
+    """計画が起票した、開いているリファクタリングの Issue（#7254）。"""
+    return {row["issue"] for row in entry[DEBTS]} if DEBTS in entry else set()  # 前の形の計画の途中の周には項目が無い
 
 
 def named_in_plan(entry: Mapping[str, Any]) -> set[int]:

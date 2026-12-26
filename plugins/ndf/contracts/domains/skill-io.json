@@ -470,7 +470,7 @@
       "ndf_settings": [],
       "env": [],
       "result": "none",
-      "meaning": "認証の URL を会話に出し、コードか戻り先の URL を会話で受けて、CLI のログインを終える"
+      "meaning": "認証の URL を会話に出し、コードか戻り先の URL を会話で受けて、CLI か MCP サーバーのログインを終える"
     },
     {
       "id": "worktree",

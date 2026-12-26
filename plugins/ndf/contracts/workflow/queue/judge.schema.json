@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_changes", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "theme_clashes", "policy_order", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_changes", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "theme_clashes", "stopping_bugs", "policy_order", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -351,6 +351,19 @@
         }
         }
       },
+    "stopping_bugs": {
+      "type": "array",
+      "description": "動作を止めている不具合なので、計画が起票したリファクタリングの Issue（plan の debts）より前に置く queue の Issue と、当たる理由。前の判断で挙げたもの（plan の stopping_bugs）も、今も当たれば毎回返す。ndf supervisor が理由を計画の記録に残し、ここに無い Issue はリファクタリングの後ろに置く（#7254）。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "why"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "why": {"type": "string", "minLength": 1, "description": "止まっている動作と、それを確かめた根拠"}
+        }
+      }
+    },
     "policy_order": {
       "type": "array",
       "description": "プロジェクトの指針（.ndf/policy.md）が Issue の優先順位を決めているとき、queue に入れる Issue のうち当たるものすべてと順位（小さいほど先。同じ順位は同じ値）。ndf supervisor が、テーマの間で人の指示が最後に入った順より先に効かせる（#7241）。指針が優先順位を決めていなければ空",

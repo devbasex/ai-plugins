@@ -65,6 +65,7 @@ from ndf.contracts import limits
 from ndf.core import issue_body, places
 from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
+    debt_first,
     answers,
     decisions,
     design_moves,
@@ -304,6 +305,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     read_scope(world, main, entry)
     with _keep_previous("テーマを読めない"):
         themes.put_themes(entry, rows := world.theme_rows(main))
+        debt_first.put_debts(entry, rows, datetime.now(timezone.utc))
         theme_files.put_files(entry, rows, lambda numbers: world.run_files(main, numbers))
 
 
