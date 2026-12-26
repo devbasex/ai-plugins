@@ -24,8 +24,16 @@ def one_line(text, limit):
 
 
 def ndf(*args):
-    out = subprocess.run(["ndf", *args], capture_output=True, text=True, timeout=60).stdout
-    return json.loads(out.splitlines()[0])
+    """ndf の結果 JSON。読めないか、止まった結果なら、失敗の出力の最後の 1 行を持つ ValueError。"""
+    done = subprocess.run(["ndf", *args], capture_output=True, text=True, timeout=60)
+    try:
+        reply = json.loads(done.stdout.splitlines()[0])
+    except (ValueError, IndexError):
+        reply = {}
+    if not reply or reply.get("status") == "stopped":
+        lines = (reply.get("summary") or done.stderr.strip() or done.stdout.strip()).splitlines()
+        raise ValueError(lines[-1] if lines else f"終了コード {done.returncode}（出力なし）")
+    return reply
 
 
 def rows(path):
@@ -63,16 +71,16 @@ def snap(cwd):
     out = []
     try:
         plan = ndf("supervisor", "--status")
-        out.append(f"計画 {plan['metrics'].get('state')}")
+        out.append(f"計画 {plan['metrics']['state']}")
         for item in plan.get("items", []):
             if item.get("result") in LIVE:
                 out.append(f"Issue {item.get('repo', '').split('/')[-1]}{item.get('name')} {item['result']}")
-    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired):
-        out.append("読めない 計画")
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        out.append(f"読めない 計画 {one_line(str(e), 200)}")
     try:
         out += [f"質問 {q['id'][:8]} {one_line(q['question'], 160)}" for q in ndf("ask", "list")["items"]]
-    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired):
-        out.append("読めない 質問")
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        out.append(f"読めない 質問 {one_line(str(e), 200)}")
     path, report = transcript(cwd), None
     for row in rows(path) if path else ():
         if row.get("type") == "assistant":

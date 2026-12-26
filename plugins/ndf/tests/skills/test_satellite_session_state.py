@@ -3,7 +3,10 @@
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ASSETS = Path(__file__).parents[2] / "skills" / "satellite" / "assets"
 spec = importlib.util.spec_from_file_location("satellite_session_state", ASSETS / "session_state.py")
@@ -58,7 +61,22 @@ def test_snap_says_so_when_ndf_cannot_be_read(tmp_path, monkeypatch):
         raise FileNotFoundError("ndf")
 
     monkeypatch.setattr(state, "ndf", missing)
-    assert state.snap(CWD) == ["読めない 計画", "読めない 質問"]
+    assert state.snap(CWD) == ["読めない 計画 ndf", "読めない 質問 ndf"]
+
+
+@pytest.mark.parametrize(
+    ("code", "stdout", "stderr", "reason"),
+    [
+        (1, "", "Traceback\nPlaceError: 保存先が無い\n", "PlaceError: 保存先が無い"),
+        (1, '{"status": "stopped", "summary": "止まった", "items": [], "metrics": {}}\n', "起動の知らせ\n", "止まった"),
+        (127, "", "", "終了コード 127（出力なし）"),
+    ],
+)
+def test_snap_gives_the_last_line_of_the_failure(tmp_path, monkeypatch, code, stdout, stderr, reason):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    done = subprocess.CompletedProcess(["ndf"], code, stdout, stderr)
+    monkeypatch.setattr(state.subprocess, "run", lambda *_, **__: done)
+    assert state.snap(CWD) == [f"読めない 計画 {reason}", f"読めない 質問 {reason}"]
 
 
 def test_talk_shows_the_end_of_the_newest_conversation(tmp_path, monkeypatch):
