@@ -49,6 +49,7 @@ from ndf.domains.run import (
     refactoring,
     regenerate,
     remeasure,
+    requirement_snapshot,
     reviews,
     room,
     split,
@@ -529,6 +530,7 @@ def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     衝突するなら、PR の工程が続けて解いてから push する（`_settle_newer_base`。#6969）。
     マージを送る直前に Issue の本文を読み直し、書き換えがあれば実装の工程へ戻り、足された着手の条件があれば止まる（`claims.recheck_body`。#6544）。
     順番を待つ間に自分の PR が外でマージされたら、待つのをやめてマージ済みとして終える（#6790）。
+    マージを送る前に、要求の承認の後に受け入れ条件の意味が変わっていれば、マージせずに承認を取り直す（`requirement_snapshot`。#7076）。
     マージ済みの PR の続きは、決まっていない設計の承認があれば止まる（`claims.hold_for_design`。#6551）。
     工程に入った時にもう外でマージされていれば、作業ブランチを push し直さずに終える（`merged_outside`。#7180）。"""
     drop_kept(job)  # 前の CI の失敗は、再実行で通ったか、直して承認を移した。この後の衝突へ持ち越さない
@@ -569,14 +571,11 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
             # 外でマージされた: 本文と承認は読み直さず、作業ブランチの先頭が入ったことだけを確かめて終える（#6790）
             gate.land(job, step, job.data["pr"], head, [])
             return
+        if requirement_snapshot.recheck_at_merge(job, step):  # 承認した要求の意味が変わっていれば、承認を取り直す（#7076）
+            return
         order.start_landing(job)
         try:
-            body = claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
-            claims.hold_for_design(job, body)  # 設計の承認の前に作りを入れない（#6551）
-            gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
-            queued = gate.land(job, step, job.data["pr"], head, checks)
-            if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
-                job.data["times"][-1]["queued"] = queued
+            _land_confirmed(job, step, head, checks)
             return
         except Ahead as ahead:  # 読んだ後にリモートの作業ブランチが進んだ
             if not prior.catch_up(job, Git(tree)):
@@ -598,6 +597,16 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
             if fallen is not None:
                 gate.keep_approval(job, head)
             _take_base(job, Git(tree), step["seconds"], fallen)
+
+
+def _land_confirmed(job: Job, step: Mapping[str, Any], head: str, checks: Sequence[str]) -> None:
+    """本文と承認を確かめ直してから、先頭 `head` をマージする。"""
+    body = claims.recheck_body(job, job.outside)  # マージの直前に本文を読み直す（#6544）
+    claims.hold_for_design(job, body)  # 設計の承認の前に作りを入れない（#6551）
+    gate.hold_to_approved(job, head)  # 承認した先頭を expect_head にしてマージする
+    queued = gate.land(job, step, job.data["pr"], head, checks)
+    if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
+        job.data["times"][-1]["queued"] = queued
 
 
 def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, checks: Optional[Sequence[str]]) -> order.Turn:
