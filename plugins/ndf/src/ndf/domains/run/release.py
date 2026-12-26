@@ -20,8 +20,8 @@
 開発のブランチへ戻す PR をマージする（`_sync_back`。#6008）。戻さないと次も同じバージョンを作ろうとするためである。戻す前に
 止まった実行の続きは、次の実行が始めに戻す。バージョンを持たない設定は、本番ブランチに入った版上げのコミットの題から数える。
 
-版上げの PR を作ったら、含む PR の Issue に残った確認を「v<バージョン> の確認」の Issue 1 つにまとめ、マージの後に元の Issue を閉じて
-前のバージョンのまとめの残りを移す（`release_checks`。#6453）。承認の材料には、まとめの残りの数（`confirmations`）を載せる。
+版上げの PR を作ったら、含む PR の Issue に残った確認を、同じ機会に済ませられる小さな Issue（「v<バージョン> の確認: <機会>」）に分けて起票し、マージの後に
+元の Issue を閉じる（`release_checks`。#6453・#7065）。承認の材料には、分けた Issue の残りの数の合計（`confirmations`）を載せる。
 
 出した後に、前のバージョンから今のバージョンまでの負債を測り、決めた量を超えたらリファクタリングの Issue を 1 件起票する（`debt`。#5800）。
 外す時機を過ぎたフィーチャートグルも数え、フラグごとに起票する（`flag_debt`。#6710）。サブリポジトリ（`queue.sub_repository`）では、どちらも測らず起票しない（#7103）。
@@ -608,8 +608,8 @@ def _change_notes(run: _Run, version: str, numbers: list[int]) -> Sequence[notes
 
 
 def _gather_checks(run: _Run, version: str) -> None:
-    """`version` に含む PR の Issue に残った確認を、まとめの Issue（「v<バージョン> の確認」）に 1 つにまとめる（#6453）。もうあれば何もしない。
-    まとめの Issue は、版上げの PR のマージを検索の件数で待ってから確かめ始める。"""
+    """`version` に含む PR の Issue に残った確認を、機会ごとの Issue に分けて起票する（#6453・#7065）。起票し終えていれば何もしない。
+    分けた Issue は、版上げの PR のマージを検索の件数で待ってから確かめ始める。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     gate = f"is:pr is:merged head:{run.formats.branch_of(version)}"
     release_checks.gather_into(_tracker(run), version, gate, {f.number: f.body for f in gather.pull_facts(run.hub, numbers)})
@@ -944,7 +944,7 @@ def _check_flags(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
 
 
 def _tracker(run: _Run) -> trackers.Tracker:
-    """Issue の管理先のアダプター（負債の起票・確認のまとめ・閉じる Issue の読み取り）。"""
+    """Issue の管理先のアダプター（負債の起票・バージョンの確認の Issue・閉じる Issue の読み取り）。"""
     return trackers.open_tracker(Path(run.git.workdir()), lambda: run.hub, run.hub.repo)
 
 

@@ -168,8 +168,8 @@ def test_確かめの_Issue_は待機中も流している間も待つステッ�
 def _summary_wait(*lines: str) -> dict[str, Any]:
     """バージョンの確認のまとめ #300（元の Issue は #30・#4・#12）の、`lines` を着手の条件に持つ条件待ちの行。"""
     origins = [release_checks.Origin(n, n + 50, [{"kind": "human", "text": f"human: {n} を見る"}]) for n in (30, 4, 12)]
-    body = release_checks.summary_body("1.2.4", "is:pr", origins)
-    body = release_checks.carried(body, lines)
+    body = release_checks.checks_body("1.2.4", "is:pr", origins, 1)
+    body = body.replace(f"\n\n{release_checks.ORIGINS}", "".join(f"\n- {line}" for line in lines) + f"\n\n{release_checks.ORIGINS}")
     body = body.replace("- human: 12 を見る", "- [x] human: 12 を見る")  # #12 の確認は済んだ
     return start_waits.refreshed_waits([{"number": 300, "updated_at": "t", "body": body}], [])[0]
 
