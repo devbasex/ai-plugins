@@ -72,6 +72,8 @@ from ndf.domains.run import (
     debt,
     debt_audit,
     deploys,
+    design_judge,
+    design_rows,
     destination,
     flag_debt,
     gate,
@@ -100,6 +102,14 @@ def ask_approval(folder: Path) -> None:
     """次の版上げに、設定によらず人の承認を求めるファイルを残す（`folder` は `ndf run` の記録の保存先）。動いている版上げも、マージの直前に読む。"""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / ASKED_FILE).touch()
+
+
+def withdraw(hub: github.GitHub, folder: Path, pull: str) -> None:
+    """承認を待つ版上げを取り下げる（#7280）。版上げの PR `pull`（URL。作らない形なら空）を閉じ、承認を待つ記録（固定したコミットも）を消す。
+    次の版上げは、その時の先頭から PR かコミットを選び直し、もう一度承認を求める。`folder` は `ndf run` の記録の保存先。2 度呼んでもよい。"""
+    if pull:
+        hub.close_pull(int(pull.rsplit("/", 1)[1]))
+    (folder / APPROVAL_FILE).unlink(missing_ok=True)
 
 
 class ReleaseError(Exception):
@@ -676,7 +686,10 @@ def _release_material(run: _Run, version: str, landing: gate.Landing, records: S
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     unrecorded = _pull_checks(run, numbers, records)
     material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, unrecorded)
-    if step_settings.settled_on_staging(step_settings.opened(run.git.workdir())):
+    opened = step_settings.opened(run.git.workdir())
+    if opened.feature(design_judge.FEATURE):
+        material |= design_rows.release_rows(run.hub.repo, landing.head, numbers, records)
+    if step_settings.settled_on_staging(opened):
         material = gate.with_staging(material, _staged_issues(run, numbers), _tracker(run).ref)
     return {"version": version, **material, "confirmations": release_checks.confirmations_note(_tracker(run), version)}
 

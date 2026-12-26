@@ -15,9 +15,9 @@
     {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
     {"id": "need_review", "label": "レビューが必要な差分かを見分ける", "run": "need_review", "prompt": "need_review.md", "schema": "need_review.schema.json", "seconds": 600},
     {"id": "review", "label": "AI が危ない変更の差分をレビューする", "run": "review", "prompt": "review.md", "schema": "review.schema.json", "seconds": 1800, "rounds": 2, "reread": ["critical"], "must": ["critical", "major"], "repair": "fix"},
-    {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800, "keep_unchanged": true, "after": "check"},
+    {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "design_docs": "design_docs.md", "seconds": 1800, "keep_unchanged": true, "after": "check"},
     {"id": "read_guides", "label": "事情を知らない AI がテスト手順書とマニュアルを読み、伝わらない所を直す", "run": "read_guides", "prompt": "read_guides.md", "schema": "read_guides.schema.json", "compare": {"prompt": "compare_guides.md", "schema": "compare_guides.schema.json"}, "fix": {"prompt": "fix_guides.md"}, "seconds": 900, "rounds": 2},
-    {"id": "check_docs", "label": "変えた文書に関わる検査を流す", "run": "check_docs", "seconds": 1200, "docs_repair": "fix_docs"},
+    {"id": "check_docs", "label": "変えた文書に関わる検査を流す", "run": "check_docs", "design_docs": true, "seconds": 1200, "docs_repair": "fix_docs"},
     {"id": "review_docs", "label": "AI が文書の差分をコードと照らして 1 回だけ読む", "run": "review_docs", "prompt": "review_docs.md", "schema": "review_docs.schema.json", "seconds": 900, "must": ["critical", "major"], "repair": "fix", "docs_repair": "fix_docs"},
     {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},
     {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "seconds": 5400, "interval": 30, "repair": "fix", "docs_repair": "fix_docs", "explicit": true},
@@ -28,7 +28,7 @@
   "repair": {
     "fix": {"label": "AI が失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"},
     "fix_commit": {"label": "AI が commit の hook の失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "pr"},
-    "fix_docs": {"label": "AI が文書を直す", "run": "docs", "prompt": "docs.md", "reason": "fix_docs.md", "seconds": 1800, "then": "check_docs"},
+    "fix_docs": {"label": "AI が文書を直す", "run": "docs", "prompt": "docs.md", "design_docs": "design_docs.md", "reason": "fix_docs.md", "seconds": 1800, "then": "check_docs"},
     "resolve": {"label": "AI がマージ先との衝突を解く", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"}
   }
 }

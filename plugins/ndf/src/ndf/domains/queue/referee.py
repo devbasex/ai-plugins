@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue import events, filed, start_waits
+from ndf.domains.queue import events, filed, release_fixes, start_waits
 from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
 from ndf.domains.queue.failures import same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
@@ -203,6 +203,7 @@ def _split_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[s
         raise ValueError("分けた Issue が回答に無い")
     made = [world.umbrella(main, part["title"], part["body"]) for part in item["issues"]]
     filed.put_derived(world, main, entry, made, item["issue"])
+    release_fixes.move_fixes(entry, [item["issue"]], made)
     parts = " ".join(issue_name(entry, n) for n in made)
     answer["close"] = [
         *answer["close"],

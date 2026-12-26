@@ -16,8 +16,8 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.adapters.paths import path_matches
 from ndf.core import json_pointer
-from ndf.domains.run import compose, destination
-from ndf.domains.run.docs import DOC_SUFFIX, ROOT, STATE
+from ndf.domains.run import compose, design_docs, destination
+from ndf.domains.run.docs import DOC_SUFFIX, ROOT, STATE, changed_files
 from ndf.domains.run.flow import DocsFailed, Job
 from ndf.domains.run.outside import Failed, fallen_names
 from ndf.testing import means
@@ -65,7 +65,10 @@ def failure_logs(job: Job, commands: Sequence[str], seconds: float) -> list[str]
 
 
 def check_docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """文書の工程が変えて、まだ検査を通していないファイルに関わる検査を流す。変えたものが無ければ何もしない。"""
+    """文書の工程が変えて、まだ検査を通していないファイルに関わる検査を流す。変えたものが無ければ何もしない。
+    `features.design_first` が On なら、その前に設計書と画面モックが整っているかを確かめる（`_check_designs`）。"""
+    if design_docs.tidies(job, step):
+        _check_designs(job)
     state = job.data.get(STATE)
     if state is None or not state["unchecked"]:
         job.skip()
@@ -75,6 +78,21 @@ def check_docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Non
     if logs:
         raise DocsFailed(f"文書の検査が {len(logs)} 件落ちた", "\n\n".join(logs))
     job.save(**{STATE: {**state, "unchecked": []}})
+
+
+def _check_designs(job: Job) -> None:
+    """設計の承認を取った Issue は、承認した設計から変わった所を記録に残す。取っていない Issue は、設計書の章と画面モックが
+    整っていなければ、文書を直す工程へ渡す（#7279）。"""
+    approved = design_docs.approved_in_issue(job)
+    if approved is not None:
+        design_docs.note_changes(job, approved)
+        return
+    git = Git(job.tree)
+    git.run("add", "-A")
+    told = job.data[design_docs.KEY]["told"] if design_docs.KEY in job.data else None
+    found = design_docs.gaps(job.tree, told, changed_files(git, job.changed_since()))
+    if found:
+        raise DocsFailed("設計書の章と画面モックが実装に合わせて整っていない", "\n".join(f"- {gap}" for gap in found))
 
 
 def for_docs(job: Job, failed: Failed) -> Failed:

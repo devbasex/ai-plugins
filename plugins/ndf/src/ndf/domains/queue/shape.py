@@ -65,6 +65,8 @@ RELEASE_ANSWER, RELEASE_MISMATCH = "release_answer", "release_mismatch"
 # 人が「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号 `until`）の項目。人が「出す」と送るか条件が満ちるまで、
 # バージョンを出すかをもう一度問わず、出さない。残していなければ None（#6110）
 RELEASE_STOP = "release_stop"
+# 止めのうち、リリースの承認で付いた変更要求の直しを待つものが持つ、変更要求の行（`issue`・`text`・直しの Issue の番号 `FILED`）の項目（#7280）
+FIXES, FILED = "fixes", "filed"
 # 判断の AI が MINOR・MAJOR を出すと決めたときの、バージョン種別 `level` と材料 `release_material`（利用者への影響・種別の理由・元に戻す方法）の
 # 項目。版上げの承認の材料に載せる。決めていなければ None（#7138）
 RELEASE_TOLD = "release_told"
@@ -376,18 +378,32 @@ def named_in_plan(entry: Mapping[str, Any]) -> set[int]:
 
 
 def urgent_issues(entry: Mapping[str, Any]) -> set[int]:
-    """人が急ぎと指定した Issue（#6820）。"""
-    return set(entry[URGENT]) if URGENT in entry else set()  # 前の形の計画の途中の周には項目が無い
+    """人が急ぎと指定した Issue（#6820）と、リリースを止めている変更要求の直しの Issue（#7280）。"""
+    urgent = set(entry[URGENT]) if URGENT in entry else set()  # 前の形の計画の途中の周には項目が無い
+    return urgent | release_fixes(entry)
+
+
+def release_changes(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """リリースの承認で付いた変更要求のうち、直しを待っているものの行。無ければ空。"""
+    stop = entry.get(RELEASE_STOP)  # 前の形の計画の途中の周には項目が無い
+    return stop[FIXES] if stop is not None and FIXES in stop else []
+
+
+def release_fixes(entry: Mapping[str, Any]) -> set[int]:
+    """リリースを止めている変更要求の、起票した直しの Issue。"""
+    return {f[FILED] for f in release_changes(entry) if f[FILED] is not None}
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
     """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でもサブリポジトリの必要な理由でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
-    人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。"""
+    人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。
+    リリースを止めている変更要求の直しの Issue も、人の指示なので入れる（#7280）。"""
     if not narrowed(entry):
         return set()
-    return set(numbers) - {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry), *open_pulls.planned(entry)}
+    inside = {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry), *open_pulls.planned(entry)}
+    return set(numbers) - inside - release_fixes(entry)
 
 
 def verify_filed(entry: Mapping[str, Any]) -> set[int]:

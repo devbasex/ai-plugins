@@ -71,6 +71,7 @@ class Answer(NamedTuple):
     change_kind: Optional[str] = None  # PR のラベルを選ぶ変更の種類。書かない工程では None（#7045）
     operation_changed: Optional[bool] = None  # 画面か人の操作する手順を変えたか。コードを書く工程だけが返す（#7193）
     guides: Optional[dict[str, Any]] = None  # 書いたテスト手順書とマニュアル。文書の工程だけが返す（#7193）
+    design_docs: Optional[dict[str, Any]] = None  # 整えた設計書の章と画面モック。文書の工程だけが返す（#7279）
 
 
 class Mode(NamedTuple):
@@ -175,7 +176,7 @@ class Outside:
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         code, kind = answer["unmet_code"], answer.get("change_kind")
         ci = rerun if wants_rerun else None
-        told = (answer.get("operation_changed"), answer.get("guides"))
+        told = (answer.get("operation_changed"), answer.get("guides"), answer.get("design_docs"))
         return Answer(answer["summary"], answer["pr_title"], spent, unmet, used, material, code, ci, talk, kind, *told)
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:

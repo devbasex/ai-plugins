@@ -145,6 +145,7 @@
                 }
               },
               "design": {"$ref": "../../schemas/approval-material.schema.json#/$defs/design"},
+              "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
               "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
               "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
               "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},

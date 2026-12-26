@@ -79,7 +79,8 @@ class Fake(Outside):
         self.prompts.append(prompt)
         if step["prompt"] != "docs.md":  # 文書の工程はコードを変えない
             (worktree / "a.txt").write_text(f"{len(self.prompts)}\n")
-        return Answer(self.summary, "題", Spend(0.5), self.unmet)
+        tidied = {"chapters": [], "no_chapters": "設計に当たる変更が無い", "screen_changed": False, "mocks": []}
+        return Answer(self.summary, "題", Spend(0.5), self.unmet, design_docs=tidied if step["prompt"] == "docs.md" else None)
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
         self.calls.append("check")
