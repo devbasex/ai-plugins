@@ -61,13 +61,12 @@ def test_決めるだけの行は_decide_として読み_条件の形に数え_�
     assert checked is not None and [c["checked"] for c in sc.read_conditions(checked)] == [True, False]
 
 
-def test_build_の指示は設計の承認と方針の選択を_decide_で書かせる() -> None:
+def test_build_の指示は方針の選択を_decide_で書かせ_設計の承認の行を書かせない() -> None:
     from ndf import contracts
 
     text = (contracts.contracts_dir() / "workflow/run/build.md").read_text(encoding="utf-8")
     assert "`decide: 決めること（選択肢か、承認する対象のファイル・PR）`" in text
-    assert "設計の承認・方針の選択は human でなく decide で書く" in text
-    assert "`decide: 設計の承認: <設計の PR の URL>`" in text
+    assert "設計の承認: <" not in text
 
 
 PR = "https://github.com/o/r/pull/12"

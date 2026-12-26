@@ -67,6 +67,7 @@ from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
     answers,
     decisions,
+    design_moves,
     filed,
     history,
     holds,
@@ -120,6 +121,7 @@ from ndf.domains.queue.shape import (
     LOOSE,
     NEWER_VERSION,
     NOTICED,
+    PAIR_RELEASES,
     PARENTS,
     PATROL,
     RELEASE_ANSWER,
@@ -292,6 +294,8 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     note_intake(world, main)
     read_waits(world, main, entry)
     read_holds(world, main, entry)
+    with _keep_previous("設計の承認を要求の承認に置き換えられない"):
+        design_moves.replace_designs(world, main, entry)
     ask_decisions(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
@@ -481,7 +485,8 @@ def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
         if asker is not None:
             entry[RELEASE_HELD] = f"他のマシン {asker} が MINOR・MAJOR を出すかを人に問うているので、質問が終わるまで待つ"
         elif entry["release"] and entry.get(RELEASE_HELD) and not world.releasing(main):
-            entry[RELEASE_HELD] = world.release_hold(main)
+            # 対になる Issue の使う側がこのバージョンを待っていれば、待たせずに出す（#7229）
+            entry[RELEASE_HELD] = None if entry.get(PAIR_RELEASES) else world.release_hold(main)
 
 
 def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:

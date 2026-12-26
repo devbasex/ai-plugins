@@ -14,3 +14,9 @@ def tracked_files(g: Git, commit: str) -> list[str]:
 def indexed_files(g: Git, *pathspecs: str) -> list[str]:
     """インデックスにある追跡ファイルのうち、`pathspecs`（`:(glob)` などの magic を含む）に合うもの。"""
     return nul_paths(g.run("ls-files", "-z", "--", *pathspecs))
+
+
+def file_sizes(g: Git, commit: str) -> dict[str, int]:
+    """コミットのツリーの追跡ファイル → 大きさ（バイト）。サブモジュールは大きさを持たないので除く。"""
+    rows = (row.split("\t", 1) for row in nul_paths(g.run("ls-tree", "-r", "-l", "-z", commit)))
+    return {path: int(size) for head, path in rows if (size := head.split()[-1]) != "-"}

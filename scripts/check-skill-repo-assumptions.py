@@ -16,7 +16,7 @@ NDF の Skill は任意のリポジトリに対して実行される。本文が
 
 NDF の形の family（Skill の一覧を `manifests/skills.json` に持つ。11.0.0 からの `plugins/ndf/`）は、`src/**/*.py`・
 `contracts/**/*.json`・`hooks/*.py` も走査し、ai-plugins の名前の語（NEXT_DOC_WORDS・NEXT_CODE_WORDS。リポジトリ名・
-組織名・マーケットプレイスの登録・リモート名・機能の対応表）も掛ける（#3617）。`*-skills.txt` を持つ family
+組織名・マーケットプレイスの登録・リモート名）も掛ける（#3617）。`*-skills.txt` を持つ family
 （playwright-kit）の走査の対象と語は変えない。`remote-origin` は JSON Schema の `default` の値を走査せず、その値が
 `contracts/schemas/ndf-settings/worktree.schema.json` の `/properties/remote/default` の 1 か所だけかを数える
 （2 か所以上か 0 か所なら 2 で落とす。Skill が同梱する `skills/*/schemas/*.json` の `default` も数に入れ、
@@ -137,11 +137,9 @@ NEXT_DOC_WORDS: dict[str, str] = {
     "repo-name": r"\bai-plugins\b",
     "org-name": r"\bdevbasex\b",
     "marketplace-entry": r"ndf@",
-    "parity-table": r"parity/features\.json|機能の対応表|ndf-next-parity",
 }
 NEXT_CODE_WORDS: dict[str, str] = {
     **NEXT_DOC_WORDS,
-    "parity-table": NEXT_DOC_WORDS["parity-table"] + r"|ndf\.parity",
     "remote-origin": r'remote "origin"|"origin"|\borigin/|remotes/origin\b|remote\.origin\b',
 }
 REMOTE_WORD = "remote-origin"

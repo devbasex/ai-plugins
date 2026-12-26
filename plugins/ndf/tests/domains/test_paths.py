@@ -1,11 +1,10 @@
-"""言語・テストのファイル・変更の分類の表（D2）を、表の要約が決める照らし方で確かめる。
+"""言語・テストのファイルの表（D2）を、表の要約が決める照らし方で確かめる。
 
 照らし方の関数はこのテストの中の最小の写しで、読み手（cross-review・cross-refactoring の子）が同じ規則で表を読む。
 """
 
 from __future__ import annotations
 
-import re
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
@@ -28,25 +27,6 @@ def is_test(path: str) -> bool:
         (r["where"] == "dir" and r["pattern"] in dirs) or (r["where"] == "name" and fnmatchcase(p.name, r["pattern"]))
         for r in facts.rows("test-files")
     )
-
-
-def words(path: str) -> set[str]:
-    out = set()
-    for part in re.split(r"[/._-]+", path):
-        for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+", part):
-            w = w.lower()
-            out.add(w[:-3] + "y" if w.endswith("ies") else w[:-1] if w.endswith("s") and not w.endswith("ss") else w)
-    return out
-
-
-def categories(path: str) -> set[str]:
-    p = PurePosixPath(path)
-    name, dirs, ws = p.name.lower(), {d.lower() for d in p.parts[:-1]}, words(path)
-    return {
-        r["id"]
-        for r in facts.rows("path-categories")
-        if ws & set(r["words"]) or dirs & set(r["dirs"]) or name in r["names"] or any(name.endswith(e) for e in r["extensions"])
-    }
 
 
 def test_extensions_belong_to_one_language():
@@ -84,16 +64,3 @@ def test_name_patterns_end_with_their_languages_extension():
     for r in facts.rows("test-files", where="name"):
         assert any(r["pattern"].endswith(e) for e in exts[r["language"]]), r["id"]
     assert facts.column("test-files", "language").keys() == set(facts.ids("test-files", where="name"))
-
-
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("app/Policies/UserPolicy.php", {"auth_security"}),
-        ("app/Jobs/SendMail.php", {"performance"}),
-        ("resources/views/home.blade.php", {"frontend"}),
-        ("src/latest_price.py", set()),
-    ],
-)
-def test_categories_split_camel_case_and_plurals(path, expected):
-    assert categories(path) == expected

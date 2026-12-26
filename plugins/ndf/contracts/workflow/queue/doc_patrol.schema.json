@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/doc_patrol.schema.json",
+  "title": "文書の巡回の AI の回答",
+  "description": "ndf supervisor の文書の巡回（#7224）が、前の巡回から後にマージした PR を読ませた AI の回答。起票はスクリプトが行う",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["read", "changes"],
+  "properties": {
+    "read": {"type": "array", "items": {"type": "string"}, "description": "開いて読んだ文書の場所"},
+    "changes": {
+      "type": "array",
+      "description": "文書に関わる変化。利用者に見えない変化と、直さなくてよい変化は返さなくてよい",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["visibility", "action", "title", "path", "what", "captures", "row", "ground", "pulls"],
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "enum": ["shown", "hidden", "internal"],
+            "description": "shown は利用者に見える、hidden はフィーチャートグルなどで隠していてまだ見えない、internal は中だけの変更"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["new_page", "add_section", "revise", "remove"],
+            "description": "new_page は新しいページを作る、add_section は今のページにセクションを足す、revise は合わなくなった説明・手順・キャプチャを直す、remove は無くなった機能の説明を消す"
+          },
+          "title": {"type": "string", "minLength": 1, "description": "機能の名前（利用者から見える語）"},
+          "path": {"type": "string", "minLength": 1, "description": "作るか直す文書の場所（リポジトリの根からの相対パス）"},
+          "what": {"type": "string", "minLength": 1, "description": "書くこと・直すこと・消すこと（1 文か 2 文）"},
+          "captures": {"type": "array", "items": {"type": "string"}, "description": "撮り直すか足す画面のキャプチャ。無ければ空"},
+          "row": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["action", "title", "summary"],
+            "description": "目次の行の変更。変えなくてよければ null。new_page では必ず書く",
+            "properties": {
+              "action": {"type": "string", "enum": ["add", "revise", "remove"]},
+              "title": {"type": "string", "minLength": 1},
+              "summary": {"type": "string", "minLength": 1, "description": "目次の 1 行の説明"}
+            }
+          },
+          "ground": {"type": "string", "minLength": 1, "description": "根拠: 今の文書のどこがどう合わないか（見出しか行）。新しいページなら、説明がどこにも無いと確かめた方法"},
+          "pulls": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "description": "その変化を入れた PR の番号"}
+        }
+      }
+    }
+  }
+}

@@ -116,7 +116,7 @@ Codex では `"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/ndf/` の下の、�
 指定のある Issue は、フェーズ・モード・承認の設定によらず、`ndf run` が PR をドラフト PR で出し、マージの前に人の回答を待って止まります。
 
 ただし、承認を版上げの PR で取る設定（`approval.target` が `release_pr`）では、開発のブランチへの PR にこの指定は効きません。ラベルが付いていれば、`ndf run` が効かないことと理由を出力と Issue に 1 行で出し、待たずにマージします。
-この設定で作る前の承認が必要なときは、受け入れ条件に `- [ ] decide: 設計の承認: <この設計の PR の URL>（最初の PR は設計の文書だけにし、作りはこの承認の後に別の PR で入れる）` と書きます。設計の PR のマージの後に承認を待ち、承認まで作りは流れません（`ndf supervisor` は、承認を求める要望を受けるとこの行を足します）。
+この設定で作る前の承認が必要なときは、受け入れ条件に `- [ ] decide: 要求の承認` と書きます。`ndf run` は AI が受け入れ条件を見直した後に承認を待ち、承認まで作り始めません。設計の PR は先に出しません（`ndf supervisor` は、承認を求める要望を受けるとこの行を足します）。
 
 ```bash
 ndf run 120 --approve                        # 承認: ドラフトを外してマージへ進む
@@ -302,14 +302,14 @@ Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true`
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.15.0/skills/statusline/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.16.0/skills/statusline/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  12.15.0  <path>
+# => ndf@ai-plugins  installed, enabled  12.16.0  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` とスラッシュコマンドで同じ役割を果たします。

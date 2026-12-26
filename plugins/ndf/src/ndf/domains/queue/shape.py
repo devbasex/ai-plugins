@@ -150,6 +150,12 @@ TRACKER = "tracker"
 THEMES, THEME_LINKS = "themes", "theme_links"
 # 作業場所と記録の保存先の空きが下限を下回っている理由（足りていれば None）。下回る間は新しい Issue を始めない（#6751）
 DISK = "disk"
+# `facts` の行の、待つ相手の Issue の項目
+BLOCKED_BY = "blocked_by"
+# 計画の、主リポジトリとサブリポジトリの対になる Issue の組の項目と、組から作るリポジトリごとの項目: リポジトリの種類・口を作る側を待つので
+# 今は始めない使う側・済んだ口を作る側のうち、変更を含むバージョンがまだ出ていないもの・相手が必要かを確かめた Issue（`pairs`。#7229）
+PAIRS = "pairs"
+PAIR_SIDE, PAIR_WAITS, PAIR_RELEASES, PAIR_CHECKED = "pair_side", "pair_waits", "pair_releases", "pair_checked"
 # 対象のチケットの抽出条件（`issues.redmine.filter`）が誤っている・読めない・当たるものが無い理由（使えていれば None）。ある間は新しく始めない（#7178）
 FILTER_FAULT = "filter_fault"
 
@@ -157,10 +163,11 @@ FILTER_FAULT = "filter_fault"
 def initial() -> dict[str, Any]:
     """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
     `events` は番号つきの事象、`idle` は事象に足した流すものが無い理由（流すものがあれば None。`events`）、
+    `pairs` は主リポジトリとサブリポジトリの対になる Issue の組（`pair_scan.new_row`。#7229）、
     `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）。"""
     return {
         "cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None,
-        "events": [], "idle": None, NEWER_VERSION: None,
+        "events": [], "idle": None, NEWER_VERSION: None, PAIRS: [],
     }  # fmt: skip
 
 
@@ -197,7 +204,7 @@ def new_entry() -> dict[str, Any]:
     `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。
     `doc_split` は衝突しやすい文書を最後に見た時刻・結果の文と、載せた文書ごとの切り替えの Issue（無ければ None。`doc_split`。#6837）。
     `settings_upgrades` は新しいバージョンに合わせていない設定について同じもの（項目ごとの対応の Issue。`upgrade_issue`。#6855）。
-    `health` は健全さの見張りの、流している測りと、見るものごとの測った値の並びと起票した Issue（無ければ None。`watch_health`。#7198）。
+    `health` は健全さの見張りの、流している測りと、見るものごとの測った値の並びと起票した Issue（無ければ None。`watch_health`。#7198）。`doc_patrol_run` は流している文書の巡回、`doc_patrol` は最後の結果（#7224）。
     `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。
     `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
@@ -209,17 +216,17 @@ def new_entry() -> dict[str, Any]:
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
-    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に書いた（#7175）。
+    `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
     `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` は行に書いた（#7231）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,
-        RELEASE_RETRY: None, RELEASE_TOLD: None,
+        RELEASE_RETRY: None, RELEASE_TOLD: None, PAIR_SIDE: None, PAIR_WAITS: [], PAIR_RELEASES: [], PAIR_CHECKED: [],
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
-        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None,
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [],

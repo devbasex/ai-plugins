@@ -1,0 +1,7 @@
+{
+  "term": "文書の巡回",
+  "context": "ndf-workflow",
+  "meaning": "`ndf supervisor` が、コードの変更行数と本番のリリースを契機に、利用者向けの文書と目次が今の機能と合っているかを調べ、直す所を 1 件の Issue にまとめる仕組み。目次は設定 `workflow.doc_patrol` で決め、設定の無いリポジトリでは動かない。文書を直すのは `ndf run`",
+  "code": "doc_patrol",
+  "source": "docs/ndf/detail/queue.md"
+}

@@ -43,8 +43,8 @@ def _quick_rest(monkeypatch: pytest.MonkeyPatch) -> None:
 class Fake:
     """偽の外の口。`answers` を順に AI の回答として返し、起動した `ndf run` の状態は `states` が持つ。"""
 
-    # 健全さの測りは終わらず（`test_queue_health`。#7198）、新しいバージョンに合わせていない設定は無い（`test_queue_upgrades`。#6855）
-    health_measure, health_running, upgrades_left = (lambda self, main: None), (lambda self, main: True), (lambda self, main: [])
+    # 健全さの測りは終わらず（`test_queue_health`。#7198）、新しいバージョンに合わせていない設定（`test_queue_upgrades`。#6855）と文書の巡回の設定（#7224）は無い
+    health_measure, health_running, upgrades_left, doc_setting = (lambda *_: None), (lambda *_: True), (lambda *_: []), (lambda *_: None)
 
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines

@@ -46,6 +46,8 @@ from ndf.domains.run.start_conditions import (
 COUNT_EVERY = "queue.count"
 # 条件待ちの行の項目の名前: 「変更要求」の回答がある設計の PR と、その PR がマージ済みで設計を直すために流すか（#7192）
 REDESIGN, REDESIGNING = "redesign", "redesigning"
+# 条件待ちの行の項目の名前: 要求の承認を待つか、承認の後にまだ作っていないか（`criteria_marks.builds_next`。#7077）
+BUILDS = "builds"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
 # マージ後の確かめが済んだ Issue を閉じる理由（#6386）
@@ -66,7 +68,7 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
     out: list[dict[str, Any]] = []
     for row in rows:
         old = before.get(row["number"])
-        same = old is not None and old["updated_at"] == row["updated_at"] and REDESIGN in old  # 前のバージョンが読んだ行は読み直す（#7192）
+        same = old is not None and old["updated_at"] == row["updated_at"] and BUILDS in old  # 前のバージョンが読んだ行は読み直す（#7192）
         out.append(dict(old) if old is not None and same else _wait_row(row, old))
     return out
 
@@ -113,9 +115,10 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     alone = sum(c["kind"] == HUMAN for c in found) == 1  # 2 つ以上なら、`## 進行` の結果がどの行のものか分からない（#7065）
     reported = alone and bool(said) and said != issue_body.human_progress(first)  # 人が結果を書いた
     for c in found:
-        c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK) and c["checked"])
+        # 対になる Issue の組で待たないことにした `after:` は、チェックを付けて済んだとする（#7229）
+        c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK, AFTER) and c["checked"])
         prev = kept.get((c["kind"], c["text"]))
-        if c["kind"] not in (HUMAN, DECIDE, CHECK) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
+        if c["kind"] not in (HUMAN, DECIDE, CHECK) and not c["met"] and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
     confirms = row["body"] is not None and release_checks.MARK in row["body"]
     return {
@@ -125,6 +128,7 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         "awaiting": found,
         "confirms": confirms,
         REDESIGN: criteria_marks.redesign_of(row["body"]),
+        BUILDS: row["body"] is not None and criteria_marks.builds_next(row["body"]),
     }
 
 
@@ -154,14 +158,17 @@ def mark_reads(waits: Sequence[Mapping[str, Any]], closed: Mapping[Ref, bool], c
 
 
 def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """まだ揃っていない条件。設計を直すために流す Issue は、直した後に待つので空。"""
-    return [] if row.get(REDESIGNING) else [c for c in row["awaiting"] if not c["met"]]
+    """まだ揃っていない条件。設計を直すために流す Issue は、直した後に待つので空。これから作る Issue の `check:` は、マージの後に確かめるので
+    待たない（設計の PR のマージで残った行。#7077）。"""
+    if row.get(REDESIGNING):
+        return []
+    return [c for c in row["awaiting"] if not c["met"] and not (row.get(BUILDS) and c["kind"] == CHECK)]
 
 
 def verified(row: Mapping[str, Any]) -> bool:
     """条件に `check:` の行を持つか、バージョンの確認の Issue（`confirms`。#6453）か。どちらも確認だけが残っていたので、揃っても `ndf run` へ
-    流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は、直すので閉じない（#7192）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
-    if row.get(REDESIGN) is not None:
+    流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は直し（#7192）、要求の承認の後は作るので（#7077）、閉じない。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
+    if row.get(REDESIGN) is not None or row.get(BUILDS):
         return False
     return bool(row.get("confirms")) or any(c["kind"] == CHECK for c in row["awaiting"])
 

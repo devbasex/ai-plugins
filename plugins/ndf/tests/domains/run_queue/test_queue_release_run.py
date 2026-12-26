@@ -398,7 +398,7 @@ def test_版上げの_PR_を作らない設定では_判断の_AI_がリリー�
 
 
 def _ended(world: world_mod.World, main: str) -> dict[str, Any]:
-    world._procs[(main, world_mod.RELEASE)].wait(30)
+    world._procs[(main, world_mod.release_world.RELEASE)].wait(30)
     assert world.releasing(main) is False
     return world.release_result(main)
 
@@ -447,8 +447,8 @@ def test_起動した版上げの出力から結果を読み_計画のプロセ�
         again.release(main, "patch")  # 動いている間は 2 本目を起動しない
         assert printed["args"] == "起動していない"
     finally:
-        world._procs[(main, world_mod.RELEASE)].kill()
-        world._procs[(main, world_mod.RELEASE)].wait(30)
+        world._procs[(main, world_mod.release_world.RELEASE)].kill()
+        world._procs[(main, world_mod.release_world.RELEASE)].wait(30)
     assert again.releasing(main) is False and release_run.started_alive(tmp_path / "無い") is False
 
 

@@ -56,12 +56,16 @@ def _measure(place: Path) -> dict[str, Any]:
     return dict(health.measure_all(place)["metrics"][health.KEY])
 
 
+def _row_of(got: dict[str, Any], name: str = ITEM) -> dict[str, Any]:
+    return next(row for row in got["rows"] if row["id"] == name)
+
+
 def _gc_log(place: Path) -> Path:
     return place / ".git" / health_git_cleanup.GC_LOG
 
 
 def test_しきい値の中なら掃除せずに_まとまっていない量を測る(clone: Path) -> None:
-    row = _measure(clone)["rows"][0]
+    row = _row_of(_measure(clone))
     assert (row["id"], row["over"], row["fixed"], row["error"]) == (ITEM, False, None, None)
     assert 0 < row["value"] < 1
     assert Git(clone).run("count-objects", "-v").splitlines()[0] != "count: 0"  # 掃除していない
@@ -72,14 +76,14 @@ def test_しきい値を超えたら承認を求めずに掃除し_未到達の�
     git_sandbox.sh(clone, "hash-object", "-w", "lost")
     (clone / "lost").unlink()
     _set(clone, {ITEM: {"target": 0, "threshold": 0.001}})
-    row = _measure(clone)["rows"][0]
+    row = _row_of(_measure(clone))
     assert row["fixed"]["before"] > 0.001
     assert (row["value"], row["over"]) == (0, False)
 
 
 def test_自動の掃除が止まっていれば_量が少なくても掃除して再び動くようにする(clone: Path) -> None:
     _gc_log(clone).write_text("fatal: 前の掃除の失敗\n")
-    row = _measure(clone)["rows"][0]
+    row = _row_of(_measure(clone))
     assert row["fixed"] is not None and not row["over"]
     assert not _gc_log(clone).exists()
 
@@ -91,12 +95,12 @@ def test_掃除に失敗すれば_失敗の理由を持って超えたまま返�
         raise GitError("空きが無い")
 
     monkeypatch.setattr(health_git_cleanup, "fix_health", refuse)
-    row = _measure(clone)["rows"][0]
+    row = _row_of(_measure(clone))
     assert row["over"] and "空きが無い" in row["fixed"]["said"] and "前の掃除の失敗" in row["broken"]
 
 
 def test_設定で切ったものは測らず_知らない_ID_と件数の上限を返す(clone: Path) -> None:
-    _set(clone, {ITEM: {"enabled": False}, "no-such": {}}, max_open=1)
+    _set(clone, {**{name: {"enabled": False} for name in health.health_items()}, "no-such": {}}, max_open=1)
     got = _measure(clone)
     assert (got["rows"], got["unknown"], got["max_open"], got["error"]) == ([], ["no-such"], 1, None)
 
@@ -120,12 +124,12 @@ def test_定義とモジュールを_1_つずつ置くだけで見るものが�
     clone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     extra = health.Item("slow-things", "遅いもの", "遅い", "分", 7, ("## 行うこと",))
-    monkeypatch.setattr(health, "health_items", lambda real=health.health_items: {extra.id: extra, **real()})
+    monkeypatch.setattr(health, "health_items", lambda real=health.health_items: {extra.id: extra, ITEM: real()[ITEM]})
     rows = _measure(clone)["rows"]
     assert [(r["id"], r["error"] is None) for r in rows] == [("slow-things", False), (ITEM, True)]  # モジュールをまだ置いていない
     module = type("Slow", (), {"measure_health": staticmethod(lambda asked: health.Reading(12.7, ("ジョブ e2e が 9 分",)))})
     monkeypatch.setitem(__import__("sys").modules, "ndf.domains.queue.health_slow_things", module)
-    row = _measure(clone)["rows"][0]
+    row = _row_of(_measure(clone), extra.id)
     assert (row["value"], row["bounds"], row["over"], row["evidence"]) == (12.7, [7, 7], True, ["ジョブ e2e が 9 分"])
 
 
@@ -135,7 +139,7 @@ def test_子プロセスのオプションで測り_結果_JSON_を計画が読�
     monkeypatch.chdir(clone)
     assert queue_cli.main([health.OPTION]) == 0
     (tmp_path / health.OUT).write_text(capsys.readouterr().out)
-    assert health.measured_result(tmp_path)["rows"][0]["id"] == ITEM
+    assert _row_of(health.measured_result(tmp_path))["error"] is None
     (tmp_path / health.OUT).write_text("")
     (tmp_path / health.ERR).write_text("ImportError: x\n")
     assert "ImportError: x" in health.measured_result(tmp_path)["error"]

@@ -29,6 +29,7 @@ from ndf.domains.run import (
     criteria_review,
     debt,
     deploys,
+    design_move,
     destination,
     doc_checks,
     doc_review,
@@ -49,6 +50,7 @@ from ndf.domains.run import (
     refactoring,
     regenerate,
     remeasure,
+    requirement_gate,
     requirement_snapshot,
     reviews,
     room,
@@ -94,10 +96,22 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     if not destination.guarded(destination.base_phase(job)):
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
+    if _asks_requirement(job):
+        job.save(mode_reason="作り始める前に要求の承認を求めるので、受け入れ条件の見直しの工程のあるモードにする")
+        return requirement_snapshot.REVIEWING_MODE
     picked = job.outside.pick_mode(job.prompt(step), job.main, step, definition_file(step["schema"]))
     job.charge(picked.spent, picked.account, mode_reason=picked.reason, mode_files=picked.files)
     job.say(f"モード {picked.mode}: {picked.reason}")
     return picked.mode
+
+
+def _asks_requirement(job: Job) -> bool:
+    """本文に、まだ承認されていない要求の承認の行か、要求の承認に置き換える設計の承認があるか（#7077）。
+    見直しの工程の無いモード（`light`・`hotfix`）で、承認を求めないまま作らないために見る。"""
+    body = job.outside.issue(job.number)["body"]
+    if criteria_marks.has_requirement(body):
+        return criteria_marks.requirement_pending(body)
+    return requirement_gate.turned_on(job.main) and design_move.is_waiting(body)
 
 
 def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:

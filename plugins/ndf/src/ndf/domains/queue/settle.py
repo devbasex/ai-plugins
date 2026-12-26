@@ -25,7 +25,7 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 
 人の要望が承認の前にマージしないと求めた Issue（回答の `require_approval`）には、その指定のラベル `ndf: approve-before-merge` を付ける。
 `ndf run` は PR を下書きで出し、マージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定ではこのラベルが効かないので、付けずに
-受け入れ条件へ設計の承認の行を足し、追記からも承認の前にマージしないと求める文を除く（#6587）。
+受け入れ条件へ要求の承認の行を足し、追記からも承認の前にマージしないと求める文を除く（#6587）。
 
 本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答してもキューへ入れない（#6154）。
 人に問う（`ask`）と回答しても、閉じる前に問う質問になっても問わず、人の作業待ち・条件待ちのまま出す（#6423）。
@@ -257,14 +257,14 @@ def _require_approvals(
     world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], at_release: bool, errors: list[str]
 ) -> None:
     """人の要望が承認の前にマージしないと求めた Issue に、その指定のラベルを付ける（#6300）。承認を版上げの PR で取る設定（`at_release`）では
-    ラベルが効かないので、設計の承認を待つ行を受け入れ条件に足す（#6587）。流してよい範囲の外の Issue には触れない。"""
+    ラベルが効かないので、要求の承認を求める行を受け入れ条件に足す（#6587・#7077）。流してよい範囲の外の Issue には触れない。"""
     wanted = answer["require_approval"] if "require_approval" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = outside_scope(entry, wanted)
     errors += [f"#{n} は流してよい範囲の外なので、承認の前にマージしない指定を付けない" for n in sorted(outside)]
     for number in (n for n in wanted if n not in outside):
         with _collect_failure(errors, f"#{number} に承認の前にマージしない指定を付けられない"):
             if at_release:
-                world.require_design(main, number)
+                world.require_requirement(main, number)
             else:
                 world.require_approval(main, number)
 

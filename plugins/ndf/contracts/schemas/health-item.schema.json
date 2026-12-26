@@ -15,6 +15,8 @@
     "enabled": {"type": "boolean", "default": true, "description": "設定に書かないリポジトリで見るか"},
     "file": {"type": "string", "minLength": 1, "description": "読む数字のファイルの場所の既定（メインディレクトリからの相対パス）"},
     "ratio": {"type": "number", "minimum": 0, "maximum": 1, "description": "数える境の割合の既定（0〜1）。割合で数える対象を決める見るものだけが持つ"},
+    "least": {"type": "number", "exclusiveMinimum": 0, "description": "数える境の値の既定。この値以上のファイルを数える見るものだけが持つ（何で数えるかは見るものごとに違う）"},
+    "settle_days": {"type": "number", "minimum": 0, "default": 0, "description": "起票した Issue が閉じてから、良くなったかを測り直すまでに待つ日数。直近の期間を数える見るものは、閉じる前の分が期間から出るまで待つ"},
     "fixes": {"type": "boolean", "default": false, "description": "モジュールが、人の承認を求めずに自分で直す関数 fix_health を持つか"},
     "operation": {"type": "boolean", "default": false, "description": "起票する Issue が運用の Issue（コードを変えずに終わる）か。真なら guide に「## 手順」を書く"},
     "guide": {

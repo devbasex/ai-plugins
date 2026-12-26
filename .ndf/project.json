@@ -233,16 +233,6 @@
         ]
       },
       {
-        "name": "legacy-branch-decl-check",
-        "runner": "check-legacy-branch-decl",
-        "kind": "lint",
-        "command": "python3 scripts/check-legacy-branch-decl.py",
-        "needs": [],
-        "ci_jobs": [
-          ".github/workflows/script-structure.yml"
-        ]
-      },
-      {
         "name": "ndf-choices-check",
         "runner": "check-ndf-choices",
         "kind": "lint",

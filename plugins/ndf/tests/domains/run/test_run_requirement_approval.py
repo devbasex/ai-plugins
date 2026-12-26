@@ -1,4 +1,5 @@
 """要求の承認（#7075）: 新しい機能・使い勝手の変更・オーナーの要望の Issue は、AI の見直しの後に承認の質問を 1 件だけ出し、承認されるまで作り始めない。
+既定で働く（#7077）。
 
 `ndf run` の工程と `ndf supervisor` の周を、同じ 1 つの Issue の本文でつないで流す。"""
 
@@ -11,7 +12,7 @@ from typing import Any, Optional
 import pytest
 from ndf.core import places
 from ndf.domains.ask import store
-from ndf.domains.queue import decisions, observe, referee, shape
+from ndf.domains.queue import decisions, design_moves, observe, referee, shape
 from ndf.domains.run import claims, issues, requirement_gate, start_conditions
 
 
@@ -132,6 +133,7 @@ def _cycle(world: World, main: Path, entry: Optional[dict[str, Any]] = None) -> 
     entry = entry if entry is not None else {**shape.new_entry(), "authors": "all"}
     observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
     observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    design_moves.replace_designs(world, str(main), entry)  # type: ignore[arg-type]
     observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type]
     return entry
 
@@ -148,7 +150,6 @@ def _answer(main: Path, option: str, note: Optional[str] = None) -> None:
 
 @pytest.mark.parametrize("kind", ["new_feature", "usability", "owner_wish"])
 def test_承認の必要な_Issue_は見直しの後に承認の質問を_1_件だけ出し_承認されるまで作り始めない(repo: Path, kind: str) -> None:
-    _turn_on(repo)
     world = World(BODY)
     outside = _Run(repo, world, kind, _review(_edit(2, "50 件まで出る", True)), _review(_edit(2, "50 件まで出る", False)))
     data = drive(repo, outside)
@@ -240,10 +241,8 @@ def test_取り返しのつかない操作の承認は_要求の承認があっ�
     assert _cycle(world, repo, entry)["queue"] == [123]
 
 
-@pytest.mark.parametrize("value", [None, False])
-def test_トグルが無効なら_新しい機能でも見分けず_見直さず_承認を求めない(repo: Path, value: Optional[bool]) -> None:
-    if value is not None:
-        _turn_on(repo, value)
+def test_トグルが無効なら_新しい機能でも見分けず_見直さず_承認を求めない(repo: Path) -> None:
+    _turn_on(repo, False)
     world = World(BODY)
     outside = _Run(repo, world, "new_feature", _review())
     data = drive(repo, outside)
@@ -251,9 +250,8 @@ def test_トグルが無効なら_新しい機能でも見分けず_見直さず
     assert (outside.kinds_asked, outside.criteria_read, world.issues.bodies[123]) == ([], [], BODY)
 
 
-@pytest.mark.parametrize("on", [True, False])
-def test_設計の承認を待つ_Issue_は_トグルによらず設計の承認の質問だけを出す(repo: Path, on: bool) -> None:
-    _turn_on(repo, on)
+def test_トグルが無効なら_設計の承認を待つ_Issue_は設計の承認の質問だけを出す(repo: Path) -> None:
+    _turn_on(repo, False)
     design = "decide: 設計の承認: https://github.com/o/r/pull/12"
     body = f"{BODY}\n## 着手の条件\n\n- {design}\n"
     world = World(body)

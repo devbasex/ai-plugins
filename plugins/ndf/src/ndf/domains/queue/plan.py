@@ -52,6 +52,7 @@ from ndf.domains.queue import (
     concurrency,
     debt_patrol,
     discover,
+    doc_patrol,
     doc_split,
     events,
     filed,
@@ -59,6 +60,7 @@ from ndf.domains.queue import (
     judge_diff,
     open_pulls,
     operations,
+    pair_settle,
     plain_wishes,
     planned_pulls,
     priority,
@@ -428,6 +430,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         happened[main] += doc_split.observe_split(world, main, entry, pause is not None)  # 衝突しやすい文書を断片へ切り替える（#6837）
         happened[main] += upgrade_issue.observe_upgrades(world, main, entry, pause is not None)  # 新しいバージョンに設定を合わせる（#6855）
         happened[main] += watch_health.observe_health(world, main, entry, pause is not None)  # 測って直すか起票する（#7198）
+        happened[main] += doc_patrol.observe_docs(world, state, main, entry, pause is not None)  # 利用者向けの文書を巡回する（#7224）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         if verify_cycle.observe_verify(world, main, entry):  # 待つだけで終わらなかった（#7042）
@@ -443,6 +446,8 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if not entry["running"]:
             del state["repos"][main]
             happened.pop(main)
+    for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
+        happened[main] += found
     notify_people(world, state, pause)
     return state, happened
 
@@ -561,7 +566,7 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     wishes = [w for w in state["wishes"] if w["repo"] == main]
     entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
-        materials = world.materials(main, entry, seen, wishes)
+        materials = {**world.materials(main, entry, seen, wishes), **pair_settle.to_judge(state, main)}
         if "issues" in materials:
             materials.update(themes.theme_material(entry, materials["issues"]))  # テーマの行と、AI にテーマを問う Issue（#7231）
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
@@ -622,7 +627,9 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         if themes.UNKNOWN in judged:
             themes.keep_told(entry, judged[themes.UNKNOWN], judged["answer"]["themes"])
         escalated = escalated_rows(entry)
-        judgment["errors"] = settle_answer(world, main, entry, judged, wishes)
+        judgment["errors"] = pair_settle.settle_judged(
+            world, state, main, judged["answer"], lambda: settle_answer(world, main, entry, judged, wishes)
+        )
         events.note_escalated(state, main, escalated)
         answer = judged["answer"]
         outcomes = wish_runs.outcomes(  # 要望ごとの反映と断り（#6486・#6790・#6792）

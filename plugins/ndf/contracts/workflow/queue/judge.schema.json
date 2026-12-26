@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_approval", "release_material", "ndf_bugs", "themes", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -164,7 +164,7 @@
     "require_approval": {
       "type": "array",
       "items": {"type": "integer"},
-      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf supervisor がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定では、ラベルの代わりに受け入れ条件へ decide: 設計の承認 の行を足す（#6587）。要望が無ければ空"
+      "description": "人の要望（wishes）が、承認の前にマージしない・PR を下書きで出すと #番号 で求めた Issue。ndf supervisor がラベル ndf: approve-before-merge を付け、ndf run は PR を下書きで出してマージの前に承認を待つ（#6300）。承認を版上げの PR で取る設定では、ラベルの代わりに受け入れ条件へ decide: 要求の承認 の行を足す（#6587・#7077）。要望が無ければ空"
     },
     "wait_human": {
       "type": "array",
@@ -276,6 +276,39 @@
           "title": {"type": "string", "minLength": 1, "description": "NDF の不具合の題。同じ形の不具合には同じ題を付ける（題で 2 回目を見分けて追記する）"},
           "body": {"type": "string", "minLength": 1, "description": "NDF の何がどう誤ったか。利用先の業務の中身・組織名・環境の値（パス・ホスト名・アカウント）は書かない"},
           "evidence": {"type": "string", "minLength": 1, "description": "NDF の不具合と判断した根拠の値（工程・止まりの理由・NDF のファイル）"}
+        }
+      }
+    },
+    "pairs": {
+      "type": "array",
+      "description": "材料の pairs の candidates ごとの、口を作る側と使う側（#7229）。材料に pairs が無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "consumer", "paired", "early", "why"],
+        "properties": {
+          "provider": {"type": "string", "minLength": 1, "description": "口を作る側（owner/repo#番号）"},
+          "consumer": {"type": "string", "minLength": 1, "description": "使う側（owner/repo#番号）"},
+          "paired": {"type": "boolean", "description": "対になる組か。参照しただけなら false"},
+          "early": {"type": "boolean", "description": "口が無くても今のとおり動く形で、使う側を先に作れるか"},
+          "why": {"type": "string", "minLength": 1, "description": "決めた理由"}
+        }
+      }
+    },
+    "counterparts": {
+      "type": "array",
+      "description": "材料の pairs の unpaired のうち、口に関わるものの相手の Issue か、必要ない理由（#7229）。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "role", "repo", "title", "body", "why"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "role": {"enum": ["provider", "consumer"], "description": "この Issue が口を作るか使うか"},
+          "repo": {"type": ["string", "null"], "description": "起票する先（owner/name）。起票しなければ null"},
+          "title": {"type": ["string", "null"], "description": "起票する Issue の題。起票しなければ null"},
+          "body": {"type": ["string", "null"], "description": "起票する Issue の本文。起票しなければ null"},
+          "why": {"type": "string", "minLength": 1, "description": "相手が必要な理由か、必要ない理由"}
         }
       }
     },

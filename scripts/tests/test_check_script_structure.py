@@ -16,8 +16,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 CHECK = REPO / "scripts" / "check-script-structure.py"
-BASELINE = REPO / "scripts" / "measure" / "structure-baseline.py"
-CLAUDE_P_USAGE = REPO / "scripts" / "measure" / "claude-p-usage.py"
 
 
 _spec = importlib.util.spec_from_file_location("check_script_structure", CHECK)
@@ -163,22 +161,6 @@ def test_parallel_branches_removing_different_rows_merge_without_conflict(tmp_pa
     assert code == 1
     assert kinds(r) == {("unused-allow", "plugins/p3/hooks/h.json:uv run")}
     assert structure.allow_file_name(rows[2]) in r["items"][0]["detail"]
-
-
-def test_structure_baseline_runs_on_a_given_root(tmp_path: Path):
-    put(tmp_path, "plugins/ndf/scripts/a.py", "def f():\n    return 1\n")
-    put(tmp_path, "plugins/ndf/scripts/b.py", "def f():\n    return 1\n")
-    p = subprocess.run([sys.executable, str(BASELINE), str(tmp_path / "plugins" / "ndf")], capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr
-    assert "files 2 / lines 4" in p.stdout
-    assert "defined in 2+ files: 1 (with identical bodies somewhere: 1)" in p.stdout
-
-
-def test_claude_p_usage_takes_paths_as_arguments():
-    p = subprocess.run([sys.executable, str(CLAUDE_P_USAGE), "--help"], capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr
-    for opt in ("--repo", "--sv-root", "--projects", "--out"):
-        assert opt in p.stdout
 
 
 # --- require-groups: エントリポイントから届くグループを require が並べる（確定仕様（作り直しのライブラリ）の決定 23） ---------------------------------

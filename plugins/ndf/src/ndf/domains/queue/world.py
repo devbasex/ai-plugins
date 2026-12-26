@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts, identity, process_group
-from ndf.adapters import git, github, github_actions, github_queue
+from ndf.adapters import git, github, github_actions
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places, tracker
@@ -48,8 +48,8 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
-    account_state, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_run, debt_world, decisions, discover_run, doc_split_world, health, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
+    account_state, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -62,7 +62,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
+    ab_decide, children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
@@ -76,8 +76,6 @@ STOP_NOW = "queue.stop-now"
 # 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
 STOCKTAKE = "queue.stocktake"
 # 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
-# バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
-RELEASE = 0
 # 棚卸し（`ndf supervisor --stocktake`）を起動したときの、このプロセスの起動の表のキー（#6439）
 STOCKTAKE_KEY = -1
 # 棚卸しの子プロセスを起動するサブコマンドと引数
@@ -139,26 +137,28 @@ def _stocktake_due(entry: Mapping[str, Any]) -> bool:
 
 def _started_name(key: int) -> str:
     """起動の表のキー `key` のプロセスを、計画のプロセスを起動し直した後も見分ける記録の名前（`release_run`）。"""
-    if key == STOCKTAKE_KEY:
-        return stocktake_run.STARTED
-    if key == DISCOVER_KEY:
-        return discover_run.STARTED
-    if key == debt_world.DEBT_KEY:
-        return debt_run.STARTED
-    if key == watch_health_world.HEALTH_KEY:
-        return health.STARTED
+    children = {
+        STOCKTAKE_KEY: stocktake_run, DISCOVER_KEY: discover_run, debt_world.DEBT_KEY: debt_run, watch_health_world.HEALTH_KEY: health,
+        doc_patrol_world.DOC_KEY: doc_patrol_run,
+    }  # fmt: skip
+    if key in children:
+        return str(children[key].STARTED)
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
-    return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
+    return release_run.STARTED if key == release_world.RELEASE else release_run.run_mark(key)
 
 
 class World(
     approval_world.ApprovalOps,
     debt_world.DebtPatrolOps,
+    design_world.DesignOps,
+    doc_patrol_world.DocPatrolOps,
     doc_split_world.DocSplitOps,
     LockOps,
     release_ask_world.ReleaseAskOps,
+    release_world.ReleaseOps,
     open_pulls.OpenPullsOps,
+    pair_world.PairOps,
     operation_world.OperationOps,
     slot_world.SlotOps,
     ticket_target.TargetOps,
@@ -426,26 +426,6 @@ class World(
         facts = decisions.Facts(titles[0] if titles else "", issues.body(number), reason, *design)
         decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
 
-    def _design(self, url: str) -> tuple[Optional[decisions.Design], str]:
-        """設計の PR `url` の題・本文・先頭のコミットと、変えて残っているファイル。読めなければ None と読めなかった理由
-        （質問は止めずに、読めなかった理由を分かったことに書いて出す）。"""
-        found = decisions.pull_of(url)
-        if found is None:
-            return None, f"{url} は PR の URL でない"
-        hub = github.GitHub(found[0], github.client())
-        try:  # GitHub: 設計の PR を読めなくても、決めることの質問は理由を添えて出す
-            pull = hub.pull(found[1])
-            rows = github_queue.pull_file_rows(hub, found[1])
-        except github.GitHubError as exc:
-            return None, str(exc)
-        files = tuple(r["filename"] for r in rows if r["status"] != "removed")
-        return decisions.Design(url, pull.title, pull.body, pull.head_sha, files), ""
-
-    def design_merged(self, main: str, number: int, design: str) -> bool:
-        """Issue `number` の設計の承認の行が指す設計の PR `design` が、マージ済みか（#7192）。"""
-        found = decisions.pull_of(design_gate.link_of(design, self._issues(main).link(number)))
-        return found is not None and bool(github.GitHub(found[0], github.client()).pull(found[1]).merged)
-
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
         if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):
@@ -517,16 +497,6 @@ class World(
     def require_approval(self, main: str, number: int) -> None:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
         self._issues(main).require_approval(number)
-
-    def require_release_approval(self, main: str) -> None:
-        """次の版上げに、設定によらず人の承認を求める（`release.ask_approval`。#7037）。"""
-        release.ask_approval(self._run_folder(main))
-
-    def require_design(self, main: str, number: int) -> None:
-        """Issue の受け入れ条件に、設計の承認を待つ行（`design_gate.CRITERION`）を足す。もう設計の承認の行があれば足さない（#6587）。"""
-        issues = self._issues(main)
-        if not criteria_marks.has_design(issues.body(number)):
-            issues.add_criterion(number, design_gate.CRITERION)
 
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
         """人の作業 `work` を本文の `## 着手の条件` の末尾に足し、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
@@ -617,7 +587,7 @@ class World(
             "runs": [r for r in rows if r["result"] not in FINISHED],
             "ndf_faults": [dict(note) for note in faults.values()],
             VERIFYING: verifying,
-            "downstream": _read_or_error(lambda: self.downstream(main)),
+            "downstream": pairs.with_releases(_read_or_error(lambda: self.downstream(main)), entry),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
             # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。`queue_order.mix`。#6624）
@@ -654,6 +624,7 @@ class World(
         policy = skill_files.policy_section(Path(main), say)
         shown = json.dumps(materials, ensure_ascii=False, separators=(",", ":"))  # 字下げの空白も読ませる量になる（#7197）
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
+        prompt += pair_world.prompt_of(materials, say)
         if tracker.writing_rule(Path(main)):  # 決めた行は、回答の文と材料の行を比べて選ぶ（`referee._lines_hit`）
             prompt += "\n\n次の番号の書き方の決まりは `condition` に当てない。`condition` は材料の行の文のまま返す。\n"
         repo = self._git(main).remote_repo()
@@ -749,55 +720,17 @@ class World(
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
         self._start_issue(main, number, *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
 
-    def release(self, main: str, level: str, approve: bool = False) -> None:
-        """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
-        if self.releasing(main):
-            return
-        folder = self._run_folder(main)
-        with release_run.outputs(folder) as (out, err):
-            self._start(main, RELEASE, "--release", level, *([APPROVE_OPTION] if approve else []), out=out, err=err)
-
-    def release_result(self, main: str) -> dict[str, Any]:
-        """終わった版上げの結果（`release_run.ended_release`）。"""
-        return release_run.ended_release(self._run_folder(main))
-
-    def waiting_release(self, main: str) -> Optional[dict[str, Any]]:
-        """手で打った版上げの承認待ち（`release_run.waiting_by_hand`）。版上げの PR が外でマージされたか閉じられていれば None（#6475）。"""
-        got = release_run.waiting_by_hand(self._run_folder(main), release.APPROVAL_FILE)
-        if got is None or self.pull_ended(main, str(got["approval"]["pr"])) is not None:
-            return None
-        return got
-
     def pull_merged(self, main: str, number: int) -> bool:
         """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""
         return bool(self._hub(main).pull(number).merged)
-
-    def release_left(self, main: str) -> list[str]:
-        """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
-        return release.remaining(Path(main))
-
-    def release_busy(self, main: str) -> bool:
-        """版上げのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.release_busy`。#6648）。"""
-        return lock.release_busy(Path(main))
-
-    def release_pending(self, main: str) -> bool:
-        """出していない変更があるか（`release.pending`。#6648）。"""
-        return release.pending(Path(main))
 
     def stocktake_busy(self, main: str) -> bool:
         """棚卸しのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.stocktake_busy`。#6648）。"""
         return lock.stocktake_busy(Path(main))
 
-    def next_versions(self, main: str) -> dict[str, str]:
-        """バージョン種別ごとの、次に出るバージョン。"""
-        return release.next_versions(Path(main))
-
     def notify(self, main: str, kind: str, text: str) -> bool:
         """人へ 1 件、人との窓口の知らせる口で知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
         return window.of(os.environ, Path(main)).notify(kind, text)
-
-    def releasing(self, main: str) -> bool:
-        return self._alive(main, RELEASE)
 
     def stocktaking(self, main: str) -> bool:
         """このマシンで棚卸しが動いているか（#6439）。"""

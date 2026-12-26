@@ -1,5 +1,5 @@
 {
-  "summary": "ndf supervisor が、衝突しやすい文書を断片へ切り替える Issue を作る基準（#6837）。interval 秒ごとに見て、直近 seconds 秒にベースブランチへ入った PR のうち pulls 本以上が変えたか、ndf run が conflicts 件以上の Issue で衝突した文書を対象にする。開いている PR が pending 本より多い間は始めない。1 つの Issue に載せる文書は count 本まで。値は 2 つのリポジトリの履歴で測って決めた（詳細設計書の「衝突しやすい文書の切り替え」）",
+  "summary": "ndf supervisor が、衝突しやすい文書を断片へ切り替える Issue を作る基準（#6837）。interval 秒ごとに見て、直近 seconds 秒にベースブランチへ入った PR のうち pulls 本以上が変えたか、ndf run が conflicts 件以上の Issue で衝突した文書を対象にする。開いている PR が pending 本より多い間は始めない。1 つの Issue に載せる文書は count 本まで。値は 2 つのリポジトリの履歴で測って決めた（詳細設計書の「衝突しやすい文書の切り替え」）。健全さの見張りがコードのファイルを数える期間も seconds を使う（#7203）",
   "seconds": 604800,
   "interval": 3600,
   "count": 5,
@@ -8,6 +8,7 @@
   "pending": 5,
   "read_by": [
     "ndf.domains.queue.doc_split",
-    "ndf.domains.queue.doc_split_world"
+    "ndf.domains.queue.doc_split_world",
+    "ndf.domains.queue.hot_code"
   ]
 }
