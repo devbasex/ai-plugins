@@ -91,7 +91,7 @@ from ndf.domains.queue.failures import (
     count_failure,
     drop_closed_failures,
     drop_repeated,
-    forget_finished,
+    forget_issue,
     forget_user_stops,
     release_older_repeated,
     release_version_stops,
@@ -803,7 +803,7 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     happened += _put_continues(entry, _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]))
     for n in running:
         if states[n][0] in FINISHED:
-            forget_finished(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
+            forget_issue(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
     happened += [*failed.values(), *_count_failures(world, main, entry, failed, states)]
     entry["running"] = [n for n in running if sorted_runs[n][0]]

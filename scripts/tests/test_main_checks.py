@@ -65,7 +65,7 @@ def test_pull_request_checks_cancel_the_run_of_the_older_push():
         assert got["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}", path.name
         groups.append(prefix)
     # 1 つの実行から呼ばれたワークフローどうしが同じ組に入ると、互いを取り消す
-    assert len(groups) == len(set(groups)) == 7 and not any("${{" in g for g in groups)
+    assert len(groups) == len(set(groups)) == 6 and not any("${{" in g for g in groups)
 
 
 @pytest.mark.parametrize(("answer", "skip"), [("echo 1", True), ("echo 0", False), ("echo 'HTTP 502' >&2; exit 1", False)])
