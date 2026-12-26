@@ -4,7 +4,7 @@ name: Renovate gate
 # docs/plugin-development-guide.md の「依存の更新」）。Renovate の PR の今の head の最も新しい renovate/artifacts が、Renovate の App の bot の書いた
 # success のときだけ、PR の head へ commit status ndf/renovate-gate の success を付ける（未報告・保留は pending、
 # それ以外は failure）。main の ruleset の必須のチェックにこの status を足すと、解決できない上げ方の PR は
-# merge queue にも ndf ci merge にも入らない（足すのは承認ゲート 2 で利用者。scripts/required-checks-allow.json の awaiting）。
+# merge queue にも ndf ci merge にも入らない（今は足していない。理由は scripts/required-checks-allow.json の awaiting）。
 #
 # pull_request_target と status は既定ブランチの workflow の定義で動き、検証器も既定ブランチから取り出す
 # （PR のコードは取り出さない）。github.token の付けた status はワークフローを起動しないので、自分の書き込みで回らない。

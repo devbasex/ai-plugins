@@ -3381,7 +3381,7 @@ def test_i4_merge_queue_rechecks_the_queued_version(monkeypatch, capsys, statuse
 
 
 def test_i4_gate_is_declared_as_a_status_awaiting_the_ruleset():
-    """I4: ndf/renovate-gate は renovate-gate.yml が付ける status として宣言し、ruleset への追加は承認ゲート 2 を待つ。
+    """I4: ndf/renovate-gate は renovate-gate.yml が付ける status として宣言し、ruleset へ足さない理由を awaiting に置く。
     renovate/artifacts は必須にしない（決定 8）。2 本の新しいワークフローは手元のテストの外に置く。"""
     allow = json.loads(REQUIRED_CHECKS.read_text(encoding="utf-8"))
     statuses = {e["name"]: e["workflow"] for e in allow["statuses"]}
