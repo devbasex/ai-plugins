@@ -5,8 +5,8 @@
 | 指標 | 測り方 | 言語 |
 | --- | --- | --- |
 | 関数の複雑度と行数 | lizard | `languages` の表で `lizard` が偽でないもの |
-| 重複の塊（空行を除く同じ行の並び） | 自前（ツールが無くても測れる） | すべて |
-| 重複の箇所 | jscpd | すべて |
+| 重複の塊（空行を除く同じ行の並び。import だけの並びは数えない） | 自前（ツールが無くても測れる） | すべて |
+| 重複の箇所（import だけの並びは数えない） | jscpd | すべて |
 | copy-dup | `ndf check` の規則の関数 | Python |
 | 使われない関数・import | vulture | Python |
 | import の循環 | 構文木 | Python |
@@ -38,6 +38,7 @@ from ndf.checks import copy_dup
 from ndf.checks.model import load_rules
 from ndf.contracts import limits
 from ndf.domains.run import children
+from ndf.domains.run.import_only import Line, import_only, line_kinds
 from ndf.testing.related import PACKAGE_MARKERS, PYTHON_SUFFIX, code_language, imports_of, is_test_file
 
 # 測れなかった理由
@@ -180,7 +181,7 @@ def measure(files: Mapping[str, Sequence[str]], block_lines: int) -> Snapshot:
         unused = tool("unused", "vulture", others, parse_vulture)
     trees = _python_trees(files)
     gaps += [Gap(m, language, UNSUPPORTED_LANGUAGE) for m in ("copies", "cyclic") for language in sorted(others)]
-    blocks, places = repeated_blocks(files, block_lines)
+    blocks, places, clones = _duplicates(files, block_lines, clones)
     sizes = {p: sum(1 for line in lines if line.strip()) for p, lines in files.items()}
     return Snapshot(sizes, functions, blocks, places, clones, _copy_dups(trees), unused, cyclic_files(files, trees), tuple(gaps))
 
@@ -257,8 +258,21 @@ def parse_vulture(text: str) -> list[Named]:
     return [Named((str(PurePosixPath(m[1])),), f"`{PurePosixPath(m[1])}:{m[2]}` の `{m[3]}`") for m in hits]
 
 
-def repeated_blocks(files: Mapping[str, Sequence[str]], size: int) -> tuple[tuple[frozenset[str], ...], tuple[Clone, ...]]:
-    """空行を除いて続く `size` 行の塊のうち 2 か所以上に現れるものの、塊ごとのファイルと、続く塊をまとめた場所。"""
+def _duplicates(
+    files: Mapping[str, Sequence[str]], size: int, clones: Iterable[Clone]
+) -> tuple[tuple[frozenset[str], ...], tuple[Clone, ...], tuple[Clone, ...]]:
+    """自前の塊・その場所と、jscpd の `clones` から import だけの並びを除いたもの。"""
+    kinds = {p: line_kinds(p, lines) for p, lines in files.items()}
+    return *repeated_blocks(files, size, kinds), tuple(c for c in clones if not import_only(c.places, files, kinds))
+
+
+def repeated_blocks(
+    files: Mapping[str, Sequence[str]], size: int, kinds: Mapping[str, Sequence[Line]]
+) -> tuple[tuple[frozenset[str], ...], tuple[Clone, ...]]:
+    """空行を除いて続く `size` 行の塊のうち 2 か所以上に現れるものの、塊ごとのファイルと、続く塊をまとめた場所。
+
+    続く塊をまとめた場所が import の文と空行・コメントだけなら、その中の塊も数えない（`kinds` は `line_kinds` の行の種類）。
+    """
     numbered = {p: [(n, text.strip()) for n, text in enumerate(lines, 1) if text.strip()] for p, lines in files.items()}
     seen: dict[tuple[str, ...], list[tuple[str, int]]] = defaultdict(list)
     for p, rows in numbered.items():
@@ -270,15 +284,18 @@ def repeated_blocks(files: Mapping[str, Sequence[str]], size: int) -> tuple[tupl
     def shifted(at: tuple[tuple[str, int], ...], by: int) -> tuple[tuple[str, int], ...]:
         return tuple((p, i + by) for p, i in at)
 
-    places = []
+    blocks, places = list[frozenset[str]](), list[Clone]()
     for at in repeated:
         if shifted(at, -1) in starts:  # 前の塊の続き
             continue
         more = 0
         while shifted(at, more + 1) in starts:
             more += 1
-        places.append(Clone(size + more, tuple((p, numbered[p][i][0], numbered[p][i + size + more - 1][0]) for p, i in at)))
-    return tuple(frozenset(p for p, _ in at) for at in repeated), tuple(sorted(places, key=lambda c: -c.lines))
+        found = Clone(size + more, tuple((p, numbered[p][i][0], numbered[p][i + size + more - 1][0]) for p, i in at))
+        if not import_only(found.places, files, kinds):
+            places.append(found)
+            blocks += [frozenset(p for p, _ in at)] * (more + 1)
+    return tuple(blocks), tuple(sorted(places, key=lambda c: -c.lines))
 
 
 def _python_trees(files: Mapping[str, Sequence[str]]) -> dict[str, ast.Module]:

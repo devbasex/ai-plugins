@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from ndf.domains.release import ndf_settings
 from ndf.domains.run import codemetrics as cm
+from ndf.domains.run import debt, debt_places
 
 # 言語ごとの見本。偽の lizard は `function` か `def` の行を、分岐の数（`if` の数 + 1）の複雑度で返す
 SAMPLES = {
@@ -133,3 +135,89 @@ def test_言語は最も長い拡張子で決め_コードでないファイル�
         None,
         None,
     ]
+
+
+# --- import の並びだけの一致（#7312） ----------------------------------
+
+BOUNDS = ndf_settings.DEBT_DEFAULTS
+IMPORTS = "\n".join(["from __future__ import annotations", *(f"import m{i}" for i in range(7))])
+SPLIT_IMPORTS = "from a import (\n    b,  # 注（1\n\n    c,\n    d,\n)\n\n# 区切り\nimport e\nfrom f import g, \\\n    h\nimport i"
+TS_IMPORTS = '/* 頭\n * の注 */\nimport a from "a";\nimport {\n  b,\n  c,\n} from "b";\n\n// 区切り\nimport "d";\nimport * as e from "e";'
+GO_IMPORTS = "import (\n" + "\n".join(f'\t"p/m{i}"' for i in range(7)) + "\n)"
+
+
+def _three(shared: str, suffix: str = "py") -> dict[str, str]:
+    """前後の行が違い、`shared` だけが一致する 3 つのファイル。"""
+    return {f"src/{n}.{suffix}": f"first_{n}()\n{shared}\nlast_{n}()" for n in "abc"}
+
+
+def _duplicate_keys(found: cm.Snapshot) -> list[str]:
+    return [p.key for p in debt_places.exceeding(found, BOUNDS) if p.key.startswith("duplicate:")]
+
+
+def _blocks(files: dict[str, str]) -> cm.Snapshot:
+    return cm.measure({p: text.split("\n") for p, text in files.items()}, BOUNDS["block_lines"])
+
+
+@pytest.mark.parametrize(
+    ("shared", "suffix"),
+    [
+        (IMPORTS, "py"),
+        (f'"""\n\n{IMPORTS}', "py"),  # 冒頭の docstring を閉じる行から続く
+        (SPLIT_IMPORTS, "py"),
+        (TS_IMPORTS, "ts"),
+        (GO_IMPORTS, "go"),
+        ("\n".join(f"use App\\M{i};" for i in range(7)), "php"),
+        ("\n".join(f"#include <m{i}.h>" for i in range(7)), "c"),
+        ("use a::{\n    b,\n    c,\n};\n" + "\n".join(f"use m{i};" for i in range(4)), "rs"),
+        ("\n".join(f"using System.M{i};" for i in range(7)), "cs"),
+    ],
+)
+def test_import_の並びだけが一致する_3_つのファイルは_重複の所が_0_件(shared: str, suffix: str) -> None:
+    found = _blocks(_three(shared, suffix))
+    assert found.blocks == () == found.block_places
+    assert _duplicate_keys(found) == []
+
+
+@pytest.mark.parametrize(
+    ("shared", "suffix", "lines"),
+    [
+        (f"{IMPORTS}\nrun(m1)", "py", 9),
+        (f"{IMPORTS}; run(m1)", "py", 8),  # import と同じ行の処理
+        (f"{TS_IMPORTS}\nrun(a);", "ts", 11),
+        ("\n".join(f"# {i}" for i in range(8)), "py", 8),  # コメントだけの並びは import の並びでない
+        ("\n".join(f"    use Trait{i};" for i in range(8)), "php", 8),  # クラスの中の trait
+        ("\n".join(f"#define M{i}" for i in range(8)), "c", 8),
+        ("call(\n" + "\n".join(f"    v{i}," for i in range(7)) + "\n)", "py", 9),
+    ],
+)
+def test_import_でない行まで一致する塊は_並びの全体を重複に数える(shared: str, suffix: str, lines: int) -> None:
+    found = _blocks(_three(shared, suffix))
+    assert [c.lines for c in found.block_places] == [lines]
+    assert len(found.blocks) == lines - BOUNDS["block_lines"] + 1
+    assert _duplicate_keys(found) == [f"duplicate:src/a.{suffix}|src/b.{suffix}|src/c.{suffix}"]
+
+
+@pytest.mark.parametrize(("tail", "grown"), [("", False), ("\nrun(m1)\nrun(m2)", True)])
+def test_import_の並びだけが一致するファイルが増えても_重複の塊は増えない(tail: str, grown: bool) -> None:
+    after = _three(IMPORTS + tail)
+    before = {"src/a.py": after["src/a.py"]}
+    reasons = debt.exceeded(debt.Measured(0, 0, [], _blocks(before), _blocks(after)), BOUNDS)
+    assert any("重複の塊" in r for r in reasons) is grown
+
+
+@pytest.mark.parametrize(
+    ("shared", "keys"),
+    [
+        ("\n".join(f"import m{i}" for i in range(12)), []),
+        ("\n".join([*(f"import m{i}" for i in range(12)), "run(m1)"]), ["duplicate:src/a.py|src/b.py"]),
+    ],
+)
+def test_jscpd_の報告も_import_の並びだけの一致は出さず_処理の行まで一致すれば出す(
+    tools: Path, monkeypatch: pytest.MonkeyPatch, shared: str, keys: list[str]
+) -> None:
+    """jscpd の範囲は、途中まで一致した次の行（`def f_a` と `def f_b`）も含む。自前の塊は `block_lines` を大きくして外す。"""
+    files = {f"src/{n}.py": f"{shared}\ndef f_{n}(): ...".split("\n") for n in "ab"}
+    size = len(files["src/a.py"])
+    monkeypatch.setattr(cm, "read_jscpd", lambda out, root: [cm.Clone(size, (("src/a.py", 1, size), ("src/b.py", 1, size)))])
+    assert _duplicate_keys(cm.measure(files, 100)) == keys
