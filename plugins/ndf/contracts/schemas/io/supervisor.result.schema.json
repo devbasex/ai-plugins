@@ -158,6 +158,24 @@
             "required": ["machine", "step", "progressed_at"],
             "properties": {"machine": {"type": "string"}, "step": {"type": ["string", "null"]}, "progressed_at": {"type": ["string", "null"]}}
           },
+          "human_rows": {
+            "type": "array",
+            "description": "--status の human_work: 済んでいない人の作業を 1 件ずつ分けた形（reason の文は同じ作業を 1 つにつないだもの）。手順か行える場所の欠けた行は、open_at・do・good・place・detail がどれも null（#7064）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "open_at", "do", "good", "place", "detail", "issue"],
+              "properties": {
+                "text": {"type": "string", "description": "人がすること（頭の human: と、手順・元の Issue の添え書きを除いた文）"},
+                "open_at": {"type": ["string", "null"], "description": "手順の開く所（画面の URL か、たどり方）"},
+                "do": {"type": ["string", "null"], "description": "手順のすること（行う操作）"},
+                "good": {"type": ["string", "null"], "description": "手順のよい状態（何が出れば済みか）"},
+                "place": {"type": ["string", "null"], "description": "行える場所（値は workflow/run/human_rows.schema.json の place）"},
+                "detail": {"type": ["string", "null"], "description": "行える場所の補足（OS の名前・要る権限・待つ場面）。無ければ null"},
+                "issue": {"type": "integer", "description": "元の Issue の番号。バージョンの確認のまとめ（ndf: release-checks）の行は末尾が指す Issue、ほかは項目の Issue"}
+              }
+            }
+          },
           "asks": {"type": "array", "items": {"type": "string"}, "description": "asking（回答を待つ検証リクエスト）と escalated（オーガナイザーへ上げた決めることを待つ Issue）と handed（渡している運用の Issue）: 指す ndf ask の質問の ID。利用先が同じ判断かを見分ける（#6475）"},
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},
