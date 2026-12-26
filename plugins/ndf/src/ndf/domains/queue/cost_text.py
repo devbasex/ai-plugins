@@ -1,7 +1,7 @@
 """費用の見張り（#7275）の起票とコメントの文から、額・アカウント・資源の識別子を伏せる。文は公開の Issue に載る。
 
 AI の回答や測った根拠に混じっても残らないよう、書き込む直前に `without_identifiers` を 1 回通す。形で見分けられない名前（登録したアカウントの
-名前・マシンの名前・測る側が知っている資源の名前）は `names` で渡す。割合・件数・GitHub の Issue と PR の番号・ファイルの場所は残す。
+名前・マシンの名前）は `names` で、測る側が知っている資源の名前は `resources` で渡す。割合・件数・GitHub の Issue と PR の番号・ファイルの場所は残す。
 """
 
 from __future__ import annotations
@@ -37,11 +37,12 @@ _RULES = tuple(
 )
 
 
-def without_identifiers(text: str, names: Iterable[str] = ()) -> str:
-    """`text` の秘密・額・アカウント・資源の識別子を伏せた文。`names` は、形で見分けられない名前。"""
+def without_identifiers(text: str, names: Iterable[str] = (), resources: Iterable[str] = ()) -> str:
+    """`text` の秘密・額・アカウント・資源の識別子を伏せた文。`names` と `resources` は、形で見分けられないアカウントとマシンの名前・資源の名前。"""
     text = redact_output(text)
-    for name in sorted(filter(None, names), key=len, reverse=True):
-        text = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", ACCOUNT, text, flags=re.ASCII)
+    hidden = {**dict.fromkeys(names, ACCOUNT), **dict.fromkeys(resources, RESOURCE)}
+    for name in sorted(filter(None, hidden), key=len, reverse=True):
+        text = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", hidden[name], text, flags=re.ASCII)
     for pattern, shown in _RULES:
         text = pattern.sub(shown, text)
     return text
