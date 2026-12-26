@@ -8,8 +8,8 @@ Pull Request で走るジョブを足したのに ruleset の必須のチェッ�
   （`name:` か job id に matrix の値を付けたもの。Pull Request に載る名前と同じ形）
 - 宛先のブランチの必須のチェック: `gh api --method GET repos/<repo>/rules/branches/<branch>`
   （`--rules-file` を渡せば、その応答の JSON を API の代わりに読む）
-- 必須のチェックの宣言（`--allow`）: 必須にしないジョブ（`not_required`）と、ruleset へ足す承認を待つ
-  チェック（`awaiting`）を、理由と組で持つ。ジョブでなく API で付ける commit status（`statuses`。名前・付ける
+- 必須のチェックの宣言（`--allow`）: 必須にしないジョブ（`not_required`）と、ruleset にまだ足していない
+  チェック（`awaiting`。足す条件か足さない理由を `reason` に書く）を、理由と組で持つ。ジョブでなく API で付ける commit status（`statuses`。名前・付ける
   workflow・理由）は、ジョブの名前と同じく既知の名前として数え、必須にあっても「消えた必須」にしない（#2773）
 
 出力は 1 件 1 行で `<種類>: <チェックの名前>（<ワークフローのパス>#<job id>）→ <直し方>`、最後に件数の行。
@@ -58,7 +58,7 @@ KINDS = {
     "古い宣言": (True, "宣言から外す"),
     "宣言と ruleset の食い違い": (True, "必須にしないジョブの宣言から外すか、ruleset から外す"),
     "絞り込みのあるジョブ": (True, "paths の絞り込みを外すか、必須にしないジョブとして宣言する"),
-    "追加待ち": (False, "承認ゲート 2 で ruleset へ足す"),
+    "追加待ち": (False, "宣言の reason に従う（足す条件がそろえば ruleset へ足し、足さない理由があれば残す）"),
     "追加済み": (False, "追加待ちの宣言から外す"),
     "対象外": (False, "何もしない（宛先のブランチは必須のチェックを持たない）"),
 }
