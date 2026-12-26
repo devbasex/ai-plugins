@@ -97,6 +97,17 @@ def test_本人の回答の証拠と合う回答は受ける(proofs: Proofs, cap
     assert _run(capsys, "answer", ident, "--option", "消す")["items"][0]["answer"]["option"] == "消す"
 
 
+def test_設計とリリースの承認をまとめても_取り返しのつかない操作の承認は別に求める(
+    proofs: Proofs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path(".ndf").mkdir()
+    Path(".ndf/settings.json").write_text(json.dumps({"version": 1, "features": {"design_first": True}}), encoding="utf-8")
+    ident = _asked(capsys)
+    proofs.put(**_of_question(ident, kind="release"))  # 本番へ入れる前の承認は、操作の承認に数えない
+    assert _run(capsys, "answer", ident, "--option", "消す")["cause"]["kind"] == "refused"
+    assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
+
+
 def test_戻し方のある質問と検証リクエストへの回答は_証拠が無くても受ける(proofs: Proofs, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(capsys, "answer", _asked(capsys, reversible="いつでも戻せる"), "--option", "消す")["status"] == "ok"
     Path("v.json").write_text(json.dumps(REQUEST, ensure_ascii=False), encoding="utf-8")

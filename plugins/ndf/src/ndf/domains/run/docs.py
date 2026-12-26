@@ -12,6 +12,8 @@ Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があ
 文書は Issue の受け入れ条件と合わせて書かせる。コードが受け入れ条件と違う所は、文書を合わせずに返させ、記録の `MISMATCHES` に残して
 文書のレビューへ渡す（#7033）。
 
+フィーチャートグル `features.design_first` が On なら、設計書の章と画面モックを整えた結果も返させる（`design_docs`。#7279）。
+
 画面か人の操作する手順が変わっていれば、非エンジニアが読むテスト手順書とマニュアルも書かせる（`guides`。#7193）。
 
 一式を断片（`docs/<対象>/fragments/`。#6088）で置くリポジトリでは、詳細設計書は `parts/detail/<名前>/` のディレクトリで、
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 import shutil
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -32,7 +34,7 @@ from ndf.core import issue_docs
 from ndf.domains.manifests import front_matter
 from ndf.domains.records import doc_parts, spec
 from ndf.domains.records import spec_decide as sd
-from ndf.domains.run import guides, skill_files, terms
+from ndf.domains.run import design_docs, guides, skill_files, terms
 from ndf.domains.run.flow import DESIGN_NOTE, DOCS_REDO, RERUN_REASON, Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
 from ndf.testing.related import is_test_file
@@ -191,16 +193,21 @@ def _draft_files(tree: Path, dirs: Iterable[Path]) -> list[str]:
     return [str(f.relative_to(tree)) for d in dirs for f in sorted(d.rglob("*")) if f.is_file()]
 
 
-def _remove_drafts(git: Git, tree: Path, dirs: Sequence[Path], removed: Sequence[str], written: Sequence[str]) -> None:
+def _remove_drafts(git: Git, tree: Path, dirs: Sequence[Path], removed: Sequence[str], written: Sequence[str], kept: Set[str]) -> None:
     """下書き（`removed` は AI に頼む前の下書きのファイル）を指す用語集の出所を、書き直した文書へ付け替えてから、
-    下書きのディレクトリを消す。付け替え先を決められなければ止める。"""
+    下書きのディレクトリを消す。`kept` のファイルは残す。付け替え先を決められなければ止める。"""
     texts = {p: (tree / p).read_text(encoding="utf-8") for p in written if p.endswith(".md") and (tree / p).is_file()}
     try:
-        spec.relink_glossary(tree, set(removed), texts, {})
+        spec.relink_glossary(tree, set(removed) - kept, texts, {})
     except sd.SourceError as exc:
         raise Failed(f"下書きの語の出所を付け替えられない: {exc}") from exc
-    git.run("rm", "-r", "-q", "--ignore-unmatch", "--", *(str(d.relative_to(tree)) for d in dirs))
-    for d in dirs:
+    for path in _draft_files(tree, dirs):
+        if path not in kept:
+            (tree / path).unlink()
+    emptied = [d for d in dirs if not _draft_files(tree, [d])]
+    if emptied:
+        git.run("rm", "-r", "-q", "--ignore-unmatch", "--", *(str(d.relative_to(tree)) for d in emptied))
+    for d in emptied:
         if d.exists():  # 追跡していないファイルも下書きとして消す
             shutil.rmtree(d)
 
@@ -263,13 +270,15 @@ def _layout(job: Job, targets: Sequence[Path]) -> str:
     return tracked.replace(PARTS_READ.format(remote=job.data["remote"]), RELEASE_READ.format(view=terms.view_dir(job.tree)))
 
 
-def _drop_drafts(git: Git, tree: Path, drafts: Sequence[Path], draft_files: Sequence[str], written: Sequence[str]) -> list[str]:
-    """下書きを消して索引へ載せ、結果に足す行（`<下書き>/ を消した`）を返す。下書きが無ければ何もしない。"""
+def _drop_drafts(
+    git: Git, tree: Path, drafts: Sequence[Path], draft_files: Sequence[str], written: Sequence[str], kept: Set[str]
+) -> list[str]:
+    """下書きを消して索引へ載せ、結果に足す行（`<下書き>/ を消した`）を返す。`kept` のファイルは残す。下書きが無ければ何もしない。"""
     if not drafts:
         return []
-    _remove_drafts(git, tree, drafts, draft_files, written)
+    _remove_drafts(git, tree, drafts, draft_files, written, kept)
     git.run("add", "-A")
-    return [f"{d.relative_to(tree)}/ を消した" for d in drafts]
+    return [f"{d.relative_to(tree)}/ を消した" for d in drafts if not d.exists()]
 
 
 def _targets_text(job: Job, found: Match, targets: Sequence[Path], documented: bool) -> dict[str, str]:
@@ -289,6 +298,8 @@ def _writing_prompt(job: Job, step: Mapping[str, Any], failure: Optional[str], *
     prompt = job.prompt(step, worktree=tree, left=unmet_here(job.data), glossary=terms.guide(tree), **listed)
     if explain:
         prompt += "\n" + job.prompt({"prompt": explain}, rules=step["rules"])
+    if design_docs.tidies(job, step):
+        prompt += "\n" + design_docs.tidying_prompt(job, step)
     prompt += "\n" + guides.writing_prompt(job)
     if failure is not None:
         told = explanation(job.data) if explain else None
@@ -332,7 +343,8 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git = Git(tree)
     found_chapters = chapters(tree)
     explain = step.get("explain")
-    needed = explain or failure is not None or job.data.get(guides.CHANGED)  # 書き直す章が無くても AI を呼ぶ
+    designs = design_docs.tidies(job, step)
+    needed = explain or failure is not None or job.data.get(guides.CHANGED) or designs  # 書き直す章が無くても AI を呼ぶ
     if not found_chapters and not needed:
         job.skip()
         job.save(docs="文書の一式が無い", **guides.unwritten(guides.UNTOUCHED))
@@ -360,8 +372,11 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     rerun = _rerun_reason(git, answer, failure, before)
     written = _changed_docs(git, tree, since, targets)
     explained = _explained(job, answer, list(written)) if explain and rerun is None else {}  # 再実行を求めた回答は、設計の説明ではない
-    written += _drop_drafts(git, tree, drafts, draft_files, written)
+    kept = design_docs.kept_files(job, answer.design_docs) if designs else set()
+    written += _drop_drafts(git, tree, drafts, draft_files, written, kept)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
+    if designs and (failure is None or answer.design_docs is not None):  # 直す工程が返さなければ、前の結果を残す
+        design_docs.note_answer(job, answer.design_docs)
     if failure is None:  # 直す工程は、前に書いたものの一覧と意図を変えない
         job.save(**guides.answer_record(job, answer.guides))
     note_written(job, git, job.data[STARTED])

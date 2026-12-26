@@ -36,6 +36,64 @@
       },
       "allOf": [{"if": {"properties": {"state": {"const": "known"}}}, "then": {"required": ["summary", "files"]}}, {"$ref": "#/$defs/explained"}]
     },
+    "designs": {
+      "description": "本番へ入れる変更の、設計書の変わった章と画面モック。Issue の PR ごとに 1 件。features.design_first が On のときだけある。設計の承認を取っていない Issue は chapters・mocks、取った Issue は承認した設計 approved から変わった所 changes だけを持つ",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["state", "issue", "pr", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "state": {"$ref": "#/$defs/state"},
+          "issue": {"type": ["integer", "null"], "description": "Issue の番号。ndf run の記録が無い PR なら null"},
+          "pr": {"type": "integer"},
+          "title": {"type": ["string", "null"], "description": "Issue の題。記録に無ければ null"},
+          "chapters": {
+            "type": "array",
+            "description": "直した設計書の章。url は承認する先頭のコミットのファイル",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "chapter", "change", "url"],
+              "properties": {"path": {"type": "string"}, "chapter": {"type": "string"}, "change": {"type": "string"}, "url": {"type": "string"}}
+            }
+          },
+          "mocks": {
+            "type": "array",
+            "description": "画面モックか、作った画面のスクリーンショット",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "screen", "url"],
+              "properties": {"path": {"type": "string"}, "screen": {"type": "string"}, "url": {"type": "string"}}
+            }
+          },
+          "approved": {
+            "type": "object",
+            "description": "承認した設計の PR の URL pull と、承認したコミット commit",
+            "additionalProperties": false,
+            "required": ["pull", "commit"],
+            "properties": {"pull": {"type": "string"}, "commit": {"type": "string"}}
+          },
+          "changes": {
+            "type": "array",
+            "description": "承認した設計から変わったファイルと差分。長い差分は途中までで、画像は変わったことだけを書く。消したファイル（removed が真）の url は、承認したときのファイルを指す",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "removed", "diff", "url"],
+              "properties": {"path": {"type": "string"}, "removed": {"type": "boolean"}, "diff": {"type": "string"}, "url": {"type": "string"}}
+            }
+          },
+          "detail": {"type": "string", "description": "state が none のとき: 何が無いか。known のとき: 設計書を直さなかった理由"},
+          "reason": {"$ref": "#/$defs/reason"}
+        },
+        "allOf": [
+          {"if": {"properties": {"state": {"const": "known"}}}, "then": {"anyOf": [{"required": ["chapters", "mocks"]}, {"required": ["approved", "changes"]}]}},
+          {"$ref": "#/$defs/explained"}
+        ]
+      }
+    },
     "behavior_change": {
       "description": "変わる動作（仕様の変化の説明。具体例を添えて、利用者から見える言葉で書く）",
       "type": "object",
