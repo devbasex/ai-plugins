@@ -28,6 +28,21 @@
       "items": {"type": "integer", "minimum": 1},
       "description": "指示が求めたときだけ書く: 全体が操作だけの Issue（運用の Issue）の番号"
     },
+    "unneeded": {
+      "type": "array",
+      "description": "前提の無くなった `human:` の行（指示が渡した行のうち、根拠のあるものだけ。無ければ空）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "text", "reason", "evidence"],
+        "properties": {
+          "issue": {"type": "integer", "minimum": 1, "description": "行のある Issue の番号（渡した行の issue）"},
+          "text": {"type": "string", "minLength": 1, "description": "渡した行の text を、一字も変えずに写す"},
+          "reason": {"type": "string", "minLength": 1, "description": "どの前提がどう無くなったかの 1 文。Issue と同じ言語で書く"},
+          "evidence": {"type": "string", "minLength": 1, "description": "前提を無くした、マージ済みの PR か閉じた Issue 1 つ。`#番号`・`owner/repo#番号`、Redmine のチケットは `#R番号`"}
+        }
+      }
+    },
     "summary": {"type": "string", "minLength": 1},
     "blocked": {"type": ["string", "null"]}
   }

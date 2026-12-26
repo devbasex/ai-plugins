@@ -23,22 +23,26 @@ class Labeled(NamedTuple):
     note: Optional[str] = None
 
 
+def visible_rows(tracker: Tracker, numbers: Collection[int], scope: Optional[str]) -> list[dict[str, Any]]:
+    """`numbers` のうち、棚卸しが見てよい Issue の一覧の行。`scope` は棚卸しが見てよい範囲（`sub_scope.stocktake_scope`）。"""
+    me, limit = tracker.my_id(), None if scope is None else parse_scope(scope)
+
+    def visible(row: dict[str, Any]) -> bool:
+        held = authors.holders(row)
+        return (me is None or not held or me in held) and (limit is None or scope_covers(limit, row))
+
+    return [r for r in tracker.open_rows() if is_issue(r) and r["number"] in numbers and visible(r)]
+
+
 def label_operations(tracker: Tracker, numbers: Collection[int], scope: Optional[str]) -> Labeled:
     """`numbers` のうち、棚卸しが見てよい、ラベルの無い Issue にラベルを付ける。`scope` は棚卸しが見てよい範囲（`sub_scope.stocktake_scope`）。"""
     if not numbers:
         return Labeled([])
-    me, limit = tracker.my_id(), None if scope is None else parse_scope(scope)
-
-    def lacks(row: dict[str, Any]) -> bool:
-        held = authors.holders(row)
-        mine = me is None or not held or me in held
-        inside = limit is None or scope_covers(limit, row)
-        return mine and inside and operation.LABEL not in {label["name"] for label in row["labels"]}
 
     def put(row: dict[str, Any]) -> None:
         tracker.add_label(row["number"], operation.LABEL)
 
-    rows = [r for r in tracker.open_rows() if is_issue(r) and r["number"] in numbers and lacks(r)]
+    rows = [r for r in visible_rows(tracker, numbers, scope) if operation.LABEL not in {label["name"] for label in r["labels"]}]
     done, failed = actions.each_number(rows, put)
     why = "・".join(f"#{f['number']}（{f['error']}）" for f in failed)
     return Labeled(done, f"運用の Issue のラベルを付けられなかった Issue: {why}" if failed else None)
