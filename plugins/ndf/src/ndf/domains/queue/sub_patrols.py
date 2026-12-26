@@ -12,7 +12,7 @@
 
 計画に設定を持つメインが 2 つ以上あれば、どれか 1 つでも動かすなら動かし、頻度は動かすメインの短い方にする。
 設定を持つメインが無いか、リポジトリ自身がメイン（自分の `queue.sub_patrols` を持ち、ほかのメインに書かれていない）なら、この設定では
-決めない（`None`。今の `queue.sub_repository` で決める）。
+決めない（`None`。個人設定 `queue.sub_repository` で決める）。
 """
 
 from __future__ import annotations

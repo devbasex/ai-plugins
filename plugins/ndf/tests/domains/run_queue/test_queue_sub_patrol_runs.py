@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import debt_patrol, discover, filed, observe, patrol_record, shape
+from ndf.core import sub_repository
+from ndf.domains.queue import debt_patrol, discover, filed, observe, patrol_record, patrol_rules, shape
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.sub_patrol_world import SubPatrolOps
 from ndf.domains.queue.sub_patrols import DEBT, DISCOVER, SAME_AS_MAIN
@@ -104,6 +105,7 @@ class Plan:
 
     def observe(self, clone: Path) -> dict[str, Any]:
         world, entry = self.world, self.state["repos"][str(clone)]
+        patrol_rules.note_sub_rule(world, self.state, str(clone), entry)  # type: ignore[arg-type]
         debt_patrol.observe_debt(world, self.state, str(clone), entry)  # type: ignore[arg-type]
         discover.observe_discover(world, self.state, str(clone), entry)  # type: ignore[arg-type]
         filed.put_filed(world, self.state, str(clone), entry)  # type: ignore[arg-type]
@@ -332,10 +334,10 @@ def test_計画は_版上げの後の測定が従う決まりを残す(places: P
     plan = Plan(tmp_path, "a", [main], {TOOL: clone})
     folder = plan.world._run_folder(str(clone))
     plan.turn(clone)
-    assert debt.read_rule(folder) is True
+    assert sub_repository.read_rule(folder) is True
     _set_main(main, {"sub_patrols": {TOOL: {DISCOVER: {}}}})
     plan.turn(clone)
-    assert debt.read_rule(folder) is False
+    assert sub_repository.read_rule(folder) is False
     _set_main(main, {})
     plan.turn(clone)
-    assert debt.read_rule(folder) is None
+    assert sub_repository.read_rule(folder) is None

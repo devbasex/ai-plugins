@@ -12,7 +12,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import result
 from ndf.core.issue_body import blocking_start
-from ndf.core.settings import is_sub_repository
+from ndf.core.sub_repository import is_sub_repository
 from ndf.domains.backlog import actions
 from ndf.domains.backlog.actions_decide import DECISION_LABEL
 from ndf.domains.queue import authors, judge_materials, start_waits

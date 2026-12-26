@@ -111,7 +111,6 @@ def observe_debt(world: World, state: dict[str, Any], main: str, entry: dict[str
         return []
     try:
         rule = patrol_rule(world, state, main, entry, DEBT)
-        world.note_debt_rule(main, None if rule is None else rule.runs)  # 版上げの後の測定も同じ決まりに従う（#7270）
         if not paused:
             _launch_if_due(world, main, entry, rule)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git・GitHub のどの失敗でも、計画は止めずに次の周で決め直す

@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import git, github
 from ndf.core import places
-from ndf.core.json_files import write_json
 from ndf.domains.release import gather, names_decide, ndf_settings
 from ndf.domains.run import codemetrics, debt_places, lock, refactoring
 from ndf.domains.run.flow import Job, definition_file
@@ -50,8 +49,6 @@ PATROL_TITLE = refactoring.TITLE_HEAD + " {branch} {head} までに溜まった�
 AUDIT_TITLE = refactoring.TITLE_HEAD + " {branch} {head} の全体で上限を超えた所を減らす"
 # 測りの記録（`ndf run` の記録の保存先の中。リポジトリごとに 1 つ）と、契機
 RECORD = "debt.json"
-# 計画が書き、版上げの後の測定が読む、サブリポジトリの負債を測るかの決まりのファイル
-RULE = "debt-rule.json"
 RELEASED, PATROLLED = "release", "patrol"
 # 触った範囲で悪くした指標を直す工程へ渡したことの、`ndf run` の記録のキー（値は渡した文）
 WORSENED = "worsened"
@@ -114,20 +111,6 @@ def touch_measured(folder: Path) -> None:
     found = read_measured(folder)
     if found is not None:
         write_measured(folder, str(found["commit"]), str(found["trigger"]), str(found["issue"]))
-
-
-def write_rule(folder: Path, measured: Optional[bool]) -> None:
-    """メインリポジトリの設定（`queue.sub_patrols`）で決まる、このサブリポジトリの負債を測るかを残す。その設定で決めない（None）なら消す（#7270）。"""
-    if measured is None:
-        (folder / RULE).unlink(missing_ok=True)
-        return
-    write_json(folder / RULE, {"measured": measured})
-
-
-def read_rule(folder: Path) -> Optional[bool]:
-    """`write_rule` が残した、負債を測るか。メインリポジトリの設定で決めないなら None。"""
-    path = folder / RULE
-    return bool(json.loads(path.read_text(encoding="utf-8"))["measured"]) if path.is_file() else None
 
 
 def running_by_lock(repo_git: git.Git, remote: str) -> Callable[[int], bool]:
