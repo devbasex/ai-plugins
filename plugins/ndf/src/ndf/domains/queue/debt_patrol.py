@@ -9,6 +9,9 @@
 | 重ねない | このリポジトリで測りを流していない | — |
 | サブリポジトリでない | サブリポジトリでは自動で測らない（#7103） | `queue.sub_repository` |
 
+同じ子プロセスで、リポジトリの全体も測る（`debt_audit`。#6153）。契機は `queue.debt_audit_days` の間隔（0 は測らない）か、待っていた負債の Issue が
+閉じたことで、コードの差分とマージの数を見ない。増えの測りの契機と重なれば、全体の測りを先に流す。
+
 終わった回が起票か追記した Issue は、課題発見が起票した Issue と同じく流してよい範囲へ入れ（`filed`）、差分の棚卸しに順位を付けさせ、判断へ出来事として渡す。
 判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。
 """
@@ -27,13 +30,17 @@ from ndf.domains.run import record
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
+    from ndf.domains.run.debt_audit import Ledger
 
 # 起動の種類（計画の履歴の処理の種類も同じ語）
 KIND = debt_run.KEY
 # 計画のリポジトリの、流している測り（起動した時刻と契機）と最後に終わった回の項目
 DEBT_RUN, DEBT_LAST = "debt_run", "debt_last"
+# 全体の測りの、最後に終わった回の項目と、流している測りの項目が全体の測りであることのキー
+AUDIT_LAST, AUDIT = "debt_audit_last", debt_run.AUDIT
 # 記録が無い（まだ測っていない）ときの契機の文
 FIRST = "まだ測っていない"
+FIRST_AUDIT = "全体をまだ測っていない"
 DAY = 24 * 3600
 # 契機の設定（`ndf supervisor --debt` の側が持つ。計画の外の口からも読む）
 Timing, timing_of = debt_run.Timing, debt_run.patrol_timing
@@ -52,6 +59,22 @@ def due_trigger(timing: Timing, since: Optional[str], merged: Callable[[str], in
     if timing.merged_pulls > 0 and (count := merged(since)) >= timing.merged_pulls:
         return f"マージ {count} 本"
     return None
+
+
+def audit_trigger(
+    days: float, ledger: Optional[Ledger], last: Optional[Mapping[str, Any]], ended: Callable[[int], bool], now: datetime
+) -> Optional[str]:
+    """全体を測る契機の文。測らなければ None。`last` は最後の回、`ended` は待っている Issue が閉じたかを読む口。"""
+    if days <= 0:
+        return None
+    since = _counted_from(None if ledger is None else {"at": ledger.at}, last)
+    if since is None:
+        return FIRST_AUDIT
+    if (now - datetime.fromisoformat(since)).total_seconds() >= days * DAY:
+        return f"全体を前に測ってから {days:g} 日"
+    if ledger is None or ledger.issue is None or since != ledger.at:  # 落ちた回の後は、周ごとに起動し直さず次の間隔まで待つ
+        return None
+    return "負債の Issue が終わった" if ended(ledger.issue) else None
 
 
 def _counted_from(measured: Optional[Mapping[str, Any]], last: Optional[Mapping[str, Any]]) -> Optional[str]:
@@ -77,8 +100,9 @@ def observe_debt(world: World, state: dict[str, Any], main: str, entry: dict[str
 
 def _settle_ended(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> list[str]:
     got = world.debt_result(main)
+    audited = AUDIT in entry[DEBT_RUN]
     entry[DEBT_RUN] = None
-    entry[DEBT_LAST] = {"at": record.now(), **got}
+    entry[AUDIT_LAST if audited else DEBT_LAST] = {"at": record.now(), **got}
     if got["error"] is not None:
         events.add_event(state, events.STUCK, main, KIND, str(got["error"]))
         return []
@@ -87,15 +111,26 @@ def _settle_ended(world: World, state: dict[str, Any], main: str, entry: dict[st
     entry[DISCOVER_RANKS] = sorted({*entry[DISCOVER_RANKS], *numbers})  # 課題発見と同じ差分の棚卸しに順位を付けさせる
     if not got["filed"]:
         return []
-    return [f"負債の巡回の測りが上限を超え、{'・'.join(got['filed'])} に載せた（ほかの Issue と同じく、待機へ入れるかを決める）"]
+    return [
+        f"負債の{'全体' if audited else '巡回'}の測りが上限を超え、{'・'.join(got['filed'])} に載せた（ほかの Issue と同じく、待機へ入れるかを決める）"
+    ]
 
 
 def _launch_if_due(world: World, main: str, entry: dict[str, Any]) -> None:
     if world.is_sub_repository(main):  # サブリポジトリでは自動で測らない（#7103）
         return
+    timing, now = world.debt_timing(main), datetime.now(timezone.utc)
+    if timing.audit_days > 0:
+        why = audit_trigger(
+            timing.audit_days, world.debt_audit_record(main), entry.get(AUDIT_LAST), lambda n: world.debt_issue_ended(main, n), now
+        )
+        if why is not None:
+            world.debt_audit(main, why)
+            entry[DEBT_RUN] = {"at": record.now(), "trigger": why, AUDIT: True}
+            return
     measured = world.debt_record(main)
     since = _counted_from(measured, entry.get(DEBT_LAST))
-    trigger = due_trigger(world.debt_timing(main), since, lambda at: world.debt_merged(main, at), datetime.now(timezone.utc))
+    trigger = due_trigger(timing, since, lambda at: world.debt_merged(main, at), now)
     if trigger is None:
         return
     if measured is not None and world.debt_lines(main, str(measured["commit"])) == 0:

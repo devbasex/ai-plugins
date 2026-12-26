@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.domains.queue import base_span, debt_run
-from ndf.domains.run import debt
+from ndf.domains.run import debt, debt_audit
 
 # 負債の巡回の測り（`ndf supervisor --debt`）を起動したときの、このプロセスの起動の表のキーと、起動するサブコマンドと引数
 DEBT_KEY = -3
@@ -28,10 +28,17 @@ class DebtPatrolOps:
 
     def debt_patrol(self: Any, main: str, trigger: str) -> None:
         """契機の文 `trigger` で負債の測り（`ndf supervisor --debt`）を起動する。動いていれば 2 本目を起動しない。"""
+        self._launch_debt(main, trigger, audit=False)
+
+    def debt_audit(self: Any, main: str, trigger: str) -> None:
+        """契機の文 `trigger` で負債の全体の測りを起動する（#6153）。増えの測りと同じ子プロセスなので、重ねて動かない。"""
+        self._launch_debt(main, trigger, audit=True)
+
+    def _launch_debt(self: Any, main: str, trigger: str, audit: bool) -> None:
         if self.debt_running(main):
             return
         folder = self._run_folder(main)
-        debt_run.write_trigger(folder, trigger)
+        debt_run.write_trigger(folder, trigger, audit)
         with (folder / debt_run.OUT).open("wb") as out, (folder / debt_run.ERR).open("wb") as err:
             self._start(main, DEBT_KEY, out=out, err=err, command=DEBT_ARGS)
 
@@ -42,6 +49,15 @@ class DebtPatrolOps:
     def debt_record(self: Any, main: str) -> Optional[dict[str, Any]]:
         """測りの記録（版上げと巡回の測りが書く）。まだ測っていなければ None。"""
         return debt.read_measured(self._run_folder(main))
+
+    def debt_audit_record(self: Any, main: str) -> Optional[debt_audit.Ledger]:
+        """全体の測りの記録。まだ測っていなければ None。"""
+        return debt_audit.read(self._run_folder(main))
+
+    def debt_issue_ended(self: Any, main: str, number: int) -> bool:
+        """負債の Issue `number` が閉じたか。開いている Issue の写しにあれば読み足さない。"""
+        issues = self._issues(main)
+        return all(int(r["number"]) != number for r in self._open_rows(main, issues)) and bool(issues.is_closed(number))
 
     def touch_debt_record(self: Any, main: str) -> None:
         """測りの記録の時刻だけを今にする（起点のコミットは進めない）。"""

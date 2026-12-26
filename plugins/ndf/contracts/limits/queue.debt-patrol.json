@@ -1,9 +1,9 @@
 {
-  "summary": "ndf supervisor の巡回が負債を測る契機の既定（#6685）: 前に測ってからベースブランチへマージした PR が count 本に達するか、days 日がたったら測る。フェーズ（.ndf/project.json の phase）ごとの値で、phase が無ければ production の値。設定のキー queue.debt_merged_pulls・queue.debt_days で変える。仮の値で、最初の 5 回の測りの後に起票の数と直した量で決め直す（#6153）",
+  "summary": "ndf supervisor の巡回が負債を測る契機の既定（#6685）: 前に測ってからベースブランチへマージした PR が count 本に達するか、days 日がたったら増えを測り、audit_days 日ごとにリポジトリの全体を測る（#6153）。フェーズ（.ndf/project.json の phase）ごとの値で、phase が無ければ production の値。設定のキー queue.debt_merged_pulls・queue.debt_days・queue.debt_audit_days で変える。値の理由は docs/ndf/detail/run-refactoring.md の「実績で決めた値」",
   "phases": {
-    "initial": {"count": 10, "days": 2},
-    "early": {"count": 20, "days": 3},
-    "production": {"count": 20, "days": 7}
+    "initial": {"count": 10, "days": 2, "audit_days": 1},
+    "early": {"count": 20, "days": 3, "audit_days": 3},
+    "production": {"count": 20, "days": 7, "audit_days": 7}
   },
   "read_by": [
     "ndf.domains.queue.debt_run"

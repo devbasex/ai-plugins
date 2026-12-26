@@ -135,6 +135,13 @@ def hold_answer(data: Mapping[str, Any], refs: Sequence[tuple[str, int]], runnin
     return out
 
 
+def _state_fields(found: Mapping[str, Any]) -> dict[str, Optional[str]]:
+    """GraphQL の Issue の `state`・`stateReason` を、REST の行の項目にする。重複で閉じたもの（`DUPLICATE`）は「やらない」と読む。"""
+    if found["state"] == "OPEN":
+        return issues_gh.state_fields(issues_gh.OPEN)
+    return issues_gh.state_fields(issues_gh.COMPLETED if found.get("stateReason") in (None, "COMPLETED") else issues_gh.NOT_PLANNED)
+
+
 def _already_blocked(exc: github.GitHubError) -> bool:
     """blocked by を足す要求を、同じ依存がもうあるので GitHub が断ったか（422 の `already been taken`。#6730）。"""
     return exc.status == 422 and any(ALREADY_TAKEN in reason for reason in (*exc.reasons, str(exc)))
@@ -428,10 +435,10 @@ class GitHubIssues:
         return [r for r in rows if "pull_request" not in r]
 
     def rows_of(self, numbers: Sequence[int]) -> dict[int, dict[str, Any]]:
-        """番号 → Issue の番号・状態・本文・ラベル（REST の行と同じキー）。読めない番号は入らない。"""
-        nodes = self.hub.nodes(numbers, "issue", "number state body labels(first: 50) { nodes { name } }") if numbers else {}
+        """番号 → Issue の番号・状態・閉じた理由・本文・ラベル（REST の行と同じキー）。読めない番号は入らない。"""
+        nodes = self.hub.nodes(numbers, "issue", "number state stateReason body labels(first: 50) { nodes { name } }") if numbers else {}
         return {
-            n: {"number": n, "state": found["state"].lower(), "body": found["body"], "labels": found["labels"]["nodes"]}
+            n: {"number": n, **_state_fields(found), "body": found["body"], "labels": found["labels"]["nodes"]}
             for n, found in nodes.items()
             if found
         }

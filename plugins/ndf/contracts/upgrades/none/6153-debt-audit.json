@@ -1,0 +1,14 @@
+{
+  "since": "12.18.0",
+  "reason": "負債の全体の測りの間隔と上限と 1 回に直す量、重複の塊の増えの上限の既定。書かなくても、実績で決めた既定の値で測る",
+  "keys": {
+    "queue.debt_audit_days": "bc673faa0454",
+    "release.debt.max_attempts": "4d54c0a4583d",
+    "release.debt.max_duplicate_lines": "f536a9e8ba6b",
+    "release.debt.max_function_lines": "271938fe493c",
+    "release.debt.max_new_duplicates": "43d0327d0ae9",
+    "release.debt.max_place_lines": "6148289f865f",
+    "release.debt.max_places": "f536a9e8ba6b",
+    "release.debt.max_unused": "4d54c0a4583d"
+  }
+}

@@ -70,6 +70,7 @@ from ndf.domains.release.workspace import AssembleError
 from ndf.domains.run import (
     check_waits,
     debt,
+    debt_audit,
     deploys,
     destination,
     flag_debt,
@@ -917,7 +918,8 @@ def _check_debt(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
         if reasons:
             commits = run.git.run("rev-list", "--count", f"{since}..{until}").strip()
             span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）までの {commits} コミット"
-            text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls))
+            stopped = debt_audit.stopped_places(places.resolve("ndf-run", run.git.workdir()))
+            text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls), stopped)
             out["issue"] = _file_debt(run, _tracker(run), version, text, until)
         # 巡回の測りがこの版上げのマージから続けて比べる（#6685）
         debt.write_measured(places.resolve("ndf-run", run.git.workdir()), until, debt.RELEASED, out["issue"])
