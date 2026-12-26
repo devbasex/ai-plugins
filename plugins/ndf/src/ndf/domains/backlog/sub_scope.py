@@ -1,4 +1,4 @@
-"""サブリポジトリ（個人設定 `queue.sub_repository`）の棚卸しが見てよい範囲（#7103）。
+"""サブリポジトリ（`core/sub_repository`）の棚卸しが見てよい範囲（#7103）。
 
 サブリポジトリの棚卸しは、流してよい範囲（`queue.scope`。`milestone:<題>` か `label:<名前>`）の中の Issue だけを見て、外の Issue へ書かない。
 範囲で絞った候補の記録は、見た番号を metrics の `IN_SCOPE` に持ち、`ndf issues apply` が plan の番号と照らす。
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import settings
+from ndf.core.sub_repository import is_sub_repository
 
 # 候補の記録の metrics の、見た Issue の番号のキー（範囲で絞らなければ項目が無い）
 IN_SCOPE = "in_scope"
@@ -18,7 +19,7 @@ IN_SCOPE = "in_scope"
 
 def stocktake_scope(main: Path, env: Mapping[str, str]) -> Optional[str]:
     """棚卸しが見てよい範囲（設定の値のまま）。サブリポジトリでないか、範囲を決めていなければ None（開いている Issue をすべて見る）。"""
-    return chosen_scope(main, env) if settings.is_sub_repository(main, env) else None
+    return chosen_scope(main, env) if is_sub_repository(main, env) else None
 
 
 def chosen_scope(main: Path, env: Mapping[str, str]) -> Optional[str]:

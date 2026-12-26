@@ -10,15 +10,27 @@ import sys
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional
 
+from ndf.domains.queue.sub_patrols import DEBT
+
 if TYPE_CHECKING:
     from ndf.domains.queue.sub_patrols import Patrol
     from ndf.domains.queue.world import World
 
 
 def patrol_rule(world: World, state: Mapping[str, Any], main: str, entry: Mapping[str, Any], kind: str) -> Optional[Patrol]:
-    """計画のほかのリポジトリの設定で決まる、`main` の巡回 `kind` の決まり。その設定で決めないなら None（今の `queue.sub_repository` で決める）。"""
+    """計画のほかのリポジトリの設定で決まる、`main` の巡回 `kind` の決まり。その設定で決めないなら None（個人設定 `queue.sub_repository` で決める）。"""
     others = [other for other, row in state["repos"].items() if other != main and not row["leaving"]]
     return world.sub_patrol(others, main, entry["name"], kind)
+
+
+def note_sub_rule(world: World, state: Mapping[str, Any], main: str, entry: Mapping[str, Any]) -> None:
+    """`main` がメインリポジトリの設定で決まるサブリポジトリかと、その負債を測るかを残す（`core/sub_repository`）。この周と、版上げ・分割・棚卸しなどの
+    別のプロセスが同じ記録で判定する。決められなければ前の記録のまま続け、次の周で決め直す。"""
+    try:
+        rule = patrol_rule(world, state, main, entry, DEBT)
+        world.note_sub_rule(main, None if rule is None else rule.runs)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、計画は止めずに次の周で決め直す
+        print(f"{main} をサブリポジトリとして扱うかを決められない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
 
 def finish_shared(world: World, main: str, kind: str, commit: Optional[str] = None) -> None:

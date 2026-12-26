@@ -65,6 +65,7 @@ from ndf.domains.queue import (
     operations,
     pair_settle,
     pairs,
+    patrol_rules,
     plain_wishes,
     planned_pulls,
     priority,
@@ -441,6 +442,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state[operations.HAND_LIMIT] = operation.hand_limit(os.environ)
     for main, entry in state["repos"].items():
         world.sync_main(main)  # マージの後の設定を読む（#6619）
+        patrol_rules.note_sub_rule(world, state, main, entry)  # この周の判定より先に決める（#7273）
         entry[TRACKER] = tracker.kind_of(Path(main))
         entry[THEME_MIX] = theme_order.mix_settings(main, os.environ)
         entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))

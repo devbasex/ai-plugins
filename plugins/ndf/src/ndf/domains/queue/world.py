@@ -43,7 +43,7 @@ from ndf import child_command, contracts, identity, process_group
 from ndf.adapters import git, github, github_actions
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
-from ndf.core import places, tracker
+from ndf.core import places, sub_repository, tracker
 from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
@@ -489,8 +489,8 @@ class World(
         return assignee_of(main, os.environ)
 
     def is_sub_repository(self, main: str) -> bool:
-        """リポジトリをサブリポジトリとして扱うか（その clone の個人設定の `queue.sub_repository`。#7103）。"""
-        return core_settings.is_sub_repository(Path(main), os.environ)
+        """リポジトリをサブリポジトリとして扱うか（計画が残した決まりか、その clone の個人設定。`core/sub_repository`）。"""
+        return sub_repository.is_sub_repository(Path(main), os.environ)
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
         """Issue を流してよい範囲へ入れる（マイルストーンを付けるか、ラベルを足す）。"""
