@@ -34,7 +34,8 @@ class Hub:
         for n in numbers:
             row = self.rows.get(n)
             out[n] = {} if row is None else {
-                "state": row["state"].upper(), "body": row["body"], "labels": {"nodes": [{"name": x} for x in row["labels"]]}
+                "state": row["state"].upper(), "body": row["body"], "labels": {"nodes": [{"name": x} for x in row["labels"]]},
+                "milestone": None,
             }  # fmt: skip
         return out
 

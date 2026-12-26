@@ -435,10 +435,17 @@ class GitHubIssues:
         return [r for r in rows if "pull_request" not in r]
 
     def rows_of(self, numbers: Sequence[int]) -> dict[int, dict[str, Any]]:
-        """番号 → Issue の番号・状態・閉じた理由・本文・ラベル（REST の行と同じキー）。読めない番号は入らない。"""
-        nodes = self.hub.nodes(numbers, "issue", "number state stateReason body labels(first: 50) { nodes { name } }") if numbers else {}
+        """番号 → Issue の番号・状態・閉じた理由・本文・ラベル・マイルストーン（REST の行と同じキー）。読めない番号は入らない。"""
+        fields = "number state stateReason body labels(first: 50) { nodes { name } } milestone { title }"
+        nodes = self.hub.nodes(numbers, "issue", fields) if numbers else {}
         return {
-            n: {"number": n, **_state_fields(found), "body": found["body"], "labels": found["labels"]["nodes"]}
+            n: {
+                "number": n,
+                **_state_fields(found),
+                "body": found["body"],
+                "labels": found["labels"]["nodes"],
+                "milestone": found["milestone"],
+            }
             for n, found in nodes.items()
             if found
         }

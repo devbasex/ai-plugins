@@ -18,8 +18,11 @@ IN_SCOPE = "in_scope"
 
 def stocktake_scope(main: Path, env: Mapping[str, str]) -> Optional[str]:
     """棚卸しが見てよい範囲（設定の値のまま）。サブリポジトリでないか、範囲を決めていなければ None（開いている Issue をすべて見る）。"""
-    if not settings.is_sub_repository(main, env):
-        return None
+    return chosen_scope(main, env) if settings.is_sub_repository(main, env) else None
+
+
+def chosen_scope(main: Path, env: Mapping[str, str]) -> Optional[str]:
+    """流してよい範囲（設定の値のまま）。サブリポジトリかによらない。決めていなければ None。"""
     got = settings.Settings(main, main, env).resolve(settings.ISSUE_SCOPE)
     return None if got.scope == settings.DEFAULT else str(got.value)
 

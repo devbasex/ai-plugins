@@ -127,7 +127,7 @@ class Hub:
 
     def nodes(self, numbers: list[int], node: str, *_: object, **__: object) -> dict[int, dict]:
         if node == "issue":
-            return {n: {"labels": {"nodes": []}, **self.issue_rows[n]} if n in self.issue_rows else {} for n in numbers}
+            return {n: {"labels": {"nodes": []}, "milestone": None, **self.issue_rows[n]} if n in self.issue_rows else {} for n in numbers}
         return {n: {"title": f"変更 {n}", "body": self.bodies.get(n, "## 利用者向けの変化\n\n- 速くなる\n")} for n in numbers}
 
     def visibilities(self, repos: list[str]) -> dict[str, str]:

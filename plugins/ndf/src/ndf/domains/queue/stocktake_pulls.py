@@ -23,13 +23,13 @@ from ndf.adapters.github_pulls import closing_keyword_issues, head_in_repo, pull
 from ndf.core import branch_strategy, tracker
 from ndf.domains.backlog import actions, sub_scope
 from ndf.domains.queue import authors, start_waits, take_ready
-from ndf.domains.queue.scope import is_issue, scope_covers, scope_of
+from ndf.domains.queue.scope import is_issue, scope_of
 from ndf.domains.release import names_decide
 from ndf.domains.run import quickfix
 from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.pr_text import ISSUE_LINE
 from ndf.domains.run.spend import Spend
-from ndf.domains.run.trackers import Tracker
+from ndf.domains.run.trackers import Tracker, scope_covers
 
 LIST_OPTION, SETTLE_OPTION = "--pulls", "--settle-pulls"
 # 扱いを決める AI の指示と回答の形
