@@ -308,9 +308,10 @@ class Outside:
         """本文の受け入れ条件のうち、確かめた条件 `done` の行にチェック（`- [x]`）を付ける（#6457）。"""
         self.tracker().check_criteria(number, done)
 
-    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str]) -> None:
-        """受け入れ条件の直し `edits` を本文へ書いて直した所を残し、人へ問う `questions` を着手の条件に足して条件待ちにする（#7034）。"""
-        self.tracker().revise_criteria(number, edits, questions)
+    def revise_criteria(self, number: int, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
+        """受け入れ条件の直し `edits` を本文へ書いて直した所を残し、人へ問う `questions` を着手の条件に足して条件待ちにする（#7034）。
+        `material` は要求の承認の材料の章（#7075）。"""
+        self.tracker().revise_criteria(number, edits, questions, material)
 
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""

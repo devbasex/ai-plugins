@@ -34,6 +34,31 @@
           "why": {"type": "string", "pattern": "\\S", "description": "人にしか決められない理由"}
         }
       }
+    },
+    "material": {
+      "type": ["object", "null"],
+      "description": "要求の承認の材料。指示が求めたときだけ書き、ほかは null",
+      "additionalProperties": false,
+      "required": ["purpose", "kept_as_is", "to_decide", "mock"],
+      "properties": {
+        "purpose": {"type": "string", "pattern": "\\S", "description": "何のために作るか"},
+        "kept_as_is": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "description": "変えないこと"},
+        "to_decide": {
+          "type": "array",
+          "description": "人が決めること",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ask", "pick", "why"],
+            "properties": {
+              "ask": {"type": "string", "pattern": "\\S", "description": "決めること（選択肢を含む）"},
+              "pick": {"type": "string", "pattern": "\\S", "description": "推す案"},
+              "why": {"type": "string", "pattern": "\\S", "description": "推す理由"}
+            }
+          }
+        },
+        "mock": {"type": "string", "pattern": "\\S", "description": "画面のモック（URL か、文字で描いた画面）。画面が変わらなければその理由"}
+      }
     }
   }
 }

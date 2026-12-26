@@ -810,6 +810,20 @@
             "description_en": "Whether beginner mode and kids mode are used; when off, beginner.stage has no effect"
           }
         },
+        "requirement_approval": {
+          "type": "boolean",
+          "default": false,
+          "description": "新しい機能・使い勝手の変更・オーナーの要望の Issue で、作り始める前に、受け入れ条件と決めることの承認（要求の承認）を人に求めるか。Off なら求めない",
+          "x-ndf": {
+            "scopes": ["user", "pc", "repo", "local", "launch"],
+            "merge": "min",
+            "applies": "step",
+            "since": "12.15.1",
+            "on_since": null,
+            "issue": 7075,
+            "description_en": "Whether a person approves the acceptance criteria and open decisions of new features, usability changes and owner requests before ndf run starts coding"
+          }
+        },
         "safety_check": {
           "type": "boolean",
           "default": false,
