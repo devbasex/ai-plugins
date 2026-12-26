@@ -15,6 +15,7 @@
 残ると、`ndf run` が満たされない条件と見て止まり、計画が同じ承認をもう一度問うためである。
 設計の承認への「変更要求」では、受け入れ条件の行にチェックを付けない。設計がマージ済みなら、ほかの条件が残っていてもこのサイクルで流して
 設計を直し（`start_waits`）、直した PR の承認を新しい質問として出す（#7192）。
+要求の承認（`requirement_gate`）への「変更要求」も承認と読まない。流れた `ndf run` が要求を直し、次の回の行で新しい質問を出す（#7075）。
 
 途中で落ちても、同じ回答で始めからやり直すと同じ結果になる（チェック済みの行・同じ行・閉じた Issue を重ねない）。
 """
@@ -32,7 +33,7 @@ from ndf.core import issue_body, issue_paths, issue_sections, places
 from ndf.domains.ask import approval_proof, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
-from ndf.domains.run import criteria_marks, design_gate, leftover, start_conditions
+from ndf.domains.run import criteria_marks, design_gate, leftover, requirement_gate, start_conditions
 from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
@@ -41,6 +42,11 @@ APPROVE, CHANGE, DROP = issue_body.APPROVE, issue_body.CHANGE, issue_body.DROP
 OPTIONS = (
     {"label": APPROVE, "changes": "この設計で作り始める"},
     {"label": CHANGE, "changes": "書いた点を直した設計をもう一度出す"},
+    {"label": DROP, "changes": "この Issue を閉じ、作らない"},
+)
+REQUIREMENT_OPTIONS = (
+    {"label": APPROVE, "changes": "この要求と、決めることの推す案で作り始める"},
+    {"label": CHANGE, "changes": "書いた点を直した要求をもう一度出す"},
     {"label": DROP, "changes": "この Issue を閉じ、作らない"},
 )
 OTHER_OPTIONS = (
@@ -139,6 +145,10 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         question, blocked, options = f"{named}の設計を承認するか", f"承認するまで #{number} は作り始めない", OPTIONS
         points = _design_points(facts.design, facts.unread)
         links += _design_links(pull, facts.design)
+    elif requirement_gate.is_requirement(condition):
+        question, blocked, options = f"{named}の要求を承認するか", f"承認するまで #{number} は作り始めない", REQUIREMENT_OPTIONS
+        points = requirement_gate.question_points(facts.body)
+        links += [window.make_link(_link_kind(u), u, u) for u in dict.fromkeys(_URL.findall("\n".join(points)))]
     else:
         question = f"{named}について決める: {' '.join(_URL.sub('', what).split())}"
         blocked, options = f"決まるまで #{number} は作業を始めない", OTHER_OPTIONS
@@ -234,7 +244,7 @@ def _names_design(condition: str) -> bool:
 
 
 def is_gate(condition: str) -> bool:
-    """決めることの行が、人だけが回答する承認（設計の承認・リリースの承認・取り返しのつかない操作）か。"""
+    """決めることの行が、人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）か。"""
     return _names_design(condition) or any(word in condition for word in approval_proof.GATE_WORDS)
 
 
@@ -291,7 +301,8 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
-    if option != CHANGE or not _names_design(condition):  # 直した設計の承認をもう一度問うので、満たしたことにしない（#7192）
+    # 直した設計と要求の承認はもう一度問うので、満たしたことにしない（#7192・#7075）
+    if option != CHANGE or not (_names_design(condition) or requirement_gate.is_requirement(condition)):
         _check_criteria(issues, number, condition, f"{option}: {stamp}")
     said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
     start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, said)

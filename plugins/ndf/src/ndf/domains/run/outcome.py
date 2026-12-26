@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.contracts import result
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.domains.ask import window
 from ndf.domains.run import detach, flow, lock, on_github, report, spend, transient
 
@@ -53,16 +53,19 @@ def job_item(job: flow.Job) -> dict[str, Any]:
         return row
     stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
     if state == flow.WAITING:
-        return {**stopped, "approval": data["approval"], **_gate_ask(job.number, data["approval"], f"ndf run {job.number}")}
+        return {**stopped, "approval": data["approval"], **_gate_ask(job.number, data["approval"], f"ndf run {job.number}", job.ticket())}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped
 
 
-def _gate_ask(target: window.Target, approval: Mapping[str, Any], rerun: str) -> dict[str, Any]:
-    """承認ゲート（Issue の番号か版上げの `release`）を人との窓口の口で問う形（`ask`）。`rerun` は回答の後に打つ `ndf run`。
+def _gate_ask(
+    target: window.Target, approval: Mapping[str, Any], rerun: str, ticket: Optional[tracker.TicketLink] = None
+) -> dict[str, Any]:
+    """承認ゲート（Issue の番号か版上げの `release`）を人との窓口の口で問う形（`ask`）。`rerun` は回答の後に打つ `ndf run`、
+    `ticket` は Redmine のチケットの名前と URL。
     GitHub の上の承認かマージを待つものは人へ問わないので空。"""
     if on_github.KEY in approval:
         return {}
-    asked = window.of(os.environ).ask(window.Gate(target, approval, rerun))
+    asked = window.of(os.environ).ask(window.Gate(target, approval, rerun, ticket=ticket))
     return {"ask": {"window": asked.window, **asked.metrics}}
 
 
@@ -108,8 +111,8 @@ def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dic
             flow.keep(job)
     if not missed:
         return out, ""
-    names = [f"#{n}" for n in missed]
-    note = f"リリースした v{out['version']} のコミット {out['commit'][:12]} に {'・'.join(names)} の{why}ので、リリース済みと記録していない"
+    names, shown = [f"#{n}" for n in missed], "・".join(j.name for j in jobs if j.number in missed)
+    note = f"リリースした v{out['version']} のコミット {out['commit'][:12]} に {shown} の{why}ので、リリース済みと記録していない"
     return {**out, "left_out": names}, note
 
 

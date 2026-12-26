@@ -14,6 +14,6 @@
 
 返すもの: mode は選んだモード、files は変える見込みのファイル、reason は選び方のどの項目に当たったかを Issue と同じ言語で 1 文。
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}

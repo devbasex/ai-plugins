@@ -676,7 +676,7 @@ def _release_material(run: _Run, version: str, landing: gate.Landing, records: S
     unrecorded = _pull_checks(run, numbers, records)
     material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, unrecorded)
     if step_settings.settled_on_staging(step_settings.opened(run.git.workdir())):
-        material = gate.with_staging(material, _staged_issues(run, numbers))
+        material = gate.with_staging(material, _staged_issues(run, numbers), _tracker(run).ref)
     return {"version": version, **material, "confirmations": release_checks.confirmations_note(_tracker(run), version)}
 
 

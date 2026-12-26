@@ -15,7 +15,7 @@ from ndf.domains.ask import store
 from ndf.domains.queue import answers, open_pulls, plan, plain_wishes, settle, shape, stocktake_asks, wish_runs
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import trackers
+from ndf.domains.run import ai, trackers
 
 from .test_queue_cli import _last, repo  # noqa: F401 フィクスチャ
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -176,14 +176,18 @@ def test_レフェリーへ渡す文に_番号の書き方の決まりが_Redmin
     _declare(tmp_path, kind)
     seen: list[str] = []
 
-    def decide(prompt: str, *_args: Any) -> Any:
+    def call(_call: Any, prompt: str, *_args: Any) -> Any:
         seen.append(prompt)
-        return SimpleNamespace(answer={}, spent=None, talk=None)
+        raise ai.Failed("指示だけを見る")
 
     world = world_mod.World(1)
-    monkeypatch.setattr(world_mod, "Outside", lambda *_args: SimpleNamespace(decide_talk=decide))
+    monkeypatch.setattr(ai, "CALLERS", dict.fromkeys(ai.CALLERS, call))
     monkeypatch.setattr(world, "_git", lambda _main: SimpleNamespace(remote_repo=lambda: "o/r"))
-    world.judge(str(tmp_path), {"repo": "o/r"})
-    rule = tracker.writing_rule(tmp_path)
+    with pytest.raises(ai.Failed, match="指示だけを見る"):
+        world.judge(str(tmp_path), {"repo": "o/r"})
+    rule, exception = tracker.writing_rule(tmp_path), "`condition` は材料の行の文のまま返す"
     assert bool(rule) == (kind == "redmine")
-    assert (rule in seen[0] and "`#R番号`" in seen[0]) if rule else "#R番号" not in seen[0]
+    if rule:
+        assert seen[0].count(rule) == 1 and seen[0].endswith(rule) and exception in seen[0]
+    else:
+        assert "#R番号" not in seen[0] and exception not in seen[0]

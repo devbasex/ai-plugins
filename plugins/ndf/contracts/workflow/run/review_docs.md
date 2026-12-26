@@ -16,7 +16,7 @@
 
 返すもの: findings は指摘の一覧で、1 件ごとに重要度（severity）・観点（aspect）・場所（path と line）・中身（body。何が誤りで、どう直すか）を Issue と同じ言語で書く。指摘が無ければ空の一覧にする。秘密の値は書かない。
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}
 
