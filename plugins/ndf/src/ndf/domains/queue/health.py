@@ -350,6 +350,9 @@ def _unmeasured(reason: str) -> dict[str, Any]:
 def measured_result(folder: Path) -> dict[str, Any]:
     """計画が読む、終わった測りの結果（metrics の `health`）。測れていなければ `error` に理由。"""
     try:
-        return dict(json.loads(release_run.written_last(folder / OUT))["metrics"][KEY])
+        got = dict(json.loads(release_run.written_last(folder / OUT))["metrics"][KEY])
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた測りは結果 JSON を出さない
         return _unmeasured(f"健全さの測りが結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}")
+    if missing := _unmeasured("").keys() - got.keys():  # 測りの途中か、結果を読む前にバージョンを上げた
+        return _unmeasured(f"前のバージョンの測りの結果なので測り直す（無い項目: {'・'.join(sorted(missing))}）")
+    return got

@@ -1,7 +1,8 @@
-"""費用の見張り（#7275）の起票とコメントの文から、額・アカウント・資源の識別子を伏せる。文は公開の Issue に載る。
+"""費用の見張り（#7275）の起票とコメントの文から、額・アカウント・資源の識別子・ほかのリポジトリの名前を伏せる。文は公開の Issue に載る。
 
 AI の回答や測った根拠に混じっても残らないよう、書き込む直前に `without_identifiers` を 1 回通す。形で見分けられない名前（登録したアカウントの
-名前・マシンの名前）は `names` で、測る側が知っている資源の名前は `resources` で渡す。割合・件数・GitHub の Issue と PR の番号・ファイルの場所は残す。
+名前・マシンの名前）は `names` で、測る側が知っている資源の名前は `resources` で、起票先でない
+リポジトリの名前は `repos` で渡す。割合・件数・GitHub の Issue と PR の番号・ファイルの場所は残す。
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from collections.abc import Iterable
 
 from ndf.adapters.run_log import redact_output
 
-AMOUNT, ACCOUNT, RESOURCE = "（伏せた額）", "（伏せたアカウント）", "（伏せた識別子）"
+AMOUNT, ACCOUNT, RESOURCE, REPOSITORY = "（伏せた額）", "（伏せたアカウント）", "（伏せた識別子）", "（伏せたリポジトリ）"
 _NUMBER = r"\d[\d,.]*"
 _CODES = r"USD|JPY|EUR|GBP"
 # 上から順に伏せる（資源の識別子の中のアカウントの番号を、先に分けて伏せない）
@@ -37,12 +38,14 @@ _RULES = tuple(
 )
 
 
-def without_identifiers(text: str, names: Iterable[str] = (), resources: Iterable[str] = ()) -> str:
-    """`text` の秘密・額・アカウント・資源の識別子を伏せた文。`names` と `resources` は、形で見分けられないアカウントとマシンの名前・資源の名前。"""
+def without_identifiers(text: str, names: Iterable[str] = (), resources: Iterable[str] = (), repos: Iterable[str] = ()) -> str:
+    """`text` の秘密・額・アカウント・資源の識別子を伏せた文。`names` と `resources` は、形で見分けられないアカウントとマシンの名前・資源の名前。
+    `repos` はリポジトリの名前で、GitHub と同じく大文字と小文字を分けない。"""
     text = redact_output(text)
-    hidden = {**dict.fromkeys(names, ACCOUNT), **dict.fromkeys(resources, RESOURCE)}
+    hidden = {**dict.fromkeys(names, ACCOUNT), **dict.fromkeys(resources, RESOURCE), **dict.fromkeys(repos, REPOSITORY)}
     for name in sorted(filter(None, hidden), key=len, reverse=True):
-        text = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", hidden[name], text, flags=re.ASCII)
+        flags = re.ASCII | re.IGNORECASE if hidden[name] == REPOSITORY else re.ASCII
+        text = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", hidden[name], text, flags=flags)
     for pattern, shown in _RULES:
         text = pattern.sub(shown, text)
     return text

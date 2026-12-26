@@ -41,7 +41,7 @@ NAMES = {
 _KINDS = {verify_run.TOOL: VERIFY, history.USAGE: VERIFY, history.DOC_PATROL: DOCS}
 # 本筋の工程: コードかテストか文書を書く AI と、工程に分けて残していない分
 MAIN_STEPS = frozenset(
-    {"write_tests", "build", "fix", "fix_commit", "resolve", "docs", "write_design", "guides", "fix_docs", history_report.UNSPLIT}
+    {"write_tests", "build", "fix", "fix_commit", "resolve", "docs", "write_design", "read_guides", "fix_docs", history_report.UNSPLIT}
 )
 RUN_HEAD = f"{history.RUN}."
 
