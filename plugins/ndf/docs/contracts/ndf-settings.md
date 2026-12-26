@@ -364,7 +364,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `organizer.commands` | `{}` | ユーザー・所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | オーガナイザーの目録（Skill development-workflow の organizer-commands.json）へ足す、プロジェクトとフロントに固有の手段。名前ごとに when（何のときに）・command（打つコマンド）・avoid（打たない場面）・window（出す窓口。cli か screen。無ければどちらにも出す）・events（使う時機を知らせる出来事。approval・escalated・human_work・newer_version）を書く。目録と同じ名前は置き換える |
 | `beginner.stage` | — | ユーザー・所有PC・個人設定・起動ごと | 小さい方 | 次の起動から | 人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない |
 | `features.beginner_mode` | `false` | ユーザー・所有PC・起動ごと | 小さい方 | すぐ | ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため） |
-| `features.design_first` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | 次の工程から | ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残すか。本文に判定があれば、それに従う。light と hotfix では判定しない。Off なら判定しない |
+| `features.design_first` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | 次の工程から | ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残すか。本文に判定があれば、それに従う。実装の後は、設計書の章と画面モックを実装に合わせて整えさせ、整うまで PR を出さず、本番へ入れる前の承認の資料に Issue ごとに並べる。light と hotfix の Issue では、どれも行わない。Off ならどれも行わない |
 | `features.requirement_approval` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | 次の工程から | 新しい機能・使い勝手の変更・オーナーの要望の Issue で、作り始める前に、受け入れ条件と決めることの承認（要求の承認）を人に求めるか。設計の承認を待つ Issue も、要求の承認に置き換える。Off なら求めず、置き換えない |
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 | `features.sub_patrols` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | サブリポジトリの巡回の種類と頻度を、メインリポジトリの設定 queue.sub_patrols で決めるか。メインリポジトリごとに見る。Off なら queue.sub_patrols を使わず、queue.sub_repository だけで決める |

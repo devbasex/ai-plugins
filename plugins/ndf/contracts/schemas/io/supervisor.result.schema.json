@@ -245,6 +245,7 @@
           "pulls": {"type": "array", "description": "release: 前のバージョンから入る PR（number・title）"},
           "approval": {"type": "object", "description": "asking（承認待ち）: ndf run が出した承認の材料（何を承認するか・PR・先頭・検証環境での確かめ・未検証の危険）。ndf supervisor --ask で「#<番号> を承認する」か却下と理由（release なら版上げの PR の番号かバージョンを挙げて、承認するか、まだ出さないか）を回答する", "properties": {
             "links": {"type": "array", "items": {"$ref": "../../schemas/ask.schema.json#/$defs/link"}, "description": "承認の行のリンク: PR（必ず 1 つ）・Issue・差分・CI の結果。版上げの PR を作らないリリースは、出すコミットの差分と CI の結果だけ。サブリポジトリの Issue・PR はそのリポジトリで指す（#6487）"},
+            "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
             "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
             "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
             "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},
