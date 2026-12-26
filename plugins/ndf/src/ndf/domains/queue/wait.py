@@ -42,6 +42,8 @@ _LABELS = (
     (events.ESCALATED, "オーガナイザーへ上げた（中身は reason）"),
     (events.HANDED, "渡された運用の Issue（次の手順は reason）"),
     (events.OPERATION_ANSWERED, "運用の Issue のリクエストに回答が来た（中身は reason）"),
+    (events.THEME_HELD, "テーマの残りを待たせている（理由と件数は reason）"),
+    (events.RERUN_WANTED, "止めた理由が無くなった（流し直しの頼みは reason）"),
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),
     (events.WISH_REFUSED, "断った要望（理由は reason）"),

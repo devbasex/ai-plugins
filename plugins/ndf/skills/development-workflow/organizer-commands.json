@@ -7,7 +7,9 @@
     "newer_version": {"head": "NDF の新しいバージョンが出て計画が止まった", "metric": "newer_version"},
     "intake": {"head": "受け付けに質問が入った（自分で回答する・形を直して人へ出す・取り下げるのどれかにする）", "metric": "intake"},
     "handed": {"head": "運用の Issue を渡された（進め方は operation-issue.md）", "result": "handed"},
-    "operation_answered": {"head": "運用の Issue の作業に人が回答した（次の手順から続ける）", "result": "operation_answered"}
+    "operation_answered": {"head": "運用の Issue の作業に人が回答した（次の手順から続ける）", "result": "operation_answered"},
+    "theme_held": {"head": "テーマの残りを待たせている止まりがある（reason を読み、対処するか人へ伝える）", "result": "theme_held"},
+    "rerun_wanted": {"head": "人が止めた実行の、止めた理由が無くなった（確かめて「#番号 を流す」と頼む）", "result": "rerun_wanted"}
   },
   "commands": {
     "plan": {
@@ -29,7 +31,7 @@
       "command": "ndf supervisor --ask \"<要望>\"",
       "avoid": "人に聞かずに決めることへ回答する",
       "window": null,
-      "events": ["escalated", "human_work"]
+      "events": ["escalated", "human_work", "theme_held", "rerun_wanted"]
     },
     "approve": {
       "when": "人が承認すると回答した後に、その承認を渡す（却下は --reject <対象> --head <先頭> --reason <理由>）",

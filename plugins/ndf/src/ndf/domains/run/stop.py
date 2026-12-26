@@ -30,11 +30,14 @@ from ndf.domains.run import children, detach, flow, halt, record, report, stops
 NOW = "run.stop-now"
 
 
-def stop_issues(folder: Path, numbers: list[int], environ: Mapping[str, str]) -> tuple[list[dict[str, Any]], list[str]]:
-    """別のプロセスが流している Issue を止め、結果の items と知らせる文を返す。動いていない番号には何もせず、items で知らせる。"""
+def stop_issues(
+    folder: Path, numbers: list[int], environ: Mapping[str, str], reason: str = halt.REASON
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """別のプロセスが流している Issue を止め、結果の items と知らせる文を返す。`reason` は止まりの記録に残す理由。動いていない番号には何もせず、
+    items で知らせる。"""
     items, busy, emptied = _take_busy(folder, numbers, environ)
     for data in busy:
-        halt.request(folder, data["issue"])
+        halt.request(folder, data["issue"], reason)
     until = halt.wait_end()
     stopping = [data["issue"] for data in busy]
     for number in stopping:

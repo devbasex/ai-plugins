@@ -68,6 +68,8 @@ from ndf.domains.queue import (
     release_answer,
     stocktake,
     stocktake_pulls,
+    theme_files,
+    theme_stalls,
     themes,
     trigger,
     upgrade_issue,
@@ -449,6 +451,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
         happened[main] += found
     notify_people(world, state, pause)
+    theme_stalls.note_stalls(world, state)  # テーマの残りを待たせている止まりは、オーガナイザーへだけ知らせる（#7242）
     return state, happened
 
 
@@ -569,6 +572,7 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         materials = {**world.materials(main, entry, seen, wishes), **pair_settle.to_judge(state, main)}
         if "issues" in materials:
             materials.update(themes.theme_material(entry, materials["issues"]))  # テーマの行と、AI にテーマを問う Issue（#7231）
+            materials.update(theme_files.clash_material(entry, materials["issues"]))  # 同じファイルを変えそうかを問う Issue（#7242）
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
         told = judge_diff.changed(materials, entry["last"])  # 前の判断から変わった分だけを渡す（#7197）
         answer, spent, talk = world.judge(main, told.materials, prior)
@@ -581,8 +585,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     out = {"answer": answer, **spent.fields(), "began": began, judge_diff.SHOWN: told.shown, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
-    # 棚卸しの周か（#6155）・テーマを問うた Issue（#7231）
-    keys = (VERIFYING, "rules", "repo", "foreign", "stocktake", themes.UNKNOWN)
+    # 棚卸しの周か（#6155）・テーマを問うた Issue（#7231）・同じファイルを変えそうかを問うた Issue（#7242）
+    keys = (VERIFYING, "rules", "repo", "foreign", "stocktake", themes.UNKNOWN, theme_files.UNKNOWN)
     out.update({key: copy.deepcopy(materials[key]) for key in keys if key in materials})
     return out
 
@@ -626,6 +630,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
             entry[STOCKTAKE_AT] = record.now()
         if themes.UNKNOWN in judged:
             themes.keep_told(entry, judged[themes.UNKNOWN], judged["answer"]["themes"])
+        if theme_files.UNKNOWN in judged:
+            theme_files.keep_clashes(entry, judged[theme_files.UNKNOWN], judged["answer"]["theme_clashes"])
         escalated = escalated_rows(entry)
         judgment["errors"] = pair_settle.settle_judged(
             world, state, main, judged["answer"], lambda: settle_answer(world, main, entry, judged, wishes)

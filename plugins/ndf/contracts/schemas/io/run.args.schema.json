@@ -61,6 +61,10 @@
           "type": "boolean",
           "description": "--stop を工程の境目を待たずに行う（緊急停止）。ndf run のプロセスと子を止め、同じ番号でもう一度実行すると止めた工程の頭からやり直す"
         },
+        "--reason": {
+          "type": "string",
+          "description": "--stop で止める理由。止まりの記録に残す。待っている Issue を #番号 で挙げると、すべて閉じたときに ndf supervisor が流し直しをオーガナイザーに頼む"
+        },
         "--fix": {
           "type": "string",
           "description": "起票せずに即時修正する。直しをコミットしたブランチを push して PR を出し、PR の番号で検査・CI・マージ・片付けまで進める"
