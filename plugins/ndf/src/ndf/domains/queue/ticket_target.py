@@ -50,6 +50,16 @@ class TargetOps:
         return [start_waits.waits_row(r) for r in waiting]
 
 
+def scan_hint(main: str) -> Optional[str]:
+    """Redmine のリポジトリに抽出条件が無ければ、走査を案内する文（#7179）。条件があるか、ほかの管理先なら None。"""
+    if tracker.kind_of(Path(main)) != tracker.REDMINE or tracker.has_filter(Path(main)):
+        return None
+    return (
+        "Redmine のどのチケットがこのリポジトリの対象かの抽出条件が無いので、設定のプロジェクトの全部を対象にしている。"
+        "ほかのリポジトリのチケットが混ざるなら、AI の会話で ndf tickets scan --write を打って条件を決める"
+    )
+
+
 def waiting_with_named(world: Any, main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """条件待ちの Issue。抽出条件があれば、人が名指しした条件の外の Issue も足す。"""
     found = world.waiting_rows(main)

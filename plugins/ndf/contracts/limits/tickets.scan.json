@@ -1,0 +1,9 @@
+{
+  "summary": "ndf tickets scan が対象のチケットの抽出条件を決めるために読む量の上限。pages は Redmine のチケットの一覧を読むページ数の合計（1 ページ 100 件。見本・開いたもの・閉じたもの・今の条件の一覧を合わせた数で、超えて読まない）、count は見本の番号を拾う GitHub の PR とコミットの、それぞれの件数（100 の倍数）",
+  "pages": 12,
+  "count": 300,
+  "read_by": [
+    "ndf.domains.tickets.clues",
+    "ndf.domains.tickets.scan"
+  ]
+}

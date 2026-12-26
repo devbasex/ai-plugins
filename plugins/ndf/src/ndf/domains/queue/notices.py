@@ -5,6 +5,7 @@ A/B テストで途中でやめた群（`ab_stops`。#6567）も、同じ失敗�
 既存の知らせの口（`ndf notify` の Slack）で知らせる（#5896）。知らせたものは計画の `notified` にキーで残し、回答が来て消えるまで
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
 確かめの環境の手段に要る環境変数が足りないこと（`verify.missing_env`。#6665）も、人の作業として環境ごとに 1 回だけ知らせる（名前だけで値は出さない）。
+抽出条件の無い Redmine のリポジトリへの走査の案内（#7179）も、同じ種類で 1 回だけ知らせる。
 決めること（`decide:`）はレフェリーが決め、決められないものはオーガナイザーへ上げるので、人へ直に知らせない（`referee`。#6488）。
 """
 
@@ -14,7 +15,8 @@ import sys
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ndf.domains.queue import start_waits, verify_cycle, verify_plan
+from ndf.core import tracker
+from ndf.domains.queue import start_waits, ticket_target, verify_cycle, verify_plan
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, note_notice
 from ndf.domains.queue.shape import (
@@ -69,6 +71,8 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     for env, names in verify_cycle.verify_of(entry)["missing_env"].items():  # 足りない変数が変われば、もう一度知らせる
         text = f"確かめの環境 {env} の行を待たせている: {verify_plan.missing_env_reason(names)}。変数を渡せば次の確かめで流す"
         out.append((f"{main}|needs_env|{env}|{','.join(names)}", main, HUMAN_WORK, env, text))
+    if (hint := ticket_target.scan_hint(main)) is not None:  # 条件が書かれるまでキーが残るので、1 回だけ知らせる（#7179）
+        out.append((f"{main}|ticket-scan", main, HUMAN_WORK, tracker.FILTER_KEY, hint))
     for r in entry[REPEATED]:  # 後から Issue が加われば、もう一度知らせる（#6292）
         numbers = " ".join(f"#{n}" for n in r["issues"])
         text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
