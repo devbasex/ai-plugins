@@ -335,6 +335,19 @@ def _changed_docs(git: Git, tree: Path, since: str, targets: Sequence[Path]) -> 
     return changed_files(git, since, [str(t.relative_to(tree)) for t in targets]) if targets else []
 
 
+def _must_write(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> bool:
+    """書き直す章が無くても AI を呼ぶか: 説明を書く工程・直す工程・画面か人の操作を変えた Issue・設計書の章を整える工程。"""
+    return bool(step.get("explain") or failure is not None or job.data.get(guides.CHANGED) or design_docs.tidies(job, step))
+
+
+def _note_documents(job: Job, step: Mapping[str, Any], answer: Answer, failure: Optional[str]) -> None:
+    """整えた設計書の章と、テスト手順書・マニュアルを記録に残す。直す工程は、前に書いたものの一覧と意図を変えず、返さなかった設計書の章は前の結果を残す。"""
+    if design_docs.tidies(job, step) and (failure is None or answer.design_docs is not None):
+        design_docs.note_answer(job, answer.design_docs)
+    if failure is None:
+        job.save(**guides.answer_record(job, answer.guides))
+
+
 def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """結果は記録の `docs` に 1 行で残す（直した文書の一覧・直さなかった理由・飛ばした理由）。
 
@@ -343,8 +356,7 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     git = Git(tree)
     found_chapters = chapters(tree)
     explain = step.get("explain")
-    designs = design_docs.tidies(job, step)
-    needed = explain or failure is not None or job.data.get(guides.CHANGED) or designs  # 書き直す章が無くても AI を呼ぶ
+    needed = _must_write(job, step, failure)
     if not found_chapters and not needed:
         job.skip()
         job.save(docs="文書の一式が無い", **guides.unwritten(guides.UNTOUCHED))
@@ -372,12 +384,9 @@ def docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     rerun = _rerun_reason(git, answer, failure, before)
     written = _changed_docs(git, tree, since, targets)
     explained = _explained(job, answer, list(written)) if explain and rerun is None else {}  # 再実行を求めた回答は、設計の説明ではない
-    kept = design_docs.kept_files(job, answer.design_docs) if designs else set()
+    kept = design_docs.kept_files(job, answer.design_docs) if design_docs.tidies(job, step) else set()
     written += _drop_drafts(git, tree, drafts, draft_files, written, kept)
     job.charge(answer.spent, answer.account, answer.talk, docs=", ".join(written) or answer.title, docs_asked=True, **explained)
-    if designs and (failure is None or answer.design_docs is not None):  # 直す工程が返さなければ、前の結果を残す
-        design_docs.note_answer(job, answer.design_docs)
-    if failure is None:  # 直す工程は、前に書いたものの一覧と意図を変えない
-        job.save(**guides.answer_record(job, answer.guides))
+    _note_documents(job, step, answer, failure)
     note_written(job, git, job.data[STARTED])
     _note_answer(job, answer, failure, answer.title if explain else answer.summary, rerun)
