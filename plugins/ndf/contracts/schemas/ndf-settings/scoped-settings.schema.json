@@ -947,6 +947,20 @@
             "description_en": "Whether beginner mode and kids mode are used; when off, beginner.stage has no effect"
           }
         },
+        "design_first": {
+          "type": "boolean",
+          "default": false,
+          "description": "ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残すか。本文に判定があれば、それに従う。light と hotfix では判定しない。Off なら判定しない",
+          "x-ndf": {
+            "scopes": ["user", "pc", "repo", "local", "launch"],
+            "merge": "min",
+            "applies": "step",
+            "since": "12.18.1",
+            "on_since": null,
+            "issue": 7261,
+            "description_en": "Whether ndf run judges, before coding, if the design document or screen mock must be made first and records the verdict in the issue"
+          }
+        },
         "requirement_approval": {
           "type": "boolean",
           "default": true,
