@@ -13,6 +13,8 @@
 NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する（#5966）。
 必須のチェックが現れずに止まった `ndf run`（`CHECK_MISSING`）は失敗に数えず、`queue.same_failures` 回までは続きを起動し、
 それでも現れなければ止まりとして判断へ渡す（#6061）。
+プロセスが消えた `ndf run`（`report.LOST`）も、同じ工程で続けて落ちたら `queue.same_failures` 回までは続きを起動し、超えたら止まりとして
+判断へ渡す。工程が進めば数え直し、中断と新しいバージョンへの切り替えによる続きは数えない（#7330）。
 止まりは種類ごとに数え、同じ失敗が続いたらその種類を流すのをやめる（`failures`。#5893）。
 残りにコードの作業がある `partial` で終わった Issue は、確かめ待ちに置かず計画の `continues` に残りの件数と残し、続きがあることを
 判断へ渡す出来事にする。キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6557・#6608）。
@@ -55,7 +57,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,7 +94,10 @@ from ndf.domains.queue.failures import (
     drop_closed_failures,
     drop_repeated,
     forget_finished,
+    forget_lost_elsewhere,
     forget_user_stops,
+    lost_reason,
+    note_lost,
     release_older_repeated,
     release_version_stops,
     same_failure_key,
@@ -138,6 +143,7 @@ from ndf.domains.queue.shape import (
     RELEASE_TOLD,
     REPEATED,
     RERUNS,
+    LOST_RUNS,
     RETRIED,
     RUNNING,
     SLOT_WANTED,
@@ -170,6 +176,10 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 
+# 続きを起動する回数に上限（`queue.same_failures`）のある状態
+_LIMITED = (CHECK_MISSING, FROZEN, report.LOST)
+
+
 def _sort_run(
     entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str], reason: Optional[str], retries: int
 ) -> tuple[bool, Optional[str]]:
@@ -178,11 +188,14 @@ def _sort_run(
     中断で止まったものは、再開の後に初めて読んでも止まりにせず続きを起動する（止まりの理由で個別の `--stop` と見分ける。#5974）。
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせずキューの先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
+    プロセスが消えたものも同じ工程で続けて `retries` 回までで、スロットを待つ間の読み直しは数えない（#7330）。
     スロットを待つ続きは（承認の材料を作り直す続きも。#6590）続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
     entry.setdefault(CONTINUES, [])
+    entry.setdefault(LOST_RUNS, [])
+    forget_lost_elsewhere(entry, number, step)
     known = _known_stall(entry, number, got, step)
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
@@ -196,6 +209,8 @@ def _sort_run(
     if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
         replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
         return False, None
+    if got == report.LOST and not waited and not note_lost(entry, number, step, retries):
+        return _put_stuck(entry, {"issue": number, "state": got, "step": step, "reason": lost_reason(reason)}, known)
     if _paused_or_lost(got, reason) or (waited and got == flow.WAITING):
         entry[AGAIN].append(number)
         return True, None
@@ -470,8 +485,9 @@ def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequenc
         return
     with _keep_previous("条件待ちから外れた Issue の ndf run の記録を読めない"):
         for number, (got, step, reason) in world.run_states(main, left).items():
-            if got in STUCK and reason != run_progress.NO_RECORD:
-                replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": reason})
+            if got in {*STUCK, report.LOST} and reason != run_progress.NO_RECORD:
+                why = lost_reason(reason) if got == report.LOST else reason
+                replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": why})
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -771,15 +787,12 @@ def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> N
         entry[RELEASE_RUN] = release_row(run["level"], FAILED, reason)
 
 
-def _count_failures(
-    world: World, main: str, entry: dict[str, Any], failed: Iterable[int], states: Mapping[int, tuple[Any, ...]]
-) -> list[str]:
-    """止まった Issue `failed` を失敗として数え、判断へ渡す出来事を返す。"""
+def _count_failures(world: World, main: str, entry: dict[str, Any], failed: Collection[int]) -> list[str]:
+    """止まりに置いた Issue `failed` を失敗として数え、判断へ渡す出来事を返す。"""
     happened: list[str] = []
-    for n in failed:
-        got, step, reason = states[n]
-        if got not in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まりは、Issue の失敗として数えない
-            happened += count_failure(world, main, entry, n, step, reason)
+    for row in [s for s in entry["stuck"] if s["issue"] in failed]:
+        if row["state"] not in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まりは、Issue の失敗として数えない
+            happened += count_failure(world, main, entry, row["issue"], row["step"], row["reason"])
     return happened
 
 
@@ -798,16 +811,17 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
     running = entry["running"]
     happened: list[str] = []
-    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in (CHECK_MISSING, FROZEN) for n in running) else 0
+    retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in _LIMITED for n in running) else 0
     sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
     happened += _put_continues(entry, _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]))
     for n in running:
         if states[n][0] in FINISHED:
             forget_finished(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
     failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
-    happened += [*failed.values(), *_count_failures(world, main, entry, failed, states)]
+    happened += [*failed.values(), *_count_failures(world, main, entry, failed)]
     entry["running"] = [n for n in running if sorted_runs[n][0]]
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
+    entry[LOST_RUNS] = [row for row in entry[LOST_RUNS] if row["issue"] in entry["running"]]
     if _queue_freed(entry, running, failed, states):
         happened.append("キューが空いた")
     return happened

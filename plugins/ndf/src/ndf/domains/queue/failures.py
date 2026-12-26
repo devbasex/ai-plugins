@@ -25,7 +25,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.domains.queue.shape import FAILURES, REPEATED, VERIFYING, held_here, issue_name, repeated_issues
+from ndf.domains.queue.shape import FAILURES, LOST_RUNS, REPEATED, VERIFYING, held_here, issue_name, repeated_issues, replace_row
 from ndf.domains.run import halt, record, stops, upgrade
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ _VERSION_STOP = re.compile(r"NDF の新しいバージョン \S+ がある（動
 _PER_ISSUE = (stops.NO_CHANGE,)
 # 同じ失敗として数える失敗の起きた時刻の幅。これより前の失敗は、続いた失敗に数えない（#6679）
 _WINDOW = timedelta(days=1)
-# 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
+# 実行ごとに変わる値（色の制御文字・日時・時刻・大きさ・所要時間・Issue ごとのパスの番号・プロセスの番号）と、比べるときの置き換え。上から順に置き換える（#6245・#6292）
 _VARYING = (
     (re.compile(r"\x1b\[[0-9;?]*[A-Za-z]"), ""),
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"), "<日時>"),
@@ -46,6 +46,7 @@ _VARYING = (
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|m|h)\b"), "<所要時間>"),
     (re.compile(r"\d+(?:\.\d+)?\s?(?:秒|分|時間)"), "<所要時間>"),
     (re.compile(r"(?<=/)\d+\b"), "<番号>"),
+    (re.compile(r"(?<=プロセス )\d+\b"), "<番号>"),
 )
 
 
@@ -88,6 +89,28 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
     message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(issue_name(entry, n) for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
+
+
+def note_lost(entry: dict[str, Any], number: int, step: Optional[str], retries: int) -> bool:
+    """プロセスが消えた（`report.LOST`）Issue `number` の続きを起動してよいか。よければ、工程 `step` で続けて起動した回数に数える。
+    同じ工程で `retries` 回起動していれば、数えずに偽を返す（#7330）。"""
+    times = next((row["times"] for row in entry[LOST_RUNS] if row["issue"] == number and row["step"] == step), 0)
+    if times >= retries:
+        return False
+    replace_row(entry, LOST_RUNS, {"issue": number, "step": step, "times": times + 1})
+    return True
+
+
+def forget_lost_elsewhere(entry: dict[str, Any], number: int, step: Optional[str]) -> None:
+    """読んだ工程 `step` が前に落ちた工程と違えば、工程が進んだので、Issue `number` の落ちた回数を外して数え直す（#7330）。
+    動いている間の状態は工程を持たない（None）ので、外さない。"""
+    if step is not None:
+        entry[LOST_RUNS] = [row for row in entry[LOST_RUNS] if row["issue"] != number or row["step"] == step]
+
+
+def lost_reason(reason: Optional[str]) -> str:
+    """プロセスが消えた止まりの理由。終わった理由の記録（`stops.ENDED`）があればその文（`reason`）、無ければ無いことを書く（#7330）。"""
+    return f"同じ工程で続けて落ちた: {reason or 'ndf run のプロセスが、終わった理由を残さずに消えた'}"
 
 
 def _recent_open_failures(world: World, main: str, entry: dict[str, Any], rows: list[Any]) -> list[dict[str, Any]]:
