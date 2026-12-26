@@ -26,6 +26,6 @@
 
 返すもの: summary は足したテストと、それぞれが確かめる受け入れ条件（テストを足さなかったときはその理由）。pr_title はテストのコミットの題（1 行）。どちらも Issue と同じ言語で書く。unmet は空にし、approval_material は null にする。
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}

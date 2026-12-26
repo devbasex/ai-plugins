@@ -14,6 +14,6 @@
 
 返すもの: kind は選んだ種類、reason は本文のどの記述で決めたかを Issue と同じ言語で 1 文。
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}

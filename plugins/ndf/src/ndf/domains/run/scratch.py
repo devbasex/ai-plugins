@@ -28,6 +28,7 @@ from ndf.contracts import limits
 from ndf.core import store_relocate
 from ndf.core.json_files import write_json
 from ndf.domains.run import halt
+from ndf.domains.run.record import shown_number
 from ndf.process_group import STOP_TREE
 
 FOLDER = "scratch-dirs"
@@ -73,7 +74,11 @@ def create_scratch(folder: Path, number: int) -> Scratch:
 def close_scratch(made: Scratch) -> None:
     """使い終わった一時領域を消す。止めた直後の子がまだ書いていることがあるので、猶予の間は消し直す。"""
     if not remove_scratch(made, limits.seconds(STOP_TREE)):
-        print(f"#{made.number} の一時領域 {made.path} を消せない。次の起動で消し直す", file=sys.stderr, flush=True)
+        print(
+            f"{shown_number(made.record.parent.parent, made.number)} の一時領域 {made.path} を消せない。次の起動で消し直す",
+            file=sys.stderr,
+            flush=True,
+        )
     _live.discard(made)
 
 
