@@ -66,6 +66,7 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     FACTS,
     ORDER,
+    ORDER_HEAD,
     PARENTS,
     PEOPLE,
     UNBLOCK,
@@ -490,6 +491,7 @@ def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mappin
     queue = queue_order.balance(queue_order.apply_order(queue, pinned), verify_filed(entry), set(pinned))
     related = instructions.ordered_in(wishes)  # 要望が頼んだ前後を、テーマの並び（`theme_order`）で崩さない
     entry[ORDER] = [n for n in queue if n in {*pinned, *related}]
+    entry[ORDER_HEAD] = [n for n in entry.setdefault(ORDER_HEAD, []) if n not in named]
     return queue
 
 

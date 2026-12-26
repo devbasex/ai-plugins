@@ -172,6 +172,77 @@ def test_order_で決めた並びは_リファクタリングを含めて保た�
     assert queue[:2] == [2, DEBT] and set(queue[2:]) == {1, 3}
 
 
+def _ordered(queue: list[int], given: list[int], waiting: list[int], **over: Any) -> dict[str, Any]:
+    """人が `given` の並び順を決め、`waiting` が開いた blocked by を待つ計画のリポジトリ。"""
+    entry = {**shape.new_entry(), "name": REPO, AUTHORS: ALL, "queue": queue, shape.THEME_MIX: MIX, **over}
+    entry.update({shape.UNBLOCK: waiting, "blocked": list(waiting)})
+    message = {"kind": plan.ORDER, "repo": MAIN, "issues": given, "at": NOW.isoformat()}
+    plan._absorb({**shape.initial(), "repos": {MAIN: entry}}, message)
+    return entry
+
+
+def _freed(entry: dict[str, Any], number: int) -> list[int]:
+    """`number` の blocked by が閉じて先頭へ戻り、並べ直した後のキュー。"""
+    entry["blocked"].remove(number)
+    shape.requeue_unblocked(entry)
+    return list(cycled(entry, [r for r in rows({n: "" for n in entry["queue"]}) if r["number"] in entry["queue"]])["queue"])
+
+
+def test_7323_人が決めた並び順の先頭は_後続が先頭へ戻る周が続いても追い越されずに始まる() -> None:
+    entry = _ordered([30, 31, 5, 6], [30], [1, 2, 3])
+    for number in (1, 2, 3):  # 番号の小さいもの（古いテーマ）ほど、テーマの順では前に来る
+        assert _freed(entry, number)[0] == 30
+        assert started(entry, concurrency=1) == [30]
+
+
+def test_7323_続けて並ぶ先頭の組の前には_戻った_Issue_もテーマの順の_Issue_も入らず_組が順に始まる() -> None:
+    entry = _ordered([30, 31, 32, 5, 6], [30, 31, 32], [1, 2, 3])
+    for number, head in ((1, [30, 31, 32]), (2, [31, 32]), (3, [32])):
+        assert _freed(entry, number)[: len(head)] == head
+        assert started(entry, concurrency=1) == head[:1]
+        entry["queue"].remove(head[0])
+
+
+def test_7323_判断の_AI_が先頭へ足した_Issue_も_人が決めた並び順の先頭の後ろに並ぶ() -> None:
+    entry = _ordered([30, 31, 5], [30, 31], [])
+    judged(entry, queue=[5, 30, 31])
+    assert entry["queue"] == [30, 31, 5]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"base_red": {"branch": "main", "issue": 5, "commit": "c"}}, {shape.URGENT: [5]}],
+    ids=["デフォルトブランチを直す", "急ぎ"],
+)
+def test_7323_先に来ると決まっている_Issue_は_人が決めた並び順の先頭より前に始まる(over: dict[str, Any]) -> None:
+    entry = _ordered([30, 31, 5], [30, 31], [1], **over)
+    assert _freed(entry, 1) == [5, 30, 31, 1]
+    assert started(entry, concurrency=1) == [5]
+
+
+def test_7323_リファクタリングの先頭の組は_人が決めた並び順の先頭より前に始まる() -> None:
+    entry = _ordered([DEBT, 30, 31], [DEBT, 30, 31], [1])
+    assert _freed(entry, 1) == [DEBT, 30, 31, 1]
+    assert started(entry, concurrency=1) == [DEBT]
+
+
+def test_7323_リファクタリングの_Issue_が始まった周に_Issue_が戻っても_人が決めた並び順の先頭は追い越されない() -> None:
+    entry = _ordered([30, 31, DEBT], [30, 31], [1])
+    cycled(entry, rows({30: "", 31: ""}))
+    assert entry["queue"] == [30, 31, DEBT]  # 人が番号で決めた順は、リファクタリングより前に置ける
+    entry["queue"].remove(DEBT)
+    assert _freed(entry, 1) == [30, 31, 1]
+
+
+def test_7323_並び順を決めた後に人が先に流すと頼んだ_Issue_は_先頭に置ける() -> None:
+    entry = _ordered([30, 31, 5], [30, 31], [1])
+    later = {**wish("#5 を先に流して"), "at": "2026-12-26T13:00:00+00:00"}
+    plan._absorb({**shape.initial(), "repos": {MAIN: entry}}, later)
+    judged(entry, later, queue=[5, 30, 31])
+    assert entry["queue"] == [5, 30, 31]
+    assert _freed(entry, 1) == [5, 30, 31, 1]
+
+
 def test_動作を止めている不具合は理由があれば前に置き_理由の無いものは前に置かない() -> None:
     entry = planned([DEBT, 1, 2, 3])
     judged(entry, queue=[1, 2, 3, DEBT], stopping_bugs=[{"issue": 2, "why": "起動しない"}, {"issue": 3, "why": " "}])
