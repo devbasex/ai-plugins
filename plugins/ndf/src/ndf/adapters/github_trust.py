@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from ndf.adapters.github_limits import GitHubError
 
+# 書き手の区分の、REST の項目の名前
+ASSOCIATION_FIELD = "author_association"
 # 信用の区分（#3364）。OWNER はリポジトリのオーナーでそのまま信用する。MEMBER・COLLABORATOR は所属を表すだけで
 # write を保証しない（read・triage もある）ため、対象リポジトリでの権限を読んで write 以上のときだけ信用する。
 # ほかの値（CONTRIBUTOR・FIRST_TIME_CONTRIBUTOR・FIRST_TIMER・MANNEQUIN・NONE と知らない値）の本文は信用しない入力

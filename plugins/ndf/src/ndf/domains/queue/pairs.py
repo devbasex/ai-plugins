@@ -240,9 +240,9 @@ def with_releases(found: Any, entry: Mapping[str, Any]) -> Any:
     return [*found, *(r for r in rows if r["issue"] not in known)]
 
 
-def _ranks(state: Mapping[str, Any]) -> dict[str, dict[int, tuple[int, int]]]:
+def front_ranks(state: Mapping[str, Any]) -> dict[str, dict[int, tuple[int, int]]]:
     """リポジトリごとの、キューの前へ寄せる Issue → 並べる順の値（小さいほど先）。"""
-    out: dict[str, dict[int, tuple[int, int]]] = {}
+    out: dict[str, dict[int, tuple[int, int]]] = {main: {} for main in state["repos"]}
     for row, provider, consumer, made, used in roles(state):
         for place, peer, peer_ref in ((made, used, consumer), (used, made, provider)):
             waited = _planned_at(peer) if place is made and not row["early"] else None
@@ -254,7 +254,7 @@ def _ranks(state: Mapping[str, Any]) -> dict[str, dict[int, tuple[int, int]]]:
                 rank = (_WANTED, waited)
             else:
                 continue
-            ranks = out.setdefault(place.main, {})
+            ranks = out[place.main]
             ranks[place.number] = min(rank, ranks[place.number]) if place.number in ranks else rank
     return out
 
@@ -283,7 +283,7 @@ def _pulled_ahead(entry: Mapping[str, Any], ranks: Mapping[int, tuple[int, int]]
 
 def arrange(state: dict[str, Any]) -> None:
     """片方が始まったか済んだ組の残りと、使う側が待つ口を作る側を、それぞれのキューの前へ寄せる。"""
-    for main, ranks in _ranks(state).items():
+    for main, ranks in front_ranks(state).items():
         entry = state["repos"][main]
         entry["queue"] = _pulled_ahead(entry, ranks)
 

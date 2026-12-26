@@ -80,7 +80,7 @@ SATELLITE_REACH='<コンテナへ届くコマンド>' SATELLITE_STATE=<作業用
 
 !`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" satellite intervene # コマンドのまま見えるときは、同じ Skill の restraints.md の intervene を読む`
 
-1. **計画への頼み**は、コンテナの中の `ndf supervisor --ask "<頼み>"` で渡す。動いている `ndf run` には届かないので、確実に効かせるなら Issue の本文に書いて流し直してもらう
+1. **計画への頼み**は、コンテナの中の `ndf supervisor --ask "<頼み>" --source person`（利用者の指示を伝えるとき。自分の判断なら `organizer`） で渡す。動いている `ndf run` には届かないので、確実に効かせるなら Issue の本文に書いて流し直してもらう
 2. **会話への文**は、フロントから送る（[references/front.md](references/front.md) の「会話へ文を送る」）。対象が利用者への質問を出している間は送らない
 !`sh "${CLAUDE_SKILL_DIR}/../restraint.sh" satellite restart # コマンドのまま見えるときは、同じ Skill の restraints.md の restart を読む`
 

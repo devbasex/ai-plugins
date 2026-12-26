@@ -1,0 +1,7 @@
+{
+  "term": "人の指示",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor が、Issue のテーマの間の順を決めるために数える、人の頼み。人の指示を伝えた要望（--ask に --source person）・並べ替え（--order）・変更要求・フロントからの文をもとにした起票と本文への追記（本文の「人の指示（<時刻>）: <もとの文>」の行と「必要な理由: 要望」の行）だけを数え、AI の起票・分割・確かめ・棚卸し・本文の書き換えは数えない。最後に入った時刻ともとの文を計画に残す（#7241）",
+  "source": "plugins/ndf/src/ndf/domains/queue/instructions.py",
+  "code": "instructed"
+}

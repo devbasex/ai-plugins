@@ -125,7 +125,7 @@ def _wanted_reruns(world: World, main: str, entry: Mapping[str, Any], told: Coll
             continue
         named = "・".join(issue_name(entry, n) if repo is None else f"{repo}#{n}" for repo, n in refs)
         name = issue_name(entry, number)
-        text = f"人が止めた {name} の理由に挙がる {named} がすべて閉じた。流し直してよければ ndf supervisor --ask「{name} を流す」を打つ（{reason}）"
+        text = f"人が止めた {name} の理由に挙がる {named} がすべて閉じた。流し直してよければ ndf supervisor --ask「{name} を流す」--source organizer を打つ（{reason}）"
         yield Told(key, RERUN_WANTED, number, text)
 
 
