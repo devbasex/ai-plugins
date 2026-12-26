@@ -52,9 +52,9 @@ def test_codex_without_namespaces_stops_before_any_launch(tmp_path: Path, monkey
 
 def test_findings_are_read_from_the_last_json_line_and_missing_is_not_empty() -> None:
     text = 'ログ {壊れた\n{"findings": [{"text": "a {b}"}]}\n'
-    assert participants.findings_of(text) == [{"text": "a {b}"}]
-    assert participants.findings_of('{"findings": []}') == []
-    assert participants.findings_of("回答が無い") is None
+    assert participants.listed_of(text, "findings") == [{"text": "a {b}"}]
+    assert participants.listed_of('{"findings": []}', "findings") == []
+    assert participants.listed_of("回答が無い", "findings") is None
 
 
 def test_finding_key_ignores_spacing_and_case() -> None:
@@ -68,24 +68,12 @@ def test_returned_is_a_b_a() -> None:
     assert oscillation.returned([a, b]) == set()
 
 
-# ---------------------------------------------------------------- #3955: 席を決める・読むだけの claude
+# ---------------------------------------------------------------- #3955: 席を決める・claude の回答の読み取り
 
 
-def test_issue_3955_read_only_claude(tmp_path: Path) -> None:
-    """受け入れ条件 7・8: 修正担当の会話を持たない最小構成で、読む Tool だけを許す。読める場所を渡すと境界を足す。
-    本文は claude なら外側の JSON の `result`（JSON でなければ出力のまま）、ほかは出力の末尾。PR 4461 の r2-3・r2-4: 1 回読んだ
+def test_issue_3955_answer_of_claude(tmp_path: Path) -> None:
+    """受け入れ条件 7・8: 本文は claude なら外側の JSON の `result`（JSON でなければ出力のまま）、ほかは出力の末尾。PR 4461 の r2-3・r2-4: 1 回読んだ
     出力から本文と拒否を取り出し、Tool ごとのパスの引数だけを claude の作業ディレクトリから解決する。"""
-    plain = participants.read_only_launch("sys", tmp_path, "読む", tmp_path / "s", 30.0)
-    assert plain.agent == participants.FIXER and plain.argv[-1] == "読む"
-    assert "--no-session-persistence" in plain.argv and "--resume" not in plain.argv and "--session-id" not in plain.argv
-    assert plain.argv[plain.argv.index("--tools") + 1] == participants.READ_TOOLS == "Read,Grep,Glob"
-    assert "--restricted" not in plain.argv
-    place = tmp_path / "in"
-    bound = participants.read_only_launch("sys", tmp_path, "読む", tmp_path / "s", 30.0, (place,))
-    assert bound.argv[-3:] == ("--permission-mode", "dontAsk", "読む")
-    assert "--restricted" in bound.argv and bound.argv[bound.argv.index("--add-dir") + 1] == str(place)
-    assert "acceptEdits" not in bound.argv
-
     out = tmp_path / "o"
     out.write_text('{"result": "本文"}', encoding="utf-8")
     assert participants.answer_text("claude", out) == "本文"

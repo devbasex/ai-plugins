@@ -311,15 +311,6 @@ class Launch:
     account: Optional[AccountedRun] = None
 
 
-def adding_env(spec: Launch, changes: Mapping[str, Optional[str]]) -> Launch:
-    """`spec` の子の環境へ `changes` を足した起動（値が None の名前は外す）。"""
-    env: dict[str, Optional[str]] = {}
-    if spec.env is not None:
-        env.update(spec.env)
-    env.update(changes)
-    return replace(spec, env=env)
-
-
 class AgentState(StrEnum):
     """監視の結果の終わり方。値は文字列のまま比べ・書き出せる。"""
 

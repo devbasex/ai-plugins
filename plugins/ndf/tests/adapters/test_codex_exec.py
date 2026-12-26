@@ -1,4 +1,4 @@
-"""`codex exec --json` の出力の読み方と、相手役の起動への値の足し方（#2944）。
+"""`codex exec --json` の出力の読み方（#2944）。
 
 出力の見本は codex-cli 0.172.0 を 2026-11-27 に打った結果で、スレッド ID だけを作り物へ置き換えた。
 """
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ndf.adapters import agents, model_choice
+from ndf.adapters import agents
 from ndf.core.converge import participants
 
 THREAD = '{"type":"thread.started","thread_id":"00000000-0000-7000-8000-000000000000"}\n{"type":"turn.started"}\n'
@@ -126,54 +126,10 @@ def test_a_child_that_never_started_has_no_seconds(tmp_path, monkeypatch):
     assert agents._start_and_watch(spec, None).seconds is None
 
 
-# --- 値を足す ----------------------------------------------------------------------------------------
-
-
-@pytest.fixture
-def no_sandbox_check(monkeypatch):
-    monkeypatch.setattr(agents, "user_namespaces", lambda: True)
-
-
-def _choice(runtime: str, model=None, effort=None) -> model_choice.Choice:
-    source = model_choice.Source.EXPERIMENT
-    return model_choice.Choice("seat", "review", runtime, "review", None, model, effort, source, source)
-
-
-def test_a_chosen_codex_seat_gets_the_values_and_the_usage_output(tmp_path, no_sandbox_check):
-    stem = tmp_path / "round1-codex"
-    plain = participants.review_launch("codex", tmp_path, "質問", stem)
-    spec = participants.with_choice(plain, _choice("codex", "gpt-6-luna", "high"))
-    answer = str(agents.codex_answer_path(spec.paths.out))
-    added = ["-c", "model_reasoning_effort=high", "-m", "gpt-6-luna", "--json", "-o", answer]
-    assert list(spec.argv) == [*plain.argv[:-1], *added, "質問"]
-    assert "--ephemeral" in spec.argv and answer.endswith(".out.answer")
-
-
-def test_a_codex_seat_of_the_unspecified_arm_only_gets_the_usage_output(tmp_path, no_sandbox_check):
-    plain = participants.review_launch("codex", tmp_path, "質問", tmp_path / "x")
-    spec = participants.with_choice(plain, _choice("codex"))
-    assert list(spec.argv[len(plain.argv) - 1 : -1]) == ["--json", "-o", str(agents.codex_answer_path(spec.paths.out))]
-
-
-def test_a_claude_seat_gets_the_model_and_effort(tmp_path):
-    plain = participants.read_only_launch("役", tmp_path, "質問", tmp_path / "x")
-    spec = participants.with_choice(plain, _choice("claude", "sonnet", "high"))
-    assert list(spec.argv) == [*plain.argv[:-1], "--model", "sonnet", "--effort", "high", "質問"]
-
-
-def test_cross_refactoring_launches_are_unchanged(tmp_path, no_sandbox_check):
-    """値を選ばない起動（cross-refactoring の相手役）は、今の引数と環境のままである。"""
-    reader = participants.ClaudeReader("役")
-    for seat in ("codex", "claude"):
-        spec = participants.reading_launch(seat, reader, tmp_path, "質問", tmp_path / "x")
-        assert participants.with_choice(spec, None) is spec
-        assert not {"--json", "-o", "--model", "--effort", "-m"} & set(spec.argv) and spec.env is None
-
-
 def test_the_answer_file_is_read_instead_of_the_stream(tmp_path):
     paths = _paths(tmp_path, OK)
     agents.codex_answer_path(paths.out).write_text('{"findings": [{"text": "指摘"}]}\n', encoding="utf-8")
-    assert participants.findings_of(participants.answer_text("codex", paths.out)) == [{"text": "指摘"}]
+    assert participants.listed_of(participants.answer_text("codex", paths.out), "findings") == [{"text": "指摘"}]
 
 
 @pytest.mark.parametrize("runtime, out", [("kiro", OK), ("agy", OK), ("kiro", "本文\n"), ("codex", "本文\n")])
@@ -186,4 +142,4 @@ def test_an_old_answer_file_is_read_only_for_a_codex_stream(tmp_path, runtime, o
 
 def test_a_stream_without_an_answer_file_has_no_findings(tmp_path):
     out = _paths(tmp_path, THREAD + _command('{"findings": []}\n', 0, "completed")).out
-    assert participants.findings_of(participants.answer_text("codex", out)) is None
+    assert participants.listed_of(participants.answer_text("codex", out), "findings") is None
