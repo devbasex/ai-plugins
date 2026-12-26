@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Protocol
 
 from ndf.contracts import limits
-from ndf.core import actors
+from ndf.core import actors, tracker
 from ndf.domains.ask import files, verify
 from ndf.domains.queue import events, verifications
 from ndf.domains.queue.scope import FILTERED
@@ -32,6 +32,7 @@ from ndf.domains.queue.shape import (
     POSTPONED,
     drop_row,
     handed_issues,
+    issue_name,
     locked_issues,
     named_in_plan,
     replace_row,
@@ -207,7 +208,7 @@ def read_row(world: Reader, main: str, number: int) -> Optional[dict[str, Any]]:
     try:
         return world.operation(main, number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 管理先のどの失敗でも、周の一覧で読んだ手順のまま渡す
-        print(f"#{number} の手順を読めない: {exc}", file=sys.stderr, flush=True)
+        print(f"{tracker.shown_ref(main, number)} の手順を読めない: {exc}", file=sys.stderr, flush=True)
         return None
 
 
@@ -224,7 +225,7 @@ def _closed_now(world: Reader, main: str, number: int) -> bool:
     try:
         return world.issue_closed(main, number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 管理先のどの失敗でも、計画は止めずに次の周で読み直す
-        print(f"#{number} が閉じているかを読めないので、まだ渡さない: {exc}", file=sys.stderr, flush=True)
+        print(f"{tracker.shown_ref(main, number)} が閉じているかを読めないので、まだ渡さない: {exc}", file=sys.stderr, flush=True)
         return True
 
 
@@ -287,7 +288,7 @@ def absorb(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
 def handed_notes(state: Mapping[str, Any]) -> list[str]:
     """渡したままの運用の Issue と次の手順の文。計画の窓口になった会話へ、`ndf supervisor` の結果の `warnings` で伝える。"""
     return [
-        f"運用の Issue #{n}（{main}）を渡している。{handed_text(entry, n)}"
+        f"運用の Issue {issue_name(entry, n)}（{main}）を渡している。{handed_text(entry, n)}"
         for main, entry in state["repos"].items()
         for n in handed_issues(entry)
     ]

@@ -406,7 +406,7 @@ def _accepted(run: _Run, held: Mapping[str, Any], same: bool, approve: bool) -> 
     `same` は、記録の対象が今の対象と同じか。"""
     if not same or held.get("approved") or not approve:
         return same and bool(held.get("approved")), None
-    refused = approval_proof.approval_refusal(run.hub.repo, None, held.get("head") or held.get("commit"))
+    refused = approval_proof.approval_refusal(run.hub.repo, None, held.get("head") or held.get("commit"), approval_proof.RELEASE_NAME)
     return refused is None, refused
 
 

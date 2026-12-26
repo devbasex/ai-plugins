@@ -17,7 +17,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
-from ndf.domains.queue.shape import HOLDS, held_here, locked_issues, repeated_issues, verifying_issues, waiting_issues
+from ndf.core import tracker
+from ndf.domains.queue.shape import HOLDS, held_here, issue_name, locked_issues, repeated_issues, verifying_issues, waiting_issues
 from ndf.domains.run.issues import CLOSED, STARTED
 
 # 待つ条件: 相手が始まる・閉じる
@@ -43,17 +44,20 @@ def hold_row(item: Mapping[str, Any], repo: Optional[str]) -> dict[str, Any]:
     return {"issue": int(item["issue"]), "repo": there, "number": int(item["number"]), "until": item["until"]}
 
 
-def _target_text(row: Mapping[str, Any]) -> str:
-    """待つ相手と条件（「o/x#3 が閉じる」）。"""
-    where = "このリポジトリの " if row["repo"] is None else row["repo"]
-    return f"{where}#{row['number']} が{UNTIL_TEXT[row['until']]}"
+def _target_text(entry: Mapping[str, Any], row: Mapping[str, Any]) -> str:
+    """待つ相手と条件（「o/x#3 が閉じる」）。計画の項目 `entry` のリポジトリの相手は、その管理先の書き方にする
+    （`owner/repo#R番号` は要望の文で読めない形なので、チケットには `owner/repo` を付けない）。"""
+    here = row["repo"] in (None, entry["name"])
+    name = issue_name(entry, row["number"]) if here else tracker.issue_ref(row["number"])
+    where = "このリポジトリの " if row["repo"] is None or tracker.is_ticket_ref(name) else row["repo"]
+    return f"{where}{name} が{UNTIL_TEXT[row['until']]}"
 
 
 def hold_texts(entry: Mapping[str, Any]) -> dict[int, str]:
     """待たせている Issue → 待つ相手と条件の 1 文。相手が複数なら並べて 1 文にする（`--status` の reason）。"""
     rows: dict[int, list[str]] = {}
     for h in holds_of(entry):
-        rows.setdefault(h["issue"], []).append(_target_text(h))
+        rows.setdefault(h["issue"], []).append(_target_text(entry, h))
     return {n: f"{'・'.join(texts)}まで、人の要望で待たせる" for n, texts in rows.items()}
 
 
@@ -67,7 +71,8 @@ def settle_holds(
     new: list[dict[str, Any]] = []
     for item in answer["hold"] if "hold" in answer else []:  # 前のバージョンの判断の回答は持たない
         if item["issue"] not in named:
-            errors.append(f"#{item['issue']} を待たせる回答は、人の要望が #{item['issue']} を挙げていないので記録しない")
+            name = issue_name(entry, item["issue"])
+            errors.append(f"{name} を待たせる回答は、人の要望が {name} を挙げていないので記録しない")
             continue
         new.append(hold_row(item, repo))
     renewed = {h["issue"] for h in new}  # この判断で待たせ直した Issue は、前の相手を今度の相手（複数可）で置き換える

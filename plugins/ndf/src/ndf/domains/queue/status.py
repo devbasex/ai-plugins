@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
-from ndf.core import places, settings
+from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
@@ -109,6 +109,7 @@ from ndf.domains.queue.shape import (
     escalated_rows,
     handed_issues,
     initial,
+    issue_name,
     locked_issues,
     new_entry,
     open_asks,
@@ -161,9 +162,9 @@ ESCALATED_WORDS = {referee.STUCK_KIND: "止まりが直らない", referee.WORKT
 ASSIGNEE_NOTE = "assignee_note"
 
 
-def stop_text(stop: Mapping[str, Any]) -> str:
-    """人の「まだ出さない」を残していることと、その解き方（#6110）。"""
-    until = f"か、#{stop['until']} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
+def stop_text(entry: Mapping[str, Any], stop: Mapping[str, Any]) -> str:
+    """計画の項目 `entry` に人の「まだ出さない」（`stop`）を残していることと、その解き方（#6110）。"""
+    until = f"か、{issue_name(entry, stop['until'])} が閉じると 1 回だけもう一度問う" if stop["until"] is not None else ""
     return (
         "人が「まだ出さない」と回答したので、バージョンを出すかをもう一度問わず、出さない。"
         f"解くには ndf supervisor --ask で出すと回答する（例「minor で出す」「本番へ出す」）{until}"
@@ -198,7 +199,7 @@ def release_outlook(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     if (run := entry[RELEASE_RUN]) is not None and (kind := _OF_RELEASE_RUN[run["state"]][0]) is not None:
         return {**out, "state": kind, "level": run["level"], "reason": out["reason"] if run["reason"] is None else run["reason"]}
     if (stop := entry[RELEASE_STOP]) is not None:
-        return {**out, "state": "stopped", "reason": stop_text(stop), "until": stop["until"]}
+        return {**out, "state": "stopped", "reason": stop_text(entry, stop), "until": stop["until"]}
     if entry["release"]:
         held = _held_reasons(entry)
         return {**out, "state": "held" if held else "starting", "level": entry["release"], **({"held": held} if held else {})}
@@ -339,9 +340,9 @@ def _with_regather(item: tuple[str, int, str], checks: list[dict[str, Any]]) -> 
     return item if text is None else (result_, number, f"{reason}。{text}")
 
 
-def _with_links(approval: Mapping[str, Any], issue: Optional[int] = None) -> dict[str, Any]:
+def _with_links(approval: Mapping[str, Any], issue: Optional[int] = None, ticket: Optional[tracker.TicketLink] = None) -> dict[str, Any]:
     """承認の材料に、人との窓口のリンクを示す口が組む承認の行のリンク（`links`）を足す（#6487）。"""
-    return {**approval, "links": window.approval_links(approval, issue)}
+    return {**approval, "links": window.approval_links(approval, issue, ticket)}
 
 
 def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -450,7 +451,9 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: fro
     for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
         held = APPROVAL_HELD if a.get(HELD) else "asking"
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
-        items.append({**asked, "approval": _with_links(a["approval"], a["issue"])})
+        # 計画で流す PR は GitHub の番号なので、Redmine のチケットへ結ばない（#7219）
+        ticket = None if a["issue"] in open_pulls.planned(entry) else tracker.ticket_link(main, a["issue"], os.environ)
+        items.append({**asked, "approval": _with_links(a["approval"], a["issue"], ticket)})
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
     for item in items:
@@ -664,7 +667,9 @@ def _pulls_skipped_said(metrics: Mapping[str, Any]) -> list[str]:
     for row in metrics["repos"]:
         found = row[open_pulls.KEY]
         if found is not None and "skipped" in found and found["skipped"]:  # 前の形の計画には `skipped` が無い
-            listed = "・".join(f"#{p['pr']}（#{p['issue']}。{open_pulls.WHYS[p['why']]}）" for p in found["skipped"])
+            listed = "・".join(
+                f"#{p['pr']}（{tracker.shown_ref(row['repo'], p['issue'])}。{open_pulls.WHYS[p['why']]}）" for p in found["skipped"]
+            )
             said.append(f"。{row['repo']} の開いている PR の上限に数えなかった PR: {listed}")
     return said
 

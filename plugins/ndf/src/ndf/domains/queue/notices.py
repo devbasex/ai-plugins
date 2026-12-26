@@ -29,6 +29,7 @@ from ndf.domains.queue.shape import (
     REPEATED,
     WAITING,
     WAITS,
+    issue_name,
     open_asks,
     release_state,
     in_flight,
@@ -63,19 +64,23 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         ("ask", "question", open_asks(entry), "（ndf supervisor --ask で回答する）"),
         ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
     ):
-        out += [(f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"#{a['issue']}: {a['question']}{how}") for a in rows]
+        out += [
+            (f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"{issue_name(entry, a['issue'])}: {a['question']}{how}")
+            for a in rows
+        ]
     out += _release_notices(main, entry)
     for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
         what = start_waits.human_work_text(w)
-        out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", f"#{w['issue']} の人の作業待ち: {what}"))
+        text = f"{issue_name(entry, w['issue'])} の人の作業待ち: {what}"
+        out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", text))
     for env, names in verify_cycle.verify_of(entry)["missing_env"].items():  # 足りない変数が変われば、もう一度知らせる
         text = f"確かめの環境 {env} の行を待たせている: {verify_plan.missing_env_reason(names)}。変数を渡せば次の確かめで流す"
         out.append((f"{main}|needs_env|{env}|{','.join(names)}", main, HUMAN_WORK, env, text))
     if (hint := ticket_target.scan_hint(main)) is not None:  # 条件が書かれるまでキーが残るので、1 回だけ知らせる（#7179）
         out.append((f"{main}|ticket-scan", main, HUMAN_WORK, tracker.FILTER_KEY, hint))
     for r in entry[REPEATED]:  # 後から Issue が加われば、もう一度知らせる（#6292）
-        numbers = " ".join(f"#{n}" for n in r["issues"])
-        text = f"同じ失敗（{r['kind']}）で {numbers} を流すのをやめた"
+        numbers = " ".join(f"#{n}" for n in r["issues"])  # 知らせのキー。管理先によらず `#番号` にする
+        text = f"同じ失敗（{r['kind']}）で {' '.join(issue_name(entry, n) for n in r['issues'])} を流すのをやめた"
         out.append((f"{main}|repeated|{r['kind']}|{numbers}", main, "failure", f"#{r['issues'][0]}", text))
     for s in entry[AB_STOPS] if AB_STOPS in entry else []:  # 前の形の計画には項目が無い
         text = f"A/B テストの群 {s['arm']} をやめ、残りを fresh に割り当てる: {s['reason']}"

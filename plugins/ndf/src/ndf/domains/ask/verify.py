@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.core import tracker
 from ndf.domains.ask.files import VERIFICATION
 
 KIND, SOURCE = VERIFICATION, "ndf-ask:verification"
@@ -44,6 +45,11 @@ def target_issue(question: Mapping[str, Any]) -> int:
     return int(question["request"]["target"]["ref"].lstrip("#"))
 
 
+def shown_issue(question: Mapping[str, Any]) -> str:
+    """検証リクエストの対象の番号を、人が読む文に書く形。回答は、出したリポジトリの管理先のこの番号を変えるので、管理先の書き方にする（#7219）。"""
+    return tracker.shown_ref(question["repo"], target_issue(question))
+
+
 def later_note(note: Optional[str]) -> str:
     """「できない」に `--later` を付けた回答の、残す理由。添えた文があれば後ろに残す。"""
     return LATER if note is None else f"{LATER}: {note}"
@@ -61,7 +67,7 @@ def together_problem(given: Mapping[str, Any], waiting: Sequence[Mapping[str, An
     for q in waiting:
         if STEPS in given and q.get("kind") == KIND and STEPS in q["request"] and q["request"]["target"]["ref"] == given["target"]["ref"]:
             return (
-                f"{given['target']['ref']} の作業のリクエスト {q['id']} が回答を待っている。人が続けて行う作業は 1 件にまとめる。"
+                f"{shown_issue(q)} の作業のリクエスト {q['id']} が回答を待っている。人が続けて行う作業は 1 件にまとめる。"
                 f"足すことがあれば `ndf ask retract {q['id']} --reason まとめ直す` で取り下げ、まとめた 1 件を出し直す"
             )
     return None
@@ -106,7 +112,7 @@ def request_text(question: Mapping[str, Any]) -> str:
     rows = "\n".join(f"| {i} | {s['open']} | {s['do']} | {s['expect']} |" for i, s in enumerate(r["steps"], 1))
     return (
         f"# 検証リクエスト: {r['title']}\n\n"
-        f"- 対象: {target['ref']}「{target['title']}」、{target['version']}\n"
+        f"- 対象: {shown_issue(question)}「{target['title']}」、{target['version']}\n"
         f"- 目的: {r['purpose']}\n- あなたにお願いする理由: {r['why_you']}\n"
         f"- かかる時間と影響: {r['cost']}\n- 準備: {r['preparation']}\n\n"
         f"## 手順\n\n| # | 開く所 | すること | こうなれば正しい |\n| --- | --- | --- | --- |\n{rows}\n\n"
