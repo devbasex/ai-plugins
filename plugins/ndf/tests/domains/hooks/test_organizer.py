@@ -66,6 +66,15 @@ def test_session_start_puts_the_catalog_with_the_declared_commands(tmp_path):
     assert "- 設計書をフロントで開く: `nd-doc open <パス>`" in text
 
 
+@pytest.mark.parametrize(("primary", "told"), [("redmine", True), ("github", False)])
+def test_session_start_tells_how_to_write_ticket_numbers_only_on_redmine(tmp_path, primary, told):
+    """管理先が Redmine の会話にだけ、チケットを `#R番号` と書く決まりが入る（#7151）。"""
+    root = _repo(tmp_path)
+    (root / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": primary}}), encoding="utf-8")
+    text = _start(root)
+    assert organizer.SESSION_HEAD in text and ("`#R番号`" in text) is told
+
+
 def test_resumed_session_does_not_put_the_catalog_again(tmp_path):
     assert organizer.SESSION_HEAD not in (_start(_repo(tmp_path), source="resume") or "")
 

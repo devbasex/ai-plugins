@@ -55,6 +55,7 @@ from typing import Any, Optional
 
 from ndf import process_start
 from ndf.adapters.git import Git, GitError
+from ndf.core import tracker
 from ndf.core.json_files import read_json, write_json
 from ndf.domains.run import check_waits, halt, lock, pulse, queue_slot, record, regenerate, test_waits
 from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Halted, Job, approved, check_version, now
@@ -212,7 +213,7 @@ def move_first(job: Job) -> Optional[str]:
     if not before:
         return "先にマージさせる Issue が無く、もう先頭にいる"
     if all(h.get(LANDING) for h in before.values()):
-        return f"先の {_issue_list(sorted(before))} はもうマージを始めたので追い越さない"
+        return f"先の {_names(job, sorted(before))} はもうマージを始めたので追い越さない"
     write_json(_first_path(job.folder, job.number), {FRONT: time.time()})
     return None
 
@@ -316,7 +317,7 @@ def _passed(job: Job, claims: Mapping[int, Mapping[str, Any]], reads: Counter[in
     reads.update(counts)
     for n in sorted(n for n, count in counts.items() if count == MUTUAL_READS):
         way = "番号の小さいこちらが先に進む" if job.number < n else "番号の小さい相手が進むのを待つ"
-        job.say(f"#{n} と互いにマージを待っている（NDF のバージョンが違うと順の読み方が違うことがある）→ {way}")
+        job.say(f"{_names(job, [n])} と互いにマージを待っている（NDF のバージョンが違うと順の読み方が違うことがある）→ {way}")
     return {n for n, count in counts.items() if count >= MUTUAL_READS and job.number < n}
 
 
@@ -399,7 +400,7 @@ def wait_turn(
             first = sorted(claims)
             back = _resolvers_to_wait(job, claims, overtaking.collides, seconds) if _none_mergeable(claims) else []
             if not back and _can_overtake(job, claims, overtaking.ready):
-                job.say(f"{_issue_list(first)} はまだマージできない → 先にマージする")
+                job.say(f"{_names(job, first)} はまだマージできない → 先にマージする")
                 turn = Turn.OVERTAKE
                 break
             check_version(job)
@@ -421,7 +422,7 @@ def _clear_of(job: Job, claims: Mapping[int, Mapping[str, Any]], apart: Apart, t
     """衝突を解いていない先の相手のうち、衝突しないので待たない相手。新しく見つけた相手を知らせ、`told` に足す。"""
     clear = apart({n: h for n, h in claims.items() if not h.get(RESOLVING)})
     if clear - told:
-        job.say(f"変えたファイルは重なるが、{_issue_list(sorted(clear - told))} とは衝突しない → 待たない")
+        job.say(f"変えたファイルは重なるが、{_names(job, sorted(clear - told))} とは衝突しない → 待たない")
         told |= clear
     return clear
 
@@ -429,10 +430,10 @@ def _clear_of(job: Job, claims: Mapping[int, Mapping[str, Any]], apart: Apart, t
 def _tell_wait(job: Job, first: list[int], back: list[int], since: str) -> None:
     """待つ相手を知らせ、記録の `waiting` に書く。衝突を解き終えるのを待つ相手 `back` がいれば、その相手を書く（#6969）。"""
     if back:
-        job.say(f"衝突を解いている {_issue_list(back)} を、先にマージするとまた衝突させる → 解き終えるのを待つ")
+        job.say(f"衝突を解いている {_names(job, back)} を、先にマージするとまた衝突させる → 解き終えるのを待つ")
         job.save(waiting={"kind": RESOLVE, "issues": back, "since": since})
         return
-    job.say(f"変えたファイルの重なる {_issue_list(first)} を先にマージさせる → 待つ")
+    job.say(f"変えたファイルの重なる {_names(job, first)} を先にマージさせる → 待つ")
     job.save(waiting={"kind": TURN, "issues": first, "since": since})
 
 
@@ -440,13 +441,18 @@ def _skip_parked(job: Job, claims: Mapping[int, Mapping[str, Any]], skipped: set
     """待つ上限を過ぎたので追い越す、承認か人のマージを待って止まっている相手。新しく追い越す相手がいれば知らせ、`skipped` に足す。"""
     parked = {n for n, hold in claims.items() if hold.get(PARKED)}
     if parked - skipped:
-        job.say(f"{seconds:g} 秒待っても、承認か人のマージを待つ {_issue_list(sorted(parked - skipped))} がマージされない → 待たずに進む")
+        job.say(f"{seconds:g} 秒待っても、承認か人のマージを待つ {_names(job, sorted(parked - skipped))} がマージされない → 待たずに進む")
         skipped |= parked
     return parked
 
 
-def _issue_list(numbers: Sequence[int]) -> str:
-    return "・".join(f"#{n}" for n in numbers)
+def _issue_list(numbers: Sequence[int], shown: Callable[[int], str]) -> str:
+    return "・".join(shown(n) for n in numbers)
+
+
+def _names(job: Job, numbers: Sequence[int]) -> str:
+    """`job` と同じリポジトリの相手 `numbers` を、人が読む文に書く形で並べる（Redmine のチケットは `#R<番号>`。#7151）。"""
+    return _issue_list(numbers, lambda n: record.shown_number(job.folder, n))
 
 
 # スロットの取り直しの待ちの文: ndf supervisor が書いた空きスロットの有無（まだ書いていなければ None）→ 文（#7000）
@@ -457,20 +463,20 @@ _SLOT_TEXT = {
 }
 
 
-def waiting_text(waiting: Mapping[str, Any], at: datetime) -> str:
-    """記録の `waiting` を、待っている相手と待った分で書く。"""
+def waiting_text(waiting: Mapping[str, Any], at: datetime, shown: Callable[[int], str] = tracker.issue_ref) -> str:
+    """記録の `waiting` を、待っている相手と待った分で書く。`shown` は相手の番号を人が読む文に書く形にする関数。"""
     spent = f"{(at - datetime.fromisoformat(waiting['since'])).total_seconds() / 60:.0f} 分"
     if waiting["kind"] == TURN:
-        return f"{_issue_list(waiting['issues'])} のマージを待っている（{spent}）"
+        return f"{_issue_list(waiting['issues'], shown)} のマージを待っている（{spent}）"
     if waiting["kind"] == RESOLVE:
-        return f"{_issue_list(waiting['issues'])} が衝突を解き終えるのを待っている（先にマージすると、また衝突させる。{spent}）"
+        return f"{_issue_list(waiting['issues'], shown)} が衝突を解き終えるのを待っている（先にマージすると、また衝突させる。{spent}）"
     if waiting["kind"] == test_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
         return f"テストのスロットの待機（{spent}）"
     if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）。空きの有無を分ける（#7000）
         return f"{_SLOT_TEXT[waiting.get(queue_slot.ROOM)]}（{spent}）"
     if waiting["kind"] == check_waits.KIND:  # マージを断った必須のチェックが終わるのを待っている（#6822）
         return f"{waiting['reason']}（{spent}）"
-    fixer = f"{_issue_list(waiting['issues'])} が直すのを" if waiting["issues"] else "直るのを"
+    fixer = f"{_issue_list(waiting['issues'], shown)} が直すのを" if waiting["issues"] else "直るのを"
     return f"{waiting['reason']} → {fixer}待っている（{spent}）"
 
 

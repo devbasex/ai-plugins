@@ -1,0 +1,42 @@
+"""`ndf run` の受け入れ条件の見直しの工程が、要求の承認が必要な Issue かを見分ける（#7075）。
+
+必要なのは、新しい機能・使い勝手の変更・オーナーの要望だけである。次の順に決め、AI が選んだ結果は記録の `KEY` に残す。
+
+1. 本文に要求の承認の行があれば必要
+2. 設計の承認の行がある Issue（同じ判断を 2 度問わない）・課題発見が起票した Issue・リファクタリングの Issue は、AI に聞かずに不要
+3. ほかは、読むだけの AI が Issue の種類（`need_approval.schema.json` の `kind`）を選ぶ。工程の定義の `approval.kinds` の種類なら必要
+
+AI が失敗したら工程の失敗として止まり、見分けないまま先へ進まない。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from ndf.domains.run import criteria_marks, discovered, refactoring, requirement_gate
+from ndf.domains.run.flow import Job, definition_file
+
+# 見分けの結果を残す記録の項目: `needed`・`kind`・`reason`
+KEY = requirement_gate.FEATURE
+# 工程の定義の、見分ける AI の指示・回答の形・時間の上限・要求の承認が必要な Issue の種類（`kinds`）
+STEP = "approval"
+_DISCOVERED = re.compile(rf"^{re.escape(discovered.HEADING.split('{')[0])}", re.MULTILINE)
+
+
+def need_approval(job: Job, step: Mapping[str, Any], issue: Mapping[str, Any]) -> bool:
+    """工程 `step` の Issue `issue`（`title`・`body`）に、要求の承認が必要か。"""
+    body = issue["body"]
+    if requirement_gate.has_condition(body):
+        return True
+    if criteria_marks.has_design(body) or _DISCOVERED.search(body) or refactoring.is_refactoring(issue["title"]):
+        return False
+    if KEY not in job.data:
+        asks = {**step, **step[STEP]}
+        answer, spent, account = job.outside.decide(job.prompt(asks), job.main, asks, definition_file(asks["schema"]))
+        job.charge(spent, account)
+        needed = answer["kind"] in asks["kinds"]
+        job.save(**{KEY: {"needed": needed, "kind": answer["kind"], "reason": answer["reason"]}})
+        job.say(f"要求の承認は{'必要' if needed else '不要'}: {answer['reason']}")
+    return bool(job.data[KEY]["needed"])

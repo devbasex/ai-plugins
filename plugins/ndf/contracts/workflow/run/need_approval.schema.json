@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/need_approval.schema.json",
+  "title": "ndf run が要求の承認が必要な Issue かを見分ける AI の回答",
+  "description": "ndf run の review_criteria の工程（features.requirement_approval が On のとき）で、AI が Issue の種類を選ぶ。承認が必要な種類は、工程の定義の approval.kinds が決める",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "reason"],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["bug", "owner_wish", "ai_improvement", "new_feature", "usability", "other"],
+      "description": "Issue の種類。bug は不具合の直し、owner_wish はオーナーの要望、ai_improvement は AI が見つけて起票した改善、new_feature は新しい機能、usability は使い勝手の変更、other はほか"
+    },
+    "reason": {"type": "string", "pattern": "\\S", "description": "選んだ理由の 1 文。本文のどの記述で決めたか"}
+  }
+}

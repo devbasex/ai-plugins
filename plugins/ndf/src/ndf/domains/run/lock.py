@@ -290,6 +290,7 @@ class Held:
     g: git.Git
     remote: str
     lock: Lock
+    name: Optional[str] = None  # 人が読む文に書く番号（`flow.Job.name`）。無ければ `#<番号>`
 
     def lapsed(self) -> bool:
         """最後に延ばしてから上限の設定 `run.lock` の秒が過ぎ、別のマシンが取り直せるようになったか。"""
@@ -316,7 +317,7 @@ class Held:
         before = self.lock
         got = renew(self.g, self.remote, replace(before, turn=turn))
         if got is None:
-            raise LockError(f"#{before.number} のロックを別のマシンが取り直した")
+            raise LockError(f"{self.name or f'#{before.number}'} のロックを別のマシンが取り直した")
         self.lock = got
         if got.turn != turn:  # 同じマシンの queue が先に延ばした。そのロックへ書き直す
             raise LockError(f"{lock_ref(before.number)} を先に延ばされた")

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/requirement_change.schema.json",
+  "title": "ndf run が承認の後に要求の意味が変わったかを見分ける AI の回答",
+  "description": "ndf run の着手のときとマージの前（features.requirement_approval が On のとき）で、承認した受け入れ条件と決めることのスナップショットと今の本文が違うときに、AI が選ぶ。same_meaning のほかは、承認を取り直す",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changed", "reason"],
+  "properties": {
+    "changed": {
+      "type": "string",
+      "enum": ["same_meaning", "changed", "unsure"],
+      "description": "same_meaning は意味が同じ、changed は意味が変わった、unsure は決められない"
+    },
+    "reason": {"type": "string", "pattern": "\\S", "description": "選んだ理由の 1 文。承認する人が読むので、どの条件が何から何に変わったかを書く"}
+  }
+}

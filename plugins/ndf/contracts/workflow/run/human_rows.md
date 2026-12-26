@@ -21,6 +21,6 @@
 
 {summary}
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}

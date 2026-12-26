@@ -11,7 +11,20 @@ from typing import Any, Optional
 import git_sandbox
 import pytest
 from ndf.adapters import git
-from ndf.domains.queue import base_span, history, pair_settle, pair_world, pairs, plan, settle, shape, start_waits, starts, status
+from ndf.domains.queue import (
+    base_span,
+    history,
+    pair_settle,
+    pair_world,
+    pairs,
+    plan,
+    settle,
+    shape,
+    start_forecast,
+    start_waits,
+    starts,
+    status,
+)
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.scope import ALL, AUTHORS, INSIDE, NEEDS_REASON
 from ndf.domains.run import need_reason, record
@@ -120,6 +133,16 @@ def test_主リポジトリの_Issue_が待つサブの_Issue_は_優先の高�
     assert _begun(state, world) == [(NDF, 11)]
     world.concurrency = 3
     assert _begun(state, world) == [(NDF, 11), (FAC, 2), (NDF, 10)]
+
+
+def test_始まる見込みの順は_組の決まりを入れた後の順になる(tmp_path: Path) -> None:
+    world = Paired({fac(1): "", fac(2): "", ndf(10): "", ndf(11): ""})
+    state = {
+        **_state(fac={"queue": [2], "blocked": [1], "unblock": [1], "facts": [_blocked(1, ndf(11))]}, ndf={"queue": [10, 11]}),
+        "concurrency": 1,
+    }
+    pair_settle.observe_pairs(world, state, tmp_path)
+    assert start_forecast.start_positions(state, False) == {(NDF, 11): 1, (FAC, 2): 2, (NDF, 10): 3}
 
 
 def test_使う側より前にある主リポジトリの_Issue_は_口を作る側より先に始まる(tmp_path: Path) -> None:

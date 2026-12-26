@@ -409,9 +409,9 @@ def branch_in_use(folder: Path, branch: str, main: Path) -> bool:
     return detach.relaunching(data) is not None or (data.get("status") == flow.RUNNING and owner_alive(data))
 
 
-def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
+def status_row(data: Mapping[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> dict[str, Any]:
     """1 つの Issue の進み具合。状態の語は `ndf run` の結果の items の `result` と同じで、落ちたプロセスの記録は `lost`。
-    最後に変わった時刻は記録の `updated_at`（記録を変えるたびに書く）。"""
+    最後に変わった時刻は記録の `updated_at`（記録を変えるたびに書く）。`shown` は、待つ理由に出す相手の番号を人が読む文に書く形にする関数。"""
     state = flow.issue_result(data)
     if state == flow.RUNNING and not owner_alive(data):
         state = LOST
@@ -429,7 +429,7 @@ def status_row(data: Mapping[str, Any]) -> dict[str, Any]:
     }
     if state == flow.RUNNING and data.get("waiting"):  # マージの前で先の PR などを待っている（#6271）
         out["waiting"] = data["waiting"]
-        out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc))
+        out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc), shown)
     if state == flow.WAITING:
         out["approval"] = data["approval"]
     if state == flow.STOPPED:  # 閉じた後に片付けが残るかを見分ける（#6671）
@@ -493,7 +493,7 @@ def progress_rows(
     待たせているプロセスが動いている待機の記録（`queued`）のある Issue は、前の回の記録があっても待機の行にする（#6343）。"""
     rows = {}
     for data in issue_records(folder, numbers):
-        got = rows[data["issue"]] = status_row(data)
+        got = rows[data["issue"]] = status_row(data, lambda n: record.shown_number(folder, n))
         if got["result"] == flow.RUNNING and "waiting" not in got and (held := _slot_wait(folder, data["issue"])) is not None:
             got["waiting"], got["reason"] = held, order.waiting_text(held, datetime.now(timezone.utc))
         if got["result"] == flow.RUNNING:  # スロットの状態と、マージの工程の中で何をしているか（#6766）

@@ -26,7 +26,7 @@ def check(ctx, svc) -> Optional[Verdict]:
     if not ctx.tool:  # SessionStart（Tool を持たない事象。PostToolUse は Tool を持つ）
         if ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
             return None
-        return advise(organizer.session_text(organizer.catalog_rows(cwd, os.environ)))
+        return advise(organizer.session_text(organizer.catalog_rows(cwd, os.environ), organizer.ticket_rule(cwd, os.environ)))
     if ctx.tool != "Bash" or not _SUPERVISOR.search(ctx.command):
         return None
     response = ctx.payload.get("tool_response")

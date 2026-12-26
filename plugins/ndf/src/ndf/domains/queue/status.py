@@ -1,6 +1,7 @@
 """`ndf supervisor --status` の結果: 計画の記録と中断の求めから、項目と数を組む。何も進めず、外の口（GitHub・AI）も読まない。
 
 まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）には、待っている理由を種類の値で `waits` に並べる。
+待機中の Issue には、計画の全体（リポジトリをまたぐ）で何番目に始まる見込みか（`start_forecast`）も `start_position` に出す（#7228）。
 本文の `## 着手の条件` が揃うのを待つ Issue は、人の作業が残れば人の作業待ち（`human_work`。reason は人がすることと済んだことの書き方）、
 ほかは条件待ち（`waiting_on`。reason は揃っていない条件）として出す（#6154）。
 人の作業待ちの項目は、人の作業を 1 件ずつ分けた形（文・手順・行える場所・元の Issue）を `human_rows` に持つ（#7064）。
@@ -59,6 +60,7 @@ from ndf.domains.queue import (
     release_run,
     run_progress,
     scope,
+    start_forecast,
     start_waits,
     starts,
     stocktake,
@@ -713,6 +715,10 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
     pause, usage = paused(folder), state.get("usage")
     items = _all_items(entries, _common_waits(state, entries, pause is not None), runner)
+    forecast = start_forecast.start_positions({**state, "repos": entries}, pause is not None)
+    for item in items:
+        if "waits" in item:  # まだ流していない Issue。始まらない Issue は None で、理由は `waits` が持つ（#7228）
+            item[start_forecast.KEY] = forecast.get((item["repo"], int(item["name"][1:])))
     items += pairs.half_items({**state, "repos": entries})  # 片方だけ済んだ組と日数（#7229）
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
     phase = "running" if pause is None else "pausing" if stopping else "paused"

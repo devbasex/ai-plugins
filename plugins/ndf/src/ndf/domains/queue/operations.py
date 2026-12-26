@@ -51,6 +51,8 @@ LATER, DONE, STEP_DONE = "later", "done", "step_done"
 LATER_AFTER = "queue.operation-later"
 # ロックを取れなかった Issue を渡し直すまでの秒の方針
 RETRY_AFTER = "queue.operation-retry"
+# 渡せた Issue の `take_operation` の形（今の手順の行は読んでいない）
+TAKEN: Mapping[str, Any] = {"row": None, "retry_at": None}
 # 手順を行う人 → 結果の JSON の語
 WHO = {operation.AI: "ai", operation.HUMAN: actors.HUMAN}
 
@@ -213,7 +215,7 @@ def take_operation(world: Reader, main: str, number: int) -> dict[str, Any]:
     """渡す直前に Issue のロックを取り、今の手順を読む。`row` は読んだ行（読めなければ None）、`retry_at` は渡せないときに選び直してよい時刻
     （渡してよければ None）。ロックを取る前に別のマシンが済ませて閉じた Issue も渡さない（取ったロックは次の周が外す）。"""
     if world.lock_operation(main, number) and not _closed_now(world, main, number):
-        return {"row": read_row(world, main, number), "retry_at": None}
+        return {**TAKEN, "row": read_row(world, main, number)}
     return {"row": None, "retry_at": _time_in(limits.seconds(RETRY_AFTER))}
 
 

@@ -36,6 +36,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import process_group, process_start
 from ndf.core.json_files import write_json
 from ndf.domains.run import halt, lock, scratch, strays
+from ndf.domains.run.record import shown_number
 from ndf.domains.worktree import docker_shim
 
 FOLDER = "children"
@@ -173,7 +174,10 @@ def stop_recorded(folder: Path, number: int) -> list[int]:
             continue
         here = record["host"] == socket.gethostname()
         if not here and record.get("machine") != lock.machine():
-            raise Refused(f"#{number} の前の回の子（pid {record['pid']}）が別のホスト {record['host']} に残っている", record["host"])
+            raise Refused(
+                f"{shown_number(folder, number)} の前の回の子（pid {record['pid']}）が別のホスト {record['host']} に残っている",
+                record["host"],
+            )
         if here and _recorded_group_alive(record):
             process_group.stop_detached_group(record["pid"])
             stopped.append(record["pid"])
