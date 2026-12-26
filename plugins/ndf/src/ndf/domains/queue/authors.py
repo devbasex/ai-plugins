@@ -21,8 +21,9 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import publish
 from ndf.adapters.github import Authored, GitHub
-from ndf.domains.queue.scope import ALL, ME, is_issue, scope_covers
+from ndf.domains.queue.scope import ALL, ME, is_issue
 from ndf.domains.run import need_reason
+from ndf.domains.run.trackers import scope_covers
 
 # 設定の `queue.authors` の値（だれが作成した Issue を流してよいか）。AUTO は公開リポジトリなら WRITE、ほかは `scope.ALL`
 AUTO, WRITE = "auto", "write"

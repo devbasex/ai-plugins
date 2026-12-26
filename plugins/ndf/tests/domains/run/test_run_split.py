@@ -33,6 +33,9 @@ class Tracker:
     def ref(self, number: int) -> str:
         return f"#{number}"
 
+    def body(self, number: int) -> str:
+        return ""  # 元の Issue の必要な理由の写しは test_run_split_scope で確かめる
+
     def file(self, title: str, text: str, after: str, reusable: Any = None, labels: Sequence[str] = ()) -> str:
         fall = self.falls.pop(0) if self.falls else None
         if fall is not None:

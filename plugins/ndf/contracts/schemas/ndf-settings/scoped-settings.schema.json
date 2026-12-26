@@ -445,7 +445,7 @@
         "scope": {
           "type": "string",
           "pattern": "^(milestone|label):.*\\S",
-          "description": "流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue",
+          "description": "流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる（queue.sub_repository によらない）",
           "x-ndf": {
             "scopes": [
               "local"

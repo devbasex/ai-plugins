@@ -342,7 +342,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.history_days`（日） | `90` | 所有PC | 上書き | すぐ | 計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す |
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
-| `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue |
+| `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる（queue.sub_repository によらない） |
 | `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
 | `queue.sub_repository` | `false` | 個人設定 | 上書き | すぐ | このリポジトリをサブリポジトリとして扱うか。真なら ndf supervisor は課題発見・負債の測定・負債からのリファクタリングの起票・健全さの見張りを自動で始めず、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。流すのは、本文に「必要な理由: 要望」か「必要な理由: owner/repo#番号」（メインの Issue）の行がある Issue と、人が名指しした Issue だけで、自分の起票は、流した Issue から分かれたものとその確かめだけを範囲へ入れる |
 | `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回（features.sub_patrols が On のときだけ使う）。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。書いていないサブリポジトリは、棚卸しと文書の巡回だけを今と同じく行う。{} だけを書いたリポジトリも、ほかのメインのサブリポジトリとしては扱わない |

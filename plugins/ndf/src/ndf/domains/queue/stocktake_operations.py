@@ -11,9 +11,9 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.domains.backlog import actions
 from ndf.domains.queue import authors
-from ndf.domains.queue.scope import is_issue, parse_scope, scope_covers
+from ndf.domains.queue.scope import is_issue, parse_scope
 from ndf.domains.run import operation
-from ndf.domains.run.trackers import Tracker
+from ndf.domains.run.trackers import Tracker, scope_covers
 
 
 class Labeled(NamedTuple):

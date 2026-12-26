@@ -13,10 +13,10 @@ from typing import Any, Optional
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
-from ndf.domains.queue.scope import INSIDE, is_issue, milestone_title, narrowed
+from ndf.domains.queue.scope import INSIDE, is_issue, narrowed
 from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues
 from ndf.domains.run import destination, flow, leftover, start_conditions
-from ndf.domains.run.trackers import Tracker
+from ndf.domains.run.trackers import Tracker, milestone_title
 
 # 判断の AI の回答の形
 SCHEMA = "workflow/queue/judge.schema.json"
