@@ -108,21 +108,33 @@ def written_rows(rows: Sequence[Mapping[str, Any]], busy: Collection[int]) -> li
     return [r for r in rows if not (r["number"] in busy or r.get("running")) or read_conditions(r["body"])]
 
 
+def _human_reported(found: Sequence[Mapping[str, Any]], progress: Optional[str], first: Optional[str]) -> bool:
+    """条件を初めて読んだときの `## 進行`（`first`）の後に、人が結果を書いたか。人の作業の行が 2 つ以上なら、結果がどの行のものか分からないので偽（#7065）。"""
+    said = issue_body.human_progress(progress)
+    return sum(c["kind"] == HUMAN for c in found) == 1 and bool(said) and said != issue_body.human_progress(first)
+
+
+def _put_met(condition: dict[str, Any], reported: bool, prev: Optional[Mapping[str, Any]]) -> None:
+    """条件が済んだかを書く。NDF が測る条件は、済みのチェックが無ければ、前に読んだ同じ条件 `prev` の評価を引き継ぐ。"""
+    kind, checked = condition["kind"], condition["checked"]
+    if kind == HUMAN:
+        condition["met"] = checked or reported
+        return
+    # 対になる Issue の組で待たないことにした `after:` は、チェックを付けて済んだとする（#7229）
+    condition["met"] = kind in (DECIDE, CHECK, AFTER) and checked
+    if kind not in (DECIDE, CHECK) and not condition["met"] and prev is not None:
+        condition.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
+
+
 def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """本文から条件待ちの行を作る。`progress` は条件を初めて読んだときの `## 進行`（人の作業が済んだかを比べる元）。"""
     progress = leftover.progress_of(row["body"])
     first = progress if old is None else old["progress"]
-    said = issue_body.human_progress(progress)
     kept = {} if old is None else {(c["kind"], c["text"]): c for c in old["awaiting"]}
     found = read_conditions(row["body"]) or [{"kind": HUMAN, "text": NO_CONDITIONS, "checked": False}]
-    alone = sum(c["kind"] == HUMAN for c in found) == 1  # 2 つ以上なら、`## 進行` の結果がどの行のものか分からない（#7065）
-    reported = alone and bool(said) and said != issue_body.human_progress(first)  # 人が結果を書いた
+    reported = _human_reported(found, progress, first)
     for c in found:
-        # 対になる Issue の組で待たないことにした `after:` は、チェックを付けて済んだとする（#7229）
-        c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK, AFTER) and c["checked"])
-        prev = kept.get((c["kind"], c["text"]))
-        if c["kind"] not in (HUMAN, DECIDE, CHECK) and not c["met"] and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
-            c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
+        _put_met(c, reported, kept.get((c["kind"], c["text"])))
     confirms = row["body"] is not None and release_checks.MARK in row["body"]
     return {
         "issue": row["number"],
