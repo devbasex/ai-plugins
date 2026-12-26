@@ -92,11 +92,16 @@ def _near(pairs: Iterable[tuple[int, int]]) -> dict[int, set[int]]:
     return near
 
 
+def _groups_near(groups: _Groups, near: Mapping[int, set[int]]) -> dict[int, list[set[Node]]]:
+    """まだ組に入っていない Issue → つながる相手の入る組（同じ組も相手の数だけ並ぶ）。"""
+    return {n: [g for m in sorted(near[n]) if (g := groups.of(m)) is not None] for n in near if groups.of(n) is None}
+
+
 def _fill_groups(groups: _Groups, near: Mapping[int, set[int]], unsure: bool) -> None:
     """つながり `near` で、まだ組に入っていない Issue を組へ入れる。つながる組が 1 つのときだけ入れ、組どうしはつながない。
     残りは残りどうしで組にする。`unsure` が偽なら、2 つ以上の組につながる Issue は残りからも外す（決まらない）。"""
     while True:
-        found = {n: [g for m in sorted(near[n]) if (g := groups.of(m)) is not None] for n in near if groups.of(n) is None}
+        found = _groups_near(groups, near)
         single = {n: next(iter(gs[0])) for n, gs in found.items() if gs and all(g is gs[0] for g in gs)}
         if not single:
             break
@@ -120,21 +125,30 @@ def _name_groups(rows: Sequence[Mapping[str, Any]]) -> _Groups:
     return groups
 
 
+def _origin_pairs(rows: Sequence[Mapping[str, Any]]) -> list[tuple[int, int]]:
+    """Issue と、その分けた元か親の組。自分も親である Issue は、親とは組にしない。"""
+    parents = {row["parent"] for row in rows}
+    pairs = [(row["number"], origin) for row in rows for origin in row["split_from"]]
+    return pairs + [(row["number"], row["parent"]) for row in rows if row["parent"] and row["number"] not in parents]
+
+
+def _wait_pairs(rows: Sequence[Mapping[str, Any]], links: Sequence[Mapping[str, Any]]) -> list[tuple[int, int]]:
+    """待つ Issue と相手の組のうち、両方が `rows` にあるもの。"""
+    known = {row["number"] for row in rows}
+    waits = [(row["number"], other) for row in rows for other in row["waits"]]
+    waits += [(link["issue"], link["with"]) for link in links if link["by"] == BLOCKER]
+    return [pair for pair in waits if known.issuperset(pair)]
+
+
 def _theme_groups(rows: Sequence[Mapping[str, Any]], links: Sequence[Mapping[str, Any]]) -> list[set[Node]]:
     """Issue の行 `rows` と計画に残したつながり `links` から決めた組。"""
     groups = _name_groups(rows)
-    parents = {row["parent"] for row in rows}
-    pairs = [(row["number"], origin) for row in rows for origin in row["split_from"]]
-    pairs += [(row["number"], row["parent"]) for row in rows if row["parent"] and row["number"] not in parents]
-    _fill_groups(groups, _near(pairs), unsure=True)
+    _fill_groups(groups, _near(_origin_pairs(rows)), unsure=True)
     sure = {node for group in groups.all() for node in group}
     for link in links:
         if link["by"] == JUDGE and link["with"] is not None and link["issue"] not in sure:
             groups.join(link["issue"], link["with"])
-    known = {row["number"] for row in rows}
-    waits = [(row["number"], other) for row in rows for other in row["waits"]]
-    waits += [(link["issue"], link["with"]) for link in links if link["by"] == BLOCKER]
-    _fill_groups(groups, _near(pair for pair in waits if known.issuperset(pair)), unsure=False)
+    _fill_groups(groups, _near(_wait_pairs(rows, links)), unsure=False)
     return groups.all()
 
 
@@ -170,6 +184,12 @@ def _with_blockers(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [*entry[THEME_LINKS], *(link for link in seen if link not in entry[THEME_LINKS])]
 
 
+def _live_groups(by_number: Mapping[int, Mapping[str, Any]], links: Sequence[Mapping[str, Any]]) -> list[list[int]]:
+    """開いている Issue の残る組。組は番号の順の Issue。"""
+    groups = [sorted(n for n in group if n in by_number) for group in _theme_groups([*by_number.values()], links)]
+    return sorted(group for group in groups if any(not by_number[n]["closed_at"] for n in group))
+
+
 def put_themes(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> None:
     """Issue の行（`theme_row`。閉じたものも含む）から、残りのあるテーマを作り直して計画へ書く。キューの順は変えない。"""
     checks = verify_filed(entry)  # 確かめの Issue は、いくつものテーマの行を集めるので組に入れない
@@ -177,10 +197,9 @@ def put_themes(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> None
     for key in (THEMES, THEME_LINKS):
         entry.setdefault(key, [])  # 前の形の計画の途中の周には項目が無い
     links = _with_blockers(entry)
-    groups = [sorted(n for n in group if n in by_number) for group in _theme_groups([*by_number.values()], links)]
-    live = [group for group in groups if any(not by_number[n]["closed_at"] for n in group)]
+    live = _live_groups(by_number, links)
     before = {theme["issue"]: theme for theme in entry[THEMES]}
-    entry[THEMES] = [_theme([by_number[n] for n in group], before) for group in sorted(live)]
+    entry[THEMES] = [_theme([by_number[n] for n in group], before) for group in live]
     kept = {n for group in live for n in group} | {n for n, row in by_number.items() if not row["closed_at"]}
     entry[THEME_LINKS] = [link for link in links if link["issue"] in kept]
 
