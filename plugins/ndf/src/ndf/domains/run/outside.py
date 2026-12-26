@@ -23,6 +23,7 @@ from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.run import (
+    ai_samples,
     assignees as assignees_mod,
     check_waits,
     children,
@@ -46,7 +47,7 @@ from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 from ndf.testing import limits as test_limits
 from ndf.testing import slots, wait_marks
 
-ANSWER_SCHEMA = "workflow/run/answer.schema.json"
+ANSWER_SCHEMA = ai_samples.WRITING
 # 失敗の記録として AI へ渡す出力の末尾の文字数（失敗 1 件ごと）
 TAIL = 12000
 # 値の無いことを表す語だけの文字列。`{{null}}`・`<none>` のように、記号と空白で囲んだものを含む

@@ -69,6 +69,7 @@ from ndf.domains.queue import (
     planned_pulls,
     priority,
     queue_order,
+    referee,
     release_answer,
     stocktake,
     stocktake_pulls,
@@ -485,7 +486,7 @@ def _arrange_queues(state: Mapping[str, Any]) -> None:
     """どのリポジトリのキューも、Issue のテーマごとに続けて並べる（`theme_order`。#7241）。"""
     ranks, now = pairs.front_ranks(state), datetime.now(timezone.utc)
     for main, entry in state["repos"].items():
-        theme_order.arrange_themes(entry, now, ranks[main])
+        theme_order.arrange_themes(entry, now, ranks[main], watch_health.behind_issues(entry))
 
 
 def _wishes_ready(wishes: Sequence[Mapping[str, Any]], at: datetime) -> bool:
@@ -615,7 +616,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
         used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
         history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, error=error, usage=used.fields()))
         return {"error": error, **Spend().fields()}
-    history.write(_ctx["folder"], main, row._replace(seconds=time.monotonic() - clock, usage=spent.fields()))
+    kind = history.REFEREE if referee.settles(answer) else history.JUDGE
+    history.write(_ctx["folder"], main, row._replace(kind=kind, seconds=time.monotonic() - clock, usage=spent.fields()))
     out = {"answer": answer, **spent.fields(), "began": began, judge_diff.SHOWN: told.shown, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）

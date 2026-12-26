@@ -13,6 +13,9 @@
 3. 組の中は今のキューの順を保つ。口を作る側・先に必要な Issue の順は、判断の AI と組の決まりが決めている
 4. 残りが少ないテーマと長く進んでいないテーマの次の 1 件を、キューの前の方に混ぜる。割合と件数は設定で決める（`MIX_KEYS`）
 
+費用を減らす Issue（`watch_health.behind_issues`。#7275）は、この並べ方に入れず、キューのいちばん後ろに置く。急ぎか、人が並べたか名指ししたものは、
+ほかの Issue と同じに並べる。
+
 混ぜた Issue は始まるまで計画の `mixed` に位置を残し、位置を後ろへ戻さない。サイクルごとに並べ直すので、残さないと先頭の手前で足踏みし続けるためである。
 混ぜるテーマは、最後に進んだ日の古いものから選ぶ。進むと新しくなるので、次はほかのテーマに番が回る。
 """
@@ -147,8 +150,8 @@ def _still_mixed(entry: Mapping[str, Any], loose: Collection[int]) -> list[dict[
     return [{**r, "spot": min(r["spot"], queue.index(r["issue"]))} for r in rows]
 
 
-def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
-    """リポジトリのキューを並べ直す。Issue は足しも外しもしない。"""
+def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: Collection[int] = ()) -> None:
+    """リポジトリのキューを並べ直す。Issue は足しも外しもしない。`behind` は、本筋の開発の Issue より後に置く Issue。"""
     for key, empty in (
         (THEMES, []),
         (INSTRUCTED, []),
@@ -160,6 +163,9 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
     ):
         entry.setdefault(key, empty)  # 前の形の計画の途中の周には項目が無い
     ordered = set(entry[ORDER]) if ORDER in entry else set()
+    told = {*ordered, *urgent_issues(entry), *named_in_plan(entry), *(row["issue"] for row in (*entry[INSTRUCTED], *entry[ASKED_FIRST]))}
+    last = [n for n in entry["queue"] if n in behind and n not in told]
+    entry["queue"] = [n for n in entry["queue"] if n not in last]
     urgent = [n for n in entry["queue"] if n in urgent_issues(entry) and n not in ordered]
     entry["queue"] = [*urgent, *(n for n in entry["queue"] if n not in urgent)]
     fix = fix_of(entry)
@@ -183,4 +189,4 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
         numbers = {r["issue"] for r in added}
         entry[MIXED] = [*(r for r in entry[MIXED] if r["issue"] not in numbers), *added]
         queue = _placed_queue(queue, spots(queue), [n for n in order if n not in numbers], entry[MIXED])
-    entry["queue"] = [*lead, *queue]
+    entry["queue"] = [*lead, *queue, *last]

@@ -152,6 +152,8 @@ def _row(value: float, over: Optional[bool] = None, **more: Any) -> dict[str, An
     """測りの結果の 1 行。既定のしきい値は 200 MB。"""
     base = {
         "id": ITEM,
+        "item": ITEM,
+        "label": None,
         "bounds": [50, 200],
         "evidence": ["マシン m の clone `r`"],
         "parts": {},
@@ -181,7 +183,11 @@ class Watching(Fake):
         self.measured += 1
 
     def health_result(self, main: str) -> dict[str, Any]:
-        return {"rows": [] if self.error else [self.row], "unknown": [], "max_open": self.most, "error": self.error}
+        rows, measured = ([], []) if self.error else ([self.row], [self.row["item"]])
+        return {"rows": rows, "unknown": [], "max_open": self.most, "error": self.error, health.LOOKED: measured, health.TABLES: {}}
+
+    def health_intervals(self, main: str) -> dict[str, float]:
+        return {self.row["item"]: health.health_interval()}
 
     def titled_all(self, main: str, head: str) -> dict[int, str]:
         return {n: t for n, t in self.opened.items() if t.startswith(head) and n not in self.closed}
@@ -201,7 +207,7 @@ def _observe(world: Watching, entry: dict[str, Any], value: Optional[float] = No
     if value is not None:
         world.row = _row(value)
     if entry[health.KEY] is not None:
-        entry[health.KEY]["at"] = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        entry[health.KEY][health.LOOKED] = {world.row["item"]: (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()}
     assert watch_health.observe_health(world, MAIN, entry) == []  # type: ignore[arg-type]
     return watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
 

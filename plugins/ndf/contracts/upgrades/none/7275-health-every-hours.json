@@ -1,0 +1,7 @@
+{
+  "since": "12.18.0",
+  "reason": "健全さの見張りに、AI を使った先ごとのトークンの消費（token-use）と、見るものごとの測る間隔（every_hours）を足した。書かなければ見るものの定義の既定を使い、1 日 1 回測るので、変えたいときだけ書けばよい",
+  "keys": {
+    "project.workflow.health": "ffd5e7dcc8e7"
+  }
+}

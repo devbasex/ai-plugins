@@ -1,4 +1,4 @@
-"""`ndf supervisor` の健全さの見張り（#7198）: 決まった間隔で測り、しきい値を超えて自分で直せないものを Issue にする。AI は呼ばない。
+"""`ndf supervisor` の健全さの見張り（#7198）: 決まった間隔で測り、しきい値を超えて自分で直せないものを Issue にする。
 
 測りは子プロセス（`ndf supervisor --health`。`health`）が行うので、`git gc` のように長くかかっても計画の周は止まらない。スロットは使わない。
 終わった測りの値は、計画のリポジトリの項目 `health` に見るものごとに並べて残し（`log`）、次のように扱う。
@@ -12,22 +12,29 @@
 | 比べる値がまだ無い（値が None） | 理由と内訳だけを残し、起票も測り直しもしない |
 | 閉じても良くならなかった | 値がさらに悪くなるまで起票し直さない（人が行わないと決めて閉じた Issue を、繰り返し起票しない） |
 
+測るのに AI は呼ばない。定義の `advice` が真の見るもの（`token-use`。#7275）だけは、起票すると決めた後に、減らし方を AI に 1 回聞く子プロセス
+（`health_advice`）を起動し、終わった次の周で回答を載せて起票する。1 回の測りで聞くのは、値のいちばん大きい 1 件だけである。聞けなければ起票せず、
+次の間隔の測りで聞き直す。
+
+定義の `cost` が真の見るものは、起票とコメントの文から額・アカウント・資源の識別子を伏せ（`cost_text`）、起票した Issue を本筋の開発の Issue より
+後の順に並べる（`behind_issues`）。
+
 Issue の題には値を入れず、開いている同じ問題の Issue を題で見分ける。見るものを増やす手順は `health` にある。
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
-from datetime import timedelta
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import tracker
-from ndf.domains.queue import health, periodic_file
-from ndf.domains.queue.health import KEY, POLICY, Item
+from ndf.domains.queue import cost_text, elapsed, health, history, periodic_file
+from ndf.domains.queue.health import KEY, LOOKED, POLICY, TABLES, Item
 from ndf.domains.run import operation, record
 
 if TYPE_CHECKING:
@@ -40,8 +47,10 @@ BODY = "workflow/queue/health_issue.md"
 KEPT = 40
 # 目標を設定していない見るものの状態
 NO_TARGET = "目標の設定が無い"
-# 計画のリポジトリの項目の初めの形: 流している測りの起動の時刻・最後に測った時刻・結果の文・測りの失敗の理由・見るものごとの記録
-EMPTY: Mapping[str, Any] = {"run": None, "at": None, "said": None, "error": None, "items": {}}
+# 計画のリポジトリの項目の初めの形: 流している測り（減らし方を AI に聞いていれば、聞いている行 `ask`）の起動の時刻・最後に測った時刻・結果の文・
+# 測りの失敗の理由・行ごとの記録・見るものごとの最後に測った時刻・見るものごとの `--status` に出す表
+EMPTY: Mapping[str, Any] = {"run": None, "at": None, "said": None, "error": None, "items": {}, LOOKED: {}, TABLES: {}}
+ASK = "ask"
 # 見るもの 1 つの記録: 測った値の並び・起票した Issue と、そのときの値・閉じたのを見つけた時刻・閉じても良くならなかったときの値
 FRESH: Mapping[str, Any] = {"log": [], "issue": None, "before": None, "closed": None, "unhelped": None}
 
@@ -70,10 +79,15 @@ def _evidence(item: Item, row: Mapping[str, Any]) -> str:
     return "\n".join(f"- {line}" for line in [*row["evidence"], *tried])
 
 
-def _health_issue(item: Item, row: Mapping[str, Any], last: Optional[float]) -> tuple[str, str]:
-    """起票する Issue の題と本文。"""
+def _issue_title(item: Item, row: Mapping[str, Any]) -> str:
+    """起票する Issue の題。分けて測る見るものは、行の名前を添えて見分ける。"""
+    return f"{TITLE_HEAD}{item.title}" + ("" if row["label"] is None else f"（{row['label']}）")
+
+
+def _health_issue(item: Item, row: Mapping[str, Any], last: Optional[float], advice: Sequence[str]) -> str:
+    """起票する Issue の本文。`advice` は AI が回答した減らし方の行。"""
     now, before, target, threshold = (_with_unit(value, item.unit) for value in (row["value"], last, *row["bounds"]))
-    body = contracts.load_text(BODY).format(
+    return contracts.load_text(BODY).format(
         id=item.id,
         what=item.what,
         now=now,
@@ -81,9 +95,8 @@ def _health_issue(item: Item, row: Mapping[str, Any], last: Optional[float]) -> 
         target=target,
         threshold=threshold,
         evidence=_evidence(item, row),
-        guide="\n".join(item.guide),
+        guide="\n".join([*advice, *item.guide]),
     )
-    return f"{TITLE_HEAD}{item.title}", body
 
 
 def _after_fix(item: Item, row: Mapping[str, Any], before: float) -> tuple[bool, str]:
@@ -102,12 +115,15 @@ def _after_fix(item: Item, row: Mapping[str, Any], before: float) -> tuple[bool,
 
 
 class _Settling:
-    """1 回の測りの結果を、見るものごとに Issue へ反映する。`opened` は見張りが起票した開いている Issue の番号 → 題。"""
+    """1 回の測りの結果を、見るものごとに Issue へ反映する。`opened` は見張りが起票した開いている Issue の番号 → 題、
+    `asks` は、起票の前に減らし方を AI に聞く行。`advice` は AI が回答した行（聞く前は None）。"""
 
-    def __init__(self, world: World, main: str, most: int) -> None:
+    def __init__(self, world: World, main: str, most: int, advice: Optional[Sequence[str]] = None) -> None:
         self.world, self.main, self.most = world, main, most
         self.name = partial(tracker.shown_ref, main)  # Issue の番号を、人が読む文に書く形
         self.opened: dict[int, str] = world.titled_all(main, TITLE_HEAD)
+        self.asks: list[dict[str, Any]] = []
+        self.advice = advice
 
     def settle(
         self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[Mapping[str, Any]]
@@ -124,7 +140,7 @@ class _Settling:
             said.append(self._remeasured(item, row, kept))
             if kept["closed"] is not None:
                 return "。".join(said), None
-        number = kept["issue"] or next((n for n, title in self.opened.items() if title == f"{TITLE_HEAD}{item.title}"), None)
+        number = kept["issue"] or next((n for n, title in self.opened.items() if title == _issue_title(item, row)), None)
         if number is not None:
             said.append(self._add_numbers(item, row, kept, last, number))
             return "。".join(said), None
@@ -134,6 +150,9 @@ class _Settling:
         why = self._reason_not_filed(row, kept)
         if why is not None:
             return "。".join([*said, why]), None
+        if item.advice and self.advice is None:
+            self.asks.append({"row": row, "last": last, "most": self.most})
+            return "。".join([*said, "減らし方を AI に聞いてから起票する"]), None
         number = self._file(item, row, kept, value)
         return "。".join([*said, f"Issue {self.name(number)} を作った"]), number
 
@@ -144,10 +163,10 @@ class _Settling:
         if kept["closed"] is None:
             kept["closed"] = record.now()
             return f"Issue {self.name(number)} が閉じたので、{f'{item.settle_days:g} 日後' if item.settle_days else '次の間隔'}に測り直す"
-        if periodic_file.looked_lately({"at": kept["closed"]}, timedelta(days=item.settle_days).total_seconds()):
+        if elapsed.looked_lately({"at": kept["closed"]}, timedelta(days=item.settle_days).total_seconds()):
             return f"Issue {self.name(number)} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
         better, said = _after_fix(item, row, kept["before"])
-        self.world.comment(self.main, number, f"{said}\n\n{_evidence(item, row)}")
+        self._comment(item, number, f"{said}\n\n{_evidence(item, row)}")
         kept.update(issue=None, before=None, closed=None, unhelped=None if better else row["value"])
         return f"{self.name(number)} の{said}"
 
@@ -158,8 +177,8 @@ class _Settling:
         kept["closed"] = None  # 開き直した Issue は、もう一度閉じてから測り直す
         if row["over"] or (last is not None and last["over"]):
             state = "しきい値を超えている" if row["over"] else NO_TARGET if row["bounds"][0] is None else "しきい値の中に戻った"
-            self.world.comment(
-                self.main,
+            self._comment(
+                item,
                 number,
                 f"健全さの見張りの値: {_number_line(item, row, last and last['value'])}。{state}\n\n{_evidence(item, row)}",
             )
@@ -175,16 +194,23 @@ class _Settling:
         return None
 
     def _file(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[float]) -> int:
-        title, body = _health_issue(item, row, last)
+        title, body = _issue_title(item, row), self._shown(item, _health_issue(item, row, last, () if self.advice is None else self.advice))
         labels = [operation.LABEL] if item.operation and operation.HANDS_OVER else []
         number = self.world.file_new(self.main, title, body, labels)
         self.opened[number] = title
         kept.update(issue=number, before=row["value"], unhelped=None)
         return number
 
+    def _comment(self, item: Item, number: int, text: str) -> None:
+        self.world.comment(self.main, number, self._shown(item, text))
 
-def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: dict[str, Any]) -> tuple[list[str], list[int]]:
-    """測りの結果の行を順に反映し、結果の文と、起票した Issue の番号を返す。`kept_items` は見るものごとの記録で、書き換える。"""
+    def _shown(self, item: Item, text: str) -> str:
+        """Issue に書く文。費用を減らす見るものなら、額・アカウント・資源の識別子を伏せる。"""
+        return cost_text.without_identifiers(text, self.world.private_names()) if item.cost else text
+
+
+def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: dict[str, Any]) -> tuple[list[str], list[int], list[Any]]:
+    """測りの結果の行を順に反映し、結果の文と、起票した Issue の番号と、減らし方を AI に聞く行を返す。`kept_items` は行ごとの記録で、書き換える。"""
     settling, items = _Settling(world, main, got["max_open"]), health.health_items()
     said, filed = [f"設定の workflow.health.items に知らない見るものがある: {name}" for name in got["unknown"]], list[int]()
     for row in got["rows"]:
@@ -195,46 +221,96 @@ def _settle_rows(world: World, main: str, got: Mapping[str, Any], kept_items: di
         kept = {**FRESH, **(kept_items[name] if name in kept_items else {})}
         last = kept["log"][-1] if kept["log"] else None
         try:
-            text, number = settling.settle(items[name], row, kept, last)
+            text, number = settling.settle(items[row["item"]], row, kept, last)
         except Exception as exc:  # noqa: BLE001 外部コマンド: Issue を読み書きできなくても、値を残して次の間隔で見直す
             text, number = f"Issue に反映できない: {type(exc).__name__}: {exc}", None
         kept["log"] = [*kept["log"], {"at": record.now(), "value": row["value"], "over": row["over"], "parts": row["parts"]}][-KEPT:]
         kept_items[name] = kept
-        said.append(f"{name}: {text}")
+        if row["label"] is None or row["over"] or kept["issue"] is not None:  # 分けて測った行は、超えたか Issue のあるものだけを文に出す
+            said.append(f"{name}: {text}")
         filed += [] if number is None else [number]
-    return said, filed
+    return said, filed, settling.asks
 
 
 def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any]) -> list[str]:
-    """終わった測りの結果を計画と Issue へ反映し、判断へ渡す出来事を返す。"""
-    got, items, filed = world.health_result(main), dict(kept["items"]), list[int]()
-    said, error = "", got["error"]
+    """終わった測りの結果を計画と Issue へ反映し、判断へ渡す出来事を返す。減らし方を AI に聞くものがあれば、値のいちばん大きい 1 件を聞き始める。"""
+    got, items, filed, asks = world.health_result(main), dict(kept["items"]), list[int](), list[Any]()
+    said, error, run = "", got["error"], None
     if error is None:
         try:
-            texts, filed = _settle_rows(world, main, got, items)
-            said = " / ".join(texts) or "見るものが無い"
+            texts, filed, asks = _settle_rows(world, main, got, items)
+            said = " / ".join(texts) or "しきい値を超えたものは無い"
         except Exception as exc:  # noqa: BLE001 外部コマンド: 開いている Issue を読めなくても、計画は止めずに測り直す
             error = f"見張りの Issue を読めない: {type(exc).__name__}: {exc}"
+    if asks:
+        ask = max(asks, key=lambda one: float(one["row"]["value"]))
+        try:
+            world.health_advise(main, ask["row"])
+            run = {"at": record.now(), ASK: ask}
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 子を起動できなくても、値を残して次の間隔で聞き直す
+            said = f"{said} / 減らし方を AI に聞き始められない: {type(exc).__name__}: {exc}"
     if error is not None:
         print(f"{main} の健全さの見張り: {error}", file=sys.stderr, flush=True)
-    entry[KEY] = {"run": None, "at": record.now(), "said": said or error, "error": error, "items": items}
+    now = record.now()
+    looked = {**kept[LOOKED], **(dict.fromkeys(got[LOOKED], now) if error is None else {})}
+    entry[KEY] = {
+        "run": run, "at": now, "said": said or error, "error": error, "items": items, LOOKED: looked, TABLES: {**kept[TABLES], **got[TABLES]},
+    }  # fmt: skip
+    return _plan_filed(main, entry, filed)
+
+
+def _reflect_advice(world: World, main: str, entry: dict[str, Any], kept: Mapping[str, Any]) -> list[str]:
+    """AI に減らし方を聞き終えた行を起票し、判断へ渡す出来事を返す。聞けなければ起票せず、次の間隔の測りを待つ。"""
+    ask, got, items = kept["run"][ASK], world.health_advised(main), dict(kept["items"])
+    row, number, error = ask["row"], None, got["error"]
+    seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(kept["run"]["at"])).total_seconds()
+    if error is None:
+        one = dict(items[row["id"]])
+        try:
+            settling = _Settling(world, main, ask["most"], got["lines"])
+            said, number = settling.settle(health.health_items()[row["item"]], row, one, ask["last"])
+            items[row["id"]] = one
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔の測りから見直す
+            error = f"Issue に反映できない: {type(exc).__name__}: {exc}"
+    history.keep_ended(
+        entry,
+        history.Row(history.HEALTH, history.END, None, seconds, f"減らし方: {row['label'] or row['id']}", error, history.child_usage(got)),
+    )
+    entry[KEY] = {**kept, "run": None, "said": f"{row['id']}: {said if error is None else error}", "items": items}
+    return _plan_filed(main, entry, [] if number is None else [number])
+
+
+def _plan_filed(main: str, entry: dict[str, Any], filed: Sequence[int]) -> list[str]:
+    """起票した Issue を計画へ入れ、判断へ渡す出来事を返す。"""
     periodic_file.plan_filed(entry, filed)
     return [f"健全さの見張りが Issue {tracker.shown_ref(main, n)} を作った（ほかの Issue と同じく、待機へ入れるかを決める）" for n in filed]
 
 
+def behind_issues(entry: Mapping[str, Any]) -> set[int]:
+    """本筋の開発の Issue より後の順に並べる、費用を減らす Issue。見張りが閉じたことを確かめて測り直すまで入る。"""
+    found = entry.get(KEY)  # 前のバージョンの計画は項目を持たない
+    issues = {} if found is None else {name: kept["issue"] for name, kept in found["items"].items() if kept["issue"] is not None}
+    if not issues:
+        return set()
+    items = health.health_items()
+    owners = {name: items.get(name.partition("/")[0]) for name in issues}
+    return {issues[name] for name, item in owners.items() if item is not None and item.cost}
+
+
 def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
-    """終わった測りがあれば結果を反映し、流していなければ、間隔がたっていれば測りを起動する。判断へ渡す出来事を返す。
+    """終わった測りがあれば結果を反映し、流していなければ、間隔のたった見るものがあれば測りを起動する。判断へ渡す出来事を返す。
 
     中断の間（`paused`）・計画から外す途中・サブリポジトリ（自動で起票しない。#7103）では起動しない。"""
     found = entry.get(KEY)  # 前のバージョンの計画は項目を持たない
     kept = dict(EMPTY) if found is None else {**EMPTY, **found}
     if kept["run"] is not None:
-        return [] if world.health_running(main) else _reflect_ended(world, main, entry, kept)
-    every = health.health_interval() if kept["error"] is None else limits.seconds(POLICY)
-    if entry["leaving"] or paused or periodic_file.looked_lately(kept, every):
+        if world.health_running(main):
+            return []
+        return (_reflect_advice if ASK in kept["run"] else _reflect_ended)(world, main, entry, kept)
+    if entry["leaving"] or paused or (kept["error"] is not None and elapsed.looked_lately(kept, limits.seconds(POLICY))):
         return []
     try:
-        if not world.is_sub_repository(main):
+        if not world.is_sub_repository(main) and health.due_items(kept, world.health_intervals(main)):
             world.health_measure(main)
             entry[KEY] = {**kept, "run": {"at": record.now()}}
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定の読み取りか起動に失敗しても、計画は止めずに測り直す
