@@ -72,6 +72,48 @@
         "verify_waiting": {"type": "integer", "description": "--status: 待つステップで止めている ndf verify の数（running に数えない）"},
         "verify_slots": {"type": "integer", "description": "--status: 廃止の予定。確かめのスロット（verify.slots）はやめたので、いつも 0。状態の形のバージョン 1 を保つために残す"},
         "intake": {"type": "integer", "description": "--status: オーガナイザーの受け付けで、捌くのを待つ質問の数（フロントに出ていない。ndf ask list --intake で読む。#6518）"},
+        "acceptance_tests": {
+          "type": "array",
+          "description": "--status: 受け入れテスト（作りが済んだ Issue と確認の Issue に残る human: の行）を 1 件ずつ。「期待と違う」で起票した不具合が開いている行は入らない（#7246）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "repo", "repo_name", "issue", "url", "title", "origin_issue", "text", "place", "detail", "steps", "wait"],
+            "properties": {
+              "id": {"type": "string", "description": "行の ID。リポジトリ・Issue の番号・手順と行える場所を除いた文から決まり、手順を直しても変わらない"},
+              "repo": {"type": "string", "description": "リポジトリのメインディレクトリ（項目の repo と同じ）"},
+              "repo_name": {"type": ["string", "null"], "description": "リポジトリの名前（owner/repo）。まだ読めていなければ null"},
+              "issue": {"type": "integer", "description": "行のある Issue の番号（バージョンの確認のまとめの行なら、まとめの番号）"},
+              "url": {"type": ["string", "null"], "description": "行のある Issue の URL。分からなければ null"},
+              "title": {"type": ["string", "null"], "description": "行のある Issue の題。まだ読めていなければ null"},
+              "origin_issue": {"type": "integer", "description": "元の Issue の番号。バージョンの確認のまとめの行は末尾が指す Issue、ほかは issue と同じ"},
+              "text": {"type": "string", "description": "確認すること"},
+              "place": {"type": ["string", "null"], "description": "行える場所（値は workflow/run/human_rows.schema.json の place）。行に手順か行える場所が欠けていれば null"},
+              "detail": {"type": ["string", "null"], "description": "行える場所の補足（OS の名前・要る権限・待つ場面）。無ければ null"},
+              "steps": {
+                "type": ["object", "null"],
+                "description": "手順。無いか書きかけなら null",
+                "additionalProperties": false,
+                "required": ["open_at", "do", "good"],
+                "properties": {
+                  "open_at": {"type": "string", "description": "開く所"},
+                  "do": {"type": "string", "description": "すること"},
+                  "good": {"type": "string", "description": "よい状態"}
+                }
+              },
+              "wait": {
+                "type": ["object", "null"],
+                "description": "待っているもの。リリース・届くこと・AI の確認の順に見て最初に当たる 1 つ。無ければ null（始められる）",
+                "additionalProperties": false,
+                "required": ["waiting_for", "note"],
+                "properties": {
+                  "waiting_for": {"enum": ["release", "arrival", "ai_check"], "description": "変更を含むリリース（release）・リリースが確かめる環境に届くこと（arrival）・AI の確認（ai_check。check:・after:・count: の行）"},
+                  "note": {"type": "string", "description": "説明（出ているバージョンと今のバージョン・残っている AI の確認の行など）"}
+                }
+              }
+            }
+          }
+        },
         "window": {
           "type": ["object", "null"],
           "description": "--status: 計画の窓口の会話（無ければ null）。会話のセッション ID session と、その会話に計画の見張りが付くか watched（起床の hook の登録がある。偽なら会話が止まっても --wait は張られない。分からない旧い記録は null）",

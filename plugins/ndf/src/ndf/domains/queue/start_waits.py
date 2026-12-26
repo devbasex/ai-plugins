@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
+from ndf.domains.queue import acceptance_rows
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, issue_name, repeated_issues, waiting_issues
 from ndf.domains.run import criteria_marks, human_guide, leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
@@ -48,6 +49,8 @@ COUNT_EVERY = "queue.count"
 REDESIGN, REDESIGNING = "redesign", "redesigning"
 # 条件待ちの行の項目の名前: 要求の承認を待つか、承認の後にまだ作っていないか（`criteria_marks.builds_next`。#7077）
 BUILDS = "builds"
+# 条件待ちの行の項目の名前: 検証リクエストの「期待と違う」で起票した不具合（`acceptance_rows.bugs_in`。#7246）
+BUGS = "bugs"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
 # マージ後の確かめが済んだ Issue を閉じる理由（#6386）
@@ -129,6 +132,7 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         "confirms": confirms,
         REDESIGN: criteria_marks.redesign_of(row["body"]),
         BUILDS: row["body"] is not None and criteria_marks.builds_next(row["body"]),
+        BUGS: acceptance_rows.bugs_in(row["body"]),
     }
 
 
@@ -136,9 +140,15 @@ def _open_of_kind(waits: Iterable[Mapping[str, Any]], kind: str) -> list[dict[st
     return [c for w in waits for c in w["awaiting"] if c["kind"] == kind and not c["met"]]
 
 
+def bugs_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """人の行の不具合。前の形の計画に残った行には項目が無い。"""
+    return list(row[BUGS]) if BUGS in row else []
+
+
 def due_reads(waits: Sequence[Mapping[str, Any]], now: datetime, every: float) -> tuple[list[Ref], list[str]]:
-    """これから読む、名指しした Issue と検索。`count` は前に読んでから `every` 秒を過ぎたものだけ。"""
-    refs = list(dict.fromkeys((c["repo"], c["number"]) for c in _open_of_kind(waits, AFTER)))
+    """これから読む、名指しした Issue・人の行の不具合と、検索。`count` は前に読んでから `every` 秒を過ぎたものだけ。"""
+    named = [*_open_of_kind(waits, AFTER), *(b for w in waits for b in bugs_of(w))]  # 不具合は開き直されるので、閉じた後も読む
+    refs = list(dict.fromkeys((c["repo"], c["number"]) for c in named))
     late = [
         c
         for c in _open_of_kind(waits, COUNT)
@@ -152,6 +162,9 @@ def mark_reads(waits: Sequence[Mapping[str, Any]], closed: Mapping[Ref, bool], c
     for c in _open_of_kind(waits, AFTER):
         if (ref := (c["repo"], c["number"])) in closed:
             c.update(met=closed[ref], checked_at=at)
+    for bug in (b for w in waits for b in bugs_of(w)):
+        if (ref := (bug["repo"], bug["number"])) in closed:
+            bug["closed"] = closed[ref]
     for c in _open_of_kind(waits, COUNT):
         if c["query"] in counts:
             c.update(met=reached(c, counts[c["query"]]), found=counts[c["query"]], checked_at=at)
@@ -192,6 +205,16 @@ def human_work_text(row: Mapping[str, Any]) -> str:
     """人がすることと、済んだことの書き方。"""
     alone = sum(c["kind"] == HUMAN for c in row["awaiting"]) == 1
     return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE if alone else HUMAN_DONE_EACH}"
+
+
+def before_build(row: Mapping[str, Any]) -> bool:
+    """これから作るか設計を直す Issue か。作った後の残りを書くと、設計と要求の承認の行は着手の条件から無くなる（#7246）。"""
+    return row.get(REDESIGN) is not None or bool(row.get(BUILDS)) or any("design" in c for c in row["awaiting"])
+
+
+def human_keys_of(row: Mapping[str, Any]) -> dict[str, str]:
+    """人の作業の文 → 手順を直しても変わらないキー（済んだ行も含む。#7246）。"""
+    return acceptance_rows.row_keys(row["awaiting"])
 
 
 def human_rows_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
