@@ -4,7 +4,8 @@
 初めに分け、その後ろを並べる。先頭の組が無ければキューの全体を並べる。「先頭」と「前の方」は、先頭の組の後ろから数える。先に効くものから順に、次のとおり決める。
 
 1. デフォルトブランチを直す Issue・急ぎの Issue を先頭に置く。人が決めた並び順（`order`）の Issue・「後で」と回答された運用の Issue・確かめの Issue は、
-   今の位置から動かさない（確かめの Issue は、かたよったときだけ `queue_order.balance` が動かす）
+   今の位置から動かさない（確かめの Issue は、かたよったときだけ `queue_order.balance` が動かす）。先頭に並んだ `order` の Issue は計画の `order_head` に残し、
+   待ちが外れて先頭へ戻った Issue などが前に入っていれば、その後ろへ下げる（#7323）
 2. 残りの Issue を組（同じテーマの Issue。テーマの無い Issue は 1 件で 1 組）にし、組の順を次の値で比べる
    - 対になる Issue の組（`pairs`）が前へ寄せる Issue のある組（人が名指しした Issue のある組は追い越さない）
    - 判断の AI がプロジェクトの指針から読んだ優先順位（`policy_order`）
@@ -34,6 +35,8 @@ from ndf.domains.queue.shape import (
     INSTRUCTED,
     MIXED,
     ORDER,
+    ORDER_HEAD,
+    PERSON_PLACED,
     POLICY_ORDER,
     POSTPONED,
     THEME_MIX,
@@ -168,7 +171,7 @@ def _spots(queue: Sequence[int], stay: Collection[int]) -> list[int]:
 
 def _fill_missing(entry: dict[str, Any]) -> None:
     """前の形の計画の途中の周に無い項目を、空で足す。"""
-    for key in (THEMES, INSTRUCTED, ASKED_FIRST, MIXED, POLICY_ORDER, POSTPONED):
+    for key in (THEMES, INSTRUCTED, ASKED_FIRST, MIXED, POLICY_ORDER, POSTPONED, ORDER, ORDER_HEAD, PERSON_PLACED):
         entry.setdefault(key, [])
     entry.setdefault(THEME_MIX, None)
 
@@ -191,6 +194,23 @@ def _put_urgent_first(entry: dict[str, Any], ordered: Collection[int]) -> list[i
     return urgent
 
 
+def _placed_later(entry: Mapping[str, Any], head: Collection[int]) -> set[int]:
+    """人が、並び順の先頭 `head` を決めた後に、番号を挙げて先に流すと決めた Issue。"""
+    at = {row["issue"]: row["at"] for row in entry[INSTRUCTED]}
+    since = max((at[n] for n in head if n in at), default="")
+    return {row["issue"] for row in entry[PERSON_PLACED] if row["first"] and row["issue"] in at and at[row["issue"]] > since}
+
+
+def _keep_order_head(entry: dict[str, Any], first: Collection[Optional[int]]) -> None:
+    """並び順の先頭（`ORDER_HEAD`）より前に入った Issue を、その後ろへ下げる。先に来ると決まっている `first` と人が並べた Issue は下げない。"""
+    queue = entry["queue"]
+    head = [n for n in queue if n in entry[ORDER_HEAD]]
+    if head:
+        end = queue.index(head[-1]) + 1
+        ahead = {*entry[ORDER], *first, *_placed_later(entry, head)}
+        entry["queue"] = [*(n for n in queue[:end] if n in ahead), *(n for n in queue[:end] if n not in ahead), *queue[end:]]
+
+
 def _mix_in(entry: dict[str, Any], queue: list[int], stay: Collection[int], order: Sequence[int], now: datetime) -> list[int]:
     """足りなければ混ぜる Issue（`_newly_mixed`）を `MIXED` に残し、その位置へ入れたキュー。足りていれば `queue` のまま。"""
     added = _newly_mixed(entry, queue, _spots(queue, stay), now)
@@ -204,10 +224,12 @@ def _mix_in(entry: dict[str, Any], queue: list[int], stay: Collection[int], orde
 def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: Collection[int] = ()) -> None:
     """リポジトリのキューを並べ直す。Issue は足しも外しもしない。`behind` は、本筋の開発の Issue より後に置く Issue。"""
     _fill_missing(entry)
-    ordered = set(entry[ORDER]) if ORDER in entry else set()
+    ordered = set(entry[ORDER])
     last = _take_behind(entry, ordered, behind)
     urgent = _put_urgent_first(entry, ordered)
+    entry[ORDER_HEAD] = [n for n in entry["queue"] if n in entry[ORDER_HEAD] and n in ordered]
     lead, entry["queue"] = debt_first.split_queue(entry)
+    _keep_order_head(entry, {*urgent, fix_of(entry)})
     checks = verify_filed(entry)
     fixed = {*ordered, *urgent, fix_of(entry), *(r["issue"] for r in entry[POSTPONED])}
     stay = fixed | checks
@@ -217,4 +239,7 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: C
     queue = _placed_queue(entry["queue"], _spots(entry["queue"], stay), order, entry[MIXED])
     queue = queue_order.balance(queue, checks, fixed)
     queue = _placed_queue(queue, _spots(queue, stay), order, entry[MIXED])
-    entry["queue"] = [*lead, *_mix_in(entry, queue, stay, order, now), *last]
+    queue = _mix_in(entry, queue, stay, order, now)
+    heads = queue_order.order_head(entry, [*(n for n in lead if n in ordered), *queue])
+    entry[ORDER_HEAD] = list(dict.fromkeys([*entry[ORDER_HEAD], *heads]))
+    entry["queue"] = [*lead, *queue, *last]

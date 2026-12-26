@@ -125,8 +125,9 @@ STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_las
 VERIFY = "verify_cycle"
 # 確かめの Issue の状態のうち、流すのを待つ（キューで待機する）もの（`verify_cycle.QUEUED`。#6624）
 VERIFY_FILED = "filed"
-# 計画のリポジトリの、人が `ndf supervisor --order` で決めた待機中の並び順の項目。判断の AI はこの Issue どうしの前後を変えない（`queue_order`。#6624）
-ORDER = "order"
+# 計画のリポジトリの、人が `ndf supervisor --order` で決めた待機中の並び順の項目。判断の AI はこの Issue どうしの前後を変えない（`queue_order`。#6624）。
+# そのうちキューの先頭に並んだものは、始まるまでほかの Issue に追い越させない（`theme_order`。#7323）
+ORDER, ORDER_HEAD = "order", "order_head"
 # 計画のリポジトリの、人が要望で急ぎと指定した Issue の項目。マージ待ちが満杯でも空きスロットがあれば始める（`wish_runs.urgent_numbers`。#6820）
 URGENT = "urgent"
 # 計画のリポジトリの、運用の Issue（ラベル `ndf: operation`。#7175）の項目: 開いている運用の Issue の題と次の手順・オーガナイザーへ渡している
@@ -244,7 +245,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [],
     }  # fmt: skip
 
