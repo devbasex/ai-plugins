@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人にしかできない確認を、AI に途中まで進めてもらう - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>人にしかできない確認を、AI に途中まで進めてもらう</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/acceptance-check.md">docs/ndf/manual/acceptance-check.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に">始める前に</a></li><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#確認を頼んで結果を答える">確認を頼んで、結果を答える</a></li><li class="h2"><a href="#続きのページが自動で出る場合と出ない場合">続きのページが自動で出る場合と、出ない場合</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="人にしかできない確認をai-に途中まで進めてもらう">人にしかできない確認を、AI に途中まで進めてもらう</h1>
+<p>出来上がったものを人が確かめる作業を、AI に途中まで進めてもらい、最後の結果を自分で答えるためのマニュアルです。読み終えると、次のことができるようになります。</p>
+<ul>
+<li>残っている確認を選び、AI に始めてもらう</li>
+<li>AI から渡された手順で確かめ、結果を答える</li>
+</ul>
+<p>AI が自分でできる所を先に済ませ、残りの手順を渡します。確かめて答えるのは、あなたです。AI が代わりに「問題なし」と答えることはありません。</p>
+<h2 id="始める前に">始める前に</h2>
+<p>進み具合の表で、Issue に <code>human_work</code> と出ていて、残っている作業が、出来上がったものを確かめることのときに使えます。表の出し方と、確認ではない作業の進め方は、<a href="progress.html">進み具合を見る</a> にあります。</p>
+<p>次のものを用意します。</p>
+<ul>
+<li>確認が残っている Issue の番号</li>
+<li>確かめるのに使う機械。スマートフォンなど、確認の内容に書かれているもの</li>
+<li>コマンドを入力する画面。結果を答えるときに使います</li>
+</ul>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>文字でパソコンに指示を出す画面です。AI との会話とは別の画面です</td>
+</tr>
+<tr>
+<td>プロジェクト</td>
+<td>1 つのソフトウェアを作るためのファイルをまとめたフォルダーです</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>仕事の依頼を 1 件ずつ書いた、GitHub という Web サイトのページです。「#120」のような番号が付きます</td>
+</tr>
+<tr>
+<td>受け入れテスト</td>
+<td>出来上がったものが、頼んだとおりになっているかを確かめることです。最後は、人が実際の画面などを見て答えます</td>
+</tr>
+<tr>
+<td>検証リクエスト</td>
+<td>あなたにしてほしい確認を、手順にまとめたものです。AI が作ります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>残っている確認を、GitHub の Issue のページから写します。</li>
+<li>AI との会話で、受け入れテストを始めるように頼みます。</li>
+<li>AI が、自分でできる所まで進めます。</li>
+<li>「人の番です」と返事が出たら、検証リクエストの手順で確かめます。</li>
+<li>コマンドを入力する画面で、結果を答えます。</li>
+<li>答えが Issue のページに書き込まれたかを、画面の表示で確かめます。「Issue にはまだ反映できていない」と出たら、少し待って、同じ答えのコマンドをもう一度打ちます。</li>
+</ol>
+<h2 id="確認を頼んで結果を答える">確認を頼んで、結果を答える</h2>
+<ol>
+<li>
+<p>GitHub で、確認が残っている Issue のページを開きます。進み具合の表で <code>human_work</code> と出ている行の番号の Issue です。</p>
+<ul>
+<li>一番上に題と番号が、そのすぐ下に本文が見えます。</li>
+</ul>
+</li>
+<li>
+<p>本文の中から「着手の条件」という見出しを探します。ふつうは本文の下のほうにあります。</p>
+<ul>
+<li>見出しの下に、<code>human:</code> で始まる行が見えます。これが、人がする確認です。1 行が 1 つの確認です。先頭の四角に印が付いている行は、もう済んでいます。</li>
+</ul>
+</li>
+<li>
+<p>確かめたい行の、<code>human:</code> の後ろから、最初の「【」の手前までを写し取ります（コピーします）。「【」が無い行は、<code>human:</code> の後ろを全部写し取ります。</p>
+<p>たとえば、次の行なら、写すのは「一覧の件数が減ること」だけです。</p>
+<pre><code class="language-text">human: 一覧の件数が減ること 【開く所】 https://example.com/list 【すること】 絞り込みを押す 【よい状態】 件数が減る
+</code></pre>
+<ul>
+<li>確認の内容が、1 つの短い文で手元に取れます。見出しや行が見つからないときは、AI との会話で「#120 で、私が確かめることを一覧にして教えて」と聞き、返ってきた文を写します。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。<code>#120</code> は手順 1 の Issue の番号に、「」の中は手順 3 で写した文に置き換えます。</p>
+<pre><code class="language-text">#120 の「一覧の件数が減ること」の受け入れテストを始めて
+</code></pre>
+<ul>
+<li>AI が準備を進めます。まだ始められないときは、何を待っているかを AI が伝えます。その場合は、待つものが終わってから、もう一度頼みます。</li>
+</ul>
+</li>
+<li>
+<p>「人の番です」という返事が出るのを待ちます。</p>
+<ul>
+<li>検証リクエストの番号（32 文字の英数字）と、答え方が出ます。続きのページが、画面の一番手前に自動で出ることもあります。出なくても、このまま次の手順に進めます。詳しくは、この下の「続きのページが自動で出る場合と、出ない場合」にあります。</li>
+</ul>
+</li>
+<li>
+<p>同じ AI との会話で、「このプロジェクトのフォルダーの場所を、<code>/</code> から始まる形で教えて」と聞きます。</p>
+<ul>
+<li><code>/Users/yamada/my-project</code> のような、フォルダーの場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面を開きます。AI との会話とは別の画面です。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。</p>
+<ul>
+<li>文字を打てる画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。<code>/Users/yamada/my-project</code> の所だけを、手順 6 で返ってきた場所に置き換えます。</p>
+<pre><code class="language-bash">cd &quot;/Users/yamada/my-project&quot;
+</code></pre>
+<ul>
+<li>エラーの文が出なければ、プロジェクトのフォルダーに移動できています。</li>
+</ul>
+</li>
+<li>
+<p>続けて、同じコマンドを入力する画面で次のコマンドを打ち、Enter キーを押します。<code>検証リクエストの番号</code> は、手順 5 で出た番号に置き換えます。</p>
+<pre><code class="language-bash">ndf ask show 検証リクエストの番号
+</code></pre>
+<ul>
+<li>「開く所」「すること」「こうなれば正しい」の表が、次のような形で出ます。左端の「#」の列にある <code>1</code>・<code>2</code> が、表の手順の番号です。違う結果になったときに、この番号を答えます。</li>
+</ul>
+<pre><code class="language-text">| # | 開く所 | すること | こうなれば正しい |
+| --- | --- | --- | --- |
+| 1 | https://example.com/list | ページを開く | 一覧が出る |
+| 2 | https://example.com/list | 絞り込みを押す | 件数が減る |
+</code></pre>
+</li>
+<li>
+<p>表の手順を、上から順に行います。続きのページが手前に出ていれば、そのページで行います。出ていなければ、「開く所」に書かれた URL（ページの住所）をブラウザーで開きます。URL でなく場所が書かれていれば、そこを開きます。</p>
+<ul>
+<li>「こうなれば正しい」のとおりになったかが分かります。違う結果になったら、その行の左端の番号を控えておきます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面に戻り、結果に合わせて、次のどれか 1 つを打ち、Enter キーを押します。</p>
+<p>「こうなれば正しい」のとおりになったとき:</p>
+<pre><code class="language-bash">ndf ask answer 検証リクエストの番号 --option 期待どおり
+</code></pre>
+<p>違う結果になったとき（<code>2</code> は、手順 9 で出した表の、違う結果になった行の左端「#」の列の番号に置き換えます。このマニュアルの手順の番号ではありません。<code>&quot; &quot;</code> の中は、起きたことに置き換えます）:</p>
+<pre><code class="language-bash">ndf ask answer 検証リクエストの番号 --option 期待と違う --step 2 --note &quot;押しても件数が変わらない&quot;
+</code></pre>
+<p>この例は、手順 9 の表の例で、左端が <code>2</code> の行の「絞り込みを押す」をしても、件数が減らなかったときの答え方です。</p>
+<p>確かめられないとき（<code>&quot; &quot;</code> の中に理由を書きます）:</p>
+<pre><code class="language-bash">ndf ask answer 検証リクエストの番号 --option できない --note &quot;Mac が手元に無い&quot;
+</code></pre>
+<p>書かれているものとは別の機械で確かめたときは、上のどの場合も、最後に <code>--substitution</code> と、何の代わりに何で確かめたかを付け足します。たとえば「期待どおり」なら、次のように打ちます。</p>
+<pre><code class="language-bash">ndf ask answer 検証リクエストの番号 --option 期待どおり --substitution &quot;スマートフォンの代わりに、パソコンの Chrome で確かめた&quot;
+</code></pre>
+<ul>
+<li>「質問 … に回答した」と表示されれば、答えは届いています（「…」には検証リクエストの番号が出ます）。</li>
+</ul>
+</li>
+<li>
+<p>「質問 … に回答した」のすぐ後ろに続く文を読み、次の表で、することを確かめます。「反映」は、答えを GitHub の Issue のページに書き込むことです。</p>
+<table>
+<thead>
+<tr>
+<th>画面に出た文</th>
+<th>どうなっているか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「Issue に反映した」</td>
+<td>書き込みまで終わっています</td>
+<td>ありません。これで終わりです</td>
+</tr>
+<tr>
+<td>「Issue には ndf supervisor が次のサイクルで反映する」</td>
+<td>AI がほかの仕事を進めている途中なので、書き込みは後で自動で行われます</td>
+<td>待つだけです。コマンドを打ち直す必要はありません。これで終わりです</td>
+</tr>
+<tr>
+<td>「Issue にはまだ反映できていない」</td>
+<td>答えは残っていますが、書き込みに失敗しました</td>
+<td>手順 13 に進み、同じコマンドをもう一度打ちます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>自分の答えが、3 つのどれに当たるかが分かります。「ndf supervisor」は、AI の仕事を順番に進めているプログラムの名前です。このプログラムは、仕事の進み具合を繰り返し見回っています。「次のサイクル」は、次に見回るときのことです。</li>
+</ul>
+</li>
+<li>
+<p>「Issue にはまだ反映できていない」と出たときだけ、数分待ってから、手順 11 で打ったものと同じコマンドをもう一度打ち、Enter キーを押します。答えの種類も、<code>&quot; &quot;</code> の中の文も、変えずに打ちます。</p>
+<ul>
+<li>「質問 … は先に同じ内容で回答した。何も変えていない。Issue に反映した」と出れば、書き込みまで終わっています。「何も変えていない」で文が終わっているときも、待っている間に自動で書き込まれたということなので、終わりです。「何も変えていない」は、先に送った答えがそのまま残っているという意味です。同じ答えを 2 回送っても、2 重に書き込まれることはありません。ほかの文が後ろに続いたときは、もう一度、手順 12 の表で確かめます。何度打っても「まだ反映できていない」と出るときは、NDF を設定した人に、Issue の番号と、画面に出た文を伝えます。</li>
+</ul>
+</li>
+</ol>
+<p>「期待どおり」と答えると、その確認は済みになり、ほかに残りが無ければ Issue は終了（クローズ）になります。「期待と違う」と答えると、直すための新しい Issue が作られます。「できない」と答えると、その確認は残ったままになり、理由が Issue のページに書き込まれます。別の機械で確かめたことを付け足していれば、それも書き込まれます。</p>
+<p>会話で「問題なかった」と伝えるだけでは、答えたことになりません。</p>
+<h2 id="続きのページが自動で出る場合と出ない場合">続きのページが自動で出る場合と、出ない場合</h2>
+<p>ブラウザー（Web のページを見るソフト）の Chrome を、AI が操作できるように設定してあると、AI が続きのページを開き、画面の一番手前に出すことがあります。設定していなくても、確認はできます。</p>
+<ul>
+<li><strong>自分が当てはまるかの確かめ方:</strong> AI との会話で「私の Chrome は、AI が操作できるようにつながっている？」と聞きます。「つながっている」と返ってくれば、当てはまります。Chrome をふだん使っているだけでは、当てはまりません。</li>
+<li><strong>つながっているのに、ページが出ないとき:</strong> Chrome の画面を開き、上に並んだタブの中に続きのページが無いかを探します。無ければ、手順 10 の表の「開く所」に書かれた URL を、自分で開きます。スマートフォンや別のパソコンで確かめるときは、手前には出ません。</li>
+<li><strong>つながっていないとき:</strong> 手順 10 の表の「開く所」に書かれた URL を、ふだん使っているブラウザーで開きます。</li>
+<li><strong>自分で開いたページが、表の「すること」と合わないとき:</strong> AI が先に進めた分が、そのページには無いことがあります。AI との会話で「ページを自分で開いた。最初からの手順を教えて」と聞き、返ってきた手順で進めます。</li>
+</ul>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>頼んだのに、まだ始められないと言われた</td>
+<td>AI が伝えた、待っているものが終わってから、もう一度頼みます</td>
+</tr>
+<tr>
+<td><code>ndf</code> が見つからないと出た</td>
+<td><a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の「コマンドを入力する画面でも使えるようにする」を行います</td>
+</tr>
+<tr>
+<td>検証リクエストの番号が分からなくなった</td>
+<td>AI との会話で「#120 の検証リクエストの番号をもう一度教えて」と聞きます</td>
+</tr>
+<tr>
+<td>答えた後に「Issue にはまだ反映できていない」と出た</td>
+<td>答えは残っています。手順 13 のとおり、数分待ってから、手順 11 で打ったものと同じコマンドをもう一度打ちます</td>
+</tr>
+<tr>
+<td>答えた後に「ndf supervisor が次のサイクルで反映する」と出た</td>
+<td>待つだけです。後で自動で書き込まれるので、コマンドを打ち直す必要はありません</td>
+</tr>
+<tr>
+<td>どれを試しても進まない</td>
+<td>NDF を設定した人に、Issue の番号と、画面に出た文を伝えます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="../detail/worktree.html">前: 作業場所の用意と片付け</a><a href="change-order.html">次: 進む順番を変える・ほかの Issue を待たせる</a></div></main>
+</div>
+</body>
+</html>

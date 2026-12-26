@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: プロジェクトの用語集（project-glossary） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: プロジェクトの用語集（project-glossary）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/project-glossary.md">docs/glossary/project-glossary.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-プロジェクトの用語集project-glossary">用語集: プロジェクトの用語集（<code>project-glossary</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>各プロジェクトが持つユビキタス言語。語・意味・コンテキスト・廃止した語・SSOT</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ユビキタス言語</td>
+<td>—</td>
+<td>プロジェクトの関係者とエージェントが、要求・設計・コードで同じ意味に使う語の集まり</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/glossary-format.md</code></td>
+</tr>
+<tr>
+<td>用語集</td>
+<td><code>glossary</code></td>
+<td>ユビキタス言語を持つ構造化ファイル（正）と、そこから作る人が読む Markdown の文書。どちらもプロジェクトのリポジトリに置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>コンテキスト</td>
+<td><code>context</code></td>
+<td>語の意味が 1 つに決まる範囲（境界づけられたコンテキスト）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>ドメインモデルのセクション</td>
+<td>—</td>
+<td>設計文書の先頭に置くセクション。変更が属するコンテキスト・変える集約とそのオーナー・不変条件・ドメインイベントを書く</td>
+<td>ドメインモデルの節</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/SKILL.md</code></td>
+</tr>
+<tr>
+<td>廃止した語</td>
+<td><code>deprecated</code></td>
+<td>用語集で別の語へ置き換えた語。文書の追加した行と、用語集自身の意味の説明に出たら落とす</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>単独でマッチする廃止した語</td>
+<td><code>deprecated_standalone</code></td>
+<td>前後が漢字の出現には当てない廃止した語。1 文字の語と、長い語の一部に現れる語を登録するために使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>不変条件</td>
+<td>—</td>
+<td>集約がいつも満たす条件。設計のドメインモデルのセクションに書き、実装の前にテストにする</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/references/domain-model.md</code></td>
+</tr>
+<tr>
+<td>未登録の語</td>
+<td><code>unregistered</code></td>
+<td>用語として書かれているのに用語集に無い語。見出しが「用語」のセクションの表の 1 列目に書いた語を指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/glossary-format.md</code></td>
+</tr>
+<tr>
+<td>用語集のマージ</td>
+<td>—</td>
+<td>ベースブランチのマージで衝突した用語集を、共通の祖先・自分の側・相手の側の 3 つのバージョンから語ごとに合わせ、文書を作り直してマージを終えること。<code>glossary.py merge</code> が行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-glossary-merge.md</code></td>
+</tr>
+<tr>
+<td>語の衝突</td>
+<td>—</td>
+<td>用語集のマージで、両側が同じ語（コンテキストと語の組）を違う中身にしたこと、または片側が消して片側が書き換えたこと。コンテキストの <code>id</code> でも同じ。スクリプトは解かずに止まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-glossary-merge.md</code></td>
+</tr>
+<tr>
+<td>用語集の設定</td>
+<td><code>glossary_config</code></td>
+<td><code>.ndf/glossary.json</code>。用語集の保存先・形式・チェックの対象を持つ</td>
+<td>用語集の宣言</td>
+<td><code>declaration</code></td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>用語チェック</td>
+<td>—</td>
+<td><code>glossary.py check</code>。用語集の形と意味の説明の廃止した語、文書の追加した行の語を見る</td>
+<td>語のチェック</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/SKILL.md</code></td>
+</tr>
+<tr>
+<td>agy に配る定義</td>
+<td>—</td>
+<td><code>plugins/ndf/dev.agy/agents/</code> の下にあり agy が読むエージェント定義。<code>plugins/ndf/agents/</code> から生成した写しで、<code>model</code> だけが agy の tier 名に変わる。手で直さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/runtime-plugin-distribution.md</code></td>
+</tr>
+<tr>
+<td>model の対応表</td>
+<td>—</td>
+<td>Claude Code のエージェント定義の <code>model</code> の値（型の名前）から agy の tier 名への対応。<code>scripts/lib/agy_agents.py</code> が持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/runtime-plugin-distribution.md</code></td>
+</tr>
+<tr>
+<td>禁止語</td>
+<td>—</td>
+<td>用語集の設定が、検査する範囲で新しく書くことを禁じた語</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>課題管理ツール</td>
+<td>—</td>
+<td>Issue やチケットを管理するツール（GitHub Issues・Redmine・Jira など）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>語の断片</td>
+<td>—</td>
+<td>用語集の 1 語を持つファイル（用語集の設定の <code>terms_dir</code> の <code>&lt;語&gt;.json</code>）。用語集の元データの語の後に、名前の順で足して読む。並行する Issue が同じファイルの末尾へ語を足して衝突しないように、新しい語はこの形で足す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/glossary-format.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="playwright-kit.html">前: 用語集: playwright-kit のテスト計画（playwright-kit）</a><a href="repo-dev-checks.html">次: 用語集: このリポジトリの開発の検査（repo-dev-checks）</a></div></main>
+</div>
+</body>
+</html>

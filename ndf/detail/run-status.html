@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動開発の進み具合を読む（ndf run --status） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>自動開発の進み具合を読む（ndf run --status）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/run-status/">docs/ndf/fragments/detail/run-status/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#1-件の工程ごとの経過">1 件の工程ごとの経過</a></li><li class="h2"><a href="#nd-factory-が頼る形">nd-factory が頼る形</a></li></ul></nav>
+<main>
+<h1 id="自動開発の進み具合を読むndf-run---status">自動開発の進み具合を読む（<code>ndf run --status</code>）</h1>
+<p><a href="run.html">自動開発の詳細設計書</a> のうち、流している Issue の進み具合を外から読む所を受け持つ。コードの受け持ち（<code>covers:</code>）は <code>run.md</code> にまとめてある。</p>
+<p><code>ndf run --status [&lt;番号&gt;...]</code> は工程を進めず、AI も呼ばずに、記録だけを読んで Issue ごとの進み具合を結果 JSON の <code>items</code> に出す（端末なら表。見本は <a href="../mock/ndf-run.html#6---status-%E3%81%A7%E9%80%B2%E3%81%BF%E5%85%B7%E5%90%88%E3%82%92%E8%AA%AD%E3%82%80">コマンドの見本</a>）。nd-factory の常駐サービスのように、Issue を流しているのとは別のプロセスから定期的に打つためにある。読み出しは書き込みの排他を取らないので（<a href="run.html#%E8%A8%98%E9%8C%B2%E3%81%A8%E5%86%8D%E9%96%8B">記録と再開</a>）、流している途中に読んでも書きかけを読まず、記録が混んでいても待たない。記録が 1 件も無ければ空の <code>items</code> を返して終了コード 0 で終わる。</p>
+<p>項目は Issue の番号・状態（<code>running</code>・<code>stopped</code>・<code>waiting</code>・<code>done</code>・<code>partial</code>・閉じていて流さなかった <code>skipped_closed</code>・止まった後に Issue が閉じた <code>closed_after_stop</code>・<code>lost</code>・人が <code>--stop</code> か <code>ndf supervisor --pause</code> で止めた <code>stopped_by_user</code>・まだ始めていない <code>queued</code>）・今の工程と停止理由・PR・使用量・モード・時刻・承認の材料か満たせない受け入れ条件と、<code>--detach</code> で動かしている Issue のつなぐコマンド（<code>tmux</code>）と、停止理由の種類（<code>stop</code>。<a href="run.html#%E5%81%9C%E6%AD%A2%E7%90%86%E7%94%B1%E3%82%92%E7%A8%AE%E9%A1%9E%E3%81%A7%E8%AA%AD%E3%82%80">停止理由を種類で読む</a>）である。マージの前で先の PR かデフォルトブランチの CI の直しを待っている <code>running</code> の Issue には、待つ相手と待ち始めた時刻（<code>waiting</code>）を付け、停止理由の欄に相手と待った分を書く（<a href="run.html#%E3%83%9E%E3%83%BC%E3%82%B8%E3%81%AE%E9%A0%86%E7%95%AA">マージの順番</a>）。子のテストがテストのスロットを待っている <code>running</code> の Issue にも、種類 <code>test_slot</code> の <code>waiting</code> を付ける（<a href="run.html#%E3%83%86%E3%82%B9%E3%83%88%E3%81%AE%E3%82%B9%E3%83%AD%E3%83%83%E3%83%88">テストのスロット</a>）。AI の工程へ戻るために <code>ndf supervisor</code> のスロットを待つ Issue には、種類 <code>queue_slot</code> の <code>waiting</code> を付ける（<a href="queue.html#%E3%83%9E%E3%83%BC%E3%82%B8%E3%82%92%E5%BE%85%E3%81%A4%E9%96%93%E3%81%AE%E3%82%B9%E3%83%AD%E3%83%83%E3%83%88">マージを待つ間のスロット</a>）。NDF の新しいバージョンのために止まった Issue には、移る先のバージョン（<code>newer_version</code>）も付ける。<code>ndf supervisor</code> が、Issue の失敗による止まりと文を読まずに見分けるためである（<a href="queue.html#ndf-%E3%81%AE%E6%96%B0%E3%81%97%E3%81%84%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%81%A7%E8%B5%B7%E5%8B%95%E3%81%97%E7%9B%B4%E3%81%99">NDF の新しいバージョンで起動し直す</a>）。形は <code>contracts/schemas/io/run.result.schema.json</code> が持つ。</p>
+<p><strong>落ちたプロセスは <code>lost</code> で見分ける。</strong> <code>ndf run</code> は Issue を進め始めるときに、プロセスの番号・開始時刻・ホスト名を記録の <code>pid</code>・<code>pid_start</code>・<code>host</code> に残す。<code>running</code> の記録のうち、同じホストで同じ開始時刻のプロセスが無いもの（開始時刻で pid の使い回しと区別する）・番号の無い前のバージョンの記録・別のホストの記録は <code>lost</code> にする。記録はリポジトリの中（<code>.ndf/run/</code>）にあり、別のホストの記録はコンテナを作り直す前のものなので、そのホストの pid をこのホストで確かめない。同じ番号のプロセスがこのホストで動いていても、別のプロセスである。動いているかを確かめられない記録は <code>running</code> のまま出す。<code>ndf supervisor</code> は <code>lost</code> の Issue の続きを、次の周で止まった工程から実行する。同じ工程で落ち続けるときの上限は <a href="queue.html#%E7%95%B0%E5%B8%B8%E7%B3%BB">異常系</a> にある。開始時刻の値と比べ方は <a href="install.html#%E8%A8%98%E9%8C%B2%E3%81%97%E3%81%9F%E3%83%97%E3%83%AD%E3%82%BB%E3%82%B9%E3%81%AE%E8%A6%8B%E5%88%86%E3%81%91">記録したプロセスの見分け</a> にある。</p>
+<p><strong>まだ始めていない Issue は <code>queued</code>（待機）で並び順と一緒に出す。</strong> 例: <code>ndf run 567 1005 401 --concurrency 1</code> が 567 を流している間は、<code>ndf run --status</code> の 1005 が <code>queued</code> で <code>position</code> が 1、401 が 2 になる。Issue の記録は流し始めるまで作られないので、<code>ndf run</code> は始める前に渡された Issue を渡された順に記録の保存先の <code>not_started/&lt;番号&gt;.json</code> へ残し、流し始めるときと終わるときに消す。待機の記録にも待たせているプロセスの番号・開始時刻・ホスト名を残し、そのプロセスがもう無ければ読まない。kill などで消せずに落ちても、始まらなかった Issue を待機のまま出し続けないためである。前の回の記録がある Issue も、待機の間は前の回の状態でなく <code>queued</code> で出す。nd-factory などの読み手が、待つ Issue の数を外から数えられるようにするためである。</p>
+<p><strong>止まった後に Issue が閉じたら <code>closed_after_stop</code>（済み）で出す。</strong> 例: 最後のステップの PR がマージされた後にもう一度流した #752 が、工程 <code>pr</code> で「AI が何も変えなかった」と止まった（<code>stop.kind</code> は <code>no_change</code>）。<code>ndf supervisor</code> が「作業は残っていない」と判断して Issue を閉じた後に <code>ndf run --status 752</code> を打つと、<code>result</code> は <code>stopped</code> でなく <code>closed_after_stop</code> で、<code>reason</code> に前の停止理由が残る。人が GitHub で閉じたときも同じである。<code>--status</code> は止まりの理由によらず、止まった（<code>stopped</code>）Issue の閉じたかを Issue の管理先から読む。工程 <code>build</code> で AI が進められないと返して止まった Issue も、工程 <code>deploy</code> で止まった Issue も、閉じた後は <code>closed_after_stop</code> で出る。理由で絞らないのは、どの理由で止まっても、Issue が閉じれば作るものは残っておらず、<code>stopped</code> のまま出すと済んだ作業への対処を人に求め続けるからである。PR をマージした後に止まった Issue（行の <code>merged</code> が真）は、閉じた後の <code>reason</code> に作業場所・ブランチ・ロックのラベルの片付けが残ることも書く。<code>ndf run &lt;番号&gt;</code> を打つと片付く。閉じたことを記録へ書き戻さず読むたびに確かめるのは、閉じたのが <code>ndf supervisor</code> でも人でも同じに扱えるからである。読めなければ <code>stopped</code> のまま出し、結果の <code>warnings</code> で知らせる。作るものが残っていて Issue が開いている間は、今までどおり <code>stopped</code> で出す。</p>
+<p><strong>版上げ（<code>ndf run --release</code>）も、始めてから終わるまで 1 行で出す。</strong> 例: <code>ndf run --release patch</code> が版上げの PR #19 の CI を待つ間、<code>ndf run --status</code> に <code>{&quot;kind&quot;: &quot;release&quot;, &quot;name&quot;: &quot;patch&quot;, &quot;result&quot;: &quot;running&quot;, &quot;step&quot;: &quot;wait_ci&quot;, &quot;pr&quot;: 19, &quot;started_at&quot;: &quot;2026-12-23T01:00:00+00:00&quot;, ...}</code> が出る。版上げは 15〜30 分ほどかかり、行が無いと動いていないように見えるためである。ステップ（<code>step</code>）は、PR を作る（<code>open_pr</code>）・CI を待つ（<code>wait_ci</code>）・承認を待つ（<code>wait_approval</code>）・マージ（<code>merge</code>）・公開（<code>publish</code>）・デプロイを待つ（<code>wait_deploy</code>）・開発のブランチへ戻す（<code>sync_back</code>）のどれかである。版上げの PR を作らず、確かめたコミットへタグを付けるリポジトリでは、<code>pr</code> は null のままになる。Issue の番号を渡したときは版上げの行を出さず、件数（<code>metrics.issues</code>）にも数えない。</p>
+<p><strong>止まった版上げの行は、次の版上げを始めるまで理由と一緒に残す。</strong> 承認待ちは <code>waiting</code>、失敗は <code>stopped</code>、進めていたプロセスが消えたものは <code>lost</code> で、どれも止まったステップが分かる。版上げは Issue を持たず Issue の記録に残せないので、進み具合を記録の保存先の <code>release-progress.json</code> に残し、出し終えたら消す。版上げのロックを持つプロセスだけが書くので、1 つのリポジトリに 1 つである。</p>
+<p><strong>形にはバージョンの番号（<code>metrics.status_version</code>）を付ける。</strong> 項目を消すか意味を変えるときに上げ、足すだけなら上げない。記録の置き場を替えるときも読み元だけを替え、形は変えない。読み手が別のリポジトリにあり、形の変化に気づけないためである。</p>
+<p><strong>バージョンを上げるのは、読み手が新しいバージョンを読めるリリースを出した後にする。</strong> 読み手（nd-factory の nd ランタイム）は知らないバージョンの出力の項目を読まないので、先に上げると、人へ問う承認が 1 行も届かなくなる。それまでは、消したい項目も廃止の予定として値を残し、バージョンを保つ。</p>
+<h2 id="1-件の工程ごとの経過">1 件の工程ごとの経過</h2>
+<p><strong>例:</strong> 検査が上限まで落ちて止まった #107 に <code>ndf run --status 107</code> を打つと、<code>items[0].step_progress</code> の <code>check</code> の行が <code>{&quot;state&quot;: &quot;failed&quot;, &quot;seconds&quot;: 412, &quot;retries&quot;: 3, &quot;output&quot;: {&quot;text&quot;: &quot;…1 failed, 210 passed&quot;, &quot;truncated&quot;: true}, ...}</code> になり、後の <code>pr</code>・<code>merge</code>・<code>deploy</code>・<code>close</code> は <code>pending</code> で並ぶ。端末に入ってログを探さずに、どこで何が落ちたかをフロントで読める。</p>
+<p>Issue を 1 件だけ指したときに、通る工程を通る順に並べた <code>step_progress</code> を添える（<code>step_progress.py</code>）。番号を省いたときと 2 件以上を指したときは付けない。一覧は定期的に読まれ、Issue の数だけ出力が重なると重くなるためである。</p>
+<p>項目の意味と出力の長さの上限は <code>contracts/schemas/io/run.result.schema.json</code> の <code>step_progress</code> が持つ。組み立ては次のように決めている。</p>
+<ul>
+<li><strong>並びは記録でなく工程の定義から作る。</strong> まだ始めていない工程も見せ、残りが分かるようにするためである。モードを切り替えた Issue は、切り替えるまでに通った工程の後に、先のモードの工程が並ぶ。直す工程（<code>fix</code> など）は、行ったときだけ出る</li>
+<li><strong>前の工程へ戻ったら、もう一度通る工程は <code>pending</code> に戻す。</strong> 直した後や却下の後に、前の回の済みを残すと、今の中身で通ったように見えるためである。前の回に失敗した工程は、もう一度行うまで <code>failed</code> と出力を残す</li>
+<li><strong>省いた工程（<code>skipped</code>）を済みと分ける。</strong> 文書の一式が無い・検証ブランチの設定が無い・本番へのマージの承認を置かない・結果を待つデプロイが無いなどで、することが無かった工程である。確かめていないものを確かめたと読ませないためである</li>
+<li><strong>承認の回答を待って止まった分と、新しいバージョンで起動し直すために止まった分は、やり直しに数えない。</strong> どちらも工程の失敗ではないためである。止まっている間、その工程は <code>failed</code> でなく <code>pending</code> と出す</li>
+<li><strong>出力は、秘密の形に当たる行を伏せてから末尾を切る。</strong> 先に切ると、切れ目で形が崩れた秘密を見逃すためである。記録には伏せた後の末尾だけを工程ごとに 1 つ残し、次にその工程を行うときに消す。途中でプロセスが落ちた工程は <code>failed</code> になるが、出力は無い</li>
+</ul>
+<h2 id="nd-factory-が頼る形">nd-factory が頼る形</h2>
+<p>nd-factory は進み具合をフロントに出し、フロントから <code>ndf run</code> を流す。次の 5 つを公開の約束にし、変えるときは nd-factory へ知らせる。</p>
+<ul>
+<li>同じコマンドを打ち直すと、止まった工程から進む（<a href="run.html#%E8%A8%98%E9%8C%B2%E3%81%A8%E5%86%8D%E9%96%8B">記録と再開</a>）</li>
+<li>標準出力の最後の 1 行の結果 JSON（<code>status</code>・<code>items[].result</code>・<code>items[].reason</code>・<code>items[].pr</code>・<code>items[].usd</code>）と終了コード。形は <code>contracts/schemas/io/run.result.schema.json</code></li>
+<li><code>--concurrency &lt;数&gt;</code> で複数の Issue を同時に流せる</li>
+<li>停止理由は、文（<code>items[].reason</code>）とは別に <code>items[].stop.kind</code> の種類の値で読める（<a href="run.html#%E5%81%9C%E6%AD%A2%E7%90%86%E7%94%B1%E3%82%92%E7%A8%AE%E9%A1%9E%E3%81%A7%E8%AA%AD%E3%82%80">停止理由を種類で読む</a>）</li>
+<li>人の答えを待っているものは <code>items[].result</code> が <code>waiting</code> で読め（<code>--status</code> でも出る）、外から <code>--approve</code>・<code>--reject &lt;理由&gt;</code> で答えを渡せる（<a href="run.html#%E6%89%BF%E8%AA%8D">承認</a>）</li>
+</ul>
+<div class="pager"><a href="run-skills.html">前: Skill の判断の基準を読ませる</a><a href="run.html">次: Issue からマージ・リリースまでの自動開発</a></div></main>
+</div>
+</body>
+</html>

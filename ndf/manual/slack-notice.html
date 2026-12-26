@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>質問が出たら Slack に知らせる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>質問が出たら Slack に知らせる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/slack-notice.md">docs/ndf/manual/slack-notice.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#知らせが届く質問届かない質問">知らせが届く質問・届かない質問</a></li><li class="h2"><a href="#slack-に届くようにする">Slack に届くようにする</a></li><li class="h2"><a href="#自分で合い言葉を登録するとき">自分で合い言葉を登録するとき</a></li><li class="h2"><a href="#slack-に届かないとき">Slack に届かないとき</a></li><li class="h2"><a href="#通知を止める">通知を止める</a></li></ul></nav>
+<main>
+<h1 id="質問が出たら-slack-に知らせる">質問が出たら Slack に知らせる</h1>
+<p>AI が答えを待っているときに、Slack（仕事用のチャット）へ知らせるためのマニュアルです。最初は、どこにも届きません。読み終えると、知らせを届くようにする・届かない原因を確かめる・止めることができるようになります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>プロジェクト</td>
+<td>1 つのソフトウェアを作るためのファイルをまとめたフォルダーです</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>承認</td>
+<td>AI が出した質問に、「この内容で進めてよい」と答えることです</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないとき、いないときは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」を読みます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>知らせが届く質問と、届かない質問を知ります。</li>
+<li>合い言葉と届け先を登録します。</li>
+<li>AI に試しの質問を出してもらい、Slack に知らせが届くかを確かめます。</li>
+</ol>
+<p>この設定は、自分だけに効きます。ほかの人の知らせは変わりません。</p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF を入れたパソコン。まだなら <a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> を先に行います</li>
+<li>AI との会話の画面</li>
+<li>コマンド（文字で打つ命令）を入力する画面。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+</ul>
+<p>コマンドは、プロジェクトのフォルダーに移動してから打ちます。移動のしかたは、<a href="settings.html">NDF の設定を変える</a> の「プロジェクトのフォルダーに移動する」にあります。画面を開き直したら、もう一度移動します。</p>
+<h2 id="知らせが届く質問届かない質問">知らせが届く質問・届かない質問</h2>
+<p>知らせるのは、AI との会話で質問が出たときや、まとめて任せた仕事が人の答えや作業を待っているときです。</p>
+<p><strong>作り始める前の承認（「要求を承認するか」「設計を承認するか」）は、通知だけを待たないでください。</strong> 届くかどうかは、質問の出方で変わります。</p>
+<table>
+<thead>
+<tr>
+<th>質問の出方</th>
+<th>Slack の知らせ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI との会話の画面に、選ぶ形の質問として出た</td>
+<td>届きます</td>
+</tr>
+<tr>
+<td>会話の画面には出ず、答えを待つ質問の一覧にだけ入った。まとめて任せているときは、ふつうこちらです</td>
+<td>届きません</td>
+</tr>
+</tbody>
+</table>
+<p>新しい機能などを頼んだ後は、次のように自分で見に行きます。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、プロジェクトのフォルダーに移動してから、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf ask list
+</code></pre>
+<ul>
+<li>1 行目に「回答を待つ質問 1 件」のように件数が出ます。「0 件」なら、今は答える質問がありません。頼んだばかりなら、時間を置いてもう一度打ちます。</li>
+</ul>
+</li>
+<li>
+<p>1 件以上あれば、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問を読む」を行います。</p>
+<ul>
+<li>質問の内容を読んで、答えられます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="slack-に届くようにする">Slack に届くようにする</h2>
+<p>始める前に、Slack を管理している人に、次の 2 つを頼みます。</p>
+<ul>
+<li>通知を送るための合い言葉（ボットトークン）を発行してもらう。<code>xoxb-</code> で始まる文字です</li>
+<li>通知を受け取るチャンネルに、その通知の送り主（ボット）を加えてもらう</li>
+</ul>
+<p><strong>合い言葉は、パスワードと同じように扱います。</strong> 会話やチャットに貼ったり、GitHub に置いたりしないでください。</p>
+<ol>
+<li>
+<p>NDF を設定した人に、「私のパソコンのプロジェクトの <code>.env</code> に、<code>SLACK_BOT_TOKEN</code> という名前で、Slack の合い言葉を登録してほしい」と頼みます。<code>.env</code> は、合い言葉などをしまっておくファイルです。合い言葉は、その人が Slack の管理者から直接受け取ります。その人が自分のときや、いないときは、下の「自分で合い言葉を登録するとき」を行ってから、2 に進みます。</p>
+<ul>
+<li>登録が終わったと返事が来ます。通知が実際に届くかは、最後の手順で確かめます。</li>
+</ul>
+</li>
+<li>
+<p>Slack の左側の一覧で、通知を受け取るチャンネルの名前を押します。</p>
+<ul>
+<li>そのチャンネルの会話が、右側に開きます。</li>
+</ul>
+</li>
+<li>
+<p>開いた会話の一番上に出ている、チャンネルの名前を押します。左側の一覧の名前ではありません。</p>
+<ul>
+<li>チャンネルの説明の画面が開きます。「チャンネル情報」の一番下に「チャンネル ID」が見えます。<code>C</code> で始まる英数字です。書き留めてください。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ちます。<code>C0123456789</code> は、書き留めたチャンネル ID に置き換えます。</p>
+<pre><code class="language-bash">ndf settings set notify.slack_channel C0123456789 --scope local
+</code></pre>
+<ul>
+<li>1 行目に「notify.slack_channel を local に書いた」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>知らせに自分の名前を付けて、気づきやすくしたいときは、Slack の自分のプロフィールを開き、「…」（その他）のメニューから「メンバー ID をコピー」を選びます。名前を付けなくてよければ、7 に進みます。</p>
+<ul>
+<li><code>U</code> で始まる英数字がコピーされます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。<code>U0123456789</code> は、自分のメンバー ID に置き換えます。前の <code>&lt;@</code> と後ろの <code>&gt;</code> は残します。</p>
+<pre><code class="language-bash">ndf settings set notify.slack_mention &quot;&lt;@U0123456789&gt;&quot; --scope local
+</code></pre>
+<ul>
+<li>1 行目に「notify.slack_mention を local に書いた」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「通知を試したいので、選択肢のある質問を 1 つ出して」と頼みます。</p>
+<ul>
+<li>選んだチャンネルに知らせが届けば完了です。届かないときは、下の「Slack に届かないとき」を行います。</li>
+</ul>
+</li>
+</ol>
+<h2 id="自分で合い言葉を登録するとき">自分で合い言葉を登録するとき</h2>
+<p>NDF を自分で準備したときや、設定した人がいないときに行います。合い言葉は、Slack を管理している人から直接受け取ります。</p>
+<ol>
+<li>
+<p>AI との会話で、「<code>.env</code> は、GitHub に上がらない設定になっている？ なっていなければ、上がらないように直して」と頼みます。</p>
+<ul>
+<li>上がらない設定になっていると返事が来ます。この返事が来るまで、合い言葉は書きません。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、プロジェクトのフォルダーに移動してから、次のコマンドを打ちます。<code>.env</code> が無ければ、空のファイルを作るコマンドです。あれば、中身は変わりません。</p>
+<pre><code class="language-bash">touch .env
+</code></pre>
+<ul>
+<li>何も出ずに、次の文字を打てる状態に戻ります。</li>
+</ul>
+</li>
+<li>
+<p><code>.env</code> を開きます。Mac なら <code>open -e .env</code>、Windows なら <code>notepad.exe .env</code> と打ちます。</p>
+<ul>
+<li>文字を書ける画面が開きます。ほかの行があれば、消さずに残します。</li>
+</ul>
+</li>
+<li>
+<p>一番下に、次の 1 行を書きます。<code>xoxb-</code> から後ろは、受け取った合い言葉に置き換えます。<code>SLACK_BOT_TOKEN=</code> で始まる行がもうあれば、新しく足さずに、その行を書き換えます。</p>
+<pre><code class="language-text">SLACK_BOT_TOKEN=xoxb-受け取った合い言葉
+</code></pre>
+<ul>
+<li><code>=</code> の前後に空白が無ければ、正しく書けています。</li>
+</ul>
+</li>
+<li>
+<p>保存して、画面を閉じます。Mac なら command キーを押したまま S、Windows なら Ctrl キーを押したまま S を押すと、保存できます。</p>
+<ul>
+<li>登録は終わりです。「Slack に届くようにする」の 2 に戻ります。</li>
+</ul>
+</li>
+</ol>
+<h2 id="slack-に届かないとき">Slack に届かないとき</h2>
+<p>届け先・送り主・合い言葉の 3 つを、順に確かめます。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get notify.slack_channel
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列に、<code>C</code> で始まる英数字が見えます。これが、今の届け先です。<code>-</code> なら届け先が登録されていないので、上の「Slack に届くようにする」の 2 から 4 を行います。</li>
+</ul>
+</li>
+<li>
+<p>Slack の左側の一覧で、通知を受け取るチャンネルの名前を押します。</p>
+<ul>
+<li>そのチャンネルの会話が、右側に開きます。</li>
+</ul>
+</li>
+<li>
+<p>開いた会話の一番上に出ている、チャンネルの名前を押します。</p>
+<ul>
+<li>チャンネルの説明の画面が開き、「チャンネル情報」の一番下に「チャンネル ID」が見えます。1 で見た英数字と同じなら、届け先は合っています。違うときは、「Slack に届くようにする」の 4 で登録し直します。</li>
+</ul>
+</li>
+<li>
+<p>Slack を管理している人に、「通知の送り主（ボット）が、このチャンネルに加わっているかを確かめてほしい」と、チャンネルの名前を添えて頼みます。</p>
+<ul>
+<li>「加わっている」と返事が来れば、送り主は合っています。加わっていなければ、加えてもらいます。</li>
+</ul>
+</li>
+<li>
+<p>NDF を設定した人に、「私のパソコンのプロジェクトの <code>.env</code> に、<code>SLACK_BOT_TOKEN</code> が正しく登録されていて、今も使えるかを確かめてほしい」と頼みます。合い言葉の登録が無いか、間違っていると、ほかが合っていても届きません。</p>
+<ul>
+<li>「登録されていて、使える」と返事が来れば、合い言葉は合っています。合い言葉を会話に貼る必要はありません。</li>
+<li>その人が自分のときや、いないときは、「自分で合い言葉を登録するとき」の 2 から 5 で <code>.env</code> を開いて、合い言葉が書いてあるかを見ます。今も使えるかは、Slack を管理している人に聞きます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「通知を試したいので、選択肢のある質問を 1 つ出して」と頼みます。</p>
+<ul>
+<li>選んだチャンネルに知らせが届けば、直っています。まだ届かなければ、NDF を設定した人に、1 から 5 の結果を伝えて相談します。</li>
+</ul>
+</li>
+</ol>
+<h2 id="通知を止める">通知を止める</h2>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings unset notify.slack_channel --scope local
+</code></pre>
+<ul>
+<li>1 行目に「notify.slack_channel を local に書いた」と出ます。「書いた」は、消したことを設定に書き込んだという意味です。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get notify.slack_channel
+</code></pre>
+<ul>
+<li><code>value</code> の列が <code>-</code> なら、届け先が消えています。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「通知を試したいので、選択肢のある質問を 1 つ出して」と頼みます。</p>
+<ul>
+<li>質問が出ても Slack に知らせが届かなければ、止まっています。</li>
+<li>まだ届くときは、別の所にも届け先が登録されています。NDF を設定した人に、「<code>SLACK_CHANNEL_ID</code> の登録も消してほしい」と頼んでください。<code>SLACK_CHANNEL_ID</code> は、通知の届け先のチャンネルの番号を、このマニュアルのコマンドとは別の所（<code>.env</code> など）に登録するときの名前です。その人が自分のときや、いないときは、AI との会話で「<code>SLACK_CHANNEL_ID</code> がどこに登録されているかを調べて、消し方を教えて」と頼みます。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="skills.html">前: 目的に合う Skill を選んで使う</a><a href="slack-reading.html">次: Slack の内容を AI に読んでもらう</a></div></main>
+</div>
+</body>
+</html>

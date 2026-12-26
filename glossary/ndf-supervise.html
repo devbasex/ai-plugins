@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF のプランの実行（ndf-supervise） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF のプランの実行（ndf-supervise）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-supervise.md">docs/glossary/ndf-supervise.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-のプランの実行ndf-supervise">用語集: NDF のプランの実行（<code>ndf-supervise</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>supervise.py がプランをキューで流し、ステップを進めて結果を残すときの語。プラン・ステップ・ステージ・上限・進捗ログ</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>パイプライン</td>
+<td><code>pipeline</code></td>
+<td>キューが <code>--then</code> でつないだプランの列（実装 → 検査 → コードレビュー → 開発版 → 本番）。列の 1 つ分がステージ</td>
+<td>チェイン</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>プラン</td>
+<td><code>plan</code></td>
+<td><code>supervise.py</code> が流す 1 本の JSON（<code>plan.json</code>）。フェーズの手順をステップの列として持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>キューの続き</td>
+<td>—</td>
+<td><code>supervise.py queue --resume &lt;done&gt;</code>。前の起動のステージの並びを読み、完了していないプランを終えたステップから続け、後続のステージも流す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md</code></td>
+</tr>
+<tr>
+<td>実行条件</td>
+<td>—</td>
+<td>プランを流す前に打つコマンド。<code>skip_code</code> を返せば worktree を作らずに完了とする</td>
+<td>実行の条件</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>進捗ログ</td>
+<td><code>progress</code></td>
+<td>プランの実行中に 1 行 1 つの JSON で追記する記録（<code>progress.jsonl</code>）</td>
+<td>途中の報告</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>設定を探す木</td>
+<td>—</td>
+<td>supervise.py new が .ndf/ の設定を探すディレクトリの並び。--worktree のパス → --repo → --worktree のパスの /.worktrees/ より前 → 今のディレクトリの順。既定ブランチは、この並びで最初に存在する git の木から解く</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>ステップ</td>
+<td><code>step</code></td>
+<td>プランの steps の 1 要素。型は run / work / drive / judge / pr の 5 つ</td>
+<td>段（単独）</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>ステージ</td>
+<td><code>pipeline_stage</code></td>
+<td>パイプラインの中のプランのグループ 1 つ。中はキューで並列に流し、前のステージがすべて完了したときだけ次のステージが流れる。new sprint はステージごとにプランを書き出す（設計・設計承認ゲート・実装・検査・開発版・本番）</td>
+<td>段（単独）</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>resume</td>
+<td><code>resume</code></td>
+<td>new sprint のマニフェストで then_of のステージが持つ、そのステージから最後までを流す queue のコマンド。承認ゲートで止まった後に続きを流す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/mock/ndf-run.md</code></td>
+</tr>
+<tr>
+<td>judge のステップ</td>
+<td>—</td>
+<td>結果ファイルと規則の抜粋だけを渡し、次のステップを LLM に決めさせるステップ。Tool を持たない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>決定</td>
+<td>—</td>
+<td>judge のステップが返す、次に取る手</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>step / alive / worker / attention</td>
+<td>—</td>
+<td>進捗ログの行の種類。ステップの切り替わり・動きの無い間の生存・worker の進み・conductor の判断が必要な出来事（止まった・承認ゲート・同じ失敗の繰り返し・judge のステップで stop が出そう）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>done</td>
+<td>—</td>
+<td>キューが終わったときに書く結果の JSON。wait は done か attention の行まで待つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>資源のタグ</td>
+<td><code>resource_tag</code></td>
+<td>ステップが使う、共有する外部のスロットの名前（今は graphql だけ）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>資源のクォータ</td>
+<td><code>resource_limit</code></td>
+<td>資源のタグごとの、同時に流せるステップの本数の上限（.ndf/supervise.json の queue.resources）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>重なりの組</td>
+<td><code>overlap_pair</code></td>
+<td>同じステージの 2 本のプランで、触るファイルに重なる値（同じファイルで、名前が無いか交わる）を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-overlap-by-file.md</code></td>
+</tr>
+<tr>
+<td>偽の重なり</td>
+<td>—</td>
+<td>重なりの組と判定された 2 本のプランのうち、両方の実装の PR が実際に変えたファイルに共通するものが 1 つも無い組</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-overlap-by-file.md</code></td>
+</tr>
+<tr>
+<td>ディレクトリの設定</td>
+<td>—</td>
+<td>触るファイルの 1 行で、末尾が / のもの。設計の結果のステージは作業場所の既存のディレクトリをこの形に揃える。重なりの組の判定と除外の行に使わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>共有の一覧</td>
+<td><code>shared_list</code></td>
+<td>複数のプランが同じ行の並びへ書き足すファイル（索引など）。.ndf/supervise.json の queue.shared に書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-overlap-by-file.md</code></td>
+</tr>
+<tr>
+<td>除外の行</td>
+<td><code>concurrent_rule</code></td>
+<td>queue が実装の担当の指示文の末尾に足す 1 行。担当を起動する時点で走っている他のプランの触るファイルのうち、ディレクトリでないものを変えないよう求める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>前提のプラン</td>
+<td><code>after</code></td>
+<td>プランの JSON の <code>前提のプラン</code> に名前で挙げたプラン。その結果が完了でなければ、queue は挙げた側のプランを流さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-concurrent-files-and-prerequisites.md</code></td>
+</tr>
+<tr>
+<td>実装の上限</td>
+<td><code>impl_timeout</code></td>
+<td>プランの impl のステップ（worker の実装）の経過時間の上限（秒）。.ndf/supervise.json の impl_timeout か supervise.py new の --impl-timeout に書いたときだけ効き、書かなければ無い</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-step-budgets.md</code></td>
+</tr>
+<tr>
+<td>状態の保存先</td>
+<td>—</td>
+<td><code>supervise.py run</code> の <code>--state-dir</code>（省けば <code>&lt;プラン&gt;-state/</code>）。<code>progress.jsonl</code>・<code>report.md</code>・<code>state.json</code> を置き、<code>--from</code> の再開が前の実行の記録を読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>ステップの上限</td>
+<td>—</td>
+<td>プランの 上限。1 本の実行で流すステップの数の上限で、超えると「止まった」で終わる。ループの歯止め</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>修正のループ</td>
+<td>—</td>
+<td>検査のステップが落ちて修正の work へ行き、同じ検査へ戻ってくる遷移の輪</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>遅れの見張り</td>
+<td><code>slow</code></td>
+<td>ステップが想定の時間を超えたときに一次の調査を流し、待つ・打ち切る・再試行するを決める仕組み</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>前の実行</td>
+<td>—</td>
+<td>run --from で再開したとき、今の実行より前に同じプランを流した実行。--from を付けない最後の実行の始まりより後の記録を指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>失敗の遷移</td>
+<td>—</td>
+<td>ステップが落ちたときのルート。on_fail・on_section_missing・on_exit の 0 以外の終了コードのルート</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>ループを通らない最長の経路</td>
+<td>—</td>
+<td>プランの並びで後ろのステップへ行く遷移だけをたどった、最も長い経路。数はステップの数で、流し始めるステップを含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>worker のセッションの記録</td>
+<td>—</td>
+<td>会話を残す claude -p（Skill を回す work のステップ）が CLAUDE_CONFIG_DIR の projects の下へ書き足していく 1 本の JSONL。遅れの見張りが大きさの伸びを進みに数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>戻りの輪</td>
+<td>—</td>
+<td>修正の work を含まず、kind が「戻り」のステップを含む遷移の輪。戻りの上限の回数だけ回るものとして上限に数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md</code></td>
+</tr>
+<tr>
+<td>ベースブランチのマージ</td>
+<td>—</td>
+<td>ベースブランチの HEAD を作業ブランチへマージのコミットでマージ、衝突を解いてから合成の上で検査を続けるプランのステップ。用語集だけの衝突は用語集のマージで解き、ほかは修正の worker へ回す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/ndf-policies/references/deploy.md</code></td>
+</tr>
+<tr>
+<td>補正</td>
+<td>—</td>
+<td>conductor がテンプレートの書いたプランへ手で足した指示や値。プランを書き直す側は消さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>整形</td>
+<td>—</td>
+<td>規則を変えずにコードの形だけを揃えるコマンド。何を打つかはプロジェクトの設定が持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/SKILL.md</code></td>
+</tr>
+<tr>
+<td>一時的な失敗</td>
+<td>—</td>
+<td>GitHub や git の呼び出しが 0 以外で終わり、実行し直せば通りうる失敗（5xx・接続の切断）。実行し直しても残れば、読めなかったとして止まる（#1941）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>再起動</td>
+<td><code>resume_prompt</code></td>
+<td>supervise の full のステップで、作業の結果ファイルが無いまま応答が終わったとき、同じ会話（--resume）へ続けるよう送ること。3 回まで（#2337）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>ステップの延長</td>
+<td>—</td>
+<td>drive のステップの子孫（駆動と、駆動が起動した init）が自分の見込みの秒を延長のファイル（NDF_STEP_EXTEND_FILE の指すパス）へ書き、エンジンがその試行の締め切りを with_margin を足して後ろへずらすこと。前へはずらさない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-step-budgets.md</code></td>
+</tr>
+<tr>
+<td>仕上げのプラン</td>
+<td>—</td>
+<td><code>supervise.py new close</code> が組むプラン（記録の <code>フェーズ</code> の値は「まとめ」）。確定仕様化・リリース後テスト・振り返り・Issue を閉じる・棚卸しのステップを持つ（#2914）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-plan-cost.md</code></td>
+</tr>
+<tr>
+<td>走らなかったステップ</td>
+<td>—</td>
+<td>起動の判定などの終了コードで飛ばされ、プランの実行で通らなかったステップ。フェーズレポートの「通ったステップ」の後に、ステップの id と飛ばした判定の要約を 1 行で並べる（#2914）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-plan-cost.md</code></td>
+</tr>
+<tr>
+<td>プランの参照</td>
+<td>—</td>
+<td>プランが値の代わりに持つ、値の取り先の名前（次に空いている開発版・Issue のリリース記録を置いた PR・前のプランが出した PR・承認したコミットと照らすブランチの HEAD）。流す直前に実行の核が値へ解決する（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>解決の記録</td>
+<td>—</td>
+<td>1 回の実行がプランの参照ごとに解決した値と出所。実行の記録の行として残り、プランのファイルへは書き戻さない（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>承認時の値</td>
+<td>—</td>
+<td>承認ゲートで人か MVV 判定が承認資料で見た値（承認したコミット・バージョン）。流す直前に解決した値と照らし、食い違えば流さずに人へ戻す（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>解決のスナップショット</td>
+<td>—</td>
+<td>流し直しでも同じ値を使う参照（バージョン）の解決した値と決め直しの履歴を、プランの状態ディレクトリに残すファイル（<code>refs.json</code>）（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>プランのハッシュ</td>
+<td>—</td>
+<td>プランの型で読んだ中身を、キーを並べ替えた JSON にして取った sha256。完了したプランが変わったかを測る（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>プランの進行の記録</td>
+<td>—</td>
+<td>supervise のプランのステップごとの終了コード・秒・ドルを 1 行ずつ残す記録（<code>&lt;状態のディレクトリ&gt;/progress.jsonl</code>）。開発ループのまとめのプランでは <code>.ndf/loop/&lt;名&gt;/lap-&lt;番号&gt;/close*/</code> の下にある（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-backlog-refinement-depths.md</code></td>
+</tr>
+<tr>
+<td>フェーズの結果</td>
+<td>—</td>
+<td>supervise の 1 つのプランの実行の終わり方を結果 JSON の形で書いたファイル（状態ディレクトリの phase-result.json）。supervise.py run の終了コードはこの status から決まる（#2337）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md</code></td>
+</tr>
+<tr>
+<td>無進捗の打ち切り</td>
+<td>—</td>
+<td>実装のステップで、進みの観測が無進捗の許容時間を越えて途絶えたときだけ打ち切ること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>無進捗の許容時間</td>
+<td><code>impl_stall_seconds</code></td>
+<td>実装のステップで、最後の進みの観測から無進捗の打ち切りまでに待つ秒。.ndf/supervise.json の impl_stall_seconds か supervise.py new の --impl-stall で決め、無ければ 1800 秒</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>進みの観測</td>
+<td>—</td>
+<td>実装のステップの間に、会話の記録の伸び・進捗ログの行・コミットの増加のどれかを見つけること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>負荷とメモリの値</td>
+<td>—</td>
+<td>進捗ログの行に載せるマシンの負荷の組。load average（1・5・15 分）、MemAvailable（MiB）、スワップの合計と空き（MiB）。進捗ログの行では host の項目に置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-progress-host-and-queue-waits.md</code></td>
+</tr>
+<tr>
+<td>マシンの上の pytest の数</td>
+<td>—</td>
+<td>進捗ログの行を書いた時点で、supervise と同じ PID の名前空間から見える pytest の本体のプロセスの数。起動の経路（supervise・AI の Bash・人のシェル）を区別しない。xdist の作業プロセスは別に数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-progress-host-and-queue-waits.md</code></td>
+</tr>
+<tr>
+<td>待ちの理由</td>
+<td>—</td>
+<td>プランが queue の中で待った原因。流れ始める前に解ける待ち（重なり（overlap）・plans・前提のプラン（deps）・計画の上限（plan_limit））と、流れている間にステップごとに起きる資源のクォータ（resource）の空きの待ちの 5 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/relay.md</code></td>
+</tr>
+<tr>
+<td>待ちの秒</td>
+<td>—</td>
+<td>queue の結果のプランの項目に置く、待ちの理由ごとに待った秒（waits）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>メモリの山</td>
+<td>—</td>
+<td>全体テストを流している間に、マシンの使用中のメモリ（合計 − MemAvailable）とスワップの使用量が取った最大の値</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-progress-host-and-queue-waits.md</code></td>
+</tr>
+<tr>
+<td>最後の検査</td>
+<td>—</td>
+<td>スプリントの終わりに <code>supervise.py new close</code> が組む検査（計画名 <code>&lt;スプリント&gt;-final</code>）。確定仕様化の Pull Request をマージした後に流れ、スプリントに属する Pull Request のうち、どの検査もまだ見ていない差分を拾う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>スプリントの検査</td>
+<td>—</td>
+<td><code>supervise.py new sprint</code> が組む、スプリントの Pull Request を対象にした検査。マージの後に検査のマーカーを進める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-final-check-scope.md</code></td>
+</tr>
+<tr>
+<td>検査のマーカー</td>
+<td>—</td>
+<td>前回の検査が見終えた位置を持つ origin のブランチ。リファクタリングを含む検査のマーカー（<code>check-done/check</code>）とコードレビューのマーカー（<code>check-done/review</code>）の 2 本がある</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-final-check-scope.md</code></td>
+</tr>
+<tr>
+<td>最後の検査の範囲</td>
+<td>—</td>
+<td>最後の検査が見る差分。スプリントに属する Pull Request のうち、検査済みでないもの。範囲が空か文書のファイルだけなら、最後の検査は流れない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-final-check-scope.md</code></td>
+</tr>
+<tr>
+<td>スプリントに属する Pull Request</td>
+<td>—</td>
+<td>head のブランチの最後の区切りがスプリントの名前に等しい（<code>sprint/&lt;名前&gt;</code>・<code>spec/&lt;名前&gt;</code>）か、ブランチ名がスプリントの Issue の番号を <code>issue-&lt;番号&gt;</code> の形で持つ Pull Request</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-final-check-scope.md</code></td>
+</tr>
+<tr>
+<td>まとめのステージ</td>
+<td>—</td>
+<td><code>supervise.py new close</code> が組む <code>sprint.json</code> のステージのうち、仕上げのプランを流すステージ（ステージの名前は <code>まとめ</code>）。<code>pace: fast</code> / <code>normal</code> では先頭に置き、最後の検査・開発版・本番はその後ろに <code>then_of: まとめ</code> で続く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-final-check-scope.md</code></td>
+</tr>
+<tr>
+<td>最終の検査</td>
+<td>—</td>
+<td>スプリントのまとめの先頭で流す検査（<code>&lt;スプリント名&gt;-final</code>）。変更が無ければ終了コード 3 で終わり、後続の開発版・本番・リリースのリクエストのプランは実行条件で飛ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-empty-requests-and-settled-gates.md</code></td>
+</tr>
+<tr>
+<td>修正ステップ</td>
+<td>—</td>
+<td>指摘や失敗を直すステップ（fix ステップ）。担う worker は修正用の worker</td>
+<td>直しのステップ、直しの worker</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-terms-and-settings-renames.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-slide.html">前: 用語集: NDF のスライドの作成（ndf-slide）</a><a href="ndf-training-optout.html">次: 用語集: NDF の学習の設定（ndf-training-optout）</a></div></main>
+</div>
+</body>
+</html>

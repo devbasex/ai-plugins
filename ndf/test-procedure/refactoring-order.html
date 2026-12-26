@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>リファクタリングの Issue が先に進むことを確かめる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/test-procedure</span>リファクタリングの Issue が先に進むことを確かめる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/test-procedure/refactoring-order.md">docs/ndf/test-procedure/refactoring-order.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#テストの途中で-issue-が始まったとき">テストの途中で Issue が始まったとき</a></li><li class="h2"><a href="#1-待っている日数が表に出る">1. 待っている日数が表に出る</a></li><li class="h3"><a href="#開く所">【開く所】</a></li><li class="h3"><a href="#すること">【すること】</a></li><li class="h3"><a href="#よい状態">【よい状態】</a></li><li class="h2"><a href="#2-ほかの-issue-より前に並ぶ">2. ほかの Issue より前に並ぶ</a></li><li class="h3"><a href="#開く所-1">【開く所】</a></li><li class="h3"><a href="#すること-1">【すること】</a></li><li class="h3"><a href="#よい状態-1">【よい状態】</a></li><li class="h2"><a href="#3-人が頼めばほかの-issue-を前に出せる">3. 人が頼めば、ほかの Issue を前に出せる</a></li><li class="h3"><a href="#開く所-2">【開く所】</a></li><li class="h3"><a href="#すること-2">【すること】</a></li><li class="h3"><a href="#よい状態-2">【よい状態】</a></li><li class="h2"><a href="#終わったら">終わったら</a></li></ul></nav>
+<main>
+<h1 id="リファクタリングの-issue-が先に進むことを確かめる">リファクタリングの Issue が先に進むことを確かめる</h1>
+<p>NDF が自分で作ったリファクタリングの Issue が、ほかの依頼より先に並び、待っている日数が表に出ることを確かめるための手順書です。上から順に進めれば終わります。</p>
+<p>このテストに出てくる言葉は、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>仕事の依頼を 1 件ずつ書いた、GitHub という Web サイトのページです。「#130」のような番号が付きます</td>
+</tr>
+<tr>
+<td>リファクタリング</td>
+<td>ソフトウェアの動きを変えずに、プログラムの中を整理し直すことです</td>
+</tr>
+<tr>
+<td>計画</td>
+<td>任せた Issue をどの順番で進めるかなどを、NDF が決めたものです。順番の変更を頼むと、NDF がこの計画を書き直します</td>
+</tr>
+<tr>
+<td>起票</td>
+<td>Issue を作ることです。「起票から 3 日」は、Issue が作られてから 3 日たったという意味です</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>文字を打ってパソコンに命令する画面です。Mac では「ターミナル」、Windows では「Ubuntu」か「WSL」という名前です</td>
+</tr>
+</tbody>
+</table>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>
+<p>NDF に Issue をまとめて任せているプロジェクト。まだ任せていなければ、<a href="../manual/plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「まとめて任せる」を行います</p>
+</li>
+<li>
+<p>まだ始まっていない、NDF が作ったリファクタリングの Issue 1 件。題が「リファクタリング:」で始まります。AI との会話で「NDF が作ったリファクタリングの Issue で、まだ始まっていないものの番号を教えて」と聞いて調べます。無ければ、このテストはできません。NDF が作るのを待ちます</p>
+</li>
+<li>
+<p>まだ始まっていない、ほかの Issue 1 件。急ぎと伝えたり、順番を決めたりしていないものを使います。AI との会話で、次の文を打って調べます</p>
+<pre><code class="language-text">NDF にまとめて任せている Issue のうち、まだ始まっていなくて、順番を待っているものの番号と題を教えて。
+NDF が作ったリファクタリングの Issue、急ぎの Issue、私が順番を決めた Issue、NDF が先に直すと決めた不具合の Issue は除いて
+</code></pre>
+<p>「#130 申し込みボタンを直す」のように、番号と題が返ってきます。いくつも返ってきたら、どれか 1 件を選びます。1 件も無ければ、このテストはまだできません。新しい依頼をまとめて任せてから、もう一度聞きます</p>
+</li>
+</ul>
+<p>ここでは、リファクタリングの Issue を #150、ほかの Issue を #130 として説明します。番号は、自分の Issue の番号に置き換えます。</p>
+<h3 id="テストの途中で-issue-が始まったとき">テストの途中で Issue が始まったとき</h3>
+<p>Issue の作業が始まると、表の <code>result</code> の列が <code>queued</code>（順番を待っている）から <code>running</code>（進んでいる）に変わります。どうするかは、順番の変更を頼む前か後かで違います。順番の変更は、「3. 人が頼めば、ほかの Issue を前に出せる」の手順 1 で頼みます。</p>
+<table>
+<thead>
+<tr>
+<th>いつ</th>
+<th><code>running</code> になった Issue</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>順番の変更を頼む前（確かめること 1 と 2 の途中）</td>
+<td>#150</td>
+<td>まだ始まっていない、別のリファクタリングの Issue を選び、確かめること 1 の最初からやり直します</td>
+</tr>
+<tr>
+<td>順番の変更を頼む前（確かめること 1 と 2 の途中）</td>
+<td>#130</td>
+<td>まだ始まっていない、別のほかの Issue を選び、確かめること 1 の最初からやり直します</td>
+</tr>
+<tr>
+<td>順番の変更を頼んだ後（確かめること 3 の途中）</td>
+<td>#130 だけ</td>
+<td><strong>やり直しません。</strong> 頼んだとおり #130 が先に始まったので、よい状態です</td>
+</tr>
+<tr>
+<td>順番の変更を頼んだ後（確かめること 3 の途中）</td>
+<td>#150（#130 も <code>running</code> のときを含みます）</td>
+<td>どちらが先に進んだかを確かめられません。#150 と #130 の両方を、まだ始まっていない別の Issue に替え、確かめること 1 の最初からやり直します</td>
+</tr>
+</tbody>
+</table>
+<p>替わりの Issue が無いときは、NDF が新しいリファクタリングの Issue を作るまで待ってから、やり直します。</p>
+<h2 id="1-待っている日数が表に出る">1. 待っている日数が表に出る</h2>
+<h3 id="開く所">【開く所】</h3>
+<p>コマンドを入力する画面を開き、プロジェクトのフォルダーへ移動します。開き方と移動のしかたは、<a href="../manual/progress.html">進み具合を見る</a> にあります。</p>
+<p>手順 5 からは、AI との会話の画面と、GitHub のページを使います。</p>
+<h3 id="すること">【すること】</h3>
+<ol>
+<li>
+<p>次の文字を打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf supervisor --status
+</code></pre>
+</li>
+<li>
+<p>表の左から 2 列目（<code>name</code>）で、#150 の行を探します。</p>
+</li>
+<li>
+<p>その行の <code>reason</code> の列を読みます。</p>
+</li>
+<li>
+<p>表の上に出た短い文の中で、「リファクタリング:」の後ろを読みます。</p>
+</li>
+<li>
+<p>AI との会話で「#150 のページの URL を教えて」と打ち、Enter キーを押します。URL は、<code>https://</code> で始まる、ページの場所を表す文字です。</p>
+</li>
+<li>
+<p>返ってきた URL を押します。押しても開かなければ、URL を写して、Chrome や Safari など、ふだん Web サイトを見るソフトの上の欄に貼り、Enter キーを押します。</p>
+</li>
+<li>
+<p>題の下にある、一番上の説明文の枠を見ます。枠の上の端の、作った人の名前の近くに、「opened 3 days ago」（3 日前に作られた）のような英語の文字があります。その「3 days ago」の所に、押さずにマウスの矢印を重ねます。</p>
+</li>
+<li>
+<p>手順 7 で見た作成日時から今までに、丸 1 日（24 時間）が何回たったかを数え、手順 3 で読んだ日数と比べます。</p>
+</li>
+</ol>
+<h3 id="よい状態">【よい状態】</h3>
+<ol>
+<li>短い文と、表が出ます。</li>
+<li>#150 の行があり、<code>result</code> の列が <code>queued</code> です。</li>
+<li>「起票から 3 日、まだ始まっていない」のように出ます。起票は、Issue を作ることです。この例は、「Issue が作られてから 3 日たったが、作業はまだ始まっていない」という意味です。日数が正しいかは、手順 5 から 8 で確かめます。後ろに「（#110 と同じ…」のような、途中で切れた文が続いていても、よい状態です。#110 が終わるのを待っているという意味で、切れていない文は、手順 4 で読む所に出ます。</li>
+<li>#150 について、手順 3 と同じ日数が出ます。</li>
+<li><code>https://github.com/</code> で始まり、<code>150</code> で終わる URL が返ってきます。</li>
+<li>#150 のページが開き、一番上に題と「#150」が見えます。「Sign in」と出たときや、ページが見つからないと出たときは、GitHub にログインしてから開き直します。</li>
+<li>作られた日付と時刻が、小さく出ます。これが作成日時です。</li>
+<li>数えた日数と、手順 3 の日数が同じです。24 時間に満たない分は数えません。たとえば、12 月 1 日の 10 時に作られた Issue は、12 月 4 日の 15 時には「3 日」、12 月 4 日の 9 時には「2 日」です。表を出してから時間がたっているときは、手順 1 で表を出し直してから比べます。</li>
+</ol>
+<h2 id="2-ほかの-issue-より前に並ぶ">2. ほかの Issue より前に並ぶ</h2>
+<h3 id="開く所-1">【開く所】</h3>
+<p>確かめること 1 で出した表を、そのまま使います。</p>
+<h3 id="すること-1">【すること】</h3>
+<ol>
+<li>表で、#150 の行と #130 の行の上下を比べます。</li>
+</ol>
+<h3 id="よい状態-1">【よい状態】</h3>
+<ol>
+<li>#150 の行が、#130 の行より上にあります。</li>
+</ol>
+<h2 id="3-人が頼めばほかの-issue-を前に出せる">3. 人が頼めば、ほかの Issue を前に出せる</h2>
+<h3 id="開く所-2">【開く所】</h3>
+<p>AI との会話の画面を開きます。手順 3 からは、コマンドを入力する画面に戻ります。</p>
+<h3 id="すること-2">【すること】</h3>
+<ol>
+<li>AI との会話で「#130 を #150 より先に進めて」と打ち、Enter キーを押します。</li>
+<li>頼んだ順番を計画に反映した（NDF が、進める順番を書き直した）という返事を待ちます。</li>
+<li>コマンドを入力する画面で <code>ndf supervisor --status</code> と打ち、Enter キーを押します。</li>
+<li>#130 の行と #150 の行の上下を比べます。</li>
+</ol>
+<h3 id="よい状態-2">【よい状態】</h3>
+<ol>
+<li>頼みを受け付けたという返事が来ます。</li>
+<li>「計画に反映した」という内容の返事が来ます。数分かかることがあります。</li>
+<li>新しい表が出ます。</li>
+<li>次のどちらかなら、よい状態です。
+<ul>
+<li>#130 の行が、#150 の行より上に変わっている。</li>
+<li>#130 の <code>result</code> が <code>running</code> で、#150 は <code>queued</code> のままである。頼んだとおり #130 が先に始まったので、やり直しは要りません。</li>
+</ul>
+</li>
+</ol>
+<p>#150 が <code>running</code> になっていたときだけは、上の「テストの途中で Issue が始まったとき」の表の一番下の行を行います。</p>
+<h2 id="終わったら">終わったら</h2>
+<p>順番を元に戻したいときは、AI との会話で「#150 を #130 より先に進めて」と頼みます。</p>
+<p>よい状態にならなかったときは、表の文字と、AI の返事の文を写して、NDF を設定した人に伝えます。</p>
+<div class="pager"><a href="patrol-times.html">前: 自動の点検の次の時期が表示されることを確かめる</a><span></span></div></main>
+</div>
+</body>
+</html>

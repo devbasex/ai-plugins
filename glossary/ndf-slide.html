@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF のスライドの作成（ndf-slide） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF のスライドの作成（ndf-slide）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-slide.md">docs/glossary/ndf-slide.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-のスライドの作成ndf-slide">用語集: NDF のスライドの作成（<code>ndf-slide</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>スライドを生成スクリプトで作り、Google Slides へ変換して確かめるときの語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>トーン＆マナー</td>
+<td>—</td>
+<td>スライドの書体・色・文字サイズ・著作権表示・ロゴの値の組。プロジェクトごとに差し替える</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>ページの枠組み</td>
+<td>—</td>
+<td>見出し・罫線・ロゴ・著作権表示・ページ番号の位置を固定した、ページを作る共通の関数（page / box / note / tbl / section）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>生成スクリプト</td>
+<td>—</td>
+<td>pptx を出力するスクリプト（pptxgenjs の build-deck.js）。スライドの SSOT になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>汎用テンプレート</td>
+<td>—</td>
+<td>会社色を持たないトーン＆マナーとページの枠組みを持つ、生成スクリプトの出発点</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>構成メモ</td>
+<td>—</td>
+<td>スライドのページごとの番号・見出し・役割・根拠の表と、構成の考え方を書いた文書</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>台本</td>
+<td>—</td>
+<td>ページごとの見出しと読み上げの原稿。配分秒数は見出しに付けてよい（任意）。スピーカーノートへ入れる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>トーン＆マナーのファイル</td>
+<td>—</td>
+<td>プロジェクトのトーン＆マナーの値を持つ JSON（slides/theme.json）。書いた項目だけが汎用テンプレートの既定値を上書きする</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-slide.md</code></td>
+</tr>
+<tr>
+<td>尺</td>
+<td>—</td>
+<td>台本の読み上げにかかる時間。読み上げの字数を 350 字/分で割って出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-slide-generation.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-release.html">前: 用語集: NDF のリリース（ndf-release）</a><a href="ndf-supervise.html">次: 用語集: NDF のプランの実行（ndf-supervise）</a></div></main>
+</div>
+</body>
+</html>

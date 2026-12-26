@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の課題の棚卸し（ndf-issue-upkeep） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の課題の棚卸し（ndf-issue-upkeep）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-issue-upkeep.md">docs/glossary/ndf-issue-upkeep.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の課題の棚卸しndf-issue-upkeep">用語集: NDF の課題の棚卸し（<code>ndf-issue-upkeep</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>backlog-refinement と out-of-scope が Issue を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>棚卸し</td>
+<td>—</td>
+<td>既存の Issue の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。スクラムのバックログリファインメントに当たる。工程表の行名（進捗記録の stage の値）でもある</td>
+<td>手入れ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>区分</td>
+<td>—</td>
+<td>backlog-refinement が Issue ごとに決める 8 つ（<code>そのまま</code>・<code>追記が要る</code>・<code>書き直しが要る</code>・<code>閉じてよい</code>・<code>やらない</code>・<code>重複</code>・<code>ルートコーズ</code>・<code>要判断</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>現象レイヤー</td>
+<td>—</td>
+<td>Issue が実際に現れている場所。ファイル・クラス・レイヤーのいずれかで書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/grouping.md</code></td>
+</tr>
+<tr>
+<td>修正レイヤー</td>
+<td>—</td>
+<td>原因を直すべき場所。その責務を持つべき場所までさかのぼる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>ルートコーズ</td>
+<td>—</td>
+<td>修正レイヤーが現象レイヤーと違う Issue に付ける区分。現れている場所では直さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>クラスタ</td>
+<td>—</td>
+<td>同じ修正レイヤーを指す Issue の集合</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>親 issue</td>
+<td>—</td>
+<td>クラスタの修正レイヤーを直すために新しく作る Issue</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>子 issue</td>
+<td>—</td>
+<td>クラスタに属する既存の Issue。親 issue を作った後も閉じない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>修正方針</td>
+<td>—</td>
+<td>修正レイヤーへの直し方。移動 / 統合 / 新設 / 向きの修正 / 分離 の 5 つ</td>
+<td>採る手</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/grouping.md</code></td>
+</tr>
+<tr>
+<td>やらない</td>
+<td>—</td>
+<td>Issue そのものは成り立つが、抱える費用が直す費用を下回ると決める区分の値</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>再検討条件</td>
+<td>—</td>
+<td>「やらない」で閉じた Issue を再び考える条件</td>
+<td>再燃の条件</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>範囲外の Issue</td>
+<td>—</td>
+<td>この変更の受け入れ条件にも直す対象にも入らない Issue。見つけたその場で issue にする</td>
+<td>範囲外の課題</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>起票先</td>
+<td>—</td>
+<td>issue-file.py create が Issue を作るリポジトリ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/out-of-scope/references/issue-target.md</code></td>
+</tr>
+<tr>
+<td>由来</td>
+<td>—</td>
+<td>範囲外の Issue を見つけた元。PR #&lt;番号&gt; か issue #&lt;番号&gt; の形で書く。Pull Request がまだ無ければ起点の issue</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/out-of-scope/SKILL.md</code></td>
+</tr>
+<tr>
+<td>本文の骨格</td>
+<td>—</td>
+<td>範囲外の Issue の本文が持つ見出し。Issue の記載項目の定義（plugins/ndf/scripts/data/issue-items.json）の項目名で書き、種類ごとの必須の項目・起票者の推定・由来を含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/out-of-scope-issue-file.md</code></td>
+</tr>
+<tr>
+<td>提示の要約値</td>
+<td>—</td>
+<td>承認資料に載せた内容から作る sha256。issue-file.py の create では起票先・題・本文・ラベル、note では打つ先・番号・1 行から作り、同意の後の --approved に渡して、示した内容と打つ内容が同じことを確かめる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/out-of-scope-issue-file.md</code></td>
+</tr>
+<tr>
+<td>上流リポジトリ</td>
+<td>—</td>
+<td>NDF の Skill・エージェント・hook の実体を持つリポジトリ</td>
+<td>配布元のリポジトリ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/out-of-scope/references/issue-target.md</code></td>
+</tr>
+<tr>
+<td>開発対象リポジトリ</td>
+<td>—</td>
+<td>NDF を使って開発している側のリポジトリ。gh repo view が返すもの</td>
+<td>開発対象のリポジトリ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/out-of-scope/references/issue-target.md</code></td>
+</tr>
+<tr>
+<td>品質のクォータ</td>
+<td>—</td>
+<td>棚卸しの順位付けで、品質向上の Issue（定義したラベルの Issue）に先に割り当てる容量の割合。最低の件数を持ち、残りの容量を今の順位で埋める。.ndf/backlog.json の quality セクションで定義したときだけ効く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>プロダクトバックログ</td>
+<td>—</td>
+<td>open の Issue を着手の順に並べた全体。マイルストーンの順（上の層）→ マイルストーンの中の順位（下の層）の辞書順で読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>スプリントバックログの候補</td>
+<td>—</td>
+<td>1 つのマイルストーンの中の Issue を順位で並べたもの。次のスプリントはその先頭から容量の分を切り出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>遅延コスト</td>
+<td>—</td>
+<td>Issue の着手を遅らせると失う量の相対値。実害の大きさ・時間的重要度・リスク低減の 3 つの見積の段階の和。略して CoD</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/milestones.md</code></td>
+</tr>
+<tr>
+<td>実害の目安</td>
+<td>—</td>
+<td>実害の大きさの見積の段階の帯を影響範囲の区分で決める表。既定は全体の停止・データの損失・安全機構の欠落が 13〜20、一部の機能の誤動作・手戻りが 5〜8、表示や終了コードの誤り（結果は正しい）が 2〜3、どれにも当たらなければ 1。帯の中の値はアンカー（段階を比べる基準の Issue）と比べて決める。設定で変えられる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>退避策の状態</td>
+<td>—</td>
+<td>退避策・回避策が実際に止まるのを防いでいるか（防いでいる / 部分的 / 無い）。防いでいるときだけ実害の大きさとリスク低減を下げる根拠になる。実害の大きさを下げてよいのは実害の目安の区分を 1 つ下げるまでである</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>WSJF</td>
+<td>—</td>
+<td>遅延コストを大きさの見積の段階で割った値。人が実施する前提の一般的な形で、順位の値の大きさの指数が 1 のときに当たる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>見積の段階</td>
+<td>—</td>
+<td>遅延コストの 3 つの要素と大きさに付ける相対値。設定の尺度（既定は 1, 2, 3, 5, 8, 13, 20）の中から選ぶ。大きさは AI エージェントが実施したときの費用（所要時間・LLM の費用・変更量）で付け、人の工数では付けない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>切り出しの境界</td>
+<td>—</td>
+<td>マイルストーンの中の順位を、大きい Issue のクォータに当てた 1 切れを除いて先頭から、大きさの見積の段階の和が容量の残りに収まるまで取ったときの、最後の Issue</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>前倒しの候補</td>
+<td>—</td>
+<td>後ろのマイルストーンか未設定にあり、遅延コストが直近のマイルストーンの切り出しの境界の Issue より余白以上に高い Issue</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/milestones.md</code></td>
+</tr>
+<tr>
+<td>後ろ倒しの候補</td>
+<td>—</td>
+<td>直近のマイルストーンのうち、同じマイルストーンの Issue が依存していない Issue の中で遅延コストが最も低い 1 件。前倒しの候補の最小の遅延コスト以上のものと、順序で次のマイルストーンが無いときは出さない。前倒しの候補と対にして示す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/milestones.md</code></td>
+</tr>
+<tr>
+<td>容量</td>
+<td>—</td>
+<td>1 つのスプリントへ切り出す大きさの見積の段階の和の上限。設定か引数で受け、既定値を持たない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>余白</td>
+<td>—</td>
+<td>前倒しの候補にするために、遅延コストが切り出しの境界の Issue を上回るべき尺度の段階の数。既定は 1</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>自動の閾値</td>
+<td>—</td>
+<td>前倒しを承認なしに反映するために、実害の大きさかリスク低減のどちらかが届くべき段階。既定は 8</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>バックログの設定</td>
+<td>—</td>
+<td>尺度・余白・自動の閾値・容量・被依存の対応表・ラベルの下限・大きさの指数・大きい Issue の閾値とスロットの割合・実害の目安・アンカーを持つ <code>.ndf/backlog.json</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>順位の値</td>
+<td>—</td>
+<td>遅延コストを大きさの見積の段階の α 乗で割った値（α は大きさの指数）。マイルストーンの中の順位を決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>大きさの指数</td>
+<td>—</td>
+<td>順位の値で大きさの見積の段階に掛ける指数 α。0 以上 1 以下で、既定は 0.3（AI エージェントが実施する前提）。1 で WSJF、0 で遅延コストだけになる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>大きい Issue</td>
+<td>—</td>
+<td>大きさの見積の段階が設定の閾値（既定は尺度の上から 2 番目。既定の尺度では 13）以上の Issue</td>
+<td>大きい課題</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>大きい Issue のクォータ</td>
+<td>—</td>
+<td>容量のうちスロットの割合（既定 0.5）の分を、マイルストーンの中で遅延コストが最大の大きい Issue の 1 切れへ先に当てる取り決め。容量が無い回は出さない</td>
+<td>大きい課題のクォータ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>分割が必要</td>
+<td>—</td>
+<td>大きい Issue のクォータに当たったが、スロットに収まるサブイシューが無く Issue そのものもスロットを超える状態。報告に出し、自動で分割しない</td>
+<td>分割が要る</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>人の判断待ち</td>
+<td>—</td>
+<td>着手の前に人の判断（needs-decision・承認ゲート）を要する状態。費用に数えず、順位の値を変えずにマーカーとして出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>候補の上限</td>
+<td>—</td>
+<td>1 回の棚卸しで区分を決める候補の数の上限。candidates の --limit、.ndf/backlog.json の candidate_limit、既定 10 の順に決まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>持ち越し</td>
+<td>—</td>
+<td>候補の上限を超えたため、その回で区分を決めずに残した候補。candidates の metrics.deferred に番号だけが載る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>原因の型</td>
+<td>—</td>
+<td>Issue を原因で分けた A〜I の区分。A 失敗の判定・B 記録とログ・C 回復と再開・D 待ちと上限・E 解決の時点・F 並行の衝突・G 機能と方針・H 文書・I その他（#2335）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/overhaul.md</code></td>
+</tr>
+<tr>
+<td>柱</td>
+<td>—</td>
+<td>大方針の子で、根本原因の仕組みごとに直す Issue。#2335 では P0〜P8（#2336〜#2344）（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-backlog-refinement-depths.md</code></td>
+</tr>
+<tr>
+<td>差分の棚卸し</td>
+<td>—</td>
+<td>開発ループでは数回のループの 1 回に 1 回（既定 3 回。<code>.ndf/backlog.json</code> の <code>depths.diff.every</code>）、ループの外では毎スプリントのまとめで行う棚卸しの深さ。振り返りの範囲の変更で食い違った本文の訂正・直ったのに開いたままの Issue を閉じる・閉じた親の子の見直し・その範囲で起票した Issue（振り返りの範囲の始まりの時刻より後に作られた Issue）への見積の段階の付与だけを行う（#2315・#2914）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>振り返りの範囲</td>
+<td>—</td>
+<td>1 回の振り返りと差分の棚卸しが扱うループの 1 回の並び。まだどの範囲にも入っていない見送ったループの 1 回（深さの記録の <code>diff</code> の <code>not_due</code> の行）と、今のループの 1 回からなる。ループの外では今のスプリントだけで、見送ったループの 1 回は次に開発ループで走らせる回まで残る。深さの記録の <code>diff</code> の <code>due</code> の行の <code>values.scope</code> に残る（#2914）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>起動の判定</td>
+<td>—</td>
+<td>棚卸しの深さごとに、その回で走らせるかを決める判定。<code>upkeep.py depth due &lt;深さ&gt;</code> が終了コード 0（起動する）か 3（起動しない）を返し、深さの記録へ判定の行を残す（#2315・#2914）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>見直し</td>
+<td>—</td>
+<td>数スプリントに 1 回行う棚卸しの深さ。後回しを除く open の Issue の枝刈り・順位付け・マイルストーンの再編と、ニーズ・シーズの調査からの起票を行う（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>大整理</td>
+<td>—</td>
+<td>十数スプリントに 1 回行う棚卸しの深さ。未完了の Issue すべてを原因の型で分け、Issue ごとには直らない根本原因を探し、見つかれば大方針を立てて Issue とマイルストーンを組み直す。後回しの再評価を含む（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>後回しの再評価</td>
+<td>—</td>
+<td>後回しのマイルストーンの Issue を、前倒し・やらない・据え置きに分けること。大整理の一部（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/overhaul.md</code></td>
+</tr>
+<tr>
+<td>ニーズの調査</td>
+<td>—</td>
+<td>定義した利用の記録と市場・競合から、利用者が求めている変更を探すこと（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/review.md</code></td>
+</tr>
+<tr>
+<td>シーズの調査</td>
+<td>—</td>
+<td>定義した技術の構成・ライブラリの競合・周辺環境の変化から、取り入れられる変更を探すこと（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>調査の記録</td>
+<td>—</td>
+<td>調査の項目ごとに出典と調べた日時を持つ結果。見直しのフェーズだけが読んで起票に使う（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/references/external-survey.md</code></td>
+</tr>
+<tr>
+<td>材料の設定</td>
+<td>—</td>
+<td>プロジェクトがニーズとシーズの調査で読む先（プロダクトの種類と利用者・利用の記録と読む範囲・市場と競合・技術の構成・ライブラリの競合・周辺環境・後回しのマイルストーン）を書いたもの（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>見直しのオーナー</td>
+<td>—</td>
+<td>見直しのフェーズ（待ち時間の調査を含む）を受け持つ 1 つのセッション。設定をロックの中で取り、終わったら解放する（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>大方針</td>
+<td>—</td>
+<td>大整理で見つけた根本原因を直す親の Issue。柱と受け入れ条件を持つ（例 #2335）（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/overhaul.md</code></td>
+</tr>
+<tr>
+<td>棚卸しの深さ</td>
+<td>—</td>
+<td>1 回の棚卸しが扱う範囲。差分の棚卸し・見直し・大整理の 3 つ。<code>upkeep.py</code> の <code>--depth diff|review|overhaul</code>（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-backlog-refinement-depths.md</code></td>
+</tr>
+<tr>
+<td>調査の項目</td>
+<td>—</td>
+<td>調査を小さく分けたもの。側面と対象の組（例: <code>seeds.library:pytest</code>）。1 項目が 1 つの調査の記録になる（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/review.md</code></td>
+</tr>
+<tr>
+<td>付け直しの記録</td>
+<td>—</td>
+<td>大整理が Issue の親とマイルストーンを変える前に残す、Issue ごとの前の状態。<code>upkeep.py revert</code> が読んで戻す（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-backlog-refinement-depths.md</code></td>
+</tr>
+<tr>
+<td>深さの記録</td>
+<td>—</td>
+<td>棚卸しの深さごとの起動の判定と実行を 1 行ずつ残す記録。メインディレクトリの <code>.ndf/backlog/depths.jsonl</code> で、コミットしない。差分の棚卸しの行は、棚卸しのステップの秒・ドル・言語モデルの名前を持つ（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/review.md</code></td>
+</tr>
+<tr>
+<td>Issue の種類</td>
+<td>—</td>
+<td>不具合・機能・調査・運用など、記載すべき項目の組を決める Issue の区分</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/document-roles.md</code></td>
+</tr>
+<tr>
+<td>記載項目</td>
+<td>—</td>
+<td>Issue の本文（または課題の保存先の欄）に書く 1 つの事柄。例: 受け入れ条件・再現手順・担当者</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/document-roles.md</code></td>
+</tr>
+<tr>
+<td>必須の項目</td>
+<td>—</td>
+<td>その種類の Issue で、欠けると起票の前の検査で止まる項目</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/approval.md</code></td>
+</tr>
+<tr>
+<td>該当時の項目</td>
+<td>—</td>
+<td>条件に当たるときだけ書く項目。当たる条件を定義に書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issue-items.md</code></td>
+</tr>
+<tr>
+<td>記載の水準</td>
+<td>—</td>
+<td>記載項目に何を書けば満たしたことになるかの基準</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issue-items.md</code></td>
+</tr>
+<tr>
+<td>記載項目の定義</td>
+<td>—</td>
+<td>種類ごとの記載項目・区分・記載の水準をまとめた 1 か所の SSOT</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/document-roles.md</code></td>
+</tr>
+<tr>
+<td>起票の前の検査</td>
+<td>—</td>
+<td>AI が Issue を作る前に、本文が記載項目の定義を満たすかを判定する検査</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issue-items.md</code></td>
+</tr>
+<tr>
+<td>起票の後の検査</td>
+<td>—</td>
+<td>作られた open の Issue の本文が記載項目の定義を満たすかを判定する検査</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issue-items.md</code></td>
+</tr>
+<tr>
+<td>課題の保存先</td>
+<td>—</td>
+<td>Issue やチケットを記録する場所。GitHub Issues・Redmine などの課題管理ツールか、リポジトリの中の Markdown のファイル。<code>.ndf/project.json</code> の <code>issues</code> で指定する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>一致の検査</td>
+<td>—</td>
+<td>記載項目の定義と、フォーム・out-of-scope の骨格・仕様のテンプレートが食い違っていないかを確かめる検査。CI で動く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issue-items.md</code></td>
+</tr>
+<tr>
+<td>工程が足すセクション</td>
+<td>—</td>
+<td>起票の後に工程が Issue の本文へ書き足すセクション（進行・承認ゲートの回答・閉じた理由・再発など）。起票者は書かない</td>
+<td>工程が足す節</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/document-roles.md</code></td>
+</tr>
+<tr>
+<td>保存先ごとの表し方</td>
+<td>—</td>
+<td>記載項目を、課題の保存先ごとにどの欄・セクション・ラベルで表すかの対応</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issue-items.md</code></td>
+</tr>
+<tr>
+<td>見積の入力</td>
+<td>—</td>
+<td>ndf issues rank --scores に渡す、Issue ごとの見積の段階と根拠の JSON</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/SKILL.md</code></td>
+</tr>
+<tr>
+<td>見積の根拠</td>
+<td>—</td>
+<td>見積の入力の列ごとの why。段階を付けた理由の 1 行</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issues-rank-estimate-input-and-sources.md</code></td>
+</tr>
+<tr>
+<td>実害の区分</td>
+<td>—</td>
+<td>見積の入力の ubv.impact。UBV の帯（実害の目安）を引く区分</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-issues-rank-estimate-input-and-sources.md</code></td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>—</td>
+<td>GitHub の Issue。課題管理ツールのチケットと合わせて指すときだけ <code>課題</code> と呼ぶ。コマンドの入出力や設定で定めた値は書き換えない。説明の文でその値を引くときはバッククォートで囲む。設計書の「設計の結果」の表の列名は、テンプレートどおりバッククォートで囲まずに <code>| 課題 |</code> と書く（囲むと NDF が表を読み取れない）</td>
+<td>課題</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>PR の扱い</td>
+<td><code>HANDLINGS</code></td>
+<td>棚卸しが、対応する Issue の無い開いている PR ごとに 1 つ選ぶもの。そのまま進める（proceed）・関わる Issue に結び付ける（link）・Issue を作って計画に入れる（file）・閉じる（close）・人に聞く（ask）の 5 つで、理由と一緒に棚卸しの結果に出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/stocktake_pulls.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-instructions.html">前: 用語集: NDF の指示書チェック（ndf-instructions）</a><a href="ndf-loop.html">次: 用語集: NDF の開発ループと MVV（ndf-loop）</a></div></main>
+</div>
+</body>
+</html>

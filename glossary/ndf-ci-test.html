@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の CI とテスト（ndf-ci-test） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の CI とテスト（ndf-ci-test）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-ci-test.md">docs/glossary/ndf-ci-test.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の-ci-とテストndf-ci-test">用語集: NDF の CI とテスト（<code>ndf-ci-test</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>テストの戦略・範囲テストと全体テスト・CI のチェックの待ちと必須のチェックの突き合わせ・差分の種類の語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>スタックしたチェック</td>
+<td>—</td>
+<td>実行が終わったのに pending のまま残った CI のチェック</td>
+<td>取り残されたチェック</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>テストダブル</td>
+<td>—</td>
+<td>テストが本物の代わりに差し込む偽の相手</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>見本</td>
+<td>—</td>
+<td>本物の相手の入出力を記録した JSON。テストダブルはこれだけから応答を組み立てる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>テストと CI の予算</td>
+<td>—</td>
+<td>テストの関数・CI のジョブ・使われない依存・置き換えられる自作の件数の上限</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-split-tables-toolchain-and-budget.md</code></td>
+</tr>
+<tr>
+<td>文言固定テスト</td>
+<td>—</td>
+<td>リポジトリで追跡している .md を読み、その文字列・見出し・表の並びを検証するテスト。書かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-round-tests-and-assess.md</code></td>
+</tr>
+<tr>
+<td>範囲テスト</td>
+<td>—</td>
+<td>変更が触った範囲に限って走らせるテスト</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>suite の種別</td>
+<td><code>kind</code></td>
+<td>テストの設定（.ndf/project.json の test.suites[]）の 1 件がテスト（test）か静的解析（lint。整形の検査を含む）か。キーは kind。書かなければ test</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>起動の失敗</td>
+<td>—</td>
+<td>テストのコマンドのプロセスを起動できない、またはシェルが終了コード 126 / 127 を返したこと。テストが落ちたこととは別に扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>チェック</td>
+<td>—</td>
+<td>機械が合否を返すもの。CI のジョブと、mvv-gate.py・doc-lint.py などのスクリプト</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>全体テスト</td>
+<td>—</td>
+<td>リポジトリ全体を範囲にするテストか静的解析。テストは設定の suites[].command、無ければ範囲テストのテンプレートの {paths} を . にしたもの（その旨を注記に残す）。静的解析は設定の command、無ければテンプレートの {paths} を範囲のパスで埋めたもの（範囲のパスが無ければ組まず、その旨を注記に残す）</td>
+<td>全体のテスト</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>消したテスト</td>
+<td>—</td>
+<td>着手前に走っていて、着手後の結果（走った・skip・deselect）のどれにも無く、テストのジャーナルに載るテストの nodeid。計測のスクリプトの diff が、着手後の木にその定義が残っていないことを検証する対象</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-whole-test-duration.md</code></td>
+</tr>
+<tr>
+<td>現状固定テスト</td>
+<td>—</td>
+<td>構造を変える前の出力をそのまま期待値にしたテスト。構造を変える前後で同じ出力が出ることを縛る（英語の characterization test）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/characterization-tests.md</code></td>
+</tr>
+<tr>
+<td>doc-lint</td>
+<td>—</td>
+<td>追加した Markdown の行に、検討の痕跡・Issue 番号の由来・比較の語が無いかを見るチェック</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>テストの戦略</td>
+<td><code>strategy</code></td>
+<td>範囲テストの走らせ方・全体テストの保存先（手元か CI か）・落ちたテストの見分け方の組。local-full / local-scoped-ci-whole / round-only の 3 つ。設定の test.strategy か、同じ関数が所要から導く（#1334）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-only-tests.md</code></td>
+</tr>
+<tr>
+<td>範囲テストのテンプレート</td>
+<td><code>scope_command</code></td>
+<td>{paths} を引用の外の 1 字句として含むテストのコマンド（設定の scope_command か、{paths} を含む引数）。{paths} をシェルの引用で守った対象の並びへ置き換え、シェルで走らせる。{paths} には、改修の範囲テストではテストのファイルのパス、CI に任せる戦略の着手前のテストではテストの置く場所（ディレクトリかファイル）、静的解析では変更したファイルのパスが入る</td>
+<td>範囲テストの雛形</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>JUnit の保存先</td>
+<td><code>junit</code></td>
+<td>テストのコマンドが JUnit XML を書くファイルの、作業ディレクトリからの相対パス（設定の suites[].junit）。NDF はコマンドへ引数を足さず、このファイルを読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>ジョブの識別子</td>
+<td>—</td>
+<td>CI のジョブを指す <code>&lt;ワークフローのファイルのパス&gt;#&lt;job id&gt;</code>。<code>#&lt;job id&gt;</code> を省くとそのファイルのジョブすべてを指す。設定の suites[].ci_jobs と test.ci_exempt が使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md</code></td>
+</tr>
+<tr>
+<td>除外したジョブ</td>
+<td><code>ci_exempt</code></td>
+<td>手元の検証で走らせないと定義したジョブ。設定の test.ci_exempt に理由と組で書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md</code></td>
+</tr>
+<tr>
+<td>必須のチェック</td>
+<td>—</td>
+<td>ブランチの ruleset の required_status_checks に context の名前で載ったチェック。落ちるか結果が無いとマージを塞ぐ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>定期実行</td>
+<td><code>schedule</code></td>
+<td>ワークフローの実行のうち、起動のイベントが schedule のもの。ndf supervisor はデフォルトブランチの先頭でこれと必須でないチェックが落ちても、Issue にするだけでマージを止めない（#6094）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>チェックの名前</td>
+<td>—</td>
+<td>ジョブの結果が Pull Request に載るときの名前。ジョブの name:（無ければ job id）に matrix の値が付いたもの。必須のチェックはこの名前で検証する</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>必須にしないジョブ</td>
+<td>—</td>
+<td>必須のチェックとの突き合わせで差に数えないと、理由と組で定義したジョブ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>突き合わせのチェック</td>
+<td>—</td>
+<td>ワークフローのジョブから決まるチェックの名前と、マージ先のブランチの必須のチェックと、必須のチェックの設定を突き合わせ、差があれば落ちるチェック</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ci-required-checks-reconcile.md</code></td>
+</tr>
+<tr>
+<td>追加待ちのチェック</td>
+<td>—</td>
+<td>ruleset の必須のチェックにまだ足していないチェック。足す条件か足さない理由と組で、scripts/required-checks-allow.json の awaiting に書く。突き合わせのチェックは差に数えず、知らせるだけにする</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>置き換わった失敗</td>
+<td>—</td>
+<td>PR の先頭のコミットで、同じチェック（<code>workflowName</code> と <code>name</code> の組）により新しい項目があるときの古い項目の失敗。CI のチェックの結論に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-wait-superseded-failures-and-infra-wait.md</code></td>
+</tr>
+<tr>
+<td>基盤待ち</td>
+<td>—</td>
+<td>Runner が付かずに取り消された CI のジョブ（Runner が付かなかった取り消し）があり、ほかに中身の失敗が無い状態。修正へ回さず、再実行して待ち直す。待ち切れなければ <code>merge-when-green</code> は終了コード 75 で止まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>Runner が付かなかった取り消し</td>
+<td>—</td>
+<td>結論が <code>cancelled</code> で、ジョブのステップが 0 件、Runner の名前が空の CI のジョブ。GitHub Actions の障害や Runner 不足で起き、REST のジョブの照会で見分ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-wait-superseded-failures-and-infra-wait.md</code></td>
+</tr>
+<tr>
+<td>push 前の検査</td>
+<td>—</td>
+<td><code>core.hooksPath</code> の <code>pre-push</code> フックが <code>git push</code> の前に打つ検査。不合格なら push が拒まれる。中身はプロジェクトごとに違う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-acceptance-check-and-prepush-fix.md</code></td>
+</tr>
+<tr>
+<td>push の修正</td>
+<td>—</td>
+<td>実装のプランで、push 前の検査の不合格を直してコミットし、<code>pr</code> のステップを実行し直させる修正の worker（<code>fix-push</code> のステップ）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-acceptance-check-and-prepush-fix.md</code></td>
+</tr>
+<tr>
+<td>全体テストの実測</td>
+<td>—</td>
+<td>同じリポジトリで先に走った全体テストの壁時計の秒。後のプランと test-run.py が予算なしのテストの上限を決めるときに読む（#1631）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-test-limits-from-whole-runs.md</code></td>
+</tr>
+<tr>
+<td>テストの上限</td>
+<td><code>limits</code></td>
+<td>test_strategy.limits が返す init_test_timeout・test_timeout・whole_timeout（秒）。ステップの timeout はこれに with_margin の余裕を足した値で、テストの上限には余裕を足さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>全体テストのキー</td>
+<td><code>whole_key</code></td>
+<td>戦略の全体テストのコマンドの集合から作る識別子（whole_key）。全体テストの実測をコマンドごとに分け、コマンドの違う実測を混ぜない（#1631）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-test-limits-from-whole-runs.md</code></td>
+</tr>
+<tr>
+<td>文書のファイル</td>
+<td>—</td>
+<td>差分のうち、文章として読まれるファイル。既定は Markdown と、用語集の設定が指す用語集のファイルで、プロジェクトの設定（.ndf/project.json の docs）で変えられる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-diff-kinds-and-docs-only-checks.md</code></td>
+</tr>
+<tr>
+<td>コードのファイル</td>
+<td>—</td>
+<td>差分のうち文書のファイルでないもの。スクリプト・設定・テスト・ワークフローを含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>テストが読む文書</td>
+<td>—</td>
+<td>文書のファイルのうち、プロジェクトの設定でテストとの対応を定義したもの（用語集・Skill の本文など）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-diff-kinds-and-docs-only-checks.md</code></td>
+</tr>
+<tr>
+<td>振る舞いの確認</td>
+<td>—</td>
+<td>Skill の本文・エージェント定義・手順書を変えたとき、AI がその手順どおりに動くかを実際に起動して確かめること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-diff-kinds-and-docs-only-checks.md</code></td>
+</tr>
+<tr>
+<td>振る舞いを決める文書</td>
+<td>—</td>
+<td>文書のファイルのうち、AI の振る舞いを決めるもの（Skill の本文・手順書・エージェント定義）。既定は skills/ の下の Markdown と agents/ の直下の Markdown</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-diff-kinds-and-docs-only-checks.md</code></td>
+</tr>
+<tr>
+<td>CI テストの設定</td>
+<td>—</td>
+<td><code>.ndf/project.json</code> の <code>test.ci.only: true</code>。このリポジトリのテストは CI でだけ走らせると表し、設定があれば手元でテストを走らせない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/SKILL.md</code></td>
+</tr>
+<tr>
+<td>手元のテスト</td>
+<td>—</td>
+<td>worker・supervisor・プランのステップ・cross-refactoring が、作業しているマシンで走らせるテスト（範囲テスト・全体テスト・指摘の検証・再実行を含む）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>CI の結果の監視</td>
+<td>—</td>
+<td>PR の CI のテストのチェックを、待たずに 1 回だけ読むステップ（<code>ci-peek</code>）をプランの区切りに置き、失敗を見つけたら CI の失敗の改修を起動する仕組み</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-only-tests.md</code></td>
+</tr>
+<tr>
+<td>CI の失敗の改修</td>
+<td>—</td>
+<td>CI の結果の監視が見つけたテストの失敗を直し、同じ PR へ push すること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-only-tests.md</code></td>
+</tr>
+<tr>
+<td>テストのチェック</td>
+<td>—</td>
+<td>合否に使う PR のチェックの名前の集まり。<code>test.ci.check</code> があればその 1 つ、無ければ <code>ci.required_checks</code>、どちらも無ければ head のすべてのチェック</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>衝突の状態</td>
+<td><code>mergeable</code></td>
+<td>Pull Request をベースブランチへマージできるかを GitHub が計算した値（<code>mergeable</code>。MERGEABLE・CONFLICTING・UNKNOWN）。CONFLICTING の Pull Request では GitHub が pull_request のワークフローを起動しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-whole-test-ci-wait-conflict-stop.md</code></td>
+</tr>
+<tr>
+<td>字面の衝突</td>
+<td>—</td>
+<td><code>git merge</code> で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/design.md</code></td>
+</tr>
+<tr>
+<td>マージで作り直すファイル</td>
+<td><code>regenerate</code></td>
+<td>ほかのファイルから生成され、字面の衝突をしたら、AI を呼ばずに生成のコマンドで作り直して解くファイル（用語集の索引など）。<code>.ndf/project.json</code> の <code>workflow.regenerate</code> に、パスのパターンとコマンドの組で書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>CI の待ち</td>
+<td>—</td>
+<td>CI に任せる戦略の全体テストで、test-run.py が Pull Request のチェックの結論が出るまで照会を繰り返すこと。上限は ci_wait_timeout</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>CI</td>
+<td>—</td>
+<td>Pull Request ごとに自動で走る検査（GitHub Actions のワークフロー）</td>
+<td>継続的統合</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>時間で区切った負荷試験</td>
+<td>—</td>
+<td>「N 分流す」のように、流す時間と同時に動かす本数を決めて所要や失敗を測る試験。結果がマシンのスペックで変わるため、受け入れ条件に置かない</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>JUnit の成果物</td>
+<td><code>junit_artifacts</code></td>
+<td>CI のジョブが上げた artifact のうち、JUnit の XML を持つもの。設定ファイルの <code>test.ci.junit_artifacts</code> が名前の glob で指し、CI で落ちたテストをログより先に読む元になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>ログのパーサー</td>
+<td>—</td>
+<td>1 つのテストランナー（suite の <code>runner</code>）の CI のログの形から、落ちたテストを <code>&lt;テストのファイル&gt;::&lt;テストの名前&gt;</code> の並びで読む部品。外部ライブラリを呼ぶ唯一のモジュールの意味の「アダプター」とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-ci-failed-tests-junit.md</code></td>
+</tr>
+<tr>
+<td>テストを確かめる手段</td>
+<td>—</td>
+<td>工程「リファクタリング」が変更の後のテストの合否を確かめる先。必須のチェックがある場合は、指定されたチェックの通過を CI で確認する。テストの合否まで分かるのは、そのチェックにテストが含まれる場合である。必須のチェックが無ければ、CI テストの設定（test.ci.only）が無効で、実行コマンドを持つテストの suite（kind が lint でないもの。省けば test）がある場合に手元で確かめる。どちらも使えなければ、既定の実行条件では理由を記録して工程を飛ばす</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-local-test-gate.md</code></td>
+</tr>
+<tr>
+<td>1 件の所要時間の上限</td>
+<td>—</td>
+<td>1 件のテストが準備を含めて終わるまでの秒の目安。テストの上限（NDF のステップがテストを打ち切る秒）とは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/external-dependencies.md</code></td>
+</tr>
+<tr>
+<td>投入のコントラクト</td>
+<td>—</td>
+<td>ジョブを積む側が、決めたジョブの種類・引数の形・キューへ積むことの約束。偽のキューで確かめる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/external-dependencies.md</code></td>
+</tr>
+<tr>
+<td>シャード</td>
+<td>—</td>
+<td>テストを並列に走らせるために分けた 1 つ分。CI では 1 つのジョブが 1 つのシャードを走らせ、割り当てはテストのファイルごとに行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/ci-testing.md</code></td>
+</tr>
+<tr>
+<td>集約ジョブ</td>
+<td>—</td>
+<td>すべてのシャードの結果をまとめて 1 つの結論を出すジョブ。必須のチェックにはこのジョブの名前だけを登録する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/ci-testing.md</code></td>
+</tr>
+<tr>
+<td>実測秒の表</td>
+<td>—</td>
+<td>テストのファイルごとの実測の秒数を持つ表。シャードへの割り当ての重さに使い、JUnit XML から作る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/ci-testing.md</code></td>
+</tr>
+<tr>
+<td>件数の突き合わせ</td>
+<td>—</td>
+<td>収集したテストの件数と、全シャードが走らせた件数の合計を比べ、違えば止めること</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/ci-testing.md</code></td>
+</tr>
+<tr>
+<td>サービスコンテナ</td>
+<td>—</td>
+<td>GitHub Actions のジョブが、ワークフローの <code>services:</code> で定義して立てるコンテナ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/ci-testing.md</code></td>
+</tr>
+<tr>
+<td>移行済みイメージ</td>
+<td>—</td>
+<td>マイグレーションを適用した DB を作り込んだコンテナのイメージ。タグは作り込みの手順のバージョン・DB のバージョン・移行ファイルの内容から決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/ci-testing.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-branch-strategy.html">前: 用語集: NDF のブランチ戦略（ndf-branch-strategy）</a><a href="ndf-code-structure.html">次: 用語集: NDF のコードの構造（ndf-code-structure）</a></div></main>
+</div>
+</body>
+</html>

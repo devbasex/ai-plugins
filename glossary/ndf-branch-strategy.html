@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF のブランチ戦略（ndf-branch-strategy） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF のブランチ戦略（ndf-branch-strategy）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-branch-strategy.md">docs/glossary/ndf-branch-strategy.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-のブランチ戦略ndf-branch-strategy">用語集: NDF のブランチ戦略（<code>ndf-branch-strategy</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>ブランチ戦略の設定がベースブランチ・スプリントブランチ・リリース方式・ユニット・承認の受け方を決めるときの語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ベースブランチ</td>
+<td>—</td>
+<td>Pull Request のマージ先で、スプリントどうしを結合して試すブランチ。開発版のチャネルを兼ねることがある。設定の <code>base_branch</code>。worktree とスプリントブランチの分岐元はスプリントの起点が決める</td>
+<td>起点のブランチ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>スプリントブランチ</td>
+<td>—</td>
+<td>Issue の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（<code>sprint/&lt;名前&gt;</code>）</td>
+<td>ミッションブランチ、ミッションのブランチ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>ブランチ運用の設定</td>
+<td>—</td>
+<td>旧い設定の 1 つ。スプリントの起点・ベースブランチへ入れる時点・文書の Pull Request のマージ先・本番へのリリース方式を書いた <code>.ndf/worktree.json</code> の <code>branch_flow</code>。ブランチ戦略の設定（<code>.ndf/project.json</code> のセクション <code>branch_strategy</code>）へ移し、残っていると読む部品が止まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>スプリントの起点</td>
+<td>—</td>
+<td>スプリントブランチと worktree を切る元のブランチ。ベースブランチか本番チャネルをチャネルの名前で指す。ブランチ運用の設定が決め、無ければベースブランチ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>結合ブランチ</td>
+<td>—</td>
+<td>ベースブランチを、スプリントブランチを入れてスプリントどうしの組み合わせを試す役割で呼ぶときの名前。開発版のチャネルを兼ねることがある</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリースブランチ</td>
+<td>—</td>
+<td>本番チャネルへ入れる変更を集め、バージョンを上げるブランチ（<code>release/v&lt;バージョン&gt;</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>本番へのリリース方式</td>
+<td>—</td>
+<td>本番チャネルへ何をどう入れるか。ベースブランチを丸ごと出すか、本番チャネルから切ったリリースブランチへ選んだリリースするスプリントを集めるか。ブランチ運用の設定が決める。リリースの組み方（まとめたリリースを組むか）とは別の軸</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>本番チャネルの設定</td>
+<td>—</td>
+<td>本番チャネルのブランチの origin 上の先頭にあるブランチ運用の設定（<code>origin/&lt;本番チャネル&gt;:.ndf/worktree.json</code>）。本番チャネル宛の検査とスプリントに属さないリリースのプランが読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-branch-flow-declaration.md</code></td>
+</tr>
+<tr>
+<td>開始時の記録</td>
+<td>—</td>
+<td>スプリントの目録（<code>sprint.json</code>）の <code>ブランチ運用</code> に、スプリントを始めたときに書いたブランチ運用の設定の値。スプリントの後の工程はこれを読み、設定を読み直さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-branch-flow-declaration.md</code></td>
+</tr>
+<tr>
+<td>文書の Pull Request のマージ先</td>
+<td>—</td>
+<td>設計 PR と確定仕様化の PR のマージ先。ベースブランチかスプリントブランチで、ブランチ運用の設定が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリースするスプリント</td>
+<td>—</td>
+<td>選んで集めるリリース方式で、リリースが選ぶ 1 つのブランチ。本番チャネルに含まれていないコミットを持つスプリントブランチ</td>
+<td>リリースの単位</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>ユニット</td>
+<td>—</td>
+<td>1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・ユニットの PR 1 本になる。スプリント実行計画はスプリントごとに作業を並べ、ユニットはスプリントの中の実装計画が決める（旧い意味の、ブランチ戦略の設定の <code>reviews</code> が書いた PR の種類ごとのレビューの組は、読み手が無いため #3881 で設定ごと消した）</td>
+<td>レビューの単位、単位</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>ユニットの PR</td>
+<td>—</td>
+<td>ユニット 1 つを載せ、スプリントブランチへ出す PR。実装のプランがこの PR に cross-review を収束まで掛ける</td>
+<td>単位の PR</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>ユニットのファイル</td>
+<td>—</td>
+<td>実装計画と組の JSON ファイル。タスクとユニットの SSOT で、実装計画のユニットの表はここから作る</td>
+<td>単位のファイル</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-review-units-file-and-design-gate.md</code></td>
+</tr>
+<tr>
+<td>実行順</td>
+<td>—</td>
+<td>ユニットの依存の深さを表す番号。先に必要なユニットの実行順の最大に 1 を足した値である。ユニットは、先に必要なユニットをすべてマージしたら始める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/test-quality.md</code></td>
+</tr>
+<tr>
+<td>分け方の案</td>
+<td>—</td>
+<td>大きさの目安や上限を超えたユニットを、タスクの依存の順に区切り直した案</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-review-units-file-and-design-gate.md</code></td>
+</tr>
+<tr>
+<td>つなぎ目</td>
+<td>—</td>
+<td>スプリントの PR の差分のうち、すべてのユニットの PR をスプリントブランチへマージした時点（集めた時点）の後に入ったコミット。工程「コードレビュー」はここだけをレビューし、ここにコードのファイルが無ければ工程を飛ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/testing-levels.md</code></td>
+</tr>
+<tr>
+<td>集めた時点</td>
+<td><code>gathered</code></td>
+<td>すべてのユニットの PR をスプリントブランチへマージした時点のスプリントブランチのコミット。工程「実装」の出力 <code>gathered</code> に書き、工程「コードレビュー」の起点になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-review-units-and-refactoring-timing.md</code></td>
+</tr>
+<tr>
+<td>PR の種類</td>
+<td>—</td>
+<td>NDF のプランが出す PR の分け方。実装 PR・スプリントの PR・リリースブランチの PR・設計 PR・確定仕様化の PR の 5 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>スプリントの PR</td>
+<td>—</td>
+<td>スプリントブランチからベースブランチへ出す、検査のプランの PR</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>未検査の差分</td>
+<td>—</td>
+<td>前回の検査の後に入った差分。最後の検査の範囲（#3126）と同じ取り方</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-branch-flow-review-units.md</code></td>
+</tr>
+<tr>
+<td>リリース方式</td>
+<td><code>release_strategy</code></td>
+<td>スプリントの変更を本番チャネルへ入れる方法。ブランチ戦略の設定の <code>branch_strategy.release_strategy</code>。<code>merge_base_branch</code> はベースブランチを丸ごと、<code>release_branch</code> は選んだスプリントブランチだけをリリースブランチへ集めて入れ、<code>trunk</code> はスプリントブランチを本番ブランチへ直接入れる</td>
+<td>取り込み方</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>環境ブランチ</td>
+<td>—</td>
+<td>検証や本番の環境へ載せるブランチ（<code>qa/*</code>・<code>staging/*</code>・<code>release/*</code> など）。<code>/ndf:cherry-pick-pr</code> の引数で指し、短命ブランチの Pull Request のマージ先になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>短命ブランチ</td>
+<td>—</td>
+<td>環境ブランチの HEAD から切り、選んだコミットだけを cherry-pick して環境ブランチ宛の Pull Request を出すためのブランチ（<code>&lt;元のブランチ&gt;-for-&lt;環境ブランチのスラッシュ以降&gt;</code>）。マージした後に消す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>ブランチ戦略の一覧</td>
+<td>—</td>
+<td>選べるブランチ戦略（merge_base_branch・release_branch・trunk）の一覧</td>
+<td>取り込み方の表、取り込み方の行</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-terms-and-settings-renames.md</code></td>
+</tr>
+<tr>
+<td>検証ブランチ</td>
+<td>—</td>
+<td>マージの前に変更を試すためのブランチ（preview ブランチ）</td>
+<td>検証用ブランチ</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>一時マージコミット</td>
+<td>—</td>
+<td>merge queue が必須のチェックに通すために作る一時のマージコミット（merge group）</td>
+<td>一時のコミット</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-terms-and-settings-renames.md</code></td>
+</tr>
+<tr>
+<td>merge queue への追加</td>
+<td>—</td>
+<td>承認済みのコミットを指定して PR を merge queue へ入れること（enqueue）</td>
+<td>キューへの投入</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>マージ先</td>
+<td>—</td>
+<td>PR をマージする先のブランチ</td>
+<td>宛先</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>ブランチ戦略の設定</td>
+<td>—</td>
+<td>リポジトリのブランチ戦略・リリース・マージの方法論を表す、1 つの設定ファイルの 1 つのセクション。スプリントの起点・PR のマージ先・結合のしかた・リリースの形と版数の保存先・チャネル・承認を取る場所・マージの主体と方式・マージ前に試す場・CD の有無を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr/SKILL.md</code></td>
+</tr>
+<tr>
+<td>承認前の試用</td>
+<td>—</td>
+<td>リリース承認ゲートの前に、変更を入れて使えるところ。ブランチ戦略の設定の値から、開発版のデプロイ・版上げの PR の head からのインストール・verify の試す場のどれかに決まる。pace: auto / fast を使ってよい条件になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-production-land-and-trunk-sprint.md</code></td>
+</tr>
+<tr>
+<td>旧い設定</td>
+<td>—</td>
+<td>ブランチ戦略の設定へ移す前の、.ndf/worktree.json・.ndf/project.json・.ndf/release.json などに分かれたブランチ戦略・マージ・リリースのキー。移行のコマンドと旧い設定の検査だけが読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>値の根拠</td>
+<td>—</td>
+<td>既存リポジトリでブランチ戦略の設定の値を決めた事例（PR・ブランチ・タグ・Release・ruleset・CI のワークフロー）か文書の箇所。番号・パス・行で指し、設定の作成の結果に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/characterization-tests.md</code></td>
+</tr>
+<tr>
+<td>代表のリポジトリの種類の既定</td>
+<td>—</td>
+<td>代表のリポジトリの種類（web-develop・web-trunk・mobile・docs・plugin）ごとのブランチ戦略の設定の値の行。branch-strategy-presets.json に持ち、新規のリポジトリで設定を作るときに書く</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>承認の対象</td>
+<td>—</td>
+<td>リリース承認ゲートで承認する PR。release_pr（版上げの PR）か production_pr（本番ブランチ宛ての各 PR）で、ブランチ戦略の設定の approval.target が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-workflow.md</code></td>
+</tr>
+<tr>
+<td>承認の受け方</td>
+<td>—</td>
+<td>リリースの承認をどこで受けるか。gate（リリース承認ゲート）か review（GitHub のレビューの承認をゲートの回答として読む）で、ブランチ戦略の設定の approval.via が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/operation-run.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-agent-cli.html">前: 用語集: NDF の外部 CLI 委譲（ndf-agent-cli）</a><a href="ndf-ci-test.html">次: 用語集: NDF の CI とテスト（ndf-ci-test）</a></div></main>
+</div>
+</body>
+</html>

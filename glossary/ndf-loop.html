@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の開発ループと MVV（ndf-loop） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の開発ループと MVV（ndf-loop）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-loop.md">docs/glossary/ndf-loop.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の開発ループと-mvvndf-loop">用語集: NDF の開発ループと MVV（<code>ndf-loop</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>開発ループがスプリントを続けて選び、pace と MVV 判定で承認ゲートを通すときの語。選定・予算・止まる条件・出し直しの指摘・MVV</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>レッドライン</td>
+<td>—</td>
+<td>MVV 判定が「従う」でも利用者の承認を省かない操作。NDF の共通原則の <code>C&lt;番号&gt;</code>（NDF が持つ）・プロジェクト MVV の <code>P&lt;番号&gt;</code>（プロジェクトが足す）・スプリント MVV の <code>R&lt;番号&gt;</code> の 3 層</td>
+<td>越えない線</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>流出不具合</td>
+<td>—</td>
+<td>マージ済みの変更に見つかった不具合。直した Pull Request が触った領域を記録し、トリガーに数える</td>
+<td>逃げた不具合</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>検査の記録</td>
+<td><code>check_log</code></td>
+<td>check-trigger.py が検査の事象（eval・check・escape）を 1 行ずつ追記する jsonl（checks/<owner>__<repo>.jsonl）。トリガーの判定と stats が読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-only-tests.md</code></td>
+</tr>
+<tr>
+<td>重点領域</td>
+<td>—</td>
+<td><code>pace: fast</code> の領域のうち、触った Pull Request の点数を重くするもの</td>
+<td>共通層</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>pace</td>
+<td><code>pace</code></td>
+<td>モードとは別の軸で、工程をどう通すかを決める。ウォーターフォールで各工程を検証し人の承認を取る normal、normal の承認だけを MVV 判定にする auto、実践投入の中で検証しながら MVV で自動に進める fast の 3 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>pace: auto</td>
+<td><code>auto</code></td>
+<td>進め方の 1 つ。工程は normal と同じで、設計承認ゲート・リリース承認ゲートだけを MVV 判定で自動にする。「従う」でレッドラインが無いときだけ通し、ほかは利用者へ戻す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md</code></td>
+</tr>
+<tr>
+<td>実践投入</td>
+<td>—</td>
+<td>pace: fast の検証の場所。実装の Pull Request がベースブランチへ入り、承認前の試用（開発版のデプロイ・版上げの PR の head からのインストールなど）で使われること。fast の検査はその後にトリガーで通る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-mvv-gate-every-pace.md</code></td>
+</tr>
+<tr>
+<td>MVV</td>
+<td>—</td>
+<td>Mission / Vision / Value。プロジェクト MVV とスプリント MVV の 2 層があり、下位は上位の範囲で具体化する</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-skills.md</code></td>
+</tr>
+<tr>
+<td>MVV 判定</td>
+<td><code>mvv_validation</code></td>
+<td>承認ゲートの手前で、LLM が PR の本文と差分を NDF の共通原則・プロジェクト MVV と突き合わせる判定（ndf records mvv gate）。どの進め方でも、承認済みの MVV と PR の資料を取得できれば判定する。結果は開示範囲に合わせて表示し、PR のコメントには判定・理由・レッドライン・レビューの保留を載せ、承認資料では理由や保留の件数と全文の参照先を示す。fast・auto では設計承認ゲートを省くかの材料にもなる。結論は従う・従わない・判定できないのどれかで、判定結果を得られなければ verdict が null になり、判定できなかった理由の種類を stopped_by に置く</td>
+<td>照合</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/review.md</code></td>
+</tr>
+<tr>
+<td>レビューの保留</td>
+<td>—</td>
+<td>対象の PR の cross-review の記録（mvv-validation.jsonl の mvv-review の行）に残る、直っていないレッドラインの指摘と、現在のプロジェクト MVV のバージョンで修正を見送り、利用者の判断を待っているレビュー指摘。1 件でもあれば承認ゲートを省かない。MVV 判定の出力 holds に載る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-mvv-gate-every-pace.md</code></td>
+</tr>
+<tr>
+<td>助言の MVV 判定</td>
+<td>—</td>
+<td>承認ゲートの記録（by: mvv）は書かないが、mvv-gate.jsonl へ判定の行（pace 付き）を書き、判定・理由・根拠の項目を承認資料へ載せる MVV 判定（mvv-gate.py check --advise）。normal の承認ゲートの前に走り、承認するのは人である</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-other-plugin-levels-and-migration.md</code></td>
+</tr>
+<tr>
+<td>上位の原則</td>
+<td>—</td>
+<td>「人を守り、人の発展を支える」。NDF の共通原則の最上位の 1 文</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-mvv.md</code></td>
+</tr>
+<tr>
+<td>プロジェクト MVV</td>
+<td>—</td>
+<td>プロジェクト全体の Mission / Vision / Value と固有の必ず承認が必要な操作（<code>P&lt;番号&gt;</code>）。<code>.ndf/</code> に定義し、利用者が承認する。判断の基準の上位</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>MVV のバージョン</td>
+<td>—</td>
+<td>プロジェクト MVV の承認のたびに 1 ずつ上がる番号。改訂の理由と前のバージョンとの差分を伴う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/out-of-scope/SKILL.md</code></td>
+</tr>
+<tr>
+<td>MVV のスナップショット</td>
+<td>—</td>
+<td>ndf records mvv current と ndf cross-review run が、ベースブランチで承認された MVV の本文と NDF の共通原則を保存したファイル。工程の担当と cross-review の相手役・修正担当は、作業場所の .ndf/mvv.md でなくこのファイルを読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-mvv.md</code></td>
+</tr>
+<tr>
+<td>MVV の改訂</td>
+<td>—</td>
+<td>プロジェクト MVV の本文を変え、利用者の承認で新しいバージョンにすること</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>根拠の項目</td>
+<td>—</td>
+<td>判断の記録と設計の決定の記録に残す MVV の項目の番号（Mission / Vision / Value 3 / C4 / P1 / R2）。スプリント MVV の項目は頭に「スプリント」を付ける（スプリント Value 4。R の番号はそのまま）。MVV が無ければ「MVV なし」、返されなければ「根拠なし」</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/references/design-template.md</code></td>
+</tr>
+<tr>
+<td>覆し</td>
+<td>—</td>
+<td>承認ゲートで人の回答が直前の MVV 判定と食い違ったこと。「反する疑い」「判定できない」を人が通すと override_pass、「従う」を人が変更を要求すると override_reject。MVV の改訂の兆候に数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-gate-rejections-and-filer-assumptions.md</code></td>
+</tr>
+<tr>
+<td>NDF の共通原則</td>
+<td>—</td>
+<td>NDF を使うすべてのプロジェクトに効く原則。NDF が持ち、利用側は上書きできない。上位の原則・優先順位・AI の行動の 2 択・判断の記録・人と AI の対話・必ず承認が必要な操作 C1〜C8 を含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-skills.md</code></td>
+</tr>
+<tr>
+<td>改訂の兆候</td>
+<td>—</td>
+<td>人が AI の判断を覆した回数（「従う」を退けた・「反する疑い」を通した）・「判定できない」の回数・流出不具合の件数。現行のバージョンのもとで数え、設定の閾値を超えたら改訂を提案する</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>トリガー</td>
+<td><code>trigger</code></td>
+<td>fast でリファクタリングとコードレビューを流す条件。点数・行数・流出不具合・経過時間・最終の 5 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>開発ループ</td>
+<td>—</td>
+<td>スプリントを 1 つ終えるたびに、棚卸しの結果から次のスプリントを選んで続けて始める進め方。引数で切り替え、止まる条件に当たるまで繰り返す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/relay.md</code></td>
+</tr>
+<tr>
+<td>ループの 1 回</td>
+<td>—</td>
+<td>開発ループの 1 回分。次のスプリントの選定・スプリント 1 つ・棚卸しと止まる条件の判定からなり、スプリントと 1 対 1</td>
+<td>周回</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>選定</td>
+<td>—</td>
+<td>開発ループの 1 回で、実装する Issue を棚卸しの順位と記録から選ぶ処理。選ばなかった Issue には落選の理由を残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-select-prerequisites.md</code></td>
+</tr>
+<tr>
+<td>前提の Issue</td>
+<td>—</td>
+<td>ある Issue が依存する、別の open の Issue。棚卸しが記録した依存と並列の組の依存から順位の算出が合成した辺の先にある。閉じるまで、依存する Issue は選定で選ばれない</td>
+<td>前提の課題</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>ループの予算</td>
+<td>—</td>
+<td>開発ループが使ってよい量の上限。ループの回数・費用・経過時間で数える。どの上限も設定に数を書いたときだけ効き、書かない・null は無制限である</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>止まる条件</td>
+<td>—</td>
+<td>開発ループを止める、機械で判定できる条件。予算を超えた・同じ失敗が続いた・着手できる Issue が無い・MVV の外の Issue しか残らない・利用者が止めた</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>ループの記録</td>
+<td>—</td>
+<td>開発ループの 1 回ごとの選定・承認ゲートの判定・バージョン・費用と秒・止まる条件の判定を持つ記録。メインディレクトリの .ndf/loop/&lt;名&gt;/loop.json が SSOT で、laps.md はそこから描画する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/research.md</code></td>
+</tr>
+<tr>
+<td>スプリント MVV</td>
+<td>—</td>
+<td>スプリントごとの MVV。プロジェクト MVV の範囲での具体化</td>
+<td>ミッション MVV</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>予算の既定</td>
+<td>—</td>
+<td>開発ループの予算の項目ごとの既定の値。リポジトリの .ndf/pace.json の loop.budget の値で、設定が無い項目は無制限。既定へ戻す指示を受けた項目はこの値へ戻る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>既定へ戻す指示</td>
+<td>—</td>
+<td>開発ループの予算の項目に、数の代わりに渡す値 default（<code>--budget-usd default</code>）。NDF が反映の時点の予算の既定でその項目を上書きする</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>予算の履歴</td>
+<td>—</td>
+<td>開発ループの記録が持つ、予算の上書きの記録（<code>budget_history</code>）。予算が変わったときだけ、時刻・前の値・後の値の 1 行を足す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>人の判断待ちの行</td>
+<td>—</td>
+<td>開発ループの記録が持つ、人の回答（承認・変更要求・直して出し直す）を待つ Issue の行（<code>waiting</code>）。<code>sprint-state.py loop answer</code> で回答を書く。着手の前の Issue の状態を指す「人の判断待ち」とは別の語</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>出し直しの指摘</td>
+<td>—</td>
+<td>設計承認ゲートで人が「直して出し直す」と回答したときに <code>--note</code> に渡したファイルの全文。レビューの担当が書く指摘ファイルとは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>出し直しの指摘の履歴</td>
+<td>—</td>
+<td>Issue の本文に置く、出し直しの指摘を回ごとに追記するセクション。人の判断待ちのセクションを書き直しても消えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>指摘への対応の表</td>
+<td>—</td>
+<td>出し直しの設計 PR の本文に置く表。出し直しの指摘の項目ごとに、直した / 直せない、直した箇所か直せない理由を 1 行で持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>設計のプラン</td>
+<td>—</td>
+<td>開発ループの 1 回が Issue ごとに組む、設計のフェーズのプラン（<code>sprint/&lt;番号&gt;-design-&lt;課題&gt;.json</code>）。要求・設計・レビュー・設計承認ゲートのステップを持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>回答の種類</td>
+<td>—</td>
+<td>人が承認ゲートや質問に返す回答の区分。承認・直して出し直す・やらない・予算・止めるの 5 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>自動の出し直し</td>
+<td>—</td>
+<td>出し直しの設計が出し直しの指摘の項目を指摘への対応の表に示していないとき、人へ問わずに開発ループが自分で付ける「直して出し直す」の回答。届いていない項目を名指しする。人の出し直しの 1 回につき 1 回まで</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>出し直しの指摘の入力</td>
+<td>—</td>
+<td>開発ループがループの 1 回ごとに、同じリポジトリのすべてのループの記録から、Issue の全回の出し直しの指摘を書き出したファイル。回はループの名前と回数の組で識別する。設計のプラン・MVV 判定・指摘への対応の表の突き合わせが読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>マージのコミット</td>
+<td>—</td>
+<td>起点ブランチを設計 PR のブランチへマージするマージコミット。これだけで先頭が動いた設計 PR は、承認のリクエストを送り直さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>ループの 1 回の費用の内訳</td>
+<td>—</td>
+<td>ループの 1 回の費用を、プランの claude -p・同じプランの中の別の起動・USD に換算できない起動に分けた記録。ループの 1 回の費用の和は、使用量の使用量ログの和とスプリントの報告の和の大きい方とする</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>実行環境の調査</td>
+<td>—</td>
+<td>動く場所・CPU のコア数・メモリ・同時に動くレーンとプランの数を調べ、ループの 1 回で選ぶ Issue の数の候補を出す工程</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-development-loop-limits.md</code></td>
+</tr>
+<tr>
+<td>MVV 判定の入力</td>
+<td>—</td>
+<td>1 回の MVV 判定で LLM へ渡す全体。判定の指示・共通原則・プロジェクト MVV・判定の決まり・本文の種類の名前・MVV 判定する本文からなる。1 字でも違えば別の入力である</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mvv-vet-reuse.md</code></td>
+</tr>
+<tr>
+<td>MVV 判定の記録</td>
+<td>—</td>
+<td>MVV 判定のたびに 1 行を足す JSONL のファイル（project-mvv.jsonl）。機械ごとに 1 つある</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mvv-vet-reuse.md</code></td>
+</tr>
+<tr>
+<td>触る場所の見込み</td>
+<td>—</td>
+<td>設計の前に、Issue の変更が触ると見込んだリポジトリの中のパスの集合。確定した触るファイルは設計の結果が持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/milestones.md</code></td>
+</tr>
+<tr>
+<td>見込みの出所</td>
+<td>—</td>
+<td>触る場所の見込みをどこから出したか（設計の結果・Issue グループの表・Issue の本文・見込みなし）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-selection-touch-estimate.md</code></td>
+</tr>
+<tr>
+<td>同時に動く本数</td>
+<td>—</td>
+<td>スプリントの実装のステージの経過のあいだに、同時に動いていた実装のプランの本数の時間平均</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-selection-touch-estimate.md</code></td>
+</tr>
+<tr>
+<td>順位の逆転</td>
+<td>—</td>
+<td>開発ループの選定で、順位の高い Issue を触る場所の見込みの重なりを理由に後ろへ回し、順位の低い Issue を先に選ぶこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-selection-touch-estimate.md</code></td>
+</tr>
+<tr>
+<td>逆転の幅</td>
+<td>—</td>
+<td>開発ループの選定で、残りのスロットの数を超えて並べ替えの対象にする候補の件数。0 なら順位の逆転は起きない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-selection-touch-estimate.md</code></td>
+</tr>
+<tr>
+<td>未公開環境</td>
+<td>—</td>
+<td>一般公開していなくて検証データだけを持ち、プロジェクトが <code>.ndf/environments.json</code> に定めた環境。開発環境と、公開前の本番環境が当たる。検証環境（マージの前に変更を試す場所）とは別の語</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/data/ndf-common-principles.md</code></td>
+</tr>
+<tr>
+<td>一般公開</td>
+<td>—</td>
+<td>環境を、招待や所属に限らない利用者が使える状態にすること。一般公開した環境は未公開環境でない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/data/ndf-common-principles.md</code></td>
+</tr>
+<tr>
+<td>当たる範囲</td>
+<td>—</td>
+<td>共通原則の C1〜C4 が人の承認を求める操作の範囲。操作が影響を残す先で決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/data/ndf-common-principles.md</code></td>
+</tr>
+<tr>
+<td>当たらない判定</td>
+<td>—</td>
+<td>操作や差分が C1〜C4 の当たる範囲の外だと AI が決めること。根拠にした未公開環境と理由を記録する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/data/ndf-common-principles.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-issue-upkeep.html">前: 用語集: NDF の課題の棚卸し（ndf-issue-upkeep）</a><a href="ndf-notification.html">次: 用語集: NDF の Slack 通知（ndf-notification）</a></div></main>
+</div>
+</body>
+</html>

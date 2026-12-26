@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目的に合う Skill を選んで使う - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>目的に合う Skill を選んで使う</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/skills.md">docs/ndf/manual/skills.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#skill-の使い方">Skill の使い方</a></li><li class="h3"><a href="#名前を打って頼む">名前を打って頼む</a></li><li class="h3"><a href="#ふつうの文で頼む">ふつうの文で頼む</a></li><li class="h2"><a href="#したいことから選ぶ">したいことから選ぶ</a></li><li class="h3"><a href="#仕事を最初から最後まで任せる">仕事を最初から最後まで任せる</a></li><li class="h3"><a href="#何を作るかを考える">何を作るかを考える</a></li><li class="h3"><a href="#出来上がった変更を確かめて直す">出来上がった変更を確かめて直す</a></li><li class="h3"><a href="#文書を作る整える">文書を作る・整える</a></li><li class="h3"><a href="#slack-の内容を調べる">Slack の内容を調べる</a></li><li class="h3"><a href="#困ったとき片付けるとき">困ったとき・片付けるとき</a></li><li class="h2"><a href="#codex-では使えないもの">Codex では使えないもの</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="目的に合う-skill-を選んで使う">目的に合う Skill を選んで使う</h1>
+<p>NDF に入っている機能の中から、したいことに合うものを選んで使うためのマニュアルです。読み終えると、「この仕事には、これを頼めばよい」と選んで、AI に頼めるようになります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。提案書など、文書だけの仕事にも使えます</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>Skill（スキル）</td>
+<td>仕事の種類ごとに用意された、AI のための手順書です。AI は Skill を読んで、その手順どおりに作業します</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td>仕事の依頼や、作ったものを置いておく Web サイトです</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>GitHub の中の、依頼を 1 件ずつ書いたページです。「#120」のような番号が付きます</td>
+</tr>
+<tr>
+<td>Pull Request（PR）</td>
+<td>「この変更を取り込んでよいか」を確かめるための、GitHub のページです。Issue と同じように番号が付きます</td>
+</tr>
+<tr>
+<td>取り込む（マージ）</td>
+<td>出来上がった変更を、プロジェクトの本体に加えることです</td>
+</tr>
+<tr>
+<td>テスト</td>
+<td>作ったものが正しく動くかを、コンピューターに自動で確かめさせることです</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>下の「したいことから選ぶ」の表で、使う Skill を探します。</li>
+<li>AI との会話で、名前を打つか、ふつうの文で頼みます。</li>
+<li>AI の返事に、頼んだ仕事を始めたと書かれているかを確かめます。違う仕事を始めていたら、下の「ふつうの文で頼む」の 3 の手順で止め、続けて 4 の手順で、Skill の名前を入れて頼み直します。3 だけで終えると、仕事は止まったままです。</li>
+</ol>
+<p><strong>迷ったら、名前を打たずにふつうの文で頼んでください。</strong> 合う Skill を AI が選びます。</p>
+<h2 id="skill-の使い方">Skill の使い方</h2>
+<h3 id="名前を打って頼む">名前を打って頼む</h3>
+<p>使う Skill が決まっているときの、Claude Code での頼み方です。会話ソフトを起動したとき、画面の上に「Claude Code」と出れば Claude Code です。下の表で「ふつうの文で頼む」とある Skill も、この方法で頼めます。ただし <code>document-drafting</code> は候補に出ないので、ふつうの文で頼みます。</p>
+<ol>
+<li>
+<p>AI との会話の画面を開きます。</p>
+</li>
+<li>
+<p><code>/ndf:</code> と打ちます。</p>
+<ul>
+<li>使える Skill の候補が並びます。</li>
+</ul>
+</li>
+<li>
+<p>続けて Skill の名前を打ちます。</p>
+<ul>
+<li>候補が、打った名前のものだけになります。</li>
+</ul>
+</li>
+<li>
+<p>番号が必要な Skill なら、半角の空白を 1 つ入れて番号を打ちます。<code>#</code> の有無は、下の表の「打つ文」に合わせます。</p>
+<ul>
+<li>次のように見えます。</li>
+</ul>
+<pre><code class="language-text">/ndf:pr-review 123
+</code></pre>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>AI が作業を始め、していることを会話に書きます。</li>
+</ul>
+</li>
+</ol>
+<p>Codex（別の会話ソフト）を使っているときは、次の「ふつうの文で頼む」の方法で、文の中に Skill の名前を入れて頼みます。番号が必要な Skill では、Skill の名前の後に「PR」か「Issue」と書き、続けて番号を書きます。次の文は、番号を自分のものに置き換えれば、そのまま打てます。</p>
+<p>PR の番号が必要なとき:</p>
+<pre><code class="language-text">pr-review を使って、PR #123 を確かめて
+</code></pre>
+<p>Issue の番号が必要なとき:</p>
+<pre><code class="language-text">development-workflow を使って、Issue #120 の仕事を進めて
+</code></pre>
+<p>ほかの Skill では、<code>pr-review</code> や <code>development-workflow</code> の所を、下の表の Skill の名前に替えます。PR と Issue のどちらの番号かは、下の表の「使う場面」で確かめます。文の終わりも、してほしいことに合わせます。例:「fix を使って、PR #123 の指摘を直して」</p>
+<h3 id="ふつうの文で頼む">ふつうの文で頼む</h3>
+<ol>
+<li>AI との会話の画面を開きます。</li>
+<li>してほしいことを文で書き、Enter キーを押します。例:「この変更で PR を作って」
+<ul>
+<li>AI が合う Skill を選んで、作業を始めます。</li>
+</ul>
+</li>
+<li>思ったものと違う作業が始まったら、Esc キーを押して止めます。
+<ul>
+<li>AI の作業が止まり、文を打てるようになります。まだ頼み直していないので、続けて 4 を行います。</li>
+</ul>
+</li>
+<li>「<code>pr-review</code> を使って」のように、下の表にある Skill の名前を入れて打ち、Enter キーを押します。
+<ul>
+<li>AI が、頼み直した内容で作業を始めます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="したいことから選ぶ">したいことから選ぶ</h2>
+<p>「打つ文」の数字は例です。自分の Issue か PR の番号に置き換えます。「ふつうの文で頼む」と書いた Skill は、文の例のように頼めば使われます。</p>
+<h3 id="仕事を最初から最後まで任せる">仕事を最初から最後まで任せる</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>打つ文</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Issue に書いた仕事を、取り込むところまで進めてほしい</td>
+<td><code>development-workflow</code></td>
+<td><code>/ndf:development-workflow #120</code></td>
+<td>変更が取り込まれ、Issue が終了になります</td>
+</tr>
+<tr>
+<td>取り込んだ変更を、利用者に届けたい</td>
+<td><code>release</code></td>
+<td><code>/ndf:release</code></td>
+<td>利用者が使える新しいバージョン。プロジェクトの設定によっては、出す前に「出してよいか」と聞かれます</td>
+</tr>
+<tr>
+<td>出したバージョンが、実際に動くか確かめたい</td>
+<td><code>release-verification</code></td>
+<td><code>/ndf:release-verification</code></td>
+<td>確かめた結果の報告</td>
+</tr>
+</tbody>
+</table>
+<p>進み方と承認の答え方は、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> にあります。</p>
+<h3 id="何を作るかを考える">何を作るかを考える</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まだまとまっていない考えを、AI と話しながら整理したい</td>
+<td><code>theme</code></td>
+<td>ふつうの文で頼む。例:「問い合わせ対応をどう減らすか、一緒に考えて」</td>
+<td>決めたことと、次に考えることのメモ</td>
+</tr>
+<tr>
+<td>要望を「何ができれば完成か」がはっきりした形にしたい</td>
+<td><code>requirements-design</code></td>
+<td>ふつうの文で頼む。例:「この要望の完成の条件を整理して」</td>
+<td>完成の条件の一覧</td>
+</tr>
+<tr>
+<td>たまった Issue を整理し、どれから始めるか決めたい</td>
+<td><code>backlog-refinement</code></td>
+<td>ふつうの文で頼む。例:「Issue を棚卸しして」</td>
+<td>整理された Issue と、始める順番の案</td>
+</tr>
+<tr>
+<td>気づいていない問題を、AI に探してほしい</td>
+<td><code>issue-discovery</code></td>
+<td><code>/ndf:issue-discovery</code></td>
+<td>根拠のある問題だけが、新しい Issue になります</td>
+</tr>
+</tbody>
+</table>
+<h3 id="出来上がった変更を確かめて直す">出来上がった変更を確かめて直す</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>打つ文</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自分のパソコンにある変更を、ほかの人に確かめてもらいたい</td>
+<td><code>pr</code></td>
+<td><code>/ndf:pr</code></td>
+<td>PR のページ</td>
+</tr>
+<tr>
+<td>PR を AI に読んで、問題が無いか見てほしい</td>
+<td><code>pr-review</code></td>
+<td><code>/ndf:pr-review 123</code></td>
+<td>良し悪しの判定と、直すべき所の指摘</td>
+</tr>
+<tr>
+<td>大事な変更なので、いくつもの AI に読んでほしい</td>
+<td><code>cross-review</code></td>
+<td><code>/ndf:cross-review 123</code></td>
+<td>指摘が無くなるまで直した PR。1 つの AI に頼むより、時間と費用がかかります</td>
+</tr>
+<tr>
+<td>PR に付いた指摘を直してほしい</td>
+<td><code>fix</code></td>
+<td><code>/ndf:fix 123</code></td>
+<td>直した PR と、指摘への返事</td>
+</tr>
+<tr>
+<td>PR の説明に書いてある「確かめること」の一覧を、AI に確かめてほしい</td>
+<td><code>pr-tests</code></td>
+<td><code>/ndf:pr-tests 123</code></td>
+<td>PR に書き込まれたテストの結果</td>
+</tr>
+<tr>
+<td>安全面の弱点が無いか調べてほしい</td>
+<td><code>qa-security-scan</code></td>
+<td><code>/ndf:qa-security-scan</code></td>
+<td>見つかった弱点と、直し方の案</td>
+</tr>
+</tbody>
+</table>
+<h3 id="文書を作る整える">文書を作る・整える</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>提案書・稟議書・報告書・マニュアルを書いてほしい</td>
+<td><code>document-drafting</code></td>
+<td>ふつうの文で頼む。例:「この内容で稟議書を書いて」</td>
+<td>文書の下書き</td>
+</tr>
+<tr>
+<td>書き終えた文書を、読みやすく組み直してほしい</td>
+<td><code>document-rebuild</code></td>
+<td>ふつうの文で頼む。例:「この文書を読みやすく直して」</td>
+<td>順番と文を整えた文書</td>
+</tr>
+<tr>
+<td>文字のはみ出しなど、見た目の崩れを見てほしい</td>
+<td><code>layout-review</code></td>
+<td>ふつうの文で頼む。例:「この資料の見た目を確かめて」</td>
+<td>崩れている所の指摘</td>
+</tr>
+<tr>
+<td>Word・Excel・PowerPoint・PDF のファイルにしたい</td>
+<td><code>official-skills-autoloader</code></td>
+<td>ふつうの文で頼む。例:「この表を Excel にして」</td>
+<td>頼んだ形のファイル。初めて使うときは、ファイルを作るための追加の Skill を入れてよいか聞かれます。使うなら「はい」と答えます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="slack-の内容を調べる">Slack の内容を調べる</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slack の会話を探して読んでほしい</td>
+<td><code>url-login</code></td>
+<td>ふつうの文で頼む。例:「Slack の公開チャンネルで、日程がどう決まったか調べて」</td>
+<td>調べた結果。初めて使うときは、AI が出す URL を開いて許可します</td>
+</tr>
+</tbody>
+</table>
+<p>許可のしかたは、<a href="slack-reading.html">Slack の内容を AI に読んでもらう</a> にあります。</p>
+<h3 id="困ったとき片付けるとき">困ったとき・片付けるとき</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不具合の原因を調べて直してほしい</td>
+<td><code>problem-solving</code></td>
+<td>ふつうの文で頼む。例:「一覧が開かない原因を調べて直して」</td>
+<td>原因の説明と、直した変更</td>
+</tr>
+<tr>
+<td>取り込みが終わった仕事の、作業用のフォルダーを片付けたい</td>
+<td><code>merged</code></td>
+<td><code>/ndf:merged</code></td>
+<td>取り込みが済んだ仕事のために AI が作ったフォルダーが消え、自分のパソコンのプロジェクトが最新になります</td>
+</tr>
+<tr>
+<td>会話が長くなったので、続きを新しい会話で始めたい</td>
+<td><code>restart</code></td>
+<td><code>/ndf:restart</code></td>
+<td>前の会話の続きから始まる、新しい会話。自動で切り替わらないときは、次にすることが会話に出るので、そのとおりに進めます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="codex-では使えないもの">Codex では使えないもの</h2>
+<p>上の表のうち、<code>official-skills-autoloader</code> と <code>restart</code> は Claude Code だけで使えます。<code>url-login</code> で Slack を読むことは、Codex でできるかを確かめていません。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/ndf:</code> と打っても候補が出ない</td>
+<td>NDF が入っていないか、入れた後に会話ソフトを起動し直していません。<a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の手順で確かめます</td>
+</tr>
+<tr>
+<td>打っても、AI が番号を聞き返してくる</td>
+<td>Issue か PR の番号を付けて、もう一度打ちます。Codex での書き方は、上の「名前を打って頼む」の終わりの例を見ます</td>
+</tr>
+<tr>
+<td>どの Skill が合うか分からない</td>
+<td>会話で「〇〇をしたい。どの Skill が合う？」と聞きます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>NDF を設定した人に、打った文と、AI の返事を伝えます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="settings.html">前: NDF の設定を変える</a><a href="slack-notice.html">次: 質問が出たら Slack に知らせる</a></div></main>
+</div>
+</body>
+</html>

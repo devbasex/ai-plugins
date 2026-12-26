@@ -1,0 +1,1635 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の並列開発計画（ndf-parallel） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の並列開発計画（ndf-parallel）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-parallel.md">docs/glossary/ndf-parallel.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の並列開発計画ndf-parallel">用語集: NDF の並列開発計画（<code>ndf-parallel</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>並列開発計画がレーンを同時に進め、オーガナイザーがレーンのリクエストへ答え、エピックを進めるときの語。レーン・一時レーン・計画のジャーナル・マシンの上限</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>キュー</td>
+<td><code>queue</code></td>
+<td>ndf supervisor が持つ、優先の順に 1 本に並んだ Issue の列（英語は queue）。スロットが空くたびに先頭から ndf run を流す。役（スーパーバイザー）の名前には使わない。GitHub の merge queue・投稿キュー・耐久キューとは別のもの</td>
+<td>待ち行列、コンベア</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>スーパーバイザー</td>
+<td><code>supervisor</code></td>
+<td>Issue を監視し、スロットが空くたびにキューの先頭から ndf run を流す役（英語は supervisor）。コマンドは ndf supervisor で、マシンに 1 つだけ動く。旧い名前の ndf queue は移行の間だけ別名として受ける</td>
+<td>計画を回すプロセス、スケジューラー</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>スプリント実行計画</td>
+<td><code>sprint_plan</code></td>
+<td>Issue のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の Issue・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される</td>
+<td>実行計画</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-plan-and-parallel-plan.md</code></td>
+</tr>
+<tr>
+<td>並列開発計画</td>
+<td><code>parallel_plan</code></td>
+<td>計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ</td>
+<td>並列の計画</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-plan-and-parallel-plan.md</code></td>
+</tr>
+<tr>
+<td>計画のロック</td>
+<td>—</td>
+<td>どの PC が計画を動かしているかを示す、期限のある記録（refs/ndf/locks/&lt;計画名&gt;）。PC の識別値と最後の更新の時刻を持ち、期限は最後の更新から 30 分</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>計画の作業</td>
+<td><code>plan_work</code></td>
+<td>スプリント実行計画に並べる 1 件。Issue のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-plan-and-parallel-plan.md</code></td>
+</tr>
+<tr>
+<td>見守りプロセス</td>
+<td><code>keep</code></td>
+<td>計画ごとに 1 本動き、耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-unattended-progress.md</code></td>
+</tr>
+<tr>
+<td>回答の返送</td>
+<td><code>deliver</code></td>
+<td>オーガナイザーが記録した回答を、耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-unattended-progress.md</code></td>
+</tr>
+<tr>
+<td>リリースの提示のリクエスト</td>
+<td><code>release_ready</code></td>
+<td>耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（release_ready）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-unattended-progress.md</code></td>
+</tr>
+<tr>
+<td>バンドル</td>
+<td><code>bundle</code></td>
+<td>1 本の設計 Pull Request で決める Issue の集合</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-style/SKILL.md</code></td>
+</tr>
+<tr>
+<td>Issue グループ</td>
+<td>—</td>
+<td>マイルストーンの説明に書く、触る場所の見込みと依存で分けた Issue の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、Issue グループ 1 つを作業 1 つ（works[].issues）にし、Issue グループの依存を作業の after にする</td>
+<td>課題グループ</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>変更重複</td>
+<td>—</td>
+<td>2 つの Pull Request が同じファイルを触ること。セクション（見出し）・関数ごとに程度を分ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>並行度</td>
+<td>—</td>
+<td>対象の Pull Request のうち、2 本以上が同時に開いていた時間の割合</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>予備メモリ</td>
+<td>—</td>
+<td>同じ VM に常駐する他のプロセスの揺れのために空けておくメモリ。既に動いているオーケストレーターの本体と担当は MemAvailable から引かれているため含めない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>エピック</td>
+<td><code>epic</code></td>
+<td>複数のスプリント・レーン・バージョンにまたがる作業のまとまり。並列開発計画 1 つか、続く複数の並列開発計画で進める</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>1 本の重さ</td>
+<td>—</td>
+<td>担当 1 つ（worktree 1 つ分）が使う cgroup の anon の量。実測（per_lane_observed_mib）と、本数の判定に使った値（per_lane_used_mib）を分けて出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>anon の起点</td>
+<td>—</td>
+<td>スプリント実行計画の開始時（動いている本数が 0）に測った cgroup の anon。1 本の重さを測る差の基準</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>判定の区分</td>
+<td>—</td>
+<td>parallel-measure.py capacity が本数を決めた理由の区分。grow（足してよい）/ hold（今の本数を超えて足さない）/ shrink（1 本減らす）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-execution-plan-and-parallel-capacity.md</code></td>
+</tr>
+<tr>
+<td>ランナー</td>
+<td>—</td>
+<td>作業を動かす 1 台。スタンドアロンではマシンそのもの、Factory を使う形では実行を受け取る手元のマシンか ECS のタスク。Factory の実行ジョブの中のプログラムはランナーのエージェントと呼ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>レーン</td>
+<td>—</td>
+<td>並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/references/detailed-design.md</code></td>
+</tr>
+<tr>
+<td>同時実行数の 1 つ分</td>
+<td>—</td>
+<td>並列開発計画で、スプリントを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントが 1 つずつ持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>数え方の状態</td>
+<td><code>seat</code></td>
+<td>実行中のスプリントを同時実行数に数えるかを表す状態。稼働中（seated）・一時停止の処理中（vacating）・一時停止中（vacated）・再開の処理中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは一時停止中だけ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>待機中のレーンの一時停止</td>
+<td>—</td>
+<td>#4982 の設計案で、まだ実装していない。今のバージョンでは待機レーンの claude を止めずに残す（「待機レーン」）。設計案では、会話のキャッシュが生きていると確かめられなくなった待機レーン（待ちの種類を問わない。最後の応答から 50 分を過ぎたもの）のラッパーを耐久ワークフローが止め、止まったと一覧で確かめた後に、残りうる claude の数から外すこと。キャッシュが生きている間に待ちが解ければ止めずに同じ会話で続ける。新しいレーンを起動するための同時実行数の空きが足りないときは、キャッシュが生きている待機レーンも必要な本数だけ止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>一時停止中のレーンの再開</td>
+<td>—</td>
+<td>#4982 の設計案で、まだ実装していない。今のバージョンでは待機レーンの claude を止めずに残す（「待機レーン」）。設計案では、一時停止した待機レーンを、待機を出る手として稼働中の数と残りうる claude の数の上限の判定を通し、新しい会話で起動し直すこと。上限なら待つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>オーガナイザー</td>
+<td>—</td>
+<td>--parallel &lt;計画名&gt; で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない。ndf supervisor では、計画を見守り、ndf supervisor --wait が戻るたびに利用者へ報告する会話を指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>リリースの組み方</td>
+<td>—</td>
+<td>リリースのリクエストを受けたときに、まとめたリリースをどう扱うか。組む・組まない・組めないの 3 つがあり、設定から決まる</td>
+<td>配布の組み方</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>一時レーン</td>
+<td>—</td>
+<td>オーナーのいない共有の作業（まとめたリリースプランの実行・その失敗の対応・止まったレーンの保留したループの 1 回の残り・released の後のバージョンが必要なまとめ）のために耐久ワークフローが起動するラッパー（&lt;計画名&gt;-rel&lt;連番&gt;、役割 helper）。同時に 1 本までで、作業を終えると自分で止まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-durable-lane-launch.md</code></td>
+</tr>
+<tr>
+<td>別のリポジトリのレーン</td>
+<td>—</td>
+<td>並列開発計画の置かれたリポジトリと違うリポジトリで動く、計画のレーン。質問と承認はオーガナイザーを通し、リリースは自分のリポジトリのチャネルへ出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>リクエストした側</td>
+<td>—</td>
+<td>作業の途中で、別のリポジトリの改修が先に必要だと分かったレーンと、そのレーンが進めている Issue</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-cross-repo-lane.md</code></td>
+</tr>
+<tr>
+<td>相手のリポジトリ</td>
+<td>—</td>
+<td>リクエストした側が改修を必要とする、リクエストした側と違うリポジトリ。改修はそのリポジトリの規約（Issue・承認ゲート・漏れの検査）で進む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>完全な形の参照</td>
+<td>—</td>
+<td>&lt;所有者&gt;/&lt;リポジトリ&gt;#&lt;番号&gt; の形で Issue を指す書き方。リポジトリをまたいで Issue を対に結ぶときに使い、番号だけの #&lt;番号&gt; は使わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-cross-repo-lane.md</code></td>
+</tr>
+<tr>
+<td>代わりの手順</td>
+<td>—</td>
+<td>別のリポジトリの改修が必要なときの既定の手順（別のリポジトリのレーンの起動）を使えないときに取る、out-of-scope の別のリポジトリへの起票</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-cross-repo-lane.md</code></td>
+</tr>
+<tr>
+<td>相手のレーン</td>
+<td>—</td>
+<td>リクエストした側が並列開発計画へ足す、相手のリポジトリのクローンを repo にした別のリポジトリのレーン。相手の Issue を最初の入力に持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-cross-repo-lane.md</code></td>
+</tr>
+<tr>
+<td>計画の外のセッション</td>
+<td>—</td>
+<td>動いている計画があるマシンで、計画のレーンでもオーガナイザーでもないのに開発ループかスプリントを始めるセッション。基本不許可で、必要ならレーン数の上限を変えて計画へレーンを足す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>レーン数の上限</td>
+<td>—</td>
+<td>同時に動かす稼働中のレーンと名前つきのラッパーの数の上限。判定のたびにマシンの設定（ndf relay cap が書く）→ NDF_RELAY_MAX_NAMED → 上限の設定 relay.max-named（6）の順で読み、耐久ワークフローの起動の許可とリレーハブが同じ値を使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>計画の保存先</td>
+<td>—</td>
+<td>並列開発計画を作ったリポジトリのメインディレクトリ（計画ごとのファイルはその下の .ndf/parallel/&lt;計画名&gt;/ に置く）。計画の所在の一覧は、このメインディレクトリの絶対パスで持つ。リクエスト・回答の記録のキーは計画の保存先と計画名から求め、その値は &lt;計画の保存先&gt;/.ndf/parallel/&lt;計画名&gt; の絶対パスのまま変えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>レーンのリポジトリ</td>
+<td>—</td>
+<td>レーンが開発するリポジトリのメインディレクトリ。計画の設定のレーンの repo で指し、省くと計画の保存先のリポジトリ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>計画の所在の一覧</td>
+<td>—</td>
+<td>マシンにある計画の保存先を指す一覧（$XDG_STATE_HOME/ndf/parallel/homes/）。別のリポジトリのセッションが、レーンの判定と計画の外のセッションの判定に使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>例外の起動</td>
+<td>—</td>
+<td>計画の外のセッションが、理由を添えた明示の指定（--outside-plan &lt;理由&gt;）で開発ループかスプリントを始めること。理由はマシンの記録に残る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>保留したループの 1 回</td>
+<td>—</td>
+<td>並列開発計画のループのレーンで、回答を待たずに締めたループの 1 回（リリース待ち・質問待ち）。Issue は締め直すまで選定から外し、回答の後に残りの工程を流して 1 回だけ締め直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>質問待ち</td>
+<td>—</td>
+<td>作業の途中の質問を質問の hook がオーガナイザーへ送り、止まったプランとステップを残して締めたループの 1 回の結果</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/handoff.md</code></td>
+</tr>
+<tr>
+<td>設計の承認のリクエスト</td>
+<td>—</td>
+<td>並列開発計画のレーンが、設計承認ゲートの判断をオーガナイザーへ求めて送るリクエスト。設計 PR の先頭の SHA を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>前のループ</td>
+<td>—</td>
+<td>同じリポジトリの開発ループのうち、並列開発計画のレーンでないもの。その回答がまだの人の判断待ちは、オーガナイザーの質問の一覧に出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>当たらなかった回答</td>
+<td>—</td>
+<td>オーガナイザーの回答のうち、オーナーのループの記録の行へ当てられなかったもの。回答は耐久の記録に残し、区分 unmatched の質問としてオーガナイザーの質問の一覧に出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-loop-human-answer-delivery.md</code></td>
+</tr>
+<tr>
+<td>一覧の失敗の質問</td>
+<td>—</td>
+<td>状態の一覧の失敗が停滞の区切りより長く続いたときに、並列開発計画のオーガナイザーの耐久ワークフローが自分で立てる質問（kind は observe）。一覧の終了コードと標準エラーの末尾 1 行を持ち、一覧が成功に戻れば外れる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-shared-venv-and-relay-ls-failure.md</code></td>
+</tr>
+<tr>
+<td>状態の一覧</td>
+<td>—</td>
+<td>ラッパーの relay.py ls --json が返す、名前つきのラッパーごとの状態（running・awaiting_approval・stopped など）と最後に動いた時刻の一覧。オーガナイザーはこれでレーンの状態を観測する</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>リリース待ち</td>
+<td>—</td>
+<td>リリースのリクエストを送り、回答を待たずに締めたループの 1 回の結果。まとめはまだ流していない</td>
+<td>配布待ち</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md</code></td>
+</tr>
+<tr>
+<td>リリースのリクエスト</td>
+<td>—</td>
+<td>レーンがリリース承認ゲートの手前で、リリースをオーガナイザーへ頼むために送る 1 件のメッセージ（parallel.py request）。テンプレートで出すリポジトリのレーンだけが送る</td>
+<td>配布の依頼</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-delivery-and-redo.md</code></td>
+</tr>
+<tr>
+<td>Issue の差し込み</td>
+<td>—</td>
+<td>リリースのリクエストのプランのコマンドが、Issue の番号の代わりに持つ <code>{plan_issues}</code>。ステップを流す時点に、プランの <code>課題</code> の空白区切りで埋まる</td>
+<td>課題の差し込み</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-plan-and-parallel-plan.md</code></td>
+</tr>
+<tr>
+<td>まとめたリリース</td>
+<td>—</td>
+<td>オーガナイザーが複数のレーンの Pull Request を 1 つのバージョンとして出すリリース。提示のプランとリリースのワークフローからなる</td>
+<td>まとめた配布</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-service.md</code></td>
+</tr>
+<tr>
+<td>回答待ちのリクエスト</td>
+<td>—</td>
+<td>オーガナイザーに届いて、まだ回答していないリクエスト。設計の承認・リリース承認ゲート・承認ゲートの外の質問・耐久ワークフローが自分で立てた質問の 4 種類</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>計画の閾値</td>
+<td>—</td>
+<td>計画全体の回答待ちのリクエストの件数の閾値。既定は 8 で、これを超えると計画のすべてのレーンを止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>レーンの閾値</td>
+<td>—</td>
+<td>1 つのレーンが送った回答待ちのリクエストの件数の閾値。既定は 3 で、これを超えるとそのレーンを止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>回答待ちの停止</td>
+<td>—</td>
+<td>回答待ちのリクエストが閾値を超えたため、レーンに新しい承認を生む作業を始めさせない状態。件数が閾値以下へ戻ると解ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>止める指示のファイル</td>
+<td>—</td>
+<td>耐久ワークフローが今の回答待ちの停止の範囲を書き、レーンが区切りで読むファイル（answer-hold.json）。停止が無ければファイルも無い</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>再開のマーカー</td>
+<td>—</td>
+<td>回答待ちの停止が解けたら起動するレーンを示すファイル（resume/&lt;レーン&gt;.mark.json）。レーンが止まるとき、または停止の間に回答を受けたオーナーへ置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>物理層</td>
+<td>—</td>
+<td>並行開発の実行の入れ物の軸。マシン → ラッパー → セッション → プロセスの順に入れ子になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>ロール層</td>
+<td>—</td>
+<td>並行開発の役割の軸。オーガナイザー → conductor → supervisor → worker の順に仕事を渡す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>フロー層</td>
+<td>—</td>
+<td>並行開発の仕事の流れの軸。レーン → ループ → スプリント → フェーズ → 作業の順に入れ子になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md</code></td>
+</tr>
+<tr>
+<td>今の起動</td>
+<td>—</td>
+<td>一時レーンでは、耐久ワークフローが最後に打った起動。通常のレーンでは、ラッパーが最後に起動した回</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>レーンの再起動</td>
+<td>—</td>
+<td>止まった、または動かないレーンを <code>relay.py restart</code> で起動し直すこと。質問の選択肢の「再起動する」がこれに当たる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-durable-lane-launch.md</code></td>
+</tr>
+<tr>
+<td>計画のジャーナル</td>
+<td>—</td>
+<td>1 つの並列開発計画を続けるのに必要な状態を、計画の保存先に持つ記録。受けた行を足す ledger.jsonl と、ジャーナルのチェックポイントからなる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-ledger.md</code></td>
+</tr>
+<tr>
+<td>耐久ワークフローの作り直し</td>
+<td>—</td>
+<td>失われた計画で、耐久ワークフローを新しく始めて計画のジャーナルから状態を戻すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-ledger.md</code></td>
+</tr>
+<tr>
+<td>ジャーナルのチェックポイント</td>
+<td>—</td>
+<td>耐久ワークフローが自分の状態（回答したリクエスト・リリース記録・起動したレーン）と読み終えた位置を書く、計画の保存先の 1 ファイル。書くたびに全体を置き換える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-ledger.md</code></td>
+</tr>
+<tr>
+<td>失われた計画</td>
+<td>—</td>
+<td>閉じていないのに、耐久ワークフローが動いていない計画。ERROR か、耐久の記録が無い状態を指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-ledger.md</code></td>
+</tr>
+<tr>
+<td>耐久の記録の退避</td>
+<td>—</td>
+<td>失われた計画の耐久の記録のファイルを、別の名前へ移すこと。同じ計画の新しい記録を同じ保存先で開くために行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-ledger.md</code></td>
+</tr>
+<tr>
+<td>業務時間</td>
+<td>—</td>
+<td>利用者が承認ゲートへ回答できる時間帯。進め方の設定に、時刻帯・曜日・始まりと終わりの時刻で書く。時間外は承認のリクエストを溜め、業務時間の始めにまとめて示す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-work-during-approval-wait-and-business-hours.md</code></td>
+</tr>
+<tr>
+<td>新しい承認を生む作業</td>
+<td>—</td>
+<td>設計のステップ（設計承認ゲートのリクエストを生む）を含む作業。ループのレーンではループの 1 回のプランに設計承認ゲートを含む作業、1 スプリントのレーンでは開始のステップから設計を書くステップへ行けるプラン。回答待ちの停止の範囲に入ったレーンは始めない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-work-during-approval-wait-and-business-hours.md</code></td>
+</tr>
+<tr>
+<td>承認が不要な作業</td>
+<td>—</td>
+<td>新しい承認を生む作業以外の作業。開発ループの中では承認した設計の実装と回答の届いた保留したループの 1 回の残り（ループは設計を承認していない Issue にモードに依らず設計のステップを置く）、1 スプリントのレーンでは設計 PR のマージ・実装・検査・リリースのプランがこれに当たる</td>
+<td>承認の要らない作業</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-work-during-approval-wait-and-business-hours.md</code></td>
+</tr>
+<tr>
+<td>次に始めるプラン</td>
+<td>—</td>
+<td>1 スプリントのレーンのスプリントで、ステージの並びの先頭から見て、結果が完了でも承認ゲートでもないプランを持つ最初のステージの、そのプランの集まり。回答待ちの停止の範囲で回答を受けたレーンを起動するかを決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-work-during-approval-wait-and-business-hours.md</code></td>
+</tr>
+<tr>
+<td>溜めたリクエスト</td>
+<td>—</td>
+<td>業務時間外にオーガナイザーが利用者へ問わずに持っておく、設計の承認と質問のリクエスト。業務時間の始めにまとめて示す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-work-during-approval-wait-and-business-hours.md</code></td>
+</tr>
+<tr>
+<td>立ち上がりの確認</td>
+<td>—</td>
+<td>耐久ワークフローが起動かレーンの再起動を打った後に、レーンの状態の一覧でそのレーンが動いている（または打った時刻より後に動いた）と読めるまで、決まった間隔で一覧を読むこと。上限は既定 120 秒</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-durable-lane-launch.md</code></td>
+</tr>
+<tr>
+<td>起動の再試行</td>
+<td>—</td>
+<td>立ち上がりの確認で立ち上がらなかった起動かレーンの再起動を、耐久ワークフローがもう 1 回だけ打つこと。2 回目も立ち上がらなければ区分 spawn の質問を立てる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-durable-lane-launch.md</code></td>
+</tr>
+<tr>
+<td>手順どおりの停止</td>
+<td>—</td>
+<td>一時レーンが、リリース承認ゲートのリクエストか settle を送った後に自分のラッパーを止めること。区分 helper の質問の対象にしない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-durable-lane-launch.md</code></td>
+</tr>
+<tr>
+<td>長い待ち</td>
+<td>—</td>
+<td>オーガナイザーが次の知らせまで待つ見込みの時間が長く、状況報告を続けるよりセッションを切り替えた方が入力の費用が小さいと parallel.py wait が判定する待ち</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>状況報告</td>
+<td>—</td>
+<td>parallel.py wait が上限で戻ったときに、オーガナイザーがレーンごとの様子を利用者へ 1 行ずつ出す報告</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer-long-wait.md</code></td>
+</tr>
+<tr>
+<td>切り替えの判定</td>
+<td>—</td>
+<td>parallel.py wait が上限で戻るときに出す「切り替える」「報告して待つ」の判定と、その材料（metrics.switch）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/relay.md</code></td>
+</tr>
+<tr>
+<td>プロンプトキャッシュの寿命</td>
+<td>—</td>
+<td>会話の入力がプロンプトキャッシュに残る時間。最後に使われた時点から数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer-long-wait.md</code></td>
+</tr>
+<tr>
+<td>出し直しの提示</td>
+<td>—</td>
+<td>まとめたリリースで、承認の回答の時点でベースブランチが承認したコミットより進んでいたとき、加わった範囲を添えて同じリリース承認ゲートをもう 1 回出す提示（represent: true）。承認したコミットのまま出すバージョンより前に始めた計画の記録の再実行でだけ現れ、新しく始めた計画では出さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>加わった範囲</td>
+<td>—</td>
+<td>まとめたリリースで、提示 1 で承認したコミットから承認の回答の時点のベースブランチの先頭までに入った変更。新しく始めた計画では今のリリースに入らず、次のリリースの範囲に入る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>文書だけの範囲</td>
+<td>—</td>
+<td>加わった範囲のファイルを設定 docs で分けて、コードのファイルと振る舞いを決める文書が 0 件、文書のファイルが 1 件以上の範囲。出し直しの提示を省く条件</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>出し直しを省く</td>
+<td>—</td>
+<td>加わった範囲が文書だけの範囲のとき、出し直しの提示を出さず、新しい範囲で確定してリリースへ進むこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>確かめ直しの範囲</td>
+<td>—</td>
+<td>まとめたリリースで出し直しを省いたとき、提示 1 のコミットから提示 2 の承認資料を作った時点のコミットまでに入った変更。判定の後にベースブランチが進めば加わった範囲より広くなる。引き継いだ承認を記録する前にこの範囲が文書だけかを確かめる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>引き継いだ承認</td>
+<td>—</td>
+<td>まとめたリリースで出し直しを省いたとき、提示 1 への承認を提示 2 の承認として回答の記録に書いたもの。何を引き継いだかを記録の what に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>Issue のまとまり</td>
+<td>—</td>
+<td>並列開発計画のレーンに行（input・rows）を直接書くときは、同じスプリントの中で 1 つの実装の Pull Request としてレビューする Issue の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。スプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の Issue だけのまとまりもある</td>
+<td>課題のまとまり</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-issue-bundles.md</code></td>
+</tr>
+<tr>
+<td>代表の Issue</td>
+<td>—</td>
+<td>Issue のまとまりの先頭の Issue。まとまりの設計文書と実装の Pull Request はこの Issue の番号で作り、ほかの Issue の受け入れ条件をマージする</td>
+<td>代表の課題</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-issue-bundles.md</code></td>
+</tr>
+<tr>
+<td>疎なまとまり</td>
+<td>—</td>
+<td>触る場所の見込みが互いに重ならない、Issue のまとまりの組</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-issue-bundles.md</code></td>
+</tr>
+<tr>
+<td>まとまりごとのレビュー</td>
+<td>—</td>
+<td>1 つの Issue のまとまりの Issue が変えた差分だけを範囲にした cross-review</td>
+<td>まとまりの単位のレビュー</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-issue-bundles.md</code></td>
+</tr>
+<tr>
+<td>起動の待ち</td>
+<td>—</td>
+<td>行を始める起動をせず、次の周で実行し直すこと。マシン全体の稼働中のレーンとほかの動いている名前つきのラッパーの数に 1 を足すと上限を超えるとき・起動の排他を取れないとき・ラッパーの一覧を読めず自分の計画だけで上限を超えるときに耐久ワークフローが置く。起動の失敗に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>起動の排他</td>
+<td>—</td>
+<td>同じマシンの耐久ワークフローが、稼働中の数を数えてからレーンを起動するまでを 1 つずつ行うための排他（&lt;状態の保存先&gt;/parallel/admit.lock）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>1 スプリントのレーン</td>
+<td>—</td>
+<td>並列開発計画のレーンのうち、最初の入力が Issue の番号（<code>/goal /ndf:development-workflow #&lt;課題&gt;</code>）のもの。開発ループのレーン・一時レーンと区別する</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>まとめ</td>
+<td>—</td>
+<td>リリースの後に流す作業のまとまり（<code>supervise.py new close</code> のプラン）。確定仕様化・Issue を閉じる・リリース後テスト・振り返り・棚卸しを持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>バージョンが不要なまとめ</td>
+<td>—</td>
+<td>まとめのうち、出したバージョンが無くても流せる作業（確定仕様化・振り返り・棚卸し）。1 スプリントのレーンはリリースの回答を待たずに流す</td>
+<td>バージョンの要らないまとめ</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>バージョンが必要なまとめ</td>
+<td>—</td>
+<td>まとめのうち、出したバージョンの上でしか流せない作業（リリース後テストと、その結果で Issue を閉じる作業）</td>
+<td>バージョンの要るまとめ</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>レーンの終わり</td>
+<td>—</td>
+<td>1 スプリントのレーンがバージョンが不要なまとめを流し切った時点。終わりの記録として耐久ワークフローが読める保存先に残り、耐久ワークフローがそのレーンのラッパーを止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>終わりの記録</td>
+<td>—</td>
+<td>レーンの終わりを示す記録。耐久ワークフローはこの記録のある止まったレーンだけを終わったと数え、無いまま止まったレーンは再開のマーカーで起動する</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>止められなかったレーンの質問</td>
+<td>—</td>
+<td>終わりの記録のあるレーンを耐久ワークフローが止められなかったときに立てる質問（kind は halt）。止める 1 行を持ち、レーンが止まって観えるまで消えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>終わりの記録の無い停止の質問</td>
+<td>—</td>
+<td>1 スプリントのレーンが終わりの記録も回答待ちも無いまま停滞の区切りより長く止まって観えたときに、耐久ワークフローが立てる質問（kind は unended）。「終わったと数える」で終わりの記録を書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-lane-end-and-verify-close.md</code></td>
+</tr>
+<tr>
+<td>中身の無いリクエスト</td>
+<td>—</td>
+<td>リリースのリクエストのうち、載せた Pull Request がすべてマージされずに閉じたもの。耐久ワークフローはリリースを組まずに、バージョンなしのリリース済みと理由（閉じた Pull Request の番号）で回答して外す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-empty-requests-and-settled-gates.md</code></td>
+</tr>
+<tr>
+<td>処理済みのリリース承認ゲート</td>
+<td>—</td>
+<td>計画のジャーナルで、同じ連番の確定か締めの行がそれより後にあるリリース承認ゲートの行。回答待ちのリクエストに数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-empty-requests-and-settled-gates.md</code></td>
+</tr>
+<tr>
+<td>確定の後の承認ゲート</td>
+<td>—</td>
+<td>並列開発計画で、リリース承認ゲートの承認（確定）を受けた後に、リリースのワークフローが承認ゲート（終了コード 10）で終わること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-helper-confirmed-gate-and-launch-wait.md</code></td>
+</tr>
+<tr>
+<td>リクエスト</td>
+<td><code>request</code></td>
+<td>並列開発計画のレーンか一時レーンがオーガナイザーへ送る質問・承認の求め。ジャーナルに 1 行で残り、id を持つ</td>
+<td>依頼</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/SKILL.md</code></td>
+</tr>
+<tr>
+<td>同じ質問</td>
+<td>—</td>
+<td>並列開発計画で、一時レーンの区分つきの質問のうち、同じ一時レーンの名前・同じ区分・同じ質問の対象（ブランチなら HEAD のコミットの 40 桁まで）を持つもの。言い回しの違いは数えない。1 スプリントのレーンと開発ループのレーンの質問は比べず、質問の対象が空の質問はどの質問とも同じ質問にならない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>起き直し</td>
+<td>—</td>
+<td>止まった一時レーンを、耐久ワークフローが同じ名前で起動し直すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-helper-confirmed-gate-and-launch-wait.md</code></td>
+</tr>
+<tr>
+<td>質問の対象</td>
+<td>—</td>
+<td>並列開発計画で、区分つきの質問が操作する対象を表す 1 つの文字列。<code>&lt;ブランチ名&gt;@&lt;HEAD のコミットの 40 桁&gt;</code> か <code>#&lt;課題か PR の番号&gt;</code>。<code>request-ask</code> が質問の文の対象の行から読み、ブランチの HEAD のコミットは質問を受けた時点に求めて足し、計画のジャーナルのリクエストの行の <code>target</code> に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md</code></td>
+</tr>
+<tr>
+<td>対象の行</td>
+<td>—</td>
+<td>区分つきの質問の最初の質問の文に置く <code>対象: &lt;ブランチ名&gt;</code> か <code>対象: #&lt;番号&gt;</code> の 1 行。<code>request-ask</code> が質問の対象を読む唯一の場所で、複数あれば最後の行を使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>承認の行</td>
+<td>—</td>
+<td>1 スプリントのレーンが設計 PR のマージの承認を求める区分 <code>ndf-gate:1</code> の質問の、最初の質問の文に置く <code>承認: #&lt;設計 PR の番号&gt;</code> の 1 行。<code>request-ask</code> が設計承認のリクエストに組む質問を見分ける唯一のマーカーで、質問の文のほかの場所で PR を指しても設計承認のリクエストにならない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md</code></td>
+</tr>
+<tr>
+<td>回答の引き継ぎ</td>
+<td>—</td>
+<td>起き直した一時レーンの同じ質問へ、前の起動で送ったリクエストの回答を当てるか、回答待ちのリクエストの id を返すこと。どちらの場合も新しいリクエストの行を書かず、計画のジャーナルに <code>reused</code> の行で残る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md</code></td>
+</tr>
+<tr>
+<td>一時レーンの空き待ち</td>
+<td>—</td>
+<td>一時レーンの起動が、別の一時レーンが動いているために断られた後、耐久ワークフローが前の一時レーンが止まるまで区分 <code>spawn</code> の質問を立てずに待つこと。上限は既定 3,600 秒</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-helper-confirmed-gate-and-launch-wait.md</code></td>
+</tr>
+<tr>
+<td>設計承認のリクエスト</td>
+<td>—</td>
+<td>並列開発計画のレーン（開発ループのレーンと 1 スプリントのレーン）が設計承認ゲートでオーガナイザーへ送る、設計 PR の承認のリクエスト。計画のジャーナルの <code>kind: gate1</code> の行で、<code>answer --approved</code> が設計 PR をマージし、MVV 判定と古いリクエストの整理が掛かる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md</code></td>
+</tr>
+<tr>
+<td>区分つきの質問</td>
+<td>—</td>
+<td><code>metadata.source</code> に区分（<code>ndf-gate:&lt;番号&gt;</code>・<code>ndf-ask:&lt;名前&gt;</code>）を持つ <code>AskUserQuestion</code>。並列開発計画のレーンと一時レーンが出すと、質問の hook が <code>parallel.py request-ask</code> でオーガナイザーへ送り、計画のジャーナルの <code>kind: ask</code> の行になる。1 スプリントのレーンの区分 <code>ndf-gate:1</code> の質問が、承認の行で承認ゲートで終わった設計 PR を 1 本だけ指し、その PR が開いていて先頭のコミットを読めたときは <code>kind: gate1</code> の行（設計承認のリクエスト）になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md</code></td>
+</tr>
+<tr>
+<td>マシンの設定</td>
+<td>—</td>
+<td>同時に動かす稼働中のレーンと名前つきのラッパーの数の上限を、マシンごとに状態の保存先（relay/hub/cap.json）へ置く値。ndf relay cap が書き、リレーハブと耐久ワークフローが判定のたびに環境変数と上限の設定より先に読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>稼働中のレーン</td>
+<td>—</td>
+<td>実行中の行を持つか、ラッパーが動いているレーンのうち、待機レーンでないもの。承認ゲートでない質問・CI・背景の作業を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える</td>
+<td>マシンのプランの本数</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>待機レーン</td>
+<td><code>standby</code></td>
+<td>並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>起動の許可</td>
+<td>—</td>
+<td>耐久ワークフローが行を始める起動の前に、マシンの起動の排他の中で稼働中の数を数え、上限に収まるときだけ起動させる判定。収まらなければ起動の待ちに置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ai-launch.md</code></td>
+</tr>
+<tr>
+<td>変えたファイル</td>
+<td><code>changed_files</code></td>
+<td>ユニットの PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>重なりの知らせ</td>
+<td><code>touches_overlap</code></td>
+<td>同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-touches-observation.md</code></td>
+</tr>
+<tr>
+<td>消えたレーン</td>
+<td>—</td>
+<td>再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-resume-lost-lanes.md</code></td>
+</tr>
+<tr>
+<td>再開の指示</td>
+<td><code>row_recovery_requested</code></td>
+<td>実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-resume-lost-lanes.md</code></td>
+</tr>
+<tr>
+<td>フェーズ</td>
+<td>—</td>
+<td>並列開発計画が排他と順序を決める区切りで、工程の定義の <code>metadata.ndf.phase</code> が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（<code>contracts/workflow/phases.json</code>）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>フェーズの排他</td>
+<td>—</td>
+<td>ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。<code>none</code>・<code>after_touches</code>・<code>registered_paths</code>・<code>organizer_batch</code> の 4 種類</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-phases-and-idle-list.md</code></td>
+</tr>
+<tr>
+<td>フェーズの順序</td>
+<td>—</td>
+<td>同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の <code>requires</code> が持ち、排他とは別に判定する</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-phases-and-idle-list.md</code></td>
+</tr>
+<tr>
+<td>フェーズの待ち</td>
+<td>—</td>
+<td>行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの <code>row_held</code> で表す。実装の待ちはその 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-phases-and-idle-list.md</code></td>
+</tr>
+<tr>
+<td>ターンを終える合図</td>
+<td><code>TURN_END</code></td>
+<td>並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの <code>/goal</code> の終わりの条件・本文の待ちの検査が同じ定数から読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/hooks.md</code></td>
+</tr>
+<tr>
+<td>担い手</td>
+<td>—</td>
+<td>フェーズの工程を流す主体。フェーズの表の <code>carrier</code> に、レーンの conductor（<code>lane</code>）かオーガナイザー（<code>organizer</code>）の値で持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-service.md</code></td>
+</tr>
+<tr>
+<td>設計のフェーズ</td>
+<td>—</td>
+<td>工程の定義の <code>metadata.ndf.phase</code> が <code>design</code> の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-phases-and-idle-list.md</code></td>
+</tr>
+<tr>
+<td>実装のフェーズ</td>
+<td>—</td>
+<td>工程の定義の <code>metadata.ndf.phase</code> が <code>implement</code> の工程の並び（<code>standard</code> では実装〜Pull Request）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/estimate-rules.md</code></td>
+</tr>
+<tr>
+<td>実装の待ち</td>
+<td>—</td>
+<td>スプリントの行が実装のフェーズの最初の工程の手前で、レーンの <code>after</code> と、その行に当たる後ろの行の after を満たし、<code>touches</code> が確定するまで止まっている状態</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-phases-and-idle-list.md</code></td>
+</tr>
+<tr>
+<td>意味の依存</td>
+<td>—</td>
+<td>片方の Issue の変更が、もう片方の Issue が作るインターフェースや決定を前提にすること。GitHub の Issue の依存（blocked by）で表し、ndf run はそれで順番を守る。触るファイルの重なりでは順番を付けない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/design.md</code></td>
+</tr>
+<tr>
+<td>空いた時間にやることの一覧</td>
+<td>—</td>
+<td>計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す Issue の並び。優先順位の順に並ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-plan-phases-and-idle-list.md</code></td>
+</tr>
+<tr>
+<td>割り当て</td>
+<td>—</td>
+<td>耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の Issue を新しいレーンとして計画へ足すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>見守りプロセス</td>
+<td><code>keep</code></td>
+<td>並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-unattended-progress.md</code></td>
+</tr>
+<tr>
+<td>一時的な失敗</td>
+<td>—</td>
+<td>並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）のうち、繰り返しても外の操作（レーンの起動・回答の送信・git や GitHub の操作）を繰り返さない耐久ステップで起きたものだけを指し、コードの例外は含めない。そのステップの中で自動でリトライし、上限を超えて記録されたら失敗したステップから自動で流し直す。回答の返送やリリースのステップで、外の操作が済んだかを記録から確かめられない失敗は一時的な失敗に数えず、自動では続けない。見守りプロセスの知らせに従ってオーガナイザーが確かめてから続ける（#5550）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>回答の返送</td>
+<td>—</td>
+<td>オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-unattended-progress.md</code></td>
+</tr>
+<tr>
+<td>リリースの提示のリクエスト</td>
+<td><code>release_ready</code></td>
+<td>計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-unattended-progress.md</code></td>
+</tr>
+<tr>
+<td>確かめ待ち</td>
+<td><code>verifying</code></td>
+<td>ndf supervisor で、ndf run が partial（マージしたが満たしていない受け入れ条件が残った）で終わった Issue を、閉じず流し直さずキューの外に置いた状態。Issue の本文の <code>## 進行</code> に確かめの結果が書かれるか、受け入れ条件が書き換えられると外れる。残りにコードの作業がある Issue は入れない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/settle.py</code></td>
+</tr>
+<tr>
+<td>Issue のロック</td>
+<td><code>refs/ndf/lock</code></td>
+<td>ndf run が工程を始めるときに Issue に掛け、done・partial と、掛けた後に Issue が閉じていたときに外す、マシン間の期限つきのマーカー（git ref refs/ndf/lock/&lt;番号&gt;）。指すコミットにマシンの名前・掛けた時刻・期限・今の工程・最後に進んだ時刻を持つ。キューに並べただけの Issue には掛けず、止まった Issue のものは延ばさない。期限の切れたロックは別のマシンが取り直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/lock.py</code></td>
+</tr>
+<tr>
+<td>マージの順番の押さえ</td>
+<td><code>hold</code></td>
+<td>merge の工程に着いた ndf run の Issue が、マージされるまで記録と Issue のロックに書いておく、押さえた時刻と実際に変えたファイル。ファイルの重なる後の PR はこれが消えるまでマージを待つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/order.py</code></td>
+</tr>
+<tr>
+<td>版上げのロック</td>
+<td><code>refs/ndf/lock/release</code></td>
+<td>ndf run --release が版上げの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/release）。取れなければ版上げを始めない。成功・失敗・承認待ちのどれで終わっても外す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/lock.py</code></td>
+</tr>
+<tr>
+<td>Issue の依存（blocked by）</td>
+<td><code>blocked_by</code></td>
+<td>GitHub の Issue の依存の機能で、ある Issue が前提にする別の Issue を指すリンク。ndf supervisor は判断の AI が見つけた意味の依存をここへ足し、外すと決めたものは理由を本文に残して外す。開いた blocked by が残る Issue は流さない。相手がすべて確かめ待ちの Issue なら待たない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/observe.py</code></td>
+</tr>
+<tr>
+<td>起票元</td>
+<td><code>from_label</code></td>
+<td>ndf supervisor が利用先のリポジトリで見つけた NDF の不具合を NDF のリポジトリへ起票したときの、起票したリポジトリ（owner/name）。本文の先頭とラベル <code>ndf: from &lt;リポジトリ&gt;</code> に残し、マシンの名前は使わない。起票元を計画に持つマシンはその Issue を先に流し、ほかのマシンは空いたときだけ流す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/ndf_bug.py</code></td>
+</tr>
+<tr>
+<td>リポジトリの優先</td>
+<td><code>priority</code></td>
+<td>ndf supervisor の計画にあるリポジトリの、空いたスロットを埋める順（1 以上の整数。小さいほど先）。<code>ndf supervisor --priority</code> でマシンごとに決め、ほかのマシンと共有しない。決めていないリポジトリは最後に置く。リポジトリの中の Issue の順は変えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/priority.py</code></td>
+</tr>
+<tr>
+<td>同時に流す数の上限</td>
+<td><code>concurrency</code></td>
+<td>ndf supervisor の計画が、すべてのリポジトリを合わせて同時に流す ndf run の数の上限（1 以上の整数）。<code>ndf supervisor --concurrency</code> でマシンごとに決め、回っている計画を止めずに変えられる。承認待ちと止まった Issue は数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/concurrency.py</code></td>
+</tr>
+<tr>
+<td>流してよい範囲</td>
+<td><code>scope</code></td>
+<td>ndf supervisor の計画にあるリポジトリで、流す・閉じる・まとめることを許す Issue の範囲（マイルストーン 1 つかラベル 1 つ）。<code>ndf supervisor --scope</code> で人がマシンごとに決め、外すまで残る。範囲の外の Issue は、判断の AI が選んでもスクリプトが流さない。決めていないリポジトリはすべての開いている Issue が範囲に入る。設定 <code>queue.authors</code> で絞っている間（公開リポジトリの既定）は、書き込み権限のある人と ndf supervisor 自身が作成した Issue と、流してよいラベルの効く Issue だけが入る。人が要望（<code>ndf supervisor --ask</code>）で名指しして流すと決めた Issue は、どちらの範囲の外でも入る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/scope.py</code></td>
+</tr>
+<tr>
+<td>流してよいラベル</td>
+<td><code>go_label</code></td>
+<td>書き込み権限の無い人や bot が作成した Issue を流してよい範囲へ入れるラベル（設定 <code>queue.go_label</code>。既定 <code>ndf: go</code>）。オーナーグループのメンバー（組織の owner。組織の無いリポジトリでは admin）が付けたときだけ効き、付けた後に本文か題が変わると、付け直すまで効かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/authors.py</code></td>
+</tr>
+<tr>
+<td>計画の事象</td>
+<td><code>events</code></td>
+<td>ndf supervisor の計画に起きた変化（Issue が終わった・止まった、人に問う、バージョンを出した、流しているものが無くなったなど）を、番号の順に計画の記録へ残したもの。ndf supervisor --wait が前の待ちの番号より後を読み、オーガナイザーの状況報告にする</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/events.py</code></td>
+</tr>
+<tr>
+<td>一時領域</td>
+<td><code>Scratch</code></td>
+<td>一時ファイルを置くディレクトリ。OS の一時領域（/tmp など）と、ndf run が Issue の工程ごとに OS の一時領域の直下へ作り、工程の子へ TMPDIR で渡して、工程が終われば丸ごと消す専用の一時領域がある</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/scratch.py</code></td>
+</tr>
+<tr>
+<td>待っている理由</td>
+<td><code>waits</code></td>
+<td>ndf supervisor --status が、まだ流していない Issue（キューで待機するものと、開いた blocked by が残ってキューに入らない前工程待ちのもの）に種類の値で出す、まだ流し始めない理由。待機（slot）・前工程待ち（blocked_by）・アカウントの上限（account_limit）・認証切れ（auth）・中断中（paused）・ほかのマシンが流している（other_machine）で、当たるものをすべて並べる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/status.py</code></td>
+</tr>
+<tr>
+<td>見回りで流し直す続き</td>
+<td><code>patrol</code></td>
+<td><code>ndf supervisor</code> が休みの読み直しで見つけた、必須のチェックが現れずに止まった <code>ndf run</code> を、判断を待たずに止まった工程から起動する続き。承認の回答を渡す続きと同じく、スロットの空きを待たずに起動し、一時的に上限を超えてよい</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>まだ出さないの止め</td>
+<td><code>release_stop</code></td>
+<td><code>ndf supervisor</code> の計画に残す、人がバージョンを出すかの質問に「まだ出さない」と回答したことと、添えた条件（閉じるのを待つ Issue の番号）。人が出すと回答するまで、同じリポジトリではもう一度問わず、出さない。条件の Issue が閉じると外れ、1 回だけもう一度問う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>Issue のテーマ</td>
+<td><code>themes</code></td>
+<td>1 つの機能か構想を分けた Issue の組。ndf supervisor が、題の「&lt;名前&gt; n/m」・本文の「#番号 から分けた」・親子の Issue・after: と blocked by から決め、決まらない Issue だけを判断の AI に問う。済み・残り・始めた日・最後に進んだ日を、計画と判断の材料と --status に載せる。人が続けて考える構想の文書（theme.md）の「テーマ」とは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/themes.py</code></td>
+</tr>
+<tr>
+<td>オーナーグループ</td>
+<td><code>in_owner_group</code></td>
+<td>GitHub の組織の owner の全員。組織の無いリポジトリでは、そのリポジトリの admin。流してよいラベルは、このメンバーが付けたときだけ効く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/adapters/github.py</code></td>
+</tr>
+<tr>
+<td>サブリポジトリ</td>
+<td><code>sub_repository</code></td>
+<td>プロジェクトの主リポジトリでないリポジトリ。ndf supervisor の計画では、主リポジトリの設定 <code>queue.sub_patrols</code> で決まるものだけをそう扱い、主リポジトリが選んだ種類の巡回（選んでいなければ棚卸しと文書の巡回）だけを自動で始め、棚卸しは流してよい範囲の中の Issue だけを見る。流すのは、本文に必要な理由（要望か、主リポジトリの Issue の番号）がある Issue と、人が名指しした Issue だけである</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>サブリポジトリの巡回の記録</td>
+<td><code>refs/ndf/patrol/</code></td>
+<td>同じサブリポジトリを持つ計画が共有する、巡回の種類ごとの前回の時期（始めた時刻・流しているとみなす期限・最後に成功した巡回が見たコミット）。サブリポジトリのリモートの git ref refs/ndf/patrol/&lt;種類&gt; に持ち、読んだときから変わっていなければ書けるので、同時に始めても 1 つの計画だけが巡回する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/patrol_record.py</code></td>
+</tr>
+<tr>
+<td>バージョンの確認のまとめ</td>
+<td><code>release_checks</code></td>
+<td>版上げの PR を作ったときに、同じ機会に済ませられる確認ごとに分けて起票する、題が「v&lt;バージョン&gt; の確認: &lt;機会&gt;」の Issue（ラベル <code>ndf: release-checks</code>）。含む PR の Issue に残った確認の行を、元の Issue と PR を添えて持つ。check: の行は環境ごと、human: の行は行える場所ごとに分ける。版上げの PR のマージまで count: の行で待ち、マージと同時に元の Issue を閉じる。前のバージョンのものは移さずに残す。check: の行は ndf verify が確かめ、行が揃ったものから ndf run へ流さずに閉じる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/release_checks.py</code></td>
+</tr>
+<tr>
+<td>マージの列</td>
+<td><code>merge-first</code></td>
+<td>merge の工程に着いた、変えたファイルの重なる PR を、1 つずつマージするために並べた順。マージの順番の押さえの時刻の順に並び、人が先にマージすると頼んだ Issue は先頭へ移る。マージを始めた PR は追い越さない。ただし、AI が衝突を解いている間は、いまマージできる PR が先に入る。これから流す Issue の順（キュー）とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/order.py</code></td>
+</tr>
+<tr>
+<td>人が決めた並び順</td>
+<td>—</td>
+<td>人が ndf supervisor --order で番号の並びとして渡した、待機中の Issue の並び順（計画の order）。判断の AI を通さずにキューへ当てはめ、次の判断でも AI はこの Issue どうしの前後を変えない。後から --ask の要望が #番号 で挙げた Issue は要望に従う（#6624）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>人の作業待ち</td>
+<td><code>human_work</code></td>
+<td>条件待ちの Issue のうち、着手の条件に人の作業（human）が残っているもの。ndf supervisor --status と人への知らせに、何をするかと済んだことの書き方（行頭のチェックか本文の <code>## 進行</code>）を添えて出し続ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/status.py</code></td>
+</tr>
+<tr>
+<td>人の指示</td>
+<td><code>instructed</code></td>
+<td>ndf supervisor が、Issue のテーマの間の順を決めるために数える、人の頼み。人の指示を伝えた要望（--ask に --source person）・並べ替え（--order）・変更要求・フロントからの文をもとにした起票と本文への追記（本文の「人の指示（&lt;時刻&gt;）: &lt;もとの文&gt;」の行と「必要な理由: 要望」の行）だけを数え、AI の起票・分割・確かめ・棚卸し・本文の書き換えは数えない。最後に入った時刻ともとの文を計画に残す（#7241）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/instructions.py</code></td>
+</tr>
+<tr>
+<td>作業用フォルダ</td>
+<td><code>tmp_sweep</code></td>
+<td>Claude Code が会話ごとに一時領域の claude-<uid>/ の下へ作るフォルダ（s/&lt;番号&gt; と &lt;プロジェクト&gt;/&lt;会話の ID&gt; など）。ndf run の工程の会話は専用の一時領域の中に作るので工程と一緒に消え、その外に残った終わった会話のものは、コンテナの中で ndf supervisor の定期の片付けが消す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/tmp_sweep.py</code></td>
+</tr>
+<tr>
+<td>使う側</td>
+<td><code>consumer</code></td>
+<td>対になる Issue のうち、口を作る側の口を使う方。ndf supervisor は、口を作る側の変更を含むバージョンが出るまで始めない。口が無くても今のとおり動く形で先に作れるものは待たせない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>先頭の組</td>
+<td>—</td>
+<td>ndf supervisor の待機の先頭に、計画が起票したリファクタリングの Issue と、その前に置ける Issue（人が番号で順を決めた Issue・動作を止めている不具合）だけを並べた部分。後ろの Issue は、テーマごとの並べ方と確かめの Issue の目安で並べる（#7254 の設計）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>全体の測り</td>
+<td>—</td>
+<td><code>ndf supervisor</code> が、前に測ってから変わっていない所も含めてリポジトリの全体の負債を決まった間隔（<code>queue.debt_audit_days</code>、無ければフェーズごとの既定）で測り、複雑度・関数の長さ・重複・使われないコードの今の値が上限を超えた所を、効果の大きい順に 1 回に直す量だけ起票すること。受け持つ Issue が完了すると続きを測る。AI を呼ばない（#6153）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-refactoring.md</code></td>
+</tr>
+<tr>
+<td>判断のサイクル</td>
+<td>—</td>
+<td>ndf supervisor が AI に計画を判断させる回（queue_judge）。確かめのサイクルが起点に当たったと測り、前の判断から最短の間隔（contracts/limits/queue.judge-interval.json）が経ったときだけ回し、その間に貯めた出来事をまとめて渡す。流してよい範囲の変化・初めての判断は間隔を待たず、人の要望は続けて届く要望をまとめる短い間（contracts/limits/queue.wish-gather.json）だけ待つ。流す・順を変えるだけの要望は、この回を待たずに AI なしで反映する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/plan.py</code></td>
+</tr>
+<tr>
+<td>利用の記録での確かめ</td>
+<td>—</td>
+<td><code>ndf verify --usage</code> が、確かめに行く前に、すでに起きた利用の記録（中継のラッパーの記録・<code>ndf run</code> と計画の記録・リリース）の決まった項目だけの抜き書きとマージ後の確認の行を AI に突き合わせさせ、条件をすべて満たした行にチェックを付けること。<code>ndf supervisor</code> の確かめのサイクルが周ごとに仕分けの前に呼び、記録が増えた周だけ AI を呼ぶ（#6675）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>前工程待ち</td>
+<td><code>blocked</code></td>
+<td>ndf supervisor で、先に終わるべき Issue（開いた blocked by）が閉じるのを待ち、キューに入らない状態（英語は blocked。ndf supervisor --status の result と waits の値は blocked・blocked_by）</td>
+<td>完了待ち</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>単独のステップ</td>
+<td>—</td>
+<td>ndf verify の手順のうち、確かめる行を 1 行だけ持つ AI のステップ。前の回で AI の期限（contracts/limits/verify.ai.json）を超えた行は、次の回で必ずこの形で流す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>受け入れテスト</td>
+<td><code>acceptance_tests</code></td>
+<td>作りが済んだ Issue と確認の Issue に残る、人にしかできない確認（着手の条件の <code>human:</code> の行）。リリースが確かめる環境に届き、AI の確認が済むと始められる。ndf supervisor --status が、行の ID・手順・待っているものと一緒に 1 件ずつ出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>口を作る側</td>
+<td><code>provider</code></td>
+<td>対になる Issue のうち、利用者から見える口（API・コマンド・設定・状態の項目・画面が読む値）を作る方。代わりの口を作って古い表示や呼び出しをやめさせる Issue も含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>増えの測り</td>
+<td>—</td>
+<td>前のバージョンか前に測ったコミットからの負債の増えを、上限と比べる測り。版上げの測りと巡回の測りの 2 つを合わせた呼び方で、今の値を上限と比べる全体の測りと分けて言うときに使う（#6153）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-refactoring.md</code></td>
+</tr>
+<tr>
+<td>始まる見込みの順</td>
+<td><code>start_position</code></td>
+<td>ndf supervisor の計画の全体（リポジトリをまたぐ）で、待機中の Issue が何番目に始まりそうか。始める側と同じ選び方を、流しているものが順に終わるとみなして繰り返して出す。見込みなのでいつ変わってもよい</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/start_forecast.py</code></td>
+</tr>
+<tr>
+<td>対になる Issue</td>
+<td><code>pairs</code></td>
+<td>主リポジトリとサブリポジトリの Issue のうち、口を作る側と使う側の 1 つずつの組。ndf supervisor が 1 つの計画に両方の種類のリポジトリを持つときだけ作り、順番と着手をそろえて決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>届くまで待つ</td>
+<td>—</td>
+<td>マージした変更が、確かめる環境で動くようになるまで、<code>check:</code> の行の確かめを始めないこと。届いたかの調べ方は設定のキー <code>verify.arrival</code> に書き、書かなければ、変更を含む GitHub Release の公開かマージで届いたとする。待つ行は、待っているもの（リリースか、届くこと）と説明を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>巡回の測り</td>
+<td>—</td>
+<td><code>ndf supervisor</code> の巡回が、版上げとは別の契機（前に測ったコミットからベースブランチへのマージの本数か日数。<code>queue.debt_merged_pulls</code>・<code>queue.debt_days</code>、無ければフェーズごとの既定）で、版上げと同じ指標と上限で負債を測ること。測る範囲のコードが変わったときだけ測り、AI を呼ばない。超えればリファクタリングの Issue を起票するか開いている負債の Issue へ追記し、流してよい範囲へ入れる（#6685）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-refactoring.md</code></td>
+</tr>
+<tr>
+<td>待つステップ</td>
+<td>—</td>
+<td>確かめの Issue の手順のうち、時間の経過・環境の準備・反映の完了をスクリプトが待つだけのステップ。AI を呼ばず、スロットを返す。長さの上限を超えたら後の行を確かめられなかったとする（#6386 の設計）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>待機</td>
+<td><code>queued</code></td>
+<td>ndf supervisor のキューに入り、スロットが空けば流せる状態（英語は waiting。ndf supervisor --status の result は queued）。ラベル ndf: waiting（着手の条件が揃うのを待つ条件待ち）とは別のもので、ラベルの名前は変えない</td>
+<td>順番待ち、投入待ち</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>必要な理由</td>
+<td><code>need_reason</code></td>
+<td>サブリポジトリの Issue を流してよいと示す、本文の 1 行（<code>必要な理由: 要望</code> か <code>必要な理由: owner/repo#番号</code>）。オーナーの要望か、主リポジトリのどの Issue に必要かを書く。無い Issue を ndf supervisor は流さず、<code>--status</code> に出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>改善の候補</td>
+<td><code>drift_of</code></td>
+<td>課題発見（ndf discover）の「開発」の観点が、前の週より悪くなった MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）の原因をコードと記録で確かめて返す改善の案。ほかの課題発見の候補と同じく、根拠・MVV の項目・見込み・開発方法論の U/I/A/S の判定のそろったものだけを起票する。悪くなった数値を渡した週は回の記録に残し、同じ週を 2 度渡さない。cross-refactoring の改善候補とは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/discover_run.py</code></td>
+</tr>
+<tr>
+<td>改善の測り直し</td>
+<td><code>remeasure</code></td>
+<td>課題発見（ndf discover）が起票した改善を入れた後、リリースから 14 日たってから、起票の時と同じ数値を同じ方法で測り、良くなったかを確かめること。良くならなければ、変更を戻すか次の候補の材料にするかを決める Issue を起票する。不具合の直しには行わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>条件待ち</td>
+<td><code>waiting_on</code></td>
+<td>ndf supervisor で、着手の条件を持ちラベル ndf: waiting の付いた Issue を、条件が揃うまで流さずに置いた状態。止まり・同じ失敗に数えず、判断の AI も使わない。揃うとラベルを外して判断を待たずにキューの先頭へ入れる。人の作業が残る間は人の作業待ちとして出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/start_waits.py</code></td>
+</tr>
+<tr>
+<td>棚卸しのロック</td>
+<td><code>refs/ndf/lock/backlog</code></td>
+<td>ndf supervisor が起動した棚卸しの子プロセスが、棚卸しの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/backlog）。取れなければほかのマシンが流しているので棚卸しを始めない。AI が動いている間は延ばし、終われば外す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/lock.py</code></td>
+</tr>
+<tr>
+<td>検証困難</td>
+<td>—</td>
+<td>マージ後の確かめの仕分けの 1 つ。長時間の放置や複雑な認証が必要で、確かめに見合わない行を、チェックを付けずに外して元の Issue を閉じる。起きたことを検知できる条件で書けるものだけ別の Issue に切り出す（#6386 の設計）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>決めること</td>
+<td><code>decide</code></td>
+<td>着手の条件のうち、決めれば進むもの（decide。設計の承認・方針の選択）。レフェリーがプロジェクトの指針と MVV で決め、行にチェックを付けて決めたことと理由を本文の <code>## 進行</code> に書く。決められない行だけをオーガナイザーへ上げ、ndf ask の質問（承認する・変更要求・作らない）にして行ごとに 1 回だけ出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/decisions.py</code></td>
+</tr>
+<tr>
+<td>着手の条件</td>
+<td><code>## 着手の条件</code></td>
+<td>Issue の本文の <code>## 着手の条件</code> に 1 行ずつ書く、Issue を流してよくなる条件。名指しした Issue が閉じた（closed）・GitHub の検索の件数がしきい値に達した（count）・人の作業が済んだ（human）の 3 種類で、全部が揃ったら着手できる。ndf run が partial で終え、残りが確かめだけのときに満たせなかった受け入れ条件を書き、人も書ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/start_conditions.py</code></td>
+</tr>
+<tr>
+<td>確かめの Issue</td>
+<td>—</td>
+<td>ndf supervisor が確かめの環境ごとに起票し、マージ後に残る <code>check:</code> の行をまとめて写した Issue（ラベル <code>ndf: verify</code>）。待機中のキューに通常の Issue と同じ並びで入り、先頭に来ると ndf verify が流し、行が全部終わったら閉じる。チェックと証拠は元の Issue に書く（#6386・#6624 の設計）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>確かめのサイクル</td>
+<td>—</td>
+<td>ndf supervisor が AI を使わずに短い間隔（contracts/limits/queue.rest.json）で回す読み取り。流している ndf run の状態を読み、終わった run の後始末・続きとキューからの起動・承認の追跡・起点の測定を行う。判断の理由を見つけても、判断のサイクルの間隔が経つまでは出来事を貯めるだけにする</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/plan.py</code></td>
+</tr>
+<tr>
+<td>確かめの環境</td>
+<td>—</td>
+<td>マージの後に、着手の条件の <code>check:</code> の行を AI が確かめる場所（試し用のセッション・検証環境の画面・別の PC など）。設定のキー <code>verify.environments</code> に名前・説明・届く手段・同時に流してよい数を設定する。違う環境は並列、同じ環境は順番に流す（#6386 の設計）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>確認を済みとする時点</td>
+<td>—</td>
+<td>確認をどこで確かめたら済みとするかの、リポジトリごとの選択。設定のキー <code>verify.settled_at</code> に書く。<code>release</code>（既定）はリリースして配ったバージョンで確かめ、<code>staging</code> は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行を作らず、版上げの PR の承認資料に検証環境での確認の証跡を載せる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>続きのある partial</td>
+<td><code>continues</code></td>
+<td>ndf supervisor で、ndf run が partial で終わり、残りにコードの作業がある Issue。確かめ待ちに置かず、続きがあることを判断へ渡す出来事にし、判断が今の優先順位で続きをキューに入れる。流し直すまで --wait と --status は終わったでなく、残りの件数を添えて続きがあると出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/observe.py</code></td>
+</tr>
+<tr>
+<td>行える場所</td>
+<td><code>place</code></td>
+<td>着手の条件の <code>human:</code> の行に手順と一緒に添える、人がその確認を行える場所。<code>スマートフォン</code>・<code>PC のブラウザー</code>・<code>特定の OS の実機</code>・<code>権限の要る設定</code>・<code>場面が来たとき</code> のどれか 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>計画で流す PR</td>
+<td><code>planned_pulls</code></td>
+<td>ndf supervisor の計画で流すと決めた、対応する Issue の無い、人か bot が出した開いている PR。計画のリポジトリの項目 planned_pulls に番号と理由で残り、Issue と同じキューの順に ndf run &lt;PR の番号&gt; --pull で流す。ndf run が作った PR を数える「開いている PR の上限」では待たせない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/planned_pulls.py</code></td>
+</tr>
+<tr>
+<td>計画の履歴</td>
+<td>—</td>
+<td>ndf supervisor の判断と、計画が起動した子の起動（棚卸し・確かめ・課題発見・版上げ・ndf run）と終わり（ndf run を除く）を、時刻・NDF のバージョン・所要・成否・理由・使用量つきで 1 行 1 件に残す、追記だけの記録（計画の保存先の history/&lt;日付&gt;.jsonl）。設定のキー queue.history_days の日数を過ぎた日の分は消え、ndf supervisor --report が集計する。直近の件数だけを計画に持つ「計画の事象」とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/history.py</code></td>
+</tr>
+<tr>
+<td>計画の窓口</td>
+<td><code>window</code></td>
+<td>ndf supervisor の計画ごとに 1 つだけ記録する、人への報告と人の質問を受け持つ会話（オーガナイザー）。ndf supervisor を打った会話のセッション ID をコマンドが書き、別の会話が打てば移り、--leave かスーパーバイザーが居なくなると外れる。中継の下では、起床の hook がこの会話にだけ ndf supervisor --wait を張る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/relay/queue_window.py</code></td>
+</tr>
+<tr>
+<td>計画の見張り</td>
+<td><code>queue_watch</code></td>
+<td>中継の下の計画の窓口の会話が止まるたびに、Stop の起床の hook が張る ndf supervisor --wait。計画の事象で会話を起床させる。起床の hook の登録がある子にだけ付き、Claude Code のバージョンが cache.rewake の versions に無い子にも、見張りだけの登録で付く。付くかは ndf supervisor --status の metrics.window.watched で分かる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/hooks/queue_watch.py</code></td>
+</tr>
+<tr>
+<td>試し用のセッション</td>
+<td>—</td>
+<td><code>ndf verify</code> が確かめの Issue のために作り、自分で片付けるセッション。利用者が使っているセッションとは別で、AI は止める・再開するなどの操作をこのセッションにだけ行う（#6386 の設計）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-verify.md</code></td>
+</tr>
+<tr>
+<td>課題発見</td>
+<td>—</td>
+<td>開発中のシステムを設計・不具合・非機能・開発の 4 つの観点で MVV に照らして調べ、根拠（file:line・再現の手順・計測の値）と効く MVV の項目と見込みのそろった問題点だけを、別の会話の AI に確かめさせてから Issue にすること。コマンドは ndf discover の 1 つで、人は Skill issue-discovery から、ndf supervisor は着手できる待機の Issue が少ないときなどに空いたスロットで打つ（#6576 の設計。まだ作っていない）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue-discover.md</code></td>
+</tr>
+<tr>
+<td>開いている PR の上限</td>
+<td><code>open_pulls</code></td>
+<td>ndf supervisor がリポジトリのキューから新しい Issue を始めるのをやめる、ndf run が作った開いている PR の数（リポジトリの設定の queue.open_pulls。既定 6）。どのマシンの PR も、CI・マージ・衝突の解消を待つものも数え、人の承認だけを待つ下書きは数えない。急ぎの Issue とデフォルトブランチを直す Issue は上限の間も始める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/open_pulls.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-notification.html">前: 用語集: NDF の Slack 通知（ndf-notification）</a><a href="ndf-project-settings.html">次: 用語集: NDF のプロジェクトの設定（ndf-project-settings）</a></div></main>
+</div>
+</body>
+</html>

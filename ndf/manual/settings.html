@@ -1,0 +1,885 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDF の設定を変える - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>NDF の設定を変える</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/settings.md">docs/ndf/manual/settings.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#プロジェクトのフォルダーに移動する">プロジェクトのフォルダーに移動する</a></li><li class="h2"><a href="#ndf-を設定した人に頼むとき">「NDF を設定した人」に頼むとき</a></li><li class="h3"><a href="#貼ったり伝えたりしてはいけない文字列">貼ったり伝えたりしてはいけない文字列</a></li><li class="h2"><a href="#設定が置いてある場所">設定が置いてある場所</a></li><li class="h2"><a href="#段階を変える">段階を変える</a></li><li class="h3"><a href="#段階を変える手順">段階を変える手順</a></li><li class="h2"><a href="#承認を変える">承認を変える</a></li><li class="h3"><a href="#1-件だけ取り込む前に確かめる">1 件だけ、取り込む前に確かめる</a></li><li class="h3"><a href="#作り始める前の承認をやめる戻す">作り始める前の承認をやめる・戻す</a></li><li class="h3"><a href="#設計を先に見て決めるやめる">設計を先に見て決める・やめる</a></li><li class="h3"><a href="#いいえのまま変わらないとき">「いいえ」のまま変わらないとき</a></li><li class="h3"><a href="#github-で承認する形にする">GitHub で承認する形にする</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li><li class="h3"><a href="#守りのキーなのでと出たとき">「守りのキーなので…」と出たとき</a></li></ul></nav>
+<main>
+<h1 id="ndf-の設定を変える">NDF の設定を変える</h1>
+<p>承認を求める場面など、NDF の動き方をプロジェクトに合わせて変えるためのマニュアルです。読み終えると、変えたい設定を選んで変え、変わったことを自分で確かめられるようになります。</p>
+<p>答えを待つ質問が出たときに Slack へ知らせる設定は、<a href="slack-notice.html">質問が出たら Slack に知らせる</a> にあります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>プロジェクト</td>
+<td>1 つのソフトウェアを作るためのファイルをまとめたフォルダーです</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>承認</td>
+<td>AI が出した質問に、「この内容で進めてよい」と答えることです</td>
+</tr>
+<tr>
+<td>段階</td>
+<td>プロジェクトがどのくらい使われているかの区分です。承認の多さが変わります</td>
+</tr>
+<tr>
+<td>本番</td>
+<td>利用者が実際に使っているソフトウェアのことです</td>
+</tr>
+<tr>
+<td>本番へ入れる</td>
+<td>出来上がった変更を、本番のもとになるプロジェクトの本体へ加えることです。加えてすぐ利用者に届くか、新しいバージョンを出したときに届くかは、プロジェクトによって違います</td>
+</tr>
+<tr>
+<td>設計の資料</td>
+<td>どんな作りにするかを、作る前に書いた文書です</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>仕事の依頼を 1 件ずつ書いた、GitHub（依頼や作ったものを置く Web サイト）のページです</td>
+</tr>
+<tr>
+<td>Pull Request（PR）</td>
+<td>「この変更を取り込んでよいか」を確かめるための、GitHub のページです</td>
+</tr>
+<tr>
+<td>取り込む（マージ）</td>
+<td>変更を、プロジェクトの本体に加えることです</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないとき、いないとき、自分で準備したときは、下の「「NDF を設定した人」に頼むとき」を読みます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>下の表で、変えたいことを探します。</li>
+<li>その章の手順で変えます。</li>
+<li>手順に書いてある「出ればよいもの」を見て、変わったことを確かめます。</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>変えたいこと</th>
+<th>読む章</th>
+<th>だれに効くか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認の多さを、プロジェクトの使われ方に合わせる</td>
+<td>「段階を変える」</td>
+<td>プロジェクトの全員</td>
+</tr>
+<tr>
+<td>承認を増やす・減らす</td>
+<td>「承認を変える」</td>
+<td>方法によって違います</td>
+</tr>
+<tr>
+<td>答えを待つ質問が出たら、Slack で知りたい</td>
+<td><a href="slack-notice.html">質問が出たら Slack に知らせる</a></td>
+<td>自分だけ</td>
+</tr>
+<tr>
+<td>中心のプロジェクトを支える別のプロジェクト（サブリポジトリ）で、NDF が自動で行う点検を選ぶ。点検には、「直したほうがよい所を探す」「説明が古くなっていないかを調べる」などがあります</td>
+<td>このマニュアルには手順がありません。専用のマニュアル <a href="sub-repository.html">サブリポジトリの自動の点検を選ぶ</a> を開き、そこの手順で行います</td>
+<td>プロジェクトの全員。自分だけの設定にはできないので、変える前にプロジェクトのリーダーに伝えます</td>
+</tr>
+</tbody>
+</table>
+<p>設定を変えなくても、NDF は使えます。困っていることがあるときだけ変えてください。</p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF を入れたパソコン。まだなら <a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> を先に行います</li>
+<li>AI との会話の画面</li>
+<li>コマンド（文字で打つ命令）を入力する画面。Mac なら「ターミナル」、Windows なら「Ubuntu」か「WSL」という名前の画面です。AI との会話の画面とは別に開きます。Mac と Windows それぞれの開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+</ul>
+<h3 id="プロジェクトのフォルダーに移動する">プロジェクトのフォルダーに移動する</h3>
+<p>このマニュアルのコマンドは、プロジェクトのフォルダーに移動してから打ちます。画面を開き直したら、もう一度移動します。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、「このプロジェクトのフォルダーの場所を、<code>/</code> から始まる形で教えて」と聞きます。</p>
+<ul>
+<li>次のような、<code>/</code> で区切った文字が返ってきます。これがフォルダーの場所です。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>パソコン</th>
+<th>フォルダーの場所の例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mac</td>
+<td><code>/Users/yamada/my-project</code></td>
+</tr>
+<tr>
+<td>Windows（Ubuntu・WSL の中にあるとき）</td>
+<td><code>/home/yamada/my-project</code></td>
+</tr>
+<tr>
+<td>Windows（C ドライブにあるとき）</td>
+<td><code>/mnt/c/Users/yamada/my-project</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Windows で <code>C:\Users\yamada\my-project</code> のように返ってきたら、「Ubuntu の画面で打つ、<code>/</code> から始まる形で教えて」ともう一度聞きます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。<code>cd</code> は、フォルダーへ移動する命令です。<code>&quot;</code> と <code>&quot;</code> の間を、手順 1 で返ってきた場所に置き換えます。</p>
+<p>Mac の例:</p>
+<pre><code class="language-bash">cd &quot;/Users/yamada/my-project&quot;
+</code></pre>
+<p>Windows の例:</p>
+<pre><code class="language-bash">cd &quot;/home/yamada/my-project&quot;
+</code></pre>
+<ul>
+<li>何も言われずに、次の文字を打てる状態に戻ります。</li>
+</ul>
+</li>
+<li>
+<p>移動できたかを確かめます。次のコマンドを打ち、Enter キーを押します。<code>pwd</code> は、今いるフォルダーの場所を出す命令です。</p>
+<pre><code class="language-bash">pwd
+</code></pre>
+<ul>
+<li>手順 1 と同じ場所が出れば、移動できています。違う場所が出たときや、手順 2 で「No such file or directory」（その場所が見つからない）と出たときは、<a href="progress.html">進み具合を見る</a> の「エラーの文が出たとき」を行います。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ndf-を設定した人に頼むとき">「NDF を設定した人」に頼むとき</h2>
+<p>このマニュアルやほかのマニュアルに出てくる「NDF を設定した人」は、このプロジェクトで NDF を使えるように準備した人です。ふつうは、プロジェクトのリーダーか、プログラムを作る担当の人です。NDF を作っている会社の人ではありません。</p>
+<table>
+<thead>
+<tr>
+<th>こんなとき</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>だれか分からない</td>
+<td>プロジェクトのリーダーか、NDF を使うように案内してくれた人に、「このプロジェクトで NDF を準備したのはだれですか」と聞きます</td>
+</tr>
+<tr>
+<td>もういない</td>
+<td>プロジェクトのリーダーに、「NDF のことを相談できる人を決めてほしい」と頼みます。急ぐときは、下の「自分で準備した」と同じようにします</td>
+</tr>
+<tr>
+<td>自分で準備した、または相談できる人がいない</td>
+<td>AI との会話で、「NDF のことで困っている。原因を調べて、私がすることを 1 つずつ教えて」と頼み、打ったコマンドと出た文を貼ります。<strong>パスワードや、下の「貼ったり伝えたりしてはいけない文字列」に当たるものは貼りません。</strong> Slack につなぐための秘密の文字列（そのマニュアルでは「合い言葉」と呼びます）の登録は、<a href="slack-notice.html">質問が出たら Slack に知らせる</a> の「自分で合い言葉を登録するとき」の手順で行います</td>
+</tr>
+</tbody>
+</table>
+<h3 id="貼ったり伝えたりしてはいけない文字列">貼ったり伝えたりしてはいけない文字列</h3>
+<p>NDF や AI は、Slack や GitHub などのサービスにつなぐときに、秘密の文字列を使います。「トークン」や「API キー」と呼ばれるもので、パスワードと同じ働きをします。ほかの人に知られると、そのサービスを勝手に使われるおそれがあります。</p>
+<p>打ったコマンドや出た文を、AI との会話に貼るときや、人に送るときは、先に次のものが無いかを見ます。</p>
+<table>
+<thead>
+<tr>
+<th>見分け方</th>
+<th>例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>決まった文字で始まる、意味の読み取れない長い文字列</td>
+<td><code>xoxb-</code> で始まるもの（Slack）、<code>ghp_</code> や <code>github_pat_</code> で始まるもの（GitHub）、<code>sk-</code> で始まるもの（AI のサービス）</td>
+</tr>
+<tr>
+<td>名前に <code>TOKEN</code>・<code>KEY</code>・<code>SECRET</code>・<code>PASSWORD</code> が付いた行の、<code>=</code> や <code>:</code> の後ろ</td>
+<td><code>SLACK_BOT_TOKEN=</code> の後ろ</td>
+</tr>
+<tr>
+<td><code>.env</code> というファイルの中身</td>
+<td>ファイルごと貼りません</td>
+</tr>
+</tbody>
+</table>
+<p>見つけたら、その文字列だけを「（秘密）」に書き換えてから貼ります。秘密の文字列か迷ったものも、同じように書き換えます。もう貼ったり送ったりしてしまったときは、すぐに NDF を設定した人に伝え、新しい文字列に替えてもらいます。</p>
+<h2 id="設定が置いてある場所">設定が置いてある場所</h2>
+<p>設定は、プロジェクトのフォルダーの中の <code>.ndf</code> というフォルダーにあります。名前が <code>.</code> で始まるので、ふつうは画面に見えません。<strong>次の表のファイルは、直接書き換えません。</strong> 変えるときは、このマニュアルの手順を使います。表は、AI の返事や PR にファイルの名前が出たときに、何の設定かを知るために使ってください。</p>
+<table>
+<thead>
+<tr>
+<th>ファイル</th>
+<th>書いてあること</th>
+<th>だれに効くか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>project.json</code></td>
+<td>プロジェクトの段階、承認の取り方、テストの方法</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>mvv.md</code></td>
+<td>プロジェクトの目的と、AI が判断するときの基準</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>release.json</code></td>
+<td>新しいバージョンを出すときに行う作業</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>review.json</code></td>
+<td>AI が変更を読み直すときに、特に見る点</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>worktree.json</code></td>
+<td>AI が仕事を 1 件進めるたびに、元のフォルダーとは別に作る、作業用のフォルダーの用意のしかた。AI が自動で使うので、あなたが開くことはありません</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>resources.json</code></td>
+<td>1 台のパソコンで同時に動かすテストの数</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>settings.json</code></td>
+<td>そのほかの、全員に共通の設定</td>
+<td>全員</td>
+</tr>
+<tr>
+<td><code>settings.local.json</code></td>
+<td>自分だけの設定。通知の届け先など</td>
+<td>自分だけ</td>
+</tr>
+</tbody>
+</table>
+<p>プロジェクトによっては、無いファイルもあります。無いときは、NDF が最初から持っている値で動きます。</p>
+<p><code>.ndf</code> の中の <code>var</code> フォルダーには、進行中の作業の記録と、AI が片付けたファイルの控え（後で戻すための写し）が入っています。<strong>消さないでください。</strong> 作業の続きができなくなり、控えも戻せなくなります。</p>
+<h2 id="段階を変える">段階を変える</h2>
+<p>段階は 3 つです。ソフトウェアを使っている人の広さで選びます。</p>
+<table>
+<thead>
+<tr>
+<th>段階</th>
+<th>選ぶとき</th>
+<th>設定に書く値</th>
+<th>承認の求め方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>初期開発</td>
+<td>使うのが、作っている人だけ</td>
+<td><code>initial</code></td>
+<td>1 件ごとに本番へ入れるプロジェクトでは、<strong>ふつうは承認を求めずに、変更を本番へ入れます。</strong> 早く作ることを優先するためです。承認を求めるのは、下の「「初期開発」でも、承認を求める場合」に当たるときだけです</td>
+</tr>
+<tr>
+<td>立ち上げ</td>
+<td>作っている人のほかにも、使う人が出てきた</td>
+<td><code>early</code></td>
+<td>本番へ入れる前に承認を求めます</td>
+</tr>
+<tr>
+<td>運用中</td>
+<td>多くの人が仕事で使っている</td>
+<td><code>production</code></td>
+<td>本番へ入れる前に承認を求めます</td>
+</tr>
+</tbody>
+</table>
+<p>段階を決めていないプロジェクトは、「運用中」と同じに扱われます。今の段階は、AI との会話で「このプロジェクトの段階は、初期開発、立ち上げ、運用中のどれ？」と聞けば分かります。</p>
+<p><strong>「初期開発」でも、承認を求める場合</strong></p>
+<p>1 件ごとに本番へ入れるプロジェクトの段階が「初期開発」のとき、承認の質問が出るのは、次の場合だけです。どれにも当たらなければ、質問は出ないまま、変更が本番へ入ります。<strong>質問が出るはずだと思って待たないでください。</strong></p>
+<table>
+<thead>
+<tr>
+<th>承認を求める場合</th>
+<th>どこで決めるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>その 1 件に、「取り込む前に確かめる」という目印（ラベル）を付けた</td>
+<td>その Issue のページで付けます。手順は、下の「1 件だけ、取り込む前に確かめる」にあります</td>
+</tr>
+<tr>
+<td>段階とは別に、「本番へ入れる前に、いつも承認を取る」とプロジェクトで決めてある</td>
+<td>プロジェクトの設定（<code>project.json</code>）で決めます。AI との会話で「段階とは別に、本番へ入れる前にいつも承認を取る設定に変えて、PR を作って」と頼みます。その後の手順は、下の「本番へ入れる前に、いつも承認を取る設定にする」にあります</td>
+</tr>
+<tr>
+<td>まとめて任せていて、新しい機能が入るバージョンや、使い方が変わるバージョンを出す</td>
+<td>決めなくても、出す前に質問が出ます。ただし、変更はもう本体へ取り込まれています</td>
+</tr>
+</tbody>
+</table>
+<p><strong>本番へ入れる前に、いつも承認を取る設定にする</strong></p>
+<ol>
+<li>AI との会話で、「段階とは別に、本番へ入れる前にいつも承認を取る設定に変えて、PR を作って」と頼みます。
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>PR のページを開きます。
+<ul>
+<li>PR の題と説明が見えます。</li>
+</ul>
+</li>
+<li>「Files changed」を押します。
+<ul>
+<li>
+<p><code>project.json</code> の緑色の行に、次の行が見えれば、合っています。「承認を取る」という意味です。</p>
+<pre><code class="language-json">&quot;approval&quot;: true
+</code></pre>
+</li>
+<li>
+<p>緑色の行がほかにも出ることがあります。<code>&quot;approval&quot;: {</code> で始まる行は、承認の答え方を決める別の設定です。<code>&quot;approval&quot;: true</code> の代わりにはなりません。</p>
+</li>
+<li>
+<p><code>&quot;approval&quot;: true</code> が見つからないときや、<code>&quot;approval&quot;: false</code> のときは、<strong>まだ取り込みません。</strong> AI との会話で、「この PR で、段階が初期開発でも、本番へ入れる前にいつも承認を取るようになる？ なっていなければ直して」と頼みます。直したと返事が来たら、PR のページを開き直し、この手順をもう一度行います。</p>
+</li>
+</ul>
+</li>
+<li>AI との会話で、「この PR を取り込んで」と頼みます。
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>AI との会話で、「手元のプロジェクトを最新にして」と頼みます。
+<ul>
+<li>最新になったと返事が来ます。すぐ下の文で聞いて、「承認を取る」と返ってくれば完了です。</li>
+</ul>
+</li>
+</ol>
+<p><strong>今の設定を確かめる</strong></p>
+<p>今どうなっているかは、AI との会話で次のように聞きます。「承認を取らない」と返ってきたのに確かめたいときは、仕事を頼む前に、上の表の方法で決めておきます。</p>
+<pre><code class="language-text">このプロジェクトは、変更を本番へ入れる前に、私の承認を取る設定になっている？
+</code></pre>
+<p>目印（ラベル）を付けても質問が出ないプロジェクトもあります。付ける前に、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「自分のプロジェクトで、取り込む前に聞かれるかを確かめる」を行います。</p>
+<p><strong>作り始める前の承認と、段階の関係</strong></p>
+<p>新しい機能などを作り始める前の承認は、はじめの設定のままなら、どの段階でも求めます。段階を変えても減りません。段階で変わるのは、「設計を先に見て決める設定」を自分で使い始めたときだけです。</p>
+<p>「設計を先に見て決める設定」は、AI が作り始める前に、設計の資料や画面の見本を先に作ってもらい、それを見て「このとおりに作ってよいか」を決めるための設定です。自分で使い始めない限り、使わない形になっています。使い方とやめ方は、下の「設計を先に見て決める・やめる」にあります。</p>
+<table>
+<thead>
+<tr>
+<th>「設計を先に見て決める設定」</th>
+<th>段階が「初期開発」</th>
+<th>段階が「立ち上げ」「運用中」、または決めていない</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>使っていない（はじめの設定）</td>
+<td>作る内容の承認を求めます</td>
+<td>作る内容の承認を求めます</td>
+</tr>
+<tr>
+<td>使っていて、先に見てもらうほうがよいと AI が見立てた仕事</td>
+<td>設計の承認を求めます</td>
+<td>設計の承認を求めます</td>
+</tr>
+<tr>
+<td>使っていて、そのほかの仕事</td>
+<td>ふつうは、承認を求めずに作り始めます</td>
+<td>作る内容の承認を求めます</td>
+</tr>
+</tbody>
+</table>
+<p>作り始める前の承認そのものをやめたいときは、「作り始める前の承認をやめる・戻す」を行います。</p>
+<p><strong>本番への入れ方と、段階の関係</strong></p>
+<p>出来上がった変更を本番へ入れる方法は、プロジェクトによって 2 つあります。</p>
+<table>
+<thead>
+<tr>
+<th>本番への入れ方</th>
+<th>どういうことか</th>
+<th>本番へ入れる前の承認</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件ごとに本番へ入れる</td>
+<td>出来上がった変更を、1 件ずつ、そのまま本番に使う中身へ加えます</td>
+<td>上の、段階の表のとおりです</td>
+</tr>
+<tr>
+<td>変更を集めてから本番へ出す</td>
+<td>出来上がった変更を、まず「出す前の置き場」にためます。置き場は GitHub の中にあり、ためただけでは、利用者の使うものは変わりません。後で、たまった変更をまとめて、新しいバージョンとして本番へ出します</td>
+<td>「初期開発」でも、どの段階でも、新しいバージョンを出す前に求めます</td>
+</tr>
+</tbody>
+</table>
+<p>自分のプロジェクトがどちらかは、AI との会話で次のように聞きます。</p>
+<pre><code class="language-text">このプロジェクトは、変更を 1 件ごとに本番へ入れる設定？ それとも、集めてから本番へ出す設定？
+</code></pre>
+<p>返ってきた答えと同じ行が、自分のプロジェクトに当てはまります。</p>
+<h3 id="段階を変える手順">段階を変える手順</h3>
+<p>段階は全員に効く大事な設定なので、変更の内容を確かめてから取り込みます。</p>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。「立ち上げ」の所は、選んだ段階に置き換えます。</p>
+<pre><code class="language-text">このプロジェクトの段階を「立ち上げ」に変えて、PR を作って
+</code></pre>
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開きます。</p>
+<ul>
+<li>PR の題と説明が見えます。</li>
+</ul>
+</li>
+<li>
+<p>「Files changed」を押します。</p>
+<ul>
+<li>緑色の行に <code>&quot;phase&quot;: &quot;early&quot;</code> のように、選んだ段階の値が見えます。違う値なら、AI に直すよう頼みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「この PR を取り込んで」と頼みます。</p>
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「手元のプロジェクトを最新にして」と頼みます。</p>
+<ul>
+<li>最新になったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get project.phase
+</code></pre>
+<ul>
+<li>コマンドの下に表が出ます。その <code>value</code> の列に、選んだ段階の値が出れば完了です。</li>
+</ul>
+</li>
+</ol>
+<h2 id="承認を変える">承認を変える</h2>
+<p>承認の種類と、それぞれが出る条件は、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認を求められるとき」にあります。</p>
+<table>
+<thead>
+<tr>
+<th>変えたいこと</th>
+<th>方法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本番へ入れる前の承認を、全体で増やす・減らす</td>
+<td>上の「段階を変える」を行います</td>
+</tr>
+<tr>
+<td>ある 1 件だけ、取り込む前に自分で確かめたい</td>
+<td>下の「1 件だけ、取り込む前に確かめる」を行います</td>
+</tr>
+<tr>
+<td>作り始める前の承認を求めないようにする</td>
+<td>下の「作り始める前の承認をやめる・戻す」を行います</td>
+</tr>
+<tr>
+<td>作り始める前に、設計の資料や画面の見本を見て決める</td>
+<td>下の「設計を先に見て決める・やめる」を行います</td>
+</tr>
+<tr>
+<td>会話でなく GitHub で承認する形にする</td>
+<td>下の「GitHub で承認する形にする」を行います</td>
+</tr>
+</tbody>
+</table>
+<h3 id="1-件だけ取り込む前に確かめる">1 件だけ、取り込む前に確かめる</h3>
+<ol>
+<li>GitHub で、確かめたい Issue のページを開きます。</li>
+<li>ページの右側の「Labels」（ラベル）で、<code>ndf: approve-before-merge</code> を選びます。
+<ul>
+<li>ラベルの欄に、同じ名前が出ます。候補に無ければ、AI との会話で「この Issue に <code>ndf: approve-before-merge</code> のラベルを作って付けて」と、Issue のページの場所を添えて頼みます。</li>
+</ul>
+</li>
+<li>AI との会話で、<code>/ndf:development-workflow</code> の後に、その Issue の番号を付けて頼みます。例: <code>/ndf:development-workflow #120</code>。Codex を使っているときは、「development-workflow を使って、Issue #120 の仕事を進めて」と打ちます。
+<ul>
+<li>作業が進み、取り込む直前になると、承認を求める質問が出ます。</li>
+</ul>
+</li>
+</ol>
+<p>付けたラベルを外して、確かめるのをやめるときは、次のとおりにします。</p>
+<ol>
+<li>GitHub で、その Issue のページを開きます。
+<ul>
+<li>ページの右側の「Labels」の下に、<code>ndf: approve-before-merge</code> が見えます。</li>
+</ul>
+</li>
+<li>「Labels」という見出しを押します。見出しの横に歯車のマークがあれば、そのマークを押してもかまいません。
+<ul>
+<li>ラベルの一覧が開きます。付いているラベルには、選んだ印が付いています。</li>
+</ul>
+</li>
+<li>一覧の中の <code>ndf: approve-before-merge</code> を押します。
+<ul>
+<li>選んだ印が消えます。</li>
+</ul>
+</li>
+<li>一覧の外の、何も無い所を押します。
+<ul>
+<li>一覧が閉じます。「Labels」の下から <code>ndf: approve-before-merge</code> が消えていれば、外れています。</li>
+</ul>
+</li>
+</ol>
+<p>一覧が開かないときは、AI との会話で「#120 から <code>ndf: approve-before-merge</code> のラベルを外して」と、番号を自分のものに置き換えて頼みます。</p>
+<p>変更を集めてから本番へ出すプロジェクトでは、このラベルを付けても 1 件ごとには止まりません。新しいバージョンを出す前の承認で確かめます。</p>
+<h3 id="作り始める前の承認をやめる戻す">作り始める前の承認をやめる・戻す</h3>
+<p>やめると、新しい機能でも、内容の確認を求めずに AI が作り始めます。思っていたものと違うものが出来ることがあるので、頼む内容がいつもはっきりしているときだけにしてください。この設定は、自分の手元のプロジェクトだけに効きます。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings set features.requirement_approval false --scope local
+</code></pre>
+<ul>
+<li>1 行目に「features.requirement_approval を local に書いた」と出ます。<code>local</code> は「自分の手元だけ」という意味です。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get features.requirement_approval
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列が「いいえ」なら、承認を求めない設定になっています。</li>
+<li>「はい」のままなら、まだ承認を求める設定です。設定を変えたいプロジェクトのフォルダーに移動しているかを確かめ、1 からもう一度行います。それでも「はい」のままなら、NDF を設定した人に、「作り始める前の承認をやめたいが、<code>features.requirement_approval</code> が『はい』のまま変わらない」と、打ったコマンドと出た文を添えて相談してください。</li>
+</ul>
+</li>
+</ol>
+<p>承認を求める形に戻すときは、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings unset features.requirement_approval --scope local
+</code></pre>
+<ul>
+<li>もう一度 2 のコマンドを打ち、<code>value</code> の列が「はい」なら、元に戻っています。「いいえ」のままなら、自分の手元のほかにも、承認を求めないと決めた設定があります。下の「「いいえ」のまま変わらないとき」を行います。</li>
+</ul>
+<h3 id="設計を先に見て決めるやめる">設計を先に見て決める・やめる</h3>
+<p>はじめは使わない形になっています。この設定は、自分の手元のプロジェクトだけに効きます。使い始めると、作り始める前の承認が、次のように変わります。</p>
+<ul>
+<li>先に見てもらうほうがよいと AI が見立てた仕事では、どの段階でも、設計の資料か画面の見本が先に作られます。あなたが承認するまで、作り始めません</li>
+<li>そのほかの仕事は、プロジェクトの段階で変わります。「初期開発」なら、ふつうは承認を求めずに作り始めます。「立ち上げ」「運用中」と、段階を決めていないときは、これまでどおり、作る内容の承認を求めます</li>
+</ul>
+<p>「初期開発」のプロジェクトで、どの仕事でも作り始める前に承認したいなら、この設定は使わないでください。使わなければ、「初期開発」でも作る内容の承認を求めます。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings set features.design_first true --scope local
+</code></pre>
+<ul>
+<li>1 行目に「features.design_first を local に書いた」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get features.design_first
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列が「はい」なら、設計を先に見て決める設定になっています。「いいえ」のままなら、自分の手元のほかに、使わないと決めた設定があります。下の「「いいえ」のまま変わらないとき」を行います。</li>
+</ul>
+</li>
+</ol>
+<p>やめるときは、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings unset features.design_first --scope local
+</code></pre>
+<ul>
+<li>もう一度 2 のコマンドを打ち、<code>value</code> の列が「いいえ」なら、やめられています。</li>
+<li>「はい」のままなら、まだ使う設定です。次の順に行います。</li>
+</ul>
+<ol>
+<li>
+<p>上の「プロジェクトのフォルダーに移動する」の 3 で、設定を変えたいプロジェクトのフォルダーにいるかを確かめます。</p>
+<ul>
+<li>違う場所なら、移動してから、やめるコマンドをもう一度打ちます。合っていれば、手順 2 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。自分の手元では使わない、とはっきり決めるコマンドです。</p>
+<pre><code class="language-bash">ndf settings set features.design_first false --scope local
+</code></pre>
+<ul>
+<li>1 行目に「features.design_first を local に書いた」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>もう一度、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get features.design_first
+</code></pre>
+<ul>
+<li><code>value</code> の列が「いいえ」なら、やめられています。それでも「はい」のままなら、NDF を設定した人に、「設計を先に見て決めるのをやめたいが、<code>features.design_first</code> が『はい』のまま変わらない」と、打ったコマンドと出た文を添えて相談します。</li>
+</ul>
+</li>
+</ol>
+<p>質問の答え方は、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「設計の承認に答える」にあります。</p>
+<h3 id="いいえのまま変わらないとき">「いいえ」のまま変わらないとき</h3>
+<p>「作り始める前の承認」と「設計を先に見て決める設定」は、自分の手元のほかに、プロジェクトの全員に効く設定などでも決められます。どこか 1 か所で「いいえ」と決めてあると、自分の手元の設定を変えても「いいえ」のままです。どこで決めてあるかを調べて、することを選びます。</p>
+<ol>
+<li>
+<p>もう一度、<code>value</code> の列を見たコマンド（<code>ndf settings get</code> で始まるもの）を打ちます。</p>
+<ul>
+<li>表に <code>scope</code> という列が出ます。どこの設定が効いているかを表す列です。</li>
+</ul>
+</li>
+<li>
+<p><code>scope</code> の列の言葉を、次の表で探し、「すること」を行います。</p>
+<table>
+<thead>
+<tr>
+<th><code>scope</code> の列</th>
+<th>どこの設定か</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>repo</code></td>
+<td>プロジェクトの全員に効く設定</td>
+<td>変えると全員の承認の出方が変わるので、先にプロジェクトのリーダーに「変えてよいか」を聞きます。よければ、下の手順 3 へ進みます</td>
+</tr>
+<tr>
+<td><code>user</code>・<code>pc</code></td>
+<td>自分のパソコンの、ほかのプロジェクトにも効く設定</td>
+<td>NDF を設定した人に、設定の名前と、<code>scope</code> の列の言葉と、「『はい』にしたい」ということを伝えて頼みます</td>
+</tr>
+<tr>
+<td><code>launch</code></td>
+<td>NDF を動かすときに、いつも付けている指定</td>
+<td>NDF を設定した人に、上の行と同じように頼みます</td>
+</tr>
+<tr>
+<td><code>local</code>・<code>default</code></td>
+<td>自分の手元の設定か、NDF のはじめの値</td>
+<td>上の「プロジェクトのフォルダーに移動する」の 3 で、変えたいプロジェクトのフォルダーにいるかを確かめ、変えるコマンドからやり直します。それでも変わらなければ、NDF を設定した人に相談します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>することが決まります。<code>repo</code> のほかなら、手順 3 から先は要りません。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。設計を先に見て決める設定のときは、<code>features.requirement_approval</code> を <code>features.design_first</code> に置き換えます。</p>
+<pre><code class="language-text">プロジェクトの全員に効く設定の `features.requirement_approval` を true に変えて、PR を作って
+</code></pre>
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」を押します。</p>
+<ul>
+<li>緑色の行に <code>&quot;requirement_approval&quot;: true</code>（設計を先に見て決める設定なら <code>&quot;design_first&quot;: true</code>）が見えれば、合っています。違うときは、取り込まずに、AI に直すよう頼みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「この PR を取り込んで」と頼みます。</p>
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「手元のプロジェクトを最新にして」と頼みます。</p>
+<ul>
+<li>最新になったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>手順 1 のコマンドを、もう一度打ちます。</p>
+<ul>
+<li><code>value</code> の列が「はい」なら完了です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="github-で承認する形にする">GitHub で承認する形にする</h3>
+<p>本番へ入れる前の承認を、AI との会話で答えるのでなく、GitHub の PR のページで答える形に変えます。承認する人は、PR のページで変更の内容を見て、「承認する」（画面では「Approve」）を選んで送ります。GitHub では、この操作を「レビュー」と呼びます。</p>
+<p>この設定は、プロジェクトの全員に効きます。GitHub での承認のしかたは、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「GitHub で答えるように案内されたとき」にあります。</p>
+<ol>
+<li>AI との会話で、「本番へ入れる前の承認を、GitHub のレビューで取る設定に変えて、PR を作って」と頼みます。
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>PR のページを開きます。
+<ul>
+<li>PR の題と説明が見えます。</li>
+</ul>
+</li>
+<li>「Files changed」を押します。
+<ul>
+<li>緑色の行（新しく書かれる内容）に <code>&quot;via&quot;: &quot;review&quot;</code> と見えれば、合っています。「GitHub で承認する」という意味です。手順 4 に進みます。</li>
+<li><code>&quot;via&quot;</code> の値が違うときや、<code>&quot;via&quot;</code> の行が見つからないときは、<strong>まだ取り込みません。</strong> AI との会話で、「この PR は、承認を GitHub のレビューで取る設定（<code>&quot;via&quot;: &quot;review&quot;</code>）になっていない。直して」と頼みます。直したと返事が来たら、PR のページを開き直し、手順 3 をもう一度行います。</li>
+</ul>
+</li>
+<li>AI との会話で、「この PR を取り込んで」と頼みます。
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>AI との会話で、「手元のプロジェクトを最新にして」と頼みます。
+<ul>
+<li>最新になったと返事が来ます。取り込んだ設定が、自分のパソコンにも入ります。</li>
+</ul>
+</li>
+<li>AI との会話で、「今の設定では、本番へ入れる前の承認を、GitHub のレビューと会話のどちらで取る？」と聞きます。
+<ul>
+<li>「GitHub のレビュー」と返ってくれば完了です。次からは、GitHub で承認するように案内されます。「会話」と返ってきたら、「取り込んだ PR の設定が効いていない。原因を調べて直して」と頼みます。</li>
+</ul>
+</li>
+</ol>
+<p>会話で承認する形に戻すときも、同じ手順を 1 から 6 まで、最後まで行います。<strong>4 の「この PR を取り込んで」を頼むまでは、設定は戻りません。</strong> 違うのは、1 で頼む文と、3 で見る緑色の行の値と、6 で返ってくる答えだけです。</p>
+<ol>
+<li>AI との会話で、「本番へ入れる前の承認を、会話で取る設定に戻して、PR を作って」と頼みます。
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>PR のページを開きます。
+<ul>
+<li>PR の題と説明が見えます。</li>
+</ul>
+</li>
+<li>「Files changed」を押します。
+<ul>
+<li>緑色の行に <code>&quot;via&quot;: &quot;gate&quot;</code> と見えます。「会話で承認する」という意味です。違う値なら、まだ取り込まずに、「この PR は、承認を会話で取る設定（<code>&quot;via&quot;: &quot;gate&quot;</code>）になっていない。直して」と頼み、直した後にもう一度見ます。</li>
+</ul>
+</li>
+<li>AI との会話で、「この PR を取り込んで」と頼みます。
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>AI との会話で、「手元のプロジェクトを最新にして」と頼みます。
+<ul>
+<li>最新になったと返事が来ます。</li>
+</ul>
+</li>
+<li>AI との会話で、「今の設定では、本番へ入れる前の承認を、GitHub のレビューと会話のどちらで取る？」と聞きます。
+<ul>
+<li>「会話」と返ってくれば完了です。次からは、AI との会話の画面に承認の質問が出ます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ndf</code> が見つからないと出る</td>
+<td><a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の「コマンドを入力する画面でも使えるようにする」を行います</td>
+</tr>
+<tr>
+<td>「守りのキーなので、メインディレクトリでは書かない」と出る</td>
+<td>設定は変わっていません。下の「「守りのキーなので…」と出たとき」を行います</td>
+</tr>
+<tr>
+<td>変えたのに、値が変わらない</td>
+<td>会話で「設定を変えたのに値が変わらない。原因を調べて直して」と、設定の名前を添えて頼みます</td>
+</tr>
+<tr>
+<td>Slack に届かない</td>
+<td><a href="slack-notice.html">質問が出たら Slack に知らせる</a> の「Slack に届かないとき」の手順で、届け先・送り主・Slack につなぐための秘密の文字列（そのマニュアルでは「合い言葉」と呼びます）の登録を順に確かめます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>NDF を設定した人に、打ったコマンドと、出た文を伝えます。伝える前に、上の「貼ったり伝えたりしてはいけない文字列」が混ざっていないかを確かめます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="守りのキーなのでと出たとき">「守りのキーなので…」と出たとき</h3>
+<p><strong>いつ出るか:</strong> 段階のように、プロジェクトの全員の承認や安全に関わる設定を、コマンドで直接書き換えようとしたときに出ます。たとえば、次のコマンドを打つと出ます。</p>
+<pre><code class="language-bash">ndf settings set project.phase early --scope repo
+</code></pre>
+<p><code>--scope repo</code> は、「プロジェクトの全員に効かせる」という意味です。このマニュアルの手順にあるコマンドは、最後が <code>--scope local</code>（自分の手元だけ）なので、この文は出ません。</p>
+<p>「守りのキー」は全員に関わる大事な設定のこと、「メインディレクトリ」はふだん使っているプロジェクトのフォルダーのことです。大事な設定は、PR で内容を確かめてから取り込む決まりになっています。</p>
+<p><strong>すること:</strong></p>
+<ol>
+<li>
+<p>変えようとした設定が何かを、打ったコマンドで確かめます。</p>
+<ul>
+<li><code>project.phase</code> なら段階です。この後の手順でなく、上の「段階を変える手順」を行います。ほかの名前なら、手順 2 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。設定の名前と値は、打ったコマンドの <code>set</code> の後ろの 2 つに置き換えます。</p>
+<pre><code class="language-text">設定（ここに設定の名前）を（ここに値）に変えて、PR を作って。
+PR の「Files changed」で、どの行がどうなっていればよいかも教えて
+</code></pre>
+<ul>
+<li>AI が PR を作り、ページの場所と、見る行を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」を押します。</p>
+<ul>
+<li>緑色の行に、AI が教えた設定の名前と、自分が頼んだ値が見えれば、合っています。違う値なら、取り込まずに、AI に直すよう頼みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「この PR を取り込んで」と頼みます。</p>
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「手元のプロジェクトを最新にして、この設定が変わったかを確かめて」と頼みます。</p>
+<ul>
+<li>頼んだ値になっていると返ってくれば完了です。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="requirement-approval.html">前: 作り始める前の承認に答える</a><a href="skills.html">次: 目的に合う Skill を選んで使う</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF のコードの構造（ndf-code-structure） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF のコードの構造（ndf-code-structure）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-code-structure.md">docs/glossary/ndf-code-structure.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-のコードの構造ndf-code-structure">用語集: NDF のコードの構造（<code>ndf-code-structure</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>NDF のスクリプトの構造・エントリポイントとコントラクト・公開する面・依存のバージョン・AI の兆候の検査の語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分割した表</td>
+<td>—</td>
+<td>1 項目 1 ファイルへ分けたコントラクトの表。ディレクトリの名前がもとの表の名前で、ファイル名が項目のキーになる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-split-tables-toolchain-and-budget.md</code></td>
+</tr>
+<tr>
+<td>固定する理由（依存のバージョンの）</td>
+<td>—</td>
+<td>依存を上げる先へ上げずに今のバージョンに止める理由。種類・相手・制約・見直す日・理由の欄を持ち、依存の更新の仕組み（Renovate）の依存ごとの規則の description に行で書く（#3370 #3691 の決定 5）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/dependency-updates-renovate-and-supply-chain.md</code></td>
+</tr>
+<tr>
+<td>安定版（依存の）</td>
+<td>—</td>
+<td>依存のパッケージのバージョンのうち、PEP 440 の pre-release でも developmental release でもないバージョン。NDF の変更の経路を分ける「安定版と実験版」の安定版とは別の語で、「最新の安定版」の形でだけ使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>ライブラリ</td>
+<td><code>library</code></td>
+<td>2 つ以上のスクリプトが使う関数とクラスの保存先。今の plugins/ndf/scripts/lib/ に当たる。pace.json の「重点領域」（点数を重くする領域）とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>エントリポイント</td>
+<td><code>entry_point</code></td>
+<td>Skill・プラン・hook・設定・利用者が呼ぶスクリプトのパスとサブコマンドと引数と出力の形</td>
+<td>入口</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>構造チェック</td>
+<td><code>structure_check</code></td>
+<td>テストを除くスクリプトの行数と、本体の同じ関数・同じ名前で本体の違う関数を構文木で数えるCI のチェック。ファイルを指定すると、検査は木全体で行い、合否を指定したファイルに関わる違反だけで決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>依存の欠け</td>
+<td>—</td>
+<td>手順のスクリプトが deps.require で外部パッケージを用意できずに止まったこと。終了コード 69 で終わり、status は stopped。「飛ばしてよい」とも「前提が無い（3）」とも読まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/mock/ndf-run.md</code></td>
+</tr>
+<tr>
+<td>依存グループ</td>
+<td>—</td>
+<td>lib/deps.py の GROUPS と pyproject.toml の extra に並ぶ、外部パッケージの用途ごとのまとまり（procs・locks など）。deps.require へ名前で渡す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-deps-require-groups-check.md</code></td>
+</tr>
+<tr>
+<td>未設定のグループ</td>
+<td>—</td>
+<td>モジュールから import をたどって届く外部パッケージの依存グループのうち、そのモジュールの中で覆う deps.require が無いもの。そのモジュールを読む側が引き受ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-deps-require-groups-check.md</code></td>
+</tr>
+<tr>
+<td>任意の依存</td>
+<td>—</td>
+<td>無ければ代わりの手段へ落ちる import。except ImportError / ModuleNotFoundError で受けるか、同じ関数の中で find_spec / deps.importable で確かめ、確かめが成り立ったときだけ通る枝で読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-deps-require-groups-check.md</code></td>
+</tr>
+<tr>
+<td>コントラクトの一覧</td>
+<td><code>contract_registry</code></td>
+<td>エントリポイントごとの入力（引数・環境変数・.ndf/ の設定のキー・標準入力）・出力・書く状態・終了コードと、受け渡しのファイル・設定・環境変数の書き手と読み手と保存先を持つ、リポジトリで 1 つの設定</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-entrypoint-contracts.md</code></td>
+</tr>
+<tr>
+<td>環境変数のキー</td>
+<td>—</td>
+<td>環境変数のコントラクト（plugins/ndf/contracts/domains/env.json）の各項目が持つ <code>key</code> の値。コードはこのキーから環境変数名を引き、環境変数名を文字列リテラルで書かない</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>名前の対応表</td>
+<td><code>internal-names</code></td>
+<td>同じ意味の値の 1 つの名前と、消した別名と、使う種類を持つ表（plugins/ndf/contracts/data/internal-names.json。#2339）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-internal-data-versions.md</code></td>
+</tr>
+<tr>
+<td>読み手の指定</td>
+<td><code>read_by</code></td>
+<td>上限の設定の方針が持つ、その方針を引くモジュールの名前（read_by。#3684）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-contract-fact-checks.md</code></td>
+</tr>
+<tr>
+<td>受け渡しのファイル</td>
+<td><code>handoff_file</code></td>
+<td>あるエントリポイントが書き、別のエントリポイントか Skill の手順が読むファイル（状態・記録・結果）。1 つのエントリポイントの中で作って消す一時ファイルは含まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-entrypoint-contracts.md</code></td>
+</tr>
+<tr>
+<td>例外リスト</td>
+<td><code>allow_list</code></td>
+<td>構造チェックとリポジトリ前提の検査が違反として数えない今の外れを 1 項目 1 ファイルで持つ保存先。チェックごとに置く（scripts/script-structure-allow/・scripts/contract-allow/・scripts/repo-assumptions-allow/）。違反に当たらなくなった項目は落ち、減る方向にだけ変える</td>
+<td>許可の一覧</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/AUTHORING.md</code></td>
+</tr>
+<tr>
+<td>移行の読み</td>
+<td><code>migration_read</code></td>
+<td>1 か所へ寄せた設定の値を、新しい保存先に無いときだけ古い保存先から読むこと。コントラクトの一覧の設定ファイルの項目に migrate_from として書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-entrypoint-contracts.md</code></td>
+</tr>
+<tr>
+<td>設定の保存先</td>
+<td><code>setting_place</code></td>
+<td>.ndf/ の設定ファイルを読む木。worktree（呼ばれた木。チームの設定）か main（メインディレクトリ。個人の設定）で、コントラクトの一覧の設定ファイルの項目の place が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>呼び手</td>
+<td>—</td>
+<td>関数かエントリポイントを呼ぶ、テストの外のファイル（Skill の本文・テンプレート・hook・CI・ほかのスクリプト）。テストだけが呼ぶものは呼び手 0 と数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>残す関数の一覧</td>
+<td>—</td>
+<td>関数の棚卸し（uvx vulture）が呼び手 0 と見るが、vulture に見えない呼ばれ方などで残す関数を、理由の種類と理由と定義のあるファイルを 1 行ずつ添えて持つ一覧。保存先は scripts/ndf-vulture-keep.txt。構造チェックの例外リストとは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-entrypoint-contracts.md</code></td>
+</tr>
+<tr>
+<td>旧い値の読み替え</td>
+<td>—</td>
+<td>バージョンを上げる前に書かれた記録の値を、読む時点で新しい値へ変換すること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-deploy-and-release-terms.md</code></td>
+</tr>
+<tr>
+<td>兆候</td>
+<td>—</td>
+<td>AI が陥りやすい作り（7 種類）に当たる箇所の候補。直す対象とは限らない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>兆候の基準ファイル</td>
+<td>—</td>
+<td><code>scripts/ai-smells-baseline/</code> に元のファイル 1 本につき 1 つ置く、規則ごとの許す数の JSON</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-data-and-smells.md</code></td>
+</tr>
+<tr>
+<td>抑制コメント</td>
+<td><code>suppressions</code></td>
+<td>握りつぶし・フォールバック・ループの中の呼び出しを許す行に付ける <code>noqa</code> コメント <code># noqa: &lt;規則&gt; &lt;境界の種類&gt;: &lt;理由&gt;</code>。ループの中の呼び出し（<code>NDF201</code>）は <code># noqa: NDF201 上限: &lt;件数と根拠&gt;</code> も使える</td>
+<td>印（単独）</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-data-and-smells.md</code></td>
+</tr>
+<tr>
+<td>判定データ</td>
+<td>—</td>
+<td>分岐の多い判定を置き換える「キー → 値か判定の関数」のデータと、それを引く 1 つの関数。要求（#1142 の本文）の「判定表（データ）」はこれを指す。用語集の「判定表」（モードを判定する順の表）と、詳細設計のテンプレートの「分岐の条件と結果」に書く判定表（条件の組み合わせと結果の表）とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-data-and-smells.md</code></td>
+</tr>
+<tr>
+<td>ラチェット</td>
+<td>—</td>
+<td>基準ファイルの数より増やす変更を CI で落とし、減らした変更では基準を下げる検査。数は減る向きにしか動かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>アダプター</td>
+<td>—</td>
+<td>外部ライブラリを呼ぶ唯一の <code>lib/</code> のモジュール（<code>lib/md.py</code>・<code>lib/pathmatch.py</code> など）。ほかのモジュールはライブラリを直に import せず、これを呼ぶ。relay の意味の「ラッパー」とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>事実の表</td>
+<td>—</td>
+<td>1 つの事実（例: ランタイムの一覧）を行と列で持つコントラクトの JSON。<code>contracts/facts/</code> の 1 ファイル</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>オーナーのモジュール</td>
+<td>—</td>
+<td>1 つのコンテキストの Python だけが読む事実を、定数として 1 か所で持つモジュール。ほかのモジュールは import する</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>重複の組</td>
+<td>—</td>
+<td>同じ事実を持つと見える 2 つ以上の最上位の定数の組。種類は <code>same-set</code>・<code>subset</code>・<code>affix</code>・<code>same-str</code>・<code>member</code>・<code>same-num</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-data-and-smells.md</code></td>
+</tr>
+<tr>
+<td>重複の基準</td>
+<td>—</td>
+<td>移行の前に拾った重複の組と、組ごとの扱いの一覧。ラチェットの基準になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-data-and-smells.md</code></td>
+</tr>
+<tr>
+<td>公開の関数</td>
+<td>—</td>
+<td>モジュールの外から呼ばれる関数。詳細設計の「関数の仕様」に書くのは公開の関数だけである</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>非公開の関数</td>
+<td>—</td>
+<td>公開の関数だけが呼ぶ関数。名前が <code>_</code> で始まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-closed-children-subcommands.md</code></td>
+</tr>
+<tr>
+<td>チェックアウトの保存先</td>
+<td>—</td>
+<td>&lt;メインディレクトリ&gt;/.ndf/var/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-file-locations.md</code></td>
+</tr>
+<tr>
+<td>形の番号</td>
+<td>—</td>
+<td>チェックアウトの保存先の format.json と耐久の記録のアプリのバージョンが持つ整数。読み書きの形が変わるときだけ上げ、NDF のバージョンとは別に動く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>公開する面</td>
+<td>—</td>
+<td>外の呼び手が頼ってよい面（サブコマンド・環境変数・受け渡しのファイル・hook・設定とそのスキーマの保存先）。名前と意味をバージョンで約束し、公開する面の表に載る</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>内部の面</td>
+<td>—</td>
+<td>NDF の中だけで使い、形を約束しない面。公開する面の表に載らない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>サブコマンド</td>
+<td><code>subcommand</code></td>
+<td><code>bin/ndf &lt;名前&gt;</code> の <code>&lt;名前&gt;</code>。ndf-next のサブコマンドの表（<code>cli.py</code> の <code>COMMANDS</code>）に載るもの</td>
+<td>副命令</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>配る Skill の表</td>
+<td>—</td>
+<td>ndf-next が配る Skill と配るランタイムの一覧（<code>plugins/ndf-next/manifests/skills.json</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>起動スクリプト</td>
+<td>—</td>
+<td>利用者と AI が打つ <code>plugins/ndf-next/bin/</code> のスクリプト（<code>ndf</code>・<code>ndf-claude</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>コントラクトのページ</td>
+<td>—</td>
+<td>ndf-next の設定と入出力の規約を、面ごとのページ（設定・サブコマンド・終了コード・環境変数・受け渡しのファイル・hook・Skill）で表した文書（<code>plugins/ndf-next/docs/contracts/</code>）。SSOT の表とスキーマから生成し、手で書かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>Skill の入出力の表</td>
+<td>—</td>
+<td>配る Skill ごとの <code>/goal</code> の終わりの条件・読む設定・結果の形と、公開する面に無い Skill の引数の形と環境変数を持つ事実の表（<code>plugins/ndf-next/contracts/domains/skill-io.json</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>起動スクリプトの表</td>
+<td>—</td>
+<td><code>plugins/ndf-next/bin/</code> のファイルごとに、起動スクリプトか内部の部品かを持つ事実の表（<code>plugins/ndf-next/contracts/domains/launchers.json</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>手書きの引数の表</td>
+<td>—</td>
+<td>argparse を使わないサブコマンドの呼び方（下位の命令の道ごとに 1 行）と引数を持つ事実の表（<code>plugins/ndf-next/contracts/domains/manual-args.json</code>）。規約の生成がこの表から引数のスキーマを作る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>上げる先（依存のバージョンの）</td>
+<td>—</td>
+<td>#3347 の決定 106 の規則で選んだ依存のバージョンのうち、最初のアップロードから 7 日たったもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/dependency-updates-renovate-and-supply-chain.md</code></td>
+</tr>
+<tr>
+<td>遅れ（依存のバージョンの）</td>
+<td>—</td>
+<td>設定のバージョンが上げる先より古く、固定する理由も無い状態。週 1 回の検査が知らせる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>依存の更新の仕組み</td>
+<td>—</td>
+<td>依存のバージョンの遅れを知らせ、バージョンを上げる手段。このリポジトリでは Renovate を GitHub Actions で動かす形（#3370 の決定 1）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/dependency-updates-renovate-and-supply-chain.md</code></td>
+</tr>
+<tr>
+<td>依存の一覧の Issue</td>
+<td>—</td>
+<td>依存の更新の仕組みが遅れを知らせる 1 件の Issue。Renovate の Dependency Dashboard で、チェックを入れると更新の PR が作られる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/dependency-updates-renovate-and-supply-chain.md</code></td>
+</tr>
+<tr>
+<td>推移的な依存</td>
+<td>—</td>
+<td>定義に書かず、定義した依存が求めるために lock に入るパッケージ。依存の更新の仕組みは lock の作り直しで上げる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/dependency-updates-renovate-and-supply-chain.md</code></td>
+</tr>
+<tr>
+<td>脆弱性の知らせ</td>
+<td>—</td>
+<td>週 1 回のサプライチェーンの検査が、対象の lock の既知の脆弱性と解いてよくなった固定をまとめる 1 件の Issue。依存の一覧の Issue とは別に置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/dependency-updates-renovate-and-supply-chain.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-ci-test.html">前: 用語集: NDF の CI とテスト（ndf-ci-test）</a><a href="ndf-context.html">次: 用語集: NDF の文脈と使用量（ndf-context）</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の外部 CLI 委譲（ndf-agent-cli） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の外部 CLI 委譲（ndf-agent-cli）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-agent-cli.md">docs/glossary/ndf-agent-cli.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の外部-cli-委譲ndf-agent-cli">用語集: NDF の外部 CLI 委譲（<code>ndf-agent-cli</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>cross-review / cross-refactoring が参加者の CLI を選び、起動し、監視し、結果を読むときの語。ランタイム・ホスト・参加者プール・起動結果</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>起動結果</td>
+<td><code>launch_outcome</code></td>
+<td>担当 CLI の起動 1 回の終わり方。監視の状態と理由、結果ファイルの有無と読めるかを合わせて持つ（LaunchOutcome）</td>
+<td>結末</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-launch-outcome.md</code></td>
+</tr>
+<tr>
+<td>リトライ可否</td>
+<td>—</td>
+<td>同じ担当を同じ条件で起動し直せば解ける理由か（assignment.relaunch_same_agent）。起動結果ではなく振り替えの規則が持つ</td>
+<td>起動し直しの可否</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-launch-outcome.md</code></td>
+</tr>
+<tr>
+<td>結果ファイル</td>
+<td><code>result_file</code></td>
+<td>担当 CLI が書く判定の要約の JSON（<stem>-result.json）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ai-launch.md</code></td>
+</tr>
+<tr>
+<td>監視結果ファイル</td>
+<td><code>monitor_outcome</code></td>
+<td>監視が起動 1 回ごとに状態と理由を書く JSON（<stem>-monitor.json）</td>
+<td>監視の結果ファイル</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-launch-outcome.md</code></td>
+</tr>
+<tr>
+<td>監視ログ</td>
+<td>—</td>
+<td>起動結果を追記だけで積む記録（monitor-outcomes.jsonl）</td>
+<td>監視の記録</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-launch-outcome.md</code></td>
+</tr>
+<tr>
+<td>ランタイム</td>
+<td><code>runtime</code></td>
+<td>エージェントの CLI の種類。claude / codex / agy / kiro の 4 つで、並びは固定（ALL_RUNTIMES）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/hooks.md</code></td>
+</tr>
+<tr>
+<td>ホスト</td>
+<td><code>host</code></td>
+<td>収束ループを起動している CLI のランタイム（host）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>参加者プール</td>
+<td>—</td>
+<td>Skill ごとに決まる参加者の出発点。cross-review と cross-refactoring で共通の claude / codex / kiro とホスト（default_pool）</td>
+<td>参加の母集合</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-participants-and-seats.md</code></td>
+</tr>
+<tr>
+<td>参加者</td>
+<td><code>participant</code></td>
+<td>参加者プールに --include の者を加え、--exclude の者を除いた一覧。認証確認の対象</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>利用可能な参加者</td>
+<td>—</td>
+<td>参加者のうち参加の確認を通った者（participants.available）</td>
+<td>使える者</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>認証確認</td>
+<td>—</td>
+<td>参加の確認の最初の種類。確認コマンド（AUTH_PROBES）を走らせ、認証を通っているかだけを見る</td>
+<td>認証の確認</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>スロット</td>
+<td><code>slot</code></td>
+<td>同時に流せる場所の 1 つ分（英語は slot）。ndf supervisor では同時に流す ndf run の 1 本、cross 系では 1 ラウンドで 1 つの CLI プロセスが 1 つを占める</td>
+<td>枠（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>フォールバック</td>
+<td><code>fallback</code></td>
+<td>利用可能な参加者が 2 者に満たないとき、足りない分を埋める参加者（participants.fallback）</td>
+<td>埋め合わせ</td>
+<td>—</td>
+<td><code>plugins/playwright-kit/skills/playwright-planning/docs/04-playwright-mapping.md</code></td>
+</tr>
+<tr>
+<td>実測値</td>
+<td><code>observed_model</code></td>
+<td>CLI の出力かランタイムのセッションの記録から取った、実際に動いたモデル名。状態ファイルの observed</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-claude.md</code></td>
+</tr>
+<tr>
+<td>指定値</td>
+<td>—</td>
+<td>--model で CLI へ渡したモデル名。状態ファイルの requested。未指定なら null</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-claude.md</code></td>
+</tr>
+<tr>
+<td>主たるモデル</td>
+<td>—</td>
+<td>1 回の起動で複数のモデルが動いたとき、実測値として記録する 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-claude.md</code></td>
+</tr>
+<tr>
+<td>分離</td>
+<td>—</td>
+<td>何が動いたか分からない実行を、モデル別の集計に入れず理由だけを報告すること</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>起動の記録</td>
+<td>—</td>
+<td>起動 1 回の開始の時刻・作業ディレクトリ・ランタイムを、起動が自分で書いたファイル（<stem>-launch.json）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>ランタイムの設定</td>
+<td>—</td>
+<td>.ndf/runtimes.json。NDF が CLI として起動してよいランタイムの一覧（allowed）と、cross-review の固定の組（review_seats）を持つ。無ければ制限しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>固定の組</td>
+<td><code>review_seats</code></td>
+<td>ランタイムの設定の review_seats。cross-review の毎ラウンドのスロットを交代させずにこの 2 つにする</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-assignee-reassignment-on-no-result.md</code></td>
+</tr>
+<tr>
+<td>担当</td>
+<td>—</td>
+<td>レビュー・提案・実装を受け持つ CLI の起動 1 つ。ランタイムと、claude ではアカウントで決まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>結果なし</td>
+<td>—</td>
+<td>担当が結果ファイルを残さずに終わったこと（judge の verdict = no_result、cross-refactoring の failed_attempts）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/SKILL.md</code></td>
+</tr>
+<tr>
+<td>利用上限</td>
+<td>—</td>
+<td>担当の CLI が使用量の上限に当たって止まったこと（起動結果の理由 usage_limit）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>振り替え</td>
+<td>—</td>
+<td>結果なしの担当の役割を、同じ実行の中で別の担当へ移すこと。同じ担当で起動し直すことは含まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/AUTHORING.md</code></td>
+</tr>
+<tr>
+<td>結果なしの記録</td>
+<td><code>no_results</code></td>
+<td>状態ファイルの no_results。結果なしの 1 回ごとに、担当・理由・振り替えの規則の回答（relaunch / reassign / abort）・振り替え先を追記だけで積む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-assignee-reassignment-on-no-result.md</code></td>
+</tr>
+<tr>
+<td>外した担当</td>
+<td>—</td>
+<td>結果なしの記録から導く、同じ実行の残りで割り当てないランタイム（claude ではアカウント）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-assignee-reassignment-on-no-result.md</code></td>
+</tr>
+<tr>
+<td>最小の呼び出し</td>
+<td>—</td>
+<td>担当を起動するときと同じモデルの指定で、短い固定の質問を 1 回投げて応答が返るかを見る確認。認証確認に続けて行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>既定のモデル</td>
+<td>—</td>
+<td>利用者の CLI の設定も引数の指定も無いときに、CLI が使うモデル</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/SKILL.md</code></td>
+</tr>
+<tr>
+<td>参加の確認</td>
+<td>—</td>
+<td>参加者ごとに、認証確認・最小の呼び出し・（設定のモデルを引けなければ）既定のモデルでの引き直しを順に行い、担当に入れるかと理由を決めること（auth.probe_auth が走らせ、assignment.admit が判断する）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>モデルを引けない</td>
+<td><code>model_unavailable</code></td>
+<td>担当の CLI が、指定か設定のモデルを使えないと返したこと（参加の確認と起動結果の理由 model_unavailable）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>認証の失効</td>
+<td><code>auth_expired</code></td>
+<td>認証の状態確認は通るが、更新トークンの失効などで実行のときに認証を作り直せないこと（参加の確認と起動結果の理由 auth_expired）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>既定のモデルへの切り替え</td>
+<td><code>default_models</code></td>
+<td>引数で明示していないモデルを引けない CLI を、既定のモデルで担当に入れること（participants.default_models）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-participant-admission-check.md</code></td>
+</tr>
+<tr>
+<td>相手役</td>
+<td>—</td>
+<td>cross-review のレビュー担当、cross-refactoring の提案・実装の担当として、ホストから CLI プロセスで起動されるランタイム（#2231）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/cross.md</code></td>
+</tr>
+<tr>
+<td>下限（外部 CLI の）</td>
+<td>—</td>
+<td>NDF が動くために必要な外部 CLI と本体（gh・claude・codex）の最も古いバージョン。NDF は起動の前に比べ、古ければ起動しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>起動の設定</td>
+<td>—</td>
+<td>NDF が AI を起動するときの、リポジトリごとの指定を持つ .ndf/launch.json。工程ごとの MCP と Tool の指定、安全装置を外すランタイム、起動の実験の指定を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-codex.md</code></td>
+</tr>
+<tr>
+<td>起動の承認</td>
+<td>—</td>
+<td>起動の設定の許可を広げる指定を、利用者がそのマシンで認めた記録。内容のハッシュで持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-permissions-and-approval.md</code></td>
+</tr>
+<tr>
+<td>起動の選択肢</td>
+<td>—</td>
+<td>工程とランタイムごとに設定する、起動で選べるモデルと effort の組の並び。先頭が基準の組</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md</code></td>
+</tr>
+<tr>
+<td>実験の試行</td>
+<td>—</td>
+<td>起動の組を 1 つ割り付け、効果指標を 1 つ記録する作業のまとまり</td>
+<td>実験の単位</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md</code></td>
+</tr>
+<tr>
+<td>効果指標</td>
+<td>—</td>
+<td>実験の試行の成果の良さを 0〜1 で表す値</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md</code></td>
+</tr>
+<tr>
+<td>出現率</td>
+<td>—</td>
+<td>実験の割り付けで、組が選ばれる確率</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md</code></td>
+</tr>
+<tr>
+<td>値の出所</td>
+<td>—</td>
+<td>起動のモデルか effort を決めた元（引数・環境変数・実験の割り付け・指定なし）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/references/definition-of-done.md</code></td>
+</tr>
+<tr>
+<td>値の引き上げ</td>
+<td>—</td>
+<td>同じ失敗への 2 回目以降の起動で、モデルか effort を 1 つ上にすること</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="../glossary.html">前: 用語集</a><a href="ndf-branch-strategy.html">次: 用語集: NDF のブランチ戦略（ndf-branch-strategy）</a></div></main>
+</div>
+</body>
+</html>

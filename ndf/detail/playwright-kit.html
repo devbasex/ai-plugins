@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E2E テストの計画・実装・証跡（playwright-kit） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>E2E テストの計画・実装・証跡（playwright-kit）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/playwright-kit/">docs/ndf/fragments/detail/playwright-kit/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#今の姿">今の姿</a></li><li class="h2"><a href="#報告書を作る条件と古い実行の片付け">報告書を作る条件と古い実行の片付け</a></li><li class="h2"><a href="#異常系">異常系</a></li><li class="h2"><a href="#決めたことと理由">決めたことと理由</a></li></ul></nav>
+<main>
+<h1 id="e2e-テストの計画実装証跡playwright-kit">E2E テストの計画・実装・証跡（playwright-kit）</h1>
+<p>Playwright で E2E テストを計画し、書き、動画や trace などの証跡と報告書を残すための、NDF とは別のプラグインである。使う場面が限られる割に Skill の frontmatter が大きいため、必要な人だけが入れられるように NDF から分けてある（<a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/plugins/playwright-kit/README.md">プラグインの説明</a>）。この文書は、中心の部品である pytest のプラグインの作りを書く。</p>
+<h2 id="今の姿">今の姿</h2>
+<table>
+<thead>
+<tr>
+<th>部品</th>
+<th>場所</th>
+<th>役割</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Skill 4 個</td>
+<td><code>skills/playwright-*/</code></td>
+<td>計画（ページの役割とテスト技法の選択）・実装・証跡の手順と、スクリプトの実行</td>
+</tr>
+<tr>
+<td>pytest のプラグイン</td>
+<td><code>skills/playwright-kit-ops/playwright_kit/pytest_plugin.py</code></td>
+<td>証跡の収集、marker の登録、報告書の作成。entry-point（<code>pytest11</code>）で読まれる</td>
+</tr>
+<tr>
+<td>fixture</td>
+<td><code>playwright_kit/fixtures/</code></td>
+<td>ログイン、証跡、a11y・Web Vitals・本文の検査</td>
+</tr>
+<tr>
+<td>報告書の描画</td>
+<td><code>playwright_kit/pytest_report.py</code></td>
+<td>test の結果の一覧から <code>report.md</code> を作る</td>
+</tr>
+<tr>
+<td>雛形</td>
+<td><code>templates/</code>・<code>scripts/init_project.*</code></td>
+<td>対象のプロジェクトへ置く <code>conftest.py</code>・設定・テストの見本</td>
+</tr>
+</tbody>
+</table>
+<p>証跡と報告書は、実行ごとに <code>reports/&lt;実行の ID&gt;/</code> へ置く。実行の ID は開始の時刻（<code>YYYYmmdd-HHMMSS</code>）で、<code>--pwk-out-dir</code> で置き場を変えられる。</p>
+<p>報告書を利用者に見せるときは、<code>nd-doc</code> コマンドがあれば <code>report.md</code> を <code>nd-doc publish</code> で出して返った URL を示し、無いか失敗したときは <code>report.md</code> のパスを示す。利用者は別の端末から見ており、コンテナの中のファイルを開けないためである。出すのは <code>report.md</code> だけで、動画・trace・HAR は大きく、秘密を含みうるのでパスのまま示す。手順は NDF の <code>document-style</code> のルール 13 と同じだが、playwright-kit は NDF と別に入れるプラグインなので、そのルールへリンクせずに Skill <code>playwright-evidence</code> が自分で持つ。</p>
+<h2 id="報告書を作る条件と古い実行の片付け">報告書を作る条件と古い実行の片付け</h2>
+<ol>
+<li>test の結果ができるたびに、その test が playwright_kit を使っているかを見る。使っていれば結果に印を付ける
+<ul>
+<li>使っているとみなすのは、ブラウザの fixture（<code>page</code>・<code>context</code>）か <code>pwk_</code> で始まる fixture を使う test と、playwright_kit の marker（<code>page_role</code>・<code>role</code>・<code>phase</code>・<code>priority</code>・<code>no_body_check</code>）が付いた test</li>
+<li>すべての test に自動で付く <code>_pwk_*</code> の fixture は数えない</li>
+</ul>
+</li>
+<li>session の終わりに、印の付いた結果が 1 件も無ければ何もしない。<code>reports/</code> も作らない</li>
+<li>印の付いた結果があれば、実行のディレクトリを作って <code>report.md</code> を書く。その前に、同じ親の下の 7 日より古い実行のディレクトリを消す</li>
+</ol>
+<h2 id="異常系">異常系</h2>
+<table>
+<thead>
+<tr>
+<th>起きたこと</th>
+<th>扱い</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>単体テストだけの session</td>
+<td>報告書を作らず、<code>reports/</code> も作らない</td>
+</tr>
+<tr>
+<td>test を 1 件も回していない（collect-only など）</td>
+<td>報告書を作らない</td>
+</tr>
+<tr>
+<td>親の下に、実行の ID の形でない名前か <code>report.md</code> の無いディレクトリがある</td>
+<td>古くても消さない</td>
+</tr>
+<tr>
+<td>古い実行のディレクトリを消せない</td>
+<td>無視して報告書の作成を続ける</td>
+</tr>
+<tr>
+<td>設定ファイルが読めない</td>
+<td>警告にとどめ、test は止めない</td>
+</tr>
+</tbody>
+</table>
+<h2 id="決めたことと理由">決めたことと理由</h2>
+<ul>
+<li><strong>playwright_kit を使った test があるときだけ報告書を作る。</strong> プラグインは entry-point で読まれるので、同じ環境で動く単体テストにも効く。そのたびに空に近い <code>reports/</code> が増えると、作業場所が散らかり、本当の E2E の結果を探しにくくなる。判定は fixture と marker の利用で行い、全 test に付く autouse の fixture は数えない</li>
+<li><strong>古い実行は 7 日で消す。</strong> 動画と trace は大きく、実行のたびに増える。報告書を作る時に片付ければ、別の掃除の仕組みを持たずに済む。1 週間あれば、結果を見返して共有するには足りる</li>
+<li><strong>消すのは playwright_kit が作ったと分かるものだけ。</strong> 名前が実行の ID の形で、<code>report.md</code> を持つディレクトリに限る。<code>--pwk-out-dir</code> で利用者のディレクトリを指したときに、ほかのファイルを消さないためである</li>
+<li><strong>証跡は既定で取る。</strong> 動画は <code>--video</code> を明示しない限り常に録る。失敗を後から確かめられることを優先し、要らない時は <code>--pwk-no-video</code>・<code>--pwk-no-evidence</code> で止める</li>
+</ul>
+<div class="pager"><a href="pipeline-benchmark.html">前: 工程の効き目の評価</a><a href="queue-discover.html">次: 課題発見: MVV に照らして問題を調べて起票する（Skill issue-discovery と ndf discover）</a></div></main>
+</div>
+</body>
+</html>

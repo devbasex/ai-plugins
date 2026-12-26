@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>課題発見: MVV に照らして問題を調べて起票する（Skill issue-discovery と ndf discover） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>課題発見: MVV に照らして問題を調べて起票する（Skill issue-discovery と ndf discover）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/queue-discover/">docs/ndf/fragments/detail/queue-discover/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#決めたこと">決めたこと</a></li><li class="h2"><a href="#流れ">流れ</a></li><li class="h2"><a href="#観点と材料">観点と材料</a></li><li class="h2"><a href="#調べる範囲の回し方">調べる範囲の回し方</a></li><li class="h2"><a href="#候補の形と落とす理由">候補の形と落とす理由</a></li><li class="h2"><a href="#重複">重複</a></li><li class="h2"><a href="#セキュリティの弱点">セキュリティの弱点</a></li><li class="h2"><a href="#起動の条件と歯止め">起動の条件と歯止め</a></li><li class="h2"><a href="#見直しの調査との分け方">見直しの調査との分け方</a></li><li class="h2"><a href="#見え方">見え方</a></li><li class="h2"><a href="#テストで確かめること">テストで確かめること</a></li></ul></nav>
+<main>
+<h1 id="課題発見-mvv-に照らして問題を調べて起票するskill-issue-discovery-と-ndf-discover">課題発見: MVV に照らして問題を調べて起票する（Skill <code>issue-discovery</code> と <code>ndf discover</code>）</h1>
+<p><a href="queue.html">並行開発の計画を回し続ける詳細設計書</a> のうち、開発中のシステムを 4 つの観点（設計・不具合・非機能・開発）で調べ、根拠のそろった問題だけを Issue にし、<code>ndf supervisor</code> が着手できる待機の Issue が少ないときなどに呼ぶ所を受け持つ。コードの受け持ちは <code>queue.md</code> の <code>covers:</code> にある（<code>discover_run.py</code>・<code>discover.py</code>）。見直しの調査から 2 つの項目を外すことはまだ作っていない（<a href="#%E8%A6%8B%E7%9B%B4%E3%81%97%E3%81%AE%E8%AA%BF%E6%9F%BB%E3%81%A8%E3%81%AE%E5%88%86%E3%81%91%E6%96%B9">見直しの調査との分け方</a>）。</p>
+<p><strong>例:</strong> 計画のリポジトリで、着手できる待機の Issue が 1 件（しきい値 3 を下回る）になり、スロットが 1 つ空いた。前回の課題発見は 2 日前で、最短の間隔（6 時間）は過ぎている。<code>ndf supervisor</code> は新しい Issue を起動して残った空きで、子プロセスの <code>ndf discover --plan</code> を起動する。順に回す観点の次は「開発」で、前回に調べたコミットからの差分の最も多い場所は、どの詳細設計書にも受け持たれないファイルの根の直下のディレクトリ <code>.github</code> だった。調べる AI は 3 件の候補を返した。</p>
+<table>
+<thead>
+<tr>
+<th>候補</th>
+<th>根拠</th>
+<th>MVV</th>
+<th>扱い</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CI の lint のジョブが毎回依存を入れ直す</td>
+<td><code>.github/workflows/ci.yml:41</code></td>
+<td>Value 5・Value 2</td>
+<td>確かめる AI が成り立つと判定 → 起票</td>
+</tr>
+<tr>
+<td>テストの並びが遅い</td>
+<td>無い</td>
+<td>Value 5</td>
+<td>「根拠が無い」で落とす</td>
+</tr>
+<tr>
+<td>リリースの CD で古い action を使う</td>
+<td><code>.github/workflows/release-cd.yml:12</code></td>
+<td>Value 12</td>
+<td>開いた Issue とキーが同じなので「重複」で落とす</td>
+</tr>
+</tbody>
+</table>
+<p>起票は 1 件で、<code>ndf supervisor</code> はその番号を流してよい範囲へ入れ、差分の棚卸しを待たせて順位を付けさせる。棚卸しが終わると、その Issue はほかの Issue と同じく待機に入る。<code>--status</code> と <code>--wait</code> には「課題発見: 開発 × .github を調べ、起票 1（#&lt;番号&gt;）・落とした 2（根拠が無い 1・重複 1）」の 1 行が出る。</p>
+<h2 id="決めたこと">決めたこと</h2>
+<table>
+<thead>
+<tr>
+<th>決めたこと</th>
+<th>中身</th>
+<th>主な理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入口を 1 つにする</td>
+<td>人は Skill <code>issue-discovery</code> から、<code>ndf supervisor</code> は子プロセスで、同じ <code>ndf discover</code> を打つ</td>
+<td>調べて起票する道を 2 つ持たない（Value 15）</td>
+</tr>
+<tr>
+<td>起動の条件</td>
+<td>着手できる待機の Issue がしきい値を下回るか、前回から決まった時間がたち、最短の間隔を過ぎ、スロットが空いたとき（<a href="#%E8%B5%B7%E5%8B%95%E3%81%AE%E6%9D%A1%E4%BB%B6%E3%81%A8%E6%AD%AF%E6%AD%A2%E3%82%81">起動の条件と歯止め</a>）</td>
+<td>資源を遊ばせず、空いた時間にやることを用意する（Value 5）</td>
+</tr>
+<tr>
+<td>見当違いを減らす</td>
+<td>そろわない候補はスクリプトが落とし、残りは別の会話の AI に根拠を確かめさせる（<a href="#%E5%80%99%E8%A3%9C%E3%81%AE%E5%BD%A2%E3%81%A8%E8%90%BD%E3%81%A8%E3%81%99%E7%90%86%E7%94%B1">候補の形と落とす理由</a>）</td>
+<td>場所と指摘を渡して確かめさせた 12 件のうち 9 件が成り立った。確かめで外れを落とせる</td>
+</tr>
+<tr>
+<td>計測の負荷</td>
+<td>本番へ繋がず、AI にコマンドを打たせない。スロットを 1 つ使い、流れている <code>ndf run</code> を止めない</td>
+<td>調べることで利用者と開発の流れを妨げない</td>
+</tr>
+</tbody>
+</table>
+<h2 id="流れ">流れ</h2>
+<p>工程はスクリプトが進め、AI を呼ぶのは調べると確かめるの 2 か所だけにする（Value 3）。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>すること</th>
+<th>担う所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>観点ごとに、前回に調べたコミットからの差分の最も多い場所を選ぶ。「設計」のほかの観点は文書でないファイルの差分で比べる。差分の無い観点は AI を呼ばない</td>
+<td>スクリプト</td>
+</tr>
+<tr>
+<td>2</td>
+<td>観点ごとに、Skill <code>issue-discovery</code> の基準で問題を調べ、決まった形で候補を返す</td>
+<td>AI（観点ごとに 1 回。Tool は <code>Read,Grep,Glob</code> だけ）</td>
+</tr>
+<tr>
+<td>3</td>
+<td>根拠・MVV の項目・見込みのそろわない候補と、開いた Issue とキーが同じ候補を落とす</td>
+<td>スクリプト</td>
+</tr>
+<tr>
+<td>4</td>
+<td>残った候補の根拠を確かめ、言い換えの重複・「やらない」の再検討条件・セキュリティの弱点かを判定する</td>
+<td>AI（1 回。調べた会話と別の会話）</td>
+</tr>
+<tr>
+<td>5</td>
+<td>上限まで起票する。初期開発でないフェーズでは <code>## 着手の条件</code> を付ける。公開リポジトリのセキュリティの弱点は Issue にせず、セキュリティアドバイザリーの下書きにする。回の記録を書き、結果 JSON（調べた所・起票・落とした候補と理由・秒・費用）を出す</td>
+<td>スクリプト</td>
+</tr>
+<tr>
+<td>6</td>
+<td>起票があれば、その番号を範囲へ入れ、差分の棚卸しを待たせて順位を付けさせる。判断はほかの Issue と同じく待機へ入れるかを決める</td>
+<td>スクリプト（<code>ndf supervisor</code>）</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>人が呼んだときは 4 つの観点を全部調べる</strong>（<code>--aspect</code>・<code>--place</code> で絞れる）。計画からの呼び出し（<code>--plan</code>）は順に回す観点を 1 つだけ調べ、1 回の費用を小さくする。どちらも上限・重複・セキュリティの扱いと記録は同じで、前回の時刻は人の呼び出しでも進む</li>
+<li><strong>報告は結果 JSON の 1 つにする。</strong> 人が呼んだときは Skill が、起票した Issue と、落とした候補を理由とともに読み上げる。計画からの呼び出しは <code>ndf supervisor</code> が標準出力に残った結果 JSON を読み、計画と事象に残す。結果を出さずに落ちた回は、標準エラーの末尾を理由にする</li>
+<li><strong>AI が Issue を書かない。</strong> 調べる AI と確かめる AI は決まった形の JSON を返すだけで、起票・ラベル・本文はスクリプトが書く（Value 3）</li>
+</ul>
+<h2 id="観点と材料">観点と材料</h2>
+<table>
+<thead>
+<tr>
+<th>観点</th>
+<th>調べること</th>
+<th>調べないこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設計</td>
+<td><code>.ndf/mvv.json</code> と要求に照らした設計の問題と抜け漏れ、設計書と今のコードの食い違い</td>
+<td>コードの構造の臭い（<code>ndf run</code> の負債の測定とリファクタリングが持つ）</td>
+</tr>
+<tr>
+<td>不具合</td>
+<td>システムの問題点と不具合、閉じた Issue の再発、セキュリティの弱点</td>
+<td>見つけた不具合を直すこと（起票まで）</td>
+</tr>
+<tr>
+<td>非機能</td>
+<td>動作の速さ・UX・リソースの消費</td>
+<td>本番の計測と負荷をかける試験</td>
+</tr>
+<tr>
+<td>開発</td>
+<td>開発を妨げるもの。CI・デプロイ・リポジトリの設定と構成</td>
+<td>NDF そのものの不具合（<code>ndf_bug</code> が NDF のリポジトリへ起票する）</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>AI へ渡す材料は、場所と、前回から差分のあったファイルの一覧（200 件まで）と MVV の在りかと、スクリプトが集めた観点の材料だけにする。</strong> AI は <code>Read,Grep,Glob</code> でコードを読み、Bash を持たない。AI が自分でコマンドを打って本番や外へ繋ぐ経路を作らないためである</li>
+<li><strong>「開発」の観点には、デフォルトブランチの CI のジョブごとの直近の所要の中央値・上限・失敗と時間切れの回数と、<code>ndf run</code> の記録の止まった実行の数・費用・止まりの時間・止まった Issue と、前の週より悪くなった MVV の数値を、「非機能」の観点には設定の計測のコマンド（<code>materials.code_measures</code>）の出力を、材料として渡す。</strong> コマンドは設定にあるものだけをスクリプトが打ち（全部で観点 1 つ分の秒まで）、出力を秘密の伏せ字に通して末尾 4000 文字にする。CI を読めない・計測を打てないときは、その理由を材料に書いて調べ続ける</li>
+<li><strong>前の週より悪くなった MVV の数値（改善の候補を掘る材料）は、AI を使わずに選んで「開発」の観点へ渡す。</strong> <code>ndf run --report</code> と同じ週ごとの比べ（<a href="run-report.html">時間と費用の集計</a>）を記録から組み、終わった最後の週で前の週より大きくなった数値（週ごとの差の 5 つ）を選ぶ。既定ブランチの履歴を読めない回は、取り消した PR の割合を分からないまま比べる。渡した週は回の記録の <code>dug_week</code> に残し、同じ週は 2 度渡さない（調べる AI が失敗した回は残さない）。判断の AI には渡さず、改善の候補も課題発見の上限・重複の照らし・確かめを通して起票する。調べて起票する道を 2 つ持たないためである</li>
+<li><strong>観点ごとの基準は Skill <code>issue-discovery</code> の <code>references/</code> に 1 観点 1 文書で置く。</strong> セキュリティの見方は <code>qa-security-scan</code> の基準を指し、写さない（Value 11）</li>
+</ul>
+<h2 id="調べる範囲の回し方">調べる範囲の回し方</h2>
+<ul>
+<li><strong>場所は、詳細設計書 1 本の受け持ちにする。</strong> 場所のファイルは、<code>covers:</code> に合う git が持つファイルと、その詳細設計書の文書である。場所の名前は組み立てた詳細設計書のパス（例: <code>docs/ndf/detail/queue.md</code>）で、<code>--place</code> にもこの名前かディレクトリを渡す。機能ごとに調べると、AI が設計書とコードを照らせるためである</li>
+<li><strong>どの詳細設計書にも受け持たれないファイルは、根の直下のディレクトリを場所にする</strong>（根のファイルは根 <code>.</code>）。<code>covers:</code> の無いリポジトリでは、場所は根の直下のディレクトリだけになり、どのプロジェクトでも同じ形で決められる（Value 4）</li>
+<li><strong>「不具合」「非機能」「開発」の観点は、文書（<code>.md</code> などの拡張子のファイルと <code>docs/</code> の中）を数えずに場所の差分を比べる。</strong> 初回は前に調べたコミットが無く場所の全部が差分になり、文書の多い場所へどの観点も偏るためである。「設計」は設計書と今のコードの食い違いを調べるので、文書も数える</li>
+<li><strong>計画からの呼び出しは観点を設計・不具合・非機能・開発の順に回し、その観点の中で前回から差分の最も多い場所を選ぶ。</strong> 人の呼び出しは順を進めない</li>
+<li><strong>回の記録は <code>ndf run</code> の記録の保存先の <code>discover.json</code> に <code>ndf discover</code> 自身が書く。</strong> 前回の時刻・起票の無かった回の続いた数・次に回す観点・観点と場所の組ごとに調べたコミット・悪くなった数値を渡した週（<code>dug_week</code>）を持つ。計画（DBOS）の項目にしないのは、人が Skill から呼んだ回でも前回の時刻を進めるためである。前に調べたコミットが無くなっていれば、場所の全部を差分にする</li>
+</ul>
+<h2 id="候補の形と落とす理由">候補の形と落とす理由</h2>
+<p>調べる AI は、候補ごとに次を返す（形の SSOT は <code>contracts/workflow/discover/look.schema.json</code>）。足りない候補は、スクリプトが理由を付けて落とす。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>中身</th>
+<th>スクリプトの確かめ方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>題と本文</td>
+<td>Issue の題と本文の案</td>
+<td>空でない</td>
+</tr>
+<tr>
+<td>根拠</td>
+<td><code>file:line</code>・再現の手順・計測の値のうち 1 つ以上</td>
+<td><code>file:line</code> は作業場所の中のファイルと行の有無を確かめる</td>
+</tr>
+<tr>
+<td>MVV の項目</td>
+<td>効く項目（<code>Value 5</code> など）と、どう効くかの 1 文</td>
+<td><code>.ndf/mvv.json</code> の本文にある Mission・Vision・Value の番号か</td>
+</tr>
+<tr>
+<td>見込み</td>
+<td>直すと何がどれだけ良くなるか</td>
+<td>空でない</td>
+</tr>
+<tr>
+<td>変える見込みの所</td>
+<td>パスの一覧</td>
+<td>空でない</td>
+</tr>
+<tr>
+<td>開発方法論の軸</td>
+<td>U 利用者・I 影響・A 説明責任・S 仕様の変化</td>
+<td>4 つとも空でない</td>
+</tr>
+<tr>
+<td>キー</td>
+<td>同じ問題を見分ける短い名前</td>
+<td>観点・変える見込みの所・名前を正規化して作り直す</td>
+</tr>
+<tr>
+<td>セキュリティ</td>
+<td>攻撃に使える弱点か</td>
+<td>真偽</td>
+</tr>
+<tr>
+<td>改善か</td>
+<td>今も決めたとおりに動くものを良くするか（不具合の直しなら偽）</td>
+<td>真偽。「不具合」の観点の候補はいつも不具合の直しとする</td>
+</tr>
+<tr>
+<td>測り直す数値</td>
+<td>改善だけが持つ。数値と測り方・今の値・測れる環境（設定にある名前か空）</td>
+<td>改善なら数値と今の値が空でないか。設定に無い環境の名前は空として扱う</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>確かめる AI は、調べた AI と別の会話で、候補と既知の Issue の題だけを渡されて判定する。</strong> 返すのは候補ごとに「成り立つ・成り立たない・重複（番号）・再検討条件に当たる（番号と理由）」の選択肢と、根拠の 1 文と、セキュリティの弱点か。成り立つものだけが起票へ進み、判定の無い候補は成り立たないとする。調べた前提を持ち込むと成り立つと読みやすいためである</li>
+<li><strong>落とした候補は、題と理由を結果 JSON の <code>dropped</code> に残す。</strong> 理由は「根拠が無い」「MVV の項目が無い」「見込みが無い」「測り直す数値が無い」「確かめで成り立たない」「重複」「上限を超えた」「起票できない」の決まった語で始め、<code>--status</code> の内訳はこの語で数える</li>
+<li><strong>起票した Issue の題の頭は「課題発見: 」にする。</strong> 本文の末尾に、根拠・MVV の項目・見込み・軸・変える見込みの所・確かめの理由を足す</li>
+<li><strong>着手の条件は、初期開発では付けない。</strong> 初期開発でないフェーズ（フェーズが無い・設定を読めないリポジトリを含む）では、本文に <code>## 着手の条件</code> と条件待ちのラベルを付けて開発者が選ぶ条件を書き、変える見込みの所がリポジトリの設定の説明責任のある所（<code>accountability</code>）に当たる候補には、そのオーナーの部門が決めた条件も足す。初期開発は作る人だけが害を負うので、選ばせずに流す</li>
+<li><strong>起票した改善の Issue には、リリースから 14 日後に同じ数値で測り直す <code>check:</code> の行を受け入れ条件に付ける。不具合の直しには付けない。</strong> 見込みだけで入れた改善が効いたかを確かめ、見当違いの方向へ費用を使い続けないためである。例: <code>check: &lt;環境&gt;: リリースから 14 日後に、ndf run --report の lead_seconds_median を起票の時と同じ方法で測り直し、起票の時の値（3600 秒）より良くなったことを見る</code>。日数は <code>contracts/limits/queue.discover-remeasure.json</code> が持つ。2 週にしたのは、前の週と比べる数値が、変更の後の週だけで出そろうのを待つためである。測り直す数値を書けない改善は、効いたかを後から言えないので起票しない</li>
+<li><strong>AI の本文に受け入れ条件が無い改善には、問題が直っていることの条件も足す。</strong> 測り直しの行だけでは、何も直さずに確かめを待つ状態へ進めてしまうためである</li>
+<li><strong>測り直しは <code>ndf verify</code> が確かめ、良くならなければ変更を戻すか次の候補の材料にするかを決める Issue を起票する</strong>（<a href="queue-verify.html#%E6%94%B9%E5%96%84%E3%81%AE%E6%B8%AC%E3%82%8A%E7%9B%B4%E3%81%97">改善の測り直し</a>）</li>
+<li><strong>測り直しの環境は、設定（<code>verify.environments</code>）にある名前からだけ選ぶ。合うものが無い改善と、専用の環境が要らない測定（使い捨ての一時領域でスクリプトを動かせば済むもの）の改善には、<code>check:</code> の行の代わりに「マージの前に、<code>ndf run</code> の作業場所で &lt;数値&gt; を直す前と後で測り、起票の時の値（&lt;値&gt;）より良くなったことを PR に書く」条件を付ける。</strong> AI が設定に無い環境の名前を作ると、<code>ndf verify</code> が「手段が足りない」の Issue を起こし、確かめが人に尋ねる形で止まるためである。待っても値が変わらない測定に、14 日後の行を付けない。AI が設定に無い名前を返したときも、スクリプトが空として扱う</li>
+</ul>
+<h2 id="重複">重複</h2>
+<ul>
+<li><strong>起票した Issue にラベル <code>ndf: discovered</code> を付け（効いたかを数える目印にもなる）、本文の末尾にキーの目印（<code>&lt;!-- ndf-discover key=... --&gt;</code>）を残す。</strong> 次の回は、このラベルを持つ開いた Issue と「やらない」（not planned）で閉じた Issue の目印を読む。開いた Issue とキーが同じ候補はスクリプトが落とす。AI の判定に頼らず、同じものを 2 度起票しないことをテストで固定できるためである</li>
+<li><strong>言い換えの重複は確かめる AI が見分ける。</strong> 上の Issue の番号・題・状態を確かめる AI に渡し、重複と判定した候補はその番号を理由に落とす</li>
+<li><strong>「やらない」で閉じた Issue とキーが同じ候補は、確かめる AI がその番号の再検討条件（Skill <code>backlog-refinement</code> の <code>no-work.md</code>）に当たると理由つきで判定したときだけ起票し直す。</strong> 元の番号と理由を本文に書く。理由の無い判定は重複として落とす</li>
+<li><strong>完了で閉じた Issue は照らさない。</strong> 再発は新しく起票する</li>
+</ul>
+<h2 id="セキュリティの弱点">セキュリティの弱点</h2>
+<ul>
+<li><strong>公開リポジトリでは、調べる AI か確かめる AI のどちらかがセキュリティの弱点とした候補を Issue にしない。</strong> 公開範囲は起票の前に GitHub から読み、読めなければ公開として扱う。公開の場に攻撃に使える弱点を書かないためで（Value 17・<code>SECURITY.md</code>）、どちらかの判定で足りるのは、見落として公開するほうが取り返しがつかないためである</li>
+<li><strong>Issue にしない弱点は、GitHub のセキュリティアドバイザリーの下書きにし、結果と報告には「非公開で残した」件数だけを出す。</strong> 管理者と協力者だけが読め、<code>SECURITY.md</code> の報告の経路と同じ所に集まるためである。本文は起票と同じ形にする。下書きを作れない（権限が無いなど）ときは、状態の保存先（<code>ndf run</code> の記録の保存先）の <code>discover-private.json</code> に残す</li>
+<li><strong>非公開のリポジトリでは、ほかの問題と同じく Issue にする。</strong></li>
+</ul>
+<h2 id="起動の条件と歯止め">起動の条件と歯止め</h2>
+<p><code>ndf supervisor</code> は周ごとに次を見て、すべてに当たるときだけ <code>ndf discover --plan</code> を子プロセスで起動する。</p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>中身</th>
+<th>設定のキー（既定）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>きっかけ</td>
+<td>着手できる待機の Issue（キューのうち、他のマシンのロック・blocked by・範囲の外・着手の条件待ち・確かめの Issue を除いたもの）がしきい値を下回るか、前回から決まった時間がたった</td>
+<td><code>queue.discover_below</code>（3）・<code>queue.discover_interval_seconds</code>（7 日）</td>
+</tr>
+<tr>
+<td>最短の間隔</td>
+<td>前回から最短の間隔が過ぎた。起票の無かった回（Issue の管理先を読めずに止まった回を含む）が続くと、続いた回数だけ倍にする（上限はきっかけの時間）</td>
+<td><code>queue.discover_min_seconds</code>（6 時間）</td>
+</tr>
+<tr>
+<td>空き</td>
+<td>キューの新しい Issue を起動して、まだスロットが空いている</td>
+<td><code>queue.concurrency</code></td>
+</tr>
+<tr>
+<td>重ねない</td>
+<td>このマシンで、そのリポジトリの課題発見を流していない</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>前回の時刻は、回の記録の時刻と、計画が起動した（か起動に失敗した）時刻の新しいほうにする。</strong> 結果を出さずに落ちた回を、最短の間隔の中で起動し直さないためである。起動に失敗したら理由を結果と事象に残す</li>
+<li><strong>起動はキューの新しい Issue の後にする。</strong> キューの前に置くと、待機がしきい値を下回るたびに、流せる Issue からスロットを取るためである。流している間は同時に流す数の上限に 1 本と数える</li>
+<li><strong>設定か記録を読めなければ、計画は止めずに課題発見だけを起動しない。</strong></li>
+<li><strong>サブリポジトリでは、選んだときだけ起動する。</strong> 主リポジトリの設定で課題発見を選んでいなければ、きっかけに当たっても <code>ndf supervisor</code> は課題発見を始めない（<a href="queue.html#%E3%82%B5%E3%83%96%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA">サブリポジトリ</a>）。選んでいれば、その頻度で始める（<a href="queue.html#%E3%82%B5%E3%83%96%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA%E3%81%94%E3%81%A8%E3%81%AE%E5%B7%A1%E5%9B%9E%E3%81%AE%E8%A8%AD%E5%AE%9A">サブリポジトリごとの巡回の設定</a>）。人が呼ぶ <code>ndf discover</code> は止めない</li>
+<li><strong>サブリポジトリでは、人が呼んだ <code>ndf discover</code> の起票を範囲へ入れない。</strong> 計画が範囲へ入れるのは、主リポジトリの設定で課題発見を選んだサブリポジトリで、計画が始めた課題発見の起票だけである（<a href="queue.html#%E3%82%B5%E3%83%96%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA%E3%81%94%E3%81%A8%E3%81%AE%E5%B7%A1%E5%9B%9E%E3%81%AE%E8%A8%AD%E5%AE%9A">サブリポジトリごとの巡回の設定</a>）。人が呼んだ起票を流すには、本文に必要な理由を書いて範囲へ入れるか、要望で名指しする</li>
+</ul>
+<p>1 回の上限は <code>contracts/limits/queue.discover.json</code> に置き、当たったらその先の候補を「上限を超えた」で落として終える。</p>
+<table>
+<thead>
+<tr>
+<th>上限</th>
+<th>既定（仮）</th>
+<th>当たったとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>起票の数</td>
+<td>3 件</td>
+<td>残りの候補を落とす</td>
+</tr>
+<tr>
+<td>秒</td>
+<td>1800 秒</td>
+<td>先の観点を調べず、それまでの候補だけを確かめる。確かめる AI には残りの秒を渡し、残りが観点 1 つ分（秒の上限 ÷ 観点の数）より短ければ観点 1 つ分を渡す</td>
+</tr>
+<tr>
+<td>費用</td>
+<td>5 USD</td>
+<td>次の AI を呼ばない</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>秒の上限に当たっても、集めた候補は確かめてから起票する。</strong> 調べる AI に費用を払って集めた候補を、確かめずに落とすと無駄になるためである。確かめを止めるのは費用の上限だけにする。確かめる AI に渡す秒を観点 1 つ分までに限り、回の秒が上限を超える分を観点 1 つ分に収める</li>
+<li><strong>Issue のキーの目印は、調べる AI を呼ぶ前に読む。管理先（GitHub か Redmine）を読めなければ AI を呼ばずに止まり、理由を結果の <code>errors</code> に入れて結果 JSON を出す。</strong> 認証切れ・レート制限の間に、同じ観点の調査へ費用を払い続けないためである。その回は起票の無かった回として回の記録の時刻と続いた数を進め、最短の間隔を延ばす。調べていないので、観点の順と場所ごとのコミットは進めない</li>
+<li><strong>既定の値は仮の値で、最初の 5 回の実測で決め直す。費用だけは、2 週ぶんの計画の履歴（<code>history/&lt;日付&gt;.jsonl</code> の <code>discover</code> の <code>usd</code>）で決め直す。</strong> 呼ぶ時期の既定は <code>contracts/limits/queue.discover-interval.json</code> にあり、棚卸しの間隔（7 日）にそろえた</li>
+<li><strong>起票の無かった回の後に間隔を延ばすのは、待機が少ないことを理由に、成果の無い調査を繰り返さないためである。</strong> 起票があれば（非公開で残した弱点を含む）続いた数を 0 に戻す</li>
+</ul>
+<h2 id="見直しの調査との分け方">見直しの調査との分け方</h2>
+<table>
+<thead>
+<tr>
+<th>調べること</th>
+<th>持つ所</th>
+<th>起票</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>外の変化（利用の記録・市場・依存の変化と競合・法令や OS などの環境）</td>
+<td>見直しの調査（<code>backlog-refinement</code> の <code>research.md</code>）</td>
+<td>見直しの手順 7</td>
+</tr>
+<tr>
+<td>システムの中（設計・不具合・非機能・開発。ホットスポット・失敗の集計を含む）</td>
+<td>課題発見</td>
+<td><code>ndf discover</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>材料の設定は 1 つのまま使う。</strong> 課題発見は <code>.ndf/project.json</code> の <code>materials</code> の <code>failures</code> と <code>code_measures</code> を読み、同じ値を別のキーに写さない（Value 8）</li>
+<li><strong>見直しの調査から <code>method.hotspot:git</code> と <code>method.failures:loop</code> を外すのは、課題発見がその材料を読むようにしてからにする。</strong> それまでは見直しの調査が今のまま調べる</li>
+</ul>
+<h2 id="見え方">見え方</h2>
+<ul>
+<li><strong><code>--status</code> の項目 <code>discover</code> に、流している課題発見（<code>running</code>）と、最後に終わった回（終わった <code>done</code>・止まった <code>stuck</code>）を 1 行で出す。</strong> 1 行は調べた観点と場所・起票した番号・落とした数と理由ごとの内訳・非公開で残した数・確かめで成り立った割合（確かめた候補があるとき）・秒・費用・止まった所である</li>
+<li><strong>起票した Issue が効いたかは、<code>ndf run --report</code> の <code>discovered</code> で観点ごとに数える（<a href="run-report.html">数え方</a>）。</strong> 回の結果 JSON の <code>discovered_counts</code> にも同じ数を添え、<code>ndf supervisor</code> は終わった回の 1 行と、観点ごとの直った・「やらない」・開いている数と割合の 1 行を、人への知らせ（Slack。種類は完了）で 1 回知らせる。止まった回は止まりとして事象に残し、この知らせは送らない。数を読めない回は理由を <code>errors</code> に残し、回の 1 行だけを知らせる</li>
+<li><strong>終わった回は計画の事象 <code>discovered</code>（止まった回は止まり）にし、<code>--wait</code> がすぐに戻って同じ 1 行を出す。</strong></li>
+<li><strong>最後の回の失敗は、続けて 3 回失敗するまで止まり（<code>stuck</code>）でなく流し直す（<code>retrying</code>）として出す。</strong> 棚卸しと同じ決まりである（<a href="queue.html#%E6%A3%9A%E5%8D%B8%E3%81%97%E3%82%92%E6%B5%81%E3%81%99">棚卸しを流す</a>）。reason は、次の空きで流し直すこと・続けて失敗した回数・失敗の 1 文である。失敗の後に <code>ndf discover</code>（人の呼び出しを含む）が結果を出して終われば、計画の周がその回で失敗の記録を替える。人が流し直して直ったのに、古い失敗が出続けないためである</li>
+<li><strong>確かめで成り立った割合は、確かめる AI に渡した候補（スクリプトの確かめを通ったもの）を分母に、落とさなかった候補を分子にする。</strong> 起票の数の上限で後から落とした候補も成り立ったに数える。調べる AI の見当違いの多さを、上限に左右されずに回ごとに比べるためである。結果 JSON では <code>checked</code>（分母）と <code>held</code>（分子）に残す</li>
+</ul>
+<h2 id="テストで確かめること">テストで確かめること</h2>
+<table>
+<thead>
+<tr>
+<th>テスト</th>
+<th>確かめること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tests/domains/run_queue/test_queue_discover_run.py</code></td>
+<td>4 つの観点で調べ、そろわない候補が理由とともに <code>dropped</code> に載る。差分の無い観点は AI を呼ばない。キーが同じ開いた Issue の候補と、再検討の理由の無い「やらない」の候補を起票しない。完了で閉じた Issue は照らさない。起票の数・秒・費用の上限で止まる。公開リポジトリ（読めないときも）でセキュリティの弱点を Issue にしない。確かめた候補の数と成り立った数を結果と 1 行に出し、確かめた候補が無ければ割合を出さない。起票の無かった回を数え、計画からの呼び出しは観点を順に回す。場所は詳細設計書 1 本の受け持ち（<code>covers:</code>）で、<code>covers:</code> の無いリポジトリでは根の直下のディレクトリになる。初回でも「設計」のほかの観点は文書の最も多い場所でなくコードのある場所を選ぶ。Issue の目印を読めない回は AI を呼ばずに止まり、起票の無かった回として数えて観点の順を進めない。「開発」と「非機能」の観点にだけ材料を渡し、CI のジョブごとの所要と失敗・止まった Issue・前の週より悪くなった数値（渡した週は 2 度渡さない）・秘密を伏せた計測の出力を並べ、計測は設定にあるコマンドだけを打つ。着手の条件は初期開発では付けず、ほかのフェーズでは説明責任のオーナーの条件も付ける。公開リポジトリの弱点は起票と同じ本文でアドバイザリーの下書きにする。起票した Issue を観点ごとに完了・「やらない」・開いているで数え、回の結果に添えて知らせの 1 行にする。起票した改善に測り直しの行が付き、不具合の直しには付かず、測り直す数値の無い改善は起票しない。設定に無い環境の改善には <code>check:</code> の行でなくマージの前に測る条件が付く</td>
+</tr>
+<tr>
+<td><code>tests/domains/run/test_run_report.py</code></td>
+<td><code>--report</code> が課題発見の起票した Issue の観点ごとの数を <code>discovered</code> に出し、Issue の管理先を読めなければ知らせてほかの集計は出す</td>
+</tr>
+<tr>
+<td><code>tests/domains/run_queue/test_queue_discover.py</code></td>
+<td>しきい値を下回るか時間がたてば空いたスロットで呼び、最短の間隔の中では呼ばない。起票の無かった回の後は間隔が延びる。待機の Issue を先に流し、流している間は 1 本に数える。起票があると棚卸しが流れ、起票した Issue に順位が付いて判断へ渡る。終わった回は 1 行と観点ごとの数の 1 行を人へ知らせ、止まった回は知らせない</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="playwright-kit.html">前: E2E テストの計画・実装・証跡（playwright-kit）</a><a href="queue-verify.html">次: マージ後に残る確かめを環境ごとにまとめて流す（ndf verify）</a></div></main>
+</div>
+</body>
+</html>

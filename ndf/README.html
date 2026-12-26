@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDF の文書 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf</span>NDF の文書</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/README/">docs/ndf/fragments/README/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul><li class="h2"><a href="#機能の一覧">機能の一覧</a></li></ul></nav>
+<main>
+<h1 id="ndf-の文書">NDF の文書</h1>
+<p>NDF が何をし、どう作られているかを読むための一式である。機能の分け方を、すべての文書の共通の軸にする。</p>
+<table>
+<thead>
+<tr>
+<th>知りたいこと</th>
+<th>文書</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>なぜ作り、何ができるか</td>
+<td><a href="requirements.html">要求定義書</a></td>
+</tr>
+<tr>
+<td>手続きの目的と、変更ごとに通す手続き</td>
+<td><a href="methodology.html">開発方法論</a></td>
+</tr>
+<tr>
+<td>全体の組み立てと、その理由</td>
+<td><a href="design.html">設計書</a></td>
+</tr>
+<tr>
+<td>機能ごとの作りと、その理由</td>
+<td><a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/detail">詳細設計書</a></td>
+</tr>
+<tr>
+<td>コマンドの使い方の例</td>
+<td><a href="mock/ndf-run.html">コマンドの見本</a></td>
+</tr>
+<tr>
+<td>これから作るもの</td>
+<td><a href="plan.html">実装計画</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="機能の一覧">機能の一覧</h2>
+<p>機能ごとの詳細設計書が、先頭の <code>covers:</code> で受け持つコードのパス（根からの glob）を持つ。テスト（<code>tests/</code>）・説明（<code>README.md</code>・<code>docs/</code>）・<code>uv.lock</code> を除くすべてのファイルが、ちょうど 1 つの機能に当たる。長くて分けた続きの文書（<code>detail/run-status.md</code>・<code>detail/run-report.md</code>・<code>detail/run-refactoring.md</code>・<code>detail/run-skills.md</code>・<code>detail/queue-verify.md</code>・<code>detail/queue-discover.md</code>・<code>detail/roles.md</code>・<code>detail/secretary.md</code>・<code>detail/feature-toggles.md</code>）は <code>covers:</code> を持たず、元の文書が受け持つ。<code>ndf run</code> を使った例は<a href="mock/ndf-run.html">コマンドの見本</a>にある。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>機能</th>
+<th>詳細設計書</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Issue からマージ・リリースまでの自動開発</td>
+<td><a href="detail/run.html">detail/run.md</a>（進み具合の読み方は <a href="detail/run-status.html">detail/run-status.md</a>、時間と費用の集計は <a href="detail/run-report.html">detail/run-report.md</a>、負債の測定とリファクタリングは <a href="detail/run-refactoring.html">detail/run-refactoring.md</a>、AI に読ませる Skill の基準は <a href="detail/run-skills.html">detail/run-skills.md</a>）・人の承認 <a href="detail/approval.html">detail/approval.md</a>・並行開発の計画を回し続ける <a href="detail/queue.html">detail/queue.md</a>（マージ後に残る確かめを流す設計は <a href="detail/queue-verify.html">detail/queue-verify.md</a>。作る前の承認待ち。MVV に照らして問題を調べて起票する課題発見は <a href="detail/queue-discover.html">detail/queue-discover.md</a>）</td>
+</tr>
+<tr>
+<td>2</td>
+<td>リリース</td>
+<td><a href="detail/release.html">detail/release.md</a></td>
+</tr>
+<tr>
+<td>3</td>
+<td>テスト・CI・マージ</td>
+<td><a href="detail/ci.html">detail/ci.md</a></td>
+</tr>
+<tr>
+<td>4</td>
+<td>作業場所の用意と片付け</td>
+<td><a href="detail/worktree.html">detail/worktree.md</a></td>
+</tr>
+<tr>
+<td>5</td>
+<td>AI の起動</td>
+<td><a href="detail/ai-launch.html">detail/ai-launch.md</a>（文脈の要る呼び出しを続ける会話とセクレタリーに任せる設計は <a href="detail/secretary.html">detail/secretary.md</a>。作る前の承認待ち）</td>
+</tr>
+<tr>
+<td>6</td>
+<td>外部サービスとの接続</td>
+<td><a href="detail/external-services.html">detail/external-services.md</a></td>
+</tr>
+<tr>
+<td>7</td>
+<td>操作の見張り</td>
+<td><a href="detail/hooks.html">detail/hooks.md</a></td>
+</tr>
+<tr>
+<td>8</td>
+<td>導入と起動</td>
+<td><a href="detail/install.html">detail/install.md</a></td>
+</tr>
+<tr>
+<td>9</td>
+<td>設定と規約</td>
+<td><a href="detail/settings.html">detail/settings.md</a>（ユーザー・所有PC・コンテナごとに設定を分ける<a href="detail/settings.html#%E8%A8%AD%E5%AE%9A%E3%81%AE%E3%82%B9%E3%82%B3%E3%83%BC%E3%83%97">設定のスコープ</a>を含む。新しい機能を設定のフラグで On/Off する設計は <a href="detail/feature-toggles.html">detail/feature-toggles.md</a>。設計を承認済み・設定の区分・値の読み方・<code>ndf run</code> の工程の On/Off・開発指針の決まり・外す時機を過ぎたフラグの測定・常設の On/Off の設定の見直しまで作った）</td>
+</tr>
+<tr>
+<td>10</td>
+<td>開発の手順と知識</td>
+<td><a href="detail/skills-development.html">detail/skills-development.md</a></td>
+</tr>
+<tr>
+<td>11</td>
+<td>文書の作成</td>
+<td><a href="detail/documents.html">detail/documents.md</a></td>
+</tr>
+<tr>
+<td>12</td>
+<td>Issue の棚卸しと作業の記録</td>
+<td><a href="detail/backlog.html">detail/backlog.md</a></td>
+</tr>
+<tr>
+<td>14</td>
+<td>複数の AI によるレビューとリファクタリング</td>
+<td><a href="detail/cross.html">detail/cross.md</a></td>
+</tr>
+<tr>
+<td>15</td>
+<td>E2E テストの計画・実装・証跡（別のプラグイン playwright-kit）</td>
+<td><a href="detail/playwright-kit.html">detail/playwright-kit.md</a>（Playwright の MCP サーバーが使うブラウザを用意する別のプラグイン mcp-playwright は <a href="detail/mcp-playwright.html">detail/mcp-playwright.md</a>）</td>
+</tr>
+<tr>
+<td>16</td>
+<td>判断の材料を持つ質問</td>
+<td><a href="detail/ask.html">detail/ask.md</a>（3 つの役・判断のはしご・人との窓口のアダプターの設計は <a href="detail/roles.html">detail/roles.md</a>。人へ出す文を利用者の学年に合わせるビギナーモードの設計と、作るものの宛て先・量・費用を調べる守りの検査は <a href="detail/beginner-mode.html">detail/beginner-mode.md</a>。漢字の表・段階の設定・文の検査と守りの検査まで作った）</td>
+</tr>
+<tr>
+<td>17</td>
+<td>会話の入り口と中継</td>
+<td><a href="detail/relay.html">detail/relay.md</a></td>
+</tr>
+<tr>
+<td>18</td>
+<td>Redash の MCP サーバーの登録（別のプラグイン mcp-redash）</td>
+<td><a href="detail/mcp-redash.html">detail/mcp-redash.md</a></td>
+</tr>
+<tr>
+<td>19</td>
+<td>nd-factory のセッションの外からの監視と、フロントの操作の代行</td>
+<td><a href="detail/satellite.html">detail/satellite.md</a></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="../glossary/repo-dev-checks.html">前: 用語集: このリポジトリの開発の検査（repo-dev-checks）</a><a href="design.html">次: NDF 設計書</a></div></main>
+</div>
+</body>
+</html>

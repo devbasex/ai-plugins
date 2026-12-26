@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>作り始める前の承認に答える - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>作り始める前の承認に答える</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/requirement-approval.md">docs/ndf/manual/requirement-approval.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#質問が出たことを知るには">質問が出たことを知るには</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#プロジェクトのフォルダーに移動する">プロジェクトのフォルダーに移動する</a></li><li class="h2"><a href="#設計の資料や画面の見本を先に作って見せるかを自分で決める">設計の資料や画面の見本を、先に作って見せるかを自分で決める</a></li><li class="h3"><a href="#仕事を頼む前に書いておく">仕事を頼む前に書いておく</a></li><li class="h3"><a href="#issue-のページで書き換える">Issue のページで書き換える</a></li><li class="h3"><a href="#質問が出ているときに書き換えた後">質問が出ているときに書き換えた後</a></li><li class="h2"><a href="#質問を読む">質問を読む</a></li><li class="h3"><a href="#質問の番号を調べる">質問の番号を調べる</a></li><li class="h3"><a href="#質問の全文を読む">質問の全文を読む</a></li><li class="h3"><a href="#画面の見本を見る">画面の見本を見る</a></li><li class="h2"><a href="#質問に答える">質問に答える</a></li><li class="h3"><a href="#会話の画面で答えるとき">会話の画面で答えるとき</a></li><li class="h3"><a href="#会話の画面に質問が見えないとき">会話の画面に質問が見えないとき</a></li><li class="h2"><a href="#設計の承認に答える">設計の承認に答える</a></li><li class="h3"><a href="#答える必要があるかを確かめる">答える必要があるかを確かめる</a></li><li class="h3"><a href="#資料と見本を見る">資料と見本を見る</a></li><li class="h3"><a href="#答えを送る">答えを送る</a></li><li class="h3"><a href="#以前の設計の質問が残っているとき">以前の設計の質問が残っているとき</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="作り始める前の承認に答える">作り始める前の承認に答える</h1>
+<p>NDF に頼んだ新しい機能や使い勝手の変更について、「この内容で作ってよいか」という質問に答えるためのマニュアルです。質問には、作る内容を文で確かめる「要求の承認」と、先に作った設計の資料や画面の見本を見て決める「設計の承認」の 2 種類があります。読み終えると、質問の内容を確かめて、承認する・直してもらう・やめる、のどれかを自分で選べるようになります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。AI に作業を渡し、人に決めてほしいことがあれば質問として見せ、あなたの答えを AI に伝えます</td>
+</tr>
+<tr>
+<td>AI</td>
+<td>NDF から作業を渡されて、実際に手を動かす側です。頼まれた内容を整理して質問の中身を書き、承認の後に作ります</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td>ソフトウェアを作る仕事の依頼や資料を置いておく Web サイトです。ブラウザーで開きます</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>GitHub の中の、依頼や課題を 1 件ずつ書いたページです。「#123」のような番号が付きます</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に仕事を頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>設計の資料</td>
+<td>どんな作りにするかを、作る前に書いた文書です</td>
+</tr>
+<tr>
+<td>プロジェクト</td>
+<td>1 つのソフトウェアを作るためのファイルをまとめたフォルダーです</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないとき、いないとき、自分で準備したときにすることは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」にあります</td>
+</tr>
+<tr>
+<td>プロジェクトの段階</td>
+<td>作っているソフトウェアが、どのくらい使われているかの区分です。使うのが作っている人だけなら「初期開発」、ほかにも使う人が出てきたら「立ち上げ」、多くの人が仕事で使っていれば「運用中」です</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>作ってほしいことを NDF に頼みます。頼んだ内容は、GitHub の Issue に記録されます。設計の資料や画面の見本を先に見るかどうかを自分で決めたいときだけは、先に Issue を作り、そのページに書いてから、仕事を頼みます。順番は、下の「設計の資料や画面の見本を、先に作って見せるかを自分で決める」にあります。</li>
+<li>AI が内容を整理します。NDF がそれを「要求を承認するか」という質問にして、1 つの Issue につき 1 件出します。</li>
+<li>あなたが質問を読み、「承認する」「変更要求」「作らない」のどれかで答えます。</li>
+<li>「承認する」と答えると、AI が作り始めます。答えるまでは作り始めません。</li>
+</ol>
+<p>要求の承認では、設計の資料を別に読む必要はありません。判断に必要なことは質問に書かれています。</p>
+<p>「設計を先に見て決める設定」を使っているときは、2 の動きが仕事によって変わります。この設定は、はじめは使わない形になっています。使い始め方は、<a href="settings.html">NDF の設定を変える</a> の「設計を先に見て決める・やめる」にあります。</p>
+<table>
+<thead>
+<tr>
+<th>AI の見立て</th>
+<th>出る質問</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>先に設計の資料か画面の見本を見てもらうほうがよい</td>
+<td>AI が資料か見本だけを先に作り、「設計を承認するか」という質問を 1 件出します。「要求を承認するか」は出ません。答え方は、下の「設計の承認に答える」にあります</td>
+</tr>
+<tr>
+<td>すぐに作ってよい</td>
+<td>プロジェクトの段階が「初期開発」なら、ふつうは質問を出さずに作り始めます。「立ち上げ」「運用中」と、段階を決めていないときは、上の流れのとおり「要求を承認するか」を出します</td>
+</tr>
+</tbody>
+</table>
+<p>この設定を使っていなければ、段階がどれでも、上の流れのとおり「要求を承認するか」が出ます。</p>
+<p>自分のプロジェクトの段階と、この設定を使っているかは、AI との会話で次のように聞けば分かります。</p>
+<pre><code class="language-text">このプロジェクトの段階は、初期開発、立ち上げ、運用中のどれ？
+「設計を先に見て決める設定」（features.design_first）は使っている？
+</code></pre>
+<p><code>features.design_first</code> は、この設定に付いている NDF の中での名前です。AI が別の設定と取り違えないように付けています。意味を覚える必要はないので、そのまま送ってください。</p>
+<p>段階の詳しい説明と変え方は、<a href="settings.html">NDF の設定を変える</a> の「段階を変える」にあります。</p>
+<p>不具合の修正や、AI が自分で見つけた改善では、ふつうこの質問は出ません。</p>
+<h2 id="質問が出たことを知るには">質問が出たことを知るには</h2>
+<p>この質問が出ても、メールやチャットの知らせは届きません。<strong>自分で見に行きます。</strong> 次のときに、下の「質問を読む」の手順で確かめてください。</p>
+<ul>
+<li>作ってほしいことを頼んだ後。AI が内容を整理する時間がかかるので、すぐには出ないことがあります。まだ出ていなければ、時間を置いてもう一度確かめます</li>
+<li>頼んだものがまだ作り始められていないとき。仕事の始めと終わりなど、時間を決めて確かめると見落としません</li>
+<li>「変更要求」と答えた後。直した内容の新しい質問が出ます</li>
+</ul>
+<p>AI との会話の画面（Claude Code など）に同じ質問が出ることもあります。その場合も、同じ手順で内容を読めます。</p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF を使っているパソコン</li>
+<li>コマンド（文字で打つ命令）を入力する画面。Mac なら「ターミナル」、Windows なら「Ubuntu」か「WSL」という名前の画面です。AI との会話の画面とは別に開きます。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。どちらの名前も見つからないパソコンでは、NDF を設定した人に、どの画面を使うかを聞きます</li>
+<li>GitHub を開けるブラウザー</li>
+</ul>
+<h3 id="プロジェクトのフォルダーに移動する">プロジェクトのフォルダーに移動する</h3>
+<p>このマニュアルのコマンドは、プロジェクトのフォルダーに移動してから打ちます。画面を開き直したら、もう一度移動します。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、「このプロジェクトのフォルダーの場所を、<code>/</code> から始まる形で教えて」と聞きます。</p>
+<ul>
+<li><code>/Users/yamada/my-project</code> のように、<code>/</code> で区切った文字が返ってきます。これがフォルダーの場所です。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面を開きます。</p>
+<ul>
+<li>文字を打てる画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>次の見本のように打ち、Enter キーを押します。<code>cd</code> は、フォルダーへ移動する命令です。</p>
+<pre><code class="language-bash">cd &quot;/Users/yamada/my-project&quot;
+</code></pre>
+<p>置き換えるのは、<code>&quot;</code> と <code>&quot;</code> の間の <code>/Users/yamada/my-project</code> だけです。ここを、手順 1 で返ってきた場所にします。<code>cd</code> と、その後の半角の空白と、前後の <code>&quot;</code> は、そのまま打ちます。</p>
+<ul>
+<li>エラーの文が出なければ、移動できています。</li>
+</ul>
+</li>
+</ol>
+<h2 id="設計の資料や画面の見本を先に作って見せるかを自分で決める">設計の資料や画面の見本を、先に作って見せるかを自分で決める</h2>
+<p>AI は、作り始める前に、設計の資料や画面の見本を先に作ってあなたに見せるかどうかを決め、Issue のページの「先に作るか」という見出しの下に 1 行で書きます。<strong>「先に作る」は、設計の資料や画面の見本を先に作って見せるという意味です。</strong> AI の決めたとおりでよければ、何もしなくて構いません。変えたいときだけ、この章の手順を行います。</p>
+<table>
+<thead>
+<tr>
+<th>こんなとき</th>
+<th>書く行</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>出来上がりの画面や作り方を、先に見て決めたい</td>
+<td><code>- 先に作る</code></td>
+</tr>
+<tr>
+<td>見本を待たずに、早く作ってほしい</td>
+<td><code>- 先に作らない</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>書き換えられるのは、AI が作り始める前までです。</strong> 今どこまで進んでいるかで、始める所が変わります。</p>
+<table>
+<thead>
+<tr>
+<th>今の様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まだ仕事を頼んでいない</td>
+<td>下の「仕事を頼む前に書いておく」を行います。AI がすぐに作り始めることもあるので、これが一番確実です</td>
+</tr>
+<tr>
+<td>仕事を頼んだ後で、「要求を承認するか」か「設計を承認するか」が出ている</td>
+<td>質問に答える前に、下の「Issue のページで書き換える」を行います。その後で、「質問が出ているときに書き換えた後」を読みます</td>
+</tr>
+<tr>
+<td>もう作り始めている</td>
+<td>書き換えても変わりません。AI との会話で、変えたいことを伝えます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="仕事を頼む前に書いておく">仕事を頼む前に書いておく</h3>
+<p>「先に作るか」は、GitHub の Issue のページに書きます。そのため、先に Issue だけを作り、書いてから、その Issue の仕事を頼みます。</p>
+<ol>
+<li>
+<p>AI との会話で、作ってほしいことを書いて、Issue だけを作ってもらいます。もう Issue があれば、手順 2 に進みます。</p>
+<pre><code class="language-text">次の内容で Issue を作って。まだ仕事は始めないで。
+作ってほしいこと: 一覧に、語を入れて絞り込む欄を足す
+</code></pre>
+<ul>
+<li>AI が、作った Issue の番号とページの場所を返します。ここでは <code>#123</code> とします。</li>
+</ul>
+</li>
+<li>
+<p>下の「Issue のページで書き換える」を行い、#123 の本文に「先に作るか」を書きます。</p>
+<ul>
+<li>書いた 1 行が、#123 のページに見えます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「#123 の仕事を進めて」と頼みます。</p>
+<ul>
+<li>AI が仕事を始めたと返事をします。書いたとおりに進みます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="issue-のページで書き換える">Issue のページで書き換える</h3>
+<ol>
+<li>
+<p>コマンドを入力する画面で、プロジェクトのフォルダーに移動してから、次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf settings get features.design_first
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列が「はい」なら、次に進みます。</li>
+<li>「いいえ」なら、「設計を先に見て決める設定」を使っていません。Issue の行を書き換えても何も変わらないので、ここで終わりです。使いたいときは、<a href="settings.html">NDF の設定を変える</a> の「設計を先に見て決める・やめる」を先に行います。</li>
+</ul>
+</li>
+<li>
+<p>ブラウザーで Issue のページを開きます。</p>
+<ul>
+<li>一番上の枠に、依頼の内容（本文）が見えます。</li>
+</ul>
+</li>
+<li>
+<p>本文の枠の右上の「…」を押します。</p>
+<ul>
+<li>選ぶ項目の一覧が開きます。</li>
+</ul>
+</li>
+<li>
+<p>「Edit」を選びます。</p>
+<ul>
+<li>本文を書き換えられるようになります。</li>
+</ul>
+</li>
+<li>
+<p>「先に作るか」という見出しを探し、その下の 1 行を、上の表の「書く行」に丸ごと書き換えます。</p>
+<ul>
+<li>書き換える前は、<code>- 先に作らない: 今ある部品を足すだけ（理由: …）</code> のように、AI の決めたことと理由が書かれています。</li>
+<li>見出しの下の行は、1 つだけにします。2 つあると、AI が読めずに止まります。</li>
+<li>見出しも行も無いときは、AI がまだ決めていません。本文の一番下に空の行を 1 つ入れ、次のように見出しから書き足します。見出しだけがあって行が無いときは、見出しの下に行だけを書きます。</li>
+</ul>
+<pre><code class="language-text">## 先に作るか
+
+- 先に作る
+</code></pre>
+</li>
+<li>
+<p>「Save」を押します。</p>
+<ul>
+<li>書いた 1 行が、Issue のページに見えます。この後は、書いたとおりに進みます。「先に作る」なら、資料か見本が出来たときに「設計を承認するか」という質問が出ます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="質問が出ているときに書き換えた後">質問が出ているときに書き換えた後</h3>
+<p><strong>書き換えで要らなくなった質問には、答えません。</strong> NDF が自動で取り下げるので、<code>ndf ask list</code> の表から消えます。次にすることは、下の表のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>出ていた質問</th>
+<th>書き換えた内容</th>
+<th>その後どうなるか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「要求を承認するか」</td>
+<td>「先に作る」にした</td>
+<td>この質問は消えます。AI が設計の資料か画面の見本を作り、出来たら「設計を承認するか」という新しい質問が出ます</td>
+<td>新しい質問が出るのを待って、そちらに答えます</td>
+</tr>
+<tr>
+<td>「設計を承認するか」</td>
+<td>「先に作らない」にした。段階は「立ち上げ」「運用中」か、決めていない</td>
+<td>この質問は消えます。代わりに「要求を承認するか」という新しい質問が出ます</td>
+<td>新しい質問が出るのを待って、そちらに答えます</td>
+</tr>
+<tr>
+<td>「設計を承認するか」</td>
+<td>「先に作らない」にした。段階は「初期開発」</td>
+<td>この質問は消え、ふつうは質問を出さずに作り始めます</td>
+<td>答える質問はありません</td>
+</tr>
+</tbody>
+</table>
+<p>新しい質問は知らせが届かないので、時間を置いて <code>ndf ask list</code> で確かめます。10 分ほどたっても前の質問が消えないときは、答えずに、AI との会話で「#123 の「先に作るか」を書き換えた。書き換えた内容で進めて」と頼みます。</p>
+<p>文字の直しのような小さな仕事では、「先に作る」と書いても、資料や見本が先に作られないことがあります。</p>
+<h2 id="質問を読む">質問を読む</h2>
+<h3 id="質問の番号を調べる">質問の番号を調べる</h3>
+<ol>
+<li>
+<p>上の「プロジェクトのフォルダーに移動する」を行います。もう移動してあれば、次に進みます。</p>
+<ul>
+<li>エラーの文が出なければ、移動できています。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf ask list
+</code></pre>
+<ul>
+<li>1 行目に「回答を待つ質問 2 件」のように件数が出て、その下に質問の表が出ます。「0 件」なら、今答える質問はありません。</li>
+</ul>
+<p>表示の見本です（右側に続く部分は省いています）。</p>
+<pre><code class="language-text">回答を待つ質問 2 件
+
+version  id                                source            question
+-------  --------------------------------  ----------------  -----------------------------------------------
+1        2cd4dcf9fb3a435eadd829c247be1c91  ndf-ask:decision  #123『一覧に絞り込みを足す』の要求を承認するか
+1        7c4a35518ad24173b2cef8c5a7996c2a  ndf-ask:decision  #130『一覧を印刷できるようにする』の要求を承認…
+</code></pre>
+<ul>
+<li><code>1</code> で始まる所から次の <code>1</code> で始まる所の手前までが、1 件の質問です。見本では 2 件あります。</li>
+<li>実際の表は横に長いので、画面の端で折り返して、1 件が何行にも分かれて見えます。</li>
+<li>長い文は途中で切れて「…」になります。全文は、次の「質問の全文を読む」で読みます。</li>
+</ul>
+</li>
+<li>
+<p>表の中から、答えたい Issue の番号と題名を探します。</p>
+<ul>
+<li>見本で「一覧に絞り込みを足す」に答えるなら、<code>#123</code> のある 1 件が目的の質問です。</li>
+</ul>
+</li>
+<li>
+<p>その質問の、<code>id</code> の列にある英数字を書き留めます。これが<strong>質問の番号</strong>です。</p>
+<ul>
+<li>数字と a〜f の英字が 32 文字並んだものです。見本の <code>#123</code> の質問なら <code>2cd4dcf9fb3a435eadd829c247be1c91</code> です。打ち間違えないよう、コピーして手元のメモに貼り付けると確実です。</li>
+<li>先頭の <code>1</code> と、前後の空白は含めません。</li>
+<li>「#123」は Issue の番号で、質問の番号とは別のものです。答えるときに「#123」や「123」を打っても受け付けられません。</li>
+</ul>
+</li>
+</ol>
+<h3 id="質問の全文を読む">質問の全文を読む</h3>
+<ol>
+<li>
+<p>次のコマンドを打ち、Enter キーを押します。<code>質問の番号</code> は、書き留めた英数字に置き換えます。</p>
+<pre><code class="language-bash">ndf --output-format=json ask show 質問の番号
+</code></pre>
+<ul>
+<li>その番号の質問 1 件だけの全文が出ます。ほかの質問の内容は混ざりません。</li>
+</ul>
+<p>表示の見本です。実際は改行の無いひと続きの文字で出ます。ここでは読みやすいように改行し、読まなくてよい所を「（略）」にしています。<code>←</code> の後の文は説明で、実際の画面には出ません。</p>
+<pre><code class="language-text">（略）
+&quot;id&quot;: &quot;2cd4dcf9fb3a435eadd829c247be1c91&quot;,
+（略）
+&quot;question&quot;: &quot;#123『一覧に絞り込みを足す』の要求を承認するか&quot;,
+&quot;blocked&quot;: &quot;承認するまで #123 は作り始めない&quot;,
+&quot;findings&quot;: [                      ← ここから読む
+  &quot;何のために作るか: 件数が多い一覧から、目的の行をすぐ見つけられるようにする&quot;,
+  &quot;受け入れ条件: 語を入れると、その語を含む行だけが出る&quot;,
+  &quot;変えないこと: 一覧の並び順&quot;,
+  &quot;決めること: 大文字と小文字を分けて探すか、分けずに探すか → 推す案: 分けずに探す（理由: 入力の手間が少ない）&quot;,
+  &quot;画面のモック:\nhttps://example.com/mock.png&quot;
+],
+&quot;evidence&quot;: [                      ← この手前まで読む
+  （略）
+],
+（略）
+&quot;links&quot;: [
+  {&quot;kind&quot;: &quot;issue&quot;, &quot;url&quot;: &quot;https://github.com/example/sample/issues/123&quot;, &quot;title&quot;: &quot;Issue #123&quot;},
+  （略）
+],
+（略）
+</code></pre>
+</li>
+<li>
+<p><code>&quot;question&quot;</code> の右の文を読みます。</p>
+<ul>
+<li>答えたい Issue の番号と題名があり、「要求を承認するか」で終わっていれば、目的の質問です。「設計を承認するか」で終わっていたら、下の「設計の承認に答える」に進みます。Issue が違っていたら、番号を調べる所からやり直します。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;findings&quot;</code> という文字を探し、そこから、後ろに出てくる <code>&quot;evidence&quot;</code> という文字の手前までを読みます。</p>
+<ul>
+<li>実際の画面では、次のように 1 行につながって見えます。読むのは、<code>&quot;findings&quot;</code> と <code>&quot;evidence&quot;</code> の間だけです。</li>
+</ul>
+<pre><code class="language-text">…&quot;findings&quot;: [&quot;何のために作るか: …&quot;, &quot;受け入れ条件: …&quot;, &quot;変えないこと: …&quot;], &quot;evidence&quot;: [{…
+</code></pre>
+<ul>
+<li>つながっていて読みにくいときは、AI との会話で「<code>ndf ask show 質問の番号</code> の内容のうち、<code>findings</code> を 1 つずつ改行して、省かずに見せて」と頼みます。<code>質問の番号</code> は、書き留めた英数字に置き換えます。</li>
+<li>ここが質問の本文です。<code>&quot;</code> で囲まれた 1 つ 1 つが、次の表のどれかの内容です。</li>
+</ul>
+</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>書かれていること</th>
+<th>確かめること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>何のために作るか</td>
+<td>頼んだ目的と合っているか</td>
+</tr>
+<tr>
+<td>受け入れ条件</td>
+<td>この条件がそろえば「できた」と言えるか。足りない条件は無いか</td>
+</tr>
+<tr>
+<td>変えないこと</td>
+<td>変えてほしい所が入っていないか。無ければ表示されません</td>
+</tr>
+<tr>
+<td>決めること</td>
+<td>「推す案」（AI のおすすめ）のとおりでよいか。決めることが無ければ表示されません</td>
+</tr>
+<tr>
+<td>画面のモック</td>
+<td>出来上がりの画面の見本です。思っていたものと合っているか。見方は、次の「画面の見本を見る」にあります</td>
+</tr>
+<tr>
+<td>前の承認から変わったこと</td>
+<td>前に承認した後で変わった内容でよいか。聞き直しのときだけ表示されます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="画面の見本を見る">画面の見本を見る</h3>
+<p>「画面のモック」は、作った後の画面がどう見えるかを、作る前に確かめるための見本です。まだ動きません。<code>画面のモック:</code> の後は、次の 3 つのどれかです。<code>\n</code> は「ここで改行」という印なので、読み飛ばしてください。</p>
+<table>
+<thead>
+<tr>
+<th>後に書かれているもの</th>
+<th>見方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>https://</code> で始まる文字</td>
+<td>画像かページの場所です。<code>https://</code> から、<code>\n</code> か <code>&quot;</code> の手前までをコピーし、ブラウザーの上の、アドレスを入れる欄に貼り付けて Enter キーを押します。画面の見本が開きます</td>
+</tr>
+<tr>
+<td><code>┌──┐</code> や <code>│</code> などの記号</td>
+<td>記号と文字で描いた画面の絵です。ここでは崩れて見えるので、下の手順で Issue のページを開いて見ます</td>
+</tr>
+<tr>
+<td>ふつうの文</td>
+<td>画面が変わらない理由です。見本はありません。読んで、画面が変わらなくてよいかを確かめます</td>
+</tr>
+</tbody>
+</table>
+<p>記号と文字で描いた絵は、次の手順で見ます。</p>
+<ol>
+<li>質問の全文の <code>&quot;links&quot;</code> の後にある、<code>&quot;kind&quot;: &quot;issue&quot;</code> を探します。
+<ul>
+<li>すぐ右に <code>&quot;url&quot;</code> と、<code>https://</code> で始まる Issue のページの場所が見えます。</li>
+</ul>
+</li>
+<li><code>https://</code> から、次の <code>&quot;</code> の手前までをコピーします。
+<ul>
+<li>前後の <code>&quot;</code> は含めません。</li>
+</ul>
+</li>
+<li>ブラウザーの上の、アドレスを入れる欄に貼り付けて、Enter キーを押します。
+<ul>
+<li>Issue のページが開きます。</li>
+</ul>
+</li>
+<li>ページの中の「ndf run がまとめた要求の承認の材料」という見出しまで進みます。
+<ul>
+<li>その下の「画面のモック」に、形の整った絵が見えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="質問に答える">質問に答える</h2>
+<p>答えは次の 3 つから 1 つを選びます。</p>
+<table>
+<thead>
+<tr>
+<th>選ぶもの</th>
+<th>選ぶとき</th>
+<th>答えた後</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認する</td>
+<td>書かれている内容と「推す案」のとおりでよい</td>
+<td>AI が作り始めます</td>
+</tr>
+<tr>
+<td>変更要求</td>
+<td>直してほしい所がある。「推す案」と違う案にしたい</td>
+<td>AI が内容を直し、もう一度質問を出します</td>
+</tr>
+<tr>
+<td>作らない</td>
+<td>作るのをやめる</td>
+<td>依頼のページ（Issue）が終了の扱いになり（クローズ）、作られません。ページは消えずに残ります</td>
+</tr>
+</tbody>
+</table>
+<p>どの環境でも、<strong>まず下のコマンドで答えます。</strong> 「本人がこの選択肢で回答した証拠が無い」という文が出たときだけ、AI との会話の画面で答えます。どちらになるかを、先に調べる必要はありません。</p>
+<ol>
+<li>
+<p>選んだものに合わせて、次のどれか 1 つを打ち、Enter キーを押します。<code>質問の番号</code> は、書き留めた 32 文字の英数字に置き換えます。「#123」のような Issue の番号ではありません。</p>
+<p>承認するとき:</p>
+<pre><code class="language-bash">ndf ask answer 質問の番号 --option 承認する
+</code></pre>
+<p>直してほしいとき（<code>&quot; &quot;</code> の中に、直してほしい所を書きます）:</p>
+<pre><code class="language-bash">ndf ask answer 質問の番号 --option 変更要求 --note &quot;大文字と小文字は分けて探せるようにする&quot;
+</code></pre>
+<p>作るのをやめるとき:</p>
+<pre><code class="language-bash">ndf ask answer 質問の番号 --option 作らない
+</code></pre>
+<ul>
+<li>1 行目に「質問 … に回答した」と表示されれば、答えは届いています。</li>
+<li>「本人がこの選択肢で回答した証拠が無い」と表示されたら、答えはまだ届いていません。下の「会話の画面で答えるとき」に進みます。</li>
+</ul>
+</li>
+<li>
+<p>もう一度 <code>ndf ask list</code> を打ちます。</p>
+<ul>
+<li>答えた質問が消えていれば完了です。続きの作業は AI が自動で進めます。</li>
+</ul>
+</li>
+</ol>
+<p>「変更要求」と答えたときは、しばらくすると、直した内容で新しい質問が出ます。知らせは届かないので、時間を置いて <code>ndf ask list</code> で確かめます。質問の番号は新しくなるので、書き留め直して、同じ手順で答えてください。</p>
+<h3 id="会話の画面で答えるとき">会話の画面で答えるとき</h3>
+<p>コマンドを打って「本人がこの選択肢で回答した証拠が無い」と出たときだけ、次の手順で答えます。</p>
+<ol>
+<li>AI との会話の画面を開きます。Claude Code など、ふだん AI に文を送って仕事を頼んでいる画面のことです。コマンドを打った画面や、GitHub のページではありません。
+<ul>
+<li>コマンドで答えようとしたものと同じ質問が見えます。要求の承認なら「要求を承認するか」、設計の承認なら「設計を承認するか」で終わる文です。Issue の番号と題名も同じなら、目的の質問です。</li>
+<li>見えないときは、下の「会話の画面に質問が見えないとき」を行います。</li>
+</ul>
+</li>
+<li>「承認する」「変更要求」「作らない」のどれかを選びます。「変更要求」を選ぶときは、先に、下の「会話の画面で「変更要求」を選ぶとき」を読みます。
+<ul>
+<li>選んだ答えが送られます。</li>
+</ul>
+</li>
+<li>コマンドを入力する画面で、もう一度 <code>ndf ask list</code> を打ちます。
+<ul>
+<li>答えた質問が消えていれば完了です。</li>
+</ul>
+</li>
+</ol>
+<h4 id="会話の画面で変更要求を選ぶとき">会話の画面で「変更要求」を選ぶとき</h4>
+<p>「変更要求」を選んだだけでは、どこを直すかが AI に伝わりません。直してほしい所も、必ず送ります。</p>
+<ol>
+<li>
+<p>「変更要求」に合わせたときに、質問の画面の中に、文を書く欄があるかを見ます。</p>
+<ul>
+<li>欄があれば、<strong>答えを送る前に</strong>、その欄に直してほしい所を書き、「変更要求」と一緒に送ります。手順 3 に進みます。</li>
+<li>欄が無ければ、「変更要求」を選んで送ります。質問の画面が閉じ、ふだん AI に文を送る欄が使えるようになります。手順 2 に進みます。</li>
+</ul>
+</li>
+<li>
+<p><strong>「変更要求」を送ったら、すぐに</strong>、ふだん AI に文を送る欄に、次のように打って送ります。<code>#123</code> と、直してほしい所は、自分のものに置き換えます。</p>
+<pre><code class="language-text">#123 の質問に「変更要求」と答えた。次の所を直してほしい。
+直してほしい所: 大文字と小文字は分けて探せるようにする
+答えと一緒に NDF に伝えて。もう答えを送った後なら、#123 の本文の「直す所」に書いて
+</code></pre>
+<ul>
+<li>AI が、直してほしい所を伝えたか、Issue に書いたと返事をします。</li>
+</ul>
+</li>
+<li>
+<p>しばらくして新しい質問が出たら、直してほしい所が入っているかを読みます。</p>
+<ul>
+<li>入っていれば、「承認する」を選べます。入っていなければ、もう一度「変更要求」で伝えます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="会話の画面に質問が見えないとき">会話の画面に質問が見えないとき</h3>
+<ol>
+<li>会話の画面を上にたどり、前のほうに質問が出ていないかを見ます。会話をいくつも開いているときは、その Issue の仕事を頼んだ会話を見ます。
+<ul>
+<li>見つかれば、「会話の画面で答えるとき」の 2 に戻ります。</li>
+</ul>
+</li>
+<li>見つからなければ、AI との会話で「#123 の、私の承認を待っている質問を、選んで答えられる形で出して」と頼みます。<code>#123</code> は、Issue の番号に置き換えます。
+<ul>
+<li>質問が出たら、「会話の画面で答えるとき」の 2 に戻ります。</li>
+</ul>
+</li>
+<li>それでも出なければ、NDF を設定した人に、「<code>ndf ask answer</code> では『本人がこの選択肢で回答した証拠が無い』と出る。会話の画面にも質問が出ない」と、質問の番号を添えて相談します。
+<ul>
+<li>答えが届くまで、AI は作り始めません。待っている間に、勝手に作られることはありません。</li>
+</ul>
+</li>
+</ol>
+<h2 id="設計の承認に答える">設計の承認に答える</h2>
+<p>「設計を承認するか」という質問は、設計の資料か画面の見本を見て、このとおりに作ってよいかを決めるものです。まだ何も作られていません。</p>
+<h3 id="答える必要があるかを確かめる">答える必要があるかを確かめる</h3>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf settings get features.design_first
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列に「はい」か「いいえ」が出ます。</li>
+</ul>
+</li>
+<li>
+<p>出た文字で、次にすることを決めます。</p>
+<ul>
+<li>「はい」なら、設計を先に見て決める設定です。次の「資料と見本を見る」に進みます。</li>
+<li>「いいえ」なら、下の「以前の設計の質問が残っているとき」に進みます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="資料と見本を見る">資料と見本を見る</h3>
+<ol>
+<li>
+<p>「質問の全文を読む」のコマンドを、この質問の番号で打ちます。</p>
+<ul>
+<li>質問の全文が出ます。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;findings&quot;: [</code> の後を読みます。</p>
+<ul>
+<li>設計の要点に続いて、「何のために作るか」「受け入れ条件」「変えないこと」「決めること」が見えます。確かめることは、「質問の全文を読む」の表と同じです。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;links&quot;</code> の後にある、<code>&quot;kind&quot;: &quot;doc&quot;</code> を探します。</p>
+<ul>
+<li>設計の資料と画面の見本が、1 つずつ並んでいます。次の見本では、1 つ目が設計の資料、2 つ目が画面の見本の画像です。</li>
+</ul>
+<pre><code class="language-text">{&quot;kind&quot;: &quot;doc&quot;, &quot;url&quot;: &quot;https://github.com/example/sample/blob/0a1b2c3/issues/123/design.md&quot;, &quot;title&quot;: &quot;issues/123/design.md&quot;},
+{&quot;kind&quot;: &quot;doc&quot;, &quot;url&quot;: &quot;https://github.com/example/sample/blob/0a1b2c3/issues/123/mock/list.png&quot;, &quot;title&quot;: &quot;issues/123/mock/list.png&quot;}
+</code></pre>
+</li>
+<li>
+<p>見たいものの <code>https://</code> から、次の <code>&quot;</code> の手前までをコピーします。</p>
+<ul>
+<li>前後の <code>&quot;</code> は含めません。画面の見本は、<code>.png</code> で終わるものを選びます。<code>.html</code> で終わるものは、開いても画面の形では見えません。</li>
+</ul>
+</li>
+<li>
+<p>ブラウザーの上の、アドレスを入れる欄に貼り付けて、Enter キーを押します。</p>
+<ul>
+<li>資料の文か、画面の見本が見えます。</li>
+</ul>
+</li>
+<li>
+<p>ほかの資料や見本も、4 と 5 を繰り返して見ます。</p>
+</li>
+</ol>
+<h3 id="答えを送る">答えを送る</h3>
+<p>「質問に答える」と同じ手順で、「承認する」「変更要求」「作らない」のどれかを選びます。資料や見本を見ずに早く作ってほしくなったときは、答える前に、上の「設計の資料や画面の見本を、先に作って見せるかを自分で決める」で「先に作らない」に変えられます。</p>
+<table>
+<thead>
+<tr>
+<th>選ぶもの</th>
+<th>答えた後</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認する</td>
+<td>AI が、この設計と「推す案」のとおりに作り始めます。「要求を承認するか」は出ません</td>
+</tr>
+<tr>
+<td>変更要求</td>
+<td>AI が設計を直し、「設計を承認するか」をもう一度出します。直すまで作り始めません</td>
+</tr>
+<tr>
+<td>作らない</td>
+<td>Issue がクローズされ、作られません</td>
+</tr>
+</tbody>
+</table>
+<h3 id="以前の設計の質問が残っているとき">以前の設計の質問が残っているとき</h3>
+<p>設計を先に見て決める設定を使っていないのに「設計を承認するか」が出ているときは、以前の質問が残っています。<strong>この古い質問には、答えなくて構いません。</strong> NDF が自動で取り下げ、代わりに「要求を承認するか」という新しい質問を 1 件出します。新しい質問にだけ答えてください。</p>
+<p>置き換えの途中では、古い質問が表から消えて、新しい質問がまだ出ていないことがあります。時間を置いて、もう一度 <code>ndf ask list</code> を打ってください。</p>
+<p>以前の設計の資料は、そのまま残っています。読まなくても答えられますが、見たいときは次の手順で開きます。</p>
+<ol>
+<li>
+<p>新しい質問の番号で、「質問の全文を読む」のコマンドを打ちます。</p>
+<ul>
+<li>終わりのほうに <code>&quot;links&quot;</code> があります。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;links&quot;</code> の後にある「材料の設計の PR」という文字を探します。「PR」は、変更の内容をまとめた GitHub のページのことです。</p>
+<ul>
+<li>すぐ左に、次の見本のように <code>https://</code> で始まる資料の場所が見えます。この文字が無ければ、以前の設計の資料はありません。</li>
+</ul>
+<pre><code class="language-text">{&quot;kind&quot;: &quot;pr&quot;, &quot;url&quot;: &quot;https://github.com/example/sample/pull/120&quot;, &quot;title&quot;: &quot;材料の設計の PR&quot;}
+</code></pre>
+</li>
+<li>
+<p><code>https://</code> から、次の <code>&quot;</code> の手前までをコピーします。</p>
+<ul>
+<li>見本なら <code>https://github.com/example/sample/pull/120</code> です。前後の <code>&quot;</code> は含めません。</li>
+</ul>
+</li>
+<li>
+<p>ブラウザーの上の、アドレスを入れる欄に貼り付けて、Enter キーを押します。</p>
+<ul>
+<li>以前の設計の説明が書かれたページが開きます。</li>
+</ul>
+</li>
+<li>
+<p>ページの上のほうにある「Files changed」を押します。</p>
+<ul>
+<li>設計の資料の本文が見えます。</li>
+</ul>
+</li>
+</ol>
+<p>すでに承認した設計は、もう一度聞かれることはありません。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>起きたこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「回答を待つ質問 0 件」と出る</td>
+<td>AI がまだ内容を整理しているか、もう答え終わっています。頼んだばかりなら、時間を置いてからもう一度 <code>ndf ask list</code> を打ちます</td>
+</tr>
+<tr>
+<td>「質問が無い」と出る</td>
+<td>質問の番号が違います。<code>ndf ask list</code> を打ち、<code>id</code> の列の 32 文字をコピーし直します</td>
+</tr>
+<tr>
+<td>「選択肢に無い名前」と出る</td>
+<td>「承認する」「変更要求」「作らない」のどれかを、そのままの文字で打ち直します</td>
+</tr>
+<tr>
+<td>「回答済みなので受けない」と出る</td>
+<td>先に別の答えが届いています。変えたいときは、AI との会話で「この Issue の内容を変えたい」と伝えます</td>
+</tr>
+<tr>
+<td>「取り下げ済みなので受けない」と出る</td>
+<td>質問が新しいものに置き換わったか、答える必要がなくなっています。<code>ndf ask list</code> で新しい質問を探します。同じ Issue の質問が無ければ、することはありません</td>
+</tr>
+<tr>
+<td>「本人がこの選択肢で回答した証拠が無い」と出る</td>
+<td>答えはまだ届いていません。「会話の画面で答えるとき」の手順で、答えを選びます</td>
+</tr>
+<tr>
+<td>承認した後に、同じ Issue の質問がまた出た</td>
+<td>承認の後で内容が変わっています。「前の承認から変わったこと」を読んでから答えます</td>
+</tr>
+</tbody>
+</table>
+<p>解決しないときは、NDF を設定した人に、表示された文を添えて相談してください。</p>
+<div class="pager"><a href="progress.html">前: 進み具合を見る</a><a href="settings.html">次: NDF の設定を変える</a></div></main>
+</div>
+</body>
+</html>

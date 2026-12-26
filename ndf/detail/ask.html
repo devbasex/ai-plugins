@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>判断の材料を持つ質問を出して回答を待つ（ndf ask） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>判断の材料を持つ質問を出して回答を待つ（ndf ask）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/ask/">docs/ndf/fragments/detail/ask/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#コマンド">コマンド</a></li><li class="h2"><a href="#モジュールの構成">モジュールの構成</a></li><li class="h2"><a href="#抜粋は実物から取る">抜粋は実物から取る</a></li><li class="h2"><a href="#回答を-1-回だけ届ける">回答を 1 回だけ届ける</a></li><li class="h2"><a href="#人との窓口">人との窓口</a></li><li class="h2"><a href="#hook-とのつながり">hook とのつながり</a></li><li class="h2"><a href="#承認の代わりにしない">承認の代わりにしない</a></li><li class="h2"><a href="#検証リクエスト">検証リクエスト</a></li><li class="h2"><a href="#会話の起こし方を選んだ実験">会話の起こし方を選んだ実験</a></li></ul></nav>
+<main>
+<h1 id="判断の材料を持つ質問を出して回答を待つndf-ask">判断の材料を持つ質問を出して回答を待つ（<code>ndf ask</code>）</h1>
+<p>要求は <a href="../requirements.html#15-%E5%88%A4%E6%96%AD%E3%81%AE%E6%9D%90%E6%96%99%E3%82%92%E6%8C%81%E3%81%A4%E8%B3%AA%E5%95%8F%E4%B8%AD">要求定義書の 15</a> にある。</p>
+<p><strong>例:</strong> フロントから起動した会話が、有料の環境を足すかを人に聞く。質問・止まっていること・分かったこと・根拠・選択肢・推奨を JSON にして <code>ndf ask open</code> へ渡すと、根拠の <code>a.py:10-20</code> は実物の行が抜粋として付き、質問がフロントに並ぶ。会話は結果の <code>next</code>（<code>ndf ask wait &lt;ID&gt;</code>）を背景の Bash で打って応答を終える。1 時間後に人がフロントで「足さない」を選ぶと、フロントが <code>ndf ask answer &lt;ID&gt; --option 足さない</code> を打ち、待ちが終わって会話が続きを始める。</p>
+<p><code>AskUserQuestion</code> が運べるのは、質問文・選択肢の名前・短い説明だけである。経緯や根拠が無くても質問でき、読む人が選べない。<code>decision-request</code> の Skill は材料を本文に書くよう求めるが、欠けても止まらず、フロントを持つ利用先は材料を構造として読めない。<code>ndf ask</code> は材料の欠けた質問を出させず、同じ形でフロントへ渡す。</p>
+<h2 id="コマンド">コマンド</h2>
+<table>
+<thead>
+<tr>
+<th>コマンド</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ndf ask open [--file &lt;JSON&gt;]</code></td>
+<td>質問を標準入力かファイルの JSON で受ける。欠けと誤りがあれば、その場所（<code>options/0/changes</code> など）を返して出さない</td>
+</tr>
+<tr>
+<td><code>ndf ask wait &lt;ID&gt;</code></td>
+<td>回答か取り下げが来るまで待つ。上限の秒（<code>contracts/limits/ask.wait.json</code>）を過ぎたら、待ち直す <code>next</code> を返す</td>
+</tr>
+<tr>
+<td><code>ndf ask list [--all | --intake]</code>・<code>ndf ask show &lt;ID&gt;</code></td>
+<td>質問を並べる・1 つ読む。<code>--intake</code> はオーガナイザーの受け付けで捌くのを待つ質問を、捌き方の文と並べる</td>
+</tr>
+<tr>
+<td><code>ndf ask forward &lt;ID&gt; --file &lt;JSON&gt; --language &lt;言語&gt;</code></td>
+<td>オーガナイザーが受け付けの質問の形を直し、利用者の言語で人へ出す。区分（<code>source</code>）と選択肢の名前は変えられない。同じ質問を 2 回出しても 1 回だけ効く</td>
+</tr>
+<tr>
+<td><code>ndf ask answer &lt;ID&gt; [--option &lt;名前&gt;] [--note &lt;文&gt;] [--by &lt;名前&gt;]</code></td>
+<td>回答する。検証リクエストの「期待と違う」は違った手順の番号を <code>--step</code> で、「できない」の理由を「後で」にするときは <code>--later</code> を添える（<code>--note</code> の文も一緒に残せる）。必要な環境の代わりに別の環境で確かめたときは、そのことを <code>--substitution</code> に 1 文で添える</td>
+</tr>
+<tr>
+<td><code>ndf ask retract &lt;ID&gt; --reason &lt;理由&gt;</code></td>
+<td>取り下げる</td>
+</tr>
+</tbody>
+</table>
+<p>質問の形は <code>contracts/schemas/ask.schema.json</code> が持つ。<code>$defs</code> の <code>input</code> が渡す形、<code>question</code> が返す形で（検証リクエストは <code>verification_input</code> と <code>verification</code>）、<code>version</code> を持つ。結果 JSON の形は <code>contracts/schemas/io/ask.result.schema.json</code> にある。利用先はこの 2 つで検証できる。</p>
+<p><code>answer</code> に <code>--option</code> が無く、<code>--note</code> の文の全体か 1 行目が（前後の空白を除いて）選択肢の名前と同じなら、その選択肢を選んだ回答として記録し、2 行目からを添えた文にする。例: 文が「承認する」なら「承認する」を選んだ回答に、1 行目が「承認する」で 2 行目が「名前は後で揃える」なら、「承認する」を選び「名前は後で揃える」を添えた回答になる。「承認するかは来月決める」のように名前そのものでない文は、選択肢の無い文のまま残す。選択肢を落として文だけを送るフロントからの回答が、選択肢の無い文として読まれ、承認が変更要求として扱われることを防ぐためである。</p>
+<h2 id="モジュールの構成">モジュールの構成</h2>
+<table>
+<thead>
+<tr>
+<th>モジュール</th>
+<th>責務</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cli.py</code></td>
+<td>引数を読み、結果 JSON を組む</td>
+</tr>
+<tr>
+<td><code>shape.py</code></td>
+<td>質問の欠けと誤りを調べ、<code>AskUserQuestion</code> の入力へ直す</td>
+</tr>
+<tr>
+<td><code>evidence.py</code></td>
+<td>根拠の場所から抜粋を取る</td>
+</tr>
+<tr>
+<td><code>store.py</code></td>
+<td>質問・回答を残し、待つ</td>
+</tr>
+<tr>
+<td><code>files.py</code></td>
+<td>質問のファイルを読み書きし、受け取りを書く。<code>ndf ask</code> と hook が共有する。hook は <code>jsonschema</code> を読めないので、スキーマを使う部分と分ける</td>
+</tr>
+<tr>
+<td><code>verify.py</code></td>
+<td>検証リクエストの回答を確かめ、人が読む書式に書き出す。AI のランタイムの中からの回答は断る</td>
+</tr>
+<tr>
+<td><code>reflect.py</code></td>
+<td>計画が動いていないときに、検証リクエストの回答を Issue に反映する子プロセスを起動する</td>
+</tr>
+<tr>
+<td><code>window.py</code></td>
+<td>人との窓口のアダプター。<code>cli</code> と <code>screen</code> が同じ名前の 4 つの口（問う・回答を受ける・知らせる・リンクを示す）を持ち、承認の行のリンクを組む</td>
+</tr>
+<tr>
+<td><code>window_kind.py</code></td>
+<td>会話の窓口が <code>cli</code> か <code>screen</code> かの判定。hook も読むので、標準ライブラリと <code>identity</code> だけで書く</td>
+</tr>
+<tr>
+<td><code>intake.py</code></td>
+<td>オーガナイザーの受け付け。質問を受け付けに置くか・フロントに出すか・オーガナイザーが回答してよいかを決め、人へ出す形を確かめ、Issue に残す 1 行を組む</td>
+</tr>
+<tr>
+<td><code>beginner.py</code></td>
+<td><code>ndf beginner</code>。人へ出す文を合わせる段階で使ってよい漢字を返し、文の中の表の外の漢字を挙げる。決まりは <a href="beginner-mode.html#%E6%96%87%E3%81%AE%E6%A4%9C%E6%9F%BB%E3%81%A8%E7%9B%B4%E3%81%97">ビギナーモード</a> にある。人へ出す文を扱うのでこの機能に置く</td>
+</tr>
+<tr>
+<td><code>permit.py</code></td>
+<td>守りの質問。guard が止めた操作を 1 回だけ通してよいかを許す人に問い、許しを使う。hook から呼ぶので、標準ライブラリだけで書く</td>
+</tr>
+<tr>
+<td><code>beginner_stage.py</code></td>
+<td>今の利用者の段階の行を、設定とフィーチャートグルから返す。呼ぶ側は行の値を読み、段階の名前で分岐しない</td>
+</tr>
+<tr>
+<td><code>approval_proof.py</code></td>
+<td>打たれた承認と回答を、本人の回答の証拠と突き合わせ、受けない理由を返す。<code>ndf run</code> と <code>ndf supervisor</code> も使う。決まりは <a href="approval.html#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%A8%BC%E6%8B%A0">承認の証拠</a> にある</td>
+</tr>
+</tbody>
+</table>
+<h2 id="抜粋は実物から取る">抜粋は実物から取る</h2>
+<p>根拠は場所だけを受け、抜粋を渡すと断る。AI が書き写した抜粋は、実物と違っていても読む人に分からないためである。</p>
+<table>
+<thead>
+<tr>
+<th><code>kind</code></th>
+<th><code>ref</code></th>
+<th>抜粋</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>file</code></td>
+<td><code>&lt;パス&gt;:&lt;行&gt;</code>・<code>&lt;パス&gt;:&lt;始め&gt;-&lt;終わり&gt;</code></td>
+<td>その行</td>
+</tr>
+<tr>
+<td><code>issue</code></td>
+<td><code>#&lt;番号&gt;</code>・<code>&lt;所有者&gt;/&lt;リポジトリ&gt;#&lt;番号&gt;</code>・GitHub の URL（PR も可）</td>
+<td>題と本文の始め</td>
+</tr>
+<tr>
+<td><code>output</code></td>
+<td>コマンドの出力を保存したファイルの <code>&lt;パス&gt;</code>（行の範囲を付けてよい）。<code>command</code> に打ったコマンドを書く</td>
+<td>その行か、ファイルの終わり</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>参照先が無い・行が範囲の外なら、質問を出さない</li>
+<li><code>ndf ask</code> はコマンドを打ち直さない。打ち直すと、副作用が 2 度起き、AI が見た出力と違うものが載るためである</li>
+<li>秘密らしい値は、全文を伏せてから行を切り出す。秘密鍵の途中の行だけを指しても伏せられる。伏せたら <code>redacted</code>、上限（<code>contracts/limits/ask.excerpt.json</code>）で切ったら <code>clipped</code> が真になる</li>
+</ul>
+<h2 id="回答を-1-回だけ届ける">回答を 1 回だけ届ける</h2>
+<p>質問は状態の保存先の <code>ask/&lt;ID&gt;/</code> に、次のファイルで残る（使わないファイルは作らない）。どれも書き終えてから名前を付け、上書きしない。</p>
+<table>
+<thead>
+<tr>
+<th>ファイル</th>
+<th>書く側</th>
+<th>決まること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>question.json</code></td>
+<td><code>open</code></td>
+<td>質問</td>
+</tr>
+<tr>
+<td><code>settled.json</code></td>
+<td><code>answer</code> か <code>retract</code></td>
+<td>先に書いた 1 つだけが効く。取り下げた質問への回答と、違う 2 つ目の回答は断る。回答が来た後の取り下げも断る。同じ回答は成功として返し、<code>applied</code> を偽にする</td>
+</tr>
+<tr>
+<td><code>received.json</code></td>
+<td><code>wait</code> か、会話を再開したときの hook</td>
+<td>先に書いた側だけが回答を渡す。<code>wait</code> は書けたときだけ <code>delivered</code> を真で返す</td>
+</tr>
+<tr>
+<td><code>applied.json</code></td>
+<td><code>ndf supervisor</code>（計画が動いていなければ <code>ndf ask answer</code> が起動する子プロセス）</td>
+<td>検証リクエストか決めることの質問の回答で対象の Issue を変えた結果。書いた後は同じ回答で Issue を変え直さない</td>
+</tr>
+<tr>
+<td><code>forwarded.json</code></td>
+<td><code>forward</code></td>
+<td>オーガナイザーが形を直して人へ出した項目と言語。読むときに <code>question.json</code> の項目を置き換える。出したときの文は <code>question.json</code> に残る</td>
+</tr>
+<tr>
+<td><code>noted.json</code></td>
+<td><code>ndf supervisor</code></td>
+<td>オーガナイザーが回答した・取り下げた受け付けの質問を Issue に 1 行残した印。書いた後は残し直さない</td>
+</tr>
+<tr>
+<td><code>spent.json</code></td>
+<td>hook の <code>beginner-outbound</code></td>
+<td>守りの質問の許しを使った印。先に書いた 1 回だけが操作を通し、書いた後は同じ許しで通さない</td>
+</tr>
+</tbody>
+</table>
+<p>保存先は本人だけが読める権限で作る。質問には、リポジトリの中身やコマンドの出力の抜粋が載るためである。</p>
+<p>待つ側は保存先を読み直すだけで、自分では何も持たない。落ちても質問と回答は残り、同じ <code>ndf ask wait &lt;ID&gt;</code> で続きになる。受け取りを書いた直後に会話が落ちることもあるので、2 回目からの待ちも回答そのものは返す。<code>delivered</code> が偽なら、会話は続きをもう始めたかを自分の履歴で確かめる。</p>
+<h2 id="人との窓口">人との窓口</h2>
+<p>人との窓口は、会話を起動したフロント（質問の受け手。環境変数 <code>NDF_ASK_SCREEN</code>）があれば <code>screen</code>、無ければ <code>cli</code> である。フロントは <code>ndf ask list</code>・<code>show</code> で質問を読み、<code>answer</code> で回答を返す。判定は <code>window_kind.py</code> の 1 か所だけが持ち、<code>ndf ask</code>・<code>ndf run</code>・<code>ndf supervisor</code>・hook はそこから読む。呼ぶ側は窓口の種類で分岐せず、選ばれた窓口の口を呼ぶ。口を分けた理由と、判断の決まりを窓口によらず 1 つに置く設計は <a href="roles.html#%E4%BA%BA%E3%81%A8%E3%81%AE%E7%AA%93%E5%8F%A3%E3%81%AE%E3%82%A2%E3%83%80%E3%83%97%E3%82%BF%E3%83%BC">人との窓口のアダプター</a> にある。</p>
+<table>
+<thead>
+<tr>
+<th>口</th>
+<th><code>cli</code>（フロントが無い）</th>
+<th><code>screen</code>（フロントがある）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>問う</td>
+<td>質問を残さず、抜粋を付けた材料と、<code>AskUserQuestion</code> へそのまま渡せる入力（<code>metrics.ask_user_question</code>）を返す。承認ゲートも <code>AskUserQuestion</code> で問わせる</td>
+<td>質問を状態の保存先に置き、待ちの <code>next</code>（<code>ndf ask wait &lt;ID&gt;</code>）を返す。承認ゲートは <code>AskUserQuestion</code> を使わず、承認待ちの行を 1 行だけ出す</td>
+</tr>
+<tr>
+<td>回答を受ける</td>
+<td><code>AskUserQuestion</code> の回答は会話がそのまま受ける</td>
+<td><code>ndf ask wait</code> が回答か取り下げを受ける。会話が受け取らなかった回答は hook が渡す</td>
+</tr>
+<tr>
+<td>知らせる</td>
+<td>設定があれば <code>ndf notify</code> と同じ Slack の口へ 1 回だけ送る</td>
+<td>同じ。フロントの一覧には、置いた質問と承認の行が並ぶ</td>
+</tr>
+<tr>
+<td>リンクを示す</td>
+<td>本文に 1 行ずつ書く「見出し: URL」の文（<code>link_lines</code>）</td>
+<td>質問と承認の行の <code>links</code> の欄のまま渡し、フロントがパネルに出す</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>フロントが無ければ質問を残さない。</strong> 誰も読まない所へ質問を置いて、会話が待ち続けることを防ぐためである。回答を人だけが記録する検証リクエスト（<a href="#%E6%A4%9C%E8%A8%BC%E3%83%AA%E3%82%AF%E3%82%A8%E3%82%B9%E3%83%88">検証リクエスト</a>）と守りの質問は、どちらの窓口でも残す</li>
+<li><strong>会話の外で動く <code>ndf supervisor</code> は、窓口によらず質問を一覧に置く。</strong> 会話を止めて問えないためである。オーガナイザーとフロントは <code>ndf supervisor --status</code> で読む</li>
+<li><strong>窓口が <code>screen</code> なら、<code>ndf supervisor</code> が置く質問はまずオーガナイザーの受け付けに入る。</strong> 質問の <code>intake</code> の欄が <code>held</code> の間は <code>ndf ask list</code> に並ばず、オーガナイザーが <code>forward</code> で人へ出すか、置いてから上限の秒（<code>contracts/limits/ask.intake.json</code>）を過ぎると並ぶ。オーガナイザーが動いていなくても人の判断を待つ工程を止めないため、過ぎた質問は形を直さずに出す。受け付けを置く理由と捌き方は <a href="roles.html#%E3%82%AA%E3%83%BC%E3%82%AC%E3%83%8A%E3%82%A4%E3%82%B6%E3%83%BC%E3%81%AE%E5%8F%97%E3%81%91%E4%BB%98%E3%81%91">オーガナイザーの受け付け</a> にある</li>
+<li><strong>材料へのリンクは、本文に書かずに質問の <code>links</code>（<code>{kind, url, title}</code> の並び。<code>kind</code> は <code>pr</code>・<code>issue</code>・<code>doc</code>・<code>diff</code>・<code>ci</code>）で渡す。</strong> 読み切れる量の材料から、中身へすぐにたどれるためである。種類の外のリンクを持つ質問は出さない。欄は任意なので、足しても質問の形の <code>version</code> は変えない</li>
+<li><strong>承認の行のリンクは、PR・Issue・差分・CI の結果で、PR を必ず 1 つ持つ。</strong> PR の無い承認の行にはリンクを付けない。版上げの PR を作らないリリースだけは、次の項目のとおり別に組む。Issue は PR と同じリポジトリで指し、サブリポジトリの PR ならサブリポジトリの Issue になる。<code>ndf run</code> は Issue と PR を同じリポジトリ（Issue の管理先）で扱うためである</li>
+<li><strong>承認の対象が Redmine のチケットだと渡されたら、質問の文と承認の行はチケットの番号（<a href="external-services.html#redmine-%E3%81%AE%E3%83%81%E3%82%B1%E3%83%83%E3%83%88%E3%81%AE%E7%95%AA%E5%8F%B7%E3%81%AE%E6%9B%B8%E3%81%8D%E6%96%B9"><code>#R&lt;番号&gt;</code></a>）で呼び、Issue のリンクの代わりに Redmine のチケットへリンクする。</strong> チケットの URL が分からなければリンクを省く。GitHub の同じ番号の無関係な Issue を開かせないためである</li>
+<li><strong>版上げの PR を作らないリリースの承認は、バージョンとコミットで示す。</strong> 承認の行と質問の文は、PR の代わりに出すバージョンとコミットの URL を挙げる。リンクは、そのコミットの差分と CI の結果の 2 つにする。リリースに含む PR はリンクにしない。並べると、その PR を承認の対象と取り違えるためである。どの設定がこの形になるかは <a href="run.html#%E7%89%88%E4%B8%8A%E3%81%92%E3%81%AE-pr-%E3%82%92%E4%BD%9C%E3%82%89%E3%81%AA%E3%81%84%E5%BD%A2">版上げの PR を作らない形</a> にある</li>
+</ul>
+<h2 id="hook-とのつながり">hook とのつながり</h2>
+<p><code>ndf ask</code> を用意しても、AI は使い慣れた <code>AskUserQuestion</code> を使い続ける。そこで hook が 3 か所で支える。</p>
+<table>
+<thead>
+<tr>
+<th>事象</th>
+<th>guard</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PreToolUse（<code>AskUserQuestion</code>）</td>
+<td><code>ask-redirect</code></td>
+<td>受け手があれば、複数を選ぶ質問のほかを止める。区分の付いた質問と区分の無い質問は <code>ndf ask open</code> で出し直すよう返し、承認ゲート（<code>ndf-gate:</code>）は <code>ndf run</code> の承認待ちとしてフロントに出し <code>ndf supervisor --approve</code>・<code>--reject</code> で回答する道を返す。区分の無い質問も止めるのは、NDF の Skill の外の質問でもフロントから回答できるようにするため</td>
+</tr>
+<tr>
+<td>Stop</td>
+<td><code>stop-wait</code></td>
+<td>この会話が出した質問の回答がまだ来ていなければ、回答待ちを伝えるだけの応答は通し、通した質問の ID を記録に書く。本文にほかの質問の文があれば変更を要求する。回答が来たのにまだ受け取っていない質問は、通す理由にしない</td>
+</tr>
+<tr>
+<td>SessionStart（再開）・Stop・UserPromptSubmit</td>
+<td><code>ask-unread</code></td>
+<td>まだ受け取っていない回答を会話へ渡し、<code>received.json</code> を書く。Stop では変更要求で渡し、変更要求の上限を超えた後は受け取らずに次の機会へ残す。会話を起動し直さない圧縮などの SessionStart では、待ちが動いているので渡さない</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>再開のほかに、Stop と入力でも回答を渡す。</strong> 会話が <code>ndf ask wait</code> を張らずに応答を終えると、回答が来ても誰も受け取らず、会話は回答を知らないまま進む。回答が来た後の Stop を「回答待ち」として通すと、この取りこぼしを隠すため、通さずに回答を渡す</li>
+<li><strong><code>ndf ask</code> で出せない質問は <code>ndf ask</code> へ誘導しない。</strong> 承認ゲート（<code>ndf-gate:</code>）と複数を選ぶ質問は、<code>ndf ask</code> が受けない。承認ゲートは <code>ndf run</code> の承認待ちの道へ案内し、複数を選ぶ質問は通す</li>
+<li><strong>同じ質問の拒否が上限（<code>contracts/limits/hook.deny-repeat.json</code>）を超えたら通す。</strong> <code>ndf ask</code> が失敗する環境でも質問できるようにするためである</li>
+<li>中継の下では、背景の <code>ndf ask wait</code> を作業に数える。中継は標準の質問が開いているときと同じく、引き継ぎや見回りで会話を止めない</li>
+<li>待ちの知らせ（Slack）は、質問を置いたときに知らせる口が 1 回だけ送る。<code>ndf supervisor</code> の知らせも同じ口を通し、送り方を 1 か所に置く。送れなくても質問はフロントに並んでいるので、取り消さない</li>
+</ul>
+<h2 id="承認の代わりにしない">承認の代わりにしない</h2>
+<p><code>open</code> は承認ゲートの区分（<code>ndf-gate:</code>）を断る。マージとリリースの承認は、承認した時点のコミットを記録する <code>ndf run &lt;番号&gt; --approve</code>・<code>--reject</code> だけで行う。</p>
+<ul>
+<li>受け付けの質問には、フロントの会話の AI（オーガナイザー）も回答でき、回答した人はオーガナイザーと残る。人だけが回答する質問（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）への回答は <code>refused</code> で断り、人へ出させる</li>
+<li>守りの質問（区分 <code>ndf-ask:guard</code>）の回答は、検証リクエストと同じく人だけが記録する。AI のランタイムの中からの <code>answer</code> を <code>refused</code> で断る。操作を止められた AI が、自分で許しを出せないようにするためである。止める操作と通し方は <a href="beginner-mode.html#%E6%89%8B%E9%A0%86%E3%81%AE%E5%AE%88%E3%82%8A">手順の守り</a> にある</li>
+<li>nd-factory のミッションのセッションでは、人だけが回答する承認の質問への回答に、本人の回答の証拠が要る。無ければ <code>refused</code> で断り、質問は回答を待ったまま残る。どの質問に求めるかは <a href="approval.html#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%A8%BC%E6%8B%A0">承認の証拠</a> にある</li>
+</ul>
+<h2 id="検証リクエスト">検証リクエスト</h2>
+<p>人にしかできない確認と作業（本人のログイン・本人だけが持つ権限での操作）は、<code>kind</code> が <code>verification</code> の検証リクエストとして同じ口で出す。書式の SSOT は <code>development-workflow</code> の <code>references/verification-request.md</code>、形は <code>ask.schema.json</code> の <code>verification_input</code> と <code>verification</code> にある。回答は <code>期待どおり</code>・<code>期待と違う</code>（手順の番号と起きたことが必須）・<code>できない</code>（理由が必須）の 3 つに決め、フロントが無くても残して <code>ndf supervisor --status</code> に回答の仕方を出す。</p>
+<ul>
+<li>回答で対象の Issue を変えるのは <code>ndf supervisor</code>（<code>queue/verifications.py</code>）にした。<code>ndf ask</code> は子の表の順番が <code>ndf run</code> の Issue の管理先（Redmine を含む）より前で読めず、管理先の口を写すと 2 か所になるためである。計画が動いていないときは、<code>ndf ask answer</code> が同じ後処理を子プロセスで呼ぶ（下の「計画が動いていないときの反映」）。変えた結果は <code>&lt;ID&gt;/applied.json</code> に残し、同じ回答で Issue を変え直さない</li>
+<li><strong>計画が動いていないときの反映は、<code>ndf ask answer</code> が <code>ndf supervisor --reflect-answers</code>（人は打たない）を子プロセスで起動して行う。</strong> 計画が終わったセッションで「期待どおり」と回答しても Issue が閉じないと、済んだ確認が残り続けるためである。動いている計画が受け持つリポジトリなら何も変えずに計画へ任せ、計画が渡している運用の Issue の回答も計画が読むまで残す。2 つのプロセスが同じ回答を重ねて反映しないよう、質問ごとの排他（<code>&lt;ID&gt;/applying.lock</code>）の中で <code>applied.json</code> が無いことを確かめてから変える。変えられなければ回答だけを残し、同じ回答をもう一度渡すか、次に計画が動いたときにやり直す</li>
+<li><strong>受け入れテストの検証リクエストは、行の ID（<code>acceptance_test_id</code>）を持つ。</strong> <code>ndf ask list</code> が返す <code>request</code> に入るので、フロントはどの行の人の番かを見分けられる。検証リクエストはオーガナイザーの受け付けに置かず、AI の回答も受けないので、人が確かめないまま行が済みになることは無い。別の環境で確かめたことは回答の <code>--substitution</code> で受け、Issue の <code>## 検証リクエストの結果</code> の行と、「期待と違う」で起票する不具合の本文に残す</li>
+<li>回答は人だけが記録する。AI のランタイムの中で動くコマンド（環境変数 <code>CLAUDECODE</code> がある）からの <code>answer</code> は <code>refused</code> で断る。会話の AI は回答の仕方を人へ伝えて待つ</li>
+<li>人が読む対象の番号は、依頼の <code>target.ref</code> を写さず、リポジトリの管理先と Issue の番号から<a href="external-services.html#redmine-%E3%81%AE%E3%83%81%E3%82%B1%E3%83%83%E3%83%88%E3%81%AE%E7%95%AA%E5%8F%B7%E3%81%AE%E6%9B%B8%E3%81%8D%E6%96%B9">チケットの番号の書き方</a>で組み立てる。回答が変えるのは管理先のその番号の Issue なので、見せる番号を変える相手とそろえるためである。<code>target.ref</code> は渡された形のまま残す</li>
+<li>運用の Issue の作業の頼みも、同じ検証リクエストで出す。<code>operation_steps</code> に本文の <code>## 手順</code> の番号を入れると、「期待どおり」でその手順に済みが付く。扱いは <a href="queue.html#%E9%81%8B%E7%94%A8%E3%81%AE-issue-%E3%82%92%E6%B8%A1%E3%81%99">運用の Issue を渡す</a> にある</li>
+</ul>
+<h2 id="会話の起こし方を選んだ実験">会話の起こし方を選んだ実験</h2>
+<p>2026-12-14 に、Claude Code 2.1.346 の対話の会話（Haiku 5.5）を tmux で動かし、回答で会話が続きを始めるかを 2 つの方法で比べた。</p>
+<table>
+<thead>
+<tr>
+<th>確かめたこと</th>
+<th>背景の Bash の終了</th>
+<th>Stop hook の <code>asyncRewake</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 時間以上待った後の回答</td>
+<td>62 分後の回答で、会話が続きを始めた</td>
+<td>62 分後の回答で、会話が続きを始めた</td>
+</tr>
+<tr>
+<td>待っている間に会話と待ちのプロセスをすべて SIGKILL で落とし、<code>claude --resume</code> で再開して「続ける」と入力した後の回答</td>
+<td>会話が自分で待ち直し、回答が 1 回だけ届いた</td>
+<td>hook が待ち直し、回答が 1 回だけ届いた</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>背景の Bash の終了を選んだ。</strong> <code>asyncRewake</code> は応答が終わるたびに hook が動くので、待っていない応答の後にも待ちが増える。質問の ID を hook へ渡す仕組みと hook の登録も必要になる</li>
+<li>どちらも、再開しただけでは待ちは戻らない。会話へ 1 度入力すると待ち直すので、会話を再開させる側が入力を送る</li>
+<li>1 時間以上の待ちは、回答のファイルができるまで待つ小さなスクリプトで確かめた。落として再開する確かめは <code>ndf ask wait</code> で行った</li>
+<li>コンテナの停止は、プロセスがすべて消えて状態の保存先が残ることとして、SIGKILL で代えた。状態の保存先をコンテナの外に残さないと、質問も回答も消える</li>
+<li>Claude Code の背景の Bash は <code>timeout</code> の上限が 2 時間なので、待ちの上限をその内に置いた。過ぎれば <code>next</code> で待ち直す</li>
+</ul>
+<div class="pager"><a href="approval.html">前: 自動開発の承認</a><a href="backlog.html">次: Issue の棚卸しと作業の記録</a></div></main>
+</div>
+</body>
+</html>

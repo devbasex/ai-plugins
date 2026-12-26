@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コマンドの見本: ndf run - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/mock</span>コマンドの見本: ndf run</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/mock/ndf-run/">docs/ndf/fragments/mock/ndf-run/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#1-2-つの-issue-が最後まで進む">1. 2 つの Issue が最後まで進む</a></li><li class="h2"><a href="#2-途中で止まり同じコマンドで続きから進む">2. 途中で止まり、同じコマンドで続きから進む</a></li><li class="h2"><a href="#3-本番へのマージの承認で止まり回答して続きから進む">3. 本番へのマージの承認で止まり、回答して続きから進む</a></li><li class="h2"><a href="#4---release-major-でバージョンを出す">4. --release major でバージョンを出す</a></li><li class="h2"><a href="#5---report-で時間と費用を集計する">5. --report で時間と費用を集計する</a></li><li class="h2"><a href="#6---status-で進み具合を読む">6. --status で進み具合を読む</a></li><li class="h2"><a href="#7---detach-で会話と分離して動かす">7. --detach で会話と分離して動かす</a></li><li class="h2"><a href="#8---stop-で流している-issue-を止める">8. --stop で流している Issue を止める</a></li><li class="h2"><a href="#終了コード">終了コード</a></li></ul></nav>
+<main>
+<h1 id="コマンドの見本-ndf-run">コマンドの見本: <code>ndf run</code></h1>
+<p><code>ndf run</code> に Issue の番号を渡したときに、利用者の端末に何が出るかを示す。Issue の番号・PR の番号・使用量・パスは例である。中の動きは <a href="../detail/run.html">自動開発の詳細設計書</a> にある。</p>
+<pre><code class="language-text">ndf run &lt;Issue の番号&gt;... [--concurrency &lt;数&gt;] [--release &lt;patch|minor|major&gt; [--commit &lt;コミット&gt;]] [--approve | --reject &lt;理由&gt;]
+ndf run --report [&lt;Issue の番号&gt;...]
+ndf run --status [&lt;Issue の番号&gt;...]
+ndf run --stop [--now] [--reason &lt;理由&gt;] &lt;Issue の番号&gt;...
+ndf run --fix &lt;ブランチ&gt; --body-file &lt;経緯のファイル&gt; [--title &lt;題&gt;]
+ndf run &lt;PR の番号&gt;... --pull
+ndf run &lt;PR の番号&gt; --to-issue &lt;理由&gt;
+ndf run &lt;Issue の番号&gt;... --restart
+</code></pre>
+<p>出力は 2 つに分かれる。</p>
+<table>
+<thead>
+<tr>
+<th>出る先</th>
+<th>中身</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>標準エラー</td>
+<td>途中の進み。1 行に 1 つ、<code>#&lt;番号&gt;</code>（Issue の管理先が Redmine なら <code>#R&lt;番号&gt;</code>）を頭に付けて出る。複数の Issue は同時に進むので、行が混ざる</td>
+</tr>
+<tr>
+<td>標準出力</td>
+<td>最後の結果。端末なら表、パイプやファイルへの書き出しなら 1 行の JSON</td>
+</tr>
+</tbody>
+</table>
+<p>JSON にしたいときは <code>ndf --output-format=json run 101</code> のように、サブコマンドの前に書く。</p>
+<h2 id="1-2-つの-issue-が最後まで進む">1. 2 つの Issue が最後まで進む</h2>
+<pre><code class="language-console">$ ndf run 101 102
+片付け: 4 件（消さずに知らせるものは結果の warnings）
+#101 モード light: 振る舞いを変えない局所の変更に当たる
+#102 モード light: docs/ の文書だけの変更に当たる
+#101 作業場所を作る
+#102 作業場所を作る
+#101 AI がコードを書く
+#102 AI がコードを書く
+#102 検査を流す
+#101 検査を流す
+#101 検査が 1 件落ちた → AI が失敗を直す（1/3 回目）
+#102 AI が差分をレビューする
+#102 AI が文書の一式を実物に合わせる
+#102 変えた文書に関わる検査を流す
+#102 AI が文書の差分をコードと照らして 1 回だけ読む
+#102 PR を出す
+#102 PR #211 を出した
+#102 CI を待ってマージする
+#101 検査を流す
+#101 AI が差分をレビューする
+#101 レビューで直すべき指摘が 1 件ある → AI が失敗を直す（2/3 回目）
+#101 検査を流す
+#101 AI が差分をレビューする
+#101 AI が文書の一式を実物に合わせる
+#101 変えた文書に関わる検査を流す
+#101 AI が文書の差分をコードと照らして 1 回だけ読む
+#101 PR を出す
+#101 PR #210 を出した
+#101 CI を待ってマージする
+#102 本番へのデプロイの結果を待つ
+#102 Issue を閉じて片付ける
+#102 終わった: PR #211 をマージした
+#101 本番へのデプロイの結果を待つ
+#101 Issue を閉じて片付ける
+#101 終わった: PR #210 をマージした
+2 件の Issue をマージした
+
+Issue  結果  PR   トークン  キャッシュの読み取り  従量の費用  文書                      工程  理由  作業場所
+-----  ----  ---  --------  --------------------  ----------  ------------------------  ----  ----  --------
+#101   done  210  820k      18M                   -           docs/app/detail/login.md  -     -     -
+#102   done  211  640k      12M                   -           文書だけの変更            -     -     -
+
+計数: done=2, stopped=0, skipped_closed=0, used=1.5M トークン（ほかにキャッシュの読み取り 30M）, partial=0
+警告: branch fix/typo を残した: どこにも push していないコミットが 2 件ある
+</code></pre>
+<ul>
+<li>最初の行は、始めに毎回行う片付けである。マージした PR と、マージせずに閉じて 14 日たった PR のブランチ・作業場所、リリースに入った退避先を消す。実行中の <code>ndf run</code> のものは残す（<a href="../detail/worktree.html#%E7%89%87%E4%BB%98%E3%81%91%E3%81%AE%E3%82%B9%E3%82%AF%E3%83%AA%E3%83%97%E3%83%88ndf-worktree-sweep">作業場所の片付け</a>）。片付けが失敗しても Issue は進み、失敗は警告に載る</li>
+<li><code>警告</code> は、消さずに残したものである。コミットして push するか捨てるかは利用者が決める。残したものが無ければ出ない</li>
+<li><code>モード</code> の行は、始めに AI が選んだモードと理由である。初期開発でないリポジトリ（フェーズの設定が無いものを含む）で出る。初期開発のリポジトリは選ばずに <code>prototype</code> で進めるので、この行は出ない。選んだモードは JSON の <code>items</code> の <code>mode</code> と PR の本文の <code>Mode:</code> にも載る</li>
+<li>受け入れ条件を見直す Issue では、作業場所を作る前に <code>AI が受け入れ条件を見直し、直した所を Issue に残す</code> の行が出て、終わると <code>受け入れ条件を見直した: 直した所 2 件・人へ問うこと 0 件</code> が出る。問うことがあれば <code>review_criteria</code> で止まり、理由に <code>decide:</code> の行が載る。どの Issue で見直すかと、回答の後の進み方は <a href="../detail/run.html#%E5%8F%97%E3%81%91%E5%85%A5%E3%82%8C%E6%9D%A1%E4%BB%B6%E3%82%92%E8%A6%8B%E7%9B%B4%E3%81%99">受け入れ条件を見直す</a> にある</li>
+<li>要求の承認が必要な Issue では、同じ工程で <code>要求の承認は必要: &lt;AI が選んだ理由&gt;</code> が出てから見直しに進み、<code>review_criteria</code> で止まる。理由には <code>decide: 要求の承認</code> の行が載る。不要なら <code>要求の承認は不要: &lt;理由&gt;</code> が出て止まらない。設計の承認を待っていた Issue では、その前に <code>決まっていない設計の承認を、要求の承認に置き換えた</code> が出る。フィーチャートグルを Off にすると、どの行も出ない（<a href="../detail/run.html#%E8%A6%81%E6%B1%82%E3%81%AE%E6%89%BF%E8%AA%8D">要求の承認</a>）</li>
+<li>要求の承認の後に本文の受け入れ条件か決めることが変わっていれば、<code>review_criteria</code> と <code>merge</code> の工程で <code>承認した要求と今の本文が違う（&lt;same_meaning・changed・unsure のどれか&gt;）: &lt;理由&gt;</code> が出る。<code>same_meaning</code> なら続き、ほかは見直しに戻って <code>decide: 要求の承認: 2 回目</code> の行で止まる。フィーチャートグルが Off なら出ない（<a href="../detail/run.html#%E8%A6%81%E6%B1%82%E3%81%AE%E6%89%BF%E8%AA%8D">要求の承認</a>）</li>
+<li>フィーチャートグル <code>features.design_first</code> を On にすると、<code>review_criteria</code> の始めに <code>先に作るかの判定: 先に作る（画面モック）: &lt;当てはまった基準&gt;（理由: &lt;理由&gt;）</code> が出る。設計だけを作る回では、<code>split</code>・<code>docs</code> などの実装を前提にする工程に <code>設計だけを作る回なので飛ばす</code> が出て、マージの後に <code>decide: 設計の承認: &lt;設計の PR の URL&gt;</code> の行を残して終わる。待っていた承認が必要でなくなれば <code>先に作るかの判定で必要でなくなった、作る前の承認を取り下げた</code> が出る（<a href="../detail/run.html#%E4%BD%9C%E3%82%8B%E5%89%8D%E3%81%AE%E6%89%BF%E8%AA%8D%E3%81%AE%E5%88%86%E3%81%8B%E3%82%8C%E6%96%B9">作る前の承認の分かれ方</a>）</li>
+<li><code>#101</code> は検査に 1 度落ち、AI が直した後に検査からやり直している。レビューで直すべき指摘が出たときも、同じく直して検査からやり直す。直すのは 1 つの Issue につき 3 回までである</li>
+<li>CI がリポジトリの外の一時的な失敗で落ち、落ちたジョブを再実行したときは、<code>CI の落ちたジョブを再実行する（同じ先頭で 1/2 回目）: &lt;理由&gt;</code> の行が出る。再実行した回数・理由・落ちた回の実行の URL は、PR の本文の <code>CI の再実行:</code> と JSON の <code>items</code> の <code>ci_reruns</code> にも載る</li>
+<li><code>AI が差分をレビューする</code> は <code>light</code>・<code>standard</code>・<code>strict</code> で出る。<code>light</code> は 1 回、<code>standard</code>・<code>strict</code> は 2 回までレビューする。レビューの回数・直した回数と、どの回の指摘も（回の番号付き）は PR の本文の <code>Review:</code> に載る</li>
+<li>どのモードでも、検査とレビューの後に文書を書く。文書の検査に落ちるか、文書への直すべき指摘があれば <code>→ AI が文書を直す（1/3 回目）</code> の行が出て、文書の検査からやり直す。この回数は、コードを直す回数とは別に数える。工程の行は、することが無くてすぐ次へ進む工程でも出る。見本では一部の行を略している</li>
+<li>文書を書いた後に <code>事情を知らない AI がテスト手順書とマニュアルを読み、伝わらない所を直す</code> の行が出る。画面も人の操作も変わらない Issue では、AI を呼ばずにすぐ次へ進む。PR の本文の <code>テスト手順書とマニュアル:</code> に、書いた文書のパス・読ませた回数・伝わらなかった所か、<code>書いていない（&lt;理由&gt;）</code> が載る</li>
+<li><code>docs</code> は、工程 <code>docs</code> で直した文書か、直さなかった理由である。<code>#102</code> は文書だけを変えたので、書き直す文書が無い</li>
+<li>AI が受け入れ条件の一部を満たせなかった Issue は、マージしても閉じず、<code>result</code> が <code>partial</code> になる。満たしていない条件は JSON の <code>items</code> の <code>unmet</code> と PR の本文に載り、要約の行に <code>（うち 1 件は満たしていない受け入れ条件が残り、Issue を開いたまま残した。残りは items の unmet）</code> が付く。計数の <code>done</code> は <code>partial</code> を含み、別に <code>partial=1</code> が出る</li>
+<li>残りが確かめだけの Issue をもう一度流すと、どのマシンでも AI を起動せず、同じ <code>partial</code> で終わる。別のマシンで初めて流したときは、進み具合に <code>PR #&lt;番号&gt; がマージ済みで、残りは確かめだけなので流さない</code> が出る。続きを流すのはどんなときかは <a href="../detail/run.html#%E6%AE%8B%E3%82%8A%E3%81%AE%E7%B6%9A%E3%81%8D%E3%82%92%E6%B5%81%E3%81%99">残りの続きを流す</a> にある</li>
+<li>始める前に Issue が閉じていれば流さず、<code>result</code> が <code>skipped_closed</code> になる。要約の行に <code>（ほかに 1 件は Issue が閉じているので流していない）</code> が付き、計数の <code>skipped_closed</code> に数える（<code>done</code> には含めない）。理由は <a href="../detail/run.html#%E3%83%9E%E3%82%B7%E3%83%B3%E9%96%93%E3%81%AE-issue-%E3%81%AE%E3%83%AD%E3%83%83%E3%82%AF">マシン間の Issue のロック</a> にある</li>
+<li><code>used</code> は AI の使用量の 1 行で、入力・キャッシュの書き込み・出力の和と、別に数えたキャッシュの読み取りをトークンの量で出す。サブスクリプションのアカウントだけで流せばドルは出ない。従量の接続（API キー・Bedrock）で払った額があれば <code>・従量の費用 $0.12</code> を、量を読めなかった呼び出しがあれば読めた範囲であることを添える</li>
+<li>結果 JSON には、内訳の <code>tokens</code>・従量で払った額 <code>usd_metered</code>・API の単価で換算した額 <code>usd</code> も載る。<code>usd</code> は機械が読む値で、端末の文には出さない</li>
+</ul>
+<h2 id="2-途中で止まり同じコマンドで続きから進む">2. 途中で止まり、同じコマンドで続きから進む</h2>
+<p><code>#103</code> の検査が、3 回直しても通らなかった場合である。止まるのは <code>#103</code> だけで、<code>#101</code> は最後まで進む。</p>
+<pre><code class="language-console">$ ndf run 101 103
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#101 作業場所を作る
+#103 作業場所を作る
+#101 AI がコードを書く
+#103 AI がコードを書く
+#103 検査を流す
+#103 検査が 1 件落ちた → AI が失敗を直す（1/3 回目）
+#103 検査を流す
+#103 検査が 1 件落ちた → AI が失敗を直す（2/3 回目）
+  （#101 の行は略す）
+#103 検査を流す
+#103 検査が 1 件落ちた → AI が失敗を直す（3/3 回目）
+#103 検査を流す
+#103 止まった（check）: 3 回直しても通らない: 検査が 1 件落ちた
+#101 終わった: PR #210 をマージした
+2 件のうち 1 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む
+
+Issue  結果     PR   トークン  キャッシュの読み取り  従量の費用  文書                      工程   理由                                     作業場所
+-----  -------  ---  --------  --------------------  ----------  ------------------------  -----  ---------------------------------------  --------------------------------
+#101   done     210  820k      18M                   -           docs/app/detail/login.md  -      -                                        -
+#103   stopped  -    2.3M      51M                   -           -                         check  3 回直しても通らない: 検査が 1 件落ちた  /home/dev/app/.worktrees/run/103
+
+計数: done=1, stopped=1, skipped_closed=0, used=3.1M トークン（ほかにキャッシュの読み取り 69M）
+
+停止理由: incomplete
+  2 件のうち 1 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む
+</code></pre>
+<p>止まった Issue の行は、止まった工程（<code>step</code>）・理由（<code>reason</code>）・途中のコードがある作業場所（<code>worktree</code>）を持つ。JSON では、止まった Issue が <code>gaps</code> にも並び、<code>cause.kind</code> が <code>incomplete</code> になる。</p>
+<p>マージの後に本番へのデプロイが落ちたときは、<code>step</code> が <code>deploy</code> になり、Issue は開いたまま残る。理由に、マージした PR と、通らなかった届け先・workflow・コミットが出る。GitHub で workflow を実行し直して通してから同じコマンドを打つと、デプロイの確かめから進む。設定に待つデプロイが無ければ、この工程は何もせずに次へ進む（<a href="../detail/release.html#%E6%9C%AC%E7%95%AA%E3%81%B8%E3%81%AE%E3%83%87%E3%83%97%E3%83%AD%E3%82%A4%E3%81%AE%E8%A6%8B%E5%B1%8A%E3%81%91">本番へのデプロイの見届け</a>）。</p>
+<p>利用者は作業場所で原因を見て、Issue の本文か環境を直す。その後、同じコマンドを打つ。</p>
+<pre><code class="language-console">$ ndf run 101 103
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#101 は終わっている
+#103 検査を流す
+#103 レビューが必要な差分かを見分ける
+#103 AI が危ない変更の差分をレビューする
+#103 AI が文書の一式を実物に合わせる
+#103 変えた文書に関わる検査を流す
+#103 AI が文書の差分をコードと照らして 1 回だけ読む
+#103 PR を出す
+#103 PR #212 を出した
+#103 CI を待ってマージする
+#103 本番へのデプロイの結果を待つ
+#103 Issue を閉じて片付ける
+#103 終わった: PR #212 をマージした
+2 件の Issue をマージした
+
+Issue  結果  PR   トークン  キャッシュの読み取り  従量の費用  文書                       工程  理由  作業場所
+-----  ----  ---  --------  --------------------  ----------  -------------------------  ----  ----  --------
+#101   done  210  820k      18M                   -           docs/app/detail/login.md   -     -     -
+#103   done  212  2.8M      62M                   -           docs/app/detail/export.md  -     -     -
+
+計数: done=2, stopped=0, skipped_closed=0, used=3.6M トークン（ほかにキャッシュの読み取り 80M）, partial=0
+</code></pre>
+<ul>
+<li>終わった <code>#101</code> は何もせず、前の結果をそのまま返す</li>
+<li><code>#103</code> は、止まった工程 <code>check</code> から始まる。作業場所を作り直さず、AI にコードを書かせ直さない</li>
+<li>直す回数の上限は、実行し直すたびに 0 から数える。使用量と、<code>--report</code> で出す直した回数は前の実行の分を含む</li>
+</ul>
+<h2 id="3-本番へのマージの承認で止まり回答して続きから進む">3. 本番へのマージの承認で止まり、回答して続きから進む</h2>
+<p>承認が必要なリポジトリ（承認の明示の設定を先に見て、無いときだけフェーズで決める）では、本番へマージする前に 1 回だけ、人の承認を待って止まる。<code>standard</code>・<code>strict</code> のモードでは、テスト・実装・設計・レビューが済んだ実物がそろってから止まる。</p>
+<pre><code class="language-console">$ ndf --output-format=json run 106
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 モード standard: 機能の追加に当たる
+#106 作業場所を作る
+#106 AI がテストを先に書く
+#106 AI がコードを書く
+#106 AI が実装の後にモードを切り替えるか決める
+#106 モード standard のまま進む: どの条件にも当たらない
+#106 検査を流す
+#106 AI が差分をレビューする
+#106 AI がデプロイの前にモードを切り替えるか決める
+#106 モード standard のまま進む: どの条件にも当たらない
+#106 AI が実物から設計と仕様の変化の説明を書く
+#106 変えた文書に関わる検査を流す
+#106 AI が文書の差分をコードと照らして 1 回だけ読む
+#106 PR を出す
+#106 PR #216 を出した
+#106 検証ブランチへ出してデプロイを待つ
+#106 本番へのマージの承認を待つ
+#106 止まった（approve_merge）: 本番へのマージの承認を待っている。利用者が回答した後にだけ --approve（却下なら --reject &lt;理由&gt;）を添えると、同じコマンドで続きから進む
+</code></pre>
+<p>結果の <code>status</code> は <code>stopped</code>、<code>cause.kind</code> は <code>incomplete</code> で、終了コードは 6 である。止まった Issue の <code>items</code> の要素は次の形になる（JSON を読みやすく折り返し、一部を省いた）。</p>
+<pre><code class="language-json">{&quot;kind&quot;: &quot;issue&quot;, &quot;name&quot;: &quot;#106&quot;, &quot;result&quot;: &quot;waiting&quot;, &quot;pr&quot;: 216, &quot;usd&quot;: 1.9120, &quot;mode&quot;: &quot;standard&quot;,
+ &quot;step&quot;: &quot;approve_merge&quot;, &quot;reason&quot;: &quot;本番へのマージの承認を待っている&quot;, &quot;worktree&quot;: &quot;/home/dev/app/.worktrees/run/106&quot;,
+ &quot;approval&quot;: {&quot;what&quot;: &quot;本番へのマージ&quot;, &quot;pulls&quot;: [&quot;https://github.com/example/app/pull/216&quot;],
+  &quot;diff&quot;: &quot;https://github.com/example/app/pull/216/files&quot;,
+  &quot;design&quot;: {&quot;state&quot;: &quot;known&quot;, &quot;summary&quot;: &quot;CSV の書き出しを非同期にした。捨てた案: … 前提: … 危険: …&quot;, &quot;files&quot;: [&quot;docs/app/design.md&quot;]},
+  &quot;behavior_change&quot;: {&quot;state&quot;: &quot;known&quot;, &quot;before&quot;: &quot;1 万件の書き出しは画面が固まる&quot;, &quot;after&quot;: &quot;すぐに受け付け、できたら知らせる&quot;},
+  &quot;verification&quot;: {&quot;test_commit&quot;: {&quot;state&quot;: &quot;known&quot;, &quot;commit&quot;: &quot;3f2a…&quot;, &quot;files&quot;: [&quot;tests/test_export.py&quot;]}}}}
+</code></pre>
+<ul>
+<li><code>approval</code> は、何を承認するか（<code>what</code>）と読む材料である。実物の差分（<code>diff</code>）・設計（<code>design</code>）・仕様の変化の説明（<code>behavior_change</code>）を 1 回で読む</li>
+<li><code>features.design_first</code> が On なら、<code>designs</code> に Issue ごとの設計書の変わった章と画面モックが並ぶ。例: <code>&quot;designs&quot;: [{&quot;state&quot;: &quot;known&quot;, &quot;issue&quot;: 120, &quot;pr&quot;: 130, &quot;title&quot;: &quot;予約の一覧&quot;, &quot;chapters&quot;: [{&quot;path&quot;: &quot;docs/app/design.md&quot;, &quot;chapter&quot;: &quot;予約の一覧&quot;, &quot;change&quot;: &quot;絞り込みを足した&quot;, &quot;url&quot;: &quot;https://github.com/…&quot;}], &quot;mocks&quot;: [{&quot;path&quot;: &quot;docs/app/mock/issue-120-list.png&quot;, &quot;screen&quot;: &quot;予約の一覧（絞り込んだ後）&quot;, &quot;url&quot;: &quot;https://github.com/…&quot;}]}]</code>。Off なら <code>designs</code> は出ない</li>
+<li>影響する範囲（<code>impact</code>）・確認結果（<code>verification</code>）・未確認のこと（<code>unverified</code>）・元に戻す方法（<code>rollback</code>）・変更の量（<code>change_size</code>）・未検証の危険（<code>risks</code>）なども持つ。例: <code>&quot;unverified&quot;: {&quot;state&quot;: &quot;none&quot;, &quot;detail&quot;: &quot;確かめていないことは無い&quot;}</code>、<code>&quot;rollback&quot;: {&quot;state&quot;: &quot;unavailable&quot;, &quot;reason&quot;: &quot;AI の回答に無い&quot;}</code></li>
+<li>回答しないまま同じコマンドを打っても、同じ所で止まる</li>
+</ul>
+<p>承認するなら <code>--approve</code> を添えて打つ。マージの工程から続く。</p>
+<pre><code class="language-console">$ ndf run 106 --approve
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 本番へのマージを承認した
+#106 本番へのマージの承認を待つ
+#106 CI を待ってマージする
+  （以降は 1. と同じ）
+</code></pre>
+<p>却下するなら <code>--reject &lt;理由&gt;</code> を添える。AI は理由を受け取って実装を直し、設計とレビューもやり直して、もう一度承認を待って止まる（<code>hotfix</code>・<code>light</code> は作り直さずに止まる）。</p>
+<pre><code class="language-console">$ ndf run 106 --reject &quot;書き出しの上限件数を決めていない&quot;
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 本番へのマージを却下した
+#106 本番へのマージの承認を待つ
+#106 却下された: 書き出しの上限件数を決めていない → AI がコードを書く
+#106 AI がコードを書く
+  （以降は上と同じく、本番へのマージの承認で止まる）
+</code></pre>
+<p>承認を待っていない Issue を 1 つでも渡すと、どの Issue にも回答を書かず、引数の誤りで終わる。</p>
+<p>人が GitHub でマージする設定（<code>merge.actor: human</code>）のリポジトリでは、承認を求めず、マージの工程で止まる。</p>
+<pre><code class="language-console">#106 止まった（merge）: GitHub で人が https://github.com/example/app/pull/216 をマージするのを待っている（NDF はマージしない）。済んだ後に、同じコマンドで続きから進む
+</code></pre>
+<p><code>items</code> の <code>approval</code> には、上と同じ材料に、何を待つか（<code>on_github</code>）が加わる。<code>--approve</code>・<code>--reject</code> は受けず、引数の誤りで終わる。マージした後に <code>ndf run 106</code> を打つと、続きから進む。レビューで承認する設定（<code>approval.via: review</code>）では、同じ形で承認の工程（<code>approve_merge</code>）で止まり、PR の先頭がレビューで承認されるのを待つ。</p>
+<p>承認を待つ間に人が GitHub で直接マージしたときも、同じコマンドで最後まで進む。次は、レビューで承認する設定で、承認の無いままマージした後の表示である。止まる場合は <a href="../detail/run.html#%E5%BE%85%E3%81%A4%E9%96%93%E3%81%AB%E4%BA%BA%E3%81%8C-github-%E3%81%A7%E3%83%9E%E3%83%BC%E3%82%B8%E3%81%97%E3%81%9F%E3%81%8B%E9%96%89%E3%81%98%E3%81%9F%E3%81%A8%E3%81%8D">待つ間に人がマージしたとき</a> にある。</p>
+<pre><code class="language-console">$ ndf run 106
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#106 本番へのマージの承認を待つ
+#106 承認を待つ間に人が GitHub で PR #216 をマージした
+#106 CI を待ってマージする
+  （以降は 1. と同じ）
+</code></pre>
+<h2 id="4---release-major-でバージョンを出す">4. <code>--release major</code> でバージョンを出す</h2>
+<p>すべての Issue がマージされた後に、バージョンを上げる PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作り、設定のデプロイが通るまで待つ。バージョンを上げる工程は標準エラーに行を出さない。</p>
+<pre><code class="language-console">$ ndf --output-format=json run 104 --release major
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+#104 作業場所を作る
+#104 AI がコードを書く
+#104 検査を流す
+#104 レビューが必要な差分かを見分ける
+#104 AI が危ない変更の差分をレビューする
+#104 AI が文書の一式を実物に合わせる
+#104 変えた文書に関わる検査を流す
+#104 AI が文書の差分をコードと照らして 1 回だけ読む
+#104 PR を出す
+#104 PR #213 を出した
+#104 CI を待ってマージする
+#104 本番へのデプロイの結果を待つ
+#104 Issue を閉じて片付ける
+#104 終わった: PR #213 をマージした
+{&quot;tool&quot;: &quot;run&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;summary&quot;: &quot;1 件の Issue をマージした&quot;, &quot;items&quot;: [{&quot;kind&quot;: &quot;issue&quot;, &quot;name&quot;: &quot;#104&quot;, &quot;result&quot;: &quot;done&quot;, &quot;pr&quot;: 213, &quot;usd&quot;: 0.7021, &quot;docs&quot;: &quot;docs/app/detail/login.md, docs/app/design.md&quot;}], &quot;metrics&quot;: {&quot;done&quot;: 1, &quot;stopped&quot;: 0, &quot;usd&quot;: 0.7021, &quot;release&quot;: {&quot;version&quot;: &quot;2.0.0&quot;, &quot;pr&quot;: &quot;https://github.com/example/app/pull/214&quot;, &quot;release&quot;: &quot;https://github.com/example/app/releases/tag/v2.0.0&quot;, &quot;debt&quot;: {&quot;net_lines&quot;: 412, &quot;complex&quot;: 6, &quot;duplicates&quot;: 37, &quot;hot&quot;: [[&quot;src/app/login.py&quot;, 4]], &quot;unmeasured&quot;: [], &quot;exceeded&quot;: [&quot;複雑度 15 超の関数が +2 個（上限 0 個）&quot;, &quot;コードの行数が +412 行（上限 300 行）&quot;, &quot;1 個のファイルを 3 本より多い PR が触った&quot;], &quot;issue&quot;: &quot;https://github.com/example/app/issues/215&quot;}}}}
+</code></pre>
+<p><code>metrics.release</code> が、出したバージョン・バージョンを上げた PR・GitHub Release の URL を持つ。<code>debt</code> は前のバージョンから測った負債で、上限を超えたので <code>exceeded</code> に理由が並び、リファクタリングの Issue（<code>issue</code>）を起票した。超えなければ <code>exceeded</code> は空で、<code>issue</code> は空文字である。<code>unmeasured</code> は測れなかった指標と理由で、あっても止まらない。端末の表では URL が途中で切れるので、URL を使うときは JSON で受ける。</p>
+<p>外す時機を過ぎたフィーチャートグルがあれば、<code>debt</code> に <code>flags</code> が付き、フラグの名前（<code>flag</code>）・外すか決めるか（<code>kind</code> の <code>remove</code>・<code>decide</code>）・起票した Issue（<code>issue</code>）が 1 行ずつ並ぶ。</p>
+<p>Issue の番号を省くと、リリースだけを行う。</p>
+<pre><code class="language-console">$ ndf --output-format=json run --release patch
+片付け: 0 件（消さずに知らせるものは結果の warnings）
+{&quot;tool&quot;: &quot;run&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;summary&quot;: &quot;リリースした&quot;, &quot;items&quot;: [], &quot;metrics&quot;: {&quot;done&quot;: 0, &quot;stopped&quot;: 0, &quot;usd&quot;: 0, &quot;release&quot;: {&quot;version&quot;: &quot;2.0.0&quot;, &quot;pr&quot;: &quot;https://github.com/example/app/pull/214&quot;, &quot;release&quot;: &quot;https://github.com/example/app/releases/tag/v2.0.0&quot;}}}
+</code></pre>
+<p>この例は、前のリリースの後にマージされた PR が無い場合である。新しいバージョンを作らず、今のバージョンの情報を返す。</p>
+<p>版の番号を上げる PR を作らないリポジトリでは、前のリリースより新しいコミットが無ければ、今のバージョンを返さず、出すものが無いことを理由に示して止まる。</p>
+<p>リリースの途中で止まったとき（CI が通らない、CD が失敗したなど）は、<code>status</code> が <code>stopped</code>、<code>cause.kind</code> が <code>unknown</code> になり、終了コードは 1 である。原因を直して同じコマンドを打つと、GitHub の状態から続きの位置を決める。開いている PR があれば CI の待ちから、マージ済みなら CD の待ちから進み、同じバージョンを 2 度作らない。本番ブランチを開発のブランチへ戻せずに止まったときは、理由に戻す PR の URL が出て、次の実行が始めに戻してから進む。同じ Issue の番号で実行し直しても、出したバージョンを出し直さない。</p>
+<h2 id="5---report-で時間と費用を集計する">5. <code>--report</code> で時間と費用を集計する</h2>
+<p>工程を進めず、記録だけを読んで Issue ごとの時間と使用量を出す。番号を省くと記録のある全件である。</p>
+<pre><code class="language-console">$ ndf run --report
+3 件の Issue の時間の内訳と使用量と手戻り率と取り消しを集計した
+
+Issue  結果     PR   着手からマージ  PR からマージ  取り消し  トークン  キャッシュの読み取り  従量の費用  直した回数  止まりから再開     原因の PR  工程ごと（分）                                                               工程ごとに読ませた量                       時間の内訳（分）                                       バージョン  週
+-----  -------  ---  --------------  -------------  --------  --------  --------------------  ----------  ----------  -----------------  ---------  ---------------------------------------------------------------------------  -----------------------------------------  -----------------------------------------------------  ----------  --------
+#101   done     210  48.6 分         15.2 分        無い      820k      18M                   -           2           -                  -          prepare=0.4 build=12.1 docs=4.0 check=4.8 fix=9.9 review=3.0 pr=0.3 merge=15.2 close=0.2  build=310k docs=150k fix=170k review=60k   ai=29.0 check=4.8 ci=6.1 queue=9.1 stopped=0.1 other=0.5  3.4.0       2026-W50
+#103   done     212  1530.2 分       12.6 分        無い      2.8M      62M                   -           3           1440.0 分 29.5 分  #198       prepare=0.4 build=10.9 docs=3.8 check=8.5 fix=22.3 review=1.8 pr=0.3 merge=12.6 close=0.2  build=600k docs=300k fix=1.4M review=120k  ai=38.8 check=8.5 ci=4.0 queue=8.6 stopped=1469.4 other=0.9  3.4.0       2026-W51
+#105   stopped  215  -               -              無い      640k      14M                   -           0           -                  -          prepare=0.3 build=9.4 docs=3.5 check=2.1 review=1.6 pr=0.3                    build=380k docs=110k review=60k            ai=14.5 check=2.1 stopped=0.2 other=0.6                3.5.0       2026-W51
+
+計数: issues=3, merged=2, lead_seconds_median=47364.0, pr_to_merge_seconds_median=834.0, rework=1, rework_rate=0.5, reverted=0, reverted_rate=0.0, repo=example/app, resumes=2, resume_seconds_median=44085.0, stopped=1, used=4.3M トークン（ほかにキャッシュの読み取り 94M）, breakdown_seconds={...}, by_version=[{version=3.4.0, issues=2, ...}, {version=3.5.0, issues=1, ...}], by_step=[{step=fix, issues=2, ...}, {step=build, issues=3, ...}, ...], by_version_step=[{version=3.4.0, step=fix, ...}, ...], by_week=[{week=2026-W50, issues=1, ...}, {week=2026-W51, issues=2, compared_with=2026-W50, change={lead_seconds_median=null, pr_to_merge_seconds_median=null, usd_median=null, rework_rate=null, reverted_rate=null}, improved=false, ...}]
+</code></pre>
+<ul>
+<li>着手からマージまでは、最初の工程の始まりから <code>merge</code> が通った時までである。人が止めて置いた時間も含むので、<code>#103</code> は長い。時間の内訳を見ると、その大半が止まり（<code>stopped</code>）で、承認の回答の待ちなら <code>human</code> に分かれる</li>
+<li><code>merge</code> の時間は、CI の待ち（<code>ci</code>）とマージされるまでの merge queue の待ち（<code>queue</code>）に分かれる</li>
+<li><code>#105</code> は止めた記録なので、着手からマージまでが空になる。止めた工程のそこまでの使用量も <code>tokens</code> と <code>usd</code> に入り、換算の額は <code>stopped_usd</code> に数える。額を読めずに見込みで数えた分は <code>usd_estimated</code> に出る</li>
+<li>中央値は、マージまで通った Issue（ここでは <code>#101</code> と <code>#103</code>）だけで計算する</li>
+<li>止まりから再開までは、止まってから同じ番号でもう一度実行されるまでの時間で、再開のたびに 1 つ並ぶ。<code>resume_seconds_median</code> は、その全部の中央値である。承認待ちと、まだ再開していない止まりは数えない</li>
+<li>手戻り率（<code>rework_rate</code>）は、マージまで通った Issue のうち、PR の本文に <code>Caused-by: #&lt;番号&gt;</code> の行で原因の PR を書いたもの（ここでは PR 198 の手戻りを直した <code>#103</code>）の割合である。書かれていない PR は手戻りに数えないだけで、工程は止めない</li>
+<li><code>by_version</code> は、最後の工程を行った NDF のバージョンごとに同じ計数を出す。バージョンを記録していない前の記録は <code>version</code> が空になる</li>
+<li><code>by_week</code> は、Issue をマージした週（マージまで通っていなければ最後に終わった工程の週）ごとに同じ計数を出し、2 週目からは前の週と比べた 5 つの数値（着手からマージまでの中央値・PR を出してからマージまでの中央値・費用の中央値・手戻り率・取り消した PR の割合）の差を <code>change</code> に、改善したかを <code>improved</code> に添える。ここでは 2026-W51 のマージまで通った Issue が 3 件より少ないので、差はすべて空になる</li>
+<li><code>PR からマージ</code> は、PR の工程が通ってからマージの工程が通るまでで、ドラフトの期間と人の承認の待ちを含む。<code>取り消し</code> は、既定ブランチの履歴でその Issue の PR を revert した PR（<code>#&lt;番号&gt;</code>）かコミットで、無ければ「無い」、履歴を読めなければ <code>-</code> になる（<a href="../detail/run-report.html">取り消した PR</a>）</li>
+<li>フィーチャートグルを引いた Issue には、表の <code>フラグ</code> の列に <code>issue_digest=on</code> のように効いた値が出る。Off なら <code>off</code>、工程によって値が違えば <code>changed</code>、引いていなければ <code>-</code> になる。On と Off を比べた計数は <code>by_feature</code> に出る（<a href="../detail/run-report.html">数え方</a>）</li>
+<li><code>工程ごとに読ませた量</code> は、AI を呼んだ工程ごとの、新しく読ませた量（入力とキャッシュの書き込みの和）である。全件を工程別に分けた計数は <code>by_step</code>、バージョンと工程で分けた計数は <code>by_version_step</code> に出る（<a href="../detail/run-report.html#%E5%B7%A5%E7%A8%8B%E3%81%94%E3%81%A8%E3%81%AE%E4%BD%BF%E7%94%A8%E9%87%8F">工程ごとの使用量</a>）</li>
+</ul>
+<p><code>--release</code> で作るバージョンを上げる PR の本文にも、そのリリースに入った Issue の着手からマージまでの時間とトークンの量（キャッシュの読み取りを除く）の中央値が <code>## ndf run の実測</code> として載る。従量の接続で払った額があれば、その合計もドルで添える。</p>
+<h2 id="6---status-で進み具合を読む">6. <code>--status</code> で進み具合を読む</h2>
+<p>工程を進めず、AI も呼ばずに、記録だけを読んで Issue ごとの今の状態を出す。<code>ndf run</code> が流れている途中に、別の端末やプロセスから打てる。番号を省くと記録のある全件である。</p>
+<pre><code class="language-console">$ ndf run --status
+4 件の Issue の進み具合を出した
+
+Issue  状態     工程            理由                                    PR   トークン                        キャッシュの読み取り  従量の費用  最後に変わった時刻
+-----  -------  --------------  --------------------------------------  ---  ------------------------------  --------------------  ----------  -------------------------
+#101   done     -               -                                       210  820k                            18M                   -           2026-12-13T02:41:07+00:00
+#103   running  merge           -                                       212  1.1M                            24M                   $0.42       2026-12-13T03:05:44+00:00
+#106   waiting  approve_merge   本番へのマージの承認を待っている        216  1.7M                            38M                   -           2026-12-13T02:58:19+00:00
+#107   lost     check           -                                       -    390k（読めない呼び出し 1 件を除く）  8.6M                  -           2026-12-13T01:12:30+00:00
+
+計数: status_version=1, issues=4
+</code></pre>
+<ul>
+<li><code>#106</code> のように人の答えを待っているものは <code>waiting</code> で、JSON では <code>items[].approval</code> に何を承認するかと読む材料が入る</li>
+<li><code>#107</code> は記録が進行中のまま、進めていたプロセスが無い（落ちた・Ctrl+C で止めた）ので <code>lost</code> になる。同じ番号で <code>ndf run 107</code> を打ち直すと続きから進む</li>
+<li>渡されたが同時に流す数のスロットが空かずにまだ始めていない Issue は <code>queued</code>（待機）で、理由の列に <code>同時に流す数のスロットが空くのを待っている（1 番目）</code> のように並び順が出る。JSON では <code>items[].position</code> に入る（次に始まるものが 1。<a href="../detail/run-status.html">詳細設計書</a>）</li>
+<li>終了コードはいつも 0 である</li>
+<li>Issue を 1 件だけ指すと（<code>ndf run --status 107</code>）、表に <code>工程ごと</code> の列（<code>prepare=done build=done check=failed …</code>）が増え、JSON の <code>items[].step_progress</code> に工程ごとの状態・始まり・秒・やり直した回数と、失敗した工程の出力の末尾が入る（<a href="../detail/run-status.html#1-%E4%BB%B6%E3%81%AE%E5%B7%A5%E7%A8%8B%E3%81%94%E3%81%A8%E3%81%AE%E7%B5%8C%E9%81%8E">詳細設計書</a>）</li>
+<li><code>--detach</code> で動かしている Issue には、JSON の <code>items[].tmux</code> につなぐコマンド（例 <code>tmux -L ndf-run-app-1 attach -t =ndf-run-app-1</code>）が入る</li>
+<li>ログインが無い・利用上限などで止まった Issue には、JSON の <code>items[].stop</code> に停止理由の種類と値（例 <code>{&quot;kind&quot;: &quot;usage_limit&quot;, &quot;resets_at&quot;: &quot;2026-12-13T15:00+09:00&quot;, ...}</code>）が入る。始める前に止まって記録の無い Issue も、<code>stopped</code> の行で出る（種類の一覧は <a href="../detail/run.html#%E5%81%9C%E6%AD%A2%E7%90%86%E7%94%B1%E3%82%92%E7%A8%AE%E9%A1%9E%E3%81%A7%E8%AA%AD%E3%82%80">詳細設計書</a>）</li>
+</ul>
+<h2 id="7---detach-で会話と分離して動かす">7. <code>--detach</code> で会話と分離して動かす</h2>
+<p>会話が止まっても進み続けるように、tmux のセッションの中で動かしてすぐに戻る。進み具合は <code>--status</code>、画面は返したコマンドでつないで見る。</p>
+<pre><code class="language-console">$ ndf run 101 102 --detach
+tmux のセッション ndf-run-app-1 で ndf run を動かし始めた。進み具合は ndf run --status、画面は tmux -L ndf-run-app-1 attach -t =ndf-run-app-1
+</code></pre>
+<ul>
+<li>tmux が無ければ起動せず、入れ方を添えて依存の欠け（終了コード 69）で終わる</li>
+<li>同じ Issue を動かしているセッションがあれば、新しく起動せずに止まる</li>
+<li>セッションの中の <code>ndf run</code> は、ログインしていない・別の設定のディレクトリを見ているときは、どの Issue も始めずに止まる。異常で終われば決めた回数まで同じ引数で起動し直す。どちらで止まっても、セッションが閉じた後に <code>--status</code> で理由を読める</li>
+<li>流している途中に NDF を新しいバージョンへ上げると、セッションの中の <code>ndf run</code> は次の工程を始める前に止まり、新しいバージョンの <code>bin/ndf</code> で同じ引数のまま起動し直して続きから進む。この起動し直しは回数に数えない</li>
+</ul>
+<h2 id="8---stop-で流している-issue-を止める">8. <code>--stop</code> で流している Issue を止める</h2>
+<p><code>ndf run 101 102 --detach</code> を流している途中に、#101 だけを止める。AI と検査が動き続けて費用が増えないよう、その Issue の子のプロセスもすぐ止める。別の端末やプロセスから打つ。</p>
+<pre><code class="language-console">$ ndf run --stop 101 105
+2 件のうち 1 件を止めた
+
+kind   name  result           reason                                           children
+-----  ----  ---------------  -----------------------------------------------  --------
+issue  #101  stopped_by_user  人が ndf run --stop で止めた。同じ番号でもう一…  48211
+issue  #105  not_running      動いていない（状態: done）ので何もしていない     -
+
+計数: issues=2, stopped_by_user=1
+</code></pre>
+<ul>
+<li><code>children</code> は止めた子（AI と検査のコマンド）のプロセスの組の番号である</li>
+</ul>
+<p>工程の中で固まって工程の境目に来ない Issue は、<code>ndf run --stop --now 101</code> で工程の境目を待たずに止める（緊急停止）。結果の出方は上と同じで、項目に止めた工程（<code>step</code>）が付く。同じプロセスで流しているほかの Issue も一緒に止まるので、その番号を知らせる文が出る。</p>
+<p>止めた理由は <code>ndf run --stop 101 --reason &quot;#50 の直しを待つ&quot;</code> のように残せる。<code>reason</code> の欄の文の後ろに「止めた理由: #50 の直しを待つ」と続く。</p>
+<ul>
+<li><code>#102</code> は同じセッションのまま最後まで進む。<code>--status</code> では <code>#101</code> が <code>stopped_by_user</code> と出て、失敗で止まった <code>stopped</code>・落ちた <code>lost</code> と見分けられる</li>
+<li>後で <code>ndf run 101</code> を打つと、止まった工程から続く</li>
+<li>流している側が決めた秒のうちに止まりを記録しなければ <code>requested</code> を返し、次の工程の境目で止まる</li>
+<li>決めた秒のうちに工程の境目に来ない（固まった）プロセスは、流す Issue がすべて止める番号なら終わらせて <code>lost</code> を返す。理由に最後に工程を記録した時刻が出る。記録は工程の途中のまま残るので、後で <code>ndf run 101</code> を打つとその工程から続く</li>
+<li>止めて Issue が残らなくなった <code>--detach</code> のセッションは閉じる</li>
+<li>終了コードは 0 である。別のホストの記録は作り直す前のコンテナのものなので、動いていないものとして <code>not_running</code> を返す</li>
+</ul>
+<h2 id="終了コード">終了コード</h2>
+<table>
+<thead>
+<tr>
+<th>終わり方</th>
+<th><code>status</code></th>
+<th><code>cause.kind</code></th>
+<th>終了コード</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>すべての Issue が終わり、リリースも済んだ</td>
+<td><code>ok</code></td>
+<td>-</td>
+<td>0</td>
+</tr>
+<tr>
+<td>止まった Issue か、承認を待つ Issue がある</td>
+<td><code>stopped</code></td>
+<td><code>incomplete</code></td>
+<td>6</td>
+</tr>
+<tr>
+<td>リリースに失敗した</td>
+<td><code>stopped</code></td>
+<td><code>unknown</code></td>
+<td>1</td>
+</tr>
+<tr>
+<td>NDF の導入に新しいバージョンがあり、次の工程を始めずに（マージの順番を待つ間なら、待つのをやめて）終えた（<code>metrics.relaunch</code> に新しい <code>bin/ndf</code>）</td>
+<td><code>stopped</code></td>
+<td><code>relaunch</code></td>
+<td>76</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="../methodology.html">前: 開発方法論</a><a href="../plan.html">次: NDF 実装計画</a></div></main>
+</div>
+</body>
+</html>

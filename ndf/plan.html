@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDF 実装計画 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf</span>NDF 実装計画</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/plan/">docs/ndf/fragments/plan/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul><li class="h2"><a href="#12-系で目指す姿">12 系で目指す姿</a></li><li class="h2"><a href="#マイルストーンと目指すバージョン">マイルストーンと目指すバージョン</a></li><li class="h2"><a href="#並行開発の計画">並行開発の計画</a></li></ul></nav>
+<main>
+<h1 id="ndf-実装計画">NDF 実装計画</h1>
+<p>12 系で目指す姿と、そこまでの順番を書く。済んだものは消す。背景は <a href="requirements.html#%E7%9B%AE%E7%9A%84">要求定義書</a>、ベンチマークのリポジトリと確かめ方は ai-plugins の <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/development-guideline.md#ndf-%E3%82%92%E4%BD%BF%E3%81%86%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA%E3%83%99%E3%83%B3%E3%83%81%E3%83%9E%E3%83%BC%E3%82%AF">開発指針</a> にある。</p>
+<h2 id="12-系で目指す姿">12 系で目指す姿</h2>
+<ol>
+<li><strong>ベンチマークの 5 つのリポジトリが、<code>ndf run</code> で開発できている。</strong> 初期開発の nd-factory・carul・carte は <code>prototype</code> の工程で、運用中の carmo-system-console・carmo-cdk はモードの工程で通る</li>
+<li><strong>工程は <code>ndf run</code> の 1 つのワークフローが進める。</strong> フェーズとモードはスクリプトが決め、モードごとの工程はデータで持つ。AI の会話が工程を進める仕組み（ステートマシン・プラン・並列の計画）は無い。中継は、人の会話とアカウントの登録簿のために残す（<a href="detail/relay.html#%E4%B8%AD%E7%B6%99%E3%82%92%E6%AE%8B%E3%81%99%E7%90%86%E7%94%B1">理由</a>）</li>
+<li><strong>人が手を止めるのは、モードで決まる承認と、取り返しのつかない操作だけである。</strong> <code>ndf run</code> が止まって問い、回答を渡すと続きから進む</li>
+<li><strong>レビューは <code>ndf run</code> の工程の中で、Claude Code が回数の上限つきで行う</strong></li>
+<li><strong>作る・消すはスクリプトが行う。</strong> ブランチ・worktree・テストの結果・Issue の下書きが残り続けない</li>
+<li><strong>文書は一式だけである。</strong> <code>docs/specifications/</code> と、Issue ごとの文書の手順は無い</li>
+<li><strong>量が減っている。</strong> <code>plugins/ndf/src</code> は 8 万行以下（今は約 21 万行）。Skill は数の目標を置かず、11 系の工程を進めるための手順の文と、役目の無くなった Skill だけを消す。判断の基準などの良い中身は残し、<code>ndf run</code> の工程の指示から読ませる</li>
+<li><strong>測っている。</strong> Issue ごとの着手からマージまでの時間と費用を <code>ndf run</code> が記録し、リリースごとに比べられる</li>
+</ol>
+<p>8 で測った週ごとの差から改善を探す所は、次の 2 つを <code>ndf supervisor</code> の判断に足して作った。1 週の費用の上限だけが、掘るのを動かした後の 2 週の実測を待つ。</p>
+<ul>
+<li><strong>掘る:</strong> 既存の <code>ndf supervisor</code> の判断から、ずれた数値だけについて AI に原因をコードと記録で確かめさせ、動かしたい数値と今の値・原因の file:line か記録の数値・良くなる見込み・開発方法論の U 利用者・I 影響・A 説明責任・S 仕様の変化の判定の 4 点がそろった候補だけを返させる。新しい常駐の仕組みを作らないのは、判断の費用と仕組みを増やさないためである。1 週の費用の上限は、最初の 2 週の実測で決める</li>
+<li><strong>選ぶ:</strong> 不具合の直しを除き、選ばれた候補だけを流す。初期開発では人が週 1 回選び、運用中では開発者が選ぶ。ただし、害を負う人が作る人と別にいる所と、外へ説明する責任のある所（売上や数字の計上など）に触れる候補は、開発方法論の G3・G4 に従い、その所を持つ部門（人がリポジトリの宣言に書く）の判断の材料をそろえて止め、開発者が選んだだけでは流さない。勝手に進めてよい範囲はリポジトリのフェーズと変える所の性質で決まり、NDF は部門との対話を置き換えないためである。流した候補には、リリースから決まった日数の後に同じ数値で測り直す受け入れ条件を付け、効かなかった変更は戻すか次の候補の材料にする</li>
+</ul>
+<h2 id="マイルストーンと目指すバージョン">マイルストーンと目指すバージョン</h2>
+<p>マイルストーンの名前はバージョンを持たない（ai-plugins の決まり）。どのバージョンで出すかの見込みをここに書く。</p>
+<table>
+<thead>
+<tr>
+<th>マイルストーン</th>
+<th>目指すバージョン</th>
+<th>達成したと言える条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>71 初期開発のベンチマークで毎日使える ndf run</td>
+<td>12.1</td>
+<td>nd-factory・carul・carte で、<code>ndf run</code> が Issue を 1 件ずつマージした。作ったものが片付き、時間と費用を集計できる</td>
+</tr>
+<tr>
+<td>72 運用中のリポジトリを ndf run で開発する</td>
+<td>12.2</td>
+<td>carmo-system-console・carmo-cdk と同じ設定の試しのリポジトリで、<code>standard</code> の Issue が承認・レビュー・検証ブランチを経てマージされた</td>
+</tr>
+<tr>
+<td>73 11 系の会話の工程・並列の計画・承認ゲート・hook を消す</td>
+<td>12.3</td>
+<td><a href="https://github.com/devbasex/ai-plugins/issues/6007">#6007</a>（運用中・<code>trunk</code> でないリポジトリも 12 系に一本化する）の子の Issue がすべて閉じ、nd-factory・carul・carte の開発が 12 系（<code>ndf run</code>・<code>ndf supervisor</code>）で回せる。消しても、版上げの PR に載るベンチマークとの照合で食い違いが無い</td>
+</tr>
+<tr>
+<td>74 中継・レビューの収束・確定仕様を消す</td>
+<td>12.4</td>
+<td>目指す姿の 6・7 を満たす。名前に中継とあるが、中継は消さない（<a href="detail/relay.html#%E4%B8%AD%E7%B6%99%E3%82%92%E6%AE%8B%E3%81%99%E7%90%86%E7%94%B1">理由</a>）</td>
+</tr>
+<tr>
+<td>75 Web アプリの開発の支え</td>
+<td>12.x の間</td>
+<td>ベンチマークで必要になった順に入れる</td>
+</tr>
+</tbody>
+</table>
+<h2 id="並行開発の計画">並行開発の計画</h2>
+<p><code>ndf run &lt;番号&gt;... --concurrency 5</code> で並べて進める。ファイルの重なりで順番を付けず、衝突はマージの直前に解く（変えたファイルの重なる PR のマージの順番は、実装の後に <code>ndf run</code> が付ける）。計画で順番を付けるのは、意味の依存があるときだけにする。マシンでは <code>ndf supervisor</code> がキューを持って流し続けられる（<a href="detail/queue.html">詳細</a>）。下の表は、キューの順番を決めるときの意味の依存の材料である。</p>
+<table>
+<thead>
+<tr>
+<th>波</th>
+<th>Issue</th>
+<th>待つもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2</td>
+<td>#5782 ベンチマークの確かめ・#4608 手元の <code>ndf</code>・#4011 <code>ndf ci watch</code></td>
+<td>無し</td>
+</tr>
+<tr>
+<td>3</td>
+<td>12.1 を出す → #5783 初期開発の 3 つを <code>ndf run</code> へ移す</td>
+<td>無し</td>
+</tr>
+<tr>
+<td>4</td>
+<td>#5769 モードと工程の定義</td>
+<td>無し</td>
+</tr>
+<tr>
+<td>4</td>
+<td>#5776 hook・#3820・#3821・#3881・#5664・#5233・#4330・#3787・#5132・#5133（減らすだけのもの）</td>
+<td>無し</td>
+</tr>
+<tr>
+<td>5</td>
+<td>#5770 承認・#5771 レビュー・#5784 検証ブランチ・#4990 保護のあるマージ・#5574・#5564 Redmine・#5591 秘密</td>
+<td>#5769</td>
+</tr>
+<tr>
+<td>6</td>
+<td>#5772 先に書く文書・#5738 設計のレビュー・#5465〜#5468 デプロイ</td>
+<td>#5770</td>
+</tr>
+<tr>
+<td>6</td>
+<td>#5773 会話の工程・#5774 並列の計画・#5775 承認ゲート・#5777 Skill。それぞれ、解いていた問題と工夫を洗い出し、継承するものを <code>ndf run</code> か Skill の基準へ移してから消す</td>
+<td>#5783（初期開発の 3 つが移った後）・#6007 の子</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>75 の Issue</td>
+<td>ベンチマークで必要になったとき</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>#6386 マージ後に残る確かめを環境ごとに流す <code>ndf verify</code>（<a href="detail/queue-verify.html">設計</a>）</td>
+<td>サブコマンド <code>ndf verify</code> と <code>ndf supervisor</code> の確かめのサイクルを作る</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>#6479 3 つの役（オーガナイザー・ワーカー・レフェリー）と判断のはしご、人との窓口のアダプター（<a href="detail/roles.html">設計</a>）</td>
+<td>設計の承認の後に、アダプター・レフェリーの捌き・指針の読み込み・設計の承認のそろえを分けた Issue で作る</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>#6576 MVV に照らして問題を調べて起票する課題発見（<a href="detail/queue-discover.html">設計</a>）</td>
+<td>Skill と <code>ndf discover</code>・<code>ndf supervisor</code> からの呼び出し・改善の候補の「掘る」の統合・観点ごとの数の人への知らせを作った。残りの見直しの調査から 2 つの項目を外すこと（<a href="detail/queue-discover.html#%E8%A6%8B%E7%9B%B4%E3%81%97%E3%81%AE%E8%AA%BF%E6%9F%BB%E3%81%A8%E3%81%AE%E5%88%86%E3%81%91%E6%96%B9">見直しの調査との分け方</a>）は、分けた Issue で作る</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>#6685 版を出さないリポジトリでも、<code>ndf supervisor</code> の巡回が負債を測って起票する（<a href="detail/run-refactoring.html#%E5%B7%A1%E5%9B%9E%E3%81%A7%E6%B8%AC%E3%82%8B">設計</a>）</td>
+<td>測りの記録・巡回の契機と子プロセス・設定のキーとフェーズの既定・開いている Issue への追記・範囲へ入れることを作る</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>#6691 新しい機能を設定のフラグで On/Off するフィーチャートグル（<a href="detail/feature-toggles.html">設計</a>）</td>
+<td>残りは、<a href="detail/feature-toggles.html#%E4%BD%9C%E3%82%8A%E3%81%AE-issue-%E3%81%AE%E5%88%86%E3%81%91%E6%96%B9">作りの Issue の分け方</a>の 6（nd-factory の側）だけ</td>
+</tr>
+<tr>
+<td>随時</td>
+<td>#6695 ビギナーモード: 人へ出す文を利用者の段階に合わせた漢字と言葉にし、学ぶ問いと守りの検査を足す（<a href="detail/beginner-mode.html">設計</a>）</td>
+<td><a href="detail/beginner-mode.html#%E4%BD%9C%E3%82%8A%E3%81%AE-issue-%E3%81%AE%E5%88%86%E3%81%91%E6%96%B9">作りの Issue の分け方</a>のとおりに作る。キッズモードの扱いは devbasex/nd-factory#1695 の設計の承認で決め直す</td>
+</tr>
+</tbody>
+</table>
+<p>運用中の 2 つが使う Skill とコマンド（<code>pr</code>・<code>worktree</code>・<code>release</code>・<code>ndf-policies</code> の cherry-pick の手順など）は、#5784 などで <code>ndf run</code> が代わりを持つまで消さない。</p>
+<p><strong>12.x で機能を足す変更は、見合う量の古い仕組みを消す変更と組にする。</strong></p>
+<p><strong>11 系の仕組みを消すときは、継承するものを移してから消す。</strong> 消す PR の本文に、工夫ごとに「<code>ndf run</code> へ移す」「Skill の判断の基準に残す」「不要（理由）」を表で書く。新しい仕組みを足す前には、11 系に同じ働きのものが無かったかを探す（<a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/development-guideline.md#%E6%8C%87%E9%87%9D">開発指針</a> の指針 13）。</p>
+<div class="pager"><a href="mock/ndf-run.html">前: コマンドの見本: ndf run</a><a href="requirements.html">次: NDF 要求定義書</a></div></main>
+</div>
+</body>
+</html>

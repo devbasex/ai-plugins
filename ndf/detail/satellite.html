@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nd-factory のセッションの外からの監視と、フロントの操作の代行 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>nd-factory のセッションの外からの監視と、フロントの操作の代行</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/satellite/">docs/ndf/fragments/detail/satellite/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#モジュールの構成">モジュールの構成</a></li><li class="h2"><a href="#監視の決定">監視の決定</a></li><li class="h2"><a href="#読めないときの知らせ">読めないときの知らせ</a></li><li class="h2"><a href="#フロントの操作の決定">フロントの操作の決定</a></li><li class="h2"><a href="#単体テストの観点">単体テストの観点</a></li></ul></nav>
+<main>
+<h1 id="nd-factory-のセッションの外からの監視とフロントの操作の代行">nd-factory のセッションの外からの監視と、フロントの操作の代行</h1>
+<p>nd-factory のセッション（コンテナの中で開発を進める会話）を、その外にいる別の会話が見守り、利用者の回答が要る質問や、止まった Issue を利用者へ知らせる。利用者に頼まれたときは、nd-factory の画面（フロント）でしかできない設定も代行する。手順は Skill <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/plugins/ndf/skills/satellite/SKILL.md"><code>satellite</code></a> が持ち、この文書は作りと理由を持つ。この文書の「監視」は、外の会話が対象のセッションの変化を見ることを指す。</p>
+<p><strong>例:</strong> 監視の途中で GitHub の認証が切れ、PR の一覧が読めなくなった。その間に対象のセッションが利用者への質問を 1 件出すと、質問は次の周（既定は 120 秒ごと）に <code>[変化] 質問 …</code> の行で届く。PR が 3 回続けて読めなければ、<code>3 回続けて読めない: gh（HTTP 401: Bad credentials）</code> の行も 1 回だけ出る。</p>
+<h2 id="モジュールの構成">モジュールの構成</h2>
+<table>
+<thead>
+<tr>
+<th>部品</th>
+<th>動く所</th>
+<th>責務</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>assets/watch.sh</code></td>
+<td>監視する会話の側</td>
+<td>一定の間隔でセッションの状態と PR の一覧を読み、前回から変わった行と、続けて読めないものだけを出す</td>
+</tr>
+<tr>
+<td><code>assets/session_state.py</code></td>
+<td>対象のコンテナの中</td>
+<td>計画・動いている Issue・質問・最後の報告を 1 行ずつ出す。会話の終わりの発言も読める</td>
+</tr>
+<tr>
+<td><code>assets/front.mjs</code></td>
+<td>監視する会話の側</td>
+<td>利用者の Chrome に専用のタブを 1 つ開き、フロントを読む・操作する。Chrome へのつなぎ方は <a href="external-services.html">外部サービスとの接続</a> の <code>chrome-cdp</code> に任せる</td>
+</tr>
+<tr>
+<td><code>restraints.md</code></td>
+<td>監視する会話の側</td>
+<td>頼まれた範囲だけを行う縛りの文。利用者が会話で頼んだことを Claude ができる範囲のすべてで行うミッションのセッションでは、縛りを緩めた文に替わる</td>
+</tr>
+</tbody>
+</table>
+<h2 id="監視の決定">監視の決定</h2>
+<ul>
+<li><strong>対象のコンテナには何も置かない。</strong> <code>session_state.py</code> は標準入力で送り込んで動かし、読むだけで何も変えない。監視する側と対象のプラグインのバージョンが違っても、監視する側のスクリプトで読める。</li>
+<li><strong>変化だけを出す。</strong> 状態の全部を毎回出すと、監視する会話の文脈が同じ内容で埋まり、質問が紛れる。前回の状態をファイルに置くので、監視を張り直しても続きから出て、切れていた間の変化も拾える。</li>
+<li><strong>セッションの状態と PR の一覧を別々に読む。</strong> 利用者の回答が要る質問が、関係の無い GitHub の失敗（上限・認証切れ・通信の失敗）で隠れると、対象のセッションが待つだけの時間が延びる。片方が読めない周も、読めた方の変化はその周のうちに出す。</li>
+<li><strong>読めなかったものは、前回の行をそのまま残す。</strong> 読めないことと無くなったことを混ぜると、<code>[消えた]</code> の誤報が出て、次に読めた周に同じ行が出し直される。残す行は読めなかったものごとに決め、計画だけが読めない周でも、質問の変化は出す。</li>
+<li><strong>PR を初めて読めた周は、終わった PR を並べない。</strong> 監視の始めから GitHub が読めないと比べる前回が無く、マージ済みと閉じた PR の一覧がまとめて変化として出てしまうためである。</li>
+</ul>
+<h2 id="読めないときの知らせ">読めないときの知らせ</h2>
+<p>監視が読むものは次の 4 つで、読めない回数はそれぞれ別に数える。</p>
+<table>
+<thead>
+<tr>
+<th>名前</th>
+<th>読めないとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>経路</td>
+<td>対象のコンテナへ届くコマンドが失敗したか、時間切れになった</td>
+</tr>
+<tr>
+<td>計画</td>
+<td>コンテナには届いたが、<code>ndf supervisor --status</code> の結果が読めないか、止まった結果だった</td>
+</tr>
+<tr>
+<td>質問</td>
+<td>コンテナには届いたが、<code>ndf ask list</code> の結果が読めないか、止まった結果だった</td>
+</tr>
+<tr>
+<td>gh</td>
+<td><code>gh pr list</code> が失敗したか、時間切れになった</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>3 回続けて読めないときに 1 回だけ知らせる。</strong> 1 回の通信の失敗は次の周で直ることが多く、毎回知らせると本当に止まったときの行が紛れる。同じ周に 3 回目になったものは 1 行にまとめ、また読めるようになったときも 1 行出す。</li>
+<li><strong>知らせには、読めなかったものの名前と、失敗の出力の最後の 1 行を載せる。</strong> 読む側が経路・計画・質問・gh を 1 つずつ試さなくても、原因を切り分けられる。出力の無い失敗は終了コードを載せる。</li>
+<li><strong>経路が切れた周は、計画と質問の回数を増やさず、0 にも戻さない。</strong> コンテナに届かなければ、この 2 つが読めるかは分からない。知らせには経路だけを載せ、読めないと確かめていないものの名前を出さない。</li>
+</ul>
+<h2 id="フロントの操作の決定">フロントの操作の決定</h2>
+<ul>
+<li><strong>専用のタブを使い回し、利用者のタブに触れない。</strong> GitHub へ移って戻る設定は、同じタブでないと続かない。</li>
+<li><strong>押す要素は、見えていて名前が完全に一致するものが 1 つのときだけ押す。</strong> 0 個か 2 個以上なら止める。フロントの作りは変わるので、推測で押すと別の操作を確定し得る。</li>
+<li><strong>操作してよい origin を決めておく。</strong> フロントのほかは、環境変数で足した origin だけで開く・押す・入れるができる。</li>
+</ul>
+<h2 id="単体テストの観点">単体テストの観点</h2>
+<p>監視のテストは、届く経路・<code>gh</code>・待ち時間を偽物に替え、決めた回数だけ回して周ごとの行を比べる。<code>gh</code> だけ・セッションだけ・計画だけの失敗で読めた方の変化が出ること、読めない間に <code>[消えた]</code> が出ないこと、3 回目の知らせに当たる名前と理由だけが載ることを確かめる。</p>
+<div class="pager"><a href="run.html">前: Issue からマージ・リリースまでの自動開発</a><a href="secretary.html">次: 文脈の要る AI の呼び出しを、続ける会話とセクレタリーに任せる（共通の口・会話の記録・続ける会話・セクレタリー・A/B テストを作った）</a></div></main>
+</div>
+</body>
+</html>

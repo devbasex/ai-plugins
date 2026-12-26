@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工程の効き目の評価 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>工程の効き目の評価</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/pipeline-benchmark/">docs/ndf/fragments/detail/pipeline-benchmark/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#評価の選び方">評価の選び方</a></li><li class="h2"><a href="#比べる形">比べる形</a></li><li class="h2"><a href="#問題の数と選び方">問題の数と選び方</a></li><li class="h2"><a href="#費用の見積もり">費用の見積もり</a></li><li class="h2"><a href="#答えを解く-ai-から隠す">答えを解く AI から隠す</a></li><li class="h2"><a href="#流す手順">流す手順</a></li><li class="h3"><a href="#採点を流す場所">採点を流す場所</a></li><li class="h3"><a href="#記録の形">記録の形</a></li><li class="h3"><a href="#落ちた問題の分類">落ちた問題の分類</a></li><li class="h2"><a href="#決めたことと理由">決めたことと理由</a></li><li class="h2"><a href="#採らなかった案">採らなかった案</a></li><li class="h2"><a href="#確かめていないこと">確かめていないこと</a></li></ul></nav>
+<main>
+<h1 id="工程の効き目の評価">工程の効き目の評価</h1>
+<p>NDF の工程（作る・検査・レビュー・直す）が品質を上げているかを、公開の評価で測り、費用と並べて示す。費用・時間・手戻り率は自分のリポジトリで測っている（<a href="run-report.html">自動開発の時間と費用</a>）が、ほかと比べられる品質の数字を持たない。比べる相手の例は zeroshot で、小さいモデルに「作る・確かめる」の繰り返しを足し、費用の中央値 58% で大きいモデルと同じ点を取ったとしている（各リポジトリの説明による自己申告で、製品は動かしていない）。</p>
+<p><strong>この評価は実験版である（Value 16）。</strong> 呼んだときだけ働き、<code>ndf run</code> の工程には入れない。AI も外のサービスも呼ばない段（問題を選ぶ・費用を見積もる・結果を表にする）は <code>experimental/ndf/pipeline_benchmark.py</code>、外を呼ぶ段（一覧を取る・解かせる・採点する）は <code>experimental/ndf/pipeline_benchmark_run.py</code> が進める。</p>
+<h2 id="評価の選び方">評価の選び方</h2>
+<p>比べる基準は 4 つで、上ほど重く見る。</p>
+<ol>
+<li><strong>答えが学習に混ざっている恐れ。</strong> 混ざっていれば、1 回で書かせる形が覚えた答えで点を取り、工程の効き目が見えなくなる</li>
+<li><strong>形が <code>ndf run</code> の入力に合うか。</strong> <code>ndf run</code> は Issue を受けて差分を出す。問題が「Issue の文 + リポジトリ」で、採点が「差分を当ててテストを流す」なら、工程を変えずに流せる</li>
+<li><strong>コンテナで動くか。</strong> 問題ごとの環境を作り直せ、解く AI の作業場所と採点の場所を分けられる</li>
+<li><strong>ライセンスと 1 問の費用</strong></li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>候補</th>
+<th>学習に混ざる恐れ</th>
+<th><code>ndf run</code> の入力に合うか</th>
+<th>コンテナ</th>
+<th>採らなかった理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SWE-bench Verified</td>
+<td>高い。2024 年までの GitHub の Issue と、答えの差分が公開されている</td>
+<td>合う（Issue → 差分 → テスト）</td>
+<td>公式の採点が Docker で動く</td>
+<td>混ざる恐れが最も高い</td>
+</tr>
+<tr>
+<td>SWE-bench Live</td>
+<td>低い。新しい Issue から月ごとに問題を足すので、モデルの知識の締切より後の問題だけを選べる</td>
+<td>合う</td>
+<td>問題ごとの Docker のイメージがある</td>
+<td><strong>採る</strong></td>
+</tr>
+<tr>
+<td>SWE-bench Pro</td>
+<td>中。公開の分と非公開の分に分け、非公開の分は外へ出さない</td>
+<td>合う</td>
+<td>Docker のイメージがある</td>
+<td>公開の分を、モデルの知識の締切の後に作られた問題へ絞れるかを確かめていない。Live は絞れることを売りにしている</td>
+</tr>
+<tr>
+<td>Terminal-Bench</td>
+<td>中</td>
+<td>合わない（端末の作業で、Issue → 差分ではない）</td>
+<td>Docker</td>
+<td>工程の大半（PR・レビュー）を通らない</td>
+</tr>
+</tbody>
+</table>
+<p><strong>採るのは SWE-bench Live である。</strong> 理由は基準 1（締切の後の問題へ絞れる）と基準 2（工程を変えずに流せる）である。使うのは多言語の一覧（<code>SWE-bench-Live/MultiLang</code>。ライセンスは MIT）である。Python だけの一覧（<code>SWE-bench-Live/SWE-bench-Live</code>）は、2026-12-21 に読んだ時点で最も新しい問題が 2025-09-02 で、締切の後の問題を選べない。</p>
+<h2 id="比べる形">比べる形</h2>
+<p>3 つの形を、同じモデル・同じ問題・同じ採点で流す。違うのは工程だけにする。</p>
+<table>
+<thead>
+<tr>
+<th>形</th>
+<th>中身</th>
+<th>何が分かるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>single</code></td>
+<td>同じモデルに、Issue の文と作業場所を渡して 1 回で書かせる。テストも検査も流させない</td>
+<td>工程なしの基準の点と費用</td>
+</tr>
+<tr>
+<td><code>light</code></td>
+<td><code>ndf run</code> の <code>light</code> のモード</td>
+<td>軽い工程の上乗せ</td>
+</tr>
+<tr>
+<td><code>standard</code></td>
+<td><code>ndf run</code> の <code>standard</code> のモード</td>
+<td>検査・レビュー・直すを足した上乗せ</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>light</code> と <code>standard</code> は、始めから終わりまで同じモードで流す。</strong> <code>ndf run</code> はモードを AI に選ばせ、途中でも切り替えるので、そのままでは 1 つの形に 2 つのモードが混ざる。そこで NDF のコピーを作り、使うモードをその形に固定して、モードを切り替える工程を外す。解かせるリポジトリには、承認を待たない初期開発のフェーズと、どの工程も同じモデルの新しい会話で呼ぶ設定を置く。本体の <code>ndf run</code> は変えない。</p>
+<p>大きいモデルの <code>single</code> は、zeroshot の比べ方に合わせる第 4 の形の候補である。費用が倍になるので、3 つの形の結果を見てから足すかを決める。</p>
+<h2 id="問題の数と選び方">問題の数と選び方</h2>
+<p><strong>選び方は、結果を見る前に決めてここに書く。</strong> 後から選び直すと、点の良い問題を選べてしまう。</p>
+<ol>
+<li>使うモデルの知識の締切の日を <code>--after</code> に置き、その日より後に作られた問題だけを残す</li>
+<li>残った問題を <code>instance_id</code> で並べ、決めた種（<code>--seed</code>）で <code>--count</code> 問を無作為に選ぶ（<code>pipeline_benchmark.py select</code>）。同じ一覧・種・数からは、いつも同じ問題が返る</li>
+<li>3 つの形には同じ問題を解かせ、形どうしは問題ごとの対で比べる</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>段</th>
+<th>問題の数</th>
+<th>種</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>試し</td>
+<td>5</td>
+<td>6826</td>
+<td>採点までが通るかと、1 問の実費を測る</td>
+</tr>
+<tr>
+<td>全体</td>
+<td>100</td>
+<td>6827</td>
+<td>解けた割合の 95% の幅が ±10 ポイントほどになる。これより小さい差は見分けられないと結果に書く</td>
+</tr>
+</tbody>
+</table>
+<p>試しの 5 問は全体の 100 問と別の種で選び、全体の点には数えない。件数が少ないほど幅が広いので、結果の表には割合と並べて Wilson の区間で 95% の幅を出す。</p>
+<p>締切を 2026-06-30 とすると、選べる問題は 231 問ある（2026-12-21 に読んだ時点。rust・java・c・cpp・cs・js だけで、ts と go には無い）。1 つのリポジトリ（<code>xroche/httrack</code>）が 30 問を占めるので、点は言語とリポジトリの偏りを含む。</p>
+<h2 id="費用の見積もり">費用の見積もり</h2>
+<p><strong>見積もりは、試しの実費から出す。</strong> 1 問の費用は形ごとの中央値で、全体の見積もりは <code>Σ（形ごとの中央値）× 全体の問題の数</code> である。最大値で掛けた額を上限として並べる（<code>pipeline_benchmark.py estimate</code>）。</p>
+<p><strong>承認は <code>ndf-ask:cost</code> で受ける。</strong> <code>estimate</code> は、見積もりが <code>.ndf/ask.json</code> の <code>cost.threshold_usd</code>（無ければ 0）を超えると終了コード 3 で終わる。このリポジトリは設定を持たず既定の 0 なので、試しも全体も、流す前に承認を受ける。</p>
+<p>試しの承認の額は、合計 160 USD である（2026-12-21 に承認）。流してよいのは 5 問 × 3 つの形だけで、全体は、試しの実費で見積もり直してから別に承認を受ける。作業場所を替えて流すときは、前の作業場所で使った額を引いて <code>--cap-usd</code> に渡す（使った額は <code>docs/metrics/pipeline-benchmark/</code> の記録にある）。</p>
+<p><code>solve</code> は、承認された額を <code>--cap-usd</code> で受け取り、次のように守る。</p>
+<ul>
+<li>AI を呼ぶ 1 回ごとに費用を記録する。使った合計に次の 1 回の見込みを足して上限を超えるなら、新しい組（問題 × 形）を始めずに終了コード 3 で止まる。終わった組の結果は残り、<code>grade</code> と <code>report</code> に掛けられる</li>
+<li>次の 1 回の見込みは、その形の実費の最大である。実費がまだ無い形は <code>single</code> 1 USD、<code>light</code> と <code>standard</code> 15 USD と見る（15 USD は、<a href="run-report.html">自動開発の時間と費用</a> の Issue ごとの費用の帯の上のほうに置いた推測。試しの全部で 155 USD になり、承認の額に収まる）</li>
+<li>落ちた組の費用も合計に入れる。実費を読めなければ、見込みの額のまま数える</li>
+<li>同じ作業場所でもう一度流しても、前の合計から数える。やり直すときも、費用の記録（<code>spent.jsonl</code>）は消さない</li>
+<li>止めるのは次の 1 回を始める前だけである。<code>ndf run</code> には 1 回の額の上限が無いので、始めた 1 回が見込みを大きく超えれば、合計が上限を超えることがある</li>
+</ul>
+<h2 id="答えを解く-ai-から隠す">答えを解く AI から隠す</h2>
+<p>評価の答え（直した差分と、採点のテスト）は、解く AI の作業場所に置かない。</p>
+<ul>
+<li>解かせるリポジトリは、問題の元の版の中身と NDF の設定（<code>.ndf/</code>）だけを 1 つのコミットにして、検証用の GitHub のリポジトリへ置く。元のリポジトリの履歴を持ち込まないので、後のコミットにある答えが見えない。<code>.ndf/</code> は、採点へ渡す差分から除く</li>
+<li>Issue の本文は、問題の Issue の文（<code>problem_statement</code>）だけにする。採点のテストの名前と差分は書かない</li>
+<li>問題の一覧は、取った時点で答え・ヒント・採点のテストの名前を捨てて書く</li>
+<li>採点は、解いた差分だけを持ち出し、別のコンテナで評価の公式の採点に掛ける。答えを含む評価の一覧と採点の出力は一時ディレクトリに置き、採点が終われば消す</li>
+<li>解く AI の記録に、元のリポジトリの直しの Pull Request か評価の一覧を読んだ跡があれば、その問題は「答えを見た疑い」に分けて点から外す。記録が見つからないときも、見ていないと言えないので同じに扱う</li>
+</ul>
+<p>跡は、AI が打った Tool の入力から機械的に探す（Web の Tool は元のリポジトリか評価の名前、Bash は GitHub を読みに行く形）。パッケージの更新で元のリポジトリの新しい版を取り込むような、間接の経路は見つけられない。根拠にした入力は記録（<code>evidence</code>）に残す。<code>single</code> はコマンドも Web も使えない起動なので、読みに行けない。</p>
+<h2 id="流す手順">流す手順</h2>
+<p>作業場所（<code>--work</code>）は、試しと全体で分ける。Git のリポジトリの中に置くと、解く AI が親のディレクトリの指示書を読んで条件が変わるので、<code>solve</code> は中の場所を断る。</p>
+<pre><code class="language-bash">B=experimental/ndf/pipeline_benchmark.py R=experimental/ndf/pipeline_benchmark_run.py W=&lt;作業場所&gt;
+python3 $R fetch --out $W.instances.jsonl
+python3 $B select --instances $W.instances.jsonl --after 2026-06-30 --count 5 --seed 6826 &gt; $W.ids
+python3 $R solve --instances $W.instances.jsonl --ids $W.ids --work $W --model &lt;モデル&gt; --owner &lt;GitHub の持ち主&gt; --cap-usd &lt;承認された額&gt;
+python3 $R send --work $W      # 採点を GitHub Actions で始める
+python3 $R receive --work $W   # 実行が終わってから、結果を受け取る
+python3 $B estimate --results $W/results.jsonl --count 100
+python3 $B report --results $W/results.jsonl
+</code></pre>
+<ol>
+<li>
+<p>問題の一覧を評価から取り（<code>fetch</code>）、<code>select</code> で問題を選ぶ</p>
+</li>
+<li>
+<p>費用の承認を受けてから <code>solve</code> を流す。<code>light</code> と <code>standard</code> は、問題と形の組ごとに非公開の検証用のリポジトリ（<code>&lt;作業場所の名前&gt;-&lt;問題&gt;-&lt;形&gt;</code>）を作り、GitHub Actions を止めて Issue を立てる。リポジトリは自動では消さない。<code>--forms single</code> なら GitHub に何も作らず、残りの形は同じ <code>--work</code> で続きから流せる</p>
+</li>
+<li>
+<p>3 つの形で解かせ、差分・費用（USD）・時間（秒）を 1 問 × 1 形につき 1 行で記録する</p>
+</li>
+<li>
+<p><code>grade</code> が差分を採点のコンテナで採点し、解けたかと、解けなかった問題の分類を記録に足す</p>
+<ul>
+<li>
+<p>問題ごとに、先に評価の正解の差分を採点する。正解が通らない問題は、その実行環境では解けたかを決められないので <code>harness_error</code> にする</p>
+</li>
+<li>
+<p>正解の差分が当たらない問題も、解けたかを決められないので <code>harness_error</code> の行にする。行を書かずに落ちると、<code>receive</code> が結果の無い組として失敗し、流し直すたびにまた落ちるためである。当たらない理由を見分けられるよう、採点の環境の誤りと同じく、ディスクの空きと採点の出力の末尾を標準エラーに出す。全問で当たらないなら、<code>TMPDIR</code> を疑う。公式の採点は一時ディレクトリをコンテナへマウントして差分を渡すので、デーモンから見えない <code>TMPDIR</code> で流すと、どの差分も当たらない</p>
+</li>
+<li>
+<p>解いた差分から、採点のテストと同じファイルの変更を外してから当てる。公式の採点は採点のテストを先に当てるので、解く AI が同じテストのファイルに書き足すと衝突し、テストを書く工程ほど不利になる（試しの <code>single</code> では 5 問中 4 問で重なった）</p>
+</li>
+</ul>
+</li>
+<li>
+<p>試しなら <code>estimate</code> で全体を見積もり、承認を受けてから全体を流す</p>
+</li>
+<li>
+<p><code>report</code> で表にし、<code>docs/metrics/pipeline-benchmark/&lt;流した日&gt;.md</code> に置く</p>
+</li>
+</ol>
+<p><strong>落ちた組があっても残りを進め、最後に終了コード 1 で終わる。</strong> 落ちた組は記録に行を書かない。同じコマンドをもう一度流すと、行のある組を飛ばして残りだけを進める。<code>solve</code> で落ちた組をやり直すときは、先に <code>&lt;作業場所&gt;/solve/&lt;問題&gt;/&lt;形&gt;</code> と、その組の検証用のリポジトリを手で消す。残っていると、同じ名前で作り直せずにまた落ちる。</p>
+<p><code>harness_error</code> は落ちた組ではなく、行として記録される。採点の環境を直して採点し直すときは、<code>results.jsonl</code> からその問題の行を消してから、もう一度 <code>send</code> か <code>grade</code> を流す。</p>
+<p><strong>採点は amd64 の実行環境で流し、1 つの実行環境では 1 問ずつにする（<a href="#%E6%8E%A1%E7%82%B9%E3%82%92%E6%B5%81%E3%81%99%E5%A0%B4%E6%89%80">採点を流す場所</a>）。</strong> 評価のイメージは amd64 だけで、arm64 のマシンではエミュレーションで動く。試しでは 1 つの差分の採点に 1 時間近く掛かり、テストの時間切れで正解の差分も通らない問題が出た。時間切れの原因が、エミュレーションか、並べて流したことかは分けていない（<a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/metrics/pipeline-benchmark/2026-12-21.md">試しの記録</a>）。</p>
+<p>正解の差分が通らないときは、<code>grade</code> が通ったテストと落ちたテストの件数を標準エラーに出す。テストの名前は答えの手がかりになるので出さない。</p>
+<h3 id="採点を流す場所">採点を流す場所</h3>
+<p>採点（<code>grade</code>）は、このリポジトリの GitHub Actions の <code>ubuntu-latest</code>（x86_64 で Docker がある）で流す。解かせる段は AI を呼ぶだけで amd64 が要らないので、手元のマシンのままにする。amd64 のマシンが手元にあれば、<code>TMPDIR=&lt;Docker のデーモンから見える場所&gt; python3 $R grade --work $W</code> で直接採点してもよい。</p>
+<ul>
+<li><code>send</code> は、採点していない組の <code>solved.jsonl</code> の行と差分だけを一時のブランチ（<code>benchmark-grade/&lt;作業場所の名前&gt;-&lt;コミット&gt;</code>）に置き、ワークフロー <code>pipeline-benchmark-grade.yml</code> を起動する。Actions の成果物は実行の外から上げられないので、渡す側はブランチにする。リポジトリは公開なので、解いた差分も公開される</li>
+<li>ワークフローは問題ごとに別のジョブで <code>grade</code> を流し、結果を成果物に置く。解いた差分を動かすので、CI に秘密を渡さず、トークンは読むだけにする。AI も呼ばない。Pull Request の CI の枠を残すため、同時に流すのは 5 問までにする</li>
+<li><code>receive</code> は、終わった実行の成果物を <code>results.jsonl</code> へ足して、一時のブランチを消す。採点は数時間掛かることがあるので、<code>send</code> は終わりを待たず、受け取りを別のコマンドにする。実行が終わる前に流しても、何も変えずに終わる</li>
+<li>受け取る前は、同じ作業場所からもう一度は送れない（渡したブランチの名前を <code>&lt;作業場所&gt;/sent</code> に残して見分ける）。同じ差分を二重に採点しないためである。<code>receive</code> の後に結果の無い組が残れば終了コード 1 で終わり、もう一度 <code>send</code> を流すと、残った組だけを送る</li>
+</ul>
+<p><strong>ディスクは、使わない道具を消して空きを広げ、1 つのジョブに 1 問だけを載せて守る。問題の選び方に、イメージの大きさの上限は足さない。</strong> 大きさで選ぶと、先に決めた選び方が変わり、大きいリポジトリの問題だけが点から抜けるためである。それでも入らない問題は <code>harness_error</code> として記録され、3 つの形に同じように掛かる。試しの 5 問のイメージは、圧縮したままで 1.5・2.9・3.3・9.7・22.0 GB である（2026-12-21 に Docker Hub で読んだ値）。</p>
+<p>ディスクが尽きて公式の採点が <code>results.json</code> を書き切れなかったときも、落ちた組にせず <code>harness_error</code> の行にする。読めない <code>results.json</code> で止まると、行が残らず、同じ問題を流し直すたびにまた落ちるためである。その問題の正解の差分が通らなければ、続く採点が無いので評価のイメージを消し、行を書く空きを作る。正解が通ったときは、解いた差分の採点に使うのでイメージを残す。採点の環境の誤りの記録には、ディスクが尽きたかと、どの段で尽きたかを見分けられるよう、そのときのディスクの空きと採点の出力の末尾を、イメージを消す前に出す。</p>
+<p>イメージは採点の道具の Python ではなく <code>docker image rm</code> で消す。ディスクが尽きると Python は一時ディレクトリを作れず起動の途中で落ちるが、docker のコマンドは一時ファイルが要らないためである。イメージの名前は、採点の道具の名付け方（固定した版のもの）に合わせる。消せなかったときは、その旨を出して行を書きに進む。公式の採点の消し方も、消せなくても失敗を出して先へ進むので、それに揃える。</p>
+<p>AI の費用を掛けずに採点の場所だけを試すときは、何も直さない差分を置いて送る。問題ごとに、評価の正解の差分とこの差分の 2 つが採点され、正解が通れば <code>tests_failed</code>、通らなければ <code>harness_error</code> になる。1 つの差分の採点に掛かった秒は、ジョブの記録に出る。</p>
+<pre><code class="language-bash">W=&lt;評価とは別の、空の作業場所&gt;; mkdir -p $W/patches
+for i in apache__shardingsphere-39137 h4ckf0r0day__obscura-390 lakehq__sail-2284 langchain4j__langchain4j-5869 pnpm__pnpm-12879; do
+  printf '{&quot;instance_id&quot;: &quot;%s&quot;, &quot;form&quot;: &quot;single&quot;, &quot;usd&quot;: 0, &quot;seconds&quot;: 0, &quot;failure&quot;: null, &quot;evidence&quot;: null}\n' $i &gt;&gt; $W/solved.jsonl
+  printf 'diff --git a/ndf-bench.txt b/ndf-bench.txt\nnew file mode 100644\n--- /dev/null\n+++ b/ndf-bench.txt\n@@ -0,0 +1 @@\n+trial\n' &gt; $W/patches/$i.single.diff
+done
+python3 experimental/ndf/pipeline_benchmark_run.py send --work $W
+</code></pre>
+<h3 id="記録の形">記録の形</h3>
+<p>結果（<code>&lt;作業場所&gt;/results.jsonl</code>）は 1 行 1 JSON で、<code>instance_id</code>・<code>form</code>（<code>single</code> / <code>light</code> / <code>standard</code>）・<code>resolved</code>・<code>usd</code>・<code>seconds</code>・<code>failure</code> を持つ。採点の前の <code>solved.jsonl</code> は、<code>resolved</code> の代わりに <code>evidence</code> を持つ。費用の記録の <code>spent.jsonl</code> は追記だけで、同じ <code>call</code> は後の行が今の値である。</p>
+<h3 id="落ちた問題の分類">落ちた問題の分類</h3>
+<table>
+<thead>
+<tr>
+<th>値</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>no_patch</code></td>
+<td>工程は最後まで進んだが、差分が出ない。採点のテストと同じファイルしか変えていないときも、ここに入れる</td>
+</tr>
+<tr>
+<td><code>patch_failed</code></td>
+<td>差分が当たらない</td>
+</tr>
+<tr>
+<td><code>tests_failed</code></td>
+<td>採点のテストが落ちる</td>
+</tr>
+<tr>
+<td><code>stopped</code></td>
+<td>工程が止まり（人の判断待ち・上限）、マージされた差分も無い。途中まででもマージされた差分があれば、それを採点する</td>
+</tr>
+<tr>
+<td><code>harness_error</code></td>
+<td>採点の環境の誤り。点からは外さず、分けて書く</td>
+</tr>
+<tr>
+<td><code>leak</code></td>
+<td>答えを見た疑い。結果の表では点・費用・時間から外し、件数だけを数える。費用は実際に掛かるので、<code>estimate</code> の見積もりには入れる</td>
+</tr>
+</tbody>
+</table>
+<h2 id="決めたことと理由">決めたことと理由</h2>
+<table>
+<thead>
+<tr>
+<th>決めたこと</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>工程が効かなかった結果もそのまま <code>docs/metrics/</code> に置く</td>
+<td>効いた結果だけを残すと、見当違いの方向へ費用を使い続ける（Value 13）</td>
+</tr>
+<tr>
+<td>試しの 5 問を全体の点に数えない</td>
+<td>試しの間に手順を直すと、前後で条件が揃わない</td>
+</tr>
+<tr>
+<td>全部の段をコマンドにし、解かせる中身は <code>ndf run</code> そのものを使う</td>
+<td>同じ手順でもう一度流せる（Value 3）。工程を写して書くと、測る相手が実物とずれる</td>
+</tr>
+<tr>
+<td>採点の道具はコミットを固定して取る</td>
+<td>後から採点のしかたが変わると、前の結果と比べられない</td>
+</tr>
+<tr>
+<td>採点を GitHub Actions で流す</td>
+<td>amd64 で Docker があり、公開リポジトリなので実行の費用が掛からない。人にマシンを用意させない（Value 1・2）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="採らなかった案">採らなかった案</h2>
+<table>
+<thead>
+<tr>
+<th>案</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>いきなり全体を流す</td>
+<td>1 問の実費の幅が広く、見積もりが外れたまま数百 USD を使う（Value 2）</td>
+</tr>
+<tr>
+<td>評価の採点を自分で書く</td>
+<td>評価の公式の採点がある（Value 12）</td>
+</tr>
+<tr>
+<td>自分のリポジトリの Issue で測る</td>
+<td>費用と時間は測っているが、ほかと比べられる品質の数字にならない</td>
+</tr>
+<tr>
+<td>採点を AWS の CodeBuild で流す</td>
+<td>実行の費用と AWS の資格情報が要る。GitHub Actions でディスクか時間が足りないと分かったときだけ、費用の承認を受けて移る</td>
+</tr>
+</tbody>
+</table>
+<h2 id="確かめていないこと">確かめていないこと</h2>
+<ul>
+<li>解く AI の作業場所には、問題ごとの Docker のイメージ（依存を入れた環境）を渡していない。テストを流せずに工程の効き目が小さく出る恐れがある（数問の試しの記録で見る）</li>
+<li>検証用のリポジトリに置いた問題で、<code>ndf run</code> の <code>light</code> と <code>standard</code> のモードが最後（差分の取り出し）まで通るか</li>
+<li><code>light</code> と <code>standard</code> の 1 問の実費（<code>single</code> の実費は試しの記録にある）</li>
+<li>GitHub Actions の実行環境で、試しの 5 問の採点が最後まで通るか（空けたディスクに 22 GB のイメージが入るか・6 時間のジョブの上限に収まるか）と、1 つの差分の採点に掛かる秒</li>
+</ul>
+<div class="pager"><a href="mcp-redash.html">前: Redash の MCP サーバーの登録（mcp-redash）</a><a href="playwright-kit.html">次: E2E テストの計画・実装・証跡（playwright-kit）</a></div></main>
+</div>
+</body>
+</html>

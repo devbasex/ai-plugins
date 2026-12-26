@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF のプロジェクトの設定（ndf-project-settings） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF のプロジェクトの設定（ndf-project-settings）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-project-settings.md">docs/glossary/ndf-project-settings.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-のプロジェクトの設定ndf-project-settings">用語集: NDF のプロジェクトの設定（<code>ndf-project-settings</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>プロジェクトの設定（.ndf/）を解析で作り、選べる値と旧いキーの改名を扱うときの語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定</td>
+<td>—</td>
+<td>リポジトリ側に置く .ndf/&lt;名前&gt;.json。無ければその機能は既定の動きだけになるか、何も動かない。「&lt;対象&gt;の設定」の形で呼ぶ（指示書チェックの設定・リリースの設定・ボードの設定・worktree の設定・用語集の設定）。git で追跡するものを共有設定、追跡しないものを個人設定と呼ぶ</td>
+<td>宣言</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>共有設定</td>
+<td>—</td>
+<td>.ndf/ の設定のうち、git で追跡してチームで共有するもの</td>
+<td>共有の宣言</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>個人設定</td>
+<td>—</td>
+<td>.ndf/ の設定のうち、git で追跡せず、各自の機械や認証の出所などの値を書くもの</td>
+<td>個人の宣言</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>実効設定</td>
+<td>—</td>
+<td>共有設定に、個人設定の重ねてよいキーを重ねた結果。工程はこの値を読む</td>
+<td>重ね合わせた宣言</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worktree-declaration-and-entry-points.md</code></td>
+</tr>
+<tr>
+<td>プロジェクトの設定</td>
+<td>—</td>
+<td>リポジトリの根の <code>.ndf/</code> に置く、そのプロジェクトの形（テスト・CI・ブランチ・デプロイなど）を表すファイルの集まり。機能ごとの JSON と、解析が書く <code>project.json</code> からなる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>解析</td>
+<td>—</td>
+<td>プロジェクトの設定を作るために、リポジトリと CI を決定論で測り、測った値から設定の中身を決めること</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>値の案</td>
+<td>—</td>
+<td>設定ファイルを作る前に、承認を取るために示す中身の候補と、その根拠</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>不明</td>
+<td>—</td>
+<td>解析が測れなかった・決められなかった項目の値。ai-plugins の値で埋めない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>測った値</td>
+<td>—</td>
+<td>解析の測定が、ファイル・git・<code>gh</code> の出力から決定論で決めた項目の値</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>質問</td>
+<td><code>question</code></td>
+<td>解析の測定が値を 1 つに決められず、候補と根拠を付けて conductor へ渡す項目</td>
+<td>問い直、問い返、問い方、問い（単独）</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>回答</td>
+<td><code>answer</code></td>
+<td>解析の質問ごとに conductor が選んだ値か不明。書き出しが形を確かめて設定へ書く</td>
+<td>答え</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>入力の指紋</td>
+<td>—</td>
+<td>解析が読んだファイルの、HEAD の木での blob の SHA と、ブランチの構成の組。プロジェクトの設定の新しさの判定に使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>ハードコード</td>
+<td>—</td>
+<td>ai-plugins 固有の名前（リポジトリ名・組織名・ブランチ名・タグの形・マーケットプレイスの登録名など）を、設定から読まずに ndf-next のコード・コントラクト・Skill の本文へ直接書くこと。検査が例外リストの外の件数を数えて落とす</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/playwright-kit/skills/playwright-planning/docs/checklists/checklist-common.md</code></td>
+</tr>
+<tr>
+<td>設定で選べる値</td>
+<td>—</td>
+<td><code>.ndf/</code> の設定ファイルに書ける値の選択肢（リリース方式の表の行・delivery の種類・リリースの形）。コントラクトから数え、Issue の番号のある例外なしに減ると検査が落ちる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-repo-neutral-defaults.md</code></td>
+</tr>
+<tr>
+<td>リモート名</td>
+<td>—</td>
+<td>ndf が取得・検証・差分の基準・送信に使う git のリモートの名前。<code>.ndf/worktree.json</code> の <code>remote</code> に書き、省けば <code>origin</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>選べる値の基準</td>
+<td>—</td>
+<td>設定で選べる値の集合ごとに、出所と値の一覧を持つファイル（<code>scripts/ndf-choices.json</code>）。値を減らすときは Issue の番号と理由を持つ例外を足す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-repo-neutral-defaults.md</code></td>
+</tr>
+<tr>
+<td>設定のキーの改名表</td>
+<td><code>ndf_settings_renames</code></td>
+<td>利用者の設定（.ndf/）の旧いキーの位置・新しいキーの位置・値の対応を行ごとに持つコントラクトの表（contracts/data/ndf-settings-renames.json）。ブランチ戦略の移行（ndf project branch-strategy migrate）と旧い設定の検査、設定のキーの移行（ndf settings migrate）と設定を読む側の止める検査が、行を分けて同じ表を読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf-next/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>移行のコマンド</td>
+<td><code>settings_migrate</code></td>
+<td>設定のキーの改名表に従い、利用者の .ndf/ を新しいキーへ書き換えるサブコマンド。差分と差分のハッシュを示す実行と、利用者が承認した差分のハッシュを渡して書く実行に分かれる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf-next/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>解析の記録</td>
+<td>—</td>
+<td>解析が書く、解析をどの入力で行ったかの値（解析器のバージョン・入力のファイルのハッシュ・ブランチの構成）と、その解析が書いた設定の指紋。設定が古くなっていないかの判定が読む。git で追跡しないファイルに置き、設定には置かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>書いた値の指紋</td>
+<td>—</td>
+<td>解析が書いた設定の値の SHA-256。今の値の指紋と一致すれば解析が書いた値、違えば人が直した値として扱う。設定の値が変わったときだけ変わるため、設定と一緒に追跡する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>キッズモード</td>
+<td><code>kids</code></td>
+<td>GitHub のアカウントを持たない子ども（小学 2 年から中学卒業ごろまで）のための、ビギナーモードから分けた振る舞い（devbasex/nd-factory#1695）。学年の段階（<code>grade2</code>〜<code>grade6</code>）と <code>familiar</code> を持ち、学年の段階では学年の漢字の表で文を直し、専門の語を言い換えで置き換え、工程 <code>game</code> を強い、外へ出る操作を許す人の回答まで止める。決まりは nd-factory の設計の承認で決め直す（#6728）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/beginner-mode.md</code></td>
+</tr>
+<tr>
+<td>ビギナーモード</td>
+<td><code>beginner</code></td>
+<td>13 歳以上で自分の GitHub のアカウントを使う開発の初心者のための振る舞い（設定 <code>beginner.stage</code> の段階 <code>starter</code>）。できることは通常モードと同じで、人へ出す文（質問・報告・知らせ）を常用漢字と短い文にし、専門の語を言い換えと並べて書き、選ぶだけの質問と学ぶ問いを出す。工程を強いず、守りは通常と同じく直前に人へ聞く。Issue・PR・コードの文は変えない。フィーチャートグル <code>features.beginner_mode</code> の下に置く（#6695・#6728）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/beginner-mode.md</code></td>
+</tr>
+<tr>
+<td>フィーチャートグル</td>
+<td><code>features</code></td>
+<td>既定で働く振る舞いを変える新しい機能を On/Off する、<code>ndf settings</code> の区分 <code>features</code> の真偽のキー（<code>features.&lt;名前&gt;</code>）。入れるときの既定は Off で、書かれた値に 1 つでも Off があれば Off になる。nd-factory の SaaS 管理画面で決めた値はユーザーのスコープで渡る。常設の On/Off の設定（<code>verify.enabled</code> など）とは別で、既定を On にした後に外す（#6691）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/feature-toggles.md</code></td>
+</tr>
+<tr>
+<td>効く時点</td>
+<td>—</td>
+<td>書き換えた設定がいつから使われるか。すぐ・次の工程から・次の起動からの 3 つがあり、キーごとに決める（#6247 の設計。未実装）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>学年の漢字の表</td>
+<td><code>kanji</code></td>
+<td>ビギナーモードの段階ごとに使ってよい漢字の表。文部科学省の学年別漢字配当表（1026 字）と常用漢字表（2136 字）を NDF のデータに 1 つだけ置き、nd-factory も同じ表を読む。表に無い漢字は、人へ出す文の出口で、名詞はふりがな、ほかはかなに開く（#6695）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/beginner-mode.md</code></td>
+</tr>
+<tr>
+<td>対応の記録</td>
+<td><code>upgrade_record</code></td>
+<td>対応の項目ごとに、済み・行わない（理由）・当てはまらないを残す、リポジトリのファイル（.ndf/upgrades.json）。記録のある項目は、また案内しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>対応の項目</td>
+<td><code>upgrade_item</code></td>
+<td>NDF の新しいバージョンに合わせて、リポジトリの設定（.ndf/）で対応すること 1 件の定義。良くなること・当てはまる条件・手順・済んだかの判定・人の承認の要否を持つ（contracts/upgrades/items/<ID>.json）。リリースのたびに PR 本文に書く「移行の手順」とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>所有PC</td>
+<td>—</td>
+<td>利用者が持つ PC 1 台。設定のスコープの 1 つで、その PC と、そこで動くコンテナの全部に効く。コンテナは所有PC に含まれる別の環境で、所有PC とは呼ばない（#6247 の設計。未実装）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>抽出条件</td>
+<td><code>issues.redmine.filter</code></td>
+<td>Redmine のどのチケットをリポジトリの対象にするかを決める設定。プロジェクト・トラッカー・カテゴリ・対象バージョン・親チケット・カスタムフィールド・題と本文の語で書き、当たるチケットだけを計画・棚卸し・課題発見・確かめが扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>抽出条件の走査</td>
+<td><code>ndf tickets scan</code></td>
+<td>Redmine のチケットを読み、過去の PR・コミット・ブランチが指すチケットを見本にして、リポジトリの抽出条件を選ぶこと。チケットは変えず、今の条件との違いも出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>設定のスコープ</td>
+<td>—</td>
+<td>設定が効く範囲の区分。既定・ユーザー・所有PC・コンテナ・リポジトリ・個人設定・起動ごとの 7 つがあり、後ろほど優先する。指示書の置く場所の区分は指示書スコープと呼ぶ（#6247）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>重ね方</td>
+<td>—</td>
+<td>同じキーを複数の設定のスコープに書いたときに 1 つの値へ決める決まり。上書き・下のキーごとに重ねる・小さい方・大きい方の 4 つがあり、キーごとに決める（#6247）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-parallel.html">前: 用語集: NDF の並列開発計画（ndf-parallel）</a><a href="ndf-rebuild.html">次: 用語集: NDF の作り直し（ndf-rebuild）</a></div></main>
+</div>
+</body>
+</html>

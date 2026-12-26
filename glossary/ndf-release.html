@@ -1,0 +1,1051 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF のリリース（ndf-release） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF のリリース（ndf-release）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-release.md">docs/glossary/ndf-release.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-のリリースndf-release">用語集: NDF のリリース（<code>ndf-release</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>リリース差分</td>
+<td>—</td>
+<td>バージョンとバージョンの間（タグからタグまで）の変更</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリース</td>
+<td><code>release</code></td>
+<td>本番へのデプロイ。フェーズの名前でもある。工程の名前は「デプロイ」である。ベースブランチから本番チャネルへ変更を入れることもリリースと呼び、道筋の違いはリリースの経路の値が持つ</td>
+<td>配布、本番の配布、昇格</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリースプラン</td>
+<td>—</td>
+<td>リリースの手順をステップの列として持つプラン</td>
+<td>配布の計画、昇格のプラン</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリースコマンド</td>
+<td>—</td>
+<td>リポジトリが <code>.ndf/release.json</code> に定義し、<code>release</code> がリリースの段階に合わせて走らせる 1 つのコマンド</td>
+<td>配布のコマンド</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>インストール確認</td>
+<td>—</td>
+<td>隔離した HOME で ref からプラグインをインストールし、バージョンと中身が ref と一致するかを確かめる</td>
+<td>導入確認</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>導入の確認</td>
+<td>—</td>
+<td><code>.ndf/pace.json</code> の <code>&lt;セクション&gt;.verify</code> に書かれたコマンドを、ベースブランチの先頭で走らせること。pace: fast / auto で、リリースの Pull Request で届くときはリリース承認ゲートの前に、経路 merge だけのときは検査の後に走り、終了コードを承認資料へ載せ、出力は所有者だけが読めるログへ分ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release-verification/SKILL.md</code></td>
+</tr>
+<tr>
+<td>リリース完了の確認</td>
+<td>—</td>
+<td>公開が済んだことを、リリース先の状態から読み取れる値</td>
+<td>完了の事実</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリース記録</td>
+<td>—</td>
+<td>release が Pull Request へ残す記録のブロック。段階・バージョン・スプリントの Pull Request に、CD を読んだときは CD の結果を持つ</td>
+<td>リリースの記録、配布の記録</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>リリース種別</td>
+<td><code>release_type</code></td>
+<td>リリースの種類。production（本番リリース）/ verification（開発版のデプロイ）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>本番チャネル</td>
+<td>—</td>
+<td>リリースしたバージョンが常用する利用者へ届くブランチ</td>
+<td>本番のチャネル</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>本番系</td>
+<td>—</td>
+<td>利用者が現に使っているリリースのチャネル・環境・外部サービス。チャネルは本番系の一種</td>
+<td>本番の系</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>プラグインルート</td>
+<td>—</td>
+<td>リリースした先で scripts/ と skills/ が並ぶディレクトリ</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>公開操作</td>
+<td>—</td>
+<td>release の手順 4 で行う操作。レジストリへの公開・配備先への反映・署名したアーティファクトの設置・ストアへの提出</td>
+<td>公開の操作</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/completion-check.md</code></td>
+</tr>
+<tr>
+<td>開発版</td>
+<td>—</td>
+<td>ベースブランチ（develop）に載るチャネルと、そこへ出す接尾辞付きのバージョン。マージされた変更がそのまま載る。手動反映の本番系の形では、production: false の行（検証の環境）へ届くことも開発版に当たる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>本番</td>
+<td>—</td>
+<td>利用者が現に使っているチャネル・環境・外部サービス（本番系）。プラグインのリリースでは本番のブランチ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>正式版</td>
+<td>—</td>
+<td>本番チャネルへ出す、接尾辞の無いバージョン。出したらリリースタグを打つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>自動反映の本番チャネル</td>
+<td><code>auto_production_branch</code></td>
+<td>本番チャネルのうち、マージ（push）で本番系への反映が自動で始まるもの。設定の delivery に kind: auto で本番チャネルを branch に持つ行があるときに当たる。そこへのマージはリリース承認ゲートに当たる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-approval-gate-names.md</code></td>
+</tr>
+<tr>
+<td>手動反映の本番系</td>
+<td><code>manual_production</code></td>
+<td>リリースの設定の行のうち、production: true と定義され、kind: manual（担い手が手で起動する）のもの。そこへ届ける操作の前にリリース承認ゲートを掛ける。自動反映の本番チャネルと対になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリースの経路</td>
+<td><code>release_route</code></td>
+<td>変更が本番系へ届く道筋の種類。template（release.form のテンプレートで組む）/ merge（マージで反映）/ manual（手で反映）/ none（届けない）。release.form があればそれ、無ければ設定の delivery から決まる。リリースの形とは別の軸</td>
+<td>配布の経路</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>CD</td>
+<td>—</td>
+<td>継続的デリバリー（Continuous Delivery）。ブランチへのマージを起点に、環境への反映を NDF の工程の外の仕組みが行うこと。delivery の kind: auto で定義する</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>CD の案内</td>
+<td>—</td>
+<td>CD が無いリポジトリで、工程がデプロイに入ったときに出す案内。CD の設定と方式の記録を促す。承認ゲートではない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>手動反映の理由</td>
+<td>—</td>
+<td>delivery の手動の行に書く、あえて CD を置かない理由。これがある行には CD の案内を出さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-via-cd.md</code></td>
+</tr>
+<tr>
+<td>リリースの Pull Request</td>
+<td>—</td>
+<td>本番チャネルへ変更を入れる Pull Request。リリースのテンプレートでは <code>release/v&lt;バージョン&gt;</code> が、経路 merge ではベースブランチが head になる</td>
+<td>昇格の Pull Request</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>リリースの承認資料</td>
+<td>—</td>
+<td>リリース承認ゲートで利用者か MVV 判定が見る承認資料。承認したコミットの欄を持つ。経路 merge では、この欄の SHA がリリースの Pull Request の HEAD のときだけ本番チャネルへマージする。リリースのテンプレートでは、承認したコミットから比べた HEAD までに版上げなど許可した差分のほかが無いことを確かめ、比べた HEAD をマージする</td>
+<td>昇格の承認資料</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-pr-and-merge-route-terms.md</code></td>
+</tr>
+<tr>
+<td>記録の PR</td>
+<td>—</td>
+<td>リリース記録（## リリース記録）を置いた Pull Request。まとめの close が --record-pr に受け、リリース後テストが記録を書く先。まとめを流し始める時点に解決する（#2230）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>記録の保存先が分からない</td>
+<td>—</td>
+<td>まとめの close が読むリリース記録の Pull Request が分からない状態。sprint-close.py --record-pr unknown で渡し、Issue を開いたまま残す。まとめのプランは組まず（#2230）、手で打つエントリポイントと前のバージョンで組んだプランだけが渡す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-misjudgments-unknown-record-and-manual-none.md</code></td>
+</tr>
+<tr>
+<td>他のプラグイン</td>
+<td>—</td>
+<td>リリースの設定の release.plugin 以外で、前のタグからの差分にファイルがあるプラグイン。release-steps.py changed-plugins が列挙する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/instruction-files.md</code></td>
+</tr>
+<tr>
+<td>バージョン種別</td>
+<td>—</td>
+<td>版数のどの桁を上げるか（MAJOR / MINOR / PATCH）。セマンティックバージョニングに従う</td>
+<td>上げ幅</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>移行の手順</td>
+<td>—</td>
+<td>利用者が新しいバージョンへ移るときに自分で行う操作（引数の置き換え・認証のし直し・導入し直しなど）。PR 本文の「移行の手順」のセクションが正</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>互換なしのフラグ</td>
+<td>—</td>
+<td>要求の「影響」の表の「公開インタフェース」の行に書く、互換の経路を持たないことを示す語（互換なし / 互換の経路は持たない）。release-steps.py changed-plugins がバージョン種別の候補を MAJOR にする材料</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr/SKILL.md</code></td>
+</tr>
+<tr>
+<td>承認したコミット</td>
+<td>—</td>
+<td>リリース承認ゲートの承認資料が対象にした、ベースブランチの HEAD のコミットの SHA（40 桁）。本番チャネルへ入れてよい中身の上限を示す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>比べた HEAD</td>
+<td>—</td>
+<td>リリースが承認したコミットと比べた時点の、本番チャネルへ出すブランチの HEAD のコミットの SHA（リリースのテンプレートでは <code>release/v&lt;バージョン&gt;</code>、経路 merge ではベースブランチ）。本番チャネルへマージしてよいのはこのコミットだけである</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approved-commit.md</code></td>
+</tr>
+<tr>
+<td>確かめたコミット</td>
+<td>—</td>
+<td>導入の確認を走らせた、ベースブランチの先頭のコミットの SHA（40 桁）。導入の確認の承認資料に書かれ、pace: fast / auto でリリースの Pull Request をマージしてよい HEAD はこのコミットに限る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approved-commit.md</code></td>
+</tr>
+<tr>
+<td>承認の外のコミット</td>
+<td>—</td>
+<td>承認したコミットから比べた HEAD までに入ったコミットのうち、このバージョンのデプロイの PR のものでないもの。リリース対象（<code>plugins/</code>・<code>.claude-plugin/</code>）に触れるものがあればリリースは承認ゲートで止まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approved-commit.md</code></td>
+</tr>
+<tr>
+<td>承認の記録</td>
+<td>—</td>
+<td>承認資料の欄の 1 つ。リリース承認ゲートを承認したときの承認したコミットの SHA と、承認した者・時刻を持つ。承認資料を書き直すと消え、承認し直すまでリリースは通らない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>更新情報のセクション</td>
+<td>—</td>
+<td>plugin の README の <code>## 更新情報</code> のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない</td>
+<td>更新情報の節</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-readme-update-info.md</code></td>
+</tr>
+<tr>
+<td>変更点</td>
+<td>—</td>
+<td>版上げの PR の本文に、NDF がパッケージごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、そのパッケージの GitHub Release の本文になる</td>
+<td>バージョンのセクション、版の節</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>範囲の終点</td>
+<td>—</td>
+<td>変更点と承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>リリースタグ</td>
+<td>—</td>
+<td>正式版を出したときに本番チャネルのコミットへ打つタグ <code>&lt;プラグイン&gt;--v&lt;バージョン&gt;</code>。リリースタグのあるバージョンの GitHub Release は工程から書き換えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-package-plugin.md</code></td>
+</tr>
+<tr>
+<td>子の箇条</td>
+<td>—</td>
+<td>PR 本文の箇条書きで、前の項目より字下げした箇条。親の項目の一部として読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>リリース後テストの記録</td>
+<td>—</td>
+<td>release-verification が Pull Request へ残す、見出し <code>## リリース後テスト</code> から <code>合否:</code> までのブロック。<code>対象のバージョン:</code> の行と Issue ごとの表を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>Issue の表</td>
+<td>—</td>
+<td>リリース後テストの記録のうち、見出しに <code>課題</code> と <code>結果</code> の両方の列を持つ表。スプリントの Issue を閉じる判定とリリースの承認資料が、Issue ごとの合否をここから読む</td>
+<td>課題の表</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-acceptance-criteria.md</code></td>
+</tr>
+<tr>
+<td>補足の表</td>
+<td>—</td>
+<td>リリース後テストの記録のうち、Issue の表でない表（例: 主なテストの実行の表）。Issue を閉じる判定にも承認資料にも使わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release-verification/SKILL.md</code></td>
+</tr>
+<tr>
+<td>版数を上げないリリース</td>
+<td>—</td>
+<td>版数を変えず、既定ブランチへのマージかコミットの反映で本番へ届けるリリース</td>
+<td>版数を上げない配布</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-production-release-record.md</code></td>
+</tr>
+<tr>
+<td>範囲の PR</td>
+<td>—</td>
+<td>直前の正式版のタグから範囲の終点までに、ベースブランチへ merge commit か squash merge で入った PR と、スプリント経由の PR の和。<code>--prs</code> で渡した番号は、マージコミットが範囲の終点の祖先であるものだけを含む。版上げの PR と、PR でない番号（squash の件名の <code>(#N)</code> が Issue を指すもの）は含まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-included-prs.md</code></td>
+</tr>
+<tr>
+<td>版上げの PR</td>
+<td>—</td>
+<td>head が release/v&lt;バージョン&gt; で、版数を書き、本文に承認資料とパッケージごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>まとめの PR</td>
+<td>—</td>
+<td>並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-&lt;番号&gt;-&lt;番号&gt; で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>合格の行</td>
+<td>—</td>
+<td>リリース後テストの表で、<code>結果</code> の列が <code>合格</code> で始まる行</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release-verification/SKILL.md</code></td>
+</tr>
+<tr>
+<td>手で足したセクション</td>
+<td>—</td>
+<td>承認資料の <code>## </code> のセクションのうち、デプロイのステップ（approval-facts・notes --approval・changed-plugins --approval）が書く見出しに当たらないもの。作り直しの後も見出しと中身が残る</td>
+<td>手で足した節</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>置き換える箇条</td>
+<td>—</td>
+<td>後の PR の本文の <code>## 置き換える箇条</code> のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、NDF が変更点を組むときにその箇条を除く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>スプリント経由の PR</td>
+<td>—</td>
+<td>範囲の PR のうち、merge commit でベースブランチへ入った PR の 2 つ目の親の側（スプリントブランチ）へ merge commit で入った PR。変化と移行の手順はスプリント PR の本文が集めて持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-included-prs.md</code></td>
+</tr>
+<tr>
+<td>承認の材料</td>
+<td>—</td>
+<td>承認資料が集める 5 つの材料。レビュー（cross-review のラウンド数と見送った指摘）・リファクタリング（採用と取り消しの件数）・全体テスト（コマンド・合否・件数）・設計文書の未確認・未実施のリリース後テスト</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>マニフェスト</td>
+<td>—</td>
+<td>plugins/ndf/manifests/&lt;ランタイム&gt;-skills.txt。ランタイムごとに配る Skill の一覧で、デプロイの唯一の基準（#2231）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>バージョンの差し込み</td>
+<td>—</td>
+<td>前のバージョンの NDF が組んだリリースプランが、具体的なバージョンの代わりに持つ <code>{release_version}</code>（出すバージョン）と <code>{release_base}</code>（その接尾辞を外したバージョン）。プランの型の移行関数がバージョンの参照へ読み替える（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>バージョンの記録</td>
+<td>—</td>
+<td>解決のスナップショットのうち、バージョンの参照の行。決めた・確かめたバージョンと、決めた根拠と、決め直しの履歴を持ち、流し直しはこれを読む。前のバージョンの NDF が書いた <code>version.json</code> は移行関数でこの行へ読み替える（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>バージョンの決め直し</td>
+<td>—</td>
+<td>開発版の流し直しで、バージョンの記録のバージョンが自分のデプロイのマージより前に別のスプリントに出ていたとき、次に空いているバージョンを決め、解決のスナップショットのバージョンの行をそのバージョンへ上書きし、前のバージョンと理由をバックアップの履歴に残すこと。プランのファイルは書き換えない。明示のバージョンと、自分のデプロイのマージの後には行わない（#2344）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>明示のバージョン</td>
+<td>—</td>
+<td><code>new sprint</code> / <code>new close</code> の <code>--version</code>・<code>--prod</code>、<code>new release</code> の <code>--version</code> で渡したバージョン。プランを作る時点で決まり、キューはそのバージョンがまだ出ていないかだけを確かめる</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>利用者の設定ディレクトリ</td>
+<td>—</td>
+<td>利用者の Claude Code の設定ディレクトリ（<code>CLAUDE_CONFIG_DIR</code>、無ければ <code>~/.claude</code>）と Codex の設定ディレクトリ（<code>CODEX_HOME</code>、無ければ <code>~/.codex</code>）。リリース後テストはこの中の導入済みのプラグインと取得元の登録を変えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release-verification/SKILL.md</code></td>
+</tr>
+<tr>
+<td>導入の操作</td>
+<td>—</td>
+<td>プラグインの導入・更新と、取得元の登録・更新（<code>claude plugin install</code> / <code>update</code> / <code>marketplace add</code> / <code>marketplace update</code>、<code>codex plugin add</code> / <code>marketplace add</code>）。リリース後テストの worker は利用者の設定ディレクトリでこれを打たない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>利用者の設定のスナップショット</td>
+<td>—</td>
+<td>利用者の設定ディレクトリの、導入済みのプラグインと取得元の登録をキーと値の組で書き出したもの。リリース後テストの前に取り、後で今の状態と比べる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-final-stage.md</code></td>
+</tr>
+<tr>
+<td>対象のバージョン</td>
+<td>—</td>
+<td>リリース後テストの記録の <code>対象のバージョン:</code> の行に書くバージョン。全角の括弧から後ろは注記として読まない。先頭の小文字の <code>v</code> の有無は同じバージョンとして扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release-verification/SKILL.md</code></td>
+</tr>
+<tr>
+<td>本番のバージョン</td>
+<td>—</td>
+<td>リリース記録の <code>バージョン:</code> の行の <code>→</code> の右に書く、本番へ出したバージョン。全角の括弧から後ろは注記として読まない。読み取った値は先頭の <code>v</code> を付けない形にそろえる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8cd476e32dde3fb3675e8ccfe11a65d5ef128b2d/plugins/ndf/skills/development-workflow/references/production-merge.md</code></td>
+</tr>
+<tr>
+<td>デプロイ</td>
+<td>—</td>
+<td>開発・本番を問わず、環境へ変更を届けること。本番へのデプロイだけをリリースと呼ぶ。工程の名前でもある</td>
+<td>配布</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>開発版のデプロイ</td>
+<td>—</td>
+<td>開発版のチャネルへバージョンを出すことと、検証の環境への反映。フェーズの名前でもある</td>
+<td>検証リリース、検証への配布、開発版の配布</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>デプロイなし</td>
+<td>—</td>
+<td>リリース記録の段階の値。どの環境へも届けずに工程を終えたこと</td>
+<td>配布なし</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>リリース対象</td>
+<td>—</td>
+<td>リリースで利用者へ届くファイルの集まり。ai-plugins では plugins/ と .claude-plugin/</td>
+<td>配布物</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>アーティファクト</td>
+<td>—</td>
+<td>ビルドや署名で作る、公開操作で届ける生成物（パッケージ・署名したバイナリなど）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-package-plugin.md</code></td>
+</tr>
+<tr>
+<td>導入先のランタイム</td>
+<td>—</td>
+<td>マーケットプレイスのプラグインを導入できる形で届けるランタイム。#2231 の後は Claude Code と codex で、相手役のランタイムとは別に決まる（#2231）</td>
+<td>配布先のランタイム</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/AUTHORING.md</code></td>
+</tr>
+<tr>
+<td>利用者向けの変化なし</td>
+<td>—</td>
+<td>PR の本文の <code>## 利用者向けの変化</code> が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める</td>
+<td>配布物の変化なし</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-included-prs.md</code></td>
+</tr>
+<tr>
+<td>リリースの設定</td>
+<td>—</td>
+<td><code>.ndf/</code> に書く、そのリポジトリのリリースの設定（<code>.ndf/supervise.json</code> の release と <code>.ndf/release.json</code>）</td>
+<td>配布の宣言</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>リリースの形</td>
+<td>—</td>
+<td>利用者へ届く仕組みの種類（パッケージ・プラグイン、サービス、モバイルアプリ、業務文書など）。<code>.ndf/project.json</code> のセクション <code>branch_strategy</code> の <code>release.form</code> の値で、リリースの形の表の行を指す</td>
+<td>配布の形</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>リリースの手順</td>
+<td>—</td>
+<td>バージョンを上げてから公開するまでの手順。<code>release</code> が持つ</td>
+<td>配布の手順</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>取得元</td>
+<td>—</td>
+<td>プラグインを取得するマーケットプレイスの登録が指す先</td>
+<td>配布元</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>CD の結果</td>
+<td>—</td>
+<td>本番チャネルへのマージの後に NDF が読んだ CD の状態。成功・失敗・未確定の 3 つで、リリース記録に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>結果の読み方</td>
+<td>—</td>
+<td>CD の結果を読む手段の設定。delivery の行の result に書き、GitHub Actions のワークフローの名前かコマンドで指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>公開物</td>
+<td>—</td>
+<td>正式版ごとのリリースタグと GitHub Release の組</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>反映失敗</td>
+<td>—</td>
+<td>リリース記録の段階の値の 1 つ。本番チャネルへマージしたが CD の結果が失敗で、スプリントを閉じられない状態</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>リリースブランチの PR</td>
+<td>—</td>
+<td>選んで集めるリリース方式（<code>release_strategy: release_branch</code>）で、リリースブランチから本番チャネルへ出す PR</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-branch-flow-review-units.md</code></td>
+</tr>
+<tr>
+<td>衝突の解消の差分</td>
+<td>—</td>
+<td>スプリントブランチをリリースブランチへ集めるマージのコミットが、親を自動でマージし直した結果（衝突のマーカーを含む）と比べて持つ差分。衝突の解消と、組み合わせのためにマージのコミットで足した変更が入る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/skills/worktree/references/declaration.md</code></td>
+</tr>
+<tr>
+<td>衝突の解消のレビューの PR</td>
+<td>—</td>
+<td>衝突の解消の差分だけを PR の差分として見せるため、開発版のデプロイのプランが一時に作る PR。レビューで入った直しをリリースブランチへ移してから閉じる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>リリースの PR</td>
+<td>—</td>
+<td>本番チャネル（main）へバージョンを入れる Pull Request。版上げまでのコミットを積み終えた状態で承認を求める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>証跡のチェック</td>
+<td>—</td>
+<td>リリースの PR に承認の証跡があり、書かれたコミットが PR の HEAD と一致し、書いた人が承認権限を持つときだけ通る必須ステータスチェック</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-on-pr.md</code></td>
+</tr>
+<tr>
+<td>承認権限</td>
+<td>—</td>
+<td>リリースの承認の証跡を書いてよい権限。リポジトリの admin か maintain</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-on-pr.md</code></td>
+</tr>
+<tr>
+<td>リリースの場合</td>
+<td>—</td>
+<td>CD の有無・本番チャネルの承認数・迂回の設定で決まる 4 つの場合（CD があり、レビューなしでマージできる / CD があり、レビューが必須 / CD があり、レビューが必須で迂回の設定がある / CD が無い）。承認を取る場所とマージの主体を決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>承認資料のコメント</td>
+<td>—</td>
+<td>承認を求める時点の承認資料を、リリースの PR へ置いたコメント。証跡とは別のマーカーを持ち、判定に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-on-pr.md</code></td>
+</tr>
+<tr>
+<td>開発版の workflow</td>
+<td>—</td>
+<td>手元で作った開発版の PR を、CI の必須チェックが通るのを待って develop へマージする GitHub Actions の workflow</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-on-pr.md</code></td>
+</tr>
+<tr>
+<td>承認の証跡</td>
+<td>—</td>
+<td>リリースの PR に置いた、承認したコミットの 40 桁の SHA を書いたコメント（証跡のマーカーと <code>承認したコミット:</code> の行を持つ）。承認ラベルや承認ゲートの記録は含まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-approval-on-pr.md</code></td>
+</tr>
+<tr>
+<td>戻すマージ</td>
+<td>—</td>
+<td>今の NDF（11.0.0 の入れ替えの前）だけの語。正式版のリリースの後、リリースブランチを <code>release/v&lt;バージョン&gt;-sync</code> 経由でベースブランチへマージするマージ。版数を持つ箇所が衝突したら本番のバージョンを取る。ndf-next（GitHub flow）は同期の PR を作らず、この操作を持たない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-branch-flow-declaration.md</code></td>
+</tr>
+<tr>
+<td>本番の PR</td>
+<td>—</td>
+<td>本番ブランチ（main）へ入れる Pull Request。リリース方式の行 <code>trunk</code> では本番ブランチ宛てのスプリントの PR と版上げの PR を指し、行 <code>merge_base_branch</code>・<code>release_branch</code> では版上げの PR を指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>管理者の迂回</td>
+<td>—</td>
+<td>ruleset が迂回を許した役割の人が、必須の承認レビューと必須のチェックを満たさずにマージすること。<code>gh pr merge --admin</code> で打つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ci.md</code></td>
+</tr>
+<tr>
+<td>迂回の設定</td>
+<td>—</td>
+<td>本番の PR を管理者の迂回でマージすることを選ぶ、<code>.ndf/project.json</code> の <code>production_merge.admin</code> の値。<code>true</code> のときだけ設定があるとみなし、無いときは迂回しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-production-admin-merge.md</code></td>
+</tr>
+<tr>
+<td>迂回の記録</td>
+<td>—</td>
+<td>本番の PR を管理者の迂回でマージしたことを示す、本番の PR へ置くコメント。マージした HEAD と照らした承認の証跡を指す。証跡とは別のマーカーを持ち、承認の判定に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-production-admin-merge.md</code></td>
+</tr>
+<tr>
+<td>承認済みのコミット</td>
+<td>—</td>
+<td>承認ゲートの承認か、利用者の GitHub でのマージ（キューへ入れる操作を含む）が対象にした本番の PR の head コミット。本番ブランチへ入れてよいのはこの head だけである</td>
+<td>承認した head、承認した先端</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-and-approval-hold.md</code></td>
+</tr>
+<tr>
+<td>承認の経路</td>
+<td>—</td>
+<td>本番の PR の承認がどこで与えられたか。リリース承認ゲート（<code>gate</code>）か、利用者の GitHub でのマージ（<code>github-merge</code>）のどちらか</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-drafting/references/type-decision.md</code></td>
+</tr>
+<tr>
+<td>変更要求</td>
+<td>—</td>
+<td>リリース承認ゲートで承認しない回答、または必須のチェックの落ちた本番の PR を出さずに止めること。直しを同じ本番の PR（スプリントの PR）へ入れ、新しい HEAD で承認を取り直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/hooks.md</code></td>
+</tr>
+<tr>
+<td>修正ステップ</td>
+<td>—</td>
+<td>CI が落ちたときにコードを直して push するプランのステップ（テンプレートの <code>ci-fix</code>・<code>fix-push</code>・<code>fix-base</code> と、それに続く <code>push</code>）</td>
+<td>直しのステップ</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md</code></td>
+</tr>
+<tr>
+<td>リリースブランチ</td>
+<td>—</td>
+<td>ndf-next のリリース方式の行 <code>trunk</code> では、版上げの PR の head になるブランチ（<code>release/v&lt;バージョン&gt;</code>）。main へのマージの後に CD が main の HEAD から作り、版上げの PR のマージで消える。行 <code>merge_base_branch</code>・<code>release_branch</code> では <code>ndf-workflow</code> の同じ語の意味（本番チャネルへ入れる変更を集めるブランチ）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>版上げのコミット</td>
+<td>—</td>
+<td>版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、パッケージごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>検証ブランチ</td>
+<td>—</td>
+<td>main 宛ての開いた PR を集めて組む使い捨てのブランチ（ai-plugins では <code>verify/next</code>）。検証用マーケットプレイスが指し、main へ戻さない</td>
+<td>検証用ブランチ、検証の ref</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>ブランチ戦略</td>
+<td>—</td>
+<td>リポジトリがどのブランチから作業を切り、どこへマージし、どこから本番へ出すかの決まり。リポジトリごとに <code>.ndf/project.json</code> のセクション <code>branch_strategy</code>（ブランチ戦略の設定）の <code>release_strategy</code> で、リリース方式の表の行を選ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>リリース方式の表</td>
+<td>—</td>
+<td>ndf-next がブランチ戦略として選べる行の一覧（<code>plugins/ndf-next/contracts/domains/branch-flows.json</code>）。<code>merge_base_branch</code>・<code>release_branch</code> と、スプリントブランチを main から切って main へマージする <code>trunk</code> の行を持つ（行の名前は <code>.ndf/project.json</code> のセクション <code>branch_strategy</code> の <code>release_strategy</code> の値と同じ）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-design-representative-repos.md</code></td>
+</tr>
+<tr>
+<td>merge queue</td>
+<td>—</td>
+<td>GitHub のマージキュー。キューへ入れた PR を、main の HEAD と前に並ぶ PR を合わせた一時マージコミット（<code>gh-readonly-queue/main/...</code>）で必須のチェックに通し、通ったものだけを順にマージする</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>マージの方式</td>
+<td>—</td>
+<td>本番ブランチへのマージで、同時に承認した PR の組み合わせをどう確かめるか。merge-queue（merge queue を使う）・strict（head が本番ブランチの HEAD を含むときだけマージ）・direct（確かめない）のどれかで、ブランチ戦略の設定の merge.method が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>検証環境</td>
+<td>—</td>
+<td>マージの前に変更を試す場所。リポジトリごとに設定ファイルで種類を選ぶ。プラグインなら検証用マーケットプレイス、Web なら staging 環境</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/form-service.md</code></td>
+</tr>
+<tr>
+<td>バージョンアップ</td>
+<td>—</td>
+<td>版上げの PR の中でバージョンを上げること。書き換えるファイルは <code>.ndf/project.json</code> のセクション <code>branch_strategy</code> の <code>release.version_store</code> で決める</td>
+<td>バージョン上げ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>merge queue への追加</td>
+<td>—</td>
+<td>承認済みのコミット を <code>expectedHeadOid</code> に渡して、本番の PR を merge queue へ入れること（GraphQL の <code>enqueuePullRequest</code>）。PR の head が違えば GitHub が断る</td>
+<td>キューへの投入</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>NDF だけで照らす経路</td>
+<td>—</td>
+<td><code>ndf ci merge</code> が PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-merge-queue-self-check.md</code></td>
+</tr>
+<tr>
+<td>自己外し</td>
+<td>—</td>
+<td>NDF だけで照らす経路で、<code>ndf ci merge</code> が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ci-merge-queue-self-check.md</code></td>
+</tr>
+<tr>
+<td>バージョンの保存先</td>
+<td>—</td>
+<td>パッケージのバージョンを持つファイルと、その読み書きのアダプタ（<code>plugin</code>・<code>json</code> など）。<code>.ndf/project.json</code> のセクション <code>branch_strategy</code> の <code>release.version_store</code> で選ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>リリースのワークフロー</td>
+<td>—</td>
+<td>本番リリースのパイプライン。本番チャネルへ変更を届ける手順の並び</td>
+<td>本番のプラン</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-terms-and-settings-renames.md</code></td>
+</tr>
+<tr>
+<td>本番のマージ</td>
+<td>—</td>
+<td>承認済みのコミットを、検査がそろうのを待ってから、ブランチ戦略の設定のマージの主体と方式（land_approved）で本番ブランチへ入れること。結果は入れた・merge queue へ入れた・人のマージを待つ・止まったのどれか</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-release-production-land-and-trunk-sprint.md</code></td>
+</tr>
+<tr>
+<td>名前の書式</td>
+<td>—</td>
+<td>リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。<code>.ndf/project.json</code> のセクション <code>branch_strategy</code> の <code>release</code> で変えられ、無ければ今の形になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>リリース対象外のファイル</td>
+<td>—</td>
+<td>バージョンを上げるかの判定で数えないファイル（テストなど）。既定は <code>contracts/domains/test-files.json</code> の行から作り、設定の <code>undistributed</code> で足せる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>リリースの形の表</td>
+<td>—</td>
+<td>リリースの形ごとの届き方と、ndf-next での扱い（扱う / 11.x へ回す理由）を持つ表（<code>plugins/ndf-next/contracts/domains/release-forms.json</code>）。設定の <code>release.form</code> の値ごとに 1 行</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>パッケージ</td>
+<td>—</td>
+<td>1 つのバージョンを持つリリースの対象。バージョンの保存先 <code>plugin</code> ではマーケットプレイスに登録したプラグイン 1 つ、ほかの保存先ではリポジトリ全体の 1 つ。選んで集めるリリース方式の「リリースするスプリント」（スプリントブランチ）とは別</td>
+<td>バージョンの単位</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>保存先のアダプター</td>
+<td>—</td>
+<td>バージョンの保存先の種類ごとに、パッケージの一覧・バージョンの読み書き・書き換えてよいパスを同じインタフェースで持つ部品（<code>plugins/ndf-next/src/ndf/domains/release/version_store.py</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>前のリリースの起点</td>
+<td>—</td>
+<td>前に出したバージョンの位置を表すコミット。前のバージョンのタグ、無ければ本番ブランチで今のバージョンが入ったコミット、それも無ければ本番ブランチの最初のコミット。パッケージごとに決まる。範囲の起点に使うのは、リリース方式が <code>trunk</code> の <code>release_pr</code> のときと、<code>release_branch</code>（選んだスプリントを集める方式）のときだけである。この 2 つは別の方式である</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>範囲の起点</td>
+<td>—</td>
+<td>承認資料とリリースブランチに集める差分の範囲の、古い側の端のコミット。リリース方式で決まる。<code>merge_base_branch</code> は本番ブランチの HEAD、<code>trunk</code> の <code>release_pr</code> はパッケージごとの前のリリースの起点、<code>release_branch</code>（選んだスプリントを集める方式）も同じくパッケージごとの前のリリースの起点、<code>production_pr</code> は本番の PR と本番ブランチの分岐点</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>再利用可能なワークフロー</td>
+<td>—</td>
+<td>GitHub Actions で <code>workflow_call</code> を持ち、ほかのリポジトリの workflow から <code>uses:</code> で呼べる workflow。NDF のリリースでは ai-plugins の <code>.github/workflows/ndf-release-reusable.yml</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-workflow.md</code></td>
+</tr>
+<tr>
+<td>経路を動かすバージョン</td>
+<td>—</td>
+<td>リリース後に確かめる受け入れ条件の経路を実際に動かすコードのバージョン。配ったバージョンか、利用者の手元の旧いバージョンのどちらか。確かめる処理が配ったバージョンで初めて入り、配ったバージョンを更新元として動かす必要がある経路だけは、確かめる時点が次のリリースの後になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/references/post-release-checks.md</code></td>
+</tr>
+<tr>
+<td>GitHub の保護</td>
+<td>—</td>
+<td>NDF が前提にする GitHub の ruleset の一式。本番ブランチ（削除と強制 push の禁止・PR 必須・必須のチェック・merge queue）とリリースのタグ（更新と削除の禁止）を持つ。ブランチ戦略の設定から <code>ndf project protect</code> が作り、ずれていれば直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/project/protect.py</code></td>
+</tr>
+<tr>
+<td>デプロイキー</td>
+<td>—</td>
+<td>GitHub のリポジトリ 1 つにだけ効く SSH の公開キー。書き込み権限を付けると、その秘密キーで push できる。ruleset の迂回の対象に指定できるが、保護の無いすべてのブランチへ push できるキーが増えるので、NDF は <code>docs</code> ブランチの保護に使わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/fragments/detail/settings/05080-6150.md</code></td>
+</tr>
+<tr>
+<td>バージョンの形</td>
+<td><code>version_form</code></td>
+<td>ブランチ戦略の設定 release.version_form で選ぶ、版上げのバージョンの付け方。semver（既定）は上げる幅で上げ、datetime は版上げの元になるブランチの先頭のコミットの時刻を日本時間の YYYY.MM.DD-HHMM にする</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/release/version_decide.py</code></td>
+</tr>
+<tr>
+<td>推奨</td>
+<td><code>recommend</code></td>
+<td>版上げの PR の承認の材料に NDF が添える、承認してよい（approve）か直す（fix）かの判断と理由。fix なら直す中身（CI の落ちた PR・残りにコードの作業がある PR）を挙げる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/gate.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-relay.html">前: 用語集: NDF のラッパー（ndf-relay）</a><a href="ndf-slide.html">次: 用語集: NDF のスライドの作成（ndf-slide）</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の worktree（ndf-worktree） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の worktree（ndf-worktree）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-worktree.md">docs/glossary/ndf-worktree.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の-worktreendf-worktree">用語集: NDF の worktree（<code>ndf-worktree</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>worktree の設定・セッション開始 hook・テスト環境の割り当ての語</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>worktree</td>
+<td><code>worktree</code></td>
+<td>開発の変更を行う git worktree。Issue ごとに 1 つ切る</td>
+<td>作業ツリー</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>メインディレクトリ</td>
+<td>—</td>
+<td>リポジトリを clone したディレクトリ</td>
+<td>主ディレクトリ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>worktree レジストリ</td>
+<td><code>registry</code></td>
+<td>割り当て・ポート・基準のタグ・公開の記録を持つ JSON（&lt;メインディレクトリ&gt;/.ndf/var/worktree-registry.json）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>追従</td>
+<td>—</td>
+<td>セッション開始 hook がメインディレクトリの HEAD を git checkout --detach で動かすこと（follow_branch）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>セッション開始 hook</td>
+<td>—</td>
+<td>worktree-session.sh。Claude Code / Codex の SessionStart、Kiro の agentSpawn などで動く</td>
+<td>開始時の hook</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>開発 worktree</td>
+<td>—</td>
+<td>人が変更を加えて Pull Request にする worktree。ブランチを持つ</td>
+<td>開発用の worktree</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/SKILL.md</code></td>
+</tr>
+<tr>
+<td>レビュー worktree</td>
+<td>—</td>
+<td>cross-review と cross-refactoring が一時的に使う worktree。システムの一時ディレクトリに置く</td>
+<td>レビュー用の worktree</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/SKILL.md</code></td>
+</tr>
+<tr>
+<td>依存物</td>
+<td>—</td>
+<td>パッケージマネージャが入れる、追跡されないディレクトリ（<code>vendor/</code>・<code>node_modules/</code>・<code>.venv</code> など）。worktree には最初から無い</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/SKILL.md</code></td>
+</tr>
+<tr>
+<td>依存の用意</td>
+<td>—</td>
+<td>worktree を作った直後、または未用意の既存 worktree を使う前（使い回し・手で打つやり直し）に、設定に従って依存物を worktree で使える状態にすること。手段（コマンド・参照・複製）は問わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/SKILL.md</code></td>
+</tr>
+<tr>
+<td>テスト環境</td>
+<td>—</td>
+<td>1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>共用のストア</td>
+<td><code>shared_store</code></td>
+<td>全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>ホストのパスの対応表</td>
+<td><code>host_paths</code></td>
+<td>開発コンテナの中のパスからホストのパスへの対応。開発コンテナがホストの Docker を使う形（DooD）で、テスト環境の compose へ渡す worktree のパスを直すのに使う。設定の testenv.host_paths か環境変数 NDF_HOST_PATHS で明示する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/dood.md</code></td>
+</tr>
+<tr>
+<td>データの接頭辞</td>
+<td><code>store_prefix</code></td>
+<td>共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>テスト環境の用意</td>
+<td>—</td>
+<td>到達の確認が通らないときに、テスト環境を起動して到達を確かめ直すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>テスト環境のスロット</td>
+<td>—</td>
+<td>テスト環境へ割り当てる 0〜63 の番号。worktree ごとのポートの計算に使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-testenv-reclaim.md</code></td>
+</tr>
+<tr>
+<td>テスト環境の割り当て</td>
+<td>—</td>
+<td>worktree とテスト環境の環境名・スロット・ポートの対応。worktree レジストリの 1 行で、解放の時刻が空の間は有効である</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-testenv-reclaim.md</code></td>
+</tr>
+<tr>
+<td>割り当ての無い環境</td>
+<td><code>compose_sweep</code></td>
+<td>作業場所の下を作業ディレクトリに持つ compose のプロジェクトのうち、割り当て表に有効な行が無いもの。docker compose run を直に打つと立つ。ndf worktree testenv sweep と ndf worktree merged が見回る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>残った割り当て</td>
+<td>—</td>
+<td>解放の時刻が空で、worktree のディレクトリが無く、git worktree lock もされていない割り当て</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>テスト環境の回収</td>
+<td>—</td>
+<td>残った割り当てのテスト環境を compose の定義なしで破棄し、解放の時刻を書くこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-testenv-reclaim.md</code></td>
+</tr>
+<tr>
+<td>見えない位置の割り当て</td>
+<td>—</td>
+<td>worktree のパスがメインディレクトリの下に無く、親のディレクトリが無いか、親のディレクトリがメインディレクトリと別のファイルシステムにある割り当て。回収を打った位置から存在を確かめられないため、残った割り当てとして判定しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>回収の予約</td>
+<td>—</td>
+<td>環境名ごとのロック。回収が環境名の共有を確かめてから解放を終えるまで持ち、割り当ての追加と使い始めが短く取って通る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>到達の確認</td>
+<td>—</td>
+<td>コンテナの中から worktree の探りのマーカーを読み、テストのコンテナが worktree を見ているかを確かめること</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>ツールのパス</td>
+<td><code>tool_paths</code></td>
+<td>CLI が起動したツール（MCP サーバーなど）が、利用者の操作なしに worktree の中で書き換える既知のパス。既定（<code>.serena/project.yml</code> と <code>.serena/serena_config.yml</code>）と <code>.ndf/worktree.json</code> の <code>tool_paths</code>（<code>add</code> / <code>remove</code>）で決まる。検査とコミットの対象から外す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/ndf-settings.md</code></td>
+</tr>
+<tr>
+<td>残る状態</td>
+<td>—</td>
+<td>NDF の実行が作り、その実行が終わった後もディスクに残るもの（レビュー worktree・状態ファイル・一時ファイル・投稿キューの項目）（#2229）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-run-state-owner-and-sweep.md</code></td>
+</tr>
+<tr>
+<td>状態のオーナー</td>
+<td>—</td>
+<td>残る状態を作った実行。オーナーが生きている間は、別の実行がその状態を消さない（#2229）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-run-state-owner-and-sweep.md</code></td>
+</tr>
+<tr>
+<td>状態の寿命</td>
+<td>—</td>
+<td>残る状態を片付けてよくなる条件（オーナーのプロセスの終わり・Pull Request が閉じたこと・送り終えたこと など）。状態の種類ごとに 1 つ決める（#2229）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-run-state-owner-and-sweep.md</code></td>
+</tr>
+<tr>
+<td>以前の実行</td>
+<td>—</td>
+<td>今の実行より前に同じ Pull Request・同じリポジトリで回った、終わった実行。supervise.py の run --from の「前の実行」とは別（#2229）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-run-state-owner-and-sweep.md</code></td>
+</tr>
+<tr>
+<td>オーナーの記録</td>
+<td>—</td>
+<td>オーナーのキーごとに 1 つ、状態の保存先の leases/&lt;リポジトリ&gt;/ に置く記録。実行の識別子・エントリポイント・開始・最後に動いた時刻・終わった時刻・オーナーのプロセス（pid・開始時刻・ホスト名）を持つ。片付けがオーナーの生存を判定するときに読む（#2229・#2342）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-run-state-owner-and-sweep.md</code></td>
+</tr>
+<tr>
+<td>寿命の窓</td>
+<td>—</td>
+<td>オーナーの記録が終わっていなくても、最後に動いた時刻からこの長さを過ぎたオーナーを死んでいるとみなす長さ。オーナーの部品（leases/）の記録では別のホストの記録にだけ使い、同じホストの生死は pid と開始時刻で決める。値はオーナーのコントラクトの window_seconds に置く。レビュー worktree は 24 時間（#2229・#2342）、見直しのオーナーは既定 15 分（#2315）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-run-state-owner-and-sweep.md</code></td>
+</tr>
+<tr>
+<td>片付け</td>
+<td>—</td>
+<td>状態の一覧に従い、オーナーの終わった残る状態を外し、残したものと理由を返す処理（run_state.sweep_states）。git が拒めば止まる操作だけで行う（#2229）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>オーナーのキー</td>
+<td><code>lease_key</code></td>
+<td>オーナーの記録を取り合う対象。エントリポイントのコントラクトが、解決した入力から作る形を定義する（例 cross-refactoring:pr=2301。#2335）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-resume-lost-lanes.md</code></td>
+</tr>
+<tr>
+<td>オーナーのコントラクト</td>
+<td>—</td>
+<td>エントリポイントのコントラクトの行が持つ lease の設定。サブコマンドごとにキーの形・オーナーのスコープ・寿命の窓・返すサブコマンドかを決める。見直しのオーナーが実行時に取る記録（オーナーの設定）とは別の物である（#2342）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-lease-stage-and-concurrent-runs.md</code></td>
+</tr>
+<tr>
+<td>オーナーのスコープ</td>
+<td>—</td>
+<td>オーナーの記録を誰が持つか。run はエントリポイントの 1 回の実行で、実行の終わりで返す。session はランタイムのセッション（Claude Code・Codex のプロセス）で、返すエントリポイントが呼ばれるかセッションが終わるまで持つ（#2342）</td>
+<td>オーナーの単位</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-lease-stage-and-concurrent-runs.md</code></td>
+</tr>
+<tr>
+<td>割り当て表</td>
+<td><code>allocations</code></td>
+<td>テスト環境の割り当ての一覧（worktree-registry.json）</td>
+<td>台帳</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>依存物の共有</td>
+<td>—</td>
+<td>worktree ごとの依存物を、同じファイルシステムにあるパッケージのキャッシュからのリンクで作り、ファイルの実体を worktree の数だけ複写しないこと。依存物のディレクトリは worktree ごとに別である</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>空きの下限</td>
+<td>—</td>
+<td>worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>PC 本体の空き</td>
+<td><code>host_free</code></td>
+<td>Docker Desktop などの仮想ディスクの外の、PC のディスクの空き。コンテナからは見えないので、nd ランタイムが環境変数 NDF_HOST_DISK_FILE のファイル（{&quot;free_bytes&quot;: 空きのバイト数}）で渡す。渡されていれば、ディスクの空きの確認はコンテナから見える空きとこの空きの小さい方で下限を判断する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/core/disk_space.py</code></td>
+</tr>
+<tr>
+<td>docker の差し込み</td>
+<td><code>docker_shim</code></td>
+<td>ndf run が工程の一時領域の bin/docker に置き、子の PATH の先頭へ足すスクリプト。docker run・docker create にラベル ndf.issue（Issue の番号）と ndf.records（記録の保存先）を足してから本物の docker を打つ。ndf supervisor の片付けが、Issue の閉じたコンテナをこのラベルで探して消す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/worktree/docker_shim.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-workflow.html">前: 用語集: NDF の開発ワークフロー（ndf-workflow）</a><a href="playwright-kit.html">次: 用語集: playwright-kit のテスト計画（playwright-kit）</a></div></main>
+</div>
+</body>
+</html>

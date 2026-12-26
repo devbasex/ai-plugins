@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の cross-refactoring（ndf-cross-refactoring） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の cross-refactoring（ndf-cross-refactoring）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-cross-refactoring.md">docs/glossary/ndf-cross-refactoring.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の-cross-refactoringndf-cross-refactoring">用語集: NDF の cross-refactoring（<code>ndf-cross-refactoring</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>想定最大時間に収まるリファクタリング計画を立てて通す語。改善候補・改善項目・配分テーブル・最終ゲート</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>リファクタリング計画</td>
+<td>—</td>
+<td><code>cross-refactoring</code> が採る改善項目を決め、見送った提案と理由を残す出力</td>
+<td>改修計画</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>バッファ</td>
+<td>—</td>
+<td><code>cross-refactoring</code> の見積りで、想定最大時間から経過を引いた後に残しておく時間。最終ゲートの全体テスト・修正 1 回・最終ゲート修正 1 回と、最終ゲートと兼ねられないときだけ危険フラグの全体テスト</td>
+<td>予備時間</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>ラウンドテスト</td>
+<td><code>round_test</code></td>
+<td><code>cross-refactoring</code> で、<code>--scope</code> のテストの置く場所を走らせるコマンド</td>
+<td>ラウンドのテスト</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>グレード</td>
+<td>—</td>
+<td><code>cross-refactoring</code> が候補ごとに付ける適用の価値（high / medium / low）</td>
+<td>等級</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>マージ処理</td>
+<td>—</td>
+<td>担当の結果やコミットをオーケストレーターが受け入れるコマンド（merge-proposals / merge-plan / merge-tests / merge-implement / merge-fix / merge-final-fix）。フェーズの「マージ」とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-apply-intake.md</code></td>
+</tr>
+<tr>
+<td>最終ゲート</td>
+<td><code>final_gate</code></td>
+<td>全体テストか CI で合否を判定する、cross-refactoring の最後の手順（final-gate）。承認ゲートとは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/cross.md</code></td>
+</tr>
+<tr>
+<td>最終ゲート修正</td>
+<td>—</td>
+<td>最終ゲートの失敗を直す起動と、そのマージ処理（final-fix / merge-final-fix）。改善項目に属さない</td>
+<td>最終ゲートの修正</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>必須トレーラー</td>
+<td>—</td>
+<td>担当がコミットメッセージのトレーラーとして書く Item-Id / Impl-Runtime / Impl-Model。最終ゲート修正は Item-Id を除く 2 つ</td>
+<td>必須の記名</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-apply-intake.md</code></td>
+</tr>
+<tr>
+<td>帰属トレーラー</td>
+<td>—</td>
+<td>実行環境がコミットメッセージの末尾へ足すトレーラー（Co-Authored-By: / Claude-Session:）</td>
+<td>帰属の段落</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-apply-intake.md</code></td>
+</tr>
+<tr>
+<td>プロダクションコード</td>
+<td>—</td>
+<td>コードの拡張子を持ち、テストの置く場所でないファイル（production_code_changes）。名前がテストの形でもテストの関数を持たない .py は、tests/ などのテスト用ディレクトリの配下になければ含む</td>
+<td>本番コード</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>テストの関数</td>
+<td>—</td>
+<td>Python のファイルで、名前が test で始まる関数かメソッドの定義（async def を含む）。pytest が既定で集める形。名前がテストの形の .py は、これを持つときだけテストのファイルになる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-scope-template-probe.md</code></td>
+</tr>
+<tr>
+<td>実装担当</td>
+<td>—</td>
+<td>リファクタリング計画・テスト追加・実装・修正・最終ゲート修正を通して担う 1 ランタイム（--implementer）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>改善候補</td>
+<td>—</td>
+<td>提案を path + symbol + smell のキーで集約したもの。リファクタリング計画へ渡す（candidates[]）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-time-budget.md</code></td>
+</tr>
+<tr>
+<td>改善項目</td>
+<td>—</td>
+<td>リファクタリング計画が採った改善候補。I-001 の形の ID を持ち、Item-Id の同じコミットを何件でも持てる（テストを足すコミットは 1 件）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>配分テーブル</td>
+<td>—</td>
+<td>種類ごとの 1 件あたりの所要（分）。履歴の直近からリファクタリング計画のたびに集計し、保存しない（plan.table）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-time-budget.md</code></td>
+</tr>
+<tr>
+<td>変更したファイル</td>
+<td>—</td>
+<td>判定の起点から変わったファイルのうち、worktree に残るもの。起点は判定ごとに決まる。項目の範囲テストではその項目のコミット（実装と修正）、最終ゲートでは着手前の HEAD、<code>test-run.py whole</code> では merge-base である。そのうち静的解析の suite の <code>paths</code> に当たるものが、その suite の範囲になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-analysis.md</code></td>
+</tr>
+<tr>
+<td>危険フラグ</td>
+<td><code>danger</code></td>
+<td>cross-refactoring で、範囲テストでは覆えない変更（D1〜D5）。立てば全体テストを 1 度走らせる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>フレーキー / 既存失敗 / 変更起因</td>
+<td>—</td>
+<td>全体テスト（着手前・危険フラグ・最終ゲート）で落ちたテストの 3 つの分類（flaky / preexisting / caused。着手前は baseline_test.existing_failures（既存失敗）、危険フラグは whole_test、最終ゲートは final_gate.checks[] の記録に書く）。ID は JUnit から読み、落ちたファイルだけを HEAD と比較の木で走らせ直して分ける。フレーキーと既存失敗は項目の合否に数えず、フレーキーはその実行の中で直す</td>
+<td>元からの失敗</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>指標</td>
+<td>—</td>
+<td><code>cross-refactoring</code> が提案の前に対象範囲のコードを測定ツールで測った値。関数ごとの循環的複雑度（Python では認知的複雑度も）、ファイルごとの大きさ、行数、重複の箇所</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-refactoring.md</code></td>
+</tr>
+<tr>
+<td>残すコミット</td>
+<td>—</td>
+<td>取り消しの判定が残すと決めたコミット。取り消されていない改善項目に記録されたコミット・受け入れた最終ゲート修正のコミット・オーケストレーターが状態ファイルに記録したコミットのどれかで、公開してよいのはこれだけである</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>公開した地点</td>
+<td>—</td>
+<td>cross-refactoring のオーケストレーターが最後に push した HEAD。まだ push していなければ plan.base_sha。これより前のコミットは取り消しで書き換えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-plan-comment-at-exits.md</code></td>
+</tr>
+<tr>
+<td>原因の項目</td>
+<td>—</td>
+<td>全体テストか範囲テストで変更起因として落ちたテストを、その変更で落とした改善項目。危険フラグの有無とは関係しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>巻き込まれた項目</td>
+<td>—</td>
+<td>範囲テストが落ち、原因の項目が自分以外だけに決まった改善項目。取り消さず、原因が片づいてから走らせ直す</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>公開前の静的解析</td>
+<td>—</td>
+<td>最終ゲート修正のマージで、push の前に、修正のコミットが変えたファイルへ当てる静的解析の範囲テスト</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>原因の手がかり</td>
+<td><code>basis</code></td>
+<td>原因の項目を決めた根拠。path（落ちたテストの出力に項目の変えたファイルのパスが現れた）・isolate（項目を外した走らせ直しで通った）・undetermined（どちらでも決まらない）の 3 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>リファクタリング計画のコメント</td>
+<td>—</td>
+<td>cross-refactoring が対象の Pull Request に 1 件だけ置き、結果の出口のたびに同じものを編集するリファクタリング計画の記録。目印 <code>&lt;!-- cross-refactoring plan rf&lt;ID&gt; --&gt;</code> で引き当てる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-plan-comment-at-exits.md</code></td>
+</tr>
+<tr>
+<td>結果の出口</td>
+<td>—</td>
+<td>リファクタリング計画ができた後に、cross-refactoring のスクリプトがその時点の結果を確定させて終了コードを返す地点（push の成功と失敗・最終ゲートの判定・打ち切り・取り消し・中断・finalize）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-plan-comment-at-exits.md</code></td>
+</tr>
+<tr>
+<td>未確認</td>
+<td><code>unconfirmed</code></td>
+<td>取り消されずに残ったが、最終ゲートが passed になっていない改善項目の状態。採用とは数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>プランの外の取り消し</td>
+<td>—</td>
+<td>cross-refactoring のスクリプトが終わった後に、conductor が改善項目のコミットを git revert で取り消すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-plan-comment-at-exits.md</code></td>
+</tr>
+<tr>
+<td>公開の結果</td>
+<td><code>publication</code></td>
+<td>最後に試みた head ブランチへの push の結果（通った地点の SHA か、落ちた理由）。状態ファイルの publication に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-plan-comment-at-exits.md</code></td>
+</tr>
+<tr>
+<td>未公開の改善項目</td>
+<td><code>unpublished</code></td>
+<td>手元の HEAD が、公開した地点から到達できないコミットを持つこと。結果 JSON の metrics.unpublished</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-plan-comment-at-exits.md</code></td>
+</tr>
+<tr>
+<td>設定に無いジョブ</td>
+<td>—</td>
+<td>CI のジョブのうち、どの suite の ci_jobs にも除外したジョブにも当たらないもの。cross-refactoring の init が知らせ、状態ファイルの ci_coverage.undeclared に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md</code></td>
+</tr>
+<tr>
+<td>単独起動</td>
+<td>—</td>
+<td>--workflow-step を付けずに呼んだ cross-refactoring の起動。最終ゲートが cross-review の承認収束になる</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>対象のリポジトリ</td>
+<td>—</td>
+<td>cross-refactoring が Pull Request を取り、作業ディレクトリを作るリポジトリ。打った場所（現在のディレクトリ）が属する git の worktree の根で決まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>提案担当</td>
+<td>—</td>
+<td>cross-refactoring の propose で改善の提案を出す参加者</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-assignee-reassignment-on-no-result.md</code></td>
+</tr>
+<tr>
+<td>着手前のテスト</td>
+<td>—</td>
+<td><code>cross-refactoring</code> の init が改修の前に 1 回走らせるテスト。CI に任せる戦略では --scope のテストの置く場所の範囲テスト、ほかは全体テスト（round-only はラウンドテストも）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>範囲テストの所要</td>
+<td>—</td>
+<td>CI に任せる戦略で、着手前に走らせる範囲テストの所要の見込み（秒）。同じ範囲の履歴の実測 → 手元の全体テストの直近の実測 m → 設定の w の順に採る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-init-test-and-phase-windows.md</code></td>
+</tr>
+<tr>
+<td>直さなかった項目</td>
+<td>—</td>
+<td>cross-refactoring で、結果を残して終わった修正の起動の後、修正の範囲に自分の Item-Id のコミットが 1 つも無い改善項目。次の検証の最初に取り消す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-failed-item-rules.md</code></td>
+</tr>
+<tr>
+<td>確かめ直し</td>
+<td>—</td>
+<td>cross-refactoring で、最終ゲートより前の取り消しで HEAD が変わった後、残った改善項目を新しい HEAD の範囲テストで判定し直すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ai-launch.md</code></td>
+</tr>
+<tr>
+<td>新しいファイル</td>
+<td>—</td>
+<td>cross-refactoring の実行で、リファクタリング計画の起点（plan.base_sha）のツリーに無かったパス。置く場所によらず範囲の中として扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/refactoring-catalog.md</code></td>
+</tr>
+<tr>
+<td>呼び手の書き換え</td>
+<td>—</td>
+<td>cross-refactoring で、範囲の外の既存のファイルのうち、項目が変えた名前の読み込み・呼び出しだけを書き換える変更。ハンクごとに機械で判定し、通したファイルは最終ゲートのレビューへ引き継ぐ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/refactoring-catalog.md</code></td>
+</tr>
+<tr>
+<td>変えた名前</td>
+<td>—</td>
+<td>cross-refactoring の判定対象のコミットが、範囲の中のファイルと新しいファイルで変えた行に現れる識別子と、作った・消した・移したパスの語幹とディレクトリ名から、ありふれた語を除いたもの（修正・最終ゲート修正の判定対象では、その項目（最終ゲート修正なら採った全項目）の実装・修正のコミットが変えた名前も含める）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>判定対象のコミット</td>
+<td>—</td>
+<td>cross-refactoring のマージが 1 度に同じ規則へ掛けるコミットの組。実装は項目ごとの全コミット、修正は修正の範囲の項目ごと、最終ゲート修正は修正の全コミット</td>
+<td>判定の単位</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>代表の兆候</td>
+<td>—</td>
+<td>cross-refactoring の提案の smell に観点の識別子が書かれたとき、写す先の兆候</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/vocabulary.md</code></td>
+</tr>
+<tr>
+<td>ありふれた語</td>
+<td>—</td>
+<td>cross-refactoring の呼び手の書き換えの判定で、リファクタリング計画の起点のツリーのコードのファイルの 20% 以上かつ 3 ファイル以上に現れる識別子。変えた名前から除き、追加の行に現れてよい</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-verify-and-final-gate.md</code></td>
+</tr>
+<tr>
+<td>止まっていた時間</td>
+<td>—</td>
+<td><code>cross-refactoring</code> を中断してから、init か drive.py を実行し直して再開するまでの時間。リファクタリング計画の前の中断を含む。再開の時刻 − 最後の動きの時刻で測り、想定最大時間に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>最後の動きの時刻</td>
+<td>—</td>
+<td><code>cross-refactoring</code> の作業ディレクトリ（<code>.cross_refactoring/</code>）の直下のファイルのうち、最も新しい更新時刻。状態ファイル・CLI のログ・テストのログ・結果ファイルと、心拍のファイルを含む。止まっていた時間の起点</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-window-and-readopt.md</code></td>
+</tr>
+<tr>
+<td>心拍のファイル</td>
+<td>—</td>
+<td><code>cross-refactoring</code> の作業ディレクトリ直下の <code>cross-refactoring-rf&lt;ID&gt;-alive</code>。出力の有無によらず、CLI の監視とテストの実行が待っている間、心拍の間隔（15 秒。見回りの間隔に依らない）ごとに更新時刻を今にする。中断で止まると更新も止まり、最後の動きの時刻が稼働の終わりを指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-window-and-readopt.md</code></td>
+</tr>
+<tr>
+<td>採り直し</td>
+<td>—</td>
+<td><code>cross-refactoring</code> で検証の後に時間が残ったとき、budget で見送った候補と実装の終わりまでにコミットが無かった改善項目から、残った時間に入るものを順位の順に採り、テストの追加・実装・検証をもう 1 巡回すこと。計画し直さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-window-and-readopt.md</code></td>
+</tr>
+<tr>
+<td>見送った改善項目</td>
+<td>—</td>
+<td>リファクタリング計画が採った改善項目のうち、表示の状態が見送りのもの（実装の終わりまでにコミットが無く採り直しにも入らなかった not_done・足したテストが落ちた test_failed）。結果 JSON の metrics.deferred は、この数に時間（budget）で見送り項目に入っていない候補の数を足す（#1944）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-pr-gate-and-skip-counts.md</code></td>
+</tr>
+<tr>
+<td>見送った提案</td>
+<td><code>deferred_items</code></td>
+<td>計画に入らなかった提案と見送った改善項目を合わせたもの。理由を 1 つ持つ。状態ファイルの deferred_items</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>テストの無い設定</td>
+<td>—</td>
+<td>.ndf/project.json の test があり、unknown と strategy を持たず、種別・テンプレートの誤りが無く、どの suite も command と scope_command のどちらも持たないもの（suite が 0 個のときを含む）。解析が「テストが無い」と測った {&quot;suites&quot;: []} を含む。cross-review の最終スイープは検証のコマンドを名指ししない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-no-test-declaration-sweep.md</code></td>
+</tr>
+<tr>
+<td>テンプレートの試走</td>
+<td>—</td>
+<td>cross-refactoring の init が着手前のテストの後に、範囲テストのテンプレートへテストのファイルを最大 2 本入れて 1 回走らせ、{paths} に入るパスを受けるかを見分けること。不備か判定できなければ改修の前に止まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-scope-template-probe.md</code></td>
+</tr>
+<tr>
+<td>実装の予算</td>
+<td>—</td>
+<td><code>--budget-minutes</code> の値（既定 60 分）。採る改善項目の見積り（テストの追加と実装の和）の合計の上限で、選定にだけ使う。締め切りを導かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>実装時間</td>
+<td>—</td>
+<td>改善項目のテスト追加・実装・修正で担当の CLI が動いた時間。提案・選定・テストの実行・CI の待ちは含めない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/pre-refactoring.md</code></td>
+</tr>
+<tr>
+<td>予算の延長</td>
+<td>—</td>
+<td>グレード high の候補の見積りの和が実装の予算を超え 2 倍以下のとき、実効の予算をその和まで増やすこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>リファクタリングの成立</td>
+<td>—</td>
+<td>改善項目が、振る舞いを変えずに、計画の前提にした構造の上で直し切れる見込みがあること。成立しない例: 振る舞いを変えないと直せない・前提の構造が実在しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>無関係な失敗</td>
+<td>—</td>
+<td>着手前の木（マージしたベースブランチを含む）でも落ちるテストの失敗。改善項目の合否に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>停滞</td>
+<td>—</td>
+<td>修正の後の落ちたテストの集合が、前の回と同じであること</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/cross.md</code></td>
+</tr>
+<tr>
+<td>振動</td>
+<td>—</td>
+<td>修正の後の落ちたテストの集合が、前に見た集合へ戻ること</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/cross.md</code></td>
+</tr>
+<tr>
+<td>安全網の上限</td>
+<td>—</td>
+<td>コーディングの CLI（テストの追加・実装・修正・最終ゲート修正）の起動ごとの秒の累計に置く上限。既定は実効の予算 × 2。異常の検知にだけ使い、当たっても取り消さずに止めて人へ渡す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>実効の予算</td>
+<td>—</td>
+<td>予算の延長を当てた後の実装の予算。延ばさなければ実装の予算と同じ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>比較の木</td>
+<td>—</td>
+<td>HEAD から、取り消していない改善項目と最終ゲート修正のコミットをすべて外した木。着手の後にマージしたベースブランチの変更を含む。そこでも落ちるテストを無関係な失敗として見分ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>フレーキーの直し</td>
+<td>—</td>
+<td>cross-refactoring がその実行の中でフレーキーと見分けたテストを、実装担当に 1 テストにつき 1 回だけ直させる工程（flaky-fix）。直しは Flaky-Fix のトレーラーを持つテストだけのコミットで、項目の合否と実装時間に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>変更要求</td>
+<td>—</td>
+<td>改善項目の中の手順の違反（記名の欠け・期待値の欠け・文言を固定するテスト・計画に無いコミット）を、項目を取り消さずに担当へ直させること</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/hooks.md</code></td>
+</tr>
+<tr>
+<td>落ちたテストの材料</td>
+<td>—</td>
+<td>落ちたテストの ID・ログの保存先・走らせ直すコマンドの組。JUnit を読めないときもログから組み、修正と成立の判定へ渡す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>判定の担い手</td>
+<td>—</td>
+<td>成立の判定と判定し直しを行うランタイム。参加者のうち実装担当でない者を、ホスト → 参加者の順で選ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-refactoring-implementation-budget.md</code></td>
+</tr>
+<tr>
+<td>作業場所</td>
+<td>—</td>
+<td>ndf-next の cross-refactoring が Pull Request ごとに作る保存先 &lt;保存先&gt;/rf<PR>。書き込み用の work・担当ごとの読み取り用 read/&lt;ランタイム&gt;・logs・状態ファイルを持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>状態ファイル</td>
+<td>—</td>
+<td>ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを実行し直すと記録のある手順を流し直さずに続ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>収集の確かめ</td>
+<td><code>collect_command</code></td>
+<td>cross-refactoring が、足したテストを全体の実行が収集するかを suite の <code>collect_command</code> で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-ci-failed-tests-junit.md</code></td>
+</tr>
+<tr>
+<td>実行の終わり方</td>
+<td><code>ending</code></td>
+<td>cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-measure.md</code></td>
+</tr>
+<tr>
+<td>責了</td>
+<td><code>signed_off</code></td>
+<td>cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が、実行の前からのものか開始の後のマージで入ったものだけのとき、改善項目を残して終える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-bounded-rounds.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-context.html">前: 用語集: NDF の文脈と使用量（ndf-context）</a><a href="ndf-cross-review.html">次: 用語集: NDF の cross-review（ndf-cross-review）</a></div></main>
+</div>
+</body>
+</html>

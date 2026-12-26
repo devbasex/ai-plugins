@@ -1,0 +1,1691 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の開発ワークフロー（ndf-workflow） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の開発ワークフロー（ndf-workflow）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-workflow.md">docs/glossary/ndf-workflow.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の開発ワークフローndf-workflow">用語集: NDF の開発ワークフロー（<code>ndf-workflow</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>NDF が提供する工程・承認ゲート・モード・ステップの語。development-workflow/references/glossary.md が持つ</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>インライン実行</td>
+<td>—</td>
+<td>仕事を渡す実行方式の 1 つ。いまの会話の文脈で行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>オーケストレーター</td>
+<td>—</td>
+<td><code>cross-refactoring</code> と <code>cross-review</code> で、公開・生成物の同期を持ち、担当を回す側。3 層では conductor に当たる</td>
+<td>進行側、レビューを回す側</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>承認ゲート</td>
+<td><code>approval_gate</code></td>
+<td>人手の承認を求める点。設計承認ゲート（設計 Pull Request のマージ）とリリース承認ゲート（本番系へ届く操作）の 2 つだけ</td>
+<td>関門</td>
+<td><code>gate</code></td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>承認資料</td>
+<td>—</td>
+<td>承認を求めるときに示すもの。対象を開くためのものと、承認の判断に使うものの 2 層を持つ</td>
+<td>提示物</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>エビデンス</td>
+<td>—</td>
+<td>承認資料のうち機械で作れる部分と、conductor が確かめて足した事実。MVV 判定へ渡す</td>
+<td>事実の材料</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リファクタリング</td>
+<td>—</td>
+<td>振る舞いを変えずに構造を直す工程</td>
+<td>構造改善</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>コードレビュー</td>
+<td>—</td>
+<td>実装の差分をレビューし、新しい指摘が出なくなるまで直す工程</td>
+<td>実装レビュー</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>進捗記録</td>
+<td>—</td>
+<td>工程に入った時点で 1 回打つ記録。リリース後テストだけは、受け入れ条件ごとの記録を投稿してその工程を終えた時点で打つ。Issue の本文の「進行」も同じ 1 回で更新される</td>
+<td>進行の記録、記録のコマンド</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>フェーズレポート</td>
+<td>—</td>
+<td>supervisor（またはプラン）が最後に返す報告</td>
+<td>フェーズの報告</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>安定版と実験版</td>
+<td>—</td>
+<td>NDF の変更の 2 つの経路（stable / experimental）。実験版の保存先は <code>experimental/ndf/</code>（配るディレクトリの <code>plugins/ndf/</code> の外）</td>
+<td>安定と試行</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>即時修正</td>
+<td>—</td>
+<td>4 つの条件（<code>development-workflow</code> の SKILL.md の「即時修正」）を満たす不具合を、起票せず、その場のプランで直すこと</td>
+<td>その場で直す</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>手順</td>
+<td>—</td>
+<td>1 つの Skill の中で順に通す作業。cross-refactoring の提案・リファクタリング計画・テスト追加・実装・検証/修正の 5 つ、document-rebuild の決める（文書形式・文書の目的・言語）・測る・組み直す・整える・測り直すの 5 つ（手順 0〜4）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>SSOT</td>
+<td><code>source</code></td>
+<td>その事柄の定義を持つ唯一の文書。食い違ったときはこれを正とする</td>
+<td>正本</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>conductor</td>
+<td><code>conductor</code></td>
+<td>スプリントを持ち、プランを流す役割。人へ問えるかは置かれた場所で決まる（計画の外のセッションは自分で質問、レーンは質問をオーガナイザーへ送る）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>worker</td>
+<td><code>worker</code></td>
+<td>1 つの作業（調査・修正・検証・集計）を行うサブエージェント。別のサブエージェントを起動しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>フェーズ</td>
+<td><code>phase</code></td>
+<td>supervisor 1 つ（またはプラン 1 本）が通す、連続する工程のグループ。設計・実装・検査・マージ・仕上げ・リリースの 6 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>作業種別</td>
+<td>—</td>
+<td>worker 1 つが行う作業の分類。調査 / 修正 / 検証 / 集計、どれにも当たらなければその他</td>
+<td>作業の種類</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-agent-layers-unattended-run.md</code></td>
+</tr>
+<tr>
+<td>実行前確認</td>
+<td>—</td>
+<td>Skill の手順の途中で、操作の対象を示して利用者の同意を得ること。承認ゲートとは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/AUTHORING.md</code></td>
+</tr>
+<tr>
+<td>取り消せる操作</td>
+<td>—</td>
+<td>失う状態を git 自身が拒むか、事後の手段（ハッシュからの復元・Restore branch・reopen）で元へ戻せる操作。実行前確認なしで進める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-cleanup-and-bundle-closing.md</code></td>
+</tr>
+<tr>
+<td>最終工程</td>
+<td>—</td>
+<td>棚卸しの前にその実行で最後に通る工程。振り返りを通るなら振り返り（retrospective）、通らずリリース後テストを通るならリリース後テスト（release-verification）、どちらも通らなければデプロイ（release）</td>
+<td>終わりの工程</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>企画承認</td>
+<td>—</td>
+<td>documentation モードの設計承認ゲート。構成案と体裁設計を載せた設計 Pull Request のマージ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/approval-request.md</code></td>
+</tr>
+<tr>
+<td>制作物承認</td>
+<td>—</td>
+<td>documentation モードのリリース承認ゲート。production が真の提出先への操作</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/layout-review/SKILL.md</code></td>
+</tr>
+<tr>
+<td>下書き先</td>
+<td>—</td>
+<td>production が偽の提出先。承認の前に書き込んでよい唯一の場所</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/documents.md</code></td>
+</tr>
+<tr>
+<td>工程 Skill</td>
+<td>—</td>
+<td>development-workflow の工程表が起動する Skill</td>
+<td>工程の Skill</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-agent-and-skill-excerpts.md</code></td>
+</tr>
+<tr>
+<td>中間通知</td>
+<td>—</td>
+<td>背景の処理を残したまま応答を終えたサブエージェントについて、親へ届く 1 回目の通知</td>
+<td>途中の通知</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-token-waits-and-context-cut.md</code></td>
+</tr>
+<tr>
+<td>報告コピー</td>
+<td>—</td>
+<td>worker が起動指示の保存先のファイルの末尾へ書く作業の報告のセクション。最後の応答の報告と同じ中身</td>
+<td>報告のコピー</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-token-waits-and-context-cut.md</code></td>
+</tr>
+<tr>
+<td>完了マーカー</td>
+<td>—</td>
+<td>worker が報告コピーを書き終えた後に作る空のファイル（&lt;置く場所&gt;.done）</td>
+<td>完了の目印</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-claude.md</code></td>
+</tr>
+<tr>
+<td>待ちのテンプレート</td>
+<td>—</td>
+<td>waiting.md が持つ、背景で起動して条件が成り立つまで待つ until ループのコマンド。成り立てば 0、上限に達すれば 124 で終わり、exit=&lt;終了コード&gt; を出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/waiting.md</code></td>
+</tr>
+<tr>
+<td>横断 Skill</td>
+<td>—</td>
+<td>工程表に載らず、どの工程からも呼ばれる Skill（progress-tracking / out-of-scope など）</td>
+<td>工程の外の Skill</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-agent-and-skill-excerpts.md</code></td>
+</tr>
+<tr>
+<td>抜粋</td>
+<td>—</td>
+<td>呼ぶ側が必要な部分だけを Skill の本文から取り出したもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>実行方式</td>
+<td>—</td>
+<td>仕事を渡す先の実行の形。インライン実行 / サブエージェント / CLI 実行 / 最小構成の claude -p / スクリプト</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/data-representation.md</code></td>
+</tr>
+<tr>
+<td>スケルトン</td>
+<td>—</td>
+<td>SKILL.md の実行のセクションに置く bash。利用者はこれをコピーして起動する</td>
+<td>骨組み</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/references/design-writing.md</code></td>
+</tr>
+<tr>
+<td>通過記録</td>
+<td>—</td>
+<td>通過工程を Issue ごとに残したファイル</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>必須ルール</td>
+<td>—</td>
+<td>分割と並行の手法を担当へ任せたうえで、それでも守る規則</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/logging-guidelines/SKILL.md</code></td>
+</tr>
+<tr>
+<td>収束ループ</td>
+<td>—</td>
+<td>新しい指摘が出なくなるまで回すレビューと修正。リファクタリング・コードレビュー・ドキュメントレビューが持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>ボード</td>
+<td>—</td>
+<td>進行を記録する GitHub Projects のプロジェクト 1 つ。設定が無ければ何も動かない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>通過工程</td>
+<td>—</td>
+<td>ある Issue について、進捗記録が実際に書かれた工程の集合</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>承認ラベル</td>
+<td>—</td>
+<td>人間が設計を承認したことを表す Pull Request のラベル。無ければ hook が設計 Pull Request のマージを拒む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>マイルストーン</td>
+<td><code>milestone</code></td>
+<td>着手の順序を表す Issue のまとまり。スプリントはこの中から切り出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>工程</td>
+<td><code>stage</code></td>
+<td>工程表（モードごとに起動する Skill の表）の 1 行。要求と受け入れ条件・設計・実装・リリースなど</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>スイッチポイント</td>
+<td>—</td>
+<td>フェーズの中で supervisor を替える点。収束ループの前で hook が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>3 層</td>
+<td>—</td>
+<td>スプリントの中の工程を conductor → supervisor → worker の順に起動して通す形。ロール層のうち conductor・supervisor・worker の 3 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>最小構成の <code>claude -p</code></td>
+<td>—</td>
+<td>Tool と指示を絞った 1 回の判断。judge のステップと MVV 判定が使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>実行レベル</td>
+<td>—</td>
+<td>仕事を渡す実行方式の LLM の使い方の水準。レベル 1 = スクリプト、レベル 2 = 分類の判断、レベル 3 = インライン実行の LLM</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>モード</td>
+<td><code>mode</code></td>
+<td>変更の目的物で決める工程の振り分け。上から operation / documentation / standard / legacy-refactor / light</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>モードの切り替え</td>
+<td><code>switch</code></td>
+<td>ndf run の途中（実装の後とデプロイの前）に、AI が Issue と差分から後の工程のモードを strict へ上げるか軽い工程へ下げるかを決め、その工程の定義へ移ること。一度上げた後は下げない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/workflow/run/switch.md</code></td>
+</tr>
+<tr>
+<td>仕様の変化の説明</td>
+<td><code>behavior_change</code></td>
+<td>変更で仕様がどう変わるかを、変わる前と後の具体例（入力と結果）で、コードでなく要求と設計の言葉で書いた説明。ndf run が実装の後に実物から書かせ、本番へのマージの承認の材料に載せる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>検査</td>
+<td>—</td>
+<td>リファクタリング・コードレビュー・完了判定・Pull Request を通すフェーズ。fast ではトリガーが立ったときだけ、前回の検査からの差分に流す。コードレビューだけは開発版ごとに流す（--review-only）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>完了判定</td>
+<td>—</td>
+<td>コマンドの証跡で完了を判定する工程。スクラムの完了の定義に当たる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>実装計画</td>
+<td>—</td>
+<td>implementation-plan が issues/ に書く、実装の前の計画</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>確定仕様化</td>
+<td>—</td>
+<td>完了した実装計画を docs/ の確定仕様へ書き直す工程</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>振り返り</td>
+<td>—</td>
+<td>進め方で変えることを記録し、起票の取りこぼしを拾う工程</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>スプリント</td>
+<td><code>sprint</code></td>
+<td>1 回のリリースとして出す Issue と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリントごとに 1 回ずつ通し、モードもスプリントで 1 つにする</td>
+<td>ミッション、ライン</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>プロジェクト</td>
+<td>—</td>
+<td>主リポジトリ 1 つとサブリポジトリの集まり（Neural Development Factory の定義）。リポジトリが 1 本だけのときもその場合として含む。GitHub Projects・Claude Code の project など他のサービスの名前は、そのサービスの意味のまま使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>スプリント状態ファイル</td>
+<td><code>sprint_state</code></td>
+<td>スプリントのプラン・done・承認ゲートの記録・MVV・バージョンを持つファイル（パスは呼ぶ側が決め、手順書の例は <code>sprint-state.json</code>。目録 <code>sprint.json</code> とは別のファイル）</td>
+<td>ミッション状態ファイル、ミッションの状態</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>スプリント Issue</td>
+<td>—</td>
+<td>「スプリントを閉じる」が閉じる対象にする Issue。スプリントの Pull Request の本文が GitHub の closing keywords（PR 本文に <code>Closes #123</code> のように書くと、マージ時にその Issue を自動で閉じる機能）か閉じる予定の参照で指す Issue と、--issues で渡した Issue の和</td>
+<td>ミッション課題、ミッションの課題、スプリント課題</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>closing keywords</td>
+<td><code>closing_words</code></td>
+<td>GitHub の機能。Pull Request の本文に <code>Closes #123</code> のように書くと、マージのときにその Issue を自動で閉じる。キーワードは Closes / Fixes / Resolves と活用形で、Issue の参照が続く。GitHub を使う人なら誰でも知っている機能ではないため、文書では使う箇所ごとに説明を添える</td>
+<td>閉じる語</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr/SKILL.md</code></td>
+</tr>
+<tr>
+<td>参照だけの Issue</td>
+<td><code>referenced_only</code></td>
+<td>スプリントの Pull Request の題か本文が番号で参照し、スプリント Issue に入らない開いた Issue</td>
+<td>参照だけの課題</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-referenced-issues.md</code></td>
+</tr>
+<tr>
+<td>承認の証跡</td>
+<td>—</td>
+<td>承認ゲートで利用者が承認したことを示す、プランの外で残った記録。スプリント状態ファイルの承認ゲートの記録（<code>--by user --outcome approved</code>）・承認ラベル・承認資料の承認の記録のどれか。プランのステップは承認の証跡があるときだけ、承認を前提にした操作へ進む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md</code></td>
+</tr>
+<tr>
+<td>手動確認の行</td>
+<td>—</td>
+<td>要求の検証手段の表で、項目が「手動確認」で始まり、2 列目が「無し」の形（「無し」「なし」「不要」「ない」「-」「—」「―」の単独か、直後に括弧・句読点・空白が続く形）でない行。項目が「手動確認（マージ前）」ならマージ前、それ以外はリリース後テストに確かめる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-misjudgments-unknown-record-and-manual-none.md</code></td>
+</tr>
+<tr>
+<td>hook の上限</td>
+<td>—</td>
+<td>ランタイムの hook の定義（hooks/*.json・dev.agy/hooks.json）の timeout。過ぎるとランタイムが hook を打ち切る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-reopen-and-hook-deadline.md</code></td>
+</tr>
+<tr>
+<td>hook の締め切り</td>
+<td>—</td>
+<td>NDF の hook が自分で決める 1 回の実行の時間の上限（3.5 秒）。hook の上限より短く、過ぎたら残りの判定を飛ばして通し、標準エラーへ 1 行残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-reopen-and-hook-deadline.md</code></td>
+</tr>
+<tr>
+<td>設計との突き合わせ</td>
+<td>—</td>
+<td>完了判定で、設計に名前の出るテスト・既存の確定仕様・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/SKILL.md</code></td>
+</tr>
+<tr>
+<td>独立に求めた値</td>
+<td>—</td>
+<td>段階 4 のうち実データに対する結合確認で動かすコードを通さずに、設計・要求の段階で実データについて求めた件数・金額・行数などの値。出力から逆算した値は当たらない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/references/definition-of-done.md</code></td>
+</tr>
+<tr>
+<td>独立に求めた値との突き合わせ</td>
+<td>—</td>
+<td>standard の完了判定で、段階 4 のうち実データに対する結合確認の出力を独立に求めた値と比べ、出所・期待値・出力の値・一致したかを証跡に残すこと。値が無ければ「突き合わせる値が無い」と書き、実データに対する結合確認が無ければ「対象が無い」と書く。フィクスチャで回す結合テストの出力は比べない。設計との突き合わせ (a)(b)(c) には含めない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/references/definition-of-done.md</code></td>
+</tr>
+<tr>
+<td>既存の確定仕様</td>
+<td>—</td>
+<td>比べるベースブランチとの merge-base の時点で確定仕様の保存先にあった文書。同じ差分で足した確定仕様は含まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/references/design-match.md</code></td>
+</tr>
+<tr>
+<td>設計と違う点</td>
+<td>—</td>
+<td>実装 PR の本文のセクション。設計の決定・設計に名前の出るテスト・既存の確定仕様・受け入れ条件と実装の違いを、箇所・違い・理由の行で並べる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/references/design-match.md</code></td>
+</tr>
+<tr>
+<td>受け入れ条件の番号</td>
+<td>—</td>
+<td>要求仕様書の <code>## 受け入れ条件</code> のセクションで、コードブロックの外にある行頭のチェックボックスの行を上から数えた順（1 から）。リリース後テストの表の <code>受け入れ条件</code> の列は、セルの頭に <code>&lt;番号&gt;.</code> で書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/SKILL.md</code></td>
+</tr>
+<tr>
+<td>起票者の推定</td>
+<td>—</td>
+<td>Issue の題・本文に、利用者の指示の原文に無く起票者（Issue を書いた AI）が文書・コード・経緯から推して足した条件。設計承認ゲートで確かめるまで利用者の決定として扱わない。扱い（受け入れ条件・前提・含まない・採らない）を書いた推定は設計者が決めた判断として読み、MVV 判定が承認ゲートを省いたときはその判定が確かめた記録になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/approval-request.md</code></td>
+</tr>
+<tr>
+<td>承認ゲートの変更要求</td>
+<td>—</td>
+<td>承認ゲートで利用者が承認せず、対象を直すよう戻したこと。MVV 判定の有無を問わず 1 回を 1 件と数える。MVV 判定との食い違いである覆しとは別の数</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-gate-rejections-and-filer-assumptions.md</code></td>
+</tr>
+<tr>
+<td>変更要求の記録</td>
+<td>—</td>
+<td>承認ゲートの変更要求を 1 回 1 行で追記する JSONL（NDF_MVV_STATE_DIR の gate-rejections.jsonl）。pace と状態ファイルの有無によらず唯一の保存先で、覆しの記録とは別のファイル</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/SKILL.md</code></td>
+</tr>
+<tr>
+<td>作業の報告</td>
+<td><code>work_report</code></td>
+<td>worker が応答の最後に書く「## 作業の報告」のセクション。人と conductor が読む。成否は作業の結果ファイルで決め、このセクションの文からは決めない（#2337）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release-verification/SKILL.md</code></td>
+</tr>
+<tr>
+<td>問い合わせの区分</td>
+<td><code>ask_category</code></td>
+<td>AskUserQuestion の metadata.source に AI が付ける値。ndf-gate:&lt;番号&gt;（承認ゲート）・ndf-ask:redline:&lt;番号&gt;（レッドライン。設定で外せない）・ndf-ask:&lt;名前&gt;（設定が許す区分）の 3 つの形。hook は質問の中身を読まず、この値が許された区分かだけを見る（#2206）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>問い合わせの設定</td>
+<td><code>ask_declaration</code></td>
+<td>プロジェクトの .ndf/ask.json。人へ回してよい問い合わせの区分と hook の働き方（enforce / advise / off）を書く（#2206）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>代わりの判断</td>
+<td><code>proxy_decision</code></td>
+<td>hook が質問を止めた後か、手順が「AI が決める」とした場面で AI が自分で下した判断。質問・選んだ回答・理由を質問の記録へ書く（#2206）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ask-guard.md</code></td>
+</tr>
+<tr>
+<td>問い合わせの記録</td>
+<td><code>ask_ledger</code></td>
+<td>状態の保存先の ask.jsonl。hook の判定の行と代わりの判断の行を追記だけで持ち、振り返りと Factory のランナーのエージェントが読む（#2206）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ask-guard.md</code></td>
+</tr>
+<tr>
+<td>最終工程の記録</td>
+<td>—</td>
+<td>最終工程を終えたことを示す、GitHub に残った記録。デプロイはリリース記録の <code>段階:</code>、リリース後テストはその Issue の行、振り返りは Issue の本文の <code>振り返り: &lt;コメントの URL&gt;</code> の行のうち、指すコメントの識別子が記録の PR の最後のリリース記録のコメントの識別子以上のもの（その実行の振り返り）。sprint-close.py が閉じる前に確かめる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-final-stage.md</code></td>
+</tr>
+<tr>
+<td>閉じる予定の参照</td>
+<td>—</td>
+<td>Pull Request の本文に <code>最終工程の後に閉じる: #&lt;番号&gt;</code> と書く形。GitHub は閉じず、sprint-close.py がスプリント Issue として集める。マージ先が既定ブランチの Pull Request では、NDF の手順が closing keywords をこの形へ置き換える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-close-final-stage.md</code></td>
+</tr>
+<tr>
+<td>Skill の対応表</td>
+<td>—</td>
+<td>工程（ステップの stage）から、そのステップの worker へ届ける Skill の一覧を引く表。NDF の scripts/lib/stage-skills.json の 1 か所に置き、プランの worker の起動と ndf:worker の起動指示の両方が読む（#2376）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-stage-skills.md</code></td>
+</tr>
+<tr>
+<td>Skill の渡し方</td>
+<td>—</td>
+<td>Skill を worker へ届ける形。プランの worker には本文を system プロンプトへ入れ（本文）、ndf:worker には SKILL.md の絶対パスを起動指示の「読む Skill」に書く（パス。#2376）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-stage-skills.md</code></td>
+</tr>
+<tr>
+<td>読む Skill</td>
+<td>—</td>
+<td>supervisor が ndf:worker の起動指示に書く項目。その作業で読む規則の Skill の名前と SKILL.md の絶対パスを並べ、worker はここに挙がった SKILL.md だけを読む（#2376）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-stage-skills.md</code></td>
+</tr>
+<tr>
+<td>読む Skill の guard</td>
+<td>—</td>
+<td>supervisor が ndf:worker を起動する Agent の呼び出しを PreToolUse の hook で見て、「読む Skill」の欄が無い起動と、Skill の対応表を引かずに Skill を挙げた起動を止める判定。止めた理由に SSOT の「supervisor → worker」のセクションを添える（#2399）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervisor-worker-skills-guard.md</code></td>
+</tr>
+<tr>
+<td>規則の Skill</td>
+<td>—</td>
+<td>手順を持たず、書き方・記録の仕方のような規則だけを持つ Skill（document-style・logging-guidelines など）。Skill の対応表に置けるのはこれだけで、工程 Skill は置かない（#2376）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-stage-skills.md</code></td>
+</tr>
+<tr>
+<td>作業の結果ファイル</td>
+<td>—</td>
+<td>worker が報告を終える前に書く、結果 JSON の形の 1 行のファイル。supervise と supervisor はこのファイルの status だけで作業の成否を決める（#2337）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-worker-report-prepare.md</code></td>
+</tr>
+<tr>
+<td>設計承認ゲート</td>
+<td>—</td>
+<td>設計 Pull Request のマージの前に人の承認を求める承認ゲート。documentation モードでは企画承認に当たる</td>
+<td>承認ゲート 1、ゲート 1、関門 1</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>リリース承認ゲート</td>
+<td>—</td>
+<td>本番系へ届く操作（本番へのリリース・operation の実行・自動反映の本番チャネルへのマージ）の前に人の承認を求める承認ゲート。documentation モードでは制作物承認に当たる</td>
+<td>承認ゲート 2、ゲート 2、関門 2</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>人へ出す文</td>
+<td>—</td>
+<td>Skill・references・エージェントの定義の本文と、スクリプト・hook が人へ見せる文（質問・承認資料・報告・案内・エラーの文）。機械が読む識別子と対になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-approval-gate-names.md</code></td>
+</tr>
+<tr>
+<td>機械が読む識別子</td>
+<td>—</td>
+<td>スクリプトが値の一致で読む文字列（質問の区分・コントラクトの種類の値・記録の名前・ラベルなど）。人へ出す文と対になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-approval-gate-names.md</code></td>
+</tr>
+<tr>
+<td>書いた日の記録</td>
+<td>—</td>
+<td>書いた日時点の内容を残し、以後の構成変更に追随しない文書。発表資料・記事・アーカイブ・開発履歴・変更履歴の出したバージョンの項・issues/ の作業記録</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-deploy-and-release-terms.md</code></td>
+</tr>
+<tr>
+<td>利用先のリポジトリ</td>
+<td>—</td>
+<td>NDF を導入して使っているリポジトリ</td>
+<td>配布先のリポジトリ</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>読み込まれたプラグイン</td>
+<td>—</td>
+<td>起動したセッションに Claude Code が読み込んだ NDF。--plugin-dir で指したディレクトリか、導入したプラグインのキャッシュのディレクトリで、起動時の init の plugins の ndf の path に出る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervisor-docs-guard.md</code></td>
+</tr>
+<tr>
+<td>規約の文書</td>
+<td>—</td>
+<td>supervisor が worker の起動指示を組むために読む、NDF の Skill の SKILL.md と references/ の下の文書（development-workflow の references/agent-layers.md、design の references/design-template.md など）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>規約の文書の guard</td>
+<td>—</td>
+<td>supervisor が Read と Bash で読み込まれたプラグインの外の規約の文書を読もうとしたとき、PreToolUse の hook で止め、読み込まれたプラグインの中の同じ文書の絶対パスを理由で返す判定（#2813）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-supervisor-docs-guard.md</code></td>
+</tr>
+<tr>
+<td>機械的なターン</td>
+<td>—</td>
+<td>AI が判断を伴わずに行う Tool の呼び出し。出力の読み解き・状態の検証・スクリプトを 1 行打つ・手書きの待ち・本文の転記</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-mechanical-turns-to-scripts.md</code></td>
+</tr>
+<tr>
+<td>ターンの型</td>
+<td>—</td>
+<td>機械的なターンを、何をしたか（変換・検証・往復・待ち・転記）と打ったコマンドで分けた分類</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-mechanical-turns-to-scripts.md</code></td>
+</tr>
+<tr>
+<td>手順の連続実行</td>
+<td>—</td>
+<td>判断が不要な NDF の手順のスクリプトを、結果 JSON が ok の間だけ続けて打ち、gate か stopped で止まって理由を返すこと（supervise.py advance）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-mechanical-turns-to-scripts.md</code></td>
+</tr>
+<tr>
+<td>判定表</td>
+<td>—</td>
+<td>development-workflow の「上から順に条件を判定する」の表。順・モード・該当条件の 3 列を持ち、最初に当たった行のモードを採る</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/playwright-kit/skills/playwright-planning/docs/03-test-techniques.md</code></td>
+</tr>
+<tr>
+<td>判定の根拠</td>
+<td>—</td>
+<td>1 つの Issue について、判定表の当たった行（順とモード）・当たった条件の文・触るファイルの一覧の組</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mode-from-judgment-basis.md</code></td>
+</tr>
+<tr>
+<td>判定の材料</td>
+<td>—</td>
+<td>判定の根拠を選ぶためにスクリプトが集める事実。触るファイルの候補・公開インタフェースの変更の有無・対象のテストの有無</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mode-from-judgment-basis.md</code></td>
+</tr>
+<tr>
+<td>スプリントのモード</td>
+<td>—</td>
+<td>1 つのスプリントに掛けるモード。スプリントの Issue ごとの判定のうち、判定表で最も上の行のモード</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mode-from-judgment-basis.md</code></td>
+</tr>
+<tr>
+<td>判定の根拠のファイル</td>
+<td>—</td>
+<td>conductor が Issue ごとの判定の根拠を書き、開発ループの loop sprint に --judgments で渡す JSON のファイル</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mode-from-judgment-basis.md</code></td>
+</tr>
+<tr>
+<td>モードの決め直し</td>
+<td>—</td>
+<td>ループの 1 回から Issue を外したとき、残った Issue の判定の根拠からスプリントのモードを決め直すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-sprint-mode-from-judgment-basis.md</code></td>
+</tr>
+<tr>
+<td>区分の無い質問</td>
+<td>—</td>
+<td>問い合わせの区分（承認ゲート・レッドライン・費用など）のどれにも当たらない質問。AI が決めて記録する</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>文字列</td>
+<td>—</td>
+<td>文字の並びとして持つ値</td>
+<td>字で持（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>バージョン</td>
+<td>—</td>
+<td>ソフトウェア・文書・形式・設定を区別する番号か名前</td>
+<td>版（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>保存先</td>
+<td><code>location</code></td>
+<td>ファイル・ディレクトリを置く場所。ndf-next では保存先の表（contracts/domains/locations.json）が ID ごとに持つ</td>
+<td>置き場</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>機械の状態のディレクトリ</td>
+<td>—</td>
+<td>メインディレクトリの <code>.ndf/var/</code>。ステートマシン・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross 系の作業場所を置く、追跡しないディレクトリ。作るときに中へ <code>*</code> だけの <code>.gitignore</code> を置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-file-locations.md</code></td>
+</tr>
+<tr>
+<td>定義</td>
+<td>—</td>
+<td>コントラクトの表やスキーマに書いて決めること（「表に定義する」）</td>
+<td>宣言</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>キー</td>
+<td><code>key</code></td>
+<td>行・記録・ロックを引く識別子</td>
+<td>鍵（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>起動</td>
+<td><code>launch</code></td>
+<td>プロセス・セッションを始めること。始め直すことは再起動と呼ぶ。Issue を新しく作ることは起票と呼ぶ</td>
+<td>起こす、起こし、起こさ、起こせ</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>マージ</td>
+<td>—</td>
+<td>ブランチを合わせること</td>
+<td>取り込み、取り込む、取り込ん、取り込ま、取り込め</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>移行先</td>
+<td>—</td>
+<td>旧い機能が ndf-next で移る先（同等性の表の to の列）</td>
+<td>行き先</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/ndf-policies/SKILL.md</code></td>
+</tr>
+<tr>
+<td>クォータ</td>
+<td><code>budget</code></td>
+<td>期間・対象ごとに使ってよい量（5 時間のクォータ・週のクォータ・品質のクォータ）</td>
+<td>枠（単独）</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/ranking.md</code></td>
+</tr>
+<tr>
+<td>マーカー</td>
+<td><code>markers</code></td>
+<td>状態を示すファイル・ブランチ・チェックボックス</td>
+<td>印（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>フラグ</td>
+<td>—</td>
+<td>引数や語で真偽を示すもの（導入の同意のフラグ・互換なしのフラグ）</td>
+<td>印（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>コントラクト</td>
+<td><code>contracts</code></td>
+<td>入出力・結果の形の約束と、それを書いた表（contracts/）</td>
+<td>契約</td>
+<td>—</td>
+<td><code>docs/ndf/requirements.md</code></td>
+</tr>
+<tr>
+<td>バックアップ</td>
+<td><code>backup</code></td>
+<td>戻すために取ったコピー</td>
+<td>控え、控える</td>
+<td>—</td>
+<td><code>docs/ndf/detail/release.md</code></td>
+</tr>
+<tr>
+<td>スナップショット</td>
+<td><code>snapshot</code></td>
+<td>比べる・同じ値を使い回すために残したコピー（設定のスナップショット・解決のスナップショット）</td>
+<td>控え、控える</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/project-mvv.md</code></td>
+</tr>
+<tr>
+<td>検証</td>
+<td>—</td>
+<td>2 つの値・内容を突き合わせて確かめること</td>
+<td>照合</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>マッチ</td>
+<td>—</td>
+<td>パターンに一致するかを見ること</td>
+<td>照合</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>変更要求</td>
+<td><code>request_changes</code></td>
+<td>承認・レビューで直しを求める判定。承認ゲートの回答の値は request_changes</td>
+<td>差し戻し、差し戻す、差し戻さ、差し戻せ</td>
+<td>—</td>
+<td><code>docs/ndf/detail/hooks.md</code></td>
+</tr>
+<tr>
+<td>基盤</td>
+<td>—</td>
+<td>共通の部品・仕組み</td>
+<td>土台</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>オーナー</td>
+<td><code>owner</code></td>
+<td>書き換えてよい者・持つ者</td>
+<td>持ち主</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>テンプレート</td>
+<td><code>template</code></td>
+<td>書き始めるときに写す型の文書・ファイル</td>
+<td>雛形</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>セグメント</td>
+<td>—</td>
+<td>中継の下で 1 回の起動から切り替えまで</td>
+<td>区間</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>期間</td>
+<td>—</td>
+<td>測る時間の範囲（復元の期間・引継ぎの期間）</td>
+<td>区間</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>停止理由</td>
+<td><code>cause</code></td>
+<td>結果 JSON の cause。止まった原因の種類と説明</td>
+<td>止まる理由、止まった理由</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>ジャーナル</td>
+<td><code>journal</code></td>
+<td>追記で状態を持つ記録（計画のジャーナル・反映の記録・指摘のジャーナル）</td>
+<td>台帳</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>HEAD</td>
+<td>—</td>
+<td>ブランチの最新のコミット</td>
+<td>先端（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/cross.md</code></td>
+</tr>
+<tr>
+<td>バージョンアップ</td>
+<td>—</td>
+<td>パッケージのバージョンを上げること（version bump）</td>
+<td>バージョン上げ</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>バージョン種別のラベル</td>
+<td>—</td>
+<td>バージョンアップの種別（major・minor・patch）を示す PR のラベル</td>
+<td>上げ幅のラベル</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-terms-and-settings-renames.md</code></td>
+</tr>
+<tr>
+<td>パース</td>
+<td>—</td>
+<td>設定や入力を読んで値を取り出すこと・解決すること</td>
+<td>読み分け</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/quality-gates/references/pr-test-plan.md</code></td>
+</tr>
+<tr>
+<td>セクション</td>
+<td>—</td>
+<td>文書や設定ファイルの中の区切り</td>
+<td>節（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>クリーンアップ</td>
+<td>—</td>
+<td>マージやリリースの後に、不要になったブランチ・worktree・一時ファイルを消すこと</td>
+<td>後片付け</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/worktree/references/test-execution.md</code></td>
+</tr>
+<tr>
+<td>流れの設定</td>
+<td>—</td>
+<td><code>.ndf/project.json</code> の <code>workflow</code> のうち、リポジトリの種類・工程の要否・閉じる条件を指定する項目。書くのは利用者で、無ければ NDF の既定の流れになる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-project-flow-close-and-unversioned-records.md</code></td>
+</tr>
+<tr>
+<td>開き直し</td>
+<td>—</td>
+<td>終えた工程や途中の工程を未着手に戻し、その工程で開き直す前に記録した結果と承認を、次の作業の判断に使わないこと。過去の記録は残る</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>有効な承認</td>
+<td>—</td>
+<td>承認ゲートを持つ工程の、最後に開き直した後の最新の回答が承認で、回答者に提示した対象が現在の対象と一致し、承認ゲートの承認の検査を満たすもの。比べる項目は、この語の SSOT が定める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-and-approval-hold.md</code></td>
+</tr>
+<tr>
+<td>Issue のディレクトリ</td>
+<td>—</td>
+<td>issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/requirements-design/SKILL.md</code></td>
+</tr>
+<tr>
+<td>閉じた Issue の文書</td>
+<td>—</td>
+<td>Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>Issue の管理先</td>
+<td>—</td>
+<td>Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>本文の NDF のセクション</td>
+<td>—</td>
+<td>チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の <code>## 進行</code> などのセクション、Redmine では本文の中に目印で囲んで置く <code>&lt;pre&gt;</code> のまとまり（初めて書くときは末尾に足す）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/issue-trackers.md</code></td>
+</tr>
+<tr>
+<td>書き込みの記録</td>
+<td>—</td>
+<td>Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>チケットのコピー</td>
+<td>—</td>
+<td>前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>前景のコマンド</td>
+<td>—</td>
+<td>利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ <code>ndf</code> のコマンド。会話の中のサブエージェントが打つものも含む。<code>ndf relay run</code> が起動した会話（最初の会話と、ラッパーのシェル関数を通して <code>claude</code> と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>チケット</td>
+<td>—</td>
+<td>課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>課題管理ツールごとの事情</td>
+<td>—</td>
+<td>GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>作業の全体のブランチ</td>
+<td>—</td>
+<td>1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は <code>sprint/&lt;名前&gt;</code> で、Issue ごとのブランチ（<code>feat/issue-&lt;番号&gt;-&lt;名前&gt;</code>）はここから切る。<code>redmine</code> のリポジトリでは <code>&lt;branch_prefix&gt;&lt;番号&gt;-&lt;要約&gt;</code> も含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/backlog-refinement/references/issue-trackers.md</code></td>
+</tr>
+<tr>
+<td>判断の材料</td>
+<td>—</td>
+<td>人に判断を求めるときに示す 5 つの項目。何を決めるか・分かったこと・根拠の場所・選択肢ごとに変わること・推奨と理由。ndf ask はどれかが欠けた質問を出さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ask.md</code></td>
+</tr>
+<tr>
+<td>質問の受け手</td>
+<td><code>receiver</code></td>
+<td>ndf ask の質問を別のプロセスから読み、人の回答を返すフロント。会話を起動するときに環境変数 NDF_ASK_SCREEN で居ることを伝える。居なければ AskUserQuestion で聞く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ask.md</code></td>
+</tr>
+<tr>
+<td>A/B テストの群</td>
+<td><code>arm</code></td>
+<td>設定 <code>run.talk</code>・<code>queue.judge_talk</code> を <code>ab</code> にしたときに、比べるために割り当てる呼び出しの形（<code>fresh</code>・<code>resume</code>・<code>secretary</code>）。<code>ndf run</code> は Issue ごとにモードごとの着手した順で、<code>ndf supervisor</code> の判断は UTC の日ごとに回す。途中でやめる条件に当たった群の割り当ては <code>fresh</code> にする</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>CI の全体の時間</td>
+<td><code>pr-ci-time</code></td>
+<td>PR の CI が始まってからすべて終わるまでの時間。健全さの見張りの <code>pr-ci-time</code> が、成功した直近の数回の中央値で測り、設定の目標と比べる。ジョブごとの所要時間を時間切れの上限と比べる「CI の時間の見張り」とは別である</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>CI の時間の見張り</td>
+<td><code>ci_time</code></td>
+<td>レフェリーの責務の 1 つ。<code>ndf supervisor</code> が休みの読み直しで、デフォルトブランチの CI のジョブの直近の所要時間の中央値をワークフローの <code>timeout-minutes</code> と比べ、設定の <code>queue.ci_time_ratio</code>（既定 2/3）を超えたか時間切れの回があるジョブを 1 つの Issue にする。同じジョブで開いた Issue があれば本文を直すだけにする</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>PR の変更の種類</td>
+<td>—</td>
+<td>ndf run が出す PR のラベルを選ぶ軸。不具合の修正（fix）・機能の追加か変更（feature）・文書だけ（docs）・リファクタリング（refactoring）・ほか（other）の 5 つで、実装の AI が選ぶ。文書のテンプレートを選ぶ「変更の種類」とも、NDF のプランが出す PR を分ける「PR の種類」とも別の軸</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/workflow/run/answer.schema.json</code></td>
+</tr>
+<tr>
+<td>PR を出してからマージまでの時間</td>
+<td><code>pr_to_merge_seconds</code></td>
+<td><code>ndf run --report</code> が Issue ごとに出す、最初に通った PR の工程の終わりからマージの工程が通るまでの秒。ドラフトの期間と人の承認を待つ時間を含む。着手からマージまでのうち、マージの詰まりだけを取り出して追うための値</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/report.py</code></td>
+</tr>
+<tr>
+<td>オーガナイザー</td>
+<td><code>organizer</code></td>
+<td>3 つの役の 1 つ。セッション（nd-factory のフロントか端末）の対話の AI で、人の要望を聞いて起票し、レフェリーに流す順を頼み、人へ報告する。判断のはしごの最後の受け手で、人に届けるのは設計の承認・リリースの承認・取り返しのつかない操作だけ。仕組みの失敗の対処と計画の見張りは持たない。11 系の並列開発計画の conductor の役割（ndf-parallel の同じ語）とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>オーガナイザーの受け付け</td>
+<td>—</td>
+<td>窓口がフロント（screen）のとき、ndf supervisor とその AI（ワーカー・レフェリー）が人へ出す質問を、フロントへ出す前に置く所。オーガナイザーが自分で回答する・形を直して人へ出す（ndf ask forward）・取り下げるのどれかにし、人へ出した質問と、捌かれずに ask.intake の秒を過ぎた質問だけがフロントに出る。設計の承認・リリースの承認・取り返しのつかない操作は、オーガナイザーが代わりに承認しない。読むのは ndf ask list --intake</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>オーガナイザーの目録</td>
+<td><code>organizer-commands</code></td>
+<td>オーガナイザーが使うコマンドを、何のときに・何を打つか・打たない場面・使う時機を知らせる出来事の表にしたもの。NDF が Skill development-workflow の organizer-commands.json に持ち、プロジェクトとフロントに固有の手段は設定 organizer.commands で足す。セッションの始めに hook が会話へ入れ、承認ゲート・レフェリーの対処の頼み・人の作業・NDF の新しいバージョンが ndf supervisor の結果に出ると、使うコマンドを 1 行で添える</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>セクレタリー</td>
+<td><code>secretary</code></td>
+<td><code>ndf run</code>・<code>ndf supervisor</code> のスクリプトが ID つきの指示を送り、決まった JSON の回答を受け取る、中継の下で tmux に常駐する対話の Claude。会話のキー（Issue かリポジトリの計画の判断）ごとに 1 つで、オーガナイザーとは別の役。中継の名前は <code>secretary-</code> で始まり <code>session</code> にしないので、nd-factory のセッションの一覧に出ない。nd-factory のバトラー（人の承認・問い合わせを捌く会話）とは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/secretary.md</code></td>
+</tr>
+<tr>
+<td>テスト手順書</td>
+<td><code>test-procedure</code></td>
+<td>画面に変更があるときに、どのようにテストするかを、開く所・すること・よい状態の順に書く、エンジニアでない人が読む文書。<code>docs/&lt;対象&gt;/test-procedure/&lt;機能&gt;.md</code> に置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>バトラー</td>
+<td><code>butler</code></td>
+<td>nd-factory のセッションが置く常駐の会話で、オーガナイザーの受け付けの質問をフロントに出す前に捌く（自分で回答する・形を直して人へ出す・取り下げる）。回答してよい範囲はオーガナイザーの目録の intake の行と同じで、設計の承認・リリースの承認・取り返しのつかない操作は必ず人へ出す。人との話と計画の見張りは持たない。読む Skill は butler</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/butler/SKILL.md</code></td>
+</tr>
+<tr>
+<td>プレリファクタリング</td>
+<td>—</td>
+<td>実装が触る対象の構造が危ういとき、その上へ機能を積む前に、振る舞いを変えずに構造を整えるリファクタリング。本体の実装とは別の Pull Request で先に通す</td>
+<td>準備のリファクタリング</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/refactoring/references/pre-refactoring.md</code></td>
+</tr>
+<tr>
+<td>プロジェクトの指針</td>
+<td><code>policy</code></td>
+<td>リポジトリの <code>.ndf/policy.md</code>。オーナーが決めた判断の基準とやってよいことを書き、ワーカー・レフェリー・オーガナイザーのどれにも読ませる。MVV に反してはならず、食い違えば MVV を採る。コードの書き方は持たない（<code>AGENTS.md</code> などが持つ）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>マニュアル</td>
+<td><code>manual</code></td>
+<td>人の操作する手順か画面の構成に変更があるときに、新しい操作の流れを書く、エンジニアでない人が読む文書。<code>docs/&lt;対象&gt;/manual/&lt;機能&gt;.md</code> に置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>ミッションのセッション</td>
+<td><code>mission_session</code></td>
+<td>nd-factory で、利用者が会話で頼んだことを Claude ができる範囲のすべてで行うセッション。nd-factory が環境変数 NDF_MISSION_SESSION を渡し、NDF は Claude の操作を断つ guard と Skill の行いの縛りを外す。承認ゲートの回答は人が行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/domains/env.json</code></td>
+</tr>
+<tr>
+<td>レフェリー</td>
+<td><code>referee</code></td>
+<td>3 つの役の 1 つ。<code>ndf supervisor</code>（スーパーバイザー）のスクリプトと判断の AI で、計画の順・同時に流す数・止まった実行の対処・確かめ・棚卸しを持つ。ワーカーが上げた <code>decide:</code> をプロジェクトの指針と MVV で決め、決まらないものだけをオーガナイザーへ上げる。コマンドの名前はスーパーバイザーのまま</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>ワーカー</td>
+<td><code>worker</code></td>
+<td>3 つの役の 1 つ。<code>ndf run</code> のスクリプトと工程ごとの AI（<code>claude -p</code>）で、1 つの Issue を設計・実装・テスト・PR・CI・マージまで進める。推す案が 1 つに決まる方針は決めて PR に理由を書き、推す案が割れる方針だけを <code>decide:</code> でレフェリーへ上げる。アプリのキューを読む処理（キューとワーカー）とは別の語</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>上限の延長</td>
+<td><code>extension</code></td>
+<td>中継の下の会話が新しい会話へ切り替わる前に、人の回答で、その会話だけ判断開始の値と運用上限を 10 万ずつ上げること。1 つの会話で 1 回だけ。回答を最長 3 分待ち、延長しないか時間切れなら切り替える</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/context-window.md</code></td>
+</tr>
+<tr>
+<td>不要のマーカー</td>
+<td><code>unneeded</code></td>
+<td>着手の条件の <code>human:</code> の行の前提が無くなったことを表す、行頭のチェックと、行の末尾の理由と根拠（前提を無くした PR か Issue）。棚卸しが付ける。付いた行は残りの条件に数えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/stocktake_unneeded.py</code></td>
+</tr>
+<tr>
+<td>人との窓口</td>
+<td><code>window</code></td>
+<td>NDF が人に問う・回答を受ける・知らせる・材料のリンクを示す相手。会話を起動したフロント（NDF_ASK_SCREEN）があれば screen（nd-factory のフロント）、無ければ cli（対話の Claude Code）。どちらも問う・回答を受ける・知らせる・リンクを示すの 4 つの口を持ち、判断の決まりは窓口によらず 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ask.md</code></td>
+</tr>
+<tr>
+<td>人との窓口のアダプター</td>
+<td><code>interface</code></td>
+<td>人との窓口の種類（対話の Claude Code の <code>cli</code> と nd-factory のフロントの <code>screen</code>）ごとに、問う・回答を受ける・知らせる・リンクを示すの 4 つの口を同じ名前で持つ部品。<code>NDF_ASK_SCREEN</code> の有無で選ぶ。判断の決まりは窓口によらず 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>会話のキー</td>
+<td><code>talk</code></td>
+<td>どの AI の呼び出しを同じ会話に続けるかを決める値。<code>ndf run</code> は <code>run:&lt;リポジトリ&gt;:&lt;Issue の番号&gt;</code>、<code>ndf supervisor</code> の判断は <code>supervisor:&lt;リポジトリ&gt;:judge</code>。同じキーの呼び出しだけが会話を続け、キーが終わってから決まった日数だけ会話の記録を残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/secretary.md</code></td>
+</tr>
+<tr>
+<td>会話ログのオーナー</td>
+<td><code>session_owner</code></td>
+<td>Claude Code が会話ログに書く、最後の <code>session-owner</code> の行のアカウントと組織。違うログインで <code>--resume</code> すると確認画面で止まるので、中継は、同じアカウントと組織の登録で会話を開く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>健全さの見張り</td>
+<td><code>health</code></td>
+<td><code>ndf supervisor</code> が決まった間隔でリポジトリと clone の値を測り、しきい値を超えたら自分で直すか、根拠を添えた Issue を 1 件だけ起票する仕組み。見るものは定義とモジュールの 1 組で増やし、目標・しきい値は設定 <code>workflow.health</code> で変える。直しが入った後に測り直し、良くなったかを Issue に残す。AI は呼ばない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>先に作るかの判定</td>
+<td><code>design_first</code></td>
+<td>Issue の設計書か画面モックを、実装より先に作るかの判定。基準は Skill <code>design</code> の <code>references/design-first.md</code> で、Issue の本文の <code>## 先に作るか</code> に 1 行残す。本文にあれば <code>ndf run</code> は AI に聞かずに従い、実装を始めるまで読み直す。フィーチャートグル <code>features.design_first</code>（既定は Off）が On のときだけ働き、<code>light</code> と <code>hotfix</code> では行わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/design/references/design-first.md</code></td>
+</tr>
+<tr>
+<td>判断のはしご</td>
+<td><code>decision_ladder</code></td>
+<td>判断を、決められる一番下の役で決め、決められないときだけワーカー → レフェリー → オーガナイザー → 人の順に 1 つずつ上の役へ上げる決まり。人に届くのは設計の承認・リリースの承認・取り返しのつかない操作の 3 つだけで、<code>decide:</code> と <code>human:</code> を人へ直に流さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/roles.md</code></td>
+</tr>
+<tr>
+<td>危ない変更</td>
+<td>—</td>
+<td>後から直すと高くつく 5 つの条件（秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所）のどれかに触れる差分。ndf run はモードを strict へ上げる条件と、初期開発（prototype）で差分をレビューするかの見分けに使う。条件の文は contracts/workflow/run/risks.json の 1 か所が持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/workflow/run/risks.json</code></td>
+</tr>
+<tr>
+<td>取り消した PR</td>
+<td><code>reverted</code></td>
+<td><code>ndf run --report</code> が数える、既定ブランチの履歴でマージした後に revert した PR かコミットで変更を取り消された PR。取り消しの取り消し（出し直し）は数えず、1 つの PR は何度取り消しても 1 件と数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/reverts.py</code></td>
+</tr>
+<tr>
+<td>受け入れ条件の見直し</td>
+<td><code>review_criteria</code></td>
+<td><code>ndf run</code> が作り始める前に、読むだけの AI が Issue の受け入れ条件を、実行して確かめられる文か・矛盾と漏れが無いか・既存の要求と MVV に反しないかで見直す工程。意味を変えない直しは Issue の本文に書いて直した所を残し、意味を変える直しと人にしか決められない点は <code>decide:</code> の行で人へ問う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>呼び出しの形</td>
+<td><code>talk_form</code></td>
+<td><code>ndf run</code>・<code>ndf supervisor</code> が AI を呼ぶ形。毎回新しい <code>claude -p</code>（<code>fresh</code>）・同じ会話を <code>claude -p --resume</code> で続ける続ける会話（<code>resume</code>）・セクレタリー（<code>secretary</code>）の 3 つで、呼び手から見た口と回答の形は同じ。設定 <code>run.talk</code>・<code>queue.judge_talk</code> で選ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/secretary.md</code></td>
+</tr>
+<tr>
+<td>学ぶ問い</td>
+<td><code>ndf-ask:learn</code></td>
+<td>ビギナーモードで、いま作っているものを例に 5 つの観点（機能の抜け漏れ・例外の扱い・非機能の要件・資源の管理・セキュリティ）を予想してもらう質問。区分は <code>ndf-ask:learn</code>。工程を待たせず、「承認待ち・問い合わせ」と知らせに出さず、同じ Issue の同じ場面に多くて 1 つで、回答は任意（#6728）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/beginner-mode.md</code></td>
+</tr>
+<tr>
+<td>守りの検査</td>
+<td><code>safety</code></td>
+<td>作るものの宛て先・要求の量・禁じた手口・費用を、データの表（<code>contracts/safety/rules.json</code>）とスクリプトで調べ、「通す」「気をつける」「止める」と、受け止め・理由・別の道・次の一歩の 4 つの欄で返す検査（<code>ndf safety check</code>）。ビギナーモードと通常モードの両方で効き、フィーチャートグル <code>features.safety_check</code> の下に置く。操作を止める guard とは別（#6728）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/beginner-mode.md</code></td>
+</tr>
+<tr>
+<td>守りの質問</td>
+<td><code>permit</code></td>
+<td>guard <code>beginner-outbound</code> が止めた、外へ出る操作を 1 回だけ通してよいかを、許す人（保護者・先生など。誰かは nd-factory が決める）に問う質問。区分は <code>ndf-ask:guard</code> で、回答は人だけが記録し、AI の中からの回答を断る（#6703）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/beginner-mode.md</code></td>
+</tr>
+<tr>
+<td>工程の効き目の評価</td>
+<td><code>pipeline_benchmark</code></td>
+<td>NDF の工程が品質を上げているかを、公開の評価（SWE-bench Live）の同じ問題を比べる形ごとに解かせ、点・費用・時間を並べて測ること。実験版で、ndf run の工程には入れない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/pipeline-benchmark.md</code></td>
+</tr>
+<tr>
+<td>待たせている Issue</td>
+<td><code>holds</code></td>
+<td>人が ndf supervisor --ask で、ほかの Issue（別のリポジトリも可）が始まる・閉じるまで流さないと頼んだ Issue。計画のリポジトリごとの holds に残り、条件が揃うまで判断がキューへ入れても流れず、揃うと判断を待たずにキューの先頭へ戻る。人が流すと頼み直すとやめる。本文の着手の条件で待つ条件待ちとは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/queue/holds.py</code></td>
+</tr>
+<tr>
+<td>承認の前にマージしない指定</td>
+<td><code>ndf: approve-before-merge</code></td>
+<td>Issue に付けるラベル ndf: approve-before-merge か、承認の前にマージしないことを本文か受け入れ条件に書いた文。指定のある Issue は、フェーズ・モード・承認の設定・マージ先によらず、ndf run が PR をドラフト PR で出し、マージの前に人の回答（--approve・--reject）を待つ。承認でドラフトを外し、却下では理由を持って実装の工程へ戻る。ラベルは、人が付けるか、人の要望を読んだ ndf supervisor が付ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/approval.md</code></td>
+</tr>
+<tr>
+<td>承認の記録</td>
+<td>—</td>
+<td>Issue の decide: の行（設計の承認・方針の選択）を人かレフェリーが承認したことを示す、本文の行。本文の「進行」か「ndf supervisor の追記」の、同じ判断の decide: の文と承認の語（承認する・レフェリーが決めた）を持つ行と、着手の条件の承認でチェックの付いた同じ判断の行のどれか。ndf run は、AI が何も変えなかった Issue の受け入れ条件に残る decide: の行を、承認の記録があれば満たされたものとして扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/criteria_marks.py</code></td>
+</tr>
+<tr>
+<td>承認済みの設計の記録</td>
+<td><code>approved_design</code></td>
+<td>設計の承認で承認した中身を後から比べるための記録。設計の PR・承認したコミット・設計書と画面モックのパスを、Issue の本文の <code>## ndf run が残した承認済みの設計</code> に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/approved_design.py</code></td>
+</tr>
+<tr>
+<td>指示 ID</td>
+<td><code>request_id</code></td>
+<td>スクリプトがセクレタリーへ送る指示 1 つの識別（<code>&lt;会話のキー&gt;:&lt;回&gt;</code>）。指示の本文と回答はこの ID の名前のファイルで受け渡し、スクリプトはほかの ID の回答を読まない。落ちて送り直す指示は同じ ID のまま送る</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/secretary.md</code></td>
+</tr>
+<tr>
+<td>文書の巡回</td>
+<td><code>doc_patrol</code></td>
+<td><code>ndf supervisor</code> が、コードの変更行数と本番のリリースを契機に、利用者向けの文書と目次が今の機能と合っているかを調べ、直す所を 1 件の Issue にまとめる仕組み。目次は設定 <code>workflow.doc_patrol</code> で決め、設定の無いリポジトリでは動かない。文書を直すのは <code>ndf run</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>文書の簡易レビュー</td>
+<td><code>review_docs</code></td>
+<td><code>ndf run</code> が文書を書いた後に、読むだけの AI が文書の差分をコードの差分と Issue の受け入れ条件に照らして 1 回だけ読む工程。コードと食い違う記述・古くなったのに直していない記述・読み手が誤って操作する記述・受け入れ条件と食い違う記述と、設計を書くモード（<code>standard</code>・<code>strict</code>）では設計に書いたことの誤りを指摘にする。照らして気づいたコードの問題も返す。コードのレビュー（<code>review</code>）とは別に行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>新しく読ませた量</td>
+<td><code>new_read</code></td>
+<td>AI の呼び出しの、入力とキャッシュの書き込みのトークンの和。出力とキャッシュの読み取りを含まない。<code>ndf run --report</code> が工程ごとの使用量を並べる順と中央値に使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-report.md</code></td>
+</tr>
+<tr>
+<td>本筋</td>
+<td><code>main</code></td>
+<td><code>ndf run</code> の AI がコード・テスト・文書を書く工程。健全さの見張りの <code>token-use</code> では比べる相手としてだけ出し、消費が大きくても起票しない。計画の判断・棚卸し・確かめ・見張りと、<code>ndf run</code> のレビューや見積もりの工程は、本筋の外である</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>根拠の種類</td>
+<td><code>criteria_marks.kind</code></td>
+<td>AI が何も変えなかった Issue を ndf run が閉じるとき、受け入れ条件を満たしたと回答した根拠の分け方。テスト（テストの名前）・ファイル（既定のブランチにあると確かめたファイルの場所。<code>パス#セクション</code> か <code>パス の「セクション」</code>）・Issue・PR（その URL）の 3 つで、閉じた理由の章に条件ごとに書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/criteria_marks.py</code></td>
+</tr>
+<tr>
+<td>検証リクエスト</td>
+<td><code>verification</code></td>
+<td>人にしかできない確認（本人のログイン・本人だけが持つ権限での操作）を、決まった書式の手順で人へ出すもの。ndf ask open で出し、人が期待どおり・期待と違う・できないのどれかで回答し、ndf supervisor が回答で対象の Issue を変える。操作が無く決めるだけのものは質問で出す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/verification-request.md</code></td>
+</tr>
+<tr>
+<td>比べる形</td>
+<td><code>form</code></td>
+<td>工程の効き目の評価で、同じモデル・同じ問題に対して変える工程の組み方。1 回で書かせる single・light のモード・standard のモードの 3 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/pipeline-benchmark.md</code></td>
+</tr>
+<tr>
+<td>管理先のアダプター</td>
+<td>—</td>
+<td>Issue の管理先の種類ごとに、Issue（チケット）の起票・本文の読み書き・閉じる・開いている一覧などを同じ名前の口で持つ部品（GitHub Issues と Redmine）。<code>ndf run</code> と <code>ndf supervisor</code> はこの口だけで Issue を読み書きし、管理先で分岐しない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>続ける会話</td>
+<td><code>resume</code></td>
+<td>呼び出しの形の 1 つ（<code>resume</code>）。会話のキーの最初の呼び出しを <code>claude -p --session-id</code> で始め、2 回目からは <code>claude -p --resume &lt;会話の ID&gt;</code> で同じ会話を続ける。プロセスは呼び出しごとに終わり、中継を使わない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/secretary.md</code></td>
+</tr>
+<tr>
+<td>考える深さ</td>
+<td>—</td>
+<td>AI が応答を返す前にどれだけ推論するかの度合い。<code>claude</code> の effort に当たり、<code>ndf run</code> では工程ごとに設定のキー <code>run.steps.&lt;工程&gt;.effort</code> で選ぶ。書かなければ <code>claude</code> の既定</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/step_settings.py</code></td>
+</tr>
+<tr>
+<td>脱線</td>
+<td><code>derailment</code></td>
+<td>ndf run の工程の AI が、記録は変わり続けている（固まっていない）のに、Issue に向かって進んでいないこと。頼まれていない所を直し続ける・同じ検査を同じ形で落とし続けるなど。2026-12-21 の過去の記録では 0 件で、検知は作っていない（#6827）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/metrics/ndf-run-derailment/2026-12-21.md</code></td>
+</tr>
+<tr>
+<td>行いの縛り</td>
+<td><code>restraint</code></td>
+<td>Skill の本文のうち、同意を取る・頼まれたことだけをする・人に決めてもらう、という AI の行動の決まり。Skill ごとの restraints.md に置き、ミッションのセッションでは出さない。承認ゲートの回答と共通原則の C3〜C5 は含まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/skills-development.md</code></td>
+</tr>
+<tr>
+<td>要求のスナップショット</td>
+<td><code>requirement_snapshot</code></td>
+<td>要求の承認を求めたときの、受け入れ条件と「決めること」のスナップショット。Issue の本文の <code>## ndf run が残した要求のスナップショット</code> に残し、承認の後に意味が変わったかを、着手のときとマージの前に照らす</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>要求の承認</td>
+<td><code>requirement_approval</code></td>
+<td>作り始める前に、Issue の受け入れ条件と「決めること」を人が承認すること。新しい機能・使い勝手の変更・オーナーの要望の Issue と、受け入れ条件に同じ行のある Issue に求め、設計の PR を持たない。着手の条件の行 <code>decide: 要求の承認</code> で待ち、オーガナイザーとレフェリーは代わりに承認しない。フィーチャートグル <code>features.requirement_approval</code>（既定は On）で止められる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>見当違いの数</td>
+<td><code>wrong</code></td>
+<td>A/B テストで群を比べる数の 1 つ。Issue ごとの、レビューの <code>critical</code>・<code>major</code> の指摘の数と、失敗を直した回数（<code>repairs</code>）の和。<code>ndf run --report</code> の <code>wrong</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run-report.md</code></td>
+</tr>
+<tr>
+<td>運用の Issue</td>
+<td><code>operation</code></td>
+<td>コードを変えずに、外部のサービスや設定の操作で終わる Issue（例: 拡張機能をストアへ登録する）。ラベル ndf: operation（Redmine では同じ名前のマーカー）で見分ける。オーガナイザーが人と一緒に本文の手順を進め、ndf run は流さない。コードの Issue のマージ後に残る確かめ（human・check）とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/operation.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-training-optout.html">前: 用語集: NDF の学習の設定（ndf-training-optout）</a><a href="ndf-worktree.html">次: 用語集: NDF の worktree（ndf-worktree）</a></div></main>
+</div>
+</body>
+</html>

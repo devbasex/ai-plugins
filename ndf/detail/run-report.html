@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動開発の時間と費用を集計する（ndf run --report） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>自動開発の時間と費用を集計する（ndf run --report）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/run-report/">docs/ndf/fragments/detail/run-report/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#使用量をトークンの量で出す">使用量をトークンの量で出す</a></li><li class="h2"><a href="#工程ごとの使用量">工程ごとの使用量</a></li></ul></nav>
+<main>
+<h1 id="自動開発の時間と費用を集計するndf-run---report">自動開発の時間と費用を集計する（<code>ndf run --report</code>）</h1>
+<p><a href="run.html">自動開発の詳細設計書</a> のうち、流した Issue の時間・費用・手戻り率を記録から集計する所を受け持つ。コードの受け持ち（<code>covers:</code>）は <code>run.md</code> にまとめてある。</p>
+<p>工程（直す工程も）を行うたびに、始まりの時刻を記録の <code>times</code> に足して保存し、終わりの時刻と通ったかを書き足す。時刻は UTC で、始まりを先に保存するのは、途中でプロセスが落ちても着手の時刻が残るようにするためである。することが無くて省いた回と、人の承認のために進まなかった回には印を付ける。通ったかだけでは、<a href="run-status.html#1-%E4%BB%B6%E3%81%AE%E5%B7%A5%E7%A8%8B%E3%81%94%E3%81%A8%E3%81%AE%E7%B5%8C%E9%81%8E">工程ごとの経過</a> で、省いた工程が済みに、承認待ちが失敗に見えるためである。</p>
+<p><code>ndf run --report [&lt;番号&gt;...]</code> は工程を進めず、記録だけを読んで Issue ごとに次を出す。</p>
+<ul>
+<li>着手からマージまで: 最初の工程の始まりから、工程の定義の <code>lead_until</code> の工程（<code>merge</code>）が通った時まで。通っていなければ空</li>
+<li>工程ごとの時間: 同じ工程を何度行っても合計する。直す工程は自分の名前（<code>fix</code>）で数える</li>
+<li>時間の内訳: 最初の工程の始まりから最後の工程の終わりまでを、AI の作業・検査・CI の待ち・merge queue の待ち・人の回答の待ち・止まり・その他に分けた秒</li>
+<li>使用量と直した回数: 前の起動の分を含む累計。文書だけの直し（<code>docs_repairs</code>）はコードの直し（<code>repairs</code>）と分けて結果 JSON に出し、通したモード（<code>mode</code>）も添える。工程の順を変えた前と後を、同じモードで比べられるようにするためである。使用量はトークンの量（<a href="#%E4%BD%BF%E7%94%A8%E9%87%8F%E3%82%92%E3%83%88%E3%83%BC%E3%82%AF%E3%83%B3%E3%81%AE%E9%87%8F%E3%81%A7%E5%87%BA%E3%81%99">使用量をトークンの量で出す</a>）と、従量の接続で払った額で出す。機械が読む換算の額と、そのうち見込みで数えた分も結果 JSON に添える</li>
+<li>バージョン: 最後の工程を行った NDF のバージョン。記録していない前の記録は空</li>
+<li>止まりから再開まで: 止まった時刻（記録の <code>stopped_at</code>）から、もう一度実行して続きを始めた時刻までの秒を、再開のたびに 1 件（<code>resumes</code>）。失敗・<code>--stop</code>・新しいバージョンのための止まりを数える。承認待ちは人の判断の時間なので数えない。まだ再開していない止まりと、プロセスが落ちて止まりを記録できなかった分も入らない</li>
+<li>原因の PR: 記録に残した PR の本文から、行の先頭の <code>Caused-by: #&lt;番号&gt;</code> を拾った番号。本文が無い（AI が書く前に止まった）記録は空</li>
+</ul>
+<p>全体としては、マージまで通った Issue の着手からマージまでの時間と費用の中央値を出す。平均でなく中央値にしたのは、人が止めて数日置いた Issue が 1 件あるだけで値が崩れないようにするためである。止まりから再開までの時間は、回数と中央値を、マージまで通っていない Issue の分も含めて出す。工程が進んでいない時間を減らせたかを見るためである。あわせて、マージまで通った Issue のうち原因の PR を書いたものの数と割合（手戻り率）を出す。速さだけを見ると、急いで入れた変更が後で直しを生んでも見えないためである。原因の PR は AI の申告なので、書かれていなければ数えないだけで工程は止めない。原因を確かめる工程を足さないのは、測るために費用と時間を増やさないためである。</p>
+<p>時間の内訳は、着手からマージまでの長さだけでは、AI が遅いのか、CI・merge queue・人の回答を待っているのかが分からず、どこを速くすればよいか決められないために出す。分け方は次のとおりである。</p>
+<ul>
+<li>工程は名前で分ける。AI を呼ぶ工程（直す工程も）は AI の作業、<code>check</code>・<code>check_docs</code> は検査、<code>merge</code>・<code>rerun_ci</code>・<code>verify</code>・<code>deploy</code> は CI の待ち、ほかはその他</li>
+<li><code>merge</code> は、CI を待ち終えてマージを頼み、マージされるのを待ち始めた時刻を記録の <code>times</code> に残し、その前を CI の待ち、後を merge queue の待ちにする。前の実行でもうマージされていれば分けない</li>
+<li>承認の回答を待って止まった工程と、その後の次の工程までの空きは人の回答の待ち、ほかの工程の間の空きは止まりにする。終わっていない工程は数えない</li>
+</ul>
+<p>ほかに、時間の内訳の合計、止まった Issue（<code>stopped</code>・<code>stopped_by_user</code>）の数と費用の合計、見込みで数えた費用の合計を出す。止めた実行に払った費用は、マージまで通った Issue の中央値には入らず見えないためである。同じ値を、最後の工程を行った NDF のバージョンごとにも出す。NDF を上げた前後で速さと費用が良くなったかを比べるためである。</p>
+<p>週ごとの比べ（<code>by_week</code>）は、Issue をマージした週で分けて、Issue の数・費用の合計と、マージまで通った Issue の着手からマージまでの中央値・費用の中央値・手戻り率を出す。マージまで通っていない Issue は最後に終わった工程の週に入れ、終わった工程の無い Issue は入れない。週は UTC の ISO 8601 の週（<code>2026-W51</code>）である。2 週目からは、記録のある前の週と比べた数値の差（PR を出してからマージまでの中央値と取り消した PR の割合も入れる。下の段落）を添え、どちらかの週に値が無い数値の差は空にする。<a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/.ndf/mvv.md">MVV</a> の数値（Value 5 の速さ・Value 2 の費用）がずれた所から改善を探すためで、AI を使わずに記録だけで出す。週を飛ばして比べるのは、Issue の無い週には比べる値が無いためである。</p>
+<p>A/B テストの群ごとの比べ（<code>by_arm</code>）は、設定 <code>run.talk</code> の <code>ab</code> で群を割り当てた Issue を群（記録の <code>arm</code>）で分けて、Issue の数・見当違いの数の合計・直す回数の上限で止まった割合・費用の中央値・着手からマージまでの中央値・<code>fresh</code> に戻した呼び出しの割合を出す。見当違いの数（<code>wrong</code>）は、レビューの <code>critical</code>・<code>major</code> の指摘の数と直した回数の和で、Issue ごとにも群・会話のキーを持つ呼び出しの数・戻した数と並べて出す。群を途中でやめる条件（<a href="run.html#ai-%E3%81%AE%E5%91%BC%E3%81%B3%E5%87%BA%E3%81%97%E3%81%AE%E5%BD%A2">AI の呼び出しの形</a>）も同じ数から判定する。別の写しを持たず記録から集計するので、群の割り当てを持たない Issue は数えない。比べ方と使い分けの決め方は <a href="secretary.html#ab-%E3%83%86%E3%82%B9%E3%83%88%E3%81%AE%E8%A8%88%E7%94%BB">A/B テストの計画</a> にある。</p>
+<p>フィーチャートグルごとの比べ（<code>by_feature</code>）は、工程の記録に残したフラグの値で Issue を On と Off に分けて、Issue の数・費用の合計・見当違いの数の合計と、マージまで通った Issue の着手からマージまでの中央値・費用の中央値・手戻り率を出す。既定を On にしてよいかを実測で決めるためである（<a href="feature-toggles.html#%E8%A9%95%E4%BE%A1%E3%81%99%E3%82%8B%E6%89%80">評価する所</a>）。Issue ごとには、引いたフラグの値と決めたスコープを <code>features</code> に出す。フラグを引く工程まで進んでいない Issue は、どちらの振る舞いも通っていないので数えない。工程によって値が違った Issue も、両方の費用が混ざるので数えず、値を空にして出す。</p>
+<p>課題発見の観点ごとの数（<code>discovered</code>）は、ラベル <code>ndf: discovered</code> の Issue を管理先（GitHub か Redmine）から読み、本文の課題発見の章の見出しで観点を見分けて、完了で閉じた・「やらない」で閉じた・開いている数と割合を出す。「やらない」（not planned）のほかの閉じ方は完了に数える。ラベルで数えるのは、題の言い換えや棚卸しの改題で数えられなくならないためである。管理先を読めなければ <code>discovered</code> を出さずに <code>warnings</code> で知らせ、記録の集計は出す。課題発見の見え方は <a href="queue-discover.html#%E8%A6%8B%E3%81%88%E6%96%B9">課題発見</a> にある。</p>
+<p>PR を出してからマージまでの時間（<code>pr_to_merge_seconds</code>。全体と <code>by_*</code> の中央値は <code>pr_to_merge_seconds_median</code>）は、最初に通った PR の工程（<code>pr</code>）の終わりから、着手からマージまでと同じマージの工程の終わりまでである。着手からマージまでのうち、マージの詰まりだけを取り出して追うためである。ドラフトの期間と人の承認を待つ時間は分けずに含める。記録には PR の工程とマージの工程の時刻はあるが、ドラフトにした時刻と外した時刻は無いためである。人の回答を待った時間は、時間の内訳の <code>human</code> で別に見られる。PR の工程の無い定義（<code>quickfix</code>）の Issue は None にし、中央値に入れない。</p>
+<p>取り消した PR（<code>reverted_by</code>。全体と <code>by_*</code> では数 <code>reverted</code> と割合 <code>reverted_rate</code>）は、リモートの既定ブランチ（分からなければ HEAD）の履歴で、マージした PR を revert した PR かコミットである。コミットの本文の <code>This reverts commit &lt;sha&gt;.</code>（<code>git revert</code> が書く）か <code>Reverts &lt;owner/repo&gt;#&lt;番号&gt;</code>（GitHub の revert の PR が書く）で見つけ、取り消された PR の番号は元のコミットの件名の末尾の <code>(#&lt;番号&gt;)</code> から読み、その PR を出した Issue の行に、取り消した PR（<code>#&lt;番号&gt;</code>）かコミット（sha の先頭 12 文字）を結ぶ。取り消しの取り消し（出し直し）は、取り消しの連なりをたどって元の PR から偶数段目になるので数えない。1 つの PR を何度取り消しても、取り消した PR は 1 件と数える。割合は、マージまで通った Issue で割る。履歴を読めなければ、取り消しを 0 とせずに None にし、<code>warnings</code> で知らせて残りの集計は出す。時間だけを追って質が落ちるのを防ぐため、2 つの値を全体・バージョンごと・週ごと・フィーチャートグルごとに並べて出す。記録はリポジトリごとに持つので、全体の値がそのリポジトリの値であり、<code>repo</code> に <code>owner/repo</code> を出す。</p>
+<p>週ごとの差（<code>change</code>）には、PR を出してからマージまでの中央値と取り消した PR の割合も入れる。どちらかの週でマージまで通った Issue が 3 件（<code>COMPARABLE</code>）より少なければ、差をすべて空にする。中央値と割合が 1 件で大きく振れ、比べられないためである。どれかの数値が縮み、どの数値も増えていない週だけを改善（<code>improved</code>）にする。時間が縮んでも取り消しの割合が増えた週は、改善にしない。課題発見の「開発」の材料（<a href="queue-discover.html#%E8%A6%8B%E3%81%88%E6%96%B9">課題発見</a>）も、同じ 5 つの数値で前の週より悪くなったものを渡す。</p>
+<p>JSON のファイルに記録していた前の形の記録（記録の保存先の <code>&lt;番号&gt;.json</code>）も、耐久ワークフローの記録の無い Issue なら読む。比べる前のバージョンの分を集計から落とさないためである。読めないファイルは飛ばす。表と JSON の形は <a href="../mock/ndf-run.html#5---report-%E3%81%A7%E6%99%82%E9%96%93%E3%81%A8%E8%B2%BB%E7%94%A8%E3%82%92%E9%9B%86%E8%A8%88%E3%81%99%E3%82%8B">コマンドの見本</a> にある。</p>
+<h2 id="使用量をトークンの量で出す">使用量をトークンの量で出す</h2>
+<p>人が読む使用量（<code>ndf run</code> と <code>--status</code>・<code>--report</code> の表、<code>ndf supervisor --wait</code> の要約、<code>ndf review run</code>・<code>ndf refactor run</code> が書く PR の本文とコメント、リリースの PR の本文）は、ドルでなくトークンの量で出す。API の単価で換算したドルは、サブスクリプションのアカウントで払う額と合わず、量の感覚がつかめないためである。表は <code>1.8M</code>、文は <code>1.8M トークン（ほかにキャッシュの読み取り 42M）</code> の形で書く。前の数は入力・キャッシュの書き込み・出力の和である。キャッシュの読み取りは桁違いに多く、足すと実感と合わないので分ける。</p>
+<ul>
+<li>内訳は記録の <code>tokens</code>（入力・出力・キャッシュの書き込み・キャッシュの読み取り）で、前の起動の分を含む累計にする。開いている Issue をもう一度流して記録を始めからに戻すときも引き継ぐ。Issue 1 件ごとの量を比べるためである</li>
+<li>1 回の呼び出しの量は、claude の結果の JSON の <code>modelUsage</code>（サブエージェントのモデルの分も含む）を、無ければ <code>usage</code> を読む。どちらも読めなかった呼び出し（止めた・期限切れ）は 0 と数えず <code>tokens.unread</code> に数え、表と文に読めなかった件数を添える。読めた範囲の量を、全体の量と読み違えないためである</li>
+<li>ドルを出すのは、従量の接続（登録簿の API キーと Bedrock）で実際に払った額 <code>usd_metered</code> があるときだけにする。サブスクリプションと従量の接続が混ざった実行では、従量の分だけを出す。登録簿から選ばずに起動したときは、起動した環境に従量の接続の設定があるかで決める</li>
+<li>API の単価で換算した額 <code>usd</code> と、そのうち見込みで数えた額 <code>usd_estimated</code> は、機械が読む値として結果 JSON と記録に残す。nd-factory が読んでいるためである（<a href="run-status.html#nd-factory-%E3%81%8C%E9%A0%BC%E3%82%8B%E5%BD%A2">nd-factory が頼る形</a>）。端末の表と文には出さない（<a href="../design.html#%E7%B5%90%E6%9E%9C%E3%81%AE%E5%BD%A2">結果の形</a>）</li>
+</ul>
+<h2 id="工程ごとの使用量">工程ごとの使用量</h2>
+<p>AI に読ませる量をどの工程から減らすかと、NDF を上げて減ったかを決めるために、AI を呼んだ工程ごとの使用量を出す。Issue ごとの合計だけでは、工程の数・指示の長さ・変更の大きさのどれが効いたかを分けられない。</p>
+<ul>
+<li>記録は、AI を呼ぶたびに工程の記録（<code>times</code>）へ、時刻・換算の額・トークンの量・応答の回数を 1 件（<code>ai_calls</code>）足す。失敗した呼び出しと、直す工程の呼び出しも入る</li>
+<li>集計は、Issue ごと（<code>step_usage</code>）、工程別（<code>by_step</code>）、工程を行ったバージョンと工程の組別（<code>by_version_step</code>）の 3 つで出す。それぞれ、工程を行った回数・呼び出しの回数・応答の回数・換算の額・トークンの量を持つ。<code>by_version</code> は Issue を最後の工程のバージョンで分けるが、<code>by_version_step</code> は工程ごとに行ったバージョンで分けるので、途中で NDF が上がった Issue も正しく分かれる</li>
+<li>並べる順と中央値は、新しく読ませた量で決める。入力とキャッシュの書き込みの和で、出力とキャッシュの読み取りを含まない。文脈を減らした効き目が、この値に出るためである。<code>by_step</code> は多い順に並べ、<code>by_version_step</code> はバージョンの中で多い順に並べる。どちらにも、Issue 1 件あたりの中央値（<code>new_read_median</code>）を添える</li>
+<li>呼び出しごとの記録を持たない前のバージョンの工程は、トークンの量と額だけを数える。その工程しか無ければ、呼び出しと応答の回数は 0 でなく空にする。0 と出すと、AI を呼んでいないように見えるためである</li>
+<li>記録を始めからに戻した Issue では、工程の使用量の合計が Issue の使用量より小さくなる。引き継ぐのは合計の使用量だけで、前の回の工程の記録は残らないためである</li>
+</ul>
+<div class="pager"><a href="run-refactoring.html">前: 負債を測り、リファクタリングする</a><a href="run-skills.html">次: Skill の判断の基準を読ませる</a></div></main>
+</div>
+</body>
+</html>

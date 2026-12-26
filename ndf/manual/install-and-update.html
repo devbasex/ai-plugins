@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDF を入れる・新しくする・前に戻す - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>NDF を入れる・新しくする・前に戻す</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/install-and-update.md">docs/ndf/manual/install-and-update.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#会話ソフトの起動し直し方">会話ソフトの起動し直し方</a></li><li class="h2"><a href="#ndf-を入れる">NDF を入れる</a></li><li class="h3"><a href="#claude-code-に入れる">Claude Code に入れる</a></li><li class="h3"><a href="#codex-に入れる">Codex に入れる</a></li><li class="h3"><a href="#コマンドを入力する画面でも使えるようにする">コマンドを入力する画面でも使えるようにする</a></li><li class="h2"><a href="#今のバージョンを確かめる">今のバージョンを確かめる</a></li><li class="h2"><a href="#新しいバージョンに上げる">新しいバージョンに上げる</a></li><li class="h3"><a href="#claude-code-で上げる">Claude Code で上げる</a></li><li class="h3"><a href="#codex-で上げる">Codex で上げる</a></li><li class="h2"><a href="#前のバージョンに戻す">前のバージョンに戻す</a></li><li class="h3"><a href="#claude-code-で戻す">Claude Code で戻す</a></li><li class="h3"><a href="#codex-で戻す">Codex で戻す</a></li><li class="h3"><a href="#最新に戻るとき">最新に戻るとき</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="ndf-を入れる新しくする前に戻す">NDF を入れる・新しくする・前に戻す</h1>
+<p>自分のパソコンに NDF を入れ、新しいバージョンに上げ、困ったときに前のバージョンへ戻すためのマニュアルです。読み終えると、この 3 つを自分で行い、今のバージョンを確かめられるようになります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。次の会話ソフトに足して使います</td>
+</tr>
+<tr>
+<td>Claude Code・Codex</td>
+<td>AI と会話しながら仕事を進めるソフトです。NDF は、どちらにも入れられます</td>
+</tr>
+<tr>
+<td>バージョン</td>
+<td>NDF の新しさを表す番号です。「12.17.0」のように、点で区切った 3 つの数字です</td>
+</tr>
+<tr>
+<td>コマンド</td>
+<td>文字で打つ命令です</td>
+</tr>
+<tr>
+<td>入手先</td>
+<td>NDF を受け取る場所です。画面には「marketplace」と出ます</td>
+</tr>
+<tr>
+<td>追加機能</td>
+<td>会話ソフトに後から足す機能です。NDF もその 1 つです。画面には「plugin」と出ます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<p>したいことに合う章だけを行います。</p>
+<table>
+<thead>
+<tr>
+<th>したいこと</th>
+<th>読む章</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>初めて使う</td>
+<td>「NDF を入れる」</td>
+</tr>
+<tr>
+<td>新しいバージョンにする</td>
+<td>「新しいバージョンに上げる」</td>
+</tr>
+<tr>
+<td>上げたら調子が悪いので、前に戻す</td>
+<td>「前のバージョンに戻す」</td>
+</tr>
+<tr>
+<td>今のバージョンを知りたい</td>
+<td>「今のバージョンを確かめる」</td>
+</tr>
+</tbody>
+</table>
+<p>入れる・上げる・戻すときは、コマンドを打つ → 会話ソフトを起動し直す → 変わったことを確かめる、の順に進みます。<strong>起動し直すまで、変更は使えません。</strong></p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>Claude Code か Codex が入っていて、ログインが済んでいるパソコン</li>
+<li>コマンドを入力する画面（Mac なら「ターミナル」、Windows なら「WSL」や「Ubuntu」という名前の画面）。会話ソフトの画面とは別に開きます</li>
+<li>インターネットへの接続</li>
+<li>NDF と一緒に使うソフト。<a href="https://github.com/devbasex/ai-plugins/blob/main/plugins/ndf/docs/prerequisites.md">NDF に必要なソフトの一覧</a> の「どの使い方でも必要なもの」を、先に入れておきます。専門的な内容なので、難しければ、パソコンを管理している人にこの一覧を見せて頼んでください</li>
+</ul>
+<p>コマンドは 1 行ずつ打ち、そのたびに Enter キーを押します。前のコマンドが終わってから、次を打ちます。</p>
+<h3 id="会話ソフトの起動し直し方">会話ソフトの起動し直し方</h3>
+<ol>
+<li>会話の画面で <code>/exit</code> と打ち、Enter キーを押します。
+<ul>
+<li>会話が終わり、コマンドを入力する画面に戻ります。</li>
+</ul>
+</li>
+<li>Claude Code なら <code>claude</code>、Codex なら <code>codex</code> と打ち、Enter キーを押します。
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+</ol>
+<p>会話ソフトを専用のアプリで使っているときは、アプリを終了し、もう一度開きます。</p>
+<h2 id="ndf-を入れる">NDF を入れる</h2>
+<h3 id="claude-code-に入れる">Claude Code に入れる</h3>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin marketplace add https://github.com/devbasex/ai-plugins
+</code></pre>
+<ul>
+<li>「Successfully added marketplace: ai-plugins」と出れば、入手先を登録できています。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin install ndf@ai-plugins
+</code></pre>
+<ul>
+<li>「Successfully installed plugin: ndf@ai-plugins」と出れば、入っています。</li>
+</ul>
+</li>
+<li>
+<p>上の「会話ソフトの起動し直し方」で、Claude Code を起動し直します。開いていなければ、2 だけを行います。</p>
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>会話の画面で <code>/ndf:</code> と打ちます。Enter キーはまだ押しません。</p>
+<ul>
+<li><code>ndf:</code> で始まる候補が並べば完了です。打った文字は消して構いません。</li>
+</ul>
+</li>
+</ol>
+<h3 id="codex-に入れる">Codex に入れる</h3>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin marketplace add https://github.com/devbasex/ai-plugins
+</code></pre>
+<ul>
+<li>「Added marketplace <code>ai-plugins</code>」と出れば、入手先を登録できています。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin add ndf@ai-plugins
+</code></pre>
+<ul>
+<li>「Added plugin <code>ndf</code> from marketplace <code>ai-plugins</code>」と出れば、入っています。</li>
+</ul>
+</li>
+<li>
+<p>上の「会話ソフトの起動し直し方」で、Codex を起動し直します。開いていなければ、2 だけを行います。</p>
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>下の「今のバージョンを確かめる」を行います。</p>
+<ul>
+<li><code>ndf@ai-plugins</code> の行に「installed, enabled」と出れば完了です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="コマンドを入力する画面でも使えるようにする">コマンドを入力する画面でも使えるようにする</h3>
+<p>NDF の設定を変えるときや、頼んだ仕事の進み具合を自分で見るときは、<code>ndf</code> で始まるコマンドを打ちます。ほかのマニュアルに <code>ndf</code> で始まるコマンドが出てきて、打ちたくなったときに、次の手順を行います。この手順は、Claude Code だけで行えます。Codex だけを使っているときは、進み具合や設定を、AI との会話で聞いたり頼んだりしてください。</p>
+<p><strong>次の手順 1 の文を打つと、確認の質問は出ず、そのまま最後まで進みます。</strong> 先に、パソコンの何が変わるかを読み、よければ始めてください。</p>
+<ul>
+<li>コマンドを入力する画面で、<code>ndf</code> で始まるコマンドが使えるようになります。そのために、この画面を開いたときに読み込まれる設定が書き換わります</li>
+<li><code>claude</code> と打つと、NDF を通して Claude Code が始まるようになります。会話が長くなったときに、NDF が Claude Code を自動で起動し直せるようにするためです。打つ文字は、これまでと同じ <code>claude</code> です</li>
+</ul>
+<ol>
+<li>
+<p>Claude Code の会話の画面で、次の文を打ちます。</p>
+<pre><code class="language-text">/ndf:install-wrapper
+</code></pre>
+<ul>
+<li>変わる内容の説明が出た後、続けて導入が進み、入れ終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面を閉じて、新しく開きます。</p>
+<ul>
+<li>新しい画面が開き、文字を打てるようになります。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf --help
+</code></pre>
+<ul>
+<li>「使い方: ndf」で始まる説明が出れば完了です。</li>
+</ul>
+</li>
+</ol>
+<p>入れた後にやめたくなったら、次の手順で元に戻します。このときも、確認の質問は出ません。</p>
+<ol>
+<li>Claude Code の会話の画面で、<code>/ndf:install-wrapper uninstall</code> と打ちます。
+<ul>
+<li>取り外しが終わったと返事が来ます。</li>
+</ul>
+</li>
+<li>コマンドを入力する画面を閉じて、新しく開きます。
+<ul>
+<li>これで元に戻ります。<code>ndf</code> で始まるコマンドは使えなくなり、<code>claude</code> は NDF を通さずに始まります。</li>
+</ul>
+</li>
+</ol>
+<h2 id="今のバージョンを確かめる">今のバージョンを確かめる</h2>
+<p>使っている会話ソフトに合わせて、どちらかのコマンドを打ちます。</p>
+<p>Claude Code:</p>
+<pre><code class="language-bash">claude plugin list
+</code></pre>
+<ul>
+<li><code>ndf@ai-plugins</code> の下の「Version」に、今のバージョンが出ます。</li>
+</ul>
+<p>Codex:</p>
+<pre><code class="language-bash">codex plugin list
+</code></pre>
+<ul>
+<li><code>ndf@ai-plugins</code> の行に、今のバージョンが出ます。</li>
+</ul>
+<h2 id="新しいバージョンに上げる">新しいバージョンに上げる</h2>
+<p>何が変わったかは、<a href="https://github.com/devbasex/ai-plugins/releases">バージョンごとの変更点の一覧</a> の「ndf」で始まる項目で読めます。</p>
+<p>始める前に、今のバージョンを確かめて、書き留めておきます。前に戻すときに使います。</p>
+<h3 id="claude-code-で上げる">Claude Code で上げる</h3>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin marketplace update ai-plugins
+</code></pre>
+<ul>
+<li>「Successfully updated marketplace: ai-plugins」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin update ndf@ai-plugins
+</code></pre>
+<ul>
+<li>「updated from … to …」と出れば、上がっています。</li>
+<li>「already at the latest version」と出れば、もう最新です。ここで終わりです。</li>
+</ul>
+</li>
+<li>
+<p>「会話ソフトの起動し直し方」で、Claude Code を起動し直します。</p>
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>「今のバージョンを確かめる」を行います。</p>
+<ul>
+<li>新しい番号が出れば完了です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="codex-で上げる">Codex で上げる</h3>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin marketplace upgrade ai-plugins
+</code></pre>
+<ul>
+<li>「Upgraded marketplace <code>ai-plugins</code>」と出ます。「timed out」（時間切れ）と出たら、数分待ってからもう一度打ちます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin add ndf@ai-plugins
+</code></pre>
+<ul>
+<li>「Added plugin <code>ndf</code> from marketplace <code>ai-plugins</code>」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>「会話ソフトの起動し直し方」で、Codex を起動し直します。</p>
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>「今のバージョンを確かめる」を行います。</p>
+<ul>
+<li>書き留めた番号より新しい番号が出れば完了です。同じ番号なら、もう最新です。</li>
+</ul>
+</li>
+</ol>
+<p>NDF に仕事を任せている途中でも、上げて構いません。進めていた仕事は失われません。起動し直した後に進んでいなければ、会話で「前の仕事の続きを進めて」と頼みます。</p>
+<h2 id="前のバージョンに戻す">前のバージョンに戻す</h2>
+<p>入手先をいったん消し、戻したいバージョンを指定して登録し直します。</p>
+<p><strong>先に、次の 2 つを確かめてください。</strong></p>
+<ul>
+<li>名前の後ろが <code>@ai-plugins</code> のほかの追加機能にも影響します。Claude Code では一度すべて消え、入れ直すと、NDF と同じ時期の古いものになります。Codex でも、古いものに変わることがあります。「今のバージョンを確かめる」のコマンドで、入っているものの名前を書き留めておきます</li>
+<li>Claude Code では、それらの追加機能のために Claude Code の中に保存した設定も消えます。プロジェクトごとに決めた NDF の設定は残ります</li>
+</ul>
+<p>戻す番号は、上げる前に書き留めた番号です。書き留めていなければ、<a href="https://github.com/devbasex/ai-plugins/releases">バージョンごとの変更点の一覧</a> で、今より 1 つ前の「ndf」の番号を選びます。戻せるのは 9.5.0 以降です。下の手順の <code>12.16.0</code> は例です。戻したいバージョンの番号に置き換えます。番号のすぐ前にある <code>ndf--v</code> という文字は、消さずに残します。</p>
+<h3 id="claude-code-で戻す">Claude Code で戻す</h3>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin marketplace remove ai-plugins
+</code></pre>
+<ul>
+<li>「Also uninstalled … ndf@ai-plugins」と出ます。NDF が一度消えますが、このまま進みます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin marketplace add devbasex/ai-plugins@ndf--v12.16.0
+</code></pre>
+<ul>
+<li>「Successfully added marketplace: ai-plugins」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">claude plugin install ndf@ai-plugins
+</code></pre>
+<ul>
+<li>「Successfully installed plugin: ndf@ai-plugins」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>ほかの追加機能も使っていたら、書き留めた名前で、3 のコマンドの <code>ndf@ai-plugins</code> を置き換えて打ちます。</p>
+<ul>
+<li>「Successfully installed plugin」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>「会話ソフトの起動し直し方」で、Claude Code を起動し直します。</p>
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>「今のバージョンを確かめる」を行います。</p>
+<ul>
+<li>指定した番号が出れば完了です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="codex-で戻す">Codex で戻す</h3>
+<ol>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin marketplace remove ai-plugins
+</code></pre>
+<ul>
+<li>「Removed marketplace <code>ai-plugins</code>」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin marketplace add https://github.com/devbasex/ai-plugins --ref ndf--v12.16.0
+</code></pre>
+<ul>
+<li>「Added marketplace <code>ai-plugins</code>」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">codex plugin add ndf@ai-plugins
+</code></pre>
+<ul>
+<li>「Added plugin <code>ndf</code> from marketplace <code>ai-plugins</code>」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>「会話ソフトの起動し直し方」で、Codex を起動し直します。</p>
+<ul>
+<li>会話の画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>「今のバージョンを確かめる」を行います。</p>
+<ul>
+<li>指定した番号が出れば完了です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="最新に戻るとき">最新に戻るとき</h3>
+<p>前のバージョンに戻した後は、「新しいバージョンに上げる」の手順を行っても、バージョンは上がりません。次の順で戻ります。</p>
+<ol>
+<li>使っている会話ソフトの「戻す」の手順 1 のコマンドを打ち、入手先を消します。
+<ul>
+<li>Claude Code では「Also uninstalled … ndf@ai-plugins」、Codex では「Removed marketplace <code>ai-plugins</code>」と出ます。</li>
+</ul>
+</li>
+<li>「NDF を入れる」のうち、「Claude Code に入れる」か「Codex に入れる」を最初から行います。「コマンドを入力する画面でも使えるようにする」は、やり直しません。
+<ul>
+<li>「今のバージョンを確かめる」で、最新の番号が出れば完了です。</li>
+</ul>
+</li>
+<li>ほかの追加機能も使っていたら、NDF を入れたコマンドの <code>ndf@ai-plugins</code> を、書き留めた名前に置き換えて打ちます。
+<ul>
+<li>Claude Code では「Successfully installed plugin」、Codex では「Added plugin」と出ます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「Cannot add marketplace &quot;ai-plugins&quot;」と出る</td>
+<td>入手先が、違う書き方でもう登録されています。「最新に戻るとき」を行います。その前に、「前のバージョンに戻す」の初めにある 2 つの注意を読みます</td>
+</tr>
+<tr>
+<td>上げたのに、前の番号のまま</td>
+<td>会話ソフトを起動し直したかを確かめます。前のバージョンに戻したことがあれば、「最新に戻るとき」を行います</td>
+</tr>
+<tr>
+<td><code>claude</code> や <code>codex</code> が見つからないと出る</td>
+<td>会話ソフトが入っていないか、コマンドで使えるようになっていません。パソコンを管理している人に聞いてください</td>
+</tr>
+<tr>
+<td><code>/ndf:</code> の候補が出ない</td>
+<td>Claude Code を起動し直します。それでも出なければ、「今のバージョンを確かめる」で <code>ndf@ai-plugins</code> があるかを見ます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>社内で NDF に詳しい人か、パソコンを管理している人に、打ったコマンドと、出た文を伝えます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="change-order.html">前: 進む順番を変える・ほかの Issue を待たせる</a><a href="plan-and-run.html">次: 仕事を頼んで、出来上がるまで見守る</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: Neural Development Factory（ndf-factory） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: Neural Development Factory（ndf-factory）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-factory.md">docs/glossary/ndf-factory.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-neural-development-factoryndf-factory">用語集: Neural Development Factory（<code>ndf-factory</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>Neural Development Factory（別のリポジトリのサービス）が NDF を呼ぶときの API・入出力の規約の語。規約は plugins/ndf/contracts/ が持つ</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Neural Development Factory</td>
+<td>—</td>
+<td>NDF を Web UI から操作できる Software Factory のサービスとして提供するときの名前。プラグインとしての NDF と区別するときに使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-organizer.md</code></td>
+</tr>
+<tr>
+<td>ランナーのエージェント</td>
+<td>—</td>
+<td>1 つの実行ジョブの中で利用者のリポジトリをマージ、NDF を導入して conductor を動かし、NDF の書くファイルを進捗の事象へ翻訳して送るプログラム</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-ask-guard.md</code></td>
+</tr>
+<tr>
+<td>実行ジョブ</td>
+<td>—</td>
+<td>実行基盤が 1 回起動するコンテナ 1 つ分の実行。スプリントの開始か承認の回答で始まり、次の承認のリクエスト・止まった・終わったのどれかで終わる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>起票のリクエスト</td>
+<td>—</td>
+<td>実行ジョブの中で NDF が別のリポジトリへの起票を決めたとき、ランナーのエージェントが進捗の事象 issue.requested でサービスへ送るリクエスト。起票先・題・本文・種類のラベルを持ち、ランナーのエージェントは自分では起票しない</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>起票のリクエストの結果</td>
+<td>—</td>
+<td>起票のリクエスト 1 件ごとに 1 件残る進捗の事象 issue.request_resolved。サービスが起票した Issue の参照か、下書きへ回した理由を持つ</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>セグメント</td>
+<td>—</td>
+<td>1 つの実行ジョブの中でランナーのエージェントが起動する claude -p の 1 回分。conductor の ndf-next で次のセグメントへ移る</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>リリースの実行</td>
+<td>—</td>
+<td>Factory のオーガナイザーが、まとめたリリース 1 つのために起動するスプリントの実行。範囲のどの実行でもなく、承認資料を作り、リリースを流し、結果を返して終わる。同じリポジトリで同時に 1 本まで</td>
+<td>配布の実行</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-deploy-and-release-terms.md</code></td>
+</tr>
+<tr>
+<td>人のいない実行</td>
+<td>—</td>
+<td>環境変数 NDF_FACTORY_RUN が空でない実行ジョブのセグメント。AskUserQuestion が使えず、応答を人が読まない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>結果の行</td>
+<td>—</td>
+<td>最後の応答の文の中の、最後の「- 結果: &lt;値&gt;」の行。値は <code>判断が要る</code> / <code>完了</code> / <code>できなかった</code> の 3 つで、Factory がセグメントの結果を決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>セグメントの報告</td>
+<td>—</td>
+<td>人のいない実行の conductor がセグメントを終える最後の応答の末尾に置く報告。見出し「## セグメントの報告」の直後の項目が結果の行で、値ごとに必要な項目を添える。形は contracts/forms/unattended-report.json</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/asking.md</code></td>
+</tr>
+<tr>
+<td>人のいない実行のマーカー</td>
+<td>—</td>
+<td>人のいない実行の conductor のセッションに UserPromptSubmit hook が付ける状態のファイル。Stop hook が変更要求の対象と回数をここで決める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-factory-unattended-report.md</code></td>
+</tr>
+<tr>
+<td>結果の行の変更要求</td>
+<td>—</td>
+<td>人のいない実行のマーカーのあるセッションで、最後の応答がセグメントの報告の形に合わないとき、Stop hook が Stop を止めて報告を書かせること。形に合わない Stop が続く間は 2 回までで、形に合った Stop で数え直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-factory-unattended-report.md</code></td>
+</tr>
+<tr>
+<td>連携システム</td>
+<td>—</td>
+<td>NDF を外から呼び、<code>.ndf/</code> の設定ページを作るシステム（サービス Factory のランナーと、その上で設定するフロント）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-declarations-and-io-contracts.md</code></td>
+</tr>
+<tr>
+<td>SaaS 管理ページ</td>
+<td>—</td>
+<td>nd-factory のフロントのうち、SaaS オーナーがフィーチャートグルなどを決めるページ。決めたフラグは nd ランタイムが ndf settings receive --scope user でユーザーのコピーへ渡す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/feature-toggles.md</code></td>
+</tr>
+<tr>
+<td>フロント</td>
+<td>—</td>
+<td>nd-factory の利用者向けの UI。会話を起動し、ndf ask の質問と承認待ちを並べて人の回答を NDF へ返す。端末の画面・ほかの製品の画面・作る対象の製品の画面・物としての画面は「画面」のまま書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ask.md</code></td>
+</tr>
+<tr>
+<td>承認の証拠</td>
+<td><code>approval_proof</code></td>
+<td>nd-factory のミッションのセッションで、本人がフロントで回答したことを示すファイル。nd ランタイムが root で置き、NDF が <code>ndf</code> のコマンドで打たれた承認と突き合わせる。リリースの PR に置くコメントの「承認の証跡」とは別のもの</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/ask/approval_proof.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-estimate.html">前: 用語集: NDF の工数の見積もり（ndf-estimate）</a><a href="ndf-google-workspace.html">次: 用語集: NDF の Google Workspace の操作（ndf-google-workspace）</a></div></main>
+</div>
+</body>
+</html>

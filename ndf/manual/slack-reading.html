@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slack の内容を AI に読んでもらう - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>Slack の内容を AI に読んでもらう</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/slack-reading.md">docs/ndf/manual/slack-reading.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#slack-を読むことを許可する">Slack を読むことを許可する</a></li><li class="h3"><a href="#書き込みが入っていたとき">書き込みが入っていたとき</a></li><li class="h3"><a href="#ワークスペースの名前が違うとき">ワークスペースの名前が違うとき</a></li><li class="h2"><a href="#つながったことを確かめる">つながったことを確かめる</a></li><li class="h2"><a href="#許可を頼んだ会話でslack-を使えないとき">許可を頼んだ会話で、Slack を使えないとき</a></li><li class="h2"><a href="#dm-を読ませたくないとき">DM を読ませたくないとき</a></li><li class="h2"><a href="#許可を取り消す">許可を取り消す</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="slack-の内容を-ai-に読んでもらう">Slack の内容を AI に読んでもらう</h1>
+<p>Slack（仕事用のチャット）の会話を、AI に探して読んでもらうためのマニュアルです。最初に 1 回だけ、「AI に Slack を読ませてよい」と許可します。読み終えると、その許可を自分で済ませ、「あの件は Slack でどう決まった？」のように頼めるようになります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code という会話ソフトの、AI に文を送る画面です</td>
+</tr>
+<tr>
+<td>ブラウザー</td>
+<td>Chrome や Edge など、Web ページを見るソフトです</td>
+</tr>
+<tr>
+<td>URL</td>
+<td>Web ページの場所を表す、<code>http</code> で始まる文字です</td>
+</tr>
+<tr>
+<td>アドレス欄</td>
+<td>ブラウザーの上にある、URL が出ている欄です</td>
+</tr>
+<tr>
+<td>ワークスペース</td>
+<td>Slack の中の、会社や団体ごとの場所です</td>
+</tr>
+<tr>
+<td>DM</td>
+<td>Slack で、相手を指定して直接やりとりするメッセージです</td>
+</tr>
+<tr>
+<td>作業フォルダー</td>
+<td>Claude Code を始めるときに開いていた、パソコンの中のフォルダーです。Claude Code を始めたとき、画面の上のほうに、このフォルダーの場所が出ます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>Claude Code で開いた、AI との会話の画面。Codex（別の会話ソフト）でつなげるかは、確かめていません</li>
+<li>ブラウザーで Slack を開けること。自分のアカウントで入っておきます</li>
+</ul>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>AI に、Slack で調べてほしいことを頼みます。</li>
+<li>AI が会話に出した URL を開き、内容を確かめて許可します。</li>
+<li>必要なときだけ、許可した後のページの URL を会話に貼ります。</li>
+<li>AI が Slack を読み、結果を会話に書きます。</li>
+</ol>
+<p>すでにつながっていれば、2 と 3 はありません。</p>
+<h2 id="slack-を読むことを許可する">Slack を読むことを許可する</h2>
+<ol>
+<li>
+<p>AI との会話で、調べてほしいことを頼みます。例:「Slack の公開チャンネルで、夏のキャンペーンの日程がどう決まったか調べて」</p>
+<ul>
+<li>つながっていなければ、AI が URL と「渡る権限」（AI ができるようになること）を会話に書きます。</li>
+<li>URL が出ずに調べた結果が出たら、すでにつながっています。ここで終わりです。</li>
+</ul>
+</li>
+<li>
+<p>「渡る権限」を読み、読むことだけかを確かめます。言い方は毎回少し変わるので、次の例と見比べます。</p>
+<table>
+<thead>
+<tr>
+<th>見分け方</th>
+<th>「渡る権限」の例</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>読むことだけ。「読み取り」「検索」「見る」のような言葉だけがある</td>
+<td>「渡る権限: 公開チャンネルの会話の検索と読み取り、メンバーの名前の読み取り（書き込みはできません）」</td>
+<td>3 に進みます</td>
+</tr>
+<tr>
+<td>書き込みが入っている。「投稿」「送信」「書き込み」「作成」「編集」「変更」のような、できることが 1 つでもある</td>
+<td>「渡る権限: 公開チャンネルの会話の読み取り、<strong>メッセージの投稿</strong>」</td>
+<td>URL を開かず、下の「書き込みが入っていたとき」に進みます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>「書き込みはできません」は、書き込みが入っていないという意味です。</li>
+<li>どちらか分からないときは、URL を開かずに「読むだけの権限ですか？」と会話で聞きます。</li>
+</ul>
+</li>
+<li>
+<p>会話に出た URL を、ブラウザーで開きます。URL がいくつも出ているときは、いちばん新しいものを開きます。</p>
+<ul>
+<li>Slack の許可の画面が出ます。Slack に入っていなければ、先に入るための画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>画面に出ているワークスペースの名前を確かめます。</p>
+<ul>
+<li>読んでほしいワークスペースの名前が出ています。違うときは、ボタンを押さずに、下の「ワークスペースの名前が違うとき」に進みます。</li>
+</ul>
+</li>
+<li>
+<p>「許可する」と書かれたボタンを押します。英語の画面では「Allow」です。</p>
+<ul>
+<li>「キャンセル」（英語では「Cancel」）は押しません。許可をやめるボタンです。押してしまったら、会話で「新しい URL を出して」と頼み、2 から行います。</li>
+<li>ボタンの色や位置でなく、書かれている言葉で見分けます。</li>
+<li>押すと、ページが切り替わります。「接続できません」のようなページが出ることもありますが、失敗ではありません。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話の画面に戻ります。</p>
+<ul>
+<li>AI が「つながった」と書いていれば、許可は終わりです。下の「つながったことを確かめる」に進みます。</li>
+<li>何も書かれていなければ、7 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>ブラウザーに戻り、アドレス欄の URL を全部コピーします。</p>
+<ul>
+<li><code>http://localhost:</code> で始まる長い URL です。</li>
+</ul>
+</li>
+<li>
+<p>コピーした URL を AI との会話に貼り、Enter キーを押します。</p>
+<ul>
+<li>AI が、つながったことを会話に書きます。</li>
+</ul>
+</li>
+</ol>
+<p>7 の URL は 1 回しか使えないので、この会話に貼っても問題ありません。<strong>パスワードは貼らないでください。</strong> AI がパスワードを聞くことはありません。</p>
+<h3 id="書き込みが入っていたとき">書き込みが入っていたとき</h3>
+<ol>
+<li>AI との会話で、「読むだけにして」と頼みます。
+<ul>
+<li>AI が、読むことだけになった「渡る権限」と、新しい URL を会話に書きます。例:「渡る権限: 公開チャンネルの会話の読み取り（書き込みはできません）」</li>
+</ul>
+</li>
+<li>新しく出た「渡る権限」を読みます。
+<ul>
+<li>読むことだけになっていて、新しい URL も出ていれば、許可に進んで構いません。「Slack を読むことを許可する」の 3 に戻り、新しい URL を開きます。前の URL は使いません。</li>
+<li>まだ書き込みが入っているか、新しい URL が出ていなければ、許可に進みません。「書き込みを外して、新しい URL を出して」ともう一度頼みます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="ワークスペースの名前が違うとき">ワークスペースの名前が違うとき</h3>
+<ol>
+<li>ブラウザーの新しいタブで、読んでほしいワークスペースの Slack を開きます。入っていなければ、自分のアカウントで入ります。
+<ul>
+<li>そのワークスペースの会話が見えます。</li>
+</ul>
+</li>
+<li>AI との会話に戻り、違っていたことを伝えます。例:「許可の画面に、違うワークスペースの『〇〇社』が出ました。読んでほしいのは『△△社』です。新しい URL を出して」
+<ul>
+<li>AI が、「渡る権限」と新しい URL を会話に書きます。</li>
+</ul>
+</li>
+<li>「Slack を読むことを許可する」の 2 に戻り、新しい URL で続けます。
+<ul>
+<li>「Slack を読むことを許可する」の 4 で、読んでほしいワークスペースの名前が出ます。</li>
+</ul>
+</li>
+</ol>
+<p>それでも違う名前が出るときは、許可の画面に出ているワークスペースの名前を押します。ほかのワークスペースを選べたら、正しい名前に変わったことを見て、「Slack を読むことを許可する」の 5 に進みます。選べないときは、ボタンを押さずに、Slack を管理している人に相談します。</p>
+<h2 id="つながったことを確かめる">つながったことを確かめる</h2>
+<ol>
+<li>AI の返事を見ます。
+<ul>
+<li>頼んだことを Slack で調べた結果が書かれています。</li>
+</ul>
+</li>
+<li>次に Slack のことを頼むときも、同じように文で頼みます。
+<ul>
+<li>ふつうは、許可を求められずに結果が出ます。</li>
+<li>AI が「この会話では Slack を使えない」という意味の返事をしたら、下の「許可を頼んだ会話で、Slack を使えないとき」に進みます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="許可を頼んだ会話でslack-を使えないとき">許可を頼んだ会話で、Slack を使えないとき</h2>
+<p>許可する前から開いていた会話では、許可が済んでも、Slack を読む機能が使えないことがあります。次のように見えたら、これに当てはまります。</p>
+<ul>
+<li>AI が「つながった」と書いた後に、同じ会話で別のことを頼むと、「Slack にはつながっていますが、この会話では使えません。新しい会話を始めると使えます」のような返事が出る</li>
+</ul>
+<p>許可のやり直しは要りません。次の手順で、新しい会話を始めます。</p>
+<ol>
+<li>今の会話の画面で <code>/exit</code> と打ち、Enter キーを押します。
+<ul>
+<li>会話が終わり、コマンドを入力する画面（文字を打ってパソコンに指示する画面）に戻ります。</li>
+</ul>
+</li>
+<li>その画面を閉じずに、続けて <code>claude</code> と打ち、Enter キーを押します。
+<ul>
+<li>同じ作業フォルダーで、新しい会話の画面が出ます。画面の上のほうに、許可したときと同じフォルダーの場所が出ています。</li>
+</ul>
+</li>
+<li>Slack で調べてほしいことを、もう一度頼みます。
+<ul>
+<li>許可を求められずに、調べた結果が出ます。</li>
+</ul>
+</li>
+</ol>
+<p>Claude Code を専用のアプリで使っているときは、1 と 2 の代わりに、アプリで新しい会話を始め、許可したときと同じフォルダーを選びます。別のフォルダーで始めると、もう一度許可を求められることがあります。</p>
+<h2 id="dm-を読ませたくないとき">DM を読ませたくないとき</h2>
+<ol>
+<li>頼む文に「公開チャンネルだけで」と入れます。
+<ul>
+<li>AI が、だれでも入れるチャンネルだけを探します。</li>
+</ul>
+</li>
+</ol>
+<p>非公開のチャンネルも含めて探すと、探した結果に DM が混ざることがあります。AI は、DM を読むように頼まれたときのほかは、混ざった DM の中身を使わず、報告にも書きません。</p>
+<h2 id="許可を取り消す">許可を取り消す</h2>
+<ol>
+<li>AI との会話で、「Slack の接続からログアウトして」と頼みます。
+<ul>
+<li>AI が、ログアウトしたことを会話に書きます。</li>
+</ul>
+</li>
+</ol>
+<p>もう一度使うときは、「Slack を読むことを許可する」の 1 から行います。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>開いた URL が「期限切れ」や「使えない」と出る</td>
+<td>会話で「新しい URL を出して」と頼みます。新しい URL が出たら、「Slack を読むことを許可する」の 2 から行います。前の URL は使えません</td>
+</tr>
+<tr>
+<td>「管理者の承認が必要」という意味の文が出る</td>
+<td>Slack を管理している人に、画面に出た文を伝えて相談します</td>
+</tr>
+<tr>
+<td>AI が「前からある Slack の設定を消してよいですか」と聞く</td>
+<td>自分で作った設定か、使わなくなった設定なら、「消してよい」と答えます。会社のだれかが作ったものか分からないときは、「まだ消さないで」と答え、NDF（この仕組みを含む、AI の道具）を設定した人に相談します</td>
+</tr>
+<tr>
+<td>許可したのに、AI が「つながらない」と書く</td>
+<td>会話で「原因を調べて」と頼みます。AI が新しい URL を出したら、「Slack を読むことを許可する」の 2 から行います</td>
+</tr>
+<tr>
+<td>許可は済んだのに、AI が「この会話では Slack を使えない」と書く</td>
+<td>上の「許可を頼んだ会話で、Slack を使えないとき」の手順で、新しい会話を始めます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>NDF を設定した人に、AI の返事を伝えます。貼った URL は伝えません</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="slack-notice.html">前: 質問が出たら Slack に知らせる</a><a href="stopped-work.html">次: 止まった仕事を続ける・自分で止める</a></div></main>
+</div>
+</body>
+</html>

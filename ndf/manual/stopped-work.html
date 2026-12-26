@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>止まった仕事を続ける・自分で止める - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>止まった仕事を続ける・自分で止める</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/stopped-work.md">docs/ndf/manual/stopped-work.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に">始める前に</a></li><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#止まったとき">止まったとき</a></li><li class="h3"><a href="#ログインし直す">ログインし直す</a></li><li class="h3"><a href="#issue-の本文を書き直す">Issue の本文を書き直す</a></li><li class="h3"><a href="#自分で止めたいとき">自分で止めたいとき</a></li><li class="h3"><a href="#1-件を再開を頼むまで止めたままにする">1 件を、再開を頼むまで止めたままにする</a></li></ul></nav>
+<main>
+<h1 id="止まった仕事を続ける自分で止める">止まった仕事を続ける・自分で止める</h1>
+<p>NDF に頼んだ仕事が途中で止まったときに続ける方法と、進んでいる仕事を自分で止める方法のマニュアルです。読み終えると、次のことができるようになります。</p>
+<ul>
+<li>止まった理由を調べて、続きを進める</li>
+<li>切れたログインをやり直す</li>
+<li>依頼の内容が足りないときに、Issue の本文を直す</li>
+<li>仕事を自分で止めて、後で再開する</li>
+</ul>
+<h2 id="始める前に">始める前に</h2>
+<p>NDF に仕事を頼んだ後に使います。まだ頼んでいなければ、先に <a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「頼み方を選ぶ」を行います。まだ始まっていない Issue は、止まったのではなく順番を待っていることがあります。<a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> の「急ぎの Issue が始まらないとき」を行います。</p>
+<p>用意するものは、続けたい、または止めたい Issue の番号です。このマニュアルでは <code>#120</code> を例にします。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td>仕事の依頼や、作ったものを置いておく Web サイトです</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>GitHub の中の、依頼を 1 件ずつ書いたページです。「#120」のような番号が付きます</td>
+</tr>
+<tr>
+<td>計画</td>
+<td>任せた Issue を、NDF が進める順に並べたものです</td>
+</tr>
+<tr>
+<td>着手の条件</td>
+<td>Issue の本文の中の見出しの 1 つです。この下に、「これが済むまで、この Issue の作業を始めない」という約束を 1 行ずつ書きます。はじめは無い Issue がほとんどです</td>
+</tr>
+<tr>
+<td>ラベル</td>
+<td>Issue に付ける目印です。Issue のページの右側の「Labels」の下に出ます</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないとき、いないとき、自分で準備したときにすることは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」にあります</td>
+</tr>
+<tr>
+<td>まとめて任せる</td>
+<td>「<code>ndf supervisor</code> で流し続けて」と頼んで、たくさんの Issue を NDF に順番に進めさせることです</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<p>止まった仕事を続けるとき:</p>
+<ol>
+<li>AI との会話で、止まった理由を聞きます。</li>
+<li>理由に合わせて、ログインのやり直しや、Issue の本文の直しなどをします。</li>
+<li>AI との会話で、続きを進めるように頼みます。</li>
+</ol>
+<p>進んでいる仕事を自分で止めるときは、下の「自分で止めたいとき」の表から、したいことに合う頼み方を選びます。</p>
+<h2 id="止まったとき">止まったとき</h2>
+<p>NDF は、失敗を自分で直そうとします。決められた回数まで直しても進めないときに止まります。止まっても、それまでの作業は残っています。</p>
+<ol>
+<li>
+<p>AI との会話で、「#120 が止まった理由を教えて」と聞きます。</p>
+<ul>
+<li>どこで止まったかと、その理由が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>下の表の「すること」のうち、理由に合うものを行います。迷ったら、一番下の行を選びます。</p>
+<table>
+<thead>
+<tr>
+<th>止まった理由</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認や質問の答えを待っている</td>
+<td><a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」の手順で答えます。答えると進むので、手順 3 は要りません</td>
+</tr>
+<tr>
+<td>承認しなかった（「却下された」と出ることもあります）</td>
+<td>この理由で止まっているときは、自動では作り直されません。待たずに、会話で「#120 の次の所を直して、作る所からやり直して」と、直してほしい所を添えて頼みます。自動で作り直す場合と止まる場合の違いは、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認しなかった後に、止まったとき」にあります。手順 3 は要りません</td>
+</tr>
+<tr>
+<td>依頼の内容が足りない、または食い違っている</td>
+<td>Issue のページの一番上にある説明文（本文）を直します。下の「Issue の本文を書き直す」を行い、終わったら手順 3 に進みます</td>
+</tr>
+<tr>
+<td>ログインの期限が切れた（「認証が切れている」と出ることもあります）</td>
+<td>下の「ログインし直す」を行い、終わったら手順 3 に進みます</td>
+</tr>
+<tr>
+<td>テストなど、AI による確認で見つかった失敗が直らない</td>
+<td>会話で「#120 が止まった原因を調べて直し、続きを進めて」と、Issue の番号を入れて頼みます。続きを進めることも一緒に頼んでいるので、手順 3 は要りません</td>
+</tr>
+<tr>
+<td>理由が分からない</td>
+<td>会話で「#120 が止まった原因と、私が次にすることを教えて」と頼みます。返ってきたことを行い、終わったら手順 3 に進みます。することが無いと返ってきたときも、手順 3 に進みます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>表に「手順 3 は要りません」と書かれていないときだけ、AI との会話で「#120 の続きを進めて」と頼みます。<code>#120</code> は、止まった Issue の番号に置き換えます。</p>
+<ul>
+<li>最初からではなく、止まった所から続きます。手順 2 の間に AI が続きを始めていて、「もう進んでいる」と返ってきたときは、そのまま待ちます。</li>
+</ul>
+</li>
+</ol>
+<p>まとめて任せているときは、1 件が止まっても、ほかの仕事は進みます。</p>
+<h3 id="ログインし直す">ログインし直す</h3>
+<p>NDF は、AI の会話ソフト（Claude Code や Codex）と GitHub の、両方のログインを使います。どちらが切れたかを確かめてから、切れたほうだけログインし直します。AI を動かすために、会社などで契約しているサービス（AWS など。AWS は、Amazon が提供する、インターネット越しにコンピューターを借りるサービスです）を使っているときは、そのログインが切れることもあります。</p>
+<ol>
+<li>
+<p>AI との会話で、「#120 が止まったのは、何のログインが切れたから？ Claude Code、Codex、GitHub、契約しているサービスのどれ？ どのアカウントで、どうログインし直せばよい？」と聞きます。</p>
+<ul>
+<li>ログインする相手と、打つコマンドが返ってきます。AI が返事をせず、ログインを求める文だけが出るときは、今使っている会話ソフトのログインが切れています。下の表の、その会話ソフトの行のコマンドで、ログインし直します。</li>
+<li>契約しているサービスのログインで、名前を見ても何か分からないときや、自分が使ってよいか分からないときは、NDF を設定した人に、返ってきた名前を伝えて聞きます。</li>
+</ul>
+</li>
+<li>
+<p>コマンド（文字で打つ命令）を入力する画面で、AI に案内されたコマンドを打ちます。案内が無ければ、次の表の「ログインするコマンド」を打ちます。AWS など、表に無いサービスのときは、下の「表に無いサービス（AWS など）のとき」を先に行います。画面の開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。</p>
+<ul>
+<li>ログインのページがブラウザーに開くか、ページの場所と次にすることが画面に出ます。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>ログインする相手</th>
+<th>ログインするコマンド</th>
+<th>できたかを確かめるコマンド</th>
+<th>できたときに見えるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code</td>
+<td><code>claude auth login</code></td>
+<td><code>claude auth status</code></td>
+<td><code>&quot;loggedIn&quot;: true</code></td>
+</tr>
+<tr>
+<td>Codex</td>
+<td><code>codex login</code></td>
+<td><code>codex login status</code></td>
+<td><code>Logged in</code> で始まる文</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td><code>gh auth login</code></td>
+<td><code>gh auth status</code></td>
+<td><code>Logged in to github.com</code> を含む文</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>画面の案内に沿って、ふだんその仕事で使っているアカウントでログインします。選ぶものに迷ったら、選ばずに、NDF を設定した人に聞きます。</p>
+<ul>
+<li>ログインできたという意味の文が出ます。</li>
+</ul>
+</li>
+<li>
+<p>上の表の「できたかを確かめるコマンド」を打ちます。表に無いサービスのときは、下の「表に無いサービス（AWS など）のとき」で聞いたコマンドを打ちます。</p>
+<ul>
+<li>表の「できたときに見えるもの」が出れば、ログインできています。出なければ、NDF を設定した人に、出た文を伝えて相談します。パスワードは伝えません。</li>
+</ul>
+</li>
+</ol>
+<h4 id="表に無いサービスaws-などのとき">表に無いサービス（AWS など）のとき</h4>
+<p>打つコマンドは、会社やプロジェクトの使い方によって違います。推測で打たず、次の順に調べます。</p>
+<ol>
+<li>
+<p>AI との会話で、次のように聞きます。<code>AWS</code> は、ログインが切れたサービスの名前に置き換えます。</p>
+<pre><code class="language-text">AWS のログインが切れた。このプロジェクトの使い方に合わせて、次の 3 つを教えて。
+・ログインするコマンド
+・ログインできたかを確かめるコマンド
+・できたときに、画面に何が見えるか
+</code></pre>
+<ul>
+<li>3 つの答えが返ってきます。</li>
+<li>AI が返事をしないときや、分からないと返ってきたときは、同じ 3 つを、NDF を設定した人か、会社でそのサービスを管理している人に聞きます。AI がそのサービスを通して動いていると、ログインが切れている間は返事ができません。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、教わった「ログインするコマンド」を打ち、案内に沿ってログインします。</p>
+<ul>
+<li>ログインできたという意味の文が出ます。</li>
+</ul>
+</li>
+<li>
+<p>教わった「ログインできたかを確かめるコマンド」を打ちます。</p>
+<ul>
+<li>教わったとおりのものが見えれば、ログインできています。「止まったとき」の手順 3 に進みます。違うものが出たら、出た文を、手順 1 で聞いた相手に伝えます。パスワードは伝えません。</li>
+</ul>
+</li>
+</ol>
+<h3 id="issue-の本文を書き直す">Issue の本文を書き直す</h3>
+<p>本文は、Issue のページの一番上にある説明文です。コメントは、その下に後から書き足す文です。<strong>AI が読むのは本文だけです。</strong> ページの下のほうにある、コメントを書く欄に書いても、AI には伝わりません。</p>
+<ol>
+<li>GitHub で、直したい Issue のページを開きます。
+<ul>
+<li>一番上に題と番号が、そのすぐ下の枠に本文が見えます。</li>
+</ul>
+</li>
+<li>本文の枠の右上にある「…」のボタンを押します。
+<ul>
+<li>選ぶ項目の一覧が開きます。</li>
+</ul>
+</li>
+<li>一覧の中の「Edit」（書き直す）を押します。題の横にも「Edit」のボタンがありますが、そちらは題だけを直すボタンです。
+<ul>
+<li>本文が、文字を打てる欄に変わります。</li>
+</ul>
+</li>
+<li>足りない所を書き足すか、食い違っている所を直します。
+<ul>
+<li>欄の中の文が、直した内容になります。</li>
+</ul>
+</li>
+<li>欄の右下にある「Save」（保存）のボタンを押します。画面によっては「Update comment」という名前ですが、本文が保存されます。
+<ul>
+<li>文字を打つ欄が閉じ、一番上の本文が、直した内容に変わっています。</li>
+</ul>
+</li>
+</ol>
+<p>「Edit」が見当たらないときは、その Issue を書き直す権限が無いことがあります。AI との会話で「#120 の本文に、次の内容を書き足して」と、書きたい内容を添えて頼みます。</p>
+<h3 id="自分で止めたいとき">自分で止めたいとき</h3>
+<table>
+<thead>
+<tr>
+<th>したいこと</th>
+<th>AI との会話で頼む文</th>
+<th>どうなるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件だけ止める</td>
+<td>「#120 を止めて」</td>
+<td>進めている作業のきりがよい所で止まります。止まると、会話に返事が来ます。「#120 の続きを進めて」で再開します。まとめて任せているときは、頼まなくても、AI の判断で先に再開することがあります。再開させたくないときは、この下の「1 件を、再開を頼むまで止めたままにする」を行います</td>
+</tr>
+<tr>
+<td>ほかの Issue が終わるまで、1 件を待たせる（まとめて任せているとき）</td>
+<td><a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> の「ほかの Issue が終わるまで、1 件を待たせる」の手順で頼みます</td>
+<td>待っている間は進みません。待つ相手の Issue が終わると、頼み直さなくても、自動で続きから進みます</td>
+</tr>
+<tr>
+<td>今日はここまでにするなど、後で再開する</td>
+<td>「計画を中断して」</td>
+<td>進めている仕事が、きりのよい所で止まります。「計画を再開して」で続きます</td>
+</tr>
+<tr>
+<td>まとめて任せる頼み方を、もう使わない</td>
+<td>「計画を止めて」</td>
+<td>仕事が止まり、次の Issue も始まりません。もう一度「<code>ndf supervisor</code> で流し続けて」と頼むと、続きから始まります</td>
+</tr>
+</tbody>
+</table>
+<h3 id="1-件を再開を頼むまで止めたままにする">1 件を、再開を頼むまで止めたままにする</h3>
+<p>まとめて任せているときに、「#120 を止めて」だけでは、AI の判断で先に再開することがあります。止めたままにするには、あなたの確認を待つことを Issue に書いてもらい、そのうえで止めます。ほかの Issue は、そのまま進みます。</p>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。<code>#120</code> は、止めたい Issue の番号に置き換えます。英語の所も、そのまま打ちます。「着手の条件」は、本文の中の「これが済むまで作業を始めない」という約束を書く見出しです。ラベル「ndf: waiting」は、「約束が済むのを待っている」と NDF に伝える目印です。どちらも AI が書いたり付けたりするので、自分で GitHub を開く必要はありません。</p>
+<pre><code class="language-text">#120 を、私が再開を頼むまで止めたままにして。
+先に、#120 の本文の「## 着手の条件」に「- human: 再開してよいかを私が決める」と書き（見出しが無ければ、見出しから作る）、ラベル「ndf: waiting」を付けて。
+その後で、#120 を止めて。
+</code></pre>
+<ul>
+<li>AI が、Issue に書いて、止めたと返事をします。進めている作業は、きりのよい所で止まります。本文に「着手の条件」が無かったときは、AI が本文の中に新しく作ります。</li>
+</ul>
+</li>
+<li>
+<p>「#120 は今、止まっている？ 何を待っている？」と聞きます。</p>
+<ul>
+<li>返事に合わせて、次の表のとおりにします。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>返事の内容</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>止まっていて、再開してよいかをあなたが決めるのを待っている</td>
+<td>できています。これで終わりです</td>
+</tr>
+<tr>
+<td>きりのよい所まで作業中で、その後で止まる</td>
+<td>頼み直さずに待ちます。10 分ほどたってから、手順 2 をもう一度聞きます。まだ作業中なら、止まるまで同じように待ちます</td>
+</tr>
+<tr>
+<td>止まっているが、あなたが決めるのを待っていない（待っているものが無い、ほかのものを待っている）</td>
+<td>手順 1 をもう一度頼みます。約束が Issue に書かれていないことがあります</td>
+</tr>
+<tr>
+<td>作業中で、止まる予定が無い</td>
+<td>手順 1 をもう一度頼みます</td>
+</tr>
+<tr>
+<td>意味が分からない</td>
+<td>「#120 を、私が再開を頼むまで止めておくには、あと何をすればよい？」と聞き、返事のとおりにします</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>手順 1 を頼み直しても同じ返事なら、「計画を中断して」と頼みます。#120 だけでなく、まとめて任せた仕事がすべて、きりのよい所で止まります。そのうえで、NDF を設定した人に、Issue の番号と AI の返事を伝えて相談します。ほかの仕事を続けるときは、「計画を再開して」と頼みます。</li>
+</ul>
+</li>
+</ol>
+<p>確かめるのは、AI の返事だけで足ります。進み具合の表を見る必要はありません。もし表を見ると、#120 の行には <code>human_work</code>（人の作業を待っているという意味）と出ます。ここでは、「あなたが再開を決めるのを待っている」ということです。</p>
+<p>再開するときは、次のように頼みます。</p>
+<pre><code class="language-text">#120 を再開してよい。「着手の条件」の「再開してよいかを私が決める」の行を、済んだ印にして、#120 の続きを進めて
+</code></pre>
+<ul>
+<li>AI が、続きを始めたと返事をします。</li>
+</ul>
+<div class="pager"><a href="slack-reading.html">前: Slack の内容を AI に読んでもらう</a><a href="sub-repository.html">次: サブリポジトリの自動の点検を選ぶ</a></div></main>
+</div>
+</body>
+</html>

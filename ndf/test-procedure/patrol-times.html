@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動の点検の次の時期が表示されることを確かめる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/test-procedure</span>自動の点検の次の時期が表示されることを確かめる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/test-procedure/patrol-times.md">docs/ndf/test-procedure/patrol-times.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#足りないときに送る文">足りないときに送る文</a></li><li class="h2"><a href="#1-点検の種類と間隔が出る">1. 点検の種類と間隔が出る</a></li><li class="h3"><a href="#開く所">【開く所】</a></li><li class="h3"><a href="#すること">【すること】</a></li><li class="h3"><a href="#よい状態">【よい状態】</a></li><li class="h2"><a href="#2-日数で決まる点検には次の日時が出る">2. 日数で決まる点検には、次の日時が出る</a></li><li class="h3"><a href="#開く所-1">【開く所】</a></li><li class="h3"><a href="#すること-1">【すること】</a></li><li class="h3"><a href="#よい状態-1">【よい状態】</a></li><li class="h2"><a href="#3-本数で決まる点検には残りの本数が出る">3. 本数で決まる点検には、残りの本数が出る</a></li><li class="h3"><a href="#開く所-2">【開く所】</a></li><li class="h3"><a href="#すること-2">【すること】</a></li><li class="h3"><a href="#よい状態-2">【よい状態】</a></li><li class="h2"><a href="#4-設定を消すと出なくなる">4. 設定を消すと、出なくなる</a></li><li class="h3"><a href="#開く所-3">【開く所】</a></li><li class="h3"><a href="#すること-3">【すること】</a></li><li class="h3"><a href="#よい状態-3">【よい状態】</a></li><li class="h2"><a href="#終わったら">終わったら</a></li></ul></nav>
+<main>
+<h1 id="自動の点検の次の時期が表示されることを確かめる">自動の点検の次の時期が表示されることを確かめる</h1>
+<p>NDF が自動で行う点検について、種類・間隔・次に始まる時期が画面に出ることを確かめるための手順書です。上から順に進めれば終わります。確かめること 1 から 3 は、画面を見るだけです。確かめること 4 では、NDF を設定した人に、点検の設定をしばらく消してもらいます。消している間に、頼んでいない点検や仕事が始まらないようにする準備も、一緒に頼みます。</p>
+<p>このテストに出てくる言葉は、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>巡回</td>
+<td>NDF がプロジェクトを定期的に点検し、直す所を見つけることです</td>
+</tr>
+<tr>
+<td>課題発見</td>
+<td>巡回の種類の 1 つです。直したほうがよい所を探す点検です</td>
+</tr>
+<tr>
+<td>負債の測定とリファクタリング</td>
+<td>巡回の種類の 1 つです。直しにくくなったプログラムの量を調べ、動きを変えずに整理する点検です。「負債」は、お金の借りではなく、プログラムの直しにくくなった所を指します</td>
+</tr>
+<tr>
+<td>サブリポジトリ</td>
+<td>中心のプロジェクトを支える、別のプロジェクトです。ここでは、点検される側を指します</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>GitHub（仕事の依頼や、作ったものを置いておく Web サイト）に 1 件ずつ書く、仕事の依頼や課題の記録です</td>
+</tr>
+<tr>
+<td>マージ</td>
+<td>出来上がった変更を、プロジェクトに取り込むことです</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>文字を打ってパソコンに命令する画面です。Mac では「ターミナル」、Windows では「Ubuntu」か「WSL」という名前です</td>
+</tr>
+</tbody>
+</table>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<p>次の順に用意します。</p>
+<ol>
+<li>
+<p>ふだん Claude Code や Codex に、中心のプロジェクトの仕事を頼んでいる画面で、「中心のプロジェクトのフォルダーの場所を、<code>/</code> から始まる形で教えて」と聞きます。</p>
+<ul>
+<li>フォルダーの場所が返ってきます。ここでは <code>/Users/yamada/my-project</code> として説明します。</li>
+</ul>
+</li>
+<li>
+<p>NDF を設定した人に、次の文を送って頼みます。</p>
+<pre><code class="language-text">点検の表示を確かめるテストをします。後で戻せるように、何かを変える前に、次の 2 つを控えてください。
+・中心のプロジェクトの queue.sub_patrols の内容（無ければ「無い」と控える）
+・計画（ndf supervisor）が動いているかと、計画に入っているプロジェクト
+
+控えたら、中心のプロジェクトの設定で、サブリポジトリ 1 つに、「課題発見」を 7 日ごと、「負債の測定とリファクタリング」をマージ 20 本ごとと 14 日ごとで設定してください（queue.sub_patrols）。
+ほかの種類は書かないでください。
+中心のプロジェクトとサブリポジトリのどちらかが、NDF にまとめて任せる計画（ndf supervisor）に入っていなければ、両方を同じ計画に入れてください。
+設定が NDF の動きに反映されたら、サブリポジトリのフォルダーの場所を教えてください。
+</code></pre>
+<ul>
+<li>「反映された」という返事と、サブリポジトリのフォルダーの場所が返ってきます。ここでは <code>/Users/yamada/my-tool</code> として説明します。</li>
+</ul>
+</li>
+<li>
+<p>手順 1 と同じ画面で、次のように聞きます。両方のプロジェクトを、NDF にまとめて任せているかを確かめる質問です。</p>
+<pre><code class="language-text">`ndf supervisor` の今の計画に入っているプロジェクトのフォルダーの場所を、全部教えて
+</code></pre>
+<ul>
+<li>返ってきた一覧に、中心のプロジェクトとサブリポジトリの両方の場所があれば、用意は終わりです。</li>
+<li>どちらかの場所が無いときや、「計画は動いていない」と返ってきたときは、まだ始めません。すぐ下の「足りないときに送る文」から、当てはまる文を選び、NDF を設定した人に送ります。「終わった」と返事が来たら、数分待って、この手順をもう一度行います。</li>
+</ul>
+</li>
+</ol>
+<h3 id="足りないときに送る文">足りないときに送る文</h3>
+<p>どちらの文も、<code>/Users/yamada/my-project</code> は手順 1 で聞いた中心のプロジェクトの場所に、<code>/Users/yamada/my-tool</code> は手順 2 で聞いたサブリポジトリの場所に置き換えてから送ります。</p>
+<p><strong>一覧は返ってきたが、片方か両方の場所が無いとき</strong></p>
+<p>無かった場所の行だけを残し、一覧にあった場所の行は消してから送ります。両方とも無ければ、2 行とも残します。</p>
+<pre><code class="language-text">次の場所が、今動いている計画（ndf supervisor）に入っていないようです。
+中心のプロジェクト: /Users/yamada/my-project
+サブリポジトリ: /Users/yamada/my-tool
+
+中心のプロジェクトとサブリポジトリの両方が同じ計画に入るように、足してください。終わったら教えてください。
+</code></pre>
+<p><strong>「計画は動いていない」と返ってきたとき</strong></p>
+<p>2 行とも残して送ります。</p>
+<pre><code class="language-text">計画（ndf supervisor）が動いていないようです。
+次の両方を同じ計画に入れて、計画を動かしてください。終わったら教えてください。
+中心のプロジェクト: /Users/yamada/my-project
+サブリポジトリ: /Users/yamada/my-tool
+</code></pre>
+<h2 id="1-点検の種類と間隔が出る">1. 点検の種類と間隔が出る</h2>
+<h3 id="開く所">【開く所】</h3>
+<p>コマンドを入力する画面を使います。次の手順 1 で開きます。</p>
+<h3 id="すること">【すること】</h3>
+<ol>
+<li>
+<p><a href="../manual/progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」のとおりに、画面を開きます。</p>
+</li>
+<li>
+<p>次の文字を打ち、Enter キーを押します。中心のプロジェクトのフォルダーへ移動する命令です。<code>/Users/yamada/my-project</code> だけを、用意した中心のプロジェクトのフォルダーの場所に置き換えます。</p>
+<pre><code class="language-bash">cd &quot;/Users/yamada/my-project&quot;
+</code></pre>
+</li>
+<li>
+<p>次の文字を打ち、Enter キーを押します。今いるフォルダーの場所を表示する命令です。</p>
+<pre><code class="language-bash">pwd
+</code></pre>
+</li>
+<li>
+<p>次の文字を打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf supervisor --status
+</code></pre>
+</li>
+<li>
+<p>表の上に出た文の中で、「/Users/yamada/my-tool の巡回:」を探します。<code>/Users/yamada/my-tool</code> は、用意したサブリポジトリのフォルダーの場所に読み替えます。</p>
+</li>
+<li>
+<p>その後ろに出ている、点検の名前と間隔を読みます。</p>
+</li>
+</ol>
+<h3 id="よい状態">【よい状態】</h3>
+<ol>
+<li>
+<p>文字を打てる新しい画面が開きます。</p>
+</li>
+<li>
+<p>エラーの文が出ず、次の文字を打てるようになります。「No such file or directory」（その場所が見つからない）などの文が出たら、移動できていません。<a href="../manual/progress.html">進み具合を見る</a> の「エラーの文が出たとき」の手順 1 から 5 で移動してから、ここの手順 3 に進みます。</p>
+</li>
+<li>
+<p><code>/Users/yamada/my-project</code> のように、中心のプロジェクトのフォルダーの場所が出ます。用意した場所と同じなら、正しく移動できています。違う場所が出たら、先へ進まず、手順 2 からやり直します。</p>
+</li>
+<li>
+<p>短い文と、表が出ます。<code>ndf: command not found</code> のような文が出たら、<a href="../manual/progress.html">進み具合を見る</a> の「<code>command not found</code> と出たとき」の手順 1 を行い、ここの手順 2 からやり直します。</p>
+</li>
+<li>
+<p>見つかります。</p>
+</li>
+<li>
+<p>「課題発見 7 日ごと」と「負債の測定とリファクタリング マージ 20 本ごと」が出ます。その後ろに「・」で区切って「14 日ごと」も出ます。それぞれの後ろの（ ）の中は、確かめること 2 と 3 で見ます。全体は、次のような文です。</p>
+<pre><code class="language-text">/Users/yamada/my-tool の巡回: 課題発見 7 日ごと（次は 2026-12-30T09:00+09:00）、負債の測定とリファクタリング マージ 20 本ごと（あと 8 本）・14 日ごと（次は 2027-01-05T09:00+09:00）
+</code></pre>
+<p>「全体は」で始まる間隔も出ることがありますが、よい状態です。この間隔は、この後の確かめる対象に入れません。</p>
+<p>同じ文の中に、次の 3 つの名前が出ていないことも確かめます。どれも、このテストでは頼んでいない点検です。動いているときは、画面に次の表のとおりの言葉で出ます。</p>
+<table>
+<thead>
+<tr>
+<th>画面に出る点検の名前</th>
+<th>何をする点検か</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>棚卸し</td>
+<td>たまった Issue を見直します</td>
+</tr>
+<tr>
+<td>文書の巡回</td>
+<td>使い方の説明などが、古くなっていないかを調べます</td>
+</tr>
+<tr>
+<td>健全さの見張り</td>
+<td>開発にかかる時間や費用などが、悪くなっていないかを測ります</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h2 id="2-日数で決まる点検には次の日時が出る">2. 日数で決まる点検には、次の日時が出る</h2>
+<h3 id="開く所-1">【開く所】</h3>
+<p>確かめること 1 で出した文を、そのまま使います。</p>
+<h3 id="すること-1">【すること】</h3>
+<p>日数で決まる点検は、「課題発見」の「7 日ごと」と、「負債の測定とリファクタリング」の「14 日ごと」の 2 つです。両方を確かめます。</p>
+<ol>
+<li>「課題発見 7 日ごと」のすぐ後ろの（ ）の中を読みます。</li>
+<li>「負債の測定とリファクタリング」の、「14 日ごと」のすぐ後ろの（ ）の中を読みます。</li>
+</ol>
+<h3 id="よい状態-1">【よい状態】</h3>
+<ol>
+<li>「次は 2026-12-30T09:00+09:00」のような日時か、「時期が来ている」が出ます。この日時は、2026 年 12 月 30 日の 9 時という意味です。日時は、今より後で、今から 7 日以内です。</li>
+<li>手順 1 と同じ形の日時か、「時期が来ている」が出ます。日時は、今より後で、今から 14 日以内です。</li>
+</ol>
+<p>1 と 2 の両方がよい状態なら、合格です。</p>
+<h2 id="3-本数で決まる点検には残りの本数が出る">3. 本数で決まる点検には、残りの本数が出る</h2>
+<h3 id="開く所-2">【開く所】</h3>
+<p>確かめること 1 で出した文を、そのまま使います。</p>
+<h3 id="すること-2">【すること】</h3>
+<ol>
+<li>「マージ 20 本ごと」のすぐ後ろの（ ）の中を読みます。</li>
+</ol>
+<h3 id="よい状態-2">【よい状態】</h3>
+<ol>
+<li>「あと 8 本」のような残りの本数か、「時期が来ている」が出ます。残りの本数は 1 から 20 の間で、日時は出ません。</li>
+</ol>
+<h2 id="4-設定を消すと出なくなる">4. 設定を消すと、出なくなる</h2>
+<h3 id="開く所-3">【開く所】</h3>
+<p>確かめること 1 で使った、コマンドを入力する画面を、そのまま使います。返事を待つ間も、閉じずに残しておきます。</p>
+<p>閉じてしまったときは、確かめること 1 の手順 1 から 3 をもう一度行います。画面を開き直すと、別のフォルダーから始まるので、中心のプロジェクトのフォルダーへの移動も必要です。</p>
+<h3 id="すること-3">【すること】</h3>
+<ol>
+<li>
+<p>NDF を設定した人に次の文を送り、返事を待ちます。準備をせずに設定を消すと、頼んでいない点検や仕事が自動で始まります。文を省かずに、そのまま送ってください。</p>
+<pre><code class="language-text">サブリポジトリの巡回の設定を消したときの表示を確かめます。次の順に行い、3 が反映されたら教えてください。
+
+1. 中心のプロジェクトのフォルダーで次のコマンドを打ち、計画（ndf supervisor）を中断する。
+   設定を消している間に、選んでいない点検や、必要な理由の書かれていない Issue（GitHub に書いた仕事の依頼や課題の記録）が、自動で始まるのを防ぐためです。
+   進めている仕事は、きりのよい所で止まります。
+   ndf supervisor --pause
+2. 中心のプロジェクトの queue.sub_patrols の内容を、後で戻せるように控える。
+3. 中心のプロジェクトの設定から、queue.sub_patrols を消す。
+
+確かめ終わったら、すぐに連絡します。連絡するまで、計画を再開しないでください。
+</code></pre>
+</li>
+<li>
+<p>コマンドを入力する画面で <code>pwd</code> と打ち、Enter キーを押します。</p>
+</li>
+<li>
+<p><code>ndf supervisor --status</code> と打ち、Enter キーを押します。</p>
+</li>
+<li>
+<p>表の上の文の中で、「の巡回:」を探します。</p>
+</li>
+</ol>
+<h3 id="よい状態-3">【よい状態】</h3>
+<ol>
+<li>「反映された」という返事が来ます。</li>
+<li>中心のプロジェクトのフォルダーの場所が出ます。違う場所が出たら、確かめること 1 の手順 2 と 3 を行ってから、ここの手順 3 に進みます。</li>
+<li>新しい文と表が出ます。</li>
+<li>見つかりません。</li>
+</ol>
+<h2 id="終わったら">終わったら</h2>
+<p>確かめること 4 が終わったら、すぐに手順 1 と 2 を行い、確かめること 4 で消した、テスト用の点検の設定を戻してもらいます。よい状態にならなかったときも、点検を続けて使わないときも、同じです。止めてある計画を、頼んでいない点検や仕事が始まらない形で動かし直すためです。</p>
+<p>手順 2 が終わったときには、テスト用の点検（「課題発見」と「負債の測定とリファクタリング」）が動く状態です。この後は、次のどちらかにします。</p>
+<ul>
+<li>この設定のまま点検を続けて使う: 手順 2 で終わりです。手順 3 と 4 は行いません</li>
+<li>点検を続けて使わない: 手順 3 と 4 も行い、テストを始める前の状態に戻してもらいます。行わないと、テスト用の点検が動き続けます</li>
+</ul>
+<ol>
+<li>
+<p>NDF を設定した人に、次の文を送ります。</p>
+<pre><code class="language-text">確かめ終わりました。次の順に、表示を確かめるために消した設定を戻してください。終わったら教えてください。
+
+1. 中心のプロジェクトの queue.sub_patrols を、消す直前に控えた内容（テスト用の設定）に戻す。
+2. 1 が NDF の動きに反映されたことを確かめる。
+3. 中心のプロジェクトのフォルダーで次のコマンドを打ち、計画を再開する。
+   ndf supervisor --resume
+</code></pre>
+<ul>
+<li>「戻した」という返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で <code>ndf supervisor --status</code> と打ち、Enter キーを押します。</p>
+<ul>
+<li>確かめること 1 と同じように、「/Users/yamada/my-tool の巡回:」で始まる文がまた出ます。出なければ、NDF を設定した人に伝えます。</li>
+</ul>
+</li>
+<li>
+<p>点検を続けて使わないときだけ、NDF を設定した人に、次の文を送ります。</p>
+<pre><code class="language-text">点検は続けて使いません。次の順に、テストを始める前の状態に戻してください。終わったら教えてください。
+
+1. テストのために計画（ndf supervisor）に入れたプロジェクトがあれば、計画から外す。
+   テストの前に計画が動いていなかったときは、計画を終わらせる。
+2. 中心のプロジェクトの queue.sub_patrols を、テストを始める前に控えた内容に戻す。「無い」と控えたときは、消す。
+
+設定を消した後も計画にサブリポジトリが残るなら、点検や Issue の仕事が自動で始まることがあります。
+始まっては困るものがないかを、消す前に確かめて、あれば知らせてください。
+</code></pre>
+<ul>
+<li>「戻した」という返事が来ます。「始まっては困るものがある」と返事が来たら、どうするかを NDF を設定した人と決めます。</li>
+</ul>
+</li>
+<li>
+<p>手順 3 の返事から数分待ち、もう一度 <code>ndf supervisor --status</code> と打って、Enter キーを押します。</p>
+<ul>
+<li>テストの前に点検の設定が無かったなら、「/Users/yamada/my-tool の巡回:」で始まる文は出ません。前から設定があったなら、その前の点検の名前と間隔が出ます。違うときは、NDF を設定した人に伝えます。</li>
+</ul>
+</li>
+</ol>
+<p>よい状態にならなかったことがあれば、そのときの表の上の文を写して、NDF を設定した人に伝えます。</p>
+<div class="pager"><a href="../requirements.html">前: NDF 要求定義書</a><a href="refactoring-order.html">次: リファクタリングの Issue が先に進むことを確かめる</a></div></main>
+</div>
+</body>
+</html>

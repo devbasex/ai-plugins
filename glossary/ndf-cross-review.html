@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の cross-review（ndf-cross-review） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の cross-review（ndf-cross-review）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-cross-review.md">docs/glossary/ndf-cross-review.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の-cross-reviewndf-cross-review">用語集: NDF の cross-review（<code>ndf-cross-review</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を定めた回数と終了条件で行う機能の用語。指摘・反証・総評・修正担当・責了</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>指摘ファイル</td>
+<td>—</td>
+<td>レビューする者（<code>cross-review</code> の担当・<code>pr-review</code> の LLM か外部 AI）が書く、指摘の全件と総評のファイル</td>
+<td>指摘のファイル</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>判定役</td>
+<td>—</td>
+<td>cross-review で、相手役が書いた重い指摘が実際に起きるかを確かめる読むだけの AI</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/01-state-and-review.md</code></td>
+</tr>
+<tr>
+<td>直さずに残す指摘</td>
+<td>—</td>
+<td>cross-review で、修正担当へ渡さず、次のラウンドを始める理由にも数えない指摘。Issue か PR の記録のコメントに残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/01-state-and-review.md</code></td>
+</tr>
+<tr>
+<td>指摘</td>
+<td><code>finding</code></td>
+<td>担当が出した 1 件の主張（review_findings[] の 1 要素）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>反証条件</td>
+<td>—</td>
+<td>何が成り立てばその指摘を棄却できるか（falsification）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-evidence-based.md</code></td>
+</tr>
+<tr>
+<td>検証手順</td>
+<td>—</td>
+<td>指摘を実行できる形で確かめる手順（suggested_check）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/problem-solving/SKILL.md</code></td>
+</tr>
+<tr>
+<td>反証</td>
+<td>—</td>
+<td>提案者以外の担当が、各指摘へ返す 1 つの値</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-agy.md</code></td>
+</tr>
+<tr>
+<td>指摘区分</td>
+<td>—</td>
+<td>1 件の指摘を分ける 6 つの分類（classification）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-evidence-based.md</code></td>
+</tr>
+<tr>
+<td>集約方式</td>
+<td>—</td>
+<td>効果の測定で指摘を採る規則。single / majority / proposed / oracle の 4 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-evidence-based.md</code></td>
+</tr>
+<tr>
+<td>代表指摘</td>
+<td>—</td>
+<td>統合した組で判定が読む 1 件。統合された側は merged_into を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-evidence-based.md</code></td>
+</tr>
+<tr>
+<td>新しい指摘</td>
+<td>—</td>
+<td>直前のラウンドの指摘と一致しない、そのラウンドの指摘。収束ループはこれが 0 件になるまで回す</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>修正担当</td>
+<td>—</td>
+<td>指摘を直してコミットするサブエージェント（/ndf:fix を実行する）</td>
+<td>修正の担当</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>投稿キュー</td>
+<td><code>post_queue</code></td>
+<td>送る前に投稿を積み、上限か一時的な失敗で送れなければ残す仕組み（lib/post_queue.py。一時的な失敗は #1843）。スプリント 2c の後、項目は耐久の記録に置く</td>
+<td>投稿の待ち行列</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-writes-to-conductor.md</code></td>
+</tr>
+<tr>
+<td>重複投稿</td>
+<td>—</td>
+<td>送ろうとした投稿と同じものとして、すでに Pull Request にある投稿</td>
+<td>先客</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-writes-to-conductor.md</code></td>
+</tr>
+<tr>
+<td>総評</td>
+<td>—</td>
+<td>レビュー本体に書く文章（body）。差分の行に付けるコメントとは別に置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/SKILL.md</code></td>
+</tr>
+<tr>
+<td>総評だけの指摘</td>
+<td>—</td>
+<td>差分の行に付くスレッドを持たず、総評にだけ書かれた指摘（review_findings[] の posted_to が body のもの）。差分の外を指す指摘と、HTTP 422 で総評へ移した指摘がこれになる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-body-findings.md</code></td>
+</tr>
+<tr>
+<td>決着</td>
+<td>—</td>
+<td>指摘が直した・見送った・却下したのどれかに振り分けられ、マージ（修正のラウンドの merge-fix か最終スイープの verify-sweep）が記録したこと。スレッドの指摘ではスレッドの解決も含む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>決着の記録</td>
+<td>—</td>
+<td>状態ファイルの body_settlements[] の 1 要素。総評だけの指摘 1 件の振り分け（fixed / deferred / waived / separate_pr / rejected）と、記録したラウンドと経路（修正のラウンドの merge-fix か最終スイープの verify-sweep か）を持ち、追記だけで書き換えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-body-findings.md</code></td>
+</tr>
+<tr>
+<td>根拠の行の確かめ</td>
+<td>—</td>
+<td>Pull Request が足した MVV の根拠の行（指示と結果での呼び名は「根拠の記述」）について、書いたバージョンが承認済みの今のバージョンか、項目がそのバージョンにあるかを、ndf cross-review run が機械で確かめること。誤りは直るまで残り、見送れない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/cross-review/SKILL.md</code></td>
+</tr>
+<tr>
+<td>MVV に反する指摘</td>
+<td>—</td>
+<td>cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。修正担当へ渡すかは「残す指摘の線引き」に従う（実装 PR の 2 ラウンド目以降は、変えた行を指さない major を修正担当へ渡さず記録に残すことがある）。必ず人の承認が必要な操作に当たるものも同じで、番号は MVV の記録と承認資料に残る。番号は 2 種類ある。P&lt;番号&gt; は承認済みのプロジェクト MVV の表の行で、MVV に反するかと同じく、承認済みの MVV があるときだけ判定する。C&lt;番号&gt; は NDF の共通原則の表の行で、プロジェクトの MVV には依らない。今は、相手役に番号の付け方を示すのが承認済みの MVV があるときだけなので、MVV の無いリポジトリでは C&lt;番号&gt; も付かない。その場合も、指摘の基準 2 が秘密・認証認可などの問題を指摘し、承認ゲートは MVV 判定で省かれないので、C&lt;番号&gt; の操作は人が承認ゲートで承認する。修正担当へ渡した指摘は、直すか理由を添えて見送るまで収束を止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/01-state-and-review.md</code></td>
+</tr>
+<tr>
+<td>コメントのスナップショット</td>
+<td>—</td>
+<td>cross-review が取る既存コメントの一覧。2 ラウンド目以降は取り直す</td>
+<td>既存コメントのスナップショット</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>drive の状態</td>
+<td><code>drive_state</code></td>
+<td>収束ループの drive.py が Pull Request ごとに持つ状態ファイル（drive-pr<N>.json / drive-rf<ID>.json）。stage と init_vars を持つ。スプリント 2c の Q3・Q4 で耐久の記録へ移して廃止する</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>指摘の基準</td>
+<td>—</td>
+<td>指摘として出してよいものを決める番号つきの条件。既定は 1 利用者が普通に使う経路の誤動作・2 レッドラインに触れるもの（外せない基準）・3 レビューの重点（設定があるときだけ）・4 実装を違えさせる設計の食い違い。レビューのプロファイルは 2・3 以外の番号を差し替える。当たるものが major 以上になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>レビューの重点</td>
+<td>—</td>
+<td>プロジェクトが .ndf/review.json で定義した、指摘の基準 3 に使う観点。設定が無ければ基準 3 は無い</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>見送りの返信</td>
+<td>—</td>
+<td>修正担当が minor / nit の指摘を直さずに閉じるときに書く返信。テンプレート（既定か、レビューのプロファイルの reply）の {inner} に見送りの種類の名前を入れて組む。既定のテンプレートは直す条件（使って困る場面が出たら直す）を定型文で書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>見送りの種類</td>
+<td>—</td>
+<td>見送りの返信の括弧に書く、指摘の基準に当たらない理由の分類（waive_kind）。既定は 5 分類で、レビューのプロファイルの waive_kinds が差し替える</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>レビューのプロファイル</td>
+<td><code>review_profile</code></td>
+<td>プロジェクトが .ndf/review.json に書く、指摘の基準・書かないもの・見送りの種類・見送りの返信・自動レビュー観点の差し替えの組。version 2 では profile に 1 つ、version 3 では profiles に名前つきで複数を書き、PR ごとに 1 つが効く。書いたキーだけが既定を差し替える。version 3 の最上位の criteria・not_written は、どのプロファイルを選んでも（選ばなかったときは既定の組にも）足す。文中では「プロファイル」と略す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>プロファイルの選択</td>
+<td>—</td>
+<td>PR の変更ファイルのパスから、その PR に効かせるレビューのプロファイルを 1 つ決めること。設定の profiles の先頭から見て、変更ファイルのどれかに paths が当たる最初のものを選び、paths を持たないものはどの PR にも当たる。選んだ名前を init の出力・レビューの状態ファイル・report の要約に残す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-review-profile.md</code></td>
+</tr>
+<tr>
+<td>自動レビュー観点</td>
+<td>—</td>
+<td>cross-review が変更ファイルの分類（自動カテゴリ）から選び、レビューの両スロットへ渡す観点の文。--focus と --extra-instructions-file の観点はこの後ろに足す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-review-profile.md</code></td>
+</tr>
+<tr>
+<td>外せない基準</td>
+<td>—</td>
+<td>指摘の基準 2（秘密・認証認可・利用者のデータ・戻せない操作）。レビューのプロファイルがあっても消せず、番号 2 のまま出る</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-review-profile.md</code></td>
+</tr>
+<tr>
+<td>最終スイープ</td>
+<td>—</td>
+<td>収束ループを抜けた後に /ndf:fix を通し、open thread を 0 にする工程</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-evidence-based.md</code></td>
+</tr>
+<tr>
+<td>結果を変える引数</td>
+<td><code>result_args</code></td>
+<td>cross-review・cross-refactoring の drive が <code>init</code> へ渡す引数のうち、保存先・出力だけを変えるものを除いた残り。完了の記録に残し、再実行で今回と比べる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-drive-rerun-pause-and-denials.md</code></td>
+</tr>
+<tr>
+<td>レビューの状態ファイル</td>
+<td>—</td>
+<td>cross-review が <worktree>/.cross_review/cross-review-pr<PR>-state.json に置く、ラウンドの履歴（rounds）と終わり方（final）の記録</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-reopen-and-hook-deadline.md</code></td>
+</tr>
+<tr>
+<td>修正の記録</td>
+<td>—</td>
+<td>修正の工程が作る戻り値ファイル（fix-pr<PR>-result.json）を merge-fix がレビューの状態ファイルへ読み込んだもの。ホストが自分で直したときは state.py record-fix が同じ形で作る。修正必須のラウンドの次のラウンドを始める条件</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-reopen-and-hook-deadline.md</code></td>
+</tr>
+<tr>
+<td>ラウンドを足す</td>
+<td>—</td>
+<td>終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+<tr>
+<td>最終ステータス</td>
+<td><code>review_status</code></td>
+<td>cross-review の収束の終わり方を表す 1 語（approved / unverified / final の値 / unknown）。loop_drive.review_status が状態ファイルから決める</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>回答ファイル</td>
+<td>—</td>
+<td>駆動が止まりで示す items[0].result_file。止まりへの回答を書き、同じコマンドの再実行が読む。担当 CLI の結果ファイルとは別</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>席</td>
+<td>—</td>
+<td>cross-review の 1 ラウンドの 2 つのレビュー担当のスロット。席の名前は相手役の名前で、claude の読むだけの起動で埋めた 2 つ目の席は claude-2 と呼ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-assignee-reassignment-on-no-result.md</code></td>
+</tr>
+<tr>
+<td>未解決のスレッド</td>
+<td>—</td>
+<td>Pull Request のレビュースレッドのうち、解決済みのマーカーが付いていないもの。<code>gh_parts.py pr-info --with threads</code> が返す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/references/review-comments.md</code></td>
+</tr>
+<tr>
+<td>本来の判定</td>
+<td><code>intent</code></td>
+<td>レビューの指摘から決めた event（APPROVE / REQUEST_CHANGES / COMMENT）。自分の Pull Request へ COMMENT で送っても結果に残し、収束や報告はこちらを読む</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/SKILL.md</code></td>
+</tr>
+<tr>
+<td>レビューの文脈ファイル</td>
+<td>—</td>
+<td><code>pr-review-steps.py collect</code> が書く、レビューの対象・差分の在りか・未解決のスレッド（位置と最初のコメントの本文）・指摘ファイルの書き方をまとめたファイル。外部 AI へのプロンプトはこれに観点と委譲の決まりを足して組む</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/pr-review-steps-script.md</code></td>
+</tr>
+<tr>
+<td>仕様適合</td>
+<td>—</td>
+<td>レビューの 1 つ目の観点。受け入れ条件・不変条件・対象範囲・テストが仕様を表すかを見る。満たさない指摘は指摘ファイルで <code>stage</code> の値 <code>spec</code> を持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/pr-review/SKILL.md</code></td>
+</tr>
+<tr>
+<td>一時的な失敗</td>
+<td>—</td>
+<td>送り直せば届く見込みのある投稿の失敗（HTTP 500・502・503・504、<code>(HTTP nnn)</code> の無い本文なしの応答、ネットワークの失敗）。上限とは別に見分け、投稿キューに残して後で流す（#1843）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>投稿待ち</td>
+<td>—</td>
+<td>担当の結果は記録へ読み込んであり、投稿だけが投稿キューに残っている状態。結果なし（NO_RESULT）とは別である（#1843）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>レビュー範囲</td>
+<td>—</td>
+<td>そのラウンドで担当が見る差分。base と head の SHA の組と、その間の変更ファイル</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/references/cli-codex.md</code></td>
+</tr>
+<tr>
+<td>読んだファイル数</td>
+<td>—</td>
+<td>担当が結果ファイルの read_files に書く、レビュー範囲のうち差分を読んだファイルの数。担当の自己申告</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-review-scope.md</code></td>
+</tr>
+<tr>
+<td>範囲の検証</td>
+<td>—</td>
+<td>判定で、通した担当の読んだファイル数をレビュー範囲のファイル数と突き合わせ、半分に満たない・測れない担当の「通した」を収束に数えないこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-review-scope.md</code></td>
+</tr>
+<tr>
+<td>責了</td>
+<td><code>signed_off</code></td>
+<td>cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストの失敗も中断も無ければ終える（手元で実行しなかったテストは CI で確かめる）。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+<tr>
+<td>通常ラウンド</td>
+<td><code>normal</code></td>
+<td>cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds まで回し、途中で止まった後の再開では残りを続けて回す。--max-rounds を省いたときの数は、プロジェクトの設定（<code>.ndf/review.json</code> の <code>limits.design_rounds</code>・<code>limits.code_rounds</code>）があればその値、無ければ既定（設計の PR は 5、ほかは 10）である。区分を渡さない起動は、区分名が記録されていないラウンドだけを数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+<tr>
+<td>延長ラウンド</td>
+<td><code>extension</code></td>
+<td>cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでである</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+<tr>
+<td>関連するテスト</td>
+<td>—</td>
+<td>ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+<tr>
+<td>予備延長枠</td>
+<td><code>cross-review.extension-rounds</code></td>
+<td>cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ（既定は 15。プロジェクトの設定 <code>extension_rounds</code> で変えられる）に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+<tr>
+<td>ラウンドの区分</td>
+<td><code>--round-pool</code></td>
+<td>cross-review が通常ラウンドと延長ラウンドを数える区切り。--round-pool で渡す名前で分け、渡さない起動は、区分名が記録されていないラウンドだけを数える。判定待ちのラウンドは、記録されている区分で再開する。工程の進行が工程から打つときは &lt;工程の id&gt;.g&lt;世代&gt;.r&lt;戻し回数&gt; を渡すので、工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに新しい区分になり、通常ラウンドから数える。ラウンドの記録の pool に残り、pool を持たない記録は既定の区分に数える</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-cross-refactoring.html">前: 用語集: NDF の cross-refactoring（ndf-cross-refactoring）</a><a href="ndf-design.html">次: 用語集: NDF の設計（ndf-design）</a></div></main>
+</div>
+</body>
+</html>

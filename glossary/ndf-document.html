@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の文書の組み直し（ndf-document） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の文書の組み直し（ndf-document）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-document.md">docs/glossary/ndf-document.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の文書の組み直しndf-document">用語集: NDF の文書の組み直し（<code>ndf-document</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>書き上げた文書を文書形式と文書の目的に合わせて組み直すときの語。document-rebuild が持つ</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文書形式</td>
+<td>—</td>
+<td>文書を読ませる形。リポジトリの Markdown・文書・ページ・スライド・表計算。保存先（Notion・Confluence・Google Drive などのシステム）とは別の軸</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/SKILL.md</code></td>
+</tr>
+<tr>
+<td>文書の目的</td>
+<td>—</td>
+<td>読み手にその文書で何をしてもらうか・何を渡すかの種類（決議リクエスト・議論・アジェンダ・小説・エッセイ・ブログ・作業レポート・論文など）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>共通ルール</td>
+<td>—</td>
+<td>文書形式と文書の目的に関わらず、組み直した文書が満たす決まり</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/references/common.md</code></td>
+</tr>
+<tr>
+<td>キーワード</td>
+<td>—</td>
+<td>文書の題・見出しと、本文で繰り返し使い、読み手がその文書の主題として受け取る語</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/SKILL.md</code></td>
+</tr>
+<tr>
+<td>確定事項を伝える文書</td>
+<td>—</td>
+<td>確定した設計・報告書のように、結論が既に決まっている文書</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/references/purpose-discussion.md</code></td>
+</tr>
+<tr>
+<td>議論用の文書</td>
+<td>—</td>
+<td>仕様案・提案書・論点の整理のように、まだ決まっていないことを読み手と決めるための文書</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/references/purpose-discussion.md</code></td>
+</tr>
+<tr>
+<td>形式別ガイド</td>
+<td>—</td>
+<td>文書形式 1 つについて、文章量の数え方と目安・題と見出しの付け方・呼び出し先を持つ document-rebuild の参照ファイル（references/format-&lt;形式&gt;.md）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/SKILL.md</code></td>
+</tr>
+<tr>
+<td>目的別ガイド</td>
+<td>—</td>
+<td>文書の目的 1 つについて、構成・文章量・見分ける手がかりを持つ document-rebuild の参照ファイル（references/purpose-&lt;目的&gt;.md）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/SKILL.md</code></td>
+</tr>
+<tr>
+<td>読み手役</td>
+<td>—</td>
+<td>文書と、想定した読み手の説明と、通じない文の 4 つの型だけを渡され、会話や経緯を知らずに読む AI（サブエージェントか external-ai で呼ぶ別の CLI）。要点の言い直しと、読み手に通じない文の引用を返す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/document-rebuild/SKILL.md</code></td>
+</tr>
+<tr>
+<td>必要</td>
+<td>—</td>
+<td>何かが欠かせないこと。説明の文では <code>要る</code>・<code>要らない</code> と書かず、<code>必要</code>・<code>不要</code> と書く。コマンドの入出力や設定で定めた値（Factory の結果の <code>判断が要る</code>、Issue の棚卸しの区分の <code>追記が要る</code> など）は書き換えない。説明の文でその値を引くときはバッククォートで囲む。値そのものを報告や設定に書くときは、定めたとおりの文字列で書き、バッククォートで囲まない</td>
+<td>要る（単独）、要ら（単独）、要り（単独）、要れ（単独）</td>
+<td>—</td>
+<td><code>docs/ndf/detail/queue.md</code></td>
+</tr>
+<tr>
+<td>実行する</td>
+<td>—</td>
+<td>コマンド・スラッシュコマンド・手順を動かすこと。もう一度動かすときは <code>打ち直す</code> と書かず、文脈に合わせて <code>実行し直す</code>・<code>再実行</code> と書く</td>
+<td>打ち直</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>まとめの文書</td>
+<td>—</td>
+<td>文書の断片から組み立てた文書と、用語集の元データから作る文書。設定（<code>.ndf/project.json</code> の <code>workflow.assembled_docs</code>）が <code>untracked</code> なら追跡しない。<code>release</code> なら追跡し、版上げの PR だけが組み立てて入れ、ふだんの PR は断片と元データだけを変える</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/records/assembled.py</code></td>
+</tr>
+<tr>
+<td>テーマ</td>
+<td><code>theme</code></td>
+<td>人が続けて考える構想や業務の 1 つ。フォルダに置いた theme.md 1 本に、頭書き（id・status）・名前・ねらい・決めたことと理由・まだ決めていないこと・次に考えることと渡したものを残し、会話が消えても文書から続ける。形の SSOT は contracts/domains/theme.json で、ndf records theme check が欠けたセクション・知らない見出し・重なった ID を返す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/contracts/domains/theme.json</code></td>
+</tr>
+<tr>
+<td>文書の断片</td>
+<td>—</td>
+<td>文書の一式をリポジトリに置くときの 1 つずつのファイル。段落・見出し・コードブロック・表の 1 行・箇条書きの 1 項目のどれか 1 つを 1 ファイル（<code>docs/&lt;対象&gt;/fragments/&lt;文書のパス&gt;/&lt;順番&gt;[-&lt;名前&gt;].md</code>）に持つ。順番の昇順に組み立てた文書（まとめの文書）は、設定で追跡しないか、版上げの PR だけが組み立てて入れる。書き足すときは既存の断片に行を足さず、新しい断片を足す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/records/doc_parts_decide.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-design.html">前: 用語集: NDF の設計（ndf-design）</a><a href="ndf-durable.html">次: 用語集: NDF の実行の基盤（ndf-durable）</a></div></main>
+</div>
+</body>
+</html>

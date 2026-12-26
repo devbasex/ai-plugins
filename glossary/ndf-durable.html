@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の実行の基盤（ndf-durable） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の実行の基盤（ndf-durable）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-durable.md">docs/glossary/ndf-durable.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の実行の基盤ndf-durable">用語集: NDF の実行の基盤（<code>ndf-durable</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>耐久ワークフロー・ステートマシン・実行の核が、実行を記録し、止まった理由と次のルートを決めるときの語。結果 JSON・停止理由・判断の関数</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>結果 JSON</td>
+<td><code>step_result</code></td>
+<td>手順のスクリプトが返す 1 行の JSON。status と終了コードで読み、成功は ok だけ</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>耐久ワークフロー</td>
+<td><code>durable_workflow</code></td>
+<td>DBOS の @DBOS.workflow の関数の 1 回の実行。ID を持ち、落ちた後の起動が記録から続ける。プラン 1 本・キュー 1 本・drive 1 回・投稿の項目 1 件がそれぞれ 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>耐久ステップ</td>
+<td><code>durable_step</code></td>
+<td>耐久ワークフローの中で出力を SQLite へ記録する処理（DBOS の @DBOS.step）。記録のある耐久ステップは続けるときに流し直さない。プランのステップとは別の語</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>耐久キュー</td>
+<td><code>durable_queue</code></td>
+<td>DBOS の register_queue で作る、同時の本数と分割を持つキュー。ndf supervisor が持つ Issue のキューとは別の語</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>耐久の記録</td>
+<td><code>durable_store</code></td>
+<td>1 回の起動が持つ DBOS の SQLite のファイル（~/.local/state/ndf/dbos/&lt;種類&gt;-&lt;キー&gt;.sqlite）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>実行のキー</td>
+<td><code>run_key</code></td>
+<td>起動を識別する文字列（run-&lt;プランのパスの sha256 の先頭 12 字&gt; など）。耐久の記録のファイル名と executor_id に使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>実行の回</td>
+<td><code>attempt</code></td>
+<td>同じ実行のキーの中で、耐久ワークフローを頭から流した 1 回。ID の末尾の番号</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>試行</td>
+<td>—</td>
+<td>同じステップを流し直したときの 1 回ごとの実行と、その結果 JSON。プランの実行の記録の NN-&lt;ステップ&gt;.out の 1 つが 1 試行に当たる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>欠けの残る結果</td>
+<td>—</td>
+<td>手順は終わったが、出すはずの材料・記録の一部が無いか、目標（収束など）に届かなかった結果。stopped と終了コード 6 と gaps で返し、ok で返さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-step-result-gaps-and-reading.md</code></td>
+</tr>
+<tr>
+<td>結果の保存先</td>
+<td>—</td>
+<td>読む側が結果 JSON や材料を探す場所（プランの実行の記録・記録のファイル）。保存先が無いことと、材料が 0 件であることを分けて扱う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-step-result-gaps-and-reading.md</code></td>
+</tr>
+<tr>
+<td>欠け</td>
+<td><code>gaps</code></td>
+<td>結果 JSON の gaps の 1 件。出すはずだったのに出せなかった材料・記録、届かなかった目標を、種類・名前・理由で書く</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ask.md</code></td>
+</tr>
+<tr>
+<td>過程の項目</td>
+<td><code>process</code></td>
+<td>結果 JSON の process。スクリプトが実行したこと（コマンド・操作）と、その結果の要旨を順に並べる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-step-result-gaps-and-reading.md</code></td>
+</tr>
+<tr>
+<td>判断の項目</td>
+<td><code>decisions</code></td>
+<td>結果 JSON の decisions。スクリプトが決めたことと、その根拠を並べる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-step-result-gaps-and-reading.md</code></td>
+</tr>
+<tr>
+<td>実行の核</td>
+<td><code>run_core</code></td>
+<td>エントリポイント・ステップが必ず通る共通の実行の仕組み。入力の解決・記録・lease・型の確認・再試行と上限・結果の変換を引き受け、ステップは仕事の中身だけを書く（#2335）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-lease-stage-and-concurrent-runs.md</code></td>
+</tr>
+<tr>
+<td>実行の識別子</td>
+<td><code>run_id</code></td>
+<td>1 回のエントリポイントの実行に実行の核が振る識別子。記録・オーナーの記録・耐久の記録をつなぐ（#2335）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-lease-stage-and-concurrent-runs.md</code></td>
+</tr>
+<tr>
+<td>実行の記録</td>
+<td><code>run_log</code></td>
+<td>1 回の起動（子の実行を含む）の始まりから終わりまでを、実行の識別子つきで書く JSON Lines の行の並び。既定の出力先はファイル（#2335・#2338）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/methodology.md</code></td>
+</tr>
+<tr>
+<td>起点の実行</td>
+<td>—</td>
+<td>親の実行の識別子を持たない実行。実行の記録のファイル名になる（#2338）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>子の実行</td>
+<td>—</td>
+<td>実行の核を通るエントリポイントが子プロセスとして起動した、核を通るエントリポイントの実行。自分の実行の識別子と、親の実行の識別子を持つ。出力先が file で親の記録のファイルのパスを受け取ったときだけ、親と同じファイルへ書く（#2338）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>診断</td>
+<td>—</td>
+<td>スクリプトが人へ向けて標準エラーへ出す文（警告・進み具合・失敗の理由）。結果 JSON とは別の出力で、実行の記録にも残す（#2338）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>出力先</td>
+<td>—</td>
+<td>実行の記録の行を書く先。既定はファイルで、1 つの設定で別の出力先（Factory の CloudWatch Logs など）へ差し替える（#2338）</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/external-ai/SKILL.md</code></td>
+</tr>
+<tr>
+<td>全文ファイル</td>
+<td>—</td>
+<td>実行の記録の 1 行の上限を超える文字列を、切らずに全文で置くファイル。実行の記録と同じ日付のディレクトリに置き、行にはパス・文字数・sha256 を残す（#2338）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>上限の設定</td>
+<td><code>limits_declaration</code></td>
+<td>上限の秒・再試行の回数・同じ原因の上限を、方針の名前ごとに 1 ファイルで持つデータ（plugins/ndf/contracts/limits/。#2335）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/worktree.md</code></td>
+</tr>
+<tr>
+<td>方針の名前</td>
+<td>—</td>
+<td>上限の設定の 1 行を指す名前。エントリポイントのコントラクトと部品の呼び出しが、値でなくこの名前で上限を引く（#2343）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-limits-declaration-and-retry-policy.md</code></td>
+</tr>
+<tr>
+<td>原因のキー</td>
+<td>—</td>
+<td>失敗が前回と同じ原因かを見る値。例外の型と、数字・時刻・パスを伏せた失敗の理由の文から作る（#2343）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-limits-declaration-and-retry-policy.md</code></td>
+</tr>
+<tr>
+<td>再試行</td>
+<td>—</td>
+<td>失敗した同じ呼び出しを、同じプロセスの中で間隔を置いて実行し直すこと。条件が揃うまで繰り返し確かめる待ちとは別である（#2343）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>ステップの再実行</td>
+<td>—</td>
+<td>プランの判定役（judge）が、失敗したステップを同じステップのまま流し直すと返すこと（#2343）</td>
+<td>ステップの打ち直し</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-limits-declaration-and-retry-policy.md</code></td>
+</tr>
+<tr>
+<td>眠りのループ</td>
+<td>—</td>
+<td>本体（入れ子の関数を除く）で sleep を呼ぶ for / while のループ。再試行と待ちの両方が当たり、lib/waits.py の外では構造チェックが落とす（#2343）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-limits-declaration-and-retry-policy.md</code></td>
+</tr>
+<tr>
+<td>最後の照会</td>
+<td>—</td>
+<td>待ちの次の眠りが上限を超えるとき、残りの秒だけ眠った後に上限の時刻に打つ 1 回の照会（#2343）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-limits-declaration-and-retry-policy.md</code></td>
+</tr>
+<tr>
+<td>本体</td>
+<td>—</td>
+<td>エントリポイントの仕事の中身を持つ関数。実行の核が呼び、結果 JSON か終了コードを返す（#2337）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>ステートマシン</td>
+<td><code>machine_id</code></td>
+<td>工程の並びと、それぞれの状態を持つ表。計画のステートマシン・レーンのステートマシン・スプリントのステートマシンの 3 つの階層がある。今の <code>sprint.json</code> を置き換える</td>
+<td>進行表</td>
+<td>—</td>
+<td><code>docs/ndf/plan.md</code></td>
+</tr>
+<tr>
+<td>スプリントのステートマシン</td>
+<td>—</td>
+<td>スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-and-approval-hold.md</code></td>
+</tr>
+<tr>
+<td>レーンのステートマシン</td>
+<td>—</td>
+<td>レーン 1 つの中のスプリントの順番表を持つステートマシン。レーンの conductor が持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-resume-lost-lanes.md</code></td>
+</tr>
+<tr>
+<td>計画のステートマシン</td>
+<td>—</td>
+<td>開発計画 1 つのレーンの配列と、レーンをまたぐ決まりを持つステートマシン。オーガナイザーが持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-parallel-machine-plan-limit.md</code></td>
+</tr>
+<tr>
+<td>終了のマーカー</td>
+<td>—</td>
+<td>工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-and-approval-hold.md</code></td>
+</tr>
+<tr>
+<td>工程の定義</td>
+<td>—</td>
+<td>モードの工程の並びと、工程ごとのアクティビティの並び・入出力規約の参照・順序の属性を持つ、Serverless Workflow の書式の JSON 文書</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>組み換え</td>
+<td>—</td>
+<td>スプリントのまとめの振り返りの後に、次以降のスプリントの順番表を必要なときだけ変える工程</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>アクティビティ</td>
+<td>—</td>
+<td>工程の中の実行 1 つ。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>ステートマシンのワークフロー</td>
+<td>—</td>
+<td>スプリントのステートマシン 1 つを、登録した工程の定義に沿って流す DBOS のワークフロー。実行のたびに ID が替わり、ステートマシンの ID は変わらない</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>進行の事象</td>
+<td>—</td>
+<td>ステートマシンへの変更 1 件の記録。誰が・いつ・何を・理由と変更後の状態を持ち、追記だけで残す。行の今の状態は最新の事象から引く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>ステートマシンの DB</td>
+<td>—</td>
+<td>計画・レーン・スプリントのステートマシンと進行の事象を置く 1 つのデータベース。URL で指し、ローカルは SQLite、Factory は PostgreSQL。DBOS の記録はローカルでは実行のキーごとのファイルに分け、置かない（#1142 の決定 81）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>定義の改訂</td>
+<td>—</td>
+<td>スプリントのステートマシンの定義のスナップショットの番号（<code>rev</code>）。作成で 1 になり、範囲とモードの変更で 1 ずつ上がる。工程の行は定義の改訂と工程の名前の組で決まる。定義の文書のバージョン（<code>document.version</code>）と MVV の改訂とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-and-approval-hold.md</code></td>
+</tr>
+<tr>
+<td>停止理由の種類</td>
+<td>—</td>
+<td>手順のスクリプトとプランが停止理由を、閉じた語彙の 1 語で表したもの。結果 JSON の <code>cause.kind</code> に入る。人の読む文（<code>cause.detail</code>）とは別で、ルートはこれだけで決まる</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/mock/ndf-run.md</code></td>
+</tr>
+<tr>
+<td>停止理由の表</td>
+<td>—</td>
+<td>停止理由の種類ごとに、意味・既定のルート・再試行の方針・標準の誤りの型を持つデータ（<code>plugins/ndf/contracts/causes/</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-scripted-flow.md</code></td>
+</tr>
+<tr>
+<td>ルート</td>
+<td><code>route</code></td>
+<td>止まったステップや工程の次に進む先。プランのステップ・<code>retry</code>（待って実行し直す）・判断の呼び出し・人へのどれか</td>
+<td>行き先</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>判断の呼び出し</td>
+<td>—</td>
+<td>スクリプトが決めた時点で、選択肢か JSON のスキーマを渡して AI を 1 回呼び、回答をスキーマで確かめる操作。今の <code>type: judge</code> のステップを置き換える</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ai-launch.md</code></td>
+</tr>
+<tr>
+<td>回答ごとのルート</td>
+<td>—</td>
+<td>承認ゲートと人への質問の結果に添える、回答の値から次に打つコマンドへの表（結果 JSON の <code>routes</code>）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-scripted-flow.md</code></td>
+</tr>
+<tr>
+<td>遷移の判断</td>
+<td>—</td>
+<td>プランの次のステップと結果の確定を決める判断（上限との比較・遅れの再試行を数えない・知らないステップで止まる）。耐久ステップの呼び出しとは別に置く</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-scripted-flow.md</code></td>
+</tr>
+<tr>
+<td>判断の関数</td>
+<td>—</td>
+<td>状態と入力を受けて次の手を返す関数。耐久ワークフロー・DBOS・プロセス・ファイルを扱わない。保存先のモジュールの名前は _decide.py で終わる</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/tdd-cycle/references/test-quality.md</code></td>
+</tr>
+<tr>
+<td>耐久の層</td>
+<td>—</td>
+<td>判断の関数が返した手を耐久ステップで実行し、結果を判断の関数へ返す薄い層。次の手を自分で選ばない</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>判断のループ</td>
+<td>—</td>
+<td>判断の関数と、手を実行する関数を受けて回す共通の部品（lib/decide_loop.py）。実行する関数に耐久ステップを渡すと耐久の層になり、ただの関数を渡すと DBOS を起動しない実行器になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>実行の一覧</td>
+<td><code>durable_runs</code></td>
+<td>PostgreSQL のときに起動した実行のキーを書き、片付けで消す表（ndf_runs）</td>
+<td>台帳</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf-next/skills/development-workflow/references/glossary.md</code></td>
+</tr>
+<tr>
+<td>工程の出力の確かめ</td>
+<td>—</td>
+<td>工程の出力の JSON を、ステートマシンへ書かずに ndf progress finish と同じ規則で確かめること（ndf progress check）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-progress-check-stage-output.md</code></td>
+</tr>
+<tr>
+<td>書き込みの順番の記録</td>
+<td><code>write-gate</code></td>
+<td>NDF の GitHub への書き込みがマシン全体で順番を取るための記録（&lt;OS のユーザーのホーム&gt;/.local/state/ndf-github/write-gate.json）。次の書き込みの時刻・内容を作る書き込みの時刻の一覧・待ちの終わりを持つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-github-write-gate.md</code></td>
+</tr>
+<tr>
+<td>内容を作る書き込み</td>
+<td><code>content</code></td>
+<td>REST の POST と、GraphQL の create・add で始まる mutation。マシン全体で 1 分 80 件・1 時間 500 件のウィンドウで数え（github.content-window.minute・github.content-window.hour）、上限に達したときだけウィンドウが空くまで待つ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-github-write-gate.md</code></td>
+</tr>
+<tr>
+<td>二次レート制限</td>
+<td>—</td>
+<td>GitHub が一次の上限とは別に、短い間の書き込みの多さ・同時の要求の多さで断る上限。403 か 429 と本文の secondary rate limit で返る</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/external-services.md</code></td>
+</tr>
+<tr>
+<td>子の記録</td>
+<td><code>steps/&lt;ステップ&gt;.pid.json</code></td>
+<td>プランのステップが起動した子のプロセスについて、状態の保存先の steps/&lt;ステップ&gt;.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>起動のマーカー</td>
+<td><code>NDF_STEP_LAUNCH</code></td>
+<td>プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-stage-reopen-and-approval-hold.md</code></td>
+</tr>
+<tr>
+<td>止まりの記録</td>
+<td><code>stops</code></td>
+<td>ndf run が Issue ごとに残す、停止理由を文と別に表す種類（kind: login_missing・usage_limit・input_wait・relaunch_limit・check_missing・ndf_fault）と種類ごとの値と理由の文。記録の保存先の stops/&lt;番号&gt;.json にあり、--status が items[].stop に添える。--detach で始める前に止まった Issue も、これで理由を後から読める</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/run.md</code></td>
+</tr>
+<tr>
+<td>時間の内訳</td>
+<td><code>breakdown</code></td>
+<td>ndf run --report が Issue ごととバージョンごとに出す、最初の工程の始まりから最後の工程の終わりまでの秒の分け方。AI の作業・検査・CI の待ち・merge queue の待ち・人の回答の待ち（承認の回答を待って止まった間）・止まり（ほかの工程の間の空き）・その他に分ける</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/report.py</code></td>
+</tr>
+<tr>
+<td>緊急停止</td>
+<td><code>emergency_stop</code></td>
+<td>工程の境目を待たずに、流している ndf run のプロセスと子（AI・検査・gh）を SIGTERM から決まった秒の後の SIGKILL まで止めること（ndf run --stop --now。ndf supervisor の --pause・--stop の --within を過ぎたときと、進まない ndf run に止める求めを書いてから決まった秒を過ぎたときも使う）。止めたこと・工程・時刻を止める求め（halts）と止まりの記録（kind: emergency_stop）に残し、同じ番号でもう一度実行すると途中の工程の記録を捨てて、止めた工程の頭からやり直す</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/src/ndf/domains/run/stop.py</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-document.html">前: 用語集: NDF の文書の組み直し（ndf-document）</a><a href="ndf-estimate.html">次: 用語集: NDF の工数の見積もり（ndf-estimate）</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>進み具合を見る - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>進み具合を見る</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/progress.md">docs/ndf/manual/progress.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#コマンドを入力する画面を開く">コマンドを入力する画面を開く</a></li><li class="h2"><a href="#進み具合の表を出す">進み具合の表を出す</a></li><li class="h3"><a href="#command-not-found-と出たとき">command not found と出たとき</a></li><li class="h3"><a href="#エラーの文が出たとき">エラーの文が出たとき</a></li><li class="h2"><a href="#進み具合の表の読み方">進み具合の表の読み方</a></li><li class="h3"><a href="#今の状態の列に出る主な言葉">今の状態の列に出る主な言葉</a></li><li class="h2"><a href="#自動の点検が次にいつ始まるかを見る">自動の点検が次にいつ始まるかを見る</a></li><li class="h2"><a href="#人にしかできない作業が残っているとき">人にしかできない作業が残っているとき</a></li></ul></nav>
+<main>
+<h1 id="進み具合を見る">進み具合を見る</h1>
+<p>NDF に頼んだ仕事が、進んでいるか、待っているか、自分の作業が要るかを見分けるためのマニュアルです。NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。読み終えると、次のことができるようになります。</p>
+<ul>
+<li>コマンドを入力する画面を開き、進み具合の表を出す</li>
+<li>表を読み、自分がすることがあるかを知る</li>
+<li>人にしかできない作業を済ませ、続きを進めてもらう</li>
+<li>NDF が自動で行う点検が、次にいつ始まるかを知る（点検を設定したプロジェクトだけ）</li>
+</ul>
+<p>このマニュアルには、「Issue」（イシュー）という言葉が何度も出ます。Issue は、してほしいことを 1 件ずつ書いて、GitHub に登録したものです。GitHub は、仕事の依頼や、作ったものを置いておく Web サイトです。Issue には「#120」のような番号が付き、この番号で、どの仕事かを見分けます。</p>
+<p>「AI との会話」と書いてある所は、ふだん Claude Code や Codex に仕事を頼んでいる画面で行います。このマニュアルでは、次の 2 つの画面を使い分けます。</p>
+<table>
+<thead>
+<tr>
+<th>画面</th>
+<th>何をする画面か</th>
+<th>打つもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI との会話の画面</td>
+<td>ふだん、Claude Code や Codex に仕事を頼んでいる画面です。文を送ると、AI が文で返事をします</td>
+<td>「進み具合を教えて」のような、ふつうの文</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>「ターミナル」「Ubuntu」「WSL」という名前の画面です。AI の画面とは別に開きます</td>
+<td><code>ndf</code> や <code>cd</code> で始まる、決まった形の命令（コマンド）</td>
+</tr>
+</tbody>
+</table>
+<p>Claude Code や Codex を「ターミナル」などの中で使っているときは、見た目が似ています。AI との会話が出ている画面はそのまま残し、コマンド用に、同じ名前の画面をもう 1 つ開いてください。</p>
+<p>「NDF を設定した人」は、このプロジェクトで NDF を使えるように準備した人です。だれか分からないときや、いないときは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」を読みます。</p>
+<p>まだ仕事を頼んでいなければ、先に <a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> を読みます。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>コマンドを入力する画面を開きます。</li>
+<li>進み具合の表を出します。</li>
+<li>頼んだ Issue の番号の行を探し、今の状態と理由を読みます。</li>
+<li>自分の作業が要るときは、答える、作業をする、続きを頼むのどれかを行います。</li>
+</ol>
+<p>会話で「進み具合を教えて」と聞けば、AI が答えます。コマンド（文字で打つ命令）で自分で見たいときは、コマンドを入力する画面を開いてから、表を出します。</p>
+<h2 id="コマンドを入力する画面を開く">コマンドを入力する画面を開く</h2>
+<p>Mac の場合:</p>
+<ol>
+<li>キーボードの command キーを押したまま、スペースキーを押します。
+<ul>
+<li>画面に検索の欄が出ます。</li>
+</ul>
+</li>
+<li>「ターミナル」と打ちます。
+<ul>
+<li>検索の結果に「ターミナル」が出ます。</li>
+</ul>
+</li>
+<li>「ターミナル」を選び、Enter キー（return キー）を押します。
+<ul>
+<li>文字を打てる新しい画面が開きます。</li>
+</ul>
+</li>
+</ol>
+<p>Windows の場合:</p>
+<ol>
+<li>キーボードの Windows キー（窓のマークのキー）を押します。
+<ul>
+<li>スタートメニューが開きます。</li>
+</ul>
+</li>
+<li>そのまま「Ubuntu」と打ちます。
+<ul>
+<li>検索の結果に「Ubuntu」が出ます。出なければ、打った文字を消して「WSL」と打ちます。どちらも出なければ、NDF を設定した人に、どの画面を使うかを聞きます。</li>
+</ul>
+</li>
+<li>出てきた「Ubuntu」か「WSL」を選び、Enter キーを押します。
+<ul>
+<li>文字を打てる新しい画面が開きます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="進み具合の表を出す">進み具合の表を出す</h2>
+<ol>
+<li>
+<p>AI との会話の画面（ふだん Claude Code や Codex に仕事を頼んでいる画面）で、「このプロジェクトのフォルダーの場所を、<code>/</code> から始まる形で教えて」と聞きます。</p>
+<ul>
+<li>Mac なら <code>/Users/yamada/my-project</code>、Windows なら <code>/home/yamada/my-project</code> や <code>/mnt/c/Users/yamada/my-project</code> のように、<code>/</code> で区切った文字が返ってきます。これがフォルダーの場所です。</li>
+</ul>
+</li>
+<li>
+<p>上で開いた、コマンドを入力する画面に戻り、次の例のように打って、Enter キーを押します。<code>cd</code> は、フォルダーへ移動する命令です。</p>
+<pre><code class="language-bash">cd &quot;/Users/yamada/my-project&quot;
+</code></pre>
+<p>置き換えるのは、<code>&quot;</code> と <code>&quot;</code> の間の <code>/Users/yamada/my-project</code> だけです。ここを、手順 1 で返ってきた場所にします。<code>cd</code> と、その後の半角の空白と、前後の <code>&quot;</code> は、そのまま打ちます。</p>
+<ul>
+<li>エラーの文が出なければ、移動できています。手順 3 に進みます。</li>
+<li>「No such file or directory」（その場所が見つからない）などのエラーの文が出たら、まだ移動できていません。下の「エラーの文が出たとき」を行います。</li>
+</ul>
+</li>
+<li>
+<p>仕事をどう頼んだかを、次の表で確かめます。</p>
+<table>
+<thead>
+<tr>
+<th>頼み方</th>
+<th>AI との会話で、どう頼んだか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>番号を選んで頼んだ</td>
+<td><code>/ndf:development-workflow #120</code> のように、進めたい Issue の番号を付けて頼んだ</td>
+</tr>
+<tr>
+<td>まとめて任せた</td>
+<td>「<code>ndf supervisor</code> で流し続けて」と頼んだ。1 件ずつの番号は付けず、どれから進めるかを NDF に任せた</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>どちらで頼んだかが分かります。分からなければ、「まとめて任せた」として手順 4 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>頼み方に合わせて、次のどちらかを打ち、Enter キーを押します。どちらも表を出すだけなので、間違えて打っても、仕事には影響しません。</p>
+<p>番号を選んで頼んだとき（<code>120</code> は、頼んだ Issue の番号に置き換えます。ここでは <code>#</code> を付けません）:</p>
+<pre><code class="language-bash">ndf run 120 --status
+</code></pre>
+<p>まとめて任せたとき:</p>
+<pre><code class="language-bash">ndf supervisor --status
+</code></pre>
+<ul>
+<li>
+<p>仕事ごとの状態が表で出ます。次の「進み具合の表の読み方」で読みます。</p>
+</li>
+<li>
+<p>表の代わりに、次のどれかに似た文が出たら、この画面で <code>ndf</code> のコマンドを使う準備がまだ済んでいません。すぐ下の「<code>command not found</code> と出たとき」を行います。</p>
+<pre><code class="language-text">ndf: command not found
+zsh: command not found: ndf
+ndf: コマンドが見つかりません
+</code></pre>
+</li>
+<li>
+<p>表が出ないときや、表に自分の Issue の番号が無いときは、頼み方が違っていたことがあります。もう一方を打ちます。それでも見つからなければ、AI との会話で「#120 の進み具合を教えて」と聞きます。</p>
+</li>
+</ul>
+</li>
+</ol>
+<h3 id="command-not-found-と出たとき"><code>command not found</code> と出たとき</h3>
+<p>上の手順 4 で、<code>ndf</code> と <code>command not found</code>（コマンドが見つからない）の入った文が出たときに行います。ファイルや仕事には影響していません。</p>
+<p>Codex だけを使っているときは、次の手順は行えません。AI との会話で「#120 の進み具合を教えて」と聞きます。</p>
+<ol>
+<li><a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の「コマンドを入力する画面でも使えるようにする」を、最後まで行います。
+<ul>
+<li><code>ndf --help</code> と打つと、「使い方: ndf」で始まる説明が出ます。</li>
+</ul>
+</li>
+<li>上の「進み具合の表を出す」に戻り、手順 2 のフォルダーへの移動から、もう一度行います。画面を開き直したので、移動もやり直しが必要です。
+<ul>
+<li>手順 4 で、進み具合の表が出ます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="エラーの文が出たとき">エラーの文が出たとき</h3>
+<p>上の手順 2 で、フォルダーに移動できなかったときに行います。打ち間違えても、ファイルや仕事には影響しません。</p>
+<ol>
+<li>
+<p>打った文を、AI が返したフォルダーの場所と見比べます。</p>
+<ul>
+<li>文字の抜けや間違い、大文字と小文字の違い、<code>cd</code> の後の空白の抜け、前後の <code>&quot;</code> の抜けが無いかが分かります。</li>
+</ul>
+</li>
+<li>
+<p>AI の返事の中の、フォルダーの場所だけをマウスでなぞって選び、コピーします。Mac なら command キーを押したまま C、Windows なら Ctrl キーを押したまま C を押します。Windows の「Ubuntu」や「WSL」の画面の中の文字をコピーするときは、Ctrl キーと Shift キーを押したまま C を押します。</p>
+<ul>
+<li>画面は変わりませんが、コピーできています。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面を押して選び、<code>cd &quot;</code> と打ちます。</p>
+<ul>
+<li><code>cd &quot;</code> が画面に見えます。まだ Enter キーは押しません。</li>
+</ul>
+</li>
+<li>
+<p>コピーした場所を貼り付けます。</p>
+<table>
+<thead>
+<tr>
+<th>パソコン</th>
+<th>貼り付け方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mac</td>
+<td>command キーを押したまま V を押します</td>
+</tr>
+<tr>
+<td>Windows</td>
+<td>Ctrl キーと Shift キーを押したまま V を押します。何も出なければ、画面の中でマウスの右ボタンを押します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>cd &quot;</code> のすぐ後ろに、フォルダーの場所が見えます。</li>
+</ul>
+</li>
+<li>
+<p>最後に <code>&quot;</code> を打って、Enter キーを押します。</p>
+<ul>
+<li>エラーの文が出なければ、移動できています。上の「進み具合の表を出す」の手順 3 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>まだエラーの文が出るときは、打った文と、出た文をコピーして、AI との会話に貼り、次のように聞きます。</p>
+<pre><code class="language-text">フォルダーに移動しようとしたら、エラーが出た。正しく打つ文を教えて。
+打った文: （ここに貼る）
+出た文: （ここに貼る）
+</code></pre>
+<ul>
+<li>打つ文が返ってきます。そのとおりに打ち、エラーの文が出なければ、移動できています。</li>
+</ul>
+</li>
+</ol>
+<p>Enter キーを押した後に <code>&gt;</code> や <code>dquote&gt;</code> だけが出て進まないときは、<code>&quot;</code> が片方抜けています。キーボードの control キー（Ctrl キー）を押したまま C のキーを押すと、元に戻ります。その後、手順 1 から行います。</p>
+<h2 id="進み具合の表の読み方">進み具合の表の読み方</h2>
+<p>表を読む目的は、頼んだ仕事が「進んでいる」「待っている」「自分の作業が要る」のどれかを見分けることです。次の順に読みます。</p>
+<ol>
+<li>
+<p>番号の列（まとめて任せたときの表では <code>name</code>、番号を選んで頼んだときの表では <code>Issue</code>）で、自分が頼んだ Issue の番号の行を探します。</p>
+<ul>
+<li><code>#120</code> のような番号の行が見つかります。</li>
+</ul>
+</li>
+<li>
+<p>その行の、今の状態の列（まとめて任せたときの表では <code>result</code>、番号を選んで頼んだときの表では <code>状態</code>）を読みます。</p>
+<ul>
+<li><code>running</code> のような英語の言葉が 1 つ出ています。</li>
+</ul>
+</li>
+<li>
+<p>その行の、理由の列（まとめて任せたときの表では <code>reason</code>、番号を選んで頼んだときの表では <code>理由</code>）を読みます。</p>
+<ul>
+<li>待っている理由や、人がすることが書かれています。<code>-</code> なら、書くことが無いという印です。</li>
+</ul>
+</li>
+<li>
+<p>状態の言葉を、下の「今の状態の列に出る主な言葉」の表で探します。</p>
+<ul>
+<li>次のどれに当たるかが分かれば、読めています。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>見分けること</th>
+<th>状態の列の言葉</th>
+<th>自分がすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>仕事が進んでいる</td>
+<td><code>running</code></td>
+<td>ありません</td>
+</tr>
+<tr>
+<td>順番か、ほかの仕事を待っている</td>
+<td><code>queued</code>・<code>waiting_on</code></td>
+<td><code>queued</code> は、頼んだ日のうちは待ちます。急ぎのときと、次の日になっても始まらないときは、理由を AI に聞きます。<code>waiting_on</code> は、理由の列の文によって、待つか、AI に聞くかが決まります。くわしくは、下の「<code>queued</code> と <code>waiting_on</code> の違い」にあります</td>
+</tr>
+<tr>
+<td>自分の作業が要る</td>
+<td><code>waiting</code>・<code>asking</code>・<code>human_work</code>・<code>stopped</code>・<code>stuck</code></td>
+<td>答える、作業をする、続きを頼むのどれかです</td>
+</tr>
+<tr>
+<td>終わった</td>
+<td><code>done</code></td>
+<td>ありません</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<p>見本の中の言葉のうち、次の 3 つは、読む前に知っておくと分かりやすくなります。</p>
+<ul>
+<li><strong>起票</strong>は、Issue を作ることです。</li>
+<li><strong>リポジトリ</strong>は、プロジェクトのファイルと Issue を置いておく、GitHub の中の場所です。「このリポジトリの #130」は、「同じプロジェクトの #130 の Issue」と読みます。</li>
+<li><strong>閉じる</strong>は、Issue が終わることです。「#130 が閉じるまで」は、「#130 の Issue が終わるまで」と読みます。画面やファイルを閉じることではありません。</li>
+</ul>
+<p>まとめて任せたときの表は、次のような形です。1 行が 1 つの仕事です。画面では、この右にも列が続きますが、読まなくてかまいません。</p>
+<pre><code class="language-text">kind   name  repo                      result      reason                                           title
+-----  ----  ------------------------  ----------  -----------------------------------------------  ------------------------
+issue  #110  /Users/yamada/my-project  running     -                                                申し込み画面を作る
+issue  #150  /Users/yamada/my-project  queued      起票から 3 日、まだ始まっていない（#110 と同じ…  リファクタリング: main…
+issue  #115  /Users/yamada/my-project  queued      -                                                文字の間違いを直す
+issue  #140  /Users/yamada/my-project  human_work  実際のスマートフォンで申し込めるかを確かめる。…  スマートフォンに対応する
+issue  #120  /Users/yamada/my-project  waiting_on  このリポジトリの #130 が閉じるまで、人の要望で…  申し込みボタンを直す
+</code></pre>
+<p>見本の #120 の行の理由は、「同じプロジェクトの #130 の Issue が終わるのを待っている」という意味です。長いので、最後が <code>…</code> に変わって切れています。切れていない文は、次のとおりです。</p>
+<pre><code class="language-text">このリポジトリの #130 が閉じるまで、人の要望で待たせる
+</code></pre>
+<p>「人の要望で待たせる」は、「#130 が終わるまで #120 を待たせて」と人が頼んだので、待たせているという意味です。#130 が終わると、頼み直さなくても #120 が進みます。</p>
+<p>見本の一番上の行（<code>kind</code> で始まる行）が、列の名前です。実際の画面では、その上に短い文が出ます。頼み方によって、列の名前が違います。読むのは、上の手順に出てきた、次の 3 つの列です。</p>
+<table>
+<thead>
+<tr>
+<th>読むこと</th>
+<th>まとめて任せたときの列の名前</th>
+<th>番号を選んで頼んだときの列の名前</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>どの仕事か（Issue の番号）</td>
+<td><code>name</code>（左から 2 列目）</td>
+<td><code>Issue</code>（一番左）</td>
+</tr>
+<tr>
+<td>今の状態</td>
+<td><code>result</code>（左から 4 列目）</td>
+<td><code>状態</code>（左から 2 列目）</td>
+</tr>
+<tr>
+<td>理由や、人がすること</td>
+<td><code>reason</code>（左から 5 列目）</td>
+<td><code>理由</code>（左から 4 列目）</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>
+<p>上の見本の #150 は、NDF が自分で作ったリファクタリング（動きを変えずに、プログラムの中を整理し直すこと）の Issue です。理由の列（<code>reason</code>）の「起票から 3 日、まだ始まっていない」は、Issue が作られてから 3 日待っているという意味です。同じ日数は、表の上の短い文にも出ます。始まった後は、始まるまでに何日かかったかが、表の上の文に残ります。</p>
+</li>
+<li>
+<p>見本の #150 の行では、理由の列（<code>reason</code>）の「まだ始まっていない」のすぐ後に、「（#110 と同じ…」と続いています。ほかの仕事を待っているときだけ出る文で、長いので途中で切れています。切れていない文は、表の上の短い文の、「リファクタリング:」の後ろに、次のように出ます。</p>
+<pre><code class="language-text">リファクタリング: /Users/yamada/my-project の #150 は起票から 3 日、まだ始まっていない（#110 と同じファイルを触るので、終わるのを待っている）
+</code></pre>
+<p>「（」のすぐ後ろの番号が、待っている相手です。この例では、#110 が終わると、#150 の順番が来て始まります。</p>
+</li>
+<li>
+<p>見本の #150 は、3 日たっても <code>queued</code> のままなので、待つだけにせず、<a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> の「急ぎの Issue が始まらないとき」を行います。NDF が自分で作った Issue には、頼んだ日がありません。「起票から 1 日」以上と出ていれば、次の日になったと考えます。この見本では、待っている相手の #110 が <code>running</code>（進んでいる）なので、手順を行った結果は「待ちます」になります。相手の #110 が止まっていれば、#110 を先に進める手順に進みます。</p>
+</li>
+<li>
+<p>理由の列（<code>reason</code>）に「動作を止めている不具合なので、リファクタリング…」と出た行は、AI が急いで直すと決めた不具合です。切れていない文は「動作を止めている不具合なので、リファクタリングより前に流す」で、その後ろに、そう決めた理由が続きます。「流す」は、Issue の作業を始めて進めることです。つまり、「リファクタリングの Issue より先に作業を始める」という意味です。</p>
+</li>
+<li>
+<p>長い文は途中で切れて、最後が <code>…</code> になります。続きは、AI との会話で「#140 の理由を全部教えて」と聞きます。</p>
+</li>
+<li>
+<p>1 行が折り返して読みにくいときは、画面の横幅を広げて、もう一度表を出します。</p>
+</li>
+</ul>
+<h3 id="今の状態の列に出る主な言葉">今の状態の列に出る主な言葉</h3>
+<p>今の状態は、まとめて任せたときの表では <code>result</code> の列に、番号を選んで頼んだときの表では <code>状態</code> の列に出ます。どちらか、自分が出した表にあるほうを読みます。出る主な言葉は、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>表示</th>
+<th>意味</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>running</code></td>
+<td>進んでいる</td>
+<td>待ちます</td>
+</tr>
+<tr>
+<td><code>queued</code></td>
+<td>NDF が決めた順番を待っている。順番が来れば始まる</td>
+<td>頼んだ日のうちは待ちます。急ぎの Issue のときと、頼んだ日の次の日になっても <code>queued</code> のままのときは、<a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> の「急ぎの Issue が始まらないとき」を行います</td>
+</tr>
+<tr>
+<td><code>waiting</code>・<code>asking</code></td>
+<td>人の答えを待っている</td>
+<td><a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」の手順で答えます</td>
+</tr>
+<tr>
+<td><code>human_work</code></td>
+<td>人にしかできない作業が残っている</td>
+<td>下の「人にしかできない作業が残っているとき」を行います</td>
+</tr>
+<tr>
+<td><code>waiting_on</code></td>
+<td>決められた条件がそろうのを待っている。「#130 が終わるまで始めない」という約束や、AI が進め方を決めることなど。順番が来ても、条件がそろうまで始まらない</td>
+<td>理由の列の文で、することが分かれます。下の「<code>waiting_on</code> と出たときにすること」を行います</td>
+</tr>
+<tr>
+<td><code>stopped</code>・<code>stuck</code></td>
+<td>止まっている</td>
+<td><a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> の「止まったとき」を行います</td>
+</tr>
+<tr>
+<td><code>done</code></td>
+<td>終わった</td>
+<td>することはありません</td>
+</tr>
+</tbody>
+</table>
+<p><code>waiting</code>・<code>asking</code> と <code>stopped</code>・<code>stuck</code> は、それぞれどちらか 1 つが出ます。番号を選んで頼んだときの表には <code>waiting</code> と <code>stopped</code> が、まとめて任せたときの表には <code>asking</code> と <code>stuck</code> が出ます。することは、どちらの言葉でも同じです。</p>
+<h4 id="queued-と-waiting_on-の違い"><code>queued</code> と <code>waiting_on</code> の違い</h4>
+<p>どちらも「まだ始まっていない」という意味です。違うのは、何を待っているかです。</p>
+<table>
+<thead>
+<tr>
+<th>表示</th>
+<th>どんなときに出るか</th>
+<th>見本の行</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>queued</code></td>
+<td>始めてよい仕事で、NDF が順番に並べている。同じファイルを変える仕事が先に進んでいるので、その後に回しているときも、こちらです</td>
+<td>#115 と、#110 の後に回っている #150</td>
+<td>順番が来ると、NDF が自動で始めます。#115 を今日頼んだのなら、待ちます。#150 は 3 日たっているので、「急ぎの Issue が始まらないとき」を行います</td>
+</tr>
+<tr>
+<td><code>waiting_on</code></td>
+<td>「この Issue が終わるまで始めない」と人が頼んだときや、Issue に「これが済むまで始めない」という条件が書いてあるとき。AI が進め方を決めるのを待っているときにも出ます</td>
+<td>#130 が終わるまで待つように頼んだ #120</td>
+<td>すぐ下の「<code>waiting_on</code> と出たときにすること」を行います。#120 は、#130 の様子を AI に聞きます</td>
+</tr>
+</tbody>
+</table>
+<p><code>queued</code> のときにすることは、次のどちらか 1 つです。理由の列に、ほかの Issue の番号が出ていても同じです。</p>
+<table>
+<thead>
+<tr>
+<th>いつの、どんな Issue か</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>急ぎでなく、まだ頼んだ日のうち</td>
+<td>待ちます</td>
+</tr>
+<tr>
+<td>急ぎの Issue。または、頼んだ日の次の日になっても <code>queued</code> のまま</td>
+<td><a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> の「急ぎの Issue が始まらないとき」を行います。その手順の結果が「待ちます」なら、そのまま待ちます</td>
+</tr>
+</tbody>
+</table>
+<h4 id="waiting_on-と出たときにすること"><code>waiting_on</code> と出たときにすること</h4>
+<ol>
+<li>
+<p><code>waiting_on</code> と出ている行の、理由の列（まとめて任せたときの表では <code>reason</code>）を読みます。</p>
+<ul>
+<li>待っている理由の文が見えます。</li>
+</ul>
+</li>
+<li>
+<p>文を次の表と上から順に見比べ、最初に当てはまった行の「すること」を行います。<code>#120</code> は、<code>waiting_on</code> と出ている行の番号に置き換えます。</p>
+<table>
+<thead>
+<tr>
+<th>理由の列の文</th>
+<th>何を待っているか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「レフェリーが決めるのを待つ」で始まる</td>
+<td>AI が、進め方を決めるのを待っています。「レフェリー」は、進め方を決める役の AI です。待っている相手の Issue はありません</td>
+<td>待つだけです。相手の様子を聞いたり、あなたが進め方を答えたりする必要はありません</td>
+</tr>
+<tr>
+<td>「#130」のような、ほかの Issue の番号がある</td>
+<td>その番号の Issue が終わるか、始まるのを待っています</td>
+<td>相手の様子で、することが変わります。すぐ下の「待っている相手の様子を聞く」を行います</td>
+</tr>
+<tr>
+<td>どちらでもない</td>
+<td>Issue に書かれた、ほかの条件がそろうのを待っています</td>
+<td>AI との会話で「#120 を始めるために、私がすることはある？」と聞きます。無ければ待ちます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>待つか、作業をするか、相手の様子を聞くかが決まります。</li>
+</ul>
+</li>
+</ol>
+<p><strong>待っている相手の様子を聞く</strong></p>
+<p>ここでは、#120 が #130 を待っている例で説明します。番号は、自分のものに置き換えます。</p>
+<ol>
+<li>
+<p>AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">#120 が待っている #130 は、今どうなっている？
+進んでいる、順番を待っている、終わっている、止まっている、私の答えを待っている、私の作業が残っている、のどれ？
+</code></pre>
+<ul>
+<li>6 つのうちのどれかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返事と同じ行の「すること」を行います。</p>
+<table>
+<thead>
+<tr>
+<th>相手（#130）の様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>進んでいる</td>
+<td>待ちます</td>
+</tr>
+<tr>
+<td>順番を待っている（<code>queued</code>）</td>
+<td>#120 が急ぎでなく、#130 を頼んだ日のうちなら、待ちます。#120 が急ぎのときや、#130 が次の日になっても始まらないときは、<a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> の「急ぎの Issue が始まらないとき」を、#130 の番号で行います</td>
+</tr>
+<tr>
+<td>終わっている</td>
+<td>#120 は、この後自動で始まります。1 時間ほど待って、もう一度表を出します。まだ <code>waiting_on</code> なら、AI との会話で「#130 は終わったのに、#120 が始まらない理由を教えて」と聞きます</td>
+</tr>
+<tr>
+<td>止まっている</td>
+<td>待つだけでは始まりません。<a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> の「止まったとき」を、#130 の番号で行います</td>
+</tr>
+<tr>
+<td>あなたの答えを待っている</td>
+<td>待つだけでは始まりません。<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」の手順で、#130 の質問に答えます</td>
+</tr>
+<tr>
+<td>あなたの作業が残っている</td>
+<td>待つだけでは始まりません。下の「人にしかできない作業が残っているとき」を、#130 の番号で行います</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>することが 1 つに決まります。#130 が終わると、#120 は自動で始まります。頼み直す必要はありません。</li>
+</ul>
+</li>
+</ol>
+<p>AI が進め方を決めるのを待っている行は、たとえば次のように出ます。</p>
+<pre><code class="language-text">issue  #160  /Users/yamada/my-project  waiting_on  レフェリーが決めるのを待つ: 一覧を新しい順に並…  一覧を見やすくする
+</code></pre>
+<p>AI が進め方を決めると、状態の列の言葉が変わります。後でもう一度表を出したときに、<code>queued</code> など別の言葉に変わっていたら、その言葉の「すること」を行います。上の表に無い言葉なら、下の「上の表に無い言葉が出たとき」を行います。</p>
+<p><strong>同じ番号に、言葉が 2 つ出たとき:</strong> 1 行に出る言葉は 1 つですが、同じ番号の行が 2 行以上出ることがあります。それぞれの行が、別々の理由を表しています。たとえば #120 に <code>human_work</code> の行と <code>waiting_on</code> の行があれば、「人の作業が残っていて、ほかの仕事も待っている」という意味です。このときは、先に <code>human_work</code> の作業をし、その後で、<code>waiting_on</code> の行について、上の「<code>waiting_on</code> と出たときにすること」を行います。このように、人がすることのある行から片付けます。1 つ片付けても、ほかの行が残っている間は進まないことがあります。</p>
+<p><strong>上の表に無い言葉が出たとき:</strong> AI との会話で、出た言葉と番号を入れて、次のように聞きます。自分がすることがあるかどうかが返ってきます。無ければ待ちます。</p>
+<pre><code class="language-text">進み具合の表で、#120 に「blocked」と出ている。どういう意味？ 私がすることはある？
+</code></pre>
+<h2 id="自動の点検が次にいつ始まるかを見る">自動の点検が次にいつ始まるかを見る</h2>
+<p>NDF には、プロジェクトを定期的に点検し、直す所を見つけて Issue にする働きがあります。画面では、これを「巡回」と呼びます。中心のプロジェクトを支える別のプロジェクト（サブリポジトリ）について、どの点検をどのくらいの間隔で行うかを設定していると、次の時期が表の上の文に出ます。見るだけなら、することはありません。</p>
+<p>この文が出るのは、まとめて任せていて、NDF を設定した人が<a href="sub-repository.html">サブリポジトリの点検を設定</a>したときだけです。</p>
+<ol>
+<li>
+<p>上の「進み具合の表を出す」の手順で、<code>ndf supervisor --status</code> を打ちます。</p>
+<ul>
+<li>短い文と、表が出ます。</li>
+</ul>
+</li>
+<li>
+<p>表の上の文の中で、「の巡回:」という文字を探します。</p>
+<ul>
+<li>次のような文が見つかります。「の巡回:」の前が、点検するプロジェクトのフォルダーの場所です。見つからなければ、点検の設定が使われていません。</li>
+</ul>
+<pre><code class="language-text">/Users/yamada/my-tool の巡回: 課題発見 7 日ごと（次は 2026-12-30T09:00+09:00）、負債の測定とリファクタリング マージ 20 本ごと（あと 8 本）・14 日ごと（次は 2027-01-05T09:00+09:00）
+</code></pre>
+</li>
+<li>
+<p>知りたい点検の名前を探し、すぐ後ろの間隔と、（ ）の中を読みます。</p>
+<ul>
+<li>次に始まる時期が分かります。読み方は、下の 2 つの表にあります。</li>
+</ul>
+</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>点検の名前</th>
+<th>何をするか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>課題発見</td>
+<td>直したほうがよい所を探します</td>
+</tr>
+<tr>
+<td>負債の測定とリファクタリング</td>
+<td>プログラムの中が複雑になりすぎていないかを測り、整理し直す Issue を作ります</td>
+</tr>
+<tr>
+<td>健全さの見張り</td>
+<td>開発にかかる時間や費用などが、悪くなっていないかを測ります</td>
+</tr>
+<tr>
+<td>棚卸し</td>
+<td>たまった Issue を見直します</td>
+</tr>
+<tr>
+<td>文書の巡回</td>
+<td>使い方の説明などが、古くなっていないかを調べます</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>（ ）の中など</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>次は 2026-12-30T09:00+09:00</td>
+<td>2026 年 12 月 30 日の 9 時を過ぎると始まります。<code>T</code> の後ろが時刻で、<code>+09:00</code> は日本の時刻という印です</td>
+</tr>
+<tr>
+<td>あと 8 本</td>
+<td>あと 8 回、出来上がった変更がプロジェクトに取り込まれると始まります。「マージ」は、取り込むことです</td>
+</tr>
+<tr>
+<td>あと 380 行</td>
+<td>プログラムの変更が、あと 380 行たまると始まります</td>
+</tr>
+<tr>
+<td>あと 1 回</td>
+<td>次に新しいバージョンを出すと始まります</td>
+</tr>
+<tr>
+<td>時期が来ている</td>
+<td>始める時期になっています。まもなく始まります</td>
+</tr>
+<tr>
+<td>最短の間隔があるので … より前には始まらない</td>
+<td>時期が来ていても、その日時までは待ちます</td>
+</tr>
+<tr>
+<td>自動で巡回しない</td>
+<td>このプロジェクトでは、自動の点検を行いません</td>
+</tr>
+</tbody>
+</table>
+<p>「・」で区切って 2 つ以上の間隔が出ている点検は、どれか 1 つの時期が来ると始まります。</p>
+<p>「読めない」や「巡回しない」という文が出たときは、その文をコピーして、NDF を設定した人に伝えます。間隔を変えたいときも、NDF を設定した人に頼みます。</p>
+<h2 id="人にしかできない作業が残っているとき">人にしかできない作業が残っているとき</h2>
+<p>作業が終わったことは、AI に伝えるまで NDF には分かりません。作業の後に、必ず会話で伝えます。</p>
+<p>出来上がったものを確かめる作業なら、<a href="acceptance-check.html">人にしかできない確認を、AI に途中まで進めてもらう</a> の方法でも進められます。</p>
+<ol>
+<li>
+<p>進み具合の表で、<code>human_work</code> と出ている行の、理由の列を読みます。列の名前は、まとめて任せたときの表では <code>reason</code>、番号を選んで頼んだときの表では <code>理由</code> です。</p>
+<ul>
+<li>実際の機械での確認など、あなたがする作業が書かれています。意味が分からなければ、AI との会話で「#120 で私がする作業を、手順にして教えて」と聞きます。文が途中で切れて <code>…</code> で終わっているときも、同じように聞きます。</li>
+<li>理由の列の文の最後にある「済んだら」や「済んだ行ごとに」から後の文は、終わったことを Issue に書く方法です。手順 3 で AI に頼むので、自分で書かなくてかまいません。</li>
+</ul>
+</li>
+<li>
+<p>書かれた作業をします。</p>
+<ul>
+<li>作業の結果が分かります。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、終わったことと結果を伝えます。「問題なし」の所は、実際の結果に置き換えます。</p>
+<pre><code class="language-text">#120 の私の作業は終わった。結果は問題なし。Issue に済んだと書いて、#120 の続きを進めて
+</code></pre>
+<ul>
+<li>AI が、Issue に書いたと返事をします。ほかに待つものが無ければ、続きが進みます。確認だけが残っていた Issue は、終了（クローズ）になります。</li>
+</ul>
+</li>
+</ol>
+<p>作業が 2 つ以上書かれているときは、どの作業が終わったかも伝えます。すべて終わるまで、続きは進みません。うまくいかなかったときは、「終わった」と伝えずに、何が起きたかを会話で伝えます。</p>
+<div class="pager"><a href="plan-and-run.html">前: 仕事を頼んで、出来上がるまで見守る</a><a href="requirement-approval.html">次: 作り始める前の承認に答える</a></div></main>
+</div>
+</body>
+</html>

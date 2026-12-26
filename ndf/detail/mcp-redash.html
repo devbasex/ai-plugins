@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redash の MCP サーバーの登録（mcp-redash） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>Redash の MCP サーバーの登録（mcp-redash）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/mcp-redash/">docs/ndf/fragments/detail/mcp-redash/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#今の姿">今の姿</a></li><li class="h2"><a href="#異常系">異常系</a></li><li class="h2"><a href="#決めたことと理由">決めたことと理由</a></li></ul></nav>
+<main>
+<h1 id="redash-の-mcp-サーバーの登録mcp-redash">Redash の MCP サーバーの登録（mcp-redash）</h1>
+<p>mcp-redash は、Redash の MCP サーバーを Claude Code・Codex・Kiro で使えるようにする、NDF とは別のプラグインである（<a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/plugins/mcp/mcp-redash/README.md">プラグインの説明</a>）。環境が 1 つなら、プラグインに入っている <code>redash</code> のサーバーだけで足りる。開発用・本番用のように環境を増やすときは、<code>/redash add &lt;環境の名前&gt;</code> がプロジェクトの <code>.mcp.json</code> にサーバーを書き足す。この文書は、その書き足しと一覧の表示が <code>.mcp.json</code> のどこを読み書きするかと、接続先と API キーをどうやって MCP サーバーへ渡すかを書く。</p>
+<h2 id="今の姿">今の姿</h2>
+<p><code>/redash add dev</code> は、<code>redash-dev</code> という名前のサーバーを書き足す。接続先と API キーは、環境の名前から決めた環境変数（<code>REDASH_DEV_URL</code> と <code>REDASH_DEV_API_KEY</code>）を参照する形で書き、値そのものは <code>.mcp.json</code> に書かない。<code>/redash remove dev</code> はそれを消し、<code>/redash list</code> と <code>/redash status</code> は <code>redash-</code> で始まるサーバーを並べる。<code>status</code> は、それぞれの環境変数が設定されていないときに警告を出す。プロジェクトの <code>.env</code> にだけあって環境変数に無い値は、サーバーへ届かないと分けて警告する。値そのものは表示しない。プラグインに入っている <code>redash</code> は足すことも消すこともできない。</p>
+<p>書き込む <code>.mcp.json</code> は、プロジェクトの根に置く。根は、ランタイムが環境変数で渡すディレクトリ、無ければ <code>.git</code> のあるディレクトリである。サーバーの表は、どのランタイムでも次の場所から読み、次の場所へ書く。</p>
+<table>
+<thead>
+<tr>
+<th><code>.mcp.json</code> の形</th>
+<th>読み書きする場所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ファイルが無い</td>
+<td><code>mcpServers</code> を持つファイルを作り、その下に書く</td>
+</tr>
+<tr>
+<td><code>mcpServers</code> がある</td>
+<td>その下を読み書きする</td>
+</tr>
+<tr>
+<td><code>mcp_servers</code> だけがある</td>
+<td>書くときに <code>mcpServers</code> へ名前を変え、その下に書く</td>
+</tr>
+<tr>
+<td>どちらも無い（空のファイルや <code>$schema</code> だけのファイル）</td>
+<td>書くときに空の <code>mcpServers</code> を足し、その下に書く。ほかのキーはそのまま残す。一番上の階層にある <code>redash-*</code> は、登録されたものとして数えない</td>
+</tr>
+</tbody>
+</table>
+<p>Kiro では、書き足した後にプロジェクトの <code>.kiro/agents/default.json</code> の <code>mcpServers</code> へ <code>redash</code> と <code>redash-*</code> を写す。Kiro はこのファイルのサーバーを読むためである。</p>
+<p>Codex はプロジェクトの <code>.mcp.json</code> を読まない。Codex で <code>add dev</code> を実行すると、<code>.mcp.json</code> に書いたうえで、このままでは Codex から使えないことと、<code>~/.codex/config.toml</code> に書く定義を表示する。もう登録されているときも同じ定義を表示する。<code>status</code> は、足したサーバーごとに <code>config.toml</code> の定義が要ることを警告するが、<code>list</code> は警告しない。<code>remove</code> が消すのは <code>.mcp.json</code> の定義だけなので、<code>config.toml</code> の定義は利用者が消す。Codex で動いているかは、Codex がコマンドに渡す環境変数 <code>CODEX_THREAD_ID</code> で見分ける。</p>
+<h2 id="異常系">異常系</h2>
+<table>
+<thead>
+<tr>
+<th>起きたこと</th>
+<th>扱い</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.mcp.json</code> の JSON が壊れている</td>
+<td>足す・消すは、手で直すよう伝えて終了コード 1 で終わる。一覧と状態の表示は警告を出し、プラグインに入っている分だけを表示する</td>
+</tr>
+<tr>
+<td><code>mcpServers</code> が表（object）でない</td>
+<td>足すときは、形を読めないと伝えて終了コード 1 で終わる。ファイルは書き換えない</td>
+</tr>
+<tr>
+<td>環境の名前が英小文字・数字・ハイフン以外を含む</td>
+<td>名前の例を示して終了コード 1 で終わる</td>
+</tr>
+<tr>
+<td>同じ名前のサーバーがもうある・消すサーバーが無い</td>
+<td>変更が無いことを伝えて、終了コード 0 で終わる</td>
+</tr>
+</tbody>
+</table>
+<h2 id="決めたことと理由">決めたことと理由</h2>
+<ul>
+<li><strong>サーバーは必ず <code>mcpServers</code> の下に書く。</strong> Claude Code と Kiro は <code>.mcp.json</code> の <code>mcpServers</code> の下しか読まない。<code>mcpServers</code> を持たない既存のファイルで一番上の階層に書くと、<code>add</code> は成功と表示するのにサーバーが使えない。ファイルが無いときに作る形と同じにそろえれば、既存のファイルがあるかどうかで結果が変わらない</li>
+<li><strong>一番上の階層をサーバーの表として読まない。</strong> どのランタイムも読まない場所にある <code>redash-*</code> を <code>list</code> と <code>status</code> が登録済みと表示すると、使えないサーバーを使えると読み違える</li>
+<li><strong>接続先と API キーは環境変数で渡す。</strong> <code>.mcp.json</code> はリポジトリに入ることが多く、API キーを書くと共有される。値はプロジェクトの <code>.env</code> に置き、<code>.mcp.json</code> には環境変数の名前か参照だけを書く。ランタイムも MCP サーバーも <code>.env</code> を読まないので、値を届けるのは利用者が <code>.env</code> を読み込んだシェルからランタイムを起動する 1 通りに決める</li>
+<li><strong>プラグインに入っている <code>redash</code> は、<code>env</code> を書かずに <code>env_vars</code> で環境変数の名前を渡す。</strong> Codex は <code>env</code> の値の中の <code>${...}</code> を展開せず、環境変数も MCP サーバーへ引き継がないので、<code>env</code> に参照を書くと文字どおりの <code>${REDASH_URL}</code> が接続先になる。<code>env_vars</code> に書いた名前の値は、起動したシェルから渡る。Claude Code は環境変数をそのまま引き継ぐ。<code>/redash add</code> が <code>.mcp.json</code> に書く定義は、<code>REDASH_DEV_URL</code> から <code>REDASH_URL</code> へ名前を移し替えるので、<code>${...}</code> の参照のまま残す</li>
+<li><strong>Codex 用の定義は、<code>config.toml</code> へ書き込まずに表示する。</strong> <code>config.toml</code> はプロジェクトの外にある利用者の設定で、ほかの設定も入っている。定義は <code>sh</code> で環境変数の名前を移し替え、値は書かない</li>
+<li><strong><code>status</code> は <code>.env</code> にだけある値を「未設定」と分けて伝え、<code>.env</code> からは名前だけを読む。</strong> <code>.env</code> に書いたのに届かないとき、「未設定」とだけ出ると利用者は <code>.env</code> の書き間違いを探してしまう。読み込まずに起動したことが原因だと分かるよう、起動し直す手順を添える。<code>status</code> の出力は会話に残るので、<code>.env</code> の値は読み取っても表示しない</li>
+</ul>
+<div class="pager"><a href="mcp-playwright.html">前: Playwright のブラウザの用意（mcp-playwright）</a><a href="pipeline-benchmark.html">次: 工程の効き目の評価</a></div></main>
+</div>
+</body>
+</html>

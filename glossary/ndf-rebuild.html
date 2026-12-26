@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用語集: NDF の作り直し（ndf-rebuild） - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../index.html">ai-plugins の文書</a></div><h1><span class="kind">glossary</span>用語集: NDF の作り直し（ndf-rebuild）</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/glossary/ndf-rebuild.md">docs/glossary/ndf-rebuild.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../index.html">全体の目次</a></p><ul></ul></nav>
+<main>
+<h1 id="用語集-ndf-の作り直しndf-rebuild">用語集: NDF の作り直し（<code>ndf-rebuild</code>）</h1>
+<p>この文書は <code>docs/glossary/glossary.json</code> から作る。手で直さない。索引は <code>docs/glossary.md</code> にある。</p>
+<p>#1142 の作り直し（ndf-next）と、旧いプラグインからの入れ替えの語。子の表・振り分け表・11.x の子</p>
+<table>
+<thead>
+<tr>
+<th>語</th>
+<th>識別子</th>
+<th>意味</th>
+<th>廃止した語</th>
+<th>廃止した識別子</th>
+<th>SSOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一時コピーの検査</td>
+<td>—</td>
+<td>新しいプラグインを、名前とディレクトリを入れ替えの後の形（<code>ndf</code>）にした一時ディレクトリへコピーし、検査とテストを打つこと</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>プラグインの入れ替え</td>
+<td>—</td>
+<td>作り直した <code>plugins/ndf-next/</code> を 1 本の PR で <code>plugins/ndf/</code> へ <code>git mv</code> し、名前とバージョンを替えること。取得元とプラグイン名は変えない。「入れ替え」と略す</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-libraries.md</code></td>
+</tr>
+<tr>
+<td>旧いプラグイン</td>
+<td>—</td>
+<td>#1142 の作り直しの前から配っている NDF のプラグイン（<code>plugins/ndf/</code>）。作り直した <code>plugins/ndf-next/</code> と区別して呼ぶ</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-closed-children-subcommands.md</code></td>
+</tr>
+<tr>
+<td>子の表</td>
+<td>—</td>
+<td>#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に必要な子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（<code>plugins/ndf/src/ndf/checks/children.json</code>）。この表が SSOT である</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>移す</td>
+<td>—</td>
+<td>旧いプラグインの関数の振る舞い（入力・判定・書くファイルの保存先と形）を変えずに、新しいプラグインのモジュールへ書き直すこと。旧いプラグインのファイルは変えない</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/relay.md</code></td>
+</tr>
+<tr>
+<td>旧い保存先</td>
+<td>—</td>
+<td>10 系の NDF（今の <code>plugins/ndf/</code>）が状態を書く保存先（14 種）。プラグイン名を含む保存先（<code>~/.local/state/ndf</code>・<code>.git/ndf/state</code>・<code>~/.claude/ndf/relay.py</code> など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が <code>ndf</code> になった後である。リポジトリの <code>.ndf/</code> のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（<code>~/.local/state/ndf</code>）とチェックアウトの保存先の 2 つだけである。チェックアウトの保存先は、この退避の時点では <code>.git/ndf/state</code> で、後に <code>.ndf/var/state</code> へ移した。ほかの重なる保存先（共有の設定ディレクトリの <code>relay.py</code>・statusline、リポジトリの <code>.ndf/</code>）は退避せずに扱いの規則に従う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-next-closed-children-subcommands.md</code></td>
+</tr>
+<tr>
+<td>新しいプラグイン</td>
+<td>—</td>
+<td>入れ替えまでの間、<code>plugins/ndf-next/</code> に作る作り直しの側のプラグイン。開発の間の名前は <code>ndf-next</code></td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>文書のルート</td>
+<td>—</td>
+<td>プラグインの入れ替えで中身や参照が古くなる文書ごとに決めた、扱い（そのまま移す・書き直す・固定の URL へ向ける・archive へ移す）とオーナーの子と時期</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/ndf-swap-doc-destinations.md</code></td>
+</tr>
+<tr>
+<td>入れ替えの起点のコミット</td>
+<td>—</td>
+<td>入れ替えの PR が分かれた main のコミット（git merge-base origin/main HEAD）。今のプラグインがそのまま残り、入れ替えで切れるリンクの書き換え先の固定の URL に使う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>非公開の参照</td>
+<td>—</td>
+<td>公開のリポジトリや公開の Issue に入っている、非公開リポジトリへの完全な参照・手元のアカウント名・個人のメール。一覧には場所と分類だけを書き、値を写さない</td>
+<td>—</td>
+<td>—</td>
+<td><code>plugins/ndf/skills/release/references/release-steps.md</code></td>
+</tr>
+<tr>
+<td>プラグインの定義</td>
+<td>—</td>
+<td>プラグインの <code>plugin.json</code> が持つプラグイン名とバージョン</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/install.md</code></td>
+</tr>
+<tr>
+<td>初期構成</td>
+<td>—</td>
+<td>新しいディレクトリに最初に置く <code>plugin.json</code>・依存の lock・エントリポイント・CI のジョブ・テストの保存先（#1142 の子 X0）。スケルトン（SKILL.md の bash）とは別</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>レビューの項目</td>
+<td>—</td>
+<td>設計レビューの Issue の本文（進行のセクションより前）にある、取り消し線の無いチェックボックスの行 1 つ（#1142 の作り直し）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>ルートの表</td>
+<td>—</td>
+<td>レビューの項目ごとに、ルートの子・順番・新設か追補か・要求の行を持つ 1 つの表（#1142 の作り直し）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>追加の子 Issue</td>
+<td>—</td>
+<td>閉じた子へ足す作業を、元の子の名前に + を付けて別の子にしたもの（例: X1+）</td>
+<td>追補の単位</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>要求の行</td>
+<td>—</td>
+<td>#1142 の要求仕様の行番号か受け入れ条件の番号。レビューの項目の根拠になる</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>目的の物差し</td>
+<td>—</td>
+<td>作り直しの目的（AI の判断をスクリプトへ移す・使用量を減らす）を測るスクリプトと規則</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>選択の記録</td>
+<td>—</td>
+<td>ルートを選ぶたびに 1 行残す事象。選んだ主体（スクリプト・conductor・人）・規則の番号・ルートを持ち、目的の物差しが数える（#1142 の作り直し）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/ai-launch.md</code></td>
+</tr>
+<tr>
+<td>閉じる証拠</td>
+<td>—</td>
+<td>解消する Issue を閉じるときに添える 1 つの証拠。改善の証拠・消えたコードのパス・再現しない記録のどれか（#1142 の作り直し）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/backlog.md</code></td>
+</tr>
+<tr>
+<td>振り分け表</td>
+<td>—</td>
+<td>#1142 の設計レビューの全項目と要求の行について、ルートの子とバージョン（11.0.0 か 11.x）を持つ表。ルートの表と要求の受け入れ条件のオーナーの表から成る。ルートは各子の Issue の本文へ写した（docs/specifications/ndf-rebuild-review-scope.md の決定 109）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>11.x の行</td>
+<td>—</td>
+<td>振り分け表でバージョンの列が 11.x の行。11.0.0 を出した後に解く（#1142 の作り直し）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>閉じた子</td>
+<td>—</td>
+<td>ルートの子のうち、設計を書く時点で GitHub の Issue の状態が CLOSED のもの。子の表のコピーの closed では判定しない（#3388）</td>
+<td>—</td>
+<td>—</td>
+<td><code>docs/ndf/detail/settings.md</code></td>
+</tr>
+<tr>
+<td>多観点レビュー</td>
+<td>—</td>
+<td>観点ごとに独立したレビュー役を並列に立て、設計の抜けを探すレビュー。ラウンドを重ねて磨く cross-review とは別の場（#3388）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>起票の前に人へ見せる場</td>
+<td>—</td>
+<td>多観点レビューの範囲の外の指摘を分類し、分類ごとの目指す姿と受け入れ条件の案を、設計承認ゲートの承認資料のセクション「多観点レビューの分類」に載せる場。人が回答した承認ゲートの後にだけ起票する（#3388）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+<tr>
+<td>11.x の対応表</td>
+<td>—</td>
+<td>振り分け表の 11.x の行ごとに、11.x でのルート（11.x の子の記号・開いている Issue・作らない理由のどれか 1 つ）を持つ #3388 の表。11.x の行のルートの SSOT（#3388）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>11.x の子</td>
+<td>—</td>
+<td>11.0.0 を出した後に着手する子の Issue。記号は Z&lt;数&gt; で、ラベル rebuild-1142 を付けない（#3388）</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild-review-scope.md</code></td>
+</tr>
+<tr>
+<td>外からの参照</td>
+<td>—</td>
+<td><code>plugins/ndf/</code> の外にあって、<code>plugins/ndf/</code> の中のパスを名指しするもの（workflow・<code>.ndf/*.json</code>・根の検査のスクリプト・指示書・ISSUE_TEMPLATE・<code>docs/</code>）。実行する参照・作り直す生成物・根の検査のテスト・文書の 4 種類に分ける。実行する参照は、書き換えの表と検査をプラグインの入れ替えより前に main へ入れ、書き換えそのものは入れ替えの PR で行う</td>
+<td>—</td>
+<td>—</td>
+<td><code>https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-rebuild.md</code></td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="ndf-project-settings.html">前: 用語集: NDF のプロジェクトの設定（ndf-project-settings）</a><a href="ndf-relay.html">次: 用語集: NDF のラッパー（ndf-relay）</a></div></main>
+</div>
+</body>
+</html>

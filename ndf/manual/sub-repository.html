@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サブリポジトリの自動の点検を選ぶ - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>サブリポジトリの自動の点検を選ぶ</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/manual/sub-repository.md">docs/ndf/manual/sub-repository.md</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#同じ計画に入っているかを確かめる">同じ計画に入っているかを確かめる</a></li><li class="h2"><a href="#点検を設定する">点検を設定する</a></li><li class="h3"><a href="#独立したリポジトリを外す">独立したリポジトリを外す</a></li><li class="h3"><a href="#pr-を作る">PR を作る</a></li><li class="h3"><a href="#pr-を取り込む">PR を取り込む</a></li><li class="h3"><a href="#パソコンのフォルダーを最新にする">パソコンのフォルダーを最新にする</a></li><li class="h3"><a href="#書ける種類と間隔">書ける種類と間隔</a></li><li class="h3"><a href="#文書の巡回を使えるようにする">文書の巡回を使えるようにする</a></li><li class="h3"><a href="#サブリポジトリの-issue-が自動で始まる条件">サブリポジトリの Issue が自動で始まる条件</a></li><li class="h2"><a href="#前の設定から移す">前の設定から移す</a></li><li class="h3"><a href="#前のバージョンのスイッチを消す">前のバージョンのスイッチを消す</a></li><li class="h2"><a href="#設定が効いているかを見る">設定が効いているかを見る</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="サブリポジトリの自動の点検を選ぶ">サブリポジトリの自動の点検を選ぶ</h1>
+<p>中心のプロジェクトを支える別のプロジェクト（サブリポジトリ）で、NDF が自動で行う点検の種類と間隔を決めるためのマニュアルです。点検には、たとえば「直したほうがよい所を探す」「説明が古くなっていないかを調べる」があります。NDF を設定した人が読みます。前のバージョンの設定（<code>queue.sub_repository</code>）から移す手順もあります。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td>仕事の依頼や、作ったものを置いておく Web サイトです</td>
+</tr>
+<tr>
+<td>リポジトリ</td>
+<td>1 つのプロジェクトのファイルと、その変更の記録をまとめた置き場です。GitHub にあり、<code>example/tool</code> のような名前が付いています</td>
+</tr>
+<tr>
+<td>Git</td>
+<td>ファイルの変更を記録し、GitHub とそれぞれのパソコンの間でやり取りするソフトです</td>
+</tr>
+<tr>
+<td>リポジトリのフォルダー</td>
+<td>GitHub のリポジトリを、自分のパソコンに写したフォルダーです</td>
+</tr>
+<tr>
+<td>メインリポジトリ</td>
+<td>中心のプロジェクトです。点検の設定は、ここに書きます</td>
+</tr>
+<tr>
+<td>サブリポジトリ</td>
+<td>中心のプロジェクトを支える、別のプロジェクトです。点検される側です</td>
+</tr>
+<tr>
+<td>独立したリポジトリ</td>
+<td>メインリポジトリと一緒に NDF に任せているけれど、メインリポジトリを支えるためのものではないプロジェクトです。見分け方は「独立したリポジトリを外す」にあります</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>してほしいことを 1 件ずつ書いて、GitHub に登録したページです。<code>#12</code> のような番号が付きます</td>
+</tr>
+<tr>
+<td>PR（Pull Request）</td>
+<td>「この変更を取り込んでよいか」を確かめるための、GitHub のページです</td>
+</tr>
+<tr>
+<td>取り込む（マージ）</td>
+<td>PR の変更を、リポジトリの本体に加えることです。取り込むと、ほかの人にも変更が届きます</td>
+</tr>
+<tr>
+<td>計画</td>
+<td>まとめて任されたリポジトリの仕事を、NDF が順に進める働きです。1 台のパソコンの <code>ndf supervisor</code> が動かします</td>
+</tr>
+<tr>
+<td>巡回</td>
+<td>NDF が自動で行う点検のことです。画面には、この言葉で出ます</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>ふだん Claude Code や Codex に仕事を頼んでいる画面です</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>文字を打ってパソコンに命令する画面です。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<table>
+<thead>
+<tr>
+<th>したいこと</th>
+<th>読む章</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新しく、点検の種類と間隔を決める</td>
+<td>「始める前に用意するもの」の後、「点検を設定する」</td>
+</tr>
+<tr>
+<td><code>queue.sub_repository</code> を使ってきたサブリポジトリを、新しい設定へ移す</td>
+<td>「始める前に用意するもの」の後、「前の設定から移す」</td>
+</tr>
+<tr>
+<td>効いているかを見る</td>
+<td>「設定が効いているかを見る」</td>
+</tr>
+</tbody>
+</table>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>計画が動いているパソコン。このマニュアルの手順は、すべてこのパソコンで行います</li>
+<li>メインリポジトリとサブリポジトリのフォルダーの場所。ここでは <code>/Users/yamada/main</code> と <code>/Users/yamada/tool</code> として説明します。それぞれの場所は、そのプロジェクトの AI との会話で「このプロジェクトのフォルダーの場所を、<code>/</code> から始まる形で教えて」と聞けば分かります</li>
+<li>サブリポジトリの、GitHub での名前。ここでは <code>example/tool</code> とします。GitHub でそのリポジトリのページを開くと、アドレスの <code>github.com/</code> の後ろに出ています</li>
+<li>メインリポジトリとサブリポジトリの両方が、同じ計画に入っている状態。確かめ方は、すぐ下にあります</li>
+</ul>
+<p>手順の中のフォルダーの場所と名前は、自分のものに置き換えて打ちます。</p>
+<h3 id="同じ計画に入っているかを確かめる">同じ計画に入っているかを確かめる</h3>
+<p>メインリポジトリが計画に入っていないと、点検の設定は使われません。</p>
+<ol>
+<li>
+<p>メインリポジトリの AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">`ndf supervisor` の今の計画に入っているリポジトリのフォルダーの場所を、全部教えて
+</code></pre>
+<ul>
+<li>フォルダーの場所の一覧が返ってきます。メインリポジトリとサブリポジトリの両方があれば、用意は済んでいます。「独立したリポジトリを外す」でも使うので、一覧を残しておきます。</li>
+</ul>
+</li>
+<li>
+<p>足りないリポジトリがあれば、同じ会話で次のように頼みます。場所は、足りないリポジトリのものに置き換えます。</p>
+<pre><code class="language-text">/Users/yamada/tool を、`ndf supervisor` の今の計画に入れて
+</code></pre>
+<ul>
+<li>計画へ足したという返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>数分待ってから、手順 1 と同じことをもう一度聞きます。</p>
+<ul>
+<li>両方の場所が返ってくれば、用意は済んでいます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="点検を設定する">点検を設定する</h2>
+<p>設定は、メインリポジトリの <code>.ndf/settings.json</code> というファイルに書きます。取り込むと全員に届くので、別のパソコンでも、同じ種類と間隔で点検します。</p>
+<p>順番が大切です。次の順に進めます。</p>
+<table>
+<thead>
+<tr>
+<th>順番</th>
+<th>すること</th>
+<th>次へ進むまでに、間が空いてよいか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>独立したリポジトリを外す（あるときだけ）</td>
+<td><strong>空けません。</strong> すぐに 2 を行います</td>
+</tr>
+<tr>
+<td>2</td>
+<td>メインリポジトリに設定を書く</td>
+<td><strong>空けません。</strong> すぐに 3 を行います</td>
+</tr>
+<tr>
+<td>3</td>
+<td>1 と 2 の変更の PR を、続けて作る</td>
+<td>空いてよいです。PR の内容の確認を、日をまたいで待ってもかまいません</td>
+</tr>
+<tr>
+<td>4</td>
+<td>1 と 2 の PR を、続けて取り込む</td>
+<td><strong>空けません。</strong> 片方だけを取り込んだままにしないで、すぐに 5 を行います</td>
+</tr>
+<tr>
+<td>5</td>
+<td>計画が動いているパソコンのフォルダーを、続けて最新にする</td>
+<td>これで終わりです</td>
+</tr>
+</tbody>
+</table>
+<p>独立したリポジトリが無ければ、1 は飛ばします。ほかの順番は同じで、間が空いても困ることはありません。</p>
+<p>間を空けないのは、片方の設定だけが効くと、メインリポジトリか独立したリポジトリがサブリポジトリとして扱われるためです。その間は、そのリポジトリの Issue の多くが自動では始まりません。</p>
+<p>手順は次のとおりです。</p>
+<ol>
+<li>
+<p><strong>メインリポジトリに書く前に、</strong> 下の「独立したリポジトリを外す」を行います。</p>
+<ul>
+<li>独立したリポジトリが無いと分かるか、すべて外し終わります。</li>
+</ul>
+</li>
+<li>
+<p><strong>設定を書く前に、</strong> 今の設定を見ます。次の手順 3 のコマンドは、前に書いた点検の設定をすべて消して、新しい中身に入れ替えるためです。コマンドを入力する画面で、次のコマンドを打ち、Enter キーを押します。ファイルの中身を見るだけで、何も変わりません。</p>
+<pre><code class="language-bash">cat /Users/yamada/main/.ndf/settings.json
+</code></pre>
+<ul>
+<li><code>&quot;queue&quot;</code> の中に <code>&quot;sub_patrols&quot;</code> という文字が見えなければ、前の設定はありません。控えるものは無いので、手順 3 へ進みます。</li>
+<li>「No such file or directory」（ファイルが無い）と出たら、フォルダーの場所の打ち間違いが無いかを見ます。場所が正しければ、前の設定はまだ無いので、手順 3 へ進みます。</li>
+<li><code>&quot;queue&quot;</code> の中に <code>&quot;sub_patrols&quot;</code> が見えたら、その後ろの <code>{</code> から、対になる <code>}</code> までが、今の点検の設定です。残したい設定があれば、その部分をコピーして、メモ帳などに貼っておきます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ち、Enter キーを押します。<code>'{</code> から <code>}'</code> までの中身は、行いたい点検に合わせて書き換えます。書き方は、下の「書ける種類と間隔」にあります。</p>
+<ul>
+<li>手順 2 で控えた、残したい設定も、この中に一緒に書きます。書かなかった設定は消えます。</li>
+<li>サブリポジトリが 2 つ以上あるときは、1 回のコマンドに全部を並べます。サブリポジトリごとに分けて打つと、最後に打ったものしか残りません。次の例のように、1 つ書くごとに <code>,</code> で区切ります。</li>
+</ul>
+<pre><code class="language-bash">ndf settings set queue.sub_patrols '{
+  &quot;example/tool&quot;: {
+    &quot;discover&quot;: {&quot;interval_seconds&quot;: 604800},
+    &quot;debt&quot;: {&quot;merged_pulls&quot;: 20, &quot;days&quot;: 14}
+  },
+  &quot;example/lib&quot;: &quot;same_as_main&quot;
+}' --scope repo --root /Users/yamada/main
+</code></pre>
+<p>この例は、次の設定です。</p>
+<ul>
+<li><code>example/tool</code>: 直したほうがよい所を探す点検（課題発見）を、7 日ごとに行います。複雑になりすぎた所を測り、整理し直す点検（負債の測定とリファクタリング）を、変更を 20 本取り込むごとか、14 日ごとに行います。この例では <code>audit_days</code>（全体を測る日数）を書いていないので、全体の測定も、はじめから決まっている間隔で動きます。何日ごとかは、下の「間隔を書かなかったとき」にあります</li>
+<li><code>example/lib</code>: メインリポジトリと同じ点検を行います</li>
+</ul>
+<p>打った後に見えるもの:</p>
+<ul>
+<li>「queue.sub_patrols を repo に書いた」と出れば、書けています。</li>
+<li>「値がスキーマに合わない」と出たら、書き方が間違っていて、何も変わっていません。文の中に間違っている場所が出ているので、直してもう一度打ちます。</li>
+</ul>
+</li>
+<li>
+<p>書いたファイルの中身を、画面に出します。</p>
+<pre><code class="language-bash">cat /Users/yamada/main/.ndf/settings.json
+</code></pre>
+<ul>
+<li>次のように、<code>queue</code> の中に <code>sub_patrols</code> が入っていれば、正しく書けています。手順 2 で控えた設定を残したときは、それも入っていることを確かめます。<code>queue</code> が無かったファイルにも、手順 3 のコマンドが自動で足しています。ほかの設定の行も一緒に見えることがありますが、そのままにします。</li>
+</ul>
+<pre><code class="language-json">{
+  &quot;version&quot;: 1,
+  &quot;queue&quot;: {
+    &quot;sub_patrols&quot;: {
+      &quot;example/tool&quot;: {
+        &quot;discover&quot;: {
+          &quot;interval_seconds&quot;: 604800
+        },
+        &quot;debt&quot;: {
+          &quot;merged_pulls&quot;: 20,
+          &quot;days&quot;: 14
+        }
+      },
+      &quot;example/lib&quot;: &quot;same_as_main&quot;
+    }
+  }
+}
+</code></pre>
+</li>
+<li>
+<p>下の「PR を作る」を、独立したリポジトリ（外したとき）、メインリポジトリの順に行います。</p>
+<ul>
+<li>リポジトリごとに、PR のページが 1 つできます。</li>
+</ul>
+</li>
+<li>
+<p>下の「PR を取り込む」を、独立したリポジトリ（外したとき）、メインリポジトリの順に、続けて行います。</p>
+<ul>
+<li>どの PR のページにも「Merged」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>下の「パソコンのフォルダーを最新にする」を、同じ順に、続けて行います。</p>
+<ul>
+<li>ふつうは数分のうちに、新しい設定で動き始めます。10 分ほどたってから、「設定が効いているかを見る」で確かめます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="独立したリポジトリを外す">独立したリポジトリを外す</h3>
+<p>メインリポジトリに点検の設定を書くと、同じ計画のほかのリポジトリは、<strong>名前を書いていなくても、すべてサブリポジトリとして扱われます。</strong> メインリポジトリを支えるものでないリポジトリは、先に外します。</p>
+<ol>
+<li>
+<p>「同じ計画に入っているかを確かめる」の手順 1 で返ってきた一覧から、メインリポジトリのほかのリポジトリを 1 つずつ選び、次の表で見分けます。</p>
+<table>
+<thead>
+<tr>
+<th>そのリポジトリの仕事</th>
+<th>どちらか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>メインリポジトリのために行う。例: メインリポジトリが使う部品や、道具を作っている</td>
+<td>サブリポジトリ。外しません</td>
+</tr>
+<tr>
+<td>メインリポジトリとは関係なく進める。例: 別のお客さま向けの、別のソフトウェアを作っている。メインリポジトリが無くなっても、その仕事は続く</td>
+<td>独立したリポジトリ。外します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>どれが独立したリポジトリかが決まります。迷ったら、そのプロジェクトのリーダーに聞きます。1 つも無ければ、「点検を設定する」の手順 2 へ進みます。「前の設定から移す」から来たときは、その手順 4 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>独立したリポジトリに、点検の設定がもうあるかを見ます。<code>/Users/yamada/other</code> は、独立したリポジトリの場所に置き換えます。</p>
+<pre><code class="language-bash">ndf settings get queue.sub_patrols --root /Users/yamada/other
+</code></pre>
+<ul>
+<li>1 行目が「queue.sub_patrols は default の値が効く」なら、まだありません。手順 3 へ進みます。</li>
+<li>「queue.sub_patrols は repo の値が効く」なら、もう外れています。手順 3 は行いません。</li>
+</ul>
+</li>
+<li>
+<p>外すコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings set queue.sub_patrols '{}' --scope repo --root /Users/yamada/other
+</code></pre>
+<ul>
+<li>「queue.sub_patrols を repo に書いた」と出れば、外れています。独立したリポジトリの <code>.ndf/settings.json</code> が変わります。この変更も、後で PR にして取り込みます。</li>
+</ul>
+</li>
+<li>
+<p>独立したリポジトリがほかにもあれば、手順 2 と 3 を繰り返します。</p>
+<ul>
+<li>すべて外したら、<strong>間を空けずに</strong>、元の手順の続きへ進みます。</li>
+</ul>
+</li>
+</ol>
+<p>外したリポジトリの名前は、メインリポジトリの設定に書きません。書くと、外したことになりません。</p>
+<h3 id="pr-を作る">PR を作る</h3>
+<ol>
+<li>
+<p>変更したリポジトリの AI との会話で、次のように頼みます。ファイルの名前は、変えたファイルに置き換えます。</p>
+<pre><code class="language-text">このリポジトリの `.ndf/settings.json` に、まだ取り込んでいない変更があります。
+この変更だけを入れた PR を作って。まだ取り込まないで
+</code></pre>
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」を押します。</p>
+<ul>
+<li>緑色の行に、書いた設定が見えます。ほかのファイルの変更が混ざっていたら、AI に「この変更だけにして」と頼みます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="pr-を取り込む">PR を取り込む</h3>
+<ol>
+<li>確認する人が決まっているプロジェクトでは、その人に PR のページの場所を送り、見てもらいます。
+<ul>
+<li>取り込んでよいという返事が来ます。確認する人を決めていなければ、手順 2 へ進みます。</li>
+</ul>
+</li>
+<li>AI との会話で、「この PR を取り込んで」と頼みます。
+<ul>
+<li>取り込みが終わったと返事が来ます。PR のページを開き直すと、題の下に「Merged」と出ます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="パソコンのフォルダーを最新にする">パソコンのフォルダーを最新にする</h3>
+<p>計画が動いているパソコンで行います。</p>
+<ol>
+<li>取り込んだリポジトリの AI との会話で、「手元のプロジェクトを最新にして」と頼みます。
+<ul>
+<li>最新になったと返事が来ます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="書ける種類と間隔">書ける種類と間隔</h3>
+<p><strong>書いた種類だけが動きます。</strong> 1 種類だけ動かしたいときは、その 1 つだけを書きます。間隔を書かずに <code>{}</code> とすると、はじめから決まっている間隔で動きます。例: <code>&quot;example/tool&quot;: {&quot;health&quot;: {}}</code> なら、健全さの見張りだけが、1 日ごとに動きます。ほかの点検の間隔は、すぐ下の「間隔を書かなかったとき」にあります。</p>
+<table>
+<thead>
+<tr>
+<th>種類</th>
+<th>何をするか</th>
+<th>間隔の書き方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>discover</code></td>
+<td>課題発見。直したほうがよい所を探します</td>
+<td><code>interval_seconds</code>（秒。1 日は 86400、7 日は 604800）</td>
+</tr>
+<tr>
+<td><code>debt</code></td>
+<td>負債の測定とリファクタリング。複雑になりすぎた所を測り、動きを変えずに整理し直します。「負債」は、お金の借りではなく、プログラムの直しにくくなった所のことです</td>
+<td><code>merged_pulls</code>（取り込んだ PR の本数）・<code>days</code>（日数）・<code>audit_days</code>（全体を測る日数）。書かなかったものは、止まらずに、はじめから決まっている間隔で動きます。使わないものには <code>0</code> と書きます。くわしくは、下の「<code>debt</code> の 3 つの間隔」にあります</td>
+</tr>
+<tr>
+<td><code>health</code></td>
+<td>健全さの見張り。開発にかかる時間や費用が悪くなっていないかを測ります</td>
+<td><code>interval_seconds</code>（秒）</td>
+</tr>
+<tr>
+<td><code>stocktake</code></td>
+<td>棚卸し。たまった Issue を見直します</td>
+<td><code>interval_seconds</code>（秒）</td>
+</tr>
+<tr>
+<td><code>docs</code></td>
+<td>文書の巡回。使い方の説明などが古くなっていないかを調べます。先に、下の「文書の巡回を使えるようにする」が要ります</td>
+<td><code>changed_lines</code>（プログラムの変更の行数）</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>書き方</th>
+<th>動く点検</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;example/tool&quot;: {&quot;debt&quot;: {}}</code></td>
+<td>書いた種類だけ</td>
+</tr>
+<tr>
+<td><code>&quot;example/tool&quot;: &quot;same_as_main&quot;</code></td>
+<td>メインリポジトリと同じ種類を、同じ間隔で行います</td>
+</tr>
+<tr>
+<td><code>&quot;example/tool&quot;: {}</code></td>
+<td>何も動きません</td>
+</tr>
+<tr>
+<td>名前を書かない</td>
+<td>棚卸しと文書の巡回だけ</td>
+</tr>
+</tbody>
+</table>
+<h4 id="間隔を書かなかったとき">間隔を書かなかったとき</h4>
+<p>次の間隔で動きます。この間隔でよければ、<code>{}</code> のままでかまいません。</p>
+<table>
+<thead>
+<tr>
+<th>種類</th>
+<th>はじめから決まっている間隔</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>discover</code></td>
+<td>7 日ごと</td>
+</tr>
+<tr>
+<td><code>debt</code></td>
+<td>プロジェクトの段階で変わります。すぐ下の表にあります</td>
+</tr>
+<tr>
+<td><code>health</code></td>
+<td>1 日ごと</td>
+</tr>
+<tr>
+<td><code>stocktake</code></td>
+<td>新しいバージョンを出すたび。バージョンを付けて出す決まりの無いリポジトリでは、7 日ごと</td>
+</tr>
+<tr>
+<td><code>docs</code></td>
+<td>プログラムの変更が 3000 行たまるか、プログラムを変えて新しいバージョンを出したとき。ただし、前の点検から 3 日は空けます</td>
+</tr>
+</tbody>
+</table>
+<p><code>debt</code> の間隔は、サブリポジトリの段階（作り始めか、もう使われているかの区分）で決まります。</p>
+<table>
+<thead>
+<tr>
+<th>段階（画面に出る値）</th>
+<th><code>merged_pulls</code></th>
+<th><code>days</code></th>
+<th><code>audit_days</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>初期開発（<code>initial</code>）</td>
+<td>10 本</td>
+<td>2 日</td>
+<td>1 日</td>
+</tr>
+<tr>
+<td>立ち上げ（<code>early</code>）</td>
+<td>20 本</td>
+<td>3 日</td>
+<td>3 日</td>
+</tr>
+<tr>
+<td>運用中（<code>production</code>）か、段階を決めていない（<code>-</code>）</td>
+<td>20 本</td>
+<td>7 日</td>
+<td>7 日</td>
+</tr>
+</tbody>
+</table>
+<p>サブリポジトリの段階は、次のコマンドで見られます。</p>
+<pre><code class="language-bash">ndf settings get project.phase --root /Users/yamada/tool
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列に、段階の値が出ます。</li>
+</ul>
+<p>サブリポジトリの側で前に別の間隔を決めていたときは、上の表ではなく、その間隔で動きます。実際の間隔は、設定が動き始めた後に、「設定が効いているかを見る」の方法で見られます。違う間隔にしたければ、数字を書いて設定し直します。</p>
+<h4 id="debt-の-3-つの間隔"><code>debt</code> の 3 つの間隔</h4>
+<p><code>debt</code> は、次の 2 つの測り方をします。</p>
+<ul>
+<li>前に測ってから増えた分を測る: <code>merged_pulls</code> の本数か、<code>days</code> の日数の、どちらかに先に達したときに動きます</li>
+<li>プログラムの全体を測る: <code>audit_days</code> の日数ごとに動きます。上の 2 つとは別に数えます</li>
+</ul>
+<p>書かなかったものも動きます。止めたいものには <code>0</code> と書きます。段階が「運用中」のときの例です。</p>
+<table>
+<thead>
+<tr>
+<th>書き方</th>
+<th>動く間隔</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;debt&quot;: {}</code></td>
+<td>20 本ごとか 7 日ごと。全体は 7 日ごと</td>
+</tr>
+<tr>
+<td><code>&quot;debt&quot;: {&quot;merged_pulls&quot;: 20, &quot;days&quot;: 14}</code></td>
+<td>20 本ごとか 14 日ごと。書いていない全体の測定も、7 日ごとに動きます</td>
+</tr>
+<tr>
+<td><code>&quot;debt&quot;: {&quot;merged_pulls&quot;: 20}</code></td>
+<td>20 本ごとか 7 日ごと。書いていない <code>days</code> も動きます。全体は 7 日ごと</td>
+</tr>
+<tr>
+<td><code>&quot;debt&quot;: {&quot;merged_pulls&quot;: 20, &quot;days&quot;: 0, &quot;audit_days&quot;: 0}</code></td>
+<td>20 本ごとだけ</td>
+</tr>
+</tbody>
+</table>
+<h3 id="文書の巡回を使えるようにする">文書の巡回を使えるようにする</h3>
+<p>文書の巡回は、調べる文書の一覧（目次のファイル）と、その場所を書いた設定が、サブリポジトリにあるときだけ動きます。使わないなら、この章は飛ばします。</p>
+<ol>
+<li>
+<p>サブリポジトリの AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">このリポジトリで、NDF の文書の巡回を使えるようにして。
+利用者向けの文書の目次のファイルを docs/catalog.json に作り、
+`.ndf/project.json` の `workflow.doc_patrol` の `catalog` に、その場所を書いて、PR を作って。まだ取り込まないで
+</code></pre>
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」を押します。</p>
+<ul>
+<li><code>.ndf/project.json</code> の緑色の行に、次の <code>doc_patrol</code> の部分が見えます。<code>workflow</code> の行は、前からあれば緑色になりません。</li>
+</ul>
+<pre><code class="language-json">&quot;workflow&quot;: {
+  &quot;doc_patrol&quot;: {
+    &quot;catalog&quot;: &quot;docs/catalog.json&quot;
+  }
+}
+</code></pre>
+<ul>
+<li><code>docs/catalog.json</code> の緑色の行に、調べてほしい文書が、次の形で 1 つずつ並びます。<code>title</code> は文書の題、<code>summary</code> は 1 行の説明、<code>path</code> は文書の場所です。足りない文書があれば、AI に足すよう頼みます。</li>
+</ul>
+<pre><code class="language-json">{
+  &quot;version&quot;: 1,
+  &quot;documents&quot;: [
+    {
+      &quot;title&quot;: &quot;申し込みの手引き&quot;,
+      &quot;summary&quot;: &quot;申し込みのしかたを説明します&quot;,
+      &quot;path&quot;: &quot;docs/manual/apply.md&quot;
+    }
+  ]
+}
+</code></pre>
+</li>
+<li>
+<p>上の「PR を取り込む」を行います。</p>
+<ul>
+<li>PR のページに「Merged」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>上の「パソコンのフォルダーを最新にする」を行います。</p>
+<ul>
+<li>これで、文書の巡回が動けるようになります。</li>
+</ul>
+</li>
+</ol>
+<h3 id="サブリポジトリの-issue-が自動で始まる条件">サブリポジトリの Issue が自動で始まる条件</h3>
+<p>サブリポジトリになると、メインリポジトリの役に立つ Issue だけが自動で始まるようになります。次の 2 つを決めます。</p>
+<p><strong>1. Issue に、必要な理由を書く</strong></p>
+<p>Issue の本文に、次のどちらかの行を 1 行書きます。この行が無い Issue は、自動では始まりません。AI に番号を挙げて「#15 を進めて」と頼んだ Issue は、行が無くても始まります。</p>
+<table>
+<thead>
+<tr>
+<th>書く行</th>
+<th>いつ書くか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>必要な理由: 要望</code></td>
+<td>人が「してほしい」と頼んだ Issue のとき</td>
+</tr>
+<tr>
+<td><code>必要な理由: example/main#12</code></td>
+<td>メインリポジトリの Issue のために必要なとき。<code>example/main</code> は、メインリポジトリの GitHub での名前です。<code>#12</code> は、そのリポジトリの Issue の番号です。この例は「<code>example/main</code> の 12 番の Issue のため」という意味です。<code>#12</code> だけでは、どのリポジトリの Issue か決まらないので、名前も必ず書きます</td>
+</tr>
+</tbody>
+</table>
+<p><strong>2. 任せる Issue の範囲を決める（決めなくてもかまいません）</strong></p>
+<p><code>queue.scope</code> は、NDF に任せる Issue を、決まった目印の付いたものだけに絞る設定です。棚卸しも、自動で始める Issue も、この範囲の中だけになります。決めていなければ、棚卸しは、開いている Issue をすべて見直します。</p>
+<p>目印には、GitHub の Issue のページの右側にある「Labels」（ラベル）か「Milestone」（マイルストーン）を使います。この設定は、サブリポジトリのフォルダーごとに決めます。ほかのパソコンには届かないので、計画が動いているパソコンで行います。</p>
+<ol>
+<li>
+<p>今の範囲を見ます。</p>
+<pre><code class="language-bash">ndf settings get queue.scope --root /Users/yamada/tool
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列に、今の範囲が出ます。<code>-</code> なら、決めていません。</li>
+</ul>
+</li>
+<li>
+<p>絞りたいときは、次のコマンドを打ちます。<code>任せる</code> は、使うラベルの名前に置き換えます。マイルストーンで絞るなら、<code>label:任せる</code> を <code>milestone:マイルストーンの題</code> に変えます。</p>
+<pre><code class="language-bash">ndf settings set queue.scope &quot;label:任せる&quot; --scope local --root /Users/yamada/tool
+</code></pre>
+<ul>
+<li>「queue.scope を local に書いた」と出ます。この後は、「任せる」のラベルが付いた Issue だけが、棚卸しと自動で始める対象になります。この設定は、PR にしません。</li>
+</ul>
+</li>
+</ol>
+<h2 id="前の設定から移す">前の設定から移す</h2>
+<p>前のバージョンでは、サブリポジトリのフォルダーごとに <code>queue.sub_repository</code> を <code>true</code> にしていました。この設定は、パソコンやフォルダーを替えると引き継がれないので、今のバージョンでは使われません。残っていてもほかの設定は使えますが、移すまでは、サブリポジトリとして扱われません。次の手順で、メインリポジトリの設定へ移します。</p>
+<p><strong>サブリポジトリが 2 つ以上あるとき</strong>は、次のように進めます。1 つずつ最後まで進めるのではなく、手順 4 で全部を移してから、手順 5 へ進みます。</p>
+<table>
+<thead>
+<tr>
+<th>手順</th>
+<th>何回行うか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>サブリポジトリごとに繰り返します。どれに移すものがあるかを、控えておきます</td>
+</tr>
+<tr>
+<td>2 と 3</td>
+<td>1 回だけ行います。この中で、すべてのリポジトリを見ます</td>
+</tr>
+<tr>
+<td>4</td>
+<td>移すもののあるサブリポジトリごとに、続けて繰り返します</td>
+</tr>
+<tr>
+<td>5 から 7</td>
+<td>1 回だけ行います。移した設定は、どれもメインリポジトリの同じファイルに入るので、<strong>メインリポジトリの PR は 1 つにまとめます</strong></td>
+</tr>
+<tr>
+<td>8 から 10</td>
+<td>サブリポジトリごとに繰り返します。変わるのはそれぞれのサブリポジトリのファイルなので、PR もサブリポジトリごとに 1 つ作ります</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>
+<p>サブリポジトリの AI との会話で次のように聞き、移すものがあるかを確かめます。<code>/Users/yamada/tool</code> は、「始める前に用意するもの」で調べた、<strong>サブリポジトリの</strong>フォルダーの場所に置き換えます。メインリポジトリのフォルダーではありません。</p>
+<pre><code class="language-text">/Users/yamada/tool の中の `.ndf/settings.local.json` に、
+`queue` の中の `sub_repository` はある？ あれば値も教えて。何も変えないで
+</code></pre>
+<ul>
+<li>値が <code>true</code> なら、手順 2 へ進みます。<code>false</code> か、無ければ、そのサブリポジトリに移すものはありません。どのサブリポジトリにも移すものが無ければ、手順 8 へ進みます。</li>
+<li>同じサブリポジトリを、このパソコンの 2 つ以上のフォルダーに写しているときは、フォルダーごとに聞きます。</li>
+</ul>
+</li>
+<li>
+<p>下の「前のバージョンのスイッチを消す」を行います。</p>
+<ul>
+<li>どのファイルにも、消すものが残っていない状態になります。残っていると、手順 3 と 4 のコマンドが止まります。</li>
+</ul>
+</li>
+<li>
+<p>上の「独立したリポジトリを外す」を行います。<strong>手順 4 より先に行います。</strong></p>
+<ul>
+<li>独立したリポジトリが無いと分かるか、すべて外し終わります。外したら、間を空けずに手順 4 を行います。</li>
+</ul>
+</li>
+<li>
+<p>移すコマンドを打ちます。<code>/Users/yamada/main</code> はメインリポジトリ、<code>/Users/yamada/tool</code> はサブリポジトリのフォルダーの場所に置き換えます。</p>
+<pre><code class="language-bash">ndf settings move-sub-repository --main /Users/yamada/main --root /Users/yamada/tool
+</code></pre>
+<ul>
+<li>
+<p>「メインの queue.sub_patrols に example/tool を書いた。個人設定の queue.sub_repository を消した」と出ます。</p>
+</li>
+<li>
+<p>メインリポジトリの <code>.ndf/settings.json</code> に、次の設定が入ります。前と同じく、棚卸しと文書の巡回だけが動きます。課題発見・負債の測定とリファクタリング・健全さの見張りは、移しただけでは始まりません。</p>
+<pre><code class="language-json">&quot;sub_patrols&quot;: {
+  &quot;example/tool&quot;: {
+    &quot;stocktake&quot;: {},
+    &quot;docs&quot;: {}
+  }
+}
+</code></pre>
+</li>
+<li>
+<p>メインリポジトリに <code>example/tool</code> の設定がもうあれば、「書かず、もうある値を残した」と出て、その内容は変わりません。</p>
+</li>
+<li>
+<p>途中で止まったときは、出た理由を直して、同じコマンドをもう一度打ちます。続きから進みます。</p>
+</li>
+<li>
+<p>移すもののあるサブリポジトリがほかにもあれば、<code>--root</code> の後ろだけを次のサブリポジトリの場所に変えて、同じコマンドを打ちます。前に移した設定は消えません。全部を移してから、手順 5 へ進みます。</p>
+</li>
+<li>
+<p>同じサブリポジトリを写したフォルダーがほかにもあれば、そのフォルダーの場所でも、同じように打ちます。このときは「書かず、もうある値を残した」と出ますが、正しい動きです。</p>
+</li>
+</ul>
+</li>
+<li>
+<p>上の「PR を作る」を、独立したリポジトリ（外したとき）、メインリポジトリの順に、続けて行います。</p>
+<ul>
+<li>リポジトリごとに、PR のページが 1 つできます。この後は、取り込むまで間が空いてもかまいません。</li>
+</ul>
+</li>
+<li>
+<p>上の「PR を取り込む」を、同じ順に、続けて行います。片方だけを取り込んだままにしません。</p>
+<ul>
+<li>どの PR のページにも「Merged」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>上の「パソコンのフォルダーを最新にする」を、同じ順に、続けて行います。</p>
+<ul>
+<li>ふつうは数分のうちに、新しい設定で動き始めます。</li>
+</ul>
+</li>
+<li>
+<p>対応が済んだことを、サブリポジトリに記録します。サブリポジトリが 2 つ以上あれば、ここから手順 10 までを、サブリポジトリごとに繰り返します。</p>
+<pre><code class="language-bash">ndf settings upgrades --root /Users/yamada/tool --done sub-patrols
+</code></pre>
+<ul>
+<li>出た表の <code>sub-patrols</code> の行の <code>state</code> の列が <code>done</code> になります。NDF の新しいバージョンへの対応の案内で、残っている対応に数えられなくなります。ほかの対応が残っていると、最初に「残る項目は」と出ますが、この手順は済んでいます。</li>
+</ul>
+</li>
+<li>
+<p>サブリポジトリで、上の「PR を作る」を行います。頼む文の <code>.ndf/settings.json</code> は、<code>.ndf/upgrades.json</code> に置き換えます。</p>
+<ul>
+<li>PR のページが 1 つできます。</li>
+</ul>
+</li>
+<li>
+<p>その PR で、上の「PR を取り込む」を行います。</p>
+<ul>
+<li>PR のページに「Merged」と出ます。ほかの人のパソコンでも、対応が済んだ扱いになります。</li>
+</ul>
+</li>
+</ol>
+<h3 id="前のバージョンのスイッチを消す">前のバージョンのスイッチを消す</h3>
+<p><code>features.sub_patrols</code> は、前のバージョンで、この点検の設定を使うかどうかを決めていたスイッチです。今のバージョンでは要らなくなり、残っているとコマンドが止まります。<code>queue</code> の中の <code>sub_patrols</code> は点検の設定そのものなので、消しません。</p>
+<p>見るファイルは、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>リポジトリ</th>
+<th>見るファイル</th>
+<th>消した後にすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>メインリポジトリ</td>
+<td><code>.ndf/settings.json</code></td>
+<td>PR にして取り込みます</td>
+</tr>
+<tr>
+<td>メインリポジトリ</td>
+<td><code>.ndf/settings.local.json</code></td>
+<td>何もしません。自分のパソコンだけの設定です</td>
+</tr>
+<tr>
+<td>サブリポジトリ（すべて）</td>
+<td><code>.ndf/settings.json</code></td>
+<td>PR にして取り込みます</td>
+</tr>
+<tr>
+<td>サブリポジトリ（すべて）</td>
+<td><code>.ndf/settings.local.json</code></td>
+<td>何もしません</td>
+</tr>
+<tr>
+<td>独立したリポジトリ（すべて）</td>
+<td><code>.ndf/settings.json</code></td>
+<td>PR にして取り込みます</td>
+</tr>
+<tr>
+<td>独立したリポジトリ（すべて）</td>
+<td><code>.ndf/settings.local.json</code></td>
+<td>何もしません</td>
+</tr>
+</tbody>
+</table>
+<p>次の手順を、リポジトリごとに繰り返します。</p>
+<ol>
+<li>
+<p>そのリポジトリの AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">このリポジトリの `.ndf/settings.json` と `.ndf/settings.local.json` に、
+`features` の中の `sub_patrols` はある？ ファイルごとに教えて
+</code></pre>
+<ul>
+<li>ファイルごとに、あるか無いかが返ってきます。ファイルそのものが無いこともあります。どちらにも無ければ、次のリポジトリへ進みます。</li>
+</ul>
+</li>
+<li>
+<p>あれば、次のように頼みます。</p>
+<pre><code class="language-text">`features` の中の `sub_patrols` だけを消して。`queue` の中の `sub_patrols` とほかの設定は残して。
+`.ndf/settings.json` を変えたら、その変更だけの PR を作って。まだ取り込まないで
+</code></pre>
+<ul>
+<li>消したと返事が来ます。<code>.ndf/settings.json</code> を変えたときは、PR のページの場所も返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>PR ができたときは、上の「PR を取り込む」を行います。</p>
+<ul>
+<li>PR のページに「Merged」と出ます。PR が無ければ、この手順と次の手順は要りません。</li>
+</ul>
+</li>
+<li>
+<p>上の「パソコンのフォルダーを最新にする」を行います。</p>
+<ul>
+<li>最新になったと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>手順 1 と同じことを、もう一度聞きます。</p>
+<ul>
+<li>「どちらにも無い」と返ってくれば、このリポジトリは終わりです。</li>
+</ul>
+</li>
+</ol>
+<h2 id="設定が効いているかを見る">設定が効いているかを見る</h2>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf supervisor --status
+</code></pre>
+<ul>
+<li>短い文と、その下に表が出ます。</li>
+</ul>
+</li>
+<li>
+<p><strong>表の上の文</strong>の中で、「の巡回:」という文字を探します。</p>
+<ul>
+<li>次のように、サブリポジトリごとに、動く点検・間隔・次の時期が出ていれば、効いています。</li>
+</ul>
+<pre><code class="language-text">/Users/yamada/tool の巡回: 課題発見 7 日ごと（次は 2026-12-30T09:00+09:00）、負債の測定とリファクタリング マージ 20 本ごと（あと 8 本）・14 日ごと（次は 2027-01-05T09:00+09:00）・全体は 7 日ごと（次は 2026-12-29T09:00+09:00）
+</code></pre>
+<ul>
+<li>「全体は」の後ろは、<code>audit_days</code> の間隔です。書かなかったときも、はじめから決まっている間隔で出ます。</li>
+</ul>
+</li>
+</ol>
+<p>くわしい読み方は、<a href="progress.html">進み具合を見る</a> の「自動の点検が次にいつ始まるかを見る」にあります。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>出たこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「queue.sub_patrols の値がスキーマに合わない」や「queue.sub_patrols が誤り」と出る</td>
+<td>文の中に、間違っている場所が出ています。種類の名前と間隔の値を、「書ける種類と間隔」の表と見比べて直します</td>
+</tr>
+<tr>
+<td>「スキーマに合わない: features:」と出て、コマンドが止まる</td>
+<td>「前のバージョンのスイッチを消す」を行ってから、同じコマンドをもう一度打ちます</td>
+</tr>
+<tr>
+<td><code>ndf supervisor --status</code> を打っても、表の上の文に「の巡回:」が出ない</td>
+<td>設定を取り込んで 10 分ほどたっても出なければ、「同じ計画に入っているかを確かめる」を行います。両方入っていれば、メインリポジトリで「パソコンのフォルダーを最新にする」を行い、数分後にもう一度見ます</td>
+</tr>
+<tr>
+<td><code>ndf supervisor --status</code> の文に「文書の目次の設定（workflow.doc_patrol）が無いので巡回しない」と出る</td>
+<td>「文書の巡回を使えるようにする」を行います</td>
+</tr>
+<tr>
+<td>サブリポジトリの Issue が、自動で始まらない</td>
+<td>「サブリポジトリの Issue が自動で始まる条件」を読み、Issue の本文に必要な理由の行があるかを確かめます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="stopped-work.html">前: 止まった仕事を続ける・自分で止める</a><a href="../methodology.html">次: 開発方法論</a></div></main>
+</div>
+</body>
+</html>

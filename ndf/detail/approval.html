@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動開発の承認 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/detail</span>自動開発の承認</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/3731a1df18be12e812d8ecee9aee7e945792b06a/docs/ndf/fragments/detail/approval/">docs/ndf/fragments/detail/approval/</a> ・バージョン: 3731a1df18be</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#承認で止まる">承認で止まる</a></li><li class="h2"><a href="#承認の材料の項目">承認の材料の項目</a></li><li class="h2"><a href="#本番へのマージの承認">本番へのマージの承認</a></li><li class="h2"><a href="#issue-ごとの承認の前にマージしない指定">Issue ごとの承認の前にマージしない指定</a></li><li class="h2"><a href="#github-の上の承認とマージに従う">GitHub の上の承認とマージに従う</a></li><li class="h2"><a href="#承認の証拠">承認の証拠</a></li></ul></nav>
+<main>
+<h1 id="自動開発の承認">自動開発の承認</h1>
+<p><code>ndf run</code> が本番へのマージの前に 1 回だけ人の承認を待つ仕組みと、承認する人に見せる材料を書く。工程の全体は <a href="run.html">自動開発</a> にある。コード（<code>domains/run/</code> の <code>gate.py</code>・<code>material.py</code> など）は <code>run.md</code> の <code>covers:</code> がまとめて受け持つので、承認の振る舞いを変えたらこの文書も直す。</p>
+<h2 id="承認で止まる">承認で止まる</h2>
+<p>工程 <code>approve_merge</code> に着くと、<code>ndf run</code> はそこで止まる（必須のチェックが落ちていれば、<a href="run.html#%E6%89%BF%E8%AA%8D%E3%81%A8-ci-%E3%81%AE%E5%A4%B1%E6%95%97">先に直す</a>）。止まった Issue は記録の状態を <code>waiting</code> にし、結果の <code>items</code> の <code>approval</code> に、何を承認するか（<code>what</code>）と読む材料（実物の差分・設計・仕様の変化の説明など。<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E6%9D%90%E6%96%99%E3%81%AE%E9%A0%85%E7%9B%AE">承認の材料の項目</a>）を返す。回答が無いまま実行し直しても、同じ所で止まり続ける。</p>
+<p><code>ndf run &lt;番号&gt; --approve</code> は承認を、<code>--reject &lt;理由&gt;</code> は却下を記録の <code>approvals</code>（工程・承認か・理由・時刻）に足してから進める。承認なら次の工程へ、却下なら工程の <code>reject</code> の工程（<code>standard</code>・<code>strict</code> の build）へ理由を持って戻り、実装・設計・レビュー・検証ブランチでの確かめをやり直して、もう一度止まる。<code>reject</code> の無い <code>hotfix</code>・<code>light</code> は、却下されると止まる。ただし <a href="#issue-%E3%81%94%E3%81%A8%E3%81%AE%E6%89%BF%E8%AA%8D%E3%81%AE%E5%89%8D%E3%81%AB%E3%83%9E%E3%83%BC%E3%82%B8%E3%81%97%E3%81%AA%E3%81%84%E6%8C%87%E5%AE%9A">承認の前にマージしない指定</a> で求めた承認の却下は、どのモードでも実装の工程へ戻る。渡した Issue のどれかが承認を待っておらず、却下で実装の工程からやり直せる止まった Issue（下の段落）でもなければ、どれにも回答を書かず、何も進めずに引数の誤りで終わる。一部だけに回答が付くと、人がどれを承認したか分からなくなるためである。</p>
+<p>承認を待っていない止まった Issue（<code>stopped</code>・<code>stopped_by_user</code> で、実装の工程かその後の工程にいるもの）へ <code>--reject &lt;理由&gt;</code> を渡すと、止まった工程でなく実装の工程から、理由を持ってやり直す。たとえば <code>check</code> で止めて Issue の本文を書き直した後に <code>ndf run 753 --reject &quot;オーナーの決定で前提が変わった&quot;</code> を打つと、古い前提の下書きが検査を通って PR になることを防げる。作業場所の変更は残し、実装の AI が読んで直すか捨てるかを決める。消すかどうかは中身を読まないと決められないためである。</p>
+<p>続きから始める Issue の本文が、前の実装の工程で読んだ後に人の手で変わっていれば、<code>--reject</code> が無くても実装の工程へ戻る。比べるのは本文の人が書いた所だけで、<code>ndf supervisor</code> と <code>ndf run</code> が足す章（<code>## ndf supervisor</code> で始まる見出しの追記・<code>## ndf run</code> で始まる見出し・<code>## 再発（</code>・<code>## 着手の条件</code>・<code>## 進行</code>・<code>## 確かめの結果</code>）は数えない。止まりの補足を <code>ndf supervisor</code> が書き足すたびに作り直すと、直す工程が進まなくなるためである。承認やマージを待つ Issue と、最後の回答がマージの承認の Issue は戻さない。承認した中身を AI が書き換えないためである。承認の後にやり直させるなら、人が <code>--reject</code> で求める。人の承認と GitHub の上の手続きは、<code>--reject</code>（回答で進む承認）か GitHub の上で行う。</p>
+<p>承認を待つ Issue があるときも、結果全体は止まった Issue があるときと同じ <code>stopped</code>（<code>incomplete</code>）で終わる。止まり方の違いは <code>items</code> の <code>result</code>（<code>waiting</code>）で見分ける。</p>
+<p>止まった結果の文で承認の打ち方を示すときは、「利用者が回答した後にだけ <code>--approve</code> を添える」と書く。会話の AI が結果の文を読んで、うっかり承認を書かないためである。この文は、わざとのなりすましは防がない。ミッションのセッションでは、<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%A8%BC%E6%8B%A0">承認の証拠</a> が無い承認のコマンドを受けない。</p>
+<p>実物の承認をここだけに置くのは、どの目的の手続きも、期限は変更が本番へ入る前だからである（<a href="../methodology.html#%E6%89%8B%E7%B6%9A%E3%81%8D%E3%81%AE%E9%A0%86%E5%BA%8F-%E6%9C%9F%E9%99%90%E3%81%AF%E5%8A%B9%E3%81%8F%E5%89%8D">開発方法論</a>）。設計の承認を先に置くと、実物の無い文書を人に読ませる回が 1 回増える。AI の作り直しは安いので、方向の誤りは先に書いたテストと実物で見つけ、却下のときは実装から作り直す。先に見せる必要があると判定した Issue だけは、設計の承認を先に取る（<a href="run.html#%E4%BD%9C%E3%82%8B%E5%89%8D%E3%81%AE%E6%89%BF%E8%AA%8D%E3%81%AE%E5%88%86%E3%81%8B%E3%82%8C%E6%96%B9">作る前の承認の分かれ方</a>）。設計の要約は承認の材料に使い、PR の題と本文は実装（build）の回答から作る。</p>
+<h2 id="承認の材料の項目">承認の材料の項目</h2>
+<p>コードを読まない人が、材料だけで承認するかを決められるようにするための項目である。</p>
+<p><strong>例:</strong> フロントで本番へのマージを承認する人が、差分を開かずに「一覧に絞り込みが足される。データは変わらない（移行が無いと確かめた）。受け入れ条件は 3 件とも通り、CI は通った。1 万件の速さは確かめていない。戻すには前のバージョンを入れ直し、約 10 分」と読む。</p>
+<p><code>approval</code> は次の項目を持つ（<code>contracts/schemas/approval-material.schema.json</code>）。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>中身</th>
+<th>出どころ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design</code></td>
+<td>設計の要約（決めたこと・捨てた案・前提・危険）と、書き直した文書（<code>files</code>）</td>
+<td>AI の回答（write_design）・git</td>
+</tr>
+<tr>
+<td><code>designs</code></td>
+<td>Issue の PR ごとの、設計書の変わった章と画面モック。設計を承認済みの Issue では、承認した設計から変わった所だけ。<code>features.design_first</code> が On のときだけある（<a href="run.html#%E5%85%88%E3%81%AB%E4%BD%9C%E3%82%8B%E3%81%8B%E3%81%AE%E5%88%A4%E5%AE%9A">先に作るかの判定</a>）</td>
+<td>AI の回答（文書の工程）・git</td>
+</tr>
+<tr>
+<td><code>behavior_change</code></td>
+<td>仕様の変化の説明。利用者から見た変更前と変更後を具体例で書く</td>
+<td>AI の回答</td>
+</tr>
+<tr>
+<td><code>impact</code></td>
+<td>変わる所と、API・データ・設定が変わる・変わらないと確かめた・確かめていない</td>
+<td>AI の回答</td>
+</tr>
+<tr>
+<td><code>verification</code></td>
+<td>受け入れ条件ごとの可否とテスト（<code>criteria</code>）、CI の結果（<code>ci</code>）、レビューの回数と指摘・直す工程へ渡したか（<code>review</code>）、テストを実装より前に入れたコミット（<code>test_commit</code>）</td>
+<td>AI の回答・GitHub・記録</td>
+</tr>
+<tr>
+<td><code>unverified</code></td>
+<td>確かめていないことと、問題が起きたときの影響</td>
+<td>AI の回答と、NDF が見つけた <code>risks</code></td>
+</tr>
+<tr>
+<td><code>rollback</code></td>
+<td>手順・目安の時間・データの変更の有無</td>
+<td>AI の回答</td>
+</tr>
+<tr>
+<td><code>change_size</code></td>
+<td>ファイルの数・追加・削除</td>
+<td>git</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>どの項目も <code>state</code> を持ち、値がある（<code>known</code>）・無いと確かめた（<code>none</code>）・取れなかった（<code>unavailable</code>。理由は <code>reason</code>）を分ける。取れなかった項目を「問題なし」と読ませないためである。<code>verification</code> は中の 4 つがそれぞれ持つ</li>
+<li>AI が未確認のことを返さなければ、<code>unverified</code> は <code>unavailable</code> のまま、NDF が見つけた <code>risks</code> を <code>items</code> に添える。危険が見つかっていても、ほかに無いとは言えないためである</li>
+<li>AI の回答は、build と write_design の <code>approval_material</code> で、両方が書いた項目は実物を見て後から書いた write_design を採る。受け入れ条件の可否だけは、テストを流した build のものを使う。分からない項目は空や推測で埋めずに null で返させ、取れなかったとして出す。文書を直す工程（fix_docs）は、説明への指摘を直すので、返した項目で置き換える。コードの失敗・衝突を直す工程は null を返し、前の回答がそのまま残る。直す工程は変更の全体を見ないためである</li>
+<li>CI は承認を求めた時点の結果で、終わるのを待たない。実行中なら <code>running</code> になり、回答せずに実行し直すと読み直す。待たずに出せるのは、マージの工程が必須のチェックの通るのを待つためである</li>
+<li>GitHub や git を読めなくても承認は止めず、取れなかったと理由を書く。材料の取得の失敗で、人の判断を待たせないためである</li>
+<li>バージョンを出す承認は、上の表とは別の項目を持つ。<code>ndf supervisor</code> は MINOR・MAJOR の版上げの承認に、利用者への影響（<code>user_impact</code>）・バージョン種別の理由（<code>level_reason</code>）・元に戻す方法（<code>rollback</code>）を同じ <code>state</code> の形で足す（<a href="queue.html#%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%82%92%E5%87%BA%E3%81%99%E5%88%A4%E6%96%AD">バージョンを出す判断</a>）。承認が必要なリポジトリでは、版上げの承認の 1 回で、出すかもまとめて決めるためである</li>
+</ul>
+<h2 id="本番へのマージの承認">本番へのマージの承認</h2>
+<p>運用中のリポジトリで、人が承認していない中身を本番へ入れないための工程である。承認の後に進んだ先頭が本番へ入ること、自動の工程が承認なしに本番へ入れることを防ぐ。材料・承認の工程・マージの直前の照らし合わせは <code>gate.py</code> に、それらが読む承認の要否（<code>production_guarded</code>）・フェーズ（初期開発かの判定 <code>guarded</code> を含む）・本番ブランチ・検証ブランチは <code>destination.py</code> にまとめ、承認の決まりを変えるときに読む所を 1 か所にしている。</p>
+<ul>
+<li>承認の要否は、明示の設定を先に見て、無いときだけフェーズで決める（<code>destination.production_guarded</code>）。初期開発でも承認が必要と設定したリポジトリで、人に問わずに本番へ入れないためである
+<ul>
+<li>開発のブランチと本番ブランチが別なら、フェーズによらず承認が必要。<code>branch_strategy.approval</code> が版上げの PR の承認の設定で、<code>via</code> が <code>gate</code> でも <code>review</code> でも問う。本番の環境に <code>approval: false</code> があって矛盾するときと、設定が壊れているときも、問う側に倒す</li>
+<li>同じ（<code>trunk</code>）なら、本番ブランチの環境（<code>deploy_environments</code>）の <code>approval</code> を見る。1 つでも真なら必要、すべてが偽なら不要、書いていなければフェーズで決める。<code>branch_strategy.approval</code> はスキーマの必須の項目でどの <code>trunk</code> にもあり、承認を求める意思を表さないので見ない</li>
+</ul>
+</li>
+<li>置くのは承認が必要で、開発のブランチが本番ブランチ（設定の <code>branches.production</code>、設定が無ければ既定ブランチ）のときだけにする。承認が必要でないリポジトリと、<code>merge_base_branch</code>・<code>release_branch</code> で開発のブランチへ入れる PR では素通りする。開発のブランチへのマージは本番へ届かず、本番へ届くのは版上げの PR（<a href="run.html#%E3%83%AA%E3%83%AA%E3%83%BC%E3%82%B9">リリース</a>）だからである</li>
+<li>承認を取る PR は <code>branch_strategy.approval.target</code> に従う。<code>release_pr</code> なら版上げの PR だけで取り、Issue の PR では止まらない。<code>production_pr</code> か、ブランチ戦略の設定が無ければ Issue の PR で取る。設定と逆の PR で承認を取ると、Issue ごとに人を待たせたうえ、本番へ出す版上げの PR が承認なしに入るためである</li>
+<li>人の要望が版上げの承認を求めたときは、設定とフェーズが承認を求めなくても、次の版上げだけ承認を待つ（<a href="queue.html#%E8%B5%B7%E5%8B%95%E3%81%97%E3%81%9F%E7%89%88%E4%B8%8A%E3%81%92%E3%82%92%E8%BF%BD%E3%81%86">起動した版上げを追う</a>）</li>
+<li>フェーズの設定が無いか選択肢の外の値なら、運用中と同じに扱う。モードの選択・明示の設定が無いときのこの承認と <code>ndf supervisor</code> のリリース・Issue を閉じる前の質問のどれも同じ判定（<code>destination.guarded</code>）を使う。初期開発とみなすと、運用中のリポジトリが設定を書き忘れただけで、承認なしに本番へ入るためである。明示の設定が無いリポジトリを承認なしで進めるには <code>phase</code> に <code>initial</code> を書く</li>
+<li>止まると <code>approval</code> に、<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E6%9D%90%E6%96%99%E3%81%AE%E9%A0%85%E7%9B%AE">承認の材料の項目</a> のほか、何を承認するか・含む PR・実物の差分を読む URL（<code>diff</code>）・承認する先頭（<code>head</code>）・「本番へ反映され得る」と書いたマージ先・検証環境で確かめた結果（検証ブランチのデプロイの結果。workflow なら実行の URL）・未検証の危険（<code>risks</code>）を返す。無い材料は「無し」でなく、何が無いかを名前で書く（検証ブランチの設定が無い・レビューの工程を持たない・テストの順序を確かめられない・残したレビューの指摘・満たしていない受け入れ条件）。空の欄が「問題なし」に見えないようにするためである</li>
+<li>回答を受けたときの先頭が見せた <code>head</code> と違い、変えた中身（下の比べ方）も違えば承認にせず、理由（<code>reask</code>）を添えてもう一度求める。承認したら先頭を記録の <code>merge_approved_head</code> に残す</li>
+<li>merge はマージの直前に先頭を <code>merge_approved_head</code> と照らし、違えば（直す工程やマージ先のマージで進んだ）変えた中身を比べる。比べるのは、承認した先頭と今の先頭のそれぞれがマージ先から変えた差分の、ファイル名と足した・消した行である（行番号と前後の行は除く）。同じなら、足したのはマージ先のマージと衝突の解消だけなので、承認を今の先頭へ引き継いでマージへ進む。違えば（<a href="run.html#%E6%89%BF%E8%AA%8D%E3%81%A8-ci-%E3%81%AE%E5%A4%B1%E6%95%97">CI の失敗を直した先頭</a> を除く）承認を消し、承認した差分から変わった所だけを <code>reask</code> に添えて approve_merge へ戻る（工程の <code>approve</code>）。たとえば承認の後にマージ先と README で衝突し、両方の文を残して解いた PR は聞き直さない。衝突を解くたびに同じ中身の承認を聞き直すと、待つ間に別の PR がマージされてまた衝突し、聞き直しが続くためである。マージする先頭は、GitHub へ <code>expect_head</code> で送り、承認の後に push された先頭がマージされないようにする</li>
+</ul>
+<h2 id="issue-ごとの承認の前にマージしない指定">Issue ごとの承認の前にマージしない指定</h2>
+<p>リポジトリの設定とフェーズでは承認を求めないが、ある Issue だけは人が中身を見てからマージしたいときの指定である。Issue にラベル <code>ndf: approve-before-merge</code> を付けるか、承認の前にマージしないことを本文か受け入れ条件に書くと、<code>ndf run</code> は PR をドラフト PR で出し、マージの前に人の回答を待つ。リポジトリ全体の決まりを変えずに、その Issue にだけ歯止めを足せる。</p>
+<p><strong>例:</strong> 初期開発のリポジトリで、料金の計算を変える Issue 120 にラベルを付けて <code>ndf run 120</code> を流すと、PR はドラフト PR で作られ、その次の approve_merge で <code>waiting</code> になる。<code>ndf run 120 --approve</code> を実行するとドラフトが外れ、マージへ進む。<code>ndf run 120 --reject &quot;端数の扱いを切り捨てに&quot;</code> なら、理由を持って実装の工程から作り直し、もう一度止まる。</p>
+<ul>
+<li>指定は、フェーズ・モード・承認の明示の設定・マージ先によらず効く。<code>prototype</code> で明示の設定が無いとき、人がマージする設定、マージ先が本番ブランチでないときも、Issue の PR で回答を待つ。人がその Issue について明示した求めで、リポジトリの決まりより狭い範囲に歯止めを足すだけだからである</li>
+<li>ただし、承認を版上げの PR で取る設定で、マージ先が開発のブランチ（<code>branches.base</code>）の PR には効かない。本番へ入る前に版上げの PR で人が承認するからである。ラベルが付いていれば、<code>ndf run</code> は効かないことと理由を、出力と Issue の本文の章「ndf run からの知らせ（承認の指定）」に 1 行で出し、承認を待たずにマージする。本文の文だけの指定は、読み違えがあるので出力にだけ出す。知らせを Issue に書けなくても、マージは止めない。作る前の承認が必要なら、受け入れ条件に <code>decide: 要求の承認</code> の行を書く</li>
+<li>回答は <code>--approve</code>・<code>--reject</code> で受け、承認を GitHub のレビューで取る設定でもレビューを待たない。ドラフトを外す時点を、NDF が受けた回答と結ぶためである。先頭を照らして承認にする決まり（<code>head</code> と <code>merge_approved_head</code>）は <a href="#%E6%9C%AC%E7%95%AA%E3%81%B8%E3%81%AE%E3%83%9E%E3%83%BC%E3%82%B8%E3%81%AE%E6%89%BF%E8%AA%8D">本番へのマージの承認</a> と同じである</li>
+<li>ドラフトにするのは、PR を作った直後（pr）と、承認を待つ間（approve_merge）である。approve_merge でもドラフトにするのは、PR を出した後に指定が付いたときに備えるためである。ドラフトを外すのは、承認を受けて先頭が見せた先頭と同じときと、待つ間に指定が外れたときだけにする。ドラフトの間は GitHub の上でも人や merge queue がマージできないので、承認の前に入ることを NDF の外でも防げる</li>
+<li>外すのは、<code>ndf run</code> がドラフトにした PR（ラベル <code>ndf: drafted</code> が付いている）だけである。人がドラフトにした PR は、承認を受けても外さない。人がほかの理由で止めているかもしれないからである。ラベルの無いドラフトは、<code>ndf run</code> がドラフトにしたと確かめられないので、人がドラフトにしたものとして扱う。ラベルは、ドラフトにする前に付け、ドラフトを外したら消す。操作の後に通信が切れてやり直しても、自分がドラフトにしたことを失わないためである。印を実行の記録でなく PR に置くのは、記録が流したマシンにしか無いからである。期限の切れたロックを別のマシンが取り直して続けても、<code>ndf run</code> がドラフトにした PR を人のものと取り違えずに外せる</li>
+<li>merge は、残ったドラフトを見つけると、指定の有無によらず、マージの順番と CI を待つ前に理由を示して止まる。待っても GitHub がマージを断るからである。人がドラフトを外して <code>ndf run</code> を実行し直すと、merge から続く。人がマージする設定では、ドラフトを外すのもその人なので、止まらずに人のマージを待つ</li>
+<li>指定で求めた承認の却下は、工程に <code>reject</code> の無いモード（<code>prototype</code>・<code>hotfix</code>・<code>light</code>）でも実装の工程へ理由を持って戻る。指定は承認するまでマージしないためのもので、Issue を止めるためのものではないからである</li>
+<li>ラベルを付けるのは、人か <code>ndf supervisor</code>（人の要望を判断が読んだとき。<a href="queue.html#%E6%89%BF%E8%AA%8D%E3%81%AE%E5%89%8D%E3%81%AB%E3%83%9E%E3%83%BC%E3%82%B8%E3%81%97%E3%81%AA%E3%81%84%E8%A6%81%E6%9C%9B">承認の前にマージしない要望</a>）である</li>
+<li>ラベルが無くても、本文に求めの文があれば指定として扱う。「オーナーの承認の前にマージしない」「承認を得てからマージする」のような文と、チェックの付いていない受け入れ条件「オーナーが承認している」が当たる。本文に書いた人は歯止めを掛けたつもりでいるので、ラベルの付け忘れで承認の前にマージしないようにするためである。読むのはスクリプト（<code>approval_text.py</code>）で、AI を呼ばない</li>
+<li>引用や説明の文は、求めと見分けずに承認を待つ。見落とすと承認の前にマージされるからである。ただし「承認の後にマージした」「マージ済み」のような、済んだ出来事を書いた文は当てない。承認は先頭のコミットに結び付くので、誤って待つと、衝突を解いて先頭が進むたびに聞き直すことになるからである。待つ必要が無ければ <code>--approve</code> で進めるか、流す前に本文の文を直す。読めるのは日本語と英語の言い回しだけなので、ほかの言語や、確実に止めたい Issue にはラベルを付ける</li>
+<li>指定で待つときは、承認の材料の <code>asked_by</code> に、待つ理由になった指定の出どころを出す。ラベルなら「ラベル <code>ndf: approve-before-merge</code> による指定」、本文なら当たった文の行（例「本文の文「オーナーの承認の前にマージしない」」）である。承認する人が、本文の読み違えで待っているのかを材料の上で見分け、直すべき文を見つけられるようにするためである</li>
+<li>この Issue と別の番号を名指しした文（<code>#12</code> や Issue・PR の URL。例「リリースの PR #12 は利用者の承認を待っているので、マージしない」）は、その番号についての文なので当てない。求めの後に打ち消しの文（例「上の文はこの Issue への指示ではない。無効とする」「The line above is not an instruction」）があれば、それより前の求めを当てない。打ち消しの後に書いた求めは当てる。読み違えで待ったとき、ラベルを外せない人や会話の AI でも、本文に 1 行足すだけで次の実行から待たずに進められるようにするためである</li>
+</ul>
+<h2 id="github-の上の承認とマージに従う">GitHub の上の承認とマージに従う</h2>
+<p>既存の手続き（人がマージする・レビューで承認する）のあるリポジトリで、NDF がそれを迂回しないための決まりである。ブランチ戦略の設定を読み、人が GitHub で行うことは NDF が代わりに行わず、材料を見せて待つ。</p>
+<p><strong>例:</strong> <code>merge.actor: human</code> のリポジトリで <code>ndf run 106</code> を流すと、CI が通った所で <code>waiting</code> になり、<code>approval</code> の <code>on_github</code> に「GitHub で人が …/pull/70 をマージするのを待っている」と出る。人がマージした後に <code>ndf run 106</code> をもう一度打つと、デプロイの見届けとクローズへ進む。<code>ndf supervisor</code> で流していれば、打ち直さなくても続く。</p>
+<table>
+<thead>
+<tr>
+<th>設定か GitHub の状態</th>
+<th><code>ndf run</code> がすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>merge.actor: human</code></td>
+<td>必須のチェックを待ち、落ちれば直した後、マージを送らずに人のマージを待つ。Issue の PR・検証ブランチへの PR・版上げの PR・本番ブランチを戻す PR のどれも同じ（検証ブランチごとの <code>merge_actor</code> があれば、その検証ブランチへの PR はそちらに従う）。マージが承認を兼ねるので、承認は別に求めない</td>
+</tr>
+<tr>
+<td><code>approval.via: review</code></td>
+<td>承認が必要な PR で、<code>--approve</code> の代わりに、write 以上の権限を持つ人が今の先頭を承認したレビューを待つ。bot の承認は、次の行の設定があるときだけ数える。PR の宛て先を変えた後は、<a href="run.html#%E5%AE%9B%E3%81%A6%E5%85%88%E3%81%AE%E3%83%96%E3%83%A9%E3%83%B3%E3%83%81%E3%81%AE%E8%A8%AD%E5%AE%9A">変えた時刻より後の承認だけ</a> を数える</td>
+</tr>
+<tr>
+<td><code>approval.bots</code>（例 <code>[&quot;github-actions[bot]&quot;]</code>。<code>approval.via: review</code> のときだけ書ける）</td>
+<td>書いた bot の承認も数える。今の先頭への承認で、GitHub の <code>reviewDecision</code> が <code>APPROVED</code> のときだけである。PR の宛て先のブランチの設定から読むので、作業ブランチや版上げの元のブランチで足しても効かない</td>
+</tr>
+<tr>
+<td>必須のレビューの承認が足りない（設定によらない）</td>
+<td>マージを送らずにレビューの承認を待つ。変更の要求が残って断られたときも同じ</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>レビューの承認が足りないことはコードの失敗でないので、直す工程へ渡さない。渡すと、悪くないコードを直す費用と時間を使ってから止まるためである</li>
+<li>必須のレビューの承認が足りない PR にマージを送らないのは、管理者の権限で動いていると、GitHub が断らずに保護を迂回してマージするためである</li>
+<li>bot を権限でなく設定で信用するのは、GitHub に bot の権限を問い合わせても「権限なし」（<code>none</code>）が返り、write 以上かを確かめられないためである。代わりに、GitHub 自身が承認を足りていると判定していること（<code>APPROVED</code>）を条件にする。必須のレビューが無く、GitHub が判定を返さない PR では、bot の承認だけでは進まない</li>
+<li>承認を数える bot を PR の宛て先のブランチの設定から読むのは、まだ承認されていない変更で bot を足し、その bot の承認で本番へ入れるのを防ぐためである。版上げの PR で、宛て先のブランチに使える設定がまだ無ければ、bot を数えずに人の承認を待つ</li>
+<li>待つ間は <code>on_github</code>（何を待つか・PR・先頭。宛て先を変えた後のレビューの承認なら、数え始める時刻 <code>since</code>、bot の承認も数えるなら、その一覧 <code>bots</code> も）を材料に添え、<code>--approve</code>・<code>--reject</code> を受けない。会話の回答で、GitHub の上の手続きが済んだことにしないためである</li>
+<li><code>ndf supervisor</code> は休みの読み直しのたびに PR を読み、マージされた・閉じた・先頭が承認されたら、人の回答も判断も待たずに続きを起動する。人が GitHub で済ませたことを、もう一度言わせないためである。承認の無いままマージされたか閉じた PR の続きは <a href="run.html#%E5%BE%85%E3%81%A4%E9%96%93%E3%81%AB%E4%BA%BA%E3%81%8C-github-%E3%81%A7%E3%83%9E%E3%83%BC%E3%82%B8%E3%81%97%E3%81%9F%E3%81%8B%E9%96%89%E3%81%98%E3%81%9F%E3%81%A8%E3%81%8D">待つ間に人がマージしたとき</a> に従う</li>
+<li>判定は <code>on_github.py</code> にまとめ、<code>ndf run</code>・版上げ・<code>ndf supervisor</code> が同じものを使う</li>
+</ul>
+<h2 id="承認の証拠">承認の証拠</h2>
+<p>nd-factory のミッションのセッションは、本人の GitHub のログインを持つ。そのセッションの AI が <code>ndf</code> のコマンドで承認を済ませられないよう、NDF は打たれた承認を証拠と突き合わせてから受ける。証拠は、本人がフロントで回答したときに nd ランタイムが root で置くファイルで、AI は読めるが書けない。突き合わせは <code>approval_proof.py</code> にまとめ、<code>ndf run</code>・<code>ndf supervisor</code>・<code>ndf ask</code> が同じものを使う。</p>
+<p><strong>例:</strong> ミッションのセッションの AI が、承認を待つ Issue 120 に <code>ndf run 120 --approve</code> を打つと、証拠が無いので <code>refused</code> で止まり、Issue は承認を待ったまま残る。本人がフロントで承認すると証拠が置かれ、nd ランタイムが打つ同じコマンドはマージへ進む。</p>
+<ul>
+<li><strong>証拠を求めるのは、コンテナの <code>/opt/nd-session/approvals/</code> に <code>mode</code> のファイルがある所だけである。</strong> 無い所（開発のセッションと nd-factory の外）の動きは変わらない。環境変数で切り替えないのは、AI が自分で打つコマンドの環境変数は AI が外せるためである。証拠の形は nd-factory の <a href="https://github.com/devbasex/nd-factory/blob/main/docs/nd-factory/detail/ndf-contract.md#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%A8%BC%E6%8B%A0">NDF の契約の照合</a> が決める</li>
+<li><strong><code>ndf run --approve</code> と <code>ndf supervisor --approve</code> は、リポジトリ・Issue・先頭のコミットが承認の材料と同じ、承認の証拠を求める。</strong> 版上げの証拠は Issue を持たない。同じ先頭へ何度か回答していれば、最後の回答だけを数える。承認の後の却下を、前の承認の証拠で打ち消させないためである。PR は、本人が読んだ資料から 1 つに決まらないことがあるので比べない</li>
+<li><strong>証拠の無い承認は記録に残さない。</strong> <code>ndf run</code> に渡した Issue のうち 1 つでも証拠が無ければ、どれにも承認を書かない。<code>ndf supervisor</code> は計画へ送らない。どちらも <code>refused</code> で止まる。版上げ（<code>ndf run --release</code>）は承認を待ち続け、受けなかった理由を結果の文に添える</li>
+<li><strong><code>ndf ask answer</code> は、人だけが回答する承認の質問にだけ、同じ質問の ID と選択肢の証拠を求める。</strong> 対象は、設計の承認・要求の承認・リリースの承認・取り返しのつかない操作を決める行（<code>decide:</code>）の質問、取り返しのつかない操作を止めた守りの質問、区分が <code>ndf-ask:irreversible</code> か <code>ndf-ask:redline:</code> の質問である。証拠は選んだ選択肢だけを持つので、文だけの回答は受けない。ほかの決めること・棚卸しの質問・検証リクエストには求めず、オーガナイザーが回答できる範囲も変わらない</li>
+<li><strong>戻し方（<code>reversible</code>）を書いた質問には求めない。</strong> nd ランタイムが、その質問の証拠を置かないためである。オーガナイザーが <code>ndf ask forward</code> で戻し方を足し、証拠の要らない質問に変えることは断る</li>
+<li><strong>却下（<code>--reject</code>）には求めない。</strong> 却下では何も本番へ出ないためである</li>
+<li><strong>Issue のチェック・<code>## 進行</code> の行・GitHub のレビューの承認・マージには証拠を求めず、そのまま承認と読む。</strong> 本人のログインを持つ AI が付けた印も承認と読まれる。オーナーがこれを受け入れ、代わりの確認も注意の文も足さないと決めたためである</li>
+<li><strong>AI が NDF のファイルか、承認を待つ記録を書き換えれば、突き合わせは外せる。</strong> 証拠で防ぐのは、コマンドで打つ承認だけである</li>
+</ul>
+<div class="pager"><a href="ai-launch.html">前: AI の起動</a><a href="ask.html">次: 判断の材料を持つ質問を出して回答を待つ（ndf ask）</a></div></main>
+</div>
+</body>
+</html>
