@@ -1,0 +1,7 @@
+{
+  "term": "始まる見込みの順",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor の計画の全体（リポジトリをまたぐ）で、待機中の Issue が何番目に始まりそうか。始める側と同じ選び方を、流しているものが順に終わるとみなして繰り返して出す。見込みなのでいつ変わってもよい",
+  "source": "plugins/ndf/src/ndf/domains/queue/start_forecast.py",
+  "code": "start_position"
+}
