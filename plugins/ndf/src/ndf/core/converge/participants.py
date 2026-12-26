@@ -11,7 +11,7 @@
 - 始める前に担当すべての学習の設定のバックアップを確かめる（`unready`）。無いか期限切れならその場で確かめ、
   それでも起動できない担当があれば、提案やレビューを流す前に止める（#3907）
 - cross-review の席（`review_seats`）: 名指しが無く、`allowed` の中の相手役が `SEAT_COUNT` に満たなければ、足りない席を
-  claude の読むだけの起動（席の名前 `claude`・`claude-2`…）で埋める。席の名前からランタイムを引くのは `runtime_of` だけ（#3955）
+  claude の読むだけの起動（席の名前 `claude`・`claude-2`…）で埋める。claude の席かは `is_claude_seat` が見分ける（#3955）
 - 担当の出力から本文を取り出す処理（`answer_text`）は cross-refactoring と cross-review の席が共有する（#3955）
 """
 
@@ -108,11 +108,6 @@ def is_claude_seat(seat: str) -> bool:
     """席が claude のものか（`claude` か `claude-<数>`）。"""
     head, _, num = seat.rpartition("-")
     return seat == FIXER or (head == FIXER and num.isdigit())
-
-
-def runtime_of(seat: str) -> str:
-    """席の名前のランタイム（`claude-<数>` は claude、ほかはそのまま）。"""
-    return FIXER if is_claude_seat(seat) else seat
 
 
 def free_seat(taken: Collection[str]) -> str:

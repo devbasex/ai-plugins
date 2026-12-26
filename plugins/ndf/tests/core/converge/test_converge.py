@@ -133,7 +133,7 @@ def test_issue_3955_seat_helpers(monkeypatch) -> None:
         with pytest.raises(error):
             participants.assign(requested, allowed=allowed)
 
-    assert [participants.runtime_of(s) for s in ("codex", "claude", "claude-2", "kiro")] == ["codex", "claude", "claude", "kiro"]
+    assert [participants.is_claude_seat(s) for s in ("codex", "claude", "claude-2", "kiro")] == [False, True, True, False]
     assert participants.free_seat(()) == "claude"
     assert participants.free_seat(("codex", "claude")) == "claude-2"
     assert participants.free_seat(("claude", "claude-2")) == "claude-3"
