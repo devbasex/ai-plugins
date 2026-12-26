@@ -442,18 +442,27 @@ def origin(snap: dict[str, Any]) -> dict[int, Optional[str]]:
     return {i["number"]: i["milestone"] for i in snap["issues"]}
 
 
+def _without(snap: dict[str, Any], gone: set[int]) -> dict[str, Any]:
+    """`snapshot` から、閉じた Issue `gone` を Issue・サブ Issue・依存の辺のどれからも除いたもの。"""
+    return {
+        **snap,
+        "issues": [i for i in snap["issues"] if i["number"] not in gone],
+        "edges": [(a, b) for a, b in snap["edges"] if a not in gone and b not in gone],
+        "sub_issues": [(p, [k for k in kids if k not in gone]) for p, kids in snap["sub_issues"] if p not in gone],
+    }
+
+
 def retable(snap: dict[str, Any], moved: dict[int, Optional[str]], gone: set[int]) -> list[dict[str, Any]]:
     """`snapshot` から順位の表を組み直す。`moved` は実際に移した所属、`gone` は閉じた課題（表・スロット・境界から除く）。"""
-    kept = [i for i in snap["issues"] if i["number"] not in gone]
-    rows = {i["number"]: Row(**i["row"]) for i in kept}
-    location = {i["number"]: moved[i["number"]] if i["number"] in moved else i["milestone"] for i in kept}
-    issues = {i["number"]: {"milestone": location[i["number"]], "labels": i["labels"], "created_at": i["created_at"]} for i in kept}
-    c = snap["cfg"]
+    left = _without(snap, gone)
+    kept = {i["number"]: i for i in left["issues"]}
+    rows = {n: Row(**i["row"]) for n, i in kept.items()}
+    location = {n: moved[n] if n in moved else i["milestone"] for n, i in kept.items()}
+    issues = {n: {"milestone": location[n], "labels": i["labels"], "created_at": i["created_at"]} for n, i in kept.items()}
+    c = left["cfg"]
     cfg = Config(capacity=c["capacity"], large_slot_ratio=c["large_slot_ratio"], large_min_size=c["large_min_size"], quality=c["quality"])
-    board = Board(issues, {}, cfg, list(snap["order"]),
-                  sub_issues={p: [k for k in kids if k not in gone] for p, kids in snap["sub_issues"] if p not in gone},
-                  edges=frozenset((a, b) for a, b in snap["edges"] if a not in gone and b not in gone),
-                  sized=frozenset(i["number"] for i in kept if i["sized"]))  # fmt: skip
+    board = Board(issues, {}, cfg, list(left["order"]), sub_issues=dict(left["sub_issues"]), edges=frozenset(left["edges"]),
+                  sized=frozenset(n for n, i in kept.items() if i["sized"]))  # fmt: skip
     return [_milestone_out(board, rows, location, t, k) for k, t in enumerate(board.order)]
 
 
