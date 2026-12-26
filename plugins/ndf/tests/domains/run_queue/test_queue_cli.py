@@ -507,11 +507,23 @@ def test_優先と上限は_1_以上で_計画へ加えるときだけ受け取�
     [
         (["--within", "60"], "--within は --pause か --stop と一緒に渡す"),
         (["--after", "3"], "--after は --wait と一緒に渡す"),
+        (["--days", "3"], "--days は --report と一緒に渡す"),
+        (["--skip", "3"], "--skip は --take-ready と一緒に渡す"),
+        (["--all-assignees"], "--all-assignees は --pulls か --settle-pulls と一緒に渡す"),
+        (["--repo", "owner/name"], "--repo は --export と一緒に渡す"),
+        (["--report", "--days", "0"], "--days は 1 以上の整数を渡す"),
+        # 2 つ以上当たれば、先に確かめる方の理由だけを出す
+        (["--after", "3", "--priority", "0"], "--after は --wait と一緒に渡す"),
+        (["--priority", "0", "--status"], "--priority は 1 以上の整数を渡す"),
         (["--priority", "0"], "--priority は 1 以上の整数を渡す"),
         (["--concurrency", "0"], "--concurrency は 1 以上の整数を渡す"),
         *(
             (["--priority", "1", *one], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき")
             for one in (["--status"], ["--wait"], ["--ask", "x"], ["--pause"], ["--stop"], ["--leave"])
+        ),
+        *(
+            (["--scope", "all", *one], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき")
+            for one in (["--report"], ["--take-ready"], ["--pulls"], ["--settle-pulls", "x.json"], ["--order", "3"], ["--later", "3"])
         ),
         (["--concurrency", "2", "--status"], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき"),
         (["--scope", "all", "--status"], "--concurrency・--priority・--scope はリポジトリを計画へ加えるとき"),

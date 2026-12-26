@@ -495,9 +495,6 @@ class DeadlineBackend(httpcore.NetworkBackend):
             return _DeadlineStream(SyncStream(sock), self._deadline)
         raise last
 
-    def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options: Any = None) -> httpcore.NetworkStream:
-        raise httpcore.ConnectError("UNIX ソケットへは接続しない")
-
     def sleep(self, seconds: float) -> None:
         time.sleep(min(seconds, _left(self._deadline, httpcore.PoolTimeout)))
 

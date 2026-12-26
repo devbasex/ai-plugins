@@ -456,7 +456,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         )  # バージョンを出さなくても負債を測る（#6685）
         happened[main] += doc_split.observe_split(world, main, entry, pause is not None)  # 衝突しやすい文書を断片へ切り替える（#6837）
         happened[main] += upgrade_issue.observe_upgrades(world, main, entry, pause is not None)  # 新しいバージョンに設定を合わせる（#6855）
-        happened[main] += watch_health.observe_health(world, main, entry, pause is not None)  # 測って直すか起票する（#7198）
+        happened[main] += watch_health.observe_health(world, state, main, entry, pause is not None)  # 測って直すか起票する（#7198）
         happened[main] += doc_patrol.observe_docs(world, state, main, entry, pause is not None)  # 利用者向けの文書を巡回する（#7224）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
@@ -542,6 +542,18 @@ def _reflect_wishes(world: World, state: dict[str, Any], main: str) -> None:
     events.note_wishes(state, main, outcomes)
 
 
+def _limits_moved(entry: Mapping[str, Any]) -> bool:
+    """前の判断から、流してよい範囲が変わったか。初めての判断の前なら偽。"""
+    return entry["last"] is not None and limits_of(entry["last"]) != limits_of(entry)
+
+
+def _told_since(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], happened: Sequence[str]) -> list[str]:
+    """起点を測る材料の出来事: まだ判断していない前の出来事・届いた出来事 `happened`・人の要望・流してよい範囲の変化。"""
+    earlier = [e for e in entry[UNJUDGED] if e not in happened]
+    moved = ["流してよい範囲が変わった"] if _limits_moved(entry) else []
+    return [*earlier, *happened, *(f"{history.WISH}{w['text']}" for w in wishes), *moved]
+
+
 @durable.step
 def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> dict[str, Any]:
     """認証を確かめ、起点を測る。中断の間は判断も起動もしない。測れない・認証が切れたリポジトリは、理由を残してこの回は判断しない。"""
@@ -554,15 +566,10 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         if entry["leaving"]:
             continue
         wishes = [w for w in state["wishes"] if w["repo"] == main]
-        wished = [f"{history.WISH}{w['text']}" for w in wishes]
-        moved = entry["last"] is not None and limits_of(entry["last"]) != limits_of(entry)
-        if moved:
-            wished.append("流してよい範囲が変わった")
-        earlier = [e for e in entry[UNJUDGED] if e not in happened[main]]
-        seen = look_repo(world, main, entry, [*earlier, *happened[main], *wished], at, pause is not None)
+        seen = look_repo(world, main, entry, _told_since(entry, wishes, happened[main]), at, pause is not None)
         # 判断は最短の間隔を待つ。範囲の変化は待たない（#6185）。人の要望は、続けて届く要望と出来事をまとめる間だけ待つ（#7197）
         ready = _wishes_ready(wishes, at) if wishes else trigger.judge_due(entry["last"], at, gap)
-        seen["due"] = bool(seen["reasons"]) and (moved or entry["last"] is None or ready)
+        seen["due"] = bool(seen["reasons"]) and (_limits_moved(entry) or entry["last"] is None or ready)
         repos[main] = seen
     usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
     measured = _with_looked(state, {"repos": repos, "usage": usage})

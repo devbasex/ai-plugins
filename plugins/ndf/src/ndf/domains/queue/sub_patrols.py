@@ -46,6 +46,8 @@ UNLISTED = (STOCKTAKE, DOCS)
 INTERVAL, MERGED, DAYS, AUDIT_DAYS, LINES = "interval_seconds", "merged_pulls", "days", "audit_days", "changed_lines"
 # 課題発見の、待っている Issue が少なくなったときにも始めるしきい値と、最短の間隔。`same_as_main` のときだけ頻度に入る
 BELOW, MIN_SECONDS = "below", "min_seconds"
+# 頻度の項目のすべて。健全さの見張りの頻度には、このほかに、自分の間隔を持つ見るものの ID → 秒が入る
+FIELDS = (INTERVAL, MERGED, DAYS, AUDIT_DAYS, LINES, BELOW, MIN_SECONDS)
 # 0 が「その契機では動かさない」を表す項目
 _ZERO_IS_OFF = (MERGED, DAYS, AUDIT_DAYS, LINES)
 
@@ -91,8 +93,8 @@ def _debt_default(root: Path, env: Mapping[str, str]) -> Frequency:
     return {MERGED: timing.merged_pulls, DAYS: timing.days, AUDIT_DAYS: timing.audit_days}
 
 
-def _health_default(_root: Path, _env: Mapping[str, str]) -> Frequency:
-    return {INTERVAL: health.health_interval()}
+def _health_default(root: Path, _env: Mapping[str, str]) -> Frequency:
+    return {INTERVAL: health.health_interval(), **health.own_intervals(root)}
 
 
 def _stocktake_default(root: Path, _env: Mapping[str, str]) -> Frequency:
@@ -131,7 +133,14 @@ def _patrol_of(main: Path, listed: Mapping[str, Any], name: str, sub: Path, kind
     if kind not in listed[name]:
         return OFF
     current = {k: v for k, v in _DEFAULTS[kind](sub, env).items() if k not in (BELOW, MIN_SECONDS)}
-    return Patrol(True, True, frequency={**current, **listed[name][kind]})
+    return Patrol(True, True, frequency=_with_written(kind, current, listed[name][kind]))
+
+
+def _with_written(kind: str, current: Mapping[str, float], written: Mapping[str, float]) -> Frequency:
+    """今の頻度 `current` に、メインが書いた頻度を重ねる。健全さの見張りの、自分の間隔を持つ見るものは、書いた間隔より早くは測らない。"""
+    if kind == HEALTH and INTERVAL in written:
+        return {f: max(v, written[INTERVAL]) for f, v in current.items()} | written
+    return {**current, **written}
 
 
 def _shorter(field: str, values: Iterable[float]) -> float:
@@ -141,13 +150,18 @@ def _shorter(field: str, values: Iterable[float]) -> float:
     return min((v for v in values if v > 0 or field not in _ZERO_IS_OFF), default=0)
 
 
+def _value_of(frequency: Mapping[str, float], field: str) -> Optional[float]:
+    """頻度の項目の値。健全さの見張りの見るもの（`FIELDS` に無い名前）は、自分の間隔が無ければ全体の間隔で測る。どちらも無ければ None。"""
+    return frequency.get(field if field in frequency or field in FIELDS else INTERVAL)
+
+
 def _combined(found: Sequence[Patrol]) -> Patrol:
     """メインごとの決まりを 1 つにする。動かすメインが無ければ動かさない。"""
     running = [p for p in found if p.runs]
     if not running:
         return OFF
     fields = dict.fromkeys(f for p in running for f in p.frequency)
-    frequency = {f: _shorter(f, [p.frequency[f] for p in running if f in p.frequency]) for f in fields}
+    frequency = {f: _shorter(f, [v for p in running if (v := _value_of(p.frequency, f)) is not None]) for f in fields}
     return Patrol(True, any(p.chosen for p in running), any(p.same_as_main for p in running), frequency)
 
 

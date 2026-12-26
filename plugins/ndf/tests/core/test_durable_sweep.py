@@ -328,8 +328,8 @@ def test_client_errors_propagate_and_the_client_is_destroyed(monkeypatch):
 
     with pytest.raises(RuntimeError, match="failed: sqlite:///x"):
         durable.workflows("sqlite:///x")
-    with pytest.raises(RuntimeError, match="failed: sqlite:///y"):
-        durable.cancel_before_launch("sqlite:///y", "wf")
+    with pytest.raises(RuntimeError, match="failed: sqlite:///y"), durable.records_reader("sqlite:///y") as client:
+        client.cancel_workflow("wf", cancel_children=True)
     assert _FailingClient.destroyed == 2
 
 

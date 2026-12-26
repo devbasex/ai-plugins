@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -38,7 +38,18 @@ from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.run import approval_text, criteria_edits, leftover, operation, start_conditions
 from ndf.domains.run.criteria_edits import Edit
-from ndf.domains.run.issues import APPROVAL_LABEL, BY_LABEL, CLOSED, STARTED, GitHubIssues, Ref, Waiter, fact_row, referenced_numbers
+from ndf.domains.run.issues import (
+    APPROVAL_LABEL,
+    BY_LABEL,
+    CLOSED,
+    STARTED,
+    GitHubIssues,
+    Ref,
+    ReusedFiling,
+    Waiter,
+    fact_row,
+    referenced_numbers,
+)
 from ndf.domains.tickets import read, ticket_filter, write
 from ndf.domains.tickets.context import TicketsContext
 
@@ -76,7 +87,7 @@ def _filed_description(text: str, labels: Sequence[str]) -> str:
 
 
 @dataclass(frozen=True)
-class RedmineIssues:
+class RedmineIssues(ReusedFiling):
     """Redmine を Issue の管理先にするリポジトリのチケットの操作。`ctx` はチケットの読み書きの文脈、`main` はメインディレクトリ、
     `code` はコードのリポジトリの Issue の操作（ほかのリポジトリの Issue と検索の件数の条件を読む）。"""
 
@@ -179,30 +190,21 @@ class RedmineIssues:
 
     # --- 書き込み ---
 
-    def file(
-        self,
-        title: str,
-        text: str,
-        after: str,
-        reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
-        labels: Sequence[str] = (),
-    ) -> str:
-        """`title` のチケットを作り、URL を返す。`after` より後に更新されたチケットに同じ題で `reusable` なものがあれば作らずにその URL。
-        `labels` は作るときにマーカーとして付ける。
+    def _updated_since(self, after: str) -> Iterable[dict[str, Any]]:
+        """探すのは抽出条件で絞らない（条件の外の同じ題は `_usable` が知らせる。#7178）。"""
+        found = read.ticket_list(self.ctx, dict(project_id=self.ctx.cfg.project, status_id="*", updated_on=f">={after}"))
+        return map(self._row, found)
 
-        探すのは抽出条件で絞らない。条件の外の同じ題は使うと計画に入らないので、そのチケットを知らせてから作る（#7178）。"""
-        for found in read.ticket_list(self.ctx, dict(project_id=self.ctx.cfg.project, status_id="*", updated_on=f">={after}")):
-            row = self._row(found)
-            if row["title"] != title or not reusable(row):
-                continue
-            if not self.outside_target(row["number"]):
-                return str(row["html_url"])
-            print(
-                f"{tracker.FILTER_KEY} の外に同じ題のチケット {self.ref(row['number'])} がある。条件の中に起票する",
-                file=sys.stderr,
-                flush=True,
-            )
-        return str(self.create(title, text, labels)["html_url"])
+    def _usable(self, row: Mapping[str, Any]) -> bool:
+        """抽出条件の外のチケットは使うと計画に入らないので、知らせて使わない（#7178）。"""
+        if not self.outside_target(row["number"]):
+            return True
+        print(
+            f"{tracker.FILTER_KEY} の外に同じ題のチケット {self.ref(row['number'])} がある。条件の中に起票する",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
 
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]:
         """チケットを作り、番号と URL（`number`・`html_url`）を返す。`labels` は同じ起票でマーカーとして付ける。

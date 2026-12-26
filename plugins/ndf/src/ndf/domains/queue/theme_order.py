@@ -123,6 +123,19 @@ def _slow_themes(entry: Mapping[str, Any], mix: Mapping[str, int], now: datetime
     return sorted(found, key=advanced)
 
 
+def _movable_behind(entry: Mapping[str, Any], queue: Sequence[int], spots: Collection[int], start: int) -> list[int]:
+    """位置 `start` から後ろの、動かしてよく、止まりもロックも無い Issue（キューの順）。"""
+    stopped = {*entry["blocked"], *locked_issues(entry)}
+    return [queue[i] for i in sorted(spots) if i >= start and queue[i] not in stopped]
+
+
+def _nexts_of(slow: Sequence[Mapping[str, Any]], head: Collection[int], movable: Sequence[int]) -> list[int]:
+    """先頭 `head` に 1 件も無いテーマごとの、動かしてよい Issue `movable` の最初の 1 件（無いテーマは飛ばす）。"""
+    absent = [set(t["left"]) for t in slow if set(t["left"]).isdisjoint(head)]
+    firsts = (next((n for n in movable if n in left), None) for left in absent)
+    return [n for n in firsts if n is not None]
+
+
 def _newly_mixed(entry: Mapping[str, Any], queue: Sequence[int], spots: Collection[int], now: datetime) -> list[dict[str, Any]]:
     """先頭の設定の件数の中に、残りが少ないか進んでいないテーマの Issue が足りなければ、混ぜる Issue と位置。先頭にもうあるものも、
     押し出さないよう位置を残す。足りていれば空。"""
@@ -132,9 +145,7 @@ def _newly_mixed(entry: Mapping[str, Any], queue: Sequence[int], spots: Collecti
     head, slow = list(queue[: mix["head"]]), _slow_themes(entry, mix, now)
     known = {n for t in slow for n in t["left"]} | {row["issue"] for row in entry[MIXED]}
     there = [i for i, n in enumerate(head) if n in known]
-    stopped = {*entry["blocked"], *locked_issues(entry)}
-    movable = [queue[i] for i in sorted(spots) if i >= len(head) and queue[i] not in stopped]
-    nexts = [n for t in slow if not set(t["left"]) & set(head) and (n := next((m for m in movable if m in t["left"]), None)) is not None]
+    nexts = _nexts_of(slow, head, _movable_behind(entry, queue, spots, len(head)))
     free = [i for i in sorted(spots, reverse=True) if i < len(head) and i not in there]
     added = list(zip(nexts[: max(0, mix["count"] - len(there))], free))
     kept = [(head[i], i) for i in there if i in spots] if added else []
@@ -150,43 +161,60 @@ def _still_mixed(entry: Mapping[str, Any], loose: Collection[int]) -> list[dict[
     return [{**r, "spot": min(r["spot"], queue.index(r["issue"]))} for r in rows]
 
 
-def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: Collection[int] = ()) -> None:
-    """リポジトリのキューを並べ直す。Issue は足しも外しもしない。`behind` は、本筋の開発の Issue より後に置く Issue。"""
-    for key, empty in (
-        (THEMES, []),
-        (INSTRUCTED, []),
-        (ASKED_FIRST, []),
-        (MIXED, []),
-        (POLICY_ORDER, []),
-        (POSTPONED, []),
-        (THEME_MIX, None),
-    ):
-        entry.setdefault(key, empty)  # 前の形の計画の途中の周には項目が無い
-    ordered = set(entry[ORDER]) if ORDER in entry else set()
-    told = {*ordered, *urgent_issues(entry), *named_in_plan(entry), *(row["issue"] for row in (*entry[INSTRUCTED], *entry[ASKED_FIRST]))}
+def _spots(queue: Sequence[int], stay: Collection[int]) -> list[int]:
+    """今の位置から動かさない Issue `stay` を除いた、キューの位置。"""
+    return [i for i, n in enumerate(queue) if n not in stay]
+
+
+def _fill_missing(entry: dict[str, Any]) -> None:
+    """前の形の計画の途中の周に無い項目を、空で足す。"""
+    for key in (THEMES, INSTRUCTED, ASKED_FIRST, MIXED, POLICY_ORDER, POSTPONED):
+        entry.setdefault(key, [])
+    entry.setdefault(THEME_MIX, None)
+
+
+def _take_behind(entry: dict[str, Any], ordered: Collection[int], behind: Collection[int]) -> list[int]:
+    """後ろに置く Issue `behind` をキューから抜いて返す。急ぎか、人が並べた（`ordered`）か名指ししたものは抜かない。"""
+    asked = {row["issue"] for row in (*entry[INSTRUCTED], *entry[ASKED_FIRST])}
+    told = {*ordered, *urgent_issues(entry), *named_in_plan(entry), *asked}
     last = [n for n in entry["queue"] if n in behind and n not in told]
     entry["queue"] = [n for n in entry["queue"] if n not in last]
+    return last
+
+
+def _put_urgent_first(entry: dict[str, Any], ordered: Collection[int]) -> list[int]:
+    """人が並び順を決めた `ordered` を除く急ぎの Issue をキューの先頭へ、デフォルトブランチを直す Issue をさらに前へ置き、急ぎの Issue を返す。"""
     urgent = [n for n in entry["queue"] if n in urgent_issues(entry) and n not in ordered]
     entry["queue"] = [*urgent, *(n for n in entry["queue"] if n not in urgent)]
-    fix = fix_of(entry)
-    if fix in entry["queue"]:
+    if fix_of(entry) in entry["queue"]:
         put_fix_first(entry)
+    return urgent
+
+
+def _mix_in(entry: dict[str, Any], queue: list[int], stay: Collection[int], order: Sequence[int], now: datetime) -> list[int]:
+    """足りなければ混ぜる Issue（`_newly_mixed`）を `MIXED` に残し、その位置へ入れたキュー。足りていれば `queue` のまま。"""
+    added = _newly_mixed(entry, queue, _spots(queue, stay), now)
+    if not added:
+        return queue
+    numbers = {r["issue"] for r in added}
+    entry[MIXED] = [*(r for r in entry[MIXED] if r["issue"] not in numbers), *added]
+    return _placed_queue(queue, _spots(queue, stay), [n for n in order if n not in numbers], entry[MIXED])
+
+
+def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: Collection[int] = ()) -> None:
+    """リポジトリのキューを並べ直す。Issue は足しも外しもしない。`behind` は、本筋の開発の Issue より後に置く Issue。"""
+    _fill_missing(entry)
+    ordered = set(entry[ORDER]) if ORDER in entry else set()
+    last = _take_behind(entry, ordered, behind)
+    urgent = _put_urgent_first(entry, ordered)
     lead, entry["queue"] = debt_first.split_queue(entry)
     checks = verify_filed(entry)
-    fixed = {*ordered, *urgent, fix, *(r["issue"] for r in entry[POSTPONED])}
-    loose = [n for n in entry["queue"] if n not in fixed | checks]
+    fixed = {*ordered, *urgent, fix_of(entry), *(r["issue"] for r in entry[POSTPONED])}
+    stay = fixed | checks
+    loose = [n for n in entry["queue"] if n not in stay]
     entry[MIXED] = _still_mixed(entry, loose)
     order = _by_theme(entry, [n for n in loose if n not in {r["issue"] for r in entry[MIXED]}], ranks)
-
-    def spots(queue: Sequence[int]) -> list[int]:
-        return [i for i, n in enumerate(queue) if n not in fixed | checks]
-
-    queue = _placed_queue(entry["queue"], spots(entry["queue"]), order, entry[MIXED])
+    queue = _placed_queue(entry["queue"], _spots(entry["queue"], stay), order, entry[MIXED])
     queue = queue_order.balance(queue, checks, fixed)
-    queue = _placed_queue(queue, spots(queue), order, entry[MIXED])
-    added = _newly_mixed(entry, queue, spots(queue), now)
-    if added:
-        numbers = {r["issue"] for r in added}
-        entry[MIXED] = [*(r for r in entry[MIXED] if r["issue"] not in numbers), *added]
-        queue = _placed_queue(queue, spots(queue), [n for n in order if n not in numbers], entry[MIXED])
-    entry["queue"] = [*lead, *queue, *last]
+    queue = _placed_queue(queue, _spots(queue, stay), order, entry[MIXED])
+    entry["queue"] = [*lead, *_mix_in(entry, queue, stay, order, now), *last]

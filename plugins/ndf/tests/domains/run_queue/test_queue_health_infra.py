@@ -185,7 +185,7 @@ def _cycle(world: Infra, entry: dict[str, Any]) -> list[str]:
         entry[health.KEY][health.LOOKED] = {ITEM: LONG_AGO}
     out: list[str] = []
     for _ in range(3):
-        out += watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+        out += watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
         if entry[health.KEY]["run"] is None:
             break
     return out

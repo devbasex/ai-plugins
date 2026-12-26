@@ -208,14 +208,14 @@ def _observe(world: Watching, entry: dict[str, Any], value: Optional[float] = No
         world.row = _row(value)
     if entry[health.KEY] is not None:
         entry[health.KEY][health.LOOKED] = {world.row["item"]: (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()}
-    assert watch_health.observe_health(world, MAIN, entry) == []  # type: ignore[arg-type]
-    return watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+    assert watch_health.observe_health(world, shape.initial(), MAIN, entry) == []  # type: ignore[arg-type]
+    return watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
 
 
 def test_決まった間隔で測り_前の値と並べて残す() -> None:
     world, entry = Watching(_row(10)), shape.new_entry()
     _observe(world, entry)
-    watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+    watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
     assert world.measured == 1  # 間隔がたつまで測らない
     _observe(world, entry, 20)
     kept = entry[health.KEY]
@@ -230,7 +230,7 @@ def test_測りが動いている間と中断とサブリポジトリでは起�
     entry["leaving"], world.is_sub_repository = case == "leaving", lambda main: case == "sub"
     if case == "running":
         world.active, entry[health.KEY] = True, {**watch_health.EMPTY, "run": {"at": "x"}}
-    watch_health.observe_health(world, MAIN, entry, case == "paused")  # type: ignore[arg-type]
+    watch_health.observe_health(world, shape.initial(), MAIN, entry, case == "paused")  # type: ignore[arg-type]
     assert world.measured == 0
 
 
@@ -240,7 +240,7 @@ def test_測れなければ理由を残し_いつもの間隔を待たずに測�
     _observe(world, entry)
     assert entry[health.KEY]["error"] == world.error
     entry[health.KEY]["at"] = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-    watch_health.observe_health(world, MAIN, entry)  # type: ignore[arg-type]
+    watch_health.observe_health(world, shape.initial(), MAIN, entry)  # type: ignore[arg-type]
     assert world.measured == 2
 
 

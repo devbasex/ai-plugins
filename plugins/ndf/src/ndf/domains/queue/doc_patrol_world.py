@@ -8,11 +8,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.domains.queue import debt_run, doc_patrol_run
+from ndf.domains.queue import base_span, debt_run, doc_patrol_run, patrol_record
+from ndf.domains.queue.sub_patrols import DOCS
 
 # 文書の巡回（`ndf supervisor --doc-patrol`）を起動したときの、このプロセスの起動の表のキーと、起動するサブコマンドと引数
 DOC_KEY = -5
 DOC_ARGS = (doc_patrol_run.TOOL, doc_patrol_run.OPTION)
+
+# ほかの計画の巡回を写した記録の、契機の文
+SHARED = "ほかの計画の巡回"
 
 
 class Changes(NamedTuple):
@@ -49,6 +53,20 @@ class DocPatrolOps:
     def doc_record(self: Any, main: str) -> Optional[dict[str, Any]]:
         """巡回の記録。まだ巡回していなければ None。"""
         return doc_patrol_run.read_patrolled(self._run_folder(main))
+
+    def share_docs(self: Any, main: str) -> Optional[patrol_record.Record]:
+        """巡回の記録（時刻と見たコミット）を、手元とほかの計画と共有する記録の新しいほうにそろえ、共有する記録を返す。
+        手元が新しいのは、共有を始める前の巡回があるとき。まだ見えない機能（`hidden`）は共有せず、手元に残す。"""
+        folder, shared = self._run_folder(main), patrol_record.read_patrol(Path(main), DOCS)
+        mine = doc_patrol_run.read_patrolled(folder)
+        if mine is not None and (shared is None or (shared.commit != mine["commit"] and shared.before(mine["at"]))):
+            return patrol_record.note_patrol(Path(main), DOCS, shared, mine["at"], mine["commit"]) or shared
+        if shared is not None and shared.commit is not None and (mine is None or shared.commit != mine["commit"]):
+            version = base_span.latest_version(debt_run.patrol_base(Path(main))._replace(head=shared.commit))
+            hidden = mine["hidden"] if mine is not None else []
+            row = {"at": shared.at, "commit": shared.commit, "version": version, "trigger": SHARED, "hidden": hidden}
+            doc_patrol_run.write_patrolled(folder, row)
+        return shared
 
     def note_doc_version(self: Any, main: str, version: str) -> None:
         """コードが変わらずに出たリリースを、記録のバージョンに写す（後の小さな変更を、そのリリースの契機と読まない）。"""

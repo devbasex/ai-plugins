@@ -19,6 +19,9 @@
 定義の `cost` が真の見るものは、起票とコメントの文から額・アカウント・資源の識別子を伏せ（`cost_text`）、起票した Issue を本筋の開発の Issue より
 後の順に並べる（`behind_issues`）。
 
+メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリでは、健全さの見張りを選んだものだけを、その設定の間隔で測る。前に測った時刻はほかの計画と
+共有し、始めるときに共有の記録を書けた計画だけが測る（`_claim_due`。#7271）。
+
 Issue の題には値を入れず、開いている同じ問題の Issue を題で見分ける。見るものを増やす手順は `health` にある。
 """
 
@@ -35,9 +38,12 @@ from ndf.contracts import limits
 from ndf.core import tracker
 from ndf.domains.queue import cost_text, elapsed, health, history, periodic_file
 from ndf.domains.queue.health import KEY, LOOKED, POLICY, TABLES, Item
+from ndf.domains.queue.patrol_rules import finish_shared, patrol_rule
+from ndf.domains.queue.sub_patrols import HEALTH, INTERVAL
 from ndf.domains.run import operation, record
 
 if TYPE_CHECKING:
+    from ndf.domains.queue.sub_patrols import Patrol
     from ndf.domains.queue.world import World
 
 # 見張りが起票する Issue の題の先頭（開いている件数と、同じ問題の Issue を見分ける）
@@ -51,6 +57,8 @@ NO_TARGET = "目標の設定が無い"
 # 測りの失敗の理由・行ごとの記録・見るものごとの最後に測った時刻・見るものごとの `--status` に出す表
 EMPTY: Mapping[str, Any] = {"run": None, "at": None, "said": None, "error": None, "items": {}, LOOKED: {}, TABLES: {}}
 ASK = "ask"
+# 流している測りの、ほかの計画と共有する記録の名前の並びのキー
+SHARED = "shared_records"
 # 見るもの 1 つの記録: 測った値の並び・起票した Issue と、そのときの値と、値が増え方なら比べた元の量・閉じたのを見つけた時刻・閉じても良くならなかったときの値
 FRESH: Mapping[str, Any] = {"log": [], "issue": None, "before": None, "base": None, "closed": None, "unhelped": None}
 
@@ -264,6 +272,8 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
     """終わった測りの結果を計画と Issue へ反映し、判断へ渡す出来事を返す。減らし方を AI に聞くものがあれば、しきい値に対して値のいちばん大きい 1 件を聞き始める。"""
     got, items, filed, asks = world.health_result(main), dict(kept["items"]), list[int](), list[Any]()
     said, error, run = "", got["error"], None
+    for kind in kept["run"][SHARED] if SHARED in kept["run"] else ():
+        finish_shared(world, main, kind)
     if error is None:
         try:
             texts, filed, asks = _settle_rows(world, main, got, items)
@@ -310,7 +320,7 @@ def _reflect_advice(world: World, main: str, entry: dict[str, Any], kept: Mappin
 
 def _plan_filed(main: str, entry: dict[str, Any], filed: Sequence[int]) -> list[str]:
     """起票した Issue を計画へ入れ、判断へ渡す出来事を返す。"""
-    periodic_file.plan_filed(entry, filed)
+    periodic_file.plan_filed(entry, filed, patrol=HEALTH)
     return [f"健全さの見張りが Issue {tracker.shown_ref(main, n)} を作った（ほかの Issue と同じく、待機へ入れるかを決める）" for n in filed]
 
 
@@ -325,10 +335,50 @@ def behind_issues(entry: Mapping[str, Any]) -> set[int]:
     return {issues[name] for name, item in owners.items() if item is not None and item.cost}
 
 
-def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
+def _claim_due(world: World, main: str, kept: dict[str, Any], rule: Patrol) -> tuple[list[str], list[str]]:
+    """メインリポジトリの設定の間隔 `rule` がたち、ほかの計画と共有する記録に始めると書けた、記録の名前と見るもの。
+
+    自分の間隔を持つ見るもの（`rule.frequency` に ID がある）は 1 つずつ、ほかはまとめて 1 つの記録を持つ。ほかの計画が先に測っていれば、
+    その時刻を `kept` に写して次の間隔を待つ。"""
+    groups: dict[str, list[str]] = {}
+    for name in world.health_intervals(main):
+        groups.setdefault(f"{HEALTH}-{name}" if name in rule.frequency else HEALTH, []).append(name)
+    claimed, due = list[str](), list[str]()
+    for kind, names in groups.items():
+        seconds = rule.frequency[names[0] if names[0] in rule.frequency else INTERVAL]
+        if not health.due_items(kept, dict.fromkeys(names, seconds)):
+            continue
+        seen = world.patrol_record(main, kind)
+        if seen is not None and elapsed.looked_lately({"at": seen.at}, seconds):
+            kept[LOOKED] = {**kept[LOOKED], **dict.fromkeys(names, seen.at)}
+        elif world.begin_patrol(main, kind, seen):
+            claimed.append(kind)
+            due += names
+    return claimed, due
+
+
+def _start_if_due(world: World, main: str, entry: dict[str, Any], kept: dict[str, Any], rule: Optional[Patrol]) -> None:
+    """間隔のたった見るものがあれば測りを起動する。`rule` はメインリポジトリの設定で決まる決まりで、その設定で決めなければ None。"""
+    if rule is None:
+        if not world.is_sub_repository(main) and health.due_items(kept, world.health_intervals(main)):
+            world.health_measure(main)
+            entry[KEY] = {**kept, "run": {"at": record.now()}}
+        return
+    if not rule.runs:
+        return
+    claimed, due = _claim_due(world, main, kept, rule)
+    if claimed:
+        world.health_measure(main, due)
+        entry[KEY] = {**kept, "run": {"at": record.now(), SHARED: claimed}}
+    elif kept[LOOKED]:
+        entry[KEY] = kept
+
+
+def observe_health(world: World, state: Mapping[str, Any], main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
     """終わった測りがあれば結果を反映し、流していなければ、間隔のたった見るものがあれば測りを起動する。判断へ渡す出来事を返す。
 
-    中断の間（`paused`）・計画から外す途中・サブリポジトリ（自動で起票しない。#7103）では起動しない。"""
+    中断の間（`paused`）・計画から外す途中・サブリポジトリ（自動で起票しない。#7103）では起動しない。
+    ただしメインリポジトリの設定で決まるサブリポジトリは、その設定に従う（#7271）。"""
     found = entry.get(KEY)  # 前のバージョンの計画は項目を持たない
     kept = dict(EMPTY) if found is None else {**EMPTY, **found}
     if kept["run"] is not None:
@@ -338,9 +388,7 @@ def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool 
     if entry["leaving"] or paused or (kept["error"] is not None and elapsed.looked_lately(kept, limits.seconds(POLICY))):
         return []
     try:
-        if not world.is_sub_repository(main) and health.due_items(kept, world.health_intervals(main)):
-            world.health_measure(main)
-            entry[KEY] = {**kept, "run": {"at": record.now()}}
+        _start_if_due(world, main, entry, kept, patrol_rule(world, state, main, entry, HEALTH))
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定の読み取りか起動に失敗しても、計画は止めずに測り直す
         error = f"健全さの測りを始められない: {type(exc).__name__}: {exc}"
         print(f"{main} の{error}", file=sys.stderr, flush=True)
