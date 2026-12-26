@@ -19,10 +19,12 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
+from ndf.core import tracker
 from ndf.domains.queue import health, periodic_file
 from ndf.domains.queue.health import KEY, POLICY, Item
 from ndf.domains.run import operation, record
@@ -97,6 +99,7 @@ class _Settling:
 
     def __init__(self, world: World, main: str, most: int) -> None:
         self.world, self.main, self.most = world, main, most
+        self.name = partial(tracker.shown_ref, main)  # Issue の番号を、人が読む文に書く形
         self.opened: dict[int, str] = world.titled_all(main, TITLE_HEAD)
 
     def settle(
@@ -123,7 +126,7 @@ class _Settling:
         if why is not None:
             return "。".join([*said, why]), None
         number = self._file(item, row, kept, value)
-        return "。".join([*said, f"Issue #{number} を作った"]), number
+        return "。".join([*said, f"Issue {self.name(number)} を作った"]), number
 
     def _remeasured(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any]) -> str:
         """起票した Issue が閉じた後: 初めは閉じたことだけを残し、次の間隔の値で、良くなったかを Issue に残す。
@@ -131,13 +134,13 @@ class _Settling:
         number = kept["issue"]
         if kept["closed"] is None:
             kept["closed"] = record.now()
-            return f"Issue #{number} が閉じたので、{f'{item.settle_days:g} 日後' if item.settle_days else '次の間隔'}に測り直す"
+            return f"Issue {self.name(number)} が閉じたので、{f'{item.settle_days:g} 日後' if item.settle_days else '次の間隔'}に測り直す"
         if periodic_file.looked_lately({"at": kept["closed"]}, timedelta(days=item.settle_days).total_seconds()):
-            return f"Issue #{number} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
+            return f"Issue {self.name(number)} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
         better, said = _after_fix(item, row, kept["before"])
         self.world.comment(self.main, number, f"{said}\n\n{_evidence(item, row)}")
         kept.update(issue=None, before=None, closed=None, unhelped=None if better else row["value"])
-        return f"#{number} の{said}"
+        return f"{self.name(number)} の{said}"
 
     def _add_numbers(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[Mapping[str, Any]], number: int) -> str:
         """開いている Issue に値を足す。しきい値の中の値は、中に戻ったときに 1 回だけ足す。"""
@@ -151,7 +154,7 @@ class _Settling:
                 number,
                 f"健全さの見張りの値: {_number_line(item, row, last and last['value'])}。{state}\n\n{_evidence(item, row)}",
             )
-        return f"Issue #{number} が開いている"
+        return f"Issue {self.name(number)} が開いている"
 
     def _reason_not_filed(self, row: Mapping[str, Any], kept: Mapping[str, Any]) -> Optional[str]:
         """しきい値を超えていても起票しない理由。起票するなら None。"""
@@ -207,7 +210,7 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
         print(f"{main} の健全さの見張り: {error}", file=sys.stderr, flush=True)
     entry[KEY] = {"run": None, "at": record.now(), "said": said or error, "error": error, "items": items}
     periodic_file.plan_filed(entry, filed)
-    return [f"健全さの見張りが Issue #{n} を作った（ほかの Issue と同じく、待機へ入れるかを決める）" for n in filed]
+    return [f"健全さの見張りが Issue {tracker.shown_ref(main, n)} を作った（ほかの Issue と同じく、待機へ入れるかを決める）" for n in filed]
 
 
 def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:

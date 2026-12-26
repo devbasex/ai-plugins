@@ -100,6 +100,12 @@ def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Place:
     return Place(tmp_path, monkeypatch)
 
 
+def test_本文で_Issue_を指すマージ済みの_PR_があれば_作りが済んでいる(place: Place) -> None:
+    assert place.world.built_issues(str(place.main), [ISSUE, 102]) == {ISSUE}
+    place.hub.merge = None  # まだマージしていない
+    assert place.world.built_issues(str(place.main), [ISSUE]) == set()
+
+
 # --- NDF のプラグイン ---
 
 

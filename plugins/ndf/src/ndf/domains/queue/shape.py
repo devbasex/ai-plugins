@@ -103,6 +103,8 @@ PARENTS = "parents"
 # 計画のリポジトリの、本文の `## 着手の条件` が揃うのを待つ Issue（ラベル `ndf: waiting`）の項目。読み取った条件・前回の評価の結果と時刻・
 # 本文の更新時刻を持ち、本文が変わらない間は読み直さない（`start_waits`。#6154）
 WAITS = "waits"
+# 計画のリポジトリの、受け入れテストを一覧にするために周が読んだ値（作りが済んだ Issue・変更が届くのを待つ行。`acceptance`。#7246）の項目。まだ読んでいなければ None
+ACCEPTANCE = "acceptance"
 # 計画のリポジトリの、人の要望が人の作業を待つと回答して条件待ちにした Issue の項目。条件が揃っても流さず、判断し直す（#6330）
 PEOPLE = "people"
 # 計画のリポジトリの、人の要望で「ある Issue が始まる（か閉じる）まで流さない」と頼まれた Issue と、待つ相手・条件の項目（`holds`。#6628）
@@ -234,7 +236,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [],
-        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,

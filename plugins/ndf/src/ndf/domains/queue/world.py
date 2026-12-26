@@ -182,6 +182,8 @@ class World(
         self._merged: dict[str, tuple[str, str, int]] = {}
         # リポジトリごとの、変更が届いたかを決めるために GitHub から読んだ値（`arrivals`。#7245）
         self._arrived: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
+        # リポジトリごとの、作りが済んだかを決めるために GitHub から読んだ値（`built_issues`。`arrivals` とは読み直す時刻が違う。#7246）
+        self._built: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
         self._tidy = tidy_world.Tidier()  # 作業場所とコンテナの片付けの間隔（#6751）
 
     def _git(self, main: str) -> git.Git:
@@ -193,6 +195,10 @@ class World(
     def _issues(self, main: str) -> trackers.Tracker:
         """リポジトリの Issue の管理先のアダプター（GitHub Issues か Redmine。#6347）。"""
         return trackers.open_tracker(Path(main), lambda: self._hub(main))
+
+    def repo_name(self, main: str) -> str:
+        """リポジトリの名前（`owner/repo`）。"""
+        return str(self._git(main).remote_repo())
 
     def fresh_issues(self) -> None:
         """次に読む開いている Issue の一覧を、GitHub と合わせてから使う（周の始めと、流す前の読み直しで呼ぶ）。"""
@@ -436,7 +442,7 @@ class World(
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
         if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):
-            raise ValueError(f"#{number} の本文の着手の条件に「{condition}」の行が無い")
+            raise ValueError(f"{tracker.shown_ref(main, number)} の本文の着手の条件に「{condition}」の行が無い")
 
     def note_progress(self, main: str, number: int, line: str) -> None:
         """Issue `number` の本文の `## 進行` に `line` を 1 行足す。同じ行があれば足さない（#6518）。"""
@@ -447,7 +453,7 @@ class World(
         issues = self._issues(main)
         changed = start_conditions.human_to_check(issues.body(number), condition, environment)
         if changed is None:
-            raise ValueError(f"#{number} の本文の着手の条件に、チェックの付いていない「{condition}」の行が無い")
+            raise ValueError(f"{tracker.shown_ref(main, number)} の本文の着手の条件に、チェックの付いていない「{condition}」の行が無い")
         heading = start_conditions.HEADING
         issues.put_in_body(number, heading, f"{heading}\n\n{start_conditions.section_text(changed, heading)}\n")
 

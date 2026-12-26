@@ -36,6 +36,7 @@ from ndf.domains.queue.shape import (
     RUNNING,
     VERSIONED,
     WAITING,
+    issue_name,
     release_state,
 )
 from ndf.domains.queue.answers import HELD, approve_release
@@ -94,20 +95,20 @@ def _release_question(level: str, version: str, scope: Mapping[str, Any]) -> str
     )
 
 
-def _met(world: World, main: str, until: Optional[int], errors: list[str]) -> bool:
+def _met(world: World, main: str, entry: Mapping[str, Any], until: Optional[int], errors: list[str]) -> bool:
     """「まだ出さない」に添えた条件の Issue が閉じたか。条件が無いか、閉じたかを読めなければ偽（#6110）。"""
     met = False
     if until is not None:
-        with collect_failure(errors, f"「まだ出さない」に添えた条件の #{until} が閉じたかを読めない"):
+        with collect_failure(errors, f"「まだ出さない」に添えた条件の {issue_name(entry, until)} が閉じたかを読めない"):
             met = world.issue_closed(main, until)
     return met
 
 
-def _stop(world: World, main: str, answer: Mapping[str, Any], errors: list[str]) -> dict[str, Any]:
+def _stop(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> dict[str, Any]:
     """人の「まだ出さない」の止め（`RELEASE_STOP`）。もう閉じている Issue を条件に添えたら、条件の無い止めにする
     （次の判断ですぐもう一度問わないため）。"""
     until = answer.get("release_until")
-    return {"until": None if _met(world, main, until, errors) else until, "evidence": answer["evidence"]}
+    return {"until": None if _met(world, main, entry, until, errors) else until, "evidence": answer["evidence"]}
 
 
 def _answers_release(wishes: Sequence[Mapping[str, Any]], versions: set[str], pull: str = "") -> bool:
@@ -131,7 +132,7 @@ def _settle_release_approval(
         where, named = ("版上げの PR", f" {pull} かバージョン") if pull else ("リリースの承認", "バージョン")  # PR を作らない形は PR が空
         errors.append(f"{where}への回答は、人の要望が{named} {version} を挙げていないので受け取らない")
     elif answer["release"] is None:
-        entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, answer, errors)
+        entry[RELEASE_RUN], entry[RELEASE_ANSWER], entry[RELEASE_STOP] = None, None, _stop(world, main, entry, answer, errors)
     elif on_github.KEY in run["approval"]:
         errors.append(f"版上げの {pull} は GitHub の上の承認かマージを待つので、会話の承認では進めない")
     elif run.get(HELD):
@@ -225,7 +226,7 @@ def _still_stopped(world: World, main: str, entry: dict[str, Any], errors: list[
     """人の「まだ出さない」の止めが残っているか。残っていれば出さず問わない。添えた条件が満ちたら止めを外し、この判断で 1 回だけもう一度問う（#6110）。"""
     if entry[RELEASE_STOP] is None:
         return False
-    if _met(world, main, entry[RELEASE_STOP]["until"], errors):
+    if _met(world, main, entry, entry[RELEASE_STOP]["until"], errors):
         entry[RELEASE_STOP] = None
         return False
     entry[RELEASE_ASK] = entry["release"] = entry[RELEASE_HELD] = None
@@ -376,7 +377,7 @@ def _settle_level(
         replied = False
     if replied and _take_release_answer(entry, level, wishes, errors, says):
         if level is None and entry[RELEASE_ASK] is None:
-            entry[RELEASE_STOP] = _stop(world, main, answer, errors)
+            entry[RELEASE_STOP] = _stop(world, main, entry, answer, errors)
         return
     if _still_stopped(world, main, entry, errors):
         return

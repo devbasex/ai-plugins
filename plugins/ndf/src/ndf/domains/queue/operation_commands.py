@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import result
+from ndf.core import tracker
 from ndf.domains.queue import operations, runner, verifications
 from ndf.domains.queue.shape import handed_issues
 from ndf.domains.run import criteria_marks, operation, start_conditions
@@ -76,6 +77,10 @@ class Desk(NamedTuple):
     entry: Optional[Mapping[str, Any]]
     issues: trackers.Tracker
 
+    def name(self, number: int) -> str:
+        """Issue の番号を、人が読む文に書く形（`tracker.shown_ref`）。"""
+        return tracker.shown_ref(self.main, number)
+
     def refuse(self, why: str, kind: str = "precondition") -> dict[str, Any]:
         return result.stopped(self.tool, kind, why)
 
@@ -97,7 +102,7 @@ def operate(args: argparse.Namespace, desk: Desk) -> dict[str, Any]:
     number = named_number(args)
     assert number is not None  # 呼び出し元が確かめた
     if not desk.issues.is_operation(number):
-        return desk.refuse(f"#{number} は運用の Issue（ラベル {operation.LABEL}）ではない")
+        return desk.refuse(f"{desk.name(number)} は運用の Issue（ラベル {operation.LABEL}）ではない")
     if args.later is not None:
         return _put_off(desk, number)
     if args.done is not None:
@@ -110,7 +115,7 @@ def _mark_steps(desk: Desk, number: int, steps: list[int], said: str) -> dict[st
     body = desk.issues.body(number)
     count = len(operation.steps_of(body))
     if count < max(steps):
-        return desk.refuse(f"#{number} の手順は {count} 個で、{max(steps)} 番は無い（何も変えていない）", "invalid")
+        return desk.refuse(f"{desk.name(number)} の手順は {count} 個で、{max(steps)} 番は無い（何も変えていない）", "invalid")
     section = operation.finished_steps(body, steps, said)
     if section is not None:
         desk.issues.put_steps(number, section)
@@ -118,13 +123,13 @@ def _mark_steps(desk: Desk, number: int, steps: list[int], said: str) -> dict[st
     desk.retract(number, "手順が済んだ", [i for i, step in enumerate(operation.steps_of(body), 1) if not step.done])
     desk.tell(number, operations.STEP_DONE)
     following = operations.step_text(operations.brief(number, None, body))
-    return desk.done(f"#{number} の手順 {'・'.join(map(str, steps))} を済みにした。{following}")
+    return desk.done(f"{desk.name(number)} の手順 {'・'.join(map(str, steps))} を済みにした。{following}")
 
 
 def _put_off(desk: Desk, number: int) -> dict[str, Any]:
     """渡している Issue を後回しにする。本文に揃っていない着手の条件があれば、条件待ちのラベルを付け、揃うまで渡さない。"""
     if desk.entry is None or number not in handed_issues(desk.entry):
-        return desk.refuse(f"#{number} はオーガナイザーへ渡していないので、後回しにするものが無い")
+        return desk.refuse(f"{desk.name(number)} はオーガナイザーへ渡していないので、後回しにするものが無い")
     body = desk.issues.body(number)
     waits = bool(start_conditions.read_conditions(body)) and not start_conditions.all_checked(body)
     if waits:
@@ -134,7 +139,7 @@ def _put_off(desk: Desk, number: int) -> dict[str, Any]:
         return desk.refuse("回っている計画が無い。ndf supervisor で計画を回してから打つ")
     desk.retract(number, "後回しにした")
     when = "着手の条件が揃うと、もう一度渡す" if waits else f"{until} を過ぎて順番が来ると、もう一度渡す（--ask で流すと頼めばすぐ）"
-    return desk.done(f"#{number} を後回しにし、キューへ戻した。{when}")
+    return desk.done(f"{desk.name(number)} を後回しにし、キューへ戻した。{when}")
 
 
 def _close_finished(desk: Desk, number: int) -> dict[str, Any]:
@@ -144,9 +149,9 @@ def _close_finished(desk: Desk, number: int) -> dict[str, Any]:
     left += [f"手順 {i}（{s.who}）: {s.text}" for i, s in enumerate(operation.steps_of(body), 1) if not s.done]
     if left:
         how = "確かめた受け入れ条件は本文の行にチェックを付け、手順は --step-done で済みにする"
-        return desk.refuse(f"#{number} を閉じない。残り: {' / '.join(left)}。{how}")
+        return desk.refuse(f"{desk.name(number)} を閉じない。残り: {' / '.join(left)}。{how}")
     if not desk.issues.is_closed(number):
         desk.issues.close_with_note(number, CLOSED_NOTE)
     desk.retract(number, "Issue を閉じた")
     desk.tell(number, operations.DONE)
-    return desk.done(f"#{number} を閉じた。この Issue を待つ Issue は、次の周で動く")
+    return desk.done(f"{desk.name(number)} を閉じた。この Issue を待つ Issue は、次の周で動く")

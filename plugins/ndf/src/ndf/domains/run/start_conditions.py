@@ -265,6 +265,11 @@ def drop_section(body: str, heading: str) -> str:
     return body if found is None else (body[: found.start()] + body[found.end() :]).rstrip() + "\n"
 
 
+def condition_texts(text: str) -> tuple[str, ...]:
+    """検証リクエストなどが挙げた条件の文 `text`（`human: ` を省いてもよい）が当たる、行の文の頭。"""
+    return same_text(text), f"{HUMAN}: {' '.join(text.split())}"
+
+
 def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (HUMAN, DECIDE)) -> Optional[str]:
     """本文の `## 着手の条件` の、種類が `kinds`（既定は人の回答で済む `human:`・`decide:`）で文が `text` の行（`human: ` を省いてもよい）の
     先頭を `- [x]` にし、末尾に `note` を足した本文。行が無ければ None。チェック済みの行は変えない（同じ回答を 2 回記録しても 1 回と同じ）。
@@ -272,11 +277,11 @@ def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (H
     found = issue_body.section_pattern(HEADING).search(body)
     if found is None:
         return None
-    wanted = {same_text(text), f"{HUMAN}: {' '.join(text.split())}"}
+    wanted = condition_texts(text)
     lines = found[1].split("\n")
     for i, line in enumerate(lines):
         parsed = condition_of(line)
-        if parsed is not None and parsed["kind"] in kinds and any(parsed["text"].startswith(w) for w in wanted):
+        if parsed is not None and parsed["kind"] in kinds and parsed["text"].startswith(wanted):
             if not parsed["checked"]:
                 lines[i] = f"- [x] {parsed['text']}（{note}）"
             section = f"{HEADING}\n" + "\n".join(lines)

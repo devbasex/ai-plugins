@@ -29,7 +29,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 使う側は `waits` に `counterpart`（済むのを待つ）か `counterpart_version`（変更を含むバージョンが出るのを待つ）を持つ（#7229）。
 同じファイルを変えそうな、同じテーマの先の Issue が終わるのを待つ Issue は `waits` に `same_files` と相手の Issue を持つ（#7242）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
-`metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
+`metrics.repos` の `open_pulls` に出る（#6979）。受け入れテストの行は、待っているものと一緒に `metrics.acceptance_tests` に出す（`acceptance`。#7246）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
+    acceptance,
     arrival,
     authors,
     concurrency,
@@ -788,5 +789,6 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),
         "intake": _intake_count(),
+        "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.tests_of(main, entry)],  # #7246
     }
     return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)
