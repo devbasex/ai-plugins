@@ -97,7 +97,7 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> bool:
     got["missing_env"] = verify_plan.missing_env(got["envs"], os.environ) if got["enabled"] else {}
     if got["enabled"]:
         started = {verify_plan.line_key(r) for run in got["runs"] if not _unstarted(run) for r in run["rows"]}
-        got["unarrived"] = _unarrived(world, main, [r for r in _due_checks(entry) if verify_plan.line_key(r) not in started])
+        got["unarrived"] = unarrived(world, main, [r for r in _due_checks(entry) if verify_plan.line_key(r) not in started])
         observe_usage(world, main, entry, got)  # 確かめに行く前に、利用の記録で済んだ行を拾う（#6675）
         rows = _due_checks(entry)
         _drop_closed(world, main, entry, got)
@@ -110,8 +110,8 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> bool:
     return moved
 
 
-def _unarrived(world: World, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, arrival.Wait]:
-    """`check:` の行 `rows` のうち、変更が確かめる環境に届いていないものの、行のキー → 待っているものと説明（#7245）。毎回、今の環境で
+def unarrived(world: World, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, arrival.Wait]:
+    """確かめる行 `rows` のうち、変更が確かめる環境に届いていないものの、行のキー → 待っているものと説明（#7245）。毎回、今の環境で
     決めるので、前のバージョンへ戻せば待つ形に戻る。読めなければ、どの行も届いていないとする。"""
     try:
         return dict(world.arrivals(main, rows))
@@ -208,7 +208,7 @@ def usage_once(world: World, main: str) -> list[dict[str, Any]]:
     refs, queries = start_waits.due_reads(waits, _cycle_time(), 0)
     if refs or queries:
         start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), _cycle_time().isoformat(timespec="seconds"))
-    late = _unarrived(world, main, verify_plan.checkable_rows(waits))
+    late = unarrived(world, main, verify_plan.checkable_rows(waits))
     return observe_usage(world, main, {WAITS: waits}, {**new_verify(), "unarrived": late})
 
 

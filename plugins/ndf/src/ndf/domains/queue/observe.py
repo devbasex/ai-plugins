@@ -149,6 +149,7 @@ from ndf.domains.queue.shape import (
     drop_rows,
     failed_pulls,
     fix_of,
+    issue_name,
     locked_issues,
     put_fix_first,
     release_row,
@@ -243,7 +244,7 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
     if row["state"] == STALLED:
         entry[NOTICED].append({k: row[k] for k in ("issue", "state", "step")})
     replace_row(entry, "stuck", row)
-    return False, f"#{row['issue']} が止まった（{row['state']}: {row['reason']}）"
+    return False, f"{issue_name(entry, row['issue'])} が止まった（{row['state']}: {row['reason']}）"
 
 
 def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]:
@@ -255,10 +256,10 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]
     for row in list(entry[APPROVALS]):
         note = row["approval"].get(on_github.KEY)
         if note is None:
-            with _keep_previous(f"#{row['issue']} の Issue と PR の状態を読めない"):  # 外さずに残し、次の周で読み直す
+            with _keep_previous(f"{issue_name(entry, row['issue'])} の Issue と PR の状態を読めない"):  # 外さずに残し、次の周で読み直す
                 happened += answers.drop_ended(world, main, entry, row)
             continue
-        with _keep_previous(f"#{row['issue']} の PR の承認とマージを読めない"):
+        with _keep_previous(f"{issue_name(entry, row['issue'])} の PR の承認とマージを読めない"):
             if world.settled_on_github(main, note):
                 answers.resume_waiting(entry, row["issue"])
     run = entry[RELEASE_RUN]
@@ -367,7 +368,7 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     referee.escalate_gates(entry)
     up = referee.decision_reasons(entry)
     for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up]:
-        with _keep_previous(f"#{number} の決めることを質問にできない"):
+        with _keep_previous(f"{issue_name(entry, number)} の決めることを質問にできない"):
             world.ask_decision(main, number, condition, up[(number, condition)])
 
 
@@ -383,19 +384,19 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("条件待ちの Issue を読めない"):
         rows = start_waits.written_rows(ticket_target.waiting_with_named(world, main, entry), {*entry["running"], *locked_issues(entry)})
         waits = start_waits.refreshed_waits(rows, entry[WAITS])
-        _read_conditions(world, main, waits)
+        _read_conditions(world, main, entry, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)
     freed: list[int] = []
     closed: set[int] = set()
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
         if start_waits.verified(row):  # マージ後の確かめ（check:）が残っていた Issue は ndf run へ流し直さずに閉じる（#6386）
-            with _keep_previous(f"#{row['issue']} の確かめが済んだが閉じられない"):
+            with _keep_previous(f"{issue_name(entry, row['issue'])} の確かめが済んだが閉じられない"):
                 world.close(main, row["issue"], start_waits.VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）")
                 entry[WAITS] = [w for w in entry[WAITS] if w["issue"] != row["issue"]]
                 closed.add(row["issue"])
             continue
-        with _keep_previous(f"#{row['issue']} の条件待ちのラベルを外せない"):
+        with _keep_previous(f"{issue_name(entry, row['issue'])} の条件待ちのラベルを外せない"):
             done = start_waits.unticked_human(row)
             if done:  # 始める直前に本文だけを読んでも、済んだと分かるようにする（#7093）
                 world.tick_human(main, row["issue"], done)
@@ -407,12 +408,12 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     _restore_stuck(world, main, entry, sorted(before - waiting - closed - set(entry["queue"])))
 
 
-def _read_conditions(world: World, main: str, waits: Sequence[dict[str, Any]]) -> None:
+def _read_conditions(world: World, main: str, entry: Mapping[str, Any], waits: Sequence[dict[str, Any]]) -> None:
     """条件待ちの行 `waits` の、名指しした Issue の状態と、読む時期の来た検索の件数を読んで写す。
     「変更要求」の回答がある設計の PR がマージ済みかも読む。読めなければ、次の周で読み直す（#7192）。"""
     for row in waits:
         if (design := row.get(start_waits.REDESIGN)) is not None and start_waits.unmet_of(row):
-            with _keep_previous(f"#{row['issue']} の設計の PR を読めない"):
+            with _keep_previous(f"{issue_name(entry, row['issue'])} の設計の PR を読めない"):
                 row[start_waits.REDESIGNING] = world.design_merged(main, row["issue"], design)
     refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
     if refs or queries:
@@ -427,10 +428,10 @@ def hold_unready(world: World, main: str, entry: dict[str, Any], numbers: Sequen
     with _keep_previous("これから始める Issue の着手の条件を読めない"):
         waits = start_waits.queued_waits(world.queued_rows(main, numbers))
     with _keep_previous("これから始める Issue が名指しした Issue と検索を読めない（揃っていないとする）"):
-        _read_conditions(world, main, waits)
+        _read_conditions(world, main, entry, waits)
     waits = [w for w in waits if start_waits.blocks_start(w)]
     for row in waits:
-        with _keep_previous(f"#{row['issue']} に条件待ちのラベルを付けられない"):
+        with _keep_previous(f"{issue_name(entry, row['issue'])} に条件待ちのラベルを付けられない"):
             world.wait_added(main, row["issue"])
     entry[WAITS] = [*entry[WAITS], *waits]
     return bool(waits)
@@ -653,11 +654,11 @@ def read_usage(world: World) -> list[dict[str, Any]]:
         return []
 
 
-def worktree_request(item: Mapping[str, Any]) -> str:
-    """消せなかった閉じた Issue の作業場所の、確かめと削除のリクエストの文（#6751）。"""
+def worktree_request(item: Mapping[str, Any], name: str) -> str:
+    """消せなかった閉じた Issue の作業場所の、確かめと削除のリクエストの文（#6751）。`name` は番号（`shape.issue_name` の形）。"""
     trees = "・".join(item["worktrees"]) or item["name"]
     return (
-        f"Issue #{item['issue']} は閉じたが、{item['reason']}ので作業場所 {trees} を自動では消さない。"
+        f"Issue {name} は閉じたが、{item['reason']}ので作業場所 {trees} を自動では消さない。"
         f"中身を確かめ、残す必要が無ければ git worktree remove --force <作業場所> と git branch -D {item['name']} で消す"
     )
 
@@ -671,7 +672,9 @@ def _tidy(world: World, main: str, entry: dict[str, Any]) -> None:
             return
         entry[ESCALATED] = [e for e in entry[ESCALATED] if e["kind"] != referee.WORKTREE_KIND]
         for item in kept:
-            referee.escalate(entry, referee.WORKTREE_KIND, item["issue"], item["name"], worktree_request(item))
+            referee.escalate(
+                entry, referee.WORKTREE_KIND, item["issue"], item["name"], worktree_request(item, issue_name(entry, item["issue"]))
+            )
 
 
 def _disk_reason(world: World, main: str, entry: Mapping[str, Any]) -> dict[str, Optional[str]]:
@@ -807,7 +810,7 @@ def _put_continues(entry: dict[str, Any], lefts: Mapping[int, int]) -> list[str]
         drop_row(entry, VERIFYING, n)  # 残りにコードの作業がある partial は確かめ待ちに置かず、次の判断が流す（#6557）
         reason = continue_reason(left)
         replace_row(entry, CONTINUES, {"issue": n, "reason": reason})
-        happened.append(f"#{n} の{reason}")  # キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6608）
+        happened.append(f"{issue_name(entry, n)} の{reason}")  # キューに別の Issue があっても、判断が今の優先順位で続きを並べる（#6608）
     return happened
 
 
@@ -894,7 +897,7 @@ def new_in_scope(entry: Mapping[str, Any]) -> list[str]:
     seen = None if entry["last"] is None else entry["last"].get(INSIDE)
     if seen is None or entry["queue"]:
         return []
-    return [f"流してよい範囲に新しい Issue: #{n}" for n in entry[INSIDE] if n not in seen]
+    return [f"流してよい範囲に新しい Issue: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in seen]
 
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
@@ -963,7 +966,7 @@ def _wait_added(world: World, main: str, entry: dict[str, Any], states: Mapping[
         got, _step, reason = states[n]
         if got != flow.STOPPED or not claims.waits_added(reason) or n in waiting_issues(entry):
             continue
-        with _keep_previous(f"#{n} の足された着手の条件を待てない（止まりにする）"):
+        with _keep_previous(f"{issue_name(entry, n)} の足された着手の条件を待てない（止まりにする）"):
             entry[WAITS] = [*entry[WAITS], *start_waits.refreshed_waits([world.wait_added(main, n)], [])]
 
 

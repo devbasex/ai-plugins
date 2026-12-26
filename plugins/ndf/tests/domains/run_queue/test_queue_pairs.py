@@ -199,6 +199,31 @@ def test_先に作れる形の使う側は_blocked_by_と_after_があっても�
     assert "口が無ければ今のとおり動く形" in world.sections[fac(1)] and "今のとおり動く形" not in world.sections[ndf(11)]
 
 
+def test_着手の条件を外せなくても計画は止まらず_ほかに待つ相手が残る_Issue_は待ったままにする(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """現状固定（#7257）: `_pass_through` の、本文を直せないときと、ほかの blocked by が残るとき。"""
+    after = f"## 着手の条件\n\n- after: {ndf(12)}\n- after: {ndf(13)}\n"
+    world = Paired({fac(1): "", fac(2): after, ndf(11): "", ndf(12): "", ndf(13): ""}, concurrency=9)
+    tried: list[Any] = []
+
+    def broken(*args: Any) -> None:
+        tried.append(args[:3])
+        raise RuntimeError("書けない")
+
+    monkeypatch.setattr(world, "tick_after", broken)
+    fact = _blocked(1, ndf(11))
+    fact["blocked_by"].append({"repo": NAMES[NDF], "number": 13})
+    wait = start_waits.refreshed_waits([{"number": 2, "updated_at": "t", "body": after}], [])
+    state = _state(fac={"blocked": [1], "facts": [fact], "waits": wait})
+    pair_settle.observe_pairs(world, state, tmp_path)
+    _decide(world, state, pairs=[_pair(ndf(11), fac(1), early=True), _pair(ndf(12), fac(2), early=True)])
+    capsys.readouterr()
+    pair_settle.observe_pairs(world, state, tmp_path)
+    assert tried == [(FAC, 2, [f"after: {ndf(12)}"])] and state["repos"][FAC]["blocked"] == [1]
+    assert capsys.readouterr().err == "#2 の、組の相手を待つ着手の条件を外せない: RuntimeError: 書けない\n"
+
+
 def test_バージョンを持たないリポジトリの口は_閉じれば届いたとみなす(tmp_path: Path) -> None:
     world = Paired({fac(1): "", ndf(11): f"{fac(1)} の画面の値を使う"}, concurrency=9)
     world.version_at = None

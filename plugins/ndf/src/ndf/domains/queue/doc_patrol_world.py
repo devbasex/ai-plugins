@@ -8,9 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import git
 from ndf.domains.queue import debt_run, doc_patrol_run
-from ndf.domains.run import destination
 
 # 文書の巡回（`ndf supervisor --doc-patrol`）を起動したときの、このプロセスの起動の表のキーと、起動するサブコマンドと引数
 DOC_KEY = -5
@@ -29,9 +27,7 @@ class DocPatrolOps:
 
     def doc_setting(self, main: str) -> Optional[doc_patrol_run.Setting]:
         """巡回の設定（取得してあるベースブランチの先頭から読む）。書いていなければ None。"""
-        repo_git = git.Git(Path(main))
-        remote = repo_git.remote()
-        return doc_patrol_run.setting_at(Path(main), f"{remote}/{destination.main_base(Path(main), repo_git, remote)}")
+        return doc_patrol_run.base_setting(Path(main))
 
     def doc_running(self: Any, main: str) -> bool:
         """このマシンで文書の巡回が動いているか。"""

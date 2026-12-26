@@ -244,6 +244,26 @@ def test_隠している機能と中だけの変更は載せず_隠している�
     assert "新画面（pulls: [5]）" in place.prompts[-1] and f"`{NEW}` が新しくあり" in place.issue()["body"]
 
 
+def test_1_回に渡す数を超える_PR_は分けて渡し_まだ見えない機能は始めの回にだけ渡す(place: Place, monkeypatch: pytest.MonkeyPatch) -> None:
+    """現状固定（#7257）: `_read_changes` の 2 回目からの呼び出し。"""
+    place.commit("隠した機能 (#5)", {"src/app.py": "a = 2\n"})
+    hidden = _change(visibility="hidden", action="new_page", title="新画面", path=NEW, what="新画面の説明")
+    place.answer = lambda: {"read": [], "changes": [hidden]}
+    place.patrol()
+    place.commit("変更 (#6)", {"src/app.py": "a = 3\n"})
+    place.commit("変更 (#7)", {"src/app.py": "a = 4\n"})
+    real = doc_patrol_run.limits.value
+    monkeypatch.setattr(
+        doc_patrol_run.limits, "value", lambda name, key: 1 if (name, key) == (doc_patrol_run.POLICY, "count") else real(name, key)
+    )
+    place.prompts.clear()
+    place.answer = lambda: {"read": [USE], "changes": []}
+    got = place.patrol()
+    assert [[n for n in (5, 6, 7) if f"### PR #{n}" in p] for p in place.prompts] == [[6], [7]]
+    assert ["新画面（pulls: [5]）" in p for p in place.prompts] == [True, False]
+    assert (got["hidden"], got["read"], got["usd"]) == (1, 1, 1.0)
+
+
 def test_利用者向けの変化が無しと書いた_PR_は_AI_に渡さず_ほかに無ければ呼ばない(place: Place) -> None:
     place.hub.shared["pulls"][5] = "## 利用者向けの変化\n\n- なし\n"
     place.commit("内部の変更 (#5)", {"src/app.py": "a = 2\n"})

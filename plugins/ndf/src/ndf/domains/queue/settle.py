@@ -102,7 +102,9 @@ def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: 
     for item in answer[APPROVALS]:
         number = item["issue"]
         if number not in waiting or number not in named:
-            errors.append(f"#{number} への承認の回答は、承認を待っていないか人の要望が #{number} を挙げていないので記録しない")
+            errors.append(
+                f"{issue_name(entry, number)} への承認の回答は、承認を待っていないか人の要望が {issue_name(entry, number)} を挙げていないので記録しない"
+            )
             continue
         replace_row(entry, ANSWERS, {"issue": number, "approved": bool(item["approved"]), "reason": item["reason"]})
         drop_row(entry, APPROVALS, number)
@@ -114,14 +116,14 @@ def _settle_verifying(entry: dict[str, Any], judged: Mapping[str, Any], errors: 
     if VERIFYING in judged:
         entry[VERIFYING] = [{"issue": v["issue"], "reason": v["reason"]} for v in judged[VERIFYING] if not v.get("progress")]
     verifying, answer = {v["issue"] for v in entry[VERIFYING]}, judged["answer"]
-    _add_refusals(errors, [c["issue"] for c in answer["close"]], verifying, "は partial で確かめ待ちなので閉じない")
+    _add_refusals(entry, errors, [c["issue"] for c in answer["close"]], verifying, "は partial で確かめ待ちなので閉じない")
     why = "は partial で確かめ待ちなので、残りの条件が満たされるまで流さない"
-    _add_refusals(errors, answer["queue"], verifying - waiting_issues(entry), why)
+    _add_refusals(entry, errors, answer["queue"], verifying - waiting_issues(entry), why)
     return verifying
 
 
-def _umbrella_body(merge: Mapping[str, Any]) -> str:
-    members = "\n".join(f"- #{n}" for n in merge["issues"])
+def _umbrella_body(entry: Mapping[str, Any], merge: Mapping[str, Any]) -> str:
+    members = "\n".join(f"- {issue_name(entry, n)}" for n in merge["issues"])
     return f"{merge['body']}\n\n## まとめた Issue\n\n{members}\n\n## まとめた根拠（ndf supervisor）\n\n{merge['evidence']}\n"
 
 
@@ -135,10 +137,12 @@ def _report_bugs(world: World, main: str, entry: dict[str, Any], answer: Mapping
     次の周に GitHub の blocked by を読み直すまで流さない。"""
     reported: set[int] = set()
     for bug in answer["ndf_bugs"]:
-        with _collect_failure(errors, f"#{bug['issue']} の止まりを NDF の不具合として起票できない"):
+        with _collect_failure(errors, f"{issue_name(entry, bug['issue'])} の止まりを NDF の不具合として起票できない"):
             fault = world.ndf_fault(main, bug["issue"])
             if fault is None:
-                errors.append(f"#{bug['issue']} の止まりの原因が NDF のコードにあると記録から確かめられないので、起票しない")
+                errors.append(
+                    f"{issue_name(entry, bug['issue'])} の止まりの原因が NDF のコードにあると記録から確かめられないので、起票しない"
+                )
                 continue
             world.report_ndf(main, bug["issue"], fault, bug["title"], _bug_text(bug))
             reported.add(bug["issue"])
@@ -154,7 +158,9 @@ def _settle_marks(entry: dict[str, Any], judged: Mapping[str, Any]) -> None:
         entry["foreign"] = list(judged["foreign"])
 
 
-def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], kept: set[int]) -> list[dict[str, Any]]:
+def _close_questions(
+    entry: Mapping[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], kept: set[int]
+) -> list[dict[str, Any]]:
     """運用中のフェーズで、閉じる前に人に問う質問（`asks` の形）。人の要望が `#番号` で挙げた Issue と `kept` は問わない。
     初期開発では空。フェーズの無いリポジトリは、開発方法論のとおり運用中として扱い、問う（#6013）。"""
     if "rules" not in judged or not destination.guarded(judged["rules"]["phase"]):
@@ -164,7 +170,7 @@ def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, An
         {
             "issue": c["issue"],
             "question": f"運用中のフェーズなので問う。閉じてよいか（理由: {c['why']}。根拠: {c['evidence']}）。"
-            f"例「#{c['issue']} を閉じる」「#{c['issue']} は閉じない」",
+            f"例「{issue_name(entry, c['issue'])} を閉じる」「{issue_name(entry, c['issue'])} は閉じない」",
             "why": "approval",
         }
         for c in judged["answer"]["close"]
@@ -172,12 +178,12 @@ def _close_questions(judged: Mapping[str, Any], wishes: Sequence[Mapping[str, An
     ]
 
 
-def _close_all(world: World, main: str, answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
+def _close_all(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], kept: set[int], errors: list[str]) -> set[int]:
     """閉じると決めた Issue を閉じ、閉じた番号を返す。`kept`（流している・確かめ待ち・承認か回答を待つ・流してよい範囲の外・
     閉じる前に人に問う Issue）には触れない。"""
     closed: set[int] = set()
     for item in (c for c in answer["close"] if c["issue"] not in kept):
-        with _collect_failure(errors, f"#{item['issue']} を閉じられない"):
+        with _collect_failure(errors, f"{issue_name(entry, item['issue'])} を閉じられない"):
             world.close(main, item["issue"], item["why"], item["evidence"])
             closed.add(item["issue"])
     return closed
@@ -190,12 +196,12 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
     for merge in answer["merge"]:
         flowing = sorted(running.intersection(merge["issues"]))
         if flowing:
-            errors.append(f"{', '.join(f'#{n}' for n in flowing)} は流しているのでまとめない")
+            errors.append(f"{', '.join(issue_name(entry, n) for n in flowing)} は流しているのでまとめない")
             continue
         if outside_scope(entry, merge["issues"]):
             continue
-        with _collect_failure(errors, f"{', '.join(f'#{n}' for n in merge['issues'])} をまとめられない"):
-            number = world.umbrella(main, merge["title"], _umbrella_body(merge))
+        with _collect_failure(errors, f"{', '.join(issue_name(entry, n) for n in merge['issues'])} をまとめられない"):
+            number = world.umbrella(main, merge["title"], _umbrella_body(entry, merge))
             if world.is_sub_repository(main):  # まとめた Issue の必要な理由を写す（#7104）
                 world.give_reason(main, number, merge["issues"])
             filed.put_number(world, main, entry, number)
@@ -208,7 +214,7 @@ def _merge_all(world: World, main: str, entry: dict[str, Any], answer: Mapping[s
 def _add_blocked_by(world: World, main: str, entry: dict[str, Any], found: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """判断の AI が見つけた順序（`issue` は `by` の結果を前提にする）を GitHub の blocked by へ足し、その Issue を流さない。"""
     for item in found:
-        with _collect_failure(errors, f"#{item['issue']} の blocked by に #{item['by']} を足せない"):
+        with _collect_failure(errors, f"{issue_name(entry, item['issue'])} の blocked by に {issue_name(entry, item['by'])} を足せない"):
             world.block(main, item["issue"], item["by"])
             entry["blocked"] = sorted({*entry["blocked"], item["issue"]})
 
@@ -222,8 +228,8 @@ def _remove_blocked_by(
     for item in (i for i in found if i["issue"] not in outside):
         issue, by = item["issue"], item["by"]
         repo = item["repo"] if "repo" in item else None  # 前のバージョンの判断の回答は持たない
-        name = f"#{by}" if repo is None else f"{repo}#{by}"
-        with _collect_failure(errors, f"#{issue} の blocked by から {name} を外せないか、理由を本文に残せない"):
+        name = issue_name(entry, by) if repo is None else f"{repo}#{by}"
+        with _collect_failure(errors, f"{issue_name(entry, issue)} の blocked by から {name} を外せないか、理由を本文に残せない"):
             target = world.unblock(main, issue, by, repo).lower()
             left = next((f["blocked_by"] for f in world.issue_facts(main, [issue])), [])
             if any(b["repo"].lower() == target and b["number"] == by for b in left):
@@ -240,7 +246,7 @@ def _recheck_queued(world: World, main: str, entry: dict[str, Any], answer: Mapp
     stale = [n for n in dict.fromkeys(answer["queue"]) if n in entry["blocked"]]
     if not stale:
         return entry["blocked"]
-    with _collect_failure(errors, f"{' '.join(f'#{n}' for n in stale)} の blocked by を読み直せない"):
+    with _collect_failure(errors, f"{' '.join(issue_name(entry, n) for n in stale)} の blocked by を読み直せない"):
         still = set(world.blocked(main, stale))
         entry["blocked"] = [n for n in entry["blocked"] if n not in stale or n in still]
     return entry["blocked"]
@@ -261,9 +267,9 @@ def _require_approvals(
     ラベルが効かないので、要求の承認を求める行を受け入れ条件に足す（#6587・#7077）。流してよい範囲の外の Issue には触れない。"""
     wanted = answer["require_approval"] if "require_approval" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = outside_scope(entry, wanted)
-    errors += [f"#{n} は流してよい範囲の外なので、承認の前にマージしない指定を付けない" for n in sorted(outside)]
+    errors += [f"{issue_name(entry, n)} は流してよい範囲の外なので、承認の前にマージしない指定を付けない" for n in sorted(outside)]
     for number in (n for n in wanted if n not in outside):
-        with _collect_failure(errors, f"#{number} に承認の前にマージしない指定を付けられない"):
+        with _collect_failure(errors, f"{issue_name(entry, number)} に承認の前にマージしない指定を付けられない"):
             if at_release:
                 world.require_requirement(main, number)
             else:
@@ -281,9 +287,11 @@ def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mappi
         if not text or item["issue"] in open_pulls.planned(entry):  # 作者が書いた PR の本文には書き足さない（#7119）
             continue
         if item["issue"] in checks:
-            errors.append(f"#{item['issue']} は確かめの Issue なので追記しない。元の Issue に残る check: の行は、ndf supervisor が集め直す")
+            errors.append(
+                f"{issue_name(entry, item['issue'])} は確かめの Issue なので追記しない。元の Issue に残る check: の行は、ndf supervisor が集め直す"
+            )
             continue
-        with _collect_failure(errors, f"#{item['issue']} の本文に追記できない"):
+        with _collect_failure(errors, f"{issue_name(entry, item['issue'])} の本文に追記できない"):
             world.append(main, item["issue"], text, steps.get(item["issue"]))
 
 
@@ -368,7 +376,7 @@ def _outside_chosen(
     found = entry[OUTSIDE_WHY] if OUTSIDE_WHY in entry else {}  # 前の形の計画の途中の周には項目が無い
     whys = {n: f"（{authors.WHYS[why]}）" for why, numbers in found.items() for n in numbers}
     where = {n: f"流してよい範囲の外{whys[n] if n in whys else ''}" for n in sorted(outside)}
-    errors += [f"#{n} は{why}なので、流さない・閉じない・まとめない・blocked by を外さない" for n, why in where.items()]
+    errors += [f"{issue_name(entry, n)} は{why}なので、流さない・閉じない・まとめない・blocked by を外さない" for n, why in where.items()]
     return outside
 
 
@@ -379,6 +387,7 @@ def _queued_before(
     計画が起票したリファクタリングの Issue は、人の要望が挙げていなければ、外す理由があっても残す（#7254）。"""
     kept = debt_issues(entry) - _named(wishes)
     _add_refusals(
+        entry,
         errors,
         [n for n in entry["queue"] if n in _drop_whys(answer)],
         kept,
@@ -408,7 +417,7 @@ def _give_named_reasons(world: World, main: str, entry: Mapping[str, Any], befor
     """サブリポジトリで、人の要望がこの判断で名指しして流すと決めた Issue の本文に、必要な理由を残す（#7104）。
     名指しは計画が持つ間しか残らないので、条件待ちなどで一度外れても流せて、分かれた Issue にも理由を写せるようにする。書けなくても流す。"""
     named = sorted(named_in_plan(entry) - before - set(open_pulls.planned(entry)))
-    with _collect_failure(errors, f"{' '.join(f'#{n}' for n in named)} の本文に必要な理由を書けない"):
+    with _collect_failure(errors, f"{' '.join(issue_name(entry, n) for n in named)} の本文に必要な理由を書けない"):
         if named and world.is_sub_repository(main):
             for number in named:
                 world.give_reason(main, number, [])
@@ -424,9 +433,11 @@ def _wait_for_people(
     for item in answer["wait_human"] if "wait_human" in answer else []:  # 前のバージョンの判断の回答は持たない
         number = item["issue"]
         if number not in named:
-            errors.append(f"#{number} を人の作業待ちにする回答は、人の要望が #{number} を挙げていないので記録しない")
+            errors.append(
+                f"{issue_name(entry, number)} を人の作業待ちにする回答は、人の要望が {issue_name(entry, number)} を挙げていないので記録しない"
+            )
             continue
-        with _collect_failure(errors, f"#{number} を人の作業待ちにできない"):
+        with _collect_failure(errors, f"{issue_name(entry, number)} を人の作業待ちにできない"):
             before = world.wait_for_people(main, number, item["work"])
             entry[WAITS] = [*(w for w in entry[WAITS] if w["issue"] != number), people_row(number, item["work"], before)]
             waited.add(number)
@@ -440,20 +451,20 @@ def _settle_holds(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequ
     held = holds.settle_holds(entry, answer, wish_runs.mentioned_numbers(wishes), wish_runs.run_requested(wishes), entry["name"], errors)
     now = {h["issue"] for h in (answer["hold"] if "hold" in answer else [])}  # 前のバージョンの判断の回答は持たない
     why = "は人の要望で待たせているので、待つ相手の条件が揃うか、人が流すと頼み直すまで流さない"
-    _add_refusals(errors, answer["queue"], held - now, why)
+    _add_refusals(entry, errors, answer["queue"], held - now, why)
     return held
 
 
-def _add_refusals(errors: list[str], chosen: Sequence[int], held: set[int], why: str) -> None:
+def _add_refusals(entry: Mapping[str, Any], errors: list[str], chosen: Sequence[int], held: set[int], why: str) -> None:
     """判断が選んだ Issue（`chosen`）のうち `held` に入るものを、選んだ順に理由 `why` を添えて `errors` へ足す。"""
-    errors += [f"#{n} {why}" for n in chosen if n in held]
+    errors += [f"{issue_name(entry, n)} {why}" for n in chosen if n in held]
 
 
 def _refuse_closing(entry: Mapping[str, Any], closing: Sequence[int], approving: set[int], errors: list[str]) -> set[int]:
     """承認か回答を待つ Issue（`approving`）と計画で流す PR（#7119）を返す。判断が閉じると選んだもの（`closing`）は、閉じない理由を `errors` へ足す。"""
     pulls = set(open_pulls.planned(entry))
-    _add_refusals(errors, closing, approving, "は承認か回答を待つので閉じない")
-    _add_refusals(errors, closing, pulls - approving, "は計画で流す PR なので閉じない")
+    _add_refusals(entry, errors, closing, approving, "は承認か回答を待つので閉じない")
+    _add_refusals(entry, errors, closing, pulls - approving, "は計画で流す PR なので閉じない")
     return approving | pulls
 
 
@@ -466,7 +477,7 @@ def _settle_repeated(
     release_named_repeated(entry, _named(wishes) & set(answer["queue"]), shut)
     repeated = repeated_issues(entry)
     why = "は同じ失敗の繰り返しで流すのをやめたので、NDF のバージョンが変わるか、人の要望が番号を挙げて流し直すと頼むまで流さない"
-    _add_refusals(errors, answer["queue"], repeated, why)
+    _add_refusals(entry, errors, answer["queue"], repeated, why)
     return repeated
 
 
@@ -513,20 +524,20 @@ def settle_answer(
     waiting = waiting_issues(entry) | people  # 条件待ちの Issue はもう一度問わず流さない（#6330）
     # 人の作業を待つ Issue は、人が挙げたときだけ閉じる。計画が起票した確かめの Issue は閉じない（#6624）
     untouched = running | verifying | outside | unclosable | (people - _named(wishes)) | verify_filed(entry)
-    questions = _close_questions(judged, wishes, untouched)
+    questions = _close_questions(entry, judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
     asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）
-    _add_refusals(errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
+    _add_refusals(entry, errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
     asks = [a for a in asking if a["issue"] not in waiting]
-    closed = _close_all(world, main, answer, untouched | unclosed, errors)
+    closed = _close_all(world, main, entry, answer, untouched | unclosed, errors)
     _settle_marks(entry, judged)
     held = _settle_holds(entry, answer, wishes, errors)
     _settle_approvals(entry, answer, wishes, errors)
     _remove_blocked_by(world, main, entry, removals, outside, errors)  # 外せた Issue を同じ判断でキューへ入れる（#6769）
     blocked = set(_recheck_queued(world, main, entry, answer, errors)) | _report_bugs(world, main, entry, answer, errors)
     parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
-    _add_refusals(errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
-    _add_refusals(errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
+    _add_refusals(entry, errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
+    _add_refusals(entry, errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
     never = _never_whys(closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents)
     kept = never.keys() | blocked

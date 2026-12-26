@@ -1,7 +1,7 @@
 """健全さの見張り（#7198）の測り: 見るものの定義と設定を読み、`ndf supervisor --health` の子プロセスで 1 回ずつ測る。AI を呼ばない。
 
 見るものは、定義 `contracts/workflow/queue/health/<ID>.json` と、測るモジュール `health_<ID の - を _ へ替えたもの>.py` の 1 組を置くと増える。
-モジュールは `measure_health(asked) -> Optional[Reading]`（測る材料が無く、見張らないなら None）を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ。
+モジュールは `measure_health(asked) -> Optional[Reading]`（測る材料が無く、見張らないなら None。しきい値と比べる値がまだ無ければ、値が None の `Reading`）を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ。
 
 しきい値を超え、自分で直せるものは、承認を求めずに直して測り直す。Issue の読み書きはせず、結果 JSON を標準出力の最後の 1 行に出す。
 起票するかは、結果を読む計画の側（`watch_health`）が決める。
@@ -44,11 +44,16 @@ NAMED = 20
 MOST_PARTS = 10
 
 
+def health_interval() -> float:
+    """前に測ってから次に測るまでの間隔の秒。"""
+    return limits.value(POLICY, "interval")
+
+
 class Reading(NamedTuple):
-    """1 回測った結果。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
+    """1 回測った結果。`value` が None なら、しきい値と比べず、内訳と根拠だけを残す。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
     `parts` は値の内訳（名前 → 数。計画に残し、前の値と並べて根拠に載せる）。"""
 
-    value: float
+    value: Optional[float]
     evidence: tuple[str, ...] = ()
     broken: Optional[str] = None
     parts: Mapping[str, float] = MappingProxyType({})
@@ -57,14 +62,16 @@ class Reading(NamedTuple):
 class Asked(NamedTuple):
     """測るモジュールへ渡すもの。`main` はメインディレクトリ、`file` は読む数字のファイル、`ratio` は数える境の割合
     （どちらも決めていなければ None）、
-    `least` は数える境の値（使わない見るものでは 0）。"""
+    `least` は数える境の値（使わない見るものでは 0）、`log` は計画に残した、この見るものの前の記録（古い順）。
+    `target` が None なら目標が無く、`threshold` も None で、測った値を記録するだけにする。"""
 
     main: Path
-    target: float
-    threshold: float
+    target: Optional[float]
+    threshold: Optional[float]
     file: Optional[Path]
     ratio: Optional[float] = None
     least: float = 0
+    log: Sequence[Mapping[str, Any]] = ()
 
 
 @dataclass(frozen=True)
@@ -75,7 +82,7 @@ class Item:
     what: str
     title: str
     unit: str
-    target: float
+    target: Optional[float]
     guide: tuple[str, ...]
     threshold: Optional[float] = None
     enabled: bool = True
@@ -103,21 +110,26 @@ def health_items() -> dict[str, Item]:
     return found
 
 
-def asked_of(main: Path, item: Item, chosen: Mapping[str, Any]) -> Optional[Asked]:
-    """見るもの `item` に、リポジトリの設定 `chosen` を重ねた値。見ないなら None。目標だけを緩めたら、しきい値も目標まで緩める。"""
+def asked_of(main: Path, item: Item, chosen: Mapping[str, Any], log: Sequence[Mapping[str, Any]] = ()) -> Optional[Asked]:
+    """見るもの `item` に、リポジトリの設定 `chosen` を重ねた値。見ないなら None。目標だけを緩めたら、しきい値も目標まで緩める。
+    目標の既定を持たない見るものは、設定に目標を書くまでしきい値も使わない。"""
     got = {"enabled": item.enabled, "target": item.target, "file": item.file, "ratio": item.ratio, "least": item.least, **chosen}
     if not got["enabled"]:
         return None
-    target = float(got["target"])
-    if "threshold" in chosen:
+    target = None if got["target"] is None else float(got["target"])
+    threshold: Optional[float]
+    if target is None:
+        threshold = None
+    elif "threshold" in chosen:
         threshold = float(chosen["threshold"])
     else:
         threshold = target if item.threshold is None else max(target, item.threshold)
-    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"], got["ratio"], got["least"])
+    return Asked(main, target, threshold, None if got["file"] is None else main / got["file"], got["ratio"], got["least"], log)
 
 
 def _exceeds(reading: Reading, asked: Asked) -> bool:
-    return reading.broken is not None or reading.value > asked.threshold
+    beyond = reading.value is not None and asked.threshold is not None and reading.value > asked.threshold
+    return reading.broken is not None or beyond
 
 
 def _measure_item(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
@@ -154,14 +166,22 @@ def _measured_row(item: Item, asked: Asked) -> Optional[dict[str, Any]]:
         return {**base, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def measure_all(main: Path) -> dict[str, Any]:
-    """設定で見ることにしたものをすべて測る。結果 JSON を返す。設定はベースブランチの先頭から読む。"""
+def _logs(entry: Optional[Mapping[str, Any]]) -> dict[str, Sequence[Mapping[str, Any]]]:
+    """計画のリポジトリの項目 `entry` に残した、見るものの ID → 前の記録。"""
+    kept = None if entry is None else entry.get(KEY)  # 前のバージョンの計画は項目を持たない
+    return {} if kept is None else {name: one["log"] for name, one in kept["items"].items()}
+
+
+def measure_all(main: Path, entry: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+    """設定で見ることにしたものをすべて測る。結果 JSON を返す。設定はベースブランチの先頭から、前の記録は計画の項目 `entry` から読む。"""
     try:
         setting = json_pointer.value_of(destination.project_at(main, debt_run.patrol_base(main).head), SETTING, {})
         contracts.require_schema(setting, SETTING_SCHEMA, contracts.ContractError, SETTING)
         chosen = setting["items"] if "items" in setting else {}
-        items = health_items()
-        asked = {i.id: asked_of(main, i, chosen[i.id] if i.id in chosen else {}) for i in items.values()}
+        items, logs = health_items(), _logs(entry)
+        asked = {
+            i.id: asked_of(main, i, chosen[i.id] if i.id in chosen else {}, logs[i.id] if i.id in logs else ()) for i in items.values()
+        }
         most = setting["max_open"] if "max_open" in setting else int(limits.value(POLICY, "count"))
     except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git のどの失敗でも、理由を返して測り直しを待つ
         said = f"健全さを測れない: {type(exc).__name__}: {exc}"

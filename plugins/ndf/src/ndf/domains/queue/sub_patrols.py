@@ -1,0 +1,162 @@
+"""メインリポジトリの設定 `queue.sub_patrols` から、サブリポジトリの巡回の種類ごとに、動かすかと頻度を決める（#7256）。
+
+設定はメインリポジトリの共有の設定（`.ndf/settings.json`）にあり、フィーチャートグル `features.sub_patrols` が On のメインのものだけを使う。
+種類ごとの決め方は次のとおり。
+
+| メインの設定 | 動かすか | 頻度 |
+| --- | --- | --- |
+| 種類を書いた | 動かす | 書いた値。書いていない値は、サブリポジトリの今の既定 |
+| サブリポジトリを書いたが、種類が無い | 動かさない | — |
+| `same_as_main` | メインが動かしていれば動かす | メインの値 |
+| サブリポジトリを書いていない | 棚卸しと文書の巡回だけを動かす | サブリポジトリの今の既定 |
+
+計画に設定を持つメインが 2 つ以上あれば、どれか 1 つでも動かすなら動かし、頻度は動かすメインの短い方にする。
+設定を持つメインが無いか、リポジトリ自身がメイン（自分の `queue.sub_patrols` を持ち、ほかのメインに書かれていない）なら、この設定では
+決めない（`None`。今の `queue.sub_repository` で決める）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf.core import settings
+from ndf.domains.queue import debt_run, discover_run, doc_patrol_run, events, health, judge_materials, stocktake_run
+from ndf.domains.queue.shape import VERSIONED
+from ndf.domains.run import destination
+from ndf.domains.settings import write
+
+KEY, FEATURE = "queue.sub_patrols", "sub_patrols"
+SAME_AS_MAIN = "same_as_main"
+# 巡回の種類（設定に書く語）
+DISCOVER, DEBT, HEALTH, STOCKTAKE, DOCS = "discover", "debt", "health", events.STOCKTAKE, "docs"
+# 種類の、人が読む名前
+LABELS = {
+    DISCOVER: "課題発見",
+    DEBT: "負債の測定とリファクタリング",
+    HEALTH: "健全さの見張り",
+    STOCKTAKE: "棚卸し",
+    DOCS: "文書の巡回",
+}
+KINDS = tuple(LABELS)
+# 設定に書いていないサブリポジトリでも、今と同じく動かす種類
+UNLISTED = (STOCKTAKE, DOCS)
+# 頻度の項目。数え方は今の設定（秒・本・日・行）と同じ
+INTERVAL, MERGED, DAYS, AUDIT_DAYS, LINES = "interval_seconds", "merged_pulls", "days", "audit_days", "changed_lines"
+# 課題発見の、待っている Issue が少なくなったときにも始めるしきい値と、最短の間隔。`same_as_main` のときだけ頻度に入る
+BELOW, MIN_SECONDS = "below", "min_seconds"
+# 0 が「その契機では動かさない」を表す項目
+_ZERO_IS_OFF = (MERGED, DAYS, AUDIT_DAYS, LINES)
+
+Frequency = dict[str, float]
+
+
+class Patrol(NamedTuple):
+    """サブリポジトリの巡回 1 種類の決まり。`chosen` は、書いていないサブリポジトリの今までどおりの巡回でなく、メインが選んだか。
+
+    `frequency` に `INTERVAL` の無い棚卸しは、間隔でなくリリースごとに流す（バージョンを持つリポジトリの今の既定）。"""
+
+    runs: bool
+    chosen: bool = False
+    same_as_main: bool = False
+    frequency: Mapping[str, float] = {}
+
+
+OFF = Patrol(False)
+
+
+def patrols_in(main: Path, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
+    """メインディレクトリ `main` の、サブリポジトリ（`owner/repo` の小文字）→ 設定の値。フラグが Off か、書いていなければ None。
+    誤った種類や頻度の値は、誤りの場所を示して `SettingsError`。"""
+    opened = settings.Settings(main, main, env)
+    if not opened.feature(FEATURE):
+        return None
+    got = opened.resolve(KEY)
+    if got.scope == settings.DEFAULT:
+        return None
+    errors = write.value_errors(got.value, got.definition)
+    if errors:
+        raise settings.SettingsError(f"{got.path} の {KEY} が誤り: {'; '.join(errors)}")
+    return {name.lower(): value for name, value in got.value.items()}
+
+
+def _discover_default(root: Path, env: Mapping[str, str]) -> Frequency:
+    timing = discover_run.timing_of(str(root), env)
+    return {INTERVAL: timing.interval, BELOW: timing.below, MIN_SECONDS: timing.min_seconds}
+
+
+def _debt_default(root: Path, env: Mapping[str, str]) -> Frequency:
+    timing = debt_run.patrol_timing(str(root), env)
+    return {MERGED: timing.merged_pulls, DAYS: timing.days, AUDIT_DAYS: timing.audit_days}
+
+
+def _health_default(_root: Path, _env: Mapping[str, str]) -> Frequency:
+    return {INTERVAL: health.health_interval()}
+
+
+def _stocktake_default(root: Path, _env: Mapping[str, str]) -> Frequency:
+    form = judge_materials.repo_rules(destination.config_in(root), "")["release"]
+    return {INTERVAL: stocktake_run.interval()} if form is None or form[VERSIONED] is False else {}
+
+
+def _docs_default(root: Path, _env: Mapping[str, str]) -> Frequency:
+    setting = doc_patrol_run.base_setting(root)
+    return {LINES: doc_patrol_run.default_lines() if setting is None else setting.changed_lines}
+
+
+# 種類 → リポジトリの今の頻度を読む口
+_DEFAULTS: dict[str, Callable[[Path, Mapping[str, str]], Frequency]] = {
+    DISCOVER: _discover_default,
+    DEBT: _debt_default,
+    HEALTH: _health_default,
+    STOCKTAKE: _stocktake_default,
+    DOCS: _docs_default,
+}
+
+
+def _same_as(main: Path, sub: Path, kind: str, env: Mapping[str, str]) -> Patrol:
+    if kind == DOCS and doc_patrol_run.base_setting(main) is None:  # メインが文書を巡回していない
+        return OFF
+    # 棚卸しの間隔は所有PC の設定なのでメインと同じ値になり、リリースごとに流すかだけがサブリポジトリの形で決まる
+    return Patrol(True, True, True, _DEFAULTS[kind](sub if kind == STOCKTAKE else main, env))
+
+
+def _patrol_of(main: Path, listed: Mapping[str, Any], name: str, sub: Path, kind: str, env: Mapping[str, str]) -> Patrol:
+    """1 つのメインの設定 `listed` から見た、サブリポジトリ `name` の種類 `kind` の決まり。"""
+    if name not in listed:
+        return Patrol(True, frequency=_DEFAULTS[kind](sub, env)) if kind in UNLISTED else OFF
+    if listed[name] == SAME_AS_MAIN:
+        return _same_as(main, sub, kind, env)
+    if kind not in listed[name]:
+        return OFF
+    current = {k: v for k, v in _DEFAULTS[kind](sub, env).items() if k not in (BELOW, MIN_SECONDS)}
+    return Patrol(True, True, frequency={**current, **listed[name][kind]})
+
+
+def _shorter(field: str, values: Iterable[float]) -> float:
+    """頻度の項目 `field` の、いちばん早く次の巡回が来る値。しきい値 `BELOW` は大きいほど早く来る。"""
+    if field == BELOW:
+        return max(values)
+    return min((v for v in values if v > 0 or field not in _ZERO_IS_OFF), default=0)
+
+
+def _combined(found: Sequence[Patrol]) -> Patrol:
+    """メインごとの決まりを 1 つにする。動かすメインが無ければ動かさない。"""
+    running = [p for p in found if p.runs]
+    if not running:
+        return OFF
+    fields = dict.fromkeys(f for p in running for f in p.frequency)
+    frequency = {f: _shorter(f, [p.frequency[f] for p in running if f in p.frequency]) for f in fields}
+    return Patrol(True, any(p.chosen for p in running), any(p.same_as_main for p in running), frequency)
+
+
+def patrol_for(mains: Iterable[Path], name: str, sub: Path, kind: str, env: Mapping[str, str]) -> Optional[Patrol]:
+    """サブリポジトリ `name`（`owner/repo`。メインディレクトリは `sub`）の、種類 `kind` の巡回の決まり。`mains` は計画のほかのリポジトリの
+    メインディレクトリ。メインの設定で決めないリポジトリなら None。設定が誤りなら `SettingsError`。"""
+    name = name.lower()
+    read = [(main, patrols_in(main, env)) for main in mains]
+    written = [(main, listed) for main, listed in read if listed is not None]
+    if not any(name in listed for _main, listed in written) and (not written or patrols_in(sub, env) is not None):
+        return None
+    return _combined([_patrol_of(main, listed, name, sub, kind, env) for main, listed in written])

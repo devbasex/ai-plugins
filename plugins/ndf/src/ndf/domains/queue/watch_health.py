@@ -9,6 +9,7 @@
 | 同じ問題の Issue が開いている（ほかのマシンが作ったものも含む） | 起票せず、測った値を前の値と並べてコメントで足す |
 | 見張りが起票した Issue が、上限の件数だけ開いている | 起票せず、次の間隔で見直す |
 | 起票した Issue が閉じた | 次の間隔（定義に `settle_days` があれば、その日数の後）で測り直し、良くなったかを、閉じた Issue にコメントで残す |
+| 比べる値がまだ無い（値が None） | 理由と内訳だけを残し、起票も測り直しもしない |
 | 閉じても良くならなかった | 値がさらに悪くなるまで起票し直さない（人が行わないと決めて閉じた Issue を、繰り返し起票しない） |
 
 Issue の題には値を入れず、開いている同じ問題の Issue を題で見分ける。見るものを増やす手順は `health` にある。
@@ -19,10 +20,12 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
+from ndf.core import tracker
 from ndf.domains.queue import health, periodic_file
 from ndf.domains.queue.health import KEY, POLICY, Item
 from ndf.domains.run import operation, record
@@ -33,8 +36,10 @@ if TYPE_CHECKING:
 # 見張りが起票する Issue の題の先頭（開いている件数と、同じ問題の Issue を見分ける）
 TITLE_HEAD = "健全さの見張り: "
 BODY = "workflow/queue/health_issue.md"
-# 見るものごとに計画へ残す、測った値の数
-KEPT = 30
+# 見るものごとに計画へ残す、測った値の数（1 日 1 回の測りで、約 30 日前の値と比べる見るもの `test-growth` が使える長さ）
+KEPT = 40
+# 目標を設定していない見るものの状態
+NO_TARGET = "目標の設定が無い"
 # 計画のリポジトリの項目の初めの形: 流している測りの起動の時刻・最後に測った時刻・結果の文・測りの失敗の理由・見るものごとの記録
 EMPTY: Mapping[str, Any] = {"run": None, "at": None, "said": None, "error": None, "items": {}}
 # 見るもの 1 つの記録: 測った値の並び・起票した Issue と、そのときの値・閉じたのを見つけた時刻・閉じても良くならなかったときの値
@@ -83,8 +88,12 @@ def _health_issue(item: Item, row: Mapping[str, Any], last: Optional[float]) -> 
 
 def _after_fix(item: Item, row: Mapping[str, Any], before: float) -> tuple[bool, str]:
     """直しが入った後の値 `row` が、起票したときの値 `before` から良くなったかと、その文。"""
-    better = not row["over"] or row["value"] < before * (1 - limits.value(POLICY, "ratio"))
-    state = "まだしきい値を超えている" if row["over"] else "しきい値の中に戻った" if row["value"] > row["bounds"][0] else "目標に届いた"
+    target = row["bounds"][0]
+    better = (not row["over"] and target is not None) or row["value"] < before * (1 - limits.value(POLICY, "ratio"))
+    if target is None:
+        state = NO_TARGET
+    else:
+        state = "まだしきい値を超えている" if row["over"] else "しきい値の中に戻った" if row["value"] > target else "目標に届いた"
     moved = "良くなった" if better else "良くなっていない"
     return (
         better,
@@ -97,12 +106,15 @@ class _Settling:
 
     def __init__(self, world: World, main: str, most: int) -> None:
         self.world, self.main, self.most = world, main, most
+        self.name = partial(tracker.shown_ref, main)  # Issue の番号を、人が読む文に書く形
         self.opened: dict[int, str] = world.titled_all(main, TITLE_HEAD)
 
     def settle(
         self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[Mapping[str, Any]]
     ) -> tuple[str, Optional[int]]:
         """結果の文と、起票した Issue の番号（起票しなければ None）を返す。`kept` は見るものの記録で、起票・測り直しのたびに書き換える。"""
+        if row["value"] is None:
+            return "。".join(row["evidence"]), None
         value = None if last is None else last["value"]
         row = {**row, "evidence": [*row["evidence"], *_part_lines(row["parts"], last)]}
         said = [_number_line(item, row, value)]
@@ -123,7 +135,7 @@ class _Settling:
         if why is not None:
             return "。".join([*said, why]), None
         number = self._file(item, row, kept, value)
-        return "。".join([*said, f"Issue #{number} を作った"]), number
+        return "。".join([*said, f"Issue {self.name(number)} を作った"]), number
 
     def _remeasured(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any]) -> str:
         """起票した Issue が閉じた後: 初めは閉じたことだけを残し、次の間隔の値で、良くなったかを Issue に残す。
@@ -131,13 +143,13 @@ class _Settling:
         number = kept["issue"]
         if kept["closed"] is None:
             kept["closed"] = record.now()
-            return f"Issue #{number} が閉じたので、{f'{item.settle_days:g} 日後' if item.settle_days else '次の間隔'}に測り直す"
+            return f"Issue {self.name(number)} が閉じたので、{f'{item.settle_days:g} 日後' if item.settle_days else '次の間隔'}に測り直す"
         if periodic_file.looked_lately({"at": kept["closed"]}, timedelta(days=item.settle_days).total_seconds()):
-            return f"Issue #{number} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
+            return f"Issue {self.name(number)} が閉じてから {item.settle_days:g} 日たつまで、測り直しを待つ"
         better, said = _after_fix(item, row, kept["before"])
         self.world.comment(self.main, number, f"{said}\n\n{_evidence(item, row)}")
         kept.update(issue=None, before=None, closed=None, unhelped=None if better else row["value"])
-        return f"#{number} の{said}"
+        return f"{self.name(number)} の{said}"
 
     def _add_numbers(self, item: Item, row: Mapping[str, Any], kept: dict[str, Any], last: Optional[Mapping[str, Any]], number: int) -> str:
         """開いている Issue に値を足す。しきい値の中の値は、中に戻ったときに 1 回だけ足す。"""
@@ -145,13 +157,13 @@ class _Settling:
             kept.update(issue=number, before=row["value"])
         kept["closed"] = None  # 開き直した Issue は、もう一度閉じてから測り直す
         if row["over"] or (last is not None and last["over"]):
-            state = "しきい値を超えている" if row["over"] else "しきい値の中に戻った"
+            state = "しきい値を超えている" if row["over"] else NO_TARGET if row["bounds"][0] is None else "しきい値の中に戻った"
             self.world.comment(
                 self.main,
                 number,
                 f"健全さの見張りの値: {_number_line(item, row, last and last['value'])}。{state}\n\n{_evidence(item, row)}",
             )
-        return f"Issue #{number} が開いている"
+        return f"Issue {self.name(number)} が開いている"
 
     def _reason_not_filed(self, row: Mapping[str, Any], kept: Mapping[str, Any]) -> Optional[str]:
         """しきい値を超えていても起票しない理由。起票するなら None。"""
@@ -207,7 +219,7 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
         print(f"{main} の健全さの見張り: {error}", file=sys.stderr, flush=True)
     entry[KEY] = {"run": None, "at": record.now(), "said": said or error, "error": error, "items": items}
     periodic_file.plan_filed(entry, filed)
-    return [f"健全さの見張りが Issue #{n} を作った（ほかの Issue と同じく、待機へ入れるかを決める）" for n in filed]
+    return [f"健全さの見張りが Issue {tracker.shown_ref(main, n)} を作った（ほかの Issue と同じく、待機へ入れるかを決める）" for n in filed]
 
 
 def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
@@ -218,7 +230,7 @@ def observe_health(world: World, main: str, entry: dict[str, Any], paused: bool 
     kept = dict(EMPTY) if found is None else {**EMPTY, **found}
     if kept["run"] is not None:
         return [] if world.health_running(main) else _reflect_ended(world, main, entry, kept)
-    every = limits.value(POLICY, "interval" if kept["error"] is None else "seconds")
+    every = health.health_interval() if kept["error"] is None else limits.seconds(POLICY)
     if entry["leaving"] or paused or periodic_file.looked_lately(kept, every):
         return []
     try:

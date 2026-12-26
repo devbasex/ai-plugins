@@ -6,7 +6,8 @@
 
 サブリポジトリでは、流した Issue の確かめが起票したもの（`note_filed` に元の Issue `origin` を渡す）と、流した Issue から分かれたもの（`put_derived`）
 だけを、元の Issue の必要な理由を本文に写して入れる（`need_reason`）。オーナーの要望から出た起票（文書の巡回。`note_filed` の `wished`）は、
-本文に必要な理由を持つので、そのまま入れる（#7224）。ほかの起票は範囲へ入れず、`--status` の範囲の外の Issue に出す（#7104）。
+本文に必要な理由を持つので、そのまま入れる（#7224）。メインリポジトリの設定（`sub_patrols`）で選んだ種類の巡回の起票（`note_filed` の `patrol`）は、
+選んだことを必要な理由として本文に書いて入れる（#7256）。ほかの起票は範囲へ入れず、`--status` の範囲の外の Issue に出す（#7104）。
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ JUST_FILED = "just_filed"
 FILED_FROM = "just_filed_from"
 # そのうち、オーナーの要望から出た起票の番号（同じく周の中だけで使う）
 FILED_WISHED = "just_filed_wished"
+# そのうち、計画の巡回が起票したものの、番号（文字列）→ 巡回の種類（`sub_patrols.KINDS`。同じく周の中だけで使う）
+FILED_BY = "just_filed_by"
 
 
 def filed_number(found: Union[int, str]) -> Optional[int]:
@@ -37,11 +40,16 @@ def filed_number(found: Union[int, str]) -> Optional[int]:
 
 
 def note_filed(
-    entry: dict[str, Any], found: Iterable[Optional[Union[int, str]]], origin: Optional[int] = None, wished: bool = False
+    entry: dict[str, Any],
+    found: Iterable[Optional[Union[int, str]]],
+    origin: Optional[int] = None,
+    wished: bool = False,
+    patrol: Optional[str] = None,
 ) -> None:
     """起票した Issue（番号か URL。None は起票しなかった）を、範囲へ入れる番号として残す。
     流した Issue の確かめが起票したものは、元の Issue の番号 `origin` を渡す。渡さない起票は、サブリポジトリでは範囲へ入れない。
-    ただしオーナーの要望から出た起票（`wished`）は入れる。"""
+    ただしオーナーの要望から出た起票（`wished`）は入れる。計画の巡回が起票したものは、巡回の種類
+    `patrol` を渡すと、メインリポジトリの設定でその種類を選んだサブリポジトリでも入れる。"""
     numbers = [n for n in (filed_number(f) for f in found if f) if n is not None]
     if numbers:
         entry[JUST_FILED] = sorted({*(entry[JUST_FILED] if JUST_FILED in entry else []), *numbers})
@@ -49,6 +57,8 @@ def note_filed(
         entry[FILED_FROM] = {**(entry[FILED_FROM] if FILED_FROM in entry else {}), **{str(n): origin for n in numbers}}
     if numbers and wished:
         entry[FILED_WISHED] = [*(entry[FILED_WISHED] if FILED_WISHED in entry else []), *numbers]
+    if numbers and patrol is not None:
+        entry[FILED_BY] = {**(entry[FILED_BY] if FILED_BY in entry else {}), **{str(n): patrol for n in numbers}}
 
 
 def put_number(world: World, main: str, entry: dict[str, Any], number: int) -> None:
@@ -66,13 +76,27 @@ def put_derived(world: World, main: str, entry: dict[str, Any], numbers: Iterabl
             put_number(world, main, entry, number)
 
 
+def _put_patrolled(world: World, state: dict[str, Any], main: str, entry: dict[str, Any], number: int, kind: str) -> bool:
+    """巡回 `kind` が起票した Issue を、メインリポジトリの設定がその種類を選んでいれば、必要な理由を書いて範囲へ入れる。入れたか。"""
+    others = [other for other, row in state["repos"].items() if other != main and not row["leaving"]]
+    found = world.sub_patrol(others, main, entry["name"], kind)
+    if found is None or not found.chosen:
+        return False
+    world.give_patrol_reason(main, number, kind)
+    put_number(world, main, entry, number)
+    return True
+
+
 def put_filed(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
     """残した番号の Issue を流してよい範囲へ入れる。入れられなければ「範囲の外に起票した」を事象に残す。"""
     scope = entry.get(SCOPE)
     origins = entry.pop(FILED_FROM) if FILED_FROM in entry else {}
     wished = entry.pop(FILED_WISHED) if FILED_WISHED in entry else []
+    patrols = entry.pop(FILED_BY) if FILED_BY in entry else {}
     for number in entry.pop(JUST_FILED) if JUST_FILED in entry else []:
         try:
+            if str(number) in patrols and _put_patrolled(world, state, main, entry, number, patrols[str(number)]):
+                continue
             if str(number) in origins:
                 put_derived(world, main, entry, [number], origins[str(number)])
             if number in wished or not world.is_sub_repository(main):

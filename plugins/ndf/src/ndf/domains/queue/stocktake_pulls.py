@@ -132,23 +132,36 @@ def _linked(rows: Sequence[Mapping[str, Any]], repo: str) -> set[int]:
     return {int(n) for r in rows for n in line.findall(text_of(r["body"]))}
 
 
+def _in_scope(scope: Optional[Mapping[str, str]], row: Mapping[str, Any]) -> bool:
+    """Issue か PR が棚卸しの範囲の中か。範囲の設定が無ければすべて中。"""
+    return scope is None or scope_covers(scope, row)
+
+
+def _handled_pulls(
+    desk: Desk, opened: Sequence[Mapping[str, Any]], scope: Optional[Mapping[str, str]], me: Optional[int]
+) -> dict[int, dict[str, Any]]:
+    """棚卸しが扱ってよい開いている PR。飛ばすもの・流している最中のもの・`ndf run` が出したもの・範囲の外・ほかの人のものは除く。"""
+    hub = desk.hub
+    formats, skip = _formats(desk.main), {*desk.skip, *_linked(opened, hub.repo)}
+    found = {}
+    for row in hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}):
+        if row["number"] in skip or start_waits.running_of(row) or _written_by_run(row, desk, formats):
+            continue
+        if _in_scope(scope, row) and (desk.everyone or (_free(row, me) and _trusted(hub, row))):
+            found[int(row["number"])] = row
+    return found
+
+
 def read_board(desk: Desk) -> Board:
     """棚卸しが扱う PR と、結び付けてよい Issue（ほかの人の担当でない、開いている Issue）を読む。"""
     hub = desk.hub
     me, my_issue_id = GitHubIssues.of(hub).my_id(), desk.issues.my_id()
     opened = [r for r in desk.issues.open_rows() if is_issue(r)]
     scope = scope_of(str(desk.main), desk.env) if sub_scope.stocktake_scope(desk.main, desk.env) is not None else None
-    formats, skip = _formats(desk.main), {*desk.skip, *_linked(opened, hub.repo)}
-    found = {}
-    for row in hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}):
-        if row["number"] in skip or start_waits.running_of(row) or _written_by_run(row, desk, formats):
-            continue
-        inside = scope is None or scope_covers(scope, row)
-        if inside and (desk.everyone or (_free(row, me) and _trusted(hub, row))):
-            found[int(row["number"])] = row
+    found = _handled_pulls(desk, opened, scope, me)
     facts = hub.nodes(found, "pullRequest", _FACTS) if found else {}
     alone = {n: row for n, row in sorted(found.items()) if facts[n] and not _closes_issue(row, facts[n], hub.repo)}
-    mine = {int(r["number"]): r for r in opened if (desk.everyone or _free(r, my_issue_id)) and (scope is None or scope_covers(scope, r))}
+    mine = {int(r["number"]): r for r in opened if (desk.everyone or _free(r, my_issue_id)) and _in_scope(scope, r)}
     return Board(alone, mine, facts, me, UNREAD if me is None else None)
 
 

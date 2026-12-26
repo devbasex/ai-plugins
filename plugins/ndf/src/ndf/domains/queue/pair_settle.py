@@ -121,14 +121,24 @@ def _free_waits(world: World, state: dict[str, Any], happened: dict[str, list[st
         events.note_escalated(state, main, rows)
 
 
+def _is_ref(repo: str, number: int, ref: str) -> bool:
+    """`repo` の Issue `number` が、参照 `ref` の指す Issue か。"""
+    return pairs.ref_of(repo, number).lower() == ref.lower()
+
+
+def _after_texts(entry: Mapping[str, Any], number: int, other: str) -> list[str]:
+    """Issue `number` の着手の条件のうち、`other` を待つまだ済んでいない `after:` の行。"""
+    unmet = [c for w in entry[WAITS] if w["issue"] == number for c in unmet_of(w)]
+    return [c["text"] for c in unmet if c["kind"] == AFTER and _is_ref(c["repo"] or entry["name"], c["number"], other)]
+
+
 def _pass_through(world: World, place: pairs.Place, other: str, note: str) -> None:
     """Issue `place` が組の相手 `other` を待たないようにする（理由は `note`）。GitHub の blocked by は変えず、この計画だけが待たない。ほかに待つ相手が残れば、待ったままにする。"""
     entry, number = place.entry, place.number
     fact = next((f for f in entry[FACTS] if f["issue"] == number), None)
-    if fact is not None and all(pairs.ref_of(b["repo"], b["number"]).lower() == other.lower() for b in fact[BLOCKED_BY]):
+    if fact is not None and all(_is_ref(b["repo"], b["number"], other) for b in fact[BLOCKED_BY]):
         entry["blocked"] = [n for n in entry["blocked"] if n != number]
-    afters = [c for w in entry[WAITS] if w["issue"] == number for c in unmet_of(w) if c["kind"] == AFTER]
-    texts = [c["text"] for c in afters if pairs.ref_of(c["repo"] or entry["name"], c["number"]).lower() == other.lower()]
+    texts = _after_texts(entry, number, other)
     if not texts:
         return
     try:

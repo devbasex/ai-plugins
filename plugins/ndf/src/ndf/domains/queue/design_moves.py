@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import decisions, start_waits
 from ndf.domains.queue.settle_release import collect_failure
-from ndf.domains.queue.shape import WAITS
+from ndf.domains.queue.shape import WAITS, issue_name
 from ndf.domains.run import design_move, requirement_gate
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ def replace_designs(world: World, main: str, entry: dict[str, Any]) -> None:
         for condition in designs:
             condition["met"] = True
         row["updated_at"] = None
-        with collect_failure(errors, f"#{number} の設計の承認を要求の承認に置き換えられない"):
+        with collect_failure(errors, f"{issue_name(entry, number)} の設計の承認を要求の承認に置き換えられない"):
             for ident in asked[number] if number in asked else ():
                 decisions.retract_decision(main, ident, design_move.REPLACED)
             world.replace_design(main, number)

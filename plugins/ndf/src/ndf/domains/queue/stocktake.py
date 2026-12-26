@@ -22,18 +22,16 @@ Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見�
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
-from ndf.contracts import limits
-from ndf.core import settings, tracker
+from ndf.core import tracker
 from ndf.domains.queue import events, history, planned_pulls, referee, stocktake_pulls, verify_plan
 from ndf.domains.queue.stocktake_asks import AFTER, OTHER, WONT_DO
-from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result
+from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result, interval
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     RETRYING,
@@ -56,15 +54,6 @@ if TYPE_CHECKING:
 KIND = events.STOCKTAKE
 # 待たせている棚卸しの状態（流しているものは `shape.RUNNING`）と、ほかが進める棚卸しのロックが外れるのを待つ状態（#6648）
 DUE, BUSY = "due", "busy"
-# 間隔の設定のキーと、書いていないときの上限の設定
-SETTING = "queue.stocktake_interval_seconds"
-INTERVAL = "queue.stocktake-interval"
-
-
-def interval() -> float:
-    """リリースを持たないリポジトリで差分の棚卸しを流す間隔の秒。設定に書いていなければ上限の設定の値。"""
-    got = settings.Settings(None, None, os.environ).resolve(SETTING)
-    return limits.seconds(INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
 
 
 def due_row(since: str, why: str) -> dict[str, Any]:

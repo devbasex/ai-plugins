@@ -29,7 +29,7 @@ blocked by が閉じたらキューの先頭へ戻す Issue（`unblock`）は、
 使う側は `waits` に `counterpart`（済むのを待つ）か `counterpart_version`（変更を含むバージョンが出るのを待つ）を持つ（#7229）。
 同じファイルを変えそうな、同じテーマの先の Issue が終わるのを待つ Issue は `waits` に `same_files` と相手の Issue を持つ（#7242）。
 `ndf run` が作った開いている PR が上限に達したリポジトリの待機中の Issue は `waits` に `open_pulls` を持ち、数えた PR と上限は
-`metrics.repos` の `open_pulls` に出る（#6979）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
+`metrics.repos` の `open_pulls` に出る（#6979）。受け入れテストの行は、待っているものと一緒に `metrics.acceptance_tests` に出す（`acceptance`。#7246）。数えなかった PR と理由は同じ項目の `skipped` と要約の文に出る（#6999）。"""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, verify, window
 from ndf.domains.queue import (
+    acceptance,
     arrival,
     authors,
     concurrency,
@@ -226,18 +227,24 @@ def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
     return [n for n in entry["blocked"] if n not in elsewhere]
 
 
-def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
-    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
-    空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
+def _waiting_kinds(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str]) -> list[str]:
+    """待っている理由のうち、種類だけで示すもの（引数は `_waiting_reasons` と同じ）。"""
     given = number in operations.marked_issues(entry)  # オーガナイザーへ渡す運用の Issue。スロットを使わない（#7175）
     # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
     skipped = {starts.MERGE_FULL} if given or number in urgent_issues(entry) else set()
     skipped |= set() if given else {HANDS_FULL}
-    common = [kind for kind in common if kind not in skipped]
-    kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
+    kinds = [kind for kind in common if kind not in skipped]
+    kinds += [AUTH] if entry["auth"] else []
+    kinds += [OTHER_MACHINE] if number in locked_issues(entry) else []
     kinds += starts.queue_holds(entry, number, set(own))
     kinds += [POSTPONED_WAIT] if number in operations.postponed_issues(entry) else []
-    waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
+    return kinds
+
+
+def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
+    空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
+    waits: list[dict[str, Any]] = [{"kind": kind} for kind in _waiting_kinds(entry, number, common, own)]
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
@@ -798,5 +805,6 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),
         "intake": _intake_count(),
+        "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.tests_of(main, entry)],  # #7246
     }
     return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)

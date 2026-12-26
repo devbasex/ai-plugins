@@ -180,29 +180,47 @@ def _worth_judging(row: Mapping[str, Any]) -> bool:
     return row["kinds"] != [MENTION] or all(at is None or days_since(at) <= limits.value(OLD_DAYS, "count") for at in ends)
 
 
-def collect_pairs(world: World, state: dict[str, Any]) -> None:
-    """組を集め直して計画へ写す。判断の済んだ組は残し、両方が閉じた組と、つながりの消えた判断前の組は外す。"""
-    opened = _open_issues(world, state)
+def _links_by_ends(state: Mapping[str, Any], opened: Mapping[str, _Source]) -> dict[tuple[str, str], list[Link]]:
+    """組の両端（主リポジトリの Issue, サブリポジトリの Issue）→ その間のつながり。"""
     sub_names = {e["name"] for e in state["repos"].values() if e[PAIR_SIDE] == SUB_SIDE}
     links: dict[tuple[str, str], list[Link]] = {}
     for k in _links(state, opened):
         ends = (k.target, k.source) if k.source.rsplit("#", 1)[0] in sub_names else (k.source, k.target)
         links.setdefault(ends, []).append(k)
+    return links
+
+
+def _kept_unlinked(row: Mapping[str, Any]) -> bool:
+    """つながりが消えても残す組か。対と決めた組と、片方が閉じた判断前の組。"""
+    return bool(row["paired"] or (not row["judged"] and any(row["closed"].values())))
+
+
+def _unread_refs(
+    rows: Mapping[tuple[str, str], Mapping[str, Any]], fresh: set[tuple[str, str]], opened: Mapping[str, _Source]
+) -> list[str]:
+    """組の Issue のうち、開いておらず、閉じた時刻をまだ読んでいないもの。"""
+    unread = [ref for ends, r in rows.items() for ref in ends if ref not in opened and not r["closed"].get(ref)]
+    return [ref for ref in dict.fromkeys(unread) if not _known_other(ref, rows, fresh)]
+
+
+def collect_pairs(world: World, state: dict[str, Any]) -> None:
+    """組を集め直して計画へ写す。判断の済んだ組は残し、両方が閉じた組と、つながりの消えた判断前の組は外す。"""
+    opened = _open_issues(world, state)
+    links = _links_by_ends(state, opened)
     known = {(r["main_issue"], r["sub_issue"]): r for r in rows_of(state)}
-    fresh = {ends for ends in links if ends not in known}
+    fresh = links.keys() - known.keys()
     rows = {
         ends: _relinked(known.get(ends) or new_row(*ends), links[ends] if ends in links else [], opened)
-        for ends in [*known, *(e for e in links if e in fresh)]
-        if ends in links or known[ends]["paired"] or (not known[ends]["judged"] and any(known[ends]["closed"].values()))
+        for ends in dict.fromkeys([*known, *links])
+        if ends in links or _kept_unlinked(known[ends])
     }
-    unread = [ref for r in rows.values() for ref in (r["main_issue"], r["sub_issue"]) if ref not in opened and not r["closed"].get(ref)]
-    unread = [ref for ref in dict.fromkeys(unread) if not _known_other(ref, rows, fresh)]
+    unread = _unread_refs(rows, fresh, opened)
     closed = _read_closed(world, state, unread) if unread else {}
     for ends, row in rows.items():
         _with_ends(row, state, opened, closed)
         if ends in fresh and not _worth_judging(row):  # 判断したとみなして残し、次の周で読み直さない
             row["judged"] = True
-    state[PAIRS] = [r for r in rows.values() if not all(r["closed"].get(ref) for ref in (r["main_issue"], r["sub_issue"]))]
+    state[PAIRS] = [r for ends, r in rows.items() if not all(r["closed"].get(ref) for ref in ends)]
 
 
 def _known_other(ref: str, rows: Mapping[tuple[str, str], Mapping[str, Any]], fresh: set[tuple[str, str]]) -> bool:

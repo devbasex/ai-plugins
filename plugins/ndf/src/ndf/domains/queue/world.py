@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
     account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -164,6 +164,7 @@ class World(
     pair_world.PairOps,
     operation_world.OperationOps,
     slot_world.SlotOps,
+    sub_patrol_world.SubPatrolOps,
     ticket_target.TargetOps,
     watch_health_world.HealthOps,
 ):
@@ -184,6 +185,8 @@ class World(
         self._merged: dict[str, tuple[str, str, int]] = {}
         # リポジトリごとの、変更が届いたかを決めるために GitHub から読んだ値（`arrivals`。#7245）
         self._arrived: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
+        # リポジトリごとの、作りが済んだかを決めるために GitHub から読んだ値（`built_issues`。`arrivals` とは読み直す時刻が違う。#7246）
+        self._built: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
         self._tidy = tidy_world.Tidier()  # 作業場所とコンテナの片付けの間隔（#6751）
 
     def _git(self, main: str) -> git.Git:
@@ -195,6 +198,10 @@ class World(
     def _issues(self, main: str) -> trackers.Tracker:
         """リポジトリの Issue の管理先のアダプター（GitHub Issues か Redmine。#6347）。"""
         return trackers.open_tracker(Path(main), lambda: self._hub(main))
+
+    def repo_name(self, main: str) -> str:
+        """リポジトリの名前（`owner/repo`）。"""
+        return str(self._git(main).remote_repo())
 
     def fresh_issues(self) -> None:
         """次に読む開いている Issue の一覧を、GitHub と合わせてから使う（周の始めと、流す前の読み直しで呼ぶ）。"""
@@ -438,7 +445,7 @@ class World(
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
         if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):
-            raise ValueError(f"#{number} の本文の着手の条件に「{condition}」の行が無い")
+            raise ValueError(f"{tracker.shown_ref(main, number)} の本文の着手の条件に「{condition}」の行が無い")
 
     def note_progress(self, main: str, number: int, line: str) -> None:
         """Issue `number` の本文の `## 進行` に `line` を 1 行足す。同じ行があれば足さない（#6518）。"""
@@ -449,7 +456,7 @@ class World(
         issues = self._issues(main)
         changed = start_conditions.human_to_check(issues.body(number), condition, environment)
         if changed is None:
-            raise ValueError(f"#{number} の本文の着手の条件に、チェックの付いていない「{condition}」の行が無い")
+            raise ValueError(f"{tracker.shown_ref(main, number)} の本文の着手の条件に、チェックの付いていない「{condition}」の行が無い")
         heading = start_conditions.HEADING
         issues.put_in_body(number, heading, f"{heading}\n\n{start_conditions.section_text(changed, heading)}\n")
 

@@ -35,6 +35,7 @@ from ndf.domains.queue.shape import (
     escalated_rows,
     escalated_stops,
     held_here,
+    issue_name,
 )
 from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, WONT_DO
 from ndf.domains.run.start_conditions import DECIDE, HUMAN
@@ -110,11 +111,11 @@ def _lines_hit(lines: set[tuple[int, str]], number: int, condition: str) -> list
     return sorted(text for n, text in lines if n == number and _without_kind(text) == _without_kind(condition))
 
 
-def _unmatched(number: int, condition: str, found: Sequence[str], what: str) -> str:
-    """当たる行が 1 つに決まらない回答の理由。"""
+def _unmatched(name: str, condition: str, found: Sequence[str], what: str) -> str:
+    """当たる行が 1 つに決まらない回答の理由。`name` は Issue の番号（`shape.issue_name` の形）。"""
     if found:
-        return f"#{number} の「{condition}」は条件待ちの {what} の行の {len(found)} つに当たり 1 つに決まらないので"
-    return f"#{number} の「{condition}」は条件待ちの決まっていない {what} の行に無いので"
+        return f"{name} の「{condition}」は条件待ちの {what} の行の {len(found)} つに当たり 1 つに決まらないので"
+    return f"{name} の「{condition}」は条件待ちの決まっていない {what} の行に無いので"
 
 
 def _escalate_unsettled(
@@ -139,7 +140,7 @@ def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Map
         number, condition = item["issue"], item[CONDITION]
         found = _lines_hit(lines, number, condition)
         if len(found) != 1:
-            errors.append(f"{_unmatched(number, condition, found, 'decide:')}、決めない")
+            errors.append(f"{_unmatched(issue_name(entry, number), condition, found, 'decide:')}、決めない")
             missed.setdefault(number, condition)
             continue
         line = found[0]
@@ -147,7 +148,7 @@ def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Map
         if item["choice"] is None:
             escalate(entry, DECIDE_KIND, number, line, item["reason"])
             continue
-        with collect_failure(errors, f"#{number} の「{condition}」に決めたことを残せない"):
+        with collect_failure(errors, f"{issue_name(entry, number)} の「{condition}」に決めたことを残せない"):
             world.referee_decide(main, number, line, item["choice"], item["reason"])
             entry[ESCALATED] = [e for e in entry[ESCALATED] if (e["issue"], e["kind"], e["what"]) != (number, DECIDE_KIND, line)]
     _escalate_unsettled(entry, lines, missed, settled)
@@ -166,11 +167,13 @@ def settle_checks(world: World, main: str, entry: Mapping[str, Any], answer: Map
         number, condition, environment = item["issue"], item[CONDITION], item["environment"]
         found = _lines_hit(lines, number, condition)
         if environment not in names:
-            errors.append(f"#{number} の「{condition}」は、環境 {environment} が設定の verify.environments に無いので check: に直さない")
+            errors.append(
+                f"{issue_name(entry, number)} の「{condition}」は、環境 {environment} が設定の verify.environments に無いので check: に直さない"
+            )
         elif len(found) != 1:
-            errors.append(f"{_unmatched(number, condition, found, 'human:')}、check: に直さない")
+            errors.append(f"{_unmatched(issue_name(entry, number), condition, found, 'human:')}、check: に直さない")
         else:
-            with collect_failure(errors, f"#{number} の「{condition}」を check: に直せない"):
+            with collect_failure(errors, f"{issue_name(entry, number)} の「{condition}」を check: に直せない"):
                 world.referee_check(main, number, found[0], environment)
 
 
@@ -191,7 +194,7 @@ def _split_stuck(world: World, main: str, entry: dict[str, Any], item: Mapping[s
         raise ValueError("分けた Issue が回答に無い")
     made = [world.umbrella(main, part["title"], part["body"]) for part in item["issues"]]
     filed.put_derived(world, main, entry, made, item["issue"])
-    parts = " ".join(f"#{n}" for n in made)
+    parts = " ".join(issue_name(entry, n) for n in made)
     answer["close"] = [
         *answer["close"],
         {"issue": item["issue"], "why": "wont_do", "evidence": f"範囲が大きいので {parts} に分けた: {item['reason']}"},
@@ -261,17 +264,17 @@ def settle_stuck(
     entry[REFEREE_TRIES] = {k: v for k, v in entry[REFEREE_TRIES].items() if int(k.split("|", 1)[0]) in held}
     stuck = {s["issue"]: s for s in entry["stuck"]}
     asked = [a["issue"] for a in out["ask"] if a["issue"] in stuck]
-    errors += [f"#{n} は止まった Issue なので人に問わず、レフェリーが捌く" for n in dict.fromkeys(asked)]
+    errors += [f"{issue_name(entry, n)} は止まった Issue なので人に問わず、レフェリーが捌く" for n in dict.fromkeys(asked)]
     out["ask"] = [a for a in out["ask"] if a["issue"] not in stuck]
     for number, item in _stuck_items(answer, stuck).items():
         row = stuck.get(number)
         if row is None:
-            errors.append(f"#{number} は止まった Issue に無いので、止まりとして捌かない")
+            errors.append(f"{issue_name(entry, number)} は止まった Issue に無いので、止まりとして捌かない")
             continue
         tries = _tries_or_escalate(entry, number, row)
         if tries is None:
             continue
-        with collect_failure(errors, f"#{number} の止まりを捌けない（{item['action']}）"):
+        with collect_failure(errors, f"{issue_name(entry, number)} の止まりを捌けない（{item['action']}）"):
             _ACTIONS[item["action"]](world, main, entry, item, out)
             entry[REFEREE_TRIES][stop_key(row)] = tries + 1
     _hold_escalated(entry, out, errors)
@@ -283,7 +286,10 @@ def _hold_escalated(entry: dict[str, Any], out: dict[str, Any], errors: list[str
     up = escalated_stops(entry)
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in up]
     late = [n for n in out["queue"] if n in up]
-    errors += [f"#{n} は同じ止まりが直らずオーガナイザーへ上げたので、人の要望が番号を挙げて流し直すと頼むまで流さない" for n in late]
+    errors += [
+        f"{issue_name(entry, n)} は同じ止まりが直らずオーガナイザーへ上げたので、人の要望が番号を挙げて流し直すと頼むまで流さない"
+        for n in late
+    ]
     out["queue"] = [n for n in out["queue"] if n not in up]
 
 
@@ -309,9 +315,9 @@ def settle_stocktake(world: World, main: str, entry: dict[str, Any], answer: Map
         number, choice = item["issue"], item["choice"]
         row = pending.get(number)
         if row is None:
-            errors.append(f"#{number} は棚卸しの判断待ちに無いので、捌かない")
+            errors.append(f"{issue_name(entry, number)} は棚卸しの判断待ちに無いので、捌かない")
             continue
-        with collect_failure(errors, f"#{number} の棚卸しの判断待ちを捌けない"):
+        with collect_failure(errors, f"{issue_name(entry, number)} の棚卸しの判断待ちを捌けない"):
             if choice in (EARLIER, LATER, SKIP):
                 world.referee_stocktake(main, number, _stocktake_line(row, choice, item["reason"]), choice != SKIP)
             elif choice == WONT_DO:
