@@ -780,6 +780,32 @@ def test_brace_expansion_makes_the_called_relay_unknown():
     assert legacy._script_words('function claude { python3 /a/ndf/relay.py run "$@"; }') is not None
 
 
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        pytest.param("", set(), id="empty"),
+        pytest.param("a  b;c|d\n", {"a", "b", "c", "d"}, id="blanks-and-operators"),
+        pytest.param("'' x", {"", "x"}, id="an-empty-quote-is-a-word"),
+        pytest.param("a'b c'\"d e\"\\ f", {"ab cd e f"}, id="quotes-join-one-word"),
+        pytest.param("a # [x] {y} 'z \\\nb", {"a", "b"}, id="comment-to-the-line-end"),
+        pytest.param("a #b", {"a"}, id="comment-to-the-text-end"),
+        pytest.param("/b#alt \\ #alt ''#c", {"/b#alt", " #alt", "#c"}, id="hash-inside-a-word"),
+        pytest.param("{ a; } [ b ]", {"{", "a", "}", "[", "b", "]"}, id="lone-brackets"),
+        pytest.param("]a[ }b{", {"]a[", "}b{"}, id="closed-before-opened"),
+        pytest.param("a[b}", {"a[b}"}, id="unmatched-kinds"),
+        pytest.param("'['x] '{'y}", {"[x]", "{y}"}, id="quoted-openers"),
+        pytest.param("accoun[t]", None, id="bracket-expansion"),
+        pytest.param("{1..3}", None, id="brace-expansion"),
+        pytest.param("a 'b", None, id="unclosed-single"),
+        pytest.param('a "b', None, id="unclosed-double"),
+        pytest.param("a \\\nb", None, id="line-continuation"),
+    ],
+)
+def test_script_words_splits_like_the_shell_or_gives_up(text, words):
+    """現状固定: 今の実装の出力を期待値にした（#7309）。"""
+    assert legacy._script_words(text) == words
+
+
 def test_receipt_is_read_once_per_sweep(home, env, monkeypatch):
     entries(home)
     for name in ("ndf", "ndf-relay"):

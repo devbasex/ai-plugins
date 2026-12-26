@@ -120,3 +120,20 @@ def test_範囲を決めていなければラベルを付けず_計画の範囲�
     filed.note_filed(entry, [_issue(77), None, 78])
     filed.put_filed(world, state, MAIN, entry)  # type: ignore[arg-type]
     assert (entry[INSIDE], events.events_of(state)) == ([77, 78], [])
+
+
+def test_起票した番号を_前に残した分へ種類ごとに足し_読めない番号だけなら何も残さない() -> None:
+    """現状固定: 今の実装の出力を期待値にした（#7309）。"""
+    entry: dict[str, Any] = {}
+    filed.note_filed(entry, [None, "", "https://github.com/o/r/issues/new"], 10, True, "docs")
+    assert entry == {}
+    filed.note_filed(entry, [78, _issue(77) + "/"])
+    assert entry == {filed.JUST_FILED: [77, 78]}
+    filed.note_filed(entry, [77], 10, True, "docs")
+    filed.note_filed(entry, [76, 77], 11, True, "health")
+    assert entry == {
+        filed.JUST_FILED: [76, 77, 78],
+        filed.FILED_FROM: {"76": 11, "77": 11},
+        filed.FILED_WISHED: [77, 76, 77],
+        filed.FILED_BY: {"76": "health", "77": "health"},
+    }

@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
@@ -131,6 +133,63 @@ def test_定義とモジュールを_1_つずつ置くだけで見るものが�
     monkeypatch.setitem(__import__("sys").modules, "ndf.domains.queue.health_slow_things", module)
     row = _row_of(_measure(clone), extra.id)
     assert (row["value"], row["bounds"], row["over"], row["evidence"]) == (12.7, [7, 7], True, ["ジョブ e2e が 9 分"])
+
+
+def _fake_items(monkeypatch: pytest.MonkeyPatch, measured: dict[str, Any]) -> dict[str, health.Asked]:
+    """見るものを `measured`（ID → 測った結果。例外なら測りが投げる）だけにする。返す辞書に、測るモジュールへ渡ったものが入る。"""
+    items = {name: health.Item(name, name, name, "件", 7, ()) for name in measured}
+    monkeypatch.setattr(health, "health_items", lambda: items)
+    given: dict[str, health.Asked] = {}
+
+    def measure(name: str, asked: health.Asked) -> Any:
+        given[name] = asked
+        if isinstance(measured[name], Exception):
+            raise measured[name]
+        return measured[name]
+
+    for name in measured:
+        module = type("Fake", (), {"measure_health": staticmethod(partial(measure, name))})
+        monkeypatch.setitem(sys.modules, f"ndf.domains.queue.health_{name}", module)
+    return given
+
+
+def test_測った行と表を見るものの順に並べ_測ったものと知らない_ID_を返す(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """現状固定: 今の実装の出力を期待値にした（#7309）。"""
+    split = health.Split((health.Part("p", "先 p", health.Reading(8)),), ({"to": "p"},))
+    measured = {"split": split, "broken": RuntimeError("届かない"), "quiet": None, "off": None, "within": health.Reading(1), "recent": None}
+    given = _fake_items(monkeypatch, measured)
+    _set(clone, {"off": {"enabled": False}, "within": {"target": 3}, "zz": {}, "aa": {}})
+    log = [{"at": "2026-10-01T00:00:00+00:00", "value": 2}]
+    kept = {"within": {"log": log, "issue": None, "unhelped": None}, "split/p": {"log": [], "issue": 5, "unhelped": None, "base": 4}}
+    looked = {"recent": datetime.now(timezone.utc).isoformat()}
+    entry = {health.KEY: {**watch_health.EMPTY, health.LOOKED: looked, "items": kept}}
+    got = health.measure_all(clone, entry)["metrics"][health.KEY]
+    assert [(r["id"], r["error"], r.get("over")) for r in got["rows"]] == [
+        ("split/p", None, True),
+        ("broken", "RuntimeError: 届かない", None),
+        ("within", None, False),
+    ]
+    assert (got["unknown"], got["max_open"], got["error"]) == (["aa", "zz"], int(health.limits.value(health.POLICY, "count")), None)
+    assert (got[health.LOOKED], got[health.TABLES]) == (["split", "broken", "quiet", "within"], {"split": [{"to": "p"}]})
+    assert {name: (asked.target, asked.log, asked.tracked) for name, asked in given.items()} == {
+        "split": (7, (), {"p": 4}),
+        "broken": (7, (), {}),
+        "quiet": (7, (), {}),
+        "within": (3, log, {}),
+    }
+
+
+@pytest.mark.parametrize(
+    ("values", "said"),
+    [
+        ({"a": 9.0, "b": 8.0, "c": 7.0}, "3 件を測り、a・b がしきい値を超えている"),
+        ({"a": 7.0}, "1 件を測り、しきい値を超えたものは無い"),
+    ],
+)
+def test_しきい値を超えたものを_1_文で言う(clone: Path, monkeypatch: pytest.MonkeyPatch, values: dict[str, float], said: str) -> None:
+    """現状固定: 今の実装の出力を期待値にした（#7309）。"""
+    _fake_items(monkeypatch, {name: health.Reading(value) for name, value in values.items()})
+    assert health.measure_all(clone)["summary"] == said
 
 
 def test_子プロセスのオプションで測り_結果_JSON_を計画が読む(
