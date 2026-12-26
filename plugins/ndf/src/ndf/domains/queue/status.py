@@ -59,6 +59,7 @@ from ndf.domains.queue import (
     open_pulls,
     operations,
     pairs,
+    patrol_times,
     plan,
     priority,
     referee,
@@ -658,6 +659,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
         token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
+        patrol_times.KEY: entry[patrol_times.KEY],  # サブリポジトリの巡回の種類・頻度・次の時期（#7272）
     }
 
 
@@ -702,6 +704,11 @@ def _debts_said(metrics: Mapping[str, Any]) -> list[str]:
         for debt in row[DEBTS]
     ]
     return [f"。リファクタリング: {'、'.join(listed)}"] if listed else []
+
+
+def _patrols_said(metrics: Mapping[str, Any]) -> list[str]:
+    """メインリポジトリの設定で決まる、サブリポジトリごとの巡回の種類・頻度・次の時期（#7272）。"""
+    return [f"。{row['repo']} の巡回: {patrol_times.patrols_text(found)}" for row in metrics["repos"] if (found := row[patrol_times.KEY])]
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -755,7 +762,17 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
-_STATE_CLAUSES = (_debts_said, _outside_said, _assignee_said, _pulls_full_said, _pulls_skipped_said, _usage_said, _window_said, _newer_said)
+_STATE_CLAUSES = (
+    _debts_said,
+    _outside_said,
+    _assignee_said,
+    _pulls_full_said,
+    _pulls_skipped_said,
+    _usage_said,
+    _window_said,
+    _newer_said,
+    _patrols_said,
+)
 
 
 def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing: bool) -> list[str]:

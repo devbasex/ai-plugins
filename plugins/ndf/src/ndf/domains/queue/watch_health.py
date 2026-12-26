@@ -28,10 +28,10 @@ Issue の題には値を入れず、開いている同じ問題の Issue を題�
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
@@ -307,17 +307,28 @@ def behind_issues(entry: Mapping[str, Any]) -> set[int]:
     return {issues[name] for name, item in owners.items() if item is not None and item.cost}
 
 
+class RecordGroup(NamedTuple):
+    """ほかの計画と共有する 1 つの記録 `kind` で前回の時期を数える見るもの `names` と、測る間隔の秒。"""
+
+    kind: str
+    names: list[str]
+    seconds: float
+
+
+def record_groups(looking: Iterable[str], frequency: Mapping[str, float]) -> list[RecordGroup]:
+    """見ることにしたもの `looking` を、共有する記録ごとに分ける。自分の間隔を持つもの（`frequency` に ID がある）は 1 つずつ、ほかはまとめる。"""
+    groups: dict[str, list[str]] = {}
+    for name in looking:
+        groups.setdefault(f"{HEALTH}-{name}" if name in frequency else HEALTH, []).append(name)
+    return [RecordGroup(kind, names, frequency[INTERVAL if kind == HEALTH else names[0]]) for kind, names in groups.items()]
+
+
 def _claim_due(world: World, main: str, kept: dict[str, Any], rule: Patrol) -> tuple[list[str], list[str]]:
     """メインリポジトリの設定の間隔 `rule` がたち、ほかの計画と共有する記録に始めると書けた、記録の名前と見るもの。
 
-    自分の間隔を持つ見るもの（`rule.frequency` に ID がある）は 1 つずつ、ほかはまとめて 1 つの記録を持つ。ほかの計画が先に測っていれば、
-    その時刻を `kept` に写して次の間隔を待つ。"""
-    groups: dict[str, list[str]] = {}
-    for name in world.health_intervals(main):
-        groups.setdefault(f"{HEALTH}-{name}" if name in rule.frequency else HEALTH, []).append(name)
+    記録の分け方は `record_groups` が持つ。ほかの計画が先に測っていれば、その時刻を `kept` に写して次の間隔を待つ。"""
     claimed, due = list[str](), list[str]()
-    for kind, names in groups.items():
-        seconds = rule.frequency[names[0] if names[0] in rule.frequency else INTERVAL]
+    for kind, names, seconds in record_groups(world.health_intervals(main), rule.frequency):
         if not health.due_items(kept, dict.fromkeys(names, seconds)):
             continue
         seen = world.patrol_record(main, kind)

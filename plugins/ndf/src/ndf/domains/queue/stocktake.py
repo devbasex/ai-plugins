@@ -135,7 +135,7 @@ def _claim_release(world: World, main: str, entry: dict[str, Any]) -> None:
         entry[STOCKTAKE_RUN] = {**run, "state": DUE}
 
 
-def _shared_since(since: Optional[Mapping[str, Any]], seen: Optional[Record]) -> Optional[Mapping[str, Any]]:
+def shared_since(since: Optional[Mapping[str, Any]], seen: Optional[Record]) -> Optional[Mapping[str, Any]]:
     """手元の基準 `since` と、ほかの計画と共有する前回の記録のうち、新しいほうの基準。記録がまだ済ませた所を持たなければ、起点は手元のまま。"""
     if seen is None or (since is not None and seen.before(since["at"])):
         return since
@@ -152,7 +152,7 @@ def _schedule_shared(world: World, main: str, entry: dict[str, Any], now: dateti
     if since is not None and elapsed.looked_lately(since, seconds):
         return
     seen = world.patrol_record(main, STOCKTAKE)
-    since = entry[STOCKTAKE_SINCE] = _shared_since(since, seen)
+    since = entry[STOCKTAKE_SINCE] = shared_since(since, seen)
     if since is not None and elapsed.looked_lately(since, seconds):
         return
     head = world.head(main)

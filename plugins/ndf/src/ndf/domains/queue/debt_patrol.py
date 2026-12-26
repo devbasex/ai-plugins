@@ -56,7 +56,7 @@ Timing, timing_of = debt_run.Timing, debt_run.patrol_timing
 
 
 def due_trigger(timing: Timing, since: Optional[str], merged: Callable[[str], int], now: datetime) -> Optional[str]:
-    """測る契機の文。測らなければ None。`since` は契機を数え始める時刻（`_counted_from`）、`merged` は時刻の後にベースブランチへマージした PR の数を読む口
+    """測る契機の文。測らなければ None。`since` は契機を数え始める時刻（`counted_from`）、`merged` は時刻の後にベースブランチへマージした PR の数を読む口
     （本数の契機を見るときだけ呼ぶ）。"""
     if timing.merged_pulls <= 0 and timing.days <= 0:
         return None
@@ -81,7 +81,7 @@ def audit_trigger(
     """全体を測る契機の文。測らなければ None。`last` は最後の回、`ended` は待っている Issue が閉じたかを読む口、`shared` はほかの計画と共有する記録。"""
     if days <= 0:
         return None
-    since = _counted_from(None if ledger is None else {"at": ledger.at}, last, shared)
+    since = counted_from(None if ledger is None else {"at": ledger.at}, last, shared)
     if since is None:
         return FIRST_AUDIT
     if (now - datetime.fromisoformat(since)).total_seconds() >= days * DAY:
@@ -91,7 +91,7 @@ def audit_trigger(
     return "負債の Issue が終わった" if ended(ledger.issue) else None
 
 
-def _counted_from(
+def counted_from(
     measured: Optional[Mapping[str, Any]], last: Optional[Mapping[str, Any]], shared: Optional[Record] = None
 ) -> Optional[str]:
     """契機を数え始める時刻: 前に測った時刻と、最後の回が失敗ならその時刻と、ほかの計画と共有する記録 `shared` の時刻の新しいほう。失敗した測りを周ごとに起動し直さず、次の契機まで待つ。"""
@@ -142,12 +142,12 @@ def _launch_if_due(world: World, main: str, entry: dict[str, Any], rule: Optiona
     """契機に当たれば測りを起動する。`rule` はメインリポジトリの設定で決まる決まりで、あればほかの計画と時期を共有する（#7270）。"""
     if world.is_sub_repository(main) if rule is None else not rule.runs:  # サブリポジトリでは自動で測らない（#7103）
         return
-    timing = world.debt_timing(main) if rule is None else _timing_from(rule.frequency)
+    timing = world.debt_timing(main) if rule is None else timing_from(rule.frequency)
     if not _launch_audit(world, main, entry, timing.audit_days, rule is not None):
         _launch_growth(world, main, entry, timing, rule is not None)
 
 
-def _timing_from(frequency: Mapping[str, float]) -> Timing:
+def timing_from(frequency: Mapping[str, float]) -> Timing:
     return Timing(int(frequency[MERGED]), frequency[DAYS], frequency[AUDIT_DAYS])
 
 
@@ -170,7 +170,7 @@ def _launch_growth(world: World, main: str, entry: dict[str, Any], timing: Timin
     """契機に当たれば増えの測りを起動する。"""
     shared = world.share_debt(main, DEBT) if sharing else None
     measured = world.debt_record(main)
-    since = _counted_from(measured, entry.get(DEBT_LAST), shared)
+    since = counted_from(measured, entry.get(DEBT_LAST), shared)
     trigger = due_trigger(timing, since, lambda at: world.debt_merged(main, at), datetime.now(timezone.utc))
     if trigger is None:
         return

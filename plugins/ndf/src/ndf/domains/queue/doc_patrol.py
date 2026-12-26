@@ -22,6 +22,7 @@ AI を呼ぶのは数日に 1 回なので、同時に流す数には数えな�
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -77,10 +78,14 @@ def _due_trigger(
         return None
     least = lines if lines is not None else setting.changed_lines + 1 if setting.changed_lines > 0 else 0
     past, last = world.doc_record(main), entry.get(DOC_LAST)
-    failed_at = last["at"] if last is not None and last["error"] is not None else None
-    if any(_within(at, setting.min_seconds) for at in (past and past["at"], failed_at, shared_at)) or _issue_running(entry, last):
+    if any(_within(at, setting.min_seconds) for at in (past and past["at"], failed_at(last), shared_at)) or _issue_running(entry, last):
         return None
     return FIRST if past is None else _changed_trigger(world, main, setting.on_release, least, past)
+
+
+def failed_at(last: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """最後に終わった巡回 `last` が失敗なら、その時刻。"""
+    return str(last["at"]) if last is not None and last["error"] is not None else None
 
 
 def _changed_trigger(world: World, main: str, on_release: bool, least: float, past: dict[str, Any]) -> Optional[str]:

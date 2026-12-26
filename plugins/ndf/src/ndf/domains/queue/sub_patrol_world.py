@@ -37,6 +37,10 @@ class SubPatrolOps:
         """ほかの計画と共有する、前回の巡回の記録。まだ巡回していなければ None。"""
         return patrol_record.read_patrol(Path(main), kind)
 
+    def patrol_records(self, main: str) -> dict[str, patrol_record.Record]:
+        """ほかの計画と共有する、すべての種類の前回の巡回の記録（種類 → 記録）。"""
+        return patrol_record.read_patrols(Path(main))
+
     def begin_patrol(self: Any, main: str, kind: str, seen: Optional[patrol_record.Record]) -> bool:
         """巡回を始めると書く。ほかの計画が流しているか、記録 `seen` を読んだ後に始めていれば書かずに偽（`patrol_record.claim_patrol`）。"""
         mine = patrol_record.claim_patrol(Path(main), kind, seen, limits.seconds(LIMIT))

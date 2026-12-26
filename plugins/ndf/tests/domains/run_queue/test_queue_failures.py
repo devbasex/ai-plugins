@@ -212,6 +212,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "running": [1],
         "themes": [],
         "debts": [],
+        "sub_patrols": None,
     }
     repo |= {
         "leaving": False,
