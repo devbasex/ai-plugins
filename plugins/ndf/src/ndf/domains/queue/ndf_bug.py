@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import socket
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
@@ -65,11 +65,18 @@ def _same_bug(ndf: GitHubIssues, title: str, cause: str) -> Optional[dict[str, A
     return next(same_cause, None) or next((i for i in found if i["title"] == title), None)
 
 
-def _publishable(hub: github.GitHub, main: str, *texts: str) -> list[str]:
-    """公開のリポジトリへ書く文から、利用先の環境の値（メインディレクトリ・ホーム・メール・手元のアカウントとホスト名・
-    秘密の環境変数の値・公開でないリポジトリへの参照）を落とす（`publish.Publisher.guarded`）。"""
+def publishable(hub: github.GitHub, mains: Iterable[str], *texts: str, assume_public: bool = False) -> list[str]:
+    """別のリポジトリ `hub` へ書く、判断の AI の文から、利用先の環境の値（メインディレクトリ `mains`・ホーム・メール・手元のアカウントと
+    ホスト名・秘密の環境変数の値・公開でないリポジトリへの参照）を落とす（`publish.Publisher.guarded`）。書き先が公開でなければ、落とすのは
+    メインディレクトリと秘密だけ。`assume_public` なら、書き先の公開範囲を読まずに公開とみなす。"""
+    paths = sorted(mains, key=len, reverse=True)  # 別のメインディレクトリの中にあるものを先に置き換える
+    cleaned = []
+    for text in texts:
+        for path in paths:
+            text = text.replace(path, MAIN_TEXT)
+        cleaned.append(text)
     writer = publish.Publisher(hub, accounts=publish.local_accounts() | {socket.gethostname()})
-    safe, _dropped = writer.guarded(*(t.replace(main, MAIN_TEXT) for t in texts), assume_public=True)
+    safe, _dropped = writer.guarded(*cleaned, assume_public=assume_public)
     return safe
 
 
@@ -77,11 +84,11 @@ def report_bug(source_issues: Tracker, hub: github.GitHub, main: str, source: in
     """止まりの記録で確かめた NDF の不具合 `bug` を、NDF のリポジトリ（公開。`hub`）へ起票し、番号を返す。
     同じ題か同じ原因の開いた Issue があれば、起票せず本文に追記する。
 
-    題と本文から利用先の環境の値を落とし（`_publishable`）、起票元のリポジトリを本文の先頭とラベル（`from_label`）に残す。
+    題と本文から利用先の環境の値を落とし（`publishable`）、起票元のリポジトリを本文の先頭とラベル（`from_label`）に残す。
     止まった利用先の Issue の管理先（`source_issues`）の Issue `source` の blocked by に起票した Issue を足し、直しが閉じるまで流さない（#5897）。
     管理先が blocked by を持たなければ（Redmine）足さない。"""
     repo = source_issues.repo
-    safe_title, safe_text = _publishable(hub, main, bug.title, bug.text)
+    safe_title, safe_text = publishable(hub, [main], bug.title, bug.text, assume_public=True)
     cause = cause_line(bug.fault)
     body = ndf_bug_body(repo, source, cause, safe_text)
     ndf = GitHubIssues.of(hub)

@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, health, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -180,6 +180,7 @@ class World(
     LockOps,
     release_ask_world.ReleaseAskOps,
     open_pulls.OpenPullsOps,
+    pair_world.PairOps,
     operation_world.OperationOps,
     slot_world.SlotOps,
     ticket_target.TargetOps,
@@ -633,7 +634,7 @@ class World(
             "runs": [r for r in rows if r["result"] not in FINISHED],
             "ndf_faults": [dict(note) for note in faults.values()],
             VERIFYING: verifying,
-            "downstream": _read_or_error(lambda: self.downstream(main)),
+            "downstream": pairs.with_releases(_read_or_error(lambda: self.downstream(main)), entry),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
             # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。`queue_order.mix`。#6624）
@@ -670,6 +671,7 @@ class World(
         policy = skill_files.policy_section(Path(main), say)
         shown = json.dumps(materials, ensure_ascii=False, separators=(",", ":"))  # 字下げの空白も読ませる量になる（#7197）
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
+        prompt += pair_world.prompt_of(materials, say)
         rule = tracker.writing_rule(Path(main))
         if rule:  # 決めた行は、回答の文と材料の行を比べて選ぶ（`referee._lines_hit`）
             prompt += f"{rule}`condition` は材料の行の文のまま返し、番号の書き方も変えない。\n"

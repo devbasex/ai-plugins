@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import concurrency, discover, holds, open_pulls, operations, priority, release_run, stocktake, verify_cycle
+from ndf.domains.queue import concurrency, discover, holds, open_pulls, operations, pairs, priority, release_run, stocktake, verify_cycle
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -244,17 +244,24 @@ def _queued_starts(
     state: Mapping[str, Any], ready: Mapping[str, Mapping[str, Any]], free: int, taken: Mapping[str, list[int]]
 ) -> list[tuple[str, int, str]]:
     """始めてよいリポジトリ `ready` のキューから、`free` 本の空きで起動する Issue と種類（確かめの Issue は `ndf verify`）。
-    `taken` はリポジトリごとの、この周に起動すると決めた `ndf verify` の続き。"""
-    out: list[tuple[str, int, str]] = []
+    `taken` はリポジトリごとの、この周に起動すると決めた `ndf verify` の続き。
+    ほかのリポジトリの Issue が待つ口を作る側は、待つ Issue がキューで占める位置で起動する（`pairs.wanted_first`。#7229）。"""
+    order: list[tuple[str, int]] = []
+    fixes: set[tuple[str, int]] = set()
     later: list[tuple[str, int, str]] = []
     own = {e["name"] for e in state["repos"].values() if e["name"]}
     for main, entry in ready.items():
         if entry["leaving"]:
             continue
-        started, others = _first_in_queue(entry, own, free, taken[main])
-        out += [(main, number, verify_cycle.kind_of(entry, number) or START) for number in started]
-        free -= len(started)
+        started, others = _first_in_queue(entry, own, len(entry["queue"]) + 1, taken[main])
+        order += [(main, number) for number in started]
+        fixes |= {(main, number) for number in entry["queue"][:1] if number == fix_of(entry)}
         later += [(main, number, START) for number in others]
+    out: list[tuple[str, int, str]] = []
+    for main, number in pairs.wanted_first(state, order):
+        if free > 0 or (main, number) in fixes:  # デフォルトブランチを直す Issue は空きを待たない
+            out.append((main, number, verify_cycle.kind_of(ready[main], number) or START))
+            free -= 1
     return out + later[: max(free, 0)]  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
 
 
@@ -336,7 +343,7 @@ def _held_back(entry: Mapping[str, Any]) -> set[int]:
 
 def _unstartable(entry: Mapping[str, Any]) -> set[int]:
     """キューのうち今は始めない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
-    人の要望で待たせている（#6814）。
+    人の要望で待たせている（#6814）・対になる Issue の口を作る側を待つ（#7229）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
     queue = entry["queue"]
     return (
@@ -345,6 +352,7 @@ def _unstartable(entry: Mapping[str, Any]) -> set[int]:
         | outside_scope(entry, queue)
         | waiting_issues(entry)
         | holds.holding(entry)
+        | pairs.held_consumers(entry)
         | verify_cycle.verify_held(entry)
     )
 

@@ -50,6 +50,13 @@ def previous_version(base: Base) -> tuple[str, str]:
     return since, base.git.run("log", "-1", "--format=%cI", since).strip()
 
 
+def version_time(base: Base) -> Optional[str]:
+    """最新のバージョンの時刻。リモートのタグを取得してから読む。バージョンのタグが 1 つも無ければ None。"""
+    if not base.git.run("tag", "--list", latest_version(base)).strip():  # タグが無ければ、最初のコミットが返る
+        return None
+    return previous_version(base)[1]
+
+
 def _search(hub: github.GitHub, terms: str, event: str, at: str) -> list[dict[str, Any]]:
     """`event`（`merged`・`closed`）が `at` より後の、`terms` に合う Issue か PR（GitHub の検索の先頭の 100 件）。"""
     after = datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

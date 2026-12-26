@@ -119,6 +119,7 @@ from ndf.domains.queue.shape import (
     LOOSE,
     NEWER_VERSION,
     NOTICED,
+    PAIR_RELEASES,
     PARENTS,
     PATROL,
     RELEASE_ANSWER,
@@ -478,7 +479,8 @@ def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
         if asker is not None:
             entry[RELEASE_HELD] = f"他のマシン {asker} が MINOR・MAJOR を出すかを人に問うているので、質問が終わるまで待つ"
         elif entry["release"] and entry.get(RELEASE_HELD) and not world.releasing(main):
-            entry[RELEASE_HELD] = world.release_hold(main)
+            # 対になる Issue の使う側がこのバージョンを待っていれば、待たせずに出す（#7229）
+            entry[RELEASE_HELD] = None if entry.get(PAIR_RELEASES) else world.release_hold(main)
 
 
 def read_facts(world: World, main: str, entry: dict[str, Any]) -> None:
