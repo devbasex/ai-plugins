@@ -65,6 +65,9 @@ class Outside:
         self.week_rows: list[dict[str, Any]] = []  # 週ごとの MVV の数値と前の週との差（`report.per_week`）
         self.counted: Any = []  # 起票した Issue の観点ごとの数（例外なら読めない）
 
+    def ref(self, number: int) -> str:
+        return f"#{number}"
+
     def places(self) -> list[str]:
         return sorted(self.place_files)
 

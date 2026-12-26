@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.core import settings
+from ndf.core import settings, tracker
 from ndf.domains.queue import events, history, planned_pulls, referee, stocktake_pulls, verify_plan
 from ndf.domains.queue.stocktake_asks import AFTER, OTHER, WONT_DO
 from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result
@@ -40,6 +41,7 @@ from ndf.domains.queue.shape import (
     STOCKTAKE_LAST,
     STOCKTAKE_RUN,
     STOCKTAKE_SINCE,
+    issue_name,
     last_result,
     retry_text,
     stocktaking,
@@ -111,7 +113,7 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
         **got,
         **tried(entry.get(STOCKTAKE_LAST), got["error"], upgrade.OWN_VERSION),
     }
-    events.note_stocktake(state, main, got["error"] is None, _depth_names(got), result_text(got), counts(got))
+    events.note_stocktake(state, main, got["error"] is None, _depth_names(got), result_text(got, partial(issue_name, entry)), counts(got))
     _take_pulls(state, main, entry, got)
     failed = []
     for row in got["pending"]:
@@ -121,7 +123,7 @@ def _read_ended(world: World, state: dict[str, Any], main: str, entry: dict[str,
         try:
             world.ask_stocktake(main, row)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 1 件の質問を残せなくても、ほかの質問と計画は続ける
-            failed.append(f"#{row['issue']}: {type(exc).__name__}: {exc}")
+            failed.append(f"{issue_name(entry, row['issue'])}: {type(exc).__name__}: {exc}")
         events.add_event(state, events.ASKING, main, f"#{row['issue']}", pending_text(row))
     if failed:
         print(
@@ -192,7 +194,7 @@ def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> No
     got = {**empty_result(run[SINCE]), "error": f"棚卸しを起動できない: {failed}"}
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     entry[STOCKTAKE_LAST] = {**got, "at": at, **tried(entry.get(STOCKTAKE_LAST), got["error"], upgrade.OWN_VERSION)}
-    events.note_stocktake(state, main, False, _depth_names(got), result_text(got), counts(got))
+    events.note_stocktake(state, main, False, _depth_names(got), result_text(got, partial(issue_name, entry)), counts(got))
 
 
 def counts(got: Mapping[str, Any]) -> dict[str, Any]:
@@ -205,9 +207,9 @@ def _depth_names(got: Mapping[str, Any]) -> str:
     return "・".join(row["depth"] for row in got["depths"]) or KIND
 
 
-def result_text(got: Mapping[str, Any]) -> str:
-    """棚卸しの結果の 1 文。"""
-    said = f"棚卸し（{_depth_names(got)}。差分の起点 {got[SINCE]}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件{assigned_text(got)}"
+def result_text(got: Mapping[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> str:
+    """棚卸しの結果の 1 文。`shown` は Issue の番号の書き方。"""
+    said = f"棚卸し（{_depth_names(got)}。差分の起点 {got[SINCE]}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件{assigned_text(got, shown)}"
     return said if got["error"] is None else f"{said}。止まった: {got['error']}"
 
 
@@ -224,7 +226,7 @@ def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         shown = {RUNNING: "running", BUSY: "locked", DUE: "queued"}[run["state"]]
         items.append({"kind": KIND, "name": "diff", "repo": main, "result": shown, "reason": run["why"]})
     if (last := entry.get(STOCKTAKE_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:
-        said = result_text(last)
+        said = result_text(last, partial(issue_name, entry))
         reason = retry_text(last, "次の時期（新しいバージョンか間隔の後）に棚卸しを", said) if shown == RETRYING else said
         items.append({"kind": KIND, "name": _depth_names(last), "repo": main, "result": shown, "reason": reason, **counts(last)})
     return items

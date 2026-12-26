@@ -9,8 +9,8 @@
       "additionalProperties": false,
       "properties": {
         "issue": {
-          "type": "integer",
-          "description": "確かめの Issue の番号（ndf supervisor が環境ごとに起票する）",
+          "type": "string",
+          "description": "確かめの Issue の番号（ndf supervisor が環境ごとに起票する。Redmine のチケットは #R番号・redmine#番号・R#番号 でもよい）",
           "x-ndf-positional": true
         },
         "--usage": {

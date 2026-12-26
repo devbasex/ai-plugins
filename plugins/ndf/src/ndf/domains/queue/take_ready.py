@@ -73,7 +73,7 @@ def take_ready(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Colle
         return "担当者に本人が付かなかった" if got is False else None
 
     done, failed = actions.each_number([{"number": n} for n in _ready_numbers(tracker, main, env, skip)], take)
-    why = "・".join(f"#{f['number']}（{f['error']}）" for f in failed)
+    why = "・".join(f"{tracker.ref(f['number'])}（{f['error']}）" for f in failed)
     return Assigned([n for n in done if n not in taken], f"本人に付けられなかった Issue: {why}" if failed else None)
 
 
@@ -83,5 +83,5 @@ def take_result(tool: str, tracker: Tracker, main: Path, env: Mapping[str, str],
         got = take_ready(tracker, main, env, skip)
     except actions.ERRORS as exc:
         return result.stopped(tool, "precondition", f"担当者のいない Issue を読めない: {exc}")
-    summary = f"担当者のいない実行できる Issue {len(got.numbers)} 件を本人に付けた" + "".join(f" #{n}" for n in got.numbers)
+    summary = f"担当者のいない実行できる Issue {len(got.numbers)} 件を本人に付けた" + "".join(f" {tracker.ref(n)}" for n in got.numbers)
     return result.result(tool, result.OK, summary, metrics={"assigned": got.numbers}, warnings=[got.note] if got.note else [])

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.github import GitHub
+from ndf.core import tracker
 from ndf.domains.backlog import depth, estimates_decide, issues_gh, model, rank_decide, state, table_decide
 
 # 実害の目安を書かず、既定の帯の端が尺度に無いときの警告
@@ -113,17 +114,17 @@ class Ranked(NamedTuple):
 
 def rank_board(a: argparse.Namespace, sd: Path, issues: list[dict[str, Any]], gh: Optional[GitHub], since: Optional[str] = None) -> Ranked:
     """見積を出どころの順に採り、順位の算出の入力を組む。`since` は差分の棚卸しの起点の時刻（見直しへ回す課題を分ける）。"""
-    cfg = config(a)
+    cfg, shown = config(a), tracker.ref_in(Path.cwd())
     given = given_rows(a.scores)
     stored = state.read(sd, "backlog-estimates", {})
     previous = previous_rows(state.read(sd, "backlog-rank", None))
     digests = {i["number"]: model.snapshot_digest(i) for i in issues}
     review = digests if a.depth == model.REVIEW else None
     created = {i["number"]: i["created_at"] for i in issues}
-    src = estimates_decide.Sources(given, stored, previous, table_rows(gh, issues))
+    src = estimates_decide.Sources(given, stored, previous, table_rows(gh, issues), shown)
     picked = estimates_decide.estimates(list(digests), src, cfg, review, since, created)
     try:
-        ests, sized = estimates_decide.overlay_sizes(picked.estimates, sizes(a.sizes), cfg)
+        ests, sized = estimates_decide.overlay_sizes(picked.estimates, sizes(a.sizes), cfg, shown)
     except model.EstimateError as exc:
         raise Stop("invalid", str(exc)) from exc
     by_num = {i["number"]: i for i in issues}

@@ -49,6 +49,7 @@ def _found(key: str, aspect: str = "不具合") -> str:
 
 def test_課題発見は_Redmine_に起票し_開いたものとやらないで閉じたものを重複の照らしに出し_観点ごとに数える(world: World) -> None:
     outside = _discover(world)
+    assert outside.ref(5) == "#R5"
     opened = outside.file("課題発見: 開いた", _found("k1"), ["human: 作るなら開発者が選ぶ"])
     refused = outside.file("課題発見: やらない", _found("k2"), [])
     done = outside.file("課題発見: 直した", _found("k3"), [])
@@ -78,27 +79,29 @@ def _waiting(world: World, number: int, *rows: str) -> None:
     _tracker(world).wait_on(number, rows)
 
 
-def test_バージョンの確認は_チケットから集めて_Redmine_に起票し_リリースで元のチケットと前のまとめを閉じる(world: World) -> None:
+def test_バージョンの確認は_チケットから分けて_Redmine_に起票し_リリースで元のチケットだけを閉じる(world: World) -> None:
     issues = _tracker(world)
     _waiting(world, 3, "human: 画面を見る")
-    _waiting(world, 4, "check: device: 実機で起動する")
+    _waiting(world, 4, "check: device: 実機で起動する", "human: 起動を見る")
     pulls = {5: "変更\n\nRefs #R3\n", 6: "変更\n\nRefs #4\n"}  # `#4` は GitHub の番号で、チケットではない
-    old = release_checks.gather_into(issues, "1.2.3", GATE, pulls)
-    assert old is not None and release_checks.gather_into(issues, "1.2.3", GATE, pulls) == old
+    (old,) = release_checks.gather_into(issues, "1.2.3", GATE, pulls)
+    assert release_checks.gather_into(issues, "1.2.3", GATE, pulls) == []
     assert [r["number"] for r in issues.waiting_rows()] == [3, 4, old]
     rows = [c["text"] for c in start_conditions.read_conditions(issues.body(old))]
     assert rows == [f"count: `{GATE}` >= 1", "human: 画面を見る（#R3・PR #5）"]
     assert "残り 1 件" in release_checks.confirmations_note(issues, "1.2.3")
+    release_checks.move_on_release(issues, "1.2.3")
 
-    new = release_checks.gather_into(issues, "1.2.4", GATE, {6: "変更\n\nRefs redmine#4\n"})
-    assert new is not None
+    pulls = {6: "変更\n\nRefs redmine#4\n"}
+    device, human = release_checks.gather_into(issues, "1.2.4", GATE, pulls)
+    assert release_checks.gather_into(issues, "1.2.4", GATE, pulls) == []
     for _ in range(2):  # もう一度実行しても 1 回と同じ
-        assert release_checks.move_on_release(issues, "1.2.4") == new
-    assert [issues.is_closed(n) for n in (3, 4, old, new)] == [False, True, True, False]
-    assert f"#R{new}" in "".join(j["notes"] for j in world.fake.issues[4]["journals"])
-    body = issues.body(new)
+        release_checks.move_on_release(issues, "1.2.4")
+    assert [issues.is_closed(n) for n in (3, 4, old, device, human)] == [True, True, False, False, False]
+    assert f"#R{device}" in "".join(j["notes"] for j in world.fake.issues[4]["journals"])
+    body = issues.body(device)
     rows = [c["text"] for c in start_conditions.read_conditions(body)]
-    assert "human: 画面を見る（#R3・PR #5）" in rows and release_checks.row_origins(rows) == [3, 4]
+    assert "check: device: 実機で起動する（#R4・PR #6）" in rows and release_checks.row_origins(rows) == [4]
     assert release_checks.MARK in body and release_checks.origin_numbers(body) == [4]
 
 
