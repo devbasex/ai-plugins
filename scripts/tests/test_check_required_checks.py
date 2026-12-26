@@ -40,7 +40,9 @@ ADDED_6 = [
     "script-structure-check",
     "skill-shell-vars-check",
 ]
-REQUIRED_13 = REQUIRED_7 + ADDED_6
+# #7052 で ruleset へ足した 2 つ
+ADDED_2 = ["ndf-contracts-check", "repo-secrets-check"]
+REQUIRED_15 = REQUIRED_7 + ADDED_6 + ADDED_2
 
 
 def rules(*contexts: str) -> list[dict]:
@@ -110,8 +112,8 @@ SIMPLE = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n"
 # --- 名前の決め方（AC6 / I2） -----------------------------------------------
 
 
-def test_this_repository_has_only_the_awaiting_six_and_itself(tmp_path, capsys):
-    """AC6: 7 個の必須と必須にしないジョブの宣言だけで、差は 5 つと突き合わせのチェック自身だけ。"""
+def test_this_repository_reports_every_check_added_after_the_first_seven(tmp_path, capsys):
+    """AC6: 必須が最初の 7 個だけなら、後から足したチェックがすべて「未登録」で出る。"""
     allow = json.loads((REPO / "scripts" / "required-checks-allow.json").read_text(encoding="utf-8"))
     (tmp_path / "allow.json").write_text(
         json.dumps({"version": 1, "not_required": allow["not_required"], "awaiting": allow["awaiting"], "statuses": allow["statuses"]}),
@@ -135,19 +137,12 @@ def test_this_repository_has_only_the_awaiting_six_and_itself(tmp_path, capsys):
     lines = capsys.readouterr().out.splitlines()
     unregistered = sorted(line.split("（")[0].removeprefix("未登録: ") for line in lines if line.startswith("未登録: "))
     assert code == 1
-    assert unregistered == sorted(
-        [
-            "doc-line-limit-check",
-            "skill-shell-vars-check",
-            "lint",
-            "glossary-check",
-            "script-structure-check",
-            "required-checks-check",
-        ]
-    )
+    assert unregistered == sorted(ADDED_6 + ADDED_2)
     notices = [line for line in lines if line.startswith("追加待ち: ")]
     assert len(notices) == len(allow["awaiting"])
-    assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [f"失敗 6 件・知らせ {len(notices)} 件"]
+    assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [
+        f"失敗 {len(unregistered)} 件・知らせ {len(notices)} 件"
+    ]
 
 
 def test_matrix_expression_in_name_is_substituted():
@@ -275,6 +270,7 @@ def test_awaiting_is_a_notice_and_becomes_added(repo, capsys):
     repo.allow({"awaiting": [{"name": "a", "reason": "r"}]})
     code, lines, _ = repo.run(capsys)
     assert code == 0 and lines[0].startswith("追加待ち: a（")
+    assert "reason" in lines[0].split("→")[1]
     repo.required(["a"])
     code, lines, _ = repo.run(capsys)
     assert code == 0 and lines[0].startswith("追加済み: a（")
@@ -424,9 +420,15 @@ def test_the_job_runs_only_on_pull_requests():
     assert dict(job["permissions"]) == {"contents": "read"}
 
 
+def test_project_required_checks_match_the_ruleset():
+    """ndf project protect が ruleset へ足す元の設定に、必須のチェックがすべてある（#7052）。"""
+    project = json.loads((REPO / ".ndf" / "project.json").read_text(encoding="utf-8"))
+    assert sorted(project["ci"]["required_checks"]) == sorted(REQUIRED_15)
+
+
 def test_cli_runs_as_a_script(tmp_path):
     rules_file = tmp_path / "rules.json"
-    rules_file.write_text(json.dumps(rules(*REQUIRED_13)), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules(*REQUIRED_15)), encoding="utf-8")
     p = subprocess.run(
         [sys.executable, str(CHECK), "--root", str(REPO), "--repo", "o/r", "--branch", "develop", "--rules-file", str(rules_file)],
         capture_output=True,

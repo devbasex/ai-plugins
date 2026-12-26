@@ -1,8 +1,7 @@
 """計画の状態（`ndf supervisor --status`）に出す、サブリポジトリごとの巡回の種類・頻度・次の時期（#7272）。
 
-メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリだけを、周の終わりに計画の項目 `KEY` へ写す。設定で決めないリポジトリ（フィーチャー
-トグルが Off の間を含む）は None で、一覧を出さない。前回の時期は、ほかの計画と共有する記録（`patrol_record`）と手元の記録から、巡回を始める側
-（`discover`・`debt_patrol`・`watch_health`・`stocktake`・`doc_patrol`）と同じ数え方で読む。
+メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリだけを、周の終わりに計画の項目 `KEY` へ写す。設定で決めないリポジトリは
+None で、一覧を出さない。前回の時期は、ほかの計画と共有する記録（`patrol_record`）と手元の記録から、巡回を始める側（`discover`・`debt_patrol`・`watch_health`・`stocktake`・`doc_patrol`）と同じ数え方で読む。
 
 `KEY` の値は `patrols`（動かす種類ごとの行）と `error`（決まりか共有の記録を読めない理由。読めれば None）で、行は次の項目を持つ。
 

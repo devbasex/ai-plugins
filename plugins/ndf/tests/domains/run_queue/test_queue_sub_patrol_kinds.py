@@ -13,6 +13,8 @@ from typing import Any, Optional
 
 import git_sandbox
 import pytest
+from ndf.core import places as places_core
+from ndf.core import sub_repository
 from ndf.domains.backlog import sub_scope
 from ndf.domains.queue import (
     discover,
@@ -214,11 +216,6 @@ class Plan:
         entry[events.VERSION] = version
 
 
-@pytest.fixture(autouse=True)
-def _on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "1")
-
-
 def _past(clone: Path, days: float, *kinds: str) -> None:
     """共有の記録に、`days` 日前に始めて終わった巡回を書く。"""
     head = str(git_sandbox.sh(clone, "rev-parse", "HEAD", strip=True))
@@ -259,22 +256,20 @@ def test_設定に書いていないサブリポジトリでは_見張りだけ�
     tmp_path: Path,
 ) -> None:
     main, clone = (places.repo("main", {"sub_patrols": {LIB: {HEALTH: {}}}}), places.repo("sub", project=CATALOG))
-    for key, value in (("queue.sub_repository", "true"), ("queue.scope", "label:needs")):
-        assert write.set_value(clone, key, value, "local", None, None)["status"] == "ok"
+    assert write.set_value(clone, "queue.scope", "label:needs", "local", None, None)["status"] == "ok"
+    sub_repository.write_rule(places_core.resolve("ndf-run", clone), False)
     assert Plan(tmp_path, "a", [main], {TOOL: clone}).turn(clone) == [STOCKTAKE, DOCS]
     assert sub_scope.stocktake_scope(clone, {}) == "label:needs"
 
 
 @pytest.mark.parametrize(("sub", "started"), [(True, [STOCKTAKE, DOCS]), (False, ALL)])
-def test_フラグが_Off_なら今までどおり始まり_共有の記録も使わない(
+def test_メインに設定が無ければ個人設定で決まり_共有の記録も使わない(
     places: Places,  # noqa: F811
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     sub: bool,
     started: list[str],
 ) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "0")
-    main, clone = (places.repo("main", {"sub_patrols": {TOOL: {}}}), places.repo("sub", project=CATALOG))
+    main, clone = (places.repo("main"), places.repo("sub", project=CATALOG))
     assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub).turn(clone) == started
     assert [patrol_record.read_patrol(clone, kind) for kind in ALL] == [None, None, None]
 

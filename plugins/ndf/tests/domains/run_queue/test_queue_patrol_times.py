@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.domains.queue import debt_patrol, doc_patrol_run, patrol_times, plan, status
-from ndf.domains.queue.sub_patrols import DEBT, DISCOVER, DOCS, HEALTH, SAME_AS_MAIN, STOCKTAKE
+from ndf.domains.queue.sub_patrols import DEBT, DISCOVER, DOCS, HEALTH, STOCKTAKE
 from ndf.domains.run import debt
 from ndf.domains.run.debt_audit import Ledger
 
@@ -34,11 +34,6 @@ class Timed(Planned):
 
     def debt_merged(self, main: str, at: str) -> int:
         return MERGED
-
-
-@pytest.fixture(autouse=True)
-def _on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "1")
 
 
 def _planned(root: Path, main: Path, subs: dict[str, Path], lines: int = 0) -> Plan:
@@ -99,9 +94,8 @@ def test_計画の状態に_種類と頻度と_時間なら日時_量なら残�
     )
 
 
-def test_フラグが_Off_なら一覧を出さない(places: Places, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "0")
-    main, tool = places.repo("main", {"sub_patrols": {TOOL: SAME_AS_MAIN}}), places.repo("tool")
+def test_メインに設定が無ければ一覧を出さない(places: Places, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    main, tool = places.repo("main"), places.repo("tool")
     found, said = _status(_planned(tmp_path, main, {TOOL: tool}), monkeypatch, tmp_path)
     assert set(found.values()) == {None} and "巡回:" not in said
 

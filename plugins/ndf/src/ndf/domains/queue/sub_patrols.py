@@ -1,7 +1,6 @@
 """メインリポジトリの設定 `queue.sub_patrols` から、サブリポジトリの巡回の種類ごとに、動かすかと頻度を決める（#7256）。
 
-設定はメインリポジトリの共有の設定（`.ndf/settings.json`）にあり、フィーチャートグル `features.sub_patrols` が On のメインのものだけを使う。
-種類ごとの決め方は次のとおり。
+設定はメインリポジトリの共有の設定（`.ndf/settings.json`）にある。種類ごとの決め方は次のとおり。
 
 | メインの設定 | 動かすか | 頻度 |
 | --- | --- | --- |
@@ -27,7 +26,7 @@ from ndf.domains.queue.shape import VERSIONED
 from ndf.domains.run import destination
 from ndf.domains.settings import write
 
-KEY, FEATURE = sub_repository.PATROLS_KEY, sub_repository.PATROLS_FEATURE
+KEY = sub_repository.PATROLS_KEY
 SAME_AS_MAIN = "same_as_main"
 # 巡回の種類（設定に書く語）
 DISCOVER, DEBT, HEALTH, STOCKTAKE, DOCS = "discover", "debt", "health", sub_repository.STOCKTAKE, sub_repository.DOCS
@@ -69,12 +68,9 @@ OFF = Patrol(False)
 
 
 def patrols_in(main: Path, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
-    """メインディレクトリ `main` の、サブリポジトリ（`owner/repo` の小文字）→ 設定の値。フラグが Off か、書いていなければ None。
+    """メインディレクトリ `main` の、サブリポジトリ（`owner/repo` の小文字）→ 設定の値。書いていなければ None。
     誤った種類や頻度の値は、誤りの場所を示して `SettingsError`。"""
-    opened = settings.Settings(main, main, env)
-    if not opened.feature(FEATURE):
-        return None
-    got = opened.resolve(KEY)
+    got = settings.Settings(main, main, env).resolve(KEY)
     if got.scope == settings.DEFAULT:
         return None
     errors = write.value_errors(got.value, got.definition)

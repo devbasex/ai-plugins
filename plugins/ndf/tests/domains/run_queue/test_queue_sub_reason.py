@@ -1,4 +1,4 @@
-"""サブリポジトリ（`queue.sub_repository`）の計画は、本文に必要な理由（要望か、メインの Issue の番号）がある Issue だけを流す（#7104）。
+"""サブリポジトリの計画は、本文に必要な理由（要望か、メインの Issue の番号）がある Issue だけを流す（#7104）。
 
 計画が起票した Issue は、流した Issue から分かれたものとその確かめだけを、元の Issue の理由を写して範囲へ入れる。外の口（`World`）は
 Issue を本文とラベルで持つ偽物にし、範囲の読み取り（`authors.read_inside`）と理由の読み書き（`need_reason`）は本物を通す。"""
@@ -10,12 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.contracts import result
+from ndf.core import places, sub_repository
 from ndf.domains.queue import authors, events, filed, plan, referee, shape, status, take_ready, verify_cycle, verify_results
 from ndf.domains.queue.scope import INSIDE, NEEDS_REASON, OUTSIDE_WHY, SCOPE
 from ndf.domains.run import need_reason, start_conditions
 from ndf.domains.run.issues import GitHubIssues
-from ndf.domains.settings import write
 
 from .test_queue_authors import Hub, row, world_of
 from .test_queue_plan import MAIN, Fake, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -201,6 +200,6 @@ def test_サブかを読み_GitHub_の一覧の本文で範囲を絞る(monkeypa
 
 
 def test_担当者を付けるのも_サブでは必要な理由のある_Issue_だけ(git_main: Path) -> None:  # noqa: F811 持ち込んだ fixture
-    assert write.set_value(git_main, "queue.sub_repository", "true", "local", None, None)["status"] == result.OK
+    sub_repository.write_rule(places.resolve("ndf-run", git_main), False)
     hub = Assigning([issue(1, body="必要な理由: 要望"), issue(2)])
     assert take_ready.take_ready(GitHubIssues.of(hub), git_main, {}).numbers == [1]

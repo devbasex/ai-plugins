@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.core import places
+from ndf.core import places, sub_repository
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import events, open_pulls, plan, planned_pulls, shape, stocktake, stocktake_run
 from ndf.domains.queue import stocktake_pulls as sp
@@ -109,7 +109,7 @@ def test_指示すると_ほかの人の担当の_PR_と書き込み権限の無
 
 
 def test_サブリポジトリでは_流してよい範囲の中の_PR_だけを拾う(git_main: Path) -> None:  # noqa: F811
-    write.set_value(git_main, "queue.sub_repository", "true", "local", None, None)
+    sub_repository.write_rule(places.resolve("ndf-run", git_main), False)
     write.set_value(git_main, "queue.scope", "label:now", "local", None, None)
     assert list(sp.read_board(desk(PullHub([pull(70), pull(71, labels=[{"name": "now"}])]), git_main)).pulls) == [71]
 

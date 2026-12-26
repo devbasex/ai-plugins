@@ -129,11 +129,6 @@ class Plan:
         return self.world.started[before:]
 
 
-@pytest.fixture(autouse=True)
-def _on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "1")
-
-
 def _past(clone: Path, kind: str, days: float, commit: Optional[str] = None) -> None:
     """共有の記録に、`days` 日前に始めて終わった巡回を書く。"""
     seen = patrol_record.read_patrol(clone, kind)
@@ -157,14 +152,13 @@ def test_選んだ種類だけが動く(places: Places, tmp_path: Path, chosen: 
     assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub).turn(clone) == started
 
 
-def test_設定に書いていないサブリポジトリでは始まらず_フラグが_Off_なら今までどおり始まる(
+def test_設定に書いていないサブリポジトリでは始まらず_メインに設定が無ければ個人設定で決まる(
     places: Places,  # noqa: F811
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     main, clone = places.repo("main", {"sub_patrols": {LIB: {DISCOVER: {}, DEBT: {}}}}), places.repo("sub")
     assert Plan(tmp_path, "a", [main], {TOOL: clone}, sub=False).turn(clone) == []
-    monkeypatch.setenv("NDF_FEATURE_SUB_PATROLS", "0")
+    _set_main(main, {})
     assert Plan(tmp_path, "b", [main], {TOOL: clone}, sub=False).turn(clone) == [DEBT, DISCOVER]
     assert patrol_record.read_patrol(clone, DISCOVER) is None  # 共有の記録も使わない
     assert Plan(tmp_path, "c", [main], {TOOL: clone}).turn(clone) == []  # `queue.sub_repository` で止まる

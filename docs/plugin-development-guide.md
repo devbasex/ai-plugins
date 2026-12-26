@@ -128,7 +128,8 @@ plugins/{plugin-name}/
   Renovate は `.github/workflows/renovate.yml` が週 1 回と手動でだけ動かし、PR では走りません。Renovate の版も公開から 7 日たったものに限ります
 - **Renovate の PR は、`renovate-gate.yml` が既定ブランチの検証器（`scripts/plugin-deps.py renovate-gate`）で、lock の作り直しの成否
   （`renovate/artifacts`）を Renovate の App が書いたかまで確かめ、commit status `ndf/renovate-gate` を付けてから merge queue に入れる。**
-  PR の中で動く検査に置くと、関門の条件も検証器も PR の中で書き換えられるためです
+  PR の中で動く検査に置くと、関門の条件も検証器も PR の中で書き換えられるためです。この status は必須のチェックではなく、成功でなくても GitHub はマージを止めないので、
+  マージする人が成功を確かめてから入れます
 - **既知の脆弱性と解いてよくなった固定は、週 1 回の `deps-weekly.yml`（`plugin-deps.py report`）が別の 1 件の Issue に知らせる。**
   知らせが 0 行なら Issue を閉じます
 

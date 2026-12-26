@@ -1,4 +1,4 @@
-"""サブリポジトリ（個人設定 `queue.sub_repository`）の棚卸しは、流してよい範囲（`queue.scope`）の中の Issue だけを見て、外の Issue へ書かない（#7103）。"""
+"""サブリポジトリの棚卸しは、流してよい範囲（`queue.scope`）の中の Issue だけを見て、外の Issue へ書かない（#7103）。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf.core import places, sub_repository
 from ndf.domains.settings import write
 
 REPO = "acme/widgets"
@@ -23,7 +24,7 @@ def scoped(repo_dir: Path, git_in, fake) -> Path:
 
 
 def _sub(main: Path) -> None:
-    write.set_value(main, "queue.sub_repository", "true", "local", None, None)
+    sub_repository.write_rule(places.resolve("ndf-run", main), False)
 
 
 def _numbers(got: dict) -> list[int]:

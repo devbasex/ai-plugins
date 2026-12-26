@@ -3519,8 +3519,8 @@
     {
       "term": "追加待ちのチェック",
       "context": "ndf-ci-test",
-      "meaning": "必須にすると決めたが、ruleset へ足す承認（リリース承認ゲート）を待っているチェック。突き合わせのチェックは差に数えない",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ci-required-checks-reconcile.md"
+      "meaning": "ruleset の必須のチェックにまだ足していないチェック。足す条件か足さない理由と組で、scripts/required-checks-allow.json の awaiting に書く。突き合わせのチェックは差に数えず、知らせるだけにする",
+      "source": "docs/ndf/detail/ci.md"
     },
     {
       "term": "設定に無いジョブ",
