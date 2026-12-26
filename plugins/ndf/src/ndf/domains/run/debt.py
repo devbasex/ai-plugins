@@ -14,7 +14,7 @@
 起票せずにその Issue を最新の測定で書き直す（#6534）。
 
 版上げのほかに `ndf supervisor` の巡回も同じ物差しで測る（#6685）。どちらの契機も、測ったコミットと時刻を測りの記録（`RECORD`）に残し、
-巡回は前に測ったコミットから続けて比べる。
+巡回は前に測ったコミットから続けて比べる。前からある負債は、リポジトリの全体の今の値を上限と比べる全体の測り（`debt_audit`。#6153）が起票する。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +32,7 @@ from ndf import contracts
 from ndf.adapters import git, github
 from ndf.core import places
 from ndf.domains.release import gather, names_decide, ndf_settings
-from ndf.domains.run import codemetrics, lock, refactoring
+from ndf.domains.run import codemetrics, debt_places, lock, refactoring
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.report import causes
 from ndf.testing.related import is_test_file
@@ -45,13 +45,15 @@ UNKNOWN_PREV = "前のバージョンが分からないので測らない"
 TITLE = refactoring.TITLE_HEAD + " {unit} v{version} までに溜まった複雑さと重複を減らす"
 # 巡回の測りの題（バージョンでなく、ベースブランチと測った先頭のコミットの 12 桁で書く。#6685）
 PATROL_TITLE = refactoring.TITLE_HEAD + " {branch} {head} までに溜まった複雑さと重複を減らす"
+# 全体の測りの題（#6153）
+AUDIT_TITLE = refactoring.TITLE_HEAD + " {branch} {head} の全体で上限を超えた所を減らす"
 # 測りの記録（`ndf run` の記録の保存先の中。リポジトリごとに 1 つ）と、契機
 RECORD = "debt.json"
 RELEASED, PATROLLED = "release", "patrol"
+# 触った範囲で悪くした指標を直す工程へ渡したことの、`ndf run` の記録のキー（値は渡した文）
+WORSENED = "worsened"
 # 本文に並べる場所の数の上限（指標ごと）
 TOP = 10
-# 重複 1 件で並べる場所の数の上限
-SHOWN_PLACES = 5
 # 起票の本文の「変更が集中したファイル」の 1 行
 _HOT = re.compile(r"^- `(.+?)`: (\d+) 本の PR$", re.MULTILINE)
 
@@ -71,12 +73,12 @@ def _fullmatch(form: str, title: str, **fields: str) -> Optional[re.Match[str]]:
 
 
 def measured_label(title: str, unit: Optional[str] = None) -> Optional[str]:
-    """`title` が負債のリファクタリングの Issue の題なら、測った所の名前（版上げの題は `v<バージョン>`、巡回の題は `<ブランチ> <コミット>`）。
+    """`title` が負債のリファクタリングの Issue の題なら、測った所の名前（版上げの題は `v<バージョン>`、巡回と全体の測りの題は `<ブランチ> <コミット>`）。
     `unit` を渡せば版上げの題はそのユニットのものだけ。違えば None（#6685）。"""
     released = _fullmatch(TITLE, title, **({"unit": unit} if unit is not None else {}))
     if released is not None:
         return f"v{released['version']}"
-    patrolled = _fullmatch(PATROL_TITLE, title)
+    patrolled = _fullmatch(PATROL_TITLE, title) or _fullmatch(AUDIT_TITLE, title)
     return None if patrolled is None else f"{patrolled['branch']} {patrolled['head']}"
 
 
@@ -134,10 +136,12 @@ class Rewrite(NamedTuple):
 
 def rewrite_open(filed: Tracker, row: Mapping[str, Any], new: Rewrite, running: Callable[[int], bool]) -> str:
     """開いている負債の Issue `row` を今回の測り `new` で書き直し、どの測りから書き直したかをコメントに残す（`new.detail` があれば添える）。
-    `ndf run` が流している最中（`running`）なら本文は書き直さず、測りをコメントに足すだけにする（#6534）。同じ題なら何もしない。Issue の URL を返す。"""
+    `ndf run` が流している最中（`running`）か、受け持つ所を決めて起票した全体の測りの Issue（#6153）なら、本文は書き直さず、測りをコメントに足すだけにする（#6534）。同じ題なら何もしない。Issue の URL を返す。"""
     number, before, label = int(row["number"]), measured_label(str(row["title"])), measured_label(new.title)
     if row["title"] != new.title:
-        if running(number):
+        if _fullmatch(AUDIT_TITLE, str(row["title"])) is not None:
+            filed.comment(number, f"{label} の測定（全体の測りの Issue なので本文は変えない）\n\n{new.detail or new.text}")
+        elif running(number):
             filed.comment(number, f"{label} の測定（流している最中なので本文は {before} のまま）\n\n{new.text}")
         else:
             filed.refile(number, new.title, new.text)
@@ -210,7 +214,7 @@ def snapshot(repo_git: git.Git, commit: str, debt: Mapping) -> codemetrics.Snaps
 def exceeded(measured: Measured, debt: Mapping) -> list[str]:
     """超えた量を書いた文。超えていなければ空。"""
     out = []
-    over = debt["max_complexity"]
+    over = debt[refactoring.MAX_COMPLEXITY]
     if (more := measured.complex_growth(over)) > debt["max_new_complex"]:
         out.append(f"複雑度 {over} 超の関数が {more:+} 個（上限 {debt['max_new_complex']} 個）")
     grown = len(measured.after.blocks) - len(measured.before.blocks)
@@ -232,47 +236,50 @@ def refactoring_bugs(hub: github.GitHub, pulls: Sequence[int]) -> list[tuple[int
     return [(n, cause) for n, cause in fixes if refactoring.PR_HEAD in str(made[cause].get("body"))]
 
 
-def _listed(rows: Iterable[str]) -> str:
+def bullets(rows: Iterable[str]) -> str:
+    """箇条書き。空なら「無し」。"""
     return "\n".join(f"- {r}" for r in rows) or "- 無し"
 
 
-def body(measured: Measured, reasons: Sequence[str], span: str, debt: Mapping, bugs: Sequence[tuple[int, int]] = ()) -> str:
-    """Issue の本文。直す場所（複雑な関数・重複・使われないコード）を名指しし、優先する種類と観点を載せる。"""
-    before, after, over = measured.before, measured.after, debt["max_complexity"]
-    fresh = measured.more_complex(over)
+def body(
+    measured: Measured,
+    reasons: Sequence[str],
+    span: str,
+    debt: Mapping,
+    bugs: Sequence[tuple[int, int]] = (),
+    stopped: Collection[str] = (),
+) -> str:
+    """Issue の本文。直す場所（複雑な関数・重複・使われないコード）を名指しし、優先する種類と観点を載せる。全体の測りが起票をやめた所 `stopped` は名指ししない。"""
+    before, over = measured.before, debt[refactoring.MAX_COMPLEXITY]
+    after = debt_places.without_places(measured.after, stopped)
+    fresh = [f for f in measured.more_complex(over) if f in after.functions]
     functions = [*fresh, *(f for f in after.complex_functions(over) if f not in fresh)][:TOP]
     large = sorted(((n, p) for p, n in after.files.items() if n > debt["max_file_lines"]), reverse=True)
     return contracts.load_text(definition_file("refactoring_issue.md")).format(
         span=span,
-        reasons=_listed(reasons),
-        measured=refactoring.table(before, after, debt),
+        reasons=bullets(reasons),
+        measured=refactoring.table(before, measured.after, debt),
         net=f"+{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
         over=over,
-        functions=_listed(
+        functions=bullets(
             f"`{f.path}:{f.line}` の `{f.name}`: 複雑度 {f.complexity}・{f.lines} 行{'（このバージョンで超えた）' if f in fresh else ''}"
             for f in functions
         ),
-        blocks=_listed(_clone_places(c) for c in after.block_places[:TOP]),
-        clones=_listed(_clone_places(c) for c in after.clones[:TOP]),
-        copies=_listed(
-            f"{c.text}: {'・'.join(f'`{p}`' for p in c.paths[:SHOWN_PLACES])}{' ほか' * (len(c.paths) > SHOWN_PLACES)}"
+        blocks=bullets(debt_places.clone_text(c) for c in after.block_places[:TOP]),
+        clones=bullets(debt_places.clone_text(c) for c in after.clones[:TOP]),
+        copies=bullets(
+            f"{c.text}: {'・'.join(f'`{p}`' for p in c.paths[: debt_places.SHOWN_PLACES])}{' ほか' * (len(c.paths) > debt_places.SHOWN_PLACES)}"
             for c in after.copies[:TOP]
         ),
-        unused=_listed(u.text for u in after.unused[:TOP]),
+        unused=bullets(u.text for u in after.unused[:TOP]),
         large_over=debt["max_file_lines"],
-        large=_listed(f"`{p}`: {n} 行" for n, p in large[:TOP]),
-        hot=_listed(f"`{f}`: {n} 本の PR" for f, n in measured.hot[:TOP]),
-        bugs=_listed(f"#{fixed} が直した不具合（原因は #{cause}）" for fixed, cause in bugs),
+        large=bullets(f"`{p}`: {n} 行" for n, p in large[:TOP]),
+        hot=bullets(f"`{f}`: {n} 本の PR" for f, n in measured.hot[:TOP]),
+        bugs=bullets(f"#{fixed} が直した不具合（原因は #{cause}）" for fixed, cause in bugs),
         viewpoints="・".join(refactoring.viewpoints()),
         smells="・".join(refactoring.smells()),
         settings=places.file_relpath("release"),
     )
-
-
-def _clone_places(found: codemetrics.Clone) -> str:
-    shown = "・".join(f"`{p}:{start}-{end}`" for p, start, end in found.places[:SHOWN_PLACES])
-    more = len(found.places) - SHOWN_PLACES
-    return f"{found.lines} 行: {shown}{f' ほか {more} か所' if more > 0 else ''}"
 
 
 def metrics_note(job: Job) -> str:
@@ -287,18 +294,54 @@ def metrics_note(job: Job) -> str:
     return f"{refactoring.PR_HEAD}\n\n{note}\n\n"
 
 
+class _PullSpan(NamedTuple):
+    """PR の前後の指標と、触ったファイル。"""
+
+    since: str
+    changed: list[str]
+    before: codemetrics.Snapshot
+    after: codemetrics.Snapshot
+
+
+def _measure_pull(job: Job, repo_git: git.Git, until: str, debt: Mapping) -> _PullSpan:
+    """マージ先と分かれた所から `until`（コミットか木）までの指標。"""
+    since = repo_git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
+    changed = git.nul_paths(repo_git.run("diff", "--name-only", "--no-renames", "-z", since, until))
+    return _PullSpan(since, changed, snapshot(repo_git, since, debt), snapshot(repo_git, until, debt))
+
+
+def worsened_logs(job: Job) -> list[str]:
+    """リファクタリングの Issue で、触った範囲の指標を悪くしていれば、直す工程へ渡す文 1 つ（検査の工程が、変更をすべて index に入れてから呼ぶ。#6153）。
+
+    直させるのは 1 回だけで、残った分は PR の本文に載せる。抽出で必ず増える行数のように、直しきれない値で止めないためである。"""
+    if WORSENED in job.data or not refactoring.is_refactoring(job.outside.issue(job.number)["title"]):
+        return []
+    try:
+        settings, repo_git = ndf_settings.load(job.tree).debt, git.Git(job.tree)
+        span = _measure_pull(job, repo_git, repo_git.run("write-tree").strip(), settings)
+        found = refactoring.worsened(span.before, span.after, settings, set(span.changed))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 測れなくても検査は落とさない。PR の本文にも測れない理由が載る
+        job.say(f"触った範囲の指標を測れない: {type(exc).__name__}: {exc}")
+        return []
+    if not found:
+        return []
+    job.save(**{WORSENED: found})
+    return ["## 触った範囲で悪くした指標（リファクタリングの前より悪い。前の値まで戻す）\n" + bullets(found)]
+
+
 def _pr_metrics(job: Job, issue_body: str) -> str:
     repo_git = git.Git(job.tree)
     settings = ndf_settings.load(job.tree).debt
-    since = repo_git.merge_base(f"{job.data['remote']}/{job.data['base']}", "HEAD")
-    changed = git.nul_paths(repo_git.run("diff", "--name-only", "--no-renames", "-z", since, "HEAD"))
-    added, removed = changed_lines(repo_git, since, "HEAD", settings)
-    tests = [f for f in changed if is_test_file(f)]
-    hot = [f"`{f}`（{n} 本）" for f, n in _HOT.findall(issue_body) if f in changed]
+    span = _measure_pull(job, repo_git, "HEAD", settings)
+    added, removed = changed_lines(repo_git, span.since, "HEAD", settings)
+    touched = set(span.changed)
+    tests = [f for f in span.changed if is_test_file(f)]
+    hot = [f"`{f}`（{n} 本）" for f, n in _HOT.findall(issue_body) if f in touched]
     return "\n".join(
         [
-            refactoring.table(snapshot(repo_git, since, settings), snapshot(repo_git, "HEAD", settings), settings, set(changed)),
+            refactoring.table(span.before, span.after, settings, touched),
             "",
+            f"- 触った範囲で悪くした指標: {'・'.join(refactoring.worsened(span.before, span.after, settings, touched)) or '無し'}",
             f"- 差し引きの行数（テストを除く）: {added - removed:+}（+{added} / −{removed}）",
             f"- 触ったファイルのうち、起票の測定で変更が集中していたもの: {'・'.join(hot) or '無し'}",
             f"- 足したか変えたテストのファイル: {'・'.join(f'`{t}`' for t in tests) or '無し'}（全体テストの通過はこの PR の CI で見る）",

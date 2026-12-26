@@ -32,6 +32,8 @@ SMELLS = ("dead_code", "duplication", "scattered_config", "conditional_chain", "
 _VIEWPOINT = re.compile(r"^\| `\w+` \| ([^|]+?) — ", re.MULTILINE)
 _NAME = re.compile(r"^\| `(\w+)` \| ([^|]+?) \|$", re.MULTILINE)
 NOT_MEASURED = "—"
+# 複雑度の上限の、設定 `debt` のキー
+MAX_COMPLEXITY = "max_complexity"
 
 
 def is_refactoring(title: str) -> bool:
@@ -80,6 +82,7 @@ class _Metric(NamedTuple):
     id: str  # 測れなかった理由（`Gap.metric`）の名前。必ず測れるものは空
     label: str
     value: Callable[[Snapshot, Callable[[str], bool]], int]
+    bound: str = ""  # この設定（`debt`）の上限までは、触った範囲で増えても悪くしたと数えない。空なら増えたら数える
 
 
 def _touching(rows: Iterable[Collection[str]], inside: Callable[[str], bool]) -> int:
@@ -89,12 +92,19 @@ def _touching(rows: Iterable[Collection[str]], inside: Callable[[str], bool]) ->
 def _metric_rows(over: int) -> list[_Metric]:
     return [
         _Metric("complexity", f"複雑度 {over} 超の関数の数", lambda s, at: sum(1 for f in s.complex_functions(over) if at(f.path))),
-        _Metric("complexity", "最大の複雑度", lambda s, at: max((f.complexity for f in s.functions if at(f.path)), default=0)),
+        _Metric(
+            "complexity", "最大の複雑度", lambda s, at: max((f.complexity for f in s.functions if at(f.path)), default=0), MAX_COMPLEXITY
+        ),
         _Metric("", "重複の塊の数", lambda s, at: _touching(s.blocks, at)),
         _Metric("clones", "jscpd の重複の箇所の数", lambda s, at: _touching(([p for p, _, _ in c.places] for c in s.clones), at)),
         _Metric("copies", "copy-dup の件数", lambda s, at: _touching((c.paths for c in s.copies), at)),
-        _Metric("complexity", "最長の関数の行数", lambda s, at: max((f.lines for f in s.functions if at(f.path)), default=0)),
-        _Metric("", "最大のファイルの行数", lambda s, at: max((n for p, n in s.files.items() if at(p)), default=0)),
+        _Metric(
+            "complexity",
+            "最長の関数の行数",
+            lambda s, at: max((f.lines for f in s.functions if at(f.path)), default=0),
+            "max_function_lines",
+        ),
+        _Metric("", "最大のファイルの行数", lambda s, at: max((n for p, n in s.files.items() if at(p)), default=0), "max_file_lines"),
         _Metric("unused", "使われない関数・import の件数", lambda s, at: _touching((u.paths for u in s.unused), at)),
         _Metric("cyclic", "import の循環に入るファイルの数", lambda s, at: sum(map(at, s.cyclic))),
     ]
@@ -112,10 +122,20 @@ def _cell(found: Snapshot, metric: _Metric, touched: Optional[Collection[str]]) 
     return str(metric.value(found, inside))
 
 
+def worsened(before: Snapshot, after: Snapshot, debt: Mapping[str, Any], touched: Collection[str]) -> list[str]:
+    """触った範囲 `touched` で悪くした指標と前後の値。前後のどちらかを測れなかった指標は比べない（#6153）。"""
+    found = []
+    for metric in _metric_rows(debt[MAX_COMPLEXITY]):
+        old, new = (_cell(s, metric, touched) for s in (before, after))
+        if NOT_MEASURED not in (old, new) and int(new) > max(int(old), debt[metric.bound] if metric.bound else 0):
+            found.append(f"{metric.label} {old} → {new}")
+    return found
+
+
 def table(before: Snapshot, after: Snapshot, debt: Mapping[str, Any], touched: Optional[Collection[str]] = None) -> str:
     """指標の前後の表と、測れなかった指標の理由。`touched` があれば、触った範囲の列も並べる。"""
     scopes = [("全体", None)] if touched is None else [("触った範囲", touched), ("全体", None)]
-    metrics = _metric_rows(debt["max_complexity"])
+    metrics = _metric_rows(debt[MAX_COMPLEXITY])
     header = ["指標", *(f"{name}の{when}" for name, _ in scopes for when in ("前", "後"))]
     rows = [[m.label, *(_cell(s, m, paths) for _, paths in scopes for s in (before, after))] for m in metrics]
     labels = {m.id: m.label for m in reversed(metrics)}

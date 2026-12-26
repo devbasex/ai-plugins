@@ -14,6 +14,7 @@ import git_sandbox
 import pytest
 from ndf.domains.queue import debt_patrol, events, plan, shape
 from ndf.domains.queue.scope import INSIDE
+from ndf.domains.run.debt_audit import Ledger
 from ndf.domains.settings import write
 
 from .test_queue_filed import _labeled
@@ -217,3 +218,77 @@ def test_ndf_settings_で契機の本数と日数を変えられ_0_でその契�
     assert debt_patrol.due_trigger(timing, since, lambda at: 4, datetime.now(timezone.utc)) is None  # 30 日たっても日数の契機は止めた
     off = debt_patrol.Timing(0, 0)
     assert debt_patrol.due_trigger(off, None, lambda at: 99, datetime.now(timezone.utc)) is None  # 両方 0 なら巡回で測らない
+
+
+# --- 全体の測り（#6153） ----------------------------------
+
+
+class Auditing(Patrolling):
+    """全体の測りの記録を持ち、`ended` の Issue が閉じている外の口。増えの測りの契機には当たらない。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.timing = debt_patrol.Timing(merged_pulls=10, days=0, audit_days=7)
+        self.changed = 0  # 前に測ってからコードの差分も無い
+        self.ledger: Optional[Ledger] = Ledger(at=_ago(1))
+        self.ended: set[int] = set()
+
+    def debt_audit_record(self, main: str) -> Optional[Ledger]:
+        return self.ledger
+
+    def debt_issue_ended(self, main: str, number: int) -> bool:
+        return number in self.ended
+
+    def debt_audit(self, main: str, trigger: str) -> None:
+        self.calls.append(("audit", trigger))
+        self.active = True
+
+    def audited(self) -> list[str]:
+        return [c[1] for c in self.calls if c[0] == "audit"]
+
+
+@pytest.mark.parametrize(("days", "launched"), [(6.9, []), (7, ["全体を前に測ってから 7 日"])])
+def test_マージが契機の本数に届かず差分が無くても_間隔に達すれば全体を測る(days: float, launched: list[str]) -> None:
+    world = Auditing()
+    world.merged, world.ledger = 9, Ledger(at=_ago(days))
+    _observe(world)
+    assert world.audited() == launched and world.launched() == []
+
+
+def test_全体をまだ測っていなければ測り_間隔が_0_なら測らない() -> None:
+    world = Auditing()
+    world.ledger = None
+    _observe(world)
+    assert world.audited() == [debt_patrol.FIRST_AUDIT]
+    off = Auditing()
+    off.ledger, off.timing = None, debt_patrol.Timing(10, 0, 0)
+    _observe(off)
+    assert off.audited() == []
+
+
+def test_待っている_Issue_が終わると間隔を待たずに続きを測る() -> None:
+    world = Auditing()
+    world.ledger = Ledger(at=_ago(1), issue=88)
+    _observe(world)
+    assert world.audited() == []
+    world.ended = {88}
+    _observe(world)
+    assert world.audited() == ["負債の Issue が終わった"]
+
+
+def test_全体の測りが失敗したら_周ごとに起動し直さず次の間隔まで待つ() -> None:
+    world = Auditing()
+    world.ledger, world.ended = Ledger(at=_ago(1), issue=88), {88}
+    state, entry, _ = _observe(world)
+    world.active, world.result = False, {**FILED, "filed": [], "error": "GitHub を読めない"}
+    for _ in range(3):
+        debt_patrol.observe_debt(world, state, MAIN, entry)  # type: ignore[arg-type]
+    assert len(world.audited()) == 1 and entry[debt_patrol.AUDIT_LAST]["error"] == "GitHub を読めない"
+
+
+@pytest.mark.parametrize(("phase", "days"), [("initial", 1), ("early", 3), ("production", 7), (None, 7)])
+def test_全体の測りの間隔はフェーズごとの既定で_設定で変えられる(tmp_path: Path, phase: Optional[str], days: float) -> None:
+    main = _main(tmp_path, phase)
+    assert debt_patrol.timing_of(main, {}).audit_days == days
+    assert write.set_value(Path(main), "queue.debt_audit_days", "0", "repo", None, None)["status"] == "ok"
+    assert debt_patrol.timing_of(main, {}).audit_days == 0

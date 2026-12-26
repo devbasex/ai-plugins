@@ -156,3 +156,40 @@ def test_ほかの_Issue_の工程の指示と_PR_の本文は変わらない(re
 @pytest.mark.parametrize("title, expected", [(TITLE, True), ("リファクタリング：全角", True), ("リファクタリングの測り方", False)])
 def test_題の頭で見分ける(title: str, expected: bool) -> None:
     assert refactoring.is_refactoring(title) is expected
+
+
+def test_触った範囲で増えたら悪くしたと数え_上限の中で伸びた行数と測れない指標は数えない() -> None:
+    old = cm.Snapshot({"a.py": 700, "b.py": 10}, (cm.Function("a.py", "f", 1, 14, 40),))
+    grown = cm.Snapshot({"a.py": 790, "b.py": 10}, (cm.Function("a.py", "f", 1, 15, 100),))
+    assert refactoring.worsened(old, grown, SETTINGS, {"a.py"}) == []
+    over = cm.Snapshot({"a.py": 801, "b.py": 10}, (cm.Function("a.py", "f", 1, 16, 40),), copies=(cm.Named(("a.py", "b.py"), "f"),))
+    assert refactoring.worsened(old, over, SETTINGS, {"a.py"}) == [
+        "複雑度 15 超の関数の数 0 → 1",
+        "最大の複雑度 14 → 16",
+        "copy-dup の件数 0 → 1",
+        "最大のファイルの行数 700 → 801",
+    ]
+    gap = cm.Snapshot({"a.py": 700}, gaps=(cm.Gap("complexity", "python", cm.TOOL_FAILED), cm.Gap("copies", "python", cm.TOOL_FAILED)))
+    assert refactoring.worsened(gap, over, SETTINGS, {"a.py"}) == ["最大のファイルの行数 700 → 801"]
+
+
+class Worsening(Refactorer):
+    """実装で重複の塊を増やし、直しの工程でも戻さない AI。"""
+
+    def ask(self, prompt: str, worktree: Path, step: object, env: dict | None = None):  # noqa: ANN201
+        if "項目ごとにコミットする" in prompt:
+            (worktree / "src/a.ts").write_text("".join(f"const v{i} = {i}\n" for i in range(8)) * 2)
+        return super().ask(prompt, worktree, step, env) if "項目ごとにコミットする" not in prompt else self._said(prompt)
+
+    def _said(self, prompt: str) -> steps.Answer:
+        self.prompts.append(prompt)
+        return steps.Answer("要約", "題", Spend(0.5), ())
+
+
+def test_触った範囲の指標を悪くしたら_1_回だけ直す工程へ渡し_残れば_PR_の本文に載せて進む(repo: Path) -> None:
+    outside = Worsening(repo)
+    data = _drive(repo, outside, "standard")
+    assert data["status"] == "done", data.get("reason")
+    asked = [p for p in outside.prompts if "触った範囲で悪くした指標（" in p]
+    assert len(asked) == 1 and "重複の塊の数 0 → " in asked[0]
+    assert "- 触った範囲で悪くした指標: 重複の塊の数 0 → " in outside.bodies[0]

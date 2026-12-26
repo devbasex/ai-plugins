@@ -321,6 +321,21 @@
             "description_en": "The queue measures the debt when this many days passed since the last measurement; 0 turns this trigger off. Unset means the phase default"
           }
         },
+        "debt_audit_days": {
+          "type": "number",
+          "minimum": 0,
+          "description": "リポジトリの全体の負債（前から変わっていない所も含む）をこの日数ごとに測り、今の値が上限を超えた所を起票する。0 なら全体を測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の audit_days）",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "日",
+            "applies": "now",
+            "since": "12.18.0",
+            "description_en": "The queue measures the debt of the whole repository, including code that has not changed, every this many days; 0 turns it off. Unset means the phase default"
+          }
+        },
         "history_days": {
           "type": "integer",
           "minimum": 1,

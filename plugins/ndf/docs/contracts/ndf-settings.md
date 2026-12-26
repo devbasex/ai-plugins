@@ -228,7 +228,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
-| `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。量の既定は仮の値で、何回か回してから決め直す。書かないキーは default |
+| `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default |
 | `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
@@ -334,6 +334,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.discover_min_seconds`（秒） | `21600` | 所有PC・リポジトリ | 上書き | すぐ | 課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする |
 | `queue.debt_merged_pulls`（本） | — | 所有PC・リポジトリ | 上書き | すぐ | 前に負債を測ってからベースブランチへマージした PR がこの本数に達したら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の count） |
 | `queue.debt_days`（日） | — | 所有PC・リポジトリ | 上書き | すぐ | 前に負債を測ってからこの日数がたったら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の days） |
+| `queue.debt_audit_days`（日） | — | 所有PC・リポジトリ | 上書き | すぐ | リポジトリの全体の負債（前から変わっていない所も含む）をこの日数ごとに測り、今の値が上限を超えた所を起票する。0 なら全体を測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の audit_days） |
 | `queue.history_days`（日） | `90` | 所有PC | 上書き | すぐ | 計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す |
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |

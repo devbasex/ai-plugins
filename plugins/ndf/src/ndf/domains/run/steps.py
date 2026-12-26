@@ -258,7 +258,7 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """残す `human:` の行に手順があるか（`human_rows`。#7055）と、設定の検査のコマンドを確かめる。"""
+    """残す `human:` の行に手順があるか（`human_rows`。#7055）と、設定の検査のコマンドと、リファクタリングで触った範囲の指標（`debt.worsened_logs`。#6153）を確かめる。"""
     human_rows.add_guides(job, step)
     tree = job.tree
     git = Git(tree)
@@ -266,7 +266,7 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if marks:
         raise Failed("衝突マーカーが残っている", "\n".join(marks))
     git.run("add", "-A")  # 新しいファイルも検査の対象にする
-    logs = doc_checks.failure_logs(job, check_commands(destination.config_in(tree)), step["seconds"])
+    logs = [*doc_checks.failure_logs(job, check_commands(destination.config_in(tree)), step["seconds"]), *debt.worsened_logs(job)]
     if logs:
         raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))
 
