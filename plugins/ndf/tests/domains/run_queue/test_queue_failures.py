@@ -221,6 +221,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "open_pulls": None,
         "doc_split": None,
         "health": None,
+        "token_use": None,
         "doc_patrol": None,
         "settings_upgrades": None,
     }

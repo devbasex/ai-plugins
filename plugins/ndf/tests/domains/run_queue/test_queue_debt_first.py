@@ -75,6 +75,13 @@ def test_後から要望の_Issue_が前に足されても_リファクタリン
     assert (entry["queue"][0], started(entry, concurrency=1)) == (DEBT, [DEBT])
 
 
+def test_費用を減らす_Issue_があっても_リファクタリングは先頭_費用を減らす_Issue_はいちばん後ろに並ぶ() -> None:
+    entry = planned([1, 2, DEBT])
+    entry["queue"] = [9, 1, 2, DEBT]
+    theme_order.arrange_themes(entry, NOW, {}, {9})
+    assert entry["queue"] == [DEBT, 1, 2, 9]
+
+
 def test_判断の_AI_が後ろへ置く順を返しても_外す理由を書いても_先頭の組から外れない() -> None:
     entry = planned([DEBT, 1, 2])
     judged(entry, queue=[1, 2, DEBT])

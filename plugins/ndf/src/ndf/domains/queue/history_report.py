@@ -117,14 +117,19 @@ def rows_by_version(parts: Iterable[Done]) -> list[dict[str, Any]]:
     ]
 
 
+def run_parts_since(repo: Path, since: datetime) -> list[Done]:
+    """リポジトリ `repo` の `ndf run` の記録の、`since` から後に終わった工程。"""
+    runs = record.issue_turns(places.resolve("ndf-run", repo))
+    return [p for turns in runs.values() for p in run_parts(turns) if datetime.fromisoformat(p.at) >= since]
+
+
 def collect(folder: Path, repos: Iterable[str], since: datetime) -> list[Done]:
     """`since` から後に終わった（起動した）処理。`folder` は計画の保存先、`repos` は `ndf run` の記録も読むリポジトリ（無くなったものは飛ばす）。"""
     rows = history.read(folder, since)
     parts = plan_parts(rows)
     for repo in sorted({*repos, *(r["repo"] for r in rows)}):
         if Path(repo).is_dir():
-            runs = record.issue_turns(places.resolve("ndf-run", Path(repo)))
-            parts += [p for turns in runs.values() for p in run_parts(turns) if datetime.fromisoformat(p.at) >= since]
+            parts += run_parts_since(Path(repo), since)
     return parts
 
 
