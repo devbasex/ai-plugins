@@ -21,6 +21,18 @@ const need = (name) => {
 const NAME = `(e=>(e.getAttribute('aria-label')||e.innerText||e.value||'').trim().replace(/\\s*\\n\\s*/g,' '))`;
 const CONTROLS = 'button,a,summary,input,select,textarea,[role=button],[role=menuitem],[role=option]';
 
+const TEXT_LIMIT = 4000;
+const CONTROLS_LIMIT = 80;
+
+/** look の出力を組み立てる。上限で切ったときだけ、全体の量・出した量・続きの読み方を 1 行で足す */
+export const lookOutput = (at, text, controls) => {
+  const cut = [['文字', text.length, TEXT_LIMIT], ['操作できるもの', controls.length, CONTROLS_LIMIT]]
+    .filter(([, total, limit]) => total > limit)
+    .map(([label, total, limit]) => `${label} ${total.toLocaleString('en-US')} のうち ${limit.toLocaleString('en-US')} まで`);
+  const notice = cut.length ? `（切って出した: ${cut.join('・')}。続きは、部品の text(範囲)・controls(範囲) で範囲を絞って読む）\n` : '';
+  return `===== ${at}\n${notice}${text.slice(0, TEXT_LIMIT)}\n--- 操作できるもの\n${controls.slice(0, CONTROLS_LIMIT).join('\n')}`;
+};
+
 /** 専用のタブにつなぐ。前に開いたタブが残っていれば使い、無ければ背面に作る */
 export async function front() {
   const origin = new URL(need('FRONT_ORIGIN')).origin;
@@ -131,7 +143,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (path !== null && !(await t.go(path))) console.log('（時間内に表示が落ち着かなかった。下は途中の表示）');
       const scope = (await t.ev(`!!${DIALOG}`)) ? DIALOG : MAIN;
       // クエリーには認可のコードが載ることがあるので、出力しない
-      console.log(`===== ${await t.ev('location.origin+location.pathname')}\n${(await t.text(scope)).slice(0, 4000)}\n--- 操作できるもの\n${(await t.controls(scope)).slice(0, 80).join('\n')}`);
+      console.log(lookOutput(await t.ev('location.origin+location.pathname'), await t.text(scope), await t.controls(scope)));
     }
   } else if (command === 'shot' && args[0]) await t.shot(args[0]);
   else if (command === 'show') await t.show();
