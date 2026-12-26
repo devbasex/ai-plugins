@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -32,6 +33,8 @@ from ndf.process_group import STOP_TREE
 FOLDER = "scratch-dirs"
 PREFIX = "ndf-"
 NAMES = ("TMPDIR", "TMP", "TEMP")
+# 一時領域の名前（`create_scratch`）。1 つ目の組は Issue の番号
+NAME_RE = re.compile(rf"^{re.escape(PREFIX)}(\d+)-[0-9a-f]{{8}}$")
 # 一時領域のパスの長さの上限。UNIX ドメインソケットのパスの上限（Linux 108・macOS 104）まで、子が 40 文字ほど使えるように残す
 PATH_LIMIT = 60
 
@@ -74,10 +77,9 @@ def close_scratch(made: Scratch) -> None:
     _live.discard(made)
 
 
-def close_live() -> None:
-    """このプロセスが使っている一時領域をすべて消す（シグナルで終わる前。子は先に止めておく）。"""
-    for made in list(_live):
-        close_scratch(made)
+def live_scratches() -> list[Scratch]:
+    """このプロセスが使っている一時領域。"""
+    return list(_live)
 
 
 def remove_scratch(made: Scratch, grace: float = 0.0) -> bool:
@@ -110,6 +112,11 @@ def abandoned(folder: Path) -> list[Scratch]:
         if process_start.still_running(data["pid"], data["start"]) is False:
             found.append(Scratch(Path(data["path"]), record, data["issue"]))
     return found
+
+
+def has_record(folder: Path, name: str) -> bool:
+    """名前 `name` の一時領域の記録が残るか。残る間は、工程が続いているか、落ちた本体の分をまだ片付けていない。"""
+    return (folder / FOLDER / f"{name}.json").exists()
 
 
 def _scratch_record(record: Path) -> Optional[dict[str, Any]]:

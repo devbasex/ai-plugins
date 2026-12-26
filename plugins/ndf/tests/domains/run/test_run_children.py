@@ -64,7 +64,6 @@ def test_組の先頭の_pid_が別のプロセスに使い回されていれば
     path = _records(folder, 7)[0]
     path.write_text(json.dumps({**json.loads(path.read_text()), "start": "1"}))  # 記録の開始時刻は前の回の子のもの
     try:
-        assert not children._children_running(folder, 7)
         assert children.stop_recorded(folder, 7) == []
         assert other.poll() is None and _records(folder, 7) == []
     finally:

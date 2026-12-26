@@ -23,7 +23,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import stat
 import sys
@@ -45,8 +44,6 @@ from ndf.domains.run import scratch
 POLICY = "run.tmp-sweep"
 # 消した件数と量の記録（記録の保存先の直下）
 RECORD = "tmp-sweep.json"
-# `ndf run` の工程の一時領域の名前（`scratch.create_scratch`）
-_SCRATCH_NAME = re.compile(rf"^{re.escape(scratch.PREFIX)}\d+-[0-9a-f]{{8}}$")
 # 知らせる Git の作業場所の数の上限（記録とログを大きくしない）
 _SHOWN = 10
 
@@ -127,7 +124,7 @@ def _sweep_targets(root: Path) -> Iterable[tuple[Path, bool]]:
             for group in _tmp_entries(work):
                 yield from ((p, True) for p in _tmp_entries(group) if _owned(p, uid))
             continue
-        if _owned(entry, uid) and not _SCRATCH_NAME.match(entry.name) and (own is None or Path(own) != entry):
+        if _owned(entry, uid) and not scratch.NAME_RE.match(entry.name) and (own is None or Path(own) != entry):
             yield entry, False
 
 

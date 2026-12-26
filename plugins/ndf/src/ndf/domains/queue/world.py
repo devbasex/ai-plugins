@@ -84,7 +84,7 @@ from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
     ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, on_github, order, outcome, queue_slot, release,
-    report, skill_files, start_conditions, stop, stops, talk_form_decide, tmp_sweep, trackers, upgrade,
+    report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -382,9 +382,11 @@ class World(
         return {n: len(row["unmet"]) for n, row in found.items() if not leftover.waits(row, issues.body(n))}
 
     def sweep_scratch(self, main: str) -> None:
-        """落ちた `ndf run` が残した一時領域を消す（#5970）。消せなければ次の周で消し直す。コンテナの中なら、`/tmp` に残った
+        """落ちた `ndf run` が残した一時領域とプロセス、終わった `ndf run` のプロセスの残りを片付ける（#5970・#7213）。
+        消せなければ次の周で消し直す。コンテナの中なら、`/tmp` に残った
         終わった会話の作業用フォルダと直に作られたものも片付ける（#6754）。"""
         children.sweep_scratch(folder := self._run_folder(main))
+        strays.stop_forgotten(folder, Path(main))
         tmp_sweep.sweep_due(folder)
 
     def newer_version(self, main: str, numbers: Sequence[int]) -> Optional[dict[str, Any]]:
