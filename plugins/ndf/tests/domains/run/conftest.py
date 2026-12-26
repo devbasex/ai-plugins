@@ -35,6 +35,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _design_first_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """先に作るかの判定（既定は On。#7281）を止め、ほかの工程だけを確かめる。判定を確かめるファイルは、同じ名前の fixture で上書きする。"""
+    monkeypatch.setenv("NDF_FEATURE_DESIGN_FIRST", "0")
+
+
+@pytest.fixture(autouse=True)
 def _close_record():
     yield
     record.stop_dbos()

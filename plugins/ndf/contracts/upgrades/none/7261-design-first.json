@@ -1,7 +1,7 @@
 {
   "since": "12.18.1",
-  "reason": "着手のときに設計書か画面モックを先に作るかを判定するフィーチャートグル（features.design_first）。既定は Off で、判定を試すリポジトリだけが On を書けばよい",
+  "reason": "着手のときに設計書か画面モックを先に作るかを判定するフィーチャートグル（features.design_first）。既定は On で、判定しないリポジトリだけが Off を書けばよい",
   "keys": {
-    "features.design_first": "52f3a3521c78"
+    "features.design_first": "24dc7f8d467a"
   }
 }

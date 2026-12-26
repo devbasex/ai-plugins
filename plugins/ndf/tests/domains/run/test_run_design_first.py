@@ -19,6 +19,11 @@ MOCK_FIRST = {"screen_mock": True, "design_document": False, "row": "新しい�
 WRITTEN = "- 先に作る（画面モック）: 新しいページかパネルを作る（理由: 一覧のページを 足す）"
 
 
+@pytest.fixture(autouse=True)
+def _design_first_off() -> None:
+    """conftest の同じ名前の fixture を上書きし、先に作るかの判定を止めない。"""
+
+
 def _with(row: str) -> str:
     return f"{BODY}\n{design_first.HEADING}\n\n{row}\n"
 

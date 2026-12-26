@@ -32,6 +32,11 @@ LOST = "docs/app/lost.md"  # AI が書いたと返すだけで、書かないフ
 UNTIDY = {**TIDY, "mocks": []}
 
 
+@pytest.fixture(autouse=True)
+def _design_first_off() -> None:
+    """conftest の同じ名前の fixture を上書きし、先に作るかの判定を止めない。"""
+
+
 def _toggle(main: Path, on: bool = True) -> None:
     features = {design_judge.FEATURE: on, "requirement_approval": False}
     (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": features}), encoding="utf-8")
