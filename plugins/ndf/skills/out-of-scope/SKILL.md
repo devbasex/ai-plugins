@@ -95,6 +95,7 @@ gh issue comment <番号> --repo <起票先> --body "由来: <由来>"
 `ndf: operation` を種類のラベルに足し、`## 手順` を書く。コードの変更の後に残る確かめは、運用の Issue にせず、その Issue の `human:` か
 `check:` の行にする。両方が必要な Issue は 2 つに分ける。使い分けと手順の書き方は `development-workflow` の
 [operation-issue.md](../development-workflow/references/operation-issue.md) にある。
+**機能の Issue では、設計書か画面モックを先に作るかを `design` の [design-first.md](../design/references/design-first.md) で決め、その文書の書き方で本文に足す。**
 起票する前に、種類の必須の項目と、起票者の推定・由来がそろい空でないこと、種類のラベルがちょうど 1 つであることを確かめる。
 
 **由来のセクションには、見つけた場所（ファイルと行、または Pull Request とレビューの指摘）と、この変更の範囲外とした理由を書く。**

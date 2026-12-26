@@ -27,6 +27,11 @@ LATER = "- 先に作らない: 今ある部品を足すだけ"
 MODES = ["prototype", "standard", "strict"]
 
 
+@pytest.fixture(autouse=True)
+def _design_first_off() -> None:
+    """conftest の同じ名前の fixture を上書きし、先に作るかの判定を止めない。"""
+
+
 def _with(row: str, body: str = BODY) -> str:
     return f"{body}\n{design_first.HEADING}\n\n{row}\n"
 
@@ -67,6 +72,7 @@ class Run(_Run):
     note_in_issue = Outside.note_in_issue
     drawn = ("docs/list.md", "issues/7/mock/list--pc.png")
     asks: tuple[str, ...] = ()
+    lacks_mock = False  # 文書の工程が、画面を変えたのに画面モックを整えないか
 
     def wait_on(self, number: int, unmet: Sequence[str]) -> None:
         self.github.body = start_conditions.put_section(self.github.body, start_conditions.conditions_section(unmet))
@@ -74,6 +80,8 @@ class Run(_Run):
     def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
         self.unmet = ("100 件まで出るは未実装", *self.asks) if drawing(prompt) else ()
         answer = super().ask(prompt, worktree, step, env)
+        if answer.design_docs is not None and self.lacks_mock:
+            answer = answer._replace(design_docs={**answer.design_docs, "screen_changed": True})
         if not drawing(prompt):
             return answer
         (worktree / "a.txt").write_text("0\n")  # 元の偽物が書くコードを、元の中身に戻す
@@ -166,6 +174,49 @@ def test_先に作る_Issue_は_設計と_AI_のレビューの後に設計の�
     data = _drive(main, outside, mode)
     assert _built(data, mode), data["reason"]
     assert outside.coded and len(_asked(main)) == 1 and not criteria_marks.has_requirement(world.body)
+
+
+def _unset(main: Path) -> None:
+    """トグルもフェーズも設定に書いていないリポジトリにする。"""
+    (main / ".ndf/settings.json").unlink()
+    assert "phase" not in json.loads((main / ".ndf/project.json").read_text(encoding="utf-8"))
+
+
+def test_設定に何も書いていなければ_先に作ると判定して本文に残し_設計の承認を得るまで実装しない(main: Path) -> None:
+    _unset(main)
+    world = World(BODY)
+    outside = Run(main, world, "new_feature", _review(), _review(to_decide=[]))
+    outside.design_answer = {"screen_mock": True, "design_document": True, "row": "新しいページ", "reason": "一覧を足す"}
+    data = _drive(main, outside, "standard")
+    assert data["status"] == "done", data["reason"]
+    assert f"{design_first.HEADING}\n\n- 先に作る（画面モック・設計書）: 新しいページ" in world.body
+    entry = _cycle(world, main)
+    (asked,) = _asked(main)
+    assert asked["decide"]["condition"] == DESIGN and entry["queue"] == [] and not outside.coded
+    _answer(main, decisions.APPROVE)
+    assert _cycle(world, main, entry)["queue"] == [123]
+    data = _drive(main, outside, "standard", merged=True)
+    assert _built(data, "standard") and outside.coded, data["reason"]
+
+
+@pytest.mark.parametrize("tidy", [True, False])
+def test_設定に何も書いていなければ_先に作らない_Issue_は要求の承認の後に作り_設計書の章と画面モックが整うまで_PR_を出さない(
+    main: Path, tidy: bool
+) -> None:
+    _unset(main)
+    world = World(BODY)
+    outside = Run(main, world, "new_feature", _review(), _review(to_decide=[]))
+    outside.lacks_mock = not tidy
+    _drive(main, outside, "standard")
+    assert f"{design_first.HEADING}\n\n- 先に作らない: 小さな直し" in world.body
+    entry = _cycle(world, main)
+    (asked,) = _asked(main)
+    assert asked["decide"]["condition"] == ROW and not outside.coded
+    _answer(main, decisions.APPROVE)
+    assert _cycle(world, main, entry)["queue"] == [123]
+    data = _drive(main, outside, "standard")
+    assert outside.coded and _built(data, "standard") is tidy
+    assert tidy or (data["status"], "pr" in outside.calls) == ("stopped", False)
 
 
 def test_設計の承認の資料に_設計書とモック_受け入れ条件_決めることが載り_承認した設計を本文に残す(main: Path) -> None:
