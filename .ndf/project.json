@@ -595,6 +595,11 @@
     }
   },
   "workflow": {
+    "split_docs": {
+      "exclude": [
+        "docs/ndf/manual/plan-and-run.md"
+      ]
+    },
     "health": {
       "items": {
         "idle-steps": {
