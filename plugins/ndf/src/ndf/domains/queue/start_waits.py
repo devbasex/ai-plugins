@@ -28,7 +28,7 @@ from typing import Any, Optional
 from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
-from ndf.domains.run import criteria_marks, leftover, lock, release_checks
+from ndf.domains.run import criteria_marks, human_guide, leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import (
     AFTER,
@@ -181,6 +181,21 @@ def wait_text(row: Mapping[str, Any]) -> str:
 def human_work_text(row: Mapping[str, Any]) -> str:
     """人がすることと、済んだことの書き方。"""
     return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE}"
+
+
+def human_rows_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """まだ済んでいない人の作業を 1 件ずつ分けた形: 文・手順・行える場所・元の Issue（#7064）。"""
+    return [_human_row(c["text"], row["issue"]) for c in human_work_of(row)]
+
+
+def _human_row(text: str, issue: int) -> dict[str, Any]:
+    """`human:` の行の文 `text` を分けた形。手順か行える場所の欠けた行は、書きかけの手順を文に残し、手順と行える場所をどれも None にする。
+    元の Issue は、確認のまとめの行なら末尾が指す Issue、ほかは行のある Issue `issue`。"""
+    guide = human_guide.read_guide(text)
+    what = release_checks.without_origin(text) if guide is None else human_guide.without_guide(text)
+    steps = dict.fromkeys(human_guide.Guide._fields) if guide is None else guide._asdict()
+    origin = next(iter(release_checks.row_origins([text])), issue)
+    return {"text": what.removeprefix(f"{HUMAN}:").strip(), **steps, "issue": origin}
 
 
 def keep_baseline(waits: Sequence[dict[str, Any]], number: int, before: Optional[str], after: Optional[str]) -> None:

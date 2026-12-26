@@ -2,6 +2,7 @@
 
 要望の文のすべてが、次の形の文（`。` か改行で区切る）だけで書かれているときに限る。1 つでも読めない文があれば、その要望は判断の AI に渡す
 （読めた所だけを反映して、残りを黙って捨てないため）。頭の「オーナーの指示:」は読み飛ばし、「理由:」から後は理由として反映に使わない。
+`#番号` は、Redmine のチケットの `#R番号`・`redmine#番号`・`R#番号` でもよい（#7152）。
 
 | 文の形 | 反映 |
 | --- | --- |
@@ -24,10 +25,11 @@ from typing import Any, Optional
 from ndf import contracts
 from ndf.domains.queue import judge_materials
 from ndf.domains.queue.shape import open_asks, verifying_issues
-from ndf.domains.queue.wish_runs import issue_numbers, names_repo
+from ndf.domains.queue.wish_runs import OWN_MARK, issue_numbers, names_repo
 
-_REFS = r"(?P<refs>#\d+(?:\s*[、,・と]?\s*#\d+)*)"
-_ANCHOR = r"(?P<anchor>#\d+)"
+_REF = rf"{OWN_MARK}\d+"
+_REFS = rf"(?P<refs>{_REF}(?:\s*[、,・と]?\s*{_REF})*)"
+_ANCHOR = rf"(?P<anchor>{_REF})"
 _SOON = r"(?:先に|最初に|優先して|最優先で|急ぎで|急いで|至急|次に空いた\S{1,4}で)"
 _RUN = r"(?P<run>流す|流して(?:ください|下さい)?|流し直す|流し直して(?:ください|下さい)?)"
 _PUT = r"(?:置く|置いて|移す|移して|始める|始めて)(?:ください|下さい)?"

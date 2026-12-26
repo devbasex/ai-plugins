@@ -107,6 +107,11 @@ def row_origins(texts: Iterable[str]) -> list[int]:
     return sorted({int(m[1]) for m in map(_ROW_ORIGIN_READ.search, texts) if m is not None})
 
 
+def without_origin(text: str) -> str:
+    """まとめの確認の行の文 `text` の、末尾に添えた元の Issue と PR を除いた文。"""
+    return _ROW_ORIGIN_READ.sub("", text)
+
+
 def carried(body: str, moved: Sequence[str]) -> str:
     """まとめの Issue の本文 `body` の `## 着手の条件` の後ろに、前のまとめから移す行 `moved`（チェックの無い確認の行の文）を足した本文。
     同じ文の行は足さない。"""

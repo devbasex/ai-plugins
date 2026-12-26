@@ -75,6 +75,7 @@ from ndf.domains.queue.shape import (
     drop_row,
     handed_issues,
     held_here,
+    issue_name,
     named_in_plan,
     outside_scope,
     put_fix_first,
@@ -285,14 +286,22 @@ def _append_all(world: World, main: str, entry: Mapping[str, Any], answer: Mappi
             world.append(main, item["issue"], text, steps.get(item["issue"]))
 
 
-def _move_first(world: World, main: str, answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
+def _move_first(
+    world: World,
+    main: str,
+    entry: Mapping[str, Any],
+    answer: Mapping[str, Any],
+    wishes: Sequence[Mapping[str, Any]],
+    errors: list[str],
+) -> None:
     """人の要望が挙げた急ぎの Issue（回答の `merge_first`）を、挙げた順のままマージの列の先頭へ移す。列の順が変わらなければ理由を残す（#6790）。"""
     named = _named(wishes)
     for number in reversed(wish_runs.merge_first(answer)):  # 後に移したものほど先に並ぶ
-        with _collect_failure(errors, wish_runs.unmoved(number)):
-            why = world.move_first(main, number) if number in named else f"人の要望が #{number} を挙げていない"
+        name = issue_name(entry, number)
+        with _collect_failure(errors, wish_runs.unmoved(name)):
+            why = world.move_first(main, number) if number in named else f"人の要望が {name} を挙げていない"
             if why is not None:
-                errors.append(f"{wish_runs.unmoved(number)}: {why}")
+                errors.append(f"{wish_runs.unmoved(name)}: {why}")
 
 
 def _drop_whys(answer: Mapping[str, Any]) -> dict[int, str]:
@@ -345,7 +354,7 @@ def _settle_unblock(
     whys.update({n: f"判断が外すと回答した: {why}" for n, why in _drop_whys(answer).items()})
     before = entry[UNBLOCK]
     entry[UNBLOCK] = [n for n in candidates if n in entry["blocked"] and n not in never]
-    errors += [wish_runs.removed_note(n, whys[n]) for n in before if n in entry["blocked"] and n not in entry[UNBLOCK]]
+    errors += [wish_runs.removed_note(issue_name(entry, n), whys[n]) for n in before if n in entry["blocked"] and n not in entry[UNBLOCK]]
 
 
 def _outside_chosen(
@@ -511,7 +520,7 @@ def settle_answer(
     at_release = _approved_at_release(judged)
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, at_release, errors)
-    _move_first(world, main, answer, wishes, errors)
+    _move_first(world, main, entry, answer, wishes, errors)
     entry["queue"], entry["asks"] = queue, asks
     # 条件待ちと人の要望で待たせた Issue は停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782・#6803）
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | waiting | held]
