@@ -599,6 +599,11 @@ class GitHub:
         sha = text_of(tip.get("sha")) if isinstance(tip, dict) else ""
         return isinstance(body, dict) and body.get("status") in ("ahead", "identical"), sha
 
+    def merge_base(self, base: str, head: str) -> str:
+        """GitHub にある `base` と `head` の分岐点のコミットの SHA。GET 1 回で、一覧は 1 件に絞る（#7339）。"""
+        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+        return text_of(self.rest("GET", path, params={"per_page": 1})["merge_base_commit"]["sha"])
+
     def _counted_pages(self, path: str, spec: _Counted, query: Optional[dict] = None) -> list[dict]:
         """件数のキーを持つ REST の一覧を、行が件数に届くか空のページが来るまで読む。`spec.cap` ページを超えたら途中で切らずに止まる。
         `query` はページの指定に足す絞り込み。"""

@@ -532,10 +532,15 @@ class Outside:
         if not checks:
             return
         on_round = _conflict_watch(hub, pull.number)
-        reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
+        watch = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round)
+        reading = watch.run().reading
         failed = [*reading.failed_tests, *reading.failed_other]
         if failed:
             raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", self._failure_log(hub, failed))
+        dropped = on_github.dropped_checks(hub, pull, reading.missing) if reading.missing else set()
+        if dropped:  # マージ先のブランチで必須でなくなったチェックを除き、残りだけを同じ上限の内で待つ（#7339）
+            kept = [c for c, key in zip(checks, map(ci.required_key, checks)) if key not in dropped]
+            return self._await_checks(hub, pull, kept, max(0.0, watch.remaining()))
         if reading.verdict == ci.Verdict.MISSING:
             raise Failed(
                 f"#{pull.number} の必須のチェック {', '.join(reading.missing)} が現れない（CI の実行はすべて終わっている）",

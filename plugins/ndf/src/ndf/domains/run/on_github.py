@@ -7,15 +7,18 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import ci, github, github_merge
+from ndf.adapters import ci, github, github_merge, github_queue
 from ndf.adapters.github import WRITE_PERMISSIONS, text_of
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
+from ndf.core import production_merge
+from ndf.testing import means
 
 # 待つもの: 人のマージ・GitHub のレビューの承認
 MERGE, REVIEW = "merge", "review"
@@ -173,3 +176,17 @@ def _after_checks(
     finally:
         tell(None)
     return outcome
+
+
+def _required_at(hub: github.GitHub, ref: str) -> set[str]:
+    """`ref` にコミットされた設定の必須のチェックのキー（`ci.required_key`）。設定が無ければ空。"""
+    text = github_queue.contents_text(hub, hub.repo, production_merge.PROJECT_FILE, ref)
+    return set(map(ci.required_key, means.decide(json.loads(text)).required)) if text is not None else set()
+
+
+def dropped_checks(hub: github.GitHub, pull: github.Pull, missing: Sequence[str]) -> set[str]:
+    """現れない必須のチェックのキー `missing` のうち、PR のマージ先のブランチで必須でなくなったもの（#7339）。
+
+    分岐点の設定にあり、マージ先の今の設定に無いものだけを返す。分岐点にも無いものは作業ブランチが足したチェックなので含めない。"""
+    gone = set(missing) - _required_at(hub, pull.base_ref)
+    return gone & _required_at(hub, hub.merge_base(pull.base_ref, pull.head_sha)) if gone else gone
