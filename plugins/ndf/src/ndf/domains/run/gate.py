@@ -174,7 +174,8 @@ class StagingRows(NamedTuple):
 
 def staging_rows(issues: Sequence[Mapping[str, Any]], ref: Callable[[int], str]) -> StagingRows:
     """検証環境で確かめたら済みとするリポジトリ（`verify.settled_at` が `staging`。#6454）の、含む PR が閉じる Issue `issues` の
-    `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。`ref` は Issue の番号を管理先の書き方にする関数（`Tracker.ref`）。"""
+    `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。
+    `ref` は Issue の番号を人が読む文に書く形にする（管理先のアダプターの `ref`）。"""
     got = StagingRows([], [], [])
     for issue in issues:
         name, body = ref(issue["number"]), issue.get("body")

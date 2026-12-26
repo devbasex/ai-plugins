@@ -219,7 +219,7 @@ def ticket_link(main: Path | str, number: int, env: Mapping[str, str]) -> Option
 def number_rule(cwd: Path) -> str:
     """`cwd`（メインディレクトリか作業場所）のリポジトリで書く番号の決まりの 1 文。管理先が Redmine でなければ空（#7145）。"""
     main = redmine_main(cwd)
-    return "" if main is None else issue_home.rule_of(main)
+    return "" if main is None else issue_home.ticket_rule_of(main)
 
 
 def writing_rule(cwd: Path) -> str:

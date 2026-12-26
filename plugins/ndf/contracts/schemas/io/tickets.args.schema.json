@@ -172,6 +172,31 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "scan",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--write": {
+          "type": "boolean",
+          "description": "決めた条件を設定に書く。候補が割れたら質問を 1 回出す。人が書いた条件は変えない"
+        },
+        "--replace": {
+          "type": "boolean",
+          "description": "人が書いた条件も書き換える（人が求めたときだけ。--write を兼ねる）"
+        },
+        "--pick": {
+          "type": "string",
+          "description": "候補の名前（質問への回答か、報告の options の name）で選ぶ"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "search",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

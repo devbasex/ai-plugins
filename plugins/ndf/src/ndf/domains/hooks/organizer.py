@@ -40,7 +40,7 @@ def uses_ndf(cwd: Optional[Path], env: Mapping[str, str]) -> bool:
 def ticket_rule(cwd: Optional[Path], env: Mapping[str, str]) -> str:
     """`cwd` を含むリポジトリで書く番号の決まり。管理先が Redmine でなければ空（#7151）。"""
     main = settings.opened_from(cwd, env).main
-    return "" if main is None else issue_home.rule_of(main)
+    return "" if main is None else issue_home.ticket_rule_of(main)
 
 
 def added_commands(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, Any]:

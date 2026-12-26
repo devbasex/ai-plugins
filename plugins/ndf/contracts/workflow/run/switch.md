@@ -13,7 +13,7 @@
 
 返すもの: toward は選んだ選択肢（up・down・stay）、reason は選んだ理由の 1 文で、どの条件に当たったか（当たらなかったか）を Issue と同じ言語で書く。
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}
 

@@ -2477,6 +2477,11 @@
               "type": "integer",
               "minimum": 0,
               "description": "そのとき当たった件数"
+            },
+            "scan": {
+              "type": "string",
+              "minLength": 1,
+              "description": "ndf tickets scan が書いた条件のハッシュ。条件と合わなければ人が書いた条件とみなし、走査は書き換えない。手で書かない"
             }
           }
         }

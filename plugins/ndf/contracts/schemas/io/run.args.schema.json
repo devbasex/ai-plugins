@@ -11,9 +11,9 @@
         "issues": {
           "type": "array",
           "items": {
-            "type": "integer"
+            "type": "string"
           },
-          "description": "Issue の番号",
+          "description": "Issue の番号。Redmine のチケットは #R番号・redmine#番号・R#番号 でもよい",
           "x-ndf-positional": true
         },
         "--concurrency": {

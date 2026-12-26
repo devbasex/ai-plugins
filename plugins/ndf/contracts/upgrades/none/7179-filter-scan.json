@@ -1,0 +1,7 @@
+{
+  "since": "12.15.0",
+  "reason": "抽出条件の決めた記録に、走査（ndf tickets scan）が書いたハッシュの項目 scan を足した。書かなければ人が書いた条件として扱うので、今の設定は直さなくてよい",
+  "keys": {
+    "project.issues": "95edb3ee0e1d"
+  }
+}

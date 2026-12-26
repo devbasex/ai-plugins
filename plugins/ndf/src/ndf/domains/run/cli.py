@@ -127,7 +127,9 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=f"ndf {TOOL}", description="Issue の番号を渡すと、実装からマージまでを進める。もう一度実行すると続きから進む"
     )
-    p.add_argument("issues", type=int, nargs="*", help="Issue の番号")
+    p.add_argument(
+        "issues", type=tracker.issue_number, nargs="*", help="Issue の番号。Redmine のチケットは #R番号・redmine#番号・R#番号 でもよい"
+    )
     p.add_argument("--concurrency", type=int, help="同時に進める Issue の数。省けば工程の定義の concurrency")
     p.add_argument("--account", metavar="名前", help="AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
     p.add_argument(
@@ -195,7 +197,7 @@ def _prune(main: Path) -> list[str]:
         return [advance.say(f"記録の退避に失敗した: {exc}")]
     notes = []
     if dropped.failed:
-        sample = "、".join(f"#{n}: {why}" for n, why in sorted(dropped.failed.items())[:5])
+        sample = "、".join(f"{record.shown_number(folder, n)}: {why}" for n, why in sorted(dropped.failed.items())[:5])
         notes.append(advance.say(f"{len(dropped.failed)} 件の Issue の会話の記録を消せず、退避を見送った（{sample}）"))
     if dropped.paths:
         advance.say(f"期間を過ぎた {len(dropped.paths)} 件の会話の記録を消した")
@@ -294,12 +296,13 @@ def _to_issue(number: int, reason: str, main: Path, account: Optional[str]) -> i
     """即時修正の PR `number` を Issue へ切り替える（`quickfix.to_issue`）。"""
     outside = advance.make_outside(main, account)
     job = flow.Job.open(number, places.prepare("ndf-run", main), main, outside.pulls_as_issues())
+    issues = outside.tracker()
     try:
-        issue = quickfix.to_issue(job, outside.tracker(), reason)
+        issue = quickfix.to_issue(job, issues, reason)
     except quickfix.Refused as exc:
         return result.emit(result.stopped(TOOL, "precondition", str(exc)))
     item = {"name": f"#{number}", "result": flow.CLOSED, "issue": issue, "reason": job.data.get("reason")}
-    summary = f"即時修正の PR #{number} を Issue {tracker.shown_ref(main, issue)} へ切り替えた。ndf run {issue} で続ける"
+    summary = f"即時修正の PR #{number} を Issue {issues.ref(issue)} へ切り替えた。ndf run {issue} で続ける"
     return result.emit(result.result(TOOL, result.OK, summary, items=[item], metrics={"issues": 1}))
 
 

@@ -277,7 +277,7 @@ class Job:
         return None if record.QUICK_FIX in self.data else tracker.ticket_link(self.main, self.number, os.environ)
 
     def say(self, text: str) -> None:
-        print(f"#{self.number} {text}", file=sys.stderr, flush=True)
+        print(f"{self.name} {text}", file=sys.stderr, flush=True)
 
     @property
     def tree(self) -> Path:
@@ -362,7 +362,7 @@ class Job:
         body = issue["body"] + leftover.before_text(self.data.get("before")) + leftover.redesign_text(issue["body"])
         tree = Path(self.data["worktree"]) if self.data.get("worktree") else self.main  # 作業場所を作る前の工程は、メインディレクトリで読む
         text = skill_files.load_prompt(definition_file(step["prompt"]), self.say, tree)
-        return text.format(number=self.number, title=issue["title"], body=body, **values)
+        return text.format(name=self.name, title=issue["title"], body=body, **values)
 
 
 def issue_result(data: Mapping[str, Any]) -> Optional[str]:
@@ -417,7 +417,7 @@ def takes_answer(job: Job) -> bool:
 def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
     """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。"""
     if not takes_answer(job):
-        raise NotWaiting(f"#{job.number} は回答で進む承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
+        raise NotWaiting(f"{job.name} は回答で進む承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
     given = {"step": job.data["step"], "approved": approved, "reason": reason, "at": now()}
     job.save(answer=given, approvals=[*job.data["approvals"], given])
     keep(job)
@@ -435,7 +435,7 @@ def build_step(job: Job) -> Optional[str]:
     try:
         defined = _load_mode("", job.data["mode"])["steps"]
     except Unreadable as exc:
-        raise NotWaiting(f"#{job.number} は実装の工程からやり直せない: {exc}") from exc
+        raise NotWaiting(f"{job.name} は実装の工程からやり直せない: {exc}") from exc
     ids = [s["id"] for s in defined]
     build = next((s["id"] for s in defined if s["run"] == BUILD), None)
     return build if build is not None and job.data.get("step") in ids and ids.index(job.data["step"]) >= ids.index(build) else None
@@ -448,7 +448,7 @@ def redo_build(job: Job, reason: str) -> None:
     to = build_step(job)
     if to is None:
         raise NotWaiting(
-            f"#{job.number} は実装の工程からやり直せない（状態: {job.data.get('status') or '未着手'}・工程: {job.data.get('step')}）"
+            f"{job.name} は実装の工程からやり直せない（状態: {job.data.get('status') or '未着手'}・工程: {job.data.get('step')}）"
         )
     job.save(step=to, **restart_build(job.data, reason))
     keep(job)
@@ -777,7 +777,7 @@ def _check_halt(job: Job) -> None:
 def keep_lock(job: Job) -> None:
     """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。
     延ばせなければ、期限の後に別のマシンが同じ Issue を流さないよう、新しい工程を始めずに理由を添えて止まる。"""
-    lost = f"#{job.number} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す"
+    lost = f"{job.name} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す"
     if job.lock_lost:
         raise Failed(lost)
     if job.held is None:
@@ -785,7 +785,7 @@ def keep_lock(job: Job) -> None:
     try:
         kept = job.held.keep(job.data.get("step"))
     except (lock.LockError, GitError) as exc:
-        raise Failed(f"#{job.number} のロックを延ばせないので進めない: {exc}") from exc
+        raise Failed(f"{job.name} のロックを延ばせないので進めない: {exc}") from exc
     if not kept:
         job.held, job.lock_lost = None, True
         raise Failed(lost)

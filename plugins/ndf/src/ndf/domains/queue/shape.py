@@ -207,7 +207,7 @@ def new_entry() -> dict[str, Any]:
     `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に書いた（#7175）。
-    `tracker` は Issue の管理先の種類（まだ読めていないか GitHub なら None。#7145）。"""
+    `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。"""
     return {
         "last": None, "queue": [], "running": [], AGAIN: [], "stuck": [], "asks": [], "release": None, RELEASE_ASK: None,
         RELEASE_HELD: None, RELEASE_STOP: None, RELEASE_RUN: None, RELEASE_ANSWER: None, RELEASE_MISMATCH: None, RELEASE_WITHDRAWN: None,

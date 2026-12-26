@@ -3,6 +3,7 @@
     ndf tickets show <番号>                                        # 題・人が書いた本文・NDF のセクション・注記を読む
     ndf tickets search <語>                                        # 開いた・閉じたチケットを検索する
     ndf tickets list [--state open|closed|all] [--parent <番号>]   # このリポジトリの対象のチケットを全件読む
+    ndf tickets scan [--write] [--replace] [--pick <候補の名前>]    # このリポジトリの対象のチケットの抽出条件を、走査して決める
     ndf tickets create (--file <JSON> --key <キー> | --draft <識別子>) [--field k=v…] [--resend]
     ndf tickets note <番号> (--kind retro|origin --key <キー> --file <内容> | --draft <識別子>) [--resend]
     ndf tickets edit <番号> --file <本文> --since <履歴の番号>      # 人が書いた本文だけを置き換える
@@ -28,7 +29,7 @@ from ndf.adapters.redmine import Kind, RedmineError
 from ndf.contracts import result
 from ndf.core import issue_body, places, tracker
 from ndf.core.tracker import ConfigError, CopyUnavailable, Note, RefError, Ticket, WriteError, WriteResult
-from ndf.domains.tickets import TicketsContext, context_of, read, write
+from ndf.domains.tickets import TicketsContext, context_of, read, scan, write
 
 TOOL = cli.tool_of(__name__)
 # `note` が受ける注記の種類。理由の注記の `close` は `status` だけが書く
@@ -256,6 +257,56 @@ def _on_list(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
     return result.result(TOOL, result.OK, f"チケットを {len(rows)} 件読んだ", items=rows, metrics={"tickets": len(rows)})
 
 
+# --- 走査 ---
+
+
+def _candidate_named(found: scan.Found, name: str) -> Optional[scan.Candidate]:
+    """名前 `name` の候補。`今は決めない` なら None。候補に無ければ `InputError`。"""
+    known = {c.label: c for c in (*found.picked.options, found.picked.best) if c is not None}
+    if name == scan.LATER:
+        return None
+    if name not in known:
+        raise InputError(f"候補に無い名前: {name}（候補: {' / '.join(known)}）")
+    return known[name]
+
+
+def _save_scan(ctx: TicketsContext, found: scan.Found, chosen: Optional[scan.Candidate], want: scan.Want) -> tuple[str, bool, scan.Asked]:
+    """求めに応じて条件を書くか質問を出す。`(要約の続き, 書いたか, 質問)`。"""
+    idle = scan.Asked("")
+    if not want.write:
+        return f"設定は変えていない（書くなら {scan.COMMAND} --write）", False, idle
+    if scan.by_hand(ctx) and not want.replace:
+        return "今の条件は人が書いたものなので変えていない（人が求めたときだけ --replace を付ける）", False, idle
+    if chosen is None and want.pick is None:
+        asked = scan.ask_once(ctx, found)
+        if asked.answer is None:
+            return asked.summary, False, asked
+        chosen = _candidate_named(found, asked.answer)
+    if chosen is None:
+        return "決めないと選ばれたので、設定は変えていない", False, idle
+    done = scan.write_filter(ctx, found, chosen)
+    said = f"{chosen.label}で {tracker.FILTER_KEY} に書いた。コミットして共有する" if done else "今の条件と同じなので書いていない"
+    return said, done, idle
+
+
+def _on_scan(ctx: TicketsContext, args: argparse.Namespace) -> Outcome:
+    want = scan.Want(args.write or args.replace, args.replace, args.pick)
+    found = scan.look(ctx)
+    chosen = found.picked.best if want.pick is None else _candidate_named(found, want.pick)
+    then, written, asked = _save_scan(ctx, found, chosen, want)
+    report = {
+        **found.metrics,
+        "chosen": None if chosen is None else scan.candidate_row(found, chosen),
+        "reason": None if chosen is None else scan.choice_reason(found, chosen),
+        "difference": None if chosen is None else scan.difference(found, chosen),
+        "options": [scan.candidate_row(found, c) for c in scan.options_of(found)],
+        "written": written,
+    }
+    head = "候補が割れて決められない" if chosen is None else scan.choice_reason(found, chosen)
+    metrics = {"scan": report, **asked.metrics}
+    return result.result(TOOL, result.OK, f"{head}。{then}", metrics=metrics, warnings=found.warnings, next=asked.next)
+
+
 # --- 書き込み ---
 
 
@@ -391,6 +442,14 @@ def _read_parsers(sub: Any) -> None:
     p.add_argument("--state", default="open", choices=("open", "closed", "all"), help="開閉での絞り込み")
     p.add_argument(f"--{PARENT}", default=None, help="この番号を親に持つチケットだけにする")
     p.set_defaults(handler=_on_list)
+
+    p = sub.add_parser(
+        "scan", help="過去の PR が指すチケットを見本に、このリポジトリの対象のチケットの抽出条件を決める（チケットは読むだけ）"
+    )
+    p.add_argument("--write", action="store_true", help="決めた条件を設定に書く。候補が割れたら質問を 1 回出す。人が書いた条件は変えない")
+    p.add_argument("--replace", action="store_true", help="人が書いた条件も書き換える（人が求めたときだけ。--write を兼ねる）")
+    p.add_argument("--pick", default=None, metavar="NAME", help="候補の名前（質問への回答か、報告の options の name）で選ぶ")
+    p.set_defaults(handler=_on_scan)
 
 
 def _write_parsers(sub: Any) -> None:

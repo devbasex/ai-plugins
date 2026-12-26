@@ -15,11 +15,14 @@ from datetime import date
 from enum import StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
+from ndf.core.canonical_digest import sha256_of
 from ndf.core.tracker import ConfigError
 
 INCLUDE, EXCLUDE = "include", "exclude"
 # 本文に語が無い起票の先頭に、条件に当たる語を書く行の頭
 WORD_MARK = "対象の目印: "
+# 決めた記録の、走査（`ndf tickets scan`。#7179）が書いた条件のハッシュの項目
+SCAN = "scan"
 
 
 class Item(StrEnum):
@@ -170,8 +173,10 @@ def _custom_choices(raw: Any, where: str) -> dict[int, Choice]:
 
 
 def _check_decided(raw: Any, where: str) -> None:
-    """決めた記録（決めた日・理由・そのとき当たった件数）の形を確かめる。判定には使わない。"""
-    row = _checked_table(raw, where, ("on", "reason", "matched"))
+    """決めた記録（決めた日・理由・そのとき当たった件数・走査が書いた条件のハッシュ）の形を確かめる。判定には使わない。"""
+    row = _checked_table(raw, where, ("on", "reason", "matched", SCAN))
+    if SCAN in row:
+        _filled_text(row[SCAN], f"{where}.{SCAN}")
     try:
         date.fromisoformat(row.get("on"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -203,6 +208,19 @@ def read_filter(raw: Any, where: str) -> TicketFilter:
     )
 
 
+# --- 走査が書いた条件か ---
+
+
+def conditions_digest(raw: Mapping[str, Any]) -> str:
+    """決めた記録を除いた条件のハッシュ。"""
+    return sha256_of({k: v for k, v in raw.items() if k != DECIDED})
+
+
+def by_scan(raw: Mapping[str, Any]) -> bool:
+    """形の正しい条件 `raw` が、走査が書いたままのものか。人が書いた条件と、走査の後に人が直した条件は偽。"""
+    return DECIDED in raw and raw[DECIDED].get(SCAN) == conditions_digest(raw)
+
+
 # --- 判定 ---
 
 
@@ -211,7 +229,7 @@ def _has_word(text: str) -> Callable[[str], bool]:
     return lambda word: word.casefold() in lowered
 
 
-def _as_words(value: Any) -> set[str]:
+def as_words(value: Any) -> set[str]:
     """チケットの項目の値（複数の値を持つカスタムフィールドは並び）を、条件の値と比べる文字列の集まりにする。"""
     found = value if isinstance(value, (list, tuple)) else [value]
     return {str(v) for v in found if v is not None}
@@ -222,8 +240,8 @@ def misses(rule: TicketFilter, raw: Mapping[str, Any], text: str) -> list[str]:
 
     プロジェクトは見ない（一覧の条件が絞る）。"""
     custom = raw[CUSTOM]
-    out = [name for name, choice in rule.fields.items() if not choice.passes(_as_words(raw.get(_read_name(FIELDS[name]))).__contains__)]
-    out += [f"{CUSTOM}[{n}]" for n, choice in rule.custom_fields.items() if not choice.passes(_as_words(custom.get(n)).__contains__)]
+    out = [name for name, choice in rule.fields.items() if not choice.passes(as_words(raw.get(_read_name(FIELDS[name]))).__contains__)]
+    out += [f"{CUSTOM}[{n}]" for n, choice in rule.custom_fields.items() if not choice.passes(as_words(custom.get(n)).__contains__)]
     return out if rule.words.passes(_has_word(text)) else [*out, WORDS]
 
 

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
 import pytest
-from ndf.domains.queue import shape, status
+from ndf.contracts import result
+from ndf.domains.queue import shape, start_waits, status
+from ndf.domains.run import human_guide
 
 
 # NOTE: 現状固定（#6707 のリファクタリングの前に、項目に添える値の分岐を固定する）。
@@ -36,7 +39,7 @@ def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナ�
         "queue": [7, 8],
         "locked": [{"issue": 6, "machine": "a", "step": "check", "progressed_at": "t", "extra": 1}],
         shape.FACTS: [{"issue": 1, "title": "一"}, {"issue": 8, "title": "八"}],
-        shape.WAITS: [{"issue": 4}, {"issue": 5}, {"issue": 10}, {"issue": 12}],
+        shape.WAITS: [{"issue": n, "awaiting": []} for n in (4, 5, 10, 12)],
     }
     got = [i for i in status._repo_items("o/x", entry, ["slot"]) if i["kind"] == "issue"]
     extras = [{k: v for k, v in i.items() if k not in ("kind", "repo", "result")} for i in got]
@@ -52,3 +55,39 @@ def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナ�
         {"name": "#10", "reason": "問う", "title": None},
         {"name": "#11", "reason": None, "title": None, "verifies": [1], "environment": "staging"},
     ]
+
+
+NO_GUIDE = dict.fromkeys(human_guide.Guide._fields)
+
+
+def _human_item(wait: dict[str, Any]) -> dict[str, Any]:
+    """条件待ちの行 `wait` を持つ計画の、`--status` の項目。"""
+    (item,) = status._repo_items("o/x", {**shape.new_entry(), shape.WAITS: [wait]}, [])
+    return item
+
+
+def test_人の作業待ちの項目は_済んでいない人の行を_1_件ずつ_文と手順と行える場所と元の_Issue_に分けて持つ() -> None:
+    guide = human_guide.Guide("https://example.com/list", "絞り込みを押す", "件数が減る", "特定の OS の実機", "iOS")
+    guided = human_guide.with_guide("human: 件数を見る", guide)
+    rows = [f"{guided}（#3・PR #5）", guided, "human: 起動を見る（#4・PR #6）", "[x] human: 済んだ作業", "after: #9"]
+    body = "## 着手の条件\n\n" + "\n".join(f"- {r}" for r in rows) + "\n"
+    item = _human_item(start_waits.refreshed_waits([{"number": 50, "updated_at": "t", "body": body}], [])[0])
+    assert item["human_rows"] == [
+        {"text": "件数を見る", **guide._asdict(), "issue": 3},
+        {"text": "件数を見る", **guide._asdict(), "issue": 50},
+        {"text": "起動を見る", **NO_GUIDE, "issue": 4},
+    ]
+    assert item["reason"] == f"{' / '.join(rows[:3])}。{start_waits.HUMAN_DONE}"  # 今の読み手が読む文は変えない
+    # 結果のスキーマに合わなければ、conftest の確かめが落とす
+    result.emit(result.result("supervisor", "ok", "s", [item]), stream=io.StringIO())
+
+
+@pytest.mark.parametrize("text", ["実機で確かめる", "実機で確かめる 【開く所】 一覧の画面"], ids=["手順が無い", "手順が書きかけ"])
+def test_前の形の計画に残った手順の無い人の行は_手順と行える場所を空の値にして出す(text: str) -> None:
+    old = {"issue": 5, "updated_at": "t", "progress": None, "awaiting": [{"kind": "human", "text": text, "checked": False, "met": False}]}
+    assert _human_item(old)["human_rows"] == [{"text": text, **NO_GUIDE, "issue": 5}]
+
+
+def test_人の行が残らない条件待ちの項目は_分けた形を持たない() -> None:
+    body = "## 着手の条件\n\n- after: #9\n"
+    assert "human_rows" not in _human_item(start_waits.refreshed_waits([{"number": 5, "updated_at": "t", "body": body}], [])[0])

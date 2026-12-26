@@ -43,7 +43,7 @@ from ndf import child_command, contracts, identity, process_group
 from ndf.adapters import git, github, github_actions, github_queue
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
@@ -661,6 +661,7 @@ class World(
         `prior` は同じリポジトリの前の判断の会話の記録で、続ける会話ならその会話を続ける（#6565）。
         メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
         MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。
+        管理先が Redmine なら `call_talk` がチケットを `#R番号` と書く決まりを末尾に足すので、その前に `condition` の例外を書く（#7152）。
         A/B テストの群は UTC の日ごとに回し、この周に読んだやめた群（`ab_stops`）なら `fresh` にする（設定 `queue.judge_talk` が `ab` のときだけ使われる。#6567）。"""
 
         def say(line: str) -> None:
@@ -669,6 +670,8 @@ class World(
         policy = skill_files.policy_section(Path(main), say)
         shown = json.dumps(materials, ensure_ascii=False, separators=(",", ":"))  # 字下げの空白も読ませる量になる（#7197）
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
+        if tracker.writing_rule(Path(main)):  # 決めた行は、回答の文と材料の行を比べて選ぶ（`referee._lines_hit`）
+            prompt += "\n\n次の番号の書き方の決まりは `condition` に当てない。`condition` は材料の行の文のまま返す。\n"
         repo = self._git(main).remote_repo()
         arm = ab_decide.judge_arm(datetime.now(timezone.utc).date(), self._ab_stopped[main])
         step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo), "talk_prior": prior, "talk_arm": arm}

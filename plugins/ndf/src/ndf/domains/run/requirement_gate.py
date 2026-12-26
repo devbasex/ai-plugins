@@ -1,0 +1,125 @@
+"""要求の承認（#7075）: `## 着手の条件` の行 `decide: 要求の承認` と、承認の質問に出す材料の章。本文を読んで文を返すだけの純粋な関数。
+
+要求の承認は、Issue の受け入れ条件と「決めること」を対象にした、作り始める前の人の承認である。設計の PR を持たない。
+「変更要求」の回答の後に聞き直すときは、行の文に回を添える（`decide: 要求の承認: 2 回目`）。前の回と同じ文にすると、`ndf supervisor` が
+回答の済んだ質問と読んで、新しい質問を出さないためである。前の回の行は、回答の記録として残す。
+
+材料の章（`HEADING`）には、受け入れ条件を写さない。質問を作るときに、本文の今の受け入れ条件から読む。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any, NamedTuple, Optional
+
+from ndf.core import issue_body
+from ndf.domains.run import criteria_edits, start_conditions
+
+NAME = "要求の承認"
+# 工程が効くかを決めるフィーチャートグル（`features.<名前>`）
+FEATURE = "requirement_approval"
+# 承認の材料を書く章。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
+HEADING = "## ndf run がまとめた要求の承認の材料"
+PURPOSE, KEPT, DECISION, MOCK = "何のために作るか", "変えないこと", "決めること", "画面のモック"
+# 質問に出す受け入れ条件の頭
+CRITERION = "受け入れ条件"
+NO_MATERIAL = "承認の材料がまだ本文に無い。Issue を開いて読む"
+_CONDITION = re.compile(rf"^{start_conditions.DECIDE}:\s*{NAME}(?::\s*\d+ 回目)?(?=$|[\s（(])")
+# チェックが付いていても承認と読まない回答（行の後ろの `（<回答>: <回答者>・<時刻>）`）
+_NOT_APPROVED = tuple(f"（{said}: " for said in (issue_body.CHANGE, issue_body.DROP, issue_body.REFEREE_DECIDED))
+# 画面のモックの字下げ。本文の見出しや囲みと読まれず、桁もそろったまま出る
+_INDENT = " " * 6
+
+
+class Decision(NamedTuple):
+    """人が要求と一緒に決めること 1 件。`pick` は推す案（決めることの文に入っていれば空）。"""
+
+    ask: str
+    pick: str
+    why: str
+
+
+def is_requirement(condition: str) -> bool:
+    """着手の条件の行の文 `condition` が要求の承認か。"""
+    return _CONDITION.match(condition) is not None
+
+
+def _rows(body: Optional[str]) -> list[dict[str, Any]]:
+    return [c for c in start_conditions.read_conditions(body) if is_requirement(c["text"])]
+
+
+def has_condition(body: Optional[str]) -> bool:
+    """本文に要求の承認の行があるか（回答の有無によらない）。"""
+    return bool(_rows(body))
+
+
+def is_approved(body: Optional[str]) -> bool:
+    """最後の要求の承認の行を、人が承認したか。「変更要求」・「作らない」の回答と、レフェリーが決めた記録は承認と読まない。"""
+    rows = _rows(body)
+    return bool(rows) and rows[-1]["checked"] and not any(mark in rows[-1]["text"] for mark in _NOT_APPROVED)
+
+
+def open_condition(body: Optional[str]) -> Optional[str]:
+    """回答を待っている要求の承認の行の文。無ければ None。"""
+    rows = _rows(body)
+    return rows[-1]["text"] if rows and not rows[-1]["checked"] else None
+
+
+def next_condition(body: Optional[str]) -> str:
+    """これから承認を求める行の文。回答を待つ行があればその文、前の回の回答があれば次の回の文。"""
+    count = len(_rows(body)) + 1
+    first = f"{start_conditions.DECIDE}: {NAME}"
+    return open_condition(body) or (first if count == 1 else f"{first}: {count} 回目")
+
+
+def render_material(material: Mapping[str, Any], decisions: Sequence[Decision]) -> str:
+    """承認の材料の章。`material` は AI の回答（`review_criteria.schema.json` の `material`）、`decisions` は決めること。"""
+    line = criteria_edits.one_line
+    mock = "\n".join(f"{_INDENT}{row.rstrip()}" for row in material["mock"].strip("\n").splitlines())
+    rows = [
+        f"- {PURPOSE}: {line(material['purpose'])}",
+        *(f"- {KEPT}: {line(kept)}" for kept in material["kept_as_is"]),
+        *(f"- {DECISION}: {_decision_text(d)}" for d in decisions),
+        f"- {MOCK}:\n\n{mock}",
+    ]
+    return f"{HEADING}\n\n" + "\n".join(rows) + "\n"
+
+
+def _decision_text(decision: Decision) -> str:
+    pick = f" → 推す案: {decision.pick}" if decision.pick else ""
+    return f"{decision.ask}{pick}（理由: {decision.why}）"
+
+
+def material_of(body: Optional[str]) -> Optional[str]:
+    """本文の承認の材料の章の中身。無ければ None。"""
+    return start_conditions.section_text(body, HEADING)
+
+
+def _material_rows(body: Optional[str]) -> list[str]:
+    found = material_of(body)
+    return [] if found is None else found.splitlines()
+
+
+def has_decisions(body: Optional[str]) -> bool:
+    """承認の材料に「決めること」があるか。"""
+    return any(row.startswith(f"- {DECISION}: ") for row in _material_rows(body))
+
+
+def already_decided(body: Optional[str], ask: str) -> bool:
+    """承認の材料の「決めること」に、`ask` がもうあるか（空白と句読点の違いは問わない）。"""
+    head = start_conditions.same_point(f"{DECISION}: {ask}")
+    return any(start_conditions.same_point(row.removeprefix("- ")).startswith(head) for row in _material_rows(body))
+
+
+def question_points(body: Optional[str]) -> list[str]:
+    """承認の質問に出す材料: 何のために作るか・本文の今の受け入れ条件・変えないこと・決めること・画面のモック。"""
+    items: list[str] = []
+    for row in _material_rows(body):
+        if row.startswith("- "):
+            items.append(row.removeprefix("- "))
+        elif items and row.strip():  # 画面のモックの続きの行
+            items[-1] += f"\n{row.removeprefix(_INDENT)}"
+    items = items or [NO_MATERIAL]
+    criteria = criteria_edits.editable_rows("" if body is None else body) or ["本文に無い"]
+    return list(dict.fromkeys([items[0], *(f"{CRITERION}: {text}" for text in criteria), *items[1:]]))

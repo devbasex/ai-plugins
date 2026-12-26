@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.adapters.git import Git
+from ndf.core import tracker
 from ndf.domains.ask import approval_proof, window
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -37,9 +38,11 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     RELEASE_STOP,
     REMADE,
+    TRACKER,
     WAITING,
     drop_row,
     held_here,
+    issue_name,
     release_row,
     release_state,
     replace_row,
@@ -57,8 +60,17 @@ HELD = "held"
 SHORTEST_HEAD = 7
 
 Target = window.Target
-target_name = window.target_name
 how_to_answer = window.supervisor_answer
+
+
+def shown_target(entry: Mapping[str, Any], target: Target) -> str:
+    """回答の対象の、人が読む名前。Issue の番号は計画の項目 `entry` の管理先の書き方にする（`shape.issue_name`）。"""
+    return window.target_name(target) if target == RELEASE else issue_name(entry, int(target))
+
+
+def shown_target_in(main: str, entry: Optional[Mapping[str, Any]], target: Target) -> str:
+    """`shown_target` と同じ名前。リポジトリ `main` が計画に無ければ（`entry` が None）、管理先を設定から読む。"""
+    return shown_target({TRACKER: tracker.kind_of(Path(main))} if entry is None else entry, target)
 
 
 def _unready(world: World, main: str, material: Mapping[str, Any]) -> Optional[str]:
@@ -119,7 +131,7 @@ def _ended_outside(world: World, main: str, entry: Mapping[str, Any], row: Mappi
         if ended is not None:
             return ended
     if any(f["issue"] == row["issue"] and f.get("closed") for f in entry[FACTS]):
-        return on_github.Ended(False, f"Issue #{row['issue']} が閉じた")
+        return on_github.Ended(False, f"Issue {issue_name(entry, row['issue'])} が閉じた")
     return None
 
 
@@ -133,7 +145,7 @@ def drop_ended(world: World, main: str, entry: dict[str, Any], row: Mapping[str,
         resume_waiting(entry, row["issue"])
     else:
         drop_row(entry, APPROVALS, row["issue"])
-    return [f"#{row['issue']} の承認待ちを外した（{ended.said}。人の承認ではない）"]
+    return [f"{issue_name(entry, row['issue'])} の承認待ちを外した（{ended.said}。人の承認ではない）"]
 
 
 def _remake(world: World, main: str, entry: dict[str, Any], row: Mapping[str, Any]) -> None:
@@ -143,7 +155,7 @@ def _remake(world: World, main: str, entry: dict[str, Any], row: Mapping[str, An
     try:
         head = world.moved_head(main, row["approval"])
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、保留のまま次の周で読み直す
-        print(f"#{row['issue']} の PR の先頭を読めない: {exc}", file=sys.stderr, flush=True)
+        print(f"{issue_name(entry, row['issue'])} の PR の先頭を読めない: {exc}", file=sys.stderr, flush=True)
         return
     tried = {"issue": row["issue"], "head": head}
     if head is None or tried in entry[REMADE]:
@@ -175,7 +187,7 @@ def _waiting_row(entry: Mapping[str, Any], target: Target) -> Optional[Mapping[s
 
 def answer_refusal(entry: Mapping[str, Any], target: Target, head: str) -> Optional[str]:
     """回答を受けない理由。受けるなら None。"""
-    row, name = _waiting_row(entry, target), target_name(target)
+    row, name = _waiting_row(entry, target), shown_target(entry, target)
     if row is None:
         return f"{name} は承認を待っていない"
     material = row["approval"]

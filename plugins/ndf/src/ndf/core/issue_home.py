@@ -41,6 +41,6 @@ def kind_of(main: Path) -> Optional[str]:
     return value if isinstance(value, str) and value and value != "unknown" else None
 
 
-def rule_of(main: Path) -> str:
+def ticket_rule_of(main: Path) -> str:
     """メインディレクトリ `main` のリポジトリで書く番号の決まりの 1 文。管理先が Redmine でなければ空。"""
     return TICKET_RULE if kind_of(main) == REDMINE else ""

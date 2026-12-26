@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.domains.ask import files, intake, store, window
 from ndf.domains.queue import events
 from ndf.domains.queue.decisions import issue_evidence
@@ -30,8 +30,8 @@ AFTER = {
     EARLIER: "次の棚卸しが Issue を直近のマイルストーンへ移す",
     LATER: "次の棚卸しが Issue を直近から次のマイルストーンへ移す",
 }
-# 質問の文の先頭の Issue の番号
-_ISSUE = re.compile(r"^#(\d+) ")
+# 質問の文の先頭の Issue の番号（`#番号` か、Redmine のチケットの `#R番号`・`redmine#番号`・`R#番号`）
+_ISSUE = re.compile(rf"^(?:{tracker.TICKET_MARK_FORMS}|#)(\d+) ")
 
 
 def _ask_folder(main: str) -> Path:
@@ -45,16 +45,15 @@ def _stocktake_asked(main: str) -> list[dict[str, Any]]:
     return [q for q in found if q["source"] == SOURCE and q["repo"] == main]
 
 
-def stocktake_question(row: Mapping[str, Any], link: str) -> dict[str, Any]:
-    """人の判断待ち 1 件（Issue・反映の種類・理由）を聞く質問（`ask.schema.json` の `input`）。"""
+def stocktake_question(row: Mapping[str, Any], link: str, name: str) -> dict[str, Any]:
+    """人の判断待ち 1 件（Issue・反映の種類・理由）を聞く質問（`ask.schema.json` の `input`）。`name` は人が読む文に書く Issue の番号（`tracker.shown_ref`）。"""
     what = str(row["action"])
     if what not in AFTER:
         raise ValueError(f"棚卸しの反映の種類「{what}」は、承認した後に何が起きるかが決まらないので人に問わない")
-    number = int(row["issue"])
     return {
         "source": SOURCE,
-        "question": f"#{number} を{what}にするか",
-        "blocked": f"#{number} の{what}は、承認があるまで棚卸しが反映しない",
+        "question": f"{name} を{what}にするか",
+        "blocked": f"{name} の{what}は、承認があるまで棚卸しが反映しない",
         "findings": [f"棚卸し（{row['depth']}）の判断: {row['reason']}"],
         "evidence": [issue_evidence(link, "棚卸しが反映を求めた Issue", str(row["reason"]))],
         "options": [
@@ -67,7 +66,7 @@ def stocktake_question(row: Mapping[str, Any], link: str) -> dict[str, Any]:
 
 def keep_stocktake_question(main: str, row: Mapping[str, Any], link: str) -> bool:
     """質問を状態の保存先に残す。同じ質問がもう回答を待っていれば出さない。出したか。窓口がフロントなら、オーガナイザーの受け付けに置く。"""
-    asked = stocktake_question(row, link)
+    asked = stocktake_question(row, link, tracker.shown_ref(main, int(row["issue"])))
     # 人へ出すとき文は直るので、出したときの文（`question.json`）で比べる（#6518）
     folder = _ask_folder(main)
     waiting = [q for q in _stocktake_asked(main) if q["state"] == files.WAITING]

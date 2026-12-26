@@ -1,0 +1,7 @@
+{
+  "since": "12.15.1",
+  "reason": "作り始める前に要求の承認を人に求めるフィーチャートグル（features.requirement_approval）。既定は Off で、試すときだけ On を書けばよい",
+  "keys": {
+    "features.requirement_approval": "04767f9390e7"
+  }
+}

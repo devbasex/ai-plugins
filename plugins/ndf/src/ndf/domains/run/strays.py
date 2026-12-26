@@ -25,6 +25,7 @@ import psutil
 from ndf import process_group
 from ndf.domains.relay import signals
 from ndf.domains.run import scratch
+from ndf.domains.run.record import shown_number
 
 RECORD = "stopped-processes.jsonl"
 # 終わった工程の一時領域を使うプロセスを見直す回数の上限（子を作り続けるものがあっても、工程の終わりを止めない。残りは supervisor の周で止める）
@@ -105,4 +106,4 @@ def _record_stopped(folder: Path, name: str, count: int) -> None:
         return
     number = int(match[1])
     signals.append_jsonl(folder / RECORD, {"issue": number, "scratch": name, "stopped": count})
-    print(f"#{number} の終わった工程が残したプロセスを {count} 個止めた", file=sys.stderr, flush=True)
+    print(f"{shown_number(folder, number)} の終わった工程が残したプロセスを {count} 個止めた", file=sys.stderr, flush=True)
