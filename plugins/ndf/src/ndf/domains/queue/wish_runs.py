@@ -2,6 +2,7 @@
 
 - 送る前: `owner/repo#番号` はそのリポジトリの計画へ宛て、`#番号` は打った所のリポジトリへ宛てる（`texts_by_repo`。#6715）。計画の側は
   `#番号` だけを自分の Issue と読むので、宛て先ごとに文の番号を書き直す
+- `#番号` のほかに、Redmine のチケットの `#R番号`・`redmine#番号`・`R#番号` も同じ番号と読む（`OWN_MARK`。#7152）
 - 送る前: 流すと頼んだ Issue が計画に無いリポジトリのもの（`unplanned_refusal`）・閉じている・無い番号（`send_refusal`）なら、送らずに理由を返す
 - 判断の後: 流すと頼んだ開いた Issue は、判断の AI がキューへ入れなくてもキューへ足す（人の明示の指示。#6134 の名指しと同じ扱い）
 - 判断の後: 要望ごとに、反映した（`reflected`）か断った（`refused`）かと理由（反映した要望では失敗した操作。#6730）を組む（`outcomes`）。判断の記録と `--wait` の事象に載る。
@@ -22,15 +23,18 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
+from ndf.core import tracker
 from ndf.domains.queue.holds import holding
-from ndf.domains.queue.shape import APPROVALS
+from ndf.domains.queue.shape import APPROVALS, issue_name
 
 # 文が挙げた Issue: リポジトリ（`owner/repo`。付けていなければ None）と番号
 Ref = tuple[Optional[str], int]
 # 要望の文の句の区切り
 _CLAUSE = re.compile(r"[。、,，;；\n]")
-# `#番号` か `owner/repo#番号`。日本語の文に続けて書いた owner を取り違えないよう、ASCII の文字だけを読む
-_ISSUE = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?#(\d+)")
+# リポジトリを付けない番号の前の記号: `#` か、Redmine のチケットの記号。`owner/repo#R番号` と `my-redmine#番号` のように、名前に続く記号は後の形で読まない
+OWN_MARK = rf"(?:(?<![A-Za-z0-9._-]){tracker.TICKET_MARK_FORMS}|#)"
+# `#番号`（`OWN_MARK`）か `owner/repo#番号`。日本語の文に続けて書いた owner を取り違えないよう、ASCII の文字だけを読む
+_ISSUE = re.compile(rf"(?:([A-Za-z0-9-]+/[A-Za-z0-9._-]+)#|{OWN_MARK})(\d+)")
 # 流すと頼む語・流さないと頼む語
 _RUN = re.compile(r"流す|流して|流そう|流したい|流し直")
 _NOT = re.compile(r"流さない|やらない|止め|やめ|後回し")
@@ -111,11 +115,13 @@ def unplanned_refusal(text: str, names: Mapping[str, str]) -> Optional[str]:
 
 
 def _text_for(text: str, home: str, target: str) -> str:
-    """`home` で書いた要望の文を `target` から見た書き方にする: `target` の Issue は `#番号`、ほかは `owner/repo#番号`。"""
+    """`home` で書いた要望の文を `target` から見た書き方にする: `target` の Issue は `#番号`（`home` で付けた記号は残す）、ほかは `owner/repo#番号`。"""
 
     def rewrite(found: re.Match[str]) -> str:
         repo = found[1] or home
-        return f"#{found[2]}" if repo.lower() == target.lower() else f"{repo}#{found[2]}"
+        if repo.lower() != target.lower():
+            return f"{repo}#{found[2]}"
+        return found[0] if found[1] is None else f"#{found[2]}"
 
     return _ISSUE.sub(rewrite, text)
 
@@ -137,11 +143,13 @@ def run_requested(wishes: Sequence[Mapping[str, Any]]) -> list[int]:
     return list(dict.fromkeys(n for w in wishes for n in run_numbers(str(w["text"]))))
 
 
-def send_refusal(repo: str, numbers: Sequence[int], facts: Sequence[Mapping[str, Any]]) -> Optional[str]:
-    """流すと頼んだ Issue `numbers` のうち、閉じている・無いものがあれば断る理由。`facts` は `repo` の管理先から読んだ Issue（`issue`・`closed`）。"""
+def send_refusal(repo: str, numbers: Sequence[int], facts: Sequence[Mapping[str, Any]], kind: Optional[str]) -> Optional[str]:
+    """流すと頼んだ Issue `numbers` のうち、閉じている・無いものがあれば断る理由。`facts` は `repo` の管理先から読んだ Issue（`issue`・`closed`）、
+    `kind` は管理先の種類（`tracker.kind_of`）。"""
     known = {int(f["issue"]): bool(f["closed"]) for f in facts}
-    closed = [f"#{n}" for n in numbers if known.get(n)]
-    missing = [f"#{n}" for n in numbers if n not in known]
+    mark = tracker.mark_of(kind)
+    closed = [f"{mark}{n}" for n in numbers if known.get(n)]
+    missing = [f"{mark}{n}" for n in numbers if n not in known]
     parts = [f"{' '.join(closed)} は閉じている"] if closed else []
     parts += [f"{' '.join(missing)} は Issue に無い番号"] if missing else []
     if not parts:
@@ -155,9 +163,9 @@ def with_requested(answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]
     return {**answer, "queue": [*missed, *answer["queue"]]}
 
 
-def removed_note(number: int, why: str) -> str:
-    """計画の `unblock` から外した Issue の番号と理由の 1 文。判断の記録の `errors` に残す。"""
-    return f"#{number} {_REMOVED}（{why}）"
+def removed_note(name: str, why: str) -> str:
+    """計画の `unblock` から外した Issue の番号（`shape.issue_name` の形）と理由の 1 文。判断の記録の `errors` に残す。"""
+    return f"{name} {_REMOVED}（{why}）"
 
 
 def merge_first(answer: Mapping[str, Any]) -> list[int]:
@@ -165,9 +173,9 @@ def merge_first(answer: Mapping[str, Any]) -> list[int]:
     return list(dict.fromkeys(answer["merge_first"])) if "merge_first" in answer else []  # 前のバージョンの判断の回答は持たない
 
 
-def unmoved(number: int) -> str:
-    """マージの列の先頭へ移せなかった Issue の番号の文。理由を添えて判断の記録の `errors` に残す。"""
-    return f"#{number} {_UNMOVED}"
+def unmoved(name: str) -> str:
+    """マージの列の先頭へ移せなかった Issue の番号（`shape.issue_name` の形）の文。理由を添えて判断の記録の `errors` に残す。"""
+    return f"{name} {_UNMOVED}"
 
 
 def withdrawn_answer(versions: Sequence[str], released: str) -> str:
@@ -195,8 +203,8 @@ def _order_reasons(text: str, moves: Sequence[int], errors: Sequence[str]) -> li
 
 
 def _reasons_for(number: int, errors: Sequence[str]) -> list[str]:
-    """判断の実行の失敗の理由のうち、Issue `number` を挙げたもの。"""
-    mark = re.compile(rf"#{number}(?!\d)")
+    """判断の実行の失敗の理由のうち、Issue `number` を `#番号` か `#R番号` で挙げたもの。"""
+    mark = re.compile(rf"#R?{number}(?!\d)")
     return [e for e in errors if mark.search(e)]
 
 
@@ -204,15 +212,15 @@ def _run_reasons(entry: Mapping[str, Any], number: int, errors: Sequence[str]) -
     """流すと頼んだ Issue がキューにも流している中にも、人の要望で待たせている中にも無ければ、その理由。あれば空。"""
     if number in {*entry["queue"], *entry["running"], *holding(entry)}:
         return []
-    found = _reasons_for(number, errors)
+    found, name = _reasons_for(number, errors), issue_name(entry, number)
     if found:
         return found
     if number in entry["blocked"]:
-        return [f"#{number} は開いた blocked by が残るので、閉じるまでキューに入れない"]
+        return [f"{name} は開いた blocked by が残るので、閉じるまでキューに入れない"]
     asked = next((a["question"] for a in entry[APPROVALS] if a["issue"] == number), None)
     if asked is not None:
-        return [f"#{number} は本番へのマージの承認を待っているので、キューに入れない（{asked}）"]
-    return [f"#{number} はキューに入らなかった（判断が問うか閉じると回答したか、流せない状態にある）"]
+        return [f"{name} は本番へのマージの承認を待っているので、キューに入れない（{asked}）"]
+    return [f"{name} はキューに入らなかった（判断が問うか閉じると回答したか、流せない状態にある）"]
 
 
 def outcomes(

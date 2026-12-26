@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
-from ndf.core import durable, durable_calls, settings
+from ndf.core import durable, durable_calls, settings, tracker
 from ndf.domains.queue import (
     account_usage,
     answers,
@@ -106,6 +106,7 @@ from ndf.domains.queue.shape import (
     STOCKTAKE_AT,
     STOCKTAKE_RUN,
     TALK_CALLS,
+    TRACKER,
     UNBLOCK,
     UNJUDGED,
     VERIFYING,
@@ -262,9 +263,14 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
             _absorb_decided(state["repos"][main], message)
         return
     if message["kind"] == answers.ANSWER:
-        why = "計画に無い" if main not in state["repos"] else answers.record_answer(state["repos"][main], message)
+        entry = state["repos"].get(main)
+        why = "計画に無い" if entry is None else answers.record_answer(entry, message)
         if why is not None:  # 送る前にコマンドが確かめているので、送った後に待ちが変わったときだけ
-            print(f"{main} の {answers.target_name(message['target'])} への承認の回答を記録しない: {why}", file=sys.stderr, flush=True)
+            print(
+                f"{main} の {answers.shown_target_in(main, entry, message['target'])} への承認の回答を記録しない: {why}",
+                file=sys.stderr,
+                flush=True,
+            )
         return
     if message["kind"] == LEAVE:
         if main in state["repos"]:
@@ -406,6 +412,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state[operations.HAND_LIMIT] = operation.hand_limit(os.environ)
     for main, entry in state["repos"].items():
         world.sync_main(main)  # マージの後の設定を読む（#6619）
+        entry[TRACKER] = tracker.kind_of(Path(main))
         entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))
         if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
