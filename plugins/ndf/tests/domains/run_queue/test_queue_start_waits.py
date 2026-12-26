@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from ndf.domains.queue import decisions, events, notices, observe, plan, shape, start_waits, status, wait
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.run import leftover, record
+from ndf.domains.run import leftover, record, release_checks
 
 from .test_queue_plan import MAIN, Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
 from .test_queue_verifications import Issues
@@ -126,6 +126,34 @@ def test_人の作業は本文の進行を書いても済む() -> None:
     assert (entry[shape.WAITS], entry["queue"]) == ([], [5])
     # 始める直前に本文だけを読んでも済んだと分かるよう、ラベルを外す前にチェックを付ける（#7093）
     assert world.calls == [("tick_human", 5, ("human: macOS の実機で手順を行う",)), ("unlabel", 5)]
+
+
+def test_人の行が_2_つ以上ある_Issue_は_進行に_1_つ書いても済まず_行ごとのチェックで済む() -> None:
+    rows = "## 着手の条件\n\n- [{}] human: 画面を見る\n- [{}] human: 起動を見る\n"
+    noted = f"{rows}\n## 進行\n\n画面を見た\n"
+    world = Fake([])
+    world.waiting[5] = {"updated_at": "t1", "body": rows.format(" ", " ")}
+    entry = _waiting(world)
+
+    def left(at: str, body: str) -> list[str]:
+        world.waiting[5] = {"updated_at": at, "body": body}
+        observe.read_waits(world, MAIN, entry)  # type: ignore[arg-type]
+        return [c["text"] for w in entry[shape.WAITS] for c in start_waits.human_work_of(w)]
+
+    assert left("t2", noted.format(" ", " ")) == ["human: 画面を見る", "human: 起動を見る"]
+    assert "## 進行" not in start_waits.human_work_text(entry[shape.WAITS][0])  # 効かない書き方を案内しない
+    assert left("t3", noted.format("x", " ")) == ["human: 起動を見る"]  # 進行の結果は、チェックの付いた行のものかもしれない
+    assert left("t4", noted.format("x", "x")) == [] and entry["queue"] == [5]
+
+
+def test_すべての行が済んだ確認の_Issue_は_ほかの確認の_Issue_を待たずに閉じる() -> None:
+    body = f"{release_checks.MARK}\n## 着手の条件\n\n- count: `is:closed` >= 2\n- [{{}}] human: 画面を見る（#3・PR #5）\n"
+    world = Fake([])
+    world.counts["is:closed"] = 2
+    world.waiting = {5: {"updated_at": "t1", "body": body.format("x")}, 6: {"updated_at": "t1", "body": body.format(" ")}}
+    entry = _waiting(world)
+    assert [w["issue"] for w in entry[shape.WAITS]] == [6] and entry["queue"] == []
+    assert [c[1] for c in world.calls if c[0] == "close"] == [5]
 
 
 def _status(folder: Path, monkeypatch: pytest.MonkeyPatch, entry: dict[str, Any]) -> list[dict[str, Any]]:

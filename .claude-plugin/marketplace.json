@@ -9,7 +9,7 @@
     {
       "name": "ndf",
       "source": "./plugins/ndf",
-      "description": "Claude Code plugin (v12.15.0): 8 specialized agents and 44 focused NDF skills for PR/review workflows, cross-review, Docker container access, statusline, external AI delegation (Codex/agy), and optional Slack notifications.",
+      "description": "Claude Code plugin (v12.16.0): 8 specialized agents and 44 focused NDF skills for PR/review workflows, cross-review, Docker container access, statusline, external AI delegation (Codex/agy), and optional Slack notifications.",
       "policy": {
         "installation": "AVAILABLE",
         "authentication": "ON_INSTALL"

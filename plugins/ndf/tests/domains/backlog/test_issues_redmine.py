@@ -389,3 +389,43 @@ def test_rank_reads_versions_as_milestones_and_says_the_table_is_not_written(red
     assert [t["title"] for t in got["items"]] == ["01 直近", "02 次"]
     assert any(ir.UNSUPPORTED["rank_table"] == w for w in got["warnings"])
     assert fake.count("GET", r"/projects/[\w-]+/versions\.json") == 0 and _puts(redmine_world) == []
+
+
+def test_棚卸しの断りと誤りの文は_チケットを_R_番号で書き_name_は番号のまま返す(redmine_world: World, redmine_cli, tmp_path) -> None:
+    import json
+
+    from backlog_estimates import estimate_row
+
+    from ndf.domains.backlog import model
+
+    fake = redmine_world.fake
+    fake.add(1, fixed_version=1, fixed_version_name="01 直近")
+    fake.add(3, assigned_to_id=77, assigned_to_name="alice")
+    redmine_cli("candidates")
+
+    def said(plan: dict) -> str:
+        return redmine_cli("apply", "--plan", _plan(tmp_path, plan))["cause"]["detail"]
+
+    assert said({"actions": [_act(redmine_world, 3, "ルートコーズ", {"body": "文"})]}).endswith(": #R3")
+    assert "#R1 の verdict は" in said({"actions": [_act(redmine_world, 1, "知らない判定")]})
+    digest = model.snapshot_digest(ir.issue(redmine_world.ctx, 1))
+    scores = tmp_path / "scores.json"
+    row = estimate_row(1, digest=digest)
+    scores.write_text(json.dumps({"issues": [{**row, "tc": {"step": 999, "why": "根拠"}}]}))
+    (gap,) = redmine_cli("rank", "--scores", str(scores), "--capacity", "2")["gaps"]
+    assert gap["name"] == "#1" and gap["reason"].startswith("#R1 の ")
+
+
+def test_順位の誤りの文は_渡した書き方で番号を書く() -> None:
+    from ndf.core.tracker import ticket_ref
+    from ndf.domains.backlog import plan_decide, rank_decide
+
+    metrics = {"forward": [{"number": 23, "group": [21], "to": "次", "decision": "自動"}]}
+    plan = {
+        "rejected": [{"number": 21, "direction": "前倒し"}, {"number": "x", "direction": "前倒し"}],
+        "reschedule": [{"number": 23, "direction": "前倒し", "milestone": "次"}],
+    }
+    errors = plan_decide.check(plan, metrics, ticket_ref).errors
+    assert errors[0].startswith("#R21 は #R23 の依存先") and errors[1].startswith("#x の") and "依存先 #R21 も" in errors[2]
+    assert rank_decide.CycleError([1, 2]).text(ticket_ref).endswith("#R1 → #R2")
+    assert str(rank_decide.CycleError([1, 2])).endswith("#1 → #2")

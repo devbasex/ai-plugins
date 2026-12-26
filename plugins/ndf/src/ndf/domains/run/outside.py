@@ -26,6 +26,7 @@ from ndf.domains.run import (
     assignees as assignees_mod,
     check_waits,
     children,
+    design_move,
     issues,
     leftover,
     on_github,
@@ -312,6 +313,14 @@ class Outside:
         """受け入れ条件の直し `edits` を本文へ書いて直した所を残し、人へ問う `questions` を着手の条件に足して条件待ちにする（#7034）。
         `material` は要求の承認の材料の章（#7075）。"""
         self.tracker().revise_criteria(number, edits, questions, material)
+
+    def replace_design(self, number: int, unmet: Sequence[str]) -> bool:
+        """決まっていない設計の承認を、要求の承認に置き換える（`design_move`。#7077）。`unmet` はマージ済みの PR の残り。"""
+        return design_move.replace_design(self.tracker(), number, unmet)
+
+    def design_text(self, design: str) -> Optional[str]:
+        """設計の PR `design` の題・本文・文書の差分。PR が無ければ None（#7077）。"""
+        return design_move.design_text(self.repo, design)
 
     def append_to_issue(self, number: int, section: str) -> None:
         """Issue の本文の末尾にセクションを足す。"""

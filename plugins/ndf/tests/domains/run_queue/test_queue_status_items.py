@@ -77,7 +77,7 @@ def test_人の作業待ちの項目は_済んでいない人の行を_1_件ず�
         {"text": "件数を見る", **guide._asdict(), "issue": 50},
         {"text": "起動を見る", **NO_GUIDE, "issue": 4},
     ]
-    assert item["reason"] == f"{' / '.join(rows[:3])}。{start_waits.HUMAN_DONE}"  # 今の読み手が読む文は変えない
+    assert item["reason"] == f"{' / '.join(rows[:3])}。{start_waits.HUMAN_DONE_EACH}"
     # 結果のスキーマに合わなければ、conftest の確かめが落とす
     result.emit(result.result("supervisor", "ok", "s", [item]), stream=io.StringIO())
 

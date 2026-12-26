@@ -148,8 +148,7 @@ def collect(issues: list[dict[str, Any]], cwd: Path, ask: Ask, stored: Mapping[s
     found = Found(i["number"] for i in issues)
     missing = sorted(set(ask.manual) - found.open)
     if missing:
-        shown = tracker.issue_ref if tracker.redmine_main(cwd) is None else tracker.ticket_ref
-        found.notes.append("--add のうち open でないか、見る範囲の外の Issue は外した: " + " ".join(map(shown, missing)))
+        found.notes.append("--add のうち open でないか、見る範囲の外の Issue は外した: " + " ".join(map(tracker.ref_in(cwd), missing)))
     found.add(ask.manual, sel.MANUAL)
     found.add(ask.carried, sel.CARRIED)
     found.add((i["number"] for i in issues if i["milestone"] is None), sel.NO_MILESTONE)

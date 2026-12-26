@@ -35,6 +35,7 @@ from ndf.domains.queue.shape import (
     RUNNING,
     STOCKTAKE_RUN,
     discovering,
+    issue_name,
     last_result,
     retry_text,
     tried,
@@ -125,7 +126,9 @@ def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict
         kept = entry[DISCOVER_RANKS] if DISCOVER_RANKS in entry else []  # 前の形の計画には項目が無い
         entry[DISCOVER_RANKS] = sorted({*kept, *filed})
         if filed:
-            happened.append(f"課題発見が {'・'.join(f'#{n}' for n in filed)} を起票した（ほかの Issue と同じく、待機へ入れるかを決める）")
+            happened.append(
+                f"課題発見が {'・'.join(issue_name(entry, n) for n in filed)} を起票した（ほかの Issue と同じく、待機へ入れるかを決める）"
+            )
     _settle_by_hand(world, main, entry)
     _rank_filed(world, main, entry)
     return happened
@@ -176,7 +179,7 @@ def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
     except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で待たせ直す
         print(f"{main} の課題発見の後の棚卸しの起点を測れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return
-    shown = "・".join(f"#{n}" for n in entry[DISCOVER_RANKS])
+    shown = "・".join(issue_name(entry, n) for n in entry[DISCOVER_RANKS])
     entry[STOCKTAKE_RUN] = stocktake.due_row(head, f"計画が起票した {shown} に順位を付ける")
 
 

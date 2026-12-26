@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 from ndf.core import issue_body
 from ndf.core.issue_sections import HEADING
-from ndf.domains.run import design_gate, start_conditions
+from ndf.domains.run import criteria_edits, design_gate, requirement_gate, start_conditions
 
 # 受け入れ条件の章の、チェックの付いていない行（字下げなし）
 _OPEN = re.compile(r"^- \[ \](?=\s)\s*(\S.*?)\s*$")
@@ -48,6 +48,8 @@ _DECIDE = f"{start_conditions.DECIDE}:"
 _ANSWERED = re.compile(rf"^[-*]\s+{APPROVE}:\s*(?P<judgement>{_DECIDE}.*?)（[^（）・]+・\d{{4}}-\d{{2}}-\d{{2}}[^（）]*）(?:\s.*)?$")
 # 「変更要求」の回答でチェックの付いた行に、回答者と時刻の前に付く文（`queue.decisions.apply_answer` が書く。#7192）
 _CHANGED = f"（{issue_body.CHANGE}: "
+# 1 つの Issue に 1 つの判断として照らし、「変更要求」の後にもう一度問う承認
+_GATES = (design_gate.NAME, requirement_gate.NAME)
 # `## 着手の条件`・`## 受け入れ条件` のチェックの付いた行
 _TICKED = re.compile(r"^\s*[-*]\s+\[[xX]\]\s")
 _LINK = re.compile(r"^<?https?://\S+/(?:issues|pull)/\d+\S*?>?$")
@@ -138,11 +140,13 @@ def grounds(body: str, done: Mapping[str, str], pull: str) -> str:
 
 
 def _judgement(text: str) -> Optional[str]:
-    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認は書き方によらず 1 つ。当たらなければ None（#6524）。
+    """`decide:` で始まる文 `text` が指す判断の照らす形。設計の承認と要求の承認は書き方によらず 1 つずつ。当たらなければ None（#6524）。
     設計の承認かは、承認の質問を作る側と同じ `design_gate.asks` で見分ける（#6670）。"""
     text = _BOX.sub("", text.strip())
     if not text.startswith(_DECIDE):
         return None
+    if requirement_gate.is_requirement(text):
+        return requirement_gate.NAME
     rest = text[len(_DECIDE) :].strip()
     return design_gate.NAME if design_gate.asks(start_conditions.DECIDE, rest) else _comparable(rest)
 
@@ -152,7 +156,7 @@ def _same_judgement(want: str, text: str) -> bool:
     got = _judgement(text)
     if got is None or not want:
         return False
-    return got == want if want == design_gate.NAME else got.startswith(want)
+    return got == want if want in _GATES else got.startswith(want)
 
 
 def decided_body(body: str, condition: str, note: str) -> Optional[str]:
@@ -186,9 +190,14 @@ def _decision_records(lines: Sequence[str], headings: Sequence[str]) -> list[tup
 
 def _decided(want: str, lines: Sequence[str], headings: Sequence[str]) -> Optional[str]:
     """判断の照らす形 `want` の決まった記録の行（`_decision_records`）。記録と決められなければ None（承認されていない側へ倒す）。
-    設計の承認への「変更要求」は、直した設計の承認をもう一度問うので記録に数えない（#7192）。"""
+    設計と要求の承認への「変更要求」は、直した後にもう一度問うので記録に数えない（#7192）。"""
     records = [record for text, record in _decision_records(lines, headings) if _same_judgement(want, text)]
-    return next((r for r in records if want != design_gate.NAME or _CHANGED not in r), None)
+    return next((r for r in records if want not in _GATES or not asks_change(r)), None)
+
+
+def asks_change(line: str) -> bool:
+    """チェックの付いた行 `line` の回答が「変更要求」か。"""
+    return _CHANGED in line
 
 
 def redesign_of(body: Optional[str]) -> Optional[str]:
@@ -202,7 +211,7 @@ def redesign_of(body: Optional[str]) -> Optional[str]:
     if not designs:
         return None
     last, line = designs[-1]
-    return str(last["design"]) if last["checked"] and _CHANGED in line else None
+    return str(last["design"]) if last["checked"] and asks_change(line) else None
 
 
 def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
@@ -221,6 +230,8 @@ def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
 def design_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -> bool:
     """設計の承認が決まっていないか（#6551）。本文の受け入れ条件のチェックの無い行か、残り `unmet` に設計の承認があり、
     同じ判断の決まった記録（`approved_decisions` と同じ `_decision_records`。「変更要求」を除く。受け入れ条件は #6554）が無ければ真（#6597）。"""
+    if has_requirement(body):  # 設計の承認は、要求の承認に置き換わった（#7077）
+        return False
     lines = body.split("\n")
     asked = [*(text for _, text in _open_rows(lines)), *unmet]
     if not any(_judgement(text) == design_gate.NAME for text in asked):
@@ -234,6 +245,48 @@ def decision_pending(body: str, unmet: Sequence[str], headings: Sequence[str]) -
     lines = body.split("\n")
     asked = [*(text for _, text in _open_rows(lines)), *unmet]
     return any((want := _judgement(text)) is not None and _decided(want, lines, headings) is None for text in asked)
+
+
+def _requirement_criteria(body: str) -> list[str]:
+    """本文の受け入れ条件の、要求の承認の行（チェックの有無によらない）。"""
+    lines = body.split("\n")
+    return [text for row in (_OPEN, _CHECKED) for _, text in _open_rows(lines, row) if _judgement(text) == requirement_gate.NAME]
+
+
+def has_requirement(body: str) -> bool:
+    """本文の受け入れ条件か `## 着手の条件` に、要求の承認の行があるか（チェックの有無によらない。#7077）。"""
+    return requirement_gate.has_condition(body) or bool(_requirement_criteria(body))
+
+
+def requirement_pending(body: str) -> bool:
+    """本文に要求の承認の行があり、まだ承認されていないか（#7077）。`## 着手の条件` の行が無ければ、受け入れ条件の行のチェックで決める
+    （マージの後に、残りの条件で着手の条件が書き直されるため）。"""
+    if requirement_gate.has_condition(body):
+        return not requirement_gate.is_approved(body)
+    return any(_judgement(text) == requirement_gate.NAME for _, text in _open_rows(body.split("\n")))
+
+
+def builds_next(body: str) -> bool:
+    """要求の承認を待っているか、承認の後にまだ作っていないか（#7077）。着手の条件の要求の承認の行は、作った後の残りで書き直される。"""
+    return requirement_gate.has_condition(body) or requirement_pending(body)
+
+
+def requirement_design(body: str) -> Optional[str]:
+    """受け入れ条件の要求の承認の行が持つ、材料の設計の PR。無ければ None（#7077）。"""
+    return next((pr for text in _requirement_criteria(body) if (pr := design_gate.pr_in(text)) is not None), None)
+
+
+def with_requirement(body: str, criterion: str) -> str:
+    """本文の受け入れ条件の、チェックの無い設計の承認の行を、要求の承認の行 `criterion` 1 つに置き換えた本文（#7077）。
+    設計の承認の行が無ければ足す。要求の承認の行がもうあれば、設計の承認の行を消すだけにする。"""
+    lines = body.split("\n")
+    designs = [i for i, text in _open_rows(lines) if _judgement(text) == design_gate.NAME]
+    row = f"- [ ] {criterion}"
+    if not _requirement_criteria(body):
+        if not designs:
+            return criteria_edits.with_lines(body, HEADING, [row])
+        lines[designs.pop(0)] = row
+    return "\n".join(line for i, line in enumerate(lines) if i not in designs)
 
 
 def has_design(body: str) -> bool:

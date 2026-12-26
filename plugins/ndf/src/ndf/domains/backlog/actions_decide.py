@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from ndf.core import issue_body
+from ndf.core import issue_body, tracker
 from ndf.domains.backlog import model
 
 VERDICTS = ("そのまま", "追記が要る", "書き直しが要る", "閉じてよい", "やらない", "重複", "ルートコーズ", "要判断")
@@ -84,25 +84,25 @@ def _shape_errors(prefix: str, obj: dict[str, Any], shapes: dict[str, Any]) -> l
     return errs
 
 
-def _change_errors(n: int, ch: Any) -> list[str]:
+def _change_errors(name: str, ch: Any) -> list[str]:
     if not isinstance(ch, dict):
-        return [f"#{n} の changes はオブジェクトで書く"]
-    errs = [f"#{n} の changes の知らないキー: {k}" for k in sorted(set(ch) - set(CHANGE_KEYS))]
-    return errs + _shape_errors(f"#{n} の changes.", ch, CHANGE_SHAPES)
+        return [f"{name} の changes はオブジェクトで書く"]
+    errs = [f"{name} の changes の知らないキー: {k}" for k in sorted(set(ch) - set(CHANGE_KEYS))]
+    return errs + _shape_errors(f"{name} の changes.", ch, CHANGE_SHAPES)
 
 
-def _action_errors(k: int, act: Any) -> list[str]:
+def _action_errors(k: int, act: Any, shown: Callable[[int], str]) -> list[str]:
     if not isinstance(act, dict) or not isinstance(act.get("number"), int):
         return [f"actions[{k}] に number（整数）が無い"]
-    n = act["number"]
+    name = shown(act["number"])
     errs = []
     if act.get("verdict") not in VERDICTS:
-        errs.append(f"#{n} の verdict は {' / '.join(VERDICTS)} のどれか")
+        errs.append(f"{name} の verdict は {' / '.join(VERDICTS)} のどれか")
     if not isinstance(act.get("updated_at"), str) or not isinstance(act.get("digest"), str):
-        errs.append(f"#{n} に updated_at と digest が無い（検証できない）")
+        errs.append(f"{name} に updated_at と digest が無い（検証できない）")
     if "approved" in act and not isinstance(act["approved"], bool):
-        errs.append(f"#{n} の approved は true / false で書く")
-    return errs + (_change_errors(n, act["changes"]) if "changes" in act else [])
+        errs.append(f"{name} の approved は true / false で書く")
+    return errs + (_change_errors(name, act["changes"]) if "changes" in act else [])
 
 
 def _create_errors(k: int, c: Any) -> list[str]:
@@ -111,14 +111,14 @@ def _create_errors(k: int, c: Any) -> list[str]:
     return _shape_errors(f"create[{k}].", c, CREATE_SHAPES)
 
 
-def _duplicate_errors(acts: list[Any]) -> list[str]:
+def _duplicate_errors(acts: list[Any], shown: Callable[[int], str]) -> list[str]:
     """同じ番号の action が 2 つ以上ある誤り。"""
     seen = [act["number"] for act in acts if isinstance(act, dict) and isinstance(act.get("number"), int)]
-    return [f"#{n} の action が 2 つある" for n in sorted({n for n in seen if seen.count(n) > 1})]
+    return [f"{shown(n)} の action が 2 つある" for n in sorted({n for n in seen if seen.count(n) > 1})]
 
 
-def plan_errors(plan: dict[str, Any]) -> list[str]:
-    """`actions` と `create` の形の誤り。1 つでもあれば 1 件も書かない。"""
+def plan_errors(plan: dict[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> list[str]:
+    """`actions` と `create` の形の誤り。1 つでもあれば 1 件も書かない。`shown` は Issue の番号の書き方。"""
     errs = []
     for key in ("actions", "create"):
         if key in plan and not isinstance(plan[key], list):
@@ -127,9 +127,9 @@ def plan_errors(plan: dict[str, Any]) -> list[str]:
         return errs
     acts = plan["actions"] if "actions" in plan else []
     creates = plan["create"] if "create" in plan else []
-    errs += [e for k, act in enumerate(acts) for e in _action_errors(k, act)]
+    errs += [e for k, act in enumerate(acts) for e in _action_errors(k, act, shown)]
     errs += [e for k, c in enumerate(creates) for e in _create_errors(k, c)]
-    return errs + _duplicate_errors(acts)
+    return errs + _duplicate_errors(acts, shown)
 
 
 def changes_of(act: dict[str, Any]) -> dict[str, Any]:

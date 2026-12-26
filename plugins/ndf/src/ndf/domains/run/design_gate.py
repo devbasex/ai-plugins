@@ -32,10 +32,11 @@ def condition(pr: str) -> str:
     return f"decide: {NAME}: {pr}"
 
 
+# PR の URL（リポジトリと番号）
+_PULL = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)")
+
 # これから出す PR を指す、設計の承認の行の文。PR の URL は、PR のマージの後に `ndf run` が埋める（`start_conditions.with_design_pr`）
 THIS_PR = condition("<この設計の PR の URL>")
-# 作る前の承認の要望を受けて受け入れ条件に足す行の文（#6587）
-CRITERION = f"{THIS_PR}（最初の PR は設計の文書だけにし、作りはこの承認の後に別の PR で入れる）"
 
 
 def pr_of(kind: Optional[str], rest: str) -> Optional[str]:
@@ -59,6 +60,12 @@ def asks(kind: Optional[str], rest: str) -> bool:
     if kind not in ("decide", "human", None):
         return False
     return (kind == "decide" and _HEAD.match(rest) is not None) or _OLD.search(rest) is not None
+
+
+def pull_of(url: str) -> Optional[tuple[str, int]]:
+    """PR の URL のリポジトリ（owner/repo）と番号。PR の URL でなければ None。"""
+    found = _PULL.match(url)
+    return None if found is None else (found["repo"], int(found["number"]))
 
 
 def link_of(pr: str, issue_link: str) -> str:

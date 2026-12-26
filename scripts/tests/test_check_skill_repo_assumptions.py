@@ -803,11 +803,11 @@ def test_broken_skills_json_and_missing_src_fail(tmp_path: Path) -> None:
 
 
 def test_ndf_next_skill_docs_get_the_name_words(tmp_path: Path) -> None:
-    """NDF の Skill の本文には名前の語と機能の対応表の語を掛ける（受け入れ条件 16〜18）。"""
+    """NDF の Skill の本文には名前の語（リポジトリ名・組織名）を掛ける（受け入れ条件 16〜18）。"""
     skills = build_next_tree(tmp_path)
-    (skills / LISTED_SKILL / "SKILL.md").write_text(CLEAN_BODY + "\n（ai-plugins）と[機能の対応表](x)\n", encoding="utf-8")
+    (skills / LISTED_SKILL / "SKILL.md").write_text(CLEAN_BODY + "\n（ai-plugins）と devbasex\n", encoding="utf-8")
     out = output_of(run_check(skills, [], tmp_path))
-    assert "'ai-plugins'" in out and "'機能の対応表'" in out
+    assert "'ai-plugins'" in out and "'devbasex'" in out
 
 
 # --- 現状固定テスト（I-020: _split_defaults。scan_contracts と remote_defaults から通す） --------------------------

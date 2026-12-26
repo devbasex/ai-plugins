@@ -78,7 +78,7 @@
           "required": ["session", "watched"],
           "properties": {"session": {"type": "string"}, "watched": {"type": ["boolean", "null"]}}
         },
-        "stocktake": {"type": "object", "description": "--stocktake（計画が子プロセスで起動する棚卸し）: 差分の起点 since・流した深さごとの行 depths（depth・fixed・closed・pending・summary・error）・直した件数 fixed・閉じた件数 closed・人の判断待ち pending・本人に付けた Issue の番号 assigned・付けられなかった理由 assign_note・AI の使用量 usd・usd_metered・tokens"}
+        "stocktake": {"type": "object", "description": "--stocktake（計画が子プロセスで起動する棚卸し）: 差分の起点 since・流した深さごとの行 depths（depth・fixed・closed・pending・summary・error）・直した件数 fixed・閉じた件数 closed・人の判断待ち pending・本人に付けた Issue の番号 assigned・付けられなかった理由 assign_note・人の行に不要のマーカーを付けた Issue の番号 marked・付けなかった理由 mark_note・AI の使用量 usd・usd_metered・tokens"}
       }
     },
     "items": {

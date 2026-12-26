@@ -44,7 +44,7 @@ from ndf.adapters import github, github_actions, run_log
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
-from ndf.core import issue_sections, places, settings
+from ndf.core import issue_sections, places, settings, tracker
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import ci_jobs, judge_materials, release_run
@@ -117,6 +117,8 @@ _FILE_LINE = re.compile(r"^(?P<path>[^:\s]+):(?P<line>\d+)")
 
 class Outside(Protocol):
     """`ndf discover` の外の口。テストは差し替える。"""
+
+    def ref(self, number: int) -> str: ...
 
     def places(self) -> list[str]: ...
 
@@ -476,13 +478,13 @@ def _with_remeasure(candidate: Mapping[str, Any]) -> str:
     ).strip()
 
 
-def discovered_text(candidate: Mapping[str, Any], verdict: Mapping[str, Any]) -> str:
+def discovered_text(candidate: Mapping[str, Any], verdict: Mapping[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> str:
     """起票する Issue の本文: AI の本文（改善には測り直しの行を足す）・根拠・MVV・見込み・軸・変える見込みの所と、キーの目印。"""
     evidence = "\n".join(f"  - {e['kind']}: {e['text'].strip()}" for e in candidate["grounds"] if e["text"].strip())
     mvv = "\n".join(f"  - {m['item'].strip()}: {m['how'].strip()}" for m in candidate["mvv"] if m["item"].strip())
     axes = candidate["axes"]
     again = (
-        f"- 「やらない」で閉じた #{verdict['issue']} の再検討条件に当たるとして起票し直した: {verdict['reason'].strip()}\n"
+        f"- 「やらない」で閉じた {shown(verdict['issue'])} の再検討条件に当たるとして起票し直した: {verdict['reason'].strip()}\n"
         if verdict["verdict"] == RECONSIDER
         else ""
     )
@@ -508,6 +510,7 @@ class Turn:
     """1 回の途中の値。"""
 
     budget: Budget
+    shown: Callable[[int], str]  # 人が読む文に書く Issue の番号の書き方
     dropped: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     looked: list[dict[str, Any]] = field(default_factory=list)
@@ -527,7 +530,7 @@ def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Opti
     `by` は呼び手（`human` か `plan`）。回の記録を更新する（人の呼び出しでも前回の時刻は進む）。
     Issue の目印は調べる AI を呼ぶ前に読み、読めなければ AI を呼ばずに、起票の無かった回として記録を進める（観点の順は進めない）。"""
     record = read_discover_record(folder)
-    turn = Turn(budget)
+    turn = Turn(budget, outside.ref)
     unread = _unread_marks(outside)
     if unread is not None:
         turn.errors.append(unread)
@@ -586,17 +589,17 @@ def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, adva
             COUNTS: turn.counts,
         }
     }
-    return result.result(TOOL, result.OK, summary_text(metrics[KEY]), metrics=metrics)
+    return result.result(TOOL, result.OK, summary_text(metrics[KEY], turn.shown), metrics=metrics)
 
 
-def summary_text(got: Mapping[str, Any]) -> str:
+def summary_text(got: Mapping[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> str:
     """回の 1 行: 調べた観点と場所・起票した番号・落とした数と理由ごとの内訳・非公開で残した数・確かめで成り立った割合・秒・費用。"""
     looked = "・".join(f"{ASPECTS[r['aspect']]} × {r['place']}" for r in got["looked"]) or "調べる所が無い"
     words = [next((w for w in REASONS if row["reason"].startswith(w)), row["reason"]) for row in got["dropped"]]
-    shown = "・".join(f"{w} {n}" for w, n in Counter(words).items())
-    filed = "・".join(f"#{n}" for n in got["filed"]) or "なし"
+    reasons = "・".join(f"{w} {n}" for w, n in Counter(words).items())
+    filed = "・".join(map(shown, got["filed"])) or "なし"
     said = f"課題発見: {looked} を調べ、起票 {len(got['filed'])}（{filed}）・落とした {len(got['dropped'])}" + (
-        f"（{shown}）" if shown else ""
+        f"（{reasons}）" if reasons else ""
     )
     if got["private"]:
         said += f"・非公開で残した {got['private']}"
@@ -657,7 +660,7 @@ def _screen(outside: Outside, candidates: Sequence[dict[str, Any]], turn: Turn) 
         same = [m for m in marked if m["key"] == key]
         opened = [m for m in same if m["state"] == OPEN]
         if opened:
-            turn.drop(candidate, f"{DUPLICATE}（#{opened[0]['number']}）")
+            turn.drop(candidate, f"{DUPLICATE}（{turn.shown(opened[0]['number'])}）")
             continue
         kept.append({**candidate, "key": key, "closed_same": same[0]["number"] if same else None})
     return kept
@@ -689,7 +692,7 @@ def _verify_candidates(outside: Outside, kept: Sequence[dict[str, Any]], turn: T
     passed = []
     for i, candidate in enumerate(kept):
         verdict = by_index[i] if i in by_index else {"verdict": REFUTES, "issue": None, "reason": "判定が無い", "security": False}
-        reason = _verdict_drop(candidate, verdict)
+        reason = _verdict_drop(candidate, verdict, turn.shown)
         if reason is not None:
             turn.drop(candidate, reason)
             continue
@@ -698,15 +701,15 @@ def _verify_candidates(outside: Outside, kept: Sequence[dict[str, Any]], turn: T
     return passed
 
 
-def _verdict_drop(candidate: Mapping[str, Any], verdict: Mapping[str, Any]) -> Optional[str]:
+def _verdict_drop(candidate: Mapping[str, Any], verdict: Mapping[str, Any], shown: Callable[[int], str]) -> Optional[str]:
     """確かめの判定で落とす理由。起票するなら None。「やらない」で閉じた Issue とキーが同じ候補は、その番号への理由つきの再検討の判定だけを通す。"""
     choice, closed = verdict["verdict"], candidate["closed_same"]
     if choice == SAME:
-        return f"{DUPLICATE}（#{verdict['issue']}）" if verdict["issue"] else DUPLICATE
+        return f"{DUPLICATE}（{shown(verdict['issue'])}）" if verdict["issue"] else DUPLICATE
     if choice == RECONSIDER and (not verdict["issue"] or not str(verdict["reason"]).strip()):
         return f"{DUPLICATE}（再検討の理由が無い）"
     if closed is not None and not (choice == RECONSIDER and verdict["issue"] == closed):
-        return f"{DUPLICATE}（#{closed}）"
+        return f"{DUPLICATE}（{shown(closed)}）"
     return None if choice in (HOLDS, RECONSIDER) else REFUTED
 
 
@@ -722,7 +725,7 @@ def _file(outside: Outside, passed: Sequence[tuple[dict[str, Any], dict[str, Any
         if candidate["security"] or verdict["security"]:
             public = _is_public(outside) if public is None else public
             if public:
-                outside.keep_private({**candidate, "check": verdict["reason"], "text": discovered_text(candidate, verdict)})
+                outside.keep_private({**candidate, "check": verdict["reason"], "text": discovered_text(candidate, verdict, turn.shown)})
                 private += 1
                 continue
         if len(filed) >= turn.budget.count:
@@ -731,7 +734,7 @@ def _file(outside: Outside, passed: Sequence[tuple[dict[str, Any], dict[str, Any
         rules = outside.rules() if rules is None else rules
         conditions = start_conditions(rules[0], owners(candidate["paths"], rules[1]))
         try:
-            filed.append(outside.file(f"{TITLE}{candidate['title'].strip()}", discovered_text(candidate, verdict), conditions))
+            filed.append(outside.file(f"{TITLE}{candidate['title'].strip()}", discovered_text(candidate, verdict, turn.shown), conditions))
         except trackers.FAILURES as exc:
             turn.drop(candidate, f"{NOT_FILED}（{type(exc).__name__}: {exc}）")
     return filed, private
@@ -763,6 +766,9 @@ class RealOutside:
         self._marked: Optional[list[dict[str, Any]]] = None
         self._files: Optional[list[str]] = None
         self._places: Optional[dict[str, list[str]]] = None
+
+    def ref(self, number: int) -> str:
+        return tracker.shown_ref(self.main, number)
 
     def hub(self) -> github.GitHub:
         if self._hub is None:

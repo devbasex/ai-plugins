@@ -1,19 +1,24 @@
-"""要求の承認（#7075）: `## 着手の条件` の行 `decide: 要求の承認` と、承認の質問に出す材料の章。本文を読んで文を返すだけの純粋な関数。
+"""要求の承認（#7075）: `## 着手の条件` の行 `decide: 要求の承認` と、承認の質問に出す材料の章。`turned_on` のほかは、本文を読んで文を返すだけの純粋な関数。
 
 要求の承認は、Issue の受け入れ条件と「決めること」を対象にした、作り始める前の人の承認である。設計の PR を持たない。
 「変更要求」の回答の後に聞き直すときは、行の文に回を添える（`decide: 要求の承認: 2 回目`）。前の回と同じ文にすると、`ndf supervisor` が
 回答の済んだ質問と読んで、新しい質問を出さないためである。前の回の行は、回答の記録として残す。
+
+`## 受け入れ条件` の同じ行（`criterion`）は、Issue の種類によらず要求の承認を求める目印である（#7077）。作る前の承認の要望と、設計の承認からの
+移し替え（`design_move`）が書く。承認の質問は出さず、`ndf run` が材料をまとめて `## 着手の条件` の行を足してから出す。
 
 材料の章（`HEADING`）には、受け入れ条件を写さない。質問を作るときに、本文の今の受け入れ条件から読む。
 """
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.core import issue_body
+from ndf.core import issue_body, settings
 from ndf.domains.run import criteria_edits, start_conditions
 
 NAME = "要求の承認"
@@ -24,6 +29,8 @@ HEADING = "## ndf run がまとめた要求の承認の材料"
 PURPOSE, KEPT, DECISION, MOCK = "何のために作るか", "変えないこと", "決めること", "画面のモック"
 # 承認を取り直すときに、材料に添える理由（#7076）
 CHANGED = "前の承認から変わったこと"
+# 要求の承認の行に書く、承認の材料にする設計の PR の頭（#7077）
+DESIGN = "材料の設計"
 # 質問に出す受け入れ条件の頭
 CRITERION = "受け入れ条件"
 NO_MATERIAL = "承認の材料がまだ本文に無い。Issue を開いて読む"
@@ -40,6 +47,16 @@ class Decision(NamedTuple):
     ask: str
     pick: str
     why: str
+
+
+def turned_on(main: Path) -> bool:
+    """メインディレクトリ `main` のリポジトリで、要求の承認のフィーチャートグルが On か。"""
+    return bool(settings.Settings(main, main, os.environ).feature(FEATURE))
+
+
+def criterion(design: Optional[str] = None) -> str:
+    """作り始める前に要求の承認を求める、受け入れ条件の行の文（#7077）。`design` は承認の材料にする設計の PR。"""
+    return f"{start_conditions.DECIDE}: {NAME}" + (f"（{DESIGN}: {design}）" if design else "")
 
 
 def is_requirement(condition: str) -> bool:

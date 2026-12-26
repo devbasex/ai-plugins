@@ -643,8 +643,6 @@
   "plugins/playwright-kit/skills/playwright-kit-ops/tests/test_same_origin.py": 0.0,
   "plugins/playwright-kit/skills/playwright-kit-ops/tests/test_video_default.py": 3.4,
   "plugins/playwright-kit/skills/playwright-planning/tests/test_plan_skeleton.py": 1.3,
-  "scripts/ndf-next-parity/tests/test_field.py": 0.6,
-  "scripts/ndf-next-parity/tests/test_table.py": 1.7,
   "scripts/tests/test_check_benchmark_repos.py": 0.3,
   "scripts/tests/test_check_legacy_branch_decl.py": 0.0,
   "scripts/tests/test_check_legacy_script_calls.py": 0.4,
