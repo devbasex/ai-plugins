@@ -156,7 +156,10 @@ def test_2_回完了しても超えたままの所は起票をやめて理由を
         assert "`hard`" in repo.issues.rows[number]["body"]
         repo.issues.close(number)
     got = repo.audit()
-    assert "`easy`" in repo.issues.rows[102]["body"].split("## 直し方")[0] and "`hard`" not in repo.issues.rows[102]["body"].split("## 直し方")[0]
+    assert (
+        "`easy`" in repo.issues.rows[102]["body"].split("## 直し方")[0]
+        and "`hard`" not in repo.issues.rows[102]["body"].split("## 直し方")[0]
+    )
     (reason,) = got.stopped
     assert "2 回完了しても（#100・#101）上限を超えたまま" in reason and "`hard`" in reason
     assert repo.ledger.stopped == {"function:src/a.ts#hard": reason}
