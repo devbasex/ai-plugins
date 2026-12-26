@@ -145,7 +145,7 @@ def test_report_は_On_と_Off_に分けて集計し_途中で変わった_Issue
     assert (off["feature"], off["value"], off["issues"], off["merged"]) == (NAME, False, 1, 1)
     assert on["usd_median"] == 0.5 and on["lead_seconds_median"] is not None and on["rework_rate"] == 0.0
     shown = dict(report.COLUMNS)["フラグ"]
-    other = "requirement_approval=on"  # 受け入れ条件の見直しの工程が引くフラグ（#7075）
+    other = "design_first=off requirement_approval=on"  # 受け入れ条件の見直しの工程が引くフラグ（#7075・#7261）
     assert callable(shown) and [shown(i) for i in out["items"]] == [
         other,
         *(f"{other} {NAME}={value}" for value in ("off", "on", "changed")),

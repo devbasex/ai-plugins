@@ -14,6 +14,8 @@
 人へ問うことを承認の材料にまとめて、`decide: 要求の承認` の行 1 つで人の承認を待つ（`requirement_gate`。#7075）。承認されるまで後の工程へ進まない。
 承認した受け入れ条件と決めることのスナップショットを本文に残し、作り始める前に照らす。意味が変わっていれば、承認を取り直す（`requirement_snapshot`。#7076）。
 
+フィーチャートグル `features.design_first` が On なら、始めに、設計書か画面モックを先に作るかを判定する（`design_judge`。#7261）。
+
 マージ済みの PR の残りを作る続きの回（記録の `before`）では見直さない。前の回が見直した条件で作り始めているためである。
 ただし、要求の承認の後に意味が変わっていれば、続きの回でも承認を取り直す。設計の承認を待つ Issue は、始めに要求の承認へ置き換えるので
 （`design_move`。#7077）、設計の PR がマージ済みでも、続きの回で要求の承認を求める。
@@ -30,6 +32,7 @@ from ndf.domains.run import (
     claims,
     criteria_edits,
     criteria_marks,
+    design_judge,
     design_move,
     leftover,
     need_approval,
@@ -50,6 +53,7 @@ UNCLEAR = "unclear"
 
 def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """受け入れ条件を AI に見直させ、直しを Issue の本文へ書く。人へ問うことが残れば、回答を待って止まる。"""
+    design_judge.judge_first(job, step)
     guarded = job.feature(requirement_gate.FEATURE)
     issue = job.outside.issue(job.number)
     if guarded and design_move.is_waiting(issue["body"], left := _merged_unmet(job)):
