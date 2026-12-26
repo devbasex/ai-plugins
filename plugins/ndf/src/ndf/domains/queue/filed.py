@@ -40,6 +40,11 @@ def filed_number(found: Union[int, str]) -> Optional[int]:
     return int(tail) if tail.isdigit() else None
 
 
+def _note_each(entry: dict[str, Any], key: str, numbers: Iterable[int], value: Union[int, str]) -> None:
+    """`entry` の表 `key`（番号の文字列 → 値）に、起票した番号のそれぞれの値 `value` を足す。"""
+    entry[key] = {**(entry[key] if key in entry else {}), **{str(n): value for n in numbers}}
+
+
 def note_filed(
     entry: dict[str, Any],
     found: Iterable[Optional[Union[int, str]]],
@@ -52,14 +57,15 @@ def note_filed(
     ただしオーナーの要望から出た起票（`wished`）は入れる。計画の巡回が起票したものは、巡回の種類
     `patrol` を渡すと、メインリポジトリの設定でその種類を選んだサブリポジトリでも入れる。"""
     numbers = [n for n in (filed_number(f) for f in found if f) if n is not None]
-    if numbers:
-        entry[JUST_FILED] = sorted({*(entry[JUST_FILED] if JUST_FILED in entry else []), *numbers})
-    if numbers and origin is not None:
-        entry[FILED_FROM] = {**(entry[FILED_FROM] if FILED_FROM in entry else {}), **{str(n): origin for n in numbers}}
-    if numbers and wished:
+    if not numbers:
+        return
+    entry[JUST_FILED] = sorted({*(entry[JUST_FILED] if JUST_FILED in entry else []), *numbers})
+    if origin is not None:
+        _note_each(entry, FILED_FROM, numbers, origin)
+    if wished:
         entry[FILED_WISHED] = [*(entry[FILED_WISHED] if FILED_WISHED in entry else []), *numbers]
-    if numbers and patrol is not None:
-        entry[FILED_BY] = {**(entry[FILED_BY] if FILED_BY in entry else {}), **{str(n): patrol for n in numbers}}
+    if patrol is not None:
+        _note_each(entry, FILED_BY, numbers, patrol)
 
 
 def put_number(world: World, main: str, entry: dict[str, Any], number: int) -> None:
