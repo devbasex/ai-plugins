@@ -107,3 +107,17 @@ def test_計画の周で止まりを読むと_待ちがオーガナイザーへ�
     [event] = [e for e in state["events"] if e["kind"] == events.THEME_HELD]
     assert events.THEME_HELD in events.WAKE and wait._item(event)["result"] == "theme_held"
     assert world.notices == []
+
+
+@pytest.mark.parametrize(("kind", "mark"), [("github", "#"), ("redmine", "#R")], ids=["github", "redmine"])
+def test_知らせと頼みの文は番号を管理先の書き方で書き_事象の名前は変えない(kind: str, mark: str) -> None:
+    held = _state({1: "", 2: after(1)}, stuck=_stopped(1, "#50 と o/other#6 の直しを待つ"), **{shape.TRACKER: kind})
+    world = Fake([])
+    world.closed_refs = {(None, 50), ("o/other", 6)}
+    [(name, text)] = _told(world, held, events.THEME_HELD)
+    assert name == "#1" and f"（{mark}2）を、人が止めた {mark}1 が" in text
+    [(name, text)] = [(e["name"], e["reason"]) for e in events.events_of(held) if e["kind"] == events.RERUN_WANTED]
+    assert name == "#1" and f"人が止めた {mark}1 の理由に挙がる {mark}50・o/other#6 が" in text and f"「{mark}1 を流す」" in text
+    waiting = _state({1: condition("human: API キーを発行する"), 2: after(1)}, **{shape.TRACKER: kind})
+    [(_name, text)] = _told(world, waiting, events.THEME_HELD)
+    assert f"（{mark}1・{mark}2）を、{mark}1 の人の作業が" in text

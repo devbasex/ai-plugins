@@ -595,6 +595,7 @@ def write_busy(directory: Path, launch: str, session_id: str, count: int, source
     if path is None:
         return False
     data = {"launch": launch, "session_id": session_id, "count": count, "monitors": monitors, "source": source, "at": now_iso()}
+    data["version"] = identity.version_of(identity.ROOT)  # hook は会話が使う NDF で動く（`conversation_version`。#7245）
     try:
         replace_json(path, data)
     except OSError:  # noqa: NDF401 ファイル: 書けなければ偽を返し、呼び手が扱う
@@ -653,6 +654,17 @@ def read_busy(directory: Path, launch: str, session_id: str) -> Optional[Backgro
     if source == "start" and count == 0:  # 開始の記録は「少なくとも 1 件」なので、0 件は矛盾
         return None
     return Background(count, source, at, monitors)
+
+
+def conversation_version(directory: Path, launch: str) -> Optional[str]:
+    """起動 `launch` の会話が使う NDF のバージョン（会話の hook が起動の記録に書いた値）。記録が無い・前のバージョンの NDF が書いた・読めないなら None。"""
+    path = _busy_path(directory, launch)
+    try:
+        data = read_signal(path) if path is not None else None
+    except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録はバージョンが分からないとして扱う
+        return None
+    version = data.get("version") if data is not None else None
+    return version if isinstance(version, str) else None
 
 
 def _is_count(value: Any) -> bool:

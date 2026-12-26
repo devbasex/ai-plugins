@@ -1,0 +1,8 @@
+{
+  "summary": "ndf supervisor が、確かめる行の変更が届いたか（#7245）を決めるために、変更の PR と GitHub Release を GitHub から読み直す最短の秒（interval）と、環境の URL の応答のヘッダーを待つ上限の秒（seconds）。使っている NDF のバージョンとヘッダーは周ごとに読む",
+  "seconds": 10,
+  "interval": 300,
+  "read_by": [
+    "ndf.domains.queue.arrival_world"
+  ]
+}

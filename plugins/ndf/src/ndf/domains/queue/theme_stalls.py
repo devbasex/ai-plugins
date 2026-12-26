@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from ndf.domains.queue import start_waits, theme_files
 from ndf.domains.queue.events import RERUN_WANTED, THEME_HELD, add_event
 from ndf.domains.queue.judge_materials import blocker_pairs
-from ndf.domains.queue.shape import FACTS, THEME_TOLD, THEMES, WAITS
+from ndf.domains.queue.shape import FACTS, THEME_TOLD, THEMES, WAITS, issue_name
 from ndf.domains.queue.wish_runs import Ref, issues_named
 from ndf.domains.run import halt
 from ndf.domains.run.start_conditions import AFTER, CHECK, HUMAN
@@ -71,8 +71,9 @@ def _user_stops(entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [s for s in entry["stuck"] if s.get("state") == halt.USER_STOP]
 
 
-def _numbered(numbers: Collection[int]) -> str:
-    return "・".join(f"#{n}" for n in sorted(numbers))
+def _numbered(entry: Mapping[str, Any], numbers: Collection[int]) -> str:
+    """人が読む文に書く番号の並び。Redmine のチケットは `#R<番号>`（#7219）。"""
+    return "・".join(issue_name(entry, n) for n in sorted(numbers))
 
 
 def _held_themes(entry: Mapping[str, Any]) -> Iterator[Told]:
@@ -84,13 +85,13 @@ def _held_themes(entry: Mapping[str, Any]) -> Iterator[Told]:
             number = stop["issue"]
             held = _held_up(waiters, [number], left) if number in left else set()
             if held:
-                text = f"テーマ「{theme['name']}」の残り {len(held)} 件（{_numbered(held)}）を、人が止めた #{number} が待たせている: {stop['reason']}"
+                text = f"テーマ「{theme['name']}」の残り {len(held)} 件（{_numbered(entry, held)}）を、人が止めた {issue_name(entry, number)} が待たせている: {stop['reason']}"
                 yield Told(f"stop|{number}", THEME_HELD, number, text)
         for condition, numbers in _open_conditions(entry, left).items():
             held = {*numbers, *_held_up(waiters, numbers, left)}
             if len(held) > 1 or held == left:
                 what = "人の作業" if condition.startswith(f"{HUMAN}:") else "着手の条件"
-                text = f"テーマ「{theme['name']}」の残り {len(held)} 件（{_numbered(held)}）を、{_numbered(numbers)} の{what}が待たせている: {condition}"
+                text = f"テーマ「{theme['name']}」の残り {len(held)} 件（{_numbered(entry, held)}）を、{_numbered(entry, numbers)} の{what}が待たせている: {condition}"
                 yield Told(f"wait|{theme['issue']}|{condition}", THEME_HELD, min(numbers), text)
 
 
@@ -122,8 +123,9 @@ def _wanted_reruns(world: World, main: str, entry: Mapping[str, Any], told: Coll
         key = f"rerun|{number}|{reason}"
         if not refs or (key not in told and not _all_closed(world, main, refs)):
             continue
-        named = "・".join(f"#{n}" if repo is None else f"{repo}#{n}" for repo, n in refs)
-        text = f"人が止めた #{number} の理由に挙がる {named} がすべて閉じた。流し直してよければ ndf supervisor --ask「#{number} を流す」を打つ（{reason}）"
+        named = "・".join(issue_name(entry, n) if repo is None else f"{repo}#{n}" for repo, n in refs)
+        name = issue_name(entry, number)
+        text = f"人が止めた {name} の理由に挙がる {named} がすべて閉じた。流し直してよければ ndf supervisor --ask「{name} を流す」を打つ（{reason}）"
         yield Told(key, RERUN_WANTED, number, text)
 
 

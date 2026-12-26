@@ -140,6 +140,7 @@ def _take_pulls(state: dict[str, Any], main: str, entry: dict[str, Any], got: Ma
     for row in rows:
         if row["action"] == stocktake_pulls.ASK and row["error"] is None and not row.get(CARRIED):
             events.add_event(state, events.ASKING, main, f"#{row['pr']}", stocktake_pulls.asking_text(row))
+            events.mark_pull(state)
 
 
 def _resume_busy(world: World, main: str, entry: dict[str, Any]) -> None:

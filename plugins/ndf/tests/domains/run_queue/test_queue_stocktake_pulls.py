@@ -203,7 +203,8 @@ def test_棚卸しが_AI_の決めた扱いを反映し_扱いと理由が結果
     [item] = stocktake.status_items(MAIN, entry)
     assert [(p["pr"], p["action"], p["reason"]) for p in item["triaged"]] == [(70, "proceed", "依存の更新"), (71, "ask", "依存の更新")]
     assert "本人に付けた PR: #70" in item["reason"]
-    assert [e["name"] for e in events.events_of(state) if e["kind"] == events.ASKING] == ["#71"]
+    asked = [e for e in events.events_of(state) if e["kind"] == events.ASKING]
+    assert [(e["name"], e[events.PULL]) for e in asked] == [("#71", True)]  # 計画に入らない PR も、待ちの要約で PR と見分ける
 
 
 def test_人に聞いた_PR_は変わるまで聞き直さず_対象が無ければ_AI_を呼ばない(git_main: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

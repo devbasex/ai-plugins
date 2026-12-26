@@ -27,7 +27,7 @@ from typing import Any, Optional
 
 from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
-from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, repeated_issues, waiting_issues
+from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, issue_name, repeated_issues, waiting_issues
 from ndf.domains.run import criteria_marks, human_guide, leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import (
@@ -236,7 +236,7 @@ def rejudge_people(entry: dict[str, Any], freed: Sequence[int]) -> list[int]:
     back = [n for n in freed if n in people]
     entry[WAITS] = [w for w in entry[WAITS] if w["issue"] not in back]
     entry[PEOPLE] = [n for n in entry[PEOPLE] if n not in back]
-    entry[UNJUDGED] = [*entry[UNJUDGED], *(f"#{n} の人の作業の結果が本文に書かれた" for n in back)]
+    entry[UNJUDGED] = [*entry[UNJUDGED], *(f"{issue_name(entry, n)} の人の作業の結果が本文に書かれた" for n in back)]
     return [n for n in freed if n not in people]
 
 

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.contracts import limits, result
+from ndf.core import tracker
 from ndf.domains.queue import events, operations, plan
 from ndf.domains.run import spend
 from ndf.domains.queue.shape import APPROVALS, CONTINUES, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
@@ -25,6 +27,8 @@ TOOL_NAME = cli.tool_of("ndf.domains.queue.cli")
 EVENT, TIMEOUT, GONE = "event", "timeout", "gone"
 # 棚卸しの事象が持つ結果の値（直した件数・閉じた件数・人の判断待ち。#6439）
 STOCKTAKE_KEYS = frozenset({"fixed", "closed", "pending"})
+# 事象の `name` のうち、Issue か PR の番号
+_NUMBER = re.compile(r"#[0-9]+")
 # 要約に並べる事象の種類と見出し
 _LABELS = (
     (events.RELEASED, "出したバージョン"),
@@ -111,11 +115,19 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
     return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"], **more}
 
 
+def _shown_name(event: Mapping[str, Any]) -> str:
+    """事象の `name` を、人が読む文に書く形。Issue の番号だけを管理先の書き方にし、PR の番号・要望の文・バージョンなどはそのまま（#7219）。"""
+    name = str(event["name"])
+    if event["repo"] is None or event["kind"] in events.WISHES or events.PULL in event or not _NUMBER.fullmatch(name):
+        return name
+    return tracker.shown_ref(event["repo"], int(name[1:]))
+
+
 def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
     """利用者への短い報告にそのまま使える要約。"""
     parts = []
     for kind, label in _LABELS:
-        names = [e["name"] for e in seen.found if e["kind"] == kind]
+        names = [_shown_name(e) for e in seen.found if e["kind"] == kind]
         if names:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
     parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED, events.STOCKTAKE, events.DISCOVERED)]

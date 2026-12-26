@@ -25,6 +25,9 @@
 環境の設定の `needs_env` の環境変数が 1 つでも渡っていない環境（`missing_env`）の行は、AI で仕分けず、確かめの Issue を起票せず、
 待っている確かめの Issue も起動しない。足りないことは環境ごとに 1 回だけ人へ知らせ（`notices`）、渡った後の周で流す（#6665）。
 
+変更が確かめる環境に届いていない行（`unarrived`。判定は `arrival`、読み取りは `arrival_world`）も同じに待たせ、まだ始めていない
+確かめの Issue からは外す。周ごとに今の環境で決め直すので、前のバージョンへ戻すと待つ形に戻る（#7245）。
+
 計画の項目は `verify`（設定の値・確かめの Issue・仕分け・試した時刻・切り出した Issue）にまとめる。
 
 確かめが起票した Issue（通らなかった不具合・切り出した作業と検知・手段が足りない・検知で期待と違った不具合）は、周の終わりに
@@ -43,6 +46,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.core import settings, tracker
 from ndf.domains.queue import (
+    arrival,
     filed,
     history,
     queue_order,
@@ -92,16 +96,53 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> bool:
         _warn(main, "設定を読めない", exc)
     got["missing_env"] = verify_plan.missing_env(got["envs"], os.environ) if got["enabled"] else {}
     if got["enabled"]:
+        started = {verify_plan.line_key(r) for run in got["runs"] if not _unstarted(run) for r in run["rows"]}
+        got["unarrived"] = _unarrived(world, main, [r for r in _due_checks(entry) if verify_plan.line_key(r) not in started])
         observe_usage(world, main, entry, got)  # 確かめに行く前に、利用の記録で済んだ行を拾う（#6675）
-        # 日が来ていない行は待たせる（#6713）
-        rows = remeasure.due_rows(verify_plan.checkable_rows(entry[WAITS]), _cycle_time().date())
+        rows = _due_checks(entry)
         _drop_closed(world, main, entry, got)
         _follow_moves(world, main, got, rows)
+        _unfile_unarrived(world, main, got)
         _sort_new(world, main, entry, got, rows)
         _file_runs(world, main, got, rows)
         _read_watches(world, main, entry, got)
     _sync_queue(entry, got)
     return moved
+
+
+def _unarrived(world: World, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, arrival.Wait]:
+    """`check:` の行 `rows` のうち、変更が確かめる環境に届いていないものの、行のキー → 待っているものと説明（#7245）。毎回、今の環境で
+    決めるので、前のバージョンへ戻せば待つ形に戻る。読めなければ、どの行も届いていないとする。"""
+    try:
+        return dict(world.arrivals(main, rows))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ確かめを始めず、次の周で読み直す
+        _warn(main, "変更が届いたかを読めない", exc)
+        unread = arrival.held_until(arrival.ARRIVAL, f"届いたかを読めない: {type(exc).__name__}: {exc}")
+        return {verify_plan.line_key(r): unread for r in rows}
+
+
+def _due_checks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """まだ済んでいない `check:` の行。日が来ていない行は待たせる（#6713）。"""
+    return remeasure.due_rows(verify_plan.checkable_rows(entry[WAITS]), _cycle_time().date())
+
+
+def _unfile_unarrived(world: World, main: str, got: dict[str, Any]) -> None:
+    """まだ始めていない確かめの Issue から、変更が届いていない行を外す（届いた後の周で起票し直す）。全部の行が届いていない確かめの Issue は
+    そのまま待たせる（`_held_for_arrival`）。始めた確かめは戻さない。"""
+    for run in got["runs"]:
+        late = {(r["issue"], r["text"]) for r in run["rows"] if verify_plan.line_key(r) in got["unarrived"]}
+        if late and len(late) < len(run["rows"]):
+            _drop_from_runs(world, main, {"runs": [run]}, late)
+
+
+def _unstarted(run: Mapping[str, Any]) -> bool:
+    """`ndf verify` をまだ 1 度も起動していない確かめの Issue か（落ちて流し直すものは始めている）。"""
+    return run["state"] == QUEUED and not run["tries"]
+
+
+def _held_for_arrival(got: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
+    """変更が届くのを待つので、確かめの Issue を始めないか。始めた確かめの行は `unarrived` に入らない。"""
+    return any(verify_plan.line_key(r) in got["unarrived"] for r in run["rows"])
 
 
 def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> list[dict[str, Any]]:
@@ -110,7 +151,8 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     済んだことにし、流していない確かめの Issue からも外す（確かめに行かない）。
 
     行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、次の周で同じ記録を渡し直す。書いた結果を返す。"""
-    rows = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
+    due = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
+    rows = [r for r in due if verify_plan.line_key(r) not in got["unarrived"]]  # 届く前の記録では確かめない（#7245）
     if not rows:
         return []
     try:
@@ -166,7 +208,8 @@ def usage_once(world: World, main: str) -> list[dict[str, Any]]:
     refs, queries = start_waits.due_reads(waits, _cycle_time(), 0)
     if refs or queries:
         start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), _cycle_time().isoformat(timespec="seconds"))
-    return observe_usage(world, main, {WAITS: waits}, new_verify())
+    late = _unarrived(world, main, verify_plan.checkable_rows(waits))
+    return observe_usage(world, main, {WAITS: waits}, {**new_verify(), "unarrived": late})
 
 
 def _mark_met(entry: dict[str, Any], done: set[tuple[int, str]]) -> None:
@@ -362,7 +405,8 @@ def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any
     元の Issue へ書く。今の行に無い仕分けは捨てる。"""
     keys = {verify_plan.line_key(r) for r in rows}
     got["sorts"] = {k: v for k, v in got["sorts"].items() if k in keys}
-    ready = [r for r in rows if r["environment"] not in got["missing_env"]]  # 手段の環境変数が無い環境の行は AI に渡さない
+    # 手段の環境変数が無い環境の行と、変更が届いていない行は AI に渡さない
+    ready = [r for r in rows if r["environment"] not in got["missing_env"] and verify_plan.line_key(r) not in got["unarrived"]]
     unsorted = verify_plan.unsorted_rows(ready, got["sorts"], got["envs"])
     if not unsorted:
         return
@@ -398,7 +442,7 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
     def fresh(row: Mapping[str, Any]) -> bool:
         key = verify_plan.line_key(row)
         at = got["tried"].get(key)
-        if row["environment"] in got["missing_env"]:  # 手段の環境変数が渡るまで起票しない
+        if row["environment"] in got["missing_env"] or key in got["unarrived"]:  # 手段の環境変数が渡り、変更が届くまで起票しない
             return False
         return key not in taken and (at is None or now >= verify_plan.regather_at(at))
 
@@ -517,6 +561,29 @@ def busy_environment(entry: Mapping[str, Any], number: int, taken: Sequence[int]
     if run is None or (run["environment"] not in got["missing_env"] and verify_plan.fits(run, _active(got, taken), got["envs"])):
         return None
     return str(run["environment"])
+
+
+def held_for_arrival(entry: Mapping[str, Any], number: int) -> bool:
+    """キューの確かめの Issue `number` を、変更が確かめる環境に届くまで始めないか（#7245）。"""
+    got = verify_of(entry)
+    return any(run["issue"] == number and _held_for_arrival(got, run) for run in got["runs"])
+
+
+def verify_blocked(entry: Mapping[str, Any], number: int, taken: Sequence[int] = ()) -> bool:
+    """キューの確かめの Issue `number` を今は流せないか（環境が空かない・手段が足りない・変更が届いていない）。"""
+    return busy_environment(entry, number, taken) is not None or held_for_arrival(entry, number)
+
+
+def arrivals_by_issue(entry: Mapping[str, Any]) -> dict[int, list[dict[str, str]]]:
+    """変更が届くのを待つ `check:` の行を持つ Issue（元の Issue と、始めていない確かめの Issue）→ 行の文・待っているもの・説明（#7245）。"""
+    got = verify_of(entry)
+    if not got["enabled"]:
+        return {}
+    rows: dict[int, list[Mapping[str, Any]]] = {}
+    for row in verify_plan.checkable_rows(entry[WAITS]):
+        rows.setdefault(row["issue"], []).append(row)
+    rows.update({run["issue"]: run["rows"] for run in got["runs"] if _unstarted(run)})
+    return {n: late for n, found in rows.items() if (late := verify_plan.unarrived_rows(found, got["unarrived"]))}
 
 
 def settle_verify_launch(state: dict[str, Any], main: str, number: int, failed: Optional[str]) -> None:

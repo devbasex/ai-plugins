@@ -135,7 +135,7 @@
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
-                "kind": {"enum": ["slot", "blocked_by", "account_limit", "auth", "paused", "other_machine", "environment", "leaving", "disk", "filter_fault", "merge_full", "foreign", "outside_scope", "open_pulls", "operations_full", "postponed", "counterpart", "counterpart_version", "same_files"], "description": "待機（順番を含む）・前工程待ち（blocked by）・すべてのアカウントが上限・認証切れ・中断中・ほかのマシンが流している・確かめの Issue の環境が同時に使う数（parallel）に達している・リポジトリを計画から外している途中・作業場所と記録の保存先の空きが下限を下回った・対象のチケットの抽出条件を使えない・流している数とマージを待つ数の合計が上限（設定の queue.merge_full。書かなければ同時に流す上限の 2 倍）に達した・ほかのリポジトリが起票して間もない（流す Issue が尽きてから流す）・流してよい範囲の外・ndf run が作った開いている PR が上限（リポジトリの設定の queue.open_pulls。人の承認だけを待つ下書きは数えない）に達した・運用の Issue の同時に渡す数が上限（設定の queue.max_operations）に達した・運用の Issue を「後で」にしたので渡し直す時刻まで待つ（#7175）・対になる Issue の口を作る側が済むのを待つ（counterpart）・その変更を含むバージョンが出るのを待つ（counterpart_version）（#7229）・同じファイルを変えそうな、同じテーマの先の Issue が終わるのを待つ（same_files。急ぎの Issue も待つ。#7242）"},
+                "kind": {"enum": ["slot", "blocked_by", "account_limit", "auth", "paused", "other_machine", "environment", "arrival", "leaving", "disk", "filter_fault", "merge_full", "foreign", "outside_scope", "open_pulls", "operations_full", "postponed", "counterpart", "counterpart_version", "same_files"], "description": "待機（順番を含む）・前工程待ち（blocked by）・すべてのアカウントが上限・認証切れ・中断中・ほかのマシンが流している・確かめの Issue の環境が同時に使う数（parallel）に達している・確かめの Issue の変更が確かめる環境に届くのを待つ（arrival。#7245）・リポジトリを計画から外している途中・作業場所と記録の保存先の空きが下限を下回った・対象のチケットの抽出条件を使えない・流している数とマージを待つ数の合計が上限（設定の queue.merge_full。書かなければ同時に流す上限の 2 倍）に達した・ほかのリポジトリが起票して間もない（流す Issue が尽きてから流す）・流してよい範囲の外・ndf run が作った開いている PR が上限（リポジトリの設定の queue.open_pulls。人の承認だけを待つ下書きは数えない）に達した・運用の Issue の同時に渡す数が上限（設定の queue.max_operations）に達した・運用の Issue を「後で」にしたので渡し直す時刻まで待つ（#7175）・対になる Issue の口を作る側が済むのを待つ（counterpart）・その変更を含むバージョンが出るのを待つ（counterpart_version）（#7229）・同じファイルを変えそうな、同じテーマの先の Issue が終わるのを待つ（same_files。急ぎの Issue も待つ。#7242）"},
                 "environment": {"type": "string", "description": "environment: 同時に使う数に達している環境の名前（verify.environments）"},
                 "issues": {
                   "type": "array",
@@ -153,6 +153,20 @@
           "slot": {"enum": ["held", "freed", "wanted", "no_slot"], "description": "--status: result が running のとき: ndf supervisor のスロットの状態。使っている（held）・マージを待つ間返した（freed）・AI の工程へ戻るために取り直しを待っている（wanted）・持たない（no_slot。ndf supervisor の外で起動した ndf run・計画で流し直しを待つ続き。AI のステップの ndf verify は held）。#6766"},
           "merge_phase": {"enum": ["resolving_conflict", "fixing", "waiting_slot", "waiting_others", "waiting_ci"], "description": "--status: result が running で、マージの工程（step が merge）にいるとき: その中で何をしているか。AI がマージ先との衝突を解いている（resolving_conflict）・AI が CI の失敗を直している（fixing）・AI の工程の前にスロットの取り直しを待っている（waiting_slot）・ほかの Issue のマージかデフォルトブランチの直しを待っている（waiting_others）・CI とマージを待っている（waiting_ci）。#6766"},
           "verifies": {"type": "array", "items": {"type": "integer"}, "description": "--status の確かめの Issue（計画が起票した ndf: verify。待機中・流している間・待つステップ）: 確かめる元の Issue の番号（重ねず、小さい順）。バージョンの確認のまとめ（ndf: release-checks）: 確認がまだ残る元の Issue の番号。普通の Issue には無い（#6667・#6720）"},
+          "arrivals": {
+            "type": "array",
+            "description": "--status の、変更が確かめる環境に届くのを待つ check: の行を持つ Issue（元の Issue と、まだ始めていない確かめの Issue）: 行ごとの待っているものと説明。待つ行が無ければ無い（#7245）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "waiting_for", "note"],
+              "properties": {
+                "text": {"type": "string", "description": "check: の行の文"},
+                "waiting_for": {"enum": ["release", "arrival"], "description": "待っているもの。変更を含むリリース（release）か、リリースが確かめる環境に届くこと（arrival）"},
+                "note": {"type": "string", "description": "説明（出ているバージョンと今のバージョン・読めない理由など）"}
+              }
+            }
+          },
           "environment": {"type": "string", "description": "--status の確かめの Issue: 確かめる環境の名前（verify.environments。#6667）。バージョンの確認のまとめには無い（#6720）"},
           "holder": {
             "type": "object",

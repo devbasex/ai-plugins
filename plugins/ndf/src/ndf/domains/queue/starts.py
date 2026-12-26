@@ -200,7 +200,7 @@ def _hand_starts(
         for number in (n for n in entry["queue"] if n not in passed):
             if number in operations.marked_issues(entry):
                 out.append((main, number, operations.HAND))
-            elif not queue_holds(entry, number, own) and verify_cycle.busy_environment(entry, number) is None:
+            elif not queue_holds(entry, number, own) and not verify_cycle.verify_blocked(entry, number):
                 break  # 空きスロットを待つ Issue が前にある
     return out[: max(room, 0)]
 
@@ -349,7 +349,7 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: l
     for number in ordered:
         if len(picked) >= free:
             break
-        if verify_cycle.busy_environment(entry, number, [*taken, *picked]) is None:
+        if not verify_cycle.verify_blocked(entry, number, [*taken, *picked]):
             picked.append(number)
     return started + picked, [n for n in queue if n in others]
 

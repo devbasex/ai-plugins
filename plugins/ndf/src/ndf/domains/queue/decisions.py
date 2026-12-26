@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.core import issue_body, issue_paths, issue_sections, places
+from ndf.core import issue_body, issue_paths, issue_sections, places, tracker
 from ndf.domains.ask import approval_proof, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
@@ -130,23 +130,24 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     """Issue `number` の決めること `condition` を聞く質問（`ask.schema.json` の `question` の、ID と状態の前まで）。
     人が読んで判断できるよう、決めることは Issue の題で書き、URL と行の文はリンクと根拠へ回す。どの欄も同じ文を重ねない（#6563）。"""
     what = condition.split(":", 1)[1].strip()
-    named = f"#{number}『{facts.title}』" if facts.title else f"#{number}"
+    name = tracker.shown_ref(main, number)
+    named = f"{name}『{facts.title}』" if facts.title else name
     pull = design_url(condition, link)
-    links = [window.make_link("issue", link, f"Issue #{number}")]
+    links = [window.make_link("issue", link, f"Issue {name}")]
     if pull is not None:
-        question, blocked, options = f"{named}の設計を承認するか", f"承認するまで #{number} は作り始めない", OPTIONS
+        question, blocked, options = f"{named}の設計を承認するか", f"承認するまで {name} は作り始めない", OPTIONS
         points = _design_points(facts.design, facts.unread)
         links += _design_links(pull, facts.design)
     elif requirement_gate.is_requirement(condition):
-        question, blocked, options = f"{named}の要求を承認するか", f"承認するまで #{number} は作り始めない", REQUIREMENT_OPTIONS
+        question, blocked, options = f"{named}の要求を承認するか", f"承認するまで {name} は作り始めない", REQUIREMENT_OPTIONS
         points = requirement_gate.question_points(facts.body)
         material = criteria_marks.requirement_design(facts.body)
         links += [] if material is None else [window.make_link("pr", design_gate.link_of(material, link), "材料の設計の PR")]
         links += [window.make_link(_link_kind(u), u, u) for u in dict.fromkeys(_URL.findall("\n".join(points)))]
     else:
         question = f"{named}について決める: {' '.join(_URL.sub('', what).split())}"
-        blocked, options = f"決まるまで #{number} は作業を始めない", OTHER_OPTIONS
-        points = points_of(facts.body) or [f"#{number} の本文に要点として読める文が無い"]
+        blocked, options = f"決まるまで {name} は作業を始めない", OTHER_OPTIONS
+        points = points_of(facts.body) or [f"{name} の本文に要点として読める文が無い"]
         links += [window.make_link(_link_kind(u), u, u.rsplit("/", 1)[-1] or u) for u in dict.fromkeys(_URL.findall(what))]
     return {
         "source": SOURCE,
