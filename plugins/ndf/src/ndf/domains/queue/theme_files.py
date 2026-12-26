@@ -10,6 +10,9 @@
 
 待たせる相手は、始めてからまだ終わっていない Issue（`begun_issues`）である。人が止めた Issue と承認を待つ Issue も、変更が作業場所か PR に
 残っているので含む。待つのはキューの Issue だけで、流している Issue の続きは止めない。
+
+計画が起票したリファクタリングの Issue（`debt_first`。#7254）は、テーマによらず、流している Issue（`moving_issues`）と同じファイルを触る間は待つ。
+止まった Issue と承認を待つ Issue は、いつ終わるか決まらないので、同じテーマのもののほかは待たない。
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git, nul_paths
+from ndf.core import places
 from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
@@ -28,6 +32,7 @@ from ndf.domains.queue.shape import (
     THEME_CLASHES,
     THEME_FILES,
     THEMES,
+    debt_issues,
     escalated_stops,
     fix_of,
     locked_issues,
@@ -84,13 +89,25 @@ def begun_issues(entry: Mapping[str, Any]) -> set[int]:
     return begun - set(entry["queue"])
 
 
+def moving_issues(entry: Mapping[str, Any]) -> set[int]:
+    """流している Issue（続きを起動するものと、ほかのマシンが流しているものを含む）。"""
+    return {*entry["running"], *entry[AGAIN], *(a["issue"] for a in entry[ANSWERS]), *locked_issues(entry)}
+
+
 def put_files(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]], read: Callable[[list[int]], Mapping[int, list[str]]]) -> None:
     """テーマの残りの Issue のファイルを計画へ書く。`rows` はテーマの行（`themes.theme_row`）、`read` は始めた Issue の作業場所の差分の読み手。
-    差分は、待たせる相手がキューにあるテーマの分だけを読む。"""
+    差分は、待たせる相手がキューにあるテーマの分だけを読む。まだ始めていないリファクタリングの Issue があれば、テーマの無い Issue の分も読む。"""
     lefts, queue, begun = _lefts(entry), set(entry["queue"]), begun_issues(entry)
-    changed = read(sorted(n for left in lefts if queue.intersection(left) for n in begun.intersection(left)))
+    moving, debts, rows = moving_issues(entry), debt_issues(entry), list(rows)
+    waiting = debts - moving
+    holders = {n for left in lefts if queue.intersection(left) for n in begun.intersection(left)} | (moving if waiting else set())
+    changed = read(sorted(holders))
     live = {n for left in lefts for n in left}
-    named = {row["number"]: row["files"] for row in rows if row["number"] in live}
+    # 判断の後にキューへ入る Issue も同じ周で見分けるので、開いている Issue のすべてを残す
+    shown = live | ({row["number"] for row in rows if row["open"]} if waiting else set())
+    named = {row["number"]: row["files"] for row in rows if row["number"] in shown}
+    # 負債の Issue の本文が測りの設定の保存先として挙げるファイルは、直す所ではない
+    named.update({n: [f for f in named[n] if f != places.file_relpath("release")] for n in debts & named.keys()})
     found = {n: {*files, *(changed[n] if n in changed else ())} for n, files in named.items()}
     entry[THEME_FILES] = [{"issue": n, "files": sorted(files)} for n, files in sorted(found.items()) if files]
     asked = entry[THEME_CLASHES] if THEME_CLASHES in entry else []
@@ -102,7 +119,7 @@ def _same_file(one: str, other: str) -> bool:
     return one == other or one.endswith(f"/{other}") or other.endswith(f"/{one}")
 
 
-def _clashes(entry: Mapping[str, Any], one: int, other: int) -> bool:
+def same_files(entry: Mapping[str, Any], one: int, other: int) -> bool:
     """2 つの Issue が同じファイルを変えそうか。"""
     files = {row["issue"]: row["files"] for row in entry[THEME_FILES]}
     if one in files and other in files:
@@ -113,16 +130,13 @@ def _clashes(entry: Mapping[str, Any], one: int, other: int) -> bool:
 
 def clash_holders(entry: Mapping[str, Any], number: int, starting: Collection[int] = ()) -> list[int]:
     """Issue `number` を今は始めない相手: 同じテーマの、始めた（`starting` はこの周に始めると決めた）同じファイルを変えそうな Issue。
+    リファクタリングの Issue は、違うテーマの流している Issue も相手にする（#7254）。
     デフォルトブランチを直す Issue は、流している Issue がその直しをマージで待つので、待たせない。"""
     if THEME_FILES not in entry or number == fix_of(entry):  # 前の形の計画の途中の周には項目が無い
         return []
-    mates = {n for left in _lefts(entry) if number in left for n in left} - {number}
-    return [n for n in sorted(mates & {*begun_issues(entry), *starting}) if _clashes(entry, number, n)]
-
-
-def held_by_files(entry: Mapping[str, Any]) -> set[int]:
-    """キューのうち、同じファイルを変えそうな先の Issue が終わるのを待つもの。"""
-    return {n for n in entry["queue"] if clash_holders(entry, n)}
+    mates = {n for left in _lefts(entry) if number in left for n in left}
+    others = {*moving_issues(entry), *starting} if number in debt_issues(entry) else set()
+    return [n for n in sorted((mates & {*begun_issues(entry), *starting} | others) - {number}) if same_files(entry, number, n)]
 
 
 def clash_material(entry: Mapping[str, Any], issues: Sequence[Mapping[str, Any]]) -> dict[str, list[int]]:

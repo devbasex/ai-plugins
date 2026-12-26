@@ -63,6 +63,12 @@ class Due(NamedTuple):
     issue: int  # フラグを入れた Issue
 
 
+def removal_title(title: str) -> bool:
+    """`title` が、フラグと Off の側を外すリファクタリングの Issue の題か。"""
+    head, tail = REMOVE.title.split("{key}")
+    return title.startswith(f"{head}{settings.FEATURES}.") and title.endswith(tail)
+
+
 def read_flags(repo_git: git.Git, commit: str, unit_dir: str) -> dict[str, dict[str, Any]]:
     """`commit` のユニット（保存先 `unit_dir`）の設定のスキーマにある、フラグのキー → 注釈 `x-ndf`。スキーマが無ければ空。"""
     (blob,) = repo_git.blobs(f"{commit}:{PurePosixPath(unit_dir, SCHEMA)}")
