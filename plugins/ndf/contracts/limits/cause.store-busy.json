@@ -5,7 +5,6 @@
   "factor": 2,
   "max_interval": 120,
   "read_by": [
-    "ndf.contracts.causes",
-    "ndf.core.durable"
+    "ndf.contracts.causes"
   ]
 }

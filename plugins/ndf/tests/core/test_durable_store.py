@@ -13,6 +13,8 @@ from lock_probe import taken_by_another
 
 from ndf.core import durable
 
+from ._durable_helpers import release_store
+
 NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 
 
@@ -114,7 +116,7 @@ def test_same_format_is_used_as_is_and_held_shared(root):
     assert durable.prepare_store(root, NOW) == durable.StoreReady(root)
     with pytest.raises(durable.StoreInUse), durable.store_lock(root, exclusive=True):
         pass
-    durable.release_store(root)
+    release_store(root)
     with durable.store_lock(root, exclusive=True) as path:
         assert path == root.parent / durable.STORE_LOCK
 
@@ -220,4 +222,4 @@ def test_a_record_read_inside_a_session_has_the_new_paths(tmp_path):
     new = str(root)
     assert got == {"url": f"sqlite:///{new}/dbos/x.sqlite", "values": [new + "/progress-work", old + ".lock"], "n": 1}
     assert durable._serializer().deserialize(text) == written
-    durable.release_store(root)
+    release_store(root)
