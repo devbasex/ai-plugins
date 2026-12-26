@@ -23,7 +23,7 @@ from typing import Any, NamedTuple, Optional, Union
 from ndf import cli, contracts
 from ndf.adapters import git
 from ndf.contracts import limits, result
-from ndf.core import branch_strategy, json_pointer
+from ndf.core import branch_strategy, json_files, json_pointer
 from ndf.domains.queue import debt_run, elapsed, release_run
 from ndf.domains.run import destination
 
@@ -37,6 +37,8 @@ LOOKED, TABLES = "looked", "tables"
 POLICY = "queue.health"
 # 起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
 STARTED, OUT, ERR = "health-run.json", "health-run.out", "health-run.err"
+# 測るものを計画が決めたときの入力のファイル（`ndf run` の記録の保存先の中）
+IN = "health-run.in.json"
 # 見るものの定義の保存先（コントラクトの保存先の下）と形
 ITEMS = "workflow/queue/health"
 ITEM_SCHEMA = contracts.schema_path("health-item")
@@ -225,12 +227,37 @@ def _measure_every(items: Mapping[str, Item], chosen: Mapping[str, Mapping[str, 
     return out
 
 
-def base_intervals(main: Path) -> dict[str, float]:
-    """見ることにしたものの ID → 測る間隔の秒。設定は、取得してあるベースブランチの先頭から読む。"""
+def _base_chosen(main: Path) -> Mapping[str, Mapping[str, Any]]:
+    """取得してあるベースブランチの先頭の設定に書いた、見るものの ID → 設定。"""
     repo_git = git.Git(main)
     remote = repo_git.remote()
     raw = json_pointer.value_of(destination.project_at(main, f"{remote}/{destination.main_base(main, repo_git, remote)}"), SETTING, {})
-    return _measure_every(health_items(), _chosen_items(raw))
+    return _chosen_items(raw)
+
+
+def base_intervals(main: Path) -> dict[str, float]:
+    """見ることにしたものの ID → 測る間隔の秒。設定は、取得してあるベースブランチの先頭から読む。"""
+    return _measure_every(health_items(), _base_chosen(main))
+
+
+def own_intervals(main: Path) -> dict[str, float]:
+    """自分の間隔（`every_hours`）を持つ見るものの ID → 測る間隔の秒。"""
+    items = health_items()
+    own = {
+        **{item.id: item.every_hours for item in items.values()},
+        **{name: one["every_hours"] for name, one in _base_chosen(main).items() if name in items and "every_hours" in one},
+    }
+    return {name: hours * 3600 for name, hours in own.items() if hours is not None}
+
+
+def write_due(folder: Path, due: Optional[Sequence[str]]) -> None:
+    """起動する測りに、測るもの `due` を渡す。None なら、間隔のたったものを測りの側で決めさせる。"""
+    json_files.write_json(folder / IN, {"due": due})
+
+
+def _told_due(folder: Path) -> Optional[list[str]]:
+    told = json_files.read_json(folder / IN)
+    return None if told is None else told["due"]
 
 
 def due_items(kept: Optional[Mapping[str, Any]], every: Mapping[str, float]) -> list[str]:
@@ -247,11 +274,12 @@ def due_items(kept: Optional[Mapping[str, Any]], every: Mapping[str, float]) -> 
 
 
 def measure_all(main: Path, entry: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
-    """設定で見ることにしたもののうち、間隔のたったものを測る。結果 JSON を返す。設定はベースブランチの先頭から、前の記録は計画の項目 `entry` から読む。"""
+    """設定で見ることにしたもののうち、間隔のたったものか、計画が決めたもの（`write_due`）を測る。結果 JSON を返す。設定はベースブランチの先頭から、前の記録は計画の項目 `entry` から読む。"""
     try:
         setting = json_pointer.value_of(destination.project_at(main, debt_run.patrol_base(main).head), SETTING, {})
         chosen, items, logs = _chosen_items(setting), health_items(), _logs(entry)
-        due = due_items(None if entry is None else entry.get(KEY), _measure_every(items, chosen))
+        every, told = _measure_every(items, chosen), _told_due(debt_run.patrol_folder(main))
+        due = due_items(None if entry is None else entry.get(KEY), every) if told is None else [name for name in told if name in every]
         asked = {
             name: asked_of(main, items[name], chosen[name] if name in chosen else {}, logs[name] if name in logs else ()) for name in due
         }

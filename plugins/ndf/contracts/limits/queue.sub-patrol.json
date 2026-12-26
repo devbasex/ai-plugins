@@ -1,0 +1,7 @@
+{
+  "summary": "サブリポジトリの巡回（メインリポジトリの設定 queue.sub_patrols で選んだ種類。#7270）を始めてから、流しているとみなす秒 seconds。巡回が途中で落ちて終わりを記録できなくても、この秒が過ぎれば、同じサブリポジトリを持つほかの計画が次の巡回を始められる。いちばん長い課題発見の 1 回の上限（queue.discover の 1800 秒）の 2 倍",
+  "seconds": 3600,
+  "read_by": [
+    "ndf.domains.queue.sub_patrol_world"
+  ]
+}

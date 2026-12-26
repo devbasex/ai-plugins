@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf.domains.queue import health, health_advice
 from ndf.domains.relay import account_registry
@@ -28,12 +28,13 @@ class HealthOps:
         """このマシンで健全さの測りが動いているか。"""
         return bool(self._alive(main, HEALTH_KEY))
 
-    def health_measure(self: Any, main: str) -> None:
-        """健全さの測り（`ndf supervisor --health`）を起動する。動いていれば 2 本目を起動しない。"""
+    def health_measure(self: Any, main: str, due: Optional[Sequence[str]] = None) -> None:
+        """健全さの測り（`ndf supervisor --health`）を起動する。`due` は測るもの（None なら測りの側で決める）。動いていれば 2 本目を起動しない。"""
         if self.health_running(main):
             return
         folder = self._run_folder(main)
         folder.mkdir(parents=True, exist_ok=True)
+        health.write_due(folder, due)
         with (folder / health.OUT).open("wb") as out, (folder / health.ERR).open("wb") as err:
             self._start(main, HEALTH_KEY, out=out, err=err, command=HEALTH_ARGS)
 
