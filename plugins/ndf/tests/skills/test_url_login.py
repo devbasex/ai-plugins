@@ -132,11 +132,41 @@ WAITING = (
     "Open:\n\nhttps://accounts.google.com/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A41000%2F&state=a%3D\n\nWaiting on localhost:41000...\n"
 )
 STATELESS = "Open:\n\n  https://accounts.google.com/auth?scope=a%20b&redirect_uri=http://localhost:41000&response_type=code\n"
+# claude mcp login は、端末のリンクの制御文字で、同じ URL を 2 回つなげて出す
+SLACK_URL = (
+    "https://slack.com/oauth/v2_user/authorize?response_type=code&client_id=1.2"
+    "&redirect_uri=http%3A%2F%2Flocalhost%3A3118%2Fcallback&state=s-1&scope=search%3Aread.public&resource=https%3A%2F%2Fmcp.slack.com%2F"
+)
+LINKED = (
+    f"Visit this URL to authorize:\r\n  \x1b]8;;{SLACK_URL}\x07\x1b[94m{SLACK_URL}\x1b[39m\x1b]8;;\x07\r\n\r\n"
+    "\x1b[1G\x1b[0JOr paste the redirect URL here: \x1b[33G"
+)
+
+
+@pytest.mark.parametrize(
+    ("output", "url"),
+    [(LINKED, SLACK_URL), (LINKED.replace("\x07", "\x1b\\"), SLACK_URL), (STATELESS, STATELESS.split()[1])],
+)
+def test_url_prints_only_the_authorization_url_without_terminal_controls(login, tmp_path, output, url):
+    log = tmp_path / "login.txt"
+    log.write_text(output)
+    assert login.run("url", "--output", log) == (0, url + "\n", "")
+
+
+def test_url_stops_when_the_command_has_not_printed_one(login, tmp_path):
+    log = tmp_path / "login.txt"
+    log.write_text("Starting authentication\n")
+    code, out, err = login.run("url", "--output", log)
+    assert (code, out) == (1, "") and err
 
 
 @pytest.mark.parametrize(
     ("output", "returned", "expected"),
     [
+        (LINKED, "http://localhost:3118/callback?code=c&state=s-1", 0),
+        (LINKED, "http://localhost:3118/callback?code=c&state=s-2", 1),
+        (LINKED, "http://localhost:3119/callback?code=c&state=s-1", 1),
+        (LINKED, "http://localhost:3118/?code=c&state=s-1", 1),
         (WAITING, "http://127.0.0.1:41000/?state=a%3D&code=c", 0),
         (WAITING, "http://127.0.0.1:41000/?state=b&code=c", 1),
         (WAITING, "http://127.0.0.1:41001/?state=a%3D&code=c", 1),

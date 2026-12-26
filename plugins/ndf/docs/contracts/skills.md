@@ -50,7 +50,7 @@
 | `statusline` | 内部（予告なく変えてよい） | `status`<br>`set`<br>`restore` | — | — | — | none | Claude Code の statusline を切り替える・戻す・状態を見る |
 | `tdd-cycle` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | テストを先に書いて実装する手順 |
 | `theme` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | テーマの相談を 1 回に 1 つの質問で進め、決めたことと理由・次に考えることを theme.md に残す |
-| `url-login` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 認証の URL を会話に出し、コードか戻り先の URL を会話で受けて、CLI のログインを終える |
+| `url-login` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 認証の URL を会話に出し、コードか戻り先の URL を会話で受けて、CLI か MCP サーバーのログインを終える |
 | `worktree` | 内部（予告なく変えてよい） | 引数を受けない | — | `project`・`worktree`・`worktree-local` | — | none | 作業場所（git worktree）を作り、依存を用意する。マージの後は `ndf worktree sweep` で片付ける |
 
 ## 応答の末尾の報告
