@@ -99,6 +99,7 @@ from ndf.domains.queue.failures import (
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import AUTO_LEVEL
+from ndf.domains.queue.sub_patrols import DEBT
 from ndf.domains.queue.shape import (
     BUSY,
     AB_STOPS,
@@ -714,7 +715,6 @@ def _with_told(level: str, approval: Mapping[str, Any], told: Optional[Mapping[s
 def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     """起動した版上げが終わっていれば結果を読み、承認待ちなら人への質問に、失敗なら理由つきで計画に残す。完了なら外す（#6010）。
     一時的な失敗は、上限の設定の回数までは失敗として残さず、間を置いて同じ幅で流し直す（`release_run.next_retry`。#6622）。
-
     承認待ちと失敗では、前の判断が残した次の版上げも捨てる（同じ所で止まるだけなので、次の判断が決め直す）。"""
     if release_state(entry) != RUNNING or world.releasing(main):
         return
@@ -723,7 +723,7 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
     retried, entry[RELEASE_RETRY] = entry.get(RELEASE_RETRY), None
     if got["state"] == DONE:
         entry[RELEASE_RUN] = None
-        filed.note_filed(entry, got["filed"] if "filed" in got else [])  # 負債の Issue を流してよい範囲へ入れる（#6683）
+        filed.note_filed(entry, got["filed"] if "filed" in got else [], patrol=DEBT)  # 負債の Issue を流してよい範囲へ入れる（#6683）
         return
     entry["release"] = None
     if got.pop(release_run.TRANSIENT, False):

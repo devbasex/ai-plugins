@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ndf.core import tracker
 from ndf.domains.queue import events
+from ndf.domains.queue.patrol_rules import patrol_rule
 from ndf.domains.queue.scope import INSIDE, SCOPE
 
 if TYPE_CHECKING:
@@ -76,17 +77,6 @@ def put_derived(world: World, main: str, entry: dict[str, Any], numbers: Iterabl
             put_number(world, main, entry, number)
 
 
-def _put_patrolled(world: World, state: dict[str, Any], main: str, entry: dict[str, Any], number: int, kind: str) -> bool:
-    """巡回 `kind` が起票した Issue を、メインリポジトリの設定がその種類を選んでいれば、必要な理由を書いて範囲へ入れる。入れたか。"""
-    others = [other for other, row in state["repos"].items() if other != main and not row["leaving"]]
-    found = world.sub_patrol(others, main, entry["name"], kind)
-    if found is None or not found.chosen:
-        return False
-    world.give_patrol_reason(main, number, kind)
-    put_number(world, main, entry, number)
-    return True
-
-
 def put_filed(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
     """残した番号の Issue を流してよい範囲へ入れる。入れられなければ「範囲の外に起票した」を事象に残す。"""
     scope = entry.get(SCOPE)
@@ -95,11 +85,15 @@ def put_filed(world: World, state: dict[str, Any], main: str, entry: dict[str, A
     patrols = entry.pop(FILED_BY) if FILED_BY in entry else {}
     for number in entry.pop(JUST_FILED) if JUST_FILED in entry else []:
         try:
-            if str(number) in patrols and _put_patrolled(world, state, main, entry, number, patrols[str(number)]):
+            kind = patrols[str(number)] if str(number) in patrols else None
+            rule = None if kind is None else patrol_rule(world, state, main, entry, kind)
+            if kind is not None and rule is not None and rule.chosen:  # 選んだことを必要な理由として書く
+                world.give_patrol_reason(main, number, kind)
+                put_number(world, main, entry, number)
                 continue
             if str(number) in origins:
                 put_derived(world, main, entry, [number], origins[str(number)])
-            if number in wished or not world.is_sub_repository(main):
+            if number in wished or (rule is None and not world.is_sub_repository(main)):  # 選んでいない種類は入れない（#7270）
                 put_number(world, main, entry, number)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 範囲へ入れられなくても、ほかの Issue と計画は続ける
             print(

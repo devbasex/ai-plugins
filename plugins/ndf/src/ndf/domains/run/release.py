@@ -96,6 +96,7 @@ APPROVAL_FILE = "release-approval.json"
 ASKED_FILE = "release-approval-asked"
 # 負債を測らなかった理由（`skipped`）
 SUB_REPOSITORY = "サブリポジトリ（queue.sub_repository）なので、負債を測らず起票しない"
+UNCHOSEN = "メインリポジトリの設定（queue.sub_patrols）が、このサブリポジトリの負債の測定を選んでいないので、測らず起票しない"
 
 
 def ask_approval(folder: Path) -> None:
@@ -895,10 +896,14 @@ def _await_deploys(run: _Run, pull: Optional[github.Pull]) -> None:
 
 def _debt_row(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
     """出した後の負債の測定（`_check_debt`・`_check_flags`）の結果。サブリポジトリでは測らず起票もしない（#7103）。
+    メインリポジトリの設定で決まるサブリポジトリでは、計画が残した決まり（`debt.read_rule`）に従う（#7270）。
 
     バージョンは出し済みなので、設定を読めなくても止めずに理由を返す。"""
     try:
-        if is_sub_repository(Path(run.git.workdir()), os.environ):
+        measured = debt.read_rule(places.resolve("ndf-run", run.git.workdir()))
+        if measured is False:
+            return {"skipped": UNCHOSEN}
+        if measured is None and is_sub_repository(Path(run.git.workdir()), os.environ):
             return {"skipped": SUB_REPOSITORY}
     except SettingsError as exc:
         return {"error": f"サブリポジトリかを読めないので測らない: {exc}"}
