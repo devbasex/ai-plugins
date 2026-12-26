@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/run/design_first.schema.json",
+  "title": "ndf run が設計書か画面モックを先に作るかを判定する AI の回答",
+  "description": "ndf run の review_criteria の工程（features.design_first が On のとき）で、本文に判定が無い Issue に AI が返す。基準は skills/design/references/design-first.md",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["screen_mock", "design_document", "row", "reason"],
+  "properties": {
+    "screen_mock": {"type": "boolean", "description": "画面モックを実装より先に作るか"},
+    "design_document": {"type": "boolean", "description": "設計書を実装より先に作るか。どちらも偽なら、先に作らない"},
+    "row": {"type": "string", "pattern": "\\S", "description": "基準の、当たった行"},
+    "reason": {"type": "string", "pattern": "\\S", "description": "当たると決めた理由の 1 文。本文のどの記述で決めたか"}
+  }
+}

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -23,6 +24,7 @@ CHANGED = "operation_changed"
 KEY = "guides"
 # テスト手順書とマニュアルの、文書の一式の中の保存先
 PROCEDURES, MANUALS = "test-procedure", "manual"
+_HEADING = re.compile(r"^#+[ \t]+(\S.*?)[ \t]*$", re.MULTILINE)
 UNTOUCHED = "コードを書いた AI が、画面と人の操作する手順を変えたと返していない"
 UNTOLD = "文書を書いた AI が、理由を返していない"
 
@@ -36,6 +38,12 @@ def existing_guides(tree: Path) -> list[str]:
     """一式の保存先に既にあるテスト手順書とマニュアル。"""
     found = (f for folder in (PROCEDURES, MANUALS) for f in tree.glob(f"{doc_parts.ROOT}/*/{folder}/*.md"))
     return sorted(f.relative_to(tree).as_posix() for f in found)
+
+
+def procedure_headings(tree: Path) -> list[tuple[str, str]]:
+    """作業場所にあるテスト手順書の、パスと見出しの組。"""
+    paths = [p for p in existing_guides(tree) if Path(p).parent.name == PROCEDURES]
+    return [(p, heading) for p in paths for heading in _HEADING.findall((tree / p).read_text(encoding="utf-8"))]
 
 
 def writing_prompt(job: Job) -> str:

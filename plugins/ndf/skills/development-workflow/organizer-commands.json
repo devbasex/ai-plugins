@@ -61,6 +61,13 @@
       "window": "screen",
       "events": ["intake"]
     },
+    "acceptance": {
+      "when": "受け入れテスト（リリースの後に残る human: の行）を始めるよう頼まれた（AI でできる手順を先に全部進め、行の ID を付けた検証リクエストで人の番を渡す。進め方は acceptance-test.md）",
+      "command": "ndf ask open --file <JSON>",
+      "avoid": "AI が代わりに OK（期待どおり）と回答する・開く URL を書かずに頼む",
+      "window": null,
+      "events": []
+    },
     "operation_ask": {
       "when": "運用の Issue の人の手順を頼む（続けて行う手順を 1 件の検証リクエストにまとめ、operation_steps に手順の番号を入れる）",
       "command": "ndf ask open --file <JSON>",

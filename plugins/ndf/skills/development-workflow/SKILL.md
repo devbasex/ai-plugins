@@ -55,6 +55,7 @@ ndf run --fix fix/button-gap --body-file story.md   # 起票せずに即時修�
 | 作業 | 進め方 |
 | --- | --- |
 | 運用の Issue（ラベル `ndf: operation`。ストアへの登録・外部のサービスの設定など）。順番が来ると計画が `handed` で渡す | [operation-issue.md](references/operation-issue.md)。人の手順を減らしてまとめ、検証リクエストで頼む |
+| 受け入れテスト（リリースの後に残る、人にしかできない確認）を始めるよう頼まれた | [acceptance-test.md](references/acceptance-test.md)。AI でできる手順を先に全部進め、人の番を検証リクエストで渡す |
 | コードも文書も変えず、外部の系の状態だけを変える（権限や保護の規則の設定・データの投入など） | `release` の [operation-run.md](../release/references/operation-run.md)。実行の前に承認を得る |
 | リポジトリの外にいる人へ渡すビジネス文書（提案資料・稟議書など） | `document-drafting` の [document-types.md](../document-drafting/references/document-types.md) でタイプを決めて書く |
 | GitHub Issues でない課題管理ツール（Redmine など） | `backlog-refinement` の [issue-trackers.md](../backlog-refinement/references/issue-trackers.md) |
@@ -62,6 +63,7 @@ ndf run --fix fix/button-gap --body-file story.md   # 起票せずに即時修�
 ## 参照
 
 - [references/operation-issue.md](references/operation-issue.md) — 運用の Issue を受け取ってから閉じるまで
+- [references/acceptance-test.md](references/acceptance-test.md) — 受け入れテスト（リリースの後に残る `human:` の行）を頼まれたときの進め方と、`human:` の行の書き方
 - [references/asking.md](references/asking.md) — 人へ聞くことと AI が決めることの分け方、人のいない実行
 - [references/approval-request.md](references/approval-request.md) — 承認を求めるときに見せるもの
 - [references/waiting.md](references/waiting.md) — バックグラウンドの待ち方

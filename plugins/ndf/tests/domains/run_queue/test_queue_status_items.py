@@ -67,7 +67,7 @@ def _human_item(wait: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_人の作業待ちの項目は_済んでいない人の行を_1_件ずつ_文と手順と行える場所と元の_Issue_に分けて持つ() -> None:
-    guide = human_guide.Guide("https://example.com/list", "絞り込みを押す", "件数が減る", "特定の OS の実機", "iOS")
+    guide = human_guide.Guide("https://example.com/list", "絞り込みを押す", "件数が減る", "特定の OS の実機", "Safari", "iPhone")
     guided = human_guide.with_guide("human: 件数を見る", guide)
     rows = [f"{guided}（#3・PR #5）", guided, "human: 起動を見る（#4・PR #6）", "[x] human: 済んだ作業", "after: #9"]
     body = "## 着手の条件\n\n" + "\n".join(f"- {r}" for r in rows) + "\n"
