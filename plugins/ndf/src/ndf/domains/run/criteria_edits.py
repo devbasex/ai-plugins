@@ -96,6 +96,11 @@ def with_questions(body: str, questions: Sequence[str]) -> str:
     return with_lines(body, start_conditions.HEADING, [f"- {q}" for q in questions])
 
 
+def with_material(body: str, material: str) -> str:
+    """要求の承認の材料の章 `material`（1 行目が見出し）を、同じ見出しの章と入れ替えた本文。空なら変えない（#7075）。"""
+    return start_conditions.put_section(body, material, material.split("\n", 1)[0]) if material else body
+
+
 def _note(edit: Edit) -> str:
     changed = f"足した: 「{edit.new}」" if edit.old is None else f"直した: 「{edit.old}」→「{edit.new}」"
     return f"- {changed}（理由: {edit.why}）"
