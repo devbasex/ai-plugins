@@ -33,6 +33,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "ndf_bugs": [],
         "pairs": [],
         "counterparts": [],
+        "themes": [],
         "evidence": "値",
         **over,
     }

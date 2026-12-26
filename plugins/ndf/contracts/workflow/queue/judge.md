@@ -8,7 +8,7 @@
 
 0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、本文が前の判断の後に変わっていない。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
 
-   前の判断から変わっていない行は、中身を載せずに `unchanged` に並べる（`issues` は番号・題・ラベル・マイルストーン、`waits`・`facts`・`runs`・`verifying`・`check_waits` は Issue の番号、`verify_environments` は環境の名前）。前の判断のとおりに扱い、載っていないことを理由に外さない・閉じない・人に問わない。`unchanged` の Issue も開いていて流せる候補なので、順番を決める材料にし、queue に入れてよい。中身のある行は、変わった・`wishes` か `reasons` が番号で挙げた・まだ捌いていないもの
+   前の判断から変わっていない行は、中身を載せずに `unchanged` に並べる（`issues` は番号・題・ラベル・マイルストーン、`waits`・`facts`・`runs`・`verifying`・`check_waits` は Issue の番号、`themes` はテーマを指す番号、`verify_environments` は環境の名前）。前の判断のとおりに扱い、載っていないことを理由に外さない・閉じない・人に問わない。`unchanged` の Issue も開いていて流せる候補なので、順番を決める材料にし、queue に入れてよい。中身のある行は、変わった・`wishes` か `reasons` が番号で挙げた・まだ捌いていないもの
 
 1. 閉じる（済んでいる・ほかで直った・やらない）: Issue が指すファイルや関数がその後のマージで変わったか、その番号を `Closes`・`Refs` で指す PR があるか。リポジトリのファイルを読んで確かめ、根拠の値（PR の番号・変わったファイル）を evidence に書く
    `rules.phase` が `initial`（初期開発）でないなら（null も運用中として扱う）、Issue は利用者からの報告もあり得るので、済んでいる・ほかで直ったとするのは、報告された事象が起きなくなったと確かめられた Issue だけにする。ファイルが変わった・関係する PR があるだけでは入れない。close に入れても、`wishes` が `#番号` で挙げていない Issue は、ndf supervisor が閉じずに evidence を添えて人に問う（`plan` の `asks`）。`wishes` に閉じてよいと回答があれば close に入れ、閉じないと回答があれば入れない。回答が無い間は、根拠が変わらなければ同じ Issue を close に入れ直す
@@ -58,10 +58,11 @@
 13. 決めること（`plan` の `waits` の、まだ決まっていない `decide:` の行。要求の承認・設計の承認・リリースの承認・取り返しのつかない操作の行は、ndf supervisor が先に人へ聞くので決めない）: あなたはレフェリーとして、プロジェクトの指針と MVV で決まるものを決め、`decide` に行の文（`condition`。`decide:` から行の終わりまでそのまま）・決めたこと（`choice`）・理由（`reason`。当たる指針の項目か MVV の番号を挙げる）を返す。ndf supervisor が行にチェックを付け、決めたことと理由を Issue の `## 進行` に 1 行で残す。指針と MVV で決まらないもの（推す案が割れる・AI が持たない情報が必要・指針が MVV と食い違う）は `choice` を null にし、理由を書く。オーガナイザーへ 1 件として上がる。決めることを人に問わない（ask に入れない）
 14. 人の作業（`plan` の `waits` の、まだ済んでいない `human:` の行）: 材料の `verify_environments`（設定の `verify.environments`。環境の名前 → about・reach）のどれかで AI が確かめられるものは、`to_check` に行の文（`condition`。`human:` から行の終わりまでそのまま）と環境の名前を返す。ndf supervisor が行を `check: <環境>:` に書き換え、ndf verify が確かめる。実機・本物のアカウント・認証の変更のように人の手でしかできないものは返さない
 15. 棚卸しの判断待ち（`plan` の `stocktake_pending`。棚卸しが承認の要る反映として残した Issue・反映の種類 `action`・理由）: あなたはレフェリーとして、指針と MVV で決まるものを決め、`stocktake` に Issue の番号・決めた反映（`choice`。前倒し・後ろ倒し・やらない・反映しない）・理由（`reason`。当たる指針の項目か MVV の番号を挙げる）を返す。前倒し・後ろ倒し・反映しないは、ndf supervisor が決めたことと理由を Issue の `## 進行` に 1 行で残し、反映するなら次の棚卸しへ渡す。やらない（閉じる）は取り返しがつきにくいので、決めても人に問う。`action` が「そのほか」の判断待ちは反映の種類が決まっていないので、Issue を読んで調べ、種類を決めるか反映しないにする。決まらないものは `choice` を null にし、理由を書く（前倒し・後ろ倒しは人へ質問にし、そのほかはオーガナイザーへ 1 件として上がる）。棚卸しの判断待ちを ask に入れない
+16. テーマ（`themes`・`theme_unknown`）: `themes` は、1 つのテーマを分けた Issue の組をスクリプトが決めたもの（`issue` はテーマを指す番号、`done` は済みの数、`left` は残りの Issue、`started_at`・`advanced_at` は始めた日と最後に進んだ日、`instructed_at`・`instruction` は人の指示が最後に入った時刻と文で、まだ空）。`theme_unknown` は、スクリプトでは決まらなかった Issue。題と本文から、同じ機能か同じ構想を分けたものと分かるときだけ、回答の themes に書く。似た言葉があるだけなら書かない。書かない Issue はどのテーマでもないと計画に残し、もう一度は問わない。テーマは queue の順の材料にしない（順は 4 のとおりに決める）
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・evidence。根拠の値と文は、Issue と同じ言語で書く。
+{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

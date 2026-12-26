@@ -23,7 +23,7 @@ from ndf.domains.queue.decisions import is_gate
 from ndf.domains.queue.events import STOCKTAKE
 from ndf.domains.queue.judge_materials import has_check_result
 from ndf.domains.queue.referee import escalated_decisions
-from ndf.domains.queue.shape import FACTS, VERIFYING, WAITS
+from ndf.domains.queue.shape import FACTS, THEMES, VERIFYING, WAITS
 from ndf.domains.queue.wish_runs import mentioned_numbers
 
 # 計画の `last` に残す、前の判断に載せた行の指紋の項目
@@ -128,6 +128,7 @@ def changed(materials: Mapping[str, Any], last: Optional[Mapping[str, Any]]) -> 
     sift.rows(out, "check_waits")
     sift.rows(plan, WAITS, _awaits_referee(plan))
     sift.rows(plan, FACTS)
+    sift.rows(out, THEMES)
     known = sift.same(ENVIRONMENTS, out[ENVIRONMENTS])
     if known and not any(start_waits.human_work_of(w) for w in plan[WAITS]):  # `human:` の行を直すときだけ読む
         sift.unchanged[ENVIRONMENTS], out[ENVIRONMENTS] = list(out[ENVIRONMENTS]), {}

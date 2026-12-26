@@ -48,7 +48,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
-    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -56,30 +56,9 @@ from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of
 from ndf.domains.queue.shape import (
-    APPROVE_OPTION,
-    REJECT_OPTION,
-    ANSWERS,
-    APPROVALS,
-    ESCALATED,
-    FACTS,
-    FINISHED,
-    HOLDS,
-    NEWER_VERSION,
-    ORDER,
-    RELEASE_ANSWER,
-    RELEASE_ASK,
-    RELEASE_HELD,
-    RELEASE_RUN,
-    RELEASE_STOP,
-    REPEATED,
-    STOCKTAKE_AT,
-    STOCKTAKE_PENDING,
-    UNBLOCK,
-    VERIFYING,
-    VERSIONED,
-    WAITS,
-    verify_filed,
-)
+    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, ORDER, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
+    RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS, verify_filed,
+)  # fmt: skip
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
@@ -193,6 +172,7 @@ class World(
         self.concurrency, self.account = concurrency, account
         self._procs: dict[tuple[str, int], subprocess.Popen[bytes]] = {}
         self._lists: dict[str, open_list.OpenList] = {}
+        self._closed: defaultdict[str, closed_themes.ClosedThemes] = defaultdict(closed_themes.ClosedThemes)
         # リポジトリごとの、最後に読んだ A/B テストのやめた群（`ab_stops`。#6567）
         self._ab_stopped: defaultdict[str, set[str]] = defaultdict(set)
         # リポジトリごとの、メインディレクトリを早送りしなかった前の周の理由（`sync_main`。#6619）
@@ -403,6 +383,10 @@ class World(
     def parents(self, main: str) -> list[int]:
         """子の Issue を持つ、開いている Issue。"""
         return [row["number"] for row in self._open_rows(main, self._issues(main)) if judge_materials.sub_issues(row)["total"]]
+
+    def theme_rows(self, main: str) -> list[dict[str, Any]]:
+        """テーマを決めるための、開いている Issue と閉じた Issue の行（`themes.theme_row`。#7231）。"""
+        return self._closed[main].rows(issues := self._issues(main), self._open_rows(main, issues))
 
     def hold_states(self, main: str, refs: Sequence[holds.Ref]) -> dict[holds.Ref, dict[str, bool]]:
         """人の要望で待たせている Issue の待つ相手（別のリポジトリも可）が、閉じているか・始まっているか（管理先の `hold_states`。#6628）。"""

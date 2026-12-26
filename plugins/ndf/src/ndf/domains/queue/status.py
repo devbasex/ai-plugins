@@ -99,6 +99,7 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     REPEATED,
     RUNNING,
+    THEMES,
     UNBLOCK,
     VERIFYING,
     WAITING,
@@ -601,6 +602,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         scope.OUTSIDE_WHY: entry[scope.OUTSIDE_WHY],
         "queue": entry["queue"],
         "running": entry["running"],
+        THEMES: entry[THEMES],  # 残りのあるテーマごとの済み・残り・最後に進んだ日・人の指示（#7231）
         "leaving": entry["leaving"],
         "blocked_total": len(_blocked_only(entry)),
         FACTS_AT: entry[FACTS_AT],

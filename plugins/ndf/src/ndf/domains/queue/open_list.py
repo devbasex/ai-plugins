@@ -27,7 +27,7 @@ from ndf.domains.run.trackers import Tracker
 FULL = "queue.open-list"
 
 
-def _newest_stamp(rows: Iterable[Mapping[str, Any]], since: Optional[str]) -> Optional[str]:
+def newest_stamp(rows: Iterable[Mapping[str, Any]], since: Optional[str]) -> Optional[str]:
     """`rows` の `updated_at` と `since` のうち最も新しいもの（ISO 8601 の UTC の文字列は文字の順で比べられる）。"""
     stamps = [str(r["updated_at"]) for r in rows if r.get("updated_at")]
     return max([*stamps, *([since] if since else [])], default=None)
@@ -67,7 +67,7 @@ class OpenList:
         if not self._merge_changes(issues):
             full = issues.open_rows()
             self._rows = {row["number"]: row for row in full}
-            self._since, self._full_at, self._filter = _newest_stamp(full, None), self._clock(), issues.target_filter
+            self._since, self._full_at, self._filter = newest_stamp(full, None), self._clock(), issues.target_filter
 
     def _merge_changes(self, issues: Tracker) -> bool:
         """前回からの差分を写しへ重ねる。全部を読み直すとき（初め・間隔が過ぎた・抽出条件が変わった・写しの中の Issue が閉じた・条件に当たる Issue が残らない）は重ねずに偽。"""
@@ -85,5 +85,5 @@ class OpenList:
         if left and not rows:
             return False
         self._rows = rows
-        self._since = _newest_stamp(changed, self._since)
+        self._since = newest_stamp(changed, self._since)
         return True

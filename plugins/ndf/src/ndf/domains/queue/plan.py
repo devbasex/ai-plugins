@@ -68,6 +68,7 @@ from ndf.domains.queue import (
     release_answer,
     stocktake,
     stocktake_pulls,
+    themes,
     trigger,
     upgrade_issue,
     verify_cycle,
@@ -566,6 +567,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     entry = {**state["repos"][main], NAMED: named_with(state["repos"][main], wishes)}
     try:
         materials = {**world.materials(main, entry, seen, wishes), **pair_settle.to_judge(state, main)}
+        if "issues" in materials:
+            materials.update(themes.theme_material(entry, materials["issues"]))  # テーマの行と、AI にテーマを問う Issue（#7231）
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
         told = judge_diff.changed(materials, entry["last"])  # 前の判断から変わった分だけを渡す（#7197）
         answer, spent, talk = world.judge(main, told.materials, prior)
@@ -578,8 +581,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     out = {"answer": answer, **spent.fields(), "began": began, judge_diff.SHOWN: told.shown, **({"talk": talk} if talk else {})}
     # 開いている Issue のうち partial で終わったもの（材料を集めた時点の GitHub と ndf run の記録）・リポジトリの決まり（#5920）・
     # リポジトリの名前と起票元のラベルのある Issue（#5897）
-    # 棚卸しの周か（#6155）
-    keys = (VERIFYING, "rules", "repo", "foreign", "stocktake")
+    # 棚卸しの周か（#6155）・テーマを問うた Issue（#7231）
+    keys = (VERIFYING, "rules", "repo", "foreign", "stocktake", themes.UNKNOWN)
     out.update({key: copy.deepcopy(materials[key]) for key in keys if key in materials})
     return out
 
@@ -621,6 +624,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         judgment["answer"] = judged["answer"]
         if judged.get("stocktake"):
             entry[STOCKTAKE_AT] = record.now()
+        if themes.UNKNOWN in judged:
+            themes.keep_told(entry, judged[themes.UNKNOWN], judged["answer"]["themes"])
         escalated = escalated_rows(entry)
         judgment["errors"] = pair_settle.settle_judged(
             world, state, main, judged["answer"], lambda: settle_answer(world, main, entry, judged, wishes)

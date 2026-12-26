@@ -26,7 +26,9 @@ def test_共有の読み取りがすべて失敗しても_前の値のまま理�
     before |= {"outside_why": {"no_label": [3]}, "facts": ["前"]}
     entry = _entry(queue=[1], **before)
     assert (
-        observe.observe_repo(_breaks(Fake([]), monkeypatch, "locks", "blocked", "parents", "issue_facts", "in_scope"), MAIN, entry, None)
+        observe.observe_repo(
+            _breaks(Fake([]), monkeypatch, "locks", "blocked", "parents", "issue_facts", "in_scope", "theme_rows"), MAIN, entry, None
+        )
         == []
     )
     assert {k: entry[k] for k in before} == before and entry["facts_at"] is None
@@ -36,6 +38,7 @@ def test_共有の読み取りがすべて失敗しても_前の値のまま理�
         "子の Issue を持つ Issue を読めない: 届かない",
         "Issue の題と blocked by を読めない: 届かない",
         "流してよい範囲の Issue を読めない: 届かない",
+        "テーマを読めない: 届かない",
     ]
 
 

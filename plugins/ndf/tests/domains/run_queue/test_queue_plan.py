@@ -64,8 +64,7 @@ class Fake:
         self.closed: set[int] = set()  # 閉じている Issue
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.freed: set[int] = set()  # 人が GitHub で blocked by を外したが、写しの集計がまだ古い Issue（#6792）
-        self.fixed = True  # 依存を外せば GitHub から消える
-        self.with_children: set[int] = set()  # 子の Issue を持つ Issue
+        self.fixed, self.with_children = True, set[int]()  # 依存を外せば GitHub から消えるか・子の Issue を持つ Issue
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.share_release_ask = self.release_asked_by = lambda main: None  # MINOR・MAJOR を人に問うている、ほかのマシンの名前（#6874）
@@ -86,7 +85,8 @@ class Fake:
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
         self.verify_settings = lambda main: (False, {})  # 確かめを流すかと環境。偽なら確かめのサイクル（#6386）は何もしない
-        self.code_left = lambda main, numbers: {}  # partial で終わり、残りにコードの作業がある Issue と残りの件数（#6557・#6608）
+        # partial で終わり、残りにコードの作業がある Issue と件数（#6557・#6608）と、テーマの行（`test_queue_themes`。#7231）
+        self.code_left, self.theme_rows = (lambda main, numbers: {}), (lambda main: [])
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
