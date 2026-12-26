@@ -1,0 +1,6 @@
+{
+  "term": "全体の測り",
+  "context": "ndf-parallel",
+  "meaning": "`ndf supervisor` が、前に測ってから変わっていない所も含めてリポジトリの全体の負債を決まった間隔（`queue.debt_audit_days`、無ければフェーズごとの既定）で測り、複雑度・関数の長さ・重複・使われないコードの今の値が上限を超えた所を、効果の大きい順に 1 回に直す量だけ起票すること。受け持つ Issue が完了すると続きを測る。AI を呼ばない（#6153）",
+  "source": "docs/ndf/detail/run-refactoring.md"
+}
