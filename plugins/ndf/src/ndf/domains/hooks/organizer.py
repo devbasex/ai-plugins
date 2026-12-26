@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core import settings
+from ndf.core import issue_home, settings
 from ndf.domains.ask import window_kind
 from ndf.domains.hooks import tables
 
@@ -37,6 +37,12 @@ def uses_ndf(cwd: Optional[Path], env: Mapping[str, str]) -> bool:
     return main is not None and (main / settings.SETTINGS_DIR).is_dir()
 
 
+def ticket_rule(cwd: Optional[Path], env: Mapping[str, str]) -> str:
+    """`cwd` を含むリポジトリで書く番号の決まり。管理先が Redmine でなければ空（#7151）。"""
+    main = settings.opened_from(cwd, env).main
+    return "" if main is None else issue_home.rule_of(main)
+
+
 def added_commands(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, Any]:
     """設定 `organizer.commands` で足した手段（名前 → 行）。読めない設定は足さない（目録の知らせで会話を止めない）。"""
     # 壊れた設定は ndf settings が知らせる。ここは NDF の目録だけを出し、理由を計測の記録へ渡す
@@ -51,12 +57,13 @@ def catalog_rows(cwd: Optional[Path], env: Mapping[str, str]) -> list[dict[str, 
     return [{"name": name, **row} for name, row in merged.items() if row.get("window") in (None, kind)]
 
 
-def session_text(found: list[dict[str, Any]]) -> str:
+def session_text(found: list[dict[str, Any]], number_rule: str = "") -> str:
+    """目録の文。番号の書き方の決まり `number_rule` があれば、末尾に足す（#7151）。"""
     lines = [SESSION_HEAD]
     for row in found:
         avoid = f"（打たない: {row['avoid']}）" if row.get("avoid") else ""
         lines.append(f"- {row['when']}: `{row['command']}`{avoid}")
-    return "\n".join(lines)
+    return "\n".join([*lines, *([f"{HEAD}{number_rule}"] if number_rule else [])])
 
 
 def found_events(result: Any) -> list[str]:

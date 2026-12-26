@@ -7,7 +7,6 @@ HTTP も状態ディレクトリも読まない純粋な関数だけを置く。
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -16,10 +15,9 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from ndf.contracts.closing import CLOSING, TICKET_MARK
-from ndf.core import places
+from ndf.core import issue_home, places
+from ndf.core.issue_home import REDMINE, issues_section, kind_of, project_doc
 
-# 管理先の値 `redmine`
-REDMINE = "redmine"
 # 人に見せる文と GitHub に書く文で、番号の前に置く記号（管理先の値 → 記号。表に無い管理先は GitHub と同じ `#`）。GitHub は `#` の後が数字の形だけを
 # 参照と読むので、`#R12` は GitHub の同じ番号の Issue・PR へのリンクにならない（#7145）
 _ISSUE_MARK = "#"
@@ -56,26 +54,6 @@ class RedmineConfig:
     include_subprojects: bool = False
 
 
-def _project_doc(main: Path) -> Any:
-    """メインディレクトリ `main` の `.ndf/project.json`。`main` から直に読み、git を起動しない（PR 5508 の指摘 r1-2）。"""
-    try:
-        return json.loads((main / places.file_relpath("project")).read_text(encoding="utf-8"))
-    except (OSError, ValueError, places.PlaceError):  # noqa: NDF401 ファイル: 読めない・壊れた設定は未設定として扱う
-        return None
-
-
-def _issues_section(doc: Any) -> Mapping[str, Any]:
-    """設定の本文 `doc` の `issues`。`doc` か `issues` が表でなければ空。"""
-    issues = doc.get("issues") if isinstance(doc, Mapping) else None
-    return issues if isinstance(issues, Mapping) else {}
-
-
-def kind_of(main: Path) -> Optional[str]:
-    """`.ndf/project.json` の `issues.primary`。値は丸めない（`markdown` は `markdown`）。未設定・読めない・`unknown` は None。"""
-    value = _issues_section(_project_doc(main)).get("primary")
-    return value if isinstance(value, str) and value and value != "unknown" else None
-
-
 def redmine_main(cwd: Path) -> Optional[Path]:
     """`cwd` のリポジトリの管理先が Redmine なら、そのメインディレクトリ。ほかの管理先と git の外は None。git を起動しない。"""
     try:
@@ -99,7 +77,7 @@ NDF_PREFIXES = (*PROCESS_PREFIXES, "feat/", "release/")
 
 def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_SERVER` が無くてもここでは止めない。"""
-    raw = _issues_section(_project_doc(main)).get("redmine")
+    raw = issues_section(project_doc(main)).get("redmine")
     if not isinstance(raw, Mapping):
         raise ConfigError("issues.redmine が無い")
     url = _https(raw["url"], "issues.redmine.url") if "url" in raw else None
@@ -131,7 +109,7 @@ def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
 
 def written_filter(main: Path) -> tuple[Any, ...]:
     """管理先が Redmine なら、書かれた対象のチケットの抽出条件（`FILTER_KEY`。#7178）の 1 件。書かれていなければ空。形は確かめない。"""
-    issues = _issues_section(_project_doc(main))
+    issues = issues_section(project_doc(main))
     raw = issues.get("redmine")
     written = issues.get("primary") == REDMINE and isinstance(raw, Mapping) and "filter" in raw
     return (raw["filter"],) if written else ()
@@ -198,6 +176,11 @@ def mark_of(kind: Optional[str]) -> str:
     return _TICKET_MARKS[kind] if kind in _TICKET_MARKS else _ISSUE_MARK
 
 
+def issue_ref(number: int) -> str:
+    """GitHub の Issue の参照（`#<番号>`）。番号の書き方を受け取る関数の既定。"""
+    return f"{_ISSUE_MARK}{int(number)}"
+
+
 def ticket_ref(number: int) -> str:
     """Redmine のチケットの参照（`#R<番号>`）。"""
     return f"{mark_of(REDMINE)}{int(number)}"
@@ -235,12 +218,8 @@ def ticket_link(main: Path | str, number: int, env: Mapping[str, str]) -> Option
 
 def number_rule(cwd: Path) -> str:
     """`cwd`（メインディレクトリか作業場所）のリポジトリで書く番号の決まりの 1 文。管理先が Redmine でなければ空（#7145）。"""
-    if redmine_main(cwd) is None:
-        return ""
-    return (
-        "番号の書き方: このリポジトリの Issue は Redmine のチケットである。人が読む文・コミット・PR の本文・Issue では、チケットは `#R番号`"
-        "（例: `#R12`）、GitHub の PR は `#番号` と書き、チケットを `#番号` だけで書かない。"
-    )
+    main = redmine_main(cwd)
+    return "" if main is None else issue_home.rule_of(main)
 
 
 def writing_rule(cwd: Path) -> str:
@@ -282,7 +261,7 @@ def _bare_number(target: str) -> Optional[int]:
 
 def prefix_fits(doc: Any, branch: str) -> Optional[bool]:
     """設定の本文 `doc` が `redmine` で、`branch` が `<branch_prefix><数字>-` で始まるか。`redmine` で接頭辞を読めなければ None。"""
-    issues = _issues_section(doc)
+    issues = issues_section(doc)
     if issues.get("primary") != REDMINE:
         return False
     raw = issues.get("redmine")
@@ -298,16 +277,16 @@ def run_issue(branch: str, main: Path) -> Optional[int]:
     後の形は `ndf worktree create --ticket` が作る作業の全体のブランチと同じで、名前だけでは見分けられない。"""
     found = re.fullmatch(r"run/(\d+)", branch)
     if found is None:
-        doc = _project_doc(main)
+        doc = project_doc(main)
         if prefix_fits(doc, branch) is not True:
             return None
-        found = re.match(re.escape(_issues_section(doc)["redmine"]["branch_prefix"]) + r"(\d+)-", branch)
+        found = re.match(re.escape(issues_section(doc)["redmine"]["branch_prefix"]) + r"(\d+)-", branch)
     return int(found[1]) if found else None
 
 
 def is_work_branch(branch: str, main: Path) -> bool:
     """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
-    return branch.startswith("sprint/") or prefix_fits(_project_doc(main), branch) is True
+    return branch.startswith("sprint/") or prefix_fits(project_doc(main), branch) is True
 
 
 def work_branch_name(cfg: RedmineConfig, number: int, summary: str) -> str:

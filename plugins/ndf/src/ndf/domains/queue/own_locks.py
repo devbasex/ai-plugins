@@ -99,7 +99,7 @@ def move_issue_first(repo_git: git.Git, folder: Path, main: Path, number: int) -
     remote = repo_git.remote()
     found = lock.read_locks(repo_git, remote)
     job = flow.Job.open(number, folder, main, Outside(main, repo_git.remote_repo(), ""))
-    job.held = lock.Held(repo_git, remote, found[number]) if number in found else None
+    job.held = lock.Held(repo_git, remote, found[number], job.name) if number in found else None
     return order.move_first(job)
 
 

@@ -18,11 +18,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.core import tracker
 from ndf.domains.run import remeasure, start_conditions
 from ndf.domains.run.issues import referenced_numbers
 from ndf.domains.run.start_conditions import CHECK, HEADING, HUMAN
@@ -37,10 +38,12 @@ TITLE = "v{version} の確認"
 ORIGINS = "## 元の Issue"
 # まとめに移す行の種類（確認）。ほかの条件（`after:`・`count:`・`decide:`）が残る Issue はまとめず、閉じない
 CONFIRMS = (CHECK, HUMAN)
-_ORIGIN = re.compile(r"^\s*[-*]\s+#([1-9][0-9]*)")
+# 元の Issue の番号として読む形。Redmine のチケットは `#R<番号>` と書くが、前に書いた `#<番号>` の行も読む（#7151）
+_ISSUE = rf"(?:{tracker.TICKET_MARK_FORMS}|#)([1-9][0-9]*)"
+_ORIGIN = re.compile(rf"^\s*[-*]\s+{_ISSUE}")
 # まとめの確認の行の末尾に添える元の Issue と PR（`summary_body` が書き、`row_origins` が読む）
-_ROW_ORIGIN = "（#{issue}・PR #{pr}）"
-_ROW_ORIGIN_READ = re.compile(r"（#([1-9][0-9]*)・PR #[1-9][0-9]*）$")
+_ROW_ORIGIN = "（{issue}・PR #{pr}）"
+_ROW_ORIGIN_READ = re.compile(rf"（{_ISSUE}・PR #[1-9][0-9]*）$")
 
 
 class Origin(NamedTuple):
@@ -83,11 +86,12 @@ def _by_environment(rows: Iterable[tuple[dict[str, Any], str]]) -> list[str]:
     return list(dict.fromkeys(line for _row, line in listed))
 
 
-def summary_body(version: str, gate: str, origins: Sequence[Origin]) -> str:
-    """まとめの Issue の本文。`gate` は版上げの PR のマージを待つ検索（`count:` の行の検索）。"""
+def summary_body(version: str, gate: str, origins: Sequence[Origin], ref: Callable[[int], str] = tracker.issue_ref) -> str:
+    """まとめの Issue の本文。`gate` は版上げの PR のマージを待つ検索（`count:` の行の検索）、`ref` は元の Issue の番号を
+    管理先の書き方にする関数（`Tracker.ref`）。"""
     texts = ((row, remeasure.undated(row["text"]), o) for o in origins for row in o.rows)
-    rows = _by_environment((row, f"- {text}{_ROW_ORIGIN.format(issue=o.issue, pr=o.pr)}") for row, text, o in texts)
-    listed = "".join(f"- #{o.issue}（PR #{o.pr}）\n" for o in origins)
+    rows = _by_environment((row, f"- {text}{_ROW_ORIGIN.format(issue=ref(o.issue), pr=o.pr)}") for row, text, o in texts)
+    listed = "".join(f"- {ref(o.issue)}（PR #{o.pr}）\n" for o in origins)
     return (
         f"{MARK}\nv{version} に含まれる PR の、残っている確認をまとめた。元の Issue はリリース（版上げの PR のマージ）と同時に閉じる。"
         "`check:` の行は ndf verify が確かめ、通らなかった行は不具合として起票する。\n\n"
@@ -141,7 +145,7 @@ def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, st
     origins = origins_of(refs, issues.rows_of(wanted))
     if not origins:
         return None
-    made = issues.create(title_of(version), summary_body(version, gate, origins), [start_conditions.LABEL, LABEL])
+    made = issues.create(title_of(version), summary_body(version, gate, origins, issues.ref), [start_conditions.LABEL, LABEL])
     return int(made["number"])
 
 
@@ -180,7 +184,7 @@ def _close_origins(issues: Tracker, version: str, number: int, body: str) -> Non
     """まとめの Issue `number`（本文 `body`）へ確認を移した元の Issue のうち、開いているものを閉じる。"""
     for origin in origin_numbers(body):
         if not issues.is_closed(origin):
-            note = f"v{version} のリリースと同時に閉じる。残っていた確認は #{number}（{title_of(version)}）へ移した。"
+            note = f"v{version} のリリースと同時に閉じる。残っていた確認は {issues.ref(number)}（{title_of(version)}）へ移した。"
             issues.close_with_note(origin, note)
 
 
@@ -189,7 +193,7 @@ def _take_over(issues: Tracker, version: str, number: int, old: dict[str, Any]) 
     moved = [c["text"] for c in start_conditions.read_conditions(old["body"]) if not c["checked"] and c["kind"] in CONFIRMS]
     if moved:
         _put_conditions(issues, number, _dated_body(carried(issues.body(number), moved)))
-    issues.close_with_note(int(old["number"]), f"残っていた確認は #{number}（{title_of(version)}）へ移した。")
+    issues.close_with_note(int(old["number"]), f"残っていた確認は {issues.ref(number)}（{title_of(version)}）へ移した。")
 
 
 def confirmations_note(issues: Tracker, version: str) -> str:

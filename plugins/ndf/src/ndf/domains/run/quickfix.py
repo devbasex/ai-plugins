@@ -112,7 +112,7 @@ def take_pull(main: Path, outside: Outside, number: int) -> None:
     if is_fix(job.data):
         return
     if "status" in job.data:
-        raise Refused(f"#{number} は Issue として流した記録がある")
+        raise Refused(f"{job.name} は Issue として流した記録がある")
     pull = outside.pull_reader().pull(number)
     refused = pull_refusal(pull)
     if refused is not None:
@@ -132,7 +132,7 @@ def to_issue(job: Job, issues: Tracker, reason: str) -> int:
     `prior.start_point`）。PR には切り替え先を書いて閉じ、ロックを外して記録を終える。もう切り替えた PR なら、何もせずに同じ番号を返す。"""
     data = job.data
     if not is_fix(data):
-        raise Refused(f"#{job.number} は即時修正の PR の記録でない")
+        raise Refused(f"{job.name} は即時修正の PR の記録でない")
     if data.get("status") == flow.CLOSED and "issue" in data[KEY]:
         return int(data[KEY]["issue"])
     if data.get("status") == flow.DONE:

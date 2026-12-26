@@ -78,7 +78,7 @@ from typing import Optional
 from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.domains.run import (
     advance,
     assignees,
@@ -299,7 +299,7 @@ def _to_issue(number: int, reason: str, main: Path, account: Optional[str]) -> i
     except quickfix.Refused as exc:
         return result.emit(result.stopped(TOOL, "precondition", str(exc)))
     item = {"name": f"#{number}", "result": flow.CLOSED, "issue": issue, "reason": job.data.get("reason")}
-    summary = f"即時修正の PR #{number} を Issue #{issue} へ切り替えた。ndf run {issue} で続ける"
+    summary = f"即時修正の PR #{number} を Issue {tracker.shown_ref(main, issue)} へ切り替えた。ndf run {issue} で続ける"
     return result.emit(result.result(TOOL, result.OK, summary, items=[item], metrics={"issues": 1}))
 
 
