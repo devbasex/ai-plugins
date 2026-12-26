@@ -170,9 +170,9 @@ def test_リリースを持たないリポジトリは設定の間隔ごとに�
 
 
 def test_間隔は設定のキーで変えられ_書かなければ上限の設定の値(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert stocktake.interval() == stocktake.limits.seconds(stocktake.INTERVAL)
-    monkeypatch.setattr(stocktake.settings, "Settings", lambda *_args: _Resolved(120))
-    assert stocktake.interval() == 120.0
+    assert stocktake_run.interval() == stocktake_run.limits.seconds(stocktake_run.INTERVAL)
+    monkeypatch.setattr(stocktake_run.settings, "Settings", lambda *_args: _Resolved(120))
+    assert stocktake_run.interval() == 120.0
 
 
 class _Resolved:
@@ -180,7 +180,7 @@ class _Resolved:
         self.value = value
 
     def resolve(self, key: str) -> Any:
-        assert key == stocktake.SETTING
+        assert key == stocktake_run.SETTING
         return type("Got", (), {"scope": "pc", "value": self.value})()
 
 

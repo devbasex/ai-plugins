@@ -44,6 +44,11 @@ NAMED = 20
 MOST_PARTS = 10
 
 
+def health_interval() -> float:
+    """前に測ってから次に測るまでの間隔の秒。"""
+    return limits.value(POLICY, "interval")
+
+
 class Reading(NamedTuple):
     """1 回測った結果。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
     `parts` は値の内訳（名前 → 数。計画に残し、前の値と並べて根拠に載せる）。"""

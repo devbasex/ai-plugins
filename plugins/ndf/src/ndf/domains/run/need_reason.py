@@ -53,3 +53,9 @@ def give(issues: _Bodies, number: int, origins: Iterable[int]) -> None:
     """Issue `number` の本文に、元の Issue `origins` から写した必要な理由を書く。もう理由があれば変えない。"""
     if reason_of(issues.body(number)) is None:
         issues.put_in_body(number, HEADING, reason_section(copied_reason(issues, origins)))
+
+
+def give_wished(issues: _Bodies, number: int, source: str) -> None:
+    """Issue `number` の本文に、オーナーが設定などで求めたもの（`source`）から出た起票であることを、必要な理由として書く。もう理由があれば変えない。"""
+    if reason_of(issues.body(number)) is None:
+        issues.put_in_body(number, HEADING, reason_section(f"{WISH}（{source}）"))

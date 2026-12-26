@@ -40,7 +40,7 @@ from ndf import cli, contracts
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits, result
-from ndf.core import places, tracker
+from ndf.core import places, settings, tracker
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import cli as backlog_cli
 from ndf.domains.backlog import depth, state, sub_scope
@@ -68,6 +68,9 @@ PROMPT = "workflow/queue/stocktake.md"
 SCHEMA = "workflow/queue/stocktake.schema.json"
 # 操作だけの Issue を回答させる指示（トグルがオンのときだけ足す）
 OPERATION_RULES = "workflow/queue/stocktake_operation.md"
+# 間隔の設定のキーと、書いていないときの上限の設定
+SETTING = "queue.stocktake_interval_seconds"
+INTERVAL = "queue.stocktake-interval"
 # 差分の棚卸しの AI の 1 回の秒の上限の方針（見直し・大整理は `ndf issues depth-limits` の秒）
 LIMIT = "queue.stocktake-run"
 # AI に許す Tool（Skill の手順で `ndf issues` を打ち、リポジトリを読む）
@@ -120,6 +123,12 @@ class After(NamedTuple):
     pulls: Pulls
     label: Optional[Label] = None
     mark: Optional[Mark] = None
+
+
+def interval() -> float:
+    """リリースを持たないリポジトリで差分の棚卸しを流す間隔の秒。設定に書いていなければ上限の設定の値。"""
+    got = settings.Settings(None, None, os.environ).resolve(SETTING)
+    return limits.seconds(INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
 
 
 def _inputs_folder(main: Path) -> Path:
