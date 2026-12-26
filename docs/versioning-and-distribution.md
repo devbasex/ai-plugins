@@ -80,7 +80,7 @@ NDF が開発版チャネルを持つリポジトリで使う版の形として�
 | 項目 | 11.0.0 での扱い |
 | --- | --- |
 | 版数 | `plugins/ndf/.claude-plugin/plugin.json` と `.codex-plugin/plugin.json` の `version` が `11.0.0`（版上げの PR と入れ替えの PR は同じ 1 本） |
-| 出し方 | `release-cd.yml` の 1 本が、版上げの PR の承認の証跡の確かめ（commit status `ndf/release-approval`）・merge queue への投入・タグ `ndf--v11.0.0` と GitHub Release を持つ。`release-approval.yml`・`ndf-next*.yml` は無い |
+| 出し方 | `release-cd.yml` の 1 本が、版上げの PR の組み立て（`assemble`）と、タグ `ndf--v11.0.0` と GitHub Release の作成（`publish`）を持つ。`release-approval.yml`・`ndf-next*.yml` は無い |
 | 利用者の更新 | 同じ設定ディレクトリを使うコンテナは同じ日にまとめて上げる。手順（U1〜U5）は GitHub Release [ndf v11.0.0](https://github.com/devbasex/ai-plugins/releases/tag/ndf--v11.0.0) にある |
 | 10 系へ戻す | 10 系の中身（`ndf--v10.27.77` と同じ）を `11.0.1` として出す。版数を下げると取得元が中身を受け取らないため、戻す版も PATCH で上げる（#3341 の決定 10） |
 | 10 系のタグに留まる | 下の「利用者が過去の版へ戻る」の手順で `ndf--v10.27.77` へ固定する |
@@ -149,7 +149,7 @@ ref の書き方は `owner/repo@ref` と `git-url#ref` の 2 つで、
 `owner/repo@ref` も受け取る。`claude plugin install` に版を指定する手段は無い（これは確定）。
 
 **承認の前に版上げの Pull Request の中身を試すときは、その head（`release/v<版>`）から隔離した設定ディレクトリへ入れる。**
-`release-verification-steps.py verify-install --ref release/v<版>` が行い、手順は「取得元の登録を確かめる」にある。
+手順は「取得元の登録を確かめる」にある。
 
 **サードパーティのマーケットプレイスは自動更新が既定で無効である。** `main` へ出した版が
 即座に全利用者へ届くわけではなく、利用者が `marketplace update` を実行した時点で届く。
@@ -158,42 +158,42 @@ ref の書き方は `owner/repo@ref` と `git-url#ref` の 2 つで、
 
 **正式版のたびに、`main` から `release/v<版>` を切って版上げと版数の記載のコミットを積み、
 `main` 宛の Pull Request（版上げの PR）を作る。** 変更点（利用者向けの変化と移行の手順）は、含む PR の本文から組んで
-版上げの PR の本文に載せる。 組み立ては `release-cd.yml` の `assemble`（`ndf release-steps assemble`）が行い、
+版上げの PR の本文に載せる。組み立ては `ndf run --release <幅>` か、`release-cd.yml` の `assemble`（`ndf release-steps assemble`）が行い、
 版数の記載は `.ndf/release.json` の手順が書く。リリース承認はこの PR の HEAD に対して**マージの前に**取る。
 `main` へ直接コミットしない。スプリントの Pull Request も `main` から切って `main` へ出す。
 
-**リリース承認ゲートは版上げの PR での 1 回である。** `main` の ruleset はレビューの承認を求めない（承認の数 0）。
-承認資料と承認の証跡（承認したコミットの 40 桁）を版上げの PR へコメントで置き、誰がいつ承認したかは、
-GitHub が付けた証跡のコメントの作成者と作成時刻で読む。`release-cd.yml` の `approval-check` が証跡を確かめて
-PR の HEAD へ必須チェック `ndf/release-approval` を付け、証跡の無い PR・証跡と HEAD の違う PR・書き込みの権限の
-無い人の証跡だけの PR は `main` へマージできない。
+**リリースの承認は版上げの PR での 1 回で、GitHub のレビューか `ndf run` の承認の工程で受ける。** `release-cd.yml` は承認を
+確かめない。`main` の ruleset もレビューの承認を求めない（承認の数 0）ので、承認の前のマージを GitHub は止めない。
+マージする人が、承認を受けたことを確かめてからマージする。`ndf run --release <幅>` で出すときは、マージの前で止まって承認を求める。
 
-**マージは NDF が merge queue へ入れて行い、管理者の迂回（`--admin`）を使わない。** マージの方式は merge commit である。
-承認の後に `release/v<版>` へコミットが足されれば HEAD が動き、承認を取り直すまでマージされない。
+**マージは `ndf run` の続き・`ndf ci merge`・GitHub の画面のどれかで merge queue へ入れて行い、管理者の迂回（`--admin`）を使わない。**
+マージの方式は merge commit である。承認の後に `release/v<版>` へコミットが足されて HEAD が動いたら、承認を取り直す。
+`ndf ci merge` は、`--match-head-commit` に承認した HEAD を渡すと、HEAD が動いていればマージしない。
 
 **`main` へ直接 push しない。** `main` を守る ruleset は Pull Request のマージだけを通す。必須のチェックの一覧は
 `gh api repos/<owner>/<repo>/rules/branches/main` で読み、ワークフローのジョブとの食い違いは
 突き合わせのチェック（`required-checks-check`、`scripts/check-required-checks.py`）が Pull Request ごとに知らせる。
 
+`ndf run` を使わずに手で進めるときは、次の順に打つ。
+
 ```bash
 gh workflow run release-cd.yml --ref main -f step=assemble -f level=patch       # 版上げの PR を組み立てる
-plugins/ndf/bin/ndf release-steps present --root . --pr <番号>                  # 承認資料を PR へ置く
-plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approved --presented <HEAD> --by user   # 承認を得てから
+# 版上げの PR を GitHub でレビューし、承認を得てから打つ
+plugins/ndf/bin/ndf ci merge --pr <番号> --match-head-commit <承認した HEAD>    # merge queue へ入れる
 ```
 
-証跡のコメントで `approval-check` と `merge` が動き、HEAD と承認が一致すれば merge queue へ入れる。承認の判定を
-打ち直したとき（PR の本文の編集など、コメント以外で動いたとき）は、`merge` を
-`gh workflow run release-cd.yml --ref main -f step=merge -f pr=<番号>` で起動する。
+マージすると、`main` への push で `release-cd.yml` の `publish` が動き、タグと GitHub Release を作る。
 
-**`release-cd.yml` は利用者の token（秘密 `NDF_RELEASE_TOKEN`）を使う。** fine-grained の personal access token で、
-対象のリポジトリへ次の権限を持たせる。足りないと、組み立て・証跡の確かめ・マージのどれかが 403 で止まる。
+**`release-cd.yml` の `assemble` は利用者の token（秘密 `NDF_RELEASE_TOKEN`）を使う。** `GITHUB_TOKEN` で作った版上げの PR では
+CI が起動しないためである。fine-grained の personal access token で、対象のリポジトリへ次の権限を持たせる。足りないと組み立てが止まる。
+秘密が無ければ `github.token` で組み立て、版上げの PR の CI は手で起動し直す。`publish` はこの token を使わず、`github.token` で動く。
 
-| 権限 | 使う所 |
+| 権限 | `assemble` が使う所 |
 | --- | --- |
-| Contents: Read and write | 版上げのブランチの push・マージ |
-| Pull requests: Read and write | 版上げの PR の作成・コメント・merge queue への投入 |
-| Commit statuses: Read and write | `approval-check` が `ndf/release-approval` を付ける |
-| Metadata: Read-only | 証跡の書き手の権限を読む（必須の権限） |
+| Contents: Read and write | リポジトリの取得・版上げのブランチの push |
+| Pull requests: Read and write | 版上げの PR の作成と本文の書き込み・含む PR の読み取り |
+| Commit statuses: Read-only | 含む PR の CI の結論の読み取り |
+| Metadata: Read-only | ほかの権限に付く必須の権限 |
 
 **Pull Request の宛先は `main` である。** 既定ブランチが `main` のため、`gh pr create` は指定しなくても `main` を宛先にする。
 
@@ -228,10 +228,12 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 
 **手元からタグを打たない。** 同じ名前のタグが別のコミットを指して origin にあると、CD の publish は
 「origin のタグが別のコミットを指す」で止まり、直すにはタグの付け替え（強制 push）が要る。
-手で動かすのは CD が失敗したときと CD を外したときだけで、`main` のコミットを指定して同じ処理を呼ぶ。
+手で動かすのは CD が失敗したときだけである。push で動いた公開が止まったら、実行の要約が示す原因を直し、止まった実行を再実行する
+（その push で入ったコミットの範囲を引き継ぐ）。`step=publish` は起動した時点の `main` の先頭のコミットだけを見るので、この打ち直しには使わない。
 
 ```bash
-gh workflow run release-cd.yml --ref main -f step=publish
+gh run rerun <実行の ID> --failed                                # push の公開が止まったとき
+gh workflow run release-cd.yml --ref main -f step=publish        # main の先頭のコミットを公開する
 ```
 
 ## 版数を持つ箇所
@@ -262,7 +264,7 @@ gh workflow run release-cd.yml --ref main -f step=publish
 誤って伝えるか、書かれたとおりに実行できない。
 
 **指示書（`AGENTS.md` / `CLAUDE.md`）には版数を書かない。** 版上げの `bump` が版数を書き換えると、
-Pull Request で上限に収まった指示書の読み込み量が版上げの時点で伸び、指示書のチェックで止まるためである。
+指示書の読み込み量が版上げのたびに変わるためである。
 
 | 箇所 | 何を書くか | 突き合わせ先 |
 | --- | --- | --- |
@@ -330,11 +332,9 @@ Pull Request で上限に収まった指示書の読み込み量が版上げの�
 4. Skill の数が増減した場合は、`README.md` と `plugins/ndf/README.md` に書かれた数を書き直す
 5. `python3 scripts/check-doc-staleness.py --root .` を実行し、説明文書に残った古い版数を
    出力の行番号のとおりに直す
-6. `python3 plugins/ndf/scripts/instructions-check.py --root .` を実行し、リリース済み版の段落が
-   指示書に残っていないかを見る。落ちた段落はその主題の文書の一式の断片へ移す
-7. 破壊的変更がある場合は明示
-8. テストを実行
-9. **正式版として `main` を進めた後、CD がリリースタグと GitHub Release を作ったことを確かめる**（手で打たない。上の「正式版を出す」）
+6. 破壊的変更がある場合は明示
+7. テストを実行
+8. **正式版として `main` を進めた後、CD がリリースタグと GitHub Release を作ったことを確かめる**（手で打たない。上の「正式版を出す」）
 
 **すべての版数を機械的に置換しない。** 履歴（確定仕様、`CLAUDE.md` の
 現行版の段落、`docs/development-history/`）、記録（`issues/`）、意図的に前の版を指す文（取り消しの説明）は
@@ -373,7 +373,6 @@ rm -rf "$ISO"
 - 取れたことの裏付けは clone の checkout で見る。`release/v<版>` の ref で登録すると
   `git -C "$ISO/claude/plugins/marketplaces/ai-plugins" config --get remote.origin.fetch` は
   登録した ref を指す refspec を返す（`develop` で実測した値は `+refs/heads/develop:refs/remotes/origin/develop`。正式版の登録は `main` のまま）
-- NDF の工程では `release-verification-steps.py verify-install --ref <ref>` が同じ手順を行う
 
 ## 利用者が過去の版へ戻る
 
