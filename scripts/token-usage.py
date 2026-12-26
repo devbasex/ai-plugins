@@ -6,14 +6,14 @@
 
     python3 scripts/token-usage.py [--min-version 10.14.0] [--by version,mode,model]
                                    [--format md|json] [--repo <リポジトリ>] [--prs-json <キャッシュ>]
-                                   [--since <時刻>] [--until <時刻>] [--sessions-out <パス> --no-ledger]
+                                   [--since <時刻>] [--until <時刻>] [--no-ledger]
 
 期間は半開区間 `[--since, --until)` で、どちらも時差つきの ISO 8601（例: 2026-11-18T00:00:00+09:00）。
 `--repo` に `<所有者>/<リポジトリ>` の slug かそのリポジトリのディレクトリを渡すと、PR の URL を一意に寄せた
 分母（`unique_prs`）と、その PR を持つ会話の費用・所要の合計（`pr_cost_total`・`pr_minutes_total`）を出す。
 
 軸 `version` は動いた版（会話を動かした NDF の版）、軸 `release` は載った版（会話が作った PR が載った正式版。
-寄せ方は `lib/release_map.py` で、`measure/claude-p-usage.py` と同じ）。`release` の軸のときだけ PR の一覧を読む。
+寄せ方は `lib/release_map.py`）。`release` の軸のときだけ PR の一覧を読む。
 
 読む記録（ほかに、計画が起動した `claude -p` の使用量の帳簿 `--usage-root` の行を、その時刻に動いていた
 会話の supervisor / worker の層へ加える。Skill を回すステップの行（`full`）は会話が残るため読まない）:
@@ -29,8 +29,7 @@
 時刻が範囲に入る会話へ寄せる。
 
 **出力に会話の本文・ファイルのパス・リポジトリ名・会話の ID を載せない。** 集計値は
-`docs/metrics/` へコミットするため、他社のリポジトリ名も残さない。会話の ID は `--sessions-out` で
-名指ししたファイルにだけ書く（使用量ログとの突き合わせ用で、コミットしない）。
+`docs/metrics/` へコミットするため、他社のリポジトリ名も残さない。
 """
 
 from __future__ import annotations
@@ -54,7 +53,7 @@ import mdtable  # noqa: E402
 import versions  # noqa: E402
 from transcript_agents import layer_of, role_of  # フェーズの語彙は 1 か所に置く
 import usage_ledger  # 計画が起動した claude -p の使用量の帳簿（#1142）
-import release_map  # 載った版への寄せ方（#1316。claude-p-usage.py と同じ関数）
+import release_map  # 載った版への寄せ方（#1316）
 
 # 換算費用の単価は配布する lib/token_rates.py が正本（#2262 の決定 10）
 from token_rates import READ_RATE_DEFAULT, READ_RATES, WEIGHTS, read_rate  # noqa: E402,F401
@@ -380,7 +379,6 @@ class Session:
     external: list = field(default_factory=list)
     release: str = "-"  # 載った版（軸 release のときだけ place_releases が決める）
     release_by: str = "-"  # 寄せ方（release_commit / merged_at / time_only）
-    sid: str = ""  # 会話の ID（主の会話の JSONL の stem）。--sessions-out だけが書き、表には載せない
     _targets: dict = field(default_factory=dict, repr=False, compare=False)  # slug -> 照合した PR の番号（target_prs）
 
     def target_prs(self, slug: str | None) -> tuple[int, ...]:
@@ -517,7 +515,6 @@ def read_claude(root: Path, idle_cap: int, until: float | None = None, since: fl
                 # 会話の所要は親とサブエージェントの行の時刻を合わせた並びで測る（子だけが動いた区間も入れ、重なる区間は一度だけ）
                 active,
                 dict(roles),
-                sid=main.stem,
             )
         )
     return sessions, seats, dict(skipped)
@@ -878,11 +875,6 @@ def unique_prs(sessions: list[Session], repo: str) -> dict[str, list[Session]]:
     return dict(out)
 
 
-def pr_sessions(sessions: list[Session], repo: str) -> list[Session]:
-    """対象リポジトリの PR を持つ会話（`pr_cost_total` に費用を足す会話）を重複なしで。"""
-    return [s for s in sessions if s.target_prs(repo)]
-
-
 def pr_totals(sessions: list[Session], repo: str) -> dict:
     """一意な PR の数と、その PR を持つ会話の 3 層の費用・所要（分）の合計。会話は PR を何本持っても 1 回だけ足す。"""
     groups = unique_prs(sessions, repo)
@@ -1202,28 +1194,6 @@ def resolve_repo(value: str) -> tuple[Path | None, str | None]:
     return None, None
 
 
-def row_cost_w5(s: Session) -> float:
-    """会話の費用を、書き込みをすべて 5 分の重みで数えて出す（claude-p-usage.py の `row_cost` と同じ換算。使用量ログの行は
-    5 分と 1 時間の書き込みを分けないので、plan-cost が起動全体の費用からこの値を引いて重複分だけを除けるようにする）。"""
-    return sum(r.usage.cost - (WEIGHTS["w1h"] - WEIGHTS["w5"]) * r.usage.w1h for r in s.roles.values())
-
-
-def write_sessions(path: Path, sessions: list[Session], repo: str) -> None:
-    """U1 の分子（`pr_cost_total`）に費用を足した会話の ID と、その会話から足した期間の内の費用（`row_cost_w5`）を、
-    1 行に `<会話の ID>\t<費用>`・ID の昇順・重複なしで書く（claude-p-usage.py plan-cost --counted が読む。PR を持たず
-    `pr_cost_total` に入らない会話は載せず、plan-cost が足す。期間の終わりをまたいだ起動は、plan-cost が起動全体の費用から
-    この費用を引いた残りを足す）。
-
-    既存のファイルは上書きせず `FileExistsError`。会話の ID を含むので、所有者だけが読み書きできる権限で作る。"""
-    costs: dict[str, float] = {}
-    for s in pr_sessions(sessions, repo):
-        if s.sid:
-            costs[s.sid] = costs.get(s.sid, 0.0) + row_cost_w5(s)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("".join(f"{i}\t{costs[i]:.4f}\n" for i in sorted(costs)))
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="ndf の版ごとのトークン消費と所要時間を集計する")
     home = Path(os.path.expanduser("~"))
@@ -1255,8 +1225,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--no-ledger",
         action="store_true",
-        help="使用量の帳簿（--usage-root）を読まない。U1 の測り直しで使う（計画起動の分は claude-p-usage.py plan-cost が"
-        "使用量ログの対象リポジトリの行から足す。帳簿はリポジトリを持たず、使用量ログと同じ起動を二重に持ち得る）",
+        help="使用量の帳簿（--usage-root）を読まない（帳簿の行はリポジトリを照合せずに時刻で会話へ寄せるので、対象リポジトリの会話だけを数えるときに渡す）",
     )
     ap.add_argument(
         "--since",
@@ -1267,12 +1236,6 @@ def main(argv: list[str] | None = None) -> int:
         help="この時刻ちょうどとそれより後の記録の行を読まない（ISO 8601 で時差つき。例: 2026-09-24T09:00:00Z）。"
         "進行中の会話を含むときに、期間の後に足された行を除く。ただし期間内に始まった応答の確定した usage が"
         "期間の後に追記されると費用は変わるので、同じ値を作り直すには入力のログのスナップショットを残す",
-    )
-    ap.add_argument(
-        "--sessions-out",
-        type=Path,
-        help="U1 の分子（pr_cost_total）に費用を足した会話の ID と足した費用を 1 行に 1 つ（タブ区切り）・昇順で書く新しいファイル"
-        "（claude-p-usage.py plan-cost --counted が読む）。--repo が要り、既存のファイルには書かない",
     )
     args = ap.parse_args(argv)
     by = [a.strip() for a in args.by.split(",") if a.strip()]
@@ -1293,13 +1256,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     if RELEASE_AXIS in by and repo_dir is None:
         ap.error("軸 release には --repo にリポジトリのディレクトリを渡す（PR の一覧・タグ・リリースのコミットを読むため）")
-    if args.sessions_out:
-        if slug is None:
-            ap.error("--sessions-out には対象リポジトリを --repo で渡す（U1 の分子に入れた会話を決めるため）")
-        if not args.no_ledger:  # 帳簿の行は別のリポジトリの計画の分も時刻だけで会話へ寄せ、plan-cost の分と重なる
-            ap.error("--sessions-out には --no-ledger を付ける（U1 の計画起動の分は plan-cost が使用量ログから足す）")
-        if args.sessions_out.exists():
-            ap.error(f"--sessions-out の書き先が既にある（上書きしない）: {args.sessions_out}")
     usage_root = None if args.no_ledger else args.usage_root
     sessions, unlinked, skipped = collect(
         args.claude_root, args.codex_root, args.kiro_root, args.idle_cap, until, args.min_version, usage_root, since=since
@@ -1320,12 +1276,6 @@ def main(argv: list[str] | None = None) -> int:
         "unlinked_ledger": skipped.pop("帳簿の寄せ先が無い", 0),
         "skipped": skipped,
     } | result.get("meta", {})
-    if args.sessions_out:
-        try:
-            write_sessions(args.sessions_out, sessions, slug)
-        except OSError as exc:  # 集計の間に作られた・置き場が無いなど
-            print(f"--sessions-out へ書けない: {args.sessions_out}: {exc}", file=sys.stderr)
-            return 2
     if args.format == "json":
         json.dump(result, sys.stdout, ensure_ascii=False, indent=1)
         sys.stdout.write("\n")

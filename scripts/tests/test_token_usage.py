@@ -717,43 +717,6 @@ def test_since_without_offset_is_rejected(tmp_path):
         assert p.returncode == 2 and "--since" in p.stderr, bad
 
 
-def _add_session_without_pr(roots: dict, sid: str) -> None:
-    """PR を作らない会話（計画が起動して会話の記録が残った claude -p など）。"""
-    _add_session(roots, sid, "10.16.0")
-    f = roots["claude"] / "-work-x" / f"{sid}.jsonl"
-    f.write_text(f.read_text(encoding="utf-8").replace("gh pr create --draft --base develop", "echo"), encoding="utf-8")
-
-
-def test_sessions_out_lists_only_sessions_in_pr_cost_total(tmp_path):
-    """--sessions-out は U1 の分子に費用を入れた会話と、その会話から足した費用だけ。PR を持たない会話は載せず、
-    plan-cost に足させる。費用は書き込みを 5 分の重みで数えた値（plan-cost の使用量ログの換算と同じ）で、
-    期間の終わりをまたいだ起動の重複分を plan-cost が差し引くのに使う。"""
-    roots = build(tmp_path)
-    _add_session(roots, SID2, "10.17.0")
-    _add_session(roots, "00000000-0000-0000-0000-000000000000", "10.9.1")  # --min-version で落ちる
-    _add_session_without_pr(roots, "77777777-0000-0000-0000-000000000000")
-    out = tmp_path / "sessions.txt"
-    p = run(roots, "--min-version", "10.14.0", "--repo", "acme/secret-repo", "--no-ledger", "--sessions-out", str(out))
-    assert p.returncode == 0, p.stderr
-    lines = [line.split("\t") for line in out.read_text(encoding="utf-8").splitlines()]
-    assert [sid for sid, _ in lines] == [SID, SID2]
-    w5_cost = U_COST - (2.0 - 1.25) * 200  # 1 応答の 1 時間の書き込み 200 を 5 分の重みで数える
-    assert float(dict(lines)[SID2]) == pytest.approx(4 * w5_cost)  # _add_session は conductor の 4 応答だけを写す
-    assert SID not in p.stdout  # 表には会話の ID を載せない
-    assert out.stat().st_mode & 0o777 == 0o600  # 会話の ID を他の利用者に読ませない
-
-
-def test_sessions_out_refuses_an_existing_file_and_needs_repo(tmp_path):
-    roots = build(tmp_path)
-    out = tmp_path / "sessions.txt"
-    out.write_text("keep\n", encoding="utf-8")
-    p = run(roots, "--repo", "acme/secret-repo", "--no-ledger", "--sessions-out", str(out))
-    assert p.returncode == 2 and "--sessions-out" in p.stderr
-    assert out.read_text(encoding="utf-8") == "keep\n"
-    p = run(roots, "--no-ledger", "--sessions-out", str(tmp_path / "new.txt"))
-    assert p.returncode == 2 and "--repo" in p.stderr and not (tmp_path / "new.txt").exists()
-
-
 def test_skill_loaded_before_since_keeps_the_session(tmp_path):
     """期間の前に Skill を読み込み、期間の内に続けた会話は、版を引き継いで期間の内の使用量だけを数える。"""
     r = run_json(build(tmp_path), "--since", _ts(3), "--usage-root", _empty_ledger(tmp_path))
@@ -969,7 +932,7 @@ def test_usage_settled_after_until_is_counted_once_with_the_final_value(tmp_path
 
 
 def test_target_prs_are_matched_once_per_session(tmp_path, monkeypatch):
-    """対象 PR の照合は会話ごとに一度だけ。版ごと・期間全体・ID の出力で使い回す（cross-review r1-5）。"""
+    """対象 PR の照合は会話ごとに一度だけ。版ごと・期間全体で使い回す（cross-review r1-5）。"""
     mod = _module()
     roots = build(tmp_path)
     _add_session(roots, SID2, "10.17.0")
@@ -978,7 +941,6 @@ def test_target_prs_are_matched_once_per_session(tmp_path, monkeypatch):
     real = mod.pr_numbers
     monkeypatch.setattr(mod, "pr_numbers", lambda urls, slug: calls.append(slug) or real(urls, slug))
     mod.aggregate(sessions, ["version"], repo="acme/secret-repo")
-    mod.write_sessions(tmp_path / "ids.txt", sessions, "acme/secret-repo")
     assert len(calls) == len(sessions) == 2
 
 

@@ -169,3 +169,18 @@ def test_issue_5119_assembled_branch_is_a_release_branch_or_a_bundle_branch() ->
     assert names.is_assembled_branch("release/v1.2.3") and names.is_assembled_branch("release/bundle-4-5")
     assert not names.is_assembled_branch("feat/12") and not names.is_assembled_branch("main")
     assert not names.is_release_branch("release/bundle-4-5")
+
+
+@pytest.mark.parametrize(
+    "fmt,name,want",
+    [
+        ("release/v{version}", "release/v1.2.3", True),
+        ("release/v{version}", "release/vX", True),
+        ("release/v{version}", "release/v", False),
+        ("{plugin}/v{version}", "/v1", True),
+        ("rel.{version}", "relx1", False),
+        ("rel.{version}", "rel.1", True),
+    ],
+)
+def test_fits_branch_form(fmt, name, want):
+    assert names_decide.fits_branch_form(fmt, name) is want
