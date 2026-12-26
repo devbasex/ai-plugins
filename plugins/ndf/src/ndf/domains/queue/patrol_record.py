@@ -40,6 +40,10 @@ class Record:
     def running(self, now: datetime) -> bool:
         return self.until is not None and now < datetime.fromisoformat(self.until)
 
+    def before(self, at: str) -> bool:
+        """最後に始めた時刻が `at` より前か。"""
+        return datetime.fromisoformat(self.at) < datetime.fromisoformat(at)
+
 
 def _record_of(note: ref_notes.Note) -> Record:
     try:
@@ -80,6 +84,14 @@ def claim_patrol(repo: Path, kind: str, seen: Optional[Record], seconds: float, 
     commit = None if seen is None else seen.commit
     mine = Record("", now.isoformat(), lock.machine(), (now + timedelta(seconds=seconds)).isoformat(), commit)
     return _write_if_unchanged(repo, kind, mine, "" if seen is None else seen.sha)
+
+
+def note_patrol(repo: Path, kind: str, seen: Optional[Record], at: str, commit: str) -> Optional[Record]:
+    """計画の巡回のほか（版上げの後の測定）で `at` に済み、`commit` まで見たことを書き、その記録を返す。`seen` は直前に読んだ記録。
+    ほかの計画が流しているか、`seen` を読んだ後に始めていれば None。"""
+    if seen is not None and seen.running(datetime.now(timezone.utc)):
+        return None
+    return _write_if_unchanged(repo, kind, Record("", at, lock.machine(), None, commit), "" if seen is None else seen.sha)
 
 
 def end_patrol(repo: Path, kind: str, mine: Record, commit: Optional[str] = None) -> None:
