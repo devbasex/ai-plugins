@@ -128,11 +128,11 @@ def test_NDF_の追記だけが増えたときと本文が変わらないとき�
 
 
 class UnreadableAfterTriage(Editing):
-    """本文を読む見分けの工程（#6873）の後の 1 回（PR を出す前の読み直し）だけ、本文を読めなくする。"""
+    """本文を読む見分けの工程（`need_review`。#6873）の後の 1 回（PR を出す前の読み直し）だけ、本文を読めなくする。"""
 
     def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
         answer = super().decide(prompt, cwd, step, schema)
-        self.unreadable = True
+        self.unreadable = schema.endswith("need_review.schema.json")
         return answer
 
 

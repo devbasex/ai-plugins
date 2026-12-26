@@ -48,7 +48,7 @@
     "questions": {
       "when": "回答を待つ質問を読む",
       "command": "ndf ask list",
-      "avoid": "Issue の設計の承認を ndf ask で自分で出す（着手の条件の decide: 設計の承認 は ndf supervisor が 1 件だけ質問にする。自分でも出すと質問が 2 つになるので、その質問を読んで人へ出す）",
+      "avoid": "Issue の要求の承認・設計の承認を ndf ask で自分で出す（着手の条件の decide: 要求の承認・decide: 設計の承認 は ndf supervisor が 1 件だけ質問にする。自分でも出すと質問が 2 つになるので、その質問を読んで人へ出す）",
       "window": null,
       "events": []
     },

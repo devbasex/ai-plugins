@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts, identity, process_group
-from ndf.adapters import git, github, github_actions, github_queue
+from ndf.adapters import git, github, github_actions
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places, tracker
@@ -48,7 +48,7 @@ from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
-    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, discover_run, doc_split_world, health, holds,
+    account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, design_world, discover_run, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -83,7 +83,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, criteria_marks, debt, design_gate, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
+    ab_decide, children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
@@ -176,6 +176,7 @@ def _started_name(key: int) -> str:
 class World(
     approval_world.ApprovalOps,
     debt_world.DebtPatrolOps,
+    design_world.DesignOps,
     doc_split_world.DocSplitOps,
     LockOps,
     release_ask_world.ReleaseAskOps,
@@ -442,26 +443,6 @@ class World(
         facts = decisions.Facts(titles[0] if titles else "", issues.body(number), reason, *design)
         decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
 
-    def _design(self, url: str) -> tuple[Optional[decisions.Design], str]:
-        """設計の PR `url` の題・本文・先頭のコミットと、変えて残っているファイル。読めなければ None と読めなかった理由
-        （質問は止めずに、読めなかった理由を分かったことに書いて出す）。"""
-        found = decisions.pull_of(url)
-        if found is None:
-            return None, f"{url} は PR の URL でない"
-        hub = github.GitHub(found[0], github.client())
-        try:  # GitHub: 設計の PR を読めなくても、決めることの質問は理由を添えて出す
-            pull = hub.pull(found[1])
-            rows = github_queue.pull_file_rows(hub, found[1])
-        except github.GitHubError as exc:
-            return None, str(exc)
-        files = tuple(r["filename"] for r in rows if r["status"] != "removed")
-        return decisions.Design(url, pull.title, pull.body, pull.head_sha, files), ""
-
-    def design_merged(self, main: str, number: int, design: str) -> bool:
-        """Issue `number` の設計の承認の行が指す設計の PR `design` が、マージ済みか（#7192）。"""
-        found = decisions.pull_of(design_gate.link_of(design, self._issues(main).link(number)))
-        return found is not None and bool(github.GitHub(found[0], github.client()).pull(found[1]).merged)
-
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""
         if not decisions.decide_in_issue(self._issues(main), number, condition, choice, reason):
@@ -537,12 +518,6 @@ class World(
     def require_release_approval(self, main: str) -> None:
         """次の版上げに、設定によらず人の承認を求める（`release.ask_approval`。#7037）。"""
         release.ask_approval(self._run_folder(main))
-
-    def require_design(self, main: str, number: int) -> None:
-        """Issue の受け入れ条件に、設計の承認を待つ行（`design_gate.CRITERION`）を足す。もう設計の承認の行があれば足さない（#6587）。"""
-        issues = self._issues(main)
-        if not criteria_marks.has_design(issues.body(number)):
-            issues.add_criterion(number, design_gate.CRITERION)
 
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
         """人の作業 `work` を本文の `## 着手の条件` の末尾に足し、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。

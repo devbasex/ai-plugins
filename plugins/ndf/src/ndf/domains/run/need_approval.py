@@ -2,8 +2,8 @@
 
 必要なのは、新しい機能・使い勝手の変更・オーナーの要望だけである。次の順に決め、AI が選んだ結果は記録の `KEY` に残す。
 
-1. 本文に要求の承認の行があれば必要
-2. 設計の承認の行がある Issue（同じ判断を 2 度問わない）・課題発見が起票した Issue・リファクタリングの Issue は、AI に聞かずに不要
+1. 本文の受け入れ条件か着手の条件に要求の承認の行があれば必要
+2. 設計の承認が済んだ Issue（同じ判断を 2 度問わない。済んでいないものは、先に要求の承認へ置き換わる。`design_move`）・課題発見が起票した Issue・リファクタリングの Issue は、AI に聞かずに不要
 3. ほかは、読むだけの AI が Issue の種類（`need_approval.schema.json` の `kind`）を選ぶ。工程の定義の `approval.kinds` の種類なら必要
 
 AI が失敗したら工程の失敗として止まり、見分けないまま先へ進まない。
@@ -28,7 +28,7 @@ _DISCOVERED = re.compile(rf"^{re.escape(discovered.HEADING.split('{')[0])}", re.
 def need_approval(job: Job, step: Mapping[str, Any], issue: Mapping[str, Any]) -> bool:
     """工程 `step` の Issue `issue`（`title`・`body`）に、要求の承認が必要か。"""
     body = issue["body"]
-    if requirement_gate.has_condition(body):
+    if criteria_marks.has_requirement(body):
         return True
     if criteria_marks.has_design(body) or _DISCOVERED.search(body) or refactoring.is_refactoring(issue["title"]):
         return False

@@ -15,7 +15,8 @@
 承認した受け入れ条件と決めることのスナップショットを本文に残し、作り始める前に照らす。意味が変わっていれば、承認を取り直す（`requirement_snapshot`。#7076）。
 
 マージ済みの PR の残りを作る続きの回（記録の `before`）では見直さない。前の回が見直した条件で作り始めているためである。
-ただし、要求の承認の後に意味が変わっていれば、続きの回でも承認を取り直す。
+ただし、要求の承認の後に意味が変わっていれば、続きの回でも承認を取り直す。設計の承認を待つ Issue は、始めに要求の承認へ置き換えるので
+（`design_move`。#7077）、設計の PR がマージ済みでも、続きの回で要求の承認を求める。
 """
 
 from __future__ import annotations
@@ -24,7 +25,18 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.domains.run import claims, criteria_edits, leftover, need_approval, requirement_gate, requirement_snapshot, start_conditions
+from ndf.adapters.github_pulls import pull_url
+from ndf.domains.run import (
+    claims,
+    criteria_edits,
+    criteria_marks,
+    design_move,
+    leftover,
+    need_approval,
+    requirement_gate,
+    requirement_snapshot,
+    start_conditions,
+)
 from ndf.domains.run.criteria_edits import Edit, one_line
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
@@ -38,15 +50,20 @@ UNCLEAR = "unclear"
 
 def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """受け入れ条件を AI に見直させ、直しを Issue の本文へ書く。人へ問うことが残れば、回答を待って止まる。"""
+    guarded = job.feature(requirement_gate.FEATURE)
     issue = job.outside.issue(job.number)
+    if guarded and design_move.is_waiting(issue["body"], left := _merged_unmet(job)):
+        job.outside.replace_design(job.number, left)
+        job.say("決まっていない設計の承認を、要求の承認に置き換えた")
+        issue = job.outside.issue(job.number)
     body = issue["body"].removesuffix(NO_COMMENTS)
     _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
-    guarded = job.feature(requirement_gate.FEATURE)
     changed = requirement_snapshot.changed_reason(job, step, body) if guarded else None
-    if job.data.get("before") and changed is None:
+    named = _names_requirement(job, body)
+    if job.data.get("before") and changed is None and not named:
         job.skip()
         return
-    if not (guarded and need_approval.need_approval(job, step, {**issue, "body": body})):
+    if not (named or guarded and need_approval.need_approval(job, step, {**issue, "body": body})):
         _review_alone(job, step, body)
         return
     # 材料をまとめる前に人が行を書いて承認した Issue は、承認の不要な Issue と同じに見直す
@@ -56,6 +73,20 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
         _review_for_approval(job, step, body, changed)
     if requirement_snapshot.snapshot_of(body) is None:  # ここへ進むのは承認の後だけ
         requirement_snapshot.keep_snapshot(job)
+
+
+def _merged_unmet(job: Job) -> list[str]:
+    """マージ済みの PR の残り（記録の `before`）。設計の PR へのリンクの無い設計の承認の行は、その PR の URL で埋める。"""
+    before = job.data.get("before")
+    return [] if not before else start_conditions.with_design_pr(before["unmet"], pull_url(job.outside.repo, before["pr"]))
+
+
+def _names_requirement(job: Job, body: str) -> bool:
+    """本文が要求の承認を求めていて、まだ承認されていないか、承認の後の直しがまだか（#7077）。Issue の種類・フィーチャートグル・続きの回かに
+    よらず承認を待つ。設計の PR がマージ済みの Issue は続きの回なので、これを見ないと承認の前に作り始める。"""
+    if criteria_marks.requirement_pending(body):
+        return True
+    return KEY in job.data and any(map(requirement_gate.is_requirement, job.data[KEY]["asked"]))
 
 
 def _review_alone(job: Job, step: Mapping[str, Any], body: str) -> None:
@@ -81,7 +112,8 @@ def _review_for_approval(job: Job, step: Mapping[str, Any], body: str, changed: 
         return
     rows = criteria_edits.editable_rows(body)
     text = contracts.load_text(definition_file(step[need_approval.STEP]["material"])).rstrip("\n")
-    answer = _ask_review(job, step, rows, "\n\n" + text.format(heading=requirement_gate.HEADING))
+    asks = text.format(heading=requirement_gate.HEADING)
+    answer = _ask_review(job, step, rows, f"\n\n{asks}" + ("" if approved else _design_note(job, body)))
     edits, decisions = _for_approval(rows, answer, body if approved else None)
     if approved and not decisions:
         _write_review(job, edits, [])
@@ -91,6 +123,15 @@ def _review_for_approval(job: Job, step: Mapping[str, Any], body: str, changed: 
         raise Failed("AI の回答に要求の承認の材料（material）が無いので、承認を求められない")
     material = requirement_gate.render_material(answer["material"], decisions, changed)
     _write_review(job, edits, [requirement_gate.next_condition(body)], material)
+
+
+def _design_note(job: Job, body: str) -> str:
+    """要求の承認の材料にする設計の PR の中身（#7077）。設計の PR が無い Issue なら空。"""
+    design = criteria_marks.requirement_design(body)
+    if design is None:
+        return ""
+    text = job.outside.design_text(design)
+    return f"\n\n# 材料の設計の PR {design}\n\n" + ("PR が見つからないので、Issue の本文だけで材料をまとめる" if text is None else text)
 
 
 def _for_approval(rows: Sequence[str], answer: Mapping[str, Any], decided: Optional[str]) -> tuple[list[Edit], list[Decision]]:
