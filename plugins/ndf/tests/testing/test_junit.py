@@ -137,3 +137,10 @@ def test_xml_members_does_not_trust_an_understated_file_size(monkeypatch: pytest
 def test_broken_zip_raises() -> None:
     with pytest.raises(junit.JunitError):
         junit.xml_members(b"not a zip")
+
+
+def test_seconds_of_each_test_keep_the_longest_of_the_same_name() -> None:
+    cases = b'<testcase classname="a" name="x" time="1.5"/><testcase classname="a" name="x" time="1,200"/><testcase file="b.ts" name="y"/>'
+    assert junit.junit_seconds([b"<testsuites><testsuite>" + cases + b"</testsuite></testsuites>"]) == {"a::x": 1200, "b.ts::y": 0}
+    with pytest.raises(junit.JunitError):
+        junit.junit_seconds([b'<testsuite><testcase name="x" time="soon"/></testsuite>'])

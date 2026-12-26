@@ -1,0 +1,7 @@
+{
+  "term": "CI の全体の時間",
+  "context": "ndf-workflow",
+  "meaning": "PR の CI が始まってからすべて終わるまでの時間。健全さの見張りの `pr-ci-time` が、成功した直近の数回の中央値で測り、設定の目標と比べる。ジョブごとの所要時間を時間切れの上限と比べる「CI の時間の見張り」とは別である",
+  "code": "pr-ci-time",
+  "source": "docs/ndf/detail/queue.md"
+}

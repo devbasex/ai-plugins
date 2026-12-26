@@ -10,7 +10,7 @@
     "what": {"type": "string", "minLength": 1, "description": "見るもの（測る値が何か）"},
     "title": {"type": "string", "minLength": 1, "description": "起票する Issue の題。先頭には共通の語が付く。開いている同じ問題の Issue を見分けるので、値を入れない"},
     "unit": {"type": "string", "description": "値に添える表記（MB・分など）"},
-    "target": {"type": "number", "minimum": 0, "description": "目標の値の既定"},
+    "target": {"type": ["number", "null"], "minimum": 0, "description": "目標の値の既定。null なら、設定に目標を書いたリポジトリだけで起票し、ほかでは測った値を記録するだけにする"},
     "threshold": {"type": "number", "minimum": 0, "description": "これを超えたら直すか起票する値の既定。無ければ目標と同じ"},
     "enabled": {"type": "boolean", "default": true, "description": "設定に書かないリポジトリで見るか"},
     "file": {"type": "string", "minLength": 1, "description": "読む数字のファイルの場所の既定（メインディレクトリからの相対パス）"},

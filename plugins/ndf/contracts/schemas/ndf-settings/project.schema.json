@@ -458,7 +458,7 @@
         "target": {
           "type": "number",
           "minimum": 0,
-          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、ほかは件数）"
+          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、pr-ci-time は分、test-growth は %、ほかは件数）。pr-ci-time は、書かなければ測った値を記録するだけにし、threshold を書いても起票しない"
         },
         "threshold": {
           "type": "number",
