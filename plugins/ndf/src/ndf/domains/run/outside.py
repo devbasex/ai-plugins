@@ -23,6 +23,7 @@ from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.run import (
+    ai_samples,
     assignees as assignees_mod,
     check_waits,
     children,
@@ -46,7 +47,7 @@ from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 from ndf.testing import limits as test_limits
 from ndf.testing import slots, wait_marks
 
-ANSWER_SCHEMA = "workflow/run/answer.schema.json"
+ANSWER_SCHEMA = ai_samples.WRITING
 # 失敗の記録として AI へ渡す出力の末尾の文字数（失敗 1 件ごと）
 TAIL = 12000
 # 値の無いことを表す語だけの文字列。`{{null}}`・`<none>` のように、記号と空白で囲んだものを含む
@@ -318,6 +319,10 @@ class Outside:
     def replace_design(self, number: int, unmet: Sequence[str]) -> bool:
         """決まっていない設計の承認を、要求の承認に置き換える（`design_move`。#7077）。`unmet` はマージ済みの PR の残り。"""
         return design_move.replace_design(self.tracker(), number, unmet)
+
+    def withdraw_approvals(self, number: int, gone: design_move.Approvals) -> None:
+        """先に作るかの判定で必要でなくなった、作る前の承認の行を取り下げる（#7278）。"""
+        design_move.withdraw_approvals(self.tracker(), number, gone)
 
     def design_text(self, design: str) -> Optional[str]:
         """設計の PR `design` の題・本文・文書の差分。PR が無ければ None（#7077）。"""

@@ -97,6 +97,7 @@ from ndf.domains.queue import (
     debt_run,
     doc_patrol_run,
     health,
+    health_advice,
     history,
     history_report,
     instructions,
@@ -107,6 +108,7 @@ from ndf.domains.queue import (
     plan,
     priority,
     queue_order,
+    reflect_answers,
     runner,
     scope,
     status,
@@ -243,8 +245,15 @@ def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
 
 
 def _add_child_options(one: Any) -> None:
-    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と文書の巡回（`doc_patrol_run`。#7224）のオプション。人は打たない。"""
-    for child in (stocktake_run.OPTION, debt_run.OPTION, health.OPTION, doc_patrol_run.OPTION):
+    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と減らし方を AI に聞く 1 回（`health_advice`。#7275）と文書の巡回（`doc_patrol_run`。#7224）と、`ndf ask answer` が起動する回答の反映（`reflect_answers`。#7247）のオプション。人は打たない。"""
+    for child in (
+        stocktake_run.OPTION,
+        debt_run.OPTION,
+        health.OPTION,
+        health_advice.OPTION,
+        doc_patrol_run.OPTION,
+        reflect_answers.OPTION,
+    ):
         one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
 
 
@@ -479,6 +488,11 @@ def _planned_entry(folder: Path, main: Path) -> Optional[dict[str, Any]]:
     """今の計画の、打った所のリポジトリの項目。計画が無いか、計画に無ければ None。"""
     found = plan.last_cycle(folder)
     return found.data["repos"].get(str(main)) if found is not None and found.data else None
+
+
+def _reflect_answers(main_dir: Path, entry: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """計画が動いていなければ、検証リクエストの回答で Issue を変える（`reflect_answers`。#7247）。"""
+    return reflect_answers.main(main_dir, entry, runner.live_runner(places.resolve("ndf-queue", main_dir)) is not None)
 
 
 def _send_order(folder: Path, main: Path, text: str) -> int:
@@ -756,11 +770,12 @@ def _dispatch(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     _check_args(parser, args)
     main_dir = places.main_dir(Path.cwd())
-    planned = ((args.stocktake, stocktake_run.main), (args.health, health.measure_all))  # 計画の項目も読む測り
+    # 計画の項目も読むもの
+    planned = ((args.stocktake, stocktake_run.main), (args.health, health.measure_all), (args.reflect_answers, _reflect_answers))
     with_entry = next((run for on, run in planned if on), None)
     if with_entry is not None:
         return result.emit(with_entry(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
-    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main))
+    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main), (args.health_advice, health_advice.main))
     child = next((run for on, run in children if on), None)
     if child is not None:
         return result.emit(child(main_dir))

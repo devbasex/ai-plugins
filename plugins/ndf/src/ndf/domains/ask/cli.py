@@ -5,13 +5,14 @@
     ndf ask list [--all | --intake]                     # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問）
     ndf ask forward <ID> --file <JSON> --language <言語>  # 受け付けの質問の形を直して人へ出す（オーガナイザー）
     ndf ask show <ID>                                   # 質問を 1 つ読む
-    ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later も）
+    ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later・--substitution <文> も）
     ndf ask retract <ID> --reason <理由>                # 取り下げる
 
 `open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
 `AskUserQuestion` で聞くための入力を返す。質問の `links` は、`cli` では本文に書く行、`screen` では質問の欄で見せる。
+検証リクエストに回答すると、計画が動いていなければその場で対象の Issue に反映する（`reflect`。#7247）。
 検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
 `list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
@@ -32,7 +33,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import approval_proof, files, intake, permit, shape, store, verify, window
+from ndf.domains.ask import approval_proof, files, intake, permit, reflect, shape, store, verify, window
 
 TOOL = cli.tool_of(__name__)
 
@@ -64,6 +65,11 @@ def _parser() -> argparse.ArgumentParser:
     answered.add_argument("--by", metavar="名前", help="回答した人の名前")
     answered.add_argument("--step", metavar="番号", type=int, help="検証リクエストの「期待と違う」で、違った手順の番号")
     answered.add_argument("--later", action="store_true", help="検証リクエストの「できない」の理由を「後で」にする")
+    answered.add_argument(
+        "--substitution",
+        metavar="文",
+        help="検証リクエストで、必要な環境の代わりに別の環境で確かめたことを 1 文で添える（Issue の結果に残す）",
+    )
     retracted = sub.add_parser("retract", help="質問を取り下げる。後から来た回答は受けない")
     retracted.add_argument("id", help="質問の ID")
     retracted.add_argument("--reason", metavar="理由", required=True, help="取り下げる理由")
@@ -152,12 +158,16 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
 
 
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
+    return _emit_settled(ident, state, store.settle(folder, ident, state, value))
+
+
+def _emit_settled(ident: str, state: str, got: store.Settled, follow: str = "") -> int:
+    """回答か取り下げの結果を出す。`follow` は、効いた回答の後処理の 1 文。"""
     particle, done = ("に", "回答した") if state == store.ANSWERED else ("を", "取り下げた")
-    got = store.settle(folder, ident, state, value)
     if got.applied:
-        return _emit_question(got.question, f"質問 {ident} {particle}{done}", applied=True)
+        return _emit_question(got.question, f"質問 {ident} {particle}{done}{follow}", applied=True)
     if got.same:
-        return _emit_question(got.question, f"質問 {ident} は先に同じ内容で{done}。何も変えていない", applied=False)
+        return _emit_question(got.question, f"質問 {ident} は先に同じ内容で{done}。何も変えていない{follow}", applied=False)
     now = "回答済み" if got.question["state"] == store.ANSWERED else "取り下げ済み"
     return result.emit(result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[got.question]))
 
@@ -186,8 +196,16 @@ def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, 
     refused = verify.answer_problem(question, args.option, note, args.step)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", refused))
-    # 対象の Issue は、回答を記録した後に ndf supervisor がサイクルごとに変える（queue.verifications）
-    return _settle(folder, args.id, store.ANSWERED, {"option": args.option, "note": note, "by": args.by, "step": args.step})
+    if args.substitution is not None and not args.substitution.strip():
+        return result.emit(result.stopped(TOOL, "invalid", "--substitution には、何の代わりにどの環境で確かめたかを書く"))
+    replaced = {} if args.substitution is None else {verify.SUBSTITUTION: " ".join(args.substitution.split())}
+    value = {"option": args.option, "note": note, "by": args.by, "step": args.step, **replaced}
+    got = store.settle(folder, args.id, store.ANSWERED, value)
+    if not got.applied and not got.same:
+        return _emit_settled(args.id, store.ANSWERED, got)
+    # 前の反映に失敗していれば、同じ回答をもう一度渡したときにやり直す
+    reflected, follow = reflect.reflect_answer(folder, got.question)
+    return _emit_settled(args.id, store.ANSWERED, got._replace(question=reflected), follow)
 
 
 def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optional[str]) -> Optional[tuple[str, str]]:
@@ -208,8 +226,8 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
         args.option, args.note = _option_in_note([o["label"] for o in question["options"]], args.note)
     if question.get("kind") == verify.KIND:
         return _answer_request(folder, args, question)
-    if args.step is not None or args.later:
-        return result.emit(result.stopped(TOOL, "invalid", "--step と --later は検証リクエストにだけ渡す"))
+    if args.step is not None or args.later or args.substitution is not None:
+        return result.emit(result.stopped(TOOL, "invalid", "--step・--later・--substitution は検証リクエストにだけ渡す"))
     option, note = args.option, args.note
     if (problem := _answer_problem(question, option, note)) is not None:
         return result.emit(result.stopped(TOOL, *problem))

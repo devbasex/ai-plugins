@@ -11,7 +11,7 @@ import git_sandbox
 import pytest
 from ndf import contracts
 from ndf.domains.queue.world import World
-from ndf.domains.run import approved_design, design_docs, design_judge, flow, report
+from ndf.domains.run import approved_design, design_ahead, design_docs, design_judge, design_rows, flow, report
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import release as run_release
 from ndf.domains.run.approved_design import ApprovedDesign
@@ -235,3 +235,9 @@ def test_リリースの承認の材料に_Issue_ごとの設計書と画面モ�
 
 def test_トグルが_Off_なら_リリースの承認の材料は変わらない(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "designs" not in _asked_release(made, monkeypatch, on=False)
+
+
+def test_設計だけの_PR_は_整えた記録が無くても_取れなかったと示さない() -> None:
+    record = {"issue": 7, "pr": 70, "mode": "standard", design_ahead.DRAWING: True}
+    (row,) = design_rows.release_rows("o/r", "a" * 40, [70], [record])[design_rows.DESIGNS]
+    assert (row["state"], "設計の承認で確かめる" in row["detail"]) == ("none", True)

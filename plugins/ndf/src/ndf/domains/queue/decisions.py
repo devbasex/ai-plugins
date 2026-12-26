@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
@@ -33,7 +33,16 @@ from ndf.core import issue_body, issue_paths, issue_sections, places, tracker
 from ndf.domains.ask import approval_proof, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
-from ndf.domains.run import criteria_marks, design_gate, leftover, requirement_gate, start_conditions
+from ndf.domains.run import (
+    approved_design,
+    criteria_marks,
+    design_ahead,
+    design_gate,
+    design_move,
+    leftover,
+    requirement_gate,
+    start_conditions,
+)
 from ndf.domains.run.start_conditions import DECIDE, HEADING
 
 SOURCE = "ndf-ask:decision"
@@ -94,9 +103,16 @@ def asked(main: str) -> dict[Key, dict[str, Any]]:
     }
 
 
-def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Any]) -> list[Key]:
-    """まだ質問を出していない、決まっていない `decide:` の行（Issue の番号・行の文）。"""
-    return [(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w) if (w["issue"], c["text"]) not in done]
+def _moved_to_requirement(question: Mapping[str, Any]) -> bool:
+    """質問 `question` を、要求の承認に置き換えて取り下げたか。"""
+    return question["state"] == files.RETRACTED and question[files.RETRACTED]["reason"] == design_move.REPLACED
+
+
+def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Mapping[str, Any]]) -> list[Key]:
+    """まだ質問を出していない、決まっていない `decide:` の行（Issue の番号・行の文）。
+    要求の承認に置き換えて取り下げた質問しか無い設計の承認も含む。設計の承認へ戻したときに、もう一度問うためである（#7278）。"""
+    rows = [(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w)]
+    return [key for key in rows if key not in done or _moved_to_requirement(done[key])]
 
 
 class Design(NamedTuple):
@@ -136,8 +152,10 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     links = [window.make_link("issue", link, f"Issue {name}")]
     if pull is not None:
         question, blocked, options = f"{named}の設計を承認するか", f"承認するまで {name} は作り始めない", OPTIONS
+        ahead = _has_material(facts.body)
         points = _design_points(facts.design, facts.unread)
-        links += _design_links(pull, facts.design)
+        points += requirement_gate.question_points(facts.body, design_ahead.HEADING) if ahead else []
+        links += _design_links(pull, facts.design, ahead)
     elif requirement_gate.is_requirement(condition):
         question, blocked, options = f"{named}の要求を承認するか", f"承認するまで {name} は作り始めない", REQUIREMENT_OPTIONS
         points = requirement_gate.question_points(facts.body)
@@ -178,14 +196,30 @@ def _design_points(design: Optional[Design], unread: str) -> list[str]:
     return points_of(design.body) or ["設計の PR の本文に要点として読める文が無い"]
 
 
-def _design_links(pull: str, design: Optional[Design]) -> list[dict[str, str]]:
-    """設計の PR と、PR が変えて残っている設計書（PR の先頭のコミットのファイル）へのリンク。"""
+def _has_material(body: str) -> bool:
+    """設計を先に作った Issue か（`ndf run` が設計の承認の材料を本文に残した。#7278）。"""
+    return start_conditions.section_text(body, design_ahead.HEADING) is not None
+
+
+def approved_section(design: Design) -> str:
+    """承認した設計 `design` を本文に残す章（`approved_design`。#7278）。"""
+    lines = approved_design.design_lines(approved_design.ApprovedDesign(design.url, design.head, design.files))
+    return f"{approved_design.HEADING}\n\n{lines}\n"
+
+
+def approves_ahead(body: str, answered: Mapping[str, Any]) -> bool:
+    """回答 `answered` が、設計を先に作った Issue の設計の承認か。"""
+    return answered["answer"]["option"] == APPROVE and names_design(answered[DECIDE][CONDITION]) and _has_material(body)
+
+
+def _design_links(pull: str, design: Optional[Design], ahead: bool) -> list[dict[str, str]]:
+    """設計の PR と、PR が変えて残っている設計書（PR の先頭のコミットのファイル）へのリンク。設計を先に作った Issue（`ahead`）なら画面モックも足す。"""
     got = design_gate.pull_of(pull)
     title = "設計の PR" + (f" #{got[1]}" if got is not None else "") + (f" {design.title}" if design is not None and design.title else "")
     out = [window.make_link("pr", pull, title)]
     if design is None or got is None:
         return out
-    docs = [p for p in design.files if _is_design_doc(p)]
+    docs = [p for p in design.files if _is_design_doc(p) or ahead and design_ahead.is_mock(p)]
     base = f"https://github.com/{got[0]}/blob/{design.head}"
     return [*out, *(window.make_link("doc", f"{base}/{quote(p)}", p) for p in docs)]
 
@@ -252,9 +286,18 @@ def keep_decision(main: str, question: Mapping[str, Any]) -> str:
 
 def waiting_designs(main: str) -> dict[int, list[str]]:
     """Issue の番号 → リポジトリ `main` から出し、回答を待っている設計の承認の質問の ID（#7077）。"""
+    return _waiting_questions(main, names_design)
+
+
+def waiting_requirements(main: str) -> dict[int, list[str]]:
+    """Issue の番号 → リポジトリ `main` から出し、回答を待っている要求の承認の質問の ID（#7278）。"""
+    return _waiting_questions(main, requirement_gate.is_requirement)
+
+
+def _waiting_questions(main: str, named: Callable[[str], bool]) -> dict[int, list[str]]:
     found: dict[int, list[str]] = {}
     for (number, condition), q in asked(main).items():
-        if q["state"] == files.WAITING and names_design(condition):
+        if q["state"] == files.WAITING and named(condition):
             found.setdefault(number, []).append(q["id"])
     return found
 

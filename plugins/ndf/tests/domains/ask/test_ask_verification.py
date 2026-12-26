@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from ndf import contracts
-from ndf.domains.ask import cli, shape
+from ndf.domains.ask import cli, reflect, shape
 
 STEPS = [
     {"open": "設定 → シークレット", "do": "AWS の設定を貼って保存する", "expect": "一覧に 1 行増える"},
@@ -27,6 +27,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)  # フロントが無くても検証リクエストは残す
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     monkeypatch.delenv("CLAUDECODE", raising=False)  # 人の端末から打つ
+    # Issue への反映は test_queue_reflect_answers.py が確かめる
+    monkeypatch.setattr(reflect, "reflect_answer", lambda _folder, question: (question, ""))
     return main
 
 
@@ -150,3 +152,9 @@ def test_同じ運用の_Issue_の作業のリクエストは_回答を待つ間
 def test_後でに添えた文は_後での後ろに残る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     answered = _run(capsys, "answer", _asked(capsys), "--option", "できない", "--later", "--note", "明日する")
     assert answered["items"][0]["answer"]["note"] == "後で: 明日する"
+
+
+def test_代えた環境が空なら回答を受けない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ident = _asked(capsys)
+    assert _run(capsys, "answer", ident, "--option", "期待どおり", "--substitution", " ")["cause"]["kind"] == "invalid"
+    assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"

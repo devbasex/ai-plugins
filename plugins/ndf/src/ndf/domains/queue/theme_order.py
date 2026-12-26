@@ -13,6 +13,9 @@
 3. 組の中は今のキューの順を保つ。口を作る側・先に必要な Issue の順は、判断の AI と組の決まりが決めている
 4. 残りが少ないテーマと長く進んでいないテーマの次の 1 件を、キューの前の方に混ぜる。割合と件数は設定で決める（`MIX_KEYS`）
 
+費用を減らす Issue（`watch_health.behind_issues`。#7275）は、この並べ方に入れず、キューのいちばん後ろに置く。急ぎか、人が並べたか名指ししたものは、
+ほかの Issue と同じに並べる。
+
 混ぜた Issue は始まるまで計画の `mixed` に位置を残し、位置を後ろへ戻さない。サイクルごとに並べ直すので、残さないと先頭の手前で足踏みし続けるためである。
 混ぜるテーマは、最後に進んだ日の古いものから選ぶ。進むと新しくなるので、次はほかのテーマに番が回る。
 """
@@ -170,6 +173,15 @@ def _fill_missing(entry: dict[str, Any]) -> None:
     entry.setdefault(THEME_MIX, None)
 
 
+def _take_behind(entry: dict[str, Any], ordered: Collection[int], behind: Collection[int]) -> list[int]:
+    """後ろに置く Issue `behind` をキューから抜いて返す。急ぎか、人が並べた（`ordered`）か名指ししたものは抜かない。"""
+    asked = {row["issue"] for row in (*entry[INSTRUCTED], *entry[ASKED_FIRST])}
+    told = {*ordered, *urgent_issues(entry), *named_in_plan(entry), *asked}
+    last = [n for n in entry["queue"] if n in behind and n not in told]
+    entry["queue"] = [n for n in entry["queue"] if n not in last]
+    return last
+
+
 def _put_urgent_first(entry: dict[str, Any], ordered: Collection[int]) -> list[int]:
     """人が並び順を決めた `ordered` を除く急ぎの Issue をキューの先頭へ、デフォルトブランチを直す Issue をさらに前へ置き、急ぎの Issue を返す。"""
     urgent = [n for n in entry["queue"] if n in urgent_issues(entry) and n not in ordered]
@@ -189,10 +201,11 @@ def _mix_in(entry: dict[str, Any], queue: list[int], stay: Collection[int], orde
     return _placed_queue(queue, _spots(queue, stay), [n for n in order if n not in numbers], entry[MIXED])
 
 
-def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
-    """リポジトリのキューを並べ直す。Issue は足しも外しもしない。"""
+def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: Collection[int] = ()) -> None:
+    """リポジトリのキューを並べ直す。Issue は足しも外しもしない。`behind` は、本筋の開発の Issue より後に置く Issue。"""
     _fill_missing(entry)
     ordered = set(entry[ORDER]) if ORDER in entry else set()
+    last = _take_behind(entry, ordered, behind)
     urgent = _put_urgent_first(entry, ordered)
     lead, entry["queue"] = debt_first.split_queue(entry)
     checks = verify_filed(entry)
@@ -204,4 +217,4 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
     queue = _placed_queue(entry["queue"], _spots(entry["queue"], stay), order, entry[MIXED])
     queue = queue_order.balance(queue, checks, fixed)
     queue = _placed_queue(queue, _spots(queue, stay), order, entry[MIXED])
-    entry["queue"] = [*lead, *_mix_in(entry, queue, stay, order, now)]
+    entry["queue"] = [*lead, *_mix_in(entry, queue, stay, order, now), *last]

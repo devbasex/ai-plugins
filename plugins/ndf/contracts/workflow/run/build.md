@@ -4,12 +4,14 @@
 - 一時ファイルは `/tmp` の直下に作らず、環境変数 `TMPDIR` が指す専用の一時領域に作る（工程が終われば消える）
 - 根に AGENTS.md か CLAUDE.md があれば、コードの書き方の決まりだけに従う
 - Issue に書かれたことだけを、最小のコードで作る
-- 作るものまで入れる。設計の文書だけの PR を先に出さない（本文に「設計への変更要求（ndf run）」の章があるときだけ、その章に従う）
+- 作るものまで入れる。設計の文書だけの PR を先に出さない（本文に「先に作る設計（ndf run）」か「設計への変更要求（ndf run）」の章があるときだけ、その章に従う）
 - 受け入れ条件に `decide: 要求の承認（材料の設計: <PR>）` の行があれば、その PR の設計の文書を材料として読む。承認した受け入れ条件と食い違う所は、受け入れ条件に従う
 - {rules}
 - {mvv_rule}
 - {policy_rule}
 - {skills_rule}
+  - {skills}/design/references/design-writing.md: 本文の「先に作る設計（ndf run）」か「設計への変更要求（ndf run）」の章に従って、設計書を書くとき
+  - {skills}/design/references/screen-mock.md: 同じ章に従って、画面モックを作るとき
   - {skills}/problem-solving/SKILL.md: 不具合を直すとき
   - {skills}/problem-solving/references/version-upgrades.md: 言語・依存・ツールの新しいバージョンで落ちる不具合を直すときか、バージョンを固定するか引き下げるとき
   - {skills}/problem-solving/references/negative-claims.md: 「無い」「影響しない」と結論するとき

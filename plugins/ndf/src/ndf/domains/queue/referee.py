@@ -59,6 +59,15 @@ SKIP = "反映しない"
 GATE_REASON = "人だけが回答する承認なので、レフェリーは決めずに人へ聞く"
 
 
+# 判断の回答のうち、レフェリーとして捌いたものの項目（モジュールの docstring の表）
+SETTLED = ("decide", "to_check", STUCK_KIND, events.STOCKTAKE)
+
+
+def settles(answer: Mapping[str, Any]) -> bool:
+    """判断の回答に、レフェリーとして捌いたものがあるか（計画の履歴の種類を分ける。#7275）。"""
+    return any(_answer_rows(answer, key) for key in SETTLED)
+
+
 def _answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
     """回答の項目 `key` の並び。前のバージョンの判断の回答は持たないので空。"""
     return list(answer[key]) if key in answer else []

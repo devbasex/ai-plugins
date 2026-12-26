@@ -73,6 +73,7 @@
     {"id": "ask-settled", "location": "ndf-ask", "path": "<id>/settled.json", "kind": "exchange", "tracked": false, "writer": "ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995）", "ends": "kept"},
     {"id": "ask-received", "location": "ndf-ask", "path": "<id>/received.json", "kind": "exchange", "tracked": false, "writer": "ndf ask wait と hook の ask-unread（RN3。待つ側が回答を受け取ったマーカー。#5995・#6001）", "ends": "kept"},
     {"id": "ask-applied", "location": "ndf-ask", "path": "<id>/applied.json", "kind": "exchange", "tracked": false, "writer": "ndf supervisor（RN2。検証リクエストの回答で対象の Issue を変えた結果。書いた後は同じ回答で Issue を変え直さない。#6389）", "ends": "kept"},
+    {"id": "ask-applying-lock", "location": "ndf-ask", "path": "<id>/applying.lock", "kind": "exchange", "tracked": false, "writer": "ndf supervisor と ndf ask answer（RN2。1 つの回答で Issue を変える間の排他。2 つのプロセスが同じ回答を重ねて反映しない。#7247）", "ends": "kept"},
     {"id": "ask-forwarded", "location": "ndf-ask", "path": "<id>/forwarded.json", "kind": "exchange", "tracked": false, "writer": "ndf ask forward（RN3。オーガナイザーが受け付けの質問の形を直して人へ出した項目と言語。書いた質問だけがフロントに出る。#6518）", "ends": "kept"},
     {"id": "ask-noted", "location": "ndf-ask", "path": "<id>/noted.json", "kind": "exchange", "tracked": false, "writer": "ndf supervisor（RN2。オーガナイザーが回答したか取り下げた受け付けの質問を Issue に 1 行残したマーカー。書いた後は残し直さない。#6518）", "ends": "kept"},
     {"id": "ask-spent", "location": "ndf-ask", "path": "<id>/spent.json", "kind": "exchange", "tracked": false, "writer": "hook の beginner-outbound（守りの質問の許しを使ったマーカー。書いた後は同じ許しで通さない。#6703）", "ends": "kept"},

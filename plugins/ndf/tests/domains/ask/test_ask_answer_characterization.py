@@ -45,13 +45,13 @@ def _asked(capsys: pytest.CaptureFixture[str]) -> str:
     return _run(capsys, "open", "--file", "q.json")["items"][0]["id"]
 
 
-@pytest.mark.parametrize("extra", [("--step", "1"), ("--later",)])
+@pytest.mark.parametrize("extra", [("--step", "1"), ("--later",), ("--substitution", "実機の代わりに PC")])
 def test_step_and_later_are_refused_for_a_question_that_is_not_a_verification_request(
     repo: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...]
 ) -> None:
     ident = _asked(capsys)
     got = _run(capsys, "answer", ident, "--option", "足す", *extra)
-    assert (got["cause"]["kind"], got["summary"]) == ("invalid", "--step と --later は検証リクエストにだけ渡す")
+    assert (got["cause"]["kind"], got["summary"]) == ("invalid", "--step・--later・--substitution は検証リクエストにだけ渡す")
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 
 

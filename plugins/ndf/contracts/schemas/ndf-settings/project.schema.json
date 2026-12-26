@@ -458,7 +458,7 @@
         "target": {
           "type": "number",
           "minimum": 0,
-          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、pr-ci-time は分、test-growth は %、ほかは件数）。pr-ci-time は、書かなければ測った値を記録するだけにし、threshold を書いても起票しない"
+          "description": "目標の値。何で数えるかは見るものごとに決まっている（git-cleanup は MB、read-per-issue と read-per-1000-lines は千トークン、repo-size は MB、pr-ci-time は分、test-growth と token-use は %、ほかは件数）。pr-ci-time は、書かなければ測った値を記録するだけにし、threshold を書いても起票しない"
         },
         "threshold": {
           "type": "number",
@@ -474,12 +474,17 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1,
-          "description": "数える境の割合（0〜1）。idle-steps だけが使い、動いた件数の割合がこれ以下の工程を数える"
+          "description": "割合の境（0〜1）。idle-steps は、動いた件数の割合がこれ以下の工程を数える。token-use は、前の期間からの増え方がこれを超えた先を、割合がしきい値の中でも起票する。ほかの見るものは使わない"
         },
         "least": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "数える境の値。この値以上のファイルを数える（code-conflicts は衝突した Issue の件数、code-changes は変えた PR の本数、large-files は MB、stale-files は変わっていない日数）。ほかの見るものは使わない"
+          "description": "数える境の値。この値以上のファイルを数える（code-conflicts は衝突した Issue の件数、code-changes は変えた PR の本数、large-files は MB、stale-files は変わっていない日数）。token-use は、割合（%）がこの値以上の先だけ、増え方を比べる。ほかの見るものは使わない"
+        },
+        "every_hours": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "測る間隔の時間。書かなければ 1 日 1 回測る"
         }
       },
       "additionalProperties": false
