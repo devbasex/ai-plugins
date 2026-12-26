@@ -240,21 +240,28 @@ def _document_line(look: Look, document: doc_catalog.Document) -> str:
     return f"- `{document.path}`: {document.title} — {document.summary}{note}"
 
 
+def _catalog_texts(look: Look) -> dict[str, str]:
+    """AI に渡す目次の材料: 文書の行と、巡回する文書の範囲。"""
+    paths = [p for given, _exclude in look.catalog.include for p in given]
+    return {
+        "documents": "\n".join(_document_line(look, d) for d in look.catalog.documents) or NOTHING,
+        "include": "・".join(f"`{p}`" for p in paths) or "目次の文書と同じ所",
+    }
+
+
 def _read_changes(look: Look, past: Mapping[str, Any], turn: Turn) -> None:
     """前の巡回から後の PR と、まだ見えなかった機能を AI に読ませ、直す所と、まだ見えない機能を `turn` に足す。"""
     texts, waiting = _pull_texts(look, past["commit"]), list(past["hidden"])
     numbers, size = sorted(texts), int(limits.value(POLICY, "count"))
     if not texts and not waiting:
         return
-    documents = "\n".join(_document_line(look, d) for d in look.catalog.documents) or NOTHING
-    include = "・".join(f"`{p}`" for paths, _exclude in look.catalog.include for p in paths) or "目次の文書と同じ所"
+    catalog = _catalog_texts(look)
     known = {*texts, *(n for h in waiting for n in h["pulls"])}
     for at in range(0, max(len(numbers), 1), size):
         prompt = contracts.load_text(PROMPT).format(
             pulls="\n\n".join(texts[n] for n in numbers[at : at + size]) or NOTHING,
             hidden=_waiting_lines(waiting if at == 0 else []),
-            documents=documents,
-            include=include,
+            **catalog,
         )
         answer, spent, _account = call_ai(prompt, look.main, limits.seconds(POLICY), ANSWER, Launch(None, READ_TOOLS, (look.main,)))
         turn.spent += spent
@@ -262,8 +269,13 @@ def _read_changes(look: Look, past: Mapping[str, Any], turn: Turn) -> None:
         for change in answer["changes"]:
             _take_change(look, change, known, turn)
         if at == 0:
-            answered = {c["title"] for c in answer["changes"]}
-            turn.hidden += [h for h in waiting if h["title"] not in answered]  # 回答に無いものを落とさない
+            turn.hidden += _unanswered(waiting, answer["changes"])
+
+
+def _unanswered(waiting: Sequence[dict[str, Any]], changes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """まだ見えない機能のうち、AI の回答に無いもの。落とさずに次の巡回へ残す。"""
+    answered = {c["title"] for c in changes}
+    return [h for h in waiting if h["title"] not in answered]
 
 
 def _waiting_lines(waiting: Sequence[Mapping[str, Any]]) -> str:

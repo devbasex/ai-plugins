@@ -301,6 +301,17 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
+def _start_reason(entry: Mapping[str, Any], number: int, kind: str) -> Any:
+    """起動 `kind` に添える値: 却下の理由・版上げのバージョン種別・棚卸しの起点・計画で流す PR であること。無ければ None。"""
+    if kind == REJECT:
+        return answer_reason(entry, number)
+    if kind == APPROVE_RELEASE:
+        return entry["release"]
+    if kind == stocktake.KIND:
+        return entry[STOCKTAKE_RUN][stocktake.SINCE]
+    return open_pulls.PLANNED if kind in (START, AGAIN) and number in open_pulls.planned(entry) else None
+
+
 @durable.workflow
 def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
     """計画の 1 周。入力は前の周の最後の計画、出力はこの周の最後の計画。"""
@@ -336,9 +347,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             operations.settle_hand(state, main, number, queue_take_operation(main, number))
             _publish(state)
             continue
-        told = answer_reason(entry, number) if kind == REJECT else entry["release"] if kind == APPROVE_RELEASE else None
-        told = entry[STOCKTAKE_RUN][stocktake.SINCE] if kind == stocktake.KIND else told
-        told = open_pulls.PLANNED if kind in (START, AGAIN) and number in open_pulls.planned(entry) else told
+        told = _start_reason(entry, number, kind)
         ranks = (
             list(entry[DISCOVER_RANKS]) if kind == stocktake.KIND and DISCOVER_RANKS in entry else []
         )  # 課題発見が起票した Issue に順位を付けさせる（#6576）

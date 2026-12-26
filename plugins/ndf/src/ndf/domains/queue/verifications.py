@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Optional, Protocol
 
 from ndf.core import places
 from ndf.domains.ask import files, store, verify
@@ -79,6 +79,22 @@ def _requests_from(main: str) -> list[dict[str, Any]]:
     return sorted((q for q in found if q.get("kind") == verify.KIND and q["repo"] == main), key=lambda q: q["asked_at"])
 
 
+def _result_line(question: Mapping[str, Any], stamp: str, body: str, filed: Optional[str]) -> str:
+    """章 `RESULTS` に書く 1 行。`filed` は起票した不具合の URL で、本文 `body` の条件の行とつなぐマーカーも書く。"""
+    answer, request = question["answer"], question["request"]
+    mark = acceptance_rows.bug_mark(body, request["condition"], filed) if filed is not None and "condition" in request else None
+    extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}", mark) if v)
+    return f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
+
+
+def _add_result(issues: Issues, number: int, body: str, line: str) -> None:
+    """本文 `body` の章 `RESULTS` に結果の行を足す。同じ行があれば書かない。"""
+    results = start_conditions.section_text(body, RESULTS)
+    kept = [] if results is None else results.splitlines()
+    if line not in kept:
+        issues.put_in_body(number, RESULTS, f"{RESULTS}\n\n" + "\n".join([*kept, line]) + "\n")
+
+
 def change_issue(question: Mapping[str, Any], issues: Issues) -> dict[str, Any]:
     """回答で対象の Issue を変え、変えた結果（`ask.schema.json` の `applied`）を返す。"""
     answer, request = question["answer"], question["request"]
@@ -95,13 +111,7 @@ def change_issue(question: Mapping[str, Any], issues: Issues) -> dict[str, Any]:
     if work and answer["option"] == verify.AS_EXPECTED:
         _finish_steps(issues, number, body, request, f"{verify.AS_EXPECTED}: {stamp}")
         body = issues.body(number)
-    mark = acceptance_rows.bug_mark(body, request["condition"], filed) if filed is not None and "condition" in request else None
-    extra = "".join(f" {v}" for v in (answer["note"], filed and f"不具合: {filed}", mark) if v)
-    line = f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
-    results = start_conditions.section_text(body, RESULTS)
-    kept = [] if results is None else results.splitlines()
-    if line not in kept:
-        issues.put_in_body(number, RESULTS, f"{RESULTS}\n\n" + "\n".join([*kept, line]) + "\n")
+    _add_result(issues, number, body, _result_line(question, stamp, body, filed))
     closed = checked is not None and start_conditions.all_checked(checked) and not issues.is_closed(number)
     if closed:
         issues.close(number, f"検証リクエスト「{request['title']}」が期待どおりで、着手の条件がすべて済んだ")
