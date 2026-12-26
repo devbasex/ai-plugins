@@ -254,20 +254,23 @@ def match_row(said: str, texts: Sequence[str]) -> Optional[str]:
     return next((t for t in texts if _same_row(said, t)), None)
 
 
+def _settled_step(step: Mapping[str, Any], texts: Sequence[str], alone: Collection[str]) -> Optional[dict[str, Any]]:
+    """AI の手順の 1 ステップを直したもの（`settle_plan`）。外すステップは None。"""
+    if step["kind"] == verify_steps.WAIT and ("seconds" in step or "until" in step):
+        return {k: step[k] for k in ("kind", "seconds", "until", "cap") if k in step}
+    if step["kind"] != verify_steps.AI:
+        return None
+    kept = list(dict.fromkeys(t for t in (match_row(str(r), texts) for r in step["rows"]) if t is not None))
+    if len(kept) > 1:
+        kept = [t for t in kept if t not in alone]
+    return {"kind": verify_steps.AI, "do": str(step["do"]), "rows": kept} if kept else None
+
+
 def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str], alone: Collection[str] = ()) -> list[dict[str, Any]]:
     """AI の手順を直す: 知らない種類のステップ・待つものの無い待つステップを外し、AI のステップの行を確かめの Issue の行（`match_row`）
     だけにする。前の回で時間切れになった行 `alone` は、ほかの行と一緒のステップから外す（#7188）。どの AI のステップにも入らなかった行は捨てず、
     行ごとに 1 つの AI のステップを末尾に足す。"""
-    out: list[dict[str, Any]] = []
-    for step in steps:
-        if step["kind"] == verify_steps.WAIT and ("seconds" in step or "until" in step):
-            out.append({k: step[k] for k in ("kind", "seconds", "until", "cap") if k in step})
-        elif step["kind"] == verify_steps.AI:
-            kept = list(dict.fromkeys(t for t in (match_row(str(r), texts) for r in step["rows"]) if t is not None))
-            if len(kept) > 1:
-                kept = [t for t in kept if t not in alone]
-            if kept:
-                out.append({"kind": verify_steps.AI, "do": str(step["do"]), "rows": kept})
+    out = [settled for step in steps if (settled := _settled_step(step, texts, alone)) is not None]
     planned = {t for step in out if step["kind"] == verify_steps.AI for t in step["rows"]}
     out.extend({"kind": verify_steps.AI, "do": _bare(t), "rows": [t]} for t in texts if t not in planned)
     return out
