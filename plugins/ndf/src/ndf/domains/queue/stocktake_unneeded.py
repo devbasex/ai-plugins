@@ -68,7 +68,7 @@ def mark_unneeded(tracker: Tracker, hub: GitHub, found: Sequence[Mapping[str, An
         return None
 
     done, failed = actions.each_number([{**f, "number": f["issue"]} for f in found], mark)
-    why = "・".join(f"#{f['number']}（{f['error']}）" for f in failed)
+    why = "・".join(f"{tracker.ref(f['number'])}（{f['error']}）" for f in failed)
     return Marked(list(dict.fromkeys(done)), f"不要のマーカーを付けなかった人の行: {why}" if failed else None)
 
 

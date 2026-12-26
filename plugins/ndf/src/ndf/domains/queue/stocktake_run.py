@@ -32,6 +32,7 @@ import json
 import os
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -39,7 +40,7 @@ from ndf import cli, contracts
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits, result
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import cli as backlog_cli
 from ndf.domains.backlog import depth, state, sub_scope
@@ -192,7 +193,7 @@ def stocktake(
     if failed is not None:
         return result.stopped(TOOL, "precondition", f"{failed['depth']} の棚卸しが止まった: {failed['error']}", metrics=metrics)
     got = metrics[KEY]
-    said = f"棚卸し（{'・'.join(r['depth'] for r in rows)}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件{assigned_text(got)}"
+    said = f"棚卸し（{'・'.join(r['depth'] for r in rows)}）: 直した {got['fixed']} 件・閉じた {got['closed']} 件・人の判断待ち {len(got['pending'])} 件{assigned_text(got, partial(tracker.shown_ref, main))}"
     return result.result(TOOL, result.OK, said, metrics=metrics)
 
 
@@ -210,17 +211,18 @@ def _finish(after: After, rows: Sequence[Mapping[str, Any]]) -> tuple[dict[str, 
     return {ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note, PULLS: settled.rows, PULLS_NOTE: settled.note, **labeled}, settled.spent
 
 
-def assigned_text(got: Mapping[str, Any]) -> str:
-    """本人に付けた Issue・運用の Issue のラベルを付けた Issue・人の行に不要のマーカーを付けた Issue の番号と付けられなかった理由、対応する Issue の無い PR の扱いの文。どれも無ければ空。"""
-    said = _numbers_text("本人に付けた", got.get(ASSIGNED)) + _numbers_text("運用の Issue のラベルを付けた", got.get(LABELED))
-    said += _numbers_text("人の行に不要のマーカーを付けた", got.get(MARKED))
-    pulls = stocktake_pulls.rows_text(got[PULLS]) if PULLS in got else None
+def assigned_text(got: Mapping[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> str:
+    """本人に付けた Issue・運用の Issue のラベルを付けた Issue・人の行に不要のマーカーを付けた Issue の番号と付けられなかった理由、対応する Issue の無い PR の扱いの文。どれも無ければ空。
+    `shown` は Issue の番号の書き方。"""
+    said = _numbers_text("本人に付けた", got.get(ASSIGNED), shown) + _numbers_text("運用の Issue のラベルを付けた", got.get(LABELED), shown)
+    said += _numbers_text("人の行に不要のマーカーを付けた", got.get(MARKED), shown)
+    pulls = stocktake_pulls.rows_text(got[PULLS], shown) if PULLS in got else None
     more = [got.get(ASSIGN_NOTE), got.get(LABEL_NOTE), got.get(MARK_NOTE), pulls, got.get(PULLS_NOTE)]
     return "。".join([said, *(m for m in more if m)])
 
 
-def _numbers_text(what: str, numbers: Optional[Sequence[int]]) -> str:
-    return f"・{what} {len(numbers)} 件（{' '.join(f'#{n}' for n in numbers)}）" if numbers else ""
+def _numbers_text(what: str, numbers: Optional[Sequence[int]], shown: Callable[[int], str]) -> str:
+    return f"・{what} {len(numbers)} 件（{' '.join(map(shown, numbers))}）" if numbers else ""
 
 
 def diff_step(since: str) -> str:

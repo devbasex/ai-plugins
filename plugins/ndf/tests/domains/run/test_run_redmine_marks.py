@@ -49,6 +49,7 @@ def _found(key: str, aspect: str = "不具合") -> str:
 
 def test_課題発見は_Redmine_に起票し_開いたものとやらないで閉じたものを重複の照らしに出し_観点ごとに数える(world: World) -> None:
     outside = _discover(world)
+    assert outside.ref(5) == "#R5"
     opened = outside.file("課題発見: 開いた", _found("k1"), ["human: 作るなら開発者が選ぶ"])
     refused = outside.file("課題発見: やらない", _found("k2"), [])
     done = outside.file("課題発見: 直した", _found("k3"), [])

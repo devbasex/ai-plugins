@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from ndf.contracts import limits
-from ndf.core import issue_body, settings
+from ndf.core import issue_body, settings, tracker
 from ndf.domains.queue.shape import VERIFY, WAITS
 from ndf.domains.run import remeasure
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, ENVIRONMENTS_KEY, section_text
@@ -42,7 +42,8 @@ VERIFY_LABEL = issue_body.VERIFY_LABEL
 ENVIRONMENT_HEADING, ROWS_HEADING = "## 環境", "## 確かめる行"
 # 確かめる行の番号の後ろに付ける、ほかの行と組ませずに流すマーカーと、その行の項目の名前（#7188）
 ALONE_MARK, ALONE = "（単独のステップ）", "alone"
-_ROW = re.compile(rf"^\s*-\s+#(\d+)({ALONE_MARK})?:\s+(.*\S)\s*$")
+# 番号は `#番号` で書き（Redmine の本文ではチケットへのリンクになる）、Redmine のチケットのほかの書き方も読む（#7153）
+_ROW = re.compile(rf"^\s*-\s+(?:{tracker.TICKET_MARK_FORMS}|#)(\d+)({ALONE_MARK})?:\s+(.*\S)\s*$")
 # 単独のステップでも時間切れになったと見る、時間切れの回数（1 回目の後は単独で流す。#7188）
 LATE_TWICE = 2
 # 確かめられなかった・通らなかった行を集め直すまでの秒の方針

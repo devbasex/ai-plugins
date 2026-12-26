@@ -14,6 +14,7 @@ import sys
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Optional, Union
 
+from ndf.core import tracker
 from ndf.domains.queue import events
 from ndf.domains.queue.scope import INSIDE, SCOPE
 
@@ -68,7 +69,11 @@ def put_filed(world: World, state: dict[str, Any], main: str, entry: dict[str, A
             if not world.is_sub_repository(main):
                 put_number(world, main, entry, number)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 範囲へ入れられなくても、ほかの Issue と計画は続ける
-            print(f"{main} の #{number} を流してよい範囲へ入れられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            print(
+                f"{main} の {tracker.shown_ref(main, number)} を流してよい範囲へ入れられない: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
             shown = "" if scope is None else f"（{scope['kind']}:{scope['name']}）"
             what = "範囲のマイルストーンかラベルを付けられないか、サブリポジトリの必要な理由を書けない"
             reason = f"流してよい範囲{shown}の外に起票した。{what}: {exc}"

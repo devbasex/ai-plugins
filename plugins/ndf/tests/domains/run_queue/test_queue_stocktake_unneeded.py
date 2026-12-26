@@ -127,6 +127,8 @@ def test_Redmine_では閉じたチケットを根拠にしてマーカーを付
     tracker.wait_on(7, [LOGIN])
     got = stocktake_unneeded.mark_unneeded(tracker, Writing([]), [_found(7, LOGIN, "#R8")], None)
     assert got == stocktake_unneeded.Marked([7]) and _left(tracker.body(7)) == []
+    refused = stocktake_unneeded.mark_unneeded(tracker, Writing([]), [_found(7, LOGIN, "#R7")], None)
+    assert refused.numbers == [] and "#R7（" in str(refused.note)
 
 
 def test_マーカーの付いた行は_残りの条件と_status_の人の行に出ず_すべて済んだ確認の_Issue_は閉じる(
