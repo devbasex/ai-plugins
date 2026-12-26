@@ -52,11 +52,20 @@ def _record_of(note: ref_notes.Note) -> Record:
         raise ref_notes.NoteError(f"巡回の記録 {note.sha} を読み取れない: {exc}") from exc
 
 
+def _fetch_patrols(repo: Path) -> dict[str, ref_notes.Note]:
+    main, remote = git.Git(repo).main_and_remote()
+    return ref_notes.fetch_notes(git.Git(main), remote, PREFIX)
+
+
 def read_patrol(repo: Path, kind: str) -> Optional[Record]:
     """リモートにある、種類 `kind` の巡回の記録。まだ巡回していなければ None。読めなければ `NoteError`。"""
-    main, remote = git.Git(repo).main_and_remote()
-    note = ref_notes.fetch_notes(git.Git(main), remote, PREFIX).get(kind)
+    note = _fetch_patrols(repo).get(kind)
     return None if note is None else _record_of(note)
+
+
+def read_patrols(repo: Path) -> dict[str, Record]:
+    """リモートにある巡回の記録のすべて（種類 → 記録）を、1 回の取得で読む。読めなければ `NoteError`。"""
+    return {kind: _record_of(note) for kind, note in _fetch_patrols(repo).items()}
 
 
 def _write_if_unchanged(repo: Path, kind: str, record: Record, expect: str) -> Optional[Record]:
