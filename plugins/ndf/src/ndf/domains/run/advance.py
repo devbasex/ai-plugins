@@ -85,7 +85,7 @@ def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str])
     rebuilt = [j for j in jobs if not approved and not flow.takes_answer(j) and flow.build_step(j) is not None]
     others = [j for j in jobs if not flow.takes_answer(j) and j not in rebuilt]
     if others:
-        raise flow.NotWaiting(f"回答で進む承認を待っていない Issue がある: {', '.join(f'#{j.number}' for j in others)}")
+        raise flow.NotWaiting(f"回答で進む承認を待っていない Issue がある: {', '.join(j.name for j in others)}")
     for job in jobs if approved else ():
         refused = approval_proof.approval_refusal(job.outside.repo, job.number, job.data["approval"].get("head"))
         if refused is not None:

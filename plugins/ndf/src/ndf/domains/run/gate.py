@@ -16,7 +16,7 @@ GitHub の上の承認かマージを待つときは、材料の `on_github` に
 from __future__ import annotations
 
 import difflib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github
@@ -165,24 +165,25 @@ def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[s
 
 
 class StagingRows(NamedTuple):
-    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `#<Issue>: <行>`）。"""
+    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `<Issue の番号>: <行>`）。"""
 
     done: list[str]
     left: list[str]
     evidence: list[str]
 
 
-def staging_rows(issues: Sequence[Mapping[str, Any]]) -> StagingRows:
+def staging_rows(issues: Sequence[Mapping[str, Any]], ref: Callable[[int], str]) -> StagingRows:
     """検証環境で確かめたら済みとするリポジトリ（`verify.settled_at` が `staging`。#6454）の、含む PR が閉じる Issue `issues` の
-    `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。"""
+    `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。
+    `ref` は Issue の番号を人が読む文に書く形にする（管理先のアダプターの `ref`）。"""
     got = StagingRows([], [], [])
     for issue in issues:
-        number, body = issue["number"], issue.get("body")
+        name, body = ref(issue["number"]), issue.get("body")
         for row in start_conditions.read_conditions(body):
-            (got.done if row["checked"] else got.left).append(f"#{number}: {row['text']}")
+            (got.done if row["checked"] else got.left).append(f"{name}: {row['text']}")
         found = start_conditions.section_text(body, start_conditions.RESULTS_HEADING)
         if found is not None:
-            got.evidence.extend(f"#{number}: {line.strip()}" for line in found.splitlines() if line.strip())
+            got.evidence.extend(f"{name}: {line.strip()}" for line in found.splitlines() if line.strip())
     return got
 
 
@@ -258,10 +259,10 @@ def release_material(
     }
 
 
-def with_staging(material: Mapping[str, Any], issues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def with_staging(material: Mapping[str, Any], issues: Sequence[Mapping[str, Any]], ref: Callable[[int], str]) -> dict[str, Any]:
     """版上げの PR の承認の材料 `material` に、検証環境で確かめたら済みとするリポジトリの確認の証跡（含む PR が閉じる Issue `issues` の
     `staging_rows`）を `staging_checks` として足し、残った行を未検証の危険にも出す（#6454）。危険に同じ行が既にあれば重ねない。"""
-    rows = staging_rows(issues)
+    rows = staging_rows(issues, ref)
     known = [r for r in material["risks"] if r != NO_RISK]
     risks = known + [f"検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
     recommend = material["recommend"] if material["recommend"]["choice"] == "fix" else _recommend(risks, [])

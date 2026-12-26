@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol, Union
 
 from ndf import contracts, identity
-from ndf.core import places, settings
+from ndf.core import places, settings, tracker
 from ndf.adapters import claude
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import GitError
@@ -256,7 +256,7 @@ def call_ai(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: La
 def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: Launch) -> Called:
     """AI を 1 回、会話のキーと設定で決めた形で呼び、回答・使用量・起動したアカウント・会話の記録を返す。
 
-    回答が無い・決まった形でなければ、どの形でも `Failed`。"""
+    管理先が Redmine なら、指示の末尾にチケットの番号の書き方の決まりを足す（#7150）。回答が無い・決まった形でなければ、どの形でも `Failed`。"""
     schema = dict(contracts.load_schema(schema_name))
     call = claude.ClaudeCall(
         system=_system(launch.tools),
@@ -269,7 +269,7 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
         settings=_test_gate(launch.tools),
     )
     form = _talk_form(launch, cwd, call)
-    got = CALLERS[form.form](call, prompt, cwd, seconds, launch._replace(schema=schema_name))
+    got = CALLERS[form.form](call, prompt + tracker.writing_rule(cwd), cwd, seconds, launch._replace(schema=schema_name))
     reply, spent, used = got.reply, got.spent, got.account
     if not reply.ok:
         kind = TimedOut if reply.failure is claude.Failure.TIMEOUT else Failed

@@ -43,6 +43,6 @@ Issue が不具合の直しで、原因になった PR が分かるときだけ�
 
 Caused-by: #<原因の PR の番号>
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}
