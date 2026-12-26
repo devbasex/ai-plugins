@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from ndf import process_start
 from ndf.core.json_files import write_json
-from ndf.domains.queue import observe, plan, shape, status
+from ndf.domains.queue import observe, plan, referee, shape, status
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import advance, children, flow, halt, record, report, stops
 from ndf.domains.run.outside import Outside
@@ -182,13 +182,28 @@ def test_スロットを待つ間の読み直しは_落ちた回数に数えな�
     assert (entry["again"], entry["stuck"]) == ([4], [])
 
 
-def test_判断が流し直しても落ち続ける種類は_プロセスの番号が違っても同じ失敗として流すのをやめる() -> None:
+def _fall_after_retries(world: Fake, entry: dict[str, Any], issues: list[int], pid: int) -> list[dict[str, Any]]:
+    """判断が流し直した `issues` が、上限まで続きを起動しても落ち続けて止まった後の止まり。プロセスの番号は `pid` から毎回変わる。"""
+    entry["running"], entry["stuck"] = list(issues), []
+    for n in range(TRIES + 1):
+        world.states.update({i: (report.LOST, "merge", CAUSE.format(pid + 10 * n + i)) for i in issues})
+        observe.observe_repo(world, MAIN, entry, None)
+        entry["again"] = []
+    return list(entry["stuck"])
+
+
+def test_複数の_Issue_が落ち続ける種類は_プロセスの番号が違っても同じ失敗として流すのをやめる() -> None:
     world, entry = Fake([]), _entry()
     for turn in range(TRIES):
-        entry["running"], entry["stuck"] = [4], []  # 判断が流し直した
-        for n in range(TRIES + 1):
-            _observe_started(world, entry, report.LOST, "merge", CAUSE.format(100 * turn + n))
-    assert [r["issues"] for r in entry["repeated"]] == [[4]]
+        _fall_after_retries(world, entry, [4, 5], 100 * (turn + 1))
+    assert [r["issues"] for r in entry["repeated"]] == [[4, 5]]
+
+
+def test_1_つの_Issue_だけが流し直しても落ち続けると_プロセスの番号が違っても同じ止まりとしてレフェリーが数える() -> None:
+    world, entry = Fake([]), _entry()
+    stops_seen = [row for turn in range(TRIES) for row in _fall_after_retries(world, entry, [4], 100 * (turn + 1))]
+    assert len(stops_seen) == TRIES and len({referee.stop_key(row) for row in stops_seen}) == 1
+    assert entry["repeated"] == []  # 1 つの Issue だけの繰り返しは、流すのをやめる種類にしない（#7331）
 
 
 def test_落ちた_Issue_が条件待ちから外れてキューに入らなければ_止まりへ戻る() -> None:

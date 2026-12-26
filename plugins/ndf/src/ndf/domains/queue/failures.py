@@ -1,7 +1,7 @@
 """`ndf supervisor` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたらその種類を流すのをやめて人に知らせる。
 
 同じ種類の失敗（同じ工程・同じ理由の止まり。時刻・所要時間など実行ごとに変わる値は除いて比べる）が `queue.same_failures` 回続いたら、その種類で止まった Issue をキューへ戻さず、
-計画の `repeated` に残す（#5893）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
+計画の `repeated` に残す（#5893）。1 つの Issue だけで続く間は共通の原因とみなさず、レフェリーの回数（`referee.TRIES`）で扱う（#7331）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
 （起票は `ndf_bug`。#6075）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
 失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`forget_user_stops`。#6017）。
 
@@ -13,7 +13,7 @@ NDF の新しいバージョンのための止まりも失敗ではない。前�
 原因が環境（認証・ネットワーク・ディスク）ならバージョンを待っても直らないので、人の要望が `#番号` で挙げ、判断が流すと決めた Issue の種類も
 同じく外して数え直す（`release_named_repeated`。#6364）。閉じた Issue はキューへ戻さない。
 数えるのは、直近の `_WINDOW` の中に起きた、開いている Issue の失敗だけにする。閉じた Issue と、後で済んだ（`done`・`partial`・`closed`）実行の
-前の失敗は、続いた失敗ではないので数えず、流すのをやめた種類の Issue にも入れない（`forget_finished`・`drop_closed_failures`。#6679）。
+前の失敗は、続いた失敗ではないので数えず、流すのをやめた種類の Issue にも入れない（`forget_issue`・`drop_closed_failures`。#6679）。
 AI が何も変えなかったなど、原因が Issue ごとに違う理由（`_PER_ISSUE`）は種類に束ねず、止まりとして判断へ渡すだけにする。
 流すのをやめた種類に後から加わった Issue も、判断へ渡す出来事にする（知らせは `notices` が Issue の並びごとに出す）。
 """
@@ -65,7 +65,7 @@ def same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
 
 
 def count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
-    """止まりを種類ごとに数え、`queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
+    """止まりを種類ごとに数え、複数の Issue にまたがって `queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
     if reason is not None and reason.startswith(_PER_ISSUE):
         return []
     kind = same_failure_key(step, reason)
@@ -81,12 +81,13 @@ def count_failure(world: World, main: str, entry: dict[str, Any], number: int, s
         *_recent_open_failures(world, main, entry, failures[kind] if kind in failures else []),
         {"issue": number, "at": record.now()},
     ]
-    limit = int(world.limits(main)["same_failures"])
-    if len(failures[kind]) < limit:
+    count = len(failures[kind])
+    issues = sorted({row["issue"] for row in failures[kind]})
+    if count < int(world.limits(main)["same_failures"]) or len(issues) == 1:  # 1 つの Issue だけの繰り返しはレフェリーが扱う（#7331）
         return []
-    issues = sorted({row["issue"] for row in failures.pop(kind)})
+    del failures[kind]
     repeated.append({"kind": kind, "step": step, "reason": reason, "issues": issues, "version": upgrade.OWN_VERSION})
-    message = f"同じ失敗（{kind}）が {limit} 回続いた。{' '.join(issue_name(entry, n) for n in issues)} を流すのをやめた"
+    message = f"同じ失敗（{kind}）が {count} 回続いた。{' '.join(issue_name(entry, n) for n in issues)} を流すのをやめた"
     print(message, file=sys.stderr, flush=True)
     return [message]
 
@@ -130,8 +131,8 @@ def _failed_issue_closed(world: World, main: str, entry: dict[str, Any], number:
         return False
 
 
-def forget_finished(entry: dict[str, Any], number: int) -> None:
-    """済んだ実行の Issue `number` の前の失敗を、失敗の数から外す（#6679）。"""
+def forget_issue(entry: dict[str, Any], number: int) -> None:
+    """実行が済んだか（#6679）、オーガナイザーへ上げた（#7331）Issue `number` の前の失敗を、失敗の数から外す。"""
     _forget(entry, {number})
 
 

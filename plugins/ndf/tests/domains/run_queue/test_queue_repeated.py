@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import failures, notices, observe, plan, scope, settle, shape, status
+from ndf.domains.queue import failures, notices, observe, plan, referee, scope, settle, shape, status
+from ndf.domains.release.ndf_settings import QUEUE_DEFAULTS
 from ndf.domains.run import record, stops, upgrade
 
 from .test_queue_plan import MAIN, Fake, answer
@@ -202,3 +203,56 @@ def test_起動の失敗の止まりを_前の実行の記録の理由で上書�
     world.states[1] = ("stopped", "check", "前の実行の理由")
     observe.observe_repo(world, MAIN, entry, None)
     assert entry["stuck"] == [row]
+
+
+DEFAULT_LIMIT = QUEUE_DEFAULTS["same_failures"]
+FELL = ("stopped", "check", "落ちた")
+
+
+def _default_world(answers: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, **over: Any) -> Fake:
+    """`queue.same_failures` が既定の回数の偽の外の口。"""
+    world = Fake(answers, **over)
+    limits = {**world.limits(MAIN), "same_failures": DEFAULT_LIMIT}
+    monkeypatch.setattr(world, "limits", lambda _main: limits)
+    return world
+
+
+def _stop_again(tmp_path: Path, world: Fake, times: int) -> dict[str, Any]:
+    """流した #1 が同じ工程・同じ理由で `times` 回止まった後の計画の状態。"""
+    state = plan.turn(tmp_path, world, [MAIN])
+    for _ in range(times):
+        assert state["repos"][MAIN]["running"] == [1]
+        world.states[1] = FELL
+        state = plan.turn(tmp_path, world)
+    return state
+
+
+@pytest.mark.parametrize("last", [answer(queue=[1]), answer()], ids=["判断が流し直すと返す", "判断が捌きを返さない"])
+def test_1_つの_Issue_だけが既定の回数止まると_判断の回答によらず_escalated_だけに出て_人へ知らせない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: dict[str, Any]
+) -> None:
+    world = _default_world([answer(queue=[1])] * (1 + referee.TRIES) + [last], monkeypatch)
+    state = _stop_again(tmp_path, world, DEFAULT_LIMIT)
+    entry = state["repos"][MAIN]
+    assert [(kind, n) for kind, n, _why in status._issue_rows(entry, {})] == [("escalated", 1)]
+    assert (entry["repeated"], entry["failures"], entry["queue"], entry["running"]) == ([], {}, [], [])
+    assert [e["name"] for e in state["events"] if e["kind"] == "escalated"] == ["#1"]
+    assert [kind for kind, _text in world.notices if kind == "failure"] == []
+
+
+def test_違う_Issue_が既定の回数止まると_repeated_に出て_人へ知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _default_world([answer(queue=[1, 2, 3]), answer()], monkeypatch, concurrency=3)
+    plan.turn(tmp_path, world, [MAIN])
+    world.states = {n: FELL for n in (1, 2, 3)}
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert [(kind, n) for kind, n, _why in status._issue_rows(entry, {})] == [("repeated", n) for n in (1, 2, 3)]
+    assert [kind for kind, _text in world.notices] == ["failure"]
+
+
+def test_レフェリーが捌き終えた_Issue_も_ほかの_Issue_と同じ失敗なら_repeated_だけに出す() -> None:
+    row = {"issue": 1, "state": "stopped", "step": "check", "reason": "落ちた"}
+    tries = {referee.stop_key(row): referee.TRIES}
+    entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "stuck": [row], shape.REFEREE_TRIES: tries}
+    entry["repeated"] = [_repeated([1, 2], upgrade.OWN_VERSION)]
+    settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer()}, [])
+    assert [(kind, n) for kind, n, _why in status._issue_rows(entry, {})] == [("repeated", 1), ("repeated", 2)]
