@@ -21,27 +21,23 @@ crc = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(crc)
 
-# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブを外した（#4883）8 個
-REQUIRED_8 = [
+# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブを外し（#4883）、
+# light-checks にまとめたジョブを外した（#7129）5 個
+REQUIRED_5 = [
     "guard",
     "pytest",
     "runtime-smoke (claude)",
     "runtime-smoke (codex)",
-    "runtime-plugin-build-check",
-    "skill-frontmatter-check",
-    "skill-repo-assumptions-check",
     "runtime-plugin-validate",
 ]
-# 承認ゲート 2 で ruleset へ足した 6 つ（#653）。足した後の必須は 14 個（pr-body-decisions-check と instruction-files-check は 10 系のスクリプトを打つ検査で、外した）
-ADDED_6 = [
-    "doc-line-limit-check",
+# 承認ゲート 2 で ruleset へ足したもの（#653）のうち、今もジョブがある 4 つ。足した後の必須は 9 個（light-checks は追加待ち）
+ADDED_4 = [
     "glossary-check",
     "lint",
     "required-checks-check",
     "script-structure-check",
-    "skill-shell-vars-check",
 ]
-REQUIRED_14 = REQUIRED_8 + ADDED_6
+REQUIRED_9 = REQUIRED_5 + ADDED_4
 
 
 def rules(*contexts: str) -> list[dict]:
@@ -111,14 +107,14 @@ SIMPLE = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n"
 # --- 名前の決め方（AC6 / I2） -----------------------------------------------
 
 
-def test_this_repository_has_only_the_awaiting_six_and_itself(tmp_path, capsys):
-    """AC6: 8 個の必須と必須にしないジョブの宣言だけで、差は 5 つと突き合わせのチェック自身だけ。"""
+def test_this_repository_reports_only_the_checks_missing_from_the_ruleset(tmp_path, capsys):
+    """AC6: 5 個の必須と宣言だけで、差は後から ruleset へ足した 4 つだけ。"""
     allow = json.loads((REPO / "scripts" / "required-checks-allow.json").read_text(encoding="utf-8"))
     (tmp_path / "allow.json").write_text(
         json.dumps({"version": 1, "not_required": allow["not_required"], "awaiting": allow["awaiting"], "statuses": allow["statuses"]}),
         encoding="utf-8",
     )
-    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_8)), encoding="utf-8")
+    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_5)), encoding="utf-8")
     code = crc.main(
         [
             "--root",
@@ -138,8 +134,6 @@ def test_this_repository_has_only_the_awaiting_six_and_itself(tmp_path, capsys):
     assert code == 1
     assert unregistered == sorted(
         [
-            "doc-line-limit-check",
-            "skill-shell-vars-check",
             "lint",
             "glossary-check",
             "script-structure-check",
@@ -148,7 +142,7 @@ def test_this_repository_has_only_the_awaiting_six_and_itself(tmp_path, capsys):
     )
     notices = [line for line in lines if line.startswith("追加待ち: ")]
     assert len(notices) == len(allow["awaiting"])
-    assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [f"失敗 6 件・知らせ {len(notices)} 件"]
+    assert [line for line in lines if not line.startswith(("未登録: ", "追加待ち: "))] == [f"失敗 4 件・知らせ {len(notices)} 件"]
 
 
 def test_matrix_expression_in_name_is_substituted():
@@ -235,6 +229,15 @@ def test_this_repository_has_no_duplicate_names(capsys):
     seen = [n.name for n in names]
     assert len(seen) == len(set(seen))
     assert "check" not in seen and "ci-scope" not in seen
+
+
+def test_project_settings_name_existing_jobs():
+    """`.ndf/project.json` の `ci_jobs` と `ci.required_checks` は、実在するジョブだけを指す（#7129）。"""
+    project = json.loads((REPO / ".ndf" / "project.json").read_text(encoding="utf-8"))
+    names, _ = crc.read_workflows(REPO, REPO / ".github" / "workflows", "main")
+    refs = {ref for suite in project["test"]["suites"] for ref in suite.get("ci_jobs", []) if "#" in ref}
+    assert refs <= {f"{n.workflow}#{n.job_id}" for n in names}
+    assert set(project["ci"]["required_checks"]) <= {n.name for n in names}
 
 
 def test_workflows_not_run_on_pull_request_are_ignored(repo, capsys):
@@ -427,7 +430,7 @@ def test_the_job_runs_only_on_pull_requests():
 
 def test_cli_runs_as_a_script(tmp_path):
     rules_file = tmp_path / "rules.json"
-    rules_file.write_text(json.dumps(rules(*REQUIRED_14)), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules(*REQUIRED_9)), encoding="utf-8")
     p = subprocess.run(
         [sys.executable, str(CHECK), "--root", str(REPO), "--repo", "o/r", "--branch", "develop", "--rules-file", str(rules_file)],
         capture_output=True,

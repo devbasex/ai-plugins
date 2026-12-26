@@ -104,7 +104,7 @@
         "command": "bash scripts/build-runtime-plugins.sh --check",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#runtime-plugin-build-check"
+          ".github/workflows/runtime-plugin-validate.yml#light-checks"
         ]
       },
       {
@@ -114,7 +114,7 @@
         "command": "python3 scripts/check-skill-frontmatter.py",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#skill-frontmatter-check"
+          ".github/workflows/runtime-plugin-validate.yml#light-checks"
         ]
       },
       {
@@ -124,7 +124,7 @@
         "command": "python3 scripts/check-skill-repo-assumptions.py",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#skill-repo-assumptions-check"
+          ".github/workflows/runtime-plugin-validate.yml#light-checks"
         ]
       },
       {
@@ -134,7 +134,7 @@
         "command": "python3 scripts/check-skill-shell-vars.py",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#skill-shell-vars-check"
+          ".github/workflows/runtime-plugin-validate.yml#light-checks"
         ]
       },
       {
@@ -144,7 +144,7 @@
         "command": "python3 scripts/check-repo-secrets.py",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#repo-secrets-check"
+          ".github/workflows/runtime-plugin-validate.yml#light-checks"
         ]
       },
       {
@@ -164,7 +164,7 @@
         "command": "python3 scripts/check-doc-line-limit.py --root .",
         "needs": [],
         "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#doc-line-limit-check"
+          ".github/workflows/runtime-plugin-validate.yml#light-checks"
         ],
         "paths": [
           "**/*.md"
@@ -292,20 +292,16 @@
   },
   "ci": {
     "required_checks": [
-      "doc-line-limit-check",
       "glossary-check",
       "guard",
+      "light-checks",
       "lint",
       "pytest",
       "required-checks-check",
-      "runtime-plugin-build-check",
       "runtime-plugin-validate",
       "runtime-smoke (claude)",
       "runtime-smoke (codex)",
-      "script-structure-check",
-      "skill-frontmatter-check",
-      "skill-repo-assumptions-check",
-      "skill-shell-vars-check"
+      "script-structure-check"
     ]
   },
   "materials": {
