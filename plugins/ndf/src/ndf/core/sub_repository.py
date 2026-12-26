@@ -16,6 +16,11 @@ from ndf.core.json_files import write_json
 from ndf.core.settings import Settings
 
 KEY = "queue.sub_repository"
+# メインリポジトリの共有の設定で、サブリポジトリごとの巡回を決めるキーと、それを使うかのフィーチャートグル（`features.<名前>`）
+PATROLS_KEY, PATROLS_FEATURE = "queue.sub_patrols", "sub_patrols"
+# 個人設定だけで決めるサブリポジトリでも動く巡回の種類（棚卸しと文書の巡回）
+STOCKTAKE, DOCS = "stocktake", "docs"
+KEPT_PATROLS = (STOCKTAKE, DOCS)
 # 計画が残す決まりのファイル（`ndf run` の記録の保存先の中。リポジトリごとに 1 つ）
 RULE = "debt-rule.json"
 

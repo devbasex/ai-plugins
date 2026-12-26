@@ -315,14 +315,16 @@ def record_change(row: Mapping[str, Any], by: Optional[str]) -> None:
 # --- 結果 ---
 
 
-def _refusal(exc: Exception) -> dict[str, Any]:
+def refused_result(exc: Exception) -> dict[str, Any]:
+    """書かずに断った理由の結果 JSON。"""
     if isinstance(exc, Refused):
         metrics = {} if exc.revision is None else {"metrics": {**scopes.stamp(), "revision": exc.revision}}
         return result.stopped(scopes.TOOL, exc.kind, exc.detail, **metrics)
     return result.stopped(scopes.TOOL, "invalid", str(exc))
 
 
-def _change_item(key: str, change: Change) -> dict[str, Any]:
+def change_item(key: str, change: Change) -> dict[str, Any]:
+    """書いた結果 1 つの、結果 JSON の項目。"""
     item: dict[str, Any] = {"kind": "setting-change", "key": key, "scope": change.target.scope, "path": str(change.target.path)}
     if change.existed:
         item["previous"] = change.previous
@@ -401,10 +403,10 @@ def _write_key(root: Path, key: str, scope: str, value: Any, if_revision: Option
         now = scopes.opened_at(root)
         effective = now.resolve(key)
     except (Refused, core.SettingsError, internal.InternalError) as exc:
-        return _refusal(exc)
+        return refused_result(exc)
     verb = "書いた" if change.changed else "書き換えるものが無かった"
     summary = f"{key} を {scope} に{verb}。次に効くのは {effective.scope} の値"
-    items = [_change_item(key, change), scopes.value_item(effective)]
+    items = [change_item(key, change), scopes.value_item(effective)]
     return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), "revisions": now.revisions})
 
 
@@ -413,7 +415,7 @@ def set_value(root: Path, key: str, raw: str, scope: str, if_revision: Optional[
     try:
         value = parse_value(raw, core.definition(key))
     except (Refused, core.SettingsError) as exc:
-        return _refusal(exc)
+        return refused_result(exc)
     return _write_key(root, key, scope, value, if_revision, by)
 
 
@@ -438,7 +440,7 @@ def receive_copy(scope: str, raw: bytes, by: Optional[str] = None) -> dict[str, 
         listed = [scopes.unknown_item(u) for u in opened.unknown() if u.written.scope == scope]
         copied = opened.copied()
     except (Refused, core.SettingsError, internal.InternalError) as exc:
-        return _refusal(exc)
+        return refused_result(exc)
     note = f"。この NDF が知らないキーが {len(unknown)} 個あり、使わない" if unknown else ""
     item = {"kind": "settings-copy", "scope": scope, "path": str(path), "revision": after}
     metrics = {**scopes.stamp(), "revisions": opened.revisions, "copied": copied}
