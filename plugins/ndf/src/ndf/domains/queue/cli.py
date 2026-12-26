@@ -94,6 +94,7 @@ from ndf.domains.queue import (
     carry,
     concurrency,
     debt_run,
+    doc_patrol_run,
     health,
     history,
     history_report,
@@ -229,8 +230,8 @@ def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
 
 
 def _add_child_options(one: Any) -> None:
-    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）のオプション。人は打たない。"""
-    for child in (stocktake_run.OPTION, debt_run.OPTION, health.OPTION):
+    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と文書の巡回（`doc_patrol_run`。#7224）のオプション。人は打たない。"""
+    for child in (stocktake_run.OPTION, debt_run.OPTION, health.OPTION, doc_patrol_run.OPTION):
         one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
 
 
@@ -726,7 +727,8 @@ def _dispatch(argv: list[str]) -> int:
     main_dir = places.main_dir(Path.cwd())
     if args.stocktake:
         return result.emit(stocktake_run.main(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
-    child = next((run for on, run in ((args.debt, debt_run.main), (args.health, health.measure_all)) if on), None)
+    children = ((args.debt, debt_run.main), (args.health, health.measure_all), (args.doc_patrol, doc_patrol_run.main))
+    child = next((run for on, run in children if on), None)
     if child is not None:
         return result.emit(child(main_dir))
     if args.take_ready:

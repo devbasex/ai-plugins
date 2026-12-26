@@ -5,7 +5,8 @@
 付けられなければ、その Issue は範囲の外に残るので「範囲の外に起票した」を事象に残す（だれも流さないまま埋もれさせない）。
 
 サブリポジトリでは、流した Issue の確かめが起票したもの（`note_filed` に元の Issue `origin` を渡す）と、流した Issue から分かれたもの（`put_derived`）
-だけを、元の Issue の必要な理由を本文に写して入れる（`need_reason`）。ほかの起票は範囲へ入れず、`--status` の範囲の外の Issue に出す（#7104）。
+だけを、元の Issue の必要な理由を本文に写して入れる（`need_reason`）。オーナーの要望から出た起票（文書の巡回。`note_filed` の `wished`）は、
+本文に必要な理由を持つので、そのまま入れる（#7224）。ほかの起票は範囲へ入れず、`--status` の範囲の外の Issue に出す（#7104）。
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 JUST_FILED = "just_filed"
 # そのうち、流した Issue の確かめが起票したものの、番号（文字列）→ 元の Issue の番号（同じく周の中だけで使う）
 FILED_FROM = "just_filed_from"
+# そのうち、オーナーの要望から出た起票の番号（同じく周の中だけで使う）
+FILED_WISHED = "just_filed_wished"
 
 
 def filed_number(found: Union[int, str]) -> Optional[int]:
@@ -33,14 +36,19 @@ def filed_number(found: Union[int, str]) -> Optional[int]:
     return int(tail) if tail.isdigit() else None
 
 
-def note_filed(entry: dict[str, Any], found: Iterable[Optional[Union[int, str]]], origin: Optional[int] = None) -> None:
+def note_filed(
+    entry: dict[str, Any], found: Iterable[Optional[Union[int, str]]], origin: Optional[int] = None, wished: bool = False
+) -> None:
     """起票した Issue（番号か URL。None は起票しなかった）を、範囲へ入れる番号として残す。
-    流した Issue の確かめが起票したものは、元の Issue の番号 `origin` を渡す。渡さない起票は、サブリポジトリでは範囲へ入れない。"""
+    流した Issue の確かめが起票したものは、元の Issue の番号 `origin` を渡す。渡さない起票は、サブリポジトリでは範囲へ入れない。
+    ただしオーナーの要望から出た起票（`wished`）は入れる。"""
     numbers = [n for n in (filed_number(f) for f in found if f) if n is not None]
     if numbers:
         entry[JUST_FILED] = sorted({*(entry[JUST_FILED] if JUST_FILED in entry else []), *numbers})
     if numbers and origin is not None:
         entry[FILED_FROM] = {**(entry[FILED_FROM] if FILED_FROM in entry else {}), **{str(n): origin for n in numbers}}
+    if numbers and wished:
+        entry[FILED_WISHED] = [*(entry[FILED_WISHED] if FILED_WISHED in entry else []), *numbers]
 
 
 def put_number(world: World, main: str, entry: dict[str, Any], number: int) -> None:
@@ -62,11 +70,12 @@ def put_filed(world: World, state: dict[str, Any], main: str, entry: dict[str, A
     """残した番号の Issue を流してよい範囲へ入れる。入れられなければ「範囲の外に起票した」を事象に残す。"""
     scope = entry.get(SCOPE)
     origins = entry.pop(FILED_FROM) if FILED_FROM in entry else {}
+    wished = entry.pop(FILED_WISHED) if FILED_WISHED in entry else []
     for number in entry.pop(JUST_FILED) if JUST_FILED in entry else []:
         try:
             if str(number) in origins:
                 put_derived(world, main, entry, [number], origins[str(number)])
-            if not world.is_sub_repository(main):
+            if number in wished or not world.is_sub_repository(main):
                 put_number(world, main, entry, number)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 範囲へ入れられなくても、ほかの Issue と計画は続ける
             print(

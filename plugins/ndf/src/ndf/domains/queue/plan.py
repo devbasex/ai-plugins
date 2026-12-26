@@ -52,6 +52,7 @@ from ndf.domains.queue import (
     concurrency,
     debt_patrol,
     discover,
+    doc_patrol,
     doc_split,
     events,
     filed,
@@ -428,6 +429,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         happened[main] += doc_split.observe_split(world, main, entry, pause is not None)  # 衝突しやすい文書を断片へ切り替える（#6837）
         happened[main] += upgrade_issue.observe_upgrades(world, main, entry, pause is not None)  # 新しいバージョンに設定を合わせる（#6855）
         happened[main] += watch_health.observe_health(world, main, entry, pause is not None)  # 測って直すか起票する（#7198）
+        happened[main] += doc_patrol.observe_docs(world, state, main, entry, pause is not None)  # 利用者向けの文書を巡回する（#7224）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         if verify_cycle.observe_verify(world, main, entry):  # 待つだけで終わらなかった（#7042）

@@ -86,6 +86,9 @@ class Policy(NamedTuple):
     pulls: Optional[int] = None
     conflicts: Optional[int] = None
     pending: Optional[int] = None
+    # 文書の巡回を始めるコードの変更の行数の境と、文書より後に変わったコードの行数の境（`queue.doc-patrol`。#7224）
+    changed: Optional[int] = None
+    stale: Optional[int] = None
     # 読み手の指定: 方針を引くモジュールの名前（規則 `limit-readers` が実際の読み手と突き合わせる。値として引かない）
     read_by: tuple[str, ...] = ()
 

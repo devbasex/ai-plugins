@@ -89,6 +89,8 @@ _SCHEMA_VALUE_KEYS = (
     "attempts",
     "same_cause",
     "count",
+    "changed",
+    "stale",
     "usd",
     "p95_ms",
     "deadline",

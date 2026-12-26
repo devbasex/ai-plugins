@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "doc-catalog.schema.json",
+  "title": "巡回する文書の目次",
+  "description": "ndf supervisor の文書の巡回（#7224）が読む、利用者向けの文書の目次の形。目次は 1 つのリポジトリに 1 つ置き、ほかのリポジトリの文書の行も持てる。画面（ヘルプページなど）もこのファイルを読んで目次を出してよい。設定 workflow.doc_patrol の catalog が、このファイルの場所を指す",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "documents"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "version": {"const": 1, "description": "目次の形のバージョン"},
+    "include": {
+      "type": "array",
+      "default": [],
+      "description": "目次に載せる文書の範囲。当たるのに目次に無い文書を、巡回が見つける",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["paths"],
+        "properties": {
+          "repository": {"$ref": "#/$defs/repository"},
+          "paths": {"$ref": "#/$defs/globs", "description": "文書の形（リポジトリの根からの git の glob。例: docs/manual/**/*.md）"},
+          "exclude": {"$ref": "#/$defs/globs", "default": [], "description": "paths に当たっても目次に載せない形"}
+        }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "description": "目次の行（画面に出す順）",
+      "items": {"oneOf": [{"$ref": "#/$defs/document"}, {"$ref": "#/$defs/external"}]}
+    }
+  },
+  "$defs": {
+    "repository": {
+      "type": "string",
+      "pattern": "^[\\w.-]+/[\\w.-]+$",
+      "description": "文書のあるリポジトリ（owner/repo）。書かなければ目次のあるリポジトリ"
+    },
+    "globs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "title": {"type": "string", "minLength": 1, "description": "目次に出す題"},
+    "summary": {"type": "string", "minLength": 1, "description": "目次に出す 1 行の説明"},
+    "section": {"type": "string", "minLength": 1, "description": "目次の中の分類（セットアップ・使い方・開発手順など）"},
+    "document": {
+      "type": "object",
+      "description": "プロジェクトが直す文書。巡回の対象になる",
+      "additionalProperties": false,
+      "required": ["title", "summary", "path"],
+      "properties": {
+        "title": {"$ref": "#/$defs/title"},
+        "summary": {"$ref": "#/$defs/summary"},
+        "section": {"$ref": "#/$defs/section"},
+        "repository": {"$ref": "#/$defs/repository"},
+        "path": {"type": "string", "pattern": "^[^/]", "description": "文書の場所（リポジトリの根からの相対パス）"},
+        "covers": {
+          "$ref": "#/$defs/globs",
+          "default": [],
+          "description": "この文書が説明する機能のコードの形（git の glob）。文書より後にここが大きく変わったら、巡回の AI に読ませる"
+        }
+      }
+    },
+    "external": {
+      "type": "object",
+      "description": "外部の資料へのリンク。巡回の対象にしない",
+      "additionalProperties": false,
+      "required": ["title", "summary", "external", "url"],
+      "properties": {
+        "title": {"$ref": "#/$defs/title"},
+        "summary": {"$ref": "#/$defs/summary"},
+        "section": {"$ref": "#/$defs/section"},
+        "external": {"const": true, "description": "外部の資料であることのマーカー"},
+        "url": {"type": "string", "pattern": "^https?://"}
+      }
+    }
+  }
+}

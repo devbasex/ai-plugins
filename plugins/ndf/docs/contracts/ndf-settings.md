@@ -214,7 +214,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-| `workflow` | object | — | — | 任意 | 工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、健全さの見張りの目標としきい値（health）と、ndf run が出す PR の担当者とラベル（pull_request） |
+| `workflow` | object | — | — | 任意 | 工程の設定。マージで作り直すファイル（regenerate）と、commit の hook に要る道具（commit_tools）と、まとめの文書の置き方（assembled_docs）と、衝突しやすい文書を断片へ切り替えるか（split_docs）と、健全さの見張りの目標としきい値（health）と、利用者向けの文書の巡回（doc_patrol）と、ndf run が出す PR の担当者とラベル（pull_request） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
 

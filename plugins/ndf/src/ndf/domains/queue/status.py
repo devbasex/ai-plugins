@@ -48,6 +48,7 @@ from ndf.domains.queue import (
     concurrency,
     decisions,
     discover,
+    doc_patrol,
     doc_split,
     health,
     holds,
@@ -123,6 +124,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.relay import queue_window
 from ndf.domains.run import flow, material, queue_slot, release_progress, report, stops, talks
+from ndf.domains.run.spend import Spend
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
 AUTH_STOPPED = "auth_stopped"
@@ -584,6 +586,11 @@ def _assignee_note(entry: Mapping[str, Any]) -> Optional[str]:
     )
 
 
+def _doc_patrol(last: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
+    """最後の文書の巡回の時刻・契機・読んだ文書の数・使用量・結果の文（#7224）。まだ巡回していなければ None。"""
+    return None if last is None else {k: last[k] for k in ("at", "trigger", "read", *Spend().fields(), "summary")}
+
+
 def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
     """リポジトリ 1 つの状態の値（優先と流してよい範囲の設定は呼び手が足す）。"""
     return {
@@ -600,6 +607,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         "next_release": release_outlook(state, main),
         open_pulls.KEY: entry[open_pulls.KEY],  # 数えた開いている PR と上限（#6979）
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
+        doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
     }
 
 
