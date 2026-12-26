@@ -765,25 +765,33 @@ def _export(args: argparse.Namespace, main_dir: Path) -> dict[str, Any]:
     return carry.export(TOOL, Path(args.export), places.resolve("ndf-queue", main_dir), repos)
 
 
+def _run_alone(args: argparse.Namespace, main_dir: Path) -> Optional[dict[str, Any]]:
+    """計画の保存先を用意せずに終わる操作（棚卸し・測り・起票の取り出し・書き出し）を行い、結果を返す。ほかの操作なら None。"""
+    # 計画の項目も読むもの
+    planned = ((args.stocktake, stocktake_run.main), (args.health, health.measure_all), (args.reflect_answers, _reflect_answers))
+    with_entry = next((run for on, run in planned if on), None)
+    if with_entry is not None:
+        return with_entry(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir))
+    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main), (args.health_advice, health_advice.main))
+    child = next((run for on, run in children if on), None)
+    if child is not None:
+        return child(main_dir)
+    if args.take_ready:
+        skip = [int(n) for n in re.findall(r"\d+", args.skip)] if args.skip is not None else []
+        return take_ready.take_result(TOOL, _tracker_at(main_dir), main_dir, os.environ, skip)
+    if args.export is not None:  # 読むだけでマウントした所でも打てるよう、保存先を用意する前に行う
+        return _export(args, main_dir)
+    return None
+
+
 def _dispatch(argv: list[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     _check_args(parser, args)
     main_dir = places.main_dir(Path.cwd())
-    # 計画の項目も読むもの
-    planned = ((args.stocktake, stocktake_run.main), (args.health, health.measure_all), (args.reflect_answers, _reflect_answers))
-    with_entry = next((run for on, run in planned if on), None)
-    if with_entry is not None:
-        return result.emit(with_entry(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir)))
-    children = ((args.debt, debt_run.main), (args.doc_patrol, doc_patrol_run.main), (args.health_advice, health_advice.main))
-    child = next((run for on, run in children if on), None)
-    if child is not None:
-        return result.emit(child(main_dir))
-    if args.take_ready:
-        skip = [int(n) for n in re.findall(r"\d+", args.skip)] if args.skip is not None else []
-        return result.emit(take_ready.take_result(TOOL, _tracker_at(main_dir), main_dir, os.environ, skip))
-    if args.export is not None:  # 読むだけでマウントした所でも打てるよう、保存先を用意する前に行う
-        return result.emit(_export(args, main_dir))
+    alone = _run_alone(args, main_dir)
+    if alone is not None:
+        return result.emit(alone)
     folder = places.prepare("ndf-queue", main_dir)
     if args.import_file is not None:
         return result.emit(carry.import_(TOOL, Path(args.import_file), folder))
