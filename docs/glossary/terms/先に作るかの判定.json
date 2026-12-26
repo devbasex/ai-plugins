@@ -1,0 +1,7 @@
+{
+  "term": "先に作るかの判定",
+  "context": "ndf-workflow",
+  "meaning": "Issue の設計書か画面モックを、実装より先に作るかの判定。基準は Skill `design` の `references/design-first.md` で、Issue の本文の `## 先に作るか` に 1 行残す。本文にあれば `ndf run` は AI に聞かずに従い、実装を始めるまで読み直す。フィーチャートグル `features.design_first`（既定は Off）が On のときだけ働き、`light` と `hotfix` では行わない",
+  "code": "design_first",
+  "source": "plugins/ndf/skills/design/references/design-first.md"
+}

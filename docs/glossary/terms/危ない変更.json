@@ -1,0 +1,6 @@
+{
+  "term": "危ない変更",
+  "context": "ndf-workflow",
+  "meaning": "後から直すと高くつく 5 つの条件（秘密・権限・承認の経路、外部への公開、データの移行と保存の形、公開したコントラクト、内部統制に関係する所）のどれかに触れる差分。ndf run はモードを strict へ上げる条件と、初期開発（prototype）で差分をレビューするかの見分けに使う。条件の文は contracts/workflow/run/risks.json の 1 か所が持つ",
+  "source": "plugins/ndf/contracts/workflow/run/risks.json"
+}

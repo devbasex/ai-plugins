@@ -1,0 +1,7 @@
+{
+  "term": "新しく読ませた量",
+  "context": "ndf-workflow",
+  "meaning": "AI の呼び出しの、入力とキャッシュの書き込みのトークンの和。出力とキャッシュの読み取りを含まない。`ndf run --report` が工程ごとの使用量を並べる順と中央値に使う",
+  "code": "new_read",
+  "source": "docs/ndf/detail/run-report.md"
+}

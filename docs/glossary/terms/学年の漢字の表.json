@@ -1,0 +1,7 @@
+{
+  "term": "学年の漢字の表",
+  "context": "ndf-project-settings",
+  "meaning": "ビギナーモードの段階ごとに使ってよい漢字の表。文部科学省の学年別漢字配当表（1026 字）と常用漢字表（2136 字）を NDF のデータに 1 つだけ置き、nd-factory も同じ表を読む。表に無い漢字は、人へ出す文の出口で、名詞はふりがな、ほかはかなに開く（#6695）",
+  "code": "kanji",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

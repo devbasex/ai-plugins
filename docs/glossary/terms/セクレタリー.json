@@ -1,0 +1,7 @@
+{
+  "term": "セクレタリー",
+  "context": "ndf-workflow",
+  "meaning": "`ndf run`・`ndf supervisor` のスクリプトが ID つきの指示を送り、決まった JSON の回答を受け取る、中継の下で tmux に常駐する対話の Claude。会話のキー（Issue かリポジトリの計画の判断）ごとに 1 つで、オーガナイザーとは別の役。中継の名前は `secretary-` で始まり `session` にしないので、nd-factory のセッションの一覧に出ない。nd-factory のバトラー（人の承認・問い合わせを捌く会話）とは別のもの",
+  "code": "secretary",
+  "source": "docs/ndf/detail/secretary.md"
+}

@@ -1,0 +1,6 @@
+{
+  "term": "増えの測り",
+  "context": "ndf-parallel",
+  "meaning": "前のバージョンか前に測ったコミットからの負債の増えを、上限と比べる測り。版上げの測りと巡回の測りの 2 つを合わせた呼び方で、今の値を上限と比べる全体の測りと分けて言うときに使う（#6153）",
+  "source": "docs/ndf/detail/run-refactoring.md"
+}

@@ -1,0 +1,6 @@
+{
+  "term": "判断のサイクル",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor が AI に計画を判断させる回（queue_judge）。確かめのサイクルが起点に当たったと測り、前の判断から最短の間隔（contracts/limits/queue.judge-interval.json）が経ったときだけ回し、その間に貯めた出来事をまとめて渡す。流してよい範囲の変化・初めての判断は間隔を待たず、人の要望は続けて届く要望をまとめる短い間（contracts/limits/queue.wish-gather.json）だけ待つ。流す・順を変えるだけの要望は、この回を待たずに AI なしで反映する",
+  "source": "plugins/ndf/src/ndf/domains/queue/plan.py"
+}

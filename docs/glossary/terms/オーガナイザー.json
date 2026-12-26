@@ -1,0 +1,7 @@
+{
+  "term": "オーガナイザー",
+  "context": "ndf-workflow",
+  "meaning": "3 つの役の 1 つ。セッション（nd-factory のフロントか端末）の対話の AI で、人の要望を聞いて起票し、レフェリーに流す順を頼み、人へ報告する。判断のはしごの最後の受け手で、人に届けるのは設計の承認・リリースの承認・取り返しのつかない操作だけ。仕組みの失敗の対処と計画の見張りは持たない。11 系の並列開発計画の conductor の役割（ndf-parallel の同じ語）とは別",
+  "code": "organizer",
+  "source": "docs/ndf/detail/roles.md"
+}

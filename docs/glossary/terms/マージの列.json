@@ -1,0 +1,1 @@
+{"term": "マージの列", "context": "ndf-parallel", "meaning": "merge の工程に着いた、変えたファイルの重なる PR を、1 つずつマージするために並べた順。マージの順番の押さえの時刻の順に並び、人が先にマージすると頼んだ Issue は先頭へ移る。マージを始めた PR は追い越さない。ただし、AI が衝突を解いている間は、いまマージできる PR が先に入る。これから流す Issue の順（キュー）とは別", "source": "plugins/ndf/src/ndf/domains/run/order.py", "code": "merge-first"}

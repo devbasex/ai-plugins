@@ -1,0 +1,6 @@
+{
+  "term": "届くまで待つ",
+  "context": "ndf-parallel",
+  "meaning": "マージした変更が、確かめる環境で動くようになるまで、`check:` の行の確かめを始めないこと。届いたかの調べ方は設定のキー `verify.arrival` に書き、書かなければ、変更を含む GitHub Release の公開かマージで届いたとする。待つ行は、待っているもの（リリースか、届くこと）と説明を持つ",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

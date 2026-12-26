@@ -1,0 +1,7 @@
+{
+  "term": "守りの質問",
+  "context": "ndf-workflow",
+  "meaning": "guard `beginner-outbound` が止めた、外へ出る操作を 1 回だけ通してよいかを、許す人（保護者・先生など。誰かは nd-factory が決める）に問う質問。区分は `ndf-ask:guard` で、回答は人だけが記録し、AI の中からの回答を断る（#6703）",
+  "code": "permit",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

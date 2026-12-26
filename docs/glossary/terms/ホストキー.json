@@ -1,0 +1,6 @@
+{
+  "term": "ホストキー",
+  "context": "playwright-kit",
+  "meaning": "SSH のサーバーが持つ公開キー。接続先が記録した機械と同じかを検証するのに使う。IP が変わる相手は `HostKeyAlias` の別名に結びつけて記録し、`StrictHostKeyChecking=yes` で違うキーの相手を拒む",
+  "source": "plugins/ndf/skills/chrome-cdp/references/wsl-ssh-route.md"
+}

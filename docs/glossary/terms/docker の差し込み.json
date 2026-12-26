@@ -1,0 +1,7 @@
+{
+  "term": "docker の差し込み",
+  "context": "ndf-worktree",
+  "meaning": "ndf run が工程の一時領域の bin/docker に置き、子の PATH の先頭へ足すスクリプト。docker run・docker create にラベル ndf.issue（Issue の番号）と ndf.records（記録の保存先）を足してから本物の docker を打つ。ndf supervisor の片付けが、Issue の閉じたコンテナをこのラベルで探して消す",
+  "code": "docker_shim",
+  "source": "plugins/ndf/src/ndf/domains/worktree/docker_shim.py"
+}

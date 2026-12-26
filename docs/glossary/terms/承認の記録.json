@@ -1,0 +1,1 @@
+{"term": "承認の記録", "context": "ndf-workflow", "meaning": "Issue の decide: の行（設計の承認・方針の選択）を人かレフェリーが承認したことを示す、本文の行。本文の「進行」か「ndf supervisor の追記」の、同じ判断の decide: の文と承認の語（承認する・レフェリーが決めた）を持つ行と、着手の条件の承認でチェックの付いた同じ判断の行のどれか。ndf run は、AI が何も変えなかった Issue の受け入れ条件に残る decide: の行を、承認の記録があれば満たされたものとして扱う", "source": "plugins/ndf/src/ndf/domains/run/criteria_marks.py"}

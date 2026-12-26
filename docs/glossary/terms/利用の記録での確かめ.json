@@ -1,0 +1,6 @@
+{
+  "term": "利用の記録での確かめ",
+  "context": "ndf-parallel",
+  "meaning": "`ndf verify --usage` が、確かめに行く前に、すでに起きた利用の記録（中継のラッパーの記録・`ndf run` と計画の記録・リリース）の決まった項目だけの抜き書きとマージ後の確認の行を AI に突き合わせさせ、条件をすべて満たした行にチェックを付けること。`ndf supervisor` の確かめのサイクルが周ごとに仕分けの前に呼び、記録が増えた周だけ AI を呼ぶ（#6675）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

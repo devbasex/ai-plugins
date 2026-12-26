@@ -1,0 +1,7 @@
+{
+  "term": "人との窓口のアダプター",
+  "context": "ndf-workflow",
+  "meaning": "人との窓口の種類（対話の Claude Code の `cli` と nd-factory のフロントの `screen`）ごとに、問う・回答を受ける・知らせる・リンクを示すの 4 つの口を同じ名前で持つ部品。`NDF_ASK_SCREEN` の有無で選ぶ。判断の決まりは窓口によらず 1 つ",
+  "code": "interface",
+  "source": "docs/ndf/detail/roles.md"
+}

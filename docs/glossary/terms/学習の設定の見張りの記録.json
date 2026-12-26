@@ -1,0 +1,7 @@
+{
+  "term": "学習の設定の見張りの記録",
+  "context": "ndf-training-optout",
+  "meaning": "会話で使っているアカウントごとに、学習の設定を次に確かめる時刻と、まだ会話へ入れていない知らせを持つ記録（状態の保存先の hooks/training/）。確かめた結果の記録（training.json）とは別で、hook はこの記録の時刻だけを見る",
+  "code": "training_watch",
+  "source": "docs/ndf/detail/hooks.md"
+}

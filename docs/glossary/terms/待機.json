@@ -1,0 +1,11 @@
+{
+  "term": "待機",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor のキューに入り、スロットが空けば流せる状態（英語は waiting。ndf supervisor --status の result は queued）。ラベル ndf: waiting（着手の条件が揃うのを待つ条件待ち）とは別のもので、ラベルの名前は変えない",
+  "code": "queued",
+  "source": "docs/ndf/detail/queue.md",
+  "deprecated": [
+    "順番待ち",
+    "投入待ち"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "term": "フィーチャートグル",
+  "context": "ndf-project-settings",
+  "meaning": "既定で働く振る舞いを変える新しい機能を On/Off する、`ndf settings` の区分 `features` の真偽のキー（`features.<名前>`）。入れるときの既定は Off で、書かれた値に 1 つでも Off があれば Off になる。nd-factory の SaaS 管理画面で決めた値はユーザーのスコープで渡る。常設の On/Off の設定（`verify.enabled` など）とは別で、既定を On にした後に外す（#6691）",
+  "code": "features",
+  "source": "docs/ndf/detail/feature-toggles.md"
+}

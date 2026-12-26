@@ -1,0 +1,6 @@
+{
+  "term": "まとめの文書",
+  "context": "ndf-document",
+  "meaning": "文書の断片から組み立てた文書と、用語集の元データから作る文書。設定（`.ndf/project.json` の `workflow.assembled_docs`）が `untracked` なら追跡しない。`release` なら追跡し、版上げの PR だけが組み立てて入れ、ふだんの PR は断片と元データだけを変える",
+  "source": "plugins/ndf/src/ndf/domains/records/assembled.py"
+}

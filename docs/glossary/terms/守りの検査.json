@@ -1,0 +1,7 @@
+{
+  "term": "守りの検査",
+  "context": "ndf-workflow",
+  "meaning": "作るものの宛て先・要求の量・禁じた手口・費用を、データの表（`contracts/safety/rules.json`）とスクリプトで調べ、「通す」「気をつける」「止める」と、受け止め・理由・別の道・次の一歩の 4 つの欄で返す検査（`ndf safety check`）。ビギナーモードと通常モードの両方で効き、フィーチャートグル `features.safety_check` の下に置く。操作を止める guard とは別（#6728）",
+  "code": "safety",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

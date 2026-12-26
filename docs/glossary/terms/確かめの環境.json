@@ -1,0 +1,6 @@
+{
+  "term": "確かめの環境",
+  "context": "ndf-parallel",
+  "meaning": "マージの後に、着手の条件の `check:` の行を AI が確かめる場所（試し用のセッション・検証環境の画面・別の PC など）。設定のキー `verify.environments` に名前・説明・届く手段・同時に流してよい数を設定する。違う環境は並列、同じ環境は順番に流す（#6386 の設計）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

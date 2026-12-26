@@ -1,0 +1,7 @@
+{
+  "term": "待たせている Issue",
+  "context": "ndf-workflow",
+  "meaning": "人が ndf supervisor --ask で、ほかの Issue（別のリポジトリも可）が始まる・閉じるまで流さないと頼んだ Issue。計画のリポジトリごとの holds に残り、条件が揃うまで判断がキューへ入れても流れず、揃うと判断を待たずにキューの先頭へ戻る。人が流すと頼み直すとやめる。本文の着手の条件で待つ条件待ちとは別",
+  "code": "holds",
+  "source": "plugins/ndf/src/ndf/domains/queue/holds.py"
+}

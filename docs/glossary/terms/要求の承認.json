@@ -1,0 +1,7 @@
+{
+  "term": "要求の承認",
+  "context": "ndf-workflow",
+  "meaning": "作り始める前に、Issue の受け入れ条件と「決めること」を人が承認すること。新しい機能・使い勝手の変更・オーナーの要望の Issue と、受け入れ条件に同じ行のある Issue に求め、設計の PR を持たない。着手の条件の行 `decide: 要求の承認` で待ち、オーガナイザーとレフェリーは代わりに承認しない。フィーチャートグル `features.requirement_approval`（既定は On）で止められる",
+  "code": "requirement_approval",
+  "source": "docs/ndf/detail/run.md"
+}

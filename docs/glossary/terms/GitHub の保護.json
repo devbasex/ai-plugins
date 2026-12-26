@@ -1,0 +1,6 @@
+{
+  "term": "GitHub の保護",
+  "context": "ndf-release",
+  "meaning": "NDF が前提にする GitHub の ruleset の一式。本番ブランチ（削除と強制 push の禁止・PR 必須・必須のチェック・merge queue）とリリースのタグ（更新と削除の禁止）を持つ。ブランチ戦略の設定から `ndf project protect` が作り、ずれていれば直す",
+  "source": "plugins/ndf/src/ndf/domains/project/protect.py"
+}

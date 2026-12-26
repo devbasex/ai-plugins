@@ -1,0 +1,1 @@
+{"term": "開いている PR の上限", "context": "ndf-parallel", "meaning": "ndf supervisor がリポジトリのキューから新しい Issue を始めるのをやめる、ndf run が作った開いている PR の数（リポジトリの設定の queue.open_pulls。既定 6）。どのマシンの PR も、CI・マージ・衝突の解消を待つものも数え、人の承認だけを待つ下書きは数えない。急ぎの Issue とデフォルトブランチを直す Issue は上限の間も始める", "code": "open_pulls", "source": "plugins/ndf/src/ndf/domains/queue/open_pulls.py"}

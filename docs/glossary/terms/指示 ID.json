@@ -1,0 +1,7 @@
+{
+  "term": "指示 ID",
+  "context": "ndf-workflow",
+  "meaning": "スクリプトがセクレタリーへ送る指示 1 つの識別（`<会話のキー>:<回>`）。指示の本文と回答はこの ID の名前のファイルで受け渡し、スクリプトはほかの ID の回答を読まない。落ちて送り直す指示は同じ ID のまま送る",
+  "code": "request_id",
+  "source": "docs/ndf/detail/secretary.md"
+}

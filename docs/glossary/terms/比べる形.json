@@ -1,0 +1,7 @@
+{
+  "term": "比べる形",
+  "context": "ndf-workflow",
+  "meaning": "工程の効き目の評価で、同じモデル・同じ問題に対して変える工程の組み方。1 回で書かせる single・light のモード・standard のモードの 3 つ",
+  "code": "form",
+  "source": "docs/ndf/detail/pipeline-benchmark.md"
+}

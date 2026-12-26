@@ -1,0 +1,1 @@
+{"term": "オーガナイザーの受け付け", "context": "ndf-workflow", "meaning": "窓口がフロント（screen）のとき、ndf supervisor とその AI（ワーカー・レフェリー）が人へ出す質問を、フロントへ出す前に置く所。オーガナイザーが自分で回答する・形を直して人へ出す（ndf ask forward）・取り下げるのどれかにし、人へ出した質問と、捌かれずに ask.intake の秒を過ぎた質問だけがフロントに出る。設計の承認・リリースの承認・取り返しのつかない操作は、オーガナイザーが代わりに承認しない。読むのは ndf ask list --intake", "source": "docs/ndf/detail/roles.md"}

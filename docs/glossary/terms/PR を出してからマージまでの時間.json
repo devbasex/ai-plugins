@@ -1,0 +1,1 @@
+{"term": "PR を出してからマージまでの時間", "context": "ndf-workflow", "meaning": "`ndf run --report` が Issue ごとに出す、最初に通った PR の工程の終わりからマージの工程が通るまでの秒。ドラフトの期間と人の承認を待つ時間を含む。着手からマージまでのうち、マージの詰まりだけを取り出して追うための値", "code": "pr_to_merge_seconds", "source": "plugins/ndf/src/ndf/domains/run/report.py"}

@@ -1,0 +1,7 @@
+{
+  "term": "オーガナイザーの目録",
+  "context": "ndf-workflow",
+  "meaning": "オーガナイザーが使うコマンドを、何のときに・何を打つか・打たない場面・使う時機を知らせる出来事の表にしたもの。NDF が Skill development-workflow の organizer-commands.json に持ち、プロジェクトとフロントに固有の手段は設定 organizer.commands で足す。セッションの始めに hook が会話へ入れ、承認ゲート・レフェリーの対処の頼み・人の作業・NDF の新しいバージョンが ndf supervisor の結果に出ると、使うコマンドを 1 行で添える",
+  "code": "organizer-commands",
+  "source": "docs/ndf/detail/roles.md"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "計画の窓口",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor の計画ごとに 1 つだけ記録する、人への報告と人の質問を受け持つ会話（オーガナイザー）。ndf supervisor を打った会話のセッション ID をコマンドが書き、別の会話が打てば移り、--leave かスーパーバイザーが居なくなると外れる。中継の下では、起床の hook がこの会話にだけ ndf supervisor --wait を張る",
+  "code": "window",
+  "source": "plugins/ndf/src/ndf/domains/relay/queue_window.py"
+}

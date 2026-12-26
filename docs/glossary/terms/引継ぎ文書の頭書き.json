@@ -1,0 +1,7 @@
+{
+  "term": "引継ぎ文書の頭書き",
+  "context": "ndf-relay",
+  "meaning": "引継ぎ文書の先頭に `---` で囲んで書く YAML。会話の目的（purpose）・中継の wrapper（wrapper）・最後に書いた時刻（written_at）・状態（status。active か done）・関係する Issue（issues）を持つ。ndf records handoff check が欠けを指摘し、ndf records handoff list がこれを読んで生きている引継ぎ文書を並べる",
+  "code": "handoff",
+  "source": "plugins/ndf/skills/development-workflow/references/handoff.md"
+}

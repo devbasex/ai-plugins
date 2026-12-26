@@ -1,0 +1,6 @@
+{
+  "term": "課題発見",
+  "context": "ndf-parallel",
+  "meaning": "開発中のシステムを設計・不具合・非機能・開発の 4 つの観点で MVV に照らして調べ、根拠（file:line・再現の手順・計測の値）と効く MVV の項目と見込みのそろった問題点だけを、別の会話の AI に確かめさせてから Issue にすること。コマンドは ndf discover の 1 つで、人は Skill issue-discovery から、ndf supervisor は着手できる待機の Issue が少ないときなどに空いたスロットで打つ（#6576 の設計。まだ作っていない）",
+  "source": "docs/ndf/detail/queue-discover.md"
+}

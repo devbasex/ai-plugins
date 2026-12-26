@@ -1,0 +1,6 @@
+{
+  "term": "確認を済みとする時点",
+  "context": "ndf-parallel",
+  "meaning": "確認をどこで確かめたら済みとするかの、リポジトリごとの選択。設定のキー `verify.settled_at` に書く。`release`（既定）はリリースして配ったバージョンで確かめ、`staging` は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行を作らず、版上げの PR の承認資料に検証環境での確認の証跡を載せる",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "PC 本体の空き",
+  "context": "ndf-worktree",
+  "meaning": "Docker Desktop などの仮想ディスクの外の、PC のディスクの空き。コンテナからは見えないので、nd ランタイムが環境変数 NDF_HOST_DISK_FILE のファイル（{\"free_bytes\": 空きのバイト数}）で渡す。渡されていれば、ディスクの空きの確認はコンテナから見える空きとこの空きの小さい方で下限を判断する",
+  "code": "host_free",
+  "source": "plugins/ndf/src/ndf/core/disk_space.py"
+}

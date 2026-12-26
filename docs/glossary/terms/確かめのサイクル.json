@@ -1,0 +1,6 @@
+{
+  "term": "確かめのサイクル",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor が AI を使わずに短い間隔（contracts/limits/queue.rest.json）で回す読み取り。流している ndf run の状態を読み、終わった run の後始末・続きとキューからの起動・承認の追跡・起点の測定を行う。判断の理由を見つけても、判断のサイクルの間隔が経つまでは出来事を貯めるだけにする",
+  "source": "plugins/ndf/src/ndf/domains/queue/plan.py"
+}

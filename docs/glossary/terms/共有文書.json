@@ -1,0 +1,7 @@
+{
+  "term": "共有文書",
+  "context": "ndf-relay",
+  "meaning": "nd-factory の会話のコンテナに置かれる nd-doc コマンドで AI が出し、URL で利用者へ渡して直し続ける文書。中継が会話を切り替えるとき、nd-doc のある環境では引継ぎ文書の「共有文書」のセクションに文書ごとの URL とまだ直す所を残し、次の会話が URL を貼り直してもらわずに続ける。artifact とは別で、NDF は artifact に関与しない",
+  "code": "shared_docs",
+  "source": "plugins/ndf/skills/development-workflow/references/handoff.md"
+}

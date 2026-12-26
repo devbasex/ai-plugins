@@ -1,0 +1,6 @@
+{
+  "term": "検証困難",
+  "context": "ndf-parallel",
+  "meaning": "マージ後の確かめの仕分けの 1 つ。長時間の放置や複雑な認証が必要で、確かめに見合わない行を、チェックを付けずに外して元の Issue を閉じる。起きたことを検知できる条件で書けるものだけ別の Issue に切り出す（#6386 の設計）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

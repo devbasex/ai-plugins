@@ -1,0 +1,6 @@
+{
+ "term": "効く時点",
+ "context": "ndf-project-settings",
+ "meaning": "書き換えた設定がいつから使われるか。すぐ・次の工程から・次の起動からの 3 つがあり、キーごとに決める（#6247 の設計。未実装）",
+ "source": "docs/ndf/detail/settings.md"
+}

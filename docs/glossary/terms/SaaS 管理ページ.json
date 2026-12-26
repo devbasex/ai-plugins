@@ -1,0 +1,6 @@
+{
+  "term": "SaaS 管理ページ",
+  "context": "ndf-factory",
+  "meaning": "nd-factory のフロントのうち、SaaS オーナーがフィーチャートグルなどを決めるページ。決めたフラグは nd ランタイムが ndf settings receive --scope user でユーザーのコピーへ渡す",
+  "source": "docs/ndf/detail/feature-toggles.md"
+}

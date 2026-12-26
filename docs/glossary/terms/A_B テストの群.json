@@ -1,0 +1,7 @@
+{
+  "term": "A/B テストの群",
+  "context": "ndf-workflow",
+  "meaning": "設定 `run.talk`・`queue.judge_talk` を `ab` にしたときに、比べるために割り当てる呼び出しの形（`fresh`・`resume`・`secretary`）。`ndf run` は Issue ごとにモードごとの着手した順で、`ndf supervisor` の判断は UTC の日ごとに回す。途中でやめる条件に当たった群の割り当ては `fresh` にする",
+  "code": "arm",
+  "source": "docs/ndf/detail/run.md"
+}

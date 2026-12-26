@@ -1,0 +1,7 @@
+{
+  "term": "オーナーグループ",
+  "context": "ndf-parallel",
+  "meaning": "GitHub の組織の owner の全員。組織の無いリポジトリでは、そのリポジトリの admin。流してよいラベルは、このメンバーが付けたときだけ効く",
+  "source": "plugins/ndf/src/ndf/adapters/github.py",
+  "code": "in_owner_group"
+}

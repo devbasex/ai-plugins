@@ -1,0 +1,7 @@
+{
+  "term": "人との窓口",
+  "context": "ndf-workflow",
+  "meaning": "NDF が人に問う・回答を受ける・知らせる・材料のリンクを示す相手。会話を起動したフロント（NDF_ASK_SCREEN）があれば screen（nd-factory のフロント）、無ければ cli（対話の Claude Code）。どちらも問う・回答を受ける・知らせる・リンクを示すの 4 つの口を持ち、判断の決まりは窓口によらず 1 つ",
+  "code": "window",
+  "source": "docs/ndf/detail/ask.md"
+}

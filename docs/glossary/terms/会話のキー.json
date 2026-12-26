@@ -1,0 +1,7 @@
+{
+  "term": "会話のキー",
+  "context": "ndf-workflow",
+  "meaning": "どの AI の呼び出しを同じ会話に続けるかを決める値。`ndf run` は `run:<リポジトリ>:<Issue の番号>`、`ndf supervisor` の判断は `supervisor:<リポジトリ>:judge`。同じキーの呼び出しだけが会話を続け、キーが終わってから決まった日数だけ会話の記録を残す",
+  "code": "talk",
+  "source": "docs/ndf/detail/secretary.md"
+}

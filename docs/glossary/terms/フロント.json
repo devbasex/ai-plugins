@@ -1,0 +1,6 @@
+{
+  "term": "フロント",
+  "context": "ndf-factory",
+  "meaning": "nd-factory の利用者向けの UI。会話を起動し、ndf ask の質問と承認待ちを並べて人の回答を NDF へ返す。端末の画面・ほかの製品の画面・作る対象の製品の画面・物としての画面は「画面」のまま書く",
+  "source": "docs/ndf/detail/ask.md"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "バトラー",
+  "context": "ndf-workflow",
+  "meaning": "nd-factory のセッションが置く常駐の会話で、オーガナイザーの受け付けの質問をフロントに出す前に捌く（自分で回答する・形を直して人へ出す・取り下げる）。回答してよい範囲はオーガナイザーの目録の intake の行と同じで、設計の承認・リリースの承認・取り返しのつかない操作は必ず人へ出す。人との話と計画の見張りは持たない。読む Skill は butler",
+  "code": "butler",
+  "source": "plugins/ndf/skills/butler/SKILL.md"
+}

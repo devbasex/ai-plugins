@@ -1,0 +1,6 @@
+{
+  "term": "自動要約の窓",
+  "context": "ndf-context",
+  "meaning": "Claude Code が会話を自動で要約し始める量を決める文脈の大きさ（要約は窓の約 33,000 token 手前で始まる）。中継のラッパーが子の claude に `--autocompact` で渡す（既定 600,000。上限の設定の `context.auto-compact`）",
+  "source": "docs/ndf/detail/relay.md"
+}
