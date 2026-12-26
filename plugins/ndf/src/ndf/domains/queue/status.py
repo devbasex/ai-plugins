@@ -224,18 +224,24 @@ def _blocked_only(entry: Mapping[str, Any]) -> list[int]:
     return [n for n in entry["blocked"] if n not in elsewhere]
 
 
-def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
-    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
-    空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
+def _waiting_kinds(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str]) -> list[str]:
+    """待っている理由のうち、種類だけで示すもの（引数は `_waiting_reasons` と同じ）。"""
     given = number in operations.marked_issues(entry)  # オーガナイザーへ渡す運用の Issue。スロットを使わない（#7175）
     # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
     skipped = {starts.MERGE_FULL} if given or number in urgent_issues(entry) else set()
     skipped |= set() if given else {HANDS_FULL}
-    common = [kind for kind in common if kind not in skipped]
-    kinds = [*common, *([AUTH] if entry["auth"] else []), *([OTHER_MACHINE] if number in locked_issues(entry) else [])]
+    kinds = [kind for kind in common if kind not in skipped]
+    kinds += [AUTH] if entry["auth"] else []
+    kinds += [OTHER_MACHINE] if number in locked_issues(entry) else []
     kinds += starts.queue_holds(entry, number, set(own))
     kinds += [POSTPONED_WAIT] if number in operations.postponed_issues(entry) else []
-    waits: list[dict[str, Any]] = [{"kind": kind} for kind in kinds]
+    return kinds
+
+
+def _waiting_reasons(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """まだ流していない Issue が待っている理由のすべて。`common` は計画の全体にかかる理由の種類、`own` はこのマシンの計画のリポジトリの名前。
+    空きスロットがあっても始めない理由（`starts.queue_holds`）も並べ、`slot` はほかの理由が無いときだけ出す（#6795）。"""
+    waits: list[dict[str, Any]] = [{"kind": kind} for kind in _waiting_kinds(entry, number, common, own)]
     if number in entry["blocked"]:
         waits.append({"kind": BLOCKED_BY, "issues": next((f[BLOCKED_BY] for f in entry[FACTS] if f["issue"] == number), [])})
     waits += [{"kind": w["kind"], "issues": [{k: w[k] for k in ("repo", "number")}]} for w in entry[PAIR_WAITS] if w["issue"] == number]
