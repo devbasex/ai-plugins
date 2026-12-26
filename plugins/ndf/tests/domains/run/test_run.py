@@ -55,6 +55,8 @@ class Fake(Outside):
         self.criteria_read: list[str] = []  # 受け入れ条件の見直しの工程へ渡した指示（#7034）
         self.kinds_asked: list[str] = []  # 要求の承認が必要かを見分ける指示（#7075）
         self.kind = "other"  # その回答の、Issue の種類
+        self.changes_asked: list[str] = []  # 承認した要求の意味が変わったかを見分ける指示（#7076）
+        self.changed = "same_meaning"  # その回答
         self.criteria_answers: list[dict] = []  # その回答。尽きたら直しも質問も無し
         self.doc_reads: list[str] = []  # 文書の簡易レビューへ渡した指示（#7032）
         self.doc_answer: dict = {"findings": [], "back": None, "back_reason": None}  # 文書の簡易レビューの回答
@@ -100,6 +102,9 @@ class Fake(Outside):
         if schema.endswith("need_approval.schema.json"):
             self.kinds_asked.append(prompt)
             return {"kind": self.kind, "reason": "本文から決めた"}, Spend(), None
+        if schema.endswith("requirement_change.schema.json"):
+            self.changes_asked.append(prompt)
+            return {"changed": self.changed, "reason": "100 件が 50 件になった"}, Spend(), None
         if schema.endswith("review_criteria.schema.json"):
             self.criteria_read.append(prompt)
             return self.criteria_answers.pop(0) if self.criteria_answers else {"edits": [], "questions": []}, Spend(), None

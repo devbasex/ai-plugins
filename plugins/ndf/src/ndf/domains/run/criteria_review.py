@@ -12,8 +12,10 @@
 
 フィーチャートグル `features.requirement_approval` が On なら、要求の承認が必要な Issue（`need_approval`）では、`prototype` でもいつも見直し、
 人へ問うことを承認の材料にまとめて、`decide: 要求の承認` の行 1 つで人の承認を待つ（`requirement_gate`。#7075）。承認されるまで後の工程へ進まない。
+承認した受け入れ条件と決めることのスナップショットを本文に残し、作り始める前に照らす。意味が変わっていれば、承認を取り直す（`requirement_snapshot`。#7076）。
 
 マージ済みの PR の残りを作る続きの回（記録の `before`）では見直さない。前の回が見直した条件で作り始めているためである。
+ただし、要求の承認の後に意味が変わっていれば、続きの回でも承認を取り直す。
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.domains.run import claims, criteria_edits, leftover, need_approval, requirement_gate, start_conditions
+from ndf.domains.run import claims, criteria_edits, leftover, need_approval, requirement_gate, requirement_snapshot, start_conditions
 from ndf.domains.run.criteria_edits import Edit, one_line
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
@@ -39,14 +41,25 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
     issue = job.outside.issue(job.number)
     body = issue["body"].removesuffix(NO_COMMENTS)
     _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
-    if job.data.get("before"):
+    guarded = job.feature(requirement_gate.FEATURE)
+    changed = requirement_snapshot.changed_reason(job, step, body) if guarded else None
+    if job.data.get("before") and changed is None:
         job.skip()
         return
-    if job.feature(requirement_gate.FEATURE) and need_approval.need_approval(job, step, {**issue, "body": body}):
-        # 材料をまとめる前に人が行を書いて承認した Issue は、承認の不要な Issue と同じに見直す
-        if requirement_gate.material_of(body) is not None or not requirement_gate.is_approved(body):
-            _review_for_approval(job, step, body)
-            return
+    if not (guarded and need_approval.need_approval(job, step, {**issue, "body": body})):
+        _review_alone(job, step, body)
+        return
+    # 材料をまとめる前に人が行を書いて承認した Issue は、承認の不要な Issue と同じに見直す
+    if requirement_gate.material_of(body) is None and requirement_gate.is_approved(body) and changed is None:
+        _review_alone(job, step, body)
+    else:
+        _review_for_approval(job, step, body, changed)
+    if requirement_snapshot.snapshot_of(body) is None:  # ここへ進むのは承認の後だけ
+        requirement_snapshot.keep_snapshot(job)
+
+
+def _review_alone(job: Job, step: Mapping[str, Any], body: str) -> None:
+    """要求の承認の材料をまとめない見直し。人へ問うことは、1 つずつ `decide:` の行にする。"""
     if not _needs_review(step, body):
         job.skip()
         return
@@ -55,14 +68,15 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
     _write_review(job, edits, _not_asked(body, questions))
 
 
-def _review_for_approval(job: Job, step: Mapping[str, Any], body: str) -> None:
+def _review_for_approval(job: Job, step: Mapping[str, Any], body: str, changed: Optional[str]) -> None:
     """要求の承認が必要な Issue の見直し（#7075）。人へ問うことは、承認の材料の「決めること」にまとめ、要求の承認の行 1 つで待つ。
 
-    承認の後は、決めることが無ければ見直さずに進み、あれば決まったとおりに条件を直して進む。直す間に新しい決めることが出れば、もう一度承認を求める。"""
-    waiting, approved = requirement_gate.open_condition(body), requirement_gate.is_approved(body)
+    承認の後は、決めることが無ければ見直さずに進み、あれば決まったとおりに条件を直して進む。直す間に新しい決めることが出れば、もう一度承認を求める。
+    `changed` は、承認の後に要求の意味が変わった理由（変わっていなければ None）で、あれば前の承認を数えずに取り直す（#7076）。"""
+    waiting, approved = requirement_gate.open_condition(body), changed is None and requirement_gate.is_approved(body)
     if waiting is not None and requirement_gate.material_of(body) is not None:
         raise _waiting([waiting])
-    if approved and not requirement_gate.has_decisions(body):
+    if approved and not requirement_gate.material_decisions(body):
         job.skip()
         return
     rows = criteria_edits.editable_rows(body)
@@ -71,10 +85,12 @@ def _review_for_approval(job: Job, step: Mapping[str, Any], body: str) -> None:
     edits, decisions = _for_approval(rows, answer, body if approved else None)
     if approved and not decisions:
         _write_review(job, edits, [])
+        requirement_snapshot.keep_snapshot(job)  # 承認で決まったとおりに直した条件を、承認した要求とする
         return
     if answer.get("material") is None:
         raise Failed("AI の回答に要求の承認の材料（material）が無いので、承認を求められない")
-    _write_review(job, edits, [requirement_gate.next_condition(body)], requirement_gate.render_material(answer["material"], decisions))
+    material = requirement_gate.render_material(answer["material"], decisions, changed)
+    _write_review(job, edits, [requirement_gate.next_condition(body)], material)
 
 
 def _for_approval(rows: Sequence[str], answer: Mapping[str, Any], decided: Optional[str]) -> tuple[list[Edit], list[Decision]]:
@@ -106,6 +122,8 @@ def _write_review(job: Job, edits: Sequence[Edit], questions: Sequence[str], mat
     """直し・人へ問う行・承認の材料を本文に書いて記録に残す。問う行があれば、回答を待って止まる。"""
     if edits or questions:
         job.outside.revise_criteria(job.number, edits, questions, material)
+    if material:
+        requirement_snapshot.keep_snapshot(job)
     job.save(**{KEY: {"edits": len(edits), "asked": questions}})
     job.say(f"受け入れ条件を見直した: 直した所 {len(edits)} 件・人へ問うこと {len(questions)} 件")
     if questions:

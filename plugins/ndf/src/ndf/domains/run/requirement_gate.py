@@ -22,6 +22,8 @@ FEATURE = "requirement_approval"
 # 承認の材料を書く章。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
 HEADING = "## ndf run がまとめた要求の承認の材料"
 PURPOSE, KEPT, DECISION, MOCK = "何のために作るか", "変えないこと", "決めること", "画面のモック"
+# 承認を取り直すときに、材料に添える理由（#7076）
+CHANGED = "前の承認から変わったこと"
 # 質問に出す受け入れ条件の頭
 CRITERION = "受け入れ条件"
 NO_MATERIAL = "承認の材料がまだ本文に無い。Issue を開いて読む"
@@ -73,12 +75,14 @@ def next_condition(body: Optional[str]) -> str:
     return open_condition(body) or (first if count == 1 else f"{first}: {count} 回目")
 
 
-def render_material(material: Mapping[str, Any], decisions: Sequence[Decision]) -> str:
-    """承認の材料の章。`material` は AI の回答（`review_criteria.schema.json` の `material`）、`decisions` は決めること。"""
+def render_material(material: Mapping[str, Any], decisions: Sequence[Decision], changed: Optional[str] = None) -> str:
+    """承認の材料の章。`material` は AI の回答（`review_criteria.schema.json` の `material`）、`decisions` は決めること、
+    `changed` は承認を取り直す理由（取り直しでなければ None。#7076）。"""
     line = criteria_edits.one_line
     mock = "\n".join(f"{_INDENT}{row.rstrip()}" for row in material["mock"].strip("\n").splitlines())
     rows = [
         f"- {PURPOSE}: {line(material['purpose'])}",
+        *([] if changed is None else [f"- {CHANGED}: {line(changed)}"]),
         *(f"- {KEPT}: {line(kept)}" for kept in material["kept_as_is"]),
         *(f"- {DECISION}: {_decision_text(d)}" for d in decisions),
         f"- {MOCK}:\n\n{mock}",
@@ -101,9 +105,9 @@ def _material_rows(body: Optional[str]) -> list[str]:
     return [] if found is None else found.splitlines()
 
 
-def has_decisions(body: Optional[str]) -> bool:
-    """承認の材料に「決めること」があるか。"""
-    return any(row.startswith(f"- {DECISION}: ") for row in _material_rows(body))
+def material_decisions(body: Optional[str]) -> list[str]:
+    """承認の材料の「決めること」の行。"""
+    return [row for row in _material_rows(body) if row.startswith(f"- {DECISION}: ")]
 
 
 def already_decided(body: Optional[str], ask: str) -> bool:

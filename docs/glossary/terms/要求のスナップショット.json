@@ -1,0 +1,7 @@
+{
+  "term": "要求のスナップショット",
+  "context": "ndf-workflow",
+  "meaning": "要求の承認を求めたときの、受け入れ条件と「決めること」のスナップショット。Issue の本文の `## ndf run が残した要求のスナップショット` に残し、承認の後に意味が変わったかを、着手のときとマージの前に照らす",
+  "code": "requirement_snapshot",
+  "source": "docs/ndf/detail/run.md"
+}
