@@ -275,6 +275,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """PR を出す。出す前に Issue の本文を読み直し、流している間の書き換えと足された着手の条件を見る（`claims.recheck_body`。#6544）。
     マージの工程で衝突を解き終えたなら、push の前にマージ先が進んで衝突していないかを確かめる（`_settle_newer_base`。#6969）。"""
     claims.recheck_body(job, job.outside)
+    human_rows.point_to_procedures(job)
     git, data = Git(job.tree), job.data
     commit_pending(job, git, lambda: f"{data['commit']}\n\nRefs {job.outside.tracker().ref(job.number)}")
     if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":

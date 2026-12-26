@@ -218,16 +218,19 @@ def human_keys_of(row: Mapping[str, Any]) -> dict[str, str]:
 
 
 def human_rows_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """まだ済んでいない人の作業を 1 件ずつ分けた形: 文・手順・行える場所・元の Issue（#7064）。"""
+    """まだ済んでいない人の作業を 1 件ずつ分けた形: 文・手順・テスト手順書の場所・行える場所・OS・元の Issue（#7064）。"""
     return [_human_row(c["text"], row["issue"]) for c in human_work_of(row)]
 
 
 def _human_row(text: str, issue: int) -> dict[str, Any]:
-    """`human:` の行の文 `text` を分けた形。手順か行える場所の欠けた行は、書きかけの手順を文に残し、手順と行える場所をどれも None にする。
+    """`human:` の行の文 `text` を分けた形。手順か行える場所の欠けた行は、書きかけの手順を文に残し、手順・行える場所・OS・手順書の場所をどれも None にする。
     元の Issue は、バージョンの確認の Issue の行なら末尾が指す Issue、ほかは行のある Issue `issue`。"""
     guide = human_guide.read_guide(text)
     what = release_checks.without_origin(text) if guide is None else human_guide.without_guide(text)
     steps = dict.fromkeys(human_guide.Guide._fields) if guide is None else guide._asdict()
+    if steps["procedure"] is not None:
+        path, _, heading = steps["procedure"].partition("#")
+        steps["procedure"] = {"path": path, "heading": heading}
     origin = next(iter(release_checks.row_origins([text])), issue)
     return {"text": what.removeprefix(f"{HUMAN}:").strip(), **steps, "issue": origin}
 

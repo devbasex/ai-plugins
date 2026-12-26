@@ -93,7 +93,7 @@ def _occasion(row: Mapping[str, Any]) -> str:
     guide = human_guide.read_guide(row["text"])
     if guide is None:
         return "人（行える場所の記載なし）"
-    return f"人（{guide.place}{'' if guide.detail is None else f': {guide.detail}'}）"
+    return f"人（{guide.where}）"
 
 
 def _by_occasion(origins: Iterable[Origin]) -> dict[str, list[Origin]]:

@@ -19,7 +19,15 @@ from .test_queue_plan import MAIN, _close, _quick_rest  # noqa: F401 自動で�
 from .test_queue_verify import RESTART, _body
 from .test_queue_verify_cycle import Verifying
 
-GUIDE = human_guide.Guide("https://example.com/list", "絞り込みを押す", "件数が減る", "特定の OS の実機", "iOS")
+GUIDE = human_guide.Guide(
+    "https://example.com/list",
+    "絞り込みを押す",
+    "件数が減る",
+    "特定の OS の実機",
+    "Safari",
+    "iPhone",
+    "docs/app/test-procedure/list.md#件数を見る",
+)
 STEPS = {"open_at": GUIDE.open_at, "do": GUIDE.do, "good": GUIDE.good}
 LIST = human_guide.with_guide("human: 件数を見る", GUIDE)
 GATE = "count: `repo:o/x is:pr is:merged head:release/v1.1.0` >= 1"
@@ -63,26 +71,38 @@ def _waits(rows: Sequence[Mapping[str, Any]]) -> dict[str, Optional[str]]:
 # --- 行の項目と ID ---
 
 
-def test_どの行も_ID_とリポジトリと_Issue_の番号と題と_URL_と確認することと行える場所を持ち_手順の無い行は無いと分かる() -> None:
+def test_どの行も_ID_とリポジトリと_Issue_の番号と題と_URL_と確認することと行える場所と_OS_と手順書の場所を持ち_手順の無い行は無いと分かる() -> (
+    None
+):
     guided, plain = _tests(Accepting([5]), {5: _body(LIST, "human: 起動を見る")})
     place = {"repo": MAIN, "repo_name": NAME, "issue": 5, "origin_issue": 5, "url": "https://github.com/o/x/issues/5", "title": "題 5"}
     assert {k: v for k, v in guided.items() if k != "id"} == {
         **place,
         "text": "件数を見る",
         "place": "特定の OS の実機",
-        "detail": "iOS",
+        "os": "iPhone",
+        "detail": "Safari",
         "steps": STEPS,
+        "procedure": {"path": "docs/app/test-procedure/list.md", "heading": "件数を見る"},
         "wait": None,
     }
     assert {k: v for k, v in plain.items() if k != "id"} == {
         **place,
         "text": "起動を見る",
         "place": None,
+        "os": None,
         "detail": None,
         "steps": None,
+        "procedure": None,
         "wait": None,
     }
     assert guided["id"] and plain["id"] and guided["id"] != plain["id"]
+
+
+def test_手順があっても_OS_か手順書の場所を書いていない行は_それが無いと分かる() -> None:
+    old = human_guide.with_guide("human: 件数を見る", GUIDE._replace(os=None, detail="iOS", procedure=None))
+    (row,) = _tests(Accepting([5]), {5: _body(old)})
+    assert (row["steps"], row["os"], row["detail"], row["procedure"]) == (STEPS, None, "iOS", None)
 
 
 def test_行は数と長さによらず全部出る() -> None:
@@ -96,13 +116,15 @@ def _id(row: str, number: int = 5) -> str:
 
 
 def test_手順を直しても行の_ID_は変わらず_文か_Issue_を変えると変わる() -> None:
-    fixed = human_guide.with_guide("human: 件数を見る", GUIDE._replace(do="並べ替えを押す", place="PC のブラウザー", detail=None))
+    fixed = human_guide.with_guide(
+        "human: 件数を見る", GUIDE._replace(do="並べ替えを押す", place="PC のブラウザー", detail=None, os=None, procedure=None)
+    )
     assert _id(LIST) == _id(fixed) == _id("human: 件数を見る")
     assert len({_id(LIST), _id("human: 合計を見る"), _id(LIST, 6)}) == 3
 
 
 def test_手順だけが違う行は別の_ID_を持ち_先の行が済んでも変わらない() -> None:
-    other = human_guide.with_guide("human: 件数を見る", GUIDE._replace(place="スマートフォン", detail=None))
+    other = human_guide.with_guide("human: 件数を見る", GUIDE._replace(place="スマートフォン", detail=None, os=None))
     first, second = _tests(Accepting([5]), {5: _body(LIST, other)})
     (left,) = _tests(Accepting([5]), {5: _body(f"[x] {LIST}（期待どおり: 大浜）", other)})
     assert first["id"] != second["id"] == left["id"]

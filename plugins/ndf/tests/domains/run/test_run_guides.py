@@ -34,6 +34,7 @@ class Guides(Fake):
         self.reads: list[tuple[str, list[str]]] = []  # 読む AI へ渡した指示と、その場所にあったファイル
         self.compared: list[str] = []
         self.docs_asked: list[str] = []
+        self.text = "新しい操作\n\n![一覧の画面](images/list.png)\n"  # 書く文書の中身
         self.fixed: list[str] = []
         self.pushed: dict[str, str] = {}  # PR を出したときの作業ブランチの、2 つの文書の保存先のファイルと中身
 
@@ -48,7 +49,7 @@ class Guides(Fake):
         self.docs_asked.append(prompt)
         for path in self.writes.values():
             (worktree / path).parent.mkdir(parents=True, exist_ok=True)
-            (worktree / path).write_text("新しい操作\n\n![一覧の画面](images/list.png)\n")
+            (worktree / path).write_text(self.text)
             (worktree / path).parent.joinpath("images").mkdir(exist_ok=True)
             (worktree / path).parent.joinpath("images/list.png").write_bytes(b"\x89PNG\x00\xff")
         written = [_guide(kind, path) for kind, path in self.writes.items()]
@@ -133,6 +134,18 @@ def test_文の決まりは書く_AI_と読む_AI_の両方へ渡し_手順の�
     rules = flow.contracts.load_text(flow.definition_file("guide_rules.md")).strip()
     assert rules in outside.docs_asked[0] and rules in outside.reads[0][0]
     assert all(h in human_guide.FORM and h in outside.docs_asked[0] for h in human_guide.HEADINGS)
+
+
+def test_人の確認の行は_同じ文の見出しがあるテスト手順書の場所を添えて残す(docs_repo: Path) -> None:  # noqa: F811
+    guide = human_guide.Guide("https://example.com/list", "押す", "減る", "スマートフォン")
+    rows = [human_guide.with_guide(f"human: {what}", guide) for what in ("新しい操作", "別の操作")]
+    outside = Guides(docs_repo, True, BOTH)
+    outside.unmet = tuple(rows)
+    outside.text = "# 手順書\n\n## 新しい操作\n"
+    data = drive(docs_repo, outside)
+    pointed = human_guide.with_guide("human: 新しい操作", guide._replace(procedure=f"{PROCEDURE}#新しい操作"))
+    assert data["unmet"] == [pointed, rows[1]] and outside.waited == [(7, [pointed, rows[1]])]
+    assert pointed in outside.bodies[0]
 
 
 def test_伝わらない所は直して読ませ直し_伝わったら終わる(docs_repo: Path) -> None:  # noqa: F811
