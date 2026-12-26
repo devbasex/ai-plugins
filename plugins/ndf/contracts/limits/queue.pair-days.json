@@ -1,0 +1,8 @@
+{
+  "summary": "ndf supervisor の計画で、主リポジトリとサブリポジトリの対になる Issue の片方だけが済んでから、残りをキューの先頭へ出し、理由を計画の履歴に残すまでの日数（#7229）。片方が済んだ時点で残りは前へ寄せるので、この日数は、キューから外れたか別の組の後ろにいるものを拾うためのもの。値は仮の値で、--status に出る日数を見て決め直す",
+  "count": 3,
+  "read_by": [
+    "ndf.domains.queue.pair_settle",
+    "ndf.domains.queue.pairs"
+  ]
+}

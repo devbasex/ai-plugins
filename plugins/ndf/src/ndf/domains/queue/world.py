@@ -49,7 +49,7 @@ from ndf.domains.ask import window
 from ndf.domains.queue import (
     approval_world,
     account_state, authors, base_rerun, base_span, ci_jobs, debt_run, debt_world, decisions, design_world, discover_run, doc_split_world, health, holds,
-    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pause, queue_order, release_ask_world, release_run, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
+    judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, start_waits, stocktake_asks, stocktake_run, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -83,7 +83,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot, release,
+    ab_decide, children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.outside import Failed, Outside
@@ -97,8 +97,6 @@ STOP_NOW = "queue.stop-now"
 # 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
 STOCKTAKE = "queue.stocktake"
 # 定期実行の起動のイベント。このイベントで動いたチェックの失敗では、デフォルトブランチのマージを止めない（#6094）
-# バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
-RELEASE = 0
 # 棚卸し（`ndf supervisor --stocktake`）を起動したときの、このプロセスの起動の表のキー（#6439）
 STOCKTAKE_KEY = -1
 # 棚卸しの子プロセスを起動するサブコマンドと引数
@@ -170,7 +168,7 @@ def _started_name(key: int) -> str:
         return health.STARTED
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
-    return release_run.STARTED if key == RELEASE else release_run.run_mark(key)
+    return release_run.STARTED if key == release_world.RELEASE else release_run.run_mark(key)
 
 
 class World(
@@ -180,7 +178,9 @@ class World(
     doc_split_world.DocSplitOps,
     LockOps,
     release_ask_world.ReleaseAskOps,
+    release_world.ReleaseOps,
     open_pulls.OpenPullsOps,
+    pair_world.PairOps,
     operation_world.OperationOps,
     slot_world.SlotOps,
     ticket_target.TargetOps,
@@ -515,10 +515,6 @@ class World(
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge`）を付ける（#6300）。"""
         self._issues(main).require_approval(number)
 
-    def require_release_approval(self, main: str) -> None:
-        """次の版上げに、設定によらず人の承認を求める（`release.ask_approval`。#7037）。"""
-        release.ask_approval(self._run_folder(main))
-
     def wait_for_people(self, main: str, number: int, work: str) -> Optional[str]:
         """人の作業 `work` を本文の `## 着手の条件` の末尾に足し、条件待ちのラベルを付け、書く前の本文の `## 進行` を返す（#6330）。
         計画が条件を読む前に人が結果を書いても、揃ったと分かるよう、比べる元にする。
@@ -608,7 +604,7 @@ class World(
             "runs": [r for r in rows if r["result"] not in FINISHED],
             "ndf_faults": [dict(note) for note in faults.values()],
             VERIFYING: verifying,
-            "downstream": _read_or_error(lambda: self.downstream(main)),
+            "downstream": pairs.with_releases(_read_or_error(lambda: self.downstream(main)), entry),
             "unreleased": _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
             # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。`queue_order.mix`。#6624）
@@ -645,6 +641,7 @@ class World(
         policy = skill_files.policy_section(Path(main), say)
         shown = json.dumps(materials, ensure_ascii=False, separators=(",", ":"))  # 字下げの空白も読ませる量になる（#7197）
         prompt = skill_files.load_prompt(PROMPT, say, Path(main)).format(materials=shown, policy=policy)
+        prompt += pair_world.prompt_of(materials, say)
         if tracker.writing_rule(Path(main)):  # 決めた行は、回答の文と材料の行を比べて選ぶ（`referee._lines_hit`）
             prompt += "\n\n次の番号の書き方の決まりは `condition` に当てない。`condition` は材料の行の文のまま返す。\n"
         repo = self._git(main).remote_repo()
@@ -740,55 +737,17 @@ class World(
         """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
         self._start_issue(main, number, *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
 
-    def release(self, main: str, level: str, approve: bool = False) -> None:
-        """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
-        if self.releasing(main):
-            return
-        folder = self._run_folder(main)
-        with release_run.outputs(folder) as (out, err):
-            self._start(main, RELEASE, "--release", level, *([APPROVE_OPTION] if approve else []), out=out, err=err)
-
-    def release_result(self, main: str) -> dict[str, Any]:
-        """終わった版上げの結果（`release_run.ended_release`）。"""
-        return release_run.ended_release(self._run_folder(main))
-
-    def waiting_release(self, main: str) -> Optional[dict[str, Any]]:
-        """手で打った版上げの承認待ち（`release_run.waiting_by_hand`）。版上げの PR が外でマージされたか閉じられていれば None（#6475）。"""
-        got = release_run.waiting_by_hand(self._run_folder(main), release.APPROVAL_FILE)
-        if got is None or self.pull_ended(main, str(got["approval"]["pr"])) is not None:
-            return None
-        return got
-
     def pull_merged(self, main: str, number: int) -> bool:
         """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""
         return bool(self._hub(main).pull(number).merged)
-
-    def release_left(self, main: str) -> list[str]:
-        """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
-        return release.remaining(Path(main))
-
-    def release_busy(self, main: str) -> bool:
-        """版上げのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.release_busy`。#6648）。"""
-        return lock.release_busy(Path(main))
-
-    def release_pending(self, main: str) -> bool:
-        """出していない変更があるか（`release.pending`。#6648）。"""
-        return release.pending(Path(main))
 
     def stocktake_busy(self, main: str) -> bool:
         """棚卸しのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.stocktake_busy`。#6648）。"""
         return lock.stocktake_busy(Path(main))
 
-    def next_versions(self, main: str) -> dict[str, str]:
-        """バージョン種別ごとの、次に出るバージョン。"""
-        return release.next_versions(Path(main))
-
     def notify(self, main: str, kind: str, text: str) -> bool:
         """人へ 1 件、人との窓口の知らせる口で知らせる。知らせの口（Slack）が設定されていなければ送らずに偽。送れなければ `PostError`。"""
         return window.of(os.environ, Path(main)).notify(kind, text)
-
-    def releasing(self, main: str) -> bool:
-        return self._alive(main, RELEASE)
 
     def stocktaking(self, main: str) -> bool:
         """このマシンで棚卸しが動いているか（#6439）。"""

@@ -115,9 +115,10 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     alone = sum(c["kind"] == HUMAN for c in found) == 1  # 2 つ以上なら、`## 進行` の結果がどの行のものか分からない（#7065）
     reported = alone and bool(said) and said != issue_body.human_progress(first)  # 人が結果を書いた
     for c in found:
-        c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK) and c["checked"])
+        # 対になる Issue の組で待たないことにした `after:` は、チェックを付けて済んだとする（#7229）
+        c["met"] = (c["kind"] == HUMAN and (c["checked"] or reported)) or (c["kind"] in (DECIDE, CHECK, AFTER) and c["checked"])
         prev = kept.get((c["kind"], c["text"]))
-        if c["kind"] not in (HUMAN, DECIDE, CHECK) and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
+        if c["kind"] not in (HUMAN, DECIDE, CHECK) and not c["met"] and prev is not None:  # 前に読んだ同じ条件の評価を引き継ぐ
             c.update({k: prev[k] for k in ("met", "found", "checked_at") if k in prev})
     confirms = row["body"] is not None and release_checks.MARK in row["body"]
     return {
