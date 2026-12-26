@@ -94,20 +94,28 @@ def moving_issues(entry: Mapping[str, Any]) -> set[int]:
     return {*entry["running"], *entry[AGAIN], *(a["issue"] for a in entry[ANSWERS]), *locked_issues(entry)}
 
 
+def _compared_issues(entry: Mapping[str, Any], waiting: Collection[int]) -> set[int]:
+    """作業場所の差分を読む、始めた Issue: 待たせる相手がキューにあるテーマの分と、まだ始めていないリファクタリングの Issue `waiting` があれば流している分。"""
+    queue, begun = set(entry["queue"]), begun_issues(entry)
+    holders = {n for left in _lefts(entry) if queue.intersection(left) for n in begun.intersection(left)}
+    return holders | moving_issues(entry) if waiting else holders
+
+
+def _named_files(rows: Iterable[Mapping[str, Any]], debts: Collection[int]) -> dict[int, list[str]]:
+    """Issue ごとの、本文が挙げるファイル。負債の Issue `debts` の本文が測りの設定の保存先として挙げるファイルは、直す所ではないので除く。"""
+    settings_file = places.file_relpath("release")
+    return {row["number"]: [f for f in row["files"] if row["number"] not in debts or f != settings_file] for row in rows}
+
+
 def put_files(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]], read: Callable[[list[int]], Mapping[int, list[str]]]) -> None:
     """テーマの残りの Issue のファイルを計画へ書く。`rows` はテーマの行（`themes.theme_row`）、`read` は始めた Issue の作業場所の差分の読み手。
-    差分は、待たせる相手がキューにあるテーマの分だけを読む。まだ始めていないリファクタリングの Issue があれば、テーマの無い Issue の分も読む。"""
-    lefts, queue, begun = _lefts(entry), set(entry["queue"]), begun_issues(entry)
-    moving, debts, rows = moving_issues(entry), debt_issues(entry), list(rows)
-    waiting = debts - moving
-    holders = {n for left in lefts if queue.intersection(left) for n in begun.intersection(left)} | (moving if waiting else set())
-    changed = read(sorted(holders))
-    live = {n for left in lefts for n in left}
+    まだ始めていないリファクタリングの Issue があれば、テーマの無い Issue の分も書く。"""
+    debts = debt_issues(entry)
+    waiting = debts - moving_issues(entry)
+    changed = read(sorted(_compared_issues(entry, waiting)))
+    live = {n for left in _lefts(entry) for n in left}
     # 判断の後にキューへ入る Issue も同じ周で見分けるので、開いている Issue のすべてを残す
-    shown = live | ({row["number"] for row in rows if row["open"]} if waiting else set())
-    named = {row["number"]: row["files"] for row in rows if row["number"] in shown}
-    # 負債の Issue の本文が測りの設定の保存先として挙げるファイルは、直す所ではない
-    named.update({n: [f for f in named[n] if f != places.file_relpath("release")] for n in debts & named.keys()})
+    named = _named_files((row for row in rows if row["number"] in live or (waiting and row["open"])), debts)
     found = {n: {*files, *(changed[n] if n in changed else ())} for n, files in named.items()}
     entry[THEME_FILES] = [{"issue": n, "files": sorted(files)} for n, files in sorted(found.items()) if files]
     asked = entry[THEME_CLASHES] if THEME_CLASHES in entry else []

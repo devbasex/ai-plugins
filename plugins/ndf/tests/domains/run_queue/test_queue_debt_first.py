@@ -64,6 +64,44 @@ def started(entry: dict[str, Any], concurrency: int = 4) -> list[int]:
     return [number for _main, number, _kind in starts.plan_starts(state, Fake([], concurrency=concurrency), False)]
 
 
+# --- 現状固定（#7304）: 根拠は今の実装の出力 --------------------------------------------------------
+
+
+def test_起動の順は_直す_Issue_リファクタリングまで_このマシンの起票_残り_ほかのリポジトリの起票の順で_流さないものを飛ばす() -> None:
+    at = datetime.now(timezone.utc).isoformat()
+    entry = planned(
+        [1, 2, 3, DEBT, 4, 5, 6, 7, 8],
+        base_red={"branch": "main", "issue": 1, "commit": "c"},
+        foreign=[{"issue": n, "from": "o/else", "at": at} for n in (2, 5)] + [{"issue": n, "from": REPO, "at": at} for n in (3, 7)],
+        locked=[{"issue": 6, "machine": "pc2"}],
+    )
+    entry["queue"] = [1, 2, 3, DEBT, 4, 5, 6, 7, 8]
+    assert started(entry, concurrency=9) == [1, 3, DEBT, 7, 4, 8, 2, 5]
+    entry["base_red"] = None
+    assert started(entry, concurrency=9) == [1, 3, DEBT, 7, 4, 8, 2, 5]
+    assert started(entry, concurrency=3) == [1, 3, DEBT]
+
+
+@pytest.mark.parametrize(
+    ("over", "asked", "want"),
+    [
+        ({"queue": [DEBT, 1], "running": [2]}, [2], {1: ["src/a.py"], 2: ["src/b.py", "src/c.py"], DEBT: ["src/plan.py"]}),
+        ({"queue": [1], "running": [2, DEBT]}, [], {}),
+    ],
+    ids=["待つリファクタリングがある", "リファクタリングも流している"],
+)
+def test_ファイルの記録は_待つリファクタリングがあるときだけ_テーマの無い_Issue_と差分も読む(
+    over: dict[str, Any], asked: list[int], want: dict[int, list[str]]
+) -> None:
+    found = rows({1: "`src/a.py` を直す", 2: "`src/b.py` を直す", 3: "`src/d.py` を直す", 4: ""}, closed=(3,))
+    found[0]["files"] = ["src/plan.py", ".ndf/release.json"]
+    entry = {**shape.new_entry(), "name": REPO, AUTHORS: ALL, shape.THEME_CLASHES: [{"issue": 1, "with": [2]}], **over}
+    debt_first.put_debts(entry, found, NOW)
+    read: list[list[int]] = []
+    theme_files.put_files(entry, found, lambda numbers: read.append(numbers) or {2: ["src/c.py"]})
+    assert (read, {r["issue"]: r["files"] for r in entry[shape.THEME_FILES]}, entry[shape.THEME_CLASHES]) == ([asked], want, [])
+
+
 # --- 並び ------------------------------------------------------------------------------------
 
 

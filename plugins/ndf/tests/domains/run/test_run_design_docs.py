@@ -14,6 +14,7 @@ from ndf.domains.queue.world import World
 from ndf.domains.run import approved_design, design_ahead, design_docs, design_judge, design_rows, flow, report
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import release as run_release
+from ndf.domains.run.ai import Failed
 from ndf.domains.run.approved_design import ApprovedDesign
 from ndf.domains.run.outside import ANSWER_SCHEMA, Answer
 
@@ -100,6 +101,15 @@ def test_整っていなければ_文書を直す工程へ渡し_整ってから
     data = drive(docs_repo, outside)
     assert data["status"] == "done", data["reason"]
     assert len(outside.docs_asked) == 2 and outside.calls.count("pr") == 1
+
+
+def test_後の直しが整えた結果を返さなければ_前に整えた結果が記録に残る(docs_repo: Path) -> None:  # noqa: F811
+    """現状固定（#7304）。根拠は今の実装の出力。"""
+    _toggle(docs_repo)
+    outside = Tidies(docs_repo, TIDY, None)
+    outside.merge_errors = [Failed("CI が落ちた", "## docs: failure\n用語の誤り")]
+    data = drive(docs_repo, outside)
+    assert (data["status"], len(outside.docs_asked), data[design_docs.KEY]["told"]) == ("done", 2, TIDY), data["reason"]
 
 
 def test_整わないままなら_PR_もマージもせずに止まる(docs_repo: Path) -> None:  # noqa: F811

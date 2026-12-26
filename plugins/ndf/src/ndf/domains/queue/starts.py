@@ -266,7 +266,7 @@ def _queued_starts(
     for main, entry in ready.items():
         if entry["leaving"]:
             continue
-        started, others = _first_in_queue(entry, own, len(entry["queue"]) + 1, taken[main])
+        started, others = _first_in_queue(entry, own, taken[main])
         order += [(main, number) for number in started]
         fixes |= {(main, number) for number in entry["queue"][:1] if number == fix_of(entry)}
         later += [(main, number, START) for number in others]
@@ -333,29 +333,28 @@ def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
     return APPROVE_RELEASE if running == APPROVED else str(entry["release"])
 
 
-def _first_in_queue(entry: Mapping[str, Any], own: set[str], free: int, taken: list[int]) -> tuple[list[int], list[int]]:
-    """リポジトリ 1 つのキューから、`free` 本の空きで今起動する Issue と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
-    先頭のデフォルトブランチを直す Issue は空きを待たない。環境の `parallel` に達した確かめの Issue は飛ばして後ろを流す（#6624）。
+def _first_in_queue(entry: Mapping[str, Any], own: set[str], taken: list[int]) -> tuple[list[int], list[int]]:
+    """リポジトリ 1 つのキューから、今起動する Issue の順と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
+    先頭のデフォルトブランチを直す Issue を最初に置く。環境の `parallel` に達した確かめの Issue は飛ばして後ろを流す（#6624）。
     `taken` はこの周に起動すると決めた `ndf verify` の続き。"""
-    queue = entry["queue"]
-    skip = _held_back(entry)
-    started: list[int] = []
-    fix = fix_of(entry)
-    if fix is not None and queue[:1] == [fix] and fix not in skip:
-        started, free, queue = [fix], free - 1, queue[1:]
-    queue = [n for n in queue if n not in skip]
-    mine, others = foreign_split(entry, own)
-    ends = [i for i, n in enumerate(queue) if n in debt_first.leading(entry)]
-    lead = queue[: ends[-1] + 1] if ends else []  # 今始められるリファクタリングの Issue までは、起票元で追い越させない（#7254）
-    ordered = [n for n in queue if n in lead] + [n for n in queue if n in mine and n not in lead]
-    ordered = [n for n in ordered if n not in others] + [n for n in queue if n not in {*lead, *mine, *others}]
+    skip, fix = _held_back(entry), fix_of(entry)
+    started = [n for n in entry["queue"][:1] if n == fix and n not in skip]
+    ordered, others = _by_origin(entry, own, [n for n in entry["queue"][len(started) :] if n not in skip])
     picked: list[int] = []
     for number in ordered:
-        if len(picked) >= free:
-            break
         if not verify_cycle.verify_blocked(entry, number, [*taken, *picked]):
             picked.append(number)
-    return started + picked, [n for n in queue if n in others]
+    return started + picked, others
+
+
+def _by_origin(entry: Mapping[str, Any], own: set[str], queue: list[int]) -> tuple[list[int], list[int]]:
+    """始められる Issue `queue` を、このマシンの計画のリポジトリが起票したものを前へ出した順と、ほかのリポジトリが起票したものに分ける。"""
+    mine, others = foreign_split(entry, own)
+    debts = debt_first.leading(entry)
+    # 今始められるリファクタリングの Issue までは、起票元で追い越させない（#7254）
+    end = max((i for i, n in enumerate(queue, 1) if n in debts), default=0)
+    ordered = [*queue[:end], *sorted(queue[end:], key=lambda n: n not in mine)]
+    return [n for n in ordered if n not in others], [n for n in queue if n in others]
 
 
 def _held_back(entry: Mapping[str, Any]) -> set[int]:
