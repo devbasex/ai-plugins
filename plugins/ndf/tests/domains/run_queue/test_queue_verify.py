@@ -55,6 +55,9 @@ class Issues:
     def link(self, number: int) -> str:
         return f"https://github.com/o/r/issues/{number}"
 
+    def ref(self, number: int) -> str:
+        return f"#{number}"
+
     def body(self, number: int) -> str:
         return self.bodies[number]
 

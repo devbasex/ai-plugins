@@ -887,7 +887,7 @@ class World(
 
     def sort_rows(self, main: str, rows: Sequence[Mapping[str, Any]], environments: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         """`check:` の行を AI に 1 回で仕分けさせ、行のキー（`verify_plan.line_key`）→ 仕分けの回答を返す。"""
-        shown = "\n".join(f"- key={verify_plan.line_key(r)} #{r['issue']}: {r['text']}" for r in rows)
+        shown = "\n".join(f"- key={verify_plan.line_key(r)} {tracker.shown_ref(main, r['issue'])}: {r['text']}" for r in rows)
         prompt = contracts.load_text(SORT_PROMPT).format(environments=json.dumps(dict(environments), ensure_ascii=False), rows=shown)
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
         answer, _spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, SORT_SCHEMA)
@@ -910,7 +910,9 @@ class World(
         self, main: str, rows: Sequence[Mapping[str, Any]], records: Sequence[verify_usage.Record]
     ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         """確認の行と利用の記録の抜き書きを AI に 1 回で突き合わせさせ、行の番号（`R1` から）→ 回答と、使用量（`Spend.fields` の項目）を返す。"""
-        shown_rows = "\n".join(f"- {rid}: #{r['issue']}: {r['text']}" for rid, r in verify_usage.row_ids(rows).items())
+        shown_rows = "\n".join(
+            f"- {rid}: {tracker.shown_ref(main, r['issue'])}: {r['text']}" for rid, r in verify_usage.row_ids(rows).items()
+        )
         shown_records = "\n".join(f"- {eid}: {text}" for eid, text in verify_usage.evidence_ids(records).items())
         prompt = contracts.load_text(USAGE_PROMPT).format(rows=shown_rows, records=shown_records)
         outside = Outside(Path(main), self._git(main).remote_repo(), "", self.account)
@@ -987,7 +989,7 @@ class World(
         if verdict == verify_results.PASSED:
             self.close(main, number, "起きたことで確かめた", "`## 着手の条件` の検知の行が全部成り立った")
             return None
-        title = f"起きたことで確かめて、期待と違った（#{number}）"
+        title = f"起きたことで確かめて、期待と違った（{issues.ref(number)}）"
         url = issues.file(
             title,
             f"切り出した Issue {issues.link(number)} の `{verify_results.WATCH_FAILED}` が成り立った。\n",

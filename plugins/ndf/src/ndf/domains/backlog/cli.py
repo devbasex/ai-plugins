@@ -238,7 +238,7 @@ def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
     try:
         got = rank_decide.compute(board)
     except rank_decide.CycleError as exc:
-        raise Stop("invalid", str(exc), [{"number": n} for n in exc.numbers]) from exc
+        raise Stop("invalid", exc.text(tracker.ref_in(Path.cwd())), [{"number": n} for n in exc.numbers]) from exc
     metrics = _rank_metrics(repo, a.depth, board, got, ranked)
     _save_rank(sd, metrics, got, ranked.kept, view.shared)
     excluded = ranked.excluded
@@ -278,7 +278,7 @@ def _checked_rank(sd: Path, plan: dict[str, Any]) -> _CheckedRank:
         raise Stop("invalid", "plan の rank が rank.json の digest と違う（rank を打ち直して plan を作り直す）")
     if metrics.get("excluded"):
         raise Stop("precondition", "rank.json の順位は外した課題を持つ（外した課題に段階を付けて rank を打ち直してから plan を作る）")
-    checked = plan_decide.check(plan, metrics)
+    checked = plan_decide.check(plan, metrics, tracker.ref_in(Path.cwd()))
     if checked.errors:
         raise Stop("invalid", "plan の誤り（1 件も書いていない）: " + " / ".join(checked.errors))
     return _CheckedRank(metrics, checked.holds if metrics else set(), rank["board"], rank[charge.SHARED] if charge.SHARED in rank else [])
@@ -300,7 +300,7 @@ def _check_scope(sd: Path, plan: dict[str, Any]) -> None:
     metrics = _previous_metrics(sd)
     outside = sub_scope.outside_numbers(plan, WRITTEN, metrics[sub_scope.IN_SCOPE]) if sub_scope.IN_SCOPE in metrics else []
     if outside:
-        shown = ", ".join(f"#{n}" for n in outside)
+        shown = ", ".join(map(tracker.ref_in(Path.cwd()), outside))
         raise Stop("precondition", f"サブリポジトリの棚卸しは範囲の外の Issue へ書かない（1 件も書いていない）: {shown}")
 
 
@@ -308,7 +308,7 @@ def _check_charge(src: Source, plan: dict[str, Any]) -> None:
     """plan が、今ほかの人だけが担当している Issue へ書くなら、1 件も書かずに precondition で止める（#7118）。"""
     others = charge.held_by_others(src.issues, src.target, sub_scope.outside_numbers(plan, WRITTEN, ()))
     if others:
-        shown = ", ".join(f"#{n}" for n in others)
+        shown = ", ".join(map(tracker.ref_in(Path.cwd()), others))
         raise Stop("precondition", f"ほかの人の担当の Issue へは書かない（1 件も書いていない。書くなら {charge.OPTION} を付ける）: {shown}")
 
 
@@ -331,7 +331,7 @@ def _read_plan(path: str) -> dict[str, Any]:
         raise Stop("invalid", f"plan の知らないキー（1 件も書いていない）: {', '.join(unknown)}")
     if "repo" in plan and not isinstance(plan["repo"], str):
         raise Stop("invalid", "plan の repo は <所有者>/<名前> の文字列で書く（1 件も書いていない）")
-    wrong = actions_decide.plan_errors(plan)
+    wrong = actions_decide.plan_errors(plan, tracker.ref_in(Path.cwd()))
     if wrong:
         raise Stop("invalid", "plan の誤り（1 件も書いていない）: " + " / ".join(wrong))
     return plan
@@ -400,14 +400,14 @@ def _apply_summary(got: dict[str, Any]) -> str:
 
 
 def _next_steps(waiting: list[int], skipped: list[int], holds: list[int]) -> list[str]:
-    nxt = []
+    nxt, shown = [], tracker.ref_in(Path.cwd())
     if waiting:
         nxt.append('承認を得た課題に "approved": true を付けて同じ plan で apply を打ち直す')
     if holds:
-        nxt.append("承認を待つ移動 " + " ".join(f"#{n}" for n in holds)
+        nxt.append("承認を待つ移動 " + " ".join(map(shown, holds))
                    + " は、承認を得たら rank を --approved で打ち直し、その rank で plan を作り直して apply を打つ")  # fmt: skip
     if skipped:
-        nxt.append("plan の後に書き換わった " + " ".join(f"#{n}" for n in skipped) + " を判定し直す")
+        nxt.append("plan の後に書き換わった " + " ".join(map(shown, skipped)) + " を判定し直す")
     return nxt
 
 

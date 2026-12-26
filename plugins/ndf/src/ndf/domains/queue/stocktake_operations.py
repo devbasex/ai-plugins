@@ -40,5 +40,5 @@ def label_operations(tracker: Tracker, numbers: Collection[int], scope: Optional
 
     rows = [r for r in tracker.open_rows() if is_issue(r) and r["number"] in numbers and lacks(r)]
     done, failed = actions.each_number(rows, put)
-    why = "・".join(f"#{f['number']}（{f['error']}）" for f in failed)
+    why = "・".join(f"{tracker.ref(f['number'])}（{f['error']}）" for f in failed)
     return Labeled(done, f"運用の Issue のラベルを付けられなかった Issue: {why}" if failed else None)

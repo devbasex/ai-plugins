@@ -71,6 +71,8 @@ LACKING_ROWS = "## 手段を待つ行"
 class Issues(verifications.Issues, Protocol):
     """Issue の管理先（`run.trackers.Tracker`）のうち、ここが使う口。検証リクエストの使う口に、起票の使い回しの条件・ラベル・変わった行を足す。"""
 
+    def ref(self, number: int) -> str: ...
+
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = ...) -> str: ...
 
     def add_label(self, number: int, name: str) -> None: ...
@@ -126,7 +128,7 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
     を足す。書いた結果（`result`・`checked`・`closed`・`filed`）を返す。"""
     number, result = int(row["issue"]), answer["result"]
     body = issues.body(number)
-    where = _checked_by(context)
+    where = _checked_by(issues, context)
     stamp = f"{context['at']}・NDF {context['version']}・環境 {context['environment']}・{where}"
     filed: Optional[str] = None
     checked = False
@@ -153,11 +155,11 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
     return {"result": result, "checked": checked, "closed": closed, "filed": filed}
 
 
-def _checked_by(context: Mapping[str, Any]) -> str:
+def _checked_by(issues: Issues, context: Mapping[str, Any]) -> str:
     """結果の行に書く、どこで確かめたか: 利用の記録の E 番号・仕分け・確かめの Issue。"""
     if "by" in context:
         return str(context["by"])
-    return "仕分け" if context["verify_issue"] is None else f"確かめの Issue #{context['verify_issue']}"
+    return "仕分け" if context["verify_issue"] is None else f"確かめの Issue {issues.ref(context['verify_issue'])}"
 
 
 def _failure_text(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], stamp: str) -> str:
@@ -264,7 +266,7 @@ def copy_result(
 ) -> dict[str, Any]:
     """確かめの Issue `run`（`issue`・`environment`）が移る前の行（`moved` の `issue`・`result`）に書いた結果を、移った先の行 `row` へ
     写す（#6961）。見たものは移る前の行の結果にあるので、写したことだけを書く。`context` は `at`・`version`・`since`。"""
-    said = f"確かめの Issue #{run['issue']} が #{moved['issue']} の行で確かめた結果を写した"
+    said = f"確かめの Issue {issues.ref(run['issue'])} が {issues.ref(moved['issue'])} の行で確かめた結果を写した"
     answer = {"row": row["text"], "result": moved["result"], "evidence": said, "shots": [], "reason": said, "watch": []}
     return apply_result(issues, row, answer, {**context, "environment": run["environment"], "verify_issue": run["issue"]})
 

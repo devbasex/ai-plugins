@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
+from ndf.core import tracker
 from ndf.domains.queue import periodic_file
 from ndf.domains.queue.doc_split_world import ASSEMBLE, POLICY, TITLE_HEAD, SplitLook, SplitTarget
 from ndf.domains.records import doc_parts
@@ -63,9 +64,9 @@ def _file_if_needed(world: World, main: str, issues: dict[str, int]) -> tuple[st
     if not look.targets:
         return f"切り替えの必要な文書が無い{_passed_text(look)}", None
     if (number := world.titled_open(main, TITLE_HEAD)) is not None:
-        return f"切り替えの Issue #{number} が開いている", None
+        return f"切り替えの Issue {tracker.shown_ref(main, number)} が開いている", None
     if not fresh:
-        asked = "・".join(f"{t.path}（#{issues[t.path]}）" for t in look.targets)
+        asked = "・".join(f"{t.path}（{tracker.shown_ref(main, issues[t.path])}）" for t in look.targets)
         return f"前の Issue で切り替わらなかった文書だけが残っている: {asked}", None
     waiting, most = world.open_pull_count(main), int(limits.value(POLICY, "pending"))
     if waiting > most:
@@ -75,7 +76,7 @@ def _file_if_needed(world: World, main: str, issues: dict[str, int]) -> tuple[st
     chosen = [t for t in fresh if t.path not in later]
     number = world.umbrella(main, *_split_issue(look, chosen, len(later)))
     issues.update({t.path: number for t in chosen})
-    return f"{len(chosen)} 件の文書を切り替える Issue #{number} を作った{_passed_text(look)}", number
+    return f"{len(chosen)} 件の文書を切り替える Issue {tracker.shown_ref(main, number)} を作った{_passed_text(look)}", number
 
 
 def observe_split(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> list[str]:
@@ -84,4 +85,6 @@ def observe_split(world: World, main: str, entry: dict[str, Any], paused: bool =
     number = periodic_file.observe_and_file(PATROL, main, every, entry, paused, lambda issues: _file_if_needed(world, main, issues))
     if number is None:
         return []
-    return [f"衝突しやすい文書を断片へ切り替える Issue #{number} を作った（ほかの Issue と同じく、待機へ入れるかを決める）"]
+    return [
+        f"衝突しやすい文書を断片へ切り替える Issue {tracker.shown_ref(main, number)} を作った（ほかの Issue と同じく、待機へ入れるかを決める）"
+    ]
