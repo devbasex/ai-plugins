@@ -1,6 +1,7 @@
 """`ndf supervisor` の待機中の Issue を、Issue のテーマごとに続けて並べる（#7241）。計画の値だけから決まり、Issue・AI に触れない。
 
-並べるのは、判断の AI がキューを返した後と、確かめのサイクルごとである。先に効くものから順に、次のとおり決める。
+並べるのは、判断の AI がキューを返した後と、確かめのサイクルごとである。計画が起票したリファクタリングの Issue までの先頭の組（`debt_first`。#7254）を
+初めに分け、その後ろを並べる。先頭の組が無ければキューの全体を並べる。「先頭」と「前の方」は、先頭の組の後ろから数える。先に効くものから順に、次のとおり決める。
 
 1. デフォルトブランチを直す Issue・急ぎの Issue を先頭に置く。人が決めた並び順（`order`）の Issue・「後で」と回答された運用の Issue・確かめの Issue は、
    今の位置から動かさない（確かめの Issue は、かたよったときだけ `queue_order.balance` が動かす）
@@ -23,7 +24,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from ndf.domains.queue import priority, queue_order
+from ndf.domains.queue import debt_first, priority, queue_order
 from ndf.domains.queue.instructions import utc
 from ndf.domains.queue.shape import (
     ASKED_FIRST,
@@ -164,6 +165,7 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
     fix = fix_of(entry)
     if fix in entry["queue"]:
         put_fix_first(entry)
+    lead, entry["queue"] = debt_first.split_queue(entry)
     checks = verify_filed(entry)
     fixed = {*ordered, *urgent, fix, *(r["issue"] for r in entry[POSTPONED])}
     loose = [n for n in entry["queue"] if n not in fixed | checks]
@@ -181,4 +183,4 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks) -> None:
         numbers = {r["issue"] for r in added}
         entry[MIXED] = [*(r for r in entry[MIXED] if r["issue"] not in numbers), *added]
         queue = _placed_queue(queue, spots(queue), [n for n in order if n not in numbers], entry[MIXED])
-    entry["queue"] = queue
+    entry["queue"] = [*lead, *queue]

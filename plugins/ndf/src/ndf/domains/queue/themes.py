@@ -57,6 +57,7 @@ def theme_row(issue: Mapping[str, Any], repo: str) -> dict[str, Any]:
         "title": issue["title"],
         "series": _series(issue["title"]),
         "created_at": issue["created_at"],
+        "open": issue["state"] != "closed",
         # 閉じた時刻を返さない管理先（Redmine）では、最後に変わった時刻で代える
         "closed_at": (issue.get("closed_at") or issue["updated_at"]) if issue["state"] == "closed" else None,
         "split_from": [int(n) for n in _SPLIT.findall(body)] if body else [],

@@ -72,6 +72,7 @@ from ndf.domains.queue.shape import (
     URGENT,
     VERIFYING,
     WAITS,
+    debt_issues,
     drop_row,
     handed_issues,
     held_here,
@@ -371,9 +372,20 @@ def _outside_chosen(
     return outside
 
 
-def _queued_before(entry: Mapping[str, Any], answer: Mapping[str, Any]) -> list[int]:
-    """前のキューにあり、回答の `queue` にも外す理由（`drop`）にも無い Issue。判断の AI が書き漏らしても黙って消さず残す（#6255）。"""
-    return [n for n in entry["queue"] if n not in {*answer["queue"], *_drop_whys(answer)}]
+def _queued_before(
+    entry: Mapping[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> list[int]:
+    """前のキューにあり、回答の `queue` にも外す理由（`drop`）にも無い Issue。判断の AI が書き漏らしても黙って消さず残す（#6255）。
+    計画が起票したリファクタリングの Issue は、人の要望が挙げていなければ、外す理由があっても残す（#7254）。"""
+    kept = debt_issues(entry) - _named(wishes)
+    _add_refusals(
+        errors,
+        [n for n in entry["queue"] if n in _drop_whys(answer)],
+        kept,
+        "はリファクタリングの Issue なので、判断だけではキューから外さない",
+    )
+    dropped = _drop_whys(answer).keys() - kept
+    return [n for n in entry["queue"] if n not in {*answer["queue"], *dropped}]
 
 
 def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -389,6 +401,7 @@ def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, An
     entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held)
     _keep_urgent(entry, wishes)
     instructions.keep_asked(entry, wishes)
+    instructions.keep_placed(entry, wishes)
 
 
 def _give_named_reasons(world: World, main: str, entry: Mapping[str, Any], before: set[int], errors: list[str]) -> None:
@@ -517,7 +530,7 @@ def settle_answer(
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
     never = _never_whys(closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents)
     kept = never.keys() | blocked
-    ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer)])
+    ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer, wishes, errors)])
     queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)
     at_release = _approved_at_release(judged)
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける

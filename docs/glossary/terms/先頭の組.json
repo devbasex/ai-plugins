@@ -1,0 +1,6 @@
+{
+  "term": "先頭の組",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor の待機の先頭に、計画が起票したリファクタリングの Issue と、その前に置ける Issue（人が番号で順を決めた Issue・動作を止めている不具合）だけを並べた部分。後ろの Issue は、テーマごとの並べ方と確かめの Issue の目安で並べる（#7254 の設計）",
+  "source": "docs/ndf/detail/queue.md"
+}
