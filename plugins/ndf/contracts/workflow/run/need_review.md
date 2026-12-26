@@ -20,7 +20,7 @@
 
 返すもの: pick は選んだ値（review・skip）、reason は選んだ理由の 1 文で、差分のどこがどの条件に触れるか（触れないか）を Issue と同じ言語で書く。秘密の値は書かない。
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}
 

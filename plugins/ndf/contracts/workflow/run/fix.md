@@ -23,6 +23,6 @@ CI のジョブだけが落ち、落ちたどのジョブのログからも、�
 
 {failure}
 
-# Issue #{number}: {title}
+# Issue {name}: {title}
 
 {body}
