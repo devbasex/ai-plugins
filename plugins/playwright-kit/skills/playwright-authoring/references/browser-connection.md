@@ -98,25 +98,37 @@ def browser(
 ### CDP モードでの既存セッション再利用
 
 `browser.new_context()` は新規コンテキストを作成するため、既存のログイン Session は引き継がれない。
-`cdp-remote` モードでは、テンプレートの `conftest.py` が `context` / `page` fixture を自動的にオーバーライドし、
-CDP 接続先の既存コンテキスト (ログイン済み Session) を返す。標準のテストコードは無変更で既存セッションを利用できる。
+テンプレートの `conftest.py` は `context` / `page` fixture をオーバーライドし、`browser.mode` で返すものを変える。
+標準のテストコードは無変更で両方のモードに使える。
+
+| `browser.mode` | `context` / `page` | テストの間の分離 |
+|---|---|---|
+| `local` | pytest-playwright 既定のもの。テストごとに新しく作られ、`browser_context_args`（動画などの設定）と、テストごとの HAR の記録も効く | Cookie・localStorage は次のテストへ残らない |
+| `cdp-remote` | CDP 接続先の既存コンテキスト（ログイン済み Session）と最初のページ。テストが終わっても閉じない | 分離されない。Cookie・localStorage の変更は次のテストにも残り、HAR・動画は残らない |
 
 ```python
 @pytest.fixture(scope="session")
-def context(browser, pwk_config, _cdp_default_context):
-    """cdp-remote: 既存コンテキスト / local: 新規コンテキスト"""
-    if pwk_config.browser.mode == "cdp-remote" and _cdp_default_context is not None:
-        yield _cdp_default_context
-    else:
-        ctx = browser.new_context()
-        yield ctx
-        ctx.close()
+def _cdp_default_context(browser, pwk_config):
+    """cdp-remote: 既存コンテキスト / local: None"""
+    if pwk_config.browser.mode == "cdp-remote" and browser.contexts:
+        return browser.contexts[0]
+    return None
 
 
-@pytest.fixture(scope="session")
-def page(context, pwk_config):
-    """cdp-remote: 既存ページ / local: 新規ページ"""
-    if pwk_config.browser.mode == "cdp-remote" and context.pages:
+@pytest.fixture
+def context(request, _cdp_default_context):
+    """cdp-remote: 既存コンテキスト / local: pytest-playwright 既定 (test ごとに新規作成)"""
+    if _cdp_default_context is not None:
+        return _cdp_default_context
+    return request.getfixturevalue("context")
+
+
+@pytest.fixture
+def page(request, context, _cdp_default_context):
+    """cdp-remote: 既存ページ / local: pytest-playwright 既定 (test ごとに新規作成)"""
+    if _cdp_default_context is None:
+        yield request.getfixturevalue("page")
+    elif context.pages:
         yield context.pages[0]
     else:
         pg = context.new_page()
