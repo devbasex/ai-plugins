@@ -215,19 +215,15 @@ def _windowed(name: str, w: Windows, now: float, spent: bool) -> account_decide.
     7 日の使用率は `seven_day` と、モデル別のスロットのうち過ぎていないものの最大の、大きいほう。7 日のリセットの時刻は
     その最大を出した過ぎていない窓のもの（並べば遅いほう）。
     """
-
-    def live(k: str) -> Optional[float]:
-        return None if k not in w else (w[k][0] if w[k][1] > now else 0.0)
-
-    weekly_live = [(p, r) for k, (p, r) in w.items() if (k == "seven_day" or k.startswith(f"{SCOPED}/")) and r > now]
-    weekly = [p for p, _ in weekly_live] + ([0.0] if "seven_day" in w and w["seven_day"][1] <= now else [])
-    seven = max(weekly) if weekly else None
-    resets = max(weekly_live)[1] if weekly_live else None
-    five_resets = w["five_hour"][1] if "five_hour" in w and w["five_hour"][1] > now else None
-    percent = max(p if r > now else 0.0 for p, r in w.values())
+    opened = {k: v for k, v in w.items() if v[1] > now}
+    seen: dict[str, tuple[float, Optional[float]]] = {**dict.fromkeys(w, (0.0, None)), **opened}
+    five, five_resets = seen["five_hour"] if "five_hour" in seen else (None, None)
+    weekly = [v for k, v in seen.items() if k == "seven_day" or (k in opened and k.startswith(f"{SCOPED}/"))]
+    seven, resets = max(weekly, key=lambda v: (v[0], v[1] is not None, v[1]), default=(None, None))
+    percent = max(p for p, _ in seen.values())
     limit = account_decide.full_percent()
-    full = any(p >= limit for p, r in w.values() if r > now)
-    return account_decide.Usage(name, percent, live("five_hour"), seven, resets, full or spent, five_resets)
+    full = any(p >= limit for p, _ in opened.values())
+    return account_decide.Usage(name, percent, five, seven, resets, full or spent, five_resets)
 
 
 # ---------------------------------------------------------------- 外した間（世代ごとの項目）
