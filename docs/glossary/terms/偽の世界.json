@@ -1,0 +1,7 @@
+{
+  "term": "偽の世界",
+  "context": "ndf-workflow",
+  "meaning": "マージ後の確かめで、本物の GitHub・AI・登録済みアカウント・動いている計画に触れずに、導入済みの NDF を最後まで流すための、使い捨てのディレクトリ 1 つ。GitHub・origin・claude・登録済みアカウントだけを偽物にし、NDF は変えない",
+  "code": "verify_world",
+  "source": "docs/ndf/detail/queue-verify.md"
+}
