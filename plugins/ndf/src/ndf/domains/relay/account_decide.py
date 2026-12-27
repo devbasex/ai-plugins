@@ -161,10 +161,15 @@ def _start(rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
     return Pick("switch", order[0], f"{_label(order[0], rows)} で起動する", tuple(order))
 
 
+def _limited(name: Optional[str], rows: Sequence[Usage]) -> bool:
+    """`name` の使用率の行が上限に当たっているか。行が無ければ偽。"""
+    now = next((u for u in rows if u.name == name), None)
+    return now is not None and now.limited
+
+
 def _running(current: Optional[str], rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
-    now = next((u for u in rows if u.name == current), None)
     order = ranked(current, rows, pool.candidates, need, pool.explicit, pool.busy)
-    if current is None or (not metered(current) and not (now is not None and now.limited)):
+    if current is None or (not metered(current) and not _limited(current, rows)):
         who = DEFAULT_LOGIN if current is None else current
         return Pick("keep", current, f"{who} で続ける", tuple(n for n in (current, *order) if n is not None))
     if not order:
@@ -175,9 +180,8 @@ def _running(current: Optional[str], rows: Sequence[Usage], pool: Pool, need: Ne
 def _after(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
     """`limit`・`auth` の判断（モジュールの説明の表）。"""
     who = DEFAULT_LOGIN if current is None else current
-    now = next((u for u in rows if u.name == current), None)
     usable = current is not None and not metered(current) and current in pool.candidates
-    if scene == "limit" and usable and not (now is not None and now.limited):
+    if scene == "limit" and usable and not _limited(current, rows):
         return Pick("switch", current, f"{current} は API の結果で上限でない。同じアカウントで続ける", (current,))
     tail = [f for f in pool.fallbacks if f != current]
     order = ranked(current, rows, pool.candidates, need, pool.explicit, pool.busy)
