@@ -375,8 +375,7 @@ def uncommented(lines: Sequence[str]) -> list[tuple[str, bool]]:
     code: dict[int, str] = {}
     for token in (t for t in tokens if t.type in ("fence", "code_block")):
         start = token.map[0] + (token.type == "fence")
-        content = token.content.removesuffix("\n").split("\n") if token.content else []
-        code.update(enumerate(content, start))
+        code.update(enumerate(token.content.split("\n")[:-1], start))  # 中身は空か、改行で終わる
     return [(code[n] if n in code else text, n in code) for n, (i, text) in enumerate(rows) if kept[i]]
 
 

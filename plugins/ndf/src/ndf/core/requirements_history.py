@@ -257,10 +257,11 @@ class _History:
         seen: frozenset[str] = frozenset()
         for history in (starts.heads, starts.fallback):
             on = self.reachable(tuple(history))
+            unseen = on - seen
             here = {
                 path: commits
                 for path in reversed(issue_docs.requirements_pair(number))
-                if path in self.deletions and (commits := [c for c in self.deletions[path] if c in on and c not in seen])
+                if path in self.deletions and (commits := [c for c in self.deletions[path] if c in unseen])
             }
             if here:
                 found = here

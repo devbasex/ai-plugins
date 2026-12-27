@@ -136,6 +136,17 @@ def _setting_value(word: str, form: str, place: str) -> Optional[str]:
     return hit.group(1) if hit is not None else None
 
 
+def _word_value(options: Sequence[str], at: int, names: set[str]) -> Optional[str]:
+    """`at` 番目の語が `names` の引数なら、その値の語。違うか、値の語が無ければ None。"""
+    word = options[at]
+    if word in names:
+        return options[at + 1] if at + 1 < len(options) else None
+    if not _names(word, names):
+        return None
+    # 短い名前に続く値は、Clap と同じく区切りの `=` を 1 つ除いて読む（`-c=key=値`・`-m=値`）
+    return word.partition("=")[2] if word.startswith("--") else word[2:].removeprefix("=")
+
+
 def _given_value(runtime: str, command: Sequence[str], key: str) -> tuple[Optional[str], str]:
     """コマンドが明示した値（`key` は `model` か `effort`。無ければ None）と、その引数を誤りの文で指す言い方。
 
@@ -153,14 +164,8 @@ def _given_value(runtime: str, command: Sequence[str], key: str) -> tuple[Option
     at = f"引数 {'・'.join(names)}" + (f" の {form.replace(place, '<値>')}" if form != place else "")
     options = _options(command)
     found = None
-    for i, w in enumerate(options):
-        if w in names:
-            value = options[i + 1] if i + 1 < len(options) else None
-        elif _names(w, set(names)):
-            # 短い名前に続く値は、Clap と同じく区切りの `=` を 1 つ除いて読む（`-c=key=値`・`-m=値`）
-            value = w.partition("=")[2] if w.startswith("--") else w[2:].removeprefix("=")
-        else:
-            continue
+    for i in range(len(options)):
+        value = _word_value(options, i, set(names))
         got = _setting_value(value, form, place) if value is not None else None
         if got is not None:
             found = got

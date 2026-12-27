@@ -629,8 +629,8 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
     """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
 
     書けない保留が残り、項目のトークンが使えず（期限切れ・使用率のスコープが無い）、保留の新しいアクセストークンが
-    使えるなら、それを選ぶ（`fetch_token.token_to_send`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。項目のトークンを
-    選んだときは、保留の新しいトークンを拒まれたときのバックアップ（`spare`）にする。"""
+    使えるなら、それを選ぶ（`fetch_token.token_to_send`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。保留の新しい
+    トークンは、拒まれたときのバックアップ（`spare`）にする。選んだものと同じなら `_send_or_spare` が送り直さない。"""
     try:
         with account_registry.locked(f.store, f.name, wait=f.gate.lock_wait(False)):
             registered = _registered(f.store, f.name)
@@ -648,7 +648,7 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
             o = fetch_token.oauth_in(auth)
             chosen = fetch_token.token_to_send(None if isinstance(o, str) else o, ready.pending, f.clock())
             if chosen is not None:
-                return _Creds(chosen, ready.held, ready.pending if ready.pending not in (None, chosen) else None)
+                return _Creds(chosen, ready.held, ready.pending)
             # アクセストークンが空で更新もできない（ログインが終わった。#5215 の決定 12）。期限か中断の後は書かない（次の取得が書く）
             if o == "token" and account_dir.login_ended(auth, f.clock()) and not account_dir.in_use(f.store, f.name):
                 return "token" if _relogin_gated(f) is not None else None

@@ -70,7 +70,7 @@ def parse_trailer(body: str, prefix: str = "") -> Optional[Trailer]:
     number, table = _number(prefix), _table(prefix)
     numbers = [number.match(x) for x in found[ISSUES][0].split()]
     tables = [table.match(x) for x in found[TABLE]]
-    if not numbers or not all(numbers) or not all(tables) or not found[RUN][0]:
+    if not numbers or not all([*numbers, *tables, found[RUN][0]]):
         return None
     return Trailer(
         tuple(int(m.group(1)) for m in numbers if m),

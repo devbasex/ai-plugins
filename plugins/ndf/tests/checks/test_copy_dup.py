@@ -616,6 +616,7 @@ BROKEN_SETTINGS = {
     "path が空": {"kept": [kept(("", "load"), ("b.py", "read"))]},
     "name が文字列でない": {"kept": [kept(("a.py", 1), ("b.py", "read"))]},
     "同じ関数が 2 つの項目": {"kept": [_item(), kept(("b.py", "read"), ("c.py", "load"))]},
+    "body が null": {"kept": [_item(body=None)]},
     "body が知らない値": {"kept": [_item(body="other")]},
     "differs の名前がそろわない": {"kept": [_item(body="differs")]},
 }

@@ -384,6 +384,18 @@ def settle_release_answer(
     _keep_told(entry, answer)
 
 
+def _takes_reply(
+    entry: Mapping[str, Any], answer: Mapping[str, Any], level: Optional[str], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> bool:
+    """判断が、受け取ってよい人の回答を持つか。取り下げた質問への出すという回答は、理由を `errors` に足して受け取らない。"""
+    if not wishes or not answer.get("release_answered"):
+        return False
+    late = _late_answer(entry, wishes) if level is not None else None
+    if late is not None:
+        errors.append(late)
+    return late is None
+
+
 def _settle_level(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> None:
@@ -392,15 +404,11 @@ def _settle_level(
     level = answer["release"]
     unversioned = release_unversioned(judged)
     level = AUTO_LEVEL if level is not None and unversioned else level
-    replied = bool(wishes) and bool(answer.get("release_answered"))
+    replied = _takes_reply(entry, answer, level, wishes, errors)
 
     def says() -> bool:  # 質問の前に届いた出すという回答のときだけ読む
         return level is not None and _says_level(world, main, level, wishes, errors)
 
-    late = _late_answer(entry, wishes) if replied and level is not None else None
-    if late is not None:
-        errors.append(late)
-        replied = False
     if replied and _take_release_answer(entry, level, wishes, errors, says):
         if level is None and entry[RELEASE_ASK] is None:
             entry[RELEASE_STOP] = _stop(world, main, entry, answer, errors)

@@ -174,6 +174,16 @@ def test_short_options_with_an_equals_separator_are_read_like_clap(repo: Path, m
     assert execs[0][1] == ["codex", "exec", "-s", "workspace-write", "-C", str(repo), *given]
 
 
+@pytest.mark.parametrize("extra", [["-c", "other=1"], ["--config=other=1"], ["-c"]])
+def test_an_option_of_another_setting_does_not_replace_the_given_effort(repo: Path, monkeypatch, execs, extra: list[str]) -> None:
+    """現状固定（#7436）。後ろに続く別の設定の `-c` と、値の無い `-c` は、明示した effort を消さない（下位の環境変数を読まない）。"""
+    monkeypatch.setattr(agents, "user_namespaces", lambda: True)
+    monkeypatch.setenv(identity.env_name("launch-codex-effort"), "turbo")
+    given = ["-c", "model_reasoning_effort=low", *extra]
+    drc.main(["--runtime", "codex", "--", "codex", "exec", "{args}", *given])
+    assert execs[0][1] == ["codex", "exec", "-s", "workspace-write", "-C", str(repo), *given]
+
+
 @pytest.mark.parametrize("variable", [None, "low", "turbo"])
 def test_an_empty_effort_in_the_command_stops_at_the_codex_option(repo: Path, monkeypatch, execs, capsys, variable: str | None) -> None:
     """明示した空の effort は、下位の環境変数の値によらず、`-c`・`--config` を指して起動前に止まる。"""
