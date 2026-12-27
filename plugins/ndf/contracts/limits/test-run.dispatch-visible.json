@@ -1,0 +1,7 @@
+{
+  "summary": "ndf run --release が起動した CI の実行を、GitHub が 404 で返しても、まだ見えていないものとして読み直す、起動からの秒（#7437）。過ぎても 404 なら、その拒否で止まる",
+  "seconds": 60,
+  "read_by": [
+    "ndf.domains.run.release_ci"
+  ]
+}

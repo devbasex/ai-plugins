@@ -9,15 +9,18 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from http import HTTPStatus
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import ci
 from ndf.adapters.github import GitHub, GitHubError, run_commit
-from ndf.contracts import facts
+from ndf.contracts import facts, limits
 from ndf.domains.run import transient
 
 # 取り消しの結論
 _CANCELLED = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="cancelled"))
+# 起動した直後で、GitHub からまだ読めない実行の代わりの値
+_UNSEEN: Mapping[str, Any] = {"status": "unseen"}
 
 
 class Checks(NamedTuple):
@@ -90,10 +93,13 @@ class Waited(NamedTuple):
 def wait_run(hub: GitHub, workflow: str, branch: str, head: str, budget: float) -> Waited:
     """コミット `head` の `workflow` の実行を、起動した（か見つけた）時点から `budget` 秒まで待つ。実行が無ければ、ブランチ `branch` で起動する。
 
-    起動に渡せるのはブランチの名前だけなので、起動の直前に `branch` が進むと、返す `commit` は `head` と違う。"""
+    起動に渡せるのはブランチの名前だけなので、起動の直前に `branch` が進むと、返す `commit` は `head` と違う。
+    起動した実行の 404 は、`test-run.dispatch-visible` の秒の間だけ読み直す（#7437）。見つけた実行の 404 は読み直さない。"""
+    unseen_for = 0.0
     try:
         run_id = _existing(hub, workflow, branch, head)
         if run_id is None:
+            unseen_for = limits.seconds("test-run.dispatch-visible")
             run_id, url = hub.dispatch_workflow(workflow, branch)
             print(f"チェックの結果が足りないので、CI を起動した: {url}", file=sys.stderr, flush=True)
     except GitHubError as exc:
@@ -101,13 +107,23 @@ def wait_run(hub: GitHub, workflow: str, branch: str, head: str, budget: float) 
             raise
         raise Refused(str(exc)) from exc
     started = time.monotonic()
-    run, ended = ci.poll(lambda: hub.workflow_run(run_id), _run_completed, started + budget, time.monotonic, time.sleep)
+    run, ended = ci.poll(lambda: _read_run(hub, run_id, started + unseen_for), _run_completed, started + budget, time.monotonic, time.sleep)
     unfinished = None
     if not ended:
         unfinished = f"CI が待つ上限までに終わっていない: {run['html_url']} 。同じコマンドを実行し直すと、続きを待つ"
     elif run["conclusion"] in _CANCELLED:
         unfinished = f"CI が取り消された: {run['html_url']} 。同じコマンドを実行し直すと、最も新しいコミットを選び直す"
     return Waited(run_commit(run), str(run["html_url"]), started, unfinished)
+
+
+def _read_run(hub: GitHub, run_id: int, unseen_until: float) -> Mapping[str, Any]:
+    """実行 `run_id`。時刻 `unseen_until`（`time.monotonic`）より前の 404 は、まだ見えていない（`_UNSEEN`）と読む。"""
+    try:
+        return hub.workflow_run(run_id)
+    except GitHubError as exc:
+        if exc.status != HTTPStatus.NOT_FOUND or time.monotonic() >= unseen_until:
+            raise
+        return _UNSEEN
 
 
 def _run_completed(run: Mapping[str, Any]) -> bool:

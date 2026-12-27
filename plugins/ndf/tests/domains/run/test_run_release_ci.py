@@ -43,6 +43,7 @@ class Actions:
         self.dispatched: list[tuple[str, str]] = []
         self.at_dispatch: Callable[[], object] = lambda: None
         self.refusal: Optional[github.GitHubError] = None
+        self.unreadable: Callable[[], int] = lambda: 0  # 実行を 1 件読むと GitHub が返す拒否の状態（0 なら読める）
 
     def rules(self, _branch: str) -> list[dict]:
         required = {"required_status_checks": [{"context": "test"}, {"context": "lint"}]}
@@ -71,6 +72,8 @@ class Actions:
         return [self._row(r) for r in self.runs if r["head_sha"] == sha and event in (None, r["event"])]
 
     def workflow_run(self, number: int) -> dict:
+        if status := self.unreadable():
+            raise github.GitHubError(f"GitHub が断った（{status}）: GET /repos/o/r/actions/runs/{number}", status)
         return self._row(next(r for r in self.runs if r["id"] == number))
 
     def dispatch_workflow(self, workflow: str, branch: str) -> tuple[int, str]:
@@ -255,3 +258,29 @@ def test_7372_起動を断られたら_今までの理由に_GitHub_の回答を
     reason = stopped(repo)
     assert "必須のチェックがすべて通ったものが無い" in reason
     assert "ci.yml" in reason and "workflow_dispatch" in reason
+
+
+def test_7437_起動した直後の実行が_404_でも_読み直して終わりまで待ち_起動し直さない(repo: SimpleNamespace) -> None:
+    actions = repo.actions
+    actions.unreadable = lambda: 404 if actions.now < 30 else 0
+    assert asked(repo)["head"] == repo.head
+    assert actions.now >= actions.takes and len(actions.dispatched) == 1
+
+
+def test_7437_起動した実行が_404_のままなら_実行の_ID_と理由を出して止まり_起動し直さない(repo: SimpleNamespace) -> None:
+    actions = repo.actions
+    actions.unreadable = lambda: 404
+    with pytest.raises(github.GitHubError, match=r"404.*/actions/runs/1$"):
+        run_release.release("patch", repo.work)
+    assert MINUTE <= actions.now < 2 * MINUTE and len(actions.dispatched) == 1
+
+
+@pytest.mark.parametrize(("found", "status"), [(False, 403), (True, 404)], ids=["起動した実行の 403", "見つけた実行の 404"])
+def test_7437_起動した実行の_404_のほかは_読み直さずに止まる(repo: SimpleNamespace, found: bool, status: int) -> None:
+    actions = repo.actions
+    if found:
+        actions.add_run()
+    actions.unreadable = lambda: status
+    with pytest.raises(github.GitHubError, match=str(status)):
+        run_release.release("patch", repo.work)
+    assert actions.now == 0 and len(actions.dispatched) == (0 if found else 1)
