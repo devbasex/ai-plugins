@@ -204,7 +204,7 @@ def _drift(repo: git.Git, base: measure_repo.Tree, now: measure_repo.Tree, decl:
         return Findings([], ["設定を書いた時点の入力を読めない（一部のオブジェクトだけの clone）"])
     old_deps, new_deps = measure_repo.dependencies(base), measure_repo.dependencies(now)
     before, after = _test_view(base, old_deps), _test_view(now, new_deps)
-    old_names, new_names = ({n for names in d.values() for n in names} for d in (old_deps, new_deps))
+    old_names, new_names = set[str]().union(*old_deps.values()), set[str]().union(*new_deps.values())
     libraries = {x["name"] for x in seq(value_of(decl, "/materials/seeds/libraries"))}
     stale = _test_drift(before, after, decl)
     stale += [f"合わない項目: materials のライブラリが依存から消えた: {n}" for n in sorted((old_names - new_names) & libraries)]
