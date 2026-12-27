@@ -8,12 +8,13 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.domains.run import branches, criteria_marks, design_gate, flow, leftover, lock, operation, order, start_conditions
+from ndf.adapters.github_pulls import pull_url
+from ndf.domains.run import branches, criteria_marks, design_gate, design_only, flow, leftover, lock, operation, order, start_conditions
 from ndf.domains.run.outside import Failed, Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -93,7 +94,9 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
         found = None if pull is None else leftover.read_note(pull.body)
         if pull is None or found is None:
             return True
-        waits = leftover.waits(found, outside.issue(job.number)["body"]) and not outside.start_settled(job.number)
+        # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
+        found["unmet"] = start_conditions.with_design_pr(found["unmet"], pull_url(outside.repo, pull.number))
+        waits = _checks_only(found, outside.issue(job.number)["body"]) and not outside.start_settled(job.number)
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
         _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
         return False
@@ -207,12 +210,15 @@ def _open_waits(body: str) -> list[str]:
     return start_conditions.unchecked_texts(body, kinds)
 
 
+def _checks_only(left: Mapping[str, Any], body: str) -> bool:
+    """残り `left` のある Issue を流さずに確かめを待つか。設計の承認が済んで実装の残らない Issue も、設計を作り直さないよう流さない（#7400）。"""
+    return leftover.waits(left, body) or design_only.is_settled(body)
+
+
 def _still_waits(job: flow.Job, outside: Outside) -> bool:
     """このマシンの記録の残りが確かめだけか。残りが無ければ偽。"""
     return (
-        bool(job.data.get("unmet"))
-        and leftover.waits(job.data, outside.issue(job.number)["body"])
-        and not outside.start_settled(job.number)
+        bool(job.data.get("unmet")) and _checks_only(job.data, outside.issue(job.number)["body"]) and not outside.start_settled(job.number)
     )
 
 

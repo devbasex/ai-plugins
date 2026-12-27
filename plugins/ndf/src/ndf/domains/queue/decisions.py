@@ -39,6 +39,7 @@ from ndf.domains.run import (
     design_ahead,
     design_gate,
     design_move,
+    design_only,
     leftover,
     requirement_gate,
     start_conditions,
@@ -362,6 +363,8 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     # 直した設計と要求の承認はもう一度問うので、満たしたことにしない（#7192・#7075）
     if option != CHANGE or not (names_design(condition) or requirement_gate.is_requirement(condition)):
         _check_criteria(issues, number, condition, f"{option}: {stamp}")
+    if option == APPROVE and names_design(condition):  # 承認だけを待っていた受け入れ条件を済みにする（#7400）
+        _put_criteria(issues, number, design_only.approved_body(issues.body(number)))
     said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
     start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, said)
     if option == CHANGE and note:
@@ -407,7 +410,11 @@ def decide_in_issue(issues: verifications.Issues, number: int, condition: str, c
 
 def _check_criteria(issues: verifications.Issues, number: int, condition: str, note: str) -> None:
     """Issue `number` の `## 受け入れ条件` の、`decide:` の行 `condition` と同じ判断の行にチェックと `note` を付ける（#6524）。"""
+    _put_criteria(issues, number, criteria_marks.decided_body(issues.body(number), condition, note))
+
+
+def _put_criteria(issues: verifications.Issues, number: int, changed: Optional[str]) -> None:
+    """Issue `number` の `## 受け入れ条件` を、直した本文 `changed` の同じ章にする。None なら変えない。"""
     heading = issue_sections.HEADING
-    changed = criteria_marks.decided_body(issues.body(number), condition, note)
     if changed is not None:
         issues.put_in_body(number, heading, f"{heading}\n\n{start_conditions.section_text(changed, heading)}\n")

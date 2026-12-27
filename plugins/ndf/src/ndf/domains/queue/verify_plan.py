@@ -81,11 +81,11 @@ def line_key(row: Mapping[str, Any]) -> str:
 
 def checkable_rows(waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """条件待ちの行 `waits` から、確かめる `check:` の行（`issue`・`text`・`environment`・`what`）。
-    同じ Issue の `after:`・`count:` がまだ揃っていなければ、その Issue の行は集めない。"""
+    同じ Issue の `after:`・`count:` か設計の承認がまだ揃っていなければ、その Issue の行は集めない（承認の後に行う確かめを、先に行わない。#7400）。"""
     out = []
     for wait in waits:
         awaiting = wait["awaiting"]
-        if any(c["kind"] in (AFTER, COUNT) and not c["met"] for c in awaiting):
+        if any((c["kind"] in (AFTER, COUNT) or "design" in c) and not c["met"] for c in awaiting):
             continue
         out += [
             {"issue": wait["issue"], "text": c["text"], "environment": c["environment"], "what": c["what"]}

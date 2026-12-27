@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core import issue_body, issue_sections
-from ndf.domains.run import criteria_marks, design_first, start_conditions
+from ndf.domains.run import criteria_marks, design_first, design_gate, start_conditions
 from ndf.domains.run.issues import NO_COMMENTS
 
 # 記録と進み具合の行の項目の名前: 残りにコードの作業があるか・PR を書いた時点の Issue の条件のハッシュ値
@@ -163,6 +163,6 @@ def redesign_text(body: str) -> str:
         return ""
     return (
         f"\n\n## 設計への変更要求（ndf run）\n\nマージ済みの設計 {design} に、人が「{issue_body.CHANGE}」と回答した。この PR では、本文の `{issue_body.FIXES}` と "
-        f"`{PROGRESS_SECTION}` の回答に沿って設計の文書を直す（マージ済みの変更でも、設計は直してよい）。作りは入れず、残りとして unmet に書く。"
-        "直した設計の承認の行は `ndf run` が足すので、前の回答を承認と数えない。"
+        f"`{PROGRESS_SECTION}` の回答に沿って設計の文書を直す（マージ済みの変更でも、設計は直してよい）。作りは入れない。"
+        f"前の回答を承認と数えない。\n\n{design_gate.ANSWERS}"
     )

@@ -32,6 +32,7 @@ from ndf.domains.run import (
     design_ahead,
     design_judge,
     design_move,
+    design_only,
     destination,
     doc_checks,
     doc_review,
@@ -268,20 +269,26 @@ def _save_written(job: Job, answer: Answer, body: str, conditions: Optional[str]
     code = answer.unmet_code or start_conditions.waits_on_self(answer.unmet, job.outside.repo, job.number)
     unmet = remeasure.kept_unmet(body, answer.unmet)
     if job.data.get(design_ahead.DRAWING):
-        answer, unmet, code = _design_left(job, answer, unmet)
+        unmet = _design_left(job, unmet)
     elif criteria_marks.redesign_of(body) is not None:  # 直した設計の承認を、AI の回答によらず新しく問う（#7192）
         unmet = start_conditions.asking_design(unmet)
+    answers = material.criteria_in(answer.material)
+    after = design_only.sort_left(body, answers, unmet, code)  # 設計の承認の後に何が残るか（#7400）
+    if after is not None:
+        unmet, code = after.unmet, after.builds and (code or bool(job.data.get(design_ahead.DRAWING)))
+        if after.builds and answer.material is not None and job.data.get(design_ahead.DRAWING):
+            answer = answer._replace(material={**answer.material, "criteria": design_only.met_by_design(answers)})
+    job.save(**{design_only.KEY: None if after is None else design_only.left_text(after)})
     left = {"unmet": unmet, leftover.CODE: code, leftover.CONDITIONS: conditions}
     told = {"change_kind": answer.change_kind, guides.CHANGED: answer.operation_changed}
     job.save(title=answer.title, summary=answer.summary, feedback=None, **told, **left)
     return answer
 
 
-def _design_left(job: Job, answer: Answer, unmet: Sequence[str]) -> tuple[Answer, list[str], bool]:
-    """設計だけの回の AI の回答を、承認の後に実装する残りにする（回答・残り・コードの作業が残るか。#7278）。
+def _design_left(job: Job, unmet: Sequence[str]) -> list[str]:
+    """設計だけの回の AI の残り `unmet` を、承認の後の残りにする（#7278）。
 
-    残りにはこの PR の設計の承認の行を必ず入れる。AI が書いた、ほかの人が決めることは別の質問にせず、承認の材料の「決めること」へ移す。
-    受け入れ条件は、まだ実装していないので、確かめたと数えない。"""
+    残りにはこの PR の設計の承認の行を必ず入れる。AI が書いた、ほかの人が決めることは別の質問にせず、承認の材料の「決めること」へ移す。"""
     rows = [" ".join(u.split()) for u in start_conditions.asking_design(unmet)]
     asks = [u for u in rows[1:] if u.startswith(f"{start_conditions.DECIDE}:")]
     if asks:
@@ -291,8 +298,7 @@ def _design_left(job: Job, answer: Answer, unmet: Sequence[str]) -> tuple[Answer
         added = [requirement_gate.decision_row(u.partition(":")[2].strip()) for u in asks]
         text = "\n".join(dict.fromkeys([*rows_kept, *added]))
         job.outside.note_in_issue(job.number, design_ahead.HEADING, text)
-    told = None if answer.material is None else {**answer.material, "criteria": None}
-    return answer._replace(material=told), [u for u in rows if u not in asks], True
+    return [u for u in rows if u not in asks]
 
 
 def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -327,19 +333,37 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         _settle_newer_base(job, step, git)
     while not prior.push(job, git):  # リモートの続きをマージした。合わせた結果は PR の CI が確かめる
         pass
+    open_pull = "pr" in data and job.outside.pull_open(data["pr"])
+    if open_pull:
+        _name_design(job, data["pr"])
     title, body = _pull_text(job)
     if "pr" in data:
         # 却下の後の作り直しと満たせなかった条件を、出した PR にも映す（`Closes` のまま閉じさせない。#6236）
-        if job.outside.pull_open(data["pr"]):
+        if open_pull:
             job.outside.update_pr(data["pr"], title, body)
             return
         job.say(f"PR #{data['pr']} はマージ済みか閉じているので書き換えず、新しい PR を出す")  # 続きの作業を別の PR にする（#6291）
     number = job.outside.create_pr(data["branch"], data["base"], title, body, pull_setting.assignees(lambda: destination.project(job)))
     _mark_pull(job, number)  # 記録より先に付ける（間で落ちても、流し直しが同じ PR に付け直す）
     job.save(pr=number)
+    if _name_design(job, number):
+        job.outside.update_pr(number, *_pull_text(job))
     if gate.approval_asked(job):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
         gate.hold_draft(job)
     job.say(f"PR #{data['pr']} を出した")
+
+
+def _name_design(job: Job, number: int) -> bool:
+    """残りの設計の承認の行の、これから出す PR を指す置き換え記号を、出した PR `number` の URL にする。変えたか（#7400）。
+    記号のまま PR の本文に残すと、着手の条件の本物の URL の行と別の条件に見えて、承認しても済みにならない。"""
+    unmet = job.data.get("unmet")
+    if not unmet:
+        return False
+    named = start_conditions.with_design_pr(unmet, pull_url(job.outside.repo, number))
+    if named == unmet:
+        return False
+    job.save(unmet=named)
+    return True
 
 
 def _mark_pull(job: Job, pr: int, verify: bool = False) -> None:
@@ -830,10 +854,15 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     残りが確かめだけ（コードの作業が無い）なら、残りを本文の `## 着手の条件` に書いて条件待ちのラベルを付け、`ndf supervisor` が
     条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf supervisor` は確かめ待ちとして残す）。
     コードの作業が残っても、決まっていない設計の承認があれば、その行だけを書いて条件待ちにする。作りの残りは受け入れ条件に残し、
-    承認の後に流す（#6551）。設計の PR へのリンクの無い設計の承認の行は、この PR の URL で埋める。"""
+    承認の後に流す（#6551）。設計の PR へのリンクの無い設計の承認の行は、この PR の URL で埋める。
+    設計の承認を求める PR なら、条件待ちにする前に、承認の後の残りを本文に書く（`design_only`。#7400）。"""
     done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
     if done:  # PR の本文で確かめたと書いた受け入れ条件の行にチェックを付ける。付けられなくても片付けは続ける（#6457）
         call_or_say(job, "確かめた受け入れ条件の行にチェックを付けられない", lambda: job.outside.check_criteria(job.number, done))
+    after = job.data.get(design_only.KEY)
+    if after:
+        failure_note = "設計の承認の後の残りを本文に書けない（承認の後は実装から流す）"
+        call_or_say(job, failure_note, lambda: job.outside.note_in_issue(job.number, design_only.HEADING, after))
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
         unmet = start_conditions.with_design_pr(job.data["unmet"], pull_url(job.outside.repo, job.data["pr"]))

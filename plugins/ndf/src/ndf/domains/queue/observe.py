@@ -403,7 +403,7 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
-    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。
+    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。設計を書けば終わる Issue も、承認の後に残りが無ければ閉じる（#7400）。
     人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     条件待ちの Issue は、停止理由によらず止まり（`stuck`）から外し、条件待ちの 1 行だけで出す。条件待ちから外れてキューにも
     入らず閉じてもいない Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6523・#6782）。
@@ -422,7 +422,7 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:
         if start_waits.verified(row):  # マージ後の確かめ（check:）が残っていた Issue は ndf run へ流し直さずに閉じる（#6386）
             with _keep_previous(f"{issue_name(entry, row['issue'])} の確かめが済んだが閉じられない"):
-                world.close(main, row["issue"], start_waits.VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）")
+                world.close(main, row["issue"], *start_waits.closing_reason(row))
                 entry[WAITS] = [w for w in entry[WAITS] if w["issue"] != row["issue"]]
                 closed.add(row["issue"])
             continue
