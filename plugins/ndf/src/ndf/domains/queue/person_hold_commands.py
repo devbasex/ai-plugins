@@ -144,13 +144,29 @@ def _unknown_refusal(desk: Desk, numbers: Sequence[int]) -> tuple[Optional[str],
         return None, [f"Issue が開いているかを読めず、確かめずに保留した: {type(exc).__name__}: {exc}"]
 
 
+def _asked_numbers(entry: Optional[Mapping[str, Any]], given: Sequence[Any]) -> Optional[list[int]]:
+    """保留を頼まれた Issue の番号。`all` なら計画に出ているもの（他のマシンが流しているものは除く）で、計画に無ければ None。"""
+    if given != [ALL]:
+        return list(dict.fromkeys(given))
+    return None if entry is None else [n for n in shown_issues(entry) if n not in locked_issues(entry)]
+
+
+def _hold_summary(desk: Desk, held: Sequence[int], busy: Sequence[int], kept: Sequence[int], everything: bool) -> str:
+    """保留した `held`・そのうち流している `busy`・マージの工程にいて保留しない `kept` を伝える文。`everything` は `all` で頼まれたか。"""
+    summary = f"{desk.names(held)} を保留した。ndf supervisor --unhold で外すまで流さない" if held else "保留する Issue は無い"
+    if busy:
+        summary += f"。流している {desk.names(busy)} は工程の境目で止まり、作業場所・ブランチ・PR・記録は残る"
+    if kept:
+        summary += f"。マージの工程にいる {desk.names(kept)} は保留せず、そのまま進める"
+    if everything:
+        summary += "。この後に計画へ入る Issue は保留しない（すべて止めるなら ndf supervisor --pause）"
+    return summary
+
+
 def _hold(desk: Desk, given: Sequence[Any], excepted: Optional[str]) -> dict[str, Any]:
-    if given == [ALL]:
-        if desk.entry is None:
-            return desk.refuse(f"計画に {desk.main} が無いので、保留する Issue が分からない。番号を渡す")
-        numbers = [n for n in shown_issues(desk.entry) if n not in locked_issues(desk.entry)]
-    else:
-        numbers = list(dict.fromkeys(given))
+    numbers = _asked_numbers(desk.entry, given)
+    if numbers is None:
+        return desk.refuse(f"計画に {desk.main} が無いので、保留する Issue が分からない。番号を渡す")
     why, warnings = _unknown_refusal(desk, numbers)
     if why is not None:
         return desk.refuse(f"保留しない: {why}")
@@ -161,14 +177,7 @@ def _hold(desk: Desk, given: Sequence[Any], excepted: Optional[str]) -> dict[str
     busy = [n for n in held if n in records and report.busy_elsewhere(records[n])]
     person_holds.ask_stop(desk.runs, busy)
     desk.wake()
-    summary = f"{desk.names(held)} を保留した。ndf supervisor --unhold で外すまで流さない" if held else "保留する Issue は無い"
-    if busy:
-        summary += f"。流している {desk.names(busy)} は工程の境目で止まり、作業場所・ブランチ・PR・記録は残る"
-    if kept:
-        summary += f"。マージの工程にいる {desk.names(kept)} は保留せず、そのまま進める"
-    if given == [ALL]:
-        summary += "。この後に計画へ入る Issue は保留しない（すべて止めるなら ndf supervisor --pause）"
-    return desk.done(summary, {"held": held, "excepted": kept}, warnings)
+    return desk.done(_hold_summary(desk, held, busy, kept, given == [ALL]), {"held": held, "excepted": kept}, warnings)
 
 
 def _unhold(desk: Desk, given: Sequence[Any]) -> dict[str, Any]:

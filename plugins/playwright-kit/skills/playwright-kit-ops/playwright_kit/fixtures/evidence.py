@@ -1,9 +1,9 @@
 """evidence fixture: HAR / trace / console / pageerror の収集。
 
-pytest-playwright が提供する ``browser_context_args`` / ``context`` / ``page``
+pytest-playwright が提供する ``new_context`` / ``context`` / ``page``
 fixture と組み合わせて、test 関数ごとに以下を自動収集する:
 
-- HAR: ``browser_context_args`` に ``record_har_path`` を inject
+- HAR: ``new_context`` の引数に ``record_har_path`` を inject
 - trace: ``context.tracing.start`` / ``stop`` (``--pwk-no-evidence`` で無効化)
 - console.error / pageerror: page listener として attach
   (``tolerated_console_errors`` / ``tolerated_page_errors`` でフィルタ)
@@ -20,7 +20,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 
@@ -255,14 +255,13 @@ def _resolve_har_mode(pytestconfig, pwk_config) -> str:
 
 
 @pytest.fixture()
-def browser_context_args(browser_context_args, request, pytestconfig, pwk_out_dir, _pwk_config_optional) -> dict[str, Any]:
-    """pytest-playwright の ``browser_context_args`` を function scope で override し、
-    1 test = 1 HAR を実現する (Codex Major 1)。
+def new_context(new_context, browser_context_args, request, pytestconfig, pwk_out_dir, _pwk_config_optional) -> Callable[..., Any]:
+    """pytest-playwright の ``new_context`` を override し、1 test = 1 HAR を実現する (Codex Major 1)。
 
-    - scope を function に変更し、``request.node`` ごとに ``case_dir/request.har``
-      を ``record_har_path`` に inject する。
-    - session 共通 HAR (``session.har``) は廃止。これにより
-      ``PwkEvidence.confirm_har()`` が常に None を返す不整合を解消。
+    - ``request.node`` ごとの ``case_dir/request.har`` を ``record_har_path`` に足して本家へ渡す。
+    - ``browser_context_args`` は override しない。function scope の override を挟むと、利用者が
+      session scope で上書きした ``browser_context_args`` が ScopeMismatch になる (#7373)。
+    - 利用者が ``browser_context_args`` (fixture / marker) か引数で決めた HAR の設定は上書きしない。
     - ``--pwk-no-evidence`` が True なら HAR 収集を OFF。
     - HAR mode (Issue #62):
       - ``--pwk-har-mode none`` (または config ``playwright.har_mode: none``):
@@ -271,27 +270,34 @@ def browser_context_args(browser_context_args, request, pytestconfig, pwk_out_di
         記録。Basic 認証 + redirect 連続時の ``ERR_ABORTED`` race を回避する。
       - ``full``: Playwright 既定の full HAR (body + content) を記録。
     """
-    no_evidence = bool(pytestconfig.getoption("pwk_no_evidence", default=False))
-    args = dict(browser_context_args or {})
-    if no_evidence:
-        return args
+    if pytestconfig.getoption("pwk_no_evidence", default=False):
+        return new_context
 
     har_mode = _resolve_har_mode(pytestconfig, _pwk_config_optional)
     if har_mode == "none":
-        return args
+        return new_context
 
     case_dir = pwk_out_dir / _safe_case_slug(request.node)
     case_dir.mkdir(parents=True, exist_ok=True)
-    args.setdefault("record_har_path", str(case_dir / "request.har"))
+    har_args = {"record_har_path": str(case_dir / "request.har")}
     if har_mode == "minimal":
         # Playwright の record_har_mode="minimal" (Playwright >= 1.30) は
         # request/response の主要メタデータのみ。content は記録されないので
         # omit 指定は不要。
-        args.setdefault("record_har_mode", "minimal")
+        har_args["record_har_mode"] = "minimal"
     else:  # "full"
         # 既存挙動 (body 含む) を維持しつつ content だけは省略する。
-        args.setdefault("record_har_content", "omit")
-    return args
+        har_args["record_har_content"] = "omit"
+
+    # 本家は browser_context_args・marker・引数を展開して渡すので、同じ名前を足すと TypeError になる。
+    marker = request.node.get_closest_marker("browser_context_args")
+    user_args = {**(browser_context_args or {}), **(marker.kwargs if marker else {})}
+    har_args = {k: v for k, v in har_args.items() if k not in user_args}
+
+    def _new_context(**kwargs: Any) -> Any:
+        return new_context(**{**har_args, **kwargs})
+
+    return _new_context
 
 
 @pytest.fixture()
@@ -319,7 +325,7 @@ def pwk_evidence(
     case_dir.mkdir(parents=True, exist_ok=True)
 
     # HAR mode が "none" のときは ``request.har`` を期待しないようにする
-    # (browser_context_args で record_har_path 自体を inject していない: Issue #62)。
+    # (new_context で record_har_path 自体を inject していない: Issue #62)。
     har_mode = _resolve_har_mode(pytestconfig, _pwk_config_optional)
     har_enabled = enabled and har_mode != "none"
 
