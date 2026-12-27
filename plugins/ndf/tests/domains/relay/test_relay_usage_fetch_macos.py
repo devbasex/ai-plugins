@@ -253,6 +253,16 @@ def test_5138_macos_pending_token_is_sent_once_after_the_item_token_is_rejected(
     assert api.posts == [] and _pending(mac_world).exists()
 
 
+def test_a_rejected_pending_token_is_not_sent_again(mac_world):
+    """現状固定（#7436）。項目のトークンが期限切れで保留のトークンを先に送ったときは、拒まれても同じトークンを送り直さない。"""
+    _put_pending(
+        mac_world, mac_world["item"].body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]}
+    )
+    api = _Api(usage=[(401, {}), (200, _usage_body())])
+    _fetch(mac_world, api, _Clock())
+    assert api.gets == [f"Bearer {NEW_ACCESS}"] and api.posts == []
+
+
 def test_5138_macos_refresh_kept_in_pending_sends_the_new_token_after_the_item_token_is_rejected(mac_world):
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, NOW + 1)  # 期限間近だが、まだ期限内
