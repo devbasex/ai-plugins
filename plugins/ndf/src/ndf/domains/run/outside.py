@@ -568,14 +568,14 @@ class Outside:
         """PR がマージされるまで待つ。merge queue から外されたら `Failed`。"""
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            waiting = hub.in_merge_queue(pr)  # PR より先に読む（間にマージされても、外れたと読み違えない）
+            place = hub.merge_queue_place(pr)  # PR より先に読む（間にマージされても、外れたと読み違えない）
             if hub.pull(pr).merged:
                 return
-            if not waiting:
+            if place is None:
                 urls = self._queue_failures(hub, pr)  # 落ちた実行が無ければ、コードの失敗ではないので積み直す（#6068）
                 log = "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls])
                 raise Failed(f"#{pr} が merge queue から外れた", log, transient=not urls)
-            pulse.seen(("queue", hub.merge_queue_place(pr)))  # キューの中の位置と状態が変われば動いている（#6211）
+            pulse.seen(("queue", place))  # キューの中の位置と状態が変われば動いている（#6211）
             time.sleep(interval)
         raise Failed(f"#{pr} が merge queue で {seconds:g} 秒のうちにマージされない")
 

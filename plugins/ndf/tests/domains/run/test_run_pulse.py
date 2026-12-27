@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
-from ndf.adapters import claude
+from ndf.adapters import claude, github
 from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
@@ -258,7 +258,7 @@ def test_merge_queue_の位置か状態が変わると動きとして映す(monk
     hub = SimpleNamespace(
         pull=lambda pr: SimpleNamespace(number=pr, merged=next(reads), head_sha="h"),
         in_merge_queue=lambda pr: True,
-        merge_queue_place=lambda pr: next(places),
+        merge_queue_place=lambda pr: next(places, (1, "AWAITING_CHECKS")),
     )
     out = Outside(Path("."), "o/r", "Read")
     monkeypatch.setattr(out, "_hub", lambda: hub)
@@ -267,6 +267,41 @@ def test_merge_queue_の位置か状態が変わると動きとして映す(monk
     with pulse.watch_step(lambda: moved.append(clock.elapsed)):
         out.merge(70, "h", [], 5400, 100, "merge")
     assert moved == [200, 300]  # 3 → 2 と 2 → 1 の変化。同じ位置と状態のままの読み直しは数えない
+
+
+class QueuedHub(github.GitHub):
+    """PR がキューに入ったままと応答する GitHub。PR の読み取りは `merged` の順に応答し、`sent` に送った照会を順に残す。"""
+
+    def __init__(self, merged: list[bool]) -> None:
+        super().__init__("o/r", github.client(auth="t"))
+        self.merged = iter(merged)
+        self.sent: list[str] = []
+
+    def repository(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        self.sent.append("queue")
+        entry = {"enqueuedAt": "t", "position": 1, "state": "QUEUED"}
+        return {"pullRequest": {"id": "PR", "isInMergeQueue": True, "merged": False, "mergeQueueEntry": entry}}
+
+    def pull(self, number: int, timeout: Optional[float] = None) -> Any:
+        self.sent.append("pull")
+        return SimpleNamespace(number=number, merged=next(self.merged))
+
+
+def test_merge_queue_の待ちが続く_1_周の照会はキューと_PR_の_2_件(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ndf.domains.run import outside as outside_mod
+
+    hub = QueuedHub([False, True])
+    rounds: list[list[str]] = []
+    # `time` の側を差し替えると、ほかのスレッドの sleep まで数える
+    monkeypatch.setattr(outside_mod, "time", SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda _s: rounds.append(list(hub.sent))))
+    Outside(Path("."), "o/r", "Read")._await_queue(hub, 70, 5400, 30)
+    assert rounds == [["queue", "pull"]]
+
+
+def test_キューを読んだ直後にマージされても_外れたとせずに待ちを終える() -> None:
+    hub = QueuedHub([True])
+    Outside(Path("."), "o/r", "Read")._await_queue(hub, 70, 5400, 30)
+    assert hub.sent == ["queue", "pull"]
 
 
 class TalkingClaude:

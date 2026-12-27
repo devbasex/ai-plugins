@@ -76,7 +76,7 @@ def test_リトライを待つ間も人の_stop_で止まる(repo: Path, monkeyp
 def test_merge_queue_から外れたとき_落ちた実行が無ければ一時的な失敗とする(branch: Optional[str], transient: bool) -> None:
     runs = [{"head_branch": branch, "html_url": "https://x/1"}] if branch else []
     hub: Any = SimpleNamespace(
-        in_merge_queue=lambda pr: False, pull=lambda pr: SimpleNamespace(merged=False), failed_runs=lambda event: runs
+        merge_queue_place=lambda pr: None, pull=lambda pr: SimpleNamespace(merged=False), failed_runs=lambda event: runs
     )
     with pytest.raises(Failed) as got:
         Outside(Path("."), "o/r", "Read")._await_queue(hub, 70, 60, 1)
