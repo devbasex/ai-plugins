@@ -53,6 +53,12 @@ def clone_text(found: Clone) -> str:
     return f"{found.lines} 行: {shown}{f' ほか {more} か所' if more > 0 else ''}"
 
 
+def copy_text(found: Named) -> str:
+    """copy-dup 1 件の説明と場所。"""
+    shown = "・".join(f"`{p}`" for p in found.paths[:SHOWN_PLACES])
+    return f"{found.text}: {shown}{' ほか' if len(found.paths) > SHOWN_PLACES else ''}"
+
+
 def exceeding(found: Snapshot, debt: Mapping[str, Any]) -> list[Place]:
     """`found` のうち今の値が上限を超えた所。効果の大きい順。"""
     places = [*_heavy_functions(found.functions, debt), *_duplicate_places(found, debt), *_unused_files(found.unused, debt)]
