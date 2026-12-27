@@ -200,12 +200,7 @@ def _sort_run(
     added = got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry)
     if person_holds.park_stopped(entry, number, got) or added:  # 人が保留した Issue も、止まりにも失敗にも数えない（#6986）
         return False, None  # 足された着手の条件を待つ。止まりにも失敗にも数えず、揃ったら止まった工程の続きから流す（#6617）
-    if got in STUCK and number in locked_issues(entry):
-        if number not in entry["queue"]:
-            entry["queue"].insert(0, number)
-        return False, None
-    if got == flow.PARTIAL:  # 確かめ待ちへ置く。判断は回さない（次の判断の材料に載る）
-        replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
+    if _set_aside(entry, number, got, reason):
         return False, None
     if got == report.LOST and not waited and not note_lost(entry, number, step, retries):
         return _put_stuck(entry, {"issue": number, "state": got, "step": step, "reason": lost_reason(reason)}, known)
@@ -219,6 +214,19 @@ def _sort_run(
     if got in STUCK:
         return _put_stuck(entry, {"issue": number, "state": got, "step": step, "reason": reason}, known)
     return True, None
+
+
+def _set_aside(entry: dict[str, Any], number: int, got: Optional[str], reason: Optional[str]) -> bool:
+    """止まりにせず計画の別の所へ移したか: ロックの取り合いに負けたらキューの先頭へ戻し、`partial` は確かめ待ちへ置く。
+    どちらも判断は回さない（次の判断の材料に載る）。"""
+    if got in STUCK and number in locked_issues(entry):
+        if number not in entry["queue"]:
+            entry["queue"].insert(0, number)
+        return True
+    if got == flow.PARTIAL:
+        replace_row(entry, VERIFYING, {"issue": number, "reason": reason})
+        return True
+    return False
 
 
 def _patrol_again(entry: dict[str, Any], number: int, waited: bool, retries: int) -> bool:
