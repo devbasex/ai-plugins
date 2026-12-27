@@ -82,7 +82,10 @@ def standard_question(question: Mapping[str, Any]) -> dict[str, Any]:
     """標準の AskUserQuestion へそのまま渡す入力。推奨する選択肢を 1 番目に置く。"""
     pick = question["recommendation"]["option"]
     ordered = sorted(question["options"], key=lambda o: o["label"] != pick)
-    options = [{"label": o["label"] + (_RECOMMENDED if o["label"] == pick else ""), "description": o["changes"]} for o in ordered]
+    options = [
+        {"label": (o["shown"] if "shown" in o else o["label"]) + (_RECOMMENDED if o["label"] == pick else ""), "description": o["changes"]}
+        for o in ordered
+    ]
     row = dict(question=question["question"], header=_HEADER, multiSelect=False, options=options)
     return dict(questions=[row], metadata=dict(source=question["source"]))
 

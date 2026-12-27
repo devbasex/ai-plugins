@@ -16,18 +16,22 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ndf import contracts
 from ndf.core import tracker
 from ndf.domains.ask import shape, window_kind
 from ndf.domains.ask.window_kind import CLI, SCREEN
+
+if TYPE_CHECKING:
+    from ndf.domains.ask import beginner_exit
 
 # リンクの種類（`ask.schema.json` の link の kind）
 LINK_KINDS = tuple(contracts.load_schema(shape.SCHEMA)["$defs"]["link"]["properties"]["kind"]["enum"])
@@ -174,7 +178,7 @@ class Window:
     def _keep(self, question: Mapping[str, Any]) -> dict[str, Any]:
         from ndf.core import places
 
-        kept = put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"))
+        kept = put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"), env=self.env)
         try:
             self.notify("question", kept["question"])
         except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせを送れなくても、出した質問は取り消さない（フロントの一覧に並んでいる）
@@ -208,14 +212,17 @@ class Window:
         from ndf.adapters import notify as slack
         from ndf.contracts import limits
         from ndf.core import settings as core_settings
+        from ndf.domains.ask import beginner_exit
 
         env = core_settings.notify_env(self.cwd, {**slack.env_file_values(self.cwd, None), **self.env})
         settings = slack.slack_settings(self.cwd, None, env)
         if settings is None:
             return False
         notice = slack.Notice(kind=kind, key=kind, text=f"{text}\n{self.cwd}", cwd=self.cwd, created_at=time.time())
-        payload = {"channel": settings.channel, "text": notice.message(settings.mention)}
+        out = beginner_exit.Exit("notify", self.cwd, self.env, ruby=False)
+        payload = {"channel": settings.channel, "text": out.text(notice.message(settings.mention))}
         slack.slack_call("chat.postMessage", payload, settings, limits.seconds("notify.slack"))
+        out.record()
         return True
 
     # --- リンクを示す ---
@@ -230,8 +237,9 @@ class Cli(Window):
     name = CLI
 
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
-        from ndf.domains.ask import shape
+        from ndf.domains.ask import beginner_exit, shape
 
+        question = beginner_exit.shown_question(beginner_exit.fixed_question(question, "ask", self.cwd, self.env))
         lines = self.link(question["links"] if "links" in question else [])
         shown = f"本文に次のリンクを 1 行ずつ書く: {' / '.join(lines)}。" if lines else ""
         why = (
@@ -239,17 +247,22 @@ class Cli(Window):
             f"{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
         )
         metrics = {"receiver": "none", "ask_user_question": shape.standard_question(question), "link_lines": lines}
-        return Asked(self.name, why, dict(question), metrics)
+        return Asked(self.name, why, question, metrics)
 
     def _ask_gate(self, gate: Gate) -> Asked:
+        from ndf.domains.ask import beginner_exit
+
+        out = beginner_exit.Exit("ask", self.cwd, self.env, ruby=False)
         what = f"{_gate_name(gate)} の{gate.approval['what']}"
         options = [
-            {"label": APPROVE, "description": f"{gate.rerun} --approve で続ける"},
-            {"label": REJECT, "description": f"{gate.rerun} --reject <理由> で続ける"},
+            {"label": out.text(APPROVE), "description": out.text(f"{gate.rerun} --approve で続ける")},
+            {"label": out.text(REJECT), "description": out.text(f"{gate.rerun} --reject <理由> で続ける")},
         ]
-        row = {"question": f"{what}を承認するか（材料は approval）", "header": "承認", "multiSelect": False, "options": options}
+        asking = out.text(f"{what}を承認するか（材料は approval）")
+        row = {"question": asking, "header": out.text("承認"), "multiSelect": False, "options": options}
         asked = {"questions": [row], "metadata": {"source": gate.source}}
-        lines = self.link(approval_links(gate.approval, _gate_issue(gate.target), gate.ticket))
+        lines = self.link(_fixed_links(out, gate))
+        out.record()
         why = f"{what}を、材料とリンクを本文に書いてから ask_user_question を入力にして AskUserQuestion で問う"
         return Asked(self.name, why, metrics={"ask_user_question": asked, "link_lines": lines})
 
@@ -270,12 +283,17 @@ class Screen(Window):
 
     def _ask_gate(self, gate: Gate) -> Asked:
         """承認ゲートは AskUserQuestion を使わず、フロントの承認待ちの行を 1 行だけ返す（回答は ndf supervisor --approve・--reject）。"""
+        from ndf.domains.ask import beginner_exit
+
+        out = beginner_exit.Exit("ask", self.cwd, self.env, ruby=True)
         head = gate.approval.get("head")
         what = str(gate.approval["what"]).replace("\n", " ")
         line = f"{_gate_name(gate)} の{what}の承認を待つ（先頭 {str(head)[:12]}）。{supervisor_answer(gate.target, head)}"
-        links = self.link(approval_links(gate.approval, _gate_issue(gate.target), gate.ticket))
+        links = self.link(_fixed_links(out, gate))
+        metrics = {"approval_line": out.text(line), "links": links}
+        out.record()
         why = "AskUserQuestion で問わずに応答を終え、フロントの回答が ndf supervisor --approve・--reject で届くのを待つ"
-        return Asked(self.name, why, metrics={"approval_line": line, "links": links})
+        return Asked(self.name, why, metrics=metrics)
 
     def link(self, links: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
         return [dict(row) for row in links]
@@ -285,6 +303,11 @@ def _gate_issue(target: Target) -> Optional[int]:
     return target if isinstance(target, int) else None
 
 
+def _fixed_links(out: beginner_exit.Exit, gate: Gate) -> list[dict[str, str]]:
+    """承認ゲートのリンク。見出しだけを利用者の段階に合わせる。"""
+    return [{**row, "title": out.text(row["title"])} for row in approval_links(gate.approval, _gate_issue(gate.target), gate.ticket)]
+
+
 def _wait_command(ident: str) -> dict[str, Any]:
     from ndf.contracts import result
 
@@ -292,17 +315,24 @@ def _wait_command(ident: str) -> dict[str, Any]:
 
 
 def put_question(
-    question: Mapping[str, Any], cwd: Path, repo: Path, session: Optional[str] = None, intake: Optional[Mapping[str, Any]] = None
+    question: Mapping[str, Any],
+    cwd: Path,
+    repo: Path,
+    session: Optional[str] = None,
+    intake: Optional[Mapping[str, Any]] = None,
+    env: Mapping[str, str] = os.environ,
 ) -> dict[str, Any]:
     """問う口の、質問を一覧（`cwd` から見た状態の保存先）に置く部分。`repo` は質問に残すリポジトリ。置いた質問を返す。
 
     会話の外で動く `ndf supervisor` は会話を止めて問えないので、窓口によらずここで置く。オーガナイザーとフロントは
     `ndf supervisor --status` の `asks` で読み、知らせは計画の知らせ（`notify`）が送る。
-    `intake`（`intake.entry`）があれば、オーガナイザーの受け付けに置き、捌かれるまでフロントに出さない（#6518）。"""
+    `intake`（`intake.entry`）があれば、オーガナイザーの受け付けに置き、捌かれるまでフロントに出さない（#6518）。
+    段階のある利用者には、直した文を元の文に添えて残す（#6700。人へ見せる所が `beginner_exit.shown_question` で差し替える）。"""
     from ndf.core import places
-    from ndf.domains.ask import store
+    from ndf.domains.ask import beginner_exit, store
 
-    kept = question if intake is None else {**question, "intake": dict(intake)}
+    fixed = beginner_exit.fixed_question(question, "ask", cwd, env)
+    kept = fixed if intake is None else {**fixed, "intake": dict(intake)}
     return store.keep_question(places.prepare("ndf-ask", cwd), kept, repo, session)
 
 

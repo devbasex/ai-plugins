@@ -76,15 +76,24 @@ def owned_by_issue(folder: Path, number: int) -> Iterator[None]:
     """この中で起動した子を、記録の保存先 `folder` の Issue `number` の子として記録し、専用の一時領域を渡す。
     抜けるときに、一時領域を使うプロセスを止めてから一時領域を消す。"""
     made = scratch.create_scratch(folder, number)
-    token = _owner.set(_Owner(folder, number, made))
+    try:
+        with owned_by_scratch(made):
+            yield
+    finally:
+        end_scratch(made)
+
+
+@contextmanager
+def owned_by_scratch(made: scratch.Scratch) -> Iterator[None]:
+    """この中で起動した子を一時領域 `made` の Issue の子として記録し、`made` を渡す。一時領域は消さない。"""
+    token = _owner.set(_Owner(made.record.parent.parent, made.number, made))
     try:
         yield
     finally:
         _owner.reset(token)
-        _end_scratch(made)
 
 
-def _end_scratch(made: scratch.Scratch) -> None:
+def end_scratch(made: scratch.Scratch) -> None:
     """工程が終わった一時領域を使うプロセスを止め、一時領域を消す。止められなくても消す。"""
     try:
         strays.stop_users(made)
@@ -229,7 +238,7 @@ def _on_signal(on_signal: Callable[[int], None], signum: int, _frame: Any) -> No
     finally:  # 理由を残せなくても、子を止めて終わる
         stop_live()
         for made in scratch.live_scratches():
-            _end_scratch(made)
+            end_scratch(made)
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)
 

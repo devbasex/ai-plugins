@@ -87,7 +87,8 @@
         "ask-closed": "Codex には AskUserQuestion の Tool が無い",
         "context-limit": "Codex の会話の記録は文脈の量（usage）を同じ形で持たない",
         "relay-busy": "中継のラッパーは Claude Code だけを包む",
-        "relay-hold": "中継のラッパーは Claude Code だけを包む"
+        "relay-hold": "中継のラッパーは Claude Code だけを包む",
+        "login": "登録するアカウントは Claude Code のもので、Codex の人のいない実行（codex exec）を環境から見分けられない"
       },
       "events": {
         "PreToolUse": {

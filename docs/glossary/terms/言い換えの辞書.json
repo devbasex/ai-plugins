@@ -1,0 +1,7 @@
+{
+  "term": "言い換えの辞書",
+  "context": "ndf-project-settings",
+  "meaning": "専門の語を、ビギナーモードの段階の利用者に分かる言葉へ言い換えるデータ（`contracts/beginner/plain-words.json`）。語と並べる言い換え・語の代わりに書く言い換え・形態素解析が読みを誤る語の正しい読みを持つ。人へ出す文だけに使い、Issue・PR・コードの文には使わない",
+  "code": "plain_words",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

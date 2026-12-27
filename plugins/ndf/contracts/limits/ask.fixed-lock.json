@@ -1,0 +1,7 @@
+{
+  "summary": "ビギナーモードの段階に合わせて文を直した数の記録（beginner-fixed）に 1 行足すロックを取るときの待ちの上限（#6700）",
+  "seconds": 5,
+  "read_by": [
+    "ndf.domains.ask.beginner_exit"
+  ]
+}

@@ -64,6 +64,7 @@ class Fake:
         self.open_prs: dict[str, Any] = {"limit": 6, "pulls": [], "skipped": []}  # ndf run が作った開いている PR と上限（#6979）
         self.kept_trees: Optional[list[dict[str, Any]]] = None  # 片付けで消せなかった作業場所（#6751）
         self.closed: set[int] = set()  # 閉じている Issue
+        self.watching: list[dict[str, Any]] = []  # 検証困難から切り出した Issue の番号と本文（#6890）
         self.waiting_for: dict[int, list[dict[str, Any]]] = {}  # 開いた blocked by の相手
         self.freed: set[int] = set()  # 人が GitHub で blocked by を外したが、写しの集計がまだ古い Issue（#6792）
         self.fixed, self.with_children = True, set[int]()  # 依存を外せば GitHub から消えるか・子の Issue を持つ Issue
@@ -150,6 +151,9 @@ class Fake:
     def locks(self, main: str, handed: Any = ()) -> dict[int, lock.Lock]:
         return {}
 
+    def watch_rows(self, main: str) -> list[dict[str, Any]]:
+        return self.watching  # 検証困難から切り出した Issue（#6890）
+
     def parents(self, main: str) -> list[int]:
         return sorted(self.with_children)
 
@@ -202,6 +206,9 @@ class Fake:
 
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
+
+    def hold_back(self, main: str, numbers: Any) -> None:
+        self.calls.append(("hold_back", tuple(numbers)))
 
     def stop(self, main: str, numbers: Any) -> list[int]:
         self.calls.append(("stop", tuple(numbers)))

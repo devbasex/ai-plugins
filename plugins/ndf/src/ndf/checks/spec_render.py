@@ -516,9 +516,9 @@ def _command(command: CommandSpec, root: Path | None, entrypoints: tuple[dict[st
     """サブコマンド 1 つのセクション。`root` は規約を読んだ `contracts` のディレクトリで、結果のスキーマの `$ref` をここから解く。"""
     links = f"[引数のスキーマ](../../{args_rel(command.name)})・[結果のスキーマ](../../{result_rel(command.name)})"
     scope = _public_calls(command, entrypoints)
-    out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{scope}{links}\n"]
+    title, about = f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{scope}{links}\n"
     if command.args is None:
-        return [*out, "引数を取り出せない（`ndf check` の spec-io が落とす）。\n"]
+        return [title, about, "引数を取り出せない（`ndf check` の spec-io が落とす）。\n"]
     rows = [
         [code(" ".join((ENTRY, command.name, *path))), "<br>".join(_arg_text(a) for a in args) if args else "引数を受けない"]
         for path, args in leaves(command.args)
@@ -527,7 +527,8 @@ def _command(command: CommandSpec, root: Path | None, entrypoints: tuple[dict[st
     base = SchemaFile(root, f"{IO_SCHEMA_DIR}/{io_schema_rel(command.name, 'result')}") if root is not None else None
     metrics, items = opt(props, "metrics", None), opt(opt(props, "items", {}), "items", None)
     result = f"結果の `metrics`: {_props_text(metrics, base)}。{_items_text(items, base)}\n"
-    return [*out, md_table(["呼び方", "引数"], rows), result]
+    # 結果は説明と同じ段落に置く（空行を挟むと、ページが文書の行数の上限を超える）
+    return [title, about + result, md_table(["呼び方", "引数"], rows)]
 
 
 def page_commands(model: SpecModel) -> str:

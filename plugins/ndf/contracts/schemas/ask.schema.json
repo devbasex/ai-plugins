@@ -18,6 +18,11 @@
           "pattern": "\\S",
           "description": "選択肢の名前。質問の中で重ならない。回答と推奨はこの名前で指す"
         },
+        "shown": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "ビギナーモードの段階に合わせて直した、人へ見せる名前（#6700）。NDF が足す。あればフロントは label の代わりにこれを見せ、回答は label で返す"
+        },
         "changes": {
           "type": "string",
           "pattern": "\\S",

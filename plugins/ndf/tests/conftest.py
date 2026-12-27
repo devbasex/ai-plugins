@@ -36,6 +36,7 @@ from ndf.checks import spec_model
 from ndf.contracts import result as result_contract
 from ndf.core import store_relocate
 from ndf.domains.hooks import training_watch
+from ndf.domains.hooks.guards import login
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -70,6 +71,14 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", f"{BAD_RESULT_MARK}: 形の誤った結果 JSON をわざと作るテスト（結果のコントラクトの確かめで落とさない）"
     )
+
+
+@pytest.fixture(autouse=True)
+def login_checks(monkeypatch) -> list[dict[str, str]]:
+    """hook が起動するログインの期限の確かめ（#7049）を、起動せずに渡した環境だけ残す（テストから本物の登録簿を読まない）。"""
+    started: list[dict[str, str]] = []
+    monkeypatch.setattr(login, "start_login_check", lambda state_dir, env: started.append(dict(env)))
+    return started
 
 
 def record_output(obj: dict, code: int | None, allow_bad: bool) -> None:

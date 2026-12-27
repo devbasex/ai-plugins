@@ -1,0 +1,51 @@
+{
+  "summary": "言い換えの辞書（設計: docs/ndf/detail/beginner-mode.md の「文の検査と直し」。#6700）。forms は段階の行の terms → 使う言い換え（use）と書き方（form）。words は専門の語 → 言い換えで、beside は語と並べるか添える言い換え（段階の行の terms が alongside・explain_once のとき）、instead は語の代わりに書く言い換え（terms が replace のとき）、verb は「マージする」のように「する」が続く語の代わりに書く動詞の、「る」を除いた形（まとめ → まとめる・まとめた）。beside か instead の無い語は、その段階では変えない。readings は形態素解析が読みを誤る語 → 正しい読みで、解析より先に当てる（前に漢字が続くときは当てない）",
+  "owner": "#6700（言い換えの辞書）",
+  "forms": {
+    "replace": {"use": "instead", "form": "{plain}"},
+    "alongside": {"use": "beside", "form": "{plain}（{word}）"},
+    "explain_once": {"use": "beside", "form": "{word}（{plain}）"}
+  },
+  "words": [
+    {"word": "プルリクエスト", "beside": "変更の提案", "instead": "へんこうの ていあん"},
+    {"word": "PR", "beside": "変更の提案", "instead": "へんこうの ていあん"},
+    {"word": "Issue", "beside": "やることの記録", "instead": "やることメモ"},
+    {"word": "マージ", "beside": "合流", "instead": "まとめること", "verb": "まとめ"},
+    {"word": "コミット", "beside": "変更の記録", "instead": "へんこうの きろく"},
+    {"word": "ブランチ", "beside": "作業の枝分かれ", "instead": "さぎょうの えだわかれ"},
+    {"word": "リポジトリ", "beside": "コードの保管場所", "instead": "コードの おきば"},
+    {"word": "リリース", "beside": "公開", "instead": "みんなに とどけること", "verb": "みんなに とどけ"},
+    {"word": "デプロイ", "beside": "配置", "instead": "つかえるように すること"},
+    {"word": "レビュー", "beside": "見直し", "instead": "たしかめること", "verb": "たしかめ"},
+    {"word": "テスト", "beside": "動作の確認", "instead": "たしかめること", "verb": "たしかめ"},
+    {"word": "CI", "beside": "自動の検査", "instead": "じどうの けんさ"},
+    {"word": "バージョン", "beside": "更新の番号", "instead": "なんばんめか"},
+    {"word": "版上げ", "beside": "更新の番号を上げること", "instead": "あたらしく すること"},
+    {"word": "起票", "beside": "やることの登録", "instead": "やることを かくこと"},
+    {"word": "棚卸し", "beside": "やることの整理", "instead": "やることの せいり"},
+    {"word": "差分", "beside": "変わった所", "instead": "かわった ところ"},
+    {"word": "実装", "beside": "コードを書くこと", "instead": "つくること"},
+    {"word": "受け入れ条件", "beside": "できたと言える条件", "instead": "できたと いえる やくそく"},
+    {"word": "検証リクエスト", "beside": "確かめのお願い", "instead": "たしかめの おねがい"},
+    {"word": "承認", "instead": "いいよと みとめること", "verb": "みとめ"},
+    {"word": "却下", "instead": "やめておくこと"},
+    {"word": "設計", "instead": "つくりかたを きめること"},
+    {"word": "本番", "beside": "みんなが使う環境", "instead": "みんなが つかう ところ"},
+    {"word": "worktree", "beside": "作業場所", "instead": "さぎょうの ばしょ"},
+    {"word": "オーガナイザー", "beside": "進行役のAI", "instead": "すすめる やくの AI"},
+    {"word": "ワークフロー", "beside": "作業の流れ", "instead": "さぎょうの ながれ"},
+    {"word": "フェーズ", "beside": "開発の時期", "instead": "いまの じき"},
+    {"word": "マイルストーン", "beside": "目標の区切り", "instead": "もくひょうの くぎり"},
+    {"word": "サーバー", "beside": "情報を返すコンピューター", "instead": "じょうほうを かえす コンピューター"},
+    {"word": "API", "beside": "アプリの窓口", "instead": "アプリの まどぐち"},
+    {"word": "ログ", "beside": "動きの記録", "instead": "うごきの きろく"},
+    {"word": "エラー", "beside": "誤り", "instead": "まちがい"},
+    {"word": "不具合", "beside": "正しく動かない所", "instead": "うまく うごかない ところ"},
+    {"word": "ライセンス", "beside": "使用許諾", "instead": "つかって いいか"},
+    {"word": "使用許諾", "instead": "つかって いいか"}
+  ],
+  "readings": [
+    {"word": "版", "reading": "はん"},
+    {"word": "一度", "reading": "いちど"}
+  ]
+}

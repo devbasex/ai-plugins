@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     operations,
     pairs,
     patrol_times,
+    person_holds,
     plan,
     priority,
     referee,
@@ -84,6 +85,7 @@ from ndf.domains.queue.events import HUMAN_WORK
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED
 from ndf.domains.queue.shape import (
+    AGAIN,
     ANSWERS,
     APPROVALS,
     APPROVED,
@@ -795,13 +797,26 @@ def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[M
     return items + _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _request_items()
 
 
+def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """項目 `items` のうち、人が保留した Issue の行を、保留中の 1 行に替える（#6986）。周が写す前の保留もすぐに出すよう、計画の写しでなく
+    SSOT を読む。"""
+    held: dict[tuple[str, str], dict[str, Any]] = {}
+    for main, entry in entries.items():
+        titles = {f["issue"]: f["title"] for f in entry[FACTS]}
+        moving = {*entry["running"], *verify_cycle.running_verifies(entry)} - set(entry[AGAIN])
+        for n in person_holds.held_since(folder, main):
+            row = {"kind": "issue", "name": f"#{n}", "repo": main, "result": person_holds.ON_HOLD, "title": titles.get(n)}
+            held[main, row["name"]] = {**row, "reason": person_holds.STOPPING_WHY if n in moving else person_holds.WHY}
+    return [i for i in items if i["kind"] != "issue" or (i["repo"], i["name"]) not in held] + list(held.values())
+
+
 def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """計画の状態の結果 JSON。`runner` は計画を回しているプロセスの記録（回していなければ None）。"""
     found = plan.last_cycle(folder)
     state = found.data if found is not None and found.data else initial()
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
     pause, usage = paused(folder), state.get("usage")
-    items = _all_items(entries, _common_waits(state, entries, pause is not None), runner)
+    items = _with_person_holds(folder, entries, _all_items(entries, _common_waits(state, entries, pause is not None), runner))
     forecast = start_forecast.start_positions({**state, "repos": entries}, pause is not None)
     for item in items:
         if "waits" in item:  # まだ流していない Issue。始まらない Issue は None で、理由は `waits` が持つ（#7228）

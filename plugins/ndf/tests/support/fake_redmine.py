@@ -17,6 +17,8 @@ import httpx
 import redmine_cli_fake
 
 STAMP = "2026-12-09T00:00:00Z"
+# `updated_on` が受ける日時の形。Redmine は時差の付いた形を 422 で拒む（#7154）
+_ACCEPTED_TIME = re.compile(r">=\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?")
 _IDS = ("tracker_id", "priority_id", "assigned_to_id", "category_id")
 _PLAIN = ("start_date", "due_date", "estimated_hours", "done_ratio")
 _SHOWN = (*_PLAIN, "closed_on")
@@ -167,6 +169,8 @@ class FakeRedmine(httpx.BaseTransport):
         if "project_id" in query:
             rows = self._in_project(rows, query["project_id"][0], query.get("subproject_id") != ["!*"])
         if "updated_on" in query:
+            if _ACCEPTED_TIME.fullmatch(query["updated_on"][0]) is None:
+                return httpx.Response(422, json={"errors": ["更新日 は不正な値です"]})
             rows = [i for i in rows if i.get("updated_on", STAMP) >= query["updated_on"][0].removeprefix(">=")]
         if "issue_id" in query:
             wanted = {int(x) for x in query["issue_id"][0].split(",")}

@@ -113,6 +113,8 @@ ACCEPTANCE = "acceptance"
 PEOPLE = "people"
 # 計画のリポジトリの、人の要望で「ある Issue が始まる（か閉じる）まで流さない」と頼まれた Issue と、待つ相手・条件の項目（`holds`。#6628）
 HOLDS = "holds"
+# 計画のリポジトリの、人が `ndf supervisor --hold` で保留した Issue・時刻・保留を外すとキューの先頭へ戻すか（`person_holds`。#6986）の項目
+PERSON_HOLDS = "person_holds"
 # 計画のリポジトリの、事象にして判断へ渡した `STALLED` の止まり（Issue・種類・工程）の項目と、同じ止まりをもう一度読んだ止まりの行のフラグ。
 # 同じ止まりは事象にも判断の出来事にもしない。止まりでない状態を読んだら外す（#6157）
 NOTICED, KNOWN = "noticed", "known"
@@ -213,7 +215,7 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
     `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
     `people` は人の要望が人の作業を待つと回答して条件待ちにした Issue で、条件が揃ったら流さずに判断し直す（#6330）。
-    `holds` は人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue と、待つ相手・条件（`holds`。#6628）。
+    `holds` は人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue と、待つ相手・条件（`holds`。#6628）。`person_holds` は人が保留した Issue（#6986）。
     `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
     `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
     `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。
@@ -244,7 +246,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
-        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
@@ -318,6 +320,11 @@ def open_asks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [a for a in entry["asks"] if a["issue"] not in waiting]
 
 
+def person_held(entry: Mapping[str, Any]) -> set[int]:
+    """人が保留した Issue（#6986）。"""
+    return {row["issue"] for row in entry[PERSON_HOLDS]} if PERSON_HOLDS in entry else set()  # 前の形の計画の途中の周には項目が無い
+
+
 def verifying_issues(entry: Mapping[str, Any]) -> set[int]:
     """partial で終わった確かめ待ちの Issue。"""
     return {v["issue"] for v in entry[VERIFYING]}
@@ -350,6 +357,7 @@ def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     others = [*verifying_issues(entry), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
     others += [e["issue"] for e in escalated_rows(entry)]
     others += [h["issue"] for h in (entry[HOLDS] if HOLDS in entry else [])]  # 前の形の計画には項目が無い
+    others += sorted(person_held(entry))
     return list(dict.fromkeys([*held_here(entry), *entry["blocked"], *others]))
 
 

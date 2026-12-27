@@ -10,7 +10,7 @@ import pytest
 
 from ndf import contracts
 from ndf.core import places
-from ndf.domains.ask import beginner, files, shape, store
+from ndf.domains.ask import beginner, beginner_exit, files, shape, store
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.run import flow, leftover, steps
 from ndf.domains.run.outside import Failed
@@ -123,7 +123,9 @@ def test_遊ぶ所の_URL_を_kind_が_preview_のリンクで人へ渡す(repo:
     _, data = _start(repo, at_stage)
     question = _asked(repo)
     assert [(link["kind"], link["url"]) for link in question["links"]] == [("preview", URL)]
-    assert contracts.schema_errors(question, shape.SCHEMA) == []
+    shown = beginner_exit.shown_question(question)  # 段階に合わせて直した、人が見る形
+    assert shown["links"][0]["url"] == URL
+    assert contracts.schema_errors(shown, shape.SCHEMA) == []
     assert data["approval"]["playtest"]["question"] == question["id"]
 
 

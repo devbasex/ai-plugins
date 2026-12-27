@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from ndf.contracts import limits
-from ndf.domains.queue import base_rerun, observe, shape
+from ndf.domains.queue import base_guard, base_rerun, shape
 from ndf.domains.queue.shape import RERUNS
 from ndf.domains.run.ci_rerun import LIMIT
 
@@ -65,7 +65,7 @@ def test_準備だけで落ちたら_AI_を起動せずに流し直し_マージ
     world = Fake([])
     world.red, world.setup = dict(RED), True
     entry = _entry()
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert ("rerun_setup", "c9") in world.calls and ("hold_merges", None) in world.calls
     assert not [c for c in world.calls if c[0] == "umbrella"]  # 直す Issue を起票しない
     assert entry["queue"] == [3]  # 直す ndf run を流さない
@@ -76,12 +76,12 @@ def test_流し直しが終わるまで止めを保ち_通ったら人の手な�
     world = Fake([])
     world.red, world.setup = dict(RED), True
     entry = _entry()
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     world.red, world.settled = None, False  # 流し直したチェックが動いている
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert ("lift_merges",) not in world.calls and entry["base_red"] is not None
     world.settled = True  # 流し直して通った
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert ("lift_merges",) in world.calls and entry["base_red"] is None
 
 
@@ -91,7 +91,7 @@ def test_上限の回数まで流し直しても落ちれば_直す_Issue_を流
     entry = _entry()
     most = int(limits.value(LIMIT, "attempts"))
     for _ in range(most + 1):
-        observe.guard_repo(world, MAIN, entry)
+        base_guard.guard_repo(world, MAIN, entry)
     assert [c for c in world.calls if c[0] == "rerun_setup"] == [("rerun_setup", "c9")] * most
     assert entry["queue"] == [900, 3] and entry["base_red"]["issue"] == 900
     assert ("hold_merges", 900) in world.calls
@@ -101,5 +101,5 @@ def test_テストの失敗を含むときは流し直さずに直す_Issue_を�
     world = Fake([])
     world.red, world.setup = dict(RED), False
     entry = _entry()
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert entry["queue"] == [900, 3] and RERUNS not in entry["base_red"]

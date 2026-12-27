@@ -149,6 +149,7 @@ def test_判断の材料の字数は流せる候補の数に比例し_開いた_
         "locked": [],
         "blocked": [],
         "handed": [],
+        "person_held": [],
         "count": 380,
     }  # 流せない Issue は番号と件数だけ
     assert got["stocktake"] is False

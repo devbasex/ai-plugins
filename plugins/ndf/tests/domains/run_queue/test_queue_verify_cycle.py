@@ -59,9 +59,6 @@ class Verifying(Fake):
     def verify_result(self, main: str, number: int) -> Optional[dict[str, Any]]:
         return self.results.get(number)
 
-    def watch_rows(self, main: str) -> list[dict[str, Any]]:
-        return []
-
     def arrivals(self, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, str]]:
         return {}  # どの変更も届いている（#7245）
 
@@ -418,6 +415,9 @@ class Outside:
 
     def exists(self, path: str) -> bool:
         return True
+
+    def end(self, _signum: int = 0) -> None:
+        """止める AI を持たない。"""
 
 
 def _verify_issues() -> Issues:

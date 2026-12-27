@@ -33,7 +33,19 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import approval_proof, files, intake, permit, play, reflect, shape, store, verify, window
+from ndf.domains.ask import (
+    approval_proof,
+    beginner_exit,
+    files,
+    intake,
+    permit,
+    play,
+    reflect,
+    shape,
+    store,
+    verify,
+    window,
+)
 
 TOOL = cli.tool_of(__name__)
 # AI の中からの回答を断る質問の区分 → 断る理由（検証リクエストは `verify` が持つ）
@@ -80,6 +92,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _emit_questions(questions: list[dict[str, Any]], summary: str, *, following: Optional[dict[str, Any]] = None, **metrics: Any) -> int:
+    """質問を結果に出す。ビギナーモードの段階に合わせて直した項目があれば、直した文で見せる（#6700）。"""
+    questions = [beginner_exit.shown_question(q) for q in questions]
     metrics = {"ask_version": shape.shape_version(), **metrics}
     return result.emit(result.result(TOOL, result.OK, summary, items=questions, metrics=metrics, next=following))
 
@@ -129,7 +143,8 @@ def _list(folder: Path, every: bool, held: bool) -> int:
     """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問）。"""
     found = store.questions(folder, every or held)
     if held:
-        found = [q for q in found if intake.triage(q) is not None]
+        # 受け付けは、オーガナイザーが形を直す材料なので、元の文のまま並べる
+        found = [beginner_exit.original_question(q) for q in found if intake.triage(q) is not None]
         return _emit_questions(
             found, f"受け付けで捌くのを待つ質問 {len(found)} 件。" + " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
         )
@@ -153,6 +168,7 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
     refused = intake.forward_problem(question, reshaped, args.language)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
+    reshaped = beginner_exit.fixed_question(reshaped, "forward", Path.cwd(), os.environ)
     applied = intake.forward(folder, question, reshaped, args.language)
     now = store.question_of(folder, args.id)
     said = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
@@ -171,7 +187,9 @@ def _emit_settled(ident: str, state: str, got: store.Settled, follow: str = "") 
     if got.same:
         return _emit_question(got.question, f"質問 {ident} は先に同じ内容で{done}。何も変えていない{follow}", applied=False)
     now = "回答済み" if got.question["state"] == store.ANSWERED else "取り下げ済み"
-    return result.emit(result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[got.question]))
+    return result.emit(
+        result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[beginner_exit.shown_question(got.question)])
+    )
 
 
 def _option_in_note(labels: list[str], note: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -268,6 +286,7 @@ def main(argv: list[str]) -> int:
     if question is None:
         return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {args.id}"))
     if args.action == "show":
+        question = beginner_exit.shown_question(question)
         if question.get("kind") == verify.KIND:
             return _emit_question(question, f"{verify.request_text(question)}\n状態: {question['state']}。{verify.answer_guide(args.id)}")
         return _emit_question(question, f"{question['question']}（{question['state']}）")

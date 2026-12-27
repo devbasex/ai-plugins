@@ -19,6 +19,10 @@ AI のステップが期限（`verify.ai`）を超えても、済んだ行の結
 ここがそのファイルを読む。結果の無い行だけを時間切れとし、次の回では、その行をほかの行と組ませない（`settle_plan` の `alone`）。単独のステップで
 時間切れになった行は、次の回で場面ごとの AI のステップに分け、全部の場面が済んでから 1 つの結果にして書く（#7348）。
 
+確かめの中で起動した AI とコマンドには、確かめの Issue の専用の一時領域（`run.scratch`）を渡す。確かめが終われば（通らなかった・時間切れ・
+止めたときも）、それを使うプロセスを、別のセッションで動くものも止めて消す（`run_owned`。#7359）。待つステップで回を終えるときは、
+後のステップが前のステップの準備を使えるように残し、次の回が引き継ぐ。
+
 AI の回答は行の文で照らし、AI が前置き（`check: ` など）を落として写しても当てる。それでも無い行は、その行だけをその場でもう一度問う（#7348）。
 """
 
@@ -33,6 +37,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional, Protocol
@@ -43,7 +48,7 @@ from ndf.adapters.git import Git
 from ndf.contracts import limits, result
 from ndf.core import durable, durable_calls, issue_body, places, settings, tracker
 from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
-from ndf.domains.run import record, start_conditions, step_settings, trackers, upgrade
+from ndf.domains.run import children, record, scratch, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, TimedOut, call_ai
 from ndf.domains.run.spend import Spend
 
@@ -410,6 +415,10 @@ def kept_answers(path: Path, texts: Sequence[str]) -> list[dict[str, Any]]:
 class RealOutside:
     """`ndf verify` の本物の外の口。"""
 
+    # この確かめの専用の一時領域（`run_owned` が決める）と、シグナルか Ctrl+C で止めている途中か
+    area: Optional[scratch.Scratch] = None
+    ending = False
+
     def __init__(self, main: Path) -> None:
         self.main = main
         self.issues = trackers.open_tracker(main, lambda: github.GitHub(record_repo(main), github.client()))
@@ -435,8 +444,8 @@ class RealOutside:
         shown = "\n".join(f"- {t}" for t in step["rows"])
         folder = verify_folder(self.main)
         folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="step-", dir=folder) as scratch:  # AI が書ける、作業場所の中に置く
-            kept = Path(scratch) / KEPT
+        with tempfile.TemporaryDirectory(prefix="step-", dir=folder) as made:  # AI が書ける、作業場所の中に置く
+            kept = Path(made) / KEPT
             given = {"environment": environment, "about": dict(about), "do": step["do"], "rows": shown, "kept": kept}
             try:
                 answer = self._ask(contracts.load_text(STEP_PROMPT).format(**given), STEP_SCHEMA, TOOLS)
@@ -447,22 +456,61 @@ class RealOutside:
     def _ask(self, prompt: str, schema: str, tools: str) -> dict[str, Any]:
         """AI を 1 回呼び、使用量を足して回答を返す。失敗した呼び出しの使用量も足す。"""
         try:
-            answer, spent, _account = call_ai(prompt, self.main, ai_seconds(), schema, Launch(None, tools, (self.main,)))
+            with self._owned():
+                answer, spent, _account = call_ai(prompt, self.main, ai_seconds(), schema, Launch(None, tools, (self.main,)))
         except Failed as failed:
+            if self.ending:  # 止めたために AI が落ちただけなので、確かめられなかったと書かず、次の回がこのステップから続ける
+                raise KeyboardInterrupt from failed
             self.spent += failed.spent
             raise
         self.spent += spent
         return answer
 
+    def _owned(self) -> AbstractContextManager[None]:
+        """この中で起動した子に、この確かめの一時領域を渡す。落ちた回の続きは DBOS の別のスレッドが流すので、起動のたびに決める。"""
+        return nullcontext() if self.area is None else children.owned_by_scratch(self.area)
+
+    def end(self, _signum: int = 0) -> None:
+        """止めている途中にする。"""
+        self.ending = True
+
     def probe(self, command: str) -> bool:
+        with self._owned():
+            env = {**os.environ, **children.scratch_env()}
+        limit = limits.seconds(PROBE)
         try:
-            done = subprocess.run(["bash", "-c", command], cwd=self.main, capture_output=True, timeout=limits.seconds(PROBE), check=False)
+            done = subprocess.run(["bash", "-c", command], cwd=self.main, env=env, capture_output=True, timeout=limit, check=False)
         except subprocess.TimeoutExpired:  # noqa: NDF401 外部コマンド: 読み取りが終わらなければ、まだ済んでいないとして待ち続ける
             return False
         return done.returncode == 0
 
     def exists(self, path: str) -> bool:
         return Path(path).is_file()
+
+
+def run_owned(main_dir: Path, number: int, outside: RealOutside) -> dict[str, Any]:
+    """確かめの Issue `number` を、専用の一時領域を渡して 1 回流し、結果 JSON を返す（#7359）。
+
+    抜けるときに、確かめの中から起動したプロセスを止めて一時領域を消す。待つステップで終えた回だけは、次の回のために残す。
+    一時領域の記録は `ndf run` と同じ保存先に置き、落ちた回と続かなかった回の分は `ndf supervisor` の周が片付ける。"""
+    folder = places.resolve("ndf-run", main_dir)
+    until: Optional[float] = None  # 一時領域を残す期限
+    with children.handling_signals(outside.end):
+        area = outside.area = scratch.reopen_scratch(folder, number) or scratch.create_scratch(folder, number)
+        try:
+            got = run_verify(verify_folder(main_dir), number, outside)
+            retry_at = got["metrics"][KEY]["retry_at"]
+            until = None if retry_at is None else verify_steps.kept_until(retry_at)
+            return got
+        except KeyboardInterrupt:  # 新しい組で動く AI には Ctrl+C が届かない
+            outside.end()
+            children.stop_live()
+            raise
+        finally:
+            if until is None:
+                children.end_scratch(area)
+            else:
+                scratch.hold_scratch(area, until)
 
 
 def record_repo(main: Path) -> str:
@@ -505,7 +553,7 @@ def main(argv: list[str]) -> int:
         parser.error("確かめの Issue の番号か --usage を渡す")
     try:
         outside = RealOutside(main_dir)
-        got = run_verify(verify_folder(main_dir), args.issue, outside)
+        got = run_owned(main_dir, args.issue, outside)
         got["metrics"][KEY].update(outside.spent.fields())
         return result.emit(got)
     except settings.SettingsError as exc:

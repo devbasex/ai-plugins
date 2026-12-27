@@ -315,7 +315,7 @@ def left_targets(ctx: TicketsContext, numbers: Collection[int], since: str) -> s
     対象の一覧の差分には外れたチケットが現れないので、番号で読む。抽出条件が無ければ読まずに空。"""
     if ctx.filter is None:
         return set()
-    queries = [{**query, "updated_on": f">={since}"} for query in number_queries(sorted(numbers))]
+    queries = [{**query, **redmine.updated_since(since)} for query in number_queries(sorted(numbers))]
     changed = {int(t.number) for query in queries for t in ticket_list(ctx, query)}
     return changed - targets_among(ctx, changed)
 
