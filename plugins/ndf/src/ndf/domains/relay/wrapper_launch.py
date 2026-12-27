@@ -392,6 +392,10 @@ class LaunchSteps:
             raise Halt(Ended("account_unavailable", RESUME_HELD.format(why=self.last_skip)))
         if self._spins(req.kind, None):
             return SPUN
+        return self._launch_default(req, argv, launch, skipped)
+
+    def _launch_default(self, req: Launch, argv: list[str], launch: str, skipped: tuple[str, ...]) -> Launched:
+        """既定のログインで子を起動する。端末へ打った入力を捨てられなければ起動せずに `Halt` で抜ける。"""
         env = self._env_for(None, launch, req.session_id)
         gate = self._gate_before(None, req, env, None)
         on = self._registered(gate)

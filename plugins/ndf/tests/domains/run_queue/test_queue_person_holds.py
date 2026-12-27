@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -228,6 +229,63 @@ def test_except_merge_は_マージの工程にいる_Issue_を保留しない(
     assert (got["held"], got["excepted"]) == ([5, 6], [7, 8])
     assert list(person_holds.held_since(folder, str(repo))) == [5, 6]
     assert not halt.requested(places.resolve("ndf-run", repo), 7)
+
+
+def test_計画に無いリポジトリの_hold_all_は断り_保留を足さない(
+    repo: Path,  # noqa: F811
+    desk: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = desk()
+    monkeypatch.setattr(queue_cli, "_planned_entry", lambda _folder, _main: None)
+    assert queue_cli.main(["--hold", "all"]) != 0
+    assert _last(capsys)["cause"]["kind"] == "precondition"
+    assert person_holds.held_since(folder, str(repo)) == {}
+
+
+def test_閉じている_Issue_が混ざる_hold_は断り_1_件も保留しない(
+    repo: Path,  # noqa: F811
+    desk: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = desk(queue=[6])
+    facts = [{"issue": 9, "closed": True}]
+    monkeypatch.setattr(queue_cli, "_tracker_at", lambda _main: SimpleNamespace(repo="o/r", issue_facts=lambda _numbers: facts))
+    assert queue_cli.main(["--hold", "6", "9"]) != 0
+    got = _last(capsys)
+    assert got["cause"]["kind"] == "precondition" and "#9 は閉じている" in got["summary"]
+    assert person_holds.held_since(folder, str(repo)) == {}
+
+
+# NOTE: 現状固定（#7376）。文は人が端末で読む知らせで、部分の有無と順を固定する
+@pytest.mark.parametrize(
+    ("argv", "records", "entry", "summary"),
+    [
+        (["all"], [], {}, "保留する Issue は無い。この後に計画へ入る Issue は保留しない（すべて止めるなら ndf supervisor --pause）"),
+        (["6", "6"], [], {"queue": [6]}, "#6 を保留した。ndf supervisor --unhold で外すまで流さない"),
+        (
+            ["all", "--except", "merge"],
+            [(5, "check"), (7, "merge")],
+            {"running": [5, 7], "queue": [6]},
+            "#5 #6 を保留した。ndf supervisor --unhold で外すまで流さない。流している #5 は工程の境目で止まり、作業場所・ブランチ・PR・記録は残る"
+            "。マージの工程にいる #7 は保留せず、そのまま進める"
+            "。この後に計画へ入る Issue は保留しない（すべて止めるなら ndf supervisor --pause）",
+        ),
+    ],
+)
+def test_hold_の結果の文は_保留したもの_止まるもの_進めるものの順に並ぶ(
+    argv: list[str],
+    records: list[tuple[int, str]],
+    entry: dict[str, Any],
+    summary: str,
+    desk: Callable[..., Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    desk([_run(*r) for r in records], **entry)
+    assert queue_cli.main(["--hold", *argv]) == 0
+    assert _last(capsys)["summary"] == summary
 
 
 @pytest.mark.parametrize("argv", [["--except", "merge"], ["--out-of-scope"], ["--hold", "all", "5"], ["--hold", "x"]])

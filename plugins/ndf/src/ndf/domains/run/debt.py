@@ -243,6 +243,12 @@ def bullets(rows: Iterable[str]) -> str:
     return "\n".join(f"- {r}" for r in rows) or "- 無し"
 
 
+def _function_text(found: codemetrics.Function, fresh: bool) -> str:
+    """複雑な関数 1 件の場所と複雑度。`fresh` は今のバージョンで上限を超えたか。"""
+    note = "（このバージョンで超えた）" if fresh else ""
+    return f"`{found.path}:{found.line}` の `{found.name}`: 複雑度 {found.complexity}・{found.lines} 行{note}"
+
+
 def body(
     measured: Measured,
     reasons: Sequence[str],
@@ -263,16 +269,10 @@ def body(
         measured=refactoring.growth_table(before, measured.after, debt),
         net=f"+{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
         over=over,
-        functions=bullets(
-            f"`{f.path}:{f.line}` の `{f.name}`: 複雑度 {f.complexity}・{f.lines} 行{'（このバージョンで超えた）' if f in fresh else ''}"
-            for f in functions
-        ),
+        functions=bullets(_function_text(f, f in fresh) for f in functions),
         blocks=bullets(debt_places.clone_text(c) for c in after.block_places[:TOP]),
         clones=bullets(debt_places.clone_text(c) for c in after.clones[:TOP]),
-        copies=bullets(
-            f"{c.text}: {'・'.join(f'`{p}`' for p in c.paths[: debt_places.SHOWN_PLACES])}{' ほか' * (len(c.paths) > debt_places.SHOWN_PLACES)}"
-            for c in after.copies[:TOP]
-        ),
+        copies=bullets(debt_places.copy_text(c) for c in after.copies[:TOP]),
         unused=bullets(u.text for u in after.unused[:TOP]),
         large_over=debt["max_file_lines"],
         large=bullets(f"`{p}`: {n} 行" for n, p in large[:TOP]),

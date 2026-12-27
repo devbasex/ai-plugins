@@ -189,6 +189,18 @@ def blocked_issues(
     return [n for n in counts if waits(n)]
 
 
+def sorted_issues(
+    entry: Mapping[str, Any], listed: Sequence[Mapping[str, Any]], progress: Sequence[Mapping[str, Any]], stocktake: bool
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """開いている Issue の一覧 `listed` を、Issue の材料・流せない Issue（理由ごとの番号と件数）・確かめ待ち・ほかのリポジトリが起票した Issue に分ける。
+    棚卸しの周（`stocktake`）は流せない Issue も材料に入れ、本文の先頭をどの Issue にも付ける（`open_issues`）。"""
+    held = {} if stocktake else held_issues(entry, [r["number"] for r in listed if is_issue(r)])
+    since = None if stocktake or entry["last"] is None else entry["last"]["at"]
+    kept = {n for numbers in held.values() for n in numbers}
+    opened, verifying, foreign = open_issues(listed, progress, kept, since)
+    return opened, {**held, "count": len(kept)}, verifying, foreign
+
+
 def open_issues(
     opened: Sequence[Mapping[str, Any]],
     progress: Sequence[Mapping[str, Any]],

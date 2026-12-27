@@ -79,15 +79,19 @@ def live_histories(folder: Path) -> list[Histories]:
     別の名前の履歴は、頭書きの無い `<名>-history*.md` と、頭書きも自分の本体も無く、1 本の本体だけが名を挙げる
     `*history*.md` を、その文書のものとする。どの文書のものか決まらないファイルは含めない（ほかの会話の履歴に触れない）。"""
     texts = {p: p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.md")) if p.is_file() and not p.is_symlink()}
-    heads = {p: hd.parse_head(text) for p, text in texts.items()}
+    live = [one for one in _owned_histories(texts) if hd.parse_head(texts[one.body]).values.get("status") != hd.DONE]
+    return [one._replace(files=tuple(sorted(one.files, key=lambda p: (p != one.target, p.name)))) for one in live]
+
+
+def _owned_histories(texts: Mapping[Path, str]) -> list[Histories]:
+    """ファイルの本文 `texts` を本体と履歴に分けた、履歴のある本体とその履歴（読んだ順）。"""
     loose = [p for p, text in texts.items() if "history" in p.stem and not text.startswith("---")]
     bodies = [p for p in texts if p not in loose]
     owned: dict[Path, list[Path]] = {body: [] for body in bodies}
     for path in loose:
         if (owner := _body_of_history(path, bodies, texts)) is not None:
             owned[owner].append(path)
-    live = (Histories(body, tuple(files)) for body, files in owned.items() if files and heads[body].values.get("status") != hd.DONE)
-    return [one._replace(files=tuple(sorted(one.files, key=lambda p: (p != one.target, p.name)))) for one in live]
+    return [Histories(body, tuple(files)) for body, files in owned.items() if files]
 
 
 def _body_of_history(path: Path, bodies: Sequence[Path], texts: Mapping[Path, str]) -> Optional[Path]:

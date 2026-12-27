@@ -590,10 +590,7 @@ class World(
         rows = [r for r in report.progress_rows(folder) if r["name"] not in watched]
         faults = run_progress.confirmed_faults(rows, stops.read(folder))
         stocktake = _stocktake_due(entry)
-        held = {} if stocktake else judge_materials.held_issues(entry, [r["number"] for r in listed if is_issue(r)])
-        since = None if stocktake or entry["last"] is None else entry["last"]["at"]
-        kept = {n for numbers in held.values() for n in numbers}
-        opened, verifying, foreign = judge_materials.open_issues(listed, rows, kept, since)
+        opened, held, verifying, foreign = judge_materials.sorted_issues(entry, listed, rows, stocktake)
         merged: list[dict[str, Any]] = []
         if entry["last"] is not None:
             found = base_span.pulls_merged_after(hub, self._base(main).branch, entry["last"]["at"])
@@ -607,7 +604,7 @@ class World(
             "plan": {**{k: entry.get(k) for k in PLAN_KEYS}, **open_pulls.planned_material(entry)},
             "stocktake": stocktake,
             "issues": opened,
-            "held": {**held, "count": len(kept)},
+            "held": held,
             "merged_pulls": merged,
             "runs": [r for r in rows if r["result"] not in FINISHED],
             "ndf_faults": [dict(note) for note in faults.values()],
