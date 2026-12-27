@@ -416,6 +416,9 @@ class Outside:
     def exists(self, path: str) -> bool:
         return True
 
+    def end(self, _signum: int = 0) -> None:
+        """止める AI を持たない。"""
+
 
 def _verify_issues() -> Issues:
     rows = [{"issue": 101, "text": RESTART}, {"issue": 102, "text": STATUS}]

@@ -51,6 +51,12 @@ def wait_cap(step: Mapping[str, Any]) -> float:
     return min(float(step["cap"]), limits.seconds(WAIT_LIMIT))
 
 
+def kept_until(retry_at: str) -> float:
+    """待つステップで終えた回の一時領域とプロセスを、続きのために残す期限（`time.time` の時刻。#7359）。次に起動してよい時刻 `retry_at` から
+    待つステップの上限の秒までに続きが始まらなければ、続かないものとして片付ける。"""
+    return datetime.fromisoformat(retry_at).timestamp() + limits.seconds(WAIT_LIMIT)
+
+
 def resume_at(job: Mapping[str, Any], now: datetime, poll: float) -> str:
     """待つステップの `ndf verify` を、次に起動して見直す時刻。時間の経過を待つなら待ち終わる時刻、読み取りのコマンドを待つなら
     `poll` 秒の後。どちらも上限を超えたことを書くため、待つ長さの上限の時刻より後にしない。"""
