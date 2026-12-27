@@ -17,7 +17,7 @@ from ndf.domains.run import criteria_marks, design_move, flow, requirement_gate,
 
 from . import test_run_requirement_approval as approval
 from .test_run import drive
-from .test_run_requirement_approval import BODY, ROW, _answer, _asked, _cycle, _edit, _review, _Run, _turn_on
+from .test_run_requirement_approval import BODY, ROW, _answer, _asked, _cycle, _edit, _review, _Run
 from .test_run_requirement_approval import _keep_labels as _keep_labels  # noqa: PLC0414 autouse の fixture
 
 PR = "https://github.com/o/r/pull/12"
@@ -63,14 +63,16 @@ def main(repo: Path) -> Path:
     return repo
 
 
-def test_設計の承認を待つ_Issue_は_質問を取り下げて要求の承認_1_件に置き換わり_承認の後に設計の_PR_を出さずに作る(main: Path) -> None:
-    _turn_on(main, False)
+def test_設計の承認を待つ_Issue_は_質問を取り下げて要求の承認_1_件に置き換わり_承認の後に設計の_PR_を出さずに作る(
+    main: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NDF_FEATURE_DESIGN_FIRST", "1")
     world = World(WAITING)
     entry = _cycle(world, main)
-    (old,) = _asked(main)  # 切り替える前に出した設計の承認の質問
+    (old,) = _asked(main)  # 先に作るかの判定が働く間に出した設計の承認の質問
     assert old["decide"]["condition"] == DESIGN and old["state"] == store.WAITING
 
-    (main / ".ndf/settings.json").unlink()
+    monkeypatch.setenv("NDF_FEATURE_DESIGN_FIRST", "0")
     entry = _cycle(world, main, entry)
     assert [q["state"] for q in _asked(main)] == [store.RETRACTED]
     assert MOVED in world.body and UNMADE not in world.body

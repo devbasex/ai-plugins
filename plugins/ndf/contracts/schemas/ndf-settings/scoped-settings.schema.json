@@ -1051,20 +1051,6 @@
             "description_en": "Whether ndf run judges, before coding, if the design document or screen mock must be made first and records the verdict in the issue; after coding, it also requires the design chapters and screen mocks to match the code and lists them in the approval before production"
           }
         },
-        "requirement_approval": {
-          "type": "boolean",
-          "default": true,
-          "description": "新しい機能・使い勝手の変更・オーナーの要望の Issue で、作り始める前に、受け入れ条件と決めることの承認（要求の承認）を人に求めるか。設計の承認を待つ Issue も、要求の承認に置き換える。Off なら求めず、置き換えない",
-          "x-ndf": {
-            "scopes": ["user", "pc", "repo", "local", "launch"],
-            "merge": "min",
-            "applies": "step",
-            "since": "12.15.1",
-            "on_since": "12.15.1",
-            "issue": 7075,
-            "description_en": "Whether a person approves the acceptance criteria and open decisions of new features, usability changes and owner requests before ndf run starts coding"
-          }
-        },
         "safety_check": {
           "type": "boolean",
           "default": false,

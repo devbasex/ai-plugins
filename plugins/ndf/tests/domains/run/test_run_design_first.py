@@ -28,8 +28,8 @@ def _with(row: str) -> str:
     return f"{BODY}\n{design_first.HEADING}\n\n{row}\n"
 
 
-def _set(main: Path, on: bool = True, approval: bool = False) -> None:
-    features = {design_judge.FEATURE: on, requirement_gate.FEATURE: approval}
+def _set(main: Path, on: bool = True) -> None:
+    features = {design_judge.FEATURE: on}
     (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": features}), encoding="utf-8")
 
 
@@ -66,7 +66,7 @@ def test_起票のときに書かれた判定があれば_AI_に聞かずに従�
 
 @pytest.mark.parametrize("mode", ["light", "hotfix"])
 def test_light_と_hotfix_では判定せず_本文も変えない(repo: Path, mode: str) -> None:
-    _set(repo, approval=True)
+    _set(repo)
     outside = _issue(repo, kind="new_feature")
     data = _drive(repo, outside, mode)
     assert outside.design_asked == [] and design_judge.KEY not in data

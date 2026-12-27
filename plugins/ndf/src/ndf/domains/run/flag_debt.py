@@ -90,16 +90,16 @@ def released_as(since: str, version: str, released: Iterable[str]) -> Optional[s
 
 
 def due_flags(
-    flags: Mapping[str, Mapping[str, Any]], version: str, released: Iterable[str], released_at: Callable[[str], datetime]
+    flags: Mapping[str, Mapping[str, Any]], version: str, released: Iterable[str], released_at: Callable[[str], str]
 ) -> list[Due]:
-    """`version` を出した時点で、外す時機を過ぎたフラグ。`released` は `version` を含む出したバージョン、`released_at` はそれを出した時刻。"""
+    """`version` を出した時点で、外す時機を過ぎたフラグ。`released` は `version` を含む出したバージョン、`released_at` はそれを出した時刻（ISO 8601）。"""
     known, out = tuple(released), []
     for key, rules in flags.items():
         kind = DECIDE if rules.get("on_since") is None else REMOVE
         first = released_as(rules[kind.since], version, known)
         if first is None:
             continue
-        days = (released_at(version) - released_at(first)).days
+        days = (datetime.fromisoformat(released_at(version)) - datetime.fromisoformat(released_at(first))).days
         if days >= kind.days:
             out.append(Due(kind, key, rules[kind.since], days, int(rules["issue"])))
     return out

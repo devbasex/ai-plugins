@@ -115,7 +115,7 @@ def _asks_requirement(job: Job) -> bool:
         return True
     if criteria_marks.has_requirement(body):
         return criteria_marks.requirement_pending(body)
-    return requirement_gate.turned_on(job.main) and design_move.is_waiting(body)
+    return design_move.is_waiting(body)
 
 
 def missing_commit_tools(project: Mapping[str, Any]) -> list[str]:

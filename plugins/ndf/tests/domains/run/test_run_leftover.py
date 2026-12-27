@@ -237,9 +237,14 @@ def test_着手の条件が揃った後の確かめだけの_Issue_は_マージ
 
 
 @pytest.fixture
-def design_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    """要求の承認を Off にし、設計の承認を要求の承認に置き換えない（#7077）。"""
-    monkeypatch.setenv("NDF_FEATURE_REQUIREMENT_APPROVAL", "0")
+def unreviewed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """受け入れ条件の見直しの工程の無いモードで流す。設計の承認を待つかはその工程が先に見るので、マージの前の確かめまで進むのは、この工程が無いときである。"""
+
+    def light(job: flow.Job, step: Any) -> str:
+        job.save(mode_reason="決めた理由")
+        return "light"
+
+    monkeypatch.setattr(advance.steps, "choose_mode", light)
 
 
 # 設計の PR だけがマージされた Issue の残り（devbasex/nd-factory#1440・#6551）。AI は設計の PR の欄を置き換え記号のまま返した
@@ -300,7 +305,7 @@ class Redesign(Shared):
         return super().ask(prompt, worktree, step, env)._replace(unmet=list(self.answered))
 
 
-@pytest.mark.usefixtures("design_kept")
+@pytest.mark.usefixtures("unreviewed")
 @pytest.mark.parametrize("who", ["a", "b"])
 @pytest.mark.parametrize(
     ("code", "unmet", "waited"),
@@ -323,7 +328,7 @@ def test_設計に変更要求があると_直す所を_AI_へ渡して新しい
     assert outside.waited == [(7, [DESIGN.replace("/70", "/71"), *waited])]
 
 
-@pytest.mark.usefixtures("design_kept")
+@pytest.mark.usefixtures("unreviewed")
 def test_承認の前にラベルが外れて流れても_設計の承認が決まるまでマージに進まず止まる(machines: Any) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)
@@ -347,7 +352,7 @@ def test_受け入れ条件の設計の承認の行にチェックが付けば_�
     assert (data["status"], len(merged)) == (flow.DONE, 2) and "merge" in outside.calls
 
 
-@pytest.mark.usefixtures("design_kept")
+@pytest.mark.usefixtures("unreviewed")
 def test_設計の承認が決まらないときの停止理由に_待っている設計の_PR_と書く行の形が出る(machines: Any) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)

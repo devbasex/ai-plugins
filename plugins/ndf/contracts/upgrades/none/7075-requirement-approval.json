@@ -1,7 +1,0 @@
-{
-  "since": "12.15.1",
-  "reason": "作り始める前に要求の承認を人に求めるフィーチャートグル（features.requirement_approval）。既定は On で、求めないリポジトリだけが Off を書けばよい",
-  "keys": {
-    "features.requirement_approval": "43cecd204423"
-  }
-}

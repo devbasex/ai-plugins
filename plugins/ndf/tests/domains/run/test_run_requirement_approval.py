@@ -1,11 +1,9 @@
 """要求の承認（#7075）: 新しい機能・使い勝手の変更・オーナーの要望の Issue は、AI の見直しの後に承認の質問を 1 件だけ出し、承認されるまで作り始めない。
-既定で働く（#7077）。
 
 `ndf run` の工程と `ndf supervisor` の周を、同じ 1 つの Issue の本文でつないで流す。"""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Optional
 
@@ -124,11 +122,6 @@ class _Run(_Issue):
         return "ask" in self.calls
 
 
-def _turn_on(main: Path, value: bool = True) -> None:
-    data = {"version": 1, "features": {requirement_gate.FEATURE: value}}
-    (main / ".ndf/settings.json").write_text(json.dumps(data), encoding="utf-8")
-
-
 def _cycle(world: World, main: Path, entry: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     entry = entry if entry is not None else {**shape.new_entry(), "authors": "all"}
     observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
@@ -179,7 +172,6 @@ def test_承認の必要な_Issue_は見直しの後に承認の質問を_1_件�
 
 
 def test_決めることの無い承認の後は_見直し直さずに作り始める(repo: Path) -> None:
-    _turn_on(repo)
     world = World(BODY)
     outside = _Run(repo, world, "new_feature", _review(to_decide=[]))
     drive(repo, outside)
@@ -190,7 +182,6 @@ def test_決めることの無い承認の後は_見直し直さずに作り始�
 
 
 def test_変更要求は承認と読まず_直した要求を新しい質問_1_件で聞き直す(repo: Path) -> None:
-    _turn_on(repo)
     world = World(BODY)
     outside = _Run(repo, world, "new_feature", _review(to_decide=[]), _review(to_decide=[], purpose="直した目的"))
     drive(repo, outside)
@@ -225,7 +216,6 @@ def test_変更要求は承認と読まず_直した要求を新しい質問_1_�
     ],
 )
 def test_不具合の直しと_AI_が起票した改善では承認を求めない(repo: Path, kind: str, title: str, body: str) -> None:
-    _turn_on(repo)
     world = World(body)
     outside = _Run(repo, world, kind)
     outside.title = title
@@ -244,30 +234,6 @@ def test_取り返しのつかない操作の承認は_要求の承認があっ�
     assert requirement_gate.is_approved(world.issues.bodies[123])
     _answer(repo, decisions.APPROVE)
     assert _cycle(world, repo, entry)["queue"] == [123]
-
-
-def test_トグルが無効なら_新しい機能でも見分けず_見直さず_承認を求めない(repo: Path) -> None:
-    _turn_on(repo, False)
-    world = World(BODY)
-    outside = _Run(repo, world, "new_feature", _review())
-    data = drive(repo, outside)
-    assert data["status"] == "done", data["reason"]
-    assert (outside.kinds_asked, outside.criteria_read, world.issues.bodies[123]) == ([], [], BODY)
-
-
-def test_トグルが無効なら_設計の承認を待つ_Issue_は設計の承認の質問だけを出す(repo: Path) -> None:
-    _turn_on(repo, False)
-    design = "decide: 設計の承認: https://github.com/o/r/pull/12"
-    body = f"{BODY}\n## 着手の条件\n\n- {design}\n"
-    world = World(body)
-    entry = _cycle(world, repo)
-    (asked,) = _asked(repo)
-    assert asked["decide"]["condition"] == design and asked["question"].endswith("の設計を承認するか")
-    _answer(repo, decisions.APPROVE)
-    assert _cycle(world, repo, entry)["queue"] == [123]
-    outside = _Run(repo, world, "new_feature")
-    assert drive(repo, outside)["status"] == "done"
-    assert (outside.kinds_asked, len(_asked(repo))) == ([], 1)
 
 
 def test_レフェリーは要求の承認を代わりに決めない(repo: Path) -> None:

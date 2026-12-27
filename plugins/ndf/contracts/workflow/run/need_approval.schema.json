@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workflow/run/need_approval.schema.json",
   "title": "ndf run が要求の承認が必要な Issue かを見分ける AI の回答",
-  "description": "ndf run の review_criteria の工程（features.requirement_approval が On のとき）で、AI が Issue の種類を選ぶ。承認が必要な種類は、工程の定義の approval.kinds が決める",
+  "description": "ndf run の review_criteria の工程で、AI が Issue の種類を選ぶ。承認が必要な種類は、工程の定義の approval.kinds が決める",
   "type": "object",
   "additionalProperties": false,
   "required": ["kind", "reason"],

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workflow/run/requirement_change.schema.json",
   "title": "ndf run が承認の後に要求の意味が変わったかを見分ける AI の回答",
-  "description": "ndf run の着手のときとマージの前（features.requirement_approval が On のとき）で、承認した受け入れ条件と決めることのスナップショットと今の本文が違うときに、AI が選ぶ。same_meaning のほかは、承認を取り直す",
+  "description": "ndf run の着手のときとマージの前で、承認した受け入れ条件と決めることのスナップショットと今の本文が違うときに、AI が選ぶ。same_meaning のほかは、承認を取り直す",
   "type": "object",
   "additionalProperties": false,
   "required": ["changed", "reason"],

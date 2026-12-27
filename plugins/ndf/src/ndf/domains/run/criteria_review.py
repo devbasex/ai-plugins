@@ -10,7 +10,7 @@
 - 意味を変える直し（`changes_meaning`）は当てず、`questions` と一緒に `## 着手の条件` の `decide:` の行にして人へ質問し、
   条件待ちで止まる（`claims.ADDED_WAITS`。`ndf supervisor` は失敗に数えずに回答を待つ）。回答の後はこの工程から続き、決まったとおりに直す
 
-フィーチャートグル `features.requirement_approval` が On なら、要求の承認が必要な Issue（`need_approval`）では、`prototype` でもいつも見直し、
+要求の承認が必要な Issue（`need_approval`）では、`prototype` でもいつも見直し、
 人へ問うことを承認の材料にまとめて、`decide: 要求の承認` の行 1 つで人の承認を待つ（`requirement_gate`。#7075）。承認されるまで後の工程へ進まない。
 承認した受け入れ条件と決めることのスナップショットを本文に残し、作り始める前に照らす。意味が変わっていれば、承認を取り直す（`requirement_snapshot`。#7076）。
 
@@ -69,20 +69,19 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
     design_judge.judge_first(job, step)
     if _settle_before_coding(job, step):
         return
-    guarded = job.feature(requirement_gate.FEATURE)
     issue = job.outside.issue(job.number)
-    if guarded and design_move.is_waiting(issue["body"], left := _merged_unmet(job)):
+    if design_move.is_waiting(issue["body"], left := _merged_unmet(job)):
         job.outside.replace_design(job.number, left)
         job.say("決まっていない設計の承認を、要求の承認に置き換えた")
         issue = job.outside.issue(job.number)
     body = issue["body"].removesuffix(NO_COMMENTS)
     _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
-    changed = requirement_snapshot.changed_reason(job, step, body) if guarded else None
+    changed = requirement_snapshot.changed_reason(job, step, body)
     named = _names_requirement(job, body)
     if job.data.get("before") and changed is None and not named:
         job.skip()
         return
-    if not (named or guarded and need_approval.need_approval(job, step, {**issue, "body": body})):
+    if not (named or need_approval.need_approval(job, step, {**issue, "body": body})):
         _review_alone(job, step, body)
         return
     # 材料をまとめる前に人が行を書いて承認した Issue は、承認の不要な Issue と同じに見直す
@@ -170,8 +169,8 @@ def _merged_unmet(job: Job) -> list[str]:
 
 
 def _names_requirement(job: Job, body: str) -> bool:
-    """本文が要求の承認を求めていて、まだ承認されていないか、承認の後の直しがまだか（#7077）。Issue の種類・フィーチャートグル・続きの回かに
-    よらず承認を待つ。設計の PR がマージ済みの Issue は続きの回なので、これを見ないと承認の前に作り始める。"""
+    """本文が要求の承認を求めていて、まだ承認されていないか、承認の後の直しがまだか（#7077）。Issue の種類・続きの回かによらず
+    承認を待つ。設計の PR がマージ済みの Issue は続きの回なので、これを見ないと承認の前に作り始める。"""
     if criteria_marks.requirement_pending(body):
         return True
     return KEY in job.data and any(map(requirement_gate.is_requirement, job.data[KEY]["asked"]))
