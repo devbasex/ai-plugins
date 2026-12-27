@@ -110,19 +110,24 @@ def _unpriced(wait: Wait) -> bool:
     return any(i not in results for i in _by_id(wait, "wake")) or any(r.get("priced") is not True for r in results.values())
 
 
+def _last_hit(wait: Wait) -> Optional[float]:
+    """キャッシュが効いた起こしのうち最後の時刻（秒）。無ければ None。"""
+    wakes = _by_id(wait, "wake")
+    hit_at = [
+        row_seconds(wakes[i].get("at"))
+        for i, r in _by_id(wait, "wake_result").items()
+        if i in wakes and r.get("outcome") == "woke" and r.get("hit") is True
+    ]
+    return max((a for a in hit_at if a is not None), default=None)
+
+
 def _avoided(wait: Wait) -> Optional[tuple[float, float]]:
     """避けた書き直しの推定（token, 費用の差）。数えない待ちは None。"""
     ends, length = wait.get("wait_end"), _length(wait)
     start_ttl = TTL_SECONDS.get(wait["wait_start"][0].get("ttl"))
     if not ends or ends[0].get("hit") is not True or length is None or start_ttl is None or length <= start_ttl:
         return None
-    end, wakes = ends[0], _by_id(wait, "wake")
-    hit_at = [
-        row_seconds(wakes[i].get("at"))
-        for i, r in _by_id(wait, "wake_result").items()
-        if i in wakes and r.get("outcome") == "woke" and r.get("hit") is True
-    ]
-    last_hit = max((a for a in hit_at if a is not None), default=None)
+    end, last_hit = ends[0], _last_hit(wait)
     end_ttl = TTL_SECONDS.get(end.get("ttl"))
     if last_hit is None or end_ttl is None or _field_number(end, "opened_at") - last_hit > end_ttl:
         return None
