@@ -172,6 +172,41 @@ def test_目次にあるのに無い文書_切れたリンク_目次に無い文
     assert "draft" not in body and "no.md" not in body and "/plans" not in body
 
 
+def test_組み立てる文書と用語集の文書はあるとみなし_断片の無い名前は手元にファイルがあっても切れていると報告する(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = _place(tmp_path, monkeypatch)
+    good = "[設計](../app/detail/run.md#a) [場所](../app/detail/) [用語集](../words.md) [領域](../words/c.md)"
+    bad = "[断片が無い](../app/detail/none.md) [領域が無い](../words/none.md) [断片の保存先の直下](../app/README.md)"
+    built_row = {**USE_ROW, "title": "設計", "path": "docs/app/detail/run.md"}
+    lost_row = {**USE_ROW, "title": "無い設計", "path": "docs/app/detail/none.md"}
+    glossary = {"version": 1, "source": "words.json", "document": "docs/words.md"}
+    place.commit(
+        "断片",
+        {
+            CATALOG: _catalog(USE_ROW, built_row, lost_row),
+            USE: f"{good}\n{bad}\n",
+            "docs/app/fragments/README.md": "断片の説明\n",
+            "docs/app/fragments/detail/run/00100.md": "# a\n",
+            ".ndf/glossary.json": json.dumps(glossary),
+            "words.json": json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": []}),
+        },
+    )
+    # コミットに無い手元のファイル（組み立てた文書と、その断片）は、結果を変えない
+    for name in ("docs/app/detail/none.md", "docs/app/fragments/detail/none/00100.md", "docs/words/none.md"):
+        (place.work / name).parent.mkdir(parents=True, exist_ok=True)
+        (place.work / name).write_text("# 手元\n", encoding="utf-8")
+    assert place.patrol()["found"] == 4
+    lines = [line for line in place.issue()["body"].splitlines() if line.startswith("- [ ] ")]
+    for wanted in ("`docs/app/detail/none.md` が無い", "`../app/detail/none.md`", "`../words/none.md`", "`../app/README.md`"):
+        assert len([line for line in lines if wanted in line]) == 1, wanted
+
+
+def test_文書の保存先の無い用語集の設定でも巡回する(place: Place) -> None:
+    place.commit("用語集の設定", {".ndf/glossary.json": json.dumps({"version": 1})})
+    assert place.patrol()["filed"] == []
+
+
 def test_外部の資料の行は対象にならない(place: Place) -> None:
     external = {"title": "公式", "summary": "外の資料", "external": True, "url": "https://e.invalid/doc"}
     place.commit("外部の資料", {CATALOG: _catalog(USE_ROW, external), "src/app.py": "a = 2\n"})

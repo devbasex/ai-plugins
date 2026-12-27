@@ -29,6 +29,7 @@ from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.queue import authors, base_span, debt_run, doc_catalog, doc_patrol_issue, release_run
 from ndf.domains.queue.doc_catalog import Catalog, Finding
 from ndf.domains.queue.scope import is_issue
+from ndf.domains.records import assembled
 from ndf.domains.release import gather, ndf_settings, notes_decide
 from ndf.domains.run import debt, destination, lock, record, start_conditions, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
@@ -182,9 +183,10 @@ def _patrol_once(main: Path, trigger: str, turn: Turn) -> str:
         return "設定に目次が無いので巡回しない"
     version, folder = version_now(main), debt_run.patrol_folder(main)
     look = _look_at(main, base, setting)
+    built = assembled.paths_at(base.git, base.head, look.files)
     structural = [
-        *doc_catalog.catalog_findings(look.catalog, look.files),
-        *doc_catalog.link_findings(base.git, base.head, look.catalog, look.files),
+        *doc_catalog.catalog_findings(look.catalog, look.files, built),
+        *doc_catalog.link_findings(base.git, base.head, look.catalog, look.files, built),
     ]
     past = read_patrolled(folder)
     if past is not None and doc_code_lines(main, base, past["commit"]) > 0:

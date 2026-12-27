@@ -128,6 +128,20 @@ def render(root: Path, check: bool) -> list[dict[str, str]]:
     return [{"path": p} for p in differ]
 
 
+def documents_at(git: Git, commit: str) -> list[str]:
+    """コミットの用語集の元データから作る文書のパス。設定が無いか、設定に元データか文書の保存先が無ければ空。"""
+    setting = git.blobs(f"{commit}:{files.relpath('glossary')}")[0]
+    raw = {} if setting is None else json.loads(setting)
+    if "source" not in raw or "document" not in raw:
+        return []
+    lay = layout_from_settings(raw)
+    source = git.blobs(f"{commit}:{lay.source}")[0]
+    if source is None:
+        raise GlossaryError(f"用語集の元データ {lay.source} が {commit} に無い")
+    # 文書のパスはコンテキストだけで決まるので、語は読まない
+    return list(gd.render_files({"contexts": json.loads(source)["contexts"], "terms": []}, lay))
+
+
 def check_meanings(root: Path) -> list[dict[str, str]]:
     """意味の説明に残った廃止した語。"""
     lay = layout(root)
