@@ -442,9 +442,10 @@ def _kept_item_error(item: Any) -> Optional[str]:
     texts = [item.get("reason"), *(f.get(key) for f in functions for key in ("path", "name"))]
     if not all(isinstance(text, str) and text for text in texts):
         return "path・name・reason のどれかが空でない文字列でない"
-    if "body" in item and item["body"] not in ("same", "differs"):
+    body = {"body": "same", **item}["body"]
+    if body not in ("same", "differs"):
         return "body が same でも differs でもない"
-    if item.get("body") == "differs" and len({f["name"] for f in functions}) > 1:
+    if body == "differs" and len({f["name"] for f in functions}) > 1:
         return "body が differs の項目の関数の名前がそろっていない"
     return None
 
