@@ -28,9 +28,9 @@ from playwright_kit.pytest_report import PwkTestEntry, write_report
 # 配下の fixture モジュールを pytest_plugins として読み込む
 # (こうすると entry-point 経由で plugin がロードされた瞬間に fixture が
 #  全 test に対して discover される)。
+# evidence だけは登録の順序が要るため ``pytest_configure`` で読み込む。
 pytest_plugins = [
     "playwright_kit.fixtures.auth",
-    "playwright_kit.fixtures.evidence",
     "playwright_kit.fixtures.accessibility",
     "playwright_kit.fixtures.web_vitals",
     "playwright_kit.fixtures.body_check",
@@ -115,6 +115,11 @@ def pytest_configure(config: pytest.Config) -> None:
     for name, doc in _PWK_MARKERS:
         config.addinivalue_line("markers", f"{name}: {doc}")
 
+    # evidence の ``browser_context_args`` は pytest-playwright の同名 fixture を上書きして HAR を残す。
+    # 上書きは後に登録した方が勝ち、entry point の読み込み順は環境で変わるため、
+    # すべての plugin の読み込みが終わったここで登録する (#7375)。
+    config.pluginmanager.import_plugin("playwright_kit.fixtures.evidence")
+
     # 動的 fixture 登録のため、可能なら Config を early load する。
     cfg = _try_load_config_silently(config)
     if cfg is not None:
@@ -151,6 +156,18 @@ def pytest_configure(config: pytest.Config) -> None:
                 config.option.video = "on"
     except (ValueError, AttributeError):
         pass
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node) -> None:
+    """xdist の worker を起動する前に、親プロセスが決めた出力先を渡す (#7375)。
+
+    worker ごとに決めると、証跡と report.md が別の ``reports/<run-id>/`` に分かれる。
+    ここではパスを決めるだけで、ディレクトリは作らない (#5765)。
+    """
+    from playwright_kit.fixtures.evidence import WORKER_OUT_DIR_KEY, _resolve_out_dir
+
+    node.workerinput[WORKER_OUT_DIR_KEY] = str(_resolve_out_dir(node.config))
 
 
 # ---------------------------------------------------------------------------

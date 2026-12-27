@@ -32,6 +32,10 @@ from playwright_kit.config import Config, PlaywrightConfig
 # ---------------------------------------------------------------------------
 
 
+# 親プロセスが決めた出力先を xdist の worker へ渡す ``workerinput`` のキー
+WORKER_OUT_DIR_KEY = "pwk_out_dir"
+
+
 def _resolve_out_dir(pytestconfig) -> Path:
     """``--pwk-out-dir`` が指定されればそれを、なければ ``reports/<run-id>/``。
 
@@ -39,6 +43,9 @@ def _resolve_out_dir(pytestconfig) -> Path:
     キャッシュする。これにより ``pwk_out_dir`` fixture と
     ``pytest_terminal_summary`` が別々に ``datetime.now()`` を呼んで
     秒またぎでディレクトリがズレる問題を防ぐ (新規 Major 対応)。
+
+    xdist の worker では自分で run_id を決めず、親プロセスが ``workerinput`` で
+    渡した出力先を使う (#7375)。
 
     ``--pwk-out-dir`` が明示指定されている場合はキャッシュ不要のため
     常にその値を返す（複数回呼ばれても同じ値）。
@@ -52,8 +59,12 @@ def _resolve_out_dir(pytestconfig) -> Path:
     if "_pwk_out_dir" in vars(pytestconfig):
         return pytestconfig._pwk_out_dir  # type: ignore[attr-defined]
 
-    run_id = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = (Path.cwd() / "reports" / run_id).resolve()
+    from_parent = vars(pytestconfig).get("workerinput", {}).get(WORKER_OUT_DIR_KEY)
+    if from_parent:
+        out = Path(from_parent)
+    else:
+        run_id = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        out = (Path.cwd() / "reports" / run_id).resolve()
     # session-scoped キャッシュとして保存
     pytestconfig._pwk_out_dir = out  # type: ignore[attr-defined]
     return out
