@@ -110,13 +110,11 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
     }
     known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}
     elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *known}
+    # 終わっていないもの: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
+    unfinished = waiting_issues(entry) | person_held(entry)
     for number in before:
-        if number in elsewhere:
-            continue
         kind = next((k for k, found in reasons.items() if number in found), DONE)
-        if kind == DONE and number in waiting_issues(entry):  # 足された着手の条件を待つ（#6617）。終わっていない
-            continue
-        if kind == DONE and number in person_held(entry):  # 人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
+        if number in elsewhere or (kind == DONE and number in unfinished):
             continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
         if number in pulls:
