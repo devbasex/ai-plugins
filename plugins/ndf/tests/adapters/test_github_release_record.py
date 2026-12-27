@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -59,6 +61,21 @@ def test_workflow_runs_reads_only_push_runs_of_the_commit() -> None:
     assert hub(REPO, server).workflow_runs("deploy.yml", "main", HEAD, timeout=5.0) == runs
     assert dict(server.seen[0].url.params) == {"branch": "main", "head_sha": HEAD, "event": "push", "per_page": "100"}
     assert server.seen[0].extensions["timeout"]["read"] == 5.0
+
+
+def test_7372_dispatch_workflow_returns_the_run_and_every_event_is_readable() -> None:
+    path = f"/repos/{REPO}/actions/workflows/ci.yml"
+    answer = {"workflow_run_id": 7, "run_url": "https://example.invalid/api/7", "html_url": "https://example.invalid/runs/7"}
+    server = RouteServer(
+        {
+            ("POST", f"{path}/dispatches"): [httpx.Response(200, json=answer)],
+            ("GET", f"{path}/runs"): [httpx.Response(200, json={"workflow_runs": []})],
+        }
+    )
+    assert hub(REPO, server).dispatch_workflow("ci.yml", "main") == (7, "https://example.invalid/runs/7")
+    assert json.loads(server.seen[0].content) == {"ref": "main", "return_run_details": True}
+    assert hub(REPO, server).workflow_runs("ci.yml", "main", HEAD, event=None) == []
+    assert "event" not in server.seen[1].url.params
 
 
 def test_delete_comment_sends_delete_and_raises_on_failure() -> None:

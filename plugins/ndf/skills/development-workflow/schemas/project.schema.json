@@ -517,7 +517,7 @@
     },
     "BranchStrategy": {
       "title": "BranchStrategy",
-      "description": "ブランチ戦略の設定（#3672）。.ndf/project.json のセクション branch_strategy。解析の branch-strategy サブコマンドだけが作る・更新する・移す・消す。組み合わせの規則は allOf の R3〜R10。値の等しさを比べる R1（trunk ⇔ base と production が同じ）は JSON Schema で書けないため、読む部品の validate が同じ番号で確かめる",
+      "description": "ブランチ戦略の設定（#3672）。.ndf/project.json のセクション branch_strategy。解析の branch-strategy サブコマンドだけが作る・更新する・移す・消す。組み合わせの規則は allOf の R3〜R14。値の等しさを比べる R1（trunk ⇔ base と production が同じ）は JSON Schema で書けないため、読む部品の validate が同じ番号で確かめる",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -837,6 +837,29 @@
                   }
                 }
               ]
+            },
+            "ci": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "出すコミットの CI の設定（#7372）。版上げの Pull Request を作らない形（trunk・version_store.kind が none・version_form が datetime）だけに書ける（R14）",
+              "properties": {
+                "workflow": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "最も新しいコミットのチェックの結果が足りないときに起動する、.github/workflows/ の下のファイル名。workflow_dispatch を持ち、必須の入力の無いもの。無ければ起動しない"
+                },
+                "checks": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "必須のチェックに加えて、成功するまで出さないチェックの名前"
+                }
+              }
             }
           }
         },
@@ -1552,6 +1575,45 @@
                   "via": {
                     "not": {
                       "const": "review"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "title": "R14",
+          "if": {
+            "required": [
+              "release"
+            ],
+            "properties": {
+              "release": {
+                "required": [
+                  "ci"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "release_strategy": {
+                "const": "trunk"
+              },
+              "release": {
+                "required": [
+                  "version_form"
+                ],
+                "properties": {
+                  "version_form": {
+                    "const": "datetime"
+                  },
+                  "version_store": {
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
                     }
                   }
                 }
