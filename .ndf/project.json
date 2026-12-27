@@ -621,6 +621,10 @@
         ],
         "command": "python3 plugins/ndf/tests/core/test_durable_format.py"
       }
-    ]
+    ],
+    "doc_patrol": {
+      "catalog": "docs/nd-factory/help.json",
+      "repository": "devbasex/nd-factory"
+    }
   }
 }
