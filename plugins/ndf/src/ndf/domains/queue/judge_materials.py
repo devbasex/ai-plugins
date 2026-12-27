@@ -160,6 +160,13 @@ def _checks_left(issue: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     return not leftover.code_left(row) and not leftover.decision_waits(row["unmet"], issue["body"])
 
 
+def _with_checks_left(near: Sequence[Mapping[str, Any]], read_progress: Callable[[list[int]], Sequence[Mapping[str, Any]]]) -> set[int]:
+    """Issue `near` のうち、マージ済みで確かめだけが残るもの（`_checks_left`）の番号。進み具合の行が無いものは含めない。"""
+    by_number = {i["number"]: i for i in near}
+    rows = {int(r["name"][1:]): r for r in read_progress(sorted(by_number))}
+    return {n for n, issue in by_number.items() if n in rows and _checks_left(issue, rows[n])}
+
+
 def blocked_issues(
     issues: Tracker, opened: Sequence[Mapping[str, Any]], read_progress: Callable[[list[int]], Sequence[Mapping[str, Any]]]
 ) -> list[int]:
@@ -171,10 +178,8 @@ def blocked_issues(
     if not counts:
         return []
     blockers = {int(n): [] for n in counts} | {f["issue"]: f["blocked_by"] for f in issues.issue_facts(list(counts))}
-    by_number = {i["number"]: i for i in opened}
-    near = {b["number"] for by in blockers.values() for b in by if b["repo"] == issues.repo and b["number"] in by_number}
-    rows = {int(r["name"][1:]): r for r in read_progress(sorted(near))}
-    merged = {n for n in near if n in rows and _checks_left(by_number[n], rows[n])}
+    named = {b["number"] for by in blockers.values() for b in by if b["repo"] == issues.repo}
+    merged = _with_checks_left([i for i in opened if i["number"] in named], read_progress)
 
     def waits(number: int) -> bool:
         passed = [b for b in blockers[number] if b["repo"] == issues.repo and b["number"] in merged]
