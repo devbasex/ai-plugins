@@ -583,7 +583,8 @@
       "ruamel-yaml": "ruamel"
     },
     "dep_exempt": {
-      "ruff": "子プロセスとして起動する（ndf check の lint）"
+      "ruff": "子プロセスとして起動する（ndf check の lint）",
+      "sudachidict-small": "sudachipy が辞書として名前で読む（domains/ask/beginner_text.py）"
     }
   },
   "workflow": {

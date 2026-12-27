@@ -27,6 +27,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `backlog-journal` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/journal.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
 | `backlog-rank` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rank.json` | record | — | 棚卸し（M6） | replaced | 内部（予告なく変えてよい） |
 | `backlog-rejected` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rejected.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
+| `beginner-fixed` | `state-root` state:. | `beginner-fixed.jsonl` | record | — | 人との窓口の問う・知らせる口と ndf ask forward（#6700。ビギナーモードの段階に合わせて文を直した数。追記だけで、文は残さない） | kept | 内部（予告なく変えてよい） |
 | `checkout-id` | `ndf-var` main:.ndf/var | `checkout-id` | record | — | 最初に必要とした処理（スプリントの作成。チェックアウトごとの無作為な識別。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `design` | `issues` repo:issues | `<n>/design.md` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
 | `design-detail` | `issues` repo:issues | `<n>/design-detail.md` | document | 追跡 | 詳細設計の工程 | archived | 内部（予告なく変えてよい） |

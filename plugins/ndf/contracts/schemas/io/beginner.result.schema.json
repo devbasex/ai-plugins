@@ -19,7 +19,7 @@
       "properties": {
         "stage": {
           "type": "string",
-          "description": "kanji: 段階"
+          "description": "kanji・render: 段階"
         },
         "count": {
           "type": "integer",
@@ -66,6 +66,30 @@
         "outside": {
           "type": "integer",
           "description": "check: 表の外の漢字の数（同じ字も場所ごとに数える）"
+        },
+        "text": {
+          "type": "string",
+          "description": "render: 直した文。ふりがなは ｜漢字《かんじ》 で付ける"
+        },
+        "words": {
+          "type": "integer",
+          "description": "render: 言い換えたか、言い換えを並べた語の数"
+        },
+        "ruby": {
+          "type": "integer",
+          "description": "render: ふりがなを付けた語の数"
+        },
+        "kana": {
+          "type": "integer",
+          "description": "render: かなに開いた語の数"
+        },
+        "unreadable": {
+          "type": "integer",
+          "description": "render: 読みが分からず、表の外のまま残した漢字の数（コード・URL・パスの中は数えない）"
+        },
+        "long_sentences": {
+          "type": "integer",
+          "description": "render: 段階の 1 文の長さを超えた文の数（直さず数えるだけ）"
         }
       }
     },

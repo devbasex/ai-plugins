@@ -61,6 +61,37 @@
         "subcommand",
         "--stage"
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "render",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--stage": {
+          "type": "string",
+          "enum": [
+            "grade2",
+            "grade3",
+            "grade4",
+            "grade5",
+            "grade6",
+            "starter",
+            "familiar"
+          ],
+          "description": "段階（設定 beginner.stage の値）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "直す文のファイル（UTF-8）。省けば標準入力"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--stage"
+      ]
     }
   ]
 }
