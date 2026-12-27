@@ -95,7 +95,8 @@ addopts = "--tracing retain-on-failure --video retain-on-failure --screenshot on
 ### trace.zip の閲覧
 
 trace.zip は `playwright show-trace <trace.zip>` で開ける。bug report には `reports/<run-id>/` の
-中のパスで trace / HAR / video を添え、共有の手段（課題への添付・ストレージなど）は利用者が選ぶ。
+中のパスで trace / HAR を添える。動画は `test-results/<テスト>/video.webm` に残り、次の実行の始めに消えるので、
+先に `reports/<run-id>/` へコピーしてからそのパスを添える。共有の手段（課題への添付・ストレージなど）は利用者が選ぶ。
 trace と HAR には Cookie や入力値が含まれうるため、共有先は非公開に限る。
 
 ## 6. bug report テンプレート (Markdown)
@@ -147,7 +148,7 @@ trace/HAR のパスを本テンプレートに差し込む運用)。
 
 ## エビデンス
 - Trace: reports/20260425-143201/TC-30/trace.zip
-- Video: reports/20260425-143201/TC-30/TC-30-edit-permission.mp4
+- Video: reports/20260425-143201/test-results/TC-30/video.webm（次の実行で消えるため test-results/ からコピーしたもの）
 - Screenshot: reports/20260425-143201/TC-30/03-detail-with-edit-btn.png
 - HAR: reports/20260425-143201/TC-30/trace.har
 - Console: (エラーなし)

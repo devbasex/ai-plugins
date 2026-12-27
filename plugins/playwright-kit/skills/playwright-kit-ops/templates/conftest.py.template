@@ -79,29 +79,28 @@ def _cdp_default_context(browser, pwk_config):
     return None
 
 
-@pytest.fixture(scope="session")
-def context(browser, pwk_config, _cdp_default_context):
+@pytest.fixture
+def context(request, _cdp_default_context):
     """pytest-playwright の context fixture をオーバーライド。
 
     cdp-remote モードでは既存コンテキスト (ログイン済み Session) を返し、
-    local モードでは新規コンテキストを作成する (pytest-playwright 既定動作)。
+    local モードでは pytest-playwright 既定の context (test ごとに新規作成) をそのまま使う。
     """
-    if pwk_config.browser.mode == "cdp-remote" and _cdp_default_context is not None:
-        yield _cdp_default_context
-    else:
-        ctx = browser.new_context()
-        yield ctx
-        ctx.close()
+    if _cdp_default_context is not None:
+        return _cdp_default_context
+    return request.getfixturevalue("context")
 
 
-@pytest.fixture(scope="session")
-def page(context, pwk_config):
+@pytest.fixture
+def page(request, context, _cdp_default_context):
     """pytest-playwright の page fixture をオーバーライド。
 
     cdp-remote モードでは既存コンテキストの最初のページを返し (なければ新規作成)、
-    local モードでは新規ページを作成する (pytest-playwright 既定動作)。
+    local モードでは pytest-playwright 既定の page (test ごとに新規作成) をそのまま使う。
     """
-    if pwk_config.browser.mode == "cdp-remote" and context.pages:
+    if _cdp_default_context is None:
+        yield request.getfixturevalue("page")
+    elif context.pages:
         yield context.pages[0]
     else:
         pg = context.new_page()

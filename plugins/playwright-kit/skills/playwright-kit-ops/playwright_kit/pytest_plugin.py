@@ -28,9 +28,9 @@ from playwright_kit.pytest_report import PwkTestEntry, write_report
 # 配下の fixture モジュールを pytest_plugins として読み込む
 # (こうすると entry-point 経由で plugin がロードされた瞬間に fixture が
 #  全 test に対して discover される)。
+# evidence だけは pytest_configure で読み込む (理由はそちらのコメント)。
 pytest_plugins = [
     "playwright_kit.fixtures.auth",
-    "playwright_kit.fixtures.evidence",
     "playwright_kit.fixtures.accessibility",
     "playwright_kit.fixtures.web_vitals",
     "playwright_kit.fixtures.body_check",
@@ -114,6 +114,10 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     for name, doc in _PWK_MARKERS:
         config.addinivalue_line("markers", f"{name}: {doc}")
+
+    # evidence は pytest-playwright の ``new_context`` を上書きする。同名の fixture は後に登録した
+    # plugin のものが勝ち、entry-point の読み込み順は環境ごとに変わるので、全部が読み込まれた後に登録する。
+    config.pluginmanager.import_plugin("playwright_kit.fixtures.evidence")
 
     # 動的 fixture 登録のため、可能なら Config を early load する。
     cfg = _try_load_config_silently(config)

@@ -14,6 +14,8 @@ __pycache__/
 
 # テスト実行で生成される成果物 (HAR / trace / 動画 / report.md / body_check.jsonl)
 reports/
+# pytest-playwright の成果物 (動画など。ログイン後の画面が写りうる)
+test-results/
 
 # 認証情報 (うっかり commit 防止)
 .env

@@ -157,8 +157,8 @@ def test_makereport_populates_artifact_paths_in_report(pytester, tmp_path: Path)
             DUMMY_CASE_DIR = Path({str(tmp_path)!r}) / "case"
 
             @pytest.fixture(scope="session", autouse=True)
-            def _patch_browser_context_args(pytestconfig):
-                \"\"\"browser_context_args が record_har_path を設定する際、
+            def _patch_new_context(pytestconfig):
+                \"\"\"new_context が record_har_path を設定する際、
                 ダミーの case_dir を使い HAR ファイルを事前に作成する。\"\"\"
                 yield
 
@@ -185,7 +185,7 @@ def test_makereport_populates_artifact_paths_in_report(pytester, tmp_path: Path)
     )
 
     # pwk_evidence fixture を本物のまま使い、call で pytest.fail() して FAIL させる。
-    # HAR ファイルは browser_context_args の record_har_path で指定されるが、
+    # HAR ファイルは new_context の record_har_path で指定されるが、
     # MagicMock context では実際には作られないため、pwk_evidence の finalizer 前に
     # har_path を手動で作成する fixture を挟む。
     pytester.makepyfile(
