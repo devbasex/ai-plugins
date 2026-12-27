@@ -164,9 +164,10 @@
             "issue",
             "doc",
             "diff",
-            "ci"
+            "ci",
+            "preview"
           ],
-          "description": "リンクの種類。pr は PR・issue は Issue・doc は文書・diff は差分・ci は CI の結果"
+          "description": "リンクの種類。pr は PR・issue は Issue・doc は文書・diff は差分・ci は CI の結果・preview は遊ぶ所（作業場所で動いている物の URL。#6702）"
         },
         "url": {
           "type": "string",

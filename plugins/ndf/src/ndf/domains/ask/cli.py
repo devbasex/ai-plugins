@@ -33,9 +33,11 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import approval_proof, files, intake, permit, reflect, shape, store, verify, window
+from ndf.domains.ask import approval_proof, files, intake, permit, play, reflect, shape, store, verify, window
 
 TOOL = cli.tool_of(__name__)
+# AI の中からの回答を断る質問の区分 → 断る理由（検証リクエストは `verify` が持つ）
+_HUMAN_ONLY = {permit.SOURCE: permit.HUMAN_ONLY, play.SOURCE: play.HUMAN_ONLY}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -213,6 +215,8 @@ def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optio
     labels = [o["label"] for o in question["options"]]
     if option is None and (note is None or not note.strip()):
         return "invalid", "--option か --note を渡す"
+    if option is None and question["source"] == play.SOURCE:  # 選択肢で次の工程を選ぶので、文だけの回答では進めない
+        return "invalid", f"--option に回答を 1 つ渡す（{'・'.join(labels)}）"
     if option is not None and option not in labels:
         return "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"
     refused = intake.organizer_refusal(question, os.environ) or approval_proof.question_refusal(question, option)
@@ -220,8 +224,8 @@ def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optio
 
 
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
-    if question["source"] == permit.SOURCE and verify.ai_session(os.environ):
-        return result.emit(result.stopped(TOOL, "refused", permit.HUMAN_ONLY))
+    if question["source"] in _HUMAN_ONLY and verify.ai_session(os.environ):
+        return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
     if args.option is None:
         args.option, args.note = _option_in_note([o["label"] for o in question["options"]], args.note)
     if question.get("kind") == verify.KIND:

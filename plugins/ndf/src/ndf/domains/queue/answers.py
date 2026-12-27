@@ -86,7 +86,7 @@ def _unready(world: World, main: str, material: Mapping[str, Any]) -> Optional[s
 def ask_issue(world: World, main: str, number: int, step: Optional[str]) -> dict[str, Any]:
     """承認を待つ `ndf run` の、承認の行（材料は `ndf run` の記録の `approval`）。"""
     material = world.approval(main, number)
-    note = material.get(on_github.KEY)
+    note = on_github.awaited_elsewhere(material)
     held = None if note is not None else _unready(world, main, material)
     if note is not None:
         question = f"{note['how']}。済むと、回答なしで続きを流す"
@@ -195,6 +195,8 @@ def answer_refusal(entry: Mapping[str, Any], target: Target, head: str) -> Optio
     material = row["approval"]
     if on_github.KEY in material:
         return f"{name} は GitHub の上の承認かマージを待つので、この回答では進めない（{material[on_github.KEY]['how']}）"
+    if on_github.PLAY in material:
+        return f"{name} は、この回答では進めない（{material[on_github.PLAY]['how']}）"
     if row.get(HELD):
         return f"{name} はまだ承認を問うていない（{row[HELD]}）"
     if "head" not in material:

@@ -266,12 +266,16 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
 
 
 def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]:
-    """GitHub の上の承認かマージを待つ `ndf run` と版上げのうち、済んだものの続きを起動する（人の回答も判断も待たない。#6011）。
+    """GitHub の上の承認かマージ、遊んで確かめる回答を待つ `ndf run` と版上げのうち、済んだものの続きを起動する（人の回答も判断も待たない。#6011）。
     会話で回答を受ける承認待ちは、Issue が閉じたか PR が外でマージされたか閉じられたら外し、判断へ渡す出来事を返す（#6390）。PR がマージされたものは続きも起動する（#7180）。
 
     版上げの続きには `--approve` を付けない。GitHub の上の手続きが済んだことを、会話の承認の代わりにしないためである。"""
     happened: list[str] = []
     for row in list(entry[APPROVALS]):
+        played = row["approval"].get(on_github.PLAY)
+        if played is not None and not world.play_waiting(main, played["question"]):  # 遊んで確かめる回答が来た（#6702）
+            answers.resume_waiting(entry, row["issue"])
+            continue
         note = row["approval"].get(on_github.KEY)
         if note is None:
             with _keep_previous(f"{issue_name(entry, row['issue'])} の Issue と PR の状態を読めない"):  # 外さずに残し、次の周で読み直す

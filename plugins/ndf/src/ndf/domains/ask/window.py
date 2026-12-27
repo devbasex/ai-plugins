@@ -77,6 +77,11 @@ def make_link(kind: str, url: str, title: str) -> dict[str, str]:
     return {"kind": kind, "url": url, "title": title}
 
 
+def preview_link(url: str) -> dict[str, str]:
+    """遊ぶ所のリンク（#6702）。"""
+    return make_link("preview", url, "あそぶ")
+
+
 def _approval_pull(approval: Mapping[str, Any]) -> Optional[re.Match[str]]:
     """承認の材料の PR の URL（版上げは `pr`、Issue は `pulls` の先頭）。PR の URL が無ければ None。"""
     pulls = approval.get("pulls")
@@ -93,6 +98,8 @@ def approval_links(
     Issue は PR と同じリポジトリで指す。主リポジトリでなくサブリポジトリの PR なら、そのサブリポジトリの Issue になる
     （nd-factory の #1327 と同じ筋）。`ndf run` は Issue と PR を同じリポジトリ（Issue の管理先）で扱うためである。
     Redmine のチケット（`ticket`）は、Redmine の URL で指す。URL が分からなければ、GitHub の同じ番号の Issue を指さないよう省く（#7145）。"""
+    if "playtest" in approval:  # 遊んで確かめる回答を待つ（まだ PR が無い）
+        return [preview_link(approval["playtest"]["url"])]
     commit = pinned_commit(approval)
     if commit is not None:
         return [make_link("diff", commit, f"コミット {str(approval['head'])[:12]}"), make_link("ci", f"{commit}/checks", "CI の結果")]

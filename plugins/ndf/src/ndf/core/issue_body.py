@@ -204,6 +204,8 @@ ORGANIZER_ANSWERED, ORGANIZER_RETRACTED = "オーガナイザーが回答した"
 RESTARTED = "最初からやり直した"
 # `ndf run` が Issue を分けたときに GitHub へ書けなかったこと（#7095）
 SPLIT_FAILED = "ndf run が分けたときに書けなかった"
+# 遊んで確かめる回答（#6702）
+PLAYED = "遊んで確かめた"
 # `ndf verify` が確かめの Issue を閉じるときの結果
 VERIFY_RESULT = "ndf verify の結果"
 # 決めることの質問（`ndf ask`）の回答の選択肢。回答は `<選択肢>: decide: <判断>` の行で写す（#6437）
@@ -216,6 +218,7 @@ PROGRESS_HEADS = (
     ORGANIZER_RETRACTED,
     RESTARTED,
     SPLIT_FAILED,
+    PLAYED,
     VERIFY_RESULT,
     *(f"{option}: decide" for option in (APPROVE, CHANGE, DROP)),
 )

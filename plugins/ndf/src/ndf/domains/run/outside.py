@@ -44,7 +44,7 @@ from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.issues import Naming
 from ndf.domains.run.spend import Spend
-from ndf.domains.worktree import container, ndf_settings, testenv_sweep
+from ndf.domains.worktree import container, ndf_settings, testenv, testenv_sweep
 from ndf.testing import limits as test_limits
 from ndf.testing import slots, wait_marks
 
@@ -242,6 +242,16 @@ class Outside:
                 process_group.stop_group(proc)
                 raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
+
+    def open_preview(self, worktree: Path, kind: str) -> testenv.Entry:
+        """作業場所の検証環境を起動し、テストの種類 `kind` のエントリポイントを返す（#6702）。起動できなければ `Failed`。"""
+        try:
+            found = testenv.target(worktree)
+            if found is None:
+                raise Failed("設定 worktree.testenv が無いので、遊ぶ所を起動できない")
+            return testenv.open_entry(found, kind)
+        except (testenv.TestenvError, ndf_settings.NdfSettingsError) as exc:
+            raise Failed(f"遊ぶ所を起動できない: {exc}") from exc
 
     def drop_compose(self, worktree: Path) -> list[str]:
         """作業場所を外す前にテスト環境を片付け、知らせる文を返す。

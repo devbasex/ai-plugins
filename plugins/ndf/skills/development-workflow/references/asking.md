@@ -40,6 +40,7 @@ AI が決める例:
 | `ndf-ask:human-action` | 人にしかできない操作: 会話の中で済ませられないログイン（済むものは `url-login` の Skill）・二要素認証・権限の付与・秘密の発行と登録 | 外せる |
 | `ndf-ask:legal` | 規約・コントラクト・ライセンス・個人情報の扱いへの同意 | 外せる |
 | `ndf-ask:guard` | キッズモードの利用者の守り: guard `beginner-outbound` が止めた、外へ出る操作を 1 回だけ通してよいか。質問は guard が残すので、AI は書かない。回答は許す人だけが記録する | 外せない |
+| `ndf-ask:play` | ゲームの工程（`ndf run` の `game`）で、遊んで確かめた結果。質問は `ndf run` が残すので、AI は書かない。回答は人だけが記録する | 外せない |
 | `ndf-ask:<名前>` | プロジェクトが `.ndf/ask.json` の `extra` に書いた区分 | — |
 
 **レッドラインに当たる操作は、`irreversible`・`human-action` より先に `ndf-ask:redline:<番号>` を使う。** 例: 検証用の環境の外の強制 push や `-D` の削除は `redline:C4`、他のリポジトリへの起票は `redline:C5`。`.ndf/` の書き換えと秘密の登録は、検証用の環境の外へ影響が残らなければ聞かない。

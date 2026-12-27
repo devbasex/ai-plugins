@@ -45,7 +45,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places, sub_repository, tracker
 from ndf.core import settings as core_settings
-from ndf.domains.ask import window
+from ndf.domains.ask import play, window
 from ndf.domains.queue import (
     approval_world,
     account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
@@ -721,6 +721,10 @@ class World(
     def settled_on_github(self, main: str, note: Mapping[str, Any]) -> bool:
         """`ndf run` が待つ、GitHub の上の承認かマージ（承認の材料の `on_github`）が済んだか（#6011）。"""
         return on_github.settled(self._hub(main), dict(note))
+
+    def play_waiting(self, main: str, ident: str) -> bool:
+        """`ndf run` が待つ、遊んで確かめる質問 `ident` の回答がまだか（#6702）。"""
+        return play.is_unanswered(Path(main), ident)
 
     def pull_ended(self, main: str, url: str) -> Optional[on_github.Ended]:
         """承認の材料の PR（URL）が外でマージされたか閉じられたかを返す。開いている・このリポジトリの PR でなければ None（#6390）。"""

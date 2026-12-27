@@ -134,8 +134,8 @@ class Waiting(Exception):
     """承認の工程で回答を待つ。`approval` は何を承認するか（`what`）と読む材料。"""
 
     def __init__(self, approval: dict[str, Any]):
-        github = approval.get(on_github.KEY)
-        super().__init__(f"{approval['what']}の承認を待っている" if github is None else github["how"])
+        elsewhere = on_github.awaited_elsewhere(approval)
+        super().__init__(f"{approval['what']}の承認を待っている" if elsewhere is None else elsewhere["how"])
         self.approval = approval
 
     def __reduce__(self) -> tuple[Any, ...]:
@@ -414,8 +414,8 @@ def approved(data: Mapping[str, Any]) -> bool:
 
 
 def takes_answer(job: Job) -> bool:
-    """`--approve`・`--reject` の回答で進む承認を待っているか。GitHub の上の承認かマージを待つ Issue は、回答では進まない（#6011）。"""
-    return job.data.get("status") == WAITING and on_github.KEY not in job.data["approval"]
+    """`--approve`・`--reject` の回答で進む承認を待っているか。GitHub の上の承認かマージ（#6011）か、遊んで確かめる回答（#6702）を待つ Issue は、これでは進まない。"""
+    return job.data.get("status") == WAITING and on_github.awaited_elsewhere(job.data["approval"]) is None
 
 
 def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:

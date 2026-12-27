@@ -129,6 +129,17 @@
             "properties": {
               "what": {"type": "string", "description": "何を承認するか（工程の定義の what）"},
               "diff": {"type": "string", "description": "実物の差分を読む URL（PR の変更のページ）"},
+              "playtest": {
+                "type": "object",
+                "description": "遊んで確かめる回答（工程の定義 game。#6702）を待つときだけある。--approve・--reject では進まず、質問に回答された後に同じコマンドを実行すると続く",
+                "additionalProperties": false,
+                "required": ["question", "url", "how"],
+                "properties": {
+                  "question": {"type": "string", "description": "質問（区分 ndf-ask:play）の ID"},
+                  "url": {"type": "string", "description": "遊ぶ所の URL。質問の links の kind: preview と同じ"},
+                  "how": {"type": "string", "description": "何を待っているかの文"}
+                }
+              },
               "on_github": {
                 "type": "object",
                 "description": "GitHub の上で人がすることを待つときだけある。--approve・--reject では進まず、済んだ後に同じコマンドを実行すると続く",

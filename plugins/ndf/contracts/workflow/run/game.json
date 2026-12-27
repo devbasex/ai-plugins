@@ -1,0 +1,24 @@
+{
+  "summary": "ndf run の工程の定義（ゲームを短く回して作る game。設計: docs/ndf/detail/beginner-mode.md の「ゲームの開発の流れ」。#6702）。段階の行（contracts/beginner/stages.json）の workflow がこの名前のときだけ、モードを選ばずにこの定義で進める。steps を上から順に進める。項目の意味は prototype.json の summary と同じ。preview は作業場所の検証環境（設定の worktree.testenv）を起動し、test_kinds の kind の run で画面の読み込みを確かめ、落ちれば repair の AI が直す。play は遊ぶ所の URL を links の kind: preview で渡して ask を質問し、回答を待つ。待つ間は ndf run を終え、回答の後にもう一度実行すると続きから進む。回答が pass なら次へ進み、ほかなら where を続けて質問し、回答を理由に持って、実装の名前が back の工程へ戻る。戻るのは plays 回までで、超えたら止まる。質問の文は AI に書かせず、ここに持つ。小学 2 年までの漢字だけを使う。approve_merge は explicit を持たないので、承認が必要なリポジトリでだけ待ち、初期開発では素通りする",
+  "concurrency": 5,
+  "tools": "Read,Edit,Write,Bash,Grep,Glob",
+  "repairs": 3,
+  "conflicts": 5,
+  "lead_until": "merge",
+  "steps": [
+    {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
+    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "小さく 1 つのことだけを変える。子どもが読めて直せる大きさに保つ"},
+    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
+    {"id": "preview", "label": "遊ぶ所を起動し、画面の読み込みを確かめる", "run": "preview", "kind": "play", "seconds": 600, "repair": "fix"},
+    {"id": "play", "label": "遊んで確かめる回答を待つ", "run": "play", "plays": 3, "pass": "思ったとおり", "back": "ai", "ask": {"question": "ゲームが できたよ。あそんで みてね。どうだった？", "blocked": "こたえが 来るまで、つぎに すすまないで まっているよ", "findings": ["さっき たのんだ ことを、ゲームに 入れたよ"], "options": [{"label": "思ったとおり", "changes": "これで できあがりに するよ"}, {"label": "ちょっと ちがう", "changes": "どこが ちがうかを 聞いて、作りなおすよ"}, {"label": "うごかない", "changes": "どこが おかしいかを 聞いて、なおすよ"}], "recommendation": {"option": "思ったとおり", "reason": "あそんで みて、思ったとおりなら これを えらんでね"}}, "where": {"question": "どこが ちがう？", "blocked": "こたえが 来たら、作りなおしを はじめるよ", "findings": ["あそんだら、思ったのと ちがったんだね。教えてくれて ありがとう"], "options": [{"label": "見た目", "changes": "絵や 色や 大きさを なおすよ"}, {"label": "うごき", "changes": "うごきかたや はやさを なおすよ"}, {"label": "音", "changes": "音を なおすよ"}, {"label": "そのほか", "changes": "ほかの ところを 見なおすよ"}], "recommendation": {"option": "うごき", "reason": "まよったら、いちばん 気に なった ところを えらんでね"}}},
+    {"id": "pr", "label": "PR を出す", "run": "pr", "seconds": 1200, "repair": "fix_commit", "conflict": "resolve"},
+    {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "seconds": 5400, "interval": 30, "repair": "fix"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix", "conflict": "resolve", "approve": "approve_merge"},
+    {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
+  ],
+  "repair": {
+    "fix": {"label": "AI が失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"},
+    "fix_commit": {"label": "AI が commit の hook の失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "pr"},
+    "resolve": {"label": "AI がマージ先との衝突を解く", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"}
+  }
+}
