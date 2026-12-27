@@ -8,7 +8,7 @@
 対象は後回しのマイルストーン（`materials.deferred_milestones`）を除く open の全件である。後回しの課題の再評価は大整理で行う
 （[overhaul.md](overhaul.md)）。起動の条件と、担うセッションの決め方は [depths.md](depths.md) にある。
 
-## 7 つの手順
+## 6 つの手順
 
 この順で通し、通した順を報告の `order` に残す。先に減らしてから足すのは、足した課題を古い課題と同じ基準で順位付けし、
 起票の上限を守るためである。
@@ -20,8 +20,7 @@
 | 3 | `milestones` | マイルストーンの再編 | [milestones.md](milestones.md) |
 | 4 | `needs` | ニーズの調査 | [research.md](research.md) の材料をこの場で調べる |
 | 5 | `seeds` | シーズの調査の結果を読む | 同上 |
-| 6 | `methods` | ホットスポット分析と失敗の記録の集計 | 調査の項目 `method.hotspot`・`method.failures` |
-| 7 | `create` | 起票と MVV 判定 | `ndf issues apply` の plan の `create`・MVV の本文と照らす判定 |
+| 6 | `create` | 起票と MVV 判定 | `ndf issues apply` の plan の `create`・MVV の本文と照らす判定 |
 
 ## 調査
 
