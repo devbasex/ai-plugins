@@ -1,0 +1,8 @@
+{
+  "since": "12.20.4",
+  "reason": "ローカル検証環境の環境定義（.ndf/local-env.json）は新しいファイルで、使うリポジトリだけが Skill local-env の手順で足す。無ければ何も変わらない",
+  "keys": {
+    "local-env.open": "9ffc937a7d84",
+    "local-env.services": "09c208350ed2"
+  }
+}

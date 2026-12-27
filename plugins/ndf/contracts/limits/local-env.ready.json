@@ -1,0 +1,7 @@
+{
+  "summary": "ローカル検証環境のすべてのサービスが応えるまで待つ上限（初めの依存の導入を含む）",
+  "seconds": 900,
+  "read_by": [
+    "ndf.domains.local_env.engine"
+  ]
+}

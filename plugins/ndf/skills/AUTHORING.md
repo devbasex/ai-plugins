@@ -118,8 +118,7 @@ description: "Delete merged branches and worktrees, stopping only where git refu
   取る」手順を本文へ必ず置き、その質問の区分（`AskUserQuestion` の `metadata.source`。SSOT は `development-workflow` の
   `references/asking.md`）を書く。区分に当たらない操作には同意の手順を置かない（区分の無い質問は hook が止める）（frontmatter で守れるのは承認プロンプトの有無だけで、Kiro と Codex には対応する項目がない）
 
-量が問題になるのは MCP ツールを多用する Skill だけである（`playwright-authoring` は 43 個の
-列挙で 1,916 文字）。この種の Skill は本体プラグインからの分離を検討する。
+量が問題になるのは MCP ツールを多用する Skill だけである（`playwright-authoring` は 43 個の 列挙で 1,916 文字）。この種の Skill は本体プラグインからの分離を検討する。
 
 ## 発動制御の 5 分類
 
@@ -189,6 +188,7 @@ description: "Delete merged branches and worktrees, stopping only where git refu
 | `release` | 自動発動 + 実行前確認 | 本番へのリリース（リリース承認ゲート） | 1・2 |
 | `out-of-scope` | 自動発動 + 実行前確認 | 起票 | 2・3 |
 | `backlog-refinement` | 自動発動 + 実行前確認 | やらないと判断して閉じる・承認の要る前倒しと後ろ倒しを反映する | 3 |
+| `local-env` | 自動発動 + 実行前確認 | ローカル検証環境をデータまで消す（`remove`） | 1 |
 | `official-skills-autoloader` | 自動発動 + 実行前確認 | 外部リポジトリの取得と symlink の作成 | 2 |
 
 ### ミッションのセッションで出さない縛り

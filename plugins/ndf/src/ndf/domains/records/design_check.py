@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
-from ndf.adapters import git
+from ndf.adapters import git, git_untracked
 from ndf.contracts import result
 from ndf.core import issue_docs, start_point
 from ndf.domains.records import design_check_rules as dc
@@ -151,7 +151,7 @@ def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.G
     try:
         fork = g.merge_base(start, "HEAD")
         changed = _name_status(g.run(*_NAMES_DIFF, fork, "--"))
-        untracked = [p for p in g.run("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
+        untracked = git_untracked.untracked_files(g)
         changed += [_Changed(None, p, True) for p in untracked]
         changed = [c for c in changed if issue_docs.design_issues(c.new)]
         diffs = _tracked_diffs(g, fork, [c for c in changed if not c.whole])

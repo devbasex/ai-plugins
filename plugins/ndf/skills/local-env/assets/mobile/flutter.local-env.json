@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "open": "app",
+  "services": {
+    "app": {
+      "image": "ghcr.io/cirruslabs/flutter:stable",
+      "command": ["sh", "-c", "flutter pub get && exec flutter run -d web-server --web-hostname 0.0.0.0 --web-port 8080"],
+      "port": 8080,
+      "code": "/app",
+      "caches": { "pub": "/root/.pub-cache", "tool": "/app/.dart_tool", "build": "/app/build" },
+      "memory_mb": 3072
+    }
+  }
+}

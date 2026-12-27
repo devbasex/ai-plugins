@@ -1,0 +1,12 @@
+{
+  "name": "local-env-sample",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "vite": "8.4.6"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "open": "web",
+  "services": {
+    "web": {
+      "image": "node:24-slim",
+      "command": ["sh", "-c", "npm install && exec npm run dev"],
+      "port": 3000,
+      "code": "/app",
+      "caches": { "modules": "/app/node_modules" },
+      "env": { "PGHOST": "db", "PGUSER": "postgres", "PGPASSWORD": "example" },
+      "memory_mb": 1024,
+      "needs": ["db"]
+    },
+    "db": {
+      "image": "postgres:17",
+      "port": 5432,
+      "env": { "POSTGRES_PASSWORD": "example" },
+      "volumes": { "data": "/var/lib/postgresql/data" }
+    }
+  }
+}

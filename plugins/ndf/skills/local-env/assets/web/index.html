@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>ローカル検証環境の見本</title>
+  </head>
+  <body>
+    <h1>ローカル検証環境の見本</h1>
+    <p>開いた回数: <output id="visits">…</output></p>
+    <script type="module">
+      const answer = await fetch("/api/visits");
+      document.querySelector("#visits").value = (await answer.json()).visits;
+    </script>
+  </body>
+</html>

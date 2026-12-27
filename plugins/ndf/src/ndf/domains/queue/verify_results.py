@@ -415,7 +415,8 @@ def _waiting_done(issues: Issues, line: str) -> bool:
 def _lacking_text(row: Mapping[str, Any]) -> str:
     return (
         f"マージ後の確かめ（ndf verify）で、環境 `{row['environment']}` へ届く手段が無い。設定の `verify.environments` に環境と届く手段"
-        "（`reach`）を書くと、下の行が確かめの Issue に集まる。\n"
+        "（`reach`）を書くと、下の行が確かめの Issue に集まる。環境がまだ無ければ、クラウドより先に、所有PC の中にローカル検証環境を作る"
+        "（Skill `local-env`）。\n"
     )
 
 
