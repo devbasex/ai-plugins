@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/adapters/claude.py",
+  "name": "tag-form",
+  "kind": "not-a-violation",
+  "reason": "NDF 自身の配布のタグの形（ndf--v<バージョン>）。利用者の Claude Code に登録された NDF の取得元の指定と比べる値で、対象リポジトリのタグを指していない",
+  "count": 2
+}

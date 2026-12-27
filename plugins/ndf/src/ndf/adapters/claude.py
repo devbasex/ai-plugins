@@ -212,6 +212,20 @@ def marketplace_of(plugin_id: str) -> str:
     return plugin_id.split("@", 1)[1]
 
 
+def tag_pinned(entry: Mapping[str, Any]) -> bool:
+    """有効な NDF の導入の行（`is_ndf`）が、取得元のマーケットプレイスに指定した Git のタグ `ndf--v<バージョン>` のバージョンか（#7450）。
+
+    指定は、導入のキャッシュ（`<保存先>/cache/<マーケットプレイス>/ndf/<バージョン>`）と同じ保存先の `known_marketplaces.json` の
+    `source.ref` から読む。読めない・指定が無い・指定がほかのタグかブランチなら偽。
+    """
+    known = install_root(entry).parents[3] / "known_marketplaces.json"
+    try:
+        ref = json.loads(known.read_text(encoding="utf-8"))[marketplace_of(entry["id"])]["source"]["ref"]
+    except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 指定を読めなければ、指定の無い導入として扱う
+        return False
+    return ref == f"{identity.FINAL_NAME}--v{entry.get('version')}"
+
+
 def same_cache_rows(
     listed: Sequence[Mapping[str, Any]], root: Path, version: Optional[str], environ: Mapping[str, str]
 ) -> list[Mapping[str, Any]]:
