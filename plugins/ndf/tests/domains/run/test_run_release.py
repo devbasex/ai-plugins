@@ -191,6 +191,9 @@ class Hub:
     def in_merge_queue(self, _number: int) -> bool:
         return False
 
+    def merge_queue_place(self, _number: int) -> None:
+        return None
+
     def workflow_runs(self, *_: object, timeout: float | None = None) -> list[dict]:
         return self.runs if timeout is None else [self.deployed]
 

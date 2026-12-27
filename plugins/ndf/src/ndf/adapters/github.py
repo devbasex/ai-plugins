@@ -931,5 +931,5 @@ class GitHub:
         return github_queue.in_queue(self, number)
 
     def merge_queue_place(self, number: int) -> Optional[tuple[tuple[str, Any], ...]]:
-        """PR `number` のマージキューの項目の追加時刻・位置・状態。キューに無ければ None（`github_queue.queue_place`）。"""
+        """PR `number` のマージキューの項目の追加時刻・位置・状態。キューに入っていなければ None（`github_queue.queue_place`）。"""
         return github_queue.queue_place(self, number)

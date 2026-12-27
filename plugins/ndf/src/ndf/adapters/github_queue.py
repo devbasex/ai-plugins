@@ -1,7 +1,7 @@
 """マージキューと参照の書き込み（`ndf.adapters.github.GitHub` から分けた。#4795）。
 
 - `in_queue`: PR が今キューに入っているか
-- `queue_place`: キューの項目の追加時刻・位置・状態
+- `queue_place`: キューの項目の追加時刻・位置・状態（キューに入っていなければ None）
 - `enqueue`・`put_in_queue`: キューへの追加と、その送信
 - `contents_text`: ある時点のファイルの本文を内容の API で読む（版数の確かめと Latest の書式の解決が共有する）
 - `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめが使う）
@@ -82,10 +82,6 @@ def failure_kind(exc: GitHubError) -> str:
     return github_merge.TRANSIENT if any(p in text for p in TRANSIENT_PHRASES) else github_merge.OTHER_CAUSE
 
 
-def _queue_node(hub: GitHub, number: int) -> Any:
-    return hub.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)}).get("pullRequest")
-
-
 def leave(hub: GitHub, node_id: Any) -> Optional[str]:
     """ノード ID `node_id` の PR をキューから外す変更を打ち、実際に外れた項目の追加時刻（応答に無ければ None）を返す。"""
     data = hub.graphql(github_merge.DEQUEUE_MUTATION, {"id": node_id})
@@ -110,14 +106,18 @@ def leave_unverified(hub: GitHub, exc: GitHubError) -> None:
 
 def in_queue(hub: GitHub, number: int) -> bool:
     """PR `number` が今キューに入っているか（キューが外したら偽）。"""
-    return github_merge.dequeue_decision(_queue_node(hub, number), None) is None
+    return queue_place(hub, number) is not None
 
 
 def queue_place(hub: GitHub, number: int) -> Optional[tuple[tuple[str, Any], ...]]:
-    """PR `number` のキューの項目（追加時刻・位置・状態の名前と値の組）。キューに無ければ None（`ndf run` が待つ間に動きを見る値。#6211）。"""
-    node = _queue_node(hub, number)
-    entry = node.get("mergeQueueEntry") if isinstance(node, dict) else None
-    return tuple(sorted(entry.items())) if isinstance(entry, dict) else None
+    """PR `number` のキューの項目（追加時刻・位置・状態の名前と値の組。項目を読めなければ空）。キューに入っていなければ None。
+
+    `ndf run` は待つ間、この 1 回の照会で、キューに入っているかと動き（#6211）の両方を見る。"""
+    node = hub.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)}).get("pullRequest")
+    if github_merge.dequeue_decision(node, None) is not None:
+        return None
+    entry = node.get("mergeQueueEntry")
+    return tuple(sorted(entry.items())) if isinstance(entry, dict) else ()
 
 
 def enqueue(hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect]) -> Optional[MergeOutcome]:

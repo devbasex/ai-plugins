@@ -355,6 +355,9 @@ class Conflicting:
     def in_merge_queue(self, number: int) -> bool:
         return False
 
+    def merge_queue_place(self, number: int) -> None:
+        return None
+
     def repository(self, query: str, variables: dict) -> dict:
         return {"pullRequest": {"reviewDecision": None}}
 
@@ -463,6 +466,9 @@ class Shared:
 
     def in_merge_queue(self, number: int) -> bool:
         return False
+
+    def merge_queue_place(self, number: int) -> None:
+        return None
 
     def repository(self, query: str, variables: dict) -> dict:
         return {"pullRequest": {"reviewDecision": None}}
