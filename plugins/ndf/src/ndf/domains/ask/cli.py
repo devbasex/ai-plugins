@@ -347,6 +347,11 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
         return _answer_learn(folder, args, question)
     if choose.REASON_OF in question:
         return _answer_reason(folder, args, question)
+    return _answer_choice(folder, args, question)
+
+
+def _answer_choice(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """ふつうの質問に回答する。"""
     option, note = args.option, args.note
     if _only_choices():
         option, note = choose.folded_answer(question, option, note)
