@@ -157,7 +157,7 @@ class AnswerSteps:
         try:
             question = signals.read_question(self.dir)
         except signals.SignalError:
-            return False
+            question = None
         return question is not None and signals.question_id(question) == tool_use_id and self._stale(sec, question) is None
 
     def _taken(self, tool_use_id: str, attempt: Optional[str]) -> bool:

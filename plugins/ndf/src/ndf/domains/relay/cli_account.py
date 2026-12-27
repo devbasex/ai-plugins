@@ -450,11 +450,16 @@ def _stop_after_saving() -> Iterator[None]:
 
 def _with_cells(rows: list[Any], budgets: Sequence[account_budget.Budget], ends: Mapping[str, Optional[float]]) -> list[Any]:
     """一覧の行に、API キーは予算の値、アカウントは資格情報の期限（再登録が必要・読めないものは null）を足す。"""
-    cells = {("api_key", b.name): account_budget.list_cells(b) for b in budgets}
-    cells |= {
-        ("oauth", r["name"]): {login_expiry.EXPIRES: login_expiry.expiry_cell(ends.get(r["name"]))} for r in rows if r["kind"] == "oauth"
-    }
-    return [{**r, **cells.get((r["kind"], r["name"]), {})} for r in rows]
+    by_key = {b.name: b for b in budgets}
+
+    def cells(r: Mapping[str, Any]) -> dict[str, Any]:
+        if r["kind"] == "oauth":
+            return {login_expiry.EXPIRES: login_expiry.expiry_cell(ends.get(r["name"]))}
+        if r["kind"] == "api_key" and r["name"] in by_key:
+            return account_budget.list_cells(by_key[r["name"]])
+        return {}
+
+    return [{**r, **cells(r)} for r in rows]
 
 
 def _acc_list(store: Path, a: argparse.Namespace) -> int:

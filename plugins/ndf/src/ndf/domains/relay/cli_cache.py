@@ -111,7 +111,7 @@ def _unpriced(wait: Wait) -> bool:
 
 
 def _last_hit(wait: Wait) -> Optional[float]:
-    """キャッシュが効いた起こしのうち最後の時刻（秒）。無ければ None。"""
+    """キャッシュが効いた `wake` のうち最後の時刻（秒）。無ければ None。"""
     wakes = _by_id(wait, "wake")
     hit_at = [
         row_seconds(wakes[i].get("at"))
