@@ -1,0 +1,13 @@
+{
+  "what": "引継ぎの履歴の大きさ（引継ぎ文書 1 本あたりの最大）",
+  "title": "引継ぎの履歴が大きい",
+  "unit": "KB",
+  "target": 32,
+  "fixes": true,
+  "status_only": true,
+  "guide": [
+    "## 行うこと",
+    "",
+    "起票しない。超えていれば `ndf supervisor` が掃除し、収まらない量は `--status` に出す。"
+  ]
+}

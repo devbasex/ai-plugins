@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/health_handoff_history.schema.json",
+  "title": "引継ぎの履歴の掃除",
+  "description": "健全さの見張り handoff-history（#7346）で、AI が返す、履歴から消す項目と短くする項目。どちらにも無い項目はそのまま残る",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["drop", "shorten"],
+  "properties": {
+    "drop": {
+      "type": "array",
+      "description": "消す項目",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reason"],
+        "properties": {
+          "id": {"type": "integer", "minimum": 0, "description": "項目の番号"},
+          "reason": {
+            "enum": ["done", "closed-only", "recorded", "duplicate"],
+            "description": "done は済んだ経過、closed-only は閉じた Issue だけに関わる項目、recorded は Issue・PR・設計書を読めば分かること、duplicate は同じ中身の項目がほかに残るもの"
+          }
+        }
+      }
+    },
+    "shorten": {
+      "type": "array",
+      "description": "今も効く所だけを残して短くする項目",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text"],
+        "properties": {
+          "id": {"type": "integer", "minimum": 0, "description": "項目の番号"},
+          "text": {"type": "string", "minLength": 1, "description": "置き換える文（箇条書きの記号を含む項目の全文）"}
+        }
+      }
+    }
+  }
+}

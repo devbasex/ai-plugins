@@ -1,0 +1,10 @@
+{
+  "summary": "健全さの見張りの handoff-history（#7346）: 引継ぎの履歴を掃除する AI の 1 回の呼び出しの秒 seconds と、1 回に渡す履歴の大きさ max_bytes（バイト。超えたら分けて呼ぶ）。書く直前に履歴が変わっていたらやり直す回数 attempts。掃除の前の全文のバックアップを残す日数 count。仮の値で、実測で決め直す",
+  "seconds": 900,
+  "max_bytes": 160000,
+  "attempts": 5,
+  "count": 14,
+  "read_by": [
+    "ndf.domains.queue.health_handoff_history"
+  ]
+}

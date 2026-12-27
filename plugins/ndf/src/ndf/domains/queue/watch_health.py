@@ -16,6 +16,9 @@
 （`health_advice`）を起動し、終わった次の周で回答を載せて起票する。1 回の測りで聞くのは、しきい値に対して値のいちばん大きい 1 件だけである。聞けなければ起票せず、
 次の間隔の測りで聞き直す。
 
+定義の `status_only` が真の見るもの（`handoff-history`。#7346）は、自分で直してもしきい値を超えたままなら、起票せずに量を `--status` に出すだけにする。
+その直しは AI を呼ぶので、使用量を計画の履歴へ残す。
+
 定義の `cost` が真の見るものは、起票とコメントの文から額・アカウント・資源の識別子・計画にあるほかのリポジトリの名前を伏せ（`cost_text`）、起票した Issue を本筋の開発の Issue より
 後の順に並べる（`behind_issues`）。
 
@@ -69,7 +72,7 @@ def _with_unit(value: Optional[float], unit: str) -> str:
 
 
 def _split_value(row: Mapping[str, Any], name: str) -> Any:
-    """分けて測った行だけが持つ値。分けない行と、前のバージョンが計画に残した行は持たないので None。"""
+    """行によって持つ値（分けて測った行の値・`note`）。持たない行と、前のバージョンが計画に残した行では None。"""
     return row[name] if name in row else None
 
 
@@ -88,6 +91,12 @@ def _number_line(item: Item, row: Mapping[str, Any], last: Optional[float]) -> s
     """測った値を、前の値・目標・しきい値と並べた 1 文。"""
     now, before, target, threshold = (_with_unit(value, _unit(item, row)) for value in (row["value"], last, *row["bounds"]))
     return f"{now}（前の値 {before}・目標 {target}・しきい値 {threshold}）"
+
+
+def _status_lines(item: Item, row: Mapping[str, Any], last: Optional[float]) -> list[str]:
+    """測った値と、自分で直した結果と、値に添える文。"""
+    fixed, note = row["fixed"], _split_value(row, "note")
+    return [_number_line(item, row, last), *([] if fixed is None else [fixed["said"]]), *([] if note is None else [note])]
 
 
 def _part_lines(parts: Mapping[str, float], last: Optional[Mapping[str, Any]]) -> list[str]:
@@ -159,9 +168,9 @@ class _Settling:
             return "。".join(row["evidence"]), None
         value = None if last is None else last["value"]
         row = {**row, "evidence": [*row["evidence"], *_part_lines(row["parts"], last)]}
-        said = [_number_line(item, row, value)]
-        if row["fixed"] is not None:
-            said.append(row["fixed"]["said"])
+        said = _status_lines(item, row, value)
+        if item.status_only:
+            return "。".join(said), None
         if kept["issue"] is not None and self.world.issue_closed(self.main, kept["issue"]):
             said.append(self._remeasured(item, row, kept))
             if kept["closed"] is not None:
@@ -301,6 +310,10 @@ def _reflect_ended(world: World, main: str, entry: dict[str, Any], kept: Mapping
             said = " / ".join(texts) or "しきい値を超えたものは無い"
         except Exception as exc:  # noqa: BLE001 外部コマンド: 開いている Issue を読めなくても、計画は止めずに測り直す
             error = f"見張りの Issue を読めない: {type(exc).__name__}: {exc}"
+    for row in got["rows"]:
+        usage = row["fixed"].get("usage") if row["error"] is None and row["fixed"] is not None else None
+        if usage is not None:
+            history.keep_ended(entry, history.Row(history.HEALTH, history.END, None, None, f"自分で直した: {row['id']}", None, usage))
     if asks:
         ask = max(asks, key=lambda one: _excess(one["row"]))
         try:
