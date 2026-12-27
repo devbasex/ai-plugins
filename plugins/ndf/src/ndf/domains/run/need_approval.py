@@ -4,7 +4,8 @@
 
 1. 本文の受け入れ条件か着手の条件に要求の承認の行があれば必要
 2. 設計の承認が済んだ Issue（同じ判断を 2 度問わない。済んでいないものは、先に要求の承認へ置き換わる。`design_move`）・課題発見が起票した Issue・リリースの承認で付いた変更要求の直しの Issue（人が直す所を決めた。#7280）・リファクタリングの Issue は、AI に聞かずに不要
-3. ほかは、読むだけの AI が Issue の種類（`need_approval.schema.json` の `kind`）を選ぶ。工程の定義の `approval.kinds` の種類なら必要
+3. 承認済みの Issue から分けた Issue は、元の Issue の承認を引き継いで不要（`inherited_approval`。#7253）
+4. ほかは、読むだけの AI が Issue の種類（`need_approval.schema.json` の `kind`）を選ぶ。工程の定義の `approval.kinds` の種類なら必要
 
 AI が失敗したら工程の失敗として止まり、見分けないまま先へ進まない。
 """
@@ -15,7 +16,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from ndf.domains.run import criteria_marks, discovered, refactoring, release_change
+from ndf.domains.run import criteria_marks, discovered, inherited_approval, refactoring, release_change
 from ndf.domains.run.flow import Job, definition_file
 
 # 見分けの結果を残す記録の項目（用語「要求の承認」のコード名）: `needed`・`kind`・`reason`
@@ -36,6 +37,8 @@ def need_approval(job: Job, step: Mapping[str, Any], issue: Mapping[str, Any]) -
     if _RELEASE_CHANGE.search(body):
         return False
     if KEY not in job.data:
+        if inherited_approval.inherits(job, body):
+            return False
         asks = {**step, **step[STEP]}
         answer, spent, account = job.outside.decide(job.prompt(asks), job.main, asks, definition_file(asks["schema"]))
         job.charge(spent, account)

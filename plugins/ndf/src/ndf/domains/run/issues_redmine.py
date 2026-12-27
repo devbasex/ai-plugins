@@ -28,6 +28,7 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 from __future__ import annotations
 
 import hashlib
+import re
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ from ndf.domains.run.issues import (
     CLOSED,
     STARTED,
     GitHubIssues,
+    Naming,
     Ref,
     ReusedFiling,
     Waiter,
@@ -311,6 +313,13 @@ class RedmineIssues(ReusedFiling):
 
     def remove_blocker(self, number: int, blocker_id: int) -> None:
         """対応先なし。"""
+
+    def naming_issues(self, number: int) -> list[Naming]:
+        """チケット `number` の本文が挙げるチケット（承認を引き継ぐ元の候補。#7253）。相互参照が無いので、分けた側の本文から探す。
+        書けるのはプロジェクトのメンバーだけなので、作者は確かめない。"""
+        named = {int(n) for n in re.findall(rf"{tracker.TICKET_MARK_FORMS}(\d+)", self.body(number))} - {number}
+        forms = {self._url(number), *(f"{mark}{number}" for mark in ("#R", "redmine#", "R#"))}
+        return [Naming(self.ref(n), body, forms) for n, body in sorted(self._bodies().read_many(named).items()) if body]
 
     def waiters(self, number: int) -> list[Waiter]:
         """本文の `after: #番号` でチケット `number` を待つ、このリポジトリの対象の開いたチケット。blocked by は対応先が無い。"""

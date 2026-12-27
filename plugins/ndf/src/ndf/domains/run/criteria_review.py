@@ -39,6 +39,7 @@ from ndf.domains.run import (
     design_gate,
     design_judge,
     design_move,
+    inherited_approval,
     leftover,
     need_approval,
     requirement_gate,
@@ -176,8 +177,9 @@ def _names_requirement(job: Job, body: str) -> bool:
 
 
 def _review_alone(job: Job, step: Mapping[str, Any], body: str) -> None:
-    """要求の承認の材料をまとめない見直し。人へ問うことは、1 つずつ `decide:` の行にする。"""
-    if not _needs_review(step, body):
+    """要求の承認の材料をまとめない見直し。人へ問うことは、1 つずつ `decide:` の行にする。
+    元の Issue の承認を引き継いだ Issue は、承認した内容に無い決めることを見逃さないよう、いつも見直す（#7253）。"""
+    if not (inherited_approval.KEY in job.data or _needs_review(step, body)):
         job.skip()
         return
     rows = criteria_edits.editable_rows(body)

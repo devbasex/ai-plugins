@@ -3644,7 +3644,7 @@
     {
       "term": "バージョン種別",
       "context": "ndf-release",
-      "meaning": "版数のどの桁を上げるか（MAJOR / MINOR / PATCH）。セマンティックバージョニングに従う",
+      "meaning": "版数のどの桁を上げるか（MAJOR / MINOR / PATCH）。リポジトリの決まりを先にし、無ければ、アプリ・CLI・プラグインは PATCH を既定に、使い方が変わる節目を MINOR、手での移行が必要なときを MAJOR とする。ほかのコードに読み込まれるライブラリーは Semantic Versioning 2.0.0 のとおり、機能の追加を MINOR とする。基準は release Skill の「バージョンの大小を決める」",
       "source": "docs/ndf/detail/queue.md",
       "deprecated": [
         "上げ幅"

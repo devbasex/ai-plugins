@@ -42,6 +42,7 @@ from ndf.domains.run import (
 from ndf.domains.run.ai import Called, Failed, Launch, Talked, call_ai, call_talk
 from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
+from ndf.domains.run.issues import Naming
 from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import container, ndf_settings, testenv_sweep
 from ndf.testing import limits as test_limits
@@ -315,6 +316,10 @@ class Outside:
         """受け入れ条件の直し `edits` を本文へ書いて直した所を残し、人へ問う `questions` を着手の条件に足して条件待ちにする（#7034）。
         `material` は要求の承認の材料の章（#7075）。"""
         self.tracker().revise_criteria(number, edits, questions, material)
+
+    def naming_issues(self, number: int) -> list[Naming]:
+        """Issue に本文で触れている Issue（承認を引き継ぐ元の候補。#7253）。"""
+        return self.tracker().naming_issues(number)
 
     def replace_design(self, number: int, unmet: Sequence[str]) -> bool:
         """決まっていない設計の承認を、要求の承認に置き換える（`design_move`。#7077）。`unmet` はマージ済みの PR の残り。"""

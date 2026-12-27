@@ -949,9 +949,9 @@ def _check_flags(run: _Run, version: str, pull: github.Pull) -> dict[str, Any]:
         flags = flag_debt.read_flags(run.git, pull.merge_sha, run.unit.dir)
         if not flags:
             return {}
-        tags = gather.RemoteTags(run.git, run.remote).names()
-        released = [v for v in (run.formats.version_of_tag(run.unit.name, t) for t in tags) if v is not None]
-        found = flag_debt.due_flags(flags, version, released)
+        named = ((run.formats.version_of_tag(run.unit.name, t), t) for t in gather.RemoteTags(run.git, run.remote).names())
+        commits = {v: f"{t}^{{commit}}" for v, t in named if v is not None} | {version: pull.merge_sha}
+        found = flag_debt.due_flags(flags, version, commits, lambda v: gather.committed_at(run.git, commits[v]))
         rows = flag_debt.file_due(_tracker(run), found, version, gather.committed_at(run.git, pull.merge_sha))
         return {"flags": rows} if rows else {}
     except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、出したバージョンの結果は返す

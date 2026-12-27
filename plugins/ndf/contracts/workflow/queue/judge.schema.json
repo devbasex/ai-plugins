@@ -263,7 +263,7 @@
             "compatibility": {"type": "string", "minLength": 1, "description": "互換性。壊れる使い方と移り方。壊れなければそう書く"}
           }
         },
-        "level_reason": {"type": ["string", "null"], "minLength": 1, "description": "そのバージョン種別にした理由"},
+        "level_reason": {"type": ["string", "null"], "minLength": 1, "description": "そのバージョン種別にした理由。minor なら使い方がどう変わるか、major なら利用者が何を手で移行するかを必ず書く"},
         "rollback": {
           "type": ["object", "null"],
           "additionalProperties": false,

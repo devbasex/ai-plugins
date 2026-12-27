@@ -1,4 +1,4 @@
-フィーチャートグル `{key}` は v{since} で入れてから既定で On にしないまま、v{version} までに {minors} つの MINOR の版上げを過ぎた（決める時機は {limit} つ目）。既定で On にするか、機能ごと消すかを決める。フラグを入れた Issue は {issue}。
+フィーチャートグル `{key}` は v{since} で入れてから既定で On にしないまま、v{version} までに {days} 日が過ぎた（決める時機は {limit} 日）。既定で On にするか、機能ごと消すかを決める。フラグを入れた Issue は {issue}。
 
 判断の材料は `ndf run --report` の `by_feature`（On と Off の時間・費用・手戻り）である。On の側が Off の側より悪くなければ On にする。
 
