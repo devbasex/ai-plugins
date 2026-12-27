@@ -74,7 +74,7 @@ worktree 運用の仕組みは、リポジトリ側に `.ndf/worktree.json` が�
 書き方は [references/ndf-settings.md](references/ndf-settings.md) にある。
 
 **機械ごとに違う値は共有設定へ書かない。** ポートの帯・持ち込み物・追従の有無は、
-コミットしない `.ndf/worktree.local.json` へ書く（`init` が `.ndf/.gitignore` で追跡から
+コミットしない `.ndf/worktree.local.json` へ書く（`init` が `.git/info/exclude` で追跡から
 外す）。上書きできる項目と重ね合わせの規則は
 [references/ndf-settings.md](references/ndf-settings.md) の「機械ごとに違う値は個人設定へ
 書く」にある。

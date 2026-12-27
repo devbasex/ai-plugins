@@ -163,7 +163,7 @@ def test_setup_init_and_state(make_repo: Callable) -> None:
     assert setup.state(main).state == setup.ABSENT
     got = setup.init(main)
     assert got.written and setup.state(main).state == setup.PRESENT
-    assert (main / ".ndf" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "worktree.local.json"
+    assert (main / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()[-1] == "/.ndf/worktree.local.json"
     assert not setup.init(main).written  # 既にある設定は上書きしない
     (main / ".ndf" / "worktree.json").write_text("{", encoding="utf-8")
     assert setup.state(main).state == setup.UNREADABLE

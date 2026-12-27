@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 import strategy_fixture
+from ndf.core import places
+from ndf.domains.queue import cli as queue_cli
+from ndf.domains.queue import events, plan, shape, wait
 from ndf.domains.queue import world as world_mod
+from ndf.domains.run import record
+
+from .test_queue_cli import _last, repo  # noqa: F401 （fixture）
+from .test_queue_plan import MAIN, Fake, answer
 
 # コミットの書き手（テストの機械の git の設定に依らない）
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
@@ -83,3 +90,110 @@ def test_ブランチ戦略の設定を読めなくても周を止めない(repo
     before = _git(main, "rev-parse", "HEAD")
     world_mod.World(1).sync_main(str(main))
     assert _git(main, "rev-parse", "HEAD") == before
+
+
+IGNORE = Path(".ndf") / ".gitignore"
+HELD = {"reason": "未コミットの変更がマージを塞いだ", "behind": 142, "files": [".ndf/.gitignore"]}
+OURS = "worktree.local.json\nsettings.local.json\n"
+
+
+def _publish_ignore(repos: tuple[Path, Path], before: str | None) -> None:
+    """`.ndf/.gitignore` を `before` の中身（None なら無い）で両方に置いてから、別の clone が 1 行変えて push する。"""
+    main, writer = repos
+    if before is not None:
+        (writer / IGNORE).write_text(before, encoding="utf-8")
+        _git(writer, "add", "-A")
+        _git(writer, "commit", "-q", "-m", "無視の行を置く")
+        _git(writer, "push", "-q", "origin", "develop")
+        _git(main, "pull", "-q", "--ff-only", "origin", "develop")
+    (writer / IGNORE).write_text(f"new/\n{before or ''}", encoding="utf-8")
+    _git(writer, "add", "-A")
+    _git(writer, "commit", "-q", "-m", "無視の行を変える")
+    _git(writer, "push", "-q", "origin", "develop")
+
+
+@pytest.mark.parametrize("before", ["loop/\n", "loop/", None])
+def test_前のバージョンが足した無視の行だけが塞げば_無視を保ったまま早送りする(repos: tuple[Path, Path], before: str | None) -> None:
+    main, writer = repos
+    _publish_ignore(repos, before)
+    (main / IGNORE).write_text(f"loop/\n{OURS}" if before else OURS, encoding="utf-8")
+    (main / ".ndf" / "settings.local.json").write_text("{}", encoding="utf-8")
+    assert world_mod.World(1).sync_main(str(main)) is None
+    assert _git(main, "rev-parse", "HEAD") == _git(writer, "rev-parse", "HEAD")
+    assert (main / IGNORE).read_bytes() == (writer / IGNORE).read_bytes()
+    assert (main / ".ndf" / "settings.local.json").is_file() and _git(main, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize(("now", "staged"), [(f"loop/\nmine/\n{OURS}", False), (OURS, False), (f"loop/\n{OURS}", True)])
+def test_人が書いた変更があれば_無視の行を触らず早送りしない(repos: tuple[Path, Path], now: str, staged: bool) -> None:
+    main, _writer = repos
+    _publish_ignore(repos, "loop/\n")
+    head = _git(main, "rev-parse", "HEAD")
+    (main / IGNORE).write_text(now, encoding="utf-8")
+    if staged:
+        _git(main, "add", str(IGNORE))
+    behind = world_mod.World(1).sync_main(str(main))
+    assert behind is not None and behind["files"] == [".ndf/.gitignore"] and behind["behind"] == 1
+    assert (main / IGNORE).read_text(encoding="utf-8") == now and _git(main, "rev-parse", "HEAD") == head
+
+
+def test_人の変更も一緒に塞いでいれば_無視の行も触らない(repos: tuple[Path, Path]) -> None:
+    main, writer = repos
+    _publish_ignore(repos, "loop/\n")
+    _write_settings(writer, {})
+    _git(writer, "commit", "-q", "-am", "設定を変える")
+    _git(writer, "push", "-q", "origin", "develop")
+    (main / IGNORE).write_text(f"loop/\n{OURS}", encoding="utf-8")
+    _write_settings(main, {"local": SESSION})
+    behind = world_mod.World(1).sync_main(str(main))
+    assert behind is not None and behind["files"] == [".ndf/.gitignore", ".ndf/settings.json"]
+    assert (main / IGNORE).read_text(encoding="utf-8") == f"loop/\n{OURS}"
+
+
+def test_遅れの数は_別のブランチにいても数え_読めない周は前の値を保つ(repos: tuple[Path, Path]) -> None:
+    main, _writer = repos
+    _git(main, "checkout", "-q", "-b", "topic")
+    world = world_mod.World(1)
+    behind = world.sync_main(str(main))
+    assert behind is not None and "topic" in behind["reason"] and (behind["behind"], behind["files"]) == (1, [])
+    (main / ".ndf" / "project.json").write_text("{", encoding="utf-8")
+    assert world.sync_main(str(main), behind) == behind
+    _git(main, "checkout", "-q", "--", ".ndf/project.json")
+    _git(main, "checkout", "-q", "develop")
+    assert world.sync_main(str(main), behind) is None
+
+
+def test_遅れている間は_状態に理由と数とファイルが出て_待ちが戻る(
+    repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    world = Fake([answer()])
+    world.main_behind = HELD
+    with capsys.disabled():
+        plan.turn(folder, world, [str(repo)])
+    record.stop_dbos()
+
+    seen = wait.wait_events(folder, 0, lambda: True)
+    assert seen.why == wait.EVENT
+    [item] = [i for i in wait.wait_result("queue", seen)["items"] if i["result"] == "main_dir_behind"]
+    assert item["repo"] == str(repo) and "142 コミット" in item["reason"] and ".ndf/.gitignore" in item["reason"]
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)
+    assert queue_cli.main(["--status"]) == 0
+    [row] = [i for i in _last(capsys)["items"] if i["kind"] == "main_dir"]
+    assert (row["result"], row["reason"], row["behind"], row["files"]) == ("main_dir_behind", HELD["reason"], 142, [".ndf/.gitignore"])
+    assert world.notices == []
+
+
+def test_遅れの知らせは_直るまで繰り返さず_直った後にまた遅れたら出す() -> None:
+    state = {**shape.initial(), "repos": {MAIN: shape.new_entry()}}
+
+    def told(behind: dict | None) -> bool:
+        """この周に、待ちを終える事象が足されたか。"""
+        last = events.last_number(state)
+        events.note_main_behind(state, MAIN, behind)
+        return any(e["seq"] > last and e["kind"] in events.WAKE for e in events.events_of(state))
+
+    later = {**HELD, "behind": 143, "reason": "別の理由"}
+    assert [told(b) for b in (None, HELD, HELD, later, None, HELD)] == [False, True, False, False, False, True]

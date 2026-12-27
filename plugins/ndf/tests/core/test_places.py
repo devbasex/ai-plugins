@@ -273,29 +273,39 @@ def test_a_folder_that_cannot_be_made_stops(tmp_path):
     _stops("precondition", lambda: places.prepare("ndf-run", main))
 
 
-@pytest.mark.parametrize("before", [None, "sprints/\nloop/\n", "sprints/"])
-def test_prepare_file_adds_the_ignore_line_once_and_keeps_the_others(tmp_path, before):
+@pytest.mark.parametrize("row", ["scoped-settings-local", "worktree-local"])
+@pytest.mark.parametrize("before", [None, "mine\n", "mine"])
+@pytest.mark.parametrize("place", ["main", "linked"])
+def test_prepare_file_ignores_the_personal_file_without_changing_a_tracked_file(tmp_path, row, before, place):
+    """メインディレクトリからでも `ndf worktree` の作業場所からでも、Git が追うファイルを変えずに無視させる（#7394）。"""
     main = _repo(tmp_path / "main")
     linked = _linked(main, tmp_path / "linked")
-    ignore = main / ".ndf" / ".gitignore"
+    ignore, exclude = main / ".ndf" / ".gitignore", main / ".git" / "info" / "exclude"
+    ignore.parent.mkdir()
+    ignore.write_text("sprints/\n", encoding="utf-8")
+    git_sandbox.sh(main, "add", "-A")
+    git_sandbox.sh(main, "commit", "-q", "-m", "ignore")
+    exclude.unlink(missing_ok=True)
     if before is not None:
-        ignore.parent.mkdir()
-        ignore.write_text(before, encoding="utf-8")
-    for cwd in (linked, main):
-        path = places.prepare_file("worktree-local", cwd)
-        assert path == main / ".ndf" / "worktree.local.json" and not path.exists()
-    lines = ignore.read_text(encoding="utf-8").splitlines()
-    assert lines == [*(before or "").splitlines(), "worktree.local.json"]
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text(before, encoding="utf-8")
+    for _ in range(2):
+        path = places.prepare_file(row, {"main": main, "linked": linked}[place])
+        assert path == main / places.file_relpath(row) and not path.exists()
+    assert exclude.read_text(encoding="utf-8").splitlines() == [*(before or "").splitlines(), f"/{places.file_relpath(row)}"]
     path.write_text("{}", encoding="utf-8")
-    assert _add_all(main) == [".ndf/.gitignore"]
+    assert _add_all(main) == []
+    assert git_sandbox.sh(main, "status", "--porcelain") == ""
 
 
-def test_prepare_file_does_not_write_through_a_symlinked_gitignore(tmp_path):
+def test_prepare_file_does_not_write_through_a_symlinked_exclude(tmp_path):
     main = _repo(tmp_path / "main")
     outside = tmp_path / "outside.txt"
     outside.write_text("keep\n", encoding="utf-8")
-    (main / ".ndf").mkdir()
-    (main / ".ndf" / ".gitignore").symlink_to(outside)
+    exclude = main / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.unlink(missing_ok=True)
+    exclude.symlink_to(outside)
     _stops("precondition", lambda: places.prepare_file("worktree-local", main))
     assert outside.read_text(encoding="utf-8") == "keep\n"
 
@@ -307,6 +317,8 @@ def test_prepare_file_of_an_untracked_or_tracked_row_adds_no_line(tmp_path):
     assert (registry.parent / ".gitignore").read_text(encoding="utf-8") == "*\n"
     places.prepare_file("worktree", main)
     assert not (main / ".ndf" / ".gitignore").exists()
+    exclude = main / ".git" / "info" / "exclude"
+    assert not exclude.exists() or "/.ndf/" not in exclude.read_text(encoding="utf-8")
 
 
 def test_settings_are_read_from_the_main_directory_only_for_rows_whose_keys_are_all_main_keys(tmp_path, monkeypatch):

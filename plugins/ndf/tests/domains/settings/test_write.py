@@ -170,8 +170,7 @@ def test_the_personal_setting_goes_to_the_untracked_local_file(place: Place, cap
     got = _run(capsys, "set", "worktree.follow_branch", "true", "--scope", "local", "--root", str(place.root))
     local = place.root / ".ndf" / "worktree.local.json"
     assert got["items"][1]["scope"] == "local" and place.read(local) == {"version": 1, "follow_branch": True}
-    assert "worktree.local.json" in (place.root / ".ndf" / ".gitignore").read_text(encoding="utf-8").splitlines()
-    assert git_sandbox.sh(place.root, "status", "--porcelain", "--", ".ndf/worktree.local.json") == ""
+    assert git_sandbox.sh(place.root, "status", "--porcelain", "--", ".ndf/worktree.local.json", ".ndf/.gitignore") == ""
 
 
 def test_the_pc_scope_is_written_outside_a_container_and_refused_inside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):

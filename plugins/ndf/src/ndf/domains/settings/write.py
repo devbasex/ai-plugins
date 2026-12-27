@@ -127,7 +127,7 @@ def _scope_writable(opened: core.Settings, scope: str, own: bool) -> None:
 
 
 def _local_file(main: Path, file: str) -> Path:
-    """個人設定のファイル（`.ndf/<名前>.local.json`）。git から外す行を `.ndf/.gitignore` に用意する。表に無いファイルは書かない。"""
+    """個人設定のファイル（`.ndf/<名前>.local.json`）。git から外す行を `.git/info/exclude` に用意する。表に無いファイルは書かない。"""
     name = f"{file.removesuffix('.json')}.local.json"
     row = next((r for r in _ndf_files() if r["location"] == "ndf-main" and r["path"] == name and not r["tracked"]), None)
     if row is None:

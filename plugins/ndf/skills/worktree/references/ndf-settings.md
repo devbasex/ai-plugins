@@ -297,9 +297,9 @@ worktree レジストリの定義は [`../schemas/registry.schema.json`](../sche
 ```
 
 `version` は共有設定と同じく必須で、値は `1` である。追跡から外す登録は
-`.ndf/.gitignore` が持ち、`ndf worktree init` が共有設定と一緒に作る。**既に
-設定があるリポジトリでは作られない。** `git -C "$main_dir" check-ignore -q .ndf/worktree.local.json` が 0 以外で終われば
-登録が無いので、`.ndf/.gitignore` へ `worktree.local.json` を足す。
+リポジトリの `.git/info/exclude`（worktree のすべてが共有し、Git が追わない）が持ち、`ndf worktree init` と
+`ndf worktree create` が足す。`git -C "$main_dir" check-ignore -q .ndf/worktree.local.json` が 0 以外で終われば
+登録が無いので、`ndf worktree init` を打つ。
 
 ### 上書きできる項目
 

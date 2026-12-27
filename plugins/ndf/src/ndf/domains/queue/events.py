@@ -17,6 +17,7 @@ from ndf.domains.queue.shape import (
     CONTINUES,
     ESCALATED,
     KNOWN,
+    MAIN_BEHIND,
     REPEATED,
     VERIFYING,
     escalated_rows,
@@ -50,11 +51,15 @@ WISHES = {WISH_REFLECTED: REFLECTED, WISH_REFUSED: REFUSED}
 HANDED, OPERATION_ANSWERED = "handed", "operation_answered"
 # テーマの残りを待たせている止まりがある・人が止めた実行の、止めた理由が無くなった（`theme_stalls`。#7242）
 THEME_HELD, RERUN_WANTED = "theme_held", "rerun_wanted"
+# メインディレクトリの早送りを見送ったままベースブランチが進み、古い設定で動いている（#7394）
+MAIN_DIR_BEHIND = "main_dir_behind"
+# その事象の `name` と、`--status`・`--wait` の項目の `kind`
+MAIN_DIR = "main_dir"
 # 待ちを終える事象
 WAKE = frozenset(
     {
         *(ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, FILED_OUTSIDE, WISH_REFUSED),
-        *(ESCALATED, HANDED, OPERATION_ANSWERED, THEME_HELD, RERUN_WANTED),
+        *(ESCALATED, HANDED, OPERATION_ANSWERED, THEME_HELD, RERUN_WANTED, MAIN_DIR_BEHIND),
     }
 )
 # 人への知らせの種類（`notices`）→ 事象の種類
@@ -148,6 +153,20 @@ def note_escalated(state: dict[str, Any], main: str, before: Sequence[Mapping[st
     for e in escalated_rows(state["repos"][main]):
         if (e["issue"], e["kind"], e["what"]) not in known:
             add_event(state, ESCALATED, main, f"#{e['issue']}", f"{e['what']}: {e['reason']}")
+
+
+def behind_text(behind: Mapping[str, Any]) -> str:
+    """メインディレクトリの遅れ（`MAIN_BEHIND` の値）を人が読む文。"""
+    files = f"。塞いでいるファイル: {'、'.join(behind['files'])}" if behind["files"] else ""
+    return f"メインディレクトリが {behind['behind']} コミット遅れ、古い設定で動いている: {behind['reason']}{files}"
+
+
+def note_main_behind(state: dict[str, Any], main: str, behind: Optional[Mapping[str, Any]]) -> None:
+    """メインディレクトリの遅れを計画に写し、遅れ始めたときだけ事象を足す。遅れが続く間は、理由や数が変わっても足さない（#7394）。"""
+    entry = state["repos"][main]
+    if behind is not None and entry.get(MAIN_BEHIND) is None:
+        add_event(state, MAIN_DIR_BEHIND, main, MAIN_DIR, behind_text(behind))
+    entry[MAIN_BEHIND] = behind
 
 
 def note_start(state: dict[str, Any], main: str, name: str, failed: Optional[str], resumed: bool = False) -> None:

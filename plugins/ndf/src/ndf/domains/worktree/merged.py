@@ -31,6 +31,7 @@ from typing import Any, Iterable, Optional, Protocol
 
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
+from ndf.core import places
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.worktree import (
     compose_sweep,
@@ -38,6 +39,7 @@ from ndf.domains.worktree import (
     mainlock,
     merged_decide,
     ndf_settings,
+    old_ignore,
     outcomes,
     removal,
     repo,
@@ -61,10 +63,11 @@ class PullsReader(Protocol):
 
 @dataclass
 class Record:
-    """クリーンアップの記録。`items` は 1 件ごとの `{kind, name, result, reason?}`。"""
+    """クリーンアップの記録。`items` は 1 件ごとの `{kind, name, result, reason?}`、`blocking` はメインディレクトリの早送りを塞いだファイル。"""
 
     items: list[dict[str, Any]] = field(default_factory=list)
     stopped: Optional[str] = None
+    blocking: list[str] = field(default_factory=list)
 
     def add(self, kind: str, name: str, result: str, reason: str = "", **extra: Any) -> None:
         item: dict[str, Any] = {"kind": kind, "name": name, "result": result, **extra}
@@ -170,27 +173,57 @@ def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record
     _clean_branch(main, main_dir, pull.head_ref, rec, pull.merge_sha)
 
 
+def _blocking(main: Git, ref: str) -> list[str]:
+    """`ref` への早送りを塞ぐファイル: 未コミットの変更か未追跡のファイルのうち、`ref` までに変わるもの。早送りできない履歴なら空。"""
+    if not main.is_ancestor("HEAD", ref):
+        return []
+    return sorted(set(main.status_paths()) & set(main.changed_files("HEAD", ref, "--no-renames")))
+
+
+def _merge_without_old_ignore(main: Git, ref: str) -> bool:
+    """前のバージョンの NDF が残した無視の行を外して早送りする。できなければ中身を元に戻して False。"""
+    try:
+        taken = old_ignore.take_back(main)
+    except places.PlaceError:  # noqa: NDF401 ファイル: 無視を移せなければ行を外さず、塞いでいるファイルとして知らせる
+        return False
+    if taken is None:
+        return False
+    if main.merge_ff(ref).returncode == 0:
+        return True
+    (main.workdir() / old_ignore.IGNORE).write_bytes(taken)
+    return False
+
+
 def sync_main(main: Git, base: str, remote: str, rec: Record) -> None:
-    """メインディレクトリがベースブランチにいれば fast-forward でマージする。失敗は `rec.stopped` に書く。"""
+    """メインディレクトリがベースブランチにいれば fast-forward でマージする。失敗は `rec.stopped` に、塞いだファイルは `rec.blocking` に書く。
+
+    前のバージョンの NDF が `.ndf/.gitignore` に残した行だけが塞ぐなら、無視を `info/exclude` へ移してマージする（#7394）。"""
+    fetched = main.fetch_branch(remote, base)  # 早送りしないときも、呼び手が遅れを数えられるよう先に取得する
     skip = merged_decide.pull_skip(repo.current_branch(main), base)
     if skip is not None:
         rec.add("main_dir", str(main.cwd), outcomes.KEPT, skip)
         return
-    fetched = main.fetch_branch(remote, base)
     if fetched.returncode != 0:
         rec.add("main_dir", str(main.cwd), outcomes.KEPT, f"git fetch が失敗した（マージしない）: {fetched.stderr.strip()}")
         return
-    done = main.merge_ff(f"{remote}/{base}")
-    if done.returncode == 0:
+    ref = f"{remote}/{base}"
+    done = main.merge_ff(ref)
+    rec.blocking = [] if done.returncode == 0 else _blocking(main, ref)
+    if done.returncode == 0 or (rec.blocking == [old_ignore.IGNORE] and _merge_without_old_ignore(main, ref)):
+        rec.blocking = []
         rec.add("main_dir", str(main.cwd), outcomes.PULLED)
         return
-    dirty = repo.dirty_paths(main)
-    if dirty:
+    if rec.blocking:
         # 利用者の手元の変更には触れない（stash も checkout もしない）。マージだけを見送る
-        rec.add("main_dir", str(main.cwd), outcomes.KEPT, f"未コミットの変更（{len(dirty)} 件）がマージを塞いだためマージしない")
+        rec.add("main_dir", str(main.cwd), outcomes.KEPT, f"未コミットの変更（{len(rec.blocking)} 件）がマージを塞いだためマージしない")
         return
-    rec.stopped = f"メインディレクトリの git merge --ff-only {remote}/{base} が失敗: {done.stderr.strip()}"
+    rec.stopped = f"メインディレクトリの git merge --ff-only {ref} が失敗: {done.stderr.strip()}"
     rec.add("main_dir", str(main.cwd), outcomes.STOPPED, rec.stopped)
+
+
+def held_reason(rec: Record) -> Optional[str]:
+    """`sync_main` がメインディレクトリを早送りしなかった理由。早送りしたなら None。"""
+    return rec.stopped or next((i["reason"] for i in rec.items if i.get("reason")), None)
 
 
 def strategy_of(main_dir: Path, snapshot: Optional[Path]) -> Strategy:

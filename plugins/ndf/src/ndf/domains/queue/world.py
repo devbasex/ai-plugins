@@ -213,21 +213,27 @@ class World(
         """開いている Issue と PR の一覧（`open_list.OpenList`）。周の中では同じ写しを使い回す。"""
         return self._lists.setdefault(main, open_list.OpenList()).rows(issues)
 
-    def sync_main(self, main: str) -> None:
+    def sync_main(self, main: str, before: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
         """メインディレクトリがベースブランチにいて早送りできるときだけ早送りする（#6619）。見送り・失敗は計画を止めず、
-        理由が前の周と変わったときだけ標準エラーに出す（同じ理由を周ごとに繰り返さない）。"""
+        理由が前の周と変わったときだけ標準エラーに出す（同じ理由を周ごとに繰り返さない）。
+
+        見送ったままベースブランチが進んでいれば、理由・遅れているコミットの数・塞いでいるファイルを返す（進んでいなければ None）。
+        git や設定を読めない周は、直ったかが分からないので前の周の値 `before` を返す（#7394）。"""
         repo_git = self._git(main)
-        rec = merged.Record()
+        rec, behind = merged.Record(), before
         try:
             base = merged.strategy_of(Path(main), None).base
             with mainlock.held(repo_git):
-                merged.sync_main(repo_git, base, repo_git.remote(), rec)
+                merged.sync_main(repo_git, base, remote := repo_git.remote(), rec)
+            late = repo_git.commits_behind(f"{remote}/{base}")
+            behind = {"reason": merged.held_reason(rec), "behind": late, "files": rec.blocking} if late else None
         except Exception as exc:  # noqa: BLE001 外部コマンド: git・ブランチ戦略の設定が読めなくても周は続け、次の周でやり直す
             rec.stopped = f"{type(exc).__name__}: {exc}"
-        reason = rec.stopped or next((i["reason"] for i in rec.items if i.get("reason")), None)
+        reason = merged.held_reason(rec)
         if reason is not None and self._sync_said.get(main) != reason:
             print(f"{main} のメインディレクトリを早送りしない: {reason}", file=sys.stderr, flush=True)
         self._sync_said[main] = reason
+        return behind
 
     def limits(self, main: str) -> Mapping[str, Any]:
         return ndf_settings.load(Path(main)).queue

@@ -44,6 +44,7 @@ _LABELS = (
     (events.OPERATION_ANSWERED, "運用の Issue のリクエストに回答が来た（中身は reason）"),
     (events.THEME_HELD, "テーマの残りを待たせている（理由と件数は reason）"),
     (events.RERUN_WANTED, "止めた理由が無くなった（流し直しの頼みは reason）"),
+    (events.MAIN_DIR_BEHIND, "メインディレクトリが遅れたまま（理由・遅れの数・塞いでいるファイルは reason）"),
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),
     (events.WISH_REFUSED, "断った要望（理由は reason）"),
@@ -109,6 +110,8 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": events.STOCKTAKE, "name": event["name"], **repo, "result": result, "reason": event["reason"], **found}
     if event["kind"] in events.WISHES:  # 要望の結果。name は要望の文（#6486）
         return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"]}
+    if event["kind"] == events.MAIN_DIR_BEHIND:
+        return {"kind": events.MAIN_DIR, "name": event["repo"], **repo, "result": event["kind"], "reason": event["reason"]}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
     kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
     more = {k: event[k] for k in ("title", operations.KEY)} if operations.KEY in event else {}  # 運用の Issue の題と次の手順（#7175）

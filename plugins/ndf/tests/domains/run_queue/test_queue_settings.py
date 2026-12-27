@@ -57,7 +57,7 @@ def test_設定に書いた値を次の読みから使う(repo: Path, capsys: py
     assert (priority.rank_of(str(repo), os.environ), scope.scope_of(str(repo), os.environ)) == (2, NOW)
     local = json.loads((repo / ".ndf" / "settings.local.json").read_text(encoding="utf-8"))
     assert local["queue"] == {"priority": 2, "scope": "milestone:03 今"}
-    assert "settings.local.json" in (repo / ".ndf" / ".gitignore").read_text(encoding="utf-8")
+    assert "/.ndf/settings.local.json" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
     capsys.readouterr()
     assert queue_cli.main(["--status"]) == 0
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["metrics"]

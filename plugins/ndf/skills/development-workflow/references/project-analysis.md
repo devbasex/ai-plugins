@@ -134,7 +134,7 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 
 | 外すもの | 外し方 |
 | --- | --- |
-| 個人の値（`.ndf/worktree.local.json`） | `.ndf/.gitignore` に書く。`worktree` Skill の `ndf worktree init` が作る |
+| 個人の値（`.ndf/worktree.local.json`） | リポジトリの `.git/info/exclude` で無視する。`worktree` Skill の `ndf worktree init` が作る |
 | 解析の記録（`.ndf/analysis/project.json`） | `ndf project write` が、`.ndf/analysis/.gitignore`（中身は `*`）を無いときだけ作って外す。すでにある `.gitignore` は書き換えない |
 | 実行時の出力（`.ndf/handoff/` など） | コミットしない。`handoff/` は `.gitignore` にも書かない（[handoff.md](handoff.md)） |
 
