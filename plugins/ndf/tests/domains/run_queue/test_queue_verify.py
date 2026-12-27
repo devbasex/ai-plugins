@@ -340,3 +340,30 @@ def test_確かめの_Issue_を閉じるときに進行へ書く結果は_人の
     verify_run.verify_close(900, written)
     progress = sc.section_text(issues.bodies[900], "## 進行")
     assert 900 in issues.closed and progress and issue_body.human_progress(progress) == []
+
+
+# NOTE: 現状固定（#7376）。場面ごとの回答をまとめた行の回答は、元の Issue の行へそのまま書かれる
+def test_場面ごとの回答は_重い結果を採り_根拠と見たものを順に並べて_1_つにまとまる() -> None:
+    def scene(result: str, **more: Any) -> dict[str, Any]:
+        return {"row": STATUS, "result": result, "evidence": "", "shots": [], "reason": "", "watch": [], **more}
+
+    seen = scene("passed", evidence="見た", shots=["1.png"], watch=["w1"])
+    late = scene("unverified", reason="時間切れ", shots=["2.png"], watch=["w2"], watch_failed=["w2"], step_timeout=True, next_form="split")
+    broken = scene("failed", evidence="落ちた", reason="出ない", watch_failed=["w3"])
+
+    def merged(*scenes: dict[str, Any]) -> dict[str, Any]:
+        return verify_steps.add_parts({}, scenes)[-1]
+
+    assert merged(late) == late
+    assert merged(seen, seen) == {**seen, "evidence": "見た / 見た", "shots": ["1.png"] * 2, "watch": ["w1"] * 2, "watch_failed": []}
+    both = {"row": STATUS, "shots": ["1.png", "2.png"], "watch": ["w1", "w2"]}
+    reason = "場面 1: 通った（見た） / 場面 2: 確かめられなかった（時間切れ）"
+    marks = {"step_timeout": True, "next_form": "split"}
+    assert merged(seen, late) == {**both, "result": "unverified", "evidence": "見た", "reason": reason, "watch_failed": ["w2"], **marks}
+    assert merged(seen, late, broken) == {
+        **both,
+        "result": "failed",
+        "evidence": "見た / 落ちた",
+        "reason": f"{reason} / 場面 3: 通らなかった（出ない）",
+        "watch_failed": ["w2", "w3"],
+    }
