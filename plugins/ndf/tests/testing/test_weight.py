@@ -31,6 +31,29 @@ def test_classify(command, kind):
     assert weight.classify(command, SUITES) == kind
 
 
+@pytest.mark.parametrize(
+    ("command", "kind", "scoped_kind"),
+    [
+        # サブコマンドは対象でない: 対象の指定が無ければ、scoped によらず全体（#7407）
+        ("npx vitest run", "whole", "whole"),
+        ("npx vitest run --shard=1/3", "whole", "whole"),
+        ("vitest --reporter dot run", "whole", "whole"),
+        ("npx playwright test --project chromium", "whole", "whole"),
+        # 対象の指定があれば範囲テスト
+        ("npx vitest run a.test.ts", None, "scope"),
+        ("vitest run --project unit src/a.test.ts", None, "scope"),
+        ("vitest run run", None, "scope"),  # 2 つ目の語は絞り込みの語
+        ("npx playwright test e2e/a.spec.ts", None, "scope"),
+        # サブコマンドを持たない実行器では、同じ綴りの語も対象
+        ("pytest test", None, "scope"),
+    ],
+)
+def test_runner_subcommand_is_not_a_target(command, kind, scoped_kind):
+    suites = [{"runner": "vitest"}, {"runner": "playwright"}, {"runner": "pytest"}]
+    assert weight.classify(command, suites) == kind
+    assert weight.classify(command, suites, scoped=True) == scoped_kind
+
+
 def test_word_list_is_read_as_one_command():
     assert weight.is_heavy(["python", "-m", "pytest", "-n", "2", "a.py"], SUITES)
     assert not weight.is_heavy(["pytest", "a.py"], SUITES)

@@ -1,7 +1,7 @@
 """重い処理の判定（#2711 の決定 4）。ファイルもプロセスも触らない純粋な関数だけを置く。
 
-判定は設定（`.ndf/project.json` の `test.suites`）の `runner` と `command` だけを照らし、実行器の一覧を持たない。
-持つのは並列の指定の語の表と、コマンドの位置を探すときに読み飛ばすラッパーの表だけである。
+判定は設定（`.ndf/project.json` の `test.suites`）の `runner` と `command` だけを照らし、テストの実行器かを一覧で決めない。
+持つのは並列の指定の語の表、コマンドの位置を探すときに読み飛ばすラッパーの表、対象と取り違えるサブコマンドの表だけである。
 hook の `strict` がラッパーの表を読むため、標準ライブラリだけを読む（`contracts/hooks/imports.json` の `stdlib_only`）。
 """
 
@@ -21,6 +21,8 @@ DOCKER = "docker"
 # コンテナの中で打つ語（`docker compose run … <runner>`）も、後ろの語へコマンドの位置を渡す（#6374）
 CONTAINER_LAUNCHERS = frozenset({DOCKER, "docker-compose", "podman"})
 LAUNCHERS = frozenset({"uv", "uvx", "python", "python3", "npx", "pnpm", "yarn", "npm", "bunx", "poetry", "pipx"}) | CONTAINER_LAUNCHERS
+# テストを流すサブコマンド（実行器 → 語）。対象の語に数えない（`vitest run` は対象の指定の無い全体の実行。#7407）
+RUN_SUBCOMMANDS = {"vitest": "run", "playwright": "test"}
 # シェルの区切り（単純コマンドの境）とリダイレクトを作る文字
 _SEPARATOR_CHARS = frozenset(";&|()\n")
 _REDIRECT_CHARS = frozenset("<>&|")
@@ -226,9 +228,12 @@ def _runner_args(words: Sequence[str], suite: Mapping[str, object]) -> list[str]
     return None if pos is None else list(words[pos + 1 :])
 
 
-def _targets_whole(args: Sequence[str]) -> bool:
-    """対象が全体（無いか `.` だけ）か。"""
-    return all(t == "." for t in _targets(args))
+def _targets_whole(args: Sequence[str], runner: object) -> bool:
+    """対象が全体（無いか `.` だけ）か。先頭の語が `runner` のサブコマンドなら対象に数えない。"""
+    targets = _targets(args)
+    if targets and targets[0] == RUN_SUBCOMMANDS.get(str(runner)):
+        targets = targets[1:]
+    return all(t == "." for t in targets)
 
 
 def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool) -> str | None:
@@ -238,7 +243,7 @@ def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool
         return None
     if _has_parallel(args):
         return SCOPE
-    if _targets_whole(args):
+    if _targets_whole(args, suite.get("runner")):
         return WHOLE
     return SCOPE if scoped else None
 
