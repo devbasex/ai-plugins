@@ -102,18 +102,15 @@ def browser(
 CDP 接続先の既存コンテキスト (ログイン済み Session) を返す。標準のテストコードは無変更で既存セッションを利用できる。
 
 ```python
-@pytest.fixture(scope="session")
-def context(browser, pwk_config, _cdp_default_context):
-    """cdp-remote: 既存コンテキスト / local: 新規コンテキスト"""
-    if pwk_config.browser.mode == "cdp-remote" and _cdp_default_context is not None:
-        yield _cdp_default_context
-    else:
-        ctx = browser.new_context()
-        yield ctx
-        ctx.close()
+@pytest.fixture
+def context(new_context, _cdp_default_context):
+    """cdp-remote: 既存コンテキスト / local: テストごとの新規コンテキスト"""
+    if _cdp_default_context is not None:
+        return _cdp_default_context
+    return new_context()
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def page(context, pwk_config):
     """cdp-remote: 既存ページ / local: 新規ページ"""
     if pwk_config.browser.mode == "cdp-remote" and context.pages:
@@ -123,6 +120,9 @@ def page(context, pwk_config):
         yield pg
         pg.close()
 ```
+
+`context` を書き換えるときも `new_context` で作る。`browser.new_context()` を直接呼ぶと、設定の `verify_tls`・Basic 認証・HAR がテスト本体に効かない。
+`cdp-remote` の既存コンテキストには、この 3 つの設定は効かない。証明書と Basic 認証は、接続先の Chrome の側で通しておく。
 
 ## run.sh での利用
 

@@ -62,7 +62,7 @@ addopts = "--headed --browser firefox --tracing retain-on-failure"
 | fixture | `pwk_evidence` | NDF | function | HAR / trace / console / pageerror の集中管理 |
 | fixture | `pwk_accessibility_scan` | NDF | function | 任意のタイミングで axe-core を 1 回実行 |
 | fixture | `pwk_web_vitals_measure` | NDF | function | 任意のタイミングで Core Web Vitals を 1 回計測 |
-| fixture | `browser_context_args` (override) | NDF | function | HAR `record_har_path` を inject (上書きしないこと) |
+| fixture | `browser_context_args` (override) | NDF | function | HAR `record_har_path` と、設定の `verify_tls`・Basic 認証を inject (上書きするときは 5.1 の形で元の値を残す) |
 | marker | `@pytest.mark.page_role(...)` | NDF | — | accessibility / web_vitals autouse の判定 (auto_roles 設定に従う) |
 | marker | `@pytest.mark.role(role_id)` | NDF | — | report.md 集計用 (login は `pwk_role_<id>` 側で行う) |
 | marker | `@pytest.mark.phase(num)` / `priority(level)` | NDF | — | report.md ソート / フェーズ集計 |
@@ -81,7 +81,7 @@ addopts = "--headed --browser firefox --tracing retain-on-failure"
 import pytest
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def browser_context_args(browser_context_args):
     return {
         **browser_context_args,
@@ -91,7 +91,7 @@ def browser_context_args(browser_context_args):
     }
 ```
 
-NDF の `browser_context_args` (HAR `record_har_path` を注入する関数 scope) を併用する場合、**NDF の override が優先される**。利用者は `viewport` / `locale` 等の追加情報のみを混ぜる形にする。
+引数の `browser_context_args` には、NDF が足した HAR・`verify_tls`・Basic 認証の設定が入っている。**`**browser_context_args` で元の値を残し**、`viewport` / `locale` 等の追加情報だけを足す。NDF の fixture は関数 scope なので、`scope="session"` を付けると ScopeMismatch のエラーになる。
 
 ### 5.2 1 件のテストだけ context を変える
 

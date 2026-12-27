@@ -48,6 +48,38 @@ def _same_origin(origin_url: str, base_url: str) -> bool:
     )
 
 
+def _origin_of(url: str) -> str:
+    """``url`` の origin を、ブラウザと同じ表記 (既定のポートは省く) で返す。"""
+    parts = urlsplit(url)
+    host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname
+    default_port = {"http": 80, "https": 443}.get(parts.scheme)
+    port = "" if parts.port in (None, default_port) else f":{parts.port}"
+    return f"{parts.scheme}://{host}{port}"
+
+
+def _target_context_args(
+    *,
+    base_url: str,
+    basic_auth_user: str,
+    basic_auth_password: str,
+    verify_tls: bool,
+    requires_basic_auth: bool,
+) -> dict[str, Any]:
+    """設定の ``verify_tls`` と Basic 認証を ``browser.new_context`` の引数にする。
+
+    ログイン用とテスト本体の両方の context が使う。認証情報は ``base_url`` の
+    origin にだけ送る (``origin`` を省くと、401 を返すどのサーバにも送られる)。
+    """
+    args: dict[str, Any] = {"ignore_https_errors": not verify_tls}
+    if requires_basic_auth:
+        args["http_credentials"] = {
+            "username": basic_auth_user,
+            "password": basic_auth_password,
+            "origin": _origin_of(base_url),
+        }
+    return args
+
+
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
@@ -123,15 +155,15 @@ def _login_and_get_storage_state(
     """
     browser = playwright.chromium.launch(headless=True)
     try:
-        ctx_kwargs: dict[str, Any] = {
-            "ignore_https_errors": not verify_tls,
-        }
-        if role.login.requires_basic_auth:
-            ctx_kwargs["http_credentials"] = {
-                "username": basic_auth_user,
-                "password": basic_auth_password,
-            }
-        context = browser.new_context(**ctx_kwargs)
+        context = browser.new_context(
+            **_target_context_args(
+                base_url=base_url,
+                basic_auth_user=basic_auth_user,
+                basic_auth_password=basic_auth_password,
+                verify_tls=verify_tls,
+                requires_basic_auth=role.login.requires_basic_auth,
+            )
+        )
         context.set_default_navigation_timeout(nav_timeout_ms)
         context.set_default_timeout(nav_timeout_ms)
 

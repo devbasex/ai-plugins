@@ -43,12 +43,36 @@ scenario-test/
 `scenario.config.yaml` で以下を編集します。
 
 - `target.base_url`: テスト対象 URL
-- `target.basic_auth`: Basic 認証 (省略可)
+- `target.basic_auth`: Basic 認証 (省略可)。`requires_basic_auth: true` のロールの `pwk_role_<id>` を引数に取るテストで、`base_url` の origin にだけ送る
+- `verify_tls`: `false` で証明書の検査を外す。ログインとテスト本体の両方に効く (`tests/conftest.py` が古い形のときは[直してから使う](#古い-testsconftestpy-を直す))
 - `roles`: ログインロール定義 (id / login.path / login.fields)
 - `playwright`: viewport / step delay / overlay / trace / HAR mode
 - `accessibility`: axe-core 自動スキャン (page_role による起動条件)
 - `web_vitals`: Core Web Vitals 自動計測 (page_role による起動条件)
 - `body_check`: PHP / SSR エラー文字列検出 (default 有効)
+
+### 古い tests/conftest.py を直す
+
+`init_project.sh` / `init_project.bat` を再実行しても、既にある `tests/conftest.py` は上書きされません。
+その中の `context` が `browser.new_context()` を引数なしで呼んでいると、`verify_tls`・
+Basic 認証・HAR の設定がテスト本体に効きません。次のように手で直してください。
+
+1. `context` を次の形に置き換える
+
+   ```python
+   @pytest.fixture
+   def context(new_context, _cdp_default_context):
+       if _cdp_default_context is not None:
+           return _cdp_default_context
+       return new_context()
+   ```
+
+2. `page` の `@pytest.fixture(scope="session")` を `@pytest.fixture` に変える (中身はそのまま)
+3. 自分で足した fixture のうち、`context` か `page` を引数に取るものからも `scope="session"` を外す
+   (残すと ScopeMismatch のエラーになる)
+
+直した後は、`browser.mode: local` ではテストごとに新しい context を使います。前のテストの
+ログインは引き継がれないので、ログインが要るテストは `pwk_role_<id>` を引数に取ります。
 
 ## テストの書き方
 
@@ -109,6 +133,7 @@ web vitals (LCP/CLS/TTFB) が **autouse で自動実行** されます。
 | `uv が見つかりません` | https://docs.astral.sh/uv/ を参照してインストール |
 | `playwright install chromium` が失敗 | オフライン環境なら `PLAYWRIGHT_BROWSERS_PATH` を共有キャッシュへ向ける |
 | pytest plugin が discover されない | `cd scenario-test && uv sync` を再実行。または `tests/conftest.py` に `pytest_plugins = ["playwright_kit.pytest_plugin"]` を追加 |
+| 設定は正しいのに、テスト本体の `page.goto` が 401 か証明書のエラーになる | `tests/conftest.py` の `context` が `browser.new_context()` を直接呼んでいないか確かめ、呼んでいれば「[古い tests/conftest.py を直す](#古い-testsconftestpy-を直す)」のとおりに直す |
 | 成果物 `reports/` の場所が想定と違う | `--pwk-out-dir` で明示的に指定する |
 
 ## ドキュメント

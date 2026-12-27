@@ -30,7 +30,6 @@ from playwright_kit.pytest_report import PwkTestEntry, write_report
 #  全 test に対して discover される)。
 pytest_plugins = [
     "playwright_kit.fixtures.auth",
-    "playwright_kit.fixtures.evidence",
     "playwright_kit.fixtures.accessibility",
     "playwright_kit.fixtures.web_vitals",
     "playwright_kit.fixtures.body_check",
@@ -114,6 +113,11 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     for name, doc in _PWK_MARKERS:
         config.addinivalue_line("markers", f"{name}: {doc}")
+
+    # evidence は pytest-playwright の ``browser_context_args`` を上書きする。同名の fixture は後に
+    # 登録した plugin のものが効き、entry-point の読み込み順は環境で変わるため、すべての
+    # entry-point を読み終えたここで登録する (``pytest_plugins`` に書くと上書きが効かないことがある)。
+    config.pluginmanager.import_plugin("playwright_kit.fixtures.evidence")
 
     # 動的 fixture 登録のため、可能なら Config を early load する。
     cfg = _try_load_config_silently(config)

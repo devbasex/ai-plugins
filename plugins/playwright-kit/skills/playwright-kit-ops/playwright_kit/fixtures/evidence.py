@@ -4,6 +4,7 @@ pytest-playwright が提供する ``browser_context_args`` / ``context`` / ``pag
 fixture と組み合わせて、test 関数ごとに以下を自動収集する:
 
 - HAR: ``browser_context_args`` に ``record_har_path`` を inject
+  (設定の ``verify_tls`` と Basic 認証も同じ fixture で渡す)
 - trace: ``context.tracing.start`` / ``stop`` (``--pwk-no-evidence`` で無効化)
 - console.error / pageerror: page listener として attach
   (``tolerated_console_errors`` / ``tolerated_page_errors`` でフィルタ)
@@ -20,11 +21,12 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 import pytest
 
 from playwright_kit.config import Config, PlaywrightConfig
+from playwright_kit.fixtures.auth import _target_context_args
 
 
 # ---------------------------------------------------------------------------
@@ -243,11 +245,29 @@ def _resolve_har_mode(pytestconfig, pwk_config) -> str:
     return PlaywrightConfig().har_mode
 
 
+def _context_args_from_config(config: Config, fixturenames: Iterable[str]) -> dict[str, Any]:
+    """設定の ``verify_tls`` と、test が使うロールの Basic 認証を context の引数にする。"""
+    names = set(fixturenames)
+    return _target_context_args(
+        base_url=config.base_url,
+        basic_auth_user=config.basic_auth.user,
+        basic_auth_password=config.basic_auth.password,
+        verify_tls=config.verify_tls,
+        requires_basic_auth=any(
+            role.login.requires_basic_auth and f"pwk_role_{role_id}" in names for role_id, role in config.roles.items()
+        ),
+    )
+
+
 @pytest.fixture()
 def browser_context_args(browser_context_args, request, pytestconfig, pwk_out_dir, _pwk_config_optional) -> dict[str, Any]:
     """pytest-playwright の ``browser_context_args`` を function scope で override し、
     1 test = 1 HAR を実現する (Codex Major 1)。
 
+    - 設定の ``verify_tls`` を渡す。``requires_basic_auth`` のロールを使う test には
+      Basic 認証も渡す (HAR の設定に関わらず効く)。ロールは test の引数か、その
+      fixture の引数で見分ける。context を作った後に ``request.getfixturevalue`` で
+      呼んだロールは見分けられない。
     - scope を function に変更し、``request.node`` ごとに ``case_dir/request.har``
       を ``record_har_path`` に inject する。
     - session 共通 HAR (``session.har``) は廃止。これにより
@@ -262,6 +282,8 @@ def browser_context_args(browser_context_args, request, pytestconfig, pwk_out_di
     """
     no_evidence = bool(pytestconfig.getoption("pwk_no_evidence", default=False))
     args = dict(browser_context_args or {})
+    if _pwk_config_optional is not None:
+        args = {**_context_args_from_config(_pwk_config_optional, request.fixturenames), **args}
     if no_evidence:
         return args
 
