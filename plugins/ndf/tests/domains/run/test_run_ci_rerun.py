@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -81,7 +83,8 @@ class Flaky(Fake):
 
 @pytest.fixture(autouse=True)
 def _required(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ci_rerun.time, "sleep", lambda seconds: None)
+    # `ci_rerun` の待ちだけを替える。標準の `time.sleep` を替えると、DBOS の裏のスレッドが間隔を置かずに回り続ける（#7418）
+    monkeypatch.setattr(ci_rerun, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda seconds: None))
     path = repo / ".ndf/project.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "ci": {"required_checks": ["test", "lint"]}}))
     git(repo, "commit", "-qam", "必須のチェック")
