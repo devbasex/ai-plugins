@@ -1,0 +1,1 @@
+{"term": "検証用のリポジトリ", "context": "ndf-parallel", "meaning": "確かめの環境の設定の `writable_repos` に並べた、`ndf verify` の AI が Issue・PR・ブランチを操作してよいリポジトリ。名前か、名前を入れた環境変数の名前で指す。承認ゲートの確定とリリースは、ここでも AI が行わない", "code": "writable_repos", "source": "plugins/ndf/src/ndf/domains/queue/verify_plan.py"}

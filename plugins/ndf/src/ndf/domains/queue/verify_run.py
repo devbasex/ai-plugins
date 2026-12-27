@@ -412,6 +412,18 @@ def kept_answers(path: Path, texts: Sequence[str]) -> list[dict[str, Any]]:
     return list(by_row([a for a in map(_kept_answer, lines) if a is not None], texts).values())
 
 
+def _environment_words(environment: str, about: Mapping[str, Any]) -> dict[str, Any]:
+    """手順の AI と確かめの AI への指示に入れる、環境の名前・説明・検証用のリポジトリ（#7429）。名前で指しても環境変数で指しても同じになるよう、
+    説明からは `writable_repos` を除き、引いた後の名前だけを渡す。"""
+    repos, unusable = verify_plan.writable_repos(about, os.environ)
+    lacking = f"（値が無いか形が違い、許しにならなかった環境変数: {', '.join(unusable)}）" if unusable else ""
+    return {
+        "environment": environment,
+        "about": {k: v for k, v in about.items() if k != verify_plan.WRITABLE_REPOS},
+        "writable": f"{', '.join(repos) or '無し'}{lacking}",
+    }
+
+
 class RealOutside:
     """`ndf verify` の本物の外の口。"""
 
@@ -434,9 +446,8 @@ class RealOutside:
             f"- {ROW_ID.format(i)}: {r['text']}{''.join(note for form, note in FORM_NOTES.items() if r.get(form))}"
             for i, r in enumerate(rows, 1)
         )
-        prompt = contracts.load_text(PLAN_PROMPT).format(
-            environment=environment, about=dict(about), rows=shown, seconds=f"{ai_seconds():g}"
-        )
+        words = _environment_words(environment, about)
+        prompt = contracts.load_text(PLAN_PROMPT).format(**words, rows=shown, seconds=f"{ai_seconds():g}")
         answer = self._ask(prompt, PLAN_SCHEMA, "Read,Grep,Glob")
         return list(answer["steps"])
 
@@ -446,7 +457,7 @@ class RealOutside:
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="step-", dir=folder) as made:  # AI が書ける、作業場所の中に置く
             kept = Path(made) / KEPT
-            given = {"environment": environment, "about": dict(about), "do": step["do"], "rows": shown, "kept": kept}
+            given = {**_environment_words(environment, about), "do": step["do"], "rows": shown, "kept": kept}
             try:
                 answer = self._ask(contracts.load_text(STEP_PROMPT).format(**given), STEP_SCHEMA, TOOLS)
             except Failed as failed:
