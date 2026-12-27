@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -477,6 +477,16 @@ def _item_extras(
     ]
 
 
+def _approval_items(main: str, entry: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+    """承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）。"""
+    for a in entry[APPROVALS]:
+        held = APPROVAL_HELD if a.get(HELD) else "asking"
+        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
+        # 計画で流す PR は GitHub の番号なので、Redmine のチケットへ結ばない（#7219）
+        ticket = None if a["issue"] in open_pulls.planned(entry) else tracker.ticket_link(main, a["issue"], os.environ)
+        yield {**asked, "approval": _with_links(a["approval"], a["issue"], ticket)}
+
+
 def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """リポジトリ 1 つの Issue とバージョンを出す質問の項目。`common` は計画の全体にかかる待っている理由の種類、`own` はこのマシンの計画の
     リポジトリの名前（ほかのリポジトリが起票した Issue を見分ける）。"""
@@ -484,12 +494,7 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: fro
     items = [{"kind": "issue", "name": f"#{n}", "repo": main, "result": kind, "reason": why} for kind, n, why in _issue_rows(entry, asked)]
     items += _handed_items(main, entry)
     extras = _item_extras(main, entry, asked)
-    for a in entry[APPROVALS]:  # 承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）
-        held = APPROVAL_HELD if a.get(HELD) else "asking"
-        asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
-        # 計画で流す PR は GitHub の番号なので、Redmine のチケットへ結ばない（#7219）
-        ticket = None if a["issue"] in open_pulls.planned(entry) else tracker.ticket_link(main, a["issue"], os.environ)
-        items.append({**asked, "approval": _with_links(a["approval"], a["issue"], ticket)})
+    items += _approval_items(main, entry)
     titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
     late = {f"#{n}": rows for n, rows in verify_cycle.arrivals_by_issue(entry).items()}
