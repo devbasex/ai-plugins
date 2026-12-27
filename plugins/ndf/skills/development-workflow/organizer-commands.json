@@ -117,6 +117,20 @@
       "window": null,
       "events": []
     },
+    "hold": {
+      "when": "人が進める Issue を絞るために、番号を挙げて今は進めないと決めた（続きは残る。外すときは ndf supervisor --unhold <番号>）",
+      "command": "ndf supervisor --hold <番号>...",
+      "avoid": "別の Issue が閉じるまで待たせるだけのとき（ndf supervisor --ask で頼む）・計画を全部止めるとき（ndf supervisor --pause）",
+      "window": null,
+      "events": []
+    },
+    "clear_queue": {
+      "when": "人が待っている Issue をキューから外すと決めた（範囲の外だけなら --out-of-scope を付ける）",
+      "command": "ndf supervisor --clear-queue",
+      "avoid": "もう入れたくない Issue があるとき（次の判断でまた入り得るので ndf supervisor --hold <番号> で保留する）",
+      "window": null,
+      "events": []
+    },
     "carry": {
       "when": "止まっている計画と実行の続きを、別の PC で進める（別の PC では、同じパスのリポジトリで ndf supervisor --import <ファイル>）",
       "command": "ndf supervisor --export <ファイル>",

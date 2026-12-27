@@ -57,7 +57,24 @@ from ndf.domains.queue import (
     verify_steps,
     verify_usage,
 )
-from ndf.domains.queue.shape import ORDER, RUNNING, VERIFY, VERIFY_FILED, WAITING, WAITS
+from ndf.domains.queue.failures import drop_closed_failures
+from ndf.domains.queue.shape import (
+    CONTINUES,
+    ESCALATED,
+    HOLDS,
+    ORDER,
+    PEOPLE,
+    RUNNING,
+    STUCK_KIND,
+    UNBLOCK,
+    VERIFY,
+    VERIFY_FILED,
+    VERIFYING,
+    WAITING,
+    WAITS,
+    drop_rows,
+    escalated_rows,
+)
 from ndf.domains.queue.verify_plan import new_verify, verify_of
 from ndf.domains.run import ai, release_checks, remeasure
 from ndf.domains.run.spend import Spend
@@ -484,7 +501,6 @@ def _read_watches(world: World, main: str, entry: dict[str, Any], got: dict[str,
         return
     try:
         rows = world.watch_rows(main)
-        got["watch"] = [r["number"] for r in rows]
         queries = list(dict.fromkeys(q for r in rows for q in verify_results.watch_queries(r["body"])))
         counts = world.watch_counts(main, queries) if queries else {}
         for row in rows:
@@ -498,11 +514,38 @@ def _read_watches(world: World, main: str, entry: dict[str, Any], got: dict[str,
     got["watch_at"] = now.isoformat(timespec="seconds")
 
 
+def read_watched(world: World, main: str, entry: dict[str, Any]) -> None:
+    """切り出した Issue の番号を計画へ写す。検知の間隔を待たず、確かめを流さない設定でも読む。読めなければ前の値のまま続ける（#6890）。"""
+    try:
+        entry[VERIFY] = {**verify_of(entry), "watch": [r["number"] for r in world.watch_rows(main)]}
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 読めなければ次の周で読み直す
+        _warn(main, "切り出した Issue の番号を読めない", exc)
+
+
+def watched_issues(entry: Mapping[str, Any]) -> set[int]:
+    """検証困難から切り出した Issue。検知だけを行い、`ndf run` では流さない。"""
+    return set(verify_of(entry)["watch"])
+
+
+def drop_watched(entry: dict[str, Any]) -> None:
+    """切り出した Issue を、キュー・止まり・待ち・人への質問・続いた失敗から外す。検知は GitHub の一覧から読むので続く（#6890）。"""
+    watched = watched_issues(entry)
+    if not watched:
+        return
+    for key in ("queue", UNBLOCK, PEOPLE):
+        entry[key] = [n for n in entry[key] if n not in watched]
+    for key in ("stuck", "asks", WAITS, VERIFYING, CONTINUES, HOLDS):
+        if key in entry:  # 前の形の計画の途中の周には無い項目がある
+            drop_rows(entry, key, watched)
+    drop_closed_failures(entry, watched)
+    entry[ESCALATED] = [e for e in escalated_rows(entry) if e["kind"] != STUCK_KIND or e["issue"] not in watched]
+
+
 def verify_held(entry: Mapping[str, Any]) -> set[int]:
     """`ndf run` で流さない Issue: 流している・待たせている確かめの Issue と、切り出した Issue。流すのを待つ確かめの Issue は、キューの順に
     `ndf verify` で流す（`kind_of`）。"""
     got = verify_of(entry)
-    return {run["issue"] for run in got["runs"] if run["state"] != QUEUED} | set(got["watch"])
+    return {run["issue"] for run in got["runs"] if run["state"] != QUEUED} | watched_issues(entry)
 
 
 def kind_of(entry: Mapping[str, Any], number: int) -> Optional[str]:

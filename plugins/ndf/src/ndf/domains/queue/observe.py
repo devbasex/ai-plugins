@@ -6,7 +6,7 @@
 マージを止める求め（`order.hold_merges`）を書き、直す Issue（無ければ起票。題が同じなら作らない）をキューの先頭に入れ、バージョンを出さない。
 直す Issue は計画の `base_red` に 1 件だけ持つ。CI が通ったら求めを消し、止めたマージが続く（#5894）。
 落ちたジョブがすべてジョブの準備（ランナーの用意・イメージの取得）で落ちていれば、直す Issue を流す前に上限の回数まで AI を使わずに
-流し直し、終わるまでマージを止めておく（`_rerun_setup`。#6660）。
+流し直し、終わるまでマージを止めておく（`base_guard`。#6660）。
 止めるのは定期実行（schedule）でない必須のチェックが落ちたときだけで、ほかの落ちたチェックは開いた Issue にするだけにする（`base_loose`）。
 直す Issue が閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く。開けなければ流さない（#6094）。
 
@@ -69,13 +69,13 @@ from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
     debt_first,
     answers,
-    base_fix_text,
     decisions,
     design_moves,
     filed,
     history,
     holds,
     open_pulls,
+    person_holds,
     operations,
     own_locks,
     referee,
@@ -88,6 +88,7 @@ from ndf.domains.queue import (
     ticket_target,
     trigger,
     verifications,
+    verify_cycle,
 )
 from ndf.domains.queue.failures import (
     count_failure,
@@ -111,7 +112,6 @@ from ndf.domains.queue.shape import (
     AB_STOPS,
     AGAIN,
     APPROVALS,
-    BASE_LOOSE,
     BASE_RED,
     CHECK_MISSING,
     CI_WAITING,
@@ -128,7 +128,6 @@ from ndf.domains.queue.shape import (
     FIX_ENDED,
     KNOWN,
     LAUNCH,
-    LOOSE,
     NEWER_VERSION,
     NOTICED,
     PAIR_RELEASES,
@@ -142,7 +141,6 @@ from ndf.domains.queue.shape import (
     RELEASE_STOP,
     RELEASE_TOLD,
     REPEATED,
-    RERUNS,
     LOST_RUNS,
     RETRIED,
     RUNNING,
@@ -160,7 +158,7 @@ from ndf.domains.queue.shape import (
     fix_of,
     issue_name,
     locked_issues,
-    put_fix_first,
+    person_held,
     release_row,
     release_state,
     replace_row,
@@ -168,7 +166,6 @@ from ndf.domains.queue.shape import (
     shown_issues,
     waiting_issues,
 )
-from ndf.domains.run.ci_rerun import LIMIT as RERUN_LIMIT
 from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks
 from ndf.domains.run import material as approval_material
 
@@ -200,7 +197,8 @@ def _sort_run(
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
     drop_row(entry, CONTINUES, number)  # 続きを流した。partial で終わったら `_settle_runs` が残りを読み直す（#6608）
-    if got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry):
+    added = got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry)
+    if person_holds.park_stopped(entry, number, got) or added:  # 人が保留した Issue も、止まりにも失敗にも数えない（#6986）
         return False, None  # 足された着手の条件を待つ。止まりにも失敗にも数えず、揃ったら止まった工程の続きから流す（#6617）
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
@@ -237,7 +235,7 @@ def _patrol_again(entry: dict[str, Any], number: int, waited: bool, retries: int
 
 def _paused_or_lost(got: Optional[str], reason: Optional[str]) -> bool:
     """失敗でなく中断で終わった実行か（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）。続きを起動する。"""
-    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON))
+    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in halt.RESUMED)
 
 
 def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str]) -> bool:
@@ -254,7 +252,7 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
     """止まった Issue を計画の `stuck` へ置き、判断へ渡す出来事を返す。記録の変わらない止まりは覚え、知らせた止まりと同じなら
     フラグ `known` を付けて、判断が扱いを決めるまで事象にも判断の出来事にもしない（#6157）。
     人の要望で待たせている Issue は、止まりに置かず出来事にもしない（待たせる 1 行だけで出し、待ちが外れたら `read_holds` が扱う。#6803）。"""
-    if row["issue"] in holds.holding(entry):
+    if row["issue"] in holds.holding(entry) | person_held(entry):
         return False, None
     if known:
         replace_row(entry, "stuck", {**row, KNOWN: True})
@@ -310,11 +308,13 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
+    verify_cycle.read_watched(world, main, entry)
     apply_verifications(world, main, entry)
     apply_decisions(world, main, entry)
     note_intake(world, main)
     read_waits(world, main, entry)
     read_holds(world, main, entry)
+    verify_cycle.drop_watched(entry)  # blocked by・着手の条件・人の要望の待ちから戻った分も外す（#6890）
     with _keep_previous("必要でなくなった作る前の承認を取り下げられない"):
         design_moves.withdraw_unneeded(world, main, entry)
     with _keep_previous("設計の承認を要求の承認に置き換えられない"):
@@ -403,7 +403,8 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     before = waiting_issues(entry)
     with _keep_previous("条件待ちの Issue を読めない"):
         rows = start_waits.written_rows(ticket_target.waiting_with_named(world, main, entry), {*entry["running"], *locked_issues(entry)})
-        waits = start_waits.refreshed_waits(rows, entry[WAITS])
+        watched = verify_cycle.watched_issues(entry)  # `count:` の行は検知だけが読み、揃っても流さない（#6890）
+        waits = start_waits.refreshed_waits([r for r in rows if r["number"] not in watched], entry[WAITS])
         _read_conditions(world, main, entry, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)
@@ -543,103 +544,6 @@ def drop_closed(entry: dict[str, Any]) -> None:
     entry.setdefault(CONTINUES, [])  # 前の形の計画の途中の周には項目が無い
     drop_rows(entry, CONTINUES, closed)
     entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed or e["kind"] == referee.WORKTREE_KIND]
-
-
-def _open_fix(world: World, main: str, entry: Mapping[str, Any], red: Mapping[str, Any]) -> Optional[int]:
-    """開いた直す Issue の番号。無ければ起票し、閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く（#6094）。
-    起票か開き直しができなければ None（閉じた Issue を流さない。次の間隔でやり直す）。"""
-    fix = fix_of(entry)
-    try:
-        if fix is None:
-            fix = world.umbrella(main, f"デフォルトブランチ {red['branch']} の CI が落ちている", base_fix_text.base_fix_body(red))
-        elif entry[BASE_RED].get("failed") != red["failed"]:
-            world.append(main, fix, base_fix_text.base_fix_body(red))
-        world.reopen(main, fix)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくてもマージは止め、次の間隔で起票し直す
-        print(f"{main} のデフォルトブランチを直す Issue を開けない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        return None
-    return fix
-
-
-def _note_loose(world: World, main: str, entry: dict[str, Any], red: Optional[Mapping[str, Any]]) -> None:
-    """マージを止めない落ちたチェック（必須でない・定期実行）を、開いた Issue にするだけにする。同じコミットの同じ失敗は起票し直さない（#6094）。
-
-    失敗が一度消えても知らせた失敗を覚え、同じコミットで知らせた失敗がまた見えても開き直さない。判断が閉じた Issue を、
-    定期実行の成否の行き来のたびに開き直さないためである（#6235）。
-    同じ題の Issue を使い回すときは、落ちたチェックの章を今のコミットと失敗に置き換えてから開き直す。判断が古い本文を読んで
-    「直っている」と閉じ、次の失敗でまた開くのを繰り返さないためである（#6504）。"""
-    loose = [] if red is None else list(red[LOOSE])
-    seen = entry.get(BASE_LOOSE)
-    if not loose:
-        return
-    if seen is not None and seen["commit"] == red["commit"] and set(loose) <= set(seen["failed"]):
-        return
-    try:
-        number = world.notice(
-            main, f"デフォルトブランチ {red['branch']} の必須でないチェックが落ちている", base_fix_text.loose_body(red, loose)
-        )
-        world.rewrite(main, number, base_fix_text.FAILED_HEADING, base_fix_text.loose_section(red, loose))
-        world.reopen(main, number)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなくても計画は止めず、次の間隔で起票し直す
-        print(f"{main} の必須でないチェックの失敗を起票できない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        return
-    entry[BASE_LOOSE] = {"commit": red["commit"], "failed": loose, "issue": number}
-
-
-def guard_repo(world: World, main: str, entry: dict[str, Any]) -> None:
-    """1 つのリポジトリのデフォルトブランチの CI を読み、マージの止めと直す Issue を計画へ写す。読めなければ前のまま。
-    マージを止めるのは、定期実行でない必須のチェックが落ちたときだけ（#6094）。"""
-    try:
-        red = world.base_ci(main)
-    except Exception:  # noqa: BLE001, NDF401 外部コマンド: git・GitHub のどの失敗でも、前の止めを保って次の間隔で読み直す
-        return
-    _note_loose(world, main, entry, red)
-    if red is None or not red["failed"]:
-        if entry[BASE_RED] is not None and not _rerunning(world, main, entry):
-            world.lift_merges(main)
-            entry[BASE_RED] = None
-        return
-    if _rerun_setup(world, main, entry, red):  # ジョブの準備だけで落ちたなら、AI を起動せずに流し直す（#6660）
-        return
-    before = entry[BASE_RED]
-    fix = _open_fix(world, main, entry, red)
-    if before is not None and before["issue"] not in (None, fix):  # 開けなかった・置き換えた直す Issue をキューに残さない
-        drop_number(entry, "queue", before["issue"])
-    entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix}
-    if before is not None and before.get(FIX_ENDED) and (before["commit"], before["failed"]) == (red["commit"], red["failed"]):
-        entry[BASE_RED][FIX_ENDED] = True
-    world.hold_merges(main, fix, f"デフォルトブランチ {red['branch']} の CI が落ちている（{', '.join(red['failed'])}）")
-    put_fix_first(entry)
-
-
-def _rerun_setup(world: World, main: str, entry: dict[str, Any], red: Mapping[str, Any]) -> bool:
-    """落ちた必須のチェックがジョブの準備だけで落ちていれば、同じコミットで上限の設定 `run.ci-rerun` の回数まで AI を使わずに流し直し、
-    マージを止めて真を返す（直す Issue を流さない。#6660）。テストのステップの失敗・上限を超えた・読めないなら何もせず偽（直す Issue を流す）。"""
-    before = entry[BASE_RED]
-    done = before[RERUNS] if before is not None and before["commit"] == red["commit"] and RERUNS in before else 0
-    if done >= int(limits.value(RERUN_LIMIT, "attempts")):
-        return False
-    try:
-        sent = world.rerun_setup(main, red["commit"], red["failed"])
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 流し直せなければ、今までどおり直す Issue を流す
-        print(f"{main} のデフォルトブランチの落ちたジョブを流し直せない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        return False
-    if sent is False:
-        return False
-    entry[BASE_RED] = {**{k: v for k, v in red.items() if k != LOOSE}, "issue": fix_of(entry), RERUNS: done + 1 if sent else done}
-    names = ", ".join(red["failed"])
-    world.hold_merges(main, fix_of(entry), f"デフォルトブランチ {red['branch']} の CI がジョブの準備で落ちたので流し直している（{names}）")
-    return True
-
-
-def _rerunning(world: World, main: str, entry: Mapping[str, Any]) -> bool:
-    """流し直した CI がまだ終わっていないか（終わるまでマージの止めを外さない）。読めなければ偽（止めを外し、落ちていれば次の読み直しで止め直す）。"""
-    if RERUNS not in entry[BASE_RED]:
-        return False
-    try:
-        return not world.base_settled(main)
-    except Exception:  # noqa: BLE001, NDF401 外部コマンド: 読めなければ止めを外し、落ちていれば次の間隔で止め直す
-        return False
 
 
 def read_usage(world: World) -> list[dict[str, Any]]:
@@ -891,7 +795,8 @@ def new_in_scope(entry: Mapping[str, Any]) -> list[str]:
     seen = None if entry["last"] is None else entry["last"].get(INSIDE)
     if seen is None or entry["queue"]:
         return []
-    return [f"流してよい範囲に新しい Issue: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in seen]
+    known = {*seen, *verify_cycle.watched_issues(entry)}
+    return [f"流してよい範囲に新しい Issue: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in known]
 
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
@@ -916,7 +821,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     states = world.run_states(main, [*entry["running"], *planned])
     _stop_stalled(world, main, entry, states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
-    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in {*locked_issues(entry), *entry[AGAIN]}]:
+    skipped = {*locked_issues(entry), *entry[AGAIN], *person_held(entry)}
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in skipped]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     _wait_added(world, main, entry, states)
     fix = fix_of(entry)
@@ -929,8 +835,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     answers.recheck(world, main, entry)
     read_slots(world, main, entry)
     with _keep_previous("開いている PR を読めない"):  # 上限に達したら新しい Issue を始めない（#6979）
-        stopped = [s["issue"] for s in entry["stuck"] if s.get("state") == halt.USER_STOP]
-        # 人が止めた実行と着手の条件を待つ Issue の PR は数えない（#6999）
+        stopped = person_held(entry) | {s["issue"] for s in entry["stuck"] if s.get("state") == halt.USER_STOP}
+        # 人が止めた・保留した実行と着手の条件を待つ Issue の PR は数えない（#6999）
         entry[open_pulls.KEY] = open_pulls.sort_out(world.open_pulls(main), entry["running"], stopped, waiting_issues(entry))
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))

@@ -16,7 +16,22 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from itertools import dropwhile, takewhile
 from typing import Any
 
-from ndf.domains.queue.shape import ORDER, ORDER_HEAD, debt_issues, fix_of, urgent_issues
+from ndf.domains.queue.open_pulls import PLANNED
+from ndf.domains.queue.shape import (
+    NAMED,
+    ORDER,
+    ORDER_HEAD,
+    UNBLOCK,
+    URGENT,
+    debt_issues,
+    fix_of,
+    outside_scope,
+    urgent_issues,
+    verify_filed,
+)
+
+# 待ちを空にするメッセージの種類（#6986）
+CLEAR = "clear_queue"
 
 # 目安の並び（先頭の 5 件の中で通常の Issue が 3、確かめの Issue が 2）と、かたよりとみなす先頭の 5 件の中のずれの数
 PATTERN = (False, True, False, False, True)
@@ -43,6 +58,23 @@ def set_order(entry: dict[str, Any], given: Sequence[int]) -> list[int]:
     entry[ORDER] = [n for n in dict.fromkeys(given) if n in entry["queue"]]
     entry[ORDER_HEAD] = order_head(entry, entry["queue"])
     return entry["queue"]
+
+
+def waiting_numbers(entry: Mapping[str, Any], outside: bool) -> list[int]:
+    """待ちを空にする操作（`ndf supervisor --clear-queue`。#6986）が外す Issue: キューと、blocked by が閉じると判断を待たずに
+    キューへ戻るもの。`outside` なら流してよい範囲の外だけで、人が名指しで頼んだものも範囲の外とみなす。
+    デフォルトブランチを直す Issue と確かめの Issue は、外しても計画が次の周で入れ直すので残す。"""
+    found = [n for n in dict.fromkeys([*entry["queue"], *entry[UNBLOCK]]) if n != fix_of(entry) and n not in verify_filed(entry)]
+    beyond = outside_scope({**entry, NAMED: []}, found) if outside else set(found)
+    return [n for n in found if n in beyond]
+
+
+def clear_queue(entry: dict[str, Any], numbers: Iterable[int]) -> None:
+    """待っている Issue `numbers` を、人が付けた指定（名指し・並び順・急ぎ・流すと決めた PR）ごとキューから外す（#6986）。"""
+    gone = set(numbers) - set(entry["running"])
+    for key in ("queue", UNBLOCK, NAMED, ORDER, ORDER_HEAD, URGENT):
+        entry[key] = [n for n in entry[key] if n not in gone]
+    entry[PLANNED] = [row for row in entry[PLANNED] if row["pr"] not in gone]
 
 
 def interleave(normal: Sequence[int], verify: Sequence[int]) -> list[int]:

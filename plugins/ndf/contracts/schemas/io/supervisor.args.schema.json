@@ -154,6 +154,35 @@
           "type": "string",
           "description": "--step-done の、本文に残す結果の 1 行。秘密の値と個人の情報は書かない"
         },
+        "--hold": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "打った所のリポジトリの Issue（all なら、打ったときに計画に出ているものすべて）を保留する。判断の AI を通さず、コマンドが戻った後に新しい実行を始めない。流している ndf run は工程の境目で止まり、作業場所・ブランチ・PR・記録は残る。--unhold まで外れない"
+        },
+        "--unhold": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "保留を外す（all ならすべて）。始めていた Issue は止まった工程の続きから進み、始めていない Issue はキューの候補に戻る"
+        },
+        "--clear-queue": {
+          "type": "boolean",
+          "description": "打った所のリポジトリの待っている Issue を、判断の AI を通さずにキューから外す。流している Issue には触れず、Issue を閉じず、ラベルも変えない。外した Issue は、次の判断でまたキューに入ることがある。入れたくなければ ndf supervisor --hold <番号> で保留する"
+        },
+        "--except": {
+          "type": "string",
+          "enum": [
+            "merge"
+          ],
+          "description": "--hold で、マージの工程（と、マージの後の工程）にいる Issue を保留せず、そのまま進める"
+        },
+        "--out-of-scope": {
+          "type": "boolean",
+          "description": "--clear-queue で、流してよい範囲（--scope など）の外の Issue だけを外す。人が名指しで頼んだ Issue も外す"
+        },
         "--stocktake": {
           "type": "boolean"
         },

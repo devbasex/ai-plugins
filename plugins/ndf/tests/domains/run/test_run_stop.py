@@ -11,10 +11,11 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import pytest
 from ndf import process_group, process_start
+from ndf.domains.queue import person_holds
 from ndf.domains.run import advance, children, detach, flow, halt, scratch
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import stop as stop_mod
@@ -180,6 +181,31 @@ def test_中断の求めで止まった_Issue_は_人の_stop_と違う理由を
         flow._record_stop(job, flow.Halted())
         assert (job.data["status"], job.data["reason"]) == (halt.USER_STOP, reason)
         assert not halt.requested(folder, number)
+
+
+def test_保留の求めで工程の境目に止まった_Issue_は_作業場所とブランチと_PR_と記録が残り_止まった工程から続く(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_phase(repo, "initial")
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    folder, held = repo / ".ndf/run", Fake(repo)
+    create = held.create_pr
+
+    def create_then_hold(*args: Any) -> int:
+        person_holds.ask_stop(folder, [7])  # PR を作っている間に、人が ndf supervisor --hold 7 を打った
+        return create(*args)
+
+    monkeypatch.setattr(held, "create_pr", create_then_hold)
+    monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: held)
+    [job] = advance.run_all([7], None, repo)
+    assert (job.data["status"], job.data["reason"], job.data["step"]) == (halt.USER_STOP, halt.HOLD_REASON, "approve_merge")
+    assert Path(job.data["worktree"]).is_dir() and job.data["pr"] == held.next_pr
+    branches = subprocess.run(["git", "branch", "--list", job.data["branch"]], cwd=repo, check=True, capture_output=True, text=True)
+    assert job.data["branch"] in branches.stdout
+    monkeypatch.setattr(held, "create_pr", create)
+    [again] = advance.run_all([7], None, repo)
+    steps = [t["step"] for t in again.data["times"]]
+    assert (again.data["status"], steps.count("build"), steps.count("pr")) == (flow.DONE, 1, 1)
 
 
 def test_止める求めは書いた側を残し_止まりの記録と状態に出す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

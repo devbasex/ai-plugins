@@ -421,6 +421,11 @@ def _work_text(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     )
 
 
+def is_watch(row: Mapping[str, Any]) -> bool:
+    """Issue の一覧の 1 件が、検証困難から切り出した Issue（ラベル `ndf: watch`）か。検知だけを行い、`ndf run` では流さない。"""
+    return any(label["name"] == WATCH_LABEL for label in row["labels"])
+
+
 def watch_queries(body: str) -> list[str]:
     """切り出した Issue の本文の、検知の検索（`## 着手の条件` と `## 期待と違ったことを見る行` の `count:`）。"""
     rows = [*start_conditions.read_conditions(body), *_failure_marks(body)]

@@ -47,6 +47,7 @@ from ndf.core import places, sub_repository, tracker
 from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
+    person_holds,
     approval_world,
     account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
@@ -540,6 +541,10 @@ class World(
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         pause.hold_runs(self._run_folder(main), numbers, overdue)
 
+    def hold_back(self, main: str, numbers: Sequence[int]) -> None:
+        """人が保留した Issue の `ndf run` を工程の境目で止める（#6986）。"""
+        person_holds.ask_stop(self._run_folder(main), numbers)
+
     def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
         """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。
 
@@ -575,12 +580,15 @@ class World(
         `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。
 
         棚卸しの周（`stocktake`）でなければ、`issues` には流せる候補だけを載せ、流せない Issue は `held` に理由ごとの番号と件数だけを
-        載せる。本文の先頭は、前の判断（`last`）の後に変わった Issue だけに付ける（#6155）。"""
+        載せる。本文の先頭は、前の判断（`last`）の後に変わった Issue だけに付ける（#6155）。
+        検証困難から切り出した Issue（`ndf: watch`）は `ndf run` で流さないので、棚卸しの周でも、実行の記録と一緒に材料から除く（#6890）。"""
         hub, issues = self._hub(main), self._issues(main)
         folder = self._run_folder(main)
-        rows = report.progress_rows(folder)
+        everything = self._open_rows(main, issues)
+        watched = {f"#{r['number']}" for r in everything if verify_results.is_watch(r)}
+        listed = [r for r in everything if not verify_results.is_watch(r)]
+        rows = [r for r in report.progress_rows(folder) if r["name"] not in watched]
         faults = run_progress.confirmed_faults(rows, stops.read(folder))
-        listed = self._open_rows(main, issues)
         stocktake = _stocktake_due(entry)
         held = {} if stocktake else judge_materials.held_issues(entry, [r["number"] for r in listed if is_issue(r)])
         since = None if stocktake or entry["last"] is None else entry["last"]["at"]
@@ -901,7 +909,7 @@ class World(
         """検証困難から切り出した、開いている Issue（ラベル `ndf: watch`）の番号と本文。"""
         issues = self._issues(main)
         rows = self._open_rows(main, issues)
-        marked = [r for r in rows if is_issue(r) and any(label["name"] == verify_results.WATCH_LABEL for label in r["labels"])]
+        marked = [r for r in rows if is_issue(r) and verify_results.is_watch(r)]
         return [{"number": r["number"], "body": "" if r["body"] is None else r["body"]} for r in marked]
 
     def prune_lacking(self, main: str) -> None:

@@ -53,7 +53,18 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import authors, filed, holds, instructions, open_pulls, queue_order, referee, release_fixes, wish_runs
+from ndf.domains.queue import (
+    authors,
+    filed,
+    holds,
+    instructions,
+    open_pulls,
+    queue_order,
+    referee,
+    release_fixes,
+    verify_cycle,
+    wish_runs,
+)
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import NAMED, OUTSIDE_WHY
@@ -62,6 +73,7 @@ from ndf.domains.queue.settle_release import named_issues as _named
 from ndf.domains.queue.settle_release import settle_release_answer
 from ndf.domains.queue.start_waits import people_row
 from ndf.domains.queue.shape import (
+    person_held,
     ANSWERS,
     APPROVALS,
     FACTS,
@@ -348,6 +360,7 @@ _NEVER_WHYS = (
     "承認か回答を待つ",
     "流してよい範囲の外",
     "子の Issue を持つ",
+    "起きたことの検知だけを行う",
 )
 
 
@@ -448,13 +461,15 @@ def _wait_for_people(
 
 def _settle_holds(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> set[int]:
     """人の要望で待たせる回答（`hold`）を計画へ写し、待たせている Issue を返す。判断が流すと選んでも、前から待たせている Issue は
-    理由を `errors` へ足す。この判断で待たせた Issue は要望のとおりなので断りにしない（#6628）。受け取る回答は、要望が `#番号` か
+    理由を `errors` へ足す。人が保留した Issue も同じに返す。この判断で待たせた Issue は要望のとおりなので断りにしない（#6628）。受け取る回答は、要望が `#番号` か
     `#` を付けない番号で挙げた Issue のもの（#6830）。"""
     held = holds.settle_holds(entry, answer, wish_runs.mentioned_numbers(wishes), wish_runs.run_requested(wishes), entry["name"], errors)
     now = {h["issue"] for h in (answer["hold"] if "hold" in answer else [])}  # 前のバージョンの判断の回答は持たない
     why = "は人の要望で待たせているので、待つ相手の条件が揃うか、人が流すと頼み直すまで流さない"
     _add_refusals(entry, errors, answer["queue"], held - now, why)
-    return held
+    kept = person_held(entry)  # 判断でも要望でも外れない（#6986）
+    _add_refusals(entry, errors, answer["queue"], kept, "は人が保留しているので、ndf supervisor --unhold で外すまで流さない")
+    return held | kept
 
 
 def _add_refusals(entry: Mapping[str, Any], errors: list[str], chosen: Sequence[int], held: set[int], why: str) -> None:
@@ -468,6 +483,17 @@ def _refuse_closing(entry: Mapping[str, Any], closing: Sequence[int], approving:
     _add_refusals(entry, errors, closing, approving, "は承認か回答を待つので閉じない")
     _add_refusals(entry, errors, closing, pulls - approving, "は計画で流す PR なので閉じない")
     return approving | pulls
+
+
+def _refuse_unrunnable(entry: dict[str, Any], chosen: Sequence[int], waiting: set[int], errors: list[str]) -> tuple[set[int], set[int]]:
+    """`ndf run` で終えられない Issue（子の Issue を持つもの・検証困難から切り出したもの。#6890）を返す。判断が流すと選んだもの（`chosen`）は、
+    着手の条件を待つ Issue（`waiting`）と一緒に、流さない理由を `errors` へ足す。"""
+    parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
+    _add_refusals(entry, errors, chosen, parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
+    watched = verify_cycle.watched_issues(entry)
+    _add_refusals(entry, errors, chosen, watched, "は検証困難から切り出した Issue で、起きたことの検知だけを行うので流さない")
+    _add_refusals(entry, errors, chosen, waiting, "は本文の着手の条件が揃うのを待つので流さない")
+    return parents, watched
 
 
 def _settle_repeated(
@@ -538,11 +564,11 @@ def settle_answer(
     _settle_approvals(entry, answer, wishes, errors)
     _remove_blocked_by(world, main, entry, removals, outside, errors)  # 外せた Issue を同じ判断でキューへ入れる（#6769）
     blocked = set(_recheck_queued(world, main, entry, answer, errors)) | _report_bugs(world, main, entry, answer, errors)
-    parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
-    _add_refusals(entry, errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
-    _add_refusals(entry, errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
+    parents, watched = _refuse_unrunnable(entry, answer["queue"], waiting, errors)
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
-    never = _never_whys(closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents)
+    never = _never_whys(
+        closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents, watched
+    )
     kept = never.keys() | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer, wishes, errors)])
     queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)

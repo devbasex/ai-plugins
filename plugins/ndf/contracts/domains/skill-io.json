@@ -33,6 +33,14 @@
   },
   "rows": [
     {
+      "id": "account-relogin",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "ログインの期限が近い・切れた登録済みアカウントを、認可の URL と認可コードの受け渡しで登録し直す"
+    },
+    {
       "id": "backlog-refinement",
       "args": [
         "",

@@ -61,6 +61,20 @@
       "fail_closed": false
     },
     {
+      "name": "login",
+      "summary": "SessionStart と UserPromptSubmit で、ログインの期限が近い（relay.login-notice）か再登録が必要な登録済みアカウントの名前・期限・使う Skill（account-relogin）を会話へ渡す。同じアカウントは 1 日に 1 回まで。資格情報は裏の処理が relay.login-check の間隔で調べ、hook はその記録だけを見る。人のいない実行（NDF_AI_CHILD・NDF_FACTORY_RUN・claude -p）には渡さない（#7049）",
+      "module": "ndf.domains.hooks.guards.login",
+      "events": ["SessionStart", "UserPromptSubmit"],
+      "tools": [],
+      "order": 17,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "context-limit",
       "summary": "PostToolUse で判断開始の値（上限の設定の context.decide-from）を超えたことを利用者の入力ごとに 1 度知らせ、PreToolUse で、文脈の量が運用上限（上限の設定の context.limit・NDF_CONTEXT_LIMIT）以上の呼び出しを、引継ぎに要るものを除いて止め続ける（拒否を数えない。SF12・#3995）。上限の延長の回答を待つ間は止めず、延ばした会話では 2 つの値を延ばした量だけ高く読む（#7141）",
       "module": "ndf.domains.hooks.guards.context_limit",
