@@ -1,10 +1,12 @@
-"""現状固定: `spec_render.args_schema` が引数の木から作る JSON Schema（#6382 のリファクタリングの前に固定する）。"""
+"""現状固定: `spec_render.args_schema` が引数の木から作る JSON Schema（#6382 のリファクタリングの前に固定する）と、
+`spec_render.page_commands` が引数 1 つを書く文（#7444 のリファクタリングの前に固定する）。"""
 
 from __future__ import annotations
 
+import pytest
 from ndf.checks.spec_args import Arg, ArgTree
-from ndf.checks.spec_model import CommandSpec
-from ndf.checks.spec_render import args_schema
+from ndf.checks.spec_model import INTERNAL, CommandSpec, SpecModel
+from ndf.checks.spec_render import args_schema, page_commands
 
 
 def _arg(name: str, **kw) -> Arg:
@@ -56,3 +58,30 @@ def test_each_kind_of_dependency_is_written_on_the_branch_of_its_subcommand():
     assert got["oneOf"] == [one_branch, two_branch]
     # 生成物の JSON の字面はキーの順で決まるので、順も固定する
     assert [list(b) for b in got["oneOf"]] == [list(one_branch), list(two_branch)]
+
+
+@pytest.mark.parametrize(
+    ("arg", "said"),
+    [
+        (_arg("--x"), "`--x`（str・任意）"),
+        (_arg("--x", required=True, help="説明"), "`--x`（str・必須）: 説明"),
+        (_arg("--x", aliases=("-x", "-y")), "`--x（-x・-y）`（str・任意）"),
+        (_arg("--x", items="str"), "`--x`（array of str・任意）"),
+        (_arg("--x", items="str", repeated=True), "`--x`（array of array of str・任意）"),
+        (_arg("--x", required=True, one_of=("--x", "--y")), "`--x`（str・`--y` とどちらか一方が必須）"),
+        (_arg("--x", one_of=("--x", "--y", "--z")), "`--x`（str・`--y`・`--z` と合わせてどれか 1 つが必須）"),
+        (_arg("--x", one_of=("--x",)), "`--x`（str・任意）"),
+        (_arg("--x", excludes=("--y", "--z")), "`--x`（str・任意・`--y`・`--z` と一緒に指定しない）"),
+        (_arg("--x", default=0), "`--x`（str・任意・既定 `0`）"),
+        (_arg("--x", choices=("a", "b")), "`--x`（str・任意・値 `a`・`b`）"),
+        (
+            Arg("x", True, "str", True, "a", ("a", "b"), "説明", excludes=("--y",)),
+            '`x`（str・必須・位置・`--y` と一緒に指定しない・既定 `"a"`・値 `a`・`b`）: 説明',
+        ),
+    ],
+)
+def test_the_commands_page_says_each_part_of_an_argument(arg: Arg, said: str):
+    command = CommandSpec("demo", "ndf.demo", ArgTree(options=(arg,)), True, False, None, INTERNAL)
+    model = SpecModel((), (command,), (), (), {}, (), (), (), (), (), (), (), (), ())
+    row = next(line for line in page_commands(model).splitlines() if line.startswith("| `ndf demo`"))
+    assert row == f"| `ndf demo` | {said} |"
