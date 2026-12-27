@@ -59,13 +59,14 @@ class TimeUp(Exception):
 
 
 class Tree:
-    """HEAD の木と、秘密の名前の表を当てた読み取り。"""
+    """コミット `rev`（既定は HEAD）の木と、秘密の名前の表を当てた読み取り。"""
 
-    def __init__(self, root: Path, deadline: float) -> None:
+    def __init__(self, root: Path, deadline: float, rev: str = "HEAD") -> None:
         self.root = root
+        self.rev = rev
         self.deadline = deadline
         self.remote = git.Git(root).remote()
-        self.files = check.tree(git.Git(root))
+        self.files = check.tree(git.Git(root), rev)
         self.skipped: list[str] = sorted(p for p in self.files if is_secret_path(p))
 
     def left(self) -> float:
@@ -96,10 +97,10 @@ class Tree:
         return self.words("for-each-ref", "--format=%(refname:short)", prefix)
 
     def read(self, path: str) -> Optional[str]:
-        """追跡ファイルの HEAD の中身。秘密の名前・大きすぎる・無いファイルは `None`。"""
+        """追跡ファイルの `rev` の中身。秘密の名前・大きすぎる・無いファイルは `None`。"""
         if path not in self.files or is_secret_path(path):
             return None
-        out = self.git("cat-file", "-p", f"HEAD:{path}")
+        out = self.git("cat-file", "-p", f"{self.rev}:{path}")
         return out if out is not None and len(out) <= MAX_READ else None
 
     def text(self, path: str) -> str:

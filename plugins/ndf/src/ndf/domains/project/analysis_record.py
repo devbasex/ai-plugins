@@ -18,6 +18,8 @@ from ndf.domains.records import files, jsonfile
 
 # 解析の記録の形のバージョン
 RECORD_VERSION = 1
+# 記録のファイルが無いときの `load` の理由。取り出したばかりのリポジトリと、読めない記録を見分ける
+NO_RECORD = "解析の記録が無い"
 SCHEMA = contracts.schema_path("internal/project-analysis")
 # 項目の中の旧い形のキー（`<項目>.<キー>`）
 _OLD_IN_ITEMS = ("ci.workflows", "ci.provider")
@@ -56,7 +58,7 @@ def load(main: Path) -> tuple[Optional[dict[str, Any]], Optional[str]]:
     """メインディレクトリの解析の記録。(記録, None) か、無い・読めない・形が違うときは (None, 理由)。"""
     path = files.path(main, "project-analysis")
     if not path.is_file():
-        return None, "解析の記録が無い"
+        return None, NO_RECORD
     try:
         record = jsonfile.read_object(path)
     except jsonfile.JsonFileError as exc:

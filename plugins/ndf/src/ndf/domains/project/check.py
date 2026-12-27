@@ -10,7 +10,8 @@
 | --- | --- |
 | `missing` | 設定が無い |
 | `broken` | 設定が読めない・スキーマに合わない |
-| `stale` | 設定に旧い形のキーがある・解析の記録（`.ndf/analysis/project.json`）が無い・読めない・書き出しの途中のマーカーがある・記録が今の設定の書いた値の指紋に対応しない・解析器のバージョンが古い・入力の指紋かブランチの構成が変わった・`--force` |
+| `stale` | 設定に旧い形のキーがある・解析の記録（`.ndf/analysis/project.json`）が読めない・書き出しの途中のマーカーがある・記録が今の設定の書いた値の指紋に対応しない・解析器のバージョンが古い・入力の指紋かブランチの構成が変わった・`--force` |
+| `unknown` | 解析の記録が無い。取り出したばかりのリポジトリの設定で、ここでは決めずに `unrecorded.judge_unrecorded` が Git の履歴から決める |
 | `fresh` | それ以外 |
 """
 
@@ -56,7 +57,7 @@ INPUT_NAMES = (
 )
 # ブランチの構成で見る名前（設定の起点と本番の名前を足す）
 KNOWN_BRANCHES = ("main", "master", "develop")
-FRESH, MISSING, STALE, BROKEN = "fresh", "missing", "stale", "broken"
+FRESH, MISSING, STALE, BROKEN, UNKNOWN = "fresh", "missing", "stale", "broken", "unknown"
 
 
 class CheckError(Exception):
@@ -78,9 +79,9 @@ def is_input(path: str) -> bool:
     return len(parts) <= 2 and any(fnmatch.fnmatchcase(parts[-1], pat) for pat in names)
 
 
-def tree(repo: git.Git) -> dict[str, str]:
-    """HEAD の木の追跡ファイル（パス → blob）。HEAD が無ければ空。"""
-    done = repo.attempt("ls-tree", "-r", "HEAD")
+def tree(repo: git.Git, rev: str = "HEAD") -> dict[str, str]:
+    """`rev` の木の追跡ファイル（パス → blob）。`rev` が無ければ空。"""
+    done = repo.attempt("ls-tree", "-r", rev)
     found: dict[str, str] = {}
     for line in done.stdout.splitlines() if done.returncode == 0 else []:
         meta, _, path = line.partition("\t")
@@ -175,7 +176,7 @@ def _stale_reasons(repo: git.Git, record: dict[str, Any], decl: dict[str, Any]) 
 
 
 def _record_reason(main: Path, decl: dict[str, Any]) -> tuple[Optional[dict[str, Any]], Optional[str]]:
-    """判定に使う解析の記録か、記録を待たずに古いとする理由（旧い形の設定・記録が無い・読めない・途中のマーカー・設定に対応しない）。"""
+    """判定に使う解析の記録か、記録を待たずに古いとする理由（旧い形の設定・読めない記録・途中のマーカー・設定に対応しない）。"""
     legacy = analysis_record.strip_legacy(decl)[1]
     if legacy:
         return None, f"旧い形の値が設定にある: {'・'.join(legacy)}"
@@ -190,7 +191,7 @@ def _record_reason(main: Path, decl: dict[str, Any]) -> tuple[Optional[dict[str,
 
 
 def judge(root: Path, force: bool) -> Judged:
-    """設定が新しい・無い・古い・壊れているのどれかを決める。判定できなければ `CheckError`。"""
+    """設定が新しい・無い・古い・壊れているのどれかを、解析の記録と照らして決める。記録が無ければ `UNKNOWN`、git の外なら `CheckError`。"""
     dirs = repo_dirs(root)
     repo, main = dirs.top, dirs.main
     try:
@@ -200,6 +201,8 @@ def judge(root: Path, force: bool) -> Judged:
     if decl is None:
         return Judged(MISSING, ["設定が無い"])
     record, why = _record_reason(main, decl)
+    if record is None and why == analysis_record.NO_RECORD:
+        return Judged(STALE, ["変わった入力: 強制（--force）"]) if force else Judged(UNKNOWN, [why])
     if record is None:
         return Judged(STALE, [str(why)])
     reasons = _stale_reasons(repo, record, decl)
