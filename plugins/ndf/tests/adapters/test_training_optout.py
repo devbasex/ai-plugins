@@ -827,3 +827,24 @@ def test_5943_failed_record_is_checked_again_once_the_item_is_readable(tmp_path,
     assert training.verdict("claude", NOW, env).stale
     assert training.ensure("claude", env, NOW) is None
     assert saved()["claude"]["training"] is False
+
+
+def test_現状固定_まとめの文は確かめられない_使う_書き換えた_記録できなかったの順に並ぶ(monkeypatch):
+    readings = {
+        "claude": (training_cache.Reading("claude", True, "R1"), True),
+        "kiro": (training_cache.Reading("kiro", True, "R2"), True),
+        "codex": (training_cache.Reading("codex", False, "R3", rewrites=(training_cache.Rewrite("k", True, False, "t"),)), False),
+        "agy": (training_cache.Reading("agy", None, "R4"), True),
+    }
+    monkeypatch.setattr(training, "_check_one", lambda runtime, *_: readings[runtime])
+    got = training.check(list(readings), {}, httpx.Client(), NOW)["summary"]
+    assert got == "。".join(
+        [
+            "確かめられない: agy（R4）",
+            "学習に使う設定: claude（R1）",
+            training_cache.off_by_hand("claude"),
+            "学習に使う設定: kiro（R2）",
+            "Off へ書き換えた: codex",
+            f"記録できなかった: codex。`{training.CHECK_COMMAND} --runtime codex` で確かめ直す",
+        ]
+    )

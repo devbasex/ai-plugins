@@ -137,3 +137,20 @@ def test_forget_drops_only_the_given_generation(tmp_path):
     accounts.forget(tmp_path, store, "work1", "new")
     assert not accounts.fetch_path(store, "work1", "new").parent.exists()
     assert accounts.held(tmp_path, NOW, {"work1": "new", "work2": "g2"}) == {"work2": LATER}
+
+
+@pytest.mark.parametrize(
+    ("windows", "want"),
+    [
+        # 7 日の窓が過ぎ、モデル別の窓が 0% で過ぎていない: 7 日は 0% で、リセットはモデル別の窓のもの
+        ({"seven_day": (50.0, NOW - 1), "opus": (0.0, LATER)}, Usage("a", 0.0, None, 0.0, LATER, False)),
+        # 使用率が並べば、遅いほうのリセット
+        ({"seven_day": (40.0, LATER), "opus": (40.0, LATER + 5)}, Usage("a", 40.0, None, 40.0, LATER + 5, False)),
+        # 過ぎたモデル別の窓だけ: 7 日の値は無い
+        ({"opus": (90.0, NOW)}, Usage("a", 0.0, None, None, None, False)),
+    ],
+)
+def test_現状固定_7_日の値は過ぎた窓とモデル別の窓から選ぶ(windows, want):
+    scoped = {k: {"percent": p, "resets_at": r} for k, (p, r) in windows.items() if k == "opus"}
+    plain = {k: {"percent": p, "resets_at": r} for k, (p, r) in windows.items() if k != "opus"}
+    assert accounts.usage_row("a", {"windows": {**plain, "seven_day_scoped": scoped}}, NOW) == want

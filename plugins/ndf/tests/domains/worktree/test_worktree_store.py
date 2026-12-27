@@ -254,3 +254,19 @@ def test_drop_prefix_refuses_a_prefix_not_made_by_store_prefix_without_running_a
     with pytest.raises(testenv_store.StoreError) as err:
         testenv_store.drop_prefix(store, tmp_path, fake.shell(), prefix)
     assert fake.calls == [] and "secret-cmd" not in str(err.value)
+
+
+def test_現状固定_すべての項目の誤りを決まった順と文で並べ_drop_command_の値は載せない() -> None:
+    broken = {"project": "p", "compose_files": ["../x"], "services": [1], "prefix_env": 3, "drop_command": ["secret"]}
+    with pytest.raises(testenv_store.StoreError) as err:
+        testenv_store.parse({testenv_store.KEY: broken, "shared_network": 5}, REPO)
+    where = "testenv.shared_store"
+    assert str(err.value) == (
+        "共用のストアの設定が誤っている: "
+        f"{where}.compose_files がメインディレクトリの中を指す相対パスの配列（1 件以上）でない: ['../x']; "
+        f"{where}.services が空でない文字列の配列（1 件以上）でない: [1]; "
+        f"{where}.prefix_env が環境変数の名前の形（[A-Za-z_][A-Za-z0-9_]*）でない: 3; "
+        f"{where}.drop_command が空でない文字列でない"
+    )
+    store = testenv_store.parse({**_section(), "shared_network": 5}, REPO)
+    assert store is not None and store.network == ""

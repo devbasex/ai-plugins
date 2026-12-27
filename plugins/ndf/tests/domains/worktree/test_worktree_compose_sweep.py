@@ -209,3 +209,12 @@ def test_max_running_is_read_from_the_settings() -> None:
     for bad in (0, True, "3"):
         with pytest.raises(ndf_settings.NdfSettingsError, match="max_running"):
             _ = ndf_settings.NdfSettings({"testenv": {"max_running": bad}}).max_running
+
+
+def test_現状固定_docker_が無ければ何も返さず_docker_ps_の失敗は1件の理由で返す(main_repo: Path, tmp_path: Path) -> None:
+    absent = container.Shell(docker=str(tmp_path / "no-docker"))
+    assert compose_sweep.sweep(main_repo, _none, Options(), absent) == []
+    broken = container.Shell(runner=lambda argv, cwd, env: Completed(1, "", "boom"), docker="sh")
+    assert compose_sweep.sweep(main_repo, _none, Options(), broken) == [
+        {"kind": "testenv", "name": "sweep", "result": "kept", "reason": "compose の環境を調べられない（docker ps が失敗した）"}
+    ]
