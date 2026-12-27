@@ -392,6 +392,45 @@ def test_要求の承認に置き換えた設計は_承認の前にトグルを_
     assert data["status"] == "done" and outside.coded, data["reason"]
 
 
+CHANGED = f"- [x] {DESIGN}（変更要求: オーナー・2026-12-27）"
+
+
+def _redrawn(world: World, main: Path, outside: Run, entry: dict[str, Any]) -> None:
+    """変更要求の付いた設計 70 を、人へ問わずに直し、直した設計 71 の承認だけを問うと確かめる。"""
+    outside.next_pr = 71
+    data = _drive(main, outside, left=LEFT)
+    assert data["status"] == "done" and data[design_ahead.DRAWING] and not outside.coded, data["reason"]
+    assert "## 設計への変更要求（ndf run）" in outside.prompts[0] and not criteria_marks.has_requirement(world.body)
+    entry["queue"] = []
+    _cycle(world, main, entry)
+    assert [q["decide"]["condition"] for q in _asked(main) if q["state"] == store.WAITING] == [DESIGN.replace("/70", "/71")]
+
+
+def test_判定の無い_Issue_のマージ済みの設計に変更要求があれば_要求の承認に置き換えずに設計だけを直す(main: Path) -> None:
+    world = World(f"{BODY}\n## 着手の条件\n\n{CHANGED}\n")
+    entry = _cycle(world, main)
+    assert entry["queue"] == [123] and _asked(main) == []
+    _redrawn(world, main, Run(main, world, "other", _review(to_decide=[])), entry)
+
+
+def test_変更要求の付いた設計を要求の承認に置き換えて取り下げると_変更要求の回答を付けたまま戻し_直す前の設計の承認を問わない(
+    main: Path,
+) -> None:
+    _initial(main)
+    _toggle(main, on=False)
+    world = World(f"{BODY}\n## 着手の条件\n\n{CHANGED}\n")
+    outside = Run(main, world, "other", _review(to_decide=[]), _review(to_decide=[]))
+    assert _drive(main, outside, left=LEFT)["status"] == "stopped"  # 要求の承認に置き換え、材料をまとめて待つ
+    assert criteria_marks.redesign_of(world.body) is None and criteria_marks.requirement_pending(world.body)
+
+    _toggle(main)
+    entry = _cycle(world, main)
+    assert CHANGED in world.body.splitlines() and criteria_marks.redesign_of(world.body) == PR
+    entry = _cycle(world, main, entry)
+    assert entry["queue"] == [123] and _asked(main) == []
+    _redrawn(world, main, outside, entry)
+
+
 @pytest.mark.parametrize(("row", "asks"), [(None, ROW), (FIRST, DESIGN)])
 def test_要求の承認に置き換えた設計は_承認の前に_ndf_run_だけで流しても_実装しない(main: Path, row: Optional[str], asks: str) -> None:
     _initial(main)

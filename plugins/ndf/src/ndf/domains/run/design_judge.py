@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf import identity
-from ndf.domains.run import approved_design, design_ahead, design_first, flow, inherited_approval, requirement_gate
+from ndf.domains.run import approved_design, criteria_marks, design_ahead, design_first, flow, inherited_approval, requirement_gate
 from ndf.domains.run.design_first import Verdict
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
@@ -67,13 +67,13 @@ def reread(job: Job) -> None:
 
 def follows_first(job: Job, body: str, left: Sequence[str]) -> bool:
     """先に作る Issue として進めるか。`left` はマージ済みの PR の残り。判定が無くても、設計の PR の承認を
-    待っているか、承認した設計の記録があれば、先に作った Issue である。"""
+    待っているか、設計に「変更要求」の回答があるか（#7377）、承認した設計の記録があれば、先に作った Issue である。"""
     if KEY in job.data:
         return bool(job.data[KEY]["first"])
     if not job.feature(FEATURE) or requirement_gate.is_approved(body):
         return False
     waiting = design_ahead.design_stage(body, left, bool(job.data.get("before"))) is design_ahead.Stage.WAIT
-    return waiting or approved_design.approved_of(body) is not None
+    return waiting or criteria_marks.redesign_of(body) is not None or approved_design.approved_of(body) is not None
 
 
 def _coding_begun(job: Job) -> bool:

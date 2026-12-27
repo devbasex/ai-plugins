@@ -47,7 +47,7 @@ _DECIDE = f"{start_conditions.DECIDE}:"
 # `ndf ask` の承認の回答を本文へ写した行（#6597）: `- 承認する: decide: <判断>（<回答者>・<時刻>）`。後ろに回答の補足が続いてよい
 _ANSWERED = re.compile(rf"^[-*]\s+{APPROVE}:\s*(?P<judgement>{_DECIDE}.*?)（[^（）・]+・\d{{4}}-\d{{2}}-\d{{2}}[^（）]*）(?:\s.*)?$")
 # 「変更要求」の回答でチェックの付いた行に、回答者と時刻の前に付く文（`queue.decisions.apply_answer` が書く。#7192）
-_CHANGED = f"（{issue_body.CHANGE}: "
+CHANGED = f"（{issue_body.CHANGE}: "
 # 1 つの Issue に 1 つの判断として照らし、「変更要求」の後にもう一度問う承認
 _GATES = (design_gate.NAME, requirement_gate.NAME)
 # `## 着手の条件`・`## 受け入れ条件` のチェックの付いた行
@@ -208,7 +208,7 @@ def design_records(body: str, headings: Sequence[str]) -> list[str]:
 
 def asks_change(line: str) -> bool:
     """チェックの付いた行 `line` の回答が「変更要求」か。"""
-    return _CHANGED in line
+    return CHANGED in line
 
 
 def redesign_of(body: Optional[str]) -> Optional[str]:
