@@ -35,6 +35,13 @@
 6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）と、リポジトリの決まり（`rules`）
    `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする（出すと回答しても、ndf supervisor は起動しない）。
    `rules.release.versioned` が false（版数を持たない）なら幅を選ばず、本番へ出すかだけを決める。出すなら patch、出さないなら null を返す（ndf supervisor はどの幅も「本番へ出す」と読む）
+   幅は次の順で決める。`wishes` が幅か次のバージョンを挙げていればそれに従う。リポジトリの文書（AGENTS.md・CLAUDE.md・CONTRIBUTING.md とそこから指す文書）にバージョンの付け方の決まりがあれば、下の基準より先にそれに従う。どちらも無ければ、`unreleased` の変更を 1 件ずつ下の基準で見て、最も大きい幅にする。件数や量では上げず、迷ったら小さい幅にする
+   - アプリ・CLI・プラグイン（人が画面・コマンド・AI から使うもの）:
+     - patch（既定）: 利用者が何もしなくても今までどおり使える変更すべて。不具合の修正・リファクタリング・依存の更新に加え、コマンド・設定・Skill の追加と、既定で Off の機能も含む
+     - minor: 利用者の使い方が変わる節目。今ある動きの既定が変わるとき（人の承認の流れ・計画の対象など）か、大きなテーマが 1 つ完成し、変更点として知らせる価値があるとき
+     - major: 利用者が手で移行しないと、今の設定・データ・手順のままでは動かなくなるとき。使われなくなった設定のキーを読まずに済ませ、案内を出して動き続けるなら major にしない
+   - ライブラリー（ほかのコードが依存として指定し、import などで読み込むもの。CLI も npm や PyPI へ出るので、公開先だけでは見分けない）: Semantic Versioning 2.0.0 のとおり、互換を壊す変更は major、後方互換のある機能の追加は minor、修正は patch
+   - 両方を兼ねるもの: ほかのコードへ公開した API の変更はライブラリーの基準、ほかの変更はアプリ・CLI・プラグインの基準で見る
    `rules.approval.production` が true（本番ブランチ `rules.production` へ入れる前に人の承認が必要。承認の明示の設定を先に見て、無ければ初期開発でないときに真。`phase` が initial でも true になる）なら、どのバージョン種別でも、ndf supervisor が版上げの PR を作ってから、その PR の承認を人に 1 回だけ質問する（`plan` の `release_run`）。承認の要否を理由に release を null にしない
    `wishes` が版上げの前に人の承認を求めていれば（例「patch で出す。承認はオーナーに求める」）、`rules.approval.production` が false でも `release_approval` を true にする（ndf supervisor が次の版上げを、版上げの PR のマージの前で止めて人に承認を問う）。承認を求めているので出さない、とは読まず、出すかは要望と材料のとおりに release で決める。関係の無い要望、1 つの Issue の PR の承認の求め（`require_approval`）、承認するという回答では false
    `downstream` は、利用先のリポジトリの開いた Issue（`waiting`）が blocked by に持つか、対になる Issue の組で口を待ち、前のバージョン（`since`）の後に閉じた Issue。リリース済みのバージョンに入っていない直しを利用先が待っているので、バージョンを出す理由にする（`error` があれば読めなかった）
@@ -44,7 +51,7 @@
    `release_run` が failed で、`wishes` が人が原因を直して対処済みと回答していれば（例「失敗した版上げは対処済み」）、`release_resolved` を true にする（ndf supervisor が失敗を消す。版上げは起動しない）。関係の無い要望を対処済みと読まない。それ以外は false
    まだ出さないの回答は ndf supervisor が `plan` の `release_stop` に残し、人が出すと回答するか、添えた条件の Issue（`until`）が閉じるまでもう一度問わない。回答に「#123 がマージされるまで」のような条件があれば、その番号を `release_until` に書く（無ければ null）。`release_stop` がある間も release は材料のとおりに決めてよい。`release_stop` に `fixes` があれば、変更要求の直しの Issue（`filed`）がすべて閉じるまで、どの回答でも出さない。その Issue は queue に残す
    自動の patch は、前のバージョンから間が無ければ ndf supervisor が待たせてまとめて出す（`plan` の `release` が出すと決めたバージョン種別、`release_held` が待たせている理由）。間隔を理由に release を null にしない。`wishes` が今すぐ出す・まだ出さないと求めていれば、質問（`release_ask`）も版上げの PR の承認待ちも無いときに限り、バージョンを挙げていなくても `release_answered` を true にする（まだ出さないなら release は null）
-   release を null にしないときは、人がその質問か版上げの承認で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
+   release を null にしないときは、人がその質問か版上げの承認で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。バージョン種別の理由（`level_reason`）には、minor なら使い方がどう変わるか（大きなテーマの完成なら何ができるようになったか、ライブラリーなら足した公開 API）、major なら何を手で移行するかを必ず書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
    マージの順: `wishes` が流している Issue（`running`）を `#番号` で挙げて、先にマージする・先に通す・急ぐと求めていれば、その番号を先にマージする順に merge_first へ入れる（ndf supervisor がマージの列の先頭へ移す）。順の目印に挙げただけの Issue（「#1 より先に」の #1）は入れない。append で本文に書いても列の順は変わらないので、代わりにしない。要望が無ければ空にする
 8. 確かめ待ち（材料の `verifying`。`plan` には無い。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
