@@ -68,7 +68,7 @@ def contracts_copy(tmp_path: Path) -> ContractsCopy:
 
 @pytest.fixture
 def retry_contracts(tmp_path: Path) -> ContractsCopy:
-    """種類 ci_pending の打ち直しの待ちを求めるのに読むファイルだけの `contracts_copy`。"""
+    """種類 ci_pending の打ち直しの方針を求めるのに読むファイルだけの `contracts_copy`。"""
     root = tmp_path / "contracts"
     copy_contract_files(
         root,

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 from functools import cache
-from typing import Optional
 
 from ndf.core import places
 
@@ -82,11 +81,6 @@ def _design_or_detail_shape() -> re.Pattern[str]:
     return _named_doc(DESIGN_FILE, DETAIL_FILE)
 
 
-@cache
-def _requirements_shape() -> re.Pattern[str]:
-    return _doc_pattern(_ONE_NUMBER, re.escape(REQUIREMENTS_FILE))
-
-
 def name_numbers(pattern: re.Pattern[str], path: str) -> frozenset[int]:
     """`pattern` の第 1 グループ（`-` 区切りの番号の並び）を整数の集合で返す。パス全体と合わなければ空集合。"""
     m = pattern.fullmatch(path)
@@ -105,13 +99,3 @@ def design_issues(path: str) -> frozenset[int]:
 def is_design_or_detail(path: str) -> bool:
     """パスが設計書か詳細設計書の形か。"""
     return _design_or_detail_shape().fullmatch(path) is not None
-
-
-def requirements_issue(path: str) -> Optional[int]:
-    """パスが要求仕様書の形（`issues/<番号>/requirements.md`）なら番号を返す。違えば None。
-
-    番号を複数持つディレクトリ（`issues/7-8/requirements.md`）と、先頭に 0 を付けたディレクトリは要求仕様書でない。
-    `fullmatch` でパス全体と合うかを見る（`$` は末尾の改行の前にも当たる）。
-    """
-    m = _requirements_shape().fullmatch(path)
-    return int(m.group(1)) if m else None

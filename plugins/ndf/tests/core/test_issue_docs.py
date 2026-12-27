@@ -37,30 +37,8 @@ def test_plan_file_formats_the_issue_number() -> None:
     assert issue_docs.plan_doc_path(12) == "issues/12/plan.md"
 
 
-@pytest.mark.parametrize(
-    ("path", "number"),
-    [
-        ("issues/75/requirements.md", 75),
-        ("issues/78/requirements.md", 78),
-        ("issues/7-8/requirements.md", None),
-        ("issues/007/requirements.md", None),
-        ("issues/0/requirements.md", None),
-        ("issues/7/design.md", None),
-        ("issues/7/plan.md", None),
-        ("issues/7/sub/requirements.md", None),
-        ("docs/7/requirements.md", None),
-        ("issues/1\uff12/requirements.md", None),
-        ("issues/12/requirements.md\n", None),
-        ("issues/issue-12-requirements.md", None),
-    ],
-)
-def test_requirements_issue_reads_the_single_number_in_the_directory(path: str, number: Optional[int]) -> None:
-    assert issue_docs.requirements_issue(path) == number
-
-
-def test_requirements_path_is_read_back_as_the_same_number() -> None:
+def test_requirements_path_formats_the_issue_number() -> None:
     assert issue_docs.requirements_path(12) == "issues/12/requirements.md"
-    assert issue_docs.requirements_issue(issue_docs.requirements_path(12)) == 12
 
 
 def test_is_design_or_detail_reads_the_directory() -> None:

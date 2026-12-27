@@ -31,7 +31,6 @@ from ndf.core.issue_paths import (  # noqa: F401
     is_design_or_detail,
     name_numbers,
     plan_doc_path,
-    requirements_issue,
     requirements_path,
 )
 
