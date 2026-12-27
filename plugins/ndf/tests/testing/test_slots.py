@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -35,6 +37,30 @@ def test_nested_and_ci_runs_take_no_slot(tmp_path, environ):
         with _gate(tmp_path, _limits(1, wait=1), environ={**environ, **outer.env}) as inner:
             assert inner.index is None
     assert outer.env == {slots.HELD_ENV: str(tmp_path / "slot-0")}
+
+
+def test_three_tests_with_one_slot_run_one_by_one_and_two_are_counted_as_waited(tmp_path, monkeypatch):
+    # 時計を差し替え、待ちの 1 周ごとに 2 秒進めて、スロットを持つ前の 1 本を終わらせる（本物の時間を待たない）
+    clock = [0.0]
+    running: list[contextlib.AbstractContextManager] = []
+    waited_behind: list[int] = []
+
+    def sleep(_seconds: float) -> None:
+        clock[0] += 2
+        waited_behind.append(len(running))
+        running.pop().__exit__(None, None, None)
+
+    monkeypatch.setattr(slots, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=sleep))
+    for _ in range(3):
+        test = _gate(tmp_path, _limits(1))
+        assert test.__enter__().index == 0
+        running.append(test)
+        assert len(running) == 1  # スロットを持って流れるのは常に 1 本
+    running.pop().__exit__(None, None, None)
+
+    assert waited_behind == [1, 1]
+    report = records.report(tmp_path, 3600)
+    assert (report["runs"], report["waited_runs"]) == (3, 2)
 
 
 def test_light_command_takes_no_slot(tmp_path):

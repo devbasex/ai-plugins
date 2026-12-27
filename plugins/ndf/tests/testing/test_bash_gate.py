@@ -114,6 +114,24 @@ def test_scoped_test_is_wrapped_only_when_the_setting_asks(project, ndf_bin, tmp
     assert not (tmp_path / "ran.txt").exists()
 
 
+@pytest.mark.parametrize("scoped", [False, True])
+@pytest.mark.parametrize(
+    ("text", "always"),
+    [("vitest run --shard=1/3", True), ("vitest run", True), ("vitest run a.test.ts", False)],
+)
+def test_vitest_without_target_files_is_always_wrapped(project, ndf_bin, text, always, scoped):
+    suites = [{"name": "unit", "runner": "vitest", "command": "npm test"}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+    _resources(project, {"max_runs": 1, "memory_floor_mib": 1, "scoped": scoped})
+
+    decided = bash_gate.decide(_payload(project, text), str(ndf_bin), environ={})
+
+    if always or scoped:
+        assert _wrapped_words(decided) == [str(ndf_bin), "test-slot", "run", "--", text]
+    else:
+        assert decided is None
+
+
 def test_whole_test_is_refused_with_a_reason_when_tests_run_on_ci_only(project, ndf_bin):
     suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
     (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites, "ci": {"only": True}}}))
