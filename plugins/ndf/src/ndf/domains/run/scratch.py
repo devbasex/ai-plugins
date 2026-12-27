@@ -6,6 +6,8 @@
   OS の一時領域のパスが長ければ（macOS の `/var/folders/...` など）`/tmp` に置く
 - 作る前に、記録の保存先の `scratch-dirs/<名前>.json` へパス・Issue の番号・オーナーのプロセスを書き、消したら記録も消す。
   オーナーが SIGKILL で落ちても、記録から見つけて消せる（`children.sweep_scratch`）
+- 続きを別のプロセスが行うもの（`ndf verify` の待つステップ）は、記録に期限 `until` を書いて残す（`hold_scratch`）。続きは `reopen_scratch` で
+  引き継ぎ、期限まで誰も続けなければ落ちた回の分と同じに消す（#7359）
 """
 
 from __future__ import annotations
@@ -63,12 +65,35 @@ def create_scratch(folder: Path, number: int) -> Scratch:
     if len(os.fsencode(path)) > PATH_LIMIT:
         path = SHARED_TMP / name
     made = Scratch(path, folder / FOLDER / f"{name}.json", number)
-    pid = os.getpid()
-    owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname()}
-    write_json(made.record, {"path": str(path), "issue": number, **owner})  # 作る途中で落ちても見つけられるよう、先に書く
+    _record_owner(made)  # 作る途中で落ちても見つけられるよう、先に書く
     _live.add(made)
     path.mkdir(mode=0o700)
     return made
+
+
+def _record_owner(made: Scratch, **more: float) -> None:
+    """一時領域 `made` の記録を、このプロセスをオーナーにして書く。"""
+    pid = os.getpid()
+    owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname()}
+    write_json(made.record, {"path": str(made.path), "issue": made.number, **owner, **more})
+
+
+def hold_scratch(made: Scratch, until: float) -> None:
+    """一時領域 `made` を、続きを行うプロセスのために時刻 `until`（`time.time`）まで消さずに残す。"""
+    _record_owner(made, until=until)
+    _live.discard(made)
+
+
+def reopen_scratch(folder: Path, number: int) -> Optional[Scratch]:
+    """`hold_scratch` で残した Issue `number` の一時領域を、このプロセスのものにして返す。無ければ None。"""
+    for record, data in _own_records(folder):
+        path = Path(data["path"])
+        if data["issue"] == number and "until" in data and path.is_dir():
+            made = Scratch(path, record, number)
+            _record_owner(made)
+            _live.add(made)
+            return made
+    return None
 
 
 def close_scratch(made: Scratch) -> None:
@@ -108,15 +133,18 @@ def remove_scratch(made: Scratch, grace: float = 0.0) -> bool:
 
 
 def abandoned(folder: Path) -> list[Scratch]:
-    """記録に残る一時領域のうち、オーナーのプロセスが動いていないもの。別のホストの記録は確かめられないので含めない。"""
-    found = []
-    for record in sorted((folder / FOLDER).glob(f"{PREFIX}*.json")):
-        data = _scratch_record(record)
-        if data is None or data.get("host") != socket.gethostname():
-            continue
-        if process_start.still_running(data["pid"], data["start"]) is False:
-            found.append(Scratch(Path(data["path"]), record, data["issue"]))
-    return found
+    """記録に残る一時領域のうち、オーナーのプロセスが動いておらず、続きのために残す期限の中にも無いもの。"""
+    return [
+        Scratch(Path(data["path"]), record, data["issue"])
+        for record, data in _own_records(folder)
+        if ("until" not in data or data["until"] <= time.time()) and process_start.still_running(data["pid"], data["start"]) is False
+    ]
+
+
+def _own_records(folder: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """このホストの一時領域の記録のファイルと中身。別のホストの記録は、オーナーが動いているかを確かめられないので含めない。"""
+    records = [(record, _scratch_record(record)) for record in sorted((folder / FOLDER).glob(f"{PREFIX}*.json"))]
+    return [(record, data) for record, data in records if data is not None and data.get("host") == socket.gethostname()]
 
 
 def has_record(folder: Path, name: str) -> bool:
