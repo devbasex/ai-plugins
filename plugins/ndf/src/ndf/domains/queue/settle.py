@@ -53,7 +53,18 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import branch_strategy
-from ndf.domains.queue import authors, filed, holds, instructions, open_pulls, queue_order, referee, release_fixes, wish_runs
+from ndf.domains.queue import (
+    authors,
+    filed,
+    holds,
+    instructions,
+    open_pulls,
+    queue_order,
+    referee,
+    release_fixes,
+    verify_cycle,
+    wish_runs,
+)
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
 from ndf.domains.queue.scope import NAMED, OUTSIDE_WHY
@@ -349,6 +360,7 @@ _NEVER_WHYS = (
     "承認か回答を待つ",
     "流してよい範囲の外",
     "子の Issue を持つ",
+    "起きたことの検知だけを行う",
 )
 
 
@@ -473,6 +485,17 @@ def _refuse_closing(entry: Mapping[str, Any], closing: Sequence[int], approving:
     return approving | pulls
 
 
+def _refuse_unrunnable(entry: dict[str, Any], chosen: Sequence[int], waiting: set[int], errors: list[str]) -> tuple[set[int], set[int]]:
+    """`ndf run` で終えられない Issue（子の Issue を持つもの・検証困難から切り出したもの。#6890）を返す。判断が流すと選んだもの（`chosen`）は、
+    着手の条件を待つ Issue（`waiting`）と一緒に、流さない理由を `errors` へ足す。"""
+    parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
+    _add_refusals(entry, errors, chosen, parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
+    watched = verify_cycle.watched_issues(entry)
+    _add_refusals(entry, errors, chosen, watched, "は検証困難から切り出した Issue で、起きたことの検知だけを行うので流さない")
+    _add_refusals(entry, errors, chosen, waiting, "は本文の着手の条件が揃うのを待つので流さない")
+    return parents, watched
+
+
 def _settle_repeated(
     entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], closed: set[int], errors: list[str]
 ) -> set[int]:
@@ -541,11 +564,11 @@ def settle_answer(
     _settle_approvals(entry, answer, wishes, errors)
     _remove_blocked_by(world, main, entry, removals, outside, errors)  # 外せた Issue を同じ判断でキューへ入れる（#6769）
     blocked = set(_recheck_queued(world, main, entry, answer, errors)) | _report_bugs(world, main, entry, answer, errors)
-    parents = set(entry.setdefault(PARENTS, []))  # 前の形の計画の途中の周には項目が無い
-    _add_refusals(entry, errors, answer["queue"], parents, "は子の Issue を持ち、ndf run では終えられないので流さない")
-    _add_refusals(entry, errors, answer["queue"], waiting, "は本文の着手の条件が揃うのを待つので流さない")
+    parents, watched = _refuse_unrunnable(entry, answer["queue"], waiting, errors)
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
-    never = _never_whys(closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents)
+    never = _never_whys(
+        closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents, watched
+    )
     kept = never.keys() | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer, wishes, errors)])
     queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)

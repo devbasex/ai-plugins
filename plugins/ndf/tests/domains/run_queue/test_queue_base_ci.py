@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import observe, plan, shape
+from ndf.domains.queue import base_guard, plan, shape
 from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, Fake, answer
@@ -55,7 +55,7 @@ def test_閉じた直す_Issue_は開き直せなければキューに置かず_
 
     monkeypatch.setattr(world, "reopen", broken)
     for _ in range(3):  # 休みの読み直しが続いても
-        observe.guard_repo(world, MAIN, entry)
+        base_guard.guard_repo(world, MAIN, entry)
         assert entry["queue"] == [3] and entry["base_red"]["issue"] is None
     assert ("hold_merges", None) in world.calls  # マージの止めは保つ
 
@@ -65,7 +65,7 @@ def test_定期実行の必須でないチェックが落ちても_マージを�
     world.red = {"branch": "main", "commit": "c9", "failed": [], "loose": ["issues-stale"]}
     entry = _entry(queue=[3], base_red={"branch": "main", "commit": "c8", "failed": ["pytest"], "issue": 900})
     for _ in range(2):
-        observe.guard_repo(world, MAIN, entry)
+        base_guard.guard_repo(world, MAIN, entry)
     assert [c for c in world.calls if c[0] == "umbrella"] == [("umbrella", "デフォルトブランチ main の必須でないチェックが落ちている")]
     assert not [c for c in world.calls if c[0] == "hold_merges"] and ("lift_merges",) in world.calls  # 前の止めも外す
     assert entry["base_red"] is None and entry["queue"] == [3]
@@ -76,11 +76,11 @@ def test_必須でないチェックの_Issue_を開き直すとき_落ちたチ
     world = Fake([])
     world.red = {"branch": "main", "commit": "c9", "failed": [], "loose": ["pytest (1/6)"]}
     entry = _entry()
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     world.calls.clear()
     world.closed.add(900)  # 判断が閉じた後に、別のコミットで別のチェックが落ちた
     world.red = {"branch": "main", "commit": "d1", "failed": [], "loose": ["Docs pages"]}
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     section = "## 落ちたチェック\n\nコミット d1 で落ちたチェック:\n\n- Docs pages\n"
     assert [c for c in world.calls if c[0] in ("rewrite", "reopen")] == [("rewrite", 900, section), ("reopen", 900)]
     assert entry["base_loose"] == {"commit": "d1", "failed": ["Docs pages"], "issue": 900}
@@ -90,10 +90,10 @@ def test_必須でないチェックが同じコミットで同じなら_本文�
     world = Fake([])
     world.red = {"branch": "main", "commit": "c9", "failed": [], "loose": ["Docs pages"]}
     entry = _entry()
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     world.calls.clear()
     world.closed.add(900)
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert not [c for c in world.calls if c[0] in ("umbrella", "rewrite", "reopen")]
 
 
@@ -108,7 +108,7 @@ def test_現状固定_起票できなければ_標準エラーへ出し_次の�
 
     monkeypatch.setattr(world, "umbrella", broken)
     entry = _entry(queue=[3])
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     err = capsys.readouterr().err
     assert f"{MAIN} の必須でないチェックの失敗を起票できない: RuntimeError: 届かない" in err
     assert f"{MAIN} のデフォルトブランチを直す Issue を開けない: RuntimeError: 届かない" in err

@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import durable
-from ndf.domains.queue import observe, plan, settle, shape, wait
+from ndf.domains.queue import base_guard, plan, settle, shape, wait
 from ndf.domains.run import record
 
 from .test_queue_plan import MAIN, MATERIAL, Fake, answer
@@ -39,16 +39,16 @@ def test_判断が閉じた必須でないチェックの_Issue_は_同じコミ
     flaky = {"branch": "main", "commit": "c9", "failed": [], "loose": ["issues-stale"]}
     entry = _entry()
     world.red = flaky
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert _opened(world) == [("umbrella", "デフォルトブランチ main の必須でないチェックが落ちている")]
     world.closed.add(900)  # 判断が「直っている」と閉じた
     world.calls.clear()
     for red in (None, flaky, {**flaky, "loose": []}, flaky):  # 定期実行の成否が同じコミットで行き来する
         world.red = red
-        observe.guard_repo(world, MAIN, entry)
+        base_guard.guard_repo(world, MAIN, entry)
     assert _opened(world) == [] and 900 in world.closed
     world.red = {**flaky, "commit": "c10"}
-    observe.guard_repo(world, MAIN, entry)
+    base_guard.guard_repo(world, MAIN, entry)
     assert ("reopen", 900) in world.calls  # 新しいコミットでまだ落ちていれば、開き直す（#6094）
 
 

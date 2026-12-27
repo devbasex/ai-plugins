@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.domains.hooks import outbox
+from ndf.domains.hooks.guards import login
 from ndf.domains.relay import login_expiry, wrapper_fetch
 
 DAY = 86400.0
@@ -63,18 +65,70 @@ def test_a_notice_that_cannot_be_recorded_is_not_told(tmp_path, monkeypatch):
     assert login_expiry.claim_notices(tmp_path, {"work1": NOW + DAY}, NOW) == []
 
 
-def test_a_running_wrapper_checks_the_expiry_every_hour(tmp_path, monkeypatch):
-    """動き続けるラッパーも、起動の後に期限が近づいたアカウントを知らせる。"""
-    monkeypatch.setattr(outbox, "notify", lambda *a: False)
-    reads, said = [], []
+SLACK = {"SLACK_BOT_TOKEN": "fake-token", "SLACK_CHANNEL_ID": "C0"}
 
-    class Host(wrapper_fetch.FetchSteps):
-        store = tmp_path
-        s = SimpleNamespace(state_dir=tmp_path, cwd=tmp_path, environ={})
-        reader = SimpleNamespace(login_ends=lambda now: (reads.append(now), {"work1": NOW + 3 * DAY + 1800})[1])
-        _say = staticmethod(said.append)
 
-    host = Host()
-    for at in (NOW, NOW + 3599, NOW + 3600):
+class _Host(wrapper_fetch.FetchSteps):
+    """`Wrapper` の代わりに、予告の手が読む属性だけを持つ。"""
+
+    def __init__(self, store, ends, environ):
+        self.store, self.reads, self.said, self.logged = store, [], [], []
+        self.s = SimpleNamespace(state_dir=store / "state", cwd=store, environ=environ)
+        self.reader = SimpleNamespace(login_ends=lambda now: (self.reads.append(now), ends)[1])
+        self._say, self._log = self.said.append, self.logged.append
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    got = []
+    monkeypatch.setattr(outbox, "notify", lambda state, kind, payload, env: got.append((kind, payload["text"])))
+    monkeypatch.setattr(outbox, "lenient_notify_env", lambda env, cwd: env)
+    return got
+
+
+def test_a_running_wrapper_sends_the_notice_once_a_day_and_never_shows_it(tmp_path, sent):
+    """動き続けるラッパーも、起動の後に期限が近づいたアカウントを通知の送り先へ知らせる。画面には出さない（#7049）。"""
+    host = _Host(tmp_path, {"work1": NOW + 3 * DAY + 1800}, SLACK)
+    for at in (NOW, NOW + 3599, NOW + 3600, NOW + 7200):
         host._tell_logins(at)
-    assert reads == [NOW, NOW + 3600] and len(said) == 1
+    assert host.reads == [NOW, NOW + 3600, NOW + 7200]
+    ((kind, text),) = sent
+    assert kind == "login-expiry" and "work1" in text and host.said == []
+    host._tell_logins(NOW + 3600 + DAY)
+    assert len(sent) == 2 and host.said == []
+
+
+def test_a_wrapper_without_a_destination_does_not_silence_one_that_has_it(tmp_path, sent):
+    ends = {"work1": NOW + DAY}
+    bare = _Host(tmp_path, ends, {})
+    bare._tell_logins(NOW)
+    assert sent == [] and bare.said == []
+    _Host(tmp_path, ends, SLACK)._tell_logins(NOW)
+    assert len(sent) == 1
+
+
+def test_a_notice_that_cannot_be_queued_is_logged_and_does_not_stop_the_wrapper(tmp_path, sent, monkeypatch):
+    def broken(*args):
+        raise OSError("書けない")
+
+    monkeypatch.setattr(outbox, "notify", broken)
+    host = _Host(tmp_path, {"work1": NOW + DAY}, SLACK)
+    host._tell_logins(NOW)
+    assert host.logged == [{"kind": "login_notice_failed", "error": "OSError"}]
+
+
+@pytest.mark.parametrize("slack_first", [True, False])
+def test_the_slack_notice_and_the_talk_notice_do_not_stop_each_other(tmp_path, sent, slack_first):
+    """Slack への送信と hook の案内は、どちらが先でも両方が届く（#7049）。"""
+    host, state = _Host(tmp_path, {"work1": NOW + DAY}, SLACK), tmp_path / "state"
+    told = []
+
+    def talk():
+        login.claim_rows(state, {}, NOW)  # 共通の fixture が、裏の処理の起動を止めている
+        path = login.record_path(state)
+        path.write_text(json.dumps({**login.read_notices(path), "rows": [{"name": "work1", "text": "work1"}]}), encoding="utf-8")
+        told.extend(login.claim_rows(state, {}, NOW))
+
+    for step in (lambda: host._tell_logins(NOW), talk) if slack_first else (talk, lambda: host._tell_logins(NOW)):
+        step()
+    assert len(sent) == 1 and told == ["work1"]

@@ -580,12 +580,15 @@ class World(
         `partial` で終わった開いている Issue を `verifying`（確かめ待ち。`## 進行` があれば確かめが済んだ）に並べる（#5906）。
 
         棚卸しの周（`stocktake`）でなければ、`issues` には流せる候補だけを載せ、流せない Issue は `held` に理由ごとの番号と件数だけを
-        載せる。本文の先頭は、前の判断（`last`）の後に変わった Issue だけに付ける（#6155）。"""
+        載せる。本文の先頭は、前の判断（`last`）の後に変わった Issue だけに付ける（#6155）。
+        検証困難から切り出した Issue（`ndf: watch`）は `ndf run` で流さないので、棚卸しの周でも、実行の記録と一緒に材料から除く（#6890）。"""
         hub, issues = self._hub(main), self._issues(main)
         folder = self._run_folder(main)
-        rows = report.progress_rows(folder)
+        everything = self._open_rows(main, issues)
+        watched = {f"#{r['number']}" for r in everything if verify_results.is_watch(r)}
+        listed = [r for r in everything if not verify_results.is_watch(r)]
+        rows = [r for r in report.progress_rows(folder) if r["name"] not in watched]
         faults = run_progress.confirmed_faults(rows, stops.read(folder))
-        listed = self._open_rows(main, issues)
         stocktake = _stocktake_due(entry)
         held = {} if stocktake else judge_materials.held_issues(entry, [r["number"] for r in listed if is_issue(r)])
         since = None if stocktake or entry["last"] is None else entry["last"]["at"]
@@ -906,7 +909,7 @@ class World(
         """検証困難から切り出した、開いている Issue（ラベル `ndf: watch`）の番号と本文。"""
         issues = self._issues(main)
         rows = self._open_rows(main, issues)
-        marked = [r for r in rows if is_issue(r) and any(label["name"] == verify_results.WATCH_LABEL for label in r["labels"])]
+        marked = [r for r in rows if is_issue(r) and verify_results.is_watch(r)]
         return [{"number": r["number"], "body": "" if r["body"] is None else r["body"]} for r in marked]
 
     def prune_lacking(self, main: str) -> None:
