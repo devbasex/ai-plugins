@@ -45,11 +45,16 @@ class Store:
     network: str
 
 
-def _strings(value: Any) -> Optional[tuple[str, ...]]:
-    """1 件以上の空でない文字列の配列なら tuple。違えば `None`。"""
+def _strings(value: Any) -> tuple[str, ...]:
+    """1 件以上の空でない文字列の配列なら tuple。違えば空。"""
     if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
-        return None
+        return ()
     return tuple(value)
+
+
+def _string_or_empty(value: Any) -> str:
+    """文字列ならその値。違えば空文字。"""
+    return value if isinstance(value, str) else ""
 
 
 def _project_errors(value: Any, repo_name: str) -> list[str]:
@@ -70,25 +75,23 @@ def parse(section: Mapping[str, Any], repo_name: str) -> Optional[Store]:
         raise StoreError(f"{_WHERE} が object でない")
     errors = _project_errors(raw.get("project"), repo_name)
     files = _strings(raw.get("compose_files"))
-    if files is None or not all(deps.safe_relative(f) for f in files):
+    if not files or not all(deps.safe_relative(f) for f in files):
         errors.append(
             f"{_WHERE}.compose_files がメインディレクトリの中を指す相対パスの配列（1 件以上）でない: {raw.get('compose_files')!r}"
         )
     services = _strings(raw.get("services"))
-    if services is None:
+    if not services:
         errors.append(f"{_WHERE}.services が空でない文字列の配列（1 件以上）でない: {raw.get('services')!r}")
-    prefix_env = raw.get("prefix_env")
-    if not isinstance(prefix_env, str) or not _ENV_NAME.match(prefix_env):
-        errors.append(f"{_WHERE}.prefix_env が環境変数の名前の形（[A-Za-z_][A-Za-z0-9_]*）でない: {prefix_env!r}")
-    drop_command = raw.get("drop_command")
-    if not isinstance(drop_command, str) or not drop_command:
+    prefix_env = _string_or_empty(raw.get("prefix_env"))
+    if not _ENV_NAME.match(prefix_env):
+        errors.append(f"{_WHERE}.prefix_env が環境変数の名前の形（[A-Za-z_][A-Za-z0-9_]*）でない: {raw.get('prefix_env')!r}")
+    drop_command = _string_or_empty(raw.get("drop_command"))
+    if not drop_command:
         # コマンドの文字列は資格情報を含みうるので、値を載せない
         errors.append(f"{_WHERE}.drop_command が空でない文字列でない")
-    # 誤りが無ければ後ろの 4 つは必ず成り立つ（型の絞り込みのために並べる）
-    if errors or files is None or services is None or not isinstance(prefix_env, str) or not isinstance(drop_command, str):
+    if errors:
         raise StoreError("共用のストアの設定が誤っている: " + "; ".join(errors))
-    network = section.get("shared_network")
-    return Store(str(raw["project"]), files, services, prefix_env, drop_command, network if isinstance(network, str) else "")
+    return Store(str(raw["project"]), files, services, prefix_env, drop_command, _string_or_empty(section.get("shared_network")))
 
 
 def _file_args(store: Store, main_dir: Path) -> list[str]:

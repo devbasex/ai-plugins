@@ -181,6 +181,12 @@ class Options:
     volumes: bool = False  # 外すときにボリュームも消す
 
 
+def _env_facts(env: _Env, merged: bool, last_used: float) -> Facts:
+    """判定（`compose_sweep_decide`）へ渡す、環境 1 つの事実。"""
+    testing = any(r.oneoff and r.running for r in env.rows)
+    return Facts(env.name, bool(env.running), testing, absent=env.place is None, merged=merged, last_used=last_used)
+
+
 def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[container.Shell] = None) -> list[dict[str, Any]]:
     """見回って 1 件ごとの判定と結果を返す。"""
     sh = shell if shell is not None else container.Shell.from_env()
@@ -204,17 +210,7 @@ def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[contain
     now = time.time()
     started = _started_at(sh, [cid for e in envs for cid in e.running])
     verdicts = compose_sweep_decide.decide(
-        [
-            Facts(
-                e.name,
-                running=bool(e.running),
-                testing=any(r.oneoff and r.running for r in e.rows),
-                absent=e.place is None,
-                merged=e.branch in done,
-                last_used=_last_used(e, started, now) if e.running else now,
-            )
-            for e in envs
-        ],
+        [_env_facts(e, e.branch in done, _last_used(e, started, now) if e.running else now) for e in envs],
         now,
         opts.idle,
         opts.limit,

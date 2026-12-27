@@ -417,6 +417,19 @@ def test_graphql_errors_raise_with_joined_messages(answer: dict, detail: str) ->
     assert (str(err.value), err.value.status, err.value.retry_after) == (detail, 0, None)
 
 
+@pytest.mark.parametrize(("every_error", "paths"), [(False, (("x", 0), None)), (True, (("a",), ("x", 0), None))])
+def test_現状固定_graphql_の誤りは読めた分と誤りの場所を載せる(every_error: bool, paths: tuple) -> None:
+    errors = [
+        {"type": "NOT_FOUND", "message": "a", "path": ["a"]},
+        {"type": "FORBIDDEN", "message": "b", "path": ["x", 0]},
+        {"type": "FORBIDDEN", "message": "c"},
+    ]
+    hub, _ = _hub_graphql(lambda q: {"data": {"x": 1}, "errors": errors})
+    with pytest.raises(github.GitHubError) as err:
+        hub.graphql("q", {}, every_error)
+    assert (err.value.partial, err.value.paths) == ({"x": 1}, paths)
+
+
 # --- AD1+（#3288 の追補）
 
 

@@ -539,20 +539,21 @@ def _check_one(runtime: str, env: Mapping[str, str], client: httpx.Client, now: 
 def _summary(readings: list[Reading], unrecorded: list[str]) -> str:
     """断る理由のある担当をすべて並べ、Off へ書き換えた担当を添えた文（`。` で区切る）。"""
     parts = []
-    unread = [f"{r.runtime}（{r.reason}）" for r in readings if r.training is None]
-    if unread:
-        parts.append(f"確かめられない: {', '.join(unread)}")
+    by_training: dict[Optional[bool], list[Reading]] = {None: [], True: [], False: []}
     for r in readings:
-        if r.training is True:
-            parts.append(f"学習に使う設定: {r.runtime}（{r.reason}）")
-            if r.runtime in CHECKED_RUNTIMES:
-                parts.append(off_by_hand(r.runtime))
-    rewritten = [r.runtime for r in readings if r.rewrites and r.training is False]
+        by_training[r.training].append(r)
+    if by_training[None]:
+        parts.append(f"確かめられない: {', '.join(f'{r.runtime}（{r.reason}）' for r in by_training[None])}")
+    for r in by_training[True]:
+        parts.append(f"学習に使う設定: {r.runtime}（{r.reason}）")
+        if r.runtime in CHECKED_RUNTIMES:
+            parts.append(off_by_hand(r.runtime))
+    rewritten = [r.runtime for r in by_training[False] if r.rewrites]
     if rewritten:
         parts.append(f"Off へ書き換えた: {', '.join(rewritten)}")
     for runtime in unrecorded:
         parts.append(f"記録できなかった: {runtime}。`{CHECK_COMMAND} --runtime {runtime}` で確かめ直す")
-    if not unrecorded and all(r.training is False for r in readings):
+    if not unrecorded and by_training[False] == readings:
         parts.insert(0, f"学習に使わない設定: {', '.join(r.runtime for r in readings)}")
     return "。".join(parts)
 

@@ -45,14 +45,6 @@ def split_commands(text: str) -> list[list[str]]:
     return _group_tokens(tokens) if tokens is not None else []
 
 
-def all_words(text: str) -> list[str]:
-    """`split_commands` と同じ字句の分け方で、リダイレクト先を含むすべての語（区切りとリダイレクトの記号を除く）。"""
-    tokens = _tokens(text)
-    if tokens is None:
-        return []
-    return [t for t in tokens if not set(t) <= _SEPARATOR_CHARS and not _is_redirect(t)]
-
-
 def _group_tokens(tokens: list[str]) -> list[list[str]]:
     """字句の並びを、区切りで単純コマンドへ分ける。リダイレクトとその先の語・記述子の番号は除く。"""
     commands: list[list[str]] = [[]]

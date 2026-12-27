@@ -723,16 +723,20 @@ def _put_continues(entry: dict[str, Any], lefts: Mapping[int, int]) -> list[str]
 def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
     """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
     running = entry["running"]
-    happened: list[str] = []
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in _LIMITED for n in running) else 0
-    sorted_runs = {n: _sort_run(entry, n, *states[n], retries) for n in running}
-    happened += _put_continues(entry, _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]))
+    kept: list[int] = []
+    failed: dict[int, str] = {}
     for n in running:
+        keep, event = _sort_run(entry, n, *states[n], retries)
+        if keep:
+            kept.append(n)
+        if event is not None:
+            failed[n] = event
         if states[n][0] in FINISHED:
             forget_issue(entry, n)  # 済んだ実行の前の失敗は、続いた失敗に数えない（#6679）
-    failed = {n: event for n, (_keep, event) in sorted_runs.items() if event is not None}
+    happened = _put_continues(entry, _code_left(world, main, [n for n in running if states[n][0] == flow.PARTIAL]))
     happened += [*failed.values(), *_count_failures(world, main, entry, failed)]
-    entry["running"] = [n for n in running if sorted_runs[n][0]]
+    entry["running"] = kept
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
     entry[LOST_RUNS] = [row for row in entry[LOST_RUNS] if row["issue"] in entry["running"]]
     if _queue_freed(entry, running, failed, states):

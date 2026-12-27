@@ -101,16 +101,3 @@ def decide(project: Mapping[str, Any]) -> Means:
         digest=suites_digest(suites),
         protected=_strings(test.get("protected_files")),
     )
-
-
-def _positive(project: Mapping[str, Any], key: str) -> float | None:
-    """`test.<key>` が正の数なら返す。無いか、0・負・数でなければ None。"""
-    value = _obj(project.get("test")).get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        return None
-    return float(value)
-
-
-def total_minutes(project: Mapping[str, Any]) -> float | None:
-    """`test.local_total_minutes` が正の数なら返す。無いか、0・負・数でなければ None。"""
-    return _positive(project, "local_total_minutes")

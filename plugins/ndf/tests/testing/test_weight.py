@@ -147,12 +147,9 @@ def test_targets_current_behavior(args, targets):
     assert weight._targets(args) == targets
 
 
-def test_all_words_keeps_the_redirect_targets_that_split_commands_drops():
-    # #4566: `inside_work` はリダイレクト先の絶対パスも調べる
+def test_split_commands_drops_the_redirect_targets():
     text = "pytest -q > /w/r.txt; cat < in.txt >> out"
     assert weight.split_commands(text) == [["pytest", "-q"], ["cat"]]
-    assert weight.all_words(text) == ["pytest", "-q", "/w/r.txt", "cat", "in.txt", "out"]
-    assert weight.all_words("echo 'unterminated") == []
 
 
 # --- 静的解析（#6714） ---

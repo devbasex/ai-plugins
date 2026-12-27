@@ -69,7 +69,7 @@ def _require_prompt(entry: Any) -> None:
         raise ReadingInvalid("files は、読ませるファイルのパスの空でない配列にする")
     if not (isinstance(reader, Mapping) and set(reader) == set(READER) and all(_is_text(v) for v in reader.values())):
         raise ReadingInvalid(f"reader は、{'・'.join(READER)} の 3 つの空でない文字列を持つオブジェクトにする")
-    if not (isinstance(kind, str) and (kind == "none" or kind in RESTATE)):
+    if kind not in ("none", *RESTATE):
         raise ReadingInvalid(f"questions_kind は {'・'.join(RESTATE)}・none のどれかにする")
     if DISTINCTION_KEY in entry and not isinstance(entry[DISTINCTION_KEY], bool):
         raise ReadingInvalid(f"{DISTINCTION_KEY} は、真偽（true か false）にする")

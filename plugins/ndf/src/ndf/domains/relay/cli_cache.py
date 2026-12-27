@@ -222,22 +222,22 @@ def by_version(rows: list[Row], since: Optional[float]) -> dict[str, dict[str, A
     return out
 
 
+def _count_with(waits: list[Wait], kind: str, **fields: Any) -> int:
+    """種類 `kind` の行に、欄の値が `fields` と同じものがある待ちの数。"""
+    return sum(any(fields.items() <= r.items() for r in w[kind]) for w in waits)
+
+
 def report(rows: Iterable[Row], since: Optional[float] = None) -> dict[str, Any]:
     """起床の記録の行を集計する。`since` があれば、`wait_start` がそれ以後の待ちと、`at` がそれ以後の Stop の行だけを数える。"""
     rows = list(rows)
     waits, voided, partial = _split(_by_wait(rows), since)
     lengths = [n for n in map(_length, waits) if n is not None]
-    unpriced: list[Wait] = []
-    priced: list[Wait] = []
-    for w in waits:
-        (unpriced if _unpriced(w) else priced).append(w)
+    priced = [w for w in waits if not _unpriced(w)]
     avoided = [a for a in map(_avoided, priced) if a is not None]
     return {
         "waits": len(waits),
-        "limit_stopped_waits": sum(
-            1 for w in waits if any(r.get("scope") == "wait" and r.get("reason") == LIMIT for r in w["stop_waking"])
-        ),
-        "unmatched_stopped_waits": sum(1 for w in waits if any(r.get("outcome") == "unknown" for r in w["wake_result"])),
+        "limit_stopped_waits": _count_with(waits, "stop_waking", scope="wait", reason=LIMIT),
+        "unmatched_stopped_waits": _count_with(waits, "wake_result", outcome="unknown"),
         **_wakes(waits),
         "wait_seconds": {f"p{int(q * 100)}": quantile(lengths, q) for q in (0.5, 0.75, 0.9)},
         "estimated_avoided_rewrites": len(avoided),
@@ -245,7 +245,7 @@ def report(rows: Iterable[Row], since: Optional[float] = None) -> dict[str, Any]
         "estimated_avoided_cost": sum(a[1] for a in avoided),
         "voided_waits": voided,
         "partial_waits": partial,
-        "unpriced_waits": len(unpriced),
+        "unpriced_waits": len(waits) - len(priced),
         "by_version": by_version(rows, since),
     }
 

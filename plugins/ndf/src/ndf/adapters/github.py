@@ -152,6 +152,18 @@ def _batches(items: Sequence[T], batch: str = "github.graphql-batch") -> Iterato
         yield items[start : start + size]
 
 
+def _graphql_error(exc: GraphQLFailed, raw: httpx.Response, every_error: bool) -> GitHubError:
+    """GraphQL の誤りの写し。`data` が返っていれば、読めた分と誤りの場所を載せる（`every_error` でなければ `NOT_FOUND` の場所は載せない）。"""
+    errors, data = exc.response.errors, exc.response.data
+    types = tuple(e.type for e in errors if isinstance(e.type, str))
+    error = GitHubError.of(github_limits.graphql_failure("; ".join(e.message for e in errors), raw, types))
+    if data is not None:  # 読めた分が無ければ、どの選択の誤りかを見分ける必要が無い
+        error.partial = data
+        paths = (getattr(e, "path", None) for e in errors if every_error or e.type != "NOT_FOUND")
+        error.paths = tuple(tuple(path) if path else None for path in paths)
+    return error
+
+
 def _only_not_found(exc: GraphQLFailed) -> bool:
     errors = exc.response.errors
     return bool(errors) and all(e.type == "NOT_FOUND" for e in errors)
@@ -245,14 +257,7 @@ class GitHub:
             except GraphQLFailed as exc:
                 if not every_error and _only_not_found(exc) and exc.response.data is not None:
                     return exc.response.data
-                messages = "; ".join(e.message for e in exc.response.errors)
-                types = tuple(e.type for e in exc.response.errors if isinstance(e.type, str))
-                error = GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types))
-                if exc.response.data is not None:  # 読めた分が無ければ、どの選択の誤りかを見分ける必要が無い
-                    error.partial = exc.response.data
-                    paths = (getattr(e, "path", None) for e in exc.response.errors if every_error or e.type != "NOT_FOUND")
-                    error.paths = tuple(tuple(path) if path else None for path in paths)
-                raise error from None
+                raise _graphql_error(exc, resp.raw_response, every_error) from None
             except PrimaryRateLimitExceeded as exc:
                 limited = github_limits.graphql_limited(exc)
                 if limited is None:
