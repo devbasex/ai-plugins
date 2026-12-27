@@ -176,6 +176,30 @@ def test_PR_を読めない周は_前に読んだ作りの済んだ_Issue_の行
     assert [r["text"] for r in acceptance.tests_of(MAIN, entry)] == ["五"]
 
 
+@pytest.mark.parametrize(("name", "built"), [("built_issues", []), ("repo_name", [5])])
+def test_初めての周で読めなければ_それまでに読めた作りの済んだ_Issue_だけを残す(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str, built: list[int]
+) -> None:
+    # 現状固定（#7324）: 前の値が無いとき。リポジトリの名前だけを読めなければ、先に読めた番号は残る
+    world = Accepting([5])
+
+    def fail(*_args: Any) -> Any:
+        raise OSError("GitHub を読めない")
+
+    monkeypatch.setattr(world, name, fail, raising=False)
+    waits = start_waits.refreshed_waits([{"number": 5, "updated_at": "t", "body": _body("human: 五")}], [])
+    entry = {**shape.new_entry(), shape.WAITS: waits}
+    acceptance.observe_acceptance(world, MAIN, entry)  # type: ignore[arg-type]
+    assert (entry[shape.ACCEPTANCE]["built"], entry["name"]) == (built, None)
+    assert "の作りが済んだ Issue を読めない: OSError: GitHub を読めない" in capsys.readouterr().err
+
+
+def test_計画から外れるリポジトリの受け入れテストは読まない() -> None:
+    entry = {**shape.new_entry(), "leaving": True}
+    acceptance.observe_acceptance(Accepting([5]), MAIN, entry)  # type: ignore[arg-type]
+    assert entry[shape.ACCEPTANCE] is None
+
+
 class Tracker:
     """本文を持ち、不具合を 900 番で起票する管理先。"""
 

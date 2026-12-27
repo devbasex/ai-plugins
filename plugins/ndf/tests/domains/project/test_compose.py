@@ -92,6 +92,24 @@ def test_no_file_is_chosen_when_undecided():
     assert compose.test_files({}, []) == {"compose_files": [], "compose": []}
 
 
+def test_scores_and_reasons_of_every_file_are_listed_in_path_order():
+    # 現状固定（#7324）: 後の行の重ね方は、先の行で使ったと分かったファイルの組を変えない
+    files = {"compose.yml": LAYER, "compose.override.yml": LAYER, "compose.a.yml": LAYER, "compose.b.yml": LAYER}
+    lines = [
+        compose.Line("AGENTS.md", "docker compose -f compose.a.yml -f compose.b.yml run app pytest"),
+        compose.Line("Makefile", "docker compose -f compose.b.yml -f compose.yml run app pytest"),
+    ]
+    got = compose.test_files(files, lines)
+    assert got["compose_files"] == []  # 同点の組が 2 つある
+    assert [(r["path"], r["score"], r["reasons"]) for r in got["compose"]] == [
+        ("compose.a.yml", 5, ["テストのコマンドが使う（AGENTS.md）: +5"]),
+        ("compose.b.yml", 5, ["テストのコマンドが使う（AGENTS.md・Makefile）: +5"]),
+        ("compose.override.yml", 0, []),
+        ("compose.yml", 5, ["テストのコマンドが使う（Makefile）: +5"]),
+    ]
+    assert compose.test_files(files, lines[:1])["compose_files"] == ["compose.a.yml", "compose.b.yml"]
+
+
 def test_an_unreadable_file_has_no_services():
     assert compose.services("services: {{ x }\n  - :") == {}
 
