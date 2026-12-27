@@ -38,7 +38,7 @@ def _design_first_off() -> None:
 
 
 def _toggle(main: Path, on: bool = True) -> None:
-    features = {design_judge.FEATURE: on, "requirement_approval": False}
+    features = {design_judge.FEATURE: on}
     (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": features}), encoding="utf-8")
 
 

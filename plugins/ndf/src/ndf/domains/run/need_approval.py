@@ -15,11 +15,11 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from ndf.domains.run import criteria_marks, discovered, refactoring, release_change, requirement_gate
+from ndf.domains.run import criteria_marks, discovered, refactoring, release_change
 from ndf.domains.run.flow import Job, definition_file
 
-# 見分けの結果を残す記録の項目: `needed`・`kind`・`reason`
-KEY = requirement_gate.FEATURE
+# 見分けの結果を残す記録の項目（用語「要求の承認」のコード名）: `needed`・`kind`・`reason`
+KEY = "requirement_approval"
 # 工程の定義の、見分ける AI の指示・回答の形・時間の上限・要求の承認が必要な Issue の種類（`kinds`）
 STEP = "approval"
 _DISCOVERED = re.compile(rf"^{re.escape(discovered.HEADING.split('{')[0])}", re.MULTILINE)

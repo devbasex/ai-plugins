@@ -9,7 +9,7 @@ import pytest
 from ndf.domains.run import flow, requirement_gate, requirement_snapshot, start_conditions, steps
 from ndf.domains.run.outside import Outside
 
-from .test_run_requirement_approval import BODY, World, _review, _Run, _turn_on
+from .test_run_requirement_approval import BODY, World, _review, _Run
 from .test_run_requirement_approval import _keep_labels as _keep_labels  # noqa: PLC0414 autouse の fixture
 
 FIRST, SECOND = "decide: 要求の承認", "decide: 要求の承認: 2 回目"
@@ -70,7 +70,6 @@ def _approved(main: Path, *more: dict[str, Any]) -> _Edited:
 def test_着手のときもマージの前も_意味が変わったか決められなければ_承認を取り直すまで進まない(
     repo: Path, at_merge: bool, answer: str
 ) -> None:
-    _turn_on(repo)
     outside = _approved(repo, _review(to_decide=[]))
     outside.changed, outside.swap = answer, (OLD, NEW)
     if not at_merge:
@@ -101,7 +100,6 @@ def test_着手のときもマージの前も_意味が変わったか決めら�
     ],
 )
 def test_チェックの有無と確かめの記録と空白だけの違いは_AI_を呼ばずに同じとみなす(repo: Path, new: str, at_merge: bool) -> None:
-    _turn_on(repo)
     outside = _approved(repo)
     outside.swap = (OLD, new)
     if not at_merge:
@@ -112,7 +110,6 @@ def test_チェックの有無と確かめの記録と空白だけの違いは_A
 
 
 def test_言い回しだけの違いと_AI_が回答すれば_取り直さず_マージの前に聞き直さない(repo: Path) -> None:
-    _turn_on(repo)
     outside = _approved(repo)
     outside.swap = (OLD, "- [ ] 100 件まで表示する")
     outside.rewrite()
@@ -122,7 +119,6 @@ def test_言い回しだけの違いと_AI_が回答すれば_取り直さず_�
 
 
 def test_決めることが変わっても_照らす(repo: Path) -> None:
-    _turn_on(repo)
     outside = _Edited(repo, World(BODY), "new_feature", _review(), _review())
     _drive(repo, outside)
     _approve(outside, FIRST)
@@ -132,7 +128,6 @@ def test_決めることが変わっても_照らす(repo: Path) -> None:
 
 
 def test_承認で決まったとおりに直した条件は_変わったと数えない(repo: Path) -> None:
-    _turn_on(repo)
     edit = {"row": 2, "text": "50 件まで出る", "why": "表示が遅い", "changes_meaning": True}
     outside = _Edited(repo, World(BODY), "new_feature", _review(edit), _review({**edit, "changes_meaning": False}))
     _drive(repo, outside)
@@ -143,7 +138,6 @@ def test_承認で決まったとおりに直した条件は_変わったと数�
 
 
 def test_人が行を書いて承認した_Issue_は_着手のときの条件をスナップショットに残し_マージの前に照らす(repo: Path) -> None:
-    _turn_on(repo)
     world = World(f"{BODY}\n## 着手の条件\n\n- [x] {FIRST}\n")
     outside = _Edited(repo, world, "new_feature", _review(to_decide=[]))
     outside.changed, outside.swap = "changed", (OLD, NEW)
@@ -152,7 +146,6 @@ def test_人が行を書いて承認した_Issue_は_着手のときの条件を
 
 
 def test_見直しの工程の無いモードでも_マージせずに_見直しのあるモードへ移って承認を取り直す(repo: Path) -> None:
-    _turn_on(repo)
     kept = f"{requirement_snapshot.HEADING}\n\n{requirement_snapshot.snapshot_text(BODY)}\n"
     world = World(f"{BODY}\n## 着手の条件\n\n- [x] {FIRST}\n\n{kept}")
     outside = _Edited(repo, world, "new_feature", _review(to_decide=[]))
@@ -162,16 +155,3 @@ def test_見直しの工程の無いモードでも_マージせずに_見直し
     data = _drive(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("stopped", "standard", "review_criteria")
     assert "merge" not in outside.calls and requirement_gate.open_condition(outside.body) == SECOND
-
-
-@pytest.mark.parametrize("at_merge", [False, True])
-def test_トグルが無効なら_条件が変わっていても照らさず止まらない(repo: Path, at_merge: bool) -> None:
-    _turn_on(repo)
-    outside = _approved(repo)
-    _turn_on(repo, False)
-    outside.changed, outside.swap = "changed", (OLD, NEW)
-    if not at_merge:
-        outside.rewrite()
-    data = _drive(repo, outside)
-    assert data["status"] == "done", data["reason"]
-    assert outside.changes_asked == [] and SECOND not in outside.body

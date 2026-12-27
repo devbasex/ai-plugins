@@ -7,7 +7,7 @@
 同じとみなす。ほかの違いは、意味が変わったかを読むだけの AI が選ぶ。変わったときと決められないときは、承認の材料をまとめる見直しの工程へ戻り、
 もう一度承認を求める。AI が失敗したら工程の失敗として止まり、照らさないまま先へ進まない。
 
-どちらも、フィーチャートグル `features.requirement_approval` が On のときだけ行い、先に作るかの判定で要求の承認を求めないと決めた Issue では行わない。スナップショットの無い Issue は止めない。
+どちらも、先に作るかの判定で要求の承認を求めないと決めた Issue では行わない。スナップショットの無い Issue は止めない。
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ def changed_reason(job: Job, step: Mapping[str, Any], body: str) -> Optional[str
 def recheck_at_merge(job: Job, step: Mapping[str, Any]) -> bool:
     """マージの直前に照らし、意味が変わっていればマージせずに、承認を取り直す見直しの工程へ戻す（`RequirementChanged`）。
     今のモードに見直しの工程が無ければ（`light`・`hotfix`）、それを持つモードへ切り替えて真を返す。そのまま進めてよければ偽。"""
-    if job.data.get(design_ahead.UNASKED) or not job.feature(requirement_gate.FEATURE):
+    if job.data.get(design_ahead.UNASKED):
         return False
     changed = changed_reason(job, step, job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS))
     if changed is None:

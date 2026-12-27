@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, settings
 from ndf.domains.queue import decisions, start_waits
 from ndf.domains.queue.settle_release import collect_failure
 from ndf.domains.queue.shape import WAITS, issue_name
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
 
 
 def replace_designs(world: World, main: str, entry: dict[str, Any]) -> None:
-    """設計の承認を待つ Issue を要求の承認に置き換え、出した設計の承認の質問を取り下げる。フィーチャートグルが Off なら何もしない。
+    """設計の承認を待つ Issue を要求の承認に置き換え、出した設計の承認の質問を取り下げる。
 
     同じ判断を 2 つ問わないよう、置き換えられなかった行もこのサイクルでは質問にしない。本文は次のサイクルで読み直すので、置き換えた Issue は
     そこで流れて、`ndf run` が要求の承認の材料をまとめる。置き換えられない Issue があれば、ほかを済ませてから例外にする。
@@ -29,9 +30,9 @@ def replace_designs(world: World, main: str, entry: dict[str, Any]) -> None:
     asked = decisions.waiting_designs(main)
     found = [(w, [c for c in start_waits.decisions_of(w) if decisions.names_design(c["text"])]) for w in entry[WAITS]]
     rows = [(row, designs) for row, designs in found if designs or row["issue"] in asked]
-    if not rows or not requirement_gate.turned_on(Path(main)):
+    if not rows:
         return
-    if requirement_gate.turned_on(Path(main), design_first.KEY):
+    if _judges_first(main):
         rows = [(row, designs) for row, designs in rows if row[start_waits.FIRST] is False]
     errors: list[str] = []
     for row, designs in rows:
@@ -52,7 +53,7 @@ def withdraw_unneeded(world: World, main: str, entry: dict[str, Any]) -> None:
     取り下げた行はこのサイクルでは質問にせず、次のサイクルで本文を読み直して流す。取り下げられない Issue があれば、ほかを済ませてから例外にする。"""
     if not any(any(gone) for w in entry[WAITS] for gone in w[start_waits.UNNEEDED]):
         return
-    if not requirement_gate.turned_on(Path(main), design_first.KEY):
+    if not _judges_first(main):
         return
     initial = not destination.guarded(branch_strategy.project_phase(destination.config_in(Path(main))))
     designs, requirements = decisions.waiting_designs(main), decisions.waiting_requirements(main)
@@ -73,6 +74,11 @@ def withdraw_unneeded(world: World, main: str, entry: dict[str, Any]) -> None:
             world.withdraw_approvals(main, number, gone)
     if errors:
         raise RuntimeError(" / ".join(errors))
+
+
+def _judges_first(main: str) -> bool:
+    """メインディレクトリ `main` のリポジトリで、先に作るかの判定のフィーチャートグルが On か。"""
+    return bool(settings.Settings(Path(main), Path(main), os.environ).feature(design_first.KEY))
 
 
 def _retract(main: str, asked: Mapping[int, Sequence[str]], number: int, why: str) -> None:

@@ -112,8 +112,8 @@ def main(repo: Path) -> Path:
     return repo
 
 
-def _toggle(main: Path, on: bool = True, approval: bool = True) -> None:
-    features = {design_first.KEY: on, requirement_gate.FEATURE: approval}
+def _toggle(main: Path, on: bool = True) -> None:
+    features = {design_first.KEY: on}
     (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "features": features}), encoding="utf-8")
 
 
@@ -356,7 +356,7 @@ LEFT = {"pr": 70, "unmet": [DESIGN, "作りの残りが未実装"], "unmet_code"
 
 def _moved(main: Path, row: Optional[str]) -> tuple[World, Run, dict[str, Any]]:
     """設計の承認の質問を出した後に、要求の承認に置き換えた Issue。"""
-    _toggle(main, on=False, approval=False)
+    _toggle(main)
     waiting = f"{BODY}\n## 着手の条件\n\n- {DESIGN}\n"
     world = World(waiting if row is None else _with(row, waiting))
     entry = _cycle(world, main)
