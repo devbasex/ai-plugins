@@ -25,7 +25,7 @@ playwright install chromium                  # ブラウザバイナリ
 | `page` | function | `context.new_page()` 済の `Page` |
 | `new_context` | function | test 内で別 context を追加で作る関数 |
 | `browser_type_launch_args` | session | `BrowserType.launch()` の引数 (override 可能) |
-| `browser_context_args` | function | `Browser.new_context()` の引数 (override 可能) |
+| `browser_context_args` | session | `Browser.new_context()` の引数 (override 可能) |
 | `connect_options` | session | 既存ブラウザに WS で接続する場合の dict |
 
 **重要**: `context` / `page` は **function scope** なので test ごとに完全分離される。テスト間で状態漏れが起きない代わりに、認証は毎回 storage_state を inject する必要がある (NDF では `pwk_role_<id>` fixture が担当)。
@@ -62,7 +62,7 @@ addopts = "--headed --browser firefox --tracing retain-on-failure"
 | fixture | `pwk_evidence` | NDF | function | HAR / trace / console / pageerror の集中管理 |
 | fixture | `pwk_accessibility_scan` | NDF | function | 任意のタイミングで axe-core を 1 回実行 |
 | fixture | `pwk_web_vitals_measure` | NDF | function | 任意のタイミングで Core Web Vitals を 1 回計測 |
-| fixture | `browser_context_args` (override) | NDF | function | HAR `record_har_path` と、設定の `verify_tls`・Basic 認証を inject (上書きするときは 5.1 の形で元の値を残す) |
+| fixture | `new_context` (override) | NDF | function | HAR `record_har_path` と、設定の `verify_tls`・Basic 認証をテストごとに inject (上書きしないこと) |
 | marker | `@pytest.mark.page_role(...)` | NDF | — | accessibility / web_vitals autouse の判定 (auto_roles 設定に従う) |
 | marker | `@pytest.mark.role(role_id)` | NDF | — | report.md 集計用 (login は `pwk_role_<id>` 側で行う) |
 | marker | `@pytest.mark.phase(num)` / `priority(level)` | NDF | — | report.md ソート / フェーズ集計 |
@@ -91,7 +91,7 @@ def browser_context_args(browser_context_args):
     }
 ```
 
-引数の `browser_context_args` には、NDF が足した HAR・`verify_tls`・Basic 認証の設定が入っている。**`**browser_context_args` で元の値を残し**、`viewport` / `locale` 等の追加情報だけを足す。NDF の fixture は関数 scope なので、`scope="session"` を付けると ScopeMismatch のエラーになる。
+上書きの scope は session でも function でもよい。NDF は HAR の `record_har_path` と、設定の `verify_tls`・Basic 認証を `new_context` でテストごとに足すので、この上書きと併用できる。`record_har_*`・`ignore_https_errors`・`http_credentials` を自分で指定した場合は、**利用者の指定が優先される**。
 
 ### 5.2 1 件のテストだけ context を変える
 
@@ -186,6 +186,7 @@ scenario-test/
 ├── scripts/               ← 補助 CLI
 ├── tests/                 ← 利用者の pytest テスト
 ├── reports/               ← 実行結果 (.gitignore 推奨)
+├── test-results/          ← テストごとの動画 (.gitignore 推奨)
 ├── scenario.config.yaml   ← 利用者の設定
 ├── pyproject.toml         ← runtime 用 (testpaths=["tests"])
 ├── uv.lock                ← 再現性のため commit 推奨
@@ -228,7 +229,7 @@ uv run pytest --pwk-config=./scenario.config.yaml
 | `--video on` | NDF では `pwk_evidence` が webm を採り `video.py` で mp4 化する。`--video` は併用しないこと (重複) |
 | `--tracing on` | 同上。`pwk_evidence` 側で取るので NDF 経由が推奨 |
 | `--screenshot only-on-failure` | NDF 標準では設定していない。利用者プロジェクトで必要なら有効化可 |
-| `browser_context_args` override | NDF 側 override をベースに、利用者は `viewport` 等の追加のみ |
+| `browser_context_args` override | NDF は上書きしない。利用者は受け取った値に `viewport` 等を足して返す |
 
 ## 12. autouse fixture の落とし穴
 

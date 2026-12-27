@@ -173,14 +173,21 @@ def _takes_row(question: Mapping[str, Any], read_at: Optional[str]) -> bool:
 def _file_bug(question: Mapping[str, Any], issues: Issues, number: int) -> str:
     """「期待と違う」を不具合として起票し、URL を返す。同じ題の Issue をリクエストの後に作っていれば、作らずにその URL。"""
     answer, request = question["answer"], question["request"]
-    step = request["steps"][answer["step"] - 1]
     replaced = f"- 代えた環境: {answer[verify.SUBSTITUTION]}\n" if verify.SUBSTITUTION in answer else ""
     text = (
-        f"検証リクエストの手順 {answer['step']} が期待と違った。\n\n- 元の Issue: {issues.link(number)}\n"
-        f"- 開く所: {step['open']}\n- すること: {step['do']}\n- 期待: {step['expect']}\n- 起きたこと: {answer['note']}\n{replaced}\n"
+        f"{_different_step(request, answer['step'], issues.link(number))}- 起きたこと: {answer['note']}\n{replaced}\n"
         f"{verify.request_text(question)}"
     )
     return issues.file(f"検証で期待と違った: {request['title']}", text, question["asked_at"])
+
+
+def _different_step(request: Mapping[str, Any], number: Optional[int], link: str) -> str:
+    """違った手順の説明。選ぶだけで回答した検証リクエストでは番号が無いことがある（#6701）。"""
+    if number is None:
+        return f"検証リクエストの結果が期待と違った。どの手順かは回答に無い。\n\n- 元の Issue: {link}\n"
+    step = request["steps"][number - 1]
+    head = f"検証リクエストの手順 {number} が期待と違った。\n\n- 元の Issue: {link}\n"
+    return f"{head}- 開く所: {step['open']}\n- すること: {step['do']}\n- 期待: {step['expect']}\n"
 
 
 def _section_of(body: str, heading: str) -> str:

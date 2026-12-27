@@ -190,18 +190,25 @@ scripts/app_ready.sh https://localhost:8443/ --insecure
 | video | **ON** | `--pwk-no-video` | 全テストの動画を取得 |
 | trace | ON (retain-on-failure) | `--pwk-no-evidence` | Playwright Trace (DOM + 操作ログ) |
 | HAR | ON (minimal) | `--pwk-har-mode none` | ネットワーク通信ログ |
-| screenshot | ON (only-on-failure) | `--pwk-no-evidence` | 失敗時スクリーンショット |
+| screenshot | OFF | — | 失敗時に撮るなら `--screenshot only-on-failure` を付ける |
 
 ```
 reports/<run-id>/
 ├── report.md                   # テスト結果サマリ
 ├── <test-name>/
-│   ├── video.mp4               # テスト動画 (デフォルト ON)
 │   ├── trace.zip               # Playwright Trace
 │   ├── request.har             # ネットワーク通信ログ
-│   ├── body_check.jsonl        # body_check 違反詳細
-│   └── screenshot-*.png        # スクリーンショット
+│   └── body_check.jsonl        # body_check 違反詳細
+
+test-results/
+├── <test-name>/
+│   ├── video.webm              # テスト動画 (デフォルト ON。1 テストで複数ページを開くと video-1.webm, video-2.webm …)
+│   └── test-failed-*.png       # 失敗時スクリーンショット (--screenshot only-on-failure を付けたとき)
 ```
+
+動画とスクリーンショットは pytest-playwright が `test-results/`（`scenario-test/` の直下。`--output` で変えられる）に残す。
+**`test-results/` は次の実行の始めに消える。** 残したい動画は、次の実行の前に別の場所へコピーする。
+`browser.mode: cdp-remote` では、動画と HAR は残らない。
 
 ### 品質計測
 

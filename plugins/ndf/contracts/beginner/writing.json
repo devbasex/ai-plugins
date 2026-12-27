@@ -1,0 +1,18 @@
+{
+  "summary": "人へ届く文の書き方の指示の型（設計: docs/ndf/detail/beginner-mode.md の「AI への指示」。#6701）。オーガナイザーの目録に続けて会話の始めに入れる。値は段階の行（stages.json）・言い換えの辞書（plain-words.json）・漢字の表（kanji.json）から入れる。sentence は 1 文の長さを決めている段階だけ、terms は段階の行の terms ごと、question は段階の行の question ごとの行で、null なら書かない",
+  "owner": "#6701（書き方の指示）",
+  "head": "人へ出す文の書き方（利用者の段階: {stage}）。会話の返事・質問・報告に当てる:",
+  "style": "です・ます で書き、1 つの文に 1 つのことだけを書く",
+  "sentence": "1 つの文は {sentence_max} 字までにする",
+  "terms": {
+    "replace": "専門の語は使わず、言い換えで書く: {words}",
+    "alongside": "専門の語は、初めて出す所で言い換えと並べて書き、語を消さない: {words}",
+    "explain_once": "専門の語はそのまま使い、初めて出す所に短い説明を添える: {words}"
+  },
+  "question": {
+    "choose_one": "質問は 1 回に 1 つだけにし、2〜3 個の選択肢から選ぶだけで回答できる形にする。文を書いて回答することを求めない",
+    "current": null
+  },
+  "records": "Issue・PR・コード・コミットの文は、この書き方にせず今のまま書く",
+  "kanji": "漢字は次の字だけを使い、ほかはかなで書く: {kanji}"
+}

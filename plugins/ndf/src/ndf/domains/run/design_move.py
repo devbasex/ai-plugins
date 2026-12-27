@@ -18,6 +18,8 @@ from ndf.domains.run import criteria_marks, design_first, design_gate, leftover,
 
 # 着手の条件の設計の承認の行に、チェックと一緒に足す文
 REPLACED = "要求の承認に置き換えた"
+# 「変更要求」の回答の付いた行を置き換えたときの、回答者と時刻の前の文。設計の承認へ戻すときに、元の回答へ戻す（#7377）
+_REPLACED_CHANGE = f"（{REPLACED}。{criteria_marks.CHANGED.removeprefix('（')}"
 # AI の指示に入れる設計の文書の差分の文字数の上限。超えた分は PR で読む
 TEXT_MAX = 60_000
 
@@ -100,7 +102,8 @@ def withdraw_approvals(issues: start_conditions.Sections, number: int, gone: App
 
 
 def _restore_design(issues: start_conditions.Sections, number: int, design: str) -> None:
-    """Issue `number` の着手の条件に、要求の承認に置き換えた設計の PR `design` の承認を待つ行を戻す。要求の承認の材料は、設計の承認の材料に写す。
+    """Issue `number` の着手の条件に、要求の承認に置き換えた設計の PR `design` の承認を待つ行を戻す。「変更要求」の回答があった行は、
+    その回答を付けたまま戻す（#7377）。要求の承認の材料は、設計の承認の材料に写す。
     要求の承認の行を取り下げる前に書く。途中で落ちても、もう一度行えば同じ結果になる。"""
     body, material = issues.body(number), design_gate.MATERIAL_HEADING
     kept = requirement_gate.material_of(body)
@@ -109,9 +112,12 @@ def _restore_design(issues: start_conditions.Sections, number: int, design: str)
     row = design_gate.condition(design)
     section = start_conditions.conditions_text(body)
     # 同じ設計の置き換えた行を残すと、チェックの付いた同じ条件と読まれて、承認を待たない
-    rows = [line for line in ("" if section is None else section).splitlines() if not _asks_design(line, row)]
+    lines = ("" if section is None else section).splitlines()
+    rows = [line for line in lines if not _asks_design(line, row)]
+    replaced = [line.replace(_REPLACED_CHANGE, criteria_marks.CHANGED) for line in lines if _asks_design(line, row)]
+    restored = replaced[-1] if replaced and criteria_marks.asks_change(replaced[-1]) else f"- {row}"
     heading = start_conditions.HEADING
-    issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*rows, f"- {row}"]) + "\n")
+    issues.put_in_body(number, heading, f"{heading}\n\n" + "\n".join([*rows, restored]) + "\n")
 
 
 def _asks_design(line: str, row: str) -> bool:
@@ -128,10 +134,13 @@ def _withdrawn_row(line: str, gone: Approvals) -> str:
 
 
 def _replaced_row(line: str) -> str:
-    """着手の条件の行 `line` が決まっていない設計の承認なら、置き換えたと書いてチェックを付けた行。ほかはそのまま。"""
+    """着手の条件の行 `line` が決まっていない設計の承認なら、置き換えたと書いてチェックを付けた行。「変更要求」の回答は残す。
+    ほかはそのまま。"""
     found = start_conditions.condition_of(line)
     if found is None or "design" not in found or (found["checked"] and not criteria_marks.asks_change(line)):
         return line
+    if criteria_marks.asks_change(line):
+        return line.replace(criteria_marks.CHANGED, _REPLACED_CHANGE)
     return f"- [x] {found['text']}（{REPLACED}）"
 
 

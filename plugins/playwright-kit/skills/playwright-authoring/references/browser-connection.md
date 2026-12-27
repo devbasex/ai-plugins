@@ -98,22 +98,37 @@ def browser(
 ### CDP モードでの既存セッション再利用
 
 `browser.new_context()` は新規コンテキストを作成するため、既存のログイン Session は引き継がれない。
-`cdp-remote` モードでは、テンプレートの `conftest.py` が `context` / `page` fixture を自動的にオーバーライドし、
-CDP 接続先の既存コンテキスト (ログイン済み Session) を返す。標準のテストコードは無変更で既存セッションを利用できる。
+テンプレートの `conftest.py` は `context` / `page` fixture をオーバーライドし、`browser.mode` で返すものを変える。
+標準のテストコードは無変更で両方のモードに使える。
+
+| `browser.mode` | `context` / `page` | テストの間の分離 |
+|---|---|---|
+| `local` | pytest-playwright 既定のもの。テストごとに新しく作られ、`browser_context_args`（動画などの設定）と、テストごとの HAR の記録、設定の `verify_tls`・Basic 認証も効く | Cookie・localStorage は次のテストへ残らない |
+| `cdp-remote` | CDP 接続先の既存コンテキスト（ログイン済み Session）と最初のページ。テストが終わっても閉じない | 分離されない。Cookie・localStorage の変更は次のテストにも残り、HAR・動画は残らない |
 
 ```python
+@pytest.fixture(scope="session")
+def _cdp_default_context(browser, pwk_config):
+    """cdp-remote: 既存コンテキスト / local: None"""
+    if pwk_config.browser.mode == "cdp-remote" and browser.contexts:
+        return browser.contexts[0]
+    return None
+
+
 @pytest.fixture
-def context(new_context, _cdp_default_context):
-    """cdp-remote: 既存コンテキスト / local: テストごとの新規コンテキスト"""
+def context(request, _cdp_default_context):
+    """cdp-remote: 既存コンテキスト / local: pytest-playwright 既定 (test ごとに新規作成)"""
     if _cdp_default_context is not None:
         return _cdp_default_context
-    return new_context()
+    return request.getfixturevalue("context")
 
 
 @pytest.fixture
-def page(context, pwk_config):
-    """cdp-remote: 既存ページ / local: 新規ページ"""
-    if pwk_config.browser.mode == "cdp-remote" and context.pages:
+def page(request, context, _cdp_default_context):
+    """cdp-remote: 既存ページ / local: pytest-playwright 既定 (test ごとに新規作成)"""
+    if _cdp_default_context is None:
+        yield request.getfixturevalue("page")
+    elif context.pages:
         yield context.pages[0]
     else:
         pg = context.new_page()
@@ -121,7 +136,7 @@ def page(context, pwk_config):
         pg.close()
 ```
 
-`context` を書き換えるときも `new_context` で作る。`browser.new_context()` を直接呼ぶと、設定の `verify_tls`・Basic 認証・HAR がテスト本体に効かない。
+`context` を書き換えるときも、上の形か `new_context` で作る。`browser.new_context()` を直接呼ぶと、設定の `verify_tls`・Basic 認証・HAR がテスト本体に効かない。
 `cdp-remote` の既存コンテキストには、この 3 つの設定は効かない。証明書と Basic 認証は、接続先の Chrome の側で通しておく。
 
 ## run.sh での利用

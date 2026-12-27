@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Any
 
 from ndf import contracts
+from ndf.domains.ask.beginner_stage import kanji_until
 
 # 漢字の文字の、Unicode の名前の始まり
 HAN = ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH")
@@ -48,9 +49,7 @@ def stage_named(stage: str) -> dict[str, Any]:
 
 def usable_kanji(stage: str) -> str:
     """段階で使ってよい漢字の全部（表の先頭の行から、段階の表の行まで）。"""
-    rows, last = contracts.load_json("beginner/kanji.json")["rows"], stage_named(stage)["kanji"]
-    end = next(i for i, row in enumerate(rows) if row["id"] == last)
-    return "".join(row["chars"] for row in rows[: end + 1])
+    return kanji_until(contracts.load_json("beginner/kanji.json")["rows"], stage_named(stage)["kanji"])
 
 
 def _usable_forms(stage: str) -> set[str]:

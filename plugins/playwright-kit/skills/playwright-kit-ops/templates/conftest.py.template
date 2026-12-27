@@ -80,28 +80,29 @@ def _cdp_default_context(browser, pwk_config):
 
 
 @pytest.fixture
-def context(new_context, _cdp_default_context):
+def context(request, _cdp_default_context):
     """pytest-playwright の context fixture をオーバーライド。
 
     cdp-remote モードでは既存コンテキスト (ログイン済み Session) を返す。
     既存コンテキストには verify_tls / Basic 認証 / HAR の設定は効かない。
-    local モードではテストごとに新規コンテキストを作成する (pytest-playwright 既定動作)。
-    new_context が browser_context_args (verify_tls / Basic 認証 / HAR) を渡し、
-    テストの終わりに閉じる。
+    local モードでは pytest-playwright 既定の context (test ごとに新規作成) をそのまま使う。
+    既定の context は new_context で作られ、verify_tls / Basic 認証 / HAR の設定が効く。
     """
     if _cdp_default_context is not None:
         return _cdp_default_context
-    return new_context()
+    return request.getfixturevalue("context")
 
 
 @pytest.fixture
-def page(context, pwk_config):
+def page(request, context, _cdp_default_context):
     """pytest-playwright の page fixture をオーバーライド。
 
     cdp-remote モードでは既存コンテキストの最初のページを返し (なければ新規作成)、
-    local モードでは新規ページを作成する (pytest-playwright 既定動作)。
+    local モードでは pytest-playwright 既定の page (test ごとに新規作成) をそのまま使う。
     """
-    if pwk_config.browser.mode == "cdp-remote" and context.pages:
+    if _cdp_default_context is None:
+        yield request.getfixturevalue("page")
+    elif context.pages:
         yield context.pages[0]
     else:
         pg = context.new_page()

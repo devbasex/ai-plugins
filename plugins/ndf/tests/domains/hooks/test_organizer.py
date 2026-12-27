@@ -7,9 +7,10 @@ import subprocess
 
 import pytest
 
+from ndf import contracts
 from ndf.domains.hooks import organizer
 
-from ._hooks import advise_text, call_entry, records, sample
+from ._hooks import advise_text, call_entry, deny_reason, records, sample
 
 NDF_DOC = {"when": "設計書をフロントで開く", "command": "nd-doc open <パス>", "events": ["approval"]}
 THEME_EVENTS = ("theme_held", "rerun_wanted")
@@ -163,3 +164,68 @@ def test_screen_conversation_is_told_to_triage_when_the_intake_has_questions(tmp
     head = organizer.catalog()["events"]["intake"]["head"]
     assert organizer.hint_lines({"items": [], "metrics": {"intake": 2}}, rows) == f"{organizer.HEAD}{head}: `ndf ask list --intake`"
     assert organizer.hint_lines({"items": [], "metrics": {"intake": 0}}, rows) == ""
+
+
+STAGES = {row["stage"]: row for row in contracts.load_json("beginner/stages.json")["stages"]}
+WRITING_HEAD = "人へ出す文の書き方（利用者の段階: "
+
+
+def _staged(monkeypatch, tmp_path, stage, flag=True):
+    """利用者の段階を決めたリポジトリ。"""
+    folder = tmp_path / "config" / "ndf" / "settings"
+    folder.mkdir(parents=True)
+    body = {"version": 1, "features": {"beginner_mode": flag}, "beginner": {"stage": stage}}
+    (folder / "user.json").write_text(json.dumps(body), encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    return _repo(root)
+
+
+@pytest.mark.parametrize(
+    ("terms", "written"),
+    [
+        ("replace", "プルリクエスト → へんこうの ていあん"),
+        ("alongside", "変更の提案（プルリクエスト）"),
+        ("explain_once", "プルリクエスト（変更の提案）"),
+    ],
+)
+def test_writing_rule_follows_the_terms_of_the_stage(tmp_path, monkeypatch, terms, written):
+    """書き方の指示の専門の語は、段階の行の `terms` の書き方で入る（#6701）。`starter` は言い換えと語を並べる。"""
+    row = next(r for r in STAGES.values() if r["terms"] == terms)
+    text = _start(_staged(monkeypatch, tmp_path, row["stage"]))
+    assert f"{WRITING_HEAD}{row['stage']}）" in text and written in text
+    assert ("選ぶだけで回答できる形" in text) is (row["question"] == "choose_one")
+    assert ("字までにする" in text) is (row["sentence_max"] is not None)
+
+
+def test_starter_is_told_to_write_the_plain_word_beside_the_term():
+    assert STAGES["starter"]["terms"] == "alongside"
+
+
+def test_writing_rule_is_not_cut_in_a_butler_conversation(tmp_path, monkeypatch):
+    """一番長い段階の指示とバトラーの Skill が一緒に入っても、注入の上限で切れない。"""
+    monkeypatch.setenv("NDF_RELAY_ROLE", "butler")
+    text = _start(_staged(monkeypatch, tmp_path, "starter"))
+    assert WRITING_HEAD in text and "全文: " not in text
+
+
+@pytest.mark.parametrize(("stage", "flag"), [(None, True), ("starter", False)])
+def test_no_writing_rule_without_a_stage_or_with_the_flag_off(tmp_path, monkeypatch, stage, flag):
+    text = _start(_staged(monkeypatch, tmp_path, stage, flag))
+    assert organizer.SESSION_HEAD in text and WRITING_HEAD not in text
+
+
+@pytest.mark.parametrize(("stage", "stopped"), [("starter", True), ("grade3", True), ("familiar", False), (None, False)])
+def test_question_in_the_conversation_must_be_choosable_only_on_choose_one_stages(tmp_path, monkeypatch, stage, stopped):
+    """フロントの無い会話で、AI が AskUserQuestion を直に使っても、選ぶだけの段階の利用者へ形の合わない質問を出さない（#6701）。"""
+    root = _staged(monkeypatch, tmp_path, stage)
+
+    def ask(options, count=1, multi=False):
+        labels = [{"label": str(i), "description": "x"} for i in range(options)]
+        questions = [{"question": f"どれ{i}", "header": "判断", "options": labels, "multiSelect": multi} for i in range(count)]
+        given = {"questions": questions, "metadata": {"source": "other"}}
+        payload = sample("claude", "PreToolUse", root, tool_name="AskUserQuestion", tool_input=given)
+        return "選択肢は 2〜3 個" in (deny_reason(call_entry("claude", "PreToolUse", payload)) or "")
+
+    assert [ask(3), ask(4), ask(2, count=2), ask(2, multi=True)] == [False, stopped, stopped, stopped]

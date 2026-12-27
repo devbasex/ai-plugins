@@ -26,7 +26,7 @@ AI が確かめられない行の仕分け（`verify_plan` の 5 つ）も、こ
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any, Optional, Protocol
 
 from ndf import identity
@@ -270,6 +270,11 @@ def timeout_marks(found: Mapping[str, Any]) -> dict[str, Any]:
     return {k: found[k] for k in (TIMED_OUT, NEXT_FORM) if k in found}
 
 
+def _collected(parts: Iterable[Mapping[str, Any]], key: str) -> list[Any]:
+    """回答 `parts` の並びの項目 `key` を、順に 1 つの並びにつなぐ。"""
+    return [found for p in parts for found in p[key]]
+
+
 def joined(parts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """1 行を場面ごとに確かめた回答 `parts` を、行の回答 1 つにまとめる（#7348）。全部の場面が通ったときだけ通ったとし、通らなかった場面が
     あれば通らなかった、確かめられなかった場面があれば確かめられなかったとする。済んだ場面の結果は理由に残す。"""
@@ -283,10 +288,10 @@ def joined(parts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "row": parts[0]["row"],
         "result": result,
         "evidence": " / ".join(str(p["evidence"]) for p in parts if p["evidence"]),
-        "shots": [s for p in parts for s in p["shots"]],
+        "shots": _collected(parts, "shots"),
         "reason": "" if result == PASSED else " / ".join(scenes),
-        "watch": [w for p in parts for w in p["watch"]],
-        "watch_failed": [w for p in parts if "watch_failed" in p for w in p["watch_failed"]],
+        "watch": _collected(parts, "watch"),
+        "watch_failed": _collected((p for p in parts if "watch_failed" in p), "watch_failed"),
         **marks,
     }
 

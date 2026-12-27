@@ -78,9 +78,14 @@ def with_excerpts(given: Mapping[str, Any], cwd: Path) -> tuple[dict[str, Any], 
     return {**given, "evidence": found}, bad
 
 
+def recommended_option(question: Mapping[str, Any]) -> str:
+    """推奨する選択肢の名前。"""
+    return str(question["recommendation"]["option"])
+
+
 def standard_question(question: Mapping[str, Any]) -> dict[str, Any]:
     """標準の AskUserQuestion へそのまま渡す入力。推奨する選択肢を 1 番目に置く。"""
-    pick = question["recommendation"]["option"]
+    pick = recommended_option(question)
     ordered = sorted(question["options"], key=lambda o: o["label"] != pick)
     options = [
         {"label": (o["shown"] if "shown" in o else o["label"]) + (_RECOMMENDED if o["label"] == pick else ""), "description": o["changes"]}

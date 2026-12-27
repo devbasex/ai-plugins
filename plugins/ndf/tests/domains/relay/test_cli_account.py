@@ -553,3 +553,14 @@ def test_rows_keep_a_broken_registration_as_it_was(world):
     rows, warnings = reg.list_rows(world["store"], {}, None, usages)
     assert seen == [{"work1": "g1"}] and len(warnings) == 1  # 壊れた登録は取らない
     assert {r["name"]: r["state"] for r in rows} == {"work1": "残量不明", "work2": "broken"}
+
+
+def test_rows_skip_a_registration_removed_while_reading(world, monkeypatch):
+    # 名前を並べた後に登録が消えたら（`load` が None）、行も警告も出さず、使用率も引かない
+    _add(world, "work1")
+    _add(world, "gone")
+    loaded = reg.load
+    monkeypatch.setattr(reg, "load", lambda store, name: None if name == "gone" else loaded(store, name))
+    seen: list = []
+    rows, warnings = reg.list_rows(world["store"], {}, None, lambda generations: (seen.append(dict(generations)) or [], {}))
+    assert ([r["name"] for r in rows], warnings, seen) == (["work1"], [], [{"work1": "g1"}])

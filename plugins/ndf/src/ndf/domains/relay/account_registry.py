@@ -890,24 +890,27 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
             continue
         f = fresh.get(n)
         u = by_name.get(n) if f is None or f.fetched_at is not None else None
-        rows.append(
-            {
-                "name": n,
-                "kind": "oauth",
-                "email": acc.email,
-                "org_name": acc.org_name or None,  # noqa: NDF501 ファイル: 組織の無い登録は null で並べる
-                "pinned": n == pinned,
-                **(f.cells() if f is not None else {}),  # 値を取った時刻と取れなかった理由（結果の無い名前には足さない）
-                "percent": u.percent if u else None,
-                "five_hour": u.five if u else None,
-                "seven_day": u.seven if u else None,
-                "five_hour_resets_at": _stamp(u.five_resets_at if u else None),  # 窓のリセットの時刻（ISO 8601、UTC。#5878）
-                "seven_day_resets_at": _stamp(u.seven_resets_at if u else None),
-                "capacity_declared": capacity_view(acc.declared),
-                "state": _state(acc, f, u),
-            }
-        )
+        rows.append(_oauth_row(n, acc, n == pinned, f, u))
     return rows, warnings
+
+
+def _oauth_row(name: str, acc: Account, pinned: bool, fresh: Any, usage: Any) -> dict[str, Any]:
+    """OAuth で登録したアカウント 1 件の行。`fresh` は取得の結果、`usage` は取れた使用率（どちらも無ければ None）。"""
+    return {
+        "name": name,
+        "kind": "oauth",
+        "email": acc.email,
+        "org_name": acc.org_name or None,  # noqa: NDF501 ファイル: 組織の無い登録は null で並べる
+        "pinned": pinned,
+        **(fresh.cells() if fresh is not None else {}),  # 値を取った時刻と取れなかった理由（結果の無い名前には足さない）
+        "percent": usage.percent if usage else None,
+        "five_hour": usage.five if usage else None,
+        "seven_day": usage.seven if usage else None,
+        "five_hour_resets_at": _stamp(usage.five_resets_at if usage else None),  # 窓のリセットの時刻（ISO 8601、UTC。#5878）
+        "seven_day_resets_at": _stamp(usage.seven_resets_at if usage else None),
+        "capacity_declared": capacity_view(acc.declared),
+        "state": _state(acc, fresh, usage),
+    }
 
 
 def _stamp(seconds: Optional[float]) -> Optional[str]:

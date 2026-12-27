@@ -73,25 +73,45 @@ def test_credentials_are_limited_to_role_and_origin():
     assert _context_args_from_config(config, ["page", "pwk_role_user"]) == {"ignore_https_errors": False}
 
 
-def test_context_args_win_over_pytest_playwright(pytester):
-    """plugin の読み込み順に関わらず、設定と HAR が ``browser_context_args`` に入る。"""
+# entry-point の読み込み順は環境ごとに変わる。``-p`` で名指しした plugin が先に読み込まれる
+@pytest.mark.parametrize("first_plugin", ["playwright-kit", "playwright"])
+def test_config_reaches_new_context(pytester, first_plugin):
+    """設定と HAR が、利用者の session scope の上書きと一緒に context へ渡り、利用者の値が優先される。"""
     (pytester.path / "scenario.config.yaml").write_text(json.dumps(_config("https://example.com")), encoding="utf-8")
     pytester.makepyfile(
         textwrap.dedent(
             """
+            from unittest.mock import MagicMock
+
             import pytest
 
             @pytest.fixture(scope="session")
             def playwright():
-                return None
+                return MagicMock()
 
-            def test_args(browser_context_args):
-                assert browser_context_args["ignore_https_errors"] is True
-                assert browser_context_args["record_har_path"].endswith("request.har")
+            @pytest.fixture(scope="session")
+            def browser():
+                browser = MagicMock()
+                browser.new_context.side_effect = lambda **kwargs: MagicMock()
+                return browser
+
+            @pytest.fixture(scope="session")
+            def browser_context_args(browser_context_args):
+                return {**browser_context_args, "locale": "ja-JP"}
+
+            def test_config(context, browser):
+                args = browser.new_context.call_args.kwargs
+                assert args["ignore_https_errors"] is True
+                assert args["locale"] == "ja-JP"
+                assert args["record_har_path"].endswith("request.har")
+
+            @pytest.mark.browser_context_args(ignore_https_errors=False)
+            def test_user_value(context, browser):
+                assert browser.new_context.call_args.kwargs["ignore_https_errors"] is False
             """
         )
     )
-    pytester.runpytest_subprocess("--pwk-out-dir=out").assert_outcomes(passed=1)
+    pytester.runpytest_subprocess("-p", first_plugin, "--pwk-out-dir=out").assert_outcomes(passed=2)
 
 
 # --- 本物のブラウザ ------------------------------------------------------

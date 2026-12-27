@@ -30,6 +30,7 @@ scenario-test/
 │   ├── conftest.py
 │   └── test_*.py
 ├── reports/                ← 実行結果 (gitignore 推奨)
+├── test-results/           ← テストごとの動画 (gitignore 推奨)
 ├── scenario.config.yaml    ← base_url / roles / accessibility / web_vitals 等
 ├── run.sh                  ← Linux/Mac 用ワンコマンドランチャ
 ├── run.bat                 ← Windows 用ワンコマンドランチャ

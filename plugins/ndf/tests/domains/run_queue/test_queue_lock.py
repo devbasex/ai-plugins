@@ -125,6 +125,14 @@ def test_期限の切れたロックが多数あっても_queue_が取り直す�
     assert (entry["running"], entry["queue"], mine()) == ([2, 3], [4, 5, 6], {2, 3})
 
 
+def test_取り合いに負けた_Issue_が既にキューにあれば_重ねて入れない(tmp_path: Path) -> None:
+    world = Fake([answer(queue=[1])], concurrency=1)
+    state = plan.turn(tmp_path, world, [MAIN])
+    entry = {**state["repos"][MAIN], "queue": [2, 1], "locked": [{"issue": 1, "machine": "a"}]}
+    assert observe._sort_run(entry, 1, "stopped", "lock", "他のマシン a が流している", 3) == (False, None)
+    assert (entry["queue"], entry["stuck"]) == ([2, 1], [])
+
+
 def test_queue_が見つけた順序は_blocked_by_に入り_別のマシンの_queue_も_blocked_な_Issue_を流さない(tmp_path: Path) -> None:
     found = [{"issue": 2, "by": 1, "evidence": "2 は 1 の関数を使う"}]
     a = Fake([answer(queue=[2, 3], blocked_by=found)], concurrency=2)
