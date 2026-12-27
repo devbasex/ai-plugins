@@ -13,6 +13,7 @@ import git_sandbox
 import httpx
 import pytest
 from ndf.adapters import github
+from ndf.domains.queue import discover_materials as dm
 from ndf.domains.queue import discover_run as dr
 from ndf.domains.run import criteria_marks, discovered, remeasure, report
 from ndf.domains.run.ai import Failed
@@ -485,7 +486,7 @@ def test_開発と非機能の観点にだけ_スクリプトが集めた材料�
         "design": "",
         "bug": "",
         "nonfunctional": "nonfunctional の材料",
-        "development": f"development の材料\n{dr.worse_text(None)}",
+        "development": f"development の材料\n{dm.worse_text(None)}",
     }
 
 
@@ -513,9 +514,9 @@ def test_開発の材料に前の週より悪くなった_MVV_の数値を渡し
     assert "手戻り率" not in given  # 良くなった数値は渡さない
     assert dr.read_discover_record(tmp_path)[dr.DUG] == "2025-W50"
     run(tmp_path, outside, ["development"], place=".github")
-    assert outside.given["development"].endswith(dr.worse_text(None))  # 同じ週は 2 度渡さない
-    assert dr.worse_week(WEEKS, "2025-W50") is None  # 2025-W50 はまだ終わっていない
-    assert dr.worse_week(WEEKS[:1], "2025-W51") is None  # 比べる週が無い
+    assert outside.given["development"].endswith(dm.worse_text(None))  # 同じ週は 2 度渡さない
+    assert dm.worse_week(WEEKS, "2025-W50") is None  # 2025-W50 はまだ終わっていない
+    assert dm.worse_week(WEEKS[:1], "2025-W51") is None  # 比べる週が無い
 
 
 def test_開発を調べられなかった回は悪くなった週を渡した週として残さない(tmp_path: Path) -> None:
@@ -535,9 +536,9 @@ def test_開発の材料は_CI_のジョブごとの所要と失敗と_ndf_run_�
     def job(seconds: float, conclusion: str) -> dict[str, Any]:
         return {"workflow": "CI", "job": "lint", "seconds": seconds, "conclusion": conclusion, "limit": 10}
 
-    text = dr.ci_text([job(60, "success"), job(120, "failure"), job(90, "success")])
+    text = dm.ci_text([job(60, "success"), job(120, "failure"), job(90, "success")])
     assert text == "- CI CI / lint: 直近 3 回の所要の中央値 90 秒（上限 10 分）・失敗 1 回・時間切れ 0 回"
-    assert dr.ci_text([]) == "- CI の実行の記録が無い"
+    assert dm.ci_text([]) == "- CI の実行の記録が無い"
 
     def item(name: str, result: str, usd: float, stopped: int = 0) -> dict[str, Any]:
         return {
@@ -548,18 +549,39 @@ def test_開発の材料は_CI_のジョブごとの所要と失敗と_ndf_run_�
             "breakdown": {k: 0 for k in report.KINDS} | {"stopped": stopped},
         }
 
-    stops = dr.stops_text([item("#1", "done", 1), item("#2", "stopped", 2, 300), item("#3", "stopped_by_user", 1)])
+    stops = dm.stops_text([item("#1", "done", 1), item("#2", "stopped", 2, 300), item("#3", "stopped_by_user", 1)])
     assert "記録 3 件のうち止まった実行 2 件（費用 3 USD）・止まりの時間の合計 300 秒" in stops
     assert "#2（stopped）・#3（stopped_by_user）" in stops
 
 
 def test_非機能の材料は設定の計測のコマンドの出力を秘密を伏せて渡し_設定が無ければそう書く() -> None:
     project = {"materials": {"code_measures": [{"name": "応答", "command": "make bench"}]}}
-    assert dr.code_measures(project) == [{"name": "応答", "command": "make bench"}]
-    assert dr.code_measures({"materials": {"unknown": "未定"}}) == [] and dr.code_measures({}) == []
-    text = dr.measures_text([{"name": "応答", "code": 0, "output": "p95 120ms\nGH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n"}])
+    assert dm.code_measures(project) == [{"name": "応答", "command": "make bench"}]
+    assert dm.code_measures({"materials": {"unknown": "未定"}}) == [] and dm.code_measures({}) == []
+    text = dm.measures_text([{"name": "応答", "code": 0, "output": "p95 120ms\nGH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n"}])
     assert "計測 応答（終了コード 0）" in text and "p95 120ms" in text and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in text
-    assert dr.measures_text([]) == "- 設定の計測のコマンド（materials.code_measures）が無い"
+    assert dm.measures_text([]) == "- 設定の計測のコマンド（materials.code_measures）が無い"
+
+
+def test_開発の材料に設定の失敗の記録のパスと履歴で変更の多いファイルが入る(tmp_path: Path) -> None:
+    """#7446: 本物の git の履歴と設定から、`RealOutside.materials()` までを通す。文書と、もう無いファイルは並べない。"""
+    project = json.dumps({"materials": {"failures": ["docs/incidents.md", "docs/retro/"]}})
+    repo = _repo(tmp_path, {".ndf/project.json": project, "src/hot.py": "x = 0\n", "src/cold.py": "x = 0\n", "src/gone.py": "x = 0\n"})
+    for n in (1, 2):
+        (repo / "src/hot.py").write_text(f"x = {n}\n", encoding="utf-8")
+        (repo / "README.md").write_text(f"# {n}\n", encoding="utf-8")
+        (repo / "src/gone.py").unlink(missing_ok=True)
+        git_sandbox.sh(repo, "add", "-A", identity=True)
+        git_sandbox.sh(repo, "commit", "-q", "-m", f"c{n}", identity=True)
+    rows = [line.strip() for line in dr.RealOutside(repo).materials("development", 1).splitlines()]
+    assert "- docs/incidents.md" in rows and "- docs/retro/" in rows
+    assert [r for r in rows if r.startswith("- src/")] == ["- src/hot.py: 3 本", "- src/cold.py: 1 本"]
+    assert not any("README.md" in r for r in rows)
+
+
+def test_失敗の記録の設定も変更も無ければ_開発の材料にそう書く() -> None:
+    assert dm.failures_text({"materials": {"unknown": "未定"}}) == dm.failures_text({}) == "- 設定の失敗の記録（materials.failures）が無い"
+    assert "は無い" in dm.hot_files_text({}, ["src/app.py"])
 
 
 def test_本物の外の口は起票した_Issue_を観点ごとに数える(tmp_path: Path) -> None:

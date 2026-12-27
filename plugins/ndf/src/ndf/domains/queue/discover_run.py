@@ -13,8 +13,9 @@
 | 5 | 上限まで起票する。初期開発でないフェーズでは本文に `## 着手の条件` を付ける。公開リポジトリのセキュリティの弱点は Issue にせず、GitHub のセキュリティアドバイザリーの下書きにする（作れなければ状態の保存先に残す） | スクリプト |
 
 落とした候補は題と理由（`REASONS` の決まった語）を結果の `dropped` に残す。起票の数・秒・費用の上限（`queue.discover`）に当たったら、
-その先の候補を「上限を超えた」で落として終える。「開発」の観点には CI の時間と失敗・`ndf run` の止まりの記録・前の週より悪くなった
-MVV の数値（改善の候補を掘る材料。#6304 をまとめた）を、「非機能」の観点には設定の計測のコマンド（`materials.code_measures`）の出力を、
+その先の候補を「上限を超えた」で落として終える。「開発」の観点には CI の時間と失敗・`ndf run` の止まりの記録・
+設定の失敗の記録のパス（`materials.failures`）・git の履歴から数えた変更の多いファイル（#7446）・前の週より悪くなった MVV の数値
+（改善の候補を掘る材料。#6304 をまとめた）を、「非機能」の観点には設定の計測のコマンド（`materials.code_measures`）の出力を、
 スクリプトが集めて材料として渡す（#6602）。回の記録（前回の時刻・起票の無かった回の続いた数・観点と場所ごとに調べたコミット・悪くなった数値を
 渡した週）は `ndf run` の記録の保存先の `RECORD` に残し、`ndf supervisor` が次に呼ぶ時期を決めるのに読む。
 起票した改善の Issue には、リリースから決まった日数の後に同じ数値で測り直す `check:` の行（`run.remeasure`）を受け入れ条件に付ける。不具合の直しには
@@ -40,17 +41,17 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf import cli, contracts
-from ndf.adapters import github, github_actions, run_log
+from ndf.adapters import github, github_actions
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
 from ndf.core import issue_sections, places, settings, tracker
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
-from ndf.domains.queue import ci_jobs, judge_materials, release_run
+from ndf.domains.queue import ci_jobs, discover_materials, doc_split_world, judge_materials, release_run
 from ndf.domains.records import doc_parts
 from ndf.domains.run import (
-    destination, discovered, docs, flow, outcome, remeasure, report, reverts, skill_files, start_conditions as conditions_of, step_settings, trackers,
+    destination, discovered, docs, outcome, remeasure, report, reverts, skill_files, start_conditions as conditions_of, step_settings, trackers,
 )  # fmt: skip
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
@@ -64,16 +65,9 @@ ASPECTS = discovered.ASPECTS
 # 初回は場所の全部が差分になり、文書の多い場所へ偏るため（#6602）。文書の一式の保存先（`docs/`）の中も文書と数える
 CODE_ASPECTS = frozenset(ASPECTS) - {"design"}
 DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt", ".csv", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".mmd")
-# 材料を渡す観点（「開発」に CI の時間と失敗・`ndf run` の止まりの記録、「非機能」に設定の計測のコマンドの出力。#6602）と、
-# 計測のコマンドの出力を渡す末尾の文字数・材料に並べる止まった Issue の数
+# 材料を渡す観点（「開発」と「非機能」。材料の文は `discover_materials` が組む。#6602）
 MATERIAL_ASPECTS = CODE_ASPECTS - {"bug"}
-MEASURE_CHARS, STOPPED_SHOWN = 4000, 20
-# 「開発」の材料の、CI のジョブ 1 つの行（`ci_jobs.slow_jobs` の行で埋める）
-CI_LINE = (
-    "- CI {workflow} / {job}: 直近 {runs} 回の所要の中央値 {median:g} 秒（上限 {limit} 分）・失敗 {failures} 回・時間切れ {timeouts} 回"
-)
-# 「開発」の材料の、前の週より悪くなった MVV の数値の行と、悪くなった数値を渡した週の回の記録の項目（同じ週を 2 度渡さない。#6304 をまとめた）
-DRIFT_LINE = "- 前の週より悪くなった MVV の数値（{week}。前の週 {compared_with} と比べて）: {shown}"
+# 悪くなった数値を渡した週の回の記録の項目（同じ週を 2 度渡さない。#6304 をまとめた）
 DUG = "dug_week"
 # 結果の、起票した Issue の観点ごとの数と割合の項目
 COUNTS = "discovered_counts"
@@ -356,71 +350,10 @@ def marked_rows(rows: Sequence[Mapping[str, Any]], state: str) -> list[dict[str,
     return out
 
 
-# --- 材料（#6602） ---
-
-
-def ci_text(rows: Sequence[Mapping[str, Any]]) -> str:
-    """CI のジョブの行（`ci_jobs.job_rows`）を、ジョブごとの直近の所要の中央値・上限・失敗と時間切れの回数の行にする（「開発」の材料）。
-    `ci_jobs.slow_jobs` の割合を 0 にして、上限に近いかによらず全部のジョブを数える。"""
-    jobs = ci_jobs.slow_jobs(rows, 0.0)
-    if not jobs:
-        return "- CI の実行の記録が無い"
-    return "\n".join(CI_LINE.format(**j) for j in jobs)
-
-
-def stops_text(items: Sequence[Mapping[str, Any]]) -> str:
-    """`ndf run` の記録の集計の行（`report.rows`）から、止まった Issue の数・費用・止まりの時間の合計と、新しい番号の止まった Issue（「開発」の材料）。"""
-    sums = report.time_and_stop_sums(items)
-    stopped = [i for i in items if i["result"] in (flow.STOPPED, flow.USER_STOP)]
-    names = "・".join(f"{i['name']}（{i['result']}）" for i in stopped[-STOPPED_SHOWN:]) or "無い"
-    return (
-        f"- ndf run の記録 {len(items)} 件のうち止まった実行 {sums['stopped']} 件（費用 {sums['stopped_usd']:g} USD）・"
-        f"止まりの時間の合計 {sums['breakdown_seconds'][report.STOP]} 秒\n- 止まった Issue（新しい {STOPPED_SHOWN} 件まで）: {names}"
-    )
-
-
-def worse_week(weeks: Sequence[Mapping[str, Any]], current: str) -> Optional[dict[str, Any]]:
-    """週ごとの比べ（`report.per_week`）のうち、終わった最後の週（`current` の週より前）で前の週より悪くなった数値（着手からマージまでの中央値・
-    PR を出してからマージまでの中央値・費用の中央値・手戻り率・取り消した PR の割合。どれも大きいほど悪い）。比べる週が無いか、悪くなった数値が無ければ None。"""
-    done = [w for w in weeks if w["week"] < current]
-    if not done or "change" not in done[-1]:
-        return None
-    last = done[-1]
-    worse = [{"metric": k, "value": last[k], "change": change} for k, change in last["change"].items() if change is not None and change > 0]
-    if not worse:
-        return None
-    return {"week": last["week"], "compared_with": last["compared_with"], "drifted": worse}
-
-
 def drift_of(weeks: Sequence[Mapping[str, Any]], current: str, record: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     """「開発」の材料に渡す、まだ渡していない週の悪くなった数値。渡した週（回の記録の `DUG`）なら None。"""
-    found = worse_week(weeks, current)
+    found = discover_materials.worse_week(weeks, current)
     return None if found is None or record[DUG] == found["week"] else found
-
-
-def worse_text(found: Optional[Mapping[str, Any]]) -> str:
-    """悪くなった数値（`drift_of`）の材料の行。無ければそう書く。"""
-    if found is None:
-        return "- 前の週より悪くなった MVV の数値は無い（前に渡した週は渡さない）"
-    shown = "・".join(f"{report.WEEKLY_NAMES[d['metric']]} = {d['value']:g}（{d['change']:+g}）" for d in found["drifted"])
-    return DRIFT_LINE.format(week=found["week"], compared_with=found["compared_with"], shown=shown)
-
-
-def code_measures(project: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`.ndf/project.json` の中身の、設定の計測のコマンド（`materials.code_measures`）。書いていない（`unknown` を含む）なら空。"""
-    got = project.get("materials")
-    return list(got["code_measures"]) if isinstance(got, dict) and "code_measures" in got else []
-
-
-def measures_text(results: Sequence[Mapping[str, Any]]) -> str:
-    """計測のコマンドの結果（`name`・`code`・`output`）を、秘密を伏せて末尾 `MEASURE_CHARS` 文字に詰めた材料の文にする（「非機能」の材料）。"""
-    if not results:
-        return "- 設定の計測のコマンド（materials.code_measures）が無い"
-    parts = []
-    for got in results:
-        output = run_log.redact_output(str(got["output"]))[-MEASURE_CHARS:]
-        parts.append(f"- 計測 {got['name']}（終了コード {got['code']}）:\n```\n{output}\n```")
-    return "\n".join(parts)
 
 
 # --- 着手の条件（#6602） ---
@@ -628,7 +561,7 @@ def _look_all(
             drift_of(outside.weeks(), report.week_of(datetime.now(timezone.utc).isoformat()), record) if aspect == "development" else None
         )
         if aspect == "development":
-            materials = f"{materials}\n{worse_text(drift)}"
+            materials = f"{materials}\n{discover_materials.worse_text(drift)}"
         try:
             got, spent = outside.look(aspect, chosen[0], chosen[1], materials, turn.budget.left())
         except Failed as exc:
@@ -845,12 +778,14 @@ class RealOutside:
         return rules["phase"], accountability_of(rules)
 
     def materials(self, aspect: str, seconds: float) -> str:
-        """「開発」は CI の時間と失敗・`ndf run` の止まりの記録、「非機能」は設定の計測のコマンドの出力。"""
+        """「開発」は CI の時間と失敗・`ndf run` の止まりの記録・失敗の記録のパス・変更の多いファイル、「非機能」は設定の計測のコマンドの出力。"""
+        project = self._project() or {}  # noqa: NDF501 ファイル: 読めない設定は、材料の設定が無いとして扱う
         if aspect == "development":
             items = outcome.recorded_rows(discover_folder(self.main))
-            return f"{self._ci()}\n{stops_text(items)}"
-        project = self._project()
-        return measures_text(self._measured(code_measures(project) if project is not None else [], seconds))
+            return "\n".join(
+                [self._ci(), discover_materials.stops_text(items), discover_materials.failures_text(project), self._hot_files()]
+            )
+        return discover_materials.measures_text(self._measured(discover_materials.code_measures(project), seconds))
 
     def weeks(self) -> list[dict[str, Any]]:
         """`ndf run --report` と同じ、週ごとの MVV の数値と前の週との差（`report.per_week`）。"""
@@ -866,9 +801,16 @@ class RealOutside:
         try:
             branch = self.git.remote_default_branch(self.git.remote())
             runs = github_actions.branch_runs(self.hub(), branch) if branch is not None else []
-            return ci_text(ci_jobs.read_job_rows(self.hub(), runs) if runs else [])
+            return discover_materials.ci_text(ci_jobs.read_job_rows(self.hub(), runs) if runs else [])
         except (github.GitHubError, GitError, OSError) as exc:  # 外部コマンド: 読めない CI は、その理由を材料に書いて調べ続ける
             return f"- CI の実行を読めない（{type(exc).__name__}: {exc}）"
+
+    def _hot_files(self) -> str:
+        try:
+            pulls = doc_split_world.pull_counts(self.git, "HEAD", discover_materials.HOT_DAYS * doc_split_world.DAY)
+        except GitError as exc:  # 外部コマンド: 読めない履歴は、その理由を材料に書いて調べ続ける
+            return f"- git の履歴を読めない（{type(exc).__name__}: {exc}）"
+        return discover_materials.hot_files_text(pulls, compared_files("development", self._tracked()))
 
     def _measured(self, measures: Sequence[Mapping[str, Any]], seconds: float) -> list[dict[str, Any]]:
         """設定にある計測のコマンドだけを作業場所で打った結果。全部で `seconds` 秒までにし、残りが無ければ打たない。"""
