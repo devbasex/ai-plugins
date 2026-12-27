@@ -746,6 +746,10 @@ class Git:
         """`ancestor` が `descendant` の祖先か。git の失敗（終了コード 1 以外）は `GitError`。"""
         return self._probe("祖先", "merge-base", "--is-ancestor", "--", ancestor, descendant)
 
+    def commits_behind(self, ref: str) -> int:
+        """`ref` にあって HEAD に無いコミットの数。"""
+        return int(self.run("rev-list", "--count", END_OF_OPTIONS, f"HEAD..{ref}"))
+
     def contained(self, shas: Iterable[str], of: str) -> frozenset[str]:
         """完全な SHA `shas` のうち、手元にあり `of` の履歴に含まれるコミット。件数によらず git の起動は 2 回までである。"""
         return self.contained_in(shas, (of,))[of]

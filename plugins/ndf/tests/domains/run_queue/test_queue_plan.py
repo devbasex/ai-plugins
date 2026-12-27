@@ -84,6 +84,7 @@ class Fake:
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.ab_stops, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
+        self.main_behind: Optional[dict[str, Any]] = None  # 早送りを見送ったメインディレクトリの遅れ（#7394）
         self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
@@ -97,8 +98,9 @@ class Fake:
     def fresh_issues(self) -> None:
         """開いている Issue の一覧を読まない偽物では、合わせるものが無い。"""
 
-    def sync_main(self, main: str) -> None:
-        """メインディレクトリを持たない偽物では、早送りするものが無い。"""
+    def sync_main(self, main: str, before: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        """メインディレクトリを持たない偽物では、早送りするものが無い。遅れを見るテストは `main_behind` に置く（#7394）。"""
+        return self.main_behind
 
     def debt_record(self, main: str) -> Optional[dict[str, Any]]:
         """負債の測りの記録は無い（巡回の測りのテストは `test_queue_debt_patrol` が差し替える。#6685）。"""

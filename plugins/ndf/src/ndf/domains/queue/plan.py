@@ -106,6 +106,7 @@ from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     DISK,
     FILTER_FAULT,
+    MAIN_BEHIND,
     HANDED,
     NEWER_VERSION,
     ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
@@ -456,7 +457,8 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state[concurrency.MERGE_LIMIT] = concurrency.saved_merge_limit(os.environ)
     state[operations.HAND_LIMIT] = operation.hand_limit(os.environ)
     for main, entry in state["repos"].items():
-        world.sync_main(main)  # マージの後の設定を読む（#6619）
+        # マージの後の設定を読む（#6619）。早送りを見送ったままなら知らせる（#7394）
+        events.note_main_behind(state, main, world.sync_main(main, entry.get(MAIN_BEHIND)))
         patrol_rules.note_sub_rule(world, state, main, entry)  # この周の判定より先に決める（#7273）
         entry[TRACKER] = tracker.kind_of(Path(main))
         entry[THEME_MIX] = theme_order.mix_settings(main, os.environ)

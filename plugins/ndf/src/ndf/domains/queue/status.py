@@ -81,7 +81,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
-from ndf.domains.queue.events import HUMAN_WORK
+from ndf.domains.queue.events import HUMAN_WORK, MAIN_DIR, MAIN_DIR_BEHIND
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED
 from ndf.domains.queue.shape import (
@@ -95,6 +95,7 @@ from ndf.domains.queue.shape import (
     CONTINUES,
     DISK,
     FILTER_FAULT,
+    MAIN_BEHIND,
     ESCALATED,
     FACTS,
     FACTS_AT,
@@ -585,6 +586,18 @@ def _filter_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, An
     ]
 
 
+def _behind_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """早送りを見送ったまま遅れているメインディレクトリの項目（#7394）。"""
+    return [
+        {
+            **{"kind": MAIN_DIR, "name": main, "repo": main, "result": MAIN_DIR_BEHIND, "reason": behind["reason"]},
+            **{key: behind[key] for key in ("behind", "files")},
+        }
+        for main, entry in entries.items()
+        if (behind := entry[MAIN_BEHIND]) is not None
+    ]
+
+
 def _request_items() -> list[dict[str, Any]]:
     """回答を待つ検証リクエストの項目。name は ID、reason は 1 文と回答の仕方。"""
     folder = places.resolve("ndf-ask", Path.cwd())
@@ -791,10 +804,11 @@ def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing:
 
 
 def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・リクエストの項目。"""
+    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・リクエストの項目。"""
     own = frozenset(e["name"] for e in entries.values() if e["name"])
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
-    return items + _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _request_items()
+    stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries)
+    return items + stopped + _behind_items(entries) + _request_items()
 
 
 def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:

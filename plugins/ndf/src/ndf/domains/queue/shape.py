@@ -179,6 +179,8 @@ PAIRS = "pairs"
 PAIR_SIDE, PAIR_WAITS, PAIR_RELEASES, PAIR_CHECKED = "pair_side", "pair_waits", "pair_releases", "pair_checked"
 # 対象のチケットの抽出条件（`issues.redmine.filter`）が誤っている・読めない・当たるものが無い理由（使えていれば None）。ある間は新しく始めない（#7178）
 FILTER_FAULT = "filter_fault"
+# メインディレクトリの早送りを見送ったままベースブランチが進んでいるときの、理由・遅れているコミットの数・塞いでいるファイル（#7394）
+MAIN_BEHIND = "main_behind"
 
 
 def initial() -> dict[str, Any]:
@@ -235,7 +237,7 @@ def new_entry() -> dict[str, Any]:
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
-    `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。
+    `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。`main_behind` は早送りを見送ったままのメインディレクトリの遅れ（遅れていなければ None。#7394）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
     `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` ・テーマの並べ方の項目・`theme_` で始まるほかの項目は行に書いた（#7231・#7241・#7242）。`debts`・`stopping_bugs`・`person_placed` も行に書いた（#7254）。"""
@@ -249,7 +251,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None,
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None,
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [],
     }  # fmt: skip
 

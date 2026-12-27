@@ -307,13 +307,14 @@ def prepare_locks(cwd: Path) -> Path:
     return prepare("ndf-locks", cwd)
 
 
-def _add_ignore_line(folder: Path, line: str) -> None:
-    """`folder` の `.gitignore` に行 `line` が無ければ末尾に足す。リンクはたどって書かない。"""
-    target = folder / ".gitignore"
+def _add_exclude_line(cwd: Path, folder: Path, line: str) -> None:
+    """リポジトリの `info/exclude`（worktree のすべてが共有し、Git が追わない）に行 `line` が無ければ末尾に足す。リンクはたどって書かない。"""
+    target = common_dir(cwd) / "info" / "exclude"
     for path in (folder, target):
         if path.is_symlink():
             raise PlaceError("precondition", f"{path} がシンボリックリンクなので書かない", (path,))
     try:
+        target.parent.mkdir(exist_ok=True)
         before = target.read_bytes() if os.path.lexists(target) else b""
         if line.encode("utf-8") in (found.rstrip() for found in before.splitlines()):
             return
@@ -327,14 +328,25 @@ def _add_ignore_line(folder: Path, line: str) -> None:
         raise PlaceError("precondition", f"{target} に行を足せない: {exc}", (target,)) from None
 
 
+def _untracked_in_tracked(found: Mapping[str, Any]) -> bool:
+    """表 `ndf-files` の行が、追跡するフォルダの中の追跡しないファイルか。"""
+    return bool(_row("locations", found["location"])["tracked"]) and not found["tracked"]
+
+
+def local_files(location: str) -> dict[str, str]:
+    """追跡するフォルダ `location` の中の、追跡しないファイルの行 → フォルダからの相対パス。"""
+    rows = (facts.row("ndf-files", row) for row in facts.ids("ndf-files"))
+    return {r["id"]: r["path"] for r in rows if r["location"] == location and _untracked_in_tracked(r)}
+
+
 def prepare_file(row: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
     """行 `row` のファイルの保存先を用意してパスを返す。ファイルは作らない。
 
-    追跡するフォルダの中の追跡しないファイルは、そのフォルダの `.gitignore` に行を足す。
+    追跡するフォルダの中の追跡しないファイルは、リポジトリの `info/exclude` で無視させる。追跡する `.gitignore` に足すと、
+    未コミットの変更が残ってメインディレクトリの早送りを塞ぐ（#7394）。
     """
     found = _row("ndf-files", row)
     folder = prepare(found["location"], cwd, env)
-    location = _row("locations", found["location"])
-    if location["tracked"] and not found["tracked"]:
-        _add_ignore_line(folder, found["path"])
+    if _untracked_in_tracked(found):
+        _add_exclude_line(cwd, folder, f"/{file_relpath(row)}")
     return folder / found["path"]

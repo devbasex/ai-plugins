@@ -39,10 +39,9 @@ def test_create_without_the_root_registration_keeps_the_worktrees_out_of_git(
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/a")
     assert code == 0 and out["status"] == result.OK
     assert (main_repo / ".gitignore").read_text(encoding="utf-8") == ""
-    assert (main_repo / ".ndf" / ".gitignore").read_text(encoding="utf-8").splitlines() == ["worktree.local.json"]
     (main_repo / ".ndf" / "worktree.local.json").write_text("{}", encoding="utf-8")
     run_git(main_repo, "add", "-A")
-    assert run_git(main_repo, "diff", "--cached", "--name-only").split() == [".ndf/.gitignore"]
+    assert run_git(main_repo, "diff", "--cached", "--name-only").split() == []
 
 
 def test_create_goes_on_with_a_warning_when_the_ignore_line_cannot_be_added(
@@ -50,20 +49,25 @@ def test_create_goes_on_with_a_warning_when_the_ignore_line_cannot_be_added(
 ) -> None:
     outside = tmp_path / "outside-ignore"
     outside.write_text("", encoding="utf-8")
-    (main_repo / ".ndf" / ".gitignore").symlink_to(outside)
+    exclude = main_repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.unlink(missing_ok=True)
+    exclude.symlink_to(outside)
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/a")
     assert code == 0 and (main_repo / ".worktrees" / "feat" / "a").is_dir()
-    assert any(".gitignore" in w for w in out["warnings"]) and outside.read_text(encoding="utf-8") == ""
+    assert any("exclude" in w for w in out["warnings"]) and outside.read_text(encoding="utf-8") == ""
 
 
 def test_init_adds_the_ignore_line_to_a_repository_that_already_has_the_settings(
     main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable
 ) -> None:
-    (main_repo / ".ndf" / ".gitignore").write_text("keep\n", encoding="utf-8")
+    exclude = main_repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("keep\n", encoding="utf-8")
     for _ in range(2):
         code, out = _run(capsys, last_result, "--cwd", str(main_repo), "init")
         assert code == 0 and out["items"][0]["written"] is False
-    assert (main_repo / ".ndf" / ".gitignore").read_text(encoding="utf-8").splitlines() == ["keep", "worktree.local.json"]
+    assert exclude.read_text(encoding="utf-8").splitlines() == ["keep", "/.ndf/worktree.local.json"]
 
 
 def test_create_refusal_is_stopped(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
