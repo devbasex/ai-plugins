@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import redmine
 from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.run import approval_text, criteria_edits, leftover, operation, start_conditions
@@ -194,7 +195,7 @@ class RedmineIssues(ReusedFiling):
 
     def _updated_since(self, after: str) -> Iterable[dict[str, Any]]:
         """探すのは抽出条件で絞らない（条件の外の同じ題は `_usable` が知らせる。#7178）。"""
-        found = read.ticket_list(self.ctx, dict(project_id=self.ctx.cfg.project, status_id="*", updated_on=f">={after}"))
+        found = read.ticket_list(self.ctx, dict(project_id=self.ctx.cfg.project, status_id="*", **redmine.updated_since(after)))
         return map(self._row, found)
 
     def _usable(self, row: Mapping[str, Any]) -> bool:
@@ -356,7 +357,7 @@ class RedmineIssues(ReusedFiling):
 
     def changed_rows(self, since: str) -> list[dict[str, Any]]:
         """`since` の後に変わった、このリポジトリの対象のチケット（閉じたものも含む）。"""
-        return self._list({"status_id": "*", "updated_on": f">={since}"})
+        return self._list({"status_id": "*", **redmine.updated_since(since)})
 
     @property
     def target_filter(self) -> Optional[ticket_filter.TicketFilter]:
