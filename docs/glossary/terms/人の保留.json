@@ -1,0 +1,6 @@
+{
+  "term": "人の保留",
+  "context": "ndf-parallel",
+  "meaning": "人が ndf supervisor --hold で番号を挙げ、--unhold で外すまで Issue を流さないと決めること（--status の on_hold）。判断の AI を通さず、流している ndf run は工程の境目で止まり、作業場所・ブランチ・PR・記録は残る。別の Issue が始まる・閉じるまで待たせる要望（--ask）と違い、待つ相手を持たない（#6986）",
+  "source": "docs/ndf/detail/queue.md"
+}

@@ -47,6 +47,7 @@ from ndf.core import places, sub_repository, tracker
 from ndf.core import settings as core_settings
 from ndf.domains.ask import window
 from ndf.domains.queue import (
+    person_holds,
     approval_world,
     account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_materials, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
@@ -539,6 +540,10 @@ class World(
 
     def hold(self, main: str, numbers: Sequence[int], overdue: bool) -> None:
         pause.hold_runs(self._run_folder(main), numbers, overdue)
+
+    def hold_back(self, main: str, numbers: Sequence[int]) -> None:
+        """人が保留した Issue の `ndf run` を工程の境目で止める（#6986）。"""
+        person_holds.ask_stop(self._run_folder(main), numbers)
 
     def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
         """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。

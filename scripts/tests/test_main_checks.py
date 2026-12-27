@@ -117,8 +117,8 @@ def test_failed_run_opens_one_issue_shared_with_ndf_supervisor(monkeypatch, list
     """ワークフローの渡す題で打つ。題は `ndf supervisor` が同じ失敗で起票するものと同じで、開いた Issue があればコメントにする。"""
     run = MAIN["jobs"]["report"]["steps"][-1]["run"]
     title = run.split('--title "')[1].split('"')[0]
-    observe = (REPO / "plugins/ndf/src/ndf/domains/queue/observe.py").read_text(encoding="utf-8")
-    assert title.replace("main", "{red['branch']}") in observe
+    base_guard = (REPO / "plugins/ndf/src/ndf/domains/queue/base_guard.py").read_text(encoding="utf-8")
+    assert title.replace("main", "{red['branch']}") in base_guard
 
     mod, calls = reporter(monkeypatch, [{**i, "title": title} for i in listed])
     results = {"python-tests": {"result": "failure"}, "lint": {"result": "success"}, "script-structure": {"result": "cancelled"}}

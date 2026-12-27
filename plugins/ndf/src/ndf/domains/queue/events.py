@@ -12,7 +12,18 @@ from typing import Any, Optional
 
 from ndf.core import sub_repository
 from ndf.domains.queue.open_pulls import planned
-from ndf.domains.queue.shape import APPROVALS, CONTINUES, ESCALATED, KNOWN, REPEATED, VERIFYING, escalated_rows, in_flight, waiting_issues
+from ndf.domains.queue.shape import (
+    APPROVALS,
+    CONTINUES,
+    ESCALATED,
+    KNOWN,
+    REPEATED,
+    VERIFYING,
+    escalated_rows,
+    in_flight,
+    person_held,
+    waiting_issues,
+)
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
@@ -104,6 +115,8 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
             continue
         kind = next((k for k, found in reasons.items() if number in found), DONE)
         if kind == DONE and number in waiting_issues(entry):  # 足された着手の条件を待つ（#6617）。終わっていない
+            continue
+        if kind == DONE and number in person_held(entry):  # 人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
             continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
         if number in pulls:

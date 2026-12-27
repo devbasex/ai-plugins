@@ -64,6 +64,7 @@ from ndf.domains.queue.shape import (
     drop_row,
     fix_of,
     locked_issues,
+    person_held,
     outside_scope,
     release_row,
     release_state,
@@ -230,6 +231,7 @@ def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: i
         free -= 1
     # 待ち終わった ndf verify の続きは、新しい Issue より先に取る（#6386）
     verified = verify_cycle.resumes(entry, free) if free > 0 and not entry["leaving"] else []
+    verified = [n for n in verified if n not in person_held(entry)]
     out += [(main, number, verify_cycle.KIND) for number in verified]
     return out, verified, free - len(verified)
 
@@ -364,7 +366,7 @@ def _held_back(entry: Mapping[str, Any]) -> set[int]:
 
 def _unstartable(entry: Mapping[str, Any]) -> set[int]:
     """キューのうち今は始めない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
-    人の要望で待たせている（#6814）・対になる Issue の口を作る側を待つ（#7229）・同じファイルを触る先の Issue を待つリファクタリングの Issue の後に回る（#7254）・
+    人の要望で待たせている（#6814）・人が保留した（#6986）・対になる Issue の口を作る側を待つ（#7229）・同じファイルを触る先の Issue を待つリファクタリングの Issue の後に回る（#7254）・
     同じファイルを変えそうな同じテーマの先の Issue を待つ（急ぎの Issue も待つ。#7242）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
     return _barred(entry) | {n for n in entry["queue"] if file_holders(entry, n)}
@@ -383,6 +385,7 @@ def _barred(entry: Mapping[str, Any]) -> set[int]:
         | outside_scope(entry, entry["queue"])
         | waiting_issues(entry)
         | holds.holding(entry)
+        | person_held(entry)
         | pairs.held_consumers(entry)
         | verify_cycle.verify_held(entry)
     )
@@ -397,11 +400,11 @@ def ready_queue(entry: Mapping[str, Any]) -> list[int]:
 def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]]:
     """リポジトリ 1 つの、これから起動する続きと回答を渡す続き。回答と見回りで流し直す続きは空きを待たず（#6098）、
     起動し直しで戻す続きは空いたスロットの数だけ（直す Issue は空きを待たない。#5976）。"""
-    patrol = set(entry[PATROL])
-    out = [(a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS]]
-    out += [(n, AGAIN) for n in entry[AGAIN] if n in patrol]
+    patrol, held = set(entry[PATROL]), person_held(entry)  # 人が保留した Issue は、回答も続きも渡さない（#6986）
+    out = [(a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS] if a["issue"] not in held]
+    out += [(n, AGAIN) for n in entry[AGAIN] if n in patrol - held]
     free -= len(out)
-    for number in [n for n in entry[AGAIN] if n not in patrol]:
+    for number in [n for n in entry[AGAIN] if n not in patrol | held]:
         if free > 0 or number == fix_of(entry):
             out.append((number, AGAIN))
             free -= 1
