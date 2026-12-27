@@ -58,6 +58,20 @@ def delivery_candidates(workflows: Mapping[str, str]) -> list[dict[str, Any]]:
     return out
 
 
+def _declared_verify(branches: Mapping[str, Any]) -> list[str]:
+    """ブランチ戦略の設定 `branches` の、検証環境にするブランチ（ベースブランチ・検証ブランチの順）。"""
+    base = [branches["base"]] if isinstance(branches.get("base"), str) else []
+    return base + [v["branch"] for v in seq(branches.get("verify")) if isinstance(v, Mapping) and isinstance(v.get("branch"), str)]
+
+
+def _remote_branches(state: Mapping[str, Any]) -> tuple[Optional[str], list[str]]:
+    """リモートのブランチの構成 `state` から推す、本番のブランチ（HEAD。読めなければ先頭の既知の名前）と、既知の名前のブランチ。"""
+    present = [p for p in seq(state.get("present")) if isinstance(p, str)]
+    head = state.get("head")
+    known = [b for b in KNOWN_BRANCHES if b in present]
+    return head if isinstance(head, str) else next(iter(known), None), known
+
+
 def environment_candidates(state: Mapping[str, Any], section: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """環境の候補。設定のブランチ戦略があればそのブランチ（本番・ベース・検証ブランチ）、無ければリモートのブランチの構成
     （HEAD を本番、ほかの既知のブランチ名を検証環境）から推す。
@@ -65,15 +79,9 @@ def environment_candidates(state: Mapping[str, Any], section: Optional[Mapping[s
     ベースブランチと検証ブランチは検証環境（承認に数えない）、本番ブランチは本番の環境にする。"""
     branches = section.get("branches") if isinstance(section, Mapping) else None
     if isinstance(branches, Mapping) and isinstance(branches.get("production"), str):
-        production = branches["production"]
-        verify = [branches["base"]] if isinstance(branches.get("base"), str) else []
-        verify += [v["branch"] for v in seq(branches.get("verify")) if isinstance(v, Mapping) and isinstance(v.get("branch"), str)]
+        production, verify = branches["production"], _declared_verify(branches)
     else:
-        present = [p for p in seq(state.get("present")) if isinstance(p, str)]
-        head = state.get("head")
-        known = [b for b in KNOWN_BRANCHES if b in present]
-        production = head if isinstance(head, str) else next(iter(known), None)
-        verify = known
+        production, verify = _remote_branches(state)
     out: list[dict[str, Any]] = []
     if production is not None:
         out.append({"name": "production", "role": "production", "branch": production})
