@@ -18,7 +18,7 @@ from warnings import catch_warnings, simplefilter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Sequence
 
 from ndf import cli, identity
 from ndf.contracts import result
@@ -448,6 +448,15 @@ def _stop_after_saving() -> Iterator[None]:
             signal.raise_signal(signal.SIGTERM)  # 保存を待った後に、元の扱いで終わる
 
 
+def _with_cells(rows: list[Any], budgets: Sequence[account_budget.Budget], ends: Mapping[str, Optional[float]]) -> list[Any]:
+    """一覧の行に、API キーは予算の値、アカウントは資格情報の期限（再登録が必要・読めないものは null）を足す。"""
+    cells = {("api_key", b.name): account_budget.list_cells(b) for b in budgets}
+    cells |= {
+        ("oauth", r["name"]): {login_expiry.EXPIRES: login_expiry.expiry_cell(ends.get(r["name"]))} for r in rows if r["kind"] == "oauth"
+    }
+    return [{**r, **cells.get((r["kind"], r["name"]), {})} for r in rows]
+
+
 def _acc_list(store: Path, a: argparse.Namespace) -> int:
     state_dir = identity.load().state_dir
     since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
@@ -462,11 +471,8 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
 
     rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
     budgets = account_budget.budgets(store, os.environ, time.time())
-    by_key = {b.name: b for b in budgets}
-    rows = [{**r, **account_budget.list_cells(by_key[r["name"]])} if r["kind"] == "api_key" and r["name"] in by_key else r for r in rows]
-    # 使用率の取得がトークンを更新した後の資格情報から読む。再登録が必要なアカウント・読めない期限は null
-    ends = account_choice.refresh_ends(store, account_choice.loaded(store), os.environ)
-    rows = [{**r, login_expiry.EXPIRES: login_expiry.expiry_cell(ends.get(r["name"]))} if r["kind"] == "oauth" else r for r in rows]
+    # 期限は、使用率の取得がトークンを更新した後の資格情報から読む
+    rows = _with_cells(rows, budgets, account_choice.refresh_ends(store, account_choice.loaded(store), os.environ))
     names = [u.name for u in usages]
     if account_registry.recovery_keys(store):  # 使い方が off のキーは起動に使わない
         usages += [b.usage() for b in budgets if b.fits]
