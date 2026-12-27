@@ -806,6 +806,7 @@ def _cli_args(**more: Any) -> argparse.Namespace:
         ("web-trunk", {"environment": [WEB]}, "そろえて"),
         ("web-trunk", {"correct_targets": True, "version": VALUE, "target": [WEB]}, "--reason"),
         ("web-trunk", {"correct_targets": True, "version": VALUE, "target": [WEB], "reason": "r", "environment": [WEB]}, "受けない"),
+        ("web-develop", {"correct_targets": True, "version": VALUE, "target": [WEB], "reason": "r"}, "none のリポジトリでだけ"),
         ("web-trunk", {"reason": "r"}, "--correct-targets と一緒"),
     ],
 )
@@ -818,6 +819,8 @@ def test_record_args_take_the_unversioned_form() -> None:
     got = release_cli._record_args(_cli_args(version=VALUE, environment=[WEB, WEB], target=[WEB], observed=[WEB]), strategy("web-trunk"))
     assert got == record_unversioned.Unversioned(VALUE, (WEB,), (WEB,), frozenset({WEB}), None, "")
     assert release_cli._record_args(_cli_args(), strategy("web-develop")) is None
+    correction = _cli_args(correct_targets=True, version=VALUE, target=[WEB], reason="r")
+    assert release_cli._record_args(correction, strategy("web-trunk")) is None  # 訂正は、規則に合えば組を返さない
     # 設定の無いリポジトリでも --target の要否は確かめ 3 で決める（同じ値の記録の push の時点に設定があれば受けない）
     assert release_cli._record_args(_cli_args(version=VALUE, environment=[WEB]), strategy("web-trunk")).targets == ()
 

@@ -73,6 +73,19 @@ def cycle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return run
 
 
+def test_外すリポジトリは_続きだけを持つなら計画から消え_流している間は残る(
+    cycle: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    kept, gone = str(tmp_path / "kept"), str(tmp_path / "gone")
+    state = {**shape.initial(), "repos": {m: {**shape.new_entry(), "name": TOOL, "leaving": True, "running": [1]} for m in (kept, gone)}}
+    state["repos"][gone][shape.AGAIN] = [1]
+    monkeypatch.setattr(plan, "_observe_with_holds", lambda *_: [])
+    plan._ctx["world"].scopes = {kept: LABEL, gone: LABEL}
+    after, happened = plan.queue_observe(state)
+    assert (list(after["repos"]), list(happened)) == ([kept], [kept])
+    assert after["repos"][kept]["running"] == [1] and after["repos"][kept][shape.AGAIN] == []
+
+
 @pytest.mark.parametrize(("chosen", "personal", "sub"), CASES)
 def test_計画は_必要な理由の無い_Issue_を_サブリポジトリのときだけその周から流さない(
     places: Places,  # noqa: F811

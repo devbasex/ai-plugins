@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
 from ndf.domains.queue import history, plan, shape, verify_cycle, verify_results, verify_usage
 from ndf.domains.relay import queue_window, registry
 from ndf.domains.run import release_checks
@@ -348,3 +349,32 @@ def test_人が_ndf_verify_usage_を打つと_巡回と同じ関数で条件待�
     world.waiting = {101: {"updated_at": "t1", "body": issues.bodies[101]}}
     written = verify_cycle.usage_once(world, MAIN)  # type: ignore[arg-type]
     assert [(w["issue"], w["checked"], w["closed"]) for w in written] == [(101, True, True)]
+
+
+def test_記録を読めない周と_元の_Issue_に書けない周は_読んだ位置を進めず_書けた分だけを返す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _log(tmp_path, "w1", STOP_AND_RESUME)
+    issues = Issues({101: _body(CONTINUES), 102: _body(RESTART)})
+    said = _said(verify_usage.MET, ["E1"], ["E2", "E3"])
+    world = UsageWorld(tmp_path, issues, {CONTINUES: said, RESTART: said})
+    entry, got = _entry(issues.bodies)
+    before, write = got["usage_at"], world.apply_usage
+
+    def broken(main: str, row: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
+        if row["issue"] == 102:
+            raise RuntimeError("切れた")
+        return write(main, row, settled)
+
+    monkeypatch.setattr(world, "apply_usage", broken)
+    assert [w["issue"] for w in _cycle(world, entry, got)] == [101]
+    assert got["usage_at"] == before
+    history.write_ended(tmp_path, MAIN, entry)
+    [noted] = _usage_history(tmp_path)
+    assert noted["ok"] is False and noted["reason"].endswith("書いた 1") and noted["error"] == "#102 に書けない: RuntimeError: 切れた"
+
+    def unread(*_: Any) -> Any:
+        raise RuntimeError("読めない")
+
+    monkeypatch.setattr(world, "usage_records", unread)
+    assert _cycle(world, entry, got) == [] and got["usage_at"] == before

@@ -61,6 +61,17 @@ def test_sections_code_block_lines_are_not_headings_or_items():
     assert got.migration == ("- 操作",)
 
 
+def test_sections_code_block_keeps_its_fence_and_indent():
+    # 現状固定: 囲みは同じ記号の行だけで閉じ、字下げは囲みの始まりの行で決まる。囲みの中では見出し・目印・closing keywords の行を見分けない
+    body = (
+        f"{CHANGES}\r\n- 変化\r\n~~~sh\r\n```\r\n  字下げ\r\nCloses #1\r\n## 中\r\n~~~\r\n"
+        f"- 次\n  ```\nモード: light\n  ```\n## ほか\n```\n{CHANGES}\n```\n- 入らない\n{MIGRATION}\n```\n閉じない\n## 中\n"
+    )
+    got = nd.sections(body)
+    assert got.changes == ("- 変化\n  ~~~sh\n  ```\n    字下げ\n  Closes #1\n  ## 中\n  ~~~", "- 次\n  ```\nモード: light\n  ```")
+    assert got.migration == ("```\n閉じない\n## 中",)
+
+
 def test_sections_stop_at_line_marker_and_trailers_and_skip_closing_lines():
     body = (
         f"{CHANGES}\n- 変化\nCloses #12\n- Fixes owner/repo#3\n\nモード: light\n- 入らない\n"

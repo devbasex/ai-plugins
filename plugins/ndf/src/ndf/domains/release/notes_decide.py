@@ -25,7 +25,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple
 
 from ndf import identity
@@ -132,33 +132,36 @@ def _heading(section: str) -> str:
     return facts.value(pr_body.PR_BODY, section, "text")
 
 
+def _fence_lines(body: str) -> Iterator[_Line]:
+    """本文の行。囲みの始まりから、同じ記号の行までがコード。"""
+    fence: str | None = None
+    fence_pad = False
+    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        opener = _FENCE.match(line)
+        pad = not line[:1].isspace()
+        if fence is not None:
+            yield _Line(line, True, fence_pad)
+            fence = None if opener and opener.group(1) == fence else fence
+        elif opener:
+            fence, fence_pad = opener.group(1), pad
+            yield _Line(line, True, pad)
+        else:
+            yield _Line(line, False, pad)
+
+
 def _change_section_lines(body: str) -> dict[str, list[_Line]]:
     """本文をセクションごとの行に分ける（見出しの行・区切りの行・closing keywords の行は含まず、文の中の closing keywords は外す）。"""
     heads = {_heading(s): s for s in (CHANGES, MIGRATION, REPLACES)}
     stops = pr_body.stop_heads()
     out: dict[str, list[_Line]] = {s: [] for s in heads.values()}
     current: str | None = None
-    fence: str | None = None
-    fence_pad = False
-    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        opener = _FENCE.match(line)
-        in_code = fence is not None
-        if not in_code:
-            if line.startswith("## "):
-                current = heads.get(line.rstrip())
-                continue
-            if line.startswith(stops):
-                current = None
-                continue
-            if _closing_only(line):
-                continue
-        if in_code:
-            fence = None if opener and opener.group(1) == fence else fence
-        elif opener:
-            fence, fence_pad = opener.group(1), not line[:1].isspace()
-        if current is not None:
-            code = in_code or opener is not None
-            out[current].append(_Line(line if code else defuse(line), code, fence_pad if code else not line[:1].isspace()))
+    for line in _fence_lines(body):
+        if not line.code and line.text.startswith("## "):
+            current = heads.get(line.text.rstrip())
+        elif not line.code and line.text.startswith(stops):
+            current = None
+        elif current is not None and (line.code or not _closing_only(line.text)):
+            out[current].append(line if line.code else line._replace(text=defuse(line.text)))
     return out
 
 

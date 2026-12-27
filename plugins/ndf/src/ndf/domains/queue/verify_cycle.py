@@ -162,6 +162,23 @@ def _held_for_arrival(got: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
     return any(verify_plan.line_key(r) in got["unarrived"] for r in run["rows"])
 
 
+def _write_matches(
+    world: World, main: str, rows: Sequence[Mapping[str, Any]], answers: Mapping[str, Any], ids: Mapping[str, str]
+) -> tuple[list[dict[str, Any]], Optional[str]]:
+    """検査を通した回答を元の Issue に書く。書いた結果と、書けずにやめた理由。"""
+    written: list[dict[str, Any]] = []
+    for rid, row in verify_usage.row_ids(rows).items():
+        settled = verify_usage.settle_match(row, answers[rid], ids) if rid in answers else None
+        if settled is None:
+            continue
+        try:
+            written.append({"issue": row["issue"], "text": row["text"], **world.apply_usage(main, row, settled)})
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ位置を進めず、次の周で書き直す（同じ結果を 2 回書いても 1 回と同じ）
+            _warn(main, f"{tracker.shown_ref(main, row['issue'])} に利用の記録の確かめを書けない", exc)
+            return written, f"{tracker.shown_ref(main, row['issue'])} に書けない: {type(exc).__name__}: {exc}"
+    return written, None
+
+
 def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> list[dict[str, Any]]:
     """利用の記録で拾う（`ndf verify --usage`。#6675）: 確認の Issue の済んでいない行と、読んだ位置から後に増えた利用の記録を、AI に 1 回で
     突き合わせさせ、スクリプトが検査を通した回答を `verify_results.apply_result` で元の Issue に書く。チェックを付けた行は、この周の条件待ちで
@@ -188,19 +205,7 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
         used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
         _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), {}, 0), f"{type(exc).__name__}: {exc}", used.fields())
         return []
-    ids = verify_usage.evidence_ids(records)
-    written: list[dict[str, Any]] = []
-    error = None
-    for rid, row in verify_usage.row_ids(rows).items():
-        settled = verify_usage.settle_match(row, answers[rid], ids) if rid in answers else None
-        if settled is None:
-            continue
-        try:
-            written.append({"issue": row["issue"], "text": row["text"], **world.apply_usage(main, row, settled)})
-        except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ位置を進めず、次の周で書き直す（同じ結果を 2 回書いても 1 回と同じ）
-            _warn(main, f"{tracker.shown_ref(main, row['issue'])} に利用の記録の確かめを書けない", exc)
-            error = f"{tracker.shown_ref(main, row['issue'])} に書けない: {type(exc).__name__}: {exc}"
-            break
+    written, error = _write_matches(world, main, rows, answers, verify_usage.evidence_ids(records))
     _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), answers, len(written)), error, usage)
     for w in written:
         filed.note_filed(entry, [w.get("filed")], w["issue"])  # 通らなかった行の不具合も範囲へ入れる（#6683）

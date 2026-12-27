@@ -191,17 +191,22 @@ def cmd_pull_checks(args: argparse.Namespace) -> dict:
     return result.result(TOOL, result.OK, f"#{args.pr} の含む PR {len(pulls)} 件の CI の結果を読んだ", materials_decide.pull_items(pulls))
 
 
+def _check_correction(args: argparse.Namespace, none_store: bool) -> None:
+    """`--correct-targets` の引数の規則を確かめる。誤りは `RecordError`。"""
+    if not none_store:
+        raise record.RecordError("--correct-targets はバージョンの保存先が none のリポジトリでだけ受ける")
+    if args.version is None or not args.target or not args.reason:
+        raise record.RecordError("--correct-targets には --version・--target（1 つ以上）・--reason が要る")
+    if args.environment or args.observed:
+        raise record.RecordError("--correct-targets は --environment と --observed を受けない")
+
+
 def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -> record_unversioned.Unversioned | None:
     """確かめ 0。`record` の引数の組。バージョンの無いリリース記録の引数なら `Unversioned`（`tip` は呼び手が埋める）、
     今の記録（バージョン番号を持つリポジトリ）なら None。`--correct-targets` は訂正の引数の規則で確かめて None。誤りは `RecordError`。"""
     none_store = not strategy.has_version_number
     if args.correct_targets:
-        if not none_store:
-            raise record.RecordError("--correct-targets はバージョンの保存先が none のリポジトリでだけ受ける")
-        if args.version is None or not args.target or not args.reason:
-            raise record.RecordError("--correct-targets には --version・--target（1 つ以上）・--reason が要る")
-        if args.environment or args.observed:
-            raise record.RecordError("--correct-targets は --environment と --observed を受けない")
+        _check_correction(args, none_store)
         return None
     if args.reason is not None:
         raise record.RecordError("--reason は --correct-targets と一緒にだけ渡す")

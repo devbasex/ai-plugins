@@ -461,7 +461,7 @@ def _bracket_item(pattern: str, i: int, prev: str | None) -> tuple[str, str | No
         if got is None:
             return None
         chars, end = got
-        return (re.escape("["), "[", i) if end == i else ("".join(re.escape(ch) for ch in chars), None, end)
+        return "".join(map(re.escape, chars)), "[" if end == i else None, end
     return re.escape(c), c, i
 
 

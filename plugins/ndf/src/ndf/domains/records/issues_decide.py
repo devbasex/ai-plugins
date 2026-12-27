@@ -37,16 +37,6 @@ class FileSeen:
 
 
 @dataclass(frozen=True)
-class Move:
-    """追跡している旧い形のファイル 1 つの移動。`index` はインデックスのエントリを付け替える、`worktree` はworktreeのファイルを移す。"""
-
-    source: str
-    target: str
-    index: bool
-    worktree: bool
-
-
-@dataclass(frozen=True)
 class GlossaryRef:
     """用語集の語が `pending_source` に持つ文書のパス。"""
 

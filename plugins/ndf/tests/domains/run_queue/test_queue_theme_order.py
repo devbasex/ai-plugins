@@ -264,6 +264,22 @@ def test_AI_の確かめと棚卸しの結果と_権限の無い人の本文で�
     assert instructions.said_in({**ADDED, "state": "closed", "author_association": "NONE"}) is None
 
 
+def test_本文に残る指示のうち_時刻が読めて最も新しい_1_件を_Issue_の更新の時刻までに収めて返す() -> None:
+    # 現状固定: 理由の行の日付は、起票の時刻と行の中の日付の新しい方。時刻でない日付の行は数えない
+    row = {"state": "open", "created_at": "2026-12-20T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}
+    said = "人の指示（2026-12-22）: 先に流す\n人の指示（2026-13-45）: 読めない\n"
+    reason = f"必要な理由: {need_reason.WISH}（2026-12-21 と 2026-12-{{day}}）\n"
+    first = {"at": "2026-12-22T00:00:00+00:00", "text": "先に流す"}
+    assert instructions.said_in({**row, "body": said + reason.format(day="19")}) == first
+    got = instructions.said_in({**row, "body": said + reason.format(day="24")})
+    assert got is not None and got["at"] == "2026-12-24T00:00:00+00:00" and got["text"].startswith(need_reason.WISH)
+    late = instructions.said_in({**row, "body": said + reason.format(day="30")})
+    assert late is not None and late["at"] == "2026-12-25T00:00:00+00:00"
+    only = instructions.said_in({**row, "body": f"必要な理由: {need_reason.WISH}\n"})
+    assert only is not None and only["at"] == "2026-12-20T00:00:00+00:00"
+    assert instructions.said_in({**row, "body": "人の指示（2026-13-45）: 読めない\n"}) is None
+
+
 def test_判断の材料に載せる指示の文は始めだけで_計画には全文が残る() -> None:
     entry = planned(THREE, MIXED_UP)
     told(entry, wish("#1 を進めて。" + "長" * 500))

@@ -37,6 +37,20 @@ class Left(NamedTuple):
     checked: list[str]
 
 
+def _approval_waits(answers: Sequence[Mapping[str, Any]], unmet: Sequence[str]) -> dict[str, str]:
+    """書き終えて設計の承認だけを待つ受け入れ条件。"""
+    rows = [_WAITS.sub("", u) for u in unmet if _WAITS.search(u)]
+    return criteria_marks.keyed([*rows, *(r["criterion"] for r in answers if not r["met"] and _WAITS.search(str(r["test"])))])
+
+
+def _builds(answers: Sequence[Mapping[str, Any]], rest: Sequence[str], left: Mapping[str, str], unmet_code: bool) -> bool:
+    """残りの行 `rest` と、済んでいない受け入れ条件 `left` に、実装が残るか。"""
+    if rest and not leftover.only_checks(rest):
+        return True
+    answered = criteria_marks.keyed(r["criterion"] for r in answers)
+    return bool(left) and (unmet_code or not rest or not left.keys() <= answered.keys())
+
+
 def sort_left(body: str, answers: Sequence[Mapping[str, Any]], unmet: Sequence[str], unmet_code: bool) -> Optional[Left]:
     """設計の PR の残り `unmet` を、承認の後に何をすれば済むかで分ける。残りに設計の承認が無ければ None。
 
@@ -46,22 +60,11 @@ def sort_left(body: str, answers: Sequence[Mapping[str, Any]], unmet: Sequence[s
         return None
     kept = [u for u in unmet if not _WAITS.search(u)]
     rest = [u for u in kept if not criteria_marks.mentions_design(u)]
-    waiting = criteria_marks.keyed(
-        [
-            *(_WAITS.sub("", u) for u in unmet if _WAITS.search(u)),
-            *(r["criterion"] for r in answers if not r["met"] and _WAITS.search(str(r["test"]))),
-        ]
-    )
+    waiting = _approval_waits(answers, unmet)
     done = {**criteria_marks.tested_criteria(answers), **waiting}
-    answered = criteria_marks.keyed(r["criterion"] for r in answers)
     open_rows = criteria_marks.keyed(criteria_marks.plain_criteria(body))
     left = {key: text for key, text in open_rows.items() if key not in done}
-    builds = (
-        bool(rest and not leftover.only_checks(rest))
-        or any(key not in answered for key in left)
-        or bool(left and (unmet_code or not rest))
-        or not criteria_marks.has_criteria(body)
-    )
+    builds = not criteria_marks.has_criteria(body) or _builds(answers, rest, left, unmet_code)
     # 実装が残る PR の「満たした」は、設計の文書で確かめたものだけにマージの後にチェックを付ける（`met_by_design`）
     settled = waiting if builds else done
     return Left(kept, builds, [text for key, text in open_rows.items() if key in settled], [] if builds else list(left.values()))

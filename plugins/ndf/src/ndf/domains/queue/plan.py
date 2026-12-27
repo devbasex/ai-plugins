@@ -439,6 +439,18 @@ def _carry_over(state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+def _drop_left(repos: dict[str, dict[str, Any]]) -> list[str]:
+    """外すリポジトリの続きを起動せず、流し終えたものを計画から消す。消したリポジトリを返す。"""
+    leaving = [entry for entry in repos.values() if entry["leaving"]]
+    for entry in leaving:
+        entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
+        entry[AGAIN], entry[PATROL] = [], []
+    gone = [main for main, entry in repos.items() if entry["leaving"] and not entry["running"]]
+    for main in gone:
+        del repos[main]
+    return gone
+
+
 @durable.step
 def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[str]]]:
     """流している `ndf run` の状態を読み、計画を直す。判断へ渡す出来事をリポジトリごとに返す。
@@ -487,13 +499,8 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         planned_pulls.observe_pulls(world, main, entry)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）
         events.note_ended(state, main, before, pulls)
         history.write_ended(_ctx["folder"], main, entry)
-    for main in [m for m, e in state["repos"].items() if e["leaving"]]:  # 外すリポジトリは続きを起動せず、流し終えたら消す
-        entry = state["repos"][main]
-        entry["running"] = [n for n in entry["running"] if n not in entry[AGAIN]]
-        entry[AGAIN], entry[PATROL] = [], []
-        if not entry["running"]:
-            del state["repos"][main]
-            happened.pop(main)
+    for main in _drop_left(state["repos"]):
+        happened.pop(main)
     for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
         happened[main] += found
     _arrange_queues(state)

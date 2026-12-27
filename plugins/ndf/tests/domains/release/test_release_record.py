@@ -832,6 +832,10 @@ def test_production_deliveries_take_the_production_channel_and_manual_ones() -> 
         ("web/[\\]x].ts", "web/x.ts", True),
         ("web/[c-a].ts", "web/b.ts", False),  # 逆向きの範囲
         ("web/[a-].ts", "web/-.ts", True),
+        ("web/[a-\\", "web/a", False),  # 範囲の終わりの `\` の後に文字が無い
+        ("web/[a-\\c].ts", "web/b.ts", True),
+        ("web/[[:alpha]-z].ts", "web/[-z].ts", True),
+        ("web/[[:-a].ts", "web/_.ts", True),  # 文字としての `[` は範囲の始まりにしない（次の文字が始まりになる）
         ("web/[]-a]", "web/^", True),
         ("web/[]-a]", "web/x", False),
         ("web/[![:alpha:]].ts", "web/猫.ts", False),  # git は 1 バイトずつ照らす（猫は UTF-8 の 3 バイト）
