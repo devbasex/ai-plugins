@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
@@ -24,6 +24,8 @@ from ndf.testing import means
 MERGE, REVIEW = "merge", "review"
 # 承認の材料のうち、GitHub の上で人がすることを待つときだけある項目
 KEY = "on_github"
+# 承認の材料のうち、遊んで確かめる回答（`run.play` の質問）を待つときだけある項目（#6702）
+PLAY = "playtest"
 _HOW = {
     MERGE: "GitHub で人が {url} をマージするのを待っている（NDF はマージしない）",
     REVIEW: "GitHub で人が {url} の先頭 {head} をレビューで承認するのを待っている",
@@ -36,6 +38,12 @@ _DECISION = (
 _REQUIRED, _CHANGES, _APPROVED = "REVIEW_REQUIRED", "CHANGES_REQUESTED", "APPROVED"
 # 人ごとの最後の判定として数えるレビューの状態（コメントだけのレビューは判定に数えない）
 REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+
+
+def awaited_elsewhere(approval: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """`--approve`・`--reject` では進まず、外で済むのを待つ材料（GitHub の上の承認かマージ・遊んで確かめる回答）の値。`how` は人へ見せる文。
+    回答で進む承認なら None。"""
+    return approval.get(KEY) or approval.get(PLAY)
 
 
 class Ended(NamedTuple):

@@ -45,6 +45,35 @@ def test_GitHub_の上のマージを待つ_Issue_は_済んだら回答なし�
     assert (entry["approvals"], entry["running"], entry["again"]) == ([], [1], [1])
 
 
+class Playing(Fake):
+    """遊んで確かめる回答を待つ `ndf run`（#6702）。"""
+
+    unanswered = True
+    note = {"question": "a" * 32, "url": "http://localhost:20001", "how": "遊んで確かめる回答を待っている"}
+
+    def approval(self, main: str, number: int) -> dict[str, Any]:
+        return {"what": "遊んで確かめること", on_github.PLAY: self.note}
+
+    def play_waiting(self, main: str, ident: str) -> bool:
+        assert ident == self.note["question"]
+        return self.unanswered
+
+
+def test_遊んで確かめる回答を待つ_Issue_は_承認では進まず_回答が来たら続きを流す() -> None:
+    world, entry = Playing([]), {**shape.new_entry(), "running": [1]}
+    world.states[1] = ("waiting", "play", world.note["how"])
+    assert observe.observe_repo(world, MAIN, entry, None) == []  # type: ignore[arg-type]
+    (row,) = entry["approvals"]
+    assert world.note["how"] in row["question"] and (entry["running"], entry["stuck"]) == ([], [])
+    assert status._with_links(row["approval"])["links"] == [{"kind": "preview", "url": world.note["url"], "title": "あそぶ"}]
+    errors: list[str] = []
+    settle._settle_approvals(entry, answer(approvals=[{"issue": 1, "approved": True, "reason": None}]), [{"text": "#1 を承認する"}], errors)
+    assert entry["answers"] == [] and errors
+    world.unanswered = False
+    observe.observe_repo(world, MAIN, entry, None)  # type: ignore[arg-type]
+    assert (entry["approvals"], entry["running"], entry["again"]) == ([], [1], [1])
+
+
 PULL = MATERIAL["pulls"][0]
 
 

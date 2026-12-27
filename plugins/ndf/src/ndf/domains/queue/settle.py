@@ -109,8 +109,8 @@ if TYPE_CHECKING:
 def _settle_approvals(entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
     """承認待ちへの回答を計画へ写す。回答とみなすのは、この判断に届いた人の要望が `#番号` で挙げた、承認を待つ Issue だけ。
     要望の無い判断で AI が回答しても、承認を書かない（AI が回答を作らない）。"""
-    # GitHub の上で待つもの・まだ問わないもの（#6399）は回答で進まない
-    waiting = {a["issue"] for a in entry[APPROVALS] if on_github.KEY not in a["approval"] and not a.get(HELD)}
+    # GitHub の上で待つもの・遊んで確かめる回答を待つもの・まだ問わないもの（#6399）は回答で進まない
+    waiting = {a["issue"] for a in entry[APPROVALS] if on_github.awaited_elsewhere(a["approval"]) is None and not a.get(HELD)}
     named = _named(wishes)
     for item in answer[APPROVALS]:
         number = item["issue"]

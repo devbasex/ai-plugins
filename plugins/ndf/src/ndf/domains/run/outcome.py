@@ -62,8 +62,8 @@ def _gate_ask(
 ) -> dict[str, Any]:
     """承認ゲート（Issue の番号か版上げの `release`）を人との窓口の口で問う形（`ask`）。`rerun` は回答の後に打つ `ndf run`、
     `ticket` は Redmine のチケットの名前と URL。
-    GitHub の上の承認かマージを待つものは人へ問わないので空。"""
-    if on_github.KEY in approval:
+    GitHub の上の承認かマージと、遊んで確かめる回答を待つものは、ここでは人へ問わないので空。"""
+    if on_github.awaited_elsewhere(approval) is not None:
         return {}
     asked = window.of(os.environ).ask(window.Gate(target, approval, rerun, ticket=ticket))
     return {"ask": {"window": asked.window, **asked.metrics}}

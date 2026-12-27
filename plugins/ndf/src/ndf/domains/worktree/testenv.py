@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from filelock import FileLock, Timeout
 
@@ -460,11 +460,16 @@ def _kind_values(spec: dict[str, Any], ports: dict[str, Any]) -> dict[str, str]:
     """種類の設定から、初期化の抑止（`skip_reset`）とエントリポイントの URL（`base_url_env`）の値を組み立てる。"""
     skip = spec.get("skip_reset")
     values = {str(k): str(v) for k, v in skip.items()} if isinstance(skip, dict) else {}
-    base_url = spec.get("base_url_env")
-    port = ports.get(spec["port_role"] if isinstance(spec.get("port_role"), str) else "http")
-    if isinstance(base_url, str) and port is not None:
-        values[base_url] = f"http://localhost:{port}"
+    base_url, url = spec.get("base_url_env"), _entry_url(spec, ports)
+    if isinstance(base_url, str) and url is not None:
+        values[base_url] = url
     return values
+
+
+def _entry_url(spec: dict[str, Any], ports: dict[str, Any]) -> Optional[str]:
+    """種類のエントリポイントの URL。種類の `port_role`（既定は http）のポートが無ければ None。"""
+    port = ports.get(spec["port_role"] if isinstance(spec.get("port_role"), str) else "http")
+    return None if port is None else f"http://localhost:{port}"
 
 
 def _prepare_evidence(t: Target, environment: str, out: Optional[Path]) -> str:
@@ -488,6 +493,29 @@ def test_values(t: Target, kind: str, row: dict[str, Any], out: Optional[Path]) 
     if isinstance(out_env, str):
         values[out_env] = _prepare_evidence(t, row["environment"], out)
     return values
+
+
+class Entry(NamedTuple):
+    """起動したテスト環境のエントリポイント: URL・画面を確かめるコマンド（設定の `run`。無ければ None）・それへ渡す値。"""
+
+    url: str
+    command: Optional[str]
+    values: dict[str, str]
+
+
+def open_entry(t: Target, kind: str) -> Entry:
+    """テスト環境を起動し、種類 `kind` のエントリポイントを返す（#6702）。外へは公開しない（公開は `testenv_sweep.expose`）。"""
+    spec = t.at("test_kinds", kind)
+    spec = spec if isinstance(spec, dict) else {}
+    row = assign(t)
+    url = _entry_url(spec, row["ports"])
+    if url is None:
+        raise TestenvError(f"testenv.port_roles に、種類 {kind} のエントリポイントの役割が無い")
+    service, command = spec.get("service"), spec.get("run")
+    rc = up(t, wait=(service,) if isinstance(service, str) and service else ())
+    if rc != 0:
+        raise TestenvError(f"テスト環境を起動できない（終了コード {rc}）: {row['environment']}")
+    return Entry(url, command if isinstance(command, str) and command else None, test_values(t, kind, row, None))
 
 
 def reach(t: Target, service: str) -> dict[str, str]:

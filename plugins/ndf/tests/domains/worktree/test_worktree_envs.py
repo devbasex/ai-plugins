@@ -272,6 +272,25 @@ def test_testenv_assign_compose_and_down(main_repo: Path, run_git: Callable) -> 
     assert downs and "--volumes" in downs[-1]  # 設定が無ければボリュームも消す
 
 
+def test_open_entry_starts_the_environment_and_gives_the_local_url(main_repo: Path, run_git: Callable) -> None:
+    """遊ぶ所の口: 環境を起動して割り当てのポートの URL を返し、外へは公開しない（#6702）。"""
+    fake = FakeShell()
+    t = _testenv(main_repo, run_git, "feat/play")
+    t = testenv.Target(t.path, t.main_dir, t.section, t.compose_files, fake.shell(), t.book)
+    url = "http://localhost:20001"
+    assert testenv.open_entry(t, "e2e") == (url, "exit 3", {"BASE_URL": url})
+    assert any("up" in c[0] for c in fake.calls)
+    assert not any(allocations.exposing(row) for row in t.book.rows())
+
+
+def test_open_entry_refuses_when_the_environment_does_not_start(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell({"compose -p": Completed(1, "", "boom")})
+    t = _testenv(main_repo, run_git, "feat/play-ng")
+    t = testenv.Target(t.path, t.main_dir, t.section, t.compose_files, fake.shell(), t.book)
+    with pytest.raises(testenv.TestenvError, match="起動できない"):
+        testenv.open_entry(t, "e2e")
+
+
 def test_testenv_down_keeps_slot_when_discard_fails(main_repo: Path, run_git: Callable) -> None:
     fake = FakeShell({"compose -p": Completed(1, "", "boom")})
     t = _testenv(main_repo, run_git, "feat/u")

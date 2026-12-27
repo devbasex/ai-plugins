@@ -45,6 +45,7 @@ from ndf.domains.run import (
     merged_outside,
     need_review,
     order,
+    play,
     pr_text,
     prior,
     pull_marks,
@@ -70,6 +71,7 @@ from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, def
 from ndf.domains.run.gate import approve_merge
 from ndf.domains.run.outside import NO_COMMENTS, Ahead, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
+from ndf.domains.ask import beginner_stage
 from ndf.domains.records import assembled
 from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.worktree import deps
@@ -93,8 +95,12 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
-    """工程の定義の名前。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
+    """工程の定義の名前。利用者の段階の行（ビギナーモード）が工程を決めていればそれ（#6702）。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
     destination.follow_moved(job)
+    row = beginner_stage.stage_row(step_settings.opened(job.main))
+    if row is not None and row["workflow"] is not None:
+        job.save(mode_reason="利用者の段階が工程を決めている（beginner.stage）")
+        return str(row["workflow"])
     if not destination.guarded(destination.base_phase(job)):
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
@@ -883,6 +889,8 @@ ACTIONS: dict[str, Action] = {
         guide_review.read_guides,
         doc_checks.check_docs,
         doc_review.review_docs,
+        play.preview,
+        play.play,
         pr,
         verify,
         merge,

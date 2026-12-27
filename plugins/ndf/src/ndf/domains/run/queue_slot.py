@@ -36,7 +36,7 @@ KIND = "queue_slot"
 ROOM = "room"
 # スロットを返す工程の実装の名前と、返したまま行う工程（AI もテストも動かさない）の実装の名前
 FREEING = "merge"
-WITHOUT = frozenset({"approve_merge", "deploy", "wrap_up", "tidy"})
+WITHOUT = frozenset({"approve_merge", "play", "deploy", "wrap_up", "tidy"})
 
 
 def _slot_file(folder: Path, number: int) -> Path:
