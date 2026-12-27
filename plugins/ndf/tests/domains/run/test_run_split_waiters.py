@@ -65,11 +65,11 @@ class GitHub:
         if tail == "dependencies/blocking":
             return [r for r in self.rows.values() if me["id"] in r["blocked_by"]]
         assert tail == "timeline"
-        # GitHub は、同じリポジトリの `#番号` と、どこからでもの `owner/repo#番号` を相互参照として残す
+        # GitHub は、同じリポジトリの `#番号` と、どこからでもの `owner/repo#番号` と URL を相互参照として残す
         naming = [
             r
             for (owner, _), r in self.rows.items()
-            if r is not me and re.search(rf"{repo}#{number}\b" + (rf"|(?<!\w)#{number}\b" if owner == repo else ""), r["body"])
+            if r is not me and re.search(rf"{repo}(?:#|/issues/){number}\b" + (rf"|(?<!\w)#{number}\b" if owner == repo else ""), r["body"])
         ]
         return [{"event": "labeled"}, *({"event": "cross-referenced", "source": {"type": "issue", "issue": r}} for r in naming)]
 

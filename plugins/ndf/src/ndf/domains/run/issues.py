@@ -56,6 +56,14 @@ class Waiter(NamedTuple):
     by_blocker: bool = False
 
 
+class Naming(NamedTuple):
+    """ある Issue に本文で触れている Issue。`name` は人が読む参照、`forms` はその `body` の中で、触れられた Issue を指す書き方。"""
+
+    name: str
+    body: str
+    forms: Collection[str]
+
+
 def referenced_numbers(body: str, is_ref: Callable[[str], bool]) -> list[int]:
     """PR の本文の `Refs <参照>` が指す番号（出た順・重複なし）。`is_ref` は管理先の参照か（`Tracker.referenced`）で、ほかの参照は数えない。"""
     return list(dict.fromkeys(int(n) for shown, n in _REFS.findall(body) if is_ref(shown)))
@@ -380,17 +388,37 @@ class GitHubIssues(ReusedFiling):
 
         本文で待つ Issue は、GitHub が名指しされた側に残す相互参照から探す。ほかのリポジトリの Issue も 1 つの一覧で読める。"""
         blocked = {(issue_repo(r), r["number"]) for r in self.blocking_rows(number) if r["state"] == issues_gh.OPEN}
-        events = self.hub.pages(self._path(number, "/timeline"))
-        naming = [e["source"]["issue"] for e in events if e.get("event") == "cross-referenced"]
         me = (self.repo.lower(), number)
         named = {
             (issue_repo(r), r["number"])
-            for r in naming
-            if r["state"] == issues_gh.OPEN and "pull_request" not in r and me in start_conditions.after_refs(r["body"], issue_repo(r))
+            for r in self._naming_rows(number)
+            if r["state"] == issues_gh.OPEN and me in start_conditions.after_refs(r["body"], issue_repo(r))
         }
         return [
             Waiter(None if repo.lower() == me[0] else repo, n, (repo, n) in named, (repo, n) in blocked)
             for repo, n in sorted(blocked | named)
+        ]
+
+    def _naming_rows(self, number: int) -> list[dict[str, Any]]:
+        """Issue `number` に触れている Issue（ほかのリポジトリのものと閉じたものも含む）の行。GitHub が残す相互参照から探す。"""
+        events = self.hub.pages(self._path(number, "/timeline"))
+        rows = [e["source"]["issue"] for e in events if e.get("event") == "cross-referenced"]
+        return [r for r in rows if "pull_request" not in r]
+
+    def naming_issues(self, number: int) -> list[Naming]:
+        """Issue `number` に本文で触れている Issue（承認を引き継ぐ元の候補。#7253）。
+
+        公開の Issue にはだれでも触れられるので、作者がこのリポジトリに書き込めるものだけを返す。作者の区分（OWNER など）は、
+        その Issue のあるリポジトリでの区分なので使わない。"""
+        home = self.repo.lower()
+        full = {self.link(number), f"{home}#{number}"}
+        rows = [r for r in self._naming_rows(number) if r["body"] and r["user"]]  # 作者のアカウントが消えた Issue は除く
+        authors = {r["user"]["login"] for r in rows}
+        writers = {a for a in authors if self.hub.permission(a) in github.WRITE_PERMISSIONS}
+        return [
+            Naming(f"{issue_repo(r)}#{r['number']}", r["body"], full | {f"#{number}"} if issue_repo(r).lower() == home else full)
+            for r in rows
+            if r["user"]["login"] in writers
         ]
 
     def wait_also(self, waiter: Waiter, numbers: Sequence[int]) -> None:

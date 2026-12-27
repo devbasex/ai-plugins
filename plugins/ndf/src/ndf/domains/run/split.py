@@ -41,9 +41,10 @@ from ndf.adapters.github_limits import GitHubError
 from ndf.core import issue_body
 from ndf.core.sub_repository import is_sub_repository
 from ndf.domains.backlog import sub_scope
-from ndf.domains.run import need_reason, operation, outcome, record, regenerate, report, step_settings
+from ndf.domains.run import need_reason, operation, outcome, record, regenerate, report, start_conditions, step_settings
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files
 from ndf.domains.run.flow import Edited, Job, definition_file, now
+from ndf.domains.run.inherited_approval import REASON_HEADING as REASON_HEADING
 from ndf.domains.run.trackers import Tracker, put_in_scope, scope_covers
 
 # 決めたことを残す記録の項目
@@ -64,8 +65,6 @@ UNASKED_OVER = 1.5
 OPERATION_RULES = "workflow/run/split_operation.md"
 # 分けた Issue の本文に足す章
 ORIGIN_HEADING = "## 分けた元"
-# 分けた理由を書く、元の Issue の本文の章。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
-REASON_HEADING = "## ndf run が分けた理由"
 
 
 class Narrowed(Edited):
@@ -265,7 +264,7 @@ def _divide(job: Job, built: bool) -> None:
     if handed is not None:
         whys.append("コードの変更と操作が混ざるので、操作だけの残りを運用の Issue に分けた")
     reason = f"{'。'.join(whys)}: {', '.join(parts)}"
-    job.outside.note_in_issue(job.number, REASON_HEADING, reason)
+    job.outside.note_in_issue(job.number, REASON_HEADING, _all_reasons(tracker.body(job.number), reason))
     job.say(reason)
     # ここでは書き出さず、工程の終わりの保存（`record.act`）に任せる。先に書くと、build へ戻る前に落ちたときに済んだ分割と読まれる
     kept = {k: v for k, v in job.data[KEY].items() if k != PLAN}
@@ -274,6 +273,12 @@ def _divide(job: Job, built: bool) -> None:
         job.data[KEY][OPERATION] = parts[-1]
     if built:
         raise Narrowed(f"差分が目安を大きく超えたので、この Issue の範囲を絞る。{reason}")
+
+
+def _all_reasons(body: str, reason: str) -> str:
+    """本文 `body` の分けた理由の章に `reason` を足した文。もう一度分けても、前に分けた Issue が承認を引き継げるよう残す（#7253）。"""
+    before = start_conditions.section_text(body, REASON_HEADING)
+    return reason if not before else before if reason in before else f"{before}\n\n{reason}"
 
 
 def _reason_section(job: Job, tracker: Tracker) -> str:

@@ -15,7 +15,7 @@ from ndf.adapters.redmine import RedmineError
 from ndf.core import tracker
 from ndf.domains import tickets
 from ndf.domains.run.criteria_edits import Edit
-from ndf.domains.run.issues import GitHubIssues, Ref, Waiter
+from ndf.domains.run.issues import GitHubIssues, Naming, Ref, Waiter
 from ndf.domains.run.issues_redmine import RedmineIssues
 from ndf.domains.tickets import ticket_filter
 
@@ -92,6 +92,8 @@ class Tracker(Protocol):
     def add_blocker(self, number: int, blocker_id: int) -> None: ...
 
     def remove_blocker(self, number: int, blocker_id: int) -> None: ...
+
+    def naming_issues(self, number: int) -> list[Naming]: ...
 
     def waiters(self, number: int) -> list[Waiter]: ...
 
