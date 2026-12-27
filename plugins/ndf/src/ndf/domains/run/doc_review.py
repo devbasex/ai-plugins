@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
-from ndf.domains.run import reviews
+from ndf.domains.run import prompt_diff, reviews
 from ndf.domains.run.docs import FIXES, MISMATCHES, changed_files, doc_files, explanation, unmet_here
 from ndf.domains.run.flow import DOCS_READ, DOCS_REPAIR, DocsFailed, Edited, Job, definition_file
 from ndf.domains.run.outside import Failed
@@ -71,12 +71,12 @@ def _read(job: Job, step: Mapping[str, Any]) -> bool:
     if not docs and explanation(job.data) is None and not told:
         return False
     code = [f for f in changed if f not in set(docs) and not is_test_file(f)]  # テストの差分は文書と照らさない（#7196）
-    diff = job.worktree_diff(only=docs) if docs else "（文書は変えていない）"
-    prompt = _docs_prompt(job, step, diff, job.worktree_diff(only=code) if code else "（テストのほかのコードは変えていない）")
-    if not reviews.prompt_fits(prompt):  # 文書を読むには足りるので、コードはファイルの名前だけを渡して自分で読ませる
+    diff = prompt_diff.job_diff(job, only=docs) if docs else "（文書は変えていない）"
+    prompt = _docs_prompt(job, step, diff, prompt_diff.job_diff(job, only=code) if code else "（テストのほかのコードは変えていない）")
+    if not prompt_diff.prompt_fits(prompt):  # 文書を読むには足りるので、コードはファイルの名前だけを渡して自分で読ませる
         names = "\n".join(code)
         prompt = _docs_prompt(job, step, diff, f"差分が大きいので載せない。変えたファイルを Read で読む:\n{names}")
-    reviews.check_fits(prompt, diff)
+    prompt_diff.check_fits(prompt, diff)
     answer, spent, account = job.outside.decide(prompt, job.tree, step, definition_file(step["schema"]))
     job.charge(spent, account, **{KEY: {**answer, **_first_marks(step, git.run("write-tree").strip()), "told": told}})
     return True
