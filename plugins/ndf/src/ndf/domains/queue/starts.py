@@ -270,7 +270,8 @@ def _queued_starts(
             continue
         started, others = _first_in_queue(entry, own, taken[main])
         order += [(main, number) for number in started]
-        fixes |= {(main, number) for number in entry["queue"][:1] if number == fix_of(entry)}
+        if entry["queue"][:1] == [fix_of(entry)]:
+            fixes.add((main, entry["queue"][0]))
         later += [(main, number, START) for number in others]
     begun = {main: list(numbers) for main, numbers in taken.items()}
     ordered = [(main, number, verify_cycle.kind_of(ready[main], number) or START) for main, number in pairs.wanted_first(state, order)]
