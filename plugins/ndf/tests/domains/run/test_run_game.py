@@ -142,10 +142,10 @@ def test_思ったとおりでなければ_違う所を続けて質問し_回答
     _answer(repo, result)
     assert run_with_mode(repo, outside)["status"] == "waiting"
     assert _asked(repo)["question"] == PLAY["where"]["question"]
-    _answer(repo, "音")
+    _answer(repo, "うごきや 音")
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], data["plays"]) == ("waiting", "play", 1)
-    assert len(outside.prompts) == 2 and result in outside.prompts[-1] and "「音」" in outside.prompts[-1]
+    assert len(outside.prompts) == 2 and result in outside.prompts[-1] and "「うごきや 音」" in outside.prompts[-1]
     assert _asked(repo)["question"] == PLAY["ask"]["question"]  # 作り直した物を、もう一度遊んで確かめる
     assert "pr" not in outside.calls
 
@@ -154,7 +154,7 @@ def test_作り直しは_3_回までで_超えたら止まってオーガナイ�
     outside, _ = _start(repo, at_stage)
     data: dict[str, Any] = {}
     for _turn in range(4):
-        for option in (DIFFERENT, "うごき"):
+        for option in (DIFFERENT, "うごきや 音"):
             _answer(repo, option)
             data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("stopped", "play")

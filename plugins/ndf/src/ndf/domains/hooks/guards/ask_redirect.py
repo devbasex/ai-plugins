@@ -5,14 +5,19 @@
 承認ゲート（`ndf-gate:`）の質問も止め、`ndf run` の承認待ちとしてフロントに出す道（`ndf supervisor --status` の承認の行と、
 `ndf supervisor --approve`・`--reject`）を案内する（#6475）。複数を選ぶ質問は `ndf ask` が受けないので、標準のまま通す。
 
+フロントが無い会話では、質問の形が「選ぶだけ」の段階（ビギナーモード）の利用者への質問だけを見て、1 回に 2 つ以上の質問・選択肢が 2〜3 でない
+質問・複数を選ぶ質問を止める（#6701。設計は docs/ndf/detail/beginner-mode.md の「質問の形」）。
+
 `ndf ask` で出せないときに質問できない状態を作らないよう、同じ質問の拒否は束ね役（`dispatch`）が数え、上限の後は通す。
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from pathlib import Path
+from typing import Any, Optional
 
-from ndf.domains.ask import window_kind
+from ndf.core import settings
+from ndf.domains.ask import beginner_stage, window_kind
 from ndf.domains.hooks.guards import ask
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.domains.records import reading_decide
@@ -36,12 +41,37 @@ GATE_REASON = (
     "問わずに応答を終え、フロントの回答が `ndf supervisor --approve`・`--reject` で届くのを待つ"
     "（道は Skill development-workflow の references/asking.md の「フロントがある会話」）。"
 )
+CHOOSE_ONE_REASON = (
+    "この利用者の段階では、質問は 1 回に 1 つ、選択肢は {least}〜{most} 個で、1 つを選ぶ形にする。"
+    "質問が複数なら一番先に決めるものだけを聞き、選択肢を減らして出し直す。"
+)
+
+
+def _is_choosable(questions: list[Any]) -> bool:
+    """1 回に 1 つで、選択肢が決まった数の、1 つを選ぶ質問か。"""
+    if len(questions) != 1 or reading_decide.has_multi_select(questions):
+        return False
+    options = questions[0].get("options") if isinstance(questions[0], dict) else None
+    return isinstance(options, list) and beginner_stage.LEAST_OPTIONS <= len(options) <= beginner_stage.MOST_OPTIONS
+
+
+def _in_conversation(ctx) -> Optional[Verdict]:
+    """フロントが無い会話の質問。質問の形が「選ぶだけ」の段階の利用者へ、読み切れない形の質問を出さない。"""
+    questions = ctx.tool_input.get("questions")
+    if not isinstance(questions, list) or _is_choosable(questions):
+        return None
+    cwd = Path(ctx.cwd) if ctx.cwd else None
+    row = settings.read_leniently(lambda: beginner_stage.stage_row(settings.opened_from(cwd, ctx.env), in_hook=True), None)
+    if not beginner_stage.is_choose_one(row):
+        return None
+    reason = CHOOSE_ONE_REASON.format(least=beginner_stage.LEAST_OPTIONS, most=beginner_stage.MOST_OPTIONS)
+    return deny(reason, key=reading_decide.question_key(questions))
 
 
 def check(ctx, svc) -> Optional[Verdict]:
     if window_kind.asks_in_conversation(ctx.env):
-        return None
-    source, questions = signals.question_source(ctx.tool_input), ctx.tool_input.get("questions")
+        return _in_conversation(ctx)
+    source, questions = (signals.question_source(ctx.tool_input), ctx.tool_input.get("questions"))
     kind = ask.kind_of(source)
     if not isinstance(questions, list) or reading_decide.has_multi_select(questions):
         return None

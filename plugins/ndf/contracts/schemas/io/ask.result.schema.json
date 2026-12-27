@@ -28,6 +28,11 @@
           },
           "description": "open を断ったとき: 欠けている必須の項目の場所（options/0/changes の形）"
         },
+        "held": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "list: 質問の形が「選ぶだけ」の段階の利用者で、まだ出していない回答待ちの質問の数（#6701）"
+        },
         "receiver": {
           "enum": [
             "screen",

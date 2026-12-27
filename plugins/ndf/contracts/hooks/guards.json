@@ -196,7 +196,7 @@
     },
     {
       "name": "ask-redirect",
-      "summary": "会話を起動したフロント（NDF_ASK_SCREEN）があるとき、AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分（ndf-ask:）の付いた質問のほか、区分の無い質問とほかのプラグインの質問も止める（#6387）。承認ゲート（ndf-gate:）の質問も止め、ndf run の承認待ちとしてフロントに出し ndf supervisor --approve・--reject で回答する道を案内する（#6475）。複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）",
+      "summary": "会話を起動したフロント（NDF_ASK_SCREEN）があるとき、AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分（ndf-ask:）の付いた質問のほか、区分の無い質問とほかのプラグインの質問も止める（#6387）。承認ゲート（ndf-gate:）の質問も止め、ndf run の承認待ちとしてフロントに出し ndf supervisor --approve・--reject で回答する道を案内する（#6475）。複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）。フロントの無い会話では、段階の行の question が choose_one の利用者への、1 回に 2 つ以上の質問・選択肢が 2〜3 でない質問・複数を選ぶ質問だけを止める（#6701）",
       "module": "ndf.domains.hooks.guards.ask_redirect",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],
@@ -252,7 +252,7 @@
     },
     {
       "name": "organizer",
-      "summary": "SessionStart（再開を除く）でオーガナイザーの目録（skills/development-workflow/organizer-commands.json と設定 organizer.commands）を会話へ入れ、PostToolUse の Bash で ndf supervisor の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、使うコマンドを出来事ごとに 1 行で添える（#6510）",
+      "summary": "SessionStart（再開を除く）でオーガナイザーの目録（skills/development-workflow/organizer-commands.json と設定 organizer.commands）を会話へ入れ、PostToolUse の Bash で ndf supervisor の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、使うコマンドを出来事ごとに 1 行で添える（#6510）。ビギナーモードの段階がある利用者には、目録に続けて書き方の指示（contracts/beginner/writing.json）を入れる（#6701）",
       "module": "ndf.domains.hooks.guards.organizer",
       "events": ["SessionStart", "PostToolUse"],
       "tools": [],

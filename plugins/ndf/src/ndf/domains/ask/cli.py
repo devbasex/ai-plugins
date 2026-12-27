@@ -18,6 +18,7 @@
 `list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
 nd-factory のミッションのセッションでは、設計の承認と取り返しのつかない操作の質問への回答を、本人の回答の証拠と照らす（`approval_proof`。#7162）。
 守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
+質問の形が「選ぶだけ」の利用者では、選択肢が多い質問を断り、`list` は 1 つだけを返し、検証リクエストの理由は次の質問で選んでもらう（`choose`。#6701）。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
 
@@ -36,6 +37,7 @@ from ndf.core import places
 from ndf.domains.ask import (
     approval_proof,
     beginner_exit,
+    choose,
     files,
     intake,
     permit,
@@ -49,7 +51,7 @@ from ndf.domains.ask import (
 
 TOOL = cli.tool_of(__name__)
 # AI の中からの回答を断る質問の区分 → 断る理由（検証リクエストは `verify` が持つ）
-_HUMAN_ONLY = {permit.SOURCE: permit.HUMAN_ONLY, play.SOURCE: play.HUMAN_ONLY}
+_HUMAN_ONLY = {permit.SOURCE: permit.HUMAN_ONLY, play.SOURCE: play.HUMAN_ONLY, choose.REASON_SOURCE: verify.HUMAN_ONLY}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -110,6 +112,10 @@ def _read_input(path: Optional[str]) -> Any:
         raise ValueError(f"質問の JSON を読めない: {exc}") from None
 
 
+def _only_choices() -> bool:
+    return choose.only_choices(Path.cwd(), os.environ)
+
+
 def _open_question(args: argparse.Namespace) -> int:
     try:
         given = _read_input(args.file)
@@ -120,6 +126,7 @@ def _open_question(args: argparse.Namespace) -> int:
     question = given
     if not bad and not request:
         question, bad = shape.with_excerpts(given, Path.cwd())
+        bad += choose.options_problem(given) if _only_choices() else []
     if bad:
         return _report_bad(bad)
     if request:
@@ -150,6 +157,9 @@ def _list(folder: Path, every: bool, held: bool) -> int:
         )
     found = [q for q in found if every or intake.shown(q)]
     waiting = sum(q["state"] == store.WAITING for q in found)
+    if _only_choices():
+        found, rest = choose.one_at_a_time(found)
+        return _emit_questions(found, f"回答を待つ質問 {waiting} 件。一番古い 1 件だけを出し、残りは回答の後に出す", held=rest)
     return _emit_questions(found, f"回答を待つ質問 {waiting} 件")
 
 
@@ -160,12 +170,13 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     bad = shape.problems(given)
-    reshaped = given
+    reshaped, only = given, _only_choices()
     if not bad:
         reshaped, bad = shape.with_excerpts(given, Path.cwd())
+        bad += choose.options_problem(given) if only else []
     if bad:
         return _report_bad(bad)
-    refused = intake.forward_problem(question, reshaped, args.language)
+    refused = intake.forward_problem(question, reshaped, args.language, only)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
     reshaped = beginner_exit.fixed_question(reshaped, "forward", Path.cwd(), os.environ)
@@ -177,6 +188,13 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
 
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
     return _emit_settled(ident, state, store.settle(folder, ident, state, value))
+
+
+def _drop_reasons(folder: Path, ident: str) -> None:
+    """終わった検証リクエスト `ident` の理由を選ぶ質問が、まだ回答を待っていれば取り下げる。"""
+    for q in store.questions(folder, False):
+        if choose.REASON_OF in q and q[choose.REASON_OF]["id"] == ident:
+            store.settle(folder, q["id"], store.RETRACTED, {"reason": "元の検証リクエストが先に終わった"})
 
 
 def _emit_settled(ident: str, state: str, got: store.Settled, follow: str = "") -> int:
@@ -213,19 +231,51 @@ def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, 
     note = verify.later_note(args.note) if args.later and args.option == verify.CANNOT else args.note
     if verify.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", verify.HUMAN_ONLY))
+    if args.substitution is None and choose.needs_reason(question, args.option, note, args.step) and _only_choices():
+        return _ask_reason(folder, question, args.option, args.step)
     refused = verify.answer_problem(question, args.option, note, args.step)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", refused))
     if args.substitution is not None and not args.substitution.strip():
         return result.emit(result.stopped(TOOL, "invalid", "--substitution には、何の代わりにどの環境で確かめたかを書く"))
     replaced = {} if args.substitution is None else {verify.SUBSTITUTION: " ".join(args.substitution.split())}
-    value = {"option": args.option, "note": note, "by": args.by, "step": args.step, **replaced}
-    got = store.settle(folder, args.id, store.ANSWERED, value)
+    return _settle_request(folder, args.id, {"option": args.option, "note": note, "by": args.by, "step": args.step, **replaced})
+
+
+def _ask_reason(folder: Path, request: dict[str, Any], option: str, step: Optional[int]) -> int:
+    """文を書かせずに、検証リクエストへの回答の理由を選ぶ質問を続けて出す（#6701）。検証リクエストは、理由の回答が来るまで待ちのままにする。"""
+    if request["state"] != store.WAITING:
+        return result.emit(result.stopped(TOOL, "precondition", f"質問 {request['id']} は終わっているので受けない"))
+    _drop_reasons(folder, request["id"])  # 選び直したら、前に出した理由の質問と入れ替える
+    asked = choose.reason_question(request, option, step)
+    kept = window.put_question(asked, Path.cwd(), Path(request["repo"]), request["session"], env=os.environ)
+    return _emit_question(
+        kept, f"理由を選ぶ質問 {kept['id']} を出した。回答が来たら、検証リクエスト {request['id']} の回答を記録する", applied=False
+    )
+
+
+def _answer_reason(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """理由を選ぶ質問の回答で、元の検証リクエストに回答する。"""
+    labels = [o["label"] for o in question["options"]]
+    if args.option not in labels:
+        return result.emit(result.stopped(TOOL, "invalid", f"--option に回答を 1 つ渡す（{'・'.join(labels)}）"))
+    got = store.settle(folder, args.id, store.ANSWERED, {"option": args.option, "note": args.note, "by": args.by})
     if not got.applied and not got.same:
         return _emit_settled(args.id, store.ANSWERED, got)
+    of = question[choose.REASON_OF]
+    note = args.option if args.note is None else f"{args.option}: {args.note}"
+    return _settle_request(folder, of["id"], {"option": of["option"], "note": note, "by": args.by, "step": of["step"]})
+
+
+def _settle_request(folder: Path, ident: str, value: dict[str, Any]) -> int:
+    """検証リクエストの回答を残し、対象の Issue に反映する。"""
+    got = store.settle(folder, ident, store.ANSWERED, value)
+    _drop_reasons(folder, ident)
+    if not got.applied and not got.same:
+        return _emit_settled(ident, store.ANSWERED, got)
     # 前の反映に失敗していれば、同じ回答をもう一度渡したときにやり直す
     reflected, follow = reflect.reflect_answer(folder, got.question)
-    return _emit_settled(args.id, store.ANSWERED, got._replace(question=reflected), follow)
+    return _emit_settled(ident, store.ANSWERED, got._replace(question=reflected), follow)
 
 
 def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optional[str]) -> Optional[tuple[str, str]]:
@@ -250,7 +300,11 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
         return _answer_request(folder, args, question)
     if args.step is not None or args.later or args.substitution is not None:
         return result.emit(result.stopped(TOOL, "invalid", "--step・--later・--substitution は検証リクエストにだけ渡す"))
+    if choose.REASON_OF in question:
+        return _answer_reason(folder, args, question)
     option, note = args.option, args.note
+    if _only_choices():
+        option, note = choose.folded_answer(question, option, note)
     if (problem := _answer_problem(question, option, note)) is not None:
         return result.emit(result.stopped(TOOL, *problem))
     # 受け付けの質問にオーガナイザーが回答したことを、Issue に残す 1 行が読む
@@ -288,12 +342,14 @@ def main(argv: list[str]) -> int:
     if args.action == "show":
         question = beginner_exit.shown_question(question)
         if question.get("kind") == verify.KIND:
-            return _emit_question(question, f"{verify.request_text(question)}\n状態: {question['state']}。{verify.answer_guide(args.id)}")
+            guide = verify.answer_guide(args.id, _only_choices())
+            return _emit_question(question, f"{verify.request_text(question)}\n状態: {question['state']}。{guide}")
         return _emit_question(question, f"{question['question']}（{question['state']}）")
     if args.action == "answer":
         return _answer(folder, args, question)
     if args.action == "forward":
         return _forward(folder, args, question)
     if args.action == "retract":
+        _drop_reasons(folder, args.id)
         return _settle(folder, args.id, store.RETRACTED, {"reason": args.reason})
     return _wait_reply(args.id)

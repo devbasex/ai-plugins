@@ -80,8 +80,11 @@ def together_problem(given: Mapping[str, Any], waiting: Sequence[Mapping[str, An
     return None
 
 
-def answer_guide(ident: str) -> str:
-    """回答の仕方の 1 文（会話と `ndf supervisor --status` に出す）。"""
+def answer_guide(ident: str, only_choices: bool = False) -> str:
+    """回答の仕方の 1 文（会話と `ndf supervisor --status` に出す）。`only_choices` は、文を書かずに選ぶだけの利用者か（#6701）。"""
+    if only_choices:
+        labels = "・".join(o["label"] for o in OPTIONS)
+        return f"`ndf ask show {ident}` で手順を読んで操作し、`ndf ask answer {ident} --option <{labels}>` のどれかで回答する。理由は次の質問で選ぶ"
     return (
         f"`ndf ask show {ident}` で手順を読んで操作し、`ndf ask answer {ident} --option {AS_EXPECTED}`"
         f"・`--option {DIFFERENT} --step <手順の番号> --note <起きたこと>`・`--option {CANNOT} --note <理由>`（後でなら `--later`）"

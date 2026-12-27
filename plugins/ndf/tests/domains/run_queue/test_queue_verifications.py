@@ -106,6 +106,14 @@ def test_期待どおりでも残りの条件があれば閉じない(main: Path
     assert (got["checked"], got["closed"], issues.closed) == (True, False, [])
 
 
+def test_手順の番号が無い回答でも_理由を添えて不具合を起票する(main: Path) -> None:
+    """選ぶだけで回答する利用者は、手順が 2 つ以上なら違った手順の番号を渡さない（#6701）。"""
+    issues = Issues()
+    verifications.change_issue(_answered(main, "期待と違う", "見た目", None), issues)
+    ((_, text),) = issues.filed
+    assert "どの手順かは回答に無い" in text and "- 起きたこと: 見た目" in text
+
+
 def test_期待と違うは不具合を起票して元の_Issue_とつなぎ_条件にはチェックを付けない(main: Path) -> None:
     issues = Issues()
     got = verifications.change_issue(_answered(main, "期待と違う", "エラーが出た", 1), issues)
