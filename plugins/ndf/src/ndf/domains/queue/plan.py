@@ -721,6 +721,7 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
         read_slots(_ctx["world"], main, entry)
         if entry["queue"]:
             read_scope(_ctx["world"], main, entry)
+            verify_cycle.read_watched(_ctx["world"], main, entry)
             operations.refresh_marked(_ctx["world"], main, entry)
     while True:
         out = plan_starts(state, _ctx["world"], paused(_ctx["folder"]) is not None)

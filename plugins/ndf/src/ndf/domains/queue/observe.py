@@ -88,6 +88,7 @@ from ndf.domains.queue import (
     ticket_target,
     trigger,
     verifications,
+    verify_cycle,
 )
 from ndf.domains.queue.failures import (
     count_failure,
@@ -310,11 +311,13 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("子の Issue を持つ Issue を読めない"):
         entry[PARENTS] = sorted(world.parents(main))
         entry["queue"] = [n for n in entry["queue"] if n not in entry[PARENTS]]
+    verify_cycle.read_watched(world, main, entry)
     apply_verifications(world, main, entry)
     apply_decisions(world, main, entry)
     note_intake(world, main)
     read_waits(world, main, entry)
     read_holds(world, main, entry)
+    verify_cycle.drop_watched(entry)  # blocked by・着手の条件・人の要望の待ちから戻った分も外す（#6890）
     with _keep_previous("必要でなくなった作る前の承認を取り下げられない"):
         design_moves.withdraw_unneeded(world, main, entry)
     with _keep_previous("設計の承認を要求の承認に置き換えられない"):
@@ -403,7 +406,8 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     before = waiting_issues(entry)
     with _keep_previous("条件待ちの Issue を読めない"):
         rows = start_waits.written_rows(ticket_target.waiting_with_named(world, main, entry), {*entry["running"], *locked_issues(entry)})
-        waits = start_waits.refreshed_waits(rows, entry[WAITS])
+        watched = verify_cycle.watched_issues(entry)  # `count:` の行は検知だけが読み、揃っても流さない（#6890）
+        waits = start_waits.refreshed_waits([r for r in rows if r["number"] not in watched], entry[WAITS])
         _read_conditions(world, main, entry, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)
@@ -891,7 +895,8 @@ def new_in_scope(entry: Mapping[str, Any]) -> list[str]:
     seen = None if entry["last"] is None else entry["last"].get(INSIDE)
     if seen is None or entry["queue"]:
         return []
-    return [f"流してよい範囲に新しい Issue: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in seen]
+    known = {*seen, *verify_cycle.watched_issues(entry)}
+    return [f"流してよい範囲に新しい Issue: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in known]
 
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
