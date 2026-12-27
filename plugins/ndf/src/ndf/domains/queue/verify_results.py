@@ -51,6 +51,9 @@ WATCH_FAILED = "## 期待と違ったことを見る行"
 WATCH_LABEL = f"{identity.FIXED_WORDS['workflow_namespace']}: watch"
 # AI のステップが時間切れになって確かめられなかった行の、回答と結果の項目（次の回は、ほかの行と組ませない。#7188）
 TIMED_OUT = "step_timeout"
+# 時間切れになった行を次に流す形（`verify_plan` の `ALONE`・`SPLIT`・`STOPPED`。#7348）と、失敗したステップの回答が持つ失敗の理由
+NEXT_FORM, STEP_FAILED = "next_form", "step_failed"
+STOPPED_NOTE = "。場面ごとに分けても収まらないので集め直さない。この行を小さい行に分けて書き直すと、また確かめる"
 NO_EVIDENCE = "通ったと返したが、見たもの（出力の抜き書きか画面の写し）が無い"
 # 測り直しで良くならなかった改善の Issue の題の頭・題の文字数の上限（GitHub の 256 文字に収める）・受け入れ条件・決めること（#6713）
 INEFFECTIVE_TITLE = "測り直しで良くならなかった: "
@@ -256,9 +259,36 @@ def write_answers(
     out = []
     for row in rows:
         answer = by_text[row["text"]] if row["text"] in by_text else unverified_answer(row["text"], "AI の回答にこの行が無い")
-        late = {TIMED_OUT: True} if answer.get(TIMED_OUT) else {}
-        out.append({**apply_result(issues, row, judged(answer, exists), context), **late})
+        if answer.get(NEXT_FORM) == verify_plan.STOPPED:
+            answer = {**answer, "reason": f"{answer['reason']}{STOPPED_NOTE}"}
+        out.append({**apply_result(issues, row, judged(answer, exists), context), **timeout_marks(answer)})
     return out
+
+
+def timeout_marks(found: Mapping[str, Any]) -> dict[str, Any]:
+    """回答か結果 `found` の、時間切れの項目（時間切れになったか・次に流す形）だけ。"""
+    return {k: found[k] for k in (TIMED_OUT, NEXT_FORM) if k in found}
+
+
+def joined(parts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """1 行を場面ごとに確かめた回答 `parts` を、行の回答 1 つにまとめる（#7348）。全部の場面が通ったときだけ通ったとし、通らなかった場面が
+    あれば通らなかった、確かめられなかった場面があれば確かめられなかったとする。済んだ場面の結果は理由に残す。"""
+    if len(parts) == 1:
+        return dict(parts[0])
+    results = {p["result"] for p in parts}
+    result = next(r for r in (FAILED, UNVERIFIED, DIFFICULT, PASSED) if r in results)
+    scenes = [f"場面 {i}: {RESULT_WORDS[p['result']]}（{p['reason'] or p['evidence']}）" for i, p in enumerate(parts, 1)]
+    marks = {k: v for p in parts for k, v in timeout_marks(p).items()} if result == UNVERIFIED else {}
+    return {
+        "row": parts[0]["row"],
+        "result": result,
+        "evidence": " / ".join(str(p["evidence"]) for p in parts if p["evidence"]),
+        "shots": [s for p in parts for s in p["shots"]],
+        "reason": "" if result == PASSED else " / ".join(scenes),
+        "watch": [w for p in parts for w in p["watch"]],
+        "watch_failed": [w for p in parts if "watch_failed" in p for w in p["watch_failed"]],
+        **marks,
+    }
 
 
 def copy_result(

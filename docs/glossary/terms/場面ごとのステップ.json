@@ -1,0 +1,6 @@
+{
+  "term": "場面ごとのステップ",
+  "context": "ndf-parallel",
+  "meaning": "ndf verify の手順のうち、確かめる 1 行を場面に分けて確かめる 2 つ以上の AI のステップ。単独のステップで AI の期限（contracts/limits/verify.ai.json）を超えた行を次の回でこの形で流し、全部の場面の結果を行の結果 1 つにまとめる",
+  "source": "docs/ndf/detail/queue-verify.md"
+}
