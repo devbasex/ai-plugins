@@ -6,7 +6,8 @@
 - 本文に判定（`design_first`）があれば、AI に聞かずに従う。無ければ、読むだけの AI が基準に当てて選び、本文に 1 行残す
 - 従う判定は記録の `KEY` に残す。SSOT は本文で、実装を始める（作業場所を作る）前まで読み直して、人の書き換えに合わせる。
   実装を始めた後は変えないので、記録は「この実装がどの判定で進んだか」になる
-- マージ済みの PR の続きの回では、本文の判定を読むだけで、無くても AI に聞かない。判定の前に要求の承認が済んだ Issue も、承認したとおりに進める
+- マージ済みの PR の続きの回では、本文の判定を読むだけで、無くても AI に聞かない。判定の前に要求の承認が済んだ Issue と、
+  元の Issue の承認を引き継ぐ Issue（`inherited_approval`。#7253）も、承認したとおりに進める
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf import identity
-from ndf.domains.run import approved_design, design_ahead, design_first, flow, requirement_gate
+from ndf.domains.run import approved_design, design_ahead, design_first, flow, inherited_approval, requirement_gate
 from ndf.domains.run.design_first import Verdict
 from ndf.domains.run.flow import Job, definition_file
 from ndf.domains.run.outside import NO_COMMENTS, Failed
@@ -43,7 +44,7 @@ def judge_first(job: Job, step: Mapping[str, Any]) -> None:
     body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
     verdict = _read_verdict(body)
     if verdict is None:
-        if job.data.get("before") or requirement_gate.is_approved(body):
+        if job.data.get("before") or requirement_gate.is_approved(body) or inherited_approval.inherits(job, body):
             return
         verdict = _ask_verdict(job, {**step, **step[STEP]})
         job.outside.note_in_issue(job.number, design_first.HEADING, design_first.verdict_line(verdict))

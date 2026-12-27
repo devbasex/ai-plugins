@@ -1,0 +1,7 @@
+{
+  "term": "作りの Issue",
+  "context": "ndf-workflow",
+  "meaning": "承認した要求か設計を実際に作るために、元の Issue から分けた Issue。元の Issue の本文がそう挙げていれば、ndf run は元の Issue の要求の承認か設計の承認を引き継ぎ、要求の承認を聞き直さない",
+  "code": "inherited_approval",
+  "source": "docs/ndf/detail/run.md"
+}

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from ndf.domains.run import record
+from ndf.domains.run.outside import Outside
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -38,6 +39,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _design_first_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """先に作るかの判定（既定は On。#7281）を止め、ほかの工程だけを確かめる。判定を確かめるファイルは、同じ名前の fixture で上書きする。"""
     monkeypatch.setenv("NDF_FEATURE_DESIGN_FIRST", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_origin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """承認を引き継ぐ元の Issue を GitHub に探しに行かない。引き継ぎは test_run_inherited_approval で確かめる（#7253）。"""
+    monkeypatch.setattr(Outside, "naming_issues", lambda self, number: [])
 
 
 @pytest.fixture(autouse=True)
