@@ -319,12 +319,13 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
         "facts": [{"issue": 1}], "facts_at": "前", "authors": "all", "in_scope": [1], "outside_why": {"scope": [2]},
     }  # fmt: skip
     entry = copy.deepcopy(before)
-    world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "issue_facts", "in_scope", "theme_rows", "open_pulls")
+    world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "watch_rows", "issue_facts", "in_scope", "theme_rows", "open_pulls")
     assert observe.observe_repo(world, MAIN, entry, None) == []
     assert entry == before
     assert capsys.readouterr().err.splitlines() == [
         "ロックを読めない: 届かない",
         "Issue の依存を読めない: 届かない",
+        f"{MAIN} の確かめのサイクル: 切り出した Issue の番号を読めない: RuntimeError: 届かない",
         "Issue の題と blocked by を読めない: 届かない",
         "流してよい範囲の Issue を読めない: 届かない",
         "テーマを読めない: 届かない",
