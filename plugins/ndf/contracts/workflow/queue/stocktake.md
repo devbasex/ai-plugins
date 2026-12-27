@@ -8,7 +8,7 @@
 - 人が `ndf ask` で承認した Issue の番号（`ndf issues rank` の `--approved` に渡す。空なら無い）: {approved}
 - 課題発見（`ndf discover`）が起票した Issue の番号（差分に無くても、ほかの Issue と同じ基準で順位を付ける。なしなら無い）: {ranks}
 - 見てよい Issue: {scope}
-- 残る `check:` の行を確かめる予定（JSON。`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数、`arrival` は変更が確かめる環境に届くのを待っていることと説明。なしなら無い）: {checks}
+- 残る `check:` の行を確かめる予定（JSON。`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数、`stopped` は場面ごとのステップに分けても時間切れになり、もう集め直さないか、`arrival` は変更が確かめる環境に届くのを待っていることと説明。なしなら無い）: {checks}
 - 人の確認を待っている `human:` の行（JSON。`issue` は行のある Issue、`text` は行の文。なしなら無い）: {humans}
 
 決まり:
@@ -17,7 +17,7 @@
 - 見てよい Issue の外の Issue は、直さず・閉じず・順位を付けず・`pending` に載せない。範囲へ入れる（範囲のラベルかマイルストーンを付ける）こともしない
 - 見てよい Issue の外を見る引数（`--all-assignees`）を使わない。担当者も付けない（`ndf supervisor --take-ready` を実行しない）。担当者のいない実行できる Issue は、この会話が終わった後に `ndf supervisor` が本人に付ける
 - 開いている PR の扱いは決めない（`ndf supervisor --pulls`・`--settle-pulls` を実行しない）。対応する Issue の無い PR は、この会話が終わった後に `ndf supervisor` が別の会話で決める
-- 上の「確かめる予定」にある `check:` の行は、`ndf supervisor` が確かめるか、`regather_at` の時刻から集め直す。どの確かめにも載っていない・漏れたと読まず、それを理由に `pending` に載せない。`timeouts` が 2 以上の行は単独のステップでも時間切れになったので、行を場面ごとに分けるかの調べを「そのほか」で載せてよい
+- 上の「確かめる予定」にある `check:` の行は、`ndf supervisor` が確かめるか、`regather_at` の時刻から集め直す。どの確かめにも載っていない・漏れたと読まず、それを理由に `pending` に載せない。`stopped` が真の行は集め直されないので、行を場面ごとに分けるかの調べを「そのほか」で載せてよい
 - 上の `human:` の行ごとに、確かめる前提（対象の画面・機能・設定・手順）が今もあるかを、リポジトリの今のコードと履歴（`git log`）、Issue と PR で見る。前提が無くなり、無くしたマージ済みの PR か閉じた Issue を名指しできる行だけを `unneeded` に返す。根拠を名指しできない行・前提の一部が残る行・まだ済んでいないだけの行は返さない。マーカーは `ndf supervisor` が付けるので、本文を自分で書き換えず、`pending` にも載せない
 - ラベル `ndf: verify` の Issue（確かめの Issue）の本文を書き換えず、行も足さない。`ndf verify` は「確かめる行」のセクションだけを読み、そのセクションは `ndf supervisor` が書く
 - 反映の種類がやらない・前倒し・後ろ倒しのどれにも決まらないものは「そのほか」にする。そのほかは人の承認にならず、レフェリーへの調べのリクエストになる。`reason` に、何を調べてほしいかを書く

@@ -187,11 +187,13 @@ def test_棚卸しが漏れと挙げた_集め直しを待つ行だけの_Issue_
     assert _after_stocktake(tmp_path, with_human) == [101]
 
 
-def test_単独のステップでも時間切れになった行は_行を分ける調べとしてレフェリーへ渡す(tmp_path: Path) -> None:
+def test_場面ごとに分けても時間切れになった行は_行を分ける調べとしてレフェリーへ渡す(tmp_path: Path) -> None:
     entry = _waiting_entry(RESTART)
-    for _ in range(verify_plan.LATE_TWICE):
-        _end(Verifying(), entry, _late(RESTART))
-    assert verify_plan.check_waits(entry)[0]["timeouts"] == 2
+    _end(Verifying(), entry, {**_late(RESTART), "next_form": "split"})
+    assert _after_stocktake(tmp_path, entry) == []  # 次は場面ごとに分けて流す
+    _end(Verifying(), entry, {**_late(RESTART), "next_form": "stopped"})
+    (row,) = verify_plan.check_waits(entry)
+    assert (row["timeouts"], row["stopped"], row["regather_at"]) == (2, True, None)
     assert _after_stocktake(tmp_path, entry) == [101]
 
 
@@ -217,3 +219,154 @@ def test_レフェリーは確かめの_Issue_に追記せず_ほかの_Issue_�
     errors = settle.settle_answer(world, MAIN, entry, {"answer": answer(append=more)}, [])  # type: ignore[arg-type]
     assert [c for c in world.calls if c[0] == "append"] == [("append", 7)]
     assert any("#201 は確かめの Issue なので追記しない" in e for e in errors)
+
+
+# --- 回答に無い行・前のステップの失敗・場面ごとのステップ（#7348） ---
+
+
+class Answering(Outside):
+    """AI のステップの呼び出しごとに、`replies` の次の 1 つ（回答の並びか、上げる失敗）を返す。"""
+
+    def __init__(self, issues: Any, steps: list[dict[str, Any]], replies: list[Any]) -> None:
+        super().__init__(issues, steps)
+        self.replies, self.given = replies, []  # type: ignore[var-annotated]
+
+    def step(self, environment: str, about: Any, step: Any) -> list[dict[str, Any]]:
+        self.given.append(dict(step))
+        reply = self.replies[len(self.given) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return list(reply)
+
+
+BOTH = [{"kind": "ai", "do": "見る", "rows": ["R1", "R2"]}]
+EACH = [{"kind": "ai", "do": "準備する", "rows": ["R1"]}, {"kind": "ai", "do": "続きを見る", "rows": ["R2"]}]
+
+
+def _results(tmp_path: Path, outside: Outside) -> dict[str, dict[str, Any]]:
+    got = verify_run.run_verify(tmp_path, 201, outside)["metrics"]["verify"]["results"]
+    assert len(got) == len({r["text"] for r in got})  # 1 行の結果は 1 度だけ書く
+    return {r["text"]: r for r in got}
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+@pytest.mark.parametrize("said", [STATUS.removeprefix("check: "), f"- {STATUS}"])
+def test_AI_が前置きを変えて写した行の結果も_もう一度問わずに元の_Issue_へ書く(tmp_path: Path, said: str) -> None:
+    outside = Answering(_verify_issues(), BOTH, [[_row(RESTART), _row(said)]])
+    assert {r["result"] for r in _results(tmp_path, outside).values()} == {"passed"} and len(outside.given) == 1
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_回答に無い行は_その行だけをもう一度問い_返った結果を書く(tmp_path: Path) -> None:
+    outside = Answering(_verify_issues(), BOTH, [[_row(RESTART)], [_row(STATUS, "failed")]])
+    got = _results(tmp_path, outside)
+    assert (got[RESTART]["result"], got[STATUS]["result"]) == ("passed", "failed")
+    assert [s["rows"] for s in outside.given] == [[RESTART, STATUS], [STATUS]]
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_もう一度問うても無い行だけを_確かめられなかったとする(tmp_path: Path) -> None:
+    issues = _verify_issues()
+    outside = Answering(issues, BOTH, [[_row(RESTART)], []])
+    got = _results(tmp_path, outside)
+    assert (got[RESTART]["result"], got[STATUS]["result"], len(outside.given)) == ("passed", "unverified", 2)
+    assert verify_run.NO_ANSWER in issues.bodies[102]
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_もう一度問うた回が時間切れになっても_先に済んだ行の結果は残る(tmp_path: Path) -> None:
+    outside = Answering(_verify_issues(), BOTH, [[_row(RESTART)], verify_run.StepFailed(LATE, [])])
+    got = _results(tmp_path, outside)
+    assert got[RESTART]["result"] == "passed" and got[STATUS]["result"] == "unverified"
+    assert got[STATUS]["next_form"] == "split"  # もう一度問うた回は、その行だけのステップだった
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_最後の回答から落ちた行が途中の記録にあれば_その結果を使う(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def call_ai(prompt: str, *_args: Any) -> Any:
+        found = re.search(r"`([^`]*rows\.jsonl)`", prompt)
+        assert found is not None
+        Path(found[1]).write_text(json.dumps(_row(RESTART), ensure_ascii=False), encoding="utf-8")
+        return {"rows": [_row(STATUS)]}, Spend(), None
+
+    monkeypatch.setattr(verify_run, "call_ai", call_ai)
+    monkeypatch.setattr(verify_run, "verify_folder", lambda main: tmp_path / "verify")
+    real = object.__new__(verify_run.RealOutside)
+    real.main, real.spent = tmp_path, Spend()
+    got = real.step("trial-session", {}, {"do": "見る", "rows": [RESTART, STATUS]})
+    assert {a["row"] for a in got} == {RESTART, STATUS}
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+@pytest.mark.parametrize("failed", [Failed("利用上限に達した"), LATE])
+def test_前のステップが失敗して回答の無い行は_前の失敗を理由に書く(tmp_path: Path, failed: Failed) -> None:
+    issues = _verify_issues()
+    outside = Answering(issues, EACH, [verify_run.StepFailed(failed, []), [], []])
+    assert _results(tmp_path, outside)[STATUS]["result"] == "unverified"
+    assert failed.reason in issues.bodies[102] and "AI の回答にこの行が無い" not in issues.bodies[102]
+    assert failed.reason in outside.given[1]["do"]  # 後ろのステップの AI にも伝える
+
+
+def _split_issues() -> Any:
+    issues = _verify_issues()
+    issues.bodies[201] = verify_plan.verify_issue_text("trial-session", [{"issue": 101, "text": RESTART, "split": True}])
+    return issues
+
+
+SCENES = [{"kind": "ai", "do": "場面 A", "rows": ["R1"]}, {"kind": "ai", "do": "場面 B", "rows": ["R1"]}]
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_時間切れになるたびに_次の回で流す形が変わり_場面ごとに分けても収まらない行は流さない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, entry, forms = Verifying(), _waiting_entry(RESTART), []
+    given: list[Any] = []
+    world.file_verify = lambda main, environment, rows, busy=(): given.append(rows) or 202  # type: ignore[method-assign]
+    plans = [(BOTH, _verify_issues()), ([EACH[0]], _verify_issues()), (SCENES, _split_issues())]
+    for turn, (steps, issues) in enumerate(plans):
+        outside = Answering(issues, steps, [verify_run.StepFailed(LATE, [])] * 3)
+        got = _results(tmp_path / str(turn), outside)[RESTART]
+        verify_run.record.stop_dbos()
+        forms.append(got["next_form"])
+        _end(world, entry, {**got, "issue": 101, "text": RESTART})
+        _pass_retry(entry, monkeypatch)
+        verify_cycle.observe_verify(world, MAIN, entry)
+    assert forms == ["alone", "split", "stopped"]
+    assert [[k for k in ("alone", "split") if r.get(k)] for rows in given for r in rows] == [["alone"], ["split"]]
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+@pytest.mark.parametrize(
+    ("replies", "result"),
+    [
+        ([[_row(RESTART)], [_row(RESTART)]], "passed"),
+        ([[_row(RESTART)], [_row(RESTART, "failed")]], "failed"),
+        ([[_row(RESTART)], verify_run.StepFailed(LATE, [])], "unverified"),
+        ([[{**_row(RESTART), "evidence": ""}], [_row(RESTART)]], "unverified"),  # 証拠の無い場面は、ほかの場面の証拠で通らない
+    ],
+)
+def test_場面ごとのステップは_全部の場面が通ったときだけ行を通ったとする(tmp_path: Path, replies: list[Any], result: str) -> None:
+    issues = _split_issues()
+    outside = Answering(issues, SCENES, replies)
+    assert _results(tmp_path, outside)[RESTART]["result"] == result and len(outside.given) == 2
+    assert sc.read_conditions(issues.bodies[101])[0]["checked"] is (result == "passed")
+
+
+@pytest.mark.usefixtures("_dbos_closed")
+def test_手順の_AI_が場面ごとに分けなかった行は_流さずに理由を書く(tmp_path: Path) -> None:
+    issues = _split_issues()
+    outside = Answering(issues, [EACH[0]], [])
+    assert _results(tmp_path, outside)[RESTART]["next_form"] == "stopped" and outside.given == []
+    assert verify_run.NOT_SPLIT in issues.bodies[101]
+
+
+def test_後の場面を待つ上限を超えた行は_済んだ場面の結果だけで通ったとしない() -> None:
+    wait = {"kind": "wait", "seconds": 10, "cap": 5}
+    job = verify_steps.new_job([{"kind": "ai", "rows": [RESTART]}, wait, {"kind": "ai", "rows": [RESTART]}])
+    at = datetime.fromisoformat("2026-12-27T00:00:00+00:00")
+    for now in (at, at + timedelta(seconds=6)):
+        verify_steps.proceed(
+            job, [RESTART], lambda i, s: verify_steps.add_parts(job, [_row(RESTART)]), lambda c: False, now, lambda j: None
+        )
+    assert job["answers"][RESTART]["result"] == "unverified"

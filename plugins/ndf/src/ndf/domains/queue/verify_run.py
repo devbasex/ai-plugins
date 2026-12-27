@@ -16,7 +16,10 @@ AI のステップの回答は、そのステップを終えたその時に元�
 確かめられなかったとして書き、確かめの Issue を閉じる。
 
 AI のステップが期限（`verify.ai`）を超えても、済んだ行の結果は残す（#7188）。AI は 1 行済むごとに結果を途中の記録のファイルへ足し、失敗したら
-ここがそのファイルを読む。結果の無い行だけを時間切れとし、次の回では、その行をほかの行と組ませない（`settle_plan` の `alone`）。
+ここがそのファイルを読む。結果の無い行だけを時間切れとし、次の回では、その行をほかの行と組ませない（`settle_plan` の `alone`）。単独のステップで
+時間切れになった行は、次の回で場面ごとの AI のステップに分け、全部の場面が済んでから 1 つの結果にして書く（#7348）。
+
+AI の回答は行の文で照らし、AI が前置き（`check: ` など）を落として写しても当てる。それでも無い行は、その行だけをその場でもう一度問う（#7348）。
 """
 
 from __future__ import annotations
@@ -60,8 +63,23 @@ ROW_ID = "R{}"
 _ROW_ID = re.compile(r"^\s*R(\d+)\b")
 # 手順の AI へ渡す、ほかの行と組ませない行に添える文（#7188）
 ALONE_NOTE = "（前の回で時間切れになった。この行だけの AI のステップにする）"
+SPLIT_NOTE = "（前の回で、この行だけの AI のステップでも時間切れになった。場面ごとに 2 つ以上の AI のステップに分ける）"
+FORM_NOTES = {verify_plan.ALONE: ALONE_NOTE, verify_plan.SPLIT: SPLIT_NOTE}
+NOT_SPLIT = "手順の AI が、時間切れになったこの行を場面ごとの AI のステップに分けなかったので流さなかった"
+# AI のステップですること（`do`）に添える文: 1 行を場面ごとに確かめるとき・前のステップが失敗したとき・回答に無い行をもう一度問うとき（#7348）
+SCENE_NOTE = (
+    "\n\n次の行は、場面ごとの複数のステップに分けて確かめる。このステップに書いた場面だけを確かめ、その場面の結果を行の結果として返す。"
+    "ほかの場面を見ていないことは `unverified` の理由にしない。\n{}"
+)
+FAILURES_NOTE = (
+    "\n\n前のステップが失敗した（{}）。そのステップが残すはずの準備が無ければ自分で準備し、できなければ、進めなかった理由にこの失敗を書く。"
+)
+AGAIN_NOTE = "\n\n前の呼び出しの回答に、下の確かめる行の結果が無かった。下の行だけを確かめ、必ず結果を返す。"
+NO_ANSWER = "AI の回答にこの行が無い（この行だけをもう一度問うても無かった）"
 # AI のステップの AI が、済んだ行の結果を 1 行ずつ足す途中の記録のファイル（#7188）
 KEPT = "rows.jsonl"
+# 1 行を場面ごとに確かめる AI のステップのマーカー
+SCENES = "scenes"
 # 記録の保存先（`ndf run` の記録の保存先の下）・回の ID の頭・結果の metrics のキー
 FOLDER, PREFIX, KEY = "verify", "verify-", "verify"
 _ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
@@ -170,12 +188,15 @@ def verify_workflow(number: int, job: Optional[dict[str, Any]]) -> dict[str, Any
         job = verify_steps.new_job(made["steps"])
         for row in rows if made["reason"] is not None else []:
             job["answers"][str(row["text"])] = verify_results.unverified_answer(str(row["text"]), made["reason"])
+        for text in made["unsplit"] if "unsplit" in made else []:
+            job["answers"][text] = {**verify_results.unverified_answer(text, NOT_SPLIT), verify_results.NEXT_FORM: verify_plan.STOPPED}
     texts = [str(r["text"]) for r in rows]
     written: list[dict[str, Any]] = []
 
     def ask(index: int, step: Mapping[str, Any]) -> list[dict[str, Any]]:
-        answers = verify_ask(environment, index, step)
-        written.extend(verify_write(number, environment, [r for r in rows if r["text"] in step["rows"]], answers))
+        answers = verify_steps.add_parts(job, verify_ask(environment, index, step, verify_steps.failures(job)))
+        ended = set(step["rows"]) - verify_steps.later_rows(job, index + 1)  # 後のステップに場面が残る行は、まだ書かない
+        written.extend(verify_write(number, environment, [r for r in rows if r["text"] in ended], answers))
         return answers
 
     now = datetime.fromisoformat(verify_now())
@@ -211,7 +232,8 @@ def _environment_about(environment: str) -> Mapping[str, Any]:
 
 @durable.step
 def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """手順を AI に作らせ、スクリプトの決まりで直す。手順（`steps`）と、手順を作れなかった理由（`reason`。作れたら None）を返す。
+    """手順を AI に作らせ、スクリプトの決まりで直す。手順（`steps`）と、手順を作れなかった理由（`reason`。作れたら None）、
+    場面ごとに分けるはずが分かれず流さない行（`unsplit`。#7348）を返す。
     設定に無い環境・手段に要る環境変数（`needs_env`）が渡っていない環境・AI が失敗したときは、手順を空にし、行は全部その理由で確かめられなかったになる。"""
     if not rows:
         return {"steps": [], "reason": None}
@@ -225,8 +247,14 @@ def verify_make_plan(environment: str, rows: Sequence[Mapping[str, Any]]) -> dic
         steps = _ctx["outside"].plan(environment, about, rows)
     except Failed as exc:
         return {"steps": [], "reason": f"手順に入らなかった（手順の AI が失敗した: {exc.reason}）"}
-    alone = {str(r["text"]) for r in rows if r.get(verify_plan.ALONE)}
-    return {"steps": settle_plan(steps, [str(r["text"]) for r in rows], alone), "reason": None}
+    alone, split = ({str(r["text"]) for r in rows if r.get(form)} for form in (verify_plan.ALONE, verify_plan.SPLIT))
+    settled = settle_plan(steps, [str(r["text"]) for r in rows], alone | split)
+    unsplit = {t for s in settled if not s.get(SCENES) for t in verify_steps.rows_to_check(s)} & split
+    return {
+        "steps": [s for s in settled if not unsplit.intersection(verify_steps.rows_to_check(s))],
+        "reason": None,
+        "unsplit": sorted(unsplit),
+    }
 
 
 def _bare(text: str) -> str:
@@ -237,6 +265,7 @@ def _bare(text: str) -> str:
 
 def _same_row(said: str, text: str) -> bool:
     """AI が写した文 `said` が行 `text` か。`check: ` も `<環境>: ` も、前置きの片方か両方を落としていても当てる。"""
+    said = said.strip().removeprefix("- ")  # 一覧の行の頭ごと写す回答もある（#7348）
     found = start_conditions.condition_of(f"- {text.strip()}")
     if found is None or found["kind"] != start_conditions.CHECK:
         return said.strip() == text.strip()
@@ -269,23 +298,59 @@ def _settled_step(step: Mapping[str, Any], texts: Sequence[str], alone: Collecti
 def settle_plan(steps: Sequence[Mapping[str, Any]], texts: Sequence[str], alone: Collection[str] = ()) -> list[dict[str, Any]]:
     """AI の手順を直す: 知らない種類のステップ・待つものの無い待つステップを外し、AI のステップの行を確かめの Issue の行（`match_row`）
     だけにする。前の回で時間切れになった行 `alone` は、ほかの行と一緒のステップから外す（#7188）。どの AI のステップにも入らなかった行は捨てず、
-    行ごとに 1 つの AI のステップを末尾に足す。"""
+    行ごとに 1 つの AI のステップを末尾に足す。2 つ以上の AI のステップに入った行は場面ごとに確かめる行とし、そのステップにマーカー（`SCENES`）と
+    決まり（`SCENE_NOTE`）を添える（#7348）。"""
     out = [settled for step in steps if (settled := _settled_step(step, texts, alone)) is not None]
     planned = {t for step in out if step["kind"] == verify_steps.AI for t in step["rows"]}
     out.extend({"kind": verify_steps.AI, "do": _bare(t), "rows": [t]} for t in texts if t not in planned)
-    return out
+    times = Counter(t for step in out for t in verify_steps.rows_to_check(step))
+    return [_with_scenes(step, [t for t in verify_steps.rows_to_check(step) if times[t] > 1]) for step in out]
+
+
+def _with_scenes(step: dict[str, Any], shared: Sequence[str]) -> dict[str, Any]:
+    """ほかの AI のステップと場面を分け合う行 `shared` があれば、ステップにマーカーと、この場面だけを確かめる決まりを添える（#7348）。"""
+    if not shared:
+        return step
+    return {**step, "do": f"{step['do']}{SCENE_NOTE.format(chr(10).join(f'- {t}' for t in shared))}", SCENES: True}
 
 
 @durable.step
-def verify_ask(environment: str, index: int, step: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """AI のステップを 1 つ流し、行ごとの回答を返す。AI が失敗したら、済んだ行の回答は残し（#7188）、ほかの行を確かめられなかったとする。"""
+def verify_ask(environment: str, index: int, step: Mapping[str, Any], failures: Sequence[str] = ()) -> list[dict[str, Any]]:
+    """AI のステップを 1 つ流し、行ごとの回答を返す。回答に無い行は、その行だけをもう 1 回問う（#7348）。それでも無い行は確かめられなかったとし、
+    前のステップの失敗 `failures` があればそれを理由にする。証拠の無い場面がほかの場面の証拠で通らないよう、ここで回答を検査する。"""
+    told = {**step, "do": f"{step['do']}{FAILURES_NOTE.format('・'.join(failures))}"} if failures else dict(step)
+    answers = _step_answers(environment, index, told)
+    missing = [t for t in step["rows"] if t not in answers]
+    if missing:
+        answers.update(_step_answers(environment, index, {**told, "do": f"{told['do']}{AGAIN_NOTE}", "rows": missing}))
+    reason = f"前のステップが失敗し、この行の確かめに進めなかった（{'・'.join(failures)}）" if failures else NO_ANSWER
+    got = [answers[t] if t in answers else verify_results.unverified_answer(t, reason) for t in step["rows"]]
+    return [verify_results.judged(a, _ctx["outside"].exists) for a in got]
+
+
+def _step_answers(environment: str, index: int, step: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """AI を 1 回呼び、ステップの行の文 → 回答を返す。AI が失敗したら、済んだ行の回答は残し（#7188）、ほかの行を確かめられなかったとする。"""
     try:
-        return _ctx["outside"].step(environment, _environment_about(environment), step)
+        return by_row(_ctx["outside"].step(environment, _environment_about(environment), step), step["rows"])
     except Failed as exc:
-        done = {str(a["row"]): dict(a) for a in exc.answers} if isinstance(exc, StepFailed) else {}
-        late = {verify_results.TIMED_OUT: True} if isinstance(exc, StepFailed) and exc.late else {}
         reason = f"AI のステップ {index + 1} が失敗した: {exc.reason}"
-        return [done[t] if t in done else {**verify_results.unverified_answer(t, reason), **late} for t in step["rows"]]
+        marks: dict[str, Any] = {verify_results.STEP_FAILED: reason}
+        if isinstance(exc, StepFailed) and exc.late:
+            marks |= {verify_results.TIMED_OUT: True, verify_results.NEXT_FORM: _form_after_timeout(step)}
+        done = by_row(exc.answers, step["rows"]) if isinstance(exc, StepFailed) else {}
+        return {t: done[t] if t in done else {**verify_results.unverified_answer(t, reason), **marks} for t in step["rows"]}
+
+
+def _form_after_timeout(step: Mapping[str, Any]) -> str:
+    """時間切れになったステップの行を次に流す形。同じ形では流さない: まとめたステップ → 単独 → 場面ごと → 流さない（#7348）。"""
+    if len(step["rows"]) > 1:
+        return verify_plan.ALONE
+    return verify_plan.STOPPED if step.get(SCENES) else verify_plan.SPLIT
+
+
+def by_row(answers: Sequence[Mapping[str, Any]], texts: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """AI の回答 `answers` を、ステップの行の文 `texts` へ当てる（`match_row`）。知らない行の回答は読まない。同じ行が 2 度あれば後のものを採る。"""
+    return {text: {**a, "row": text} for a in answers if (text := match_row(str(a["row"]), texts)) is not None}
 
 
 @durable.step
@@ -338,13 +403,8 @@ def _kept_answer(line: str) -> Optional[dict[str, Any]]:
 def kept_answers(path: Path, texts: Sequence[str]) -> list[dict[str, Any]]:
     """途中の記録 `path` から、ステップの行 `texts` の済んだ回答。決まった形でない行（書きかけで止まった最後の行など）と、知らない行は読まない。
     同じ行が 2 度あれば後のものを採る。"""
-    found: dict[str, dict[str, Any]] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []:
-        answer = _kept_answer(line)
-        text = None if answer is None else match_row(str(answer["row"]), texts)
-        if answer is not None and text is not None:
-            found[text] = {**answer, "row": text}
-    return list(found.values())
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []
+    return list(by_row([a for a in map(_kept_answer, lines) if a is not None], texts).values())
 
 
 class RealOutside:
@@ -362,7 +422,8 @@ class RealOutside:
 
     def plan(self, environment: str, about: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         shown = "\n".join(
-            f"- {ROW_ID.format(i)}: {r['text']}{ALONE_NOTE if r.get(verify_plan.ALONE) else ''}" for i, r in enumerate(rows, 1)
+            f"- {ROW_ID.format(i)}: {r['text']}{''.join(note for form, note in FORM_NOTES.items() if r.get(form))}"
+            for i, r in enumerate(rows, 1)
         )
         prompt = contracts.load_text(PLAN_PROMPT).format(
             environment=environment, about=dict(about), rows=shown, seconds=f"{ai_seconds():g}"
@@ -381,7 +442,7 @@ class RealOutside:
                 answer = self._ask(contracts.load_text(STEP_PROMPT).format(**given), STEP_SCHEMA, TOOLS)
             except Failed as failed:
                 raise StepFailed(failed, kept_answers(kept, step["rows"])) from failed
-        return list(answer["rows"])
+            return [*kept_answers(kept, step["rows"]), *answer["rows"]]  # 最後の回答から落ちた行も、途中の記録にあれば使う
 
     def _ask(self, prompt: str, schema: str, tools: str) -> dict[str, Any]:
         """AI を 1 回呼び、使用量を足して回答を返す。失敗した呼び出しの使用量も足す。"""

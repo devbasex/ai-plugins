@@ -187,7 +187,7 @@ def test_バージョンの対応の起票と前の_Issue_の文は_管理先の
 @pytest.mark.parametrize("form", FORMS)
 def test_確かめの_Issue_の行は_どの書き方でも同じチケットと読み_書く行の形は変えない(form: str) -> None:
     text = verify_plan.verify_issue_text("trial-session", [{"issue": 12, "text": RESTART, "alone": True}, {"issue": 3, "text": "見る"}])
-    assert f"- #12{verify_plan.ALONE_MARK}: {RESTART}" in text
+    assert f"- #12{verify_plan.MARKS[verify_plan.ALONE]}: {RESTART}" in text
     written = text.replace("- #12", f"- {form.format(12)}").replace("- #3:", f"- {form.format(3)}:")
     assert verify_plan.verify_issue_rows(written) == verify_plan.verify_issue_rows(text)
     assert [r["issue"] for r in verify_plan.verify_issue_rows(written)[1]] == [12, 3]

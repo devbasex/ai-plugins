@@ -494,7 +494,7 @@ def test_手順の行は番号でも_check_と環境の前置きを落とした�
         [{"kind": "ai", "do": "見る", "rows": ["R2", f"  {bare_restart} "]}, {"kind": "ai", "do": "続き", "rows": [bare_status]}],
         [RESTART, STATUS],
     )
-    assert got == [{"kind": "ai", "do": "見る", "rows": [STATUS, RESTART]}, {"kind": "ai", "do": "続き", "rows": [STATUS]}]
+    assert [(s["do"].splitlines()[0], s["rows"]) for s in got] == [("見る", [STATUS, RESTART]), ("続き", [STATUS])]
 
 
 def test_手順のどの_AI_のステップにも入らなかった行は捨てず_その行だけの_AI_のステップを足す() -> None:

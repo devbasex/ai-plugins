@@ -318,6 +318,9 @@ def _take_results(
     got["late"].update(
         {key: (got["late"][key] if key in got["late"] else 0) + 1 for key in late}
     )  # 1 回の ndf verify で 2 つのステップが時間切れになっても 1 回と数える
+    got["forms"].update(
+        {verify_plan.line_key(r): r[verify_results.NEXT_FORM] for r in [*results, *copied] if verify_results.NEXT_FORM in r}
+    )
     for row in [*results, *copied]:  # 写した行も、`verify.retry` の秒が過ぎるまで集め直さない
         if row["result"] in (verify_results.UNVERIFIED, verify_results.FAILED):
             got["tried"][verify_plan.line_key(row)] = _cycle_time().isoformat(timespec="seconds")
@@ -360,7 +363,7 @@ def _follow_moves(world: World, main: str, got: dict[str, Any], rows: Sequence[M
 def _carry_keys(got: dict[str, Any], rows: Sequence[Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> None:
     """移る前の行 `rows` の仕分けと試した時刻を、移った先の行 `moved`（同じ並び）へ引き継ぐ。"""
     keys = {verify_plan.line_key(old): verify_plan.line_key(new) for old, new in zip(rows, moved)}
-    for kept in (got["sorts"], got["tried"], got["late"]):
+    for kept in (got["sorts"], got["tried"], got["late"], got["forms"]):
         for old, new in keys.items():
             if old != new and old in kept:
                 kept[new] = kept.pop(old)
@@ -376,8 +379,7 @@ def _copy_moved(world: World, main: str, run: Mapping[str, Any], results: Sequen
             continue
         try:
             got = world.copy_verified(main, run, row, result)
-            late = {verify_results.TIMED_OUT: True} if result.get(verify_results.TIMED_OUT) else {}
-            copied.append({"issue": row["issue"], "text": row["text"], **got, **late})
+            copied.append({"issue": row["issue"], "text": row["text"], **got, **verify_results.timeout_marks(result)})
         except Exception as exc:  # noqa: BLE001 外部コマンド: 写せなければ移った先の行は残り、次の確かめで確かめ直す
             _warn(main, f"{tracker.shown_ref(main, row['issue'])} へ確かめの結果を写せない", exc)
     return copied
@@ -444,13 +446,15 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
         at = got["tried"].get(key)
         if row["environment"] in got["missing_env"] or key in got["unarrived"]:  # 手段の環境変数が渡り、変更が届くまで起票しない
             return False
+        if verify_plan.next_form(got, key) == verify_plan.STOPPED:  # 場面ごとに分けても収まらない行は、文が変わるまで流さない（#7348）
+            return False
         return key not in taken and (at is None or now >= verify_plan.regather_at(at))
 
     for environment, found in verify_plan.by_environment([r for r in rows if fresh(r)], got["sorts"]).items():
         plain = [
             {
                 **{k: r[k] for k in ("issue", "text", "environment", "what")},
-                **({verify_plan.ALONE: True} if verify_plan.line_key(r) in got["late"] else {}),
+                **({form: True} if (form := verify_plan.next_form(got, verify_plan.line_key(r))) is not None else {}),
             }
             for r in found
         ]

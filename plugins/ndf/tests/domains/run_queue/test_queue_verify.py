@@ -296,12 +296,12 @@ class Ai:
         if index == self.stop_at:
             raise RuntimeError("止まった")
         self.called.append(index)
-        return [_answer(step["row"], "passed", evidence=f"step {index}")]
+        return [_answer(step["rows"][0], "passed", evidence=f"step {index}")]
 
 
 def test_途中で止まった確かめの続きは_済んだステップを行わず次のステップから進む() -> None:
     saved: list[dict[str, Any]] = []
-    job = verify_steps.new_job([{"kind": "ai", "row": RESTART}, {"kind": "ai", "row": STATUS}])
+    job = verify_steps.new_job([{"kind": "ai", "rows": [RESTART]}, {"kind": "ai", "rows": [STATUS]}])
     first = Ai(stop_at=1)
     with pytest.raises(RuntimeError):
         verify_steps.proceed(job, [RESTART, STATUS], first, lambda c: True, AT, lambda j: saved.append(dict(j)))
@@ -314,7 +314,7 @@ def test_途中で止まった確かめの続きは_済んだステップを行�
 
 
 def test_待つステップの間はスロットを返し_待ち終わると続きから_AI_を呼ぶ() -> None:
-    job = verify_steps.new_job([{"kind": "wait", "seconds": 3600, "cap": 7200}, {"kind": "ai", "row": RESTART}])
+    job = verify_steps.new_job([{"kind": "wait", "seconds": 3600, "cap": 7200}, {"kind": "ai", "rows": [RESTART]}])
     ai = Ai()
     assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT, lambda j: None) == verify_steps.WAITING
     assert verify_steps.holds_slot(job) is False and ai.called == []
@@ -324,7 +324,7 @@ def test_待つステップの間はスロットを返し_待ち終わると続�
 
 
 def test_上限を超えて待つと後の行を確かめられなかったとして手順を終える() -> None:
-    job = verify_steps.new_job([{"kind": "wait", "until": "test -f /tmp/ready", "cap": 600}, {"kind": "ai", "row": RESTART}])
+    job = verify_steps.new_job([{"kind": "wait", "until": "test -f /tmp/ready", "cap": 600}, {"kind": "ai", "rows": [RESTART]}])
     ai = Ai()
     verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT, lambda j: None)
     assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(seconds=601), lambda j: None) == verify_steps.FINISHED
