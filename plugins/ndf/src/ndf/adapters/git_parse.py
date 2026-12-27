@@ -206,6 +206,16 @@ class RemoteSource(NamedTuple):
     port: Optional[int] = None
 
 
+def _scp_source(url: str, other: RemoteSource) -> RemoteSource:
+    """`<ユーザー>@<ホスト>:<パス>` の形の判定。GitHub の SSH の接続先でなければ `other`。
+
+    接続先のポートは SSH の設定で決まるので、`ssh -G` の確かめ（`transport_verified`）に任せる。"""
+    m = _SCP_USER.match(url)
+    if m is None or m["user"] != "git" or m["host"].lower() not in _SSH_HOSTS:
+        return other
+    return RemoteSource(other.repo, True, "ssh", host=m["host"].lower())
+
+
 def source_of_url(url: str) -> RemoteSource:
     """取得の URL の形を判定する（#5233 の「取得元と通信の確かめ方」）。HTTPS は `github.com` のポート 443（省略可）、SSH は
     ユーザーが `git` で GitHub の SSH の接続先のものだけを `secure` にする。クエリ・フラグメントのある URL、`http`・`git`・`file`
@@ -215,11 +225,7 @@ def source_of_url(url: str) -> RemoteSource:
     if other.repo is None or "?" in url or "#" in url:
         return other
     if "://" not in url:
-        m = _SCP_USER.match(url)
-        # 接続先のポートは SSH の設定で決まるので、`ssh -G` の確かめ（`transport_verified`）に任せる
-        if m is None or m["user"] != "git" or m["host"].lower() not in _SSH_HOSTS:
-            return other
-        return RemoteSource(other.repo, True, "ssh", host=m["host"].lower())
+        return _scp_source(url, other)
     try:
         parts = urlsplit(url)
         port = parts.port
