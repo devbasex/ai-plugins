@@ -39,12 +39,8 @@ _AI_KINDS = (CHECK, AFTER, COUNT)
 _STEPS = ("open_at", "do", "good")
 
 
-def observe_acceptance(world: World, main: str, entry: dict[str, Any]) -> None:
-    """人の行が残る Issue のうち作りが済んだものの番号 `built` と、変更が届くのを待つ行 `unarrived` を計画へ写す。
-    PR を読めなければ `built` は前の値のまま続ける。"""
-    if entry["leaving"]:
-        return
-    found = [w for w in entry[WAITS] if start_waits.human_work_of(w) and not start_waits.before_build(w)]
+def _read_built(world: World, main: str, entry: dict[str, Any], found: Sequence[Mapping[str, Any]]) -> set[int]:
+    """人の行が残る条件待ちの行 `found` のうち、作りが済んだ Issue の番号。計画にリポジトリの名前が無ければ、一緒に読んで残す。"""
     asked = [w["issue"] for w in found if not start_waits.verified(w)]
     built = {w["issue"] for w in found} - set(asked)
     try:
@@ -55,6 +51,16 @@ def observe_acceptance(world: World, main: str, entry: dict[str, Any]) -> None:
         print(f"{main} の作りが済んだ Issue を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         kept = entry.get(ACCEPTANCE)
         built |= set() if kept is None else set(kept["built"]) & set(asked)
+    return built
+
+
+def observe_acceptance(world: World, main: str, entry: dict[str, Any]) -> None:
+    """人の行が残る Issue のうち作りが済んだものの番号 `built` と、変更が届くのを待つ行 `unarrived` を計画へ写す。
+    PR を読めなければ `built` は前の値のまま続ける。"""
+    if entry["leaving"]:
+        return
+    found = [w for w in entry[WAITS] if start_waits.human_work_of(w) and not start_waits.before_build(w)]
+    built = _read_built(world, main, entry, found)
     rows = [{"issue": w["issue"], "text": c["text"]} for w in found if w["issue"] in built for c in start_waits.human_work_of(w)]
     unarrived = verify_cycle.unarrived(world, main, rows) if rows else {}
     entry[ACCEPTANCE] = {"built": sorted(built), "unarrived": unarrived, "read_at": files.now()}
