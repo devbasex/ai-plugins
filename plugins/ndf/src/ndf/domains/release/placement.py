@@ -58,7 +58,7 @@ def place(
     """
     placed = {u: [n for n in sorted(ns) if n in pulls and changes_unit(pulls[n][0], dirs[u])] for u, ns in by_unit.items()}
     ranged = frozenset().union(*by_unit.values())
-    stray = sorted(n for n in pulls if (n in ranged or n in eligible) and not any(changes_unit(pulls[n][0], d) for d in dirs.values()))
+    stray = sorted(n for n in pulls if not any(changes_unit(pulls[n][0], d) for d in dirs.values()))
     outside = tuple(n for n in stray if n in eligible and notes_decide.has_notes(pulls[n][1]))
     unplaced = tuple(n for n in stray if n in ranged and n not in outside)
     placed[representative] = sorted({*placed[representative], *outside})
