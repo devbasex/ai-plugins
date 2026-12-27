@@ -197,9 +197,6 @@ def _sort_run(
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
     drop_row(entry, CONTINUES, number)  # 続きを流した。partial で終わったら `_settle_runs` が残りを読み直す（#6608）
-    added = got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry)
-    if person_holds.park_stopped(entry, number, got) or added:  # 人が保留した Issue も、止まりにも失敗にも数えない（#6986）
-        return False, None  # 足された着手の条件を待つ。止まりにも失敗にも数えず、揃ったら止まった工程の続きから流す（#6617）
     if _set_aside(entry, number, got, reason):
         return False, None
     if got == report.LOST and not waited and not note_lost(entry, number, step, retries):
@@ -217,8 +214,11 @@ def _sort_run(
 
 
 def _set_aside(entry: dict[str, Any], number: int, got: Optional[str], reason: Optional[str]) -> bool:
-    """止まりにせず計画の別の所へ移したか: ロックの取り合いに負けたらキューの先頭へ戻し、`partial` は確かめ待ちへ置く。
-    どちらも判断は回さない（次の判断の材料に載る）。"""
+    """止まりにも失敗にも数えず、判断も回さずに、計画の別の所で待たせるか: 人が保留した（#6986）・足された着手の条件を待つ（揃ったら
+    止まった工程の続きから流す。#6617）・ロックの取り合いに負けた（キューの先頭へ戻す）・`partial`（確かめ待ちへ置く。次の判断の材料に載る）。"""
+    added = got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry)
+    if person_holds.park_stopped(entry, number, got) or added:
+        return True
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
             entry["queue"].insert(0, number)
