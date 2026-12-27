@@ -203,6 +203,9 @@ class Fake:
     def hold(self, main: str, numbers: Any, overdue: bool) -> None:
         self.calls.append(("hold", tuple(numbers), overdue))
 
+    def hold_back(self, main: str, numbers: Any) -> None:
+        self.calls.append(("hold_back", tuple(numbers)))
+
     def stop(self, main: str, numbers: Any) -> list[int]:
         self.calls.append(("stop", tuple(numbers)))
         for n in set(numbers) & self.frozen:

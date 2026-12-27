@@ -6,7 +6,7 @@
 
 判断と、材料にする値:
 
-0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、本文が前の判断の後に変わっていない。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
+0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`・人が保留した Issue `person_held`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、本文が前の判断の後に変わっていない。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う
 
    前の判断から変わっていない行は、中身を載せずに `unchanged` に並べる（`issues` は番号・題・ラベル・マイルストーン、`waits`・`facts`・`runs`・`verifying`・`check_waits` は Issue の番号、`themes` はテーマを指す番号、`verify_environments` は環境の名前）。前の判断のとおりに扱い、載っていないことを理由に外さない・閉じない・人に問わない。`unchanged` の Issue も開いていて流せる候補なので、順番を決める材料にし、queue に入れてよい。中身のある行は、変わった・`wishes` か `reasons` が番号で挙げた・まだ捌いていないもの
 

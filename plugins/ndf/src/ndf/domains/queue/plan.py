@@ -67,6 +67,7 @@ from ndf.domains.queue import (
     pairs,
     patrol_rules,
     patrol_times,
+    person_holds,
     plain_wishes,
     planned_pulls,
     priority,
@@ -129,7 +130,9 @@ from ndf.domains.queue.shape import (
     WAITING,
     escalated_rows,
     initial,
+    issue_name,
     new_entry,
+    person_held,
     release_state,
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start, slot_gives
@@ -254,12 +257,14 @@ def _publish(state: Mapping[str, Any]) -> None:
 
 
 def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
-    """人が決めた並び順（#6624）か、運用の Issue の操作（#7175）か、棚卸しが扱いを決めた PR（#7121）を、リポジトリの計画へ書く。"""
+    """人が決めた並び順（#6624）か、待ちを空にする操作（#6986）か、運用の Issue の操作（#7175）か、棚卸しが扱いを決めた PR（#7121）を、リポジトリの計画へ書く。"""
     if message["kind"] == ORDER:
         given = [int(n) for n in message["issues"]]
         queue_order.set_order(entry, given)
         instructions.note_order(entry, message)
         operations.recall(entry, given)
+    elif message["kind"] == queue_order.CLEAR:
+        queue_order.clear_queue(entry, [int(n) for n in message["issues"]])
     elif message["kind"] == operations.MESSAGE:
         operations.absorb(entry, message)
     else:
@@ -271,7 +276,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     棚卸しが扱いを決めた PR は判断を通さずにその場で書く（#6399・#6624・#7121）。ほか（中断・再開）は休みを終えるだけ。
 
     要望と足すメッセージは、そのリポジトリが計画に無ければ足す（外している途中なら戻す）。"""
-    decided = (ORDER, stocktake_pulls.MESSAGE, operations.MESSAGE)
+    decided = (ORDER, queue_order.CLEAR, stocktake_pulls.MESSAGE, operations.MESSAGE)
     if not isinstance(message, dict) or message.get("kind") not in ("request", JOIN, LEAVE, answers.ANSWER, *decided):
         return
     main = str(message["repo"])
@@ -360,11 +365,20 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         )  # 課題発見が起票した Issue に順位を付けさせる（#6576）
         resumed = number in dict(verify_cycle.waiting_verifies(entry))  # 起動の結果を写す前に読む（#7042）
         failed = queue_start_run(main, number, kind, told, ranks)
-        state = settle_start(state, main, number, kind, failed)
-        if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
-            events.note_start(state, main, f"#{number}", failed, resumed)
+        state = _settle_launch(state, main, number, kind, failed, resumed)
         _publish(state)
     return _carry_over(state)
+
+
+def _settle_launch(state: dict[str, Any], main: str, number: int, kind: str, failed: Optional[str], resumed: bool) -> dict[str, Any]:
+    """起動の結果を計画へ写し、事象にする。起動の直前に人が保留した Issue は、失敗にも事象にもしない（#6986）。"""
+    if failed == person_holds.NOT_STARTED:
+        person_holds.settle_not_started(state["repos"][main], number)
+        return state
+    state = settle_start(state, main, number, kind, failed)
+    if number or failed is None:  # 版上げを起動できなかったことは、人への知らせ（`notices`）が事象に足す
+        events.note_start(state, main, f"#{number}", failed, resumed)
+    return state
 
 
 @contextmanager
@@ -450,7 +464,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
         before, escalated, pulls = list(entry["running"]), escalated_rows(entry), open_pulls.planned(entry)
-        happened[main] = observe_repo(world, main, entry, pause)
+        happened[main] = _observe_with_holds(world, main, entry, pause)
         operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
         stocktake.observe(world, state, main, entry)
@@ -486,8 +500,21 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     return state, happened
 
 
+def _observe_with_holds(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
+    """人の保留を計画へ写してからリポジトリの状態を読み（`observe_repo`）、保留した Issue の流している `ndf run` を工程の境目で止める（#6986）。"""
+    folder, before = _ctx["folder"], list(entry["running"])
+    freed = person_holds.copy_holds(entry, person_holds.held_since(folder, main))
+    happened = observe_repo(world, main, entry, pause)
+    person_holds.forget_ended(folder, main, entry, before)
+    if stopping := [n for n in entry["running"] if n in person_held(entry) and n not in entry[AGAIN]]:
+        world.hold_back(main, stopping)
+    return happened + [f"人が {issue_name(entry, n)} の保留を外した" for n in freed]
+
+
 def _arrange_queues(state: Mapping[str, Any]) -> None:
-    """どのリポジトリのキューも、Issue のテーマごとに続けて並べる（`theme_order`。#7241）。"""
+    """どのリポジトリのキューも、人が保留した Issue を外し、Issue のテーマごとに続けて並べる（`theme_order`。#7241）。"""
+    for entry in state["repos"].values():
+        person_holds.park(entry)  # 判断・要望・着手の条件がキューへ入れた Issue も、人の保留が外れるまで流さない（#6986）
     ranks, now = pairs.front_ranks(state), datetime.now(timezone.utc)
     for main, entry in state["repos"].items():
         theme_order.arrange_themes(entry, now, ranks[main], watch_health.behind_issues(entry))
@@ -749,9 +776,15 @@ def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = Non
 
 
 def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int]) -> Optional[str]:
-    """`queue_start_run` の中身（判断の間にスロットを渡す口も使う。#7000）。"""
+    """`queue_start_run` の中身（判断の間にスロットを渡す口も使う。#7000）。人が保留した Issue は、起動の直前に読んで起動しない（#6986）。"""
     clock = time.monotonic()
-    failed = _start(main, number, kind, told, ranks)
+    if number and kind != GIVE_SLOT:  # スロットの渡しは、動いている ndf run が続くだけで、新しく始めない
+        with person_holds.start_guard(_ctx["folder"], main, number) as free:
+            failed = _start(main, number, kind, told, ranks) if free else person_holds.NOT_STARTED
+    else:
+        failed = _start(main, number, kind, told, ranks)
+    if failed == person_holds.NOT_STARTED:
+        return failed
     process = kind if kind in CHILDREN else history.RUN if kind in (START, AGAIN, APPROVE, REJECT, GIVE_SLOT) else history.RELEASE
     name = f"#{number}" if number else None
     history.write(_ctx["folder"], main, history.Row(process, history.LAUNCH, name, time.monotonic() - clock, kind, failed))

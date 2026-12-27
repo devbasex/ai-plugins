@@ -76,6 +76,7 @@ from ndf.domains.queue import (
     history,
     holds,
     open_pulls,
+    person_holds,
     operations,
     own_locks,
     referee,
@@ -160,6 +161,7 @@ from ndf.domains.queue.shape import (
     fix_of,
     issue_name,
     locked_issues,
+    person_held,
     put_fix_first,
     release_row,
     release_state,
@@ -200,7 +202,8 @@ def _sort_run(
     drop_number(entry, AGAIN, number)
     drop_number(entry, PATROL, number)
     drop_row(entry, CONTINUES, number)  # 続きを流した。partial で終わったら `_settle_runs` が残りを読み直す（#6608）
-    if got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry):
+    added = got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry)
+    if person_holds.park_stopped(entry, number, got) or added:  # 人が保留した Issue も、止まりにも失敗にも数えない（#6986）
         return False, None  # 足された着手の条件を待つ。止まりにも失敗にも数えず、揃ったら止まった工程の続きから流す（#6617）
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
@@ -237,7 +240,7 @@ def _patrol_again(entry: dict[str, Any], number: int, waited: bool, retries: int
 
 def _paused_or_lost(got: Optional[str], reason: Optional[str]) -> bool:
     """失敗でなく中断で終わった実行か（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）。続きを起動する。"""
-    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in (halt.PAUSE_REASON, halt.PAUSE_NOW_REASON))
+    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in halt.RESUMED)
 
 
 def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str]) -> bool:
@@ -254,7 +257,7 @@ def _put_stuck(entry: dict[str, Any], row: dict[str, Any], known: bool) -> tuple
     """止まった Issue を計画の `stuck` へ置き、判断へ渡す出来事を返す。記録の変わらない止まりは覚え、知らせた止まりと同じなら
     フラグ `known` を付けて、判断が扱いを決めるまで事象にも判断の出来事にもしない（#6157）。
     人の要望で待たせている Issue は、止まりに置かず出来事にもしない（待たせる 1 行だけで出し、待ちが外れたら `read_holds` が扱う。#6803）。"""
-    if row["issue"] in holds.holding(entry):
+    if row["issue"] in holds.holding(entry) | person_held(entry):
         return False, None
     if known:
         replace_row(entry, "stuck", {**row, KNOWN: True})
@@ -916,7 +919,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     states = world.run_states(main, [*entry["running"], *planned])
     _stop_stalled(world, main, entry, states)
     # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
-    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in {*locked_issues(entry), *entry[AGAIN]}]:
+    skipped = {*locked_issues(entry), *entry[AGAIN], *person_held(entry)}
+    for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in skipped]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     _wait_added(world, main, entry, states)
     fix = fix_of(entry)
@@ -929,8 +933,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     answers.recheck(world, main, entry)
     read_slots(world, main, entry)
     with _keep_previous("開いている PR を読めない"):  # 上限に達したら新しい Issue を始めない（#6979）
-        stopped = [s["issue"] for s in entry["stuck"] if s.get("state") == halt.USER_STOP]
-        # 人が止めた実行と着手の条件を待つ Issue の PR は数えない（#6999）
+        stopped = person_held(entry) | {s["issue"] for s in entry["stuck"] if s.get("state") == halt.USER_STOP}
+        # 人が止めた・保留した実行と着手の条件を待つ Issue の PR は数えない（#6999）
         entry[open_pulls.KEY] = open_pulls.sort_out(world.open_pulls(main), entry["running"], stopped, waiting_issues(entry))
     if pause is not None and entry["running"]:
         world.hold(main, entry["running"], overdue(pause))
