@@ -5,7 +5,7 @@
 
 - `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
-- 組み合わせの規則 R3〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 と、環境の名前の参照を比べる R11（#5465）は
+- 組み合わせの規則 R3〜R14 はスキーマの `allOf` が持つ。値の等しさを比べる R1 と、環境の名前の参照を比べる R11（#5465）は
   JSON Schema で書けないので `validate` が同じ番号で確かめる
 
 スキーマの SSOT はコントラクト（`contracts/schemas/ndf-settings/project.schema.json`）である。
@@ -153,6 +153,18 @@ class Strategy:
     def version_store(self) -> dict:
         """版数の保存先（`release.version_store`。書き換えない）。"""
         return self.section["release"]["version_store"]
+
+    @property
+    def ci_workflow(self) -> Optional[str]:
+        """出すコミットのチェックの結果が足りないときに起動する、CI のワークフローのファイル名（`release.ci.workflow`。#7372）。"""
+        release = self.section["release"]
+        return release["ci"].get("workflow") if "ci" in release else None
+
+    @property
+    def ci_checks(self) -> list[str]:
+        """必須のチェックに加えて、成功するまで出さないチェックの名前（`release.ci.checks`。#7372）。"""
+        release = self.section["release"]
+        return list(release["ci"]["checks"]) if "ci" in release and "checks" in release["ci"] else []
 
     @property
     def has_version_number(self) -> bool:

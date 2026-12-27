@@ -120,6 +120,30 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 | 会話のセッション | `materials`（リリースの PR の本文を組む）・`notes`（変更点を組み直す）・`record`（マージの後のリリース記録） |
 | workflow | `assemble`・`publish` |
 
+## 版上げの Pull Request を作らない形で、出すコミットの CI を待つ
+
+版番号のファイルを持たず、バージョンが日付と時刻の `trunk` のリポジトリは、必須のチェックがすべて通ったコミットを
+`ndf run --release` で出す。本番ブランチへの push で CI を流さないなどで結果がまだ無いときに、CI を起動して待つよう、
+`branch_strategy.release` に `ci` を書ける。
+
+```json
+"ci": {
+  "workflow": "ci.yml",
+  "checks": ["leak-check-push"]
+}
+```
+
+| キー | 意味 | 省いたとき |
+| --- | --- | --- |
+| `workflow` | 起動するワークフローのファイル名（`.github/workflows/` の下の名前）。`workflow_dispatch` を持ち、必須の入力の無いものにする | CI を起動しない |
+| `checks` | 必須のチェックに加えて、成功するまで出さないチェックの名前。`--commit` で渡したコミットにも効く | 必須のチェックだけを見る |
+
+- どちらか 1 つは書く。ほかのリリースの形に `ci` を書くと、設定の検査が落ちる（R14）
+- 起動するのは、すべてのチェックが通ったコミットが無く、最も新しいコミットに失敗も動いているチェックも無くて、結果が足りないときだけである。
+  同じコミットでは 1 回だけ起動し、同じコマンドを実行し直すと、起動した CI の続きを待つ
+- 待つ上限は、起動した時点から 60 分である。CI が落ちるか上限を過ぎると、チェックの名前か CI の実行の URL を出して止まる
+- 起動には、`ndf run` が使う GitHub の認証に、Actions の書き込みの権限が必要になる
+
 ## ほかの CI から呼ぶ
 
 GitHub Actions 以外の CI のテンプレートは無い。同じ並びのサブコマンドを、NDF の `bin/ndf` で順に呼ぶ。

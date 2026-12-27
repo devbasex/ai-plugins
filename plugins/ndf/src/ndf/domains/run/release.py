@@ -36,7 +36,8 @@
 版番号のファイルを持たず（`version_store.kind` が `none`）バージョンが日付と時刻の `trunk` のリポジトリ（`tags_commit`）は、版上げの PR を
 作らない。出すコミットを選んで固定し、承認の後にそのコミットへタグと GitHub Release を作る（`_release_commit`。#6982）。
 コミットは `--commit` で渡す。渡さなければ、必須のチェックがすべて通った最も新しいコミットを選ぶ（`_pick_commit`。#7020）。
-どちらも、動いているチェックは終わるのを待ってから決める（`_check_reader`）。
+どちらも、動いているチェックは終わるのを待ってから決める（`_check_reader`）。選ぶとき、最も新しいコミットのチェックの結果が足りないだけなら、
+設定 `release.ci.workflow` の CI を起動して待つ（`_pass_ci`。#7372）。
 
 ロックを取ってから終わるまで、今のステップ・PR・始めた時刻を `--status` が読む記録に残す（`release_progress`。#7043）。
 """
@@ -80,6 +81,7 @@ from ndf.domains.run import (
     on_github,
     pull_marks,
     release_checks,
+    release_ci,
     release_progress,
     report,
     step_settings,
@@ -284,8 +286,8 @@ def _release_commit(run: _Run, level: str, approve: bool, commit: Optional[str])
     last_tag = None if last is None else last[0]
     wanted = commit if commit is not None else held.get("commit")
     _at_step(run, release_progress.WAIT_CI)  # 版上げの PR を作らないので、出すコミットの CI の待ちから始まる
-    chosen = _pick_commit(run, last_tag) if wanted is None else _checked_commit(run, str(wanted), last_tag)
-    head, run = run, replace(run, tip=chosen)
+    head, chosen = _pick_commit(run, last_tag) if wanted is None else (run, _checked_commit(run, str(wanted), last_tag))
+    run = replace(head, tip=chosen)
     run.keep_lock()
     version = _next_version(run, "", level)
     _at_step(run, release_progress.WAIT_CI, version=version)
@@ -322,9 +324,9 @@ def left_out(repo: Path, commit: str, pulls: Mapping[int, int]) -> list[int]:
     return [number for number, sha in merges.items() if sha is None or not repo_git.is_ancestor(sha, commit)]
 
 
-def _pick_commit(run: _Run, last_tag: Optional[str]) -> str:
-    """前の Release（タグ `last_tag`）より新しいコミットのうち、必須のチェックがすべて通った最も新しいもの（#7020）。
-    無ければ、無い理由を添えて `ReleaseError`。見るのは本番ブランチの first-parent の履歴だけで、PR の側のコミットは選ばない。
+def _pick_commit(run: _Run, last_tag: Optional[str]) -> tuple[_Run, str]:
+    """元の先頭と、前の Release（タグ `last_tag`）より新しいコミットのうち、必須のチェックがすべて通った最も新しいもの（#7020）。
+    無ければ、設定の CI を起動して通す（`_pass_ci`）か、無い理由を添えて `ReleaseError`。見るのは本番ブランチの first-parent の履歴だけで、PR の側のコミットは選ばない。
     チェックが動いているコミットは、終わるのを待ってから決める。待たずに古い方へ進むと、マージした直後の変更を落として出すためである。"""
     span = run.tip if last_tag is None else f"{git.TAGS}{last_tag}..{run.tip}"
     count = int(limits.value("run.release-pick", "count"))
@@ -332,16 +334,59 @@ def _pick_commit(run: _Run, last_tag: Optional[str]) -> str:
     since = "" if last_tag is None else f"前の Release（{last_tag}）より新しい "
     if not newer:
         raise ReleaseError(f"{since}{run.target} のコミットが無いので、出すものが無い")
-    unpassed, reasons = _check_reader(run), []
+    read, found = _check_reader(run), []
     for sha in newer:
-        reason = unpassed(sha)
-        if reason is None:
-            return sha
-        reasons.append(reason)
-    raise ReleaseError(
+        found.append(read(sha))
+        if found[-1].passed:
+            return run, sha
+    stopped = (
         f"{since}{run.target} のコミットを新しい順に {len(newer)} 件見たが、必須のチェックがすべて通ったものが無い"
-        f"（最も新しい {newer[0][:12]} は {reasons[0]}）。CI を通してから実行し直すか、出すコミットを --commit で渡す"
+        f"（最も新しい {newer[0][:12]} は {found[0].note}）。CI を通してから実行し直すか、出すコミットを --commit で渡す"
     )
+    if run.strategy.ci_workflow is None or not found[0].only_missing:
+        raise ReleaseError(stopped)
+    run = _pass_ci(run, run.strategy.ci_workflow, stopped)
+    return run, run.tip
+
+
+def _pass_ci(run: _Run, workflow: str, stopped: str) -> _Run:
+    """元の先頭で CI のワークフロー `workflow` を 1 回だけ起動し（起動済みならその実行を）待って、チェックの通ったコミットを先頭にした `run` を
+    返す（#7372）。起動を断られたら、起動しないときの停止理由 `stopped` に GitHub の回答を足して止まる。
+
+    待つ上限（`test-run.ci-wait`）は、起動の前の待ちと分けて起動の時点から数え、後のチェックの読み直しと分け合う。"""
+    run.keep_lock()
+    try:
+        waited = release_ci.wait_run(run.hub, workflow, run.target, run.tip, limits.seconds("test-run.ci-wait"))
+    except release_ci.Refused as exc:
+        raise ReleaseError(f"{stopped}。ワークフロー {workflow} を起動できなかった: {exc}") from exc
+    run.keep_lock()
+    if waited.unfinished is not None:
+        raise ReleaseError(waited.unfinished)
+    run = _at_tip(run, waited.commit)
+    if not (checks := _check_reader(run, waited.started)(run.tip)).passed:
+        raise ReleaseError(
+            f"CI は終わったが、コミット {run.tip[:12]} の必須のチェックが通っていない: {checks.note}。CI の実行: {waited.url}"
+        )
+    return run
+
+
+def _at_tip(run: _Run, commit: str) -> _Run:
+    """元の先頭を `commit` にし、そのコミットの設定を読み直した `run`。起動の直前に本番ブランチが進んでいれば、CI が確かめたのは
+    選んだときの先頭でなく `commit` である（#7372）。"""
+    if commit == run.tip:
+        return run
+    gather.fetch(run.git, run.remote, run.target)
+    if _in_history(run, commit, f"{run.remote}/{run.target}") is None:
+        raise ReleaseError(f"CI が確かめたコミット {commit[:12]} は本番ブランチ {run.target} に含まれない")
+    moved = replace(run, tip=commit, strategy=branch_strategy.load_at_commit(run.git, commit))
+    _refuse_human_route(moved)
+    return moved
+
+
+def _in_history(run: _Run, wanted: str, tip: str) -> Optional[str]:
+    """`tip` の first-parent の履歴にあるコミット `wanted` の完全な SHA。無ければ None。"""
+    sha = run.git.commit_or_none(wanted)
+    return sha if sha in run.git.run("rev-list", "--first-parent", git.END_OF_OPTIONS, tip).split() else None
 
 
 def _checked_commit(run: _Run, wanted: str, last_tag: Optional[str]) -> str:
@@ -349,45 +394,22 @@ def _checked_commit(run: _Run, wanted: str, last_tag: Optional[str]) -> str:
     通っていないなら、理由を添えて `ReleaseError`（#7020）。
 
     含まれるかは first-parent の履歴で見る。PR の側のコミットは PR のチェックが通っているが、本番ブランチのほかの変更を欠くためである。"""
-    sha = run.git.commit_or_none(wanted)
-    if sha is None or sha not in run.git.run("rev-list", "--first-parent", git.END_OF_OPTIONS, run.tip).split():
+    sha = _in_history(run, wanted, run.tip)
+    if sha is None:
         raise ReleaseError(f"コミット {wanted} は本番ブランチ {run.target} に含まれない（PR の側のコミットでなく、マージのコミットを渡す）")
     if last_tag is not None:
         shipped = run.git.rev_parse(f"{git.TAGS}{last_tag}")
         if sha != shipped and run.git.is_ancestor(sha, shipped):
             raise ReleaseError(f"コミット {sha[:12]} は前の Release（{last_tag}）より古いので出さない。出すコミットを --commit で渡し直す")
-    reason = _check_reader(run)(sha)
-    if reason is not None:
-        raise ReleaseError(f"コミット {sha[:12]} の必須のチェックが通っていない: {reason}")
+    if not (checks := _check_reader(run)(sha)).passed:
+        raise ReleaseError(f"コミット {sha[:12]} の必須のチェックが通っていない: {checks.note}")
     return sha
 
 
-def _check_reader(run: _Run) -> Callable[[str], Optional[str]]:
-    """コミットの必須のチェックが通っていない理由（すべて通っていれば None）を返す関数。
-
-    チェックが動いているか待機中なら、終わるまで待って読む。失敗したコミットと、チェックが 1 つも無く、これから作る check suite も
-    無いコミット（push で CI を流さないリポジトリの先頭など）は待たない。待つ上限（`test-run.ci-wait`）は
-    読むコミットの全体で 1 つで、使い切ったら、残りのコミットは待たずに読む。"""
-    required = measure_ci.required_contexts(run.hub.branch_rules(run.target))
-    budget = limits.seconds("test-run.ci-wait")
-    started: Optional[float] = None
-    spent = False
-
-    def coming(sha: str, reading: ci.Reading) -> bool:
-        return reading.listed or any(state != "completed" for state in ci.check_suite_states(run.hub, sha).values())
-
-    def unpassed(sha: str) -> Optional[str]:
-        nonlocal started, spent
-        if not required:
-            return None
-        read = ci.watch_head(run.hub, sha, required, [])
-        watch = ci.Watch(read, budget, decided=lambda now: spent or not coming(sha, now), started=started)
-        started = watch.started
-        reading = watch.run().reading
-        spent = spent or (reading.verdict == ci.Verdict.PENDING and watch.remaining() <= 0) or reading.only_queued
-        return None if reading.verdict == ci.Verdict.PASSED else _reading_note(reading)
-
-    return unpassed
+def _check_reader(run: _Run, started: Optional[float] = None) -> Callable[[str], release_ci.Checks]:
+    """コミットの必須のチェックと、設定 `release.ci.checks` のチェック（#7372）を、動いていれば終わるのを待って読む関数（`release_ci.check_reader`）。"""
+    required = measure_ci.required_contexts(run.hub.branch_rules(run.target)) + run.strategy.ci_checks
+    return release_ci.check_reader(run.hub, required, limits.seconds("test-run.ci-wait"), started)
 
 
 def _refuse_human_route(run: _Run) -> None:
@@ -767,13 +789,7 @@ def _await_ci(run: _Run, pull: github.Pull) -> None:
     watch = ci.Watch(ci.watch_head(run.hub, pull.head_sha, required, []), limits.seconds("test-run.ci-wait"))
     reading = watch.run().reading
     if reading.verdict != ci.Verdict.PASSED:
-        raise ReleaseError(f"#{pull.number} の CI が通らない: {_reading_note(reading)}")
-
-
-def _reading_note(reading: ci.Reading) -> str:
-    """通っていない必須のチェックの、判定と名前。"""
-    names = [c.name for c in reading.failed_other] or reading.running + reading.queued + reading.missing
-    return f"{', '.join(names)}（{reading.verdict}）"
+        raise ReleaseError(f"#{pull.number} の CI が通らない: {release_ci.note_of(reading)}")
 
 
 def _land_pull(run: _Run, pull: github.Pull, version: Optional[str], method: str) -> github.Pull:

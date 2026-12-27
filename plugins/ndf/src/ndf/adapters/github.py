@@ -195,6 +195,11 @@ def _translating(label: str, detail_body: bool = False, gate: Optional[write_gat
         raise
 
 
+def run_commit(run: Mapping[str, Any]) -> str:
+    """ワークフローの実行の行（`workflow_run` など）の、実行したコミット。"""
+    return str(run["head_sha"])
+
+
 @dataclass(frozen=True)
 class GitHub:
     """1 つのリポジトリ（`<所有者>/<リポジトリ>`）への GitHub の読み書き。"""
@@ -529,14 +534,23 @@ class GitHub:
             params = {**params, "after": cursor}
         raise _too_many_pages(f"{path} が", pages, "github.list-pages")
 
-    def workflow_runs(self, workflow: str, branch: str, commit: str, timeout: Optional[float] = None) -> list[dict]:
-        """workflow `workflow` のうち、ブランチ `branch` のコミット `commit` を push で起動した実行（新しい順。1 ページ 100 件）。
+    def workflow_runs(
+        self, workflow: str, branch: str, commit: str, timeout: Optional[float] = None, event: Optional[str] = "push"
+    ) -> list[dict]:
+        """workflow `workflow` のうち、ブランチ `branch` のコミット `commit` をイベント `event` で起動した実行（新しい順。1 ページ 100 件）。
 
-        起動のイベントを push で絞り、同じコミットの手動の実行を数えない（#4580）。`timeout` はこの照会の時間の上限の秒（None は既定）。"""
+        既定は push で絞り、同じコミットの手動の実行を数えない（#4580）。`event` が None なら、どのイベントの実行も返す（#7372）。
+        `timeout` はこの照会の時間の上限の秒（None は既定）。"""
         path = f"/repos/{self.repo}/actions/workflows/{quote(workflow, safe='')}/runs"
-        params = {"branch": branch, "head_sha": commit, "event": "push", "per_page": PER_PAGE}
+        params = {"branch": branch, "head_sha": commit, "per_page": PER_PAGE} | ({} if event is None else {"event": event})
         body = self._limited_to(timeout).rest("GET", path, params=params)
         return list(body["workflow_runs"])
+
+    def dispatch_workflow(self, workflow: str, branch: str) -> tuple[int, str]:
+        """workflow `workflow` をブランチ `branch` で手動の起動（`workflow_dispatch`）にし、実行の番号と画面の URL を返す（#7372）。"""
+        path = f"/repos/{self.repo}/actions/workflows/{quote(workflow, safe='')}/dispatches"
+        body = self.rest("POST", path, {"ref": branch, "return_run_details": True})
+        return int(body["workflow_run_id"]), str(body["html_url"])
 
     def failed_runs(self, event: str) -> list[dict]:
         """イベント `event` で起動して失敗した実行（新しい順。1 ページ 100 件）。"""

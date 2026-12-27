@@ -93,6 +93,27 @@ def test_datetime_trunk_without_a_version_file_rejects_human_merge_and_review(ke
 
 
 @pytest.mark.parametrize(
+    "ci,release,failed",
+    [
+        ({"workflow": "ci.yml", "checks": ["leak"]}, {}, False),
+        ({"checks": ["leak"]}, {}, False),
+        ({}, {}, True),
+        ({"checks": []}, {}, True),
+        ({"workflows": "ci.yml"}, {}, True),
+        ({"workflow": "ci.yml"}, {"version_form": "semver", "tag": None, "github_release": False}, True),
+        ({"workflow": "ci.yml"}, {"version_store": {"kind": "json", "path": "package.json", "pointer": "/version"}}, True),
+    ],
+)
+def test_7372_release_ci_is_only_for_the_form_without_a_bump_pull(ci, release, failed):
+    """`release.ci` は、版上げの PR を作らない形だけに書け、空と知らないキーは断る。"""
+    s = section("web-trunk")
+    s["release"].update({"version_form": "datetime", "tag": "v{version}", "github_release": True, "ci": ci, **release})
+    s["approval"].update(target="release_pr")
+    s["sprint"].update(integrate="check")
+    assert bool(bs.validate(s)) == failed
+
+
+@pytest.mark.parametrize(
     "approval,ok",
     [
         ({"via": "review", "bots": ["github-actions[bot]"]}, True),
