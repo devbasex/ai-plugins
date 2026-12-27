@@ -229,9 +229,8 @@ def _is_design_doc(path: str) -> bool:
     return issue_paths.is_design_or_detail(path) or (path.startswith("docs/") and path.endswith(".md"))
 
 
-def points_of(text: str) -> list[str]:
-    """本文 `text` の要点（`POINTS` つまで・重ねない）。「なぜ」「変わる」などの見出しの下から取り、そうした見出しが無ければ本文の全体から取る。
-    見出し・コードの囲み・表・Issue への参照・署名と、条件と経過のセクション（受け入れ条件・着手の条件・進行・直す所）は要点にしない。"""
+def _point_sections(text: str) -> list[tuple[str, list[str]]]:
+    """本文 `text` の見出しごとの、要点にできる行（箇条書きの記号は外す）。見出しの前の行は、空の見出しの下に置く。"""
     sections: list[tuple[str, list[str]]] = [("", [])]
     fenced = False
     for raw in text.replace("\r\n", "\n").splitlines():
@@ -242,6 +241,13 @@ def points_of(text: str) -> list[str]:
             sections.append((line.lstrip("#").strip(), []))
         elif line and not fenced and _SKIP.search(line) is None:
             sections[-1][1].append(_MARK.sub("", line))
+    return sections
+
+
+def points_of(text: str) -> list[str]:
+    """本文 `text` の要点（`POINTS` つまで・重ねない）。「なぜ」「変わる」などの見出しの下から取り、そうした見出しが無ければ本文の全体から取る。
+    見出し・コードの囲み・表・Issue への参照・署名と、条件と経過のセクション（受け入れ条件・着手の条件・進行・直す所）は要点にしない。"""
+    sections = _point_sections(text)
     chosen = [lines for heading, lines in sections if any(w in heading for w in _WANTED)]
     chosen = chosen or [lines for heading, lines in sections if f"## {heading}" not in _NOT_POINTS]
     return list(dict.fromkeys(line for lines in chosen for line in lines if line))[:POINTS]

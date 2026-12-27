@@ -10,6 +10,7 @@ import git_sandbox
 import pytest
 
 from ndf import cli
+from ndf.adapters.git import GitError
 from ndf.adapters.github import GitHubError
 from ndf.adapters.github_pulls import Unread
 from ndf.contracts import result
@@ -231,6 +232,18 @@ def test_check_without_credentials_reports_unreadable_like_a_failed_query(root: 
     got = issues_cmd.check([root], _no_credentials)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "github")
     assert [r["path"] for r in _rows(got, "unreadable")] == ["issues/7"]
+
+
+def _no_remote(root: Path) -> FakeHub:
+    raise GitError("リモートが無い")
+
+
+def test_check_stops_when_the_remote_cannot_be_read(root: Path) -> None:
+    # 現状固定（#7324）
+    _write(root, "issues/7/design.md")
+    got = issues_cmd.check([root], _no_remote)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert "作業場所のリモートを読めない: リモートが無い" in got["summary"]
 
 
 def _must_not_be_called(root: Path) -> FakeHub:

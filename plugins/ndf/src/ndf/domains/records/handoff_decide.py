@@ -175,6 +175,22 @@ def head_violations(head: Head) -> list[str]:
     return out
 
 
+def _section_violations(headings: list[str]) -> list[str]:
+    """見出しの違反。テンプレートに無い見出し（状態の写しを含む）・重なり・必須の欠け・順の逆の順に並べる。"""
+    mapped = [(h, section_of(h)) for h in headings]
+    names = [n for _, n in mapped if n is not None]
+    return [
+        *(
+            f"run・supervisor の状態の写し: {h}（{STATE_READ}）" if state_head(h) else f"テンプレートに無いセクション: {h}"
+            for h, n in mapped
+            if n is None
+        ),
+        *(f"セクションが重なる: {n}" for n in sorted(n for n, c in Counter(names).items() if c > 1)),
+        *(f"必須のセクションが無い: {n}" for n in REQUIRED_SECTIONS if n not in names),
+        *_order_violations(names),
+    ]
+
+
 def check_body(text: str, present: Callable[[str], bool], limits: Limits) -> CheckReport:
     """頭書き・本体のセクションの形・状態の写し・行数・バイト数・本文に書いたパスの実在を確かめる。
 
@@ -182,17 +198,7 @@ def check_body(text: str, present: Callable[[str], bool], limits: Limits) -> Che
     見出しは `section_of` でテンプレートの名前へ写してから、無い・重なる・必須の欠け・順の逆を数える。
     テンプレートに無い見出しのうち、頭が `STATE_HEADS` のものは状態の写しとして数える。
     """
-    violations = head_violations(parse_head(text))
-    mapped = [(h, section_of(h)) for h, _ in sections(text) if h is not None]
-    for h, n in mapped:
-        if n is None:
-            violations.append(
-                f"run・supervisor の状態の写し: {h}（{STATE_READ}）" if state_head(h) else f"テンプレートに無いセクション: {h}"
-            )
-    names = [n for _, n in mapped if n is not None]
-    violations += [f"セクションが重なる: {n}" for n in sorted(n for n, c in Counter(names).items() if c > 1)]
-    violations += [f"必須のセクションが無い: {n}" for n in REQUIRED_SECTIONS if n not in names]
-    violations += _order_violations(names)
+    violations = head_violations(parse_head(text)) + _section_violations([h for h, _ in sections(text) if h is not None])
     lines = len(text.splitlines())
     size = len(text.encode("utf-8"))
     if lines > limits.max_lines:

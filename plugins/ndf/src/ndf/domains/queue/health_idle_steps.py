@@ -13,7 +13,8 @@ AI を呼ぶ工程だけである。
 from __future__ import annotations
 
 from collections import Counter
-from typing import Optional
+from collections.abc import Iterable, Mapping
+from typing import Any, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue import merged_runs
@@ -21,15 +22,21 @@ from ndf.domains.queue.health import Asked, Reading
 from ndf.domains.run import flow
 
 
-def measure_health(asked: Asked) -> Optional[Reading]:
-    """AI の工程ごとの動いた件数の割合を測り、ほとんど動かないものを数える。"""
-    records = [data for data in merged_runs.merged_records(asked.main) if data.get("mode")]
+def _count_steps(records: Iterable[Mapping[str, Any]]) -> tuple[Counter[str], Counter[str]]:
+    """AI を呼ぶ工程ごとの、工程の定義に並ぶ件数と、そのうち動いた件数。"""
     planned: Counter[str] = Counter()
     ran: Counter[str] = Counter()
     for data in records:
         steps = {step["id"] for step in flow.load(data["mode"])["steps"] if "prompt" in step}
         planned.update(steps)
         ran.update(steps & {t["step"] for t in data["times"] if t["end"] and not t.get("skipped")})
+    return planned, ran
+
+
+def measure_health(asked: Asked) -> Optional[Reading]:
+    """AI の工程ごとの動いた件数の割合を測り、ほとんど動かないものを数える。"""
+    records = [data for data in merged_runs.merged_records(asked.main) if data.get("mode")]
+    planned, ran = _count_steps(records)
     # 件数の少ない（まれなモードだけが持つ）工程は、割合が 1 件で大きく動くので数えない
     shares = {step: ran[step] / count for step, count in sorted(planned.items()) if count >= limits.value(merged_runs.POLICY, "count")}
     if not shares:

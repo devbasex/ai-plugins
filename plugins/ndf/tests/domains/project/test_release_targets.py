@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from strategy_fixture import section
 
 from ndf.core import branch_strategy as bs
@@ -43,3 +44,29 @@ def test_environments_from_the_declared_branches_and_their_approval():
     s = section("web-develop")
     s["deploy_environments"] = got
     assert bs.validate(s) == []
+
+
+@pytest.mark.parametrize(
+    ("state", "declared", "expected"),
+    [
+        ({"head": "trunk", "present": ["main", "develop", 3]}, None, [("production", "trunk"), ("verify", "main"), ("verify", "develop")]),
+        ({"head": None, "present": ["develop", "main"]}, None, [("production", "main"), ("verify", "develop")]),
+        ({"present": ["feature"]}, None, []),
+        ({}, {"branches": {"production": None, "base": "develop"}}, []),
+        ({"head": "x"}, {"branches": "main"}, [("production", "x")]),
+        (
+            {"head": "x", "present": ["develop"]},
+            {
+                "branches": {
+                    "production": "main",
+                    "base": None,
+                    "verify": ["qa", {"branch": 1}, {"branch": "main"}, {"branch": "stg"}, {"branch": "stg"}],
+                }
+            },
+            [("production", "main"), ("verify", "stg")],
+        ),
+    ],
+)
+def test_environments_skip_unreadable_and_repeated_branches(state, declared, expected):
+    # 現状固定（#7324）: 本番が読めない設定はリモートの構成へ戻り、文字列でない値・重なりは候補にしない
+    assert [(e["role"], e["branch"]) for e in rt.environment_candidates(state, declared)] == expected

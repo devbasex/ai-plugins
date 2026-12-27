@@ -211,6 +211,23 @@ def test_check_body_reports_a_section_that_copies_the_run_and_queue_state(headin
     assert got.violations[0].startswith(f"run・supervisor の状態の写し: {heading}") and "ndf supervisor --status" in got.violations[0]
 
 
+def test_check_body_lists_the_violations_from_head_to_size() -> None:
+    # 現状固定（#7324）: 頭書き → 見出し → 重なり → 欠け → 順 → 行数 → バイト数
+    text = "## 会話の中の約束\n\n## 現在地\n\n## 次にやること\n\n## メモ\n\n## 次にやること\n"
+    got = hd.check_body(text, lambda p: True, hd.Limits(max_lines=8, max_bytes=20))
+    assert got.violations[0].startswith("頭書きが無いか読めない")
+    assert got.violations[1:] == [
+        f"run・supervisor の状態の写し: 現在地（{hd.STATE_READ}）",
+        "テンプレートに無いセクション: メモ",
+        "セクションが重なる: 次にやること",
+        "必須のセクションが無い: 利用者の指示と決定の経緯",
+        "必須のセクションが無い: 次に実行するコマンド",
+        "セクションの順が逆: 次にやること が 会話の中の約束 より前にある",
+        "行数が上限を超える: 9 > 8",
+        f"バイト数が上限を超える: {len(text.encode())} > 20",
+    ]
+
+
 def test_check_body_reports_a_missing_or_incomplete_head() -> None:
     # #6136: 頭書きは目的・中継の wrapper・最後に書いた時刻・状態・関係する Issue を持つ
     assert hd.check_body(FULL, lambda p: True, LIMITS).violations[0].startswith("頭書きが無いか読めない")

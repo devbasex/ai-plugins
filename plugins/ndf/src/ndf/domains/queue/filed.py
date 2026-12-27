@@ -83,13 +83,17 @@ def put_derived(world: World, main: str, entry: dict[str, Any], numbers: Iterabl
             put_number(world, main, entry, number)
 
 
+def _pop_noted(entry: dict[str, Any], key: str, empty: Any) -> Any:
+    """周の中だけで使う `entry` の `key` を外して返す。無ければ `empty`。"""
+    return entry.pop(key) if key in entry else empty
+
+
 def put_filed(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
     """残した番号の Issue を流してよい範囲へ入れる。入れられなければ「範囲の外に起票した」を事象に残す。"""
     scope = entry.get(SCOPE)
-    origins = entry.pop(FILED_FROM) if FILED_FROM in entry else {}
-    wished = entry.pop(FILED_WISHED) if FILED_WISHED in entry else []
-    patrols = entry.pop(FILED_BY) if FILED_BY in entry else {}
-    for number in entry.pop(JUST_FILED) if JUST_FILED in entry else []:
+    origins, patrols = _pop_noted(entry, FILED_FROM, {}), _pop_noted(entry, FILED_BY, {})
+    wished = _pop_noted(entry, FILED_WISHED, [])
+    for number in _pop_noted(entry, JUST_FILED, []):
         try:
             kind = patrols[str(number)] if str(number) in patrols else None
             rule = None if kind is None else patrol_rule(world, state, main, entry, kind)

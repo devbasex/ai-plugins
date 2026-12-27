@@ -579,6 +579,28 @@ def _sh_usable(
     return None
 
 
+def _write_sh(rc_file: Path, body: str, got: Any) -> str | None:
+    """`ndf.sh` に `body` を書き、書けずに残したときはその理由を返す（書けたら None）。`got` は判定のときに読んだ本文と実体（無ければ None）。"""
+    try:
+        # 新しく置くときは既存の名前を上書きしない公開にし、判定の後に現れたファイルを残す
+        write_keeping_owner(
+            rc_file,
+            body,
+            before_write=_inherited_acl_guard if got is not None else _new_sh_guard,
+            before_replace=None if got is None else (lambda: _same_as_read(rc_file, got.ident)),
+            exclusive=got is None,
+        )
+    except (Changed, FileExistsError):
+        return CHANGED
+    except AclUnknown:
+        return KEEP_NEW_SH_UNKNOWN
+    except InheritedAcl:
+        return KEEP_NEW_SH if got is None else KEEP_SH
+    except OSError:
+        return KEEP_SH
+    return None
+
+
 def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> tuple[Leftover, tuple[int, ...] | None]:
     """`ndf.sh` を置き、その結果と、macOS で ACL を確かめずに残したとき（同じ中身）は本文を読んだ実体の識別情報を返す。
 
@@ -602,24 +624,8 @@ def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSee
             return done, (None if linux else got.ident)
     if not apply:
         return (done if got is not None else done._replace(reason=done.reason + NEW_SH_PENDING)), None
-    try:
-        # 新しく置くときは既存の名前を上書きしない公開にし、判定の後に現れたファイルを残す
-        write_keeping_owner(
-            place.rc_file,
-            body,
-            before_write=_inherited_acl_guard if got is not None else _new_sh_guard,
-            before_replace=None if got is None else (lambda: _same_as_read(place.rc_file, got.ident)),
-            exclusive=got is None,
-        )
-    except (Changed, FileExistsError):
-        return Leftover(place.rc_file, "kept", CHANGED), None
-    except AclUnknown:
-        return Leftover(place.rc_file, "kept", KEEP_NEW_SH_UNKNOWN), None
-    except InheritedAcl:
-        return Leftover(place.rc_file, "kept", KEEP_NEW_SH if got is None else KEEP_SH), None
-    except OSError:
-        return Leftover(place.rc_file, "kept", KEEP_SH), None
-    return done, None
+    why = _write_sh(place.rc_file, body, got)
+    return (done if why is None else Leftover(place.rc_file, "kept", why)), None
 
 
 def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Leftover:

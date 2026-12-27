@@ -139,10 +139,8 @@ def _score(path: str, rows: list[dict[str, Any]], bodies: Iterable[Mapping[str, 
     return sum(p for p, _ in hits), [f"{reason}: {points:+d}" for points, reason in hits]
 
 
-def test_files(files: Mapping[str, str], lines: Iterable[Line]) -> dict[str, Any]:
-    """テストの `compose_files` の候補（`compose_files`）と、ファイルごとの点数・理由・サービス（`compose`）。
-
-    点数が最も高い 1 組を選ぶ。同点か、最も高い点数が負なら決めずに空にし、回答で決める。"""
+def _uses_and_groups(files: Mapping[str, str], lines: Iterable[Line]) -> tuple[dict[str, list[Line]], dict[str, tuple[str, ...]]]:
+    """ファイルごとの、使うテストのコマンドの行と、一緒に重ねる 1 組。"""
     used: dict[str, list[Line]] = {p: [] for p in files}
     groups = {p: _default_group(files, p) for p in files}
     for base in list(groups.values()):  # override は重ねる先と同じ 1 組として扱う
@@ -155,6 +153,14 @@ def test_files(files: Mapping[str, str], lines: Iterable[Line]) -> dict[str, Any
             if len(group) > 1 and path not in seen:
                 groups[path] = group
         seen.update(group)
+    return used, groups
+
+
+def test_files(files: Mapping[str, str], lines: Iterable[Line]) -> dict[str, Any]:
+    """テストの `compose_files` の候補（`compose_files`）と、ファイルごとの点数・理由・サービス（`compose`）。
+
+    点数が最も高い 1 組を選ぶ。同点か、最も高い点数が負なら決めずに空にし、回答で決める。"""
+    used, groups = _uses_and_groups(files, lines)
     rows = []
     for path in sorted(files):
         found = services(files[path])

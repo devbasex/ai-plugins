@@ -603,3 +603,33 @@ def test_hardlinked_rc_keeps_its_link_through_install_and_uninstall(plain, capsy
             assert {"path": str(path), "action": "kept", "reason": places.KEEP_RC_LINKED} in items
     assert os.path.samefile(bashrc, profile)
     assert bashrc.stat().st_nlink == 2
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("unmarked", "NDF のマーカーが無い（利用者のファイル）ので書かない"),
+        ("edited", "配った形と違う行が 1 行ある。NDF の行を手で外す"),
+        ("unwritable", places.KEEP_SH),
+    ],
+)
+def test_ndf_sh_that_is_not_ours_or_cannot_be_written_is_kept(devbase, monkeypatch, capsys, case, reason):
+    # 現状固定（#7324）: 利用者のファイル・手を加えたファイル・置き換えの OSError は、中身を変えずに kept で返す
+    rc, _ = devbase
+    sh = rc / "ndf.sh"
+    entry_cli.main(["install"])
+    if case == "unmarked":
+        put(sh, "# 利用者のファイル\n")
+    if case == "edited":
+        put(sh, sh.read_text() + "echo mine\n")
+    if case == "unwritable":
+
+        def full(*args, **kw):
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(places, "write_keeping_owner", full)
+    before = sh.read_text()
+    capsys.readouterr()
+    entry_cli.main(["install", "--no-claude-function"])
+    assert sh.read_text() == before
+    assert {"path": str(sh), "action": "kept", "reason": reason} in last_result(capsys)["out"]["items"]

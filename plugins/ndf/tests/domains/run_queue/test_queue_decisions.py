@@ -366,6 +366,24 @@ def test_設計の_PR_がマージ済みかは_承認の行が指す_PR_から�
     assert world.design_merged("main", 123, design) is merged and read == [("o/r", 12)]
 
 
+@pytest.mark.parametrize(
+    ("text", "points"),
+    [
+        ("前置き\r\n\r\n## なぜ変えたか\r\n\r\n- [x] 一\r\n1. 二\r\n* 一\r\n", ["一", "二"]),
+        ("## 変わること\n\n```\n## なぜ\n囲みの中\n```\n後\n\n| 表 |\n> 引用\nCloses: #1\n<!-- コメント -->\n🤖 署名\n", ["後"]),
+        ("## 概要\n\n### 詳しく\n\n下の行\n\n## 理由\n\n理由の行\n", ["理由の行"]),
+        ("## 概要\n\n## ほか\n\n行\n", []),
+        ("前置き\n\n## ほか\n\n行\n\n## 着手の条件\n\n- 条件\n\n## 進行\n\n- 経過\n", ["前置き", "行"]),
+        ("\n".join("abcdefg"), ["a", "b", "c", "d", "e"]),
+        ("", []),
+    ],
+    ids=["記号を外して重ねない", "囲みと表と署名", "下の見出しは別のセクション", "空の見出し", "条件と経過", "上限", "空"],
+)
+def test_本文の要点の取り方(text: str, points: list[str]) -> None:
+    # 現状固定（#7324）
+    assert decisions.points_of(text) == points
+
+
 # 設計の PR の本文（`ndf run` が AI の summary から組む形）。要点は「なぜ」「変わる」の見出しの下から取る（#6563）
 DESIGN_BODY = """Issue: https://github.com/o/r/issues/123
 
