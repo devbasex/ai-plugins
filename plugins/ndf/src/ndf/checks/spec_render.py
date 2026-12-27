@@ -455,17 +455,21 @@ def page_ndf_settings(model: SpecModel) -> str:
     return _page("ndf-settings.md", intro, body)
 
 
+def _need_text(arg: Arg) -> str:
+    """引数が必須か任意か。どれか 1 つだけを渡す組の引数なら、組の相手を示す。"""
+    others = [code(n) for n in arg.one_of if n != arg.name]
+    if len(others) == 1:
+        return f"{others[0]} とどちらか一方が必須"
+    if others:
+        return f"{'・'.join(others)} と合わせてどれか 1 つが必須"
+    return "必須" if arg.required else "任意"
+
+
 def _arg_text(arg: Arg) -> str:
     """引数 1 つを 1 行の文にする（名前・型・必須か・既定値・取りうる値・説明）。細部は引数のスキーマが持つ。"""
     name = arg.name if not arg.aliases else f"{arg.name}（{'・'.join(arg.aliases)}）"
     kind = arg.type if arg.items is None else f"array of {'array of ' if arg.repeated else ''}{arg.items}"
-    need = "必須" if arg.required else "任意"
-    others = [code(n) for n in arg.one_of if n != arg.name]
-    if len(others) == 1:
-        need = f"{others[0]} とどちらか一方が必須"
-    elif others:
-        need = f"{'・'.join(others)} と合わせてどれか 1 つが必須"
-    parts = [kind, need] + (["位置"] if arg.positional else [])
+    parts = [kind, _need_text(arg)] + (["位置"] if arg.positional else [])
     if arg.excludes:
         parts.append(f"{'・'.join(code(n) for n in arg.excludes)} と一緒に指定しない")
     if arg.default is not None:
