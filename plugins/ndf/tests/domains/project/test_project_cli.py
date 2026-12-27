@@ -95,9 +95,7 @@ def test_missing_fresh_stale_and_force(repo, capsys, last_result):
     assert [i["kind"] for i in got["items"]] == ["stale"]
 
 
-def test_old_analyzer_and_hand_written_are_stale(repo, capsys, last_result):
-    _declare(repo, None)
-    assert cli.main(["check", "--root", str(repo)]) == 3
+def test_old_analyzer_is_stale(repo, capsys, last_result):
     _declare(repo, {**_fresh_record(repo), "analyzer": check.ANALYZER - 1})
     assert cli.main(["check", "--root", str(repo)]) == 3
     assert len(last_result(capsys.readouterr().out)["items"]) == 1
@@ -127,7 +125,7 @@ def test_check_reads_the_main_directory_from_a_linked_worktree(repo, tmp_path):
     assert (dirs.top.cwd, dirs.main, dirs.common) == (linked.resolve(), repo.resolve(), (repo / ".git").resolve())
     assert check.judge(linked, False).kind == check.FRESH
     files.path(repo, "project-analysis").unlink()
-    assert check.judge(linked, False).kind == check.STALE
+    assert check.judge(linked, False).kind == check.UNKNOWN
     (repo / ".ndf" / "project.json").write_text("{", encoding="utf-8")
     assert check.judge(linked, False).kind == check.BROKEN
 
@@ -401,22 +399,20 @@ def _judged(capsys, last_result, repo: Path) -> tuple[int, list[str]]:
 @pytest.mark.parametrize(
     "text,head",
     [
-        (None, "解析の記録が無い"),
         ("{", "解析の記録が読めない: "),
         (b'{"version": "\xff"}', "解析の記録が読めない: UTF-8 として読めない"),
         ("AT", "解析の記録が形に合わない: "),
     ],
 )
-def test_a_missing_or_unreadable_record_is_stale(repo, capsys, last_result, text, head):
+def test_an_unreadable_record_is_stale(repo, capsys, last_result, text, head):
     _declare(repo, None)
     path = files.path(repo, "project-analysis")
-    if text is not None:
-        path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True)
     if isinstance(text, bytes):
         path.write_bytes(text)
     elif text == "AT":
         path.write_text(json.dumps({**_fresh_record(repo), "at": "2026-11-15T00:00:00+00:00"}), encoding="utf-8")
-    elif text is not None:
+    else:
         path.write_text(text, encoding="utf-8")
     code, reasons = _judged(capsys, last_result, repo)
     assert code == 3 and len(reasons) == 1 and reasons[0].startswith(head)

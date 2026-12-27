@@ -9,7 +9,7 @@
     ndf project protect [--digest <ハッシュ>] [--root <ディレクトリ>]                   # 設定から GitHub の ruleset を作る・直す
 
 `check` の終了コード: 0 = 新しい / 3 = 無い・古い（`--force` なら新しくても 3。種類 `not_applicable`）/ 2 = 壊れている
-（種類 `invalid`）/ 1 = 判定できない（git の外。種類 `unknown`）。LLM も GitHub も呼ばず、ファイルを書かない。
+（種類 `invalid`）/ 1 = 判定できない（git の外・解析の記録が無く、Git の履歴と設定の中身からも決められない。種類 `unknown`）。LLM も GitHub も呼ばず、ファイルを書かない。
 `measure` は `--out` だけを書き、`gh` へは読む要求だけを渡す。0 = 書けた（項目が不明でも 0）/ 1 = `--out` を書けない。
 `write` は 0 = 書けた・書くものが無い / 1 = 書けない / 2 = 既存の設定が壊れている。
 結果は 1 行の結果 JSON（形は contracts/schemas/io/project.result.schema.json）。その前に人が読む行を出す。
@@ -50,6 +50,7 @@ from ndf.domains.project import (
     release_targets,
     secret,
     strategy_cli,
+    unrecorded,
     write,
 )
 from ndf.domains.project import strategy_write as bw
@@ -62,7 +63,7 @@ TOOL = cli.tool_of(__name__)
 
 def _check(args: argparse.Namespace) -> int:
     try:
-        got = check.judge(Path(args.root).resolve(), args.force)
+        got = unrecorded.judge_unrecorded(Path(args.root).resolve(), args.force)
     except check.CheckError as exc:
         return result.emit(result.stopped(TOOL, "unknown", f"判定できない: {exc}"))
     items = [{"kind": got.kind, "reason": r} for r in got.reasons]
@@ -70,6 +71,8 @@ def _check(args: argparse.Namespace) -> int:
         return result.emit(result.result(TOOL, result.OK, "設定は新しい", items=items, metrics={"inputs": got.inputs}))
     if got.kind == check.BROKEN:
         return result.emit(result.stopped(TOOL, "invalid", "；".join(got.reasons), items=items))
+    if got.kind == check.UNKNOWN:
+        return result.emit(result.stopped(TOOL, "unknown", f"判定できない: {'；'.join(got.reasons)}", items=items))
     label = "無い" if got.kind == check.MISSING else "古い"
     return result.emit(result.stopped(TOOL, "not_applicable", "；".join(got.reasons), summary=f"設定が{label}", items=items))
 
