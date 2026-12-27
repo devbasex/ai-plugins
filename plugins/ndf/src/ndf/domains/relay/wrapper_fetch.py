@@ -9,7 +9,7 @@
 キューへ入れて次の仕事へ進む。見回りのスレッドだけが保留（`Fetcher.held`）を読み書きし、`relay.usage-busy-retry` を
 過ぎた見回りの 1 回で頼んだ時刻のまま入れ直す（#5215 の決定 7）。
 
-ログインの期限の予告（`_tell_logins`。#6586）も見回りが出す。
+ログインの期限の予告（`_tell_logins`。#6586）も見回りが通知の送り先へ送る。
 
 取得の前に、資格情報をファイルに置くアカウントのトークンを更新し（`account_renewal.keep_fresh`）、できなければ見回りが理由を画面に出す。
 """
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import queue
 import threading
-from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Union
 
@@ -186,14 +185,22 @@ class FetchSteps:
             self._log({"kind": "usage_fetch_failed", "count": len(failed), "sample": failed[:10]})
 
     def _tell_logins(self, now: float) -> None:
-        """ログインの期限の予告を、画面と、設定があれば通知の送り先（`ndf notify` と同じ Slack）へ出す。見直しは `relay.login-check` 秒に 1 回。"""
+        """ログインの期限の予告を、設定があれば通知の送り先（`ndf notify` と同じ Slack）へ送る。見直しは `relay.login-check` 秒に 1 回。
+
+        画面には出さない（会話の AI が hook の知らせで案内する。#7049）。送り先が無ければ、知らせた記録も取らない（同じ登録簿を使う、
+        送り先のあるラッパーを黙らせない）。"""
         if now < self.login_check_at:
             return
         self.login_check_at = now + limits.seconds("relay.login-check")
-        for line in login_expiry.claim_notices(self.store, self.reader.login_ends(now), now):
-            self._say(line)
-            with suppress(OSError):  # noqa: NDF402 ファイル: 送信待ちへ書けなくても画面には出ている
-                outbox.notify(self.s.state_dir, "login-expiry", {"text": line, "cwd": str(self.s.cwd)}, self.s.environ)
+        ends, cwd = self.reader.login_ends(now), str(self.s.cwd)
+        if not any(login_expiry.near(end, now) for end in ends.values()):
+            return
+        try:
+            if outbox.notify_configured(outbox.lenient_notify_env(self.s.environ, cwd)):
+                for line in login_expiry.claim_notices(self.store, ends, now):
+                    outbox.notify(self.s.state_dir, "login-expiry", {"text": line, "cwd": cwd}, self.s.environ)
+        except OSError as exc:  # 設定を読めない・送信待ちへ書けなくても見回りを止めない
+            self._log({"kind": "login_notice_failed", "error": type(exc).__name__})
 
     def _tell_renewals(self, f: Fetcher) -> None:
         """トークンを更新できない理由を画面と記録に出す。同じ理由は 1 回だけで、更新できたら次の失敗でまた出す。"""
