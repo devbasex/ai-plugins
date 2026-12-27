@@ -164,13 +164,13 @@ def typed(item: str) -> bool:
 def with_design_pr(unmet: Iterable[str], pr: str) -> list[str]:
     """満たせなかった受け入れ条件 `unmet` のうち、設計の PR へのリンクの無い設計の承認の行（`<この設計の PR の URL>` の置き換え記号の
     ままの行など）を、設計の PR `pr` の 1 つの形の行にしたもの。ほかの行はそのまま（#6551）。リンクの無い行は `design_gate.pr_of` が
-    設計の承認と読まず、承認の質問が出ないためである。"""
+    設計の承認と読まず、承認の質問が出ないためである。埋めて同じになった行は 1 つにする（#7400）。"""
     filled = []
     for item in unmet:
         head, rest = _split_kind(item)
         linkless = design_gate.asks(head, rest) and design_gate.pr_of(head, rest) is None
         filled.append(design_gate.condition(pr) if linkless else item)
-    return filled
+    return list(dict.fromkeys(filled))
 
 
 def _split_kind(item: str) -> tuple[Optional[str], str]:

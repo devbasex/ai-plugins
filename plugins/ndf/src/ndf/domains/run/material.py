@@ -144,7 +144,12 @@ def _design(job: flow.Job) -> Item:
 
 def answered_criteria(data: Mapping[str, Any]) -> list[Item]:
     """記録 `data` の承認の材料の、受け入れ条件ごとの可否（`criterion`・`met`・`test`）。書かなかったら空（#6457）。"""
-    found = _told(data.get("approval_material")).criteria
+    return criteria_in(data.get("approval_material"))
+
+
+def criteria_in(told: Optional[Mapping[str, Any]]) -> list[Item]:
+    """AI が書いた承認の材料 `told` の、受け入れ条件ごとの可否。書かなかったら空。"""
+    found = _told(told).criteria
     return [] if found is None else found
 
 

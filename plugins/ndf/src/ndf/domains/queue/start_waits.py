@@ -15,6 +15,7 @@
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし `check:` の行を持つ Issue と、バージョンの確認の Issue（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
+設計の承認が済み、実装も確かめも残らない Issue も、流さずに閉じる（`design_only`。#7400）。
 ただしマージ済みの設計に「変更要求」の回答がある Issue は、ほかの条件が残っていても流して設計を直す（`redesigning`。#7192）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
 """
@@ -29,7 +30,7 @@ from ndf.core import issue_body
 from ndf.core.issue_body import blocking_start
 from ndf.domains.queue import acceptance_rows
 from ndf.domains.queue.shape import PEOPLE, UNJUDGED, VERIFYING, WAITS, held_here, issue_name, repeated_issues, waiting_issues
-from ndf.domains.run import criteria_marks, design_first, design_move, human_guide, leftover, lock, release_checks
+from ndf.domains.run import criteria_marks, design_first, design_move, design_only, human_guide, leftover, lock, release_checks
 from ndf.domains.run.issues import Ref
 from ndf.domains.run.start_conditions import (
     AFTER,
@@ -51,12 +52,16 @@ REDESIGN, REDESIGNING = "redesign", "redesigning"
 BUILDS = "builds"
 # 条件待ちの行の項目の名前: 先に作るかの判定（まだなら None）と、初期開発か（`UNNEEDED` の添字）ごとの必要でなくなった作る前の承認（`design_move.unneeded`。#7278）
 FIRST, UNNEEDED = "design_first", "unneeded"
+# 条件待ちの行の項目の名前: 設計の承認が済み、実装するものが残っていないか（`design_only.is_settled`。#7400）
+DESIGNED = "designed"
 # 条件待ちの行の項目の名前: 検証リクエストの「期待と違う」で起票した不具合（`acceptance_rows.bugs_in`。#7246）
 BUGS = "bugs"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
 NO_CONDITIONS = f"本文に `{HEADING}` を書くか、ラベル `{LABEL}` を外す"
 # マージ後の確かめが済んだ Issue を閉じる理由（#6386）
 VERIFIED = "マージ後の確かめが済んだ"
+# 設計を書けば終わる Issue を閉じる理由（#7400）
+DESIGN_DONE = "設計の承認が済み、残りが無い"
 # `## 進行` に結果が書かれて済んだ `human:` の行に、チェックと一緒に足す文（#7093）
 TICKED = "本文の `## 進行` で済んだ"
 # 人の作業が済んだことの書き方（`--status` と知らせに添える）
@@ -73,7 +78,7 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
     out: list[dict[str, Any]] = []
     for row in rows:
         old = before.get(row["number"])
-        same = old is not None and old["updated_at"] == row["updated_at"] and FIRST in old  # 前のバージョンが読んだ行は読み直す（#7192）
+        same = old is not None and old["updated_at"] == row["updated_at"] and DESIGNED in old  # 前のバージョンが読んだ行は読み直す（#7192）
         out.append(dict(old) if old is not None and same else _wait_row(row, old))
     return out
 
@@ -148,6 +153,7 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         REDESIGN: criteria_marks.redesign_of(row["body"]),
         BUILDS: row["body"] is not None and criteria_marks.builds_next(row["body"]),
         FIRST: verdict,
+        DESIGNED: design_only.is_settled(row["body"]),
         UNNEEDED: [list(design_move.unneeded(body, verdict, initial)) for initial in (False, True)],
         BUGS: acceptance_rows.bugs_in(row["body"]),
     }
@@ -196,11 +202,18 @@ def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def verified(row: Mapping[str, Any]) -> bool:
-    """条件に `check:` の行を持つか、バージョンの確認の Issue（`confirms`。#6453）か。どちらも確認だけが残っていたので、揃っても `ndf run` へ
+    """条件に `check:` の行を持つか、バージョンの確認の Issue（`confirms`。#6453）か、設計の承認が済んで実装の残らない Issue（#7400）か。どれも確認だけが残っていたので、揃っても `ndf run` へ
     流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は直し（#7192）、要求の承認の後は作るので（#7077）、閉じない。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
     if row.get(REDESIGN) is not None or row.get(BUILDS):
         return False
-    return bool(row.get("confirms")) or any(c["kind"] == CHECK for c in row["awaiting"])
+    return bool(row.get("confirms") or row.get(DESIGNED)) or any(c["kind"] == CHECK for c in row["awaiting"])
+
+
+def closing_reason(row: Mapping[str, Any]) -> tuple[str, str]:
+    """条件の揃った確認の Issue（`verified`）を閉じる理由と、本文に残す根拠。"""
+    if row.get(DESIGNED) and all(c["kind"] == DECIDE for c in row["awaiting"]):
+        return DESIGN_DONE, f"設計が承認され、実装も確かめも残っていない（本文の `{design_only.HEADING}`）"
+    return VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）"
 
 
 def human_work_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -225,7 +238,10 @@ def human_work_text(row: Mapping[str, Any]) -> str:
 
 
 def before_build(row: Mapping[str, Any]) -> bool:
-    """これから作るか設計を直す Issue か。作った後の残りを書くと、設計と要求の承認の行は着手の条件から無くなる（#7246）。"""
+    """これから作るか設計を直す Issue か。作った後の残りを書くと、設計と要求の承認の行は着手の条件から無くなる（#7246）。
+    設計の承認が済んで実装の残らない Issue は、行が残っていてもこれから作らない（#7400）。"""
+    if row.get(DESIGNED):
+        return False
     return row.get(REDESIGN) is not None or bool(row.get(BUILDS)) or any("design" in c for c in row["awaiting"])
 
 

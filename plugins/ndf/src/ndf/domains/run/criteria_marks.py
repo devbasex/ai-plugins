@@ -20,7 +20,7 @@ PR の本文の「確かめたこと」は、同じ回答が受け入れ条件�
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core import issue_body
@@ -59,6 +59,11 @@ _FILE = re.compile(r"^`?(?P<path>[\w.-]+(?:/[\w.-]+)*\.\w+)`?(?:#\S.*|\s*の?\s*
 def _comparable(text: str) -> str:
     """条件の文を照らす形。行頭のチェックボックスと、末尾の括弧書き・空白・記号を除く。"""
     return _NOISE.sub("", _TAIL.sub("", _BOX.sub("", text.strip())))
+
+
+def keyed(texts: Iterable[str]) -> dict[str, str]:
+    """条件の文 `texts` の、照らす形 → 文。`checked_body` と同じ照らし方で、同じ条件かを見分ける。"""
+    return {_comparable(text): text for text in texts}
 
 
 def tested_criteria(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -112,6 +117,17 @@ def unchecked_criteria(body: str) -> list[str]:
     lines = body.split("\n")
     checked = {_comparable(text) for _, text in _open_rows(lines, _CHECKED)}
     return [text for _, text in _open_rows(lines) if _comparable(text) not in checked]
+
+
+def plain_criteria(body: str) -> list[str]:
+    """`open_criteria` のうち、人の判断（`decide:`）を待つ行を除いたもの。"""
+    return [text for text in open_criteria(body) if _judgement(text) is None]
+
+
+def has_criteria(body: str) -> bool:
+    """本文の `## 受け入れ条件` の章に、人の判断（`decide:`）でない条件の行があるか（チェックの有無によらない）。"""
+    lines = body.split("\n")
+    return any(_judgement(text) is None for row in (_OPEN, _CHECKED) for _, text in _open_rows(lines, row))
 
 
 def checked_body(body: str, done: Mapping[str, str]) -> Optional[str]:

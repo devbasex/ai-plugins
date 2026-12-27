@@ -77,6 +77,6 @@ def drawing_note(data: Mapping[str, Any], body: str) -> str:
         f"\n\n## 先に作る設計（ndf run）\n\nこの Issue は、実装の前に {makes} を作り、人の承認を取る。この PR では {makes} だけを作り、コード・テスト・設定は変えない。\n\n"
         "- 保存先はリポジトリの決まりに従う。決まりが無ければ、設計書は `issues/<Issue の番号>/design.md`、画面モックは `issues/<Issue の番号>/mock/` の静的な HTML と、それを撮った PNG にする\n"
         f"- 本文の `{HEADING}` の「決めること」は、推す案で書く。新しく人が決めることが出たら、`decide: <決めること> → 推す案: <案>（理由: <理由>）` の形で unmet に書く。設計の承認の質問に一緒に載る\n"
-        "- 受け入れ条件は満たしたと数えず、実装の残りとして unmet に書く。設計の承認の行は `ndf run` が足す\n"
+        f"{design_gate.ANSWERS}"
         "- summary には、設計で決めたことと理由・捨てた案・危険を、承認する人が 1 画面で読める量で書く"
     )

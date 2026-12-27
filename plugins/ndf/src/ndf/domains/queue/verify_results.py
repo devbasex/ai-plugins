@@ -32,7 +32,7 @@ from typing import Any, Optional, Protocol
 from ndf import identity
 from ndf.core import issue_sections
 from ndf.domains.queue import verifications, verify_plan
-from ndf.domains.run import remeasure, start_conditions
+from ndf.domains.run import design_only, operation, remeasure, start_conditions
 
 RESULTS = start_conditions.RESULTS_HEADING
 # 行ごとの結果
@@ -319,7 +319,7 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     | 人にしかできない | 行を `human:` に書き換える |
     | 検証困難 | `apply_result` の検証困難と同じ（行を外し、検知の行があれば切り出す） |
     | 手段が足りない | 環境ごとに 1 件の Issue にまとめて行を足し、行は残す |
-    | 作業 | 作業の Issue を起票して行を外す |
+    | 作業 | 作業の Issue を起票して行を外す。設計の承認が済んだ Issue（`design_only`）なら、起票せずにその Issue の手順へ移し、運用の Issue にする（#7400） |
     | 重複 | 行を外す |
 
     `context` は `at`・`version`・`since`。書いた結果（`sort`・`closed`・`filed`）を返す。"""
@@ -339,6 +339,10 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
         if found is not None:
             add_result_line(issues, int(found[1]), f"- {issues.link(number)}: {text}", LACKING_ROWS)
             prune_lacking(issues, int(found[1]))
+    elif sort == verify_plan.WORK and operation.HANDS_OVER and (design_only.is_settled(body) or _in_steps(row, body)):
+        _move_to_steps(issues, number, body)
+        add_result_line(issues, number, f"- この Issue の手順へ移した: {text}（{context['at']}・NDF {context['version']}・仕分け）")
+        return {"sort": sort, "closed": False, "filed": None}
     elif sort == verify_plan.WORK:
         filed = issues.file(f"確かめから切り出した作業: {row['what']}", _work_text(issues, row, sorted_), context["since"])
         _drop_row(issues, number, body, text)
@@ -347,6 +351,23 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     note = "".join(f" {v}" for v in (str(sorted_["reason"]).strip(), filed and f"→ {filed}") if v)
     add_result_line(issues, number, f"- {SORT_WORDS[sort]}: {text}（{context['at']}・NDF {context['version']}・仕分け）{note}")
     return {"sort": sort, "closed": _close_if_done(issues, number, text), "filed": filed}
+
+
+def _in_steps(row: Mapping[str, Any], body: str) -> bool:
+    """`check:` の行 `row` の作業が、もう本文の `## 手順` にあるか（同じ Issue のほかの行と一緒に移した）。"""
+    return str(row["what"]) in {step.text for step in operation.steps_of(body)}
+
+
+def _move_to_steps(issues: Issues, number: int, body: str) -> None:
+    """設計の承認の後に残った作業を、その Issue の `## 手順` へ移し、運用の Issue にする。別の Issue を起票すると、同じころに人が出した
+    指示と食い違っても気づけない（#7400）。作業の結果を見る確かめが先に流れないよう、残る `check:` の行は順のまま全部移す。"""
+    left = [c for c in start_conditions.read_conditions(body) if c["kind"] == start_conditions.CHECK and not c["checked"]]
+    steps = [operation.Step(operation.AI, str(c["what"])) for c in left if not _in_steps(c, body)]
+    issues.add_label(number, operation.LABEL)
+    if steps:
+        issues.put_steps(number, operation.steps_section([*operation.steps_of(body), *steps]))
+    for c in left:
+        _drop_row(issues, number, issues.body(number), str(c["text"]))
 
 
 def _file_lacking(issues: Issues, row: Mapping[str, Any], since: str) -> str:
