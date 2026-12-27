@@ -67,8 +67,8 @@ def in_intake(question: Mapping[str, Any]) -> bool:
 
 
 def shown(question: Mapping[str, Any], now: Optional[datetime] = None) -> bool:
-    """フロントに出すか: 受け付けを通らない質問・人へ出した質問・捌かれずに時間を過ぎた質問。"""
-    return not in_intake(question) or past_due(question, now)
+    """フロントに出すか: 受け付けを通らない質問・人へ出した質問・捌かれずに時間を過ぎた質問。学ぶ問いは出さない。"""
+    return not files.is_learn(question) and (not in_intake(question) or past_due(question, now))
 
 
 def triage(question: Mapping[str, Any]) -> Optional[str]:

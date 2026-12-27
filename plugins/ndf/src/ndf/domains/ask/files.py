@@ -23,9 +23,16 @@ QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-recei
 FORWARDED, NOTED = "ask-forwarded", "ask-noted"
 SPENT = "ask-spent"  # 守りの質問（`permit`）の許しを使ったマーカー（#6703）
 APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
+REPLIED = "ask-replied"  # 学ぶ問い（`learn`）を終わらせない返事（#6736）
 # 質問を残した時刻の項目
 ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
+LEARN = "ndf-ask:learn"  # 学ぶ問いの区分（#6736）
+
+
+def is_learn(question: Mapping[str, Any]) -> bool:
+    """学ぶ問いか。回答が任意なので、回答待ちにも知らせにも数えない。"""
+    return question.get("source") == LEARN
 
 
 def question_file(folder: Path, row: str, ident: str) -> Path:
@@ -69,6 +76,8 @@ def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
     viewed = {**row, "state": state, "answer": answer, "retracted": settled.get(RETRACTED), "delivered_at": received.get("at")}
     if row.get("kind") == VERIFICATION:
         viewed["issue"] = read_json(question_file(folder, APPLIED, row["id"]))
+    if is_learn(row):
+        viewed["reply"] = read_json(question_file(folder, REPLIED, row["id"]))
     return viewed
 
 
@@ -94,11 +103,11 @@ def said(answer: Mapping[str, Any]) -> str:
 
 
 def unreceived_questions(state_dir: Path, session: str) -> list[dict[str, Any]]:
-    """会話 `session` が出し、まだ回答を受け取っていない質問（取り下げたものを除く）を、出した順に並べる。"""
+    """会話 `session` が出し、まだ回答を受け取っていない質問（取り下げたものと学ぶ問いを除く）を、出した順に並べる。"""
     folder = state_dir / place_paths.rel("ndf-ask")
     names = os.listdir(folder) if folder.is_dir() else []
     found = [q for n in names if not question_file(folder, RECEIVED, n).exists() and (q := question_at(folder, n)) is not None]
-    return sorted((q for q in found if q["session"] == session and q["state"] != RETRACTED), key=lambda q: q[ASKED_AT])
+    return sorted((q for q in found if q["session"] == session and q["state"] != RETRACTED and not is_learn(q)), key=lambda q: q[ASKED_AT])
 
 
 def receive_answers(state_dir: Path, session: str) -> list[dict[str, Any]]:

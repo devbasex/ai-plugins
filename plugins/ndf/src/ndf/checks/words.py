@@ -107,7 +107,7 @@ def _exempt_from(glossary: Mapping[str, Any]) -> dict[str, frozenset[str]]:
     names = [t["term"] for t in glossary["terms"]]
     exempt: dict[str, set[str]] = {}
     for term in glossary["terms"]:
-        for w in _listed(term, "deprecated"):
+        for w in (*_listed(term, "deprecated"), *_listed(term, "deprecated_standalone")):
             exempt.setdefault(w, set()).update(_listed(term, "deprecated_except"))
     for w, phrases in exempt.items():
         phrases.update(n for n in names if w in n)
