@@ -25,9 +25,12 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import textwrap
 from pathlib import Path
 from unittest.mock import MagicMock
+
+import pytest
 
 
 # ---------------------------------------------------------------------------
@@ -406,14 +409,15 @@ def test_sessionstarttime_affects_report_header(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_unit_only_session_creates_no_reports(pytester):
+@pytest.mark.parametrize("xdist_args", [(), ("-n", "4")], ids=["serial", "n4"])
+def test_unit_only_session_creates_no_reports(pytester, xdist_args):
     pytester.makepyfile(
         test_unit="""
         def test_add():
             assert 1 + 1 == 2
         """
     )
-    result = pytester.runpytest_subprocess()
+    result = pytester.runpytest_subprocess(*xdist_args)
     result.assert_outcomes(passed=1)
     assert not (pytester.path / "reports").exists()
 
@@ -431,3 +435,116 @@ def test_pwk_marker_session_creates_report(pytester):
     result = pytester.runpytest_subprocess()
     result.assert_outcomes(passed=1)
     assert list((pytester.path / "reports").glob("*/report.md"))
+
+
+# ---------------------------------------------------------------------------
+# (f) 並列実行でも出力先は 1 つにそろう (#7375)
+# ---------------------------------------------------------------------------
+
+_EVIDENCE_CASES = 4
+
+
+@pytest.fixture()
+def evidence_project(pytester):
+    """trace と HAR を残す test を 4 件持つプロジェクト。
+
+    出力先を決める時計をプロセスごとに 10 秒ずつずらし、秒をまたぐ並列実行を待たずに再現する。
+    """
+    pytester.makeconftest(
+        """
+        import datetime as real_dt
+        import os
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        import pytest
+        from playwright_kit.fixtures import evidence
+
+        _worker = os.environ.get("PYTEST_XDIST_WORKER")
+        _skew = real_dt.timedelta(seconds=10 * (int(_worker[2:]) + 1) if _worker else 0)
+
+        class _SkewedDatetime(real_dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return super().now(tz) - _skew
+
+        evidence._dt = SimpleNamespace(datetime=_SkewedDatetime)
+
+        @pytest.fixture(scope="session")
+        def playwright():
+            return MagicMock()
+
+        def _new_context(**kwargs):
+            # 本物と同じく、HAR は context を閉じたときに書く
+            ctx = MagicMock()
+            # pytest-playwright は閉じる前に、保存先を渡さない stop() も呼ぶ
+            ctx.tracing.stop.side_effect = lambda path=None: path and Path(path).write_bytes(b"PK")
+            ctx.close.side_effect = lambda: Path(kwargs["record_har_path"]).write_text("{}", encoding="utf-8")
+            return ctx
+
+        @pytest.fixture(scope="session")
+        def browser():
+            browser = MagicMock()
+            browser.new_context.side_effect = _new_context
+            return browser
+        """
+    )
+    pytester.makepyfile(
+        test_e2e=f"""
+        import pytest
+
+        @pytest.mark.parametrize("case", range({_EVIDENCE_CASES}))
+        def test_case(pwk_evidence, case):
+            pass
+        """
+    )
+    return pytester
+
+
+def _run_evidence_project(project, *args: str) -> None:
+    # playwright_kit を pytest-playwright より先に読み込む順序 (HAR の上書きに不利な側) に固定する
+    project.runpytest_subprocess("-p", "playwright-kit", *args).assert_outcomes(passed=_EVIDENCE_CASES)
+
+
+def _run_dirs(project) -> list[Path]:
+    return sorted((project.path / "reports").glob("*"))
+
+
+def _assert_complete(out_dir: Path) -> None:
+    assert (out_dir / "report.md").is_file()
+    assert len(list(out_dir.glob("*/trace.zip"))) == _EVIDENCE_CASES
+    assert len(list(out_dir.glob("*/request.har"))) == _EVIDENCE_CASES
+
+
+@pytest.mark.parametrize("xdist_args", [(), ("-n", "4")], ids=["serial", "n4"])
+def test_default_run_puts_report_and_evidence_in_one_dir(evidence_project, xdist_args):
+    _run_evidence_project(evidence_project, *xdist_args)
+
+    (run_dir,) = _run_dirs(evidence_project)
+    _assert_complete(run_dir)
+
+
+@pytest.mark.parametrize("xdist_args", [(), ("-n", "4")], ids=["serial", "n4"])
+def test_explicit_out_dir_gets_report_and_evidence(evidence_project, xdist_args):
+    _run_evidence_project(evidence_project, "--pwk-out-dir", "artifacts", *xdist_args)
+
+    _assert_complete(evidence_project.path / "artifacts")
+    assert not (evidence_project.path / "reports").exists()
+
+
+def test_old_parallel_run_is_pruned_with_its_evidence(evidence_project):
+    reports = evidence_project.path / "reports"
+    now = _dt.datetime.now()
+    recent = reports / (now - _dt.timedelta(days=6)).strftime("%Y%m%d-%H%M%S")
+    old = reports / (now - _dt.timedelta(days=8)).strftime("%Y%m%d-%H%M%S")
+    for aged in (recent, old):
+        _run_evidence_project(evidence_project, "-n", "4")
+        _run_dirs(evidence_project)[-1].rename(aged)
+
+    _run_evidence_project(evidence_project)
+
+    *kept, latest = _run_dirs(evidence_project)
+    assert kept == [recent]
+    _assert_complete(recent)
+    _assert_complete(latest)

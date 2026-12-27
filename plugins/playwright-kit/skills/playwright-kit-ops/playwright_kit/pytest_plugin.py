@@ -116,7 +116,7 @@ def pytest_configure(config: pytest.Config) -> None:
         config.addinivalue_line("markers", f"{name}: {doc}")
 
     # evidence は pytest-playwright の ``new_context`` を上書きする。同名の fixture は後に登録した
-    # plugin のものが勝ち、entry-point の読み込み順は環境ごとに変わるので、全部が読み込まれた後に登録する。
+    # plugin のものが勝ち、entry-point の読み込み順は環境ごとに変わるので、全部が読み込まれた後に登録する (#7375)。
     config.pluginmanager.import_plugin("playwright_kit.fixtures.evidence")
 
     # 動的 fixture 登録のため、可能なら Config を early load する。
@@ -155,6 +155,18 @@ def pytest_configure(config: pytest.Config) -> None:
                 config.option.video = "on"
     except (ValueError, AttributeError):
         pass
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node) -> None:
+    """xdist の worker を起動する前に、親プロセスが決めた出力先を渡す (#7375)。
+
+    worker ごとに決めると、証跡と report.md が別の ``reports/<run-id>/`` に分かれる。
+    ここではパスを決めるだけで、ディレクトリは作らない (#5765)。
+    """
+    from playwright_kit.fixtures.evidence import WORKER_OUT_DIR_KEY, _resolve_out_dir
+
+    node.workerinput[WORKER_OUT_DIR_KEY] = str(_resolve_out_dir(node.config))
 
 
 # ---------------------------------------------------------------------------
