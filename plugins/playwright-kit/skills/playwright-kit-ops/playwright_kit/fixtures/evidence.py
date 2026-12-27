@@ -4,6 +4,7 @@ pytest-playwright が提供する ``new_context`` / ``context`` / ``page``
 fixture と組み合わせて、test 関数ごとに以下を自動収集する:
 
 - HAR: ``new_context`` の引数に ``record_har_path`` を inject
+  (設定の ``verify_tls`` と Basic 認証も同じ fixture で渡す)
 - trace: ``context.tracing.start`` / ``stop`` (``--pwk-no-evidence`` で無効化)
 - console.error / pageerror: page listener として attach
   (``tolerated_console_errors`` / ``tolerated_page_errors`` でフィルタ)
@@ -20,11 +21,12 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 import pytest
 
 from playwright_kit.config import Config, PlaywrightConfig
+from playwright_kit.fixtures.auth import _target_context_args
 
 
 # ---------------------------------------------------------------------------
@@ -254,30 +256,24 @@ def _resolve_har_mode(pytestconfig, pwk_config) -> str:
     return PlaywrightConfig().har_mode
 
 
-@pytest.fixture()
-def new_context(new_context, browser_context_args, request, pytestconfig, pwk_out_dir, _pwk_config_optional) -> Callable[..., Any]:
-    """pytest-playwright の ``new_context`` を override し、1 test = 1 HAR を実現する (Codex Major 1)。
+def _context_args_from_config(config: Config, fixturenames: Iterable[str]) -> dict[str, Any]:
+    """設定の ``verify_tls`` と、test が使うロールの Basic 認証を context の引数にする。"""
+    names = set(fixturenames)
+    return _target_context_args(
+        base_url=config.base_url,
+        basic_auth_user=config.basic_auth.user,
+        basic_auth_password=config.basic_auth.password,
+        verify_tls=config.verify_tls,
+        requires_basic_auth=any(
+            role.login.requires_basic_auth and f"pwk_role_{role_id}" in names for role_id, role in config.roles.items()
+        ),
+    )
 
-    - ``request.node`` ごとの ``case_dir/request.har`` を ``record_har_path`` に足して本家へ渡す。
-    - ``browser_context_args`` は override しない。function scope の override を挟むと、利用者が
-      session scope で上書きした ``browser_context_args`` が ScopeMismatch になる (#7373)。
-    - 利用者が ``browser_context_args`` (fixture / marker) か引数で決めた HAR の設定は上書きしない。
-    - ``--pwk-no-evidence`` が True なら HAR 収集を OFF。
-    - HAR mode (Issue #62):
-      - ``--pwk-har-mode none`` (または config ``playwright.har_mode: none``):
-        ``record_har_path`` を inject しない。
-      - ``minimal`` (default): ``record_har_mode="minimal"`` でメタデータのみ
-        記録。Basic 認証 + redirect 連続時の ``ERR_ABORTED`` race を回避する。
-      - ``full``: Playwright 既定の full HAR (body + content) を記録。
-    """
-    if pytestconfig.getoption("pwk_no_evidence", default=False):
-        return new_context
 
-    har_mode = _resolve_har_mode(pytestconfig, _pwk_config_optional)
+def _har_context_args(har_mode: str, case_dir: Path) -> dict[str, Any]:
+    """HAR を ``case_dir/request.har`` に残す context の引数。``none`` なら空。"""
     if har_mode == "none":
-        return new_context
-
-    case_dir = pwk_out_dir / _safe_case_slug(request.node)
+        return {}
     case_dir.mkdir(parents=True, exist_ok=True)
     har_args = {"record_har_path": str(case_dir / "request.har")}
     if har_mode == "minimal":
@@ -288,14 +284,42 @@ def new_context(new_context, browser_context_args, request, pytestconfig, pwk_ou
     else:  # "full"
         # 既存挙動 (body 含む) を維持しつつ content だけは省略する。
         har_args["record_har_content"] = "omit"
+    return har_args
+
+
+@pytest.fixture()
+def new_context(new_context, browser_context_args, request, pytestconfig, pwk_out_dir, _pwk_config_optional) -> Callable[..., Any]:
+    """pytest-playwright の ``new_context`` を override し、1 test = 1 HAR を実現する (Codex Major 1)。
+
+    - 設定の ``verify_tls`` を渡す。``requires_basic_auth`` のロールを使う test には
+      Basic 認証も渡す (HAR の設定に関わらず効く)。ロールは test の引数か、その
+      fixture の引数で見分ける。context を作った後に ``request.getfixturevalue`` で
+      呼んだロールは見分けられない。
+    - ``request.node`` ごとの ``case_dir/request.har`` を ``record_har_path`` に足して本家へ渡す。
+    - ``browser_context_args`` は override しない。function scope の override を挟むと、利用者が
+      session scope で上書きした ``browser_context_args`` が ScopeMismatch になる (#7373)。
+    - 利用者が ``browser_context_args`` (fixture / marker) か引数で決めた値は上書きしない。
+    - ``--pwk-no-evidence`` が True なら HAR 収集を OFF。
+    - HAR mode (Issue #62):
+      - ``--pwk-har-mode none`` (または config ``playwright.har_mode: none``):
+        ``record_har_path`` を inject しない。
+      - ``minimal`` (default): ``record_har_mode="minimal"`` でメタデータのみ
+        記録。Basic 認証 + redirect 連続時の ``ERR_ABORTED`` race を回避する。
+      - ``full``: Playwright 既定の full HAR (body + content) を記録。
+    """
+    args: dict[str, Any] = {}
+    if _pwk_config_optional is not None:
+        args.update(_context_args_from_config(_pwk_config_optional, request.fixturenames))
+    if not pytestconfig.getoption("pwk_no_evidence", default=False):
+        args.update(_har_context_args(_resolve_har_mode(pytestconfig, _pwk_config_optional), pwk_out_dir / _safe_case_slug(request.node)))
 
     # 本家は browser_context_args・marker・引数を展開して渡すので、同じ名前を足すと TypeError になる。
     marker = request.node.get_closest_marker("browser_context_args")
     user_args = {**(browser_context_args or {}), **(marker.kwargs if marker else {})}
-    har_args = {k: v for k, v in har_args.items() if k not in user_args}
+    args = {k: v for k, v in args.items() if k not in user_args}
 
     def _new_context(**kwargs: Any) -> Any:
-        return new_context(**{**har_args, **kwargs})
+        return new_context(**{**args, **kwargs})
 
     return _new_context
 

@@ -29,12 +29,13 @@ target:
 
   # サイト全体に Basic 認証が掛かっている場合のみ指定 (掛かっていなければ削除可)。
   # 省略時は空文字列が入り、role 側で `requires_basic_auth: true` を指定した
-  # role のみが Basic 認証ヘッダを要求する。
+  # role のみが Basic 認証ヘッダを要求する。認証情報は、その role の
+  # ``pwk_role_<id>`` を使うテストから base_url の origin にだけ送る。
   # basic_auth:
   #   user: ${BASIC_AUTH_USER}
   #   password: ${BASIC_AUTH_PASSWORD}
 
-# --- TLS 検査 (false で curl -k 相当) ---------------------------
+# --- TLS 検査 (false で curl -k 相当。ログインとテスト本体の両方に効く) ---
 verify_tls: false
 
 # --- ロール別ログイン情報 ---------------------------------------

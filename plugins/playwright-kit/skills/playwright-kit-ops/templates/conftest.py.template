@@ -83,8 +83,10 @@ def _cdp_default_context(browser, pwk_config):
 def context(request, _cdp_default_context):
     """pytest-playwright の context fixture をオーバーライド。
 
-    cdp-remote モードでは既存コンテキスト (ログイン済み Session) を返し、
+    cdp-remote モードでは既存コンテキスト (ログイン済み Session) を返す。
+    既存コンテキストには verify_tls / Basic 認証 / HAR の設定は効かない。
     local モードでは pytest-playwright 既定の context (test ごとに新規作成) をそのまま使う。
+    既定の context は new_context で作られ、verify_tls / Basic 認証 / HAR の設定が効く。
     """
     if _cdp_default_context is not None:
         return _cdp_default_context

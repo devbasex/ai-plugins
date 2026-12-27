@@ -103,7 +103,7 @@ def browser(
 
 | `browser.mode` | `context` / `page` | テストの間の分離 |
 |---|---|---|
-| `local` | pytest-playwright 既定のもの。テストごとに新しく作られ、`browser_context_args`（動画などの設定）と、テストごとの HAR の記録も効く | Cookie・localStorage は次のテストへ残らない |
+| `local` | pytest-playwright 既定のもの。テストごとに新しく作られ、`browser_context_args`（動画などの設定）と、テストごとの HAR の記録、設定の `verify_tls`・Basic 認証も効く | Cookie・localStorage は次のテストへ残らない |
 | `cdp-remote` | CDP 接続先の既存コンテキスト（ログイン済み Session）と最初のページ。テストが終わっても閉じない | 分離されない。Cookie・localStorage の変更は次のテストにも残り、HAR・動画は残らない |
 
 ```python
@@ -135,6 +135,9 @@ def page(request, context, _cdp_default_context):
         yield pg
         pg.close()
 ```
+
+`context` を書き換えるときも、上の形か `new_context` で作る。`browser.new_context()` を直接呼ぶと、設定の `verify_tls`・Basic 認証・HAR がテスト本体に効かない。
+`cdp-remote` の既存コンテキストには、この 3 つの設定は効かない。証明書と Basic 認証は、接続先の Chrome の側で通しておく。
 
 ## run.sh での利用
 
