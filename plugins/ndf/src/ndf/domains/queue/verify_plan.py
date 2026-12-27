@@ -52,6 +52,9 @@ _ROW = re.compile(rf"^\s*-\s+(?:{tracker.TICKET_MARK_FORMS}|#)(\d+)({'|'.join(MA
 LATE_TWICE = 2
 # 確かめられなかった・通らなかった行を集め直すまでの秒の方針
 RETRY = "verify.retry"
+# 環境の設定の、検証用のリポジトリの一覧の項目（#7429）と、リポジトリの名前の形（スキーマの `repo` と同じ）
+WRITABLE_REPOS = "writable_repos"
+_REPO_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
 def configured(found: settings.Settings) -> tuple[bool, dict[str, Any]]:
@@ -72,6 +75,22 @@ def missing_env(environments: Mapping[str, Any], environ: Mapping[str, str]) -> 
 def missing_env_reason(names: Sequence[str]) -> str:
     """足りない環境変数 `names` で手段が無いことの理由の文。"""
     return f"手段が無い（足りない環境変数: {', '.join(names)}）"
+
+
+def writable_repos(environment: Mapping[str, Any], environ: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """環境の設定 `environment` の `writable_repos` から、検証用のリポジトリの名前と、名前を引けず許しにならなかった環境変数の名前（#7429）。
+    手で直した設定は入れ子の中まで検査されないので、値の形をここでも見て、形の違う件は許さない。環境変数の値は返さない。"""
+    repos, unusable = [], []
+    for one in environment[WRITABLE_REPOS] if WRITABLE_REPOS in environment else []:
+        if len(one) != 1:
+            continue
+        ((kind, written),) = one.items()
+        name = environ.get(written) if kind == "env" else written
+        if name and _REPO_NAME.fullmatch(name):
+            repos.append(name)
+        elif kind == "env":
+            unusable.append(written)
+    return list(dict.fromkeys(repos)), unusable
 
 
 def line_key(row: Mapping[str, Any]) -> str:
