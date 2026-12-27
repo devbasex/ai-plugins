@@ -62,6 +62,7 @@ COMMANDS: dict[str, str] = {
     "manifests": "ndf.domains.manifests.cli",
     "models": "ndf.domains.records.models_cli",
     "launch-args": "ndf.adapters.cli",
+    "local-env": "ndf.domains.local_env.cli",
     "notify": "ndf.adapters.notify",
     "places": "ndf.domains.places.cli",
     "project": "ndf.domains.project.cli",

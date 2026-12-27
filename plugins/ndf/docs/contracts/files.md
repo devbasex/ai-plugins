@@ -48,6 +48,9 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `launch-pruned` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-pruned` | record | — | 月の掃除を終えた月（YYYY-MM。#2944） | replaced | 内部（予告なく変えてよい） |
 | `launch-weights` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-weights.json` | measured | — | 出現率の計算（#2944。実験の記録と使用量ログから作り直せるコピー）。期間を過ぎた項目は、出現率の計算と月の掃除が消す | replaced | 内部（予告なく変えてよい） |
 | `launch-weights-lock` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-weights.json.lock` | exchange | — | 出現率のファイルの書き換えの排他（#2944。出現率の計算と月の掃除） | kept | 内部（予告なく変えてよい） |
+| `local-env` | `ndf` repo:.ndf | `local-env.json` | ndf_settings | 追跡 | 人と AI（Skill local-env。ローカル検証環境の環境定義。nd-factory の nd ランタイムも読む） | kept | 内部（予告なく変えてよい） |
+| `local-env-compose` | `ndf-var` main:.ndf/var | `local-env-compose.json` | record | — | ndf local-env up（環境定義から作った compose の定義） | replaced | 内部（予告なく変えてよい） |
+| `local-env-state` | `ndf-var` main:.ndf/var | `local-env-state.json` | record | — | ndf local-env（ポート・本人が止めたか・写したファイルの一覧） | replaced | 内部（予告なく変えてよい） |
 | `mvv` | `ndf` repo:.ndf | `mvv.json` | ndf_settings | 追跡 | 人の承認（M7） | kept | 内部（予告なく変えてよい） |
 | `mvv-body` | `ndf` repo:.ndf | `mvv.md` | ndf_settings | 追跡 | 人の承認（M7） | kept | 内部（予告なく変えてよい） |
 | `mvv-signals` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-signals.jsonl` | record | — | cross-review の見送りの兆候（M7） | kept | 内部（予告なく変えてよい） |

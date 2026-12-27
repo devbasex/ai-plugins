@@ -29,6 +29,8 @@ DOCKER = _DEFAULT_DOCKER
 PROJECT_LABEL = "com.docker.compose.project"
 SERVICE_LABEL = "com.docker.compose.service"
 WORKDIR_LABEL = "com.docker.compose.project.working_dir"
+# 実行系の一覧の書式の、コンテナの名前の列
+NAMES = "{{.Names}}"
 _PROJECT_UNSAFE = re.compile(r"[^a-z0-9_-]")
 
 Runner = Callable[[list[str], Optional[Path], Optional[Mapping[str, str]]], Completed]
@@ -61,6 +63,11 @@ def compose_project(name: str) -> Optional[str]:
     """compose のプロジェクト名（実行系と同じく小文字へ揃え、`a-z0-9_-` 以外と先頭の `-`・`_` を落とす）。空なら `None`。"""
     got = _PROJECT_UNSAFE.sub("", name.lower()).lstrip("-_")
     return got if got else None  # noqa: NDF501 利用者の入力: 使える文字の無い名前は compose の名前を持たない
+
+
+def label_column(label: str) -> str:
+    """実行系の一覧の書式の、ラベル `label` の値の列。"""
+    return f'{{{{.Label "{label}"}}}}'
 
 
 def in_project(project: str) -> tuple[str, str]:
@@ -116,11 +123,11 @@ class Shell:
     def containers(self, project: str, service: Optional[str] = None) -> list[str]:
         """プロジェクト（とサービス）の動いているコンテナの名前。読めなければ空。"""
         of_service = ["--filter", f"label={SERVICE_LABEL}={service}"] if service else []
-        return self._words("ps", *in_project(project), *of_service, "--format", "{{.Names}}")
+        return self._words("ps", *in_project(project), *of_service, "--format", NAMES)
 
     def services(self, project: str) -> list[str]:
         """プロジェクトで動いているサービスの名前（1 回の `docker ps`）。読めなければ空。"""
-        return self._words("ps", *in_project(project), "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}')
+        return self._words("ps", *in_project(project), "--format", label_column(SERVICE_LABEL))
 
     def _words(self, *args: str) -> list[str]:
         """実行系の一覧のコマンドが返した語。失敗したら空。"""

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "local-env.result.schema.json",
+  "title": "ndf local-env の結果 JSON",
+  "description": "ndf local-env が標準出力の最後の 1 行に出す結果 JSON。metrics は nd-factory の nd-app status --json と同じ形で、2 つの道のどちらで動いても読み手は同じに読める。消した後（remove）と止まったとき（stopped）は空",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "local-env"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "環境の状態。nd-app がほかの項目を足しても写さない",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "環境の名前（リポジトリのフォルダの名前から作る）"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "running",
+            "stopped",
+            "failed"
+          ],
+          "description": "準備中・動作中・停止中・起動できない"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "停止理由。止まっているときだけ入り、一度も立てていなければ null。last_session・idle・storage は nd-app だけが返す",
+          "enum": [
+            "user",
+            "last_session",
+            "idle",
+            "machine",
+            "storage",
+            null
+          ]
+        },
+        "memory_mb": {
+          "type": "object",
+          "description": "使っているメモリ（MB）",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "合計"
+            },
+            "db": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "残すデータを持つサービスの分"
+            }
+          },
+          "required": [
+            "total",
+            "db"
+          ]
+        },
+        "storage_mb": {
+          "type": "object",
+          "description": "使っているストレージ（MB）",
+          "properties": {
+            "data": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "残すデータ（volumes）"
+            },
+            "rebuildable": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "作り直せるもの（イメージ・コードの写し・caches）"
+            }
+          },
+          "required": [
+            "data",
+            "rebuildable"
+          ]
+        },
+        "urls": {
+          "type": "object",
+          "description": "開く URL",
+          "properties": {
+            "local": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "同じ PC から開く URL。動いていなければ null"
+            },
+            "tailnet": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "ほかの端末から開く URL。本人の Docker の道では null"
+            }
+          },
+          "required": [
+            "local",
+            "tailnet"
+          ]
+        },
+        "code_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "動いているコードを写した時刻（UTC の ISO 8601）"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "使わない（いつも空）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  }
+}

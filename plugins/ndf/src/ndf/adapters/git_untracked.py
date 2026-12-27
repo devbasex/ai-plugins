@@ -20,3 +20,8 @@ def file_sizes(g: Git, commit: str) -> dict[str, int]:
     """コミットのツリーの追跡ファイル → 大きさ（バイト）。サブモジュールは大きさを持たないので除く。"""
     rows = (row.split("\t", 1) for row in nul_paths(g.run("ls-tree", "-r", "-l", "-z", commit)))
     return {path: int(size) for head, path in rows if (size := head.split()[-1]) != "-"}
+
+
+def untracked_files(g: Git) -> list[str]:
+    """追跡していない、無視の対象でないファイルのパス（フォルダは中のファイルまで開く）。"""
+    return nul_paths(g.run("ls-files", "--others", "--exclude-standard", "-z"))

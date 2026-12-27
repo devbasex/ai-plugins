@@ -146,6 +146,19 @@
 | --- | --- |
 | `ndf launch-args` | 引数を受けない |
 
+## `ndf local-env`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/local-env.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/local-env.result.schema.json)
+結果の `metrics`: `code_at`（string か null）・`memory_mb`（object）・`name`（string）・`reason`（string か null）・`state`（string）・`storage_mb`（object）・`urls`（object）。`items` の要素: 決まった項目を持たない
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf local-env open` | 引数を受けない |
+| `ndf local-env remove` | 引数を受けない |
+| `ndf local-env status` | 引数を受けない |
+| `ndf local-env stop` | 引数を受けない |
+| `ndf local-env up` | 引数を受けない |
+
 ## `ndf manifests`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/manifests.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/manifests.result.schema.json)

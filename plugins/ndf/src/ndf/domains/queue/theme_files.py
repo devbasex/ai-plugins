@@ -22,6 +22,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import git_untracked
 from ndf.adapters.git import Git, nul_paths
 from ndf.core import places
 from ndf.domains.queue.shape import (
@@ -72,7 +73,7 @@ def run_files(records: Iterable[Mapping[str, Any]]) -> dict[int, list[str]]:
         git = Git(Path(tree))
         changed = git.changed_files(f"{data['remote']}/{data['base']}", "HEAD", "--no-renames")
         changed += nul_paths(git.run("diff", "--name-only", "--no-renames", "-z", "HEAD"))
-        out[data["issue"]] = _code_paths([*changed, *nul_paths(git.run("ls-files", "--others", "--exclude-standard", "-z"))])
+        out[data["issue"]] = _code_paths([*changed, *git_untracked.untracked_files(git)])
     return out
 
 

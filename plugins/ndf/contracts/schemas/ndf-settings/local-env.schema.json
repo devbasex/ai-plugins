@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ndf-settings/local-env.schema.json",
+  "title": "ローカル検証環境の環境定義（.ndf/local-env.json）",
+  "description": "所有PC の中で動かすアプリと DB などの定義。nd-factory の nd ランタイムと ndf local-env が同じ形を読む。知らない項目が 1 つでもあれば立てない（ホストのフォルダ・特権・デバイス・ホストのネットワークを書ける項目は持たない）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "open",
+    "services"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ],
+      "description": "環境定義の形のバージョン"
+    },
+    "open": {
+      "$ref": "#/$defs/name",
+      "description": "ブラウザーで開くサービスの名前。そのサービスは port を持つ"
+    },
+    "services": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "サービスの名前ごとの定義",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/service"
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,30}$"
+    },
+    "inside": {
+      "type": "string",
+      "description": "コンテナの中の絶対パス。/proc・/sys・/dev・/run・/var/run と、.. を含むパスは受けない",
+      "pattern": "^/[^:\\x00-\\x1f]*[^/:\\x00-\\x1f]$",
+      "not": {
+        "pattern": "^/(proc|sys|dev|run|var/run)(/|$)|//|(^|/)\\.\\.?(/|$)"
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "image"
+          ]
+        },
+        {
+          "required": [
+            "dockerfile"
+          ]
+        }
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:@-]*$",
+          "description": "イメージの名前。dockerfile とはどちらか 1 つ"
+        },
+        "dockerfile": {
+          "type": "string",
+          "pattern": "^[^/\\x00-\\x1f][^\\x00-\\x1f]*$",
+          "not": {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          },
+          "description": "リポジトリの根からの Dockerfile の相対パス。image とはどちらか 1 つ"
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "起動のコマンドの語の配列。シェルを通さずに渡す"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "コンテナの中のポート。待ち受けは 0.0.0.0 にする"
+        },
+        "env": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "環境変数。作り物の値だけを書く（秘密の形に当たれば立てない。パスワードを埋めた URL は、ホストがすべて services の名前なら受ける）"
+        },
+        "volumes": {
+          "type": "object",
+          "description": "残すデータ。名前と、コンテナの中のパス。自動では消さない",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/inside"
+          }
+        },
+        "caches": {
+          "type": "object",
+          "description": "作り直せるもの（node_modules など）。名前と、コンテナの中のパス",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/inside"
+          }
+        },
+        "code": {
+          "$ref": "#/$defs/inside",
+          "description": "コードの写しを置く、コンテナの中のパス"
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 4096,
+          "default": 512,
+          "description": "メモリの上限（MB）"
+        },
+        "needs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "先に起動するサービス。その port が応えるまで待つ"
+        }
+      }
+    }
+  },
+  "x-ndf-location": "worktree",
+  "x-ndf-read-by": [
+    {
+      "by": "ndf local-env",
+      "when": "ローカル検証環境を立ち上げるとき（up）"
+    }
+  ],
+  "examples": [
+    {
+      "version": 1,
+      "open": "web",
+      "services": {
+        "web": {
+          "image": "node:24-slim",
+          "command": ["sh", "-c", "npm install && exec npm run dev"],
+          "port": 3000,
+          "code": "/app",
+          "caches": {
+            "modules": "/app/node_modules"
+          },
+          "needs": ["db"]
+        },
+        "db": {
+          "image": "postgres:17",
+          "port": 5432,
+          "env": {
+            "POSTGRES_PASSWORD": "example"
+          },
+          "volumes": {
+            "data": "/var/lib/postgresql/data"
+          }
+        }
+      }
+    }
+  ]
+}

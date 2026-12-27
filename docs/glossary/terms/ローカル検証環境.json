@@ -1,0 +1,6 @@
+{
+  "term": "ローカル検証環境",
+  "context": "ndf-release",
+  "meaning": "所有PC の中で、プロダクトを動かして画面と API を確かめる環境。環境定義からリポジトリに 1 つ立ち、使うときだけ起動して止める。もう動いている手元の環境に作業場所の変更を載せる `ndf worktree localenv` とは別である",
+  "source": "plugins/ndf/skills/local-env/SKILL.md"
+}

@@ -137,6 +137,20 @@ Issue の種類ごとの記載項目（必須・該当時・不要）と水準�
 
 例: `{"version": 1, "kinds": ["不具合", "機能"], "items": [{"id": "purpose", "name": "目的", "need": {"不具合": "必須", "機能": "必須"}, "level": "何を良くするかを 1〜2 文で書く"}]}`
 
+## `.ndf/local-env.json`（local-env）
+
+worktree・チーム・内部（予告なく変えてよい）・[local-env.schema.json](../../contracts/schemas/ndf-settings/local-env.schema.json)。読む工程: `ndf local-env`（ローカル検証環境を立ち上げるとき（up））
+
+所有PC の中で動かすアプリと DB などの定義。nd-factory の nd ランタイムと ndf local-env が同じ形を読む。知らない項目が 1 つでもあれば立てない（ホストのフォルダ・特権・デバイス・ホストのネットワークを書ける項目は持たない）
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `open` | name | — | — | 必須 | ブラウザーで開くサービスの名前。そのサービスは port を持つ |
+| `services` | object | — | — | 必須 | サービスの名前ごとの定義 |
+| `version` | integer | — | `1` | 必須 | 環境定義の形のバージョン |
+
+例: `{"version": 1, "open": "web", "services": {"web": {"image": "node:24-slim", "command": ["sh", "-c", "npm install && exec npm run dev"], "port": 3000, "code": "/app", "caches": {"modules": "/app/node_modules"}, "needs": ["db"]}, "db": {"image": "postgres:17", "port": 5432, "env": {"POSTGRES_PASSWORD": "example"}, "volumes": {"data": "/var/lib/postgresql/data"}}}}`
+
 ## `.ndf/mvv.json`（mvv）
 
 worktree・チーム・公開・[mvv.schema.json](../../contracts/schemas/ndf-settings/mvv.schema.json)。読む工程: `ndf records mvv`（MVV 判定と改訂の提案のとき）

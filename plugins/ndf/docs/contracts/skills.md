@@ -28,6 +28,7 @@
 | `install-wrapper` | 内部（予告なく変えてよい） | `install`<br>`uninstall`<br>`status` | — | — | — | none | Claude Code の中継（ラッパー）を入れる・外す・状態を見る |
 | `issue-discovery` | 内部（予告なく変えてよい） | `(--aspect (design\|bug\|nonfunctional\|development))?( ?--place [^ ]+)?` | — | `mvv` | — | none | 人が打つエントリポイント。ndf discover でプロジェクトの MVV に照らして 4 つの観点（設計・不具合・非機能・開発）を調べ、根拠のそろった問題だけを起票し、起票した Issue と落とした候補を理由とともに報告する |
 | `layout-review` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 画面の配置をレビューする手順 |
+| `local-env` | 内部（予告なく変えてよい） | 引数を受けない | — | `local-env`・`scoped-settings` | — | none | 所有PC の中にローカル検証環境（Web アプリ・スマートフォンのアプリの Web で動く形・GAS の検証用のスプレッドシート）を作り、立ち上げ・確かめ・停止の手順を持つ |
 | `logging-guidelines` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | ログのレベルの選び方と、秘密と個人の情報をログに出さない規則 |
 | `merged` | 内部（予告なく変えてよい） | （引数なし）<br>`[1-9][0-9]*` | — | `worktree` | — | none | 人が打つエントリポイント。ndf worktree merged でメインディレクトリへベースブランチを fast-forward でマージし、マージ済みの Pull Request の作業場所とブランチを片付けてから ndf worktree sweep を打つ。引数は Pull Request の番号（省いてよい） |
 | `ml-model-structure` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 機械学習の学習と推論のコードの置き方 |

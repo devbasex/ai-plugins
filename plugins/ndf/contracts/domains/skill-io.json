@@ -245,6 +245,17 @@
       "meaning": "画面の配置をレビューする手順"
     },
     {
+      "id": "local-env",
+      "args": [],
+      "ndf_settings": [
+        "local-env",
+        "scoped-settings"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "所有PC の中にローカル検証環境（Web アプリ・スマートフォンのアプリの Web で動く形・GAS の検証用のスプレッドシート）を作り、立ち上げ・確かめ・停止の手順を持つ"
+    },
+    {
       "id": "logging-guidelines",
       "args": [],
       "ndf_settings": [],
