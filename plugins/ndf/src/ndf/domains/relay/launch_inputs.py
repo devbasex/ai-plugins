@@ -268,31 +268,35 @@ class Reader:
         if old is None or old.stamp != stamp or now >= old.valid_until:
             self.inputs.usage = _usage(self.state_dir, self.store, now, generations, stamp)
         if need_candidates:
-            probed: Optional[dict[str, LaunchCache]] = None
-            # 外した間は見回りの初めに読み、確かめに掛ける名前と候補の名前を決める（途中で `account use` が外した間を
-            # 解いても、確かめていない名前を候補に入れない。解いた分は次の見回りで確かめる）
-            held = self._held_until(generations, now)
-            if account_files.keeps_in_keychain():
-                launch = self._start_probes(_to_probe(self.store, loaded, held))
-                self.inputs.fallback = self._fallbacks(self.inputs.fallback)
-                probed = launch()
-                accs = _judged(loaded, probed, now)
-            else:
-                accs = self._registered(loaded, now)
-            usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
-            self.inputs.registered = tuple(accs)
-            self.inputs.fetch = {n: a.generation for n, a in accs.items() if not a.needs_relogin}
-            if probed is None:
-                launch = self._start_probes(usable)
-                self.inputs.fallback = self._fallbacks(self.inputs.fallback)
-                probed = launch()
-            # 確かめの間に別のラッパーが外した名前は、候補から外す（足すことはしない。解かれた名前は次の見回りで確かめる）
-            latest = self._held_until(generations, now)
-            self.inputs.names = tuple(n for n in usable if n not in latest)
-            self.inputs.launch = probed
-            self.inputs.tried = frozenset(self.tried)
-            self._now = now
+            self._read_candidates(loaded, generations, now)
         return self.inputs
+
+    def _read_candidates(self, loaded: dict[str, reg.Account], generations: Mapping[str, str], now: float) -> None:
+        """候補・使用率の取得の対象・起動できるかのキャッシュを読み直す（`read` の `need_candidates`）。"""
+        probed: Optional[dict[str, LaunchCache]] = None
+        # 外した間は見回りの初めに読み、確かめに掛ける名前と候補の名前を決める（途中で `account use` が外した間を
+        # 解いても、確かめていない名前を候補に入れない。解いた分は次の見回りで確かめる）
+        held = self._held_until(generations, now)
+        if account_files.keeps_in_keychain():
+            launch = self._start_probes(_to_probe(self.store, loaded, held))
+            self.inputs.fallback = self._fallbacks(self.inputs.fallback)
+            probed = launch()
+            accs = _judged(loaded, probed, now)
+        else:
+            accs = self._registered(loaded, now)
+        usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
+        self.inputs.registered = tuple(accs)
+        self.inputs.fetch = {n: a.generation for n, a in accs.items() if not a.needs_relogin}
+        if probed is None:
+            launch = self._start_probes(usable)
+            self.inputs.fallback = self._fallbacks(self.inputs.fallback)
+            probed = launch()
+        # 確かめの間に別のラッパーが外した名前は、候補から外す（足すことはしない。解かれた名前は次の見回りで確かめる）
+        latest = self._held_until(generations, now)
+        self.inputs.names = tuple(n for n in usable if n not in latest)
+        self.inputs.launch = probed
+        self.inputs.tried = frozenset(self.tried)
+        self._now = now
 
     def _fallbacks(self, old: dict[str, LaunchCache]) -> dict[str, LaunchCache]:
         """従量の接続の判定。設定・記録のスタンプが同じなら打ち直さない（`tried` は判定の後に `Inputs` が当てる）。
