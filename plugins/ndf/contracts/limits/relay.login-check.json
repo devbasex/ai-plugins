@@ -1,7 +1,8 @@
 {
-  "summary": "ラッパーが、登録済みアカウントのログインの期限を見直す間隔の秒（#6586）",
+  "summary": "ラッパーと hook が、登録済みアカウントのログインの期限を見直す間隔の秒（#6586・#7049）",
   "seconds": 3600,
   "read_by": [
+    "ndf.domains.hooks.guards.login",
     "ndf.domains.relay.wrapper_fetch"
   ]
 }

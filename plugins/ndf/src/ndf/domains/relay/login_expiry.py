@@ -3,8 +3,9 @@
 期限は資格情報の `refreshTokenExpiresAt` から呼び手が引き（`account_choice.refresh_ends`・`launch_inputs.Reader.login_ends`）、
 ここは時刻だけを受ける（トークンは受け取らず、返りと記録にも載せない）。期限を読めないアカウントは、一覧では null で、予告しない。
 
-予告は期限の `relay.login-notice` 秒前から、アカウントごとに `interval` 秒に 1 回まで。知らせた時刻は登録簿の
-`.login-notice.json`（名前 → 時刻）に置き、同じ登録簿を使うラッパーが重ねて知らせない。
+通知の送り先（Slack）への予告は期限の `relay.login-notice` 秒前から、アカウントごとに `interval` 秒に 1 回まで。知らせた時刻は登録簿の
+`.login-notice.json`（名前 → 時刻）に置き、同じ登録簿を使うラッパーが重ねて知らせない。会話の AI へ伝える記録は hook が別に持つ
+（`ndf.domains.hooks.guards.login`。#7049）。
 """
 
 from __future__ import annotations
@@ -42,6 +43,11 @@ def expiry_cell(end: Optional[float]) -> Optional[str]:
         return None
 
 
+def when_text(end: float) -> str:
+    """知らせに書く期限（利用者の時間帯）。"""
+    return datetime.fromtimestamp(end).strftime("%m-%d %H:%M")
+
+
 def _notice_times(path: Path) -> dict[str, float]:
     """知らせた時刻の記録。無い・壊れていれば空（知らせ直す）。"""
     try:
@@ -66,4 +72,4 @@ def claim_notices(store: Path, ends: Mapping[str, Optional[float]], now: float) 
                 reg.write(path, {**told, **dict.fromkeys(due, now)})
     except (reg.AccountLockTimeout, OSError):  # 記録できなければ、繰り返し知らせないよう見送る
         return []
-    return [NOTICE_LINE.format(name=n, at=datetime.fromtimestamp(soon[n]).strftime("%m-%d %H:%M")) for n in due]
+    return [NOTICE_LINE.format(name=n, at=when_text(soon[n])) for n in due]
