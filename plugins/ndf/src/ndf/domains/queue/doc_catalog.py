@@ -8,6 +8,8 @@
 | 目次にあるのに無い文書・目次に載っていない文書（目次の `include` に当たるもの） | 目次 |
 | 文書の切れたリンクと画像（リポジトリの中を相対のパスで指すもの） | 文書 |
 
+断片から組み立てる文書と用語集の文書（`records.assembled.paths_at`）は、追跡していなくてもあるとみなす（#7424）。
+
 文書の説明するコード（行の `covers`）が文書より後に大きく変わったかも測る（`stale_lines`）。変わっても文書が合っていることは多いので、
 食い違いとはせず、AI に読ませる手がかりにする。
 """
@@ -97,9 +99,9 @@ def read_catalog(text: str, repository: str, path: str, repo: str) -> Catalog:
     return Catalog(repository, path, documents, include)
 
 
-def catalog_findings(catalog: Catalog, files: Sequence[str]) -> list[Finding]:
-    """目次と、リポジトリの追跡ファイル `files` の食い違い。"""
-    tracked, listed = set(files), {d.path for d in catalog.documents}
+def catalog_findings(catalog: Catalog, files: Sequence[str], built: Collection[str]) -> list[Finding]:
+    """目次と、リポジトリの追跡ファイル `files`・組み立てる文書 `built` の食い違い。"""
+    present, listed = {*files, *built}, {d.path for d in catalog.documents}
     missing = [
         Finding(
             f"目次の「{d.title}」の行が、今ある文書を指すか、消えている（`{d.path}` が無い）",
@@ -107,7 +109,7 @@ def catalog_findings(catalog: Catalog, files: Sequence[str]) -> list[Finding]:
             True,
         )
         for d in catalog.documents
-        if d.path not in tracked
+        if d.path not in present
     ]
     unlisted = [
         Finding(
@@ -136,11 +138,12 @@ def broken_links(text: str, path: str, places: Collection[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def link_findings(repo_git: Git, head: str, catalog: Catalog, files: Sequence[str]) -> list[Finding]:
-    """目次の文書の切れたリンク。本文は 1 回の git でまとめて読む。"""
+def link_findings(repo_git: Git, head: str, catalog: Catalog, files: Sequence[str], built: Collection[str]) -> list[Finding]:
+    """目次の文書の切れたリンク。組み立てる文書 `built` は、追跡していなくてもあるとみなす。本文は 1 回の git でまとめて読む。"""
     tracked = set(files)
     paths = [d.path for d in catalog.documents if d.path in tracked and d.path.lower().endswith(".md")]
-    places = {".", *tracked, *(folder for f in files for folder in _folders(f))}
+    present = {*tracked, *built}
+    places = {".", *present, *(folder for f in present for folder in _folders(f))}
     out = []
     for path, blob in zip(paths, repo_git.blobs(*(f"{head}:{p}" for p in paths)), strict=True):
         text = "" if blob is None else blob.decode("utf-8", errors="replace")

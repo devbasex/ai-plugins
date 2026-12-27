@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 from strategy_fixture import section
 
+from ndf.adapters.git import Git
+from ndf.adapters.git_untracked import tracked_files
 from ndf.domains.records import assembled, doc_parts, glossary
 from ndf.domains.records import cli as records_cli
 from ndf.domains.records import doc_parts_decide as dp
@@ -65,6 +67,13 @@ def test_split_keeps_the_summary_when_it_is_built_at_release(tmp_path: Path) -> 
     root = _repo(tmp_path, doc_parts.RELEASE)
     assert (root / "docs/app/design.md").read_text(encoding="utf-8") == DOC
     assert assembled.summary_paths(root) == ["docs/app/design.md", "docs/words.md", "docs/words/c.md"]
+
+
+@pytest.mark.parametrize("mode", [doc_parts.RELEASE, doc_parts.UNTRACKED])
+def test_paths_at_a_commit_match_the_documents_built_from_the_same_tree(tmp_path: Path, mode: str) -> None:
+    root = _repo(tmp_path, mode)
+    git = Git(root)
+    assert sorted(assembled.paths_at(git, "HEAD", tracked_files(git, "HEAD"))) == assembled.summary_paths(root)
 
 
 def test_ordinary_pr_that_changes_only_fragments_and_terms_passes_the_checks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

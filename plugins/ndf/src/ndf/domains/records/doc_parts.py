@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,6 +27,8 @@ from ndf.domains.records import files, jsonfile
 ROOT = "docs"
 PARTS = "fragments"
 COVERAGE = "coverage.json"
+# 断片のパス（根からの相対）。1 つ目が対象、2 つ目が文書のパス
+_PART = re.compile(rf"{ROOT}/([^/]+)/{PARTS}/(.+)/[^/]+\.md", re.DOTALL)
 # まとめの文書の置き方の設定の位置と値（版上げで組み立てる・追跡しない）
 SETTING = "/workflow/assembled_docs"
 RELEASE, UNTRACKED = "release", "untracked"
@@ -50,10 +53,16 @@ def parts_dirs(root: Path) -> list[Path]:
     return sorted(p for p in (root / ROOT).glob(f"*/{PARTS}") if p.is_dir())
 
 
+def document_of(part: str) -> Optional[str]:
+    """断片のパス（根からの相対）→ その断片から組み立てる文書のパス。断片を直に持つディレクトリが 1 つの文書である。断片でなければ None。"""
+    m = _PART.fullmatch(part)
+    return None if m is None else f"{ROOT}/{m[1]}/{m[2]}.md"
+
+
 def documents(parts: Path) -> dict[str, list[Path]]:
-    """文書のパス（`parts/` からの相対。拡張子なし）→ 並べた断片。断片を直に持つディレクトリが 1 つの文書である。"""
-    out: dict[str, list[Path]] = {}
-    for d in sorted({f.parent for f in parts.rglob("*.md")} - {parts}):
+    """文書のパス（`parts/` からの相対。拡張子なし）→ 並べた断片。どれが断片かは `document_of` が決める。"""
+    root, out = parts.parents[2], {}
+    for d in sorted({f.parent for f in parts.rglob("*.md") if document_of(f.relative_to(root).as_posix()) is not None}):
         files = {f.name: f for f in d.iterdir() if f.is_file() and f.suffix == ".md"}
         out[d.relative_to(parts).as_posix()] = [files[n] for n in dp.ordered(files)]
     return out

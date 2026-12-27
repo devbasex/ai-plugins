@@ -5,13 +5,15 @@
 - `guard`: ふだんの PR がまとめの文書を変えたら知らせる。まとめの文書が断片より古いことでは知らせない。版上げの PR（ブランチの名前が
   設定の `branch_strategy.release.branch` の書式に合う）と、本番ブランチを開発のブランチへ戻す PR（head が本番ブランチ）は除く
 - `view`: 読むための最新のまとめの文書を、コミットに入らない場所（保存先の表の行 `ndf-tmp` の下の `assembled/`）へ組み立てる
+- `paths_at`: コミットの中身から組み立てるまとめの文書のパス。置き方の設定によらない（文書の巡回がリンク先の有無に使う。#7424）
 - `carry_merge`: マージ先をマージするとき、PR がまとめの文書に直に書いた変更を断片へ移し、まとめの文書はマージ先の中身にする
 
-追跡しない設定（`untracked`。既定）では、どれも何もしない。
+追跡しない設定（`untracked`。既定）では、`paths_at` のほかは何もしない。
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -42,6 +44,12 @@ def _glossary_files(root: Path) -> dict[str, str]:
 def summary_paths(root: Path) -> list[str]:
     """まとめの文書のパス（根からの相対）。"""
     return sorted({*(row["path"] for row in doc_parts.build_docs(root, check=True)), *_glossary_files(root)})
+
+
+def paths_at(git: Git, commit: str, tracked: Iterable[str]) -> frozenset[str]:
+    """コミットの中身から組み立てるまとめの文書のパス。`tracked` はそのコミットの追跡ファイル。作業場所のファイルは見ない。"""
+    built = {doc for path in tracked if (doc := doc_parts.document_of(path)) is not None}
+    return frozenset({*built, *glossary.documents_at(git, commit)})
 
 
 def _release_or_sync(root: Path, head: str) -> bool:
