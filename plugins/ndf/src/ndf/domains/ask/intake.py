@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, files, shape, store, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, files, shape, store, verify, window_kind
 
 LIMIT = "ask.intake"
 # 受け付けの状態: オーガナイザーが捌くのを待つ・人へ出した
@@ -114,7 +114,8 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], la
 
 def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str) -> bool:
     """形を直した質問を人へ出す（フロントに出す）。先に出していれば何も変えずに偽。"""
-    fields = {k: reshaped[k] for k in _reshaped_fields() if k in reshaped}
+    # 置いたときに直した項目（段階に合わせた文）は元の文のものなので、形を直した質問のものか、無ければ空で置き換える
+    fields = {**{k: reshaped[k] for k in _reshaped_fields() if k in reshaped}, beginner_exit.PLAIN: reshaped.get(beginner_exit.PLAIN)}
     record = {"question": fields, "language": language, "at": files.now()}
     return files.publish_record(files.question_file(folder, files.FORWARDED, question["id"]), record)
 
