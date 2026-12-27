@@ -1,6 +1,3 @@
 {
-  "env": {
-    "NDF_HOOK_OFF": "script-chain,read-repeat,full-test,merge-production,main-dir-write"
-  },
   "enabledPlugins": {}
 }
