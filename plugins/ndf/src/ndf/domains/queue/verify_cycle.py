@@ -163,7 +163,7 @@ def _held_for_arrival(got: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
 
 
 def _write_matches(
-    world: World, main: str, rows: Sequence[Mapping[str, Any]], answers: Mapping[str, Any], ids: Any
+    world: World, main: str, rows: Sequence[Mapping[str, Any]], answers: Mapping[str, Any], ids: Mapping[str, str]
 ) -> tuple[list[dict[str, Any]], Optional[str]]:
     """検査を通した回答を元の Issue に書く。書いた結果と、書けずにやめた理由。"""
     written: list[dict[str, Any]] = []

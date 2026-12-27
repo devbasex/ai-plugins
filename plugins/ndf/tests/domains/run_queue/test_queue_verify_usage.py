@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
 from ndf.domains.queue import history, plan, shape, verify_cycle, verify_results, verify_usage
 from ndf.domains.relay import queue_window, registry
 from ndf.domains.run import release_checks
@@ -350,7 +351,9 @@ def test_人が_ndf_verify_usage_を打つと_巡回と同じ関数で条件待�
     assert [(w["issue"], w["checked"], w["closed"]) for w in written] == [(101, True, True)]
 
 
-def test_記録を読めない周と_元の_Issue_に書けない周は_読んだ位置を進めず_書けた分だけを返す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_記録を読めない周と_元の_Issue_に書けない周は_読んだ位置を進めず_書けた分だけを返す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _log(tmp_path, "w1", STOP_AND_RESUME)
     issues = Issues({101: _body(CONTINUES), 102: _body(RESTART)})
     said = _said(verify_usage.MET, ["E1"], ["E2", "E3"])

@@ -73,7 +73,9 @@ def cycle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return run
 
 
-def test_外すリポジトリは_続きだけを持つなら計画から消え_流している間は残る(cycle: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_外すリポジトリは_続きだけを持つなら計画から消え_流している間は残る(
+    cycle: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     kept, gone = str(tmp_path / "kept"), str(tmp_path / "gone")
     state = {**shape.initial(), "repos": {m: {**shape.new_entry(), "name": TOOL, "leaving": True, "running": [1]} for m in (kept, gone)}}
     state["repos"][gone][shape.AGAIN] = [1]

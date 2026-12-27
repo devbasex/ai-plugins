@@ -132,7 +132,7 @@ def _heading(section: str) -> str:
     return facts.value(pr_body.PR_BODY, section, "text")
 
 
-def _lines(body: str) -> Iterator[_Line]:
+def _fence_lines(body: str) -> Iterator[_Line]:
     """本文の行。囲みの始まりから、同じ記号の行までがコード。"""
     fence: str | None = None
     fence_pad = False
@@ -155,7 +155,7 @@ def _change_section_lines(body: str) -> dict[str, list[_Line]]:
     stops = pr_body.stop_heads()
     out: dict[str, list[_Line]] = {s: [] for s in heads.values()}
     current: str | None = None
-    for line in _lines(body):
+    for line in _fence_lines(body):
         if not line.code and line.text.startswith("## "):
             current = heads.get(line.text.rstrip())
         elif not line.code and line.text.startswith(stops):

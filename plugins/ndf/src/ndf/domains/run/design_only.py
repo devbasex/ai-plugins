@@ -37,7 +37,7 @@ class Left(NamedTuple):
     checked: list[str]
 
 
-def _waiting(answers: Sequence[Mapping[str, Any]], unmet: Sequence[str]) -> dict[str, str]:
+def _approval_waits(answers: Sequence[Mapping[str, Any]], unmet: Sequence[str]) -> dict[str, str]:
     """書き終えて設計の承認だけを待つ受け入れ条件。"""
     rows = [_WAITS.sub("", u) for u in unmet if _WAITS.search(u)]
     return criteria_marks.keyed([*rows, *(r["criterion"] for r in answers if not r["met"] and _WAITS.search(str(r["test"])))])
@@ -60,7 +60,7 @@ def sort_left(body: str, answers: Sequence[Mapping[str, Any]], unmet: Sequence[s
         return None
     kept = [u for u in unmet if not _WAITS.search(u)]
     rest = [u for u in kept if not criteria_marks.mentions_design(u)]
-    waiting = _waiting(answers, unmet)
+    waiting = _approval_waits(answers, unmet)
     done = {**criteria_marks.tested_criteria(answers), **waiting}
     open_rows = criteria_marks.keyed(criteria_marks.plain_criteria(body))
     left = {key: text for key, text in open_rows.items() if key not in done}
