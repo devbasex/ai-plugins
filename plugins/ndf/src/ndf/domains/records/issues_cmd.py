@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import functools
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -158,6 +158,11 @@ def _report(items: list[dict[str, Any]], unread: frozenset[int], reasons: Sequen
     return result.stopped(TOOL, cause, f"閉じた Issue の文書か旧い形の文書が残っている: {detail}", items=items)
 
 
+def _unread_numbers(dirs: Iterable[issues_decide.IssueDir], closed: Mapping[int, bool], missed: Collection[int]) -> set[int]:
+    """Issue のディレクトリ `dirs` の番号のうち、開閉を読めなかったもの。"""
+    return {n for d in dirs for n in d.numbers if n in missed or n not in closed}
+
+
 def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> dict[str, Any]:
     """作業場所ごとに走査し、GitHub のリポジトリごとに開閉を 1 回だけ読んで、閉じた Issue の文書と旧い形の行を返す。
 
@@ -183,7 +188,7 @@ def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> di
         closed, missed, _ = states[key] if key in states else ClosedStates({}, frozenset(), None)
         items += issues_decide.old_items(scans[root].files, scans[root].refs, str(root), scans[root].globs)
         items += issues_decide.stale_items(dirs[root], closed, missed, str(root))
-        unread |= {n for d in dirs[root] for n in d.numbers if n in missed or n not in closed}
+        unread |= _unread_numbers(dirs[root], closed, missed)
     return _report(items, frozenset(unread), [s.reason for s in states.values() if s.reason is not None])
 
 
