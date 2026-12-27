@@ -296,12 +296,14 @@ class Job:
         merging = git.commit_or_none(MERGE_HEAD)
         return git.merge_base(f"{self.data['remote']}/{self.data['base']}", "HEAD", *([merging] if merging else []))
 
-    def worktree_diff(self, only: Sequence[str] = ()) -> str:
-        """この Issue の変更の起点（`changed_since`）からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。"""
+    def worktree_diff(self, only: Sequence[str] = (), since: Optional[str] = None) -> str:
+        """この Issue の変更の起点（`changed_since`）からの、作業場所の差分。コミットの前のファイルも、先にコミットしたテストも載せる。`only` があればそのパスだけにする。
+
+        `since` があれば、そのコミットか tree を起点にする。"""
         git = Git(self.tree)
         git.run("add", "-A")
         paths = (f":(literal){p}" for p in only)
-        return diff_text(git, self.changed_since(), "--", *paths)
+        return diff_text(git, self.changed_since() if since is None else since, "--", *paths)
 
     def skip(self) -> None:
         """今の工程を、することが無いので省いたと記録する（`ndf run --status <番号>` が済みと見分ける）。"""

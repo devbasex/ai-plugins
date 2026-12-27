@@ -6,7 +6,7 @@
 2. 変えたのが文書とテストだけなら、AI に聞かずにレビューしない
 3. ほかは、読むだけの AI が Issue と差分を読んで選ぶ。迷ったらレビューする側を選ばせる
 
-AI が失敗したら工程の失敗として止まり、見分けないまま先へ進まない。
+AI が失敗するか、指示が大きすぎれば（`prompt_diff.check_fits`）工程の失敗として止まり、見分けないまま先へ進まない。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from ndf.adapters import paths
 from ndf.adapters.git import Git
-from ndf.domains.run import design_ahead, step_settings, switch
+from ndf.domains.run import design_ahead, prompt_diff, step_settings, switch
 from ndf.domains.run.docs import DOC_SUFFIX, changed_files, changes_hash, written_docs
 from ndf.domains.run.flow import Job, definition_file
 from ndf.testing.related import is_test_file
@@ -59,7 +59,7 @@ def need_review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     elif not code:
         _keep_decision(job, False, "変えたのが文書とテストだけ")
     else:
-        _ask_pick(job, step, job.worktree_diff(only=code))
+        _ask_pick(job, step, prompt_diff.job_diff(job, only=code))
 
 
 def _ask_pick(job: Job, step: Mapping[str, Any], diff: str) -> None:
@@ -69,6 +69,7 @@ def _ask_pick(job: Job, step: Mapping[str, Any], diff: str) -> None:
         job.skip()
         return
     prompt = job.prompt(step, worktree=job.tree, risks=switch.risks(), diff=diff)
+    prompt_diff.check_fits(prompt, diff)
     answer, spent, account = job.outside.decide(prompt, job.tree, step, definition_file(step["schema"]))
     job.charge(spent, account)
     _keep_decision(job, answer["pick"] != SKIP, answer["reason"], changes)

@@ -14,14 +14,12 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.secret_lines import redact
-from ndf.contracts import facts, limits
+from ndf.contracts import facts
 from ndf.core import places
-from ndf.domains.run import destination, need_review
-from ndf.domains.run.flow import Job, definition_file, diff_text, restart_review
+from ndf.domains.run import destination, need_review, prompt_diff
+from ndf.domains.run.flow import Job, definition_file, restart_review
 from ndf.domains.run.outside import Failed, Review
 
-# 指示の大きさの上限（バイト数）の方針
-PROMPT_LIMIT = "run.review-prompt"
 # 文書の簡易レビューが直しへ渡したコードの指摘と、指摘したときの tree を持つ記録の項目（読み直すと空に戻る。#7032）
 HANDED = "review_handed"
 
@@ -39,23 +37,6 @@ def _focus(job: Job) -> str:
         return ""
     rows = "".join(f"  - {f}\n" for f in found["focus"])
     return f"- このリポジトリの次の観点は必ず確かめる。指摘にする範囲と重要度は、ほかの決まりのとおりに決める\n{rows}"
-
-
-def prompt_fits(prompt: str) -> bool:
-    """レビューの指示が上限（`PROMPT_LIMIT`）に収まるか。"""
-    return len(prompt.encode()) <= int(limits.value(PROMPT_LIMIT, "count"))
-
-
-def check_fits(prompt: str, diff: str) -> None:
-    """レビューの指示 `prompt` が上限（`PROMPT_LIMIT`）を超えたら、AI を呼ばずに `Failed` で止まる（#6922）。`diff` は指示に載せた差分。
-
-    直しの AI に渡しても差分は小さくならないので、`log` を持たせずに人へ返す。"""
-    if not prompt_fits(prompt):
-        size, most = len(prompt.encode()), int(limits.value(PROMPT_LIMIT, "count"))
-        raise Failed(
-            f"レビューの指示が {size:,} バイト（うち差分が {len(diff.encode()):,} バイト）で、モデルが読める量を超えそうなので"
-            f"（上限 {most:,} バイト）、AI を呼ばずに止まった。Issue を分けるか、作業場所の差分から不要な変更を除いて、もう一度実行する"
-        )
 
 
 def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[Review, str]:
@@ -96,10 +77,10 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if "reread" in step and here > 1 and not _needs_reread(job, step, [f for f in past if f["round"] == rounds - 1], here):
         job.save(review_done=True)
         return
-    diff = job.worktree_diff()
-    earlier = _previous_note(Git(job.tree), job.data, past, here)
+    diff = prompt_diff.job_diff(job)
+    earlier = _previous_note(job, past, here)
     prompt = job.prompt(step, worktree=job.tree, focus=_focus(job), diff=diff, previous=earlier)
-    check_fits(prompt, diff)
+    prompt_diff.check_fits(prompt, diff)
     found, tree = _review_untouched(job, step, prompt)
     must = must_of(found.findings, step)
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
@@ -195,21 +176,22 @@ def reopen(data: Mapping[str, Any], findings: Sequence[Mapping[str, Any]], tree:
     return {**needed, **restart_review(data), HANDED: {"findings": list(findings), "tree": tree}}
 
 
-def _previous_note(git: Git, data: Mapping[str, Any], past: list[dict[str, Any]], here: int) -> str:
+def _previous_note(job: Job, past: list[dict[str, Any]], here: int) -> str:
     """指示に載せる前の回の指摘と、そこから直した差分。1 回目なら、文書の簡易レビューから渡された指摘（`HANDED`）があればそれを載せる。"""
+    data = job.data
     if here > 1:
         last = [f for f in past if f["round"] == data["reviews"]]
-        return _earlier_text(git, f"{data['reviews']} 回目の指摘", last, data["review_tree"] if "review_tree" in data else None)
+        return _earlier_text(job, f"{data['reviews']} 回目の指摘", last, data["review_tree"] if "review_tree" in data else None)
     handed = data.get(HANDED)
     return (
-        "無し（1 回目のレビュー）" if handed is None else _earlier_text(git, "文書の簡易レビューの指摘", handed["findings"], handed["tree"])
+        "無し（1 回目のレビュー）" if handed is None else _earlier_text(job, "文書の簡易レビューの指摘", handed["findings"], handed["tree"])
     )
 
 
-def _earlier_text(git: Git, title: str, findings: Sequence[Mapping[str, Any]], tree: Optional[str]) -> str:
+def _earlier_text(job: Job, title: str, findings: Sequence[Mapping[str, Any]], tree: Optional[str]) -> str:
     lines = finding_lines(findings) or "（指摘は無かった）"
     try:
-        fixed = "" if tree is None else diff_text(git, "--staged", tree)
+        fixed = "" if tree is None else prompt_diff.diff_since(job, tree)
     except GitError:  # 前のレビューの tree が残っていない。指摘だけでも読み直せるので止めない
         fixed = ""
     return f"{title}:\n{lines}\n\n直した差分:\n```diff\n{fixed or '（読めない）'}\n```"

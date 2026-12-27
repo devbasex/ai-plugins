@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.run import docs, flow, material, reviews
+from ndf.domains.run import docs, flow, material, prompt_diff
 from ndf.domains.run.outside import Answer, Failed
 
 from .conftest import git
@@ -91,21 +91,78 @@ def test_動作を決めるファイルは文書とテストに数えず_AI_に�
     assert len(outside.triaged) == 1
 
 
-def test_指示がモデルの上限を超えそうなら_AI_を呼ばずに_大きさと次にすることを示して止まる(repo: Path) -> None:
-    most = int(limits.value(reviews.PROMPT_LIMIT, "count"))
+@pytest.mark.parametrize("stopped", ["need_review", "review"])
+def test_指示がモデルの上限を超えそうなら_AI_を呼ばずに_大きさと大きいファイルと次にすることを示して止まる(
+    repo: Path, stopped: str
+) -> None:
+    if stopped == "review":  # 見分けの AI に聞かずにレビューへ進む
+        _settings(repo, run={"review_paths": ["大きい.txt"]})
+    most = int(limits.value(prompt_diff.PROMPT_LIMIT, "count"))
 
     class Huge(Fake):
         def ask(self, *args: Any, **kwargs: Any) -> Answer:
             answer = super().ask(*args, **kwargs)
-            (args[1] / "a.txt").write_text("あ" * (most // 3) + "\n")  # 文字数では上限より小さく、バイト数で上限を超える
+            (args[1] / "大きい.txt").write_text("あ" * (most // 3) + "\n")  # 文字数では上限より小さく、バイト数で上限を超える
             return answer
 
     outside = Huge(repo)
-    outside.picks = ["review"]
     data = drive(repo, outside)
-    assert (data["status"], data["step"], data["reviews"], data["repairs"]) == ("stopped", "review", 0, 0)
-    assert outside.calls == ["ask", "check"]  # レビューも直しの AI も呼ばない
+    assert (data["status"], data["step"], data["reviews"], data["repairs"]) == ("stopped", stopped, 0, 0)
+    assert outside.calls == ["ask", "check"] and outside.triaged == []  # 見分けもレビューも直しの AI も呼ばない
     assert f"{most:,} バイト" in data["reason"] and "差分" in data["reason"] and "分け" in data["reason"]
+    largest = data["reason"].split("差分の大きいファイル:\n")[1].splitlines()
+    assert largest[0].startswith("- 大きい.txt（") and largest[1].startswith("- a.txt（")
+
+
+MADE_LINES = 12
+
+
+def _made(name: str, text: str) -> str:
+    return "".join(f"{name} {n} {text}\n" for n in range(MADE_LINES))
+
+
+def test_10MB_を超える生成物は_見分けにもレビューにも_中身の代わりに数と行数と主なパスだけを載せて進む(repo: Path) -> None:
+    (repo / "gen").mkdir()
+    (repo / "gen/old.json").write_text(_made("old", "消える中身"))
+    rows = {"workflow": {"regenerate": [{"paths": ["gen/**"], "command": "x"}]}}
+    (repo / ".ndf/project.json").write_text(json.dumps({**json.loads((repo / ".ndf/project.json").read_text()), **rows}))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "生成物")
+    git(repo, "push")
+
+    class Generates(Fake):
+        def ask(self, prompt: str, worktree: Path, *args: Any, **kwargs: Any) -> Answer:
+            answer = super().ask(prompt, worktree, *args, **kwargs)
+            (worktree / "gen/old.json").unlink(missing_ok=True)
+            text = "生成" * 180_000  # 1 行で約 1MB
+            (worktree / "gen/大きい.json").write_text(_made(str(len(self.prompts)), text))
+            for n in range(MADE_LINES):
+                (worktree / f"gen/s{n:02}.json").write_text("小さい中身\n")
+            (worktree / "src.py").write_text("".join(f"value_{n} = {n}\n" for n in range(300)))
+            return answer
+
+    outside = Generates(repo)
+    outside.picks, outside.findings = ["review"], [[_finding("critical")], []]
+    data = drive(repo, outside)
+    assert (data["status"], data["reviews"]) == ("done", 2)
+    first, second = (p for p in outside.prompts if "# 前の回の指摘" in p)
+    assert "直した差分:" in second  # 直した差分にも生成物が入る
+    for prompt in (outside.triaged[0], first, second):
+        assert "省いた生成物: 14 ファイル（+24 行・-12 行）" in prompt
+        assert "- gen/大きい.json（+12 行・-0 行）" in prompt and "- gen/old.json（+0 行・-12 行）" in prompt
+        assert "gen/s11.json" not in prompt  # 主なパスだけを挙げる
+        assert "生成生成" not in prompt and "小さい中身" not in prompt
+        assert all(f"+value_{n} = {n}\n" in prompt for n in range(300))  # 生成物でないファイルは全文が載る
+
+
+def test_生成物だけの差分でも_省いたことを載せて見分ける(repo: Path) -> None:
+    rows = {"workflow": {"regenerate": [{"paths": ["gen/**"], "command": "x"}]}}
+    (repo / ".ndf/project.json").write_text(json.dumps({**json.loads((repo / ".ndf/project.json").read_text()), **rows}))
+    git(repo, "commit", "-am", "生成物")
+    git(repo, "push")
+    outside = Writes(repo, "gen/a.json")
+    assert drive(repo, outside)["status"] == "done"
+    assert "省いた生成物: 1 ファイル（+1 行・-0 行）" in outside.triaged[0] and "diff --git" not in outside.triaged[0]
 
 
 def test_critical_は直した後に_1_回だけ読み直し_消えていれば進む(repo: Path) -> None:

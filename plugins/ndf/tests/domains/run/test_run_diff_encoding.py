@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Callable
 
 import pytest
-from ndf.adapters.git import Git
 from ndf.domains.run import flow, reviews
 
 from .conftest import git
@@ -105,6 +104,7 @@ def test_直しで消したファイルは_2_回目の指示に消したこと�
 
 
 def test_前のレビューの_tree_が残っていなければ_直した差分は読めないと載せて止まらない(repo: Path) -> None:
-    data = {"reviews": 1, "review_tree": "0" * 39 + "1"}
+    job = _job(repo)
+    job.data.update(reviews=1, review_tree="0" * 39 + "1")
 
-    assert "（読めない）" in reviews._previous_note(Git(repo), data, [], 2)
+    assert "（読めない）" in reviews._previous_note(job, [], 2)
