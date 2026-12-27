@@ -31,6 +31,7 @@ jobs:
   ci-scope:
     name: pytest-scope
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
       contents: read
@@ -76,6 +77,7 @@ jobs:
     # 判定が落ちても回す（省くのは判定が skip=true を返したときだけ）
     if: ${{ !cancelled() && needs.ci-scope.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # 所要の中央値は最も長いシャードで 5 分弱（#7417）
     strategy:
       fail-fast: false
       matrix:
@@ -217,6 +219,7 @@ jobs:
     needs: ci-scope
     if: ${{ !cancelled() && needs.ci-scope.outputs.skip == 'true' && needs.ci-scope.outputs.docs_tests != '' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # 所要は流す文書のテストの数で変わる
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -264,6 +267,7 @@ jobs:
     needs: [ci-scope, pytest-shard, pytest-docs]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           SHARD: ${{ needs.pytest-shard.result }}
