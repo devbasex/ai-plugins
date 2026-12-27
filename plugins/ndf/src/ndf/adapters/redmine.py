@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
 from enum import StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
@@ -173,6 +174,15 @@ def _journal(raw: Mapping[str, Any]) -> dict[str, Any]:
         "notes": lf(raw.get("notes")),
         "details": details,
     }
+
+
+def updated_since(at: str) -> dict[str, str]:
+    """ISO 8601 の日時 `at` 以降に変わったチケットを読む、一覧の条件。時差が無ければ UTC とみなす。
+
+    Redmine は時差の付いた形（`+00:00`）を 422 で拒むので、同じ時刻の UTC の `Z` で終わる形にする（#7154）。"""
+    when = datetime.fromisoformat(at)
+    when = when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+    return {"updated_on": f">={when.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"}
 
 
 def to_ticket(raw: Mapping[str, Any]) -> dict[str, Any]:

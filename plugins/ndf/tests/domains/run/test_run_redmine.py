@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import fake_redmine
+import httpx
 import pytest
 from ndf.adapters.github_create import Assignees
 from ndf.adapters import redmine
@@ -139,6 +140,55 @@ def test_分けた残りのチケットは_先のチケットを待つ条件を�
     assert unmet() == {first: [], second: [("after", first)]}  # 7 は閉じ、1 つ目の残りはまだ開いている
     tracker.close(first, "済んだ")
     assert unmet() == {second: []}
+
+
+@pytest.mark.parametrize("since", ["2026-12-24T15:00:00+00:00", "2026-12-25T00:00:00+09:00", "2026-12-24T15:00:00Z"])
+def test_時差の付いた日時の後に変わったチケットを_同じ時刻の_UTC_で読む(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine], since: str
+) -> None:
+    """#7154: Redmine は `updated_on` の時差の付いた日時を拒む。境い目の前後のチケットで、時刻がずれないことも見る。"""
+    repo, fake = redmine_repo
+    path = repo / ".ndf/project.json"
+    config = json.loads(path.read_text())
+    config["issues"]["redmine"]["filter"] = {"trackers": {"include": [{"id": 1}]}}
+    path.write_text(json.dumps(config))
+    fake.add(8, subject="前", tracker_id=1, updated_on="2026-12-24T14:59:59Z")
+    fake.add(9, subject="後", tracker_id=1, updated_on="2026-12-24T15:00:00Z")
+    fake.add(10, subject="前に外れた", tracker_id=2, updated_on="2026-12-24T14:59:59Z")
+    fake.add(11, subject="後で外れた", tracker_id=2, updated_on="2026-12-24T15:00:00Z")
+    tracker = RedmineFake(repo).tracker()
+    assert [row["number"] for row in tracker.changed_rows(since)] == [9]
+    assert tracker.left_target([8, 9, 10, 11], since) == {11}
+    assert tracker.file("後", "本文", since) == f"{URL}/issues/9"  # 後に変わった同じ題は作り直さない
+    assert tracker.file("前", "本文", since) != f"{URL}/issues/8"
+
+
+def test_一覧を拒まれて止まった分割は_流し直すと残した分け方の続きから進み_重ねて起票しない(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#7154: 1 件目を起票した後に止まり、時差の付いた日時が記録に残っている実行を続ける。"""
+    repo, fake = redmine_repo
+    outside = RedmineFake(repo)
+    outside.split_answer = _answer(_code(26), rest=2)
+    listing, calls = fake._list, []
+
+    def refuse_second(query: dict[str, list[str]]) -> httpx.Response:
+        if "updated_on" in query:
+            calls.append(query)
+            if len(calls) == 2:
+                return httpx.Response(422, json={"errors": ["更新日 は不正な値です"]})
+        return listing(query)
+
+    monkeypatch.setattr(fake, "_list", refuse_second)
+    stopped = drive(repo, outside)
+    assert (stopped["status"], stopped["step"]) == ("stopped", "split")
+    assert stopped["split"]["since"].endswith("+00:00")
+    asked = len(outside.sized)
+    for number in fake.issues.keys() - {7}:
+        fake.issues[number]["updated_on"] = "2999-01-01T00:00:00Z"  # 偽物の既定の更新日は、起票した時刻より前
+    data = drive(repo, outside)
+    assert (data["status"], len(outside.sized)) == ("done", asked)
+    assert sorted(i["subject"] for n, i in fake.issues.items() if n != 7) == ["残り 1", "残り 2"]
 
 
 def test_元のチケットを待つチケットに_残りの最後を待つ条件を足し_残りを同じ親の子にする(
