@@ -57,6 +57,7 @@ env:
 jobs:
   script-structure-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       # Pull Request の差分を、マージのコミット（HEAD）と宛先の先頭（HEAD^1）の比較で求めるため、2 世代を取る
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,6 +202,7 @@ jobs:
 
   ndf-contracts-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

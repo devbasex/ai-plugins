@@ -29,6 +29,7 @@ jobs:
   # 定期の回は、同じコミットで前の回が通っていれば省く。手動の回は省かない。一覧を読めなければ省かずに流す
   decide:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       skip: ${{ steps.passed.outputs.skip }}
     steps:
@@ -77,6 +78,7 @@ jobs:
     needs: [python-tests, runtime-plugin-smoke, runtime-plugin-validate, script-structure, lint]
     if: ${{ !cancelled() && github.event_name == 'schedule' && (needs.python-tests.outputs.skew != '' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       issues: write

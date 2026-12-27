@@ -25,6 +25,7 @@ jobs:
   ci-scope:
     name: runtime-smoke-scope
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
       contents: read
@@ -59,6 +60,7 @@ jobs:
     # 判定が落ちても回す（省くのは判定が skip=true を返したときだけ）
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:

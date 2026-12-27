@@ -68,6 +68,15 @@ def test_pull_request_checks_cancel_the_run_of_the_older_push():
     assert len(groups) == len(set(groups)) == 6 and not any("${{" in g for g in groups)
 
 
+def test_every_check_job_has_a_time_limit_of_at_most_15_minutes():
+    """上限を書かないジョブは GitHub の既定の 360 分まで止まり、CI の時間の見張りも効かない（#7417）。"""
+    # 必須のチェックは merge queue でも走るので、merge_group を持つワークフローがすべてを含む
+    names = {p.name for p in WORKFLOWS.glob("*.yml") if "merge_group" in load(p.name)["on"]} | {"main-checks.yml"}
+    assert names >= FULL_CHECKS | {"glossary.yml"}
+    limits = {(name, key): job.get("timeout-minutes") for name in names for key, job in load(name)["jobs"].items() if "steps" in job}
+    assert {at: got for at, got in limits.items() if not (isinstance(got, int) and 0 < got <= 15)} == {}
+
+
 @pytest.mark.parametrize(("answer", "skip"), [("echo 1", True), ("echo 0", False), ("echo 'HTTP 502' >&2; exit 1", False)])
 def test_scheduled_run_is_skipped_only_when_the_commit_already_passed(tmp_path: Path, answer: str, skip: bool):
     [step] = MAIN["jobs"]["decide"]["steps"]
