@@ -20,6 +20,7 @@ from ndf.domains.queue import (
     discover_run,
     doc_patrol_run,
     events,
+    health_handoff_history,
     health_infra_cost,
     history,
     judge_materials,
@@ -50,7 +51,7 @@ _SCHEMAS = {
         verify_run.STEP_SCHEMA,
     ),
     token_use.DOCS: (doc_patrol_run.ANSWER,),
-    history.HEALTH: (ANSWER, health_infra_cost.ANSWER),
+    history.HEALTH: (ANSWER, health_infra_cost.ANSWER, health_handoff_history.ANSWER),
 }
 
 

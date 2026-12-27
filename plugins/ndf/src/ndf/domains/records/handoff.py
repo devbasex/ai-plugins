@@ -6,14 +6,24 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits as limits_mod
+from ndf.core import places
 from ndf.domains.records import handoff_decide as hd
 
 # 退避先（`<名>-history.md`）の名の末尾。一覧に出さない
 HISTORY_SUFFIX = "-history.md"
+# 終わった文書を移すディレクトリの名（保存先の直下）
+DONE_DIR = hd.DONE
+
+
+def memo_folder(root: Path) -> Path:
+    """リポジトリの根 `root` の、引継ぎ文書の保存先。"""
+    return root / places.relpath("ndf-handoff")
 
 
 def body_limits() -> hd.Limits:
@@ -49,6 +59,52 @@ def list_memos(folder: Path) -> list[dict[str, Any]]:
             continue
         out.append({"name": path.name} | {key: _value(key, head.get(key)) for key in hd.HEAD_KEYS})
     return out
+
+
+class Histories(NamedTuple):
+    """引継ぎ文書 1 本の本体 `body` と、履歴のファイル `files`。まとめる先は `target`。"""
+
+    body: Path
+    files: tuple[Path, ...]
+
+    @property
+    def target(self) -> Path:
+        """履歴を 1 本にまとめる先（`<名>-history.md`）。"""
+        return self.body.with_name(self.body.stem + HISTORY_SUFFIX)
+
+
+def live_histories(folder: Path) -> list[Histories]:
+    """保存先の直下の生きている文書のうち、履歴のあるもの。
+
+    別の名前の履歴は、頭書きの無い `<名>-history*.md` と、頭書きも自分の本体も無く、1 本の本体だけが名を挙げる
+    `*history*.md` を、その文書のものとする。どの文書のものか決まらないファイルは含めない（ほかの会話の履歴に触れない）。"""
+    texts = {p: p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.md")) if p.is_file() and not p.is_symlink()}
+    heads = {p: hd.parse_head(text) for p, text in texts.items()}
+    loose = [p for p, text in texts.items() if "history" in p.stem and not text.startswith("---")]
+    bodies = [p for p in texts if p not in loose]
+    owned: dict[Path, list[Path]] = {body: [] for body in bodies}
+    for path in loose:
+        if (owner := _body_of_history(path, bodies, texts)) is not None:
+            owned[owner].append(path)
+    live = (Histories(body, tuple(files)) for body, files in owned.items() if files and heads[body].values.get("status") != hd.DONE)
+    return [one._replace(files=tuple(sorted(one.files, key=lambda p: (p != one.target, p.name)))) for one in live]
+
+
+def _body_of_history(path: Path, bodies: Sequence[Path], texts: Mapping[Path, str]) -> Optional[Path]:
+    """履歴 `path` を持つ本体。決まらなければ None。"""
+    marker = HISTORY_SUFFIX.removesuffix(".md")
+    named = [body for body in bodies if path.name.startswith(body.stem + marker)]
+    if named:
+        return max(named, key=lambda body: len(body.stem))
+    if (path.parent / DONE_DIR / f"{path.stem.partition(marker)[0]}.md").exists():
+        return None
+    told = [body for body in bodies if name_pattern(path.name).search(texts[body])]
+    return told[0] if len(told) == 1 else None
+
+
+def name_pattern(name: str) -> re.Pattern[str]:
+    """本文が保存先の直下のファイル `name` を指す所。`done/` の下と、より長い名前の一部は当てない。"""
+    return re.compile(rf"(?<![\w.-])(?<!{DONE_DIR}/){re.escape(name)}(?![\w-])")
 
 
 def _value(key: str, value: Any) -> Any:

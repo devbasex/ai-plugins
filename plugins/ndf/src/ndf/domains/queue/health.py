@@ -1,7 +1,7 @@
-"""健全さの見張り（#7198）の測り: 見るものの定義と設定を読み、`ndf supervisor --health` の子プロセスで 1 回ずつ測る。AI を呼ばない。
+"""健全さの見張り（#7198）の測り: 見るものの定義と設定を読み、`ndf supervisor --health` の子プロセスで 1 回ずつ測る。測るのに AI を呼ばない。
 
 見るものは、定義 `contracts/workflow/queue/health/<ID>.json` と、測るモジュール `health_<ID の - を _ へ替えたもの>.py` の 1 組を置くと増える。
-モジュールは `measure_health(asked) -> Optional[Reading]`（測る材料が無く、見張らないなら None。しきい値と比べる値がまだ無ければ、値が None の `Reading`）を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ。
+モジュールは `measure_health(asked) -> Optional[Reading]`（測る材料が無く、見張らないなら None。しきい値と比べる値がまだ無ければ、値が None の `Reading`）を持ち、定義の `fixes` が真なら、自分で直して行ったことの文を返す `fix_health(asked) -> str` も持つ（AI を呼んで直すなら、使用量を添えた `Fixed` を返す）。
 
 しきい値を超え、自分で直せるものは、承認を求めずに直して測り直す。Issue の読み書きはせず、結果 JSON を標準出力の最後の 1 行に出す。
 起票するかは、結果を読む計画の側（`watch_health`）が決める。
@@ -26,6 +26,7 @@ from ndf.contracts import limits, result
 from ndf.core import branch_strategy, json_files, json_pointer
 from ndf.domains.queue import debt_run, elapsed, release_run
 from ndf.domains.run import destination
+from ndf.domains.run.spend import Spend
 
 # 結果 JSON の tool と、計画がこの子プロセスを起動するオプション（`ndf supervisor --health`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -64,12 +65,20 @@ def on_one_line(text: str) -> str:
 
 class Reading(NamedTuple):
     """1 回測った結果。`value` が None なら、しきい値と比べず、内訳と根拠だけを残す。`evidence` は Issue に載せる根拠の行、`broken` は値がしきい値の中でも直す理由（無ければ None）、
-    `parts` は値の内訳（名前 → 数。計画に残し、前の値と並べて根拠に載せる）。"""
+    `parts` は値の内訳（名前 → 数。計画に残し、前の値と並べて根拠に載せる）。`note` は `--status` の値の後に出す文。"""
 
     value: Optional[float]
     evidence: tuple[str, ...] = ()
     broken: Optional[str] = None
     parts: Mapping[str, float] = MappingProxyType({})
+    note: Optional[str] = None
+
+
+class Fixed(NamedTuple):
+    """AI を呼んで直した結果。`said` は行ったことの文、`spent` は AI の使用量（呼ばなければ None）。"""
+
+    said: str
+    spent: Optional[Spend] = None
 
 
 class Part(NamedTuple):
@@ -137,6 +146,7 @@ class Item:
     every_hours: Optional[float] = None
     cost: bool = False
     advice: bool = False
+    status_only: bool = False
 
     @property
     def module(self) -> str:
@@ -191,6 +201,7 @@ def _row_values(reading: Reading, asked: Asked, fixed: Optional[dict[str, Any]] 
         "evidence": list(reading.evidence),
         "parts": dict(reading.parts),
         "broken": reading.broken,
+        "note": reading.note,
         "over": _exceeds(reading, asked),
         "fixed": fixed,
         "error": None,
@@ -204,12 +215,14 @@ def _measure_item(item: Item, asked: Asked) -> Union[None, dict[str, Any], Split
     if reading is None or isinstance(reading, Split):
         return reading
     if item.fixes and _exceeds(reading, asked):
-        before = reading.value
+        before, usage = reading.value, None
         try:
             said = module.fix_health(asked)
+            if isinstance(said, Fixed):
+                said, usage = said.said, None if said.spent is None else said.spent.fields()
         except Exception as exc:  # noqa: BLE001 外部コマンド: 直せなかった理由を根拠に載せ、計画の側が起票する
             said = f"自分で直せなかった: {type(exc).__name__}: {exc}"
-        reading, fixed = module.measure_health(asked), {"before": before, "said": said}
+        reading, fixed = module.measure_health(asked), {"before": before, "said": said, "usage": usage}
     return _row_values(reading, asked, fixed)
 
 

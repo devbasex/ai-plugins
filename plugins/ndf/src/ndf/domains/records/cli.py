@@ -57,7 +57,7 @@ from ndf.domains.records import (
     theme,
     usage,
 )
-from ndf.core import places, start_point
+from ndf.core import start_point
 from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.records import doc_site_decide
 from ndf.domains.records import glossary_decide as gd
@@ -199,7 +199,7 @@ def _handoff(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _handoff_list(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    folder = root / places.relpath("ndf-handoff")
+    folder = handoff.memo_folder(root)
     try:
         memos = handoff.list_memos(folder)
     except OSError as exc:

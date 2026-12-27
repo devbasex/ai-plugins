@@ -45,6 +45,8 @@
     {"id": "issue-items", "location": "ndf", "path": "issue-items.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["kinds", "last", "record_headings", "kind_labels", "items"]},
     {"id": "design-settings", "location": "ndf", "path": "design.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["representative_repos", "layers"]},
     {"id": "handoff", "location": "ndf-handoff", "path": "<id>.md", "kind": "record", "tracked": false, "writer": "中継（M3）", "ends": "cleanup"},
+    {"id": "handoff-cleanings", "location": "ndf-run", "path": "handoff-history.json", "kind": "record", "tracked": false, "writer": "ndf supervisor の健全さの見張り（引継ぎの履歴を掃除した時刻と前後の大きさ。#7346）", "ends": "replaced"},
+    {"id": "handoff-backup", "location": "ndf-run", "path": "handoff-backup/<時刻>-<名>/<履歴のファイル>", "kind": "record", "tracked": false, "writer": "ndf supervisor の健全さの見張り（引継ぎの履歴を掃除する前の全文のバックアップ。上限の設定 queue.handoff-history の count の日数で消す。#7346）", "ends": "cleanup"},
     {"id": "worktree-registry", "location": "ndf-var", "path": "worktree-registry.json", "kind": "record", "tracked": false, "writer": "作業場所の用意と片付け（M8）", "ends": "replaced"},
     {"id": "checkout-id", "location": "ndf-var", "path": "checkout-id", "kind": "record", "tracked": false, "writer": "最初に必要とした処理（スプリントの作成。チェックアウトごとの無作為な識別。#5300 の決定 5）", "ends": "kept"},
     {"id": "scratch", "location": "ndf-tmp", "path": "<id>/", "kind": "record", "tracked": false, "writer": "各サブコマンド", "ends": "run"},

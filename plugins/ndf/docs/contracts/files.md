@@ -36,6 +36,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `glossary` | `ndf` repo:.ndf | `glossary.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `gws-install-material` | `google-workspace` state:gws | `install.md` | document | — | gws の確認（S1d） | replaced | 内部（予告なく変えてよい） |
 | `handoff` | `ndf-handoff` repo:.ndf/handoff | `<id>.md` | record | — | 中継（M3） | cleanup | 内部（予告なく変えてよい） |
+| `handoff-backup` | `ndf-run` main:.ndf/run | `handoff-backup/<時刻>-<名>/<履歴のファイル>` | record | — | ndf supervisor の健全さの見張り（引継ぎの履歴を掃除する前の全文のバックアップ。上限の設定 queue.handoff-history の count の日数で消す。#7346） | cleanup | 内部（予告なく変えてよい） |
+| `handoff-cleanings` | `ndf-run` main:.ndf/run | `handoff-history.json` | record | — | ndf supervisor の健全さの見張り（引継ぎの履歴を掃除した時刻と前後の大きさ。#7346） | replaced | 内部（予告なく変えてよい） |
 | `instructions` | `ndf` repo:.ndf | `instructions.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `issue-items` | `ndf` repo:.ndf | `issue-items.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `issue-request` | `issue-request` env:.（NDF_ISSUE_REQUEST_FILE で差し替え） | `.` | exchange | — | 起票（M7） | kept | 公開 |

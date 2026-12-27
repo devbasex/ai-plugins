@@ -22,6 +22,7 @@
     "operation": {"type": "boolean", "default": false, "description": "起票する Issue が運用の Issue（コードを変えずに終わる）か。真なら guide に「## 手順」を書く"},
     "cost": {"type": "boolean", "default": false, "description": "費用を減らす見るものか。真なら、起票した Issue を本筋の開発の Issue より後の順に並べ、起票とコメントの文から額・アカウント・資源の識別子を伏せる（#7275）"},
     "advice": {"type": "boolean", "default": false, "description": "起票の前に AI を 1 回呼び、回答を本文に載せるか。真なら、モジュールが advice_prompt（指示を作る）・ANSWER（回答の形）・advice_lines（回答を本文の行にする）を持つ（#7275）"},
+    "status_only": {"type": "boolean", "default": false, "description": "しきい値を超えたままでも起票せず、`--status` に出すだけにするか（#7346）"},
     "guide": {
       "type": "array",
       "minItems": 1,
