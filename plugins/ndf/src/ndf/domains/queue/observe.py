@@ -271,11 +271,8 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]
 
     版上げの続きには `--approve` を付けない。GitHub の上の手続きが済んだことを、会話の承認の代わりにしないためである。"""
     happened: list[str] = []
+    answers.resume_played(world, main, entry)
     for row in list(entry[APPROVALS]):
-        played = row["approval"].get(on_github.PLAY)
-        if played is not None and not world.play_waiting(main, played["question"]):  # 遊んで確かめる回答が来た（#6702）
-            answers.resume_waiting(entry, row["issue"])
-            continue
         note = row["approval"].get(on_github.KEY)
         if note is None:
             with _keep_previous(f"{issue_name(entry, row['issue'])} の Issue と PR の状態を読めない"):  # 外さずに残し、次の周で読み直す

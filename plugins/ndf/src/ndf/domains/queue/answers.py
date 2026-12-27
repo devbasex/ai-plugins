@@ -124,6 +124,14 @@ def resume_waiting(entry: dict[str, Any], number: int) -> None:
     entry[AGAIN].append(number)
 
 
+def resume_played(world: World, main: str, entry: dict[str, Any]) -> None:
+    """遊んで確かめる回答を待つ Issue のうち、回答が来たものの続きを起動させる（#6702）。"""
+    for row in list(entry[APPROVALS]):
+        played = row["approval"].get(on_github.PLAY)
+        if played is not None and not world.play_waiting(main, played["question"]):
+            resume_waiting(entry, row["issue"])
+
+
 def _ended_outside(world: World, main: str, entry: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[on_github.Ended]:
     """会話で回答を受ける承認待ちの、承認する PR が外でマージされたか閉じられたか、Issue が閉じたか。どれでもなければ None（#6390）。
     PR を先に読む。マージで一緒に閉じた Issue も、続きを流すためである（#7180）。"""
