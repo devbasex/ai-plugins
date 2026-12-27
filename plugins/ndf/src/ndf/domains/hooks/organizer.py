@@ -5,6 +5,7 @@
 その窓口の会話にだけ出す。
 
 - `session_text`: セッションの始めに会話へ入れる目録の文
+- `plain_writing_rule`: ビギナーモードの段階がある利用者で、目録に続けて入れる、人へ届く文の書き方の指示
 - `hint_lines`: `ndf supervisor` の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、出来事ごとに
   使うコマンドを 1 行で並べた文
 """
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import issue_home, settings
-from ndf.domains.ask import window_kind
+from ndf.domains.ask import beginner_stage, beginner_writing, window_kind
 from ndf.domains.hooks import tables
 
 CATALOG = tables.PLUGIN_ROOT / "skills" / "development-workflow" / "organizer-commands.json"
@@ -43,6 +44,12 @@ def ticket_rule(cwd: Optional[Path], env: Mapping[str, str]) -> str:
     return "" if main is None else issue_home.ticket_rule_of(main)
 
 
+def plain_writing_rule(cwd: Optional[Path], env: Mapping[str, str]) -> str:
+    """人へ届く文の書き方の指示。ビギナーモードの段階が無ければ空（#6701）。"""
+    row = settings.read_leniently(lambda: beginner_stage.stage_row(settings.opened_from(cwd, env), in_hook=True), None)
+    return "" if row is None else beginner_writing.writing_text(row)
+
+
 def added_commands(cwd: Optional[Path], env: Mapping[str, str]) -> dict[str, Any]:
     """設定 `organizer.commands` で足した手段（名前 → 行）。読めない設定は足さない（目録の知らせで会話を止めない）。"""
     # 壊れた設定は ndf settings が知らせる。ここは NDF の目録だけを出し、理由を計測の記録へ渡す
@@ -57,13 +64,13 @@ def catalog_rows(cwd: Optional[Path], env: Mapping[str, str]) -> list[dict[str, 
     return [{"name": name, **row} for name, row in merged.items() if row.get("window") in (None, kind)]
 
 
-def session_text(found: list[dict[str, Any]], number_rule: str = "") -> str:
-    """目録の文。番号の書き方の決まり `number_rule` があれば、末尾に足す（#7151）。"""
+def session_text(found: list[dict[str, Any]], *rules: str) -> str:
+    """目録の文。番号の書き方（#7151）と人へ届く文の書き方（#6701）の決まり `rules` のうち、空でないものを末尾に足す。"""
     lines = [SESSION_HEAD]
     for row in found:
         avoid = f"（打たない: {row['avoid']}）" if row.get("avoid") else ""
         lines.append(f"- {row['when']}: `{row['command']}`{avoid}")
-    return "\n".join([*lines, *([f"{HEAD}{number_rule}"] if number_rule else [])])
+    return "\n".join([*lines, *(f"{HEAD}{rule}" for rule in rules if rule)])
 
 
 def found_events(result: Any) -> list[str]:

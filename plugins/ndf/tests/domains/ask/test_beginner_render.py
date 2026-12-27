@@ -15,7 +15,7 @@ from ndf import contracts
 from ndf.adapters import notify as slack
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import beginner, beginner_text, cli, intake, shape, store, window
+from ndf.domains.ask import beginner, beginner_exit, beginner_text, cli, intake, shape, store, window
 
 GRADES = ["grade2", "grade3", "grade4", "grade5", "grade6"]
 # 子ども向けの文の見本
@@ -222,3 +222,121 @@ def test_段階が無ければ質問も知らせも変えず_何も記録しな�
     }
     assert _notify(repo, monkeypatch).endswith(f": 検査の PR をマージした\n{repo}")
     assert _records() == []
+
+
+# 質問の形が「選ぶだけ」の段階の、質問の形（#6701）
+CHOOSE_ONE = [row["stage"] for row in contracts.load_json("beginner/stages.json")["stages"] if row["question"] == "choose_one"]
+STEP = {"open": "設定", "do": "選ぶ", "expect": "変わる"}
+
+
+def _many(*labels: str) -> dict[str, Any]:
+    options = [{"label": label, "changes": f"{label}にする", "compare": {"費用": f"{label}円"}} for label in labels]
+    return _given(options=options, recommendation={"option": labels[-1], "reason": "安い"})
+
+
+def _request(steps: int = 1) -> dict[str, Any]:
+    return {
+        "kind": "verification", "title": "表示を確かめる", "target": {"ref": "#7", "title": "表示", "version": "1.0"}, "purpose": "確かめる",
+        "why_you": "本人だけができる", "cost": "無し", "preparation": "無し", "steps": [STEP] * steps, "rollback": "不要",
+    }  # fmt: skip
+
+
+@pytest.fixture
+def human(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """人が回答する（AI のランタイムの外）。Issue は変えない。"""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(cli.reflect, "reflect_answer", lambda folder, question: (question, ""))
+    return repo
+
+
+@pytest.mark.parametrize("stage", CHOOSE_ONE)
+def test_選ぶだけの段階では_選択肢が_4_つの質問を断り_減らして人へ出せる(repo: Path, capsys, stage: str) -> None:
+    _stage(stage)
+    refused = _last(capsys, cli.main(["open", "--file", _file(_many("甲", "乙", "丙", "丁"))]))
+    assert (refused["status"], [i["name"] for i in refused["items"]]) == ("stopped", ["options"])
+    assert _ask(capsys, "list")["items"] == []
+    held = window.put_question(
+        shape.with_excerpts(_many("甲", "乙", "丙", "丁"), repo)[0], repo, repo, intake=intake.entry({"NDF_ASK_SCREEN": "1"}, 7)
+    )
+    forward = ("forward", held["id"], "--language", "ja", "--file")
+    assert _last(capsys, cli.main([*forward, _file(_many("甲", "乙", "丙", "丁"))]))["status"] == "stopped"
+    assert _last(capsys, cli.main([*forward, _file(_many("甲", "戊"))]))["status"] == "stopped"  # 無い名前は足せない
+    assert [o["label"] for o in _ask(capsys, *forward, _file(_many("甲", "丁")))["items"][0]["options"]] == ["甲", "丁"]
+
+
+def test_形を直さずに出る質問は_推奨を先頭にして残りをそのほかにまとめ_回答は元の名前で残す(repo: Path, capsys) -> None:
+    _stage("starter")
+    kept = window.put_question(shape.with_excerpts(_many("甲", "乙", "丙", "丁"), repo)[0], repo, repo)
+    (shown,) = _ask(capsys, "list")["items"]
+    assert [o["label"] for o in shown["options"]] == ["丁", "甲", "そのほか"]
+    assert (shown["options"][2]["changes"], shown["options"][2]["compare"]) == ("乙: 乙にする／丙: 丙にする", {"費用": "乙円／丙円"})
+    answer = _ask(capsys, "answer", kept["id"], "--option", "そのほか")["items"][0]["answer"]
+    assert (answer["option"], answer["note"]) == (None, "そのほか（乙・丙 のどれか）")
+
+
+def test_元の選択肢にそのほかがあっても_名前が重ならない(repo: Path, capsys) -> None:
+    _stage("starter")
+    kept = window.put_question(shape.with_excerpts(_many("甲", "乙", "丙", "そのほか"), repo)[0], repo, repo)
+    assert [o["label"] for o in _ask(capsys, "show", kept["id"])["items"][0]["options"]] == ["甲", "乙", "そのほか"]
+    assert _ask(capsys, "answer", kept["id"], "--option", "そのほか")["items"][0]["answer"]["option"] == "そのほか"
+
+
+@pytest.mark.parametrize("stage", CHOOSE_ONE)
+def test_選ぶだけの段階では_一番古い質問を_1_つだけ出し_回答すると次が出る(repo: Path, capsys, monkeypatch, stage: str) -> None:
+    _stage(stage)
+    told: list[str] = []
+    monkeypatch.setattr(window.Window, "notify", lambda self, kind, text: told.append(text))
+    first, second = (_ask(capsys, "open", "--file", _file(_given()))["items"][0]["id"] for _ in range(2))
+    for listed in (_ask(capsys, "list"), _ask(capsys, "list", "--all")):
+        assert ([q["id"] for q in listed["items"]], listed["metrics"]["held"], len(told)) == ([first], 1, 1)
+    _ask(capsys, "answer", first, "--option", "待つ")
+    listed = _ask(capsys, "list")
+    assert ([q["id"] for q in listed["items"]], listed["metrics"]["held"]) == ([second], 0)
+
+
+@pytest.mark.parametrize(("steps", "step"), [(1, 1), (2, None)])
+def test_検証リクエストの理由は_文でなく次の質問で選ぶ(human: Path, capsys, steps: int, step: int | None) -> None:
+    _stage("starter")
+    opened = _ask(capsys, "open", "--file", _file(_request(steps)))
+    ident = opened["items"][0]["id"]
+    assert "--note" not in opened["summary"] + _ask(capsys, "show", ident)["summary"]
+    assert all("添える" not in o["changes"] for o in opened["items"][0]["options"])
+    for option in ("できない", "期待と違う"):  # 選び直すと、理由の質問は入れ替わる
+        _ask(capsys, "answer", ident, "--option", option)
+    (reason,) = _ask(capsys, "list")["items"]
+    assert reason["source"] == "ndf-ask:reason" and 2 <= len(reason["options"]) <= 3
+    assert _last(capsys, cli.main(["answer", reason["id"], "--note", "赤い"]))["status"] == "stopped"
+    _ask(capsys, "answer", reason["id"], "--option", "見た目")
+    answer = _ask(capsys, "show", ident)["items"][0]["answer"]
+    assert (answer["option"], answer["note"], answer["step"]) == ("期待と違う", "見た目", step)
+    assert _ask(capsys, "list")["items"] == []
+
+
+def test_検証リクエストが先に終われば_理由の質問も残らない(human: Path, capsys) -> None:
+    _stage("starter")
+    ident = _ask(capsys, "open", "--file", _file(_request()))["items"][0]["id"]
+    _ask(capsys, "answer", ident, "--option", "できない")
+    _ask(capsys, "answer", ident, "--option", "期待どおり")
+    assert _ask(capsys, "list")["items"] == []
+
+
+@pytest.mark.parametrize("stage", ["familiar", None])
+def test_familiar_と段階の無い利用者では_質問の形は今のまま(human: Path, capsys, stage: str | None) -> None:
+    if stage is not None:
+        _stage(stage)
+    many = _ask(capsys, "open", "--file", _file(_many("甲", "乙", "丙", "丁")))["items"][0]
+    request = _ask(capsys, "open", "--file", _file(_request()))["items"][0]
+    listed = _ask(capsys, "list")
+    assert ([q["id"] for q in listed["items"]], "held" in listed["metrics"]) == ([many["id"], request["id"]], False)
+    assert [o["label"] for o in listed["items"][0]["options"]] == ["甲", "乙", "丙", "丁"]
+    assert "起きたことを添える" in request["options"][1]["changes"]
+    assert _last(capsys, cli.main(["answer", request["id"], "--option", "できない"]))["status"] == "stopped"
+
+
+def test_書き方の指示が守られた度合いを_字数あたりの直した数で比べられる(repo: Path) -> None:
+    _stage("starter")
+    for text in ("PR をマージする", "変更の提案（PR）を合流（マージ）する"):  # 指示を守らない文と、守った文
+        out = beginner_exit.Exit("forward", repo, os.environ, ruby=True)
+        out.text(text)
+        out.record()
+    assert [(r["length"], r["words"]) for r in _records()] == [(9, 2), (19, 0)]

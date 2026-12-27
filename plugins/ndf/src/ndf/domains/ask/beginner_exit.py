@@ -13,7 +13,7 @@ from typing import Any
 
 from ndf.core import places
 from ndf.core import settings as core_settings
-from ndf.domains.ask import beginner_stage, window_kind
+from ndf.domains.ask import beginner_stage, choose, window_kind
 from ndf.domains.ask.beginner_text import Fixer, ruby_in_brackets
 
 # 残した質問の、直した項目（`ask.schema.json` の外の、保存先の中だけの項目）
@@ -34,11 +34,14 @@ class Exit:
         self._row = beginner_stage.stage_row(core_settings.opened_from(cwd, env))
         self._fixer = None if self._row is None else Fixer(self._row)
         self._port, self._cwd, self._ruby = port, cwd, ruby
+        # 直す前の文の字数。直した数と比べて、書き方の指示が守られた度合いを測る（#6701）
+        self._length = 0
 
     def text(self, text: str) -> str:
         """直した文 1 つ。"""
         if self._fixer is None:
             return text
+        self._length += len(text)
         fixed = self._fixer.fix(text)
         return fixed if self._ruby else ruby_in_brackets(fixed)
 
@@ -46,7 +49,8 @@ class Exit:
         """直した項目（`PLAIN`）を添えた質問。元の項目は変えない。"""
         if self._fixer is None:
             return dict(question)
-        fixed = {k: self._walk(v, k in _TEXTS) for k, v in question.items()}
+        shaped = {**question, "options": choose.shaped_options(question)} if beginner_stage.is_choose_one(self._row) else question
+        fixed = {k: self._walk(v, k in _TEXTS) for k, v in shaped.items()}
         fixed["options"] = [{**o, "shown": self.text(o["label"])} for o in fixed["options"]]
         return {**question, PLAIN: {k: v for k, v in fixed.items() if v != question[k]}}
 
@@ -60,14 +64,20 @@ class Exit:
         return value
 
     def record(self) -> None:
-        """直した数を 1 行残す。"""
+        """直す前の文の字数と、直した数を 1 行残す。"""
         if self._row is None or self._fixer is None:
             return
         from ndf.adapters import private_rows
         from ndf.contracts import limits
 
         path = places.prepare_file(RECORD, self._cwd)
-        row = {"at": datetime.now(UTC).isoformat(), "stage": self._row["stage"], "port": self._port, **self._fixer.counts}
+        row = {
+            "at": datetime.now(UTC).isoformat(),
+            "stage": self._row["stage"],
+            "port": self._port,
+            "length": self._length,
+            **self._fixer.counts,
+        }
         with private_rows.file_lock(path, limits.seconds(LOCK_LIMIT)):
             private_rows.write_row(path, row)
 

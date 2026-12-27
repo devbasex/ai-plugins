@@ -25,6 +25,7 @@ from typing import Any, Optional
 from ndf import contracts
 from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, files, shape, store, verify, window_kind
+from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 
 LIMIT = "ask.intake"
 # 受け付けの状態: オーガナイザーが捌くのを待つ・人へ出した
@@ -97,8 +98,9 @@ def _language_problem(reshaped: Mapping[str, Any], language: str) -> Optional[st
     return f"利用者の言語（{language}）で書いていない文がある: {' / '.join(foreign)}" if foreign else None
 
 
-def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str) -> Optional[str]:
-    """形を直した質問 `reshaped`（`ask.schema.json` の input）を人へ出せるか。出せないなら理由。"""
+def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str, only_choices: bool = False) -> Optional[str]:
+    """形を直した質問 `reshaped`（`ask.schema.json` の input）を人へ出せるか。出せないなら理由。
+    `only_choices` は、選択肢の数を減らして出す利用者か（#6701）。"""
     if not in_intake(question) or question["state"] != files.WAITING:
         return "受け付けでオーガナイザーが捌くのを待っている質問ではない"
     if reshaped["source"] != question["source"]:
@@ -106,7 +108,9 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], la
     if approval_proof.needs_proof(question) and "reversible" in reshaped:
         return "戻し方（reversible）を足さない。足すと、本人の回答の証拠が要る質問でなくなる"
     labels = sorted(o["label"] for o in question["options"])
-    if sorted(o["label"] for o in reshaped["options"]) != labels:
+    given = sorted(o["label"] for o in reshaped["options"])
+    fewer = only_choices and len(labels) > MOST_OPTIONS and set(given) < set(labels)
+    if given != labels and not fewer:
         # 選択肢の名前で回答を Issue へ写すので、名前は変えず、変わること・比べる観点・見本を書き直す
         return f"選択肢の名前は変えない（{'・'.join(labels)}）。変わること（changes）と比べる観点・見本を直す"
     return _language_problem(reshaped, language)

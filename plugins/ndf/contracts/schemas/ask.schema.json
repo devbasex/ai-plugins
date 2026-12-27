@@ -637,6 +637,17 @@
             }
           }
         },
+        "reason_of": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "option", "step"],
+          "description": "理由を選ぶ質問（ndf-ask:reason）のとき、理由を聞く元の検証リクエストの回答。この質問に回答すると、NDF が元の検証リクエストに回答する（#6701）",
+          "properties": {
+            "id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "検証リクエストの ID"},
+            "option": {"type": "string", "description": "検証リクエストで選んだ回答（期待と違う・できない）"},
+            "step": {"type": ["integer", "null"], "minimum": 1, "description": "違った手順の番号。分からなければ null"}
+          }
+        },
         "decide": {
           "type": "object",
           "additionalProperties": false,

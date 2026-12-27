@@ -179,19 +179,32 @@ class Window:
         from ndf.core import places
 
         kept = put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"), env=self.env)
+        if not self._is_shown(kept["id"]):  # 前の質問の回答を待つ間は知らせない。回答すると一覧に出る（#6701）
+            return kept
         try:
             self.notify("question", kept["question"])
         except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせを送れなくても、出した質問は取り消さない（フロントの一覧に並んでいる）
             print(f"質問 {kept['id']} の知らせを送れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return kept
 
+    def _is_shown(self, ident: str) -> bool:
+        """置いた質問がフロントの一覧に出ているか。1 回に 1 つの利用者では、前の質問の回答を待つ間は出ない。"""
+        from ndf.core import places
+        from ndf.domains.ask import choose, intake, store
+
+        if not choose.only_choices(self.cwd, self.env):
+            return True
+        waiting = [q for q in store.questions(places.resolve("ndf-ask", self.cwd), False) if intake.shown(q)]
+        return any(q["id"] == ident for q in choose.one_at_a_time(waiting)[0])
+
     def _keep_request(self, request: Mapping[str, Any]) -> Asked:
         """検証リクエストは、どちらの窓口でも残し、回答の仕方を会話が人へ伝える（回答は人だけが記録する）。"""
-        from ndf.domains.ask import verify
+        from ndf.domains.ask import choose, verify
 
         kept = self._keep(verify.stored(request))
+        guide = verify.answer_guide(kept["id"], choose.only_choices(self.cwd, self.env))
         why = (
-            f"検証リクエスト {kept['id']} を出した。人へ検証リクエストを出したことと回答の仕方を伝える: {verify.answer_guide(kept['id'])}。"
+            f"検証リクエスト {kept['id']} を出した。人へ検証リクエストを出したことと回答の仕方を伝える: {guide}。"
             "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
         )
         return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
