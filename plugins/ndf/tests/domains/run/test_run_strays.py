@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 import psutil
@@ -105,6 +107,55 @@ def test_工程が終わっても_流れているほかの実行と人のプロ�
             pass
         assert other.poll() is None and by_hand.poll() is None
         assert _notes(folder) == []
+
+
+@pytest.fixture
+def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """読み直しの前の待ちを、待たずに記録する。"""
+    waits: list[float] = []
+    monkeypatch.setattr(strays, "time", SimpleNamespace(sleep=waits.append))
+    return waits
+
+
+def _blank_at_first(monkeypatch: pytest.MonkeyPatch, *procs: subprocess.Popen) -> None:
+    """`procs` の環境変数を、`exec` の途中と同じに 1 回目だけ空に見せる。"""
+    real, reads, pids = psutil.Process.environ, Counter[int](), {proc.pid for proc in procs}
+
+    def environ(self: psutil.Process) -> dict[str, str]:
+        reads[self.pid] += 1
+        return {} if self.pid in pids and reads[self.pid] == 1 else real(self)
+
+    monkeypatch.setattr(psutil.Process, "environ", environ)
+
+
+def test_環境変数が1回目だけ空に見えるプロセスも止める(
+    folder: Path, tree: Path, launch: Launch, slept: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with children.owned_by_issue(folder, 7):
+        left = launch(tree, Path(children.scratch_env()["TMPDIR"]))
+        _blank_at_first(monkeypatch, left)
+    assert left.poll() is not None and _notes(folder) == [(7, 1)]
+
+
+def test_環境変数が1回目だけ空に見えても_ほかの実行と人のプロセスは止めない(
+    folder: Path, tree: Path, launch: Launch, slept: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with children.owned_by_issue(folder, 8):
+        kept = [launch(tree, Path(children.scratch_env()["TMPDIR"])), launch(tree, None)]
+        with children.owned_by_issue(folder, 7):
+            _blank_at_first(monkeypatch, *kept)
+        assert [proc.poll() for proc in kept] == [None, None] and _notes(folder) == []
+
+
+def test_環境変数がもともと空のプロセスは止めず_読み直しは上限で終わる(folder: Path, tree: Path, slept: list[float]) -> None:
+    with subprocess.Popen(["sleep", "60"], cwd=tree, env={}, start_new_session=True) as empty:
+        try:
+            with children.owned_by_issue(folder, 7):
+                pass
+            assert empty.poll() is None and _notes(folder) == []
+            assert 0 < sum(slept) < 1  # 読み直しはするが、工程の終わりを 1 秒も待たせない
+        finally:
+            empty.kill()
 
 
 def test_一時領域を作業ディレクトリに持つプロセスも止める(folder: Path, launch: Launch) -> None:

@@ -16,8 +16,9 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -31,12 +32,16 @@ from ndf.domains.run.record import shown_number
 RECORD = "stopped-processes.jsonl"
 # 終わった工程の一時領域を使うプロセスを見直す回数の上限（子を作り続けるものがあっても、工程の終わりを止めない。残りは supervisor の周で止める）
 _ROUNDS = 5
+# 環境変数が空に見えたプロセスを読み直す回数の上限と間隔の秒（もともと空のプロセスがあっても、工程の終わりを止めない）
+_REREADS = 5
+_REREAD_SECONDS = 0.01
 
 
 class _Seen(NamedTuple):
-    """動いているプロセス 1 つと、環境変数の一時領域のパス・作業ディレクトリ。"""
+    """動いているプロセス 1 つと、環境変数の一時領域のパス・作業ディレクトリ。`blank` は環境変数が空に見えたか。"""
 
     proc: psutil.Process
+    blank: bool
     temps: list[Path]
     cwd: Path
 
@@ -77,15 +82,30 @@ def stop_forgotten(folder: Path, main: Path) -> None:
 
 
 def _processes() -> list[_Seen]:
-    """このプロセスのほかの、動いていて読めるプロセス。"""
-    return [seen for proc in psutil.process_iter() if proc.pid != os.getpid() and (seen := _seen_or_none(proc)) is not None]
+    """このプロセスのほかの、動いていて読めるプロセス。
+
+    `exec` で入れ替わる途中のプロセスは環境変数が空に見えるので、空のものだけを上限まで読み直す（#7388）。"""
+    found = _read(proc for proc in psutil.process_iter() if proc.pid != os.getpid())
+    for _ in range(_REREADS):
+        blank = [seen.proc for seen in found if seen.blank]
+        if not blank:
+            break
+        time.sleep(_REREAD_SECONDS)
+        found = [seen for seen in found if not seen.blank] + _read(blank)
+    return found
+
+
+def _read(procs: Iterable[psutil.Process]) -> list[_Seen]:
+    """`procs` のうち、動いていて読めるもの。"""
+    return [seen for proc in procs if (seen := _seen_or_none(proc)) is not None]
 
 
 def _seen_or_none(proc: psutil.Process) -> Optional[_Seen]:
     """プロセス `proc` の一時領域のパスと作業ディレクトリ。終わったか権限が無くて読めなければ None（止める相手と確かめられない）。"""
     try:
         environ = proc.environ()
-        return _Seen(proc, [Path(environ[name]) for name in scratch.NAMES if name in environ], Path(proc.cwd()))
+        temps = [Path(environ[name]) for name in scratch.NAMES if name in environ]
+        return _Seen(proc, not environ, temps, Path(proc.cwd()))
     except (psutil.Error, OSError):  # noqa: NDF401 外部コマンド: 終わった・権限の無いプロセスは止めない
         return None
 
