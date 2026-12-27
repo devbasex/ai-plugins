@@ -14,9 +14,10 @@ from ndf import contracts
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 
 SCHEMA = "schemas/ask.schema.json"
-# 確かめる形: 質問・検証リクエスト（#6389）
-INPUT, REQUEST = "#/$defs/input", "#/$defs/verification_input"
+# 確かめる形: 質問・検証リクエスト（#6389）・学ぶ問い（#6736）
+INPUT, REQUEST, LEARN = "#/$defs/input", "#/$defs/verification_input", "#/$defs/learn_input"
 MISSING, INVALID = "missing", "invalid"
+_SAME_LABELS = "選択肢の名前が重なっている"
 # AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
 _HEADER, _RECOMMENDED = "判断", "（推奨）"
 
@@ -27,12 +28,14 @@ def shape_version() -> int:
 
 
 def problems(given: Any, form: str = INPUT) -> list[dict[str, str]]:
-    """質問（`form` が `INPUT`）か検証リクエスト（`REQUEST`）の誤り（種類・項目の場所・理由）。空の文字列と空の配列も、
+    """質問（`form` が `INPUT`）か検証リクエスト（`REQUEST`）か学ぶ問い（`LEARN`）の誤り（種類・項目の場所・理由）。空の文字列と空の配列も、
     欠けた項目に数える。空の並びなら正しい。"""
     schema = {k: v for k, v in contracts.load_schema(SCHEMA).items() if k != "anyOf"} | {"$ref": form}
     found = [row for error in Draft202012Validator(schema).iter_errors(given) for row in _rows(error)]
     if not found and form == INPUT:
         found = _conflicts(given)
+    if not found and form == LEARN and len({o["label"] for o in given["options"]}) < len(given["options"]):
+        found = [_row(INVALID, "options", _SAME_LABELS)]
     return sorted({row["name"]: row for row in found}.values(), key=lambda row: row["name"])
 
 
@@ -60,7 +63,7 @@ def _conflicts(given: Mapping[str, Any]) -> list[dict[str, str]]:
     labels = [o["label"] for o in options]
     views = {tuple(sorted(o["compare"])) if "compare" in o else () for o in options}
     checks = (
-        (len(set(labels)) < len(labels), "options", "選択肢の名前が重なっている"),
+        (len(set(labels)) < len(labels), "options", _SAME_LABELS),
         (pick not in labels, "recommendation/option", f"選択肢に無い名前: {pick}"),
         (len(views) > 1, "options/compare", "比べる観点が選択肢の間でそろっていない"),
     )

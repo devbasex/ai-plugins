@@ -36,6 +36,11 @@ def is_choose_one(row: Optional[Mapping[str, Any]]) -> bool:
     return row is not None and row["question"] == "choose_one"
 
 
+def is_beginner(row: Optional[Mapping[str, Any]]) -> bool:
+    """段階の行がビギナーモードのものか（キッズモードでない）。段階が無ければ偽。"""
+    return row is not None and row["mode"] == "beginner"
+
+
 def kanji_until(rows: Sequence[Mapping[str, Any]], last: str) -> str:
     """漢字の表の行 `rows` の、先頭から `last` の行までの漢字の全部。"""
     end = next(i for i, row in enumerate(rows) if row["id"] == last)

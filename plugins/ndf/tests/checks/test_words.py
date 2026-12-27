@@ -102,6 +102,15 @@ def test_standalone_condition_applies_before_the_script_rules():
     assert found.search("字ab") is None
 
 
+def test_用語集の語に含まれる単独の廃止した語は当てない(plugin, rules):
+    standalone_glossary(plugin)
+    glossary = json.loads((plugin.repo / "g.json").read_text(encoding="utf-8"))
+    glossary["terms"].append({"term": "学ぶ問い"})
+    (plugin.repo / "g.json").write_text(json.dumps(glossary, ensure_ascii=False), encoding="utf-8")
+    plugin.write("skills/a/SKILL.md", "学ぶ問いを出す\n問いを出す\n")
+    assert [f.line for f in words.check(plugin.scope(), rules)] == [2]
+
+
 def plan_glossary(plugin) -> None:
     (plugin.repo / ".ndf").mkdir()
     (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps({"source": "g.json", "check": {}}))

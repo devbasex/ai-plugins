@@ -90,6 +90,13 @@
         "--intake": {
           "type": "boolean",
           "description": "オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない）"
+        },
+        "--kind": {
+          "type": "string",
+          "enum": [
+            "learn"
+          ],
+          "description": "この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない）"
         }
       },
       "required": [

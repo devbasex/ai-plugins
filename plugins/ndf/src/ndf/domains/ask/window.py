@@ -160,11 +160,13 @@ class Window:
     # --- 問う ---
 
     def ask(self, subject: Union[Mapping[str, Any], Gate]) -> Asked:
-        """問う。`subject` は判断の材料（`ask.schema.json` の input）か検証リクエストか承認ゲート。"""
-        from ndf.domains.ask import verify
+        """問う。`subject` は判断の材料（`ask.schema.json` の input）か検証リクエストか学ぶ問いか承認ゲート。"""
+        from ndf.domains.ask import files, verify
 
         if isinstance(subject, Gate):
             return self._ask_gate(subject)
+        if files.is_learn(subject):
+            return self._keep_learn(subject)
         if verify.is_request(subject):
             return self._keep_request(subject)
         return self._ask_question(subject)
@@ -175,10 +177,20 @@ class Window:
     def _ask_gate(self, gate: Gate) -> Asked:
         raise NotImplementedError
 
-    def _keep(self, question: Mapping[str, Any]) -> dict[str, Any]:
+    def _put(self, question: Mapping[str, Any]) -> dict[str, Any]:
+        """この会話の質問として置く。"""
         from ndf.core import places
 
-        kept = put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"), env=self.env)
+        return put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"), env=self.env)
+
+    def _keep_learn(self, question: Mapping[str, Any]) -> Asked:
+        """学ぶ問いは、どちらの窓口でも残すだけにする。知らせず、待ちのコマンドも返さない（#6736）。"""
+        kept = self._put(question)
+        why = f"学ぶ問い {kept['id']} を残した。回答は任意なので、待たずに作業を続ける"
+        return Asked(self.name, why, kept, {"receiver": SCREEN})
+
+    def _keep(self, question: Mapping[str, Any]) -> dict[str, Any]:
+        kept = self._put(question)
         if not self._is_shown(kept["id"]):  # 前の質問の回答を待つ間は知らせない。回答すると一覧に出る（#6701）
             return kept
         try:

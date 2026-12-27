@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/ask.schema.json",
   "title": "判断の材料を持つ質問",
-  "description": "ndf ask が受け取る質問（$defs の input）と検証リクエスト（$defs の verification_input）、状態の保存先に残して結果 JSON で返す質問（$defs の question）と検証リクエスト（$defs の verification）の形。利用先のフロントは question か verification で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
+  "description": "ndf ask が受け取る質問（$defs の input）と検証リクエスト（$defs の verification_input）と学ぶ問い（$defs の learn_input）、状態の保存先に残して結果 JSON で返す質問（$defs の question）と検証リクエスト（$defs の verification）と学ぶ問い（$defs の learn）の形。利用先のフロントは question か verification か learn で検証する。項目を消すか意味を変えるときに version を上げ、任意の項目を足すだけなら上げない",
   "$defs": {
     "option": {
       "type": "object",
@@ -1084,6 +1084,282 @@
           "description": "Issue を変えた時刻（UTC）"
         }
       }
+    },
+    "learn_option": {
+      "type": "object",
+      "description": "学ぶ問いの選択肢 1 つ",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "changes",
+        "reason"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "選択肢の名前。質問の中で重ならない。「説明してほしい」「あとで」は、どの質問でも選べる返事なので使わない",
+          "not": {
+            "enum": [
+              "説明してほしい",
+              "あとで"
+            ]
+          }
+        },
+        "shown": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "ビギナーモードの段階に合わせて直した、人へ見せる名前（#6700）。NDF が足す。あればフロントは label の代わりにこれを見せ、回答は label で返す"
+        },
+        "changes": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この選択肢を選ぶとこうなる（作っているものに起きること）"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "そうなる理由"
+        }
+      }
+    },
+    "learn_input": {
+      "type": "object",
+      "description": "ndf ask open に渡す学ぶ問い（ビギナーモードの利用者にだけ出せる。#6736）",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "issue",
+        "aspect",
+        "phase",
+        "question",
+        "options"
+      ],
+      "properties": {
+        "source": {
+          "const": "ndf-ask:learn",
+          "description": "質問の区分"
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "作っているものの Issue の番号。同じ Issue の同じ場面（phase）には 1 つだけ出せる"
+        },
+        "aspect": {
+          "enum": [
+            "missing_features",
+            "exceptions",
+            "non_functional",
+            "resources",
+            "security"
+          ],
+          "description": "観点。missing_features は機能の抜け漏れ・exceptions は例外の扱い・non_functional は非機能の要件・resources は資源の管理・security はセキュリティ"
+        },
+        "phase": {
+          "enum": [
+            "requirement",
+            "design",
+            "pr",
+            "retrospective"
+          ],
+          "description": "場面。requirement は要件の整理・design は設計・pr は PR の説明・retrospective は振り返り"
+        },
+        "question": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "作っているものの例で書いた質問（1 文）"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/learn_option"
+          },
+          "description": "選択肢（2〜3 個）と、選ぶとこうなること・その理由。正解は書かない"
+        }
+      }
+    },
+    "learn_reply": {
+      "type": "object",
+      "description": "学ぶ問いを終わらせない返事",
+      "additionalProperties": false,
+      "required": [
+        "option",
+        "note",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "option": {
+          "enum": [
+            "説明してほしい",
+            "あとで"
+          ],
+          "description": "選んだ返事。選び直すと新しいもので置き換わる"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "添えた文"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "返事をした人の名前"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "返事を受けた時刻（UTC）"
+        }
+      }
+    },
+    "learn": {
+      "type": "object",
+      "description": "状態の保存先に残した学ぶ問いと、今の状態。回答は任意で、待つ側はいない",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "id",
+        "source",
+        "issue",
+        "aspect",
+        "phase",
+        "question",
+        "options",
+        "repo",
+        "session",
+        "asked_at",
+        "state",
+        "answer",
+        "retracted",
+        "delivered_at",
+        "reply"
+      ],
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "この形のバージョン"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "質問の ID"
+        },
+        "source": {
+          "const": "ndf-ask:learn",
+          "description": "質問の区分"
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "作っているものの Issue の番号。同じ Issue の同じ場面（phase）には 1 つだけ出せる"
+        },
+        "aspect": {
+          "enum": [
+            "missing_features",
+            "exceptions",
+            "non_functional",
+            "resources",
+            "security"
+          ],
+          "description": "観点。missing_features は機能の抜け漏れ・exceptions は例外の扱い・non_functional は非機能の要件・resources は資源の管理・security はセキュリティ"
+        },
+        "phase": {
+          "enum": [
+            "requirement",
+            "design",
+            "pr",
+            "retrospective"
+          ],
+          "description": "場面。requirement は要件の整理・design は設計・pr は PR の説明・retrospective は振り返り"
+        },
+        "question": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "作っているものの例で書いた質問（1 文）"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/learn_option"
+          },
+          "description": "選択肢（2〜3 個）と、選ぶとこうなること・その理由。正解は書かない"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "質問を出した所のリポジトリのメインディレクトリ"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "質問を出した会話のセッションの ID。分からなければ null"
+        },
+        "asked_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "質問を残した時刻（UTC）"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "answered",
+            "retracted"
+          ],
+          "description": "回答を待っている・回答が来た・取り下げた"
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/answer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "回答。無ければ null"
+        },
+        "retracted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/retraction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "取り下げ。していなければ null"
+        },
+        "delivered_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
+        },
+        "reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/learn_reply"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "回答の前に選んだ「説明してほしい」か「あとで」。無ければ null。質問は回答を受けるまで waiting のまま"
+        }
+      }
     }
   },
   "anyOf": [
@@ -1092,6 +1368,9 @@
     },
     {
       "$ref": "#/$defs/verification"
+    },
+    {
+      "$ref": "#/$defs/learn"
     }
   ]
 }

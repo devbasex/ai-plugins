@@ -2,7 +2,7 @@
 
     ndf ask open [--file <JSON>]                        # 質問を標準入力かファイルの JSON で出す
     ndf ask wait <ID>                                   # 回答を待つ（会話が背景の Bash で打つ）
-    ndf ask list [--all | --intake]                     # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問）
+    ndf ask list [--all | --intake] [--kind learn]      # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問、--kind learn は学ぶ問いだけ）
     ndf ask forward <ID> --file <JSON> --language <言語>  # 受け付けの質問の形を直して人へ出す（オーガナイザー）
     ndf ask show <ID>                                   # 質問を 1 つ読む
     ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later・--substitution <文> も）
@@ -19,6 +19,7 @@
 nd-factory のミッションのセッションでは、設計の承認と取り返しのつかない操作の質問への回答を、本人の回答の証拠と照らす（`approval_proof`。#7162）。
 守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
 質問の形が「選ぶだけ」の利用者では、選択肢が多い質問を断り、`list` は 1 つだけを返し、検証リクエストの理由は次の質問で選んでもらう（`choose`。#6701）。
+学ぶ問い（`ndf-ask:learn`。`learn`）は、ビギナーモードの利用者にだけ残す。待ちも知らせも出さず、`list --kind learn` でだけ返す（#6736）。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
 
@@ -40,6 +41,7 @@ from ndf.domains.ask import (
     choose,
     files,
     intake,
+    learn,
     permit,
     play,
     reflect,
@@ -51,7 +53,12 @@ from ndf.domains.ask import (
 
 TOOL = cli.tool_of(__name__)
 # AI の中からの回答を断る質問の区分 → 断る理由（検証リクエストは `verify` が持つ）
-_HUMAN_ONLY = {permit.SOURCE: permit.HUMAN_ONLY, play.SOURCE: play.HUMAN_ONLY, choose.REASON_SOURCE: verify.HUMAN_ONLY}
+_HUMAN_ONLY = {
+    permit.SOURCE: permit.HUMAN_ONLY,
+    play.SOURCE: play.HUMAN_ONLY,
+    choose.REASON_SOURCE: verify.HUMAN_ONLY,
+    learn.SOURCE: learn.HUMAN_ONLY,
+}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -65,6 +72,7 @@ def _parser() -> argparse.ArgumentParser:
     shown.add_argument(
         "--intake", action="store_true", help="オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない）"
     )
+    listed.add_argument("--kind", choices=[learn.KIND], help="この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない）")
     forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけがフロントに出る")
     forwarded.add_argument("id", help="質問の ID")
     forwarded.add_argument(
@@ -121,6 +129,8 @@ def _open_question(args: argparse.Namespace) -> int:
         given = _read_input(args.file)
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    if isinstance(given, dict) and given.get("source") == learn.SOURCE:
+        return _open_learn(given)
     request = verify.is_request(given)
     bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
     question = given
@@ -130,12 +140,29 @@ def _open_question(args: argparse.Namespace) -> int:
     if bad:
         return _report_bad(bad)
     if request:
-        home = str(places.main_dir(Path.cwd()))
-        waiting = [q for q in store.questions(places.prepare("ndf-ask", Path.cwd()), False) if q["repo"] == home]
-        if (refused := verify.together_problem(given, waiting)) is not None:
+        if (refused := verify.together_problem(given, _questions_here(False))) is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"検証リクエストを出していない: {refused}"))
+    return _emit_asked(question)
+
+
+def _questions_here(every: bool) -> list[dict[str, Any]]:
+    """打った所と同じリポジトリから出した質問。`every` が偽なら、回答を待っているものだけ。"""
+    home = str(places.main_dir(Path.cwd()))
+    return [q for q in store.questions(places.prepare("ndf-ask", Path.cwd()), every) if q["repo"] == home]
+
+
+def _emit_asked(question: dict[str, Any]) -> int:
     asked = window.of(os.environ).ask(question)
     return _emit_question(asked.item, asked.summary, following=asked.next, **asked.metrics)
+
+
+def _open_learn(given: dict[str, Any]) -> int:
+    """学ぶ問いを残す（#6736）。ビギナーモードでない利用者と、同じ Issue の同じ場面の 2 つ目は断る。"""
+    if bad := shape.problems(given, shape.LEARN):
+        return _report_bad(bad)
+    if (refused := learn.open_problem(given, _questions_here(True), Path.cwd(), os.environ)) is not None:
+        return result.emit(result.stopped(TOOL, "precondition", f"学ぶ問いを出していない: {refused}"))
+    return _emit_asked(given)
 
 
 def _report_bad(bad: list[dict[str, str]]) -> int:
@@ -146,15 +173,18 @@ def _report_bad(bad: list[dict[str, str]]) -> int:
     return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない。{lacks}{wrong}", items=bad, metrics=metrics))
 
 
-def _list(folder: Path, every: bool, held: bool) -> int:
-    """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問）。"""
-    found = store.questions(folder, every or held)
+def _list(folder: Path, every: bool, held: bool, kind: Optional[str]) -> int:
+    """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問。`kind` が学ぶ問いなら、それだけ）。"""
+    asked = store.questions(folder, every or held)
+    found = [q for q in asked if files.is_learn(q) == (kind == learn.KIND)]
     if held:
         # 受け付けは、オーガナイザーが形を直す材料なので、元の文のまま並べる
         found = [beginner_exit.original_question(q) for q in found if intake.triage(q) is not None]
         return _emit_questions(
             found, f"受け付けで捌くのを待つ質問 {len(found)} 件。" + " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
         )
+    if kind == learn.KIND:
+        return _emit_questions(found, f"学ぶ問い {len(found)} 件（回答は任意）")
     found = [q for q in found if every or intake.shown(q)]
     waiting = sum(q["state"] == store.WAITING for q in found)
     if _only_choices():
@@ -278,6 +308,18 @@ def _settle_request(folder: Path, ident: str, value: dict[str, Any]) -> int:
     return _emit_settled(ident, store.ANSWERED, got._replace(question=reflected), follow)
 
 
+def _answer_learn(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """学ぶ問いに回答する。`learn.REPLIES` は質問を終わらせずに残す。"""
+    option, note = args.option, args.note
+    if (problem := learn.wrong_answer(question, option, note)) is not None:
+        return result.emit(result.stopped(TOOL, "invalid", problem))
+    value = {"option": option, "note": note, "by": args.by}
+    if option not in learn.REPLIES or question["state"] != store.WAITING:
+        return _settle(folder, args.id, store.ANSWERED, value)
+    learn.keep_reply(folder, args.id, value)
+    return _emit_question(files.viewed(folder, question), f"学ぶ問い {args.id} に「{option}」を残した。後から回答できる", applied=True)
+
+
 def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optional[str]) -> Optional[tuple[str, str]]:
     """検証リクエストでない質問への回答を断る（原因の種類, 理由）。受けるなら None。"""
     labels = [o["label"] for o in question["options"]]
@@ -295,11 +337,14 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
     if question["source"] in _HUMAN_ONLY and verify.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
     if args.option is None:
-        args.option, args.note = _option_in_note([o["label"] for o in question["options"]], args.note)
+        names = learn.answer_names(question) if files.is_learn(question) else [o["label"] for o in question["options"]]
+        args.option, args.note = _option_in_note(names, args.note)
     if question.get("kind") == verify.KIND:
         return _answer_request(folder, args, question)
     if args.step is not None or args.later or args.substitution is not None:
         return result.emit(result.stopped(TOOL, "invalid", "--step・--later・--substitution は検証リクエストにだけ渡す"))
+    if files.is_learn(question):
+        return _answer_learn(folder, args, question)
     if choose.REASON_OF in question:
         return _answer_reason(folder, args, question)
     option, note = args.option, args.note
@@ -335,7 +380,7 @@ def main(argv: list[str]) -> int:
         return _open_question(args)
     folder = places.prepare("ndf-ask", Path.cwd())
     if args.action == "list":
-        return _list(folder, args.all, args.intake)
+        return _list(folder, args.all, args.intake, args.kind)
     question = store.question_of(folder, args.id)
     if question is None:
         return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {args.id}"))
