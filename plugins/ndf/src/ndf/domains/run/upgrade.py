@@ -4,6 +4,8 @@
   （`claude.same_cache_rows`）がちょうど 1 件のときその行を読む。PATH の `ndf` は使わない（Claude Code は会話を始めたときのバージョンの
   `bin/` を PATH に足すので、古いバージョンを指したままになる）
 - 自分の根が導入のキャッシュの下に無い（開発のチェックアウト・`--plugin-dir`）なら、一覧を読まずに「新しいバージョンは無い」とする
+- 取得元に Git のタグを指定した導入（`claude.tag_pinned`）だけは、古いバージョンへも移る。指定を古いタグへ替えたときに、中継と同じ
+  バージョンで続けるため（#7450）。指定が無ければ、古いバージョンへは移らない
 - 新しいバージョンの `bin/ndf` を実行できるときだけ新しいとする（起動し直しても動かないバージョンへは移らない）
 """
 
@@ -24,7 +26,7 @@ OWN_VERSION: Optional[str] = identity.version_of(identity.ROOT)
 
 
 class Newer(NamedTuple):
-    """今有効な導入が動いているコードより新しい。`entry` はその導入の `bin/ndf`。"""
+    """今有効な導入が動いているコードより新しいか、取得元に指定したタグのバージョンで動いているコードと違う。`entry` はその導入の `bin/ndf`。"""
 
     before: str
     after: str
@@ -34,9 +36,15 @@ class Newer(NamedTuple):
         return {"from": self.before, "to": self.after, "entrypoint": str(self.entry)}
 
 
-def _is_newer(after: str, before: str) -> bool:
-    """`after` が `before` より新しいか。どちらかが読めない（semver でない）バージョンなら偽（移らない）。"""
-    return semver.Version.is_valid(after) and semver.Version.is_valid(before) and semver.Version.parse(after).compare(before) > 0
+def _should_move(row: Mapping[str, Any], own: str) -> bool:
+    """導入の行 `row` のバージョンへ移るか。`own` より新しいか、古くても取得元に指定したタグのバージョンなら移る。
+
+    どちらかのバージョンが読めない（semver でない）なら移らない。"""
+    after = row.get("version")
+    if not isinstance(after, str) or not semver.Version.is_valid(after) or not semver.Version.is_valid(own):
+        return False
+    order = semver.Version.parse(after).compare(own)
+    return order > 0 or (order < 0 and claude.tag_pinned(row))
 
 
 def installed_newer(
@@ -46,13 +54,13 @@ def installed_newer(
     root: Path = identity.ROOT,
     own: Optional[str] = OWN_VERSION,
 ) -> Optional[Newer]:
-    """`cwd` で読んだ導入の一覧に、`own` より新しく実行できる NDF の導入がちょうど 1 件あればそれ。ほかは None。"""
+    """`cwd` で読んだ導入の一覧に、`own` から移る（`_should_move`）実行できる NDF の導入がちょうど 1 件あればそれ。ほかは None。"""
     if own is None or root.resolve().name != own:  # 導入のキャッシュの外のコードは、一覧を読まない
         return None
     env = session_env.tool_env(environ)
     rows = listed(cwd=cwd, env=env)
     hits = claude.same_cache_rows(rows, root, own, env) if rows is not None else []
-    if len(hits) != 1 or not isinstance(hits[0].get("version"), str) or not _is_newer(hits[0]["version"], own):
+    if len(hits) != 1 or not _should_move(hits[0], own):
         return None
     entry = identity.entrypoint(claude.install_root(hits[0]))
     return Newer(own, hits[0]["version"], entry) if os.access(entry, os.X_OK) else None
