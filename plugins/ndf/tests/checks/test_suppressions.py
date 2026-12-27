@@ -36,3 +36,33 @@ def test_apply_splits_counted_allowed_and_unused(rules):
     applied = suppressions.apply([(1, "NDF502"), (2, "NDF701"), (3, "NDF502")], found, {}, rules)
     assert applied.counted == [(2, "NDF701", "この規則は抑制コメントで外せない。直す"), (3, "NDF502", None)]
     assert [(m.line, code) for m, code in applied.unused] == [(5, "NDF502")]
+
+
+def test_apply_uses_any_valid_suppression_on_the_line_and_says_the_first_problem_otherwise(rules):
+    """現状固定（#7444 のリファクタリングの前に固定する）。"""
+    malformed, elsewhere, valid = suppression("", ""), suppression("どこか"), suppression("ファイル")
+    other_code = suppression("ファイル", codes=("NDF201",))
+
+    def counted(*own: suppressions.Suppression) -> list[tuple[int, str, str | None]]:
+        return suppressions.apply([(1, "NDF502")], {1: list(own)}, {}, rules).counted
+
+    assert counted(malformed, valid) == []
+    assert counted(malformed, elsewhere) == [(1, "NDF502", "抑制コメントの形が `<規則> <境界の種類>: <理由>` でない")]
+    assert counted(other_code) == [(1, "NDF502", None)]
+
+
+def test_apply_judges_an_except_by_the_types_caught_on_its_line(rules):
+    """現状固定（#7444 のリファクタリングの前に固定する）。"""
+    found = {n: [suppressions.Suppression(n, ("BLE001",), "ファイル", "理由")] for n in (1, 2)}
+    applied = suppressions.apply([(1, "BLE001"), (2, "BLE001")], found, {1: ("KeyError",)}, rules)
+    assert applied.counted == [(1, "BLE001", "内部の型だけを受ける except は直す（握りつぶさずに送出する）")]
+    assert applied.unused == []
+
+
+def test_apply_lists_each_unhit_code_of_a_well_formed_suppression_as_unused(rules):
+    """現状固定（#7444 のリファクタリングの前に固定する）。"""
+    several = suppression("ファイル", codes=("NDF502", "NDF201"))
+    malformed = [suppressions.Suppression(2, ("NDF502",), "", ""), suppressions.Suppression(2, ("NDF502",), "ファイル", "")]
+    applied = suppressions.apply([(1, "NDF502")], {1: [several], 2: malformed}, {}, rules)
+    assert applied.counted == []
+    assert applied.unused == [(several, "NDF201")]

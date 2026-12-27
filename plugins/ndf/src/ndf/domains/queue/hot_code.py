@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -52,8 +52,10 @@ def count_hot(main: Path) -> HotCode:
     )
 
 
-def reading_of(asked: Asked, hot: HotCode, counts: Counter[str], what: str) -> Reading:
-    """`counts` が境の値 `least` 以上のファイルの数。内訳には、境に届かないものも含めて多い順に並べる。"""
+def reading_of(asked: Asked, counts_of: Callable[[HotCode], Counter[str]], what: str) -> Reading:
+    """数えた結果から `counts_of` で選んだ数が、境の値 `least` 以上のファイルの数。内訳には、境に届かないものも含めて多い順に並べる。"""
+    hot = count_hot(asked.main)
+    counts = counts_of(hot)
     order = sorted(counts, key=lambda p: (-counts[p], p))
     over = [p for p in order if counts[p] >= asked.least]
     days = limits.seconds(doc_split_world.POLICY) / doc_split_world.DAY

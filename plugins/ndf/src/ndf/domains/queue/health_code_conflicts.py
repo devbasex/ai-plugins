@@ -7,5 +7,4 @@ from ndf.domains.queue.health import Asked, Reading
 
 
 def measure_health(asked: Asked) -> Reading:
-    hot = hot_code.count_hot(asked.main)
-    return hot_code.reading_of(asked, hot, hot.conflicts, "で衝突した Issue（件）")
+    return hot_code.reading_of(asked, lambda hot: hot.conflicts, "で衝突した Issue（件）")

@@ -63,20 +63,21 @@ class Applied:
     unused: list[tuple[Suppression, str]]
 
 
+def _unused(suppressions: dict[int, list[Suppression]], hits: set[tuple[int, str]]) -> list[tuple[Suppression, str]]:
+    """形の正しい抑制コメントのうち、その行に当たる兆候の無い規則。"""
+    own = [(m, code) for ms in suppressions.values() for m in ms if m.label and m.reason for code in m.codes]
+    return [(m, code) for m, code in own if (m.line, code) not in hits]
+
+
 def apply(
     hits: list[tuple[int, str]], suppressions: dict[int, list[Suppression]], caught: dict[int, tuple[str, ...]], rules: dict[str, Any]
 ) -> Applied:
     """兆候に抑制コメントを当て、数に入るものと要らない抑制コメントに分ける。"""
     counted: list[tuple[int, str, str | None]] = []
-    used: set[tuple[int, str]] = set()
     for line, code in hits:
         own = [m for m in suppressions[line] if code in m.codes] if line in suppressions else []
         problems = [suppression_problem(m, code, caught.get(line), rules) for m in own]
-        used.add((line, code))
         if own and None in problems:
             continue
         counted.append((line, code, next((p for p in problems if p), None)))
-    unused = [
-        (m, code) for ms in suppressions.values() for m in ms for code in m.codes if m.label and m.reason and (m.line, code) not in used
-    ]
-    return Applied(counted, unused)
+    return Applied(counted, _unused(suppressions, set(hits)))
