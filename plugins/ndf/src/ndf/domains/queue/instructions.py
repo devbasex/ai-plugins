@@ -81,13 +81,12 @@ def said_in(issue: Mapping[str, Any]) -> Optional[dict[str, str]]:
     stranger = ASSOCIATION_FIELD in issue and issue[ASSOCIATION_FIELD] not in _WRITERS
     if not body or (issue["state"] == "closed" and stranger):
         return None  # 開いている Issue の書き手は、流してよい範囲で見分ける（`take_bodies`）。書き手の区分を返さない管理先では絞らない
-    found = [(utc(at), text) for at, text in _SAID.findall(body)]
-    found += [(utc(at), note or condition) for condition, at, note in _CHANGED.findall(body)]
+    found = _SAID.findall(body)
+    found += [(at, note or condition) for condition, at, note in _CHANGED.findall(body)]
     reason = need_reason.reason_of(_NDF_REASON.sub("", body))
     if reason is not None and reason.startswith(need_reason.WISH):  # 後から足した行もあるので、起票の時刻と書いた日付の新しい方にする
-        dates = [at for d in (issue["created_at"], *_DATE.findall(reason)) if (at := utc(d)) is not None]
-        found.append((max(dates, default=None), reason))
-    known = [(at, text) for at, text in found if at is not None]
+        found += [(at, reason) for at in (issue["created_at"], *_DATE.findall(reason))]
+    known = [(at, text) for written, text in found if (at := utc(written)) is not None]
     if not known:
         return None
     at, text = max(known, key=lambda row: row[0])
