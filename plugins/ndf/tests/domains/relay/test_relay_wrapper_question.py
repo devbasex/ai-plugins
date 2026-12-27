@@ -385,6 +385,25 @@ def test_stop_for_answer_does_not_stop_the_child_for_another_question(patrol):
     assert p.sec.child.alive and signals.question_present(p.w.dir)
 
 
+def test_stop_for_answer_takes_an_unreadable_question_as_closed(patrol):
+    # 現状固定（#7395）: 読めない質問は ID を確かめられないので、閉じたとして扱い、子を止めない
+    p = patrol()
+    open_question(p)
+    (p.w.dir / signals.QUESTION_FILE).write_text("{", encoding="utf-8")
+    assert p.w._stop_for_answer(p.sec, "Q") == "mismatch"
+    assert p.sec.child.alive
+
+
+def test_stop_for_answer_keeps_the_child_when_the_launch_record_cannot_be_cleared(patrol, monkeypatch):
+    # 現状固定（#7395）: 起動の記録と質問を外せなければ、要求を残して子を止めない
+    p = patrol()
+    open_question(p)
+    assert signals_attempts.write_answer(p.w.dir, "Q", "回答", 0.1, "a1") == "written"
+    monkeypatch.setattr(p.w, "_clear_launch", lambda: False)
+    assert p.w._stop_for_answer(p.sec, "Q") == "held"
+    assert p.sec.child.alive and (p.w.dir / signals.ANSWER_FILE).exists()
+
+
 def test_an_answer_is_kept_while_the_stop_lock_is_held(patrol, hold_lock):
     # 子を止める排他を質問の hook が持っていれば、answer.json を残して次の見回りで止め直す
     p = patrol()

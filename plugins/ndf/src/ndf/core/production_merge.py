@@ -38,9 +38,6 @@ class Verdict(str, Enum):
 STOP, DEFER, STALE = "stop", "defer", "stale"
 GATES = (STOP, DEFER, STALE)
 
-# 承認が要る値（`ndf ci merge` の扱い。`UNKNOWN` は工程の PR かを見分けられないので求めない。#5133 の決定 5）
-_NEEDS_APPROVAL = frozenset({Verdict.AUTOMATIC, Verdict.UNSET})
-
 
 def on_channel(row: object, channel: str) -> bool:
     """届け先の行がチャネルの語 `channel`（`production`・`base`）に当たるか。`channel` の省略・`null` の行はどのチャネルにも当たる。
@@ -88,8 +85,3 @@ def judge(section: object, base: str) -> Verdict:
     if base != production:
         return Verdict.NOT_PRODUCTION
     return automatic_rows(section)
-
-
-def needs_approval(v: Verdict, outside: bool = False) -> bool:
-    """`ndf ci merge` がマージの前に承認の証跡を求めるか。`outside` は工程の PR と決まらなかったこと（呼ぶ側が決める）。"""
-    return v in _NEEDS_APPROVAL and not outside

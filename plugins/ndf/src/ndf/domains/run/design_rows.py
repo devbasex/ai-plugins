@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -45,22 +45,29 @@ def _design_row(data: Optional[Mapping[str, Any]], repo: str, pr: int, head: str
         return f"{GITHUB_URL}{repo}/blob/{commit}/{quote(path)}"
 
     if "approved" in note:
-        about["approved"] = note["approved"]
-        if "failed" in note:
-            return {**about, **unavailable_item(note["failed"])}
-        if not note["changes"]:
-            return {**about, **none_item("承認した設計から変わった所は無い")}
-        before = note["approved"]["commit"]
-        rows = [{**c, "url": link(c["path"], before) if c["removed"] else link(c["path"])} for c in note["changes"]]
-        return {**about, **known_item(changes=rows)}
-    told = note["told"]
+        return {**about, "approved": note["approved"], **_since_approval(note, link)}
+    return {**about, **_tidied(note["told"], link)}
+
+
+def _since_approval(note: Mapping[str, Any], link: Callable[..., str]) -> Item:
+    """設計の承認を取った Issue の、承認した設計から変わった所。消えたファイルのリンクは承認したコミットを指す。"""
+    if "failed" in note:
+        return unavailable_item(note["failed"])
+    if not note["changes"]:
+        return none_item("承認した設計から変わった所は無い")
+    before = note["approved"]["commit"]
+    return known_item(changes=[{**c, "url": link(c["path"], before) if c["removed"] else link(c["path"])} for c in note["changes"]])
+
+
+def _tidied(told: Optional[Mapping[str, Any]], link: Callable[..., str]) -> Item:
+    """設計の承認を取っていない Issue の、AI が整えた章と画面モック（`told`。回答に無ければ None）。"""
     if told is None:
-        return {**about, **unavailable_item(NOT_TOLD)}
+        return unavailable_item(NOT_TOLD)
     if not (told["chapters"] or told["mocks"]):
-        return {**about, **none_item(told["no_chapters"])}
+        return none_item(told["no_chapters"])
     why = {"detail": told["no_chapters"]} if told["no_chapters"] else {}
     listed = {name: [{**row, "url": link(row["path"])} for row in told[name]] for name in ("chapters", "mocks")}
-    return {**about, **known_item(**listed, **why)}
+    return known_item(**listed, **why)
 
 
 def _unnoted(mode: Optional[str]) -> Item:

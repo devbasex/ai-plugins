@@ -126,6 +126,11 @@ def read_conditions(body: Optional[str]) -> list[dict[str, Any]]:
     return list(rows.values())
 
 
+def unchecked_texts(body: Optional[str], kinds: Collection[str]) -> list[str]:
+    """本文 `body` の着手の条件のうち、種類が `kinds` でチェックの付いていないものの文。"""
+    return [c["text"] for c in read_conditions(body) if c["kind"] in kinds and not c["checked"]]
+
+
 def same_text(text: str) -> str:
     """条件の文 `text`（行頭の `- ` を除く）を、`condition_of` が読む文にそろえる。古い形の設計の承認は新しい形の文になる（#6490）。"""
     found = condition_of(f"- {' '.join(text.split())}")

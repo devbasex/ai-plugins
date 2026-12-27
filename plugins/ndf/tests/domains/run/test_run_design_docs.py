@@ -256,3 +256,25 @@ def test_設計だけの_PR_は_整えた記録が無くても_取れなかっ�
     record = {"issue": 7, "pr": 70, "mode": "standard", design_ahead.DRAWING: True}
     (row,) = design_rows.release_rows("o/r", "a" * 40, [70], [record])[design_rows.DESIGNS]
     assert (row["state"], "設計の承認で確かめる" in row["detail"]) == ("none", True)
+
+
+@pytest.mark.parametrize(
+    ("note", "want"),
+    [
+        (
+            {"approved": {"commit": "c" * 40}, "failed": "差分を読めない"},
+            {"approved": {"commit": "c" * 40}, "state": "unavailable", "reason": "差分を読めない"},
+        ),
+        ({"told": None}, {"state": "unavailable", "reason": "AI の回答に無い"}),
+        (
+            {"told": {"chapters": [], "mocks": [], "no_chapters": "画面も設計も変わらない"}},
+            {"state": "none", "detail": "画面も設計も変わらない"},
+        ),
+    ],
+    ids=["approved-unread", "not-told", "nothing-to-fix"],
+)
+def test_示す章の無い_Issue_は_無いか取れなかったかを理由とともに示す(note: dict[str, Any], want: dict[str, Any]) -> None:
+    """現状固定（#7395）。"""
+    record = {"issue": 7, "pr": 70, "mode": "standard", design_docs.KEY: {"title": "題", **note}}
+    (row,) = design_rows.release_rows("o/r", "a" * 40, [70], [record])[design_rows.DESIGNS]
+    assert row == {"issue": 7, "pr": 70, "title": "題", **want}

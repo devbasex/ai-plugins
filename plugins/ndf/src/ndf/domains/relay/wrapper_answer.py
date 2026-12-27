@@ -141,11 +141,7 @@ class AnswerSteps:
             kept = self._request_kept(asked) if asked is not None else "kept"
             if kept != "kept":  # 試行の SSOT を読めない間は、要求を残して子を止めない
                 return "held" if kept == "unknown" else "withdrawn"
-            try:
-                question = signals.read_question(self.dir)
-            except signals.SignalError:  # 読めない質問は ID を確かめられないので、閉じたとして扱う
-                question = None
-            if question is None or signals.question_id(question) != tool_use_id or self._stale(sec, question) is not None:
+            if not self._still_asks(sec, tool_use_id):
                 self._settle_locked(tool_use_id, "failed", CLOSED, attempt)
                 return "mismatch"
             if asked is not None and asked.get("require_cache") is True and not self._cache_alive(sec):
@@ -155,6 +151,14 @@ class AnswerSteps:
                 return "held"
             signals.drop(self.dir, signals.ANSWER_FILE)
             return "stopped" if self._stop_child(sec) else "alive"
+
+    def _still_asks(self, sec: Section, tool_use_id: str) -> bool:
+        """開いている質問が、今の子の `tool_use_id` の質問のままか。読めない質問は ID を確かめられないので、閉じたとして扱う。"""
+        try:
+            question = signals.read_question(self.dir)
+        except signals.SignalError:
+            question = None
+        return question is not None and signals.question_id(question) == tool_use_id and self._stale(sec, question) is None
 
     def _taken(self, tool_use_id: str, attempt: Optional[str]) -> bool:
         """要求を消す前に、試行の SSOT へ `taken` を書く（排他の中で呼ぶ）。書けなければ偽で、要求を残して子を止めない。

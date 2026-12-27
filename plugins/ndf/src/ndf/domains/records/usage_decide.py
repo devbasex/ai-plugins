@@ -178,11 +178,6 @@ def _first_per_launch(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, An
     return list(kept.values())
 
 
-def launch_costs(rows: Iterable[Mapping[str, Any]]) -> dict[str, Optional[float]]:
-    """`launch_id` → 起動 1 回の費用（USD）。求められなければ None（`launch_rows` の組を引ける形にしたもの）。"""
-    return {row["launch_id"]: cost for row, cost in launch_rows(rows)}
-
-
 def launch_rows(rows: Iterable[Mapping[str, Any]]) -> list[tuple[Mapping[str, Any], Optional[float]]]:
     """`launch_id` ごとに数える 1 行と、その起動 1 回の費用（USD。求められなければ None）の組（#1959 の「起動の費用の求め方」）。
 

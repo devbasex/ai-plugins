@@ -67,6 +67,12 @@ def test_source_of_url_refuses_other_shapes(url: str) -> None:
     assert git.source_of_url(url).secure is False
 
 
+def test_source_of_url_refuses_a_port_that_is_not_a_number() -> None:
+    """現状固定（#7395）: ポートを読めない URL は例外にせず、`secure` が偽の形で返す。"""
+    got = git.source_of_url("https://github.com:x/o/r")
+    assert (got.secure, got.kind, got.match_url, got.host, got.port) == (False, "other", None, None, None)
+
+
 # ---- fetch_ref の probe
 
 

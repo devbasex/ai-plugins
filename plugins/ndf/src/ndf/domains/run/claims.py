@@ -204,7 +204,7 @@ def waits_added(reason: Optional[str]) -> bool:
 def _open_waits(body: str) -> list[str]:
     """本文の `## 着手の条件` の、満たされていない `human:`・`decide:`・`check:` の行の文。"""
     kinds = (start_conditions.HUMAN, start_conditions.DECIDE, start_conditions.CHECK)
-    return [c["text"] for c in start_conditions.read_conditions(body) if c["kind"] in kinds and not c["checked"]]
+    return start_conditions.unchecked_texts(body, kinds)
 
 
 def _still_waits(job: flow.Job, outside: Outside) -> bool:

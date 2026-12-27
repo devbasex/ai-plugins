@@ -185,27 +185,32 @@ def _cli(launch: str, seq, cost, session="s-1", **kw) -> dict:
     return row
 
 
+def _costs(rows: list[dict]) -> dict:
+    """`launch_id` → 起動 1 回の費用。"""
+    return {row["launch_id"]: cost for row, cost in ud.launch_rows(rows)}
+
+
 def test_launch_costs_of_a_resumed_conversation_are_the_differences_of_the_running_total() -> None:
     rows = [_cli("a", 0, 0.5), _cli("b", 1, 0.8), _cli("c", 2, 1.0)]
-    got = ud.launch_costs(rows)
+    got = _costs(rows)
     assert got["a"] == 0.5 and got["b"] == pytest.approx(0.3) and got["c"] == pytest.approx(0.2)
 
 
 def test_launch_costs_take_the_value_for_the_first_launch_and_a_row_without_a_session() -> None:
-    assert ud.launch_costs([_cli("a", 0, 0.4, session=None), {"caller": usage.SUBAGENT, "agent_id": "x"}]) == {"a": 0.4}
+    assert _costs([_cli("a", 0, 0.4, session=None), {"caller": usage.SUBAGENT, "agent_id": "x"}]) == {"a": 0.4}
 
 
 def test_launch_costs_are_unknown_for_a_gap_a_missing_value_or_a_negative_difference() -> None:
     rows = [_cli("a", 0, 0.5), _cli("b", 2, 0.9), _cli("c", 0, None, session="s-2"), _cli("d", 1, 0.1, session="s-2")]
     rows += [_cli("e", 0, 0.5, session="s-3"), _cli("f", 1, 0.2, session="s-3"), _cli("g", 1, 0.7, session=None)]
-    got = ud.launch_costs(rows)
+    got = _costs(rows)
     assert got == {"a": 0.5, "b": None, "c": None, "d": None, "e": 0.5, "f": None, "g": None}
 
 
 def test_launch_costs_count_the_first_row_with_a_value_once_per_launch_id() -> None:
     rows = [_cli("a", 0, None), _cli("a", 0, 0.5), _cli("a", 0, 0.7), _cli("b", 1, 0.9), _cli("z", 0, None, session="s-9")]
     rows.append(_cli("z", 0, None, session="s-9"))
-    got = ud.launch_costs(rows)
+    got = _costs(rows)
     assert got["a"] == 0.5 and got["b"] == pytest.approx(0.4) and got["z"] is None and len(got) == 3
 
 

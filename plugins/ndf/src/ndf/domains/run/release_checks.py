@@ -194,7 +194,7 @@ def _close_unreleased(issues: Tracker, version: str, others: Sequence[Mapping[st
 
 def _left_texts(body: Optional[str]) -> list[str]:
     """本文のチェックの無い確認の行の文。"""
-    return [c["text"] for c in start_conditions.read_conditions(body) if not c["checked"] and c["kind"] in CONFIRMS]
+    return start_conditions.unchecked_texts(body, CONFIRMS)
 
 
 def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, str]) -> list[int]:

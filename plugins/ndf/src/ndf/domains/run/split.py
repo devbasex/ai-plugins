@@ -220,6 +220,21 @@ def _resume_divide(job: Job, built: bool) -> bool:
     return True
 
 
+def _divided_reason(job: Job, waits: Sequence[Sequence[int]], codes: int, parts: Sequence[str]) -> str:
+    """分けた理由の文。コードを `codes` 件に分けたことと、操作だけの残りを運用の Issue に分けたことを書き、分けた Issue の URL を並べる。"""
+    found = job.data[KEY]
+    plan = found[PLAN]
+    whys = []
+    if codes > 1:
+        order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
+        wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), codes)}"
+        details = "。".join([*([plan["why"]] if plan["why"] else []), order, wait])
+        whys.append(f"目安 {found['limit']} 件を超える {found['files']} 件なので分けた（{details}）")
+    if plan.get(OPERATION) is not None:
+        whys.append("コードの変更と操作が混ざるので、操作だけの残りを運用の Issue に分けた")
+    return f"{'。'.join(whys)}: {', '.join(parts)}"
+
+
 def _divide(job: Job, built: bool) -> None:
     """記録に残した分け方（`PLAN`）の残り `rest` を順に起票し、`waits` の範囲を待つ `after:` を付ける。この Issue は `scope` だけを作り、分けた理由を本文に書く。
 
@@ -227,7 +242,7 @@ def _divide(job: Job, built: bool) -> None:
     見直し済み（`built`）と範囲は、すべて済んでから残す。"""
     tracker = job.outside.tracker()
     found = job.data[KEY]
-    plan, size, most = found[PLAN], found["files"], found["limit"]
+    plan = found[PLAN]
     rest, waits, handed = plan["rest"], plan["waits"], plan.get(OPERATION)
     codes = len(rest) + 1
     if handed is not None:  # 運用の Issue は、コードを作る Issue のすべてを待つ
@@ -255,15 +270,7 @@ def _divide(job: Job, built: bool) -> None:
         parts.append(url)
         numbers.append(number)
     _tie_rest(job, tracker, numbers, waits)
-    whys = []
-    if codes > 1:
-        order = "1 列に流す" if _single_file_line(waits) else "並べて流せる Issue がある"
-        wait = f"CI とマージとデプロイの待ちの見込み: {_wait_text(_wait_seconds(job), codes)}"
-        details = "。".join([*([plan["why"]] if plan["why"] else []), order, wait])
-        whys.append(f"目安 {most} 件を超える {size} 件なので分けた（{details}）")
-    if handed is not None:
-        whys.append("コードの変更と操作が混ざるので、操作だけの残りを運用の Issue に分けた")
-    reason = f"{'。'.join(whys)}: {', '.join(parts)}"
+    reason = _divided_reason(job, waits, codes, parts)
     job.outside.note_in_issue(job.number, REASON_HEADING, _all_reasons(tracker.body(job.number), reason))
     job.say(reason)
     # ここでは書き出さず、工程の終わりの保存（`record.act`）に任せる。先に書くと、build へ戻る前に落ちたときに済んだ分割と読まれる

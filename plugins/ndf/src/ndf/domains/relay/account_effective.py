@@ -298,21 +298,20 @@ def _key_origins(layers: Sequence[Optional[_Layer]], keys: Sequence[str]) -> dic
     return {k: label for k, label in found if label is not None}
 
 
+def _provider_keys(env: Mapping[str, str]) -> tuple[list[str], bool]:
+    """ほかのプロバイダーを選ぶ変数のうち、有効なものと値を読めないものの名前と、値を読めないものがあるか。"""
+    on = {k: reg.provider_on(env.get(k)) for k in reg.PROVIDER_ENV}
+    return [k for k, v in on.items() if v is not False], None in on.values()
+
+
 def _judge(r: Resolved) -> tuple[Optional[str], list[str]]:
     """実効値に「当たる条件」を当てる。(理由の符号か None, 項目名)。項目名は `<変数か項目>（<出所>）` で値を含まない。"""
-    items = list(r.unresolved)
-    unclear = bool(items)
+    providers, unreadable = _provider_keys(r.env)
 
     def tag(k: str) -> str:
         return f"{k}（{r.origin[k]}）"
 
-    items += [tag(k) for k in AUTH_VALUE_ENV if r.env.get(k)]
-    for k in reg.PROVIDER_ENV:
-        on = reg.provider_on(r.env.get(k))
-        if on is None:
-            unclear = True
-        if on is not False:
-            items.append(tag(k))
+    items = [*r.unresolved, *(tag(k) for k in AUTH_VALUE_ENV if r.env.get(k)), *map(tag, providers)]
     if r.helper:
         items.append(f"{key_helper.HELPER_KEY}（{r.helper_origin}）")
     base = r.env.get("ANTHROPIC_BASE_URL")
@@ -324,7 +323,7 @@ def _judge(r: Resolved) -> tuple[Optional[str], list[str]]:
         items.append(f"{'・'.join(federation)}（{r.origin[federation[0]]}）")
     if r.profile == "oidc_federation":
         items.append(f"oidc_federation（{PROFILE_LABEL}）")
-    if unclear:
+    if r.unresolved or unreadable:
         return "auth_unresolved", items
     return ("auth_overridden" if items else None), items
 

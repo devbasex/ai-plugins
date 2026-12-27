@@ -149,16 +149,13 @@ def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[s
         fixes.append(f"#{number}: CI が通っていない（{', '.join(facts.tally.failed)}）。直す PR を足す")
     if facts.tally.pending:
         risks.append(f"#{number}: CI が終わっていない（{', '.join(facts.tally.pending)}）")
-    if facts.issues and all(_settled(i) for i in facts.issues):
+    waiting = [i for i in facts.issues if not _settled(i)]
+    if facts.issues and not waiting:
         return risks, fixes
     note = leftover.read_note(facts.body)
     left = list(note["unmet"]) if note else []
-    for issue in (i for i in facts.issues if not _settled(i)):
-        left += [
-            c["text"]
-            for c in start_conditions.read_conditions(issue.get("body"))
-            if c["kind"] == start_conditions.HUMAN and not c["checked"]
-        ]
+    for issue in waiting:
+        left += start_conditions.unchecked_texts(issue.get("body"), (start_conditions.HUMAN,))
     risks += [f"#{number}: 確かめていない: {text}" for text in dict.fromkeys(left)]
     if note and note[leftover.CODE]:
         fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
