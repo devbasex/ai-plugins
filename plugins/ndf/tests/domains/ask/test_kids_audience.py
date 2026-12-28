@@ -26,6 +26,17 @@ REQUEST = {
     "steps": [{"open": "設定", "do": "保存する", "expect": "1 行増える"}],
     "rollback": "行を消す",
 }
+LEARN = {
+    "source": "ndf-ask:learn",
+    "issue": 7,
+    "aspect": "exceptions",
+    "phase": "pr",
+    "question": "つながらないと、画面はどうなる？",
+    "options": [
+        {"label": "止まる", "changes": "白いままになる", "reason": "動きを書いていないため"},
+        {"label": "前の天気が出る", "changes": "古い天気が残る", "reason": "前の結果を取っておくため"},
+    ],
+}
 
 
 @pytest.fixture
@@ -181,3 +192,34 @@ def test_子どものセッションでなければ_宛て先は付かず今ま�
     (question,) = _open(capsys, "redline:C4")["items"]
     assert "audience" not in question and _listed(capsys) == [question["id"]]
     assert _run(capsys, "answer", question["id"], "--option", "進める")["items"][0]["state"] == "answered"
+
+
+# NOTE: 現状固定（#7543）。期待値は、`ndf ask list` の組み立てを分ける前の出力
+def test_質問の一覧は_種類ごとに今の要約と件数を返す(child: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def said(*more: str) -> tuple[list[str], str, dict[str, Any]]:
+        got = _run(capsys, "list", *more)
+        return [q["id"] for q in got["items"]], got["summary"], {k: v for k, v in got["metrics"].items() if k != "ask_version"}
+
+    assert said() == ([], "回答を待つ質問 0 件", {})
+    first, second = (_open(capsys, "own-work")["items"][0]["id"] for _ in range(2))
+    guarded = _open(capsys, "redline:C4")["items"][0]["id"]
+    excerpted, _ = shape.with_excerpts(_question("own-work"), child)
+    held = window.put_question(excerpted, child, child, intake=intake.entry({"NDF_ASK_SCREEN": "1"}, 7))["id"]
+    assert said() == ([first, second], "回答を待つ質問 2 件", {"guardian": 1})
+    assert said("--guardian") == ([guarded], "見守る人の回答を待つ質問 1 件", {})
+    how = (
+        f"自分で回答する（`ndf ask answer {held} --option <名前>`）／形を直して人へ出す（`ndf ask forward {held} --file <JSON> --language <言語>`）"
+        f"／取り下げる（`ndf ask retract {held} --reason <理由>`）"
+    )
+    assert said("--intake") == ([held], f"受け付けで捌くのを待つ質問 1 件。{held}: {how}", {})
+    _run(capsys, "answer", first, "--option", "進める")
+    assert said("--all") == ([first, second, held], "回答を待つ質問 2 件", {"guardian": 1})
+    folder = child.parent / "config" / "ndf" / "settings"
+    folder.mkdir(parents=True)
+    starter = {"version": 1, "features": {"beginner_mode": True}, "beginner": {"stage": "starter"}}
+    (folder / "user.json").write_text(json.dumps(starter), encoding="utf-8")
+    assert said() == ([second], "回答を待つ質問 1 件。一番古い 1 件だけを出し、残りは回答の後に出す", {"held": 0, "guardian": 1})
+    learnt = _open_json(capsys, LEARN)["items"][0]["id"]
+    assert said("--kind", "learn") == ([learnt], "学ぶ問い 1 件（回答は任意）", {})
+    assert said("--intake", "--kind", "learn") == ([], "受け付けで捌くのを待つ質問 0 件。", {})
+    assert said() == ([second], "回答を待つ質問 1 件。一番古い 1 件だけを出し、残りは回答の後に出す", {"held": 0, "guardian": 1})
