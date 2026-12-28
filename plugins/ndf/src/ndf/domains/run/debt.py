@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 
 # 前のバージョン（タグ・版上げの PR のマージ）が分からないときの結果。最初のコミットから測ると全体を 1 つのバージョンの増えと数える（#6682）
 UNKNOWN_PREV = "前のバージョンが分からないので測らない"
+# 上限を超えても起票しない理由。行数か変更の集中だけが超え、直す場所を名指しできない（#7466）
+NOTHING_TO_REDUCE = "測れた指標に減らせるものが無いので起票しない"
 TITLE = refactoring.TITLE_HEAD + " {unit} v{version} までに溜まった複雑さと重複を減らす"
 # 巡回の測りの題（バージョンでなく、ベースブランチと測った先頭のコミットの 12 桁で書く。#6685）
 PATROL_TITLE = refactoring.TITLE_HEAD + " {branch} {head} までに溜まった複雑さと重複を減らす"
@@ -257,9 +259,13 @@ def body(
     bugs: Sequence[tuple[int, int]] = (),
     stopped: Collection[str] = (),
 ) -> str:
-    """Issue の本文。直す場所（複雑な関数・重複・使われないコード）を名指しし、優先する種類と観点を載せる。全体の測りが起票をやめた所 `stopped` は名指ししない。"""
+    """Issue の本文。直す場所（複雑な関数・重複・使われないコード）を名指しし、優先する種類と観点を載せる。全体の測りが起票をやめた所 `stopped` は名指ししない。
+    減らせる指標が 1 つも無ければ、受け入れ条件を満たせないので空を返し、呼ぶ側は起票しない（#7466）。"""
     before, over = measured.before, debt[refactoring.MAX_COMPLEXITY]
     after = debt_places.without_places(measured.after, stopped)
+    reducible = refactoring.reducible(measured.after, after, debt)
+    if not reducible:
+        return ""
     fresh = [f for f in measured.more_complex(over) if f in after.functions]
     functions = [*fresh, *(f for f in after.complex_functions(over) if f not in fresh)][:TOP]
     large = sorted(((n, p) for p, n in after.files.items() if n > debt["max_file_lines"]), reverse=True)
@@ -269,6 +275,7 @@ def body(
         measured=refactoring.growth_table(before, measured.after, debt),
         net=f"+{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
         over=over,
+        reducible=reducible,
         functions=bullets(_function_text(f, f in fresh) for f in functions),
         blocks=bullets(debt_places.clone_text(c) for c in after.block_places[:TOP]),
         clones=bullets(debt_places.clone_text(c) for c in after.clones[:TOP]),

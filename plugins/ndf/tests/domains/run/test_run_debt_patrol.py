@@ -17,7 +17,7 @@ from ndf.domains.run import release as run_release
 from ndf.domains.run.issues import GitHubIssues
 
 from . import test_run_release
-from .test_run_release import OLD_DEBT, _debt_over_the_limit, _develop_to_main
+from .test_run_release import OLD_DEBT, _debt_over_the_limit, _develop_to_main, _write
 
 made = test_run_release.made  # 版上げのテストと同じ、1.2.3 を出した後のリポジトリと偽の GitHub の fixture
 TRIGGER = "マージ 10 本"
@@ -75,6 +75,21 @@ def test_上限を超えなければ起票せずに起点だけを進める(made
     got = _patrol(made)
     assert (got["metrics"]["debt"]["exceeded"], made.hub.issues) == ([], [])
     assert _record(made)["commit"] == _head(made)
+
+
+def test_行数だけが上限を超え_減らせる指標が無ければ_巡回も版上げも起票せずに理由を返す(made: SimpleNamespace) -> None:
+    """満たせない受け入れ条件の Issue を作らない（#7466）。"""
+    _write(made.work, ".ndf/release.json", {"version": 1, "debt": {"paths": ["src"], "max_net_lines": 10}})
+    (made.work / "src").mkdir()
+    git_sandbox.sh(made.work, "add", ".ndf/release.json")
+    _grow(made, 6)
+    got = _patrol(made)
+    assert got["metrics"]["debt"]["exceeded"] == ["コードの行数が +20 行（上限 10 行）"]
+    assert got["metrics"]["debt"]["filed"] == [] and debt.NOTHING_TO_REDUCE in got["summary"]
+    assert _record(made)["commit"] == _head(made)
+    released = run_release.release("patch", made.work)["debt"]
+    assert (released["exceeded"], released["issue"]) == (["コードの行数が +20 行（上限 10 行）"], "")
+    assert released["unfiled"] == debt.NOTHING_TO_REDUCE and made.hub.issues == []
 
 
 def test_開いている負債の_Issue_があれば起票せず_番号の最も大きい_Issue_を書き直して範囲と超えた量をコメントに足す(
@@ -191,8 +206,8 @@ def test_終わった測りの結果を読む(tmp_path: Path) -> None:
 
 
 def _merge_code(made: SimpleNamespace, branch: str) -> None:
-    """本数の数え方と同じ題のマージで、上限（既定 300 行）を超えるコードを `branch` へ入れる。"""
-    (made.work / "app.py").write_text("".join(f"value_{i} = {i}\n" for i in range(400)), encoding="utf-8")
+    """本数の数え方と同じ題のマージで、上限（既定 300 行）を超え、重複のあるコードを `branch` へ入れる。"""
+    (made.work / "app.py").write_text("".join(f"value_{i} = {i}\n" for i in range(200)) * 2, encoding="utf-8")
     git_sandbox.sh(made.work, "add", "app.py")
     git_sandbox.sh(made.work, "commit", "-q", "-m", "Merge pull request #7 from o/app")
     git_sandbox.sh(made.work, "push", "-q", "origin", f"HEAD:{branch}")
