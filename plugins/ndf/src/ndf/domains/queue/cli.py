@@ -533,6 +533,19 @@ def _send_order(folder: Path, main: Path, text: str) -> int:
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent, "queue": queue, "ignored": ignored}))
 
 
+def _refused_approval(main: Path, entry: dict[str, Any], args: argparse.Namespace, name: str) -> Optional[dict[str, Any]]:
+    """計画で確かめた承認を、本人の回答の証拠か見守る人の承認が無くて断る結果。受けるなら、見守る人の承認を記録に残して None。"""
+    if (why := answers.proof_refusal(main, entry, args.approve)) is not None:
+        return result.stopped(TOOL, "refused", why)
+    if window.gate_audience(args.approve, main) != kids.GUARDIAN:
+        return None
+    if not args.guardian or verify.ai_session(os.environ):
+        return result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {kids.GUARDIAN_ONLY}")
+    if not release.keep_guardian_approval(main, args.head):
+        return result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: 承認を待つ記録の先頭が {args.head} と違う")
+    return None
+
+
 def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     """承認の回答を、今の計画で確かめてから回っている周へ送る。受けなければ送らずに理由を返す（#6399）。"""
     approved = args.approve is not None
@@ -545,15 +558,8 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
     if why is not None:
         return result.emit(result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: {why}"))
-    if approved and entry is not None and (why := answers.proof_refusal(main, entry, target)) is not None:
-        return result.emit(result.stopped(TOOL, "refused", why))
-    if approved and window.gate_audience(target, main) == kids.GUARDIAN:
-        if not args.guardian or verify.ai_session(os.environ):
-            return result.emit(result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {kids.GUARDIAN_ONLY}"))
-        if not release.keep_guardian_approval(main, args.head):
-            return result.emit(
-                result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: 承認を待つ記録の先頭が {args.head} と違う")
-            )
+    if approved and entry is not None and (refused := _refused_approval(main, entry, args, name)) is not None:
+        return result.emit(refused)
     message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
     sent = runner.send_or_wait(folder, {**message, "reason": args.reason, "at": record.now()})
     if sent is None:
