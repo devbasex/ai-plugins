@@ -144,6 +144,23 @@ def test_棚卸しと確かめと課題発見と版上げの起動と終わり�
     assert history.ENDED not in state["repos"][MAIN]  # 計画の記録には残さない
 
 
+@pytest.mark.parametrize("kind", ["judge", "referee", "verify_usage", "doc_patrol", "health", "stopping_bug"])
+def test_起動の行を持たない種類の終わりは_過去の履歴のファイルを読まずに_置いた項目のまま書く(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    for day in ("2026-01-01", "2026-01-02"):
+        past = _row("run", "end", "1.0.0", at=f"{day}T00:00:00+00:00")
+        history.private_rows.write_row(tmp_path / history.FOLDER / f"{day}.jsonl", past)
+    opened: list[Path] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(history.private_rows, "whole_rows", lambda path: opened.append(path) or [])
+        history.write_ended(tmp_path, MAIN, {history.ENDED: [history.Row(kind, history.END, "#3", 1.5, "起点", None, USED)]})
+    assert opened == []  # 履歴は既定で 90 日分残るので、読む回数そのものが仕様（#7492）
+    row = _rows(tmp_path)[-1]
+    assert _brief(row) == (kind, "end", "#3", True)
+    assert (row["version"], row["seconds"], row["reason"], row["usage"]) == (upgrade.OWN_VERSION, 1.5, "起点", USED)
+
+
 def test_残す日数を過ぎた日のファイルは_周を始めると消える(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(history, "keep_days", lambda: 3)
     today = datetime.now(timezone.utc)
