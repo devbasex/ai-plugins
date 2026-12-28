@@ -128,9 +128,9 @@ def keep_ended(entry: dict[str, Any], row: Row) -> None:
 
 
 def write_ended(folder: Path, repo: str, entry: dict[str, Any]) -> None:
-    """`note_end` が置いた終わりを履歴へ書き、項目を外す。秒とバージョンは、同じ子の最後の起動の行から出す。"""
+    """`note_end` が置いた終わりを履歴へ書き、項目を外す。秒とバージョンは、同じ子の最後の起動の行から出す（`END_ONLY` の種類は起動の行が無いので探さない。#7492）。"""
     for row in entry.pop(ENDED, []):
-        begun = _last_launch(folder, repo, row.kind, row.name)
+        begun = None if row.kind in END_ONLY else _last_launch(folder, repo, row.kind, row.name)
         if begun is None:
             write(folder, repo, row)
             continue
