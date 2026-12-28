@@ -31,7 +31,7 @@ OPEN, ELSEWHERE = "open", "elsewhere"
 
 
 class UpgradeError(Exception):
-    """記録の形が違う。"""
+    """記録か設定を JSON として読めない・形が違う。"""
 
 
 class Repo(NamedTuple):
@@ -99,7 +99,10 @@ def folder_repo(top: Path) -> Repo:
 
 
 def _object(name: str, text: str) -> dict[str, Any]:
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise UpgradeError(f"{settings.SETTINGS_DIR}/{name} が JSON の形でない（{exc}）") from exc
     if not isinstance(data, dict):
         raise UpgradeError(f"{settings.SETTINGS_DIR}/{name} の最上位がオブジェクトでない")
     return data

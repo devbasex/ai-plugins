@@ -33,7 +33,7 @@ def _put(root: Path, name: str, data: dict[str, Any]) -> None:
 
 
 def _files(root: Path) -> dict[str, bytes]:
-    return {p.name: p.read_bytes() for p in (root / ".ndf").glob("*.json")}
+    return {str(p.relative_to(root / ".ndf")): p.read_bytes() for p in (root / ".ndf").rglob("*") if p.is_file()}
 
 
 def _run(root: Path, digest: Any = None, done: Any = None, decline: Any = None, reason: Any = None) -> dict[str, Any]:
@@ -145,6 +145,23 @@ def test_リポジトリの外と壊れた記録では止まる(repo: Path, tmp_
     assert _run(tmp_path)["cause"]["kind"] == "invalid"
     _put(repo, "upgrades.json", {"version": 2, "items": {}})
     assert _run(repo)["cause"]["kind"] == "invalid"
+
+
+@pytest.mark.parametrize("name", ["upgrades.json", "pace.json", "mvv.json"])
+@pytest.mark.parametrize(
+    "args",
+    [{}, {"digest": "0" * 64}, {"done": "queue-assignee"}, {"decline": "mvv", "reason": "使わない"}],
+    ids=["示す", "apply", "done", "decline"],
+)
+def test_JSON_として読めない記録か設定では_ファイルの名前と位置を示し_何も書かずに止まる(
+    repo: Path, name: str, args: dict[str, str]
+) -> None:
+    (repo / ".ndf" / name).write_text('{\n<<<<<<< HEAD\n  "version": 1\n=======\n', encoding="utf-8")
+    before = _files(repo)
+    got = _run(repo, **args)
+    assert got["cause"]["kind"] == "invalid"
+    assert f".ndf/{name}" in got["summary"] and "line 2 column 1" in got["summary"]
+    assert _files(repo) == before
 
 
 def test_この仕組みより前の機能と設定は初めの組にまとまっている() -> None:
