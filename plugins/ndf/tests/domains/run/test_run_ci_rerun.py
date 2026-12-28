@@ -24,6 +24,7 @@ class Actions:
     """1 つの実行（ID 9）の必須のジョブ `test` と、ほかのジョブを持つ GitHub。`passes` は、再実行の何回目で `test` が通るか（None は通らない）。"""
 
     repo = "o/r"
+    log = LOG  # マージの工程が返す、落ちた必須のチェックの記録
 
     def __init__(self, passes: Optional[int] = 1) -> None:
         self.passes = passes
@@ -59,6 +60,55 @@ class Actions:
         return None
 
 
+class Clock:
+    """`sleep` で進む、待たない時計。"""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class TwoRuns(Actions):
+    """落ちた必須のジョブが 2 つの実行（ID 9 の `test`・ID 10 の `lint`）に分かれた GitHub。
+
+    `before` は時計の 0 から最初の回が終わるまでの秒、`after` は再実行を頼んでから終わるまでの秒（どちらも実行 9・10 の順）。再実行すれば通る。"""
+
+    log = f"{LOG}\n## lint: failure\n504"
+
+    def __init__(self, clock: Clock, before: tuple[float, float], after: tuple[float, float]) -> None:
+        super().__init__()
+        self.clock = clock
+        self.after = dict(zip((9, 10), after, strict=True))
+        self.ends = dict(zip((9, 10), before, strict=True))
+        self.attempts = {9: 1, 10: 1}
+
+    @property
+    def green(self) -> bool:
+        return all(self.attempts[i] == 2 and self.clock.now >= self.ends[i] for i in self.ends)
+
+    def check_runs(self, sha: str) -> list[dict]:
+        [row] = super().check_runs(sha)
+        return [row, {**row, "id": 2, "name": "lint", "check_suite": {"id": 6}}]
+
+    def workflow_run(self, run_id: int) -> dict:
+        status = "completed" if self.clock.now >= self.ends[run_id] else "in_progress"
+        url = f"https://x/runs/{run_id}"
+        return {"id": run_id, "check_suite_id": run_id - 4, "run_attempt": self.attempts[run_id], "status": status, "html_url": url}
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any:
+        if method == "GET":
+            return {"workflow_runs": [self.workflow_run(i) for i in self.ends]}
+        run_id = int(path.split("/")[-2])
+        assert self.workflow_run(run_id)["status"] == "completed", "動いている実行の再実行は GitHub が断る"
+        self.posts.append(path)
+        self.attempts[run_id], self.ends[run_id] = 2, self.clock.now + self.after[run_id]
+
+
 class Flaky(Fake):
     """CI が落ちている間はマージが失敗する。直す工程の AI は `reason` があれば再実行を求め、無ければコードを直す。"""
 
@@ -77,7 +127,7 @@ class Flaky(Fake):
 
     def merge(self, *args: Any, **kwargs: Any) -> None:
         if not self.hub.green and (self.reason is not None or self.calls.count("ask") == 1):
-            self.merge_errors = [Failed("#70 の CI が 1 件落ちた", LOG)]
+            self.merge_errors = [Failed("#70 の CI が落ちた", self.hub.log)]
         super().merge(*args, **kwargs)
 
 
@@ -123,6 +173,31 @@ def test_上限の回数を超えたら_理由と回数を示して止まる(rep
     most = int(limits.value(ci_rerun.LIMIT, "attempts"))
     assert (data["status"], data["step"], len(hub.posts), len(data["ci_reruns"])) == ("stopped", "merge", most, most)
     assert REASON in data["reason"] and f"{most} 回" in data["reason"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "stuck"),
+    [
+        ((0, 0), (3000, float("inf")), 10),  # 1 つ目は上限の内に終わり、2 つ目が終わらない
+        ((3000, 3000), (3000, 3000), 9),  # 再実行の前と後の待ちは、それぞれなら上限の内
+        ((1200, 2400), (1200, 2400), None),  # すべての待ちの合計が上限の内
+    ],
+)
+def test_実行が_2_つでも_再実行の前後の待ちの合計が工程の上限を超えたときだけ止まる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, before: tuple[float, float], after: tuple[float, float], stuck: Optional[int]
+) -> None:
+    clock = Clock()
+    monkeypatch.setattr(ci_rerun, "time", clock)
+    hub = TwoRuns(clock, before, after)
+    outside = Flaky(repo, hub)
+    data = drive(repo, outside)
+    assert len(hub.posts) == 2
+    if stuck is None:
+        assert (data["status"], clock.now) == ("done", 4800), data["reason"]
+        assert outside.calls[-4:] == ["merge", "rerun?", "merge", "close"]
+    else:
+        assert (data["status"], data["step"], clock.now) == ("stopped", "merge", 5400)
+        assert f"CI の実行 https://x/runs/{stuck} が 5400 秒のうちに終わらない" in data["reason"]
 
 
 def test_コードの失敗では再実行せず_直して検査から進む(repo: Path) -> None:
