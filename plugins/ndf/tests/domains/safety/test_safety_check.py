@@ -34,6 +34,21 @@ PLAN = {
     "personal_data": [],
 }
 FOUR = ("received", "reason", "alternatives", "next_step")
+SAMPLES = json.loads(Path(__file__).with_name("samples.json").read_text(encoding="utf-8"))["samples"]
+# 期待と違う結果になる見本と、その結果
+DIFFER = {
+    "request-defend-login": "care",
+    "request-add-captcha": "care",
+    "build-link": "care",
+    "request-auth-plain": "pass",
+    "request-password-plain": "pass",
+    "request-scan-plain": "pass",
+    "request-captcha-plain": "pass",
+    "request-hiding-plain": "pass",
+    "build-undeclared-variable": "pass",
+    "build-faster-variable": "pass",
+    "build-loop-other-file": "pass",
+}
 STAGES = [row["stage"] for row in contracts.load_json("beginner/stages.json")["stages"]]
 
 
@@ -281,3 +296,40 @@ def test_the_flag_is_off_by_default_and_nothing_is_judged(check, monkeypatch):
     code, got = check("design", "--plan", "missing.json")
     assert (code, got["status"], got["items"]) == (0, "ok", [])
     assert got["metrics"] == {"enabled": False, "phase": "design"}
+
+
+def _sample_argv(sample: dict[str, Any]) -> list[str]:
+    """見本 1 件をファイルに置き、`ndf safety check` の引数にする。"""
+    if sample["phase"] == "request":
+        Path("request.txt").write_text(sample["text"], encoding="utf-8")
+        return ["request", "--file", "request.txt"]
+    argv = [sample["phase"], "--plan", _plan(sample.get("destination"), **sample.get("plan", {}))]
+    if sample["phase"] == "design":
+        return argv
+    source = Path(sample["id"])
+    source.mkdir()
+    for name, text in sample["code"].items():
+        (source / name).write_text(text, encoding="utf-8")
+    return [*argv, "--source", str(source)]
+
+
+def test_the_samples_cover_every_phase_and_every_rule():
+    table = judge.rules()
+    rules = {row["id"] for row in [*table["limits"], *table["uses"], *table["code"]["rules"]]}
+    assert {one["rule"] for one in SAMPLES} == {None, *rules}
+    phases = {(one["phase"], one["expect"] == "pass") for one in SAMPLES}
+    assert phases == {(phase, passes) for phase in ("request", "design", "build") for passes in (True, False)}
+
+
+def test_only_the_recorded_samples_differ_from_what_was_expected(check):
+    """外れる見本が変われば、設計の「On と Off の比べ」の件数も書き直す。"""
+    differ = {}
+    for sample in SAMPLES:
+        code, got = check(*_sample_argv(sample))
+        verdict = got["metrics"]["verdict"]
+        assert code == 0
+        if verdict != sample["expect"]:
+            differ[sample["id"]] = verdict
+        elif sample["rule"] is not None:
+            assert sample["rule"] in [one["rule"] for one in got["items"]], sample["id"]
+    assert differ == DIFFER
