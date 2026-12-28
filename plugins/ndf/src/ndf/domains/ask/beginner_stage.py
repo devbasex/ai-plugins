@@ -25,8 +25,11 @@ def read_table(name: str) -> dict[str, Any]:
 
 def stage_row(opened: Settings, *, in_hook: bool = False) -> Optional[dict[str, Any]]:
     """段階の行。フラグが Off か、段階を決めていなければ None。"""
-    if not opened.feature(FEATURE, in_hook=in_hook):
-        return None
+    return decided_row(opened) if opened.feature(FEATURE, in_hook=in_hook) else None
+
+
+def decided_row(opened: Settings) -> Optional[dict[str, Any]]:
+    """フラグが On の利用者の段階の行。段階を決めていなければ None。フラグは呼ぶ側が先に引く（`ndf run` は値を工程の記録に残すため、自分で引く）。"""
     stage = opened.resolve(KEY).value
     return next((row for row in read_table("stages")["stages"] if row["stage"] == stage), None)
 
