@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 from approval_evidence import Proofs, mission_sessions
+from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import shape
+from ndf.domains.queue import shape, status
+from ndf.domains.run import release
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 PULL = "https://github.com/o/r/pull/9"
@@ -64,3 +66,42 @@ def test_mode_が無い所では証拠を見ない(sent: list[dict[str, Any]], t
     Proofs(tmp_path / "approvals", monkeypatch)
     assert queue_cli.main(["--approve", "7", "--head", HEAD]) == 0
     assert len(sent) == 1
+
+
+def test_子どものセッションでは_リリースの承認を見守る人からだけ受け_マージの承認は子どもから受ける(
+    sent: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """見守る人の承認は、承認を待つ版上げの記録に残る（#7510）。"""
+    Proofs(tmp_path / "approvals", monkeypatch)
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g3")
+    record = places.prepare("ndf-run", tmp_path) / release.APPROVAL_FILE
+    record.write_text(json.dumps({"pr": 9, "head": HEAD, "approved": False}), encoding="utf-8")
+    approve = ["--approve", "release", "--head", HEAD]
+    assert queue_cli.main(approve) != 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]["kind"] == "refused"
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert queue_cli.main([*approve, "--guardian"]) != 0
+    monkeypatch.delenv("CLAUDECODE")
+    assert sent == [] and "guardian" not in json.loads(record.read_text(encoding="utf-8"))
+    assert queue_cli.main([*approve, "--guardian"]) == 0
+    assert json.loads(record.read_text(encoding="utf-8"))["guardian"] is True
+    assert queue_cli.main(["--approve", "7", "--head", HEAD]) == 0
+    assert [m["target"] for m in sent] == ["release", 7]
+
+
+@pytest.mark.parametrize(
+    ("item", "audience"),
+    [
+        ({"kind": "issue", "approval": {}}, "child"),
+        ({"kind": "issue", "asks": ["a"]}, "guardian"),
+        ({"kind": "release", "approval": {}}, "guardian"),
+        ({"kind": "verification"}, "guardian"),
+    ],
+)
+def test_進み具合の問う項目に_子どものセッションでの宛て先が付く(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, item: dict[str, Any], audience: str
+) -> None:
+    asking = {**item, "repo": str(tmp_path), "result": "asking"}
+    assert status._with_audience(asking) == asking
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g3")
+    assert status._with_audience(asking)["audience"] == audience

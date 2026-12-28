@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import settings as core_settings
-from ndf.domains.ask import files, shape, verify
+from ndf.domains.ask import files, kids, shape, verify
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS, is_choose_one, stage_row
 
 REST = "そのほか"
@@ -89,7 +89,9 @@ def reason_question(request: Mapping[str, Any], option: str, step: Optional[int]
     title, only = request["request"]["title"], len(request["request"]["steps"]) == 1
     number = 1 if option == verify.DIFFERENT and only else step
     target = request["request"]["target"]
+    audience = {kids.AUDIENCE: request[kids.AUDIENCE]} if kids.AUDIENCE in request else {}  # 元の検証リクエストの宛て先を継ぐ
     return dict(
+        audience,
         source=REASON_SOURCE,
         question=f"{title}: {asking}",
         blocked="確かめた結果の記録",

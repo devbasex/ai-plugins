@@ -1,0 +1,5 @@
+{
+  "summary": "子どものセッションの質問の宛て先（設計: docs/ndf/detail/beginner-mode.md の「承認の受け持ち」。#7510）。child_sources は子どもに出してよい質問の区分で、作品の中で戻せること（マージする・前のバージョンに戻す・やり直す）と遊んで確かめる回答・学ぶ問いだけを置く。ここに無い区分は、知らない区分も含めてすべて見守る人宛てにする",
+  "owner": "#7510（子どものセッションの承認の受け持ち）",
+  "child_sources": ["ndf-ask:own-work", "ndf-ask:play", "ndf-ask:learn"]
+}

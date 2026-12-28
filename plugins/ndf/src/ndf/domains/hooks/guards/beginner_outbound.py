@@ -1,5 +1,6 @@
-"""段階の行の守り（`guard`）が `block` の利用者の、外へ出る操作を止め、許す人に問う guard（#6703）。
+"""段階の行の守り（`guard`）が `block` の利用者と、子どものセッション（設定 `kids.stage`。#7510）の、外へ出る操作を止め、許す人に問う guard（#6703）。
 
+ミッションのセッション（`NDF_MISSION_SESSION`）でも、子どもの会話では止める。ほかの利用者はこれまでどおり止めない。
 止める操作の表は `contracts/beginner/outbound.json`、段階の行は `contracts/beginner/stages.json` にあり、段階の名前では分岐しない。
 止めた操作ごとに守りの質問（`ndf-ask:guard`）を 1 つ残し、許されたら、同じ所でもう一度打った同じ操作を 1 回だけ通す。
 字面だけで判定するので境界ではない（スクリプトの中の操作は見えない）。本当の境界は、会話を動かす環境が持つ。
@@ -16,7 +17,7 @@ from typing import Any, Optional
 from ndf import place_paths
 from ndf.adapters import git_layout, git_parse
 from ndf.core import settings
-from ndf.domains.ask import beginner_stage, files, permit
+from ndf.domains.ask import beginner_stage, files, kids, permit
 from ndf.domains.hooks import tables
 from ndf.domains.hooks.context import ShellCommand, shell_value
 from ndf.domains.hooks.verdict import Verdict, deny
@@ -38,7 +39,8 @@ def check(ctx, svc) -> Optional[Verdict]:
     cwd = Path(ctx.cwd)
     opened = settings.opened_from(cwd, ctx.env)
     stage = beginner_stage.stage_row(opened, in_hook=True)
-    if stage is None or stage["guard"] != BLOCK:
+    audience = kids.audience_of(opened, permit.SOURCE)
+    if audience is None and (ctx.env.get("NDF_MISSION_SESSION") or stage is None or stage["guard"] != BLOCK):
         return None
     table = tables.load("beginner/outbound.json")
     if ctx.tool == "Bash":
@@ -50,10 +52,11 @@ def check(ctx, svc) -> Optional[Verdict]:
     kinds = tuple(dict.fromkeys(table["kinds"][row["kind"]] for row, _ in hits))
     typed = json.dumps(ctx.tool_input, ensure_ascii=False, sort_keys=True)
     op = permit.stopped_operation(kinds, _text_to_show(ctx, hits, typed), str(cwd), ctx.tool, ctx.command or typed)
-    return _judge_operation(svc.state_dir / place_paths.rel("ndf-ask"), op, opened.main if opened.main is not None else cwd, ctx.session_id)
+    repo = opened.main if opened.main is not None else cwd
+    return _judge_operation(svc.state_dir / place_paths.rel("ndf-ask"), op, repo, ctx.session_id, audience)
 
 
-def _judge_operation(folder: Path, op: permit.Operation, repo: Path, session: str) -> Optional[Verdict]:
+def _judge_operation(folder: Path, op: permit.Operation, repo: Path, session: str, audience: Optional[str]) -> Optional[Verdict]:
     """許しがあれば使って通し、無ければ止める。まだ問うていないか、前の会話で許されなかった操作は、質問を残す。"""
     question = permit.unspent_question(folder, op)
     if question is not None and permit.is_permitted(question) and permit.spend_permit(folder, question["id"]):
@@ -67,7 +70,7 @@ def _judge_operation(folder: Path, op: permit.Operation, repo: Path, session: st
     ):
         return deny(REFUSED.format(kinds=kinds, ident=question["id"], said=files.said(question["answer"])))
     if question is None or question["state"] == files.ANSWERED:
-        question = permit.open_permit_question(folder, op, repo, session)
+        question = permit.open_permit_question(folder, op, repo, session, audience)
     return deny(WAIT.format(kinds=kinds, ident=question["id"]))
 
 

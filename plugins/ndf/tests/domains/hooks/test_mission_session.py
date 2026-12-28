@@ -9,14 +9,16 @@ from ndf.domains.hooks.context import HookContext
 
 from ._hooks import bash, call_entry, sample, stop
 
-# 設計書（nd-factory の mission-freedom.md の「ai-plugins で要る変更」）の 11 個と、残り
+# 設計書（nd-factory の mission-freedom.md の「ai-plugins で要る変更」）の 11 個のうち、表で外す 10 個と、残り。
+# beginner-outbound は、子どもの会話で働かせるために呼び、ほかの利用者は guard の中で通す（#7510）
 STOPPED = {
     "context-limit", "heredoc", "rm-variable", "env-dump", "sleep", "process-wait",
-    "human-action", "ask-redirect", "beginner-outbound", "stop-wait", "unattended",
+    "human-action", "ask-redirect", "stop-wait", "unattended",
 }  # fmt: skip
 KEPT = {
     "turn", "session", "training", "upgrades", "login", "relay-hold", "ask-unread", "organizer", "butler",
     "ask-forward", "relay-busy", "ask-answered", "ask-closed", "relay-marker", "kids",
+    "kids-ask", "beginner-outbound",
 }  # fmt: skip
 QUESTION = {"questions": [{"question": "どれにしますか", "header": "案", "options": [{"label": "甲"}, {"label": "乙"}]}]}
 
@@ -28,7 +30,7 @@ def _called(env: dict[str, str]) -> set[str]:
     return {s.name for ctx in contexts for s in dispatch.select(specs, ctx, tables.off_names(env))}
 
 
-def test_ミッションのセッションでは_11_個だけを呼ばず_ほかの環境では全部を呼ぶ() -> None:
+def test_ミッションのセッションでは_10_個だけを呼ばず_ほかの環境では全部を呼ぶ() -> None:
     assert _called({}) == _called({"NDF_MISSION_SESSION": ""}) == STOPPED | KEPT
     assert _called({"NDF_MISSION_SESSION": "1"}) == KEPT
     assert _called({"NDF_MISSION_SESSION": "1", "NDF_HOOK_OFF": "training"}) == KEPT - {"training"}

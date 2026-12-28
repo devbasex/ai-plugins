@@ -2,7 +2,7 @@
   "version": 1,
   "summary": "hook のエントリポイントが呼ぶ guard の表（docs/ndf/detail/hooks.md の「決めたことと理由」）。ndf_commands は NDF のコマンドとみなす名前（パスの最後の部分）。エントリポイントはイベントと Tool が当たる項目を order の昇順に呼ぶ。tools が空の項目はすべての Tool に当たる。strict の項目はエントリポイントが dispatch より先に呼び、自分の失敗で止める側へ倒す。suggests は guard が代わりに勧める Tool の見本の呼び出しで、ほかの guard はこれを止めない（IH6）。deny_key は同じ拒否を数える対象の作り方（none は数えない・command はコマンドの文・range は読む範囲・reason は理由だけ）。fail_closed が真の項目は、予算の締め切りを過ぎても呼び、例外を拒否にし、同じ拒否を数えず案内へ下げない（#3814）。止めるのは環境変数 NDF_HOOK_OFF（名前をカンマでつなぐ・all）と NDF_MISSION_SESSION（mission_off に並べた、Claude の操作を断つ guard だけ）で、閾値は contracts/limits/ から読む",
   "ndf_commands": ["ndf"],
-  "mission_off": ["context-limit", "heredoc", "rm-variable", "env-dump", "sleep", "process-wait", "human-action", "ask-redirect", "beginner-outbound", "stop-wait", "unattended"],
+  "mission_off": ["context-limit", "heredoc", "rm-variable", "env-dump", "sleep", "process-wait", "human-action", "ask-redirect", "stop-wait", "unattended"],
   "guards": [
     {
       "name": "turn",
@@ -209,6 +209,20 @@
       "fail_closed": false
     },
     {
+      "name": "kids-ask",
+      "summary": "設定 kids.stage がある子どもの会話で、AskUserQuestion の質問のうち、子どもに出してよい区分（contracts/kids/audience.json の child_sources）でないものを止め、ndf ask open で見守る人へ出すよう返す。区分の無い質問と承認ゲートも止め、同じ質問を呼び直しても通さない（#7510）",
+      "module": "ndf.domains.hooks.guards.kids_ask",
+      "events": ["PreToolUse"],
+      "tools": ["AskUserQuestion"],
+      "order": 54,
+      "strict": false,
+      "suggests": [{"tool": "Bash", "input": {"command": "ndf ask open --file question.json"}}],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "ask-redirect",
       "summary": "会話を起動したフロント（NDF_ASK_SCREEN）があるとき、AskUserQuestion を止め、ndf ask open で出し直すよう返す。区分（ndf-ask:）の付いた質問のほか、区分の無い質問とほかのプラグインの質問も止める（#6387）。承認ゲート（ndf-gate:）の質問も止め、ndf run の承認待ちとしてフロントに出し ndf supervisor --approve・--reject で回答する道を案内する（#6475）。複数を選ぶ質問は通す。同じ質問の拒否が上限を超えたら通し、ndf ask を使えないときも質問できるようにする（#6001）。フロントの無い会話では、段階の行の question が choose_one の利用者への、1 回に 2 つ以上の質問・選択肢が 2〜3 でない質問・複数を選ぶ質問だけを止める（#6701）",
       "module": "ndf.domains.hooks.guards.ask_redirect",
@@ -224,7 +238,7 @@
     },
     {
       "name": "beginner-outbound",
-      "summary": "ビギナーモードの段階の行（contracts/beginner/stages.json）の guard が block の利用者で、外へ出る操作（contracts/beginner/outbound.json の表: 取り返しのつかない操作・公開・外の連携・支払いと秘密）を止め、許す人への質問（ndf-ask:guard）を残す。許されたら、同じ所でもう一度打った同じ操作を 1 回だけ通す。段階の無い利用者と guard が ask の段階、フラグ features.beginner_mode が Off のときは効かない。前の guard が止めた操作は問わない（#6703）",
+      "summary": "ビギナーモードの段階の行（contracts/beginner/stages.json）の guard が block の利用者で、外へ出る操作（contracts/beginner/outbound.json の表: 取り返しのつかない操作・公開・外の連携・支払いと秘密）を止め、許す人への質問（ndf-ask:guard）を残す。許されたら、同じ所でもう一度打った同じ操作を 1 回だけ通す。設定 kids.stage がある子どもの会話では、段階とフラグに依らず止め、質問を見守る人宛てにする（#7510）。どちらでもない利用者には効かない。ミッションのセッション（NDF_MISSION_SESSION）では、子どもの会話だけで効く。前の guard が止めた操作は問わない（#6703）",
       "module": "ndf.domains.hooks.guards.beginner_outbound",
       "events": ["PreToolUse"],
       "tools": [],

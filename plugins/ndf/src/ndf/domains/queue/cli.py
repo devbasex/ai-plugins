@@ -94,7 +94,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.core import tracker as issue_tracker
-from ndf.domains.ask import intake
+from ndf.domains.ask import intake, kids, verify, window
 from ndf.domains.backlog import actions, charge, cli_input
 from ndf.domains.queue import (
     answers,
@@ -128,7 +128,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION, issue_name
 from ndf.domains.relay import queue_window, signals
-from ndf.domains.run import detach, flow, record, spend
+from ndf.domains.run import detach, flow, record, release, spend
 from ndf.domains.settings import write
 
 if TYPE_CHECKING:
@@ -168,6 +168,11 @@ def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
         "--head",
         metavar="コミット",
         help="--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）",
+    )
+    p.add_argument(
+        "--guardian",
+        action="store_true",
+        help="--approve を見守る人の承認として渡す。子どものセッションのリリースは、これが無い承認を受けない（#7510）",
     )
     p.add_argument(
         "--reason",
@@ -352,6 +357,8 @@ def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace
     answering = args.approve is not None or args.reject is not None
     if answering != (args.head is not None):
         parser.error("--head は --approve か --reject と一緒に渡す（どちらにも必要）")
+    if args.guardian and args.approve is None:
+        parser.error("--guardian は --approve と一緒に渡す")
     if (args.reject is not None) != (args.reason is not None):
         parser.error("--reason は --reject と一緒に渡す（--reject には必要）")
     if args.source is not None and args.ask is None:
@@ -540,6 +547,13 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: {why}"))
     if approved and entry is not None and (why := answers.proof_refusal(main, entry, target)) is not None:
         return result.emit(result.stopped(TOOL, "refused", why))
+    if approved and window.gate_audience(target, main) == kids.GUARDIAN:
+        if not args.guardian or verify.ai_session(os.environ):
+            return result.emit(result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {kids.GUARDIAN_ONLY}"))
+        if not release.keep_guardian_approval(main, args.head):
+            return result.emit(
+                result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: 承認を待つ記録の先頭が {args.head} と違う")
+            )
     message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
     sent = runner.send_or_wait(folder, {**message, "reason": args.reason, "at": record.now()})
     if sent is None:

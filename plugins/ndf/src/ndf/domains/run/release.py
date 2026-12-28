@@ -65,7 +65,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy, places, pull_setting
-from ndf.domains.ask import approval_proof
+from ndf.domains.ask import approval_proof, kids, window
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, trusted_steps, version_decide, version_store
@@ -484,7 +484,25 @@ def _accepted(run: Run, held: Mapping[str, Any], same: bool, approve: bool) -> t
     if not same or held.get("approved") or not approve:
         return same and bool(held.get("approved")), None
     refused = approval_proof.approval_refusal(run.hub.repo, None, held.get("head") or held.get("commit"), approval_proof.RELEASE_NAME)
+    if refused is None and not held.get(kids.GUARDIAN) and _needs_guardian(run):
+        refused = f"リリースは{kids.GUARDIAN_ONLY}。`ndf supervisor --approve release --head <先頭> --guardian` で承認する"
     return refused is None, refused
+
+
+def _needs_guardian(run: Run) -> bool:
+    """リリースの承認が見守る人宛てか（子どものセッション。#7510）。"""
+    return window.gate_audience(window.RELEASE, run.git.workdir()) == kids.GUARDIAN
+
+
+def keep_guardian_approval(main: Path, head: str) -> bool:
+    """承認を待つ記録に、見守る人が先頭 `head`（前方一致）を承認したことを残す。記録が別の先頭のものなら、残さずに偽。
+    先頭が変われば記録ごと作り直すので、この承認は新しい先頭には効かない。"""
+    path = places.resolve("ndf-run", main) / APPROVAL_FILE
+    held = _held_record(path)
+    if not str(held.get("head") or held.get("commit")).startswith(head):
+        return False
+    path.write_text(json.dumps({**held, kids.GUARDIAN: True}, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
 
 
 def _hold_commit(run: Run, path: Path, level: str, version: str, tag: str, head: str) -> dict[str, Any]:
@@ -823,8 +841,8 @@ def _asked_file(run: Run) -> Path:
 
 
 def _guarded(run: Run) -> bool:
-    """本番へ出す前に承認が必要か。人が要望で求めた（`ask_approval`）か、元の先頭の設定が求める（`destination.production_guarded`）。"""
-    if _asked_file(run).is_file():
+    """本番へ出す前に承認が必要か。人が要望で求めた（`ask_approval`）か、子どものセッションか、元の先頭の設定が求める（`destination.production_guarded`）。"""
+    if _asked_file(run).is_file() or _needs_guardian(run):
         return True
     try:
         project = destination.project_at(run.git.workdir(), run.tip)

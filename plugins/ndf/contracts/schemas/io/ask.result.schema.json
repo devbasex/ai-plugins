@@ -33,6 +33,11 @@
           "minimum": 0,
           "description": "list: 質問の形が「選ぶだけ」の段階の利用者で、まだ出していない回答待ちの質問の数（#6701）"
         },
+        "guardian": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "list: 見守る人宛てなので並べていない、回答待ちの質問の数。無ければ項目も無い（#7510）"
+        },
         "receiver": {
           "enum": [
             "screen",

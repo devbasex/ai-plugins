@@ -5,12 +5,12 @@
 
 | 捌き方 | コマンド | フロント | Issue |
 | --- | --- | --- | --- |
-| 自分で回答する | `ndf ask answer <ID>`（回答した人はオーガナイザー） | 出ない | 1 行残る |
+| 自分で回答する（見守る人宛ての質問を除く） | `ndf ask answer <ID>`（回答した人はオーガナイザー） | 出ない | 1 行残る |
 | 形を直して人へ出す | `ndf ask forward <ID> --file <JSON> --language <言語>` | 出る | 人の回答を写す |
 | 取り下げる | `ndf ask retract <ID> --reason <理由>` | 出ない | 1 行残る |
 
 人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに回答できない（人へ出すか
-取り下げるだけ）。受け付けに置いてから `ask.intake` の秒を過ぎても捌かれない質問は、止まらないよう、そのままフロントに出す。
+取り下げるだけ）。子どものセッションの見守る人宛ての質問（#7510）も同じである。受け付けに置いてから `ask.intake` の秒を過ぎても捌かれない質問は、止まらないよう、そのままフロントに出す。
 窓口が `cli`（オーガナイザーがいない）なら受け付けを通さず、今の道で人へ出す。
 """
 
@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, files, shape, store, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, files, kids, shape, store, verify, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 
 LIMIT = "ask.intake"
@@ -76,7 +76,8 @@ def triage(question: Mapping[str, Any]) -> Optional[str]:
     if not in_intake(question) or question["state"] != files.WAITING:
         return None
     ident = question["id"]
-    answer = "" if question["intake"]["gate"] else f"自分で回答する（`ndf ask answer {ident} --option <名前>`）／"
+    person_only = question["intake"]["gate"] or kids.is_for_guardian(question)
+    answer = "" if person_only else f"自分で回答する（`ndf ask answer {ident} --option <名前>`）／"
     return f"{answer}形を直して人へ出す（`ndf ask forward {ident} --file <JSON> --language <言語>`）／取り下げる（`ndf ask retract {ident} --reason <理由>`）"
 
 

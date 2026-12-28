@@ -575,6 +575,13 @@
           ],
           "description": "質問を出した会話のセッションの ID。分からなければ null"
         },
+        "audience": {
+          "enum": [
+            "child",
+            "guardian"
+          ],
+          "description": "子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"
+        },
         "asked_at": {
           "type": "string",
           "format": "date-time",
@@ -991,6 +998,13 @@
           ],
           "description": "質問を出した会話のセッションの ID。分からなければ null"
         },
+        "audience": {
+          "enum": [
+            "child",
+            "guardian"
+          ],
+          "description": "子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"
+        },
         "asked_at": {
           "type": "string",
           "format": "date-time",
@@ -1304,6 +1318,13 @@
             "null"
           ],
           "description": "質問を出した会話のセッションの ID。分からなければ null"
+        },
+        "audience": {
+          "enum": [
+            "child",
+            "guardian"
+          ],
+          "description": "子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"
         },
         "asked_at": {
           "type": "string",

@@ -1,0 +1,7 @@
+{
+  "term": "見守る人",
+  "context": "ndf-project-settings",
+  "meaning": "キッズモードの子どもを見守る大人（保護者か先生。誰かは nd-factory が決める）。子どものセッションでは、共通原則の C1〜C8・外へ出る操作・リリースなど、作品の中で戻せないことの承認を受け持つ",
+  "code": "guardian",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}
