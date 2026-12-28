@@ -347,12 +347,10 @@ def _ready(repo: Path, environ: Mapping[str, str]) -> talk_form_decide.Ready:
     return secretary.usable_facts(KEY, repo, call, None, environ)
 
 
-def test_使えるかは_tmux_と_CI_と信頼とアカウントから読む(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import os
-
+def test_使えるかは_tmux_と_CI_と信頼とアカウントから読む(repo: Path, tmp_path: Path) -> None:
     config = tmp_path / "conf"
-    base = {k: v for k, v in os.environ.items() if k not in ("CI", "ANTHROPIC_API_KEY")}
-    environ = {**base, "NDF_RELAY_TMUX": sys.executable, "CLAUDE_CONFIG_DIR": str(config)}
+    # 流すマシンの環境変数は写さない（`AWS_CONFIG_FILE` などの資格情報や登録済みのアカウントで subscription が変わる。#7520）
+    environ = {"NDF_RELAY_TMUX": sys.executable, "CLAUDE_CONFIG_DIR": str(config)}
     assert _ready(repo, environ).trusted is False  # 信頼を書き込まない
     _trust(config, repo.resolve())
     got = _ready(repo, environ)
