@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
 from ndf.core import tracker
+from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import instructions, judge_materials, theme_files
 from ndf.domains.queue.shape import FACTS, INSTRUCTED, THEME_LINKS, THEMES, verify_filed
 from ndf.domains.run import start_conditions
@@ -59,7 +60,7 @@ def theme_row(issue: Mapping[str, Any], repo: str) -> dict[str, Any]:
         "created_at": issue["created_at"],
         "open": issue["state"] != "closed",
         # 閉じた時刻を返さない管理先（Redmine）では、最後に変わった時刻で代える
-        "closed_at": (issue.get("closed_at") or issue["updated_at"]) if issue["state"] == "closed" else None,
+        issues_gh.CLOSED_AT: (issue.get(issues_gh.CLOSED_AT) or issue["updated_at"]) if issue["state"] == "closed" else None,
         "split_from": [int(n) for n in _SPLIT.findall(body)] if body else [],
         "parent": int(parent.rsplit("/", 1)[-1]) if own else None,
         "waits": sorted(waits),
@@ -168,13 +169,13 @@ def _theme_name(members: Sequence[Mapping[str, Any]]) -> str:
 def _theme(members: Sequence[Mapping[str, Any]], said: Mapping[int, Mapping[str, Any]]) -> dict[str, Any]:
     """1 つのテーマの行。`members` は番号の順の Issue の行、`said` は Issue ごとの最後の人の指示。"""
     first = members[0]["number"]
-    done = [row["closed_at"] for row in members if row["closed_at"]]
+    done = [row[issues_gh.CLOSED_AT] for row in members if row[issues_gh.CLOSED_AT]]
     last = max((said[row["number"]] for row in members if row["number"] in said), key=lambda row: row["at"], default=None)
     return {
         "issue": first,
         "name": _theme_name(members),
         "done": len(done),
-        "left": [row["number"] for row in members if not row["closed_at"]],
+        "left": [row["number"] for row in members if not row[issues_gh.CLOSED_AT]],
         "started_at": min(row["created_at"] for row in members),
         "advanced_at": max(done, default=None),
         INSTRUCTED_AT: last["at"] if last else None,
@@ -191,7 +192,7 @@ def _with_blockers(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _live_groups(by_number: Mapping[int, Mapping[str, Any]], links: Sequence[Mapping[str, Any]]) -> list[list[int]]:
     """開いている Issue の残る組。組は番号の順の Issue。"""
     groups = [sorted(n for n in group if n in by_number) for group in _theme_groups([*by_number.values()], links)]
-    return sorted(group for group in groups if any(not by_number[n]["closed_at"] for n in group))
+    return sorted(group for group in groups if any(not by_number[n][issues_gh.CLOSED_AT] for n in group))
 
 
 def put_themes(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> None:
@@ -205,7 +206,7 @@ def put_themes(entry: dict[str, Any], rows: Iterable[Mapping[str, Any]]) -> None
     instructions.take_bodies(entry, by_number.values())
     said = {row["issue"]: row for row in entry.setdefault(INSTRUCTED, [])}
     entry[THEMES] = [_theme([by_number[n] for n in group], said) for group in live]
-    kept = {n for group in live for n in group} | {n for n, row in by_number.items() if not row["closed_at"]}
+    kept = {n for group in live for n in group} | {n for n, row in by_number.items() if not row[issues_gh.CLOSED_AT]}
     entry[THEME_LINKS] = [link for link in links if link["issue"] in kept]
     entry[INSTRUCTED] = [row for row in entry[INSTRUCTED] if row["issue"] in {*kept, *entry["queue"]}]
 

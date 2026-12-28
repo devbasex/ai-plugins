@@ -1,0 +1,6 @@
+{
+  "term": "急ぎの直し",
+  "context": "ndf-release",
+  "meaning": "重い不具合やセキュリティの直しだけを前の stable に足し、日数を待たずに承認を求めて出す stable のリリース。`ndf run --release patch --hotfix <PR の番号>` で出す",
+  "source": "docs/ndf/detail/run.md"
+}

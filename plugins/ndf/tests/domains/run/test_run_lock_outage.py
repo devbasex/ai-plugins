@@ -137,7 +137,7 @@ def test_別のマシンが取り直していたら_ndf_run_も版上げも待�
     with pytest.raises(flow.Failed, match="別のマシンが取り直した"):
         flow.keep_lock(_job(repo, held))
     with pytest.raises(run_release.ReleaseError, match="別のマシンが取り直した"):
-        run_release._extend_lock(held)
+        run_release.extend_lock(held)
     assert net.waits == []
 
 
@@ -147,7 +147,7 @@ def test_権限の不足なら_ndf_run_も版上げも待たずに止まる(repo
     with pytest.raises(flow.Failed, match="denied"):
         flow.keep_lock(_job(repo, held))
     with pytest.raises(run_release.ReleaseError, match="denied"):
-        run_release._extend_lock(held)
+        run_release.extend_lock(held)
     assert net.waits == []
 
 
