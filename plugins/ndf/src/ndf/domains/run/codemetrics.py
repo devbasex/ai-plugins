@@ -8,7 +8,7 @@
 | 重複の塊（空行を除く同じ行の並び。import だけの並びは数えない） | 自前（ツールが無くても測れる） | すべて |
 | 重複の箇所（import だけの並びは数えない） | jscpd | すべて |
 | copy-dup | `ndf check` の規則の関数 | Python |
-| 使われない関数・import | vulture | Python |
+| 使われない関数・import（経路やイベントを登録するデコレータの付いた関数は数えない） | vulture | Python |
 | import の循環 | 構文木 | Python |
 
 Python の複雑度も lizard で数える。#1319 が使った ruff（mccabe）は条件式の `and`・`or` と内包表記の `if` を数えず、15 を超える関数が
@@ -51,6 +51,12 @@ REASONS = (TOOL_MISSING, UNSUPPORTED_LANGUAGE, TOOL_FAILED, UNREADABLE_OUTPUT, T
 
 # jscpd が重複と数える最小の行数（#1319 の決定 14）
 DUPLICATE_MIN_LINES = 8
+# 関数を経路かイベントに登録するデコレータ（FastAPI・Starlette）。枠組みが呼ぶ関数なので、使われないコードに数えない。登録先の変数の名前は問わない
+_REGISTERING = (
+    *("get", "post", "put", "patch", "delete", "options", "head", "trace", "api_route", "route", "websocket", "websocket_route"),
+    *("on_event", "middleware", "exception_handler"),
+)
+_IGNORED_DECORATORS = ",".join(f"@*.{name}" for name in _REGISTERING)
 # ツール → 起動の頭（バージョンを固定せず最新を使う）と、正常とみなす終了コード。vulture は使われないコードがあると 3 で終わる
 TOOLS: dict[str, tuple[list[str], tuple[int, ...]]] = {
     "lizard": (["uvx", "lizard", "--csv", "-i", "-1", "."], (0,)),
@@ -59,7 +65,7 @@ TOOLS: dict[str, tuple[list[str], tuple[int, ...]]] = {
         + ["--reporters", "json", "--silent", "-o"],
         (0,),
     ),
-    "vulture": (["uvx", "vulture", "--min-confidence", "60", "."], (0, 3)),
+    "vulture": (["uvx", "vulture", "--min-confidence", "60", "--ignore-decorators", _IGNORED_DECORATORS, "."], (0, 3)),
 }
 # ランナー → 手元のキャッシュだけで起動する引数。最新を取れずに落ちたら、これを足して 1 回だけ起動し直す
 OFFLINE = {"uvx": "--offline", "npx": "--offline"}
