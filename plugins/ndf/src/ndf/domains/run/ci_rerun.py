@@ -29,13 +29,16 @@ def rerun_fallen(job: Job, step: Mapping[str, Any], failure: str, show: Callable
     """記録の `ci_rerun`（AI の見分けた理由）に従って再実行し、終わるまで待つ。`step` は失敗した工程、`failure` は AI が読んだ失敗の記録、
     `show` は記録を PR の本文へ映す処理。
 
-    要求を送った後に一時的な失敗でこの工程をやり直すときは、`ci_rerun` が空なので、二重に送らず待ちから続ける。"""
+    要求を送った後に一時的な失敗でこの工程をやり直すときは、`ci_rerun` が空なので、二重に送らず待ちから続ける。
+
+    待つ時間の上限は失敗した工程と同じで、再実行の前後の、すべての実行の待ちを合わせて数える。"""
+    deadline = time.monotonic() + step["seconds"]
     hub = job.outside.pull_reader()
-    if job.data[RERUN_REASON] is not None and not _request(job, hub, step, failure):
+    if job.data[RERUN_REASON] is not None and not _request(job, hub, step, failure, deadline):
         return
     show(job)
     for run in job.data["ci_reruns"][-1]["runs"]:
-        _await_run(hub, run["id"], run["attempt"], step)
+        _await_run(hub, run["id"], run["attempt"], step, deadline)
 
 
 def _rows(data: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -43,7 +46,7 @@ def _rows(data: Mapping[str, Any]) -> list[dict[str, Any]]:
     return data["ci_reruns"] if "ci_reruns" in data else []
 
 
-def _request(job: Job, hub: GitHub, step: Mapping[str, Any], failure: str) -> bool:
+def _request(job: Job, hub: GitHub, step: Mapping[str, Any], failure: str, deadline: float) -> bool:
     """落ちたジョブの再実行を頼み、記録の `ci_reruns` に残す。AI の読んでいない失敗があれば、頼まずに偽。上限を超えていれば `Failed`。
 
     先頭に落ちたチェックが無ければ（merge queue の CI だけが落ちた・人が先に再実行した）何も頼まないが、失敗した工程をやり直すので回数には数える。"""
@@ -54,7 +57,7 @@ def _request(job: Job, hub: GitHub, step: Mapping[str, Any], failure: str) -> bo
     required = means.decide(destination.config_in(job.tree)).required
     runs = _fallen_runs(hub, head, _fallen_required(hub, head, required))
     for run in runs:  # 動いている間は GitHub が再実行を断る
-        _await_run(hub, run["id"], run["run_attempt"], step)
+        _await_run(hub, run["id"], run["run_attempt"], step, deadline)
     failed = _fallen_required(hub, head, required)
     unread = [c.name for c in failed if check_heading(c) not in failure]
     if unread:  # 待つ間に落ちたものをまとめて再実行すると、コードの失敗を見えなくする
@@ -85,9 +88,8 @@ def _fallen_runs(hub: GitHub, head: str, failed: Sequence[ci.Check]) -> list[dic
     return runs
 
 
-def _await_run(hub: GitHub, run_id: int, attempt: int, step: Mapping[str, Any]) -> None:
-    """実行 `run_id` の `attempt` 回目が終わるまで待つ。工程 `step` の時間の上限までに終わらなければ `Failed`。"""
-    deadline = time.monotonic() + step["seconds"]
+def _await_run(hub: GitHub, run_id: int, attempt: int, step: Mapping[str, Any], deadline: float) -> None:
+    """実行 `run_id` の `attempt` 回目が終わるまで待つ。工程 `step` の締め切り `deadline`（`time.monotonic` の値）までに終わらなければ `Failed`。"""
     while True:
         run = hub.workflow_run(run_id)
         if run["run_attempt"] >= attempt and run["status"] == "completed":
