@@ -218,6 +218,14 @@ def sorted_issues(
     return opened, {**held, "count": len(kept)}, verifying, foreign
 
 
+def _run_material(issue: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
+    """`ndf run` の進み具合の行 `row` から、Issue の材料に入れる結果・PR・残り。設計に「変更要求」の回答があれば、その設計も入れる。"""
+    run = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
+    if row["result"] == flow.PARTIAL and (design := criteria_marks.redesign_of(issue["body"])) is not None:
+        run[REDESIGN] = design
+    return run
+
+
 def open_issues(
     opened: Sequence[Mapping[str, Any]],
     progress: Sequence[Mapping[str, Any]],
@@ -255,9 +263,7 @@ def open_issues(
             foreign.append({"issue": i["number"], "from": filer, "at": i["created_at"]})
         row = rows.get(i["number"])
         if row is not None:
-            item["run"] = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
-            if row["result"] == flow.PARTIAL and (design := criteria_marks.redesign_of(i["body"])) is not None:
-                item["run"][REDESIGN] = design
+            item["run"] = _run_material(i, row)
             if (found := _verifying_row(i, row)) is not None:
                 verifying.append(found)
             elif row["result"] == flow.PARTIAL and changed_after(row, since):

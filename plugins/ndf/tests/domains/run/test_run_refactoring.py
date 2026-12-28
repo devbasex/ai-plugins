@@ -45,6 +45,20 @@ def test_複雑な関数が増えたら_関数を名指しし_優先する種類
     assert "#9 が直した不具合（原因は #7）" in text
 
 
+def test_複雑な関数は_このバージョンで超えたものを先に_起票をやめた所を除いて上限の件数まで並べる() -> None:
+    # 現状固定（#7499）: 構造を直す前の出力をそのまま期待値にした
+    old = tuple(cm.Function("src/a.ts", f"old{i}", i, 40 - i, 9) for i in range(1, 11))
+    new = [cm.Function("src/b.ts", name, 1, complexity, 9) for name, complexity in (("low", 16), ("high", 17), ("stopped", 50))]
+    measured = _measured(cm.Snapshot(functions=old), cm.Snapshot(functions=(*old, *new)))
+    text = debt.body(measured, [], "v1 から v2", SETTINGS, stopped=("function:src/b.ts#stopped",))
+    rows = [row for row in text.splitlines() if ": 複雑度 " in row]
+    assert rows == [
+        "- `src/b.ts:1` の `high`: 複雑度 17・9 行（このバージョンで超えた）",
+        "- `src/b.ts:1` の `low`: 複雑度 16・9 行（このバージョンで超えた）",
+        *(f"- `src/a.ts:{i}` の `old{i}`: 複雑度 {40 - i}・9 行" for i in range(1, 9)),
+    ]
+
+
 def _reducing(after: cm.Snapshot, stopped: tuple[str, ...] = ()) -> str:
     """起票の本文の、減らす指標を書いた受け入れ条件。本文が無ければ空。"""
     text = debt.body(_measured(cm.Snapshot(), after), ["行数"], "v1 から v2", SETTINGS, stopped=stopped)

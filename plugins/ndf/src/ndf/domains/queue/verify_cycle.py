@@ -454,7 +454,19 @@ def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any
         verify_retry.note_failed(got, verify_retry.SORTING, material, exc, _cycle_time())
         return
     verify_retry.note_succeeded(got, verify_retry.SORTING)
-    for row in unsorted:
+    _write_sorts(world, main, entry, got, unsorted, answers)
+
+
+def _write_sorts(
+    world: World,
+    main: str,
+    entry: dict[str, Any],
+    got: dict[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    answers: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """AI の仕分け `answers` を直して残し、AI が確かめられない行を元の Issue へ書く。回答に無い行は次の周で仕分け直す。"""
+    for row in rows:
         key = verify_plan.line_key(row)
         if key not in answers:
             continue

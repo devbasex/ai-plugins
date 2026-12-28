@@ -58,6 +58,17 @@ def _release_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str
     return out
 
 
+def _verify_notices(main: str, got: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
+    """確かめのサイクル `got` の、足りない環境変数と、やめた AI 呼び出しの知らせ（形は `_notices` と同じ）。"""
+    out: list[tuple[str, str, str, str, str]] = []
+    for env, names in got["missing_env"].items():  # 足りない変数が変われば、もう一度知らせる
+        text = f"確かめの環境 {env} の行を待たせている: {verify_plan.missing_env_reason(names)}。変数を渡せば次の確かめで流す"
+        out.append((f"{main}|needs_env|{env}|{','.join(names)}", main, HUMAN_WORK, env, text))
+    for kind, material, text in verify_retry.stopped_texts(got):  # 変わった材料でまたやめれば、もう一度知らせる
+        out.append((f"{main}|verify-ai|{kind}|{material}", main, "failure", kind, text))
+    return out
+
+
 def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
     """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
@@ -74,11 +85,7 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         what = start_waits.human_work_text(w)
         text = f"{issue_name(entry, w['issue'])} の人の作業待ち: {what}"
         out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", text))
-    for env, names in verify_cycle.verify_of(entry)["missing_env"].items():  # 足りない変数が変われば、もう一度知らせる
-        text = f"確かめの環境 {env} の行を待たせている: {verify_plan.missing_env_reason(names)}。変数を渡せば次の確かめで流す"
-        out.append((f"{main}|needs_env|{env}|{','.join(names)}", main, HUMAN_WORK, env, text))
-    for kind, material, text in verify_retry.stopped_texts(verify_cycle.verify_of(entry)):  # 変わった材料でまたやめれば、もう一度知らせる
-        out.append((f"{main}|verify-ai|{kind}|{material}", main, "failure", kind, text))
+    out += _verify_notices(main, verify_cycle.verify_of(entry))
     if (hint := ticket_target.scan_hint(main)) is not None:  # 条件が書かれるまでキーが残るので、1 回だけ知らせる（#7179）
         out.append((f"{main}|ticket-scan", main, HUMAN_WORK, tracker.FILTER_KEY, hint))
     for r in entry[REPEATED]:  # 後から Issue が加われば、もう一度知らせる（#6292）

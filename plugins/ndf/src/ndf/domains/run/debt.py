@@ -245,10 +245,11 @@ def bullets(rows: Iterable[str]) -> str:
     return "\n".join(f"- {r}" for r in rows) or "- 無し"
 
 
-def _function_text(found: codemetrics.Function, fresh: bool) -> str:
-    """複雑な関数 1 件の場所と複雑度。`fresh` は今のバージョンで上限を超えたか。"""
-    note = "（このバージョンで超えた）" if fresh else ""
-    return f"`{found.path}:{found.line}` の `{found.name}`: 複雑度 {found.complexity}・{found.lines} 行{note}"
+def _function_texts(measured: Measured, after: codemetrics.Snapshot, over: int) -> list[str]:
+    """名指しする所 `after` のうち、複雑度が `over` を超える関数の場所と複雑度。今のバージョンで超えたものを先に、上限の件数まで。"""
+    fresh = [f for f in measured.more_complex(over) if f in after.functions]
+    rows = [(f, "（このバージョンで超えた）") for f in fresh] + [(f, "") for f in after.complex_functions(over) if f not in fresh]
+    return [f"`{f.path}:{f.line}` の `{f.name}`: 複雑度 {f.complexity}・{f.lines} 行{note}" for f, note in rows[:TOP]]
 
 
 def body(
@@ -266,8 +267,6 @@ def body(
     reducible = refactoring.reducible(measured.after, after, debt)
     if not reducible:
         return ""
-    fresh = [f for f in measured.more_complex(over) if f in after.functions]
-    functions = [*fresh, *(f for f in after.complex_functions(over) if f not in fresh)][:TOP]
     large = sorted(((n, p) for p, n in after.files.items() if n > debt["max_file_lines"]), reverse=True)
     return contracts.load_text(definition_file("refactoring_issue.md")).format(
         span=span,
@@ -276,7 +275,7 @@ def body(
         net=f"+{measured.added} / −{measured.removed}（差し引き {measured.net:+}）",
         over=over,
         reducible=reducible,
-        functions=bullets(_function_text(f, f in fresh) for f in functions),
+        functions=bullets(_function_texts(measured, after, over)),
         blocks=bullets(debt_places.clone_text(c) for c in after.block_places[:TOP]),
         clones=bullets(debt_places.clone_text(c) for c in after.clones[:TOP]),
         copies=bullets(debt_places.copy_text(c) for c in after.copies[:TOP]),
