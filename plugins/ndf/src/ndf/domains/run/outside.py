@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -51,8 +51,8 @@ from ndf.testing import slots, wait_marks
 ANSWER_SCHEMA = ai_samples.WRITING
 # 失敗の記録として AI へ渡す出力の末尾の文字数（失敗 1 件ごと）
 TAIL = 12000
-# 値の無いことを表す語だけの文字列。`{{null}}`・`<none>` のように、記号と空白で囲んだものを含む
-NO_VALUE_WORD = re.compile(r"[\W_]*(?:null|none|nil|undefined)[\W_]*", re.IGNORECASE)
+# 理由の文にならない文字列: 空・空白と記号だけ・値の無いことを表す語 1 つだけ（`{{null}}`・`<none>` のように記号で囲んだものを含む）
+NO_REASON = re.compile(r"[\W_]*(?:(?:null|none|nil|undefined)[\W_]*)?", re.IGNORECASE)
 
 
 class Conflict(Failed):
@@ -119,21 +119,24 @@ def fallen_names(log: str) -> set[str]:
     return set(re.findall(r"^## (.+): [a-z_]+$", log, re.MULTILINE))
 
 
-def _has_value(value: Any) -> bool:
-    """JSON の値が、null・空白だけの文字列・空の入れ物のほかの値を 1 つでも持つか。"""
-    if isinstance(value, (dict, list)):
-        return any(map(_has_value, value.values() if isinstance(value, dict) else value))
-    return value is not None and (not isinstance(value, str) or bool(value.strip()))
+def _inner_texts(value: Any) -> Iterator[str]:
+    """JSON の値の中の文字列（入れ物の中も。object のキーは含まない）。"""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for inner in value.values() if isinstance(value, dict) else value:
+            yield from _inner_texts(inner)
 
 
 def _has_reason(blocked: str) -> bool:
-    """回答の `blocked` に理由があるか。値の無いことを表す語だけなら無い。ほかは、JSON として読めれば中の値で、読めなければ文として見る。"""
-    if NO_VALUE_WORD.fullmatch(blocked):
-        return False
+    """回答の `blocked` に理由の文があるか。JSON として読めれば、中の文字列のどれかに理由の文があるかで見る。
+
+    真偽値と数は文でないので、理由に数えない（`{"$null": true}` など。#7507）。"""
     try:
-        return _has_value(json.loads(blocked))
+        value = json.loads(blocked)
     except ValueError:
-        return bool(blocked.strip())
+        return NO_REASON.fullmatch(blocked) is None
+    return any(map(_has_reason, _inner_texts(value)))
 
 
 class Outside:
@@ -164,9 +167,7 @@ class Outside:
     def ask(self, prompt: str, worktree: Path, step: Mapping[str, Any], env: Optional[Mapping[str, str]] = None) -> Answer:
         """工程の定義 `step` の時間の上限・モデル・考える深さで AI を 1 回呼ぶ。`env` は AI の環境へ重ねる値。進められないと返したら `Failed`。
 
-        `blocked` が空白だけ（改行など。#6339）か、理由の値を持たない JSON の文字列（`{"reason": null}` など。#6757）か、
-        値の無いことを表す語を記号で囲んだだけの文字列（`{{null}}` など。#7067）なら、
-        理由が無いので進められたと扱う。
+        `blocked` に理由の文が無ければ（`_has_reason`。#6339・#6757・#7067・#7507）、進められたと扱う。
         直す工程（定義に `then` を持つ）が `ci_rerun` を返したら、`blocked` にも理由があっても止まらない（#6362）。"""
         answer, spent, used, talk = call_talk(prompt, worktree, step["seconds"], ANSWER_SCHEMA, self._launch(step, self.tools, env=env))
         blocked = answer["blocked"]  # 回答の形で文字列か null

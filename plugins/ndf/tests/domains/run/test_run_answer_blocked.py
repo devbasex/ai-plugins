@@ -1,4 +1,4 @@
-"""`ndf run` の AI の回答の `blocked`（#6339・#6757・#7067）: 空白だけか、理由の値を持たない JSON の文字列か、値の無いことを表す語だけなら進められたと扱い、理由があれば今までどおり止まる。
+"""`ndf run` の AI の回答の `blocked`（#6339・#6757・#7067・#7507）: 理由の文がどこにも無ければ進められたと扱い、理由があれば止まる。
 
 AI の起動（`call_ai`）は回答を返すだけの偽に差し替え、実の claude を使わない。
 """
@@ -50,6 +50,26 @@ def test_blocked_が値の無いことを表す語を記号で囲んだだけな
 
 
 @pytest.mark.parametrize(
+    "blocked",
+    [
+        '{"$null": true}',  # 利用先の build が 2 回続けて止まった実例（#7507）
+        '{"$null": "true"}',
+        '{"reason": "null"}',
+        '{"reason": "{{null}}", "code": 0}',
+        '{"blocked": false}',
+        '"{\\"$null\\": true}"',
+        "false",
+        "0",
+        "{{}}",
+        "-",
+    ],
+)
+def test_blocked_のどこにも理由の文が無ければ進められないと扱わない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str) -> None:
+    got = _ask(tmp_path, monkeypatch, blocked)
+    assert (got.summary, got.title) == ("s", "t")
+
+
+@pytest.mark.parametrize(
     "blocked", ["API が null を返すので進められない", "null が返る", "{{null}} が返る", "値が <null>", "nullable", "null none", "{{token}}"]
 )
 def test_理由の文に値の無いことを表す語があっても止まり_理由が残る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str) -> None:
@@ -58,7 +78,14 @@ def test_理由の文に値の無いことを表す語があっても止まり_�
 
 
 @pytest.mark.parametrize(
-    "blocked", ['{"reason": "権限が無い"}', '{"reason": null, "detail": ["権限が無い"]}', '"権限が無い"', '{"reason": 権限が無い']
+    "blocked",
+    [
+        '{"reason": "権限が無い"}',
+        '{"reason": null, "detail": ["権限が無い"]}',
+        '{"blocked": true, "reason": "権限が無い"}',
+        '"権限が無い"',
+        '{"reason": 権限が無い',
+    ],
 )
 def test_理由のある_JSON_の_blocked_は止まり_理由が残る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str) -> None:
     with pytest.raises(Failed, match="権限が無い"):
