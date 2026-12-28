@@ -181,3 +181,14 @@ def test_受けられない段なら_作り始めずに理由を出して止ま�
     outside = Making(repo)
     data = run_with_mode(repo, outside)
     assert data["status"] == "stopped" and "kids.stage" in data["reason"] and outside.prompts == []
+
+
+@pytest.mark.parametrize("flag", ["0", "1"])
+def test_ビギナーモードのフラグに依らず_game_で進め_引いた値を記録に残す(
+    repo: Path, at_kids: Any, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    at_kids("g3")
+    monkeypatch.setenv("NDF_FEATURE_BEGINNER_MODE", flag)
+    data = run_with_mode(repo, Making(repo, _made(_ids("g3")[:1])))
+    [mode] = [t for t in data["times"] if t["step"] == "mode"]
+    assert data["mode"] == "game" and mode["features"] == {"beginner_mode": {"value": flag == "1", "scope": "launch"}}

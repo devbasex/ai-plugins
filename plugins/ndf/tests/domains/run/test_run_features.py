@@ -12,7 +12,7 @@ from ndf.domains.run import cli as run_cli
 from ndf.domains.run import flow, report, steps
 from sample_flag import ENV, flag_fixture  # noqa: F401 flag_fixture は fixture の flag として使う
 
-from .test_run import Fake, drive
+from .test_run import Fake, _with_phase, drive, run_with_mode
 
 NAME = "issue_digest"
 CALLS = ["ask", "check", "pr", "merge", "close"]  # フラグの無い prototype の工程が外を呼ぶ順
@@ -150,3 +150,26 @@ def test_report_は_On_と_Off_に分けて集計し_途中で変わった_Issue
         other,
         *(f"{other} {NAME}={value}" for value in ("off", "on", "changed")),
     ]
+
+
+def test_ビギナーモードのフラグは_モードを選ぶ工程の記録に残り_report_で_On_と_Off_に分かれる(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`starter` は工程を強いないので、On でも Off でも同じモードを選び、同じ工程を通る（#7526）。"""
+    name = "beginner_mode"
+    monkeypatch.setenv("NDF_BEGINNER_STAGE", "starter")
+    _with_phase(repo, "initial")
+    off, on = Fake(repo), Fake(repo)
+    without = run_with_mode(repo, off, 6)
+    monkeypatch.setenv("NDF_FEATURE_BEGINNER_MODE", "1")
+    used = run_with_mode(repo, on, 7)
+    expected = {"#6": {"value": False, "scope": "default"}, "#7": {"value": True, "scope": "launch"}}
+    assert [_entry(d, "mode")["features"] for d in (without, used)] == [{name: expected["#6"]}, {name: expected["#7"]}]
+    assert (used["mode"], on.calls) == (without["mode"], off.calls) and used["status"] == "done"
+    monkeypatch.chdir(repo)
+    capsys.readouterr()
+    assert run_cli.main(["--report"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert {i["name"]: i["features"][name] for i in out["items"]} == expected
+    rows = [(r["value"], r["issues"], r["merged"]) for r in out["metrics"]["by_feature"] if r["feature"] == name]
+    assert rows == [(True, 1, 1), (False, 1, 1)]

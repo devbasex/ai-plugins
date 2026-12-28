@@ -99,10 +99,11 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     """工程の定義の名前。キッズモードの段があれば `game`（#7511）。利用者の段階の行（ビギナーモード）が工程を決めていればそれ（#6702）。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
     destination.follow_moved(job)
+    beginner = job.feature(beginner_stage.FEATURE)  # キッズモードでも、引いた値を工程の記録に残す（#7526）
     if kids_game.stage(job) is not None:
         job.save(mode_reason="キッズモードの段がある（kids.stage）")
         return kids_game.game_table()["workflow"]
-    row = beginner_stage.stage_row(step_settings.opened(job.main))
+    row = beginner_stage.decided_row(step_settings.opened(job.main)) if beginner else None
     if row is not None and row["workflow"] is not None:
         job.save(mode_reason="利用者の段階が工程を決めている（beginner.stage）")
         return str(row["workflow"])
