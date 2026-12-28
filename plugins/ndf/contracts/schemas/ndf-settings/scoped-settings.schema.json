@@ -1080,14 +1080,14 @@
       "properties": {
         "beginner_mode": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため）",
           "x-ndf": {
             "scopes": ["user", "pc", "launch"],
             "merge": "min",
             "applies": "now",
             "since": "12.4.41",
-            "on_since": null,
+            "on_since": "12.20.14",
             "issue": 6703,
             "description_en": "Whether beginner mode and kids mode are used; when off, beginner.stage has no effect"
           }

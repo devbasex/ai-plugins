@@ -160,10 +160,11 @@ def test_ビギナーモードのフラグは_モードを選ぶ工程の記録�
     monkeypatch.setenv("NDF_BEGINNER_STAGE", "starter")
     _with_phase(repo, "initial")
     off, on = Fake(repo), Fake(repo)
+    monkeypatch.setenv("NDF_FEATURE_BEGINNER_MODE", "0")
     without = run_with_mode(repo, off, 6)
-    monkeypatch.setenv("NDF_FEATURE_BEGINNER_MODE", "1")
+    monkeypatch.delenv("NDF_FEATURE_BEGINNER_MODE")
     used = run_with_mode(repo, on, 7)
-    expected = {"#6": {"value": False, "scope": "default"}, "#7": {"value": True, "scope": "launch"}}
+    expected = {"#6": {"value": False, "scope": "launch"}, "#7": {"value": True, "scope": "default"}}
     assert [_entry(d, "mode")["features"] for d in (without, used)] == [{name: expected["#6"]}, {name: expected["#7"]}]
     assert (used["mode"], on.calls) == (without["mode"], off.calls) and used["status"] == "done"
     monkeypatch.chdir(repo)

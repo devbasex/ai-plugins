@@ -25,10 +25,10 @@ def at(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
 
-    def put(stage: str | None, flag: bool = True):
+    def put(stage: str | None, flag: bool | None = True):
         folder = tmp_path / "home" / ".config" / "ndf" / "settings"
         folder.mkdir(parents=True, exist_ok=True)
-        data: dict[str, Any] = {"version": 1, "features": {"beginner_mode": flag}}
+        data: dict[str, Any] = {"version": 1, **({} if flag is None else {"features": {"beginner_mode": flag}})}
         if stage is not None:
             data["beginner"] = {"stage": stage}
         (folder / "user.json").write_text(json.dumps(data), encoding="utf-8")
@@ -69,6 +69,11 @@ def test_a_block_stage_stops_the_operation_and_asks_the_person_who_allows(at, st
 def test_other_stages_and_users_without_a_stage_are_not_stopped(at, stage, command):
     assert _type(at(stage), command) is None
     assert _questions() == []
+
+
+def test_a_stage_works_without_writing_the_flag(at):
+    """フラグの既定は On なので、段階を書くだけで守りが効く（#7040）。"""
+    assert _type(at(KIDS, flag=None), PUBLISH) is not None
 
 
 def test_the_flag_turns_the_guard_off(at):
