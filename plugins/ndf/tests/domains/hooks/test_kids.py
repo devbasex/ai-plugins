@@ -1,4 +1,4 @@
-"""子どものセッションの指示（#7509）: 段と使ってよい字の表を受けて指示の先頭に入れ、受けられない値は理由を出して断る。"""
+"""子どものセッションの指示（#7509・#7513）: 段と使ってよい字の表を受けて、文の決まりと守りの指示を先頭に入れ、受けられない値は断る。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,18 @@ STAGES = {
     "junior_first": (1026, "です・ます", "40 字ほどまで"),
     "junior_familiar": (2136, "です・ます", "決めない"),
 }
+
+# Anthropic の未成年に向けた指針の項目（出典と読んだ日は docs/ndf/detail/beginner-mode.md の「子ども向けの守りの指示」）
+GUIDELINE_ITEMS = [
+    "tailored_measures",
+    "age_verification",
+    "content_moderation",
+    "monitoring_and_reporting",
+    "educational_resources",
+    "child_safety_system_prompt",
+    "regulatory_compliance",
+    "ai_disclosure",
+]
 
 
 @pytest.fixture
@@ -76,6 +88,28 @@ def test_every_stage_puts_its_rules_at_the_top_of_the_instructions(repo, monkeyp
     assert len(rules["使ってよい字の表（読みを付けずに書いてよい漢字）"]) == count
     assert "{漢字|かんじ}" in text.split("\n\n", 1)[0]
     assert "…（全文: " not in text  # 注入の上限で切れない
+
+
+def test_the_safety_rules_have_one_line_for_every_guideline_item():
+    rules = contracts.load_json("kids/safety.json")["rules"]
+    assert [r["item"] for r in rules] == GUIDELINE_ITEMS
+    assert all(r["rule"].strip() for r in rules)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_every_stage_gets_all_the_safety_rules(repo, monkeypatch, stage):
+    safety = contracts.load_json("kids/safety.json")
+    monkeypatch.setenv("NDF_KIDS_STAGE", stage)
+    lines = _start(repo).split("\n\n", 1)[0].splitlines()
+    at = lines.index(safety["head"])
+    assert lines[at + 1 :] == [f"- {r['rule']}" for r in safety["rules"]]
+
+
+def test_a_session_without_a_stage_gets_no_safety_rules(repo):
+    safety = contracts.load_json("kids/safety.json")
+    text = _start(repo)
+    assert text and safety["head"] not in text
+    assert not [r["item"] for r in safety["rules"] if r["rule"] in text]
 
 
 def test_the_given_table_replaces_the_official_one(repo, tmp_path):

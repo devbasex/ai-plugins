@@ -1,0 +1,7 @@
+{
+  "term": "守りの指示",
+  "context": "ndf-project-settings",
+  "meaning": "キッズモードの子どものセッションの指示に入れる、子どもを守るための決まり。Anthropic の未成年に向けた指針の項目ごとに 1 行を持ち、どの段にも同じ文を入れる（#7513）",
+  "code": "contracts/kids/safety.json",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}
