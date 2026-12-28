@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.queue import notices, shape, verify_cycle, verify_retry
+from ndf.domains.queue import notices, shape, verify_cycle, verify_plan, verify_retry
 from ndf.domains.queue.verify_retry import MATCHING, SORTING
 
 from .test_queue_plan import MAIN
@@ -151,6 +151,35 @@ def test_仕分けの回答に渡した行が_1_つも無ければ失敗とし�
     world.cycle()
     world.cycle(REST)
     assert world.calls_of(SORTING) == world.failure(SORTING)["count"] == 1
+
+
+def test_回答に無い行と元の_Issue_へ書けなかった行は_仕分けを残さず_ほかの行の仕分けは残す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 現状固定（#7499）: 構造を直す前の出力をそのまま期待値にした
+    world = Cycles(tmp_path, monkeypatch)
+    world.bodies |= {102: _body(RESTART), 103: _body(RESTART), 104: _body(RESTART)}
+    world.entry[shape.WAITS] = _waits(world.bodies)
+    applied: list[int] = []
+
+    def sort_rows(_main: str, rows: Sequence[Mapping[str, Any]], _environments: Any) -> dict[str, dict[str, Any]]:
+        sorts = {101: verify_plan.VERIFIABLE, 102: verify_plan.PEOPLE, 104: verify_plan.PEOPLE}
+        return {verify_plan.line_key(r): {"sort": sorts[r["issue"]], "reason": "根拠"} for r in rows if r["issue"] in sorts}
+
+    def apply_sort(_main: str, row: Mapping[str, Any], _sorted: Mapping[str, Any]) -> dict[str, Any]:
+        applied.append(row["issue"])
+        if row["issue"] == 102:
+            raise RuntimeError("書けない")
+        return {"filed": None}
+
+    monkeypatch.setattr(world, "sort_rows", sort_rows)
+    monkeypatch.setattr(world, "apply_sort", apply_sort)
+    world.cycle()
+    rows = {verify_plan.line_key(r): r["issue"] for r in verify_plan.checkable_rows(world.entry[shape.WAITS])}
+    kept = {rows[key]: found["sort"] for key, found in world.entry[shape.VERIFY]["sorts"].items()}
+    assert kept == {101: verify_plan.VERIFIABLE, 104: verify_plan.PEOPLE}
+    assert applied == [102, 104]
+    assert "#102 の仕分けを書けない: RuntimeError: 書けない" in capsys.readouterr().err
 
 
 def test_材料を変えずに周の間隔で_10_周流すと_どちらの_AI_も_2_回しか呼ばない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

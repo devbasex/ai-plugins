@@ -299,6 +299,24 @@ def test_人への知らせは_まだ問わない承認を除き_足りない変
     assert got[3][1:] == (MAIN, "failure", "resume", "A/B テストの群 resume をやめ、残りを fresh に割り当てる: 高い")
 
 
+def test_人への知らせは_足りない変数_やめた_AI_呼び出し_走査の案内_繰り返しの順に並べる(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 現状固定（#7499）: 構造を直す前の出力をそのまま期待値にした
+    failure = {"material": "m1", "count": 99, "reason": "落ちた", "next_at": None}
+    entry = {
+        **new_entry(),
+        "verify_cycle": {"missing_env": {"staging": ["A"]}, "ai_failures": {"sort": failure}},
+        "repeated": [{"kind": "落ちた", "issues": [8]}],
+    }
+    monkeypatch.setattr("ndf.domains.queue.ticket_target.scan_hint", lambda _main: "走査の案内")
+    got = notices._notices({**initial(), "repos": {MAIN: entry}}, None)
+    assert [row[:4] for row in got] == [
+        (f"{MAIN}|needs_env|staging|A", MAIN, "human_work", "staging"),
+        (f"{MAIN}|verify-ai|sort|m1", MAIN, "failure", "sort"),
+        (f"{MAIN}|ticket-scan", MAIN, "human_work", "issues.redmine.filter"),
+        (f"{MAIN}|repeated|落ちた|#8", MAIN, "failure", "#8"),
+    ]
+
+
 def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(plan._ctx, "folder", tmp_path)  # 判断の行を書く先。ほかのテストが残した値に頼らない
     noted = {"verifying": [{"issue": 5, "reason": "残り"}], "rules": {"approval": {}}, "repo": "o/r", "foreign": [{"issue": 6}]}

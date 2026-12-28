@@ -615,6 +615,19 @@ def test_流し直せる_partial_は確かめ待ちに入れない(code: bool, b
     assert judge_materials.open_issues([issue], [row])[1] == waiting
 
 
+@pytest.mark.parametrize("since, shown", [(None, True), ("2026-12-20T00:00:00Z", True), ("2026-12-22T00:00:00Z", False)])
+def test_流し直せる_partial_の材料は_残りを持ち_前の判断の後に終わったときだけ本文の先頭を付ける(since: str | None, shown: bool) -> None:
+    # 現状固定（#7499）: 構造を直す前の出力をそのまま期待値にした
+    body = "## 受け入れ条件\n\n- [ ] 実機で動く\n"
+    issue = {"number": 5, "title": "t", "labels": [], "body": body, "html_url": "https://github.com/o/r/issues/5", "updated_at": "2026-12-19T00:00:00Z", **BY}  # fmt: skip
+    row = {"name": "#5", "result": "partial", "pr": 70, "unmet": ["未実装"], "unmet_code": True, "conditions": None, "updated_at": "2026-12-21T00:00:00Z"}  # fmt: skip
+    (item,), verifying, _foreign = judge_materials.open_issues([issue], [row], since=since)
+    assert item["run"] == {"result": "partial", "pr": 70, "unmet": ["未実装"], "unmet_code": True}
+    assert (item["body"] is not None) is shown and verifying == []
+    ((bare,), _verifying, _foreign) = judge_materials.open_issues([issue], [{"name": "#5", "result": "merged", "pr": 71}])
+    assert bare["run"] == {"result": "merged", "pr": 71}
+
+
 @pytest.mark.parametrize(
     "code, unmet, verifying",
     [
