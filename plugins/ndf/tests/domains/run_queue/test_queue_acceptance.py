@@ -41,7 +41,7 @@ class Accepting(Verifying):
         super().__init__(enabled=False)
         self.built, self.late = set(built), dict(late or {})
 
-    def built_issues(self, main: str, numbers: Sequence[int]) -> set[int]:
+    def built_issues(self, main: str, numbers: Sequence[int], fresh: Sequence[int] = ()) -> set[int]:
         return self.built & set(numbers)
 
     def arrivals(self, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, str]]:

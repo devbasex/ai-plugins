@@ -106,6 +106,17 @@ def test_本文で_Issue_を指すマージ済みの_PR_があれば_作りが�
     assert place.world.built_issues(str(place.main), [ISSUE]) == set()
 
 
+def test_まだ作っていないと覚えた_Issue_も_読み直しを求めればマージの直後に作りが済んだと分かる(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(arrival_world.limits, "value", lambda name, key: 3600)
+    place.hub.merge = None
+    assert place.world.built_issues(str(place.main), [ISSUE]) == set()
+    place.hub.merge = place.change
+    assert place.world.built_issues(str(place.main), [ISSUE]) == set()  # 読み直す時期までは覚えた値を使う
+    assert place.world.built_issues(str(place.main), [ISSUE], fresh=[ISSUE]) == {ISSUE}
+
+
 # --- NDF のプラグイン ---
 
 

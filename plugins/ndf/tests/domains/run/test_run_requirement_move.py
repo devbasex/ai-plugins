@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -34,6 +35,9 @@ class World(approval.World):
 
     def design_merged(self, main: str, number: int, design: str) -> bool:
         return True
+
+    def built_issues(self, main: str, numbers: Sequence[int], fresh: Sequence[int] = ()) -> set[int]:
+        return set(numbers)  # 設計の PR がマージ済み
 
     @property
     def body(self) -> str:

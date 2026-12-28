@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from pathlib import Path
@@ -229,12 +229,13 @@ def _wait_of(commits: Optional[Sequence[str]], judge: Judge) -> Optional[arrival
 class ArrivalOps:
     """確かめる行の変更が届いたかの読み取り。"""
 
-    def built_issues(self: Any, main: str, numbers: Sequence[int]) -> set[int]:
-        """Issue `numbers` のうち、本文で指すマージ済みの PR があるもの（作りが済んだ Issue。#7246）。"""
+    def built_issues(self: Any, main: str, numbers: Sequence[int], fresh: Collection[int] = ()) -> set[int]:
+        """Issue `numbers` のうち、本文で指すマージ済みの PR があるもの（作りが済んだ Issue。#7246）。
+        `fresh` の Issue は、作りが済んでいないと覚えていても読み直す。マージの直後に、まだ作っていないと決めないためである（#7453）。"""
         kept = self._built[main]
         kept.refresh(datetime.now(timezone.utc))
         changes = [Change(n, None) for n in numbers]
-        if unread := [c for c in changes if c not in kept.commits]:
+        if unread := [c for c in changes if c not in kept.commits or (c.issue in fresh and not kept.commits[c])]:
             kept.commits.update(merged_commits(self._hub(main), self._issues(main), unread))
         return {c.issue for c in changes if kept.commits[c]}
 

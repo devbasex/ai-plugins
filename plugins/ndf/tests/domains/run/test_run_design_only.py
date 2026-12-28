@@ -64,6 +64,9 @@ class DesignWorld(World):
     def close(self, main: str, number: int, why: str, evidence: str) -> None:
         self.closed.append((number, why))
 
+    def built_issues(self, main: str, numbers: Sequence[int], fresh: Sequence[int] = ()) -> set[int]:
+        return set(numbers)  # 設計の PR がマージ済み
+
 
 def _drawn(main: Path, **answers: Any) -> tuple[DesignWorld, DesignRun, dict[str, Any], dict[str, Any]]:
     """設計の PR をマージし、承認の質問を出した所まで進める。"""
