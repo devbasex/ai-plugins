@@ -84,7 +84,10 @@ def _listing(top: Path) -> dict[str, Any]:
 
 
 def _put_rows(top: Path, main: Path, rows: Mapping[str, Mapping[str, Any]]) -> None:
-    """記録に行を足す（同じ ID は置き換え、ほかの行は知らない ID も残す）。同じ判定と理由の行は書き直さない。"""
+    """記録に行を足す（同じ ID は置き換え、ほかの行は知らない ID も残す）。同じ判定と理由の行は書き直さない。
+
+    書いた後の `_listing` が読むものを先に読み、読めない設定があれば書く前に止まる。"""
+    _planned(top)
     path = top / core.SETTINGS_DIR / upgrades.RECORD
     version = identity.version_of(identity.ROOT)
     with write.settings_lock(path, main):
