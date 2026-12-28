@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import plan, scope, shape, starts, status, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
-from ndf.domains.run import record
+from ndf.domains.queue import pairs, plan, scope, shape, starts, status, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
+from ndf.domains.run import record, release_checks
 from ndf.domains.run.ai import Failed
 from ndf.domains.run import start_conditions as sc
 from ndf.domains.run.spend import Spend
@@ -31,6 +31,7 @@ class Verifying(Fake):
         self.enabled, self.active, self.sorted_calls, self.filed = enabled, set(), 0, 200
         self.sort = verify_plan.VERIFIABLE
         self.results: dict[int, Optional[dict[str, Any]]] = {}
+        self.built: set[int] = set()  # マージ済みの PR がある Issue
         self.verify_settings = lambda main: (self.enabled, ENVIRONMENTS)
 
     def sort_rows(self, main: str, rows: Sequence[Mapping[str, Any]], environments: Any) -> dict[str, dict[str, Any]]:
@@ -61,6 +62,9 @@ class Verifying(Fake):
 
     def arrivals(self, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, str]]:
         return {}  # どの変更も届いている（#7245）
+
+    def built_issues(self, main: str, numbers: Sequence[int], fresh: Sequence[int] = ()) -> set[int]:
+        return self.built & set(numbers)
 
     def usage_records(self, main: str, positions: Any) -> tuple[list[Any], dict[str, int]]:
         return [], {}  # 利用の記録（#6675）は増えていない
@@ -262,6 +266,54 @@ def test_check_の行が全部済んだ_Issue_は_ndf_run_へ流さずに閉じ�
     assert [c[1] for c in world.of("close")] == [101]
     assert 101 not in state["repos"][MAIN]["queue"] and ("launch", 101) not in world.calls
     assert ("unlabel", 102) in world.calls  # check: の無い Issue は今までどおり揃ったら流す
+
+
+def _criteria(*rows: str) -> str:
+    return "\n## 受け入れ条件\n\n" + "".join(f"- {r}\n" for r in rows)
+
+
+UNMADE = _criteria("[ ] 設定を足す（テスト）", f"[ ] {STATUS}")
+
+
+def test_まだ作っていない_Issue_は_check_の行が全部済んでも閉じずに_ndf_run_へ流す(tmp_path: Path) -> None:
+    world = Verifying(enabled=False)
+    _waiting(world, {101: _body(f"[x] {RESTART}") + UNMADE})
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.of("close") == [] and ("unlabel", 101) in world.calls and ("launch", 101) in world.calls
+
+
+def test_まだ作っていない_Issue_も_check_の行が済むまでは流さない(tmp_path: Path) -> None:
+    world = Verifying(enabled=False)
+    _waiting(world, {101: _body(RESTART) + UNMADE})
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert ("launch", 101) not in world.calls and not pairs.merged_only(state["repos"][MAIN], 101)  # 組の相手も、済んだとみなさない
+
+
+@pytest.mark.parametrize(
+    ("built", "body"),
+    [
+        ({101}, _body(f"[x] {RESTART}") + UNMADE),  # マージ済み
+        (set(), _body(f"[x] {RESTART}") + _criteria("[x] 設定を足す", f"[ ] {STATUS}", "[ ] human: 画面を見る")),  # 残りは確かめだけ
+        (set(), f"{release_checks.MARK}\n" + _body(f"[x] {RESTART}") + UNMADE),  # バージョンの確認の Issue
+    ],
+)
+def test_確かめだけが残っていた_Issue_は_check_の行が全部済むと閉じる(tmp_path: Path, built: set[int], body: str) -> None:
+    world = Verifying(enabled=False)
+    world.built = built
+    _waiting(world, {101: body})
+    plan.turn(tmp_path, world, [MAIN])
+    assert [c[1] for c in world.of("close")] == [101] and ("launch", 101) not in world.calls
+
+
+def test_マージ済みかを読めない間は_閉じも流しもしない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: Any, **__: Any) -> set[int]:
+        raise RuntimeError("GitHub を読めない")
+
+    world = Verifying(enabled=False)
+    monkeypatch.setattr(world, "built_issues", fail)
+    _waiting(world, {101: _body(f"[x] {RESTART}") + UNMADE})
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.of("close") == [] and ("launch", 101) not in world.calls
 
 
 # --- 仕分けを元の Issue へ書く ---

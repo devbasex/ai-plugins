@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -53,6 +54,9 @@ class World(Fake):
 
     def design_merged(self, main: str, number: int, design: str) -> bool:
         return self.merged
+
+    def built_issues(self, main: str, numbers: Sequence[int], fresh: Sequence[int] = ()) -> set[int]:
+        return set(numbers) if self.merged else set()
 
     def queued_rows(self, main: str, numbers: Any) -> list[dict[str, Any]]:
         return [{"number": n, "updated_at": None, "body": self.issues.bodies[n]} for n in numbers]

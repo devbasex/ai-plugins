@@ -403,7 +403,7 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     """本文の `## 着手の条件` が揃うのを待つ Issue を読み、揃ったものをラベルを外してキューの先頭へ入れる（#6154）。
-    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。設計を書けば終わる Issue も、承認の後に残りが無ければ閉じる（#7400）。
+    `check:` の行を持っていた Issue は、マージ後の確かめが済んだので、キューへ入れずに閉じる（#6386）。まだ作っていなければ閉じずに流す（#7453）。設計を書けば終わる Issue も、承認の後に残りが無ければ閉じる（#7400）。
     人の要望で人の作業を待たせた Issue は、キューへ入れずに判断し直す（#6330）。
     条件待ちの Issue は、停止理由によらず止まり（`stuck`）から外し、条件待ちの 1 行だけで出す。条件待ちから外れてキューにも
     入らず閉じてもいない Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6523・#6782）。
@@ -440,7 +440,8 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
 
 def _read_conditions(world: World, main: str, entry: Mapping[str, Any], waits: Sequence[dict[str, Any]]) -> None:
     """条件待ちの行 `waits` の、名指しした Issue の状態と、読む時期の来た検索の件数を読んで写す。
-    「変更要求」の回答がある設計の PR がマージ済みかも読む。読めなければ、次の周で読み直す（#7192）。"""
+    「変更要求」の回答がある設計の PR がマージ済みかも読む。読めなければ、次の周で読み直す（#7192）。
+    受け入れ条件の残る `check:` の行の Issue は、作りが済んだかも読む（#7453）。"""
     for row in waits:
         if (design := row.get(start_waits.REDESIGN)) is not None and start_waits.unmet_of(row):
             with _keep_previous(f"{issue_name(entry, row['issue'])} の設計の PR を読めない"):
@@ -448,6 +449,9 @@ def _read_conditions(world: World, main: str, entry: Mapping[str, Any], waits: S
     refs, queries = start_waits.due_reads(waits, datetime.now(timezone.utc), limits.seconds(start_waits.COUNT_EVERY))
     if refs or queries:
         start_waits.mark_reads(waits, *world.condition_states(main, refs, queries), record.now())
+    unmade, deciding = start_waits.unmade_issues(waits)
+    built = world.built_issues(main, unmade, fresh=deciding) if unmade else set()
+    start_waits.mark_unbuilt(waits, set(unmade) - built)
 
 
 def hold_unready(world: World, main: str, entry: dict[str, Any], numbers: Sequence[int]) -> bool:

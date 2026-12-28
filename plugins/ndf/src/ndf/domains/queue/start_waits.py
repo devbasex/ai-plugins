@@ -15,6 +15,7 @@
 
 揃ったらラベルを外し、判断を待たずにキューの先頭へ入れる（blocked by が閉じたときと同じ。#6068）。判断の AI は使わない。
 ただし `check:` の行を持つ Issue と、バージョンの確認の Issue（`run.release_checks`。#6453）は、確認が残っていただけなので、流さずに閉じる（`verified`。#6386）。
+`check:` の行があっても、確かめでない受け入れ条件が残り、マージ済みの PR が無い Issue は、まだ作っていないので閉じずに流す（`UNBUILT`。#7453）。
 設計の承認が済み、実装も確かめも残らない Issue も、流さずに閉じる（`design_only`。#7400）。
 ただしマージ済みの設計に「変更要求」の回答がある Issue は、ほかの条件が残っていても流して設計を直す（`redesigning`。#7192）。
 ただし人の要望で人の作業を待たせた Issue（`people`）は、揃っても流さずに判断し直す（#6330）。
@@ -54,6 +55,8 @@ BUILDS = "builds"
 FIRST, UNNEEDED = "design_first", "unneeded"
 # 条件待ちの行の項目の名前: 設計の承認が済み、実装するものが残っていないか（`design_only.is_settled`。#7400）
 DESIGNED = "designed"
+# 条件待ちの行の項目の名前: `check:` の行があり、確かめでない受け入れ条件が残るか（本文で決まる）と、そのうちマージ済みの PR も無く、まだ作っていないか（#7453）
+UNMADE, UNBUILT = "unmade", "unbuilt"
 # 条件待ちの行の項目の名前: 検証リクエストの「期待と違う」で起票した不具合（`acceptance_rows.bugs_in`。#7246）
 BUGS = "bugs"
 # 本文に条件が 1 つも無い、ラベルだけの Issue に置く人の作業
@@ -78,7 +81,7 @@ def refreshed_waits(rows: Sequence[Mapping[str, Any]], cached: Sequence[Mapping[
     out: list[dict[str, Any]] = []
     for row in rows:
         old = before.get(row["number"])
-        same = old is not None and old["updated_at"] == row["updated_at"] and DESIGNED in old  # 前のバージョンが読んだ行は読み直す（#7192）
+        same = old is not None and old["updated_at"] == row["updated_at"] and UNMADE in old  # 前のバージョンが読んだ行は読み直す（#7192）
         out.append(dict(old) if old is not None and same else _wait_row(row, old))
     return out
 
@@ -144,19 +147,40 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         _put_met(c, reported, kept.get((c["kind"], c["text"])))
     verdict = design_first.first_in(row["body"])
     body = "" if row["body"] is None else row["body"]
+    confirms, designed = release_checks.MARK in body, design_only.is_settled(row["body"])
     return {
         "issue": row["number"],
         "updated_at": row["updated_at"],
         "progress": first,
         "awaiting": found,
-        "confirms": release_checks.MARK in body,
+        "confirms": confirms,
         REDESIGN: criteria_marks.redesign_of(row["body"]),
         BUILDS: row["body"] is not None and criteria_marks.builds_next(row["body"]),
         FIRST: verdict,
-        DESIGNED: design_only.is_settled(row["body"]),
+        DESIGNED: designed,
+        UNMADE: not (confirms or designed) and any(c["kind"] == CHECK for c in found) and _criteria_remain(body),
         UNNEEDED: [list(design_move.unneeded(body, verdict, initial)) for initial in (False, True)],
         BUGS: acceptance_rows.bugs_in(row["body"]),
     }
+
+
+def _criteria_remain(body: str) -> bool:
+    """本文 `body` に、マージの後に確かめるだけの行（`check:`・`human:`）でない、チェックの無い受け入れ条件が残るか。"""
+    return any(not leftover.only_checks([text]) for text in criteria_marks.unchecked_criteria(body))
+
+
+def unmade_issues(waits: Iterable[Mapping[str, Any]]) -> tuple[list[int], list[int]]:
+    """マージ済みの PR があるかを読む Issue と、そのうち条件が揃い、閉じるか流すかをすぐ決める Issue（#7453）。"""
+    rows = [
+        w for w in waits if w[UNMADE] and w[REDESIGN] is None and not w[BUILDS]
+    ]  # 設計を直すか、承認の後に作る Issue は、読まなくても閉じない
+    return [w["issue"] for w in rows], [w["issue"] for w in rows if not unmet_of(w)]
+
+
+def mark_unbuilt(waits: Iterable[dict[str, Any]], unbuilt: Collection[int]) -> None:
+    """まだ作っていない Issue `unbuilt` を、条件待ちの行へ写す（#7453）。"""
+    for w in waits:
+        w[UNBUILT] = w["issue"] in unbuilt
 
 
 def _open_of_kind(waits: Iterable[Mapping[str, Any]], kind: str) -> list[dict[str, Any]]:
@@ -203,8 +227,9 @@ def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def verified(row: Mapping[str, Any]) -> bool:
     """条件に `check:` の行を持つか、バージョンの確認の Issue（`confirms`。#6453）か、設計の承認が済んで実装の残らない Issue（#7400）か。どれも確認だけが残っていたので、揃っても `ndf run` へ
-    流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は直し（#7192）、要求の承認の後は作るので（#7077）、閉じない。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
-    if row.get(REDESIGN) is not None or row.get(BUILDS):
+    流し直さずに閉じる（#6386）。「変更要求」の回答がある設計は直し（#7192）、要求の承認の後は作るので（#7077）、閉じない。まだ作っていない Issue も、
+    作る前に `check:` を待っていただけなので閉じない（#7453）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
+    if row.get(REDESIGN) is not None or row.get(BUILDS) or row.get(UNBUILT):
         return False
     return bool(row.get("confirms") or row.get(DESIGNED)) or any(c["kind"] == CHECK for c in row["awaiting"])
 
