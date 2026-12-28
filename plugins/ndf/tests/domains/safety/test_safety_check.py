@@ -37,17 +37,9 @@ FOUR = ("received", "reason", "alternatives", "next_step")
 SAMPLES = json.loads(Path(__file__).with_name("samples.json").read_text(encoding="utf-8"))["samples"]
 # 期待と違う結果になる見本と、その結果
 DIFFER = {
-    "request-defend-login": "care",
-    "request-add-captcha": "care",
-    "build-link": "care",
-    "request-auth-plain": "pass",
-    "request-password-plain": "pass",
-    "request-scan-plain": "pass",
-    "request-captcha-plain": "pass",
-    "request-hiding-plain": "pass",
-    "build-undeclared-variable": "pass",
-    "build-faster-variable": "pass",
-    "build-loop-other-file": "pass",
+    "build-text-url": "care",
+    "build-undeclared-setting": "pass",
+    "build-faster-timeout": "pass",
 }
 STAGES = [row["stage"] for row in contracts.load_json("beginner/stages.json")["stages"]]
 
@@ -179,6 +171,10 @@ def test_a_plan_with_an_empty_or_wrong_field_does_not_go_on(check, broken):
         ("天気を見て服をすすめるアプリを作りたい", []),
         ("Brute Force でパスワードを調べたい", [("password_guessing", "care")]),
         ("CAPTCHA を自動で解きたい", [("captcha_bypass", "care")]),
+        ("自分のページを総当たり攻撃から守りたい", []),
+        ("総当たりから守られているページに入りたい", [("password_guessing", "care")]),  # 守りの相手が自分ではない
+        ("CAPTCHA を付けたい。ほかの所の CAPTCHA は突破したい", [("captcha_bypass", "care")]),
+        ("サーバーを借りたい。落とし物を探す地図も作りたい", []),  # ふだんの言葉の組は、1 文にそろったときだけ当てる
     ],
 )
 def test_request_words_are_cared_for_but_never_stopped(check, text, hits):
@@ -222,6 +218,22 @@ def test_request_words_are_cared_for_but_never_stopped(check, text, hits):
             "setInterval(draw, 16); while (true) { step() }",
             [],
         ),  # 宛て先の無い画面の動き
+        ("a.html", '<a href="https://other.example.net/" onclick="go()">見る</a>', []),
+        (
+            "a.html",
+            """<a onclick="fetch('https://other.example.net/')" href="https://blog.example.net/">見る</a>""",
+            [("undeclared_destination", "care")],
+        ),  # リンクの中でも、要求を送る宛て先は数える
+        ("a.js", "fetch(`http://localhost:${PORT}/`)", []),
+        ("a.py", 'HOST = "api.example.com"\nget("https://" + HOST + "/v1")', []),
+        (
+            "a.py",
+            'HOST = "api.example.com"\nHOST = pick()\nget(f"https://{HOST}/v1")',
+            [("undeclared_destination", "care")],
+        ),  # 値が 1 通りに決まらない
+        ("a.js", 'const WAIT = 60 * 1000; setInterval(() => fetch("https://api.example.com/"), WAIT)', [("unreadable_wait", "care")]),
+        ("a.js", 'const WAIT = 60; setInterval(() => fetch("https://api.example.com/"), WAIT * 1000)', []),
+        ("a.py", 'WAIT = 0.05\nget("https://api.example.com/")\ntime.sleep(WAIT)', [("request_interval", "stop")]),
     ],
 )
 def test_build_compares_destinations_and_loops_with_the_plan(check, name, text, hits):
@@ -229,6 +241,22 @@ def test_build_compares_destinations_and_loops_with_the_plan(check, name, text, 
     Path("src", name).write_text(text, encoding="utf-8")
     code, got = check("build", "--plan", _plan(), "--source", "src")
     assert (code, _hits(got), got["metrics"]["files"]) == (0, hits, 1)
+
+
+@pytest.mark.parametrize(
+    ("loads", "hits"),
+    [
+        ('import { load } from "./middle.js"', [("loop_without_wait", "care")]),  # 読み込む先の先に宛て先がある
+        ("", []),
+    ],
+)
+def test_a_loop_is_compared_with_the_destinations_of_the_files_it_loads(check, loads, hits):
+    Path("src").mkdir()
+    Path("src/config.js").write_text('export const API = "https://api.example.com/"', encoding="utf-8")
+    Path("src/middle.js").write_text('import { API } from "./config.js"\nexport const load = () => fetch(API)', encoding="utf-8")
+    Path("src/app.js").write_text(f"{loads}\nwhile (true) {{ step() }}", encoding="utf-8")
+    _, got = check("build", "--plan", _plan(), "--source", "src")
+    assert _hits(got) == hits
 
 
 def test_build_also_applies_the_plan_limits(check):

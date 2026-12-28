@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
@@ -17,6 +18,7 @@ PLAN_SCHEMA = contracts.schema_path("safety-plan")
 PASS, CARE, STOP = "pass", "care", "stop"
 # 緩い順
 LEVELS = (PASS, CARE, STOP)
+_SENTENCE_END = re.compile(r"[。！？!?\n]")
 
 Row = Mapping[str, Any]
 Found = dict[str, Any]
@@ -61,14 +63,20 @@ def strictest(found: Iterable[Found]) -> str:
     return max((one["level"] for one in found), key=LEVELS.index, default=PASS)
 
 
+def _asks_for(row: Row, text: str) -> bool:
+    """手口 1 つの語が `text` にあるか、ふだんの言葉の組 `plain` の 1 つが、同じ 1 文にそろっているか。"""
+    if "words" in row and any(word in text for word in row["words"]):
+        return True
+    groups = row["plain"] if "plain" in row else ()
+    return any(all(re.search(part, sentence) for part in parts) for parts in groups for sentence in _SENTENCE_END.split(text))
+
+
 def check_request(table: Row, text: str) -> list[Found]:
-    """リクエストの文にある、禁じた手口の語。"""
+    """リクエストの文にある、禁じた手口。自分の作るものを守る言い方は、守りを破る語が文に無いときだけ除く。"""
     lowered = text.lower()
-    return [
-        finding(row, table["request_level"])
-        for row in table["uses"]
-        if any(word in lowered for word in (row["words"] if "words" in row else ()))
-    ]
+    defence = table["defence"]
+    asked = lowered if re.search(defence["unless"], lowered) else re.sub(defence["phrase"], "", lowered)
+    return [finding(row, table["request_level"]) for row in table["uses"] if _asks_for(row, asked)]
 
 
 def limit_found(row: Row, given: Row, where: str = "") -> Optional[Found]:
