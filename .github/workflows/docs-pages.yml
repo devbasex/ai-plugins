@@ -7,7 +7,7 @@ name: Docs pages
 # - Pages の中身: 組み立てた NDF の文書と用語集の HTML だけを、サイトのルートに置く。前の方式（main の /docs をそのまま配信）の
 #   URL は残さない（2026-12-15 の利用者の判断）。リポジトリの設定の Pages の Source は「GitHub Actions」
 # - HTML は `ndf records docs html` が作る。mermaid の図は mermaid-cli が ubuntu の Chrome で SVG に描き、ページへ埋め込む
-#   （JavaScript を止めても読める）
+#   （JavaScript を止めても読める）。mermaid-cli の版は .github/mermaid-cli の package.json と lock が持つ
 # - docs-html のブランチへ書くのはこの workflow だけ。毎回 main の先頭から作り直した 1 つのコミットで置き換える。docs のブランチと
 #   同じく ruleset で守らない（main から作り直す生成物の保存先、#6150）。GITHUB_TOKEN の push は workflow を起動しない
 # - 組み立てた Markdown は docs-branch.yml が docs のブランチにも置く（AI が git show で読む）
@@ -24,9 +24,6 @@ permissions:
 concurrency:
   group: pages
   cancel-in-progress: true
-
-env:
-  MERMAID_CLI_VERSION: 12.2.0
 
 jobs:
   # 組み立てと公開を 1 つのジョブにする（CI のジョブの数はリポジトリの設定の budget が上限を持つ）
@@ -56,7 +53,7 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: "true"
         run: |
-          npm install --no-save --prefix "$RUNNER_TEMP/mermaid" "@mermaid-js/mermaid-cli@${MERMAID_CLI_VERSION}"
+          npm ci --prefix .github/mermaid-cli
           # ubuntu の runner は AppArmor が Chrome のサンドボックスを止めるので、--no-sandbox で起動する
           jq -n --arg chrome "$(command -v google-chrome)" '{executablePath: $chrome, args: ["--no-sandbox"]}' \
             > "$RUNNER_TEMP/puppeteer.json"
@@ -66,7 +63,7 @@ jobs:
             --include 'ndf/**/*.md' --include glossary.md --include 'glossary/*.md' \
             --title "ai-plugins の文書" --version "${GITHUB_SHA::12}" \
             --source-url "https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}" \
-            --mermaid "$RUNNER_TEMP/mermaid/node_modules/.bin/mmdc -p $RUNNER_TEMP/puppeteer.json" \
+            --mermaid "$GITHUB_WORKSPACE/.github/mermaid-cli/node_modules/.bin/mmdc -p $RUNNER_TEMP/puppeteer.json" \
             > "$RUNNER_TEMP/html.json" || true
           jq '{status, summary}' "$RUNNER_TEMP/html.json"
           jq -e '.status == "ok"' "$RUNNER_TEMP/html.json" > /dev/null
