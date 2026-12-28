@@ -441,6 +441,14 @@ def test_5215_10_no_registered_account_starts_the_metered(tmp_path):
 
 # ---------------------------------------------------------------- 既定のログインが引き継ぐ変数（決定 4・C3）
 
+LOGGED_IN = {"claudeAiOauth": {"accessToken": "fake-access-default", "refreshToken": "fake-refresh-default"}}
+
+
+def _default_login(tmp_path, body=LOGGED_IN) -> None:
+    """既定のログインの認証ファイルを、共有の設定ディレクトリに置く。"""
+    (tmp_path / "claude" / reg.CRED_FILE).write_text(json.dumps(body))
+
+
 PARENT = {"ANTHROPIC_API_KEY": "sk-fake-parent", "CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_PROFILE": "fake-profile"}
 BASE_URL = {"ANTHROPIC_BASE_URL": "https://fake.example.invalid"}
 
@@ -474,6 +482,7 @@ def test_5215_6_an_added_table_row_is_named_without_changing_the_code(tmp_path, 
 def test_5215_6_a_default_login_after_registered_accounts_does_not_send_the_prompt(tmp_path, parent, result):
     # 取得の結果（どれも取れない・どれも上限）と引き継ぐ変数の有無によらず、送り先を確かめていない既定のログインへは送らない（C3）
     register(tmp_path, "work1")
+    _default_login(tmp_path)
     ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=result), parent)
     argv = spawn.calls[0][0]
     assert _envs(spawn) == [None] and argv[-1] != "最初の 1 行"
@@ -758,3 +767,86 @@ def test_5250_a_handover_value_sends_nothing_to_another_destination(tmp_path, mo
     assert env.get("NDF_CLAUDE_ACCOUNT") == other and switch_decide.HANDOVER_PROMPT not in argv
     assert w.section.handover_asked is False and w.section.target.dropped is True
     assert not markers.marker_path(w.s.state_dir, RESUMED).exists()
+
+
+# ---------------------------------------------------------------- #7468: 登録済みのアカウントがすべて上限の最初の起動
+
+LIMITED = ok("work1", 100.0, limited=True)
+
+
+def _put_windows(store, name: str, **windows: float) -> None:
+    """`name` の取得の記録に、上限に達した窓とそのリセットの時刻を書く。"""
+    path = accounts.fetch_path(store, name, "g1")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"windows": {k: {"percent": 98.0, "resets_at": at} for k, at in windows.items()}}))
+
+
+@pytest.mark.parametrize("default", [None, ENDED_LOGIN], ids=["no-login", "ended-login"])
+def test_7468_all_accounts_limited_without_other_auth_stops_and_tells_the_earliest_reset(tmp_path, default):
+    store, now = register(tmp_path, "work1", "work2"), time.time()
+    if default is not None:
+        _default_login(tmp_path, default)
+    # work1 は 5 時間の窓が先に戻っても 7 日の窓が残る。使えるようになるのは work2 が先
+    _put_windows(store, "work1", five_hour=now + 3600, seven_day=now + 3 * 86400)
+    _put_windows(store, "work2", seven_day=now + 86400)
+    fake = FakeFresh(work1=LIMITED, work2=ok("work2", 98.0, limited=True))
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert spawn.calls == [] and ended.cause == "account_unavailable"
+    assert "上限" in ended.reason and f"{wrapper_launch.reset_text(now + 86400)}（work2）" in ended.reason
+    assert _choice(w)["account"] is None and "上限" in _choice(w)["reason"]
+
+
+def test_7468_an_unknown_reset_is_told_as_unknown(tmp_path):
+    register(tmp_path, "work1")
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=LIMITED))
+    assert spawn.calls == [] and wrapper_launch.RESET_UNKNOWN in ended.reason
+
+
+def test_7468_the_same_start_works_after_the_reset_without_a_login(tmp_path):
+    register(tmp_path, "work1")
+    stopped, before, _, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=LIMITED))
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=ok("work1", 0.0)))
+    assert before.calls == [] and stopped.cause == "account_unavailable"
+    assert _envs(spawn) == ["work1"] and spawn.calls[0][0][-1] == "最初の 1 行" and ended.cause == ""
+
+
+@pytest.mark.parametrize(
+    "environ, body, settings",
+    [
+        ({}, LOGGED_IN, {}),
+        ({}, {"claudeAiOauth": {"accessToken": "fake-access-only"}}, {}),
+        ({"CLAUDE_CODE_OAUTH_TOKEN": "fake-token"}, {}, {}),
+        ({}, {}, {"apiKeyHelper": "fake-helper"}),
+        ({"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL}, {}, {}),
+    ],
+    ids=["login", "access-token-only", "inherited-token", "api-key-helper", "metered-setting"],
+)
+def test_7468_with_default_auth_or_metered_the_limited_start_still_uses_the_default_login(tmp_path, environ, body, settings):
+    register(tmp_path, "work1")
+    _default_login(tmp_path, body)
+    (tmp_path / "claude" / "settings.json").write_text(json.dumps(settings))
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=LIMITED), environ)
+    assert _envs(spawn) == [None] and ended.cause == ""
+
+
+def test_7468_a_console_login_counts_as_default_auth(tmp_path):
+    register(tmp_path, "work1")
+    (tmp_path / "claude" / ".claude.json").write_text(json.dumps({"projects": {}, "mcpServers": {}, "primaryApiKey": "sk-fake"}))
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=LIMITED))
+    assert _envs(spawn) == [None] and ended.cause == ""
+
+
+def test_7468_without_registered_accounts_the_default_login_starts_even_without_auth(tmp_path):
+    register(tmp_path)
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh())
+    assert _envs(spawn) == [None] and ended.cause == ""
+
+
+def test_7468_a_resume_on_the_default_login_without_auth_stops_when_all_accounts_are_limited(tmp_path, monkeypatch):
+    # 会話を最後に動かしたのが既定のログインでも、認証が無ければ開かずに上限を伝える
+    register(tmp_path, "work1")
+    monkeypatch.setattr(wrapper.Wrapper, "_opener", lambda *a: (None, "会話"))
+    s = make_settings(tmp_path, fresh=FakeFresh(work1=LIMITED), first_session=RESUMED, first_resume=True)
+    spawn = Spawner([])
+    ended = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=io.BytesIO()).run("")
+    assert spawn.calls == [] and "上限" in ended.reason

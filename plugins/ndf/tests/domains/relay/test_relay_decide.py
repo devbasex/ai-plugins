@@ -539,7 +539,8 @@ def test_4527_start_picks_the_longest_and_skips_a_limited_pin():
     assert choose("start", None, rows, Pool(["gmail", "main", "team"], explicit=("main",)), G).order == ("main", "gmail")
     assert choose("start", None, rows, Pool(["gmail", "main", "team"], explicit=("team",)), G).account == "gmail"
     none = choose("start", None, rows, Pool(["team"]), G)
-    assert (none.kind, none.account, none.order) == ("keep", None, ())  # 既定のログイン
+    assert (none.kind, none.account, none.order) == ("wait_reset", None, ())  # すべて上限（#7468）
+    assert choose("start", None, rows, Pool([]), G)[:2] == ("keep", None)  # 候補が無ければ既定のログイン
 
 
 def test_5215_5_start_puts_the_unknown_names_after_every_fetched_name():

@@ -18,6 +18,7 @@ import termios
 import threading
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
@@ -33,6 +34,7 @@ from ndf.domains.relay import (
     account_fresh,
     accounts,
     auto_compact,
+    default_auth,
     idle_compaction,
     key_helper,
     launch_inputs,
@@ -74,6 +76,13 @@ RESUME_HELD = (
     "登録済みのアカウントを使えるようにしてから同じコマンドを打ち直す。既定のログインで開くと決めたら、"
     "打ったコマンドの前に NDF_RELAY=0 を足して打ち直し、ラッパーを挟まずに claude を起動する"
 )
+# 登録済みのアカウントがすべて上限で、従量の接続も既定のログインの認証も無いときの停止理由（認証の無い claude を始めない。#7468）
+ALL_FULL = (
+    "起動できる登録済みのアカウントがすべて利用上限に達している（{names}）。{reset}。認証の無い会話を始めずに止めた。"
+    "ログインし直す必要は無い。リセットの後に同じコマンドをもう一度実行する"
+)
+RESET_AT = "いちばん早いリセットは {at}（{name}）"
+RESET_UNKNOWN = "リセットの時刻は分からない（ndf relay account list で確かめる）"
 # 利用者が `--resume` で渡した会話を最後に動かしたアカウントを使えないときの引継ぎ（#6360）。別のアカウントで `--resume` すると
 # Claude Code が確認画面で止まるので、新しい会話を始めて前の会話の記録を読ませる
 TAKEOVER = "takeover"  # 引継ぎの起動の理由（`Launch.reason`）
@@ -150,6 +159,11 @@ def recorded_version(exe: Optional[str], env: Mapping[str, str], cwd: Path) -> O
     """`--version` の記録に在れば読んだバージョン。記録に無ければ None（打たない）。"""
     found = cli_floor.version_record_key(exe)
     return cli_floor.version_at("claude", exe, env, cwd) if found is not None and found[1] else None
+
+
+def reset_text(at: float) -> str:
+    """リセットの時刻（Unix 秒）を、利用者の時間帯の月日時分と時間帯の名前にする。"""
+    return datetime.fromtimestamp(at).astimezone().strftime("%m-%d %H:%M %Z")
 
 
 def _account_text(name: Optional[str]) -> str:
@@ -387,6 +401,8 @@ class LaunchSteps:
                 return Launched(dataclasses.replace(got.target, skipped=skipped), got.child)
             if req.reason in ("limit", "guard", "auth"):  # 同じ会話を別の認証で続けない
                 return SPUN if spun else None
+        if req.choice.full is not None:
+            raise Halt(Ended("account_unavailable", req.choice.full))
         # 送り先を確かめていない既定のログインで既存の会話を開かない（#5250 の決定 3）。引き継いだ会話の中身も渡さない
         if req.choice.hold and (req.resume or req.reason == TAKEOVER):
             raise Halt(Ended("account_unavailable", RESUME_HELD.format(why=self.last_skip)))
@@ -583,11 +599,21 @@ class LaunchSteps:
         pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown, busy=account_choice.busy(self.store, candidates))
         pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.need)
         fallback = env if metered else None
-        choice = Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
+        full = self._all_full(inputs, candidates, now) if pick.kind == account_decide.WAIT_RESET else None
+        choice = Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold, full=full)
         if self.s.first_resume and self.s.first_session is not None:
             pick, choice = self._resumed(self.s.first_session, inputs, pick, choice)
         self._tell_start(pick, choice.fallback, candidates, got, unknown)
         return choice
+
+    def _all_full(self, inputs: launch_inputs.Inputs, names: list[str], now: float) -> Optional[str]:
+        """登録済みのアカウント `names` がすべて上限の最初の起動の停止理由。従量の接続か既定のログインの認証があれば None（#7468）。"""
+        env = session_env.child_env(self.s.environ, self.s.state_dir, None, decided=True)
+        if inputs.fallbacks() or default_auth.default_auth_present(env, self.s.cwd, ["claude", *self.s.args, *self.s.first_args], now):
+            return None
+        ends = [(at, n) for n in names if (at := accounts.resets_at(self.store, n, inputs.fetch[n], now)) is not None]
+        reset = RESET_AT.format(at=reset_text(min(ends)[0]), name=min(ends)[1]) if ends else RESET_UNKNOWN
+        return ALL_FULL.format(names="、".join(names), reset=reset)
 
     def _resumed(
         self, session: str, inputs: launch_inputs.Inputs, pick: account_decide.Pick, others: Choice
@@ -607,7 +633,7 @@ class LaunchSteps:
             reason = f"会話 {session} を再開しない（{OWNER_MISSING}）。新しい会話へ引き継ぐ。{pick.reason}"
             return pick._replace(reason=reason), Choice((), last=True, rows=others.rows, takeover=others)
         if name is None:
-            return account_decide.Pick("keep", None, f"{head}で再開する"), Choice(())
+            return account_decide.Pick("keep", None, f"{head}で再開する"), Choice((), full=others.full)
         code = inputs.excluded(name, rows=others.rows)
         alone = code == "limited" and not others.names and others.fallback is None
         if code is not None and not alone:

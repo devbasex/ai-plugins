@@ -15,7 +15,7 @@
 
 | 場面 | 判断 |
 | --- | --- |
-| `start`（最初の起動） | 並びの先頭。使用率を取れなかった名前（`Pool.unknown`）は取れた名前のすべての後。どれも取れなければ明示の名前だけ。候補が無ければ既定のログイン |
+| `start`（最初の起動） | 並びの先頭。使用率を取れなかった名前（`Pool.unknown`）は取れた名前のすべての後。どれも取れなければ明示の名前だけ。候補がすべて上限なら `wait_reset`、候補が無ければ既定のログイン |
 | `running`（区切り・見回り） | 今が上限でなければ替えない。上限なら並びの先頭へ、従量の接続なら上限でない候補の先頭へ戻る |
 | `limit`（上限の後） | 今が API の結果で上限でなければ同じアカウントで続ける。上限なら並びの先頭、無ければ従量の接続、無ければ `wait_reset` |
 | `auth`（認証の失敗の後） | 今を除いた並びの先頭、無ければ従量の接続、無ければ `stalled` |
@@ -37,6 +37,7 @@ KEY_PREFIX = "key:"  # API キーの子の起動先の名前（`key:<キーの�
 DEFAULT_LOGIN = "既定のログイン"  # 今が既定のログイン（名前が None）のときに理由の文へ書く名
 AFTER_SCENES = ("limit", "auth")  # 今の起動先で続けられなくなった後の場面（`_after`）
 SCENES = ("start", "running", *AFTER_SCENES)
+WAIT_RESET = "wait_reset"  # 上限で起動先が無い判断（`Pick.kind`）
 FULL_POLICY = "relay.account-full"  # 上限とみなす使用率の設定（百分率。#6653）
 
 
@@ -156,6 +157,8 @@ def _unknown_order(pool: Pool) -> list[str]:
 def _start(rows: Sequence[Usage], pool: Pool, need: Need) -> Pick:
     known = [n for n in pool.candidates if n not in pool.unknown]
     order = ranked(None, rows, known, need, pool.explicit, pool.busy) + _unknown_order(pool)
+    if not order and known:  # 使用率を取れた候補が並びに 1 つも残らないのは、すべて上限のときだけ
+        return Pick(WAIT_RESET, None, "起動できる登録済みアカウントがすべて上限に達している")
     if not order:
         return Pick("keep", None, "起動できる登録済みアカウントが無い。既定のログインで起動する")
     return Pick("switch", order[0], f"{_label(order[0], rows)} で起動する", tuple(order))
@@ -191,7 +194,7 @@ def _after(scene: str, current: Optional[str], rows: Sequence[Usage], pool: Pool
     if tail:
         return Pick("switch", tail[0], f"{what}。登録済みの替え先が無いので従量の接続 {tail[0]} で再開する", tuple(tail))
     if scene == "limit":
-        return Pick("wait_reset", current, f"{what}。替える先が無い。リセットの後に同じアカウントで再開する")
+        return Pick(WAIT_RESET, current, f"{what}。替える先が無い。リセットの後に同じアカウントで再開する")
     return Pick("stalled", current, f"{what}。替える先が無い")
 
 
