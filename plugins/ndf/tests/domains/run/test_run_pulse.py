@@ -169,9 +169,9 @@ def test_長く凍って戻った工程は_取り直されていなければ_ロ
     order: list[str] = []
     keep = lock.Held.keep
 
-    def kept(self: lock.Held, step: Optional[str] = None) -> bool:
+    def kept(self: lock.Held, *args: Any) -> bool:
         lapsed = self.lapsed()
-        done = keep(self, step)
+        done = keep(self, *args)
         order.extend(["期限の後に延ばした"] if lapsed and not self.lapsed() else [])
         return done
 

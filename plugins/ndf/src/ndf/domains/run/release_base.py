@@ -59,7 +59,8 @@ class Run:
 
 
 def extend_lock(held: Optional[lock.Held]) -> None:
-    """版上げのロック `held` の期限を延ばす（読むだけで None なら何もしない）。別のマシンに取り直されていれば、延ばせなければ、続けずに止まる。"""
+    """版上げのロック `held` の期限を延ばす（読むだけで None なら何もしない）。一時の失敗なら期限が切れるまでやり直して待つ（`Held.keep`。#7457）。
+    別のマシンに取り直されていれば、延ばせなければ、続けずに止まる。"""
     if held is None:
         return
     try:

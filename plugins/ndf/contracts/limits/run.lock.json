@@ -1,8 +1,9 @@
 {
-  "summary": "ndf run がマシン間で Issue と版上げに掛けるロックの期限の秒（#5926・#6211）と、掛けるときの読み書きの失敗をやり直す回数と間隔の秒（#6015）。オーナーは工程の境目と、工程の中の進み（run.pulse）と、ndf run が動いている間の ndf supervisor のサイクル（queue.rest の 60 秒）ごとに延ばすので、工程の秒（5400）より短くてよい。マシンが落ちたら、別のマシンはこの秒の後に取り直す。延ばす間隔（run.pulse の seconds・queue.rest）より十分に長くする",
+  "summary": "ndf run がマシン間で Issue と版上げに掛けるロックの期限の秒（#5926・#6211）と、掛けるときの読み書きの失敗をやり直す回数と間隔の秒（#6015）。延ばすときの一時の失敗は、間隔を max_interval の秒まで倍に伸ばしながら、期限が切れるまでやり直す（#7457）。オーナーは工程の境目と、工程の中の進み（run.pulse）と、ndf run が動いている間の ndf supervisor のサイクル（queue.rest の 60 秒）ごとに延ばすので、工程の秒（5400）より短くてよい。マシンが落ちたら、別のマシンはこの秒の後に取り直す。延ばす間隔（run.pulse の seconds・queue.rest）より十分に長くする",
   "seconds": 1800,
   "attempts": 3,
   "interval": 2,
+  "max_interval": 30,
   "read_by": [
     "ndf.domains.run.lock"
   ]
