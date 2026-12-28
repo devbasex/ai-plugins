@@ -88,7 +88,9 @@ def excerpt(source: str, row: Mapping[str, Any], version: Optional[str], system:
 def _whole_rows(path: Path, offset: int) -> tuple[list[tuple[dict[str, Any], int]], int]:
     """`path` のバイトの位置 `offset` から後の、改行で終わる行（行と行の初めの位置）と、読み終えた位置。無い・読めなければ空。"""
     try:
-        data = path.read_bytes()[offset:]
+        with path.open("rb") as f:
+            f.seek(offset)
+            data = f.read()
     except OSError:  # 消えた・読めない記録は、次の周で読み直す
         return [], offset
     out, at = [], offset

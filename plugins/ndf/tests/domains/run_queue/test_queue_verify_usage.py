@@ -229,6 +229,85 @@ def test_件数の上限を超えた記録は次の周に読む(tmp_path: Path) 
     assert [r.at for r in rest] == ["2026-12-21T03:00:06+00:00"]
 
 
+class _Counted:
+    """読んだバイト数を `sizes` の `name` に足すファイル。"""
+
+    def __init__(self, file: Any, sizes: dict[str, int], name: str) -> None:
+        self.file, self.sizes, self.name = file, sizes, name
+
+    def __enter__(self) -> "_Counted":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.file.close()
+
+    def seek(self, offset: int) -> int:
+        return int(self.file.seek(offset))
+
+    def read(self) -> Any:
+        data = self.file.read()
+        self.sizes[self.name] = self.sizes.get(self.name, 0) + len(data)
+        return data
+
+
+def _history(state_dir: Path, day: str, text: str) -> None:
+    """計画の履歴の `day` のファイルに `text` を書き足す。"""
+    folder = queue_window.folder_of(state_dir) / "history"
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / f"{day}.jsonl").open("a", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _ended(at: str) -> str:
+    """計画の履歴の、数える 1 行（改行で終わる）。"""
+    return json.dumps({"at": at, "repo": MAIN, "kind": "run", "event": "end", "name": "#7・日本語", "ok": True}, ensure_ascii=False) + "\n"
+
+
+def test_覚えた位置から後ろのバイトだけを読む(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _log(tmp_path, "w1", STOP_AND_RESUME[:2])
+    for day in ("2026-12-20", "2026-12-21"):
+        _history(tmp_path, day, _ended(f"{day}T04:00:00+00:00"))
+    _, at = verify_usage.read_usage_records(tmp_path, MAIN, None, 10)
+    sizes: dict[str, int] = {}
+    opened = Path.open
+
+    def counted(path: Path, *args: Any, **kwargs: Any) -> Any:
+        file = opened(path, *args, **kwargs)
+        return _Counted(file, sizes, path.name) if path.suffix == ".jsonl" else file
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", counted)
+        same = verify_usage.read_usage_records(tmp_path, MAIN, at, 10)
+    assert same == ([], at)
+    assert sum(sizes.values()) == 0
+
+    added = _ended("2026-12-21T05:00:00+00:00")
+    _history(tmp_path, "2026-12-21", added)
+    _log(tmp_path, "w1", STOP_AND_RESUME[2:3])
+    log = registry.wrappers_dir(tmp_path) / "w1" / registry.LOG_FILE
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", counted)
+        verify_usage.read_usage_records(tmp_path, MAIN, at, 10)
+    grown = {registry.LOG_FILE: log.stat().st_size - at["relay:w1"], "2026-12-21.jsonl": len(added.encode())}
+    assert {name: size for name, size in sizes.items() if size} == grown
+
+
+def test_書きかけの行は返さず_書き終えた周にその行の初めから読む(tmp_path: Path) -> None:
+    first, second, third = (_ended(f"2026-12-21T0{hour}:00:00+00:00") for hour in (4, 5, 6))
+    key, start = "history:2026-12-21.jsonl", len(first.encode())
+    _history(tmp_path, "2026-12-21", first + second[:-9])
+    got, at = verify_usage.read_usage_records(tmp_path, MAIN, None, 10)
+    assert ([r.start for r in got], at) == ([0], {key: start})
+    assert verify_usage.read_usage_records(tmp_path, MAIN, at, 10) == ([], at)
+    _history(tmp_path, "2026-12-21", second[-9:] + third)
+    got, after = verify_usage.read_usage_records(tmp_path, MAIN, at, 10)
+    assert [(r.at, r.start) for r in got] == [
+        ("2026-12-21T05:00:00+00:00", start),
+        ("2026-12-21T06:00:00+00:00", start + len(second.encode())),
+    ]
+    assert after == {key: len((first + second + third).encode())}
+
+
 def test_計画の履歴は自分のリポジトリの行だけを読み_周ごとの判断と突き合わせ自身の行は数えない(tmp_path: Path) -> None:
     folder = queue_window.folder_of(tmp_path) / "history"
     folder.mkdir(parents=True)
