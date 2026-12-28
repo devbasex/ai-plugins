@@ -30,6 +30,7 @@ from typing import Any, Optional
 
 from ndf.contracts import limits
 from ndf.core import issue_body, settings, tracker
+from ndf.domains.queue import verify_retry
 from ndf.domains.queue.shape import VERIFY, WAITS
 from ndf.domains.run import remeasure
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT, ENVIRONMENTS_KEY, section_text
@@ -118,7 +119,8 @@ def new_verify() -> dict[str, Any]:
     """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
     直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、`late` は行のキー → AI のステップが時間切れになった回数（#7188）、
     `forms` は行のキー → 時間切れの後に次に流す形（#7348）、`missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`unarrived` は行のキー → 変更が届くのを待つ理由（`arrival.Wait`。#7245）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
-    `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）。"""
+    `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）、
+    `ai_failures` は仕分けと突き合わせの AI 呼び出しの続けての失敗（`verify_retry.first_failures`。#7491）。"""
     return {
         "enabled": False,
         "envs": {},
@@ -132,6 +134,7 @@ def new_verify() -> dict[str, Any]:
         "watch": [],
         "watch_at": None,
         "usage_at": None,
+        "ai_failures": verify_retry.first_failures(),
     }
 
 

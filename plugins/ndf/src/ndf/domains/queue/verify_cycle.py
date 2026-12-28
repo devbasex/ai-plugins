@@ -53,6 +53,7 @@ from ndf.domains.queue import (
     start_waits,
     verify_plan,
     verify_results,
+    verify_retry,
     verify_run,
     verify_steps,
     verify_usage,
@@ -184,7 +185,8 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     突き合わせさせ、スクリプトが検査を通した回答を `verify_results.apply_result` で元の Issue に書く。チェックを付けた行は、この周の条件待ちで
     済んだことにし、流していない確かめの Issue からも外す（確かめに行かない）。
 
-    行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、次の周で同じ記録を渡し直す。書いた結果を返す。"""
+    行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、後の周で同じ記録を渡し直す（AI の失敗が
+    続けば間隔を延ばし、上限の回数でやめる。`verify_retry`）。書いた結果を返す。"""
     due = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
     rows = [r for r in due if verify_plan.line_key(r) not in got["unarrived"]]  # 届く前の記録では確かめない（#7245）
     if not rows:
@@ -197,14 +199,19 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     if not records:
         got["usage_at"] = read_to
         return []
+    material = verify_retry.material_digest(sorted(verify_plan.line_key(r) for r in rows), [r.text for r in records])
+    if verify_retry.held(got["ai_failures"][verify_retry.MATCHING], material, _cycle_time()):
+        return []
     clock = time.monotonic()
     try:
         answers, usage = world.match_usage(main, rows, records)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: AI の失敗は、次の周で同じ記録を渡し直す
+    except Exception as exc:  # noqa: BLE001 外部コマンド: AI の失敗は、待った後の周で同じ記録を渡し直す
         _warn(main, "利用の記録と突き合わせられない", exc)
+        verify_retry.note_failed(got, verify_retry.MATCHING, material, exc, _cycle_time())
         used = exc.spent if isinstance(exc, ai.Failed) else Spend()  # 失敗した呼び出しにも使用量がある
         _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), {}, 0), f"{type(exc).__name__}: {exc}", used.fields())
         return []
+    verify_retry.note_succeeded(got, verify_retry.MATCHING)
     written, error = _write_matches(world, main, rows, answers, verify_usage.evidence_ids(records))
     _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), answers, len(written)), error, usage)
     for w in written:
@@ -426,7 +433,7 @@ def _drop_closed(world: World, main: str, entry: dict[str, Any], got: dict[str, 
 
 def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
     """まだ仕分けていない行と、「手段が足りない」と仕分けた後に環境の設定が変わった行を AI で 1 回だけ仕分けて直し、AI が確かめられない行を
-    元の Issue へ書く。今の行に無い仕分けは捨てる。"""
+    元の Issue へ書く。今の行に無い仕分けは捨てる。AI の失敗が続けば間隔を延ばし、上限の回数でやめる（`verify_retry`）。"""
     keys = {verify_plan.line_key(r) for r in rows}
     got["sorts"] = {k: v for k, v in got["sorts"].items() if k in keys}
     # 手段の環境変数が無い環境の行と、変更が届いていない行は AI に渡さない
@@ -434,11 +441,19 @@ def _sort_new(world: World, main: str, entry: dict[str, Any], got: dict[str, Any
     unsorted = verify_plan.unsorted_rows(ready, got["sorts"], got["envs"])
     if not unsorted:
         return
+    unsorted_keys = sorted(verify_plan.line_key(r) for r in unsorted)
+    material = verify_retry.material_digest(unsorted_keys, got["envs"])
+    if verify_retry.held(got["ai_failures"][verify_retry.SORTING], material, _cycle_time()):
+        return
     try:
         answers = world.sort_rows(main, unsorted, got["envs"])
-    except Exception as exc:  # noqa: BLE001 外部コマンド: AI の失敗は、次の周で仕分け直す
+        if answers.keys().isdisjoint(unsorted_keys):  # 1 行も進まないまま成功と数えると、毎周呼び直す
+            raise ValueError("回答に、仕分ける行が 1 つも無い")
+    except Exception as exc:  # noqa: BLE001 外部コマンド: AI の失敗は、待った後の周で仕分け直す
         _warn(main, "仕分けられない", exc)
+        verify_retry.note_failed(got, verify_retry.SORTING, material, exc, _cycle_time())
         return
+    verify_retry.note_succeeded(got, verify_retry.SORTING)
     for row in unsorted:
         key = verify_plan.line_key(row)
         if key not in answers:
