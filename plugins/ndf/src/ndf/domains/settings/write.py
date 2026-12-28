@@ -48,6 +48,15 @@ class Refused(Exception):
         self.revision = revision
 
 
+class Unrecorded(Exception):
+    """設定のファイルは書き終えたが、書いた記録へ 1 行を足せなかった。`item` は書いた結果 JSON の項目。"""
+
+    def __init__(self, path: Path, item: dict[str, Any], cause: Exception) -> None:
+        what = f"{item['key']} の変更" if "key" in item else "設定のコピー"
+        super().__init__(f"{what}は {path} へ書き終えたが、変更の記録（settings-changes）は残っていない: {cause}")
+        self.item = item
+
+
 @dataclass(frozen=True)
 class Target:
     """書く先: スコープ・ファイル・ファイルの中の位置・ファイルの全体を確かめるスキーマ（リポジトリのファイルだけ）。"""
@@ -305,11 +314,23 @@ def replace_copy(path: Path, data: dict[str, Any], raw: bytes, at: str) -> tuple
 # --- 記録 ---
 
 
-def record_change(row: Mapping[str, Any], by: Optional[str]) -> None:
-    """書いた記録へ 1 行足す。"""
-    path = places.file_path("settings-changes", Path.cwd())
-    full = {**row, "by": by or getpass.getuser(), "ndf_version": identity.version_of(identity.ROOT)}
-    jsonl.append_locked(path, full, kind="settings-changes")
+def writer_name(by: Optional[str]) -> str:
+    """記録に残す書いた人。`by` が無ければ OS の利用者の名前、名前を引けない環境では `uid:<UID>`。設定のファイルを書き換える前に決める。"""
+    if by:
+        return by
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):  # 環境変数が無く、UID がパスワードのデータベースに無い（3.13 からは OSError）
+        return f"uid:{os.getuid()}"
+
+
+def record_change(row: Mapping[str, Any], written: Path, item: dict[str, Any]) -> None:
+    """ファイル `written` を書いた記録へ 1 行足す。足せなければ、書いた結果の項目 `item` を持つ `Unrecorded`。"""
+    full = {**row, "path": str(written), "ndf_version": identity.version_of(identity.ROOT)}
+    try:
+        jsonl.append_locked(places.file_path("settings-changes", Path.cwd()), full, kind="settings-changes")
+    except (OSError, internal.InternalError, places.PlaceError) as exc:  # OSError は錠の時間切れを含む
+        raise Unrecorded(written, item, exc) from exc
 
 
 # --- 結果 ---
@@ -321,6 +342,12 @@ def refused_result(exc: Exception) -> dict[str, Any]:
         metrics = {} if exc.revision is None else {"metrics": {**scopes.stamp(), "revision": exc.revision}}
         return result.stopped(scopes.TOOL, exc.kind, exc.detail, **metrics)
     return result.stopped(scopes.TOOL, "invalid", str(exc))
+
+
+def unrecorded_result(tool: str, exc: Unrecorded, items: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
+    """書き終えたが記録が残っていないことを出す、サブコマンド `tool` の結果 JSON。"""
+    gap = {"kind": "record", "name": "settings-changes", "reason": str(exc)}
+    return result.stopped(tool, "incomplete", str(exc), items=items, gaps=[gap])
 
 
 def change_item(key: str, change: Change) -> dict[str, Any]:
@@ -338,7 +365,7 @@ def change_key(
 ) -> Change:
     """確かめてから、キー `key` の値 `value`（`UNSET` なら消す）をスコープ `scope` のファイルへ書き、変わったら記録を残す。
 
-    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`。"""
+    書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`、書いた後に記録を残せなければ `Unrecorded`。"""
     found = core.definition(key)
     opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
     return commit_change(opened, found, write_target(opened, found, scope), value, if_revision, by)
@@ -357,15 +384,16 @@ def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
 def commit_change(
     opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str], by: Optional[str]
 ) -> Change:
-    """確かめた書く先 `place` へ値を書き、変わったら記録を残す。"""
+    """確かめた書く先 `place` へ値を書き、変わったら記録を残す。記録を残せなければ `Unrecorded`。"""
     if value is not UNSET:
         check_value(value, found)
+    who = writer_name(by)
     change = write_value(opened, found, place, value, if_revision)
     if change.changed:
-        row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "path": str(place.path), "key": found.key}
+        row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "key": found.key, "by": who}
         row |= {"before": change.previous} if change.existed else {}
         row |= {"after": value} if value is not UNSET else {}
-        record_change(row, by)
+        record_change(row, place.path, change_item(found.key, change))
     return change
 
 
@@ -434,14 +462,15 @@ def receive_copy(scope: str, raw: bytes, by: Optional[str] = None) -> dict[str, 
         except ValueError as exc:
             raise Refused("invalid", f"受け取った中身の JSON が壊れている: {exc}") from exc
         unknown = check_copy(data)
+        who = writer_name(by)
         before, after = replace_copy(path, data, raw, jsonl.now())
-        record_change({"action": "receive", "scope": scope, "path": str(path), "revision_before": before, "revision_after": after}, by)
+        item = {"kind": "settings-copy", "scope": scope, "path": str(path), "revision": after}
+        record_change({"action": "receive", "scope": scope, "by": who, "revision_before": before, "revision_after": after}, path, item)
         opened = core.Settings(None, None, env)
         listed = [scopes.unknown_item(u) for u in opened.unknown() if u.written.scope == scope]
         copied = opened.copied()
     except (Refused, core.SettingsError, internal.InternalError) as exc:
         return refused_result(exc)
     note = f"。この NDF が知らないキーが {len(unknown)} 個あり、使わない" if unknown else ""
-    item = {"kind": "settings-copy", "scope": scope, "path": str(path), "revision": after}
     metrics = {**scopes.stamp(), "revisions": opened.revisions, "copied": copied}
     return result.result(scopes.TOOL, result.OK, f"{scope} の設定のコピーを置き換えた{note}", [item, *listed], metrics)

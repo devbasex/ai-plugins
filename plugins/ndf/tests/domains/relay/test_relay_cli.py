@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import pytest
+from settings_records import assert_unrecorded, block_records, hide_user_name, records
 
 from ndf import cli as top
 from ndf import identity, process_start
@@ -158,6 +159,20 @@ def test_cap_writes_reads_and_clears_the_setting(monkeypatch, capsys, last_resul
     assert cli.main(["cap", "--clear"]) == 0 and last_result(capsys.readouterr().out)["metrics"] == {"value": 6, "source": "default"}
     # ls は上限を読まない
     assert cli.main(["ls"]) == 0
+
+
+def test_cap_records_the_uid_when_the_user_name_is_unknown(monkeypatch):
+    who = hide_user_name(monkeypatch)
+    assert cli.main(["cap", "--named", "4"]) == 0
+    assert json.loads(_host_file().read_text(encoding="utf-8"))["relay"] == {"max_named": 4}
+    assert [(r["key"], r["after"], r["by"]) for r in records()] == [("relay.max_named", 4, who)]
+
+
+def test_cap_reports_a_written_value_without_its_record(capsys, last_result):
+    block_records()
+    assert cli.main(["cap", "--named", "4"]) == causes.exit_code("incomplete")
+    assert_unrecorded(last_result(capsys.readouterr().out), _host_file())
+    assert json.loads(_host_file().read_text(encoding="utf-8"))["relay"] == {"max_named": 4} and records() == []
 
 
 @pytest.mark.parametrize("argv", [["cap", "--named", "0"], ["cap", "--named", "3", "--clear"], ["cap", "--named", "x"]])

@@ -24,7 +24,8 @@
 JSON Patch（RFC 6902）の操作の列で、`move`・`replace`・`remove` の直前に元の位置の今の値を持つ `test` を置く。
 
 終了コード: 0 = 書き換えるものが無い・書いた / 10 = 差分を示した（gate。exit-codes.json の承認ゲートの区分）/ 1 = ハッシュが一致しない・スキーマに通らない
-（種類 `refused`）/ 2 = 設定を読めない・書けない・引数の誤り（種類 `invalid`）。
+（種類 `refused`）/ 2 = 設定を読めない・書けない・引数の誤り（種類 `invalid`）/
+6 = 書き終えたが、変更の記録が残っていない（種類 `incomplete`）。
 """
 
 from __future__ import annotations
@@ -92,6 +93,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
+    try:
+        return _run_subcommand(argv)
+    except write.Unrecorded as exc:
+        return result.emit(write.unrecorded_result(TOOL, exc, [exc.item]))
+
+
+def _run_subcommand(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "schema":
         return result.emit(scopes.schema())

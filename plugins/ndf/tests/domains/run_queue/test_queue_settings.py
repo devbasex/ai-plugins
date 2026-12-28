@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ndf.contracts import causes
 from ndf.core import places, settings
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import concurrency, history, plan, priority, scope
 from ndf.domains.run import record
 from ndf.domains.settings import write
+from settings_records import assert_unrecorded, block_records, hide_user_name, records
 
 NOW = {"kind": "milestone", "name": "03 今"}
 
@@ -114,3 +116,17 @@ def test_置けないスコープの値は使わない(repo: Path) -> None:
     assert concurrency.saved_limit(os.environ) is None
     got = settings.Settings(repo, repo, os.environ).resolve(concurrency.KEY)
     assert [u.reason for u in got.unused if u.written.scope == settings.REPO] == [settings.NOT_ALLOWED]
+
+
+def test_利用者の名前を引けなくても_上限を書いて_UID_を書いた人として記録する(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    who = hide_user_name(monkeypatch)
+    assert queue_cli.main(["--concurrency", "3"]) == 0
+    assert concurrency.saved_limit(os.environ) == 3
+    assert [(r["key"], r["after"], r["by"]) for r in records()] == [(concurrency.KEY, 3, who)]
+
+
+def test_上限を書いた後に記録だけが失敗したら_書き終えたことと記録が無いことを返す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    block_records()
+    assert queue_cli.main(["--concurrency", "3"]) == causes.exit_code("incomplete")
+    assert_unrecorded(json.loads(capsys.readouterr().out.splitlines()[-1]), settings.scope_dir(os.environ) / "pc.json")
+    assert concurrency.saved_limit(os.environ) == 3 and records() == []
