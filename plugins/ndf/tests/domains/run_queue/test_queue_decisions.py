@@ -13,7 +13,7 @@ import pytest
 from ndf.core import places
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.ask import store
-from ndf.domains.queue import decisions, notices, observe, plan, referee, settle, shape, start_waits, status
+from ndf.domains.queue import decisions, judge_materials, notices, observe, plan, referee, settle, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
 
@@ -318,6 +318,24 @@ def test_マージ済みの設計への変更要求は_確かめの行が残っ�
     assert not observe.hold_unready(world, str(main), entry, [123])  # type: ignore[arg-type]  # 始める直前にも条件待ちへ戻さない
     left = {"unmet": [DESIGN, CHECK_LEFT.removeprefix("- [ ] ")], "unmet_code": False, "conditions": None}
     assert not leftover.waits(left, world.issues.bodies[123])  # 判断の材料も確かめ待ちに載せない
+
+
+def test_変更要求の回答が進行に写った_partial_は確かめ待ちの材料に入らず_設計を直す_Issue_として渡りキューに残る(main: Path) -> None:
+    """回答の写しを確かめの結果と読むと、判断が確かめ待ちとしてキューから外す。材料の一覧に、条件待ちのラベルがまだ残る時点（#7489）。"""
+    world = World(LEFT_CHECKS)
+    entry = _changed(main, world)
+    body = world.issues.bodies[123]
+    assert f"## 進行\n\n- {decisions.CHANGE}: {DESIGN}" in body
+    listed = {"number": 123, "title": "t", "labels": [{"name": start_conditions.LABEL}], "body": body,
+              "html_url": "https://github.com/o/r/issues/123", "user": {"login": "o"}, "author_association": "OWNER"}  # fmt: skip
+    unmet = [DESIGN, CHECK_LEFT.removeprefix("- [ ] ")]
+    row = {"name": "#123", "result": "partial", "pr": 12, "unmet": unmet, "unmet_code": False, "conditions": None}
+    (item,), verifying, _foreign = judge_materials.open_issues([listed], [row])
+    assert verifying == []
+    assert item["run"]["redesign"] == "https://github.com/o/r/pull/12"
+    judged = {"answer": answer(queue=[123]), shape.VERIFYING: verifying}
+    assert settle.settle_answer(world, str(main), entry, judged, []) == []
+    assert (entry["queue"], entry[shape.VERIFYING]) == ([123], [])
 
 
 def test_確かめの行だけが残る設計への変更要求は_確かめが済んでいても閉じずに流す(main: Path) -> None:

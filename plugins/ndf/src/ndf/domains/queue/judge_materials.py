@@ -15,7 +15,7 @@ from ndf.core import branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import INSIDE, is_issue, narrowed
 from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues, person_held
-from ndf.domains.run import destination, flow, leftover, start_conditions
+from ndf.domains.run import criteria_marks, destination, flow, leftover, start_conditions
 from ndf.domains.run.trackers import Tracker, milestone_title
 
 # 判断の AI の回答の形
@@ -24,6 +24,8 @@ SCHEMA = "workflow/queue/judge.schema.json"
 UNCHANGED = "unchanged"
 # 材料の、確かめる環境の項目
 ENVIRONMENTS = "verify_environments"
+# Issue の材料の `run` の、「変更要求」の回答があり直す設計の PR の項目（#7489）
+REDESIGN = "redesign"
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
 
@@ -148,8 +150,11 @@ def changed_after(row: Mapping[str, Any], since: Optional[str]) -> bool:
 def _verifying_row(issue: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     """`ndf run` の進み具合の行 `row` から、Issue の確かめ待ちの行。確かめ待ちでなければ None。`progress` は確かめが済んだときの `## 進行`。
 
-    本文の `## 着手の条件` が揃った Issue（ラベル `ndf: waiting` が外れた）は、確かめを行う `ndf run` で流すので確かめ待ちにしない（#6154）。"""
+    本文の `## 着手の条件` が揃った Issue（ラベル `ndf: waiting` が外れた）は、確かめを行う `ndf run` で流すので確かめ待ちにしない（#6154）。
+    設計に「変更要求」の回答がある Issue も、設計を直すので確かめ待ちにしない。`## 進行` に写った回答は確かめの結果でない（#7489）。"""
     if row["result"] != flow.PARTIAL or start_conditions.conditions_settled(issue["body"], (label["name"] for label in issue["labels"])):
+        return None
+    if criteria_marks.redesign_of(issue["body"]) is not None:
         return None
     progress = leftover.progress_of(issue["body"])
     waits = leftover.waits(row, issue["body"])
@@ -251,6 +256,8 @@ def open_issues(
         row = rows.get(i["number"])
         if row is not None:
             item["run"] = {"result": row["result"], "pr": row["pr"], **{k: row[k] for k in ("unmet", leftover.CODE) if k in row}}
+            if row["result"] == flow.PARTIAL and (design := criteria_marks.redesign_of(i["body"])) is not None:
+                item["run"][REDESIGN] = design
             if (found := _verifying_row(i, row)) is not None:
                 verifying.append(found)
             elif row["result"] == flow.PARTIAL and changed_after(row, since):
