@@ -98,7 +98,7 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     """工程の定義の名前。利用者の段階の行（ビギナーモード）が工程を決めていればそれ（#6702）。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
     destination.follow_moved(job)
-    row = beginner_stage.stage_row(step_settings.opened(job.main))
+    row = beginner_stage.decided_row(step_settings.opened(job.main)) if job.feature(beginner_stage.FEATURE) else None
     if row is not None and row["workflow"] is not None:
         job.save(mode_reason="利用者の段階が工程を決めている（beginner.stage）")
         return str(row["workflow"])

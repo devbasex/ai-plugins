@@ -162,6 +162,7 @@ def test_承認を待つ_Issue_は_見直しの工程の無いモードを選ば
     outside.pick_mode = lambda *args: SimpleNamespace(mode=kind, files=[], reason="局所", spent=None, account=None)  # type: ignore[method-assign]
     job = flow.Job.open(7, main / ".ndf/run", main, outside)
     monkeypatch.setattr(job, "charge", lambda *args, **values: None)
+    job.data["times"].append({"step": "mode"})  # モードは工程の中で選び、引いたフラグをその工程の記録に残す
     assert steps.choose_mode(job, {"initial": "prototype", "prompt": "mode.md", "schema": "mode.schema.json"}) == mode
 
 
