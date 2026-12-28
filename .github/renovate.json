@@ -85,6 +85,13 @@
       "prPriority": 2
     },
     {
+      "description": "規則 13: 文書の公開が使う mermaid-cli の npm の依存の更新を 1 本にまとめる（7 日は隣の .npmrc の min-release-age も守る）",
+      "matchFileNames": [".github/mermaid-cli/package.json"],
+      "matchUpdateTypes": ["major", "minor", "patch", "pin", "digest", "pinDigest", "bump", "rollback", "replacement"],
+      "groupName": "依存（.github/mermaid-cli）",
+      "prPriority": 2
+    },
+    {
       "description": [
         "種類: プレリリースを選ぶ",
         "相手: 決定 106",

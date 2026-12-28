@@ -205,6 +205,7 @@ RENOVATE = REPO / ".github" / "renovate.json"
 DEPENDABOT = REPO / ".github" / "dependabot.yml"
 RENOVATE_VERSION = REPO / ".github" / "renovate-version"
 SLIDES = "plugins/ndf/skills/release/assets/slides"
+MERMAID_CLI = ".github/mermaid-cli"
 
 _spec = importlib.util.spec_from_file_location("plugin_deps_mod", SCRIPT)
 deps = importlib.util.module_from_spec(_spec)
@@ -273,19 +274,20 @@ def test_3370_12_ndf_pyproject_note_points_at_existing_files():
 
 
 def test_i6_renovate_and_dependabot_wait_the_same_days_as_uv():
-    """I6: Renovate の minimumReleaseAge・Dependabot の cooldown・スライドの .npmrc が plugins/ndf の exclude-newer と同じ日数。"""
+    """I6: Renovate の minimumReleaseAge・Dependabot の cooldown・npm の対象の .npmrc が plugins/ndf の exclude-newer と同じ日数。"""
     want = seven_days()
     assert days(renovate()["minimumReleaseAge"]) == want
     assert renovate()["minimumReleaseAgeBehaviour"] == "timestamp-required"
     actions = [u for u in yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"] if u["package-ecosystem"] == "github-actions"]
     assert len(actions) == 1
     assert actions[0]["cooldown"]["default-days"] == want
-    npmrc = dict(
-        line.split("=", 1)
-        for line in (REPO / SLIDES / ".npmrc").read_text(encoding="utf-8").splitlines()
-        if line and not line.startswith("#")
-    )
-    assert int(npmrc["min-release-age"]) == want
+    for directory in (SLIDES, MERMAID_CLI):
+        npmrc = dict(
+            line.split("=", 1)
+            for line in (REPO / directory / ".npmrc").read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#")
+        )
+        assert int(npmrc["min-release-age"]) == want, directory
 
 
 def test_i6_only_lock_maintenance_drops_the_wait():
@@ -329,9 +331,9 @@ def test_renovate_version_is_one_line_of_44():
 
 
 def test_i9_every_tracked_lock_is_a_renovate_target():
-    """I9: 追跡している lock から ignorePaths を除いたものが、それぞれ自分の規則（規則 1〜5）と有効な仕組みを持つ。"""
+    """I9: 追跡している lock から ignorePaths を除いたものが、それぞれ自分の規則（規則 1〜5・13）と有効な仕組みを持つ。"""
     found = deps.targets(REPO)
-    assert {t.directory for t in found} == set(PROJECTS) | {SLIDES}
+    assert {t.directory for t in found} == set(PROJECTS) | {SLIDES, MERMAID_CLI}
     assert not [t for t in found if t.lock.startswith("docs/presentations/")]
     config = renovate()
     groups = {tuple(r["matchFileNames"]): r for r in config["packageRules"] if "groupName" in r and "matchFileNames" in r}
@@ -343,6 +345,16 @@ def test_i9_every_tracked_lock_is_a_renovate_target():
         assert rule["prPriority"] == 2
         assert "lockFileMaintenance" not in rule["matchUpdateTypes"]
     assert len({r["groupName"] for r in groups.values() if len(r["matchFileNames"]) == 1}) == len(found)
+
+
+def test_7516_docs_pages_installs_mermaid_cli_only_from_the_lock():
+    """#7516: 文書の公開は、版を workflow に書かず、追跡している lock から mermaid-cli を入れて使う。"""
+    text = (REPO / ".github" / "workflows" / "docs-pages.yml").read_text(encoding="utf-8")
+    assert "npm install" not in text
+    assert f"npm ci --prefix {MERMAID_CLI}\n" in text
+    assert f"$GITHUB_WORKSPACE/{MERMAID_CLI}/node_modules/.bin/mmdc" in text
+    version = json.loads((REPO / MERMAID_CLI / "package.json").read_text(encoding="utf-8"))["dependencies"]["@mermaid-js/mermaid-cli"]
+    assert version not in text
 
 
 def init_repo(path: Path, files: dict[str, str]) -> Path:

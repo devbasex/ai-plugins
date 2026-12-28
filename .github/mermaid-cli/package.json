@@ -1,0 +1,9 @@
+{
+  "name": "docs-pages-mermaid-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "文書の公開（.github/workflows/docs-pages.yml）が mermaid の図を SVG に描く道具",
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "12.2.0"
+  }
+}
