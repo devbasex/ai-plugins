@@ -20,7 +20,8 @@ SAMPLES = {
     "app/C.php": "<?php\nfunction c($x) {\n  if ($x) { return 1; }\n}",
 }
 FAKE = """#!{python}
-import json, os, re, sys, time
+import ast, json, os, re, sys, time
+from fnmatch import fnmatchcase
 from pathlib import Path
 args = sys.argv[1:]
 name = next(n for n in ("lizard", "jscpd", "vulture") if any(a.startswith(n) for a in args))
@@ -44,7 +45,14 @@ elif name == "jscpd":
     found = [{{"format": "x", "lines": 9, "firstFile": side(code[0]), "secondFile": side(code[-1])}}]
     Path(args[-1], "jscpd-report.json").write_text(json.dumps({{"duplicates": found}}))
 else:
-    print("src/a.py:1: unused function 'a' (60% confidence)\\nsrc/a.py:2: unused variable 'v' (60% confidence)")
+    ignored = args[args.index("--ignore-decorators") + 1].split(",")
+    named = lambda d: "@" + ast.unparse(d.func if isinstance(d, ast.Call) else d)
+    for p in Path(".").rglob("*.py"):
+        for f in ast.walk(ast.parse(p.read_text())):
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not any(fnmatchcase(named(d), i) for d in f.decorator_list for i in ignored):
+                    print(f"{{p}}:{{f.lineno}}: unused function '{{f.name}}' (60% confidence)")
+    print("src/a.py:2: unused variable 'v' (60% confidence)")
     sys.exit(3)
 """
 
@@ -80,6 +88,26 @@ def test_Python_と_TypeScript_と_PHP_の指標を測り_測れない指標は�
     assert found.gaps_of("complexity") == set() == found.gaps_of("clones")
     for python_only in ("unused", "copies", "cyclic"):
         assert found.gaps_of(python_only) == {("php", cm.UNSUPPORTED_LANGUAGE), ("typescript", cm.UNSUPPORTED_LANGUAGE)}
+
+
+@pytest.mark.parametrize(
+    ("decorator", "names"),
+    [
+        *((f"@{d}\n", []) for d in ('router.get("/x")', 'app.post("/x")', 'users.api_route("/x", methods=["GET"])', 'api.v1.delete("/x")')),
+        *(
+            (f"@{d}\n", [])
+            for d in ('app.websocket("/x")', 'app.on_event("startup")', 'app.middleware("http")', "app.exception_handler(E)")
+        ),
+        ("", ["f"]),
+        ("@functools.cache\n", ["f"]),  # 登録しないデコレータ
+    ],
+)
+def test_経路やイベントを登録するデコレータの付いた関数だけを_使われないコードの候補から外す(
+    tools: Path, decorator: str, names: list[str]
+) -> None:
+    """#7506: 偽の vulture は、どの関数も呼ばれていないとみなし、`--ignore-decorators` に当たるものだけを出さない（パターンの当て方は実物と同じ）。"""
+    found = measure({"src/a.py": f"{decorator}async def f(): ..."})
+    assert [u.text.rpartition(" ")[2] for u in found.unused] == [f"`{n}`" for n in names]
 
 
 @pytest.mark.parametrize("mode, reason", [("fail", cm.TOOL_FAILED), ("garbage", cm.UNREADABLE_OUTPUT), ("slow", cm.TOOL_TIMEOUT)])
