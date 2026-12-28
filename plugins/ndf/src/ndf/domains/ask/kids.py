@@ -1,4 +1,4 @@
-"""キッズモードの子どものセッションの指示を、設定 `kids.stage`（段）と `kids.kanji`（使ってよい字の表）から作る（#7509）。
+"""キッズモードの子どものセッションの指示を、設定 `kids.stage`（段）と `kids.kanji`（使ってよい字の表）から作る（#7509・#7512）。
 
 設計は docs/ndf/detail/beginner-mode.md の「子どものセッションの指示」。段ごとの決まりと文の型は `contracts/kids/writing.json` が持ち、
 ここは値を入れるだけで、段の名前で分岐しない。hook から読むので、標準ライブラリだけを使う。
@@ -48,6 +48,11 @@ def child_instructions(opened: Settings) -> str:
         form["sentence"].format(sentence=row["sentence"]),
         form["reading"],
         form["as_is"],
+        form["build"],
+        form["quiet"],
+        form["support"].format(support=row["support"]),
+        *([row["support_meaning"]] if row["support_meaning"] else []),
+        *form["manner"],
         form["kanji"].format(kanji=kanji),
     ]
     return "\n".join([form["head"].format(stage=stage, label=row["label"]), *(f"- {line}" for line in lines)])
