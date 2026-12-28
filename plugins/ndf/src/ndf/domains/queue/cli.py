@@ -734,6 +734,8 @@ def main(argv: list[str]) -> int:
         return _dispatch(argv)
     except (settings.SettingsError, write.Refused) as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"設定を読めない・書けない: {exc}"))
+    except write.Unrecorded as exc:
+        return result.emit(write.unrecorded_result(TOOL, exc))
     finally:
         record.stop_dbos()
 

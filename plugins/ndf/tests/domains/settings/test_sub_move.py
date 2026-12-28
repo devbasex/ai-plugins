@@ -8,6 +8,7 @@ from typing import Any
 
 import git_sandbox
 import pytest
+from settings_records import assert_unrecorded, block_records
 
 from ndf.contracts import result
 from ndf.domains.queue import sub_patrols
@@ -135,3 +136,11 @@ def test_メインと同じリポジトリは断る(pair: Pair, capsys):
     pair.sub = pair.main
     before = pair.shared.read_bytes()
     assert _move(pair, capsys)["status"] == "stopped" and pair.shared.read_bytes() == before
+
+
+def test_メインへ書いた後に記録だけが失敗しても_もう一度実行すれば続きから移る(pair: Pair, capsys):
+    block_records()
+    assert_unrecorded(_move(pair, capsys), pair.shared)
+    assert_unrecorded(_move(pair, capsys), pair.local)
+    assert _queue(pair.shared) == {"sub_patrols": {TOOL: KEPT}} and _queue(pair.local) == {"scope": "label:needs"}
+    assert _move(pair, capsys)["status"] == "ok"

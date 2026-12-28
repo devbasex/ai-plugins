@@ -69,7 +69,7 @@ from ndf.domains.relay import (
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context, cli_handoff, procinfo
 from ndf.domains.relay.tmux import Tmux
-from ndf.domains.settings import scopes
+from ndf.domains.settings import scopes, write
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -704,3 +704,5 @@ def main(argv: list[str]) -> int:
         settings.SettingsError,
     ) as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    except write.Unrecorded as exc:
+        return result.emit(write.unrecorded_result(TOOL, exc))

@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
 
 import git_sandbox
 import pytest
+from filelock import FileLock, Timeout
+from settings_records import assert_unrecorded, block_records, hide_user_name, records
 
-from ndf import identity
 from ndf.contracts import result
 from ndf.core import settings as core
+from ndf.domains.records import jsonl
 from ndf.domains.settings import cli
 
 
@@ -66,11 +67,6 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
     return got
 
 
-def _records() -> list[dict[str, Any]]:
-    path = identity.state_dir_in(os.environ) / "settings-changes.jsonl"
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
-
-
 def test_set_writes_one_key_keeps_the_rest_and_returns_the_next_value(place: Place, capsys):
     path = place.put("backlog.json", {"capacity": 20})
     got = _run(capsys, "set", "backlog.quality.min", "3", "--scope", "repo", "--root", str(place.root), "--by", "alice")
@@ -78,7 +74,7 @@ def test_set_writes_one_key_keeps_the_rest_and_returns_the_next_value(place: Pla
     assert got["status"] == "ok" and change["changed"] and "previous" not in change and change["value"] == 3
     assert place.read(path) == {"version": 1, "capacity": 20, "quality": {"min": 3}}
     assert (effective["value"], effective["scope"]) == (3, "repo")
-    assert [(r["action"], r["key"], r["after"], r["by"]) for r in _records()] == [("set", "backlog.quality.min", 3, "alice")]
+    assert [(r["action"], r["key"], r["after"], r["by"]) for r in records()] == [("set", "backlog.quality.min", 3, "alice")]
 
     again = _run(capsys, "set", "backlog.quality.min", "2", "--scope", "repo", "--root", str(place.root))
     assert again["items"][0]["previous"] == 3 and place.read(path)["quality"] == {"min": 2}
@@ -91,10 +87,10 @@ def test_unset_removes_the_value_and_a_second_unset_writes_nothing(place: Place,
     assert (change["previous"], change["changed"]) == ("debt", True)
     assert (effective["value"], effective["scope"]) == ("quality", "default")
     assert place.read(path) == {"version": 1}
-    before, rows = place.files(), len(_records())
+    before, rows = place.files(), len(records())
     again = _run(capsys, "unset", "backlog.quality.label", "--scope", "repo", "--root", str(place.root))
     assert again["status"] == "ok" and not again["items"][0]["changed"]
-    assert place.files() == before and len(_records()) == rows
+    assert place.files() == before and len(records()) == rows
 
 
 @pytest.mark.parametrize(
@@ -121,7 +117,7 @@ def test_refused_writes_change_no_file(place: Place, capsys, argv: tuple[str, ..
     before = place.files()
     got = _run(capsys, *argv, "--root", str(place.root))
     assert got["status"] == "stopped" and got["cause"]["kind"] == kind
-    assert place.files() == before and _records() == []
+    assert place.files() == before and records() == []
     assert "ghp_" not in json.dumps(got)
 
 
@@ -193,7 +189,7 @@ def test_the_retired_container_scope_is_refused_with_where_to_write_instead(
         got = _run(capsys, *argv, "--scope", "container", "--root", str(where.root))
         assert got["cause"]["kind"] == "refused"
         assert all(f"--scope {s}" in got["cause"]["detail"] for s in ("pc", "repo", "local"))
-    assert where.files() == {} and _records() == []
+    assert where.files() == {} and records() == []
 
 
 def test_values_left_in_the_retired_container_scope_are_not_used_and_listed(container: Place, capsys):
@@ -208,22 +204,22 @@ def test_values_left_in_the_retired_container_scope_are_not_used_and_listed(cont
     assert "--scope pc" in got["summary"]
 
 
-def _receive(monkeypatch: pytest.MonkeyPatch, capsys, scope: str, data: Any) -> dict[str, Any]:
+def _receive(monkeypatch: pytest.MonkeyPatch, capsys, scope: str, data: Any, *by: str) -> dict[str, Any]:
     raw = json.dumps(data).encode("utf-8")
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw)))
-    return _run(capsys, "receive", "--scope", scope, "--by", "nd-factory")
+    return _run(capsys, "receive", "--scope", scope, *by)
 
 
 def test_receive_replaces_the_whole_copy_and_lists_keys_this_version_does_not_know(container: Place, monkeypatch, capsys):
     _receive(monkeypatch, capsys, "pc", {"version": 1, "relay": {"context_limit": 1}, "old": 1})
     sent = {"version": 1, "copied": {"from": "laptop"}, "relay": {"context_limit": 250000}, "later": {"a": 1}}
-    got = _receive(monkeypatch, capsys, "pc", sent)
+    got = _receive(monkeypatch, capsys, "pc", sent, "--by", "nd-factory")
     copy = container.read(container.host / "pc.json")
     assert {k: v for k, v in copy.items() if k != "copied"} == {k: v for k, v in sent.items() if k != "copied"}
     assert copy["copied"]["from"] == "laptop" and copy["copied"]["revision"] == core.revision_of(json.dumps(sent).encode("utf-8"))
     assert [(i["kind"], i.get("key")) for i in got["items"]] == [("settings-copy", None), ("unknown-setting", "later")]
     assert got["metrics"]["copied"]["pc"]["from"] == "laptop"
-    assert [r["action"] for r in _records()] == ["receive", "receive"] and _records()[-1]["by"] == "nd-factory"
+    assert [r["action"] for r in records()] == ["receive", "receive"] and records()[-1]["by"] == "nd-factory"
 
 
 @pytest.mark.parametrize(
@@ -241,10 +237,66 @@ def test_receive_refuses_the_whole_copy_and_keeps_the_previous_one(container: Pl
     _receive(monkeypatch, capsys, "user", {"version": 1, "relay": {"context_limit": 300000}})
     before = container.files()
     got = _receive(monkeypatch, capsys, "user", sent)
-    assert got["status"] == "stopped" and container.files() == before and len(_records()) == 1
+    assert got["status"] == "stopped" and container.files() == before and len(records()) == 1
 
 
 def test_receive_of_the_pc_copy_is_refused_outside_a_container(place: Place, monkeypatch, capsys):
     got = _receive(monkeypatch, capsys, "pc", {"version": 1})
     assert got["cause"]["kind"] == "refused" and place.files() == {}
     assert _receive(monkeypatch, capsys, "user", {"version": 1})["status"] == "ok"
+
+
+KEY = "backlog.quality.min"
+
+
+def test_a_change_is_recorded_once_under_the_os_user_name(place: Place, monkeypatch, capsys):
+    monkeypatch.setenv("LOGNAME", "bob")
+    argv = ("set", KEY, "3", "--scope", "repo", "--root", str(place.root))
+    assert _run(capsys, *argv)["items"][0]["changed"]
+    assert not _run(capsys, *argv)["items"][0]["changed"]
+    assert [(r["action"], r["after"], r["by"]) for r in records()] == [("set", 3, "bob")]
+
+
+@pytest.mark.parametrize("error", [KeyError, OSError])
+def test_set_and_unset_record_the_uid_when_the_user_name_is_unknown(place: Place, monkeypatch, capsys, error: type[Exception]):
+    who, path = hide_user_name(monkeypatch, error), place.put("backlog.json", {})
+    assert _run(capsys, "set", KEY, "3", "--scope", "repo", "--root", str(place.root))["status"] == "ok"
+    assert place.read(path)["quality"] == {"min": 3}
+    assert _run(capsys, "unset", KEY, "--scope", "repo", "--root", str(place.root))["status"] == "ok"
+    assert place.read(path) == {"version": 1}
+    assert [(r["action"], r["by"]) for r in records()] == [("set", who), ("unset", who)]
+
+
+def test_receive_records_the_uid_when_the_user_name_is_unknown(container: Place, monkeypatch, capsys):
+    who = hide_user_name(monkeypatch)
+    assert _receive(monkeypatch, capsys, "pc", {"version": 1, "relay": {"max_named": 2}})["status"] == "ok"
+    assert container.read(container.host / "pc.json")["relay"] == {"max_named": 2}
+    assert [(r["action"], r["by"]) for r in records()] == [("receive", who)]
+
+
+@pytest.mark.parametrize(("argv", "after"), [(("set", KEY, "3"), {"min": 3, "label": "debt"}), (("unset", KEY), {"label": "debt"})])
+def test_a_written_value_without_its_record_is_reported(place: Place, capsys, argv: tuple[str, ...], after: dict[str, Any]):
+    path = place.put("backlog.json", {"quality": {"min": 2, "label": "debt"}})
+    block_records()
+    got = _run(capsys, *argv, "--scope", "repo", "--root", str(place.root))
+    assert_unrecorded(got, path)
+    assert got["items"][0]["changed"] and place.read(path)["quality"] == after and records() == []
+
+
+def test_a_record_lock_timeout_is_reported_as_a_missing_record(place: Place, monkeypatch, capsys):
+    path = place.put("backlog.json", {})
+
+    def timed_out(record: Path) -> FileLock:
+        raise Timeout(str(record))
+
+    monkeypatch.setattr(jsonl, "lock", timed_out)
+    assert_unrecorded(_run(capsys, "set", KEY, "3", "--scope", "repo", "--root", str(place.root)), path)
+    assert place.read(path)["quality"] == {"min": 3} and records() == []
+
+
+def test_a_received_copy_without_its_record_is_reported(container: Place, monkeypatch, capsys):
+    block_records()
+    got = _receive(monkeypatch, capsys, "pc", {"version": 1, "relay": {"max_named": 2}})
+    path = container.host / "pc.json"
+    assert_unrecorded(got, path)
+    assert container.read(path)["relay"] == {"max_named": 2} and records() == []
