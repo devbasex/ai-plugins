@@ -41,6 +41,7 @@ from ndf.domains.ask import (
     choose,
     files,
     intake,
+    kids,
     learn,
     permit,
     play,
@@ -72,6 +73,11 @@ def _parser() -> argparse.ArgumentParser:
     shown.add_argument(
         "--intake", action="store_true", help="オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない）"
     )
+    listed.add_argument(
+        "--guardian",
+        action="store_true",
+        help="子どものセッションの見守る人宛ての質問だけを並べる。省けば並べず、待っている数を metrics.guardian に出す（#7510）",
+    )
     listed.add_argument("--kind", choices=[learn.KIND], help="この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない）")
     forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけがフロントに出る")
     forwarded.add_argument("id", help="質問の ID")
@@ -87,6 +93,9 @@ def _parser() -> argparse.ArgumentParser:
     answered.add_argument("--option", metavar="名前", help="選んだ選択肢の名前")
     answered.add_argument("--note", metavar="文", help="回答の文。どの選択肢でもない回答は、これだけを渡す")
     answered.add_argument("--by", metavar="名前", help="回答した人の名前")
+    answered.add_argument(
+        "--guardian", action="store_true", help="見守る人の回答として渡す。見守る人宛ての質問は、これが無い回答を受けない（#7510）"
+    )
     answered.add_argument("--step", metavar="番号", type=int, help="検証リクエストの「期待と違う」で、違った手順の番号")
     answered.add_argument("--later", action="store_true", help="検証リクエストの「できない」の理由を「後で」にする")
     answered.add_argument(
@@ -173,8 +182,9 @@ def _report_bad(bad: list[dict[str, str]]) -> int:
     return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない。{lacks}{wrong}", items=bad, metrics=metrics))
 
 
-def _list(folder: Path, every: bool, held: bool, kind: Optional[str]) -> int:
-    """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問。`kind` が学ぶ問いなら、それだけ）。"""
+def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: bool) -> int:
+    """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問。`kind` が学ぶ問いなら、それだけ。
+    `guardian` なら見守る人宛てだけ、偽なら見守る人宛てを除く）。"""
     asked = store.questions(folder, every or held)
     found = [q for q in asked if files.is_learn(q) == (kind == learn.KIND)]
     if held:
@@ -185,12 +195,17 @@ def _list(folder: Path, every: bool, held: bool, kind: Optional[str]) -> int:
         )
     if kind == learn.KIND:
         return _emit_questions(found, f"学ぶ問い {len(found)} 件（回答は任意）")
-    found = [q for q in found if every or intake.shown(q)]
+    shown = [q for q in found if every or intake.shown(q)]
+    found = [q for q in shown if kids.is_for_guardian(q) == guardian]
     waiting = sum(q["state"] == store.WAITING for q in found)
+    if guardian:
+        return _emit_questions(found, f"見守る人の回答を待つ質問 {waiting} 件")
+    hidden = sum(q["state"] == store.WAITING for q in shown) - waiting
+    others = {kids.GUARDIAN: hidden} if hidden else {}
     if _only_choices():
         found, rest = choose.one_at_a_time(found)
-        return _emit_questions(found, f"回答を待つ質問 {waiting} 件。一番古い 1 件だけを出し、残りは回答の後に出す", held=rest)
-    return _emit_questions(found, f"回答を待つ質問 {waiting} 件")
+        return _emit_questions(found, f"回答を待つ質問 {waiting} 件。一番古い 1 件だけを出し、残りは回答の後に出す", held=rest, **others)
+    return _emit_questions(found, f"回答を待つ質問 {waiting} 件", **others)
 
 
 def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
@@ -209,7 +224,8 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
     refused = intake.forward_problem(question, reshaped, args.language, only)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
-    reshaped = beginner_exit.fixed_question(reshaped, "forward", Path.cwd(), os.environ)
+    if not kids.is_for_guardian(question):
+        reshaped = beginner_exit.fixed_question(reshaped, "forward", Path.cwd(), os.environ)
     applied = intake.forward(folder, question, reshaped, args.language)
     now = store.question_of(folder, args.id)
     said = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
@@ -333,9 +349,19 @@ def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optio
     return None if refused is None else ("refused", refused)
 
 
+def _guardian_refusal(question: dict[str, Any], guardian: bool) -> Optional[str]:
+    """見守る人宛ての質問への、見守る人のものでない回答を断る理由。受けるなら None（#7510）。
+    受け付けにある質問も同じで、オーガナイザーは人へ出すか取り下げるだけにする。"""
+    if not kids.is_for_guardian(question):
+        return None
+    return None if guardian and not verify.ai_session(os.environ) else kids.GUARDIAN_ONLY
+
+
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     if question["source"] in _HUMAN_ONLY and verify.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
+    if (refused := _guardian_refusal(question, args.guardian)) is not None:
+        return result.emit(result.stopped(TOOL, "refused", refused))
     if args.option is None:
         names = learn.answer_names(question) if files.is_learn(question) else [o["label"] for o in question["options"]]
         args.option, args.note = _option_in_note(names, args.note)
@@ -385,14 +411,14 @@ def main(argv: list[str]) -> int:
         return _open_question(args)
     folder = places.prepare("ndf-ask", Path.cwd())
     if args.action == "list":
-        return _list(folder, args.all, args.intake, args.kind)
+        return _list(folder, args.all, args.intake, args.kind, args.guardian)
     question = store.question_of(folder, args.id)
     if question is None:
         return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {args.id}"))
     if args.action == "show":
         question = beginner_exit.shown_question(question)
         if question.get("kind") == verify.KIND:
-            guide = verify.answer_guide(args.id, _only_choices())
+            guide = verify.answer_guide(args.id, _only_choices(), kids.is_for_guardian(question))
             return _emit_question(question, f"{verify.request_text(question)}\n状態: {question['state']}。{guide}")
         return _emit_question(question, f"{question['question']}（{question['state']}）")
     if args.action == "answer":

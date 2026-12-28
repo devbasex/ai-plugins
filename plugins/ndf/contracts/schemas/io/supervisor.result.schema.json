@@ -246,6 +246,7 @@
               }
             }
           },
+          "audience": {"enum": ["child", "guardian"], "description": "asking: 子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"},
           "asks": {"type": "array", "items": {"type": "string"}, "description": "asking（回答を待つ検証リクエスト）と escalated（オーガナイザーへ上げた決めることを待つ Issue）と handed（渡している運用の Issue）: 指す ndf ask の質問の ID。利用先が同じ判断かを見分ける（#6475）"},
           "since": {"type": ["string", "null"], "description": "release: 前のバージョン（タグ。無ければ最初のコミット）。測れなければ null"},
           "lines": {"type": ["integer", "null"], "description": "release: 前のバージョンからの変更の量（行）。測れなければ null"},

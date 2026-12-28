@@ -9,7 +9,7 @@ import pytest
 from ndf import contracts
 from ndf.core import settings
 
-from ._hooks import advise_text, call_entry, ndf_repo, sample
+from ._hooks import advise_text, call_entry, deny_reason, ndf_repo, sample
 
 HEAD = "【ndf-kids】"
 ONLY_IN_TROUBLE = "言わない。困ったときだけ 1 文"
@@ -187,3 +187,46 @@ def test_a_session_without_a_stage_is_the_same_as_without_the_guard(repo, monkey
     monkeypatch.setenv("NDF_HOOK_OFF", "kids")
     assert with_guard == (_start(repo), _say(repo))
     assert with_guard[0] and HEAD not in with_guard[0]
+
+
+def _asks_child(cwd, source):
+    """AskUserQuestion で子どもに聞こうとしたときに、止めた理由（通れば None）。"""
+    asked = {"questions": [{"question": "よいか", "header": "確認", "options": [{"label": "はい"}, {"label": "いいえ"}]}]}
+    if source is not None:
+        asked["metadata"] = {"source": source}
+    return deny_reason(
+        call_entry("claude", "PreToolUse", sample("claude", "PreToolUse", cwd, tool_name="AskUserQuestion", tool_input=asked))
+    )
+
+
+APPROVALS = [
+    "ndf-ask:redline:C3",
+    "ndf-ask:redline:C4",
+    "ndf-ask:redline:C5",
+    "ndf-ask:redline:P1",
+    "ndf-ask:irreversible",
+    "ndf-gate:2",
+    None,
+]
+
+
+@pytest.mark.parametrize("source", APPROVALS)
+def test_the_child_is_never_asked_for_an_approval(repo, monkeypatch, source):
+    """同じ質問を何度出し直しても通さない（#7510）。"""
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g2")
+    for _ in range(8):
+        assert "ndf ask open" in _asks_child(repo, source)
+
+
+def test_the_child_is_asked_about_what_can_be_undone_in_the_work(repo, monkeypatch):
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g2")
+    assert _asks_child(repo, "ndf-ask:own-work") is None
+
+
+def test_a_broken_stage_is_still_a_child_session(repo, monkeypatch):
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g9")
+    assert _asks_child(repo, "ndf-ask:redline:C4") is not None
+
+
+def test_the_approval_question_of_an_adult_is_not_stopped(repo):
+    assert _asks_child(repo, "ndf-ask:redline:C4") is None

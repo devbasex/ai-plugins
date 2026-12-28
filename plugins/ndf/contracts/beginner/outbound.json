@@ -5,7 +5,8 @@
     "irreversible": "取り返しのつかない操作",
     "publish": "公開",
     "external": "外の連携",
-    "payment_secret": "支払いと秘密"
+    "payment_secret": "支払いと秘密",
+    "new_work": "新しい作品を作る"
   },
   "runners": [["sudo"], ["npx"], ["bunx"], ["uvx"], ["npm", "exec"], ["pnpm", "dlx"], ["pnpm", "exec"], ["yarn", "dlx"], ["uv", "run"], ["python", "-m"], ["python3", "-m"]],
   "valued": ["-C", "-c", "--git-dir", "--work-tree", "--context", "--profile", "--region", "--project", "--prefix", "--filter"],
@@ -20,6 +21,7 @@
     {"kind": "irreversible", "words": ["gh", "release", "delete|delete-asset"]},
     {"kind": "publish", "words": ["gh", "repo", "edit"], "with": " --visibility[ =]public "},
     {"kind": "publish", "words": ["gh", "repo", "create"], "with": " --public "},
+    {"kind": "new_work", "words": ["gh", "repo", "create|fork"]},
     {"kind": "publish", "words": ["gh", "release", "create|edit|upload"]},
     {"kind": "publish", "words": ["gh", "gist", "create"]},
     {"kind": "publish", "words": ["git", "push"], "with": "[ :/]gh-pages "},

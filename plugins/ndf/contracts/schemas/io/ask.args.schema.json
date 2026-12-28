@@ -29,6 +29,10 @@
           "type": "string",
           "description": "回答した人の名前"
         },
+        "--guardian": {
+          "type": "boolean",
+          "description": "見守る人の回答として渡す。見守る人宛ての質問は、これが無い回答を受けない（#7510）"
+        },
         "--step": {
           "type": "integer",
           "description": "検証リクエストの「期待と違う」で、違った手順の番号"
@@ -90,6 +94,10 @@
         "--intake": {
           "type": "boolean",
           "description": "オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない）"
+        },
+        "--guardian": {
+          "type": "boolean",
+          "description": "子どものセッションの見守る人宛ての質問だけを並べる。省けば並べず、待っている数を metrics.guardian に出す（#7510）"
         },
         "--kind": {
           "type": "string",

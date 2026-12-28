@@ -117,8 +117,9 @@
             "properties": {
               "window": {"enum": ["cli", "screen"], "description": "人との窓口。会話を起動したフロント（NDF_ASK_SCREEN）があれば screen"},
               "ask_user_question": {"type": "object", "description": "cli: AskUserQuestion へそのまま渡す入力（metadata.source は ndf-gate:2）"},
+              "audience": {"enum": ["child", "guardian"], "description": "子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"},
               "link_lines": {"type": "array", "items": {"type": "string"}, "description": "cli: 本文に 1 行ずつ書くリンク（見出し: URL）"},
-              "approval_line": {"type": "string", "description": "screen: フロントの承認待ちに出す 1 行と回答のコマンド（ndf supervisor --approve・--reject）"},
+              "approval_line": {"type": "string", "description": "screen と、見守る人宛ての承認（audience が guardian）: フロントの承認待ちに出す 1 行と回答のコマンド（ndf supervisor --approve・--reject）"},
               "links": {"type": "array", "items": {"$ref": "../../schemas/ask.schema.json#/$defs/link"}, "description": "screen: 承認の行のリンク（PR・Issue・差分・CI の結果）"}
             }
           },

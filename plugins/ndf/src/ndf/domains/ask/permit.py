@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import place_paths
 from ndf.adapters import secret_lines
-from ndf.domains.ask import files
+from ndf.domains.ask import files, kids
 
 SOURCE = "ndf-ask:guard"
 # 取り返しのつかない操作を表す語（操作の種類の名前と、決めることの行の文に含まれる）
@@ -65,8 +65,8 @@ def spend_permit(folder: Path, ident: str) -> bool:
     return files.publish_record(files.question_file(folder, files.SPENT, ident), {"at": files.now()})
 
 
-def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optional[str]) -> dict[str, Any]:
-    """許す人への質問を残して返す。"""
+def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optional[str], audience: Optional[str] = None) -> dict[str, Any]:
+    """許す人への質問を残して返す。`audience` は子どものセッションの宛て先（`kids.audience_of`）。"""
     kinds = "・".join(op.kinds)
     shown = " ".join(op.text.split())
     shown = shown if len(shown) <= _SHOWN else f"{shown[:_SHOWN]}…"
@@ -85,6 +85,8 @@ def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optio
         recommendation={"option": REFUSE, "reason": note},
         operation={"kinds": list(op.kinds), "digest": op.digest},
     )
+    if audience is not None:
+        question[kids.AUDIENCE] = audience
     schema = json.loads((place_paths.CONTRACTS_DIR / "schemas" / "ask.schema.json").read_text(encoding="utf-8"))
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return files.publish_question(folder, question, schema["$defs"]["question"]["properties"]["version"]["const"], repo, session)

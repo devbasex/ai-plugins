@@ -43,7 +43,7 @@ from typing import Any, Optional
 from ndf.contracts import result
 from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
-from ndf.domains.ask import intake, verify, window
+from ndf.domains.ask import intake, kids, verify, window
 from ndf.domains.queue import (
     acceptance,
     arrival,
@@ -614,7 +614,7 @@ def _request_items() -> list[dict[str, Any]]:
             "repo": q["repo"],
             "result": "asking",
             "title": q["request"]["title"],
-            "reason": f"{q['question']}。{verify.answer_guide(q['id'])}",
+            "reason": f"{q['question']}。{verify.answer_guide(q['id'], guardian=kids.is_for_guardian(q))}",
             "asks": [q["id"]],
         }
         for q in found
@@ -808,12 +808,21 @@ def _common_waits(state: Mapping[str, Any], entries: Mapping[str, Any], pausing:
     return common + ([HANDS_FULL] if operations.hand_room({**state, "repos": entries}) <= 0 else [])
 
 
+def _with_audience(item: dict[str, Any]) -> dict[str, Any]:
+    """人へ問う項目に、子どものセッションでの宛て先を足す（#7510）。子ども宛ては Issue のマージの承認と遊んで確かめる回答だけである。"""
+    if item["result"] != "asking":
+        return item
+    source = kids.OWN_WORK if item["kind"] == "issue" and "approval" in item else None
+    audience = kids.audience_of(settings.opened_from(Path(item["repo"]), os.environ), source)
+    return item if audience is None else {**item, kids.AUDIENCE: audience}
+
+
 def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・リクエストの項目。"""
     own = frozenset(e["name"] for e in entries.values() if e["name"])
     items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
     stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries)
-    return items + stopped + _behind_items(entries) + _request_items()
+    return [_with_audience(item) for item in items + stopped + _behind_items(entries) + _request_items()]
 
 
 def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:

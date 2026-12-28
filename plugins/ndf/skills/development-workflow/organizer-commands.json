@@ -57,7 +57,7 @@
     "intake": {
       "when": "ndf supervisor が人へ出す質問を、フロントに出す前に捌く（回答は ndf ask answer、人へ出すのは ndf ask forward <ID> --file <JSON> --language <言語>、取り下げは ndf ask retract）",
       "command": "ndf ask list --intake",
-      "avoid": "設計の承認・要求の承認・リリースの承認・取り返しのつかない操作に代わりに回答する（形を確かめて人へ出す）",
+      "avoid": "設計の承認・要求の承認・リリースの承認・取り返しのつかない操作・見守る人宛ての質問に代わりに回答する（形を確かめて人へ出す）",
       "window": "screen",
       "events": ["intake"]
     },

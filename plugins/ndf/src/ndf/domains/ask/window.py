@@ -11,6 +11,8 @@
 | 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。フロントの一覧には、置いた質問と承認の行が並ぶ |
 | リンクを示す（`link`） | 本文に書く 1 行ずつの文 | 質問と承認の行の `links` の欄（`{kind, url, title}` の並び） |
 
+子どものセッションでは、質問と承認に宛て先（`kids`）を付ける。見守る人宛てのものは、どちらの窓口でも `AskUserQuestion` で問わずに残す（#7510）。
+
 窓口の判定は `window_kind` だけが持つ。重い部品は口の中で読む。
 """
 
@@ -21,13 +23,14 @@ import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ndf import contracts
+from ndf.core import settings as core_settings
 from ndf.core import tracker
-from ndf.domains.ask import shape, window_kind
+from ndf.domains.ask import kids, shape, window_kind
 from ndf.domains.ask.window_kind import CLI, SCREEN
 
 if TYPE_CHECKING:
@@ -65,13 +68,19 @@ def _gate_name(gate: Gate) -> str:
     return target_name(gate.target, gate.ticket) if commit is None else f"バージョン {gate.approval['version']}（{commit}）"
 
 
-def supervisor_answer(target: Target, head: Any) -> str:
-    """フロントが承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。リリースには、一部の Issue だけ直すときの書き方を添える（#7280）。"""
+def supervisor_answer(target: Target, head: Any, guardian: bool = False) -> str:
+    """フロントが承認の行に回答するコマンドの文（`ndf supervisor --approve`・`--reject`）。リリースには、一部の Issue だけ直すときの書き方を添える（#7280）。
+    `guardian` は見守る人宛ての承認か（#7510）。"""
     part = "。一部の Issue だけ直すなら、理由に「#<Issue の番号>: <直す所>」を 1 件ずつ改行で並べる" if target == RELEASE else ""
     return (
-        f"ndf supervisor --approve {target} --head {head} で承認し、"
+        f"ndf supervisor --approve {target} --head {head}{' --guardian' if guardian else ''} で承認し、"
         f"却下は ndf supervisor --reject {target} --head {head} --reason <理由> で回答する{part}"
     )
+
+
+def gate_audience(target: Target, cwd: Path, env: Mapping[str, str] = os.environ) -> Optional[str]:
+    """承認ゲートの宛て先。子どものセッションでなければ None（#7510）。作品へのマージは戻せるので子ども、リリースは見守る人。"""
+    return kids.audience_of(core_settings.opened_from(cwd, env), None if target == RELEASE else kids.OWN_WORK)
 
 
 def make_link(kind: str, url: str, title: str) -> dict[str, str]:
@@ -164,18 +173,48 @@ class Window:
         from ndf.domains.ask import files, verify
 
         if isinstance(subject, Gate):
-            return self._ask_gate(subject)
+            return self._ask_gate_of(subject)
         if files.is_learn(subject):
             return self._keep_learn(subject)
         if verify.is_request(subject):
             return self._keep_request(subject)
-        return self._ask_question(subject)
+        audience = kids.audience_of(core_settings.opened_from(self.cwd, self.env), str(subject["source"]))
+        return self._leave_question(subject) if audience == kids.GUARDIAN else self._ask_question(subject)
+
+    def _ask_gate_of(self, gate: Gate) -> Asked:
+        """承認ゲートを宛て先に合わせて問う。会話の相手は子どもなので、見守る人宛てなら会話では問わない。"""
+        audience = gate_audience(gate.target, self.cwd, self.env)
+        if audience is None:
+            return self._ask_gate(gate)
+        asked = self._show_gate(gate) if audience == kids.GUARDIAN else self._ask_gate(replace(gate, source=kids.OWN_WORK))
+        return replace(asked, metrics={**asked.metrics, kids.AUDIENCE: audience})
 
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
         raise NotImplementedError
 
     def _ask_gate(self, gate: Gate) -> Asked:
         raise NotImplementedError
+
+    def _leave_question(self, question: Mapping[str, Any]) -> Asked:
+        """質問を残し、会話は続けて回答を待つ。"""
+        kept = self._keep(question)
+        why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+        return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+
+    def _show_gate(self, gate: Gate) -> Asked:
+        """承認ゲートは AskUserQuestion を使わず、フロントの承認待ちの行を 1 行だけ返す（回答は ndf supervisor --approve・--reject）。"""
+        from ndf.domains.ask import beginner_exit
+
+        out = beginner_exit.Exit("ask", self.cwd, self.env, ruby=True)
+        head = gate.approval.get("head")
+        guardian = gate_audience(gate.target, self.cwd, self.env) == kids.GUARDIAN
+        what = str(gate.approval["what"]).replace("\n", " ")
+        line = f"{_gate_name(gate)} の{what}の承認を待つ（先頭 {str(head)[:12]}）。{supervisor_answer(gate.target, head, guardian)}"
+        links = self.link(_fixed_links(out, gate))
+        metrics = {"approval_line": out.text(line), "links": links}
+        out.record()
+        why = "AskUserQuestion で問わずに応答を終え、フロントの回答が ndf supervisor --approve・--reject で届くのを待つ"
+        return Asked(self.name, why, metrics=metrics)
 
     def _put(self, question: Mapping[str, Any]) -> dict[str, Any]:
         """この会話の質問として置く。"""
@@ -191,7 +230,7 @@ class Window:
 
     def _keep(self, question: Mapping[str, Any]) -> dict[str, Any]:
         kept = self._put(question)
-        if not self._is_shown(kept["id"]):  # 前の質問の回答を待つ間は知らせない。回答すると一覧に出る（#6701）
+        if not self._is_shown(kept):  # 前の質問の回答を待つ間は知らせない。回答すると一覧に出る（#6701）
             return kept
         try:
             self.notify("question", kept["question"])
@@ -199,22 +238,25 @@ class Window:
             print(f"質問 {kept['id']} の知らせを送れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return kept
 
-    def _is_shown(self, ident: str) -> bool:
-        """置いた質問がフロントの一覧に出ているか。1 回に 1 つの利用者では、前の質問の回答を待つ間は出ない。"""
+    def _is_shown(self, kept: Mapping[str, Any]) -> bool:
+        """置いた質問がフロントの一覧に出ているか。1 回に 1 つの利用者では、前の質問の回答を待つ間は出ない。
+        見守る人宛ての質問は、子どもへの質問を待たせず、待ちもしない。"""
         from ndf.core import places
         from ndf.domains.ask import choose, intake, store
 
-        if not choose.only_choices(self.cwd, self.env):
+        if kids.is_for_guardian(kept) or not choose.only_choices(self.cwd, self.env):
             return True
-        waiting = [q for q in store.questions(places.resolve("ndf-ask", self.cwd), False) if intake.shown(q)]
-        return any(q["id"] == ident for q in choose.one_at_a_time(waiting)[0])
+        waiting = [
+            q for q in store.questions(places.resolve("ndf-ask", self.cwd), False) if intake.shown(q) and not kids.is_for_guardian(q)
+        ]
+        return any(q["id"] == kept["id"] for q in choose.one_at_a_time(waiting)[0])
 
     def _keep_request(self, request: Mapping[str, Any]) -> Asked:
         """検証リクエストは、どちらの窓口でも残し、回答の仕方を会話が人へ伝える（回答は人だけが記録する）。"""
         from ndf.domains.ask import choose, verify
 
         kept = self._keep(verify.stored(request))
-        guide = verify.answer_guide(kept["id"], choose.only_choices(self.cwd, self.env))
+        guide = verify.answer_guide(kept["id"], choose.only_choices(self.cwd, self.env), kids.is_for_guardian(kept))
         why = (
             f"検証リクエスト {kept['id']} を出した。人へ検証リクエストを出したことと回答の仕方を伝える: {guide}。"
             "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
@@ -302,23 +344,10 @@ class Screen(Window):
     asks_in_conversation = False
 
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
-        kept = self._keep(question)
-        why = f"質問 {kept['id']} を出した。next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
-        return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+        return self._leave_question(question)
 
     def _ask_gate(self, gate: Gate) -> Asked:
-        """承認ゲートは AskUserQuestion を使わず、フロントの承認待ちの行を 1 行だけ返す（回答は ndf supervisor --approve・--reject）。"""
-        from ndf.domains.ask import beginner_exit
-
-        out = beginner_exit.Exit("ask", self.cwd, self.env, ruby=True)
-        head = gate.approval.get("head")
-        what = str(gate.approval["what"]).replace("\n", " ")
-        line = f"{_gate_name(gate)} の{what}の承認を待つ（先頭 {str(head)[:12]}）。{supervisor_answer(gate.target, head)}"
-        links = self.link(_fixed_links(out, gate))
-        metrics = {"approval_line": out.text(line), "links": links}
-        out.record()
-        why = "AskUserQuestion で問わずに応答を終え、フロントの回答が ndf supervisor --approve・--reject で届くのを待つ"
-        return Asked(self.name, why, metrics=metrics)
+        return self._show_gate(gate)
 
     def link(self, links: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
         return [dict(row) for row in links]
@@ -352,11 +381,15 @@ def put_question(
     会話の外で動く `ndf supervisor` は会話を止めて問えないので、窓口によらずここで置く。オーガナイザーとフロントは
     `ndf supervisor --status` の `asks` で読み、知らせは計画の知らせ（`notify`）が送る。
     `intake`（`intake.entry`）があれば、オーガナイザーの受け付けに置き、捌かれるまでフロントに出さない（#6518）。
-    段階のある利用者には、直した文を元の文に添えて残す（#6700。人へ見せる所が `beginner_exit.shown_question` で差し替える）。"""
+    段階のある利用者には、直した文を元の文に添えて残す（#6700。人へ見せる所が `beginner_exit.shown_question` で差し替える）。
+    子どものセッションの質問には宛て先を付ける。見守る人宛ての文は、子どもの段階に合わせて直さない（#7510）。"""
     from ndf.core import places
     from ndf.domains.ask import beginner_exit, store
 
-    fixed = beginner_exit.fixed_question(question, "ask", cwd, env)
+    if kids.AUDIENCE not in question:  # 理由を選ぶ質問は、元の検証リクエストの宛て先を持って来る
+        audience = kids.audience_of(core_settings.opened_from(cwd, env), str(question["source"]))
+        question = question if audience is None else {**question, kids.AUDIENCE: audience}
+    fixed = dict(question) if kids.is_for_guardian(question) else beginner_exit.fixed_question(question, "ask", cwd, env)
     kept = fixed if intake is None else {**fixed, "intake": dict(intake)}
     return store.keep_question(places.prepare("ndf-ask", cwd), kept, repo, session)
 

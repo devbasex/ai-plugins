@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.core import tracker
-from ndf.domains.ask import approval_proof, window
+from ndf.domains.ask import approval_proof, kids, window
 from ndf.domains.queue import release_fixes
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -102,17 +102,15 @@ def ask_release(world: World, main: str, level: str, got: Mapping[str, Any]) -> 
     material = got["approval"]
     held = _unready(world, main, material)
     commit = window.pinned_commit(material)
+    how = how_to_answer(RELEASE, material.get("head"), window.gate_audience(RELEASE, Path(main)) == kids.GUARDIAN)
     if commit is not None:
-        question = (
-            f"コミット {commit} をバージョン {material['version']} として本番へ出すか（何を承認するかと材料は approval）。"
-            f"{how_to_answer(RELEASE, material['head'])}"
-        )
+        question = f"コミット {commit} をバージョン {material['version']} として本番へ出すか（何を承認するかと材料は approval）。{how}"
     elif held:
         question = f"版上げの PR {material['pr']} の承認はまだ問わない（{held}）。揃えば問う"
     else:
         question = (
             f"バージョン {material['version']} を出し、版上げの PR {material['pr']} を本番へマージするか（何を承認するかと材料は approval）。"
-            f"{how_to_answer(RELEASE, material['head'])}"
+            f"{how}"
         )
     return release_row(level, **{**got, "reason": question, HELD: held})
 

@@ -69,6 +69,8 @@ def _in_conversation(ctx) -> Optional[Verdict]:
 
 
 def check(ctx, svc) -> Optional[Verdict]:
+    if svc.decided:  # 前の guard（子どもの会話の kids-ask）が止めた質問に、別の出し方を重ねて返さない
+        return None
     if window_kind.asks_in_conversation(ctx.env):
         return _in_conversation(ctx)
     source, questions = (signals.question_source(ctx.tool_input), ctx.tool_input.get("questions"))

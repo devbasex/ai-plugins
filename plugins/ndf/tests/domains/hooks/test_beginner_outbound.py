@@ -203,3 +203,34 @@ def test_a_push_to_the_remote_in_the_setting_is_not_stopped(at):
     (repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "remote": "mine"}), encoding="utf-8")
     assert _type(repo, "git push mine main") is None
     assert _type(repo, "git push elsewhere main") is not None
+
+
+@pytest.mark.parametrize("mission", ["", "1"], ids=["開発", "ミッションのセッション"])
+def test_a_child_session_asks_the_guardian_and_waits_for_the_permit(at, monkeypatch, capsys, mission):
+    """段（kids.stage）だけで止まり、見守る人が許すまで進まず、見守る人のものでない回答は受けない（#7510）。"""
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g3")
+    monkeypatch.setenv("NDF_MISSION_SESSION", mission)
+    repo = at(None, flag=False)
+    monkeypatch.chdir(repo)
+    assert _type(repo, PUBLISH) is not None
+    (question,) = _questions()
+    assert question["audience"] == "guardian"
+    assert contracts.schema_errors(question, shape.SCHEMA) == []
+    assert _answer(capsys, question["id"], "許す")["cause"]["kind"] == "refused"
+    assert _type(repo, PUBLISH) is not None  # 回答が無い間は、もう一度実行しても進まない
+    assert cli.main(["answer", question["id"], "--option", "許す", "--guardian"]) == 0
+    assert _type(repo, PUBLISH) is None
+
+
+def test_a_mission_session_of_an_adult_is_not_stopped(at, monkeypatch):
+    monkeypatch.setenv("NDF_MISSION_SESSION", "1")
+    assert _type(at(KIDS), PUBLISH) is None
+
+
+def test_a_child_session_asks_before_making_a_new_work_and_lets_undoable_work_through(at, monkeypatch):
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g3")
+    repo = at(None)
+    assert _type(repo, "gh repo create game2 --private") is not None
+    assert _questions()[0]["operation"]["kinds"] == ["新しい作品を作る"]
+    for command in ("git revert HEAD", "git merge work", "gh pr merge 1 --merge", "git push origin main"):
+        assert _type(repo, command) is None

@@ -163,6 +163,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `process-wait` | PreToolUse（Bash） | `pgrep -f` / `pkill -f` をループで繰り返す待ちを止め、完了マーカーのファイルか Monitor で待つよう勧める |
 | `human-action` | PreToolUse（Bash） | 会話を起動したフロント（`NDF_ASK_SCREEN`）があるとき、人の操作を待つコマンド（`gh auth refresh`・`gh auth login`）を前景で打つ呼び出しを止め、`run_in_background` で裏で流すよう返す |
 | `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継へ渡し、待ちの知らせを送信待ちへ書く |
+| `kids-ask` | PreToolUse（AskUserQuestion） | 設定 `kids.stage` がある子どもの会話で、作品の中で戻せることのほかの質問を止め、`ndf ask` で見守る人へ出すよう返す |
 | `ask-redirect` | PreToolUse（AskUserQuestion） | 会話を起動したフロント（`NDF_ASK_SCREEN`）があるとき、複数を選ぶ質問のほかは止め、`ndf ask` で出し直すよう返す。承認ゲート（`ndf-gate:`）は `ndf run` の承認待ちとしてフロントに出す道を返す |
 | `ask-unread` | SessionStart | 会話を再開したとき、止まっている間に届いた `ndf ask` の回答を 1 回だけ渡す |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める。`ndf ask` の回答待ちは通す。NDF が非対話で起動した子の会話は見ない |
@@ -174,7 +175,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 （例 `NDF_HOOK_OFF=sleep,heredoc`）。
 
 nd-factory のミッションのセッションでは、環境変数 `NDF_MISSION_SESSION` が、操作を止める guard だけ（`contracts/hooks/guards.json` の
-`mission_off` の 11 個）と、Skill の本文の行いの縛りを外します。承認ゲートの回答は、このセッションでも人が行います。
+`mission_off` の 10 個。外へ出る操作の guard `beginner-outbound` も、子どもの会話のほかでは止めません）と、Skill の本文の行いの縛りを外します。承認ゲートの回答は、このセッションでも人が行います。
 
 Codex の hook は Codex 側で明示的に有効化するまで実行されません。`~/.codex/config.toml` の `[hooks.state]` に対象 hook の
 `enabled = true` が必要です。`/hooks` で対象 hook を確認し、利用するプロジェクトで有効化してください。
