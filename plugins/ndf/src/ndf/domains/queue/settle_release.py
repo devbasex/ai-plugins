@@ -41,6 +41,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.queue.answers import HELD, approve_release
 from ndf.domains.queue.judge_materials import release_disabled
+from ndf.domains.queue.judge_needs import RELEASE_QUIET, STOP_MET
 from ndf.domains.run import on_github, record, release_change
 
 if TYPE_CHECKING:
@@ -95,6 +96,17 @@ def _met(world: World, main: str, entry: Mapping[str, Any], until: Optional[int]
         with collect_failure(errors, f"「まだ出さない」に添えた条件の {issue_name(entry, until)} が閉じたかを読めない"):
             met = world.issue_closed(main, until)
     return met
+
+
+def stop_marks(world: World, main: str, entry: Mapping[str, Any], lines: int) -> dict[str, bool]:
+    """人の「まだ出さない」に添えた条件について、判断の材料に足す項目（#7501）。条件が満ちていれば `STOP_MET`、まだ満ちず、前の判断の後の変更
+    `lines` 行も判断を回す起点の量に届かなければ `RELEASE_QUIET`。条件付きの止めが無ければ空。"""
+    stop = entry.get(RELEASE_STOP)  # 前の形の計画の途中の周には項目が無い
+    if stop is None or stop["until"] is None:
+        return {}
+    if _met(world, main, entry, stop["until"], []):  # 読めない理由は、判断を計画へ写すときに残る
+        return {STOP_MET: True}
+    return {RELEASE_QUIET: True} if lines < world.limits(main)["changed_lines"] else {}
 
 
 def _stop(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> dict[str, Any]:

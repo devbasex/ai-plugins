@@ -813,7 +813,7 @@ def new_in_scope(entry: Mapping[str, Any]) -> list[str]:
     if seen is None or entry["queue"]:
         return []
     known = {*seen, *verify_cycle.watched_issues(entry)}
-    return [f"流してよい範囲に新しい Issue: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in known]
+    return [f"{trigger.NEW_IN_SCOPE}: {issue_name(entry, n)}" for n in entry[INSIDE] if n not in known]
 
 
 def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:

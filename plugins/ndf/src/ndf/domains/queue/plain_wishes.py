@@ -108,10 +108,11 @@ def reordered(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> 
     return queue
 
 
-def answer_of(entry: Mapping[str, Any], queue: Sequence[int]) -> dict[str, Any]:
+def answer_of(
+    entry: Mapping[str, Any], queue: Sequence[int], evidence: str = "要望の文だけで決まるので、AI を呼ばずに反映した"
+) -> dict[str, Any]:
     """並び `queue` だけを変える、判断の回答と同じ形の値。人への質問は、流すと頼まれた Issue のもの以外を残す。"""
     schema = contracts.load_schema(judge_materials.SCHEMA)
     lists = [key for key in schema["required"] if schema["properties"][key].get("type") == "array"]
     kept = [a for a in open_asks(entry) if a["issue"] not in queue]
-    evidence = "要望の文だけで決まるので、AI を呼ばずに反映した"
     return {**{key: [] for key in lists}, "queue": list(queue), "ask": kept, "release": None, "evidence": evidence}

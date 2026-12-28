@@ -45,6 +45,8 @@ from ndf.domains.run.start_conditions import (
     read_conditions,
 )
 
+# 条件待ちの行の、本文から読んだ条件の行の項目
+AWAITING = "awaiting"
 # `count` の検索を読み直す最短の秒の設定
 COUNT_EVERY = "queue.count"
 # 条件待ちの行の項目の名前: 「変更要求」の回答がある設計の PR と、その PR がマージ済みで設計を直すために流すか（#7192）
@@ -99,7 +101,7 @@ def blocks_start(row: Mapping[str, Any]) -> bool:
 
 def unticked_human(row: Mapping[str, Any]) -> list[str]:
     """`## 進行` に結果が書かれて済んだ、行頭のチェックの無い `human:` の行の文。"""
-    return [c["text"] for c in row["awaiting"] if c["kind"] == HUMAN and c["met"] and not c["checked"]]
+    return [c["text"] for c in row[AWAITING] if c["kind"] == HUMAN and c["met"] and not c["checked"]]
 
 
 def waits_row(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -140,7 +142,7 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
     """本文から条件待ちの行を作る。`progress` は条件を初めて読んだときの `## 進行`（人の作業が済んだかを比べる元）。"""
     progress = leftover.progress_of(row["body"])
     first = progress if old is None else old["progress"]
-    kept = {} if old is None else {(c["kind"], c["text"]): c for c in old["awaiting"]}
+    kept = {} if old is None else {(c["kind"], c["text"]): c for c in old[AWAITING]}
     found = read_conditions(row["body"]) or [{"kind": HUMAN, "text": NO_CONDITIONS, "checked": False}]
     reported = _human_reported(found, progress, first)
     for c in found:
@@ -152,7 +154,7 @@ def _wait_row(row: Mapping[str, Any], old: Optional[Mapping[str, Any]]) -> dict[
         "issue": row["number"],
         "updated_at": row["updated_at"],
         "progress": first,
-        "awaiting": found,
+        AWAITING: found,
         "confirms": confirms,
         REDESIGN: criteria_marks.redesign_of(row["body"]),
         BUILDS: row["body"] is not None and criteria_marks.builds_next(row["body"]),
@@ -184,7 +186,7 @@ def mark_unbuilt(waits: Iterable[dict[str, Any]], unbuilt: Collection[int]) -> N
 
 
 def _open_of_kind(waits: Iterable[Mapping[str, Any]], kind: str) -> list[dict[str, Any]]:
-    return [c for w in waits for c in w["awaiting"] if c["kind"] == kind and not c["met"]]
+    return [c for w in waits for c in w[AWAITING] if c["kind"] == kind and not c["met"]]
 
 
 def bugs_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -222,7 +224,7 @@ def unmet_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     待たない（設計の PR のマージで残った行。#7077）。"""
     if row.get(REDESIGNING):
         return []
-    return [c for c in row["awaiting"] if not c["met"] and not (row.get(BUILDS) and c["kind"] == CHECK)]
+    return [c for c in row[AWAITING] if not c["met"] and not (row.get(BUILDS) and c["kind"] == CHECK)]
 
 
 def verified(row: Mapping[str, Any]) -> bool:
@@ -231,12 +233,12 @@ def verified(row: Mapping[str, Any]) -> bool:
     作る前に `check:` を待っていただけなので閉じない（#7453）。`confirms` の無い行は、この項目を足す前の計画に残った行である。"""
     if row.get(REDESIGN) is not None or row.get(BUILDS) or row.get(UNBUILT):
         return False
-    return bool(row.get("confirms") or row.get(DESIGNED)) or any(c["kind"] == CHECK for c in row["awaiting"])
+    return bool(row.get("confirms") or row.get(DESIGNED)) or any(c["kind"] == CHECK for c in row[AWAITING])
 
 
 def closing_reason(row: Mapping[str, Any]) -> tuple[str, str]:
     """条件の揃った確認の Issue（`verified`）を閉じる理由と、本文に残す根拠。"""
-    if row.get(DESIGNED) and all(c["kind"] == DECIDE for c in row["awaiting"]):
+    if row.get(DESIGNED) and all(c["kind"] == DECIDE for c in row[AWAITING]):
         return DESIGN_DONE, f"設計が承認され、実装も確かめも残っていない（本文の `{design_only.HEADING}`）"
     return VERIFIED, "着手の条件がすべて済んだ（`check:` の行は ndf verify が確かめた）"
 
@@ -258,7 +260,7 @@ def wait_text(row: Mapping[str, Any]) -> str:
 
 def human_work_text(row: Mapping[str, Any]) -> str:
     """人がすることと、済んだことの書き方。"""
-    alone = sum(c["kind"] == HUMAN for c in row["awaiting"]) == 1
+    alone = sum(c["kind"] == HUMAN for c in row[AWAITING]) == 1
     return f"{' / '.join(c['text'] for c in human_work_of(row))}。{HUMAN_DONE if alone else HUMAN_DONE_EACH}"
 
 
@@ -267,12 +269,12 @@ def before_build(row: Mapping[str, Any]) -> bool:
     設計の承認が済んで実装の残らない Issue は、行が残っていてもこれから作らない（#7400）。"""
     if row.get(DESIGNED):
         return False
-    return row.get(REDESIGN) is not None or bool(row.get(BUILDS)) or any("design" in c for c in row["awaiting"])
+    return row.get(REDESIGN) is not None or bool(row.get(BUILDS)) or any("design" in c for c in row[AWAITING])
 
 
 def human_keys_of(row: Mapping[str, Any]) -> dict[str, str]:
     """人の作業の文 → 手順を直しても変わらないキー（済んだ行も含む。#7246）。"""
-    return acceptance_rows.row_keys(row["awaiting"])
+    return acceptance_rows.row_keys(row[AWAITING])
 
 
 def human_rows_of(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -309,7 +311,7 @@ def people_row(number: int, work: str, progress: Optional[str]) -> dict[str, Any
         "issue": number,
         "updated_at": None,
         "progress": progress,
-        "awaiting": [{"kind": HUMAN, "text": work, "checked": False, "met": False}],
+        AWAITING: [{"kind": HUMAN, "text": work, "checked": False, "met": False}],
     }
 
 

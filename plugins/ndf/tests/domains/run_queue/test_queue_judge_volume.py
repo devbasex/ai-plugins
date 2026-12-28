@@ -37,6 +37,8 @@ def _wait(number: int, kind: str, text: str) -> dict[str, Any]:
 def _materials(**over: Any) -> dict[str, Any]:
     issue = {"title": "題", "labels": ["bug"], "milestone": None, "body": None}
     plan_rows = {
+        **{key: [] for key in ("queue", "running", "asks", "approvals", "answers", "repeated", "holds", "stocktake_pending")},
+        **dict.fromkeys(("release_run", "release_ask", "release_answer", "release_stop")),
         "stuck": [{"issue": 21, "reason": "落ちた"}],
         "escalated": [],
         "waits": [_wait(31, "human", "human: 実機で見る"), _wait(32, "decide", "decide: A か B")],
@@ -47,10 +49,15 @@ def _materials(**over: Any) -> dict[str, Any]:
         "wishes": [],
         "stocktake": False,
         "plan": plan_rows,
-        "issues": [{"number": n, **issue} for n in (1, 2)],
+        "issues": [{"number": n, "sub_issues": {"total": 0, "completed": 0}, **issue} for n in (1, 2)],
         "runs": [{"name": "#21", "result": "stopped", "usd": 1.0}, {"name": "#22", "result": "stopped", "usd": 1.0}],
         "verifying": [{"issue": 41, "reason": "残り", "progress": None}, {"issue": 42, "reason": "残り", "progress": "見た"}],
         "check_waits": [],
+        "merged_pulls": [],
+        "ndf_faults": [],
+        "foreign": [],
+        "unreleased": {"since": "v1", "pulls": []},
+        "downstream": {"since": "v1", "waiting": []},
         "verify_environments": {"staging": {"about": "検証"}},
         **over,
     }
@@ -109,7 +116,9 @@ class Volume(Fake):
     """材料の行と、判断の AI へ渡した材料を残す偽物。"""
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
-        return _materials(reasons=looked["reasons"], wishes=[w["text"] for w in wishes])
+        pulls = [{"number": 70, "title": "直した"}] if self.lines else []  # 前の判断の後に PR が入った
+        unreleased = {"since": "v1", "pulls": pulls}
+        return _materials(reasons=looked["reasons"], wishes=[w["text"] for w in wishes], unreleased=unreleased)
 
     def judge(self, main: str, materials: Any, prior: Any = None) -> Any:
         self.told = getattr(self, "told", [])

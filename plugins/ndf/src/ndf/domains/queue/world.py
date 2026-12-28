@@ -611,12 +611,12 @@ class World(
             "stocktake": stocktake,
             "issues": opened,
             "held": held,
-            "merged_pulls": merged,
+            judge_materials.MERGED_PULLS: merged,
             "runs": [r for r in rows if r["result"] not in FINISHED],
             "ndf_faults": [dict(note) for note in faults.values()],
             VERIFYING: verifying,
             "downstream": pairs.with_releases(_read_or_error(lambda: self.downstream(main)), entry),
-            "unreleased": _read_or_error(lambda: self.release_scope(main)),
+            judge_needs.UNRELEASED: _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
             # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。先頭の組の後ろで測る。`queue_order.mix`。#6624・#7254）
             "queue_mix": {

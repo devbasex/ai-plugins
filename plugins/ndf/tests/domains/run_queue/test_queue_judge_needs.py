@@ -18,6 +18,7 @@ from .test_queue_plan import MAIN, Fake
 FREED = "出来事: キューが空いた"
 STOP = {"until": None, "evidence": "まだ出さない"}
 ROUTE = {"form": "tag", "strategy": "trunk", "versioned": True, "release_pr": True}
+RULES = {"release": ROUTE, "phase": "initial", "approval": {"production": False, "target": None}}
 HUMAN = {"kind": "human", "text": "human: 実機で見る", "checked": False, "met": False}
 DECIDE = {**HUMAN, "kind": "decide", "text": "decide: A か B"}
 
@@ -35,9 +36,10 @@ def _materials(plan_rows: dict[str, Any], **over: Any) -> dict[str, Any]:
     """開いている Issue 2 件が人の作業を待ち、人が「まだ出さない」と回答した計画の材料。"""
     rows = {**new_entry(), "release_stop": STOP, "waits": [_wait(1, HUMAN), _wait(2, HUMAN)], **plan_rows}
     return {
-        "repo": "o/r", "rules": {"release": ROUTE}, "reasons": [FREED], "wishes": [], "stocktake": False, "plan": rows,
+        "repo": "o/r", "rules": RULES, "reasons": [FREED], "wishes": [], "stocktake": False, "plan": rows,
         "issues": [_issue(1), _issue(2)], "runs": [], "ndf_faults": [], "verifying": [], "foreign": [], "check_waits": [],
-        "verify_environments": {"staging": {"about": "検証"}}, "themes": [], "theme_unknown": [], "theme_clash_unknown": [], **over,
+        "verify_environments": {"staging": {"about": "検証"}}, "themes": [], "theme_unknown": [], "theme_clash_unknown": [],
+        "merged_pulls": [], "unreleased": {"since": "v1", "pulls": []}, "downstream": {"since": "v1", "waiting": []}, **over,
     }  # fmt: skip
 
 
@@ -64,7 +66,7 @@ def _judge(monkeypatch: pytest.MonkeyPatch, folder: Path, materials: dict[str, A
     last = {"commit": "c1", "at": datetime.now(timezone.utc).isoformat(), "shown": shown}
     entry = {**new_entry(), "last": last, "authors": "all", "unjudged": ["キューが空いた"]}
     state = {**initial(), "repos": {MAIN: entry}}
-    seen = {"reasons": materials["reasons"], "metrics": {"commit": "c2"}}
+    seen = {"reasons": materials["reasons"], "metrics": {"commit": "c2", "lines": 0, "merged": 0}}
     judged = plan.queue_judge.__wrapped__(MAIN, state, seen)  # type: ignore[attr-defined]
     after = plan.queue_apply.__wrapped__(MAIN, state, seen, judged)  # type: ignore[attr-defined]
     return entry, after, sum(c[0] == "judge" for c in world.calls)
@@ -76,7 +78,8 @@ def test_流せる候補も捌くものも無くキューが空いただけな�
     before, state, asked = _judge(monkeypatch, tmp_path, _materials({}))
     after = state["repos"][MAIN]
     assert (asked, state["usd"]) == (0, 0.0)
-    assert (after["queue"], after["unjudged"], after["last"]) == ([], [], before["last"])  # 変わった分は次に AI を呼ぶ判断が受け取る
+    assert (after["queue"], after["unjudged"]) == ([], [])
+    assert {k: after["last"][k] for k in before["last"]} == before["last"]  # 変わった分は次に AI を呼ぶ判断が受け取る
     (row,) = state["judgments"]
     assert (row["reasons"], row["nothing_to_judge"], "error" in row) == ([FREED], True, False)
 
@@ -88,7 +91,7 @@ def test_流せる候補も捌くものも無くキューが空いただけな�
         ({}, {"reasons": ["出来事: #3 が止まった"]}),
         ({}, {"wishes": ["#1 はやらない"]}),
         ({}, {"stocktake": True}),
-        ({"waits": [_wait(1, HUMAN)]}, {}),  # #2 は流せる
+        ({"waits": [_wait(1, HUMAN)]}, {}),  # #2 は流せるが、前の判断が候補として見たかが残っていない
         ({}, {"issues": [_issue(1, body="書き換えた"), _issue(2)]}),
         ({"waits": [_wait(1, HUMAN, HUMAN), _wait(2, HUMAN)]}, {}),
         ({"waits": [_wait(1, DECIDE), _wait(2, HUMAN)]}, {}),
