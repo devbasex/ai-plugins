@@ -3,7 +3,7 @@
   "reason": "リポジトリに置けないキー（ユーザー・所有PC・個人設定）で、リポジトリの記録の対象でない。変えたい人が ndf settings で書く",
   "keys": {
     "beginner.stage": "1585a40c0343",
-    "features.beginner_mode": "3a040b0a21b7",
+    "features.beginner_mode": "6122d4b64e94",
     "notify.slack_channel": "c0bca56b4bf4",
     "notify.slack_mention": "8dd0000ea1e5",
     "queue.concurrency": "59ad74fab472",
