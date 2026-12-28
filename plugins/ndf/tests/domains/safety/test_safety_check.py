@@ -259,6 +259,25 @@ def test_a_loop_is_compared_with_the_destinations_of_the_files_it_loads(check, l
     assert _hits(got) == hits
 
 
+def test_build_lists_every_finding_in_one_order(check):
+    """現状固定: 1 つのファイルに宛て先・短い待ち・読み切れない待ちが重なり、別のファイルに待ちの無い繰り返しがあるときの、結果の並びと所。"""
+    plan = json.loads(Path(_plan()).read_text(encoding="utf-8"))
+    plan["destinations"].append({**DESTINATION, "host": "slow.example.com", "interval_seconds": 20})
+    Path("plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    Path("src").mkdir()
+    urls = "\n".join(f'get("https://{host}/")' for host in ("api.example.com", "slow.example.com", "other.example.net"))
+    Path("src/a.py").write_text(f"{urls}\ntime.sleep(50)\ntime.sleep(30)\ntime.sleep(pick())", encoding="utf-8")
+    Path("src/b.py").write_text('while True:\n    get("https://other.example.net/")', encoding="utf-8")
+    _, got = check("build", "--plan", "plan.json", "--source", "src")
+    assert [(one["rule"], one["level"], one["where"]) for one in got["items"]] == [
+        ("undeclared_destination", "care", "other.example.net"),
+        ("faster_than_plan", "care", "a.py（api.example.com）"),
+        ("unreadable_wait", "care", "a.py"),
+        ("loop_without_wait", "care", "b.py"),
+    ]
+    assert "30 秒で、設計の表の 60 秒より" in got["items"][1]["reason"]  # いちばん短い待ちで比べる
+
+
 def test_build_also_applies_the_plan_limits(check):
     Path("a.py").write_text("print(1)", encoding="utf-8")
     _, got = check("build", "--plan", _plan(methods=["auth_bypass"]), "--source", "a.py")

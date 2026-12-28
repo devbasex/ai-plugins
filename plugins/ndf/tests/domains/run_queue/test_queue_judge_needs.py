@@ -99,6 +99,7 @@ def test_流せる候補も捌くものも無くキューが空いただけな�
         ({"stuck": [{"issue": 9, "reason": "落ちた"}]}, {}),
         ({"stocktake_pending": [{"issue": 1, "action": "そのほか", "reason": "x"}]}, {}),
         ({}, {"theme_unknown": [1]}),
+        ({}, {"theme_clash_unknown": [1]}),
         ({"release_stop": None}, {}),  # バージョンを出すかを決める
         ({"release_stop": {**STOP, "until": 5}}, {}),  # 条件の Issue が閉じたかを判断が読み直す
     ],
