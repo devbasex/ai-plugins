@@ -1049,14 +1049,14 @@
         "stage": {
           "type": "string",
           "enum": ["g2", "g3", "g4", "g5", "g6", "junior_first", "junior_familiar"],
-          "description": "子どものセッションの段（段ごとの決まりは contracts/kids/writing.json）。会話の指示の先頭に、使ってよい字・言葉の調子・1 文の長さの決まりを入れる。並びの前ほど小さく、書いた値の中で最も前の段が効く。知らない段なら、理由を出して発言を断る。無ければ何も入れない。features.beginner_mode には依らない",
+          "description": "子どものセッションの段（段ごとの決まりは contracts/kids/writing.json）。会話の指示の先頭に、使ってよい字・言葉の調子・1 文の長さの決まりを入れ、ndf run は工程 game で、段の基盤と例題（contracts/kids/game.json）の順に進める。並びの前ほど小さく、書いた値の中で最も前の段が効く。知らない段なら、理由を出して発言を断り、ndf run は止まる。無ければ何も変えない。features.beginner_mode には依らない",
           "x-ndf": {
             "scopes": ["user", "pc", "launch"],
             "env": "NDF_KIDS_STAGE",
             "merge": "min",
             "applies": "launch",
             "since": "12.20.13",
-            "description_en": "Kids mode stage; puts the rules for allowed kanji, tone and sentence length at the top of the session instructions. The earliest stage in the list among the written values wins, an unknown stage is refused with a reason, and nothing is added when unset"
+            "description_en": "Kids mode stage; puts the rules for allowed kanji, tone and sentence length at the top of the session instructions, and ndf run uses the game workflow with the examples for the stage. The earliest stage in the list among the written values wins, an unknown stage is refused with a reason, and nothing changes when unset"
           }
         },
         "kanji": {
@@ -1155,7 +1155,7 @@
     },
     {
       "by": "ndf run",
-      "when": "build の AI へ確かめに使える環境の名前（verify.environments）を渡すとき"
+      "when": "build の AI へ確かめに使える環境の名前（verify.environments）を渡すときと、工程 game で進めるかと基盤と例題を段（kids.stage）で決めるとき"
     },
     {
       "by": "ndf safety",

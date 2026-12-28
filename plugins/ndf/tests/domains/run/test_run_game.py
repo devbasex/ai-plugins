@@ -209,3 +209,11 @@ def test_回答は人だけが_選択肢の名前で記録する(
 def test_質問の文は_一番下の段階の漢字だけで書く() -> None:
     texts = [json.dumps(PLAY[form], ensure_ascii=False) for form in ("ask", "where")]
     assert [found for text in texts for found in beginner.kanji_outside(text, STAGES[0]["stage"])] == []
+
+
+def test_ビギナーモードの設定だけなら_キッズモードの決まりを足さず_作った物も見ない(repo: Path, at_stage: Any) -> None:
+    outside, data = _start(repo, at_stage)  # 例題の進み具合のファイルを書かずに、遊ぶ所まで進む
+    assert (data["status"], data["step"], data["repairs"]) == ("waiting", "play", 0)
+    rules = next(s for s in GAME["steps"] if s["id"] == "build")["rules"]
+    assert f"- {rules}\n- " in outside.prompts[0]
+    assert not any(word in outside.prompts[0] for word in ("例題", "p5.js", "Phaser", "examples.json"))

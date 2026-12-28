@@ -14,7 +14,7 @@ from typing import Any, Optional
 from ndf.core import issue_body
 from ndf.domains.ask import files
 from ndf.domains.ask import play as asks
-from ndf.domains.run import compose, leftover, on_github
+from ndf.domains.run import compose, kids_game, leftover, on_github
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.flow import Edited, Job, Waiting, now
 from ndf.domains.run.outside import Failed
@@ -37,7 +37,9 @@ class Remade(Edited):
 
 
 def preview(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """検証環境を起動して遊ぶ所の URL を記録に残し、画面の読み込みを確かめる。読み込めなければ直しへ渡す。"""
+    """検証環境を起動して遊ぶ所の URL を記録に残し、画面の読み込みを確かめる。読み込めなければ直しへ渡す。
+    キッズモードなら、起動の前に、段の基盤と例題の決まりに合うかを見る（#7511）。"""
+    kids_game.refuse_broken_rules(job)
     entry = job.outside.open_preview(job.tree, step["kind"])
     job.save(**{URL: entry.url})
     if entry.command is None:
