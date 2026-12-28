@@ -1,0 +1,19 @@
+{
+  "summary": "キッズモードの子どものセッションの指示（設計: docs/ndf/detail/beginner-mode.md の「子どものセッションの指示」。#7509）。会話の始めに、ほかの案内より先に入れる。stages の行の並びが設定 kids.stage の enum の順で、kanji は設定 kids.kanji（使ってよい字の表）が無いときに使う学年の漢字の表（contracts/beginner/kanji.json）の行、tone は言葉の調子、sentence は 1 文の長さの決まりである。コードは段の名前で分岐しない",
+  "owner": "#7509（子どものセッションの指示）",
+  "head": "【ndf-kids】この会話の相手は子どもである（段: {stage}・{label}）。子どもへ返す文は、ほかの指示の書き方より先に、次の決まりで書く:",
+  "tone": "言葉の調子: {tone}",
+  "sentence": "1 文の長さ: {sentence}",
+  "reading": "使ってよい字の表に無い漢字を含む語は、{漢字|かんじ} の形で読みを付けて書く。読みは、ひらがなかカタカナだけで書く",
+  "as_is": "コードの囲みの中・コードの中の名前・コマンド・ログは、直さず、読みも付けずに書く",
+  "kanji": "使ってよい字の表（読みを付けずに書いてよい漢字）: {kanji}",
+  "stages": [
+    {"stage": "g2", "label": "小学 2 年", "kanji": "grade2", "tone": "です・ます。文節の間に空白を入れる（分かち書き）", "sentence": "20 字ほどまで"},
+    {"stage": "g3", "label": "小学 3 年", "kanji": "grade3", "tone": "です・ます。文節の間に空白を入れる（分かち書き）", "sentence": "20 字ほどまで"},
+    {"stage": "g4", "label": "小学 4 年", "kanji": "grade4", "tone": "です・ます", "sentence": "30 字ほどまで"},
+    {"stage": "g5", "label": "小学 5 年", "kanji": "grade5", "tone": "です・ます", "sentence": "30 字ほどまで"},
+    {"stage": "g6", "label": "小学 6 年", "kanji": "grade6", "tone": "です・ます", "sentence": "30 字ほどまで"},
+    {"stage": "junior_first", "label": "中学生・初めて", "kanji": "grade6", "tone": "です・ます", "sentence": "40 字ほどまで"},
+    {"stage": "junior_familiar", "label": "中学生・慣れた", "kanji": "joyo", "tone": "です・ます", "sentence": "決めない"}
+  ]
+}

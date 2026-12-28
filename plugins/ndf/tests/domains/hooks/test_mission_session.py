@@ -9,14 +9,14 @@ from ndf.domains.hooks.context import HookContext
 
 from ._hooks import bash, call_entry, sample, stop
 
-# 設計書（nd-factory の mission-freedom.md の「ai-plugins で要る変更」）の 11 個と、残りの 13 個
+# 設計書（nd-factory の mission-freedom.md の「ai-plugins で要る変更」）の 11 個と、残り
 STOPPED = {
     "context-limit", "heredoc", "rm-variable", "env-dump", "sleep", "process-wait",
     "human-action", "ask-redirect", "beginner-outbound", "stop-wait", "unattended",
 }  # fmt: skip
 KEPT = {
     "turn", "session", "training", "upgrades", "login", "relay-hold", "ask-unread", "organizer", "butler",
-    "ask-forward", "relay-busy", "ask-answered", "ask-closed", "relay-marker",
+    "ask-forward", "relay-busy", "ask-answered", "ask-closed", "relay-marker", "kids",
 }  # fmt: skip
 QUESTION = {"questions": [{"question": "どれにしますか", "header": "案", "options": [{"label": "甲"}, {"label": "乙"}]}]}
 
