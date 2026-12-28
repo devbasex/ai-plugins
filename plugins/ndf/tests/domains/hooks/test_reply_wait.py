@@ -1,4 +1,4 @@
-"""ルールの前置き（10 系から移した `classify_reply_wait`）の正誤（#4000 の受け入れ条件 0）。
+"""ルールの前置き（10 系から移した本文の判定）の正誤（#4000 の受け入れ条件 0）。
 
 例の組は 10 系の `plugins/ndf/scripts/tests/fixtures/wait_notice_corpus.json`（`ndf--v10.27.77`）を移したもので、
 ai-plugins の対話のセッションで利用者の入力の直前に終わった実際の応答 225 件である（認証情報の保管先・ファイル名・変数名は
@@ -19,6 +19,8 @@ CORPUS = Path(__file__).parent / "fixtures" / "wait-corpus.json"
 # 10 系の判定が例の組で出した正誤（#4000 の「10 系との比較」）。移した判定はこれを下回らない
 LEAST_CAUGHT = 74
 MOST_FALSE = 5
+# 例の組が、待ちでない応答に付けたラベル
+NOT_WAIT = "待ちでない"
 
 
 def _examples() -> list[dict]:
@@ -30,14 +32,14 @@ def _is_wait(text: str) -> bool:
 
 
 def test_the_rule_catches_no_fewer_waits_than_the_10_series():
-    waits = [e for e in _examples() if e["label"] != reply_wait.NONE]
+    waits = [e for e in _examples() if e["label"] != NOT_WAIT]
     caught = sum(_is_wait(e["text"]) for e in waits)
     assert len(waits) == 79
     assert caught >= LEAST_CAUGHT
 
 
 def test_the_rule_misreads_no_more_reports_than_the_10_series():
-    reports = [e for e in _examples() if e["label"] == reply_wait.NONE]
+    reports = [e for e in _examples() if e["label"] == NOT_WAIT]
     misread = sum(_is_wait(e["text"]) for e in reports)
     assert len(reports) == 146
     assert misread <= MOST_FALSE

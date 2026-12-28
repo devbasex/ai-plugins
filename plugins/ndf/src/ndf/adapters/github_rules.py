@@ -22,8 +22,6 @@ REQUIRED_RULE = "required_status_checks"
 REVIEW_COUNT = "required_approving_review_count"
 # ブランチの GET（`branches/<branch>`）の従来の保護の項目
 PROTECTION = "protection"
-# ルールセットの必須チェックの送り手の GitHub App の項目（`parameters.required_status_checks` の要素）
-INTEGRATION_ID = "integration_id"
 # 規則のパラメータの項目・merge queue の規則の種類・merge queue のマージの方式の項目
 PARAMETERS, QUEUE_RULE, QUEUE_METHOD = "parameters", "merge_queue", "merge_method"
 

@@ -36,7 +36,6 @@ class Verdict(str, Enum):
 # 承認の証跡が無いときの `ndf ci merge --production-gate` の終え方。stop は承認待ち、defer はマージせずに ok、stale は
 # approval_stale（工程が組むプランの値 `progress.invoke.PRODUCTION_GATE` も同じ語を使う）
 STOP, DEFER, STALE = "stop", "defer", "stale"
-GATES = (STOP, DEFER, STALE)
 
 
 def on_channel(row: object, channel: str) -> bool:

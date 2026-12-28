@@ -741,7 +741,6 @@
   "plugins/ndf/tests/testing/test_means.py": 0.1,
   "plugins/ndf/tests/testing/test_records.py": 0.0,
   "plugins/ndf/tests/testing/test_related.py": 0.1,
-  "plugins/ndf/tests/testing/test_scoped.py": 0.0,
   "plugins/ndf/tests/testing/test_slots.py": 0.1,
   "plugins/ndf/tests/testing/test_weight.py": 0.7,
   "plugins/ndf/tests/worker/test_closing.py": 0.2,
