@@ -20,6 +20,10 @@ from ndf.domains.run.trackers import Tracker, milestone_title
 
 # 判断の AI の回答の形
 SCHEMA = "workflow/queue/judge.schema.json"
+# 材料の、前の判断から変わっていない行の番号を並べる項目（`judge_diff`）
+UNCHANGED = "unchanged"
+# 材料の、確かめる環境の項目
+ENVIRONMENTS = "verify_environments"
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める
 BODY = 300
 
@@ -106,6 +110,14 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
         },
     )
     return rules
+
+
+def release_disabled(judged: Mapping[str, Any]) -> bool:
+    """判断の材料のリポジトリの決まりで、版上げの PR を作らない（リリースの形が無い・`release_pr` が偽）か。決まりが無ければ偽（#6010）。"""
+    if "rules" not in judged:
+        return False
+    form = judged["rules"].get("release")
+    return form is None or not form[RELEASE_PR]
 
 
 def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, list[int]]:

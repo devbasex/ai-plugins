@@ -21,18 +21,15 @@ from typing import Any, NamedTuple, Optional
 from ndf.domains.queue import start_waits
 from ndf.domains.queue.decisions import is_gate
 from ndf.domains.queue.events import STOCKTAKE
-from ndf.domains.queue.judge_materials import has_check_result
+from ndf.domains.queue.judge_materials import ENVIRONMENTS, UNCHANGED, has_check_result
 from ndf.domains.queue.referee import escalated_decisions
 from ndf.domains.queue.shape import FACTS, THEMES, VERIFYING, WAITS
 from ndf.domains.queue.wish_runs import mentioned_numbers
 
 # 計画の `last` に残す、前の判断に載せた行の指紋の項目
 SHOWN = "shown"
-# 材料の、変わっていない行の番号を並べる項目
-UNCHANGED = "unchanged"
 # 判断に使わず、読むたびに変わるか量だけを増やす項目
 _NOISE = frozenset({"checked_at", "tokens", "usd", "usd_estimated", "usd_metered"})
-ENVIRONMENTS = "verify_environments"
 
 
 class Changed(NamedTuple):

@@ -28,7 +28,6 @@ from ndf.domains.queue.shape import (
     RELEASE_ASK,
     RELEASE_HELD,
     RELEASE_MISMATCH,
-    RELEASE_PR,
     RELEASE_RUN,
     RELEASE_STOP,
     RELEASE_TOLD,
@@ -41,6 +40,7 @@ from ndf.domains.queue.shape import (
     release_state,
 )
 from ndf.domains.queue.answers import HELD, approve_release
+from ndf.domains.queue.judge_materials import release_disabled
 from ndf.domains.run import on_github, record, release_change
 
 if TYPE_CHECKING:
@@ -77,14 +77,6 @@ def release_unversioned(judged: Mapping[str, Any]) -> bool:
     """判断の材料のリポジトリの決まりで、版数を持たない（リリースの形の `versioned` が偽）か。決まりが無ければ偽（#5919）。"""
     form = judged["rules"].get("release") if "rules" in judged else None
     return form is not None and form[VERSIONED] is False
-
-
-def release_disabled(judged: Mapping[str, Any]) -> bool:
-    """判断の材料のリポジトリの決まりで、版上げの PR を作らない（リリースの形が無い・`release_pr` が偽）か。決まりが無ければ偽（#6010）。"""
-    if "rules" not in judged:
-        return False
-    form = judged["rules"].get("release")
-    return form is None or not form[RELEASE_PR]
 
 
 def _release_question(level: str, version: str, scope: Mapping[str, Any]) -> str:
