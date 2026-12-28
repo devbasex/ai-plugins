@@ -11,6 +11,7 @@
    この間隔を待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
    材料は、前の判断から変わった分だけにする（`judge_diff`。#7197）。流す・順を変えるだけの要望は、判断の前に AI を呼ばずに反映し（`plain_wishes`）、
    ほかの要望は急ぎでなければ `queue.wish-gather` の秒だけ待って、続けて届いた要望と出来事を 1 回の判断にまとめる。
+   起点がキューが空いたことだけで、流せる候補も捌くものも無ければ、AI を呼ばない（`judge_needs`。#7473）。
    間隔を待つ間の出来事は計画の `unjudged` に貯めて次の判断へまとめて渡すので、確かめを短い間隔で回しても判断の回数は増えない（#6185）。
    判断の間も、AI の工程へ戻るためにスロットを求めた `ndf run` へは、空いたスロットを判断の終わりを待たずに渡す（`_giving_slots`。#7000）
 3. 実行する: Issue を閉じる・まとめ用の Issue を起票する・本文に追記する・キューを並べ替える（`queue_apply`）。流している Issue は止めない
@@ -61,6 +62,7 @@ from ndf.domains.queue import (
     history,
     instructions,
     judge_diff,
+    judge_needs,
     open_pulls,
     operations,
     pair_settle,
@@ -147,6 +149,8 @@ if TYPE_CHECKING:
 TOPIC = "queue-message"
 PREFIX = "queue-cycle-"
 LIMIT = "queue.rest"
+# AI に問うことが無く、AI を呼ばなかった判断を示す項目（`queue_judge` の出力と、計画の `judgments` の行）
+UNASKED = "nothing_to_judge"
 # AI の判断の最短の間隔の設定のキー（#6247）
 JUDGE_KEY = "queue.judge_interval_seconds"
 # 設定に書いていないときの、AI の判断の最短の間隔（#6185）
@@ -643,7 +647,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
     """材料を集めて AI に判断させる。出力は回答と使用量（`Spend.fields` の項目）と、材料を読み始めた時刻（`began`。次の判断の基準点）と、
     会話の記録（`talk`。計画のリポジトリごとの `talk_calls` に残し、`--status` の `talks` が読む。#6564）。
     判断の AI には、同じリポジトリの前の判断の会話の記録を渡し、続ける会話ならその会話を続けさせる（#6565）。
-    失敗は理由を返す（要望・溜めた出来事・基準点は残し、次の起点で判断し直す。#6231）。"""
+    失敗は理由を返す（要望・溜めた出来事・基準点は残し、次の起点で判断し直す。#6231）。
+    AI に問うことが無ければ（`judge_needs.nothing_to_judge`）、AI を呼ばずに `UNASKED` を返す（#7473）。"""
     world: World = _ctx["world"]
     clock, reason = time.monotonic(), history.judge_reason(seen["reasons"])
     row = history.Row(history.JUDGE, history.END, reason=reason)
@@ -657,6 +662,8 @@ def queue_judge(main: str, state: Mapping[str, Any], seen: Mapping[str, Any]) ->
             materials.update(theme_files.clash_material(entry, materials["issues"]))  # 同じファイルを変えそうかを問う Issue（#7242）
         prior = next(iter(reversed(entry[TALK_CALLS])), None)
         told = judge_diff.changed(materials, entry["last"])  # 前の判断から変わった分だけを渡す（#7197）
+        if judge_needs.nothing_to_judge(materials, told.materials):  # 流せる候補も捌くものも無ければ AI を呼ばない（#7473）
+            return {UNASKED: True, **Spend().fields()}
         answer, spent, talk = world.judge(main, told.materials, prior)
     except Exception as exc:  # noqa: BLE001 外部コマンド: AI と GitHub のどの失敗でも、計画は止めずに次の起点で判断し直す
         error = f"{type(exc).__name__}: {exc}"
@@ -684,6 +691,19 @@ def _keep_order_facts(main: str, entry: dict[str, Any], answer: Mapping[str, Any
             history.write(_ctx["folder"], main, history.Row(history.STOPPING_BUG, history.END, f"#{row['issue']}", reason=row["why"]))
 
 
+def _judgment_row(main: str, seen: Mapping[str, Any], judged: Mapping[str, Any]) -> dict[str, Any]:
+    """計画の `judgments` に残す、判断 1 回の行（回答と失敗は、写した後に足す）。"""
+    return {"at": record.now(), "repo": main, "reasons": seen["reasons"], "metrics": seen["metrics"], "usd": judged["usd"]}
+
+
+def _settle_unasked(state: dict[str, Any], entry: dict[str, Any], judgment: Mapping[str, Any]) -> dict[str, Any]:
+    """AI を呼ばなかった判断を計画へ写す（#7473）。基準点（`last`）は変えず、次に AI を呼ぶ判断へ変更の量と変わった行をすべて渡す。"""
+    entry[UNJUDGED] = []
+    state["judgments"] = [*state["judgments"], {**judgment, UNASKED: True, "errors": []}][-KEPT:]
+    notify_people(_ctx["world"], state, paused(_ctx["folder"]))
+    return state
+
+
 @durable.step
 def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judged: Mapping[str, Any]) -> dict[str, Any]:
     """判断を実行する。流している Issue には触れない。実行の失敗は判断の記録の `errors` に残して続ける。
@@ -691,13 +711,9 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
     world: World = _ctx["world"]
     state = copy.deepcopy(state)
     entry = state["repos"][main]
-    judgment: dict[str, Any] = {
-        "at": record.now(),
-        "repo": main,
-        "reasons": seen["reasons"],
-        "metrics": seen["metrics"],
-        "usd": judged["usd"],
-    }
+    judgment = _judgment_row(main, seen, judged)
+    if judged.get(UNASKED):
+        return _settle_unasked(state, entry, judgment)
     if judged.get("talk"):  # 判断の会話の記録（#6564）。片付けまで残すので、件数で切る judgments ではなくリポジトリに持つ（#6565）
         entry[TALK_CALLS] = talks.judge_added(entry[TALK_CALLS], judged["talk"], judgment["at"], judged["usd"])
     state["usd"] = round(state["usd"] + judged["usd"], 4)

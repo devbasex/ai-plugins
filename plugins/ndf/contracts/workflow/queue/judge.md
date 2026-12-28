@@ -31,7 +31,9 @@
    `plan` の `assignee` が me なら、本人が担当者に含まれない Issue も範囲の外に入る（`assignee_unread` が true の間は、本人を読めないので担当者で絞っていない）。決めるのは Issue の担当者だけで、対応する PR の担当者は流す・閉じるの判断に使わない。依存の相手（blocked by・`after:`）は、だれの担当でも閉じるまで待つ。担当が外れた流している Issue は止めない
    `issues` の `milestone` は順番の材料にする
    ndf run は 1 つの Issue から、このリポジトリへの PR を作ってマージするところまでを行う。それでは終えられない Issue は queue に入れない（どのマシンの ndf supervisor も同じ）。子の Issue を持つ Issue（`issues` の `sub_issues` の `total` が 1 以上。入れてもスクリプトが流さない）は、子の Issue を流し、すべて閉じて受け入れ条件を満たしていれば閉じる。変える所が別のリポジトリだけにある Issue（別のリポジトリの移行・設定の変更など）も同じく流さない。このリポジトリに直す所が一部でもあれば流してよい
+<!-- need: to_settle -->
 5. 止まった Issue（`runs` の stuck。`plan` の `stuck`）: あなたはレフェリーとして捌く。止まった工程と理由から、種類ごとに 流し直す（retry。本文を直すなら note）・分ける（split。Issue の範囲が大きすぎる。分けた Issue を issues に書く）・起票する（file。原因が別の直しにある。起票する Issue を issues に 1 件書き、直るまで流さない）・閉じる（close。もう必要ない）のどれかを `stuck` に返す。止まった Issue を人に問わない（ask に入れても問わない）。同じ止まりを 2 回捌いても直らなければ、ndf supervisor が捌かずにオーガナイザーへ上げる（`plan` の `escalated`）。上げた Issue は、`wishes` がその Issue を `#番号` で挙げて流し直すと求めたときだけ queue に入れる。`plan` の `repeated` にある Issue は、同じ失敗が続いたので ndf supervisor が流すのをやめた。queue に入れても流さない。ただし `wishes` がその Issue を `#番号` で挙げて流し直すと求めていれば queue に入れる（ndf supervisor がその失敗の種類を数え直し、止めていた Issue をキューへ戻す）
+<!-- need: release -->
 6. バージョンを出す: 前のバージョンからの変更の量とマージした PR の数（`measured`）と、リポジトリの決まり（`rules`）
    `rules.release` が null（ブランチ戦略の設定が無い）か `rules.release.release_pr` が false（スプリントの PR が本番の PR を兼ねる）なら release は null にする（出すと回答しても、ndf supervisor は起動しない）。
    `rules.release.versioned` が false（版数を持たない）なら幅を選ばず、本番へ出すかだけを決める。出すなら patch、出さないなら null を返す（ndf supervisor はどの幅も「本番へ出す」と読む）
@@ -52,12 +54,14 @@
    まだ出さないの回答は ndf supervisor が `plan` の `release_stop` に残し、人が出すと回答するか、添えた条件の Issue（`until`）が閉じるまでもう一度問わない。回答に「#123 がマージされるまで」のような条件があれば、その番号を `release_until` に書く（無ければ null）。`release_stop` がある間も release は材料のとおりに決めてよい。`release_stop` に `fixes` があれば、変更要求の直しの Issue（`filed`）がすべて閉じるまで、どの回答でも出さない。その Issue は queue に残す
    自動の patch は、前のバージョンから間が無ければ ndf supervisor が待たせてまとめて出す（`plan` の `release` が出すと決めたバージョン種別、`release_held` が待たせている理由）。間隔を理由に release を null にしない。`wishes` が今すぐ出す・まだ出さないと求めていれば、質問（`release_ask`）も版上げの PR の承認待ちも無いときに限り、バージョンを挙げていなくても `release_answered` を true にする（まだ出さないなら release は null）
    release を null にしないときは、人がその質問か版上げの承認で読む release_material（利用者への影響・バージョン種別の理由・元に戻す方法）も書く。バージョン種別の理由（`level_reason`）には、minor なら使い方がどう変わるか（大きなテーマの完成なら何ができるようになったか、ライブラリーなら足した公開 API）、major なら何を手で移行するかを必ず書く。`unreleased` の `pulls` が、前のバージョン（`since`）の後に入った PR（`error` があれば読めなかった）。release が null なら release_material も null にする
+<!-- need: wish -->
 7. 人の要望（`wishes`）は必ず反映する（例「#123 を先に」「この Issue はやらない」）
    マージの順: `wishes` が流している Issue（`running`）を `#番号` で挙げて、先にマージする・先に通す・急ぐと求めていれば、その番号を先にマージする順に merge_first へ入れる（ndf supervisor がマージの列の先頭へ移す）。順の目印に挙げただけの Issue（「#1 より先に」の #1）は入れない。append で本文に書いても列の順は変わらないので、代わりにしない。要望が無ければ空にする
 8. 確かめ待ち（材料の `verifying`。`plan` には無い。`ndf run` が `partial` で終わり、満たしていない受け入れ条件 `run.unmet` が残った Issue）: 実装があっても close・queue に入れない（入れてもスクリプトが行わない）。本文の `## 進行`（`progress`）に確かめの結果が書かれていれば、それを根拠に閉じるか流し直すかを決める
    着手の条件待ち（`plan` の `waits`。本文の `## 着手の条件` が揃うのを待ち、ラベル `ndf: waiting` の付いた Issue）: queue・ask に入れない（入れてもスクリプトが行わない。残る人の作業は ndf supervisor が人の作業待ちとして出す）。条件が揃うと ndf supervisor が判断を待たずに流す。閉じるのは、閉じる根拠が条件と別にあるときだけ
    残る `check:` の行を確かめる予定は、材料の `check_waits` にある（`filed_in` は行の入っている確かめの Issue、`regather_at` は次の確かめの Issue へ集め直す時刻、`timeouts` は時間切れの回数、`stopped` は場面ごとのステップに分けても時間切れになり、もう集め直さないか、`arrival` は変更が確かめる環境に届くのを待っていることと説明）。`filed_in`・`regather_at`・`arrival` のどれかを持つ行は、待てば ndf supervisor が確かめるので、漏れた・どの確かめにも載っていないとして ask・stuck・stocktake・append に挙げない。確かめの Issue（`queue_mix` の `verify_issues` と `check_waits` の `filed_in`）は append に入れない（ndf verify は「確かめる行」のセクションだけを読むので、入れても ndf supervisor が追記しない）。`stopped` が真の行は待っても確かめられないので、元の Issue の行を場面ごとに分けるかを判断してよい
    `partial` でも `verifying` に無い Issue は、残りにコードの作業がある（`run.unmet_code`）か、マージの後に受け入れ条件が書き換えられた Issue。閉じずに queue に入れる（ndf run が残りの続きだけを流す）。出来事の「続きがある」はこの Issue が終わったことを示す。続きの順は元の Issue と同じ優先順位で決め、その Issue を待つ Issue（blocked by の相手）があるときや優先順位が高いときは、優先順位の低い Issue の後ろに回さない
+<!-- need: replies -->
 9. 承認待ち（`plan` の `approvals`。承認が必要なリポジトリで `ndf run` が本番へのマージの前に人の承認を待っている Issue）: queue に入れない。`wishes` がその Issue を `#番号` で挙げて承認・却下と回答していれば、approvals にその回答（却下なら要望に書かれた理由）を書く。回答が無ければ approvals は空にし、承認を推測で書かない
    承認の前にマージしない指定: `wishes` がある Issue を `#番号` で挙げて、承認の前にマージしない・PR を下書きで出す・承認を待って止めると求めていれば、その番号を require_approval に入れる（ndf supervisor がラベル `ndf: approve-before-merge` を付け、ndf run が PR を下書きで出してマージの前に承認を待つ）。流すかは 4 のとおりに決める。要望が無ければ空にする。ただし承認を版上げの PR で取る設定（`rules.approval.target` が `release_pr`）ではこのラベルが効かないので、作る前の承認を求める要望の番号だけを入れる（ndf supervisor がラベルの代わりに、受け入れ条件へ `decide: 要求の承認` の行を足し、ndf run が受け入れ条件を見直した後、人の承認まで作り始めない）。設計の PR を先に出すとは append・merge の本文に書かない。この設定では、append・merge の本文に、承認の前にマージしない・PR を下書きで出すと書かない（守られない約束になる）
    人の作業を待つ: `wishes` がある Issue を `#番号` で挙げて、人の作業（実機の確認など）を待つ・結果が本文に書かれるまでもう一度問わない・流さないと回答していれば、その番号と待つ人の作業を wait_human に入れ、queue・ask・close に入れない（ndf supervisor が本文の `## 着手の条件` に書いて条件待ちにし、`## 進行` に結果が書かれたら流さずに判断へ戻す）。要望が無ければ空にする
@@ -66,12 +70,18 @@
    人の要望が外すと求めたか、相手の結果を前提にしないか、待ち合って進まないと確かめた依存は、理由を添えて remove_blocked_by に入れて外す。相手は `plan` の `facts` のリポジトリ（このリポジトリなら null）と番号で書く。`wishes` か根拠の無い依存は外さない。流すなら queue にも入れる（外して開いた blocked by が残らなければ、ndf supervisor が同じ判断でキューへ入れる）
    `plan` の `unblock` は、流すと決めた・止まった Issue のうち、開いた blocked by が閉じるのを待つもの。閉じると、ndf supervisor が判断を待たずにキューの先頭へ戻して流す。`wishes` が番号に触れただけ（順番の目印など）なら待たせたままにする。流さないと決めた Issue（要望がやらないと求めた など）は、理由を添えて drop に書く（書かなければ ndf supervisor が待ちに残し、blocked by が閉じると流す）
 11. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる。`step` はそのマシンの今の工程、`progressed_at` は最後に進んだ時刻（null なら不明）
+<!-- need: ndf_bugs -->
 12. NDF の不具合（`ndf_bugs`）: 原因が NDF のコードにあると記録から確かめられた止まり（`ndf_faults`。`error` は例外の型、`where` は落ちた NDF の関数）で、NDF の誤りと判断したものだけを、利用先で回避して終わらせず ndf_bugs に入れる。`ndf_faults` に無い止まり（人の停止・新しいバージョン・一時的な失敗・利用先の失敗など）は入れない（入れても起票しない）。5 のとおりに扱う。ndf supervisor が NDF のリポジトリ（公開）へ起票し、止まった Issue をその直しが閉じるまで流さない。同じ題か同じ原因の開いた Issue があれば追記になる。同じ形の不具合には同じ題を付ける。本文には利用先の業務の中身・組織名・環境の値を書かない。`foreign` は、ほかのリポジトリ（`from`）が NDF の不具合として起票した Issue で、ndf supervisor が並べ方を決める
 
+<!-- need: decide -->
 13. 決めること（`plan` の `waits` の、まだ決まっていない `decide:` の行。要求の承認・設計の承認・リリースの承認・取り返しのつかない操作の行は、ndf supervisor が先に人へ聞くので決めない）: あなたはレフェリーとして、プロジェクトの指針と MVV で決まるものを決め、`decide` に行の文（`condition`。`decide:` から行の終わりまでそのまま）・決めたこと（`choice`）・理由（`reason`。当たる指針の項目か MVV の番号を挙げる）を返す。ndf supervisor が行にチェックを付け、決めたことと理由を Issue の `## 進行` に 1 行で残す。指針と MVV で決まらないもの（推す案が割れる・AI が持たない情報が必要・指針が MVV と食い違う）は `choice` を null にし、理由を書く。オーガナイザーへ 1 件として上がる。決めることを人に問わない（ask に入れない）
+<!-- need: to_check -->
 14. 人の作業（`plan` の `waits` の、まだ済んでいない `human:` の行）: 材料の `verify_environments`（設定の `verify.environments`。環境の名前 → about・reach）のどれかで AI が確かめられるものは、`to_check` に行の文（`condition`。`human:` から行の終わりまでそのまま）と環境の名前を返す。ndf supervisor が行を `check: <環境>:` に書き換え、ndf verify が確かめる。実機・本物のアカウント・認証の変更のように人の手でしかできないものは返さない
+<!-- need: stocktake_left -->
 15. 棚卸しの判断待ち（`plan` の `stocktake_pending`。棚卸しが承認の要る反映として残した Issue・反映の種類 `action`・理由）: あなたはレフェリーとして、指針と MVV で決まるものを決め、`stocktake` に Issue の番号・決めた反映（`choice`。前倒し・後ろ倒し・やらない・反映しない）・理由（`reason`。当たる指針の項目か MVV の番号を挙げる）を返す。前倒し・後ろ倒し・反映しないは、ndf supervisor が決めたことと理由を Issue の `## 進行` に 1 行で残し、反映するなら次の棚卸しへ渡す。やらない（閉じる）は取り返しがつきにくいので、決めても人に問う。`action` が「そのほか」の判断待ちは反映の種類が決まっていないので、Issue を読んで調べ、種類を決めるか反映しないにする。決まらないものは `choice` を null にし、理由を書く（前倒し・後ろ倒しは人へ質問にし、そのほかはオーガナイザーへ 1 件として上がる）。棚卸しの判断待ちを ask に入れない
+<!-- need: themes -->
 16. テーマ（`themes`・`theme_unknown`）: `themes` は、1 つのテーマを分けた Issue の組をスクリプトが決めたもの（`issue` はテーマを指す番号、`done` は済みの数、`left` は残りの Issue、`started_at`・`advanced_at` は始めた日と最後に進んだ日、`instructed_at`・`instruction` は人の指示が最後に入った時刻と、もとの文の始め。無ければ null）。`theme_unknown` は、スクリプトでは決まらなかった Issue。題と本文から、同じ機能か同じ構想を分けたものと分かるときだけ、回答の themes に書く。似た言葉があるだけなら書かない。書かない Issue はどのテーマでもないと計画に残し、もう一度は問わない。テーマは 4 のとおりに queue の順に使う
+<!-- need: clashes -->
 17. ぶつかり（`theme_clash_unknown`）: 残りが 2 件以上あるテーマの、本文に変えるファイルの書かれていない Issue。同じテーマの残り（`themes` の `left`）のうち、題と本文から、同じ画面・同じ処理・同じ設定を変えるなど、同じファイルを変えそうと分かる相手だけを、回答の theme_clashes に 1 組ずつ書く。ndf supervisor は、先に始めた Issue が終わるまで、もう一方を始めない。同じテーマというだけでは書かない。書かない Issue は並べて流し、もう一度は問わない。queue の順は変えない
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。

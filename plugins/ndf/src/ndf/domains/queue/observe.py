@@ -744,7 +744,7 @@ def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping
     entry[RETRIED] = [n for n in entry[RETRIED] if n in entry["running"]]
     entry[LOST_RUNS] = [row for row in entry[LOST_RUNS] if row["issue"] in entry["running"]]
     if _queue_freed(entry, running, failed, states):
-        happened.append("キューが空いた")
+        happened.append(trigger.QUEUE_FREED)
     return happened
 
 

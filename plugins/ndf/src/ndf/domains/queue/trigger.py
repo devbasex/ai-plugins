@@ -19,6 +19,10 @@ from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
 
+# キューが空いた出来事（流していた実行が終わり、待機中の Issue も無い）
+QUEUE_FREED = "キューが空いた"
+
+
 class Measured(NamedTuple):
     """前に判断した時点から測った値。`commit` は今のデフォルトブランチの先頭、`version` はそこから届く最も新しいバージョン（タグ）。"""
 
@@ -26,6 +30,11 @@ class Measured(NamedTuple):
     lines: int
     merged: int
     version: Optional[str] = None
+
+
+def event_reason(event: str) -> str:
+    """出来事 `event` を、判断を回す理由の文にする。"""
+    return f"出来事: {event}"
 
 
 def judge_reasons(
@@ -38,7 +47,7 @@ def judge_reasons(
     """判断を回す理由。回さなければ空。`last` は前に判断した時点（`commit`・`at`）で、無ければ初めての判断。"""
     if last is None:
         return ["初めての判断"]
-    reasons = [f"出来事: {e}" for e in events]
+    reasons = [event_reason(e) for e in events]
     if measured.lines >= limits["changed_lines"]:
         reasons.append(f"変更の量 {measured.lines} 行（起点 {limits['changed_lines']} 行）")
     if measured.merged >= limits["merged_pulls"]:
