@@ -24,6 +24,8 @@ SCHEMA = "workflow/queue/judge.schema.json"
 UNCHANGED = "unchanged"
 # 材料の、確かめる環境の項目
 ENVIRONMENTS = "verify_environments"
+# 材料の、前の判断の後にマージした PR の項目
+MERGED_PULLS = "merged_pulls"
 # Issue の材料の `run` の、「変更要求」の回答があり直す設計の PR の項目（#7489）
 REDESIGN = "redesign"
 # 材料に載せる本文の文字数（1 件ごと）。全文は AI が読める

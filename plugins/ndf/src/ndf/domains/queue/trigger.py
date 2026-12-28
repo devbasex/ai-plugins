@@ -21,6 +21,11 @@ from typing import Any, NamedTuple, Optional
 
 # キューが空いた出来事（流していた実行が終わり、待機中の Issue も無い）
 QUEUE_FREED = "キューが空いた"
+# 前の判断のときに無かった Issue が、流してよい範囲に入った出来事の始め（#6508）
+NEW_IN_SCOPE = "流してよい範囲に新しい Issue"
+_ELAPSED = "経過"
+# 前に判断した時点（`last`）に残す、AI を呼ばずに済ませた最後の判断の時刻と、そのときまでの変更の量・マージした PR の数（#7501）
+CHECKED = "checked"
 
 
 class Measured(NamedTuple):
@@ -37,6 +42,11 @@ def event_reason(event: str) -> str:
     return f"出来事: {event}"
 
 
+def only_queue(reasons: Sequence[str]) -> bool:
+    """判断を回す理由が、キューが空いた・新しい Issue が入った・時間が経ったことだけか（変更・止まり・要望などが無いか）。"""
+    return all(r.startswith((event_reason(QUEUE_FREED), event_reason(NEW_IN_SCOPE), _ELAPSED)) for r in reasons)
+
+
 def judge_reasons(
     measured: Measured,
     last: Optional[Mapping[str, Any]],
@@ -44,17 +54,20 @@ def judge_reasons(
     limits: Mapping[str, Any],
     events: Sequence[str] = (),
 ) -> list[str]:
-    """判断を回す理由。回さなければ空。`last` は前に判断した時点（`commit`・`at`）で、無ければ初めての判断。"""
+    """判断を回す理由。回さなければ空。`last` は前に判断した時点（`commit`・`at`）で、無ければ初めての判断。
+
+    前に判断した後に AI を呼ばずに済ませた判断（`CHECKED`）があれば、起点はそこから数える（同じ理由で周ごとに回さない。#7501）。"""
     if last is None:
         return ["初めての判断"]
     reasons = [event_reason(e) for e in events]
-    if measured.lines >= limits["changed_lines"]:
+    done = last[CHECKED] if CHECKED in last else {"at": last["at"], "lines": 0, "merged": 0}
+    if measured.lines - done["lines"] >= limits["changed_lines"]:
         reasons.append(f"変更の量 {measured.lines} 行（起点 {limits['changed_lines']} 行）")
-    if measured.merged >= limits["merged_pulls"]:
+    if measured.merged - done["merged"] >= limits["merged_pulls"]:
         reasons.append(f"マージした PR {measured.merged} 本（起点 {limits['merged_pulls']} 本）")
-    hours = (now - datetime.fromisoformat(last["at"])).total_seconds() / 3600
+    hours = (now - datetime.fromisoformat(done["at"])).total_seconds() / 3600
     if hours >= limits["elapsed_hours"]:
-        reasons.append(f"経過 {hours:.1f} 時間（起点 {limits['elapsed_hours']} 時間）")
+        reasons.append(f"{_ELAPSED} {hours:.1f} 時間（起点 {limits['elapsed_hours']} 時間）")
     return reasons
 
 
