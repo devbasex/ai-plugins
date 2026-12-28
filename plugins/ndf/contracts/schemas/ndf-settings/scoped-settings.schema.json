@@ -1041,6 +1041,38 @@
         }
       }
     },
+    "kids": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "キッズモードの設定。段は人の性質なのでリポジトリには置けず、作業する AI が書き換えられる個人設定にも置けない",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": ["g2", "g3", "g4", "g5", "g6", "junior_first", "junior_familiar"],
+          "description": "子どものセッションの段（段ごとの決まりは contracts/kids/writing.json）。会話の指示の先頭に、使ってよい字・言葉の調子・1 文の長さの決まりを入れる。並びの前ほど小さく、書いた値の中で最も前の段が効く。知らない段なら、理由を出して発言を断る。無ければ何も入れない。features.beginner_mode には依らない",
+          "x-ndf": {
+            "scopes": ["user", "pc", "launch"],
+            "env": "NDF_KIDS_STAGE",
+            "merge": "min",
+            "applies": "launch",
+            "since": "12.20.13",
+            "description_en": "Kids mode stage; puts the rules for allowed kanji, tone and sentence length at the top of the session instructions. The earliest stage in the list among the written values wins, an unknown stage is refused with a reason, and nothing is added when unset"
+          }
+        },
+        "kanji": {
+          "type": "string",
+          "pattern": "^[々㐀-䶿一-鿿豈-﫿𠀀-𯿿]{1,2200}$",
+          "description": "子どもが読める字の表（読みを付けずに書いてよい漢字を、区切らずに並べた文字列）。kids.stage があるときだけ使う。無ければ、段の学年の漢字の表（contracts/beginner/kanji.json）を使う",
+          "x-ndf": {
+            "scopes": ["user", "pc", "launch"],
+            "env": "NDF_KIDS_KANJI",
+            "applies": "launch",
+            "since": "12.20.13",
+            "description_en": "Kanji the child can read, listed without separators; used only with kids.stage. When unset, the official table for the grade of the stage is used"
+          }
+        }
+      }
+    },
     "features": {
       "type": "object",
       "additionalProperties": false,
@@ -1104,6 +1136,10 @@
     {
       "by": "guard beginner-outbound",
       "when": "外へ出る操作を止めるかを、段階の行の guard で決めるとき（beginner.stage・features.beginner_mode）"
+    },
+    {
+      "by": "guard kids",
+      "when": "子どものセッションの指示を会話の始めに入れるときと、受けられない段か字の表で発言を断るとき（kids.*）"
     },
     {
       "by": "ndf relay",

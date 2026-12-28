@@ -1,0 +1,7 @@
+{
+  "term": "段",
+  "context": "ndf-project-settings",
+  "meaning": "キッズモードの子どものセッションで、使ってよい字・言葉の調子・1 文の長さを決める区分（設定 `kids.stage` の `g2`〜`g6`・`junior_first`・`junior_familiar`）。ビギナーモードの段階（設定 `beginner.stage`）とは別のキーである（#7509）",
+  "code": "kids.stage",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

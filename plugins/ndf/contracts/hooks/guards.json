@@ -19,6 +19,20 @@
       "fail_closed": false
     },
     {
+      "name": "kids",
+      "summary": "設定 kids.stage（段）がある会話の SessionStart で、子どものセッションの指示（contracts/kids/writing.json。段・使ってよい字の表・言葉の調子・1 文の長さ）を、ほかの案内より先に入れる。段か字の表（kids.kanji）が受けられない値なら、UserPromptSubmit で理由を出して発言を断る（#7509）",
+      "module": "ndf.domains.hooks.guards.kids",
+      "events": ["SessionStart", "UserPromptSubmit"],
+      "tools": [],
+      "order": 5,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "session",
       "summary": "SessionStart で予算の順序を検査し、破れがあれば 1 行の案内を出す（docs/ndf/detail/hooks.md の「決めたことと理由」）",
       "module": "ndf.domains.hooks.guards.session",
