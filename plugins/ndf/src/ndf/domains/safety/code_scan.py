@@ -215,6 +215,22 @@ def _pace_found(table: Row, own: Mapping[str, Row], destination: Row, where: str
     return judge.limit_found(row, given, where) or judge.finding(differs, differs["level"], where, wait, destination["interval_seconds"])
 
 
+def _care(own: Mapping[str, Row], rule: str, where: str) -> Found:
+    """決まり `rule` の、段階を決まりのままにした結果。"""
+    return judge.finding(own[rule], own[rule]["level"], where)
+
+
+def _waits_found(table: Row, own: Mapping[str, Row], source: Source, lookup: Lookup, used: list[Row]) -> list[Found]:
+    """ファイルの待ちを、使っている設計の表の宛て先 `used` と比べた結果。いちばん短い待ちで比べ、読み切れない待ちは「気をつける」にする。"""
+    if not used:
+        return []
+    pauses = wait_seconds(table, source, lookup)
+    shortest = min((one for one in pauses if one is not None), default=None)
+    paces = () if shortest is None else (_pace_found(table, own, one, f"{source.name}（{one['host']}）", shortest) for one in used)
+    unreadable = [_care(own, "unreadable_wait", source.name)] if None in pauses else []
+    return [*(one for one in paces if one is not None), *unreadable]
+
+
 def check_code(table: Row, plan: Row, sources: list[Source]) -> list[Found]:
     """コードの宛て先・待ち・繰り返しを、設計の表 `plan` と比べる。"""
     code = table["code"]
@@ -224,22 +240,12 @@ def check_code(table: Row, plan: Row, sources: list[Source]) -> list[Found]:
     named = {source.name: hosts(table, source, lookup[source.name]) for source in sources}
     loaded = _loaded(table, sources)
     undeclared = dict.fromkeys(host for one in named.values() for host in one if host not in planned)
-
-    def care(rule: str, where: str) -> Found:
-        return judge.finding(own[rule], own[rule]["level"], where)
-
-    found = [care("undeclared_destination", host) for host in undeclared]
+    found = [_care(own, "undeclared_destination", host) for host in undeclared]
     for source in sources:
         if not any(named[name] for name in loaded[source.name]):
             continue
-        used = [host for host in named[source.name] if host in planned]
-        pauses = wait_seconds(table, source, lookup[source.name]) if used else []
-        shortest = min((one for one in pauses if one is not None), default=None)
-        if shortest is not None:
-            paces = (_pace_found(table, own, planned[host], f"{source.name}（{host}）", shortest) for host in used)
-            found += [one for one in paces if one is not None]
-        if None in pauses:
-            found.append(care("unreadable_wait", source.name))
+        used = [planned[host] for host in named[source.name] if host in planned]
+        found += _waits_found(table, own, source, lookup[source.name], used)
         if re.search(code["endless_loop"], source.text) and not re.search(code["any_wait"], source.text):
-            found.append(care("loop_without_wait", source.name))
+            found.append(_care(own, "loop_without_wait", source.name))
     return found

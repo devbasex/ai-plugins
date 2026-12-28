@@ -100,19 +100,26 @@ def _runs_unasked(row: Mapping[str, Any], materials: Mapping[str, Any], last: Ma
     return number in materials["plan"]["queue"] or ("run" not in row and CANDIDATES in last and number not in last[CANDIDATES])
 
 
+def _asks_more(materials: Mapping[str, Any], told: Mapping[str, Any], last: Mapping[str, Any], candidates: set[int]) -> bool:
+    """流せる候補 `candidates` の順番のほかに、AI へ問うことがあるか。引数は `settled_queue` と同じ。
+
+    候補のほかの Issue・条件待ち・確かめ待ちの行が 1 つでも変わっていれば、閉じる・依存を足すなどの判断が必要になり得る。候補のテーマは
+    順番に効かないので、次に AI を呼ぶ判断まで問わない。"""
+    others = [row for row in told["issues"] if row["number"] not in candidates]
+    unasked = set(told[themes.UNKNOWN]) - candidates
+    changed = (others, told[VERIFYING], told["plan"][WAITS], told["plan"]["stuck"], told.get(PAIRS), unasked)
+    released = may_release(materials) and (SUMMARY not in last or summary_of(materials)[_RELEASE] != last[SUMMARY][_RELEASE])
+    return any(changed) or released or any(NEEDS[name](told) for name in ("stocktake_left", "clashes"))
+
+
 def settled_queue(materials: Mapping[str, Any], told: Mapping[str, Any], last: Optional[Mapping[str, Any]]) -> Optional[list[int]]:
     """流せる候補が 1 件以下で、順番のほかに AI へ問うことも無いときのキュー（0 件なら空）。AI の判断が必要なら None。
 
-    `told` は材料 `materials` のうち前の判断 `last` から変わった分。候補のほかの Issue・条件待ち・確かめ待ちの行が 1 つでも変わっていれば、
-    閉じる・依存を足すなどの判断が必要になり得る。候補のテーマは順番に効かないので、次に AI を呼ぶ判断まで問わない。"""
+    `told` は材料 `materials` のうち前の判断 `last` から変わった分。"""
     if last is None or materials[STOCKTAKE] or materials["wishes"] or not trigger.only_queue(materials["reasons"]):
         return None
     rows = _runnable_rows(materials)
-    numbers = {row["number"] for row in rows}
-    others = [row for row in told["issues"] if row["number"] not in numbers]
-    changed = (others, told[VERIFYING], told["plan"][WAITS], told["plan"]["stuck"], told.get(PAIRS), set(told[themes.UNKNOWN]) - numbers)
-    released = may_release(materials) and (SUMMARY not in last or summary_of(materials)[_RELEASE] != last[SUMMARY][_RELEASE])
-    if len(rows) > 1 or any(changed) or released or any(NEEDS[name](told) for name in ("stocktake_left", "clashes")):
+    if len(rows) > 1 or _asks_more(materials, told, last, {row["number"] for row in rows}):
         return None
     return [row["number"] for row in rows] if all(_runs_unasked(row, materials, last) for row in rows) else None
 

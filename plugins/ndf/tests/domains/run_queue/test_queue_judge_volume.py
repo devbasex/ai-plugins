@@ -102,6 +102,24 @@ def test_本文が変わった_Issue_と棚卸しの周は中身が載る() -> N
     assert _next(_materials(), judge_diff.changed(whole, None).shown)["issues"] == []  # 棚卸しの次の判断は、本文が外れても変わったとしない
 
 
+def test_前の判断が見た_human_の行は件数だけになり_棚卸しの周でも外れ_指紋は毎回すべて残る() -> None:
+    """現状固定: 条件待ちの行の残し方と、`humans`・`shown` の中身。"""
+    both = _wait(33, "human", "human: 画面を見る")
+    both["awaiting"] += _wait(33, "decide", "decide: C か D")["awaiting"]
+    given = _materials()
+    given["plan"]["waits"].append(both)
+    first = judge_diff.changed(given, None)
+    assert [(row["issue"], len(row["marks"])) for row in first.humans] == [(31, 1), (33, 1)]
+    assert first.shown[-2:] == [mark for row in first.humans for mark in row["marks"]]
+    last = {judge_diff.SHOWN: first.shown}
+    for stocktake, waits in ((False, [32, 33]), (True, [31, 32, 33])):
+        again = judge_diff.changed({**given, "stocktake": stocktake}, last)
+        assert [w["issue"] for w in again.materials["plan"]["waits"]] == waits
+        row = again.materials["plan"]["waits"][-1]
+        assert ([c["kind"] for c in row["awaiting"]], row[judge_diff.HUMAN_JUDGED]) == (["decide"], 1)
+        assert (again.humans, len(again.shown)) == (first.humans, len(first.shown))
+
+
 def test_変わったものが少ない判断の材料は半分以下になる() -> None:
     many = _materials(
         issues=[{**_materials()["issues"][0], "number": n, "author": "a", "sub_issues": {"total": 0}} for n in range(100, 200)]
