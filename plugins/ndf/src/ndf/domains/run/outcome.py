@@ -85,11 +85,12 @@ def recorded_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, A
 
 
 class ReleaseAsk(NamedTuple):
-    """`--release` の求め: 幅・`--approve` か・`--commit` の出すコミット（省けば None。#7020）。"""
+    """`--release` の求め: 幅・`--approve` か・`--commit` の出すコミット（省けば None。#7020）・`--hotfix` の PR の番号（#7451）。"""
 
     level: str
     approve: bool
     commit: Optional[str]
+    hotfix: tuple[int, ...] = ()
 
 
 def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dict[str, Any], str]:
@@ -97,7 +98,8 @@ def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dic
     出した Issue は記録に残し、もう一度実行しても 2 度出さない。含まれない Issue は出したと記録しない（#7020）。"""
     rows = recorded_rows(places.prepare("ndf-run", main))
     release = importlib.import_module("ndf.domains.run.release")
-    out = release.release(ask.level, main, rows, ask.approve and not jobs, ask.commit)
+    given = {"hotfix": ask.hotfix} if ask.hotfix else {}
+    out = release.release(ask.level, main, rows, ask.approve and not jobs, ask.commit, **given)
     pulls = {j.number: j.data["pr"] for j in jobs if j.data.get("pr") is not None} if "commit" in out else {}
     missed, why = list(pulls), "マージが含まれない"
     if pulls:

@@ -782,9 +782,10 @@
             "version_form": {
               "enum": [
                 "semver",
-                "datetime"
+                "datetime",
+                "channels"
               ],
-              "description": "バージョンの形。semver（既定）は上げる幅で上げる。datetime は版上げの起点のコミットの時刻（日本時間）を YYYY.MM.DD-HHMM にする"
+              "description": "バージョンの形。semver（既定）は上げる幅で上げる。datetime は版上げの起点のコミットの時刻（日本時間）を YYYY.MM.DD-HHMM にする。channels は stable（X.Y.Z）と dev（X.Y.Z-dev.N）の 2 つのリリースチャンネルを持つ形で、stable の設定 stable を必ず書く（#7451）"
             },
             "tag": {
               "anyOf": [
@@ -842,7 +843,7 @@
               "type": "object",
               "additionalProperties": false,
               "minProperties": 1,
-              "description": "出すコミットの CI の設定（#7372）。版上げの Pull Request を作らない形（trunk・version_store.kind が none・version_form が datetime）だけに書ける（R14）",
+              "description": "出すコミットの CI の設定（#7372）。版上げの Pull Request を作らない形（trunk・version_store.kind が none・version_form が datetime か channels）だけに書ける（R14）",
               "properties": {
                 "workflow": {
                   "type": "string",
@@ -858,6 +859,31 @@
                     "minLength": 1
                   },
                   "description": "必須のチェックに加えて、成功するまで出さないチェックの名前"
+                }
+              }
+            },
+            "stable": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "severe_label"
+              ],
+              "description": "stable を出す条件（#7451）。version_form が channels の形だけに書き、その形では必ず書く（R15）。この設定があれば、フェーズによらず人の承認の後にだけ stable のタグと GitHub Release を作る",
+              "properties": {
+                "severe_label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "重い不具合の Issue に付けるラベルの名前。付いた Issue が開いている間は、stable の候補を選ばない"
+                },
+                "days": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "本番ブランチに入ってから stable の候補になるまでの日数。無ければ 7"
+                },
+                "first_version": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+                  "description": "stable のタグがまだ無いときに出す、初めのバージョン。無ければ、初めの stable を出さずに止まる"
                 }
               }
             }
@@ -1079,7 +1105,10 @@
                   ],
                   "properties": {
                     "version_form": {
-                      "const": "datetime"
+                      "enum": [
+                        "datetime",
+                        "channels"
+                      ]
                     }
                   }
                 }
@@ -1296,7 +1325,10 @@
                       ],
                       "properties": {
                         "version_form": {
-                          "const": "datetime"
+                          "enum": [
+                            "datetime",
+                            "channels"
+                          ]
                         }
                       }
                     }
@@ -1402,7 +1434,10 @@
                       ],
                       "properties": {
                         "version_form": {
-                          "const": "datetime"
+                          "enum": [
+                            "datetime",
+                            "channels"
+                          ]
                         },
                         "version_store": {
                           "required": [
@@ -1543,7 +1578,10 @@
                 ],
                 "properties": {
                   "version_form": {
-                    "const": "datetime"
+                    "enum": [
+                      "datetime",
+                      "channels"
+                    ]
                   },
                   "version_store": {
                     "required": [
@@ -1607,7 +1645,10 @@
                 ],
                 "properties": {
                   "version_form": {
-                    "const": "datetime"
+                    "enum": [
+                      "datetime",
+                      "channels"
+                    ]
                   },
                   "version_store": {
                     "properties": {
@@ -1615,6 +1656,73 @@
                         "const": "none"
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "title": "R15",
+          "if": {
+            "required": [
+              "release"
+            ],
+            "properties": {
+              "release": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "stable"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "version_form"
+                    ],
+                    "properties": {
+                      "version_form": {
+                        "const": "channels"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "release_strategy": {
+                "const": "trunk"
+              },
+              "approval": {
+                "properties": {
+                  "target": {
+                    "const": "release_pr"
+                  }
+                }
+              },
+              "release": {
+                "required": [
+                  "version_form",
+                  "stable"
+                ],
+                "properties": {
+                  "version_form": {
+                    "const": "channels"
+                  },
+                  "version_store": {
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
+                    }
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "github_release": {
+                    "const": true
                   }
                 }
               }

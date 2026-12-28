@@ -191,6 +191,8 @@ def set_parent(gh: GitHub, n: int, parent: Optional[int], current: Optional[int]
     gh.rest("POST", _issue_path(gh, parent, "/sub_issues"), {"sub_issue_id": sub_id, "replace_parent": True})
 
 
+# REST の Issue の行の、閉じた時刻の項目（開いていれば None）
+CLOSED_AT = "closed_at"
 # `closed_state` の値: 完了で閉じた（理由の無い閉じ方を含む）・「やらない」で閉じた・開いている
 COMPLETED, NOT_PLANNED, OPEN = STATES = ("completed", "not_planned", "open")
 

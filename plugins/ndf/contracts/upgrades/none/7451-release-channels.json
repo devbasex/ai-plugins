@@ -1,0 +1,7 @@
+{
+  "since": "12.20.7",
+  "reason": "stable と dev の 2 つのリリースチャンネルを持つ形（release.version_form の channels と、stable を出す条件 release.stable）を書けるようにした。新しい値と、その値だけが使う項目を足しただけで、今の設定はそのまま通り、直さなくてよい",
+  "keys": {
+    "project.branch_strategy": "78fac5eec697"
+  }
+}

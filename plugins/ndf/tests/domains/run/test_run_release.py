@@ -586,7 +586,7 @@ def test_debt_is_not_measured_when_the_previous_release_is_unknown(made: SimpleN
     _debt_over_the_limit(made)
     monkeypatch.setattr(run_release.gather, "measured_prev", lambda *_: None)
     got = run_release.release("patch", made.work)
-    assert (got["version"], got["debt"], made.hub.issues) == ("1.2.4", {"skipped": run_release.debt.UNKNOWN_PREV}, [])
+    assert (got["version"], got["debt"], made.hub.issues) == ("1.2.4", {"skipped": run_release.release_debt.debt.UNKNOWN_PREV}, [])
 
 
 OLD_DEBT = "リファクタリング: sample v1.2.3 までに溜まった複雑さと重複を減らす"

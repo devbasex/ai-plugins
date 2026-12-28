@@ -100,6 +100,11 @@ def is_dev(text: str) -> bool:
     return not is_datetime(text) and parse(text).prerelease is not None
 
 
+def is_stable(text: str) -> bool:
+    """stable のバージョン（接尾辞の無い `X.Y.Z`）か。dev の `X.Y.Z-dev.N` も、日付と時刻の形も stable でない（#7451）。"""
+    return re.fullmatch(r"\d+\.\d+\.\d+", text) is not None and semver.Version.is_valid(text)
+
+
 def _dev_number(v: semver.Version) -> int:
     """開発版の番号（`dev.<n>` の n）。開発版でなければ 0。"""
     label, _, number = (v.prerelease if v.prerelease is not None else "").partition(".")

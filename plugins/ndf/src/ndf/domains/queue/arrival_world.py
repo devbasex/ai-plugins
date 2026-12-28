@@ -104,6 +104,7 @@ class Releases:
     def __init__(self, repo_git: git.Git, hub: github.GitHub, strategy: branch_strategy.Strategy) -> None:
         self.git, self.hub, self.unit = repo_git, hub, strategy.release_plugin
         self.formats = names_decide.formats_of(strategy.section["release"])
+        self.channels = strategy.stable is not None
 
     def _version(self, tag: str) -> Optional[str]:
         if self.unit is not None:
@@ -112,8 +113,11 @@ class Releases:
         return None if found is None else found[1]
 
     def _versions(self, *options: str) -> dict[str, str]:
-        """`git tag <options>` のタグのうち書式に合うものの、バージョン → タグ（古い順）。"""
+        """`git tag <options>` のタグのうち書式に合うものの、バージョン → タグ（古い順）。stable と dev のチャンネルを持つリポジトリでは、
+        dev の番号を Release に数えない（#7451）。"""
         found = {v: t for t in self.git.run("tag", *options).splitlines() if (v := self._version(t)) is not None}
+        if self.channels:
+            found = {v: t for v, t in found.items() if not version_decide.is_dev(v)}
         return {v: found[v] for v in sorted(found, key=version_decide.parse)}
 
     def latest(self) -> Optional[str]:

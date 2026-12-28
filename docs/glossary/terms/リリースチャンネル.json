@@ -1,0 +1,6 @@
+{
+  "term": "リリースチャンネル",
+  "context": "ndf-release",
+  "meaning": "利用者が選ぶ、届くリリースの系列。落ち着いたバージョンの stable（`X.Y.Z`）と、本番ブランチに入った変更がすぐ届く dev（`X.Y.Z-dev.N`）の 2 つ。設定は `release.version_form` の `channels`。常用する利用者へ届くブランチを指す「本番チャネル」とは別の語",
+  "source": "docs/ndf/detail/run.md"
+}

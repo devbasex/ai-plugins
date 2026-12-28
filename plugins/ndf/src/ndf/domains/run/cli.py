@@ -1,6 +1,6 @@
 """サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
 
-    ndf run <Issue の番号>... [--concurrency <数>] [--account <名前>] [--release <patch|minor|major> [--commit <コミット>]] [--approve | --reject <理由>]
+    ndf run <Issue の番号>... [--concurrency <数>] [--account <名前>] [--release <patch|minor|major> [--commit <コミット> | --hotfix <PR の番号>...]] [--approve | --reject <理由>]
     ndf run --report [<Issue の番号>...]
     ndf run --status [<Issue の番号>...]
     ndf run <Issue の番号>... --detach   # 会話と分離した tmux のセッションの中で動かし、すぐに戻る（#5855）
@@ -19,7 +19,9 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 何を承認するかと読む材料を返す。利用者が回答した後にだけ `--approve`（却下なら `--reject <理由>`）を添えて実行し直すと、回答を記録に残して続きから進む。
 承認を版上げの PR で取る設定（`approval.target: release_pr`）では、Issue の PR でなく版上げの PR のマージの前に承認で止まり、材料を結果の `metrics.release.approval` に返す。
 利用者が承認した後にだけ、Issue の番号を省いた `--release <幅> --approve` で続きから進む（#5851）。
-版上げの PR を作らないリポジトリでは、`--commit` で出すコミットを渡せる。省けば必須のチェックがすべて通った最も新しいコミットを選ぶ（#7020）。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+版上げの PR を作らないリポジトリでは、`--commit` で出すコミットを渡せる。省けば必須のチェックがすべて通った最も新しいコミットを選ぶ（#7020）。
+stable と dev のチャンネルを持つリポジトリ（`release.version_form: channels`）では、日数がたって重い不具合の無いコミットを stable の候補に選び、必ず承認で止まる。`--release patch --hotfix <PR の番号>...` は、本番ブランチに入った直しだけを前の stable に足して、日数を待たずに出す（#7451）。
+途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 ブランチ戦略の設定が `merge.actor: human` なら人のマージを、`approval.via: review` なら GitHub のレビューの承認を待って止まり（材料の `on_github`）、済んだ後の実行が続きから進む（#6011）。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
@@ -142,6 +144,10 @@ def _parser() -> argparse.ArgumentParser:
         metavar="コミット",
         help="--release で出すコミット（版上げの PR を作らない形だけ）。省けば、必須のチェックがすべて通った最も新しいコミットを選ぶ",
     )
+    p.add_argument(
+        "--hotfix", type=int, nargs="+", metavar="PR", default=[],
+        help="--release patch で急ぎの直しとして stable へ出す、本番ブランチに入った PR の番号（stable と dev のチャンネルを持つ形だけ）。前の stable に、この PR の変更だけを写して出す",
+    )  # fmt: skip
     answer = p.add_mutually_exclusive_group()
     answer.add_argument(
         "--approve", action="store_true",
@@ -363,6 +369,8 @@ def _check_target(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("Issue の番号か --release か --fix を渡す")
     if args.commit is not None and args.release is None:
         parser.error("--commit は --release と一緒に渡す")
+    if args.hotfix and (args.release != "patch" or args.issues or args.commit is not None):
+        parser.error("--hotfix は --release patch と一緒に渡し、Issue の番号と --commit は渡さない")
     if args.pull and (not args.issues or args.fix is not None):
         parser.error("--pull には PR の番号を渡し、--fix と一緒に渡さない")
 
@@ -433,5 +441,5 @@ def _main_body(argv: list[str]) -> int:
         parser.error(str(exc))
     except advance.Unproven as exc:
         return result.emit(result.stopped(TOOL, "refused", str(exc)))
-    ask = None if args.release is None else outcome.ReleaseAsk(args.release, args.approve, args.commit)
+    ask = None if args.release is None else outcome.ReleaseAsk(args.release, args.approve, args.commit, tuple(args.hotfix))
     return outcome.conclude(jobs, notes, main_dir, ask, args.detached)
