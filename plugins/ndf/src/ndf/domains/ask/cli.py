@@ -188,14 +188,21 @@ def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: 
     asked = store.questions(folder, every or held)
     found = [q for q in asked if files.is_learn(q) == (kind == learn.KIND)]
     if held:
-        # 受け付けは、オーガナイザーが形を直す材料なので、元の文のまま並べる
-        found = [beginner_exit.original_question(q) for q in found if intake.triage(q) is not None]
-        return _emit_questions(
-            found, f"受け付けで捌くのを待つ質問 {len(found)} 件。" + " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
-        )
+        return _list_intake(found)
     if kind == learn.KIND:
         return _emit_questions(found, f"学ぶ問い {len(found)} 件（回答は任意）")
-    shown = [q for q in found if every or intake.shown(q)]
+    return _list_shown([q for q in found if every or intake.shown(q)], guardian)
+
+
+def _list_intake(questions: list[dict[str, Any]]) -> int:
+    """オーガナイザーの受け付けで捌くのを待つ質問。形を直す材料なので、元の文のまま並べる。"""
+    found = [beginner_exit.original_question(q) for q in questions if intake.triage(q) is not None]
+    how = " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
+    return _emit_questions(found, f"受け付けで捌くのを待つ質問 {len(found)} 件。{how}")
+
+
+def _list_shown(shown: list[dict[str, Any]], guardian: bool) -> int:
+    """フロントに出す質問 `shown` のうち、見守る人宛て（`guardian`）か、それ以外。"""
     found = [q for q in shown if kids.is_for_guardian(q) == guardian]
     waiting = sum(q["state"] == store.WAITING for q in found)
     if guardian:
