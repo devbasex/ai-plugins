@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from approval_evidence import Proofs, mission_sessions
 from ndf.core import places
+from ndf.domains.ask import kids
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import shape, status
 from ndf.domains.run import release
@@ -87,6 +88,73 @@ def test_子どものセッションでは_リリースの承認を見守る人�
     assert json.loads(record.read_text(encoding="utf-8"))["guardian"] is True
     assert queue_cli.main(["--approve", "7", "--head", HEAD]) == 0
     assert [m["target"] for m in sent] == ["release", 7]
+
+
+# NOTE: 現状固定（#7543）。期待値は、`--approve`・`--reject` の断りを分ける前の出力
+@pytest.mark.parametrize(
+    ("argv", "env", "kind", "detail"),
+    [
+        (
+            ["--approve", "7", "--head", "f" * 40],
+            {},
+            "precondition",
+            f"#7 への回答を記録しない: 回答した先頭 {'f' * 40} は今の先頭 {HEAD[:12]} と違う",
+        ),
+        (["--reject", "8", "--head", HEAD, "--reason", "直す"], {}, "precondition", "#8 への回答を記録しない: #8 は承認を待っていない"),
+        (
+            ["--approve", "release", "--head", "f" * 40],
+            {"NDF_KIDS_STAGE": "g3"},
+            "precondition",
+            f"版上げの PR への回答を記録しない: 回答した先頭 {'f' * 40} は今の先頭 {HEAD[:12]} と違う",
+        ),
+        (
+            ["--approve", "release", "--head", HEAD],
+            {"NDF_KIDS_STAGE": "g3"},
+            "refused",
+            f"版上げの PR の承認を記録しない: {kids.GUARDIAN_ONLY}",
+        ),
+        (
+            ["--approve", "release", "--head", HEAD, "--guardian"],
+            {"NDF_KIDS_STAGE": "g3"},
+            "precondition",
+            f"版上げの PR への回答を記録しない: 承認を待つ記録の先頭が {HEAD} と違う",
+        ),
+    ],
+    ids=["違う先頭", "待っていない対象の却下", "宛て先より先に先頭を確かめる", "見守る人の印が無い", "記録の先頭が違う"],
+)
+def test_送らない承認の回答は_今の種類と理由で断る(
+    sent: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    env: dict[str, str],
+    kind: str,
+    detail: str,
+) -> None:
+    Proofs(tmp_path / "approvals", monkeypatch)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    record = places.prepare("ndf-run", tmp_path) / release.APPROVAL_FILE
+    record.write_text(json.dumps({"pr": 9, "head": "e" * 40, "approved": False}), encoding="utf-8")
+    assert queue_cli.main(argv) != 0
+    cause = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]
+    assert (cause["kind"], cause["detail"], sent) == (kind, detail, [])
+
+
+def test_計画に無いリポジトリへの回答は断り_却下は見守る人の印を求めずに送る(
+    sent: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Proofs(tmp_path / "approvals", monkeypatch)
+    monkeypatch.setenv("NDF_KIDS_STAGE", "g3")
+    assert queue_cli.main(["--reject", "release", "--head", HEAD, "--reason", "直す"]) == 0
+    assert [m["approved"] for m in sent] == [False]
+    capsys.readouterr()
+    monkeypatch.setattr(queue_cli, "_planned_entry", lambda folder, main: None)
+    assert queue_cli.main(["--approve", "7", "--head", HEAD]) != 0
+    cause = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]
+    assert (cause["kind"], cause["detail"]) == ("precondition", f"#7 への回答を記録しない: 計画に {tmp_path} が無い")
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize(
