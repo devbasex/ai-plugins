@@ -1,9 +1,9 @@
 """本文が人の回答・承認を待って終えたかをルールだけで判定する（#4000）。
 
-10 系の `scripts/lib/wait_notice.py` の「本文の判定」（`classify_reply_wait`）を移した。最後の 3 行の取り方・
+10 系の `scripts/lib/wait_notice.py` の「本文の判定」を移した。最後の 3 行の取り方・
 操作の案内の外し方は 10 系と同じである。語の列には 11.0.22 の `classify_reply` が拾う本人の回答待ちの言い回し
-（「返答を待ちます」「ご回答をお待ちしています」）を足し、文の分け方はインラインコード・リンク先・URL の中の記号で切らない。guard `stop-wait` が軽いモデルの前に当てるのは `reply_kind` で、
-`classify_reply_wait` の待ちの文から、かぎ括弧の引用と、別の場所（ほかのセッション・レーン）の待ちの報告を外す。
+（「返答を待ちます」「ご回答をお待ちしています」）を足し、文の分け方はインラインコード・リンク先・URL の中の記号で切らない。guard `stop-wait` が軽いモデルの前に当てるのは `read_prose` で、
+待ちの文から、かぎ括弧の引用と、別の場所（ほかのセッション・レーン）の待ちの報告を外す。
 
 hook の閉包に入るため、標準ライブラリと、コードのブロックの行を決める `ndf.adapters.markdown`（CommonMark の解析）だけを読む。
 """
@@ -12,10 +12,6 @@ from __future__ import annotations
 
 import re
 from typing import NamedTuple
-
-ANSWER = "回答待ち"
-APPROVAL = "承認待ち"
-NONE = "待ちでない"
 
 # 本文の判定の語。リポジトリごとに変える設定は持たない（10 系の #821 の決定 1）
 WAIT_ENDINGS = ("?", "？", "ですか", "ますか", "でしょうか", "ませんか", "ましょうか")
@@ -174,9 +170,8 @@ _HEADING_MARKS = re.compile(r"^#{1,6}\s*|\s+#+\s*$")
 _BULLET = re.compile(r"^(?:[-*+・]|\d+[.)])\s+")
 # かぎ括弧の引用（ほかの人の質問を引いて経緯を書いた文を、本人の質問と読まない）
 _QUOTED = re.compile(r"「[^「」]*」|『[^『』]*』")
-# 別の場所（ほかのセッション・レーン）の待ちを報告する文。11 系の `classify_reply` と同じ形
+# 別の場所（ほかのセッション・レーン）
 _ELSEWHERE_PLACES = r"(セッション|レーン|計画|オーガナイザー)"
-ELSEWHERE_RE = re.compile(rf"(別の|ほかの|他の)?{_ELSEWHERE_PLACES}[^\n]{{0,40}}(承認|回答|判断)[^\n]{{0,10}}待")
 # 句の中の別の場所の待ちの報告。USER_WAIT_CONTAINS で待ちにした語（確認・指示・返事など）も報告として外す
 _ELSEWHERE_CLAUSE_RE = re.compile(
     rf"(別の|ほかの|他の)?{_ELSEWHERE_PLACES}[^\n]{{0,40}}(承認|回答|判断|確認|指示|返事|返答|答え|入力|意向)[^\n]{{0,10}}待"
@@ -461,12 +456,11 @@ def _heading_kinds(lines: list[ProseLine]) -> dict[int, str | None]:
     return {i: _heading_kind(lines, i) for i, line in enumerate(lines) if line.heading}
 
 
-def _waits(lines: list[ProseLine], kinds: dict[int, str | None] | None = None) -> list[str]:
+def _waits(lines: list[ProseLine], kinds: dict[int, str | None]) -> list[str]:
     """本文の行（`prose_lines` の返り）の、利用者への質問の見出しと、見出しを除いた最後の行から、回答・承認を待つ文を取り出す。
 
-    `kinds` は `_heading_kinds` の返り（無ければここで求める）。
+    `kinds` は `_heading_kinds` の返り。
     """
-    kinds = _heading_kinds(lines) if kinds is None else kinds
     headings = [lines[i].text for i, kind in kinds.items() if kind == ASKS]
     return [s for s in _sentences(headings + _last_lines(lines)) if _asks_reply(s)]
 
@@ -517,17 +511,6 @@ def _only_elsewhere(sentence: str) -> bool:
         elif _asks_reply(text):
             return False
     return found
-
-
-def classify_reply_wait(text: str) -> str:
-    """本文が回答・承認を待って終えたかの種類（ANSWER / APPROVAL / NONE）。10 系と同じ。
-
-    操作の案内のリクエストの形（「更新を終えました。アプリを再起動してください。」）は待ちに数えない。
-    """
-    waits = _waits(prose_lines(text))
-    if not waits:
-        return NONE
-    return APPROVAL if any(any(w in s for w in APPROVAL_WORDS) for s in waits) else ANSWER
 
 
 def _blank_quote(match: re.Match[str]) -> str:
@@ -614,8 +597,8 @@ def read_prose(lines: list[ProseLine]) -> ProseReading:
     `heading_wait` / `prose_wait`。
 
     行を抜き出し直さない。guard は `prose_lines` の返りを持ったまま、本文の行がある Stop でだけこれを 1 回呼ぶ
-    （本文の全行の抜き出し・引用の除去・見出しの判定を 1 回の Stop で 2 回しない）。待ちの文は `classify_reply_wait` と
-    同じ形で探し、かぎ括弧の引用の中身は見ない（行をまたぐ引用も外す）。本人への待ちの文があれば `prose_wait`。
+    （本文の全行の抜き出し・引用の除去・見出しの判定を 1 回の Stop で 2 回しない）。待ちの文を探すときに、
+    かぎ括弧の引用の中身は見ない（行をまたぐ引用も外す）。本人への待ちの文があれば `prose_wait`。
     見出しで承認・選択を明示的に求め、後に本文が続く（REQUESTS）なら `heading_wait`（guard はモデルの判定に従い、
     モデルを使えない Stop では変更要求にする）。待ちの文がどれも別の場所の待ちの報告だけで、判定を委ねた見出しが
     無ければ `elsewhere_wait`。待ちの文が無く、定型の結びの前が完了の報告だけなら `closing_report`（guard は
