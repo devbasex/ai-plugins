@@ -181,7 +181,9 @@ def adopt(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
             git.run("worktree", "prune")
             if prior.is_authors_pull(job.data):  # 作者のブランチの今の先頭から、手元のブランチを作る（#7119）
                 git.fetch_branch_or_raise(job.data["remote"], job.data["branch"])
-                git.run("worktree", "add", "-B", branch, str(own), f"{job.data['remote']}/{job.data['branch']}")
+                tip = git.rev_parse(f"{job.data['remote']}/{job.data['branch']}")
+                job.save(**{prior.AUTHOR_TIP: tip})
+                git.run("worktree", "add", "-B", branch, str(own), tip)
             else:
                 git.run("worktree", "add", str(own), branch)
     tree = opened or own

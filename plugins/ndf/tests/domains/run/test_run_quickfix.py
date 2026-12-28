@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 import pytest
+from ndf.adapters.git import Git
 from ndf.adapters.github_create import Assignees
 from ndf.adapters.github_pulls import Pull
 from ndf.core import places
@@ -276,27 +277,111 @@ def test_CI_が落ちた_PR_はマージせず_直しを足して_CI_を待ち�
     assert outside.heads[0] == head != outside.heads[1]
 
 
-def test_作者がブランチを書き直したら_置き換えずに作者の先頭から続ける(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _with_phase(repo, "initial")
-    _authors_branch(repo)
+def _author_commits(author: Path, name: str, *options: str) -> None:
+    (author / name).write_text("作者の続き\n")
+    git(author, "add", "-A")
+    git(author, "commit", "-qm", f"{name} を変える", *options)
+
+
+def _undo(author: Path) -> None:
+    git(author, "reset", "-q", "--hard", "HEAD^")
+
+
+def _undo_and_add(author: Path) -> None:
+    _undo(author)
+    _author_commits(author, "c.txt")
+
+
+def _amend(author: Path) -> None:
+    _author_commits(author, "c.txt", "--amend")
+
+
+def _rebase(author: Path) -> None:
+    git(author, "reset", "-q", "--hard", "origin/main")
+    _author_commits(author, "c.txt")
+
+
+def _add(author: Path) -> None:
+    _author_commits(author, "c.txt")
+
+
+def _run_while(repo: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Path], None], fixes: bool) -> tuple[AuthorsFake, str]:
+    """PR #70 を流し、最初の push の直前に作者が `change` をして push する。`fixes` なら、その前に AI が手元で直す。作者の先頭を返す。"""
     outside = AuthorsFake(repo)
+    outside.failing = int(fixes)
     _patch(monkeypatch, outside)
     quickfix.take_pull(repo, outside.pulls_as_issues(), 70)
-    author, real, rewritten = repo.parent / "author", prior.push, []
+    author, real, tips = repo.parent / "author", prior.push, []
 
-    def rewrite_then_push(job: flow.Job, work: Any) -> bool:
-        if not rewritten:  # 検査の間に、作者が rebase して強制 push した
-            git(author, "reset", "-q", "--hard", "origin/main")
-            (author / "c.txt").write_text("書き直した\n")
-            git(author, "add", "-A")
-            git(author, "commit", "-qm", "書き直した")
+    def change_then_push(job: flow.Job, work: Any) -> bool:
+        if not tips:
+            change(author)
             git(author, "push", "-q", "--force")
-            rewritten.append(git(author, "rev-parse", "HEAD").strip())
+            tips.append(git(author, "rev-parse", "HEAD").strip())
         return real(job, work)
 
-    monkeypatch.setattr(prior, "push", rewrite_then_push)
+    monkeypatch.setattr(prior, "push", change_then_push)
     [job] = advance.run_all([70], None, repo)
-    assert (job.data["status"], outside.heads) == ("done", rewritten)
+    assert job.data["status"] == "done", job.data.get("reason")
+    return outside, tips[0]
+
+
+@pytest.mark.parametrize("fixes", [False, True])
+@pytest.mark.parametrize("change", [_undo, _undo_and_add, _amend, _rebase])
+def test_作者がコミットを取り消すか書き直したら_前のコミットも手元の直しも戻さず_作者の先頭から続ける(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Path], None], fixes: bool
+) -> None:
+    _with_phase(repo, "initial")
+    _authors_branch(repo)
+    outside, tip = _run_while(repo, monkeypatch, change, fixes)
+    assert outside.heads == [tip]  # 作業場所の先頭が作者の先頭と同じで、足したものも置き換えたものも無い
+
+
+def test_作者がコミットを足しただけなら_手元の直しと作者のコミットの両方を残す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_phase(repo, "initial")
+    first = _authors_branch(repo)
+    outside, tip = _run_while(repo, monkeypatch, _add, True)
+    [head] = outside.heads
+    assert {first, tip} <= set(git(repo, "rev-list", head).split())
+    assert git(repo, "show", f"{head}:a.txt") != git(repo, "show", f"{tip}:a.txt")  # AI の直しも残る
+
+
+def test_続きをマージした後に作者がその続きを取り消しても_戻さない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_phase(repo, "initial")
+    _authors_branch(repo)
+    author = repo.parent / "author"
+    real, merged = prior._merge_continuation, []
+
+    def merge_then_undo(job: flow.Job, work: Any, tip: str) -> None:
+        real(job, work, tip)
+        _undo(author)
+        git(author, "push", "-q", "--force")
+        merged.append(tip)
+
+    monkeypatch.setattr(prior, "_merge_continuation", merge_then_undo)
+    outside, tip = _run_while(repo, monkeypatch, _add, True)
+    assert merged == [tip] and outside.heads == [git(author, "rev-parse", "HEAD").strip()]
+
+
+def test_push_の直前に作者が取り消しても_古い先頭からの早送りで戻さない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_phase(repo, "initial")
+    _authors_branch(repo)
+    author, real, undone = repo.parent / "author", Git.run, []
+
+    def undo_before_push(self: Git, *args: str) -> str:
+        if args[0] == "push" and not undone:  # リモートの先頭を読んだ後、push が届く前
+            _undo(author)
+            git(author, "push", "-q", "--force")
+            undone.append(git(author, "rev-parse", "HEAD").strip())
+        return real(self, *args)
+
+    outside = AuthorsFake(repo)
+    outside.failing = 1
+    _patch(monkeypatch, outside)
+    quickfix.take_pull(repo, outside.pulls_as_issues(), 70)
+    monkeypatch.setattr(Git, "run", undo_before_push)
+    [job] = advance.run_all([70], None, repo)
+    assert (job.data["status"], outside.heads) == ("done", undone)
 
 
 @pytest.mark.parametrize(("attr", "value", "why"), [("fork", True, "フォーク"), ("state", "closed", "開いていない")])

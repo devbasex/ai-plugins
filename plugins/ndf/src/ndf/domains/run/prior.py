@@ -2,7 +2,8 @@
 
 作業場所を作るときは、マージ先に無いコミットがあればそこから続ける（`start_point`）。ロックを取り直したかどうかによらない。前の実行の記録は、別のマシンにあるか、失われていることがあるため。
 push がリモートのコミットで拒まれたら（`push`）、今の作業と続きの関係（マージ先に無いコミットを共有する）ならマージし、別々に作った作業なら、
-前のコミットの ID を Issue に残してから置き換える（人か bot が出した PR では置き換えず、作者の先頭に合わせる。#7119）。別々の実装をマージすると、同じ機能が二重に入るためである。
+前のコミットの ID を Issue に残してから置き換える。別々の実装をマージすると、同じ機能が二重に入るためである。
+人か bot が出した PR では置き換えない。最後に見た作者の先頭の子孫なら続きとしてマージし、子孫でなければ作者の先頭に合わせる（`_push_to_author`。#7538）。
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from ndf.domains.run.outside import Conflict
 
 # 記録の項目: 人か bot が出した PR を流しているか（#7119）。真なら、記録の `branch` は作者のブランチで、手元のブランチとは名前が違う
 AUTHORS_PULL = "authors_pull"
+# 記録の項目: 最後に見た作者のブランチの先頭（自分が push した先頭を含む）。作者が書き直したかを、今の先頭がこの子孫かで見分ける（#7538）
+AUTHOR_TIP = "author_tip"
 
 
 def is_authors_pull(data: Mapping[str, Any]) -> bool:
@@ -62,9 +65,11 @@ def push(job: flow.Job, git: Git) -> bool:
     """作業ブランチを push したか。リモートの続きのコミットを作業場所へマージしたときは、push せずに偽を返す（確かめてからもう一度呼ぶ）。
 
     マージが衝突したら、マーカーを残して `Conflict`。ロックを別のマシンに取り直されていれば、相手の作業に触らずに止まる。"""
+    if is_authors_pull(job.data):
+        return _push_to_author(job, git)
     remote, branch = job.data["remote"], job.data["branch"]
     try:
-        git.run("push", remote, f"{local_branch(job)}:refs/heads/{branch}" if is_authors_pull(job.data) else branch)
+        git.run("push", remote, branch)
         return True
     except GitError:
         tip = git.remote_head(remote, branch)
@@ -78,10 +83,39 @@ def push(job: flow.Job, git: Git) -> bool:
     if _shares_work(job, git, tip):
         _merge_continuation(job, git, tip)
         return False
-    if is_authors_pull(job.data):
-        _follow_author(job, git, tip)
-        return False
     _overwrite_prior(job, git, tip)
+    return True
+
+
+def _push_to_author(job: flow.Job, git: Git) -> bool:
+    """作者のブランチへ push したか。作者の先頭が作業場所に入っていなければ、push せずに合わせて偽を返す（`push` と同じ）。
+
+    作者が取り消しただけのブランチには古い先頭からの push が早送りとして通るので、拒まれるのを待たず、push の前に見る（#7538）。"""
+    remote, branch, seen = job.data["remote"], job.data["branch"], job.data.get(AUTHOR_TIP)
+    tip = git.remote_head(remote, branch)
+    if tip is not None:
+        if tip != seen:
+            with destination.SHARED:
+                git.fetch_branch_or_raise(remote, branch)
+        if seen is None or not git.is_ancestor(seen, tip):
+            flow.keep_lock(job)
+            _follow_author(job, git, tip)
+            job.save(**{AUTHOR_TIP: tip})  # 合わせた後に残す。先に残して落ちると、次の実行が古い先頭へマージして戻す
+            return False
+        if not git.is_ancestor(tip, "HEAD"):
+            flow.keep_lock(job)
+            job.save(**{AUTHOR_TIP: tip})  # マージの前に残す。衝突を解く間に作者が取り消しても見分ける
+            _merge_continuation(job, git, tip)
+            return False
+    # 早送りの push だけがここに来る。lease は、読んだ後に作者が取り消したブランチへ早送りで戻さないためで、置き換えには使わない
+    lease = f"--force-with-lease=refs/heads/{branch}:{'' if tip is None else tip}"
+    try:
+        git.run("push", lease, remote, f"{local_branch(job)}:refs/heads/{branch}")
+    except GitError:
+        if git.remote_head(remote, branch) == tip:  # 拒まれたのは、作者の push のためではない
+            raise
+        return False
+    job.save(**{AUTHOR_TIP: git.rev_parse("HEAD")})
     return True
 
 
@@ -99,6 +133,8 @@ def catch_up(job: flow.Job, git: Git) -> bool:
         return False
     flow.drop_kept(job)  # 早送りで入るコミットは、承認した中身にも AI の直しにも入っていない
     git.run("merge", "--ff-only", tip)
+    if is_authors_pull(job.data):
+        job.save(**{AUTHOR_TIP: tip})
     job.say(f"作業場所の先頭がリモートの {branch}（{tip[:12]}）より古いので、早送りした")
     return True
 
@@ -123,7 +159,7 @@ def _merge_continuation(job: flow.Job, git: Git, tip: str) -> None:
 
 
 def _follow_author(job: flow.Job, git: Git, tip: str) -> None:
-    """作者が書き直した（rebase など）ブランチの先頭 `tip` に、作業場所を合わせる。作者の作業を置き換えず、手元で足した直しを捨てる（#7119）。"""
+    """作者が書き直した（コミットの取り消し・修正・rebase など）ブランチの先頭 `tip` に、作業場所を合わせる。作者の作業を置き換えず、手元で足した直しを捨てる（#7119）。"""
     flow.drop_kept(job)  # 作者が書き直した中身は、承認した中身と違いうる
     job.say(f"作者が {job.data['branch']} を書き直したので、手元の {git.rev_parse('HEAD')[:12]} を捨てて {tip[:12]} から続ける")
     git.run("reset", "--hard", tip)
