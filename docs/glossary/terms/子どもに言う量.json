@@ -1,0 +1,7 @@
+{
+  "term": "子どもに言う量",
+  "context": "ndf-project-settings",
+  "meaning": "キッズモードの子どものセッションで、黙って作りに入れた 5 つの観点（機能の抜け漏れ・例外の扱い・非機能の要件・資源の管理・セキュリティ）を、AI が子どもにどれだけ言ってよいかの決まり。段ごとに `contracts/kids/writing.json` の `support` が持つ（#7512）",
+  "code": "support",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}
