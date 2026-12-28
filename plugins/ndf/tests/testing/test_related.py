@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ndf.testing import related
 
 FILES = {
@@ -164,3 +166,23 @@ def test_picked_in_does_not_pick_non_code_files_in_a_test_dir_by_the_same_stem(t
     got = related.picked_in(work, ["scripts/parity/README.md", "lib/foo.json"], sorted(DOCS))
     assert got.files == ()
     assert got.unmapped == ("lib/foo.json", "scripts/parity/README.md")
+
+
+def test_is_test_file_reads_the_names_and_directories_but_not_the_support_files():
+    # 現状固定（#7465）: 関連するテストの選び方を消した後も残る呼び手（測定・検査・レビュー）が使う見分け方
+    picked = ["pkg/test_a.py", "pkg/a_test.py", "tests/README.md", "web/button.test.ts", "tests/conftest.py"]
+    others = ["conftest.py", "pkg/latest_version.py", "pkg/contest_rules.ts", "lib/foo.py"]
+    assert [p for p in [*picked, *others] if related.is_test_file(p)] == picked
+
+
+def test_code_language_takes_the_code_rows_only():
+    # 現状固定（#7465）
+    found = [related.code_language(p) for p in ("lib/foo.py", "tests/README.md", "lib/foo.json")]
+    assert [None if row is None else row["id"] for row in found] == ["python", None, None]
+
+
+def test_imports_of_reads_absolute_imports_and_refuses_broken_source():
+    # 現状固定（#7465）
+    assert related.imports_of("import a.b\nfrom c import d\n", "x.py") == frozenset({"a.b", "c", "c.d"})
+    with pytest.raises(SyntaxError):
+        related.imports_of("def broken(:\n", "x.py")
