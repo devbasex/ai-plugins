@@ -1,7 +1,9 @@
 """キッズモードの子どものセッションの指示を、設定 `kids.stage`（段）と `kids.kanji`（使ってよい字の表）から作る（#7509・#7512）。
 
-設計は docs/ndf/detail/beginner-mode.md の「子どものセッションの指示」。段ごとの決まりと文の型は `contracts/kids/writing.json` が持ち、
-ここは値を入れるだけで、段の名前で分岐しない。hook から読むので、標準ライブラリだけを使う。
+設計は docs/ndf/detail/beginner-mode.md の「子どものセッションの指示」。段ごとの決まりと文の型は `contracts/kids/writing.json`、
+どの段にも同じ守りの指示（#7513）は `contracts/kids/safety.json` が持つ。
+ここは値を入れるだけで、段の名前で分岐しない。
+hook から読むので、標準ライブラリだけを使う。
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ def child_instructions(opened: Settings) -> str:
     stage = opened.resolve(STAGE).value
     if stage is None:
         return ""
-    form = json.loads((place_paths.CONTRACTS_DIR / "kids" / "writing.json").read_text(encoding="utf-8"))
+    form, safety = _table("writing"), _table("safety")
     row = next(r for r in form["stages"] if r["stage"] == stage)
     kanji = opened.resolve(KANJI).value or kanji_until(read_table("kanji")["rows"], row["kanji"])
     lines = [
@@ -55,4 +57,10 @@ def child_instructions(opened: Settings) -> str:
         *form["manner"],
         form["kanji"].format(kanji=kanji),
     ]
-    return "\n".join([form["head"].format(stage=stage, label=row["label"]), *(f"- {line}" for line in lines)])
+    head = form["head"].format(stage=stage, label=row["label"])
+    guards = (one["rule"] for one in safety["rules"])
+    return "\n".join([head, *(f"- {line}" for line in lines), safety["head"], *(f"- {line}" for line in guards)])
+
+
+def _table(name: str) -> dict:
+    return json.loads((place_paths.CONTRACTS_DIR / "kids" / f"{name}.json").read_text(encoding="utf-8"))
