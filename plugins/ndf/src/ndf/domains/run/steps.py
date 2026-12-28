@@ -41,6 +41,7 @@ from ndf.domains.run import (
     guides,
     human_guide,
     human_rows,
+    kids_game,
     leftover,
     material,
     merged_outside,
@@ -96,9 +97,13 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
-    """工程の定義の名前。利用者の段階の行（ビギナーモード）が工程を決めていればそれ（#6702）。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
+    """工程の定義の名前。キッズモードの段があれば `game`（#7511）。利用者の段階の行（ビギナーモード）が工程を決めていればそれ（#6702）。初期開発のフェーズなら `step` の `initial`、ほかは Issue と変える見込みのファイルから AI が選ぶ。"""
     destination.follow_moved(job)
-    row = beginner_stage.decided_row(step_settings.opened(job.main)) if job.feature(beginner_stage.FEATURE) else None
+    beginner = job.feature(beginner_stage.FEATURE)  # キッズモードでも、引いた値を工程の記録に残す（#7526）
+    if kids_game.stage(job) is not None:
+        job.save(mode_reason="キッズモードの段がある（kids.stage）")
+        return kids_game.game_table()["workflow"]
+    row = beginner_stage.decided_row(step_settings.opened(job.main)) if beginner else None
     if row is not None and row["workflow"] is not None:
         job.save(mode_reason="利用者の段階が工程を決めている（beginner.stage）")
         return str(row["workflow"])
@@ -201,7 +206,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
         checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
         failure=failure,
         commits=step["commits"] if "commits" in step else NO_COMMITS,
-        rules=step.get("rules"),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
+        rules=kids_game.build_rules(job, step.get("rules")),  # テストと実装の工程だけが持ち、直す工程の指示は使わない
         glossary=terms.guide(tree),
         environments=", ".join(step_settings.environment_names(found)) or "設定に無い（verify.environments）",
         settle_rule=step_settings.settle_rule(found),

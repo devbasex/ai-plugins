@@ -1,0 +1,7 @@
+{
+  "term": "ゲームの基盤",
+  "context": "ndf-workflow",
+  "meaning": "キッズモードの作品が使うゲームのライブラリ。p5.js を使い、段 `junior_familiar` で本人が望んだときだけ Phaser に替えられる（#7511）",
+  "code": "libraries",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

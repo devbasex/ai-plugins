@@ -1,0 +1,46 @@
+{
+  "summary": "キッズモードの工程 game の基盤と例題（設計: docs/ndf/detail/beginner-mode.md の「基盤と例題の順」。#7511）。設定 kids.stage があれば、ndf run はモードを選ばずに workflow の工程で進める。stages は段ごとの例題の並び（games。sample_games の名前）と、使ってよいライブラリで、libraries の先頭が基盤、残りは本人が Issue で望んだときだけ使える。sample_games は進める順に並べ、id は全体で重ねない。done_file は作品のリポジトリに置く、できた例題の id を順に並べた JSON の配列で、追記だけにする。libraries の file と license は作品の中の保存先、package は npm のパッケージの名前で、バージョンを書かずに最新を取る（作品の中の写しは置き換えない）。from と license_from はその中の場所、uses は使っていると見分ける正規表現で、選べない段があるライブラリだけが持つ。コードは段・例題・ライブラリの名前で分岐しない",
+  "owner": "#7511（キッズモードのゲームの基盤と例題）",
+  "workflow": "game",
+  "done_file": "examples.json",
+  "stages": {
+    "g2": {"games": "g2_g3", "libraries": ["p5"]},
+    "g3": {"games": "g2_g3", "libraries": ["p5"]},
+    "g4": {"games": "g4_g6", "libraries": ["p5"]},
+    "g5": {"games": "g4_g6", "libraries": ["p5"]},
+    "g6": {"games": "g4_g6", "libraries": ["p5"]},
+    "junior_first": {"games": "junior", "libraries": ["p5"]},
+    "junior_familiar": {"games": "junior", "libraries": ["p5", "phaser"]}
+  },
+  "sample_games": {
+    "g2_g3": [
+      {"id": "tap-ball", "make": "ボールをタップで動かす（ライブラリを使わず、HTML の canvas だけで作る）"},
+      {"id": "tap-stars", "make": "星をタップして点を数える"},
+      {"id": "time-up", "make": "時間で終わり、点を出す"}
+    ],
+    "g4_g6": [
+      {"id": "move-hero", "make": "矢印とスワイプでキャラクターを動かす"},
+      {"id": "dodge-falling", "make": "落ちてくる物を避けて点を数える"},
+      {"id": "enemy-stages", "make": "敵とステージを 2 つ足す"}
+    ],
+    "junior": [
+      {"id": "jump-fall", "make": "跳ぶ・落ちる動きを作る"},
+      {"id": "hit-lives", "make": "当たり判定と残りの数"},
+      {"id": "stage-table", "make": "ステージを表で作り、終わりに点と残りの数を出す"}
+    ]
+  },
+  "libraries": {
+    "p5": {"label": "p5.js", "package": "p5", "from": "package/lib/p5.min.js", "file": "lib/p5.min.js", "license_from": "package/license.txt", "license": "lib/p5.license.txt"},
+    "phaser": {"label": "Phaser", "package": "phaser", "from": "package/dist/phaser.min.js", "file": "lib/phaser.min.js", "license_from": "package/LICENSE.md", "license": "lib/phaser.license.md", "uses": "\\bPhaser\\.[A-Z]|[\"'/]phaser(?:[@.\\-][\\w.\\-]*)?[\"'/]"}
+  },
+  "rules": {
+    "base": "ゲームの基盤は {label} にする。{place}",
+    "place": "作品のリポジトリの {file} から読む。無ければ、`npm pack {package}` で取った最新のバージョンの {from} を {file} に、{license_from} を {license} に、中身を変えずに置く。既にあれば、そのまま使う",
+    "choice": "Issue で本人が {label} を望んでいるときだけ、基盤を {label} に替えてよい。{place}",
+    "refused": "{label} は、Issue で頼まれていても使わない。この段では選べない",
+    "outside": "ライブラリ・画像・音・フォントを、外の URL（CDN など）から読まない。遊ぶときに外への要求を出さない",
+    "first": "この作品には、できた例題がまだ無い。題材は Issue に合わせ、1 つ目の例題「{make}」の大きさで作り、{done_file} の中身を {after} にする。その先の例題は作らない",
+    "next": "Issue が今の作品を直すだけの頼みなら、例題を進めず、{done_file} の中身を {before} のままにする。新しい動きを足す頼みなら、次の例題「{make}」までを作り、{done_file} の中身を {after} にする。その先の例題は作らない",
+    "finished": "この段の例題はすべてできている。Issue の頼みだけを作り、{done_file} の中身を {before} のままにする"
+  }
+}
