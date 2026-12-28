@@ -599,10 +599,10 @@ def _owner() -> dict[str, Any]:
 def _record_progress(job: Job) -> None:
     """工程の中で動きがあった。記録の最後に変わった時刻を進め、ロックを延ばす（#6211）。
 
-    記録の DB の混雑（`record.write_event`）・ロックの書き込みの失敗では工程を止めず、次の動きで書き直す。"""
+    記録の DB の混雑（`record.write_event`）・期限の中のロックの一時の失敗では工程を止めず、待たずに、次の動きで書き直す。"""
     try:
         job.save()
-        keep_lock(job)
+        _extend_held(job, None)
     except GitError as exc:
         job.say(f"工程の進みを記録できない（次の動きで書き直す）: {exc}")
 
@@ -782,15 +782,31 @@ def _check_halt(job: Job) -> None:
 
 def keep_lock(job: Job) -> None:
     """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。
-    延ばせなければ、期限の後に別のマシンが同じ Issue を流さないよう、新しい工程を始めずに理由を添えて止まる。"""
+    一時の失敗なら期限が切れるまでやり直して待つ（#7457）。それでも延ばせないか、一時の失敗でなければ、期限の後に別のマシンが
+    同じ Issue を流さないよう、新しい工程を始めずに理由を添えて止まる。"""
+    _extend_held(job, lambda seconds: _nap(job, seconds))
+
+
+def _nap(job: Job, seconds: float) -> None:
+    """ロックを延ばし直すまで待つ。待つ間も止める求めを読み、止まりとみなされないよう記録の時刻を進める。"""
+    job.save()
+    halt.wait_until(lambda: halt.requested(job.folder, job.number), time.monotonic() + seconds)
+    _check_halt(job)
+
+
+def _extend_held(job: Job, nap: Optional[Callable[[float], None]]) -> None:
+    """`keep_lock` の中身。`nap` が None なら待たず、期限の中の一時の失敗は知らせるだけで返る。"""
     lost = f"{job.name} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す"
     if job.lock_lost:
         raise Failed(lost)
     if job.held is None:
         return
     try:
-        kept = job.held.keep(job.data.get("step"))
+        kept = job.held.keep(job.data.get("step"), nap)
     except (lock.LockError, GitError) as exc:
+        if nap is None and lock.is_passing_failure(exc) and not job.held.lapsed():
+            job.say(f"ロックを延ばせない（期限 {job.held.lock.expires} までの次の動きで延ばし直す）: {exc}")
+            return
         raise Failed(f"{job.name} のロックを延ばせないので進めない: {exc}") from exc
     if not kept:
         job.held, job.lock_lost = None, True

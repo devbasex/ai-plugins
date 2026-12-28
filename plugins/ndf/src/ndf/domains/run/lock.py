@@ -20,6 +20,9 @@
 
 マシンの名前は環境変数 `NDF_MACHINE`、無ければホスト名。人が見て分かるように、Issue に `ndf: running (<マシン>)` のラベルを補助で付ける
 （SSOT は ref。ラベルの失敗では止めない）。期限は上限の設定 `run.lock` の秒。
+
+延ばすときの一時の失敗（通信の切れなど。`is_passing_failure`）は、期限が切れるまで間を置いてやり直す（`Held.keep`。#7457）。
+期限の中では別のマシンが取り直せないので、待っても二重に流れない。
 """
 
 from __future__ import annotations
@@ -28,7 +31,8 @@ import json
 import os
 import socket
 import sys
-from collections.abc import Iterator, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -40,6 +44,7 @@ from filelock import FileLock, Timeout
 
 from ndf import identity
 from ndf.adapters import git
+from ndf.adapters.git_parse import is_passing
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.run import ref_notes
@@ -272,6 +277,15 @@ def took_over_text(old: Lock, who: str) -> str:
     )
 
 
+def is_passing_failure(exc: BaseException) -> bool:
+    """ロックの読み書きの失敗が、間を置いてやり直せば通りうる一時の失敗か。git の誤りの文で見分ける。"""
+    return isinstance(exc, (LockError, git.GitError)) and is_passing(str(exc))
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
 @dataclass
 class Held:
     """流している Issue のロックと、延ばすための保存先（`ndf run` の Issue ごとの作業が持つ）。"""
@@ -285,18 +299,38 @@ class Held:
         """最後に延ばしてから上限の設定 `run.lock` の秒が過ぎ、別のマシンが取り直せるようになったか。"""
         return self.lock.expired(_utc_now())
 
-    def keep(self, step: Optional[str] = None) -> bool:
+    def keep(self, step: Optional[str] = None, nap: Optional[Callable[[float], None]] = _sleep) -> bool:
         """期限を延ばす。`step` を渡せば、その工程へ今進んだことも書く。別のマシンに取り直されていれば False。
-        延ばせなければ上限の設定の回数まで延ばし直し、それでも延ばせなければ `LockError`。"""
+        一時の失敗なら、期限が切れるまで `nap`（秒を渡す）で間を置いて延ばし直す。`nap` が None なら間を置かない。
+        それでも延ばせないか、一時の失敗でなければ、`LockError` か `GitError`。"""
         moved = {} if step is None else {"step": step, "progressed_at": _iso(_utc_now())}
         for _ in range(2):  # 同じマシンの queue が先に延ばしていれば、そのロックへもう一度書く
-            got = _retrying_store()(renew, self.g, self.remote, replace(self.lock, **moved))
+            got = self._retrying_renew(nap)(renew, self.g, self.remote, replace(self.lock, **moved))
             if got is None:
                 return False
             self.lock = got
             if replace(got, **moved) == got:
                 break
         return True
+
+    def _retrying_renew(self, nap: Optional[Callable[[float], None]]) -> tenacity.Retrying:
+        """一時の失敗だけを、期限が切れるまでやり直す。期限が過ぎていても、上限の設定の回数まではやり直す。"""
+        attempts = int(limits.value(LIMIT, "attempts"))
+
+        def told(state: tenacity.RetryCallState) -> None:
+            if state.attempt_number == attempts:  # すぐには戻らないときに 1 回だけ知らせる
+                failed = state.outcome.exception() if state.outcome is not None else None
+                what = self.name or lock_ref(self.lock.number)
+                print(f"{what} のロックを延ばせないので、期限 {self.lock.expires} までやり直す: {failed}", file=sys.stderr, flush=True)
+
+        return tenacity.Retrying(
+            retry=tenacity.retry_if_exception(is_passing_failure),
+            stop=lambda state: nap is None or (state.attempt_number >= attempts and self.lapsed()),
+            wait=tenacity.wait_exponential(multiplier=limits.value(LIMIT, "interval"), max=limits.value(LIMIT, "max_interval")),
+            sleep=nap or _sleep,
+            before_sleep=told,
+            reraise=True,
+        )
 
     def hold_turn(self, turn: Optional[dict[str, Any]]) -> None:
         """マージの順番の押さえをロックに書く（None なら消す）。期限も延びる。書けなければ `LockError`。"""
