@@ -11,6 +11,7 @@
     "local_hosts",
     "days_per_month",
     "request_level",
+    "defence",
     "limits",
     "uses",
     "code"
@@ -42,6 +43,27 @@
     "request_level": {
       "$ref": "#/$defs/level",
       "description": "リクエストの文に禁じた手口の語があったときの結果"
+    },
+    "defence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phrase",
+        "unless"
+      ],
+      "description": "自分の作るものを守る言い方。リクエストの文から除いて、手口の語を探す",
+      "properties": {
+        "phrase": {
+          "type": "string",
+          "minLength": 1,
+          "description": "守る言い方の正規表現（英字は小文字で書く）"
+        },
+        "unless": {
+          "type": "string",
+          "minLength": 1,
+          "description": "文のどこかに当たれば、守る言い方を除かない正規表現（守りを破るリクエストを通さない）"
+        }
+      }
     },
     "limits": {
       "type": "array",
@@ -143,6 +165,20 @@
             },
             "description": "リクエストの文から探す語（英字は小文字で書く）"
           },
+          "plain": {
+            "type": "array",
+            "minItems": 1,
+            "description": "ふだんの言葉での頼み方。1 組の正規表現が、すべて同じ 1 文に当たれば手口の語と同じに扱う（英字は小文字で書く）",
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
           "say": {
             "$ref": "#/$defs/say"
           }
@@ -157,6 +193,8 @@
         "skip_dirs",
         "ignored_hosts",
         "comment",
+        "link",
+        "import",
         "waits",
         "endless_loop",
         "any_wait",
@@ -196,10 +234,20 @@
           "minLength": 1,
           "description": "見ないコメントの行の正規表現"
         },
+        "link": {
+          "type": "string",
+          "minLength": 1,
+          "description": "人が押すだけのリンクの正規表現。1 つ目の組だけを残し、リンク先を宛て先に数えない"
+        },
+        "import": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ほかのファイルを読み込む行の正規表現"
+        },
         "waits": {
           "type": "array",
           "minItems": 1,
-          "description": "待ちの秒を読む呼び出し。最後の引数の数に seconds を掛ける",
+          "description": "待ちの秒を読む呼び出し。最後の引数の値に seconds を掛ける",
           "items": {
             "type": "object",
             "additionalProperties": false,
