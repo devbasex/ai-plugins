@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import history, plan, shape, verify_cycle, verify_results, verify_usage
+from ndf.domains.queue import history, plan, shape, verify_cycle, verify_results, verify_retry, verify_usage
 from ndf.domains.relay import queue_window, registry
 from ndf.domains.run import release_checks
 from ndf.domains.run.spend import Spend
@@ -119,6 +120,12 @@ def _cycle(world: UsageWorld, entry: dict[str, Any], got: dict[str, Any]) -> lis
     return verify_cycle.observe_usage(world, MAIN, entry, got)  # type: ignore[arg-type]
 
 
+def _pass_wait(monkeypatch: pytest.MonkeyPatch, got: Mapping[str, Any]) -> None:
+    """失敗した突き合わせを次に呼んでよい時刻（#7491）まで、時計を進める。"""
+    next_at = datetime.fromisoformat(got["ai_failures"][verify_retry.MATCHING]["next_at"])
+    monkeypatch.setattr(verify_cycle, "_cycle_time", lambda: next_at)
+
+
 # --- チェックを付ける ---
 
 
@@ -197,7 +204,7 @@ def test_最後の行にチェックが付いた_Issue_は今の_ndf_verify_と�
 # --- AI を呼ぶ頻度 ---
 
 
-def test_記録が増えない周は_AI_を呼ばず_AI_が失敗した周の後は同じ記録を渡し直す(tmp_path: Path) -> None:
+def test_記録が増えない周は_AI_を呼ばず_AI_が失敗した周の後は同じ記録を渡し直す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _log(tmp_path, "w1", STOP_AND_RESUME[:1])
     issues = Issues({101: _body(CONTINUES)})
     world = UsageWorld(tmp_path, issues)
@@ -210,6 +217,7 @@ def test_記録が増えない周は_AI_を呼ばず_AI_が失敗した周の後
     world.fail_ai = True
     _cycle(world, entry, got)
     world.fail_ai = False
+    _pass_wait(monkeypatch, got)
     _cycle(world, entry, got)
     assert len(world.matched) == 3 and world.matched[1][1] == world.matched[2][1]  # 失敗した周の記録を渡し直す
     assert [len(m[1]) for m in world.matched] == [1, 1, 1]
@@ -402,7 +410,9 @@ def test_周で_AI_に突き合わせさせた_1_回は_回答の内訳と使用
     assert row["reason"] == "行 2・記録 1・満たす 1・通らなかった 0・足りない 0・対象外 0・書いた 1"
 
 
-def test_突き合わせの_AI_が失敗した周も_失敗として計画の履歴に残り_AI_を呼ばない周は残らない(tmp_path: Path) -> None:
+def test_突き合わせの_AI_が失敗した周も_失敗として計画の履歴に残り_AI_を呼ばない周は残らない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _log(tmp_path, "w1", STOP_AND_RESUME[:1])
     issues = Issues({101: _body(CONTINUES)})
     world = UsageWorld(tmp_path, issues)
@@ -410,6 +420,7 @@ def test_突き合わせの_AI_が失敗した周も_失敗として計画の履
     entry, got = _entry(issues.bodies)
     _cycle(world, entry, got)
     world.fail_ai = False
+    _pass_wait(monkeypatch, got)
     _cycle(world, entry, got)
     _cycle(world, entry, got)  # 記録が増えていないので AI を呼ばない
     history.write_ended(tmp_path, MAIN, entry)
