@@ -120,7 +120,7 @@ def test_子どものセッションでは_リリースの承認を見守る人�
             f"版上げの PR への回答を記録しない: 承認を待つ記録の先頭が {HEAD} と違う",
         ),
     ],
-    ids=["違う先頭", "待っていない対象の却下", "宛て先より先に先頭を確かめる", "見守る人の印が無い", "記録の先頭が違う"],
+    ids=["違う先頭", "待っていない対象の却下", "宛て先より先に先頭を確かめる", "見守る人のフラグが無い", "記録の先頭が違う"],
 )
 def test_送らない承認の回答は_今の種類と理由で断る(
     sent: list[dict[str, Any]],
@@ -142,7 +142,7 @@ def test_送らない承認の回答は_今の種類と理由で断る(
     assert (cause["kind"], cause["detail"], sent) == (kind, detail, [])
 
 
-def test_計画に無いリポジトリへの回答は断り_却下は見守る人の印を求めずに送る(
+def test_計画に無いリポジトリへの回答は断り_却下は見守る人のフラグを求めずに送る(
     sent: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     Proofs(tmp_path / "approvals", monkeypatch)
