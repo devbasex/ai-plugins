@@ -45,6 +45,45 @@ def test_複雑な関数が増えたら_関数を名指しし_優先する種類
     assert "#9 が直した不具合（原因は #7）" in text
 
 
+def _reducing(after: cm.Snapshot, stopped: tuple[str, ...] = ()) -> str:
+    """起票の本文の、減らす指標を書いた受け入れ条件。本文が無ければ空。"""
+    text = debt.body(_measured(cm.Snapshot(), after), ["行数"], "v1 から v2", SETTINGS, stopped=stopped)
+    return next((row for row in text.splitlines() if row.startswith("- [ ]") and "が減り" in row), "")
+
+
+UNUSED = cm.Named(("src/a.ts",), "`src/a.ts` の `gone`")
+CLONE = cm.Clone(9, (("src/a.ts", 10, 18), ("src/b.ts", 40, 48)))
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        cm.Snapshot(functions=(cm.Function("src/a.ts", "f", 1, 16, 9),), unused=(UNUSED,)),
+        cm.Snapshot(blocks=(frozenset({"src/a.ts"}),), unused=(UNUSED,)),
+    ],
+)
+def test_複雑な関数か重複の塊があれば_受け入れ条件はその_2_つを減らす文のまま(after: cm.Snapshot) -> None:
+    assert _reducing(after) == "- [ ] 複雑度 15 超の関数か重複の塊が減り、ほかの指標を悪くしていない（1 つの指標だけで判断しない）"
+
+
+@pytest.mark.parametrize(
+    "after, expected",
+    [
+        (cm.Snapshot(unused=(UNUSED,)), "使われない関数・import の件数"),
+        (cm.Snapshot(clones=(CLONE,), unused=(UNUSED,)), "jscpd の重複の箇所の数か、使われない関数・import の件数"),
+        (cm.Snapshot(copies=(UNUSED,)), "copy-dup の件数"),
+        (cm.Snapshot({"src/a.ts": SETTINGS["max_file_lines"] + 1}), "最大のファイルの行数"),
+    ],
+)
+def test_複雑な関数も重複の塊も無ければ_受け入れ条件は減らせる指標だけを挙げる(after: cm.Snapshot, expected: str) -> None:
+    assert _reducing(after).startswith(f"- [ ] {expected}が減り、")
+
+
+def test_減らせる指標が無いか_起票をやめた所だけなら_本文を作らない() -> None:
+    assert debt.body(_measured(cm.Snapshot(), cm.Snapshot({"src/a.ts": 9})), ["行数"], "v1 から v2", SETTINGS) == ""
+    assert _reducing(cm.Snapshot(unused=(UNUSED,)), stopped=("unused:src/a.ts",)) == ""
+
+
 def test_書き直した表は_測れた指標だけ起票からの差を出し_上限を変えた指標は比べない() -> None:
     def shot(*complexities: int, gaps: tuple[cm.Gap, ...] = ()) -> cm.Snapshot:
         return cm.Snapshot({"a.py": 9}, tuple(cm.Function("a.py", f"f{i}", 1, c, 9) for i, c in enumerate(complexities)), gaps=gaps)

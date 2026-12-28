@@ -60,7 +60,10 @@ def _check_debt(run: Run, filed: trackers.Tracker, version: str, pull: github.Pu
             span = f"{run.unit.name} の前のバージョン（{since[:12]}）から v{version}（{until[:12]}）までの {commits} コミット"
             stopped = debt_audit.stopped_places(places.resolve("ndf-run", run.git.workdir()))
             text = debt.body(measured, reasons, span, settings, debt.refactoring_bugs(run.hub, measured.pulls), stopped)
-            out["issue"] = _file_debt(run, filed, version, text, until)
+            if text:
+                out["issue"] = _file_debt(run, filed, version, text, until)
+            else:
+                out["unfiled"] = debt.NOTHING_TO_REDUCE
         # 巡回の測りがこの版上げのマージから続けて比べる（#6685）
         debt.write_measured(places.resolve("ndf-run", run.git.workdir()), until, debt.RELEASED, out["issue"])
         return out

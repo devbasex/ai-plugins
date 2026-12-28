@@ -88,6 +88,11 @@ class _Metric(NamedTuple):
     label: str
     value: Callable[[Snapshot, Callable[[str], bool]], int]
     bound: str = ""  # この設定（`debt`）の上限までは、触った範囲で増えても悪くしたと数えない。空なら増えたら数える
+    target: bool = False  # 複雑な関数と重複の塊が無いときに、受け入れ条件で減らす対象に挙げてよいか（本文が直す場所を名指しする指標だけ）
+
+    def spared(self, debt: Mapping[str, Any]) -> int:
+        """直さなくてよい値の上限。"""
+        return debt[self.bound] if self.bound else 0
 
 
 def _touching(rows: Iterable[Collection[str]], inside: Callable[[str], bool]) -> int:
@@ -101,16 +106,24 @@ def _metric_rows(over: int) -> list[_Metric]:
             "complexity", "最大の複雑度", lambda s, at: max((f.complexity for f in s.functions if at(f.path)), default=0), MAX_COMPLEXITY
         ),
         _Metric("", "重複の塊の数", lambda s, at: _touching(s.blocks, at)),
-        _Metric("clones", "jscpd の重複の箇所の数", lambda s, at: _touching(([p for p, _, _ in c.places] for c in s.clones), at)),
-        _Metric("copies", "copy-dup の件数", lambda s, at: _touching((c.paths for c in s.copies), at)),
+        _Metric(
+            "clones", "jscpd の重複の箇所の数", lambda s, at: _touching(([p for p, _, _ in c.places] for c in s.clones), at), target=True
+        ),
+        _Metric("copies", "copy-dup の件数", lambda s, at: _touching((c.paths for c in s.copies), at), target=True),
         _Metric(
             "complexity",
             "最長の関数の行数",
             lambda s, at: max((f.lines for f in s.functions if at(f.path)), default=0),
             "max_function_lines",
         ),
-        _Metric("", "最大のファイルの行数", lambda s, at: max((n for p, n in s.files.items() if at(p)), default=0), "max_file_lines"),
-        _Metric("unused", "使われない関数・import の件数", lambda s, at: _touching((u.paths for u in s.unused), at)),
+        _Metric(
+            "",
+            "最大のファイルの行数",
+            lambda s, at: max((n for p, n in s.files.items() if at(p)), default=0),
+            "max_file_lines",
+            target=True,
+        ),
+        _Metric("unused", "使われない関数・import の件数", lambda s, at: _touching((u.paths for u in s.unused), at), target=True),
         _Metric("cyclic", "import の循環に入るファイルの数", lambda s, at: sum(map(at, s.cyclic))),
     ]
 
@@ -131,12 +144,22 @@ def _cell(found: Snapshot, metric: _Metric, touched: Optional[Collection[str]]) 
     return str(metric.value(found, inside))
 
 
+def reducible(found: Snapshot, named: Snapshot, debt: Mapping[str, Any]) -> str:
+    """起票の受け入れ条件で減らす指標。`found` に複雑な関数か重複の塊があればその 2 つ、どちらも無ければ `named`（本文が名指しする所）に
+    直す所が残る指標（#7466）。減らせる指標が無ければ空。"""
+    over = debt[MAX_COMPLEXITY]
+    if found.complex_functions(over) or found.blocks:
+        return f"複雑度 {over} 超の関数か重複の塊"
+    left = [m for m in _metric_rows(over) if m.target and m.value(named, lambda _: True) > m.spared(debt)]
+    return "か、".join(m.label for m in left)
+
+
 def worsened(before: Snapshot, after: Snapshot, debt: Mapping[str, Any], touched: Collection[str]) -> list[str]:
     """触った範囲 `touched` で悪くした指標と前後の値。前後のどちらかを測れなかった指標は比べない（#6153）。"""
     found = []
     for metric in _metric_rows(debt[MAX_COMPLEXITY]):
         old, new = (_cell(s, metric, touched) for s in (before, after))
-        if NOT_MEASURED not in (old, new) and int(new) > max(int(old), debt[metric.bound] if metric.bound else 0):
+        if NOT_MEASURED not in (old, new) and int(new) > max(int(old), metric.spared(debt)):
             found.append(f"{metric.label} {old} → {new}")
     return found
 

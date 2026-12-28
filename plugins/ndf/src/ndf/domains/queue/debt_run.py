@@ -109,13 +109,16 @@ def patrol(main: Path, trigger: str) -> dict[str, Any]:
                 f"{commits} コミット・{len(measured.pulls)} 本の PR（契機: {trigger}）"
             )
             text = debt.body(measured, reasons, span, bounds, debt.refactoring_bugs(hub, measured.pulls), debt_audit.stopped_places(folder))
-            filed = trackers.open_tracker(main, lambda: hub, hub.repo)
-            issue = _file_or_append(filed, base, text, reasons, span)
+            if text:
+                filed = trackers.open_tracker(main, lambda: hub, hub.repo)
+                issue = _file_or_append(filed, base, text, reasons, span)
     except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、記録を書かずに理由を返し、次の契機で測り直す
         said = f"負債を測れない: {type(exc).__name__}: {exc}"
         return result.stopped(TOOL, "precondition", said, metrics={KEY: {**_metrics(None, None, [], ""), "error": said}})
     debt.write_measured(folder, base.head, debt.PATROLLED, issue)
-    shown = f"上限を超えたので {issue} に載せた（{'・'.join(reasons)}）" if issue else "上限を超えなかった"
+    shown = "上限を超えなかった"
+    if reasons:
+        shown = f"上限を超えた{f'ので {issue} に載せた' if issue else f'が、{debt.NOTHING_TO_REDUCE}'}（{'・'.join(reasons)}）"
     said = f"{base.branch} の {since[:12]} から {base.head[:12]} までの負債を測り、{shown}"
     return result.result(TOOL, result.OK, said, metrics={KEY: _metrics(since, base.head, reasons, issue)})
 
