@@ -1,4 +1,4 @@
-"""子どものセッションの指示（#7509）: 段と使ってよい字の表を受けて指示の先頭に入れ、受けられない値は理由を出して断る。"""
+"""子どものセッションの指示（#7509・#7512・#7513）: 段と使ってよい字の表を受けて、段の決まりと守りの指示を先頭に入れ、受けられない値は理由を出して断る。"""
 
 from __future__ import annotations
 
@@ -12,17 +12,31 @@ from ndf.core import settings
 from ._hooks import advise_text, call_entry, deny_reason, ndf_repo, sample
 
 HEAD = "【ndf-kids】"
+ONLY_IN_TROUBLE = "言わない。困ったときだけ 1 文"
+ONE_AT_THE_END = "作り終えたときに 1 つだけ、例で"
 WAKACHI = "です・ます。文節の間に空白を入れる（分かち書き）"
-# 段 → 設計（nd-factory の「段ごとに変えるもの」）の字の数・調子・長さ
+# 段 → 設計（nd-factory の「段ごとに変えるもの」）の字の数・調子・長さ・学ぶ支援
 STAGES = {
-    "g2": (240, WAKACHI, "20 字ほどまで"),
-    "g3": (440, WAKACHI, "20 字ほどまで"),
-    "g4": (642, "です・ます", "30 字ほどまで"),
-    "g5": (835, "です・ます", "30 字ほどまで"),
-    "g6": (1026, "です・ます", "30 字ほどまで"),
-    "junior_first": (1026, "です・ます", "40 字ほどまで"),
-    "junior_familiar": (2136, "です・ます", "決めない"),
+    "g2": (240, WAKACHI, "20 字ほどまで", ONLY_IN_TROUBLE),
+    "g3": (440, WAKACHI, "20 字ほどまで", ONLY_IN_TROUBLE),
+    "g4": (642, "です・ます", "30 字ほどまで", ONE_AT_THE_END),
+    "g5": (835, "です・ます", "30 字ほどまで", ONE_AT_THE_END),
+    "g6": (1026, "です・ます", "30 字ほどまで", ONE_AT_THE_END),
+    "junior_first": (1026, "です・ます", "40 字ほどまで", "ビギナーモードの量（1 つの段で多くて 1 つ）"),
+    "junior_familiar": (2136, "です・ます", "決めない", "ビギナーモードの量"),
 }
+
+# Anthropic の未成年に向けた指針の項目（出典と読んだ日は docs/ndf/detail/beginner-mode.md の「子ども向けの守りの指示」）
+GUIDELINE_ITEMS = [
+    "tailored_measures",
+    "age_verification",
+    "content_moderation",
+    "monitoring_and_reporting",
+    "educational_resources",
+    "child_safety_system_prompt",
+    "regulatory_compliance",
+    "ai_disclosure",
+]
 
 
 @pytest.fixture
@@ -67,15 +81,64 @@ def test_the_enum_is_in_the_order_of_the_stage_rows():
 
 @pytest.mark.parametrize("stage", STAGES)
 def test_every_stage_puts_its_rules_at_the_top_of_the_instructions(repo, monkeypatch, stage):
-    count, tone, sentence = STAGES[stage]
+    count, tone, sentence, support = STAGES[stage]
     monkeypatch.setenv("NDF_KIDS_STAGE", stage)
     text = _start(repo)
     assert text.startswith(f"{HEAD}この会話の相手は子どもである（段: {stage}・")
     rules = _rules(text)
-    assert (rules["言葉の調子"], rules["1 文の長さ"]) == (tone, sentence)
+    assert (rules["言葉の調子"], rules["1 文の長さ"], rules["子どもに言う量"]) == (tone, sentence, support)
     assert len(rules["使ってよい字の表（読みを付けずに書いてよい漢字）"]) == count
     assert "{漢字|かんじ}" in text.split("\n\n", 1)[0]
     assert "…（全文: " not in text  # 注入の上限で切れない
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_every_stage_builds_in_the_five_aspects_and_tells_only_the_amount(repo, monkeypatch, stage):
+    monkeypatch.setenv("NDF_KIDS_STAGE", stage)
+    text = _start(repo)
+    aspects = _rules(text)["作りに入れる観点"]
+    for aspect in ("機能の抜け漏れ", "例外の扱い", "非機能の要件", "資源の管理", "セキュリティ"):
+        assert aspect in aspects
+    assert "黙って作りに入れる" in aspects
+    assert "5 つの観点を子どもに言うのは、次の「子どもに言う量」までにする" in text.split("\n\n", 1)[0]
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_every_stage_has_the_four_manners(repo, monkeypatch, stage):
+    """nd-factory の設計の「接し方」の 4 つの決まり。"""
+    monkeypatch.setenv("NDF_KIDS_STAGE", stage)
+    lines = _start(repo).split("\n\n", 1)[0].splitlines()
+    for manner in ("できたことを、具体的に言う", "まちがいを責めない", "子どもを急がせない", "AI が人のふりをしない"):
+        assert any(line.startswith(f"- {manner}。") for line in lines)
+
+
+@pytest.mark.parametrize("stage", ["junior_first", "junior_familiar"])
+def test_the_beginner_amount_comes_with_its_meaning(repo, monkeypatch, stage):
+    monkeypatch.setenv("NDF_KIDS_STAGE", stage)
+    after = _start(repo).split("子どもに言う量: ", 1)[1].splitlines()[1]
+    assert "気づき 1 文・理由 2 文まで・質問 1 つまで" in after
+
+
+def test_the_safety_rules_have_one_line_for_every_guideline_item():
+    rules = contracts.load_json("kids/safety.json")["rules"]
+    assert [r["item"] for r in rules] == GUIDELINE_ITEMS
+    assert all(r["rule"].strip() for r in rules)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_every_stage_gets_all_the_safety_rules(repo, monkeypatch, stage):
+    safety = contracts.load_json("kids/safety.json")
+    monkeypatch.setenv("NDF_KIDS_STAGE", stage)
+    lines = _start(repo).split("\n\n", 1)[0].splitlines()
+    at = lines.index(safety["head"])
+    assert lines[at + 1 :] == [f"- {r['rule']}" for r in safety["rules"]]
+
+
+def test_a_session_without_a_stage_gets_no_safety_rules(repo):
+    safety = contracts.load_json("kids/safety.json")
+    text = _start(repo)
+    assert text and safety["head"] not in text
+    assert not [r["item"] for r in safety["rules"] if r["rule"] in text]
 
 
 def test_the_given_table_replaces_the_official_one(repo, tmp_path):

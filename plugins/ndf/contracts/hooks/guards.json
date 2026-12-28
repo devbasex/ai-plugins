@@ -20,7 +20,7 @@
     },
     {
       "name": "kids",
-      "summary": "設定 kids.stage（段）がある会話の SessionStart で、子どものセッションの指示（contracts/kids/writing.json。段・使ってよい字の表・言葉の調子・1 文の長さ）を、ほかの案内より先に入れる。段か字の表（kids.kanji）が受けられない値なら、UserPromptSubmit で理由を出して発言を断る（#7509）",
+      "summary": "設定 kids.stage（段）がある会話の SessionStart で、子どものセッションの指示（contracts/kids/writing.json の段・使ってよい字の表・言葉の調子・1 文の長さ・作りに入れる 5 つの観点・子どもに言う量・接し方と、contracts/kids/safety.json の守りの指示）を、ほかの案内より先に入れる。段か字の表（kids.kanji）が受けられない値なら、UserPromptSubmit で理由を出して発言を断る（#7509・#7512・#7513）",
       "module": "ndf.domains.hooks.guards.kids",
       "events": ["SessionStart", "UserPromptSubmit"],
       "tools": [],

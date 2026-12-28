@@ -5,7 +5,8 @@
 - PostToolUse の Bash: `ndf supervisor` の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、
   出来事ごとに使うコマンドを 1 行で添える
 
-`ndf run`・`ndf supervisor` の AI（`claude -p`）は設定と plugin を読まずに起動するので、この guard は対話の会話にだけ効く。
+目録と書き方の指示は、人と話す会話にだけ入れる。`ndf run`・`ndf supervisor` の AI（`claude -p`）は利用者の設定を読まずに起動するが、
+管理設定で有効にした plugin の hook は動く。そこで、NDF が起動した AI のマーカー（`NDF_AI_CHILD`）があれば SessionStart で何も入れない（#7532）。
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ _SUPERVISOR = re.compile(r"(?:^|[\s/])ndf\s+supervisor\b")
 def check(ctx, svc) -> Optional[Verdict]:
     cwd = Path(ctx.cwd) if ctx.cwd else None
     if not ctx.tool:  # SessionStart（Tool を持たない事象。PostToolUse は Tool を持つ）
-        if ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
+        if ctx.env.get("NDF_AI_CHILD") or ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
             return None
         rules = (organizer.ticket_rule(cwd, os.environ), organizer.plain_writing_rule(cwd, os.environ))
         return advise(organizer.session_text(organizer.catalog_rows(cwd, os.environ), *rules))

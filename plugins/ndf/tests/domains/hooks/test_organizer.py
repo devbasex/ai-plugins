@@ -210,6 +210,16 @@ def test_writing_rule_is_not_cut_in_a_butler_conversation(tmp_path, monkeypatch)
     assert WRITING_HEAD in text and "全文: " not in text
 
 
+def test_conversation_started_by_ndf_gets_neither_the_catalog_nor_the_writing_rule(tmp_path, monkeypatch):
+    """`ndf run`・`ndf supervisor` が起動した AI の会話には、段階を決めた利用者でも目録と書き方の指示を入れない（#7532）。"""
+    root = _staged(monkeypatch, tmp_path, "starter")
+    talk = _start(root)
+    assert organizer.SESSION_HEAD in talk and WRITING_HEAD in talk
+    monkeypatch.setenv("NDF_AI_CHILD", "1")
+    child = _start(root) or ""
+    assert organizer.SESSION_HEAD not in child and WRITING_HEAD not in child
+
+
 @pytest.mark.parametrize(("stage", "flag"), [(None, True), ("starter", False)])
 def test_no_writing_rule_without_a_stage_or_with_the_flag_off(tmp_path, monkeypatch, stage, flag):
     text = _start(_staged(monkeypatch, tmp_path, stage, flag))

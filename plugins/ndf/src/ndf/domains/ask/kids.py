@@ -1,7 +1,9 @@
-"""キッズモードの子どものセッションの指示を、設定 `kids.stage`（段）と `kids.kanji`（使ってよい字の表）から作る（#7509）。
+"""キッズモードの子どものセッションの指示を、設定 `kids.stage`（段）と `kids.kanji`（使ってよい字の表）から作る（#7509・#7512）。
 
-設計は docs/ndf/detail/beginner-mode.md の「子どものセッションの指示」。段ごとの決まりと文の型は `contracts/kids/writing.json` が持ち、
-ここは値を入れるだけで、段の名前で分岐しない。hook から読むので、標準ライブラリだけを使う。
+設計は docs/ndf/detail/beginner-mode.md の「子どものセッションの指示」。段ごとの決まりと文の型は `contracts/kids/writing.json`、
+どの段にも同じ守りの指示（#7513）は `contracts/kids/safety.json` が持つ。
+ここは値を入れるだけで、段の名前で分岐しない。
+hook から読むので、標準ライブラリだけを使う。
 
 子どものセッションの質問と承認の宛て先（子どもか見守る人か）も、ここだけが決める（#7510。同じ文書の「承認の受け持ち」）。子どもに出してよい区分は
 `contracts/kids/audience.json` が持ち、そこに無いものはすべて見守る人宛てにする。
@@ -75,7 +77,7 @@ def child_instructions(opened: Settings) -> str:
     stage = opened.resolve(STAGE).value
     if stage is None:
         return ""
-    form = _contract("writing")
+    form, safety = _contract("writing"), _contract("safety")
     row = next(r for r in form["stages"] if r["stage"] == stage)
     kanji = opened.resolve(KANJI).value or kanji_until(read_table("kanji")["rows"], row["kanji"])
     lines = [
@@ -83,7 +85,14 @@ def child_instructions(opened: Settings) -> str:
         form["sentence"].format(sentence=row["sentence"]),
         form["reading"],
         form["as_is"],
+        form["build"],
+        form["quiet"],
+        form["support"].format(support=row["support"]),
+        *([row["support_meaning"]] if row["support_meaning"] else []),
+        *form["manner"],
         form["asking"],
         form["kanji"].format(kanji=kanji),
     ]
-    return "\n".join([form["head"].format(stage=stage, label=row["label"]), *(f"- {line}" for line in lines)])
+    head = form["head"].format(stage=stage, label=row["label"])
+    guards = (one["rule"] for one in safety["rules"])
+    return "\n".join([head, *(f"- {line}" for line in lines), safety["head"], *(f"- {line}" for line in guards)])
