@@ -144,6 +144,31 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 - 待つ上限は、起動した時点から 60 分である。CI が落ちるか上限を過ぎると、チェックの名前か CI の実行の URL を出して止まる
 - 起動には、`ndf run` が使う GitHub の認証に、Actions の書き込みの権限が必要になる
 
+## stable と dev の 2 つのリリースチャンネルで出す
+
+本番ブランチの変更を dev（`X.Y.Z-dev.N`）へすぐ反映し、落ち着いたものだけを stable（`X.Y.Z`）として出すリポジトリは、
+`branch_strategy.release` の `version_form` を `channels` にして `stable` を書く。`trunk` で、`version_store.kind` が `none`、
+`approval.target` が `release_pr`、タグと GitHub Release を作る形だけに書ける（R15）。
+
+```json
+"version_form": "channels",
+"stable": {
+  "severe_label": "重い不具合",
+  "days": 7,
+  "first_version": "1.0.0"
+}
+```
+
+| キー | 意味 | 省いたとき |
+| --- | --- | --- |
+| `severe_label` | 重い不具合の Issue に付けるラベル。付いた Issue が開いている間は stable を出さない | 省けない |
+| `days` | 本番ブランチに入ってから stable の候補になるまでの日数 | 7 |
+| `first_version` | stable のタグがまだ無いときに出す番号 | 初めの stable を出さずに止まる |
+
+- `ndf run --release patch` は、日数がたち、重い不具合が無く、必須のチェックの通った最も新しいコミットを選び、必ず承認で止まる
+- `ndf run --release patch --hotfix <PR の番号>...` は、本番ブランチに入った直しだけを前の stable に足し、日数を待たずに承認を求める。
+  必須のチェックは飛ばさない。急ぎの直しのブランチで CI が流れないリポジトリは、上の `ci` の `workflow` を書く
+
 ## ほかの CI から呼ぶ
 
 GitHub Actions 以外の CI のテンプレートは無い。同じ並びのサブコマンドを、NDF の `bin/ndf` で順に呼ぶ。

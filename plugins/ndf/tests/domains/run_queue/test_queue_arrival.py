@@ -232,6 +232,29 @@ def test_設定が無く_GitHub_Release_を作るリポジトリは_変更を含
     assert place.wait() is None  # 使っている NDF のバージョンは見ない
 
 
+def test_7451_チャンネルを持つリポジトリは_dev_の番号の_Release_を_出た_Release_と数えない(place: Place) -> None:
+    place.configure({})
+    project = place.main / ".ndf/project.json"
+    config = json.loads(project.read_text(encoding="utf-8"))
+    config["branch_strategy"] = section("web-trunk")
+    config["branch_strategy"]["approval"]["target"] = "release_pr"
+    config["branch_strategy"]["sprint"]["integrate"] = "check"
+    config["branch_strategy"]["release"] |= {
+        "version_store": {"kind": "none"},
+        "version_form": "channels",
+        "stable": {"severe_label": "重い不具合"},
+        "tag": "ndf--v{version}",
+        "github_release": True,
+        "cd": None,
+    }
+    project.write_text(json.dumps(config), encoding="utf-8")
+    place.release("1.1.0-dev.1", place.change)
+    got = place.wait()
+    assert got is not None and got["waiting_for"] == "release" and "dev" not in got["note"]
+    place.release("1.1.0", place.new)
+    assert place.wait() is None
+
+
 def test_設定が無く_GitHub_Release_を作らないリポジトリは_マージで届いた(place: Place) -> None:
     place.configure({}, releases=False)
     assert place.wait() is None

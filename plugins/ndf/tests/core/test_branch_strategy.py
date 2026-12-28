@@ -344,3 +344,30 @@ def test_verify_branch_settings_shape(row, passes):
     strategy = section("web-trunk")
     strategy["branches"]["verify"] = [{"branch": "qa/epsilon", **row}]
     assert (bs.validate(strategy) == []) is passes
+
+
+def _channels(**release):
+    s = section("web-trunk")
+    form = {"version_store": {"kind": "none"}, "version_form": "channels", "tag": "{version}", "github_release": True, "cd": None}
+    s["release"].update({**form, "stable": {"severe_label": "重い不具合"}, **release})
+    s["approval"].update(target="release_pr")
+    s["sprint"].update(integrate="check")
+    return s
+
+
+def test_7451_channels_の形は_stable_の設定と一緒に書ける():
+    assert bs.validate(_channels(ci={"workflow": "ci.yml"})) == []
+
+
+@pytest.mark.parametrize("release", [{"version_form": "datetime"}, {"github_release": False}, {"tag": None}])
+def test_7451_channels_の形とほかの形を混ぜた設定は_R15_に落ちる(release):
+    assert "R15" in [f["rule"] for f in bs.validate(_channels(**release))]
+
+
+def test_7451_channels_の形は_stable_の設定と人の承認の経路を省けない():
+    s = _channels()
+    del s["release"]["stable"]
+    assert "R15" in [f["rule"] for f in bs.validate(s)]
+    s = _channels()
+    s["merge"]["actor"] = "human"
+    assert "R13" in [f["rule"] for f in bs.validate(s)]

@@ -20,7 +20,7 @@ def test_メインの設定で決まるサブリポジトリでは_負債を選�
     sub_repository.write_rule(places.resolve("ndf-run", made.work), chosen)
     got = run_release.release("patch", made.work)
     assert (got["version"], len(made.hub.issues)) == ("1.2.4", issues)
-    assert (got["debt"] == {"skipped": run_release.UNCHOSEN}) is not chosen
+    assert (got["debt"] == {"skipped": run_release.release_debt.UNCHOSEN}) is not chosen
 
 
 def test_決まりの記録が壊れていても_バージョンは出し_測らない理由を返す(made: SimpleNamespace) -> None:

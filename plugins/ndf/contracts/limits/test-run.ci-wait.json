@@ -3,6 +3,7 @@
   "seconds": 3600,
   "factor": 3,
   "read_by": [
-    "ndf.domains.run.release"
+    "ndf.domains.run.release",
+    "ndf.domains.run.release_pinned"
   ]
 }
