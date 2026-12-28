@@ -132,6 +132,15 @@ class _Sift:
             self.unchanged[key] = list(dict.fromkeys(map(line or number, gone)))
 
 
+def _sift_waits(sift: _Sift, plan: dict[str, Any], environments: Any, before: set[str], named: set[int]) -> list[dict[str, Any]]:
+    """`plan` の条件待ちの行を、変わった分と捌いていない分だけにし、すべての `human:` の行の指紋（`Changed.humans`）を返す。"""
+    humans = {w["issue"]: {c["text"]: _human_mark(c, environments) for c in start_waits.human_work_of(w)} for w in plan[WAITS]}
+    undecided = _awaits_referee(plan)
+    sift.rows(plan, WAITS, lambda w: undecided(w) or not before.issuperset(humans[w["issue"]].values()))
+    plan[WAITS] = [w if w["issue"] in named else _without_judged(w, humans[w["issue"]], before) for w in plan[WAITS]]
+    return [{"issue": issue, "marks": list(rows.values())} for issue, rows in humans.items() if rows]
+
+
 def changed(materials: Mapping[str, Any], last: Optional[Mapping[str, Any]]) -> Changed:
     """判断の材料 `materials` のうち、前の判断 `last` から変わった行だけに中身を残した材料。"""
     out: dict[str, Any] = without_noise(materials)
@@ -141,20 +150,16 @@ def changed(materials: Mapping[str, Any], last: Optional[Mapping[str, Any]]) -> 
     before = set() if last is None or SHOWN not in last else set(last[SHOWN])  # 前の形の計画は指紋を持たない
     named = mentioned_numbers([{"text": t} for t in (*out["wishes"], *out["reasons"])])
     sift = _Sift(set() if out[STOCKTAKE] else before, named)
-    humans = {w["issue"]: {c["text"]: _human_mark(c, out[ENVIRONMENTS]) for c in start_waits.human_work_of(w)} for w in plan[WAITS]}
     stuck = {s["issue"] for s in plan["stuck"]}
     # 本文の先頭が付いた Issue は、前の判断の後に変わっている（`judge_materials.open_issues`）
     sift.rows(out, "issues", lambda r: r["body"] is not None, lambda r: int(r["number"]), _unchanged_issue)
     sift.rows(out, "runs", lambda r: _run_number(r) in stuck, _run_number)
     sift.rows(out, VERIFYING, has_check_result)
     sift.rows(out, "check_waits")
-    undecided = _awaits_referee(plan)
-    sift.rows(plan, WAITS, lambda w: undecided(w) or not before.issuperset(humans[w["issue"]].values()))
-    plan[WAITS] = [w if w["issue"] in named else _without_judged(w, humans[w["issue"]], before) for w in plan[WAITS]]
+    humans = _sift_waits(sift, plan, out[ENVIRONMENTS], before, named)
     sift.rows(plan, FACTS)
     sift.rows(out, THEMES)
     known = sift.same(ENVIRONMENTS, out[ENVIRONMENTS])
     if known and not any(start_waits.human_work_of(w) for w in plan[WAITS]):  # `human:` の行を直すときだけ読む
         sift.unchanged[ENVIRONMENTS], out[ENVIRONMENTS] = list(out[ENVIRONMENTS]), {}
-    marks = [{"issue": issue, "marks": list(rows.values())} for issue, rows in humans.items() if rows]
-    return Changed({**out, UNCHANGED: sift.unchanged}, [*sift.marks, *(m for row in marks for m in row["marks"])], marks)
+    return Changed({**out, UNCHANGED: sift.unchanged}, [*sift.marks, *(m for row in humans for m in row["marks"])], humans)
