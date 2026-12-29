@@ -50,7 +50,7 @@ from ndf.domains.queue import (
     person_holds,
     approval_world,
     account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
+    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -71,7 +71,7 @@ from ndf.domains.run.spend import Spend
 
 PROMPT = "workflow/queue/judge.md"
 SCHEMA = judge_materials.SCHEMA
-LIMIT = "queue.judge"
+LIMIT = judge_compare.LIMIT
 # 進まない `ndf run` に止める求めを書いてから、緊急停止へ切り替えるまでの秒の方針（#6425）
 STOP_NOW = "queue.stop-now"
 # 判断の AI へ開いている Issue のすべてを渡す棚卸しの間隔の秒の方針（#6155）
@@ -178,8 +178,6 @@ class World(
         self._procs: dict[tuple[str, int], subprocess.Popen[bytes]] = {}
         self._lists: dict[str, open_list.OpenList] = {}
         self._closed: defaultdict[str, closed_themes.ClosedThemes] = defaultdict(closed_themes.ClosedThemes)
-        # リポジトリごとの、最後に読んだ A/B テストのやめた群（`ab_stops`。#6567）
-        self._ab_stopped: defaultdict[str, set[str]] = defaultdict(set)
         # リポジトリごとの、メインディレクトリを早送りしなかった前の周の理由（`sync_main`。#6619）
         self._sync_said: dict[str, Optional[str]] = {}
         # リポジトリごとの、負債の測りの契機に数えたマージの数（起点の時刻とベースブランチの先頭が同じ間は読み直さない。#6685）
@@ -630,11 +628,8 @@ class World(
         }
 
     def ab_stops(self, main: str) -> list[dict[str, str]]:
-        """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。
-        やめた群は覚えておき、判断の群（`judge`）が読む。"""
-        got = ab_decide.stops(outcome.recorded_rows(self._run_folder(main)))
-        self._ab_stopped[main] = {s["arm"] for s in got}
-        return got
+        """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。"""
+        return ab_decide.stops(outcome.recorded_rows(self._run_folder(main)))
 
     def judge(
         self, main: str, materials: Mapping[str, Any], prior: Optional[Mapping[str, Any]] = None
@@ -644,7 +639,7 @@ class World(
         メインディレクトリにプロジェクトの指針があれば、その本文も指示に入れる（#6489）。
         MVV とレフェリーの Skill の文書は、パスを指示に書いて読ませる（#6488）。
         管理先が Redmine なら `call_talk` がチケットを `#R番号` と書く決まりを末尾に足すので、その前に `condition` の例外を書く（#7152）。
-        A/B テストの群は UTC の日ごとに回し、この周に読んだやめた群（`ab_stops`）なら `fresh` にする（設定 `queue.judge_talk` が `ab` のときだけ使われる。#6567）。"""
+        設定 `queue.judge_talk` が `compare` なら、同じ指示をほかの形にも並べて解かせて記録する。返すのは `fresh` の回答だけである（`judge_compare`。#7567）。"""
 
         def say(line: str) -> None:
             print(line, file=sys.stderr, flush=True)
@@ -657,9 +652,11 @@ class World(
         if tracker.writing_rule(Path(main)):  # 決めた行は、回答の文と材料の行を比べて選ぶ（`referee._lines_hit`）
             prompt += "\n\n次の番号の書き方の決まりは `condition` に当てない。`condition` は材料の行の文のまま返す。\n"
         repo = self._git(main).remote_repo()
-        arm = ab_decide.judge_arm(datetime.now(timezone.utc).date(), self._ab_stopped[main])
-        step = {"seconds": limits.seconds(LIMIT), "talk": talk_form_decide.judge_key(repo), "talk_prior": prior, "talk_arm": arm}
-        called = Outside(Path(main), repo, "", self.account).decide_talk(prompt, Path(main), step, SCHEMA)
+        step = {"seconds": limits.seconds(LIMIT), **talk_form_decide.judge_step(repo, prior)}
+        outside = Outside(Path(main), repo, "", self.account)
+        called = judge_compare.ask_beside(
+            Path(main), prompt, self.account, self.usage, lambda: outside.decide_talk(prompt, Path(main), step, SCHEMA)
+        )
         return called.answer, called.spent, None if called.talk is None else called.talk._asdict()
 
     def close(self, main: str, number: int, why: str, evidence: str) -> None:

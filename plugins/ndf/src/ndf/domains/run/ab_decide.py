@@ -1,10 +1,9 @@
-"""A/B テスト（設定 `run.talk`・`queue.judge_talk` の `ab`）の群の割り当てと、群を途中でやめる条件の判定（#6567）。
+"""`ndf run` の A/B テスト（設定 `run.talk` の `ab`）の群の割り当てと、群を途中でやめる条件の判定（#6567）。
 
 判断だけの関数で、ファイルも通信も使わない（上限の設定だけは読む）。設計は docs/ndf/detail/secretary.md の「A/B テストの計画」。
 
 - **`ndf run` の割り当て（`run_arm`）:** Issue ごと。モードごとに、着手した順に `fresh` → `resume` → `secretary` を回す。
   何番目かは、同じモードで群を割り当てた Issue の記録の数で決める。割り当てた群は呼び手が記録の `arm` に残し、流し直しでも替えない
-- **`ndf supervisor` の判断の割り当て（`judge_arm`）:** リポジトリごとの会話のキーに、UTC の日ごとに群を回す
 - **途中でやめる条件（`stops`）:** 判定に必要な数（上限の設定 `run.talk-ab` の `count`）以上の Issue を持つ群で、次のどれかに当たったら
   その群をやめる: 直す回数の上限で止まった Issue の割合が `fresh` より `capped_rate` 以上高い・Issue ごとの費用の中央値が `fresh` の `usd_median` 倍を超える・
   `fresh` に戻した呼び出しの割合が `fallback_rate` を超える。やめた群に当たる割り当ては `fresh` にする
@@ -16,7 +15,6 @@ from __future__ import annotations
 
 import statistics
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from datetime import date
 from typing import Any, Optional
 
 from ndf.contracts import limits
@@ -30,18 +28,10 @@ ARM, ARM_MODE, CAPPED = "arm", "arm_mode", "repair_capped"
 
 
 def run_arm(records: Iterable[Mapping[str, Any]], mode: Optional[str], stopped: Collection[str] = ()) -> str:
-    """モード `mode` で着手した Issue の群。`records` はほかの Issue の記録で、同じモードで群を割り当てた数で回す。"""
+    """モード `mode` で着手した Issue の群。`records` はほかの Issue の記録で、同じモードで群を割り当てた数で回す。
+    やめた群（`stopped`）に当たれば `fresh` にする。"""
     started = sum(1 for d in records if d.get(ARM) is not None and d.get(ARM_MODE) == mode)
-    return _arm_or_fresh(ARMS[started % len(ARMS)], stopped)
-
-
-def judge_arm(day: date, stopped: Collection[str] = ()) -> str:
-    """UTC の日 `day` の判断の群。"""
-    return _arm_or_fresh(ARMS[day.toordinal() % len(ARMS)], stopped)
-
-
-def _arm_or_fresh(arm: str, stopped: Collection[str]) -> str:
-    """やめた群（`stopped`）なら `fresh`、ほかは `arm`。"""
+    arm = ARMS[started % len(ARMS)]
     return FRESH if arm in stopped else arm
 
 

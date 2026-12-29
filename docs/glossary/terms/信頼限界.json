@@ -1,0 +1,7 @@
+{
+  "term": "信頼限界",
+  "context": "ndf-workflow",
+  "meaning": "対の差の平均が、決めた水準で入ると見込む幅の下の端と上の端。英語の confidence limits",
+  "code": "low・high",
+  "source": "docs/ndf/detail/secretary.md"
+}

@@ -94,7 +94,7 @@ class Launch(NamedTuple):
     `prior` は同じ会話のキーの前の呼び出しの記録（`Talked` に時刻 `at` を足したもの。無ければ None）。
     `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。
     `schema` は回答の形の名前。`call_talk` が入れ、回答の形を縛れないセクレタリーが確かめに使う（#6566）。
-    `arm` は A/B テストの群（`ab_decide`）。設定が `ab` のときだけ、この群の形で呼ぶ（#6567）。"""
+    `arm` は A/B テストの群（`ab_decide`）か、並べて解かせる形（`queue.judge_compare`）。設定が `ab`・`compare` のときだけ、この形で呼ぶ（#6567・#7567）。"""
 
     account: Optional[str]
     tools: str
@@ -289,7 +289,7 @@ def _talk_form(launch: Launch, cwd: Path, call: claude.ClaudeCall) -> talk_form_
     """会話のキー（`launch.talk`）の呼び出しを呼ぶ形。キーが無ければ設定を読まない。設定の形が違えば `settings.SettingsError`。
 
     呼ぶ形がセクレタリーなら、使えるか（tmux と中継・信頼・アカウント・落ちた回数）を確かめて渡す（#6566）。
-    設定が `ab` なら、渡された群（`launch.arm`）の形で呼ぶ（#6567）。"""
+    設定が `ab`・`compare` なら、渡された形（`launch.arm`）で呼ぶ（#6567・#7567）。"""
     key = launch.talk
     if key is None:
         return talk_form_decide.decide(talk_form_decide.FRESH, None)

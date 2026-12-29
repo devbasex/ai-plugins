@@ -1,0 +1,8 @@
+{
+  "since": "12.20.13",
+  "reason": "計画の判断の AI の比べ方を、日ごとに形を替える ab から、同じ材料を複数の形に同時に解かせて件数で区切る compare に替え、比べる判断の数（judge_compare_count）を足した。既定は今と同じ fresh で動くので、比べたいときだけ書けばよい。ab を書いていたら、使える値を添えて断る",
+  "keys": {
+    "queue.judge_compare_count": "b8c9e9e0ee73",
+    "queue.judge_talk": "37810bf6b8c6"
+  }
+}

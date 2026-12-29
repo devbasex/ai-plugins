@@ -4,6 +4,7 @@
 今作ってある形は `fresh`（呼び出しのたびに新しい `claude -p`）と `resume`（前の会話を `claude -p --resume` で続ける。#6565）と
 `secretary`（tmux に常駐する対話の Claude に任せる。#6566）で、`ab`（A/B テスト。#6567）は呼び出しに渡された群（`arm`）の形を
 設定の値として読む。群が渡されていなければ `fresh` にする。群の割り当ては `ab_decide` が決める。
+`compare`（判断の比べ方。#7567）も同じに読み、並べて解かせる形は `queue.judge_compare` が渡す。
 
 | 会話のキー | 設定の値 | セクレタリーを使えるか（`Ready`） | 形 | 替えた理由（`fallback`） |
 | --- | --- | --- | --- | --- |
@@ -41,7 +42,7 @@ from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import settings
 
-# 設定の選べる値。SSOT は設定のスキーマの `run.talk` の選べる値（`queue.judge_talk` も同じ値を持つ）
+# 設定の選べる値。SSOT は設定のスキーマの `run.talk` の選べる値（`queue.judge_talk` は `ab` の代わりに `compare` を持つ）
 FORMS: tuple[str, ...] = tuple(settings.definition("run.talk").schema["enum"])
 # 会話の対応（`talks`）のスキーマ
 TALKS_SCHEMA = "schemas/talks.schema.json"
@@ -49,6 +50,8 @@ TALKS_SCHEMA = "schemas/talks.schema.json"
 # `claude -p --resume <会話の ID>` で続ける。#6565）と、セクレタリー（tmux に常駐する対話の Claude。#6566）
 # 最後の値 `ab` は形でなく、A/B テストで群（`ARMS`）の形を割り当てる設定の値（#6567）
 FRESH, RESUME, SECRETARY, AB = FORMS
+# `queue.judge_talk` だけの値。計画の判断は `fresh` で呼び、並べて解かせる形は呼び出しが渡す（`queue.judge_compare`。#7567）
+COMPARE = "compare"
 # A/B テストの群（作ってある 3 つの形）
 ARMS = (FRESH, RESUME, SECRETARY)
 # 今の形で呼んだ理由（`fallback`。SSOT は会話の対応のスキーマの選べる値）: 選んだ形をまだ作っていない・セクレタリーを使えない
@@ -97,10 +100,10 @@ def decide(setting: str, key: Optional[str], ready: Optional[Ready] = None, arm:
     """設定の値 `setting` と会話のキー `key`（None なら会話を続けない呼び出し）から、呼ぶ形を決める。
 
     `ready` はセクレタリーを使えるかの事実で、形が `secretary` のときだけ読む（無ければ使えない）。
-    `arm` は A/B テストの群で、設定が `ab` のときだけ読み、群の形を設定の値として決める（無ければ `fresh`）。"""
+    `arm` は A/B テストの群か比べる形で、設定が `ab`・`compare` のときだけ読み、その形を設定の値として決める（無ければ `fresh`）。"""
     if key is None:
         return Form(FRESH)
-    if setting == AB:
+    if setting in (AB, COMPARE):
         return decide(chosen_form(setting, arm), key, ready)._replace(arm=chosen_form(setting, arm))
     if setting not in FORMS:
         return Form(FRESH, UNBUILT)
@@ -112,8 +115,8 @@ def decide(setting: str, key: Optional[str], ready: Optional[Ready] = None, arm:
 
 
 def chosen_form(setting: str, arm: Optional[str]) -> str:
-    """設定の値 `setting` が選ぶ形。`ab` なら群 `arm` の形（群が無ければ `fresh`）、ほかは設定の値のまま（#6567）。"""
-    return (arm or FRESH) if setting == AB else setting
+    """設定の値 `setting` が選ぶ形。`ab`・`compare` なら渡された形 `arm`（無ければ `fresh`）、ほかは設定の値のまま（#6567・#7567）。"""
+    return (arm or FRESH) if setting in (AB, COMPARE) else setting
 
 
 def unusable(ready: Optional[Ready]) -> Optional[str]:
@@ -142,6 +145,11 @@ def run_key(repo: str, number: int) -> str:
 def judge_key(repo: str) -> str:
     """`ndf supervisor` の判断のリポジトリごとの会話のキー。"""
     return f"{JUDGE_PREFIX}{repo}:judge"
+
+
+def judge_step(repo: str, prior: Optional[Mapping[str, Any]], arm: Optional[str] = None) -> dict[str, Any]:
+    """`ndf supervisor` の判断の呼び出しに渡す、会話の項目: 会話のキー・前の呼び出しの記録・並べて解かせる形（計画の判断では None）。"""
+    return {"talk": judge_key(repo), "talk_prior": prior, "talk_arm": arm}
 
 
 def relay_name(key: str) -> str:
