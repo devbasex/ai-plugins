@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from ndf.contracts import limits
 from ndf.domains.queue import pairs, plan, scope, shape, starts, status, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
 from ndf.domains.run import record, release_checks
 from ndf.domains.run.ai import Failed
@@ -600,3 +601,40 @@ def test_現状固定_結果を出さずに終わった_ndf_verify_は上限の�
     entry = _entry([{**_run(201, "trial-session", shape.RUNNING), "tries": tries}])
     verify_cycle.observe_verify(Verifying(), MAIN, entry)
     assert [(r["state"], r["tries"]) for r in verify_cycle.verify_of(entry)["runs"]] == left
+
+
+def _crashed_at_limit() -> tuple[Verifying, dict[str, Any]]:
+    """行を 1 つ持つ確かめの Issue 201 の `ndf verify` が、上限の回数目も結果を出さずに終わった計画（まだ読んでいない）。"""
+    row = {"issue": 101, "text": RESTART, "environment": "trial-session", "what": "見る"}
+    run = {**_run(201, "trial-session", shape.RUNNING), "rows": [row], "tries": verify_cycle.TRIES - 1}
+    entry = _entry([run])
+    awaiting = [{**c, "met": False} for c in sc.read_conditions(_body(RESTART))]
+    entry[shape.WAITS] = [{"issue": 101, "updated_at": "t", "progress": None, "awaiting": awaiting}]
+    entry[shape.VERIFY]["sorts"] = {verify_plan.line_key(row): {"sort": verify_plan.VERIFIABLE, "reason": "環境で見られる"}}
+    return Verifying(), entry
+
+
+def test_上限の回数まで結果を出さずに落ちた行は_verify_retry_の秒が過ぎるまで起票も起動もしない(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, entry = _crashed_at_limit()
+    due = AT + timedelta(seconds=limits.seconds(verify_plan.RETRY))
+    for now in (AT, due - timedelta(seconds=1)):  # 落ちたのを読んだ周と、待つ間の最後の周
+        monkeypatch.setattr(verify_cycle, "_cycle_time", lambda now=now: now)
+        verify_cycle.observe_verify(world, MAIN, entry)
+        assert world.of("file_verify") == [] and entry["queue"] == [] and _starts(entry, 2) == []
+    assert [c[1] for c in world.of("close")] == [201]  # 開いたまま残して ndf run に流させない
+    monkeypatch.setattr(verify_cycle, "_cycle_time", lambda: due)
+    verify_cycle.observe_verify(world, MAIN, entry)
+    assert len(world.of("file_verify")) == 1 and len(_starts(entry, 2)) == 1
+    (row,) = verify_plan.check_waits(entry)
+    assert "crashed" not in row  # 集め直した行に、前の上限の理由を残さない
+
+
+def test_上限に達したことと理由を_計画の状態から読める() -> None:
+    world, entry = _crashed_at_limit()
+    world.close = lambda *_args: (_ for _ in ()).throw(OSError("閉じられない"))  # type: ignore[method-assign]
+    verify_cycle.observe_verify(world, MAIN, entry)
+    (row,) = verify_plan.check_waits(entry)
+    assert row["text"] == RESTART and row["regather_at"] is not None
+    (item,) = [i for i in status._repo_items(MAIN, entry, []) if i["name"] == "#101"]
+    for reason in (row["crashed"], item["reason"]):
+        assert "ndf verify が結果を出さずに終わった" in reason and "上限に達した" in reason

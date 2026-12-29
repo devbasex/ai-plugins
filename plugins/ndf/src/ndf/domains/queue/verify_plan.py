@@ -117,7 +117,8 @@ def checkable_rows(waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def new_verify() -> dict[str, Any]:
     """計画のリポジトリの `verify` の初めの値。`enabled`・`envs` は設定の値（確かめを流すかと環境）、`runs` は確かめの Issue、`sorts` は行のキー →
-    直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった時刻、`late` は行のキー → AI のステップが時間切れになった回数（#7188）、
+    直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった・流し直しの上限に達した時刻、
+    `crashed` は行のキー → 流し直しの上限に達した理由（集め直すと消える。#7550）、`late` は行のキー → AI のステップが時間切れになった回数（#7188）、
     `forms` は行のキー → 時間切れの後に次に流す形（#7348）、`missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`unarrived` は行のキー → 変更が届くのを待つ理由（`arrival.Wait`。#7245）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
     `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）、
     `ai_failures` は仕分けと突き合わせの AI 呼び出しの続けての失敗（`verify_retry.first_failures`。#7491）。"""
@@ -129,6 +130,7 @@ def new_verify() -> dict[str, Any]:
         "runs": [],
         "sorts": {},
         "tried": {},
+        "crashed": {},
         "late": {},
         "forms": {},
         "watch": [],
@@ -163,6 +165,7 @@ def check_waits(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """計画のリポジトリ `entry` の条件待ちに残る `check:` の行のうち、確かめる予定のあるもの（`issue`・`text`）。確かめの Issue に入っている行は
     その番号 `filed_in`、集め直しを待つ行は次に集める時刻 `regather_at` を持つ（当たらない方は None）。`timeouts` は AI のステップが
     時間切れになった回数（#7188）、`stopped` は場面ごとに分けても時間切れになり、行の文が変わるまで集め直さないか（#7348）。変更が届くのを待つ行は、待っているものと説明 `arrival` を持つ（#7245）。
+    `ndf verify` の流し直しの上限に達して集め直しを待つ行は、その理由 `crashed` を持つ（#7550）。
 
     確かめを流さない設定の間・手段が足りない行・手段の環境変数が無い環境の行は集め直されないので、入れない。"""
     got = verify_of(entry)
@@ -178,6 +181,8 @@ def check_waits(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         late = got["unarrived"].get(key)
         if late is not None:
             found["arrival"] = late
+        if key in got["crashed"]:
+            found["crashed"] = got["crashed"][key]
         if key not in taken:
             stays = key in got["sorts"] and got["sorts"][key]["sort"] != VERIFIABLE
             if stays or row["environment"] in got["missing_env"] or (key not in got["tried"] and late is None):
@@ -196,13 +201,14 @@ def awaiting_checks(entry: Mapping[str, Any]) -> set[int]:
 
 
 def regather_text(rows: Sequence[Mapping[str, Any]]) -> Optional[str]:
-    """Issue 1 件の `check_waits` の行 `rows` から、集め直しを待つ行の数と、次に集める時刻（早い順）の文。待つ行が無ければ None。"""
+    """Issue 1 件の `check_waits` の行 `rows` から、集め直しを待つ行の数と、次に集める時刻（早い順）と、流し直しの上限に達した理由の文。待つ行が無ければ None。"""
     times = sorted(r["regather_at"] for r in rows if r["regather_at"] is not None)
     if not times:
         return None
-    return (
+    text = (
         f"確かめられなかった・通らなかった check: の {len(times)} 行は、{'・'.join(dict.fromkeys(times))} から次の確かめの Issue へ集め直す"
     )
+    return "。".join([text, *dict.fromkeys(r["crashed"] for r in rows if "crashed" in r)])
 
 
 def unarrived_rows(rows: Sequence[Mapping[str, Any]], unarrived: Mapping[str, Any]) -> list[dict[str, str]]:
