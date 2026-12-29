@@ -53,6 +53,7 @@ from ndf.domains.run import (
     prior,
     pull_marks,
     record,
+    redesign,
     refactoring,
     regenerate,
     remeasure,
@@ -660,7 +661,8 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
             # 外でマージされた: 本文と承認は読み直さず、作業ブランチの先頭が入ったことだけを確かめて終える（#6790）
             gate.land(job, step, job.data["pr"], head, [])
             return
-        if requirement_snapshot.recheck_at_merge(job, step):  # 承認した要求の意味が変わっていれば、承認を取り直す（#7076）
+        # 承認した要求の意味が変わったか、設計に変更要求が届いていれば、マージせずに承認を取り直す（#7076・#7602）
+        if requirement_snapshot.recheck_at_merge(job, step) or redesign.back_to_design(job):
             return
         order.start_landing(job)
         try:
@@ -915,7 +917,7 @@ def _wait_on_design(job: Job, designs: list[str]) -> None:
 
 
 ACTIONS: dict[str, Action] = {
-    f.__name__: destination.on_current_base(f)
+    f.__name__: redesign.redesign_first(destination.on_current_base(f))
     for f in (
         prepare,
         write_tests,

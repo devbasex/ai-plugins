@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import pytest
 from ndf.adapters.github_create import Assignees
 from ndf.domains.run import advance, claims, flow, leftover
 from ndf.domains.run.outside import Answer
-from ndf.domains.run.spend import Spend
 
 from .test_run import Fake, _with_phase
 
@@ -20,9 +19,9 @@ WAIT = f"{BODY}\n## 着手の条件\n\n- [ ] human: オーナーが進め方を�
 
 class Editing(Fake):
     """`after` の工程（実装の AI の回答 `ask`・PR を出す `pr`）を 1 回目に終えた時に、Issue の本文を `body` へ書き換える。
-    `body` が None なら、次の 1 回（PR を出す前の読み直し）だけ本文を読めなくする。"""
+    `unreadable` を真にすると、次の 1 回だけ本文を読めなくする。"""
 
-    def __init__(self, main: Path, after: str, body: Optional[str]):
+    def __init__(self, main: Path, after: str, body: str):
         super().__init__(main)
         self.issue_text = {"title": "直す", "body": BODY}
         self.after, self.later, self.unreadable = after, body, False
@@ -30,10 +29,7 @@ class Editing(Fake):
     def _edit(self, step: str) -> None:
         if step != self.after or self.calls.count(step) != 1:
             return
-        if self.later is None:
-            self.unreadable = True
-        else:
-            self.issue_text = {"title": "直す", "body": self.later}
+        self.issue_text = {"title": "直す", "body": self.later}
 
     def ask(self, prompt: str, worktree: Path, step: object, env: Optional[dict] = None) -> Answer:
         answer = super().ask(prompt, worktree, step, env)
@@ -127,17 +123,17 @@ def test_NDF_の追記だけが増えたときと本文が変わらないとき�
     assert same.calls == ["ask", "check", "pr", "merge", "close"]
 
 
-class UnreadableAfterTriage(Editing):
-    """本文を読む見分けの工程（`need_review`。#6873）の後の 1 回（PR を出す前の読み直し）だけ、本文を読めなくする。"""
+def test_本文を読めないときは知らせて今までどおり進む(
+    run, repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = Editing(repo, "ask", BODY)
+    recheck = claims.recheck_body
 
-    def decide(self, prompt: str, cwd: Path, step: object, schema: str) -> tuple[dict, Spend, Optional[str]]:
-        answer = super().decide(prompt, cwd, step, schema)
-        self.unreadable = schema.endswith("need_review.schema.json")
-        return answer
+    def unreadable_once(job: flow.Job, hub: Fake) -> Any:
+        outside.unreadable = "pr" not in outside.calls  # PR を出す前の読み直しだけ、本文を読めない
+        return recheck(job, hub)
 
-
-def test_本文を読めないときは知らせて今までどおり進む(run, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    outside = UnreadableAfterTriage(repo, "ask", BODY)
+    monkeypatch.setattr(claims, "recheck_body", unreadable_once)
     assert run(outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "close"]
     said = capsys.readouterr()
