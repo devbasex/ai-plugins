@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR
+from ask_forms import FOUR, issue_answer, serve_github
 from approval_evidence import Proofs
 from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
@@ -43,7 +43,8 @@ def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def organizer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ここからのコマンドは、フロントの会話の AI（オーガナイザー）が打つ。"""
+    """ここからのコマンドは、フロントの会話の AI（オーガナイザー）が打つ。人へ出す前に確かめる対象の Issue は、偽の GitHub が返す。"""
+    serve_github(monkeypatch, {"/repos/o/r/issues/123": issue_answer(123, title="古い画面を消す")})
     monkeypatch.setenv("CLAUDECODE", "1")
 
 
@@ -70,14 +71,15 @@ def _stocktake_question(main: Path) -> dict[str, Any]:
 
 
 def _reshaped(asked: dict[str, Any], **changed: Any) -> dict[str, Any]:
-    """オーガナイザーが形を直した質問: 何が起きるかと材料を足し、利用者の言語（日本語）で書く。"""
+    """オーガナイザーが形を直した質問: 何が起きるかと材料を足し、利用者の言語（日本語）で書く。
+    頼んでいることと対象は変えられないので、受け付けの質問が持てば書かない（NDF が補う）。"""
     return {
         "source": asked["source"],
         "question": "#123「古い画面を消す」は目的が無くなったので閉じてよいか",
         "blocked": "承認があるまで、#123 は開いたまま棚卸しの対象に残る",
         "findings": ["棚卸しの判断: 目的が無くなった", "#123 を参照する Issue は無い"],
         "evidence": [{"kind": "output", "ref": "docs/design.md:1", "command": "cat docs/design.md"}],
-        **FOUR,
+        **{k: v for k, v in FOUR.items() if k not in asked or k not in ("asks_for", "target")},
         "options": [
             {"label": stocktake_asks.APPROVE, "changes": "次の棚卸しが #123 を閉じる。開き直せば戻せる"},
             {"label": stocktake_asks.REJECT, "changes": "#123 は開いたまま残り、次の棚卸しがまた判断する"},
@@ -166,8 +168,9 @@ def test_人へ出した質問だけがフロントに出て_選択肢と材料�
     (shown,) = _ask(capsys, "list")["items"]
     assert shown["question"] == "#123「古い画面を消す」は目的が無くなったので閉じてよいか"
     assert [o["label"] for o in shown["options"]] == [stocktake_asks.APPROVE, stocktake_asks.REJECT]
-    # 材料は実物から取る。先頭の 5 行と、確かめていない対象の 1 行は NDF が足す
-    assert len(shown["findings"][5:-1]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"
+    # 材料は実物から取る。始めの 5 行（4 項目と ID）は NDF が足し、対象の Issue は受け付けの質問のものを確かめて出す
+    assert shown["target"]["place"] == LINK and shown["target"]["opened"] == "confirmed"
+    assert shown["findings"][5:] == _reshaped(asked)["findings"] and shown["evidence"][0]["excerpt"] == "# 設計"
     assert (shown["intake"]["state"], shown["intake"]["language"]) == (files.SENT_ON, "ja")
     assert _listed(capsys, "--intake") == []
     monkeypatch.delenv("CLAUDECODE")  # フロントの人が、選択肢でない記述欄の文だけで回答する

@@ -84,7 +84,7 @@ from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, MAIN_DIR, MAIN_DIR_BEHIND
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED
+from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED, release_brief
 from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
@@ -139,7 +139,7 @@ from ndf.domains.queue.shape import (
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
-from ndf.domains.run import flow, material, queue_slot, release_progress, report, stops, talks, transfers
+from ndf.domains.run import flow, gate_brief, material, queue_slot, release_progress, report, stops, talks, transfers
 from ndf.domains.run.spend import Spend
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
@@ -391,7 +391,7 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         version = versions[ask["level"]] if ask["level"] in versions else None
         asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], "version": version}
         refused = {REFUSED: ask[REFUSED]} if REFUSED in ask else {}  # 断った理由と受け取れる文の例（#6880）
-        items.append({**asked, **scope, **refused, **material.release_items(ask)})
+        items.append({**asked, **scope, **refused, **material.release_items(ask), gate_brief.KEY: release_brief(ask, version)})
     return items + _release_run_items(main, entry)
 
 

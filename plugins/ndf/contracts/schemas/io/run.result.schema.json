@@ -143,7 +143,7 @@
             "description": "result が waiting のとき: 何を承認するか（what）と読む材料。実物の差分 diff・設計 design・仕様の変化の説明 behavior_change など。ndf run <番号> --approve か --reject <理由> で回答する",
             "required": ["what"],
             "properties": {
-              "what": {"type": "string", "description": "何を承認するか（工程の定義の what）"},
+              "what": {"type": "string", "description": "何を承認するか（対象の題と、工程の定義の what）"},
               "diff": {"type": "string", "description": "実物の差分を読む URL（PR の変更のページ）"},
               "playtest": {
                 "type": "object",
@@ -173,6 +173,7 @@
               },
               "design": {"$ref": "../../schemas/approval-material.schema.json#/$defs/design"},
               "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
+              "brief": {"$ref": "../../schemas/approval-material.schema.json#/$defs/brief"},
               "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
               "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
               "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},

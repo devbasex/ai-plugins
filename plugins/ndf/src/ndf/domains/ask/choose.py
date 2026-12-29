@@ -99,5 +99,9 @@ def reason_question(request: Mapping[str, Any], option: str, step: Optional[int]
         evidence=[dict(kind="issue", ref=target["ref"], excerpt=target["title"], clipped=False, redacted=False)],
         options=[{"label": label, "changes": changes} for label in labels],
         recommendation=dict(option=labels[0], reason="迷ったら、一番近いものを選ぶ"),
+        asks_for="choice",
+        target=dict(kind="github", place=target["ref"], title=target["title"]),
+        background=f"検証リクエスト「{title}」に「{option}」と回答したので、その理由を聞いている",
+        happens_next=changes,
         reason_of={"id": request["id"], "option": option, "step": number},
     )

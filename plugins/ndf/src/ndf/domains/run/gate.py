@@ -22,6 +22,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
+from ndf.domains.ask import brief
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import (
     design_ahead,
@@ -30,11 +31,13 @@ from ndf.domains.run import (
     destination,
     doc_checks,
     doc_review,
+    gate_brief,
     leftover,
     material,
     merged_outside,
     on_github,
     prior,
+    record,
     requirement_gate,
     start_conditions,
 )
@@ -122,10 +125,22 @@ def _merge_waiting(job: Job, what: str, head: str, targets: Sequence[str], asked
     Issue の指定で待つときは、その出どころ（ラベルか当たった本文の文）を `asked_by` に出す（#6359）。"""
     out = merge_material(job.data, job.outside.repo, what, head, targets)
     if job.data["base"] != destination.production(job):
-        out["into"] = f"{job.data['base']} へマージする"
+        out["into"] = f"{job.data['base']} へマージする。本番のブランチではない"
     risks = [r for r in out["risks"] if r != NO_RISK]
     asked = {"asked_by": asked_by} if asked_by else {}
-    return Waiting({**out, **asked, **material.merge_items(job, head, risks), **design_rows.merge_rows(job, head)})
+    items = material.merge_items(job, head, risks)
+    found = {**out, **asked, **items, **design_rows.merge_rows(job, head)}
+    target = gate_brief.pull_target(out["pulls"][0], job.data["title"] if job.data.get("title") else "", head)
+    background = gate_brief.merge_background(_issue_named(job), items["behavior_change"])
+    return Waiting(gate_brief.briefed(found, target, background, out["into"]))
+
+
+def _issue_named(job: Job) -> str:
+    """Issue の番号と題。題を読めなければ、承認を止めずにそう書く。即時修正は Issue が無いので、PR の番号と記録の題にする。"""
+    if record.QUICK_FIX in job.data:
+        return brief.issue_named(job.name, job.data["title"] if job.data.get("title") else "")
+    title = call_or_say(job, "承認の背景に書く Issue の題を読めない", lambda: job.outside.issue(job.number)["title"], "")
+    return brief.issue_named(job.name, title)
 
 
 class Unrecorded(NamedTuple):
@@ -489,7 +504,10 @@ def _waiting_on_github(job: Job, wait: str, what: str, pr: int, head: str, since
     bots = destination.approval_bots(job) if wait == on_github.REVIEW else ()
     note = on_github.wait_note(wait, job.outside.repo, pr, head, since, bots)
     if pr != job.data["pr"]:
-        return Waiting({"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note})
+        waiting = {"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note}
+        target = {**gate_brief.pull_target(note["url"], "", head), "title": f"PR #{pr}（検証環境のブランチへの PR）"}
+        background = f"{_issue_named(job)}の変更を、本番の前に検証環境で確かめるために入れる"
+        return Waiting(gate_brief.briefed(waiting, target, background, "検証環境のブランチへ入り、ndf run が続きを流す"))
     found = _merge_waiting(job, what, head, destination.verify_targets(job)).approval
     return Waiting({**found, on_github.KEY: note})
 

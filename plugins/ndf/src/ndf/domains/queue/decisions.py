@@ -30,7 +30,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.core import issue_body, issue_paths, issue_sections, places, tracker
-from ndf.domains.ask import approval_proof, files, intake, store, window
+from ndf.domains.ask import approval_proof, brief, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import start_waits, verifications
 from ndf.domains.run import (
@@ -128,13 +128,16 @@ class Design(NamedTuple):
 
 class Facts(NamedTuple):
     """質問の文を組む材料。`title`・`body` は Issue の題と本文、`reason` はレフェリーが上げたときの理由、`design` は設計の PR
-    （設計の承認でなければ・読めなければ None）、`unread` は設計の PR を読めなかった理由。読めなかったものは空か None で渡す。"""
+    （設計の承認でなければ・読めなければ None）、`unread` は設計の PR を読めなかった理由、`updated` は Issue が最後に変わった時刻、
+    `issue_unread` は Issue の読めなかった項目と理由。読めなかったものは空か None で渡す。"""
 
     title: str = ""
     body: str = ""
     reason: Optional[str] = None
     design: Optional[Design] = None
     unread: str = ""
+    updated: Optional[str] = None
+    issue_unread: str = ""
 
 
 def design_url(condition: str, link: str) -> Optional[str]:
@@ -168,6 +171,8 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         blocked, options = f"決まるまで {name} は作業を始めない", OTHER_OPTIONS
         points = points_of(facts.body) or [f"{name} の本文に要点として読める文が無い"]
         links += [window.make_link(_link_kind(u), u, u.rsplit("/", 1)[-1] or u) for u in dict.fromkeys(_URL.findall(what))]
+    if facts.issue_unread:
+        points = [f"{name} を読めなかった: {facts.issue_unread}。リンクから開いて読む", *points]
     return {
         "source": SOURCE,
         "question": question,
@@ -181,8 +186,34 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         "options": [dict(o) for o in options],
         "recommendation": {"option": APPROVE, "reason": facts.reason or NO_REASON},
         "links": links,
+        brief.ASKS_FOR: "approval" if is_gate(condition) else "choice",
+        **_target(name, link, pull, facts),
+        brief.BACKGROUND: _background(name, facts),
+        brief.HAPPENS_NEXT: options[0]["changes"],
         DECIDE: {"issue": number, CONDITION: condition},
     }
+
+
+def _target(name: str, link: str, pull: Optional[str], facts: Facts) -> dict[str, Any]:
+    """質問の対象（`target`）と読む資料（`materials`）。設計の承認なら設計の PR と先頭のコミットを対象、設計書を資料にし、ほかは Issue を対象にする。"""
+    if pull is None:
+        return {brief.TARGET: brief.issue_target(name, facts.title, link, facts.updated)}
+    design = facts.design
+    if design is None:
+        return {brief.TARGET: {"kind": "github", "place": pull, "title": f"設計の PR{brief.NO_TITLE}", "version": brief.UNREAD}}
+    target = {"kind": "github", "place": pull, "title": design.title or "設計の PR（題が無い）", "version": design.head[:12]}
+    docs = [link for link in _design_links(pull, design, _has_material(facts.body)) if link["kind"] == "doc"]
+    materials = [{"kind": "github", "place": doc["url"], "title": doc["title"], "version": design.head[:12]} for doc in docs]
+    return {brief.TARGET: target, **({brief.MATERIALS: materials} if materials else {})}
+
+
+def _background(name: str, facts: Facts) -> str:
+    """質問の背景: Issue の題と、本文の要点の先頭。読めなかった・要点が無いなら、そう書く。"""
+    told = brief.issue_named(name, facts.title)
+    if points := points_of(facts.body):
+        return f"{told}の話。{points[0]}"
+    why = f"読めなかった項目がある: {facts.issue_unread}" if facts.issue_unread else "本文に要点として読める文が無い"
+    return f"{told}の話。{why}"
 
 
 def _link_kind(url: str) -> str:

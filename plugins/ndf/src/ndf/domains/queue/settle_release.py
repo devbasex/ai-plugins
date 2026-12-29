@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
+from ndf.domains.ask import brief
 from ndf.domains.ask.files import ASKED_AT
 from ndf.domains.queue import release_fixes, wish_runs
 from ndf.domains.queue.shape import (
@@ -42,7 +43,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.queue.answers import HELD, approve_release
 from ndf.domains.queue.judge_materials import release_disabled
 from ndf.domains.queue.judge_needs import RELEASE_QUIET, STOP_MET
-from ndf.domains.run import on_github, record, release_change
+from ndf.domains.run import gate_brief, material, on_github, record, release_change
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -87,6 +88,24 @@ def _release_question(level: str, version: str, scope: Mapping[str, Any]) -> str
         f"{level} でバージョン {version} を出すか（前のバージョン {scope['since']} から {scope['lines']} 行・PR {len(scope['pulls'])} 本{pulls}）。"
         f"ndf supervisor --ask でバージョンを挙げて回答する（例「{version} で出す」「{version} はまだ出さない」）"
     )
+
+
+def release_brief(ask: Mapping[str, Any], version: Optional[str]) -> list[dict[str, str]]:
+    """バージョンを出すかの質問 `ask`（計画の `release_ask`）の先頭に見せる 4 項目。`version` は出すバージョン（読めなければ None）。"""
+    if ask["since"] is None:
+        pulls, changed = "含む PR を読めなかった", "前のバージョンからの変更を読めなかった"
+    else:
+        pulls = "含む PR: " + ("・".join(f"#{p['number']}『{p['title']}』" for p in ask["pulls"]) or "無し")
+        changed = f"前のバージョン {ask['since']} から {ask['lines']} 行・PR {len(ask['pulls'])} 件が変わった"
+    title = f"バージョン {version or '（読めなかった）'}（{ask['level']}）"
+    impact = gate_brief.impact_text(material.release_items(ask)["user_impact"])
+    given = {
+        brief.ASKS_FOR: "choice",
+        brief.TARGET: {"title": title, "place": pulls},
+        brief.BACKGROUND: f"{changed}。{impact}",
+        brief.HAPPENS_NEXT: "出すと回答すると、版上げの PR を作り始める",
+    }
+    return brief.rows(given)
 
 
 def _met(world: World, main: str, entry: Mapping[str, Any], until: Optional[int], errors: list[str]) -> bool:

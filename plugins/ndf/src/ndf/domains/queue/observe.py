@@ -166,7 +166,7 @@ from ndf.domains.queue.shape import (
     shown_issues,
     waiting_issues,
 )
-from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks, transfers
+from ndf.domains.run import claims, flow, gate_brief, halt, on_github, queue_slot, record, report, talks, transfers
 from ndf.domains.run import material as approval_material
 
 if TYPE_CHECKING:
@@ -623,7 +623,7 @@ def _with_told(level: str, approval: Mapping[str, Any], told: Optional[Mapping[s
     if level == AUTO_LEVEL or "version" not in approval:
         return dict(approval)
     given = told["release_material"] if told is not None and told["level"] == level else None
-    return {**approval, **approval_material.told_release_items(given)}
+    return gate_brief.with_impact({**approval, **approval_material.told_release_items(given)})
 
 
 def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
