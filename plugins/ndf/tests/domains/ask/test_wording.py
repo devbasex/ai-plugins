@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT, issue_answer, serve_github
+from ndf.adapters import github_pulls
 from ndf.domains.ask import cli
 
 ISSUE = "https://github.com/o/r/issues/12"
@@ -24,7 +26,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("NDF_ASK_SCREEN", "1")
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+    monkeypatch.setattr(github_pulls, "default_repo", lambda cwd, error: "o/r")
+    serve_github(monkeypatch, {f"/repos/{name}/issues/12": issue_answer(12) for name in ("o/r", "O/R")})
     return main
+
+
+ENGLISH_ONLY = ["question", "blocked", "findings/0", "background", "happens_next"]
 
 
 def _given(**changed: Any) -> dict[str, Any]:
@@ -33,7 +40,8 @@ def _given(**changed: Any) -> dict[str, Any]:
         "question": "有料の環境を足すか",
         "blocked": "負荷の確かめを始められない",
         "findings": ["手元では 3 倍の時間がかかる"],
-        "evidence": [{"kind": "file", "ref": "a.py:1"}],
+        "evidence": [OUTPUT],
+        **FOUR,
         "options": [{"label": "足す", "changes": "月 10 ドル増える"}, {"label": "足さない", "changes": "3 倍かかる"}],
         "recommendation": {"option": "足さない", "reason": "急がないため"},
         **changed,
@@ -43,6 +51,7 @@ def _given(**changed: Any) -> dict[str, Any]:
 def _request(**changed: Any) -> dict[str, Any]:
     return {
         "kind": "verification",
+        "background": "新しい画面の話",
         "title": "ログインできること",
         "target": {"ref": "#12", "title": "Fix login", "version": "0.14.0"},
         "purpose": "済むとリリースできる",
@@ -138,9 +147,8 @@ def test_引用と説明のある番号は_知らせも付けずに出す(repo: 
 @pytest.mark.parametrize("place", ["#12", "o/r#12", ISSUE, "https://github.com/O/R/pull/12"])
 @pytest.mark.parametrize("name", ["target", "materials", "evidence"])
 def test_根拠と対象と資料のどれかに挙げた番号は_知らせも付けずに出す(
-    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, name: str, place: str
+    repo: Path, capsys: pytest.CaptureFixture[str], name: str, place: str
 ) -> None:
-    monkeypatch.setattr("ndf.domains.ask.evidence._issue_text", lambda ref, cwd: (ISSUE, "題"))
     material = {"kind": "github", "place": place, "title": "画面を直す"}
     listed = {"target": material, "materials": [material], "evidence": [{"kind": "issue", "ref": place}]}[name]
     got = _open(capsys, _given(question="#12 と o/r#12 を進めてよいか", findings=["#12 は開いている"], **{name: listed}))
@@ -154,7 +162,7 @@ def test_根拠と対象と資料のどれかに挙げた番号は_知らせも�
         (_given(question="Add the paid plan?"), "ja", ["question"]),
         (_given(findings=["It takes 3 hours", "`make test` は 3 時間"]), "ja-JP", ["findings/0"]),
         (_request(title="Login works"), "ja", ["title"]),
-        (_given(), "en", ["question", "blocked", "findings/0", "options/0/changes", "options/1/changes", "recommendation/reason"]),
+        (_given(), "en", [*ENGLISH_ONLY, "options/0/changes", "options/1/changes", "recommendation/reason"]),
         (_given(), " ", ["--language"]),
     ],
 )
@@ -170,7 +178,13 @@ def test_利用者の言語で書いていない文があれば_書き直す文�
 def test_言い方の表に無い言語では_言語だけを見る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     options = [{"label": "Yes", "changes": "Costs $10"}, {"label": "No", "changes": "Takes 3 hours"}]
     given = _given(
-        question="Close #12?", blocked="Tests wait", findings=["Slow"], options=options, recommendation={"option": "No", "reason": "Cheap"}
+        background="We test the load",
+        happens_next="Tests start",
+        question="Close #12?",
+        blocked="Tests wait",
+        findings=["Slow"],
+        options=options,
+        recommendation={"option": "No", "reason": "Cheap"},
     )
     got = _open(capsys, given, "en")
     assert got["status"] == "ok" and "notices" not in got["metrics"]

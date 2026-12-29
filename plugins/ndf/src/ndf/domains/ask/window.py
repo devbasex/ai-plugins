@@ -304,16 +304,19 @@ class Cli(Window):
     name = CLI
 
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
-        from ndf.domains.ask import beginner_exit, shape
+        from ndf.domains.ask import beginner_exit, brief, shape
 
         question = beginner_exit.shown_question(beginner_exit.fixed_question(question, "ask", self.cwd, self.env))
-        lines = self.link(question["links"] if "links" in question else [])
+        shown_links = brief.projected(question)
+        lines = self.link(shown_links["links"] if "links" in shown_links else [])
         shown = f"本文に次のリンクを 1 行ずつ書く: {' / '.join(lines)}。" if lines else ""
         why = (
-            "質問の受け手（フロント）が無いので、質問を残していない。材料（items）を応答の本文に書いてから、"
+            "質問の受け手（フロント）が無いので、質問を残していない。材料（metrics.material_text）を応答の本文に書いてから、"
             f"{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
         )
-        metrics = {"receiver": "none", "ask_user_question": shape.standard_question(question), "link_lines": lines}
+        words = beginner_exit.Exit("ask", self.cwd, self.env, ruby=False)
+        asking = shape.standard_question({**question, "question": brief.question_with_brief(question, words.text)})
+        metrics = {"receiver": "none", "ask_user_question": asking, "material_text": brief.full_text(question), "link_lines": lines}
         return Asked(self.name, why, question, metrics)
 
     def _ask_gate(self, gate: Gate) -> Asked:

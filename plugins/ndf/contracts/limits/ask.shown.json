@@ -1,0 +1,8 @@
+{
+  "summary": "ndf ask の質問と検証リクエストを今のフロントが切らずに見せられる量（#7587）。count は findings と evidence それぞれの件数、max_chars は検証リクエストの 1 つの文の字（UTF-16 で数える）。値は nd-factory の packages/contracts/src/rows/decisions.ts に合わせる。超えた質問は切らずに断る",
+  "count": 20,
+  "max_chars": 2000,
+  "read_by": [
+    "ndf.domains.ask.prepare"
+  ]
+}

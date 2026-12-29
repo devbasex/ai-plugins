@@ -12,9 +12,10 @@
 人へ見せる結果は、依頼の 4 項目と短い ID を今の項目へ写して返す。`show` は全文を要約に書く（`brief`）。
 `open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
+`open` と `forward` は、対象・資料・根拠のファイルが開けるかと、見せる量が収まるかを確かめ、確かめた結果を残す（`prepare`。#7587）。
 `open` と `forward` は、指す先の分からない言い方・説明の無い番号・利用者の言語でない文も見つけ、止めるか `metrics.notices` で知らせる（`wording`。#7586）。
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
-`AskUserQuestion` で聞くための入力を返す。質問の `links` は、`cli` では本文に書く行、`screen` では質問の欄で見せる。
+`AskUserQuestion` で聞くための入力と全文を返す。対象と資料の URL は、`cli` では本文に書く行、`screen` では質問の `links` で見せる。
 検証リクエストに回答すると、計画が動いていなければその場で対象の Issue に反映する（`reflect`。#7247）。
 検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
@@ -47,8 +48,10 @@ from ndf.domains.ask import (
     intake,
     kids,
     learn,
+    materials,
     permit,
     play,
+    prepare,
     reflect,
     shape,
     store,
@@ -163,9 +166,9 @@ def _open_question(args: argparse.Namespace) -> int:
     request = verify.is_request(given)
     bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
     question = given
-    if not bad and not request:
-        question, bad = shape.with_excerpts(given, Path.cwd())
-        bad += choose.options_problem(given) if _only_choices() else []
+    if not bad:
+        question, bad = prepare.prepared(given, Path.cwd(), {})
+        bad += choose.options_problem(given) if not request and _only_choices() else []
     said = wording.check(given, args.language, Path.cwd())
     if bad or said.stops:
         return _report_bad([*bad, *said.stops])
@@ -191,7 +194,10 @@ def _emit_noticed(question: dict[str, Any], summary: str, notices: list[dict[str
     if not notices:
         return _emit_question(question, summary, **rest)
     return _emit_question(
-        question, f"{summary}。質問は止めていない。直すとよい所が {len(notices)} 件ある（metrics.notices）", notices=notices, **rest
+        question,
+        f"{summary}。質問は止めていない。直すとよい所が {len(notices)} 件ある（metrics.notices）",
+        notices=materials.redacted(notices),
+        **rest,
     )
 
 
@@ -205,7 +211,8 @@ def _open_learn(given: dict[str, Any], language: str) -> int:
     return _emit_asked(given, said.notices)
 
 
-def _report_bad(bad: list[dict[str, str]]) -> int:
+def _report_bad(found: list[dict[str, str]]) -> int:
+    bad = materials.redacted(found)
     missing = [row["name"] for row in bad if row["kind"] == shape.MISSING]
     lacks = f"欠けている必須の項目: {'・'.join(missing)}。" if missing else ""
     wrong = "。".join(f"{row['name']}: {_reason_of(row)}" for row in bad if row["kind"] != shape.MISSING)
@@ -254,13 +261,13 @@ def _list_shown(shown: list[dict[str, Any]], guardian: bool) -> int:
 def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """受け付けの質問の形を直して人へ出す（#6518）。同じ質問を 2 回出しても 1 回だけ効く。"""
     try:
-        given = _read_input(args.file)
+        given = intake.completed(question, _read_input(args.file))
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     bad = shape.problems(given)
     reshaped, only = given, _only_choices()
     if not bad:
-        reshaped, bad = shape.with_excerpts(given, Path.cwd())
+        reshaped, bad = prepare.prepared(given, Path.cwd(), question)
         bad += choose.options_problem(given) if only else []
     # 渡さなかった項目は受け付けの質問のものが人へ出るので、合わせた形で見る
     said = wording.check(intake.with_kept(question, given), args.language, Path.cwd())

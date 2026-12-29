@@ -7,7 +7,7 @@
 ## `ndf ask`
 
 公開。外の呼び手が頼ってよい呼び方は `ndf ask answer`・`ndf ask list`・`ndf ask retract`・`ndf ask show` だけで、ほかは内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/ask.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/ask.result.schema.json)
-結果の `metrics`: `applied`（boolean）・`ask_user_question`（object）・`ask_version`（integer）・`delivered`（boolean）・`guardian`（integer）・`held`（integer）・`link_lines`（array of string）・`missing`（array of string）・`notices`（array of wording）・`receiver`（—）・`woke_by`（—）。`items` の要素: 決まった項目を持たない
+結果の `metrics`: `applied`（boolean）・`ask_user_question`（object）・`ask_version`（integer）・`delivered`（boolean）・`guardian`（integer）・`held`（integer）・`link_lines`（array of string）・`material_text`（string）・`missing`（array of string）・`notices`（array of wording）・`receiver`（—）・`woke_by`（—）。`items` の要素: 決まった項目を持たない
 
 | 呼び方 | 引数 |
 | --- | --- |

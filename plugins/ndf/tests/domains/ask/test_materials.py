@@ -9,8 +9,8 @@ from typing import Any
 
 import httpx
 import pytest
-from githubkit import GitHub as Client
-from ndf.adapters import github, github_pulls
+from ask_forms import issue_answer, serve_github
+from ndf.adapters import github_pulls
 from ndf.domains.ask import materials
 
 TOKEN = "ghp_" + "a1B2" * 9
@@ -42,18 +42,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
-    """要求のパス（`ref` があれば `<パス>@<ref>`）→ 応答の本文か状態。無いパスは 404。"""
+    """`serve_github` の応答を決める関数。"""
 
     def serve(answers: dict[str, Any]) -> None:
-        def handler(request: httpx.Request) -> httpx.Response:
-            ref = request.url.params.get("ref")
-            answer = answers.get(request.url.path + (f"@{ref}" if ref else ""), 404)
-            if isinstance(answer, Exception):
-                raise answer
-            return httpx.Response(answer, json={"message": "x"}) if isinstance(answer, int) else httpx.Response(200, json=answer)
-
-        api = Client("t", transport=httpx.MockTransport(handler), http_cache=False, auto_retry=False)
-        monkeypatch.setattr(github, "client", lambda: api)
+        serve_github(monkeypatch, answers)
 
     serve({})
     return serve
@@ -116,7 +108,12 @@ def test_無いファイルと無い行は誤りを返す(repo: Path, hub: Hub, 
 
 
 def test_GitHubのURLのファイルは_ブランチの名前だけをコミットに替える(repo: Path, hub: Hub) -> None:
-    hub({f"{API}/commits/main": {"sha": SHA}, f"{API}/contents/docs/a b.md@{SHA}": {"type": "file", "sha": "b" * 40}})
+    hub(
+        {
+            f"{API}/commits/main": {"sha": SHA},
+            f"{API}/contents/docs/a b.md@{SHA}": {"type": "file", "sha": "b" * 40, "content": "b25lCnR3bwo="},
+        }
+    )
     got = _one(repo, "github", "https://github.com/o/r/blob/main/docs/a%20b.md?plain=1#L1-L2")
     assert (got["url"], got["version"]) == (f"https://github.com/o/r/blob/{SHA}/docs/a%20b.md?plain=1#L1-L2", SHA)
 
@@ -135,7 +132,7 @@ PULL = {
 
 @pytest.mark.parametrize("place", ["#7", "o/r#7", "https://github.com/o/r/issues/7"])
 def test_PRはどの書き方でも_pullのURLと先頭のコミットになる(repo: Path, hub: Hub, place: str) -> None:
-    hub({f"{API}/issues/7": {"html_url": "https://github.com/o/r/pull/7", "updated_at": "2026-12-29T00:00:00Z"}, f"{API}/pulls/7": PULL})
+    hub({f"{API}/issues/7": issue_answer(7, pull=True), f"{API}/pulls/7": PULL})
     got = _one(repo, "github", place)
     assert (got["url"], got["opened"], got["version"]) == ("https://github.com/o/r/pull/7", "confirmed", SHA)
 
@@ -143,8 +140,8 @@ def test_PRはどの書き方でも_pullのURLと先頭のコミットになる(
 def test_Issueは最後に変わった時刻を_コミットは全部の桁をバージョンにする(repo: Path, hub: Hub) -> None:
     hub(
         {
-            f"{API}/issues/8": {"html_url": "https://github.com/o/r/issues/8", "updated_at": "2026-12-29T00:00:00Z"},
-            f"{API}/commits/ccccccc": {"sha": SHA},
+            f"{API}/issues/8": issue_answer(8),
+            f"{API}/commits/ccccccc": {"sha": SHA, "commit": {"message": "直す"}},
         }
     )
     issue, commit = _check(repo, "github", "#8", "https://github.com/o/r/commit/ccccccc").materials

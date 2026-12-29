@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT, URL_TARGET, issue_answer
 from ndf import child_command, contracts
 from ndf.adapters import notify as slack
 from ndf.domains.ask import cli, evidence, shape, store
@@ -35,7 +36,8 @@ def _given(**changed: Any) -> dict[str, Any]:
         "question": "有料の環境を足すか",
         "blocked": "負荷の確かめを始められない",
         "findings": ["手元では 3 倍の時間がかかる"],
-        "evidence": [{"kind": "file", "ref": "a.py:2-3"}],
+        "evidence": [{**OUTPUT, "ref": "a.py:2-3"}],
+        **FOUR,
         "options": [{"label": "足す", "changes": "月 10 ドル増える"}, {"label": "足さない", "changes": "確かめが 3 倍かかる"}],
         "recommendation": {"option": "足さない", "reason": "急がないため"},
         **changed,
@@ -56,7 +58,7 @@ def _asked(capsys: pytest.CaptureFixture[str]) -> str:
     return _open(capsys, _given())["items"][0]["id"]
 
 
-@pytest.mark.parametrize("name", ["source", "question", "blocked", "findings", "evidence", "options", "recommendation"])
+@pytest.mark.parametrize("name", ["source", *FOUR, "question", "blocked", "findings", "evidence", "options", "recommendation"])
 def test_必須の項目が欠けるか空なら_欠けた項目を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
     given = _given()
     empty = {**given, name: [] if isinstance(given[name], list) else {} if isinstance(given[name], dict) else " "}
@@ -98,11 +100,11 @@ def test_抜粋を参照先の実物から取り_秘密らしい値を伏せる(
 ) -> None:
     (repo / "out.txt").write_text("\n".join([*(f"line {i}" for i in range(100)), f"token={TOKEN}"]), encoding="utf-8")
     (repo / "key.txt").write_text("-----BEGIN PRIVATE KEY-----\nQUJDRA\n-----END PRIVATE KEY-----\n", encoding="utf-8")
-    monkeypatch.setattr(evidence, "read_issue", lambda repo, number: (f"{repo} の {number}", "本文"))
+    monkeypatch.setattr(evidence, "read_issue", lambda repo, number: issue_answer(number, title=f"{repo} の {number}"))
     refs = [
-        {"kind": "file", "ref": "a.py:2-3", "note": "ここ"},
+        {**OUTPUT, "ref": "a.py:2-3", "note": "ここ"},
         {"kind": "output", "ref": "out.txt", "command": "make test"},
-        {"kind": "file", "ref": "key.txt:2"},
+        {**OUTPUT, "ref": "key.txt:2"},
         {"kind": "issue", "ref": "o/r#7"},
     ]
     got = _open(capsys, _given(evidence=refs))["items"][0]["evidence"]
@@ -243,18 +245,15 @@ def test_出した質問を_Slack_の口で知らせ_送れなくても質問は
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 
 
-def test_リンクはフロントでは質問の欄に残り_端末では本文に書く行で返る(
+def test_資料のリンクはフロントでは質問の欄に残り_端末では本文に書く行で返る(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    links = [{"kind": "pr", "url": "https://github.com/o/sub/pull/3", "title": "PR #3"}]
-    ident = _open(capsys, _given(links=links))["items"][0]["id"]
+    ident = _open(capsys, _given())["items"][0]["id"]
     shown = _run(capsys, "show", ident)["items"][0]
-    assert shown["links"] == links
+    assert shown["links"] == [{"kind": "doc", "url": URL_TARGET["place"], "title": URL_TARGET["title"]}]
     assert contracts.schema_errors(shown, shape.SCHEMA) == []
     monkeypatch.delenv("NDF_ASK_SCREEN")
-    got = _open(capsys, _given(links=links))
-    assert got["metrics"]["link_lines"] == ["PR #3: https://github.com/o/sub/pull/3"]
-    assert _open(capsys, _given(links=[{**links[0], "kind": "wiki"}]))["status"] == "stopped"
+    assert _open(capsys, _given())["metrics"]["link_lines"] == [f"{URL_TARGET['title']}: {URL_TARGET['place']}"]
 
 
 def test_返す質問の形がコントラクトのスキーマに合い_バージョンを持つ(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

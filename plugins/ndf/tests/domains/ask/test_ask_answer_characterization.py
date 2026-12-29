@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT
 from ndf.core import places
 from ndf.domains.ask import cli, permit
 
@@ -37,7 +38,8 @@ def _asked(capsys: pytest.CaptureFixture[str]) -> str:
         "question": "有料の環境を足すか",
         "blocked": "負荷の確かめを始められない",
         "findings": ["手元では 3 倍の時間がかかる"],
-        "evidence": [{"kind": "file", "ref": "a.py:1"}],
+        "evidence": [OUTPUT],
+        **FOUR,
         "options": [{"label": "足す", "changes": "月 10 ドル増える"}, {"label": "足さない", "changes": "確かめが 3 倍かかる"}],
         "recommendation": {"option": "足さない", "reason": "急がないため"},
     }

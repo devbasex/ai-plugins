@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT, issue_answer, serve_github
 from ndf import contracts
 from ndf.core import places
-from ndf.domains.ask import cli, files, shape, store, verify
+from ndf.domains.ask import cli, files, reflect, shape, store, verify
 
 RESULT = "schemas/io/ask.result.schema.json"
 FIRST, SECOND = "9f3a1c20" + "0" * 24, "9f3a1c20" + "1" * 24
@@ -37,6 +38,7 @@ OLD: dict[str, Any] = {
 }
 REQUEST: dict[str, Any] = {
     "kind": "verification",
+    "background": "新しい画面の話",
     "title": "ログインできること",
     "target": {"ref": "#12", "title": "ログイン", "version": "0.1.0"},
     "purpose": "済むとリリースが進む",
@@ -59,6 +61,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("NDF_ASK_SCREEN", "1")
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     monkeypatch.delenv("CLAUDECODE", raising=False)
+    # Issue への反映は test_queue_reflect_answers.py が確かめる
+    monkeypatch.setattr(reflect, "reflect_answer", lambda _folder, question: (question, ""))
+    serve_github(monkeypatch, {"/repos/o/r/issues/7": issue_answer(7, title="移行の作業")})
     return main
 
 
@@ -75,7 +80,7 @@ def _open(capsys: pytest.CaptureFixture[str], given: dict[str, Any]) -> dict[str
 
 def _given(**more: Any) -> dict[str, Any]:
     asked = {k: v for k, v in OLD.items() if k not in ("version", "session", "asked_at")}
-    return {**asked, "evidence": [{"kind": "file", "ref": "a.py:1"}], **more}
+    return {**asked, "evidence": [OUTPUT], **FOUR, **more}
 
 
 def _keep(repo: Path, ident: str, **more: Any) -> None:
@@ -175,8 +180,11 @@ def test_4_項目と資料を_今の項目の決まった順に写し_保存し�
         f"依頼の ID: {short}",
         *OLD["findings"],
         f"開けるかを確かめていない資料: 移行の計画（バージョン 2026-12-29） {MATERIAL['place']}",
-        "開けるかを確かめていない資料: 移行の Issue o/r#7",
     ]
+    assert [(row["kind"], row["url"], row["excerpt"]) for row in opened["evidence"][1:]] == [
+        ("issue", "https://github.com/o/r/issues/7", "移行の作業\n\n本文")
+    ]
+    assert [link["url"] for link in opened["links"]] == [MATERIAL["place"], "https://github.com/o/r/issues/7"]
     assert contracts.schema_errors(opened, shape.SCHEMA) == []
     same = ("version", "source", "question", "blocked", "options", "recommendation")
     assert {k: opened[k] for k in same} == {k: OLD[k] for k in same}
@@ -220,7 +228,7 @@ def test_show_が_4_項目_資料_理由_状態_回答を_1_回で返す(repo: P
         "one",
         "月 10 ドル増える",
         "急がないため",
-        "移行の Issue o/r#7",
+        "移行の Issue（バージョン 2026-12-29T00:00:00Z） https://github.com/o/r/issues/7",
         "負荷の確かめを始められない",
         "足す / 今月だけ",
     ):
@@ -246,14 +254,15 @@ def test_前の形の質問は_ID_の行だけが足されて読めて回答で�
     assert _run(capsys, "answer", FIRST, "--option", "足す")["items"][0]["state"] == "answered"
 
 
-def test_前の形の検証リクエストは_目的を残して_ID_を足す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    opened = _open(capsys, REQUEST)["items"][0]
-    assert opened["request"] == {
-        **{k: v for k, v in REQUEST.items() if k != "kind"},
-        "purpose": f"依頼の ID: {opened['short_id']}\n済むとリリースが進む",
-    }
-    text = _run(capsys, "show", opened["id"])["summary"]
+def test_前の形の検証リクエストは_目的を残して_ID_を足し_回答できる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    old = verify.stored({k: v for k, v in REQUEST.items() if k != "background"})
+    kept = store.keep_question(places.prepare("ndf-ask", repo), old, repo, None)
+    (opened,) = _run(capsys, "list")["items"]
+    assert opened["request"] == {**old["request"], "purpose": f"依頼の ID: {opened['short_id']}\n済むとリリースが進む"}
+    text = _run(capsys, "show", kept["id"])["summary"]
     assert "- 対象: #12「ログイン」、0.1.0\n- 目的: 済むとリリースが進む\n" in text
+    answered = _run(capsys, "answer", opened["short_id"], "--option", verify.AS_EXPECTED)
+    assert answered["items"][0]["state"] == "answered"
 
 
 def test_バージョンの無い外の_URL_は拒む(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
