@@ -42,6 +42,7 @@ SECRET_MIN = 8
 MASK = "[REDACTED]"
 _KEY_BEGIN = re.compile(r"-----BEGIN[^\n]*PRIVATE KEY")
 _KEY_END = re.compile(r"-----END[^\n]*PRIVATE KEY")
+_KEY_DASHES = "-----"
 # 環境変数に無い秘密も、トークンの形で伏せる（I5）。規則は plugins/ndf/scripts/lib/secret_redact.py の _PATTERNS と同じ
 # （ndf-next は ndf のスクリプトを読み込めないため写す）
 SECRET_SHAPES = (
@@ -163,6 +164,28 @@ def replace_spans(text: str, spans: list[tuple[int, int, str]]) -> str:
         out += [text[at:start], repl]
         at = end
     return "".join(out) + text[at:]
+
+
+def _key_spans(text: str) -> list[tuple[int, int]]:
+    """私有鍵のブロックの範囲（始まりの行の `-----BEGIN` から終わりの `-----` まで。終わりが無ければ文の最後まで）。"""
+    spans, at = [], 0
+    while (begin := _KEY_BEGIN.search(text, at)) is not None:
+        end = _KEY_END.search(text, begin.start())
+        at = len(text) if end is None else end.end() + len(_KEY_DASHES) * text.startswith(_KEY_DASHES, end.end())
+        spans.append((begin.start(), at))
+    return spans
+
+
+def redact_values(text: str, start: int = 0, end: Optional[int] = None) -> str:
+    """`text` の `start` から `end` までを、秘密の値の所だけ伏せて返す。行・文・URL の残りは替えない（#7575）。
+
+    伏せるのは秘密の環境変数の値・`SECRET_SHAPES`・私有鍵のブロックだけで、名前から推し量る `STRUCTURED_SECRETS` は掛けない。
+    秘密の範囲は全文で求めるので、範囲の境をまたぐ値も伏せる。
+    """
+    end = len(text) if end is None else end
+    found = union_spans([*secret_spans(text), *_key_spans(text)])
+    inside = [(max(a, start) - start, min(b, end) - start, MASK) for a, b in found if a < end and b > start]
+    return replace_spans(text[start:end], inside)
 
 
 def _mask(text: str, secrets: list[str]) -> str:
