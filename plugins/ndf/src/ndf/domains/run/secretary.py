@@ -35,6 +35,7 @@ from ndf import contracts, process_group
 from ndf.adapters import claude
 from ndf.adapters.training_cache import CLAUDE_STATE
 from ndf.core import places
+from ndf.core.converge.participants import READ_TOOLS
 from ndf.core.json_files import read_json, write_json
 from ndf.contracts import limits
 from ndf.domains.records import jsonl, usage
@@ -179,6 +180,7 @@ def _state_at(path: Path) -> State:
 def launch_args(call: claude.ClaudeCall, session: str, turns: Path) -> list[str]:
     """セクレタリーの `claude` の引数（実行ファイルを除く）。今の `claude -p` の起動から `-p` と出力の形と回答の形を外し、
     許す Tool に `Agent` を足し、許す一覧の外を尋ねずに断る権限のモードにし、番の終わりを `turns` へ書く Stop の hook を足す。
+    読むだけの Tool（`READ_TOOLS`）の呼び出しには、回答を受けるために `Write` を足し、書いてよい所を `turns` の隣の回答の保存先に限る。
 
     最小構成で Tool を許す起動（`Permission.TOOLS`）だけを引き継ぐ。ほかの権限では `ValueError`。"""
     if call.tools is None:
@@ -187,6 +189,9 @@ def launch_args(call: claude.ClaudeCall, session: str, turns: Path) -> list[str]
     made = replace(call, tools=tools, json_schema=None, session=claude.Session(session, False), settings=_with_stop(call.settings, turns))
     argv = claude.claude_args(made, base=())[len(claude.PRINT_JSON) :]
     argv[argv.index(claude.DONT_ASK[0]) + 1] = claude.DONT_ASK[1]
+    if call.tools == READ_TOOLS:  # 読むだけの呼び出し（判断）は、回答のファイルの保存先にだけ書ける（#7567）
+        argv[argv.index("--tools") + 1] += ",Write"
+        argv[argv.index("--allowed-tools") + 1] += f",Edit(/{turns.parent / ANSWERS}/**)"
     return argv
 
 
@@ -310,7 +315,9 @@ class Secretary:
             if state.crashes >= talk_form_decide.CRASH_LIMIT:
                 return Asked(None, Spend(), None, state.session, None, talk_form_decide.CRASHED)
         session = str(uuid.uuid4())
-        why = self.seat.spawn(self.name, cwd, launch_args(call, session, talk_dir(self.main, session) / TURNS))
+        folder = talk_dir(self.main, session)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # 指示の材料と回答を、所有者だけに読ませる（#7567）
+        why = self.seat.spawn(self.name, cwd, launch_args(call, session, folder / TURNS))
         if why is not None:
             return Asked(None, Spend(), None, None, None, talk_form_decide.UNAVAILABLE)
         state = State(self.key, session, str(cwd), crashes=state.crashes, running=True)

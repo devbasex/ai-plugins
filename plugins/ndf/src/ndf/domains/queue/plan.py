@@ -62,6 +62,7 @@ from ndf.domains.queue import (
     filed,
     history,
     instructions,
+    judge_compare,
     judge_diff,
     judge_needs,
     judge_skip,
@@ -243,6 +244,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     n = 1 if found is None else found.turn + 1
     forget_cycles(folder, n)
     history.prune(folder)
+    judge_compare.prune_texts(folder)
     return dict(durable.start(queue_cycle, f"{PREFIX}{n}", n, state))
 
 

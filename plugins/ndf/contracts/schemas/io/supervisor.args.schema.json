@@ -63,6 +63,17 @@
           "type": "integer",
           "description": "--report の、今から遡って数える日数（1 以上）。省けば履歴を残す日数"
         },
+        "--judge-export": {
+          "type": "boolean",
+          "description": "判断の比べ方（設定 queue.judge_talk の compare）で回答が違う判断を、形の名前を伏せて採点のために書き出す"
+        },
+        "--judge-grade": {
+          "type": "string",
+          "description": "書き出した回答に付けた記号ごとの点（contracts/workflow/queue/judge-grades.schema.json の形）を受け、形ごとの集計を出す"
+        },
+        "--judge-compare-run": {
+          "type": "string"
+        },
         "--order": {
           "type": "string",
           "description": "打った所のリポジトリの待機中の並び順を、Issue の番号の並び（例 \"1576 1542 1601\"）で決める。判断の AI を通さずに計画へ書き、結果に当てはめた後の並びを返す。今のキューに無い番号は無視する"

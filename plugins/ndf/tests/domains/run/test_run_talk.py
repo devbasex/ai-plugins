@@ -47,6 +47,7 @@ def _put(path: Path, data: dict[str, Any]) -> None:
         ("resume", KEY, talk_form_decide.Form("resume")),
         ("keep", KEY, talk_form_decide.Form("fresh", "unbuilt")),  # まだ作っていない形は今の形へ戻し、理由を残す
         ("keep", "supervisor:o/r:judge", talk_form_decide.Form("fresh", "unbuilt")),
+        ("compare", "supervisor:o/r:judge", talk_form_decide.Form("fresh", None, "fresh")),  # 計画の判断は fresh で呼ぶ（#7567）
         ("ab", KEY, talk_form_decide.Form("fresh", None, "fresh")),  # A/B テストで群が渡されていなければ fresh の群（#6567）
     ],
 )
@@ -64,9 +65,8 @@ def test_会話のキーは_Issue_ごとと判断のリポジトリごとで_形
 def test_作ってある形ごとに口があり_設定のスキーマの選べる値は形と_ab_である() -> None:
     assert set(ai.CALLERS) == set(talk_form_decide.ARMS)
     assert talk_form_decide.FORMS == (*talk_form_decide.ARMS, talk_form_decide.AB)
-    for key in ("run.talk", "queue.judge_talk"):
-        found = settings.definition(key)
-        assert (found.schema["enum"], found.schema["default"]) == (list(talk_form_decide.FORMS), "fresh")
+    found = settings.definition("run.talk")
+    assert (found.schema["enum"], found.schema["default"]) == (list(talk_form_decide.FORMS), "fresh")
 
 
 # --- 形ごとの口と、回答の形の確かめ ----------------------------------

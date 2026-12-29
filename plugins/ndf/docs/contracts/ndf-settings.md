@@ -347,7 +347,8 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.theme_mix_head`（件） | `5` | 所有PC・リポジトリ | 上書き | すぐ | Issue のテーマを混ぜる、キューの先頭の件数（このうち queue.theme_mix_count 件） |
 | `queue.theme_mix_count`（件） | `1` | 所有PC・リポジトリ | 上書き | すぐ | キューの先頭の queue.theme_mix_head 件のうち、残りの少ないテーマと進んでいないテーマの Issue を入れる件数。0 なら混ぜない |
 | `queue.judge_interval_seconds`（秒） | `300` | 所有PC | 上書き | すぐ | AI の判断を回す最短の間隔 |
-| `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、リポジトリごとに UTC の日ごとに fresh・resume・secretary を回す（途中でやめた群は fresh にする） |
+| `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。compare は fresh の回答だけを計画に使い、同じ材料を resume・secretary と、fresh に範囲外の Issueの共通ルールを足した形にも同時に解かせて記録する。比べる分だけ AI の使用量が増える。比べた判断が queue.judge_compare_count に達するか使用量の上限に近い間は、fresh だけで呼ぶ |
+| `queue.judge_compare_count`（件） | `120` | 所有PC・リポジトリ | 上書き | すぐ | queue.judge_talk が compare のとき、リポジトリごとに比べる判断の数。そろうと自分で止まり、fresh だけで呼ぶ |
 | `queue.judge_out_of_scope` | `false` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI（レフェリー）の指示に、範囲外の Issue の決まり（見つけたその場で、すぐ直す・起票する・範囲に入れる・何もしないを決める）を入れるか。真なら、計画に使う判断が見つけた範囲外の Issue を、見つけた場所と理由を付けてオーガナイザーへ届ける。どちらでも Issue は自動で作らない。オーガナイザー・バトラー・ワーカーには、この設定によらず決まりを入れる |
 | `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |
 | `queue.discover_interval_seconds`（秒） | `604800` | 所有PC・リポジトリ | 上書き | すぐ | 前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる） |

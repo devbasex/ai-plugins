@@ -1,21 +1,18 @@
-"""A/B テスト（設定 `run.talk`・`queue.judge_talk` の `ab`。#6567）: 群の割り当て・途中でやめる条件・`ndf run --report` の群ごとの列・知らせ。"""
+"""A/B テスト（設定 `run.talk` の `ab`。#6567）: 群の割り当て・途中でやめる条件・`ndf run --report` の群ごとの列・知らせ。"""
 
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
 from ndf.domains.queue import notices
-from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.shape import AB_STOPS, new_entry
 from ndf.domains.run import ab_decide, flow, report, steps, talk_form_decide
-from ndf.domains.run.ai import Called, Talked
+from ndf.domains.run.ai import Talked
 from ndf.domains.run.outside import Answer
-from ndf.domains.run.spend import Spend
 
 from .test_run import Fake
 
@@ -89,43 +86,6 @@ def test_設定が_ab_なら群の形で呼び_群を記録に残す(arm: Option
 def test_ab_でセクレタリーの群を使えなければ_fresh_で呼び_群のまま数える() -> None:
     got = talk_form_decide.decide(talk_form_decide.AB, "run:o/r:7", None, SECRETARY)
     assert got == talk_form_decide.Form(FRESH, talk_form_decide.UNAVAILABLE, SECRETARY)
-
-
-# --- ndf supervisor の判断の割り当て ----------------------------------
-
-
-def test_判断は_UTC_の日ごとに群を回す() -> None:
-    day = date(2026, 12, 20)
-    got = [ab_decide.judge_arm(day + timedelta(days=n)) for n in range(4)]
-    assert sorted(got[:3]) == sorted(talk_form_decide.ARMS)  # 3 日で 3 つの群を回す
-    assert got[3] == got[0]
-    resumed = day + timedelta(days=got.index(RESUME))
-    assert ab_decide.judge_arm(resumed, {RESUME}) == FRESH  # やめた群の日は fresh
-
-
-def test_判断の_AI_にはその日の群を渡し_やめた群なら_fresh_を渡す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[dict[str, Any]] = []
-
-    class Seen:
-        def __init__(self, *args: Any) -> None:
-            pass
-
-        def decide_talk(self, prompt: str, cwd: Path, step: dict[str, Any], schema: str) -> Called:
-            seen.append(step)
-            return Called({}, Spend(0.1), None, Talked(step["talk"], FRESH, None))
-
-    world = world_mod.World(1)
-    monkeypatch.setattr(world_mod, "Outside", Seen)
-    monkeypatch.setattr(world, "_git", lambda main: SimpleNamespace(remote_repo=lambda: "o/r"))
-    monkeypatch.setattr(ab_decide, "judge_arm", lambda day, stopped: SECRETARY if SECRETARY not in stopped else FRESH)
-    monkeypatch.setattr(report, "rows", lambda *_args: [])
-    world.judge(str(tmp_path), {"repo": "o/r"})
-    rows = [{"arm": a, "usd": 1.0, "wrong": 0, "capped": False, "calls": 1, "fallbacks": int(a == SECRETARY)} for a in (FRESH, SECRETARY)]
-    monkeypatch.setattr(report, "rows", lambda *_args: rows * 10)  # セクレタリーの群は戻した割合が上限を超える
-    monkeypatch.setattr(world, "_run_folder", lambda main: tmp_path)
-    assert world.ab_stops(str(tmp_path))[0]["arm"] == SECRETARY  # 周の確かめで読んだやめた群を
-    world.judge(str(tmp_path), {"repo": "o/r"})  # 判断が使う
-    assert [s["talk_arm"] for s in seen] == [SECRETARY, FRESH]
 
 
 # --- 途中でやめる条件 ----------------------------------
