@@ -12,9 +12,9 @@ from collections.abc import Callable, Mapping
 from typing import Any, Optional
 
 from ndf.domains.ask import approval_proof, files, shape, verify
+from ndf.domains.ask.summary import ASKS_FOR, asks_label, is_approval
 
-ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "asks_for", "target", "background", "happens_next", "materials"
-_APPROVAL, _CHOICE, _WORK = "承認", "選択", "作業"
+TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "target", "background", "happens_next", "materials"
 _UNOPENED = "開けるかを確かめていない資料"
 _STATES = {files.WAITING: "回答を待っている", files.ANSWERED: "回答済み", files.RETRACTED: "取り下げ済み"}
 _FENCE = re.compile("`{3,}")
@@ -34,10 +34,6 @@ def _is_briefed(question: Mapping[str, Any]) -> bool:
     return any(key in question for key in (ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS))
 
 
-def _is_approval(question: Mapping[str, Any]) -> bool:
-    return question.get(ASKS_FOR) == "approval"
-
-
 def _material_text(material: Mapping[str, Any]) -> str:
     version = f"（バージョン {material['version']}）" if "version" in material else ""
     return f"{material['title']}{version} {material['place']}"
@@ -45,11 +41,12 @@ def _material_text(material: Mapping[str, Any]) -> str:
 
 def _four(question: Mapping[str, Any], say: Say) -> list[tuple[str, Optional[str]]]:
     """4 項目の見出しと中身。書かれていない項目の中身は None。"""
+    label = asks_label(question)
+    asks = None if label is None else say(label)
     if _is_request(question):
         request = question["request"]
-        asks, target, background, following = say(_WORK), verify.target_text(question), request.get(BACKGROUND), request["purpose"]
+        target, background, following = verify.target_text(question), request.get(BACKGROUND), request["purpose"]
     else:
-        asks = say(_APPROVAL if _is_approval(question) else _CHOICE) if ASKS_FOR in question else None
         target = _material_text(question[TARGET]) if TARGET in question else None
         background, following = question.get(BACKGROUND), question.get(HAPPENS_NEXT)
     return [("頼んでいること", asks), ("対象", target), ("背景", background), ("すぐ起きること", following)]
@@ -59,7 +56,7 @@ def _head_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     """先頭に見せる行。残していない質問は ID を持たないので、ID の行も無い。"""
     rows = _four(question, say) if _is_briefed(question) else []
     if "id" in question:
-        rows.append(("依頼の ID", shape.short_id(question["id"])))
+        rows.append(("依頼の ID", files.short_id(question["id"])))
     return [f"{say(name)}: {value}" for name, value in rows if value is not None]
 
 
@@ -73,7 +70,7 @@ def _unopened_lines(question: Mapping[str, Any], say: Say) -> list[str]:
 
 def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
     """今のフロントが読む項目へ、4 項目と資料を写した質問。学ぶ問いは頼みごとではないので、短い ID だけを足す。"""
-    out = {**question, "short_id": shape.short_id(question["id"])} if "id" in question else dict(question)
+    out = {**question, "short_id": files.short_id(question["id"])} if "id" in question else dict(question)
     if files.is_learn(question):
         return out
     head, unopened = _head_lines(question, say), _unopened_lines(question, say)
@@ -94,7 +91,7 @@ def full_text(question: Mapping[str, Any]) -> str:
         aim = "" if _is_briefed(question) else verify.aim_text(question)
         body = [f"{aim}{verify.work_text(question)}".strip()]
     else:
-        title = f"{'承認の依頼' if _is_approval(question) else '質問'}: {question['question']}"
+        title = f"{'承認の依頼' if is_approval(question) else '質問'}: {question['question']}"
         body = [
             _bullet_section("分かったこと", question["findings"]),
             "\n\n".join(["## 根拠", *(_evidence_text(e) for e in question["evidence"])]),

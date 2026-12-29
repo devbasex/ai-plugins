@@ -137,7 +137,7 @@ def _before_rules(ctx, svc) -> Optional[Verdict]:
     """本文の種類を見る前に決まる判定（AI の子・本文が無い・質問の Tool を呼んだ・`ndf ask` の回答待ち）。決まらなければ None。"""
     # NDF が非対話で起動した AI の子（コントラクト domains/env.json の `NDF_AI_CHILD`）。子の応答を読むのは呼んだ側で、人は
     # 回答しない。2026-12-04〜12 の変更要求の誤検知の型（呼んだ側への「次にすること」）から足した（#5823）
-    if ctx.env.get("NDF_AI_CHILD"):
+    if ctx.ndf_child:
         return _result(None, "skip:ai_child", False)
     if not ctx.has_reply_prose:
         return _result("none", "skip:empty", False)
