@@ -139,12 +139,11 @@ from ndf.domains.queue.shape import (
     initial,
     issue_name,
     new_entry,
-    person_held,
     release_state,
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start, slot_gives
 from ndf.domains.relay import queue_window
-from ndf.domains.run import ai, on_github, operation, record, talks
+from ndf.domains.run import ai, on_github, operation, record, talks, transfers
 from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
@@ -524,14 +523,20 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
 
 
 def _observe_with_holds(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:
-    """人の保留を計画へ写してからリポジトリの状態を読み（`observe_repo`）、保留した Issue の流している `ndf run` を工程の境目で止める（#6986）。"""
+    """人の保留を計画へ写してからリポジトリの状態を読み（`observe_repo`）、保留した Issue の流している `ndf run` を工程の境目で止める（#6986）。
+    別のセッションへ渡した Issue も同じ所で計画から外し、止まったものを渡し終える（`transfers`。#7593）。"""
     folder, before = _ctx["folder"], list(entry["running"])
-    freed = person_holds.copy_holds(entry, person_holds.held_since(folder, main))
+    given = transfers.group_by_issue(transfers.groups_at(main))
+    since = person_holds.held_since(folder, main)
+    freed = person_holds.copy_holds(entry, {**since, **{n: group["at"] for n, group in given.items()}})
     happened = observe_repo(world, main, entry, pause)
     person_holds.forget_ended(folder, main, entry, before)
-    if stopping := [n for n in entry["running"] if n in person_held(entry) and n not in entry[AGAIN]]:
+    if stopping := [n for n in entry["running"] if n in since and n not in entry[AGAIN]]:
         world.hold_back(main, stopping)
-    return happened + [f"人が {issue_name(entry, n)} の保留を外した" for n in freed]
+    if given:
+        for why in world.settle_transfers(folder, main, entry):
+            print(f"渡した Issue を次の周で進め直す: {why}", file=sys.stderr, flush=True)
+    return happened + [f"人が {issue_name(entry, n)} の保留を外したか、渡した先から取り戻した" for n in freed]
 
 
 def _arrange_queues(state: Mapping[str, Any]) -> None:

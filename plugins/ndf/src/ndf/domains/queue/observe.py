@@ -166,7 +166,7 @@ from ndf.domains.queue.shape import (
     shown_issues,
     waiting_issues,
 )
-from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks
+from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks, transfers
 from ndf.domains.run import material as approval_material
 
 if TYPE_CHECKING:
@@ -392,11 +392,12 @@ def note_intake(world: World, main: str) -> None:
 def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     """条件待ちの Issue に残る `decide:` の行のうち、レフェリーが決められずにオーガナイザーへ上げたものを、`ndf ask` の質問にして
     1 回だけ出す（#6437・#6488）。人だけが回答する行（設計の承認など）は、判断を待たずに上げて同じ周で出す（#6640）。
-    決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。"""
+    決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。保留した Issue の行は、保留を外すまで問わない
+    （引き渡しの元が終わらせる Issue を、受け取った側でもう一度問わない。#7593）。"""
     referee.prune_decisions(entry)
     referee.escalate_gates(entry)
-    up = referee.decision_reasons(entry)
-    for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up]:
+    up, held = referee.decision_reasons(entry), person_held(entry)
+    for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up and k[0] not in held]:
         with _keep_previous(f"{issue_name(entry, number)} の決めることを質問にできない"):
             world.ask_decision(main, number, condition, up[(number, condition)])
 
@@ -408,12 +409,13 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     条件待ちの Issue は、停止理由によらず止まり（`stuck`）から外し、条件待ちの 1 行だけで出す。条件待ちから外れてキューにも
     入らず閉じてもいない Issue は、止まった `ndf run` の記録があれば止まりへ戻す（#6523・#6782）。
     `ndf run` が流している Issue で本文に章がまだ無いものは、章が書かれるまで条件待ちにしない（#6804）。
+    別のセッションへ渡した Issue の条件は、受け取った側の計画だけが読む（#7593）。
     読めなければ前の値のまま続け、ラベルを外せなかった Issue は次の周で外し直す。"""
-    before = waiting_issues(entry)
+    before, given = waiting_issues(entry), transfers.group_by_issue(transfers.groups_at(main))
     with _keep_previous("条件待ちの Issue を読めない"):
         rows = start_waits.written_rows(ticket_target.waiting_with_named(world, main, entry), {*entry["running"], *locked_issues(entry)})
         watched = verify_cycle.watched_issues(entry)  # `count:` の行は検知だけが読み、揃っても流さない（#6890）
-        waits = start_waits.refreshed_waits([r for r in rows if r["number"] not in watched], entry[WAITS])
+        waits = start_waits.refreshed_waits([r for r in rows if r["number"] not in {*watched, *given}], entry[WAITS])
         _read_conditions(world, main, entry, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)

@@ -51,7 +51,7 @@ from ndf.domains.queue import (
     person_holds,
     approval_world,
     account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
+    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -554,6 +554,11 @@ class World(
     def hold_back(self, main: str, numbers: Sequence[int]) -> None:
         """人が保留した Issue の `ndf run` を工程の境目で止める（#6986）。"""
         person_holds.ask_stop(self._run_folder(main), numbers)
+
+    def settle_transfers(self, folder: Path, main: str, entry: Mapping[str, Any]) -> list[str]:
+        """別のセッションへ渡した Issue を渡し終え、進められなかった理由を返す（#7593）。"""
+        place = transfer_settle.Place(folder, main, self._run_folder(main), entry, self._issues(main), self._git(main))
+        return transfer_settle.settle_all(place)
 
     def stop(self, main: str, numbers: Sequence[int]) -> list[int]:
         """`ndf run --stop` と同じ口で止め、止まりを確かめられなかった Issue を返す。その Issue にも工程の境目で止まる求めは残る。

@@ -16,8 +16,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.core.issue_sections import HEADING as CRITERIA
 from ndf.domains.run import criteria_marks, design_first, design_gate, leftover, requirement_gate, start_conditions
 
-# 着手の条件の設計の承認の行に、チェックと一緒に足す文
-REPLACED = "要求の承認に置き換えた"
+REPLACED = requirement_gate.REPLACED
 # 「変更要求」の回答の付いた行を置き換えたときの、回答者と時刻の前の文。設計の承認へ戻すときに、元の回答へ戻す（#7377）
 _REPLACED_CHANGE = f"（{REPLACED}。{criteria_marks.CHANGED.removeprefix('（')}"
 # AI の指示に入れる設計の文書の差分の文字数の上限。超えた分は PR で読む

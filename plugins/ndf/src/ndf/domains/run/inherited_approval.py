@@ -18,7 +18,7 @@ from typing import NamedTuple, Optional
 
 from ndf.core import issue_body, tracker
 from ndf.core.issue_sections import HEADING as CRITERIA
-from ndf.domains.run import criteria_marks, design_gate, design_move, leftover, requirement_gate, start_conditions
+from ndf.domains.run import criteria_marks, design_gate, leftover, requirement_gate, start_conditions
 from ndf.domains.run.flow import Job
 
 # 引き継いだことを書く本文の章。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
@@ -30,13 +30,8 @@ REASON_HEADING = "## ndf run が分けた理由"
 NO_STAMP = "回答者と日時の記録なし"
 _ORIGIN, _APPROVED = "引き継いだ元の Issue", "引き継いだ承認の記録"
 
-_ANSWERS = "|".join((issue_body.APPROVE, issue_body.CHANGE, issue_body.DROP))
-_STAMP = r"(?P<stamp>[^（）]*・(?P<at>\d{4}-\d{2}-\d{2}[^（）]*))"
-# チェックの付いた行の後ろの回答と、`## 進行` に写した回答の行（`queue.decisions.apply_answer` が書く）
-_TICKED = re.compile(rf"（(?P<option>{_ANSWERS}): {_STAMP}）")
-_SAID = re.compile(rf"^[-*]\s+(?P<option>{_ANSWERS}):\s*(?P<asked>.*?)（{_STAMP}）")
 # チェックが付いていても、人の回答ではない行
-_NOT_SAID = (requirement_gate.WITHDRAWN, design_move.REPLACED, f"（{issue_body.REFEREE_DECIDED}: ")
+_NOT_SAID = (requirement_gate.WITHDRAWN, requirement_gate.REPLACED, f"（{issue_body.REFEREE_DECIDED}: ")
 
 _REF = rf"(?:https?://[^\s（）()、,]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|{tracker.TICKET_MARK_FORMS}\d+|(?<![\w/])#\d+)(?!\d)"
 _BUILD = r"作りの ?(?:Issue|子)"
@@ -110,11 +105,11 @@ def _answers(body: str) -> Optional[list[_Answer]]:
             if row is None or name is None or any(mark in line for mark in _NOT_SAID):
                 continue
             if row["checked"]:
-                answers.append(_heard_answer(name, _TICKED.search(line)))
+                answers.append(_heard_answer(name, issue_body.TICKED_ANSWER.search(line)))
             elif heading == start_conditions.HEADING:
                 return None
     for line in _section_rows(body, leftover.PROGRESS_SECTION):
-        said = _SAID.match(line)
+        said = issue_body.SAID_ANSWER.match(line)
         name = None if said is None else _gate(said["asked"])
         if name is not None:
             answers.append(_heard_answer(name, said))

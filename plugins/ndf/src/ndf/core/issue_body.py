@@ -16,6 +16,7 @@ import secrets
 import string
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import date, datetime, time, timezone
 from functools import cached_property
 from pathlib import Path
 from typing import NamedTuple, Optional, Protocol
@@ -212,6 +213,13 @@ VERIFY_RESULT = "ndf verify の結果"
 # 「変更要求」の回答の、直す所を写す本文の見出し
 FIXES = "## 直す所"
 APPROVE, CHANGE, DROP = "承認する", "変更要求", "作らない"
+_OPTIONS = "|".join((APPROVE, CHANGE, DROP))
+_STAMP = r"(?P<stamp>[^（）]*・(?P<at>\d{4}-\d{2}-\d{2}[^（）]*))"
+# チェックの付いた行の後ろの回答と、`## 進行` に写した回答の行（`queue.decisions.apply_answer` が書く）
+TICKED_ANSWER = re.compile(rf"（(?P<option>{_OPTIONS}): {_STAMP}）")
+SAID_ANSWER = re.compile(rf"^[-*]\s+(?P<option>{_OPTIONS}):\s*(?P<asked>.*?)（{_STAMP}）")
+# 決めることの回答と、これまでの作業を書く本文の見出し
+PROGRESS_HEADING = "## 進行"
 PROGRESS_HEADS = (
     REFEREE_DECIDED,
     ORGANIZER_ANSWERED,
@@ -315,6 +323,23 @@ def join_body(split: SplitBody) -> str:
     """人の文（前と後ろ）の後ろに、区切りの行と NDF のセクションの中身を並べる（GitHub の本文と同じ形）。まとまりが無ければ人の文だけ。"""
     human = split.before + split.after
     return f"{human}\n{SECTIONS_SEPARATOR}\n{split.sections}" if split.sections else human
+
+
+def answered_after(at: str, other: str) -> bool:
+    """回答の時刻 `at` が、別の回答の時刻 `other` より後と言い切れるか。読めない時刻と、日付だけで前後の決まらない時刻なら偽。
+    時差が無ければ UTC とみなす。"""
+    first, last = _moment(at, time.min), _moment(other, time.max)
+    return first is not None and last is not None and first > last
+
+
+def _moment(text: str, clock: time) -> Optional[datetime]:
+    """時刻 `text`。日付だけなら、その日の `clock` とする。時刻でなければ None。"""
+    text = text.strip()
+    try:
+        found = datetime.combine(date.fromisoformat(text), clock) if len(text) == len("2026-01-01") else datetime.fromisoformat(text)
+    except ValueError:  # noqa: NDF401 ファイル: 人が書いた時刻なので、読めなければ前後が決まらないとする
+        return None
+    return found if found.tzinfo is not None else found.replace(tzinfo=timezone.utc)
 
 
 def progress_line(head: str, text: str) -> str:
