@@ -168,6 +168,34 @@ def test_確かめの_Issue_に入っている行は_その番号を予定に持
     assert (row["filed_in"], row["regather_at"]) == (201, None)
 
 
+AT = "2026-01-02T03:04:05+00:00"
+
+
+@pytest.mark.parametrize(
+    ("kept", "changed"),
+    [
+        ({"tried": AT, "crashed": "上限に達した", "late": 1}, {"regather_at": True, "timeouts": 1, "crashed": "上限に達した"}),
+        ({"unarrived": {"waiting_for": "arrival"}}, {"arrival": {"waiting_for": "arrival"}}),  # まだ流していなくても出す
+        ({"tried": AT, "forms": verify_plan.STOPPED}, {"stopped": True}),
+        ({"tried": AT, "sorts": {"sort": verify_plan.VERIFIABLE}}, {"regather_at": True}),
+        ({"tried": AT, "sorts": {"sort": verify_plan.WORK}}, None),
+        ({"sorts": {"sort": verify_plan.VERIFIABLE}}, None),
+        ({"tried": AT, "filed": 201, "sorts": {"sort": verify_plan.WORK}}, {"filed_in": 201}),  # 入っている行は仕分けを見ない
+    ],
+)
+def test_予定の行は_記録の組み合わせごとに決まった項目を決まった順に持つ(kept: dict[str, Any], changed: Optional[dict[str, Any]]) -> None:
+    row = {"issue": 101, "text": RESTART}
+    runs = [{**_run(kept["filed"], "trial-session"), "rows": [row]}] if "filed" in kept else []
+    entry = _waiting_entry(RESTART, runs=runs)
+    for name in set(kept) - {"filed"}:
+        entry[shape.VERIFY][name][verify_plan.line_key(row)] = kept[name]
+    expected = []
+    if changed is not None:
+        due = {"regather_at": verify_plan.regather_at(AT).isoformat()} if "regather_at" in changed else {}
+        expected = [{**row, "filed_in": None, "regather_at": None, "timeouts": 0, "stopped": False, **changed, **due}]
+    assert json.dumps(verify_plan.check_waits(entry)) == json.dumps(expected)
+
+
 def _after_stocktake(tmp_path: Path, entry: dict[str, Any]) -> list[int]:
     """Issue 101 を「そのほか」で挙げた棚卸しが終わった後に、レフェリーが捌く判断待ちの Issue。"""
     world = Stocktaking()
