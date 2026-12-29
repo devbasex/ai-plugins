@@ -131,6 +131,9 @@ class Outside:
         self.conditions.append(list(conditions))
         return 100 + len(self.filed)
 
+    def private_keys(self) -> frozenset[str]:
+        return frozenset(c["key"] for c in self.private)
+
     def keep_private(self, candidate: Mapping[str, Any]) -> None:
         self.private.append(dict(candidate))
 
@@ -463,6 +466,7 @@ def test_公開範囲を読めなければ公開として扱い_非公開のリ�
     outside.is_public = github.GitHubError("読めない")
     run(tmp_path, outside, ["bug"])
     assert outside.filed == [] and len(outside.private) == 1
+    outside = Outside({"bug": [cand(security=True)]})
     outside.is_public = False
     run(tmp_path, outside, ["bug"], place="src")
     assert len(outside.filed) == 1
@@ -474,6 +478,94 @@ def test_公開リポジトリの弱点はセキュリティアドバイザリ�
     payload = dr.advisory_payload(outside.private[0])
     assert payload["summary"] == "課題発見: トークンがログに出る"
     assert ".github/workflows/ci.yml:41" in payload["description"] and "<!-- ndf-discover key=" in payload["description"]
+
+
+class Advisories:
+    """偽の GitHub のセキュリティアドバイザリー。`status` が 200 でなければ、読み書きをその状態で断る。"""
+
+    def __init__(self, status: int = 200) -> None:
+        self.status = status
+        self.rows: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/o/r/security-advisories"
+        if self.status != 200:
+            return httpx.Response(self.status, json={"message": "断る"})
+        if request.method == "POST":
+            self.rows.append({**json.loads(request.content), "state": "draft"})
+            return httpx.Response(201, json=self.rows[-1])
+        found = [r for r in self.rows if r["state"] == request.url.params["state"]]
+        at = int(request.url.params.get("after", "0"))  # 1 ページ 1 件で、続きは Link のカーソルで送る
+        more = {"link": f'<{request.url.copy_merge_params({"after": str(at + 1)})}>; rel="next"'} if at + 1 < len(found) else {}
+        return httpx.Response(200, json=found[at : at + 1], headers=more)
+
+
+def _found_again(folder: Path, advisories: Advisories, found: Sequence[dict[str, Any]]) -> tuple[Outside, dict[str, Any]]:
+    """`found` を見つけた 1 回。非公開で残す所と読み返す所だけを、回ごとに作り直した本物の外の口にする。"""
+    real = dr.RealOutside(folder)
+    real._hub = github.GitHub("o/r", github.client(auth="t", transport=httpx.MockTransport(advisories)))
+
+    class Kept(Outside):
+        def private_keys(self) -> frozenset[str]:
+            return real.private_keys()
+
+        def keep_private(self, candidate: Mapping[str, Any]) -> None:
+            real.keep_private(candidate)
+
+    outside = Kept({"bug": list(found)})
+    return outside, run(folder, outside, ["bug"], place="src")
+
+
+@pytest.fixture
+def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(dr, "discover_folder", lambda _main: tmp_path)
+    return tmp_path
+
+
+def _leak(**more: Any) -> dict[str, Any]:
+    grounds = [{"kind": "file_line", "text": "src/app.py:3 でトークンを出す"}]
+    return cand("トークンがログに出る", key="token-log", body="トークンの値が残る", grounds=grounds, security=True, **more)
+
+
+@pytest.mark.parametrize("status", [200, 403, 404])
+def test_非公開で残した弱点と同じキーの候補は重複で落として増やさず_起票の無かった回に数える(folder: Path, status: int) -> None:
+    advisories = Advisories(status)
+    other = _leak(paths=["src/b.py"])
+    _found_again(folder, advisories, [other, _leak()])
+    assert dr.read_discover_record(folder)["empty"] == 0
+    outside, got = _found_again(folder, advisories, [_leak(), other])
+    path = folder / dr.PRIVATE
+    kept = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+    assert (len(advisories.rows), len(kept)) == ((2, 0) if status == 200 else (0, 2))
+    assert outside.checked == []  # 確かめる AI の費用を使わない
+    assert got["metrics"]["discover"]["private"] == 0 and dr.read_discover_record(folder)["empty"] == 1
+
+
+@pytest.mark.parametrize("more", [{}, {"grounds": [{"kind": "file_line", "text": "src/app.py:999 でトークンを出す"}]}])
+def test_非公開で残した弱点と同じキーで落とした候補は_件数と重複の理由だけを出す(folder: Path, more: dict[str, Any]) -> None:
+    advisories = Advisories()
+    _found_again(folder, advisories, [_leak()])
+    outside, got = _found_again(folder, advisories, [{**_leak(), **more}, cand()])
+    assert got["metrics"]["discover"]["dropped"] == [{"aspect": "bug", "title": dr.HIDDEN_TITLE, "reason": dr.DUPLICATE}]
+    assert "落とした 1（重複 1）" in got["summary"]
+    assert len(outside.filed) == 1  # 弱点でない候補は起票する
+    said = json.dumps([got, outside.filed], ensure_ascii=False)  # 結果（--status と知らせの元）と公開の Issue
+    assert "トークン" not in said and "token-log" not in said and "src/app.py" not in said
+
+
+@pytest.mark.parametrize("state", ["published", "closed"])
+def test_下書きが片付いた後に同じキーの弱点を見つけたら_もう一度非公開で残す(folder: Path, state: str) -> None:
+    advisories = Advisories()
+    _found_again(folder, advisories, [_leak()])
+    advisories.rows[0]["state"] = state
+    outside, got = _found_again(folder, advisories, [_leak()])
+    assert [r["state"] for r in advisories.rows] == [state, "draft"] and outside.filed == []
+    assert got["metrics"]["discover"]["private"] == 1 and got["metrics"]["discover"]["dropped"] == []
+
+
+def test_非公開で残した弱点を権限のほかの理由で読めなければ_調べる_AI_を呼ばずに止まる(folder: Path) -> None:
+    outside, got = _found_again(folder, Advisories(401), [_leak()])
+    assert outside.looked == [] and got["metrics"]["discover"]["errors"][0].startswith("非公開で残した弱点 を読めないので調べない")
 
 
 # --- 観点の材料（#6602） ----------------------------------

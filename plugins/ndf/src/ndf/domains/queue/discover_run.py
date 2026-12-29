@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 1 | 観点ごとに、前回からの差分の最も大きい場所（詳細設計書の `covers:` による機能のユニット。どこにも受け持たれないファイルは根の直下のディレクトリ）を選ぶ。「設計」のほかは文書でないファイルの差分で比べる | スクリプト |
 | 2 | 観点ごとに、Skill の基準で問題を調べさせ、候補を決まった形で返させる | AI（観点ごとに 1 回。Tool は `Read,Grep,Glob`） |
-| 3 | 根拠・MVV の項目・見込みのそろわない候補と、開いた Issue とキーが同じ候補を落とす | スクリプト |
+| 3 | 根拠・MVV の項目・見込みのそろわない候補と、開いた Issue か非公開で残した弱点とキーが同じ候補を落とす | スクリプト |
 | 4 | 残った候補の根拠を、調べた会話と別の会話で確かめさせる（言い換えの重複・「やらない」の再検討条件・セキュリティの弱点） | AI（1 回） |
 | 5 | 上限まで起票する。初期開発でないフェーズでは本文に `## 着手の条件` を付ける。公開リポジトリのセキュリティの弱点は Issue にせず、GitHub のセキュリティアドバイザリーの下書きにする（作れなければ状態の保存先に残す） | スクリプト |
 
@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
@@ -94,6 +95,8 @@ TITLE = "課題発見: "
 NO_EVIDENCE, NO_MVV, NO_OUTLOOK, NO_METRIC = "根拠が無い", "MVV の項目が無い", "見込みが無い", "測り直す数値が無い"
 REFUTED, DUPLICATE, OVER_LIMIT, NOT_FILED = "確かめで成り立たない", "重複", "上限を超えた", "起票できない"
 REASONS = (NO_EVIDENCE, NO_MVV, NO_OUTLOOK, NO_METRIC, REFUTED, DUPLICATE, OVER_LIMIT, NOT_FILED)
+# 非公開で残した弱点とキーが同じため落とした候補の、結果に出す題（弱点の中身を出さない。#7551）
+HIDDEN_TITLE = "（非公開）"
 # 確かめる AI の判定
 HOLDS, REFUTES, SAME, RECONSIDER = "holds", "refuted", "same", "reconsider"
 # 「やらない」で閉じた Issue と、開いた Issue（キーを照らす相手の状態）
@@ -147,6 +150,8 @@ class Outside(Protocol):
     def rules(self) -> tuple[Optional[str], list[dict[str, Any]]]: ...
 
     def file(self, title: str, body: str, conditions: Sequence[str]) -> int: ...
+
+    def private_keys(self) -> frozenset[str]: ...
 
     def keep_private(self, candidate: Mapping[str, Any]) -> None: ...
 
@@ -477,11 +482,13 @@ def discover(folder: Path, outside: Outside, aspects: Sequence[str], place: Opti
 
 
 def _unread_marks(outside: Outside) -> Optional[str]:
-    """開いた Issue と「やらない」で閉じた Issue の目印を読む（費用が掛からないので AI より先に）。読めなければその理由。"""
-    try:
-        outside.marked()
-    except (*trackers.FAILURES, GitError) as exc:  # 外部コマンド: 読めない回は AI を呼ばずに errors へ残して終える
-        return f"Issue を読めないので調べない（{type(exc).__name__}: {exc}）"
+    """開いた Issue と「やらない」で閉じた Issue の目印と、非公開で残した弱点のキーを読む（費用が掛からないので AI より先に）。
+    読めなければその理由。"""
+    for name, read in (("Issue", outside.marked), ("非公開で残した弱点", outside.private_keys)):
+        try:
+            read()
+        except (*trackers.FAILURES, GitError) as exc:  # 外部コマンド: 読めない回は AI を呼ばずに errors へ残して終える
+            return f"{name} を読めないので調べない（{type(exc).__name__}: {exc}）"
     return None
 
 
@@ -578,18 +585,23 @@ def _look_all(
 
 def _screen(outside: Outside, candidates: Sequence[dict[str, Any]], turn: Turn) -> list[dict[str, Any]]:
     """根拠・MVV・見込みのそろわない候補と、開いた Issue とキーが同じ候補を落とす。「やらない」で閉じた Issue とキーが同じ候補は、
-    確かめる AI が再検討条件に当たると判定したときだけ起票するので、その番号を添えて残す。"""
+    確かめる AI が再検討条件に当たると判定したときだけ起票するので、その番号を添えて残す。非公開で残した弱点とキーが同じ候補は、
+    ほかの理由（根拠の文を含む）を結果に出さないように最初に照らし、題を伏せて落とす。"""
     mvv = outside.mvv_items()
     marked = outside.marked()
+    private = outside.private_keys()
     names = outside.environments()
     kept = []
     for found in candidates:
         candidate = known_environment(found, names)
+        key = key_of(candidate)
+        if key in private:
+            turn.drop({**candidate, "title": HIDDEN_TITLE}, DUPLICATE)
+            continue
         reason = lacking_reason(candidate, outside, mvv)
         if reason is not None:
             turn.drop(candidate, reason)
             continue
-        key = key_of(candidate)
         same = [m for m in marked if m["key"] == key]
         opened = [m for m in same if m["state"] == OPEN]
         if opened:
@@ -697,6 +709,7 @@ class RealOutside:
         self.git = Git(main)
         self._hub: Optional[github.GitHub] = None
         self._marked: Optional[list[dict[str, Any]]] = None
+        self._private_keys: Optional[frozenset[str]] = None
         self._files: Optional[list[str]] = None
         self._places: Optional[dict[str, list[str]]] = None
 
@@ -875,6 +888,28 @@ class RealOutside:
             tracker.wait_on(number, conditions)
         return number
 
+    def private_keys(self) -> frozenset[str]:
+        """非公開で残し、まだ片付いていない弱点のキー: セキュリティアドバイザリーの下書きの目印と、状態の保存先に残した行。"""
+        if self._private_keys is None:
+            marks = (_MARK.search(row["description"]) for row in self._drafts() if row["description"])
+            self._private_keys = frozenset([*(m[1] for m in marks if m is not None), *(row["key"] for row in self._private_rows())])
+        return self._private_keys
+
+    def _drafts(self) -> list[dict[str, Any]]:
+        """セキュリティアドバイザリーの下書き。読む権限が無ければ下書きも作れず、状態の保存先だけに残るので、空にする。"""
+        try:
+            return self.hub().draft_advisories()
+        except github.GitHubError as exc:  # 外部コマンド: 権限が無い（403・404）ほかの失敗は、呼び手が調べずに止まる
+            if exc.recoverable or exc.status not in (HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND):
+                raise
+            print(f"課題発見: セキュリティアドバイザリーの下書きを読む権限が無い: {exc}", file=sys.stderr, flush=True)
+            return []
+
+    def _private_rows(self) -> list[dict[str, Any]]:
+        """下書きを作れずに状態の保存先へ残した弱点。"""
+        path = discover_folder(self.main) / PRIVATE
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
     def keep_private(self, candidate: Mapping[str, Any]) -> None:
         """GitHub のセキュリティアドバイザリーの下書きにする。作れなければ（権限が無いなど）状態の保存先に残す。"""
         hub = self.hub()
@@ -884,7 +919,7 @@ class RealOutside:
         except github.GitHubError as exc:  # 外部コマンド: 下書きを作れない弱点は、公開せずに状態の保存先へ残す
             print(f"課題発見: セキュリティアドバイザリーの下書きを作れないので状態の保存先に残す: {exc}", file=sys.stderr, flush=True)
         path = discover_folder(self.main) / PRIVATE
-        kept = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        kept = self._private_rows()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps([*kept, dict(candidate)], ensure_ascii=False), encoding="utf-8")
 
