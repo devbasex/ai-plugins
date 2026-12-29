@@ -98,8 +98,13 @@ def _written_items(opened: core.Settings, scope: str) -> list[dict[str, Any]]:
     return out
 
 
-def schema() -> dict[str, Any]:
-    items = [_definition_item(found) for found in core.definitions().values()]
+def schema(name: Optional[str] = None) -> dict[str, Any]:
+    """キーの定義の一覧。`name`（キーの名前か区分）があれば、当たるキーだけ。"""
+    try:
+        found = core.definitions().values() if name is None else core.definitions_of(name)
+    except core.SettingsError as exc:
+        return result.stopped(TOOL, "invalid", str(exc))
+    items = [_definition_item(one) for one in found]
     return result.result(TOOL, result.OK, f"設定のキーは {len(items)} 個", items, stamp())
 
 

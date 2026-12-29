@@ -140,6 +140,11 @@
         "subcommand": {
           "const": "schema",
           "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "キーの名前（例: queue.concurrency）か、区分（最初の . の前。例: queue）。省けば全部のキーを返す",
+          "x-ndf-positional": true
         }
       },
       "required": [

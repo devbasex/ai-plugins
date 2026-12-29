@@ -59,6 +59,8 @@ COPIED = "copied"
 ISSUE_SCOPE = "queue.scope"
 # 計画の対象を担当者で絞るかのキー（#7113）
 ISSUE_ASSIGNEE = "queue.assignee"
+# 知らないキーの誤りの文に示す、名前の近いキーの数
+NEAR_KEYS = 3
 META = ("version", "$schema", COPIED)
 # hook の読み方で読めなかった設定の理由（理由 → None。同じ理由は 1 つにまとめる）。hook の計測の記録へ渡す（`take_unread`）
 _UNREAD: dict[str, None] = {}
@@ -207,11 +209,33 @@ def definitions() -> dict[str, Definition]:
     return dict(sorted(out.items()))
 
 
+def _in_section(section: str) -> list[Definition]:
+    """区分（キーの名前の最初の `.` の前）が `section` のキー。"""
+    return [d for key, d in definitions().items() if key.partition(".")[0] == section]
+
+
+def _unknown_key(name: str) -> SettingsError:
+    """知らないキーの誤り。名前の近い順に数件（同じ区分があればその中から）と、絞った定義を読むコマンドを示す。"""
+    import difflib  # noqa: PLC0415 hook も読む部品なので、誤りのときだけ読む
+
+    names = [d.key for d in _in_section(name.partition(".")[0])] or list(definitions())
+    near = difflib.get_close_matches(name, names, n=NEAR_KEYS, cutoff=0)
+    return SettingsError(
+        f"知らないキー: {name}。近いキーは {'・'.join(near)}。"
+        f"キーの定義は `ndf settings schema {near[0]}`、同じ区分の全部は `ndf settings schema {near[0].partition('.')[0]}` が返す"
+    )
+
+
 def definition(key: str) -> Definition:
     found = definitions().get(key)
     if found is None:
-        raise SettingsError(f"知らないキー: {key}。キーの一覧は ndf settings schema が返す")
+        raise _unknown_key(key)
     return found
+
+
+def definitions_of(name: str) -> list[Definition]:
+    """キーの名前ならその 1 件、区分ならその区分のキーの全部。"""
+    return _in_section(name) or [definition(name)]
 
 
 def default_of(found: Definition) -> Any:
