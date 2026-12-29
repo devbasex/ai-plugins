@@ -78,7 +78,8 @@ AI が開発コンテナの中にいて、`curl` が URL に届かないとき�
 ndf settings set --scope repo verify.environments '{"local-env": {"about": "所有PC の中のローカル検証環境。画面と API を、見本のデータで確かめる。本番のデータと秘密の値は入っていない", "reach": "リポジトリの根で ndf local-env up を打ち、返った URL を headless の Chromium か curl で開く。終わったら ndf local-env stop を打つ", "parallel": 1}}'
 ```
 
-- `verify.environments` にもう環境があるときは、`ndf settings list` で今の値を読み、それに `local-env` を足した全体を渡す。渡した値で置き換わるためである
+- `verify.environments` にもう環境があるときは、`ndf settings get verify.environments` で今の値を読み、それに `local-env` を足した全体を渡す。渡した値で置き換わるためである
+- `ndf settings get` は効いている値を返す。`scope` が `repo` でない値（所有PC など、ほかのスコープの値）は、リポジトリのスコープへ写さず、`local-env` だけを渡す。所有PC の環境は、写さなくても重なって効き続ける。`merged` に `pc` があるときは所有PC の環境が混ざっているので、`path` のファイルに書いてある環境だけに `local-env` を足す
 - `parallel` は 1 にする。環境はリポジトリに 1 つで、同時に確かめるとコードが入れ替わる
 
 ## 報告すること
