@@ -522,13 +522,18 @@ class GitHub:
         self.rest("DELETE", self._comment_path(comment_id))
 
     def branch_activity(self, branch: str) -> Iterator[dict]:
-        """ブランチ `branch` の更新（`GET /activity?ref=refs/heads/<branch>`。`before`・`after`・`activity_type`）を新しい順に返す。
+        """ブランチ `branch` の更新（`GET /activity?ref=refs/heads/<branch>`。`before`・`after`・`activity_type`）を新しい順に返す。"""
+        return self._cursor_rows(f"/repos/{self.repo}/activity", {"ref": f"refs/heads/{branch}"})
 
-        ページはページ番号でなく Link の `next` のカーソル（`after`）で送り、要るだけ 1 ページずつ読む（呼び手が打ち切れる）。
+    def draft_advisories(self) -> list[dict]:
+        """リポジトリのセキュリティアドバイザリーの下書き（公開したものと閉じたものは含まない）。失敗は `GitHubError`。"""
+        return list(self._cursor_rows(f"/repos/{self.repo}/security-advisories", {"state": "draft"}))
+
+    def _cursor_rows(self, path: str, query: Mapping[str, Any]) -> Iterator[dict]:
+        """ページ番号でなく Link の `next` のカーソル（`after`）で送る REST の一覧を、要るだけ 1 ページずつ読む（呼び手が打ち切れる）。
         `github.list-pages` ページを超えたら途中で切らずに `GitHubError`。"""
         pages = _page_cap("github.list-pages")
-        path = f"/repos/{self.repo}/activity"
-        params: dict[str, Any] = {"ref": f"refs/heads/{branch}", "per_page": PER_PAGE}
+        params: dict[str, Any] = {**query, "per_page": PER_PAGE}
         for _ in range(pages):
             with _translating(f"GET {path}", detail_body=True, gate=self.gate):
                 resp = self.api.request("GET", path, params=params)
