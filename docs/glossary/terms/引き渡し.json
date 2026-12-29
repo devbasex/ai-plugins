@@ -1,0 +1,6 @@
+{
+  "term": "引き渡し",
+  "context": "ndf-parallel",
+  "meaning": "動いている計画の Issue を、計画を止めずに別のマシンの計画へ渡すこと（ndf supervisor の --transfer・--receive・--take-back。--status の transferred）。渡した内容は渡す先頭の Issue の本文の章に残る。会話を切り替えるための引継ぎ文書や、記録を丸ごと移す --export・--import とは別のもの（#7593）",
+  "source": "docs/ndf/detail/queue.md"
+}

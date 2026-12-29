@@ -95,7 +95,9 @@ graph TB
 | 手順の SSOT（`references/session-transfer.md`。新設） | 使い分け・渡せる区切り・渡す手順・受け取る手順・戻す手順・確かめ方・作る前の確認を持つ |
 | 引き継ぎの案内（guard `transfer`。新設） | 届いた文が引き継ぎの頼みかを決まった語で見分け、Skill を 1 行で示す |
 | 渡した印（`domains/run/transfers.py`。新設） | 印の読み書きと、流してよいかの答えを持つ。計画と `ndf run` の両方が読む |
-| 引き渡しの操作（`domains/queue/transfer_commands.py`。新設） | `--transfer`・`--receive`・`--take-back` を行い、本文の章を作る・読む |
+| 引き渡しの操作（`domains/queue/transfer_commands.py`。新設） | `--transfer`・`--receive`・`--take-back` を行い、`--status` に受け取りを添える |
+| 渡し終える処理（`domains/queue/transfer_settle.py`。新設） | 渡せる区切りを見分け、止まった Issue のロックとラベルを外して章を書く。操作と計画の周の両方が呼ぶ |
+| 本文の章（`domains/queue/transfer_section.py`。新設） | 章の形を決め、書く・読む |
 | 目録（`organizer-commands.json`） | `carry` の行を `transfer` の行へ置き換え、Skill を指す |
 
 渡した印を `run` の側に置くのは、`ndf run` も読むためである。計画（`queue`）が `run` を読む今の向きを保つ。
@@ -104,14 +106,15 @@ graph TB
 
 ### 渡した印（元のマシン）
 
-`ndf run` の記録の保存先の `transfers.json` に、リポジトリごとに持つ。
+`ndf run` の記録の保存先の `transfers.json` に、リポジトリごとに、一緒に渡した Issue の組を並べて持つ。
 
 | 項目 | 中身 |
 | --- | --- |
-| `issue` | Issue の番号 |
+| `issues` | 一緒に渡した Issue の番号の並び |
 | `at` | 渡すと決めた時刻（UTC） |
 | `state` | `stopping`（止まるのを待つ）・`given`（渡し終えた） |
-| `lead` | 章を書いた Issue の番号 |
+| `lead` | 章を書く Issue の番号 |
+| `note` | 受け取る側へ伝えること。無ければ null |
 
 受け取りは本文の章だけが持ち、印には写さない。Issue が閉じたら印を消す。
 
@@ -128,7 +131,7 @@ graph TB
 - 受け取る操作: `ndf supervisor --receive 12`
 - 伝えること: #15 は #12 のマージの後に始める
 
-<!-- ndf:transfer {"v":1,"issues":[12,15],"kept":[9,20],"held":[],"from":"pc-a","at":"2026-12-30T10:15:00Z","received":null} -->
+<!-- ndf:transfer {"v":1,"issues":[12,15],"kept":[9,20],"held":[],"from":"pc-a","at":"2026-12-30T10:15:00+00:00","received":null} -->
 ```
 
 | 必ず書く項目 | だれが書くか |
@@ -144,12 +147,12 @@ graph TB
 
 | 操作 | 行うこと | 断るとき |
 | --- | --- | --- |
-| `ndf supervisor --transfer <番号>... [--note <文>]` | 印を付け、流している実行を工程の境目で止める。すべて止まっていれば、ロックとラベルを外し、先頭の番号の本文に章を書く | 渡せない区切りの Issue が混ざる・閉じた番号がある。どちらも 1 件も渡さず、番号と理由を返す |
+| `ndf supervisor --transfer <番号>... [--note <文>]` | 印を付け、流している実行を工程の境目で止める。すべて止まっていれば、ロックとラベルを外し、先頭の番号の本文に章を書く | 渡せない区切りの Issue が混ざる・ほかのマシンが流している・閉じた番号か無い番号がある。どれも 1 件も渡さず、番号と理由を返す |
 | `ndf supervisor --receive <先頭の番号>` | 章を読み、元が終わらせる Issue と人の保留を、自分の計画で保留する。閉じた番号は飛ばす。その後、章に受け取りを書く | 章が無い・渡し終えていない・取り消し済み・ほかのマシンが受け取り済み・元とマシンの名前が同じ |
-| `ndf supervisor --take-back <番号>... [--receiver-gone]` | 印を消し、計画へ戻す。章が指す Issue が残れば章を直し、残らなければ「取り消した」と書く | 受け取り済み（下）・ほかのマシンのロックが期限の内にある |
+| `ndf supervisor --take-back <番号>... [--receiver-gone]` | 印を消し、計画へ戻す。章が指す Issue が残れば章を直し、残らなければ「取り消した」と書く | 受け取り済み（下）・先が渡し返している（`--receive` で受け取る）・ほかのマシンのロックが期限の内にある |
 
-- `--transfer` は止まるのを待たずに戻る。結果の `metrics` に `given`・`stopping`・`kept`・`unpushed`（push していない作業のある番号）を返す。残りは計画の周が進め、計画が無ければ同じコマンドの打ち直しが進める。どちらも、何度行っても結果は同じになる
-- 受け取り済みの Issue を戻すときは、先のセッションが `--transfer` で渡し返し、元が `--receive` で受け取る。`--receive` は、受け取った番号の渡した印を消す。先のセッションがもう無いときだけ、元が `--take-back --receiver-gone` を使う
+- `--transfer` は止まるのを待たずに戻る。結果の `metrics` に `given`・`stopping`・`kept`（止まる間に承認待ちかマージの工程に入ったので、組から外して元に残した番号）・`unpushed`（push していない作業のある番号）を返す。残りは計画の周が進め、計画が無ければ同じコマンドの打ち直しが進める。どちらも、何度行っても結果は同じになる。先頭の番号が組から外れたら、残りの先頭の番号の本文に章を書く
+- 受け取り済みの Issue を戻すときは、先のセッションが `--transfer` で渡し返し、元が `--receive` で受け取る。`--receive` は、受け取った番号の渡した印を消す。先が保留していた元の分も、元で保留になるので、元で進める分は `--unhold` で外す。先のセッションがもう無いときだけ、元が `--take-back --receiver-gone` を使う
 - `--status` は、渡した Issue を `transferred` として出し、止まるのを待つ番号・受け取ったマシンと時刻・今ロックを持つマシンを添える
 - `--unhold` は、渡した印を消さない。`--hold all` の対象にも入れない
 

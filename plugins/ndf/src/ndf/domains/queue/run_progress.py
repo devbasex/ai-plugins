@@ -18,7 +18,7 @@ from typing import Any, Callable, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
-from ndf.domains.queue.shape import CHECK_MISSING, NEWER_VERSION, STALLED
+from ndf.domains.queue.shape import CHECK_MISSING, FINISHED, NEWER_VERSION, STALLED
 from ndf.domains.run import flow, queue_slot, report, stops, test_waits
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
@@ -94,3 +94,11 @@ def _progress_state(row: Optional[Mapping[str, Any]], alive: bool, now: datetime
     if row["result"] == flow.STOPPED and unseen:
         return CHECK_MISSING, row["step"], row["reason"]
     return row["result"], row["step"], row["reason"]
+
+
+def merging(found: Mapping[str, Any]) -> bool:
+    """`ndf run` の記録 `found` が、マージの工程か、その後の工程にいるか。流し終えた記録は当たらない。"""
+    if found.get("status") in FINISHED or not found.get("mode"):
+        return False
+    steps = [step["id"] for step in flow.load(found["mode"])["steps"]]
+    return queue_slot.FREEING in steps and found.get("step") in steps[steps.index(queue_slot.FREEING) :]

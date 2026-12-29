@@ -198,6 +198,32 @@
           "type": "boolean",
           "description": "--clear-queue で、流してよい範囲（--scope など）の外の Issue だけを外す。人が名指しで頼んだ Issue も外す"
         },
+        "--transfer": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "打った所のリポジトリの Issue を、別のセッションの計画へ渡す。計画は止めない。流している ndf run は工程の境目で止まり、すべて止まったらロックとラベルを外して、先頭の番号の本文に渡した内容を書く。--take-back まで、このマシンでは流さない"
+        },
+        "--receive": {
+          "type": "string",
+          "description": "渡された Issue を受け取る。番号は渡した先頭の Issue。元が終わらせる Issue をこの計画で保留してから、本文に受け取りを書く"
+        },
+        "--take-back": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "渡した Issue を取り戻し、止まった工程の続きから流す"
+        },
+        "--note": {
+          "type": "string",
+          "description": "--transfer で、受け取る側へ伝えること（順序の約束など）。Issue の本文に残るので、承認の許可・秘密の値・業務の内容は書かない"
+        },
+        "--receiver-gone": {
+          "type": "boolean",
+          "description": "--take-back で、受け取ったセッションがもう無いときに、受け取り済みの Issue も取り戻す"
+        },
         "--stocktake": {
           "type": "boolean"
         },

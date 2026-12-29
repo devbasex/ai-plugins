@@ -341,6 +341,12 @@ def decision_ids(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) 
     return [q["id"] for q in found if q is not None and intake.shown(q)]
 
 
+def unsettled_issues(main: str) -> set[int]:
+    """決めることの質問が回答を待つか、回答がまだ Issue に反映されていない Issue。"""
+    waiting = _waiting_questions(main, lambda _condition: True)
+    return {*waiting, *(q[DECIDE]["issue"] for q in unapplied_decisions(main))}
+
+
 def unapplied_decisions(main: str) -> list[dict[str, Any]]:
     """回答が来て、まだ Issue を変えていない決めることの質問（出した順）。"""
     folder = _folder(main)
