@@ -205,8 +205,11 @@ class Outside:
         return called.answer, called.spent, called.account
 
     def decide_talk(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Called:
-        """`decide` と同じ判断を、会話の記録も添えて返す（工程の定義に会話のキー `talk` があれば。`ndf supervisor` の判断。#6564）。"""
-        return call_talk(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd,)))
+        """`decide` と同じ判断を、会話の記録も添えて返す（工程の定義に会話のキー `talk` があれば。`ndf supervisor` の判断。#6564）。
+
+        指示が指す文書（`skill_files`）のディレクトリだけを、読める場所に足す。"""
+        pointed = (p for p in skill_files.roots().values() if str(p) in prompt)
+        return call_talk(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, (cwd, *pointed)))
 
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。

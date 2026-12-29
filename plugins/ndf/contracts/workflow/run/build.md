@@ -19,10 +19,13 @@
   - {skills}/refactoring/references/data-representation.md: 分岐・対応表・定数・まとめての処理を足すか変えるとき
   - {skills}/refactoring/references/lang-*.md: 上の 2 つに当たり、変えるファイルの言語のものがあるとき
   - {skills}/tdd-cycle/references/test-quality.md: テストを足すか直すとき
+  - {skills}/tdd-cycle/references/testing-levels.md: テストを足すか直すとき。どの階層で確かめるかをこれで選ぶ
   - {skills}/logging-guidelines/SKILL.md: ログか例外の処理を足すか変えるとき
   - {skills}/release/references/db-migration.md: DB のスキーマかデータの移行を書くとき
   - {skills}/ml-model-structure/SKILL.md: 機械学習の学習か推論のコードを書くとき
   - {skills}/quality-gates/references/evidence.md: 確かめたことを summary に書くとき（いつも）
+- プロジェクトの指針に別の決まりが無ければ、受け入れ条件に「（e2e）」とあっても、testing-levels.md の e2e に置くものに当たらなければ、同じ文書が選ぶ階層（既定は単体テスト）で確かめて、満たしたと数える。階層の選び方は、Issue の文よりこの行を優先する
+- この PR に e2e を足したら（先に書いてあるテストを含む）、単体テストで確かめられない理由を e2e ごとに summary に書く
 - {glossary}
 - 既存の関数を探して使い、同じ処理を新しく書かない。構造の変更が必要なら、振る舞いの変更と分けて書く
 - 触った所のテストと、下の検査のうち関係するものを実行し、落ちたら直す。全体テストは流さない。ただし Issue の受け入れ条件が全体テストの実行を求めるときだけ、全体テストを流して確かめ、通ったらその条件は満たしたと数える

@@ -3,11 +3,13 @@
 - 作業場所: {worktree}（ここの外のファイルは変えない）
 - 一時ファイルは `/tmp` の直下に作らず、環境変数 `TMPDIR` が指す専用の一時領域に作る（工程が終われば消える）
 - 衝突マーカー（<<<<<<< など）が残るファイルは、両方の変更の意図を残してマーカーを消す
+- {policy_rule}
 - {skills_rule}
   - {skills}/pr-review/references/ci-failures.md: 検査か CI が落ちたとき
   - {skills}/problem-solving/SKILL.md: 落ちた原因が実装にあるとき
   - {skills}/problem-solving/references/version-upgrades.md: 言語・依存・ツールの新しいバージョンで落ちる不具合を直すときか、バージョンを固定するか引き下げるとき
   - {skills}/tdd-cycle/references/test-quality.md: 落ちたテストを直すか、結果が揺れるテストを直すとき
+  - {skills}/tdd-cycle/references/testing-levels.md: テストを足すか直すとき。どの階層で確かめるかをこれで選ぶ
 - {glossary}
 - 直した後、失敗した検査かテストを実行して、通ることを確かめる。検査やテストを弱めて通さない
 - コミット・push・マージ・PR や Issue への書き込みはしない。変えたファイルはそのまま残す
