@@ -83,6 +83,7 @@ class Fake:
         self.assignee, self.is_sub_repository, self.operations = lambda main: scope_mod.ALL, lambda main: False, lambda main: []
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
+        self.found_outside = lambda main, numbers: {}  # ワーカーが見つけた範囲外の Issue（`test_queue_out_of_scope`。#7568）
         self.ab_stops, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
         self.main_behind: Optional[dict[str, Any]] = None  # 早送りを見送ったメインディレクトリの遅れ（#7394）
         self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）

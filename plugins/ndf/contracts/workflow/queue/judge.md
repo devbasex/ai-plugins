@@ -87,7 +87,7 @@
 
 人に問うのは、AI が持たない情報（業務の優先度・お金・外部との約束など）が必要なときと、フェーズとモードの決まり（`rules` の `phase`・`approval`）で承認が必要なときだけにする。フェーズ・ブランチ・承認・リリースの形は `rules` を使い、`.ndf/project.json` を読み直さない（`rules` は宛て先のブランチ `rules.base` にコミットされた設定。`rules.error` があれば設定が壊れている）。材料から決められることは自分で決める。流している Issue（`running`）は止めない・queue に入れない。
 
-{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_changes・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・theme_clashes・stopping_bugs・policy_order・evidence。根拠の値と文は、Issue と同じ言語で書く。
+{policy}返すもの: close・merge・append・queue・drop・ask・decide・to_check・stocktake・stuck・approvals・require_approval・wait_human・hold・merge_first・blocked_by・remove_blocked_by・release・release_answered・release_until・release_changes・release_resolved・release_approval・release_material・ndf_bugs・pairs・counterparts（この 2 つは材料に `pairs` があるときだけ。無ければ空）・themes・theme_clashes・stopping_bugs・policy_order・out_of_scope（判断の途中で見つけた範囲外の不具合と改善。無ければ空）・evidence。根拠の値と文は、Issue と同じ言語で書く。
 
 # 材料
 

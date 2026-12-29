@@ -14,6 +14,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import places, tracker
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.ask import window
 from ndf.domains.run import detach, flow, lock, on_github, report, spend, transient
 
@@ -45,6 +46,8 @@ def job_item(job: flow.Job) -> dict[str, Any]:
         row["ci_reruns"] = data["ci_reruns"]
     if data.get("base_moves"):  # 続けるときに変えた宛て先（#7022）
         row["base_moves"] = data["base_moves"]
+    if found := out_of_scope.found_in(data):  # AI が見つけた範囲外の Issue（#7568）
+        row[out_of_scope.KEY] = list(found)
     if job.restarted is not None:
         row["restarted"] = job.restarted
     if state == flow.PARTIAL:

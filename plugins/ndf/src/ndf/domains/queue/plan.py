@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import durable, durable_calls, settings, tracker
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue import (
     acceptance,
     account_usage,
@@ -103,7 +104,7 @@ from ndf.domains.queue.observe import (
     read_usage,
 )
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.scope import ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, INSIDE, NAMED, SCOPE, limits_of
+from ndf.domains.queue.scope import ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, INSIDE, NAMED, SCOPE, limits_of, tells_out_of_scope
 from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
     AGAIN,
@@ -506,6 +507,9 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
         planned_pulls.observe_pulls(world, main, entry)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）
         events.note_ended(state, main, before, pulls)
+        ended = [n for n in before if n not in entry["running"]]
+        for number, rows in world.found_outside(main, ended).items():  # ワーカーが見つけた範囲外の Issue（#7568）
+            events.note_out_of_scope(state, main, f"#{number}", rows, number in pulls)
         history.write_ended(_ctx["folder"], main, entry)
     for main in _drop_left(state["repos"]):
         happened.pop(main)
@@ -791,6 +795,8 @@ def queue_apply(main: str, state: dict[str, Any], seen: Mapping[str, Any], judge
         _arrange_queues(state)
         events.note_escalated(state, main, escalated)
         answer = judged["answer"]
+        if tells_out_of_scope(main, os.environ):  # レフェリーが見つけた範囲外の Issue（#7568）
+            events.note_out_of_scope(state, main, events.JUDGE_NAME, out_of_scope.found_in(answer))
         outcomes = wish_runs.outcomes(  # 要望ごとの反映と断り（#6486・#6790・#6792）
             entry, wishes, judgment["errors"], queued=answer["queue"], moves=wish_runs.merge_first(answer)
         )

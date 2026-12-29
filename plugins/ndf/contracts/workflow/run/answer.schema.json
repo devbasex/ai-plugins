@@ -17,6 +17,21 @@
       "description": "コードを書く工程だけが書く: この PR の変更の種類。fix は不具合の修正、feature は機能の追加か変更、docs は文書だけ、refactoring は振る舞いを変えない構造の変更、other はほか。ほかの工程では null"
     },
     "operation_changed": {"type": ["boolean", "null"], "description": "コードを書く工程だけが書く: 画面・画面の構成・人の操作する手順（人が打つコマンドを含む）のどれかを変えたか。ほかの工程では null"},
+    "out_of_scope": {
+      "type": ["array", "null"],
+      "description": "コードを書く工程だけが書く: 見つけた範囲外の不具合と改善（#7568）。起票はせず、ndf run がオーガナイザーへ届ける。無ければ空。ほかの工程では null",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "where", "why", "action"],
+        "properties": {
+          "what": {"type": "string", "minLength": 1, "description": "何が起きるか・何を良くするかの 1 文"},
+          "where": {"type": "string", "minLength": 1, "description": "見つけた場所（ファイルと行、Issue か PR の番号など）"},
+          "why": {"type": "string", "minLength": 1, "description": "範囲外とした理由。何もしないなら、その理由も書く"},
+          "action": {"type": "string", "enum": ["すぐ直す", "起票する", "何もしない"], "description": "決めたこと。すぐ直すは、即時修正の条件をすべて満たす不具合だけ"}
+        }
+      }
+    },
     "design_docs": {
       "type": ["object", "null"],
       "additionalProperties": false,

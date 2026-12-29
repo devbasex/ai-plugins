@@ -45,6 +45,7 @@ _LABELS = (
     (events.THEME_HELD, "テーマの残りを待たせている（理由と件数は reason）"),
     (events.RERUN_WANTED, "止めた理由が無くなった（流し直しの頼みは reason）"),
     (events.MAIN_DIR_BEHIND, "メインディレクトリが遅れたまま（理由・遅れの数・塞いでいるファイルは reason）"),
+    (events.OUT_OF_SCOPE, "範囲外の不具合か改善を見つけた（起票するかを決める。中身は reason）"),
     (events.ASKING, "人に問う"),
     (events.HUMAN_WORK, "人の作業待ち"),
     (events.WISH_REFUSED, "断った要望（理由は reason）"),

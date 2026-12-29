@@ -5,7 +5,7 @@
   "description": "1 つのリポジトリの状況を材料に、Issue のやる・やらない・まとめる・順番・バージョンを出すかを決めた回答（#5880）。作る・消すは ndf supervisor のスクリプトが行う",
   "type": "object",
   "additionalProperties": false,
-  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_changes", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "theme_clashes", "stopping_bugs", "policy_order", "evidence"],
+  "required": ["close", "merge", "append", "queue", "drop", "ask", "decide", "to_check", "stocktake", "stuck", "approvals", "require_approval", "wait_human", "hold", "merge_first", "blocked_by", "remove_blocked_by", "release", "release_answered", "release_until", "release_changes", "release_resolved", "release_approval", "release_material", "ndf_bugs", "pairs", "counterparts", "themes", "theme_clashes", "stopping_bugs", "policy_order", "out_of_scope", "evidence"],
   "properties": {
     "close": {
       "type": "array",
@@ -372,6 +372,21 @@
         "additionalProperties": false,
         "required": ["issue", "rank"],
         "properties": {"issue": {"type": "integer"}, "rank": {"type": "integer", "minimum": 1}}
+      }
+    },
+    "out_of_scope": {
+      "type": "array",
+      "description": "判断の途中で見つけた、この計画の判断の範囲外の不具合と改善（#7568）。起票はしない。設定 queue.judge_out_of_scope が真のときだけ、ndf supervisor がオーガナイザーへ届ける。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "where", "why", "action"],
+        "properties": {
+          "what": {"type": "string", "minLength": 1, "description": "何が起きるか・何を良くするかの 1 文"},
+          "where": {"type": "string", "minLength": 1, "description": "見つけた場所（ファイルと行、Issue か PR の番号など）"},
+          "why": {"type": "string", "minLength": 1, "description": "範囲外とした理由。何もしないなら、その理由も書く"},
+          "action": {"type": "string", "enum": ["すぐ直す", "起票する", "何もしない"], "description": "決めたこと。すぐ直すは、即時修正の条件をすべて満たす不具合だけ"}
+        }
       }
     },
     "evidence": {"type": "string", "minLength": 1, "description": "順番・バージョンを出すかを決めた根拠の値"}

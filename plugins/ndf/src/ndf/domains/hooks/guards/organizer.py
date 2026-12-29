@@ -1,7 +1,8 @@
 """オーガナイザーの目録を会話へ入れる guard（#6510）。目録と出来事の読み方は `ndf.domains.hooks.organizer` が持つ。
 
 - SessionStart: NDF の設定（`.ndf/`）を持つリポジトリの会話へ目録を入れる。ビギナーモードの段階がある利用者には、
-  書き方の指示を続けて入れる（#6701）。再開（`resume`）は前の目録が会話に残っているので入れない
+  書き方の指示を続けて入れる（#6701）。どの利用者にも、範囲外の Issue の決まり（`hooks.out_of_scope`）を続けて入れる。バトラーの会話も同じ
+  （#7568）。再開（`resume`）は前の目録が会話に残っているので入れない
 - PostToolUse の Bash: `ndf supervisor` の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、
   出来事ごとに使うコマンドを 1 行で添える
 
@@ -17,7 +18,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from ndf.domains.hooks import organizer
+from ndf.domains.hooks import organizer, out_of_scope
+from ndf.domains.hooks.guards import butler
 from ndf.domains.hooks.verdict import Verdict, advise
 
 _SUPERVISOR = re.compile(r"(?:^|[\s/])ndf\s+supervisor\b")
@@ -28,7 +30,9 @@ def check(ctx, svc) -> Optional[Verdict]:
     if not ctx.tool:  # SessionStart（Tool を持たない事象。PostToolUse は Tool を持つ）
         if ctx.env.get("NDF_AI_CHILD") or ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
             return None
-        rules = (organizer.ticket_rule(cwd, os.environ), organizer.plain_writing_rule(cwd, os.environ))
+        # ワーカーとレフェリーの役の会話には、指示の側が渡すかを決めるので入れない（#7568）
+        found = "" if butler.relay_role() in svc.params["ai_roles"] else f"\n{out_of_scope.rule_text()}"
+        rules = (organizer.ticket_rule(cwd, os.environ), organizer.plain_writing_rule(cwd, os.environ), found)
         return advise(organizer.session_text(organizer.catalog_rows(cwd, os.environ), *rules))
     if ctx.tool != "Bash" or not _SUPERVISOR.search(ctx.command):
         return None

@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from ndf.core import settings
 from ndf.core.json_files import read_json
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue.priority import repo_settings
 from ndf.domains.settings import write
 
@@ -53,6 +54,11 @@ def scope_of(main: str, env: Mapping[str, str]) -> Optional[dict[str, str]]:
     """リポジトリの流してよい範囲。決めていなければ None。設定のファイルが読めなければ `settings.SettingsError`。"""
     got = repo_settings(main, env).resolve(KEY)
     return None if got.scope == settings.DEFAULT else parse_scope(str(got.value))
+
+
+def tells_out_of_scope(main: str, env: Mapping[str, str]) -> bool:
+    """レフェリーの指示に範囲外の Issue の決まりを入れ、挙がったものをオーガナイザーへ届けるか（#7568）。"""
+    return bool(repo_settings(main, env).resolve(out_of_scope.SETTING).value)
 
 
 def assignee_of(main: str, env: Mapping[str, str]) -> str:

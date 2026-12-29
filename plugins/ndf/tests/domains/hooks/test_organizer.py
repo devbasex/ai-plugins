@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from ndf import contracts
-from ndf.domains.hooks import organizer
+from ndf.domains.hooks import organizer, out_of_scope
 
 from ._hooks import advise_text, call_entry, deny_reason, records, sample
 
@@ -75,6 +75,25 @@ def test_session_start_tells_how_to_write_ticket_numbers_only_on_redmine(tmp_pat
     (root / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": primary}}), encoding="utf-8")
     text = _start(root)
     assert organizer.SESSION_HEAD in text and ("`#R番号`" in text) is told
+
+
+@pytest.mark.parametrize("role", [None, "butler"])
+def test_issue_7568_organizer_and_butler_sessions_start_with_the_out_of_scope_rule(tmp_path, monkeypatch, role):
+    """オーガナイザーとバトラーの会話は、範囲外の Issue の決まりを 1 回だけ、切れずに受け取って始まる。"""
+    if role is None:
+        monkeypatch.delenv("NDF_RELAY_ROLE", raising=False)
+    else:
+        monkeypatch.setenv("NDF_RELAY_ROLE", role)
+    root = _repo(tmp_path)
+    assert _start(root).count(out_of_scope.rule_text()) == 1
+    assert out_of_scope.rule_text() not in (_start(root, source="resume") or "")
+
+
+@pytest.mark.parametrize("role", ["secretary", "worker", "referee"])
+def test_issue_7568_sessions_that_run_steps_and_judgments_do_not_get_the_rule_from_the_hook(tmp_path, monkeypatch, role):
+    """会話の中継で動くワーカーとレフェリーには、指示の側（レフェリーは設定）が渡すので、hook は入れない。"""
+    monkeypatch.setenv("NDF_RELAY_ROLE", role)
+    assert out_of_scope.rule_text() not in _start(_repo(tmp_path))
 
 
 def test_resumed_session_does_not_put_the_catalog_again(tmp_path):

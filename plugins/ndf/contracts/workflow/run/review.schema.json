@@ -7,6 +7,21 @@
   "additionalProperties": false,
   "required": ["findings"],
   "properties": {
+    "out_of_scope": {
+      "type": "array",
+      "description": "この差分の範囲外で見つけた不具合と改善（#7568）。起票はせず、ndf run がオーガナイザーへ届ける。無ければ空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "where", "why", "action"],
+        "properties": {
+          "what": {"type": "string", "minLength": 1, "description": "何が起きるか・何を良くするかの 1 文"},
+          "where": {"type": "string", "minLength": 1, "description": "見つけた場所（ファイルと行、Issue か PR の番号など）"},
+          "why": {"type": "string", "minLength": 1, "description": "範囲外とした理由。何もしないなら、その理由も書く"},
+          "action": {"type": "string", "enum": ["すぐ直す", "起票する", "何もしない"], "description": "決めたこと。すぐ直すは、即時修正の条件をすべて満たす不具合だけ"}
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

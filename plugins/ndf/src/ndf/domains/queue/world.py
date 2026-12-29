@@ -45,6 +45,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places, sub_repository, tracker
 from ndf.core import settings as core_settings
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.ask import play, window
 from ndf.domains.queue import (
     person_holds,
@@ -55,7 +56,7 @@ from ndf.domains.queue import (
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
-from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of
+from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of, tells_out_of_scope
 from ndf.domains.queue.shape import (
     APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, ORDER, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
     RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS, verify_filed,
@@ -380,6 +381,11 @@ class World(
         found = {int(r["name"][1:]): r for r in self._rows(main, numbers) if r["result"] == flow.PARTIAL}
         return {n: len(row["unmet"]) for n, row in found.items() if not leftover.waits(row, issues.body(n))}
 
+    def found_outside(self, main: str, numbers: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
+        """`numbers` の `ndf run` の AI が見つけた範囲外の Issue（Issue の番号 → 回答の行。無いものは入れない。#7568）。"""
+        rows = report.issue_records(self._run_folder(main), numbers) if numbers else []
+        return {row["issue"]: list(found) for row in rows if (found := out_of_scope.found_in(row))}
+
     def sweep_scratch(self, main: str) -> None:
         """落ちた `ndf run` が残した一時領域とプロセス、終わった `ndf run` のプロセスの残りを片付ける（#5970・#7213）。
         消せなければ次の周で消し直す。コンテナの中なら、`/tmp` に残った
@@ -654,6 +660,8 @@ class World(
         # 材料の無い判断の指示は渡さない（#7473）
         prompt = judge_needs.needed_only(skill_files.load_prompt(PROMPT, say, Path(main)), materials).format(materials=shown, policy=policy)
         prompt += pair_world.prompt_of(materials, say)
+        if tells_out_of_scope(main, os.environ):  # 範囲外の Issue の決まり（既定は入れない。#7568）
+            prompt += out_of_scope.referee_section()
         if tracker.writing_rule(Path(main)):  # 決めた行は、回答の文と材料の行を比べて選ぶ（`referee._lines_hit`）
             prompt += "\n\n次の番号の書き方の決まりは `condition` に当てない。`condition` は材料の行の文のまま返す。\n"
         repo = self._git(main).remote_repo()

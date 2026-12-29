@@ -20,6 +20,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import process_group
 from ndf.adapters import ci, github, github_create, github_merge
 from ndf.core.converge.participants import READ_TOOLS
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.backlog import issues_gh
 from ndf.domains.project import measure_ci
 from ndf.domains.run import (
@@ -73,6 +74,7 @@ class Answer(NamedTuple):
     operation_changed: Optional[bool] = None  # 画面か人の操作する手順を変えたか。コードを書く工程だけが返す（#7193）
     guides: Optional[dict[str, Any]] = None  # 書いたテスト手順書とマニュアル。文書の工程だけが返す（#7193）
     design_docs: Optional[dict[str, Any]] = None  # 整えた設計書の章と画面モック。文書の工程だけが返す（#7279）
+    out_of_scope: tuple[dict[str, Any], ...] = ()  # 見つけた範囲外の Issue。コードを書く工程だけが返す（#7568）
 
 
 class Mode(NamedTuple):
@@ -87,6 +89,7 @@ class Review(NamedTuple):
     findings: list[dict[str, Any]]
     spent: Spend
     account: Optional[str] = None
+    out_of_scope: tuple[dict[str, Any], ...] = ()  # 見つけた範囲外の Issue（#7568）
 
 
 class Behind(Exception):
@@ -174,12 +177,16 @@ class Outside:
         rerun = answer.get("ci_rerun") if "then" in step else None
         wants_rerun = rerun is not None and bool(rerun.strip())
         if blocked is not None and _has_reason(blocked) and not wants_rerun:
-            raise Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
+            stopped = Failed(f"AI が進められないと返した: {blocked.strip()}", spent=spent, account=used)
+            stopped.out_of_scope = out_of_scope.found_in(answer)
+            raise stopped
         unmet, material = tuple(answer["unmet"]), answer["approval_material"]
         code, kind = answer["unmet_code"], answer.get("change_kind")
         ci = rerun if wants_rerun else None
         told = (answer.get("operation_changed"), answer.get("guides"), answer.get("design_docs"))
-        return Answer(answer["summary"], answer["pr_title"], spent, unmet, used, material, code, ci, talk, kind, *told)
+        return Answer(
+            answer["summary"], answer["pr_title"], spent, unmet, used, material, code, ci, talk, kind, *told, out_of_scope.found_in(answer)
+        )
 
     def pick_mode(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> Mode:
         """モードを決める工程の定義 `step` の Tool と時間の上限、回答の形 `schema` で、AI にモードを 1 つ選ばせる。"""
@@ -194,7 +201,7 @@ class Outside:
         差分は指示に載せて渡すので、Bash は許さない。"""
         readable = (cwd, *(p for p in skill_files.roots().values() if p.is_dir()))
         answer, spent, used = call_ai(prompt, cwd, step["seconds"], schema, self._launch(step, READ_TOOLS, readable))
-        return Review(answer["findings"], spent, used)
+        return Review(answer["findings"], spent, used, out_of_scope.found_in(answer))
 
     def decide(self, prompt: str, cwd: Path, step: Mapping[str, Any], schema: str) -> tuple[dict[str, Any], Spend, Optional[str]]:
         """読むだけの Tool で作業場所 `cwd` へ閉じ込めた AI に、工程の定義 `step` の時間の上限・モデル・考える深さで、

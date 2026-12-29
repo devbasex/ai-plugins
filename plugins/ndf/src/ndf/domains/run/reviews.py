@@ -16,7 +16,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.secret_lines import redact
 from ndf.contracts import facts
 from ndf.core import places
-from ndf.domains.run import destination, need_review, prompt_diff
+from ndf.domains.run import destination, found_outside, need_review, prompt_diff
 from ndf.domains.run.flow import Job, definition_file, restart_review
 from ndf.domains.run.outside import Failed, Review
 
@@ -48,6 +48,7 @@ def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[R
     git = Git(job.tree)
     tree = git.run("write-tree").strip()
     found = job.outside.review(prompt, job.tree, step, definition_file(step["schema"]))
+    found_outside.keep_found(job, found.out_of_scope)
     git.run("add", "-A")
     if git.run("write-tree").strip() != tree:
         job.charge(found.spent, found.account)

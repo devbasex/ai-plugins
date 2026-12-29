@@ -280,7 +280,7 @@
     },
     {
       "name": "organizer",
-      "summary": "SessionStart（再開を除く）でオーガナイザーの目録（skills/development-workflow/organizer-commands.json と設定 organizer.commands）を会話へ入れ、PostToolUse の Bash で ndf supervisor の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、使うコマンドを出来事ごとに 1 行で添える（#6510）。ビギナーモードの段階がある利用者には、目録に続けて書き方の指示（contracts/beginner/writing.json）を入れる（#6701）",
+      "summary": "SessionStart（再開を除く）でオーガナイザーの目録（skills/development-workflow/organizer-commands.json と設定 organizer.commands）を会話へ入れ、PostToolUse の Bash で ndf supervisor の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、使うコマンドを出来事ごとに 1 行で添える（#6510）。ビギナーモードの段階がある利用者には、目録に続けて書き方の指示（contracts/beginner/writing.json）を入れる（#6701）。範囲外の Issue の決まり（contracts/workflow/out_of_scope.md）も、バトラーを含むどの会話にも続けて入れる（#7568）",
       "module": "ndf.domains.hooks.guards.organizer",
       "events": ["SessionStart", "PostToolUse"],
       "tools": [],
@@ -289,7 +289,7 @@
       "suggests": [],
       "deny_key": "none",
       "limits": [],
-      "params": {},
+      "params": {"ai_roles": ["secretary", "worker", "referee"]},
       "fail_closed": false
     },
     {
