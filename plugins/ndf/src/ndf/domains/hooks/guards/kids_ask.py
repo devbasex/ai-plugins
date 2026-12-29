@@ -16,7 +16,7 @@ from ndf.domains.relay import signals
 
 REASON = (
     "この会話の相手は子どもなので、この質問は AskUserQuestion で出さない。作品の中で戻せること（マージする・前のバージョンに戻す・やり直す）なら、"
-    f"metadata.source を {kids.OWN_WORK} にして聞く。ほかは `ndf ask open` で出す（材料を JSON で標準入力へ渡す。見守る人に届く）。"
+    f"metadata.source を {kids.OWN_WORK} にして聞く。ほかは `ndf ask open --language <言語>` で出す（材料を JSON で標準入力へ渡す。見守る人に届く）。"
     "見守る人の回答が来るまで、その操作をしない。リリースの承認は問わずに、見守る人の回答を待つ"
 )
 

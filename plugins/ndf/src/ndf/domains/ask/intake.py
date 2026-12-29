@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,8 +30,6 @@ from ndf.domains.ask.files import HELD, in_intake
 LIMIT = "ask.intake"
 # オーガナイザーが回答したときの回答した人
 ORGANIZER = "オーガナイザー"
-# 日本語の文か（かなと漢字を含む）
-_JAPANESE = re.compile("[぀-ヿ一-鿿]")
 
 
 def _reshaped_fields() -> list[str]:
@@ -81,18 +78,14 @@ def organizer_refusal(question: Mapping[str, Any], env: Mapping[str, str]) -> Op
     return "人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに承認しない。形を確かめて `ndf ask forward` で人へ出す"
 
 
-def _language_problem(reshaped: Mapping[str, Any], language: str) -> Optional[str]:
-    """人へ出す文が利用者の言語か。日本語（`ja`）は、質問・止まっているもの・選択肢の変わることにかなか漢字を求める。"""
-    if not language.strip():
-        return "--language に利用者の言語（ja など）を渡す"
-    if language.split("-")[0] != "ja":
-        return None
-    texts = [reshaped["question"], reshaped["blocked"], *(o["changes"] for o in reshaped["options"])]
-    foreign = [t for t in texts if not _JAPANESE.search(t)]
-    return f"利用者の言語（{language}）で書いていない文がある: {' / '.join(foreign)}" if foreign else None
+def with_kept(question: Mapping[str, Any], reshaped: Any) -> Any:
+    """受け付けの質問 `question` に、直した項目 `reshaped` を重ねた、人へ出る中身。`reshaped` の形が違えばそのまま返す。"""
+    if not isinstance(reshaped, Mapping):
+        return reshaped
+    return {k: question[k] for k in _reshaped_fields() if k in question} | dict(reshaped)
 
 
-def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str, only_choices: bool = False) -> Optional[str]:
+def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], only_choices: bool = False) -> Optional[str]:
     """形を直した質問 `reshaped`（`ask.schema.json` の input）を人へ出せるか。出せないなら理由。
     `only_choices` は、選択肢の数を減らして出す利用者か（#6701）。"""
     if not in_intake(question) or question["state"] != files.WAITING:
@@ -107,7 +100,7 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], la
     if given != labels and not fewer:
         # 選択肢の名前で回答を Issue へ写すので、名前は変えず、変わること・比べる観点・見本を書き直す
         return f"選択肢の名前は変えない（{'・'.join(labels)}）。変わること（changes）と比べる観点・見本を直す"
-    return _language_problem(reshaped, language)
+    return None
 
 
 def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str) -> bool:

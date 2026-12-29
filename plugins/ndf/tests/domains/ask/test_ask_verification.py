@@ -54,7 +54,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 
 def _open(capsys: pytest.CaptureFixture[str], given: Any) -> dict[str, Any]:
     Path("v.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "v.json")
+    return _run(capsys, "open", "--language", "ja", "--file", "v.json")
 
 
 def _asked(capsys: pytest.CaptureFixture[str]) -> str:

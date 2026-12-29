@@ -2,12 +2,12 @@
   "summary": "オーガナイザー（セッションの対話の AI）が使うコマンドの目録（#6510）。commands は名前ごとに、何のときに（when）・何を打つか（command）・打たない場面（avoid。無ければ null）・出す窓口（window。cli か screen。どちらでも出すなら null）・使う時機を知らせる出来事（events）を持つ。events は出来事の語ごとに、会話へ添える 1 行の頭の文（head）と、ndf supervisor の結果での見分け方（items の行の result が result で、with があればその欄を持つ。metric は metrics のその値が空でない）を持つ。セッションの始めに hook がこの表を会話へ入れ、出来事が届いたら hook がその出来事の行のコマンドを 1 行で添える。プロジェクトとフロントに固有の手段は設定 organizer.commands で足し、同じ名前の行は置き換える",
   "events": {
     "approval": {"head": "承認ゲートが出た", "result": "asking", "with": "approval"},
-    "escalated": {"head": "レフェリーが対処を頼んだ（会話に対処を頼む）", "result": "escalated"},
+    "escalated": {"head": "レフェリーが会話に対処を頼んだ", "result": "escalated"},
     "human_work": {"head": "人の作業（human: の行）が増えた", "result": "human_work"},
-    "newer_version": {"head": "NDF の新しいバージョンが出て計画が止まった", "metric": "newer_version"},
+    "newer_version": {"head": "NDF の新しいバージョンで計画が止まった", "metric": "newer_version"},
     "intake": {"head": "受け付けに質問が入った（自分で回答する・形を直して人へ出す・取り下げるのどれかにする）", "metric": "intake"},
     "handed": {"head": "運用の Issue を渡された（進め方は operation-issue.md）", "result": "handed"},
-    "operation_answered": {"head": "運用の Issue の作業に人が回答した（次の手順から続ける）", "result": "operation_answered"},
+    "operation_answered": {"head": "運用の Issue に人が回答した（次の手順から続ける）", "result": "operation_answered"},
     "theme_held": {"head": "テーマの残りを待たせている止まりがある（reason を読み、対処するか人へ伝える）", "result": "theme_held"},
     "rerun_wanted": {"head": "人が止めた実行の、止めた理由が無くなった（確かめて「#番号 を流す」と頼む）", "result": "rerun_wanted"}
   },
@@ -62,15 +62,15 @@
       "events": ["intake"]
     },
     "acceptance": {
-      "when": "受け入れテスト（リリースの後に残る human: の行）を始めるよう頼まれた（AI でできる手順を先に全部進め、行の ID を付けた検証リクエストで人の番を渡す。進め方は acceptance-test.md）",
-      "command": "ndf ask open --file <JSON>",
-      "avoid": "AI が代わりに OK（期待どおり）と回答する・開く URL を書かずに頼む",
+      "when": "受け入れテスト（リリースの後に残る human: の行）を頼まれた（AI でできる手順を先に進め、行の ID を付けた検証リクエストで人へ渡す。進め方は acceptance-test.md）",
+      "command": "ndf ask open --file <JSON> --language <言語>",
+      "avoid": "AI が代わりに期待どおりと回答する・開く URL を書かずに頼む",
       "window": null,
       "events": []
     },
     "operation_ask": {
-      "when": "運用の Issue の人の手順を頼む（続けて行う手順を 1 件の検証リクエストにまとめ、operation_steps に手順の番号を入れる）",
-      "command": "ndf ask open --file <JSON>",
+      "when": "運用の Issue の人の手順を頼む（続く手順を 1 件の検証リクエストにまとめ、operation_steps に手順の番号を入れる）",
+      "command": "ndf ask open --file <JSON> --language <言語>",
       "avoid": "AI が代われる手順を頼む・会話の文だけで頼む・秘密の値や個人の情報を書く",
       "window": null,
       "events": ["handed"]
@@ -78,7 +78,7 @@
     "operation_step": {
       "when": "運用の Issue の AI の手順を終えた",
       "command": "ndf supervisor --step-done <番号> --steps \"<手順の番号>\" --result \"<結果>\"",
-      "avoid": "支払い・公開・削除・権限の付与など、元に戻せないか他の人に届く操作を、人が名指しで頼んでいないのに行う",
+      "avoid": "支払い・公開・削除・権限の付与など、戻せないか他の人に届く操作を、名指しで頼まれずに行う",
       "window": null,
       "events": []
     },

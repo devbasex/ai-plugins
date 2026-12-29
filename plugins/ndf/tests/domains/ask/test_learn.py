@@ -89,7 +89,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 
 def _open(capsys: pytest.CaptureFixture[str], given: dict[str, Any]) -> dict[str, Any]:
     Path("q.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "q.json")
+    return _run(capsys, "open", "--language", "ja", "--file", "q.json")
 
 
 def _ids(got: dict[str, Any]) -> list[str]:

@@ -49,7 +49,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 
 def _open(capsys: pytest.CaptureFixture[str], given: Any) -> dict[str, Any]:
     Path("q.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "q.json")
+    return _run(capsys, "open", "--language", "ja", "--file", "q.json")
 
 
 def _asked(capsys: pytest.CaptureFixture[str]) -> str:
@@ -68,7 +68,7 @@ def test_必須の項目が欠けるか空なら_欠けた項目を返して出�
 
 
 def test_選択肢ごとに変わることと推奨の理由が無ければ拒み_欠けた場所を並べる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    got = _open(capsys, _given(options=[{"label": "足す"}, {"label": "足さない", "changes": "x"}], recommendation={"option": "足す"}))
+    got = _open(capsys, _given(options=[{"label": "足す"}, {"label": "足さない", "changes": "変わる"}], recommendation={"option": "足す"}))
     assert got["metrics"]["missing"] == ["options/0/changes", "recommendation/reason"]
 
 
@@ -76,8 +76,8 @@ def test_選択肢ごとに変わることと推奨の理由が無ければ拒�
     ("changed", "where"),
     [
         ({"source": "ndf-gate:2"}, "source"),  # 承認は ndf run --approve で行い、この回答を代わりにしない
-        ({"recommendation": {"option": "無い", "reason": "x"}}, "recommendation/option"),
-        ({"options": [{"label": "足さない", "changes": "x"}] * 2}, "options"),
+        ({"recommendation": {"option": "無い", "reason": "急がないため"}}, "recommendation/option"),
+        ({"options": [{"label": "足さない", "changes": "変わる"}] * 2}, "options"),
         ({"evidence": [{"kind": "file", "ref": "a.py:1", "excerpt": "AI が書いた抜粋"}]}, "evidence/0"),
         ({"evidence": [{"kind": "file", "ref": "none.py:1"}]}, "evidence/0/ref"),
         ({"evidence": [{"kind": "file", "ref": "a.py:4"}]}, "evidence/0/ref"),
@@ -258,7 +258,7 @@ def test_リンクはフロントでは質問の欄に残り_端末では本文�
 
 
 def test_返す質問の形がコントラクトのスキーマに合い_バージョンを持つ(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    option = {"changes": "x", "compare": {"費用": "0"}, "sample": "$ make"}
+    option = {"changes": "変わる", "compare": {"費用": "0"}, "sample": "$ make"}
     options = [{"label": "足す", **option}, {"label": "足さない", **option}]
     ident = _open(capsys, _given(options=options, changes_if="安い環境が出たら", reversible="1 行で戻せる"))["items"][0]["id"]
     _run(capsys, "answer", ident, "--option", "足す", "--note", "今月だけ")

@@ -14,7 +14,7 @@ import pytest
 from approval_evidence import Proofs
 from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
-from ndf.domains.ask import files, intake, store
+from ndf.domains.ask import files, intake, store, window
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import decisions, observe, shape, stocktake_asks
 from ndf.domains.run import leftover, start_conditions
@@ -72,7 +72,7 @@ def _reshaped(asked: dict[str, Any], **changed: Any) -> dict[str, Any]:
     """オーガナイザーが形を直した質問: 何が起きるかと材料を足し、利用者の言語（日本語）で書く。"""
     return {
         "source": asked["source"],
-        "question": "#123 は目的が無くなったので閉じてよいか",
+        "question": "#123「古い画面を消す」は目的が無くなったので閉じてよいか",
         "blocked": "承認があるまで、#123 は開いたまま棚卸しの対象に残る",
         "findings": ["棚卸しの判断: 目的が無くなった", "#123 を参照する Issue は無い"],
         "evidence": [{"kind": "file", "ref": "docs/design.md:1"}],
@@ -113,6 +113,43 @@ def test_フロントの無い会話では今の道のまま直に人へ出す(
     assert _listed(capsys) == [asked["id"]]
 
 
+def test_ndf_supervisor_が組む質問は言い方で止めず_forward_で人へ出すときは止める(
+    main: Path, capsys: pytest.CaptureFixture[str], organizer: None
+) -> None:
+    world = World("本文\n\n## 着手の条件\n\n- decide: 前回の件のとおり、この案と #9 で進めるか\n")
+    _cycle(world, main)
+    (decided,) = decisions.asked(str(main)).values()
+    assert "この案と #9" in json.dumps(decided, ensure_ascii=False)
+    listed = _ask(capsys, "list", "--intake")
+    assert [q["id"] for q in listed["items"]] == [decided["id"]] and "notices" not in listed["metrics"]
+    # オーガナイザーが直さずに出そうとすると、open と同じ検査で止まる
+    same = _reshaped(decided, question="前回の件のとおり、この案と #9 で進めるか")
+    same["options"] = [{"label": o["label"], "changes": o["changes"]} for o in decided["options"]]
+    same["recommendation"]["option"] = decided["options"][0]["label"]
+    got = _forward(capsys, decided, same)
+    assert got["status"] == "stopped" and _listed(capsys) == []
+    in_question = {(row["kind"], row["found"]) for row in got["items"] if row["name"] == "question"}
+    assert in_question == {("history", "前回の件"), ("vague", "この案"), ("number", "#9")}
+    assert all(row["rewrite"] for row in got["items"])
+    fixed = _forward(capsys, decided, {**same, "question": "「移行の計画」の案で進めるか"})
+    assert fixed["status"] == "ok" and _listed(capsys) == [decided["id"]]
+
+
+def test_forward_で渡さなかった項目も_受け付けの質問の文のまま検査する(
+    main: Path, capsys: pytest.CaptureFixture[str], organizer: None
+) -> None:
+    kept = window.put_question(
+        {**_reshaped({"source": "ndf-ask:cost"}), "background": "先ほどの話の続き", "evidence": []},
+        main,
+        main,
+        None,
+        intake={"state": files.HELD, "issue": None, "gate": False},
+    )
+    left_out = _forward(capsys, kept, _reshaped(kept))
+    assert [(row["kind"], row["name"]) for row in left_out["items"]] == [("history", "background")]
+    assert _forward(capsys, kept, _reshaped(kept, background="画面の整理の話"))["status"] == "ok"
+
+
 def test_人へ出した質問だけがフロントに出て_選択肢と材料と利用者の言語の文を持ち_記述欄で回答できる(
     main: Path, capsys: pytest.CaptureFixture[str], organizer: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -125,7 +162,7 @@ def test_人へ出した質問だけがフロントに出て_選択肢と材料�
     assert _listed(capsys) == []  # 断った間はフロントに出ない
     assert _forward(capsys, asked, _reshaped(asked))["status"] == "ok"
     (shown,) = _ask(capsys, "list")["items"]
-    assert shown["question"] == "#123 は目的が無くなったので閉じてよいか"
+    assert shown["question"] == "#123「古い画面を消す」は目的が無くなったので閉じてよいか"
     assert [o["label"] for o in shown["options"]] == [stocktake_asks.APPROVE, stocktake_asks.REJECT]
     assert len(shown["findings"][1:]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"  # 材料は実物から取る。1 行目は NDF が足す ID
     assert (shown["intake"]["state"], shown["intake"]["language"]) == (files.SENT_ON, "ja")

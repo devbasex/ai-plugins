@@ -58,7 +58,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 
 def _asked(capsys: pytest.CaptureFixture[str], **more: str) -> str:
     Path("q.json").write_text(json.dumps(GIVEN | more, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "q.json")["items"][0]["id"]
+    return _run(capsys, "open", "--language", "ja", "--file", "q.json")["items"][0]["id"]
 
 
 def _of_question(ident: str, **changed: Any) -> dict[str, Any]:
@@ -111,7 +111,7 @@ def test_設計とリリースの承認をまとめても_取り返しのつか�
 def test_戻し方のある質問と検証リクエストへの回答は_証拠が無くても受ける(proofs: Proofs, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(capsys, "answer", _asked(capsys, reversible="いつでも戻せる"), "--option", "消す")["status"] == "ok"
     Path("v.json").write_text(json.dumps(REQUEST, ensure_ascii=False), encoding="utf-8")
-    ident = _run(capsys, "open", "--file", "v.json")["items"][0]["id"]
+    ident = _run(capsys, "open", "--language", "ja", "--file", "v.json")["items"][0]["id"]
     assert _run(capsys, "answer", ident, "--option", verify.AS_EXPECTED)["status"] == "ok"
 
 

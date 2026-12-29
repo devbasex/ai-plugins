@@ -9,7 +9,7 @@
 Issue #123 で、本物の SSO の設定で AWS にログインできることを人に確かめてもらう。
 
 ```bash
-ndf ask open <<'JSON'
+ndf ask open --language ja <<'JSON'
 {
   "kind": "verification",
   "title": "本物の SSO の設定で、セッションから AWS にログインできること",
@@ -68,6 +68,7 @@ JSON
 | 受け入れテストの行の ID | `acceptance_test_id` | [受け入れテスト](acceptance-test.md)の行の `id`。回答を待つ間、その行は `ndf supervisor --status` の一覧から外れる | 受け入れテストでは必ず |
 
 必須の欄が欠けたリクエストと、「こうなれば正しい」の無い手順があるリクエストは、`ndf ask open` が出さずに欠けた所を返す。
+`--language` には、読む人の言語のコード（`ja` など）を渡す。言い方と言語の検査は質問と同じで、Skill `decision-request` の「`ndf ask` で聞く」にある。
 
 ## 出すときの決まり
 
