@@ -14,7 +14,7 @@ import pytest
 from approval_evidence import Proofs
 from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
-from ndf.domains.ask import intake, store
+from ndf.domains.ask import files, intake, store
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import decisions, observe, shape, stocktake_asks
 from ndf.domains.run import leftover, start_conditions
@@ -128,7 +128,7 @@ def test_人へ出した質問だけがフロントに出て_選択肢と材料�
     assert shown["question"] == "#123 は目的が無くなったので閉じてよいか"
     assert [o["label"] for o in shown["options"]] == [stocktake_asks.APPROVE, stocktake_asks.REJECT]
     assert len(shown["findings"][1:]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"  # 材料は実物から取る。1 行目は NDF が足す ID
-    assert (shown["intake"]["state"], shown["intake"]["language"]) == (intake.FORWARDED, "ja")
+    assert (shown["intake"]["state"], shown["intake"]["language"]) == (files.SENT_ON, "ja")
     assert _listed(capsys, "--intake") == []
     monkeypatch.delenv("CLAUDECODE")  # フロントの人が、選択肢でない記述欄の文だけで回答する
     answered = _ask(capsys, "answer", asked["id"], "--note", "来月まで残す", "--by", "オーナー")

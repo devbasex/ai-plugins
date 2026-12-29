@@ -26,10 +26,9 @@ from ndf import contracts
 from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, files, kids, shape, store, verify, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
+from ndf.domains.ask.files import HELD, in_intake
 
 LIMIT = "ask.intake"
-# 受け付けの状態: オーガナイザーが捌くのを待つ・人へ出した
-HELD, FORWARDED = "held", "forwarded"
 # オーガナイザーが回答したときの回答した人
 ORGANIZER = "オーガナイザー"
 # 日本語の文か（かなと漢字を含む）
@@ -58,12 +57,6 @@ def past_due(question: Mapping[str, Any], now: Optional[datetime] = None) -> boo
     """受け付けに置いてから `ask.intake` の秒を過ぎたか。"""
     at = now if now is not None else datetime.now(timezone.utc)
     return datetime.fromisoformat(question[files.ASKED_AT]) + timedelta(seconds=limits.seconds(LIMIT)) <= at
-
-
-def in_intake(question: Mapping[str, Any]) -> bool:
-    """受け付けにあり、まだ人へ出していないか。"""
-    found = question.get("intake")
-    return found is not None and found["state"] == HELD
 
 
 def shown(question: Mapping[str, Any], now: Optional[datetime] = None) -> bool:

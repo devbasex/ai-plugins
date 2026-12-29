@@ -279,6 +279,23 @@
       "fail_closed": false
     },
     {
+      "name": "ask-waiting",
+      "summary": "SessionStart（起動・切り替え・再開）で、そのリポジトリの待っている ndf ask の質問の短い ID と 1 行の要約（params.chars 字まで）を params.shown 件まで会話へ渡し、超えた分は件数と ndf ask list を書く。待っている質問が無ければ何も出さない。NDF が起動した AI（NDF_AI_CHILD と、中継の役が params.ai_roles の会話）には出さず、子どもの会話には件数だけを書き、学ぶ問いは数えない（#7576）",
+      "module": "ndf.domains.hooks.guards.ask_waiting",
+      "events": ["SessionStart"],
+      "tools": [],
+      "order": 72,
+      "strict": false,
+      "suggests": [
+        {"tool": "Bash", "input": {"command": "ndf ask show 01234567"}},
+        {"tool": "Bash", "input": {"command": "ndf ask wait 01234567", "run_in_background": true}}
+      ],
+      "deny_key": "none",
+      "limits": [],
+      "params": {"ai_roles": ["secretary", "worker", "referee"], "shown": 10, "chars": 100},
+      "fail_closed": false
+    },
+    {
       "name": "organizer",
       "summary": "SessionStart（再開を除く）でオーガナイザーの目録（skills/development-workflow/organizer-commands.json と設定 organizer.commands）を会話へ入れ、PostToolUse の Bash で ndf supervisor の結果に出来事（承認ゲート・レフェリーの対処の頼み・人の作業・新しいバージョン）があれば、使うコマンドを出来事ごとに 1 行で添える（#6510）。ビギナーモードの段階がある利用者には、目録に続けて書き方の指示（contracts/beginner/writing.json）を入れる（#6701）。範囲外の Issue の決まり（contracts/workflow/out_of_scope.md）も、バトラーを含むどの会話にも続けて入れる（#7568）",
       "module": "ndf.domains.hooks.guards.organizer",

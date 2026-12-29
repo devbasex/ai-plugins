@@ -64,7 +64,7 @@ _HUMAN_ONLY = {
     learn.SOURCE: learn.HUMAN_ONLY,
 }
 
-_ID_HELP = f"質問の ID か、その始めの {shape.SHORT} 文字以上"
+_ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -212,7 +212,7 @@ def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: 
 
 def _list_intake(questions: list[dict[str, Any]]) -> int:
     """オーガナイザーの受け付けで捌くのを待つ質問。形を直す材料なので、4 項目を写さず、元の文のまま並べる。"""
-    found = [{**beginner_exit.original_question(q), "short_id": shape.short_id(q["id"])} for q in questions if intake.triage(q) is not None]
+    found = [{**beginner_exit.original_question(q), "short_id": files.short_id(q["id"])} for q in questions if intake.triage(q) is not None]
     how = " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
     return _emit_items(found, f"受け付けで捌くのを待つ質問 {len(found)} 件。{how}")
 
@@ -429,9 +429,9 @@ def _wait_reply(ident: str) -> int:
 def _report_unresolved(start: str, found: list[dict[str, Any]]) -> int:
     """渡された ID が 1 つの質問に決まらない。何も変えず、当たった質問があれば候補を返す（#7572）。"""
     if not found:
-        return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {start}（ID か、その始めの {shape.SHORT} 文字以上を渡す）"))
+        return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {start}（ID か、その始めの {files.SHORT} 文字以上を渡す）"))
     rows = [
-        {"kind": "candidate", **{k: q[k] for k in ("id", "question", "state")}, "short_id": shape.short_id(q["id"])}
+        {"kind": "candidate", **{k: q[k] for k in ("id", "question", "state")}, "short_id": files.short_id(q["id"])}
         for q in map(beginner_exit.shown_question, found)
     ]
     named = " / ".join(f"{r['id']}「{r['question']}」（{r['state']}）" for r in rows)
