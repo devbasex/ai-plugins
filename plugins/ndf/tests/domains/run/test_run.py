@@ -587,7 +587,7 @@ def test_初期開発のフェーズでは上限まで残った指摘を_PR_に�
     folder = repo / ".ndf/run"
     folder.mkdir()
     job = flow.Job.open(7, folder, repo, outside)
-    flow.drive(job, flow.load("light"), steps.ACTIONS)  # light はレビューを 1 回だけ行う
+    flow.drive(job, flow.load("light"), steps.ACTIONS)  # light は critical が無ければレビューを 1 回だけ行う
     assert job.data["status"] == "done"
     assert outside.calls == ["ask", "check", "review", "pr", "merge", "close"]
     assert "Review: 1 回（指摘を直した 0 回）。指摘:\n- [major]" in outside.bodies[0]

@@ -57,14 +57,15 @@ def _review_untouched(job: Job, step: Mapping[str, Any], prompt: str) -> tuple[R
 
 
 def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """AI にコードの差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、初期開発なら PR に残して進み、ほかは止まる。
+    """AI にコードの差分を読ませ、`must` の重要度の指摘を直させる。`rounds` 回目にも残れば、`_end_review` が進むか止まるかを決める。
 
     2 回目からは前の回の指摘と、前の回のレビューから直した差分を指示に載せる。指摘は回の番号（`round`）を付けて記録の
     `review_findings` へ足していき、どの回の指摘も PR に残す。
     レビューを終えたら（指摘が無い・上限に当たった）記録の `review_done` を立て、直した後や CI の直しから戻っても読み直さない。
-    止まった後に再実行すると、指摘を PR に残して進む。strict へ上げた・却下で作り直したときだけ、`review_start` の後を新しい 1 回目にする。
-    工程が `reread`（直した後に読み直す重要度）を持てば（`prototype`）、前の回の指摘にその重要度が無ければ読み直さずに終える。
-    最後の回にも残れば初期開発でも止まり、`review_done` を立てないので、再実行でも読み直して、消えるまで進まない。
+    工程の `stop` の重要度（critical）が残れば、どのフェーズでも止まる。`review_done` を立てないので、再実行でも読み直して、消えるまで進まない。
+    ほかの指摘で止まった後に再実行すると、指摘を PR に残して進む。strict へ上げた・却下で作り直したときだけ、`review_start` の後を新しい 1 回目にする。
+    工程が `repair_when`（あるときだけ直す工程へ渡す重要度）を持てば（`light`）、その重要度の指摘が無い回でレビューを終える。
+    工程が `reread`（直した後に読み直す重要度）を持てば（`prototype`・`light`）、前の回の指摘にその重要度が無ければ読み直さずに終える。
     """
     if job.data.get("review_done"):
         return
@@ -85,7 +86,8 @@ def review(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     must = must_of(found.findings, step)
     kept = [*past, *({**f, "round": rounds} for f in found.findings)]
     job.charge(found.spent, found.account, reviews=rounds, review_findings=kept, review_tree=tree, **{HANDED: None})
-    if must and here < step["rounds"]:
+    repair_when = step["repair_when"] if "repair_when" in step else step["must"]
+    if here < step["rounds"] and _of(must, repair_when):
         job.save(review_fixes=job.data["review_fixes"] + 1, review_fixed=[*_fixed_rounds(job.data), rounds])
         raise _to_fix(must)
     _end_review(job, step, must, here)
@@ -95,15 +97,15 @@ def _needs_reread(job: Job, step: Mapping[str, Any], last: Sequence[Mapping[str,
     """前の回の指摘 `last` に、直した後に読み直す重要度（`reread`）があるか。`last` をまだ直す工程へ渡していなければ、渡し直す失敗を送出する。"""
     if here <= step["rounds"] and not _handed(job.data, step):  # 直す工程が落ちたか、その前に止まっていた。読まずに直しへ渡し直す
         raise _to_fix(must_of(last, step))
-    return any(f["severity"] in step["reread"] for f in last)
+    return bool(_of(last, step["reread"]))
 
 
 def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, Any]], here: int) -> None:
     """`here` 回目でレビューを終える。直すべき指摘 `must` が残れば、重要度とマージ先のフェーズで、PR に残して進むか止まるかを決める。"""
-    grave = [f for f in must if "reread" in step and f["severity"] in step["reread"]]
+    grave = _of(must, step["stop"])
     if grave:
         raise Failed(
-            f"{here} 回レビューしても {'・'.join(step['reread'])} の指摘が {len(grave)} 件残ったので、マージせずに止まる。"
+            f"{here} 回レビューしても {'・'.join(step['stop'])} の指摘が {len(grave)} 件残ったので、マージせずに止まる。"
             f"作業場所で直してもう一度実行すると読み直す:\n{finding_lines(grave)}"
         )
     job.save(review_done=True)
@@ -119,7 +121,12 @@ def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, A
 
 def must_of(findings: Sequence[Mapping[str, Any]], step: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """指摘のうち、工程が直させる重要度（`must`）のもの。"""
-    return [f for f in findings if f["severity"] in step["must"]]
+    return _of(findings, step["must"])
+
+
+def _of(findings: Sequence[Mapping[str, Any]], severities: Sequence[str]) -> list[Mapping[str, Any]]:
+    """指摘のうち、重要度が `severities` のどれかのもの。"""
+    return [f for f in findings if f["severity"] in severities]
 
 
 def finding_lines(findings: Sequence[Mapping[str, Any]]) -> str:
