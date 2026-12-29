@@ -1,4 +1,4 @@
-"""工程の中の動きを記録へ映す（#6211）: 子の AI の会話の記録が伸びる・CI と merge queue の状態が変わる間は、工程が長くても
+"""工程の中の動きを記録へ映す（#6211）: 子の AI の会話の記録が伸びる・検査の出力か CPU 時間が進む・CI と merge queue の状態が変わる間は、工程が長くても
 `ndf supervisor` が止まりとみなさず、ロックも切れない。何も変わらなければ `queue.stall` の秒の後に止まりになる。
 
 時刻は偽の時計で進める（本物の時間を待たない）。`pulse.clock` が経過、`flow.now` が記録の時刻、`lock._utc_now` がロックの時刻。"""
@@ -6,19 +6,23 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
+from ndf import process_group
 from ndf.adapters import claude, github
 from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
 from ndf.domains.relay import observe
-from ndf.domains.run import ai, flow, lock, prior, pulse, report, steps
+from ndf.domains.run import ai, flow, lock, outside as outside_mod, prior, pulse, report, steps
 from ndf.domains.run.outside import Answer, Outside
+from ndf.testing import slots
 
 from .conftest import git
 from .test_run import Fake, _with_phase
@@ -104,6 +108,84 @@ def test_子の_AI_も_CI_の状態も_20_分変わらなければ止まりと�
     assert [why for at, why in outside.seen if at < stall] == [None] * len([at for at, _ in outside.seen if at < stall])
     late = [why for at, why in outside.seen if at > stall + TICK]
     assert late and all(why is not None and f"工程 {slow}" in why for why in late)
+
+
+class Checked(Watched):
+    """工程 check の最初の検査を、本物の `Outside.command` で `minutes` 分かかる偽の子として流す（`minutes` が None なら終わらない）。
+
+    `TICK` 秒ごとに、`output` なら子の出力が、`cpu` なら子の CPU 時間が進む。`said` はその検査の結果、`stopped` は組を止めた回数。"""
+
+    pid = 2**22 + 1  # 実在しないプロセスの番号
+
+    def __init__(
+        self, main: Path, monkeypatch: pytest.MonkeyPatch, minutes: Optional[int], output: bool = False, cpu: bool = False
+    ) -> None:
+        super().__init__(main, Clock(monkeypatch), 0, False, "check")
+        self.ends = float("inf") if minutes is None else minutes * 60
+        self.output, self.cpu, self.returncode = output, cpu, 0
+        self.said: Optional[str] = None
+        self.stopped = 0
+        fake = SimpleNamespace(**{**vars(subprocess), "Popen": lambda *args, **kwargs: self})
+        monkeypatch.setattr(outside_mod, "subprocess", fake)
+        monkeypatch.setattr(process_group, "stop_group", lambda proc: setattr(self, "stopped", self.stopped + 1))
+        monkeypatch.setattr(process_group, "tree_cpu_seconds", lambda pid: self.clock.elapsed if self.cpu else 1.0)
+
+    def poll(self) -> Optional[int]:
+        return None if self.clock.elapsed < self.ends else 0
+
+    def communicate(self, timeout: float) -> tuple[str, None]:
+        row = report.progress_rows(self.main / ".ndf/run", [7])[0]
+        self.seen.append((self.clock.elapsed, run_progress.stalled_reason(row, self.clock.at())))
+        self.clock.elapsed += timeout
+        if self.clock.elapsed >= self.ends:
+            return "", None
+        raise subprocess.TimeoutExpired("検査", timeout, output=b"." * int(self.clock.elapsed) if self.output else None)
+
+    def command(self, command: str, worktree: Path, seconds: float, env: Optional[dict] = None) -> Optional[str]:
+        if self.slow == "check":
+            self.slow, self.seconds = "", seconds
+            self.said = Outside.command(self, command, worktree, seconds, env)
+        return super().command(command, worktree, seconds, env)
+
+
+@pytest.mark.parametrize("moves", ["output", "cpu"])
+def test_検査の出力か_CPU_時間が進む間は_20_分を超えても止まりにならない(repo: Path, monkeypatch: pytest.MonkeyPatch, moves: str) -> None:
+    outside = Checked(repo, monkeypatch, 40, **{moves: True})
+    assert _drive(repo, outside)["status"] == "done"
+    assert outside.said is None and outside.stopped == 0
+    assert outside.seen[-1][0] > limits.seconds(run_progress.STALL)
+    assert [at for at, why in outside.seen if why is not None] == []
+
+
+def test_検査の出力も_CPU_時間も_20_分進まなければ止まりとして扱う(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outside = Checked(repo, monkeypatch, 40)
+    _drive(repo, outside)
+    stall = limits.seconds(run_progress.STALL)
+    assert all(why is None for at, why in outside.seen if at < stall)
+    late = [why for at, why in outside.seen if at > stall + TICK]
+    assert late and all(why is not None and "工程 check" in why for why in late)
+
+
+def test_CPU_を使い続けて終わらない検査は_検査の上限の秒で止まる(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outside = Checked(repo, monkeypatch, None, cpu=True)
+    _drive(repo, outside)
+    assert outside.said is not None and outside.stopped == 1
+    assert outside.seen[-1][0] < outside.seconds <= outside.seen[-1][0] + TICK  # 上限の秒ちょうどで待つのをやめる
+
+
+def test_テストのスロットを長く待った検査は_始めた時に動きとして映す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outside, moved = Checked(tmp_path, monkeypatch, 60), []
+    monkeypatch.setattr(outside, "communicate", lambda timeout: ("", None))
+
+    @contextmanager
+    def waited(*args: Any) -> Iterator[slots.Held]:
+        outside.clock.elapsed += 1500  # スロットを待った秒
+        yield slots.Held()
+
+    monkeypatch.setattr(slots, "gate", waited)
+    with pulse.watch_step(lambda: moved.append(outside.clock.elapsed)):
+        assert Outside.command(outside, "検査", tmp_path, 60) is None
+    assert moved == [1500]
 
 
 def test_ロックの期限が_30_分でも_60_分を超える工程の間は切れない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
