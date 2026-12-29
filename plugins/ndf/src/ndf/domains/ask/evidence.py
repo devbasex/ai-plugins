@@ -16,8 +16,10 @@ from ndf.contracts import limits
 from ndf.safe_read import read_regular
 
 LIMIT = "ask.excerpt"
+MAX_CHARS = "max_chars"  # 上限の設定の、字の数の項目
+REDACTED = "redacted"  # 本文の中の秘密を伏せたかの項目
 _PLACE = re.compile(r"(?P<path>.+?)(?::(?P<start>\d+)(?:-(?P<end>\d+))?)?")
-_ISSUE = re.compile(r"(?:https://github\.com/(?P<url>[\w.-]+/[\w.-]+)/(?:issues|pull)/|(?P<repo>[\w.-]+/[\w.-]+)?#)(?P<number>\d+)")
+ISSUE = re.compile(r"(?:https://github\.com/(?P<url>[\w.-]+/[\w.-]+)/(?:issues|pull)/|(?P<repo>[\w.-]+/[\w.-]+)?#)(?P<number>\d+)")
 
 
 class EvidenceError(Exception):
@@ -33,30 +35,44 @@ def collect_evidence(given: Mapping[str, Any], cwd: Path) -> dict[str, Any]:
     else:
         text, span = _place_text(given["ref"], cwd, need_line=given["kind"] == "file")
     excerpt, clipped, redacted = _excerpt(text, span, tail=given["kind"] == "output")
-    return {**given, **url, "excerpt": excerpt, "clipped": clipped, "redacted": redacted}
+    return {**given, **url, "excerpt": excerpt, "clipped": clipped, REDACTED: redacted}
+
+
+def split_place(ref: str) -> tuple[str, Optional[tuple[int, int]]]:
+    """`<パス>:<始め>-<終わり>` を、パスと書かれたままの行の範囲（始めと終わり。1 から数える）に分ける。範囲の指定が無ければ None。"""
+    found = _PLACE.fullmatch(ref)
+    if found is None:
+        raise EvidenceError(f"<パス>:<行> か <パス>:<始め>-<終わり> で書く: {ref}")
+    if found["start"] is None:
+        return found["path"], None
+    return found["path"], (int(found["start"]), int(found["end"] or found["start"]))
+
+
+def check_rows(text: str, rows: tuple[int, int], ref: str) -> None:
+    """行の範囲がファイルの中に無ければ `EvidenceError`。"""
+    count = len(text.splitlines())
+    if not 1 <= rows[0] <= rows[1] <= count:
+        raise EvidenceError(f"行の範囲がファイルの中に無い（{count} 行のファイル）: {ref}")
 
 
 def _place_text(ref: str, cwd: Path, need_line: bool) -> tuple[str, Optional[tuple[int, int]]]:
     """ファイルの全文と、指された行の範囲（始まりは 0 から数え、終わりは含まない）。範囲の指定が無ければ None。"""
-    found = _PLACE.fullmatch(ref)
-    if found is None or (need_line and found["start"] is None):
+    path, rows = split_place(ref)
+    if need_line and rows is None:
         raise EvidenceError(f"<パス>:<行> か <パス>:<始め>-<終わり> で書く: {ref}")
-    read = read_regular((cwd / found["path"]).resolve())
+    read = read_regular((cwd / path).resolve())
     if read is None:
-        raise EvidenceError(f"ファイルが無いか読めない: {found['path']}")
+        raise EvidenceError(f"ファイルが無いか読めない: {path}")
     text = read[0].decode("utf-8", errors="replace")
-    if found["start"] is None:
+    if rows is None:
         return text, None
-    start, end = int(found["start"]), int(found["end"] or found["start"])
-    count = len(text.splitlines())
-    if not 1 <= start <= end <= count:
-        raise EvidenceError(f"行の範囲がファイルの中に無い（{count} 行のファイル）: {ref}")
-    return text, (start - 1, end)
+    check_rows(text, rows, ref)
+    return text, (rows[0] - 1, rows[1])
 
 
 def _issue_text(ref: str, cwd: Path) -> tuple[str, str]:
     """GitHub の Issue か PR の URL と、題と本文。"""
-    found = _ISSUE.fullmatch(ref)
+    found = ISSUE.fullmatch(ref)
     if found is None:
         raise EvidenceError(f"#<番号>・<所有者>/<リポジトリ>#<番号>・Issue か PR の URL で書く（コメントは指せない）: {ref}")
     repo = found["url"] or found["repo"] or github_pulls.default_repo(cwd, EvidenceError)
@@ -82,6 +98,6 @@ def _excerpt(text: str, span: Optional[tuple[int, int]], tail: bool) -> tuple[st
     top = int(limits.value(LIMIT, "count"))
     start, end = span or (max(0, len(lines) - top) if tail else 0, len(lines))
     stop = min(end, start + top)
-    excerpt, chars = "\n".join(masked[start:stop]), int(limits.value(LIMIT, "max_chars"))
+    excerpt, chars = "\n".join(masked[start:stop]), int(limits.value(LIMIT, MAX_CHARS))
     clipped = stop < end or (span is None and start > 0) or len(excerpt) > chars
     return excerpt[:chars], clipped, masked[start:stop] != lines[start:stop]
