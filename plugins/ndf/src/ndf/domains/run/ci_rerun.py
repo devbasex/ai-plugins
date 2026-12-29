@@ -111,5 +111,5 @@ def note(data: Mapping[str, Any]) -> str:
     for row in rows:
         where = " ".join(r["failed"] for r in row["runs"])
         names = ", ".join(row["checks"]) or "先頭に落ちたチェックは無い"
-        lines.append(f"- {row['head'][:12]}（{names}）{' '.join(redact(line) for line in row['reason'].splitlines())} {where}".rstrip())
+        lines.append(f"- {row['head'][:12]}（{names}）{' '.join(redact(row['reason']).splitlines())} {where}".rstrip())
     return "\n".join([f"CI の再実行: {len(rows)} 回。一時的な失敗と見分けた理由と、落ちた回の実行:", *lines]) + "\n\n"

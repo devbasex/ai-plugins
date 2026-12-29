@@ -7,7 +7,7 @@ Issue・コメント・本文を書く操作は、このエントリポイント
 | すべて | 秘密（秘密の環境変数の値とトークンの形。`run_log.redact`） |
 | 公開（`PUBLIC`）と、公開範囲を読めない（`UNKNOWN`） | 上に加えて、公開でないリポジトリへの参照・`/home/<人>` と `/Users/<人>`・メール・手元のアカウント名 |
 
-落とした所は固定の文に置き換え、種類ごとの件数を `Published.dropped` で返す。参照の公開範囲は本文に出る
+落とした所は固定の文に置き換え、種類ごとの件数を `Published.dropped` で返し、標準エラーにも出す。参照の公開範囲は本文に出る
 リポジトリをまとめて 1 回のクエリで読み、読めないリポジトリは公開でないとして扱う（伏せる側へ倒す）。
 書き先の公開範囲を読めないときも、公開の書き先と同じ検査をかける（未検査の本文を送らない）。
 """
@@ -23,7 +23,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from ndf.adapters import github_create, run_log
+from ndf.adapters import github_create, run_log, secret_lines
 from ndf.adapters.github import GitHub, same_repo
 from ndf.adapters.github_pulls import PUBLIC, UNKNOWN
 
@@ -74,6 +74,16 @@ class DropKind(StrEnum):
     HOME = "home"
     EMAIL = "email"
     ACCOUNT = "account"
+
+
+# 落としたことを書いた側へ知らせるときの、種類の名前
+DROP_NAMES = {
+    DropKind.SECRET: "秘密",
+    DropKind.PRIVATE_REF: "非公開のリポジトリへの参照",
+    DropKind.HOME: "利用者のホーム",
+    DropKind.EMAIL: "メール",
+    DropKind.ACCOUNT: "アカウント名",
+}
 
 
 class Scrubbed(NamedTuple):
@@ -165,17 +175,17 @@ def _hidden_spans(
                 marked.append((m.start(), m.end(), False))
     if bare is not None and bare.lower() in lowered:
         marked += [(m.start(), m.end(), False) for m in _bare_repo(bare).finditer(text)]
-    return run_log.union_marked_spans(marked)
+    return secret_lines.union_marked_spans(marked)
 
 
 def _drop_hidden(
     text: str, private: set[str], bare: Optional[str] = None, secrets: Optional[list[str]] = None
 ) -> tuple[str, dict[str, int]]:
     spans = _hidden_spans(text, private, bare, secrets)
-    dropped = Counter[str](DropKind.SECRET if secret else DropKind.PRIVATE_REF for _, _, secret in spans)
-    if dropped[DropKind.SECRET]:
-        dropped[DropKind.SECRET] = 1
-    masked = run_log.replace_spans(text, [(start, end, run_log.MASK if secret else PRIVATE_REF_TEXT) for start, end, secret in spans])
+    # 前に伏せた所（`https://[REDACTED]@...`）はもう一度当たるが、落としたものに数えない
+    fresh = [secret for start, end, secret in spans if text[start:end] != run_log.MASK]
+    dropped = Counter[str](DropKind.SECRET if secret else DropKind.PRIVATE_REF for secret in fresh)
+    masked = secret_lines.replace_spans(text, [(start, end, run_log.MASK if secret else PRIVATE_REF_TEXT) for start, end, secret in spans])
     return masked, dict(dropped)
 
 
@@ -270,7 +280,7 @@ def _steady_scrub(
     """
     pieces: list[tuple[str, bool]] = []
     at = 0
-    for start, end in run_log.union_spans([(s, e) for s, e in spans if s < e]):
+    for start, end in secret_lines.union_spans([(s, e) for s, e in spans if s < e]):
         pieces += [(text[at:start], False), (text[start:end], True)]
         at = end
     pieces.append((text[at:], False))
@@ -281,8 +291,6 @@ def _steady_scrub(
             got = scrub(piece, public, private, () if inside else accounts, bare, [] if inside else None)
             parts.append(got.text)
             dropped.update(got.dropped)
-    if dropped[DropKind.SECRET]:
-        dropped[DropKind.SECRET] = 1
     return Scrubbed("".join(parts), dict(dropped))
 
 
@@ -347,7 +355,8 @@ class Publisher:
             self._seen.update({r.lower(): v for r, v in self.hub.visibilities(unread).items()})
 
     def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
-        """書く本文（題と本文など）を検査した結果と、落とした所の種類ごとの件数の和。
+        """書く本文（題と本文など）を検査した結果と、落とした所の種類ごとの件数の和。落とした所があれば、種類と件数だけを標準エラーと
+        実行の記録へ知らせる（値は出さない）。
 
         `assume_public` が真なら書き先の公開範囲を照会せず、公開の書き先として伏せる（受け手が書き先の閲覧者と限らない結果）。
         `steady` を渡すと、それが返す範囲の内側を打つ環境に依らない規則で検査し（`_steady_scrub`）、内側に秘密の環境変数の値が
@@ -363,7 +372,11 @@ class Publisher:
             if any(_overlaps(hit, inner) for text, inner in zip(texts, spans) for hit in _env_secret_spans(text)):
                 raise SteadySecret("変更点のブロックに秘密の環境変数の値がある")
             got = [_steady_scrub(text, inner, exposed, private, self.accounts, bare) for text, inner in zip(texts, spans)]
-        return [g.text for g in got], dict(sum((Counter(g.dropped) for g in got), Counter()))
+        dropped = dict(sum((Counter(g.dropped) for g in got), Counter()))
+        if dropped:
+            counts = "・".join(f"{DROP_NAMES[DropKind(kind)]} {count} 件" for kind, count in dropped.items())
+            run_log.diag(f"{self.hub.repo} へ書く本文の検査で伏せた: {counts}")
+        return [g.text for g in got], dropped
 
     def locate(self, text: str) -> list[tuple[int, str]]:
         """`text` の全体を `steady=whole` と同じ規則で調べ、当たった所の行番号（1 から）と種類（`HitKind`）を返す。

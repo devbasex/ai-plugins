@@ -19,8 +19,8 @@ from .conftest import git
 
 
 def masked(text: str) -> str:
-    """PR の本文へ載せる形の要約（行ごとに伏せ字の処理を通す）。"""
-    return "\n".join(redact(line) for line in text.splitlines())
+    """PR の本文へ載せる形の要約（伏せ字の処理を通す）。"""
+    return "\n".join(redact(text).splitlines())
 
 
 class Fake(Outside):
@@ -392,12 +392,12 @@ def test_commit_の_hook_がテストだけのコミットを断ったら_迂回
     assert any(r.startswith("テストの順序: ") for r in data["approval"]["risks"])
 
 
-def test_AI_の要約の秘密の形の行は伏せて_PR_の本文へ載せる(repo: Path) -> None:
+def test_AI_の要約の秘密の形の値は伏せて_PR_の本文へ載せる(repo: Path) -> None:
     outside = Fake(repo)
     outside.summary = "直した\ntoken = abcdefghijklmnop"  # 作り物の値
     drive(repo, outside)
     [body] = outside.bodies
-    assert "abcdefghijklmnop" not in body and "直した\n（伏せた）" in body
+    assert "abcdefghijklmnop" not in body and "直した\ntoken = （伏せた）" in body
 
 
 def test_却下すると理由を渡して実装からやり直し_設計とレビューもやり直して承認で止まる(repo: Path) -> None:
@@ -557,7 +557,7 @@ def test_秘密に見える値を含む指摘は_PR_の本文で伏せ字にな�
     folder.mkdir()
     job = flow.Job.open(7, folder, repo, outside)
     flow.drive(job, flow.load("light"), steps.ACTIONS)
-    assert token not in outside.bodies[0] and "指摘:\n（伏せた）\n" in outside.bodies[0]
+    assert token not in outside.bodies[0] and "ログに （伏せた） が出る" in outside.bodies[0]
 
 
 def test_上限まで指摘が残れば初期開発の外では止まり_再実行で_PR_に残して進む(repo: Path) -> None:
