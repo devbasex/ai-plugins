@@ -15,7 +15,7 @@
 - 文の決まり:
 {guide_rules}
 - {skills_rule}
-  - {skills}/document-drafting/SKILL.md: どちらかを書くとき（「語の選び方」だけ）
+  - {skills}/document-drafting/SKILL.md: どちらかを書くとき（「語の選び方」の章だけ）
   - {skills}/document-drafting/references/type-manual.md: マニュアルを書くとき（改訂で前のバージョンを残す決まりは当たらない）
 
 テスト手順書の書き方:
