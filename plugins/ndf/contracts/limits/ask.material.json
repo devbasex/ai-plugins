@@ -1,0 +1,8 @@
+{
+  "summary": "ndf ask の inline の資料 1 つに載せられる全文の大きさの上限（count は行、max_chars は字。#7575）。根拠の抜粋 1 件（contracts/limits/ask.excerpt.json の 48 行・4,000 字）の 20 件分で、フロントが読む根拠の件数の上限に合わせる。超えた資料は切らずに断る",
+  "count": 960,
+  "max_chars": 80000,
+  "read_by": [
+    "ndf.domains.ask.materials"
+  ]
+}
