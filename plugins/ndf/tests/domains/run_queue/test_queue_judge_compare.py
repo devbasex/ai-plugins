@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -227,6 +228,52 @@ def test_残す日数を過ぎたら回答_材料_書き出しを消し_数は�
     assert not list((desk.store / judge_compare.TEXTS).iterdir()) and not exported.exists()
     desk.judge()
     assert len(desk.started) == 1  # 数の記録が残るので、もう一度始めない
+
+
+def test_会話の項目は形ごとに残し_失敗は会話もトークンの量も持たない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk = Desk(tmp_path, monkeypatch)
+    desk.acts = {RESUME: _failing(Failed("落ちた: 理由", spent=Spend(0.2, tokens=Usage(1, 2, 3, 4), unread=1)))}
+    desk.judge_with_others()
+    rows = {r["arm"]: r for r in desk.rows()}
+    kept = str(judge_compare.secretary.talk_dir(desk.main, rows[SECRETARY]["talk"]["session"]))
+    assert {arm: r["folder"] for arm, r in rows.items()} == {FRESH: None, RESUME: None, SECRETARY: kept, RULES: None}
+    assert {arm: r["form"] for arm, r in rows.items()} == judge_compare_decide.FORMS
+    names = ("new_tokens", "cache_read_tokens", "usd", "error", "back_to_fresh", "restarted", "talk")
+    assert [rows[RESUME][n] for n in names] == [None, None, 0.2, "Failed: 落ちた", None, None, None]
+    assert list(rows[SECRETARY]) == [
+        "judgment", "repo", "arm", "at", "seconds", *names[:4], "form", "back_to_fresh", "restarted", "talk", "folder",
+    ]  # fmt: skip
+
+
+def test_片付けは日数を過ぎたリポジトリの会話の記録と_記録の無い古い材料だけを消す(tmp_path: Path) -> None:
+    store, now = tmp_path / judge_compare.FOLDER, datetime.now(timezone.utc)
+    aged = now - timedelta(days=int(limits.value(judge_compare.KEEP, "count")) + 1)
+    texts = store / judge_compare.TEXTS
+    exports = store / judge_compare.EXPORTS
+    for made in (texts, exports, tmp_path / "old", tmp_path / "new"):
+        made.mkdir(parents=True)
+    ages = {"old": aged, "new": now}
+    for repo, at in ages.items():
+        transcript = tmp_path / f"{repo}.jsonl"
+        for path in (texts / f"{repo}.jsonl", texts / f"{repo}.jsonl.lock", texts / f"stray-{repo}.jsonl", transcript):
+            path.touch()
+        os.utime(texts / f"stray-{repo}.jsonl", (at.timestamp(), at.timestamp()))
+        (exports / f"{judge_compare._store_key(repo)}.json").touch()
+        row = {
+            "judgment": repo,
+            "repo": repo,
+            "at": at.isoformat(),
+            "talk": {"transcript": str(transcript)},
+            "folder": str(tmp_path / repo),
+        }
+        private_rows.write_row(store / judge_compare.ROWS, row)
+        # 会話を残さなかった呼び出しと、全文がもう無い判断
+        private_rows.write_row(store / judge_compare.ROWS, {**row, "judgment": f"gone-{repo}", "talk": None, "folder": None})
+    judge_compare.prune_texts(tmp_path, now)
+    assert sorted(p.name for p in texts.iterdir()) == ["new.jsonl", "new.jsonl.lock", "stray-new.jsonl"]
+    assert [p.name for p in exports.iterdir()] == [f"{judge_compare._store_key('new')}.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [judge_compare.FOLDER, "new", "new.jsonl"]
+    assert len(private_rows.whole_rows(store / judge_compare.ROWS)) == 4
 
 
 # --- 採点 ----------------------------------
