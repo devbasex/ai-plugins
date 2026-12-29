@@ -52,6 +52,12 @@ def question_of(folder: Path, ident: str) -> Optional[dict[str, Any]]:
     return files.question_at(folder, ident) if shape.is_id(ident) else None
 
 
+def resolve(folder: Path, start: str) -> list[dict[str, Any]]:
+    """ID の始めの部分（`shape.SHORT` 文字以上。全部の ID も）に当たる質問を、出した順に並べる。終わった質問も探す（#7572）。"""
+    names = [n for n in os.listdir(folder) if n.startswith(start)] if shape.is_start(start) else []
+    return sorted((q for n in names if (q := question_of(folder, n)) is not None), key=lambda q: q["asked_at"])
+
+
 def _present_question(folder: Path, ident: str) -> dict[str, Any]:
     """在ると分かっている質問 1 つと今の状態。質問は消さないので、呼ぶ側が 1 度確かめれば無くならない。"""
     found = question_of(folder, ident)

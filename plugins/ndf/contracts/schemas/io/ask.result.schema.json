@@ -76,7 +76,7 @@
     },
     "items": {
       "type": "array",
-      "description": "質問か検証リクエストか学ぶ問い（断った open では、項目ごとの誤り）",
+      "description": "質問か検証リクエストか学ぶ問い（断った open では、項目ごとの誤り。渡した ID が 2 つ以上に当たったときは、候補）",
       "items": {
         "anyOf": [
           {
@@ -93,12 +93,53 @@
           },
           {
             "$ref": "#/$defs/problem"
+          },
+          {
+            "$ref": "#/$defs/candidate"
           }
         ]
       }
     }
   },
   "$defs": {
+    "candidate": {
+      "type": "object",
+      "description": "渡した ID の始めの部分に当たった質問 1 件（#7572）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "short_id",
+        "question",
+        "state"
+      ],
+      "properties": {
+        "kind": {
+          "const": "candidate",
+          "description": "候補であることのマーカー"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID（全部）"
+        },
+        "short_id": {
+          "type": "string",
+          "description": "短い ID"
+        },
+        "question": {
+          "type": "string",
+          "description": "何を決めるか（質問の 1 文）"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "answered",
+            "retracted"
+          ],
+          "description": "回答を待っている・回答が来た・取り下げた"
+        }
+      }
+    },
     "problem": {
       "type": "object",
       "description": "質問の項目の誤り 1 件",

@@ -1,0 +1,1 @@
+{"term": "依頼の ID", "context": "ndf-workflow", "meaning": "人へ見せる質問・検証リクエストの先頭の行の見出し。短い ID を書き、人が聞き返すときに写せるようにする", "source": "plugins/ndf/src/ndf/domains/ask/brief.py"}

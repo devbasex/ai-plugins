@@ -71,7 +71,7 @@ graph TB
 | `domains/ask/revise.py`（新規） | 出した後の直しを検査して追記し、直した後の中身と経緯を返す |
 | `hooks/guards/ask_waiting.py`（新規） | 会話の始めに、待っている質問の短い ID と要約を渡す |
 | `domains/ask/store.py`（変更） | 短い ID を、全サブコマンドの入り口で 1 件に決める |
-| `domains/ask/evidence.py`・`shape.py`・`verify.py`・`intake.py`・`window.py`・`cli.py`・`files.py`（変更） | 新しい項目・検査・写しを、今の口につなぐ |
+| `domains/ask/evidence.py`・`shape.py`・`verify.py`・`intake.py`・`window.py`・`cli.py`・`files.py`・`beginner_exit.py`（変更） | 新しい項目・検査・写しを、今の口につなぐ |
 | `domains/queue/decisions.py`・`stocktake_asks.py`・`status.py`・`settle_release.py`、`domains/run/outcome.py`（変更） | 自分で組む質問と承認の行に、同じ 4 項目を付ける |
 | `domains/queue/verifications.py`・`world.py`（変更） | 別のリポジトリの Issue に回答を書く |
 
@@ -144,7 +144,7 @@ graph TB
 | `ndf ask forward <ID>` | 同じ検査を通す。`asks_for` と `target` は省けば受け付けの質問のものを使い、違う値なら断る |
 | `ndf ask revise <ID> --reason <理由> --language <言語> [--file <JSON>]`（新規） | 変える項目だけの JSON を受け、同じ ID のまま直す |
 | `ndf ask answer <ID> --revision <番号>` | `--revision` を任意で足す。読んだ中身が何回目の直しの後かを渡す |
-| `ndf ask show <ID>` | 要約に全文を返す: 4 項目・分かったこと・資料（`inline` は全文）・選択肢か手順・推奨・出した理由・直した経緯・状態・回答 |
+| `ndf ask show <ID>` | 要約に全文を返す: 4 項目・分かったこと・根拠・選択肢・推奨（検証リクエストは手順）・資料（`inline` は全文）・出した理由・直した経緯・状態・回答。学ぶ問いは、質問の文と状態だけを返す |
 | `ndf ask list` | 項目に `short_id` を足し、今の項目へ写した形を返す。`--intake` は、オーガナイザーが形を直す元なので写さない |
 
 `show` の「出した理由」は、区分・決めないと止まるもの（`blocked`）・出した会話か工程・元の `decide:` の行から組みます。新しい項目は足しません。
@@ -236,7 +236,7 @@ graph TB
 # 承認の依頼: 移行の計画を承認するか
 
 - 頼んでいること: 承認
-- 対象: 移行の計画（版 a1b2c3d） https://github.com/…/blob/a1b2c3d…/docs/plan.md
+- 対象: 移行の計画（バージョン a1b2c3d） https://github.com/…/blob/a1b2c3d…/docs/plan.md
 - 背景: 質問の保存先を新しいサーバーへ移す作業の話。移行の間は 1 時間止まる
 - すぐ起きること: 今夜 22 時に移行を始める
 - 依頼の ID: 9f3a1c20（直し 2 回目）
@@ -255,7 +255,7 @@ graph TB
 - 写した後に、質問は `findings` か `evidence` が 20 件を超える、検証リクエストは 1 つの文が 2,000 字を超えるなら、出さずに断る。フロントで黙って切れるのを防ぐ。対象も資料も無い前の形の質問には、依頼の ID の行だけを足し、この検査は掛けない
 - したがって `inline` に載せられるのは、質問では 48 行・4,000 字の塊で最大 20 件（根拠と合わせた数）、検証リクエストでは準備の文と合わせて 2,000 字までになる。上限は `contracts/limits/ask.material.json` に置く
 - 根拠が PR なら、`url` は `/pull/<番号>` にする
-- 端末（フロントの無い会話）では、同じ 5 行を `AskUserQuestion` の質問の文に入れ、全文を `metrics.material_text` で返す
+- 端末（フロントの無い会話）では、質問を残さず ID が無いので、依頼の ID を除く 4 行を `AskUserQuestion` の質問の文に入れ、全文を `metrics.material_text` で返す
 
 ### `ndf supervisor` と `ndf run` が組む依頼
 
@@ -497,6 +497,8 @@ sequenceDiagram
 | --- | --- | --- |
 | 依頼の 4 項目 | 質問・承認の依頼・検証リクエストの先頭に置く、頼んでいること・対象・背景・すぐ起きること | 追加 |
 | 短い ID | `ndf ask` の質問の ID の始めの 8 文字 | 追加 |
+| 依頼の ID | 人へ見せる依頼の先頭の行の見出し。短い ID を書く | 追加 |
+| 承認の依頼 | `ndf ask` の質問のうち、頼んでいること（`asks_for`）が承認のもの | 追加 |
 | 依頼元の Issue | 別のリポジトリの Issue を対象にした検証リクエストで、その確認を必要としている、出した側の Issue | 追加 |
 
 ## テスト設計
