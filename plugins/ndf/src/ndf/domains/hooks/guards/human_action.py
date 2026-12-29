@@ -15,7 +15,7 @@ from ndf.domains.hooks.verdict import Verdict, deny
 
 REASON = (
     "この会話には質問の受け手（フロント）があり、人の操作を待つコマンド（{command}）を前景で打つと会話が止まる。"
-    "Bash の run_in_background で裏で流し、出力の URL やコードは `ndf ask open`（source は ndf-ask:human-action）で人へ伝える。"
+    "Bash の run_in_background で裏で流し、出力の URL やコードは `ndf ask open --language <言語>`（source は ndf-ask:human-action）で人へ伝える。"
 )
 
 

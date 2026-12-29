@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,14 +25,12 @@ from ndf import contracts
 from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, files, kids, shape, store, verify, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
+from ndf.domains.ask.files import HELD, in_intake
+from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, TARGET
 
 LIMIT = "ask.intake"
-# 受け付けの状態: オーガナイザーが捌くのを待つ・人へ出した
-HELD, FORWARDED = "held", "forwarded"
 # オーガナイザーが回答したときの回答した人
 ORGANIZER = "オーガナイザー"
-# 日本語の文か（かなと漢字を含む）
-_JAPANESE = re.compile("[぀-ヿ一-鿿]")
 
 
 def _reshaped_fields() -> list[str]:
@@ -60,12 +57,6 @@ def past_due(question: Mapping[str, Any], now: Optional[datetime] = None) -> boo
     return datetime.fromisoformat(question[files.ASKED_AT]) + timedelta(seconds=limits.seconds(LIMIT)) <= at
 
 
-def in_intake(question: Mapping[str, Any]) -> bool:
-    """受け付けにあり、まだ人へ出していないか。"""
-    found = question.get("intake")
-    return found is not None and found["state"] == HELD
-
-
 def shown(question: Mapping[str, Any], now: Optional[datetime] = None) -> bool:
     """フロントに出すか: 受け付けを通らない質問・人へ出した質問・捌かれずに時間を過ぎた質問。学ぶ問いは出さない。"""
     return not files.is_learn(question) and (not in_intake(question) or past_due(question, now))
@@ -88,24 +79,48 @@ def organizer_refusal(question: Mapping[str, Any], env: Mapping[str, str]) -> Op
     return "人だけが回答する承認（設計の承認・要求の承認・リリースの承認・取り返しのつかない操作）は、オーガナイザーが代わりに承認しない。形を確かめて `ndf ask forward` で人へ出す"
 
 
-def _language_problem(reshaped: Mapping[str, Any], language: str) -> Optional[str]:
-    """人へ出す文が利用者の言語か。日本語（`ja`）は、質問・止まっているもの・選択肢の変わることにかなか漢字を求める。"""
-    if not language.strip():
-        return "--language に利用者の言語（ja など）を渡す"
-    if language.split("-")[0] != "ja":
-        return None
-    texts = [reshaped["question"], reshaped["blocked"], *(o["changes"] for o in reshaped["options"])]
-    foreign = [t for t in texts if not _JAPANESE.search(t)]
-    return f"利用者の言語（{language}）で書いていない文がある: {' / '.join(foreign)}" if foreign else None
+def with_kept(question: Mapping[str, Any], reshaped: Any) -> Any:
+    """受け付けの質問 `question` に、直した項目 `reshaped` を重ねた、人へ出る中身。`reshaped` の形が違えばそのまま返す。"""
+    if not isinstance(reshaped, Mapping):
+        return reshaped
+    return {k: question[k] for k in _reshaped_fields() if k in question} | dict(reshaped)
 
 
-def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str, only_choices: bool = False) -> Optional[str]:
+def completed(question: Mapping[str, Any], reshaped: Any) -> Any:
+    """`reshaped` で省いた項目のうち、出す前に確かめるもの（頼んでいること・対象・資料）を、受け付けの質問から渡す形で補う。"""
+    if not isinstance(reshaped, Mapping):
+        return reshaped
+    held = {k: question[k] for k in (ASKS_FOR, TARGET, MATERIALS) if k in question}
+    if TARGET in held:
+        held[TARGET] = _as_given(held[TARGET])
+    if MATERIALS in held:
+        held[MATERIALS] = [_as_given(m) for m in held[MATERIALS]]
+    return {**held, **reshaped}
+
+
+def _as_given(material: Mapping[str, Any]) -> dict[str, Any]:
+    """残した対象か資料を、渡す形に戻す（確かめた結果を除き、確かめ直せるようにする）。"""
+    return {k: material[k] for k in ("kind", "place", "title", "version") if k in material}
+
+
+def _changed_subject(question: Mapping[str, Any], reshaped: Mapping[str, Any]) -> Optional[str]:
+    """受け付けの質問が決めた、頼んでいることか対象を変えているか。変えていれば断る理由。"""
+    if ASKS_FOR in question and reshaped[ASKS_FOR] != question[ASKS_FOR]:
+        return f"頼んでいること（{ASKS_FOR}）は変えない: {question[ASKS_FOR]}"
+    if TARGET in question and any(reshaped[TARGET][k] != question[TARGET][k] for k in ("kind", "place")):
+        return f"対象（{TARGET}）は変えない: {question[TARGET]['place']}"
+    return None
+
+
+def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], only_choices: bool = False) -> Optional[str]:
     """形を直した質問 `reshaped`（`ask.schema.json` の input）を人へ出せるか。出せないなら理由。
     `only_choices` は、選択肢の数を減らして出す利用者か（#6701）。"""
     if not in_intake(question) or question["state"] != files.WAITING:
         return "受け付けでオーガナイザーが捌くのを待っている質問ではない"
     if reshaped["source"] != question["source"]:
         return f"区分（source）は変えない: {question['source']}"
+    if (changed := _changed_subject(question, reshaped)) is not None:
+        return changed
     if approval_proof.needs_proof(question) and "reversible" in reshaped:
         return "戻し方（reversible）を足さない。足すと、本人の回答の証拠が要る質問でなくなる"
     labels = sorted(o["label"] for o in question["options"])
@@ -114,7 +129,7 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], la
     if given != labels and not fewer:
         # 選択肢の名前で回答を Issue へ写すので、名前は変えず、変わること・比べる観点・見本を書き直す
         return f"選択肢の名前は変えない（{'・'.join(labels)}）。変わること（changes）と比べる観点・見本を直す"
-    return _language_problem(reshaped, language)
+    return None
 
 
 def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str) -> bool:

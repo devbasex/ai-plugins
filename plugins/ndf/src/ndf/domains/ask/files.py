@@ -28,11 +28,24 @@ REPLIED = "ask-replied"  # 学ぶ問い（`learn`）を終わらせない返事�
 ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
 LEARN = "ndf-ask:learn"  # 学ぶ問いの区分（#6736）
+HELD, SENT_ON = "held", "forwarded"  # 受け付け（`intake`）の状態: オーガナイザーが捌くのを待つ・人へ出した（#6518）
+SHORT = 8  # 短い ID の長さ。人が書き写して指す（#7572）
 
 
 def is_learn(question: Mapping[str, Any]) -> bool:
     """学ぶ問いか。回答が任意なので、回答待ちにも知らせにも数えない。"""
     return question.get("source") == LEARN
+
+
+def in_intake(question: Mapping[str, Any]) -> bool:
+    """受け付けにあり、まだ人へ出していないか。"""
+    found = question.get("intake")
+    return found is not None and found["state"] == HELD
+
+
+def short_id(ident: str) -> str:
+    """短い ID。"""
+    return ident[:SHORT]
 
 
 def question_file(folder: Path, row: str, ident: str) -> Path:
@@ -67,7 +80,7 @@ def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
     """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。検証リクエストには、回答で対象の Issue を変えた結果（`issue`）も足す。
     オーガナイザーの受け付けから人へ出した質問は、形を直した項目で置き換え、受け付けの状態を `forwarded` にする（#6518）。"""
     if row.get("intake") is not None and (forwarded := read_json(question_file(folder, FORWARDED, row["id"]))) is not None:
-        intake = {**row["intake"], "state": "forwarded", "language": forwarded["language"], "forwarded_at": forwarded["at"]}
+        intake = {**row["intake"], "state": SENT_ON, "language": forwarded["language"], "forwarded_at": forwarded["at"]}
         row = {**row, **forwarded["question"], "intake": intake}
     settled = _read(question_file(folder, SETTLED, row["id"]))
     received = _read(question_file(folder, RECEIVED, row["id"]))
@@ -102,12 +115,22 @@ def said(answer: Mapping[str, Any]) -> str:
     return " / ".join(v for v in (answer["option"], answer["note"]) if v is not None)
 
 
-def unreceived_questions(state_dir: Path, session: str) -> list[dict[str, Any]]:
-    """会話 `session` が出し、まだ回答を受け取っていない質問（取り下げたものと学ぶ問いを除く）を、出した順に並べる。"""
+def _questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:
+    """`marker` のファイルをまだ持たない質問（学ぶ問いを除く）を、出した順に並べる。"""
     folder = state_dir / place_paths.rel("ndf-ask")
     names = os.listdir(folder) if folder.is_dir() else []
-    found = [q for n in names if not question_file(folder, RECEIVED, n).exists() and (q := question_at(folder, n)) is not None]
-    return sorted((q for q in found if q["session"] == session and q["state"] != RETRACTED and not is_learn(q)), key=lambda q: q[ASKED_AT])
+    found = [q for n in names if not question_file(folder, marker, n).exists() and (q := question_at(folder, n)) is not None]
+    return sorted((q for q in found if not is_learn(q)), key=lambda q: q[ASKED_AT])
+
+
+def waiting_questions(state_dir: Path, repo: Path) -> list[dict[str, Any]]:
+    """メインディレクトリ `repo` のリポジトリから出し、回答を待っている質問（学ぶ問いを除く）を、出した順に並べる（#7576）。"""
+    return [q for q in _questions_without(state_dir, SETTLED) if q["repo"] == str(repo) and q["state"] == WAITING]
+
+
+def unreceived_questions(state_dir: Path, session: str) -> list[dict[str, Any]]:
+    """会話 `session` が出し、まだ回答を受け取っていない質問（取り下げたものと学ぶ問いを除く）を、出した順に並べる。"""
+    return [q for q in _questions_without(state_dir, RECEIVED) if q["session"] == session and q["state"] != RETRACTED]
 
 
 def receive_answers(state_dir: Path, session: str) -> list[dict[str, Any]]:

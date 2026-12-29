@@ -53,6 +53,23 @@ def group_alive(pgid: int) -> bool:
     return True
 
 
+def tree_cpu_seconds(pid: int) -> float:
+    """プロセス `pid` と子孫が使った CPU 時間の合計の秒（回収した子の分を含む）。読む間に終わったものは数えない。"""
+    try:
+        top = psutil.Process(pid)
+        tree = [top, *top.children(recursive=True)]
+    except psutil.Error:  # noqa: NDF401 外部コマンド: 読む前に終わった
+        return 0.0
+    total = 0.0
+    for proc in tree:
+        try:
+            used = proc.cpu_times()
+        except psutil.Error:  # noqa: S112 外部コマンド: 読む間に終わった
+            continue
+        total += used.user + used.system + used.children_user + used.children_system
+    return total
+
+
 def signal_group(pgid: int, sig: int) -> None:
     """組 `pgid` へ `sig` を送る。組が既に終わっていれば何もしない。"""
     try:

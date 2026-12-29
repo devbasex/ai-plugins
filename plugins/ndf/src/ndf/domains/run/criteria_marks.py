@@ -15,13 +15,14 @@ PR の本文の「確かめたこと」は、同じ回答が受け入れ条件�
 承認済みと読まないためである。どちらの形にも当たらない行は、承認されていない側へ倒す。
 設計の承認は、文の書き方（`設計の承認: <PR>`・`設計の承認（オーナー）`）が違っても 1 つの Issue に 1 つの判断として照らす。
 設計の承認への「変更要求」の回答は、チェックが付いていても決まった記録と読まない。設計を直した PR の承認を、もう一度問うためである（#7192）。
+同じ設計への承認と「変更要求」が両方残っていれば、新しい方を採る。前後が決まらなければ「変更要求」を採り、実装を始めない（#7602）。
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.core import issue_body
 from ndf.core.issue_sections import HEADING
@@ -209,17 +210,71 @@ def _decision_records(lines: Sequence[str], headings: Sequence[str]) -> list[tup
     return found
 
 
+class _DesignAnswer(NamedTuple):
+    """設計の承認への回答の 1 行。`pr` は設計の PR の番号（書いていなければ None）、`at` は時刻（書いていなければ空）。"""
+
+    pr: Optional[str]
+    at: str
+    changes: bool
+
+
+def _design_answer(line: str) -> Optional[_DesignAnswer]:
+    """回答の行 `line`（チェックの付いた行か、`ndf ask` の回答を写した行）の回答した設計の承認。ほかの判断の行なら None。"""
+    said = issue_body.SAID_ANSWER.match(line.strip())
+    text = line if said is None else said["asked"]
+    if _judgement(text) != design_gate.NAME:
+        return None
+    given = issue_body.TICKED_ANSWER.search(line) if said is None else said
+    changes = asks_change(line) if said is None else said["option"] == issue_body.CHANGE
+    return _DesignAnswer(_pull_number(design_gate.pr_in(text)), "" if given is None else given["at"], changes)
+
+
+def _pull_number(pr: Optional[str]) -> Optional[str]:
+    """設計の PR の番号。`#番号` と URL のどちらで書いた PR も、同じ番号なら同じ設計と読む。"""
+    return None if pr is None else re.split(r"[/#]", pr)[-1]
+
+
+def _design_answers(lines: Sequence[str]) -> list[_DesignAnswer]:
+    """本文の行 `lines` に残る設計の承認への回答: 着手の条件・受け入れ条件のチェックの付いた行と、回答を写す章の回答の行。"""
+    found, section = [], ""
+    for line in lines:
+        if line.startswith(("# ", "## ")):
+            section = line.strip()
+            continue
+        ticked = section in (start_conditions.HEADING, HEADING) and _TICKED.match(line)
+        said = section.startswith((issue_body.PROGRESS_HEADING, NOTES_HEADING)) and issue_body.SAID_ANSWER.match(line.strip())
+        answer = _design_answer(line) if ticked or said else None
+        if answer is not None:
+            found.append(answer)
+    return found
+
+
+def _overturned(record: str, lines: Sequence[str]) -> bool:
+    """設計の承認の記録の行 `record` が、本文の行 `lines` に残る同じ設計への「変更要求」で覆されたか（#7602）。
+    承認の方が後と言い切れなければ、覆されたとする。設計の PR を書いていない回答は、どの設計への回答とも照らす。"""
+    kept = _design_answer(record)
+    if kept is None:
+        return False
+    changes = [a for a in _design_answers(lines) if a.changes and (None in (a.pr, kept.pr) or a.pr == kept.pr)]
+    return any(not issue_body.answered_after(kept.at, a.at) for a in changes)
+
+
 def _decided(want: str, lines: Sequence[str], headings: Sequence[str]) -> Optional[str]:
     """判断の照らす形 `want` の決まった記録の行（`_decision_records`）。記録と決められなければ None（承認されていない側へ倒す）。
-    設計と要求の承認への「変更要求」は、直した後にもう一度問うので記録に数えない（#7192）。"""
+    設計と要求の承認への「変更要求」は、直した後にもう一度問うので記録に数えない（#7192）。
+    「変更要求」で覆された設計の承認も数えない（`_overturned`）。"""
     records = [record for text, record in _decision_records(lines, headings) if _same_judgement(want, text)]
+    if want == design_gate.NAME:
+        records = [r for r in records if not _overturned(r, lines)]
     return next((r for r in records if want not in _GATES or not asks_change(r)), None)
 
 
 def design_records(body: str, headings: Sequence[str]) -> list[str]:
-    """設計の承認の、決まった記録の行（`_decision_records`）。「変更要求」の回答と、ほかの承認へ移したか取り下げた行も含む。"""
-    records = _decision_records(body.split("\n"), headings)
-    return [record for text, record in records if _same_judgement(design_gate.NAME, text)]
+    """設計の承認の、決まった記録の行（`_decision_records`）。「変更要求」の回答と、ほかの承認へ移したか取り下げた行も含む。
+    「変更要求」で覆された承認は除く（`_overturned`）。"""
+    lines = body.split("\n")
+    records = [record for text, record in _decision_records(lines, headings) if _same_judgement(design_gate.NAME, text)]
+    return [r for r in records if asks_change(r) or not _overturned(r, lines)]
 
 
 def asks_change(line: str) -> bool:
@@ -229,7 +284,8 @@ def asks_change(line: str) -> bool:
 
 def redesign_of(body: Optional[str]) -> Optional[str]:
     """「変更要求」と回答があり、まだ直していない設計の PR。無ければ None（#7192）。
-    `## 着手の条件` の最後の設計の承認の行で決める。直した PR がマージされると、`ndf run` がその PR の承認を待つ行に書き換える。"""
+    `## 着手の条件` の最後の設計の承認の行と、`## 進行` に写した同じ設計への回答のうち、新しい方で決める（`_overturned`。#7602）。
+    直した PR がマージされると、`ndf run` がその PR の承認を待つ行に書き換える。"""
     section = start_conditions.conditions_text(body)
     if section is None:
         return None
@@ -238,7 +294,13 @@ def redesign_of(body: Optional[str]) -> Optional[str]:
     if not designs:
         return None
     last, line = designs[-1]
-    return str(last["design"]) if last["checked"] and asks_change(line) else None
+    # 要求の承認へ移した・取り下げた行は、もう設計の承認を問わない
+    if body is None or not last["checked"] or requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN in line:
+        return None
+    same = [a for a in _design_answers(body.splitlines()) if a.pr == _pull_number(last["design"])]
+    changes, others = [a for a in same if a.changes], [a for a in same if not a.changes]
+    settled = any(all(issue_body.answered_after(a.at, c.at) for c in changes) for a in others)
+    return str(last["design"]) if changes and not settled else None
 
 
 def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:

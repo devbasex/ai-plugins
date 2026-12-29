@@ -180,6 +180,8 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 
 `child-deps` は、作り直しの子の表 `children.json` と、コードの import・子の順番とレーンを照らす（IG1・IG2。理由は文書の一式の `docs/ndf/detail/settings.md` の「決めたことと理由」）。表は子ごとに持つサブパッケージ `packages`・先に要る子 `needs`・流す順番 `order`・レーン `lane`・閉じたか `closed` を持ち、共有の表の書き手を `tables` に持つ。
 
+`children.json` は、`packages` と `needs` を 1 行 1 項目で並べる（`json.dumps` の `indent=2` の形）。離れた位置に足した項目を git が自動でマージし、差分に足した項目だけが出るようにするためである。
+
 **子の表の SSOT は `children.json` である。** 規則 `child-deps` は入れ替え（S2）の後も使う。表は次の順で変える。
 
 1. 設計 PR が、その変更の設計書 `issues/<番号>/design.md` の「子の表の変更」のセクションに、変える行を書く。列は「記号か表・項目・変更の前・変更の後」で、足す子と消す子は全項目を書く。`children.json` はまだ変えない

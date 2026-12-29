@@ -46,7 +46,7 @@ from ndf.domains.queue import account_usage, judge_compare_decide, judge_materia
 from ndf.domains.queue.judge_compare_decide import FORMS, OTHERS, RULES
 from ndf.domains.relay import queue_window
 from ndf.domains.run import secretary, talk_form_decide, talks
-from ndf.domains.run.ai import Called, Failed
+from ndf.domains.run.ai import Called, Failed, Talked
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.spend import USD, Spend, new_read
 from ndf.domains.run.talk_form_decide import FRESH, RESUME, SECRETARY
@@ -184,7 +184,6 @@ def _keep_call(main: Path, judgment: str, arm: str, seconds: float, got: Called 
     unread = spent.unread > 0 or (failed is not None and not any(spent.tokens))
     text = {"error": str(failed)} if isinstance(got, Exception) else {"answer": got.answer}
     _keep_row(_text_file(store, judgment), {"arm": arm, **text})
-    kept_in = str(secretary.talk_dir(main, talk.session)) if talk is not None and talk.session and talk.form == SECRETARY else None
     row = {
         "judgment": judgment,
         "repo": str(main),
@@ -196,13 +195,17 @@ def _keep_call(main: Path, judgment: str, arm: str, seconds: float, got: Called 
         USD: round(spent.usd, 4),
         # 回答の一部が理由に入ることがあるので、消さない記録には理由の頭だけを残す
         "error": None if failed is None else f"{type(failed).__name__}: {str(failed).split(':')[0]}",
-        "form": FORMS[arm] if talk is None else talk.form,
-        "back_to_fresh": None if talk is None else talk.fallback,
-        "restarted": None if talk is None else talk.reset,
-        "talk": None if talk is None else talk._asdict(),
-        "folder": kept_in,
+        **_talk_fields(main, arm, talk),
     }
     _keep_row(store / ROWS, row)
+
+
+def _talk_fields(main: Path, arm: str, talk: Optional[Talked]) -> dict[str, Any]:
+    """数の記録の、会話の項目。会話の記録 `talk` が無ければ、呼んだ形のほかは None。"""
+    if talk is None:
+        return {"form": FORMS[arm], "back_to_fresh": None, "restarted": None, "talk": None, "folder": None}
+    folder = str(secretary.talk_dir(main, talk.session)) if talk.session and talk.form == SECRETARY else None
+    return {"form": talk.form, "back_to_fresh": talk.fallback, "restarted": talk.reset, "talk": talk._asdict(), "folder": folder}
 
 
 # --- 比べる呼び出しの子 ----------------------------------
@@ -345,19 +348,22 @@ def _drop_aged_texts(store: Path, now: datetime) -> None:
     for main in {r["repo"] for r in rows}:
         own = [r for r in rows if r["repo"] == main]
         old = [texts[r["judgment"]] for r in own if r["judgment"] in texts]
-        if not old or max(datetime.fromisoformat(r["at"]) for r in own) > before:
-            continue
-        for r in own:
-            transcript = talks.transcript_of(r.get("talk"))
-            if transcript is not None:
-                talks.drop_transcript(transcript)
-            if r.get("folder"):
-                shutil.rmtree(r["folder"], ignore_errors=True)
-        (store / EXPORTS / f"{_store_key(main)}.json").unlink(missing_ok=True)
-        for path in old:
-            path.unlink(missing_ok=True)
-            Path(f"{path}.lock").unlink(missing_ok=True)
-    known = {r["judgment"] for r in rows}
-    for judgment, path in texts.items():  # 記録を残せずに落ちた判断の材料
-        if judgment not in known and datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < before:
-            path.unlink(missing_ok=True)
+        if old and max(datetime.fromisoformat(r["at"]) for r in own) <= before:
+            _drop_repo(store / EXPORTS / f"{_store_key(main)}.json", own, old)
+    for judgment in texts.keys() - {r["judgment"] for r in rows}:  # 記録を残せずに落ちた判断の材料
+        if datetime.fromtimestamp(texts[judgment].stat().st_mtime, timezone.utc) < before:
+            texts[judgment].unlink(missing_ok=True)
+
+
+def _drop_repo(export: Path, rows: Sequence[Mapping[str, Any]], texts: Sequence[Path]) -> None:
+    """リポジトリ 1 つの、記録 `rows` が指す会話の記録と、書き出し `export` と、回答と材料 `texts` を消す。"""
+    for r in rows:
+        transcript = talks.transcript_of(r.get("talk"))
+        if transcript is not None:
+            talks.drop_transcript(transcript)
+        if r.get("folder"):
+            shutil.rmtree(r["folder"], ignore_errors=True)
+    export.unlink(missing_ok=True)
+    for path in texts:
+        path.unlink(missing_ok=True)
+        Path(f"{path}.lock").unlink(missing_ok=True)

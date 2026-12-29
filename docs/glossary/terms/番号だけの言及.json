@@ -1,0 +1,7 @@
+{
+  "term": "番号だけの言及",
+  "context": "ndf-workflow",
+  "meaning": "質問の文の中で、題も説明も添えずに #123 のように Issue か PR の番号だけで指すこと。同じ番号を根拠・対象・資料のどれかに挙げてあれば数えない。質問の文と検証リクエストの題にあれば ndf ask open と ndf ask forward が止め、ほかの項目では知らせるだけにする",
+  "code": "number",
+  "source": "plugins/ndf/src/ndf/domains/ask/wording.py"
+}

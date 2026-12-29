@@ -28,7 +28,7 @@ _CHECKS = (f"{start_conditions.CHECK}:", f"{start_conditions.HUMAN}:")
 _LIST = re.compile(rf"^{re.escape(_HEAD)}\n((?:- .*(?:\n|\Z))+)", re.MULTILINE)
 _MARK = re.compile(r"<!-- ndf-run: code=(yes|no) conditions=([0-9a-f]+) -->")
 # 進み具合を書く Issue の本文の見出し
-PROGRESS_SECTION = "## 進行"
+PROGRESS_SECTION = issue_body.PROGRESS_HEADING
 # 残りの確かめが済んだことを人か AI が書く、Issue の本文の見出し `## 進行` の中身（#5906）
 # NDF が Issue の本文へ足す章の見出しの頭（追記・閉じた理由・再発・ロックの取り直し・着手の条件・進行・確かめの結果・先に作るかの判定）。人の書き換えと見分ける（#6544）
 NDF_HEADINGS = (

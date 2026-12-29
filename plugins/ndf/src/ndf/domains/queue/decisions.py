@@ -372,6 +372,12 @@ def decision_ids(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) 
     return [q["id"] for q in found if q is not None and intake.shown(q)]
 
 
+def unsettled_issues(main: str) -> set[int]:
+    """決めることの質問が回答を待つか、回答がまだ Issue に反映されていない Issue。"""
+    waiting = _waiting_questions(main, lambda _condition: True)
+    return {*waiting, *(q[DECIDE]["issue"] for q in unapplied_decisions(main))}
+
+
 def unapplied_decisions(main: str) -> list[dict[str, Any]]:
     """回答が来て、まだ Issue を変えていない決めることの質問（出した順）。"""
     folder = _folder(main)
@@ -391,6 +397,9 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
     checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
     if checked is not None and checked != body:
         issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
+    elif checked is None and option == CHANGE and names_design(condition) and not _has_design_row(body):
+        # 作りを始めた後に着手の条件が書き直され、設計の承認の行が無い（#7602）
+        start_conditions.add_line(issues, number, HEADING, f"- [x] {condition}（{option}: {stamp}）")
     # 直した設計と要求の承認はもう一度問うので、満たしたことにしない（#7192・#7075）
     if option != CHANGE or not (names_design(condition) or requirement_gate.is_requirement(condition)):
         _check_criteria(issues, number, condition, f"{option}: {stamp}")
@@ -413,6 +422,10 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
         "after": leftover.progress_of(issues.body(number)),
         "at": files.now(),
     }
+
+
+def _has_design_row(body: str) -> bool:
+    return any("design" in c for c in start_conditions.read_conditions(body))
 
 
 def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:

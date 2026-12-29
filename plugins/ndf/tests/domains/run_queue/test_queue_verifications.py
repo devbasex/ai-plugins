@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import places
-from ndf.domains.ask import store, verify
+from ndf.domains.ask import materials, store, verify
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import observe, shape, verifications
 
@@ -73,7 +73,7 @@ def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
-def _answered(main: Path, option: str, note: Optional[str] = None, step: Optional[int] = None) -> dict[str, Any]:
+def _answered(main: Path, option: str, note: Optional[str] = None, step: Optional[int] = None, **more: Any) -> dict[str, Any]:
     given = {
         "kind": "verification",
         "title": "AWS にログインできること",
@@ -85,6 +85,7 @@ def _answered(main: Path, option: str, note: Optional[str] = None, step: Optiona
         "steps": [{"open": "会話", "do": "ログインしてと送る", "expect": "アカウント名が出る"}],
         "rollback": "不要",
         "condition": "本物の SSO で AWS にログインできることを確かめる",
+        **more,
     }
     folder = places.prepare("ndf-ask", main)
     kept = store.keep_question(folder, verify.stored(given), main, None)
@@ -127,6 +128,22 @@ def test_期待と違うは不具合を起票して元の_Issue_とつなぎ_条
     assert "- 元の Issue: https://github.com/o/r/issues/123" in text and "- 起きたこと: エラーが出た" in text
     assert "エラーが出た 不具合: https://github.com/o/r/issues/900" in issues.bodies[123]
     assert "- human: 本物の SSO" in issues.bodies[123]
+
+
+def test_起票する本文に_inline_の資料の題とバージョンは載り_全文は載らない(main: Path) -> None:
+    (main / "memo.md").write_text("外に出さない中身\n", encoding="utf-8")
+    given = [
+        ("materials/0", {"kind": "inline", "place": "memo.md", "title": "手元の手順"}),
+        ("materials/1", {"kind": "url", "place": "https://docs.example.com/plan", "title": "計画", "version": "12 月 29 日の内容"}),
+    ]
+    kept = materials.checked(given, main).materials
+    issues = Issues()
+    question = _answered(main, "期待と違う", "エラーが出た", 1, background="新しい画面の話", materials=kept)
+    verifications.change_issue(question, issues)
+    ((_, text),) = issues.filed
+    assert f"- 手元の手順（バージョン {kept[0]['version']}）\n" in text
+    assert "- 計画（バージョン 12 月 29 日の内容） https://docs.example.com/plan" in text
+    assert "外に出さない中身" in json.dumps(question, ensure_ascii=False) and "外に出さない中身" not in text + issues.bodies[123]
 
 
 def test_できないは理由を残し_条件にはチェックを付けない(main: Path) -> None:

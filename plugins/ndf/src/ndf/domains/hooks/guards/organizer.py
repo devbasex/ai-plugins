@@ -28,7 +28,7 @@ _SUPERVISOR = re.compile(r"(?:^|[\s/])ndf\s+supervisor\b")
 def check(ctx, svc) -> Optional[Verdict]:
     cwd = Path(ctx.cwd) if ctx.cwd else None
     if not ctx.tool:  # SessionStart（Tool を持たない事象。PostToolUse は Tool を持つ）
-        if ctx.env.get("NDF_AI_CHILD") or ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
+        if ctx.ndf_child or ctx.payload.get("source") == "resume" or not organizer.uses_ndf(cwd, os.environ):
             return None
         # ワーカーとレフェリーの役の会話には、指示の側が渡すかを決めるので入れない（#7568）
         found = "" if butler.relay_role() in svc.params["ai_roles"] else f"\n{out_of_scope.rule_text()}"

@@ -620,6 +620,12 @@
           "plugins/ndf/tests/core/format_source_hash.txt"
         ],
         "command": "python3 plugins/ndf/tests/core/test_durable_format.py"
+      },
+      {
+        "paths": [
+          "plugins/ndf/src/ndf/checks/ratchet.json"
+        ],
+        "command": "plugins/ndf/bin/ndf check --only copy-dup --only copy-dup-body --only banned-word-migrating --write-spec"
       }
     ],
     "doc_patrol": {

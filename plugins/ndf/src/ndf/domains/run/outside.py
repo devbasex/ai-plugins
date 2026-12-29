@@ -19,6 +19,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.adapters import ci, github, github_create, github_merge
+from ndf.contracts import limits
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.backlog import issues_gh
@@ -54,6 +55,23 @@ ANSWER_SCHEMA = ai_samples.WRITING
 TAIL = 12000
 # 理由の文にならない文字列: 空・空白と記号だけ・値の無いことを表す語 1 つだけ（`{{null}}`・`<none>` のように記号で囲んだものを含む）
 NO_REASON = re.compile(r"[\W_]*(?:(?:null|none|nil|undefined)[\W_]*)?", re.IGNORECASE)
+
+
+def _await_check(proc: subprocess.Popen, seconds: float) -> Optional[str]:
+    """検査のコマンドの終わりを待ち、出力を返す。`seconds` を超えたら、動いていても None。
+
+    待つ間は `run.pulse` の `interval` の秒ごとに、出力の量とプロセスの CPU 時間を `pulse` へ渡す（どちらかが進めば動いている。#7594）。"""
+    deadline = pulse.clock() + seconds
+    every = limits.value(pulse.LIMIT, "interval") if pulse.watched() else seconds
+    size = 0
+    while (left := deadline - pulse.clock()) > 0:
+        if pulse.watched():
+            pulse.seen(("command", proc.pid, size, process_group.tree_cpu_seconds(proc.pid)))
+        try:
+            return proc.communicate(timeout=min(left, every))[0]
+        except subprocess.TimeoutExpired as exc:  # 読みかけの出力は次の `communicate` が続きから読む
+            size = len(exc.output or b"")
+    return None
 
 
 class Conflict(Failed):
@@ -224,6 +242,7 @@ class Outside:
         テストは AI が打つテストと同じスロットで待つ（#6374）。静的解析も、設定の `lint_slots` があれば AI が打つものと同じ本数で待つ
         （#6714）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
         落ちた検査でなく一時的な失敗（`Failed` の `transient`）にする。スロットの設定が壊れていれば、スロットを取らずに流す。"""
+        pulse.seen(("command", None))  # 比べる元。スロットを長く待った後、コマンドを始めたことを動きに数える（#7594）
         marks = {**os.environ, **test_waits.marks_env()}
         try:
             with wait_marks.marking(marks) as mark, slots.gate(command, worktree) as held:
@@ -245,13 +264,13 @@ class Outside:
             started(proc.pid)
             held.watch(proc)
             try:
-                out, _ = proc.communicate(timeout=seconds)
-            except subprocess.TimeoutExpired:
-                process_group.stop_group(proc)
-                return f"{seconds:g} 秒で終わらない"
+                out = _await_check(proc, seconds)
             except BaseException:
                 process_group.stop_group(proc)
                 raise
+            if out is None:
+                process_group.stop_group(proc)
+                return f"{seconds:g} 秒で終わらない"
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
     def open_preview(self, worktree: Path, kind: str) -> testenv.Entry:

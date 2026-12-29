@@ -1,6 +1,6 @@
 """サブコマンド `ndf ask`: 判断の材料を持つ質問を出し、会話を止めずに回答を待つ（#5995）。
 
-    ndf ask open [--file <JSON>]                        # 質問を標準入力かファイルの JSON で出す
+    ndf ask open --language <言語> [--file <JSON>]      # 質問を標準入力かファイルの JSON で出す
     ndf ask wait <ID>                                   # 回答を待つ（会話が背景の Bash で打つ）
     ndf ask list [--all | --intake] [--kind learn]      # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問、--kind learn は学ぶ問いだけ）
     ndf ask forward <ID> --file <JSON> --language <言語>  # 受け付けの質問の形を直して人へ出す（オーガナイザー）
@@ -12,8 +12,10 @@
 人へ見せる結果は、依頼の 4 項目と短い ID を今の項目へ写して返す。`show` は全文を要約に書く（`brief`）。
 `open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
+`open` と `forward` は、対象・資料・根拠のファイルが開けるかと、見せる量が収まるかを確かめ、確かめた結果を残す（`prepare`。#7587）。
+`open` と `forward` は、指す先の分からない言い方・説明の無い番号・利用者の言語でない文も見つけ、止めるか `metrics.notices` で知らせる（`wording`。#7586）。
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
-`AskUserQuestion` で聞くための入力を返す。質問の `links` は、`cli` では本文に書く行、`screen` では質問の欄で見せる。
+`AskUserQuestion` で聞くための入力と全文を返す。対象と資料の URL は、`cli` では本文に書く行、`screen` では質問の `links` で見せる。
 検証リクエストに回答すると、計画が動いていなければその場で対象の Issue に反映する（`reflect`。#7247）。
 検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
@@ -46,13 +48,16 @@ from ndf.domains.ask import (
     intake,
     kids,
     learn,
+    materials,
     permit,
     play,
+    prepare,
     reflect,
     shape,
     store,
     verify,
     window,
+    wording,
 )
 
 TOOL = cli.tool_of(__name__)
@@ -64,7 +69,8 @@ _HUMAN_ONLY = {
     learn.SOURCE: learn.HUMAN_ONLY,
 }
 
-_ID_HELP = f"質問の ID か、その始めの {shape.SHORT} 文字以上"
+_ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
+_LANGUAGE_HELP = "人へ出す文の言語（利用者の言語。ja など）"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -72,6 +78,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="action", required=True)
     opened = sub.add_parser("open", help="質問を JSON で受け、材料がそろっていれば出す")
     opened.add_argument("--file", metavar="JSON", help="質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力")
+    opened.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
     listed = sub.add_parser("list", help="回答を待っている質問を、出した順に並べる")
     shown = listed.add_mutually_exclusive_group()
     shown.add_argument("--all", action="store_true", help="回答済みと取り下げたものも並べる")
@@ -91,7 +98,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="JSON",
         help="形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力",
     )
-    forwarded.add_argument("--language", metavar="言語", required=True, help="人へ出す文の言語（利用者の言語。ja など）")
+    forwarded.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
     sub.add_parser("show", help="質問を 1 つ読む").add_argument("id", help=_ID_HELP)
     answered = sub.add_parser("answer", help="質問に回答する。同じ回答を 2 回渡しても 1 回だけ効く")
     answered.add_argument("id", help=_ID_HELP)
@@ -155,19 +162,20 @@ def _open_question(args: argparse.Namespace) -> int:
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     if isinstance(given, dict) and given.get("source") == learn.SOURCE:
-        return _open_learn(given)
+        return _open_learn(given, args.language)
     request = verify.is_request(given)
     bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
     question = given
-    if not bad and not request:
-        question, bad = shape.with_excerpts(given, Path.cwd())
-        bad += choose.options_problem(given) if _only_choices() else []
-    if bad:
-        return _report_bad(bad)
+    if not bad:
+        question, bad = prepare.prepared(given, Path.cwd(), {})
+        bad += choose.options_problem(given) if not request and _only_choices() else []
+    said = wording.check(given, args.language, Path.cwd())
+    if bad or said.stops:
+        return _report_bad([*bad, *said.stops])
     if request:
         if (refused := verify.together_problem(given, _questions_here(False))) is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"検証リクエストを出していない: {refused}"))
-    return _emit_asked(question)
+    return _emit_asked(question, said.notices)
 
 
 def _questions_here(every: bool) -> list[dict[str, Any]]:
@@ -176,26 +184,45 @@ def _questions_here(every: bool) -> list[dict[str, Any]]:
     return [q for q in store.questions(places.prepare("ndf-ask", Path.cwd()), every) if q["repo"] == home]
 
 
-def _emit_asked(question: dict[str, Any]) -> int:
+def _emit_asked(question: dict[str, Any], notices: list[dict[str, str]]) -> int:
     asked = window.of(os.environ).ask(question)
-    return _emit_question(asked.item, asked.summary, following=asked.next, **asked.metrics)
+    return _emit_noticed(asked.item, asked.summary, notices, following=asked.next, **asked.metrics)
 
 
-def _open_learn(given: dict[str, Any]) -> int:
+def _emit_noticed(question: dict[str, Any], summary: str, notices: list[dict[str, str]], **rest: Any) -> int:
+    """止めずに通した質問。直すとよい所があれば、止めていないことと一緒に知らせる。"""
+    if not notices:
+        return _emit_question(question, summary, **rest)
+    return _emit_question(
+        question,
+        f"{summary}。質問は止めていない。直すとよい所が {len(notices)} 件ある（metrics.notices）",
+        notices=materials.redacted(notices),
+        **rest,
+    )
+
+
+def _open_learn(given: dict[str, Any], language: str) -> int:
     """学ぶ問いを残す（#6736）。ビギナーモードでない利用者と、同じ Issue の同じ場面の 2 つ目は断る。"""
-    if bad := shape.problems(given, shape.LEARN):
+    said = wording.check(given, language, Path.cwd())
+    if bad := [*shape.problems(given, shape.LEARN), *said.stops]:
         return _report_bad(bad)
     if (refused := learn.open_problem(given, _questions_here(True), Path.cwd(), os.environ)) is not None:
         return result.emit(result.stopped(TOOL, "precondition", f"学ぶ問いを出していない: {refused}"))
-    return _emit_asked(given)
+    return _emit_asked(given, said.notices)
 
 
-def _report_bad(bad: list[dict[str, str]]) -> int:
+def _report_bad(found: list[dict[str, str]]) -> int:
+    bad = materials.redacted(found)
     missing = [row["name"] for row in bad if row["kind"] == shape.MISSING]
     lacks = f"欠けている必須の項目: {'・'.join(missing)}。" if missing else ""
-    wrong = "。".join(f"{row['name']}: {row['reason']}" for row in bad if row["kind"] != shape.MISSING)
+    wrong = "。".join(f"{row['name']}: {_reason_of(row)}" for row in bad if row["kind"] != shape.MISSING)
     metrics = {"ask_version": shape.shape_version(), "missing": missing}
     return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない。{lacks}{wrong}", items=bad, metrics=metrics))
+
+
+def _reason_of(row: dict[str, str]) -> str:
+    """誤りの理由。言い方と言語の誤りは、当たった文と書き直し方も書く。"""
+    return f"「{row['found']}」 {row['reason']}（{row['rewrite']}）" if "rewrite" in row else row["reason"]
 
 
 def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: bool) -> int:
@@ -212,7 +239,7 @@ def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: 
 
 def _list_intake(questions: list[dict[str, Any]]) -> int:
     """オーガナイザーの受け付けで捌くのを待つ質問。形を直す材料なので、4 項目を写さず、元の文のまま並べる。"""
-    found = [{**beginner_exit.original_question(q), "short_id": shape.short_id(q["id"])} for q in questions if intake.triage(q) is not None]
+    found = [{**beginner_exit.original_question(q), "short_id": files.short_id(q["id"])} for q in questions if intake.triage(q) is not None]
     how = " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
     return _emit_items(found, f"受け付けで捌くのを待つ質問 {len(found)} 件。{how}")
 
@@ -234,25 +261,27 @@ def _list_shown(shown: list[dict[str, Any]], guardian: bool) -> int:
 def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """受け付けの質問の形を直して人へ出す（#6518）。同じ質問を 2 回出しても 1 回だけ効く。"""
     try:
-        given = _read_input(args.file)
+        given = intake.completed(question, _read_input(args.file))
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     bad = shape.problems(given)
     reshaped, only = given, _only_choices()
     if not bad:
-        reshaped, bad = shape.with_excerpts(given, Path.cwd())
+        reshaped, bad = prepare.prepared(given, Path.cwd(), question)
         bad += choose.options_problem(given) if only else []
-    if bad:
-        return _report_bad(bad)
-    refused = intake.forward_problem(question, reshaped, args.language, only)
+    # 渡さなかった項目は受け付けの質問のものが人へ出るので、合わせた形で見る
+    said = wording.check(intake.with_kept(question, given), args.language, Path.cwd())
+    if bad or said.stops:
+        return _report_bad([*bad, *said.stops])
+    refused = intake.forward_problem(question, reshaped, only)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
     if not kids.is_for_guardian(question):
         reshaped = beginner_exit.fixed_question(reshaped, "forward", Path.cwd(), os.environ)
     applied = intake.forward(folder, question, reshaped, args.language)
     now = store.question_of(folder, args.id)
-    said = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
-    return _emit_question(now, f"質問 {args.id} {said}", applied=applied)
+    how = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
+    return _emit_noticed(now, f"質問 {args.id} {how}", said.notices if applied else [], applied=applied)
 
 
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
@@ -429,9 +458,9 @@ def _wait_reply(ident: str) -> int:
 def _report_unresolved(start: str, found: list[dict[str, Any]]) -> int:
     """渡された ID が 1 つの質問に決まらない。何も変えず、当たった質問があれば候補を返す（#7572）。"""
     if not found:
-        return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {start}（ID か、その始めの {shape.SHORT} 文字以上を渡す）"))
+        return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {start}（ID か、その始めの {files.SHORT} 文字以上を渡す）"))
     rows = [
-        {"kind": "candidate", **{k: q[k] for k in ("id", "question", "state")}, "short_id": shape.short_id(q["id"])}
+        {"kind": "candidate", **{k: q[k] for k in ("id", "question", "state")}, "short_id": files.short_id(q["id"])}
         for q in map(beginner_exit.shown_question, found)
     ]
     named = " / ".join(f"{r['id']}「{r['question']}」（{r['state']}）" for r in rows)

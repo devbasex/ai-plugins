@@ -15,14 +15,14 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.domains.queue import person_holds, plan, queue_order, runner, scope, wish_runs
-from ndf.domains.queue.shape import AUTHORS, FINISHED, locked_issues, shown_issues
-from ndf.domains.run import flow, queue_slot, record, report
+from ndf.domains.queue.run_progress import merging
+from ndf.domains.queue.shape import AUTHORS, locked_issues, shown_issues
+from ndf.domains.run import queue_slot, record, report, transfers
 
 if TYPE_CHECKING:
     from ndf.domains.run import trackers
 
 ALL = "all"
-MERGE = queue_slot.FREEING
 AGAIN_NOTE = "外した Issue は、次の判断でまたキューに入ることがある。入れたくなければ ndf supervisor --hold <番号> で保留する"
 
 
@@ -62,7 +62,7 @@ def add_hold_options(p: argparse.ArgumentParser, one: Any) -> None:
     p.add_argument(
         "--except",
         dest="excepted",
-        choices=(MERGE,),
+        choices=(queue_slot.FREEING,),
         help="--hold で、マージの工程（と、マージの後の工程）にいる Issue を保留せず、そのまま進める",
     )
     p.add_argument(
@@ -124,14 +124,6 @@ def operate_holds(args: argparse.Namespace, desk: Desk) -> dict[str, Any]:
     return _clear(desk, args.out_of_scope)
 
 
-def _merging(found: Mapping[str, Any]) -> bool:
-    """`ndf run` の記録 `found` が、マージの工程か、その後の工程にいるか。流し終えた記録は当たらない。"""
-    if found.get("status") in FINISHED or not found.get("mode"):
-        return False
-    steps = [step["id"] for step in flow.load(found["mode"])["steps"]]
-    return MERGE in steps and found.get("step") in steps[steps.index(MERGE) :]
-
-
 def _unknown_refusal(desk: Desk, numbers: Sequence[int]) -> tuple[Optional[str], list[str]]:
     """計画に出ていない番号を管理先で引き、閉じている・無いものがあれば断る理由と、確かめられなかった知らせを返す。"""
     unknown = [n for n in numbers if desk.entry is None or n not in shown_issues(desk.entry)]
@@ -163,6 +155,14 @@ def _hold_summary(desk: Desk, held: Sequence[int], busy: Sequence[int], kept: Se
     return summary
 
 
+def hold_now(desk: Desk, numbers: Sequence[int], at: str, records: Mapping[int, Mapping[str, Any]]) -> list[int]:
+    """Issue `numbers` を保留し、流しているもの（`records` は番号 → `ndf run` の記録）に工程の境目で止まる求めを書いて、その番号を返す。"""
+    person_holds.add_holds(desk.folder, str(desk.main), numbers, at)
+    busy = [n for n in numbers if n in records and report.busy_elsewhere(records[n])]
+    person_holds.ask_stop(desk.runs, busy)
+    return busy
+
+
 def _hold(desk: Desk, given: Sequence[Any], excepted: Optional[str]) -> dict[str, Any]:
     numbers = _asked_numbers(desk.entry, given)
     if numbers is None:
@@ -171,11 +171,10 @@ def _hold(desk: Desk, given: Sequence[Any], excepted: Optional[str]) -> dict[str
     if why is not None:
         return desk.refuse(f"保留しない: {why}")
     records = {d["issue"]: d for d in report.issue_records(desk.runs, numbers)} if numbers else {}
-    kept = [n for n in numbers if excepted is not None and n in records and _merging(records[n])]
-    held = [n for n in numbers if n not in kept]
-    person_holds.add_holds(desk.folder, str(desk.main), held, record.now())
-    busy = [n for n in held if n in records and report.busy_elsewhere(records[n])]
-    person_holds.ask_stop(desk.runs, busy)
+    kept = [n for n in numbers if excepted is not None and n in records and merging(records[n])]
+    away = transfers.group_by_issue(transfers.read_groups(desk.runs)) if given == [ALL] else {}  # 渡した Issue は、もう流れない（#7593）
+    held = [n for n in numbers if n not in kept and n not in away]
+    busy = hold_now(desk, held, record.now(), records)
     desk.wake()
     return desk.done(_hold_summary(desk, held, busy, kept, given == [ALL]), {"held": held, "excepted": kept}, warnings)
 

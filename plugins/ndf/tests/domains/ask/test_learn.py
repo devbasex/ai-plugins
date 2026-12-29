@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT
 
 from ndf import contracts
 from ndf.contracts import result
@@ -74,7 +75,8 @@ def _ordinary() -> dict[str, Any]:
         "question": "足すか",
         "blocked": "続きを始められない",
         "findings": ["遅い"],
-        "evidence": [{"kind": "file", "ref": "a.py:1"}],
+        "evidence": [OUTPUT],
+        **FOUR,
         "options": [{"label": "足す", "changes": "増える"}, {"label": "足さない", "changes": "変わらない"}],
         "recommendation": {"option": "足す", "reason": "早い"},
     }
@@ -89,7 +91,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 
 def _open(capsys: pytest.CaptureFixture[str], given: dict[str, Any]) -> dict[str, Any]:
     Path("q.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "q.json")
+    return _run(capsys, "open", "--language", "ja", "--file", "q.json")
 
 
 def _ids(got: dict[str, Any]) -> list[str]:

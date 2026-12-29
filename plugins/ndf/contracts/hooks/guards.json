@@ -216,7 +216,7 @@
       "tools": ["AskUserQuestion"],
       "order": 54,
       "strict": false,
-      "suggests": [{"tool": "Bash", "input": {"command": "ndf ask open --file question.json"}}],
+      "suggests": [{"tool": "Bash", "input": {"command": "ndf ask open --language ja --file question.json"}}],
       "deny_key": "none",
       "limits": [],
       "params": {},
@@ -230,7 +230,7 @@
       "tools": ["AskUserQuestion"],
       "order": 55,
       "strict": false,
-      "suggests": [{"tool": "Bash", "input": {"command": "ndf ask open --file question.json"}}],
+      "suggests": [{"tool": "Bash", "input": {"command": "ndf ask open --language ja --file question.json"}}],
       "deny_key": "range",
       "limits": [],
       "params": {},
@@ -276,6 +276,23 @@
       "deny_key": "none",
       "limits": [],
       "params": {},
+      "fail_closed": false
+    },
+    {
+      "name": "ask-waiting",
+      "summary": "SessionStart（起動・切り替え・再開）で、そのリポジトリの待っている ndf ask の質問の短い ID と 1 行の要約（params.chars 字まで）を params.shown 件まで会話へ渡し、超えた分は件数と ndf ask list を書く。待っている質問が無ければ何も出さない。NDF が起動した AI（NDF_AI_CHILD と、中継の役が params.ai_roles の会話）には出さず、子どもの会話には件数だけを書き、学ぶ問いは数えない（#7576）",
+      "module": "ndf.domains.hooks.guards.ask_waiting",
+      "events": ["SessionStart"],
+      "tools": [],
+      "order": 72,
+      "strict": false,
+      "suggests": [
+        {"tool": "Bash", "input": {"command": "ndf ask show 01234567"}},
+        {"tool": "Bash", "input": {"command": "ndf ask wait 01234567", "run_in_background": true}}
+      ],
+      "deny_key": "none",
+      "limits": [],
+      "params": {"ai_roles": ["secretary", "worker", "referee"], "shown": 10, "chars": 100},
       "fail_closed": false
     },
     {

@@ -944,7 +944,7 @@ def test_サブコマンドは承認で止まって材料を返し_approve_で�
         "stopped",
         "waiting",
         "approve_merge",
-        "本番へのマージ",
+        "『題』: 本番へのマージ",
     )
     assert "利用者が回答した後にだけ --approve" in out["cause"]["detail"]  # 会話の AI がうっかり承認しない
     assert run_cli.main(["7", "--approve"]) == 0

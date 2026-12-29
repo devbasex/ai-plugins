@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT
 
 from ndf import contracts
 from ndf.contracts import limits, result
@@ -17,6 +18,7 @@ from ndf.domains.ask import cli, files, intake, shape, window
 APPROVALS = ["redline:C3", "redline:C4", "redline:C5", "redline:P2", "irreversible", "cost", "legal", "human-action", "unknown"]
 REQUEST = {
     "kind": "verification",
+    "background": "新しい画面の話",
     "title": "ログインできること",
     "target": {"ref": "#123", "title": "ログインを足す", "version": "0.14.0"},
     "purpose": "済むと #123 を閉じられる",
@@ -73,7 +75,8 @@ def _question(name: str) -> dict[str, Any]:
         "question": "進めてよいか",
         "blocked": "続き",
         "findings": ["調べた"],
-        "evidence": [{"kind": "file", "ref": "a.py:1"}],
+        "evidence": [OUTPUT],
+        **FOUR,
         "options": [{"label": "進める", "changes": "変わる"}, {"label": "やめる", "changes": "変わらない"}],
         "recommendation": {"option": "やめる", "reason": "急がないため"},
     }
@@ -85,7 +88,7 @@ def _open(capsys: pytest.CaptureFixture[str], name: str) -> dict[str, Any]:
 
 def _open_json(capsys: pytest.CaptureFixture[str], given: dict[str, Any]) -> dict[str, Any]:
     Path("q.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "q.json")
+    return _run(capsys, "open", "--language", "ja", "--file", "q.json")
 
 
 def _listed(capsys: pytest.CaptureFixture[str], *more: str) -> list[str]:

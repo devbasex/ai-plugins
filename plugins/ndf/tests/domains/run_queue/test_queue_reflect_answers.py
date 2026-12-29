@@ -103,10 +103,11 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 def _open(capsys: pytest.CaptureFixture[str], **changed: Any) -> str:
     given = {
         "kind": "verification",
+        "background": "新しい画面の話",
         "title": "AWS にログインできること",
         "target": {"ref": "#123", "title": "AWS", "version": "0.14.0"},
-        "purpose": "p",
-        "why_you": "w",
+        "purpose": "済むと閉じられる",
+        "why_you": "本人だけがログインできる",
         "cost": "無し",
         "preparation": "無し",
         "steps": [{"open": "会話", "do": "ログインしてと送る", "expect": "アカウント名が出る"}],
@@ -115,7 +116,7 @@ def _open(capsys: pytest.CaptureFixture[str], **changed: Any) -> str:
         **changed,
     }
     Path("v.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    opened = _run(capsys, "open", "--file", "v.json")
+    opened = _run(capsys, "open", "--language", "ja", "--file", "v.json")
     assert opened["status"] == "ok", opened
     return str(opened["items"][0]["id"])
 

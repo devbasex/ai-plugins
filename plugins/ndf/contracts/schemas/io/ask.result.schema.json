@@ -28,6 +28,14 @@
           },
           "description": "open を断ったとき: 欠けている必須の項目の場所（options/0/changes の形）"
         },
+        "notices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/wording"
+          },
+          "description": "open・forward: 質問を止めずに知らせる、直すとよい所。無ければ項目も無い（#7586）"
+        },
         "held": {
           "type": "integer",
           "minimum": 0,
@@ -47,14 +55,18 @@
         },
         "ask_user_question": {
           "type": "object",
-          "description": "open で受け手が無いとき: AskUserQuestion へそのまま渡す入力。材料（items の質問）は、呼ぶ前の応答の本文に書く"
+          "description": "open で受け手が無いとき: AskUserQuestion へそのまま渡す入力。質問の文の先頭に依頼の 4 項目を持つ"
+        },
+        "material_text": {
+          "type": "string",
+          "description": "open で受け手が無いとき: 質問の全文の Markdown。AskUserQuestion を呼ぶ前の応答の本文に書く（#7587）"
         },
         "link_lines": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "open で受け手が無いとき: 質問の links を本文に 1 行ずつ書く文（見出し: URL）"
+          "description": "open で受け手が無いとき: 対象と資料の URL を本文に 1 行ずつ書く文（見出し: URL）"
         },
         "applied": {
           "type": "boolean",
@@ -93,6 +105,9 @@
           },
           {
             "$ref": "#/$defs/problem"
+          },
+          {
+            "$ref": "#/$defs/wording"
           },
           {
             "$ref": "#/$defs/candidate"
@@ -164,6 +179,48 @@
         "reason": {
           "type": "string",
           "description": "その項目に書くものか、誤りの理由"
+        }
+      }
+    },
+    "wording": {
+      "type": "object",
+      "description": "直す所 1 件（#7586・#7587）。items にあれば質問を止めた理由、metrics.notices にあれば知らせるだけ",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "found",
+        "reason",
+        "rewrite"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "history",
+            "vague",
+            "number",
+            "language",
+            "unopenable",
+            "unlisted",
+            "overflow"
+          ],
+          "description": "会話の経緯を指す言い方・指す先を言わない言い方・説明の無い番号だけの言及・利用者の言語でない文か言語のコードの誤り・開けないか載せられない対象か資料か根拠・承認の文に挙げたのに対象と資料と根拠に無いファイルか URL・フロントで切れる量"
+        },
+        "name": {
+          "type": "string",
+          "description": "項目の場所"
+        },
+        "found": {
+          "type": "string",
+          "description": "当たった文か言い方か場所か量"
+        },
+        "reason": {
+          "type": "string",
+          "description": "直す理由"
+        },
+        "rewrite": {
+          "type": "string",
+          "description": "書き直し方"
         }
       }
     }

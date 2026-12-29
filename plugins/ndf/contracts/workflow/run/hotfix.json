@@ -9,7 +9,7 @@
   "steps": [
     {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
     {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400, "rules": "直す前に、不具合を再現するテストを先に書く。引数・出力・設定・API と方針は変えず、revert 1 回で戻せる変更にとどめる"},
-    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
+    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 3600, "repair": "fix"},
     {"id": "switch_deploy", "label": "AI がデプロイの前にモードを切り替えるか決める", "run": "switch", "prompt": "switch.md", "schema": "switch.schema.json", "seconds": 600, "to": {"up": {"mode": "strict", "step": "check", "when": "{risks}のどれかに触れる"}}},
     {"id": "docs", "label": "AI が文書の一式を実物に合わせる", "run": "docs", "prompt": "docs.md", "seconds": 1800, "keep_unchanged": true, "after": "check"},
     {"id": "read_guides", "label": "事情を知らない AI がテスト手順書とマニュアルを読み、伝わらない所を直す", "run": "read_guides", "prompt": "read_guides.md", "schema": "read_guides.schema.json", "compare": {"prompt": "compare_guides.md", "schema": "compare_guides.schema.json"}, "fix": {"prompt": "fix_guides.md"}, "seconds": 900, "rounds": 2},

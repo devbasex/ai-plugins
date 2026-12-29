@@ -24,13 +24,13 @@ from ndf.domains.records import reading_decide
 from ndf.domains.relay import signals
 
 REASON = (
-    "この会話には質問の受け手（フロント）がある。区分の付いた質問は AskUserQuestion でなく `ndf ask open` で出し直す"
+    "この会話には質問の受け手（フロント）がある。区分の付いた質問は AskUserQuestion でなく `ndf ask open --language <言語>` で出し直す"
     "（材料を JSON で標準入力へ渡す。source は {source}。書き方は Skill decision-request の「`ndf ask` で聞く」）。"
     "`ndf ask` が失敗して出せないときだけ、同じ質問を通るまで AskUserQuestion で呼び直す。"
 )
 UNSORTED_REASON = (
     "この会話には質問の受け手（フロント）があり、AskUserQuestion の質問はフロントから回答できず会話が止まる。"
-    "`ndf ask open` で出し直す（材料を JSON で標準入力へ渡す。source は Skill decision-request の区分の表から"
+    "`ndf ask open --language <言語>` で出し直す（材料を JSON で標準入力へ渡す。source は Skill decision-request の区分の表から"
     "`ndf-ask:<名前>` を選ぶ。書き方は同じ Skill の「`ndf ask` で聞く」）。"
     "`ndf ask` が失敗して出せないときだけ、同じ質問を通るまで AskUserQuestion で呼び直す。"
 )

@@ -40,6 +40,8 @@ UNKNOWN_REASON = (
 PAUSE_REASON = "ndf supervisor --pause の中断で止めた。ndf supervisor --resume で、止まった工程から続く"
 # `ndf supervisor --hold` で人が Issue を保留して止めた理由（#6986）
 HOLD_REASON = "人が ndf supervisor --hold で保留した。ndf supervisor --unhold で、止まった工程から続く"
+# `ndf supervisor --transfer` で別のセッションへ渡すために止めた理由（#7593）
+TRANSFER_REASON = "ndf supervisor --transfer で別のセッションへ渡した。ndf supervisor --take-back で戻すと、止まった工程から続く"
 # 緊急停止（工程の境目を待たずにプロセスごと止めた。#6425）の理由。人の `--stop --now`・中断と停止の `--within` 切れ・進まない `ndf run`
 NOW_REASON = (
     "人が ndf run --stop --now で、工程の境目を待たずに止めた（緊急停止）。同じ番号でもう一度実行すると、止めた工程の頭からやり直す"
@@ -49,8 +51,8 @@ PAUSE_NOW_REASON = (
     "ndf supervisor の中断・停止で --within の秒を過ぎても工程の境目に来ないので、工程の境目を待たずに止めた（緊急停止）。"
     "ndf supervisor --resume で、止めた工程の頭から続く"
 )
-# 計画が止まりにせず続きを起動する止まりの理由: 中断と、止まる前に外した保留
-RESUMED = (PAUSE_REASON, PAUSE_NOW_REASON, HOLD_REASON)
+# 計画が止まりにせず続きを起動する止まりの理由: 中断と、止まる前に外した保留・取り戻した引き渡し
+RESUMED = (PAUSE_REASON, PAUSE_NOW_REASON, HOLD_REASON, TRANSFER_REASON)
 STALL_NOW_REASON = (
     "ndf supervisor が止める求めを書いてから決まった秒を過ぎても工程の境目に来ないので、工程の境目を待たずに止めた（緊急停止）。"
     "同じ番号でもう一度実行すると、止めた工程の頭からやり直す"
@@ -95,7 +97,7 @@ def requested_since(folder: Path, number: int) -> Optional[float]:
 
 
 def request_pause(folder: Path, number: int, reason: str = PAUSE_REASON) -> None:
-    """中断か保留（`reason`）で Issue `number` を止める求めを書く。先にある求め（人の `--stop`）は書き換えない。"""
+    """中断・保留・引き渡し（`reason`）で Issue `number` を止める求めを書く。先にある求め（人の `--stop`）は書き換えない。"""
     if not requested(folder, number):
         request(folder, number, reason)
 

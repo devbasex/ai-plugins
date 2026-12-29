@@ -166,6 +166,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `kids-ask` | PreToolUse（AskUserQuestion） | 設定 `kids.stage` がある子どもの会話で、作品の中で戻せることのほかの質問を止め、`ndf ask` で見守る人へ出すよう返す |
 | `ask-redirect` | PreToolUse（AskUserQuestion） | 会話を起動したフロント（`NDF_ASK_SCREEN`）があるとき、複数を選ぶ質問のほかは止め、`ndf ask` で出し直すよう返す。承認ゲート（`ndf-gate:`）は `ndf run` の承認待ちとしてフロントに出す道を返す |
 | `ask-unread` | SessionStart | 会話を再開したとき、止まっている間に届いた `ndf ask` の回答を 1 回だけ渡す |
+| `ask-waiting` | SessionStart | そのリポジトリに回答を待つ `ndf ask` の質問があれば、短い ID と要約を 10 件まで渡す。NDF が起動した AI には出さず、子どもの会話には件数だけを書く |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める。`ndf ask` の回答待ちは通す。NDF が非対話で起動した子の会話は見ない |
 | `relay-busy` | SessionStart・PreToolUse | 中継の下で、バックグラウンドの作業と監視の開始を記録する。作業の開始を記録できないときは、その呼び出しを拒否する |
 | `relay-marker` | Stop | 中継の下で、残るバックグラウンドの作業の件数を記録し、最後の応答の `ndf-next` のブロックを中継へ渡す（作業が残る間は渡さずに応答を続けさせる） |

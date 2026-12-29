@@ -844,6 +844,11 @@ class HookContext:
         return self._str("cwd") or os.getcwd()
 
     @property
+    def ndf_child(self) -> bool:
+        """NDF が起動した AI の会話か（コントラクト domains/env.json の `NDF_AI_CHILD`）。"""
+        return bool(self.env.get("NDF_AI_CHILD"))
+
+    @property
     def tool(self) -> str:
         return self._str("tool_name")
 

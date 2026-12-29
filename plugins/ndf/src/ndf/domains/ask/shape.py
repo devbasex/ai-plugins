@@ -12,6 +12,7 @@ from jsonschema.exceptions import ValidationError
 
 from ndf import contracts
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
+from ndf.domains.ask.files import SHORT
 
 SCHEMA = "schemas/ask.schema.json"
 # 確かめる形: 質問・検証リクエスト（#6389）・学ぶ問い（#6736）
@@ -20,7 +21,6 @@ MISSING, INVALID = "missing", "invalid"
 _SAME_LABELS = "選択肢の名前が重なっている"
 # AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
 _HEADER, _RECOMMENDED = "判断", "（推奨）"
-SHORT = 8  # 短い ID の長さ。人が書き写して指す（#7572）
 _START = re.compile(rf"[0-9a-f]{{{SHORT},32}}")
 
 
@@ -112,10 +112,5 @@ def is_id(text: str) -> bool:
 
 
 def is_start(text: str) -> bool:
-    """質問の ID の始めの `SHORT` 文字以上か（全部の ID も含む）。"""
+    """質問の ID の始めの `files.SHORT` 文字以上か（全部の ID も含む）。"""
     return _START.fullmatch(text) is not None
-
-
-def short_id(ident: str) -> str:
-    """短い ID。"""
-    return ident[:SHORT]

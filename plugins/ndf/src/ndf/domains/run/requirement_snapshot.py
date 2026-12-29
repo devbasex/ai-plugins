@@ -32,6 +32,8 @@ PROMPT, SCHEMA, SECONDS = "requirement_change.md", "requirement_change.schema.js
 SAME_MEANING = "same_meaning"
 # 承認を取り直す工程の実装の名前と、今のモードにその工程が無いときに移るモード
 REVIEW, REVIEWING_MODE = "review_criteria", "standard"
+# その工程の結果を残す記録の項目（`criteria_review.KEY`）
+REVIEW_KEPT = "criteria_review"
 _BOX = re.compile(r"^(\s*(?:[-*]|\d+\.)\s+)\[[ xX]\]\s+")
 _SAID = "|".join(
     ("確かめた", "確認した", "確かめ", "テスト", issue_body.APPROVE, issue_body.CHANGE, issue_body.DROP, issue_body.REFEREE_DECIDED)
@@ -97,12 +99,22 @@ def recheck_at_merge(job: Job, step: Mapping[str, Any]) -> bool:
     changed = changed_reason(job, step, job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS))
     if changed is None:
         return False
-    reason = f"要求の承認の後に、受け入れ条件か決めることの意味が変わった: {changed}"
-    if _review_step(job.data["mode"]) is not None:
-        raise RequirementChanged(reason)
-    to = {"mode": REVIEWING_MODE, "step": _review_step(REVIEWING_MODE), "toward": "up", "reason": reason}
-    job.save(switch=to, **flow.restart_build(job.data, reason))
+    review_again(job, RequirementChanged(f"要求の承認の後に、受け入れ条件か決めることの意味が変わった: {changed}"))
     return True
+
+
+def review_again(job: Job, why: Edited) -> None:
+    """承認を取り直すため、理由 `why` を持って受け入れ条件の見直しの工程へ戻す。今のモードにその工程があれば `why` を上げ、
+    無ければ（`light`・`hotfix`）それを持つモードへの切り替えを記録に残して返る。返ったら、呼び手は工程を終える。"""
+    if reviews(job.data["mode"]):
+        raise why
+    to = {"mode": REVIEWING_MODE, "step": _review_step(REVIEWING_MODE), "toward": "up", "reason": why.reason}
+    job.save(switch=to, **flow.restart_build(job.data, why.reason))
+
+
+def reviews(mode: str) -> bool:
+    """モード `mode` に、受け入れ条件の見直しの工程があるか。"""
+    return _review_step(mode) is not None
 
 
 def _review_step(mode: str) -> Optional[str]:

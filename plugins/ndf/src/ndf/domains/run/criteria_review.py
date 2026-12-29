@@ -53,7 +53,7 @@ from ndf.domains.run.outside import NO_COMMENTS, Failed
 from ndf.domains.run.requirement_gate import Decision
 
 # 見直しの結果を残す記録の項目: `edits`（直しの件数）・`asked`（人へ問うた `decide:` の行の文）
-KEY = "criteria_review"
+KEY = requirement_snapshot.REVIEW_KEPT
 # 工程の定義の、確かめられない文の語。あれば、受け入れ条件がほかの章の箇条書きの数以下か、語を含む条件があるときだけ見直す
 UNCLEAR = "unclear"
 # 承認の名前 → 設計の文書と実装の順序についての、材料をまとめる AI への指示

@@ -35,6 +35,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _given(**changed: Any) -> dict[str, Any]:
     return {
         "kind": "verification",
+        "background": "新しい画面の話",
         "title": "本物の SSO の設定で AWS にログインできること",
         "target": {"ref": "#123", "title": "AWS を使えるようにする", "version": "0.14.0"},
         "purpose": "済むと #123 を閉じられる",
@@ -54,7 +55,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 
 def _open(capsys: pytest.CaptureFixture[str], given: Any) -> dict[str, Any]:
     Path("v.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "v.json")
+    return _run(capsys, "open", "--language", "ja", "--file", "v.json")
 
 
 def _asked(capsys: pytest.CaptureFixture[str]) -> str:
@@ -84,7 +85,7 @@ def test_取り下げた検証リクエストは回答を受けず_待ちが終�
     assert _run(capsys, "wait", ident)["metrics"]["woke_by"] == "retracted"
 
 
-@pytest.mark.parametrize("name", ["title", "target", "purpose", "why_you", "cost", "preparation", "steps", "rollback"])
+@pytest.mark.parametrize("name", ["title", "target", "background", "purpose", "why_you", "cost", "preparation", "steps", "rollback"])
 def test_必須の欄が欠けるか空なら_欠けた欄を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
     given = _given()
     empty = {**given, name: [] if isinstance(given[name], list) else {} if isinstance(given[name], dict) else " "}
