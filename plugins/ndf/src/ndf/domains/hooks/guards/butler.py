@@ -19,6 +19,11 @@ HEAD = f"【バトラー】この会話はバトラーである。捌きの手�
 FENCE = "---"
 
 
+def relay_role() -> Optional[str]:
+    """この会話の、会話の中継での役。中継の外なら None。"""
+    return os.environ.get("NDF_RELAY_ROLE")
+
+
 def skill_text(relative: str) -> str:
     """Skill の本文。先頭の頭書き（`---` で囲んだ行）を除く。"""
     lines = (tables.PLUGIN_ROOT / relative).read_text(encoding="utf-8").splitlines()
@@ -28,6 +33,6 @@ def skill_text(relative: str) -> str:
 
 
 def check(ctx, svc) -> Optional[Verdict]:
-    if os.environ.get("NDF_RELAY_ROLE") != ROLE or ctx.payload.get("source") == "resume":
+    if relay_role() != ROLE or ctx.payload.get("source") == "resume":
         return None
     return advise(f"{HEAD}\n\n{skill_text(svc.params['skill'])}")

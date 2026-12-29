@@ -322,6 +322,20 @@
             "description_en": "Number of judgments to compare per repository when queue.judge_talk is compare; the comparison stops by itself when reached"
           }
         },
+        "judge_out_of_scope": {
+          "type": "boolean",
+          "default": false,
+          "description": "ndf supervisor の判断の AI（レフェリー）の指示に、範囲外の Issue の決まり（見つけたその場で、すぐ直す・起票する・範囲に入れる・何もしないを決める）を入れるか。真なら、計画に使う判断が見つけた範囲外の Issue を、見つけた場所と理由を付けてオーガナイザーへ届ける。どちらでも Issue は自動で作らない。オーガナイザー・バトラー・ワーカーには、この設定によらず決まりを入れる",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "applies": "now",
+            "since": "12.20.13",
+            "description_en": "Whether the judging AI of the queue is told the rule for out-of-scope findings; when on, its findings are handed to the organizer, and no issue is created automatically"
+          }
+        },
         "discover_below": {
           "type": "integer",
           "minimum": 0,

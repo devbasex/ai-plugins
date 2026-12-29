@@ -733,6 +733,19 @@ def test_issue_6489_メインディレクトリに指針があれば_判断の�
     assert prompt.index("対応する言語は日本語だけ") < prompt.index("# 材料")
 
 
+@pytest.mark.parametrize(("written", "told"), [({}, False), ({"judge_out_of_scope": False}, False), ({"judge_out_of_scope": True}, True)])
+def test_issue_7568_レフェリーの指示に範囲外の決まりを入れるのは_設定で選んだときだけ(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: dict[str, Any], told: bool
+) -> None:
+    from ndf.domains.hooks import out_of_scope
+
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf/settings.json").write_text(json.dumps({"version": 1, "queue": written}), encoding="utf-8")
+    prompt = _judge_prompt(tmp_path, monkeypatch)
+    assert prompt.endswith(out_of_scope.referee_section()) is told
+    assert (out_of_scope.rule_text() in prompt) is told
+
+
 def test_issue_6489_指針が無ければ_判断の指示に何も足さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prompt = _judge_prompt(tmp_path, monkeypatch)
     assert "{policy}" not in prompt and "このプロジェクトの指針" not in prompt

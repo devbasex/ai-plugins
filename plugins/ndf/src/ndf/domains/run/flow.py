@@ -64,6 +64,7 @@ from ndf.domains.run import (
     ab_decide,
     children,
     design_ahead,
+    found_outside,
     halt,
     leftover,
     lock,
@@ -574,6 +575,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
                 outputs[name] = kept
             if failed.spent != Spend():  # 失敗・止めた工程でも、そこまでに AI に掛かった使用量を残す（#6070）
                 job.charge(failed.spent, failed.account)
+            found_outside.keep_found(job, failed.out_of_scope)
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
             raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=transient.is_transient(exc)) from exc

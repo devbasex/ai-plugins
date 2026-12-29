@@ -54,6 +54,7 @@ from ndf.domains.queue import (
     discover,
     doc_patrol,
     doc_split,
+    events,
     health,
     holds,
     open_pulls,
@@ -838,6 +839,14 @@ def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dic
     return [i for i in items if i["kind"] != "issue" or (i["repo"], i["name"]) not in held] + list(held.values())
 
 
+def _out_of_scope_items(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """ワーカーとレフェリーが見つけた範囲外の Issue（計画に残る事象の分）。待ちの報告を受けていない会話も、ここで読める（#7568）。"""
+    return [
+        {"kind": "issue" if e["name"].startswith("#") else "queue", "result": e["kind"], **{k: e[k] for k in ("name", "repo", "reason")}}
+        for e in events.out_of_scope_events(state)
+    ]
+
+
 def _pause_progress(entries: Mapping[str, Any]) -> tuple[str, int]:
     """中断した計画の状態の語と、まだ止まるのを待つ `ndf run` の数。"""
     stopping = sum(stopping_runs(main, entry) for main, entry in entries.items())
@@ -856,6 +865,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         if "waits" in item:  # まだ流していない Issue。始まらない Issue は None で、理由は `waits` が持つ（#7228）
             item[start_forecast.KEY] = forecast.get((item["repo"], int(item["name"][1:])))
     items += pairs.half_items({**state, "repos": entries})  # 片方だけ済んだ組と日数（#7229）
+    items += _out_of_scope_items(state)
     phase, stopping = ("running", 0) if pause is None else _pause_progress(entries)
     env = os.environ
     metrics = {

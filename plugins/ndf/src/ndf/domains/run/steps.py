@@ -36,6 +36,7 @@ from ndf.domains.run import (
     destination,
     doc_checks,
     doc_review,
+    found_outside,
     gate,
     guide_review,
     guides,
@@ -219,6 +220,7 @@ def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str
     with terms.render_after(tree):
         answer = job.outside.ask(prompt, tree, job.talk_step(step), env=_compose_env(job))
     job.charge(answer.spent, answer.account, answer.talk)
+    found_outside.keep_found(job, answer.out_of_scope)
     return answer
 
 

@@ -1,10 +1,10 @@
 {
-  "summary": "hook の予算（SessionStart）。注入の上限は、オーガナイザーの目録とバトラーの Skill の本文（合わせて約 5,100 字）と、ビギナーモードの書き方の指示（漢字の一覧を含み 2,900 字まで）が切れずに収まり、Claude Code が hook の出力を切る 10,000 字より小さい字数",
+  "summary": "hook の予算（SessionStart）。注入の上限は、オーガナイザーの目録とバトラーの Skill の本文（合わせて約 6,600 字）と、ビギナーモードの書き方の指示（漢字の一覧を含み 2,900 字まで）と、範囲外の Issue の決まり（約 300 字。#7568）が切れずに収まり、Claude Code が hook の出力を切る 10,000 字より小さい字数",
   "p95_ms": 300,
   "deadline": 3.5,
   "margin": 1.5,
   "timeout": 6,
-  "inject_chars": 9500,
+  "inject_chars": 9800,
   "read_by": [
     "ndf.domains.hooks.budget"
   ]

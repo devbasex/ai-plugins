@@ -11,6 +11,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core import sub_repository
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue.open_pulls import planned
 from ndf.domains.queue.shape import (
     APPROVALS,
@@ -55,6 +56,10 @@ THEME_HELD, RERUN_WANTED = "theme_held", "rerun_wanted"
 MAIN_DIR_BEHIND = "main_dir_behind"
 # その事象の `name` と、`--status`・`--wait` の項目の `kind`
 MAIN_DIR = "main_dir"
+# ワーカーかレフェリーが範囲外の Issue を見つけた。急がないので待ちを終えず、次に戻るときの報告と `--status` に載せる（#7568）
+OUT_OF_SCOPE = out_of_scope.KEY
+# レフェリーの判断が見つけた事象の `name`（ワーカーの分は、流していた Issue の番号）
+JUDGE_NAME = "judge"
 # 待ちを終える事象
 WAKE = frozenset(
     {
@@ -153,6 +158,23 @@ def note_escalated(state: dict[str, Any], main: str, before: Sequence[Mapping[st
     for e in escalated_rows(state["repos"][main]):
         if (e["issue"], e["kind"], e["what"]) not in known:
             add_event(state, ESCALATED, main, f"#{e['issue']}", f"{e['what']}: {e['reason']}")
+
+
+def note_out_of_scope(state: dict[str, Any], main: str, name: str, rows: Sequence[Mapping[str, Any]], pull: bool = False) -> None:
+    """`name`（流していた Issue の番号か `JUDGE_NAME`）の AI が見つけた範囲外の Issue を足す。流し直しで同じ記録を読んでも重ねない。
+    起票はしない。`pull` は `name` が計画で流す PR の番号か（#7568）。"""
+    told = {(e["name"], e["reason"]) for e in out_of_scope_events(state) if e["repo"] == main}
+    for reason in dict.fromkeys(out_of_scope.shown_line(row) for row in rows):
+        if (name, reason) in told:
+            continue
+        add_event(state, OUT_OF_SCOPE, main, name, reason)
+        if pull:
+            mark_pull(state)
+
+
+def out_of_scope_events(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """計画に残る、見つけた範囲外の Issue の事象（番号の順）。"""
+    return [e for e in events_of(state) if e["kind"] == OUT_OF_SCOPE]
 
 
 def behind_text(behind: Mapping[str, Any]) -> str:

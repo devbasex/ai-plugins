@@ -103,6 +103,21 @@
           },
           "position": {"type": "integer", "minimum": 1, "description": "--status: result が queued のとき: 同じ ndf run が待たせている Issue の中の並び順（次に始まるものが 1）"},
           "newer_version": {"type": "object", "description": "--status: result が stopped で、NDF の新しいバージョンのために止まったとき: from・to・entrypoint（metrics.relaunch と同じ形）"},
+          "out_of_scope": {
+            "type": "array",
+            "description": "コードを書く工程とレビューの工程の AI が見つけた範囲外の不具合と改善。無ければ出さない。Issue は作らないので、読んだオーガナイザーが起票するかを決める（#7568）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["what", "where", "why", "action"],
+              "properties": {
+                "what": {"type": "string", "minLength": 1, "description": "何が起きるか・何を良くするかの 1 文"},
+                "where": {"type": "string", "minLength": 1, "description": "見つけた場所（ファイルと行、Issue か PR の番号など）"},
+                "why": {"type": "string", "minLength": 1, "description": "範囲外とした理由。何もしないなら、その理由も書く"},
+                "action": {"type": "string", "enum": ["すぐ直す", "起票する", "何もしない"], "description": "決めたこと。すぐ直すは、即時修正の条件をすべて満たす不具合だけ"}
+              }
+            }
+          },
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
           "unmet_code": {"type": "boolean", "description": "--status: result が partial のとき: 残りにコードの作業があるか。真なら ndf run で続きを流せる"},
           "conditions": {"type": ["string", "null"], "description": "--status: result が partial のとき: PR を書いた時点の Issue の受け入れ条件と進行のハッシュ値。前のバージョンの記録では null"},

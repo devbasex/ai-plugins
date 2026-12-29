@@ -11,6 +11,8 @@ MVV で承認を通したり止めたりはせず、判断を MVV に沿わせ�
 
 作業場所にプロジェクトの指針（`.ndf/policy.md`）があれば、指示の `- {policy_rule}` の行をその本文にして読ませる（#6489）。
 `ndf supervisor` の判断の AI も、同じ `policy_section` で本文を受け取る。大きすぎる指針は上限で切り、切ったことを知らせる。
+
+コードを書く工程とレビューの工程の指示は、`{out_of_scope_rule}` に範囲外の Issue の決まりを受け取る（`hooks.out_of_scope`。#7568）。
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Optional
 
 from ndf import contracts, identity
 from ndf.contracts import facts
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.records import files
 from ndf.core.worker import SKILLS_DIR
 
@@ -77,6 +80,7 @@ def load_prompt(name: str, say: Callable[[str], None], tree: Optional[Path] = No
     if not _LINE.search(text):
         text = text.replace(_HEAD, "")
     text = text.replace("{skills_rule}", RULE)
+    text = text.replace("{out_of_scope_rule}", _escaped_text(out_of_scope.rule_text()))
     mvv = tree / mvv_file() if tree is not None else None
     if mvv is not None and mvv.is_file():
         text = text.replace("{mvv_rule}", MVV_RULE.format(path=_escaped(mvv)))

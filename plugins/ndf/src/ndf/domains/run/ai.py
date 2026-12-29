@@ -59,7 +59,8 @@ class Failed(Exception):
     `note` は止まりの記録の種類と値（`stops`。利用上限・ログインが無いなど。#5875）。
     `spent` は失敗するまでに AI に掛かった使用量（額を読めなければ見込み `account_budget.call_usd` で数える）、
     `account` は AI を起動したアカウント（流れが記録の使用量へ足す。止めた実行の使用量を 0 にしない。#6070・#6351）。
-    `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。"""
+    `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。
+    `out_of_scope` は、進められないと返した AI の回答にある、見つけた範囲外の Issue（送出する側が入れる。#7568）。"""
 
     def __init__(
         self,
@@ -73,6 +74,7 @@ class Failed(Exception):
         super().__init__(reason)
         self.reason, self.log, self.note, self.transient = reason, log, note, transient
         self.spent, self.account = spent, account
+        self.out_of_scope: tuple[dict[str, Any], ...] = ()
 
     def kept_output(self) -> Optional[dict[str, Any]]:
         """記録に残す出力の末尾（`text`）と、上限で切ったか（`truncated`）。出力が無ければ None。切れ目で秘密の形が崩れないよう、伏せてから切る。"""
