@@ -13,7 +13,19 @@ import pytest
 from ndf.domains.ask import store
 from ndf.domains.queue import decisions, design_moves, observe, plan, shape, status
 from ndf.domains.queue.design_world import DesignOps
-from ndf.domains.run import approved_design, criteria_marks, design_ahead, design_first, flow, requirement_gate, start_conditions, steps
+from ndf.domains.run import (
+    approved_design,
+    criteria_marks,
+    design_ahead,
+    design_first,
+    flow,
+    leftover,
+    order,
+    redesign,
+    requirement_gate,
+    start_conditions,
+    steps,
+)
 from ndf.domains.run.outside import Answer, Outside
 
 from .test_run_requirement_approval import BODY, ROW, _answer, _asked, _review, _Run
@@ -514,3 +526,155 @@ def test_トグルが_Off_なら_本文に判定があっても_要求の承認�
     moved = World(_with(FIRST, f"{BODY}\n## 着手の条件\n\n- {DESIGN}\n"))
     _cycle(moved, main)
     assert f"- [ ] {ROW}（材料の設計: {PR}）" in moved.body
+
+
+APPROVED_AT, CHANGED_AT, AGAIN_AT = (f"オーナー・2026-12-29T{at}:00.5+00:00" for at in ("17:57", "18:13", "19:30"))
+
+
+def _answered(row: str, said: str) -> str:
+    """着手の条件の設計の承認の行の回答が `row` で、`## 進行` に回答 `said`（`<選択肢>: <回答者>・<時刻>`）がある本文。"""
+    option, _, stamp = said.partition(": ")
+    return f"{BODY}\n## 着手の条件\n\n- [x] {DESIGN}（{row}）\n\n## 進行\n\n- {option}: {DESIGN}（{stamp}）\n"
+
+
+def _apply(world: World, option: str, stamp: str) -> None:
+    by, _, at = stamp.partition("・")
+    question = {"answer": {"option": option, "note": None, "by": by, "at": at}, "decide": {"issue": 123, "condition": DESIGN}}
+    decisions.apply_answer(question, world.issues)  # type: ignore[arg-type]
+
+
+def _design_rows(world: World) -> list[str]:
+    section = start_conditions.conditions_text(world.body)
+    return [line for line in (section or "").splitlines() if DESIGN in line]
+
+
+def test_承認の後に変更要求が届くと_着手の条件の行が変更要求に替わって設計を直す回になり_改めて承認すると実装の回になる() -> None:
+    world = World(f"{BODY}\n## 着手の条件\n\n- {DESIGN}\n")
+    _apply(world, decisions.APPROVE, APPROVED_AT)
+    assert design_ahead.design_stage(world.body, [], True) is design_ahead.Stage.BUILD
+    _apply(world, decisions.CHANGE, CHANGED_AT)
+    _apply(world, decisions.APPROVE, APPROVED_AT)  # 前の回答を写し直しても戻らない
+    assert _design_rows(world) == [f"- [x] {DESIGN}（変更要求: {CHANGED_AT}）"]
+    assert design_ahead.design_stage(world.body, [], True) is design_ahead.Stage.DRAW
+    _apply(world, decisions.APPROVE, AGAIN_AT)
+    assert _design_rows(world) == [f"- [x] {DESIGN}（承認する: {AGAIN_AT}）"]
+    assert design_ahead.design_stage(world.body, [], True) is design_ahead.Stage.BUILD
+
+
+def test_設計の承認の行が書き直されて無くなった後の変更要求も_着手の条件に残り_設計を直す回になる() -> None:
+    world = World(f"{BODY}\n## 着手の条件\n\n- check: sandbox-repo: 動く\n")
+    _apply(world, decisions.CHANGE, CHANGED_AT)
+    assert _design_rows(world) == [f"- [x] {DESIGN}（変更要求: {CHANGED_AT}）"]
+    assert design_ahead.design_stage(world.body, [], True) is design_ahead.Stage.DRAW
+
+
+@pytest.mark.parametrize(
+    ("row", "said", "stage"),
+    [
+        (f"承認する: {APPROVED_AT}", f"変更要求: {CHANGED_AT}", design_ahead.Stage.DRAW),
+        (f"変更要求: {CHANGED_AT}", f"承認する: {APPROVED_AT}", design_ahead.Stage.DRAW),
+        (f"変更要求: {CHANGED_AT}", f"承認する: {AGAIN_AT}", design_ahead.Stage.BUILD),
+        (f"承認する: {AGAIN_AT}", f"変更要求: {CHANGED_AT}", design_ahead.Stage.BUILD),
+        (f"承認する: {CHANGED_AT}", f"変更要求: {CHANGED_AT}", design_ahead.Stage.DRAW),
+        ("承認する: オーナー・2026-12-29", f"変更要求: {CHANGED_AT}", design_ahead.Stage.DRAW),
+        (f"承認する: {AGAIN_AT}", "変更要求: オーナー・2026-12-29", design_ahead.Stage.DRAW),
+        ("確かめた", f"変更要求: {CHANGED_AT}", design_ahead.Stage.DRAW),
+    ],
+    ids=[
+        "進行の変更要求が新しい",
+        "行の変更要求が新しい",
+        "進行の承認が新しい",
+        "行の承認が新しい",
+        "同じ時刻",
+        "承認が日付だけ",
+        "変更要求が日付だけ",
+        "承認の時刻が無い",
+    ],
+)
+def test_着手の条件と進行の回答が食い違えば新しい方を採り_決まらなければ実装を始めない(
+    row: str, said: str, stage: design_ahead.Stage
+) -> None:
+    assert design_ahead.design_stage(_answered(row, said), [], True) is stage
+
+
+def test_直した設計の承認を待つ間は_変更要求より前の承認を承認と数えない() -> None:
+    old = f"## 進行\n\n- 承認する: {DESIGN}（{APPROVED_AT}）\n- 変更要求: {DESIGN}（{CHANGED_AT}）\n"
+    redrawn = DESIGN.replace("/70", "/71")
+    assert leftover.design_waits([redrawn], f"{BODY}\n## 着手の条件\n\n- {redrawn}\n\n{old}")
+    assert not leftover.design_waits([redrawn], f"{BODY}\n## 着手の条件\n\n- [x] {redrawn}（承認する: {AGAIN_AT}）\n\n{old}")
+
+
+class Interrupted(Run):
+    """実装の AI が動いている間か、マージの順番を待つ間に、承認した設計へ変更要求が届く `ndf run`。"""
+
+    next_change: Any = None
+
+    def interrupt(self) -> None:
+        if self.next_change is not None:
+            self.next_change()
+            self.next_change = None
+
+    def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+        answer = super().ask(prompt, worktree, step, env)
+        self.interrupt()
+        return answer
+
+    def pull_merged(self, pr: int) -> bool:
+        return pr in self.finished
+
+
+def _building(main: Path, row: Optional[str]) -> tuple[World, Interrupted]:
+    """承認した設計 70 の後の、これから実装する Issue。次に出す PR は 71。"""
+    record = f"{approved_design.HEADING}\n\n- 設計の PR: {PR}\n- 承認したコミット: `{'a' * 40}`\n- ファイル: `docs/list.md`\n"
+    body = BODY if row is None else _with(row)
+    world = World(f"{body}\n## 着手の条件\n\n- [x] {DESIGN}（承認する: {APPROVED_AT}）\n\n{record}")
+    outside = Interrupted(main, world, "other", *(_review(to_decide=[]) for _ in range(3)))
+    outside.next_pr = 71
+    return world, outside
+
+
+def _redesigned(world: World, outside: Run, data: dict[str, Any]) -> None:
+    """コードをマージせずに設計だけを直し、直した設計 71 の承認を待つ行を残したと確かめる。"""
+    assert data["status"] == "done" and data[design_ahead.DRAWING] and outside.calls.count("merge") == 1, data["reason"]
+    assert "## 設計への変更要求（ndf run）" in outside.prompts[-1]
+    assert DESIGN.replace("/70", "/71") in [c["text"] for c in start_conditions.read_conditions(world.body) if not c["checked"]]
+
+
+@pytest.mark.parametrize(("mode", "row"), [("prototype", FIRST), ("prototype", None), ("standard", FIRST), ("light", FIRST)])
+def test_実装の途中で変更要求が届くと_次の工程の境目で止まり_設計を直す回へ戻る(main: Path, mode: str, row: Optional[str]) -> None:
+    world, outside = _building(main, row)
+    outside.next_change = lambda: _apply(world, decisions.CHANGE, CHANGED_AT)
+    data = _drive(main, outside, mode, left=LEFT)
+    _redesigned(world, outside, data)
+    ran = [t["step"] for t in data["times"]]
+    first = ran.index("write_tests" if mode == "standard" else "build")
+    assert ran[first + 2] == "review_criteria"  # 次の工程は、始めずに戻る
+
+
+@pytest.mark.parametrize("mode", ["prototype", "light"])
+def test_マージの順番を待つ間に変更要求が届いても_実装をマージせずに設計を直す回へ戻る(
+    main: Path, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, outside = _building(main, FIRST)
+    wait = order.wait_turn
+
+    def interrupted(*args: Any, **kwargs: Any) -> order.Turn:
+        if not criteria_marks.redesign_of(world.body) and outside.calls.count("pr") == 1:
+            _apply(world, decisions.CHANGE, CHANGED_AT)
+        return wait(*args, **kwargs)
+
+    monkeypatch.setattr(order, "wait_turn", interrupted)
+    data = _drive(main, outside, mode, left=LEFT)
+    if mode == "light":  # マージの承認の後に届いても戻る
+        flow.answer(flow.Job.open(7, main / ".ndf/run", main, outside), True)
+        data = _drive(main, outside, mode, left=LEFT)
+    _redesigned(world, outside, data)
+
+
+def test_PR_がマージされた後に変更要求が届いても_設計を直す回へは戻さない(main: Path) -> None:
+    world, outside = _building(main, FIRST)
+    outside.finished = {71}
+    _apply(world, decisions.CHANGE, CHANGED_AT)
+    job = flow.Job.open(7, main / ".ndf/run", main, outside)
+    job.data = {**job.data, "mode": "prototype", "pr": 71}
+    assert not redesign.back_to_design(job)

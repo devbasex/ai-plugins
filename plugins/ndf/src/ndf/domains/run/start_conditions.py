@@ -278,6 +278,7 @@ def condition_texts(text: str) -> tuple[str, ...]:
 def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (HUMAN, DECIDE)) -> Optional[str]:
     """本文の `## 着手の条件` の、種類が `kinds`（既定は人の回答で済む `human:`・`decide:`）で文が `text` の行（`human: ` を省いてもよい）の
     先頭を `- [x]` にし、末尾に `note` を足した本文。行が無ければ None。チェック済みの行は変えない（同じ回答を 2 回記録しても 1 回と同じ）。
+    ただし設計の承認は、済んだ後に届いた新しい回答に書き換える（`_answers_anew`。#7602）。
     AI の確かめ（`ndf verify`）は `kinds` を `check:` だけにし、人にしかできない行にチェックを付けない（#6386）。"""
     found = issue_body.section_pattern(HEADING).search(body)
     if found is None:
@@ -287,11 +288,22 @@ def check_condition(body: str, text: str, note: str, kinds: tuple[str, ...] = (H
     for i, line in enumerate(lines):
         parsed = condition_of(line)
         if parsed is not None and parsed["kind"] in kinds and parsed["text"].startswith(wanted):
-            if not parsed["checked"]:
+            if not parsed["checked"] or ("design" in parsed and _answers_anew(line, note)):
                 lines[i] = f"- [x] {parsed['text']}（{note}）"
             section = f"{HEADING}\n" + "\n".join(lines)
             return body[: found.start()] + section + body[found.end() :]
     return None
+
+
+def _answers_anew(line: str, note: str) -> bool:
+    """チェックの付いた行 `line` の回答を、回答 `note` に書き換えるか。新しい方を採り、前後が決まらなければ「変更要求」を採る（#7602）。
+    人の回答でない行（要求の承認へ移した・取り下げた など）は変えない。"""
+    kept, given = issue_body.TICKED_ANSWER.search(line), issue_body.TICKED_ANSWER.search(f"（{note}）")
+    if kept is None or given is None:
+        return False
+    if given["option"] == issue_body.CHANGE:
+        return not issue_body.answered_after(kept["at"], given["at"])
+    return issue_body.answered_after(given["at"], kept["at"])
 
 
 def tick_human(body: str, texts: Collection[str], note: str) -> Optional[str]:
