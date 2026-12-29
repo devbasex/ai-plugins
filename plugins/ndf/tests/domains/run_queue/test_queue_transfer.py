@@ -284,6 +284,27 @@ def test_先が渡し返すと_元が受け取って流せる(sites: tuple[Site,
     assert transfers.given_reason(b.runs, 1) is not None
 
 
+def test_7621_取り戻した結果の文は_戻した_Issue_と無視した_Issue_を分けて示す(sites: tuple[Site, Site]) -> None:
+    """現状固定（#7621）: 期待値の根拠は、分ける前の実装の出力。"""
+    a, _b = sites
+    _given(a)
+    assert a.ndf("--take-back", "9")["summary"] == "取り戻す Issue は無い。渡していないので無視した: #9"
+    assert a.ndf("--take-back", "1", "9")["summary"] == "#1 を取り戻した。止まった工程の続きから進む。渡していないので無視した: #9"
+    assert a.ndf("--take-back", "2")["summary"] == "#2 を取り戻した。止まった工程の続きから進む"
+
+
+def test_7621_1_件でも取り戻せなければ_章も渡した印も変えずに断る(sites: tuple[Site, Site], hub: Hub) -> None:
+    """現状固定（#7621）: 期待値の根拠は、分ける前の実装の出力。"""
+    a, b = sites
+    _given(a)
+    a.ndf("--transfer", "4")
+    b.ndf("--receive", "1")
+    bodies = dict(hub.bodies)
+    got = a.ndf("--take-back", "4", "1")
+    assert got["status"] == "stopped" and got["cause"]["detail"].startswith("1 件も戻していない: b が ")
+    assert set(transfers.group_by_issue(transfers.read_groups(a.runs))) == {1, 2, 4} and hub.bodies == bodies
+
+
 # --- 渡せる区切り ---------------------------------------------------------------------------
 
 

@@ -556,3 +556,53 @@ def test_判断を待たずに出した設計の承認の質問は_要点_資料
     escalated = _design_question(main)  # 今までの形: レフェリーが決められずに上げた
     for key in ("question", "blocked", "findings", "evidence", "options"):
         assert early[key] == escalated[key], key
+
+
+# --- 回答の写し方（`apply_answer`）の現状固定（#7621）。期待値の根拠は、分ける前の実装の出力 -----------------------------------
+
+AT = "2026-12-29T10:00:00+00:00"
+
+
+@pytest.mark.parametrize("condition", [DECIDE, DESIGN, "decide: 要求の承認"], ids=["方針", "設計", "要求"])
+@pytest.mark.parametrize("option", [decisions.APPROVE, decisions.CHANGE, decisions.DROP, None])
+@pytest.mark.parametrize("note", ["表の語を直す", None])
+def test_7621_回答は_選択肢と判断の種類で決まる章に写る(condition: str, option: Optional[str], note: Optional[str]) -> None:
+    issues = Issues(f"本文\n\n## 受け入れ条件\n\n- [ ] {condition}\n- [ ] 動く\n\n## 着手の条件\n\n- {condition}\n")
+    answered = {"answer": {"option": option, "note": note, "by": None, "at": AT}, "decide": {"issue": 123, "condition": condition}}
+    got = decisions.apply_answer(answered, issues)
+    said, stamp = option or decisions.CHANGE, f"回答した人の名前なし・{AT}"
+    asks_again = said == decisions.CHANGE and condition != DECIDE  # 直した設計と要求の承認は、もう一度問う
+    ticked = f"- [x] {condition}（{said}: {stamp}）"
+    criterion = f"- [ ] {condition}" if asks_again else ticked
+    progress = f"- {said}: {condition}（{stamp}）" + (f" {note}" if note else "")
+    fixes = f"\n## 直す所\n\n- {note}（{stamp}）\n" if note and said == decisions.CHANGE else ""
+    assert issues.bodies[123] == (
+        f"本文\n\n## 受け入れ条件\n\n{criterion}\n- [ ] 動く\n\n## 着手の条件\n\n{ticked}\n\n## 進行\n\n{progress}\n{fixes}"
+    )
+    assert issues.closed == ([123] if said == decisions.DROP else [])
+    assert got.pop("at")
+    assert got == {
+        "issue": issues.link(123),
+        "number": 123,
+        "option": said,
+        "checked": True,
+        "closed": said == decisions.DROP,
+        "before": None,
+        "after": progress,
+    }
+
+
+@pytest.mark.parametrize(
+    ("condition", "option", "added"),
+    [(DECIDE, decisions.CHANGE, False), (DESIGN, decisions.APPROVE, False), (DESIGN, decisions.CHANGE, True)],
+    ids=["方針の変更要求", "設計の承認", "設計の変更要求"],
+)
+def test_7621_着手の条件に行が無ければ_設計への変更要求だけを足し_閉じた_Issue_は閉じ直さない(
+    condition: str, option: str, added: bool
+) -> None:
+    issues = Issues("本文\n\n## 着手の条件\n\n- human: 見る\n")
+    issues.closed.append(123)
+    question = {"answer": {"option": option, "note": None, "by": "オーナー", "at": AT}, "decide": {"issue": 123, "condition": condition}}
+    got = decisions.apply_answer(question, issues)
+    assert (f"- [x] {condition}（{option}: オーナー・{AT}）" in issues.bodies[123]) is added
+    assert (got["checked"], got["closed"], issues.closed) == (False, False, [123])
