@@ -11,17 +11,18 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import places
-from ndf.domains.ask import files, store, window
+from ndf.domains.ask import brief, files, store, window
 
 SOURCE = "ndf-ask:play"
 HUMAN_ONLY = "遊んで確かめる回答は人だけが記録する。AI の中で動くコマンドからは受けない（人が遊んで回答するのを待つ）"
 
 
 def open_question(main: Path, form: Mapping[str, Any], issue: int, title: str, url: str) -> dict[str, Any]:
-    """工程の定義の質問 `form` に、遊ぶ所のリンクと根拠（Issue）を付けて残す。オーガナイザーの受け付けは通さず、人へ直に出す。"""
+    """工程の定義の質問 `form`（背景とすぐ起きることを持つ）に、対象（動かした時刻をバージョンにする）と、遊ぶ所のリンクと根拠（Issue）を付けて残す。オーガナイザーの受け付けは通さず、人へ直に出す。"""
     evidence = dict(kind="issue", ref=f"#{issue}", excerpt=title, clipped=False, redacted=False)
     links = [window.preview_link(url)]
-    return window.put_question(dict(form, source=SOURCE, evidence=[evidence], links=links), main, main)
+    target = dict(kind="url", place=url, title=brief.issue_named(f"#{issue}", title), version=files.now())
+    return window.put_question(dict(form, source=SOURCE, evidence=[evidence], links=links, asks_for="choice", target=target), main, main)
 
 
 def find_question(main: Path, ident: str) -> Optional[dict[str, Any]]:

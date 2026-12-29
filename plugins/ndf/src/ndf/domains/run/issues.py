@@ -520,6 +520,10 @@ class GitHubIssues(ReusedFiling):
         got = self.hub.aliased({str(n): facts_selection(n) for n in numbers})
         return [issue_fact(int(n), found) for n, found in got.items() if found is not None]
 
+    def updated_at(self, number: int) -> str:
+        """Issue が最後に変わった時刻（UTC の ISO 8601）。"""
+        return str(self._raw(number)["updated_at"])
+
     def trust_source(self) -> Optional[github.GitHub]:
         """作成者と書き込み権限を確かめる GitHub（`queue.authors`。#6000）。"""
         return self.hub

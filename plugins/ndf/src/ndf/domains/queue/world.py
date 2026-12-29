@@ -50,7 +50,7 @@ from ndf.domains.ask import play, window
 from ndf.domains.queue import (
     person_holds,
     approval_world,
-    account_state, arrival_world, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, arrival_world, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -448,10 +448,10 @@ class World(
         質問の文には Issue の題・本文と、設計の承認なら設計の PR の本文と変えたファイルを使う（#6563）。"""
         issues = self._issues(main)
         link = issues.link(number)
-        titles = [f["title"] for f in issues.issue_facts([number])]
         pull = decisions.design_url(condition, link)
         design = (None, "") if pull is None else self._design(pull)
-        facts = decisions.Facts(titles[0] if titles else "", issues.body(number), reason, *design)
+        found = asked_issue.read_asked(issues, number)
+        facts = decisions.Facts(found.title, found.body, reason, *design, found.updated, found.unread)
         decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
 
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
@@ -823,7 +823,8 @@ class World(
 
     def ask_stocktake(self, main: str, row: Mapping[str, Any]) -> None:
         """棚卸しの人の判断待ち 1 件を `ndf ask` の質問にする（同じ質問は 2 度出さない）。"""
-        stocktake_asks.keep_stocktake_question(main, row, self._issues(main).link(int(row["issue"])))
+        issues, number = self._issues(main), int(row["issue"])
+        stocktake_asks.keep_stocktake_question(main, row, issues.link(number), asked_issue.read_asked(issues, number))
 
     def head(self, main: str) -> str:
         """デフォルトブランチの今の先頭のコミット（取得してから読む）。"""

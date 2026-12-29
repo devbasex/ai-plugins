@@ -319,4 +319,7 @@ def test_本番でないブランチへのマージの承認の材料は_マー�
     flow.keep(job)
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], data["base"]) == ("waiting", "approve_merge", "sprint")
-    assert (data["approval"]["what"], data["approval"]["into"]) == ("sprint へのマージ", "sprint へマージする")
+    assert (data["approval"]["what"], data["approval"]["into"]) == (
+        "『題』: sprint へのマージ",
+        "sprint へマージする。本番のブランチではない",
+    )

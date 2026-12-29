@@ -304,20 +304,22 @@ class Cli(Window):
     name = CLI
 
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
-        from ndf.domains.ask import beginner_exit, shape
+        from ndf.domains.ask import beginner_exit, brief, shape
 
         question = beginner_exit.shown_question(beginner_exit.fixed_question(question, "ask", self.cwd, self.env))
+        say = beginner_exit.Exit("ask", self.cwd, self.env, ruby=False).text
+        asking = {**question, "question": brief.led(question["question"], brief.rows(question, say))}
         lines = self.link(question["links"] if "links" in question else [])
         shown = f"本文に次のリンクを 1 行ずつ書く: {' / '.join(lines)}。" if lines else ""
         why = (
             "質問の受け手（フロント）が無いので、質問を残していない。材料（items）を応答の本文に書いてから、"
             f"{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
         )
-        metrics = {"receiver": "none", "ask_user_question": shape.standard_question(question), "link_lines": lines}
+        metrics = {"receiver": "none", "ask_user_question": shape.standard_question(asking), "link_lines": lines}
         return Asked(self.name, why, question, metrics)
 
     def _ask_gate(self, gate: Gate) -> Asked:
-        from ndf.domains.ask import beginner_exit
+        from ndf.domains.ask import beginner_exit, brief
 
         out = beginner_exit.Exit("ask", self.cwd, self.env, ruby=False)
         what = f"{_gate_name(gate)} の{gate.approval['what']}"
@@ -325,7 +327,9 @@ class Cli(Window):
             {"label": out.text(APPROVE), "description": out.text(f"{gate.rerun} --approve で続ける")},
             {"label": out.text(REJECT), "description": out.text(f"{gate.rerun} --reject <理由> で続ける")},
         ]
-        asking = out.text(f"{what}を承認するか（材料は approval）")
+        # 前の形の記録の材料は 4 項目（`brief`）を持たない
+        lead = gate.approval["brief"] if "brief" in gate.approval else []
+        asking = out.text(brief.led(f"{what}を承認するか（材料は approval）", lead))
         row = {"question": asking, "header": out.text("承認"), "multiSelect": False, "options": options}
         asked = {"questions": [row], "metadata": {"source": gate.source}}
         lines = self.link(_fixed_links(out, gate))

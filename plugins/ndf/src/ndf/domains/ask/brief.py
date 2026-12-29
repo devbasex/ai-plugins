@@ -1,20 +1,25 @@
 """依頼の 4 項目（頼んでいること・対象・背景・すぐ起きること）の見出しと順番を持つただ 1 つの場所（#7572）。
 
 質問と検証リクエストを人へ見せるときに、足した項目を今のフロントが読む項目へ写し（`projected`）、全文の Markdown を
-組む（`full_text`）。写した形は保存しない。4 項目の無い前の形の質問には、ID の行だけを足す。
+組む（`full_text`）。写した形は保存しない。`ndf ask` に残さない承認の行などには、見出しと中身の並び（`rows`）を付ける。4 項目の無い前の形の質問には、ID の行だけを足す。
 対象と資料は開けるかを確かめていないので、必ずそう書いて見せる。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
-from ndf.domains.ask import approval_proof, files, shape, verify
+from ndf.domains.ask import approval_proof, files, permit, shape, verify
 
 ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "asks_for", "target", "background", "happens_next", "materials"
 _APPROVAL, _CHOICE, _WORK = "承認", "選択", "作業"
+# 実物を読めなかったバージョンに書く文
+UNREAD = "読めなかった"
+# 題を読めなかった対象の名前の後ろに書く文
+NO_TITLE = "（題を読めなかった）"
 _UNOPENED = "開けるかを確かめていない資料"
 _STATES = {files.WAITING: "回答を待っている", files.ANSWERED: "回答済み", files.RETRACTED: "取り下げ済み"}
 _FENCE = re.compile("`{3,}")
@@ -55,18 +60,44 @@ def _four(question: Mapping[str, Any], say: Say) -> list[tuple[str, Optional[str
     return [("頼んでいること", asks), ("対象", target), ("背景", background), ("すぐ起きること", following)]
 
 
+def rows(given: Mapping[str, Any], say: Say = str) -> list[dict[str, str]]:
+    """4 項目のキーを持つ `given`の、見出し `name` と中身 `text` の並び。書かれていない項目は入らない。"""
+    return [{"name": say(name), "text": text} for name, text in _four(given, say) if text is not None]
+
+
+def led(said: str, shown: Sequence[Mapping[str, str]]) -> str:
+    """文 `said` の先頭に、4 項目 `shown`（`rows` の形）を 1 行ずつ置いた文。"""
+    return "\n".join([*(f"{row['name']}: {row['text']}" for row in shown), said])
+
+
+def issue_named(name: str, title: str) -> str:
+    """Issue の番号 `name` と題。読めなかった題（空）は、そう書く。"""
+    return f"{name}『{title}』" if title else f"{name}{NO_TITLE}"
+
+
+def issue_target(name: str, title: str, link: str, updated: Optional[str]) -> dict[str, str]:
+    """Issue（`name` は人が読む番号）を対象にする形。バージョンは最後に変わった時刻。読めなかった題（空）と時刻（None）は、そう書く。"""
+    kind = "github" if urlsplit(link).hostname == "github.com" else "url"
+    return {
+        "kind": kind,
+        "place": link,
+        "title": f"Issue {issue_named(name, title)}",
+        "version": f"{updated} に更新" if updated else UNREAD,
+    }
+
+
 def _head_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     """先頭に見せる行。残していない質問は ID を持たないので、ID の行も無い。"""
-    rows = _four(question, say) if _is_briefed(question) else []
+    lines = [f"{row['name']}: {row['text']}" for row in rows(question, say)] if _is_briefed(question) else []
     if "id" in question:
-        rows.append(("依頼の ID", shape.short_id(question["id"])))
-    return [f"{say(name)}: {value}" for name, value in rows if value is not None]
+        lines.append(f"{say('依頼の ID')}: {shape.short_id(question['id'])}")
+    return lines
 
 
 def _unopened_lines(question: Mapping[str, Any], say: Say) -> list[str]:
-    """開けるかを確かめていない対象と資料の行。"""
+    """開けるかを確かめていない対象と資料の行。守りの質問の対象は止めた操作で、開く物ではないので出さない。"""
     given = question["request"] if _is_request(question) else question
-    target = [question[TARGET]] if TARGET in question else []
+    target = [question[TARGET]] if TARGET in question and not permit.holds_operation(question) else []
     materials = given[MATERIALS] if MATERIALS in given else []
     return [f"{say(_UNOPENED)}: {_material_text(m)}" for m in (*target, *materials)]
 

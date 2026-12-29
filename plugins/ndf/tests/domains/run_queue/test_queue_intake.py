@@ -127,7 +127,8 @@ def test_人へ出した質問だけがフロントに出て_選択肢と材料�
     (shown,) = _ask(capsys, "list")["items"]
     assert shown["question"] == "#123 は目的が無くなったので閉じてよいか"
     assert [o["label"] for o in shown["options"]] == [stocktake_asks.APPROVE, stocktake_asks.REJECT]
-    assert len(shown["findings"][1:]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"  # 材料は実物から取る。1 行目は NDF が足す ID
+    # 材料は実物から取る。始めの 5 行（4 項目と ID）と終わりの 1 行（対象の URL）は NDF が足す
+    assert shown["findings"][5:-1] == _reshaped(asked)["findings"] and shown["evidence"][0]["excerpt"] == "# 設計"
     assert (shown["intake"]["state"], shown["intake"]["language"]) == (intake.FORWARDED, "ja")
     assert _listed(capsys, "--intake") == []
     monkeypatch.delenv("CLAUDECODE")  # フロントの人が、選択肢でない記述欄の文だけで回答する
