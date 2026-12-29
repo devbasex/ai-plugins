@@ -104,9 +104,9 @@ def _parse(data: Any, path: Path) -> tuple[dict[str, Child], dict[str, tuple[str
 
 
 def _line_numbers(text: str, names: Iterable[str]) -> dict[str, int]:
-    """子の記号 → その記号をキーに持つ最初の行（無ければ 1 行目）。"""
+    """子の記号 → その記号をキーに持つ最初の行（無ければ 1 行目）。`needs` の項目の行は、後ろに `:` が無いので当たらない。"""
     text_lines = text.splitlines()
-    return {name: next((no for no, line in enumerate(text_lines, 1) if line.lstrip().startswith(f'"{name}"')), 1) for name in names}
+    return {name: next((no for no, line in enumerate(text_lines, 1) if line.lstrip().startswith(f'"{name}":')), 1) for name in names}
 
 
 def owner(module: str, children: Children) -> Optional[str]:

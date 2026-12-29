@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -68,6 +69,23 @@ def test_three_open_children_in_one_slot_fail(plugin):
 def test_order_not_after_needs_fails(plugin):
     found = findings(plugin, {**BASE, "C": row(["ndf.c"], ["B"], 2)})
     assert [(p, d) for p, _, d in found] == [("children.json", "C の順番 2 が先に要る子（B）の順番より大きくない（IG2）")]
+
+
+def test_finding_line_is_the_child_key_not_a_needs_item(plugin):
+    """1 行 1 項目の表で、子の行より前にほかの子の `needs` の項目として現れる記号も、キーの行を指す。"""
+    path = plugin.root / child_deps.CHILDREN_REL
+    children = {"C": row(needs=["B"], order=3), "B": row(needs=["A"], order=1), "A": row(order=1)}
+    path.write_text(json.dumps({"children": children, "tables": {}}, indent=2))
+    lines = path.read_text().splitlines()
+    assert lines.index('        "B"') < lines.index('    "B": {')
+    found = child_deps.check(plugin.scope(), child_deps.load_children(path, child_deps.CHILDREN_REL), 2)
+    assert [f.line for f in found] == [lines.index('    "B": {') + 1]
+
+
+def test_shipped_table_has_one_item_per_line():
+    """同じ子の離れた位置への追加を git がマージできるように、実物の表は 1 行 1 項目で並べる。"""
+    text = (Path(child_deps.__file__).parent / "children.json").read_text(encoding="utf-8")
+    assert text == json.dumps(json.loads(text), ensure_ascii=False, indent=2) + "\n"
 
 
 def test_closed_child_order_is_not_checked(plugin):
