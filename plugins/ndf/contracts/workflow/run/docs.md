@@ -11,10 +11,10 @@
 - 詳細設計書の先頭の frontmatter の `covers` は、受け持つコードのパスの glob の一覧（根からのパス。`**` は下の階層すべて）。受け持ちの無いファイルは、合う機能の詳細設計書の `covers` へ足し、合う機能が無ければ詳細設計書を 1 本足す。どの機能のものでもないファイル（ロックファイルなど）はそのままにする。テストのファイル（`test/`・`e2e/` の下や `*.test.ts`・`test_*.py` など）は `covers` へ足さず、`covers` にあれば消す。2 本以上が受け持つファイルは、1 本だけが受け持つように `covers` を直す
 - 下の「Issue の下書き」があれば材料として読み、決まったこと（要求・設計の判断と理由）のうち一式に無いものを一式へ写す。下書きは成果物にしない。写した後に NDF が下書きを消すので、下書きを消したり、下書きへのリンクを一式に書いたりしない。用語集が下書きを出所にしている語は、書き直す文書のうち 1 本だけの本文に入れる（NDF が出所をその文書へ付け替える）
 - {skills_rule}
-  - {skills}/document-style/SKILL.md: 新しい文書か章を書くとき
-  - {contracts}/data/writing-criteria.md: 文書を書き直すとき（いつも）。読み手の決め方・言葉の選び方・通じない文の型
-  - {skills}/requirements-design/references/document-roles.md: 要求・設計・詳細設計・計画のどこに書くかを決めるとき（Issue ごとの文書と読み手役の手順は当たらない）
-  - {skills}/design/references/deliverables.md: 設計書か詳細設計書に、何を書いて何を省くかを決めるとき（書き先は上の「共通の文書」と「書き直す詳細設計書」で決まっている）
+  - {skills}/document-style/SKILL.md: 新しい文書か章を書くとき（「重要ルール」の章だけ）
+  - {contracts}/data/writing-criteria.md: 文書を書き直すとき（いつも）。読み手の決め方・言葉の選び方・通じない文の型（「1. 読み手を想定する」「2. 言葉を選ぶ」「3. 読み手に通じない文の 4 つの型」「4. 書き方」「5. 直し方」の章だけ）
+  - {skills}/requirements-design/references/document-roles.md: 要求・設計・詳細設計・計画のどこに書くかを決めるとき（「文書ごとの読み手と順序」「どの文書にも当たる書き方」の章だけ）
+  - {skills}/design/references/deliverables.md: 設計書か詳細設計書に、何を書いて何を省くかを決めるとき（「成果物ごとの中身」の章だけ）。書き先は上の「共通の文書」と「書き直す詳細設計書」で決まっている
   - {skills}/document-style/01-diagram-guide.md: 図を足すか変えるとき
   - {skills}/document-style/03-readme-roles.md: README を変えるとき
 - {glossary}

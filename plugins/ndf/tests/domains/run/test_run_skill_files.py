@@ -42,6 +42,21 @@ def test_文書を書き直す指示は_Skill_の外にある書き方の基準�
     assert paths and all(Path(p).is_file() for p in paths)
 
 
+def test_issue_7556_章を絞って読ませる行は_文書に実在する見出しを挙げる() -> None:
+    """見出しの改名で章が見つからなくなると、AI が全体を読むか基準を読まずに進むので、名前のずれを止める。"""
+    named = [
+        (path, heading)
+        for name in PROMPTS
+        for path, chapters in re.findall(
+            r"^  - (/\S+\.md): .*（((?:「[^」]+」)+)の章だけ）", skill_files.load_prompt(flow.definition_file(name), print), re.MULTILINE
+        )
+        for heading in re.findall(r"「([^」]+)」", chapters)
+    ]
+    assert named
+    missing = [(p, h) for p, h in named if not re.search(rf"^#+ {re.escape(h)}$", Path(p).read_text(encoding="utf-8"), re.MULTILINE)]
+    assert missing == []
+
+
 def test_文書が無ければ_あるものだけを指し_省いたことを知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "pr-review/references").mkdir(parents=True)
     (tmp_path / "pr-review/references/ci-failures.md").write_text("基準\n")
