@@ -12,7 +12,8 @@
    起票は開いている同じ題の Issue のうち計画の記録に無いものだけを使い回し（本文の行を書き直す。#6923）、計画に残る閉じた確かめの Issue は、起票の前に計画とキューから外す（#6643）。
    確かめの Issue に入れた行が次のバージョンの確認のまとめ へ移ったら（同じ文の行が別の Issue に現れ、元の行が無くなった）、起票し直さずに
    その確かめの Issue の行を移った先へ付け替え、移る前の行に書いた結果は移った先の行へ写す（#6961）。
-   確かめられなかった・通らなかった行は、`verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）。
+   確かめられなかった・通らなかった行と、`ndf verify` が結果を出さずに終わることが上限の回数（`TRIES`）続いた行（#7550）は、
+   `verify.retry` の秒が過ぎるまで集め直さない（AI を同じ行へ繰り返し使わない）。
    AI のステップが時間切れになった行は、集め直すときにマーカーを付け、次の回でほかの行と組ませない（#7188）。
    流すのを待つ確かめの Issue はキューの後ろに入れ、通常の Issue との並びが目安（3 : 2）からかたよったら並べ直す（`queue_order`。#6624）
 4. 検証困難から切り出した Issue（ラベル `ndf: watch`）の検知の行を `queue.count` の秒ごとに読み、正しく終わったら閉じ、期待と違ったら不具合を起票する。
@@ -325,12 +326,27 @@ def _read_verify_ends(world: World, main: str, entry: dict[str, Any], got: dict[
         if ended is None:  # 結果を出さずに落ちた。記録から続きを流し直す
             if run["tries"] + 1 < TRIES:
                 kept.append({**run, "state": QUEUED, "tries": run["tries"] + 1})
+            else:
+                _give_up(world, main, got, run, f"ndf {KIND} が結果を出さずに終わった（{TRIES} 回続き、流し直しの上限に達した）")
             continue
         _take_results(world, main, entry, got, run, ended["results"])
         if ended["state"] == verify_steps.WAITING:
             kept.append({**run, "state": WAITING, "retry_at": ended["retry_at"]})
     got["runs"] = kept
     return moved
+
+
+def _give_up(world: World, main: str, got: dict[str, Any], run: Mapping[str, Any], reason: str) -> None:
+    """流し直しの上限に達した確かめの Issue `run` の行を、理由 `reason` を残して `verify.retry` の秒が過ぎるまで集め直さない（#7550）。
+    計画から外れた Issue を `ndf run` で流さないよう閉じる。行は、集め直すときに新しい確かめの Issue へ入る。"""
+    now = _cycle_time().isoformat(timespec="seconds")
+    for row in run["rows"]:
+        key = verify_plan.line_key(row)
+        got["tried"][key], got["crashed"][key] = now, reason
+    try:
+        world.close(main, run["issue"], "流し直しの上限", reason)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 閉じられなくても行は待たせる。開いたままの Issue は集め直すときに使い回す
+        _warn(main, f"確かめの Issue {tracker.shown_ref(main, run['issue'])} を閉じられない", exc)
 
 
 def _take_results(
@@ -392,7 +408,7 @@ def _follow_moves(world: World, main: str, got: dict[str, Any], rows: Sequence[M
 def _carry_keys(got: dict[str, Any], rows: Sequence[Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> None:
     """移る前の行 `rows` の仕分けと試した時刻を、移った先の行 `moved`（同じ並び）へ引き継ぐ。"""
     keys = {verify_plan.line_key(old): verify_plan.line_key(new) for old, new in zip(rows, moved)}
-    for kept in (got["sorts"], got["tried"], got["late"], got["forms"]):
+    for kept in (got["sorts"], got["tried"], got["crashed"], got["late"], got["forms"]):
         for old, new in keys.items():
             if old != new and old in kept:
                 kept[new] = kept.pop(old)
@@ -521,6 +537,9 @@ def _file_runs(world: World, main: str, got: dict[str, Any], rows: Sequence[Mapp
                 )
         except Exception as exc:  # noqa: BLE001 外部コマンド: 起票できなければ次の周で起票し直す
             _warn(main, f"環境 {environment} の確かめの Issue を起票できない", exc)
+            continue
+        for row in plain:  # 集め直した行は、前の上限の理由を持たない
+            got["crashed"].pop(verify_plan.line_key(row), None)
 
 
 def _read_watches(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
