@@ -440,6 +440,14 @@
       "meaning": "nd-factory のセッションを外の会話から監視して報告し、頼まれた介入と、フロントでしかできない設定を利用者の Chrome で代行する"
     },
     {
+      "id": "session-transfer",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "動いている計画の Issue を、別のセッション・別の PC へ渡すか受け取る（手順は development-workflow の references/session-transfer.md）"
+    },
+    {
       "id": "skill-stats",
       "args": [],
       "ndf_settings": [],

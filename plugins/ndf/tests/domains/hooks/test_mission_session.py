@@ -16,7 +16,7 @@ STOPPED = {
     "human-action", "ask-redirect", "stop-wait", "unattended",
 }  # fmt: skip
 KEPT = {
-    "turn", "session", "training", "upgrades", "login", "relay-hold", "ask-unread", "ask-waiting", "organizer", "butler",
+    "turn", "session", "training", "upgrades", "login", "transfer", "relay-hold", "ask-unread", "ask-waiting", "organizer", "butler",
     "ask-forward", "relay-busy", "ask-answered", "ask-closed", "relay-marker", "kids",
     "kids-ask", "beginner-outbound",
 }  # fmt: skip

@@ -69,6 +69,7 @@ ndf run --fix fix/button-gap --body-file story.md   # 起票せずに即時修�
 - [references/approval-request.md](references/approval-request.md) — 承認を求めるときに見せるもの
 - [references/waiting.md](references/waiting.md) — バックグラウンドの待ち方
 - [references/handoff.md](references/handoff.md)・[references/context-window.md](references/context-window.md) — 会話を切って引き継ぐとき
+- [references/session-transfer.md](references/session-transfer.md) — 動いている計画の Issue を、別のセッション・別の PC へ渡すとき
 - [references/relay.md](references/relay.md) — 会話とアカウントの切り替えを任せるラッパー（中継）
 - [references/project-analysis.md](references/project-analysis.md) — `.ndf/project.json` の解析と書き出し
 - [references/project-mvv.md](references/project-mvv.md) — プロジェクト MVV の読み方

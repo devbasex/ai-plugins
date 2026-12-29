@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/skills/development-workflow/references/session-transfer.md",
+  "name": "org-name",
+  "kind": "not-a-violation",
+  "reason": "セッションを作る製品（nd-factory）の側の引き継ぎの流れを定める Issue へのリンク。対象リポジトリの組織名を仮定しない（#7600）",
+  "count": 1
+}
