@@ -14,7 +14,19 @@ from typing import Any, Optional
 
 from ndf.adapters import git
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.run import branches, criteria_marks, design_gate, design_only, flow, leftover, lock, operation, order, start_conditions
+from ndf.domains.run import (
+    branches,
+    criteria_marks,
+    design_gate,
+    design_only,
+    flow,
+    leftover,
+    lock,
+    operation,
+    order,
+    start_conditions,
+    transfers,
+)
 from ndf.domains.run.outside import Failed, Outside
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
@@ -271,6 +283,16 @@ def let_go(job: flow.Job, main: Path, outside: Outside) -> None:
         return
     _hold_own_lock(job, repo_git, remote, lock.machine())
     _release_lock(job, outside)
+
+
+def refuse_given(job: flow.Job, outside: Outside) -> bool:
+    """別のセッションへ渡した Issue（`transfers`。#7593）なら、取ったロックとラベルを外して流さないか。ロックを取った後に呼ぶ。"""
+    reason = transfers.given_reason(job.folder, job.number)
+    if reason is None:
+        return False
+    _release_lock(job, outside)
+    _stop_unlocked(job, reason)
+    return True
 
 
 def unlock_finished(jobs: list[flow.Job], outside: Outside) -> None:

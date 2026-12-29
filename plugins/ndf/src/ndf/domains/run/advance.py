@@ -163,6 +163,8 @@ def _claim_and_run(job: flow.Job, main: Path) -> None:
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     claims.redo_if_edited(job, outside)
+    if job.data.get("status") != flow.DONE and claims.refuse_given(job, outside):
+        return
     try:
         flow.run(job, steps.choose_mode, quickfix.actions_of(job))
     finally:
