@@ -345,19 +345,22 @@ def _drop_aged_texts(store: Path, now: datetime) -> None:
     for main in {r["repo"] for r in rows}:
         own = [r for r in rows if r["repo"] == main]
         old = [texts[r["judgment"]] for r in own if r["judgment"] in texts]
-        if not old or max(datetime.fromisoformat(r["at"]) for r in own) > before:
-            continue
-        for r in own:
-            transcript = talks.transcript_of(r.get("talk"))
-            if transcript is not None:
-                talks.drop_transcript(transcript)
-            if r.get("folder"):
-                shutil.rmtree(r["folder"], ignore_errors=True)
-        (store / EXPORTS / f"{_store_key(main)}.json").unlink(missing_ok=True)
-        for path in old:
-            path.unlink(missing_ok=True)
-            Path(f"{path}.lock").unlink(missing_ok=True)
-    known = {r["judgment"] for r in rows}
-    for judgment, path in texts.items():  # 記録を残せずに落ちた判断の材料
-        if judgment not in known and datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < before:
-            path.unlink(missing_ok=True)
+        if old and max(datetime.fromisoformat(r["at"]) for r in own) <= before:
+            _drop_repo(store / EXPORTS / f"{_store_key(main)}.json", own, old)
+    for judgment in texts.keys() - {r["judgment"] for r in rows}:  # 記録を残せずに落ちた判断の材料
+        if datetime.fromtimestamp(texts[judgment].stat().st_mtime, timezone.utc) < before:
+            texts[judgment].unlink(missing_ok=True)
+
+
+def _drop_repo(export: Path, rows: Sequence[Mapping[str, Any]], texts: Sequence[Path]) -> None:
+    """リポジトリ 1 つの、記録 `rows` が指す会話の記録と、書き出し `export` と、回答と材料 `texts` を消す。"""
+    for r in rows:
+        transcript = talks.transcript_of(r.get("talk"))
+        if transcript is not None:
+            talks.drop_transcript(transcript)
+        if r.get("folder"):
+            shutil.rmtree(r["folder"], ignore_errors=True)
+    export.unlink(missing_ok=True)
+    for path in texts:
+        path.unlink(missing_ok=True)
+        Path(f"{path}.lock").unlink(missing_ok=True)
