@@ -175,21 +175,34 @@ def check_waits(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     out = []
     for row in checkable_rows(entry[WAITS]):
         key = line_key(row)
-        found = {"issue": row["issue"], "text": row["text"], "filed_in": taken.get(key), "regather_at": None}
-        found["timeouts"] = got["late"][key] if key in got["late"] else 0
-        found["stopped"] = next_form(got, key) == STOPPED
+        if key not in taken and not _regathers(got, row, key):
+            continue
+        stopped = next_form(got, key) == STOPPED
+        due = key in got["tried"] and key not in taken and not stopped
+        found = {
+            "issue": row["issue"],
+            "text": row["text"],
+            "filed_in": taken.get(key),
+            "regather_at": regather_at(got["tried"][key]).isoformat() if due else None,
+            "timeouts": got["late"][key] if key in got["late"] else 0,
+            "stopped": stopped,
+        }
         late = got["unarrived"].get(key)
         if late is not None:
             found["arrival"] = late
         if key in got["crashed"]:
             found["crashed"] = got["crashed"][key]
-        if key not in taken:
-            stays = key in got["sorts"] and got["sorts"][key]["sort"] != VERIFIABLE
-            if stays or row["environment"] in got["missing_env"] or (key not in got["tried"] and late is None):
-                continue
-            found["regather_at"] = regather_at(got["tried"][key]).isoformat() if key in got["tried"] and not found["stopped"] else None
         out.append(found)
     return out
+
+
+def _regathers(got: Mapping[str, Any], row: Mapping[str, Any], key: str) -> bool:
+    """確かめの Issue に入っていない行 `row`（キー `key`）を、計画の `verify` の値 `got` から見て集め直すか。"""
+    if key in got["sorts"] and got["sorts"][key]["sort"] != VERIFIABLE:
+        return False
+    if row["environment"] in got["missing_env"]:
+        return False
+    return key in got["tried"] or got["unarrived"].get(key) is not None
 
 
 def awaiting_checks(entry: Mapping[str, Any]) -> set[int]:
