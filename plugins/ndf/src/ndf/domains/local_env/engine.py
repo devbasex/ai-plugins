@@ -93,8 +93,8 @@ def _write_state(env: Env, saved: Saved) -> None:
 
 def _checked(done: Completed, what: str) -> str:
     if done.returncode != 0:
-        lines = (done.stderr or done.stdout).strip().splitlines()[-TAIL:]
-        raise LocalEnvError("check_failed", f"{what}に失敗した: " + "\n".join(redact(line) for line in lines))
+        lines = redact((done.stderr or done.stdout).strip()).splitlines()[-TAIL:]
+        raise LocalEnvError("check_failed", f"{what}に失敗した: " + "\n".join(lines))
     return done.stdout
 
 

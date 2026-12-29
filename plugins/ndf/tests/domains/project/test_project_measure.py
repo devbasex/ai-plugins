@@ -169,7 +169,7 @@ def test_tree_skips_secret_files_and_masks_values(repo):
     tree = _tree(repo)
     assert tree.skipped == [".env"]
     assert tree.read(".env") is None
-    assert secret.mask({"a": ["ok", "key=ghp_abcdefghijklmnopqrstuvwxyz"]}) == {"a": ["ok", secret.MASK]}
+    assert secret.mask({"a": ["ok", "key=ghp_abcdefghijklmnopqrstuvwxyz"]}) == {"a": ["ok", f"key={secret.MASK}"]}
     assert secret.has_secret({"x": "AKIAABCDEFGHIJKLMNOP"})
     assert not secret.has_secret({"x": "PASSWORD=testpassword"})
 

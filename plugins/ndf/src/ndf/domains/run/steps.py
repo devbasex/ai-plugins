@@ -239,7 +239,7 @@ def write_tests(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
         return
     done = git.attempt("commit", "-m", _harmless(job, f"{answer.title}\n\nRefs {job.name}"))
     if done.returncode != 0:
-        said = redact((done.stdout + done.stderr).strip()[-500:])
+        said = redact((done.stdout + done.stderr).strip())[-500:]
         job.save(test_commit={"reason": f"テストだけのコミットを commit の hook が断ったので、実装と同じコミットに入れた: {said}"})
         return
     job.save(test_commit={"commit": git.rev_parse("HEAD"), "files": files})

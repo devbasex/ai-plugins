@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.run import ai, ci_rerun, flow, outcome, outside, steps
+from ndf.domains.run import ai, ci_rerun, design_docs, flow, outcome, outside, reviews, steps
 from ndf.domains.run.outside import Answer, Failed, Outside
 
 from .conftest import git
@@ -247,7 +247,13 @@ def test_回答の_ci_rerun_は直す工程だけが使い_blocked_より先に�
         assert ask("p", tmp_path, step).ci_rerun == REASON
 
 
-def test_PR_に載せる理由の秘密の形の行は伏せる() -> None:
+def test_PR_に載せる理由の秘密の値は伏せる() -> None:
     row = {"head": "a" * 40, "reason": "504\ntoken = abcdefghijklmnop", "checks": ["test"], "runs": []}  # 作り物の値
     assert "504" in ci_rerun.note({"ci_reruns": [row]}) and "abcdefghijklmnop" not in ci_rerun.note({"ci_reruns": [row]})
     assert ci_rerun.note({}) == "" and "rerun_ci" in steps.ACTIONS
+
+
+@pytest.mark.parametrize("show", [reviews.redacted_lines, design_docs._shown_diff])
+def test_PR_と承認の材料に載せる文は_複数行のキーを本体まで伏せる(show: Any) -> None:
+    text = "\n".join(["前", "-----BEGIN PRIVATE KEY" + "-----", "MIIEbody", "-----END PRIVATE KEY-----", "後"])  # 作り物の値
+    assert show(text) == "前\n（伏せた）\n後"

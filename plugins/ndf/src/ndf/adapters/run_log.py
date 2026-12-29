@@ -28,6 +28,7 @@ from filelock import lock_descriptor
 
 from ndf import identity
 from ndf.adapters import secret_lines
+from ndf.adapters.secret_lines import replace_spans, union_spans
 from ndf.contracts import causes, facts, limits, result
 
 ENV_RUN_ID = "NDF_RUN_ID"
@@ -127,23 +128,6 @@ def _shape_span(m: re.Match[str], repl: str) -> tuple[int, int]:
     return start, m.end() - 1 if repl.endswith("@") else m.end()
 
 
-def union_marked_spans(spans: list[tuple[int, int, bool]]) -> list[tuple[int, int, bool]]:
-    """伏せる範囲（始まり・終わり・秘密か）の重なりを和にまとめ、始まりの順に並べる。まとめた範囲は、どれかが秘密なら真。"""
-    out: list[tuple[int, int, bool]] = []
-    for start, end, mark in sorted(spans):
-        if out and start < out[-1][1]:
-            last = out[-1]
-            out[-1] = (last[0], max(last[1], end), last[2] or mark)
-        else:
-            out.append((start, end, mark))
-    return out
-
-
-def union_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """重なる範囲を和にまとめ、始まりの順に並べる。"""
-    return [(start, end) for start, end, _ in union_marked_spans([(start, end, False) for start, end in spans])]
-
-
 def secret_spans(text: str, secrets: Optional[list[str]] = None) -> list[tuple[int, int]]:
     """原文の上の秘密の一致範囲（秘密の環境変数の値と `SECRET_SHAPES`）。重なりは和にまとめる（#3959）。
 
@@ -155,15 +139,6 @@ def secret_spans(text: str, secrets: Optional[list[str]] = None) -> list[tuple[i
     for pattern, repl in SECRET_SHAPES:
         spans += [_shape_span(m, repl) for m in pattern.finditer(text) if not (repl.endswith("@") and m.end() in fixed)]
     return union_spans(spans)
-
-
-def replace_spans(text: str, spans: list[tuple[int, int, str]]) -> str:
-    """重ならない範囲（始まり・終わり・置き換える文。始まりの順）を順に置き換えてつなぐ。"""
-    out, at = [], 0
-    for start, end, repl in spans:
-        out += [text[at:start], repl]
-        at = end
-    return "".join(out) + text[at:]
 
 
 def _key_spans(text: str) -> list[tuple[int, int]]:
@@ -212,31 +187,15 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
 
 
 def redact_output(text: str) -> str:
-    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
+    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、残りの値の所だけを伏せる。
 
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
     名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
     """
-    lines = text.split("\n")
-    out: list[str] = []
-    inside = False
-    for line in lines:
-        begin = None if inside else _KEY_BEGIN.search(line)
-        if begin is not None:
-            inside = not _KEY_END.search(line[begin.end() :])
-            out.append(secret_lines.MASK)
-            continue
-        if inside:
-            if _KEY_END.search(line):
-                inside = False
-            out.append(secret_lines.MASK)
-            continue
-        out.append(line)
-    joined = "\n".join(out)
+    joined = replace_spans(text, [(start, end, secret_lines.MASK) for start, end in _key_spans(text)])
     for pattern in STRUCTURED_SECRETS:
         joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
-    masked = str(redact(joined))
-    return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
+    return secret_lines.redact(str(redact(joined)))
 
 
 def _string_slots(value: Any) -> list[tuple[Any, Any]]:

@@ -77,7 +77,7 @@ def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optio
         question=f"許す人への質問: 次の操作（{kinds}）を 1 回だけ通してよいか: {shown}",
         blocked="この操作だけが止まっている。ほかの作業は続けられる",
         findings=[f"利用者の段階の守りが、外へ出る操作（{kinds}）を既定で止めた", "許しは、同じ操作の 1 回にだけ効く"],
-        evidence=[dict(shown_as, redacted=op.text == secret_lines.MASK)],
+        evidence=[dict(shown_as, redacted=secret_lines.MASK in op.text)],
         options=[
             {"label": ALLOW, "changes": "この操作を 1 回だけ通す。同じ操作でも、次はまた問う"},
             {"label": REFUSE, "changes": "この操作をしない。AI は別の進め方を選ぶ"},

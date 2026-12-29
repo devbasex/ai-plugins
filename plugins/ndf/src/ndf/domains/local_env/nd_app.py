@@ -28,8 +28,8 @@ def run(operation: str, cwd: Path) -> str:
     """`nd-app <操作>` を打ち、標準出力を返す。"""
     done = container.run_process([COMMAND, *operation.split()], cwd, None)
     if done.returncode != 0:
-        lines = (done.stderr or done.stdout).strip().splitlines()[-20:]
-        raise LocalEnvError("check_failed", f"{COMMAND} {operation} に失敗した: " + "\n".join(redact(line) for line in lines))
+        lines = redact((done.stderr or done.stdout).strip()).splitlines()[-20:]
+        raise LocalEnvError("check_failed", f"{COMMAND} {operation} に失敗した: " + "\n".join(lines))
     return done.stdout
 
 
