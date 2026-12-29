@@ -28,6 +28,14 @@
           },
           "description": "open を断ったとき: 欠けている必須の項目の場所（options/0/changes の形）"
         },
+        "notices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/wording"
+          },
+          "description": "open・forward: 質問を止めずに知らせる、直すとよい所。無ければ項目も無い（#7586）"
+        },
         "held": {
           "type": "integer",
           "minimum": 0,
@@ -93,6 +101,9 @@
           },
           {
             "$ref": "#/$defs/problem"
+          },
+          {
+            "$ref": "#/$defs/wording"
           },
           {
             "$ref": "#/$defs/candidate"
@@ -164,6 +175,45 @@
         "reason": {
           "type": "string",
           "description": "その項目に書くものか、誤りの理由"
+        }
+      }
+    },
+    "wording": {
+      "type": "object",
+      "description": "言い方か言語の直す所 1 件（#7586）。items にあれば質問を止めた理由、metrics.notices にあれば知らせるだけ",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "found",
+        "reason",
+        "rewrite"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "history",
+            "vague",
+            "number",
+            "language"
+          ],
+          "description": "会話の経緯を指す言い方・指す先を言わない言い方・説明の無い番号だけの言及・利用者の言語でない文か言語のコードの誤り"
+        },
+        "name": {
+          "type": "string",
+          "description": "項目の場所"
+        },
+        "found": {
+          "type": "string",
+          "description": "当たった文か言い方"
+        },
+        "reason": {
+          "type": "string",
+          "description": "直す理由"
+        },
+        "rewrite": {
+          "type": "string",
+          "description": "書き直し方"
         }
       }
     }

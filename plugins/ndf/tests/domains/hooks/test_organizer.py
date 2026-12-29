@@ -147,7 +147,7 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     wish = '`ndf supervisor --ask "<要望>" --source <person|organizer>`'
     assert wish in escalated and wish in human
     assert "`ndf supervisor --detach`" in newer
-    assert "`ndf ask open --file <JSON>`" in handed and "`ndf supervisor --done <番号>`" in answered
+    assert "`ndf ask open --file <JSON> --language <言語>`" in handed and "`ndf supervisor --done <番号>`" in answered
 
 
 @pytest.mark.parametrize("event", THEME_EVENTS)

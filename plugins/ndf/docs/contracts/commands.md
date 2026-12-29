@@ -7,14 +7,14 @@
 ## `ndf ask`
 
 公開。外の呼び手が頼ってよい呼び方は `ndf ask answer`・`ndf ask list`・`ndf ask retract`・`ndf ask show` だけで、ほかは内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/ask.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/ask.result.schema.json)
-結果の `metrics`: `applied`（boolean）・`ask_user_question`（object）・`ask_version`（integer）・`delivered`（boolean）・`guardian`（integer）・`held`（integer）・`link_lines`（array of string）・`missing`（array of string）・`receiver`（—）・`woke_by`（—）。`items` の要素: 決まった項目を持たない
+結果の `metrics`: `applied`（boolean）・`ask_user_question`（object）・`ask_version`（integer）・`delivered`（boolean）・`guardian`（integer）・`held`（integer）・`link_lines`（array of string）・`missing`（array of string）・`notices`（array of wording）・`receiver`（—）・`woke_by`（—）。`items` の要素: 決まった項目を持たない
 
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf ask answer` | `id`（string・必須・位置）: 質問の ID か、その始めの 8 文字以上<br>`--option`（string・任意）: 選んだ選択肢の名前<br>`--note`（string・任意）: 回答の文。どの選択肢でもない回答は、これだけを渡す<br>`--by`（string・任意）: 回答した人の名前<br>`--guardian`（boolean・任意）: 見守る人の回答として渡す。見守る人宛ての質問は、これが無い回答を受けない（#7510）<br>`--step`（integer・任意）: 検証リクエストの「期待と違う」で、違った手順の番号<br>`--later`（boolean・任意）: 検証リクエストの「できない」の理由を「後で」にする<br>`--substitution`（string・任意）: 検証リクエストで、必要な環境の代わりに別の環境で確かめたことを 1 文で添える（Issue の結果に残す） |
 | `ndf ask forward` | `id`（string・必須・位置）: 質問の ID か、その始めの 8 文字以上<br>`--file`（string・任意）: 形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力<br>`--language`（string・必須）: 人へ出す文の言語（利用者の言語。ja など） |
 | `ndf ask list` | `--all`（boolean・任意）: 回答済みと取り下げたものも並べる<br>`--intake`（boolean・任意）: オーガナイザーの受け付けで、捌くのを待つ質問を並べる（フロントには出ていない）<br>`--guardian`（boolean・任意）: 子どものセッションの見守る人宛ての質問だけを並べる。省けば並べず、待っている数を metrics.guardian に出す（#7510）<br>`--kind`（string・任意・値 `learn`）: この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない） |
-| `ndf ask open` | `--file`（string・任意）: 質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力 |
+| `ndf ask open` | `--file`（string・任意）: 質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力<br>`--language`（string・必須）: 人へ出す文の言語（利用者の言語。ja など） |
 | `ndf ask retract` | `id`（string・必須・位置）: 質問の ID か、その始めの 8 文字以上<br>`--reason`（string・必須）: 取り下げる理由 |
 | `ndf ask show` | `id`（string・必須・位置）: 質問の ID か、その始めの 8 文字以上 |
 | `ndf ask wait` | `id`（string・必須・位置）: 質問の ID か、その始めの 8 文字以上 |

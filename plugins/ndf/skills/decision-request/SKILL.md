@@ -55,7 +55,7 @@ description: "Before asking the user to decide or approve, lay out the findings,
 承認ゲート（`ndf-gate:<番号>`）の質問は受けない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 
 ```bash
-ndf ask open <<'JSON'
+ndf ask open --language ja <<'JSON'
 {
   "source": "ndf-ask:cost",
   "question": "負荷の確かめに有料の環境を足すか",
@@ -78,6 +78,8 @@ JSON
 ```
 
 - 根拠の抜粋は `ndf ask` が実物から取る。自分で書き写さない
+- `--language` には、読む人の言語のコード（`ja` など）を渡す。その言語で書いていない文があれば、質問を出さない
+- 指す先の無い言い方（「この案」「前回の件」）と、題も説明も無い番号（`#123` だけ）を書かない。番号は `#123「題」` と書くか、根拠に挙げる。止めたときは直す所と書き直し方が `items` に、止めずに知らせるだけのときは `metrics.notices` に返る
 - 選択肢には、比べる観点（`compare`。観点の名前と値）と見本（`sample`）を付けてよい
 - 結果の `next`（`ndf ask wait <ID>`）を Bash の `run_in_background`（`timeout` は 7200000）で打ち、応答を終える。終わったら、`metrics.delivered` が `true` なら回答に従って続きを始め、`next` があれば待ち直す。回答を待つと書いて応答を終えてよい（`stop-wait` は止めない）
 - 会話を再開したときは、止まっている間に来た回答を hook が 1 回だけ渡す。回答が渡されなかった質問は、同じコマンドで待ち直す

@@ -122,10 +122,15 @@
         "--file": {
           "type": "string",
           "description": "質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力"
+        },
+        "--language": {
+          "type": "string",
+          "description": "人へ出す文の言語（利用者の言語。ja など）"
         }
       },
       "required": [
-        "subcommand"
+        "subcommand",
+        "--language"
       ]
     },
     {

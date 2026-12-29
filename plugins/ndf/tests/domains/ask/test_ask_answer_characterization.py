@@ -42,7 +42,7 @@ def _asked(capsys: pytest.CaptureFixture[str]) -> str:
         "recommendation": {"option": "足さない", "reason": "急がないため"},
     }
     Path("q.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
-    return _run(capsys, "open", "--file", "q.json")["items"][0]["id"]
+    return _run(capsys, "open", "--language", "ja", "--file", "q.json")["items"][0]["id"]
 
 
 @pytest.mark.parametrize("extra", [("--step", "1"), ("--later",), ("--substitution", "実機の代わりに PC")])

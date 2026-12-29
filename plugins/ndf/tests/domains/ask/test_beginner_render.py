@@ -146,7 +146,7 @@ def test_render_は直した文と数を返し_長い文は数えるだけにす
 
 def test_問う口は質問を段階に合わせて見せ_元の文と直した数を残す(repo: Path, capsys, monkeypatch) -> None:
     _stage("grade2")
-    opened = _ask(capsys, "open", "--file", _file(_given()))["items"][0]
+    opened = _ask(capsys, "open", "--language", "ja", "--file", _file(_given()))["items"][0]
     (shown,) = _ask(capsys, "list")["items"]
     assert shown == opened
     assert shown["question"] == "へんこうの ていあんをまとめるか"
@@ -179,7 +179,7 @@ def test_検証リクエストの手順も段階に合わせて見せる(repo: P
         "kind": "verification", "title": "表示を確かめる", "target": {"ref": "#7", "title": "表示", "version": "1.0"}, "purpose": "公開する",
         "why_you": "本人だけができる", "cost": "無し", "preparation": "無し", "steps": [step], "rollback": "不要", "condition": "human: 表示を確かめる",
     }  # fmt: skip
-    ident = _ask(capsys, "open", "--file", _file(request))["items"][0]["id"]
+    ident = _ask(capsys, "open", "--language", "ja", "--file", _file(request))["items"][0]["id"]
     shown = _ask(capsys, "show", ident)["items"][0]["request"]
     assert shown["steps"] == [{"open": "｜設定《せってい》", "do": "`設定` をえらぶ", "expect": "｜表示《ひょうじ》がかわる"}]
     assert shown["condition"] == "human: 表示を確かめる"
@@ -216,7 +216,7 @@ def test_知らせる口は_Slack_の書き方で直し_直した数を残す(re
 
 
 def test_段階が無ければ質問も知らせも変えず_何も記録しない(repo: Path, capsys, monkeypatch) -> None:
-    opened = _ask(capsys, "open", "--file", _file(_given()))["items"][0]
+    opened = _ask(capsys, "open", "--language", "ja", "--file", _file(_given()))["items"][0]
     assert {k: opened[k] for k in ("question", "blocked", "options", "recommendation")} == {
         k: _given()[k] for k in ("question", "blocked", "options", "recommendation")
     }
@@ -253,7 +253,7 @@ def human(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.parametrize("stage", CHOOSE_ONE)
 def test_選ぶだけの段階では_選択肢が_4_つの質問を断り_減らして人へ出せる(repo: Path, capsys, stage: str) -> None:
     _stage(stage)
-    refused = _last(capsys, cli.main(["open", "--file", _file(_many("甲", "乙", "丙", "丁"))]))
+    refused = _last(capsys, cli.main(["open", "--language", "ja", "--file", _file(_many("甲", "乙", "丙", "丁"))]))
     assert (refused["status"], [i["name"] for i in refused["items"]]) == ("stopped", ["options"])
     assert _ask(capsys, "list")["items"] == []
     held = window.put_question(
@@ -287,7 +287,7 @@ def test_選ぶだけの段階では_一番古い質問を_1_つだけ出し_回
     _stage(stage)
     told: list[str] = []
     monkeypatch.setattr(window.Window, "notify", lambda self, kind, text: told.append(text))
-    first, second = (_ask(capsys, "open", "--file", _file(_given()))["items"][0]["id"] for _ in range(2))
+    first, second = (_ask(capsys, "open", "--language", "ja", "--file", _file(_given()))["items"][0]["id"] for _ in range(2))
     for listed in (_ask(capsys, "list"), _ask(capsys, "list", "--all")):
         assert ([q["id"] for q in listed["items"]], listed["metrics"]["held"], len(told)) == ([first], 1, 1)
     _ask(capsys, "answer", first, "--option", "待つ")
@@ -298,7 +298,7 @@ def test_選ぶだけの段階では_一番古い質問を_1_つだけ出し_回
 @pytest.mark.parametrize(("steps", "step"), [(1, 1), (2, None)])
 def test_検証リクエストの理由は_文でなく次の質問で選ぶ(human: Path, capsys, steps: int, step: int | None) -> None:
     _stage("starter")
-    opened = _ask(capsys, "open", "--file", _file(_request(steps)))
+    opened = _ask(capsys, "open", "--language", "ja", "--file", _file(_request(steps)))
     ident = opened["items"][0]["id"]
     assert "--note" not in opened["summary"] + _ask(capsys, "show", ident)["summary"]
     assert all("添える" not in o["changes"] for o in opened["items"][0]["options"])
@@ -315,7 +315,7 @@ def test_検証リクエストの理由は_文でなく次の質問で選ぶ(hum
 
 def test_検証リクエストが先に終われば_理由の質問も残らない(human: Path, capsys) -> None:
     _stage("starter")
-    ident = _ask(capsys, "open", "--file", _file(_request()))["items"][0]["id"]
+    ident = _ask(capsys, "open", "--language", "ja", "--file", _file(_request()))["items"][0]["id"]
     _ask(capsys, "answer", ident, "--option", "できない")
     _ask(capsys, "answer", ident, "--option", "期待どおり")
     assert _ask(capsys, "list")["items"] == []
@@ -325,8 +325,8 @@ def test_検証リクエストが先に終われば_理由の質問も残らな�
 def test_familiar_と段階の無い利用者では_質問の形は今のまま(human: Path, capsys, stage: str | None) -> None:
     if stage is not None:
         _stage(stage)
-    many = _ask(capsys, "open", "--file", _file(_many("甲", "乙", "丙", "丁")))["items"][0]
-    request = _ask(capsys, "open", "--file", _file(_request()))["items"][0]
+    many = _ask(capsys, "open", "--language", "ja", "--file", _file(_many("甲", "乙", "丙", "丁")))["items"][0]
+    request = _ask(capsys, "open", "--language", "ja", "--file", _file(_request()))["items"][0]
     listed = _ask(capsys, "list")
     assert ([q["id"] for q in listed["items"]], "held" in listed["metrics"]) == ([many["id"], request["id"]], False)
     assert [o["label"] for o in listed["items"][0]["options"]] == ["甲", "乙", "丙", "丁"]
@@ -345,7 +345,7 @@ def test_書き方の指示が守られた度合いを_字数あたりの直し�
 
 def test_足した見出しも段階に合わせ_書いた人の文は_2_度直さない(repo: Path, capsys, monkeypatch) -> None:
     _stage("grade2")
-    opened = _ask(capsys, "open", "--file", _file(_given(asks_for="choice", background="敵を避ける話")))["items"][0]
+    opened = _ask(capsys, "open", "--language", "ja", "--file", _file(_given(asks_for="choice", background="敵を避ける話")))["items"][0]
     head = opened["findings"][:3]
     assert beginner_text.kanji_outside(_RUBY.sub(r"\1", "".join(head)), "grade2") == []
     assert "｜敵《てき》をさける" in head[1] and head[2].endswith(opened["short_id"])

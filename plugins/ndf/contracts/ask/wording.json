@@ -1,0 +1,31 @@
+{
+  "summary": "ndf ask open と ndf ask forward が、質問を出す前に見る言い方の表（#7586）。fields は項目の名前の組で、headlines は一覧に 1 行で出る文、places は根拠・対象・資料の場所、names は利用者の言語で書くとは限らない名前・題・開く所・比べる観点の値（言い方だけを見る）、not_text は区分・場所・コマンド・見本と、Issue の本文か選択肢の名前の写し（何も見ない）。rows は言語のコード → その言語の言い方の行で、行の無い言語では言い方を見ない。pattern は当たる形の正規表現。stops は止める所で、everywhere はどの項目でも止め、headline は headlines の文でだけ止めて、ほかの項目では知らせる。reason は当たった理由、rewrite は書き直し方",
+  "owner": "#7586（出す前の言い方の検査）",
+  "fields": {
+    "headlines": ["question", "title"],
+    "places": ["ref", "place"],
+    "names": ["label", "title", "open", "compare"],
+    "not_text": [
+      "source", "kind", "ref", "place", "url", "command", "version", "sample", "option",
+      "condition", "acceptance_test_id", "asks_for", "aspect", "phase"
+    ]
+  },
+  "rows": {
+    "ja": [
+      {
+        "kind": "history",
+        "pattern": "(?:(?:前回|先ほど|さきほど|先程|さっき|この前|この間|先日)の|(?:先ほど|さきほど|先程|さっき|前回|先日)(?:お?話しした|話した|伝えた|お伝えした|相談した)|(?<![一-鿿々の])例の)(?:件(?!数)|話|案(?!内)|方針|内容|相談|議論|質問|提案|やり方|方法|問題|続き)",
+        "stops": "everywhere",
+        "reason": "会話の経緯を知らない人には、何を指すか分からない",
+        "rewrite": "指しているものの題か中身を書く。例: 「移行の計画」の案"
+      },
+      {
+        "kind": "vague",
+        "pattern": "(?:(?:この|その|あの|こちらの|そちらの)|(?:上記|下記|以下)の|(?<![一-鿿々0-9０-９])本)(?:件(?!数)|案(?!内)|方針|内容|方法|やり方|形で|変更|対応|提案|計画|設計|仕様|構成|手順|修正)",
+        "stops": "headline",
+        "reason": "この文だけでは、指す先が分からない",
+        "rewrite": "指しているものの題を書く。例: 「移行の計画」の案で進めてよいか"
+      }
+    ]
+  }
+}
