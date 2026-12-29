@@ -57,7 +57,7 @@ def _issues_in(value: Any) -> tuple[int, ...]:
     return tuple(value)
 
 
-def _moment(value: Any) -> str:
+def _zoned_time(value: Any) -> str:
     """タイムゾーンのある ISO 8601 の時刻。"""
     if datetime.fromisoformat(value).tzinfo is None:
         raise Unreadable(f"タイムゾーンの無い時刻: {value}")
@@ -83,9 +83,9 @@ def read_section(body: Optional[str]) -> Optional[Section]:
         if got["v"] != SECTION_FORMAT:
             raise Unreadable(f"章の形のバージョン {got['v']} を読めない。NDF を更新してから打つ")
         taken = got[RECEIVED]
-        received = None if taken is None else {"machine": _machine(taken["machine"]), "at": _moment(taken["at"])}
+        received = None if taken is None else {"machine": _machine(taken["machine"]), "at": _zoned_time(taken["at"])}
         issues, kept, held = (_issues_in(got[key]) for key in ("issues", "kept", "held"))
-        return Section(issues, kept, held, _machine(got["from"]), _moment(got["at"]), received)
+        return Section(issues, kept, held, _machine(got["from"]), _zoned_time(got["at"]), received)
     except (KeyError, TypeError, ValueError) as exc:
         raise Unreadable(f"機械が読む行の形が違う: {type(exc).__name__}: {exc}") from exc
 

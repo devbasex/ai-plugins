@@ -604,6 +604,42 @@ def test_直した設計の承認を待つ間は_変更要求より前の承認�
     assert not leftover.design_waits([redrawn], f"{BODY}\n## 着手の条件\n\n- [x] {redrawn}（承認する: {AGAIN_AT}）\n\n{old}")
 
 
+REDRAWN = DESIGN.replace("/70", "/71")
+CHANGE_ROW = f"- [x] {DESIGN}（変更要求: {CHANGED_AT}）"
+
+
+@pytest.mark.parametrize("flipped", [False, True], ids=["新しい行が上", "新しい行が下"])
+@pytest.mark.parametrize(
+    ("redrawn", "design", "stage"),
+    [
+        (f"- {REDRAWN}", None, design_ahead.Stage.WAIT),
+        (f"- [ ] {REDRAWN}", None, design_ahead.Stage.WAIT),
+        (f"- [x] {REDRAWN}（承認する: {AGAIN_AT}）", None, design_ahead.Stage.BUILD),
+        (f"- [x] {REDRAWN}（変更要求: {AGAIN_AT}）", PR.replace("/70", "/71"), design_ahead.Stage.DRAW),
+    ],
+    ids=["回答待ち", "回答待ち（空のチェックボックスあり）", "承認", "もう一度変更要求"],
+)
+def test_7615_直した設計の承認の行と前の変更要求の行は_並びによらず同じに読む(
+    redrawn: str, design: Optional[str], stage: design_ahead.Stage, flipped: bool
+) -> None:
+    rows = [CHANGE_ROW, redrawn] if flipped else [redrawn, CHANGE_ROW]
+    body = f"{BODY}\n## 着手の条件\n\n{chr(10).join(rows)}\n"
+    assert criteria_marks.redesign_of(body) == design
+    assert design_ahead.design_stage(body, [], True) is stage
+
+
+def test_7615_変更要求の行だけが残る本文は_設計を直す回に入る() -> None:
+    body = f"{BODY}\n## 着手の条件\n\n{CHANGE_ROW}\n"
+    assert criteria_marks.redesign_of(body) == PR and design_ahead.design_stage(body, [], True) is design_ahead.Stage.DRAW
+
+
+def test_7615_直した設計の承認の行が変更要求の行より上でも_承認の質問を_1_件だけ出し_承認まで流さない(main: Path) -> None:
+    world = World(_with(FIRST, f"{BODY}\n## 着手の条件\n\n- {REDRAWN}\n{CHANGE_ROW}\n"))
+    entry = _cycle(world, main)
+    entry = _cycle(world, main, entry)
+    assert [(q["decide"]["condition"], q["state"]) for q in _asked(main)] == [(REDRAWN, store.WAITING)] and entry["queue"] == []
+
+
 class Interrupted(Run):
     """実装の AI が動いている間か、マージの順番を待つ間に、承認した設計へ変更要求が届く `ndf run`。"""
 

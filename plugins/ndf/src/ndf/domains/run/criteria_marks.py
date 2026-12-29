@@ -282,20 +282,36 @@ def asks_change(line: str) -> bool:
     return CHANGED in line
 
 
+def _last_answered(designs: Sequence[tuple[dict[str, Any], str]]) -> tuple[dict[str, Any], str]:
+    """設計の承認の (条件, 行) `designs`（1 つ以上）のうち、最後に回答したもの。時刻で前後が決まらなければ、下の行を採る（#7615）。"""
+    last = designs[-1]
+    for row in reversed(designs[:-1]):
+        if issue_body.answered_after(_answered_at(row[1]), _answered_at(last[1])):
+            last = row
+    return last
+
+
+def _answered_at(line: str) -> str:
+    """チェックの付いた行 `line` の回答の時刻。書いていなければ空。"""
+    given = issue_body.TICKED_ANSWER.search(line)
+    return "" if given is None else given["at"]
+
+
 def redesign_of(body: Optional[str]) -> Optional[str]:
     """「変更要求」と回答があり、まだ直していない設計の PR。無ければ None（#7192）。
-    `## 着手の条件` の最後の設計の承認の行と、`## 進行` に写した同じ設計への回答のうち、新しい方で決める（`_overturned`。#7602）。
+    `## 着手の条件` に回答を待つ設計の承認の行があれば、行の並びによらず直した後と読む（#7615）。無ければ、最後に回答した行（`_last_answered`）と、
+    `## 進行` に写した同じ設計への回答のうち、新しい方で決める（`_overturned`。#7602）。
     直した PR がマージされると、`ndf run` がその PR の承認を待つ行に書き換える。"""
     section = start_conditions.conditions_text(body)
-    if section is None:
+    if section is None or any("design" in c and not c["checked"] for c in start_conditions.read_conditions(body)):
         return None
     rows = [(start_conditions.condition_of(line), line) for line in section.splitlines()]
     designs = [(c, line) for c, line in rows if c is not None and "design" in c]
     if not designs:
         return None
-    last, line = designs[-1]
+    last, line = _last_answered(designs)
     # 要求の承認へ移した・取り下げた行は、もう設計の承認を問わない
-    if body is None or not last["checked"] or requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN in line:
+    if body is None or requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN in line:
         return None
     same = [a for a in _design_answers(body.splitlines()) if a.pr == _pull_number(last["design"])]
     changes, others = [a for a in same if a.changes], [a for a in same if not a.changes]
