@@ -85,7 +85,11 @@ def _result_line(question: Mapping[str, Any], stamp: str, body: str, filed: Opti
     """章 `RESULTS` に書く 1 行。`filed` は起票した不具合の URL で、本文 `body` の条件の行とつなぐマーカーも書く。"""
     answer, request = question["answer"], question["request"]
     mark = acceptance_rows.bug_mark(body, request["condition"], filed) if filed is not None and "condition" in request else None
-    extra = "".join(f" {v}" for v in (answer["note"], answer.get(verify.SUBSTITUTION), filed and f"不具合: {filed}", mark) if v)
+    extra = "".join(
+        f" {v}"
+        for v in (answer["note"], answer.get(verify.SUBSTITUTION), files.read_revision_note(question), filed and f"不具合: {filed}", mark)
+        if v
+    )
     return f"- {answer['option']}: {request['title']}（{stamp}）{extra}"
 
 
@@ -174,6 +178,8 @@ def _file_bug(question: Mapping[str, Any], issues: Issues, number: int) -> str:
     """「期待と違う」を不具合として起票し、URL を返す。同じ題の Issue をリクエストの後に作っていれば、作らずにその URL。"""
     answer, request = question["answer"], question["request"]
     replaced = f"- 代えた環境: {answer[verify.SUBSTITUTION]}\n" if verify.SUBSTITUTION in answer else ""
+    read = files.read_revision_note(question)
+    replaced += f"- 回答した人の{read}。違った手順が、下の手順と同じとは限らない\n" if read else ""
     text = (
         f"{_different_step(request, answer['step'], issues.link(number))}- 起きたこと: {answer['note']}\n{replaced}\n"
         f"{verify.request_text(question)}{_named_materials(question)}"

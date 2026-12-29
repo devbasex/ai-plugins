@@ -44,6 +44,10 @@
         "--substitution": {
           "type": "string",
           "description": "検証リクエストで、必要な環境の代わりに別の環境で確かめたことを 1 文で添える（Issue の結果に残す）"
+        },
+        "--revision": {
+          "type": "integer",
+          "description": "読んだ中身が何回目の直しの後か（質問の revision の値。直す前は 0）。省けば、直した質問では不明と残る"
         }
       },
       "required": [
@@ -155,6 +159,39 @@
         "subcommand",
         "id",
         "--reason"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "revise",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID か、その始めの 8 文字以上",
+          "x-ndf-positional": true
+        },
+        "--reason": {
+          "type": "string",
+          "description": "直す理由（直した経緯に残す）"
+        },
+        "--language": {
+          "type": "string",
+          "description": "人へ出す文の言語（利用者の言語。ja など）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "変える項目だけの JSON（形は ask.schema.json の input か verification_input の項目）。省けば標準入力"
+        }
+      },
+      "required": [
+        "subcommand",
+        "id",
+        "--reason",
+        "--language"
       ]
     },
     {

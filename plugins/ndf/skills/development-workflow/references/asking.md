@@ -71,6 +71,40 @@ AI が決める例:
 - 聞かれたことが中に無ければ、無いと伝えてから、資料をたどって調べる
 - 選択肢を選ぶのは人である。聞かれた流れで、AI が代わりに `ndf ask answer` を打たない
 
+## 出した質問を直すとき
+
+**聞き返された説明を足すときや、書き誤りを直すときは、取り下げずに `ndf ask revise` で直す。** ID が変わらないので、人は同じ質問への回答を続けられる。直した経緯（理由と、前と後の値）は `ndf ask show <ID>` で読める。
+
+```bash
+ndf ask revise 9f3a1c20 --reason "用語の説明が足りないため" --language ja <<'JSON'
+{"background": "新しい検索の処理が、同時に 100 人が使っても遅くならないかを確かめる作業の話。確かめを「負荷の確かめ」と呼ぶ"}
+JSON
+```
+
+- 渡すのは、変える項目の新しい値だけである（ファイルなら `--file <JSON>`）。項目の形は `ndf ask open` と同じで、検証リクエストも同じコマンドで直す
+- 並びの項目（`materials`・`findings`・`evidence`・`options`・`steps`）は、残すものも含めて直した後の全部を書く。足すだけの項目では、今あるものをそのまま書き、後ろに足す
+- `open` と同じ検査（資料が開けるか・言い方・言語）を通らなければ、直す所と書き直し方が返り、質問は変わらない
+
+直せるのは、人へ出していて回答を待っている質問だけである。直せる項目は、次の表の上から見て始めに当たった行で決まる。
+
+| 質問 | 直せる | 足すだけ（消すことも替えることもできない） |
+| --- | --- | --- |
+| 取り返しのつかない操作の許し（`ndf-ask:irreversible`・`ndf-ask:redline:<番号>`・`ndf-ask:guard`）と、学ぶ問い | なし | なし |
+| 検証リクエスト | `background`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
+| 承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `background`・`blocked`・`changes_if` | `findings`・`evidence`・`materials` |
+| ほかの質問 | `background`・`happens_next`・`blocked`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
+
+**表に無い所を変えるときは、`ndf ask retract <ID> --reason <理由>` で取り下げ、新しい質問を出し直す。** 人が読んだものと違う中身への回答にしないためである。次のどれかに当たる場合である。
+
+- どの質問でも: 対象（`target`）・質問の文（`question`）・頼んでいること（`asks_for`）・区分（`source`）・選択肢の名前か数
+- 承認の依頼と、`ndf supervisor`・`ndf run` が組んだ質問: 上に加えて、すぐ起きること（`happens_next`）・選択肢の説明・戻し方（`reversible`）・推奨（`recommendation`）を変えるときと、分かったこと・根拠・資料を消すか替えるとき
+- 検証リクエスト: 題（`title`）・対象・すぐ起きること（`purpose`）・確かめる条件（`condition`）・操作の手順（`operation_steps`）・受け入れテストの ID（`acceptance_test_id`）・手順の数を変えるときと、今ある資料を消すか替えるとき
+- 取り返しのつかない操作の許しと学ぶ問い: どこを変えるときも（資料を足すだけでも）
+
+オーガナイザーの受け付けにあって、まだ人へ出していない質問は `ndf ask forward` で直して出す。
+
+**直した質問への回答には、読んだ版が付く。** `answer.answered_revision` は、回答した人が何回目の直しの後を読んだか（0 は直す前）を表す。`null` は「読んだ版は不明」で、`ndf ask answer` に `--revision <番号>` が渡されなかったときである。不明か今の `revision` より古ければ、直した所が回答を左右するかを見て、左右するなら聞き直す。
+
 ## 質問の前に調べること
 
 **hook は、質問の文を調べず、フロントの無い会話では承認と判断の質問を止めない。** 質問を出す AI は、読み手の立場で質問の文と材料を読み直してから出す。`ndf ask` は、出す前に必須の項目・資料が開けるか・言い方を確かめ、誤りがあれば直す所を返す（書き方は `decision-request` の「`ndf ask` で聞く」）。

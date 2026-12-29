@@ -18,6 +18,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `ask-question` | `ndf-ask` state:ask | `<id>/question.json` | exchange | — | ndf ask open（RN3。判断の材料を持つ質問。#5995） | kept | 内部（予告なく変えてよい） |
 | `ask-received` | `ndf-ask` state:ask | `<id>/received.json` | exchange | — | ndf ask wait と hook の ask-unread（RN3。待つ側が回答を受け取ったマーカー。#5995・#6001） | kept | 内部（予告なく変えてよい） |
 | `ask-replied` | `ndf-ask` state:ask | `<id>/replied.json` | exchange | — | ndf ask answer（RN3。学ぶ問いへの「説明してほしい」「あとで」。質問を終わらせず、選び直すと置き換える。#6736） | kept | 内部（予告なく変えてよい） |
+| `ask-revised` | `ndf-ask` state:ask | `<id>/revised-<n>.json` | exchange | — | ndf ask revise（RN3。人へ出した後の <n> 回目の直し。変えた項目の新しい値・理由・言語・直した会話。追記だけで、上書きしない。#7578） | kept | 内部（予告なく変えてよい） |
 | `ask-settled` | `ndf-ask` state:ask | `<id>/settled.json` | exchange | — | ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995） | kept | 内部（予告なく変えてよい） |
 | `ask-spent` | `ndf-ask` state:ask | `<id>/spent.json` | exchange | — | hook の beginner-outbound（守りの質問の許しを使ったマーカー。書いた後は同じ許しで通さない。#6703） | kept | 内部（予告なく変えてよい） |
 | `backlog` | `ndf` repo:.ndf | `backlog.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |

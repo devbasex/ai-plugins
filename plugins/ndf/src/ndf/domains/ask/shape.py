@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -72,12 +72,12 @@ def _conflicts(given: Mapping[str, Any]) -> list[dict[str, str]]:
     return [_row(INVALID, name, reason) for bad, name, reason in checks if bad]
 
 
-def with_excerpts(given: Mapping[str, Any], cwd: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
-    """根拠に抜粋を付けた質問と、読めなかった根拠の誤り。"""
+def with_excerpts(given: Mapping[str, Any], cwd: Path, as_is: Collection[str] = ()) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """根拠に抜粋を付けた質問と、読めなかった根拠の誤り。`as_is` は、抜粋を持つので読み直さない根拠の場所（`evidence/0` など）。"""
     found, bad = [], []
     for i, ref in enumerate(given["evidence"]):
         try:
-            found.append(collect_evidence(ref, cwd))
+            found.append(ref if f"evidence/{i}" in as_is else collect_evidence(ref, cwd))
         except EvidenceError as exc:
             bad.append(_row(INVALID, f"evidence/{i}/ref", str(exc)))
     return {**given, "evidence": found}, bad

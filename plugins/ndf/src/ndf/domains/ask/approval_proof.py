@@ -63,10 +63,17 @@ def approval_refusal(repo: str, issue: Optional[int], head: Optional[str], name:
 def needs_proof(question: Mapping[str, Any]) -> bool:
     """回答に証拠が要る質問か。設計の承認・要求の承認・取り返しのつかない操作だけに求める。
     戻し方（`reversible`）を持つ質問には、nd ランタイムが証拠を書かないので求めない（証拠の形の決まり）。"""
-    return demanded() and question.get("reversible") is None and _is_human_only(question)
+    return demanded() and question.get("reversible") is None and is_human_only(question)
 
 
-def _is_human_only(question: Mapping[str, Any]) -> bool:
+def asks_irreversible(question: Mapping[str, Any]) -> bool:
+    """取り返しのつかない操作の許しを求める質問か。守りの質問は、操作の種類によらず当たる（#7578）。"""
+    if permit.is_permit(question) or _IRREVERSIBLE_SOURCE.fullmatch(question["source"]) is not None:
+        return True
+    return "decide" in question and permit.IRREVERSIBLE in question["decide"][CONDITION]
+
+
+def is_human_only(question: Mapping[str, Any]) -> bool:
     """人だけが回答する承認の質問か。受け付けの質問は置いたときの `gate` で、ほかは決めることの行・守りの質問の操作の種類・区分で決める。"""
     if (held := question.get("intake")) is not None:
         return bool(held["gate"])

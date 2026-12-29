@@ -4,8 +4,9 @@
     ndf ask wait <ID>                                   # 回答を待つ（会話が背景の Bash で打つ）
     ndf ask list [--all | --intake] [--kind learn]      # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問、--kind learn は学ぶ問いだけ）
     ndf ask forward <ID> --file <JSON> --language <言語>  # 受け付けの質問の形を直して人へ出す（オーガナイザー）
+    ndf ask revise <ID> --reason <理由> --language <言語> [--file <JSON>]  # 人へ出した質問の中身を、同じ ID のまま直す
     ndf ask show <ID>                                   # 質問を 1 つ読む
-    ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later・--substitution <文> も）
+    ndf ask answer <ID> [--option <名前>] [--note <文>] [--revision <番号>]  # 回答する（検証リクエストは --step <番号>・--later・--substitution <文> も）
     ndf ask retract <ID> --reason <理由>                # 取り下げる
 
 `<ID>` は、ID の始めの 8 文字以上でよい（`short_id`）。2 つ以上に当たれば、何も変えずに候補を返す（#7572）。
@@ -16,6 +17,7 @@
 `open` と `forward` は、指す先の分からない言い方・説明の無い番号・利用者の言語でない文も見つけ、止めるか `metrics.notices` で知らせる（`wording`。#7586）。
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
 `AskUserQuestion` で聞くための入力と全文を返す。対象と資料の URL は、`cli` では本文に書く行、`screen` では質問の `links` で見せる。
+`revise` は変える項目だけの JSON を受け、`open` と同じ検査を通ったものだけを追記する。どこまで直せるかは質問の種類で決まる（`revise`。#7578）。
 検証リクエストに回答すると、計画が動いていなければその場で対象の Issue に反映する（`reflect`。#7247）。
 検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
@@ -53,6 +55,7 @@ from ndf.domains.ask import (
     play,
     prepare,
     reflect,
+    revise,
     shape,
     store,
     verify,
@@ -99,6 +102,13 @@ def _parser() -> argparse.ArgumentParser:
         help="形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力",
     )
     forwarded.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
+    revised = sub.add_parser("revise", help="人へ出した質問の中身を、同じ ID のまま直す。直した経緯は show で読める")
+    revised.add_argument("id", help=_ID_HELP)
+    revised.add_argument("--reason", metavar="理由", required=True, help="直す理由（直した経緯に残す）")
+    revised.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
+    revised.add_argument(
+        "--file", metavar="JSON", help="変える項目だけの JSON（形は ask.schema.json の input か verification_input の項目）。省けば標準入力"
+    )
     sub.add_parser("show", help="質問を 1 つ読む").add_argument("id", help=_ID_HELP)
     answered = sub.add_parser("answer", help="質問に回答する。同じ回答を 2 回渡しても 1 回だけ効く")
     answered.add_argument("id", help=_ID_HELP)
@@ -114,6 +124,12 @@ def _parser() -> argparse.ArgumentParser:
         "--substitution",
         metavar="文",
         help="検証リクエストで、必要な環境の代わりに別の環境で確かめたことを 1 文で添える（Issue の結果に残す）",
+    )
+    answered.add_argument(
+        "--revision",
+        metavar="番号",
+        type=int,
+        help="読んだ中身が何回目の直しの後か（質問の revision の値。直す前は 0）。省けば、直した質問では不明と残る",
     )
     retracted = sub.add_parser("retract", help="質問を取り下げる。後から来た回答は受けない")
     retracted.add_argument("id", help=_ID_HELP)
@@ -211,13 +227,13 @@ def _open_learn(given: dict[str, Any], language: str) -> int:
     return _emit_asked(given, said.notices)
 
 
-def _report_bad(found: list[dict[str, str]]) -> int:
+def _report_bad(found: list[dict[str, str]], undone: str = "質問を出していない") -> int:
     bad = materials.redacted(found)
     missing = [row["name"] for row in bad if row["kind"] == shape.MISSING]
     lacks = f"欠けている必須の項目: {'・'.join(missing)}。" if missing else ""
     wrong = "。".join(f"{row['name']}: {_reason_of(row)}" for row in bad if row["kind"] != shape.MISSING)
     metrics = {"ask_version": shape.shape_version(), "missing": missing}
-    return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない。{lacks}{wrong}", items=bad, metrics=metrics))
+    return result.emit(result.stopped(TOOL, "invalid", f"{undone}。{lacks}{wrong}", items=bad, metrics=metrics))
 
 
 def _reason_of(row: dict[str, str]) -> str:
@@ -284,6 +300,31 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
     return _emit_noticed(now, f"質問 {args.id} {how}", said.notices if applied else [], applied=applied)
 
 
+def _revise(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """人へ出した質問を、同じ ID のまま直す（#7578）。断ったときは何も書かない。"""
+    undone = "質問を直していない"
+    if (refused := revise.unrevisable(question)) is not None:
+        return result.emit(result.stopped(TOOL, "precondition", f"{undone}: {refused}"))
+    if not args.reason.strip():
+        return result.emit(result.stopped(TOOL, "invalid", f"{undone}: --reason に直す理由を書く"))
+    try:
+        given = _read_input(args.file)
+    except ValueError as exc:
+        return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    why = revise.Why(args.reason, args.language)
+    fields, bad, notices = revise.checked(question, given, why, Path.cwd())
+    if bad:
+        return _report_bad(bad, undone)
+    if not revise.append(folder, question, fields, why, os.environ):
+        return result.emit(
+            result.stopped(TOOL, "precondition", f"{undone}: ほかの直しが先に入った。`ndf ask show {args.id}` で読み直してからやり直す")
+        )
+    now, number = store.present_question(folder, args.id), question[files.REVISION] + 1
+    if now[files.REVISION] < number:
+        return result.emit(result.stopped(TOOL, "precondition", f"{undone}: 直す間に回答か取り下げがあった", items=[_shown_item(now)]))
+    return _emit_noticed(now, f"質問 {args.id} を直した（直し {number} 回目。{'・'.join(fields)}）", notices, applied=True)
+
+
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:
     return _emit_settled(ident, state, store.settle(folder, ident, state, value))
 
@@ -322,28 +363,34 @@ def _option_in_note(labels: list[str], note: Optional[str]) -> tuple[Optional[st
     return head.strip(), rest.strip()
 
 
+def _answer_value(args: argparse.Namespace, option: Optional[str], note: Optional[str]) -> dict[str, Any]:
+    """残す回答。読んだ版は、渡されたときだけ残す（#7578）。"""
+    read = {} if args.revision is None else {files.REVISION: args.revision}
+    return {"option": option, "note": note, "by": args.by, **read}
+
+
 def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """検証リクエストに回答する。同じ回答を 2 回渡しても 1 回だけ効く。"""
     note = verify.later_note(args.note) if args.later and args.option == verify.CANNOT else args.note
     if verify.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", verify.HUMAN_ONLY))
     if args.substitution is None and choose.needs_reason(question, args.option, note, args.step) and _only_choices():
-        return _ask_reason(folder, question, args.option, args.step)
+        return _ask_reason(folder, question, args.option, args.step, args.revision)
     refused = verify.answer_problem(question, args.option, note, args.step)
     if refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", refused))
     if args.substitution is not None and not args.substitution.strip():
         return result.emit(result.stopped(TOOL, "invalid", "--substitution には、何の代わりにどの環境で確かめたかを書く"))
     replaced = {} if args.substitution is None else {verify.SUBSTITUTION: " ".join(args.substitution.split())}
-    return _settle_request(folder, args.id, {"option": args.option, "note": note, "by": args.by, "step": args.step, **replaced})
+    return _settle_request(folder, args.id, {**_answer_value(args, args.option, note), "step": args.step, **replaced})
 
 
-def _ask_reason(folder: Path, request: dict[str, Any], option: str, step: Optional[int]) -> int:
+def _ask_reason(folder: Path, request: dict[str, Any], option: str, step: Optional[int], revision: Optional[int]) -> int:
     """文を書かせずに、検証リクエストへの回答の理由を選ぶ質問を続けて出す（#6701）。検証リクエストは、理由の回答が来るまで待ちのままにする。"""
     if request["state"] != store.WAITING:
         return result.emit(result.stopped(TOOL, "precondition", f"質問 {request['id']} は終わっているので受けない"))
     _drop_reasons(folder, request["id"])  # 選び直したら、前に出した理由の質問と入れ替える
-    asked = choose.reason_question(request, option, step)
+    asked = choose.reason_question(request, option, step, revision)
     kept = window.put_question(asked, Path.cwd(), Path(request["repo"]), request["session"], env=os.environ)
     return _emit_question(
         kept, f"理由を選ぶ質問 {kept['id']} を出した。回答が来たら、検証リクエスト {request['id']} の回答を記録する", applied=False
@@ -355,12 +402,13 @@ def _answer_reason(folder: Path, args: argparse.Namespace, question: dict[str, A
     labels = [o["label"] for o in question["options"]]
     if args.option not in labels:
         return result.emit(result.stopped(TOOL, "invalid", f"--option に回答を 1 つ渡す（{'・'.join(labels)}）"))
-    got = store.settle(folder, args.id, store.ANSWERED, {"option": args.option, "note": args.note, "by": args.by})
+    got = store.settle(folder, args.id, store.ANSWERED, _answer_value(args, args.option, args.note))
     if not got.applied and not got.same:
         return _emit_settled(args.id, store.ANSWERED, got)
     of = question[choose.REASON_OF]
     note = args.option if args.note is None else f"{args.option}: {args.note}"
-    return _settle_request(folder, of["id"], {"option": of["option"], "note": note, "by": args.by, "step": of["step"]})
+    read = {files.REVISION: of[files.REVISION]} if files.REVISION in of else {}
+    return _settle_request(folder, of["id"], {"option": of["option"], "note": note, "by": args.by, "step": of["step"], **read})
 
 
 def _settle_request(folder: Path, ident: str, value: dict[str, Any]) -> int:
@@ -412,6 +460,9 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
         return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
     if (refused := _guardian_refusal(question, args.guardian)) is not None:
         return result.emit(result.stopped(TOOL, "refused", refused))
+    latest = files.times_revised(question)
+    if args.revision is not None and not 0 <= args.revision <= latest:
+        return result.emit(result.stopped(TOOL, "invalid", f"まだ無い直しの番号: {args.revision}（0〜{latest} で渡す）"))
     if args.option is None:
         names = learn.answer_names(question) if files.is_learn(question) else [o["label"] for o in question["options"]]
         args.option, args.note = _option_in_note(names, args.note)
@@ -435,7 +486,7 @@ def _answer_choice(folder: Path, args: argparse.Namespace, question: dict[str, A
         return result.emit(result.stopped(TOOL, *problem))
     # 受け付けの質問にオーガナイザーが回答したことを、Issue に残す 1 行が読む
     by = intake.ORGANIZER if intake.organizer_session(os.environ) and question.get("intake") is not None else args.by
-    return _settle(folder, args.id, store.ANSWERED, {"option": option, "note": note, "by": by})
+    return _settle(folder, args.id, store.ANSWERED, {**_answer_value(args, option, note), "by": by})
 
 
 def _wait_reply(ident: str) -> int:
@@ -446,13 +497,12 @@ def _wait_reply(ident: str) -> int:
         return _emit_question(question, summary, following=result.command(TOOL, "wait", ident), **metrics)
     if why == store.RETRACTED:
         return _emit_question(question, f"質問 {ident} は取り下げられた: {question['retracted']['reason']}", **metrics)
-    answer = question["answer"]
     head = (
         "回答が来た。続きを始める"
         if delivered
         else f"この回答は {question['delivered_at']} に受け取り済み。続きを始めていれば、繰り返さない"
     )
-    return _emit_question(question, f"{head}: {files.said(answer)}", **metrics)
+    return _emit_question(question, f"{head}: {files.said_with_read(question)}", **metrics)
 
 
 def _report_unresolved(start: str, found: list[dict[str, Any]]) -> int:
@@ -471,14 +521,16 @@ def _report_unresolved(start: str, found: list[dict[str, Any]]) -> int:
     )
 
 
-def _show_question(question: dict[str, Any]) -> int:
+def _show_question(folder: Path, question: dict[str, Any]) -> int:
     """質問 1 つの全文。"""
     shown = beginner_exit.shown_question(question)
     if files.is_learn(question):
         return _emit_question(question, f"{shown['question']}（{shown['state']}）")
-    text = brief.full_text(shown)
+    text = brief.full_text(shown, revise.history(folder, question["id"]))
     if question.get("kind") == verify.KIND:
         text += f"\n\n{verify.answer_guide(question['id'], _only_choices(), kids.is_for_guardian(question))}"
+    if question[files.REVISION] and question["state"] == store.WAITING:
+        text += f"\n\n回答するときは、読んだ版として `--revision {question[files.REVISION]}` を付ける"
     return _emit_question(question, text)
 
 
@@ -495,7 +547,9 @@ def main(argv: list[str]) -> int:
     (question,) = found
     args.id = question["id"]
     if args.action == "show":
-        return _show_question(question)
+        return _show_question(folder, question)
+    if args.action == "revise":
+        return _revise(folder, args, question)
     if args.action == "answer":
         return _answer(folder, args, question)
     if args.action == "forward":

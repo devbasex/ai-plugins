@@ -57,7 +57,12 @@ def is_permitted(question: Mapping[str, Any]) -> bool:
 
 def is_irreversible(question: Mapping[str, Any]) -> bool:
     """守りの質問が、取り返しのつかない操作を通してよいかを問うものか。guard でなく `ndf ask open` で出した質問は操作を持たず、通す操作が無いので偽。"""
-    return "operation" in question and any(IRREVERSIBLE in kind for kind in question["operation"]["kinds"])
+    return is_permit(question) and any(IRREVERSIBLE in kind for kind in question["operation"]["kinds"])
+
+
+def is_permit(question: Mapping[str, Any]) -> bool:
+    """止めた操作を通してよいかを聞く質問か。"""
+    return "operation" in question
 
 
 def spend_permit(folder: Path, ident: str) -> bool:

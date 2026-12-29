@@ -1,4 +1,4 @@
-"""質問を人へ出す前に、対象・資料・根拠を実物で確かめ、残す形に組む（#7587）。`ndf ask open` と `ndf ask forward` が同じ検査を通す。
+"""質問を人へ出す前に、対象・資料・根拠を実物で確かめ、残す形に組む（#7587）。`ndf ask open`・`ndf ask forward`・`ndf ask revise` が同じ検査を通す。
 
 直す所は例外にせず、全部をまとめて返す。どの 1 件にも、項目の場所・書かれたもの・理由・書き直し方を付ける。
 `ndf supervisor` と `ndf run` が組む質問は、止めると工程が止まるのでここを通さない。
@@ -8,18 +8,19 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, brief, materials, shape, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, shape, verify, window_kind
 from ndf.domains.ask.evidence import MAX_CHARS
 from ndf.domains.ask.summary import BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, is_approval
 
 LIMIT = "ask.shown"
 UNLISTED, OVERFLOW = "unlisted", "overflow"  # 誤りの種類
 _ANY_ID = "0" * 32  # 量を測るときの ID。どの ID も同じ長さになる
+_ANY_REVISION = 99  # 量を測るときの直しの回数。直すたびに依頼の ID の行が伸びて切れないよう、2 桁で測る
 _URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
 _URL_END = ".,;:!?)'"
 _FILE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9_.-][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
@@ -33,18 +34,23 @@ class Prepared(NamedTuple):
     problems: list[dict[str, str]]
 
 
-def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any]) -> Prepared:
-    """形の正しい質問か検証リクエスト `given` を確かめる。`kept` は、`given` が直す元の受け付けの質問（`open` では空）。
+def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is: Collection[str] = ()) -> Prepared:
+    """形の正しい質問か検証リクエスト `given` を確かめる。`kept` は、`given` が直す元の質問（`open` では空）。
+    `as_is` は、残した形のまま渡し、確かめ直さない根拠と資料の場所（`materials/0` など。`revise` で今あるものを替えないため）。
 
     返す質問は `given` の項目だけを持ち、定義したシークレットの値を伏せてある。"""
     question, problems = dict(given), []
     if not verify.is_request(given) and ("evidence" in given or "evidence" not in kept):
         # 対象と資料から組む根拠は、見せるときに足す（`brief`）
-        question, problems = shape.with_excerpts({"evidence": [], **given}, cwd)
+        question, problems = shape.with_excerpts({"evidence": [], **given}, cwd, as_is)
     unread = {row["name"] for row in problems}
-    named = [(f"evidence/{i}/ref", ref) for i, ref in enumerate(_rows(given, "evidence")) if ref["kind"] == "file"]
+    named = [
+        (f"evidence/{i}/ref", ref)
+        for i, ref in enumerate(_rows(given, "evidence"))
+        if ref["kind"] == "file" and f"evidence/{i}" not in as_is
+    ]
     pushed = [(name, {"kind": "github", "place": ref["ref"], "title": name}) for name, ref in named if name not in unread]
-    listed = _subjects(given)
+    listed = [(name, m) for name, m in _subjects(given) if name not in as_is]
     found = materials.checked([*listed, *pushed], cwd)
     problems = [*problems, *found.problems, *_problems_together({**kept, **given}, cwd)]
     if problems:
@@ -55,7 +61,7 @@ def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any]) -> Pr
     if TARGET in checked:
         question[TARGET] = checked[TARGET]
     if MATERIALS in given:
-        question[MATERIALS] = [checked[f"{MATERIALS}/{i}"] for i in range(len(given[MATERIALS]))]
+        question[MATERIALS] = [checked[name] if (name := f"{MATERIALS}/{i}") in checked else m for i, m in enumerate(given[MATERIALS])]
     question = materials.redacted(question)
     return Prepared(question, _overflows({**kept, **question}, cwd))
 
@@ -121,7 +127,7 @@ def _overflows(question: Mapping[str, Any], cwd: Path) -> list[dict[str, str]]:
     words = beginner_exit.Exit("ask", cwd, os.environ, ruby=window_kind.kind_of(os.environ) == window_kind.SCREEN)
     top, chars = int(limits.value(LIMIT, "count")), int(limits.value(LIMIT, MAX_CHARS))
     if verify.is_request(given):
-        stored = {**verify.stored(given), "id": _ANY_ID, "repo": str(cwd)}
+        stored = {**verify.stored(given), "id": _ANY_ID, files.REVISION: _ANY_REVISION, "repo": str(cwd)}
         request = brief.projected(beginner_exit.shown_question(words.question(stored)), words.text)["request"]
         sizes = {
             name: brief.text_units(text) for name, text in request.items() if isinstance(text, str) and name != approval_proof.CONDITION
