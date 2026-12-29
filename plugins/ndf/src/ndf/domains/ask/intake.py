@@ -26,6 +26,7 @@ from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, files, kids, shape, store, verify, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 from ndf.domains.ask.files import HELD, in_intake
+from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, TARGET
 
 LIMIT = "ask.intake"
 # オーガナイザーが回答したときの回答した人
@@ -85,6 +86,32 @@ def with_kept(question: Mapping[str, Any], reshaped: Any) -> Any:
     return {k: question[k] for k in _reshaped_fields() if k in question} | dict(reshaped)
 
 
+def completed(question: Mapping[str, Any], reshaped: Any) -> Any:
+    """`reshaped` で省いた項目のうち、出す前に確かめるもの（頼んでいること・対象・資料）を、受け付けの質問から渡す形で補う。"""
+    if not isinstance(reshaped, Mapping):
+        return reshaped
+    held = {k: question[k] for k in (ASKS_FOR, TARGET, MATERIALS) if k in question}
+    if TARGET in held:
+        held[TARGET] = _as_given(held[TARGET])
+    if MATERIALS in held:
+        held[MATERIALS] = [_as_given(m) for m in held[MATERIALS]]
+    return {**held, **reshaped}
+
+
+def _as_given(material: Mapping[str, Any]) -> dict[str, Any]:
+    """残した対象か資料を、渡す形に戻す（確かめた結果を除き、確かめ直せるようにする）。"""
+    return {k: material[k] for k in ("kind", "place", "title", "version") if k in material}
+
+
+def _changed_subject(question: Mapping[str, Any], reshaped: Mapping[str, Any]) -> Optional[str]:
+    """受け付けの質問が決めた、頼んでいることか対象を変えているか。変えていれば断る理由。"""
+    if ASKS_FOR in question and reshaped[ASKS_FOR] != question[ASKS_FOR]:
+        return f"頼んでいること（{ASKS_FOR}）は変えない: {question[ASKS_FOR]}"
+    if TARGET in question and any(reshaped[TARGET][k] != question[TARGET][k] for k in ("kind", "place")):
+        return f"対象（{TARGET}）は変えない: {question[TARGET]['place']}"
+    return None
+
+
 def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], only_choices: bool = False) -> Optional[str]:
     """形を直した質問 `reshaped`（`ask.schema.json` の input）を人へ出せるか。出せないなら理由。
     `only_choices` は、選択肢の数を減らして出す利用者か（#6701）。"""
@@ -92,6 +119,8 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], on
         return "受け付けでオーガナイザーが捌くのを待っている質問ではない"
     if reshaped["source"] != question["source"]:
         return f"区分（source）は変えない: {question['source']}"
+    if (changed := _changed_subject(question, reshaped)) is not None:
+        return changed
     if approval_proof.needs_proof(question) and "reversible" in reshaped:
         return "戻し方（reversible）を足さない。足すと、本人の回答の証拠が要る質問でなくなる"
     labels = sorted(o["label"] for o in question["options"])

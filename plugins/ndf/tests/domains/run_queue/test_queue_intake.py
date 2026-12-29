@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR
 from approval_evidence import Proofs
 from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
@@ -75,7 +76,8 @@ def _reshaped(asked: dict[str, Any], **changed: Any) -> dict[str, Any]:
         "question": "#123「古い画面を消す」は目的が無くなったので閉じてよいか",
         "blocked": "承認があるまで、#123 は開いたまま棚卸しの対象に残る",
         "findings": ["棚卸しの判断: 目的が無くなった", "#123 を参照する Issue は無い"],
-        "evidence": [{"kind": "file", "ref": "docs/design.md:1"}],
+        "evidence": [{"kind": "output", "ref": "docs/design.md:1", "command": "cat docs/design.md"}],
+        **FOUR,
         "options": [
             {"label": stocktake_asks.APPROVE, "changes": "次の棚卸しが #123 を閉じる。開き直せば戻せる"},
             {"label": stocktake_asks.REJECT, "changes": "#123 は開いたまま残り、次の棚卸しがまた判断する"},
@@ -139,15 +141,15 @@ def test_forward_で渡さなかった項目も_受け付けの質問の文の�
     main: Path, capsys: pytest.CaptureFixture[str], organizer: None
 ) -> None:
     kept = window.put_question(
-        {**_reshaped({"source": "ndf-ask:cost"}), "background": "先ほどの話の続き", "evidence": []},
+        {**_reshaped({"source": "ndf-ask:cost"}), "changes_if": "先ほどの話の続き", "evidence": []},
         main,
         main,
         None,
         intake={"state": files.HELD, "issue": None, "gate": False},
     )
     left_out = _forward(capsys, kept, _reshaped(kept))
-    assert [(row["kind"], row["name"]) for row in left_out["items"]] == [("history", "background")]
-    assert _forward(capsys, kept, _reshaped(kept, background="画面の整理の話"))["status"] == "ok"
+    assert [(row["kind"], row["name"]) for row in left_out["items"]] == [("history", "changes_if")]
+    assert _forward(capsys, kept, _reshaped(kept, changes_if="画面を使う人が見つかったとき"))["status"] == "ok"
 
 
 def test_人へ出した質問だけがフロントに出て_選択肢と材料と利用者の言語の文を持ち_記述欄で回答できる(
@@ -164,7 +166,8 @@ def test_人へ出した質問だけがフロントに出て_選択肢と材料�
     (shown,) = _ask(capsys, "list")["items"]
     assert shown["question"] == "#123「古い画面を消す」は目的が無くなったので閉じてよいか"
     assert [o["label"] for o in shown["options"]] == [stocktake_asks.APPROVE, stocktake_asks.REJECT]
-    assert len(shown["findings"][1:]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"  # 材料は実物から取る。1 行目は NDF が足す ID
+    # 材料は実物から取る。先頭の 5 行と、確かめていない対象の 1 行は NDF が足す
+    assert len(shown["findings"][5:-1]) == 2 and shown["evidence"][0]["excerpt"] == "# 設計"
     assert (shown["intake"]["state"], shown["intake"]["language"]) == (files.SENT_ON, "ja")
     assert _listed(capsys, "--intake") == []
     monkeypatch.delenv("CLAUDECODE")  # フロントの人が、選択肢でない記述欄の文だけで回答する

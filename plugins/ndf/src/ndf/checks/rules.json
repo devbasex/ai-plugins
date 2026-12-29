@@ -79,6 +79,8 @@
       {"name": "ndf.core.durable_locks.PG_HEARTBEAT_SECONDS", "kind": "implementation", "reason": "ロックを持つ接続が idle_session_timeout（PG_IDLE_SESSION_MS）に切られないよう打つ問い合わせの間隔。接続の設定と組で決まる"},
       {"name": "ndf.domains.records.doc_site.DIAGRAM_TIMEOUT", "kind": "implementation", "reason": "mermaid の図を 1 枚描くコマンド（ブラウザを起動する mermaid-cli）が止まったときに CI を待たせ続けない安全網（#6172）。待ちや運用の方針ではない"},
       {"name": "ndf.domains.queue.ndf_bug.LABEL_MAX", "kind": "external", "reason": "GitHub のラベルの名前の長さの上限の字数（GitHub の仕様）。起票元のラベル（#5897）を切り詰める"},
+      {"name": "ndf.domains.project.items.MAX_EVIDENCE", "kind": "implementation", "reason": "プロジェクトの調べで 1 つの問いに添える根拠の件数。フロントが見せられる件数の上限（ask.shown）とは別の事実で、値が同じなのは偶然"},
+      {"name": "ndf.domains.worktree.session_decide.MAX_LISTED", "kind": "implementation", "reason": "会話の始めに並べる変更の件数。フロントが見せられる件数の上限（ask.shown）とは別の事実で、値が同じなのは偶然"},
       {"name": "ndf.domains.relay.account_login.POLL_INTERVAL", "kind": "implementation", "reason": "ログインの締め切りまで条件を見直す間隔。プロセスを止める猶予の方針とは別の事実で、値が同じなのは偶然"},
       {"name": "ndf.domains.relay.keep_cache.MAX_CHECKS", "kind": "implementation", "reason": "眠る hook 1 つが 1 回の眠りで世代を確かめる回数の守り（#4068）。利用者が設定した間隔の値を拒む境で、上限の設定の値ではない"},
       {"name": "ndf.domains.relay.wrapper.SCREEN_KEEP", "kind": "implementation", "reason": "画面の末尾として残すバイト数（上限と認証の失敗の行を探す範囲）。読み取りの都合で決めた値で、GitHub の本文の長さの上限（github.body-chars）と同じなのは偶然"},

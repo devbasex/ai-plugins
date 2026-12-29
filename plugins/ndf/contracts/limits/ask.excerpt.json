@@ -3,6 +3,7 @@
   "count": 48,
   "max_chars": 4000,
   "read_by": [
+    "ndf.domains.ask.brief",
     "ndf.domains.ask.evidence"
   ]
 }

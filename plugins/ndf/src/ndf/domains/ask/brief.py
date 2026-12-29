@@ -2,22 +2,46 @@
 
 質問と検証リクエストを人へ見せるときに、足した項目を今のフロントが読む項目へ写し（`projected`）、全文の Markdown を
 組む（`full_text`）。写した形は保存しない。4 項目の無い前の形の質問には、ID の行だけを足す。
-対象と資料は開けるかを確かめていないので、必ずそう書いて見せる。
+資料は、出す前に確かめた結果（`materials` の `opened`）に合わせて見せる。確かめていないものには、必ずそう書く。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
-from typing import Any, Optional
+from collections.abc import Callable, Collection, Iterator, Mapping
+from typing import Any, NamedTuple, Optional
 
-from ndf.domains.ask import approval_proof, files, shape, verify
-from ndf.domains.ask.summary import ASKS_FOR, asks_label, is_approval
+from ndf.contracts import limits
+from ndf.domains.ask import approval_proof, evidence, files, materials, shape, verify
+from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, asks_label, is_approval
 
-TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "target", "background", "happens_next", "materials"
-_UNOPENED = "開けるかを確かめていない資料"
+_MATERIAL, _UNOPENED = "資料", "開けるかを確かめていない資料"
+_NO_EXCERPT = "（GitHub から抜粋を取れなかった。リンクを開いて読む）"
 _STATES = {files.WAITING: "回答を待っている", files.ANSWERED: "回答済み", files.RETRACTED: "取り下げ済み"}
 _FENCE = re.compile("`{3,}")
+_COMMIT = re.compile("[0-9a-f]{40}")
+_COMMIT_SHOWN = 7
+
+
+class _Place(NamedTuple):
+    """開く URL の形ごとの、フロントのリンクの種類と根拠の種類。"""
+
+    form: re.Pattern[str]
+    link: str
+    evidence: str
+
+
+_PLACES = (
+    _Place(re.compile(r"/pull/\d+$"), "pr", "issue"),
+    _Place(re.compile(r"/issues/\d+$"), "issue", "issue"),
+    _Place(re.compile(r"/commit/[0-9a-f]+$"), "diff", "output"),
+    _Place(re.compile(""), "doc", "file"),  # ほかの URL は文書
+)
+
+
+def _url_kinds(url: str) -> _Place:
+    return next(place for place in _PLACES if place.form.search(url))
+
 
 # NDF が足す語（見出しなど）を、利用者の段階に合わせる関数
 Say = Callable[[str], str]
@@ -34,9 +58,18 @@ def _is_briefed(question: Mapping[str, Any]) -> bool:
     return any(key in question for key in (ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS))
 
 
+def _title_with_version(material: Mapping[str, Any]) -> str:
+    """資料の題とバージョン。"""
+    if "version" not in material:
+        return str(material["title"])
+    version = material["version"]
+    return f"{material['title']}（バージョン {version[:_COMMIT_SHOWN] if _COMMIT.fullmatch(version) else version}）"
+
+
 def _material_text(material: Mapping[str, Any]) -> str:
-    version = f"（バージョン {material['version']}）" if "version" in material else ""
-    return f"{material['title']}{version} {material['place']}"
+    """資料の題・バージョン・開く所。"""
+    note = f"（{material['note']}）" if "note" in material else ""
+    return f"{_title_with_version(material)} {material.get('url') or material['place']}{note}"
 
 
 def _four(question: Mapping[str, Any], say: Say) -> list[tuple[str, Optional[str]]]:
@@ -60,12 +93,101 @@ def _head_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     return [f"{say(name)}: {value}" for name, value in rows if value is not None]
 
 
-def _unopened_lines(question: Mapping[str, Any], say: Say) -> list[str]:
-    """開けるかを確かめていない対象と資料の行。"""
+def _materials(question: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """見出しと、対象か資料の並び。検証リクエストの対象は、資料の形でないので入らない。"""
     given = question["request"] if _is_request(question) else question
-    target = [question[TARGET]] if TARGET in question else []
-    materials = given[MATERIALS] if MATERIALS in given else []
-    return [f"{say(_UNOPENED)}: {_material_text(m)}" for m in (*target, *materials)]
+    target = [("対象", question[TARGET])] if TARGET in question else []
+    return [*target, *((_MATERIAL, m) for m in (given[MATERIALS] if MATERIALS in given else []))]
+
+
+def _is_unopened(material: Mapping[str, Any]) -> bool:
+    """開けるかを確かめていないか。確かめる前に残した資料は、結果（`opened`）を持たない。"""
+    return material.get("opened") not in (materials.CONFIRMED, materials.INLINE)
+
+
+def _unopened_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    return [f"{say(_UNOPENED)}: {_material_text(m)}" for _, m in _materials(question) if _is_unopened(m)]
+
+
+def _chunks(body: str) -> list[tuple[str, bool]]:
+    """全文を根拠の抜粋 1 件の上限ごとに分けた文と、前の文と同じ行の続きか。続きでない文は、改行を挟んでつなぐと全文に戻る。
+
+    行と字は、フロントと同じく改行と UTF-16 で数える。違う数え方で分けると、フロントが黙って切るためである。"""
+    rows, chars = int(limits.value(evidence.LIMIT, "count")), int(limits.value(evidence.LIMIT, evidence.MAX_CHARS))
+    out: list[tuple[str, bool]] = []
+    held: list[str] = []
+    for line in body.removesuffix("\n").split("\n"):
+        if held and (len(held) == rows or text_units("\n".join([*held, line])) > chars):
+            out.append(("\n".join(held), False))
+            held = []
+        if text_units(line) > chars:
+            step = chars if text_units(line) == len(line) else chars // 2
+            out += [(line[at : at + step], at > 0) for at in range(0, len(line), step)]
+        else:
+            held.append(line)
+    return [*out, ("\n".join(held), False)] if held else out
+
+
+def text_units(text: str) -> int:
+    """フロントが数える字の数（UTF-16）。"""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _material_evidence(label: str, material: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+    """資料を根拠の形にする。確かめる前に残した資料と GitHub の外の URL は、見せる中身が無いので根拠にしない。"""
+    note = f"{label}: {_title_with_version(material)}"
+    if material.get("opened") == materials.INLINE:
+        parts, path = _chunks(material["body"]), evidence.split_place(material["place"])[0]
+        for i, (text, goes_on) in enumerate(parts, 1):
+            part = f"（{i}/{len(parts)}{'。前の行の続き' if goes_on else ''}）" if len(parts) > 1 else ""
+            yield {
+                "kind": "output", "ref": f"{material['place']}{part}", "command": f"cat {path}", "note": note,
+                "excerpt": text, "clipped": False, evidence.REDACTED: material[evidence.REDACTED],
+            }  # fmt: skip
+    elif material["kind"] == "github" and "opened" in material:
+        place, url = material["place"], material["url"]
+        row = {
+            "kind": _url_kinds(url).evidence,
+            "ref": place,
+            "url": url,
+            "note": note,
+            "excerpt": _NO_EXCERPT,
+            "clipped": False,
+            evidence.REDACTED: False,
+        }
+        if row["kind"] == "output":
+            row["command"] = f"git show --no-patch --format=%B {material['version']}"
+        yield {**row, **{key: material[key] for key in ("excerpt", "clipped", evidence.REDACTED) if key in material}}
+
+
+def _shown_evidence(question: Mapping[str, Any], kinds: Collection[str] = ("github", "inline")) -> list[dict[str, Any]]:
+    """根拠と、種類が `kinds` の対象と資料を根拠の形にしたもの。"""
+    return [
+        *question["evidence"],
+        *(row for label, m in _materials(question) if m["kind"] in kinds for row in _material_evidence(label, m)),
+    ]
+
+
+def _links_with_materials(question: Mapping[str, Any]) -> dict[str, Any]:
+    """リンクの項目。URL のある資料も入れる。1 つも無ければ項目も無い。"""
+    rows = [
+        {"kind": _url_kinds(url).link, "url": url, "title": m["title"]}
+        for _, m in _materials(question)
+        if (url := m.get("url")) is not None
+    ]
+    links = [*(question["links"] if "links" in question else []), *rows]
+    return {"links": links} if links else {}
+
+
+def _preparation_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    """検証リクエストの準備の後ろに足す、確かめた資料。`inline` は全文を続ける。"""
+    out = []
+    for _, m in _materials(question):
+        if m.get("opened") == materials.INLINE:
+            out += [f"{say(_MATERIAL)}: {_title_with_version(m)} {m['place']}", m["body"].removesuffix("\n")]
+        elif not _is_unopened(m):
+            out.append(f"{say(_MATERIAL)}: {_material_text(m)}")
+    return out
 
 
 def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
@@ -75,12 +197,27 @@ def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
         return out
     head, unopened = _head_lines(question, say), _unopened_lines(question, say)
     if not _is_request(question):
-        return {**out, "findings": [*head, *question["findings"], *unopened]}
+        shown = {
+            "findings": [*head, *question["findings"], *unopened],
+            "evidence": _shown_evidence(question),
+            **_links_with_materials(question),
+        }
+        return {**out, **shown}
     request = question["request"]
     # 4 項目があれば、目的は「すぐ起きること」の行に入っている
     purpose = head if _is_briefed(question) else [*head, request["purpose"]]
-    preparation = "\n".join([request["preparation"], *unopened])
+    preparation = "\n".join([request["preparation"], *_preparation_lines(question, say), *unopened])
     return {**out, "request": {**request, "purpose": "\n".join(purpose), "preparation": preparation}}
+
+
+def question_with_brief(question: Mapping[str, Any], say: Say) -> str:
+    """フロントの無い会話で聞く質問の文。先頭に 4 項目を置く。"""
+    return "\n".join([*_head_lines(question, say), question["question"]])
+
+
+def material_names(question: Mapping[str, Any]) -> list[str]:
+    """Issue に書いてよい資料の行。手元だけのファイル（`inline`）は、題とバージョンだけにする。"""
+    return [_title_with_version(m) if m["kind"] == "inline" else _material_text(m) for _, m in _materials(question)]
 
 
 def full_text(question: Mapping[str, Any]) -> str:
@@ -94,13 +231,14 @@ def full_text(question: Mapping[str, Any]) -> str:
         title = f"{'承認の依頼' if is_approval(question) else '質問'}: {question['question']}"
         body = [
             _bullet_section("分かったこと", question["findings"]),
-            "\n\n".join(["## 根拠", *(_evidence_text(e) for e in question["evidence"])]),
+            _evidence_section(question),
             _bullet_section("選択肢", [_option_text(o) for o in question["options"]]),
             _bullet_section("推奨", _advice(question)),
         ]
     links = [f"{link['title']}: {link['url']}" for link in (question["links"] if "links" in question else [])]
+    given = [m for _, m in _materials(question)]
     rest = [
-        _bullet_section("資料", [*_unopened_lines(question, str), *links]),
+        "\n".join(part for part in (_bullet_section("資料", [*map(_material_row, given), *links]), *map(_inline_body, given)) if part),
         _bullet_section("出した理由", _reason_rows(question)),
         _bullet_section("状態", _state_rows(question)),
     ]
@@ -112,12 +250,36 @@ def _bullet_section(name: str, lines: list[str]) -> str:
     return "\n".join([f"## {name}", "", *(f"- {line}" for line in lines)]) if lines else ""
 
 
+def _material_row(material: Mapping[str, Any]) -> str:
+    """「資料」の章の 1 行。"""
+    return f"{_UNOPENED}: {_material_text(material)}" if _is_unopened(material) else _material_text(material)
+
+
+def _inline_body(material: Mapping[str, Any]) -> str:
+    """質問の中で読む全文。ほかの資料では空。"""
+    if material.get("opened") != materials.INLINE:
+        return ""
+    body = _fenced(material["body"].removesuffix("\n"))
+    return f"\n{_title_with_version(material)} の全文:\n\n{body}"
+
+
+def _evidence_section(question: Mapping[str, Any]) -> str:
+    """根拠と、GitHub の資料の抜粋。`inline` は「資料」の章に全文を書く。無ければ空。"""
+    rows = _shown_evidence(question, ("github",))
+    return "\n\n".join(["## 根拠", *map(_evidence_text, rows)]) if rows else ""
+
+
+def _fenced(text: str) -> str:
+    """文の中の囲みで切れないよう、それより長い囲みで囲む。"""
+    fence = "`" * max([3, *(len(found) + 1 for found in _FENCE.findall(text))])
+    return f"{fence}\n{text}\n{fence}"
+
+
 def _evidence_text(row: Mapping[str, Any]) -> str:
-    """根拠 1 つの場所と抜粋。抜粋の中の囲みで切れないよう、それより長い囲みを使う。"""
+    """根拠 1 つの場所と抜粋。"""
     said = " ".join(str(row[key]) for key in ("ref", "url", "command", "note") if key in row)
     clipped = "（抜粋は一部）" if row["clipped"] else ""
-    fence = "`" * max([3, *(len(found) + 1 for found in _FENCE.findall(row["excerpt"]))])
-    return f"- {said}{clipped}\n\n{fence}\n{row['excerpt']}\n{fence}"
+    return f"- {said}{clipped}\n\n{_fenced(row['excerpt'])}"
 
 
 def _option_text(option: Mapping[str, Any]) -> str:
@@ -139,6 +301,8 @@ def _reason_rows(question: Mapping[str, Any]) -> list[str]:
         rows.append(f"決めないと止まるもの: {question['blocked']}")
     if (decided := question.get("decide")) is not None:
         rows.append(f"元の行: Issue {decided['issue']} の `{decided[approval_proof.CONDITION]}`")
+    if "session" not in question:  # 残していない質問は、出した会話がそのまま聞く
+        return rows
     session = question["session"]
     return [
         *rows,
@@ -147,6 +311,8 @@ def _reason_rows(question: Mapping[str, Any]) -> list[str]:
 
 
 def _state_rows(question: Mapping[str, Any]) -> list[str]:
+    if "state" not in question:
+        return []
     rows, answer, retracted = [_STATES[question["state"]]], question["answer"], question[files.RETRACTED]
     if answer is not None:
         by = "" if answer["by"] is None else f"（{answer['by']}）"

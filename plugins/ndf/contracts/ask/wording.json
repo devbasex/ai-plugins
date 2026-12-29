@@ -1,12 +1,12 @@
 {
-  "summary": "ndf ask open と ndf ask forward が、質問を出す前に見る言い方の表（#7586）。fields は項目の名前の組で、headlines は一覧に 1 行で出る文、places は根拠・対象・資料の場所、names は利用者の言語で書くとは限らない名前・題・開く所・比べる観点の値（言い方だけを見る）、not_text は区分・場所・コマンド・見本と、Issue の本文か選択肢の名前の写し（何も見ない）。rows は言語のコード → その言語の言い方の行で、行の無い言語では言い方を見ない。pattern は当たる形の正規表現。stops は止める所で、everywhere はどの項目でも止め、headline は headlines の文でだけ止めて、ほかの項目では知らせる。reason は当たった理由、rewrite は書き直し方",
+  "summary": "ndf ask open と ndf ask forward が、質問を出す前に見る言い方の表（#7586）。fields は項目の名前の組で、headlines は一覧に 1 行で出る文、places は根拠・対象・資料の場所、names は利用者の言語で書くとは限らない名前・題・開く所・比べる観点の値（言い方だけを見る）、not_text は区分・場所・コマンド・見本・抜粋と、Issue の本文か選択肢の名前の写し（何も見ない）。rows は言語のコード → その言語の言い方の行で、行の無い言語では言い方を見ない。pattern は当たる形の正規表現。stops は止める所で、everywhere はどの項目でも止め、headline は headlines の文でだけ止めて、ほかの項目では知らせる。reason は当たった理由、rewrite は書き直し方",
   "owner": "#7586（出す前の言い方の検査）",
   "fields": {
     "headlines": ["question", "title"],
     "places": ["ref", "place"],
     "names": ["label", "title", "open", "compare"],
     "not_text": [
-      "source", "kind", "ref", "place", "url", "command", "version", "sample", "option",
+      "source", "kind", "ref", "place", "url", "command", "version", "sample", "option", "excerpt",
       "condition", "acceptance_test_id", "asks_for", "aspect", "phase"
     ]
   },

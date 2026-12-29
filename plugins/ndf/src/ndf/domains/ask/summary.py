@@ -10,7 +10,8 @@ from typing import Any, Optional
 
 from ndf.domains.ask import files
 
-ASKS_FOR = "asks_for"
+# 依頼の 4 項目と読む資料の項目（#7572）
+ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "asks_for", "target", "background", "happens_next", "materials"
 _APPROVAL, _CHOICE, _WORK = "承認", "選択", "作業"
 
 

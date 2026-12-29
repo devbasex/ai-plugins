@@ -103,6 +103,7 @@ def _run(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
 def _open(capsys: pytest.CaptureFixture[str], **changed: Any) -> str:
     given = {
         "kind": "verification",
+        "background": "新しい画面の話",
         "title": "AWS にログインできること",
         "target": {"ref": "#123", "title": "AWS", "version": "0.14.0"},
         "purpose": "済むと閉じられる",

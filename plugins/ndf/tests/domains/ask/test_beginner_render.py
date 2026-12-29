@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ask_forms import FOUR, OUTPUT, URL_TARGET
 
 from ndf import contracts
 from ndf.adapters import notify as slack
@@ -59,7 +60,8 @@ def _given(**changed: Any) -> dict[str, Any]:
         "question": "プルリクエストをマージするか",
         "blocked": "検査の続きを始められない",
         "findings": ["プルリクエストの検査は通った"],
-        "evidence": [{"kind": "file", "ref": "a.py:1"}],
+        "evidence": [OUTPUT],
+        **FOUR,
         "options": [{"label": "承認する", "changes": "マージする"}, {"label": "待つ", "changes": "変わらない"}],
         "recommendation": {"option": "承認する", "reason": "検査が通ったため"},
         **changed,
@@ -176,7 +178,7 @@ def test_検証リクエストの手順も段階に合わせて見せる(repo: P
     _stage("grade2")
     step = {"open": "設定", "do": "`設定` を選ぶ", "expect": "表示が変わる"}
     request = {
-        "kind": "verification", "title": "表示を確かめる", "target": {"ref": "#7", "title": "表示", "version": "1.0"}, "purpose": "公開する",
+        "kind": "verification", "background": "新しい画面の話", "title": "表示を確かめる", "target": {"ref": "#7", "title": "表示", "version": "1.0"}, "purpose": "公開する",
         "why_you": "本人だけができる", "cost": "無し", "preparation": "無し", "steps": [step], "rollback": "不要", "condition": "human: 表示を確かめる",
     }  # fmt: skip
     ident = _ask(capsys, "open", "--language", "ja", "--file", _file(request))["items"][0]["id"]
@@ -189,7 +191,7 @@ def test_端末ではふりがなを括弧で書き_承認ゲートも直す(rep
     _stage("grade2")
     asked = window.of({**os.environ, "NDF_ASK_SCREEN": ""}, repo).ask(_given(evidence=[]))
     row = asked.metrics["ask_user_question"]["questions"][0]
-    assert (row["question"], row["options"][0]["label"]) == ("へんこうの ていあんをまとめるか", "みとめる（推奨）")
+    assert (row["question"].splitlines()[-1], row["options"][0]["label"]) == ("へんこうの ていあんをまとめるか", "みとめる（推奨）")
     assert "検査（けんさ）" in asked.item["blocked"]
     approval = {"what": "本番へのマージ", "pulls": ["https://github.com/o/r/pull/70"], "head": "a" * 40}
     gate = window.of({**os.environ, "NDF_ASK_SCREEN": ""}, repo).ask(window.Gate(12, approval, "ndf run 12"))
@@ -220,7 +222,7 @@ def test_段階が無ければ質問も知らせも変えず_何も記録しな�
     assert {k: opened[k] for k in ("question", "blocked", "options", "recommendation")} == {
         k: _given()[k] for k in ("question", "blocked", "options", "recommendation")
     }
-    assert opened["findings"] == [f"依頼の ID: {opened['short_id']}", *_given()["findings"]]
+    assert opened["findings"][4:6] == [f"依頼の ID: {opened['short_id']}", *_given()["findings"]]
     assert _notify(repo, monkeypatch).endswith(f": 検査の PR をマージした\n{repo}")
     assert _records() == []
 
@@ -237,7 +239,7 @@ def _many(*labels: str) -> dict[str, Any]:
 
 def _request(steps: int = 1) -> dict[str, Any]:
     return {
-        "kind": "verification", "title": "表示を確かめる", "target": {"ref": "#7", "title": "表示", "version": "1.0"}, "purpose": "確かめる",
+        "kind": "verification", "background": "新しい画面の話", "title": "表示を確かめる", "target": {"ref": "#7", "title": "表示", "version": "1.0"}, "purpose": "確かめる",
         "why_you": "本人だけができる", "cost": "無し", "preparation": "無し", "steps": [STEP] * steps, "rollback": "不要",
     }  # fmt: skip
 
@@ -345,7 +347,14 @@ def test_書き方の指示が守られた度合いを_字数あたりの直し�
 
 def test_足した見出しも段階に合わせ_書いた人の文は_2_度直さない(repo: Path, capsys, monkeypatch) -> None:
     _stage("grade2")
-    opened = _ask(capsys, "open", "--language", "ja", "--file", _file(_given(asks_for="choice", background="敵を避ける話")))["items"][0]
-    head = opened["findings"][:3]
-    assert beginner_text.kanji_outside(_RUBY.sub(r"\1", "".join(head)), "grade2") == []
-    assert "｜敵《てき》をさける" in head[1] and head[2].endswith(opened["short_id"])
+    opened = _ask(
+        capsys,
+        "open",
+        "--language",
+        "ja",
+        "--file",
+        _file(_given(asks_for="choice", background="敵を避ける話", target={**URL_TARGET, "title": "てき"})),
+    )["items"][0]
+    head = opened["findings"][:5]
+    assert beginner_text.kanji_outside(_RUBY.sub(r"\1", "".join((head[0], *head[2:]))), "grade2") == []
+    assert "｜敵《てき》をさける" in head[2] and head[4].endswith(opened["short_id"])

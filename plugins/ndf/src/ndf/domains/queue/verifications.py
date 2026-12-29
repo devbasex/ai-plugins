@@ -26,7 +26,7 @@ from typing import Any, Optional, Protocol
 
 from ndf import slot_pool
 from ndf.core import places
-from ndf.domains.ask import files, store, verify
+from ndf.domains.ask import brief, files, store, verify
 from ndf.domains.queue import acceptance_rows
 from ndf.domains.run import operation, start_conditions
 
@@ -176,9 +176,15 @@ def _file_bug(question: Mapping[str, Any], issues: Issues, number: int) -> str:
     replaced = f"- 代えた環境: {answer[verify.SUBSTITUTION]}\n" if verify.SUBSTITUTION in answer else ""
     text = (
         f"{_different_step(request, answer['step'], issues.link(number))}- 起きたこと: {answer['note']}\n{replaced}\n"
-        f"{verify.request_text(question)}"
+        f"{verify.request_text(question)}{_named_materials(question)}"
     )
     return issues.file(f"検証で期待と違った: {request['title']}", text, question["asked_at"])
+
+
+def _named_materials(question: Mapping[str, Any]) -> str:
+    """起票の本文に書く資料の章。Issue を読める人へ手元だけのファイルを出さないよう、全文は書かない。無ければ空。"""
+    rows = "".join(f"- {name}\n" for name in brief.material_names(question))
+    return f"\n## 資料\n\n{rows}" if rows else ""
 
 
 def _different_step(request: Mapping[str, Any], number: Optional[int], link: str) -> str:

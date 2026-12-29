@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import ipaddress
 import re
@@ -35,6 +36,7 @@ _NO_COMMIT = 422  # コミットの API は、無い SHA に 404 でなく 422 �
 _VERSION_CHARS = 12
 _COMMIT = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/commit/(?P<sha>[0-9a-f]{7,40})")
 _BLOB = re.compile(r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/blob/(?P<ref>[^/?#]+)/(?P<path>[^?#]+)(?P<rest>(?:[?#].*)?)")
+_LINES = re.compile(r"#L(?P<start>\d+)(?:-L(?P<end>\d+))?$")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 _PUSH_OR_INLINE = "push するか、kind を inline にして全文を質問に載せる"
@@ -61,9 +63,10 @@ class Checked(NamedTuple):
 
 
 def checked(given: Iterable[tuple[str, Mapping[str, Any]]], cwd: Path) -> Checked:
-    """項目の名前（`target`・`materials.0` など）と資料の組を、すべて確かめる。誤りは例外にせず、まとめて返す。
+    """項目の名前（`target`・`materials/0` など）と資料の組を、すべて確かめる。誤りは例外にせず、まとめて返す。
 
-    資料には `url`・`opened` と、決まれば `version` を足す。`inline` には `body`・`redacted`、この端末だけの URL には `note` も足す。
+    資料には `url`・`opened` と、決まれば `version` を足す。`inline` には `body`・`redacted`、この端末だけの URL には `note`、
+    `github` には読めれば抜粋（`evidence.excerpt_of`）も足す。
     どの文も、定義したシークレットの値だけを伏せる。
     """
     there, materials, problems = _There(cwd), [], []
@@ -72,9 +75,9 @@ def checked(given: Iterable[tuple[str, Mapping[str, Any]]], cwd: Path) -> Checke
             found = _look_up(material["kind"], material["place"], there)
         except _Refused as exc:
             row = {"kind": KIND, "name": name, "found": material["place"], "reason": str(exc), "rewrite": exc.rewrite}
-            problems.append(_redacted(row))
+            problems.append(redacted(row))
         else:
-            materials.append(_redacted({**material, **found}))
+            materials.append(redacted({**material, **found}))
     return Checked(materials, problems)
 
 
@@ -86,8 +89,13 @@ def _look_up(kind: str, place: str, there: _There) -> dict[str, Any]:
     return _url(place)
 
 
-def _redacted(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: run_log.redact_values(value) if isinstance(value, str) else value for key, value in row.items()}
+def redacted(value: Any) -> Any:
+    """値の中のどの文も、定義したシークレットの値だけを伏せる。"""
+    if isinstance(value, str):
+        return run_log.redact_values(value)
+    if isinstance(value, Mapping):
+        return {redacted(key): redacted(inner) for key, inner in value.items()}
+    return [redacted(inner) for inner in value] if isinstance(value, list) else value
 
 
 class _There:
@@ -140,26 +148,24 @@ def _issue_or_pull(repo: str, number: int, is_pull: bool, there: _There) -> dict
     """Issue か PR。通信の失敗・5xx・回数の上限なら、確かめていない資料として通す。"""
     try:
         raw = there.hub.rest("GET", f"/repos/{repo}/issues/{number}")
-        is_pull = "/pull/" in raw["html_url"]
+        is_pull = evidence.is_pull(raw)
         version = there.hub.of_repo(repo).pull(number).head_sha if is_pull else raw["updated_at"]
     except GitHubError as exc:
         if not exc.recoverable:
             _refuse_unread(exc, _FIX_PLACE)
         # Issue か PR か分からないまま読めなければ、書かれた形のままにする（GitHub は /issues/ から PR へ送る）
-        return {"url": _numbered_url(repo, number, is_pull), "opened": UNCONFIRMED}
-    return {"url": _numbered_url(repo, number, is_pull), "opened": CONFIRMED, "version": version}
-
-
-def _numbered_url(repo: str, number: int, is_pull: bool) -> str:
-    return github_pulls.pull_url(repo, number) if is_pull else github_pulls.issue_link(repo, number)
+        return {"url": evidence.numbered_url(repo, number, is_pull), "opened": UNCONFIRMED}
+    url = evidence.numbered_url(repo, number, is_pull)
+    return {"url": url, "opened": CONFIRMED, "version": version, **evidence.excerpt_of(evidence.issue_words(raw))}
 
 
 def _pinned_commit(repo: str, sha: str, there: _There) -> dict[str, Any]:
     try:
-        full = there.hub.rest("GET", f"/repos/{repo}/commits/{sha}")["sha"]
+        raw = there.hub.rest("GET", f"/repos/{repo}/commits/{sha}")
     except GitHubError as exc:
         _refuse_unread(exc, _FIX_PLACE)
-    return {"url": f"{github_pulls.GITHUB_URL}{repo}/commit/{full}", "opened": CONFIRMED, "version": full}
+    url = f"{github_pulls.GITHUB_URL}{repo}/commit/{raw['sha']}"
+    return {"url": url, "opened": CONFIRMED, "version": raw["sha"], **evidence.excerpt_of(raw["commit"]["message"])}
 
 
 def _refuse_unread(exc: GitHubError, rewrite: str) -> NoReturn:
@@ -182,24 +188,39 @@ def _pinned_blob(blob: re.Match[str], there: _There) -> dict[str, Any]:
                 "ブランチの名前の代わりにコミットを書いた URL（/blob/<コミット>/<パス>）にする",
             ) from None
     try:
-        found = _blob_sha(there.hub, repo, unquote(path), ref)
+        found = _file_at(there.hub, repo, unquote(path), ref)
     except GitHubError as exc:
         _refuse_unread(exc, _PUSH_OR_INLINE)
     if found is None:
         raise _Refused("ファイルでない", "フォルダでなくファイルを指す")
     url = f"{github_pulls.GITHUB_URL}{repo}/blob/{ref}/{path}{blob['rest']}"
-    return {"url": url, "opened": CONFIRMED, "version": ref}
+    return {"url": url, "opened": CONFIRMED, "version": ref, **_blob_excerpt(found, blob["rest"], place=blob[0])}
 
 
-def _blob_sha(hub: github.GitHub, repo: str, path: str, commit: str) -> Optional[str]:
-    """GitHub の、`commit` のファイルの blob の SHA。ファイルでなければ None。"""
+def _blob_excerpt(raw: Mapping[str, Any], rest: str, place: str) -> dict[str, Any]:
+    """GitHub が返したファイルの、URL の行の範囲（無ければ始め）の抜粋。1 MB を超えるファイルは中身が返らないので、付けない。"""
+    if not raw["content"]:
+        return {}
+    text = base64.b64decode(raw["content"]).decode("utf-8", errors="replace")
+    found = _LINES.search(rest)
+    rows = None if found is None else (int(found["start"]), int(found["end"] or found["start"]))
+    if rows is not None:
+        try:
+            evidence.check_rows(text, rows, place)
+        except evidence.EvidenceError as exc:
+            raise _Refused(str(exc), "在る行の範囲に直す") from None
+    return evidence.excerpt_of(text, rows)
+
+
+def _file_at(hub: github.GitHub, repo: str, path: str, commit: str) -> Optional[dict[str, Any]]:
+    """GitHub の、`commit` のファイルの応答。ファイルでなければ None。"""
     raw = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": commit})
-    return raw["sha"] if isinstance(raw, dict) and raw["type"] == "file" else None
+    return raw if isinstance(raw, dict) and raw["type"] == "file" else None
 
 
 def _pushed_file(place: str, there: _There) -> dict[str, Any]:
     """リポジトリのファイル。中身が `HEAD` と同じで、最後に変えたコミットが GitHub に在ることを確かめる。"""
-    path, _, rows = _read_local(place, there.cwd, _PUSH_OR_INLINE)
+    path, content, rows = _read_local(place, there.cwd, _PUSH_OR_INLINE)
     git = Git(path.parent)
     try:
         git = Git(git.toplevel())
@@ -215,7 +236,8 @@ def _pushed_file(place: str, there: _There) -> dict[str, Any]:
         raise _Refused(f"Git で確かめられない: {exc}", _PUSH_OR_INLINE) from None
     repo = _remote_repo(git)
     try:
-        pushed = _blob_sha(there.hub, repo, name, commit) == blob
+        found = _file_at(there.hub, repo, name, commit)
+        pushed = found is not None and found["sha"] == blob
     except GitHubError as exc:
         if exc.status != _NOT_FOUND:
             _refuse_unread(exc, _RETRY_OR_INLINE)
@@ -223,7 +245,9 @@ def _pushed_file(place: str, there: _There) -> dict[str, Any]:
     if not pushed:
         raise _Refused(f"最後に変えたコミットが GitHub の {repo} に無い（push していないか、この認証では読めない）", _PUSH_OR_INLINE)
     lines = "" if rows is None else f"#L{rows[0]}" if rows[0] == rows[1] else f"#L{rows[0]}-L{rows[1]}"
-    return {"url": f"{github_pulls.GITHUB_URL}{repo}/blob/{commit}/{quote(name)}{lines}", "opened": CONFIRMED, "version": commit}
+    url = f"{github_pulls.GITHUB_URL}{repo}/blob/{commit}/{quote(name)}{lines}"
+    excerpt = evidence.excerpt_of(content.decode("utf-8", errors="replace"), rows)
+    return {"url": url, "opened": CONFIRMED, "version": commit, **excerpt}
 
 
 # inline・url
