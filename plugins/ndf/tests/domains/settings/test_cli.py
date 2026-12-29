@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 from strategy_fixture import section
 from ndf import contracts
 from ndf.contracts import exit_codes, result
+from ndf.core import settings as core
 from ndf.domains.settings import cli, migration
 
 
@@ -217,3 +219,29 @@ def test_schema_returns_every_key_with_what_a_screen_needs(capsys):
     assert limit["description"] and limit["description_en"]
     assert not rows["release.steps"]["settable"] and not rows["project.branch_strategy"]["settable"]
     assert rows["review.fixer_sessions"]["settable"] and rows["review.fixer_sessions"]["scopes"] == ["repo"]
+
+
+def test_issue_7563_schema_narrows_to_one_key_or_one_section(capsys):
+    every = _out(capsys, "schema")["items"]
+    assert [i["key"] for i in every] == list(core.definitions())
+    assert _out(capsys, "schema", "queue.concurrency")["items"] == [i for i in every if i["key"] == "queue.concurrency"]
+    assert _out(capsys, "schema", "queue")["items"] == [i for i in every if i["key"].startswith("queue.")]
+
+
+@pytest.mark.parametrize("argv", [("get",), ("set", "1", "--scope", "repo"), ("unset", "--scope", "repo"), ("schema",)])
+@pytest.mark.parametrize(
+    ("wrong", "near"),
+    [("queue.concurency", "queue.concurrency"), ("quene.concurrency", "queue.concurrency"), ("queue.zzz", "queue."), ("zzz", "")],
+)
+def test_issue_7563_an_unknown_key_guides_to_near_keys_and_a_narrowed_schema(tmp_path: Path, monkeypatch, capsys, argv, wrong, near):
+    git_sandbox.sh(tmp_path, "init", "-q")
+    monkeypatch.chdir(tmp_path)
+    stopped = _out(capsys, argv[0], wrong, *argv[1:])
+    assert stopped["cause"]["kind"] == "invalid"
+    names = [key for key in core.definitions() if key in stopped["summary"]]
+    assert names and any(key.startswith(near) for key in names)
+    commands = re.findall(r"`ndf settings (schema \S+)`", stopped["summary"])
+    assert len(commands) == 2
+    for command in commands:
+        narrowed = _out(capsys, *command.split())
+        assert narrowed["status"] == "ok" and 0 < len(narrowed["items"]) < len(core.definitions())

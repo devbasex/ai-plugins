@@ -2,7 +2,7 @@
 1 つのスコープへ値を書き（`set`・`unset`・`receive`。`write` が受け持つ）、
 利用者の設定（`.ndf/`）を改名表に従って書き換える（キーの改名 #3613・項目の削除 #4882）。
 
-    ndf settings schema                                            キーの定義の一覧
+    ndf settings schema [<キーか区分>]                              キーの定義の一覧（省けば全部のキー）
     ndf settings list [--scope <スコープ>] [--root <リポジトリ>]    効いている値・決めたスコープ・使わなかった値
     ndf settings get <キー> [--root <リポジトリ>]                   1 つのキーの同じもの
     ndf settings set <キー> <値> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--root <リポジトリ>]
@@ -60,7 +60,10 @@ def _parser() -> argparse.ArgumentParser:
     one_of.add_argument("--done", help="手順で対応した項目の ID。済んだかを確かめてから記録する")
     one_of.add_argument("--decline", help="行わないと決めた項目の ID。--reason の理由とともに記録する")
     up.add_argument("--reason", help="--decline の理由")
-    sub.add_parser("schema", help="この NDF が知る全部のキーの定義（型・既定・説明・置けるスコープ・重ね方・効く時点）を返す")
+    sc = sub.add_parser("schema", help="この NDF が知るキーの定義（型・既定・説明・置けるスコープ・重ね方・効く時点）を返す")
+    sc.add_argument(
+        "name", nargs="?", help="キーの名前（例: queue.concurrency）か、区分（最初の . の前。例: queue）。省けば全部のキーを返す"
+    )
     here = "リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す"
     ls = sub.add_parser("list", help="今効いている値と、決めたスコープ・使わなかった値を返す")
     ls.add_argument("--scope", choices=core.SCOPES, help="このスコープに書いてある値だけを返す")
@@ -102,7 +105,7 @@ def main(argv: list[str]) -> int:
 def _run_subcommand(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "schema":
-        return result.emit(scopes.schema())
+        return result.emit(scopes.schema(args.name))
     if args.cmd == "receive":
         return result.emit(write.receive_copy(args.scope, sys.stdin.buffer.read(), args.by))
     root = Path(args.root)
