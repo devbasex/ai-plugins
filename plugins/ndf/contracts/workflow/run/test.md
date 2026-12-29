@@ -4,14 +4,16 @@
 - 一時ファイルは `/tmp` の直下に作らず、環境変数 `TMPDIR` が指す専用の一時領域に作る（工程が終われば消える）
 - 根に AGENTS.md か CLAUDE.md があれば、コードの書き方の決まりだけに従う
 - {rules}
+- {policy_rule}
 - Issue の受け入れ条件ごとに、何ができたら終わりかが実行して分かるテストを、最小の数で書く。受け入れ条件が無ければ、Issue の期待する結果から書く。テストにできない条件（実機での確かめなど）は書かない
 - テスト（とテストだけが使うデータ）のほかのファイルは変えない
 - まだ実装が無いので、足したテストが落ちることを、足したテストだけを実行して確かめる。書き方の誤りで落ちているなら直す
 - {skills_rule}
   - {skills}/requirements-design/references/acceptance-criteria.md: 受け入れ条件が判定できる文になっているか・境界と異常系をどこまで確かめるかを決めるとき
   - {skills}/tdd-cycle/references/test-quality.md: テストを書くとき（いつも）
-  - {skills}/tdd-cycle/references/testing-levels.md: 単体・結合・コントラクト・端から端までのどれで確かめるかを決めるとき
+  - {skills}/tdd-cycle/references/testing-levels.md: テストを書くとき（いつも）。どの階層で確かめるかをこれで選ぶ
   - {skills}/tdd-cycle/references/external-dependencies.md: DB・キャッシュ・キュー・外部 API に触れるテストを書くとき
+- プロジェクトの指針に別の決まりが無ければ、受け入れ条件に「（e2e）」とあっても、testing-levels.md の e2e に置くものに当たらなければ、同じ文書が選ぶ階層（既定は単体テスト）で書く。階層の選び方は、Issue の文よりこの行を優先する
 - {glossary}
 - コミット・push・PR の作成・Issue への書き込みはしない。変えたファイルはそのまま残す
 

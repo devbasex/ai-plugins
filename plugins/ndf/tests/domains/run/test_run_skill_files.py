@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from ndf.contracts import contracts_dir
@@ -16,11 +17,12 @@ from .test_run import Fake, run_with_mode
 # 工程の指示と、その工程で必ず指す Skill
 PROMPTS = {
     "test.md": ("requirements-design", "tdd-cycle"),
-    "build.md": ("refactoring", "problem-solving", "logging-guidelines", "quality-gates"),
+    "build.md": ("refactoring", "tdd-cycle", "problem-solving", "logging-guidelines", "quality-gates"),
     "design.md": ("design", "ml-model-structure", "logging-guidelines"),
     "docs.md": ("document-style",),
     "guides.md": ("document-drafting",),
-    "fix.md": ("problem-solving", "pr-review"),
+    "fix.md": ("problem-solving", "pr-review", "tdd-cycle"),
+    "review_criteria.md": ("tdd-cycle",),
     "review.md": ("qa-security-scan",),
 }
 
@@ -143,8 +145,8 @@ def _write_policy(tree: Path, text: str) -> Path:
     return path
 
 
-@pytest.mark.parametrize("name", ["design.md", "build.md", "review.md"])
-def test_issue_6489_作業場所に指針があれば_設計_実装_レビューの指示に指針の本文が入る(name: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["design.md", "test.md", "build.md", "fix.md", "review.md"])
+def test_issue_6489_作業場所に指針があれば_設計_テスト_実装_直し_レビューの指示に指針の本文が入る(name: str, tmp_path: Path) -> None:
     path = _write_policy(tmp_path, "# 指針\n\n- 対応する言語は日本語だけ {波括弧も崩れない}\n")
     said: list[str] = []
     text = skill_files.load_prompt(flow.definition_file(name), said.append, tmp_path).format_map(_Blank())
@@ -154,7 +156,7 @@ def test_issue_6489_作業場所に指針があれば_設計_実装_レビュー
 
 
 @pytest.mark.parametrize("tree", [None, "空", "中身が空"])
-@pytest.mark.parametrize("name", ["design.md", "build.md", "review.md"])
+@pytest.mark.parametrize("name", ["design.md", "test.md", "build.md", "fix.md", "review.md"])
 def test_issue_6489_指針が無ければ指示に何も足さない(name: str, tree: object, tmp_path: Path) -> None:
     if tree == "中身が空":
         _write_policy(tmp_path, "\n")
@@ -233,3 +235,57 @@ def test_issue_6578_固定の確かめ直しの行は_依存の側の_Issue_が�
     condition = start_conditions.condition_of("- after: astral-sh/uv#123")
     assert condition is not None and condition["kind"] == start_conditions.AFTER
     assert (condition["repo"], condition["number"]) == ("astral-sh/uv", 123)
+
+
+# --- テストの階層の既定（#7546。単体テストを先に選び、e2e を必要な所だけに絞る） ----------------------------------
+
+
+def _levels() -> Path:
+    return skill_files.root() / "tdd-cycle/references/testing-levels.md"
+
+
+@pytest.mark.parametrize("name", ["test.md", "build.md", "fix.md", "review_criteria.md"])
+def test_issue_7546_テストを書く工程と条件の見直しの指示は_階層の決まりを写さずに_testing_levels_を指す(name: str) -> None:
+    text = skill_files.load_prompt(flow.definition_file(name), print)
+    assert f"  - {_levels()}: " in text and _levels().is_file()
+    rows = re.findall(
+        r"^\| ([^|]+) \| [^|]+ \|$", _levels().read_text(encoding="utf-8").split("## e2e に置くもの\n")[1].split("\n## ")[0], re.M
+    )
+    assert len(rows) == 6  # 見出しと区切りと 4 つの置くもの
+    assert not [row for row in rows[2:] if row in text]
+
+
+def test_issue_7546_実装の指示は_足した_e2e_ごとに単体テストで確かめられない理由を_PR_の本文に書かせる() -> None:
+    text = skill_files.load_prompt(flow.definition_file("build.md"), print)
+    [line] = [line for line in text.splitlines() if "この PR に e2e を足したら" in line]
+    assert "単体テストで確かめられない理由" in line and "summary に書く" in line
+
+
+@pytest.mark.parametrize(("name", "told"), [("build.md", "満たしたと数える"), ("test.md", "既定は単体テスト")])
+def test_issue_7546_e2e_と書いた条件も_表に当たらなければ下の階層で確かめる(name: str, told: str) -> None:
+    text = skill_files.load_prompt(flow.definition_file(name), print)
+    [line] = [line for line in text.splitlines() if "受け入れ条件に「（e2e）」とあっても" in line]
+    assert told in line and "Issue の文よりこの行を優先する" in line
+
+
+def test_issue_7546_条件の見直しの指示は_表に当たらない確かめを_e2e_に指定した条件を足させない() -> None:
+    text = skill_files.load_prompt(flow.definition_file("review_criteria.md"), print)
+    assert "e2e に置くものに当たらない確かめを、e2e に指定した条件を足さない" in text
+
+
+@pytest.mark.parametrize("pointed", [True, False])
+def test_issue_7546_判断の_AI_は_指示が指す_Skill_の文書だけを作業場所のほかに読める(
+    pointed: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ndf.domains.run import outside as module
+
+    seen = []
+
+    def fake_talk(prompt: str, cwd: Path, seconds: float, schema: str, launch: Any) -> module.Called:
+        seen.append(launch)
+        return module.Called({}, 0.1, None, None)
+
+    monkeypatch.setattr(module, "call_talk", fake_talk)
+    prompt = f"{_levels()} を読む" if pointed else "p"
+    Outside(tmp_path, "o/r", "Read").decide(prompt, tmp_path, {"seconds": 1}, "workflow/run/review_criteria.schema.json")
+    assert seen[0].readable == ((tmp_path, skill_files.root()) if pointed else (tmp_path,))
