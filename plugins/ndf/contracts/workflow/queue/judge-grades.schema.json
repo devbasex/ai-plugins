@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "判断の比べ方の採点の結果（ndf supervisor --judge-grade）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "grades"
+  ],
+  "properties": {
+    "grades": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "judgment",
+          "scores"
+        ],
+        "properties": {
+          "judgment": {
+            "type": "string",
+            "description": "書き出した判断の ID"
+          },
+          "scores": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "書き出した回答の記号（A・B…）ごとの点。大きいほど良い"
+          }
+        }
+      }
+    }
+  }
+}

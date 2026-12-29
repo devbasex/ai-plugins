@@ -17,6 +17,8 @@
     ndf supervisor --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
     ndf supervisor --report [--days <日数>]                              # 処理の種類ごとの回数・失敗・所要・使用量をバージョンごとに出す
+    ndf supervisor --judge-export                                      # 判断の比べ方で回答が違う判断を、形の名前を伏せて書き出す（採点用）
+    ndf supervisor --judge-grade <JSON>                                # 採点の結果を受け、比べた形ごとの集計を出す
     ndf supervisor --take-ready [--skip <番号の並び>]                    # 担当者のいない Issue のうち、今流せるものを本人に付ける
     ndf supervisor --pulls [--all-assignees]                            # 対応する Issue の無い開いている PR を、扱いを決める材料と一緒に出す
     ndf supervisor --settle-pulls <JSON> [--all-assignees]              # 決めた PR の扱いを反映し、進める PR を計画へ渡す（マージしない）
@@ -107,6 +109,7 @@ from ndf.domains.queue import (
     history,
     history_report,
     instructions,
+    judge_compare,
     open_pulls,
     operation_commands,
     person_hold_commands,
@@ -189,6 +192,17 @@ def _add_report_options(p: argparse.ArgumentParser, one: Any) -> None:
         help="何も進めず、計画の履歴と ndf run の記録から、バージョンと処理の種類ごとの回数・失敗・所要・使用量を集計して出す",
     )
     p.add_argument("--days", type=int, metavar="日数", help="--report の、今から遡って数える日数（1 以上）。省けば履歴を残す日数")
+    one.add_argument(
+        judge_compare.EXPORT_OPTION,
+        action="store_true",
+        help="判断の比べ方（設定 queue.judge_talk の compare）で回答が違う判断を、形の名前を伏せて採点のために書き出す",
+    )
+    one.add_argument(
+        judge_compare.GRADE_OPTION,
+        metavar="JSON",
+        help="書き出した回答に付けた記号ごとの点（contracts/workflow/queue/judge-grades.schema.json の形）を受け、形ごとの集計を出す",
+    )
+    one.add_argument(judge_compare.RUN_OPTION, metavar="判断の ID", help=argparse.SUPPRESS)  # 計画が起動する。人は打たない
 
 
 def _add_repo_options(p: argparse.ArgumentParser, one: Any) -> None:
@@ -386,8 +400,8 @@ def _check_companions(parser: argparse.ArgumentParser, args: argparse.Namespace)
 
 def _doing_other(args: argparse.Namespace) -> bool:
     """リポジトリを計画へ加えるのではない操作を頼んでいるか。"""
-    valued = (args.ask, args.order, args.approve, args.reject, args.settle_pulls, args.export, args.import_file)
-    flags = (args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls)
+    valued = (args.ask, args.order, args.approve, args.reject, args.settle_pulls, args.export, args.import_file, args.judge_grade)
+    flags = (args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls, args.judge_export)
     return (
         any(flags) or any(v is not None for v in (*valued, operation_commands.named_number(args))) or person_hold_commands.hold_asked(args)
     )
@@ -642,7 +656,7 @@ def _report(folder: Path, main: Path, days: Optional[int]) -> int:
     repos = {str(main), *(found.data["repos"] if found is not None and found.data else ())}
     parts = history_report.collect(folder, repos, datetime.now(timezone.utc) - timedelta(days=days))
     items, kinds = history_report.rows_by_version(parts), history_report.rows_by_kind(parts)
-    metrics = {"days": days, "by_kind": kinds, **spend.total(kinds)}
+    metrics = {"days": days, "by_kind": kinds, "judge_compare": judge_compare.compare_summary(folder, main), **spend.total(kinds)}
     summary = f"直近 {days} 日の処理を、バージョンと種類ごとに集計した（{len(items)} 行）"
     got = result.result(TOOL, result.OK, summary, items=items, metrics=metrics)
     return result.emit(got, columns=history_report.COLUMNS)
@@ -811,6 +825,8 @@ def _run_alone(args: argparse.Namespace, main_dir: Path) -> Optional[dict[str, A
     child = next((run for on, run in children if on), None)
     if child is not None:
         return child(main_dir)
+    if args.judge_compare_run is not None:
+        return judge_compare.solve_others(main_dir, args.judge_compare_run)
     if args.take_ready:
         skip = [int(n) for n in re.findall(r"\d+", args.skip)] if args.skip is not None else []
         return take_ready.take_result(TOOL, _tracker_at(main_dir), main_dir, os.environ, skip)
@@ -830,6 +846,10 @@ def _dispatch(argv: list[str]) -> int:
     folder = places.prepare("ndf-queue", main_dir)
     if args.import_file is not None:
         return result.emit(carry.import_(TOOL, Path(args.import_file), folder))
+    if args.judge_export:
+        return result.emit(judge_compare.export_blind(folder, main_dir))
+    if args.judge_grade is not None:
+        return result.emit(judge_compare.grade(folder, main_dir, Path(args.judge_grade)))
     if args.pulls or args.settle_pulls is not None:
         return _triage_pulls(args, folder, main_dir)
     _adopt_old(folder)

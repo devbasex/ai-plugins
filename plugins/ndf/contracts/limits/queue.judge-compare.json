@@ -1,0 +1,8 @@
+{
+  "summary": "判断の AI の比べ方（設定 queue.judge_talk の compare。#7567）で、回答と材料を最後の記録から残す日数（count）と、記録のファイルの錠を待つ秒（seconds）。日数を過ぎたら周を始める前に、回答・材料・書き出し・比べるための会話の記録を消す（数の記録は残す）",
+  "count": 30,
+  "seconds": 10,
+  "read_by": [
+    "ndf.domains.queue.judge_compare"
+  ]
+}

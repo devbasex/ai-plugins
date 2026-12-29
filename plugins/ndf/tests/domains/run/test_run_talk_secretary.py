@@ -16,6 +16,7 @@ import pytest
 from ndf.adapters import claude
 from ndf.core import places, settings
 from ndf.domains.records.usage_decide import Usage
+from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.run import ai, secretary, talk_form_decide, talks
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import ANSWER_SCHEMA, Answer, Outside
@@ -202,6 +203,13 @@ def test_許す_Tool_は今の_claude_p_の起動に_Agent_を足しただけで
     hooks = json.loads(args[args.index("--settings") + 1])["hooks"]
     assert hooks["PreToolUse"] == gate["hooks"]["PreToolUse"] and len(hooks["Stop"]) == 1  # 今の hook を保ち、Stop の hook だけを足す
     assert args[args.index("--session-id") + 1] == "s-1"
+
+
+def test_読むだけの判断には_回答の保存先にだけ書くことを許す(tmp_path: Path) -> None:
+    call = claude.ClaudeCall(system="sys", permission=claude.Permission.TOOLS, tools=READ_TOOLS, readable=(tmp_path,))
+    args = secretary.launch_args(call, "s-1", tmp_path / "turns.jsonl")
+    assert args[args.index("--tools") + 1] == f"{READ_TOOLS},Agent,Write"
+    assert args[args.index("--allowed-tools") + 1] == f"{READ_TOOLS},Agent,Edit(/{tmp_path}/answers/**)"
 
 
 def test_Stop_の_hook_は番の終わりと会話の_ID_を_1_行足す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
