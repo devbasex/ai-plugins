@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -44,6 +45,32 @@ def test_stopping_a_finished_detached_group_does_nothing():
     proc.wait()
     process_group.stop_detached_group(proc.pid)
     assert not process_group.group_alive(proc.pid)
+
+
+def test_tree_cpu_seconds_sums_descendants_and_skips_the_finished(monkeypatch):
+    class Member:
+        def __init__(self, used):
+            self.used = used
+
+        def children(self, recursive):
+            assert recursive
+            return [Member((1.0, 0.5, 0.0, 0.0)), Member(None)]
+
+        def cpu_times(self):
+            if self.used is None:
+                raise psutil.NoSuchProcess(2)
+            return SimpleNamespace(**dict(zip(("user", "system", "children_user", "children_system"), self.used)))
+
+    monkeypatch.setattr(psutil, "Process", lambda pid: Member((2.0, 0.25, 4.0, 0.25)))
+    assert process_group.tree_cpu_seconds(1) == 8.0
+
+
+def test_tree_cpu_seconds_of_a_finished_process_is_zero(monkeypatch):
+    def gone(pid):
+        raise psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(psutil, "Process", gone)
+    assert process_group.tree_cpu_seconds(1) == 0.0
 
 
 def test_a_second_interrupt_while_stopping_still_kills_and_reaps(monkeypatch):

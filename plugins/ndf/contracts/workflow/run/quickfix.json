@@ -7,7 +7,7 @@
   "lead_until": "merge",
   "steps": [
     {"id": "prepare", "label": "直しのブランチの作業場所を用意する", "run": "adopt"},
-    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
+    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 3600, "repair": "fix"},
     {"id": "push", "label": "直しを push する", "run": "push", "repair": "fix_commit", "conflict": "resolve"},
     {"id": "verify", "label": "検証ブランチへ出してデプロイを待つ", "run": "verify", "seconds": 5400, "interval": 30},
     {"id": "approve_merge", "label": "本番へのマージの承認を待つ", "run": "approve_merge", "what": "本番へのマージ", "seconds": 5400, "interval": 30, "repair": "fix"},
