@@ -199,7 +199,8 @@ def test_読めない_Issue_の棚卸しも_言い方や言語の検査で断ら
 
 
 def test_端末でも_質問と承認の文は_4_項目から始まる(repo: Path) -> None:
-    question = window.of({}, repo).ask(_filter_question()).metrics["ask_user_question"]
+    asking = {**_filter_question(), "evidence": []}  # 根拠の抜粋は、問う前に呼び出し元が実物から取る
+    question = window.of({}, repo).ask(asking).metrics["ask_user_question"]
     asked = window.of({}, repo).ask(window.Gate(7, _merge(repo), "ndf run 7")).metrics["ask_user_question"]
     for given in (question, asked):
         assert [line.split(":")[0] for line in given["questions"][0]["question"].splitlines()[:4]] == NAMES
