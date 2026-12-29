@@ -12,6 +12,8 @@ allowed-tools:
 強制終了・プラグインの更新・起動し直し・再開コマンドの入力までが人の入力なしで進む。** 経路は
 カットポイントと同じである（[relay.md](../development-workflow/references/relay.md)）。
 
+**別のセッション・別の PC へ仕事を渡すときは使わない。** Skill `session-transfer`（手順は [session-transfer.md](../development-workflow/references/session-transfer.md)）を使う。
+
 例: ラッパーの下で `/ndf:restart` を打つ（`/goal /ndf:development-workflow #928` の会話）。
 
 1. `ndf relay notice` の `metrics.inside` でラッパーの下と判定し、引継ぎ文書 `.ndf/handoff/issue-928.md` を作るか更新してから、`summary`（アナウンスの 1 文）を示して、最後に次のブロックを出して応答を終える

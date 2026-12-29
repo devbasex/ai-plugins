@@ -131,11 +131,11 @@
       "window": null,
       "events": []
     },
-    "carry": {
-      "when": "止まっている計画と実行の続きを、別の PC で進める（別の PC では、同じパスのリポジトリで ndf supervisor --import <ファイル>）",
-      "command": "ndf supervisor --export <ファイル>",
-      "avoid": "計画が回っている間",
-      "window": "cli",
+    "transfer": {
+      "when": "人が、別のセッション・新しいセッション・別の PC への引き継ぎを頼んだ（計画を止めずに、選んだ Issue だけを渡せる。手順は development-workflow の references/session-transfer.md）",
+      "command": "/ndf:session-transfer",
+      "avoid": null,
+      "window": null,
       "events": []
     },
     "stocktake": {
