@@ -20,6 +20,8 @@ MISSING, INVALID = "missing", "invalid"
 _SAME_LABELS = "選択肢の名前が重なっている"
 # AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
 _HEADER, _RECOMMENDED = "判断", "（推奨）"
+SHORT = 8  # 短い ID の長さ。人が書き写して指す（#7572）
+_START = re.compile(rf"[0-9a-f]{{{SHORT},32}}")
 
 
 def shape_version() -> int:
@@ -86,6 +88,11 @@ def recommended_option(question: Mapping[str, Any]) -> str:
     return str(question["recommendation"]["option"])
 
 
+def recommended_text(question: Mapping[str, Any]) -> str:
+    """推奨する選択肢の名前と理由。"""
+    return f"{recommended_option(question)}: {question['recommendation']['reason']}"
+
+
 def standard_question(question: Mapping[str, Any]) -> dict[str, Any]:
     """標準の AskUserQuestion へそのまま渡す入力。推奨する選択肢を 1 番目に置く。"""
     pick = recommended_option(question)
@@ -102,3 +109,13 @@ def is_id(text: str) -> bool:
     """質問の ID の形か。保存先のパスに使うので、読む前に確かめる。"""
     pattern = contracts.load_schema(SCHEMA)["$defs"]["question"]["properties"]["id"]["pattern"]
     return re.fullmatch(pattern, text) is not None
+
+
+def is_start(text: str) -> bool:
+    """質問の ID の始めの `SHORT` 文字以上か（全部の ID も含む）。"""
+    return _START.fullmatch(text) is not None
+
+
+def short_id(ident: str) -> str:
+    """短い ID。"""
+    return ident[:SHORT]

@@ -8,6 +8,8 @@
     ndf ask answer <ID> [--option <名前>] [--note <文>]  # 回答する（検証リクエストは --step <番号>・--later・--substitution <文> も）
     ndf ask retract <ID> --reason <理由>                # 取り下げる
 
+`<ID>` は、ID の始めの 8 文字以上でよい（`short_id`）。2 つ以上に当たれば、何も変えずに候補を返す（#7572）。
+人へ見せる結果は、依頼の 4 項目と短い ID を今の項目へ写して返す。`show` は全文を要約に書く（`brief`）。
 `open` は検証リクエスト（`kind` が `verification`。人にしかできない確認の手順。`verify`）も受ける。
 `open` は必須の項目が欠けていれば、欠けた項目を返して質問を出さない。根拠の抜粋は参照先の実物から取る（`evidence`）。
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
@@ -38,6 +40,7 @@ from ndf.core import places
 from ndf.domains.ask import (
     approval_proof,
     beginner_exit,
+    brief,
     choose,
     files,
     intake,
@@ -61,6 +64,8 @@ _HUMAN_ONLY = {
     learn.SOURCE: learn.HUMAN_ONLY,
 }
 
+_ID_HELP = f"質問の ID か、その始めの {shape.SHORT} 文字以上"
+
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="判断の材料を持つ質問を出し、会話を止めずに回答を待つ")
@@ -80,16 +85,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     listed.add_argument("--kind", choices=[learn.KIND], help="この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない）")
     forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけがフロントに出る")
-    forwarded.add_argument("id", help="質問の ID")
+    forwarded.add_argument("id", help=_ID_HELP)
     forwarded.add_argument(
         "--file",
         metavar="JSON",
         help="形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力",
     )
     forwarded.add_argument("--language", metavar="言語", required=True, help="人へ出す文の言語（利用者の言語。ja など）")
-    sub.add_parser("show", help="質問を 1 つ読む").add_argument("id", help="質問の ID")
+    sub.add_parser("show", help="質問を 1 つ読む").add_argument("id", help=_ID_HELP)
     answered = sub.add_parser("answer", help="質問に回答する。同じ回答を 2 回渡しても 1 回だけ効く")
-    answered.add_argument("id", help="質問の ID")
+    answered.add_argument("id", help=_ID_HELP)
     answered.add_argument("--option", metavar="名前", help="選んだ選択肢の名前")
     answered.add_argument("--note", metavar="文", help="回答の文。どの選択肢でもない回答は、これだけを渡す")
     answered.add_argument("--by", metavar="名前", help="回答した人の名前")
@@ -104,15 +109,26 @@ def _parser() -> argparse.ArgumentParser:
         help="検証リクエストで、必要な環境の代わりに別の環境で確かめたことを 1 文で添える（Issue の結果に残す）",
     )
     retracted = sub.add_parser("retract", help="質問を取り下げる。後から来た回答は受けない")
-    retracted.add_argument("id", help="質問の ID")
+    retracted.add_argument("id", help=_ID_HELP)
     retracted.add_argument("--reason", metavar="理由", required=True, help="取り下げる理由")
-    sub.add_parser("wait", help="回答が来るまで待つ。会話は背景の Bash で打ち、終わったら続きを始める").add_argument("id", help="質問の ID")
+    sub.add_parser("wait", help="回答が来るまで待つ。会話は背景の Bash で打ち、終わったら続きを始める").add_argument("id", help=_ID_HELP)
     return p
 
 
+def _shown_item(question: dict[str, Any]) -> dict[str, Any]:
+    """人へ見せる質問: ビギナーモードの段階に合わせて直した項目があれば直した文にし（#6700）、依頼の 4 項目を今の項目へ写す（#7572）。"""
+    if question.get(beginner_exit.PLAIN) is None:
+        return brief.projected(beginner_exit.shown_question(question))
+    words = beginner_exit.Exit("ask", Path.cwd(), os.environ, ruby=window.of(os.environ).name == window.SCREEN)
+    return brief.projected(beginner_exit.shown_question(question), words.text)
+
+
 def _emit_questions(questions: list[dict[str, Any]], summary: str, *, following: Optional[dict[str, Any]] = None, **metrics: Any) -> int:
-    """質問を結果に出す。ビギナーモードの段階に合わせて直した項目があれば、直した文で見せる（#6700）。"""
-    questions = [beginner_exit.shown_question(q) for q in questions]
+    """質問を、人へ見せる形で結果に出す。"""
+    return _emit_items([_shown_item(q) for q in questions], summary, following=following, **metrics)
+
+
+def _emit_items(questions: list[dict[str, Any]], summary: str, *, following: Optional[dict[str, Any]] = None, **metrics: Any) -> int:
     metrics = {"ask_version": shape.shape_version(), **metrics}
     return result.emit(result.result(TOOL, result.OK, summary, items=questions, metrics=metrics, next=following))
 
@@ -195,10 +211,10 @@ def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: 
 
 
 def _list_intake(questions: list[dict[str, Any]]) -> int:
-    """オーガナイザーの受け付けで捌くのを待つ質問。形を直す材料なので、元の文のまま並べる。"""
-    found = [beginner_exit.original_question(q) for q in questions if intake.triage(q) is not None]
+    """オーガナイザーの受け付けで捌くのを待つ質問。形を直す材料なので、4 項目を写さず、元の文のまま並べる。"""
+    found = [{**beginner_exit.original_question(q), "short_id": shape.short_id(q["id"])} for q in questions if intake.triage(q) is not None]
     how = " ".join(f"{q['id']}: {intake.triage(q)}" for q in found)
-    return _emit_questions(found, f"受け付けで捌くのを待つ質問 {len(found)} 件。{how}")
+    return _emit_items(found, f"受け付けで捌くのを待つ質問 {len(found)} 件。{how}")
 
 
 def _list_shown(shown: list[dict[str, Any]], guardian: bool) -> int:
@@ -258,9 +274,7 @@ def _emit_settled(ident: str, state: str, got: store.Settled, follow: str = "") 
     if got.same:
         return _emit_question(got.question, f"質問 {ident} は先に同じ内容で{done}。何も変えていない{follow}", applied=False)
     now = "回答済み" if got.question["state"] == store.ANSWERED else "取り下げ済み"
-    return result.emit(
-        result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[beginner_exit.shown_question(got.question)])
-    )
+    return result.emit(result.stopped(TOOL, "precondition", f"質問 {ident} は{now}なので受けない", items=[_shown_item(got.question)]))
 
 
 def _option_in_note(labels: list[str], note: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -412,6 +426,33 @@ def _wait_reply(ident: str) -> int:
     return _emit_question(question, f"{head}: {files.said(answer)}", **metrics)
 
 
+def _report_unresolved(start: str, found: list[dict[str, Any]]) -> int:
+    """渡された ID が 1 つの質問に決まらない。何も変えず、当たった質問があれば候補を返す（#7572）。"""
+    if not found:
+        return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {start}（ID か、その始めの {shape.SHORT} 文字以上を渡す）"))
+    rows = [
+        {"kind": "candidate", **{k: q[k] for k in ("id", "question", "state")}, "short_id": shape.short_id(q["id"])}
+        for q in map(beginner_exit.shown_question, found)
+    ]
+    named = " / ".join(f"{r['id']}「{r['question']}」（{r['state']}）" for r in rows)
+    return result.emit(
+        result.stopped(
+            TOOL, "precondition", f"{start} に当たる質問が {len(rows)} 件ある。何も変えていない。ID をもっと長く渡す: {named}", items=rows
+        )
+    )
+
+
+def _show_question(question: dict[str, Any]) -> int:
+    """質問 1 つの全文。"""
+    shown = beginner_exit.shown_question(question)
+    if files.is_learn(question):
+        return _emit_question(question, f"{shown['question']}（{shown['state']}）")
+    text = brief.full_text(shown)
+    if question.get("kind") == verify.KIND:
+        text += f"\n\n{verify.answer_guide(question['id'], _only_choices(), kids.is_for_guardian(question))}"
+    return _emit_question(question, text)
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     if args.action == "open":
@@ -419,15 +460,13 @@ def main(argv: list[str]) -> int:
     folder = places.prepare("ndf-ask", Path.cwd())
     if args.action == "list":
         return _list(folder, args.all, args.intake, args.kind, args.guardian)
-    question = store.question_of(folder, args.id)
-    if question is None:
-        return result.emit(result.stopped(TOOL, "precondition", f"質問が無い: {args.id}"))
+    found = store.resolve(folder, args.id)
+    if len(found) != 1:
+        return _report_unresolved(args.id, found)
+    (question,) = found
+    args.id = question["id"]
     if args.action == "show":
-        question = beginner_exit.shown_question(question)
-        if question.get("kind") == verify.KIND:
-            guide = verify.answer_guide(args.id, _only_choices(), kids.is_for_guardian(question))
-            return _emit_question(question, f"{verify.request_text(question)}\n状態: {question['state']}。{guide}")
-        return _emit_question(question, f"{question['question']}（{question['state']}）")
+        return _show_question(question)
     if args.action == "answer":
         return _answer(folder, args, question)
     if args.action == "forward":

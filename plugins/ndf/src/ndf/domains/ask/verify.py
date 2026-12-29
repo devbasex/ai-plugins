@@ -117,15 +117,28 @@ def answer_problem(question: Mapping[str, Any], option: Optional[str], note: Opt
     return None
 
 
+def target_text(question: Mapping[str, Any]) -> str:
+    """検証リクエストの対象の番号・題・バージョン。"""
+    target = question["request"]["target"]
+    return f"{shown_issue(question)}「{target['title']}」、{target['version']}"
+
+
 def request_text(question: Mapping[str, Any]) -> str:
-    """検証リクエストを書式どおりの Markdown にする（会話と、起票する不具合の本文に使う）。"""
+    """検証リクエストを書式どおりの Markdown にする（起票する不具合の本文と、4 項目の無いリクエストを見せるときに使う）。"""
+    return f"# 検証リクエスト: {question['request']['title']}\n\n{aim_text(question)}{work_text(question)}"
+
+
+def aim_text(question: Mapping[str, Any]) -> str:
+    """検証リクエストの対象と目的の行。"""
+    return f"- 対象: {target_text(question)}\n- 目的: {question['request']['purpose']}\n"
+
+
+def work_text(question: Mapping[str, Any]) -> str:
+    """検証リクエストのうち、対象と目的より後（お願いする理由・準備・手順・戻し方）。"""
     r = question["request"]
-    target = r["target"]
     rows = "\n".join(f"| {i} | {s['open']} | {s['do']} | {s['expect']} |" for i, s in enumerate(r["steps"], 1))
     return (
-        f"# 検証リクエスト: {r['title']}\n\n"
-        f"- 対象: {shown_issue(question)}「{target['title']}」、{target['version']}\n"
-        f"- 目的: {r['purpose']}\n- あなたにお願いする理由: {r['why_you']}\n"
+        f"- あなたにお願いする理由: {r['why_you']}\n"
         f"- かかる時間と影響: {r['cost']}\n- 準備: {r['preparation']}\n\n"
         f"## 手順\n\n| # | 開く所 | すること | こうなれば正しい |\n| --- | --- | --- | --- |\n{rows}\n\n"
         f"- 戻し方: {r['rollback']}\n"

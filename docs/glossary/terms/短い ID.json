@@ -1,0 +1,1 @@
+{"term": "短い ID", "context": "ndf-workflow", "meaning": "ndf ask の質問の ID の始めの 8 文字。人が質問や検証リクエストを指すときに使う。2 つ以上に当たれば、何も変えずに候補を返す", "code": "short_id", "source": "plugins/ndf/src/ndf/domains/ask/shape.py"}

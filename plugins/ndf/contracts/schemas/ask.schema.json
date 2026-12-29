@@ -186,6 +186,61 @@
         }
       }
     },
+    "material": {
+      "type": "object",
+      "description": "対象か資料 1 件（#7572）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "place",
+        "title"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "github",
+            "inline",
+            "url"
+          ],
+          "description": "資料の種類。github は GitHub のファイル・Issue・PR、inline は手元のファイル、url は GitHub の外の URL（共有文書など）"
+        },
+        "place": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "場所。github はリポジトリのパス（行の範囲を付けてよい）・#<番号>・<所有者>/<リポジトリ>#<番号>・URL、inline は手元のファイルのパス（行の範囲を付けてよい）、url は URL"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "資料の題"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "資料のバージョン（コミット・日付など）。url では必須（例: 2026-12-29 に更新したもの）"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "url"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "description": "資料のバージョン。url では必須（例: 2026-12-29 に更新したもの）"
+          }
+        }
+      }
+    },
     "input": {
       "type": "object",
       "description": "ndf ask open に渡す質問",
@@ -272,6 +327,35 @@
           "type": "string",
           "pattern": "\\S",
           "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        },
+        "asks_for": {
+          "enum": [
+            "approval",
+            "choice"
+          ],
+          "description": "頼んでいること。approval は承認・choice は選択"
+        },
+        "target": {
+          "$ref": "#/$defs/material",
+          "description": "承認か選択の対象"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+        },
+        "happens_next": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "承認する（選ぶ）と、すぐ起きること"
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/material"
+          },
+          "description": "読む資料の並び。任意。開けるかは確かめていないので、見せるときにそう書く"
         },
         "links": {
           "type": "array",
@@ -442,6 +526,35 @@
           "pattern": "\\S",
           "description": "後から変更できるか。できるなら変え方と、かかる手間"
         },
+        "asks_for": {
+          "enum": [
+            "approval",
+            "choice"
+          ],
+          "description": "頼んでいること。approval は承認・choice は選択"
+        },
+        "target": {
+          "$ref": "#/$defs/material",
+          "description": "承認か選択の対象"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+        },
+        "happens_next": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "承認する（選ぶ）と、すぐ起きること"
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/material"
+          },
+          "description": "読む資料の並び。任意。開けるかは確かめていないので、見せるときにそう書く"
+        },
         "links": {
           "type": "array",
           "items": {
@@ -482,6 +595,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{32}$",
           "description": "質問の ID"
+        },
+        "short_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}$",
+          "description": "短い ID（id の始めの 8 文字）。NDF が出力のときに足す。どのサブコマンドも、始めの 8 文字以上を受ける（#7572）"
         },
         "source": {
           "type": "string",
@@ -555,6 +673,35 @@
           "type": "string",
           "pattern": "\\S",
           "description": "後から変更できるか。できるなら変え方と、かかる手間"
+        },
+        "asks_for": {
+          "enum": [
+            "approval",
+            "choice"
+          ],
+          "description": "頼んでいること。approval は承認・choice は選択"
+        },
+        "target": {
+          "$ref": "#/$defs/material",
+          "description": "承認か選択の対象"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+        },
+        "happens_next": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "承認する（選ぶ）と、すぐ起きること"
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/material"
+          },
+          "description": "読む資料の並び。任意。開けるかは確かめていないので、見せるときにそう書く"
         },
         "links": {
           "type": "array",
@@ -832,6 +979,19 @@
           "pattern": "\\S",
           "description": "戻し方（途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」）"
         },
+        "background": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/material"
+          },
+          "description": "読む資料の並び。任意。開けるかは確かめていないので、見せるときにそう書く"
+        },
         "condition": {
           "type": "string",
           "pattern": "\\S",
@@ -910,6 +1070,19 @@
           "pattern": "\\S",
           "description": "戻し方（途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」）"
         },
+        "background": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/material"
+          },
+          "description": "読む資料の並び。任意。開けるかは確かめていないので、見せるときにそう書く"
+        },
         "condition": {
           "type": "string",
           "pattern": "\\S",
@@ -962,6 +1135,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{32}$",
           "description": "質問の ID"
+        },
+        "short_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}$",
+          "description": "短い ID（id の始めの 8 文字）。NDF が出力のときに足す。どのサブコマンドも、始めの 8 文字以上を受ける（#7572）"
         },
         "kind": {
           "const": "verification",
@@ -1264,6 +1442,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{32}$",
           "description": "質問の ID"
+        },
+        "short_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}$",
+          "description": "短い ID（id の始めの 8 文字）。NDF が出力のときに足す。どのサブコマンドも、始めの 8 文字以上を受ける（#7572）"
         },
         "source": {
           "const": "ndf-ask:learn",

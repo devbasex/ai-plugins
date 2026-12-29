@@ -14,7 +14,7 @@
         },
         "id": {
           "type": "string",
-          "description": "質問の ID",
+          "description": "質問の ID か、その始めの 8 文字以上",
           "x-ndf-positional": true
         },
         "--option": {
@@ -61,7 +61,7 @@
         },
         "id": {
           "type": "string",
-          "description": "質問の ID",
+          "description": "質問の ID か、その始めの 8 文字以上",
           "x-ndf-positional": true
         },
         "--file": {
@@ -138,7 +138,7 @@
         },
         "id": {
           "type": "string",
-          "description": "質問の ID",
+          "description": "質問の ID か、その始めの 8 文字以上",
           "x-ndf-positional": true
         },
         "--reason": {
@@ -162,7 +162,7 @@
         },
         "id": {
           "type": "string",
-          "description": "質問の ID",
+          "description": "質問の ID か、その始めの 8 文字以上",
           "x-ndf-positional": true
         }
       },
@@ -181,7 +181,7 @@
         },
         "id": {
           "type": "string",
-          "description": "質問の ID",
+          "description": "質問の ID か、その始めの 8 文字以上",
           "x-ndf-positional": true
         }
       },

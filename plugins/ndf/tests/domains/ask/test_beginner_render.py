@@ -217,9 +217,10 @@ def test_知らせる口は_Slack_の書き方で直し_直した数を残す(re
 
 def test_段階が無ければ質問も知らせも変えず_何も記録しない(repo: Path, capsys, monkeypatch) -> None:
     opened = _ask(capsys, "open", "--file", _file(_given()))["items"][0]
-    assert {k: opened[k] for k in ("question", "blocked", "findings", "options", "recommendation")} == {
-        k: _given()[k] for k in ("question", "blocked", "findings", "options", "recommendation")
+    assert {k: opened[k] for k in ("question", "blocked", "options", "recommendation")} == {
+        k: _given()[k] for k in ("question", "blocked", "options", "recommendation")
     }
+    assert opened["findings"] == [f"依頼の ID: {opened['short_id']}", *_given()["findings"]]
     assert _notify(repo, monkeypatch).endswith(f": 検査の PR をマージした\n{repo}")
     assert _records() == []
 
@@ -340,3 +341,11 @@ def test_書き方の指示が守られた度合いを_字数あたりの直し�
         out.text(text)
         out.record()
     assert [(r["length"], r["words"]) for r in _records()] == [(9, 2), (19, 0)]
+
+
+def test_足した見出しも段階に合わせ_書いた人の文は_2_度直さない(repo: Path, capsys, monkeypatch) -> None:
+    _stage("grade2")
+    opened = _ask(capsys, "open", "--file", _file(_given(asks_for="choice", background="敵を避ける話")))["items"][0]
+    head = opened["findings"][:3]
+    assert beginner_text.kanji_outside(_RUBY.sub(r"\1", "".join(head)), "grade2") == []
+    assert "｜敵《てき》をさける" in head[1] and head[2].endswith(opened["short_id"])

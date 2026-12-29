@@ -1,0 +1,1 @@
+{"term": "依頼の 4 項目", "context": "ndf-workflow", "meaning": "質問・検証リクエストの先頭に置く、頼んでいること・対象・背景・すぐ起きることの 4 つ。見出しと順番は 1 か所が持ち、今のフロントが読む項目へは出力のときに写す", "code": "asks_for / target / background / happens_next", "source": "plugins/ndf/src/ndf/domains/ask/brief.py"}

@@ -279,7 +279,8 @@ def test_結果の要約と_metrics_は口ごとに決まった形で返る(repo
 
     first, second = _asked(capsys), _asked(capsys)
     assert seen("list") == ("回答を待つ質問 2 件", version)
-    assert seen("show", first) == ("有料の環境を足すか（waiting）", version)
+    text, metrics = seen("show", first)
+    assert (text.splitlines()[0], metrics) == ("# 質問: 有料の環境を足すか", version)
     assert seen("answer", first, "--option", "足す") == (f"質問 {first} に回答した", {**version, "applied": True})
     assert seen("answer", first, "--option", "足す") == (
         f"質問 {first} は先に同じ内容で回答した。何も変えていない",
