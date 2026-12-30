@@ -39,6 +39,7 @@ _T = TypeVar("_T")
 DELETED_SUFFIX = " (deleted)"
 NATIVE_EXE = re.compile(r"(^|/)claude/versions/[^/]+$")  # ネイティブインストールの実行ファイル（親が versions でその親が claude）
 PROC = Path("/proc")
+ANCESTOR_LIMIT = 64  # 親のたどりの上限の世代
 _ENDED_ERRNOS = (errno.ENOENT, errno.ESRCH)
 # macOS の libc で `settings` を別の UID が辿れないことを確かめる（設計書の決定 3）。シンボルはアーキテクチャごとに `struct statfs` が
 # 64 ビット inode の形になる組を選ぶ（ctypes ではヘッダーの `$INODE64` への切り替えが働かない）
@@ -91,6 +92,22 @@ def parent_and_claude(pid: int) -> Optional[tuple[int, bool]]:
     except psutil.Error:  # noqa: NDF401 外部コマンド: プロセスが消えた・読めないなら親をたどれない
         return None
     return ppid, is_claude_name(name, exe)
+
+
+def first_claude(start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = parent_and_claude) -> Optional[tuple[int, int]]:
+    """`start_pid` から親をたどって最初に当たる claude の (pid, 親の pid)。当たらなければ None。"""
+    pid = start_pid
+    for _ in range(ANCESTOR_LIMIT):
+        if pid <= 1:
+            return None
+        got = info(pid)
+        if got is None:
+            return None
+        ppid, is_claude = got
+        if is_claude:
+            return pid, ppid
+        pid = ppid
+    return None
 
 
 def is_claude(pid: int) -> bool:

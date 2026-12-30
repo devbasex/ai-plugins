@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import cli
+from ndf.adapters import run_log
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.core import tracker as issue_tracker
@@ -782,6 +783,7 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path, warnings: list[st
     other = runner.live_runner(folder)
     if other is not None:
         return _join(folder, main, other, args.resume, warnings)
+    run_log.leave_relay(os.environ)  # 計画が起動するすべての子へ、始めた会話の中継の記録の保存先を渡さない（#7709）
     runner.write(folder, _attach_command(args))
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(

@@ -42,7 +42,8 @@ d = pathlib.Path(os.environ["FAKE_LEASES"]) / str(account)
 leases = [json.loads(p.read_text()) for p in sorted(d.glob("*.json"))] if d.is_dir() else []
 calls.append({{"account": account, "config": os.environ.get("CLAUDE_CONFIG_DIR"), "pid": os.getpid(), "argv": sys.argv[1:],
               "prompt": prompt, "cwd": os.getcwd(), "leases": leases, "pin": os.environ.get("NDF_RELAY_PIN"),
-              "key": os.environ.get("ANTHROPIC_API_KEY")}})
+              "key": os.environ.get("ANTHROPIC_API_KEY"),
+              "relay": [k for k in ("NDF_RELAY_DIR", "NDF_RELAY_LAUNCH") if k in os.environ]}})
 out.write_text(json.dumps(calls))
 if os.environ.get("FAKE_SLEEP"):
     import time
@@ -101,7 +102,9 @@ class Fake:
         monkeypatch.setenv("FAKE_OUT", str(self.out))
         monkeypatch.setenv("FAKE_LEASES", str(self.store / reg.LEASES_DIR))
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-        monkeypatch.setenv("NDF_RELAY_DIR", str(tmp_path / "relay"))  # 中継の子のマーカー（中継の外の起動はテストが外す）
+        monkeypatch.setenv(
+            "NDF_RELAY_SESSION", "s1"
+        )  # 中継の子のマーカー（中継の外の起動はテストが外す）。計画の子に NDF_RELAY_DIR は無い（#7709）
 
     def calls(self) -> list[dict]:
         return json.loads(self.out.read_text()) if self.out.exists() else []
@@ -284,6 +287,19 @@ def test_6653_an_inherited_account_at_the_full_percent_is_not_launched_and_moves
     assert [c["account"] for c in fake.calls()] == ["work2"] and got.account == "work2"
     assert fake.leases("work1") == [] and fake.leases("work2") == []
     assert plan_claude.RETRY_LINE.format(name="work1", target="work2") in capsys.readouterr().err
+
+
+def test_7709_no_launched_claude_inherits_the_relay_records_and_the_checks_still_apply(tmp_path, monkeypatch):
+    # #7709: 中継の会話から直に起動しても、claude へは親の会話の記録の保存先と起動の ID を渡さない。上限では替え先で実行し直す
+    fake = Fake(tmp_path, monkeypatch)
+    register(tmp_path, "work1", "work2")
+    relay = {"NDF_RELAY_DIR": str(tmp_path), "NDF_RELAY_LAUNCH": "a" * 32}
+    fake.setenv({**_account_parent(fake), **relay, "FAKE_LIMITED": "work1"})
+
+    assert fake.call(*FULL).ok
+    assert _agent_run(fake, monkeypatch).state == agents.AgentState.USAGE_LIMIT
+
+    assert [(c["account"], c["relay"]) for c in fake.calls()] == [("work1", []), ("work2", []), ("work1", [])]
 
 
 def test_6653_without_another_target_a_full_account_waits_without_a_call(tmp_path, monkeypatch):
@@ -676,7 +692,7 @@ def test_4136_an_account_exported_outside_the_relay_launches_as_before(tmp_path,
     """中継を経ずに `NDF_CLAUDE_ACCOUNT` を export しただけの `ndf plan` は、11.0.15 までと同じく確かめも届けも無しで起動する。"""
     fake = Fake(tmp_path, monkeypatch)
     register(tmp_path, "work1")
-    monkeypatch.delenv("NDF_RELAY_DIR")
+    monkeypatch.delenv("NDF_RELAY_SESSION")
     monkeypatch.setenv("NDF_CLAUDE_ACCOUNT", name)
 
     got = fake.call(*FULL)

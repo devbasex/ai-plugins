@@ -70,7 +70,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # 管理の設定は一時ディレクトリから読ませる（動かすマシンの /etc に管理の設定があると、API キーが候補から外れる）
     monkeypatch.setattr(account_effective, "MANAGED_FILES", (tmp_path / "etc" / "managed-settings.json",))
     monkeypatch.setattr(account_effective, "MANAGED_DIR", tmp_path / "etc" / "managed-settings.d")
-    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
+    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_SESSION", "NDF_RELAY_PIN"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
