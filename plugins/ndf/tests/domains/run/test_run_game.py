@@ -129,6 +129,27 @@ def test_遊ぶ所の_URL_を_kind_が_preview_のリンクで人へ渡す(repo:
     assert data["approval"]["playtest"]["question"] == question["id"]
 
 
+def test_題を読めたら_質問の対象と根拠に題を書く(repo: Path, at_stage: Any) -> None:
+    _start(repo, at_stage)
+    question = _asked(repo)
+    assert (question["target"]["title"], question["evidence"][0]["excerpt"]) == ("#7『直す』", "直す")
+
+
+def test_題を読めなくても_読めなかったと書いた質問を出して回答を待つ(repo: Path, at_stage: Any) -> None:
+    class Unreadable(Playing):
+        def issue(self, number: int) -> dict:
+            if "open" in self.calls:  # 遊ぶ所を開いた後から、GitHub を読めない
+                raise Failed("GitHub から Issue を読めない")
+            return super().issue(number)
+
+    at_stage("grade3")
+    data = run_with_mode(repo, Unreadable(repo))
+    question = _asked(repo)
+    assert (data["status"], data["step"]) == ("waiting", "play")
+    assert data["approval"]["playtest"]["question"] == question["id"]
+    assert (question["target"]["title"], question["evidence"][0]["excerpt"]) == ("#7（題を読めなかった）", "（題を読めなかった）")
+
+
 def test_回答の前にもう一度流しても_質問を増やさず待ち続ける(repo: Path, at_stage: Any) -> None:
     outside, _ = _start(repo, at_stage)
     before, calls = _asked(repo)["id"], list(outside.calls)
