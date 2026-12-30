@@ -1,7 +1,7 @@
 {
   "since": "12.20.13",
-  "reason": "ndf run が Issue の題と本文の承認を照らす守りのフィーチャートグル（features.issue_approval）。守りの全部が揃うまで既定は Off で、リポジトリの設定には置けない",
+  "reason": "ndf run が Issue の題と本文の承認を照らす守りのフィーチャートグル（features.issue_approval）。既定は On で、設定に何も書かなくても効く。リポジトリの設定には置けず、止めたい人がユーザーか所有PCの設定に Off を書く",
   "keys": {
-    "features.issue_approval": "f155929163ed"
+    "features.issue_approval": "c82baf1c1579"
   }
 }

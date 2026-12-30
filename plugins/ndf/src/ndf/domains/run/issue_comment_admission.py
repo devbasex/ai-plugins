@@ -10,6 +10,15 @@
 
 本人への質問は、1 つの Issue に 1 件だけ持つ。回答を待つ間に付いた他人のコメントは、回答の後にまとめて確かめる。
 どの失敗でも、渡さずに理由を知らせるだけで、開発は止めない。題と本文の確かめと質問は `issue_admission` が行う。
+
+開発を止めるのは、取り入れて渡したコメントを書いた人が、メンバーの一覧から外れたときだけである（`review_adopted`。#7683）。
+
+| 取り入れて渡したコメント | 扱い |
+| --- | --- |
+| 本人が渡すと決めた・書いた人が今もメンバー | そのまま続ける |
+| 本人が渡さないと決めた | 外して作り直す |
+| 書いた人が外れ、同じ文が残っている | 止めて本人へ聞く |
+| 書いた人が外れ、消えたか文が変わった | 聞かずに、外して作り直す（承認する文が無い） |
 """
 
 from __future__ import annotations
@@ -23,7 +32,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core.issue_body import is_own_notice
-from ndf.domains.ask import brief, files, intake, issue_ask, shape, store, window
+from ndf.domains.ask import brief, files, intake, issue_ask, shape, window
 from ndf.domains.run import ai, issue_admission, issue_check, issue_comments, issue_members, issue_trail
 from ndf.domains.run.issue_admission import FINDINGS, Desk, as_literal
 from ndf.domains.run.issue_check import Conclusion, Finding, Subject
@@ -54,6 +63,13 @@ class Admitted(NamedTuple):
     handed: Handed
     adopted: tuple[dict[str, Any], ...] = ()
     calls: tuple[tuple[Spend, Optional[str]], ...] = ()
+
+
+class Reviewed(NamedTuple):
+    """取り入れて渡したコメントを照らした結果。`dropped` は外して作り直すもの（記録の行）、`waits` は本人の回答を待つか。"""
+
+    dropped: tuple[dict[str, Any], ...] = ()
+    waits: bool = False
 
 
 class _Row(NamedTuple):
@@ -90,6 +106,7 @@ class _Case:
     choices: dict[Mark, bool]
     adopted: set[Mark]
     question: Optional[dict[str, Any]]
+    members: Members
     faults: list[str] = field(default_factory=list)
 
     def is_given(self, row: _Row) -> bool:
@@ -118,8 +135,7 @@ def admit_comments(desk: Desk, number: int, base: tuple[str, str], kept: Mutable
     desk.calls = []
     faults: list[str] = []
     try:
-        for question in issue_admission.unwritten_answers(desk.main, number, issue_ask.COMMENTS):
-            issue_admission.write_answer_trail(desk.issues, desk.main, question)
+        _write_answers(desk, number)
     except FAILURES as exc:
         faults.append(f"コメントの質問への回答の証跡を書けないので、次にやり直す: {exc}")
     try:
@@ -135,6 +151,53 @@ def admit_comments(desk: Desk, number: int, base: tuple[str, str], kept: Mutable
     except FAILURES as exc:
         case.faults.append(f"Issue のコメントの確かめか、証跡か質問を書くことに失敗したので、渡さずに続ける: {exc}")
     return _given_to_ai(desk, case)
+
+
+def _write_answers(desk: Desk, number: int) -> None:
+    """前に書けなかった、コメントの質問への回答の証跡を書く。"""
+    for question in issue_admission.unwritten_answers(desk.main, number, issue_ask.COMMENTS):
+        issue_admission.write_answer_trail(desk.issues, desk.main, question)
+
+
+def review_adopted(
+    desk: Desk, number: int, base: tuple[str, str], kept: MutableMapping[str, Any], used: Sequence[dict[str, Any]]
+) -> Reviewed:
+    """取り入れて AI へ渡したコメント `used`（記録の行）を、本人の決定と今のメンバーの一覧に照らし、必要なら質問を 1 件出す。
+    確かめの AI は起動しない。管理先を読み書きできなければ例外で、呼び手が止まる。"""
+    _write_answers(desk, number)
+    case = _read_case(desk, number, base, kept)
+    now = {r.mark: r for r in case.rows if r.role is not None}
+    dropped, lost = [], []
+    for row in used:
+        mark = Mark(row["comment"], row["content"])
+        if mark in case.choices:
+            if not case.choices[mark]:
+                dropped.append(row)
+        elif case.members.role(row["by"]["id"]) is Role.OUTSIDER:
+            if mark in now:
+                lost.append(now[mark])
+            else:
+                dropped.append(row)
+    if lost:
+        _ask_about_lost(desk, case, lost)
+    return Reviewed(tuple(dropped), bool(lost))
+
+
+def _ask_about_lost(desk: Desk, case: _Case, lost: Sequence[_Row]) -> None:
+    """一覧から外れた人の、取り入れたコメントを使い続けてよいかを聞く。ほかのコメントの質問が待っていれば取り下げる（質問は 1 件だけにする）。"""
+    if case.question is not None:
+        if {r.mark for r in lost} <= set(_asked_marks(case.question)):
+            return
+        withdraw_question(desk.main, case.number, "取り入れたコメントを書いた人がメンバーの一覧から外れたので、先にそのコメントを聞く")
+    why = case.members.fault or "取り入れた後に、書いた人がチームのメンバーの一覧から外れた"
+    found = Finding(Conclusion.WITHIN_SCOPE, (), (), "取り入れて開発に使ったコメント（全文は根拠にある）", "取り入れたときの見立て", (why,))
+    question = _comments_question(desk, case, [(r, found) for r in lost], stops=True)
+    window.put_question(question, desk.main, desk.main, intake=intake.entry(os.environ, None, gate=True))
+
+
+def count_withheld(desk: Desk, number: int, base: tuple[str, str], kept: MutableMapping[str, Any]) -> str:
+    """AI へ渡していないコメントの、呼び名ごとの件数（無ければ空）。確かめも質問もしない。文は載せない。"""
+    return _given_to_ai(desk, _read_case(desk, number, base, kept)).handed.left
 
 
 def _read_case(desk: Desk, number: int, base: tuple[str, str], kept: MutableMapping[str, Any]) -> _Case:
@@ -153,7 +216,7 @@ def _read_case(desk: Desk, number: int, base: tuple[str, str], kept: MutableMapp
     old = kept[FINDINGS] if FINDINGS in kept else {}
     kept[FINDINGS] = {r.key: old[r.key] for r in rows if r.key in old}
     kept.setdefault(QUOTED, [])
-    case = _Case(number, base, kept, rows, issue_trail.comment_choices(comments, me, name), adopted, None)
+    case = _Case(number, base, kept, rows, issue_trail.comment_choices(comments, me, name), adopted, None, members)
     case.question = _unsettled_question(desk.main, case)
     return case
 
@@ -188,9 +251,7 @@ def _unsettled_question(main: Path, case: _Case) -> Optional[dict[str, Any]]:
 
 def withdraw_question(main: Path, number: int, why: str) -> None:
     """Issue `number` の、回答を待つコメントの質問を取り下げる。"""
-    for question in issue_admission.questions_of(main, number, issue_ask.COMMENTS):
-        if question["state"] == files.WAITING:
-            store.settle(issue_admission.questions_dir(main), question["id"], files.RETRACTED, {"reason": why})
+    issue_admission.withdraw_questions(main, number, issue_ask.COMMENTS, why)
 
 
 # --- 確かめ ---
@@ -273,8 +334,9 @@ def _needs_person(row: _Row, found: Finding) -> bool:
     return found.conclusion is Conclusion.ASK_PERSON or (found.conclusion is Conclusion.DANGEROUS and row.role is Role.MEMBER)
 
 
-def _comments_question(desk: Desk, case: _Case, held: list[tuple[_Row, Finding]]) -> dict[str, Any]:
-    """本人への質問（`ask.schema.json` の `question` の、ID と状態の前まで）。スクリプトが調べた事実と、AI の文を分けて並べる。"""
+def _comments_question(desk: Desk, case: _Case, held: list[tuple[_Row, Finding]], stops: bool = False) -> dict[str, Any]:
+    """本人への質問（`ask.schema.json` の `question` の、ID と状態の前まで）。スクリプトが調べた事実と、AI の文を分けて並べる。
+    `stops` は、回答するまで開発を止めるか（取り入れたコメントを書いた人が、一覧から外れたとき）。"""
     name, link, title = desk.issues.ref(case.number), desk.issues.link(case.number), as_literal(case.base[0])
     facts, findings, evidence = [], [], []
     for n, (row, found) in enumerate(held, start=1):
@@ -290,8 +352,8 @@ def _comments_question(desk: Desk, case: _Case, held: list[tuple[_Row, Finding]]
     silent = _silent_facts(case)
     return {
         "source": issue_ask.SOURCE,
-        "question": f"{brief.issue_named(name, title)}に、確かめてほしいコメントが {len(held)} 件あります。開発に使ってよいですか（開発は続いています）",
-        "blocked": "回答するまで、載せたコメントは開発に使わない。開発は止まらない",
+        "question": f"{brief.issue_named(name, title)}に、確かめてほしいコメントが {len(held)} 件あります。開発に使ってよいですか（{'回答するまで開発を止めています' if stops else '開発は続いています'}）",
+        "blocked": f"回答するまで、載せたコメントは開発に使わない。{'開発も止まったままになる' if stops else '開発は止まらない'}",
         "findings": [*findings, *silent],
         "evidence": evidence,
         "options": [
@@ -306,7 +368,11 @@ def _comments_question(desk: Desk, case: _Case, held: list[tuple[_Row, Finding]]
         brief.ASKS_FOR: "approval",
         brief.TARGET: brief.issue_target(name, title, link, None),
         brief.BACKGROUND: "本人のほかの人が書いたコメントは、頼みがあなたの権限とマシンで動くので、あなたが決めたものだけを開発に使う",
-        brief.HAPPENS_NEXT: "Issue に証跡のコメントが残り、渡すと決めたコメントが、次に AI を呼ぶときから材料に入る",
+        brief.HAPPENS_NEXT: (
+            "Issue に証跡のコメントが残る。渡すなら止まった所から続き、渡さないものがあれば、それを外して実装の工程から作り直す"
+            if stops
+            else "Issue に証跡のコメントが残り、渡すと決めたコメントが、次に AI を呼ぶときから材料に入る"
+        ),
         issue_ask.COMMENTS: {
             "number": case.number,
             issue_ask.ROWS: [row.mark._asdict() for row, _ in held],
@@ -355,7 +421,11 @@ def _given_to_ai(desk: Desk, case: _Case) -> Admitted:
     handed = issue_comments.build_handed([r.comment for r in given], withheld, counts, most, "長さの上限を超えた古いもの")
     told = "\n".join(filter(None, [handed.told, *case.faults]))
     adopted = [
-        {"comment": r.comment.id, **issue_trail.adopted_row(r.adopted)}
+        {
+            "comment": r.comment.id,
+            **issue_trail.adopted_row(r.adopted),
+            "request": as_literal(found.request) if (found := case.finding(r)) else "",
+        }
         for r in given
         if r.mark in case.adopted and r.mark not in case.choices and r.comment.id in handed.used
     ]

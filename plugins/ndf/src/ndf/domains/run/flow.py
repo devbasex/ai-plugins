@@ -125,6 +125,8 @@ REPAIR_KINDS = ("repair", CONFLICT, DOCS_REPAIR)
 RERUN_REASON = "ci_rerun"
 # 承認の後にマージを CI で断られ、承認を有効なまま直しているときの、承認した先頭を持つ記録の項目（#7024）
 KEPT_APPROVAL = "approval_kept"
+# やり直しの理由（本人の却下か、作り直す訳）を持つ、記録の項目
+FEEDBACK = "feedback"
 # 題と本文の確かめの覚え（`issue_admission.admit` の `kept`）を持つ記録の項目（#7595）
 ISSUE_CHECKS = "issue_checks"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
@@ -415,7 +417,7 @@ def restart_docs(read_again: bool = True) -> dict[str, Any]:
 
 def restart_build(data: Mapping[str, Any], reason: str, read_docs_again: bool = True) -> dict[str, Any]:
     """理由 `reason` を持って実装の工程からやり直すときの記録の値。レビュー・文書・検証ブランチでの確かめ・承認を、作り直した中身で取り直させる。"""
-    return {"feedback": reason, "verify": {}, KEPT_APPROVAL: None, **restart_review(data), **restart_docs(read_docs_again)}
+    return {FEEDBACK: reason, "verify": {}, KEPT_APPROVAL: None, **restart_review(data), **restart_docs(read_docs_again)}
 
 
 def drop_kept(job: Job) -> None:

@@ -91,6 +91,8 @@ COMMIT_TOOLS = "/workflow/commit_tools"
 NO_COMMITS = "コミット・push・PR の作成・Issue への書き込みはしない。変えたファイルはそのまま残す"
 # 同じリポジトリの取得と worktree の増減は 1 つずつ行う（宛て先を決める取得と同じロック）
 _SHARED = destination.SHARED
+# 記録の項目: PR の本文に載せた、ほかの人の文の扱い（`issue_pull_note`）
+OTHERS_NOTE = "others_note"
 
 
 def check_commands(project: Mapping[str, Any]) -> list[str]:
@@ -462,11 +464,38 @@ def _pull_text(job: Job) -> tuple[str, str]:
     data = job.data
     note = f"Docs: {pr_text.docs_line(data['docs'])}\n\n" if data.get("docs_asked") else ""
     mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
-    told = [Part(f"{reviews.redacted_lines(data['summary'])}\n\n"), Part(material.pr_note(data)), Part(debt.metrics_note(job))]
+    told = [
+        Part(f"{reviews.redacted_lines(data['summary'])}\n\n"),
+        Part(material.pr_note(data)),
+        Part(_outside_texts_note(job)),
+        Part(debt.metrics_note(job)),
+    ]
     read = [Part(reviews.review_note(data)), Part(doc_review.docs_review_note(data)), Part(guide_review.guides_note(data))]
     shown = [Part(mode), *read, Part(ci_rerun.note(data)), Part(note)]
     body = pr_text.within_limit([Part(_issue_line(job), keep=True), *told, *shown, Part(f"{_close_line(job)}\n", keep=True)])
     return _harmless(job, data["title"]), _harmless(job, body)
+
+
+def _outside_texts_note(job: Job) -> str:
+    """PR の本文に載せる、ほかの人の文の扱い（`issue_gate.Gate.pull_note`）。載せた文は記録の `OTHERS_NOTE` に残す（#7683）。"""
+    gate = job.outside.gates.get(job.number)
+    note = gate.pull_note() if gate is not None else ""
+    if note or job.data.get(OTHERS_NOTE):
+        job.save(**{OTHERS_NOTE: note})
+    return note
+
+
+def _show_late_rewrites(job: Job) -> None:
+    """PR の本文を書いた後、マージまでに進めたほかの人の書き換えも、マージした PR の本文に載せる（#7683）。書けなくても、済んだマージは失敗にしない。"""
+    gate = job.outside.gates.get(job.number)
+    if gate is None or prior.is_authors_pull(job.data):  # 作者が書いた題と本文は書き換えない（#7119）
+        return
+
+    def show() -> None:
+        if gate.pull_note() != (job.data[OTHERS_NOTE] if OTHERS_NOTE in job.data else ""):
+            job.outside.update_pr(job.data["pr"], *_pull_text(job))
+
+    call_or_say(job, "マージの後に、ほかの人の書き換えを PR の本文へ載せられない", show)
 
 
 def rerun_ci(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -709,6 +738,7 @@ def _land_confirmed(job: Job, step: Mapping[str, Any], head: str, checks: Sequen
     queued = gate.land(job, step, job.data["pr"], head, checks)
     if queued:  # マージされるのを待ち始めた時刻（`ndf run --report` の merge queue の時間。#6070）
         job.data["times"][-1]["queued"] = queued
+    _show_late_rewrites(job)
 
 
 def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, checks: Optional[Sequence[str]]) -> order.Turn:

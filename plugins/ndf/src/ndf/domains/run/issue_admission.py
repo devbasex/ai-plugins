@@ -53,8 +53,9 @@ _SEEN = {
 }
 # AI の文と題を、リンク・画像・HTML にせず文字のまま見せるための置き換え
 _LITERAL = str.maketrans("<>[]`!|*_@\\", "＜＞［］｀！｜＊＿＠＼")
-# 覚え（`kept`）の項目: 見立て（確かめるものの識別値ごと）と、本人へ知らせた内容の識別値と、書き換えで確かめの AI を起動した時刻の一覧
-FINDINGS, TOLD, LAUNCHED = "findings", "told", "launched"
+# 覚え（`kept`）の項目: 見立て（確かめるものの識別値ごと）と、本人へ知らせた内容の識別値と、書き換えで確かめの AI を起動した時刻の一覧と、
+# 取り入れたバージョンの識別値ごとの、頼みの要約（AI の文。PR の本文に載せる）
+FINDINGS, TOLD, LAUNCHED, ADOPTED_AS = "findings", "told", "launched", "adopted_as"
 # 書き換えで確かめの AI を起動する回数の上限と、数える長さ
 REWRITES = "run.issue-rewrites"
 _WINDOW = timedelta(hours=24)
@@ -261,7 +262,7 @@ def _member_versions(case: _Case) -> list[tuple[Part, Version]]:
 def _adopt(desk: Desk, case: _Case, finding: Finding) -> None:
     """まだ取り入れていないメンバーの文を、取り入れた証跡を書く。書けなければ管理先の例外で止まり、取り入れない。"""
     base = case.seen.base
-    versions = [row for row in _member_versions(case) if base is None or row in base.unused]
+    versions = [row for row in _member_versions(case) if base is None or row in _rewrites(case.seen)]
     rows = tuple(
         Adopted(part, issue_trail.version_digest(part, v.text), v.by, v.name, v.at)
         for part, v in versions
@@ -269,6 +270,7 @@ def _adopt(desk: Desk, case: _Case, finding: Finding) -> None:
     )
     trail = make_trail(desk, case.number, issue_trail.ADOPTED, finding.conclusion, finding.concerns, desk.clock(), adopted=rows)
     desk.issues.comment(case.number, issue_trail.trail_comment(trail))
+    case.kept.setdefault(ADOPTED_AS, {}).update({a.content: as_literal(finding.request) for a in rows})
 
 
 def make_trail(desk: Desk, number: int, kind: str, verdict: str, concerns: tuple[str, ...], at: datetime, **rest: Any) -> Trail:
@@ -476,7 +478,7 @@ def questions_dir(main: Path) -> Path:
 
 
 def questions_of(main: Path, number: int, key: str) -> list[dict[str, Any]]:
-    """リポジトリ `main` の Issue `number` の、承認の質問（終わったものも。出した順）。`key` は題と本文（`issue_ask.KEY`）かコメント（`issue_ask.COMMENTS`）。"""
+    """リポジトリ `main` の Issue `number` の、承認の質問（終わったものも。出した順）。`key` は問う対象の項目（`issue_ask` の `KEY`・`COMMENTS`・`GUARD`）。"""
     folder = questions_dir(main)
     found = store.questions(folder, True) if folder.is_dir() else []
     return [q for q in found if q["source"] == issue_ask.SOURCE and q["repo"] == str(main) and key in q and q[key]["number"] == number]
@@ -485,6 +487,13 @@ def questions_of(main: Path, number: int, key: str) -> list[dict[str, Any]]:
 def unwritten_answers(main: Path, number: int, key: str) -> list[dict[str, Any]]:
     """回答したが、前に証跡を書けなかった承認の質問。"""
     return [q for q in questions_of(main, number, key) if q["state"] == files.ANSWERED and not applied_file(main, q).exists()]
+
+
+def withdraw_questions(main: Path, number: int, key: str, why: str) -> None:
+    """Issue `number` の、対象の項目が `key` の、回答を待つ質問を取り下げる。"""
+    for question in questions_of(main, number, key):
+        if question["state"] == files.WAITING:
+            store.settle(questions_dir(main), question["id"], files.RETRACTED, {"reason": why})
 
 
 def applied_file(main: Path, question: dict[str, Any]) -> Path:
@@ -507,10 +516,14 @@ def _keep_waiting(main: Path, number: int, content: Optional[str]) -> bool:
 
 def is_approved_since(main: Path, number: int, since: datetime) -> bool:
     """時刻 `since` 以後に、Issue `number` の承認の質問へ「承認する」と回答し、証跡を書く処理まで済んだか。管理先は読まない。
-    質問の後に題か本文が変わっていて証跡にしなかった回答（`reflect.STALE`）も含める。もう一度流して、新しい内容を確かめるためである。"""
+    質問の後に題か本文が変わっていて証跡にしなかった回答（`reflect.STALE`）も含める。もう一度流して、新しい内容を確かめるためである。
+    コメントの質問は、どの回答でも含める。渡さないと決めたコメントを外して作り直すためである（#7683）。"""
     return any(
-        q["answer"]["option"] == issue_ask.APPROVE and datetime.fromisoformat(q["answer"]["at"]) >= since and applied_file(main, q).exists()
-        for q in questions_of(main, number, issue_ask.KEY)
+        (key == issue_ask.COMMENTS or q["answer"]["option"] == issue_ask.APPROVE)
+        and datetime.fromisoformat(q["answer"]["at"]) >= since
+        and applied_file(main, q).exists()
+        for key in (issue_ask.KEY, issue_ask.COMMENTS, issue_ask.GUARD)
+        for q in questions_of(main, number, key)
         if q["state"] == files.ANSWERED
     )
 
@@ -526,12 +539,16 @@ class _Decision(NamedTuple):
 def write_answer_trail(issues: Tracker, main: Path, question: dict[str, Any]) -> str:
     """回答した承認の質問 `question` から、証跡のコメントを書く。書いたか（`reflect.RECORDED`）、質問の後に題か本文が変わったので承認にしなかったか
     （`reflect.STALE`）、質問の後にコメントが変わったか（`reflect.COMMENTS_PARTLY`・`COMMENTS_STALE`）を残して返す。
+    守りのファイルの変更の質問では、証跡を書かずに、決まったことだけを残す（`reflect.GUARD_DECIDED`）。
     管理先を読み書きできなければ例外で、次に呼んだときにやり直す。"""
     asked, option = issue_ask.asked_item(question), question["answer"]["option"]
     if (refused := approval_proof.question_refusal(question, option)) is not None:
         raise PermissionError(refused)
     number = asked["number"]
-    decided = (_comments_decision if issue_ask.COMMENTS in question else _content_decision)(issues, question)
+    if issue_ask.GUARD in question:
+        decided = _Decision(reflect.GUARD_DECIDED)
+    else:
+        decided = (_comments_decision if issue_ask.COMMENTS in question else _content_decision)(issues, question)
     if decided.kind is not None and not _has_trail(issues, number, question["id"]):
         at = datetime.fromisoformat(question["answer"]["at"])
         desk = Desk(issues, main, tell=lambda _text: None)
