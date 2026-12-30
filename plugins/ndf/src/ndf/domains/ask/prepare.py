@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, shape, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, other_target, shape, verify, window_kind
 from ndf.domains.ask.evidence import MAX_CHARS
 from ndf.domains.ask.summary import BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, is_approval
 
@@ -39,7 +39,7 @@ def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is
     `as_is` は、残した形のまま渡し、確かめ直さない根拠と資料の場所（`materials/0` など。`revise` で今あるものを替えないため）。
 
     返す質問は `given` の項目だけを持ち、定義したシークレットの値を伏せてある。"""
-    question, problems = _with_excerpts(given, cwd, kept, as_is)
+    question, problems = _with_sources_read(given, cwd, kept, as_is)
     listed = [(name, m) for name, m in _subjects(given) if name not in as_is]
     places = [*listed, *_pushed_files(given, as_is, {row["name"] for row in problems})]
     found = materials.checked(places, cwd)
@@ -51,14 +51,24 @@ def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is
     return Prepared(question, _overflows({**kept, **question}, cwd))
 
 
-def _with_excerpts(
+def _with_sources_read(
     given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is: Collection[str]
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
-    """根拠に抜粋を付けた質問と、読めなかった根拠の誤り。根拠を持たない検証リクエストと、根拠に触らない直しは、そのまま返す。"""
-    if verify.is_request(given) or ("evidence" not in given and "evidence" in kept):
+    """検証リクエストなら別のリポジトリの対象を、質問なら根拠の抜粋を、実物から読んで残す形にしたものと、読めなかった所の誤り。"""
+    if verify.is_request(given):
+        return _with_other_target(given, cwd)
+    if "evidence" not in given and "evidence" in kept:  # 根拠に触らない直し
         return dict(given), []
     # 対象と資料から組む根拠は、見せるときに足す（`brief`）
     return shape.with_excerpts({"evidence": [], **given}, cwd, as_is)
+
+
+def _with_other_target(given: Mapping[str, Any], cwd: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """別のリポジトリの Issue か PR を対象にした検証リクエストの、対象を残す形にしたものと、その誤り。ほかの対象はそのまま返す。"""
+    if TARGET not in given or verify.FOR not in given[TARGET]:
+        return dict(given), []
+    target, problems = other_target.resolved(given[TARGET], cwd)
+    return {**given, TARGET: target}, problems
 
 
 def _pushed_files(given: Mapping[str, Any], as_is: Collection[str], unread: Collection[str]) -> Iterator[tuple[str, Mapping[str, Any]]]:

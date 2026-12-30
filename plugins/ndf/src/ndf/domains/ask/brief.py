@@ -240,7 +240,10 @@ def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
     # 4 項目があれば、目的は「すぐ起きること」の行に入っている
     purpose = head if _is_briefed(question) else [*head, request["purpose"]]
     preparation = "\n".join([request["preparation"], *_preparation_lines(question, say), *unopened])
-    return {**out, "request": {**request, "purpose": "\n".join(purpose), "preparation": preparation}}
+    return {
+        **out,
+        "request": {**request, TARGET: verify.front_target(request[TARGET]), "purpose": "\n".join(purpose), "preparation": preparation},
+    }
 
 
 def question_with_brief(question: Mapping[str, Any], say: Say) -> str:

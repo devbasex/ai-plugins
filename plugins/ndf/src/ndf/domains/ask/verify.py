@@ -24,6 +24,8 @@ AS_EXPECTED, DIFFERENT, CANNOT, LATER = "期待どおり", "期待と違う", "�
 STEPS = "operation_steps"
 # リクエストの、受け入れテストの行の ID の項目（`queue.acceptance` の行の `id`。#7247）
 TEST_ID = "acceptance_test_id"
+# 対象の項目: 渡す形の、別のリポジトリの Issue を対象にするときの依頼元の Issue と、残す形の、その対象（`other_target`。#7579）
+FOR, OTHER = "for", "other"
 # 回答の、必要な環境の代わりに別の環境で確かめたことの項目（#7247）
 SUBSTITUTION = "substitution"
 OPTIONS = (
@@ -47,8 +49,20 @@ def stored(given: Mapping[str, Any]) -> dict[str, Any]:
     return {"kind": KIND, "source": SOURCE, "question": f"検証リクエスト: {given['title']}", "request": request, "options": list(OPTIONS)}
 
 
+def split_ref(ref: str) -> tuple[str, int]:
+    """`<所有者>/<リポジトリ>#<番号>` の、リポジトリと番号。リポジトリの無い `#<番号>` なら空文字と番号。"""
+    repo, _, number = ref.rpartition("#")
+    return repo, int(number)
+
+
+def other_issue(request: Mapping[str, Any]) -> Optional[tuple[str, int]]:
+    """リクエスト `request` の対象が別のリポジトリの Issue か PR なら、そのリポジトリと番号。"""
+    target = request["target"]
+    return split_ref(target[OTHER]["ref"]) if OTHER in target else None
+
+
 def target_issue(question: Mapping[str, Any]) -> int:
-    """検証リクエストの対象の Issue か PR の番号。"""
+    """検証リクエストを出したリポジトリの Issue か PR の番号: 対象か、別のリポジトリを対象にしたときは依頼元の Issue。"""
     return int(question["request"]["target"]["ref"].lstrip("#"))
 
 
@@ -118,9 +132,22 @@ def answer_problem(question: Mapping[str, Any], option: Optional[str], note: Opt
 
 
 def target_text(question: Mapping[str, Any]) -> str:
-    """検証リクエストの対象の番号・題・バージョン。"""
+    """検証リクエストの対象の番号・題・バージョン。別のリポジトリの対象には、依頼元の Issue を添える。"""
     target = question["request"]["target"]
-    return f"{shown_issue(question)}「{target['title']}」、{target['version']}"
+    own = f"{shown_issue(question)}「{target['title']}」"
+    return f"{f'{_other_named(target[OTHER])}（依頼元の Issue: {own}）' if OTHER in target else own}、{target['version']}"
+
+
+def _other_named(other: Mapping[str, str]) -> str:
+    """別のリポジトリの対象の番号と題。"""
+    return f"{other['ref']}「{other['title']}」"
+
+
+def front_target(target: Mapping[str, Any]) -> dict[str, Any]:
+    """今のフロントが読む対象。フロントは番号と題だけを見せるので、別のリポジトリの対象は題の先頭に書く。"""
+    if OTHER not in target:
+        return dict(target)
+    return {**target, "title": f"{_other_named(target[OTHER])}（依頼元の Issue: {target['title']}）"}
 
 
 def request_text(question: Mapping[str, Any]) -> str:

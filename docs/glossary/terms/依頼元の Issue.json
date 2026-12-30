@@ -1,0 +1,1 @@
+{"term": "依頼元の Issue", "context": "ndf-workflow", "meaning": "別のリポジトリの Issue を対象にした検証リクエストで、その確認を必要としている、リクエストを出した側のリポジトリの Issue。渡す形では target.for に書き、着手の条件のチェックはこの Issue に付ける", "code": "for", "source": "plugins/ndf/src/ndf/domains/ask/other_target.py"}

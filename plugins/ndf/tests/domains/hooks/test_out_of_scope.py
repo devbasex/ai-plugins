@@ -7,8 +7,8 @@ from pathlib import Path
 from ndf import identity
 from ndf.domains.hooks import out_of_scope
 
-# 写しを見つけるための、決まりの 1 行
-FIRST = "見つけたその場で「すぐ直す・起票する・範囲に入れる・何もしない」のどれかに決める"
+# 写しを見つけるための、決まりの選択肢の並び。前後の言い回しを変えた写しも見つける（#7626）
+FIRST = "「すぐ直す・起票する・範囲に入れる・何もしない」"
 
 
 def test_SSOT_は_10_行以内で_指示にもコードにも写しが無い() -> None:

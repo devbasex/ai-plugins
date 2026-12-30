@@ -42,6 +42,7 @@ from ndf.adapters import private_rows
 from ndf.adapters.git import Git
 from ndf.contracts import limits, result
 from ndf.core import places, settings
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue import account_usage, judge_compare_decide, judge_materials
 from ndf.domains.queue.judge_compare_decide import FORMS, OTHERS, RULES
 from ndf.domains.relay import queue_window
@@ -59,18 +60,11 @@ ROWS, LABELS, GRADES = "rows.jsonl", "labels.jsonl", "grades.jsonl"
 COUNT = "queue.judge_compare_count"
 KEEP = "queue.judge-compare"
 LIMIT = "queue.judge"
-# 範囲外の Issueを見つけたときの共通ルールの SSOT（#7568）
-RULES_FILE = "workflow/out-of-scope.md"
 GRADES_SCHEMA = "workflow/queue/judge-grades.schema.json"  # `grade` が受ける形
 # 比べる呼び出しを飛ばした理由: 使用量の上限に近い・前の判断の比べる呼び出しが終わっていない
 USAGE, BUSY = "usage", "busy"
 
 T = TypeVar("T")
-
-
-def rules_text() -> str:
-    """範囲外の Issueを見つけたときの共通ルールの文（#7568）。"""
-    return contracts.load_text(RULES_FILE)
 
 
 def _launch_child(main: Path, args: Sequence[str]) -> None:
@@ -260,7 +254,7 @@ def _solve(main: Path, repo: str, account: Optional[str], arm: str, prompt: str,
     """形 `arm` で、計画の判断と同じ読むだけの Tool・時間の上限・回答の形で 1 回解かせる。回答は返すだけで、計画に渡さない。"""
     step: dict[str, Any] = {"seconds": limits.seconds(LIMIT)}
     if arm == RULES:
-        prompt = f"{prompt}\n\n{rules_text()}"
+        prompt += out_of_scope.referee_section()  # 設定 `queue.judge_out_of_scope` が真のときのレフェリーと同じ文
     else:
         step |= talk_form_decide.judge_step(repo, prior if arm == RESUME else None, FORMS[arm])
     return Outside(main, repo, "", account).decide_talk(prompt, main, step, judge_materials.SCHEMA)
