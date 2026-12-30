@@ -410,6 +410,32 @@ def test_steady_inside_holding_a_secret_env_value_stops(monkeypatch: pytest.Monk
     assert secret not in text
 
 
+# 現状固定（#7625）。複数の本文と `steady` の組で、今の実装の出力を記録したもの
+def test_steady_with_assume_public_scrubs_each_text_by_its_own_span_and_sums_the_counts(capsys: pytest.CaptureFixture[str]) -> None:
+    stub = StubHub(PRIVATE_REPO, {PRIVATE_REPO: "PRIVATE"})
+    texts = (f"alice-local {START}alice-local {PRIVATE_REPO}{END}", f"{START}a@example.co.jp{END} alice-local {PRIVATE_REPO}", "")
+    got, dropped = publish.Publisher(stub, ACCOUNTS).guarded(*texts, assume_public=True, steady=_pairs)  # type: ignore[arg-type]
+    assert got == [
+        f"{publish.ACCOUNT_TEXT} {START}alice-local {publish.PRIVATE_REF_TEXT}{END}",
+        f"{START}{publish.EMAIL_TEXT}{END} {publish.ACCOUNT_TEXT} {publish.PRIVATE_REF_TEXT}",
+        "",
+    ]
+    assert dropped == {"account": 2, "private_ref": 2, "email": 1} and stub.asked == [[PRIVATE_REPO]]
+    said = capsys.readouterr().err
+    assert all(part in said for part in ("アカウント名 2 件", "非公開のリポジトリへの参照 2 件", "メール 1 件"))
+
+
+def test_steady_stops_on_a_secret_env_value_inside_any_text_without_telling_drops(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "s3cr3t-value-for-test"
+    monkeypatch.setenv("NDF_TEST_TOKEN", secret)
+    stub = StubHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    with pytest.raises(publish.SteadySecret):
+        publish.Publisher(stub, ACCOUNTS).guarded("alice-local", f"{START}{secret}{END}", steady=_pairs)  # type: ignore[arg-type]
+    assert capsys.readouterr().err == ""
+
+
 def test_without_steady_the_inside_accounts_are_scrubbed() -> None:
     fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
     (text,), dropped = publish.Publisher(fake.hub, frozenset({"runner"})).guarded(_steady_body("runner"))

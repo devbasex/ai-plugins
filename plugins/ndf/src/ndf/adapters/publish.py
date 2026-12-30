@@ -354,6 +354,17 @@ class Publisher:
         if unread:
             self._seen.update({r.lower(): v for r, v in self.hub.visibilities(unread).items()})
 
+    def _scrub_texts(
+        self, texts: Sequence[str], exposed: bool, private: set[str], bare: Optional[str], steady: Optional[Steady]
+    ) -> list[Scrubbed]:
+        """本文ごとに検査した結果。`steady` があれば範囲の内側と外側に分け、内側の秘密の環境変数の値で止める（`guarded` の対象）。"""
+        if steady is None:
+            return [scrub(text, exposed, private, self.accounts, bare) for text in texts]
+        spans = [steady(text) for text in texts]
+        if any(_overlaps(hit, inner) for text, inner in zip(texts, spans) for hit in _env_secret_spans(text)):
+            raise SteadySecret("変更点のブロックに秘密の環境変数の値がある")
+        return [_steady_scrub(text, inner, exposed, private, self.accounts, bare) for text, inner in zip(texts, spans)]
+
     def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
         """書く本文（題と本文など）を検査した結果と、落とした所の種類ごとの件数の和。落とした所があれば、種類と件数だけを標準エラーと
         実行の記録へ知らせる（値は出さない）。
@@ -365,13 +376,7 @@ class Publisher:
         exposed = True if assume_public else self.exposed()
         private = self._private_refs(texts, exposed, assume_public)
         bare = next((r for r in private if same_repo(r, self.hub.repo)), None) if assume_public else None
-        if steady is None:
-            got = [scrub(text, exposed, private, self.accounts, bare) for text in texts]
-        else:
-            spans = [steady(text) for text in texts]
-            if any(_overlaps(hit, inner) for text, inner in zip(texts, spans) for hit in _env_secret_spans(text)):
-                raise SteadySecret("変更点のブロックに秘密の環境変数の値がある")
-            got = [_steady_scrub(text, inner, exposed, private, self.accounts, bare) for text, inner in zip(texts, spans)]
+        got = self._scrub_texts(texts, exposed, private, bare, steady)
         dropped = dict(sum((Counter(g.dropped) for g in got), Counter()))
         if dropped:
             counts = "・".join(f"{DROP_NAMES[DropKind(kind)]} {count} 件" for kind, count in dropped.items())
