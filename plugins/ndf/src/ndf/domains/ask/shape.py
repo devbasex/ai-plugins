@@ -109,14 +109,16 @@ def recommended_text(question: Mapping[str, Any]) -> str:
     return f"{recommended_option(question)}: {question[RECOMMENDATION]['reason']}"
 
 
+def shown_label(option: Mapping[str, Any], pick: str) -> str:
+    """AskUserQuestion で見せる選択肢の名前。`pick` は推奨する選択肢の名前。"""
+    return str(option["shown"] if "shown" in option else option["label"]) + (_RECOMMENDED if option["label"] == pick else "")
+
+
 def standard_question(question: Mapping[str, Any]) -> dict[str, Any]:
     """標準の AskUserQuestion へそのまま渡す入力。推奨する選択肢を 1 番目に置く。"""
     pick = recommended_option(question)
     ordered = sorted(question["options"], key=lambda o: o["label"] != pick)
-    options = [
-        {"label": (o["shown"] if "shown" in o else o["label"]) + (_RECOMMENDED if o["label"] == pick else ""), "description": o["changes"]}
-        for o in ordered
-    ]
+    options = [{"label": shown_label(o, pick), "description": o["changes"]} for o in ordered]
     row = dict(question=question["question"], header=_HEADER, multiSelect=False, options=options)
     return dict(questions=[row], metadata=dict(source=question["source"]))
 

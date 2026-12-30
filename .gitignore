@@ -88,5 +88,9 @@ issues/approval-*.md
 # テスト手順書とマニュアルは断片にせず、1 本のファイルで置く（#7193）
 !/docs/ndf/test-procedure/
 !/docs/ndf/manual/
+# 承認で人が見る画面モック。組み立てた文書は追跡しない（#7665）
+!/docs/ndf/mock/
+/docs/ndf/mock/*
+!/docs/ndf/mock/issue-*
 /docs/glossary.md
 /docs/glossary/*.md

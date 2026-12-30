@@ -338,6 +338,20 @@
       "fail_closed": false
     },
     {
+      "name": "setting-answer",
+      "summary": "端末の会話の AskUserQuestion で、区分 ndf-ask:setting の質問に人が選んだ値を tool_response から読み、設定の選択の記録に残す。残すのは ndf ask open が返した入力のまま聞いた質問だけで、残せなければ人が ndf ask answer を打つ道を伝える。AI が入力の answers に回答を書いた呼び出しは、聞く前に止める。人のいない実行では記録しない（#7665）",
+      "module": "ndf.domains.hooks.guards.setting_answer",
+      "events": ["PreToolUse", "PostToolUse"],
+      "tools": ["AskUserQuestion"],
+      "order": 57,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {},
+      "fail_closed": false
+    },
+    {
       "name": "ask-forward",
       "summary": "AskUserQuestion を中継へのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/ndf/detail/hooks.md の「決めたことと理由」・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。区分の接頭辞を params に持つ",
       "module": "ndf.domains.hooks.guards.ask",

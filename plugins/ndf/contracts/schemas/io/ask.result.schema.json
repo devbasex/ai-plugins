@@ -51,7 +51,7 @@
             "screen",
             "none"
           ],
-          "description": "open: 質問を出した先。フロントを持つ受け手か、受け手が無い（質問を残さず、AskUserQuestion で聞く）"
+          "description": "open: 質問を出した先。フロントを持つ受け手か、受け手が無い（AskUserQuestion で聞く。設定の値を選ぶ質問のほかは残さない）"
         },
         "ask_user_question": {
           "type": "object",

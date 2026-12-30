@@ -1,0 +1,65 @@
+{
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "transcript_path": "<transcript>",
+  "cwd": "<cwd>",
+  "prompt_id": "00000000-0000-0000-0000-000000000000",
+  "permission_mode": "default",
+  "effort": {
+    "level": "<text>"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "段階をどれにするか",
+        "header": "段階",
+        "options": [
+          {
+            "label": "立ち上げにする",
+            "description": "x"
+          },
+          {
+            "label": "今のまま",
+            "description": "y"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "metadata": {
+      "source": "ndf-ask:setting"
+    },
+    "answers": {
+      "段階をどれにするか": "立ち上げにする"
+    }
+  },
+  "tool_response": {
+    "questions": [
+      {
+        "question": "段階をどれにするか",
+        "header": "段階",
+        "options": [
+          {
+            "label": "立ち上げにする",
+            "description": "x"
+          },
+          {
+            "label": "今のまま",
+            "description": "y"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "段階をどれにするか": "立ち上げにする"
+    }
+  },
+  "tool_use_id": "toolu_00M00ug0000KSHT0R0ST0HSL",
+  "duration_ms": 0
+}

@@ -104,7 +104,7 @@ JSON
 - 会話を再開したときは、止まっている間に来た回答を hook が 1 回だけ渡す。回答が渡されなかった質問は、同じコマンドで待ち直す
 - 出した質問の説明を足すか書き誤りを直すときは、取り下げずに `ndf ask revise <ID> --reason <理由> --language <言語>` で直す。直せる項目と、取り下げて出し直す場合は `development-workflow` の [asking.md](../development-workflow/references/asking.md) の「出した質問を直すとき」にある
 - 自分で決められるようになったら `ndf ask retract <ID> --reason <理由>` で取り下げる
-- `metrics.receiver` が `none` なら質問は残っていない。`metrics.material_text`（質問の全文）を応答の本文に書き、`metrics.ask_user_question` を入力にして `AskUserQuestion` で聞く
+- `metrics.receiver` が `none` なら `AskUserQuestion` で聞く。質問は、設定の値を選ぶもの（`ndf-ask:setting`）のほかは残っていない。`metrics.material_text`（質問の全文）を応答の本文に書き、`metrics.ask_user_question` をそのまま入力にする
 
 ## 示すもの
 
