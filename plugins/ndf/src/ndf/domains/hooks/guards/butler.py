@@ -24,6 +24,11 @@ def relay_role() -> Optional[str]:
     return os.environ.get("NDF_RELAY_ROLE")
 
 
+def is_ndf_ai(ctx, svc) -> bool:
+    """NDF が起動した AI の会話か（工程の子の会話か、会話の中継での役が guard の表の `params.ai_roles` にある）。人へ向けた案内を出さない。"""
+    return ctx.ndf_child or relay_role() in svc.params["ai_roles"]
+
+
 def skill_text(relative: str) -> str:
     """Skill の本文。先頭の頭書き（`---` で囲んだ行）を除く。"""
     lines = (tables.PLUGIN_ROOT / relative).read_text(encoding="utf-8").splitlines()

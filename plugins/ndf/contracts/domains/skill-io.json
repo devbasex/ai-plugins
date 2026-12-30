@@ -41,6 +41,16 @@
       "meaning": "ログインの期限が近い・切れた登録済みアカウントを、認可の URL と認可コードの受け渡しで登録し直す"
     },
     {
+      "id": "approval-settings",
+      "args": [],
+      "ndf_settings": [
+        "project"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "承認の停止理由になった設定を示し、承認の回数と承認する所を人に選んでもらって書く"
+    },
+    {
       "id": "backlog-refinement",
       "args": [
         "",
@@ -264,6 +274,16 @@
       "meaning": "ログのレベルの選び方と、秘密と個人の情報をログに出さない規則"
     },
     {
+      "id": "merge-settings",
+      "args": [],
+      "ndf_settings": [
+        "project"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "承認した PR がマージされない理由を示し、マージする主体を人に選んでもらって書く"
+    },
+    {
       "id": "merged",
       "args": [
         "",
@@ -293,6 +313,16 @@
       "env": [],
       "result": "none",
       "meaning": "ブランチの運用と Pull Request の運用の基準。利用者が明示して頼んだときだけ行う、環境ブランチへの cherry-pick とデプロイの Pull Request の手順も参照に持つ"
+    },
+    {
+      "id": "ndf-setup",
+      "args": [],
+      "ndf_settings": [
+        "project"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "リポジトリで NDF を使い始めるときの設定（段階・ブランチ戦略）を、人に選んでもらって書く"
     },
     {
       "id": "official-skills-autoloader",
@@ -398,6 +428,16 @@
       "env": [],
       "result": "none",
       "meaning": "バージョンを作り、開発版と本番へリリースする"
+    },
+    {
+      "id": "release-settings",
+      "args": [],
+      "ndf_settings": [
+        "project"
+      ],
+      "env": [],
+      "result": "none",
+      "meaning": "ブランチの運用とリリースの形を測り、人に選んでもらってブランチ戦略の設定を書く"
     },
     {
       "id": "release-verification",

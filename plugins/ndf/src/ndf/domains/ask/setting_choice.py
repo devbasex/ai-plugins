@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from ndf.core import places
 from ndf.core.approval_route import PHASE, STRATEGY
+from ndf.core.approval_wait import APPROVAL_SKILL, MERGE_SKILL, RELEASE_SKILL, SETUP_SKILL
 from ndf.core.settings import choices_of
 from ndf.domains.ask import files, permit, store, window_kind
 
@@ -27,6 +28,11 @@ VALUE, UNSET, DIGEST = "value", "unset", "digest"
 CHOICE_OPTION = "--choice"
 HUMAN_ONLY = "設定の選択は人だけが記録する。AI の中で動くコマンドからは受けない（人に回答の仕方を伝えて待つ）"
 _GUIDE = "Skill development-workflow の references/project-analysis.md の「守りに関わる設定は人が選ぶ」"
+# 設定のキー → 使う設定の Skill
+_SKILLS = {
+    PHASE: f"Skill {SETUP_SKILL}（承認を減らすためなら {APPROVAL_SKILL}）",
+    STRATEGY: f"Skill {RELEASE_SKILL}（承認の受け方なら {APPROVAL_SKILL}、マージする主体なら {MERGE_SKILL}）",
+}
 # 設定のキー → `writes` の行の書き方
 _FORMS = {
     PHASE: '{"option": <選択肢の名前>, "value": <値>}（消すなら value の代わりに "unset": true）',
@@ -140,7 +146,7 @@ def _unchosen(key: str, wanted: Mapping[str, Any], why: str) -> Refused:
     """書かずに断る理由と、人へ出す質問の出し方。"""
     return Refused(
         f"{key} は守りに関わる設定なので、AI の中からは、人が選んだ値だけを書く。{why}。設定は変えていない"
-        f"（書こうとした値: {json.dumps(dict(wanted), ensure_ascii=False)}）。人へ質問を出す: {_GUIDE}のとおり、推す値・理由・"
+        f"（書こうとした値: {json.dumps(dict(wanted), ensure_ascii=False)}）。{_SKILLS[key]} の手順で進める。人へ質問を出す: {_GUIDE}のとおり、推す値・理由・"
         f"選択肢ごとに変わる動きと、`{FIELD}`（key は {key}、writes は選択肢ごとの {_FORMS[key]}）を持つ区分 {SOURCE} の質問を、"
         "`ndf ask open --language <言語>` で出し、結果の案内のとおりに聞く（端末の Claude Code の会話なら AskUserQuestion、ほかは人が"
         "自分の端末で `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ）。人が回答した後、"

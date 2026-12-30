@@ -44,6 +44,11 @@ class Repo(NamedTuple):
     has: Callable[[Sequence[str]], bool]
     old_keys: Optional[Callable[[], bool]] = None
 
+    def project(self) -> dict[str, Any]:
+        """段階とブランチ戦略を持つ設定（`.ndf/project.json`）の中身。ファイルが無ければ空。"""
+        found = self.read(settings.definition("project.phase").file)
+        return {} if found is None else found
+
 
 @dataclass(frozen=True)
 class Item:

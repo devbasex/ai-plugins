@@ -10,6 +10,7 @@ Stop の変更要求の合計と、同じ拒否の回数と、guard が Tool の
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -130,6 +131,19 @@ class Counter:
         counts = self.data["counts"]
         counts[key] = counts.get(key, 0) + 1  # noqa: NDF502 ファイル: 初めてのキーは 0 回
         return counts[key]
+
+    def first_time(self, key: str, text: str) -> bool:
+        """この会話で、guard `key` が同じ文 `text` をまだ出していなければ覚えて真。入力が替わっても数え直さない。数えない数え手は真（出す側に倒す）。
+
+        `told` は `_fresh` に足さない（足すと `told` を持たない今の状態のファイルを壊れたとして読む）。"""
+        if not self.usable:
+            return True
+        said = self.data.setdefault("told", {}).setdefault(key, [])
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        if digest in said:
+            return False
+        said.append(digest)
+        return True
 
     def remember(self, key: str, item: str, value: dict, keep: int) -> None:
         """`memo[key]` に今の入力の番号を添えて `item` の値を置く。入力の替わった値と、`keep` を超えた古い値を消す。

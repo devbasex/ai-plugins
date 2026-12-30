@@ -60,5 +60,4 @@ def stable_route(run: Run) -> dict[str, Any]:
     asked = _asked_by_person(run)
     if asked is not None:
         return approval_route.person_route(approval_route.GATE, asked)
-    key = f"{approval_route.STRATEGY}.release.version_form"
-    return approval_route.always_route(key, run.strategy.version_form, "stable のリリースは、いつも承認を待つ")
+    return approval_route.always_route(approval_route.VERSION_FORM, run.strategy.version_form, approval_route.STABLE_SAID)

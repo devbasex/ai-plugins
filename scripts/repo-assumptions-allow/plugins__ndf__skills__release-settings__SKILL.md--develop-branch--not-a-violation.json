@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/skills/release-settings/SKILL.md",
+  "name": "develop-branch",
+  "count": 1,
+  "kind": "not-a-violation",
+  "reason": "description のトリガ語。開発のブランチを使うかを人が決めたいときの言い方で、対象リポジトリに develop があると仮定しない"
+}

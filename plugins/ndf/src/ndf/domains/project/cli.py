@@ -6,6 +6,7 @@
     ndf project branch-strategy <init|measure|write|remove> [--kind <種類>] [--answers <ファイル>] [--result <ファイル>]
                         [--digest <ハッシュ>] [--choice <質問の ID>] [--dry-run] [--root <ディレクトリ>]  # ブランチ戦略の設定を作る・測る・書く・消す
     ndf project schema  [--out <ファイル>]                                                # 設定の JSON Schema を出す
+    ndf project approval [--root <ディレクトリ>]                                    # 承認の道筋と、設定を替えたときの違いを出す
     ndf project protect [--digest <ハッシュ>] [--root <ディレクトリ>]                   # 設定から GitHub の ruleset を作る・直す
 
 `check` の終了コード: 0 = 新しい / 3 = 無い・古い（`--force` なら新しくても 3。種類 `not_applicable`）/ 2 = 壊れている
@@ -18,6 +19,9 @@
 を 1 行の JSON で出す。終了コードは ok 0・ask 3・stopped 1・読めない 2。
 書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
 ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。
+
+`approval` はメインディレクトリの設定から、Issue の PR と版上げの PR ごとに、待つもの・マージする主体・理由の設定・値を 1 つ替えたときの
+違い・使う Skill を返す（`core.approval_route.current_routes`）。設定を書かず、GitHub も呼ばない。0 = 返せた / 2 = 設定が壊れている / 1 = git の外。
 
 `protect` は設定から NDF が前提にする GitHub の ruleset（本番ブランチ・リリースのタグ）を組み、`--digest` が無ければ
 差分とハッシュを示すだけ、合えば変える（`protect_cli`）。
@@ -37,6 +41,7 @@ from filelock import FileLock, Timeout
 from ndf import cli, contracts
 from ndf.adapters import git
 from ndf.contracts import limits, result
+from ndf.core import approval_route
 from ndf.core import branch_strategy as bs
 from ndf.core import places
 from ndf.core.production_merge import DELIVERIES
@@ -75,6 +80,19 @@ def _check(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "unknown", f"判定できない: {'；'.join(got.reasons)}", items=items))
     label = "無い" if got.kind == check.MISSING else "古い"
     return result.emit(result.stopped(TOOL, "not_applicable", "；".join(got.reasons), summary=f"設定が{label}", items=items))
+
+
+def _approval(args: argparse.Namespace) -> int:
+    try:
+        decl = check.load(check.repo_dirs(Path(args.root).resolve()).main)
+        rows = approval_route.current_routes(decl if decl is not None else {})
+    except check.CheckError as exc:
+        return result.emit(result.stopped(TOOL, "unknown", f"設定を読む場所が分からない: {exc}"))
+    except (jsonfile.JsonFileError, bs.StrategyError) as exc:
+        return result.emit(result.stopped(TOOL, "invalid", f"設定が壊れているので、承認の道筋を決められない: {exc}"))
+    issue, bump = rows
+    summary = f"Issue の PR: {issue['cause']['text']}。版上げの PR: {bump['cause']['text']}"
+    return result.emit(result.result(TOOL, result.OK, summary, items=[{"kind": "approval", **row} for row in rows]))
 
 
 def _gh_repo(repo: git.Git, remote: str) -> Optional[str]:
@@ -339,6 +357,9 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--dry-run", action="store_true", help="init で書かずに差分とハッシュだけを示す")
     b.add_argument("--root", default=".", help="リポジトリの作業場所")
     b.set_defaults(handler=strategy_cli.handle)
+    a = sub.add_parser("approval", help="今の設定で承認が必要か・受ける所・マージする主体と、値を替えたときの違いを返す（書かない）")
+    a.add_argument("--root", default=".", help="リポジトリの作業場所")
+    a.set_defaults(handler=_approval)
     g = sub.add_parser("protect", help="設定から GitHub の ruleset を作り、ずれていれば直す（--digest が無ければ差分だけ）")
     g.add_argument("--digest", help="示した差分のハッシュ。合うときだけ GitHub の設定を変える")
     g.add_argument("--root", default=".", help="リポジトリの作業場所")
