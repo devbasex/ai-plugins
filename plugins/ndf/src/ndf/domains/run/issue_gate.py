@@ -8,7 +8,9 @@ Off の間と、即時修正の PR には置かず、今の題と本文をその
 | 工程を始める前・AI への指示・PR を出す前・マージを送る直前 | `admit` | 確かめと承認の進め方（`issue_admission`）を通す。流せなければ `NotAdmitted` で止まる |
 | 工程の途中で、機械が条件の行などを読む所 | `known` | 確かめずに、基準の内容だけを返す（動いている工程を止めない） |
 
-どちらも基準の内容（本人が書いたか承認した文と、取り入れた文）だけを返すので、承認の無い文は工程に渡らない。
+AI への指示に載せるコメントは、`comments` が `issue_comment_admission` で確かめて選ぶ（#7682）。渡せないものがあっても、工程は止めない。
+
+`admit` と `known` は、どちらも基準の内容（本人が書いたか承認した文と、取り入れた文）だけを返すので、承認の無い文は工程に渡らない。
 止まりは種類 `issue_approval` と止まった工程を残し、承認の後にもう一度実行すると、その工程から続く。
 """
 
@@ -22,16 +24,31 @@ from typing import Any, Optional
 from ndf.adapters import http
 from ndf.core import settings
 from ndf.domains.ask import window
-from ndf.domains.run import claims, issue_admission, issue_approval, outage, queue_slot, record, step_settings, stops
+from ndf.domains.run import (
+    claims,
+    issue_admission,
+    issue_approval,
+    issue_comment_admission,
+    outage,
+    queue_slot,
+    record,
+    step_settings,
+    stops,
+)
 from ndf.domains.run.ai import Failed
-from ndf.domains.run.flow import ISSUE_CHECKS, Job
+from ndf.domains.run.flow import DONE, ISSUE_CHECKS, Job
 from ndf.domains.run.issue_authorship import Baseline
+from ndf.domains.run.issue_comments import Handed
 from ndf.domains.run.outside import NotAdmitted
 from ndf.domains.run.spend import Spend
 
 FEATURE = f"{settings.FEATURES}.issue_approval"
 # 記録の項目: 守りの効き始め。`since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、始めから守る実行なら None
 MARK, SINCE = "issue_approval", "since"
+# 題と本文の覚え（`ISSUE_CHECKS`）の中の、コメントの覚え（`issue_comment_admission.admit_comments` の `kept`）
+COMMENT_CHECKS = "comment_checks"
+# 記録の項目: 本人の承認なしで取り入れて AI へ渡した、メンバーのコメント。証跡（`adopted`）と同じ形の行に、コメントの ID を足したもの
+ADOPTED_COMMENTS = "adopted_comments"
 
 
 def put_gate(job: Job) -> None:
@@ -45,11 +62,18 @@ def put_gate(job: Job) -> None:
     job.outside.gates[job.number] = Gate(job, is_named=queue_slot.ENV not in os.environ)
 
 
+def drop_finished_question(job: Job) -> None:
+    """マージまで終わった Issue の、回答を待つコメントの質問を取り下げる。"""
+    if job.number in job.outside.gates and job.data.get("status") == DONE:
+        issue_comment_admission.withdraw_question(job.main, job.number, "Issue の変更をマージしたので、この質問は使わない")
+
+
 class Gate:
     """作業 `job` の Issue の題と本文を読む口。`is_named` は、本人が番号を挙げて始めた実行か（はじめの 1 回の確かめにだけ使う）。"""
 
     def __init__(self, job: Job, is_named: bool) -> None:
         self._job, self._is_named = job, is_named
+        self._admitted: Optional[dict[str, Any]] = None  # 最後に返した基準の内容
 
     def admit(self) -> dict[str, Any]:
         """流してよい基準の内容。流せなければ `NotAdmitted`。接続の切れと、利用上限のように待てば直る AI の失敗は、その失敗のまま上げる。"""
@@ -79,7 +103,22 @@ class Gate:
         if base is None:
             step = self._job.data.get("step") or claims.STEP
             raise NotAdmitted(f"Issue の題と本文を使わずに止まった: {why}", note=stops.approval_note(step))
-        return {"title": base.title, "body": base.body}
+        self._admitted = {"title": base.title, "body": base.body}
+        return dict(self._admitted)
+
+    def comments(self) -> Handed:
+        """AI へ渡すコメントの章。ほかの人の新しいコメントを確かめ、確かめの覚えと、取り入れて渡したコメントを記録に残す。"""
+        job, base = self._job, self._admitted or self.known()
+        before = job.data[ISSUE_CHECKS] if ISSUE_CHECKS in job.data else {}
+        kept = copy.deepcopy(before[COMMENT_CHECKS]) if COMMENT_CHECKS in before else {}
+        desk = issue_admission.Desk(job.outside.tracker(), job.main, self._tell)
+        got = issue_comment_admission.admit_comments(desk, job.number, (base["title"], base["body"]), kept)
+        used = job.data[ADOPTED_COMMENTS] if ADOPTED_COMMENTS in job.data else []
+        new = [row for row in got.adopted if row not in used]
+        job.save(**{ISSUE_CHECKS: {**before, COMMENT_CHECKS: kept}}, **({ADOPTED_COMMENTS: [*used, *new]} if new else {}))
+        for spent, account in got.calls:
+            job.charge(spent, account)
+        return got.handed
 
     def _tell(self, text: str) -> None:
         """本人へ知らせる。知らせの口（Slack）へ送れなくても、標準エラーには出ているので続ける。"""

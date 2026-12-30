@@ -17,17 +17,21 @@ from typing import Any, Optional
 from ndf import child_command
 from ndf.contracts import limits
 from ndf.core.json_files import read_json
-from ndf.domains.ask import files
+from ndf.domains.ask import files, issue_ask
 
 LIMIT = "ask.reflect"
 # 後処理を呼ぶ `ndf supervisor` のオプション（人は打たない）
 OPTION = "--reflect-answers"
-# Issue の承認の回答から証跡を書く `ndf run` のオプション（人は打たない）と、その結果: 証跡がある・質問の後に題か本文が変わった
+# Issue の承認の回答から証跡を書く `ndf run` のオプション（人は打たない）と、その結果: 証跡がある・質問の後に題か本文が変わった・
+# 質問の後に、コメントの一部が変わったか消えた・すべてが変わったか消えた
 RECORD_OPTION = "--record-approval"
 OUTCOME, RECORDED, STALE = "outcome", "recorded", "stale"
+COMMENTS_PARTLY, COMMENTS_STALE = "comments_partly", "comments_stale"
 _APPROVAL_SAID = {
     RECORDED: "。Issue に証跡を残した",
     STALE: "。質問の後に Issue の題か本文が変わったので、この回答は使わない。新しい内容を確かめてから、もう一度聞く",
+    COMMENTS_PARTLY: "。Issue に証跡を残した。質問の後に文が変わったか消えたコメントは、決めなかったものとして、残っていれば確かめ直す",
+    COMMENTS_STALE: "。質問の後に、載せたコメントがすべて変わったか消えたので、この回答は使わない。残っていれば確かめ直す",
 }
 
 
@@ -52,7 +56,8 @@ def record_issue_approval(folder: Path, question: dict[str, Any]) -> str:
     if kept is not None:
         return _APPROVAL_SAID[kept[OUTCOME]]
     print(f"質問 {question['id']} の回答の証跡を Issue に書けない: {failure}", file=sys.stderr, flush=True)
-    return "。Issue にはまだ証跡を書けていないので、作業は始まらない。同じ回答をもう一度渡すとやり直す"
+    left = "コメントは渡らない" if issue_ask.COMMENTS in question else "作業は始まらない"
+    return f"。Issue にはまだ証跡を書けていないので、{left}。同じ回答をもう一度渡すとやり直す"
 
 
 def _run_after_answer(repo: Path, tool: str, *args: str) -> Optional[str]:

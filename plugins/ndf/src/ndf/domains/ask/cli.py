@@ -457,6 +457,8 @@ def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optio
         return "invalid", f"--option に回答を 1 つ渡す（{'・'.join(labels)}）"
     if option is not None and option not in labels:
         return "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"
+    if option is not None and (unread := issue_ask.unread_numbers(question, option, note)) is not None:
+        return "invalid", unread
     refused = intake.organizer_refusal(question, os.environ) or approval_proof.question_refusal(question, option)
     return None if refused is None else ("refused", refused)
 
