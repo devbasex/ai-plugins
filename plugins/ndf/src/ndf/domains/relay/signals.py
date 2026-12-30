@@ -542,7 +542,7 @@ def write_activity(
     """`activity.json` に時刻・セッション・応答・バックグラウンドの作業の一覧を書く。書けなければ偽（診断の記録なので conductor の応答を止めない）。
 
     `tasks` は Stop の hook の入力の生の値。リストでなければ、観測できなかったことを表す `null` を書く（空のリストと分ける）。
-    `reply` はこの Stop が終えた応答（会話の記録の最後の `assistant` の `uuid`。`observe.reply_id`）。読む側はこの値で
+    `reply` はこの Stop が終えた応答（会話の記録の最後の `assistant` の `uuid`）。読む側はこの値で
     今の応答の記録かを確かめる（時刻で比べると、同じ秒に入った前の Stop の記録と区別できない）。読めなければ `null`。
     `launch` は hook の環境の起動の ID。ラッパーは同じ起動の記録の `session_id` で、自動要約の後の会話の ID を追う（#6212）。
     """
