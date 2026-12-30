@@ -107,6 +107,25 @@ def test_期待どおりでも残りの条件があれば閉じない(main: Path
     assert (got["checked"], got["closed"], issues.closed) == (True, False, [])
 
 
+def test_期待どおりをやり直しても_チェックと結果の行を重ねず_閉じ直さない(main: Path) -> None:
+    question, issues = _answered(main, "期待どおり"), Issues()
+    verifications.change_issue(question, issues)
+    before = issues.bodies[123]
+    got = verifications.change_issue(question, issues)
+    assert (got["checked"], got["closed"], issues.closed, issues.bodies[123]) == (True, False, [123], before)
+
+
+@pytest.mark.parametrize(
+    ("condition", "body"),
+    [("本文に無い条件", BODY), ("本物の SSO で AWS にログインできることを確かめる", "着手の条件の章が無い本文\n")],
+)
+def test_期待どおりでも_本文に条件の行が無ければ結果の行だけを書き_閉じない(main: Path, condition: str, body: str) -> None:
+    issues = Issues(body)
+    got = verifications.change_issue(_answered(main, "期待どおり", condition=condition), issues)
+    assert (got["checked"], got["closed"], issues.closed) == (False, False, [])
+    assert issues.bodies[123].startswith(body.rstrip()) and issues.bodies[123].count("- 期待どおり: AWS") == 1
+
+
 def test_手順の番号が無い回答でも_理由を添えて不具合を起票する(main: Path) -> None:
     """選ぶだけで回答する利用者は、手順が 2 つ以上なら違った手順の番号を渡さない（#6701）。"""
     issues = Issues()
