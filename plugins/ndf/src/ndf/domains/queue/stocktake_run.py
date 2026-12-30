@@ -290,25 +290,26 @@ def _depth_row(name: str) -> dict[str, Any]:
     return {"depth": name, "fixed": 0, "closed": 0, "pending": [], "summary": None, "error": None}
 
 
+def _drop_waiting(row: dict[str, Any], waiting: Waiting) -> None:
+    """深さの行から、確かめ待ちの Issue を捨てる。`wanted` には、逆に確かめ待ちのものだけを残す（#7674）。"""
+    operations = row[OPERATIONS] if OPERATIONS in row else []
+    held = waiting({*row[WANTED], *operations, *(r["issue"] for r in [*row["pending"], *row[UNNEEDED]])})
+    row[WANTED] = [n for n in row[WANTED] if n in held]
+    row.update({k: [r for r in row[k] if r["issue"] not in held] for k in ("pending", UNNEEDED)})
+    if operations:
+        row[OPERATIONS] = [n for n in operations if n not in held]
+
+
 def _run_depth(ask: Ask, name: str, since: str, approved: Sequence[int], waiting: Waiting) -> tuple[dict[str, Any], Spend]:
-    """深さ `name` を 1 回流した行と使用量。AI が進められないと返した・失敗したら `error` に理由を残す。
-    確かめ待ちの Issue は、判断待ち・操作だけ・不要の行に載っていても捨て、`wanted` には確かめ待ちのものだけを残す（#7674）。"""
+    """深さ `name` を 1 回流した行と使用量。AI が進められないと返した・失敗したら `error` に理由を残す。"""
     row = _depth_row(name)
     try:
         answer, spent = ask(name, since, approved)
     except Failed as exc:
         return {**row, "error": exc.reason}, exc.spent
     row.update({k: answer[k] for k in ("fixed", "closed", "pending", "summary")})
-    if operation.HANDS_OVER:
-        row[OPERATIONS] = answer[OPERATIONS] if OPERATIONS in answer else []
-    row[UNNEEDED] = answer[UNNEEDED] if UNNEEDED in answer else []
-    wanted = answer[WANTED] if WANTED in answer else []
-    operations = row[OPERATIONS] if OPERATIONS in row else []
-    held = waiting({*wanted, *operations, *(r["issue"] for r in [*row["pending"], *row[UNNEEDED]])})
-    row[WANTED] = [n for n in wanted if n in held]
-    row.update({k: [r for r in row[k] if r["issue"] not in held] for k in ("pending", UNNEEDED)})
-    if operations:
-        row[OPERATIONS] = [n for n in operations if n not in held]
+    row.update({k: answer[k] if k in answer else [] for k in (*((OPERATIONS,) if operation.HANDS_OVER else ()), UNNEEDED, WANTED)})
+    _drop_waiting(row, waiting)
     blocked = answer["blocked"]
     if blocked is not None and blocked.strip():
         row["error"] = blocked.strip()
