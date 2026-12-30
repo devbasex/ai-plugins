@@ -75,8 +75,8 @@ def play(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
 
 
 def _asking(job: Job, step: Mapping[str, Any], form: str, result: Optional[str]) -> Waiting:
-    """工程の定義の質問 `form` を出して記録に残す。`result` は先の質問（遊んだ結果）の回答。"""
-    title = job.outside.issue(job.number)["title"]
+    """工程の定義の質問 `form` を出して記録に残す。`result` は先の質問（遊んだ結果）の回答。題を読めなければ、止めずにそう書いて出す。"""
+    title = call_or_say(job, "遊んで確かめる質問に書く Issue の題を読めない", lambda: job.outside.issue(job.number)["title"], "")
     question = asks.open_question(job.main, step[form], job.number, title, job.data[URL])
     job.save(**{WAITED: {"form": form, "question": question["id"], "result": result}})
     return _play_wait(job, question["id"])
