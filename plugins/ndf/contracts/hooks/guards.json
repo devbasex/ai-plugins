@@ -131,6 +131,20 @@
       "fail_closed": false
     },
     {
+      "name": "repo-split",
+      "summary": "UserPromptSubmit の人の文と、PreToolUse の Bash のリポジトリの作成・追加・履歴の切り出しのコマンド（どちらも hooks/repo-split-phrases.json）から、実装済みの機能を別のリポジトリへ移す作業の始まりを見分け、Skill repository-split を 1 行で示す。止めない。人の文とコマンドを同じキーで数え、同じ会話では 1 回だけ出す。ほかの guard が止めた呼び出し、.ndf/ を持たないリポジトリ、NDF が起動した AI の会話（NDF_AI_CHILD と params.ai_roles の役）では出さない（#7704 の決定 4）",
+      "module": "ndf.domains.hooks.guards.repo_split",
+      "events": ["UserPromptSubmit", "PreToolUse"],
+      "tools": [],
+      "order": 64,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {"ai_roles": ["secretary", "worker", "referee"]},
+      "fail_closed": false
+    },
+    {
       "name": "context-limit",
       "summary": "PostToolUse で判断開始の値（上限の設定の context.decide-from）を超えたことを利用者の入力ごとに 1 度知らせ、PreToolUse で、文脈の量が運用上限（上限の設定の context.limit・NDF_CONTEXT_LIMIT）以上の呼び出しを、引継ぎに要るものを除いて止め続ける（拒否を数えない。SF12・#3995）。上限の延長の回答を待つ間は止めず、延ばした会話では 2 つの値を延ばした量だけ高く読む（#7141）",
       "module": "ndf.domains.hooks.guards.context_limit",

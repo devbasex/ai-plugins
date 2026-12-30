@@ -47,8 +47,8 @@ def sentences_of(text: str) -> list[str]:
     return ["".join(s.split()).lower() for s in _SENTENCE_END.split(unicodedata.normalize("NFKC", text))]
 
 
-def asks_transfer(text: str, phrases: Mapping[str, Any]) -> bool:
-    """引き継ぎの頼みの文があるか。"""
+def asks_move(text: str, phrases: Mapping[str, Any]) -> bool:
+    """渡す先と動きのそろった頼みの文があるか（guard `repo-split` も同じ形の表で使う）。"""
     return any(_sentence_asks(sentence, phrases) for sentence in sentences_of(text))
 
 
@@ -71,4 +71,4 @@ def person_says(ctx, svc, table: str, means: Callable[[str, Mapping[str, Any]], 
 
 
 def check(ctx, svc) -> Optional[Verdict]:
-    return advise(TEXT) if person_says(ctx, svc, PHRASES, asks_transfer) else None
+    return advise(TEXT) if person_says(ctx, svc, PHRASES, asks_move) else None
