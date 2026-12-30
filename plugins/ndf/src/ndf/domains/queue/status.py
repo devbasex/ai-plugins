@@ -100,6 +100,7 @@ from ndf.domains.queue.shape import (
     CONTINUES,
     DISK,
     FILTER_FAULT,
+    GONE_KEYS,
     MAIN_BEHIND,
     ESCALATED,
     FACTS,
@@ -152,6 +153,8 @@ AUTH_STOPPED = "auth_stopped"
 DISK_LOW = "disk_low"
 # 対象のチケットの抽出条件を使えないので、新しい Issue を始めないリポジトリの結果（#7178）
 FILTER_STOPPED = "filter_stopped"
+# 公開の設定から外したキーが残っているので、判断も起動もしないリポジトリの結果（#7719）
+GONE_STOPPED = "gone_keys_stopped"
 # 承認を待つが、PR の先頭・CI・衝突が揃うまで問わない項目の result（#6399）
 APPROVAL_HELD = "approval_held"
 # 状態の形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない。
@@ -602,6 +605,15 @@ def _filter_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, An
     ]
 
 
+def _gone_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """公開の設定から外したキーが残り、判断と起動を止めているリポジトリの項目（#7719）。"""
+    return [
+        {"kind": GONE_KEYS, "name": main, "repo": main, "result": GONE_STOPPED, "reason": entry[GONE_KEYS]}
+        for main, entry in entries.items()
+        if entry.get(GONE_KEYS)
+    ]
+
+
 def _behind_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
     """早送りを見送ったまま遅れているメインディレクトリの項目（#7394）。"""
     return [
@@ -865,7 +877,7 @@ def _all_items(
     items = [
         item for main, entry in entries.items() for item in _repo_items(main, entry, common + connections.wait_kinds(state, main), own)
     ]
-    stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries)
+    stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _gone_items(entries)
     return [_with_audience(item) for item in items + stopped + _behind_items(entries) + _request_items()]
 
 
