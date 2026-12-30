@@ -333,6 +333,17 @@ def redesign_of(body: Optional[str]) -> Optional[str]:
     return design if _change_left(same) else None
 
 
+def redesigned_row(body: str, unmet: Iterable[str]) -> Optional[str]:
+    """マージ済みの PR の残り `unmet` のうち、「変更要求」に沿って直した設計の承認の行。無ければ None（#7639）。
+    直した設計がマージされても、その承認の行が本文 `body` に足されるまで、`redesign_of` は直す前の設計を返す。直した設計の PR は、
+    直す前の PR より番号が大きい。"""
+    rejected = _pull_number(redesign_of(body))
+    if rejected is None:
+        return None
+    rows = {text: _pull_number(design_gate.pr_in(text)) for text in start_conditions.design_approvals(unmet)}
+    return next((text for text, number in rows.items() if number is not None and int(number) > int(rejected)), None)
+
+
 def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
     """本文の受け入れ条件のチェックの無い `decide:` の行のうち、同じ判断の決まった記録（`_decision_records`）があるもの（照らす形 → 根拠）。
     `headings` は `ndf ask` の回答を写す章（`## 進行`・`## ndf supervisor の追記`）の見出しの頭（#6524・#6597）。"""

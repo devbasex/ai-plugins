@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.domains.queue import judge_materials
-from ndf.domains.queue.shape import open_asks, verifying_issues
+from ndf.domains.queue.shape import handing_over, open_asks, verifying_issues
 from ndf.domains.queue.wish_runs import OWN_MARK, issue_numbers, names_repo
 
 _REF = rf"{OWN_MARK}\d+"
@@ -114,5 +114,5 @@ def answer_of(
     """並び `queue` だけを変える、判断の回答と同じ形の値。人への質問は、流すと頼まれた Issue のもの以外を残す。"""
     schema = contracts.load_schema(judge_materials.SCHEMA)
     lists = [key for key in schema["required"] if schema["properties"][key].get("type") == "array"]
-    kept = [a for a in open_asks(entry) if a["issue"] not in queue]
+    kept = [a for a in open_asks(entry) if a["issue"] not in queue and a not in handing_over(entry)]  # 引き継ぐ途中の質問は計画が残す
     return {**{key: [] for key in lists}, "queue": list(queue), "ask": kept, "release": None, "evidence": evidence}

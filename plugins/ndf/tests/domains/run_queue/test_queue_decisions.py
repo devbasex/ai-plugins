@@ -13,11 +13,11 @@ import pytest
 from ndf.core import places
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.ask import store
-from ndf.domains.queue import decisions, judge_materials, notices, observe, plan, referee, settle, shape, start_waits, status
+from ndf.domains.queue import decisions, events, judge_materials, notices, observe, plan, referee, settle, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
 
-from ndf.domains.run import leftover, start_conditions
+from ndf.domains.run import leftover, requirement_gate, start_conditions
 
 from .test_queue_plan import Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
 from .test_queue_verifications import Issues
@@ -609,3 +609,91 @@ def test_7621_着手の条件に行が無ければ_設計への変更要求だ�
     got = decisions.apply_answer(question, issues)
     assert (f"- [x] {condition}（{option}: オーナー・{AT}）" in issues.bodies[123]) is added
     assert (got["checked"], got["closed"], issues.closed) == (False, False, [123])
+
+
+# --- 質問の取り下げと、2 つの経路の承認の質問（#7639） ---------------------------------------------------------------------
+
+EARLIER = {"issue": 123, "question": "直した設計を承認するか", "why": "approval"}
+
+
+def _states(main: Path) -> list[str]:
+    return [q["state"] for q in store.questions(places.prepare("ndf-ask", main), True)]
+
+
+def _retract(main: Path, why: str) -> None:
+    (waiting,) = store.questions(places.prepare("ndf-ask", main), False)
+    decisions.retract_decision(str(main), waiting["id"], why)
+
+
+@pytest.mark.parametrize("condition", [DECIDE, DESIGN], ids=["方針", "設計"])
+def test_決まらないまま質問を取り下げても_行が残っていれば_1_件だけ出し直す(main: Path, condition: str) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {condition}\n")
+    entry = _cycle(world, main)
+    _retract(main, "重なりとみて取り下げた")
+    row = entry[shape.WAITS][0]
+    assert decisions.decision_ids(row, decisions.asked(str(main))) == []  # 取り下げた質問への回答を案内しない
+    entry = _cycle(world, main, entry)
+    _cycle(world, main, entry)
+    assert _states(main) == [store.RETRACTED, store.WAITING]
+
+
+def test_必要でなくなって取り下げた承認は_行が残っていても出し直さない(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    entry = _cycle(world, main)
+    _retract(main, requirement_gate.WITHDRAWN)
+    _cycle(world, main, entry)
+    assert _states(main) == [store.RETRACTED]
+
+
+def _gate_cycle(world: World, main: Path, entry: dict[str, Any]) -> dict[str, Any]:
+    """条件待ちを読んで質問を出すまで。人だけが回答する行を、判断の AI を待たずに上げる。"""
+    observe.read_waits(world, str(main), entry)  # type: ignore[arg-type]
+    observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    return entry
+
+
+def test_先に人へ出した承認の質問は_行の質問が人へ出るまで残り_出たら消えて_置き換えたことが捌く側へ届く(
+    main: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(decisions.intake, "entry", lambda _env, issue, gate: {"state": store.files.HELD, "issue": issue, "gate": gate})
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    entry = _gate_cycle(world, main, {**shape.new_entry(), "authors": "all", "asks": [EARLIER]})
+    (asked,) = decisions.asked(str(main)).values()
+    assert [a["question"] for a in shape.open_asks(entry)] == [EARLIER["question"]]  # 質問はまだ受け付けにある
+    assert EARLIER["question"] in asked["recommendation"]["reason"]
+    state = {**shape.initial(), "repos": {str(main): entry}}
+    events.note_escalated(state, str(main), [])
+    assert EARLIER["question"] in state[events.EVENTS][-1]["reason"]  # `--wait` で捌く側へ届く
+
+    judged = {"answer": answer()}
+    settle.settle_answer(world, str(main), entry, judged, [])  # type: ignore[arg-type]  # 判断が挟まっても消えない
+    assert [a["question"] for a in shape.open_asks(entry)] == [EARLIER["question"]]
+
+    monkeypatch.setattr(decisions.intake, "shown", lambda _question: True)  # 人へ出た
+    entry = _gate_cycle(world, main, entry)
+    assert entry["asks"] == [] and _states(main) == [store.WAITING]
+
+
+def test_受け付けを通らない窓口では_行の質問を出した周に_先の承認の質問を消し_2_つ並べない(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    other = {**EARLIER, "issue": 9}
+    entry = _gate_cycle(world, main, {**shape.new_entry(), "authors": "all", "asks": [EARLIER, other]})
+    assert entry["asks"] == [other] and _states(main) == [store.WAITING]
+
+
+def test_行の質問を出せなければ_先の承認の質問を残す(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("届かない")
+
+    monkeypatch.setattr(world, "ask_decision", broken)
+    entry = _gate_cycle(world, main, {**shape.new_entry(), "authors": "all", "asks": [EARLIER]})
+    assert [a["question"] for a in shape.open_asks(entry)] == [EARLIER["question"]]
+
+
+def test_行の質問が待っている承認を_判断の_AI_が問うと返しても_質問を足さない(main: Path) -> None:
+    world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
+    entry = _gate_cycle(world, main, {**shape.new_entry(), "authors": "all"})
+    settle.settle_answer(world, str(main), entry, {"answer": answer(ask=[EARLIER])}, [])  # type: ignore[arg-type]
+    assert entry["asks"] == [] and _states(main) == [store.WAITING]

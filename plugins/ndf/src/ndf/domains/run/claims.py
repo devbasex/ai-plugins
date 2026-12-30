@@ -96,6 +96,7 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
 def _work_left(job: flow.Job, outside: Outside) -> bool:
     """マージ済みの PR を読み、この Issue にまだ流す作業があるかを返す。残りが確かめだけなら、ロックを外して流さずに終える（#6059）。
     本文の `## 着手の条件` が揃った後なら、残りの確かめを行うので流す（#6154）。
+    「変更要求」に沿って直した設計がマージ済みなら、その承認の回答があるまで流さない（`criteria_marks.redesigned_row`。#7639）。
 
     PR を出した後の続きは、自分の PR なので読まない。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
     PR を読めなければ、同じ内容の PR を出さないように止まりにする。"""
@@ -108,7 +109,12 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
             return True
         # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
         found["unmet"] = start_conditions.with_design_pr(found["unmet"], pull_url(outside.repo, pull.number))
-        waits = _checks_only(found, outside.issue(job.number)["body"]) and not outside.start_settled(job.number)
+        body = outside.issue(job.number)["body"]
+        redesigned = criteria_marks.redesigned_row(body, found["unmet"])
+        if redesigned is not None:  # 直した設計の承認の行がまだ本文に無い。足して回答を待ち、同じ設計をもう一度直さない（#7639）
+            left = [c["text"] for c in start_conditions.read_conditions(body) if not c["checked"]]
+            outside.wait_on(job.number, [redesigned, *left])
+        waits = redesigned is not None or (_checks_only(found, body) and not outside.start_settled(job.number))
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
         _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
         return False

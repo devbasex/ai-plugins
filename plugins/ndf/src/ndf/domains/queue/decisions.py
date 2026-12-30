@@ -2,8 +2,8 @@
 オーガナイザーへ上げたもの（`referee`。#6488）を、`ndf ask` の質問で 1 回だけ聞き、回答で Issue を変える（#6437）。
 
 設計の承認・方針の選択のような、決めれば進む条件を、人の作業待ち（`human:`）に埋もれさせず、質問として出すためである。
-質問は行ごとに 1 回だけ出す。出したかは状態の保存先の質問（`decide` に Issue と行の文を持つ）から読むので、周の境と
-バージョンの更新の後も出し直さない。回答はサイクルの始めに Issue へ写し、写した結果のファイル（`ask-applied`）を書く。
+質問は行ごとに 1 つだけ出す。出したかは状態の保存先の質問（`decide` に Issue と行の文を持つ）から読むので、周の境と
+バージョンの更新の後も重ねない。決まらないまま取り下げた質問は、行が残っていれば出し直す（#7639）。回答はサイクルの始めに Issue へ写し、写した結果のファイル（`ask-applied`）を書く。
 
 | 回答 | 対象の Issue に行うこと |
 | --- | --- |
@@ -38,7 +38,6 @@ from ndf.domains.run import (
     criteria_marks,
     design_ahead,
     design_gate,
-    design_move,
     design_only,
     leftover,
     requirement_gate,
@@ -104,16 +103,28 @@ def asked(main: str) -> dict[Key, dict[str, Any]]:
     }
 
 
-def _moved_to_requirement(question: Mapping[str, Any]) -> bool:
-    """質問 `question` を、要求の承認に置き換えて取り下げたか。"""
-    return question["state"] == files.RETRACTED and question[files.RETRACTED]["reason"] == design_move.REPLACED
+def _retracted_open(question: Mapping[str, Any]) -> bool:
+    """質問 `question` を、決まらないまま取り下げたか。承認が必要でなくなって取り下げたもの（`requirement_gate.WITHDRAWN`）は除く。"""
+    return question["state"] == files.RETRACTED and question[files.RETRACTED]["reason"] != requirement_gate.WITHDRAWN
+
+
+def _question_of(done: Mapping[Key, Mapping[str, Any]], key: Key) -> Optional[Mapping[str, Any]]:
+    """決めることの行 `key` に出した質問。まだ出していないか、決まらないまま取り下げたなら None（#7639）。"""
+    found = done.get(key)
+    return None if found is None or _retracted_open(found) else found
 
 
 def to_ask(waits: Sequence[Mapping[str, Any]], done: Mapping[Key, Mapping[str, Any]]) -> list[Key]:
-    """まだ質問を出していない、決まっていない `decide:` の行（Issue の番号・行の文）。
-    要求の承認に置き換えて取り下げた質問しか無い設計の承認も含む。設計の承認へ戻したときに、もう一度問うためである（#7278）。"""
+    """回答を待つ質問も回答も無い、決まっていない `decide:` の行（Issue の番号・行の文）。
+    質問を取り下げても行が残っていれば、もう一度問う。問わないと、人だけが回答する承認が誰にも届かないまま止まるためである（#7639）。"""
     rows = [(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w)]
-    return [key for key in rows if key not in done or _moved_to_requirement(done[key])]
+    return [key for key in rows if _question_of(done, key) is None]
+
+
+def reaches_person(done: Mapping[Key, Mapping[str, Any]], key: Key) -> bool:
+    """決めることの行 `key` の質問が、人へ出たか（オーガナイザーの受け付けにある間は偽）。"""
+    question = _question_of(done, key)
+    return question is not None and intake.shown(question)
 
 
 class Design(NamedTuple):
@@ -357,7 +368,7 @@ def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]
     """決まっていない `decide:` の行と、回答の仕方。質問をまだ出していなければ、次のサイクルで出すと書く。"""
     parts = []
     for c in start_waits.decisions_of(row):
-        q = done.get((row["issue"], c["text"]))
+        q = _question_of(done, (row["issue"], c["text"]))
         guide = (
             "次のサイクルで質問を出す" if q is None else decision_guide(q["id"]) if intake.shown(q) else "オーガナイザーの受け付けにある"
         )
@@ -368,7 +379,7 @@ def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]
 def decision_ids(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> list[str]:
     """決まっていない `decide:` の行のうち、質問を出してフロントに出すものの `ndf ask` の ID（行の順。#6475）。
     オーガナイザーの受け付けにある質問はフロントに出さない（#6518）。"""
-    found = (done.get((row["issue"], c["text"])) for c in start_waits.decisions_of(row))
+    found = (_question_of(done, (row["issue"], c["text"])) for c in start_waits.decisions_of(row))
     return [q["id"] for q in found if q is not None and intake.shown(q)]
 
 
