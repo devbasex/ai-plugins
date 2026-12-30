@@ -87,6 +87,8 @@ RELEASE_WITHDRAWN = "release_withdrawn"
 # ものは `BUSY`（#6648）
 RELEASE_RUN = "release_run"
 RUNNING, WAITING, APPROVED, FAILED, DONE, BUSY = "running", "waiting", "approved", "failed", "done", "busy"
+# 承認した版上げの項目が持つ、人が承認した先頭のコミット。続きの起動の後も持ち、`BUSY` と一時的な失敗の後の起動が承認を引き継ぐ（#7740）
+APPROVED_HEAD = "approved_head"
 # 計画のリポジトリの、一時的な失敗（停止理由 `transient`）で終わった版上げを流し直した回数（`count`）・次に起動してよい時刻（`at`。UTC の
 # ISO 8601）・失敗の理由（`reason`）の項目。流し直していなければ None（#6622）
 RELEASE_RETRY = "release_retry"
@@ -308,6 +310,11 @@ def release_state(entry: Mapping[str, Any]) -> Optional[str]:
     """起動した版上げの状態。無ければ None。"""
     run = entry.get(RELEASE_RUN)  # 前の形の計画の途中の周には項目が無い
     return None if run is None else str(run["state"])
+
+
+def kept_approval(run: Mapping[str, Any]) -> dict[str, Any]:
+    """起動した版上げの項目 `run` が持つ承認（`APPROVED_HEAD`）。承認していなければ空（#7740）。"""
+    return {APPROVED_HEAD: run[APPROVED_HEAD]} if APPROVED_HEAD in run else {}
 
 
 def failed_pulls(reason: str) -> list[int]:

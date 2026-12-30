@@ -69,20 +69,19 @@ from ndf.core import issue_body, places
 from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
     admission,
-    debt_first,
     answers,
+    debt_first,
     decisions,
     design_moves,
     filed,
-    history,
     holds,
     open_pulls,
-    person_holds,
     operations,
     own_locks,
+    person_holds,
     referee,
+    release_end,
     release_fixes,
-    release_run,
     replies,
     run_progress,
     split_places,
@@ -111,32 +110,33 @@ from ndf.domains.queue.failures import (
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import AUTO_LEVEL
-from ndf.domains.queue.sub_patrols import DEBT
 from ndf.domains.queue.shape import (
-    ADMISSION,
-    BUSY,
     AB_STOPS,
+    ADMISSION,
     AGAIN,
     APPROVALS,
+    APPROVED,
+    APPROVED_HEAD,
     BASE_RED,
+    BUSY,
     CHECK_MISSING,
-    CUT,
-    CUT_OFF,
     CI_WAITING,
     CONTINUES,
+    CUT,
+    CUT_OFF,
     DISK,
-    FILTER_FAULT,
-    GONE_KEYS,
-    DONE,
-    FROZEN,
     ESCALATED,
     FACTS,
-    FAILED,
     FACTS_AT,
+    FAILED,
+    FILTER_FAULT,
     FINISHED,
     FIX_ENDED,
+    FROZEN,
+    GONE_KEYS,
     KNOWN,
     LAUNCH,
+    LOST_RUNS,
     NEWER_VERSION,
     NOT_ADMITTED,
     NOTICED,
@@ -146,14 +146,10 @@ from ndf.domains.queue.shape import (
     RELEASE_ANSWER,
     RELEASE_ASK,
     RELEASE_HELD,
-    RELEASE_RETRY,
     RELEASE_RUN,
     RELEASE_STOP,
-    RELEASE_TOLD,
     REPEATED,
-    LOST_RUNS,
     RETRIED,
-    RUNNING,
     SLOT_WANTED,
     STALLED,
     STUCK,
@@ -168,6 +164,7 @@ from ndf.domains.queue.shape import (
     failed_pulls,
     fix_of,
     issue_name,
+    kept_approval,
     locked_issues,
     person_held,
     release_row,
@@ -178,9 +175,8 @@ from ndf.domains.queue.shape import (
     unapproved_issues,
     waiting_issues,
 )
+from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks, transfers
 from ndf.domains.settings import scopes
-from ndf.domains.run import claims, flow, gate_brief, halt, on_github, queue_slot, record, report, talks, transfers
-from ndf.domains.run import material as approval_material
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -672,45 +668,15 @@ def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[d
     return expired
 
 
-def _with_told(level: str, approval: Mapping[str, Any], told: Optional[Mapping[str, Any]]) -> dict[str, Any]:
-    """MINOR・MAJOR の版上げの承認の材料に、判断の AI の材料 `told`（利用者への影響・種別の理由・元に戻す方法）を足す（#7138）。
-    別の種別の材料は使わず、取れなかったとする。本番ブランチを戻す PR（バージョンを持たない）には足さない。"""
-    if level == AUTO_LEVEL or "version" not in approval:
-        return dict(approval)
-    given = told["release_material"] if told is not None and told["level"] == level else None
-    return gate_brief.with_impact({**approval, **approval_material.told_release_items(given)})
-
-
-def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
-    """起動した版上げが終わっていれば結果を読み、承認待ちなら人への質問に、失敗なら理由つきで計画に残す。完了なら外す（#6010）。
-    一時的な失敗は、上限の設定の回数までは失敗として残さず、間を置いて同じ幅で流し直す（`release_run.next_retry`。#6622）。
-    承認待ちと失敗では、前の判断が残した次の版上げも捨てる（同じ所で止まるだけなので、次の判断が決め直す）。"""
-    if release_state(entry) != RUNNING or world.releasing(main):
+def _drop_moved_approval(world: World, main: str, entry: dict[str, Any]) -> None:
+    """続きの起動を待つ承認済みの版上げの、承認を待つ記録の先頭が、人が承認した先頭と違えば、承認を外して求め直させる（#7740）。
+    版上げの PR の先頭が記録の後に変わったかは、起動した `ndf run --release` が確かめる。"""
+    if release_state(entry) != APPROVED:
         return
-    got, level = world.release_result(main), entry[RELEASE_RUN]["level"]
-    history.note_end(entry, history.RELEASE, None, got["reason"] if got["state"] == FAILED else None, None)
-    retried, entry[RELEASE_RETRY] = entry.get(RELEASE_RETRY), None
-    if got["state"] == DONE:
-        entry[RELEASE_RUN] = None
-        filed.note_filed(entry, got["filed"] if "filed" in got else [], patrol=DEBT)  # 負債の Issue を流してよい範囲へ入れる（#6683）
-        return
-    entry["release"] = None
-    if got.pop(release_run.TRANSIENT, False):
-        entry[RELEASE_RETRY] = release_run.next_retry(retried, got["reason"], datetime.now(timezone.utc))
-        if entry[RELEASE_RETRY] is not None:  # 一時的な失敗は、間を置いて人の要望なしに流し直す（#6622）
-            entry[RELEASE_RUN], entry["release"] = None, level
-            return
-    if got["state"] == BUSY:  # ほかが版上げを進めている。止まりにせず、ロックが外れるのを待つ（#6648）
-        entry[RELEASE_RUN] = release_row(level, BUSY, got["reason"])
-        return
-    if got["state"] == WAITING:
-        got["approval"] = _with_told(level, got["approval"], entry.get(RELEASE_TOLD))
-    if got["state"] == WAITING and on_github.KEY in got["approval"]:
-        got["reason"] = f"{level} の版上げ: {got['approval'][on_github.KEY]['how']}。済むと、回答なしで続きを流す"
-    elif got["state"] == WAITING:  # 問うのは PR の先頭・CI・衝突が揃ってから（#6399）
-        entry[RELEASE_RUN] = answers.ask_release(world, main, level, got)
-        return
-    entry[RELEASE_RUN] = release_row(level, **got)
+    approval = kept_approval(entry[RELEASE_RUN])  # 前の形の計画は先頭を持たない
+    with _keep_previous("版上げの承認を待つ記録の先頭を読めない"):
+        if approval and world.asked_release_head(main) != approval[APPROVED_HEAD]:
+            entry[RELEASE_RUN] = None
 
 
 def _adopt_release_by_hand(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -723,7 +689,7 @@ def _adopt_release_by_hand(world: World, main: str, entry: dict[str, Any]) -> No
     with _keep_previous("手で打った版上げの承認待ちを読めない"):
         got = world.waiting_release(main)
         if got is not None:
-            approval = _with_told(got["level"], got["approval"], None)  # 判断を通っていないので、材料は取れなかったとする
+            approval = release_end.with_told(got["level"], got["approval"], None)  # 判断を通っていないので、材料は取れなかったとする
             entry[RELEASE_RUN] = answers.ask_release(world, main, got["level"], {"state": WAITING, "approval": approval})
             entry["release"] = None
 
@@ -736,8 +702,10 @@ def _recheck_busy_release(world: World, main: str, entry: dict[str, Any]) -> Non
     with _keep_previous("ほかが進める版上げのロックを読めない"):
         if world.release_busy(main):
             return
-        level, entry[RELEASE_RUN] = entry[RELEASE_RUN]["level"], None
-        entry["release"] = level if world.release_pending(main) else None
+        if world.release_pending(main):
+            answers.release_again(entry, entry[RELEASE_RUN])
+        else:
+            entry[RELEASE_RUN] = entry["release"] = None
 
 
 def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -893,8 +861,9 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     entry[TALK_CALLS] = talks.swept(entry[TALK_CALLS])  # 残す期間を過ぎた判断の会話の記録を消す（#6565）
     with _keep_previous("A/B テストの群の集計を読めない"):
         entry[AB_STOPS] = world.ab_stops(main)  # 途中でやめた群（知らせに出す。#6567）
-    _observe_release(world, main, entry)
+    release_end.observe_release(world, main, entry)
     _recheck_busy_release(world, main, entry)
+    _drop_moved_approval(world, main, entry)
     _recheck_failed_release(world, main, entry)
     _adopt_release_by_hand(world, main, entry)
     with _keep_previous("リリースの変更要求の直しを進められない"):  # 済んだ所は計画に残り、次の周が続きから行う（#7280）

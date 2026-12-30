@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import sub_repository
-from ndf.domains.queue import debt_patrol, discover, filed, observe, patrol_record, patrol_rules, shape
+from ndf.domains.queue import debt_patrol, discover, filed, patrol_record, patrol_rules, release_end, shape
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.sub_patrol_world import SubPatrolOps
 from ndf.domains.queue.sub_patrols import DEBT, DISCOVER, SAME_AS_MAIN
@@ -315,7 +315,7 @@ def test_版上げの後の測定の起票は_負債を選んだサブリポジ�
     entry[shape.RELEASE_RUN] = shape.release_row("patch", shape.RUNNING, None)
     plan.world.releasing = lambda _main: False  # type: ignore[attr-defined,method-assign]
     plan.world.release_result = lambda _main: {"state": shape.DONE, "filed": ["https://github.com/o/r/issues/88"]}  # type: ignore[attr-defined,method-assign]
-    observe._observe_release(plan.world, str(clone), entry)  # type: ignore[arg-type]
+    release_end.observe_release(plan.world, str(clone), entry)  # type: ignore[arg-type]
     filed.put_filed(plan.world, plan.state, str(clone), entry)  # type: ignore[arg-type]
     assert entry[INSIDE] == inside
 
