@@ -11,18 +11,25 @@ import copy
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, NamedTuple, Optional
 
+from ndf import identity
 from ndf.contracts import settings_renames
 from ndf.core import branch_strategy, settings
+from ndf.core.approval_wait import GATE as GATE
+from ndf.core.approval_wait import INITIAL as INITIAL
+from ndf.core.approval_wait import MERGE as MERGE
+from ndf.core.approval_wait import REVIEW as REVIEW
+from ndf.core.approval_wait import approves_at_bump as approves_at_bump
+from ndf.core.approval_wait import MERGE_SKILL, RELEASE_SKILL, base_wait, must_approve, skill_for
+from ndf.core.approval_wait import bump_wait as bump_wait
+from ndf.core.approval_wait import guarded as guarded
+from ndf.core.approval_wait import human_merges as human_merges
+from ndf.core.approval_wait import received_at as received_at
 from ndf.core.branch_strategy import Strategy
 
 # 承認の材料と、`ndf run` の結果の行の項目
 KEY = "route"
-# 待つもの: NDF の承認ゲート・GitHub の PR の承認・人のマージ（承認を兼ねる）。待たなければ None
-GATE, REVIEW, MERGE = "gate", "review", "merge"
 # 停止理由の種類: 設定・Issue の指定・人の求め・GitHub の必須のレビュー
 SETTING, ISSUE, PERSON, GITHUB = "setting", "issue", "person", "github"
-# 承認の明示の設定が無ければ人の承認を置かないフェーズ（初期開発）
-INITIAL = "initial"
 # `route` の文（理由と、替えた後の動き）の合計の字数の上限と、そのうち人が書いた出どころの文に使う上限
 LIMIT, SOURCE_LIMIT = 600, 120
 PHASE = "project.phase"
@@ -30,6 +37,8 @@ STRATEGY = "project.branch_strategy"
 VIA, TARGET, ACTOR = f"{STRATEGY}.approval.via", f"{STRATEGY}.approval.target", f"{STRATEGY}.merge.actor"
 ENV_APPROVAL = f"{STRATEGY}.{branch_strategy.ENVIRONMENTS}[].approval"
 VERIFY_ACTOR = f"{STRATEGY}.branches.verify[].merge_actor"
+VERSION_FORM = f"{STRATEGY}.release.version_form"
+STABLE_SAID = "stable のリリースは、いつも承認を待つ"
 _SAYS = {
     None: "承認を待たずに NDF がマージする",
     GATE: "NDF の承認ゲートで承認を待つ",
@@ -54,11 +63,6 @@ Wait = Callable[[Mapping[str, Any]], Optional[str]]
 # --- 判定（止める側も使う） ---
 
 
-def guarded(phase: Optional[str]) -> bool:
-    """フェーズ `phase` が初期開発でなければ真。無い（None）リポジトリは、運用中の書き忘れを初期開発と取り違えないよう、運用中と同じに扱う（#6012）。"""
-    return phase != INITIAL
-
-
 def explicit_approval(project: Mapping[str, Any]) -> Optional[bool]:
     """本番ブランチへのマージに人の承認が必要かの明示の設定（`Strategy.production_approval`）。無ければ None。ブランチ戦略の設定が壊れていれば `StrategyError`。"""
     strategy = _declared_strategy(project)
@@ -69,25 +73,7 @@ def production_guarded(project: Mapping[str, Any]) -> bool:
     """宛て先のブランチの `.ndf/project.json` の中身 `project` で、本番ブランチへのマージの前に人の承認が必要か。
 
     明示の設定を先に見て、無いときだけフェーズで決める（#6065）。"""
-    explicit = explicit_approval(project)
-    return guarded(branch_strategy.project_phase(project)) if explicit is None else explicit
-
-
-def human_merges(strategy: Optional[Strategy], into: Optional[str] = None) -> bool:
-    """PR を人がマージする設定か。設定が無ければ偽。`into` は検証ブランチへの PR のマージ先で、その検証ブランチの `merge_actor` を先に見る（#7046）。"""
-    if strategy is None:
-        return False
-    return (strategy.merge_actor if into is None else strategy.merge_actor_into(into)) == "human"
-
-
-def approves_at_bump(strategy: Optional[Strategy]) -> bool:
-    """本番へ入れる承認を版上げの PR で取る設定（`approval.target` が `release_pr`）か。設定が無ければ偽（Issue の PR で取る）。"""
-    return strategy is not None and strategy.approval_target != branch_strategy.PRODUCTION_PR
-
-
-def received_at(strategy: Optional[Strategy]) -> str:
-    """承認を受ける所（`approval.via`）。設定が無ければ NDF の承認ゲート。"""
-    return GATE if strategy is None else strategy.approval_via
+    return must_approve(branch_strategy.project_phase(project), _declared_strategy(project))
 
 
 def issue_wait(project: Mapping[str, Any], base: Optional[str] = None, explicit: bool = False) -> Optional[str]:
@@ -95,20 +81,7 @@ def issue_wait(project: Mapping[str, Any], base: Optional[str] = None, explicit:
 
     `explicit` が真（初期開発のモード）なら、フェーズを見ず、承認の明示の設定があるときだけ承認を待つ。"""
     needed = bool(explicit_approval(project)) if explicit else production_guarded(project)
-    strategy = _declared_strategy(project)
-    if human_merges(strategy):
-        return MERGE
-    into_production = strategy is None or (base or strategy.base) == strategy.production
-    if not needed or not into_production or approves_at_bump(strategy):
-        return None
-    return received_at(strategy)
-
-
-def bump_wait(strategy: Strategy, needed: Callable[[], bool]) -> Optional[str]:
-    """版上げの PR が、マージの前に待つもの。`needed` は承認が必要か（人がマージする設定では、マージが承認を兼ねるので読まない）。"""
-    if human_merges(strategy):
-        return MERGE
-    return received_at(strategy) if needed() else None
+    return base_wait(_declared_strategy(project), needed, base)
 
 
 def _declared_strategy(project: Mapping[str, Any]) -> Optional[Strategy]:
@@ -145,12 +118,14 @@ def person_route(waits_for: str, who: str) -> dict[str, Any]:
 
 def always_route(key: str, value: Any, text: str) -> dict[str, Any]:
     """ほかの設定に替えても待ちが残る設定 `key` のために止まったときの道筋。"""
-    return {**_unmoved_route(GATE, SETTING, f"{text}。{_UNMOVED}"), "cause": {"kind": SETTING, "key": key, "value": value, "text": text}}
+    cause = {"kind": SETTING, "key": key, "value": value, "text": text}
+    return {**_unmoved_route(GATE, SETTING, text), "cause": cause, "skill": skill_for(GATE)}
 
 
 def github_route() -> dict[str, Any]:
     """GitHub が、必須のレビューの不足でマージを断ったときの道筋。"""
-    return _unmoved_route(REVIEW, GITHUB, f"GitHub の必須のレビューが足りない。{_UNMOVED}。変えるのは GitHub の ruleset である")
+    text = f"GitHub の必須のレビューが足りない。{_UNMOVED}。変えるのは GitHub の ruleset である"
+    return {**_unmoved_route(REVIEW, GITHUB, text), "skill": MERGE_SKILL}
 
 
 def named_route(approval: str) -> dict[str, Any]:
@@ -169,7 +144,7 @@ def requirement_route(phase: Optional[str], avoidable: bool) -> dict[str, Any]:
 
 
 def _unmoved_route(waits_for: str, kind: str, text: str) -> dict[str, Any]:
-    """設定のほかの理由の道筋。設定の Skill はまだ無いので、`skill` は null にする。"""
+    """設定のほかの理由の道筋。Issue の指定と人の求めは設定で変わらないので、使う Skill は無い。"""
     return {"waits_for": waits_for, "cause": {"kind": kind, "key": None, "value": None, "text": text}, "changes": [], "skill": None}
 
 
@@ -181,7 +156,7 @@ def _by_setting(project: Mapping[str, Any], wait: Wait, into: Optional[str] = No
     if now is None:
         raise ValueError("承認もマージも待たない設定に、停止理由は無い")
     cause = _cause(project, now, into)
-    found: dict[str, Any] = {**_unmoved_route(now, SETTING, ""), "cause": {"kind": SETTING, **cause._asdict()}}
+    found: dict[str, Any] = {"waits_for": now, "cause": {"kind": SETTING, **cause._asdict()}, "changes": [], "skill": skill_for(now)}
     left = LIMIT - len(cause.text)
     for change in _changes(project, now, wait):
         left -= len(change["then"])
@@ -210,6 +185,64 @@ def _cause(project: Mapping[str, Any], waits_for: str, into: Optional[str]) -> C
             return Cause(f"{STRATEGY}.branches", {"production": strategy.production, "base": strategy.base}, named)
     phase = branch_strategy.project_phase(project)
     return Cause(PHASE, phase, f"{_phase_said(phase)}承認を待つ")
+
+
+# --- 今の設定の一覧（`ndf project approval`） ---
+
+# 一覧の行の名前: Issue の PR・版上げの PR
+ISSUE_PR, BUMP_PR = "issue_pr", "release_pr"
+
+
+def current_routes(project: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Issue の PR と版上げの PR の、待つもの・マージする主体・理由の設定・値を 1 つ替えたときの違い（`route` と違い、字数で落とさない）。"""
+    project = settings_renames.without_dropped("project", dict(project))
+    strategy = _declared_strategy(project)
+    return [_survey_row(ISSUE_PR, project, issue_wait, _issue_free_cause), _bump_row(project, strategy)]
+
+
+def _survey_row(name: str, project: Mapping[str, Any], wait: Wait, free_cause: Callable[[Mapping[str, Any]], Cause]) -> dict[str, Any]:
+    now = wait(project)
+    cause = free_cause(project) if now is None else _cause(project, now, None)
+    return _row(name, now, project, cause, list(_changes(project, now, wait)))
+
+
+def _row(name: str, now: Optional[str], project: Mapping[str, Any], cause: Cause, changes: list[dict[str, Any]]) -> dict[str, Any]:
+    strategy = _declared_strategy(project)
+    merged_by = identity.FINAL_NAME if strategy is None else strategy.merge_actor
+    return {"name": name, "waits_for": now, "merged_by": merged_by, "cause": cause._asdict(), "changes": changes, "skill": skill_for(now)}
+
+
+def _bump_row(project: Mapping[str, Any], strategy: Optional[Strategy]) -> dict[str, Any]:
+    if strategy is None:
+        text = "branch_strategy が無いので、新しいバージョンを出すコマンドは使えない"
+        return {**_row(BUMP_PR, None, project, Cause(STRATEGY, None, text), []), "skill": RELEASE_SKILL}
+    if strategy.stable is not None:
+        return _row(BUMP_PR, GATE, project, Cause(VERSION_FORM, strategy.version_form, STABLE_SAID), [])
+    if not branch_strategy.route_of(strategy).release_pr:
+        text = f"{_meaning(TARGET, strategy.approval_target)}ので、版上げの PR を作らない"
+        return _row(BUMP_PR, None, project, Cause(TARGET, strategy.approval_target, text), [])
+    return _survey_row(BUMP_PR, project, _bump_wait_of, _free_cause)
+
+
+def _issue_free_cause(project: Mapping[str, Any]) -> Cause:
+    """Issue の PR が承認を待たない理由の設定。"""
+    strategy = _declared_strategy(project)
+    if strategy is None or not production_guarded(project):
+        return _free_cause(project)
+    if strategy.base != strategy.production:
+        text = f"Issue の PR は開発のブランチ {strategy.base} へ入り、本番のブランチ {strategy.production} へ入らないので、承認を待たない"
+        return Cause(f"{STRATEGY}.branches", {"production": strategy.production, "base": strategy.base}, text)
+    return Cause(TARGET, strategy.approval_target, f"{_meaning(TARGET, strategy.approval_target)}ので、Issue の PR は承認を待たない")
+
+
+def _free_cause(project: Mapping[str, Any]) -> Cause:
+    """本番へのマージに承認が不要な理由の設定。明示の設定（本番の環境の `approval`）を先に見る。"""
+    strategy = _declared_strategy(project)
+    if strategy is not None and strategy.production_approval() is False:
+        _, env = strategy.environments_of(strategy.production)[0]
+        return Cause(_env_key(env), False, f"{_meaning(ENV_APPROVAL, False)}（phase より優先する）")
+    phase = branch_strategy.project_phase(project)
+    return Cause(PHASE, phase, f"{_phase_said(phase)}承認を待たない")
 
 
 def _phase_said(phase: Optional[str]) -> str:
@@ -273,7 +306,7 @@ def _edits(project: Mapping[str, Any]) -> Iterator[_Edit]:
                 yield _Edit(key, described, value, {**project, branch_strategy.SECTION: section})
 
 
-def _changes(project: Mapping[str, Any], now: str, wait: Wait) -> Iterator[dict[str, Any]]:
+def _changes(project: Mapping[str, Any], now: Optional[str], wait: Wait) -> Iterator[dict[str, Any]]:
     """値を 1 つ替えると、止まった所の待ちの有無か受ける所が変わるもの。"""
     before = _waits_of(project)
     for edit in _edits(project):

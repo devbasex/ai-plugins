@@ -244,12 +244,22 @@ def test_a_human_terminal_writes_without_a_choice(repo: Repo) -> None:
     assert repo.strategy("remove", "--digest", digest)["status"] == "ok" and "branch_strategy" not in repo.project()
 
 
-def test_the_refusal_tells_how_to_ask_and_names_no_skill_that_does_not_exist(repo: Repo) -> None:
-    repo.by_ai()
-    said = [repo.settings(*SET)["cause"]["detail"], repo.strategy("init", "--kind", "docs")["failed"][0]["reason"]]
-    for text in said:
-        assert all(part in text for part in ("ndf ask open", setting_choice.SOURCE, "ndf ask answer", "--choice"))
-        assert not any(name in text for name in ("ndf-setup", "approval-settings", "merge-settings", "release-settings"))
+def test_the_refusal_tells_how_to_ask_and_names_the_skill_for_every_reason(repo: Repo) -> None:
+    """人が選んだ記録が無い・値が違う・使用済みのどれで断っても、質問の出し方と使う設定の Skill が届く（#7655）。"""
+    wrong = repo.chosen("project.phase", *PHASE_WRITES, option="消す")
+    spent = repo.chosen("project.phase", *PHASE_WRITES)
+    assert repo.settings(*SET, "--choice", spent)["status"] == "ok"
+    another = repo.chosen("project.branch_strategy", {"option": "変える", "digest": "0" * 64})
+    phase = [repo.settings(*SET, *choice)["cause"]["detail"] for choice in ((), ("--choice", wrong), ("--choice", spent))]
+    strategy = [repo.strategy("init", "--kind", "docs", *c)["failed"][0]["reason"] for c in ((), ("--choice", another))]
+    skills = [*((text, "ndf-setup") for text in phase), *((text, "release-settings") for text in strategy)]
+    for text, skill in skills:
+        assert all(part in text for part in ("ndf ask open", setting_choice.SOURCE, "ndf ask answer", "--choice", f"Skill {skill}"))
+    assert [("無い" in t, "違う" in t, "もう使った" in t) for t in phase] == [
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+    ]
 
 
 @pytest.mark.parametrize(

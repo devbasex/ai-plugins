@@ -9,6 +9,24 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "approval",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの作業場所"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "branch-strategy",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

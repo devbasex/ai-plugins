@@ -923,6 +923,7 @@
       "packages": [
         "ndf.adapters.merge_queue",
         "ndf.core.approval_route",
+        "ndf.core.approval_wait",
         "ndf.core.branch_strategy",
         "ndf.core.json_pointer",
         "ndf.core.pull_setting"
@@ -1056,6 +1057,7 @@
         "ndf.core.places",
         "ndf.core.disk_space",
         "ndf.core.settings",
+        "ndf.core.strategy_section",
         "ndf.core.upgrades",
         "ndf.core.uv_share",
         "ndf.domains.places",

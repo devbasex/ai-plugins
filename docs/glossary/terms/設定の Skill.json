@@ -1,0 +1,6 @@
+{
+  "term": "設定の Skill",
+  "context": "ndf-workflow",
+  "meaning": "リポジトリの承認・マージ・リリースの設定を、人が選んだ値で決めるか見直す 4 つの Skill。使い始めの ndf-setup、承認の回数と受ける所の approval-settings、マージする主体の merge-settings、ブランチとリリースの形の release-settings",
+  "source": "docs/ndf/detail/relay.md"
+}

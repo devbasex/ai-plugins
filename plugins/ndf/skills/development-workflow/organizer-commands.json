@@ -42,7 +42,7 @@
       "events": ["approval"]
     },
     "run": {
-      "when": "計画を回していないときに、決まった Issue をすぐに進める（担当者に関わらず流れ、担当者がいなければ本人が付く。ほかの人の担当なら流す前に知らせが出るので、人へ伝える）",
+      "when": "計画を回していないときに、決まった Issue をすぐに進める（担当者の扱いは、人の要望を計画へ渡すときと同じ）",
       "command": "ndf run <番号>",
       "avoid": "計画が回っている間に、計画にある Issue を流す",
       "window": null,
@@ -51,7 +51,7 @@
     "questions": {
       "when": "回答を待つ質問を読む",
       "command": "ndf ask list",
-      "avoid": "Issue の要求の承認・設計の承認を ndf ask で自分で出す（着手の条件の decide: 要求の承認・decide: 設計の承認 は ndf supervisor が 1 件だけ質問にする。自分でも出すと質問が 2 つになるので、その質問を読んで人へ出す）",
+      "avoid": "Issue の要求の承認・設計の承認を ndf ask で自分で出す（ndf supervisor が 1 件だけ質問にするので、その質問を読んで人へ出す）",
       "window": null,
       "events": []
     },
@@ -121,26 +121,40 @@
     "hold": {
       "when": "人が進める Issue を絞るために、番号を挙げて今は進めないと決めた（続きは残る。外すときは ndf supervisor --unhold <番号>）",
       "command": "ndf supervisor --hold <番号>...",
-      "avoid": "別の Issue が閉じるまで待たせるだけのとき（ndf supervisor --ask で頼む）・計画を全部止めるとき（ndf supervisor --pause）",
+      "avoid": "別の Issue を待たせるだけのとき（--ask で頼む）・計画を全部止めるとき（--pause）",
       "window": null,
       "events": []
     },
     "clear_queue": {
       "when": "人が待っている Issue をキューから外すと決めた（範囲の外だけなら --out-of-scope を付ける）",
       "command": "ndf supervisor --clear-queue",
-      "avoid": "もう入れたくない Issue があるとき（次の判断でまた入り得るので ndf supervisor --hold <番号> で保留する）",
+      "avoid": "もう入れたくない Issue があるとき（また入り得るので ndf supervisor --hold <番号>）",
+      "window": null,
+      "events": []
+    },
+    "settings": {
+      "when": "設定を決める・見直す（使い始め・毎回止まる・マージされない・使う人が増えた・リリースの形）。続きは結果の skill",
+      "command": "ndf project approval",
+      "avoid": "人が選ぶ前に設定を書く",
+      "window": null,
+      "events": []
+    },
+    "release": {
+      "when": "新しいバージョンを出すと頼まれた（承認が必要な設定なら承認の前で止まる。不要な設定では、止まらずに出す）",
+      "command": "ndf run --release <major|minor|patch>",
+      "avoid": null,
       "window": null,
       "events": []
     },
     "transfer": {
-      "when": "人が、別のセッション・新しいセッション・別の PC への引き継ぎを頼んだ（計画を止めずに、選んだ Issue だけを渡せる。手順は development-workflow の references/session-transfer.md）",
+      "when": "人が、別のセッション・新しいセッション・別の PC への引き継ぎを頼んだ（計画を止めずに、選んだ Issue だけを渡せる。手順は session-transfer.md）",
       "command": "/ndf:session-transfer",
       "avoid": null,
       "window": null,
       "events": []
     },
     "stocktake": {
-      "when": "人が Issue の棚卸しを頼んだ・Issue の一覧が現状とずれた（担当者のいない Issue と、対応する Issue の無い PR の扱いも決める）",
+      "when": "人が Issue の棚卸しを頼んだ・Issue の一覧が現状とずれた",
       "command": "/ndf:backlog-refinement",
       "avoid": "計画が回っている間に、頼まれていないのに始める（棚卸しは計画も自分で行う）",
       "window": null,

@@ -41,10 +41,14 @@ def said_texts(prompt: str) -> list[str]:
     return [text for text in texts if not text.lstrip().startswith(_OWN_NOTICE)]
 
 
+def sentences_of(text: str) -> list[str]:
+    """語の表を当てる文の並び。NFKC にして文の終わりで分け、空白を除き、英字を小文字にする。"""
+    return ["".join(s.split()).lower() for s in _SENTENCE_END.split(unicodedata.normalize("NFKC", text))]
+
+
 def asks_transfer(text: str, phrases: Mapping[str, Any]) -> bool:
     """引き継ぎの頼みの文があるか。"""
-    sentences = ("".join(s.split()).lower() for s in _SENTENCE_END.split(unicodedata.normalize("NFKC", text)))
-    return any(_sentence_asks(sentence, phrases) for sentence in sentences)
+    return any(_sentence_asks(sentence, phrases) for sentence in sentences_of(text))
 
 
 def _sentence_asks(sentence: str, phrases: Mapping[str, Any]) -> bool:
@@ -56,7 +60,7 @@ def _sentence_asks(sentence: str, phrases: Mapping[str, Any]) -> bool:
 
 def check(ctx, svc) -> Optional[Verdict]:
     prompt = ctx.payload.get("prompt")
-    if not isinstance(prompt, str) or ctx.ndf_child or butler.relay_role() in svc.params["ai_roles"]:
+    if not isinstance(prompt, str) or butler.is_ndf_ai(ctx, svc):
         return None
     phrases = tables.load(PHRASES)
     if not any(asks_transfer(text, phrases) for text in said_texts(prompt)):

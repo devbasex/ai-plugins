@@ -9,7 +9,7 @@ from jsonschema import Draft202012Validator
 from strategy_fixture import section
 
 from ndf import contracts
-from ndf.core import approval_route, settings
+from ndf.core import approval_route, approval_wait, settings
 
 ROUTE = Draft202012Validator({**contracts.load_json("schemas/approval-material.schema.json"), "$ref": "#/$defs/route"})
 EXPLAINED = (
@@ -86,18 +86,20 @@ def test_検証ブランチのマージの待ちは_その検証ブランチの�
 
 
 @pytest.mark.parametrize(
-    ("route", "kind"),
+    ("route", "kind", "skill"),
     [
-        (approval_route.asked_route("本文の文「" + "あ" * 900 + "」"), "issue"),
-        (approval_route.named_route("設計の承認"), "issue"),
-        (approval_route.requirement_route("production", False), "issue"),
-        (approval_route.requirement_route("initial", True), "issue"),
-        (approval_route.person_route("gate", "人が次の版上げの前に承認を求めた"), "person"),
-        (approval_route.github_route(), "github"),
+        (approval_route.asked_route("本文の文「" + "あ" * 900 + "」"), "issue", None),
+        (approval_route.named_route("設計の承認"), "issue", None),
+        (approval_route.requirement_route("production", False), "issue", None),
+        (approval_route.requirement_route("initial", True), "issue", None),
+        (approval_route.person_route("gate", "人が次の版上げの前に承認を求めた"), "person", None),
+        (approval_route.github_route(), "github", "merge-settings"),
     ],
 )
-def test_設定のほかの理由なら_設定を変えても待ちが無くならないと届き_違いは空(route: dict[str, Any], kind: str) -> None:
-    assert (route["cause"]["kind"], route["cause"]["key"], route["changes"], route["skill"]) == (kind, None, [], None)
+def test_設定のほかの理由なら_設定を変えても待ちが無くならないと届き_違いは空(
+    route: dict[str, Any], kind: str, skill: Optional[str]
+) -> None:
+    assert (route["cause"]["kind"], route["cause"]["key"], route["changes"], route["skill"]) == (kind, None, [], skill)
     assert "変えても待ちは無くならない" in route["cause"]["text"]
     _check(route)
 
@@ -147,3 +149,61 @@ def test_承認に関わる項目は_困りごとと_値すべての意味を持
     assert found.rules.trouble
     assert set(settings.choices_of(key)) == {settings.choice_name(v) for v in values}
     assert all(settings.choices_of(key).values())
+
+
+@pytest.mark.parametrize(
+    ("over", "waits", "skill"),
+    [
+        ({}, "gate", "approval-settings"),
+        ({"via": "review"}, "review", "approval-settings"),
+        ({"actor": "human"}, "merge", "merge-settings"),
+    ],
+)
+def test_設定で止まったら_待つものに合う設定の_Skill_が届く(over: dict[str, str], waits: str, skill: str) -> None:
+    route = approval_route.issue_route(_project("production", "web-trunk", **over), "main")
+    assert (route["waits_for"], route["skill"]) == (waits, skill)
+
+
+def test_GitHub_の承認で受ける値を示すときは_作成者が承認できないことと代わりの値も届く() -> None:
+    route = approval_route.issue_route(_project("production", "web-trunk"), "main")
+    review = next(c for c in route["changes"] if (c["key"], c["value"]) == (approval_route.VIA, "review"))
+    assert "作成者は自分の PR を承認できない" in review["then"] and "merge.actor を human" in review["then"]
+    assert (approval_route.ACTOR, "human") in _changed(route)
+
+
+@pytest.mark.parametrize("kind", [None, "web-trunk", "web-develop", "mobile", "docs", "plugin"])
+@pytest.mark.parametrize("phase", [None, "initial", "production"])
+@pytest.mark.parametrize("mark", [None, True, False])
+def test_今の設定の一覧は_実際の判定と_hook_の判定と同じ待ちを返す(kind: Optional[str], phase: Optional[str], mark: Optional[bool]) -> None:
+    for via, actor in (("gate", "ndf"), ("review", "ndf"), ("gate", "human")):
+        project = _project(phase, kind, mark, via=via, actor=actor)
+        issue, bump = approval_route.current_routes(project)
+        assert (issue["name"], bump["name"]) == ("issue_pr", "release_pr")
+        assert issue["waits_for"] == approval_route.issue_wait(project)
+        assert approval_wait.wait_of(project) == (issue["waits_for"] or bump["waits_for"])  # hook が見る待ちも同じ
+        assert issue["merged_by"] == ("human" if kind is not None and actor == "human" else "ndf")
+        for row in (issue, bump):
+            assert row["cause"]["key"].startswith("project.") and row["cause"]["text"] and row["skill"]
+
+
+@pytest.mark.parametrize(
+    ("project", "issue_key", "bump_key"),
+    [
+        ({}, "project.phase", "project.branch_strategy"),
+        (_project("initial", "web-trunk"), "project.phase", approval_route.TARGET),
+        (_project("production", "web-trunk", False), approval_route.ENV_APPROVAL.replace("[]", "[prod]"), approval_route.TARGET),
+        (_project("production", "web-develop"), "project.branch_strategy.branches", "project.branch_strategy.branches"),
+        (_project("production", "plugin"), approval_route.TARGET, "project.phase"),
+        (_project("production", "web-trunk", actor="human"), approval_route.ACTOR, approval_route.TARGET),
+    ],
+    ids=["設定が無い", "初期開発", "環境が承認を求めない", "ブランチが別", "版上げで承認", "人のマージ"],
+)
+def test_今の設定の一覧は_待つときも待たないときも_理由の設定を返す(project: dict[str, Any], issue_key: str, bump_key: str) -> None:
+    issue, bump = approval_route.current_routes(project)
+    assert (issue["cause"]["key"], bump["cause"]["key"]) == (issue_key, bump_key)
+
+
+def test_ブランチ戦略が無ければ_版上げを出せないことと_リリースの形の_Skill_を返す() -> None:
+    _, bump = approval_route.current_routes({"phase": "initial"})
+    assert (bump["waits_for"], bump["changes"], bump["skill"]) == (None, [], "release-settings")
+    assert "使えない" in bump["cause"]["text"]

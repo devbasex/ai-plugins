@@ -10,6 +10,7 @@ from pathlib import Path
 import git_sandbox
 import pytest
 from filelock import FileLock
+from strategy_fixture import section
 
 from ndf import contracts
 from ndf.adapters import git
@@ -759,3 +760,29 @@ def test_a_held_lock_stops_the_write_without_reading(repo, tmp_path, monkeypatch
         assert _stopped(capsys, last_result) == "別の実行が設定を書いています。終わってから打ち直してください"
         assert cli.main(["write", "--root", str(repo), "--measure", str(measure), "--dry-run"]) == 2  # --dry-run はロックを取らない
     assert (repo / ".ndf" / "project.json").read_text(encoding="utf-8") == "{"
+
+
+def test_approval_returns_the_waits_and_what_each_value_changes_without_writing(repo, capsys) -> None:
+    """`ndf project approval` は、承認が必要か・受ける所・マージする主体・理由の設定・値ごとの違いを返し、設定を変えない（#7655）。"""
+    strategy = {**section("web-trunk"), "deploy_environments": [{"name": "prod", "role": "production", "channel": "production"}]}
+    _declare(repo, None, {"version": 1, "phase": "production", "branch_strategy": strategy})
+    declared = repo / ".ndf" / "project.json"
+    before = declared.read_bytes()
+    assert cli.main(["approval", "--root", str(repo)]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    issue = got["items"][0]
+    assert (issue["name"], issue["waits_for"], issue["merged_by"], issue["cause"]["key"]) == ("issue_pr", "gate", "ndf", "project.phase")
+    changed = {(c["key"].removeprefix("project.branch_strategy."), c["value"]): c["then"] for c in issue["changes"]}
+    assert "承認を待たずに NDF がマージする" in changed["project.phase", "initial"]
+    review = changed["approval.via", "review"]
+    assert "作成者は自分の PR を承認できない" in review and "merge.actor を human" in review
+    assert declared.read_bytes() == before and _git(repo, "status", "--short", "--", ".ndf") == "?? .ndf/\n"
+    assert [p.name for p in (repo / ".ndf").iterdir()] == ["project.json"]
+
+
+@pytest.mark.parametrize("body", ["{", '{"version": 1, "branch_strategy": {}}'])
+def test_approval_stops_on_broken_settings(repo, capsys, body) -> None:
+    _declare(repo, None)
+    (repo / ".ndf" / "project.json").write_text(body, encoding="utf-8")
+    assert cli.main(["approval", "--root", str(repo)]) == 2
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]["kind"] == "invalid"
