@@ -74,6 +74,20 @@ def load_lint_suites(cwd: Path) -> list[dict[str, object]]:
     return [s for s in _suites(cwd) if not weight.is_test_suite(s)]
 
 
+def composer_scripts(cwd: Path) -> weight.ScriptReader:
+    """`cwd` から見たディレクトリの `composer.json` の `scripts` を読む関数。無い・読めない・形が違えば空の辞書を返す。"""
+
+    def read(directory: str) -> dict[str, object]:
+        try:
+            data = json.loads((cwd / directory / "composer.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # 読めない composer.json は scripts が無いとして扱う
+            return {}
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        return scripts if isinstance(scripts, dict) else {}
+
+    return read
+
+
 def _suites(cwd: Path) -> list[dict[str, object]]:
     suites = test_section(cwd).get("suites")
     return [s for s in suites if isinstance(s, dict)] if isinstance(suites, list) else []

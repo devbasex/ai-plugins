@@ -134,3 +134,15 @@ def test_worktree_の会話にも_メインディレクトリの質問が出る(
     tree.mkdir()
     (tree / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
     assert _notice(tree)[2].startswith(f"- {short} ")
+
+
+def test_7709_入れ替わった会話の始めに知らされた_ID_で_後から届いた回答を受け取れる(repo, monkeypatch, capsys) -> None:
+    _keep(repo)  # 前の会話 s-before が出し、待つ `ndf ask wait` は会話と一緒に消えた
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-after")
+    ident = _notice(repo)[2].split()[1]
+    monkeypatch.chdir(repo)
+    assert cli.main(["answer", ident, "--option", "足す"]) == 0
+    capsys.readouterr()
+    assert cli.main(["wait", ident]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (got["metrics"]["delivered"], got["items"][0]["answer"]["option"]) == (True, "足す")

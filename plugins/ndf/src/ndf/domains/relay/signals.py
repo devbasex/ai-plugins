@@ -47,8 +47,8 @@ from ndf import identity
 NEXT_FILE = "next.json"
 QUESTION_FILE = "question.json"
 LAUNCH_FILE = "launch.json"
-LAUNCH_ENV = "NDF_RELAY_LAUNCH"
 ACTIVITY_FILE = "activity.json"
+STATE_FILE = "wrapper.json"  # ラッパーの状態（読み書きは `registry` が持つ。hook は `wrapper_pid` だけを読む）
 HOLD_FILE = "handoff-hold.json"
 # 開いている質問への回答の 1 行（`ndf relay answer` が書き、ラッパーが読む）と、その結果（ラッパーが書く。#4304）
 ANSWER_FILE = "answer.json"
@@ -98,6 +98,7 @@ class Background(NamedTuple):
 def require_keys() -> None:
     """中継の変数の名前をすべてコントラクトから引けることを確かめる。引けなければ `identity.EnvNameError`（#4126 の決定 3）。"""
     identity.env_name("relay-dir")
+    identity.env_name("relay-launch")
     identity.env_name("relay-session")
 
 
@@ -126,7 +127,7 @@ def launch_env(directory: Path, launch: str, session_id: str) -> dict[str, str]:
     """子のセッションへ渡す、セグメントのやり取りの保存先・起動の ID・子の会話の ID の環境変数。"""
     return {
         identity.env_name("relay-dir"): str(directory),
-        LAUNCH_ENV: launch,
+        identity.env_name("relay-launch"): launch,
         identity.env_name("relay-session"): session_id,
     }
 
@@ -143,7 +144,7 @@ def watch_registered(env: Mapping[str, str]) -> bool:
 
 def relay_launch(env: Mapping[str, str]) -> Optional[str]:
     """hook の環境の起動の ID。無ければ None。"""
-    return env.get(LAUNCH_ENV) or None  # noqa: NDF501 利用者の入力: 空の環境変数は起動の ID が無いとして扱う
+    return env.get(identity.env_name("relay-launch")) or None  # noqa: NDF501 利用者の入力: 空の環境変数は起動の ID が無いとして扱う
 
 
 def relay_session(env: Mapping[str, str]) -> Optional[str]:
@@ -164,6 +165,16 @@ def watch_child(env: Mapping[str, str], session_id: Any) -> Optional[tuple[Path,
     if directory is None or launch is None or session_id != relay_session(env):
         return None
     return (directory, launch) if keep_path(directory, session_id) is not None else None
+
+
+def wrapper_pid(directory: Path) -> Optional[int]:
+    """ラッパーの状態に残るラッパーの pid。状態が無い・読めない・pid が無ければ None。"""
+    try:
+        found = read_signal(directory / STATE_FILE)
+    except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない状態では、ラッパーの子かを見分けない
+        return None
+    pid = found.get("pid") if found is not None else None
+    return pid if isinstance(pid, int) else None
 
 
 def set_launch(directory: Path, launch: Optional[str], rewake: bool = False, claude_version: Optional[str] = None) -> None:
@@ -537,7 +548,12 @@ def drop(directory: Path, name: str) -> None:
 
 
 def write_activity(
-    directory: Path, tasks: Any, session_id: Optional[str], reply: Optional[str] = None, launch: Optional[str] = None
+    directory: Path,
+    tasks: Any,
+    session_id: Optional[str],
+    reply: Optional[str] = None,
+    launch: Optional[str] = None,
+    claude_pid: Optional[int] = None,
 ) -> bool:
     """`activity.json` に時刻・セッション・応答・バックグラウンドの作業の一覧を書く。書けなければ偽（診断の記録なので conductor の応答を止めない）。
 
@@ -545,9 +561,10 @@ def write_activity(
     `reply` はこの Stop が終えた応答（会話の記録の最後の `assistant` の `uuid`）。読む側はこの値で
     今の応答の記録かを確かめる（時刻で比べると、同じ秒に入った前の Stop の記録と区別できない）。読めなければ `null`。
     `launch` は hook の環境の起動の ID。ラッパーは同じ起動の記録の `session_id` で、自動要約の後の会話の ID を追う（#6212）。
+    `claude_pid` は、起動のときと違う会話の ID で書いた Stop の claude の pid。ラッパーは自分の子の pid と同じ記録だけを追う（#7709）。
     """
     rows = [_task(t) for t in tasks] if isinstance(tasks, list) else None
-    data = {"at": now_iso(), "session_id": session_id, "reply": reply, "tasks": rows, "launch": launch}
+    data = {"at": now_iso(), "session_id": session_id, "reply": reply, "tasks": rows, "launch": launch, "claude_pid": claude_pid}
     try:
         replace_json(directory / ACTIVITY_FILE, data)
     except OSError:  # noqa: NDF401 ファイル: 活動の記録が書けなくても、次の Stop が書き直す

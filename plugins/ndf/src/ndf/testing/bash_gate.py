@@ -59,13 +59,13 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
     cwd = Path(str(payload.get("cwd") or Path.cwd()))
     try:
         limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
-        suites, scope = declared.load_suites(cwd), limits.load_scoped(cwd)
+        suites, scope, scripts = declared.load_suites(cwd), limits.load_scoped(cwd), declared.composer_scripts(cwd)
 
-        def kind_of(target: str | list[str]) -> str | None:
-            return weight.classify(target, suites, scoped=scope) or limits.lint_kind(target, cwd)
+        def kind_of(text: str) -> str | None:
+            return weight.classify(text, suites, scoped=scope, scripts=scripts) or limits.lint_kind(text, cwd)
 
         kind = kind_of(command)
-        before = [] if kind is None or _is_declared(command, cwd) else weight.commands_before(command, lambda words: bool(kind_of(words)))
+        before = [] if kind is None or _is_declared(command, cwd) else weight.commands_before(command, lambda text: bool(kind_of(text)))
     except limits.SlotConfigError:  # noqa: NDF401 利用者の入力: 誤った設定では包まずに流す（スロットが壊れていてもテストを止めない）
         return None
     if kind is None:

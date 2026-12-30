@@ -453,7 +453,7 @@ def test_認証は_gh_の_401_と_claude_のログインの止まりを種類ご
 def test_アカウントの使用率は登録簿の取得の記録から上限と見込みの量が入らないこととリセットの時刻を読む(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
+    for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_SESSION", "NDF_RELAY_PIN"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))

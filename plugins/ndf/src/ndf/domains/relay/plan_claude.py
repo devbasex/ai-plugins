@@ -1,6 +1,6 @@
 """NDF が起動する `claude -p` の起動の前の確かめと、上限での打ち直しの替え先（#3604 の 2・11、決定 1・8・9・12）。
 
-`adapters/claude.call_claude` は、中継のマーカー（`NDF_RELAY_DIR`）のある環境の `NDF_CLAUDE_ACCOUNT`（中継の子から継いだ起動先）があるときだけ、`ndf` の
+`adapters/claude.call_claude` は、中継の子の会話の ID（`NDF_RELAY_SESSION`）のある環境の `NDF_CLAUDE_ACCOUNT`（中継の子から継いだ起動先）があるときだけ、`ndf` の
 エントリポイントが入れたこのモジュールの `begin`・`retry` を呼ぶ（下の層の `adapters` は中継の部品を読めないため）。
 
 - 登録済みアカウント: 使用率が上限とみなす値に達していれば `Failure.USAGE_LIMIT` で断り（呼び手が替え先で起動する。#6653）、

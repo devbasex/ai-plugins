@@ -8,6 +8,8 @@ from __future__ import annotations
 import io
 import time
 
+import pytest
+
 from ndf.domains.relay import accounts, observe, registry, signals, wrapper
 from ndf.domains.relay.account_decide import Usage
 from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, log_rows, make_settings, put_usages, register, rows_of
@@ -22,7 +24,7 @@ def compacted(child: FakeChild, block: str | None = None, launch: str | None = N
     """
 
     def started(directory, _session_id, own):
-        assert signals.write_activity(directory, [], MOVED, None, own)
+        assert signals.write_activity(directory, [], MOVED, None, own, child.pid)
         if block is not None:
             assert signals.write_next(directory, MOVED, block, True, 0.1, launch or own)
 
@@ -30,9 +32,9 @@ def compacted(child: FakeChild, block: str | None = None, launch: str | None = N
     return child
 
 
-def run(tmp_path, children, prepare=None):
-    s = make_settings(tmp_path)
-    spawn, out = Spawner(children), io.BytesIO()
+def run(tmp_path, children, prepare=None, record=True, **changes):
+    s = make_settings(tmp_path, **changes)
+    spawn, out = Spawner(children, record=record), io.BytesIO()
     w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out)
     if prepare:
         prepare(w.dir, s.state_dir)
@@ -76,3 +78,26 @@ def test_a_resume_after_compaction_starts_from_the_moved_session(tmp_path):
     # 上限で別のアカウントへ替えるときは --resume せず、移った会話の記録を読む新しい会話で始める（#6653）
     assert second[1] == "--session-id" and f"前の会話 {MOVED} " in second[-1] and ended.cause == ""
     assert registry.read_state(w.dir)["session_id"] == second[2]
+
+
+@pytest.mark.parametrize("pid", [None, 999])
+def test_7709_an_activity_written_by_another_claude_with_the_same_launch_does_not_move_the_session(tmp_path, pid):
+    child = FakeChild([], None)
+    child.started = lambda directory, _session, own: signals.write_activity(directory, [], MOVED, None, own, pid)
+    _, spawn, w, _ = run(tmp_path, [child, FakeChild([], 0)], stall=300.0)
+    (first, _), (second, _) = spawn.calls
+    assert rows_of(w, "session_moved") == []
+    assert second[1:3] == ["--resume", first[2]]
+
+
+def test_7709_a_restart_goes_back_from_an_unrecorded_session_to_the_recorded_one(tmp_path):
+    _, spawn, w, _ = run(tmp_path, [compacted(FakeChild([], None)), FakeChild([], 0)], stall=300.0)
+    (first, _), (second, _) = spawn.calls
+    assert [(r["from"], r["to"]) for r in rows_of(w, "session_moved")] == [(first[2], MOVED), (MOVED, first[2])]
+    assert second[1:3] == ["--resume", first[2]]
+
+
+def test_7709_a_restart_with_no_recorded_session_starts_the_same_id_as_a_new_session(tmp_path):
+    _, spawn, w, _ = run(tmp_path, [compacted(FakeChild([], None)), FakeChild([], 0)], record=False, stall=300.0)
+    second = spawn.calls[1][0]
+    assert second[1:3] == ["--session-id", MOVED]

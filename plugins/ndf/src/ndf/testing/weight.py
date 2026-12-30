@@ -1,7 +1,8 @@
 """重い処理の判定（#2711 の決定 4）。ファイルもプロセスも触らない純粋な関数だけを置く。
 
 判定は設定（`.ndf/project.json` の `test.suites`）の `runner` と `command` だけを照らし、テストの実行器かを一覧で決めない。
-持つのは並列の指定の語の表、コマンドの位置を探すときに読み飛ばすラッパーの表、対象と取り違えるサブコマンドの表だけである。
+持つのは並列の指定の語の表、コマンドの位置を探すときに読み飛ばすラッパーの表、対象と取り違えるサブコマンドの表、
+実行器を中で呼ぶコマンドの表だけである。`composer.json` の `scripts` は、呼び手が渡す読み手（`ScriptReader`）から受け取る。
 hook の `strict` がラッパーの表を読むため、標準ライブラリだけを読む（`contracts/hooks/imports.json` の `stdlib_only`）。
 """
 
@@ -21,9 +22,22 @@ WRAPPERS = frozenset({"env", "timeout", "nice", "nohup", "time", "exec", "comman
 DOCKER = "docker"
 # コンテナの中で打つ語（`docker compose run … <runner>`）も、後ろの語へコマンドの位置を渡す（#6374）
 CONTAINER_LAUNCHERS = frozenset({DOCKER, "docker-compose", "podman"})
-LAUNCHERS = frozenset({"uv", "uvx", "python", "python3", "npx", "pnpm", "yarn", "npm", "bunx", "poetry", "pipx"}) | CONTAINER_LAUNCHERS
+LAUNCHERS = (
+    frozenset({"uv", "uvx", "python", "python3", "php", "npx", "pnpm", "yarn", "npm", "bunx", "poetry", "pipx"}) | CONTAINER_LAUNCHERS
+)
 # テストを流すサブコマンド（実行器 → 語）。対象の語に数えない（`vitest run` は対象の指定の無い全体の実行。#7407）
 RUN_SUBCOMMANDS = {"vitest": "run", "playwright": "test"}
+# 実行器を中で呼ぶコマンドとサブコマンド（実行器 → 語。`php artisan test` は phpunit を流す。#7736）
+RUNNER_FRONTS = {"phpunit": ("artisan", "test")}
+# `composer <名前>` は `composer.json` の `scripts` の中身で見分ける（#7736）。起動の語に入れると `composer require phpunit/phpunit` まで当たる
+COMPOSER = "composer"
+_COMPOSER_RUN = frozenset({"run", "run-script"})
+_COMPOSER_DIRECTORY = ("-d", "--working-dir")
+# scripts の中で、後ろの語をコマンドへ渡すかを決めるマーカー
+_NO_ADDITIONAL_ARGS = "@no_additional_args"
+_ADDITIONAL_ARGS = "@additional_args"
+# コマンドを打つ場所から見たディレクトリを受け、その `composer.json` の `scripts`（無ければ空）を返す
+ScriptReader = Callable[[str], Mapping[str, object]]
 # シェルの区切り（単純コマンドの境）とリダイレクトを作る文字
 _SEPARATOR_CHARS = frozenset(";&|()\n")
 _REDIRECT_CHARS = frozenset("<>&|")
@@ -55,17 +69,20 @@ def split_commands(text: str) -> list[list[str]]:
     return _group_tokens(tokens) if tokens is not None else []
 
 
-def commands_before(text: str, is_heavy: Callable[[list[str]], bool]) -> list[list[str]]:
+def commands_before(text: str, is_heavy: Callable[[str], bool]) -> list[list[str]]:
     """重い単純コマンドより前にあり、分けて打てる単純コマンド（#7737）。重いものが無ければ空。
 
     重いコマンドとパイプでつながるもの（出力を渡す）と、シェルの状態を変えるか文字を出すだけのもの（`SHELL_ONLY`・変数の代入）は除く。
     ヒアドキュメントの中身はコマンドとして読まない。中身を見分けられない `<<` が残れば空を返す。
+    `is_heavy` には、`composer <名前>` を移動先の `composer.json` で見分けられるよう、前に並ぶ `cd` を付けた 1 つの単純コマンドを渡す。
     """
     text = _HEREDOC.sub(r"\3", text)
     before: list[list[str]] = []
+    moves: list[list[str]] = []
     for pipeline in [] if "<<" in text else _split_pipelines(text):
-        if any(is_heavy(words) for words in pipeline):
+        if any(is_heavy(" && ".join(map(shlex.join, [*moves, words]))) for words in pipeline):
             return before
+        moves += [words for words in pipeline if words[0] == "cd"]
         before += [words for words in pipeline if words[0] not in SHELL_ONLY and not all("=" in w for w in words)]
     return []
 
@@ -182,17 +199,20 @@ def is_test_suite(suite: Mapping[str, object]) -> bool:
     return suite.get("kind") != "lint"
 
 
-def classify(command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False) -> str | None:
+def classify(
+    command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False, scripts: ScriptReader | None = None
+) -> str | None:
     """重い処理なら種類（`whole` / `scope`）、重くなければ None を返す。
 
     `command` は文字列（シェルのコマンド）か語の並び（そのまま 1 つの単純コマンドとして読む）。
     `suites` は設定のうちテストの suite（`kind` が `lint` でないもの）を渡す。
     `scoped` が真なら、並列の指定の無い範囲のテスト（`runner` がコマンドの位置にあるもの）も `scope` にする（#6374）。
+    `scripts` を渡すと、`composer <名前>` を `scripts` の中身のコマンドで判定する（#7736）。
     """
     suite_list = [s for s in suites if is_test_suite(s)]
     if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
         return WHOLE
-    for words in _simple_commands(command):
+    for words in _expanded_commands(command, scripts):
         kind = _classify_words(words, suite_list, scoped)
         if kind:
             return kind
@@ -204,16 +224,70 @@ def _simple_commands(command: str | Sequence[str]) -> list[list[str]]:
     return split_commands(command) if isinstance(command, str) else [list(command)]
 
 
-def is_lint(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]) -> bool:
+def _expanded_commands(command: str | Sequence[str], scripts: ScriptReader | None) -> Iterator[list[str]]:
+    """単純コマンドを順に返す。`composer <名前>` の後ろには、`scripts` の中身の単純コマンドを続ける。"""
+    directory = "."
+    for words in _simple_commands(command):
+        yield words
+        if scripts is None:
+            continue
+        if len(words) == 2 and words[0] == "cd":
+            directory = str(PurePosixPath(directory, words[1]))
+        yield from _composer_commands(words, directory, scripts, frozenset())
+
+
+def _composer_commands(words: list[str], directory: str, scripts: ScriptReader, seen: frozenset[tuple[str, str]]) -> Iterator[list[str]]:
+    """`composer <名前>` が流す単純コマンド。scripts がほかの scripts を呼べばたどる（`seen` は呼び元。輪を止める）。"""
+    call = _composer_call(words, directory)
+    if call is None or call[:2] in seen:
+        return
+    directory, name, extra = call
+    entries = scripts(directory).get(name)
+    for entry in entries if isinstance(entries, list) else [entries]:
+        for line in _script_lines(entry, extra) if isinstance(entry, str) else []:
+            yield line
+            yield from _composer_commands(line, directory, scripts, seen | {(directory, name)})
+
+
+def _composer_call(words: Sequence[str], directory: str) -> tuple[str, str, list[str]] | None:
+    """`composer` の呼び出しの（ディレクトリ、名前、後ろの語）。`composer` がコマンドの位置に無いか、名前が無ければ None。"""
+    pos = runner_position(words, COMPOSER)
+    rest = iter(words[pos + 1 :] if pos is not None else [])
+    for word in rest:
+        option, _, value = word.partition("=")
+        if option in _COMPOSER_DIRECTORY:
+            directory = str(PurePosixPath(directory, value or next(rest, "")))
+        elif not word.startswith("-") and word not in _COMPOSER_RUN:
+            return directory, word, [w for w in rest if w != "--"]
+    return None
+
+
+def _script_lines(entry: str, extra: list[str]) -> list[list[str]]:
+    """scripts の 1 行を単純コマンドへ分ける。`@php`・`@composer`・`@<名前>` は打つ形へ直し、最後のコマンドに `extra` を続ける。"""
+    lines = split_commands(entry)
+    if lines and _NO_ADDITIONAL_ARGS not in lines[-1]:
+        lines[-1] = [*lines[-1], *extra]
+    return [_at_words_as_typed([w for w in line if w not in (_NO_ADDITIONAL_ARGS, _ADDITIONAL_ARGS)]) for line in lines]
+
+
+def _at_words_as_typed(words: list[str]) -> list[str]:
+    if not words or not words[0].startswith("@"):
+        return words
+    name = words[0][1:]
+    return [name, *words[1:]] if name in ("php", COMPOSER) else [COMPOSER, name, *words[1:]]
+
+
+def is_lint(command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scripts: ScriptReader | None = None) -> bool:
     """`suites`（静的解析の suite）のどれかを走らせるコマンドか（#6714）。
 
     設定の `command` と一致するか、`command` の語をその順ですべて含む（`npm run typecheck -w apps/web`）か、`runner` がコマンドの位置に
     あれば真。対象の広さは見ない（型検査は 1 ファイルを渡しても全体を読む）。
+    `scripts` は `classify` と同じ。
     """
     suite_list = list(suites)
     if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
         return True
-    return any(_runs_lint(words, s) for words in _simple_commands(command) for s in suite_list)
+    return any(_runs_lint(words, s) for words in _expanded_commands(command, scripts) for s in suite_list)
 
 
 def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
@@ -257,12 +331,25 @@ def _matches_declared(target: str | list[str], suite: Mapping[str, object]) -> b
 
 
 def _runner_args(words: Sequence[str], suite: Mapping[str, object]) -> list[str] | None:
-    """suite の `runner`（空でない文字列）がコマンドの位置にあれば、その後ろの語。無ければ None。"""
+    """suite の `runner`（空でない文字列）か、それを中で呼ぶコマンドがコマンドの位置にあれば、その後ろの語。無ければ None。"""
     runner = suite.get("runner")
     if not isinstance(runner, str) or not runner:
         return None
     pos = runner_position(words, runner)
-    return None if pos is None else list(words[pos + 1 :])
+    return _front_args(words, runner) if pos is None else list(words[pos + 1 :])
+
+
+def _front_args(words: Sequence[str], runner: str) -> list[str] | None:
+    """`runner` を中で呼ぶコマンド（`RUNNER_FRONTS`）なら、サブコマンドを除いた後ろの語。ほかのサブコマンドなら None。"""
+    if runner not in RUNNER_FRONTS:
+        return None
+    front, subcommand = RUNNER_FRONTS[runner]
+    pos = runner_position(words, front)
+    if pos is None:
+        return None
+    args = list(words[pos + 1 :])
+    at = next((i for i, arg in enumerate(args) if not arg.startswith("-")), None)
+    return args[:at] + args[at + 1 :] if at is not None and args[at] == subcommand else None
 
 
 def _targets_whole(args: Sequence[str], runner: object) -> bool:
@@ -285,5 +372,7 @@ def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool
     return SCOPE if scoped else None
 
 
-def is_heavy(command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False) -> bool:
-    return classify(command, suites, scoped=scoped) is not None
+def is_heavy(
+    command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False, scripts: ScriptReader | None = None
+) -> bool:
+    return classify(command, suites, scoped=scoped, scripts=scripts) is not None

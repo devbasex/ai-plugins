@@ -447,7 +447,7 @@ ndf relay account api-key-admin key-g4 --org nyle   # サインインが切れ�
 ## NDF が起動する `claude -p`
 
 NDF が起動する `claude -p`（`ndf run` の工程・判定など）は、起動したセッションの環境（`NDF_CLAUDE_ACCOUNT`・
-`CLAUDE_CONFIG_DIR`）をそのまま継ぎ、同じ起動先で動く。呼び出しごとには選び直さない。中継の子の環境（`NDF_RELAY_DIR` がある）に
+`CLAUDE_CONFIG_DIR`）をそのまま継ぎ、同じ起動先で動く。呼び出しごとには選び直さない。中継の子から継いだ環境（`NDF_RELAY_SESSION` がある）に
 `NDF_CLAUDE_ACCOUNT` があれば、先に起動先の確かめを当て、通った後に、確かめが確定した環境と実行ファイルで起動の前置き（学習に使わない設定の確かめ・重い起動のスロット・Claude Code の下限）を打つ。
 中継の外の端末で `NDF_CLAUDE_ACCOUNT` を export しただけなら、利用者の指定として扱い、既定のログインと同じく確かめずに起動する。
 相対パスの `CLAUDE_CONFIG_DIR` は、確かめでも起動した claude と同じく子の作業ディレクトリから解く。

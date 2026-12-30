@@ -101,6 +101,35 @@ def test_test_inside_docker_compose_is_wrapped(project, ndf_bin):
     assert updated["description"] == "テスト" and updated["timeout"] == bash_gate.BASH_TIMEOUT_MS
 
 
+def test_composer_script_that_runs_the_test_is_wrapped_and_takes_the_slot(project, ndf_bin, monkeypatch, capsys):
+    (project / "composer.json").write_text(json.dumps({"scripts": {"test": "@php vendor/bin/fakerun"}}))
+    assert bash_gate.decide(_payload(project, "composer install"), str(ndf_bin), environ={}) is None
+
+    words = _wrapped_words(bash_gate.decide(_payload(project, "composer test"), str(ndf_bin), environ={}))
+    _no_wait(monkeypatch)
+    with _whole_test_held(project):
+        assert command.main(words[2:]) == causes.exit_code("wait_timeout")
+
+
+@pytest.mark.parametrize("text", ["kill 12; composer -d sub test", "kill 12; cd sub && composer test"])
+def test_command_before_a_heavy_composer_script_is_sent_back(project, ndf_bin, text):
+    # scripts は移動先の composer.json で見分ける。見落とすと kill ごと包まれてスロットを待つ（#7737）
+    (project / "sub").mkdir()
+    (project / "sub" / "composer.json").write_text(json.dumps({"scripts": {"test": "@php vendor/bin/fakerun"}}))
+
+    out = bash_gate.decide(_payload(project, text), str(ndf_bin), environ={})["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "kill 12" in out["permissionDecisionReason"]
+
+
+def test_composer_script_that_runs_the_lint_is_wrapped_when_lint_waits(project, ndf_bin):
+    suites = [{"name": "stan", "runner": "phpstan", "kind": "lint", "command": "vendor/bin/phpstan analyse"}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+    (project / ".ndf" / "resources.json").write_text(json.dumps({"lint_slots": {"max_runs": 1}}))
+    (project / "composer.json").write_text(json.dumps({"scripts": {"stan": "phpstan analyse"}}))
+
+    assert _wrapped_words(bash_gate.decide(_payload(project, "composer stan"), str(ndf_bin), environ={}))
+
+
 def test_scoped_test_is_wrapped_only_when_the_setting_asks(project, ndf_bin, tmp_path, monkeypatch, capsys):
     text = "fakerun tests/test_a.py"
     assert bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}) is None

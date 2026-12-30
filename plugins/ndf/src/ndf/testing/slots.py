@@ -295,9 +295,10 @@ def _heavy_kind(command: str | Sequence[str], cwd: Path, options: GateOptions) -
     静的解析は、呼び手が suite を渡さないときだけ設定（`lint_slots`）から判定する。"""
     if options.kind:
         return options.kind
+    scripts = declared.composer_scripts(cwd)
     if options.suites is not None:
-        return weight.classify(command, options.suites)
-    return weight.classify(command, declared.load_suites(cwd)) or limits_mod.lint_kind(command, cwd)
+        return weight.classify(command, options.suites, scripts=scripts)
+    return weight.classify(command, declared.load_suites(cwd), scripts=scripts) or limits_mod.lint_kind(command, cwd)
 
 
 def _hold_prepared(prepared: Path | Held, cwd: Path, limits: limits_mod.Limits, options: GateOptions, kind: str) -> Iterator[Held]:
