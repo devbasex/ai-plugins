@@ -77,6 +77,7 @@ from ndf.domains.run import (
     design_rows,
     destination,
     gate,
+    gate_brief,
     lock,
     on_github,
     pull_marks,
@@ -516,7 +517,7 @@ def _commit_material(run: Run, path: Path, version: str, tag: str, head: str) ->
     commit = f"https://github.com/{run.hub.repo}/commit/{run.tip}"
     material |= {"commit": commit, "into": f"承認すると {run.tip[:12]} に {tag} のタグと GitHub Release を作り、本番へ反映され得る"}
     material["unreleased"] = release_pinned.unreleased_note(run, head)
-    return material
+    return gate_brief.release_briefed(material)
 
 
 def _write_waiting(run: Run, path: Path, level: str, material: dict[str, Any], facts: Mapping[str, Any]) -> dict[str, Any]:
@@ -763,13 +764,21 @@ def _held_on_github(run: Run, pull: github.Pull, wait: str, version: Optional[st
     note = on_github.wait_note(wait, run.hub.repo, pull.number, pull.head_sha, bots=bots)
     if version is None:
         what = f"{run.target} を {pull.base_ref} へ戻す PR のマージ"
-        return ApprovalWaiting({"what": what, "pr": note["url"], "head": pull.head_sha, on_github.KEY: note})
+        waiting = {"what": what, "pr": note["url"], "head": pull.head_sha, on_github.KEY: note}
+        target = gate_brief.pull_target(note["url"], pull.title, pull.head_sha)
+        background = f"バージョンを出した後に、{run.target} だけにある変更を {pull.base_ref} へ戻す"
+        return ApprovalWaiting(gate_brief.briefed(waiting, target, background, f"{pull.base_ref} へマージされ、リリースの残りの工程が続く"))
     records = report.issue_records(places.resolve("ndf-run", run.git.workdir()))
-    return ApprovalWaiting({**_release_material(run, version, _landing(run, pull), records), on_github.KEY: note})
+    return ApprovalWaiting({**_pull_material(run, version, pull, records), on_github.KEY: note})
 
 
-def _landing(run: Run, pull: github.Pull) -> gate.Landing:
-    return gate.Landing(pull_url(run.hub.repo, pull.number), pull.head_sha, run.target)
+def _pull_material(run: Run, version: str, pull: github.Pull, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """版上げの PR `pull` をマージして `version` を出す承認の材料。"""
+    material = _release_material(run, version, gate.Landing(pull_url(run.hub.repo, pull.number), pull.head_sha, run.target), records)
+    material["into"] += (
+        f"。続けてバージョン {version} のリリースの残りの工程（タグ・GitHub Release・デプロイのうち、設定にあるもの）を行い、利用者へ配る"
+    )
+    return gate_brief.release_briefed(material)
 
 
 def _release_material(run: Run, version: str, landing: gate.Landing, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -828,7 +837,7 @@ def _hold_for_approval(run: Run, level: str, version: str, pull: github.Pull, ap
     if accepted:
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return
-    material = _release_material(run, version, _landing(run, pull), report.issue_records(folder))
+    material = _pull_material(run, version, pull, report.issue_records(folder))
     if held.get("pr") == pull.number and not same:
         material["reask"] = f"承認を求めた {str(held['head'])[:12]} の後に版上げの PR の先頭が {pull.head_sha[:12]} に変わった"
     waiting = {"pr": pull.number, "head": pull.head_sha, "approved": False, "level": level, "approval": material}

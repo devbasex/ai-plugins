@@ -325,7 +325,7 @@ class Cli(Window):
         return Asked(self.name, why, question, metrics)
 
     def _ask_gate(self, gate: Gate) -> Asked:
-        from ndf.domains.ask import beginner_exit
+        from ndf.domains.ask import beginner_exit, brief
 
         out = beginner_exit.Exit("ask", self.cwd, self.env, ruby=False)
         what = f"{_gate_name(gate)} の{gate.approval['what']}"
@@ -333,7 +333,9 @@ class Cli(Window):
             {"label": out.text(APPROVE), "description": out.text(f"{gate.rerun} --approve で続ける")},
             {"label": out.text(REJECT), "description": out.text(f"{gate.rerun} --reject <理由> で続ける")},
         ]
-        asking = out.text(f"{what}を承認するか（材料は approval）")
+        # 前の形の記録の材料は 4 項目（`brief`）を持たない
+        lead = gate.approval["brief"] if "brief" in gate.approval else []
+        asking = out.text(brief.led(f"{what}を承認するか（材料は approval）", lead))
         row = {"question": asking, "header": out.text("承認"), "multiSelect": False, "options": options}
         asked = {"questions": [row], "metadata": {"source": gate.source}}
         lines = self.link(_fixed_links(out, gate))

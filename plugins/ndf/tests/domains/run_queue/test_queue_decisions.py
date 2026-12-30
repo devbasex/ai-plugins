@@ -526,6 +526,9 @@ class _Tracker(Issues):
     def issue_facts(self, numbers: Any) -> list[dict[str, Any]]:
         return [{"issue": n, "title": "キーの登録の画面", "closed": False, "blocked_by": []} for n in numbers]
 
+    def updated_at(self, number: int) -> str:
+        return "2026-12-29T00:00:00Z"
+
 
 def test_外の口は設計の_PR_の本文と消していない設計書を読み_レフェリーの理由と一緒に質問にする(
     main: Path, monkeypatch: pytest.MonkeyPatch

@@ -84,7 +84,7 @@ from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, MAIN_DIR, MAIN_DIR_BEHIND
 from ndf.domains.queue.pause import paused
-from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED
+from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED, release_brief
 from ndf.domains.queue.shape import (
     AGAIN,
     ANSWERS,
@@ -139,7 +139,7 @@ from ndf.domains.queue.shape import (
     waiting_issues,
 )
 from ndf.domains.relay import queue_window
-from ndf.domains.run import flow, material, queue_slot, release_progress, report, stops, talks
+from ndf.domains.run import flow, gate_brief, material, queue_slot, release_progress, report, stops, talks, transfers
 from ndf.domains.run.spend import Spend
 
 # 認証が切れて判断と新しい ndf run を止めている項目の result
@@ -391,7 +391,7 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         version = versions[ask["level"]] if ask["level"] in versions else None
         asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], "version": version}
         refused = {REFUSED: ask[REFUSED]} if REFUSED in ask else {}  # 断った理由と受け取れる文の例（#6880）
-        items.append({**asked, **scope, **refused, **material.release_items(ask)})
+        items.append({**asked, **scope, **refused, **material.release_items(ask), gate_brief.KEY: release_brief(ask, version)})
     return items + _release_run_items(main, entry)
 
 
@@ -839,6 +839,28 @@ def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dic
     return [i for i in items if i["kind"] != "issue" or (i["repo"], i["name"]) not in held] + list(held.values())
 
 
+def _with_transfers(entries: Mapping[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """項目 `items` のうち、別のセッションへ渡した Issue の行を、渡した 1 行に替える（#7593）。受け取りは本文の章が持つので、コマンドが添える。"""
+    given: dict[tuple[str, str], dict[str, Any]] = {}
+    for main, entry in entries.items():
+        titles = {f["issue"]: f["title"] for f in entry[FACTS]}
+        for n, group in transfers.group_by_issue(transfers.groups_at(main)).items():
+            told = {key: group[key] for key in ("lead", "state", "at")}
+            row = {
+                "kind": "issue",
+                "name": f"#{n}",
+                "repo": main,
+                "result": transfers.TRANSFERRED,
+                "title": titles.get(n),
+                "transfer": told,
+            }
+            why = (
+                "渡し終えた" if group["state"] == transfers.GIVEN else "渡す途中（流している実行が止まり、ロックとラベルが外れるのを待つ）"
+            )
+            given[main, row["name"]] = {**row, "reason": f"別のセッションへ{why}。戻すなら ndf supervisor --take-back"}
+    return [i for i in items if i["kind"] != "issue" or (i["repo"], i["name"]) not in given] + list(given.values())
+
+
 def _out_of_scope_items(state: Mapping[str, Any]) -> list[dict[str, Any]]:
     """ワーカーとレフェリーが見つけた範囲外の Issue（計画に残る事象の分）。待ちの報告を受けていない会話も、ここで読める（#7568）。"""
     return [
@@ -860,6 +882,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
     pause, usage = paused(folder), state.get("usage")
     items = _with_person_holds(folder, entries, _all_items(entries, _common_waits(state, entries, pause is not None), runner))
+    items = _with_transfers(entries, items)
     forecast = start_forecast.start_positions({**state, "repos": entries}, pause is not None)
     for item in items:
         if "waits" in item:  # まだ流していない Issue。始まらない Issue は None で、理由は `waits` が持つ（#7228）

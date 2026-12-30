@@ -39,7 +39,11 @@ def test_運用中は本番へのマージの前に承認で止まり_承認の�
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")
     assert "merge" not in outside.calls
     approval = data["approval"]
-    assert (approval["what"], approval["pulls"], approval["head"]) == ("本番へのマージ", ["https://github.com/o/r/pull/70"], _head(data))
+    assert (approval["what"], approval["pulls"], approval["head"]) == (
+        "『題』: 本番へのマージ",
+        ["https://github.com/o/r/pull/70"],
+        _head(data),
+    )
     assert approval["into"] == "承認すると main へマージし、本番へ反映され得る"
     # 無い材料は「無し」でなく名前で書く
     assert any("検証ブランチ（branches.verify）の設定が無い" in r for r in approval["risks"])

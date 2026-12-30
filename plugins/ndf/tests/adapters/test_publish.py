@@ -447,7 +447,7 @@ def test_steady_scrub_joins_pieces_in_order_and_sums_counts_over_unordered_spans
     safe_outer = f"{publish.ACCOUNT_TEXT} {publish.EMAIL_TEXT} {publish.run_log.MASK}\n"
     safe_inner = f"[alice-local {publish.HOME_TEXT}/x {publish.run_log.MASK}]\n"
     assert got.text == safe_outer + safe_inner + safe_outer + safe_inner + safe_outer
-    assert got.dropped == {"account": 3, "email": 3, "home": 2, "secret": 1}
+    assert got.dropped == {"account": 3, "email": 3, "home": 2, "secret": 5}
 
 
 @pytest.mark.parametrize(
@@ -487,7 +487,7 @@ def test_steady_scrub_on_a_private_target_masks_only_secrets_on_both_sides() -> 
     part = f"alice-local /home/bob {PRIVATE_REPO}#3 {TOKEN}\n"
     got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, None)
     safe = f"alice-local /home/bob {PRIVATE_REPO}#3 {publish.run_log.MASK}\n"
-    assert got.text == safe + safe and got.dropped == {"secret": 1}
+    assert got.text == safe + safe and got.dropped == {"secret": 2}
 
 
 @pytest.mark.parametrize(
@@ -501,3 +501,21 @@ def test_steady_scrub_on_a_private_target_masks_only_secrets_on_both_sides() -> 
 )
 def test_a_tag_pinned_source_is_not_taken_for_an_email(text: str, dropped: int) -> None:
     assert publish._drop_emails(text)[1] == dropped
+
+
+def test_the_writer_is_told_the_kinds_and_counts_of_what_was_dropped_but_not_the_values(capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC", PRIVATE_REPO: "PRIVATE"})
+    publish.Publisher(fake.hub, ACCOUNTS).comment(5, f"{BODY}もう 1 つ: {TOKEN}x\n")
+    said = capsys.readouterr().err
+    for part in ("秘密 2 件", "非公開のリポジトリへの参照 2 件", "利用者のホーム 2 件", "メール 1 件", "アカウント名 1 件"):
+        assert part in said
+    assert not any(value in said for value in (TOKEN, PRIVATE_REPO, "/home/", "alice"))
+
+
+def test_the_writer_is_told_nothing_when_nothing_new_is_dropped(capsys: pytest.CaptureFixture[str]) -> None:
+    """前に伏せた所を含む本文を書き直しても、もう一度落としたとは知らせない。"""
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    writer = publish.Publisher(fake.hub, ACCOUNTS)
+    (safe,), _ = writer.guarded(f"取得元 https://user:{TOKEN}@example.com/x")
+    capsys.readouterr()
+    assert writer.edit_body(5, safe).dropped == {} and capsys.readouterr().err == ""

@@ -107,8 +107,8 @@ def changed_from_approved(job: flow.Job, design: ApprovedDesign) -> list[Item]:
 
 
 def _shown_diff(diff: str) -> str:
-    """1 つのファイルの差分のうち、人に見せる行。秘密の形に当たる行は伏せる。"""
-    return shown_lines([redact(line) for line in diff.splitlines() if not line.startswith("index ")])
+    """1 つのファイルの差分のうち、人に見せる行。秘密の形に当たる値は伏せる。"""
+    return shown_lines(redact("\n".join(line for line in diff.splitlines() if not line.startswith("index "))).splitlines())
 
 
 def shown_lines(lines: Sequence[str]) -> str:

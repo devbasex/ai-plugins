@@ -45,7 +45,8 @@ run・supervisor を使う会話の文書は「`ndf supervisor --status` を読�
   （オーガナイザーと調査の会話など）だけ複数になる
 - **終わった文書は `.ndf/handoff/done/` へ移す。** `ndf records handoff list` は直下の生きている文書（頭書きの `status` が `active` か無いもの）
   だけを、目的・最後の更新とともに並べる
-- **ほかのマシンや人へ渡す指示書は `.ndf/handoff/` に置かない。** `.ndf/handoff/` はマシンごとで追跡しないため、指示書は Issue の本文に書く
+- **ほかのマシンや人へ渡す指示書は `.ndf/handoff/` に置かない。** `.ndf/handoff/` はマシンごとで追跡しないため、指示書は Issue の本文に書く。
+  計画の Issue を別のセッション・別の PC へ渡す手順は [session-transfer.md](session-transfer.md) にある
 - **名は会話の目的から作る**（例 `organizer-<リポジトリ名>`・`investigate-<Issue の番号>`）。下の対象に当たればその名を使う
 
 | 引継ぎの対象 | 名 |

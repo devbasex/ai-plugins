@@ -222,5 +222,5 @@ def review_note(data: Mapping[str, Any]) -> str:
 
 
 def redacted_lines(text: str) -> str:
-    """AI の文を PR の本文へ載せる前に、秘密の形に当たる行を伏せる（#6236）。"""
-    return "\n".join(redact(line) for line in text.splitlines())
+    """AI の文を PR の本文へ載せる前に、秘密の形に当たる値を伏せる（#6236）。"""
+    return "\n".join(redact(text).splitlines())

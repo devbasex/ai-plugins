@@ -631,7 +631,7 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
         ["https://github.com/o/r/pull/6"],
         "a" * 40,
     )
-    assert approval["into"] == "承認すると main へマージし、本番へ反映され得る"
+    assert approval["into"].startswith("承認すると main へマージし、本番へ反映され得る")
     # 記録の無い #6 は PR と Issue から読み、CI も残りの確かめも無いので危険に出さない（#6422）。無い材料は名前で書く
     assert approval["risks"] == [run_release.gate.NO_RISK]
     assert approval["recommend"]["choice"] == "approve"

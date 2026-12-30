@@ -68,7 +68,7 @@ def needs_proof(question: Mapping[str, Any]) -> bool:
 
 def asks_irreversible(question: Mapping[str, Any]) -> bool:
     """取り返しのつかない操作の許しを求める質問か。守りの質問は、操作の種類によらず当たる（#7578）。"""
-    if permit.is_permit(question) or _IRREVERSIBLE_SOURCE.fullmatch(question["source"]) is not None:
+    if permit.holds_operation(question) or _IRREVERSIBLE_SOURCE.fullmatch(question["source"]) is not None:
         return True
     return "decide" in question and permit.IRREVERSIBLE in question["decide"][CONDITION]
 

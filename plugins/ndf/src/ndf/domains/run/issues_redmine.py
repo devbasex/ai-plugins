@@ -410,6 +410,10 @@ class RedmineIssues(ReusedFiling):
         found = [read.ticket(self.ctx, n) for n in numbers]
         return [fact_row(int(t.number), t.subject, bool(t.is_closed)) for t in found]
 
+    def updated_at(self, number: int) -> str:
+        """チケットが最後に変わった時刻。"""
+        return str(read.ticket(self.ctx, number).updated_on)
+
     def trust_source(self) -> None:
         """作成者と書き込み権限を確かめる口は無い（対応先なし。チケットを書けるのはプロジェクトのメンバーだけ）。"""
         return None

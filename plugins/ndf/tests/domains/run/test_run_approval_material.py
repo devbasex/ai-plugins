@@ -16,7 +16,7 @@ from ndf.domains.run.outside import ANSWER_SCHEMA, Answer
 from .test_run import Fake, _with_phase, run_with_mode
 
 KEYS = {"design", "behavior_change", "impact", "verification", "unverified", "rollback", "change_size"}
-MERGE_KEYS = {"what", "pulls", "diff", "head", "into", "deploys_checked", "risks"}
+MERGE_KEYS = {"what", "pulls", "diff", "head", "into", "brief", "deploys_checked", "risks"}
 ROLLBACK = {"steps": "前のバージョンを入れ直す", "minutes": 10, "data_change": False}
 AREAS = [
     {"area": "api", "result": "unchanged", "detail": "引数の表を比べた"},
@@ -70,7 +70,7 @@ def test_本番へのマージの承認の_status_に受け入れ条件_CI_レ�
     outside.findings = [[MAJOR, MINOR], [MINOR]]
     got = _approval(repo, outside, "機能を足す", monkeypatch, capsys)
     assert set(got) == MERGE_KEYS | KEYS
-    assert (got["what"], got["diff"]) == ("本番へのマージ", "https://github.com/o/r/pull/70/files")  # 実物の差分
+    assert (got["what"], got["diff"]) == ("『題』: 本番へのマージ", "https://github.com/o/r/pull/70/files")  # 実物の差分
     assert got["design"] == {"state": "known", "summary": "要約", "files": []}  # 文書の一式が無くても、設計の要約は出る
     assert got["behavior_change"] == {"state": "known", **TOLD["behavior"]}  # 仕様の変化の説明
     assert [got["impact"][a]["result"] for a in ("api", "data", "config")] == ["unchanged", "unchecked", "changed"]
@@ -100,7 +100,7 @@ def test_取れなかった項目は理由を持ち_無いと確かめた項目�
     lost.checks = []
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, lost), False, "材料が無い")  # 作り直した回の回答で材料が決まる
     got = _approval(repo, lost, "機能を足す", monkeypatch, capsys)
-    assert got["what"] == "本番へのマージ"
+    assert got["what"] == "『題』: 本番へのマージ"
     for item in (got["behavior_change"], got["impact"], got["unverified"], got["rollback"], got["verification"]["criteria"]):
         assert (item["state"], item["reason"]) == ("unavailable", "AI の回答に無い")
     assert got["verification"]["ci"]["state"] == "unavailable" and got["verification"]["ci"]["reason"]

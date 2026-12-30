@@ -36,7 +36,7 @@ from ndf.domains.queue.shape import (
     person_held,
     verifying_issues,
 )
-from ndf.domains.run import halt, report
+from ndf.domains.run import halt, report, transfers
 
 FILE, LOCK = "person-holds.json", "person-holds.lock"
 # 起動の直前に保留を見つけて起動しなかったことを示す、起動のステップの返り（起動の失敗として数えない）
@@ -83,10 +83,17 @@ def remove_holds(folder: Path, main: str, numbers: Optional[Collection[int]] = N
 
 
 @contextmanager
-def start_guard(folder: Path, main: str, number: int) -> Iterator[bool]:
-    """Issue `number` を起動する間、保留の書き込みを待たせる。保留していなくて、起動してよいかを渡す。"""
+def starts_waiting(folder: Path) -> Iterator[None]:
+    """この中の間、計画に Issue の起動を待たせる。起動の最中なら、その起動が終わるまで待つ。"""
     with durable_locks.exclusive_lock(folder / LOCK):
-        yield number not in held_since(folder, main)
+        yield
+
+
+@contextmanager
+def start_guard(folder: Path, main: str, number: int) -> Iterator[bool]:
+    """Issue `number` を起動する間、保留と引き渡しの書き込みを待たせる。どちらもしていなくて、起動してよいかを渡す。"""
+    with starts_waiting(folder):
+        yield number not in {*held_since(folder, main), *transfers.group_by_issue(transfers.groups_at(main))}
 
 
 def ask_stop(run_folder: Path, numbers: Iterable[int]) -> None:
@@ -95,11 +102,11 @@ def ask_stop(run_folder: Path, numbers: Iterable[int]) -> None:
         halt.request_pause(run_folder, number, halt.HOLD_REASON)
 
 
-def withdraw_stop(run_folder: Path, numbers: Iterable[int]) -> None:
-    """まだ止まっていない Issue の、保留で書いた止まる求めを消す。人の `--stop` と中断の求めは残す。"""
+def withdraw_stop(run_folder: Path, numbers: Iterable[int], reason: str = halt.HOLD_REASON) -> None:
+    """まだ止まっていない Issue の、保留か引き渡し（`reason`）で書いた止まる求めを消す。人の `--stop` と中断の求めは残す。"""
     for number in numbers:
         asked = halt.read(run_folder, number)
-        if asked is not None and asked["reason"] == halt.HOLD_REASON:
+        if asked is not None and asked["reason"] == reason:
             halt.withdraw_request(run_folder, number)
 
 

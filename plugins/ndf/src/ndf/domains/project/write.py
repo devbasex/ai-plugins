@@ -177,7 +177,7 @@ def merge_project(
 
 
 def unified(path: str, old: Optional[str], new: str) -> str:
-    """差分（秘密の形の行は伏せる）。"""
+    """差分（秘密の形の値は伏せる）。"""
     lines = difflib.unified_diff((old if old is not None else "").splitlines(), new.splitlines(), f"a/{path}", f"b/{path}", lineterm="")
     return "\n".join(line[:1] + redact(line[1:]) if not line.startswith(("+++", "---", "@@")) else line for line in lines)
 

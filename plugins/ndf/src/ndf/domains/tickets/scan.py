@@ -285,6 +285,10 @@ def _filter_question(ctx: TicketsContext, found: Found, evidence: str) -> Json:
         options=[*options, {"label": LATER, "changes": f"設定を変えない。{now}"}],
         recommendation=dict(option=rows[0]["name"], reason=f"{why}候補である"),
         reversible=f"いつでも変えられる。`{COMMAND} --write --pick <候補の名前>` で選び直す",
+        asks_for="choice",
+        target=dict(kind="inline", place=places.file_relpath("project"), title=f"対象のチケットの抽出条件（{FILTER_KEY}）"),
+        background="このリポジトリの Issue は Redmine のチケットで管理している。どのチケットをこのリポジトリの仕事として扱うかを決める条件の話",
+        happens_next=f"選んだ候補の条件を設定に書き、当たるチケットだけを計画と棚卸しの対象にする。「{LATER}」なら設定を変えない",
     )
 
 

@@ -4,6 +4,21 @@
   "title": "承認の材料の項目",
   "description": "人が承認で読む項目の形。ndf run --status と ndf supervisor --status が同じ形で出す。どの項目も state で、値がある・無いと確かめた・取れなかったを分ける。前の形の記録にはこの項目が無い",
   "$defs": {
+    "brief": {
+      "description": "依頼の 4 項目（頼んでいること・対象・背景・すぐ起きること）の見出しと中身。見せる順に並ぶ。承認の行の先頭にこのまま出す",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["name", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "\\S", "description": "見出し"},
+          "text": {"type": "string", "pattern": "\\S", "description": "中身。実物を読めなかった項目は、読めなかったと書く"}
+        }
+      }
+    },
     "state": {
       "enum": ["known", "none", "unavailable"],
       "description": "値がある（known）・無いと確かめた（none。何が無いかは detail）・取れなかった（unavailable。理由は reason）。取れなかった項目を「無し」と読まない"

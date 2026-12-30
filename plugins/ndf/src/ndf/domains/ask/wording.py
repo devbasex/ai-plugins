@@ -97,19 +97,13 @@ def check(given: Any, language: str, cwd: Path) -> Found:
     primary = code["primary"].lower()
     every = list(_strings_in(given))
     texts = [t for t in every if t.is_text]
-    found = Found([_foreign_row(t, language) for t in texts if t.is_prose and _is_foreign(t.text, primary)], [])
+    foreign = _foreign_rows(texts, primary, language)
     table = _table()["rows"]
     if primary not in table:
-        return found
-    for text in texts:
-        for rule in table[primary]:
-            stops = text.is_headline or (rule["stops"] == EVERYWHERE and not text.is_label)
-            (found.stops if stops else found.notices).extend(_phrases(text, rule))
+        return Found(foreign, [])
     places = [t.text for t in every if t.is_place]
-    for text, mention in _bare_numbers(texts, places, cwd):
-        rewrite = f"{mention}「題」のように題か説明を添えるか、対象・資料・根拠のどれかに挙げる"
-        (found.stops if text.is_headline else found.notices).append(text.row(NUMBER, mention, "番号だけでは、何の話か分からない", rewrite))
-    return found
+    judged = [*_phrase_rows(texts, table[primary]), *_number_rows(texts, places, cwd)]
+    return Found([*foreign, *(row for stops, row in judged if stops)], [row for stops, row in judged if not stops])
 
 
 def _strings_in(value: Any, path: tuple[str, ...] = ()) -> Iterator[_Text]:
@@ -134,9 +128,19 @@ def _is_foreign(text: str, primary: str) -> bool:
     return _KANA.search(_covered(_QUOTE, said)) is not None
 
 
-def _foreign_row(text: _Text, language: str) -> dict[str, str]:
+def _foreign_rows(texts: list[_Text], primary: str, language: str) -> list[dict[str, str]]:
+    """利用者の言語で書いていない文の行。"""
+    reason = f"利用者の言語（{language}）で書いていない文がある"
     rewrite = f"この文を {language} で書き直す。コマンドと出力はバッククォートで囲む"
-    return text.row(LANGUAGE, text.text, f"利用者の言語（{language}）で書いていない文がある", rewrite)
+    return [t.row(LANGUAGE, t.text, reason, rewrite) for t in texts if t.is_prose and _is_foreign(t.text, primary)]
+
+
+def _phrase_rows(texts: list[_Text], rules: list[dict[str, str]]) -> Iterator[tuple[bool, dict[str, str]]]:
+    """言い方の表 `rules` に当たった所の行と、質問を止めるか。"""
+    for text in texts:
+        for rule in rules:
+            stops = text.is_headline or (rule["stops"] == EVERYWHERE and not text.is_label)
+            yield from ((stops, row) for row in _phrases(text, rule))
 
 
 def _phrases(text: _Text, rule: Mapping[str, str]) -> list[dict[str, str]]:
@@ -144,6 +148,13 @@ def _phrases(text: _Text, rule: Mapping[str, str]) -> list[dict[str, str]]:
     said = _covered(_QUOTE, _covered(_CODE, text.text))
     phrases = dict.fromkeys(m[0] for m in re.finditer(rule["pattern"], said))
     return [text.row(rule["kind"], phrase, rule["reason"], rule["rewrite"]) for phrase in phrases]
+
+
+def _number_rows(texts: list[_Text], places: list[str], cwd: Path) -> Iterator[tuple[bool, dict[str, str]]]:
+    """番号だけの言及の行と、質問を止めるか。"""
+    for text, mention in _bare_numbers(texts, places, cwd):
+        rewrite = f"{mention}「題」のように題か説明を添えるか、対象・資料・根拠のどれかに挙げる"
+        yield text.is_headline, text.row(NUMBER, mention, "番号だけでは、何の話か分からない", rewrite)
 
 
 def _bare_numbers(texts: list[_Text], places: list[str], cwd: Path) -> list[tuple[_Text, str]]:

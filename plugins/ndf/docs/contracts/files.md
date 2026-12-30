@@ -97,6 +97,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `resources` | `ndf` repo:.ndf | `resources.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `run-record` | `ndf-run` main:.ndf/run | `dbos.sqlite` | record | — | ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858） | kept | 内部（予告なく変えてよい） |
+| `run-transfers` | `ndf-run` main:.ndf/run | `transfers.json` | exchange | — | ndf supervisor --transfer・--receive・--take-back と計画の周（RN2。渡した印。別のセッションへ渡した Issue の組・時刻・状態・伝えること。計画と ndf run が読んで流さない。閉じた Issue の分は計画の周が消す。#7593） | kept | 内部（予告なく変えてよい） |
+| `run-transfers-lock` | `ndf-run` main:.ndf/run | `transfers.lock` | exchange | — | ndf supervisor（RN2。渡す・渡し終える・受け取る・取り戻すの排他。#7593） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scoped-settings` | `ndf` repo:.ndf | `settings.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scoped-settings-local` | `ndf-main` main:.ndf | `settings.local.json` | ndf_settings | — | 人・ndf settings set --scope local・ndf supervisor --priority・--scope（その clone の値。settings.json のキーを上書きする。#6247） | kept | 内部（予告なく変えてよい） |

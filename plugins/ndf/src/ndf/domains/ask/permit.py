@@ -43,7 +43,7 @@ def unspent_question(folder: Path, op: Operation) -> Optional[dict[str, Any]]:
     """操作 `op` について最後に出した質問。無いか、取り下げたか、許しを使い終えていれば None。"""
     names = os.listdir(folder) if folder.is_dir() else []
     found = [
-        q for n in names if (q := files.question_at(folder, n)) is not None and "operation" in q and q["operation"]["digest"] == op.digest
+        q for n in names if (q := files.question_at(folder, n)) is not None and holds_operation(q) and q["operation"]["digest"] == op.digest
     ]
     last = max(found, key=lambda q: q[files.ASKED_AT], default=None)
     if last is None or last["state"] == files.RETRACTED or files.question_file(folder, files.SPENT, last["id"]).exists():
@@ -55,14 +55,14 @@ def is_permitted(question: Mapping[str, Any]) -> bool:
     return question["state"] == files.ANSWERED and question["answer"]["option"] == ALLOW
 
 
+def holds_operation(question: Mapping[str, Any]) -> bool:
+    """guard が止めた操作を持つ質問か。"""
+    return "operation" in question
+
+
 def is_irreversible(question: Mapping[str, Any]) -> bool:
     """守りの質問が、取り返しのつかない操作を通してよいかを問うものか。guard でなく `ndf ask open` で出した質問は操作を持たず、通す操作が無いので偽。"""
-    return is_permit(question) and any(IRREVERSIBLE in kind for kind in question["operation"]["kinds"])
-
-
-def is_permit(question: Mapping[str, Any]) -> bool:
-    """止めた操作を通してよいかを聞く質問か。"""
-    return "operation" in question
+    return holds_operation(question) and any(IRREVERSIBLE in kind for kind in question["operation"]["kinds"])
 
 
 def spend_permit(folder: Path, ident: str) -> bool:
@@ -82,12 +82,16 @@ def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optio
         question=f"許す人への質問: 次の操作（{kinds}）を 1 回だけ通してよいか: {shown}",
         blocked="この操作だけが止まっている。ほかの作業は続けられる",
         findings=[f"利用者の段階の守りが、外へ出る操作（{kinds}）を既定で止めた", "許しは、同じ操作の 1 回にだけ効く"],
-        evidence=[dict(shown_as, redacted=op.text == secret_lines.MASK)],
+        evidence=[dict(shown_as, redacted=secret_lines.MASK in op.text)],
         options=[
             {"label": ALLOW, "changes": "この操作を 1 回だけ通す。同じ操作でも、次はまた問う"},
             {"label": REFUSE, "changes": "この操作をしない。AI は別の進め方を選ぶ"},
         ],
         recommendation={"option": REFUSE, "reason": note},
+        asks_for="approval",
+        target=dict(kind="inline", place=shown, title=f"止めた操作（{kinds}）"),
+        background="AI が外へ出る操作をしようとしたので、利用者の段階の守りが止めた。守りは、元に戻せないことが許しなしに起きるのを防ぐ",
+        happens_next="許すと、AI がこの操作を 1 回だけ行える",
         operation={"kinds": list(op.kinds), "digest": op.digest},
     )
     if audience is not None:
