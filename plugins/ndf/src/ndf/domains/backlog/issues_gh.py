@@ -18,6 +18,10 @@ ISSUE_FIELDS = (
     "number title body createdAt updatedAt milestone { title } labels(first: 50) { nodes { name } } parent { number }"
     " holders: assignees(first: 10) { nodes { databaseId } }"
 )
+_LINK_FIELDS = (
+    "createdAt closedAt parent { number } subIssues(first: 100) { nodes { number } }"
+    " closers: closedByPullRequestsReferences(first: 50, includeClosedPrs: true) { nodes { number } }"
+)
 _CLOSED_PAGE = (
     "query($owner: String!, $name: String!, $since: DateTime!, $after: String) { repository(owner: $owner, name: $name) {"
     f" issues(states: [CLOSED], filterBy: {{since: $since}}, first: {PER_PAGE}, after: $after) {{"
@@ -139,6 +143,30 @@ def issue(gh: GitHub, n: int) -> dict[str, Any]:
         "updated_at": text_of(raw.get("updated_at")),
         "holders": [int(a["id"]) for a in github_create.assigned(raw)],
     }
+
+
+def issue_links(gh: GitHub, n: int) -> dict[str, Any]:
+    """Issue の親・子・実装の PR（閉じるもの）の番号と、作成した・閉じた時刻。"""
+    raw = gh.nodes([n], "issue", _LINK_FIELDS)[int(n)]
+    return dict(
+        parent=None if raw["parent"] is None else int(raw["parent"]["number"]),
+        children=[int(c["number"]) for c in raw["subIssues"]["nodes"]],
+        pulls=[int(p["number"]) for p in raw["closers"]["nodes"]],
+        created_at=text_of(raw["createdAt"]),
+        closed_at=raw["closedAt"],
+    )
+
+
+def search_issues(gh: GitHub, words: str, most: int) -> tuple[list[dict[str, Any]], bool]:
+    """`words` で探した Issue（閉じたものも）の番号・題・状態の先頭の `most` 件と、当たりをすべて返せたか。
+
+    `words` に別のリポジトリの絞りを書いても、このリポジトリの Issue だけを返す。"""
+    got = gh.rest("GET", "/search/issues", params={"q": f"{words} repo:{gh.repo} is:issue", "per_page": most})
+    # Issue の画面の URL は `/<リポジトリ>/issues/<番号>`。PR（`/pull/<番号>`）と別のリポジトリの Issue は落とす
+    here = f"/{gh.repo}/issues/".lower()
+    mine = [r for r in got["items"] if here in text_of(r["html_url"]).lower()]
+    rows = [{"number": int(r["number"]), "title": text_of(r["title"]), "state": text_of(r["state"])} for r in mine]
+    return rows, not got["incomplete_results"] and got["total_count"] <= len(got["items"])
 
 
 def my_id(gh: GitHub) -> Optional[int]:

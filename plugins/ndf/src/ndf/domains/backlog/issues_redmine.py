@@ -122,6 +122,24 @@ def issue(ctx: TicketsContext, n: int) -> dict[str, Any]:
     return _as_issue(read.ticket(ctx, n))
 
 
+def human_part(body: str) -> str:
+    """`issue_body.store_view` の形の本文 `body` のうち、人が書いた部分（棚卸しが読み書きする本文）。"""
+    return body.partition(f"\n{issue_body.SECTIONS_SEPARATOR}\n")[0]
+
+
+def ticket_links(ctx: TicketsContext, n: int) -> dict[str, Any]:
+    """子のチケットの番号（閉じたものも）と、閉じた時刻。"""
+    params = dict(project_id=str(read.project_id(ctx)), status_id="*", parent_id=str(n))
+    return dict(children=sorted(int(t.number) for t in read.ticket_list(ctx, params)), closed_at=read.ticket(ctx, n).closed_on)
+
+
+def search_tickets(ctx: TicketsContext, words: str, most: int) -> tuple[list[dict[str, Any]], bool]:
+    """`words` で探したチケット（閉じたものも）の番号・題・状態の先頭の `most` 件と、当たりをすべて返せたか。"""
+    found = read.search_all(ctx, words)
+    rows = [{"number": r["number"], "title": r["title"], "state": "closed" if r["closed"] else "open"} for r in found.results[:most]]
+    return rows, found.complete and len(found.results) <= most
+
+
 def issue_state(ctx: TicketsContext, n: int) -> str:
     """チケットの状態（`open`・`closed`）。"""
     return _backlog_state(read.ticket(ctx, n))

@@ -273,6 +273,32 @@ def test_ほかの人の担当のチケットは_指示が無ければ見ずに�
     assert [i["number"] for i in redmine_cli("candidates", "--all-assignees")["items"]] == [1, 2, 3]
 
 
+def test_read_は_チケットの人の書いた部分だけを返し_ほかの人のチケットと書き換えた文を伏せる(
+    redmine_world: World, redmine_cli, git_in, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from ndf.domains.backlog import cli
+
+    # 証跡は、コードのリポジトリの名前とチケットの番号で照らす
+    git_in(redmine_world.main, "init", "-q")
+    git_in(redmine_world.main, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+    monkeypatch.setattr(cli, "hub", lambda repo: SimpleNamespace(repo=repo))
+    fake = redmine_world.fake
+    fake.add(1, "題 1", "本人の文\n" + issue_body.encode_block("## 進行\n- 設計: 済\n"))
+    fake.add(2, "題 2", "目印 二", author=8, parent=1)
+    fake.add(3, "題 3", "本人の三")
+    fake.human_edit(3, "本人の三\n\n目印 三")
+    got = redmine_cli("read")
+    assert got["status"] == "ok", got
+    assert [(i["number"], i["result"], i.get("body", "").strip()) for i in got["items"]] == [
+        (1, "readable", "本人の文"), (2, "waiting", ""), (3, "rewritten", "本人の三")]  # fmt: skip
+    assert "目印" not in str(got)
+    assert redmine_cli("read", "--issue", "1")["items"][0]["children"] == [2]
+    found = redmine_cli("read", "--search", "目印")
+    assert found["metrics"]["complete"] and "目印" not in str(found["items"])
+
+
 def test_apply_corrects_the_body_closes_with_a_note_and_reports_what_it_did_not_do(redmine_world: World, redmine_cli, tmp_path) -> None:
     fake = redmine_world.fake
     sections = "## 進行\n- 設計: 済\n"

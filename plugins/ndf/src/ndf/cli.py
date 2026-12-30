@@ -58,7 +58,7 @@ COMMANDS: dict[str, str] = {
     "document-rebuild": "ndf.domains.docrebuild.cli",
     "gws": "ndf.domains.gws.cli",
     "hooks": "ndf.domains.hooks.cli",
-    "issues": "ndf.domains.backlog.cli",
+    "issues": "ndf.domains.run.issues_cli",
     "manifests": "ndf.domains.manifests.cli",
     "models": "ndf.domains.records.models_cli",
     "launch-args": "ndf.adapters.cli",

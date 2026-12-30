@@ -16,6 +16,7 @@ from ndf import contracts
 from ndf import cli as top
 from ndf.domains.backlog import cli, depth, model, state
 from ndf.domains.backlog.model import FORWARD
+from ndf.domains.run import issues_cli
 
 
 def _sd(root: Path) -> Path:
@@ -23,7 +24,7 @@ def _sd(root: Path) -> Path:
 
 
 def test_issues_is_a_subcommand_of_ndf():
-    assert top.COMMANDS["issues"] == cli.__name__
+    assert top.COMMANDS["issues"] == issues_cli.__name__
     assert cli.TOOL == "issues"
 
 
@@ -337,7 +338,7 @@ def test_rank_excludes_empty_reasons_integer_steps_and_out_of_band_ubv(repo_dir,
     assert sorted(reasons) == [1, 2, 3]
     assert "根拠（why）が空" in reasons[1] and '{"step", "why"}' in reasons[2] and "帯 5〜8 の外" in reasons[3]
     assert [g["name"] for g in got["gaps"]] == ["#1", "#2", "#3"]
-    assert cli.main(["rank", "--repo", "acme/widgets", "--scores", _scores(tmp_path / "s.json", rows)]) == 6
+    assert issues_cli.main(["rank", "--repo", "acme/widgets", "--scores", _scores(tmp_path / "s.json", rows)]) == 6
 
 
 def test_harm_guide_in_the_settings_is_accepted_by_the_schema_and_changes_the_band(repo_dir, fake, run_issues, tmp_path):
@@ -481,7 +482,7 @@ def test_apply_checks_the_target_against_the_recorded_repository(repo_dir, fake,
     assert none["status"] == "stopped" and none["cause"]["kind"] == "precondition" and fake.writes == []
     _candidates(run_issues)
     path.write_text(json.dumps({**plan, "repo": "acme/other"}))
-    assert cli.main(["apply", "--repo", "acme/widgets", "--plan", str(path)]) == 3
+    assert issues_cli.main(["apply", "--repo", "acme/widgets", "--plan", str(path)]) == 3
     assert fake.writes == []
     sd = _sd(repo_dir)
     rec = json.loads((sd / "candidates.json").read_text())

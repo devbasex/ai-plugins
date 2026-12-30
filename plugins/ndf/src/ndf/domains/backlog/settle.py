@@ -139,11 +139,18 @@ class Closer(NamedTuple):
     close: Callable[[int, str], Any]
 
 
-def settle(gh: GitHub, rows: list[Row], base: str, dry_run: bool, closer: Optional[Closer] = None) -> list[dict[str, Any]]:
+def settle(
+    gh: GitHub,
+    rows: list[Row],
+    base: str,
+    dry_run: bool,
+    closer: Optional[Closer] = None,
+    refusal: Callable[[int], Optional[str]] = lambda _: None,
+) -> list[dict[str, Any]]:
     """行ごとに証拠を確かめ、確かめられた open の Issue を閉じる。行ごとの結果（`result` と理由）を返す。
 
     証拠（PR・コミット・ファイル）は GitHub のリポジトリで確かめる。`closer` を渡すと、状態の読み取りとクローズをそちらで行う
-    （管理先が Redmine のとき）。省けば GitHub の Issue を閉じる。
+    （管理先が Redmine のとき）。省けば GitHub の Issue を閉じる。`refusal` は、開いた Issue を閉じてはいけない理由（閉じてよければ None）を返す。
     """
     closer = (
         closer
@@ -156,7 +163,7 @@ def settle(gh: GitHub, rows: list[Row], base: str, dry_run: bool, closer: Option
         if closer.state_of(row.issue) == "closed":
             out.append({**item, "result": sd.ALREADY_CLOSED})
             continue
-        why = check(gh, row, base)
+        why = refusal(row.issue) or check(gh, row, base)
         if why is not None:
             out.append({**item, "result": sd.UNVERIFIED, "reason": why})
             continue

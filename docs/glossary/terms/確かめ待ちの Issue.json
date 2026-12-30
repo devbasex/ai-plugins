@@ -1,0 +1,7 @@
+{
+  "term": "確かめ待ちの Issue",
+  "context": "ndf-issue-upkeep",
+  "meaning": "ほかの人が書いたか書き換えた内容のうち、確かめも承認も済んでいないものがある Issue。棚卸しでは確かめていない文を伏せ、本文の訂正・見積・順位・閉じる操作を行わない",
+  "source": "plugins/ndf/src/ndf/domains/backlog/approval.py",
+  "code": "waiting"
+}
