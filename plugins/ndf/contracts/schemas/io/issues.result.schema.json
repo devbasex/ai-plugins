@@ -359,6 +359,17 @@
             }
           },
           "description": "形では見つけられない種類（handoff-check）。人が読んで確かめる"
+        },
+        "next_from": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "開いた Issue の続きを読み始める番号（read）。残りが無ければ null"
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "検索の当たりをすべて返せたか（read）"
         }
       }
     },
@@ -380,9 +391,11 @@
               "amount",
               "percentage",
               "email",
-              "honorific_name"
+              "honorific_name",
+              "pull",
+              "commit"
             ],
-            "description": "項目の種類（candidates・apply・settle は issue。handoff-check は見つけたものの種類）"
+            "description": "項目の種類（candidates・apply・settle は issue、read は issue・pull・commit。handoff-check は見つけたものの種類）"
           },
           "name": {
             "type": "string",
@@ -390,15 +403,15 @@
           },
           "result": {
             "type": "string",
-            "description": "候補か、反映・閉じる操作の区分"
+            "description": "候補か、反映・閉じる操作の区分。read の Issue では readable（渡してよい内容のまま）・rewritten（ほかの人の書き換えを除いた）・waiting（確かめ待ちなので本文を伏せた）、PR では状態"
           },
           "number": {
             "type": "integer",
-            "description": "課題の番号"
+            "description": "Issueか PR の番号"
           },
           "title": {
             "type": "string",
-            "description": "課題（candidates）かマイルストーン（rank）の題"
+            "description": "Issue（candidates・read）・PR とコミット（read）・マイルストーン（rank）の題"
           },
           "routes": {
             "type": "array",
@@ -409,7 +422,7 @@
           },
           "updated_at": {
             "type": "string",
-            "description": "課題の更新の時刻（candidates）"
+            "description": "Issue の更新の時刻（candidates・read）"
           },
           "digest": {
             "type": "string",
@@ -497,6 +510,82 @@
           "length": {
             "type": "integer",
             "description": "見つけた所の長さ（文字の数）。見つけた文字列は載せない（handoff-check）"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "作成した人の名前（read）。読めなければ null"
+          },
+          "body": {
+            "type": "string",
+            "description": "渡してよい本文（read）"
+          },
+          "comments": {
+            "type": "string",
+            "description": "渡せるコメントの章（read --issue）"
+          },
+          "state": {
+            "type": "string",
+            "description": "Issueの状態。open か closed（read）"
+          },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "マイルストーンの題（read）"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ラベルの名前（read）"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "親のIssueの番号（read）"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "子のIssueの番号（read --issue）"
+          },
+          "pulls": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Issueを閉じる PR の番号（read --issue）"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "作成の時刻（read）"
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "閉じた時刻（read --issue）"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "PR が変えたファイル（read --pull）"
+          },
+          "at": {
+            "type": "string",
+            "description": "コミットの時刻（read --log）"
           }
         }
       }

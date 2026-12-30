@@ -1,5 +1,6 @@
 """`ndf issues` のサブコマンド（課題の棚卸しと、解消する Issue を閉じる操作）。
 
+    ndf issues read [--from N | --issue N | --search <語> | --pull N | --log <ref か範囲> [--path <パス>]] [--all-assignees]
     ndf issues candidates [--add 12,34] [--limit 10] [--depth diff|review] [--since-ref <ref>] [--all-assignees]
     ndf issues rank --scores <JSON> [--sizes <JSON>] [--capacity N] [--milestones <題>,<題>] [--approved 12,34] [--depth diff|review]
                     [--since-ref <ref>] [--all-assignees]
@@ -11,7 +12,9 @@
     ndf issues settle --file <JSON> [--base <ブランチ>] [--dry-run]
     ndf issues handoff-check --file <文> [--names <名前の一覧>]
 
-`candidates`・`rank`・`apply` は、本人の担当と担当者のいない Issue だけを扱う。`--all-assignees` を付けると、担当者に関わらず扱う（`charge`）。
+`read` は、棚卸しに要る読み取りをすべて返す（`reading`）。承認の済んでいない Issue の本文は、どの読み取りでも伏せる。
+`rank`・`apply`・`settle` は、その Issue への見積・順位・本文の訂正・閉じる操作を断る（`approval`）。
+`read` の一覧と `candidates`・`rank`・`apply` は、本人の担当と担当者のいない Issue だけを扱う。`--all-assignees` を付けると、担当者に関わらず扱う（`charge`）。
 `handoff-check` のほかのサブコマンドは `--repo`（省けば origin のリモート）と `--state-dir`（省けばメインディレクトリの保存先）を受ける。
 `handoff-check` は外へ渡す文から、渡せないもの（内輪の名前・URL・パス・秘密の形）と人が決めるもの（金額・割合・メールアドレス・
 敬称の付いた名前）を見つける（`handoff`）。GitHub もファイルの書き込みも使わず、文と名前を結果にもログにも写さない。
@@ -50,6 +53,7 @@ from ndf.domains.backlog import (
     model,
     plan_decide,
     rank_decide,
+    reading,
     reparent,
     settle,
     settle_decide,
@@ -58,12 +62,16 @@ from ndf.domains.backlog import (
 )
 from ndf.domains.backlog import tables as tables_mod
 from ndf.domains.backlog import selection_decide as sel
-from ndf.domains.backlog.cli_input import Ranked, Stop, ndf_settings, rank_board, read_json
+from ndf.domains.backlog.approval import Gate, waiting_faults
+from ndf.domains.backlog.cli_input import Ranked, Stop, given_rows, ndf_settings, rank_board, read_json
 from ndf.domains.tickets import TicketsContext, context_of
 
-TOOL = top.tool_of(__name__)
+TOOL = top.tool_of("ndf.domains.run.issues_cli")
 # 集める候補の件数の上限の既定の方針（contracts/limits/）
 CANDIDATES = "backlog.candidates"
+# `read` の一覧の 1 回の文字数の上限と、検索・履歴の件数の上限の方針
+READ_TEXT = "backlog.read-text"
+READ_ROWS = "backlog.read-rows"
 # plan のうち、今ある Issue へ書く並びのキーと、plan のすべてのキー
 WRITTEN = ("rejected", "reschedule", "reparent", "actions")
 PLAN_KEYS = {"repo", "rank", "create", *WRITTEN}
@@ -100,6 +108,10 @@ class Source(NamedTuple):
     issues: ModuleType
     target: Any
     repo: str
+
+
+# 読み書き先から、Issue の承認の検証を作る関数（エントリポイントが渡す）
+Opener = Callable[[Source], Gate]
 
 
 def _tracker_source(a: argparse.Namespace) -> Source:
@@ -221,17 +233,34 @@ def _since(a: argparse.Namespace) -> str | None:
         raise Stop("invalid", f"--since-ref {a.since_ref} のコミットの時刻を読めない: {exc}") from exc
 
 
-def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
+def _shown_waiting(faults: dict[int, str]) -> str:
+    """確かめ待ちの Issue の並び。検証できなかったものには理由を添える。"""
+    ref = tracker.ref_in(Path.cwd())
+    return ", ".join(ref(n) + (f"（承認を検証できない: {why}）" if why else "") for n, why in faults.items())
+
+
+def _rankable(a: argparse.Namespace, gate: Gate, issues: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """順位を付けてよい Issue と、除いた知らせ。確かめ待ちの Issue に見積か承認を渡していれば precondition で止める。"""
+    waiting = waiting_faults(gate, (i["number"] for i in issues))
+    given = {*given_rows(a.scores), *given_rows(a.sizes), *a.approved}
+    refused = {n: why for n, why in waiting.items() if n in given}
+    if refused:
+        raise Stop("precondition", f"確かめ待ちの Issue には見積も順位も付けない（何も記録していない）: {_shown_waiting(refused)}")
+    notes = [f"確かめ待ちの Issue {len(waiting)} 件には順位を付けていない: {_shown_waiting(waiting)}"] if waiting else []
+    return [i for i in issues if i["number"] not in waiting], notes
+
+
+def cmd_rank(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
     src = _tracker_source(a)
     repo = src.repo
     sd = _sd(a, repo)
     since = _since(a)
     in_scope = sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target))
     view = charge.view_of(src.issues, src.target, in_scope, a.all_assignees)
-    issues = view.issues
+    issues, held_back = _rankable(a, opener(src), view.issues)
     redmine = src.issues is issues_redmine
     ranked = rank_board(a, sd, issues, None if redmine else src.target, since)
-    ranked.warnings.extend(view.notes)
+    ranked.warnings.extend([*view.notes, *held_back])
     if redmine:
         ranked.warnings.append(issues_redmine.UNSUPPORTED["rank_table"])
     board = ranked.board
@@ -312,6 +341,13 @@ def _check_charge(src: Source, plan: dict[str, Any]) -> None:
         raise Stop("precondition", f"ほかの人の担当の Issue へは書かない（1 件も書いていない。書くなら {charge.OPTION} を付ける）: {shown}")
 
 
+def _check_approval(gate: Gate, plan: dict[str, Any]) -> None:
+    """plan が確かめ待ちの Issue へ書くなら、1 件も書かずに precondition で止める（#7596）。"""
+    waiting = waiting_faults(gate, sub_scope.outside_numbers(plan, WRITTEN, ()))
+    if waiting:
+        raise Stop("precondition", f"確かめ待ちの Issue へは書かない（1 件も書いていない）: {_shown_waiting(waiting)}")
+
+
 def _write_tables(src: Source, tables: list[dict[str, Any]], shared: list[str]) -> dict[str, Any]:
     """順位の表を書く。Redmine と、ほかの人の担当の Issue があるマイルストーン `shared` の表は、書かずに理由を返す。"""
     if src.issues is issues_redmine:
@@ -337,7 +373,7 @@ def _read_plan(path: str) -> dict[str, Any]:
     return plan
 
 
-def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
+def cmd_apply(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
     plan = _read_plan(a.plan)
     src = _tracker_source(a)
     repo = src.repo
@@ -347,6 +383,7 @@ def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
     _check_scope(sd, plan)
     if not a.all_assignees:
         _check_charge(src, plan)
+    _check_approval(opener(src), plan)
     metrics, holds, board, shared = _checked_rank(sd, plan)
     journal = actions.Journal(sd)
     if metrics:
@@ -481,18 +518,24 @@ def _redmine_closer(ctx: TicketsContext) -> settle.Closer:
     return settle.Closer(lambda n: issues_redmine.issue_state(ctx, n), lambda n, body: issues_redmine.close_as_done(ctx, n, body))
 
 
-def cmd_settle(a: argparse.Namespace) -> dict[str, Any]:
+def cmd_settle(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
     try:
         rows, bad = settle_decide.parse(read_json(a.file))
     except ValueError as exc:
         raise Stop("invalid", str(exc)) from exc
     repo = _repo(a)
     gh = hub(repo)  # 証拠（PR・コミット・ファイル）は管理先によらず GitHub のリポジトリで確かめる
-    main = _redmine_main()
-    closer = None if main is None else _redmine_closer(ticket_context(main))
+    src = _tracker_source(a)
+    closer = _redmine_closer(src.target) if src.issues is issues_redmine else None
+    gate = opener(src)
+
+    def refusal(n: int) -> Optional[str]:
+        waiting = waiting_faults(gate, [n])
+        return f"確かめ待ちの Issue は閉じない: {_shown_waiting(waiting)}" if waiting else None
+
     base = a.base if a.base else settle.default_branch(gh)
     items = [{"kind": "issue", "name": f"#{b['issue']}", "result": settle_decide.UNVERIFIED, **b} for b in bad]
-    items += settle.settle(gh, rows, base, a.dry_run, closer)
+    items += settle.settle(gh, rows, base, a.dry_run, closer, refusal)
     left = [i for i in items if i["result"] == settle_decide.UNVERIFIED]
     done = sum(1 for i in items if i["result"] in (settle_decide.CLOSED, settle_decide.VERIFIED))
     summary = f"証拠を確かめた Issue {done} 件を{'確かめた（閉じていない）' if a.dry_run else '閉じた'}"
@@ -523,16 +566,62 @@ def cmd_handoff_check(a: argparse.Namespace) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, items, metrics)
 
 
+# ---------------- read ----------------
+
+
+def _read_open(a: argparse.Namespace, src: Source, gate: Gate) -> dict[str, Any]:
+    in_scope = sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target))
+    view = charge.view_of(src.issues, src.target, in_scope, a.all_assignees)
+    page = reading.open_page(view.issues, src.issues, gate, a.start, int(limits.value(READ_TEXT, "count")))
+    more = "" if page.next is None else f"。続きは --from {page.next} で読む"
+    metrics = {"repo": src.repo, "open": len(view.issues), "next_from": page.next}
+    return result.result(TOOL, result.OK, f"開いた Issue {len(view.issues)} 件のうち {len(page.items)} 件を読んだ{more}", page.items, metrics,
+                         warnings=[*view.notes, *page.notes])  # fmt: skip
+
+
+def _read_found(a: argparse.Namespace, src: Source, gate: Gate) -> dict[str, Any]:
+    page, complete = reading.found_issues(src.issues, src.target, gate, a.search, int(limits.value(READ_ROWS, "count")))
+    cut = [] if complete else ["当たりをすべては返していない。これだけで重複が無いとは判断せず、語を絞って探し直す"]
+    return result.result(TOOL, result.OK, f"{len(page.items)} 件見つけた", page.items, {"repo": src.repo, "complete": complete},
+                         warnings=[*cut, *page.notes])  # fmt: skip
+
+
+def cmd_read(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
+    """棚卸しに要る読み取り。Issue は承認の検証を通し、確かめ待ちの本文を伏せる。"""
+    if a.path is not None and a.log is None:
+        raise Stop("invalid", "--path は --log と一緒に使う")
+    if a.log is not None:
+        commits = reading.commit_rows(Git(Path.cwd()), a.log, a.path, int(limits.value(READ_ROWS, "count")))
+        return result.result(TOOL, result.OK, f"コミットを新しい順に {len(commits)} 件読んだ", commits)
+    if a.pull is not None:
+        repo = _repo(a)
+        return result.result(
+            TOOL, result.OK, f"PR #{a.pull} を読んだ（本文は返さない）", [reading.pull_row(hub(repo), a.pull)], {"repo": repo}
+        )
+    src = _tracker_source(a)
+    gate = opener(src)
+    if a.search is not None:
+        return _read_found(a, src, gate)
+    if a.issue is None:
+        return _read_open(a, src, gate)
+    page = reading.one_issue(src.issues, src.target, gate, a.issue)
+    return result.result(TOOL, result.OK, f"Issue #{a.issue} を読んだ", page.items, {"repo": src.repo}, warnings=page.notes)
+
+
 HANDLERS: dict[str, Callable[[argparse.Namespace], dict[str, Any]]] = {
     "candidates": cmd_candidates,
-    "rank": cmd_rank,
-    "apply": cmd_apply,
     "revert": cmd_revert,
     "depth-limits": cmd_depth_limits,
     "depth-record": cmd_depth_record,
     "due": cmd_due,
-    "settle": cmd_settle,
     "handoff-check": cmd_handoff_check,
+}
+# Issue の承認の検証を通すサブコマンド
+GATED_HANDLERS: dict[str, Callable[[argparse.Namespace, Opener], dict[str, Any]]] = {
+    "read": cmd_read,
+    "rank": cmd_rank,
+    "apply": cmd_apply,
+    "settle": cmd_settle,
 }
 
 
@@ -543,7 +632,7 @@ def _add_depth_and_since_ref(p: argparse.ArgumentParser, since_ref_help: str) ->
 
 
 def _add_all_assignees(p: argparse.ArgumentParser) -> None:
-    """candidates・rank・apply が共有する、担当者の制約を外す引数を足す。"""
+    """read・candidates・rank・apply が共有する、担当者の制約を外す引数を足す。"""
     p.add_argument(charge.OPTION, action="store_true", help="ほかの人の担当の Issue も扱う（省けば本人の担当と担当者のいない Issue だけ）")
 
 
@@ -553,6 +642,19 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--state-dir", help="状態の保存先（省けば環境変数の保存先かメインディレクトリの既定の保存先）")
     parser = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="課題の棚卸しと、解消する Issue を閉じる操作")
     sub = parser.add_subparsers(dest="action", required=True)
+    rd = sub.add_parser(
+        "read", parents=[common], help="棚卸しに要る読み取り（引数が無ければ、開いた Issue を番号の順に。確かめ待ちの本文は伏せる）"
+    )
+    what = rd.add_mutually_exclusive_group()
+    what.add_argument(
+        "--from", dest="start", type=int, default=0, help="開いた Issue の続きを読み始める番号（前の結果の metrics.next_from）"
+    )
+    what.add_argument("--issue", type=int, help="Issue 1 件と、渡せるコメント・親子と実装の PR の番号")
+    what.add_argument("--search", help="探す語（閉じた Issue も探す。題と状態だけを返す）")
+    what.add_argument("--pull", type=int, help="PR の状態と変えたファイル")
+    what.add_argument("--log", help="コミットの履歴（ref か範囲 a..b）")
+    rd.add_argument("--path", help="--log を絞るパス")
+    _add_all_assignees(rd)
     c = sub.add_parser("candidates", parents=[common], help="候補を集める（手順 1）")
     c.add_argument("--add", type=numbers, default=[], help="必ず候補に入れる番号（カンマ区切り。上限で切らない）")
     c.add_argument("--limit", type=int, default=int(limits.value(CANDIDATES, "count")))
@@ -605,10 +707,10 @@ def _redmine_kind(exc: RedmineError) -> str:
     return "transient" if exc.kind in _TRANSIENT else "precondition"
 
 
-def run(a: argparse.Namespace) -> dict[str, Any]:
+def run(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
     """サブコマンドを打ち、結果を返す。分かっている失敗は停止理由の種類へ写す。"""
     try:
-        return HANDLERS[a.action](a)
+        return GATED_HANDLERS[a.action](a, opener) if a.action in GATED_HANDLERS else HANDLERS[a.action](a)
     except Stop as exc:
         extra = {"gaps": exc.gaps() or [{"kind": "write", "name": TOOL, "reason": str(exc)}]} if exc.kind == "incomplete" else {}
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, **extra)
@@ -630,9 +732,10 @@ def run(a: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, "invalid" if isinstance(exc, tracker.ConfigError) else "precondition", str(exc))
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], opener: Opener) -> int:
+    """`opener` は Issue の承認の検証を作る関数。`ndf issues` のエントリポイント（`domains/run/issues_cli`）が渡す。"""
     try:
         a = build_parser().parse_args(argv)
     except SystemExit as exc:
         return causes.exit_code("invalid") if exc.code else 0
-    return result.emit(run(a))
+    return result.emit(run(a, opener))

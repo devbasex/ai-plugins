@@ -14,7 +14,7 @@ from ndf.core import issue_body, tracker
 from ndf.domains.tickets import read, write
 from ndf.domains.tickets.context import TicketsContext, context_of
 
-__all__ = ["FAILURES", "TicketsContext", "context_of", "ticket_io"]
+__all__ = ["FAILURES", "TicketsContext", "context_of", "io_of", "ticket_io"]
 
 # チケットの読み書きが止まるときの例外（呼び出し側が、その 1 件の失敗として結果に出す）
 FAILURES = (RedmineError, tracker.WriteError, tracker.CopyUnavailable, tracker.ConfigError)
@@ -33,6 +33,11 @@ class _ContextIO:
         return write.update_body(self.ctx, number, description, read)
 
 
+def io_of(ctx: TicketsContext) -> issue_body.TicketIO:
+    """文脈 `ctx` で読み書きする、チケットの読み書きの口。"""
+    return _ContextIO(ctx)
+
+
 def ticket_io(main: Path) -> issue_body.TicketIO:
     """メインディレクトリと、呼んだプロセスの作業ディレクトリ・環境変数から作る、チケットの読み書きの口。"""
-    return _ContextIO(context_of(main))
+    return io_of(context_of(main))

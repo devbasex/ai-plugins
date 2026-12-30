@@ -1,0 +1,7 @@
+{
+  "summary": "ndf issues read の検索とコミットの履歴が 1 回に返す件数の上限（#7596）。まだ実測が無い仮の値で、検索では 1 件ごとに承認の検証で管理先を読むので、小さく始める",
+  "count": 50,
+  "read_by": [
+    "ndf.domains.backlog.cli"
+  ]
+}
