@@ -30,6 +30,7 @@ from ndf.domains.run import (
     check_waits,
     children,
     design_move,
+    issue_comments,
     issues,
     leftover,
     on_github,
@@ -43,7 +44,6 @@ from ndf.domains.run import (
 )
 from ndf.domains.run.ai import Called, Failed, Launch, Talked, call_ai, call_talk
 from ndf.domains.run.criteria_edits import Edit
-from ndf.domains.run.issues import NO_COMMENTS as NO_COMMENTS  # テストと前の呼び手が読む
 from ndf.domains.run.issues import Naming
 from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import container, ndf_settings, testenv, testenv_sweep
@@ -308,8 +308,12 @@ class Outside:
         return trackers.open_tracker(self.main, self._hub, self.repo)
 
     def issue(self, number: int) -> dict[str, Any]:
-        """AI に渡す Issue の材料（`title`・`body`）。コメントは渡さない（公開リポジトリでは決まりを足す。#6000）。"""
+        """AI に渡す Issue の材料（`title`・`body`）。"""
         return self.tracker().issue(number)
+
+    def comments_for_ai(self, number: int) -> issue_comments.Handed:
+        """AI に渡す Issue のコメントの章と、渡さなかったものの知らせ（#7644）。即時修正の PR のコメントは読まない。"""
+        return issue_comments.NOTHING if self._pulls_as_issues else issue_comments.read_handed(self.tracker(), number)
 
     def issue_closed(self, number: int) -> bool:
         """Issue が閉じているか。"""

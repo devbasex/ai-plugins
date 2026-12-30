@@ -362,3 +362,16 @@ def test_呼び出しごとの使用量を工程の記録に残し_report_に出
     assert (step["calls"], step["turns"], step["new_read_median"]) == (1, 6, 31)
     assert {s["version"] for s in out["metrics"]["by_version_step"]} == {upgrade.OWN_VERSION}
     assert out["items"][0]["step_usage"]
+
+
+def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:
+    assert report.causes("直した\nCaused-by: #12\nCaused-by: #34 \n本文の中の Caused-by: #56") == [12, 34]
+    assert report.causes("") == []
+
+
+def test_マージまで通っていない_Issue_は時間を出さない(repo: Path) -> None:
+    outside = Fake(repo)
+    outside.merge_errors = [Failed("CI が終わらない")]
+    row = report.row(drive(repo, outside), "merge")
+    assert (row["lead_seconds"], row["result"]) == (None, "stopped")
+    assert report.release_note([row], [70]) == ""

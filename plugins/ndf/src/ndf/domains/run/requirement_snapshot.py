@@ -20,7 +20,6 @@ from typing import Any, Optional
 from ndf.core import issue_body
 from ndf.domains.run import criteria_edits, design_ahead, flow, requirement_gate, start_conditions
 from ndf.domains.run.flow import Edited, Job, definition_file
-from ndf.domains.run.outside import NO_COMMENTS
 
 # スナップショットを書く章。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
 HEADING = "## ndf run が残した要求のスナップショット"
@@ -69,7 +68,7 @@ def snapshot_of(body: str) -> Optional[str]:
 
 def keep_snapshot(job: Job) -> None:
     """Issue の今の本文のスナップショットを、本文に残す（前のものは置き換える）。"""
-    body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+    body = job.outside.issue(job.number)["body"]
     job.outside.note_in_issue(job.number, HEADING, snapshot_text(body))
 
 
@@ -97,7 +96,7 @@ def recheck_at_merge(job: Job, step: Mapping[str, Any]) -> bool:
     今のモードに見直しの工程が無ければ（`light`・`hotfix`）、それを持つモードへ切り替えて真を返す。そのまま進めてよければ偽。"""
     if job.data.get(design_ahead.UNASKED):
         return False
-    changed = changed_reason(job, step, job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS))
+    changed = changed_reason(job, step, job.outside.issue(job.number)["body"])
     if changed is None:
         return False
     review_again(job, RequirementChanged(f"要求の承認の後に、受け入れ条件か決めることの意味が変わった: {changed}"))

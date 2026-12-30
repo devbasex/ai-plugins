@@ -603,7 +603,8 @@ def test_debt_over_the_limit_rewrites_the_open_refactoring_issue(made: SimpleNam
     (issue, _) = made.hub.issues
     assert issue["title"] == "リファクタリング: sample v1.2.4 までに溜まった複雑さと重複を減らす"
     assert "+18" in issue["body"] and "v1.2.4" in issue["body"]
-    assert made.hub.comments == {old["number"]: ["v1.2.3 の測定を v1.2.4 の測定へ書き直した"]}
+    ((number, [comment]),) = made.hub.comments.items()
+    assert number == old["number"] and comment.startswith("v1.2.3 の測定を v1.2.4 の測定へ書き直した")
 
 
 def test_debt_over_the_limit_only_comments_on_the_running_refactoring_issue(made: SimpleNamespace) -> None:

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from ndf.domains.run import inherited_approval, issues, requirement_gate, start_conditions
-from ndf.domains.run.outside import NO_COMMENTS, Outside
+from ndf.domains.run.outside import Outside
 from tickets_world import joined
 
 from .test_run import drive
@@ -56,7 +56,7 @@ class _Run(Splits):
 
     def issue(self, number: int) -> dict[str, Any]:
         row = self.hub.rows["o/r", number]
-        return {"title": row["title"], "body": f"{row['body']}\n\n{NO_COMMENTS}"}
+        return {"title": row["title"], "body": row["body"]}
 
     def body(self, number: int) -> str:
         return str(self.hub.rows["o/r", number]["body"])

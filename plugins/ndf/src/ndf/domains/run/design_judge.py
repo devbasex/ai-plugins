@@ -19,7 +19,7 @@ from ndf import identity
 from ndf.domains.run import approved_design, criteria_marks, design_ahead, design_first, flow, inherited_approval, requirement_gate
 from ndf.domains.run.design_first import Verdict
 from ndf.domains.run.flow import Job, definition_file
-from ndf.domains.run.outside import NO_COMMENTS, Failed
+from ndf.domains.run.outside import Failed
 
 FEATURE = design_first.KEY
 KEY = design_first.KEY
@@ -41,7 +41,7 @@ def judge_first(job: Job, step: Mapping[str, Any]) -> None:
     """先に作るかの判定を本文から読み、無ければ AI に判定させて本文に残す。実装を始めた後は行わない。"""
     if _coding_begun(job) or not job.feature(FEATURE):
         return
-    body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+    body = job.outside.issue(job.number)["body"]
     verdict = _read_verdict(body)
     if verdict is None:
         if job.data.get("before") or requirement_gate.is_approved(body) or inherited_approval.inherits(job, body):
@@ -56,7 +56,7 @@ def reread(job: Job) -> None:
     先に作るかが変わっていれば、求める承認も変わるので、受け入れ条件の見直しの工程へ戻す。"""
     if KEY not in job.data or _coding_begun(job) or not job.feature(FEATURE):
         return
-    verdict = _read_verdict(job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS))
+    verdict = _read_verdict(job.outside.issue(job.number)["body"])
     if verdict is None:
         return
     before = job.data[KEY]["first"]

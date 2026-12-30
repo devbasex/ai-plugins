@@ -49,7 +49,7 @@ from ndf.domains.run import (
 from ndf.domains.run.design_ahead import Stage
 from ndf.domains.run.criteria_edits import Edit, one_line
 from ndf.domains.run.flow import Job, definition_file
-from ndf.domains.run.outside import NO_COMMENTS, Failed
+from ndf.domains.run.outside import Failed
 from ndf.domains.run.requirement_gate import Decision
 
 # 見直しの結果を残す記録の項目: `edits`（直しの件数）・`asked`（人へ問うた `decide:` の行の文）
@@ -74,7 +74,7 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
         job.outside.replace_design(job.number, left)
         job.say("決まっていない設計の承認を、要求の承認に置き換えた")
         issue = job.outside.issue(job.number)
-    body = issue["body"].removesuffix(NO_COMMENTS)
+    body = issue["body"]
     _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
     changed = requirement_snapshot.changed_reason(job, step, body)
     named = _names_requirement(job, body)
@@ -123,7 +123,7 @@ def _settle_before_coding(job: Job, step: Mapping[str, Any]) -> bool:
 
 
 def _issue_body(job: Job) -> str:
-    return str(job.outside.issue(job.number)["body"]).removesuffix(NO_COMMENTS)
+    return str(job.outside.issue(job.number)["body"])
 
 
 def _review_ahead(job: Job, step: Mapping[str, Any], body: str, left: Sequence[str]) -> None:

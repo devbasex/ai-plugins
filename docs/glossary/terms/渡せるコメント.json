@@ -1,0 +1,7 @@
+{
+  "term": "渡せるコメント",
+  "context": "ndf-workflow",
+  "meaning": "開発する AI への指示に載せてよい Issue のコメント。本人が書き、ほかの人が編集していないもの",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_comments.py",
+  "code": "Handed"
+}

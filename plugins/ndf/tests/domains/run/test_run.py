@@ -10,7 +10,7 @@ import pytest
 from ndf.adapters.github_create import Assignees
 from ndf.adapters.github import Pull
 from ndf.adapters.secret_lines import redact
-from ndf.domains.run import flow, steps
+from ndf.domains.run import flow, issue_comments, steps
 from ndf.domains.run.outside import Answer, Failed, Mode, Outside, Review
 from ndf.domains.run.spend import Spend
 from strategy_fixture import section
@@ -90,6 +90,9 @@ class Fake(Outside):
 
     def issue(self, number: int) -> dict:
         return self.issue_text
+
+    def comments_for_ai(self, number: int) -> issue_comments.Handed:
+        return issue_comments.NOTHING
 
     def pick_mode(self, prompt: str, cwd: Path, step: object, schema: str) -> Mode:
         """AI の代わりに、文言だけの Issue は light、ほかは standard を選ぶ。"""
@@ -981,20 +984,3 @@ def test_工程の時刻を残し_2_件の時間と費用を集計して出す(
     assert (out["metrics"]["merged"], out["metrics"]["usd_median"]) == (2, 0.75)
     assert (items["#7"]["causes"], items["#8"]["causes"]) == ([], [7])
     assert (out["metrics"]["rework"], out["metrics"]["rework_rate"]) == (1, 0.5)
-
-
-def test_原因の_PR_は行の先頭の_Caused_by_だけを読む() -> None:
-    from ndf.domains.run import report
-
-    assert report.causes("直した\nCaused-by: #12\nCaused-by: #34 \n本文の中の Caused-by: #56") == [12, 34]
-    assert report.causes("") == []
-
-
-def test_マージまで通っていない_Issue_は時間を出さない(repo: Path) -> None:
-    from ndf.domains.run import report
-
-    outside = Fake(repo)
-    outside.merge_errors = [Failed("CI が終わらない")]
-    row = report.row(drive(repo, outside), "merge")
-    assert (row["lead_seconds"], row["result"]) == (None, "stopped")
-    assert report.release_note([row], [70]) == ""

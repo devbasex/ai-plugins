@@ -1,6 +1,6 @@
 """文書の巡回（`doc_patrol_run`。#7224）が作る Issue の本文。見つけたもの 1 つを、根拠の行と受け入れ条件の行の組で書く。
 
-同じ題の Issue が開いていれば、新しく作らずにその本文へ足す（`with_findings`）。`ndf run` はコメントを読まないので、コメントには書かない。
+同じ題の Issue が開いていれば、新しく作らずにその本文へ足す（`with_findings`）。`ndf run` は NDF の書いたコメントを AI へ渡さないので、コメントには書かない。
 """
 
 from __future__ import annotations
