@@ -30,6 +30,7 @@ from ndf.domains.run import (
     debt,
     deploys,
     design_ahead,
+    design_ci,
     design_judge,
     design_move,
     design_only,
@@ -247,7 +248,10 @@ def write_tests(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
 
 def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """AI にコードを書かせるか、失敗（`failure`）を直させる。実装からやり直す回（承認の却下・`--reject`・本文の書き換え）は理由を渡し、
-    PR の材料も書き直させる。コードを書く回は、読んだ本文の人が書いた所のハッシュ値を記録の `authored` に残す（#6252）。"""
+    PR の材料も書き直させる。コードを書く回は、読んだ本文の人が書いた所のハッシュ値を記録の `authored` に残す（#6252）。
+    設計だけの回では、設計のファイルに関わらない CI の失敗を直させず、範囲外の直しは元に戻す（`design_ci`。#7667）。"""
+    if failure is not None and design_ci.skip_repair(job, failure):
+        return
     rejected = job.data.get("feedback")
     redo = (
         f"前の実装をやり直す。この作業場所に残る変更を読み、理由と今の Issue の本文に合わせて直すか捨てるかを決める。理由: {rejected}"
@@ -260,10 +264,12 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     conditions = leftover.conditions_hash(body) if written else None  # AI が読む時点の条件（#6059）
     if failure is None:
         job.save(**{leftover.AUTHORED: leftover.authored_hash(body)})
+    before = design_ci.outside_now(job) if failure is not None else frozenset()
     answer = _ask(job, step, failure, feedback=note)
+    undone = design_ci.put_back(job, before, answer.summary, failure) if failure is not None else None
     # 作業場所を変えていれば、CI の再実行でなく直しとして進める（push すれば CI は新しい先頭で始めから走る）
     untouched = failure is not None and not Git(job.tree).run("status", "--porcelain")
-    job.save(commit=answer.title, ci_rerun=answer.ci_rerun if untouched else None)
+    job.save(commit=answer.title, ci_rerun=(undone or answer.ci_rerun) if untouched else None)
     if written:
         answer = _save_written(job, answer, body, conditions)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す

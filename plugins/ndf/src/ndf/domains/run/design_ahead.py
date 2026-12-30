@@ -63,6 +63,13 @@ def outside_design(files: Sequence[str]) -> list[str]:
     return [f for f in files if not _FOLDERS.match(f) and PurePosixPath(f).suffix.lower() not in _IMAGES | _TEXTS]
 
 
+def concerns_design(log: str, changed: Sequence[str], tracked: Sequence[str]) -> bool:
+    """落ちた検査の記録 `log` に、この回で変えたファイル `changed` か、`tracked` のうち設計の文書のディレクトリの下のファイルの名前が出るか（#7667）。
+
+    変えていない文書も見るのは、作り直していない一覧のように、変えた文書のほかの名前で落ちる検査があるためである。"""
+    return any(f in log for f in [*changed, *filter(_FOLDERS.match, tracked)])
+
+
 def is_mock(path: str) -> bool:
     """画面モックのファイル（静的な HTML と、それを撮った画像）か。"""
     return PurePosixPath(path).suffix.lower() in _IMAGES | {".html"}
