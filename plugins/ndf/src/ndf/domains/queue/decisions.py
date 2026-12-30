@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.core import issue_body, issue_paths, issue_sections, places, tracker
+from ndf.core import design_settings, issue_body, issue_paths, issue_sections, places, tracker
 from ndf.domains.ask import approval_proof, brief, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import ask_overlap, start_waits, verifications
@@ -128,13 +128,15 @@ def reaches_person(done: Mapping[Key, Mapping[str, Any]], key: Key) -> bool:
 
 
 class Design(NamedTuple):
-    """承認する設計の PR。`files` は PR が変えて残っている（消していない）ファイル、`head` は PR の先頭のコミット。"""
+    """承認する設計の PR。`files` は PR が変えて残っている（消していない）ファイル、`head` は PR の先頭のコミット。
+    `settings` は設計書の章「移す先の設定」から読んだ、質問の `decide` に足す項目（章が無ければ空。`design_settings`）。"""
 
     url: str
     title: str
     body: str
     head: str
     files: tuple[str, ...]
+    settings: Mapping[str, Any] = {}
 
 
 class Facts(NamedTuple):
@@ -182,6 +184,8 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         blocked, options = f"決まるまで {name} は作業を始めない", OTHER_OPTIONS
         points = points_of(facts.body) or [f"{name} の本文に要点として読める文が無い"]
         links += [window.make_link(_link_kind(u), u, u.rsplit("/", 1)[-1] or u) for u in dict.fromkeys(_URL.findall(what))]
+    decided = {"issue": number, CONDITION: condition, **_basis(condition, facts), **_settings(facts)}
+    points = [*points, *design_settings.told_lines(decided)]
     if facts.issue_unread:
         points = [f"{name} を読めなかった: {facts.issue_unread}。リンクから開いて読む", *points]
     return {
@@ -201,7 +205,7 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         **_target(name, link, pull, facts),
         brief.BACKGROUND: _background(name, facts),
         brief.HAPPENS_NEXT: options[0]["changes"],
-        DECIDE: {"issue": number, CONDITION: condition, **_basis(condition, facts)},
+        DECIDE: decided,
     }
 
 
@@ -211,6 +215,12 @@ def _basis(condition: str, facts: Facts) -> dict[str, Any]:
     if kind is None or facts.issue_unread or (kind == ask_overlap.DESIGN and facts.design is None):
         return {}
     return {ask_overlap.BASIS: ask_overlap.basis_of(facts.title, facts.body, None if facts.design is None else facts.design.head)}
+
+
+def _settings(facts: Facts) -> Mapping[str, Any]:
+    """承認すると移す先へ書ける設定の値（`design_settings`）。承認したコミットは資料の元の値に残すので、元を読めていなければ書ける値にしない。"""
+    found = {} if facts.design is None else facts.design.settings
+    return {design_settings.UNREAD: "Issue を読めなかった"} if found and facts.issue_unread else found
 
 
 def _target(name: str, link: str, pull: Optional[str], facts: Facts) -> dict[str, Any]:

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.adapters import github, github_queue
+from ndf.core import design_settings, issue_paths
 from ndf.domains.queue import decisions
 from ndf.domains.run import approved_design, design_gate, design_move
 
@@ -27,6 +28,14 @@ class DesignOps:
             return None, str(exc)
         files = tuple(r["filename"] for r in rows if r["status"] != "removed")
         return decisions.Design(url, pull.title, pull.body, pull.head_sha, files), ""
+
+    def _design_to_approve(self, url: str) -> tuple[Optional[decisions.Design], str]:
+        """承認の質問にする設計の PR `url`。`_design` に、設計書の章「移す先の設定」の値を足す（#7711）。"""
+        design, unread = self._design(url)
+        found = design_gate.pull_of(url)
+        if design is None or found is None:
+            return design, unread
+        return design._replace(settings=_target_settings(github.GitHub(found[0], github.client()), found[0], design)), unread
 
     def design_merged(self: Any, main: str, number: int, design: str) -> bool:
         """Issue `number` の設計の承認の行が指す設計の PR `design` が、マージ済みか（#7192）。"""
@@ -56,3 +65,21 @@ class DesignOps:
     def replace_design(self: Any, main: str, number: int) -> bool:
         """Issue の決まっていない設計の承認を、要求の承認に置き換える（#7077）。"""
         return design_move.replace_design(self._issues(main), number)
+
+
+def _target_settings(hub: github.GitHub, repo: str, design: decisions.Design) -> dict[str, Any]:
+    """PR の先頭のコミットの設計書から読んだ、質問の `decide` に足す項目。章があるか確かめられないときと、章を読めないときは、その理由。"""
+    texts = {}
+    for path in filter(issue_paths.is_design_or_detail, design.files):
+        try:  # GitHub: 設計書を読めなくても、設計の承認の質問は理由を添えて出す
+            text = github_queue.contents_text(hub, repo, path, design.head)
+        except github.GitHubError as exc:
+            return {design_settings.UNREAD: f"{path}: {exc}"}
+        if text is None:
+            return {design_settings.UNREAD: f"{path} の本文を読めない"}
+        texts[path] = text
+    try:
+        settings = design_settings.read_settings(texts, repo)
+    except design_settings.Unusable as exc:
+        return {design_settings.UNREAD: str(exc)}
+    return {} if settings is None else {design_settings.SETTINGS: settings}

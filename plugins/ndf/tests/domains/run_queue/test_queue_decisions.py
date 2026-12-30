@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -508,14 +510,19 @@ def test_同じ文を_2_つの欄に書かない(main: Path) -> None:
 
 
 class _Hub:
-    """設計の PR #12 を返す GitHub の偽物。変えたファイルのうち 1 つは消したもの。"""
+    """設計の PR #12 を返す GitHub の偽物。変えたファイルのうち 1 つは消したもの。`text` は設計書の本文。"""
 
     repo = "o/r"
+
+    def __init__(self, text: str = "# 設計\n") -> None:
+        self.text = text
 
     def pull(self, number: int) -> Any:
         return type("P", (), {"title": "キーの登録の設計", "body": DESIGN_BODY, "head_sha": "abc123"})()
 
-    def rest(self, method: str, path: str, params: Any = None) -> list[dict[str, str]]:
+    def rest(self, method: str, path: str, params: Any = None) -> Any:
+        if path == "/repos/o/r/contents/issues/123/design.md" and params == {"ref": "abc123"}:
+            return {"encoding": "base64", "content": base64.b64encode(self.text.encode()).decode()}
         assert path == "/repos/o/r/pulls/12/files"
         return [
             {"filename": "issues/123/design.md", "status": "added"},
@@ -547,6 +554,26 @@ def test_外の口は設計の_PR_の本文と消していない設計書を読�
         "https://github.com/o/r/blob/abc123/docs/guide.md",
     ]
     assert asked["recommendation"]["reason"] == "設計の承認は人が決める" and len(asked["findings"]) == 5
+    assert "settings" not in asked["decide"] and "settings_unread" not in asked["decide"]
+
+
+@pytest.mark.parametrize("value", ["early", "unknown"])
+def test_設計書の移す先の設定を質問に残し_書ける値か読めない理由を分かったことに出す(
+    main: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    text = f'## 移す先の設定\n\n| リポジトリ | キー | 項目 | 値 |\n|---|---|---|---|\n| o/tool | project.phase | — | `"{value}"` |\n'
+    world = world_mod.World(1)
+    monkeypatch.setattr(world, "_issues", lambda _main: _Tracker(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n"))
+    monkeypatch.setattr(world_mod.github, "client", lambda: None)
+    monkeypatch.setattr(world_mod.github, "GitHub", lambda repo, api: _Hub(text))
+    world.ask_decision(str(main), 123, DESIGN)
+    (asked,) = decisions.asked(str(main)).values()
+    if value == "early":
+        rows = [{"repository": "o/tool", "key": "project.phase", "value": "early"}]
+        assert asked["decide"]["settings"] == {"path": "issues/123/design.md", "rows": rows}
+        assert "o/tool" in asked["findings"][-1] and "early" in asked["findings"][-1]
+    else:
+        assert "settings" not in asked["decide"] and asked["decide"]["settings_unread"] in asked["findings"][-1]
 
 
 def test_判断を待たずに出した設計の承認の質問は_要点_資料のリンク_選ぶと起きることがレフェリーが上げたときと同じ(

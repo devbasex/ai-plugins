@@ -411,14 +411,15 @@ def commit_change(opened: core.Settings, found: core.Definition, place: Target, 
     who = writer_name(terms.by)
     wanted = {setting_choice.UNSET: True} if value is UNSET else {setting_choice.VALUE: value}
     try:
-        spend = setting_choice.claim_choice(opened.main or place.path.parent, found.key, wanted, terms.choice, opened.env)
-        change = write_value(opened, found, place, value, terms.if_revision, spend)
+        claim = setting_choice.claim_choice(opened.main or place.path.parent, found.key, wanted, terms.choice, opened.env)
+        change = write_value(opened, found, place, value, terms.if_revision, claim and claim.spend)
     except setting_choice.Refused as exc:
         raise Refused("refused", str(exc)) from exc
     if change.changed:
         row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "key": found.key, "by": who}
         row |= {"before": change.previous} if change.existed else {}
         row |= {"after": value} if value is not UNSET else {}
+        row |= {"approval": claim.approval} if claim is not None and claim.approval is not None else {}
         record_change(row, place.path, change_item(found.key, change))
     return change
 
