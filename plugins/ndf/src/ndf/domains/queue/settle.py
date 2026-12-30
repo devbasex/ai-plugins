@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 
 from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue import (
+    admission,
     asked_places,
     authors,
     filed,
@@ -88,6 +89,7 @@ from ndf.domains.queue.shape import (
     URGENT,
     VERIFYING,
     WAITS,
+    chosen_checks,
     debt_issues,
     drop_row,
     drop_rows,
@@ -393,6 +395,16 @@ def _settle_unblock(
     errors += [wish_runs.removed_note(issue_name(entry, n), whys[n]) for n in before if n in entry["blocked"] and n not in entry[UNBLOCK]]
 
 
+def _admit_chosen(
+    world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """キューへ選ばれた Issue を、確かめと承認へ回した後の回答（`admission`。#7597）。待たせるものは、済むと計画が自分でキューへ入れる。"""
+    by_person = _named([w for w in wishes if w.get(instructions.SAID_BY) == instructions.PERSON])
+    queue = admission.admit_chosen(world, main, entry, answer["queue"], _named(wishes), by_person)
+    admission.forget_chosen(entry, _put_aside(answer))
+    return {**answer, "queue": queue}
+
+
 def _outside_chosen(
     entry: Mapping[str, Any], answer: Mapping[str, Any], removals: Sequence[Mapping[str, Any]], errors: list[str]
 ) -> set[int]:
@@ -440,7 +452,7 @@ def _keep_named(
     要望は 1 回の判断で消えるので、スロットを待つ間・止まって流し直すとき・着手の条件（人の承認か回答など）を待つ間（#7613）のために残す。
     流さないと決めた名指しと、この判断で閉じた Issue（`closed`）は残さない。流し続けるものとキューに残るものは、外すと回答されても残す。
     急ぎの指定も残す（`_keep_urgent`）。`unmoved` は、要望が挙げても順を変えない Issue（`asked_places`）。"""
-    held = {*held_here(entry), *entry[UNBLOCK], *verifying_issues(entry), *waiting_issues(entry)}
+    held = {*held_here(entry), *entry[UNBLOCK], *verifying_issues(entry), *waiting_issues(entry), *chosen_checks(entry)}
     gone = closed | (_put_aside(answer) - {*entry["running"], *entry["queue"]})
     entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held - gone)
     _keep_urgent(entry, wishes, unmoved)
@@ -552,7 +564,7 @@ def _keep_urgent(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]], unm
     """人の要望が急ぎと指定した Issue を、始まるまで（blocked by が閉じるのを待つ間も）残す。後の要望が急ぎと書かずに挙げたら外す（#6820）。
     順を変えないと決めた `unmoved` は足さない（#7696）。"""
     asked = {n for w in wishes for n in wish_runs.urgent_numbers(str(w["text"]))} - set(unmoved)
-    entry[URGENT] = sorted(((urgent_issues(entry) - _named(wishes)) | asked) & {*entry["queue"], *entry[UNBLOCK]})
+    entry[URGENT] = sorted(((urgent_issues(entry) - _named(wishes)) | asked) & {*entry["queue"], *entry[UNBLOCK], *chosen_checks(entry)})
 
 
 def _awaiting_approval(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> set[int]:
@@ -587,6 +599,7 @@ def settle_answer(
     verifying = _settle_verifying(entry, judged, errors)
     closing = [c["issue"] for c in answer["close"]]
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
+    judged = {**judged, "answer": (answer := _admit_chosen(world, main, entry, answer, wishes))}
     outside = _outside_chosen(entry, answer, removals, errors)
     approving = _awaiting_approval(entry, wishes)
     unclosable = _refuse_closing(entry, closing, approving, errors)

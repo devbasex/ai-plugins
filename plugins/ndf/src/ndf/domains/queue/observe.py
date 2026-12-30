@@ -67,6 +67,7 @@ from ndf.contracts import limits
 from ndf.core import issue_body, places
 from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
+    admission,
     debt_first,
     answers,
     decisions,
@@ -111,6 +112,7 @@ from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import AUTO_LEVEL
 from ndf.domains.queue.sub_patrols import DEBT
 from ndf.domains.queue.shape import (
+    ADMISSION,
     BUSY,
     AB_STOPS,
     AGAIN,
@@ -550,9 +552,14 @@ def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequenc
 
 
 def read_scope(world: World, main: str, entry: dict[str, Any]) -> None:
-    """流してよい範囲の中の Issue を読んで計画へ写す。読めなければ前の値のまま続ける（前の値が無ければ何も流さない）。"""
+    """流してよい範囲の中の Issue を読み、題と本文を照らして（`admission`。#7597）計画へ写す。読めなければ前の値のまま続ける
+    （前の値が無ければ何も流さない）。"""
     with _keep_previous("流してよい範囲の Issue を読めない"):
-        ticket_target.copy_scope(entry, world.in_scope(main, entry[SCOPE]))
+        before = entry[ADMISSION] if ADMISSION in entry else []  # 前の形の計画の途中の周には項目が無い
+        read = {**entry, ADMISSION: []}
+        ticket_target.copy_scope(read, world.in_scope(main, entry[SCOPE]))
+        admission.look_waiting(world, main, read, before)
+        entry.update(read)
 
 
 def read_release_hold(world: World, main: str, entry: dict[str, Any]) -> None:
@@ -876,6 +883,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     forget_user_stops(entry)
     release_older_repeated(entry)
     _read_shared(world, main, entry)
+    if pause is None:  # 中断の間は、確かめの AI を起動しない
+        admission.admit_waiting(world, main, entry)
     world.sweep_scratch(main)
     _tidy(world, main, entry)
     entry[TALK_CALLS] = talks.swept(entry[TALK_CALLS])  # 残す期間を過ぎた判断の会話の記録を消す（#6565）

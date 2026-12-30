@@ -46,6 +46,7 @@ from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, kids, verify, window
 from ndf.domains.queue import (
     acceptance,
+    admission_rows,
     arrival,
     authors,
     concurrency,
@@ -94,6 +95,7 @@ from ndf.domains.queue.shape import (
     APPROVED,
     BASE_RED,
     BUSY,
+    CHOSEN,
     CI_WAITING,
     CONTINUES,
     DISK,
@@ -115,6 +117,7 @@ from ndf.domains.queue.shape import (
     RUNNING,
     DEBTS,
     THEMES,
+    UNAPPROVED,
     UNBLOCK,
     VERIFYING,
     WAITING,
@@ -296,7 +299,7 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     shown = {*entry["running"], *entry["queue"], *verifying_issues(entry), *waiting}  # 流し直した・並べた続きは重ねて出さない
     # 続きがある: reason は残りの件数（#6608）
     rows += [(CONTINUES, c["issue"], c["reason"]) for c in entry[CONTINUES] if c["issue"] not in shown]
-    return rows + _held_rows(entry, asked)
+    return rows + _approval_rows(entry) + _held_rows(entry, asked)
 
 
 def _blocked_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
@@ -304,6 +307,23 @@ def _blocked_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str
     blocked, requeue = _blocked_only(entry), set(entry[UNBLOCK])
     rows = [(BLOCKED, n, REQUEUE_WHY) for n in blocked if n in requeue]
     return rows + [(BLOCKED, n, None) for n in blocked if n not in requeue][:BLOCKED_SHOWN]
+
+
+def _approval_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
+    """題と本文の確かめか本人の承認を待つ Issue の行（#7597）。流すと選ばれていないものは件数 `BLOCKED_SHOWN` で切る（番号のすべては
+    `metrics.repos` の `outside_why` にある）。開発中に止まったものは、止まった工程を添える。"""
+    waiting = sorted(admission_rows.shown_rows(entry), key=lambda row: not row[CHOSEN])
+    chosen = sum(1 for row in waiting if row[CHOSEN])
+    rows = [(UNAPPROVED, r["issue"], _approval_text(r)) for r in waiting[: chosen + BLOCKED_SHOWN]]
+    stopped = entry[UNAPPROVED] if UNAPPROVED in entry else []  # 前の形の計画の途中の周には項目が無い
+    return rows + [
+        (UNAPPROVED, r["issue"], f"開発中に止まり、承認か内容の戻しを待っている（工程: {r['step']}）: {r['reason']}") for r in stopped
+    ]
+
+
+def _approval_text(row: Mapping[str, Any]) -> str:
+    why = authors.WHYS[row["why"]]
+    return why if row["reason"] == why else f"{why}: {row['reason']}"
 
 
 def _held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> list[tuple[str, int, Optional[str]]]:
@@ -500,7 +520,8 @@ def _repo_items(main: str, entry: Mapping[str, Any], common: list[str], own: fro
     items += _handed_items(main, entry)
     extras = _item_extras(main, entry, asked)
     items += _approval_items(main, entry)
-    titles = {f"#{f['issue']}": f["title"] for f in entry[FACTS]}
+    titles = {f"#{r['issue']}": r["title"] for r in admission_rows.shown_rows(entry)}
+    titles.update({f"#{f['issue']}": f["title"] for f in entry[FACTS]})
     targets = {f"#{n}": found for n, found in verify_cycle.verified_origins(entry).items()}
     late = {f"#{n}": rows for n, rows in verify_cycle.arrivals_by_issue(entry).items()}
     for item in items:

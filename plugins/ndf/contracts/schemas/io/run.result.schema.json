@@ -258,6 +258,7 @@
               "where": {"type": "string", "description": "ndf_fault: 例外に最も近い NDF の関数（モジュールの名前を含む）"},
               "host": {"type": "string", "description": "foreign_child: 前の回の子の記録のホスト名"},
               "step": {"type": ["string", "null"], "description": "emergency_stop・issue_approval: 止めた工程（着手の前なら claim）"},
+              "is_content": {"type": "boolean", "description": "issue_approval: 題と本文のために止まったか。偽なら、コメントか守りのファイルの承認を待つ"},
               "by": {"type": "object", "description": "emergency_stop: 止めた側（コマンド・PID・会話）"},
               "place": {"enum": ["tracker", "ai"], "description": "outage: 接続できなかった相手（Issue の管理先・AI の API）"},
               "cause": {"type": "string", "description": "process_ended: 終わった原因（受けたシグナルの名前か、例外の型と文）"}

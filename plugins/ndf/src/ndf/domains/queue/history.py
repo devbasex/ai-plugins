@@ -43,8 +43,10 @@ JUDGE, RUN, RELEASE, USAGE, DOC_PATROL, STOPPING_BUG = "judge", "run", "release"
 REFEREE, HEALTH = "referee", "health"
 # 人だけが回答する承認の資料を書かせた 1 回（`ask_draft`。#7658）
 ASK_DRAFT = "ask_draft"
+# 計画に入れる前に、ほかの人が書いた Issue を AI に確かめさせた 1 回（`admission_world`。#7597）
+ISSUE_CHECK = "issue_check"
 # 起動の行が無く、終わりの行で回数を数える処理
-END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT)
+END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT, ISSUE_CHECK)
 LAUNCH, END = "launch", "end"
 # 周の間に読んだ終わりを、履歴へ書くまで置くリポジトリの項目（計画の記録には残さない）
 ENDED = "history_ended"
