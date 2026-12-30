@@ -84,11 +84,14 @@ class NotAdmitted(Failed):
 
 
 class IssueGate(Protocol):
-    """Issue の題と本文を、承認の検証（`issue_approval`）を通して読む口（`issue_gate.Gate`）。どちらも基準の内容（`title`・`body`）を返す。"""
+    """Issue の題と本文を、承認の検証（`issue_approval`）を通して読む口（`issue_gate.Gate`）。どちらも基準の内容（`title`・`body`）を返す。
+    `comments` は、ほかの人のコメントを確かめて、渡せるものを返す（#7682）。"""
 
     def admit(self) -> dict[str, Any]: ...
 
     def known(self) -> dict[str, Any]: ...
+
+    def comments(self) -> issue_comments.Handed: ...
 
 
 class Answer(NamedTuple):
@@ -349,7 +352,10 @@ class Outside:
         return None if gate is None else str(gate.known()["body"])
 
     def comments_for_ai(self, number: int) -> issue_comments.Handed:
-        """AI に渡す Issue のコメントの章と、渡さなかったものの知らせ（#7644）。即時修正の PR のコメントは読まない。"""
+        """AI に渡す Issue のコメントの章と、渡さなかったものの知らせ（#7644）。即時修正の PR のコメントは読まない。
+        口があれば、ほかの人のコメントを確かめ、取り入れたか本人が承認したものも渡す（#7682）。"""
+        if (gate := self.gates.get(number)) is not None:
+            return gate.comments()
         return issue_comments.NOTHING if self._pulls_as_issues else issue_comments.read_handed(self.tracker(), number)
 
     def issue_closed(self, number: int) -> bool:

@@ -17,6 +17,7 @@ from typing import Any, Literal, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters.redmine import lf
+from ndf.core.issue_body import decode_block, id_line
 from ndf.domains.run.issue_history import Comment, Version
 from ndf.domains.run.issue_members import Members, Role
 
@@ -26,7 +27,7 @@ APPROVED, REJECTED, DANGEROUS = "approved", "rejected", "dangerous"
 COMMENTS, ADOPTED = "comments", "adopted"
 # 題と本文への決定。最新の 1 件だけが効く。ほかの種類は、有効なものをすべて合わせる
 DECISIONS = (APPROVED, REJECTED, DANGEROUS)
-TITLE, BODY = "title", "body"
+TITLE, BODY, COMMENT = "title", "body", "comment"
 Part = Literal["title", "body", "comment"]
 # 証跡の種類 → 人が読む文（日本語・英語）。`{by}` は決めた本人、`{at}` は日時、`{writers}` は取り入れた文を書いた人
 _SAID = {
@@ -53,7 +54,7 @@ _SAID = {
     ),
 }
 _MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:issue-approval"
-_LINE = re.compile(rf"(?:^|\n){_MARK} (\{{.*\}}) -->\s*\Z")
+_LINE = re.compile(rf"(?:^|\n){_MARK} (\{{.*\}}) -->\s*(?:\n{id_line('')}\S+\s*)?\Z")
 
 
 class Adopted(NamedTuple):
@@ -112,6 +113,11 @@ def version_digest(part: Part, text: str) -> str:
     return _content_hash(part, text)
 
 
+def comment_digest(number: int, text: str) -> str:
+    """コメントの識別値。別のコメントへ写した同じ文は、違う値になる。"""
+    return _content_hash(COMMENT, str(number), text)
+
+
 def trail_issue(repo: str, ref: str) -> str:
     """証跡に書く Issue の名前（`<所有者>/<リポジトリ>#<番号>`。Redmine のチケットは `#R<番号>`）。"""
     return f"{repo}{ref}"
@@ -127,21 +133,26 @@ def trail_comment(trail: Trail) -> str:
 
 
 def read_trail(text: str) -> Optional[Trail]:
-    """コメントの文の証跡。証跡でない・形が違う・知らないバージョンか種類なら None。"""
-    found = _LINE.search(lf(text))
+    """コメントの文の証跡。Redmine の注記では、NDF のまとまりの中にあり、後ろに重複を見分ける行が付く。証跡でない・形が違う・知らないバージョンか種類なら None。"""
+    block = decode_block(text)
+    found = _LINE.search(lf(text if block is None else block.text))
     try:
         return None if found is None else _trail_of(json.loads(found[1]))
     except (AttributeError, KeyError, TypeError, ValueError):  # noqa: NDF401 利用者の入力: 形が違う証跡は、無いものとみなす
         return None
 
 
+def adopted_row(row: Adopted) -> dict[str, Any]:
+    """取り入れた文 1 つの、証跡の JSON に書く形。"""
+    return {"part": row.part, "content": row.content, "by": {"id": row.by, "login": row.login}, "at": row.at}
+
+
 def _raw_of(trail: Trail) -> dict[str, Any]:
     """証跡の JSON。種類に当たらない項目は書かない。"""
-    adopted = [{"part": a.part, "content": a.content, "by": {"id": a.by, "login": a.login}, "at": a.at} for a in trail.adopted]
     optional = {
         "content": trail.content,
         "question": trail.question,
-        "adopted": adopted,
+        "adopted": list(map(adopted_row, trail.adopted)),
         "passed": [m._asdict() for m in trail.passed],
         "refused": [m._asdict() for m in trail.refused],
     }

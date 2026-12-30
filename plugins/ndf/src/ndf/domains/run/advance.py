@@ -172,6 +172,7 @@ def _claim_and_run(job: flow.Job, main: Path) -> None:
         return
     try:
         flow.run(job, steps.choose_mode, quickfix.actions_of(job))
+        issue_gate.drop_finished_question(job)
     finally:
         claims.unlock_finished([job], outside)
 

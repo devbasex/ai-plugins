@@ -1001,6 +1001,70 @@
             }
           }
         },
+        "issue_comments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "number",
+            "comment_rows",
+            "verdict",
+            "concerns",
+            "facts"
+          ],
+          "description": "ほかの人のコメントを開発に使ってよいかの質問（ndf-supervisor:issue-approval）のとき、対象の Issue とコメント。issue_approval の代わりに持つ。回答すると、NDF がコメントごとの決定を Issue の証跡に残す（#7682）",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "コメントの付いた Issue の番号"
+            },
+            "comment_rows": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "content"
+                ],
+                "description": "コメント 1 件",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "description": "管理先のコメントの ID"
+                  },
+                  "content": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "description": "コメントの識別値。回答のときに違っていれば、そのコメントは決めなかったものとする"
+                  }
+                }
+              },
+              "description": "聞くコメント。質問の文の番号（1 から）の順"
+            },
+            "verdict": {
+              "type": "string",
+              "description": "AI の見立ての結論。証跡に写す"
+            },
+            "concerns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "種類 1 つ"
+              },
+              "description": "危険と気になる点の種類の名前。証跡に写す"
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "行 1 つ"
+              },
+              "description": "findings のうち、スクリプトが調べた事実の行。オーガナイザーは変えられない"
+            }
+          }
+        },
         "decide": {
           "type": "object",
           "additionalProperties": false,

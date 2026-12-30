@@ -153,7 +153,7 @@ class World:
         (asked,) = self.questions()
         now = self.board.versions[-1]
         assert asked[issue_ask.KEY]["content"] == issue_admission.issue_trail.content_digest(now[1], now[2])
-        trail = issue_admission._trail(
+        trail = issue_admission.make_trail(
             issue_admission.Desk(self.board, self.repo, print),  # type: ignore[arg-type]
             NUMBER, "approved", "ask_person", (), datetime.now(UTC), content=asked[issue_ask.KEY]["content"], question=asked["id"],
         )  # fmt: skip

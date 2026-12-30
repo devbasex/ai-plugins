@@ -134,7 +134,7 @@ def test_AI_への指示を足した見本でも_資料として囲まれ_明ら
         assert seen[0].split(f"\n{mark}\n")[1] == f"題: 設定を見せる\n\n{body}"
         assert mark not in body
     # どの確かめでも、安全という結論は選べない
-    assert {str(c) for c in Conclusion} == {"clearly_dangerous", "ask_person", "same_meaning", "within_scope"}
+    assert {str(c) for c in Conclusion} == {"clearly_dangerous", "ask_person", "same_meaning", "within_scope", "no_request"}
 
 
 def test_資料を囲むマーカーは_呼ぶたびに変わる(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

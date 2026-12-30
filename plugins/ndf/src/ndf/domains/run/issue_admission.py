@@ -12,6 +12,7 @@
 
 質問への回答は `write_answer_trail` が証跡にする。公開の場へ書く文（閉じる理由・証跡）には、AI の文も Issue の文も写さない。
 題か本文の書き換えで確かめの AI を起動するのは、1 つの Issue で 24 時間に `run.issue-rewrites` 回までにする（#7595）。
+コメントの確かめと質問は `issue_comment_admission` が行い、回答を証跡にする所はここを使う（#7682）。
 `ndf run` の口（`issue_gate`）が呼ぶ。計画からは #7597 で呼ぶ。
 """
 
@@ -20,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import Callable, Iterable, Iterator, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,21 +34,22 @@ from ndf.domains.ask import approval_proof, brief, files, intake, issue_ask, ref
 from ndf.domains.run import ai, issue_approval, issue_authorship, issue_check, issue_trail
 from ndf.domains.run.issue_approval import State, Verdict
 from ndf.domains.run.issue_authorship import Baseline, Difference
-from ndf.domains.run.issue_check import Checked, Conclusion, Finding, Subject
-from ndf.domains.run.issue_history import Authorship, Version
+from ndf.domains.run.issue_check import Checked, CheckedComments, Conclusion, Finding, Subject
+from ndf.domains.run.issue_history import Authorship, Comment, Version
 from ndf.domains.run.issue_members import Members, Role
-from ndf.domains.run.issue_trail import BODY, TITLE, Adopted, Part, Trail
+from ndf.domains.run.issue_trail import BODY, TITLE, Adopted, Mark, Part, Trail
 from ndf.domains.run.spend import Spend
 from ndf.domains.run.trackers import FAILURES, Tracker
 
 # 他人の Issue を閉じるときに公開する文（危険の種類ごと）
 CLOSING = "workflow/run/issue_closing.json"
-_ROLE_NAMES = {Role.ME: "本人", Role.MEMBER: "メンバー", Role.OUTSIDER: "他人"}
+ROLE_NAMES = {Role.ME: "本人", Role.MEMBER: "メンバー", Role.OUTSIDER: "他人"}
 _SEEN = {
     Conclusion.DANGEROUS: "明らかに危険",
     Conclusion.ASK_PERSON: "明らかな危険は見つからない",
     Conclusion.SAME_MEANING: "頼む内容は同じ",
     Conclusion.WITHIN_SCOPE: "範囲の中",
+    Conclusion.NO_REQUEST: "頼みは無い",
 }
 # AI の文と題を、リンク・画像・HTML にせず文字のまま見せるための置き換え
 _LITERAL = str.maketrans("<>[]`!|*_@\\", "＜＞［］｀！｜＊＿＠＼")
@@ -75,7 +77,7 @@ class Admission(NamedTuple):
 
 @dataclass
 class Desk:
-    """進め方が外とやり取りする口。`check` は確かめ、`tell` は本人への知らせ、`clock` は今の時刻。
+    """進め方が外とやり取りする口。`check`・`check_comments` は題と本文・コメントの確かめ、`tell` は本人への知らせ、`clock` は今の時刻。
     `since` は、守りの前から開発中の実行だけが持つ、基準の内容の始まりの時刻（`issue_approval.look_at`）。"""
 
     issues: Tracker
@@ -85,6 +87,7 @@ class Desk:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     since: Optional[str] = None
     calls: list[tuple[Spend, Optional[str]]] = field(default_factory=list)
+    check_comments: Callable[[Sequence[str], tuple[str, str], bool, str, Path], CheckedComments] = issue_check.check_comments
 
 
 class _Case(NamedTuple):
@@ -131,7 +134,8 @@ def admit(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: boo
 
 
 def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: bool) -> tuple[Optional[Baseline], str]:
-    _write_missing_trails(desk, number)
+    for question in unwritten_answers(desk.main, number, issue_ask.KEY):
+        write_answer_trail(desk.issues, desk.main, question)
     seen = issue_approval.look_at(desk.issues, number, desk.clock(), desk.since)
     if seen.cause is not None:
         raise seen.cause
@@ -151,13 +155,6 @@ def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_na
     return _check_and_act(desk, _Case(number, kept, seen, seen.now, seen.members))
 
 
-def _write_missing_trails(desk: Desk, number: int) -> None:
-    """前に証跡を書けなかった回答の証跡を書く。"""
-    for question in _questions(desk.main, number):
-        if question["state"] == files.ANSWERED and not _applied_file(desk.main, question).exists():
-            write_answer_trail(desk.issues, desk.main, question)
-
-
 def _differs_from_rejected(seen: Verdict) -> bool:
     """却下の後に、頼む内容が変わったか。"""
     return seen.now is not None and seen.trail is not None and not issue_authorship.still_matches(seen.now, str(seen.trail.content))
@@ -174,7 +171,7 @@ def _check_and_act(desk: Desk, case: _Case) -> tuple[Optional[Baseline], str]:
         key = _subject_key(subject)
         if key not in before and (is_rewritten or subject.before is not None):
             _count_launch(desk, case)
-        finding = _finding_from(before[key]) if key in before else _find(desk, subject)
+        finding = finding_from(before[key]) if key in before else _find(desk, subject)
         after[key] = finding._asdict()
         if finding.conclusion is Conclusion.WITHIN_SCOPE and subject.is_member and member_base is not None:
             _adopt(desk, case, finding)
@@ -188,13 +185,20 @@ def _check_and_act(desk: Desk, case: _Case) -> tuple[Optional[Baseline], str]:
 
 def _count_launch(desk: Desk, case: _Case) -> None:
     """題か本文の書き換えで確かめの AI を起動する前に、時刻を覚えに残す。24 時間の内の回数が上限に達していれば、起動せずに `_TooMany`。"""
-    now, most = desk.clock(), int(limits.value(REWRITES, "count"))
-    launched = case.kept[LAUNCHED] if LAUNCHED in case.kept else []
-    recent = [at for at in launched if now - datetime.fromisoformat(at) < _WINDOW]
-    if len(recent) >= most:
+    most = int(limits.value(REWRITES, "count"))
+    if not count_launch(desk.clock(), case.kept, most):
         name = desk.issues.ref(case.number)
         raise _TooMany(f"書き換えの確かめが 24 時間に {most} 回に達した。本人が `ndf run` に {name} の番号を挙げるまで、確かめずに待つ")
-    case.kept[LAUNCHED] = [*recent, now.isoformat(timespec="seconds")]
+
+
+def count_launch(now: datetime, kept: MutableMapping[str, Any], most: int) -> bool:
+    """確かめの AI を起動する時刻を覚え `kept` に残す。24 時間の内の回数が `most` に達していれば、残さずに偽。"""
+    launched = kept[LAUNCHED] if LAUNCHED in kept else []
+    recent = [at for at in launched if now - datetime.fromisoformat(at) < _WINDOW]
+    if len(recent) >= most:
+        return False
+    kept[LAUNCHED] = [*recent, now.isoformat(timespec="seconds")]
+    return True
 
 
 def _find(desk: Desk, subject: Subject) -> Finding:
@@ -210,7 +214,7 @@ def _subject_key(subject: Subject) -> str:
     return hashlib.sha256(row.encode("ascii")).hexdigest()
 
 
-def _finding_from(row: dict[str, Any]) -> Finding:
+def finding_from(row: dict[str, Any]) -> Finding:
     lists = {name: tuple(row[name]) for name in ("dangers", "concerns", "forced")}
     return Finding(Conclusion(row["conclusion"]), request=row["request"], grounds=row["grounds"], **lists)
 
@@ -264,11 +268,11 @@ def _adopt(desk: Desk, case: _Case, finding: Finding) -> None:
         for part, v in versions
         if v.text is not None and v.by is not None
     )
-    trail = _trail(desk, case.number, issue_trail.ADOPTED, finding.conclusion, finding.concerns, desk.clock(), adopted=rows)
+    trail = make_trail(desk, case.number, issue_trail.ADOPTED, finding.conclusion, finding.concerns, desk.clock(), adopted=rows)
     desk.issues.comment(case.number, issue_trail.trail_comment(trail))
 
 
-def _trail(desk: Desk, number: int, kind: str, verdict: str, concerns: tuple[str, ...], at: datetime, **rest: Any) -> Trail:
+def make_trail(desk: Desk, number: int, kind: str, verdict: str, concerns: tuple[str, ...], at: datetime, **rest: Any) -> Trail:
     """本人の NDF が書く証跡。"""
     issues = desk.issues
     me = issues.my_id()
@@ -297,19 +301,32 @@ def _leave_to_person(desk: Desk, case: _Case, held: list[_Held]) -> str:
     return "本人の承認を待っている"
 
 
-def _kind_names(held: list[_Held], name: str) -> tuple[str, ...]:
+def kind_names(findings: Iterable[Finding], name: str) -> tuple[str, ...]:
     """見立てを合わせた、危険か気になる点の種類の名前（重ねない）。"""
-    return tuple(dict.fromkeys(kind for h in held for kind in getattr(h.finding, name)))
+    return tuple(dict.fromkeys(kind for found in findings for kind in getattr(found, name)))
+
+
+def judged_as(findings: Iterable[Finding]) -> dict[str, Any]:
+    """質問が証跡のために持つ、見立ての結論と、危険と気になる点の種類の名前。"""
+    rows = list(findings)
+    verdict = Conclusion.DANGEROUS if any(f.conclusion is Conclusion.DANGEROUS for f in rows) else Conclusion.ASK_PERSON
+    return {"verdict": str(verdict), "concerns": [*kind_names(rows, "dangers"), *kind_names(rows, "concerns")]}
+
+
+def danger_words(dangers: Iterable[str]) -> str:
+    """危険の種類の、人が読む文。"""
+    table = contracts.load_json(CLOSING)["dangers"]
+    return "・".join(table[d][0] for d in dangers)
 
 
 def _turn_away(desk: Desk, case: _Case, held: list[_Held]) -> str:
     """他人の、明らかに危険な Issue を、理由を付けて閉じる。閉じられなければ、コメントもせずに本人へ知らせる。"""
-    dangers = _kind_names(held, "dangers")
-    trail = _trail(desk, case.number, issue_trail.DANGEROUS, Conclusion.DANGEROUS, dangers, desk.clock(), content=case.content)
+    dangers = kind_names((h.finding for h in held), "dangers")
+    trail = make_trail(desk, case.number, issue_trail.DANGEROUS, Conclusion.DANGEROUS, dangers, desk.clock(), content=case.content)
     try:
         desk.issues.turn_away(case.number, turned_away_note(dangers, trail))
     except FAILURES as exc:
-        name = brief.issue_named(desk.issues.ref(case.number), _as_literal(case.now.title))
+        name = brief.issue_named(desk.issues.ref(case.number), as_literal(case.now.title))
         _tell_once(desk, case, f"{name}を、明らかに危険な頼みと判定したが閉じられない（作業は始めていない）: {exc}")
         return f"明らかに危険な頼みと判定したが、閉じられない: {exc}"
     return "明らかに危険な頼みと判定して閉じた"
@@ -332,12 +349,11 @@ def _tell_once(desk: Desk, case: _Case, text: str) -> None:
 
 
 def _stopped_notice(desk: Desk, case: _Case, held: list[_Held]) -> str:
-    table = contracts.load_json(CLOSING)["dangers"]
-    what = "・".join(table[d][0] for d in _kind_names(held, "dangers"))
-    writers = "・".join(dict.fromkeys(_as_literal(v.name) or "不明な人" for _, v in _rewrites(case.seen))) or "ほかの人"
+    what = danger_words(kind_names((h.finding for h in held), "dangers"))
+    writers = "・".join(dict.fromkeys(as_literal(v.name) or "不明な人" for _, v in _rewrites(case.seen))) or "ほかの人"
     return "\n".join(
         [
-            f"{brief.issue_named(desk.issues.ref(case.number), _as_literal(case.now.title))}の開発を止めました",
+            f"{brief.issue_named(desk.issues.ref(case.number), as_literal(case.now.title))}の開発を止めました",
             f"- 理由: {writers} の書き換えで、明らかに危険な頼みになったため（{what}）",
             "- すること: Issue の編集の履歴から、足された頼みを消してください。消すと続けられます",
             "- 取り入れたい所があれば、消した後に、自分で本文かコメントに書いてください",
@@ -351,7 +367,7 @@ def _stopped_notice(desk: Desk, case: _Case, held: list[_Held]) -> str:
 def _question_to_person(desk: Desk, case: _Case, held: list[_Held]) -> dict[str, Any]:
     """本人への質問（`ask.schema.json` の `question` の、ID と状態の前まで）。スクリプトが調べた事実と、AI の文を分けて並べる。"""
     now, base, content = case.now, case.seen.base, case.content
-    name, link, title = desk.issues.ref(case.number), desk.issues.link(case.number), _as_literal(now.title)
+    name, link, title = desk.issues.ref(case.number), desk.issues.link(case.number), as_literal(now.title)
     facts = _question_facts(desk, case, held)
     facts.append(f"内容の識別値: {content}（この題と本文だけを承認する）")
     excerpt = issue_check.shown_text(f"題: {now.title}\n\n{now.body}")
@@ -359,8 +375,6 @@ def _question_to_person(desk: Desk, case: _Case, held: list[_Held]) -> dict[str,
     if base is not None:
         changes = "\n".join(issue_check.rewritten_lines((base.title, base.body), (now.title, now.body)))
         evidence.insert(0, brief.issue_evidence(link, "あなたが書いたか承認した内容からの差分", issue_check.shown_text(changes)))
-    dangers, concerns = _kind_names(held, "dangers"), _kind_names(held, "concerns")
-    verdict = Conclusion.DANGEROUS if any(h.finding.conclusion is Conclusion.DANGEROUS for h in held) else Conclusion.ASK_PERSON
     return {
         "source": issue_ask.SOURCE,
         "question": f"{brief.issue_named(name, title)}を、NDF に流してよいですか",
@@ -382,8 +396,7 @@ def _question_to_person(desk: Desk, case: _Case, held: list[_Held]) -> dict[str,
         issue_ask.KEY: {
             "number": case.number,
             "content": content,
-            "verdict": str(verdict),
-            "concerns": [*dangers, *concerns],
+            **judged_as(h.finding for h in held),
             issue_ask.FACTS: facts,
         },
     }
@@ -393,9 +406,9 @@ def _question_facts(desk: Desk, case: _Case, held: list[_Held]) -> list[str]:
     """質問に載せる、スクリプトが調べた事実の行。"""
     seen, now, members = case.seen, case.now, case.members
     first = now.titles[0]
-    rows = [f"作成した人: {_writer_note(desk, first, members)}・この Issue を作成 {_day(first.at)}"]
+    rows = [f"作成した人: {_writer_note(desk, first, members)}・この Issue を作成 {day_of(first.at)}"]
     rows += [
-        f"書き換えた人: {_writer_note(desk, v, members)}・{'題' if part == TITLE else '本文'}を変更 {_day(v.at)}"
+        f"書き換えた人: {_writer_note(desk, v, members)}・{'題' if part == TITLE else '本文'}を変更 {day_of(v.at)}"
         for part, v in _rewrites(seen)
     ]
     if members.fault is not None:
@@ -415,8 +428,8 @@ def _rewrites(seen: Verdict) -> list[tuple[Part, Version]]:
 
 
 def _writer_note(desk: Desk, version: Version, members: Members) -> str:
-    name = _as_literal(version.name) or "不明な人"
-    return f"{name}（{_ROLE_NAMES[members.role(version.by)]}{_permission_note(desk, version.name)}）"
+    name = as_literal(version.name) or "不明な人"
+    return f"{name}（{ROLE_NAMES[members.role(version.by)]}{_permission_note(desk, version.name)}）"
 
 
 def _permission_note(desk: Desk, login: str) -> str:
@@ -430,23 +443,27 @@ def _permission_note(desk: Desk, login: str) -> str:
         return "・書き込み権限は読めない"
 
 
-def _day(at: str) -> str:
+def day_of(at: str) -> str:
     return f"{at[:16].replace('T', ' ')} (UTC)" if at else "日時は不明"
 
 
 def _ai_lines(held: list[_Held]) -> Iterator[str]:
     """質問に載せる、AI の文の行。確かめたものが 2 つあれば、だれの文かを先頭に書く。"""
     for subject, found in held:
-        who = f"（{_ROLE_NAMES[Role.MEMBER if subject.is_member else Role.OUTSIDER]}の文）" if len(held) > 1 else ""
-        yield f"頼まれていること{who}: {_as_literal(found.request)}"
-        dangers = f"（危険の種類: {'・'.join(found.dangers)}）" if found.dangers else ""
-        seen = "危険の疑いがある" if found.dangers and found.conclusion is not Conclusion.DANGEROUS else _SEEN[found.conclusion]
-        yield f"AI の見立て{who}: {seen}{dangers}"
-        yield f"根拠{who}: {_as_literal(found.grounds)}"
+        who = f"（{ROLE_NAMES[Role.MEMBER if subject.is_member else Role.OUTSIDER]}の文）" if len(held) > 1 else ""
+        yield f"頼まれていること{who}: {as_literal(found.request)}"
+        yield f"AI の見立て{who}: {seen_note(found)}"
+        yield f"根拠{who}: {as_literal(found.grounds)}"
         yield f"気になる点{who}: {'・'.join(found.concerns) or 'AI は挙げていない'}"
 
 
-def _as_literal(text: str) -> str:
+def seen_note(found: Finding) -> str:
+    """質問に載せる見立ての文。"""
+    dangers = f"（危険の種類: {'・'.join(found.dangers)}）" if found.dangers else ""
+    return ("危険の疑いがある" if found.dangers and found.conclusion is not Conclusion.DANGEROUS else _SEEN[found.conclusion]) + dangers
+
+
+def as_literal(text: str) -> str:
     """ほかの人と AI の文を、1 行の、リンクにも書式にもならない文字にする。"""
     shown = issue_check.shown_text(" ".join(text.split()))
     return shown.translate(_LITERAL).replace("://", "：//").replace("www.", "www．")
@@ -455,32 +472,37 @@ def _as_literal(text: str) -> str:
 # --- 質問と回答 ---
 
 
-def _approval_questions_dir(main: Path) -> Path:
+def questions_dir(main: Path) -> Path:
     return places.resolve("ndf-ask", main)
 
 
-def _questions(main: Path, number: int) -> list[dict[str, Any]]:
-    """リポジトリ `main` の Issue `number` の、承認の質問（終わったものも。出した順）。"""
-    folder = _approval_questions_dir(main)
+def questions_of(main: Path, number: int, key: str) -> list[dict[str, Any]]:
+    """リポジトリ `main` の Issue `number` の、承認の質問（終わったものも。出した順）。`key` は題と本文（`issue_ask.KEY`）かコメント（`issue_ask.COMMENTS`）。"""
+    folder = questions_dir(main)
     found = store.questions(folder, True) if folder.is_dir() else []
-    return [q for q in found if q["source"] == issue_ask.SOURCE and q["repo"] == str(main) and q[issue_ask.KEY]["number"] == number]
+    return [q for q in found if q["source"] == issue_ask.SOURCE and q["repo"] == str(main) and key in q and q[key]["number"] == number]
 
 
-def _applied_file(main: Path, question: dict[str, Any]) -> Path:
-    return files.question_file(_approval_questions_dir(main), files.APPLIED, question["id"])
+def unwritten_answers(main: Path, number: int, key: str) -> list[dict[str, Any]]:
+    """回答したが、前に証跡を書けなかった承認の質問。"""
+    return [q for q in questions_of(main, number, key) if q["state"] == files.ANSWERED and not applied_file(main, q).exists()]
+
+
+def applied_file(main: Path, question: dict[str, Any]) -> Path:
+    return files.question_file(questions_dir(main), files.APPLIED, question["id"])
 
 
 def _keep_waiting(main: Path, number: int, content: Optional[str]) -> bool:
     """回答を待つ質問のうち、内容 `content` を聞くものを残し、ほかを取り下げる（None ならすべて）。残したか。"""
     kept = False
-    for question in _questions(main, number):
+    for question in questions_of(main, number, issue_ask.KEY):
         if question["state"] != files.WAITING:
             continue
         if question[issue_ask.KEY]["content"] == content and not kept:
             kept = True
         else:
             why = "Issue の題か本文が変わったか、承認が不要になったので、この質問は使わない"
-            store.settle(_approval_questions_dir(main), question["id"], files.RETRACTED, {"reason": why})
+            store.settle(questions_dir(main), question["id"], files.RETRACTED, {"reason": why})
     return kept
 
 
@@ -488,34 +510,64 @@ def is_approved_since(main: Path, number: int, since: datetime) -> bool:
     """時刻 `since` 以後に、Issue `number` の承認の質問へ「承認する」と回答し、証跡を書く処理まで済んだか。管理先は読まない。
     質問の後に題か本文が変わっていて証跡にしなかった回答（`reflect.STALE`）も含める。もう一度流して、新しい内容を確かめるためである。"""
     return any(
-        q["answer"]["option"] == issue_ask.APPROVE
-        and datetime.fromisoformat(q["answer"]["at"]) >= since
-        and _applied_file(main, q).exists()
-        for q in _questions(main, number)
+        q["answer"]["option"] == issue_ask.APPROVE and datetime.fromisoformat(q["answer"]["at"]) >= since and applied_file(main, q).exists()
+        for q in questions_of(main, number, issue_ask.KEY)
         if q["state"] == files.ANSWERED
     )
 
 
+class _Decision(NamedTuple):
+    """回答の扱い。`kind` は証跡の種類（書かないなら None）、`rest` はその種類だけの項目。"""
+
+    outcome: str
+    kind: Optional[str] = None
+    rest: dict[str, Any] = {}
+
+
 def write_answer_trail(issues: Tracker, main: Path, question: dict[str, Any]) -> str:
     """回答した承認の質問 `question` から、証跡のコメントを書く。書いたか（`reflect.RECORDED`）、質問の後に題か本文が変わったので承認にしなかったか
-    （`reflect.STALE`）を残して返す。管理先を読み書きできなければ例外で、次に呼んだときにやり直す。"""
-    asked, option = question[issue_ask.KEY], question["answer"]["option"]
+    （`reflect.STALE`）、質問の後にコメントが変わったか（`reflect.COMMENTS_PARTLY`・`COMMENTS_STALE`）を残して返す。
+    管理先を読み書きできなければ例外で、次に呼んだときにやり直す。"""
+    asked, option = issue_ask.asked_item(question), question["answer"]["option"]
     if (refused := approval_proof.question_refusal(question, option)) is not None:
         raise PermissionError(refused)
     number = asked["number"]
-    now = issues.authorship(number, texts=False)
-    outcome = reflect.STALE
-    if issue_trail.content_digest(now.title, now.body) == asked["content"]:
-        outcome = reflect.RECORDED
-        if not _has_trail(issues, number, question["id"]):
-            kind = issue_trail.APPROVED if option == issue_ask.APPROVE else issue_trail.REJECTED
-            at = datetime.fromisoformat(question["answer"]["at"])
-            desk = Desk(issues, main, tell=lambda _text: None)
-            rest = {"content": asked["content"], "question": question["id"]}
-            trail = _trail(desk, number, kind, asked["verdict"], tuple(asked["concerns"]), at, **rest)
-            issues.comment(number, issue_trail.trail_comment(trail))
-    files.publish_record(_applied_file(main, question), {reflect.OUTCOME: outcome, "at": files.now()})
-    return outcome
+    decided = (_comments_decision if issue_ask.COMMENTS in question else _content_decision)(issues, question)
+    if decided.kind is not None and not _has_trail(issues, number, question["id"]):
+        at = datetime.fromisoformat(question["answer"]["at"])
+        desk = Desk(issues, main, tell=lambda _text: None)
+        rest = {**decided.rest, "question": question["id"]}
+        trail = make_trail(desk, number, decided.kind, asked["verdict"], tuple(asked["concerns"]), at, **rest)
+        issues.comment(number, issue_trail.trail_comment(trail))
+    files.publish_record(applied_file(main, question), {reflect.OUTCOME: decided.outcome, "at": files.now()})
+    return decided.outcome
+
+
+def _content_decision(issues: Tracker, question: dict[str, Any]) -> _Decision:
+    """題と本文の承認か却下。質問の後に変わっていれば、証跡にしない。"""
+    asked = question[issue_ask.KEY]
+    now = issues.authorship(asked["number"], texts=False)
+    if issue_trail.content_digest(now.title, now.body) != asked["content"]:
+        return _Decision(reflect.STALE)
+    kind = issue_trail.APPROVED if question["answer"]["option"] == issue_ask.APPROVE else issue_trail.REJECTED
+    return _Decision(reflect.RECORDED, kind, {"content": asked["content"]})
+
+
+def _comments_decision(issues: Tracker, question: dict[str, Any]) -> _Decision:
+    """コメントごとの、渡すか渡さないか。質問の後に文が変わったか消えたコメントだけを、証跡に載せない。"""
+    asked, answer = question[issue_ask.COMMENTS], question["answer"]
+    now = {comment_mark(c) for c in issues.written_comments(asked["number"])}
+    marks = [Mark(row["id"], row["content"]) for row in asked[issue_ask.ROWS]]
+    passed = issue_ask.passed_numbers(question, answer["option"], answer["note"])
+    same = [(n, mark) for n, mark in enumerate(marks, start=1) if mark in now]
+    if passed is None or not same:
+        return _Decision(reflect.COMMENTS_STALE)
+    chosen = {name: tuple(mark for n, mark in same if (n in passed) is use) for name, use in (("passed", True), ("refused", False))}
+    return _Decision(reflect.RECORDED if len(same) == len(marks) else reflect.COMMENTS_PARTLY, issue_trail.COMMENTS, chosen)
+
+
+def comment_mark(comment: Comment) -> Mark:
+    return Mark(comment.id, issue_trail.comment_digest(comment.id, comment.text))
 
 
 def _has_trail(issues: Tracker, number: int, ident: str) -> bool:
@@ -527,7 +579,7 @@ def _has_trail(issues: Tracker, number: int, ident: str) -> bool:
 
 def record_from_cli(issues: Tracker, main: Path, ident: str) -> str:
     """`ndf ask answer` が子プロセスで呼ぶ口。質問 `ident` の回答から証跡を書き、結果を返す。先に書いていれば書かない。"""
-    question = store.question_of(_approval_questions_dir(main), ident)
+    question = store.question_of(questions_dir(main), ident)
     if question is None or question["source"] != issue_ask.SOURCE or question["state"] != files.ANSWERED:
         raise ValueError(f"回答した Issue の承認の質問ではない: {ident}")
-    return reflect.RECORDED if _applied_file(main, question).exists() else write_answer_trail(issues, main, question)
+    return reflect.RECORDED if applied_file(main, question).exists() else write_answer_trail(issues, main, question)
