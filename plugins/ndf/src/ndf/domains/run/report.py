@@ -533,7 +533,7 @@ def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]
         out.update(result=flow.STOPPED, reason=note.get("detail"))
     if row["result"] == LOST and note.get("kind") == stops.EMERGENCY:
         out.update(result=flow.USER_STOP, reason=note.get("detail"), step=note.get("step"), halted_by=note.get("by"))
-    if row["result"] == LOST and note.get("kind") == stops.ENDED:  # 落ちたままで、終わった理由を出す（#6983）
+    if row["result"] == LOST and note.get("kind") in (stops.ENDED, stops.OUTAGE):  # 落ちたままで、終わった理由を出す（#6983）
         out["reason"] = note.get("detail")
     return out
 

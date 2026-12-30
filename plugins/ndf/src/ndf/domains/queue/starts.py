@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.contracts import limits
 from ndf.domains.queue import (
     concurrency,
+    connections,
     debt_first,
     discover,
     holds,
@@ -82,6 +83,8 @@ FOREIGN = "queue.foreign"
 # 承認待ちの `ndf run` へ人の回答を渡して続きを起動する種類（`ndf run <番号> --approve`・`--reject <理由>`。#5918）。
 # ほかの種類は `shape` の `AGAIN`・`START` と、バージョンの幅の `ndf run --release`
 APPROVE, REJECT = "approve", "reject"
+# AI の API に接続できない間は始めない起動の種類（#7642）
+AI_KINDS = frozenset({START, AGAIN, REJECT, stocktake.KIND, discover.KIND, verify_cycle.KIND})
 # 人が承認した版上げの PR の続きを起動する種類（`ndf run --release <幅> --approve`。#6010）
 APPROVE_RELEASE = "approve_release"
 # マージの前に落ちて AI の工程へ戻る `ndf run` に、返したスロットを渡す種類（プロセスは動いたままなので起動しない。#6641）
@@ -141,6 +144,8 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     `ndf run` が作った開いている PR が上限に達したリポジトリ（`open_pulls.full`）は、キューから新しい Issue を始めない。
     デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。
 
+    管理先に接続できないリポジトリは、スロットの渡しのほかは始めない。AI の API に接続できない間は、AI を使うものを始めない（`connections`。#7642）。
+
     運用の Issue は起動せず、順番が来たらオーガナイザーへ渡す（`_hand_starts`。#7175）。"""
     room = _room(state, world, resting)
     if room is None:
@@ -150,6 +155,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     out = _gives(ready, free)
     given = len(out)
     free -= given
+    ready = {main: entry for main, entry in ready.items() if not connections.is_lost(state, connections.TRACKER, main)}
     resumed_verify: dict[str, list[int]] = {}  # この周に起動する ndf verify の続き（環境の parallel に数える）
     for main, entry in ready.items():
         starts, resumed_verify[main], free = _continued_starts(main, entry, world, free)
@@ -162,7 +168,8 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, resumed_verify)
     free -= len(queued)
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
-    return out + queued + _discover_starts(roomy, world, free) + _hand_starts(state, ready, queued)
+    out += queued + _discover_starts(roomy, world, free) + _hand_starts(state, ready, queued)
+    return [start for start in out if start[2] not in AI_KINDS or not connections.is_lost(state, connections.AI, start[0])]
 
 
 def slot_gives(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
