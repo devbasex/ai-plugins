@@ -17,6 +17,7 @@ from ndf.adapters import private_rows
 from ndf.contracts import limits, result
 from ndf.core import settings
 from ndf.core.converge.participants import READ_TOOLS
+from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import judge_compare, judge_compare_decide
 from ndf.domains.queue import world as world_mod
@@ -55,7 +56,7 @@ class Desk:
         monkeypatch.setattr(self.world, "usage", lambda: self.usage)
 
     def _call(self, prompt: str, cwd: Path, seconds: float, schema: str, launch: Launch) -> Called:
-        arm = RULES if judge_compare.rules_text() in prompt else launch.arm or FRESH
+        arm = RULES if out_of_scope.rule_text() in prompt else launch.arm or FRESH
         self.launches.append((arm, prompt, launch))
         answer = self.acts[arm]() if arm in self.acts else {"queue": [1]}
         form = judge_compare_decide.FORMS[arm]
@@ -131,7 +132,22 @@ def test_同じ材料を_4_つの形に解かせ_計画には_fresh_の回答だ
     prompts = {arm: prompt for arm, prompt, _ in desk.launches}
     assert set(prompts) == {FRESH, RESUME, SECRETARY, RULES}
     assert prompts[RESUME] == prompts[SECRETARY] == prompts[FRESH]
-    assert prompts[RULES] == f"{prompts[FRESH]}\n\n{judge_compare.rules_text()}"
+
+
+def test_issue_7626_fresh_rules_の指示は_設定が真のときのレフェリーの指示と同じになる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(tmp_path, monkeypatch)
+    desk.judge_with_others()
+    prompts = {arm: prompt for arm, prompt, _ in desk.launches}
+    assert out_of_scope.rule_text() not in prompts[FRESH]  # 設定 `queue.judge_out_of_scope` の既定は偽
+    assert prompts[RULES] == prompts[FRESH] + out_of_scope.referee_section()
+    # 本番の側: 設定を真にして、比べずに 1 回判断する
+    told = {"version": 1, "queue": {"judge_talk": FRESH, "judge_out_of_scope": True}}
+    (desk.main / ".ndf/settings.json").write_text(json.dumps(told), encoding="utf-8")
+    desk.launches.clear()
+    desk.judge()
+    assert [prompt for _, prompt, _ in desk.launches] == [prompts[RULES]]
 
 
 def test_ほかの形が失敗しても_ほかの形の記録を残し_計画の判断は変わらない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
