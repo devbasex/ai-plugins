@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -57,8 +57,15 @@ def take_one(tracker: Tracker, me: int, number: int) -> Optional[bool]:
     return me in [a["id"] for a in tracker.assignees(number)]
 
 
-def take_ready(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Collection[int] = ()) -> Assigned:
-    """担当者のいない、実行できる Issue を本人に付ける。`skip` は、この回の棚卸しが人の判断待ちにした番号。
+def take_ready(
+    tracker: Tracker,
+    main: Path,
+    env: Mapping[str, str],
+    skip: Collection[int] = (),
+    held: Callable[[Collection[int]], Collection[int]] = lambda _ready: (),
+) -> Assigned:
+    """担当者のいない、実行できる Issue を本人に付ける。`skip` は、この回の棚卸しが人の判断待ちにした番号。`held` は、付けようとする番号のうち
+    付けないもの（確かめ待ちの Issue。#7674）を返す。
 
     付ける直前に担当者を読み直し、その間にほかの人が付いた Issue は変えない。付いたかは、付けた後に読んで確かめる。"""
     me = tracker.my_id()
@@ -72,7 +79,9 @@ def take_ready(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Colle
             taken.add(row["number"])
         return "担当者に本人が付かなかった" if got is False else None
 
-    done, failed = actions.each_number([{"number": n} for n in _ready_numbers(tracker, main, env, skip)], take)
+    ready = _ready_numbers(tracker, main, env, skip)
+    waiting = held(ready)
+    done, failed = actions.each_number([{"number": n} for n in ready if n not in waiting], take)
     why = "・".join(f"{tracker.ref(f['number'])}（{f['error']}）" for f in failed)
     return Assigned([n for n in done if n not in taken], f"本人に付けられなかった Issue: {why}" if failed else None)
 

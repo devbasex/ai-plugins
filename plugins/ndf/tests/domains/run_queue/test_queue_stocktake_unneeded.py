@@ -164,8 +164,9 @@ def test_差分の棚卸しの指示にだけ_条件待ちに残る人の行を�
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
     monkeypatch.setattr(stocktake_run, "due_of", lambda main: lambda name: ["count"])
     monkeypatch.setattr(stocktake_run.lock, "hold_stocktake", _held)
-    monkeypatch.setattr(stocktake_run, "assign_of", lambda main: _none)
+    monkeypatch.setattr(stocktake_run, "assign_of", lambda *_args: _none)
     monkeypatch.setattr(stocktake_run, "pulls_of", lambda *_args: _no_pulls)
+    monkeypatch.setattr(stocktake_run, "waiting_of", lambda main: lambda numbers: set())
     stocktake_run.main(tmp_path, entry)
     assert len(seen) == 3 and [LIST in prompt for prompt in seen] == [True, False, False]
     assert done not in seen[0] and start_waits.NO_CONDITIONS not in seen[0]

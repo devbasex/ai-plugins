@@ -101,13 +101,14 @@ class TimedOut(Failed):
 
 
 class Launch(NamedTuple):
-    """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は許す Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
+    """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は読み込む Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
 
     `model`・`effort` は工程の定義に重ねた設定（`run.steps.<工程>.model`・`effort`。#6247）で、None なら `claude` の既定。
     `talk` は会話のキー（`talk_form_decide.run_key`・`judge_key`）。None なら会話を続けない呼び出しで、設定を読まずに今の形で呼ぶ（#6564）。
     `prior` は同じ会話のキーの前の呼び出しの記録（`Talked` に時刻 `at` を足したもの。無ければ None）。
     `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。
     `schema` は回答の形の名前。`call_talk` が入れ、回答の形を縛れないセクレタリーが確かめに使う（#6566）。
+    `allowed` は読み込む Tool のうち許す指定で、None なら `tools` のすべてを許す（`claude.ClaudeCall`。#7674）。
     `is_bare` は、AI の認証と起動に必要な名前のほかの環境変数を渡さない（`call_without_tools`。#7643）。
     `arm` は A/B テストの群（`ab_decide`）か、並べて解かせる形（`queue.judge_compare`）。設定が `ab`・`compare` のときだけ、この形で呼ぶ（#6567・#7567）。"""
 
@@ -123,6 +124,7 @@ class Launch(NamedTuple):
     schema: Optional[str] = None
     arm: Optional[str] = None
     is_bare: bool = False
+    allowed: Optional[str] = None
 
 
 class Talked(NamedTuple):
@@ -278,11 +280,12 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
         system=_system(launch.tools),
         permission=claude.Permission.TOOLS,
         tools=launch.tools,
+        allowed=launch.allowed,
         json_schema=schema,
         readable=launch.readable,
         model=launch.model,
         effort=launch.effort,
-        settings=_test_gate(launch.tools),
+        settings=_test_gate(launch.tools) if launch.allowed is None else None,  # この hook は包んだコマンドを許すので、絞りを抜ける
     )
     form = _talk_form(launch, cwd, call)
     got = CALLERS[form.form](call, prompt + tracker.writing_rule(cwd), cwd, seconds, launch._replace(schema=schema_name))

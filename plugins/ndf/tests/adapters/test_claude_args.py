@@ -169,6 +169,18 @@ def test_issue_3955_readable_places_restrict_the_launch(tmp_path):
         claude.ClaudeCall(system="s", readable=(tmp_path,))
 
 
+def test_issue_7674_allowed_is_passed_apart_from_the_loaded_tools(tmp_path):
+    """読み込む Tool の名前と、許す指定を分けて渡せる。許していない操作を断る起動（読める場所を限った起動）でなければ渡せない。"""
+    tools, allowed = "Bash,Read", "Bash(ndf issues:*),Read"
+    call = claude.ClaudeCall("s", claude.Permission.TOOLS, tools, allowed, readable=(tmp_path,))
+    argv = claude.claude_args(call)
+    assert (argv[argv.index("--tools") + 1], argv[argv.index("--allowed-tools") + 1]) == (tools, allowed)
+    assert argv[-2:] == ["--permission-mode", "dontAsk"]
+    for given in ({"allowed": allowed}, {"allowed": "", "readable": (tmp_path,)}):
+        with pytest.raises(ValueError):
+            claude.ClaudeCall("s", claude.Permission.TOOLS, tools, **given)
+
+
 # ---------------------------------------------------------------- #1959: full の起動を承認した Tool と MCP に絞る
 
 

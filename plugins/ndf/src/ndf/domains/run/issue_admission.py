@@ -13,7 +13,7 @@
 質問への回答は `write_answer_trail` が証跡にする。公開の場へ書く文（閉じる理由・証跡）には、AI の文も Issue の文も写さない。
 題か本文の書き換えで確かめの AI を起動するのは、1 つの Issue で 24 時間に `run.issue-rewrites` 回までにする（#7595）。
 コメントの確かめと質問は `issue_comment_admission` が行い、回答を証跡にする所はここを使う（#7682）。
-`ndf run` の口（`issue_gate`）が呼ぶ。計画からは #7597 で呼ぶ。
+`ndf run` の口（`issue_gate`）と、棚卸しが選んだ確かめ待ちの Issue（`queue.stocktake_wanted`。#7674）が呼ぶ。計画からは #7597 で呼ぶ。
 """
 
 from __future__ import annotations

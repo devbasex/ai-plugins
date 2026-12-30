@@ -102,7 +102,9 @@ class Session(NamedTuple):
 class ClaudeCall:
     """`claude -p` の 1 回の起動の中身。
 
-    `permission` は起動の権限（`Permission`）。`tools` は `tools` の権限で許す Tool で、ほかの権限では渡さない。
+    `permission` は起動の権限（`Permission`）。`tools` は `tools` の権限で読み込む Tool で、ほかの権限では渡さない。`allowed` はそのうち
+    尋ねずに使ってよい指定（`Bash(ndf issues:*)` など）で、None なら `tools` のすべてを許す。許していない操作を断る起動でないと絞れないので、
+    `readable` と共に渡す（#7674）。
     `session` は会話の指定（None なら最小構成は会話を残さない。#4013）。`json_schema` は回答を縛るスキーマ。`stream` は標準出力を 1 歩ごとの
     行にする（結果をファイルで受け、標準出力を読まない担当だけが使う。無進捗の監視が作業中の担当を止まりと誤らない。#3945）。
     `readable` は作業ディレクトリのほかに読める場所で、`tools` の権限でだけ渡す。渡すと読める場所を限った起動になる（#3955）。
@@ -113,6 +115,7 @@ class ClaudeCall:
     system: str
     permission: Permission = Permission.JUDGE
     tools: Optional[str] = None
+    allowed: Optional[str] = None
     session: Optional[Session] = None
     json_schema: Optional[dict] = None
     model: Optional[str] = None
@@ -126,6 +129,8 @@ class ClaudeCall:
             raise ValueError(f"tools は権限 {Permission.TOOLS} のときだけ、空でなく渡す（権限 {self.permission}）")
         if self.readable and self.permission is not Permission.TOOLS:
             raise ValueError(f"readable は権限 {Permission.TOOLS} のときだけ渡す（権限 {self.permission}）")
+        if self.allowed is not None and not (self.allowed and self.readable):
+            raise ValueError("allowed は、空でなく、readable と共に渡す")
 
 
 class Ran(NamedTuple):
@@ -289,11 +294,13 @@ def minimal_args(system: str, stream: bool = False, session: Optional[Session] =
     return head + ["--disable-slash-commands", "--system-prompt", system, *session_args(session)]
 
 
-def permission_args(permission: Permission, tools: Optional[str] = None, readable: Sequence[Path] = ()) -> list[str]:
+def permission_args(
+    permission: Permission, tools: Optional[str] = None, readable: Sequence[Path] = (), allowed: Optional[str] = None
+) -> list[str]:
     """権限ごとの、使える Tool と許可のモードの引数。権限の引数はここだけが持つ。
 
     `readable` が空でなければ、Tool をその場所と作業ディレクトリへ閉じ込め（`--restricted`・`--add-dir`）、許していない操作を
-    断る（`dontAsk`）。値を 1 つだけ取る `--permission-mode` を最後に置き、後ろのリクエストを `--add-dir` の値と読ませない（#3955）。
+    断る（`dontAsk`）。このとき `allowed` があれば、`tools` を読み込んだうえで、`allowed` の指定だけを許す（#7674）。値を 1 つだけ取る `--permission-mode` を最後に置き、後ろのリクエストを `--add-dir` の値と読ませない（#3955）。
     `full` の引数は `_full_permission`。"""
     if permission is Permission.FULL:
         return _full_permission()
@@ -302,7 +309,7 @@ def permission_args(permission: Permission, tools: Optional[str] = None, readabl
             raise ValueError(f"権限 {Permission.TOOLS} は許す Tool を要る")
         if readable:
             places = [a for p in readable for a in ("--add-dir", str(p))]
-            return ["--tools", tools, "--allowed-tools", tools, RESTRICTED, *places, *DONT_ASK]
+            return ["--tools", tools, "--allowed-tools", tools if allowed is None else allowed, RESTRICTED, *places, *DONT_ASK]
         return ["--tools", tools, "--allowed-tools", tools, *ACCEPT_EDITS]
     return ["--tools", ""]
 
@@ -329,7 +336,9 @@ def claude_args(call: ClaudeCall, root: Optional[Path] = None, base: Sequence[st
     if call.permission is Permission.FULL:
         args = _full_args(call, root if root is not None else identity.load().root)
     else:
-        args = minimal_args(call.system, call.stream, call.session) + permission_args(call.permission, call.tools, call.readable)
+        args = minimal_args(call.system, call.stream, call.session) + permission_args(
+            call.permission, call.tools, call.readable, call.allowed
+        )
         if call.settings is not None:
             args += ["--settings", json.dumps(call.settings, ensure_ascii=False)]
     if call.json_schema is not None:

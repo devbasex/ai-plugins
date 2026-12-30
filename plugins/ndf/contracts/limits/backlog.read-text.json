@@ -1,6 +1,6 @@
 {
-  "summary": "ndf issues read が開いた Issue の一覧を 1 回に返す文字数の上限。超える分は続きの番号（metrics.next_from）で読む（#7596）。まだ実測が無い仮の値で、Claude Code の Bash が会話へ入れる出力の上限（既定 3 万字）より小さくし、AI が切れた出力を読まないようにする",
-  "count": 20000,
+  "summary": "ndf issues read が開いた Issue の一覧を 1 回に返す文字数の上限。超える分は続きの番号（metrics.next_from）で読む（#7596）。ndf run が起動する AI の Bash の 1 回の出力の上限（run.bash-output）より、結果の JSON のほかの項目の分だけ小さくし、AI が切れた出力を読まないようにする。2 万字では、棚卸しの AI に先頭の 2KB しか入らないことを、2026-12-30 に実物の claude で確かめた（#7674）",
+  "count": 10000,
   "read_by": [
     "ndf.domains.backlog.cli"
   ]
