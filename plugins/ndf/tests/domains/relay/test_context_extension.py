@@ -202,6 +202,7 @@ def test_dropping_the_environment_does_not_hide_an_ai_caller(monkeypatch):
     assert cli_context._ai_caller({})
     monkeypatch.setattr(cli_context.notice, "first_claude", lambda pid: None)
     assert not cli_context._ai_caller({})
+    assert cli_context._ai_caller({"CODEX_THREAD_ID": "t"})  # Codex は親をたどらず、環境変数で見分ける
 
 
 # --- 対象でない中継 ---

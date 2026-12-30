@@ -23,7 +23,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, files, issue_ask, kids, shape, store, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, files, issue_ask, kids, shape, store, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 from ndf.domains.ask.files import HELD, in_intake
 from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, TARGET
@@ -48,7 +48,7 @@ def entry(env: Mapping[str, str], issue: Optional[int], gate: bool = False) -> O
 
 def organizer_session(env: Mapping[str, str]) -> bool:
     """フロントの会話の AI（オーガナイザー）の中で打ったか。フロントは AI の外からコマンドを打つ。"""
-    return window_kind.kind_of(env) == window_kind.SCREEN and verify.ai_session(env)
+    return window_kind.kind_of(env) == window_kind.SCREEN and window_kind.ai_session(env)
 
 
 def past_due(question: Mapping[str, Any], now: Optional[datetime] = None) -> bool:

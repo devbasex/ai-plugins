@@ -63,6 +63,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLOUD_ML_REGION` | user | string | — | Vertex AI の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り）。ランチャー（cli/src/ndf_cli）は <CODEX_HOME か ~/.codex>/plugins/cache から NDF の導入を探す | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
+| `CODEX_THREAD_ID` | runtime | string | — | Codex の会話の ID。Codex が会話の中で打つコマンドに渡す。AI の中で動いているマーカーとして、有無だけを見る（#7654） | 内部（予告なく変えてよい） |
 | `DEVBASE_SHELLRC_DIR` | user | path | — | devbase のシェルの設定のディレクトリ（devbase のイメージが /etc/environment で入れる）。値がディレクトリを指すとき、ndf self は uv のツール・実行ファイル・Python を <dir>/.ndf の下に置き、ndf.sh を <dir>/ndf.sh に置く。値が空か未設定か、ディレクトリを指さないときは devbase 以外として扱い、uv の既定の保存先を使い、ndf.sh を $XDG_CONFIG_HOME/ndf/ に置く。XDG_CONFIG_HOME が空か未設定なら、ndf.sh は ~/.config/ndf/ に置く。古いエントリポイントの片付けは、10.x の ndf-relay.sh をこの変数のディレクトリから探し、この変数が空か未設定なら ~/.shellrc.d から探す | 内部（予告なく変えてよい） |
 | `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
 | `GH_HOST` | user | string | — | GitHub CLI が、PR の URL などにホストが無いときに接続するホスト。gh pr merge を止める hook は、値が github.com 以外なら ndf ci merge のコマンドを示さない | 内部（予告なく変えてよい） |

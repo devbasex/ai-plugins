@@ -7,7 +7,7 @@
 
 リクエストが受け入れテストの行の ID（`TEST_ID`）を持っていても、オーガナイザーの受け付けには置かない（`window.Window.ask`）。
 
-回答の記録は人だけが行う。AI のランタイムの中で動くコマンド（環境変数 `AI_MARKERS` がある）からは受けない。
+回答の記録は人だけが行う。AI のランタイムの中で動くコマンド（`window_kind.ai_session`）からは受けない。
 """
 
 from __future__ import annotations
@@ -33,8 +33,6 @@ OPTIONS = (
     {"label": DIFFERENT, "changes": "違った手順の番号と起きたことを添える。不具合として起票し、元の Issue へつなぐ"},
     {"label": CANNOT, "changes": "理由を添える（「後で」も選べる）。理由を Issue に残し、AI が手順を直せるなら直して出し直す"},
 )
-# AI のランタイムの中で動いていることを示す環境変数（`contracts/domains/env.json`）
-AI_MARKERS = ("CLAUDECODE",)
 HUMAN_ONLY = "検証リクエストの回答は人だけが記録する。AI の中で動くコマンドからは受けない（人に回答の仕方を伝えて待つ）"
 
 
@@ -106,11 +104,6 @@ def answer_guide(ident: str, only_choices: bool = False, guardian: bool = False)
         f"・`--option {DIFFERENT} --step <手順の番号> --note <起きたこと>`・`--option {CANNOT} --note <理由>`（後でなら `--later`）"
         "のどれかで回答する"
     )
-
-
-def ai_session(env: Mapping[str, str]) -> bool:
-    """AI のランタイムの中で動いているか。"""
-    return any(env.get(name) for name in AI_MARKERS)
 
 
 def answer_problem(question: Mapping[str, Any], option: Optional[str], note: Optional[str], step: Optional[int]) -> Optional[str]:

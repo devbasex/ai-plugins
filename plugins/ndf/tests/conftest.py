@@ -215,6 +215,7 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv(OK_TOOLS_OUT_ENV, raising=False)
     # フロントの会話から流しても、人との窓口をフロント（screen）と読まない（窓口はテストが決める。#6518）
     monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)  # Codex の会話からテストを流しても、人の端末から打った動きを見る
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     # ユーザー・所有PC・コンテナの設定（`<XDG_CONFIG_HOME>/ndf/settings`）は、テストを流す人のものを読まない（#6247）
