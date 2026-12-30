@@ -15,7 +15,6 @@ from typing import Any, Optional
 
 from ndf.core import issue_body, issue_sections
 from ndf.domains.run import criteria_marks, design_first, design_gate, start_conditions
-from ndf.domains.run.issues import NO_COMMENTS
 
 # 記録と進み具合の行の項目の名前: 残りにコードの作業があるか・PR を書いた時点の Issue の条件のハッシュ値
 CODE, CONDITIONS = "unmet_code", "conditions"
@@ -51,9 +50,8 @@ def progress_of(body: Optional[str]) -> Optional[str]:
 
 def conditions_hash(body: str) -> str:
     """Issue の本文の受け入れ条件と `## 進行` のハッシュ値。チェックの有無とほかの章の追記では変わらない。"""
-    text = body.removesuffix(NO_COMMENTS)  # `Outside.issue` が足した決まりは Issue に書かれた文でない
-    blocks = [" ".join(block.split()) for block in issue_sections.criteria_blocks(text)]
-    return hashlib.sha256(json.dumps([blocks, progress_of(text)], ensure_ascii=False).encode()).hexdigest()[:16]
+    blocks = [" ".join(block.split()) for block in issue_sections.criteria_blocks(body)]
+    return hashlib.sha256(json.dumps([blocks, progress_of(body)], ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def authored_hash(body: str) -> str:
@@ -66,7 +64,7 @@ def authored_hash(body: str) -> str:
 def authored_text(body: str) -> str:
     """Issue の本文のうち人が書いた所。NDF が足す章（`NDF_HEADINGS` で始まる見出しから次の `## ` まで）を除く。"""
     kept, ours = [], False
-    for line in body.removesuffix(NO_COMMENTS).splitlines():
+    for line in body.splitlines():
         if line.startswith("## "):
             ours = line.startswith(NDF_HEADINGS)
         if not ours:

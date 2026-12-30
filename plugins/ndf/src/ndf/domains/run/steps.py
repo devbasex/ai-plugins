@@ -73,7 +73,7 @@ from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import changed_files, docs
 from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file, drop_kept
 from ndf.domains.run.gate import approve_merge
-from ndf.domains.run.outside import NO_COMMENTS, Ahead, Answer, Behind, Conflict, Failed
+from ndf.domains.run.outside import Ahead, Answer, Behind, Conflict, Failed
 from ndf.domains.run.pr_text import Part
 from ndf.domains.ask import beginner_stage
 from ndf.domains.records import assembled
@@ -300,7 +300,7 @@ def _design_left(job: Job, unmet: Sequence[str]) -> list[str]:
     rows = [" ".join(u.split()) for u in start_conditions.asking_design(unmet)]
     asks = [u for u in rows[1:] if u.startswith(f"{start_conditions.DECIDE}:")]
     if asks:
-        body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+        body = job.outside.issue(job.number)["body"]
         kept = start_conditions.section_text(body, design_ahead.HEADING)
         rows_kept = [] if kept is None else kept.splitlines()
         added = [requirement_gate.decision_row(u.partition(":")[2].strip()) for u in asks]
@@ -387,7 +387,7 @@ def _settle_unchanged(job: Job) -> None:
     この Issue の作業ブランチからマージした PR があることである。満たせば行にチェックを付け、根拠（PR と、条件ごとの根拠とその種類）を
     本文の章に書いて閉じる。満たされない行が `check:` と `human:` だけなら確かめ待ちにして終え（`_settle_to_verify`。#6687）、
     ほかの満たされない行があれば、その行を理由に添えて今まで通り止まる。"""
-    body = job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS)
+    body = job.outside.issue(job.number)["body"]
     done = _files_on_default(job, criteria_marks.tested_criteria(material.answered_criteria(job.data)))
     # 人かレフェリーが承認した `decide:` の行は、承認の記録で満たす（#6524）
     done = {**criteria_marks.approved_decisions(body, (leftover.PROGRESS_SECTION, criteria_marks.NOTES_HEADING)), **done}

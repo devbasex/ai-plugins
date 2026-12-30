@@ -12,7 +12,7 @@ from ndf.adapters import git as git_adapter
 from ndf.adapters.github import Pull
 from ndf.domains.queue import run_progress
 from ndf.domains.run import advance, flow, leftover, lock, report
-from ndf.domains.run.outside import NO_COMMENTS, Answer, Outside
+from ndf.domains.run.outside import Answer, Outside
 
 from .conftest import git
 from .test_run import Fake, _with_phase
@@ -152,8 +152,8 @@ def test_マーカーは_チェックとほかの章の追記では外れず_条
         "要約\n\n" + leftover.pull_note({"unmet": ["human: a\nb", "human: c"], "conditions": leftover.conditions_hash(BODY)})
     )
     assert left is not None and (left["unmet"], left["unmet_code"]) == (["human: a b", "human: c"], False)
-    same = [BODY, f"{BODY}\n\n{NO_COMMENTS}", BODY.replace("[ ]", "[x]"), f"{BODY}\n## ndf supervisor の追記\n\n補足\n"]
-    assert [leftover.waits(left, body) for body in same] == [True] * 4
+    same = [BODY, BODY.replace("[ ]", "[x]"), f"{BODY}\n## ndf supervisor の追記\n\n補足\n"]
+    assert [leftover.waits(left, body) for body in same] == [True] * 3
     changed = [BODY.replace("一覧", "帳票"), f"{BODY}\n## 進行\n\n実機で落ちた\n"]
     assert [leftover.waits(left, body) for body in changed] == [False] * 2
 

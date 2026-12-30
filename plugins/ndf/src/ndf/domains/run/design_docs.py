@@ -20,7 +20,6 @@ from ndf.adapters.git_parse import FULL_SHA
 from ndf.adapters.secret_lines import redact
 from ndf.domains.run import approved_design, design_ahead, design_judge, flow
 from ndf.domains.run.approved_design import ApprovedDesign
-from ndf.domains.run.outside import NO_COMMENTS
 
 # 工程の定義の項目: 文書の工程では AI の指示に足すファイル、文書の検査の工程では真
 STEP = "design_docs"
@@ -41,7 +40,7 @@ def tidies(job: flow.Job, step: Mapping[str, Any]) -> bool:
 
 def approved_in_issue(job: flow.Job) -> Optional[ApprovedDesign]:
     """Issue の本文に残した、承認した設計。設計の承認を取っていなければ None。"""
-    return approved_design.approved_of(job.outside.issue(job.number)["body"].removesuffix(NO_COMMENTS))
+    return approved_design.approved_of(job.outside.issue(job.number)["body"])
 
 
 def tidying_prompt(job: flow.Job, step: Mapping[str, Any]) -> str:

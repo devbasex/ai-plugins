@@ -255,6 +255,8 @@ def blocking_start(body: Optional[str]) -> list[str]:
 # --- Redmine の本文の NDF のまとまり（#5418）。HTTP も Redmine も読まない純粋な関数 ---
 
 SECTIONS_SEPARATOR = "<!-- ndf-sections -->"
+# NDF がコメントに置くマーカーの行（知らせ・承認の証跡・リリース記録など）の始まり
+_OWN_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:"
 _NONCE_LENGTH = 16
 _BLOCK = re.compile(r"<pre>\r?\nndf-block-begin ([a-z][a-z-]*) ([A-Za-z0-9]{16})\r?\n(.*?)\r?\nndf-block-end \1 \2\r?\n</pre>", re.DOTALL)
 _ESCAPED = re.compile(r"&(amp|lt);")
@@ -294,6 +296,18 @@ def decode_block(text: str) -> Optional[Block]:
     """`text` の中の最初のまとまりを取り出す。開始と終了の乱数か種類がそろわなければ None。"""
     found = _BLOCK.search(text)
     return Block(found.group(1), _unescaped(found.group(3))) if found else None
+
+
+def as_notice(text: str) -> str:
+    """NDF が書く知らせのコメントの文 `text` にマーカーを付ける。本人のアカウントで書くので、本人が書いた文とはこれで見分ける。
+    もうマーカーがある文（承認の証跡など）は、末尾のマーカーを読む側が読めるよう、そのまま返す。"""
+    return text if is_own_notice(text) else f"{text}\n\n{_OWN_MARK}notice -->"
+
+
+def is_own_notice(text: str) -> bool:
+    """コメントの文が NDF の書いたものか。始めか終わりの行が NDF のマーカーか、Redmine の NDF のまとまりの中にマーカーの行がある。"""
+    block, lines = decode_block(text), text.strip().splitlines()
+    return any(line.startswith(_OWN_MARK) for line in ((*lines[:1], *lines[-1:]) if block is None else block.text.splitlines()))
 
 
 def id_line(ident: str) -> str:

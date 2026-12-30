@@ -67,6 +67,7 @@ from ndf.domains.run import (
     design_ahead,
     found_outside,
     halt,
+    issue_comments,
     keeping,
     leftover,
     lock,
@@ -363,6 +364,7 @@ class Job:
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残り、設計だけを作るか直す指示を足す。
+        本文を渡す指示には、渡せるコメントを本文と分けて添える（`_comments_note`）。
 
         指示が指す Skill の文書は、あるものだけを残す（`skill_files`）。作業場所（作る前ならメインディレクトリ）に MVV があれば読ませる（#5775）。"""
         issue = self.outside.issue(self.number)
@@ -370,7 +372,16 @@ class Job:
         body += design_ahead.drawing_note(self.data, issue["body"])
         tree = Path(self.data["worktree"]) if self.data.get("worktree") else self.main  # 作業場所を作る前の工程は、メインディレクトリで読む
         text = skill_files.load_prompt(definition_file(step["prompt"]), self.say, tree)
+        if "{body}" in text:
+            body += self._comments_note()
         return text.format(name=self.name, title=issue["title"], body=body, **values)
+
+    def _comments_note(self) -> str:
+        """本文の後ろに足す、渡せるコメントの章と、管理先へ読みに行かない決まり（#7644）。AI を呼ぶたびに読み直す。"""
+        handed = self.outside.comments_for_ai(self.number)
+        if handed.told:
+            self.say(handed.told)
+        return "".join(f"\n\n{part}" for part in (handed.section, issue_comments.ONLY_GIVEN) if part)
 
 
 def issue_result(data: Mapping[str, Any]) -> Optional[str]:

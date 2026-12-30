@@ -159,7 +159,7 @@ class RedmineIssues(ReusedFiling):
     # --- 読み取り ---
 
     def issue(self, number: int) -> dict[str, Any]:
-        """AI に渡すチケットの材料（`title`・`body`）。注記（履歴）は渡さない。"""
+        """AI に渡すチケットの材料（`title`・`body`）。注記は別に渡す（`issue_comments`）。"""
         found = read.ticket(self.ctx, number)
         return {"title": found.subject, "body": issue_body.store_view(found.description)}
 
@@ -236,7 +236,7 @@ class RedmineIssues(ReusedFiling):
 
     def comment(self, number: int, text: str) -> None:
         """注記を足す（GitHub のコメントに当たる）。"""
-        write.note(self.ctx, number, "record", text, _keyed_origin(text))
+        write.note(self.ctx, number, "record", issue_body.as_notice(text), _keyed_origin(text))
 
     def append(self, number: int, section: str) -> None:
         """NDF のまとまりの末尾にセクションを足す。"""
@@ -274,7 +274,7 @@ class RedmineIssues(ReusedFiling):
 
     def close(self, number: int, note: str) -> None:
         """チケットを終了の状態（`statuses.done`）にし、`note` を同じ更新の注記に書く。閉じていれば送らない。"""
-        issues_redmine.close_with_comment(self.ctx, number, note, issues_redmine.DONE, _keyed_origin(note))
+        issues_redmine.close_with_comment(self.ctx, number, issue_body.as_notice(note), issues_redmine.DONE, _keyed_origin(note))
 
     def close_with_note(self, number: int, note: str) -> None:
         """`close` と同じ（閉じるときは、いつも理由を注記に書く）。"""
@@ -282,14 +282,14 @@ class RedmineIssues(ReusedFiling):
 
     def turn_away(self, number: int, note: str) -> None:
         """チケットを却下の状態（`statuses.rejected`）にし、理由 `note` を同じ更新の注記に書く（#7643）。"""
-        issues_redmine.close_with_comment(self.ctx, number, note, issues_redmine.REJECTED, _keyed_origin(note))
+        issues_redmine.close_with_comment(self.ctx, number, issue_body.as_notice(note), issues_redmine.REJECTED, _keyed_origin(note))
 
     def reopen(self, number: int) -> bool:
         """閉じていれば開き直す（`statuses.reopen`）。開き直したか。"""
         if not self.is_closed(number):
             return False
         note = "ndf supervisor が開き直した"
-        write.set_status(self.ctx, number, "reopen", _keyed_origin(note), note)
+        write.set_status(self.ctx, number, "reopen", _keyed_origin(note), issue_body.as_notice(note))
         return True
 
     def _mark(self, number: int, name: str, on: bool) -> None:
