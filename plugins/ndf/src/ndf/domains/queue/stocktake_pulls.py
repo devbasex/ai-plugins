@@ -22,7 +22,7 @@ from ndf.adapters.github import GitHub
 from ndf.adapters.github_pulls import closing_keyword_issues, head_in_repo, pull_url, text_of
 from ndf.core import branch_strategy, tracker
 from ndf.domains.backlog import actions, sub_scope
-from ndf.domains.queue import authors, start_waits, take_ready
+from ndf.domains.queue import authors, dependency_services, start_waits, take_ready
 from ndf.domains.queue.scope import is_issue, scope_of
 from ndf.domains.release import names_decide
 from ndf.domains.run import quickfix
@@ -106,12 +106,6 @@ def _formats(main: Path) -> names_decide.NameFormats:
         return names_decide.NameFormats(None)
 
 
-def _free(row: Mapping[str, Any], me: Optional[int]) -> bool:
-    """Issue か PR に担当者がいないか、本人 `me` が担当者に含まれるか。"""
-    held = authors.holders(row)
-    return not held or me in held
-
-
 def _trusted(hub: GitHub, row: Mapping[str, Any]) -> bool:
     """書き込み権限のある人の PR か、このリポジトリのブランチから bot が出した PR か（ブランチを push できた bot は書き込み権限を持つ）。"""
     return (_is_bot(row) and head_in_repo(row["head"], hub.repo)) or authors.written_by_trusted(hub, row)
@@ -147,7 +141,7 @@ def _handled_pulls(
     for row in hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}):
         if row["number"] in skip or start_waits.running_of(row) or _written_by_run(row, desk, formats):
             continue
-        if _in_scope(scope, row) and (desk.everyone or (_free(row, me) and _trusted(hub, row))):
+        if _in_scope(scope, row) and (desk.everyone or (authors.is_free(row, me) and _trusted(hub, row))):
             found[int(row["number"])] = row
     return found
 
@@ -161,8 +155,14 @@ def read_board(desk: Desk) -> Board:
     found = _handled_pulls(desk, opened, scope, me)
     facts = hub.nodes(found, "pullRequest", _FACTS) if found else {}
     alone = {n: row for n, row in sorted(found.items()) if facts[n] and not _closes_issue(row, facts[n], hub.repo)}
-    mine = {int(r["number"]): r for r in opened if (desk.everyone or _free(r, my_issue_id)) and _in_scope(scope, r)}
+    mine = {int(r["number"]): r for r in opened if (desk.everyone or authors.is_free(r, my_issue_id)) and _in_scope(scope, r)}
     return Board(alone, mine, facts, me, UNREAD if me is None else None)
+
+
+def _update_service(row: Mapping[str, Any], repo: str) -> Optional[str]:
+    """PR を出した、依存の更新の外部サービスの名前。ほかの PR なら None。"""
+    service = dependency_services.service_of(row, repo)
+    return None if service is None else service.name
 
 
 def material(board: Board, repo: str) -> dict[str, Any]:
@@ -175,7 +175,7 @@ def material(board: Board, repo: str) -> dict[str, Any]:
         pulls.append({
             "pr": number, "url": pull_url(repo, number), "title": row["title"], "author": row["user"] and row["user"]["login"],
             "bot": _is_bot(row), "draft": row["draft"], "fork": not head_in_repo(row["head"], repo),
-            "holders": [a["login"] for a in github_create.assigned(row)], "labels": [m["name"] for m in row["labels"]],
+            "update_service": _update_service(row, repo), "holders": [a["login"] for a in github_create.assigned(row)], "labels": [m["name"] for m in row["labels"]],
             "base": row["base"]["ref"], "head": row["head"]["ref"], "created_at": row["created_at"], "updated_at": row["updated_at"],
             "mergeable": facts["mergeable"], "ci": rollup and rollup["state"], "files": facts["files"]["nodes"],
             "body": text_of(row["body"])[:BODY],
@@ -229,6 +229,8 @@ def _link(desk: Desk, board: Board, pull: Mapping[str, Any], decision: Mapping[s
 
 def _file_issue(desk: Desk, board: Board, pull: Mapping[str, Any], decision: Mapping[str, Any]) -> dict[str, Any]:
     """PR に対応する Issue を、本人の担当で作る。流してよい範囲へは計画が入れる（`planned_pulls.plan_settled`）。"""
+    if (service := _update_service(pull, desk.hub.repo)) is not None:  # Issue を作ると、サービスの PR と同じ更新が 2 つになる（#7705）
+        raise Refused(f"{service} の更新の PR なので、Issue を作らない。直しが必要なら、そのまま進めると計画が PR の中で直す")
     if not decision["issue_title"] or not decision["issue_body"]:
         raise Refused("作る Issue の題か本文が無い")
     body = f"{decision['issue_body']}\n\n{_link_section(desk, pull, decision['reason'])}"

@@ -27,6 +27,7 @@ def _metrics(**extra: Any) -> dict[str, Any]:
         "running": [],
         "debts": [],
         "sub_patrols": None,
+        "dependencies": None,
         open_pulls.KEY: None,
     }
     return {
@@ -58,6 +59,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             "repo": "o/a",
             "debts": [],
             "sub_patrols": None,
+            "dependencies": None,
             "outside": 3,
             status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {authors.NO_LABEL: [5, 6], authors.OTHER_SCOPE: [7]},
@@ -68,6 +70,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             "repo": "o/b",
             "debts": [],
             "sub_patrols": None,
+            "dependencies": None,
             "outside": 0,
             status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {},
@@ -78,6 +81,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             "repo": "o/c",
             "debts": [],
             "sub_patrols": None,
+            "dependencies": None,
             "outside": 0,
             status.ASSIGNEE_NOTE: None,
             scope.OUTSIDE_WHY: {},

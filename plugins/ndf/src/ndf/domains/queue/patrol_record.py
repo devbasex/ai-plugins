@@ -71,17 +71,11 @@ def read_patrols(repo: Path) -> dict[str, Record]:
 def _write_if_unchanged(repo: Path, kind: str, record: Record, expect: str) -> Optional[Record]:
     """ref が `expect`（空なら無いこと）のときだけ `record` を書く。ほかの計画が先に書いていれば None、書けなければ `NoteError`。"""
     main, remote = git.Git(repo).main_and_remote()
-    g = git.Git(main)
     body = {k: v for k, v in asdict(record).items() if k != "sha"}
     # 同じ時刻に同じ中身を書くとコミットも同じになり、2 つ目の push も通ってしまうので、書くたびに違う値を題に添える
-    sha = ref_notes.commit_note(g, f"{ref_notes.NAMESPACE} patrol {kind} {uuid.uuid4().hex}\n{json.dumps(body)}", None)
-    done = ref_notes.push_note(g, remote, PREFIX + kind, sha, expect)
-    if done.returncode == 0:
-        return replace(record, sha=sha)
-    after = read_patrol(repo, kind)
-    if (after.sha if after is not None else "") == expect:  # だれも書いていないのに断られた: 権限かネットワークの失敗
-        raise ref_notes.NoteError(f"{PREFIX}{kind} を書けない（{(done.stderr or done.stdout).strip()}）")
-    return None
+    message = f"{ref_notes.NAMESPACE} patrol {kind} {uuid.uuid4().hex}\n{json.dumps(body)}"
+    sha = ref_notes.write_unless_moved(git.Git(main), remote, PREFIX + kind, message, expect)
+    return None if sha is None else replace(record, sha=sha)
 
 
 def claim_patrol(repo: Path, kind: str, seen: Optional[Record], seconds: float, now: Optional[datetime] = None) -> Optional[Record]:
