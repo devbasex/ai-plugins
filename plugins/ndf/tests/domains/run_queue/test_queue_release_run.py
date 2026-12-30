@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import judge_materials, plan, release_run, settle_release, shape, starts, status, wait
+from ndf.domains.queue import history, judge_materials, plan, release_run, settle_release, shape, starts, status, wait
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import on_github
 from strategy_fixture import section
@@ -42,6 +42,7 @@ class Releasing(Fake):
         self.left: list[str] = []  # 出した版上げの残りの工程
         self.busy = False  # ほかが版上げのロックを持っているか（#6648）
         self.pending = True  # 出していない変更があるか（#6648）
+        self.asked = "abc"  # 承認を待つ記録の先頭（#7740）
 
     def pull_merged(self, main: str, number: int) -> bool:
         return number in self.merged
@@ -51,6 +52,9 @@ class Releasing(Fake):
 
     def release_busy(self, main: str) -> bool:
         return self.busy
+
+    def asked_release_head(self, main: str) -> str:
+        return self.asked
 
     def release_pending(self, main: str) -> bool:
         return self.pending
@@ -67,7 +71,10 @@ class Releasing(Fake):
 
     def release_result(self, main: str) -> dict[str, Any]:
         self.active = False
-        return dict(self.results.pop(0))
+        got = dict(self.results.pop(0))
+        if got["state"] == "waiting":
+            self.asked = got["approval"]["head"]  # 承認を求めた版上げは、記録に先頭を残す
+        return got
 
     def released(self) -> list[tuple[Any, ...]]:
         return [c for c in self.calls if c[0] == "release"]
@@ -95,7 +102,7 @@ def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認
     assert wait.wait_result("queue", wait.Seen(state, [], 0, 0, wait.EVENT))["metrics"]["asking"] == 1
     state = _turn_with_wish(tmp_path, world, "#19 を承認する")
     assert world.released() == [("release", "patch"), ("release", "patch", "approve")]
-    assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "running", "reason": None}
+    assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "running", "reason": None, "approved_head": "abc"}
 
 
 def test_7133_PR_を作らないリリースの承認待ちは_止まりにせず_バージョンとコミットを挙げて問う(
@@ -569,6 +576,80 @@ def test_issue_6648_先に出したバージョンに変更がすべて入って
     assert len(world.released()) == 1
     assert (state["repos"][MAIN]["release_run"], state["repos"][MAIN]["release"]) == (None, None)
     assert _items(state, monkeypatch, tmp_path) == []
+
+
+APPROVED_START = ("release", "patch", "approve")
+
+
+def _approved_then(tmp_path: Path, ended: dict[str, Any], *later: dict[str, Any]) -> tuple[Releasing, dict[str, Any]]:
+    """人が先頭 abc を承認した patch の版上げの続きが、`ended` で終わった周まで進めた計画。`later` はその後の判断。"""
+    yes = answer(release="patch", release_answered=True)
+    world = Releasing([answer(release="patch"), yes, answer(), *later, *[answer() for _ in range(3)]], [WAITING])
+    world.busy = True
+    plan.turn(tmp_path, world, [MAIN])
+    _turn_with_wish(tmp_path, world, "#19 を承認する")
+    assert world.released() == [("release", "patch"), APPROVED_START]
+    world.results = [ended]
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert len(world.released()) == 2  # ロックが外れるか間隔が過ぎるまでは起動しない
+    return world, state
+
+
+def _pass_interval(monkeypatch: pytest.MonkeyPatch, state: dict[str, Any]) -> None:
+    """一時的な失敗の流し直しの間隔を過ぎた時刻にする。"""
+    at = datetime.fromisoformat(state["repos"][MAIN][shape.RELEASE_RETRY]["at"])
+    monkeypatch.setattr(starts, "datetime", _At(at + timedelta(seconds=1)))
+
+
+def test_issue_7740_ロックを取れずに終わった承認済みの版上げは_ロックが外れたら承認を引き継いで起動する(tmp_path: Path) -> None:
+    world, _state = _approved_then(tmp_path, BUSY)
+    world.busy = False
+    plan.turn(tmp_path, world)
+    assert world.released()[2:] == [APPROVED_START]
+
+
+def test_issue_7740_一時的な失敗の流し直しは_承認を引き継いで起動する(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world, state = _approved_then(tmp_path, TRANSIENT_FAILED)
+    _pass_interval(monkeypatch, state)
+    plan.turn(tmp_path, world)
+    assert world.released()[2:] == [APPROVED_START]
+
+
+@pytest.mark.parametrize("ended", [BUSY, TRANSIENT_FAILED])
+def test_issue_7740_待つ間に版上げの先頭が変わっていれば_承認を引き継がずに求め直す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: dict[str, Any]
+) -> None:
+    world, state = _approved_then(tmp_path, ended)
+    world.busy, world.asked = False, "def"
+    if ended is TRANSIENT_FAILED:
+        _pass_interval(monkeypatch, state)
+    plan.turn(tmp_path, world)
+    assert world.released()[2:] == [("release", "patch")]
+    world.results = [{"state": "waiting", "approval": {**APPROVAL, "head": "def"}}]
+    state = _turn_with_wish(tmp_path, world, "#1 を先に")
+    assert state["repos"][MAIN]["release_run"]["state"] == "waiting"
+
+
+@pytest.mark.parametrize("ended", [BUSY, TRANSIENT_FAILED])
+def test_issue_7740_待つ間にまだ出さないと回答すれば_承認を引き継がない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: dict[str, Any]
+) -> None:
+    world, state = _approved_then(tmp_path, ended, answer(release=None, release_answered=True))
+    _turn_with_wish(tmp_path, world, "まだ出さない")
+    world.busy = False
+    if ended is TRANSIENT_FAILED:
+        _pass_interval(monkeypatch, state)
+        _turn_with_wish(tmp_path, world, "#1 を先に")
+    else:
+        plan.turn(tmp_path, world)  # 承認なしで起動し直した周は休まずに終わる
+    assert APPROVED_START not in world.released()[2:]
+
+
+def test_issue_7740_ロックを取れずに終わった版上げは_オーナーと理由を_失敗とせずに履歴へ残す(tmp_path: Path) -> None:
+    _approved_then(tmp_path, BUSY)
+    rows = history.read(tmp_path, datetime(2000, 1, 1, tzinfo=timezone.utc))
+    ended = [r for r in rows if (r["kind"], r["event"]) == ("release", "end")][-1]
+    assert (ended["ok"], ended["reason"]) == (True, BUSY["reason"])
 
 
 def test_issue_6822_流している版上げが必須のチェックの終わるのを待つ間は_その理由を出す(

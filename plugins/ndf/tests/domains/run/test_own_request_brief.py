@@ -14,7 +14,7 @@ import pytest
 from ndf import contracts
 from ndf.core import approval_route
 from ndf.domains.ask import brief, choose, files, permit, play, window
-from ndf.domains.queue import asked_issue, decisions, observe, settle_release, stocktake_asks
+from ndf.domains.queue import asked_issue, decisions, release_end, settle_release, stocktake_asks
 from ndf.domains.run import flow, gate, gate_brief, record
 from ndf.domains.run import release as run_release
 from ndf.domains.run.material import NOT_TOLD
@@ -160,11 +160,11 @@ def test_利用者への影響は_後から届いたときだけリリースの�
     assert f"利用者への影響は読めなかった（{NOT_TOLD}）" in release["brief"][2]["text"]
     impact = {"features": ["検索できる"], "fixes": [], "compatibility": "変わらない"}
     told = {"level": "minor", "release_material": {"user_impact": impact, "level_reason": None, "rollback": None}}
-    got = observe._with_told("minor", release, told)
+    got = release_end.with_told("minor", release, told)
     assert "新機能: 検索できる。修正: 無し。互換性: 変わらない" in got["brief"][2]["text"]
     assert {k: got[k] for k in ("what", "into")} == {k: release[k] for k in ("what", "into")}
     old = {k: v for k, v in release.items() if k != gate_brief.KEY}  # 前の形の記録
-    assert gate_brief.KEY not in observe._with_told("minor", old, told)
+    assert gate_brief.KEY not in release_end.with_told("minor", old, told)
 
 
 class _Unreadable:

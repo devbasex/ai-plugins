@@ -1,0 +1,7 @@
+{
+  "term": "公開の設定",
+  "code": "public_setting",
+  "context": "ndf-project-settings",
+  "meaning": "利用者が値を選べて、一覧（ndf settings list・schema）と文書に出る NDF の設定。設定のスキーマにあるキーの全部",
+  "source": "issues/7719/design.md"
+}

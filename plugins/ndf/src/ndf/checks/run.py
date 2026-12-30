@@ -36,6 +36,7 @@ from ndf.checks import (
     lint,
     places,
     ratchet,
+    shared_number,
     suppressions,
     smells,
     spec_docs,
@@ -84,6 +85,7 @@ RATCHETED: dict[str, Rule] = {
     copy_dup.RULE: copy_dup.check,
     copy_dup.BODY_RULE: copy_dup.check_bodies,
     words.MIGRATING_RULE: words.migrating,
+    shared_number.RULE: shared_number.check,
 }
 # 件数が基準を超えた規則の理由に添える、箇所の見方
 LISTING = "変更したファイルと Git に追加していないファイルにある指摘を出す（全件は --only {rule} で出る）"

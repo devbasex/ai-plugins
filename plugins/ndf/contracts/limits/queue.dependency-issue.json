@@ -1,0 +1,7 @@
+{
+  "summary": "依存の更新の Issue（#7717）。count は、壊れる変更 1 件（と依存を書いたファイル）ごとに載せる、使っている所の件数の上限",
+  "count": 20,
+  "read_by": [
+    "ndf.domains.queue.dependency_issue"
+  ]
+}

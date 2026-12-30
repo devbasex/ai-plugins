@@ -46,11 +46,11 @@
               "measured", "question", "unknown",
               "written", "kept", "mismatch", "secret", "ignored", "note",
               "create", "update", "no_change", "refused",
-              "approval"
+              "approval", "phase"
             ],
-            "description": "判定の種類（check）・測定の状態（measure）・出所の種類（write）・schema・GitHub の保護の手（protect）・承認の道筋（approval）"
+            "description": "判定の種類（check）・測定の状態（measure）・出所の種類（write）・schema・GitHub の保護の手（protect）・承認の道筋（approval）・段階を決める材料（phase）"
           },
-          "reason": {"type": "string", "description": "判定の理由（check）・不明の理由（measure・write）・書いたパス（schema）・変える中身（protect）"},
+          "reason": {"type": "string", "description": "判定の理由（check・phase）・不明の理由（measure・write）・書いたパス（schema）・変える中身（protect）"},
           "name": {"type": "string", "description": "測った項目（measure）・除外されたファイル（write の gitignore）・ruleset の名前（protect）・Issue の PR か版上げの PR か（approval: issue_pr・release_pr）"},
           "key": {"type": "string", "description": "設定のキー（write）"},
           "origin": {"type": "string", "description": "書いた値の出所（write: 測った・判断した・不明）"},
@@ -75,7 +75,38 @@
             }
           },
           "changes": {"$ref": "../../schemas/approval-material.schema.json#/$defs/route/properties/changes"},
-          "skill": {"type": "string", "description": "設定を替えるときに使う Skill の名前（approval）"}
+          "skill": {"type": "string", "description": "設定を替えるときに使う Skill の名前（approval）"},
+          "verdict": {"enum": ["new", "existing", "unknown", "skipped"], "description": "段階の判定（phase）: 新しいかほとんど空・中身がある・調べきれない・対象外（もう決まっているなど）"},
+          "facts": {
+            "type": "array",
+            "description": "調べた事実（phase）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "value", "read"],
+              "properties": {
+                "id": {"type": "string", "description": "事実の名前（commits・releases など）"},
+                "value": {"description": "値。読めなければ null"},
+                "read": {"type": "boolean", "description": "読めたか。偽なら why に理由がある"},
+                "why": {"type": "string", "description": "読めなかった理由"},
+                "first": {"type": "string", "description": "記録の最初の時刻"},
+                "last": {"type": "string", "description": "記録の最後の時刻"},
+                "more": {"const": true, "description": "途中まで読んだか、名前を途中まで載せた。value は下限"},
+                "missing_scope": {"type": "string", "description": "読むのに足りなかった GitHub の権限"}
+              }
+            }
+          },
+          "recommended": {
+            "type": "object",
+            "description": "推す値と理由（phase）",
+            "additionalProperties": false,
+            "required": ["value", "why"],
+            "properties": {
+              "value": {"enum": ["initial", "early", "production", null], "description": "推す段階。今のままを推すなら null"},
+              "why": {"type": "string", "description": "推す理由"}
+            }
+          },
+          "question": {"$ref": "../../schemas/ask.schema.json#/$defs/input", "description": "人に段階を選んでもらう質問の下書き（phase）。ndf ask open --file にそのまま渡せる"}
         }
       }
     }

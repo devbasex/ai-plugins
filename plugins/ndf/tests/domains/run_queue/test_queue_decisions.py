@@ -14,7 +14,7 @@ from typing import Any, Optional
 import pytest
 from ndf.core import places
 from ndf.domains.ask import cli as ask_cli
-from ndf.domains.ask import store
+from ndf.domains.ask import approval_proof, store
 from ndf.domains.queue import decisions, events, judge_materials, notices, observe, plan, referee, settle, shape, start_waits, status
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
@@ -682,6 +682,15 @@ def _gate_cycle(world: World, main: Path, entry: dict[str, Any]) -> dict[str, An
     return entry
 
 
+@pytest.fixture
+def proof_demanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """本人の回答の証拠を求める所。文の回答には証拠が無いので、先の質問を行の質問へ引き継ぐ。"""
+    (tmp_path / "approvals").mkdir()
+    (tmp_path / "approvals/mode").touch()
+    monkeypatch.setattr(approval_proof, "PLACE", tmp_path / "approvals")
+
+
+@pytest.mark.usefixtures("proof_demanded")
 def test_先に人へ出した承認の質問は_行の質問が人へ出るまで残り_出たら消えて_置き換えたことが捌く側へ届く(
     main: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -704,6 +713,7 @@ def test_先に人へ出した承認の質問は_行の質問が人へ出るま�
     assert entry["asks"] == [] and _states(main) == [store.WAITING]
 
 
+@pytest.mark.usefixtures("proof_demanded")
 def test_受け付けを通らない窓口では_行の質問を出した周に_先の承認の質問を消し_2_つ並べない(main: Path) -> None:
     world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
     other = {**EARLIER, "issue": 9}
@@ -711,6 +721,7 @@ def test_受け付けを通らない窓口では_行の質問を出した周に_
     assert entry["asks"] == [other] and _states(main) == [store.WAITING]
 
 
+@pytest.mark.usefixtures("proof_demanded")
 def test_行の質問を出せなければ_先の承認の質問を残す(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
 
@@ -727,3 +738,133 @@ def test_行の質問が待っている承認を_判断の_AI_が問うと返し
     entry = _gate_cycle(world, main, {**shape.new_entry(), "authors": "all"})
     settle.settle_answer(world, str(main), entry, {"answer": answer(ask=[EARLIER])}, [])  # type: ignore[arg-type]
     assert entry["asks"] == [] and _states(main) == [store.WAITING]
+
+
+# --- 先に人へ出ている承認の質問で、行を決める（#7730） ---------------------------------------------------------------------
+
+REQUIREMENT = "decide: 要求の承認"
+
+
+def _waiting_on(*rows: str) -> World:
+    return World("本文\n\n## 着手の条件\n\n" + "".join(f"- {row}\n" for row in rows))
+
+
+def _asked_first(world: World, main: Path, question: str = EARLIER["question"]) -> dict[str, Any]:
+    """先の質問が人へ出ている計画で、行が足された後の 1 周を回す。"""
+    return _gate_cycle(world, main, {**shape.new_entry(), "authors": "all", "asks": [{**EARLIER, "question": question}]})
+
+
+def _say(world: World, main: Path, entry: dict[str, Any], text: str, by: str = "person") -> dict[str, Any]:
+    """`ndf supervisor --ask` の文 `text` が届き、次の周が回答を写して条件待ちを読み、質問を出すまで。"""
+    state = {**shape.initial(), "repos": {str(main): entry}}
+    plan._absorb(state, {"kind": "request", "repo": str(main), "text": text, "at": AT, "said_by": by})
+    observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    return _gate_cycle(world, main, entry)
+
+
+@pytest.mark.parametrize(("condition", "question"), [(DESIGN, "直した設計を承認するか"), (REQUIREMENT, "要求を承認するか")])
+def test_7730_同じ承認の質問が先に人へ出ていれば_行から質問を出さず_先の質問を残す(main: Path, condition: str, question: str) -> None:
+    world = _waiting_on(condition)
+    entry = _gate_cycle(world, main, _asked_first(world, main, question))
+    settle.settle_answer(world, str(main), entry, {"answer": answer()}, [])  # type: ignore[arg-type]  # 判断が挟まっても消えない
+    assert _states(main) == [] and entry[shape.ESCALATED] == []
+    assert [a["question"] for a in shape.open_asks(entry)] == [question]
+    (told,) = notices._repo_notices(str(main), entry)
+    assert "#123 を承認する" in told[-1] and "--source person" in told[-1]  # 行を決められる回答の仕方が人へ届く
+
+
+@pytest.mark.parametrize(
+    ("text", "option", "note"),
+    [
+        ("#123 を承認する", decisions.APPROVE, None),
+        ("#123 の設計を承認します。", decisions.APPROVE, None),
+        ("#123 変更要求: 表の語を直す", decisions.CHANGE, "表の語を直す"),
+        ("#123 は作らない", decisions.DROP, None),
+    ],
+)
+def test_7730_先の質問への人の回答で_行が決まり_質問は出ない(main: Path, text: str, option: str, note: Optional[str]) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _say(world, main, _asked_first(world, main), text)
+    body = world.issues.bodies[123]
+    assert f"- [x] {DESIGN}（{option}: 回答した人の名前なし・{AT}）" in body
+    assert (note or "") in (start_conditions.section_text(body, decisions.FIXES) or "")
+    assert world.issues.closed == ([123] if option == decisions.DROP else [])
+    assert entry["asks"] == [] and _states(main) == []
+
+
+@pytest.mark.parametrize(
+    "text", ["#123 を承認するか迷う", "#123 は表を直したら承認する", "#123 を承認する。ただし表を直す", "#123 は承認しない"]
+)
+def test_7730_決まった形でない回答は_承認と読まず_行を質問にする(main: Path, text: str) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _say(world, main, _asked_first(world, main), text)
+    assert "[x]" not in world.issues.bodies[123]
+    assert entry["asks"] == [] and _states(main) == [store.WAITING]
+
+
+def test_7730_オーガナイザーの文は_人の回答と読まない(main: Path) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _say(world, main, _asked_first(world, main), "#123 を承認する", "organizer")
+    assert "[x]" not in world.issues.bodies[123] and _states(main) == [] and len(shape.open_asks(entry)) == 1
+
+
+def _typed(world: World, main: Path, entry: dict[str, Any], patch: pytest.MonkeyPatch, text: str, *, in_ai: bool) -> dict[str, Any]:
+    """`ndf supervisor --ask` を `--source` 無しで打つ所から、次の周が質問を出すまで。"""
+    sent: list[dict[str, Any]] = []
+    patch.setattr(queue_cli.runner, "send_or_wait", lambda _folder, message: sent.append(message) or "周")
+    if in_ai:
+        patch.setenv("CLAUDECODE", "1")
+    assert queue_cli._send_wish(main, main, text, None) == 0
+    state = {**shape.initial(), "repos": {str(main): entry}}
+    for message in sent:
+        plan._absorb(state, message)
+    observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    return _gate_cycle(world, main, entry)
+
+
+def test_7730_人が端末からフラグ無しで打った承認でも_行が決まる(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _typed(world, main, _asked_first(world, main), monkeypatch, "#123 を承認する", in_ai=False)
+    assert f"- [x] {DESIGN}（{decisions.APPROVE}" in world.issues.bodies[123]
+    assert entry["asks"] == [] and _states(main) == []
+    assert entry[shape.INSTRUCTED] == []  # フラグの無い要望でテーマを上げない決まりは変えない
+
+
+def test_7730_AI_の会話からフラグ無しで届いた承認は_承認にせず_行を質問にする(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _typed(world, main, _asked_first(world, main), monkeypatch, "#123 を承認する", in_ai=True)
+    assert "[x]" not in world.issues.bodies[123]
+    assert entry["asks"] == [] and _states(main) == [store.WAITING]
+
+
+def test_7730_受けた人の回答は_後から_AI_がフラグ無しで送った文で消えない(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _asked_first(world, main)
+    said = {"kind": "request", "repo": str(main), "text": "#123 を承認する", "at": AT, "said_by": "person"}
+    plan._absorb({**shape.initial(), "repos": {str(main): entry}}, said)
+    _typed(world, main, entry, monkeypatch, "#123 の様子を見る", in_ai=True)
+    assert f"- [x] {DESIGN}（{decisions.APPROVE}" in world.issues.bodies[123] and _states(main) == []
+
+
+def test_7730_先の質問への回答を_Issue_へ写せなければ_次の周で写し直す(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _asked_first(world, main)
+    with monkeypatch.context() as broken:
+        broken.setattr(world, "apply_decision", lambda *_args: 1 / 0)
+        entry = _say(world, main, entry, "#123 を承認する")
+    assert "[x]" not in world.issues.bodies[123] and _states(main) == []
+    observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
+    assert f"- [x] {DESIGN}（{decisions.APPROVE}" in world.issues.bodies[123] and entry["asks"] == []
+
+
+@pytest.mark.parametrize(
+    ("rows", "question", "count"),
+    [([DESIGN], None, 1), ([DESIGN], "要求を承認するか", 1), ([DESIGN, REQUIREMENT], "直した設計を承認するか", 2)],
+    ids=["先の質問が無い", "別の承認を問うている", "どちらの行への質問か決まらない"],
+)
+def test_7730_同じ承認の質問が先に無い行は_1_つだけ質問が出る(main: Path, rows: list[str], question: Optional[str], count: int) -> None:
+    world = _waiting_on(*rows)
+    none = {**shape.new_entry(), "authors": "all"}
+    entry = _gate_cycle(world, main, none) if question is None else _asked_first(world, main, question)
+    _gate_cycle(world, main, entry)
+    assert _states(main) == [store.WAITING] * count

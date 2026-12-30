@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import tracker
-from ndf.domains.queue import dependency_patrol, start_waits, ticket_target, verify_cycle, verify_plan, verify_retry
+from ndf.domains.queue import dependency_patrol, earlier_asks, start_waits, ticket_target, verify_cycle, verify_plan, verify_retry
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, note_notice
 from ndf.domains.queue.shape import (
@@ -73,12 +73,14 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
     for key, kind, rows, how in (
-        ("ask", "question", open_asks(entry), "（ndf supervisor --ask で回答する）"),
-        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], ""),  # まだ問わない承認は知らせない（#6399）
+        ("ask", "question", open_asks(entry), earlier_asks.how_to_answer),
+        # まだ問わない承認は知らせない（#6399）
+        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], lambda _ask, _name: ""),
     ):
         out += [
-            (f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"{issue_name(entry, a['issue'])}: {a['question']}{how}")
+            (f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"{name}: {a['question']}{how(a, name)}")
             for a in rows
+            for name in [issue_name(entry, a["issue"])]
         ]
     out += _release_notices(main, entry)
     for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる

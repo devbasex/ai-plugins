@@ -78,7 +78,7 @@ graph TB
 数え方は次のとおりです。
 
 - **コミット**: リモートの全ブランチを取得し、手元とリモートの全ブランチのうち、数の最も多いものを使う。既定のブランチだけだと、別のブランチで開発しているリポジトリを空と誤る。リモートだけだと、まだ push していない履歴を 0 個と誤る
-- **ファイル**: 追跡中のものに、`.gitignore` に当たらない未追跡のものを足す。既存のコードを置いて `git init` した直後を、空と誤らないためである
+- **ファイル**: 手元の作業中のファイルと、手元とリモートの全ブランチの先頭のファイルを別々に数え、最も多いものを使う。手元では、追跡中のものに、`.gitignore` に当たらない未追跡のものを足す。既存のコードを置いて `git init` した直後を、空と誤らないためである
 - **プログラムのファイル**: 既知の言語の拡張子を持つもの。文書・画像・設定・`node_modules` などの取り込んだ物は、合計にだけ数える
 - **パッケージの定義**: `package.json`（`"private": true` を除く）・`pyproject.toml`・`Cargo.toml`・`Dockerfile` など。GitHub Packages を読める権限があっても、npm や PyPI への公開は分からないので `unknown` のままにする。名前を外の登録所へ問い合わせることはしない
 - **パッケージの一覧の 403**: `gh` の既定の権限では必ず起きるので、次の 2 つがそろうときに限り `unknown` にしない。(1) 応答が `read:packages` の不足を示す 403 である。(2) どのブランチにもパッケージかコンテナの定義が無い（ここでは、ひな型から来た定義と `"private": true` のものも「ある」と数える）。事実は `read: false` のまま残し、確かめていないことを根拠と知らせに書く。回数の制限や SSO による 403・通信の失敗・ほかの読み取りの失敗は `unknown` にする
@@ -110,6 +110,7 @@ graph TB
 | --- | --- | --- |
 | 段階の判定（`domains/project/phase_facts.py`・`phase_judge.py`。新設） | `phase_facts` が git と GitHub から事実を集める。`phase_judge` は事実だけを受け取り、判定・根拠・推す値を返す純粋な処理 | 1・2・3 |
 | 自動の書き込み（`domains/project/phase_setup.py`。新設） | 判定が `new` のとき、既定のブランチへ `initial` を入れて記録する | 4・5 |
+| 質問の下書き（`domains/project/phase_question.py`。新設） | 事実と判定から、`ndf ask open` に渡せる質問を組む | 6 |
 | `ndf project phase`（新設） | 判定・事実・推す値・質問の下書きを返す。`--setup` を付けたときだけ、`new` なら書く | 1・6 |
 | guard `phase-setup`（新設） | 会話の始まりと人の入力で、裏の処理を起動し、できた知らせを 1 回渡す | 7 |
 | `ndf run`・`ndf supervisor` の始め | 宛て先の設定を読む前に、同じ処理を待って呼ぶ | 7 |
@@ -124,14 +125,14 @@ graph TB
 ```json
 {
   "verdict": "existing",
-  "reason": "コミットが 214 個ある",
+  "reason": "コミット 214 個（ほとんど空は 10 以下）",
   "facts": [
     {"id": "commits", "value": 214, "read": true},
     {"id": "releases", "value": 6, "first": "2026-05-10", "last": "2026-12-20", "read": true},
     {"id": "outside_users", "value": 2, "read": true},
-    {"id": "packages", "value": null, "read": false, "why": "read:packages の権限が無い"}
+    {"id": "packages", "value": null, "read": false, "why": "read:packages の権限が無い", "missing_scope": "read:packages"}
   ],
-  "recommended": {"value": "early", "why": "リリースが 6 件あり、作る人以外の 2 人が Issue を書いている"},
+  "recommended": {"value": "early", "why": "公開の跡がある（リリース 6 件）。作る人以外で Issue か PR を書いた人 2 人"},
   "question": {"source": "ndf-ask:setting", "setting": {"key": "project.phase", "writes": []}}
 }
 ```
@@ -139,7 +140,8 @@ graph TB
 - `verdict` は `new`・`existing`・`unknown`・`skipped`（対象外）。`--setup` で書いたときは、コミットの ID か PR の URL を `written` に足す。`new` でも push を待って見送ったときは、書かずに理由を `waiting` に足す
 - `question` は `ndf ask open --file` にそのまま渡せる下書きである。例では中身を省いた。分かったこと・推す値と理由・3 つの値と「今のまま」の選択肢・選ぶと変わることを持つ。変わることの文は `ndf project approval` と同じ関数から作る
 - 読めなかった事実は `read: false` と理由で返し、0 と書かない。「今のまま」を推すときは、`recommended.value` を null にする
-- 判定が `unknown` でも、終了コードは 0 である。設定のファイルが壊れているときだけ失敗にする
+- 判定が `unknown` でも、終了コードは 0 である。設定のファイルが壊れているときと、Git のリポジトリの外で打ったときだけ失敗にする
+- 事実を集める時間の上限は 120 秒で、過ぎた後の事実は読めなかったとして返す
 
 ### 自動で書いた知らせ
 
@@ -282,7 +284,7 @@ sequenceDiagram
 ### 決定 6: 止めずに人が選べるようにするため、質問は `ndf ask` に置いて先へ進む
 
 - 質問: 中身のあるリポジトリで、だれがいつ聞き、待つ間をどうするか
-- 選んだ案: Skill が、コマンドの作った下書きを `ndf ask open` で出す。待っている同じ質問があれば出さない。回答が来るまでは今と同じ扱いで作業を続け、`phase` が要るのは本番へのマージの承認だけとする
+- 選んだ案: Skill が、コマンドの作った下書きを `ndf ask open` で出す。待っている同じ質問があれば出さない。回答が来るまでは今と同じ扱いで作業を続け、`phase` が要るのは、段階で決まる承認（作る前の要求の承認・本番へのマージの承認・リリースの承認）だけとする
 - 理由: 質問の形・人だけが回答できる守り・1 回だけ書ける記録がすでにある
 - 採らなかった案: 判断がついた値は聞かずに書く（人の選択なしに書く例外が、`initial` のほかにも広がる）
 - 採らなかった案: 会話の始まりに自動で質問を出す（段階に関係のない用で会話を始めた人の手も止める）
@@ -381,11 +383,11 @@ sequenceDiagram
 
 ## 設計の結果
 
-実装は 2 つの PR に分けてよい。(1) 判定・コマンド・自動の書き込み・知らせ、(2) 推す値と質問の下書き・見直しの案内、の順にする。
+実装は 2 つの PR に分ける。(1) 読むだけの部分（判定・`ndf project phase`・推す値・質問の下書き・設定の記録の項目 `reason`）、(2) 自動の書き込み（`--setup`・guard `phase-setup`・`ndf run` と `ndf supervisor` からの呼び出し・知らせ・見直しの案内）、の順にする。(1) だけでは、会話と計画の始まりの動きは変わらない。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7714 | 実装する | — | `plugins/ndf/src/ndf/domains/project/phase_facts.py`（新設）、`plugins/ndf/src/ndf/domains/project/phase_judge.py`（新設）、`plugins/ndf/src/ndf/domains/project/phase_setup.py`（新設）、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/hooks/guards/phase_setup.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/settings_missing.py`、`plugins/ndf/src/ndf/domains/run/cli.py`、`plugins/ndf/src/ndf/domains/queue/cli.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/contracts/data/phase-setup.json`（新設）、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/internal/settings-changes.schema.json`、`plugins/ndf/skills/ndf-setup/SKILL.md`、`plugins/ndf/skills/development-workflow/references/settings-choice.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`docs/ndf/fragments/detail/settings/`（断片を足す）、`docs/glossary/terms/`（2 語を足す）、`plugins/ndf/tests/domains/project/`、`plugins/ndf/tests/domains/hooks/` |
+| #7714 | 実装する | — | `plugins/ndf/src/ndf/domains/project/phase_facts.py`（新設）、`plugins/ndf/src/ndf/domains/project/phase_judge.py`（新設）、`plugins/ndf/src/ndf/domains/project/phase_question.py`（新設）、`plugins/ndf/src/ndf/domains/project/phase_setup.py`（新設）、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/project/items.py`、`plugins/ndf/src/ndf/domains/project/measure_ci.py`、`plugins/ndf/src/ndf/domains/project/strategy_measure.py`、`plugins/ndf/src/ndf/core/approval_route.py`、`plugins/ndf/src/ndf/core/upgrades.py`、`plugins/ndf/src/ndf/domains/hooks/guards/phase_setup.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/settings_missing.py`、`plugins/ndf/src/ndf/domains/run/cli.py`、`plugins/ndf/src/ndf/domains/queue/cli.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/contracts/data/phase-setup.json`（新設）、`plugins/ndf/contracts/limits/project.phase-facts.json`（新設）、`plugins/ndf/contracts/schemas/io/project.args.schema.json`、`plugins/ndf/contracts/schemas/io/project.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/internal/settings-changes.schema.json`、`plugins/ndf/skills/ndf-setup/SKILL.md`、`plugins/ndf/skills/development-workflow/references/settings-choice.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`docs/ndf/fragments/detail/settings/`（断片を足す）、`docs/glossary/terms/`（2 語を足す）、`plugins/ndf/tests/domains/project/`、`plugins/ndf/tests/domains/hooks/` |
 
 ## 人へ残す判断
 

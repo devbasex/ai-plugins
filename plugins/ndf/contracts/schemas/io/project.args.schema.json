@@ -137,6 +137,24 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "phase",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの作業場所"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "protect",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

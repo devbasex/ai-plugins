@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     dependency_patrol,
     doc_patrol,
     doc_split,
+    earlier_asks,
     events,
     filed,
     history,
@@ -115,6 +116,7 @@ from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     DISK,
     FILTER_FAULT,
+    GONE_KEYS,
     MAIN_BEHIND,
     HANDED,
     NEWER_VERSION,
@@ -333,6 +335,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
         state["wishes"].append(message)
         instructions.note_wish(entry, message)
         replies.keep_wish(state, entry, message)
+        earlier_asks.take_person_reply(entry, message)
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
@@ -676,7 +679,7 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
-        state["repos"][main].update({key: seen[key] for key in (DISK, FILTER_FAULT) if key in seen})
+        state["repos"][main].update({key: seen[key] for key in (DISK, FILTER_FAULT, GONE_KEYS) if key in seen})
         entry = state["repos"][main]
         waiting = (
             release_state(entry) == WAITING and on_github.KEY not in entry[RELEASE_RUN]["approval"]

@@ -65,7 +65,6 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import approval_route, branch_strategy, places, pull_setting
-from ndf.domains.ask import approval_proof, kids
 from ndf.domains.project import measure_ci
 from ndf.domains.release import assemble, forms_decide, gather, included_decide, materials_decide, names_decide, ndf_settings, notes_decide
 from ndf.domains.release import record_decide, trusted_steps, version_decide, version_store
@@ -85,6 +84,7 @@ from ndf.domains.run import (
     release_checks,
     release_ci,
     release_debt,
+    release_held,
     release_pinned,
     release_progress,
     release_reask,
@@ -97,8 +97,6 @@ from ndf.domains.run.release_base import ApprovalWaiting, ReleaseError, Run, at_
 from ndf.domains.worktree import repo as worktrees
 
 T = TypeVar("T")
-# 版上げの PR の承認の記録（`ndf run` の記録の保存先に置く）
-APPROVAL_FILE = "release-approval.json"
 ASKED_FILE = release_route.ASKED_FILE
 
 
@@ -108,24 +106,19 @@ def ask_approval(folder: Path) -> None:
     (folder / ASKED_FILE).touch()
 
 
-def _held_record(path: Path) -> dict[str, Any]:
-    """承認を待つ記録（`APPROVAL_FILE`）の中身。無ければ空。"""
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-
-
 def withdraw(hub: github.GitHub, folder: Path, pull: str) -> None:
     """承認を待つ版上げを取り下げる（#7280）。版上げの PR `pull`（URL。作らない形なら空）を閉じ、承認を待つ記録（固定したコミットも）から続けないようにし、急ぎの直しのブランチを消す。
     次の版上げは、その時の先頭から PR かコミットを選び直し、もう一度承認を求める。`folder` は `ndf run` の記録の保存先。2 度呼んでもよい。"""
     if pull:
         hub.close_pull(int(pull.rsplit("/", 1)[1]))
-    held = _held_record(folder / APPROVAL_FILE)
+    held = release_held.held_record(folder / release_held.APPROVAL_FILE)
     if "branch" in held:
         try:
             hub.rest("DELETE", f"/repos/{hub.repo}/git/refs/heads/{held['branch']}")
         except github.GitHubError as exc:
             if exc.status not in (HTTPStatus.NOT_FOUND, HTTPStatus.UNPROCESSABLE_ENTITY):  # もう無いブランチは 422 で返る
                 raise
-    release_reask.keep_withdrawn(folder / APPROVAL_FILE, held)
+    release_reask.keep_withdrawn(folder / release_held.APPROVAL_FILE, held)
 
 
 def release(
@@ -142,8 +135,12 @@ def release(
     `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。
     `commit` は出すコミット。版上げの PR を作らない形（`tags_commit`）だけが受け取る（#7020）。
     `hotfix` は急ぎの直しとして stable へ出す PR の番号。2 つのリリースチャンネルを持つ形だけが受け取る（#7451）。"""
-    with lock.hold_release(repo) as held, release_progress.recording(places.prepare("ndf-run", repo), level):
-        return _on_transient(held, lambda: _release_locked(held, repo, runs, _Ask(level, approve, commit, hotfix)))
+    folder = places.prepare("ndf-run", repo)
+    try:
+        with lock.hold_release(repo) as held, release_progress.recording(folder, level):
+            return _on_transient(held, lambda: _release_locked(held, repo, runs, _Ask(level, approve, commit, hotfix)))
+    except lock.Busy as exc:
+        raise lock.Busy(f"{exc}{release_progress.holder_text(folder)}", exc.holder) from exc
 
 
 def _on_transient(held: lock.Held, call: Callable[[], T]) -> T:
@@ -181,7 +178,7 @@ def _release_locked(held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any
     """版上げのロックを持って、GitHub から読んだ続きの位置から出す。待ちの前後ごとにロックを延ばす。"""
     run = _start_run(repo, held)
     if ask.approve:
-        _note_answered(run)
+        release_held.keep_arrived_approval(run)
     if run.strategy.stable is not None:
         return _release_stable(run, run.strategy.stable, ask)
     if ask.hotfix:
@@ -261,8 +258,8 @@ def _release_commit(run: Run, level: str, approve: bool, commit: Optional[str]) 
     この形には人のマージも GitHub のレビューも無いので、`merge.actor: human` と `approval.via: review` は設定の規則（R13）が禁じ、
     ここでも見つけたら何も作らずに止まる（人の承認の経路を経ずに本番へ出さない）。"""
     _refuse_human_route(run)
-    path = places.prepare("ndf-run", run.git.workdir()) / APPROVAL_FILE
-    held = _held_record(path)
+    path = places.prepare("ndf-run", run.git.workdir()) / release_held.APPROVAL_FILE
+    held = release_held.held_record(path)
     tags = gather.RemoteTags(run.git, run.remote).names()
     last = names_decide.highest_tag(run.formats, run.unit.name, tags)
     last_tag = None if last is None else last[0]
@@ -279,7 +276,7 @@ def _release_commit(run: Run, level: str, approve: bool, commit: Optional[str]) 
         path.unlink(missing_ok=True)
         return {"version": version, "pr": "", "release": released, "commit": chosen}
     asked = release_route.asked_file(run).is_file()
-    accepted, refused = _accepted(run, held, held.get("commit") == chosen, approve)
+    accepted, refused = release_held.accepted(run, held, held.get("commit") == chosen, approve)
     if release_route.needs_approval(head) and not accepted:
         # 停止理由と、まだ出さない変更の件数（#7020）は、固定したコミットでなく元の先頭から読む
         material = {**_commit_material(run, path, version, tag, head.tip), approval_route.KEY: release_route.route(head)}
@@ -310,8 +307,8 @@ def _release_stable(run: Run, settings: Mapping[str, Any], ask: _Ask) -> dict:
 
     続きは承認を待つ記録から読む。記録の後に別の stable が出ていれば、番号も候補も変わるので、記録を使わずに選び直す。"""
     _refuse_human_route(run)
-    path = places.prepare("ndf-run", run.git.workdir()) / APPROVAL_FILE
-    record = _held_record(path)
+    path = places.prepare("ndf-run", run.git.workdir()) / release_held.APPROVAL_FILE
+    record = release_held.held_record(path)
     tags = gather.RemoteTags(run.git, run.remote).names()
     at_step(run, release_progress.WAIT_CI)
     if _cut_tag(run, record, tags):  # タグを送った後に止まった実行の続き
@@ -330,7 +327,7 @@ def _release_stable(run: Run, settings: Mapping[str, Any], ask: _Ask) -> dict:
     run.keep_lock()
     tag, _ = _commit_tag(ready, version, tags)
     same = "approval" in held and (held["commit"], held["version"]) == (ready.tip, version)
-    accepted, refused = _accepted(ready, held, same, ask.approve)
+    accepted, refused = release_held.accepted(ready, held, same, ask.approve)
     if not accepted:
         material = _commit_material(ready, path, version, tag, run.tip)
         material[approval_route.KEY] = release_route.stable_route(run)
@@ -485,42 +482,6 @@ def _commit_tag(run: Run, version: str, tags: frozenset[str]) -> tuple[str, Opti
     if tagged is not None and tagged != run.tip:
         raise ReleaseError(f"v{version} のタグ {tag} が別のコミット {tagged[:12]} に既にある。上書きせずに止める")
     return tag, tagged
-
-
-def _accepted(run: Run, held: Mapping[str, Any], same: bool, approve: bool) -> tuple[bool, Optional[str]]:
-    """承認を待つ記録 `held` を承認済みとするかと、渡された承認 `approve` を受けない理由（本人の回答の証拠が無い。#7162）。
-    `same` は、記録の対象が今の対象と同じか。"""
-    if not same or held.get("approved") or not approve:
-        return same and bool(held.get("approved")), None
-    refused = _approval_refusal(run, held)
-    return refused is None, refused
-
-
-def _approval_refusal(run: Run, held: Mapping[str, Any]) -> Optional[str]:
-    """承認を待つ記録 `held` に渡された承認を受けない理由。受けるなら None。"""
-    refused = approval_proof.approval_refusal(run.hub.repo, None, held.get("head") or held.get("commit"), approval_proof.RELEASE_NAME)
-    if refused is None and not held.get(kids.GUARDIAN) and release_route.needs_guardian(run):
-        return f"リリースは{kids.GUARDIAN_ONLY}。`ndf supervisor --approve release --head <先頭> --guardian` で承認する"
-    return refused
-
-
-def _note_answered(run: Run) -> None:
-    """渡された承認を、CI の待ちなどで止まる前に、承認を待つ記録へ残す。取り直すときに、承認済みだったと分かるようにするだけで、承認とは数えない（#7774）。"""
-    path = places.prepare("ndf-run", run.git.workdir()) / APPROVAL_FILE
-    held = _held_record(path)
-    if _approval_refusal(run, held) is None:
-        release_reask.note_answered(path, held)
-
-
-def keep_guardian_approval(main: Path, head: str) -> bool:
-    """承認を待つ記録に、見守る人が先頭 `head`（前方一致）を承認したことを残す。記録が別の先頭のものなら、残さずに偽。
-    先頭が変われば記録ごと作り直すので、この承認は新しい先頭には効かない。"""
-    path = places.resolve("ndf-run", main) / APPROVAL_FILE
-    held = _held_record(path)
-    if not str(held.get("head") or held.get("commit")).startswith(head):
-        return False
-    path.write_text(json.dumps({**held, kids.GUARDIAN: True}, ensure_ascii=False) + "\n", encoding="utf-8")
-    return True
 
 
 def _commit_material(run: Run, path: Path, version: str, tag: str, head: str) -> dict[str, Any]:
@@ -844,10 +805,10 @@ def _hold_for_approval(run: Run, level: str, version: str, pull: github.Pull, ap
             raise _held_on_github(run, pull, version, release_route.route(run))
         return
     folder = places.prepare("ndf-run", run.git.workdir())
-    path = folder / APPROVAL_FILE
-    held = _held_record(path)
+    path = folder / release_held.APPROVAL_FILE
+    held = release_held.held_record(path)
     same = (held.get("pr"), held.get("head")) == (pull.number, pull.head_sha)
-    accepted, refused = _accepted(run, held, same, approve)
+    accepted, refused = release_held.accepted(run, held, same, approve)
     if accepted:
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return

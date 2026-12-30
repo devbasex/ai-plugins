@@ -53,7 +53,7 @@
             "person",
             "organizer"
           ],
-          "description": "--ask の要望が、人の指示を伝えたもの（person）か、オーガナイザー自身の判断（organizer）か。person のときだけ、挙げた Issue のテーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う。どちらでも要望の中身は反映する。organizer の順の頼みは、人が決めた順を崩すなら断る。--order に付けると、その並び順をだれが決めたかを示す（省けば、AI の会話の中なら organizer、ほかは person）"
+          "description": "--ask の要望が、人の指示を伝えたもの（person）か、オーガナイザー自身の判断（organizer）か。person のときだけ、挙げた Issue のテーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う（承認の質問への回答は、AI の会話の外で打てば person と同じ）。どちらでも要望の中身は反映する。organizer の順の頼みは、人が決めた順を崩すなら断る。--order に付けると、その並び順をだれが決めたかを示す（省けば、AI の会話の中なら organizer、ほかは person）"
         },
         "--report": {
           "type": "boolean",

@@ -1,0 +1,6 @@
+{
+  "term": "公開の跡",
+  "context": "ndf-workflow",
+  "meaning": "リポジトリを公開したことを示す、GitHub で読める記録。リリース・タグ・デプロイ・環境・Pages・公開したパッケージのどれか。1 つでもあれば、そのリポジトリを新しいかほとんど空と判定しない",
+  "source": "docs/ndf/detail/settings.md"
+}

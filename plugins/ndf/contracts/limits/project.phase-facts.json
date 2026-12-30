@@ -1,0 +1,7 @@
+{
+  "summary": "段階の判定（ndf project phase）が git と GitHub から事実を集める締め切り。過ぎた後の事実は読めなかったとする（#7714）",
+  "seconds": 120,
+  "read_by": [
+    "ndf.domains.project.cli"
+  ]
+}

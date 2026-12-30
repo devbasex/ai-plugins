@@ -16,7 +16,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.queue import release_run, shape, status
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import queue_slot, release_progress
+from ndf.domains.run import lock, queue_slot, release_held, release_progress
 from ndf.domains.run import release as run_release
 
 from .test_run_release import _develop_to_main, made  # noqa: F401 fixture も持ち込む
@@ -81,7 +81,7 @@ def test_版上げの行が始めてから終わるまでステップを進め�
         _watch(seen, monkeypatch, run_release, name, rows)
     # 承認まで進んだ PR を閉じ、作るところから流し直す
     seen.made.hub.prs.clear()
-    record = seen.folder / run_release.APPROVAL_FILE
+    record = seen.folder / release_held.APPROVAL_FILE
     record.write_text(json.dumps({"pr": 9, "head": "a" * 40, "approved": True}), encoding="utf-8")
     run_release.release("patch", seen.made.work)
     assert {name: [(r["step"], r["pr"]) for r in ran] for name, (ran, _) in rows.items()} == {n: [want] for n, want in STEPS.items()}
@@ -149,3 +149,17 @@ def test_計画が始めたばかりの版上げに_前の版上げの止まり�
     seen.entry[shape.RELEASE_RUN] = LAUNCHED
     (row,) = seen.queue()
     assert (row["result"], row["step"], row["pr"], row["started_at"], row["reason"]) == ("running", None, None, None, None)
+
+
+def test_issue_7740_同じマシンの別のプロセスが版上げを進めていれば_断る理由にそのオーナーを書く(seen: SimpleNamespace) -> None:
+    with lock.hold_release(seen.made.work), release_progress.recording(seen.folder, "minor"):
+        with pytest.raises(lock.Busy, match=f"別のプロセスが版上げを進めている（プロセス {os.getpid()}・minor・.*手で起動）"):
+            run_release.release("patch", seen.made.work)
+
+
+def test_issue_7740_承認を待つ記録の先頭を読む(seen: SimpleNamespace) -> None:
+    assert release_held.asked_head(seen.folder) is None
+    _develop_to_main(seen.made, "early")
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", seen.made.work)
+    assert release_held.asked_head(seen.folder) == waiting.value.approval["head"]

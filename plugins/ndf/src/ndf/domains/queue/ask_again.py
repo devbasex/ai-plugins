@@ -17,7 +17,6 @@ from ndf.domains.run.start_conditions import DECIDE
 
 REASK = "reask"
 CONDITION = ask_overlap.CONDITION
-_NAMES = {ask_overlap.DESIGN: "設計", ask_overlap.REQUIREMENT: "要求"}
 
 
 def reask_of(earlier: Iterable[Mapping[str, Any]], question: Mapping[str, Any], body: str) -> dict[str, str]:
@@ -28,7 +27,7 @@ def reask_of(earlier: Iterable[Mapping[str, Any]], question: Mapping[str, Any], 
         return {}
     before = [q for q in earlier if _is_before(q, question, body, kind) and _reached_person(q)]
     if before:
-        return {REASK: _reason_since(before[-1], question, body, _NAMES[kind])}
+        return {REASK: _reason_since(before[-1], question, body, ask_overlap.NAMES[kind])}
     if kind == ask_overlap.REQUIREMENT and (told := _told_in_body(question, body)) is not None:
         return {REASK: told}
     return {}
