@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from ndf.core import durable
-from ndf.domains.queue import holds, plan, shape, status
+from ndf.domains.queue import holds, issue_rows, plan, shape, status
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.run import issues, record
 
@@ -120,7 +120,7 @@ def test_status_は待たせている_Issue_を待つ相手と条件と一緒に
     got = status.state_result("queue", tmp_path, None)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
     items = {i["name"]: i for i in got["items"]}
-    assert items["#5"]["result"] == status.WAITING_ON
+    assert items["#5"]["result"] == issue_rows.WAITING_ON
     assert "o/x#3" in items["#5"]["reason"] and holds.UNTIL_TEXT[holds.STARTS] in items["#5"]["reason"]
 
 

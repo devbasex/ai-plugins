@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import failures, notices, observe, plan, referee, scope, settle, shape, status
+from ndf.domains.queue import failures, issue_rows, notices, observe, plan, referee, scope, settle, shape
 from ndf.domains.release.ndf_settings import QUEUE_DEFAULTS
 from ndf.domains.run import record, stops, upgrade
 
@@ -179,7 +179,7 @@ def test_直に流した実行が別の理由で止まったら_計画の止ま�
     world.states[2] = ("lost", "check", None)  # 流し直していない
     happened = observe.observe_repo(world, MAIN, entry, None)
     assert [e for e in happened if "KeyError: 'split'" in e] != []
-    rows = {(kind, n): why for kind, n, why in status._issue_rows(entry, {})}
+    rows = {(kind, n): why for kind, n, why in issue_rows.issue_rows(entry, {})}
     assert rows == {("stuck", 1): "KeyError: 'split'", ("repeated", 2): f"同じ失敗: check: {failures._steady(STALL)}"}
     assert observe.observe_repo(world, MAIN, entry, None) == []  # 次の周では同じ止まりを知らせ直さない
 
@@ -234,7 +234,7 @@ def test_1_つの_Issue_だけが既定の回数止まると_判断の回答に�
     world = _default_world([answer(queue=[1])] * (1 + referee.TRIES) + [last], monkeypatch)
     state = _stop_again(tmp_path, world, DEFAULT_LIMIT)
     entry = state["repos"][MAIN]
-    assert [(kind, n) for kind, n, _why in status._issue_rows(entry, {})] == [("escalated", 1)]
+    assert [(kind, n) for kind, n, _why in issue_rows.issue_rows(entry, {})] == [("escalated", 1)]
     assert (entry["repeated"], entry["failures"], entry["queue"], entry["running"]) == ([], {}, [], [])
     assert [e["name"] for e in state["events"] if e["kind"] == "escalated"] == ["#1"]
     assert [kind for kind, _text in world.notices if kind == "failure"] == []
@@ -245,7 +245,7 @@ def test_違う_Issue_が既定の回数止まると_repeated_に出て_人へ�
     plan.turn(tmp_path, world, [MAIN])
     world.states = {n: FELL for n in (1, 2, 3)}
     entry = plan.turn(tmp_path, world)["repos"][MAIN]
-    assert [(kind, n) for kind, n, _why in status._issue_rows(entry, {})] == [("repeated", n) for n in (1, 2, 3)]
+    assert [(kind, n) for kind, n, _why in issue_rows.issue_rows(entry, {})] == [("repeated", n) for n in (1, 2, 3)]
     assert [kind for kind, _text in world.notices] == ["failure"]
 
 
@@ -255,4 +255,4 @@ def test_レフェリーが捌き終えた_Issue_も_ほかの_Issue_と同じ�
     entry = {**shape.new_entry(), scope.AUTHORS: scope.ALL, "stuck": [row], shape.REFEREE_TRIES: tries}
     entry["repeated"] = [_repeated([1, 2], upgrade.OWN_VERSION)]
     settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer()}, [])
-    assert [(kind, n) for kind, n, _why in status._issue_rows(entry, {})] == [("repeated", 1), ("repeated", 2)]
+    assert [(kind, n) for kind, n, _why in issue_rows.issue_rows(entry, {})] == [("repeated", 1), ("repeated", 2)]
