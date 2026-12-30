@@ -883,7 +883,9 @@ def _move_slot(job: Job, run: str) -> None:
 
 
 def _act_if_on(job: Job, step: Mapping[str, Any], action: Action) -> None:
-    """工程 `step` を行う。工程の `feature` のフラグが Off なら、行わずに省いたと記録する（#6709）。設計だけの回では、コードを前提にする工程（`coded`）も省く（#7278）。"""
+    """工程 `step` を行う。工程の `feature` のフラグが Off なら、行わずに省いたと記録する（#6709）。設計だけの回では、コードを前提にする工程（`coded`）も省く（#7278）。
+    実装の工程の後に入った頼みが分かっていれば、行わずに実装の工程へ戻る（#7681）。"""
+    job.outside.refuse_unbuilt(job.number)
     name = step.get("feature")
     if name is not None and not job.feature(name):
         job.say(f"フラグ {name} が Off なので飛ばす")

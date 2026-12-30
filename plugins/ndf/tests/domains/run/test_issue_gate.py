@@ -14,7 +14,21 @@ from ndf.adapters.github import GitHubError
 from ndf.adapters.github_merge import MergeOutcome
 from ndf.core import places
 from ndf.domains.ask import files, issue_ask, store
-from ndf.domains.run import advance, destination, flow, issue_admission, issue_gate, issue_members, outside, queue_slot, record, stops
+from ndf.domains.run import (
+    advance,
+    destination,
+    flow,
+    issue_admission,
+    issue_gate,
+    issue_members,
+    issue_trail,
+    outside,
+    queue_slot,
+    record,
+    requirement_snapshot,
+    start_conditions,
+    stops,
+)
 from ndf.domains.run.issue_check import Checked, Finding, Subject
 from ndf.domains.run.issue_history import Authorship, Version
 from ndf.domains.run.issue_members import Members
@@ -69,6 +83,19 @@ class Board(Issues):
     def issue(self, _number: int) -> dict[str, Any]:
         return {"title": self.versions[-1][1], "body": self.versions[-1][2]}
 
+    def body(self, _number: int) -> str:
+        return self.versions[-1][2]
+
+    def put_in_body(self, number: int, heading: str, section: str) -> None:
+        old = start_conditions.section_text(self.body(number), heading)
+        assert old is not None
+        self.write(ME, self.body(number).replace(f"{heading}\n\n{old}", section.rstrip("\n")), self.versions[-1][1])
+
+    def swap(self, by: int, old: str, new: str) -> None:
+        """今の本文の `old` を `new` に書き換える。"""
+        assert old in self.versions[-1][2]
+        self.write(by, self.versions[-1][2].replace(old, new, 1), self.versions[-1][1])
+
 
 class Hub:
     """マージの要求だけを受ける GitHub。`outcomes` が尽きたらマージする。"""
@@ -90,7 +117,7 @@ class Hub:
 class Runner(Fake):
     """AI と GitHub の代わりに、`board` を管理先にして流す。`hooks` は、その所を通るときに 1 回だけ行うこと。"""
 
-    issue, merge = Outside.issue, Outside.merge  # type: ignore[assignment]
+    issue, merge, note_in_issue = Outside.issue, Outside.merge, Outside.note_in_issue  # type: ignore[assignment]
 
     def __init__(self, main: Path, board: Board):
         super().__init__(main)
@@ -114,6 +141,9 @@ class Runner(Fake):
 
     def _hub(self) -> Any:
         return self.hub
+
+    def pull_merged(self, _pr: int) -> bool:
+        return False
 
     def _ready(self, _hub: Any, pr: int, head: str, *_: Any) -> Any:
         return SimpleNamespace(number=pr, head_sha=head, mergeable=True)
@@ -365,6 +395,181 @@ def test_本人の_Issue_から危険な頼みを消すと_作り直さずに止
     assert capsys.readouterr().err.count("開発を止めました") == 1
     world.board.write(OTHER, f"{BODY}\n")
     assert (world.run()["status"], world.asked()) == ("done", 1)
+
+
+# --- 作った後に入った頼み（#7681） ---
+
+FIRST_ROW, SECOND_ROW = "- [ ] 絞り込める", "- [ ] 100 件まで出る"
+# 要求の承認が済み、そのときのスナップショットが残る本文
+AGREED = (
+    f"## すること\n\n絞り込みを足す\n\n## 受け入れ条件\n\n{FIRST_ROW}\n{SECOND_ROW}\n\n## 着手の条件\n\n- [x] decide: 要求の承認\n\n"
+    f"{requirement_snapshot.HEADING}\n\n- 絞り込める\n- 100 件まで出る\n"
+)
+EXTRA = f"- [ ] {MARKER}で並べ替えられる"
+# メンバーか他人が足す頼み（本文の書き換えの前と後）。題だけは別に変える
+ADDITIONS = {"すること": ("絞り込みを足す", f"絞り込みを足す\n{MARKER}も足す"), "受け入れ条件": (SECOND_ROW, f"{SECOND_ROW}\n{EXTRA}")}
+
+
+def _add(world: World, by: int, place: str) -> None:
+    if place == "題":
+        world.board.write(by, world.board.body(NUMBER), f"{TITLE}・{MARKER}")
+    else:
+        world.board.swap(by, *ADDITIONS[place])
+
+
+def _builds(world: World) -> list[str]:
+    """実装の工程へ渡した指示のうち、作り直しの理由を持つもの。"""
+    return [p for p in world.outside.prompts if "前の実装をやり直す" in p]
+
+
+def _assert_built_once(world: World, data: dict[str, Any]) -> None:
+    """足した頼みの差分を理由に実装の工程へ 1 回だけ戻り、要求の承認を聞かずにマージした。"""
+    assert data["status"] == "done", data["reason"]
+    (again,) = _builds(world)
+    assert MARKER in again.split("理由: ", 1)[1]
+    assert (world.asked(), world.outside.hub.sent, world.questions()) == (2, 1, [])
+    assert world.outside.changes_asked == [] and "要求の承認: 2 回目" not in world.board.body(NUMBER)
+
+
+@pytest.mark.parametrize("hook", ["check", "ci"])
+@pytest.mark.parametrize(
+    ("body", "place"),
+    [(AGREED, "題"), (AGREED, "すること"), (AGREED, "受け入れ条件"), (BODY, "題"), (BODY, "すること")],
+)
+def test_作った後にメンバーが足した範囲の中の頼みは_要求の承認を取り直さずに_作ってからマージする(
+    world: World, place: str, hook: str, body: str
+) -> None:
+    world.board.write(ME, body)
+    world.answer = SCOPE
+    world.outside.hooks[hook] = lambda: _add(world, MATE, place)
+    _assert_built_once(world, world.run())
+    assert len(world.checked) == 1
+
+
+@pytest.mark.parametrize("place", ["題", *ADDITIONS])
+def test_作った後に他人が足した頼みは_本人が承認すると_要求の承認を取り直さずに_作ってからマージする(world: World, place: str) -> None:
+    world.board.write(ME, AGREED)
+    world.outside.hooks["ci"] = lambda: _add(world, OTHER, place)
+    world.assert_stopped(world.run(), "merge")
+    world.approve()
+    _assert_built_once(world, world.run())
+
+
+def test_2_回目の承認では_前の承認からの差分だけを作る(world: World) -> None:
+    world.board.write(OTHER, AGREED)
+    world.run()
+    world.approve()
+    world.outside.hooks["ci"] = lambda: _add(world, OTHER, "受け入れ条件")
+    world.assert_stopped(world.run(), "merge")
+    world.approve()
+    _assert_built_once(world, world.run())
+    reason = _builds(world)[0].split("理由: ", 1)[1].split("\n\n", 1)[0]
+    assert [line for line in reason.split("\n") if line.startswith(("+", "-"))] == [f"+{EXTRA}"]
+
+
+@pytest.mark.parametrize("answers_late", [False, True])
+def test_変更の承認の後に入った頼みは_作り直してから_変更の承認を取り直す(world: World, answers_late: bool) -> None:
+    world.board.write(ME, AGREED)
+    world.answer = SCOPE
+    world.outside.required = "label"
+    data = world.run()
+    assert (data["status"], data["step"]) == ("waiting", "approve_merge")
+
+    def answer() -> None:
+        flow.answer(flow.Job.open(NUMBER, places.prepare("ndf-run", world.repo), world.repo, world.outside), True)
+
+    answer()
+    if answers_late:  # 承認の回答を読む前に、頼みが入っている
+        _add(world, MATE, "受け入れ条件")
+    else:
+        world.outside.hooks["ci"] = lambda: _add(world, MATE, "受け入れ条件")
+    data = world.run()
+    assert (data["status"], data["step"], world.outside.hub.sent, world.asked()) == ("waiting", "approve_merge", 0, 2)
+    answer()
+    _assert_built_once(world, world.run())
+
+
+def test_変更の承認を待つ間に入った頼みは_承認の前に作り直す(world: World) -> None:
+    world.board.write(ME, AGREED)
+    world.answer = SCOPE
+    world.outside.required = "label"
+    world.run()
+    _add(world, MATE, "すること")
+    data = world.run()
+    assert (data["status"], data["step"], world.asked(), len(_builds(world))) == ("waiting", "approve_merge", 2, 1)
+
+
+def test_取り入れた差分をスナップショットへ移す前に止まっても_続きで移し_要求の承認を聞かない(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.board.write(ME, AGREED)
+    world.answer = SCOPE
+    world.outside.hooks["ci"] = lambda: _add(world, MATE, "受け入れ条件")
+
+    def cut(*_: Any) -> None:
+        raise outside.Failed("章を書く前に落ちた")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.board, "put_in_body", cut)
+        data = world.run()
+    assert (data["status"], data["step"]) == ("stopped", "merge") and MARKER in world.board.body(NUMBER)
+    assert MARKER not in str(requirement_snapshot.snapshot_of(world.board.body(NUMBER)))
+    _assert_built_once(world, world.run())
+    assert MARKER in str(requirement_snapshot.snapshot_of(world.board.body(NUMBER)))
+
+
+def test_章へ書いた後_記録の前に止まっても_同じ差分を重ねて移さない(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.board.write(ME, AGREED)
+    world.answer = SCOPE
+    world.outside.hooks["ci"] = lambda: _add(world, MATE, "受け入れ条件")
+    write = world.board.put_in_body
+
+    def cut(*args: Any) -> None:
+        write(*args)
+        raise outside.Failed("章を書いた後に落ちた")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.board, "put_in_body", cut)
+        assert world.run()["status"] == "stopped"
+    _assert_built_once(world, world.run())
+    assert str(requirement_snapshot.snapshot_of(world.board.body(NUMBER))).count(MARKER) == 1
+
+
+@pytest.mark.parametrize("with_member", [False, True])
+def test_本人が受け入れ条件の意味を変えたときは_取り入れた差分があっても_要求の承認を取り直す(world: World, with_member: bool) -> None:
+    world.board.write(ME, AGREED)
+    world.answer, world.outside.changed = SCOPE, "changed"
+
+    def rewrite() -> None:
+        if with_member:
+            _add(world, MATE, "受け入れ条件")
+        world.board.swap(ME, SECOND_ROW, "- [ ] 50 件まで出る")
+
+    world.outside.hooks["check"] = rewrite
+    data = world.run()
+    assert len(world.outside.changes_asked) == 1 and world.outside.hub.sent == 0
+    assert data["step"] == "review_criteria"
+    kept = str(requirement_snapshot.snapshot_of(world.board.body(NUMBER)))
+    assert "100 件まで出る" in kept and (MARKER in kept) == with_member
+
+
+def test_守りが_Off_なら_証跡があっても作り直さず_スナップショットへも移さない(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NDF_FEATURE_ISSUE_APPROVAL", "0")
+    world.board.write(ME, AGREED)
+    world.outside.required = "label"
+    world.run()
+    flow.answer(flow.Job.open(NUMBER, places.prepare("ndf-run", world.repo), world.repo, world.outside), True)
+    _add(world, MATE, "受け入れ条件")
+    row = world.board.versions[-1]
+    adopted = issue_trail.Adopted("body", issue_trail.version_digest("body", row[2]), MATE, NAMES[MATE], row[3])
+    desk = issue_admission.Desk(world.board, world.repo, print)  # type: ignore[arg-type]
+    trail = issue_admission.make_trail(desk, NUMBER, "adopted", "within_scope", (), datetime.now(UTC), adopted=(adopted,))
+    world.board.comment(NUMBER, issue_trail.trail_comment(trail))
+    data = world.run()
+    # この変更の前と同じく、意味が変わったかを AI に聞き、変更の承認の後は作り直さない
+    assert (data["status"], world.asked(), len(world.outside.changes_asked)) == ("done", 1, 1)
+    assert MARKER not in str(requirement_snapshot.snapshot_of(world.board.body(NUMBER)))
+    assert issue_gate.BUILT not in data and requirement_snapshot.MOVED not in data
 
 
 # --- 守りを入れた時に開発中だったもの ---
