@@ -1,0 +1,10 @@
+{
+  "summary": "脆弱性の一覧 OSV への問い合わせ（#7716）。seconds は 1 回の要求の上限、interval は問い合わせる間隔（1 日）、count はまとめて問い合わせる件数の上限（OSV の決まり）",
+  "seconds": 30,
+  "interval": 86400,
+  "count": 1000,
+  "read_by": [
+    "ndf.domains.queue.dependency_osv",
+    "ndf.domains.queue.dependency_look"
+  ]
+}

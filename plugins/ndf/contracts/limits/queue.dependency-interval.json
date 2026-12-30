@@ -1,0 +1,8 @@
+{
+  "summary": "外部モジュールの新しいバージョンを見る間隔（#7716）。公開の間隔の中央値の半分を、最短 seconds（1 日）と最長 interval（7 日）で切る",
+  "seconds": 86400,
+  "interval": 604800,
+  "read_by": [
+    "ndf.domains.queue.dependency_look"
+  ]
+}

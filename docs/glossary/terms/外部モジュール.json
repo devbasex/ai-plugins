@@ -1,6 +1,6 @@
 {
   "term": "外部モジュール",
   "context": "ndf-issue-upkeep",
-  "meaning": "パッケージの取得元か外のリポジトリから入れる依存。サブリポジトリは含まない",
-  "source": "plugins/ndf/src/ndf/domains/queue/dependency_patrol.py"
+  "meaning": "パッケージのレジストリか、外のリポジトリから取得して使う依存（npm・PyPI のパッケージ・コンテナのイメージ・GitHub Actions・外のリポジトリの git の参照とサブモジュール）。サブリポジトリは含まない",
+  "source": "plugins/ndf/src/ndf/domains/queue/dependency_look.py"
 }

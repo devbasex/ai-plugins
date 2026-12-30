@@ -1,0 +1,439 @@
+"""使っている依存の新しいバージョンと脆弱性を、AI を呼ばずに探す（#7716。設計は `issues/7705/design.md` の決定 3〜5）。
+
+`is_due` が見る時期を決め、`look_dependencies` が探す。前回までの記録（`Past`）を引数で受け、結果（`Look`）を返り値で返すだけで、記録への書き込み・起票・
+計画への追加はしない。まだどこからも呼ばれない（つなぐのは #7705 の残りの Issue）。
+
+探す先は 3 つに分かれる。
+
+- Renovate の CLI（`dependency_renovate`）: パッケージのレジストリとイメージ
+- `gh` の認証と `git ls-remote`（`dependency_upstream`）: CLI が今のバージョンしか返さないもの（Actions・git の参照）と、サブモジュール
+- OSV（`dependency_osv`）: 今のバージョンと新しいバージョンの脆弱性
+
+`Look.unread` が空でなければ、そこに載った対象は「更新なし」ではなく「読めなかった」である。
+"""
+
+from __future__ import annotations
+
+import math
+import posixpath
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime, timedelta
+from pathlib import Path
+from statistics import median
+from typing import Any, NamedTuple, Optional
+from urllib.parse import urlunsplit
+
+from ndf.adapters.git import Git, GitError
+from ndf.adapters.git_parse import GITHUB_HOST, nul_paths, repo_of_url
+from ndf.adapters.git_untracked import tracked_files
+from ndf.adapters.github import GitHub, GitHubError
+from ndf.adapters.http import PostError
+from ndf.contracts import limits
+from ndf.core import places
+from ndf.domains.queue import dependency_osv, dependency_renovate, dependency_upstream
+from ndf.domains.queue.dependency_osv import Package, Vulnerability
+from ndf.domains.queue.dependency_upstream import Asked, Pin, Release, read_time
+from ndf.domains.queue.dependency_version import read_numbered, to_ordered
+
+INTERVAL = "queue.dependency-interval"
+WAIT = "queue.dependency-wait"
+# `Look.unread` で、依存 1 件でなく探す先の全体を指す名前
+RENOVATE, OSV = "renovate", "osv"
+SUB_REPOSITORY = "sub-repository"
+# 記録に残す公開日時の数
+KEPT_TIMES = 5
+_DAY = timedelta(days=1)
+# Renovate の `manager` → 依存の種類。無いものは `manager` の名前をそのまま種類にする
+_KINDS = {
+    "npm": "npm", "bun": "npm", "pep621": "python", "pip_requirements": "python", "pip-compile": "python", "pip_setup": "python",
+    "setup-cfg": "python", "poetry": "python", "pipenv": "python",
+}  # fmt: skip
+_IMAGE = "container-image"
+# CLI がトークン無しでは新しいバージョンを返せない `datasource`。`_TAGGED` は、今のバージョンがタグの名前
+_TAGGED = frozenset({"github-tags", "github-releases", "git-tags"})
+_FROM_GIT = _TAGGED | {"github-digest", "git-refs"}
+# バージョンを調べる対象でないもの: 動く環境の条件と、サブモジュール（`_submodules` が読む）
+_CONDITIONS = frozenset({"requires-python", "engines", "tool-constraint", "packageManager", "volta", "github-runner"})
+_SUBMODULE_MANAGER = "git-submodules"
+# CLI が飛ばした理由のうち、ここで調べ直すもの。ほか（`disabled`・`ignored` など、人が外したもの）は対象にしない
+_LEFT_TO_US = frozenset({None, "github-token-required", "unversioned-reference"})
+
+
+class Module(NamedTuple):
+    """依存 1 件の記録。`published` は見つけた公開日時（新しい順に `KEPT_TIMES` 件）、`first_seen` は公開日時の読めないバージョンと初めて見つけた時刻。"""
+
+    current: str
+    looked_at: datetime
+    next_at: datetime
+    published: tuple[datetime, ...] = ()
+    first_seen: Optional[tuple[str, datetime]] = None
+
+
+class Past(NamedTuple):
+    """前回までの記録。`modules` は依存のキー（`npm/chalk` の形）→ 記録、`vulnerabilities_at` は脆弱性を最後に読めた時刻。"""
+
+    modules: Mapping[str, Module]
+    vulnerabilities_at: Optional[datetime] = None
+
+
+class Found(NamedTuple):
+    """更新か脆弱性のある依存 1 件。
+
+    `new` は判断の対象にする新しいバージョン（脆弱性だけがあり、上げるバージョンが分からなければ None）、`published` はその公開日時（読めなければ None）、
+    `source` は変更の説明を探すリポジトリの URL、`vulnerabilities` は今のバージョンの、`new_vulnerabilities` は新しいバージョンの脆弱性。"""
+
+    key: str
+    kind: str
+    name: str
+    files: tuple[str, ...]
+    current: str
+    new: Optional[str]
+    published: Optional[datetime]
+    source: Optional[str]
+    vulnerabilities: tuple[Vulnerability, ...] = ()
+    new_vulnerabilities: tuple[Vulnerability, ...] = ()
+
+
+class Look(NamedTuple):
+    """1 回の検索の結果。`modules` と `vulnerabilities_at` は次に渡す記録で、読めなかったものは前の値のまま残る。
+
+    `environment` は依存を書いたファイル → 動く環境の条件（`python >=3.11` など）。`unread` は読めなかった対象 → 理由。"""
+
+    found: tuple[Found, ...]
+    modules: Mapping[str, Module]
+    vulnerabilities_at: Optional[datetime]
+    environment: Mapping[str, str]
+    unread: Mapping[str, str]
+
+
+class Item(NamedTuple):
+    """見る依存 1 件（同じ依存で今のバージョンが違えば分ける）。`offered` は CLI が返した新しいバージョン、`pin` はここで調べるときの今のバージョンの書き方。"""
+
+    key: str
+    kind: str
+    name: str
+    files: tuple[str, ...]
+    current: str
+    source: Optional[str] = None
+    offered: Optional[Release] = None
+    latest: Optional[datetime] = None
+    pin: Optional[Pin] = None
+    package: Optional[Package] = None
+    warning: str = ""
+
+
+class Picked(NamedTuple):
+    """1 件の依存から選んだバージョン（無ければ None）と、次に渡す記録。`is_early` は、次に見る時刻が来ていないか（脆弱性だけを見る）。"""
+
+    item: Item
+    release: Optional[Release]
+    module: Module
+    is_early: bool
+
+
+# --- 時期 ---
+
+
+def look_interval(published: Sequence[datetime], now: datetime) -> timedelta:
+    """外部モジュールを次に見るまでの間隔。公開の間隔の中央値の半分を、上限の設定の 1 日から 7 日で切る。
+
+    最後の公開から中央値より長くたっていれば、その長さを使う（前はよく出ていて、今は止まったもの）。公開日時が分からなければ最短にする。"""
+    least, most = (timedelta(seconds=limits.value(INTERVAL, key)) for key in ("seconds", "interval"))
+    if not published:
+        return least
+    times = sorted(published)
+    gaps = [(later - earlier).total_seconds() for earlier, later in zip(times, times[1:], strict=False)]
+    pace = max(timedelta(seconds=median(gaps)) if gaps else timedelta(), now - times[-1])
+    return min(max(pace / 2, least), most)
+
+
+def is_due(past: Past, now: datetime) -> bool:
+    """外部モジュールを見る時期か（初めて・どれかの次の時刻が来た・脆弱性を見る間隔が過ぎた）。サブリポジトリの時期は呼ぶ側が決める。"""
+    outside = [module for key, module in past.modules.items() if not key.startswith(f"{SUB_REPOSITORY}/")]
+    return not outside or any(module.next_at <= now for module in outside) or _is_osv_due(past, now)
+
+
+def _is_osv_due(past: Past, now: datetime) -> bool:
+    every = timedelta(seconds=limits.value(dependency_osv.LIMIT, "interval"))
+    return past.vulnerabilities_at is None or now - past.vulnerabilities_at >= every
+
+
+# --- 待つ日数 ---
+
+_UNIT_DAYS = {"h": 1 / 24, "d": 1, "w": 7, "m": 30, "y": 365}
+_SPAN = re.compile(r"^P?(\d+)\s*([hdwmy])", re.IGNORECASE)
+# ファイルの名前 → 待つ日数を書く行。数だけの値は日数である
+_WAIT_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        re.compile(r"^(?:\.github/|\.gitlab/)?(?:renovate\.json5?|\.renovaterc(?:\.json5?)?)$"),
+        re.compile(r"minimumReleaseAge[\"']?\s*:\s*[\"']([^\"']+)[\"']"),
+    ),
+    (re.compile(r"^\.github/dependabot\.ya?ml$"), re.compile(r"^\s*(?:default|semver-(?:major|minor|patch))-days:\s*[\"']?(\d+)", re.MULTILINE)),
+    (re.compile(r"(?:^|/)(?:pyproject|uv)\.toml$"), re.compile(r"^\s*exclude-newer\s*=\s*[\"']([^\"']+)[\"']", re.MULTILINE)),
+    (re.compile(r"(?:^|/)\.npmrc$"), re.compile(r"^\s*min-release-age\s*=\s*(\d+)", re.MULTILINE)),
+)  # fmt: skip
+
+
+def wait_days(git: Git, commit: str) -> int:
+    """外部モジュールの新しいバージョンを、公開から何日待つか。リポジトリの決まりのうち最も長いもので、無ければ上限の設定の 7 日。
+
+    日付で書いた `exclude-newer` は、待つ日数ではないので数えない。"""
+    held = [(rule, path) for path in tracked_files(git, commit) for name, rule in _WAIT_RULES if name.search(path)]
+    blobs = git.blobs(*(f"{commit}:{path}" for _, path in held))
+    texts = [(rule, blob.decode("utf-8", "replace")) for (rule, _), blob in zip(held, blobs, strict=True) if blob]
+    days = [found for rule, text in texts for value in rule.findall(text) if (found := _days_of(value)) is not None]
+    return max(days) if days else math.ceil(limits.seconds(WAIT) / _DAY.total_seconds())
+
+
+def _days_of(text: str) -> Optional[int]:
+    if text.isdigit():
+        return int(text)
+    found = _SPAN.match(text.strip())
+    return math.ceil(int(found[1]) * _UNIT_DAYS[found[2].lower()]) if found else None
+
+
+# --- 検索 ---
+
+
+def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: GitHub, sub_repos: Collection[str] = ()) -> Look:
+    """コミット `commit` の依存の、新しいバージョンと脆弱性。`sub_repos` はサブリポジトリの `<所有者>/<リポジトリ>`（公開から待たない）。
+
+    次に見る時刻の来ていない外部モジュールは、脆弱性があるときだけ `found` に載せる。"""
+    git, unread = Git(main), {}
+    subs = frozenset(repo.lower() for repo in sub_repos)
+    days = wait_days(git, commit)
+    rows = _renovate_rows(git, commit, days, now, unread)
+    items = [*_grouped_items(rows, subs), *_submodules(git, commit, hub.repo, subs)]
+    asked = Asked(timedelta(days=days), now)
+    picked = [_pick_release(item, past.modules.get(item.key), asked, git, hub, unread) for item in items]
+    # CLI の一覧を読めなかった回は、問い合わせる依存が分からないので、脆弱性も見なかったことにする
+    is_risk_read = _is_osv_due(past, now) and RENOVATE not in unread
+    risks = _read_risks(picked, unread) if is_risk_read else {}
+    found = [row for one in picked if one and (row := _found_of(one, risks))]
+    return Look(
+        found=tuple(found),
+        # 読めた一覧に無い依存は、使わなくなったので外す
+        modules={**(past.modules if RENOVATE in unread else {}), **_modules(items, picked, past)},
+        vulnerabilities_at=now if is_risk_read and OSV not in unread else past.vulnerabilities_at,
+        environment=_environment(rows),
+        unread=unread,
+    )
+
+
+def _renovate_rows(git: Git, commit: str, days: int, now: datetime, unread: dict[str, str]) -> list[dict[str, Any]]:
+    try:
+        return dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now)
+    except dependency_renovate.Unreadable as exc:
+        unread[RENOVATE] = str(exc)
+        return []
+
+
+def _modules(items: Iterable[Item], picked: Iterable[Optional[Picked]], past: Past) -> dict[str, Module]:
+    """次に渡す記録。読めなかった依存は前の値のまま残す。"""
+    kept = {item.key: past.modules[item.key] for item in items if item.key in past.modules}
+    return kept | {one.item.key: one.module for one in picked if one}
+
+
+def _environment(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    conditions = {row["packageFile"]: row["extractedConstraints"] for row in rows if row["extractedConstraints"]}
+    return {file: "、".join(f"{name} {value}" for name, value in sorted(found.items())) for file, found in conditions.items()}
+
+
+# --- 依存の一覧 ---
+
+
+def _grouped_items(rows: Iterable[Mapping[str, Any]], subs: Collection[str]) -> list[Item]:
+    """CLI の行を、依存と今のバージョンごとにまとめる。人が外したものと、今のバージョンの無いものは入れない。"""
+    found: dict[tuple[str, str], Item] = {}
+    for row in rows:
+        item = _dependency_item(row, subs) if _is_target(row) else None
+        if item is None:
+            continue
+        same = found.get((item.key, item.current))
+        files = dict.fromkeys((*same.files, *item.files)) if same else item.files
+        found[item.key, item.current] = (same or item)._replace(files=tuple(files))
+    return list(found.values())
+
+
+def _is_target(row: Mapping[str, Any]) -> bool:
+    is_module = row["manager"] != _SUBMODULE_MANAGER and row.get("depType") not in _CONDITIONS
+    return is_module and row.get("skipReason") in _LEFT_TO_US and bool(row.get("packageName"))
+
+
+def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[Item]:
+    version = row.get("lockedVersion") or row.get("currentVersion") or row.get("currentValue")
+    warnings = "、".join(str(warning["message"]) for warning in row.get("warnings") or ())  # noqa: NDF501 外部コマンド: Renovate は無い項目を省く
+    base = Item("", "", row["packageName"], (row["packageFile"],), "", row.get("sourceUrl"), warning=warnings)
+    if row.get("datasource") in _FROM_GIT and not row["updates"]:
+        return _git_item(base, row, subs)
+    offered = _offered_release(row["updates"])
+    digest = row.get("currentDigest") if offered and offered.version == row["updates"][0].get("newDigest") else None
+    current = digest or version
+    if not current:
+        return None
+    kind = _IMAGE if row.get("datasource") == "docker" else _manager_kind(row["manager"])
+    latest = row.get("mostRecentTimestamp") or (None if offered else row.get("currentVersionTimestamp"))
+    return base._replace(
+        key=f"{kind}/{base.name}", kind=kind, current=current, offered=offered,
+        latest=read_time(latest) if latest else offered and offered.published, package=dependency_osv.public_package(row, current),
+    )  # fmt: skip
+
+
+def _manager_kind(manager: str) -> str:
+    return _KINDS[manager] if manager in _KINDS else manager
+
+
+def _offered_release(updates: Sequence[Mapping[str, Any]]) -> Optional[Release]:
+    """CLI が選んだ新しいバージョン。バージョンの変わらない更新（イメージの中身だけ）は、中身の識別値をバージョンとする。"""
+    if not updates:
+        return None
+    update = updates[0]
+    version = update.get("newDigest") if update.get("updateType") == "digest" else update.get("newVersion") or update.get("newValue")
+    published = update.get("releaseTimestamp")
+    return Release(version, read_time(published) if published else None) if version else None
+
+
+def _git_item(base: Item, row: Mapping[str, Any], subs: Collection[str]) -> Optional[Item]:
+    value, commit = row.get("currentValue"), row.get("currentDigest")
+    is_tag = bool(value) and row["datasource"] in _TAGGED and read_numbered(value) is not None
+    url = base.name if "://" in base.name or base.name.startswith("git@") else _github_url(base.name)
+    pin = Pin(url, value if is_tag else None, commit, value if row["datasource"] == "github-digest" else None)
+    # `uses-with` は CI が使う言語のバージョン（`node-version` など）で、使っている依存ではない
+    if row.get("depType") == "uses-with" or not (is_tag or commit):
+        return None
+    kind = _manager_kind(row["manager"])
+    # CLI の警告は、トークンが無くて読めなかったことなので使わない
+    return _upstream_item(base._replace(kind=kind, current=value if is_tag else commit, warning=""), pin, subs)
+
+
+def _upstream_item(item: Item, pin: Pin, subs: Collection[str]) -> Item:
+    """ここで調べる依存。取得元がサブリポジトリなら、書き方にかかわらず種類をサブリポジトリにする。"""
+    slug = repo_of_url(pin.url)
+    kind = SUB_REPOSITORY if slug and slug.lower() in subs else item.kind
+    name = slug or item.name
+    return item._replace(key=f"{kind}/{name}", kind=kind, name=name, pin=pin, source=pin.url)
+
+
+def _submodules(git: Git, commit: str, repo: str, subs: Collection[str]) -> list[Item]:
+    """コミットのサブモジュール。CLI は既定では読まないので、ツリーと `.gitmodules` から読む。"""
+    commits = {}
+    for row in nul_paths(git.run("ls-tree", "-r", "-z", commit)):
+        head, path = row.split("\t", 1)
+        if head.split()[1] == "commit":
+            commits[path] = head.split()[2]
+    if not commits:
+        return []
+    settings: dict[str, dict[str, str]] = {}
+    listed = git.attempt("config", "--blob", f"{commit}:.gitmodules", "-z", "--get-regexp", r"^submodule\..*\.(path|url|branch)$")
+    for entry in nul_paths(listed.stdout):
+        name, _, value = entry.partition("\n")
+        settings.setdefault(name.rpartition(".")[0], {})[name.rpartition(".")[2]] = value
+    return [
+        _upstream_item(
+            Item("", "submodule", row["url"], (row["path"],), commits[row["path"]]),
+            Pin(_submodule_url(row["url"], repo), None, commits[row["path"]], None if row.get("branch") == "." else row.get("branch")),
+            subs,
+        )
+        for row in settings.values()
+        if "url" in row and row.get("path") in commits
+    ]
+
+
+def _github_url(repo: str) -> str:
+    return urlunsplit(("https", GITHUB_HOST, repo, "", ""))
+
+
+def _submodule_url(url: str, repo: str) -> str:
+    """`.gitmodules` の相対の URL（`../other.git`）を、メインリポジトリ `repo` の場所から読む。"""
+    return _github_url(posixpath.normpath(posixpath.join(repo, url))) if url.startswith(("./", "../")) else url
+
+
+# --- バージョンの選び方 ---
+
+
+def _pick_release(item: Item, prior: Optional[Module], asked: Asked, git: Git, hub: GitHub, unread: dict[str, str]) -> Optional[Picked]:
+    """依存 1 件の、判断の対象にするバージョンと次の記録。読めなければ理由を `unread` に足して None。"""
+    is_sub = item.kind == SUB_REPOSITORY
+    is_early = _is_early(item, prior, asked.now)
+    if item.pin and prior and is_early:
+        return Picked(item, None, prior, is_early)
+    terms = asked._replace(wait=timedelta()) if is_sub else asked
+    try:
+        release, latest = dependency_upstream.find_newer_release(item.pin, terms, git, hub) if item.pin else (item.offered, item.latest)
+    except (GitError, GitHubError) as exc:
+        unread[item.key] = str(exc)
+        return None
+    if item.warning and release is None:
+        unread[item.key] = item.warning
+        return None
+    release, first_seen = _aged(release, prior, terms)
+    if prior and is_early:
+        return Picked(item, release, prior, is_early)
+    times = sorted({*(prior.published if prior else ()), *((latest,) if latest else ())}, reverse=True)[:KEPT_TIMES]
+    after = timedelta() if is_sub else look_interval(times, asked.now)
+    return Picked(item, release, Module(item.current, asked.now, asked.now + after, tuple(times), first_seen), is_early)
+
+
+def _is_early(item: Item, prior: Optional[Module], now: datetime) -> bool:
+    """次に見る時刻の来ていない外部モジュールか。今のバージョンが替わっていれば、時刻を待たずに見る。"""
+    return item.kind != SUB_REPOSITORY and prior is not None and prior.current == item.current and prior.next_at > now
+
+
+def _aged(release: Optional[Release], prior: Optional[Module], asked: Asked) -> tuple[Optional[Release], Optional[tuple[str, datetime]]]:
+    """公開から待つ時間を過ぎていればそのバージョンと、公開日時の読めないバージョンを初めて見つけた時刻の記録。
+
+    公開日時の読めないバージョンは、初めて見つけた時刻から数える。待っている間により新しいバージョンが出ても、先に見つけたバージョンを待ち続ける
+    （毎日変わるものが、いつまでも対象にならないのを防ぐ）。"""
+    if release is None:
+        return None, None
+    if release.published:
+        return (release if asked.now - release.published >= asked.wait else None), None
+    held = (release.version, asked.now)
+    if prior and prior.first_seen:
+        version, at = prior.first_seen
+        was_waiting = prior.looked_at - at < asked.wait
+        held = prior.first_seen if was_waiting or version == release.version else held
+    return (Release(held[0], None) if asked.now - held[1] >= asked.wait else None), held
+
+
+# --- 脆弱性 ---
+
+
+def _read_risks(picked: Iterable[Optional[Picked]], unread: dict[str, str]) -> dict[Package, tuple[Vulnerability, ...]]:
+    """公開のレジストリの依存の、今のバージョンと選んだバージョンの脆弱性。読めなければ理由を `unread` に足して空を返す。"""
+    known = [(one.item.package, one.release) for one in picked if one and one.item.package]
+    asked = {package for package, _ in known} | {package._replace(version=release.version) for package, release in known if release}
+    try:
+        return dependency_osv.find_vulnerabilities(asked)
+    except PostError as exc:
+        unread[OSV] = f"OSV に脆弱性を問い合わせられない: {exc}"
+        return {}
+
+
+def _found_of(one: Picked, risks: Mapping[Package, tuple[Vulnerability, ...]]) -> Optional[Found]:
+    """返す 1 件。上げるバージョンも脆弱性も無いか、見る時期の来ていない外部モジュールで脆弱性も無ければ None。"""
+    item, package = one.item, one.item.package
+    now_risks = _risks_of(risks, package, item.current)
+    release = _fixing(one.release, dependency_osv.fixed_version(now_risks))
+    if not now_risks and (release is None or one.is_early):
+        return None
+    return Found(
+        item.key, item.kind, item.name, item.files, item.current,
+        release.version if release else None, release.published if release else None, item.source,
+        now_risks, _risks_of(risks, package, release.version) if release else (),
+    )  # fmt: skip
+
+
+def _risks_of(risks: Mapping[Package, tuple[Vulnerability, ...]], package: Optional[Package], version: str) -> tuple[Vulnerability, ...]:
+    if package is None:
+        return ()
+    return risks.get(package._replace(version=version), ())  # noqa: NDF502 ネットワーク: OSV は脆弱性のある依存だけを返す
+
+
+def _fixing(release: Optional[Release], fix: Optional[str]) -> Optional[Release]:
+    """今のバージョンの脆弱性を直すバージョン。待つ時間を過ぎたバージョン `release` で直らなければ、公開から待たずに、直ったバージョン `fix` を選ぶ。"""
+    if fix is None:
+        return release
+    chosen, needed = to_ordered(release.version) if release else None, to_ordered(fix)
+    return release if chosen and needed and chosen >= needed else Release(fix, None)
