@@ -18,7 +18,7 @@
      | 決めること | 示す値 |
      | --- | --- |
      | Issue の PR と版上げの PR の、承認かマージの待ちを変える | `changes` にあるもの。`changes` は、替えると今の待ちが変わる値だけを載せる |
-     | リポジトリの段階（`phase`） | `ndf settings schema project.phase` の `choices` のすべて。使う人の広さで選んでもらい、`changes` に無い値には、今の待ちは変わらないと添える |
+     | リポジトリの段階（`phase`） | `ndf settings schema project.phase` の `choices` のすべて。推す値と調べた事実は `ndf project phase` が返す。使う人の広さで選んでもらい、`changes` に無い値には、今の待ちは変わらないと添える |
      | ブランチの運用とリリースの形 | `ndf settings schema` の値の意味と、`ndf project branch-strategy` が出す差分 |
      | そのほか | `ndf settings schema <キー>` の `choices` のすべて |
 

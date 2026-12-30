@@ -16,6 +16,7 @@
     "key": {"type": "string", "description": "書いたキー（set・unset のとき）"},
     "before": {"description": "前の値（set・unset で、前に値があったとき）"},
     "after": {"description": "後の値（set のとき）"},
+    "reason": {"type": "string", "minLength": 1, "description": "書いた根拠（NDF が人に聞かずに書いたとき）"},
     "revision_before": {"type": ["string", "null"], "description": "受け取る前のコピーのハッシュ（receive のとき。コピーが無ければ null）"},
     "revision_after": {"type": "string", "description": "受け取った後のコピーのハッシュ（receive のとき）"},
     "approval": {

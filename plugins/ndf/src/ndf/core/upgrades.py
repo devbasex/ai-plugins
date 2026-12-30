@@ -98,12 +98,13 @@ def folder_repo(top: Path) -> Repo:
 
     def read(name: str) -> Optional[dict[str, Any]]:
         path = top / settings.SETTINGS_DIR / name
-        return _object(name, path.read_text(encoding="utf-8")) if path.is_file() else None
+        return parsed_settings(name, path.read_text(encoding="utf-8")) if path.is_file() else None
 
     return Repo(read, lambda patterns: any(next(top.glob(p), None) is not None for p in patterns))
 
 
-def _object(name: str, text: str) -> dict[str, Any]:
+def parsed_settings(name: str, text: str) -> dict[str, Any]:
+    """`.ndf/` のファイル `name` の中身 `text` のオブジェクト。形が違えば `UpgradeError`。"""
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
