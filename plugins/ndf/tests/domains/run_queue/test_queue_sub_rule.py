@@ -51,7 +51,7 @@ def _set_main(main: Path, queue: Mapping[str, Any]) -> None:
 def _personal(clone: Path, sub: bool) -> None:
     """前の個人設定が残った clone で、ほかの個人設定を書く。"""
     (clone / ".ndf/settings.local.json").write_text(json.dumps({"version": 1, "queue": {"sub_repository": sub}}), encoding="utf-8")
-    assert write.set_value(clone, "queue.scope", "label:needs", "local", None, None)["status"] == result.OK
+    assert write.set_value(clone, "queue.scope", "label:needs", "local")["status"] == result.OK
 
 
 @pytest.fixture

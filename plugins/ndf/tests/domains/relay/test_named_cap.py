@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
+from settings_records import records
 
 from ndf.core import settings
 from ndf.domains.relay import named_cap
 from ndf.domains.relay.named_cap import Cap, NamedCapError
+from ndf.domains.settings import write
 
 
 @pytest.fixture
@@ -72,6 +74,22 @@ def test_the_old_machine_setting_moves_once_and_is_removed(env, tmp_path, old, w
     assert named_cap.read(env).value == after and not path.exists()
     named_cap.adopt_old_cap(env, tmp_path / "state")  # 2 回目は移すものが無い
     assert named_cap.read(env).value == after
+
+
+def test_the_cap_is_recorded_under_the_user_and_a_moved_one_under_ndf(env, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOGNAME", "bob")
+    named_cap.write_cap(env, 4)
+    named_cap.write_cap(env, None)
+    path = named_cap.old_path(tmp_path / "state")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"version": 1, "max_named": 3}), encoding="utf-8")
+    named_cap.adopt_old_cap(env, tmp_path / "state")
+    assert json.loads(_host_file(env).read_text(encoding="utf-8"))["relay"] == {"max_named": 3}
+    assert [(r["action"], r["scope"], r["key"], r.get("before"), r.get("after"), r["by"]) for r in records()] == [
+        ("set", "pc", named_cap.KEY, None, 4, "bob"),
+        ("unset", "pc", named_cap.KEY, 4, None, "bob"),
+        ("set", "pc", named_cap.KEY, None, 3, write.ADOPTED_BY),
+    ]
 
 
 @pytest.mark.parametrize("inside", ["0", "1"])

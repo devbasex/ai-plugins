@@ -170,7 +170,7 @@ def test_誤った種類や頻度の値は_どこが誤りかを示して断る(
     with pytest.raises(SettingsError) as caught:
         sub_patrols.patrol_for([main], TOOL, sub, DISCOVER, {})
     assert all(part in str(caught.value) for part in (".ndf/settings.json", sub_patrols.KEY, *where))
-    refused = write.set_value(places.repo("empty"), sub_patrols.KEY, json.dumps(value), "repo", None, None)  # 書くときも断る
+    refused = write.set_value(places.repo("empty"), sub_patrols.KEY, json.dumps(value), "repo")  # 書くときも断る
     assert refused["status"] != result.OK and all(part in json.dumps(refused, ensure_ascii=False) for part in where)
 
 

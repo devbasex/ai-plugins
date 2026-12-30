@@ -19,7 +19,7 @@ def scoped(repo_dir: Path, git_in, fake) -> Path:
     git_in(repo_dir, "remote", "add", "origin", f"https://github.com/{REPO}.git")
     fake.issue(1, labels=("needs",))
     fake.issue(2)
-    write.set_value(repo_dir, "queue.scope", "label:needs", "local", None, None)
+    write.set_value(repo_dir, "queue.scope", "label:needs", "local")
     return repo_dir
 
 

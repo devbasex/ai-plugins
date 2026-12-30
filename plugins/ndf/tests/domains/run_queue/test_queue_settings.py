@@ -107,6 +107,10 @@ def test_コンテナのスコープに残った上限を所有PC_へ移して�
     assert concurrency.saved_limit(os.environ) == 7
     assert settings.Settings(None, None, os.environ).resolve(concurrency.KEY).scope == settings.PC
     assert json.loads(left.read_text(encoding="utf-8")) == {"version": 1}
+    assert _recorded() == [
+        ("set", "pc", concurrency.KEY, None, 7, write.ADOPTED_BY),
+        ("unset", "container", concurrency.KEY, 7, None, write.ADOPTED_BY),
+    ]
 
 
 def test_置けないスコープの値は使わない(repo: Path) -> None:
@@ -116,6 +120,33 @@ def test_置けないスコープの値は使わない(repo: Path) -> None:
     assert concurrency.saved_limit(os.environ) is None
     got = settings.Settings(repo, repo, os.environ).resolve(concurrency.KEY)
     assert [u.reason for u in got.unused if u.written.scope == settings.REPO] == [settings.NOT_ALLOWED]
+
+
+def _recorded() -> list[tuple[Any, ...]]:
+    return [(r["action"], r["scope"], r["key"], r.get("before"), r.get("after"), r["by"]) for r in records()]
+
+
+def test_引数で書いた値を_打った人の名前で記録する(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOGNAME", "bob")
+    assert queue_cli.main(["--concurrency", "3", "--priority", "2", "--scope", "milestone:03 今"]) == 0
+    assert sorted(_recorded(), key=lambda row: row[2]) == [
+        ("set", "pc", concurrency.KEY, None, 3, "bob"),
+        ("set", "local", priority.KEY, None, 2, "bob"),
+        ("set", "local", scope.KEY, None, "milestone:03 今", "bob"),
+    ]
+
+
+def test_前のバージョンの値を移したら_NDF_が移したと記録する(repo: Path) -> None:
+    folder = places.prepare("ndf-queue", repo)
+    (folder / concurrency.OLD_FILE).write_text(json.dumps({"concurrency": 4}), encoding="utf-8")
+    (folder / priority.OLD_FILE).write_text(json.dumps({str(repo): 3}), encoding="utf-8")
+    (folder / scope.OLD_FILE).write_text(json.dumps({str(repo): NOW}), encoding="utf-8")
+    assert queue_cli.main(["--status"]) == 0
+    assert sorted(_recorded(), key=lambda row: row[2]) == [
+        ("set", "pc", concurrency.KEY, None, 4, write.ADOPTED_BY),
+        ("set", "local", priority.KEY, None, 3, write.ADOPTED_BY),
+        ("set", "local", scope.KEY, None, "milestone:03 今", write.ADOPTED_BY),
+    ]
 
 
 def test_利用者の名前を引けなくても_上限を書いて_UID_を書いた人として記録する(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

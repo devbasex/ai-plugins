@@ -8,7 +8,7 @@ from typing import Any
 
 import git_sandbox
 import pytest
-from settings_records import assert_unrecorded, block_records
+from settings_records import assert_unrecorded, block_records, records
 
 from ndf.contracts import result
 from ndf.domains.queue import sub_patrols
@@ -44,8 +44,8 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pair:
     return Pair(tmp_path)
 
 
-def _move(pair: Pair, capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
-    code = cli.main(["move-sub-repository", "--main", str(pair.main), "--root", str(pair.sub)])
+def _move(pair: Pair, capsys: pytest.CaptureFixture[str], *by: str) -> dict[str, Any]:
+    code = cli.main(["move-sub-repository", "--main", str(pair.main), "--root", str(pair.sub), *by])
     got = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert result.errors(got, code) == []
     return got
@@ -69,6 +69,14 @@ def test_移すと_メインに棚卸しと文書の巡回だけが書かれ_個
 
     before = pair.files()
     assert _move(pair, capsys)["status"] == "ok" and pair.files() == before  # もう一度実行しても変わらない
+
+
+def test_移すと_メインへの書き込みと個人設定の削除を_渡した人の名前で1行ずつ記録する(pair: Pair, capsys):
+    assert _move(pair, capsys, "--by", "alice")["status"] == "ok"
+    added, removed = records()
+    assert (added["action"], added["key"], added["scope"], added["after"]) == ("set", sub_patrols.KEY, "repo", {TOOL: KEPT})
+    assert (removed["action"], removed["key"], removed["scope"], removed["before"]) == ("unset", "queue.sub_repository", "local", True)
+    assert (added["by"], removed["by"]) == ("alice", "alice")
 
 
 def test_メインにもうある設定は_値を変えずに個人設定だけを消す(pair: Pair, capsys):

@@ -43,7 +43,8 @@ def _add_to_main(opened: core.Settings, name: str, by: Optional[str]) -> Optiona
     # 読んだ後にほかの書き手がファイルを変えていれば、その値を消さないよう断る
     file = f"{core.SETTINGS_DIR}/{core.definition(PATROLS_KEY).file}"
     revision = opened.revisions[core.REPO][file] if core.REPO in opened.revisions and file in opened.revisions[core.REPO] else None
-    return write.change_key(opened, PATROLS_KEY, core.REPO, {**listed, name: {kind: {} for kind in KEPT_PATROLS}}, revision, by)
+    patrols = {**listed, name: {kind: {} for kind in KEPT_PATROLS}}
+    return write.change_key(opened, PATROLS_KEY, core.REPO, patrols, write.Terms(revision, by))
 
 
 def move_setting(root: Path, main: Path, by: Optional[str] = None) -> dict[str, Any]:
@@ -64,9 +65,8 @@ def move_setting(root: Path, main: Path, by: Optional[str] = None) -> dict[str, 
     items = [] if added is None else [write.change_item(PATROLS_KEY, added)]
     done = f"メインの {PATROLS_KEY} に {name} を" + ("書いた" if added is not None else "書かず、もうある値を残した")
     try:
-        items.append(
-            write.change_item(KEY, write.commit_change(source, OLD, write.write_target(source, OLD, core.LOCAL), write.UNSET, None, by))
-        )
+        place = write.write_target(source, OLD, core.LOCAL)
+        items.append(write.change_item(KEY, write.commit_change(source, OLD, place, write.UNSET, write.Terms(by=by))))
     except FAILURES as exc:
         return result.stopped(
             scopes.TOOL, "invalid", f"{done}が、個人設定の {KEY} を消せない: {exc}。直して、もう一度実行する", items=items

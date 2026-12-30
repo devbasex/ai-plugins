@@ -209,8 +209,8 @@ def test_書かなければフェーズごとの既定が効く(tmp_path: Path, 
 
 def test_ndf_settings_で契機の本数と日数を変えられ_0_でその契機が止まる(tmp_path: Path) -> None:
     main = _main(tmp_path, "initial")
-    assert write.set_value(Path(main), "queue.debt_merged_pulls", "5", "repo", None, None)["status"] == "ok"
-    assert write.set_value(Path(main), "queue.debt_days", "0", "repo", None, None)["status"] == "ok"
+    assert write.set_value(Path(main), "queue.debt_merged_pulls", "5", "repo")["status"] == "ok"
+    assert write.set_value(Path(main), "queue.debt_days", "0", "repo")["status"] == "ok"
     timing = debt_patrol.timing_of(main, {})
     assert (timing.merged_pulls, timing.days) == (5, 0.0)
     since = _ago(30)
@@ -290,5 +290,5 @@ def test_全体の測りが失敗したら_周ごとに起動し直さず次の�
 def test_全体の測りの間隔はフェーズごとの既定で_設定で変えられる(tmp_path: Path, phase: Optional[str], days: float) -> None:
     main = _main(tmp_path, phase)
     assert debt_patrol.timing_of(main, {}).audit_days == days
-    assert write.set_value(Path(main), "queue.debt_audit_days", "0", "repo", None, None)["status"] == "ok"
+    assert write.set_value(Path(main), "queue.debt_audit_days", "0", "repo")["status"] == "ok"
     assert debt_patrol.timing_of(main, {}).audit_days == 0

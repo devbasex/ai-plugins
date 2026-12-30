@@ -110,7 +110,7 @@ def test_指示すると_ほかの人の担当の_PR_と書き込み権限の無
 
 def test_サブリポジトリでは_流してよい範囲の中の_PR_だけを拾う(git_main: Path) -> None:  # noqa: F811
     sub_repository.write_rule(places.resolve("ndf-run", git_main), False)
-    write.set_value(git_main, "queue.scope", "label:now", "local", None, None)
+    write.set_value(git_main, "queue.scope", "label:now", "local")
     assert list(sp.read_board(desk(PullHub([pull(70), pull(71, labels=[{"name": "now"}])]), git_main)).pulls) == [71]
 
 
