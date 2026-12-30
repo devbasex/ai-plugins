@@ -164,6 +164,19 @@ def test_pwk_evidence_runtime_error_summary():
     summary = ev.runtime_error_summary()
     assert "console.error 1 件" in summary
     assert "pageerror 1 件" in summary
+    assert "foo" in summary
+    assert "bar" in summary
+
+
+def test_pwk_evidence_runtime_error_summary_groups_repeated_text():
+    """繰り返し出る同じエラーは 1 行にまとめ、件数は全数を出す。"""
+    ev = PwkEvidence(case_dir=Path("/tmp/dummy"), config=_make_config(), enabled=True)
+    ev.console_errors.extend(["foo", "foo", "bar"])
+
+    summary = ev.runtime_error_summary()
+    assert "console.error 3 件" in summary
+    assert summary.count("foo") == 1
+    assert "bar" in summary
 
 
 def test_pwk_evidence_disabled_skips_tracing():

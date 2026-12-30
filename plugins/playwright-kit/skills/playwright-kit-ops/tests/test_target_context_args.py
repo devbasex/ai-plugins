@@ -1,4 +1,4 @@
-"""設定の ``verify_tls`` と Basic 認証がテスト本体の context に効くことの検証。
+"""設定の ``verify_tls``・Basic 認証と、JS エラーの判定がテスト本体に効くことの検証。
 
 手元の HTTP / HTTPS サーバに本物のブラウザでアクセスする。ブラウザが入っていない
 環境では skip し、context へ渡す引数の検証だけを行う。
@@ -243,13 +243,17 @@ def test_har_is_written_per_test(run, serve, pytester):
     assert len(list((pytester.path / "out").glob("*/request.har"))) == 2
 
 
+# 401 の応答は Chromium が console.error に出す。わざと 401 を開くテストは許容パターンに登録する
+TOLERATE_401 = {"tolerated_console_errors": ["status of 401"]}
+
+
 def test_credentials_are_not_sent_to_other_origin(run, serve):
     other = serve(protect_all=True)
     body = f"""
     def test_admin(page, pwk_role_admin):
         assert page.goto("{other.url}/").status == 401
     """
-    run(_config(serve().url), body).assert_outcomes(passed=1)
+    run(_config(serve().url) | TOLERATE_401, body).assert_outcomes(passed=1)
     assert other.authorizations and set(other.authorizations) == {None}
 
 
@@ -264,7 +268,7 @@ def test_credentials_do_not_leak_to_later_tests(run, serve):
         assert page.goto(pwk_config.base_url + "/admin/dashboard").status == 401
     """
     )
-    run(_config(serve().url), body).assert_outcomes(passed=3)
+    run(_config(serve().url) | TOLERATE_401, body).assert_outcomes(passed=3)
 
 
 @pytest.mark.parametrize("options", [(), ("--pwk-no-evidence",), ("--pwk-har-mode=none",)], ids=["default", "no-evidence", "har-none"])
@@ -288,3 +292,32 @@ def test_verify_tls_true_rejects_self_signed_site(run, serve, self_signed_cert):
             page.goto(pwk_config.base_url)
     """
     run(_config(serve(cert=self_signed_cert).url, verify_tls=True), body).assert_outcomes(passed=1)
+
+
+# --- pageerror / console.error の判定 (#7675) ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("script", "count", "message"),
+    [
+        ("throw new Error('boom')", "pageerror 1 件", "boom"),
+        ("console.error('broken widget')", "console.error 1 件", "broken widget"),
+    ],
+    ids=["pageerror", "console.error"],
+)
+def test_runtime_error_fails_test_and_keeps_evidence(run, pytester, script, count, message):
+    body = f"""
+    def test_broken(page):
+        page.goto("data:text/html,<script>{script}</script>")
+    """
+    result = run(_config("http://127.0.0.1"), body)
+
+    result.assert_outcomes(passed=1, errors=1)
+    assert result.ret != 0
+    result.stdout.fnmatch_lines([f"*{count}*", f"*{message}*"])
+    out = pytester.path / "out"
+    report = (out / "report.md").read_text(encoding="utf-8")
+    assert "— FAIL" in report
+    assert message in report
+    assert len(list(out.glob("*/trace.zip"))) == 1
+    assert len(list(out.glob("*/request.har"))) == 1
