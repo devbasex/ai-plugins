@@ -625,7 +625,7 @@
         "paths": [
           "plugins/ndf/src/ndf/checks/ratchet.json"
         ],
-        "command": "plugins/ndf/bin/ndf check --only copy-dup --only copy-dup-body --only banned-word-migrating --write-spec"
+        "command": "plugins/ndf/bin/ndf check --only copy-dup --only copy-dup-body --only banned-word-migrating --only shared-number --write-spec"
       }
     ],
     "doc_patrol": {

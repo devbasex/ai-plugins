@@ -13,6 +13,7 @@ from ndf.domains.queue import (
     authors,
     debt_first,
     decisions,
+    earlier_asks,
     holds,
     open_pulls,
     referee,
@@ -127,10 +128,10 @@ def _approval_text(row: Mapping[str, Any]) -> str:
 
 def held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]]) -> list[tuple[str, int, Optional[str]]]:
     """条件待ち・人の要望で待たせている・オーガナイザーへ上げた・他のマシンが持つ・流すのをやめた・回答した Issue の行。"""
-    up = referee.escalated_decisions(entry)
+    up, covered = referee.escalated_decisions(entry), earlier_asks.rows_left_to_asks(entry)
     checks = verify_plan.check_waits(entry)
     late = verify_cycle.arrivals_by_issue(entry)
-    rows = [_with_arrival(_with_regather(_waiting_item(w, asked, up), checks), late) for w in entry[WAITS]]
+    rows = [_with_arrival(_with_regather(_waiting_item(w, asked, up, covered), checks), late) for w in entry[WAITS]]
     rows += [(WAITING_ON, n, text) for n, text in holds.hold_texts(entry).items()]  # 人の要望で待たせている（#6628・#6830）
     rows += [
         (ESCALATED, e["issue"], f"{words}（{e['what']}）: {e['reason']}")
@@ -144,12 +145,16 @@ def held_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[st
     return rows
 
 
-def _waiting_item(row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]], up: set[decisions.Key]) -> tuple[str, int, str]:
+def _waiting_item(
+    row: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[str, Any]], up: set[decisions.Key], covered: set[decisions.Key]
+) -> tuple[str, int, str]:
     """本文の着手の条件が揃うのを待つ Issue 1 件の（項目の result・番号・理由）。決めることが残れば、オーガナイザーへ上げた（`up`）なら
-    決めることと回答の仕方を、まだならレフェリーが決めるのを待つことを、人の作業が残れば人がすることを理由にする。"""
+    決めることと回答の仕方を、先の質問への回答で決まるなら（`covered`）その回答を待つことを、まだならレフェリーが決めるのを待つことを、人の作業が残れば人がすることを理由にする。"""
     found = start_waits.decisions_of(row)
     if any((row["issue"], c["text"]) in up for c in found):
         return ESCALATED, row["issue"], f"レフェリーが決められなかった: {decisions.decisions_text(row, asked)}"
+    if any((row["issue"], c["text"]) in covered for c in found):
+        return WAITING_ON, row["issue"], f"先に出した承認の質問への回答を待つ: {' / '.join(c['text'] for c in found)}"
     if found:
         return WAITING_ON, row["issue"], f"レフェリーが決めるのを待つ: {' / '.join(c['text'] for c in found)}"
     if start_waits.human_work_of(row):
