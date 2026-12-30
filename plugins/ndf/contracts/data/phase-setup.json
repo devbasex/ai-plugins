@@ -1,0 +1,32 @@
+{
+  "summary": "リポジトリの段階（phase）の判定の表（#7714）。almost_empty は「新しいかほとんど空」の上限で、すべて以下のときだけ当てはまる。recommend は推す値の線（old_days 日以上前から公開の跡があり、直近 active_days 日にもあり、作る人以外で Issue か PR を書いた人が outside_users 人以上なら production）。program_extensions はプログラムのファイルに数える拡張子、vendored はファイルの合計にだけ数える、外から持ってきた物のディレクトリの名前。deploy_files はデプロイの設定とワークフロー、package_files はパッケージとコンテナの定義のファイルで、/ のある行はリポジトリの根からのパス、無い行はどの階層のファイルの名前にも当てる。max_names は事実に載せるファイルの名前の数。github は GitHub の API の読み方で、paths は公開の跡の一覧のパス、package_types は GitHub Packages の種類、max_pages は 1 つの一覧を読むページの上限",
+  "version": 1,
+  "almost_empty": {"commits": 10, "program_files": 5, "files": 50},
+  "recommend": {"old_days": 90, "active_days": 90, "outside_users": 3},
+  "max_names": 20,
+  "github": {
+    "max_pages": 5,
+    "paths": {"releases": "/releases", "tags": "/tags", "deployments": "/deployments", "deploy_environments": "/environments"},
+    "package_types": ["npm", "maven", "rubygems", "docker", "nuget", "container"]
+  },
+  "program_extensions": [
+    ".bash", ".c", ".cc", ".clj", ".cpp", ".cs", ".cts", ".cxx", ".dart", ".el", ".erl", ".ex", ".exs", ".f90", ".fs", ".go", ".groovy",
+    ".h", ".hpp", ".hs", ".ipynb", ".java", ".jl", ".js", ".jsx", ".kt", ".kts", ".lua", ".m", ".mjs", ".cjs", ".ml", ".mm", ".mts", ".nim",
+    ".php", ".pl", ".pm", ".ps1", ".py", ".r", ".rb", ".rs", ".scala", ".sh", ".sol", ".sql", ".svelte", ".swift", ".ts", ".tsx", ".vb",
+    ".vue", ".zig"
+  ],
+  "vendored": ["node_modules", "bower_components", "vendor", "third_party", "site-packages", "venv", ".venv", "Pods"],
+  "deploy_files": [
+    ".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitlab-ci.yml", ".circleci/config.yml", ".travis.yml", ".drone.yml",
+    ".do/app.yaml", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml", "cloudbuild.yaml", "cloudbuild.yml",
+    "buildspec.yml", "appspec.yml", "amplify.yml", "samconfig.toml", "cdk.json", "serverless.yml", "serverless.yaml", "serverless.ts",
+    "vercel.json", "netlify.toml", "fly.toml", "render.yaml", "railway.json", "railway.toml", "Procfile", "app.yaml", "firebase.json",
+    "wrangler.toml", "wrangler.json", "wrangler.jsonc", "Pulumi.yaml", "*.tf", "Chart.yaml", "kustomization.yaml", "skaffold.yaml",
+    "Capfile", "Fastfile", "eas.json"
+  ],
+  "package_files": [
+    "package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "composer.json", "*.gemspec", "pom.xml", "build.gradle",
+    "build.gradle.kts", "*.nuspec", "*.csproj", "*.fsproj", "pubspec.yaml", "mix.exs", "*.podspec", "Package.swift", "*.cabal",
+    "Dockerfile", "Dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile"
+  ]
+}

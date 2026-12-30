@@ -115,6 +115,7 @@ from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     DISK,
     FILTER_FAULT,
+    GONE_KEYS,
     MAIN_BEHIND,
     HANDED,
     NEWER_VERSION,
@@ -676,7 +677,7 @@ def _with_looked(state: Mapping[str, Any], looked: Mapping[str, Any]) -> dict[st
     for main, seen in looked["repos"].items():
         if "auth" in seen:
             state["repos"][main]["auth"] = dict(seen["auth"])
-        state["repos"][main].update({key: seen[key] for key in (DISK, FILTER_FAULT) if key in seen})
+        state["repos"][main].update({key: seen[key] for key in (DISK, FILTER_FAULT, GONE_KEYS) if key in seen})
         entry = state["repos"][main]
         waiting = (
             release_state(entry) == WAITING and on_github.KEY not in entry[RELEASE_RUN]["approval"]

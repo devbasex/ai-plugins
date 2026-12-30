@@ -205,7 +205,7 @@
 ## `ndf project`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/project.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/project.result.schema.json)
-結果の `metrics`: `applied`（boolean）・`digest`（string）・`dry_run`（boolean）・`elapsed_seconds`（number）・`files`（array of string）・`inputs`（integer）・`measured`（integer）・`out`（string）・`question`（integer）・`unknown`（integer）・`unknown_items`（array of string）・`written`（integer）。`items` の要素: `analyzed`（—）・`cause`（object）・`changes`（array of object）・`declared`（—）・`kept_previous`（boolean）・`key`（string）・`kind`（string）・`merged_by`（—）・`name`（string）・`origin`（string）・`pattern`（string）・`reason`（string）・`result`（string）・`skill`（string）・`source`（string）・`text`（string）・`waits_for`（—）
+結果の `metrics`: `applied`（boolean）・`digest`（string）・`dry_run`（boolean）・`elapsed_seconds`（number）・`files`（array of string）・`inputs`（integer）・`measured`（integer）・`out`（string）・`question`（integer）・`unknown`（integer）・`unknown_items`（array of string）・`written`（integer）。`items` の要素: `analyzed`（—）・`cause`（object）・`changes`（array of object）・`declared`（—）・`facts`（array of object）・`kept_previous`（boolean）・`key`（string）・`kind`（string）・`merged_by`（—）・`name`（string）・`origin`（string）・`pattern`（string）・`question`（object）・`reason`（string）・`recommended`（object）・`result`（string）・`skill`（string）・`source`（string）・`text`（string）・`verdict`（—）・`waits_for`（—）
 
 | 呼び方 | 引数 |
 | --- | --- |
@@ -213,6 +213,7 @@
 | `ndf project branch-strategy` | `verb`（string・必須・位置・値 `init`・`measure`・`write`・`remove`）: init・measure・write・remove<br>`--kind`（string・任意・値 `web-develop`・`web-trunk`・`mobile`・`docs`・`plugin`）: 代表のリポジトリの種類（init は必須。measure・write は候補の先頭にする）<br>`--answers`（string・任意）: 質問への回答（セクションの JSON Pointer → 値）<br>`--result`（string・任意）: write の基盤にする measure の結果（省けば今のセクション、無ければ測り直す）<br>`--digest`（string・任意）: 示した差分のハッシュ。合うときだけ書く<br>`--choice`（string・任意）: 人が差分を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から書くときに必要<br>`--dry-run`（boolean・任意）: init で書かずに差分とハッシュだけを示す<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project check` | `--force`（boolean・任意）: 新しくても古いと判定する（手動の再解析）<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project measure` | `--out`（string・必須）: 測定の結果の保存先（リポジトリの外の一時ディレクトリ）<br>`--budget`（number・任意）: 締め切りの秒（省けば上限の設定の project.measure）<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
+| `ndf project phase` | `--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project protect` | `--digest`（string・任意）: 示した差分のハッシュ。合うときだけ GitHub の設定を変える<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
 | `ndf project schema` | `--out`（string・任意）: 書く先。省けば標準出力 |
 | `ndf project write` | `--measure`（string・必須）: ndf project measure の測定の結果<br>`--answers`（string・任意）: 質問の項目への回答（キー → {value} か {unknown}）<br>`--dry-run`（boolean・任意）: 書かずに差分だけを出す<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所 |
@@ -371,8 +372,9 @@
 ## `ndf settings`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/settings.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/settings.result.schema.json)
-結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 6 つの形のどれかである。各項目の意味は結果のスキーマにある。
+結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 7 つの形のどれかである。各項目の意味は結果のスキーマにある。
 
+- : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
@@ -389,7 +391,7 @@
 | `ndf settings receive` | `--scope`（string・必須・値 `user`・`pc`）: 置き換えるコピーのスコープ<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前 |
 | `ndf settings schema` | `name`（string・任意・位置）: キーの名前（例: queue.concurrency）か、区分（最初の . の前。例: queue）。省けば全部のキーを返す |
 | `ndf settings set` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`value`（string・必須・位置）: 値。文字列のキーならそのまま、ほかは JSON として読む<br>`--scope`（string・必須・値 `pc`・`repo`・`local`・`container`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--choice`（string・任意）: 人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
-| `ndf settings unset` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`--scope`（string・必須・値 `pc`・`repo`・`local`・`container`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--choice`（string・任意）: 人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
+| `ndf settings unset` | `key`（string・必須・位置）: キーの名前（例: worktree.follow_branch）<br>`--scope`（string・必須・値 `user`・`pc`・`repo`・`local`・`container`）: 書くスコープ<br>`--if-revision`（string・任意）: list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る<br>`--by`（string・任意）: 書いた人として記録に残す名前。省けば OS の利用者の名前<br>`--choice`（string・任意）: 人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings upgrades` | `--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所<br>`--apply`（string・任意）: 示された内容のハッシュ。旧いキーを書き換え、済みと当てはまらない項目をまとめて記録する<br>`--done`（string・任意）: 手順で対応した項目の ID。済んだかを確かめてから記録する<br>`--decline`（string・任意）: 行わないと決めた項目の ID。--reason の理由とともに記録する<br>`--reason`（string・任意）: --decline の理由 |
 
 ## `ndf statusline`

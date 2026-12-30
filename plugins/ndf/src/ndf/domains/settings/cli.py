@@ -83,7 +83,9 @@ def _parser() -> argparse.ArgumentParser:
     un = sub.add_parser("unset", help="1 つのキーの値を、1 つのスコープのファイルから消す")
     un.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
     for one in (st, un):
-        one.add_argument("--scope", required=True, choices=writable, help="書くスコープ")
+        # ユーザーの設定は、公開の設定から外したキーを消すときだけ書ける（#7719）
+        scopes_of = [core.USER, *writable] if one is un else writable
+        one.add_argument("--scope", required=True, choices=scopes_of, help="書くスコープ")
         one.add_argument("--if-revision", help=revision)
         one.add_argument("--by", help=by)
         one.add_argument(setting_choice.CHOICE_OPTION, metavar="質問の ID", help=chosen)

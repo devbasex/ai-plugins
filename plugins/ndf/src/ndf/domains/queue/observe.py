@@ -56,6 +56,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -132,6 +133,7 @@ from ndf.domains.queue.shape import (
     FINISHED,
     FIX_ENDED,
     FROZEN,
+    GONE_KEYS,
     KNOWN,
     LAUNCH,
     LOST_RUNS,
@@ -174,6 +176,7 @@ from ndf.domains.queue.shape import (
     waiting_issues,
 )
 from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks, transfers
+from ndf.domains.settings import scopes
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -933,9 +936,16 @@ def _mark_frozen(world: World, main: str, stopped: Sequence[int], states: dict[i
 
 
 def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Sequence[str], at: datetime, resting: bool) -> dict[str, Any]:
-    """1 つのリポジトリの認証を確かめ、起点を測る。`happened` は出来事と人の要望、`resting` は中断の間（判断しない）。"""
+    """1 つのリポジトリの認証を確かめ、起点を測る。`happened` は出来事と人の要望、`resting` は中断の間（判断しない）。
+    公開の設定から外したキーが残っていれば、リポジトリを扱い始めずに理由だけを返す（#7719）。"""
+    left = scopes.gone_at([Path(main)], os.environ)
+    if left is not None:
+        if left != entry.get(GONE_KEYS):
+            print(f"{main}: {left}", file=sys.stderr, flush=True)
+        return {"metrics": None, "reasons": [], GONE_KEYS: left}
     expired = _check_auth(world, main, entry)
-    checked = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
+    checked: dict[str, Any] = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
+    checked[GONE_KEYS] = None
     checked.update(_disk_reason(world, main, entry))  # 作業場所を作るときだけでなく、読み直しのたびに空きを確かめる（#6751）
     checked[FILTER_FAULT] = ticket_target.fault_reason(world, main, entry)
     if expired or checked[FILTER_FAULT]:

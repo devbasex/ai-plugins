@@ -51,6 +51,7 @@ from ndf.domains.queue.shape import (
     DISK,
     FAILED,
     FILTER_FAULT,
+    GONE_KEYS,
     LAUNCH,
     PATROL,
     RELEASE_ASK,
@@ -104,6 +105,7 @@ def _settle_slot(state: dict[str, Any], main: str, number: int, failed: Optional
 # 流してよい範囲の外・リポジトリの `ndf run` が作った開いている PR が上限（設定の `queue.open_pulls`）に達した（#6979）
 LEAVING, DISK_WAIT, MERGE_FULL, FOREIGN_WAIT, OUTSIDE = "leaving", "disk", "merge_full", "foreign", "outside_scope"
 FILTER_WAIT = FILTER_FAULT
+GONE_WAIT = GONE_KEYS
 PULLS_FULL = open_pulls.KEY
 
 
@@ -145,7 +147,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     `ndf run` が作った開いている PR が上限に達したリポジトリ（`open_pulls.full`）は、キューから新しい Issue を始めない。
     デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。
 
-    管理先に接続できないリポジトリは、スロットの渡しのほかは始めない。AI の API に接続できない間は、AI を使うものを始めない（`connections`。#7642）。
+    管理先に接続できないか、外したキーが設定に残るリポジトリは、スロットの渡しのほかは始めない（`_startable_repos`）。AI の API に接続できない間は、AI を使うものを始めない（`connections`。#7642）。
 
     運用の Issue は起動せず、順番が来たらオーガナイザーへ渡す（`_hand_starts`。#7175）。"""
     room = _room(state, world, resting)
@@ -156,7 +158,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     out = _gives(ready, free)
     given = len(out)
     free -= given
-    ready = {main: entry for main, entry in ready.items() if not connections.is_lost(state, connections.TRACKER, main)}
+    ready = _startable_repos(state, ready)
     resumed_verify: dict[str, list[int]] = {}  # この周に起動する ndf verify の続き（環境の parallel に数える）
     for main, entry in ready.items():
         starts, resumed_verify[main], free = _continued_starts(main, entry, world, free)
@@ -171,6 +173,12 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
     out += queued + _discover_starts(roomy, world, free) + _hand_starts(state, ready, queued)
     return [start for start in out if start[2] not in AI_KINDS or not connections.is_lost(state, connections.AI, start[0])]
+
+
+def _startable_repos(state: Mapping[str, Any], ready: Mapping[str, Any]) -> dict[str, Any]:
+    """スロットの渡しのほかを始めてよいリポジトリ。管理先に接続できないもの（#7642）と、公開の設定から外したキーが設定に残るものを除く。
+    外したキーが残れば、起動しても `ndf` がすぐに止まり、続きと承認の回答を計画から失う（#7719）。"""
+    return {m: entry for m, entry in ready.items() if not connections.is_lost(state, connections.TRACKER, m) and not entry.get(GONE_KEYS)}
 
 
 def slot_gives(state: Mapping[str, Any], world: World, resting: bool) -> list[tuple[str, int, str]]:
@@ -327,6 +335,7 @@ def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[st
     kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in exempt and not given else []
     kinds += [DISK_WAIT] if entry.get(DISK) and not given else []
     kinds += [FILTER_WAIT] if entry.get(FILTER_FAULT) else []
+    kinds += [GONE_WAIT] if entry.get(GONE_KEYS) else []
     kinds += [OUTSIDE] if number in outside_scope(entry, [number]) else []
     return kinds + ([FOREIGN_WAIT] if number in foreign_split(entry, own)[1] else [])
 

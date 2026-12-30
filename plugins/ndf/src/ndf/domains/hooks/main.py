@@ -5,7 +5,7 @@
 
 1. 入力を `HookContext` で 1 回だけ解析し、guard の表を順に呼ぶ（`dispatch.run`）
 2. 判定をコントラクト表の形で出す。注入は事象ごとの上限の字数で切る
-3. 計測の 1 行を書く（書けなくても判定は変えない）
+3. 計測の 1 行を書く（書けなくても判定は変えない）。公開の設定から外したキーが残っていれば、その名前も足す
 
 例外・締め切り超え・知らない事象・入力の形の違いは、出力なし・終了コード 0 で通す。ただし締め切り超え（guard を呼ぶ前に
 残りが無い・途中で割り込みが来た）では、事象に当たる `fail_closed` の guard の `on_deadline` を呼び、拒否の理由を返したら
@@ -31,6 +31,8 @@ from ndf.domains.hooks import tables
 
 # 計測の記録の notes で、設定を読めずに既定で動いた理由を持つキー（guard の context-limit と同じ）
 SETTINGS_UNREAD = "settings_unread"
+# 計測の記録の notes で、公開の設定から外したキーが書いてある所と、それを調べられなかった理由を持つキー（#7719）
+SETTINGS_GONE, SETTINGS_GONE_FAILED = "settings_gone", "settings_gone_failed"
 
 
 class _Deadline(BaseException):
@@ -73,10 +75,28 @@ def run_entry(argv: List[str], stdin: Optional[TextIO] = None, stdout: Optional[
         signal.setitimer(signal.ITIMER_REAL, 0)
     if out:
         (stdout or sys.stdout).write(out)
+    _note_gone(record, run.payload)
     record["total_ms"] = round((time.monotonic() - started) * 1000, 3)
     if run.state_dir is not None:
         metrics.write_line(run.state_dir, record)
     return 0
+
+
+def _note_gone(record: dict, payload: Optional[dict]) -> None:
+    """公開の設定から外したキーがあることを、計測の記録に足す（#7719）。guard の判定を書き終えた後に調べ、失敗しても判定を変えない。
+    キーの名前とファイルだけを残し、値は残さない。"""
+    from ndf.core import settings as core_settings
+
+    if payload is None:
+        return
+    try:
+        cwd = payload.get("cwd")
+        found = core_settings.gone_from(Path(cwd) if cwd else None, os.environ)
+        note = {SETTINGS_GONE: "\n".join(f"{g.gone.definition.key}: {g.written.path}" for g in found)} if found else {}
+    except Exception as exc:  # noqa: BLE001 利用者の入力: 記録のための検出の失敗で、hook の結果を変えない
+        note = {SETTINGS_GONE_FAILED: type(exc).__name__}
+    if note:
+        record["notes"] = {**(record["notes"] if "notes" in record else {}), **note}
 
 
 def _state_dir() -> Optional[Path]:

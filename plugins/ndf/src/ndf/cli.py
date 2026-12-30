@@ -39,6 +39,11 @@ LAUNCHER_DIGEST_ENV = identity.env_name("launcher-digest")
 ENTRY_MODULE = "ndf.domains.entry.cli"
 # 状態の保存先を用意せずに呼ぶサブコマンド。`self` は保存先を使わず、`--dry-run` と `status` が保存先を作り・退避しないようにする
 UNPREPARED = frozenset({"self"})
+# 公開の設定から外したキーが残っていても止めないサブコマンド（#7719）。`settings` は直すために、`self` は入れ直しに使い、ほかは会話を
+# 動かすために NDF か Claude Code が呼ぶ。ここに無いものは、後から足したサブコマンドも含めて止める
+KEEPS_RUNNING = frozenset({"settings", "hooks", "statusline", "notify", "relay", "worker", "self"})
+# 外したキーを見つけて、停止理由の文にするモジュール
+GONE_MODULE = "ndf.domains.settings.scopes"
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
 TOOL = "cli"
 
@@ -213,8 +218,12 @@ def _run(args: list[str]) -> int:
 
 
 def _call(name: str, module: str, argv: list[str]) -> int:
-    """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。"""
+    """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。
+    公開の設定から外したキーが残っていれば、呼ばずに止める（`KEEPS_RUNNING` を除く）。"""
     try:
+        gone = None if name in KEEPS_RUNNING else importlib.import_module(GONE_MODULE).gone_for(argv)
+        if gone is not None:
+            return _stop(name, "invalid", gone)
         return importlib.import_module(module).main(argv)
     except SystemExit as exc:
         if exc.code != ARGPARSE_USAGE_EXIT:
