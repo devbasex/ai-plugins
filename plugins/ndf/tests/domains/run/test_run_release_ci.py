@@ -13,6 +13,7 @@ import pytest
 
 from ndf.adapters import ci, github
 from ndf.domains.run import release as run_release
+from ndf.domains.run import release_approval
 from ndf.domains.run import release_ci
 
 from . import test_run_release, test_run_release_commit
@@ -189,7 +190,7 @@ def test_7372_古い方が通っていれば_起動せずにそれを選ぶ(repo
 def test_7372_足して待つチェックが通らないコミットは_渡されても出さない(repo: SimpleNamespace, leak: list[dict]) -> None:
     has(repo, repo.head, check("test"), check("lint"), *leak)
     assert asked(repo)["head"] == repo.head  # 設定に書かなければ、必須のチェックだけで決まる
-    run_release.withdraw(repo.hub, run_release.places.resolve("ndf-run", repo.work), "")
+    release_approval.withdraw(repo.hub, run_release.places.resolve("ndf-run", repo.work), "")
     repo.configure({"checks": ["leak"]})
     has(repo, repo.head, check("test"), check("lint"), *leak)
     assert "leak" in stopped(repo)

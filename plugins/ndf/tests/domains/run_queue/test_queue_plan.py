@@ -319,6 +319,17 @@ class Fake:
     def lift_merges(self, main: str) -> None:
         self.calls.append(("lift_merges",))
 
+    holding_release = False  # 承認済みの版上げのために、衝突する PR のマージを止めているか（#7754）
+
+    def hold_for_release(self, main: str) -> None:
+        self.holding_release = True
+
+    def lift_for_release(self, main: str) -> None:
+        self.holding_release = False
+
+    def release_conflicted(self, main: str, material: Any) -> bool:
+        return False
+
     def issue_closed(self, main: str, number: int) -> bool:
         return number in self.closed
 

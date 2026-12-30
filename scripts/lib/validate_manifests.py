@@ -57,10 +57,10 @@ def read_json(path: Path):
         return json.load(fh)
 
 
-# 版数と Skill 数は plugin.json と marketplace の description に重複して書かれている。
+# 版数は plugin.json と marketplace の description に重複して書かれている。
 # `.claude-plugin/marketplace.json` と Codex 版 plugin.json は build-runtime-plugins.sh の
 # 生成対象ではなく、古い値が残っても JSON としては妥当なため他のチェックに掛からない。
-# 実際に版数と Skill 数の取り残しが繰り返し起きたので、Claude 版 plugin.json を基準に突き合わせる。
+# 実際に版数の取り残しが繰り返し起きたので、Claude 版 plugin.json を基準に突き合わせる。
 #
 # 版数の書式は、引数で受け取った根の下の共有の定義から読む。読み込めないときは素通り
 # させずに止める。書式を持たないまま続けると、版数の突き合わせがすべて素通りする。
@@ -74,15 +74,10 @@ def _version_in_description(lib: Path):
     return module.VERSION_IN_DESCRIPTION
 
 
-# `<数> ... skills` の形で書く規約。版数（8.0.0）や製品名（E2E）の数字を拾わないよう前後が
-# 英数字・ドットでない整数だけを見て、さらに `skills` との間に挟める語を 3 語までに絞る。
-# こうしないと離れた位置にある無関係な数（`8 specialized agents` など）を Skill 数と誤認する。
-DESCRIBED_SKILL_COUNT = re.compile(r"(?<![\w.])(\d+)(?![\w.])(?:\s+[\w/()-]+){0,3}\s+skills\b")
-
-
-def described_skill_count(description: str):
-    found = DESCRIBED_SKILL_COUNT.findall(description)
-    return int(found[-1]) if found else None
+# description は版数と同じ行にある。定義から数えられる数を書くと、Skill を足した PR と版上げの PR が
+# 必ず衝突するので書かない（#7754）。版数（8.0.0）や製品名（E2E）の数字を拾わないよう前後が英数字・ドットで
+# ない整数だけを見て、`skills`・`agents` との間に挟める語を 3 語までに絞る。
+DESCRIBED_COUNT = re.compile(r"(?<![\w.])\d+(?![\w.])(?:\s+[\w/()-]+){0,3}\s+(?:skills|agents)\b")
 
 
 def _bad_fields(manifest_data: Any) -> set[str]:
@@ -205,19 +200,7 @@ class ManifestChecker:
         except (ImportError, AttributeError, OSError) as exc:
             raise VersionPatternUnavailable(str(exc)) from exc
 
-    def manifest_skill_count(self, family: str, runtime: str):
-        names = self.skill_table(family).get(runtime)
-        return None if names is None else len(names)
-
-    def published_skill_count(self, family: str):
-        """ルートマニフェストが公開する Skill 数。Agent Plugins 1.0.0 §6.1 が
-        `skills/` を固定位置と定めており、絞り込みを持たないため実体の数と一致する。"""
-        skills_dir = self.plugin_dir_of(family) / "skills"
-        if not skills_dir.is_dir():
-            return None
-        return len(self.present_skills(family))
-
-    def check_description(self, label: str, manifest: dict, version: str, expected, source: str) -> None:
+    def check_description(self, label: str, manifest: dict, version: str) -> None:
         described_entry = shaped(Described, manifest)
         if described_entry is None:
             return
@@ -227,15 +210,11 @@ class ManifestChecker:
             self.errors.append(f"{label} の description に `(vX.Y.Z)` 形式の版数がない")
         elif found.group(1) != version:
             self.errors.append(f"{label} の description の版数が古い（description: v{found.group(1)} / Claude 版 plugin.json: v{version}）")
-        if expected is None:
-            return
-        # 抽出できないこと自体をエラーにする。素通りさせると、Skill 数の記述を消すか書式を変える
-        # だけでこのチェックを無効化できてしまう。
-        described = described_skill_count(description)
-        if described is None:
-            self.errors.append(f"{label} の description から Skill 数を読み取れない（`<数> ... skills` の形で書く。{source}: {expected}）")
-        elif described != expected:
-            self.errors.append(f"{label} の description の Skill 数が食い違う（description: {described} / {source}: {expected}）")
+        counted = DESCRIBED_COUNT.search(description)
+        if counted:
+            self.errors.append(
+                f"{label} の description に数えられる数がある（{counted.group(0)}）。版数と同じ行にあると版上げの PR と衝突するので書かない"
+            )
 
     def check_versions(self) -> None:
         for family in self.families:
@@ -249,36 +228,16 @@ class ManifestChecker:
                 self.errors.append(f"{family} の claude plugin.json に version がない")
                 continue
             version = versioned.version
-            self.check_description(
-                str(claude_plugin_path.relative_to(self.root)),
-                claude_plugin,
-                version,
-                self.manifest_skill_count(family, "claude"),
-                self.skill_table_name(family, "claude"),
-            )
-            self._check_sibling_manifest(
-                claude_dir / ".codex-plugin/plugin.json",
-                "codex",
-                version,
-                self.manifest_skill_count(family, "codex"),
-                self.skill_table_name(family, "codex"),
-            )
-            # ルートマニフェスト（Agent Plugins 形式）は絞り込みを持たず `skills/` を全件公開する。
-            # description の Skill 数は manifest ではなく実体の数と突き合わせる。
-            self._check_sibling_manifest(claude_dir / "plugin.json", "root", version, self.published_skill_count(family), "skills/ の実体")
+            self.check_description(str(claude_plugin_path.relative_to(self.root)), claude_plugin, version)
+            self._check_sibling_manifest(claude_dir / ".codex-plugin/plugin.json", "codex", version)
+            self._check_sibling_manifest(claude_dir / "plugin.json", "root", version)  # Agent Plugins の形式
             expected_source = "./" + claude_dir.relative_to(self.root).as_posix()
             for plugin in self.claude_marketplace.get("plugins", []):
                 if plugin.get("source") != expected_source:
                     continue
-                self.check_description(
-                    f".claude-plugin/marketplace.json の {plugin.get('name')}",
-                    plugin,
-                    version,
-                    self.manifest_skill_count(family, "claude"),
-                    "claude-skills.txt",
-                )
+                self.check_description(f".claude-plugin/marketplace.json の {plugin.get('name')}", plugin, version)
 
-    def _check_sibling_manifest(self, path: Path, side: str, version: str, expected, source: str) -> None:
+    def _check_sibling_manifest(self, path: Path, side: str, version: str) -> None:
         """Claude 版と並ぶ定義（Codex 版・ルート）があれば、version を Claude 版と比べ、description を確かめる。"""
         if not path.is_file():
             return
@@ -287,7 +246,7 @@ class ManifestChecker:
             self.errors.append(
                 f"{path.relative_to(self.root)} の version が claude 版と食い違う（{side}: {manifest.get('version')} / claude: {version}）"
             )
-        self.check_description(str(path.relative_to(self.root)), manifest, version, expected, source)
+        self.check_description(str(path.relative_to(self.root)), manifest, version)
 
     def check_manifest_skills(self) -> None:
         for family in self.families:

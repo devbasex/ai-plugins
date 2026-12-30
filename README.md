@@ -208,7 +208,9 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v12.21.0** に入る Skill の数は、AI ツールごとに違います。
+**NDFプラグイン v12.21.0** に入る Skill の内訳です。
+
+Skill の数は、AI ツールごとに違います。
 Claude Code向け core 52個、Codex向け core 46個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
 元Skills（52個）の内訳は次のとおりです。
   - Pull Request とレビュー (4): pr, pr-review, fix, pr-tests

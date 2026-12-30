@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue import release_run
 from ndf.domains.queue.shape import APPROVE_OPTION
-from ndf.domains.run import lock, release
+from ndf.domains.run import lock, release, release_approval, release_hold
 
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
@@ -26,6 +26,15 @@ class ReleaseOps:
 
     def releasing(self: Any, main: str) -> bool:
         return self._alive(main, RELEASE)
+
+    def hold_for_release(self: Any, main: str) -> None:
+        """承認した版上げの PR と衝突する PR のマージを止める（`release_hold`。#7754）。"""
+        folder = self._run_folder(main)
+        release_hold.hold_approved(folder, release_approval.held_record(folder / release_approval.APPROVAL_FILE))
+
+    def lift_for_release(self: Any, main: str) -> None:
+        """計画が書いた、版上げのためのマージの止めを外す。"""
+        release_hold.lift(self._run_folder(main))
 
     def release_result(self: Any, main: str) -> dict[str, Any]:
         """終わった版上げの結果（`release_run.ended_release`）。"""
@@ -59,5 +68,5 @@ class ReleaseOps:
         release.ask_approval(self._run_folder(main))
 
     def withdraw_release(self: Any, main: str, pull: str) -> None:
-        """変更要求の付いた、承認を待つ版上げを取り下げる（`release.withdraw`。#7280）。"""
-        release.withdraw(self._hub(main), self._run_folder(main), pull)
+        """変更要求の付いた、承認を待つ版上げを取り下げる（`release_approval.withdraw`。#7280）。"""
+        release_approval.withdraw(self._hub(main), self._run_folder(main), pull)

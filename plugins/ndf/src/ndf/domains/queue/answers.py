@@ -11,6 +11,7 @@
 版上げの PR を作らないリリースは、バージョンと固定したコミットを挙げて問う（#7133）。
 揃わない間は理由を `held` に残して知らせず、周ごとに読み直す（`recheck`）。PR の先頭が材料の先頭から進んだ Issue は、回答を付けずに `ndf run` を
 流し直し、承認の工程に新しい先頭の材料を作らせる。同じ先頭で流し直すのは 1 回だけにする（`_remake`。#6590）。
+問うている間に版上げの PR が衝突したら、質問を取り下げて版上げに PR を作り直させる（`_remake_release`。#7754）。
 
 コマンドは今の計画を読んで確かめてから回っている周へ送り、周は受け取るときにもう一度確かめて書く（送った後に待ちが変わっても、
 違う先頭を承認にしない）。Issue への回答は `answers` に置き、周はその場で `ndf run <番号> --approve`（却下なら `--reject <理由>`）を起動する。
@@ -40,6 +41,7 @@ from ndf.domains.queue.shape import (
     RELEASE_RUN,
     RELEASE_STOP,
     REMADE,
+    RUNNING,
     TRACKER,
     WAITING,
     drop_row,
@@ -174,6 +176,34 @@ def _remake(world: World, main: str, entry: dict[str, Any], row: Mapping[str, An
     resume_waiting(entry, row["issue"])
 
 
+def _remake_release(world: World, main: str, entry: dict[str, Any]) -> bool:
+    """承認を待つ版上げの PR がマージ先と衝突していれば、質問を取り下げて同じ幅で起動させ、真を返す（#7754）。起動した版上げが PR を
+    作り直して、もう一度問う。PR を作らない版上げと、本番ブランチを戻す PR（バージョンを持たない）は対象にしない。"""
+    run = entry[RELEASE_RUN]
+    material = run["approval"]
+    if not material.get("pr") or "version" not in material:
+        return False
+    try:
+        if not world.release_conflicted(main, material):
+            return False
+    except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、質問を残して次の周で読み直す
+        print(f"版上げの PR {material['pr']} が衝突しているかを読めない: {exc}", file=sys.stderr, flush=True)
+        return False
+    entry[RELEASE_RUN], entry[RELEASE_HELD] = None, None
+    entry["release"] = entry[RELEASE_ANSWER] = run["level"]  # 起動する前の判断が、待たせたり別の種別に変えたりしない
+    return True
+
+
+def guard_release(world: World, main: str, entry: Mapping[str, Any]) -> None:
+    """版上げの承認を受けたら、その PR と衝突する PR のマージを止める（#7754）。起動した版上げが止めを引き継ぐので、動いている間は触らず、
+    終わったら外す。"""
+    state = release_state(entry)
+    if state == APPROVED:
+        world.hold_for_release(main)
+    elif state != RUNNING:
+        world.lift_for_release(main)
+
+
 def recheck(world: World, main: str, entry: dict[str, Any]) -> None:
     """承認をまだ問わない Issue と版上げを読み直し、揃ったものを問う。Issue は記録の材料も読み直し、先頭が進んでいれば作り直させる。"""
     remade = entry.setdefault(REMADE, [])  # 前の形の計画の途中の周には項目が無い
@@ -183,6 +213,8 @@ def recheck(world: World, main: str, entry: dict[str, Any]) -> None:
         replace_row(entry, APPROVALS, row)
         if row[HELD]:
             _remake(world, main, entry, row)
+    if release_state(entry) == WAITING and _remake_release(world, main, entry):
+        return
     run = entry[RELEASE_RUN]
     if release_state(entry) == WAITING and run.get(HELD):
         entry[RELEASE_RUN] = ask_release(world, main, run["level"], {k: v for k, v in run.items() if k != "level"})

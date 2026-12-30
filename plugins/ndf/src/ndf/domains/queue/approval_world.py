@@ -34,6 +34,11 @@ class ApprovalOps:
         verdict = ci.read(hub.check_runs(pull.head_sha), required, []).verdict
         return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
 
+    def release_conflicted(self: Any, main: str, material: Mapping[str, Any]) -> bool:
+        """承認を待つ版上げの PR が、開いたままマージ先と衝突しているか（#7754）。"""
+        pull = self._approval_pull(self._hub(main), material)
+        return pull is not None and pull.state == "open" and not pull.merged and pull.mergeable is False
+
     def issue_approved(self: Any, main: str, number: int) -> bool:
         """Issue の承認が無いために止まった `ndf run` の後に、その Issue を承認する回答が届いたか（#7680）。"""
         note = stops.read(self._run_folder(main), [number]).get(number)
