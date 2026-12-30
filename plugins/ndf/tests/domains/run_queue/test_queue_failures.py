@@ -166,6 +166,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     monkeypatch.chdir(tmp_path)
     entry = {
+        "authors": "all",  # 範囲を絞らない（読めていないと、キューの #2 は範囲の外になる）
         "running": [1],
         "queue": [2],
         "stuck": [{"issue": 3, "reason": "検査が落ちた"}],
@@ -203,7 +204,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "repo": str(tmp_path),
         "priority": None,
         "scope": None,
-        "authors": None,
+        "authors": "all",
         "assignee": "all",
         "assignee_note": None,
         "outside": 0,
