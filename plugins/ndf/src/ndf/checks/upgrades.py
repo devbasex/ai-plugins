@@ -5,7 +5,7 @@
   足したときと同じく、項目かマーカーの新しいファイルが必要になる
 - 項目が済んだかを見るキー（`set_any`）は、リポジトリに置けて、この NDF にあるキーである。守りのキーを見る項目は、人の承認が必要
 
-説明の文だけの変更は、利用者の対応を変えないのでダイジェストに入れない。
+説明の文（注釈 `x-ndf` の `public` と `trouble` を含む）だけの変更は、利用者の対応を変えないのでダイジェストに入れない。
 """
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ SHAPES = {upgrades.ITEMS: f"{SCHEMA}#/$defs/Item", upgrades.NONE: f"{SCHEMA}#/$d
 KEY_DIGEST_LEN = 12
 # ダイジェストに入れない、説明だけの欄
 PROSE = frozenset({"description", "description_en", "title", "$comment"})
+# キーの注釈と、その中でダイジェストに入れない説明だけの項目（値ごとの意味 `choices` は、選ぶ人の対応を変えうるので入れる。#7719）
+NOTES = "x-ndf"
+EXPLAINING = settings.EXPLAINS - {"choices"}
 
 
 def _schema_core(node: Any, defs: Mapping[str, Any], seen: tuple[str, ...] = ()) -> Any:
@@ -37,6 +40,9 @@ def _schema_core(node: Any, defs: Mapping[str, Any], seen: tuple[str, ...] = ())
     if isinstance(ref, str) and ref not in seen:
         node = {**defs[ref.rpartition("/")[2]], **{k: v for k, v in node.items() if k != "$ref"}}
         seen = (*seen, ref)
+    if isinstance(node.get(NOTES), dict):
+        kept = {k: v for k, v in node[NOTES].items() if k not in EXPLAINING}
+        node = {**{k: v for k, v in node.items() if k != NOTES}, **({NOTES: kept} if kept else {})}
     # `properties` の下はキーの名前なので、説明の欄と同じ名前のキーを落とさない
     return {
         k: {name: _schema_core(sub, defs, seen) for name, sub in v.items()} if k == "properties" else _schema_core(v, defs, seen)

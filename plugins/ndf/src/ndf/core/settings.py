@@ -12,12 +12,12 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
-from ndf import identity, place_paths
+from ndf import identity, place_paths, values
 from ndf.adapters import git_layout
 
 # 設定のスコープ。後ろほど優先する
@@ -61,8 +61,6 @@ ISSUE_SCOPE = "queue.scope"
 ISSUE_ASSIGNEE = "queue.assignee"
 # 知らないキーの誤りの文に示す、名前の近いキーの数
 NEAR_KEYS = 3
-# 注釈 `x-ndf` のうち、人へ見せる説明だけの項目。これだけを持つ項目は、1 つのキーとして分けない（#7649）
-EXPLAINS = frozenset({"trouble", "choices"})
 # 一覧の項目の中のキーを指す、キーの名前のマーカー（`deploy_environments[].approval`）
 EACH = "[]"
 META = ("version", "$schema", COPIED)
@@ -84,6 +82,10 @@ class SettingsError(Exception):
     """設定を読めない・バージョンを知らない・値の形が違う・キーを知らない。既定へ倒さずに止まる。"""
 
 
+# 注釈 `x-ndf` のうち、人へ見せる説明だけの項目に付けるマーカー
+_EXPLAINS_ONLY = {"explains": True}
+
+
 @dataclass(frozen=True)
 class Rules:
     """注釈 `x-ndf`。書かないときの値は、スコープを持つ前と同じ動き（リポジトリだけに置ける上書きのキー）になる。"""
@@ -102,8 +104,13 @@ class Rules:
     pending: bool = False  # 値を使う側を、まだこの設定へ移していない
     on_since: Optional[str] = None  # フィーチャートグルの既定を On にしたバージョン。Off の間は None
     issue: Optional[int] = None  # フィーチャートグルを入れた Issue の番号
-    trouble: Optional[str] = None  # この設定が効く困りごと（#7649）
-    choices: Optional[Mapping[str, str]] = None  # 値（`choice_name` の形）→ その値の意味（#7649）
+    trouble: Optional[str] = field(default=None, metadata=_EXPLAINS_ONLY)  # この設定が効く困りごと（#7649）
+    choices: Optional[Mapping[str, str]] = field(default=None, metadata=_EXPLAINS_ONLY)  # 値（`choice_name` の形）→ その値の意味（#7649）
+    public: Optional[str] = field(default=None, metadata=_EXPLAINS_ONLY)  # 公開の設定に置く理由の種類（#7719）
+
+
+# 注釈 `x-ndf` のうち、人へ見せる説明だけの項目の名前。これだけを持つ項目は、1 つのキーとして分けない（#7649）
+EXPLAINS = frozenset(f.name for f in fields(Rules) if f.metadata)
 
 
 @dataclass(frozen=True)
@@ -145,6 +152,22 @@ class Written(NamedTuple):
 class Unused(NamedTuple):
     written: Written
     reason: str
+
+
+class GoneKey(NamedTuple):
+    """公開の設定から外したキー（#7719）。`reason` は外した理由の種類、`then` は外した時点の既定（無かったキーでは None）。"""
+
+    definition: Definition
+    reason: str
+    then: Any
+
+
+class GoneValue(NamedTuple):
+    """外したキーが書いてある所。`root` は、ファイルが属する作業場所かメインディレクトリ（ユーザー・所有PC では None）。"""
+
+    gone: GoneKey
+    written: Written
+    root: Optional[Path]
 
 
 @dataclass(frozen=True)
@@ -208,12 +231,17 @@ def _declared() -> dict[str, tuple[dict[str, Any], tuple[str, ...]]]:
     }
 
 
+def _key_prefix(file: str) -> tuple[str, ...]:
+    """設定のファイル `file` のキーの名前の接頭辞。`settings.json` のキーには付けない。"""
+    return () if file == SHARED_FILE else (file.removesuffix(".json"),)
+
+
 @cache
 def definitions() -> dict[str, Definition]:
     """この NDF が知る全部のキー（キーの名前の順）。"""
     out = {}
     for file, (schema, main_keys) in _declared().items():
-        prefix = () if file == SHARED_FILE else (file.removesuffix(".json"),)
+        prefix = _key_prefix(file)
         defs = schema["$defs"] if "$defs" in schema else {}
         for at, node, apart in _keys_in(schema, defs, ()):
             key = ".".join((*prefix, *at))
@@ -243,6 +271,27 @@ def _sub_keys() -> dict[str, Definition]:
             schema = _declared()[found.file][0]
             walk(found, found.schema, schema["$defs"] if "$defs" in schema else {}, ())
     return dict(sorted(out.items()))
+
+
+@cache
+def _rename_rows() -> list[dict[str, Any]]:
+    return _read_contract(values.SETTINGS_RENAMES_TABLE.removesuffix(".json"))["rows"]
+
+
+def gone_keys() -> dict[str, GoneKey]:
+    """外したキーの名前 → 外したキー（改名表の、理由 `reason` を持つ行。#7719）。
+
+    hook も読むので、`jsonschema` に依存する `ndf.contracts.settings_renames` を通さない。どのスコープに書いてあっても見つける。"""
+    out = {}
+    for row in _rename_rows():
+        if "reason" not in row:
+            continue
+        file, at = place_paths.name_in_place(row["file"]), tuple(row["old"].removeprefix("/").split("/"))
+        key = ".".join((*_key_prefix(file), *at))
+        rules = Rules(scopes=(*HOST_SCOPES, REPO, LOCAL))
+        found = Definition(key, file, at, at[0] in _declared()[file][1], {}, rules)
+        out[key] = GoneKey(found, row["reason"], row.get("then"))
+    return out
 
 
 def choice_name(value: Any) -> str:
@@ -511,6 +560,31 @@ class Settings:
             out.append(Written(LAUNCH, _from_env(self.env[name], found.schema), name))
         return out
 
+    def gone(self) -> list[GoneValue]:
+        """書いてある、公開の設定から外したキー（優先の低いスコープから。#7719）。
+
+        読めないファイルは飛ばす。読めないことは、そのファイルを読むコマンドが今までどおり知らせる。"""
+        out = []
+        rows = gone_keys().values()
+        for scope in (*HOST_SCOPES, REPO, LOCAL):
+            for row in rows:
+                found = row.definition
+                path = self._path(scope, found)
+                present, value = (False, None) if path is None else self._if_readable(scope, path, found)
+                if path is not None and present:
+                    root = None if scope in HOST_SCOPES else path.parent.parent
+                    out.append(GoneValue(row, Written(scope, value, self.shown(path)), root))
+        return out
+
+    def _if_readable(self, scope: str, path: Path, found: Definition) -> tuple[bool, Any]:
+        """ファイル `path` に書いてあるキー `found` の（有無, 値）。ファイルを読めなければ、無いとする。"""
+        host = scope in HOST_SCOPES
+        try:
+            data = self._load(scope, path, SHARED_FILE if host else found.file)
+            return (False, None) if data is None else value_at(data, found.key.split(".") if host else found.pointer)
+        except SettingsError:  # 読めないファイルは、それを読むコマンドが知らせる
+            return False, None
+
     def unknown(self) -> list[Unused]:
         """ユーザー・所有PC のファイルにある、この NDF が知らないキー（`value` はキーの名前）。"""
         out = []
@@ -600,13 +674,27 @@ def take_unread() -> list[str]:
     return got
 
 
+def _checkout_of(cwd: Optional[Path]) -> Optional[Path]:
+    """`cwd` を含む作業場所の根（`.git` のある所）。リポジトリの外なら None。"""
+    here = None if cwd is None else Path(os.path.realpath(cwd))
+    return next((b for b in ((here, *here.parents) if here is not None else ()) if (b / ".git").exists()), None)
+
+
+def gone_from(cwd: Optional[Path], env: Mapping[str, str]) -> list[GoneValue]:
+    """`cwd` を含む作業場所・そのメインディレクトリの個人設定・ユーザー・所有PC に書いてある、外したキー（git を起動しない。#7719）。"""
+    if not gone_keys():
+        return []
+    base = _checkout_of(cwd)
+    main = None if base is None else git_layout.main_of(base) or base
+    return Settings(base, main, env).gone()
+
+
 def opened_from(cwd: Optional[Path], env: Mapping[str, str]) -> Settings:
     """`cwd` を含むリポジトリのメインディレクトリから見た設定（git を起動しない）。
 
     リポジトリと個人設定はメインディレクトリから読むので、リポジトリだけに置けるキーを作業場所ごとに変える読み手には使わない。
     `cwd` が None・リポジトリの外・メインディレクトリを求められなければ、ユーザー・所有PC と環境変数だけの設定。"""
-    here = None if cwd is None else Path(os.path.realpath(cwd))
-    base = next((b for b in ((here, *here.parents) if here is not None else ()) if (b / ".git").exists()), None)
+    base = _checkout_of(cwd)
     main = git_layout.main_of(base) if base is not None else None
     return Settings(main, main, env) if main is not None else Settings(None, None, env)
 

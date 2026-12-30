@@ -1,17 +1,22 @@
 """`ndf settings schema`・`list`・`get`: キーの定義と、今効いている値・決めたスコープ・使わなかった値を返す（#6247）。
 
 値を解くのは `ndf.core.settings` で、ここは場所（作業場所とメインディレクトリ）を求めて結果 JSON にする。何も書かない。
+公開の設定から外したキーが残っているときに、`ndf` のコマンドを始める前に止める停止理由の文も、ここが作る（#7719）。見つけるのは `ndf.core.settings`
+（hook も同じ関数を使う）である。
 """
 
 from __future__ import annotations
 
+import json
 import os
+import shlex
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli, identity
-from ndf.adapters import git
-from ndf.contracts import result
+from ndf.adapters import git, secret_lines
+from ndf.contracts import result, settings_renames
 from ndf.core import places
 from ndf.core import settings as core
 
@@ -26,6 +31,10 @@ RETIRED_GUIDE = (
     "マシンで決める値は所有PC に書く（コンテナの外は --scope pc、中は PC の pc.json に書いて ndf settings receive --scope pc で渡す）。"
     "リポジトリで決める値は --scope repo、その clone だけの値は --scope local で書く"
 )
+
+# 扱うリポジトリのディレクトリを渡す引数の名前。`--repo` には <所有者>/<リポジトリ> を渡すコマンドもあり、ディレクトリのときだけ見る
+REPO_OPTIONS = ("--root", "--cwd", "--repo")
+ISSUE_GUIDE = "変える必要がある値なら、消す前に NDF のリポジトリの Issue に、値と困っていることを書く"
 
 
 def stamp() -> dict[str, Any]:
@@ -92,6 +101,90 @@ def unknown_item(one: core.Unused) -> dict[str, Any]:
     return {"kind": "unknown-setting", "key": one.written.value, "scope": one.written.scope, "path": one.written.path, "reason": one.reason}
 
 
+# --- 公開の設定から外したキー（#7719）---
+
+
+def gone_line(gone: core.GoneKey, value: Any) -> str:
+    """外したキー 1 つの、書いてある値・外した理由・消した後の動き。秘密の形の値は出さない。"""
+    reasons = {"internal": "NDF が内部で決める値にした", "constant": "値を固定した", "unused": "読む所が無かった"}
+    wrote = "秘密の形なので出さない" if secret_lines.contains_secret(value) else json.dumps(value, ensure_ascii=False)
+    then = "" if gone.then is None else f"（外した時点の既定は {json.dumps(gone.then, ensure_ascii=False)}）"
+    if gone.reason == "unused":
+        after = "消しても動きは変わらない"
+    elif gone.then is not None and value == gone.then:
+        after = "消すと NDF の値で動く。書いてある値は、外した時点の既定と同じである"
+    else:
+        after = "消すと、NDF の値で動く"
+    return f"- {gone.definition.key}: 書いてある値は {wrote}。{reasons[gone.reason]}{then}。{after}"
+
+
+def gone_step(found: core.GoneValue, env: Mapping[str, str]) -> str:
+    """外したキーを消すために、次にすること。"""
+    key, scope = found.gone.definition.key, found.written.scope
+    if scope == core.REPO:
+        return settings_renames.migrate_steps(found.root)
+    unset = f"ndf settings unset {key} --scope {scope}"
+    if scope == core.LOCAL:
+        return f"{unset} --root {shlex.quote(str(found.root))} を打つ"
+    if core.in_container(env):
+        return f"コンテナの中のファイルは渡されたコピーなので、元の PC で {unset} を打ち、ndf settings receive --scope {scope} で渡し直す"
+    return f"{unset} を打つ"
+
+
+def gone_text(found: Iterable[core.GoneValue], env: Mapping[str, str]) -> str:
+    """見つけた外したキーの全部を、ファイルごとに並べた、停止理由の文。"""
+    files: dict[tuple[Optional[Path], Optional[str]], list[core.GoneValue]] = {}
+    for one in found:
+        files.setdefault((one.root, one.written.path), []).append(one)
+    lines = []
+    for (_root, path), rows in files.items():
+        lines.append(f"{path} に、公開の設定から外したキーがあるので止まった。")
+        lines += [gone_line(one.gone, one.written.value) for one in rows]
+        lines += [f"次にすること: {step}" for step in dict.fromkeys(gone_step(one, env) for one in rows)]
+    return "\n".join([*lines, ISSUE_GUIDE])
+
+
+def gone_at(places: Iterable[Optional[Path]], env: Mapping[str, str]) -> Optional[str]:
+    """`places` を含む作業場所のどれかと、ユーザー・所有PC に外したキーがあれば、停止理由の文。無ければ None。"""
+    # 同じファイルを 2 度並べない（どの場所から見ても、ユーザー・所有PC のファイルは同じ）
+    found = {(one.root, one.written.scope, one.gone.definition.key): one for at in places for one in core.gone_from(at, env)}
+    return gone_text(found.values(), env) if found else None
+
+
+def _named_dirs(argv: Sequence[str]) -> list[Path]:
+    """引数 `argv` が、扱うリポジトリとして名指ししたディレクトリ。"""
+    named = []
+    for name, following in zip(argv, [*argv[1:], ""]):
+        option, eq, value = name.partition("=")
+        if option in REPO_OPTIONS:
+            named.append(Path(value if eq else following))
+    return [path for path in named if path.is_dir()]
+
+
+def gone_for(argv: Sequence[str]) -> Optional[str]:
+    """サブコマンドを引数 `argv` で呼ぶ前に止めるための、停止理由の文（止めないなら None）。打った場所と、引数が名指ししたリポジトリを見る。"""
+    if not core.gone_keys():
+        return None
+    return gone_at([Path.cwd(), *_named_dirs(argv)], os.environ)
+
+
+def gone_item(one: core.GoneValue, env: Mapping[str, str]) -> dict[str, Any]:
+    """書いてある、公開の設定から外したキー（#7719）。値は使わない。"""
+    row, wrote = one.gone, one.written
+    return {
+        **{"kind": "gone-setting", "key": row.definition.key, "scope": wrote.scope, "path": wrote.path},
+        **{"value": secret_lines.masked_value(wrote.value), "reason": row.reason},
+        **({} if row.then is None else {"then": row.then}),
+        "next": gone_step(one, env),
+    }
+
+
+def _still_unknown(unknown: list[core.Unused], left: list[core.GoneValue]) -> list[core.Unused]:
+    """知らないキーのうち、外したキーとして返すもの（`left`）と、それを入れた区分を除いたもの。"""
+    names = {(one.written.scope, one.gone.definition.key) for one in left}
+    return [u for u in unknown if not any(s == u.written.scope and f"{key}.".startswith(f"{u.written.value}.") for s, key in names)]
+
+
 def _written_items(opened: core.Settings, scope: str) -> list[dict[str, Any]]:
     """スコープ `scope` に書いてある値だけ。既定のスコープは、既定の値を持つキーの全部。"""
     out = []
@@ -124,15 +217,23 @@ def value_list(root: Path, scope: Optional[str]) -> dict[str, Any]:
             items = [value_item(opened.resolve(key)) for key in core.definitions()]
         else:
             items = _written_items(opened, scope)
-        unknown = [unknown_item(u) for u in opened.unknown() if scope in (None, u.written.scope)]
+        left = [one for one in opened.gone() if scope in (None, one.written.scope)]
+        unknown = [unknown_item(u) for u in _still_unknown(opened.unknown(), left) if scope in (None, u.written.scope)]
         retired = [unknown_item(u) for u in opened.retired()] if scope is None else []
         metrics = {**stamp(), "revisions": opened.revisions, "copied": opened.copied()}
     except core.SettingsError as exc:
         return result.stopped(TOOL, "invalid", str(exc))
-    note = f"。知らないキーが {len(unknown)} 個ある" if unknown else ""
+    note = f"。公開の設定から外したキーが {len(left)} 個書いてあり、使わない（消し方は items の next）" if left else ""
+    note += f"。知らないキーが {len(unknown)} 個ある" if unknown else ""
     if retired:
         note += f"。廃止したコンテナのスコープに {len(retired)} 個の値があり、使わない（{RETIRED_GUIDE}）"
-    return result.result(TOOL, result.OK, f"設定の値は {len(items)} 個{note}", [*items, *unknown, *retired], metrics)
+    return result.result(
+        TOOL,
+        result.OK,
+        f"設定の値は {len(items)} 個{note}",
+        [*items, *[gone_item(one, os.environ) for one in left], *unknown, *retired],
+        metrics,
+    )
 
 
 def got(root: Path, key: str) -> dict[str, Any]:
