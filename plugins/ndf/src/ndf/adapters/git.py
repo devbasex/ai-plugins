@@ -767,9 +767,9 @@ class Git:
         """完全な参照の名前（`refs/heads/<名前>` など）があるか。git の失敗（終了コード 1 以外）は `GitError`。"""
         return self._probe("参照", "show-ref", "--verify", "--quiet", "--", ref)
 
-    def log_of(self, rev: str, *options: str) -> str:
-        """`git log <options> <rev>` の標準出力。`rev` は ref か範囲（`a..b`）で、option として読ませない（3364-7）。"""
-        return self.run("log", *options, END_OF_OPTIONS, rev)
+    def log_of(self, rev: str, *options: str, paths: Sequence[str] = ()) -> str:
+        """`git log <options> <rev> -- <paths>` の標準出力。`rev` は ref か範囲（`a..b`）で、option として読ませない（3364-7）。"""
+        return self.run("log", *options, END_OF_OPTIONS, rev, "--", *paths)
 
     def diff_between(self, a: str, b: str, *options: str) -> str:
         """`git diff <options> <a> <b>` の標準出力。`a`・`b` を option として読ませない（3364-7）。"""

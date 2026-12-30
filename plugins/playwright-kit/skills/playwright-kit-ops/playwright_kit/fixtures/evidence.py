@@ -7,7 +7,8 @@ fixture と組み合わせて、test 関数ごとに以下を自動収集する:
   (設定の ``verify_tls`` と Basic 認証も同じ fixture で渡す)
 - trace: ``context.tracing.start`` / ``stop`` (``--pwk-no-evidence`` で無効化)
 - console.error / pageerror: page listener として attach
-  (``tolerated_console_errors`` / ``tolerated_page_errors`` でフィルタ)
+  (``tolerated_console_errors`` / ``tolerated_page_errors`` でフィルタ)。
+  フィルタに当たらないものが 1 件でも残れば teardown で test を FAIL にする
 
 artifact の出力先は ``--pwk-out-dir`` (default: ``./reports/<run-id>/``)。
 test 関数 ID から sub-dir を作って 1 test = 1 dir で隔離する。
@@ -19,6 +20,7 @@ import datetime as _dt
 import hashlib
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
@@ -212,12 +214,16 @@ class PwkEvidence:
         return bool(self.console_errors or self.page_errors)
 
     def runtime_error_summary(self) -> str:
-        parts: list[str] = []
-        if self.page_errors:
-            parts.append(f"pageerror {len(self.page_errors)} 件")
-        if self.console_errors:
-            parts.append(f"console.error {len(self.console_errors)} 件")
-        return "Runtime errors detected: " + ", ".join(parts) if parts else ""
+        """種類ごとの件数と本文。同じ本文の繰り返しは 1 行にまとめて回数を付ける。"""
+        counts: list[str] = []
+        lines: list[str] = []
+        for kind, errors in (("pageerror", self.page_errors), ("console.error", self.console_errors)):
+            if not errors:
+                continue
+            counts.append(f"{kind} {len(errors)} 件")
+            for text, n in Counter(errors).items():
+                lines.append(f"- {kind}: {text}" + (f" (x{n})" if n > 1 else ""))
+        return "\n".join(["Runtime errors detected: " + ", ".join(counts), *lines]) if counts else ""
 
 
 # ---------------------------------------------------------------------------
@@ -340,6 +346,8 @@ def pwk_evidence(
     - ``context.tracing.start/stop`` を裏で実行 (有効時)
     - ``--pwk-overlay`` 指定時は ``overlay.OVERLAY_INIT_SCRIPT`` を ``context.add_init_script``
       で全 page に inject する
+    - trace と HAR の確認の後、許容パターンに当たらない console.error / pageerror が
+      1 件でもあれば ``pytest.fail`` で test を失敗させる
     - ``pytest_runtest_makereport`` から FAIL 時に ``pwk_evidence`` の状態を確認可能
     """
     enabled = not bool(pytestconfig.getoption("pwk_no_evidence", default=False))
@@ -382,3 +390,18 @@ def pwk_evidence(
             ev.stop_tracing(context)
         finally:
             ev.confirm_har()
+
+    if ev.has_runtime_errors:
+        # pytrace=False: fixture のソースが report.md の失敗の欄 (先頭 2000 文字) を埋めないようにする
+        pytest.fail(ev.runtime_error_summary(), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _pwk_runtime_errors_autouse(request) -> None:
+    """``page`` を要求する test に ``pwk_evidence`` を必ず付け、JS エラーの判定を効かせる。
+
+    body_check などの設定・marker で無効にできる機能には頼らない。設定ファイルを
+    読んでいない session では、ほかの autouse と同じく何もしない。
+    """
+    if "page" in request.fixturenames and request.getfixturevalue("_pwk_config_optional") is not None:
+        request.getfixturevalue("pwk_evidence")

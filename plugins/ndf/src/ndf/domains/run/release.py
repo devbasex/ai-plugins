@@ -866,7 +866,7 @@ def _land_pull(run: Run, pull: github.Pull, version: Optional[str], method: str)
         raise _held_on_github(run, pull, version, release_route.route(run))
     try:
         tell = check_waits.teller(places.prepare("ndf-run", run.git.workdir()), check_waits.RELEASE)
-        outcome = on_github.send_merge(run.hub, pull, method, limits.seconds("test-run.ci-wait"), tell)
+        outcome = on_github.send_merge(run.hub, pull, method, limits.seconds("test-run.ci-wait"), on_github.Hooks(tell))
     except on_github.ReviewMissing as short:
         raise _held_on_github(run, pull, version, approval_route.github_route()) from short
     if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:

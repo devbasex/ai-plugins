@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
-from ndf.domains.relay import account_budget, account_choice, account_decide, accounts, plan_claude
+from ndf.domains.relay import account_budget, account_choice, account_decide, account_effective, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import account, ai, flow, login
 from ndf.domains.run.outside import Failed, Outside
@@ -67,6 +67,9 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(claude, "relay_checks", plan_claude)  # エントリポイントが差し込む中継の確かめ
     monkeypatch.setattr(launch_slot, "gate", gate)
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
+    # 管理の設定は一時ディレクトリから読ませる（動かすマシンの /etc に管理の設定があると、API キーが候補から外れる）
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (tmp_path / "etc" / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", tmp_path / "etc" / "managed-settings.d")
     for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")

@@ -1145,6 +1145,20 @@
             "description_en": "Whether ndf run judges, before coding, if the design document or screen mock must be made first and records the verdict in the issue; after coding, it also requires the design chapters and screen mocks to match the code and lists them in the approval before production"
           }
         },
+        "issue_approval": {
+          "type": "boolean",
+          "default": false,
+          "description": "ndf run が、着手・題と本文を AI へ渡す所・マージの直前で、本人のほかの人が書いた Issue の題と本文を確かめるか。承認の無い内容があれば、AI へ渡さず、マージもせずに止まる。Off なら確かめず、今の題と本文をそのまま使う。リポジトリと個人設定には置けない（作業する AI が書き換えて、守りを外せないようにするため）",
+          "x-ndf": {
+            "scopes": ["user", "pc", "launch"],
+            "merge": "min",
+            "applies": "launch",
+            "since": "12.20.13",
+            "on_since": null,
+            "issue": 7595,
+            "description_en": "Whether ndf run checks issue titles and bodies written by others at the start, before giving them to an AI and before merging, and stops when the content is not approved"
+          }
+        },
         "safety_check": {
           "type": "boolean",
           "default": false,

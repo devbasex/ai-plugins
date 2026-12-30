@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ndf.domains.backlog import cli, settle_decide
+from ndf.domains.backlog import settle_decide
+from ndf.domains.run import issues_cli
 
 TEST = "tests/domains/backlog/test_x.py::test_reproduces_2701"
 PATCH = "@@ -0,0 +1,3 @@\n+def test_reproduces_2701():\n+    assert True\n"
@@ -18,7 +19,7 @@ def _pull(merged: bool = True, merged_at: str = "2026-11-14T00:00:00Z") -> dict:
 def _settle(capsys, last_result, tmp_path: Path, rows: list, *extra: str) -> dict:
     path = tmp_path / "settle.json"
     path.write_text(json.dumps({"settle": rows}))
-    cli.main(["settle", "--repo", "acme/widgets", "--file", str(path), *extra])
+    issues_cli.main(["settle", "--repo", "acme/widgets", "--file", str(path), *extra])
     return last_result(capsys.readouterr().out)
 
 

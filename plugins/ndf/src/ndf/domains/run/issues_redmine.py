@@ -182,21 +182,23 @@ class RedmineIssues(ReusedFiling):
     def is_closed(self, number: int) -> bool:
         return bool(read.ticket(self.ctx, number).is_closed)
 
-    def start_settled(self, number: int) -> bool:
-        """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのマーカーが外れている）。"""
-        body = self.body(number)
-        return start_conditions.conditions_settled(body, marks_of(body))
+    def start_settled(self, number: int, body: Optional[str] = None) -> bool:
+        """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのマーカーが外れている）。
+        `body` があれば、条件は今の本文の代わりにそこから読む（承認の検証の基準の本文。#7595）。"""
+        now = self.body(number)
+        return start_conditions.conditions_settled(now if body is None else body, marks_of(now))
 
     def is_operation(self, number: int) -> bool:
         """運用の Issue か（マーカー `operation.LABEL`。#7174）。"""
         return operation.LABEL in marks_of(self.body(number))
 
-    def approval_required(self, number: int) -> Optional[str]:
-        """承認の前にマージしないマーカーか、本文にその求めがあれば、その出どころ（マーカーか、当たった本文の文。#6359）。無ければ None。"""
-        body = self.body(number)
-        if APPROVAL_LABEL in marks_of(body):
+    def approval_required(self, number: int, body: Optional[str] = None) -> Optional[str]:
+        """承認の前にマージしないマーカーか、本文にその求めがあれば、その出どころ（マーカーか、当たった本文の文。#6359）。無ければ None。
+        `body` は `start_settled` と同じ。"""
+        now = self.body(number)
+        if APPROVAL_LABEL in marks_of(now):
             return f"マーカー {BY_LABEL}"
-        line = approval_text.asking_line(body, number)
+        line = approval_text.asking_line(now if body is None else body, number)
         return None if line is None else f"本文の文「{line}」"
 
     def closing_numbers(self, body: str) -> list[int]:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from enum import StrEnum
 from typing import NamedTuple, Optional
 
@@ -95,23 +96,35 @@ def still_matches(now: Authorship, content: str) -> bool:
     return found is not None and content_difference((found.title, found.body), (now.title, now.body)) is not Difference.TEXT
 
 
-def build_baseline(now: Authorship, members: Members, kept: Kept = frozenset(), approved: Optional[str] = None) -> Optional[Baseline]:
+def is_after(version: Version, since: str) -> bool:
+    """バージョンを、時刻 `since` より後に書いたか（どちらも ISO 8601）。"""
+    return datetime.fromisoformat(version.at) > datetime.fromisoformat(since)
+
+
+def build_baseline(
+    now: Authorship, members: Members, kept: Kept = frozenset(), approved: Optional[str] = None, since: Optional[str] = None
+) -> Optional[Baseline]:
     """基準の内容。`kept` は取り入れた文、`approved` は本人が承認した題と本文の識別値（承認が無ければ None）。
 
     承認があれば、その内容のバージョンから始める。無ければ作成したときのバージョンから始め、本人が作成したか、取り入れた文でなければ、基準の内容は無い。
-    積むのに必要なバージョンが消されているか、承認した内容のバージョンが履歴に無いときも、基準の内容は無い。"""
+    積むのに必要なバージョンが消されているか、承認した内容のバージョンが履歴に無いときも、基準の内容は無い。
+    `since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、あればだれが書いたかによらず、その時の題と本文から始める
+    （その後に承認した内容があれば、そこから。#7595）。"""
 
     def trusted(part: Part, version: Version) -> bool:
         return members.role(version.by) is Role.ME or issue_trail.adopts(kept, part, version)
 
-    if approved is None:
+    found = None if approved is None else _state_with(now, approved)
+    if since is not None:
+        begun = _state_since(now, since)
+        start = begun if found is None or found.title_at + found.body_at < begun.title_at + begun.body_at else found
+    elif approved is None:
         if not (trusted(TITLE, now.titles[0]) and trusted(BODY, now.bodies[0])):
             return None
         start = _State(0, 0, now.titles[0].text, now.bodies[0].text)
+    elif found is None:
+        return None
     else:
-        found = _state_with(now, approved)
-        if found is None:
-            return None
         start = found
     title = _stacked(_with_current(now.titles, now.title)[start.title_at :], lambda v: trusted(TITLE, v))
     body = _stacked(_with_current(now.bodies, now.body)[start.body_at :], lambda v: trusted(BODY, v))
@@ -134,6 +147,13 @@ class _State(NamedTuple):
 def _with_current(versions: Sequence[Version], now: str) -> list[Version]:
     """バージョンの列。最後のバージョンは今の文なので、中身が読めなくても今の文で埋める。"""
     return [*versions[:-1], versions[-1]._replace(text=now)]
+
+
+def _state_since(now: Authorship, since: str) -> _State:
+    """時刻 `since` の題と本文。"""
+    titles, bodies = _with_current(now.titles, now.title), _with_current(now.bodies, now.body)
+    t, b = (sum(not is_after(v, since) for v in versions[1:]) for versions in (titles, bodies))
+    return _State(t, b, titles[t].text, bodies[b].text)
 
 
 def _state_with(now: Authorship, content: str) -> Optional[_State]:

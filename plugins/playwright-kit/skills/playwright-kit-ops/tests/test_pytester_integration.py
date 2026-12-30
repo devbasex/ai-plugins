@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import textwrap
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -548,3 +549,90 @@ def test_old_parallel_run_is_pruned_with_its_evidence(evidence_project):
     assert kept == [recent]
     _assert_complete(recent)
     _assert_complete(latest)
+
+
+# ---------------------------------------------------------------------------
+# (e) 許容パターンに当たらない pageerror / console.error で FAIL になること (#7675)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def run_with_js_errors(pytester):
+    """``page.emit(種類, 本文)`` で JS エラーを起こせる偽の page で、内側の pytest を実行する。"""
+
+    def _run(body: str, **config):
+        pytester.makeconftest(
+            """
+            from types import SimpleNamespace
+            from unittest.mock import MagicMock
+            import pytest
+
+            @pytest.fixture
+            def context():
+                return MagicMock()
+
+            @pytest.fixture
+            def page():
+                handlers = {}
+                def emit(kind, text):
+                    handlers[kind](SimpleNamespace(type="error", text=text, location={}) if kind == "console" else Exception(text))
+                return SimpleNamespace(on=handlers.__setitem__, remove_listener=lambda *a: None, emit=emit)
+            """
+        )
+        # JSON は YAML としても読める
+        (pytester.path / "scenario.config.yaml").write_text(json.dumps({"target": {"base_url": "https://example.com"}, **config}))
+        pytester.makepyfile(textwrap.dedent(body))
+        return pytester.runpytest_subprocess("--pwk-out-dir=out")
+
+    return _run
+
+
+@pytest.mark.parametrize("kind", ["pageerror", "console"])
+@pytest.mark.parametrize(
+    ("marker", "config"),
+    [("", {}), ("", {"body_check": {"enabled": False}}), ("@pytest.mark.no_body_check", {})],
+    ids=["default", "body_check-disabled", "no_body_check"],
+)
+def test_untolerated_js_error_fails_page_only_test(run_with_js_errors, pytester, kind, marker, config):
+    body = f"""
+    import pytest
+
+    {marker}
+    def test_broken(page):
+        page.emit("{kind}", "boom")
+    """
+    result = run_with_js_errors(body, **config)
+
+    result.assert_outcomes(passed=1, errors=1)
+    assert result.ret != 0
+    report = (pytester.path / "out" / "report.md").read_text(encoding="utf-8")
+    assert "— FAIL" in report
+    assert "boom" in report
+
+
+def test_tolerated_js_errors_do_not_fail(run_with_js_errors):
+    body = """
+    def test_tolerated(page):
+        page.emit("pageerror", "known page")
+        page.emit("console", "known console")
+
+    def test_clean(page):
+        pass
+    """
+    result = run_with_js_errors(body, tolerated_page_errors=["known page"], tolerated_console_errors=["known console"])
+
+    result.assert_outcomes(passed=2)
+
+
+def test_mixed_js_errors_count_only_untolerated(run_with_js_errors):
+    body = """
+    def test_mixed(page):
+        page.emit("pageerror", "known page")
+        page.emit("console", "known console")
+        page.emit("console", "unknown")
+    """
+    result = run_with_js_errors(body, tolerated_page_errors=["known page"], tolerated_console_errors=["known console"])
+
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*console.error 1 件*", "*unknown*"])
+    result.stdout.no_fnmatch_line("*pageerror 1 件*")

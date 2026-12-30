@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
-from ndf.domains.queue.shape import CHECK_MISSING, CUT_OFF, FINISHED, NEWER_VERSION, STALLED
+from ndf.domains.queue.shape import CHECK_MISSING, FINISHED, NEWER_VERSION, STALLED
 from ndf.domains.run import flow, outage, queue_slot, report, stops, test_waits
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
@@ -71,17 +71,18 @@ def read_states(
     alive: Callable[[int], bool],
     unseen: Collection[int] = (),
     started: Callable[[int], Optional[datetime]] = lambda number: None,
-    cut: Collection[int] = (),
+    noted: Optional[Mapping[int, str]] = None,
 ) -> dict[int, State]:
     """Issue ごとの `ndf run` の状態。`rows` は進み具合の行（`report.progress_rows`）、`unseen` は必須のチェックが現れずに止まった
     記録（`stops.CHECK_MISSING`）のある Issue、`started` は計画がその `ndf run` を起動した時刻（分からなければ None。#6756）、
-    `cut` は接続できずに止まった記録（`stops.OUTAGE`）のある Issue（#7642）。
+    `noted` は止まりの記録の種類がそのまま状態になる Issue と状態（接続できない `CUT_OFF`。#7642・Issue の承認が無い `NOT_ADMITTED`。#7680）。
 
     `alive`（このプロセスが起動した `ndf run` が動いているか）が真なら、止まりのほかは記録に関わらず流している。"""
     found = {int(r["name"][1:]): r for r in rows}
     now = datetime.now(timezone.utc)
     states = {number: _progress_state(found.get(number), alive(number), now, number in unseen, started(number)) for number in numbers}
-    return {n: (CUT_OFF, *got[1:]) if n in cut and got[0] in (flow.STOPPED, report.LOST) else got for n, got in states.items()}
+    kinds = {} if noted is None else noted
+    return {n: (kinds[n], *got[1:]) if n in kinds and got[0] in (flow.STOPPED, report.LOST) else got for n, got in states.items()}
 
 
 def _progress_state(row: Optional[Mapping[str, Any]], alive: bool, now: datetime, unseen: bool, started: Optional[datetime]) -> State:

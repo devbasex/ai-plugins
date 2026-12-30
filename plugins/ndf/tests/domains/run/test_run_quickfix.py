@@ -37,8 +37,8 @@ class FixFake(Fake):
         self.bodies.append(body)
         return self.next_pr
 
-    def pull_reader(self) -> Any:
-        return SimpleNamespace(issue_text=lambda number: ("ボタンのずれを直す", SimpleNamespace(body=self.bodies[-1])))
+    def issue(self, number: int) -> dict:
+        return {"title": "ボタンのずれを直す", "body": self.bodies[-1]} if self.bodies else self.issue_text
 
     def file(self, title: str, text: str, after: str) -> str:
         self.filed.append((title, text))

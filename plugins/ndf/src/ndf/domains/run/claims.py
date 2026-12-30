@@ -112,7 +112,7 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
     closed = _issue_closed(job, outside)
     if closed and not own_pull_merged(job, outside):
         return _skip_closed(job, outside)
-    if not closed and not _work_left(job, outside):
+    if not closed and not (_is_admitted(job, outside) and _work_left(job, outside)):
         return False
     if not closed:
         call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, who, True))
@@ -122,6 +122,17 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         job.data = {**job.data, "took_over": {"machine": old.machine, "at": old.at, "expires": old.expires}}
         job.say(f"期限の切れた {old.machine} のロックを取り直した")
         call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, lock.took_over_text(old, who)))
+    return True
+
+
+def _is_admitted(job: flow.Job, outside: Outside) -> bool:
+    """題と本文を、AI を呼ぶ前に流してよいか。承認の無い内容があるか、管理先を読めなければ、止まりを記録に残して偽（`issue_gate`。#7595）。"""
+    try:
+        outside.confirm_issue(job.number)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 管理先と AI のどの失敗でも、止まるのはこの Issue だけにする
+        _raise_if_cut(exc)
+        flow.stop_unstarted(job, STEP, exc)
+        return False
     return True
 
 
@@ -213,7 +224,9 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     （理由の頭が `ADDED_WAITS` の `Failed`。`ndf supervisor` は止まりにせず条件待ちにする。#6617）。
     人が書いた所（`leftover.authored_hash`）が実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（`flow.Edited`）。
     ただし承認の済んだ実行は戻さず、書き換えを知らせて進む（#6350）。本文を読めなければ、知らせて今までどおり進む。
-    読み直した本文を返す（読めなければ None）。"""
+    読み直した本文を返す（読めなければ None）。
+    先に、ほかの人の書き換えを確かめる。承認の無い内容があるか、管理先を読めなければ、知らせて進まずに止まる（`issue_gate`。#7595）。"""
+    outside.confirm_issue(job.number)
     body = call_or_say(job, "Issue の本文を読み直せないので、今までどおり進む", lambda: outside.issue(job.number)["body"])
     if body is None:
         return None

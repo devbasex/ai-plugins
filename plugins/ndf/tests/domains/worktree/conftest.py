@@ -25,6 +25,12 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *IDENT, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
+@pytest.fixture(autouse=True)
+def _no_real_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """片付けのテストが、開発の機械の本物の compose の環境を読まない・消さないようにする（使うテストは `Shell` を差し替える）。"""
+    monkeypatch.setenv("NDF_DOCKER_COMMAND", "no-such-docker-cmd")
+
+
 @pytest.fixture
 def run_git() -> Callable[..., str]:
     return git

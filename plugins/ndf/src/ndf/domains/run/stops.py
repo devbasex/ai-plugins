@@ -17,6 +17,7 @@
 | `emergency_stop` | 工程の境目を待たずに、プロセスごと止めた（緊急停止。#6425）。もう一度実行すると、止めた工程の頭からやり直す | `step`・`by` |
 | `process_ended` | `ndf run` のプロセスが、工程の途中で例外かシグナルを受けて終わった。記録は `running` のまま残り、`--status` は `lost` の行に理由を出す（#6983） | `cause` |
 | `outage` | Issue の管理先か AI の API に接続できず、待って続ける所の外で止まった（#7642）。人の対処は不要で、`ndf supervisor` が、接続が戻ったら続きから流す | `place`（`tracker` か `ai`） |
+| `issue_approval` | Issue の題と本文に承認の無い内容があるか、管理先を読めないので、AI へ渡さず、マージもせずに止まった（#7595）。承認の後にもう一度実行すると、止まった工程から続く | `step`（着手の前なら `claim`） |
 
 `relaunch_limit` は tmux の中のシェルの繰り返し（`detach.LOOP`）が同じ形で書く。同じ番号で `ndf run` を始め直すと消す。
 """
@@ -38,9 +39,11 @@ LOGIN_MISSING, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING = "login_missing", "inp
 NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND, EMERGENCY = "ndf_fault", "foreign_child", "no_change", "emergency_stop"
 ENDED = "process_ended"
 OUTAGE = "outage"
+ISSUE_APPROVAL = "issue_approval"
 KINDS = (
     *(LOGIN_MISSING, USAGE_LIMIT, INPUT_WAIT, RELAUNCH_LIMIT, CHECK_MISSING, NDF_FAULT, FOREIGN_CHILD, NO_CHANGE_KIND, EMERGENCY, ENDED),
     OUTAGE,
+    ISSUE_APPROVAL,
 )
 # AI が差分を作らずに終わった止まりの理由。原因は Issue ごとに違う（本文が足りない・もう直っているなど）ので、`ndf supervisor` は同じ失敗として数えない（#6292）
 NO_CHANGE = "AI が何も変えなかった"
@@ -82,6 +85,10 @@ def ended_note(cause: str) -> dict[str, Any]:
 
 def outage_note(place: str) -> dict[str, Any]:
     return {"kind": OUTAGE, "place": place}
+
+
+def approval_note(step: str) -> dict[str, Any]:
+    return {"kind": ISSUE_APPROVAL, "step": step}
 
 
 def fault_note(exc: BaseException) -> Optional[dict[str, Any]]:

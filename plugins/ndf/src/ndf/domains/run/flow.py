@@ -125,6 +125,8 @@ REPAIR_KINDS = ("repair", CONFLICT, DOCS_REPAIR)
 RERUN_REASON = "ci_rerun"
 # 承認の後にマージを CI で断られ、承認を有効なまま直しているときの、承認した先頭を持つ記録の項目（#7024）
 KEPT_APPROVAL = "approval_kept"
+# 題と本文の確かめの覚え（`issue_admission.admit` の `kept`）を持つ記録の項目（#7595）
+ISSUE_CHECKS = "issue_checks"
 # 続きから進む前に作業場所が消えていたことを、流れの入力に載せる記録の項目（#6256）
 LOST_TREE = "lost_tree"
 # 記録の使用量の項目（`charge` が足し、もう一度流すときも引き継いで累計にする。#6351）
@@ -364,10 +366,10 @@ class Job:
 
     def prompt(self, step: Mapping[str, Any], **values: Any) -> str:
         """工程の指示（`step` の `prompt`）へ、Issue の番号・題・本文と `values` を差し込む。続きから流す Issue の本文には、マージ済みの PR と残り、設計だけを作るか直す指示を足す。
-        本文を渡す指示には、渡せるコメントを本文と分けて添える（`_comments_note`）。
+        本文を渡す指示には、渡せるコメントを本文と分けて添える（`_comments_note`）。題と本文は、承認の検証を通したものだけを載せる（`Outside.issue_for_ai`。#7595）。
 
         指示が指す Skill の文書は、あるものだけを残す（`skill_files`）。作業場所（作る前ならメインディレクトリ）に MVV があれば読ませる（#5775）。"""
-        issue = self.outside.issue(self.number)
+        issue = self.outside.issue_for_ai(self.number)
         body = issue["body"] + leftover.before_text(self.data.get("before")) + leftover.redesign_text(issue["body"])
         body += design_ahead.drawing_note(self.data, issue["body"])
         tree = Path(self.data["worktree"]) if self.data.get("worktree") else self.main  # 作業場所を作る前の工程は、メインディレクトリで読む
@@ -540,15 +542,20 @@ def after_emergency(job: Job, note: Mapping[str, Any]) -> None:
 
 
 def halt_unstarted(job: Job, step: str) -> None:
-    """流し始める前（着手のロックを待つ間）に止める求めを受けた Issue を、人の止まりにして残す（#7640）。続きの記録の止まった工程は変えない。"""
+    """流し始める前（着手のロックを待つ間）に止める求めを受けた Issue を、人の止まりにして残す（#7640）。"""
+    stop_unstarted(job, step, halt.Halted())
+
+
+def stop_unstarted(job: Job, step: str, exc: Exception) -> None:
+    """流し始める前に `exc` で止まった Issue を、止まりにして残す。続きの記録の止まった工程は変えない（#7595）。"""
     job.data = {**job.data, "step": job.data.get("step") or step}
-    _record_stop(job, halt.Halted())
-    _finish_unrun(job, **{k: job.data[k] for k in ("status", "reason", "halted_by", "stopped_at", "step")})
+    _record_stop(job, exc)
+    _finish_unrun(job, **{k: job.data[k] for k in ("status", "reason", "halted_by", "stopped_at", "step") if k in job.data})
 
 
 def reset_record(job: Job) -> None:
-    """終わった Issue の記録を、使用量だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。"""
-    kept = {k: job.data[k] for k in (*SPENT, "accounts")}
+    """終わった Issue の記録を、使用量と、題と本文を確かめた覚え（`ISSUE_CHECKS`）だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。"""
+    kept = {k: job.data[k] for k in (*SPENT, "accounts", ISSUE_CHECKS) if k in job.data}
     job.data = {**first_record(job.number), **kept}
 
 
