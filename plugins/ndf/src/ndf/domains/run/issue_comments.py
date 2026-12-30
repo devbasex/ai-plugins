@@ -64,11 +64,7 @@ def _without_comments(why: str) -> Handed:
 
 def make_handed(comments: Iterable[Comment], me: int, most: int) -> Handed:
     """コメントの列から作る。章に載せる文は、新しいものから `most` 文字までにする。"""
-    sorted_out: dict[_Standing, list[Comment]] = {standing: [] for standing in _Standing}
-    for comment in comments:
-        standing = _standing_of(comment, me)
-        if standing is _Standing.OTHERS or not is_own_notice(comment.text):
-            sorted_out[standing].append(comment)
+    sorted_out = _sort_comments(comments, me)
     others, unknown = sorted_out[_Standing.OTHERS], sorted_out[_Standing.UNKNOWN]
     withheld = [_bare_words(text) for c in (*others, *unknown) for text in (c.text, c.first) if text]
     mine = [_comment_entry(c, withheld) for c in sorted_out[_Standing.MINE]]
@@ -83,6 +79,16 @@ def make_handed(comments: Iterable[Comment], me: int, most: int) -> Handed:
         return NOTHING
     parts = [HEADING, *([f"渡していないコメント: {left}"] if left else []), *([_ABOUT, *kept] if kept else [])]
     return Handed("\n\n".join(parts), f"AI へ渡さずに続ける Issue のコメント: {left}" if left else "")
+
+
+def _sort_comments(comments: Iterable[Comment], me: int) -> dict[_Standing, list[Comment]]:
+    """書いた人と編集した人で分ける。NDF が書いた証跡と知らせは、ほかの人のものでなければ除く。"""
+    sorted_out: dict[_Standing, list[Comment]] = {standing: [] for standing in _Standing}
+    for comment in comments:
+        standing = _standing_of(comment, me)
+        if standing is _Standing.OTHERS or not is_own_notice(comment.text):
+            sorted_out[standing].append(comment)
+    return sorted_out
 
 
 def _standing_of(comment: Comment, me: int) -> _Standing:

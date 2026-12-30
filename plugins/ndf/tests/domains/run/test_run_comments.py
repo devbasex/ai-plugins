@@ -205,3 +205,18 @@ def test_長さの上限を超えた分は_古いものから件数だけにす�
     assert "1番目" not in handed.section
     assert handed.section.index("2番目") < handed.section.index("3番目")
     assert "上限を超えた、本人の古いもの 1 件" in handed.told
+
+
+def test_現状固定_本人のコメントが無ければ_渡していない件数だけの章にする() -> None:
+    rows = [comment(EVIL, by=OTHER), comment(EVIL, editors=(None,)), comment(f"{EVIL}\n\n<!-- ndf:notice -->", editors=(None,))]
+    handed = make_handed(rows, ME, 1000)
+    heading, left = handed.section.split("\n\n")
+    assert heading == issue_comments.HEADING and left.startswith("渡していないコメント: ")
+    assert [part.split(" ")[1:] for part in left.removeprefix("渡していないコメント: ").split("・")] == [["1", "件"], ["1", "件"]]
+    assert handed.told.endswith(left.removeprefix("渡していないコメント: "))
+
+
+def test_現状固定_章は_件数_説明_本人のコメントの順に並ぶ() -> None:
+    parts = make_handed([comment(HINT), comment(EVIL, by=OTHER, number=2)], ME, 1000).section.split("\n\n")
+    assert parts[0] == issue_comments.HEADING and "1 件" in parts[1]
+    assert parts[3:] == [f"## コメント 1（u{ME}・{AT}）", HINT]

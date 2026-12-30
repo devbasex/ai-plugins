@@ -131,16 +131,14 @@ def admit(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: boo
 
 
 def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: bool) -> tuple[Optional[Baseline], str]:
-    for question in _questions(desk.main, number):
-        if question["state"] == files.ANSWERED and not _applied_file(desk.main, question).exists():
-            write_answer_trail(desk.issues, desk.main, question)  # 前に証跡を書けなかった回答
+    _write_missing_trails(desk, number)
     seen = issue_approval.look_at(desk.issues, number, desk.clock(), desk.since)
     if seen.cause is not None:
         raise seen.cause
     if seen.state is State.UNREADABLE or seen.now is None or seen.members is None:
         return None, seen.why
     content = issue_trail.content_digest(seen.now.title, seen.now.body)
-    needs_person = seen.state is not State.OK and not (seen.state is State.REJECTED and not (is_named and _differs_from_rejected(seen)))
+    needs_person = seen.state is not State.OK and (seen.state is not State.REJECTED or (is_named and _differs_from_rejected(seen)))
     is_waiting = _keep_waiting(desk.main, number, content if needs_person else None)
     if seen.state is State.OK:
         return seen.base, ""
@@ -151,6 +149,13 @@ def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_na
     if seen.state is State.DANGEROUS and desk.issues.is_closed(number):
         return None, seen.why
     return _check_and_act(desk, _Case(number, kept, seen, seen.now, seen.members))
+
+
+def _write_missing_trails(desk: Desk, number: int) -> None:
+    """前に証跡を書けなかった回答の証跡を書く。"""
+    for question in _questions(desk.main, number):
+        if question["state"] == files.ANSWERED and not _applied_file(desk.main, question).exists():
+            write_answer_trail(desk.issues, desk.main, question)
 
 
 def _differs_from_rejected(seen: Verdict) -> bool:
