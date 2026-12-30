@@ -330,14 +330,14 @@ Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true`
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.21.0/skills/fix/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.21.1/skills/fix/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  12.21.0  <path>
+# => ndf@ai-plugins  installed, enabled  12.21.1  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` とスラッシュコマンドで同じ役割を果たします。
