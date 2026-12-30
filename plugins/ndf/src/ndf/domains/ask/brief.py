@@ -120,7 +120,9 @@ def _head_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     """先頭に見せる行。残していない質問は ID を持たないので、ID の行も無い。"""
     lines = [f"{row['name']}: {row['text']}" for row in rows(question, say)] if _is_briefed(question) else []
     if "id" in question:
-        lines.append(f"{say('依頼の ID')}: {files.short_id(question['id'])}")
+        times = files.times_revised(question)
+        ident = files.short_id(question["id"]) + (f"（直し {times} 回目）" if times else "")
+        lines.append(f"{say('依頼の ID')}: {ident}")
     return lines
 
 
@@ -251,8 +253,8 @@ def material_names(question: Mapping[str, Any]) -> list[str]:
     return [_title_with_version(m) if m["kind"] == "inline" else _material_text(m) for _, m in _materials(question)]
 
 
-def full_text(question: Mapping[str, Any]) -> str:
-    """残した質問か検証リクエスト（写す前の形）の全文の Markdown。"""
+def full_text(question: Mapping[str, Any], revised: Sequence[str] = ()) -> str:
+    """残した質問か検証リクエスト（写す前の形）の全文の Markdown。`revised` は直した経緯（1 回ごとの文。古い順）。"""
     head = "\n".join(f"- {line}" for line in _head_lines(question, str))
     if _is_request(question):
         title = f"検証リクエスト: {question['request']['title']}"
@@ -271,6 +273,7 @@ def full_text(question: Mapping[str, Any]) -> str:
     rest = [
         "\n".join(part for part in (_bullet_section("資料", [*map(_material_row, given), *links]), *map(_inline_body, given)) if part),
         _bullet_section("出した理由", _reason_rows(question)),
+        _bullet_section("直した経緯", [*revised]),
         _bullet_section("状態", _state_rows(question)),
     ]
     return "\n\n".join([f"# {title}", head, *(part for part in (*body, *rest) if part)])
@@ -349,6 +352,8 @@ def _state_rows(question: Mapping[str, Any]) -> list[str]:
         by = "" if answer["by"] is None else f"（{answer['by']}）"
         step = f" 手順 {answer['step']}" if answer.get("step") is not None else ""
         rows.append(f"回答: {files.said(answer)}{step}{by} {answer['at']}")
+        if read := files.read_revision_note(question):
+            rows.append(read)
         if verify.SUBSTITUTION in answer:
             rows.append(f"代わりに確かめた環境: {answer[verify.SUBSTITUTION]}")
     if retracted is not None:

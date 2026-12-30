@@ -33,7 +33,7 @@ LIMIT = "ask.intake"
 ORGANIZER = "オーガナイザー"
 
 
-def _reshaped_fields() -> list[str]:
+def reshaped_fields() -> list[str]:
     """人へ出すときに直せる項目: 質問の入力の項目のうち、区分（`source`。回答を写す先を決める）を除いたもの。"""
     return [k for k in contracts.load_schema(shape.SCHEMA)["$defs"]["input"]["properties"] if k != "source"]
 
@@ -83,7 +83,7 @@ def with_kept(question: Mapping[str, Any], reshaped: Any) -> Any:
     """受け付けの質問 `question` に、直した項目 `reshaped` を重ねた、人へ出る中身。`reshaped` の形が違えばそのまま返す。"""
     if not isinstance(reshaped, Mapping):
         return reshaped
-    return {k: question[k] for k in _reshaped_fields() if k in question} | dict(reshaped)
+    return {k: question[k] for k in reshaped_fields() if k in question} | dict(reshaped)
 
 
 def completed(question: Mapping[str, Any], reshaped: Any) -> Any:
@@ -92,13 +92,13 @@ def completed(question: Mapping[str, Any], reshaped: Any) -> Any:
         return reshaped
     held = {k: question[k] for k in (ASKS_FOR, TARGET, MATERIALS) if k in question}
     if TARGET in held:
-        held[TARGET] = _as_given(held[TARGET])
+        held[TARGET] = as_given(held[TARGET])
     if MATERIALS in held:
-        held[MATERIALS] = [_as_given(m) for m in held[MATERIALS]]
+        held[MATERIALS] = [as_given(m) for m in held[MATERIALS]]
     return {**held, **reshaped}
 
 
-def _as_given(material: Mapping[str, Any]) -> dict[str, Any]:
+def as_given(material: Mapping[str, Any]) -> dict[str, Any]:
     """残した対象か資料を、渡す形に戻す（確かめた結果を除き、確かめ直せるようにする）。"""
     return {k: material[k] for k in ("kind", "place", "title", "version") if k in material}
 
@@ -135,7 +135,7 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], on
 def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, Any], language: str) -> bool:
     """形を直した質問を人へ出す（フロントに出す）。先に出していれば何も変えずに偽。"""
     # 置いたときに直した項目（段階に合わせた文）は元の文のものなので、形を直した質問のものか、無ければ空で置き換える
-    fields = {**{k: reshaped[k] for k in _reshaped_fields() if k in reshaped}, beginner_exit.PLAIN: reshaped.get(beginner_exit.PLAIN)}
+    fields = {**{k: reshaped[k] for k in reshaped_fields() if k in reshaped}, beginner_exit.PLAIN: reshaped.get(beginner_exit.PLAIN)}
     record = {"question": fields, "language": language, "at": files.now()}
     return files.publish_record(files.question_file(folder, files.FORWARDED, question["id"]), record)
 

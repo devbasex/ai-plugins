@@ -13,11 +13,11 @@ from typing import Any
 
 from ndf.core import places
 from ndf.core import settings as core_settings
-from ndf.domains.ask import beginner_stage, choose, window_kind
+from ndf.domains.ask import beginner_stage, choose, files, window_kind
 from ndf.domains.ask.beginner_text import Fixer, ruby_in_brackets
 
 # 残した質問の、直した項目（`ask.schema.json` の外の、保存先の中だけの項目）
-PLAIN = "plain"
+PLAIN = files.PLAIN
 RECORD = "beginner-fixed"
 LOCK_LIMIT = "ask.fixed-lock"
 # 人が読む文の項目。この下の文字列をすべて直す。根拠の抜粋（excerpt）と見本（sample）は実物の写しなので変えず、

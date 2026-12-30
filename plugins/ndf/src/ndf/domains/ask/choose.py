@@ -83,8 +83,9 @@ def needs_reason(question: Mapping[str, Any], option: Optional[str], note: Optio
     return verify.answer_problem(question, option, "理由", number) is None
 
 
-def reason_question(request: Mapping[str, Any], option: str, step: Optional[int]) -> dict[str, Any]:
-    """検証リクエスト `request` への回答 `option` の理由を選ぶ質問。手順が 1 つなら、違った手順はそれに決まる。"""
+def reason_question(request: Mapping[str, Any], option: str, step: Optional[int], revision: Optional[int] = None) -> dict[str, Any]:
+    """検証リクエスト `request` への回答 `option` の理由を選ぶ質問。手順が 1 つなら、違った手順はそれに決まる。
+    `revision` は、回答した人が読んだ版（渡されなければ None）。"""
     asking, labels, changes = _REASONS[option]
     title, only = request["request"]["title"], len(request["request"]["steps"]) == 1
     number = 1 if option == verify.DIFFERENT and only else step
@@ -103,5 +104,5 @@ def reason_question(request: Mapping[str, Any], option: str, step: Optional[int]
         target=dict(kind="github", place=target["ref"], title=target["title"]),
         background=f"検証リクエスト「{title}」に「{option}」と回答したので、その理由を聞いている",
         happens_next=changes,
-        reason_of={"id": request["id"], "option": option, "step": number},
+        reason_of={"id": request["id"], "option": option, "step": number, **({} if revision is None else {files.REVISION: revision})},
     )

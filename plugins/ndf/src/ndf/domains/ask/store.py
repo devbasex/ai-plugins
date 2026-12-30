@@ -58,7 +58,7 @@ def resolve(folder: Path, start: str) -> list[dict[str, Any]]:
     return sorted((q for n in names if (q := question_of(folder, n)) is not None), key=lambda q: q["asked_at"])
 
 
-def _present_question(folder: Path, ident: str) -> dict[str, Any]:
+def present_question(folder: Path, ident: str) -> dict[str, Any]:
     """在ると分かっている質問 1 つと今の状態。質問は消さないので、呼ぶ側が 1 度確かめれば無くならない。"""
     found = question_of(folder, ident)
     assert found is not None
@@ -74,7 +74,7 @@ def questions(folder: Path, every: bool) -> list[dict[str, Any]]:
 def settle(folder: Path, ident: str, state: str, value: Mapping[str, Any]) -> Settled:
     """回答（`ANSWERED`）か取り下げ（`RETRACTED`）を書く。先に書かれていれば何も変えず、同じ中身かだけを返す。"""
     applied = files.publish_record(files.question_file(folder, SETTLED, ident), {state: {**value, "at": files.now()}})
-    question = _present_question(folder, ident)
+    question = present_question(folder, ident)
     first = question["answer"] if state == ANSWERED else question["retracted"]
     # 取り下げの理由と回答した人は違ってもよい。回答は中身が同じときだけ同じとみなす
     same = first is not None and (state == RETRACTED or (first["option"], first["note"]) == (value["option"], value["note"]))
@@ -85,10 +85,10 @@ def wait_answer(folder: Path, ident: str) -> Woke:
     """回答か取り下げが来るか、上限の秒を過ぎるまで読み直す。回答を受け取るのは 1 つの質問につき 1 回だけ。"""
     end = time.monotonic() + limits.seconds(LIMIT)
     while True:
-        question = _present_question(folder, ident)
+        question = present_question(folder, ident)
         if question["state"] == ANSWERED:
             delivered = files.receive(folder, ident)
-            return Woke(_present_question(folder, ident), ANSWERED, delivered)
+            return Woke(present_question(folder, ident), ANSWERED, delivered)
         if question["state"] == RETRACTED:
             return Woke(question, RETRACTED, False)
         if (left := end - time.monotonic()) <= 0:

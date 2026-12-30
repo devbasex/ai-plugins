@@ -26,7 +26,7 @@
           "items": {
             "type": "string"
           },
-          "description": "open を断ったとき: 欠けている必須の項目の場所（options/0/changes の形）"
+          "description": "open・forward・revise を断ったとき: 欠けている必須の項目の場所（options/0/changes の形）"
         },
         "notices": {
           "type": "array",
@@ -34,7 +34,7 @@
           "items": {
             "$ref": "#/$defs/wording"
           },
-          "description": "open・forward: 質問を止めずに知らせる、直すとよい所。無ければ項目も無い（#7586）"
+          "description": "open・forward・revise: 質問を止めずに知らせる、直すとよい所。無ければ項目も無い（#7586）"
         },
         "held": {
           "type": "integer",
@@ -70,7 +70,7 @@
         },
         "applied": {
           "type": "boolean",
-          "description": "answer・retract: この呼び出しで効いたか。同じ回答か取り下げが先に効いていれば false"
+          "description": "answer・retract・forward・revise: この呼び出しで効いたか。同じ回答か取り下げが先に効いていれば false"
         },
         "delivered": {
           "type": "boolean",
@@ -88,7 +88,7 @@
     },
     "items": {
       "type": "array",
-      "description": "質問か検証リクエストか学ぶ問い（断った open では、項目ごとの誤り。渡した ID が 2 つ以上に当たったときは、候補）",
+      "description": "質問か検証リクエストか学ぶ問い（断った open・forward・revise では、項目ごとの誤り。渡した ID が 2 つ以上に当たったときは、候補）",
       "items": {
         "anyOf": [
           {
@@ -202,9 +202,10 @@
             "language",
             "unopenable",
             "unlisted",
-            "overflow"
+            "overflow",
+            "unchangeable"
           ],
-          "description": "会話の経緯を指す言い方・指す先を言わない言い方・説明の無い番号だけの言及・利用者の言語でない文か言語のコードの誤り・開けないか載せられない対象か資料か根拠・承認の文に挙げたのに対象と資料と根拠に無いファイルか URL・フロントで切れる量"
+          "description": "会話の経緯を指す言い方・指す先を言わない言い方・説明の無い番号だけの言及・利用者の言語でない文か言語のコードの誤り・開けないか載せられない対象か資料か根拠・承認の文に挙げたのに対象と資料と根拠に無いファイルか URL・フロントで切れる量・この質問では直せない項目（revise。#7578）"
         },
         "name": {
           "type": "string",

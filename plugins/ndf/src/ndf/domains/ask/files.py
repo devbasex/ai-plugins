@@ -23,7 +23,11 @@ QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-recei
 FORWARDED, NOTED = "ask-forwarded", "ask-noted"
 SPENT = "ask-spent"  # 守りの質問（`permit`）の許しを使ったマーカー（#6703）
 APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
+REVISED = "ask-revised"  # 人へ出した後の直し 1 回（`revise`。#7578）
 REPLIED = "ask-replied"  # 学ぶ問い（`learn`）を終わらせない返事（#6736）
+# 今の中身が何回目の直しの後か（0 から）・回答した人が読んだのは何回目の直しの後か（分からなければ null）
+REVISION, ANSWERED_REVISION = "revision", "answered_revision"
+PLAIN = "plain"  # 利用者の段階に合わせて直した項目（`beginner_exit`）
 # 質問を残した時刻の項目
 ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
@@ -76,12 +80,61 @@ def _read(path: Path) -> dict[str, Any]:
     return {} if found is None else found
 
 
+def as_sent(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
+    """人へ出したときの質問。オーガナイザーの受け付けから人へ出した質問は、形を直した項目で置き換え、受け付けの状態を
+    `forwarded` にする（#6518）。"""
+    if row.get("intake") is None or (forwarded := read_json(question_file(folder, FORWARDED, row["id"]))) is None:
+        return dict(row)
+    intake = {**row["intake"], "state": SENT_ON, "language": forwarded["language"], "forwarded_at": forwarded["at"]}
+    return {**row, **forwarded["question"], "intake": intake}
+
+
+def revision_file(folder: Path, ident: str, number: int) -> Path:
+    """`number` 回目（1 から）の直しのファイル。"""
+    path = question_file(folder, REVISED, ident)
+    return path.with_name(path.name.replace("<n>", str(number)))
+
+
+def revision_records(folder: Path, ident: str) -> list[dict[str, Any]]:
+    """効いている直し（古い順）。回答か取り下げより後に書かれた直しは、読まれていないので数えない（#7578）。"""
+    settled = next(iter(_read(question_file(folder, SETTLED, ident)).values()), None)
+    found: list[dict[str, Any]] = []
+    while (record := read_json(revision_file(folder, ident, len(found) + 1))) is not None:
+        if settled is not None and datetime.fromisoformat(record["at"]) > datetime.fromisoformat(settled["at"]):
+            break
+        found.append(record)
+    return found
+
+
+def with_revision(row: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str, Any]:
+    """質問 `row` に直し 1 回を重ねた質問。検証リクエストでは、リクエスト（`request`）の項目を直す。"""
+    fields = {"request": {**row["request"], **record["fields"]}} if row.get("kind") == VERIFICATION else record["fields"]
+    return {**row, **fields, PLAIN: record[PLAIN]}
+
+
+def _with_read_revision(answer: Mapping[str, Any], revision: int) -> dict[str, Any]:
+    """回答した人が読んだ版を付けた回答。渡された番号をそのまま使い、渡されなければ、直していないときだけ 0 に決まる。"""
+    kept = {k: v for k, v in answer.items() if k != REVISION}
+    return {**kept, ANSWERED_REVISION: answer[REVISION] if REVISION in answer else (None if revision else 0)}
+
+
+def times_revised(question: Mapping[str, Any]) -> int:
+    """今の中身が何回目の直しの後か。残していない質問と学ぶ問いは直せないので 0。"""
+    return int(question[REVISION]) if REVISION in question else 0
+
+
+def read_revision_note(question: Mapping[str, Any]) -> str:
+    """回答した人が読んだ版が、今の中身と同じと言えないときに添える文。同じなら空。"""
+    answer, now = question["answer"], times_revised(question)
+    read = 0 if answer is None or ANSWERED_REVISION not in answer else answer[ANSWERED_REVISION]
+    if read is None:
+        return f"読んだ版は不明（質問は {now} 回直している）"
+    return f"読んだ版は古い（直し {read} 回目の後。今は {now} 回目の後）" if answer is not None and read < now else ""
+
+
 def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    """残した質問に、今の状態（回答・取り下げ・受け取り）を足す。検証リクエストには、回答で対象の Issue を変えた結果（`issue`）も足す。
-    オーガナイザーの受け付けから人へ出した質問は、形を直した項目で置き換え、受け付けの状態を `forwarded` にする（#6518）。"""
-    if row.get("intake") is not None and (forwarded := read_json(question_file(folder, FORWARDED, row["id"]))) is not None:
-        intake = {**row["intake"], "state": SENT_ON, "language": forwarded["language"], "forwarded_at": forwarded["at"]}
-        row = {**row, **forwarded["question"], "intake": intake}
+    """残した質問に直しを重ね、今の状態（回答・取り下げ・受け取り）を足す。検証リクエストには、回答で対象の Issue を変えた結果（`issue`）も足す。"""
+    row = as_sent(folder, row)
     settled = _read(question_file(folder, SETTLED, row["id"]))
     received = _read(question_file(folder, RECEIVED, row["id"]))
     state = next((s for s in (ANSWERED, RETRACTED) if s in settled), WAITING)
@@ -90,7 +143,13 @@ def viewed(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
     if row.get("kind") == VERIFICATION:
         viewed["issue"] = read_json(question_file(folder, APPLIED, row["id"]))
     if is_learn(row):
-        viewed["reply"] = read_json(question_file(folder, REPLIED, row["id"]))
+        return {**viewed, "reply": read_json(question_file(folder, REPLIED, row["id"]))}
+    records = revision_records(folder, row["id"])
+    for record in records:
+        viewed = with_revision(viewed, record)
+    viewed[REVISION] = len(records)
+    if answer is not None:
+        viewed["answer"] = _with_read_revision(answer, len(records))
     return viewed
 
 
@@ -113,6 +172,12 @@ def receive(folder: Path, ident: str) -> bool:
 def said(answer: Mapping[str, Any]) -> str:
     """回答の選択肢の名前と文を 1 行にする。"""
     return " / ".join(v for v in (answer["option"], answer["note"]) if v is not None)
+
+
+def said_with_read(question: Mapping[str, Any]) -> str:
+    """回答の 1 行に、読んだ版が今の中身と同じと言えなければそのことを添える（#7578）。"""
+    note = read_revision_note(question)
+    return f"{said(question['answer'])}（{note}）" if note else said(question["answer"])
 
 
 def _questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:

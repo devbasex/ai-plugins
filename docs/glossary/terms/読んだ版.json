@@ -1,0 +1,1 @@
+{"term": "読んだ版", "context": "ndf-workflow", "meaning": "ndf ask の質問に回答した人が読んだのが、何回目の直しの後の中身か。0 は直す前。直した質問への回答で番号が渡されなければ「不明」とする", "code": "answered_revision", "source": "plugins/ndf/src/ndf/domains/ask/files.py"}

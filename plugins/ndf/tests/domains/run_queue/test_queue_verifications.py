@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import places
-from ndf.domains.ask import materials, store, verify
+from ndf.domains.ask import files, materials, revise, store, verify
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import observe, shape, verifications
 
@@ -144,6 +144,38 @@ def test_起票する本文に_inline_の資料の題とバージョンは載り
     assert f"- 手元の手順（バージョン {kept[0]['version']}）\n" in text
     assert "- 計画（バージョン 12 月 29 日の内容） https://docs.example.com/plan" in text
     assert "外に出さない中身" in json.dumps(question, ensure_ascii=False) and "外に出さない中身" not in text + issues.bodies[123]
+
+
+def _revised(main: Path, option: str, read: Optional[int]) -> dict[str, Any]:
+    """1 回直した後に回答した検証リクエスト。`read` は回答した人が読んだと渡した直しの番号。"""
+    folder = places.prepare("ndf-ask", main)
+    request = {"title": "AWS にログインできること", "target": {"ref": "#123", "title": "AWS", "version": "0.14.0"}}
+    texts = {name: "無し" for name in ("purpose", "why_you", "cost", "preparation", "rollback")}
+    steps = [{"open": "会話", "do": "送る", "expect": "名前が出る"}]
+    kept = store.keep_question(folder, verify.stored({"kind": "verification", **request, **texts, "steps": steps}), main, None)
+    fields = {"steps": [{**steps[0], "do": "ログインしてと送る"}]}
+    assert revise.append(folder, kept, fields, revise.Why("文を直すため", "ja"), {})
+    said = {"option": option, "note": "出ない", "by": "オーナー", "step": 1 if option == verify.DIFFERENT else None}
+    value = said if read is None else {**said, files.REVISION: read}
+    return store.settle(folder, kept["id"], store.ANSWERED, value).question
+
+
+@pytest.mark.parametrize(("read", "said"), [(None, "読んだ版は不明"), (0, "読んだ版は古い"), (1, None)])
+def test_直した検証リクエストで読んだ版が不明か古ければ_結果の行と不具合の本文に書く(
+    main: Path, read: Optional[int], said: Optional[str]
+) -> None:
+    issues = Issues()
+    verifications.change_issue(_revised(main, "期待と違う", read), issues)
+    line = issues.bodies[123].split("## 検証リクエストの結果")[1].strip()
+    assert "\n" not in line
+    for text in (line, issues.filed[0][1]):
+        assert ("読んだ版" in text) == (said is not None) and (said or "") in text
+
+
+def test_期待どおりの結果の行にも_読んだ版が不明なことを書く(main: Path) -> None:
+    issues = Issues()
+    verifications.change_issue(_revised(main, "期待どおり", None), issues)
+    assert "読んだ版は不明" in issues.bodies[123]
 
 
 def test_できないは理由を残し_条件にはチェックを付けない(main: Path) -> None:

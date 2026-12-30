@@ -50,6 +50,11 @@ _TOOL = "ask"
 Target = Union[int, str]
 
 
+def asking_session(env: Mapping[str, str]) -> Optional[str]:
+    """打った会話のセッションの ID。会話の外なら None。"""
+    return env.get("CLAUDE_CODE_SESSION_ID")
+
+
 def target_name(target: Target, ticket: Optional[tracker.TicketLink] = None) -> str:
     """承認の対象（Issue の番号か `release`）の、人が読む名前。`ticket` は Redmine のチケットなら、その名前と URL（#7145）。"""
     if target == RELEASE:
@@ -220,7 +225,7 @@ class Window:
         """この会話の質問として置く。"""
         from ndf.core import places
 
-        return put_question(question, self.cwd, places.main_dir(self.cwd), self.env.get("CLAUDE_CODE_SESSION_ID"), env=self.env)
+        return put_question(question, self.cwd, places.main_dir(self.cwd), asking_session(self.env), env=self.env)
 
     def _keep_learn(self, question: Mapping[str, Any]) -> Asked:
         """学ぶ問いは、どちらの窓口でも残すだけにする。知らせず、待ちのコマンドも返さない（#6736）。"""

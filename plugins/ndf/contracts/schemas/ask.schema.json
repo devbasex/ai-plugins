@@ -475,6 +475,14 @@
           "pattern": "\\S",
           "description": "検証リクエストで、必要な環境の代わりに別の環境で確かめたこと（1 文）。代えていなければ項目を付けない（#7247）"
         },
+        "answered_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "回答した人が読んだのは、何回目の直しの後の中身か（0 は直す前）。null は、直したことのある質問への回答で、読んだ版が不明（#7578）"
+        },
         "step": {
           "type": [
             "integer",
@@ -796,6 +804,11 @@
           ],
           "description": "子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"
         },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "今の中身が何回目の直し（ndf ask revise）の後か。直していなければ 0（#7578）"
+        },
         "asked_at": {
           "type": "string",
           "format": "date-time",
@@ -866,7 +879,8 @@
           "properties": {
             "id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "検証リクエストの ID"},
             "option": {"type": "string", "description": "検証リクエストで選んだ回答（期待と違う・できない）"},
-            "step": {"type": ["integer", "null"], "minimum": 1, "description": "違った手順の番号。分からなければ null"}
+            "step": {"type": ["integer", "null"], "minimum": 1, "description": "違った手順の番号。分からなければ null"},
+            "revision": {"type": "integer", "minimum": 0, "description": "回答した人が読んだと渡した、元の検証リクエストの直しの番号。渡されなければ項目を付けない（#7578）"}
           }
         },
         "decide": {
@@ -1250,6 +1264,11 @@
             "guardian"
           ],
           "description": "子どものセッション（設定 kids.stage）での宛て先。child は子どもが、guardian は見守る人だけが回答する。子どものセッションでなければ無い（#7510）"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "今の中身が何回目の直し（ndf ask revise）の後か。直していなければ 0（#7578）"
         },
         "asked_at": {
           "type": "string",

@@ -34,6 +34,6 @@ def check(ctx, svc) -> Optional[Verdict]:
     if not found:
         return None
     text = "\n".join(
-        [HEAD if source else LATE_HEAD, *(f"- 質問 {q['id']}「{q['question']}」への回答: {files.said(q['answer'])}" for q in found)]
+        [HEAD if source else LATE_HEAD, *(f"- 質問 {q['id']}「{q['question']}」への回答: {files.said_with_read(q)}" for q in found)]
     )
     return pushback(text, {"received": [q["id"] for q in found]}) if stopping else advise(text)
