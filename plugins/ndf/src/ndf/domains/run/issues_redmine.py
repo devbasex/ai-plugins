@@ -38,7 +38,7 @@ from typing import Any, Optional
 from ndf.adapters import redmine
 from ndf.core import issue_body, issue_sections, tracker
 from ndf.domains.backlog import issues_gh, issues_redmine
-from ndf.domains.run import approval_text, criteria_edits, leftover, operation, start_conditions
+from ndf.domains.run import approval_text, criteria_edits, issue_history, leftover, operation, start_conditions
 from ndf.domains.run.criteria_edits import Edit
 from ndf.domains.run.issues import (
     APPROVAL_LABEL,
@@ -165,6 +165,19 @@ class RedmineIssues(ReusedFiling):
 
     def body(self, number: int) -> str:
         return self._bodies().read(number)
+
+    def _live(self, number: int) -> tracker.Ticket:
+        """Redmine から読んだチケット。redmine-cli が無ければ、コピーを使わずに `RedmineError`。"""
+        read.client_of(self.ctx)
+        return read.ticket(self.ctx, number)
+
+    def authorship(self, number: int, texts: bool) -> issue_history.Authorship:
+        """今の題・説明と、だれがいつ書いたかのバージョンの列（#7580）。履歴は 1 回で全文が読めるので `texts` によらない。コピーは使わない。"""
+        return issue_history.from_redmine(self._live(number), issue_body.store_view)
+
+    def written_comments(self, number: int) -> list[issue_history.Comment]:
+        """注記（書いた人・編集した人・日時）を古い順にすべて（#7580）。編集を見分けられない Redmine（6.0 より前）では `RedmineError`。"""
+        return issue_history.comments_from_redmine(self._live(number))
 
     def is_closed(self, number: int) -> bool:
         return bool(read.ticket(self.ctx, number).is_closed)

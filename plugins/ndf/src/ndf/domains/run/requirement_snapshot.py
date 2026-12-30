@@ -34,7 +34,8 @@ SAME_MEANING = "same_meaning"
 REVIEW, REVIEWING_MODE = "review_criteria", "standard"
 # その工程の結果を残す記録の項目（`criteria_review.KEY`）
 REVIEW_KEPT = "criteria_review"
-_BOX = re.compile(r"^(\s*(?:[-*]|\d+\.)\s+)\[[ xX]\]\s+")
+# 行頭のチェックの有無（`issue_authorship` も使う）
+CHECK_BOX = re.compile(r"^(\s*(?:[-*]|\d+\.)\s+)\[[ xX]\]\s+")
 _SAID = "|".join(
     ("確かめた", "確認した", "確かめ", "テスト", issue_body.APPROVE, issue_body.CHANGE, issue_body.DROP, issue_body.REFEREE_DECIDED)
 )
@@ -57,7 +58,7 @@ def snapshot_text(body: str) -> str:
     """本文の今の受け入れ条件と「決めること」を、スナップショットの章に書く形にした文。チェックの有無と確かめの記録は除く。"""
     sections = (start_conditions.section_text(body, h) for h in criteria_edits.HEADINGS)
     lines = [line for section in sections if section is not None for line in section.splitlines()]
-    kept = [_RECORD.sub("", _BOX.sub(r"\1", line)).rstrip() for line in lines if line.strip() and not _RECORD_ROW.match(line)]
+    kept = [_RECORD.sub("", CHECK_BOX.sub(r"\1", line)).rstrip() for line in lines if line.strip() and not _RECORD_ROW.match(line)]
     return "\n".join([*kept, *requirement_gate.material_decisions(body)])
 
 

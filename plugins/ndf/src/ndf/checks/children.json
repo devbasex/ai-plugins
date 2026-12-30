@@ -191,6 +191,7 @@
         "ndf.adapters.git_untracked",
         "ndf.adapters.github",
         "ndf.adapters.github_create",
+        "ndf.adapters.github_history",
         "ndf.adapters.github_limits",
         "ndf.adapters.github_merge",
         "ndf.adapters.github_pulls",

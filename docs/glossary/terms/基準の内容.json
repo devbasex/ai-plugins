@@ -1,0 +1,7 @@
+{
+  "term": "基準の内容",
+  "context": "ndf-workflow",
+  "meaning": "Issue の題と本文のうち、本人が書いたか承認したものと、取り入れたもの。ほかの書き換えを除いて、管理先の編集の履歴と Issue の承認の証跡から作る。開発する AI へ渡すのはこれだけである",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_authorship.py",
+  "code": "Baseline"
+}

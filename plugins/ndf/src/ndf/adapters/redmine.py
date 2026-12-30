@@ -155,7 +155,7 @@ def _id_name(raw: Mapping[str, Any], key: str) -> tuple[Optional[int], Optional[
 
 
 def _journal(raw: Mapping[str, Any]) -> dict[str, Any]:
-    user_id, _ = _id_name(raw, "user")
+    user_id, user_name = _id_name(raw, "user")
     details = []
     for d in _array(raw, "details"):
         same = d.get("name") == _Field.description
@@ -170,7 +170,11 @@ def _journal(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": int(raw["id"]),
         "user_id": user_id,
+        "user_name": "" if user_name is None else user_name,
         "created_on": raw.get("created_on"),
+        # 注記の編集の日時と、最後に編集した人の ID。返すのは Redmine 6.0 から（#7580）
+        "updated_on": raw.get("updated_on"),
+        "updated_by": _id_name(raw, "updated_by")[0],
         "notes": lf(raw.get("notes")),
         "details": details,
     }
