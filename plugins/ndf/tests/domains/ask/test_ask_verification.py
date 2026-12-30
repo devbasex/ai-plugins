@@ -15,6 +15,8 @@ STEPS = [
     {"open": "設定 → シークレット", "do": "AWS の設定を貼って保存する", "expect": "一覧に 1 行増える"},
     {"open": "会話", "do": "AWS にログインしてと送る", "expect": "アカウント名が出る"},
 ]
+# Claude Code と Codex が、会話の中で打つコマンドに渡す環境変数
+RUNTIME_MARKERS = ("CLAUDECODE", "CODEX_THREAD_ID")
 
 
 @pytest.fixture
@@ -26,7 +28,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)  # フロントが無くても検証リクエストは残す
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDECODE", raising=False)  # 人の端末から打つ
+    for marker in RUNTIME_MARKERS:  # 人の端末から打つ
+        monkeypatch.delenv(marker, raising=False)
     # Issue への反映は test_queue_reflect_answers.py が確かめる
     monkeypatch.setattr(reflect, "reflect_answer", lambda _folder, question: (question, ""))
     return main
@@ -130,11 +133,12 @@ def test_選択肢の無い文だけの回答も_選択肢の名前なら_その
     assert (answer["option"], answer["note"]) == ("できない", "端末が手元に無い")
 
 
+@pytest.mark.parametrize("marker", RUNTIME_MARKERS)
 def test_AI_の中で動くコマンドからは回答を記録しない(
-    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, marker: str
 ) -> None:
     ident = _asked(capsys)
-    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv(marker, "1")
     assert _run(capsys, "answer", ident, "--option", "期待どおり", "--by", "オーナー")["cause"]["kind"] == "refused"
     assert _run(capsys, "show", ident)["items"][0]["state"] == "waiting"
 

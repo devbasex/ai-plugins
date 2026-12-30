@@ -61,6 +61,7 @@ from ndf.domains.ask import (
     store,
     verify,
     window,
+    window_kind,
     wording,
 )
 
@@ -374,7 +375,7 @@ def _answer_value(args: argparse.Namespace, option: Optional[str], note: Optiona
 def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """検証リクエストに回答する。同じ回答を 2 回渡しても 1 回だけ効く。"""
     note = verify.later_note(args.note) if args.later and args.option == verify.CANNOT else args.note
-    if verify.ai_session(os.environ):
+    if window_kind.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", verify.HUMAN_ONLY))
     if args.substitution is None and choose.needs_reason(question, args.option, note, args.step) and _only_choices():
         return _ask_reason(folder, question, args.option, args.step, args.revision)
@@ -454,11 +455,11 @@ def _guardian_refusal(question: dict[str, Any], guardian: bool) -> Optional[str]
     受け付けにある質問も同じで、オーガナイザーは人へ出すか取り下げるだけにする。"""
     if not kids.is_for_guardian(question):
         return None
-    return None if guardian and not verify.ai_session(os.environ) else kids.GUARDIAN_ONLY
+    return None if guardian and not window_kind.ai_session(os.environ) else kids.GUARDIAN_ONLY
 
 
 def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
-    if question["source"] in _HUMAN_ONLY and verify.ai_session(os.environ):
+    if question["source"] in _HUMAN_ONLY and window_kind.ai_session(os.environ):
         return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
     if (refused := _guardian_refusal(question, args.guardian)) is not None:
         return result.emit(result.stopped(TOOL, "refused", refused))

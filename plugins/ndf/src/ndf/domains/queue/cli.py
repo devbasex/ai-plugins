@@ -103,7 +103,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.core import tracker as issue_tracker
-from ndf.domains.ask import intake, kids, verify, window
+from ndf.domains.ask import intake, kids, window, window_kind
 from ndf.domains.backlog import actions, charge, cli_input
 from ndf.domains.queue import (
     answers,
@@ -496,7 +496,7 @@ def _typed_in() -> dict[str, Any]:
 
 def _tell_refused(folder: Path, message: Mapping[str, Any], why: str) -> None:
     """受けなかった人の回答を、理由と一緒に回っている計画へ渡し、窓口へ知らせさせる（#7633）。AI が打ったなら、その会話が結果を読む。"""
-    if not verify.ai_session(os.environ):
+    if not window_kind.ai_session(os.environ):
         plan.send_message(folder, {**message, answers.REFUSED: why}, tries=1)
 
 
@@ -574,7 +574,7 @@ def _refused_approval(main: Path, entry: dict[str, Any], args: argparse.Namespac
         return result.stopped(TOOL, "refused", why)
     if window.gate_audience(args.approve, main) != kids.GUARDIAN:
         return None
-    if not args.guardian or verify.ai_session(os.environ):
+    if not args.guardian or window_kind.ai_session(os.environ):
         return result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {kids.GUARDIAN_ONLY}")
     if not release.keep_guardian_approval(main, args.head):
         return result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: 承認を待つ記録の先頭が {args.head} と違う")

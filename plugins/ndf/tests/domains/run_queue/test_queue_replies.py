@@ -268,7 +268,7 @@ def test_コマンドが断った人の回答は計画へ渡し_AI_が打った�
     monkeypatch.setattr(queue_cli.plan, "send_message", lambda _folder, message, tries: sent.append(message))
     args = SimpleNamespace(approve=None, reject=1, head="9999999", reason="直す", guardian=False)
     for ai in (False, True):
-        monkeypatch.setattr(queue_cli.verify, "ai_session", lambda _env, ai=ai: ai)
+        monkeypatch.setattr(queue_cli.window_kind, "ai_session", lambda _env, ai=ai: ai)
         assert queue_cli._send_answer(main, main, args) != 0  # type: ignore[arg-type]
     assert [("違う" in m[answers.REFUSED], m["reason"]) for m in sent] == [(True, "直す")]
 
