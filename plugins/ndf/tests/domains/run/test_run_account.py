@@ -431,6 +431,41 @@ def test_費用が掛かった後に組織の支出の上限に当たったキ�
     assert json.loads((store / account_budget.COSTS_DIR / "key-main.jsonl").read_text())["usd"] == 0.3
 
 
+@pytest.mark.parametrize("limited", [False, True])
+def test_現状固定_使えなかったキーの費用を_替え先の回答にも停止にも足す(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, limited: bool
+) -> None:
+    """キーの次にアカウント `work1` を選ぶ。`work1` も上限なら、替え先が無くて止まる。`skip` は選び直しに渡した起動先。"""
+    tried: list[set[str]] = []
+    targets = [ai.account.Chosen("key:key-main", {}), ai.account.Chosen("work1", {}), None]
+
+    def pick(_environ, _cwd, _argv, _wanted, skip):
+        tried.append(set(skip))
+        return targets[len(tried) - 1]
+
+    def launch(_call, _prompt, _seconds, _cwd, _launch, picked):
+        if picked.key or limited:
+            failed = claude.ClaudeReply.failed("", "上限", failure=claude.Failure.USAGE_LIMIT)
+            return failed._replace(launched=True, cost=0.3 if picked.key else 0.0, account=picked.name)
+        return claude.ClaudeReply(True, {"findings": []}, "", 0.1, launched=True, account=picked.name)
+
+    monkeypatch.setattr(ai.account, "pick_account", pick)
+    monkeypatch.setattr(ai.account, "settle_key", lambda *_args: True)
+    monkeypatch.setattr(ai.account, "limited", lambda _environ, name: ai.account.Unusable(f"{name} が上限", {}))
+    monkeypatch.setattr(ai, "_launch", launch)
+    outside = Outside(tmp_path, "o/r", "Read")
+
+    if limited:
+        with pytest.raises(Failed, match="work1 が上限") as stop:
+            _review(tmp_path, outside)
+        spent = stop.value.spent
+    else:
+        spent = _review(tmp_path, outside).spent
+
+    assert (round(spent.usd, 6), spent.metered_usd) == (0.3 if limited else 0.4, 0.3)
+    assert tried == [set(), {"key:key-main"}, *([{"key:key-main", "work1"}] if limited else [])]
+
+
 def test_アカウントが上限に当たり替え先が無ければ_APIキーで続ける(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _with_key(tmp_path, left=90.0, days=6.0)
     monkeypatch.setenv("FAKE_LIMITED", "work1")

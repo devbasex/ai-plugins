@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import judge_diff, plain_wishes, plan, wish_runs
+from ndf.domains.queue import events, judge_diff, plain_wishes, plan, wish_runs
 from ndf.domains.queue.shape import initial, new_entry
 from ndf.domains.run import record
 
@@ -264,3 +264,29 @@ def test_急ぐ要望は待たせず_待っていた要望も一緒に判断す�
 
 def test_要望が無ければ_出来事は判断の最短の間隔だけで決まる(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert _due(monkeypatch, tmp_path, [], ["#3 が止まった"])["due"]
+
+
+@pytest.mark.parametrize(
+    ("last", "wishes", "happened", "due"),
+    [
+        ({}, [], ["#3 が止まった"], False),  # 判断の最短の間隔の中
+        ({}, ["#1 はやらない"], [], False),  # 要望をまとめる間
+        ({"assignee": "me"}, [], [], True),  # 流してよい範囲が変わった
+        ({"assignee": "me"}, ["#1 はやらない"], [], True),
+        (None, [], ["#3 が止まった"], True),  # 初めての判断
+        (None, ["#1 はやらない"], [], True),
+    ],
+)
+def test_現状固定_範囲が変わったか初めてなら_間隔を待たずに判断する(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, last: Optional[dict[str, Any]], wishes: list[str], happened: list[str], due: bool
+) -> None:
+    monkeypatch.setattr(plan.limits, "seconds", lambda _name: 600)
+    monkeypatch.setitem(plan._ctx, "world", Fake([]))
+    monkeypatch.setitem(plan._ctx, "folder", tmp_path)
+    entry = _entry(assignee="all")
+    entry["last"] = None if last is None else {**entry["last"], "assignee": "all", **last}
+    rows = [{"repo": MAIN, "text": text, "at": datetime.now(timezone.utc).isoformat()} for text in wishes]
+    state = {**initial(), "repos": {MAIN: entry, "/left": _entry(leaving=True)}, "wishes": rows}
+    looked = plan.queue_look.__wrapped__(state, {MAIN: happened})  # type: ignore[attr-defined]
+    assert list(looked["repos"]) == [MAIN]  # 外している途中のリポジトリは測らない
+    assert (looked["repos"][MAIN]["due"], looked["wake"], looked[events.IDLE] is None) == (due, due, due)
