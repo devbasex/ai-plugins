@@ -21,7 +21,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, quote, urlparse
 
 from playwright.sync_api import Page, sync_playwright
 
@@ -35,7 +35,7 @@ class RoleSignal:
     evidence: list[str] = field(default_factory=list)
 
 
-# URL pattern → role hint
+# URL pattern → role hint。path か、クエリの項目名 (`?<項目名>=`。値は含まない) に照合する
 URL_PATTERNS: list[tuple[re.Pattern, str, float]] = [
     (re.compile(r"^/?$"), "lp", 1.0),
     (re.compile(r"/lp/|/campaign/|/about|/pricing|/features"), "lp", 1.0),
@@ -130,9 +130,11 @@ def _score_from_dom(roles: dict[str, int], url: str) -> list[RoleSignal]:
 
     # URL pattern からの加算
     parsed = urlparse(url)
-    path = parsed.path or "/"
+    # 値に入った path (`?next=/login` など) に path の規則が当たらないよう、クエリは項目名だけを照合する
+    query_names = [f"?{quote(name, safe='')}=" for name, _ in parse_qsl(parsed.query, keep_blank_values=True)]
+    targets = [parsed.path or "/", *query_names]
     for pat, role, score in URL_PATTERNS:
-        if pat.search(path):
+        if any(pat.search(t) for t in targets):
             add(role, score, f"URL pattern: {pat.pattern}")
 
     return sorted(signals.values(), key=lambda s: -s.score)
@@ -180,6 +182,7 @@ def classify(
                     break
             else:
                 signals.insert(0, RoleSignal(role="auth", score=2.0, evidence=["Email + Password label 検出"]))
+            signals.sort(key=lambda s: -s.score)
 
         # 上位を取り、score ≥ 1.0 のみ採用
         primary = signals[0] if signals and signals[0].score >= 1.0 else None
