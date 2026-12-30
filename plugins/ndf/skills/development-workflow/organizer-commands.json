@@ -153,6 +153,13 @@
       "window": null,
       "events": []
     },
+    "repo_split": {
+      "when": "実装済みの機能を別のリポジトリへ移す（Skill repository-split）",
+      "command": "ndf repo-split status",
+      "avoid": null,
+      "window": null,
+      "events": []
+    },
     "stocktake": {
       "when": "人が Issue の棚卸しを頼んだ・Issue の一覧が現状とずれた",
       "command": "/ndf:backlog-refinement",

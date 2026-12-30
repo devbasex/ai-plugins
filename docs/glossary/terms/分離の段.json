@@ -1,0 +1,6 @@
+{
+  "term": "分離の段",
+  "context": "ndf-workflow",
+  "meaning": "リポジトリの分離の 8 つの区切り。次へ進む条件と、移す機能を直すリポジトリを持つ。今の段は ndf repo-split status が、段の表・記録・2 つのリポジトリの状態から求める",
+  "source": "plugins/ndf/skills/repository-split/references/stages.md"
+}

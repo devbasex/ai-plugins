@@ -1,0 +1,6 @@
+{
+  "term": "リポジトリの分離",
+  "context": "ndf-workflow",
+  "meaning": "動いているプロジェクトの実装済みの機能を、別のリポジトリへ移し、移す元から消すまでの作業。8 つの分離の段に分かれ、進みは移す元の親の Issue の本文に残る",
+  "source": "plugins/ndf/skills/repository-split/references/stages.md"
+}

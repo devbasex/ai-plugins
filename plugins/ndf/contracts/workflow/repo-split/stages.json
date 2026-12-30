@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "summary": "リポジトリの分離の段の表（ndf repo-split。#7704）。段の順番・次へ進む条件・直すリポジトリの SSOT。needs は先に終える段、fix_in は移す機能を直す側（source は移す元、target は移す先、switch は条件 switch の前が移す元で後が移す先）、person は人がすること（無ければ null）。条件の check は ndf repo-split が調べる項目（null なら、確かめた結果を done で残す）、when_unknown は調べられないときの扱い（record は記録を採り、stop は進めない）、until は、その条件を満たした後は調べずに記録だけを見る条件",
+  "switch": "6c",
+  "stages": [
+    {
+      "id": 1,
+      "name": "範囲を決める",
+      "does": "移すパス・残すパス・境目の入出力・データのオーナー・使っている所・切り替えの範囲・戻し方・移し方を設計書に書く",
+      "next": "範囲と戻し方の設計書を作り、承認を受ける",
+      "undo": "親の Issue を閉じる。何も変わっていない",
+      "person": "範囲の承認",
+      "fix_in": "source",
+      "needs": [],
+      "skippable": false,
+      "conditions": [
+        {"id": "1a", "text": "範囲と戻し方の設計書が承認され、マージされた", "check": "scope-pull", "when_unknown": "record", "until": null}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "リポジトリを用意する",
+      "does": "非公開のリポジトリを作るか、今あるものを選び、プロジェクトに登録し、NDF の設定と CI を入れる",
+      "next": "移す先のリポジトリを用意し、NDF の設定と CI を入れて、空の変更をマージする",
+      "undo": "登録を外す。作ったリポジトリは、中身が無ければ残しても害が無い",
+      "person": "移す先の設定の選択と、登録の確定",
+      "fix_in": "source",
+      "needs": [1],
+      "skippable": false,
+      "conditions": [
+        {"id": "2a", "text": "移す先のリポジトリがあり（新しく作ったなら非公開）、移す元より広く公開されていない。広ければ、今のファイルだけを移すと記録してある", "check": "visibility", "when_unknown": "stop", "until": null},
+        {"id": "2b", "text": "移す先に .ndf/project.json がある", "check": "target-settings", "when_unknown": "record", "until": null},
+        {"id": "2c", "text": "空の変更の PR が、移す先の CI を通ってマージされた", "check": "target-pull", "when_unknown": "record", "until": null}
+      ]
+    },
+    {
+      "id": 3,
+      "name": "境目を先に作る",
+      "does": "移す元の中で、移す機能の呼び出しを、段 1 で決めた入出力の後ろへ寄せる。動きは変えない",
+      "next": "移す元の中で、移す機能の呼び出しを、決めた入出力の後ろへ寄せる",
+      "undo": "PR を revert する",
+      "person": null,
+      "fix_in": "source",
+      "needs": [1],
+      "skippable": false,
+      "conditions": [
+        {"id": "3a", "text": "境目の外から、移すパスを直に呼ぶ所が 0 件", "check": null, "when_unknown": "record", "until": null},
+        {"id": "3b", "text": "今のテストが通り、マージされた", "check": null, "when_unknown": "record", "until": null}
+      ]
+    },
+    {
+      "id": 4,
+      "name": "移す",
+      "does": "コードとテストを、段 1 で決めた移し方で移す。始める前の Issue を移す先へ移す",
+      "next": "コードとテストを移す先へ移し、CI を通す",
+      "undo": "移す先にマージした PR を revert する。移す元は変わっていない。公開された中身は、revert しても取り消せない",
+      "person": null,
+      "fix_in": "source",
+      "needs": [2, 3],
+      "skippable": false,
+      "conditions": [
+        {"id": "4a", "text": "移すパスのファイルと履歴が移す先にある（今のファイルだけを移すときは、ファイルだけでよい）", "check": "moved-files", "when_unknown": "record", "until": "6c"},
+        {"id": "4b", "text": "移す先の CI が通る", "check": "target-ci", "when_unknown": "record", "until": "6c"}
+      ]
+    },
+    {
+      "id": 5,
+      "name": "新しい側を動かす",
+      "does": "検証に要る設定とシークレットを渡し、検証環境を動かす",
+      "next": "検証に要る設定とシークレットを渡し、移す先だけで動作を確かめる",
+      "undo": "検証環境を止め、渡したシークレットを外す",
+      "person": "AI が値を読めないシークレットの入れ直しと、本人のログイン",
+      "fix_in": "source",
+      "needs": [4],
+      "skippable": true,
+      "conditions": [
+        {"id": "5a", "text": "移す先だけで動作確認が通った", "check": null, "when_unknown": "record", "until": null}
+      ]
+    },
+    {
+      "id": 6,
+      "name": "切り替える",
+      "does": "直前の差を移す先へ入れ、移す元を新しい側につなぎ、切り替えのスイッチで戻せる形にする",
+      "next": "直前の差を移す先へ入れ、新しい側へ切り替え、戻す操作を 1 回試す",
+      "undo": "スイッチを古い側へ戻し、移す先で入った変更を移す元へ入れてから、`ndf repo-split undo` で条件 6c を外す",
+      "person": "一般公開した本番に効くときだけ、切り替えの直前の承認",
+      "fix_in": "switch",
+      "needs": [5],
+      "skippable": false,
+      "conditions": [
+        {"id": "6a", "text": "移す元と移す先の直前の差が 0 件", "check": null, "when_unknown": "record", "until": null},
+        {"id": "6b", "text": "古い側と同じ結果になる", "check": null, "when_unknown": "record", "until": null},
+        {"id": "6c", "text": "新しい側へ切り替え、古い側へ戻す操作を 1 回試し、また切り替えた", "check": null, "when_unknown": "record", "until": null}
+      ]
+    },
+    {
+      "id": 7,
+      "name": "独り立ちさせる",
+      "does": "移す先を主リポジトリにするプロジェクトを作り、残りの設定・シークレット・Issue・計画を渡して、新しいセッションを始める",
+      "next": "移す先のプロジェクトを作り、残りの設定・シークレット・Issue・計画を渡す",
+      "undo": "`ndf supervisor --take-back` で計画を取り戻す。プロジェクトは残してよい",
+      "person": "プロジェクトを作る確定",
+      "fix_in": "target",
+      "needs": [6],
+      "skippable": true,
+      "conditions": [
+        {"id": "7a", "text": "新しい側が受け取ったと返した", "check": null, "when_unknown": "record", "until": null},
+        {"id": "7b", "text": "受け持つ範囲が、両方のリポジトリの記録で一致する", "check": null, "when_unknown": "record", "until": null}
+      ]
+    },
+    {
+      "id": 8,
+      "name": "片付ける",
+      "does": "移す元の古いコード・設定・権限・シークレットを消し、使っている所を新しい入出力に合わせる",
+      "next": "移す元の古いコード・設定・権限・シークレットを消し、使っている所を新しい入出力に合わせる",
+      "undo": "コードは revert で戻る。シークレットの値は戻らない",
+      "person": "写しの無いデータか、一般公開した本番のものを消すときだけ、直前の承認",
+      "fix_in": "target",
+      "needs": [7],
+      "skippable": false,
+      "conditions": [
+        {"id": "8a", "text": "移すパスのファイルが移す元に 0 件", "check": "source-files", "when_unknown": "record", "until": null},
+        {"id": "8b", "text": "段 1 で挙げた使っている所のうち、古い側を使うものが 0 件", "check": null, "when_unknown": "record", "until": null},
+        {"id": "8c", "text": "使わなくなった権限とシークレットの名前が、移す元に 0 件", "check": null, "when_unknown": "record", "until": null}
+      ]
+    }
+  ]
+}

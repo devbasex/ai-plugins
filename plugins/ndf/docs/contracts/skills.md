@@ -48,6 +48,7 @@
 | `release` | 内部（予告なく変えてよい） | 引数を受けない | — | `instructions`・`project`・`release`・`worktree` | — | none | バージョンを作り、開発版と本番へリリースする |
 | `release-settings` | 内部（予告なく変えてよい） | 引数を受けない | — | `project` | — | none | ブランチの運用とリリースの形を測り、人に選んでもらってブランチ戦略の設定を書く |
 | `release-verification` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | リリースしたバージョンを実際に使って受け入れ条件を確かめる |
+| `repository-split` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 動いているプロジェクトの実装済みの機能を、8 つの段で別のリポジトリへ移す（今の段は ndf repo-split が返す） |
 | `requirements-design` | 内部（予告なく変えてよい） | 引数を受けない | — | `glossary`・`issue-items` | — | none | 課題から要求と受け入れ条件をまとめる |
 | `restart` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `handoff` | — | block | 再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える） |
 | `satellite` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | nd-factory のセッションを外の会話から監視して報告し、頼まれた介入と、フロントでしかできない設定を利用者の Chrome で代行する |

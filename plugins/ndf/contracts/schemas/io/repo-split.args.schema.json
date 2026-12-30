@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/repo-split.args.schema.json",
+  "title": "ndf repo-split の引数",
+  "description": "ndf repo-split が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "done",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "進みを残す、移す元の親の Issue の番号",
+          "x-ndf-positional": true
+        },
+        "--condition": {
+          "type": "string",
+          "description": "条件の番号（例: 4a）"
+        },
+        "--skip": {
+          "type": "integer",
+          "description": "飛ばす段の番号"
+        },
+        "--evidence": {
+          "type": "string",
+          "description": "満たした証拠の URL か 1 行（秘密の値は書かない）"
+        },
+        "--reason": {
+          "type": "string",
+          "description": "段を飛ばす理由"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "start",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "進みを残す、移す元の親の Issue の番号",
+          "x-ndf-positional": true
+        },
+        "--target": {
+          "type": "string",
+          "description": "移す先のリポジトリ"
+        },
+        "--path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "移すパス（移す元の根から。繰り返せる）"
+        },
+        "--files-only": {
+          "type": "boolean",
+          "description": "履歴を移さず、今のファイルだけを移すと残す（人が範囲の承認で決めた後に渡す）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number",
+        "--path"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "status",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "進みを残す、移す元の親の Issue の番号",
+          "x-ndf-positional": true
+        },
+        "--target": {
+          "type": "string",
+          "description": "移す先のリポジトリ"
+        },
+        "--path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "移すパス（移す元の根から。繰り返せる）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "undo",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "進みを残す、移す元の親の Issue の番号",
+          "x-ndf-positional": true
+        },
+        "--condition": {
+          "type": "string",
+          "description": "条件の番号（例: 4a）"
+        },
+        "--reason": {
+          "type": "string",
+          "description": "外す理由"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number",
+        "--condition",
+        "--reason"
+      ]
+    }
+  ]
+}
