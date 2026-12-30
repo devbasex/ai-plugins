@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from ndf.adapters import login_files
+from ndf.domains.ask import window_kind
 from ndf.domains.hooks import outbox, tables, training_watch
 from ndf.domains.hooks.verdict import Verdict, advise
 from ndf.domains.relay import signals
@@ -46,12 +47,6 @@ def start_login_check(state_dir: Path, env: Mapping[str, str]) -> None:
     outbox.start_module(CHECK_MODULE, str(state_dir), env)
 
 
-def unattended(env: Mapping[str, str]) -> bool:
-    """人のいない実行か。`claude -p` と SDK の起動は、Claude Code が `CLAUDE_CODE_ENTRYPOINT` を `sdk-` で始まる値にする。"""
-    entry = env.get("CLAUDE_CODE_ENTRYPOINT")
-    return bool(env.get("NDF_AI_CHILD") or env.get("NDF_FACTORY_RUN")) or (entry is not None and entry.startswith("sdk-"))
-
-
 def claim_rows(state_dir: Path, env: Mapping[str, str], now: float) -> list[str]:
     """今伝える対象の文。伝えた時刻を先に記録する。調べる時刻を過ぎていれば、古い対象を捨てて裏の処理を起動する。"""
     path = record_path(state_dir)
@@ -74,7 +69,7 @@ def claim_rows(state_dir: Path, env: Mapping[str, str], now: float) -> list[str]
 
 
 def check(ctx, svc) -> Optional[Verdict]:
-    if unattended(ctx.env):
+    if window_kind.unattended(ctx.env):
         return None
     rows = claim_rows(svc.state_dir, ctx.env, clock())
     return advise(TEXT.format(rows="・".join(rows), skill=SKILL)) if rows else None

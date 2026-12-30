@@ -42,6 +42,7 @@ PLAIN = "plain"  # 利用者の段階に合わせて直した項目（`beginner_
 ASKED_AT = "asked_at"
 VERIFICATION = "verification"  # 検証リクエストの `kind`（#6389）
 LEARN = "ndf-ask:learn"  # 学ぶ問いの区分（#6736）
+SETTING = "ndf-ask:setting"  # 設定の値を選ぶ質問の区分（`setting_choice`。#7664）
 HELD, SENT_ON = "held", "forwarded"  # 受け付け（`intake`）の状態: オーガナイザーが捌くのを待つ・人へ出した（#6518）
 SHORT = 8  # 短い ID の長さ。人が書き写して指す（#7572）
 
@@ -64,6 +65,11 @@ def short_id(ident: str) -> str:
 
 def question_file(folder: Path, row: str, ident: str) -> Path:
     return folder / place_paths.name_in_place(row).replace("<id>", ident)
+
+
+def questions_folder(state_dir: Path) -> Path:
+    """状態の保存先 `state_dir` の、質問を残すフォルダ。"""
+    return state_dir / place_paths.rel("ndf-ask")
 
 
 def publish_record(path: Path, value: Mapping[str, Any]) -> bool:
@@ -261,7 +267,7 @@ def received_text(question: Mapping[str, Any]) -> str:
 
 def questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:
     """`marker` のファイルをまだ持たない質問（学ぶ問いを除く）を、出した順に並べる。"""
-    folder = state_dir / place_paths.rel("ndf-ask")
+    folder = questions_folder(state_dir)
     names = os.listdir(folder) if folder.is_dir() else []
     found = [q for n in names if not question_file(folder, marker, n).exists() and (q := question_at(folder, n)) is not None]
     return sorted((q for q in found if not is_learn(q)), key=lambda q: q[ASKED_AT])
@@ -279,6 +285,6 @@ def unreceived_questions(state_dir: Path, session: str) -> list[dict[str, Any]]:
 
 def receive_answers(state_dir: Path, session: str) -> list[dict[str, Any]]:
     """会話 `session` がまだ受け取っていない回答を受け取り、その質問を返す。ほかが先に受け取ったものは返さない。"""
-    folder = state_dir / place_paths.rel("ndf-ask")
+    folder = questions_folder(state_dir)
     taken = [q["id"] for q in unreceived_questions(state_dir, session) if q["state"] == ANSWERED and receive(folder, q["id"])]
     return [q for ident in taken if (q := question_at(folder, ident)) is not None]

@@ -912,6 +912,20 @@
           "format": "date-time",
           "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
         },
+        "conversation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["digest", "labels"],
+          "description": "設定の値を選ぶ質問を端末の会話の AskUserQuestion で聞くとき、hook が人の回答を読むために照らす値（#7665）",
+          "properties": {
+            "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "AskUserQuestion へ渡す questions のハッシュ（SHA-256）"},
+            "labels": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "見せた選択肢の名前 → options の選択肢の名前"
+            }
+          }
+        },
         "operation": {
           "type": "object",
           "additionalProperties": false,

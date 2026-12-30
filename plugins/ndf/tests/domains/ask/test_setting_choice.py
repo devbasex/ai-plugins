@@ -43,7 +43,8 @@ class Repo:
         monkeypatch.setenv("NDF_STATE_HOME", str(base / "state"))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(base / "config"))
         monkeypatch.setattr(core, "CONTAINER_MARKERS", ())
-        for name in ("SLACK_BOT_TOKEN", "NDF_ASK_SCREEN", "NDF_IN_CONTAINER"):
+        unset = ("SLACK_BOT_TOKEN", "NDF_ASK_SCREEN", "NDF_IN_CONTAINER", "NDF_AI_CHILD", "NDF_FACTORY_RUN", "CLAUDE_CODE_ENTRYPOINT")
+        for name in unset:
             monkeypatch.delenv(name, raising=False)
         self.by_human()
 
@@ -190,7 +191,7 @@ def test_only_a_human_can_record_the_choice(repo: Repo) -> None:
     repo.by_ai()
     asked = repo.open("project.phase", *PHASE_WRITES)
     ident = asked["items"][0]["id"]
-    assert f"ndf ask answer {ident}" in asked["summary"] and "ask_user_question" not in asked["metrics"]
+    assert f"ndf ask answer {ident}" in asked["summary"]
     assert any("early" in row for row in asked["items"][0]["findings"])
     assert repo.ask("answer", ident, "--option", "変える")["cause"]["kind"] == "refused"
     assert repo.ask("show", ident)["items"][0]["state"] == "waiting"
@@ -198,6 +199,29 @@ def test_only_a_human_can_record_the_choice(repo: Repo) -> None:
     repo.by_human()
     answered = repo.ask("answer", ident, "--option", "変える")["items"][0]
     assert (answered["state"], answered["answer"]["option"]) == ("answered", "変える")
+
+
+def test_the_terminal_conversation_is_told_to_ask_with_ask_user_question(repo: Repo) -> None:
+    repo.by_ai()
+    asked = repo.open("project.phase", *PHASE_WRITES)
+    assert "AskUserQuestion で聞く" in asked["summary"] and "next" not in asked
+    given = asked["metrics"]["ask_user_question"]
+    assert given["metadata"] == {"source": setting_choice.SOURCE}
+    told = {o["label"]: o["description"] for o in given["questions"][0]["options"]}
+    assert "project.phase に early を書く" in told["変える（推奨）"] and "project.phase を消す" in told["消す"]
+
+
+@pytest.mark.parametrize(
+    "env", [{"CODEX_THREAD_ID": "1"}, {"CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {"CLAUDECODE": "1", "NDF_ASK_SCREEN": "1"}]
+)
+def test_a_conversation_without_ask_user_question_waits_for_the_human_terminal(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    asked = repo.open("project.phase", *PHASE_WRITES)
+    assert "ask_user_question" not in asked["metrics"] and "conversation" not in asked["items"][0]
+    assert asked["next"]["argv"][-2:] == ["wait", asked["items"][0]["id"]]
 
 
 def test_a_choice_made_in_another_repository_is_refused(repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,7 @@
 """設定の選択の記録（#7649 の決定 7）: 守りに関わる設定の値を人が選んだことを残し、AI の中からの書き込みと照らす。
 
 記録は区分 `ndf-ask:setting` の質問と、その回答である。質問は、選択肢ごとに書く値（`setting.writes`）を持つ。回答は人だけが記録し
-（`ndf ask answer` が AI の中からの回答を断る）、書き込むコマンドは `--choice <質問の ID>` で受けて、選ばれた値を 1 回だけ書く。
+（`ndf ask answer` が AI の中からの回答を断り、`AskUserQuestion` の回答は hook が読む）、書き込むコマンドは `--choice <質問の ID>` で受けて、選ばれた値を 1 回だけ書く。
 人の端末からの書き込みは照らさない。
 """
 
@@ -17,7 +17,7 @@ from ndf.core.approval_route import PHASE, STRATEGY
 from ndf.core.settings import choices_of
 from ndf.domains.ask import files, permit, store, window_kind
 
-SOURCE = "ndf-ask:setting"
+SOURCE = files.SETTING
 # 質問の、選ぶ設定のキーと、選択肢ごとに書く値の項目（`ask.schema.json` の `setting_choice`）
 FIELD = "setting"
 # 人が選んだ記録が必要な設定
@@ -81,6 +81,14 @@ def with_writes_shown(question: Mapping[str, Any]) -> dict[str, Any]:
     return {**question, "findings": [*question["findings"], *rows]}
 
 
+def with_writes_in_options(question: Mapping[str, Any]) -> dict[str, Any]:
+    """実際に書く値を、選択肢の説明に足した質問。`AskUserQuestion` では、選ぶ欄だけを読んで選べるためである。"""
+    key = question[FIELD]["key"]
+    written = {w["option"]: f"（{_written_text(key, _wanted_of(w))}）" for w in question[FIELD]["writes"]}
+    options = [{**o, "changes": o["changes"] + written[o["label"]]} if o["label"] in written else o for o in question["options"]]
+    return {**question, "options": options}
+
+
 def _written_text(key: str, wanted: Mapping[str, Any]) -> str:
     if UNSET in wanted:
         return f"{key} を消す"
@@ -134,6 +142,7 @@ def _unchosen(key: str, wanted: Mapping[str, Any], why: str) -> Refused:
         f"{key} は守りに関わる設定なので、AI の中からは、人が選んだ値だけを書く。{why}。設定は変えていない"
         f"（書こうとした値: {json.dumps(dict(wanted), ensure_ascii=False)}）。人へ質問を出す: {_GUIDE}のとおり、推す値・理由・"
         f"選択肢ごとに変わる動きと、`{FIELD}`（key は {key}、writes は選択肢ごとの {_FORMS[key]}）を持つ区分 {SOURCE} の質問を、"
-        "`ndf ask open --language <言語>` で出す。人が自分の端末で `ndf ask answer <質問の ID> --option <選択肢の名前>` を打って回答した後、"
+        "`ndf ask open --language <言語>` で出し、結果の案内のとおりに聞く（端末の Claude Code の会話なら AskUserQuestion、ほかは人が"
+        "自分の端末で `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ）。人が回答した後、"
         f"同じコマンドに `{CHOICE_OPTION} <質問の ID>` を付けて、もう一度打つ"
     )

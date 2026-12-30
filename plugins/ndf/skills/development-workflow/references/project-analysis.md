@@ -284,8 +284,11 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
    - `source` は `ndf-ask:setting`、`asks_for` は `choice`
    - `recommendation` に推す値と理由、`options` の `changes` に、選ぶと変わる動きを書く。`branch_strategy` は差分を `materials` で見せる
    - `setting` に、設定のキーと、選択肢ごとに書く値を書く。今のまま変えない選択肢は `writes` に載せない
-3. 人に質問の中身と、結果の要約にある回答の仕方を伝える。人が自分の端末で `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ。
-   会話の中の回答や `AskUserQuestion` の回答は記録にならず、AI は代わりに打てない
+3. 結果の要約の案内のとおりに聞く。AI は人の代わりに回答を記録できず、会話の文での返事も記録にならない
+   - 端末の Claude Code の会話（結果に `metrics.ask_user_question` がある）: `metrics.material_text` を応答の本文に書き、`metrics.ask_user_question` を
+     **一字も変えずに** `AskUserQuestion` へ渡す。人が選ぶと、hook が回答を記録したことを伝える。文を変えた質問の回答は記録しない
+   - ほかの会話（Codex など）と、記録したと伝わらなかったとき: 人に質問の中身と回答の仕方を伝える。人が自分の端末で
+     `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ
 4. 回答が来たら、選ばれた値を `--choice <質問の ID>` を付けて書く。1 つの記録で書けるのは 1 回だけである
 
 ```json

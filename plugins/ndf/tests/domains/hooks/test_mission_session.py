@@ -17,7 +17,7 @@ STOPPED = {
 }  # fmt: skip
 KEPT = {
     "turn", "session", "training", "upgrades", "login", "transfer", "relay-hold", "ask-unread", "ask-waiting", "organizer", "butler",
-    "ask-forward", "relay-busy", "ask-answered", "ask-closed", "relay-marker", "kids",
+    "ask-forward", "relay-busy", "setting-answer", "ask-answered", "ask-closed", "relay-marker", "kids",
     "kids-ask", "beginner-outbound",
 }  # fmt: skip
 QUESTION = {"questions": [{"question": "どれにしますか", "header": "案", "options": [{"label": "甲"}, {"label": "乙"}]}]}
