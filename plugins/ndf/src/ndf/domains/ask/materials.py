@@ -168,6 +168,11 @@ def _pinned_commit(repo: str, sha: str, there: _There) -> dict[str, Any]:
     return {"url": url, "opened": CONFIRMED, "version": raw["sha"], **evidence.excerpt_of(raw["commit"]["message"])}
 
 
+def is_missing(exc: GitHubError) -> bool:
+    """GitHub に無いか、この認証では読めない失敗か（どちらも同じ応答になる）。"""
+    return exc.status == _NOT_FOUND
+
+
 def _refuse_unread(exc: GitHubError, rewrite: str) -> NoReturn:
     if exc.status in (_NOT_FOUND, _NO_COMMIT):
         raise _Refused("GitHub に無いか、この認証では読めない", rewrite) from None
@@ -239,7 +244,7 @@ def _pushed_file(place: str, there: _There) -> dict[str, Any]:
         found = _file_at(there.hub, repo, name, commit)
         pushed = found is not None and found["sha"] == blob
     except GitHubError as exc:
-        if exc.status != _NOT_FOUND:
+        if not is_missing(exc):
             _refuse_unread(exc, _RETRY_OR_INLINE)
         pushed = False
     if not pushed:
