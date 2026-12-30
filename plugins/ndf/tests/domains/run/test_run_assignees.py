@@ -103,7 +103,7 @@ def test_番号で頼んだ_Issue_は絞る設定でも流れ_担当者がいな
     after: list[int],
     told: bool,
 ) -> None:
-    write.set_value(repo, "queue.assignee", "me", "local", None, None)
+    write.set_value(repo, "queue.assignee", "me", "local")
     issues, now = tracker_of(tmp_path, monkeypatch, held)
     started = _run(repo, monkeypatch, Charged(repo, issues), lambda: (now(), capsys.readouterr().err))
     ((assigned, err),) = started  # 1 回だけ流れた

@@ -91,7 +91,7 @@ def test_担当者がいなくて着手の条件が揃った_Issue_だけを本�
 
 
 def test_流してよい範囲の外の_Issue_は本人に付けない(git_main: Path) -> None:
-    write.set_value(git_main, "queue.scope", "label:now", "local", None, None)
+    write.set_value(git_main, "queue.scope", "label:now", "local")
     assert _take(Assigning([issue(1), issue(2, labels=("now",))]), git_main).numbers == [2]
 
 

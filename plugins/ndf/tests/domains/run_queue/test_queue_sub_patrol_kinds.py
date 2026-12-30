@@ -256,7 +256,7 @@ def test_設定に書いていないサブリポジトリでは_見張りだけ�
     tmp_path: Path,
 ) -> None:
     main, clone = (places.repo("main", {"sub_patrols": {LIB: {HEALTH: {}}}}), places.repo("sub", project=CATALOG))
-    assert write.set_value(clone, "queue.scope", "label:needs", "local", None, None)["status"] == "ok"
+    assert write.set_value(clone, "queue.scope", "label:needs", "local")["status"] == "ok"
     sub_repository.write_rule(places_core.resolve("ndf-run", clone), False)
     assert Plan(tmp_path, "a", [main], {TOOL: clone}).turn(clone) == [STOCKTAKE, DOCS]
     assert sub_scope.stocktake_scope(clone, {}) == "label:needs"

@@ -66,7 +66,7 @@ def test_設定を書かなくても_Redmine_では_API_キーの利用者が担
     by_settings(monkeypatch, world)
     git_sandbox.sh(w.main, "init", "-q")
     assert world.in_scope(str(w.main), None) == authors.Inside("all", [1], LEFT)
-    assert write.set_value(w.main, "queue.assignee", "all", "local", None, None)["status"] == result.OK
+    assert write.set_value(w.main, "queue.assignee", "all", "local")["status"] == result.OK
     assert world.in_scope(str(w.main), None) == authors.Inside("all", [], {})
 
 
@@ -107,9 +107,9 @@ def test_clone_の個人設定で_all_にすると担当者で絞らず_一覧�
     hub = Hub(ROWS, "PRIVATE")
     world = world_of(monkeypatch, hub)
     by_settings(monkeypatch, world)
-    assert write.set_value(tmp_path, "queue.assignee", "all", "local", None, None)["status"] == result.OK
+    assert write.set_value(tmp_path, "queue.assignee", "all", "local")["status"] == result.OK
     assert (world.in_scope(str(tmp_path), None), hub.read) == (authors.Inside("all", [], {}), [])
-    assert write.set_value(tmp_path, "queue.assignee", "me", "local", None, None)["status"] == result.OK
+    assert write.set_value(tmp_path, "queue.assignee", "me", "local")["status"] == result.OK
     assert world.in_scope(str(tmp_path), None).numbers == [1, 4]
 
 

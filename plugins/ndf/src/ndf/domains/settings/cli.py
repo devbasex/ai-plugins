@@ -114,9 +114,9 @@ def _run_subcommand(argv: list[str]) -> int:
     if args.cmd == "get":
         return result.emit(scopes.got(root, args.key))
     if args.cmd == "set":
-        return result.emit(write.set_value(root, args.key, args.value, args.scope, args.if_revision, args.by))
+        return result.emit(write.set_value(root, args.key, args.value, args.scope, write.Terms(args.if_revision, args.by)))
     if args.cmd == "unset":
-        return result.emit(write.unset_value(root, args.key, args.scope, args.if_revision, args.by))
+        return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by)))
     if args.cmd == sub_move.NAME:
         return result.emit(sub_move.move_setting(root, Path(args.main), args.by))
     return result.emit(_by_digest(root, args))

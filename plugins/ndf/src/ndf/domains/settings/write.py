@@ -79,6 +79,18 @@ class Change:
     revision: Optional[str]
 
 
+@dataclass(frozen=True)
+class Terms:
+    """書くときの条件。`if_revision` は、書く前のファイルの中身のハッシュ（違えば断る。None なら比べない）。`by` は記録に残す書いた人（`writer_name`）。"""
+
+    if_revision: Optional[str] = None
+    by: Optional[str] = None
+
+
+# 条件を付けずに書く（ハッシュを比べず、書いた人は OS の利用者）
+NO_TERMS = Terms()
+
+
 def settings_text(data: Any) -> str:
     return json.dumps(data, indent=INDENT, ensure_ascii=False) + "\n"
 
@@ -360,15 +372,13 @@ def change_item(key: str, change: Change) -> dict[str, Any]:
     return {**item, "changed": change.changed, "revision": change.revision}
 
 
-def change_key(
-    opened: core.Settings, key: str, scope: str, value: Any, if_revision: Optional[str] = None, by: Optional[str] = None
-) -> Change:
+def change_key(opened: core.Settings, key: str, scope: str, value: Any, terms: Terms = NO_TERMS) -> Change:
     """確かめてから、キー `key` の値 `value`（`UNSET` なら消す）をスコープ `scope` のファイルへ書き、変わったら記録を残す。
 
     書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`、書いた後に記録を残せなければ `Unrecorded`。"""
     found = core.definition(key)
     opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
-    return commit_change(opened, found, write_target(opened, found, scope), value, if_revision, by)
+    return commit_change(opened, found, write_target(opened, found, scope), value, terms)
 
 
 def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
@@ -378,17 +388,15 @@ def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
     opened = core.Settings(None, None, env)
     found = core.definition(key)
     opened.resolve(key)
-    return commit_change(opened, found, write_target(opened, found, core.PC, own=True), value, None, None)
+    return commit_change(opened, found, write_target(opened, found, core.PC, own=True), value)
 
 
-def commit_change(
-    opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str], by: Optional[str]
-) -> Change:
+def commit_change(opened: core.Settings, found: core.Definition, place: Target, value: Any, terms: Terms = NO_TERMS) -> Change:
     """確かめた書く先 `place` へ値を書き、変わったら記録を残す。記録を残せなければ `Unrecorded`。"""
     if value is not UNSET:
         check_value(value, found)
-    who = writer_name(by)
-    change = write_value(opened, found, place, value, if_revision)
+    who = writer_name(terms.by)
+    change = write_value(opened, found, place, value, terms.if_revision)
     if change.changed:
         row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "key": found.key, "by": who}
         row |= {"before": change.previous} if change.existed else {}
@@ -405,7 +413,7 @@ def adopt(opened: core.Settings, key: str, scope: str, value: Any) -> bool:
     if any(w.scope == scope for w in opened.written(found)):
         return False
     opened.resolve(key)
-    return commit_change(opened, found, write_target(opened, found, scope, own=True), value, None, ADOPTED_BY).changed
+    return commit_change(opened, found, write_target(opened, found, scope, own=True), value, Terms(by=ADOPTED_BY)).changed
 
 
 def adopt_retired(env: Mapping[str, str], key: str) -> bool:
@@ -420,14 +428,14 @@ def adopt_retired(env: Mapping[str, str], key: str) -> bool:
         return False
     opened = core.Settings(None, None, env)
     moved = adopt(opened, key, core.PC, value)
-    commit_change(opened, core.definition(key), Target(core.CONTAINER, path, at, None), UNSET, None, ADOPTED_BY)
+    commit_change(opened, core.definition(key), Target(core.CONTAINER, path, at, None), UNSET, Terms(by=ADOPTED_BY))
     return moved
 
 
-def _write_key(root: Path, key: str, scope: str, value: Any, if_revision: Optional[str], by: Optional[str]) -> dict[str, Any]:
+def _write_key(root: Path, key: str, scope: str, value: Any, terms: Terms) -> dict[str, Any]:
     """`set` と `unset` の共通: 確かめて書き、記録を残し、前の値と次に効く値を返す。"""
     try:
-        change = change_key(scopes.opened_at(root), key, scope, value, if_revision, by)
+        change = change_key(scopes.opened_at(root), key, scope, value, terms)
         now = scopes.opened_at(root)
         effective = now.resolve(key)
     except (Refused, core.SettingsError, internal.InternalError) as exc:
@@ -438,18 +446,18 @@ def _write_key(root: Path, key: str, scope: str, value: Any, if_revision: Option
     return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), "revisions": now.revisions})
 
 
-def set_value(root: Path, key: str, raw: str, scope: str, if_revision: Optional[str] = None, by: Optional[str] = None) -> dict[str, Any]:
+def set_value(root: Path, key: str, raw: str, scope: str, terms: Terms = NO_TERMS) -> dict[str, Any]:
     """キー `key` の値 `raw`（文字列のキーならそのまま、ほかは JSON）を、スコープ `scope` のファイルへ書く。"""
     try:
         value = parse_value(raw, core.definition(key))
     except (Refused, core.SettingsError) as exc:
         return refused_result(exc)
-    return _write_key(root, key, scope, value, if_revision, by)
+    return _write_key(root, key, scope, value, terms)
 
 
-def unset_value(root: Path, key: str, scope: str, if_revision: Optional[str] = None, by: Optional[str] = None) -> dict[str, Any]:
+def unset_value(root: Path, key: str, scope: str, terms: Terms = NO_TERMS) -> dict[str, Any]:
     """キー `key` の値を、スコープ `scope` のファイルから消す。値が無ければ何も書かない。"""
-    return _write_key(root, key, scope, UNSET, if_revision, by)
+    return _write_key(root, key, scope, UNSET, terms)
 
 
 def receive_copy(scope: str, raw: bytes, by: Optional[str] = None) -> dict[str, Any]:

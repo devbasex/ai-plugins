@@ -257,6 +257,22 @@ def test_a_change_is_recorded_once_under_the_os_user_name(place: Place, monkeypa
     assert [(r["action"], r["after"], r["by"]) for r in records()] == [("set", 3, "bob")]
 
 
+@pytest.mark.parametrize("by_ai", [False, True])
+def test_a_terminal_and_an_ai_write_the_same_way(place: Place, monkeypatch, capsys, by_ai: bool):
+    monkeypatch.setenv("LOGNAME", "bob")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: not by_ai, raising=False)
+    if by_ai:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    else:
+        monkeypatch.delenv("CLAUDECODE", raising=False)
+    path = place.put("backlog.json", {})
+    assert _run(capsys, "set", KEY, "3", "--scope", "repo", "--root", str(place.root))["status"] == "ok"
+    assert place.read(path)["quality"] == {"min": 3}
+    assert _run(capsys, "unset", KEY, "--scope", "repo", "--root", str(place.root), "--by", "alice")["status"] == "ok"
+    assert place.read(path) == {"version": 1}
+    assert [(r["action"], r["key"], r["by"]) for r in records()] == [("set", KEY, "bob"), ("unset", KEY, "alice")]
+
+
 @pytest.mark.parametrize("error", [KeyError, OSError])
 def test_set_and_unset_record_the_uid_when_the_user_name_is_unknown(place: Place, monkeypatch, capsys, error: type[Exception]):
     who, path = hide_user_name(monkeypatch, error), place.put("backlog.json", {})

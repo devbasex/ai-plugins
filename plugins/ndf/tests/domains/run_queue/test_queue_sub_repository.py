@@ -73,7 +73,7 @@ def test_サブでは契機に当たっても負債を自動で測らない(clon
 
 @pytest.mark.parametrize(("sub", "seen"), [(False, "本人の担当と、担当者のいないものだけ"), (True, SCOPE)])
 def test_サブの棚卸しの指示は_流してよい範囲の中だけを見せる(clone: Path, monkeypatch: pytest.MonkeyPatch, sub: bool, seen: str) -> None:
-    assert write.set_value(clone, "queue.scope", SCOPE, "local", None, None)["status"] == result.OK
+    assert write.set_value(clone, "queue.scope", SCOPE, "local")["status"] == result.OK
     _decide(clone, sub)
     prompts: list[str] = []
 
