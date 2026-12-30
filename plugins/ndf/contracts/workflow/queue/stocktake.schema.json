@@ -43,6 +43,11 @@
         }
       }
     },
+    "wanted": {
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1},
+      "description": "題から見て計画に入れたい、確かめ待ちの Issue（`ndf issues read` の result が waiting か rewritten）の番号。無ければ空"
+    },
     "summary": {"type": "string", "minLength": 1},
     "blocked": {"type": ["string", "null"]}
   }

@@ -19,6 +19,10 @@
 6. 差分の棚卸しの AI に、条件待ちに残る `human:` の行を渡し、前提が無くなったと回答した行に、3 の前に、根拠を添えて不要のマーカーを付ける
    （`stocktake_unneeded`。#7066）
 
+7. 確かめ待ちの Issue（承認の済んでいない内容がある Issue）の本文は、棚卸しの AI に渡さない。シェルは `ndf issues` だけに絞り、指示に添える行から
+   外し、AI の回答に反映・判断待ちとして載っても捨てる。計画に入れたいと選んだもの（`wanted`）は、守り（`issue_gate.FEATURE`）が On なら
+   3 の前に進め方へ渡し、確かめに通らないうちは本人に付けない（`stocktake_wanted`。#7674）
+
 深さごとに AI（`Bash` で `ndf issues` を打つ）を 1 回呼び、直した件数・閉じた件数・人の判断待ち（承認の要る反映）を回答させる。
 承認の要る反映は無人の経路の決まりどおり行わせず、`ndf supervisor` が人の判断待ちを `ndf ask` の質問にする。
 
@@ -30,6 +34,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import tempfile
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from functools import partial
@@ -53,11 +59,12 @@ from ndf.domains.queue import (
     stocktake_operations,
     stocktake_pulls,
     stocktake_unneeded,
+    stocktake_wanted,
     take_ready,
     verify_plan,
 )
 from ndf.domains.queue.shape import STOCKTAKE_LAST
-from ndf.domains.run import lock, operation, pulse, skill_files, trackers
+from ndf.domains.run import issue_admission, issue_gate, lock, operation, pulse, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
@@ -73,8 +80,10 @@ SETTING = "queue.stocktake_interval_seconds"
 INTERVAL = "queue.stocktake-interval"
 # 差分の棚卸しの AI の 1 回の秒の上限の方針（見直し・大整理は `ndf issues depth-limits` の秒）
 LIMIT = "queue.stocktake-run"
-# AI に許す Tool（Skill の手順で `ndf issues` を打ち、リポジトリを読む）
-TOOLS = "Bash,Read,Grep,Glob"
+# AI が読み込む Tool と、そのうち許す指定（#7674）。打てるコマンドは `ndf issues` だけで、書けるのは、その入力（plan など）と
+# 長い出力を置く一時ディレクトリ `inputs` の中だけである。連結や置き換えで別のコマンドをつないでも断られる（2026-12-30 に claude 2.1.358 で確かめた）
+TOOLS = "Bash,Read,Grep,Glob,Write"
+ALLOWED = "Bash(ndf issues:*),Read,Grep,Glob,Edit(/{inputs}/**)"
 # `ndf supervisor` が書く入力・起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
 IN, STARTED, OUT, ERR = "stocktake-run.in.json", "stocktake-run.json", "stocktake-run.out", "stocktake-run.err"
 # レフェリーが反映すると決めた、次の棚卸しへ渡す Issue の番号（#6505）
@@ -93,6 +102,8 @@ PULLS, PULLS_NOTE = "triaged", "triage_note"
 OPERATIONS, LABELED, LABEL_NOTE = "operations", "labeled", "label_note"
 # AI の回答の前提が無くなった `human:` の行と、結果の、不要のマーカーを付けた Issue の番号・付けなかった理由（無ければ None）のキー（#7066。前のバージョンの結果には無い）
 UNNEEDED, MARKED, MARK_NOTE = "unneeded", "marked", "mark_note"
+# AI の回答の、計画に入れたい確かめ待ちの番号と、結果の、確かめへ回した行・回せなかった理由（無ければ None）のキー（#7674。前のバージョンの結果には無い）
+WANTED, CHECKED, CHECK_NOTE = "wanted", "checked", "check_note"
 # PR の行の、人に聞くと前の棚卸しが決めてから変わっていないので、引き継いだことの項目
 CARRIED = "carried"
 # PR の扱いを決める AI に許す Tool。材料は外の人の文を含みうるので、読むだけにする
@@ -104,8 +115,12 @@ RANKS = "ranks"
 
 # 深さ・起点・承認した番号 → AI の回答と使用量
 Ask = Callable[[str, str, Sequence[int]], tuple[dict[str, Any], Spend]]
-# 付けない番号（人の判断待ち）→ 本人に付けた Issue
-Assign = Callable[[Collection[int]], take_ready.Assigned]
+# 番号 → そのうち確かめ待ちの Issue
+Waiting = Callable[[Collection[int]], set[int]]
+# 付けない番号（人の判断待ち）と、確かめに通った番号 → 本人に付けた Issue
+Assign = Callable[[Collection[int], Collection[int]], take_ready.Assigned]
+# AI が計画に入れたいと選んだ確かめ待ちの番号 → 確かめへ回した結果
+Admit = Callable[[Collection[int]], stocktake_wanted.Admitted]
 # 操作だけの Issue の番号 → 運用の Issue のラベルを付けた結果
 Label = Callable[[Collection[int]], stocktake_operations.Labeled]
 # 前提が無くなったと AI が回答した `human:` の行 → 不要のマーカーを付けた結果
@@ -117,12 +132,14 @@ Pulls = Callable[[], stocktake_pulls.Settled]
 class After(NamedTuple):
     """深さが止まらずに済んだ後に行うことの口。`assign` は担当者のいない実行できる Issue を本人に付け、`pulls` は対応する Issue の無い PR の扱いを
     決めて反映し、`label` は AI が操作だけと回答した Issue に運用の Issue のラベルを付け（None なら付けない）、
-    `mark` は AI が前提が無くなったと回答した `human:` の行に不要のマーカーを付ける（None なら付けない）。"""
+    `mark` は AI が前提が無くなったと回答した `human:` の行に不要のマーカーを付け（None なら付けない）、
+    `admit` は AI が選んだ確かめ待ちの Issue を確かめへ回す（None なら回さない）。"""
 
     assign: Assign
     pulls: Pulls
     label: Optional[Label] = None
     mark: Optional[Mark] = None
+    admit: Optional[Admit] = None
 
 
 def interval() -> float:
@@ -173,9 +190,10 @@ def stocktake(
     due: Callable[[str], list[str]],
     hold: Callable[[Path], AbstractContextManager[Any]],
     after: After,
+    waiting: Waiting = lambda _numbers: set(),
 ) -> dict[str, Any]:
     """棚卸しを 1 回流し、結果 JSON を返す。`ask` は深さ 1 つを AI に流させる口、`due` は深さを起動する条件（空なら起動しない）、
-    `hold` はリポジトリの棚卸しのロック、`after` は深さが済んだ後に行うことの口。"""
+    `hold` はリポジトリの棚卸しのロック、`after` は深さが済んだ後に行うことの口、`waiting` は確かめ待ちの Issue を見分ける口。"""
     inputs = read_inputs(main)
     since, approved = str(inputs[SINCE]), [int(n) for n in inputs["approved"]]
     rows: list[dict[str, Any]] = []
@@ -185,7 +203,7 @@ def stocktake(
         with hold(main) as held, pulse.watch_step(lambda: _keep_lock(held)):
             held.keep(diff_step(since))  # 断られたほかのマシンが、同じ差分を進めているかをロックから読む（#6648）
             for name in _depths(rows, due):
-                row, used = _run_depth(ask, name, since, approved)
+                row, used = _run_depth(ask, name, since, approved, waiting)
                 rows.append(row)
                 spent += used
             if all(r["error"] is None for r in rows):
@@ -215,18 +233,25 @@ def _finish(after: After, rows: Sequence[Mapping[str, Any]]) -> tuple[dict[str, 
     if after.mark is not None:
         unneeded = after.mark([u for r in rows for u in r[UNNEEDED]])
         labeled |= {MARKED: unneeded.numbers, MARK_NOTE: unneeded.note}
-    assigned = after.assign({p["issue"] for r in rows for p in r["pending"]})
+    checked = stocktake_wanted.Admitted([])
+    if after.admit is not None:
+        checked = after.admit({n for r in rows for n in r[WANTED]})
+        labeled |= {CHECKED: checked.rows, CHECK_NOTE: checked.note}
+    assigned = after.assign({p["issue"] for r in rows for p in r["pending"]}, {c["issue"] for c in checked.rows if c["admitted"]})
     settled = after.pulls()
-    return {ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note, PULLS: settled.rows, PULLS_NOTE: settled.note, **labeled}, settled.spent
+    charged = {ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note, PULLS: settled.rows, PULLS_NOTE: settled.note, **labeled}
+    return charged, checked.spent + settled.spent
 
 
 def assigned_text(got: Mapping[str, Any], shown: Callable[[int], str] = tracker.issue_ref) -> str:
-    """本人に付けた Issue・運用の Issue のラベルを付けた Issue・人の行に不要のマーカーを付けた Issue の番号と付けられなかった理由、対応する Issue の無い PR の扱いの文。どれも無ければ空。
+    """本人に付けた Issue・運用の Issue のラベルを付けた Issue・人の行に不要のマーカーを付けた Issue の番号と付けられなかった理由、
+    確かめへ回した Issue の結果、対応する Issue の無い PR の扱いの文。どれも無ければ空。
     `shown` は Issue の番号の書き方。"""
     said = _numbers_text("本人に付けた", got.get(ASSIGNED), shown) + _numbers_text("運用の Issue のラベルを付けた", got.get(LABELED), shown)
     said += _numbers_text("人の行に不要のマーカーを付けた", got.get(MARKED), shown)
     pulls = stocktake_pulls.rows_text(got[PULLS], shown) if PULLS in got else None
-    more = [got.get(ASSIGN_NOTE), got.get(LABEL_NOTE), got.get(MARK_NOTE), pulls, got.get(PULLS_NOTE)]
+    checked = stocktake_wanted.checked_text(got[CHECKED], shown) if CHECKED in got else None
+    more = [got.get(ASSIGN_NOTE), got.get(LABEL_NOTE), got.get(MARK_NOTE), checked, got.get(CHECK_NOTE), pulls, got.get(PULLS_NOTE)]
     return "。".join([said, *(m for m in more if m)])
 
 
@@ -265,8 +290,9 @@ def _depth_row(name: str) -> dict[str, Any]:
     return {"depth": name, "fixed": 0, "closed": 0, "pending": [], "summary": None, "error": None}
 
 
-def _run_depth(ask: Ask, name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
-    """深さ `name` を 1 回流した行と使用量。AI が進められないと返した・失敗したら `error` に理由を残す。"""
+def _run_depth(ask: Ask, name: str, since: str, approved: Sequence[int], waiting: Waiting) -> tuple[dict[str, Any], Spend]:
+    """深さ `name` を 1 回流した行と使用量。AI が進められないと返した・失敗したら `error` に理由を残す。
+    確かめ待ちの Issue は、判断待ち・操作だけ・不要の行に載っていても捨て、`wanted` には確かめ待ちのものだけを残す（#7674）。"""
     row = _depth_row(name)
     try:
         answer, spent = ask(name, since, approved)
@@ -276,6 +302,13 @@ def _run_depth(ask: Ask, name: str, since: str, approved: Sequence[int]) -> tupl
     if operation.HANDS_OVER:
         row[OPERATIONS] = answer[OPERATIONS] if OPERATIONS in answer else []
     row[UNNEEDED] = answer[UNNEEDED] if UNNEEDED in answer else []
+    wanted = answer[WANTED] if WANTED in answer else []
+    operations = row[OPERATIONS] if OPERATIONS in row else []
+    held = waiting({*wanted, *operations, *(r["issue"] for r in [*row["pending"], *row[UNNEEDED]])})
+    row[WANTED] = [n for n in wanted if n in held]
+    row.update({k: [r for r in row[k] if r["issue"] not in held] for k in ("pending", UNNEEDED)})
+    if operations:
+        row[OPERATIONS] = [n for n in operations if n not in held]
     blocked = answer["blocked"]
     if blocked is not None and blocked.strip():
         row["error"] = blocked.strip()
@@ -311,7 +344,8 @@ def ended(folder: Path) -> dict[str, Any]:
         return {**empty_result(None), "error": reason}
     busy = {lock.BUSY: body[lock.BUSY]} if lock.BUSY in body else {}
     used = {k: body[k] for k in Spend().fields() if k in body}  # 前のバージョンの子の結果には無い項目がある
-    charged = {k: body[k] for k in (ASSIGNED, ASSIGN_NOTE, PULLS, PULLS_NOTE, LABELED, LABEL_NOTE, MARKED, MARK_NOTE) if k in body}
+    kept = (ASSIGNED, ASSIGN_NOTE, PULLS, PULLS_NOTE, LABELED, LABEL_NOTE, MARKED, MARK_NOTE, CHECKED, CHECK_NOTE)
+    charged = {k: body[k] for k in kept if k in body}
     return {**out, **used, **charged, "error": None if status == result.OK else summary, **busy}
 
 
@@ -341,18 +375,23 @@ def ai_ask(
         seconds = limits.seconds(LIMIT) if name == DIFF else depth.depth_seconds(ndf_settings(), name)
         shown = ", ".join(str(n) for n in approved) or "なし"
         ranked = ", ".join(str(n) for n in ranks) if name == DIFF else ""
-        prompt = contracts.load_text(PROMPT).format(
-            depth=name,
-            skill=skill,
-            since_ref=since,
-            approved=shown,
-            ranks=ranked or "なし",
-            scope=scope_line(scope),
-            checks=json.dumps(list(checks), ensure_ascii=False) if checks else "なし",
-            humans=json.dumps(list(humans), ensure_ascii=False) if humans and name == DIFF else "なし",
-            operation=operation.prompt_rules(OPERATION_RULES),
-        )
-        answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, Launch(account, TOOLS, (main, skill.parent.parent)))
+        with tempfile.TemporaryDirectory(prefix="ndf-stocktake-") as made:
+            inputs = Path(made).resolve()
+            prompt = contracts.load_text(PROMPT).format(
+                depth=name,
+                skill=skill,
+                since_ref=since,
+                approved=shown,
+                ranks=ranked or "なし",
+                scope=scope_line(scope),
+                checks=json.dumps(list(checks), ensure_ascii=False) if checks else "なし",
+                humans=json.dumps(list(humans), ensure_ascii=False) if humans and name == DIFF else "なし",
+                operation=operation.prompt_rules(OPERATION_RULES),
+                inputs=inputs,
+            )
+            # Skill は、プラグインの中の plan の形（`src`）とコントラクト（`contracts`）も指す
+            launch = Launch(account, TOOLS, (main, skill_files.root().parent, inputs), allowed=ALLOWED.format(inputs=inputs))
+            answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, launch)
         return answer, spent
 
     return ask
@@ -364,12 +403,21 @@ def due_of(main: Path) -> Callable[[str], list[str]]:
     return lambda name: backlog_cli.due_now(saved, name)[0]
 
 
-def assign_of(main: Path) -> Assign:
-    """担当者のいない実行できる Issue を本人に付ける口。付けられなくても棚卸しの結果を失わず、理由を結果に残す。"""
+def waiting_of(main: Path) -> Waiting:
+    """確かめ待ちの Issue を見分ける口。"""
+    return lambda numbers: stocktake_wanted.waiting_among(trackers.open_tracker(main, lambda: hub_of(main)), numbers) if numbers else set()
 
-    def assign(skip: Collection[int]) -> take_ready.Assigned:
+
+def assign_of(main: Path, waiting: Optional[Waiting] = None) -> Assign:
+    """担当者のいない実行できる Issue を本人に付ける口。付けられなくても棚卸しの結果を失わず、理由を結果に残す。
+    `waiting` があれば、確かめ待ちの Issue には、確かめに通ったものを除いて付けない（#7674）。"""
+
+    def assign(skip: Collection[int], admitted: Collection[int]) -> take_ready.Assigned:
+        def held(ready: Collection[int]) -> Collection[int]:
+            return waiting({n for n in ready if n not in admitted}) if waiting is not None else ()
+
         try:
-            return take_ready.take_ready(trackers.open_tracker(main, lambda: hub_of(main)), main, os.environ, skip)
+            return take_ready.take_ready(trackers.open_tracker(main, lambda: hub_of(main)), main, os.environ, skip, held)
         except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
             return take_ready.Assigned([], f"担当者のいない Issue を本人に付けられない: {type(exc).__name__}: {exc}")
 
@@ -399,6 +447,23 @@ def unneeded_of(main: Path, scope: Optional[str]) -> Mark:
             return stocktake_unneeded.Marked([], f"人の行に不要のマーカーを付けられない: {type(exc).__name__}: {exc}")
 
     return mark
+
+
+def admit_of(main: Path, scope: Optional[str]) -> Admit:
+    """棚卸しの AI が選んだ確かめ待ちの Issue を確かめへ回す口。回せなくても棚卸しの結果を失わず、理由を結果に残す。"""
+
+    def admit(wanted: Collection[int]) -> stocktake_wanted.Admitted:
+        def say(text: str) -> None:
+            print(text, file=sys.stderr, flush=True)
+
+        try:
+            tracker = trackers.open_tracker(main, lambda: hub_of(main))
+            desk = issue_admission.Desk(tracker, main, partial(issue_gate.tell_person, main, say))
+            return stocktake_wanted.admit_wanted(desk, wanted, scope, _inputs_folder(main))
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
+            return stocktake_wanted.Admitted([], note=f"確かめ待ちの Issue を確かめへ回せない: {type(exc).__name__}: {exc}")
+
+    return admit
 
 
 def pulls_of(main: Path, account: Optional[str], entry: Optional[Mapping[str, Any]]) -> Pulls:
@@ -444,8 +509,17 @@ def main(main_dir: Path, entry: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     scope = sub_scope.stocktake_scope(main_dir, os.environ)
     checks = [] if entry is None else verify_plan.check_waits(entry)
     humans = [] if entry is None else stocktake_unneeded.open_human_rows(entry)
+    waiting = waiting_of(main_dir)
+    held = waiting({r["issue"] for r in [*checks, *humans]})  # 行の文は本文の写しなので、確かめ待ちの Issue の分は AI に渡さない（#7674）
+    checks, humans = ([r for r in rows if r["issue"] not in held] for rows in (checks, humans))
     ask, pulls = ai_ask(main_dir, inputs[ACCOUNT], ranks, scope, checks, humans), pulls_of(main_dir, inputs[ACCOUNT], entry)
     label = label_of(main_dir, scope) if operation.HANDS_OVER else None
-    return stocktake(
-        main_dir, ask, due_of(main_dir), lock.hold_stocktake, After(assign_of(main_dir), pulls, label, unneeded_of(main_dir, scope))
+    is_guarded = issue_gate.is_on(main_dir)
+    after = After(
+        assign_of(main_dir, waiting if is_guarded else None),
+        pulls,
+        label,
+        unneeded_of(main_dir, scope),
+        admit_of(main_dir, scope) if is_guarded else None,
     )
+    return stocktake(main_dir, ask, due_of(main_dir), lock.hold_stocktake, after, waiting)

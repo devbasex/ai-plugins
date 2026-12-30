@@ -200,7 +200,7 @@ def _held(main: Path) -> Iterator[Any]:
     yield type("Held", (), {"keep": lambda self, step=None: True})()
 
 
-def _none(skip: Collection[int]) -> take_ready.Assigned:
+def _none(skip: Collection[int], admitted: Collection[int]) -> take_ready.Assigned:
     return take_ready.Assigned([])
 
 
@@ -251,7 +251,7 @@ def test_起動しない深さは流さず_差分の棚卸しが止まれば判�
 def test_棚卸しの後に担当者のいない_Issue_を本人に付け_番号を結果に出す(records: Path) -> None:
     skipped: list[set[int]] = []
 
-    def assign(skip: Collection[int]) -> take_ready.Assigned:
+    def assign(skip: Collection[int], admitted: Collection[int]) -> take_ready.Assigned:
         skipped.append(set(skip))
         return take_ready.Assigned([4, 5], "本人に付けられなかった Issue: #6")
 
@@ -276,7 +276,7 @@ def test_担当者を付けられなくても_棚卸しの結果を失わずに�
         raise RuntimeError("GitHub に届かない")
 
     monkeypatch.setattr(stocktake_run, "hub_of", broken)
-    got = stocktake_run.assign_of(Path("/repo"))(set())
+    got = stocktake_run.assign_of(Path("/repo"))(set(), set())
     assert got.numbers == [] and "GitHub に届かない" in str(got.note)
 
 

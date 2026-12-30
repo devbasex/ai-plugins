@@ -128,8 +128,9 @@ def test_トグルがオフの間は_棚卸しの指示に足さない(tmp_path:
 def test_ラベルを付ける口は_トグルがオンのときだけ棚卸しに渡す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
     given: list[Any] = []
     monkeypatch.setattr(operation, "HANDS_OVER", on)
-    monkeypatch.setattr(stocktake_run, "stocktake", lambda *args: given.append(args[-1]) or {})
+    monkeypatch.setattr(stocktake_run, "stocktake", lambda *args: given.append(args[4]) or {})
     monkeypatch.setattr(stocktake_run, "due_of", lambda main: None)
+    monkeypatch.setattr(stocktake_run.issue_gate, "is_on", lambda main: False)
     stocktake_run.main(tmp_path, None)
     assert (given[0].label is not None) is on
 

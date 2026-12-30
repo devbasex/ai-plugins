@@ -54,6 +54,23 @@ def test_使えない環境変数は_値を出さずに名前だけを両方の�
     assert len(prompts) == 2 and all(VARIABLE in p and OTHER in p and secret not in p for p in prompts)
 
 
+def test_確かめの_AI_は_棚卸しの道具を絞った後も_コマンドを絞らない同じ道具で起動される(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launched: list[Any] = []
+
+    def call_ai(*args: Any) -> Any:
+        launched.append(args[-1])
+        return {"rows": []}, Spend(), None
+
+    monkeypatch.setattr(verify_run, "call_ai", call_ai)
+    monkeypatch.setattr(verify_run, "verify_folder", lambda main: tmp_path / "verify")
+    real = object.__new__(verify_run.RealOutside)
+    real.main, real.spent = tmp_path, Spend()
+    real.step("trial-session", BASE, {"do": "見る", "rows": [RESTART]})
+    assert [(launch.tools, launch.allowed) for launch in launched] == [("Bash,Read,Grep,Glob", None)]
+
+
 def test_許しの無い環境では_一覧が空になる() -> None:
     assert verify_plan.writable_repos(BASE, {VARIABLE: SANDBOX}) == ([], [])
     assert verify_plan.writable_repos({**BASE, "writable_repos": []}, {VARIABLE: SANDBOX}) == ([], [])

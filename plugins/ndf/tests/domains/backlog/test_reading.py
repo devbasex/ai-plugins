@@ -118,7 +118,7 @@ def test_履歴は_範囲とパスで絞れる(mixed: Path, git_in, run_issues) 
 
 def test_一覧が長ければ_続きの番号で最後まで読める(repo_dir: Path, fake, run_issues) -> None:
     for n in range(1, 6):
-        fake.issue(n, body="字" * 9000)
+        fake.issue(n, body="字" * 4500)
     seen, start = [], 0
     while start is not None:
         got = run_issues("read", "--repo", REPO, "--from", str(start))

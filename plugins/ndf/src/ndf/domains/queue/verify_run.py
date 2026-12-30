@@ -47,7 +47,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.contracts import limits, result
 from ndf.core import durable, durable_calls, issue_body, places, settings, tracker
-from ndf.domains.queue import stocktake_run, verify_plan, verify_results, verify_steps
+from ndf.domains.queue import verify_plan, verify_results, verify_steps
 from ndf.domains.run import children, record, scratch, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, TimedOut, call_ai
 from ndf.domains.run.spend import Spend
@@ -61,8 +61,8 @@ AI_LIMIT = "verify.ai"
 POLL = "verify.poll"
 # 読み取りのコマンドを 1 回打つ上限の秒
 PROBE = "verify.probe"
-# AI のステップに許す Tool（棚卸しと同じ。環境の操作は届く手段のコマンドを Bash で打つ）
-TOOLS = stocktake_run.TOOLS
+# AI のステップに許す Tool（環境の操作は届く手段のコマンドを Bash で打つ）
+TOOLS = "Bash,Read,Grep,Glob"
 # 手順の AI へ渡す行の番号（`R1` から）と、AI が返した行の文から番号を読む形
 ROW_ID = "R{}"
 _ROW_ID = re.compile(r"^\s*R(\d+)\b")

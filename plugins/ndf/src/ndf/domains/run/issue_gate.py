@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import copy
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import http
@@ -34,11 +36,16 @@ FEATURE = f"{settings.FEATURES}.issue_approval"
 MARK, SINCE = "issue_approval", "since"
 
 
+def is_on(main: Path) -> bool:
+    """Issue の題と本文の承認を照らす守りが On か。"""
+    return bool(step_settings.opened(main).resolve(FEATURE).value)
+
+
 def put_gate(job: Job) -> None:
     """守りが On なら、作業の Issue の題と本文を読む口を置き、守りの効き始めを記録に残す。もう残していれば変えない。
 
     本人が番号を挙げたとみなすのは、`ndf supervisor` の外で起動した `ndf run` である。"""
-    if record.QUICK_FIX in job.data or not step_settings.opened(job.main).resolve(FEATURE).value:
+    if record.QUICK_FIX in job.data or not is_on(job.main):
         return
     if MARK not in job.data:
         job.data = {**job.data, MARK: {SINCE: record.now() if job.data["times"] else None}}
@@ -82,12 +89,16 @@ class Gate:
         return {"title": base.title, "body": base.body}
 
     def _tell(self, text: str) -> None:
-        """本人へ知らせる。知らせの口（Slack）へ送れなくても、標準エラーには出ているので続ける。"""
-        self._job.say(text)
-        try:
-            window.of(os.environ, self._job.main).notify("human_work", text)
-        except (http.PostError, OSError) as exc:
-            self._job.say(f"上の知らせを Slack へ送れない: {exc}")
+        tell_person(self._job.main, self._job.say, text)
+
+
+def tell_person(main: Path, say: Callable[[str], None], text: str) -> None:
+    """本人へ知らせる。知らせの口（Slack）へ送れなくても、`say` では出ているので続ける。"""
+    say(text)
+    try:
+        window.of(os.environ, main).notify("human_work", text)
+    except (http.PostError, OSError) as exc:
+        say(f"上の知らせを Slack へ送れない: {exc}")
 
 
 def _is_known_failure(cause: Exception) -> bool:

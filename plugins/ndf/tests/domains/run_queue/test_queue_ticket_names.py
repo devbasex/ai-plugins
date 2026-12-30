@@ -97,7 +97,7 @@ def test_棚卸しの結果は_チケットを管理先の書き方で_PR_を番
     monkeypatch.setattr(stocktake_run, "read_inputs", lambda _main: {"since": "v1", "approved": []})
     row = {"pr": 70, "action": "link", "reason": "同じ所を直す", "issue": 8, "assigned": True, "error": None}
     after = stocktake_run.After(
-        lambda _skip: take_ready.Assigned([4]),
+        lambda _skip, _admitted: take_ready.Assigned([4]),
         lambda: stocktake_pulls.Settled([row]),
         lambda _numbers: stocktake_operations.Labeled([5]),
     )
