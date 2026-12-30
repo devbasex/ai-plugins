@@ -1,0 +1,214 @@
+"""公開の設定から外したキーを書いてあると `ndf` のコマンドが始まる前に止まり、示されたとおりに直すと動く（#7719）。"""
+
+from __future__ import annotations
+
+import io
+import json
+import shlex
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import git_sandbox
+import pytest
+from gone_rows import DAYS, FULL, SESSIONS, put_rows, write_settings
+from settings_records import records
+
+from ndf import cli
+from ndf.contracts import causes, result
+from ndf.core import settings as core
+
+SECRET = "ghp_" + "a" * 36
+
+
+class World:
+    """リポジトリと、ユーザー・所有PC の設定の保存先。`ndf` のコマンドをリポジトリの中から打つ。"""
+
+    def __init__(self, base: Path, capsys: pytest.CaptureFixture[str], calls: list[list[str]]):
+        self.root, self.host, self.calls, self._capsys = base / "repo", base / "config" / "ndf" / "settings", calls, capsys
+        self.new_repo(self.root)
+
+    def new_repo(self, root: Path) -> Path:
+        root.mkdir(parents=True)
+        git_sandbox.sh(root, "init", "-q")
+        return root
+
+    def path(self, scope: str) -> Path:
+        folder = self.root / ".ndf"
+        return {"repo": folder / "settings.json", "local": folder / "settings.local.json"}.get(scope, self.host / f"{scope}.json")
+
+    def put(self, scope: str, data: dict[str, Any]) -> Path:
+        return write_settings(self.path(scope), data)
+
+    def ndf(self, *argv: str) -> dict[str, Any]:
+        """コマンドの結果 JSON。形と終了コードも確かめる。"""
+        self._capsys.readouterr()
+        code = cli.main(list(argv))
+        got = json.loads(self._capsys.readouterr().out.splitlines()[-1])
+        assert result.errors(got, code) == []
+        return got
+
+    def runs(self, *argv: str) -> bool:
+        """作り物のサブコマンドが、止まらずに呼ばれたか。"""
+        before = len(self.calls)
+        assert cli.main(["fake", *argv]) in (0, causes.exit_code("invalid"))
+        return len(self.calls) > before
+
+    def reason(self, *argv: str) -> str:
+        """作り物のサブコマンドを呼ばずに停止理由。"""
+        before = len(self.calls)
+        got = self.ndf("fake", *argv)
+        assert (got["status"], got["cause"]["kind"], len(self.calls)) == ("stopped", "invalid", before)
+        return got["cause"]["detail"]
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> World:
+    calls: list[list[str]] = []
+    fake = types.ModuleType("fake_sub")
+    fake.main = lambda argv: calls.append(argv) or 0  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fake_sub", fake)
+    monkeypatch.setitem(cli.COMMANDS, "fake", "fake_sub")
+    monkeypatch.setattr(core, "CONTAINER_MARKERS", ())
+    monkeypatch.delenv("NDF_IN_CONTAINER", raising=False)
+    made = World(tmp_path, capsys, calls)
+    monkeypatch.chdir(made.root)
+    put_rows(monkeypatch)
+    return made
+
+
+def _migrate(world: World) -> None:
+    shown = world.ndf("settings", "migrate", "--root", str(world.root))
+    assert world.ndf("settings", "migrate", "--root", str(world.root), "--apply", shown["metrics"]["digest"])["status"] == "ok"
+
+
+@pytest.mark.parametrize("scope", ["repo", "local", "user", "pc"])
+def test_どの保存先に書いてあっても値と理由と直し方を示して止まり_直すと動く(world: World, scope: str) -> None:
+    path = world.put(scope, {"queue": {"sample_days": 30}, "kids": {"stage": "g3"}} if scope != "repo" else {"queue": {"sample_days": 30}})
+    why = world.reason()
+    assert path.name in why and f"{DAYS}: 書いてある値は 30" in why
+    assert "NDF が内部で決める値にした" in why and "既定は 90" in why
+    if scope == "repo":
+        assert f"ndf settings migrate --root {shlex.quote(str(world.root))}" in why
+        _migrate(world)
+    else:
+        assert f"ndf settings unset {DAYS} --scope {scope}" in why
+        assert world.ndf("settings", "unset", DAYS, "--scope", scope)["items"][0]["changed"] is True
+        assert json.loads(path.read_text(encoding="utf-8")) == {"version": 1, "kids": {"stage": "g3"}}  # ほかのキーは残る
+    assert world.runs()
+
+
+def test_ほかのファイルに書いた外したキーも_1_回で全部並ぶ(world: World) -> None:
+    write_settings(world.root / ".ndf" / "review.json", {"sample_sessions": True})
+    world.put("pc", {"queue": {"sample_days": 90, "sample_full": 4}})
+    why = world.reason()
+    assert all(key in why for key in (DAYS, FULL, SESSIONS))
+    assert "review.json" in why and "pc.json" in why
+
+
+def test_外したキーが無ければ止まらず_読めないファイルを停止理由にしない(world: World) -> None:
+    assert world.runs()
+    (world.root / ".ndf").mkdir()
+    world.path("repo").write_text("{", encoding="utf-8")
+    assert world.runs()
+    world.put("pc", {"queue": {"sample_days": 30}})
+    assert DAYS in world.reason()  # 読めないファイルがあっても、ほかのファイルは見る
+
+
+def test_秘密の形の値は_止まる文にも設定のコマンドにも記録にも出ない(world: World) -> None:
+    world.put("pc", {"queue": {"sample_full": SECRET}})
+    world.put("repo", {"queue": {"sample_full": [SECRET]}})
+    said = [
+        world.reason(),
+        world.ndf("settings", "list"),
+        world.ndf("settings", "migrate", "--root", str(world.root)),
+        world.ndf("settings", "unset", FULL, "--scope", "pc"),
+        records(),
+    ]
+    assert FULL in said[0] and records()
+    assert SECRET not in json.dumps(said, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("form", ["--root {}", "--root={}", "--cwd {}", "--repo {}"])
+def test_引数で名指しした別のリポジトリも_扱い始める前に見る(world: World, tmp_path: Path, form: str) -> None:
+    other = world.new_repo(tmp_path / "other")
+    argv = form.format(other).split(" ")
+    assert world.runs(*argv)
+    write_settings(other / ".ndf" / "settings.json", {"queue": {"sample_days": 30}})
+    assert f"ndf settings migrate --root {shlex.quote(str(other))}" in world.reason(*argv)
+    assert world.runs() and world.runs("--repo", "owner/repo")
+
+
+def test_作業場所では_そのファイルとメインディレクトリの個人設定を見る(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git_sandbox.sh(world.root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+    tree = tmp_path / "tree"
+    git_sandbox.sh(world.root, "worktree", "add", "-q", str(tree))
+    monkeypatch.chdir(tree)
+    world.put("repo", {"queue": {"sample_days": 30}})  # メインディレクトリだけが古い: 直した作業場所は止めない
+    assert world.runs()
+    world.put("local", {"queue": {"sample_days": 30}})
+    assert f"--scope local --root {shlex.quote(str(world.root))}" in world.reason()
+
+
+def test_止めないコマンドは決まったものだけで_外したキーがあっても動く(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert cli.KEEPS_RUNNING == {"settings", "hooks", "statusline", "notify", "relay", "worker", "self"}
+    world.put("repo", {"queue": {"sample_days": 30}})
+    for name in sorted(cli.KEEPS_RUNNING):
+        monkeypatch.setitem(cli.COMMANDS, name, "fake_sub")
+        assert cli.main([name]) == 0
+    assert len(world.calls) == len(cli.KEEPS_RUNNING)
+
+
+def test_list_は外したキーを消し方と一緒に示し_知らないキーと二重に数えない(world: World) -> None:
+    world.put("pc", {"queue": {"sample_days": 30}, "nothing": {"known": 1}})
+    items = world.ndf("settings", "list")["items"]
+    (left,) = [i for i in items if i["kind"] == "gone-setting"]
+    assert (left["key"], left["scope"], left["value"], left["reason"], left["then"]) == (DAYS, "pc", 30, "internal", 90)
+    assert f"unset {DAYS} --scope pc" in left["next"]
+    assert [i["key"] for i in items if i["kind"] == "unknown-setting"] == ["nothing"]
+
+
+def test_リポジトリのファイルの外したキーも_1_つずつ_unset_で消せる(world: World) -> None:
+    path = world.put("repo", {"queue": {"sample_days": 30, "sample_full": 4}})
+    assert world.ndf("settings", "unset", DAYS, "--scope", "repo")["status"] == "ok"
+    assert json.loads(path.read_text(encoding="utf-8")) == {"version": 1, "queue": {"sample_full": 4}}
+    assert world.ndf("settings", "unset", DAYS, "--scope", "repo")["items"][0]["changed"] is False
+
+
+def test_ユーザーの設定から消せるのは_外したキーだけ(world: World) -> None:
+    path = world.put("user", {"kids": {"stage": "g3"}})
+    got = world.ndf("settings", "unset", "kids.stage", "--scope", "user")
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "refused")
+    assert "g3" in path.read_text(encoding="utf-8")
+
+
+def _receive(world: World, monkeypatch: pytest.MonkeyPatch, scope: str, data: dict[str, Any]) -> dict[str, Any]:
+    raw = json.dumps({"version": 1, **data}).encode()
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(raw)))
+    return world.ndf("settings", "receive", "--scope", scope)
+
+
+@pytest.mark.parametrize("scope", ["user", "pc"])
+def test_コンテナでは元の_PC_での直し方を示し_receive_は外したキーを断って前のコピーを残す(
+    world: World, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    monkeypatch.setenv("NDF_IN_CONTAINER", "1")
+    path = world.put(scope, {"queue": {"sample_days": 30}})
+    before = path.read_bytes()
+    why = world.reason()
+    assert "元の PC" in why and f"ndf settings receive --scope {scope}" in why
+    assert world.ndf("settings", "unset", DAYS, "--scope", scope)["cause"]["kind"] == "refused"
+    got = _receive(world, monkeypatch, scope, {"queue": {"sample_days": 31}})
+    assert got["cause"]["kind"] == "refused" and f"{DAYS}: 書いてある値は 31" in got["cause"]["detail"]
+    assert path.read_bytes() == before
+    assert _receive(world, monkeypatch, scope, {"kids": {"stage": "g3"}})["status"] == "ok"
+    assert world.runs()
+
+
+@pytest.mark.parametrize(("value", "same"), [(90, True), (30, False)])
+def test_書いてある値が外した時点の既定と同じかを示す(world: World, value: int, same: bool) -> None:
+    world.put("pc", {"queue": {"sample_days": value}})
+    assert ("書いてある値は、外した時点の既定と同じ" in world.reason()) is same

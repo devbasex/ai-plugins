@@ -112,6 +112,16 @@ def _held_record(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def _asked_commit(held: Mapping[str, Any]) -> Optional[str]:
+    """承認を待つ記録 `held` の先頭のコミット。版上げの PR を作らない形は、固定したコミット。"""
+    return held.get("head") or held.get("commit")
+
+
+def asked_head(folder: Path) -> Optional[str]:
+    """承認を待つ記録の先頭のコミット（`folder` は `ndf run` の記録の保存先）。記録が無ければ None（#7740）。"""
+    return _asked_commit(_held_record(folder / APPROVAL_FILE))
+
+
 def withdraw(hub: github.GitHub, folder: Path, pull: str) -> None:
     """承認を待つ版上げを取り下げる（#7280）。版上げの PR `pull`（URL。作らない形なら空）を閉じ、承認を待つ記録（固定したコミットも）と、急ぎの直しのブランチを消す。
     次の版上げは、その時の先頭から PR かコミットを選び直し、もう一度承認を求める。`folder` は `ndf run` の記録の保存先。2 度呼んでもよい。"""
@@ -141,8 +151,12 @@ def release(
     `approve` は利用者の承認の回答。承認を待つ設定で、待っていた PR と先頭が今と同じときだけ承認として記録する。
     `commit` は出すコミット。版上げの PR を作らない形（`tags_commit`）だけが受け取る（#7020）。
     `hotfix` は急ぎの直しとして stable へ出す PR の番号。2 つのリリースチャンネルを持つ形だけが受け取る（#7451）。"""
-    with lock.hold_release(repo) as held, release_progress.recording(places.prepare("ndf-run", repo), level):
-        return _on_transient(held, lambda: _release_locked(held, repo, runs, _Ask(level, approve, commit, hotfix)))
+    folder = places.prepare("ndf-run", repo)
+    try:
+        with lock.hold_release(repo) as held, release_progress.recording(folder, level):
+            return _on_transient(held, lambda: _release_locked(held, repo, runs, _Ask(level, approve, commit, hotfix)))
+    except lock.Busy as exc:
+        raise lock.Busy(f"{exc}{release_progress.holder_text(folder)}", exc.holder) from exc
 
 
 def _on_transient(held: lock.Held, call: Callable[[], T]) -> T:
@@ -485,7 +499,7 @@ def _accepted(run: Run, held: Mapping[str, Any], same: bool, approve: bool) -> t
     `same` は、記録の対象が今の対象と同じか。"""
     if not same or held.get("approved") or not approve:
         return same and bool(held.get("approved")), None
-    refused = approval_proof.approval_refusal(run.hub.repo, None, held.get("head") or held.get("commit"), approval_proof.RELEASE_NAME)
+    refused = approval_proof.approval_refusal(run.hub.repo, None, _asked_commit(held), approval_proof.RELEASE_NAME)
     if refused is None and not held.get(kids.GUARDIAN) and release_route.needs_guardian(run):
         refused = f"リリースは{kids.GUARDIAN_ONLY}。`ndf supervisor --approve release --head <先頭> --guardian` で承認する"
     return refused is None, refused
@@ -496,7 +510,7 @@ def keep_guardian_approval(main: Path, head: str) -> bool:
     先頭が変われば記録ごと作り直すので、この承認は新しい先頭には効かない。"""
     path = places.resolve("ndf-run", main) / APPROVAL_FILE
     held = _held_record(path)
-    if not str(held.get("head") or held.get("commit")).startswith(head):
+    if not str(_asked_commit(held)).startswith(head):
         return False
     path.write_text(json.dumps({**held, kids.GUARDIAN: True}, ensure_ascii=False) + "\n", encoding="utf-8")
     return True

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # トークンの形
 _TOKEN = (
@@ -26,6 +27,22 @@ SECRET_VALUE = re.compile(rf"{_TOKEN}|-----BEGIN|://{_URL_LOGIN}@")
 _ASSIGNED = r"(?i:\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)\b\s*[=:]\s*)"
 ASSIGNED_SECRET = re.compile(rf"{_ASSIGNED}[\"']?[^\s\"']{{8,}}")
 MASK = "（伏せた）"
+
+
+def contains_secret(value: Any) -> bool:
+    """値（JSON の形）のどこかに、秘密（token・API キー）の形の文字列があるか。"""
+    if isinstance(value, str):
+        return bool(SECRET_VALUE.search(value))
+    if isinstance(value, dict):
+        return any(contains_secret(k) or contains_secret(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(contains_secret(v) for v in value)
+    return False
+
+
+def masked_value(value: Any) -> Any:
+    """人へ見せるか記録する値。秘密の形を含めば、値の全体を伏せる。"""
+    return MASK if contains_secret(value) else value
 
 
 def _named_values(lead: str, least: int) -> tuple[re.Pattern[str], re.Pattern[str]]:

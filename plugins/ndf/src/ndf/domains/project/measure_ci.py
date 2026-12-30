@@ -24,7 +24,11 @@ TIME_UP = "時間切れ"
 
 
 class GhUnavailable(Exception):
-    """`gh` が使えない（無い・未認証・ネットワークが無い・時間切れ）。理由を持つ。"""
+    """`gh` が使えない（無い・未認証・ネットワークが無い・時間切れ）。理由と、`gh` の標準エラーの全文（`said`。起動できなければ空）を持つ。"""
+
+    def __init__(self, reason: str, said: str = "") -> None:
+        super().__init__(reason)
+        self.said = said
 
 
 class Gh:
@@ -59,8 +63,9 @@ class Gh:
         except OSError as exc:
             raise GhUnavailable(f"gh を起動できない: {exc}") from None
         if done.returncode != 0:
-            err = done.stderr.decode("utf-8", "replace").strip().splitlines()
-            raise GhUnavailable(f"gh が失敗した: {(err if err else ['終了コード ' + str(done.returncode)])[-1][:200]}")
+            said = done.stderr.decode("utf-8", "replace").strip()
+            err = said.splitlines()
+            raise GhUnavailable(f"gh が失敗した: {(err if err else ['終了コード ' + str(done.returncode)])[-1][:200]}", said)
         return done.stdout
 
     def get(self, path: str) -> Any:

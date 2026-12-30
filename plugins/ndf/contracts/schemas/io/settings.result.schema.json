@@ -78,6 +78,9 @@
             "$ref": "#/$defs/unknown"
           },
           {
+            "$ref": "#/$defs/gone"
+          },
+          {
             "$ref": "#/$defs/change"
           },
           {
@@ -404,6 +407,60 @@
               }
             }
           }
+        }
+      }
+    },
+    "gone": {
+      "type": "object",
+      "description": "公開の設定から外したのに、まだ書いてあるキー（list のとき。#7719）。値は使わない",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "scope",
+        "path",
+        "value",
+        "reason",
+        "next"
+      ],
+      "properties": {
+        "kind": {
+          "const": "gone-setting"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前"
+        },
+        "scope": {
+          "enum": [
+            "user",
+            "pc",
+            "repo",
+            "local"
+          ],
+          "description": "書いてあるスコープ"
+        },
+        "path": {
+          "type": "string",
+          "description": "書いてあるファイル（作業場所の中は根からの相対パス、ほかは絶対パス）"
+        },
+        "value": {
+          "description": "書いてある値。秘密の形なら伏せる"
+        },
+        "reason": {
+          "enum": [
+            "internal",
+            "constant",
+            "unused"
+          ],
+          "description": "外した理由。internal は NDF が内部で決める、constant は値を固定した、unused は読む所が無かった"
+        },
+        "then": {
+          "description": "外した時点の既定。無かったキーには無い"
+        },
+        "next": {
+          "type": "string",
+          "description": "消すために、次にすること"
         }
       }
     },

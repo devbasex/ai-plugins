@@ -63,6 +63,11 @@ def note_moved(folder: Path, **changed: Any) -> None:
         write_json(folder / RECORD, {**found, **changed, "updated_at": record.now()})
 
 
+def _step_name(found: dict[str, Any]) -> str:
+    """記録 `found` のステップの、人が読む名前。新しいバージョンの NDF が残した知らないステップは、id のまま。"""
+    return STEPS[found["step"]] if found["step"] in STEPS else str(found["step"])
+
+
 def read(folder: Path) -> Optional[dict[str, Any]]:
     """残した進み具合。流している途中でプロセスが消えていれば `result` を `lost` にし、理由を添える。残していなければ None。"""
     found = read_json(folder / RECORD)
@@ -70,9 +75,17 @@ def read(folder: Path) -> Optional[dict[str, Any]]:
         return found
     if report.owner_alive(found):
         return {**found, "reason": wait_reason(folder)}
-    where = STEPS[found["step"]] if found["step"] in STEPS else found["step"]  # 新しいバージョンの NDF が残した記録も読む
-    why = f"版上げのプロセス（{found['pid']}）が、ステップ「{where}」の途中で消えた。ndf run --release {found['level']} で続きから進む"
+    why = f"版上げのプロセス（{found['pid']}）が、ステップ「{_step_name(found)}」の途中で消えた。ndf run --release {found['level']} で続きから進む"
     return {**found, "result": report.LOST, "reason": why}
+
+
+def holder_text(folder: Path) -> str:
+    """このマシンで版上げを進めているプロセスを、理由の後ろに添える文。進めているものが無ければ空（#7740）。"""
+    found = read(folder)
+    if found is None or found["result"] != flow.RUNNING:
+        return ""
+    by = "ndf supervisor が起動" if found["by_queue"] else "手で起動"
+    return f"（プロセス {found['pid']}・{found['level']}・ステップ「{_step_name(found)}」・{found['started_at']} に{by}）"
 
 
 def wait_reason(folder: Path) -> Optional[str]:

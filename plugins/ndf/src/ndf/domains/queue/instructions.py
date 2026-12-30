@@ -35,6 +35,8 @@ from ndf.domains.run import need_reason
 # 要望のメッセージの、だれの判断かの項目と値: 人の指示を伝えたもの・オーガナイザー自身の判断
 SAID_BY = "said_by"
 PERSON, ORGANIZER = "person", "organizer"
+# 要望のメッセージの、だれが打ったかの項目。値は `SAID_BY` と同じで、フラグが無くても入る。承認の質問への回答だけが読む（#7730）
+TYPED_BY = "typed_by"
 # 本文を読んでよい、閉じた Issue の書き手（GitHub の author_association）
 _WRITERS = frozenset({OWNER_ASSOCIATION, *PERMISSION_CHECKED_ASSOCIATIONS})
 # 書き手のために流してよい範囲の外にある理由
