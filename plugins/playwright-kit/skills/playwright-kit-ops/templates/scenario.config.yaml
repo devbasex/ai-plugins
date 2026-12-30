@@ -91,6 +91,8 @@ playwright:
   video_format: mp4
 
 # --- 許容する console.error / pageerror パターン -------------
+# どのパターンにも当たらない console.error / pageerror が 1 件でもあれば、テストは
+# 終了時 (teardown) に FAIL になる。空 ([]) ならどの 1 件でも FAIL。
 # 3rd party SDK の既知 warning など、プロジェクト責任外の noise を許容するときに
 # 正規表現で除外できる。マッチした行は ``pwk_evidence`` の集計から除かれる。
 tolerated_console_errors: []

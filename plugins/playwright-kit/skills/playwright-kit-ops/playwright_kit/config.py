@@ -358,7 +358,8 @@ class Config(_Section):
     # docs/checklists/checklist-common.md C8/C9 の境界曖昧さに対応する「除外」設定。
     # console.error / pageerror の本文がいずれかの正規表現にマッチした場合は
     # 集計から除外し FAIL を抑制する。3rd party の既知 warning などを許容するための
-    # 抜け穴。空 (デフォルト) なら従来どおり 1 件で FAIL。
+    # 抜け穴。どれにも当たらないものが 1 件でもあればテストは teardown で FAIL になる
+    # (空 (デフォルト) ならどの 1 件でも FAIL)。
     tolerated_console_errors: list[str] = Field(default_factory=list)
     tolerated_page_errors: list[str] = Field(default_factory=list)
     # accessibility / web_vitals 自動実行 (page_role に応じて runner が判定)
