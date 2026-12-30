@@ -252,6 +252,8 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     設計だけの回では、設計のファイルに関わらない CI の失敗を直させず、範囲外の直しは元に戻す（`design_ci`。#7667）。"""
     if failure is not None and design_ci.skip_repair(job, failure):
         return
+    if failure is None:
+        job.outside.confirm_issue(job.number)  # 新しい書き換えを、下で本文を読む前に取り入れる（#7681）
     rejected = job.data.get("feedback")
     redo = (
         f"前の実装をやり直す。この作業場所に残る変更を読み、理由と今の Issue の本文に合わせて直すか捨てるかを決める。理由: {rejected}"
@@ -266,6 +268,9 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         job.save(**{leftover.AUTHORED: leftover.authored_hash(body)})
     before = design_ci.outside_now(job) if failure is not None else frozenset()
     answer = _ask(job, step, failure, feedback=note)
+    gate = job.outside.gates.get(job.number)
+    if failure is None and gate is not None:
+        gate.keep_built()
     undone = design_ci.put_back(job, before, answer.summary, failure) if failure is not None else None
     # 作業場所を変えていれば、CI の再実行でなく直しとして進める（push すれば CI は新しい先頭で始めから走る）
     untouched = failure is not None and not Git(job.tree).run("status", "--porcelain")

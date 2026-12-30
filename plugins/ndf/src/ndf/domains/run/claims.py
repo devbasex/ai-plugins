@@ -129,6 +129,9 @@ def _is_admitted(job: flow.Job, outside: Outside) -> bool:
     """題と本文を、AI を呼ぶ前に流してよいか。承認の無い内容があるか、管理先を読めなければ、止まりを記録に残して偽（`issue_gate`。#7595）。"""
     try:
         outside.confirm_issue(job.number)
+    except flow.Edited:
+        # 流れの始めの工程が、差分を理由に持って実装の工程へ戻る。本文の書き換えの検証（`redo_if_edited`）で、差分の無い理由に替えない
+        job.data = {**job.data, leftover.AUTHORED: None}
     except Exception as exc:  # noqa: BLE001 外部コマンド: 管理先と AI のどの失敗でも、止まるのはこの Issue だけにする
         _raise_if_cut(exc)
         flow.stop_unstarted(job, STEP, exc)
@@ -225,7 +228,8 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     人が書いた所（`leftover.authored_hash`）が実装の工程で読んだ時から変わっていれば、実装の工程へ戻す（`flow.Edited`）。
     ただし承認の済んだ実行は戻さず、書き換えを知らせて進む（#6350）。本文を読めなければ、知らせて今までどおり進む。
     読み直した本文を返す（読めなければ None）。
-    先に、ほかの人の書き換えを確かめる。承認の無い内容があるか、管理先を読めなければ、知らせて進まずに止まる（`issue_gate`。#7595）。"""
+    先に、ほかの人の書き換えを確かめる。承認の無い内容があるか、管理先を読めなければ、知らせて進まずに止まる（`issue_gate`。#7595）。
+    取り入れたか承認した頼みを、まだ実装の工程へ渡していなければ、承認の済んだ実行でも戻す（#7681）。"""
     outside.confirm_issue(job.number)
     body = call_or_say(job, "Issue の本文を読み直せないので、今までどおり進む", lambda: outside.issue(job.number)["body"])
     if body is None:

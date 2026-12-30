@@ -219,6 +219,11 @@ def decision(comments: Iterable[Comment], me: int, issue: str) -> Optional[Trail
     return None
 
 
+def approvals(comments: Iterable[Comment], me: int, issue: str) -> Sequence[Trail]:
+    """有効な承認の証跡（新しい順）。"""
+    return _valid(comments, me, issue, APPROVED)
+
+
 def adopted(comments: Iterable[Comment], members: Members, issue: str) -> Kept:
     """有効な証跡で取り入れた文のうち、書いた人が今もメンバーであるもの。"""
     trails = _valid(comments, members.me, issue, ADOPTED)

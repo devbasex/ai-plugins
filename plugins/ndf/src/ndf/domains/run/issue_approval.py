@@ -34,7 +34,8 @@ class Verdict(NamedTuple):
     """検証の回答 `state` と、流せない理由 `why`（人が読む文。流せるなら空）。
 
     `now` は照らした今の内容、`base` は基準の内容（作れなければ None）、`trail` は照らした有効な決定、`members` は照らした区分である。
-    読めなかったものは None。`since` は基準の内容の始まりの時刻（`look_at`）、`cause` は管理先を読めなかった失敗。"""
+    読めなかったものは None。`since` は基準の内容の始まりの時刻（`look_at`）、`cause` は管理先を読めなかった失敗、
+    `approvals` は承認が効いているときの、有効な承認の証跡（新しい順）。"""
 
     state: State
     why: str = ""
@@ -44,6 +45,7 @@ class Verdict(NamedTuple):
     members: Optional[Members] = None
     since: Optional[str] = None
     cause: Optional[Exception] = None
+    approvals: tuple[issue_trail.Trail, ...] = ()
 
 
 def look_at(issues: Tracker, number: int, now: datetime, since: Optional[str] = None) -> Verdict:
@@ -82,14 +84,15 @@ def _settled_history(issues: Tracker, number: int) -> Optional[Authorship]:
 def judge_approval(now: Authorship, comments: Sequence[Comment], members: Members, issue: str, since: Optional[str] = None) -> Verdict:
     """読んだ履歴 `now` とコメント `comments` から照らす。`issue` は証跡に書かれているはずの Issue の名前（`issue_trail.trail_issue`）。"""
     trail = issue_trail.decision(comments, members.me, issue)
-    approved = trail.content if trail is not None and trail.kind == issue_trail.APPROVED else None
-    base = issue_authorship.build_baseline(now, members, issue_trail.adopted(comments, members, issue), approved, since)
+    is_approved = trail is not None and trail.kind == issue_trail.APPROVED
+    approvals = tuple(issue_trail.approvals(comments, members.me, issue)) if is_approved else ()
+    base = issue_authorship.build_baseline(now, members, issue_trail.adopted(comments, members, issue), approvals, since)
     fits = base is not None and issue_authorship.baseline_difference(base, now) is not Difference.TEXT
     # 守りの前から開発中のものは、書き換えが無ければ、作成した人によらず続ける
     state, why = _decided_state(now, trail, fits, since is not None or members.role(now.creator) is Role.ME)
     if state is State.NEEDS_CHECK and base is None and members.role(now.creator) is Role.ME:
         why = "本人の書いた内容をたどるのに必要なバージョンが無い"
-    return Verdict(state, why, now, base, trail, members, since)
+    return Verdict(state, why, now, base, trail, members, since, approvals=approvals)
 
 
 def _decided_state(now: Authorship, trail: Optional[issue_trail.Trail], fits: bool, mine: bool) -> tuple[State, str]:

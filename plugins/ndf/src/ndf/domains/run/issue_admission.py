@@ -250,8 +250,7 @@ def _with_members(case: _Case) -> Optional[Baseline]:
         for part, v in _member_versions(case)
         if v.text is not None and v.by is not None
     )
-    approved = None if case.seen.trail is None else case.seen.trail.content
-    return issue_authorship.build_baseline(case.now, case.members, written, approved, case.seen.since)
+    return issue_authorship.build_baseline(case.now, case.members, written, case.seen.approvals, case.seen.since)
 
 
 def _member_versions(case: _Case) -> list[tuple[Part, Version]]:

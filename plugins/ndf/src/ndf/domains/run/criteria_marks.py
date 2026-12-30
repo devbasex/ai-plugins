@@ -28,6 +28,8 @@ from ndf.core import issue_body
 from ndf.core.issue_sections import HEADING
 from ndf.domains.run import criteria_edits, design_gate, requirement_gate, start_conditions
 
+# 行頭のチェックの有無
+CHECK_BOX = re.compile(r"^(\s*(?:[-*]|\d+\.)\s+)\[[ xX]\]\s+")
 # 受け入れ条件の章の、チェックの付いていない行（字下げなし）
 _OPEN = re.compile(r"^- \[ \](?=\s)\s*(\S.*?)\s*$")
 # 受け入れ条件の章の、チェックの付いた行（字下げなし）

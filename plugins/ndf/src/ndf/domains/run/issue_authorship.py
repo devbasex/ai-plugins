@@ -22,8 +22,7 @@ from typing import NamedTuple, Optional
 from ndf.domains.run import criteria_marks, issue_trail, start_conditions
 from ndf.domains.run.issue_history import Authorship, Version
 from ndf.domains.run.issue_members import Members, Role
-from ndf.domains.run.issue_trail import BODY, TITLE, Kept, Part
-from ndf.domains.run.requirement_snapshot import CHECK_BOX
+from ndf.domains.run.issue_trail import BODY, TITLE, Kept, Part, Trail
 
 # 2 つの文の違いの 1 か所（`difflib` の opcode）: 種類・前の始まりと終わり・後の始まりと終わり
 _Span = tuple[str, int, int, int, int]
@@ -47,12 +46,23 @@ class Unused(NamedTuple):
     version: Version
 
 
+class Taken(NamedTuple):
+    """基準の内容に入れた証跡（承認か取り入れ）1 つと、それで変わった題・本文の前と後。`key` は証跡を見分ける名前。
+
+    `before` は、その証跡より前の基準の内容が無ければ None（ほかの人の Issue の、はじめの承認）。"""
+
+    key: str
+    before: Optional[tuple[str, str]]
+    after: tuple[str, str]
+
+
 class Baseline(NamedTuple):
-    """基準の内容（題・本文）と、積まなかった書き換え（古い順）。"""
+    """基準の内容（題・本文）と、積まなかった書き換え（古い順）と、文の違いを入れた証跡（古い順。#7681）。"""
 
     title: str
     body: str
     unused: tuple[Unused, ...]
+    taken: tuple[Taken, ...] = ()
 
 
 def baseline_difference(base: Baseline, now: Authorship) -> Difference:
@@ -82,7 +92,7 @@ def _nonblank_lines(text: str) -> list[str]:
 
 
 def _unticked_lines(text: str) -> list[str]:
-    return [CHECK_BOX.sub(r"\1[ ] ", line) for line in _nonblank_lines(text)]
+    return [criteria_marks.CHECK_BOX.sub(r"\1[ ] ", line) for line in _nonblank_lines(text)]
 
 
 def _condition_lines(body: str) -> list[str]:
@@ -102,11 +112,11 @@ def is_after(version: Version, since: str) -> bool:
 
 
 def build_baseline(
-    now: Authorship, members: Members, kept: Kept = frozenset(), approved: Optional[str] = None, since: Optional[str] = None
+    now: Authorship, members: Members, kept: Kept = frozenset(), approvals: Sequence[Trail] = (), since: Optional[str] = None
 ) -> Optional[Baseline]:
-    """基準の内容。`kept` は取り入れた文、`approved` は本人が承認した題と本文の識別値（承認が無ければ None）。
+    """基準の内容。`kept` は取り入れた文、`approvals` は本人が承認した証跡（新しい順。効くのは先頭で、後ろは承認の前の内容を作るのに使う）。
 
-    承認があれば、その内容のバージョンから始める。無ければ作成したときのバージョンから始め、本人が作成したか、取り入れた文でなければ、基準の内容は無い。
+    承認があれば、いちばん新しい承認の内容のバージョンから始める。無ければ作成したときのバージョンから始め、本人が作成したか、取り入れた文でなければ、基準の内容は無い。
     積むのに必要なバージョンが消されているか、承認した内容のバージョンが履歴に無いときも、基準の内容は無い。
     `since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、あればだれが書いたかによらず、その時の題と本文から始める
     （その後に承認した内容があれば、そこから。#7595）。"""
@@ -114,11 +124,11 @@ def build_baseline(
     def trusted(part: Part, version: Version) -> bool:
         return members.role(version.by) is Role.ME or issue_trail.adopts(kept, part, version)
 
-    found = None if approved is None else _state_with(now, approved)
+    found = _state_with(now, str(approvals[0].content)) if approvals else None
     if since is not None:
         begun = _state_since(now, since)
         start = begun if found is None or found.title_at + found.body_at < begun.title_at + begun.body_at else found
-    elif approved is None:
+    elif not approvals:
         if not (trusted(TITLE, now.titles[0]) and trusted(BODY, now.bodies[0])):
             return None
         start = _State(0, 0, now.titles[0].text, now.bodies[0].text)
@@ -130,9 +140,40 @@ def build_baseline(
     body = _stacked(_with_current(now.bodies, now.body)[start.body_at :], lambda v: trusted(BODY, v))
     if title is None or body is None:
         return None
+    taken = [
+        *(_approval_taken(now, members, kept, approvals, since, found) if start is found else ()),
+        *(
+            Taken(_adopted_key(TITLE, v), (old, body.text), (new, body.text))
+            for v, old, new in title.edits
+            if members.role(v.by) is not Role.ME
+        ),
+        *(
+            Taken(_adopted_key(BODY, v), (title.text, old), (title.text, new))
+            for v, old, new in body.edits
+            if members.role(v.by) is not Role.ME
+        ),
+    ]
     later = [*((TITLE, v) for v in now.titles[start.title_at + 1 :]), *((BODY, v) for v in now.bodies[start.body_at + 1 :])]
     unused = [Unused(part, v) for part, v in later if not trusted(part, v)]
-    return Baseline(title, body, tuple(sorted(unused, key=lambda u: u.version.at)))
+    changed = tuple(t for t in taken if t.before is None or content_difference(t.before, t.after) is Difference.TEXT)
+    return Baseline(title.text, body.text, tuple(sorted(unused, key=lambda u: u.version.at)), changed)
+
+
+def _adopted_key(part: Part, version: Version) -> str:
+    return f"{issue_trail.ADOPTED}:{part}:{issue_trail.version_digest(part, str(version.text))}:{version.by}:{version.at}"
+
+
+def _approval_taken(
+    now: Authorship, members: Members, kept: Kept, approvals: Sequence[Trail], since: Optional[str], found: _State
+) -> tuple[Taken, ...]:
+    """いちばん新しい承認と、その前までに入れた証跡。承認の前の内容は、承認した時点 `found` までの履歴と、残りの承認から作る。"""
+    after = (str(found.title), str(found.body))
+    until = now._replace(title=after[0], body=after[1], titles=now.titles[: found.title_at + 1], bodies=now.bodies[: found.body_at + 1])
+    before = build_baseline(until, members, kept, approvals[1:], since)
+    key = f"{issue_trail.APPROVED}:{approvals[0].content}:{approvals[0].at}"
+    if before is None:
+        return (Taken(key, None, after),)
+    return (*before.taken, Taken(key, (before.title, before.body), after))
 
 
 class _State(NamedTuple):
@@ -171,19 +212,28 @@ def _state_with(now: Authorship, content: str) -> Optional[_State]:
     return None
 
 
-def _stacked(versions: Sequence[Version], trusted: Callable[[Version], bool]) -> Optional[str]:
-    """先頭のバージョンに、信じるバージョンの変えた所だけを順に積んだ文。積むのに必要なバージョンの中身が無ければ None。"""
-    base = versions[0].text
+class _Stack(NamedTuple):
+    """積んだ文と、積んだバージョンごとの前と後の文（古い順）。"""
+
+    text: str
+    edits: tuple[tuple[Version, str, str], ...]
+
+
+def _stacked(versions: Sequence[Version], trusted: Callable[[Version], bool]) -> Optional[_Stack]:
+    """先頭のバージョンに、信じるバージョンの変えた所だけを順に積んだもの。積むのに必要なバージョンの中身が無ければ None。"""
+    base, edits = versions[0].text, []
     for before, after in zip(versions, versions[1:], strict=False):
         if not trusted(after):
             continue
         if base is None or before.text is None or after.text is None:
             return None
-        base = _carry_edit(base, before.text, after.text)
-    return base
+        stacked = carry_edit(base, before.text, after.text)
+        edits.append((after, base, stacked))
+        base = stacked
+    return None if base is None else _Stack(base, tuple(edits))
 
 
-def _carry_edit(base: str, before: str, after: str) -> str:
+def carry_edit(base: str, before: str, after: str) -> str:
     """`before` から `after` への編集の、変わった行だけを `base` へ移した文。`base` と `before` の違いは、ほかの人の変えた行である。"""
     if base == before:
         return after

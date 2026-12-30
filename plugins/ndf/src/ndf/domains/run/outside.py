@@ -31,6 +31,7 @@ from ndf.domains.run import (
     check_waits,
     children,
     design_move,
+    issue_authorship,
     issue_comments,
     issues,
     leftover,
@@ -85,13 +86,20 @@ class NotAdmitted(Failed):
 
 class IssueGate(Protocol):
     """Issue の題と本文を、承認の検証（`issue_approval`）を通して読む口（`issue_gate.Gate`）。どちらも基準の内容（`title`・`body`）を返す。
-    `comments` は、ほかの人のコメントを確かめて、渡せるものを返す（#7682）。"""
+    `comments` は、ほかの人のコメントを確かめて、渡せるものを返す（#7682）。`taken` は、最後に読んだ基準の内容に入れた証跡を返す。
+    `keep_built` は、実装の工程の AI へ渡した証跡を記録に残し、`refuse_unbuilt` は、残していない証跡があれば実装の工程へ戻す（#7681）。"""
 
     def admit(self) -> dict[str, Any]: ...
 
     def known(self) -> dict[str, Any]: ...
 
     def comments(self) -> issue_comments.Handed: ...
+
+    def taken(self) -> tuple[issue_authorship.Taken, ...]: ...
+
+    def keep_built(self) -> None: ...
+
+    def refuse_unbuilt(self) -> None: ...
 
 
 class Answer(NamedTuple):
@@ -341,10 +349,18 @@ class Outside:
         return self.issue(number) if gate is None else gate.admit()
 
     def confirm_issue(self, number: int) -> None:
-        """工程を始める前とマージを送る直前に、ほかの人の書き換えを確かめる。流せなければ `NotAdmitted`。口が無ければ何もしない（#7595）。"""
+        """工程を始める前とマージを送る直前に、ほかの人の書き換えを確かめる。流せなければ `NotAdmitted`。口が無ければ何もしない（#7595）。
+        取り入れたか承認した頼みを、まだ実装の工程へ渡していなければ `flow.Edited`（#7681）。"""
         gate = self.gates.get(number)
         if gate is not None:
             gate.admit()
+            gate.refuse_unbuilt()
+
+    def refuse_unbuilt(self, number: int) -> None:
+        """最後の確かめで、まだ実装の工程へ渡していない頼みが分かっていれば `flow.Edited`。管理先は読み直さない（#7681）。"""
+        gate = self.gates.get(number)
+        if gate is not None:
+            gate.refuse_unbuilt()
 
     def _known_body(self, number: int) -> Optional[str]:
         """機械が読む行を読む基準の本文。口が無ければ None（管理先の今の本文を読む）。"""
