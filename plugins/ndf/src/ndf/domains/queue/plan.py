@@ -636,6 +636,13 @@ def _told_since(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], h
     return [*earlier, *happened, *(f"{history.WISH}{w['text']}" for w in wishes), *moved]
 
 
+def _wait_over(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], at: datetime, gap: float) -> bool:
+    """判断の最短の間隔 `gap` を待ち終えたか。初めての判断と範囲の変化は待たない（#6185）。人の要望は、続けて届く要望と出来事をまとめる間だけ待つ（#7197）。"""
+    if entry["last"] is None or _limits_moved(entry):
+        return True
+    return _wishes_ready(wishes, at) if wishes else trigger.judge_due(entry["last"], at, gap)
+
+
 @durable.step
 def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> dict[str, Any]:
     """認証を確かめ、起点を測る。中断の間は判断も起動もしない。測れない・認証が切れたリポジトリは、理由を残してこの回は判断しない。"""
@@ -649,10 +656,8 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
             continue
         wishes = [w for w in state["wishes"] if w["repo"] == main]
         seen = look_repo(world, main, entry, _told_since(entry, wishes, happened[main]), at, pause is not None)
-        # 判断は最短の間隔を待つ。範囲の変化は待たない（#6185）。人の要望は、続けて届く要望と出来事をまとめる間だけ待つ（#7197）
-        ready = _wishes_ready(wishes, at) if wishes else trigger.judge_due(entry["last"], at, gap)
         due = bool(seen["reasons"]) and not connections.is_cut(state, main)  # 接続できない間は判断しない（#7642）
-        seen["due"] = due and (_limits_moved(entry) or entry["last"] is None or ready)
+        seen["due"] = due and _wait_over(entry, wishes, at, gap)
         repos[main] = seen
     usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
     measured = _with_looked(state, {"repos": repos, "usage": usage})
