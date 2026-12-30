@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -25,6 +25,8 @@ _MACHINE = re.compile(r"[^\r\n<>]{1,253}")
 _NO_NOTE = "無し"
 # 章の機械の行と、結果の JSON の項目: 受け取り
 RECEIVED = "received"
+# 章の機械の行の項目: `kept` のうち、元でないマシンが終わらせるもの
+KEPT_BY = "kept_by"
 
 
 class Unreadable(Exception):
@@ -33,8 +35,8 @@ class Unreadable(Exception):
 
 @dataclass(frozen=True)
 class Section:
-    """章の中身。`issues` は渡す Issue、`kept` は元が終わらせる Issue、`held` は人の保留を保つ Issue、`giver` は元のマシン、
-    `received` は受け取り（マシンの名前と時刻。まだなら None）。"""
+    """章の中身。`issues` は渡す Issue、`kept` は受け取る側で流さない Issue、`held` は人の保留を保つ Issue、`giver` は元のマシン、
+    `received` は受け取り（マシンの名前と時刻。まだなら None）、`kept_by` は `kept` のうち元でないマシンが終わらせる Issue → そのマシン。"""
 
     issues: tuple[int, ...]
     kept: tuple[int, ...]
@@ -42,6 +44,11 @@ class Section:
     giver: str
     at: str
     received: Optional[dict[str, str]] = None
+    kept_by: dict[int, str] = field(default_factory=dict)
+
+    def finishers(self) -> dict[int, str]:
+        """受け取る側で流さない Issue → 終わらせるマシン。"""
+        return {**dict.fromkeys(self.kept, self.giver), **self.kept_by}
 
     def receive(self, machine: str, at: str) -> Section:
         return replace(self, received={"machine": machine, "at": at})
@@ -70,6 +77,12 @@ def _machine(value: Any) -> str:
     return str(value)
 
 
+def _finishers_in(value: Any) -> dict[int, str]:
+    if not isinstance(value, dict):
+        raise Unreadable(f"終わらせるマシンの形が違う: {value!r}")
+    return {int(n): _machine(name) for n, name in value.items()}
+
+
 def read_section(body: Optional[str]) -> Optional[Section]:
     """本文の章。無ければ None、機械の行が無いか形が違えば `Unreadable`。"""
     text = issue_body.section_text(body, HEADING)
@@ -85,7 +98,8 @@ def read_section(body: Optional[str]) -> Optional[Section]:
         taken = got[RECEIVED]
         received = None if taken is None else {"machine": _machine(taken["machine"]), "at": _zoned_time(taken["at"])}
         issues, kept, held = (_issues_in(got[key]) for key in ("issues", "kept", "held"))
-        return Section(issues, kept, held, _machine(got["from"]), _zoned_time(got["at"]), received)
+        kept_by = _finishers_in(got[KEPT_BY]) if KEPT_BY in got else {}  # 前のバージョンが書いた章には項目が無い
+        return Section(issues, kept, held, _machine(got["from"]), _zoned_time(got["at"]), received, kept_by)
     except (KeyError, TypeError, ValueError) as exc:
         raise Unreadable(f"機械が読む行の形が違う: {type(exc).__name__}: {exc}") from exc
 
@@ -117,11 +131,13 @@ def section_body(section: Section, lead: int, note: Optional[str], mark: str) ->
 
     fields = asdict(section)
     row = {"v": SECTION_FORMAT, **{k: list(fields[k]) for k in ("issues", "kept", "held")}}
-    row |= {"from": section.giver, "at": section.at, RECEIVED: section.received}
+    row |= {"from": section.giver, "at": section.at, RECEIVED: section.received, KEPT_BY: section.kept_by}
+    others = " ".join(f"{mark}{n}（{machine}）" for n, machine in section.kept_by.items())
     lines = [
         f"- 状態: {_status_text(section)}",
         f"- 渡す Issue: {names(section.issues)}",
-        f"- 元のセッションが終わらせる Issue（受け取る側で流さない）: {names(section.kept)}",
+        f"- 元のセッションが終わらせる Issue（受け取る側で流さない）: {names([n for n in section.kept if n not in section.kept_by])}",
+        *([f"- ほかのセッションが終わらせる Issue（かっこの中のマシンだけで流す）: {others}"] if others else []),
         *([f"- 人の保留のまま渡す Issue: {names(section.held)}"] if section.held else []),
         f"- 受け取る操作: `ndf supervisor --receive {lead}`",
         f"- 伝えること: {' '.join(note.split()) if note else _NO_NOTE}",
