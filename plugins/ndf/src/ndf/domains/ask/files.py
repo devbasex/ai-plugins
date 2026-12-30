@@ -23,6 +23,7 @@ QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-recei
 # オーガナイザーの受け付け（#6518）: 形を直して人へ出した質問・回答か取り下げを Issue に残したマーカー
 FORWARDED, NOTED = "ask-forwarded", "ask-noted"
 SPENT = "ask-spent"  # 守りの質問（`permit`）の許しか、設定の選択（`setting_choice`）を使ったマーカー（#6703・#7649）
+SPENT_SETTING = "ask-spent-setting"  # 設計の承認を、1 つのリポジトリの 1 つの設定に使ったマーカー（`design_choice`。#7711）
 APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
 REVISED = "ask-revised"  # 人へ出した後の直し 1 回（`revise`。#7578）
 # 計画が回答を知らせたマーカー・終わった質問への受けなかった回答・それを知らせたマーカー（`queue.replies`。#7633）
@@ -37,6 +38,7 @@ REPORT = (
 REPLIED = "ask-replied"  # 学ぶ問い（`learn`）を終わらせない返事（#6736）
 # 今の中身が何回目の直しの後か（0 から）・回答した人が読んだのは何回目の直しの後か（分からなければ null）
 REVISION, ANSWERED_REVISION = "revision", "answered_revision"
+BY_AI = "by_ai"  # 回答の項目: AI の中から記録したか（#7711）
 PLAIN = "plain"  # 利用者の段階に合わせて直した項目（`beginner_exit`）
 # 質問を残した時刻の項目
 ASKED_AT = "asked_at"
@@ -190,8 +192,8 @@ def received_by(folder: Path, ident: str) -> Optional[str]:
     return _read(question_file(folder, RECEIVED, ident)).get("by")
 
 
-def refused_file(folder: Path, row: str, ident: str, mark: str) -> Path:
-    """受けなかった回答か、それを知らせたマーカー（`row`）のファイル。`mark` は回答の中身から作る短い ID。"""
+def numbered_file(folder: Path, row: str, ident: str, mark: str) -> Path:
+    """1 つの質問に何件も置く記録（`row`）のファイル。`mark` は記録の中身から作る短い ID。"""
     path = question_file(folder, row, ident)
     return path.with_name(path.name.replace("<n>", mark))
 
@@ -200,7 +202,12 @@ def keep_refused(folder: Path, ident: str, answer: Mapping[str, Any], why: str) 
     """終わった質問への、受けなかった回答を理由 `why` と残す。同じ人の同じ回答は 1 件にする。"""
     kept = {k: answer[k] for k in ("option", "note", "by")}
     mark = hashlib.sha256(json.dumps(kept, ensure_ascii=False).encode()).hexdigest()[:12]
-    publish_record(refused_file(folder, REFUSED, ident, mark), {**kept, "why": why, "at": now()})
+    publish_record(numbered_file(folder, REFUSED, ident, mark), {**kept, "why": why, "at": now()})
+
+
+def refused_answers(folder: Path, ident: str) -> list[dict[str, Any]]:
+    """質問 `ident` への、受けなかった回答。"""
+    return [_read(path) for path in numbered_file(folder, REFUSED, ident, "x").parent.glob(numbered_file(folder, REFUSED, ident, "*").name)]
 
 
 def untold_refusals(folder: Path) -> list[tuple[str, str, dict[str, Any]]]:
@@ -209,7 +216,7 @@ def untold_refusals(folder: Path) -> list[tuple[str, str, dict[str, Any]]]:
     found = []
     for path in folder.glob(f"*/{head}*{tail}"):
         ident, mark = path.parent.name, path.name.removeprefix(head).removesuffix(tail)
-        if not refused_file(folder, REFUSED_TOLD, ident, mark).exists():
+        if not numbered_file(folder, REFUSED_TOLD, ident, mark).exists():
             found.append((ident, mark, _read(path)))
     return sorted(found, key=lambda row: row[2]["at"])
 

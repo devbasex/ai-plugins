@@ -29,7 +29,7 @@
     "スキーマ/mvv-signals.schema.json": "80282dce157e95eaa12e3d8ef964cae82037437659de5d2db9a0b2e1cbdf283e",
     "スキーマ/mvv-validation.schema.json": "2c05a1750669b5fed1f153c5e9dc93ecd687a4d5e2c108d052178992370a6207",
     "スキーマ/project-analysis.schema.json": "e8cd4056e512a297b591ba64f142d3f43d29ae50d303f7d0cff5cf433c62c508",
-    "スキーマ/settings-changes.schema.json": "c19593b14d41e484f777b5b1dec0966b71ee4aeecce02a202b87af83b9af313f",
+    "スキーマ/settings-changes.schema.json": "e39d7fa976d13295043879aa6398bf300bd9a02c85af4b0c7b1d9107f6b621a0",
     "スキーマ/usage.schema.json": "0e0b57c2b7457526426a8a4169f8d01fa90613f2e3ed1bc6ecb339543353fb34",
     "番号/GitHub への書き込みの間隔": 2,
     "番号/チェックアウトの保存先": 2,
@@ -163,5 +163,5 @@
     "計画のリポジトリ/version": "NoneType",
     "計画のリポジトリ/waits": "list"
   },
-  "writes": 1
+  "writes": 2
 }

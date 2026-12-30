@@ -408,6 +408,7 @@
     "C3": {
       "issue": 3292,
       "packages": [
+        "ndf.core.design_settings",
         "ndf.core.issue_docs",
         "ndf.core.issue_body",
         "ndf.core.issue_home",
