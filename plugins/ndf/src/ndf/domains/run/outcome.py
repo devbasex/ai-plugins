@@ -16,7 +16,7 @@ from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.ask import window
-from ndf.domains.run import detach, flow, lock, on_github, report, spend, transient
+from ndf.domains.run import condition_route, detach, flow, lock, on_github, report, spend, transient
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
@@ -51,10 +51,10 @@ def job_item(job: flow.Job) -> dict[str, Any]:
     if job.restarted is not None:
         row["restarted"] = job.restarted
     if state == flow.PARTIAL:
-        return {**row, "unmet": data["unmet"]}
+        return {**row, "unmet": data["unmet"], **condition_route.route_item(data)}
     if state in (flow.DONE, flow.CLOSED):
         return row
-    stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
+    stopped = {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree"), **condition_route.route_item(data)}
     if state == flow.WAITING:
         return {**stopped, "approval": data["approval"], **_gate_ask(job.number, data["approval"], f"ndf run {job.number}", job.ticket())}
     return {**stopped, "disk": data["disk"]} if "disk" in data else stopped

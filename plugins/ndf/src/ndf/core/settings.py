@@ -12,7 +12,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
@@ -61,6 +61,10 @@ ISSUE_SCOPE = "queue.scope"
 ISSUE_ASSIGNEE = "queue.assignee"
 # 知らないキーの誤りの文に示す、名前の近いキーの数
 NEAR_KEYS = 3
+# 注釈 `x-ndf` のうち、人へ見せる説明だけの項目。これだけを持つ項目は、1 つのキーとして分けない（#7649）
+EXPLAINS = frozenset({"trouble", "choices"})
+# 一覧の項目の中のキーを指す、キーの名前のマーカー（`deploy_environments[].approval`）
+EACH = "[]"
 META = ("version", "$schema", COPIED)
 # hook の読み方で読めなかった設定の理由（理由 → None。同じ理由は 1 つにまとめる）。hook の計測の記録へ渡す（`take_unread`）
 _UNREAD: dict[str, None] = {}
@@ -98,6 +102,8 @@ class Rules:
     pending: bool = False  # 値を使う側を、まだこの設定へ移していない
     on_since: Optional[str] = None  # フィーチャートグルの既定を On にしたバージョン。Off の間は None
     issue: Optional[int] = None  # フィーチャートグルを入れた Issue の番号
+    trouble: Optional[str] = None  # この設定が効く困りごと（#7649）
+    choices: Optional[Mapping[str, str]] = None  # 値（`choice_name` の形）→ その値の意味（#7649）
 
 
 @dataclass(frozen=True)
@@ -165,15 +171,21 @@ def _rules(raw: Mapping[str, Any]) -> Rules:
     return Rules(**given)
 
 
+def _ref_merged(node: dict[str, Any], defs: Mapping[str, Any]) -> dict[str, Any]:
+    """`$ref` を持つ項目を、参照先と重ねた定義。"""
+    if "$ref" not in node:
+        return node
+    return {**defs[node["$ref"].rpartition("/")[2]], **{k: v for k, v in node.items() if k != "$ref"}}
+
+
 def _keys_in(
     node: dict[str, Any], defs: dict[str, Any], at: tuple[str, ...]
 ) -> Iterator[tuple[tuple[str, ...], dict[str, Any], tuple[str, ...]]]:
     """スキーマのキーの（位置, 定義, 別のキーとして扱う下の位置）。注釈 `x-ndf` を持つ項目と、下のキーを持たない項目が 1 つのキーになる。"""
-    if "$ref" in node:
-        node = {**defs[node["$ref"].rpartition("/")[2]], **{k: v for k, v in node.items() if k != "$ref"}}
+    node = _ref_merged(node, defs)
     props = node["properties"] if "properties" in node else {}
     if at and ("x-ndf" in node or "properties" not in node):
-        apart = {name: sub for name, sub in props.items() if "x-ndf" in sub}
+        apart = {name: sub for name, sub in props.items() if "x-ndf" in sub and not EXPLAINS.issuperset(sub["x-ndf"])}
         yield at, node, tuple(apart)
         props = apart
     for name, sub in props.items():
@@ -209,6 +221,43 @@ def definitions() -> dict[str, Definition]:
     return dict(sorted(out.items()))
 
 
+@cache
+def _sub_keys() -> dict[str, Definition]:
+    """専用のコマンドだけが書くキー（`writer`）の下の項目（キーの名前の順。#7649）。値は上のキーに含まれるので `definitions` には数えず、
+    定義だけを返す。一覧の項目の中は、名前に `EACH` を付ける。"""
+    out: dict[str, Definition] = {}
+
+    def walk(top: Definition, node: dict[str, Any], defs: Mapping[str, Any], at: tuple[str, ...]) -> None:
+        for name, raw in node["properties"].items() if "properties" in node else ():
+            sub, here = _ref_merged(raw, defs), (*at, name)
+            each = _ref_merged(sub["items"], defs) if "items" in sub else {}
+            notes = sub["x-ndf"] if "x-ndf" in sub else {}
+            rules = replace(top.rules, trouble=notes.get("trouble"), choices=notes.get("choices"))
+            key = ".".join((top.key, *here))
+            out[key] = Definition(key, top.file, (*top.pointer, *here), top.from_main, sub, rules)
+            walk(top, sub, defs, here)
+            walk(top, each, defs, (*at, f"{name}{EACH}"))
+
+    for found in definitions().values():
+        if found.rules.writer is not None:
+            schema = _declared()[found.file][0]
+            walk(found, found.schema, schema["$defs"] if "$defs" in schema else {}, ())
+    return dict(sorted(out.items()))
+
+
+def choice_name(value: Any) -> str:
+    """値 `value` の、注釈 `choices` での名前（真偽の値は `true`・`false`）。"""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def choices_of(key: str) -> Mapping[str, str]:
+    """キー `key`（専用のコマンドが書くキーの下の項目も）の、値ごとの意味。説明の無いキーなら `SettingsError`。"""
+    found = _sub_keys()[key] if key in _sub_keys() else definition(key)
+    if found.rules.choices is None:
+        raise SettingsError(f"{key} に、値ごとの意味（x-ndf の choices）が無い")
+    return found.rules.choices
+
+
 def _in_section(section: str) -> list[Definition]:
     """区分（キーの名前の最初の `.` の前）が `section` のキー。"""
     return [d for key, d in definitions().items() if key.partition(".")[0] == section]
@@ -234,8 +283,11 @@ def definition(key: str) -> Definition:
 
 
 def definitions_of(name: str) -> list[Definition]:
-    """キーの名前ならその 1 件、区分ならその区分のキーの全部。"""
-    return _in_section(name) or [definition(name)]
+    """キーの名前ならその 1 件、区分ならその区分のキーの全部。専用のコマンドが書くキーなら、その下の項目も続ける（#7649）。"""
+    parts = [d for key, d in _sub_keys().items() if key == name or key.startswith((f"{name}.", f"{name}{EACH}."))]
+    if name in _sub_keys():
+        return parts
+    return _in_section(name) or [definition(name), *parts]
 
 
 def default_of(found: Definition) -> Any:

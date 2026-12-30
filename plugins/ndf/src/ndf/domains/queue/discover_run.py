@@ -46,7 +46,7 @@ from ndf.adapters import github, github_actions
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
-from ndf.core import issue_sections, places, settings, tracker
+from ndf.core import approval_route, issue_sections, places, settings, tracker
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import issues_gh
 from ndf.domains.queue import ci_jobs, discover_materials, doc_split_world, judge_materials, release_run
@@ -382,7 +382,7 @@ def accountability_of(rules: Mapping[str, Any]) -> list[dict[str, Any]]:
 def start_conditions(phase: Optional[str], hits: Sequence[Mapping[str, Any]]) -> list[str]:
     """起票に付ける `## 着手の条件`。初期開発では付けない（空）。ほかのフェーズでは開発者が選ぶ条件を付け、説明責任のある所 `hits` に
     触れる候補には、そのオーナーの部門が決めたことの条件も足す（フェーズが無い・読めないリポジトリは運用中と同じに扱う）。"""
-    if not destination.guarded(phase):
+    if not approval_route.guarded(phase):
         return []
     return [
         "human: 作るなら開発者が選ぶ（選ぶなら行頭にチェックを付ける）",

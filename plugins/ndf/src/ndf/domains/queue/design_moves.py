@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ndf.core import branch_strategy, settings
+from ndf.core import approval_route, branch_strategy, settings
 from ndf.domains.queue import decisions, start_waits
 from ndf.domains.queue.settle_release import collect_failure
 from ndf.domains.queue.shape import WAITS, issue_name
@@ -55,7 +55,7 @@ def withdraw_unneeded(world: World, main: str, entry: dict[str, Any]) -> None:
         return
     if not _judges_first(main):
         return
-    initial = not destination.guarded(branch_strategy.project_phase(destination.config_in(Path(main))))
+    initial = not approval_route.guarded(branch_strategy.project_phase(destination.config_in(Path(main))))
     designs, requirements = decisions.waiting_designs(main), decisions.waiting_requirements(main)
     errors: list[str] = []
     for row in entry[WAITS]:
