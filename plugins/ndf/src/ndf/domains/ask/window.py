@@ -7,7 +7,7 @@
 | 口 | `cli` | `screen` |
 | --- | --- | --- |
 | 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
-| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
+| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。置いた質問（検証リクエスト・設定の選択）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
 | 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。フロントの一覧には、置いた質問と承認の行が並ぶ |
 | リンクを示す（`link`） | 本文に書く 1 行ずつの文 | 質問と承認の行の `links` の欄（`{kind, url, title}` の並び） |
 
@@ -308,9 +308,22 @@ class Cli(Window):
 
     name = CLI
 
-    def _ask_question(self, question: Mapping[str, Any]) -> Asked:
-        from ndf.domains.ask import beginner_exit, brief, shape
+    def _keep_setting(self, question: Mapping[str, Any]) -> Asked:
+        """設定の値を選ぶ質問は残し、人が自分の端末で回答する（会話の回答は、書き込むコマンドが照らす記録にならない）。"""
+        from ndf.domains.ask import setting_choice
 
+        kept = self._keep(question)
+        why = (
+            f"質問 {kept['id']} を出した。AskUserQuestion では問わず、人へ質問の中身と回答の仕方を伝える: {setting_choice.how_to_choose(kept)}。"
+            "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+        )
+        return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+
+    def _ask_question(self, question: Mapping[str, Any]) -> Asked:
+        from ndf.domains.ask import beginner_exit, brief, setting_choice, shape
+
+        if setting_choice.is_choice(question):
+            return self._keep_setting(question)
         question = beginner_exit.shown_question(beginner_exit.fixed_question(question, "ask", self.cwd, self.env))
         shown_links = brief.projected(question)
         lines = self.link(shown_links["links"] if "links" in shown_links else [])

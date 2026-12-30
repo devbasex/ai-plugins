@@ -24,6 +24,7 @@
 `list` に並べない（`intake`。#6518）。オーガナイザーが回答すると回答した人はオーガナイザーになり、人だけが回答する承認（設計・リリース・取り返しのつかない操作）には回答できない。
 nd-factory のミッションのセッションでは、設計の承認と取り返しのつかない操作の質問への回答を、本人の回答の証拠と照らす（`approval_proof`。#7162）。
 守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
+守りに関わる設定の値を選ぶ質問（`ndf-ask:setting`。`setting_choice`）も同じで、フロントが無くても残し、書き込むコマンドが回答と照らす（#7649）。
 質問の形が「選ぶだけ」の利用者では、選択肢が多い質問を断り、`list` は 1 つだけを返し、検証リクエストの理由は次の質問で選んでもらう（`choose`。#6701）。
 学ぶ問い（`ndf-ask:learn`。`learn`）は、ビギナーモードの利用者にだけ残す。待ちも知らせも出さず、`list --kind learn` でだけ返す（#6736）。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
@@ -59,6 +60,7 @@ from ndf.domains.ask import (
     prepare,
     reflect,
     revise,
+    setting_choice,
     shape,
     store,
     verify,
@@ -75,6 +77,7 @@ _HUMAN_ONLY = {
     choose.REASON_SOURCE: verify.HUMAN_ONLY,
     learn.SOURCE: learn.HUMAN_ONLY,
     issue_ask.SOURCE: issue_ask.HUMAN_ONLY,
+    setting_choice.SOURCE: setting_choice.HUMAN_ONLY,
 }
 
 _ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
@@ -200,6 +203,7 @@ def _open_question(args: argparse.Namespace) -> int:
     if not bad:
         question, bad = prepare.prepared(given, Path.cwd(), {})
         bad += choose.options_problem(given) if not request and _only_choices() else []
+        bad += [] if request else setting_choice.setting_problems(given)
     said = wording.check(given, args.language, Path.cwd())
     if bad or said.stops:
         return _report_bad([*bad, *said.stops])
@@ -207,6 +211,8 @@ def _open_question(args: argparse.Namespace) -> int:
         if (refused := verify.together_problem(given, _questions_here(False))) is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"検証リクエストを出していない: {refused}"))
         return _emit_asked(question, [*said.notices, *other_target.notices(question, Path.cwd())])
+    if setting_choice.is_choice(question):
+        question = setting_choice.with_writes_shown(question)
     return _emit_asked(question, said.notices)
 
 

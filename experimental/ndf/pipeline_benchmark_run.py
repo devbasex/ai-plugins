@@ -12,6 +12,7 @@
 - `send` と `receive` は、`grade` を GitHub Actions（amd64）で流す。`send` が採点していない差分を渡してワークフローを起動し、
   実行が終わった後に `receive` が結果を `<作業場所>/results.jsonl` へ足す。`grade` と同じく、結果の無い組が残れば終了コード 1 で終わる
 - `solve` は AI の費用が掛かり、問題 × `light`・`standard` ごとに非公開のリポジトリを `--owner` の下に作る。流す前に `ndf-ask:cost` で承認を受け、その額を `--cap-usd` に渡す
+- `solve` の `light`・`standard` は、作るリポジトリの `phase` を `initial` と書くので、人が自分の端末で打つ。AI の中からは断る（#7664）
 - `solve --forms single` は GitHub に何も作らない。残りの形は、同じ `--work` でもう一度流せば続きから解かせる
 - `solve` は AI を呼ぶ 1 回ごとの費用を `<作業場所>/spent.jsonl` へ足し、次の 1 回で `--cap-usd` を超える見込みなら、新しい組を始めずに終了コード 3 で終わる
 - `solve` は `<作業場所>/solved.jsonl`、`grade` は `<作業場所>/results.jsonl`（`estimate`・`report` の入力）へ、1 問 × 1 つの比べる形ごとに 1 行を足す。
@@ -652,6 +653,11 @@ def receive(work: Path) -> int:
     return len(left)
 
 
+def inside_ai() -> bool:
+    """AI のランタイム（Claude Code か Codex）の中で動いているか。"""
+    return bool(os.environ.get("CLAUDECODE") or os.environ.get("CODEX_THREAD_ID"))
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -684,6 +690,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     if a.cmd == "fetch":
         write_rows(a.out, map(public_row, dataset_rows()), "w")
         return 0
+    if a.cmd == "solve" and set(a.forms) != {"single"} and inside_ai():
+        ap.error(
+            "light・standard は、作るリポジトリの phase を initial と書くので、人が自分の端末で打つ（AI の中からは --forms single だけ）"
+        )
     work = a.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     if a.cmd in ("send", "receive"):

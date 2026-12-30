@@ -3,13 +3,15 @@
 セクション `branch_strategy` の作成の結果（形は contracts/schemas/io/branch-strategy.result.schema.json）を 1 行の JSON で出す。
 終了コードは ok 0・ask 3・stopped 1・読めない 2。
 書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
-ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。引数の組み立ては `cli.py` の `_parser` が持つ。
+ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。AI の中から書くときは、人が同じ差分のハッシュを選んだ質問の ID を
+`--choice` で渡す。無ければ書かずに断り、質問に使う差分とハッシュを返す（`setting_choice`）。引数の組み立ては `cli.py` の `_parser` が持つ。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -18,6 +20,7 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.contracts import exit_codes, limits
 from ndf.core import branch_strategy as bs
+from ndf.domains.ask import setting_choice
 from ndf.domains.project import check, strategy_measure, strategy_rules
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import obj, seq
@@ -38,14 +41,19 @@ def _emit(out: dict[str, Any]) -> int:
     return exit_codes.code_of("precondition") if status == "ask" else exit_codes.first_code(status)
 
 
-def _commit(root: Path, plan: bw.WritePlan, digest: Optional[str], base: dict[str, Any], write_now: bool = False) -> int:
-    """`digest` を渡すか `write_now` が真なら書き、どちらも無ければ差分とハッシュを示すだけにする。"""
+def _commit(root: Path, plan: bw.WritePlan, args: argparse.Namespace, base: dict[str, Any], write_now: bool = False) -> int:
+    """`--digest` を渡すか `write_now` が真なら書き、どちらも無ければ差分とハッシュを示すだけにする。"""
     if plan.failed:
         return _emit({**base, "status": "stopped", "failed": plan.failed})
-    if digest is None and not write_now:
-        return _emit({**base, "status": "ok", "diff": plan.diff, "digest": plan.digest})
+    shown = {**base, "diff": plan.diff, "digest": plan.digest}
+    if args.digest is None and not write_now:
+        return _emit({**shown, "status": "ok"})
+    wanted = plan.digest if args.digest is None else args.digest
     try:
-        done = bw.commit_plan(root, plan, digest)
+        spend = setting_choice.claim_choice(root, setting_choice.STRATEGY, {setting_choice.DIGEST: wanted}, args.choice, os.environ)
+        done = bw.commit_plan(root, plan, args.digest if spend is None else wanted, spend)
+    except setting_choice.Refused as exc:
+        return _emit({**shown, "status": "stopped", "failed": [{"rule": "choice", "pointer": "", "reason": str(exc)}]})
     except bw.WriteError as exc:
         return _emit({**base, "status": "stopped", "failed": [{"rule": "write", "pointer": "", "reason": exc.reason}]})
     return _emit({**base, "status": "ok", "diff": done.diff, "digest": done.digest})
@@ -71,7 +79,7 @@ def _init(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     base = {"kind": args.kind, "values": section, "evidence": bw.evidence_of(section, facts)}
     if questions:
         return _emit({**base, "status": "ask", "questions": questions})
-    return _commit(root, bw.plan_write(root, section), args.digest, base, write_now=not args.dry_run)
+    return _commit(root, bw.plan_write(root, section), args, base, write_now=not args.dry_run)
 
 
 def _measure(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
@@ -105,12 +113,12 @@ def _write(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int
     if res["status"] == "ask":
         return _emit(res)
     base = {"kind": res["values"].get("kind"), "values": res["values"], "evidence": seq(res.get("evidence"))}
-    return _commit(root, bw.plan_write(root, res["values"]), args.digest, base)
+    return _commit(root, bw.plan_write(root, res["values"]), args, base)
 
 
 def _remove(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     """セクションを消す。"""
-    return _commit(root, bw.plan_remove(root), args.digest, {})
+    return _commit(root, bw.plan_remove(root), args, {})
 
 
 Verb = Callable[[argparse.Namespace, Path, dict[str, Any]], int]

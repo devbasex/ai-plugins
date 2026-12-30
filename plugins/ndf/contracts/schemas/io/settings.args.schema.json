@@ -187,6 +187,10 @@
           "type": "string",
           "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
         },
+        "--choice": {
+          "type": "string",
+          "description": "人が値を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から project.phase を書くか消すときに必要"
+        },
         "--root": {
           "type": "string",
           "default": ".",
@@ -230,6 +234,10 @@
         "--by": {
           "type": "string",
           "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
+        },
+        "--choice": {
+          "type": "string",
+          "description": "人が値を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から project.phase を書くか消すときに必要"
         },
         "--root": {
           "type": "string",

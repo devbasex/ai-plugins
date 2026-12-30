@@ -5,8 +5,8 @@
     ndf settings schema [<キーか区分>]                              キーの定義の一覧（省けば全部のキー）
     ndf settings list [--scope <スコープ>] [--root <リポジトリ>]    効いている値・決めたスコープ・使わなかった値
     ndf settings get <キー> [--root <リポジトリ>]                   1 つのキーの同じもの
-    ndf settings set <キー> <値> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--root <リポジトリ>]
-    ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--root <リポジトリ>]
+    ndf settings set <キー> <値> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
+    ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
     ndf settings receive --scope user|pc [--by <人>] < コピーの全体
 
     ndf settings move-sub-repository --main <メインリポジトリ> [--by <人>] [--root <サブリポジトリ>]
@@ -38,6 +38,7 @@ from typing import Any
 from ndf import cli
 from ndf.contracts import result
 from ndf.core import settings as core
+from ndf.domains.ask import setting_choice
 from ndf.domains.settings import migration, scopes, sub_move, upgrades, write
 from ndf.testing import capacity  # noqa: F401 マシンから決まる既定（`resources.test_slots.*`）を設定の部品へ登録する
 from ndf.values import SHA256_HEX
@@ -75,6 +76,7 @@ def _parser() -> argparse.ArgumentParser:
     writable = [s for s in core.SCOPES if s not in (core.DEFAULT, core.LAUNCH, core.USER)] + [core.CONTAINER]
     revision = "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
     by = "書いた人として記録に残す名前。省けば OS の利用者の名前"
+    chosen = "人が値を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から project.phase を書くか消すときに必要"
     st = sub.add_parser("set", help="1 つのキーの値を、1 つのスコープのファイルへ確かめてから書く")
     st.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
     st.add_argument("value", help="値。文字列のキーならそのまま、ほかは JSON として読む")
@@ -84,6 +86,7 @@ def _parser() -> argparse.ArgumentParser:
         one.add_argument("--scope", required=True, choices=writable, help="書くスコープ")
         one.add_argument("--if-revision", help=revision)
         one.add_argument("--by", help=by)
+        one.add_argument(setting_choice.CHOICE_OPTION, metavar="質問の ID", help=chosen)
         one.add_argument("--root", default=".", help=here)
     rc = sub.add_parser("receive", help="ユーザーか所有PC の設定のコピーの全体を標準入力から受け取って置き換える")
     rc.add_argument("--scope", required=True, choices=[core.USER, core.PC], help="置き換えるコピーのスコープ")
@@ -114,9 +117,9 @@ def _run_subcommand(argv: list[str]) -> int:
     if args.cmd == "get":
         return result.emit(scopes.got(root, args.key))
     if args.cmd == "set":
-        return result.emit(write.set_value(root, args.key, args.value, args.scope, write.Terms(args.if_revision, args.by)))
+        return result.emit(write.set_value(root, args.key, args.value, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
     if args.cmd == "unset":
-        return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by)))
+        return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
     if args.cmd == sub_move.NAME:
         return result.emit(sub_move.move_setting(root, Path(args.main), args.by))
     return result.emit(_by_digest(root, args))
