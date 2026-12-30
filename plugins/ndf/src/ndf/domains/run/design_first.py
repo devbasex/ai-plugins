@@ -14,9 +14,10 @@ import re
 from collections.abc import Mapping
 from typing import Any, NamedTuple, Optional
 
+from ndf.core import issue_body
 from ndf.domains.run import criteria_edits, start_conditions
 
-HEADING = "## 先に作るか"
+HEADING = issue_body.DESIGN_FIRST_HEADING
 # 従う判定を残す記録の項目: `first`・`makes`・`why`（`Verdict`）
 KEY = "design_first"
 MOCK, DOCUMENT = "画面モック", "設計書"
@@ -26,7 +27,7 @@ _ROW = re.compile(r"^[-*]\s+先に作(?P<how>る|らない)(?:\s*[（(](?P<note>
 
 
 class Verdict(NamedTuple):
-    """先に作るかの判定。`makes` は先に作るもの（`MOCK`・`DOCUMENT`）。人が書き分けなければ、先に作る判定でも空。"""
+    """設計書か画面モックを先に作るかの判定。`makes` は先に作るもの（`MOCK`・`DOCUMENT`）。人が書き分けなければ、先に作る判定でも空。"""
 
     first: bool
     makes: tuple[str, ...]

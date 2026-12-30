@@ -35,7 +35,7 @@ UNTIDY = {**TIDY, "mocks": []}
 
 @pytest.fixture(autouse=True)
 def _design_first_off() -> None:
-    """conftest の同じ名前の fixture を上書きし、先に作るかの判定を止めない。"""
+    """conftest の同じ名前の fixture を上書きし、設計書か画面モックを先に作るかの判定を止めない。"""
 
 
 def _toggle(main: Path, on: bool = True) -> None:

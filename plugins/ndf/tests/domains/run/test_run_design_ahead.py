@@ -1,4 +1,4 @@
-"""先に作るかの判定で分かれる、作る前の承認（#7278）: 先に作る Issue は設計の承認だけを、先に作らない Issue はモードに合わせて求める。
+"""設計書か画面モックを先に作るかの判定で分かれる、作る前の承認（#7278）: 先に作る Issue は設計の承認だけを、先に作らない Issue はモードに合わせて求める。
 
 `ndf run` の工程と `ndf supervisor` の周を、同じ 1 つの Issue の本文でつないで流す。設計の PR の番号は 70 になる。"""
 
@@ -41,7 +41,7 @@ MODES = ["prototype", "standard", "strict"]
 
 @pytest.fixture(autouse=True)
 def _design_first_off() -> None:
-    """conftest の同じ名前の fixture を上書きし、先に作るかの判定を止めない。"""
+    """conftest の同じ名前の fixture を上書きし、設計書か画面モックを先に作るかの判定を止めない。"""
 
 
 def _with(row: str, body: str = BODY) -> str:
@@ -458,6 +458,7 @@ def test_要求の承認に置き換えた設計は_承認の前に_ndf_run_だ�
         (f"- [x] {DESIGN}（承認する: オーナー・2026-12-26）", design_ahead.Stage.BUILD),
         (f"- [x] {DESIGN}（要求の承認に置き換えた）", design_ahead.Stage.DRAW),
         (f"- [x] {DESIGN}（{requirement_gate.WITHDRAWN}）", design_ahead.Stage.DRAW),
+        (f"- [x] {DESIGN}（先に作るかの判定で、この承認は必要でなくなった）", design_ahead.Stage.DRAW),  # 言い方を変える前の文（#7739）
         (f"- [x] {DESIGN}（要求の承認に置き換えた）\n- [x] {ROW}（承認する: オーナー・2026-12-26）", design_ahead.Stage.BUILD),
         (f"- [x] {DESIGN}（要求の承認に置き換えた）\n- {ROW}", design_ahead.Stage.DRAW),
     ],

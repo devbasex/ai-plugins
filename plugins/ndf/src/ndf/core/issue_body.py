@@ -231,12 +231,17 @@ PROGRESS_HEADS = (
     *(f"{option}: decide" for option in (APPROVE, CHANGE, DROP)),
 )
 _HEAD_STARTS = tuple(f"- {head}:" for head in PROGRESS_HEADS)
+# 設計書か画面モックを先に作るかの判定（`design_first`）を書く見出し
+DESIGN_FIRST_HEADING = "## 設計書か画面モックを先に作るか"
+# 改名した見出しから、古い Issue の本文に残る前の見出しへ。読むときは同じ章とみなし、書き直すと新しい見出しになる（#7739）
+FORMER_HEADINGS = {DESIGN_FIRST_HEADING: "## 先に作るか"}
 
 
 def section_pattern(heading: str) -> re.Pattern[str]:
     """本文の見出し `heading` の章（次の `## ` の見出しまで）に当たる形。GitHub の画面で書き換えた本文の改行（`\\r\\n`）でも当たる。
     当たらないと、章を書くたびに同じ見出しを末尾に足してしまう（#6437）。"""
-    return re.compile(rf"^{re.escape(heading)}[ \t]*\r?\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+    names = "|".join(re.escape(name) for name in (heading, FORMER_HEADINGS.get(heading)) if name)
+    return re.compile(rf"^(?:{names})[ \t]*\r?\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def section_text(body: Optional[str], heading: str) -> Optional[str]:

@@ -329,7 +329,7 @@ def redesign_of(body: Optional[str]) -> Optional[str]:
         return None
     design, line = answered
     # 要求の承認へ移した・取り下げた行は、もう設計の承認を問わない
-    if requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN in line:
+    if requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN_MARK in line:
         return None
     same = [a for a in _design_answers(body.splitlines()) if a.pr == _pull_number(design)]
     return design if _change_left(same) else None
@@ -383,7 +383,7 @@ def _requirement_criteria(body: str) -> list[str]:
     """本文の受け入れ条件の、要求の承認の行（チェックの有無によらない）。"""
     lines = body.split("\n")
     found = [text for row in (_OPEN, _CHECKED) for _, text in _open_rows(lines, row) if _judgement(text) == requirement_gate.NAME]
-    return [text for text in found if requirement_gate.WITHDRAWN not in text]
+    return [text for text in found if requirement_gate.WITHDRAWN_MARK not in text]
 
 
 def has_requirement(body: str) -> bool:

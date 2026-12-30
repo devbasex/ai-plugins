@@ -31,7 +31,7 @@ NO_STAMP = "回答者と日時の記録なし"
 _ORIGIN, _APPROVED = "引き継いだ元の Issue", "引き継いだ承認の記録"
 
 # チェックが付いていても、人の回答ではない行
-_NOT_SAID = (requirement_gate.WITHDRAWN, requirement_gate.REPLACED, f"（{issue_body.REFEREE_DECIDED}: ")
+_NOT_SAID = (requirement_gate.WITHDRAWN_MARK, requirement_gate.REPLACED, f"（{issue_body.REFEREE_DECIDED}: ")
 
 _REF = rf"(?:https?://[^\s（）()、,]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|{tracker.TICKET_MARK_FORMS}\d+|(?<![\w/])#\d+)(?!\d)"
 _BUILD = r"作りの ?(?:Issue|子)"
