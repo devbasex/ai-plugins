@@ -945,6 +945,33 @@
               "type": "string",
               "pattern": "^decide:",
               "description": "本文の ## 着手の条件 の行の文（decide: …）"
+            },
+            "basis": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "content",
+                "head"
+              ],
+              "description": "資料の元の値。行の文だけが書き直された同じ承認へ、資料を付け替えてよいかを決める（#7658）。元を読めていなければ無い",
+              "properties": {
+                "content": {
+                  "type": "string",
+                  "description": "Issue の題と、着手の条件・進行・decide: の行を除いた本文の、内容の識別値"
+                },
+                "head": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "設計の PR の先頭のコミット。設計の承認でなければ null"
+                }
+              }
+            },
+            "replaces": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "資料の元が変わったので置き換えた、同じ承認の先の質問の ID（#7658）"
             }
           }
         },

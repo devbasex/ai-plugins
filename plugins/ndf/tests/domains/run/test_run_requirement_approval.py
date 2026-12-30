@@ -82,7 +82,9 @@ class World:
 
     def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:
         facts = decisions.Facts("絞り込み", self.issues.body(number), reason)
-        decisions.keep_decision(main, decisions.decision_question(main, number, self.issues.link(number), condition, facts))
+        decisions.keep_decision(
+            main, decisions.decision_question(main, number, self.issues.link(number), condition, facts), self.issues.body(number)
+        )
 
     def apply_decision(self, main: str, question: dict[str, Any]) -> dict[str, Any]:
         return decisions.apply_answer(question, self.issues)  # type: ignore[arg-type]
@@ -150,7 +152,7 @@ def test_承認の必要な_Issue_は見直しの後に承認の質問を_1_件�
     entry = _cycle(world, repo)
     entry = _cycle(world, repo, entry)
     (asked,) = _asked(repo)  # 意味を変える直しと決めることも、承認の質問 1 件にまとまる
-    assert asked["decide"] == {"issue": 123, "condition": ROW} and asked["evidence"][0]["excerpt"].startswith(ROW)
+    assert (asked["decide"]["issue"], asked["decide"]["condition"]) == (123, ROW) and asked["evidence"][0]["excerpt"].startswith(ROW)
     assert asked["findings"] == [
         "何のために作るか: 一覧から目当ての行をすぐ見つけられる",
         "受け入れ条件: 名前を入れて絞り込むと、名前に語を含む行だけが出る",

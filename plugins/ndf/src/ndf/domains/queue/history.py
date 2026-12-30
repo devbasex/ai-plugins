@@ -41,8 +41,10 @@ KEEP = "queue.history"
 JUDGE, RUN, RELEASE, USAGE, DOC_PATROL, STOPPING_BUG = "judge", "run", "release", "verify_usage", "doc_patrol", "stopping_bug"
 # 判断のうち、上がってきたものをレフェリーとして捌いた 1 回（#7275）と、健全さの見張りが AI に聞いた 1 回
 REFEREE, HEALTH = "referee", "health"
+# 人だけが回答する承認の資料を書かせた 1 回（`ask_draft`。#7658）
+ASK_DRAFT = "ask_draft"
 # 起動の行が無く、終わりの行で回数を数える処理
-END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG)
+END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT)
 LAUNCH, END = "launch", "end"
 # 周の間に読んだ終わりを、履歴へ書くまで置くリポジトリの項目（計画の記録には残さない）
 ENDED = "history_ended"

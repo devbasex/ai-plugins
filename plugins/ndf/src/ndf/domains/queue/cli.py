@@ -107,6 +107,7 @@ from ndf.domains.ask import intake, kids, window, window_kind
 from ndf.domains.backlog import actions, charge, cli_input
 from ndf.domains.queue import (
     answers,
+    ask_draft,
     carry,
     concurrency,
     debt_run,
@@ -278,6 +279,17 @@ def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
     p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
 
 
+def _add_draft_options(p: argparse.ArgumentParser, one: Any) -> None:
+    """人だけが回答する承認の資料を書かせる引数（#7658）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        intake.DRAFT_OPTION,
+        metavar="ID",
+        help="受け付けにある、人だけが回答する承認の質問の資料を、材料を集めて 1 回の AI の呼び出しに書かせ、検査して人へ出す。承認はしない。"
+        "もう必要でない質問なら、AI を呼ばずに取り下げる",
+    )
+    p.add_argument(intake.LANGUAGE_OPTION, metavar="言語", help="--draft-ask の、人へ出す文の言語（利用者の言語。ja など）")
+
+
 def _add_child_options(one: Any) -> None:
     """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と減らし方を AI に聞く 1 回（`health_advice`。#7275）と文書の巡回（`doc_patrol_run`。#7224）と、`ndf ask answer` が起動する回答の反映（`reflect_answers`。#7247）のオプション。人は打たない。"""
     for child in (
@@ -353,6 +365,7 @@ def _parser() -> argparse.ArgumentParser:
     operation_commands.add_options(p, one)
     person_hold_commands.add_hold_options(p, one)
     transfer_commands.add_transfer_options(p, one)
+    _add_draft_options(p, one)
     _add_child_options(one)
     p.add_argument(
         "--within",
@@ -385,6 +398,8 @@ def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error("--guardian は --approve と一緒に渡す")
     if (args.reject is not None) != (args.reason is not None):
         parser.error("--reason は --reject と一緒に渡す（--reject には必要）")
+    if (args.draft_ask is None) != (args.language is None):
+        parser.error(f"{intake.DRAFT_OPTION} は --language と一緒に渡す（どちらにも必要）")
     if args.source is not None and args.ask is None:
         parser.error(f"{SOURCE_OPTION} は --ask と一緒に渡す")
 
@@ -855,6 +870,8 @@ def _run_alone(args: argparse.Namespace, main_dir: Path) -> Optional[dict[str, A
     child = next((run for on, run in children if on), None)
     if child is not None:
         return child(main_dir)
+    if args.draft_ask is not None:
+        return ask_draft.draft(main_dir, args.draft_ask, args.language, _tracker_at)
     if args.judge_compare_run is not None:
         return judge_compare.solve_others(main_dir, args.judge_compare_run)
     if args.take_ready:

@@ -11,7 +11,8 @@
 本人へ知らせるだけにする。ほかは、回答を待つ質問を 1 つの Issue に 1 件だけ持つ。
 
 質問への回答は `write_answer_trail` が証跡にする。公開の場へ書く文（閉じる理由・証跡）には、AI の文も Issue の文も写さない。
-まだどこからも呼ばれない（回答から証跡を書く所を除く）。`ndf run` の着手・計画から呼ぶ（#7595・#7597）。
+題か本文の書き換えで確かめの AI を起動するのは、1 つの Issue で 24 時間に `run.issue-rewrites` 回までにする（#7595）。
+`ndf run` の口（`issue_gate`）が呼ぶ。計画からは #7597 で呼ぶ。
 """
 
 from __future__ import annotations
@@ -21,11 +22,12 @@ import json
 import os
 from collections.abc import Callable, Iterator, MutableMapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
+from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import approval_proof, brief, files, intake, issue_ask, reflect, shape, store, window
 from ndf.domains.run import ai, issue_approval, issue_authorship, issue_check, issue_trail
@@ -49,29 +51,39 @@ _SEEN = {
 }
 # AI の文と題を、リンク・画像・HTML にせず文字のまま見せるための置き換え
 _LITERAL = str.maketrans("<>[]`!|*_@\\", "＜＞［］｀！｜＊＿＠＼")
-# 覚え（`kept`）の項目: 見立て（確かめるものの識別値ごと）と、本人へ知らせた内容の識別値
-FINDINGS, TOLD = "findings", "told"
+# 覚え（`kept`）の項目: 見立て（確かめるものの識別値ごと）と、本人へ知らせた内容の識別値と、書き換えで確かめの AI を起動した時刻の一覧
+FINDINGS, TOLD, LAUNCHED = "findings", "told", "launched"
+# 書き換えで確かめの AI を起動する回数の上限と、数える長さ
+REWRITES = "run.issue-rewrites"
+_WINDOW = timedelta(hours=24)
+
+
+class _TooMany(Exception):
+    """書き換えで確かめの AI を起動する回数の上限に達した。"""
 
 
 class Admission(NamedTuple):
     """進め方の結果。流してよければ `base` は開発する AI へ渡してよい基準の内容で、流さなければ None。`why` は流さない理由。
 
-    `calls` は確かめの AI の使用量と起動したアカウント（呼び出しごと）。"""
+    `calls` は確かめの AI の使用量と起動したアカウント（呼び出しごと）、`cause` は管理先か確かめの AI の失敗（あれば）。"""
 
     base: Optional[Baseline]
     why: str = ""
     calls: tuple[tuple[Spend, Optional[str]], ...] = ()
+    cause: Optional[Exception] = None
 
 
 @dataclass
 class Desk:
-    """進め方が外とやり取りする口。`check` は確かめ、`tell` は本人への知らせ、`clock` は今の時刻。"""
+    """進め方が外とやり取りする口。`check` は確かめ、`tell` は本人への知らせ、`clock` は今の時刻。
+    `since` は、守りの前から開発中の実行だけが持つ、基準の内容の始まりの時刻（`issue_approval.look_at`）。"""
 
     issues: Tracker
     main: Path
     tell: Callable[[str], None]
     check: Callable[[Subject, str, Path], Checked] = issue_check.check_subject
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    since: Optional[str] = None
     calls: list[tuple[Spend, Optional[str]]] = field(default_factory=list)
 
 
@@ -101,23 +113,30 @@ def admit(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: boo
     """Issue `number` を流してよいかを決め、流せなければ、そのための確かめ・質問・閉じる・知らせるを行う。
 
     `kept` は呼び手が Issue ごとに残す覚え（JSON にできる値だけ）で、同じ内容の確かめと知らせを重ねないために読み書きする。承認の根拠にはしない。
-    `is_named` は本人が番号を挙げたか（却下の後に変わった内容を、もう一度確かめる）。管理先と AI の失敗は、流さない理由にして返す。"""
+    `is_named` は本人が番号を挙げたか（却下の後に変わった内容をもう一度確かめ、起動の回数を数え直す）。管理先と AI の失敗は、流さない理由にして返す。"""
     desk.calls = []
+    cause: Optional[Exception] = None
+    if is_named and LAUNCHED in kept:
+        kept[LAUNCHED] = []
     try:
         base, why = _look_and_act(desk, number, kept, is_named)
+    except _TooMany as exc:
+        base, why = None, str(exc)
     except ai.Failed as exc:
         desk.calls.append((exc.spent, exc.account))
-        base, why = None, f"確かめの AI が失敗した: {exc.reason}"
+        base, why, cause = None, f"確かめの AI が失敗した: {exc.reason}", exc
     except FAILURES as exc:
-        base, why = None, f"管理先を読み書きできない: {exc}"
-    return Admission(base, why, tuple(desk.calls))
+        base, why, cause = None, f"管理先を読み書きできない: {exc}", exc
+    return Admission(base, why, tuple(desk.calls), cause)
 
 
 def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: bool) -> tuple[Optional[Baseline], str]:
     for question in _questions(desk.main, number):
         if question["state"] == files.ANSWERED and not _applied_file(desk.main, question).exists():
             write_answer_trail(desk.issues, desk.main, question)  # 前に証跡を書けなかった回答
-    seen = issue_approval.look_at(desk.issues, number, desk.clock())
+    seen = issue_approval.look_at(desk.issues, number, desk.clock(), desk.since)
+    if seen.cause is not None:
+        raise seen.cause
     if seen.state is State.UNREADABLE or seen.now is None or seen.members is None:
         return None, seen.why
     content = issue_trail.content_digest(seen.now.title, seen.now.body)
@@ -144,9 +163,12 @@ def _check_and_act(desk: Desk, case: _Case) -> tuple[Optional[Baseline], str]:
     held: list[_Held] = []
     subjects, member_base = _parts_to_check(case)
     before, after = case.kept[FINDINGS] if FINDINGS in case.kept else {}, {}
+    is_rewritten = bool(before) or LAUNCHED in case.kept
     case.kept[FINDINGS] = after
     for subject in subjects:
         key = _subject_key(subject)
+        if key not in before and (is_rewritten or subject.before is not None):
+            _count_launch(desk, case)
         finding = _finding_from(before[key]) if key in before else _find(desk, subject)
         after[key] = finding._asdict()
         if finding.conclusion is Conclusion.WITHIN_SCOPE and subject.is_member and member_base is not None:
@@ -157,6 +179,17 @@ def _check_and_act(desk: Desk, case: _Case) -> tuple[Optional[Baseline], str]:
     if not held:
         return case.seen.base, ""
     return None, _leave_to_person(desk, case, held)
+
+
+def _count_launch(desk: Desk, case: _Case) -> None:
+    """題か本文の書き換えで確かめの AI を起動する前に、時刻を覚えに残す。24 時間の内の回数が上限に達していれば、起動せずに `_TooMany`。"""
+    now, most = desk.clock(), int(limits.value(REWRITES, "count"))
+    launched = case.kept[LAUNCHED] if LAUNCHED in case.kept else []
+    recent = [at for at in launched if now - datetime.fromisoformat(at) < _WINDOW]
+    if len(recent) >= most:
+        name = desk.issues.ref(case.number)
+        raise _TooMany(f"書き換えの確かめが 24 時間に {most} 回に達した。本人が `ndf run` に {name} の番号を挙げるまで、確かめずに待つ")
+    case.kept[LAUNCHED] = [*recent, now.isoformat(timespec="seconds")]
 
 
 def _find(desk: Desk, subject: Subject) -> Finding:
@@ -209,7 +242,7 @@ def _with_members(case: _Case) -> Optional[Baseline]:
         if v.text is not None and v.by is not None
     )
     approved = None if case.seen.trail is None else case.seen.trail.content
-    return issue_authorship.build_baseline(case.now, case.members, written, approved)
+    return issue_authorship.build_baseline(case.now, case.members, written, approved, case.seen.since)
 
 
 def _member_versions(case: _Case) -> list[tuple[Part, Version]]:

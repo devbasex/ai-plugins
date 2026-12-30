@@ -38,7 +38,7 @@ NAMES = {
     history.HEALTH: "健全さの見張り",
 }
 # 計画の履歴の処理の種類のうち、使った先と名前の違うもの
-_KINDS = {verify_run.TOOL: VERIFY, history.USAGE: VERIFY, history.DOC_PATROL: DOCS}
+_KINDS = {verify_run.TOOL: VERIFY, history.USAGE: VERIFY, history.DOC_PATROL: DOCS, history.ASK_DRAFT: token_talks.BUTLER}
 # 本筋の工程: コードかテストか文書を書く AI と、工程に分けて残していない分
 MAIN_STEPS = frozenset(
     {"write_tests", "build", "fix", "fix_commit", "resolve", "docs", "write_design", "read_guides", "fix_docs", history_report.UNSPLIT}

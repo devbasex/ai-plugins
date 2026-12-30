@@ -14,8 +14,9 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import partial
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import process_group
 from ndf.adapters import ci, github, github_create, github_merge
@@ -76,6 +77,18 @@ def _await_check(proc: subprocess.Popen, seconds: float) -> Optional[str]:
 
 class Conflict(Failed):
     """マージ先を作業場所へマージすると衝突した。`log` はマーカーの残るファイルの一覧。"""
+
+
+class NotAdmitted(Failed):
+    """Issue の題と本文に承認の無い内容があるか、管理先を読めない。AI へ渡さず、マージもせずに止まる（`issue_gate`。#7595）。"""
+
+
+class IssueGate(Protocol):
+    """Issue の題と本文を、承認の検証（`issue_approval`）を通して読む口（`issue_gate.Gate`）。どちらも基準の内容（`title`・`body`）を返す。"""
+
+    def admit(self) -> dict[str, Any]: ...
+
+    def known(self) -> dict[str, Any]: ...
 
 
 class Answer(NamedTuple):
@@ -173,12 +186,15 @@ class Outside:
     def __init__(self, main: Path, repo: str, tools: str, account: Optional[str] = None):
         self.main, self.repo, self.tools, self.account = main, repo, tools, account
         self._pulls_as_issues = self._keeps_body = False
+        # Issue の番号 → 承認の検証を通して読む口。守りが Off の Issue と、即時修正の PR には無い（#7595）
+        self.gates: dict[int, IssueGate] = {}
 
     def pulls_as_issues(self, keeps_body: bool = False) -> "Outside":
         """Issue の代わりに PR を読み書きする写し。即時修正（`quickfix`）の記録の番号は PR の番号なので、
         Issue の管理先（Redmine など）でなく、コードのリポジトリの GitHub で読む（#6393）。`keeps_body` なら、作者が書いた PR の本文に書き足さない（#7119）。"""
         twin = copy.copy(self)
         twin._pulls_as_issues, twin._keeps_body = True, keeps_body
+        twin.gates = {}
         return twin
 
     def _launch(
@@ -312,8 +328,25 @@ class Outside:
         return trackers.open_tracker(self.main, self._hub, self.repo)
 
     def issue(self, number: int) -> dict[str, Any]:
-        """AI に渡す Issue の材料（`title`・`body`）。"""
-        return self.tracker().issue(number)
+        """Issue の `title`・`body`。口（`gates`）があれば、今の内容でなく基準の内容を返す。確かめの AI は起動しない。"""
+        gate = self.gates.get(number)
+        return self.tracker().issue(number) if gate is None else gate.known()
+
+    def issue_for_ai(self, number: int) -> dict[str, Any]:
+        """AI への指示に載せる Issue の `title`・`body`。口があれば、ほかの人の書き換えを確かめ、流せなければ `NotAdmitted`（#7595）。"""
+        gate = self.gates.get(number)
+        return self.issue(number) if gate is None else gate.admit()
+
+    def confirm_issue(self, number: int) -> None:
+        """工程を始める前とマージを送る直前に、ほかの人の書き換えを確かめる。流せなければ `NotAdmitted`。口が無ければ何もしない（#7595）。"""
+        gate = self.gates.get(number)
+        if gate is not None:
+            gate.admit()
+
+    def _known_body(self, number: int) -> Optional[str]:
+        """機械が読む行を読む基準の本文。口が無ければ None（管理先の今の本文を読む）。"""
+        gate = self.gates.get(number)
+        return None if gate is None else str(gate.known()["body"])
 
     def comments_for_ai(self, number: int) -> issue_comments.Handed:
         """AI に渡す Issue のコメントの章と、渡さなかったものの知らせ（#7644）。即時修正の PR のコメントは読まない。"""
@@ -354,7 +387,7 @@ class Outside:
 
     def start_settled(self, number: int) -> bool:
         """本文の `## 着手の条件` が揃った後か（#6154）。"""
-        return self.tracker().start_settled(number)
+        return self.tracker().start_settled(number, self._known_body(number))
 
     def check_criteria(self, number: int, done: Mapping[str, str]) -> None:
         """本文の受け入れ条件のうち、確かめた条件 `done` の行にチェック（`- [x]`）を付ける（#6457）。"""
@@ -420,7 +453,7 @@ class Outside:
 
     def approval_required(self, number: int) -> Optional[str]:
         """Issue に承認の前にマージしない指定（ラベル `ndf: approve-before-merge` か本文の文）があれば、その出どころ（#6300・#6359）。"""
-        return self.tracker().approval_required(number)
+        return self.tracker().approval_required(number, self._known_body(number))
 
     def note_in_issue(self, number: int, heading: str, text: str) -> None:
         """Issue の本文の見出し `heading` の章を `text` にする。もう同じなら書かない（#6587）。"""
@@ -462,6 +495,7 @@ class Outside:
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
         必須のチェックが待機か実行中で断られたら、`seconds` まで待って送り直し、待つ間の理由を Issue の行へ残す（`check_waits`。#6822）。
         待つ前と、CI を待つ間・送り直しを待つ間に読み直すたびに、PR がマージ先と衝突していれば `Behind`（#6947）。
+        マージを送る直前のたびに、今の工程の Issue を照らす（`confirm_issue`。#7595）。
         """
         hub = self._hub()
         pull = self._ready(hub, pr, head, seconds, interval)
@@ -473,7 +507,9 @@ class Outside:
             self._await_checks(hub, pull, checks, seconds)
             place = children.issue_place()
             tell = check_waits.teller(*place) if place is not None else None
-            outcome = on_github.send_merge(hub, pull, method, seconds, tell, _conflict_watch(hub, pr))
+            before = partial(self.confirm_issue, place[1]) if place is not None else lambda: None
+            hooks = on_github.Hooks(tell, _conflict_watch(hub, pr), before)
+            outcome = on_github.send_merge(hub, pull, method, seconds, hooks)
             if outcome.behind or outcome.kind == "base_conflict":
                 raise Behind(outcome.detail)
             if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
