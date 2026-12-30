@@ -61,7 +61,7 @@ def test_流せない_Issue_を頼んだ要望は断りと理由が_wait_の事�
     world = Fake([answer(), answer(), answer()], concurrency=0)  # 判断の AI はどちらもキューへ入れない
     world.with_children = {4}  # 子の Issue を持つ Issue は ndf run では終えられない
     plan.turn(tmp_path, world, [MAIN])
-    after = wait.newest_seq(tmp_path)
+    after = wait.first_unread(tmp_path)
     _turn_with_wish(tmp_path, world, "#4 を早めに流す")
     _turn_with_wish(tmp_path, world, "#2 を早めに")
     seen = wait.wait_events(tmp_path, after, lambda: False)

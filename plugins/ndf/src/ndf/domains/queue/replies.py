@@ -1,12 +1,13 @@
 """人の回答が届いたことを、オーガナイザーへ 1 件につき 1 回だけ知らせる（#7633）。
 
-計画の周ごとに、次の 3 つから事象（`events.HUMAN_ANSWERED`。`--wait` を終える）を作る。計画への反映は変えず、知らせるだけである。
+計画の周ごとに、次の 4 つから事象（`events.HUMAN_ANSWERED`。`--wait` を終える）を作る。計画への反映は変えず、知らせるだけである。
 
 | 回答の届く所 | 知らせる回答 |
 | --- | --- |
-| `ndf ask` の質問（決めること・検証リクエスト・棚卸し・遊んで確かめること） | 計画が出した質問と、前に窓口だった会話が出した質問。今の会話が出した質問は、その会話が自分で受け取る |
+| `ndf ask` の質問（決めること・検証リクエスト・棚卸し・遊んで確かめること） | 計画が出した質問と、前に窓口だった会話が出した質問。ほかの会話が出した質問は、その会話が自分で受け取る。決めた時間（`UNRECEIVED`）のあいだ受け取らなければ、今の窓口へ知らせる（#7729） |
 | 終わった質問への回答（`ask-refused`） | 回答済みか取り下げ済みなので受けなかった回答 |
 | 計画へのメッセージ（`--approve`・`--reject`・人の `--ask`） | 承認・却下（受けなかったものは理由も）と、計画の質問への回答の文 |
+| GitHub の上（レビューの承認・マージ） | 待っていた承認かマージが済んだこと（PR が閉じられたことを含む。#7729） |
 
 落とさず重ねないために、質問の回答は 2 つのマーカーを順に書く。受け取ったマーカー（`ask-received`。`by` が `ndf-supervisor`）は、会話の待ちと取り合って
 先に書いた方だけが知らせる。知らせたマーカー（`ask-told`）は、事象の入った計画が残った後の周が書く。途中で落ちた周は、マーカーが
@@ -20,9 +21,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.contracts import limits
 from ndf.core import issue_body, places, tracker
 from ndf.domains.ask import choose, files, intake, play, store, verify, window
-from ndf.domains.queue import events, instructions, start_waits
+from ndf.domains.queue import elapsed, events, instructions, start_waits
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
@@ -42,6 +44,10 @@ from ndf.domains.run.start_conditions import DECIDE
 KEY = "reply"
 # 計画に置く、まだ事象にしていないメッセージの回答（計画の項目）と、質問の ID ごとの反映できなかった理由（リポジトリの項目。周の中だけ）
 PENDING, FAULTS = "replies", "reply_faults"
+# この周に GitHub の上で済んだと読んだ承認かマージ（リポジトリの項目。周の中だけ。#7729）
+ON_GITHUB = "github_replies"
+# 質問を出した会話が、届いた回答を自分で受け取るのを待つ上限
+UNRECEIVED = "queue.reply-unreceived"
 # 知らせ始めた時刻（リポジトリの項目）。初めての周は、それより前に反映まで済んだ回答を知らせない
 SINCE = "replies_since"
 ORGANIZER, WORKER, REFEREE = "オーガナイザー", "ワーカー", "レフェリー"
@@ -64,7 +70,7 @@ def _ask_place(main: str) -> Path:
 
 def begin_cycle(state: Mapping[str, Any], main: str, entry: dict[str, Any]) -> None:
     """周の始めに、事象が計画に残った回答へ知らせたマーカーを書く。回答を反映する前に呼ぶ。"""
-    entry[FAULTS] = {}
+    entry[FAULTS], entry[ON_GITHUB] = {}, []
     folder = _ask_place(main)
     for event in events.events_of(state):
         if KEY in event and event["repo"] == main and event[KEY]["key"] is not None:
@@ -138,13 +144,12 @@ def _question_row(main: str, question: Mapping[str, Any], answer: Mapping[str, A
 def note_replies(state: dict[str, Any], main: str, entry: dict[str, Any], window: Optional[Mapping[str, Any]], resting: bool) -> None:
     """届いた回答のうち、まだ知らせていないものを事象にする。キューを並べた後に呼ぶ。`window` は窓口の記録（`last_window`）、`resting` は計画の中断中か。"""
     talk = None if window is None else window["session"]
-    former = window[FORMER] if window is not None and FORMER in window else ()
     faults, folder = entry.pop(FAULTS), _ask_place(main)
     known = {e[KEY]["key"] for e in events.events_of(state) if KEY in e}
     for question in _untold(main):
         ident = question["id"]
         fault = faults.get(ident)
-        if ident in known or (fault is None and _is_left_to_talk(question, former)):
+        if ident in known or (fault is None and _is_left_to_talk(question, window)):
             continue
         row = None if _is_quiet(question) else claimed(main, question)
         if row is None and fault is not None:  # 会話が先に受け取っていても、反映できなかったことは知らせる
@@ -156,11 +161,18 @@ def note_replies(state: dict[str, Any], main: str, entry: dict[str, Any], window
         add_reply(state, main, {**row, "refused": fault}, _rested(after, resting))
     _note_refused(state, main, folder, known)
     _note_messages(state, main, entry, talk, resting)
+    _note_settled(state, main, entry, resting)
 
 
-def _is_left_to_talk(question: Mapping[str, Any], former: Collection[str]) -> bool:
-    """質問を出した会話が、これから自分で回答を受け取るか。前に窓口だった会話の質問は、今の窓口へ知らせる。"""
-    return question["session"] is not None and question["session"] not in former and question["delivered_at"] is None
+def _is_left_to_talk(question: Mapping[str, Any], window: Optional[Mapping[str, Any]]) -> bool:
+    """質問を出した会話が、これから自分で回答を受け取るか。前に窓口だった会話の質問と、決めた時間のあいだ受け取られない回答（会話が
+    終わっている。#7729）は、今の窓口へ知らせる。窓口の記録 `window` がまだ無ければ、知らせる先ができるまで残す。"""
+    if question["session"] is None or question["delivered_at"] is not None or question["answer"] is None:
+        return False
+    if window is None:
+        return True
+    former = window[FORMER] if FORMER in window else ()
+    return question["session"] not in former and elapsed.looked_lately(question["answer"], limits.seconds(UNRECEIVED))
 
 
 def _is_quiet(question: Mapping[str, Any]) -> bool:
@@ -296,18 +308,23 @@ def _note_messages(state: dict[str, Any], main: str, entry: Mapping[str, Any], t
     for kept in (r for r in pending if r["repo"] == main):
         if kept["refused"] is None and kept["session"] is not None and kept["session"] == talk:
             continue
-        number = kept["issue"]
-        name = window.target_name(window.RELEASE) if number is None else issue_name(entry, number)
+        name = _message_target(entry, kept["issue"])
         row = {**{k: v for k, v in kept.items() if k not in ("repo", "session")}, "target": name, "received_at": files.now()}
-        if not _is_resent(state, main, row):
+        # 同じ回答をもう一度送り、済んでいるので断られただけなら重ねない
+        if row["refused"] is None or not _is_told(state, main, row):
             add_reply(state, main, row, _rested(_after_message(entry, row), resting))
 
 
-def _is_resent(state: Mapping[str, Any], main: str, row: Mapping[str, Any]) -> bool:
-    """同じリクエストへ同じ回答をもう一度送り、済んでいるので断られただけか。"""
+def _message_target(entry: Mapping[str, Any], number: Optional[int]) -> str:
+    """承認の対象の、人が読む名前。`number` が None なら版上げ。"""
+    return window.target_name(window.RELEASE) if number is None else issue_name(entry, number)
+
+
+def _is_told(state: Mapping[str, Any], main: str, row: Mapping[str, Any]) -> bool:
+    """同じリクエストへの同じ回答を、もう知らせたか。"""
     same = ("issue", "question", "option", "note")
     told = [e[KEY] for e in events.events_of(state) if KEY in e and e["repo"] == main]
-    return row["refused"] is not None and any(all(t[k] == row[k] for k in same) for t in told)
+    return any(all(t[k] == row[k] for k in same) for t in told)
 
 
 def _after_message(entry: Mapping[str, Any], row: Mapping[str, Any]) -> Next:
@@ -323,3 +340,24 @@ def _after_message(entry: Mapping[str, Any], row: Mapping[str, Any]) -> Next:
     if release_changes(entry):
         return Next(WORKER, "直す所を Issue にして直す。直し終わるまで版上げを待つ")
     return Next(ORGANIZER, "版上げを止めた。人が出すと回答するまで待つ")
+
+
+# --- GitHub の上の承認とマージ --------------------------------------------------------------------
+
+
+def keep_settled(entry: dict[str, Any], number: Optional[int], question: str, said: str) -> None:
+    """GitHub の上で済んだ承認かマージ（済んだこと `said`）を、周の終わりに事象にするまで計画に置く。`number` は Issue の番号（版上げなら None）。"""
+    entry.setdefault(ON_GITHUB, []).append({"issue": number, "question": question, "option": said})
+
+
+def _note_settled(state: dict[str, Any], main: str, entry: dict[str, Any], resting: bool) -> None:
+    """GitHub の上で済んだ承認かマージを事象にする。続きが同じ待ちへ戻って、もう一度済んだと読んだ分は重ねない。"""
+    for kept in entry.pop(ON_GITHUB):
+        number = kept["issue"]
+        row = {
+            "key": None, "id": None, "read": None, "note": None, "by": None, "answered_at": None, "refused": None, **kept,
+            "target": _message_target(entry, number), "received_at": files.now(),
+        }  # fmt: skip
+        what = "版上げ" if number is None else " ndf run "
+        if not _is_told(state, main, row):
+            add_reply(state, main, row, _rested(Next(WORKER, f"すぐに{what}の続きを起動し、止まった工程から進める"), resting))

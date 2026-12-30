@@ -105,7 +105,7 @@ def test_新しい周が最初の計画を書くまでは_前の周の計画を�
     monkeypatch.setattr(plan.durable, "schema_of", lambda _path: 1)
     monkeypatch.setattr(plan.durable, "records_reader", lambda _url: reader)
     assert plan.last_cycle(tmp_path).workflow_id == "queue-cycle-2"
-    assert wait.newest_seq(tmp_path) == 41
+    assert wait.first_unread(tmp_path) == 41
     seen = wait.wait_events(tmp_path, 41, lambda: False)
     assert (seen.after, seen.found) == (41, [])  # 持ち越した事象を新しいものとして返さない
 
