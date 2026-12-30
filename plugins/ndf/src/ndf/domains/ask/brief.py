@@ -116,6 +116,11 @@ def issue_target(name: str, title: str, link: str, updated: Optional[str]) -> di
     }
 
 
+def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
+    """質問の根拠の Issue 1 つ（`ask.schema.json` の `evidence`。抜粋は渡した文で、切らず伏せない）。"""
+    return {"kind": "issue", "ref": link, "url": link, "note": note, "excerpt": excerpt, "clipped": False, "redacted": False}
+
+
 def _head_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     """先頭に見せる行。残していない質問は ID を持たないので、ID の行も無い。"""
     lines = [f"{row['name']}: {row['text']}" for row in rows(question, say)] if _is_briefed(question) else []
