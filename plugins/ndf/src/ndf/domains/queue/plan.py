@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     dependency_patrol,
     doc_patrol,
     doc_split,
+    earlier_asks,
     events,
     filed,
     history,
@@ -333,6 +334,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
         state["wishes"].append(message)
         instructions.note_wish(entry, message)
         replies.keep_wish(state, entry, message)
+        earlier_asks.take_person_reply(entry, message)
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
