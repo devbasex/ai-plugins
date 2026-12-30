@@ -19,7 +19,7 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 流してよい範囲の外の Issue は、判断の AI が回答しても閉じず、まとめず、キューへ入れない。流している Issue はまとめず、
 承認・回答を待つ Issue は閉じない（#6235）。まとめ用の Issue は範囲へ入れる（#5958）。
 書き込み権限の無い人が作成した、流してよいラベルの無い Issue も範囲の外に入る（`authors`。#6000）。
-人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間は範囲の外でも流す（`named`。#6134）。
+人の要望が `#番号` で名指しした Issue は範囲に入れ、判断が流すと決めれば、計画が持つ間（着手の条件を待つ間も。#7613）は範囲の外でも流す（`named`。#6134）。
 要望が流すと頼んだ Issue は、判断がキューへ入れなくてもキューへ足す（`wish_runs`。#6486）。
 要望が先にマージすると頼んだ Issue（回答の `merge_first`）は、マージの列の先頭へ移す。移せなければ理由を `errors` に残す（#6790）。
 
@@ -68,7 +68,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.failures import release_named_repeated
-from ndf.domains.queue.scope import NAMED, OUTSIDE_WHY
+from ndf.domains.queue.scope import NAMED
 from ndf.domains.queue.settle_release import collect_failure as _collect_failure
 from ndf.domains.queue.settle_release import named_issues as _named
 from ndf.domains.queue.settle_release import settle_release_answer
@@ -100,6 +100,7 @@ from ndf.domains.queue.shape import (
     urgent_issues,
     verify_filed,
     verify_issues,
+    verifying_issues,
     waiting_issues,
 )
 from ndf.domains.run import approval_text, destination, halt, on_github
@@ -340,13 +341,18 @@ def _merge_members(answer: Mapping[str, Any]) -> set[int]:
     return {n for m in answer["merge"] for n in m["issues"]}
 
 
+def _put_aside(answer: Mapping[str, Any]) -> set[int]:
+    """判断がその Issue のままでは流さないと決めたもの（外す・まとめる）。"""
+    return {*_drop_whys(answer), *_merge_members(answer)}
+
+
 def _unblock_candidates(entry: Mapping[str, Any], answer: Mapping[str, Any]) -> list[int]:
     """blocked by が閉じたら流し直してよい Issue: 判断が流すと決めたもの・前から待つもの・止まったもの。
 
     人が止めた Issue と、判断が外すと回答した Issue は入れない。人の要望が番号に触れただけでは外さない（#6639）。
     まとめた Issue は、まとめ用の Issue が流れる。"""
     stuck = [s["issue"] for s in entry["stuck"] if s.get("state") != halt.USER_STOP]
-    gone = {*_drop_whys(answer), *_merge_members(answer)}
+    gone = _put_aside(answer)
     return [n for n in dict.fromkeys([*answer["queue"], *entry[UNBLOCK], *entry["queue"], *stuck]) if n not in gone]
 
 
@@ -390,9 +396,7 @@ def _outside_chosen(
     受け取らない理由を `errors` へ足す。"""
     chosen = [*answer["queue"], *(i["issue"] for i in (*answer["close"], *removals)), *(n for m in answer["merge"] for n in m["issues"])]
     outside = outside_scope(entry, chosen)
-    found = entry[OUTSIDE_WHY] if OUTSIDE_WHY in entry else {}  # 前の形の計画の途中の周には項目が無い
-    whys = {n: f"（{authors.WHYS[why]}）" for why, numbers in found.items() for n in numbers}
-    where = {n: f"流してよい範囲の外{whys[n] if n in whys else ''}" for n in sorted(outside)}
+    where = authors.outside_texts(entry, sorted(outside))
     errors += [f"{issue_name(entry, n)} は{why}なので、流さない・閉じない・まとめない・blocked by を外さない" for n, why in where.items()]
     return outside
 
@@ -419,12 +423,17 @@ def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) ->
     return sorted(named_in_plan(entry) | _named(wishes))
 
 
-def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
+def _keep_named(
+    entry: dict[str, Any], before: set[int], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], closed: set[int]
+) -> None:
     """名指しした Issue のうち、流すと決めたものと前から残るもの（`before`）を、計画が持つ間だけ残す（#6134）。
 
-    要望は 1 回の判断で消えるので、スロットを待つ間と止まって流し直すときのために残す。流さないと決めた名指しは残さない。急ぎの指定も残す（`_keep_urgent`）。"""
-    held = {*held_here(entry), *entry[UNBLOCK], *(v["issue"] for v in entry[VERIFYING])}
-    entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held)
+    要望は 1 回の判断で消えるので、スロットを待つ間・止まって流し直すとき・着手の条件（人の承認か回答など）を待つ間（#7613）のために残す。
+    流さないと決めた名指しと、この判断で閉じた Issue（`closed`）は残さない。流し続けるものとキューに残るものは、外すと回答されても残す。
+    急ぎの指定も残す（`_keep_urgent`）。"""
+    held = {*held_here(entry), *entry[UNBLOCK], *verifying_issues(entry), *waiting_issues(entry)}
+    gone = closed | (_put_aside(answer) - {*entry["running"], *entry["queue"]})
+    entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held - gone)
     _keep_urgent(entry, wishes)
     instructions.keep_asked(entry, wishes)
     instructions.keep_placed(entry, wishes)
@@ -432,7 +441,7 @@ def _keep_named(entry: dict[str, Any], before: set[int], answer: Mapping[str, An
 
 def _give_named_reasons(world: World, main: str, entry: Mapping[str, Any], before: set[int], errors: list[str]) -> None:
     """サブリポジトリで、人の要望がこの判断で名指しして流すと決めた Issue の本文に、必要な理由を残す（#7104）。
-    名指しは計画が持つ間しか残らないので、条件待ちなどで一度外れても流せて、分かれた Issue にも理由を写せるようにする。書けなくても流す。"""
+    名指しは計画が持つ間しか残らないので、一度外れても流せて、分かれた Issue にも理由を写せるようにする。書けなくても流す。"""
     named = sorted(named_in_plan(entry) - before - set(open_pulls.planned(entry)))
     with _collect_failure(errors, f"{' '.join(issue_name(entry, n) for n in named)} の本文に必要な理由を書けない"):
         if named and world.is_sub_repository(main):
@@ -586,7 +595,7 @@ def settle_answer(
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     _settle_unblock(entry, candidates, answer, never, errors)
-    _keep_named(entry, named_before, answer, wishes)
+    _keep_named(entry, named_before, answer, wishes, closed)
     _give_named_reasons(world, main, entry, named_before, errors)
     referee.settle_lines(world, main, entry, answer, errors)
     return errors

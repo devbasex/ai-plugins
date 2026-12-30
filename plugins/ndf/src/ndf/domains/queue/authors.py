@@ -21,7 +21,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import publish
 from ndf.adapters.github import Authored, GitHub
-from ndf.domains.queue.scope import ALL, ME, is_issue
+from ndf.domains.queue.scope import ALL, ME, OUTSIDE_WHY, is_issue
 from ndf.domains.run import need_reason
 from ndf.domains.run.trackers import scope_covers
 
@@ -61,6 +61,13 @@ class Inside(NamedTuple):
     unread: bool = False
     filtered: bool = False
     needs_reason: bool = False
+
+
+def outside_texts(entry: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
+    """流してよい範囲の外の Issue `numbers` → 範囲の外にあることと、計画が読んだその理由の文。"""
+    found = entry[OUTSIDE_WHY] if OUTSIDE_WHY in entry else {}  # 前の形の計画の途中の周には項目が無い
+    whys = {n: f"（{WHYS[why]}）" for why, outside in found.items() for n in outside}
+    return {n: f"流してよい範囲の外{whys[n] if n in whys else ''}" for n in numbers}
 
 
 def authors_rule(hub: GitHub, limits: Mapping[str, Any]) -> str:

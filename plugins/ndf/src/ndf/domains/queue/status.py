@@ -281,6 +281,8 @@ def _issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[
     whys = {n: f"動作を止めている不具合なので、リファクタリングより前に流す: {why}" for n, why in debt_first.stopping_whys(entry).items()}
     whys.update({row["issue"]: row["text"] for row in debt_first.debt_states(entry)})  # 起票からの日数（#7254）
     whys.update(pulls)
+    outside = authors.outside_texts(entry, outside_scope(entry, entry["queue"]))  # 始まらないので、流す理由より先に伝える（#7613）
+    whys.update({n: f'{why}なので始まらない。流すなら ndf supervisor --ask "{issue_name(entry, n)} を流す"' for n, why in outside.items()})
     rows += [("queued", n, whys.get(n)) for n in entry["queue"]]
     rows += _blocked_rows(entry)
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
