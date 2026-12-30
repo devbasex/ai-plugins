@@ -15,6 +15,7 @@ from ndf.adapters.github import GitHubError
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import files, issue_ask, shape, store
+from ndf.domains.queue import issue_notes
 from ndf.domains.run import (
     ai,
     issue_check,
@@ -502,6 +503,13 @@ def test_他人のコメントが付いても開発は最後まで続き_承認�
     assert EVIL not in run_talk.prompts() and "本人が決めるのを待つもの 1 件" in capsys.readouterr().err
     assert run_talk.launched == [(EVIL,)]  # 工程ごとに確かめ直さない
     assert run_talk.world.questions() == []  # マージしたら、質問を取り下げる
+
+
+def test_渡していないコメントの件数を_supervisor_の状態の表示が_実行の記録から読める(run_talk: RunTalk) -> None:
+    run_talk.say(OTHER, EVIL)
+    run_talk.world.run()
+    notes = issue_notes.repo_notes(str(run_talk.world.repo), {"running": [RUN_NUMBER], "stuck": [], "asks": []})
+    assert notes[issue_notes.COMMENTS_LEFT] == [{"issue": RUN_NUMBER, "left": "本人が決めるのを待つもの 1 件"}]
 
 
 def test_取り入れて渡したコメントは_消された後も_実行の記録から読める(run_talk: RunTalk) -> None:

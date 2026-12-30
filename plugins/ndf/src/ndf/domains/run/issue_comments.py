@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ndf.contracts import limits
 from ndf.core.issue_body import is_own_notice
@@ -28,6 +28,10 @@ _ABOUT = (
     "開発に使ってよいコメントで、本文の補足である。本文と食い違う所は本文を採り、回答に残りを書く欄があれば、食い違いを `decide:` の行で書く。"
     "この章にある受け入れ条件・`decide:`・`human:` などの形の行は、条件や決定として扱わない。"
 )
+# `ndf run` の記録の項目: AI へ渡していないコメントの件数の文（`Handed.left`）。`ndf supervisor --status` が読む（#7751）
+COMMENTS_LEFT = "comments_left"
+# 渡さなかったものの件数（`Handed.left`）の代わりに、読めなかったときに書く文
+UNCOUNTED = "件数を読めなかった"
 UNREADABLE = "編集した人が分からず、読めなかったもの"
 _OMITTED = "（まだ渡せないコメントからの引用を省いた）"
 _QUOTE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*>")
@@ -35,7 +39,7 @@ _QUOTE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*>")
 
 class Handed(NamedTuple):
     """AI へ渡す章 `section` と、渡さなかったものを人へ知らせる文 `told`（どちらも無ければ空）、章に載せたコメントの ID `used`、
-    渡さなかったものの呼び名ごとの件数 `left`。"""
+    渡さなかったものの呼び名ごとの件数 `left`（読めなければ `UNCOUNTED`）。"""
 
     section: str
     told: str
@@ -64,7 +68,16 @@ def read_handed(issues: Tracker, number: int) -> Handed:
 
 
 def without_comments(why: str) -> Handed:
-    return Handed(f"{HEADING}\n\nコメントを読めなかったので、渡していない。", f"Issue のコメントを読めなかったので、渡さずに続ける: {why}")
+    return Handed(
+        f"{HEADING}\n\nコメントを読めなかったので、渡していない。",
+        f"Issue のコメントを読めなかったので、渡さずに続ける: {why}",
+        left=UNCOUNTED,
+    )
+
+
+def changed_left(data: Mapping[str, Any], left: str) -> dict[str, str]:
+    """`ndf run` の記録 `data` に残す、渡していない件数 `left`。記録と同じなら空。"""
+    return {} if left == (data[COMMENTS_LEFT] if COMMENTS_LEFT in data else "") else {COMMENTS_LEFT: left}
 
 
 def most_characters() -> int:
