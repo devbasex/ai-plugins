@@ -30,11 +30,11 @@ from ndf.core import tracker
 from ndf.domains.ask import approval_proof, kids, window
 from ndf.domains.queue import release_fixes
 from ndf.domains.queue.shape import (
-    APPROVED_HEAD,
     AGAIN,
     ANSWERS,
     APPROVALS,
     APPROVED,
+    APPROVED_HEAD,
     FACTS,
     RELEASE_ANSWER,
     RELEASE_HELD,
@@ -46,6 +46,7 @@ from ndf.domains.queue.shape import (
     drop_row,
     held_here,
     issue_name,
+    kept_approval,
     release_row,
     release_state,
     replace_row,
@@ -230,13 +231,16 @@ def proof_refusal(main: Path, entry: Mapping[str, Any], target: Target) -> Optio
 def approve_release(entry: dict[str, Any]) -> None:
     """承認を待つ版上げを承認した版上げにし、同じ幅で続きを起動させる。"""
     run = entry[RELEASE_RUN]
-    keep_approved(entry, run["level"], run["approval"].get("head"))
+    approved = release_row(run["level"], APPROVED, **{APPROVED_HEAD: run["approval"].get("head")})
+    entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = approved, run["level"], None
 
 
-def keep_approved(entry: dict[str, Any], level: str, head: Optional[str]) -> None:
-    """人が先頭 `head` を承認した幅 `level` の版上げを、続きの起動を待つ形にする。"""
-    entry[RELEASE_RUN] = release_row(level, APPROVED, **{APPROVED_HEAD: head})
-    entry["release"], entry[RELEASE_HELD] = level, None
+def release_again(entry: dict[str, Any], run: Mapping[str, Any]) -> None:
+    """始められなかったか一時的な失敗で終わった版上げ `run` を、同じ幅でもう一度起動させる。人が承認していれば承認済みに戻す（#7740）。"""
+    approval = kept_approval(run)
+    entry[RELEASE_RUN], entry["release"] = None, run["level"]
+    if approval:
+        entry[RELEASE_RUN], entry[RELEASE_HELD] = release_row(run["level"], APPROVED, **approval), None
 
 
 def record_answer(entry: dict[str, Any], message: Mapping[str, Any]) -> Optional[str]:

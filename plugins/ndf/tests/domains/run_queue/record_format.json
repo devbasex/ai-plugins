@@ -85,6 +85,7 @@
     "計画のリポジトリ/filter_fault": "NoneType",
     "計画のリポジトリ/filtered": "bool",
     "計画のリポジトリ/foreign": "list",
+    "計画のリポジトリ/gone_keys": "NoneType",
     "計画のリポジトリ/handed": "list",
     "計画のリポジトリ/health": "NoneType",
     "計画のリポジトリ/holds": "list",

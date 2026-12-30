@@ -220,6 +220,7 @@
         "--scope": {
           "type": "string",
           "enum": [
+            "user",
             "pc",
             "repo",
             "local",

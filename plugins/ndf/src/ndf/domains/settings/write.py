@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -110,7 +110,7 @@ def replace_file(path: Path, text: str) -> None:
 
 def write_target(opened: core.Settings, found: core.Definition, scope: str, own: bool = False) -> Target:
     """キー `found` をスコープ `scope` に書くときの書く先。書けなければ `Refused`。`own` は NDF のコマンドが自分で覚える値（`_scope_writable`）。"""
-    _scope_writable(opened, scope, own)
+    _scope_writable(opened, found, scope, own)
     key, rules = found.key, found.rules
     if scope not in rules.scopes:
         raise Refused("refused", f"{key} は {scope} に置けない（置けるスコープ: {'・'.join(rules.scopes)}）")
@@ -132,10 +132,11 @@ def write_target(opened: core.Settings, found: core.Definition, scope: str, own:
     return Target(scope, opened.top / core.SETTINGS_DIR / found.file, found.pointer, core.file_schema(found.file))
 
 
-def _scope_writable(opened: core.Settings, scope: str, own: bool) -> None:
+def _scope_writable(opened: core.Settings, found: core.Definition, scope: str, own: bool) -> None:
     """スコープ `scope` のファイルを、この場所から `set`・`unset` で書けるか。書けなければ `Refused`。
 
-    `own`（`ndf supervisor --concurrency`・`ndf relay cap` が覚える値）は、コンテナの中でも所有PC のコピーへ書く。次の `receive` で PC の値に戻る。"""
+    `own`（`ndf supervisor --concurrency`・`ndf relay cap` が覚える値）は、コンテナの中でも所有PC のコピーへ書く。次の `receive` で PC の値に戻る。
+    公開の設定から外したキーは、コンテナの外ならユーザーのファイルからも消せる（#7719）。"""
     reasons = {
         core.DEFAULT: "既定の値は NDF のリリース対象が持ち、書き換えない",
         core.LAUNCH: "起動ごとの値はファイルに書かず、環境変数か引数で渡す",
@@ -146,6 +147,8 @@ def _scope_writable(opened: core.Settings, scope: str, own: bool) -> None:
         reasons[core.PC] = "コンテナの中の所有PC の設定はコピーで、PC で書いて ndf settings receive --scope pc で渡す"
     if scope in (core.REPO, core.LOCAL) and opened.top is None:
         reasons[scope] = "リポジトリの外なので、リポジトリと個人設定のスコープが無い"
+    if found.key in core.gone_keys() and not core.in_container(opened.env):
+        del reasons[core.USER]
     if scope in reasons:
         raise Refused("refused", f"{scope} には書けない: {reasons[scope]}")
 
@@ -181,7 +184,7 @@ def parse_value(raw: str, found: core.Definition) -> Any:
 
 def check_value(value: Any, found: core.Definition) -> None:
     """値が秘密の形でなく、キーのスキーマの全体に合うか。外れれば `Refused`。値は文に出さない。"""
-    if _has_secret(value):
+    if secret_lines.contains_secret(value):
         raise Refused("refused", f"{found.key} の値が秘密（token・API キー）の形に当たるので書かない。秘密は今の保存先のまま使う")
     errors = value_errors(value, found)
     if errors:
@@ -195,16 +198,6 @@ def value_errors(value: Any, found: core.Definition) -> list[str]:
     errors = contracts.validator_errors(Draft202012Validator(node), value)
     wrong = core.shape_error(value, found.schema)
     return errors if wrong is None or errors else [wrong]
-
-
-def _has_secret(value: Any) -> bool:
-    if isinstance(value, str):
-        return bool(secret_lines.SECRET_VALUE.search(value))
-    if isinstance(value, dict):
-        return any(_has_secret(k) or _has_secret(v) for k, v in value.items())
-    if isinstance(value, list):
-        return any(_has_secret(v) for v in value)
-    return False
 
 
 # --- ファイル ---
@@ -302,8 +295,9 @@ def check_copy(data: Any) -> list[str]:
         raise Refused("invalid", f"受け取った中身の version {data.get('version')!r} を知らない（読めるのは {allowed}）")
     if core.COPIED in data and not isinstance(data[core.COPIED], dict):
         raise Refused("invalid", f"受け取った中身の {core.COPIED} がオブジェクトでない")
-    if _has_secret(data):
+    if secret_lines.contains_secret(data):
         raise Refused("refused", "受け取った中身に秘密（token・API キー）の形に当たる値があるので書かない。秘密は今の保存先のまま使う")
+    _refuse_gone(data)
     for key, found in core.definitions().items():
         try:
             present, value = core.value_at(data, key.split("."))
@@ -317,6 +311,21 @@ def check_copy(data: Any) -> list[str]:
         if errors:
             raise Refused("invalid", f"受け取った中身の {key} がスキーマに合わない: {'; '.join(errors)}")
     return core.unknown_names(data)
+
+
+def _refuse_gone(data: dict[str, Any]) -> None:
+    """受け取った中身に、公開の設定から外したキーがあれば `Refused`（#7719）。"""
+    lines = []
+    for key, row in core.gone_keys().items():
+        try:
+            present, value = core.value_at(data, key.split("."))
+        except core.SettingsError as exc:
+            raise Refused("invalid", f"受け取った中身の {exc}") from exc
+        if present:
+            lines.append(scopes.gone_line(row, value))
+    if lines:
+        head = "受け取った中身に、公開の設定から外したキーがあるので受け取らない。前のコピーは変えていない"
+        raise Refused("refused", "\n".join([head, *lines, "次にすること: 元の設定からこのキーを消して、渡し直す", scopes.ISSUE_GUIDE]))
 
 
 def receive_scope(scope: str, env: Mapping[str, str]) -> Path:
@@ -379,7 +388,7 @@ def change_item(key: str, change: Change) -> dict[str, Any]:
     """書いた結果 1 つの、結果 JSON の項目。"""
     item: dict[str, Any] = {"kind": "setting-change", "key": key, "scope": change.target.scope, "path": str(change.target.path)}
     if change.existed:
-        item["previous"] = change.previous
+        item["previous"] = secret_lines.masked_value(change.previous)
     if change.value is not UNSET:
         item["value"] = change.value
     return {**item, "changed": change.changed, "revision": change.revision}
@@ -417,7 +426,7 @@ def commit_change(opened: core.Settings, found: core.Definition, place: Target, 
         raise Refused("refused", str(exc)) from exc
     if change.changed:
         row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "key": found.key, "by": who}
-        row |= {"before": change.previous} if change.existed else {}
+        row |= {"before": secret_lines.masked_value(change.previous)} if change.existed else {}
         row |= {"after": value} if value is not UNSET else {}
         row |= {"approval": claim.approval} if claim is not None and claim.approval is not None else {}
         record_change(row, place.path, change_item(found.key, change))
@@ -475,8 +484,25 @@ def set_value(root: Path, key: str, raw: str, scope: str, terms: Terms = NO_TERM
 
 
 def unset_value(root: Path, key: str, scope: str, terms: Terms = NO_TERMS) -> dict[str, Any]:
-    """キー `key` の値を、スコープ `scope` のファイルから消す。値が無ければ何も書かない。"""
+    """キー `key` の値を、スコープ `scope` のファイルから消す。値が無ければ何も書かない。
+    公開の設定から外したキーも消せる（#7719）。"""
+    if key in core.gone_keys():
+        return _unset_gone(root, core.gone_keys()[key].definition, scope, terms)
     return _write_key(root, key, scope, UNSET, terms)
+
+
+def _unset_gone(root: Path, found: core.Definition, scope: str, terms: Terms) -> dict[str, Any]:
+    """外したキーを消す。定義が無いので、次に効く値は返さない。"""
+    try:
+        opened = scopes.opened_at(root)
+        # 消すだけなので、同じファイルに残るほかの外したキーを理由に断らないよう、ファイルの全体は確かめない
+        place = replace(write_target(opened, found, scope), whole=None)
+        change = commit_change(opened, found, place, UNSET, terms)
+    except (Refused, core.SettingsError, internal.InternalError) as exc:
+        return refused_result(exc)
+    verb = "消した" if change.changed else "書いていないので、何も変えていない"
+    summary = f"公開の設定から外したキー {found.key}（{scope}）: {verb}"
+    return result.result(scopes.TOOL, result.OK, summary, [change_item(found.key, change)], scopes.stamp())
 
 
 def receive_copy(scope: str, raw: bytes, by: Optional[str] = None) -> dict[str, Any]:

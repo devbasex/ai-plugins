@@ -75,7 +75,7 @@ def dict_values(node: ast.expr) -> frozenset[str] | None:
     return values if values is not None and len(values) >= 2 else None
 
 
-def _targets(node: ast.stmt) -> list[ast.expr]:
+def assigned_to(node: ast.stmt) -> list[ast.expr]:
     """文が値を代入する先。代入（`Assign`）と値のある注釈付きの代入（`AnnAssign`）のほかは空。"""
     if isinstance(node, ast.Assign):
         return node.targets
@@ -88,7 +88,7 @@ def consts(tree: ast.Module, rel: str) -> list[Const]:
     """モジュールの最上位の大文字の定数のうち、`lit` が読めたもの。辞書の定数は、値の集まりを `<名前>.values` として足す。"""
     found = []
     for node in tree.body:
-        names = [t.id for t in _targets(node) if isinstance(t, ast.Name) and CONST.match(t.id)]
+        names = [t.id for t in assigned_to(node) if isinstance(t, ast.Name) and CONST.match(t.id)]
         if not names:
             continue
         read = (("", lit(node.value)), (".values", dict_values(node.value)))

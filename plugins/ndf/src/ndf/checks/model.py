@@ -94,6 +94,10 @@ class Source:
     def is_python(self) -> bool:
         return self.path.suffix == ".py"
 
+    @property
+    def is_package(self) -> bool:
+        return self.path.name == "__init__.py"
+
 
 @dataclass(frozen=True)
 class Limits:
@@ -327,7 +331,7 @@ def module_rel(module: str, suffix: str) -> str:
 
 def source_imports(src: Source, module: str) -> list[imports.Import]:
     """ファイルの import（`__init__.py` はパッケージとして相対の import を解く）。"""
-    return imports.collect(src.tree, module, src.path.name == "__init__.py")
+    return imports.collect(src.tree, module, src.is_package)
 
 
 def _docstrings(tree: ast.Module) -> set[int]:

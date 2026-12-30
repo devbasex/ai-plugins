@@ -21,8 +21,12 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.domains.ask import brief
 from ndf.domains.ask.files import ASKED_AT
 from ndf.domains.queue import release_fixes, wish_runs
+from ndf.domains.queue.answers import HELD, approve_release
+from ndf.domains.queue.judge_materials import release_disabled
+from ndf.domains.queue.judge_needs import RELEASE_QUIET, STOP_MET
 from ndf.domains.queue.shape import (
     APPROVED,
+    APPROVED_HEAD,
     BUSY,
     FAILED,
     RELEASE_ANSWER,
@@ -40,9 +44,6 @@ from ndf.domains.queue.shape import (
     release_changes,
     release_state,
 )
-from ndf.domains.queue.answers import HELD, approve_release
-from ndf.domains.queue.judge_materials import release_disabled
-from ndf.domains.queue.judge_needs import RELEASE_QUIET, STOP_MET
 from ndf.domains.run import gate_brief, material, on_github, record, release_change
 
 if TYPE_CHECKING:
@@ -402,7 +403,11 @@ def settle_release_answer(
     if release_state(entry) == WAITING:
         return _settle_release_approval(world, main, entry, answer, wishes, errors)
     if release_state(entry) == APPROVED:
-        return  # 承認した版上げの続きを起動するまで、ほかの版上げに置き換えない
+        # 承認した版上げの続きを起動するまで、ほかの版上げに置き換えない。流し直しの間隔を待つ間の「まだ出さない」だけは受け取る（#7740）
+        if level is None and _takes_reply(entry, answer, level, wishes, errors):
+            entry[RELEASE_RUN] = entry["release"] = entry[RELEASE_ANSWER] = None
+            entry[RELEASE_STOP] = _stop(world, main, entry, answer, errors)
+        return
     _settle_level(world, main, entry, judged, wishes, errors)
     _keep_told(entry, answer)
 
@@ -435,6 +440,8 @@ def _settle_level(
     if replied and _take_release_answer(entry, level, wishes, errors, says):
         if level is None and entry[RELEASE_ASK] is None:
             entry[RELEASE_STOP] = _stop(world, main, entry, answer, errors)
+            if entry[RELEASE_RUN] is not None:  # 動いている・ロックを待つ版上げの承認を、後の起動へ引き継がない（#7740）
+                entry[RELEASE_RUN].pop(APPROVED_HEAD, None)
         return
     if _still_stopped(world, main, entry, errors):
         return

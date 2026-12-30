@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional
@@ -64,21 +64,17 @@ def _read_from(row: Mapping[str, Any]) -> Sequence[str]:
     return row["sources"] if "sources" in row else ()
 
 
-def _visibilities(hub: GitHub, record: Record) -> Optional[dict[str, str]]:
-    """判断の取得元の公開範囲。書き先が公開でなければ、落とすものが無いので None。読めないときは空（すべて公開でないとみなす）。"""
-    if not record.decisions:
-        return None
+def read_visibilities(hub: GitHub, sources: Collection[str]) -> Optional[dict[str, str]]:
+    """変更の説明を読んだ所 `sources` の公開範囲。書き先が公開でなければ、落とすものが無いので None。読めないときは空（すべて公開でないとみなす）。"""
     try:
-        if not Publisher(hub).exposed():
-            return None
-        return hub.visibilities({s for rows in record.decisions.values() for row in rows for s in _read_from(row) if s != OPEN_REGISTRY})
+        return hub.visibilities({s for s in sources if s != OPEN_REGISTRY}) if Publisher(hub).exposed() else None
     except GitHubError:  # 公開範囲を読めないときは、落とす側へ倒す
         return {}
 
 
-def _from_public(row: Mapping[str, Any], seen: Mapping[str, str]) -> bool:
-    """変更の説明を読んだ所が、すべて公開と確かめられたか。"""
-    return bool(_read_from(row)) and all(s == OPEN_REGISTRY or is_public(seen, s) for s in _read_from(row))
+def is_withheld(sources: Collection[str], seen: Optional[Mapping[str, str]]) -> bool:
+    """変更の説明・理由・引用を書き先に書けないか（決定 11）。`seen` は `read_visibilities` の値。読んだ所が分からないときも書かない。"""
+    return seen is not None and not (sources and all(s == OPEN_REGISTRY or is_public(seen, s) for s in sources))
 
 
 def _keep_reasons(folder: Path, record: Record, closed: Mapping[str, list[dict[str, Any]]]) -> None:
@@ -97,8 +93,9 @@ def _keep_reasons(folder: Path, record: Record, closed: Mapping[str, list[dict[s
 def write_dependencies(main: Path, hub: GitHub, folder: Path, record: Record) -> Optional[Record]:
     """`record` を、読んだときのまま（`sha`）の ref にだけ書き、書いた記録を返す。ほかの計画が先に書いていれば None、書けなければ `NoteError`。
     `hub` は書き先のリポジトリ、`folder` はこの PC の計画の実行フォルダ。"""
-    seen = _visibilities(hub, record)
-    closed = {n: [r for r in rows if seen is not None and not _from_public(r, seen)] for n, rows in record.decisions.items()}
+    sources = {s for rows in record.decisions.values() for row in rows for s in _read_from(row)}
+    seen = read_visibilities(hub, sources) if record.decisions else None
+    closed = {n: [r for r in rows if is_withheld(_read_from(r), seen)] for n, rows in record.decisions.items()}
     _keep_reasons(folder, record, closed)
     opened = {n: [{k: v for k, v in r.items() if r not in closed[n] or k in _OPEN} for r in rows] for n, rows in record.decisions.items()}
     written = replace(record, decisions=opened)

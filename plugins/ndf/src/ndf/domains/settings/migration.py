@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf import contracts
+from ndf.adapters import secret_lines
 from ndf.contracts import result
 from ndf.core.canonical_digest import sha256_of
 from ndf.domains.ask import setting_choice, window_kind
@@ -68,14 +69,14 @@ def read_stop(root: Path, exc: Exception) -> dict[str, Any]:
 
 
 def patch_items(changed: list[Target]) -> list[dict[str, Any]]:
-    """差分のある設定ファイルごとの、結果 JSON の項目。"""
+    """差分のある設定ファイルごとの、結果 JSON の項目。秘密の形の値は伏せる（差分のハッシュは、伏せる前の差分から作る）。"""
     return [
         {
             "kind": "settings-file",
             "file": t.file,
             "path": t.rel,
             "old_keys": t.old,
-            "patch": t.patch,
+            "patch": [{**op, "value": secret_lines.masked_value(op["value"])} if "value" in op else op for op in t.patch],
             "reindent": write.settings_text(json.loads(t.text)) != t.text,
         }
         for t in changed

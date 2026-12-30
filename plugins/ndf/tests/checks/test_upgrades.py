@@ -62,3 +62,15 @@ def test_項目が見るキーの誤りを落とす(item, words):
 def test_正しい項目に誤りは無い():
     assert upgrades.item_errors({"set_any": ["project.phase"], "approval": True}, settings.definitions()) == []
     assert upgrades.item_errors({"approval": False}, settings.definitions()) == []
+
+
+def test_公開に置く理由と困りごとの変更は落ちず_置けるスコープの変更は落ちる(monkeypatch):
+    now = settings.definitions()
+    notes = now[KEY].schema.get("x-ndf", {})
+    explained = replace(now[KEY], schema={**now[KEY].schema, "x-ndf": {**notes, "public": "choice", "trouble": "困ること"}})
+    assert _findings(monkeypatch, {**now, KEY: explained}) == []
+    plain = {k: v for k, v in now[KEY].schema.items() if k != "x-ndf"}
+    only = {**plain, "x-ndf": {"public": "choice"}}
+    assert upgrades.definition_digest(replace(now[KEY], schema=only)) == upgrades.definition_digest(replace(now[KEY], schema=plain))
+    scoped = replace(now[KEY], schema={**plain, "x-ndf": {**notes, "scopes": ["pc", "local", "repo"]}})
+    assert len(_findings(monkeypatch, {**now, KEY: scoped})) == 1

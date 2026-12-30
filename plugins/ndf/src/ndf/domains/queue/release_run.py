@@ -26,7 +26,7 @@ import psutil
 
 from ndf import process_start
 from ndf.contracts import causes, limits, result
-from ndf.core.json_files import read_json, write_json
+from ndf.core.json_files import write_json
 from ndf.domains.queue.shape import BUSY, DONE, FAILED, WAITING
 from ndf.domains.run import lock
 
@@ -113,12 +113,6 @@ def waiting_by_hand(folder: Path, approval_file: str) -> Optional[dict[str, Any]
     if out.is_file() and out.stat().st_mtime >= written:
         return None
     return {"level": held["level"], "approval": held["approval"]}
-
-
-def held_head(folder: Path, approval_file: str) -> Optional[str]:
-    """版上げが承認を待つ記録（名前は `approval_file`）の、先頭のコミット。PR を作らない形では、出すコミット。記録が無ければ None。"""
-    held = read_json(folder / approval_file)
-    return None if held is None else held.get("head") or held.get("commit")
 
 
 def ended_release(folder: Path) -> dict[str, Any]:
