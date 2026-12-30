@@ -317,7 +317,7 @@ def test_待つステップの間はスロットを返し_待ち終わると続�
     job = verify_steps.new_job([{"kind": "wait", "seconds": 3600, "cap": 7200}, {"kind": "ai", "rows": [RESTART]}])
     ai = Ai()
     assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT, lambda j: None) == verify_steps.WAITING
-    assert verify_steps.holds_slot(job) is False and ai.called == []
+    assert ai.called == []
     assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(minutes=30), lambda j: None) == verify_steps.WAITING
     assert verify_steps.proceed(job, [RESTART], ai, lambda c: False, AT + timedelta(hours=1), lambda j: None) == verify_steps.FINISHED
     assert ai.called == [1]  # 待ち始めた時刻を数え直さない

@@ -36,11 +36,6 @@ def new_job(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {"steps": [dict(s) for s in steps], "done": 0, "waiting_since": None, "answers": {}, "parts": {}, "written": []}
 
 
-def holds_slot(job: Mapping[str, Any]) -> bool:
-    """次のステップが AI のステップか（スロットに数える）。待つステップの間と済んだ後は数えない。"""
-    return job["done"] < len(job["steps"]) and job["steps"][job["done"]]["kind"] == AI
-
-
 def rows_to_check(step: Mapping[str, Any]) -> list[str]:
     """ステップが確かめる行。待つステップは持たない。"""
     return [str(t) for t in step["rows"]] if step["kind"] == AI else []
