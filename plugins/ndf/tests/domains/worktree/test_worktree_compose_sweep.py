@@ -39,6 +39,8 @@ class Docker:
         hit = [r for r in self.rows if all(r[k] == v for k, v in match.items())]
         if args[0] == "inspect":
             return self._out(f"{r['id']} {r['started']}" for r in self.rows if r["id"] in args)
+        if args[:2] == ["network", "ls"] and "project" not in match:
+            return self._out(f"{n}\t{n}" for n in self.networks)
         if args[:2] == ["network", "ls"]:
             return self._out(n for n in self.networks if n == match["project"])
         if args[0] == "ps" and "{{.State}}" in args[-1]:

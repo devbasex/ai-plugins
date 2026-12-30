@@ -10,6 +10,8 @@
 | `idle` | 動いていて、最後に使ってから `idle` 秒を過ぎた（`idle` を渡したときだけ） | 止める |
 | `over` | 動いている環境が上限を超えた分（使っていない時間の長いものから） | 止める |
 | `keep` | どれでもない | 触らない |
+
+`unidentified` は、ネットワークだけが残った環境のオーナーを見分けられないときの判定で、`compose_sweep_networks` が付ける（触らない）。
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 TESTING, ABSENT, MERGED, IDLE, OVER, KEEP = "testing", "absent", "merged", "idle", "over", "keep"
+UNIDENTIFIED = "unidentified"
 REMOVES = (ABSENT, MERGED)
 STOPS = (IDLE, OVER)
 REASONS = {
@@ -27,6 +30,7 @@ REASONS = {
     IDLE: "使っていない",
     OVER: "動いている環境が上限を超えた",
     KEEP: "残す",
+    UNIDENTIFIED: "コンテナの無いネットワークだけが残っているが、どのリポジトリの作業場所のものかを見分けられない",
 }
 
 
