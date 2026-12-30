@@ -1,4 +1,4 @@
-"""揺れない待ち・テスト環境の回収の判定・振る舞いの確認の起動。"""
+"""揺れない待ち・テスト環境の回収の判定。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.testing import behavior, testenv, waits
+from ndf.testing import testenv, waits
 
 
 def test_returns_before_fails_only_when_the_body_waited():
@@ -32,9 +32,3 @@ def test_owner_of_compares_workdirs_with_row_worktrees():
     assert testenv.owner_of(["/w/a", "/w/a/sub"], ["/w/a"]) == (testenv.OWN, "")
     owner, why = testenv.owner_of(["/w/ab"], ["/w/a"])
     assert owner == testenv.FOREIGN and "/w/ab" in why
-
-
-def test_behavior_check_command_passes_the_prompt_as_one_argument(tmp_path):
-    argv = behavior.claude_check_command(tmp_path, "確かめる 'こと'")
-    assert argv[:2] == ["claude", "-p"] and argv[-1] == "確かめる 'こと'"
-    assert argv[argv.index("--plugin-dir") + 1] == str(tmp_path)

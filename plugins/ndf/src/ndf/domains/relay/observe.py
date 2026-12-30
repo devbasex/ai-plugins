@@ -234,15 +234,6 @@ def _blocks(row: Mapping[str, Any], kind: str) -> list[Mapping[str, Any]]:
     return [b for b in content if isinstance(b, dict) and b.get("type") == kind] if isinstance(content, list) else []
 
 
-def _pending(rows: list[dict[str, Any]]) -> Optional[bool]:
-    last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i]["type"] == "assistant"), None)
-    if last is None:
-        return None
-    ids = {b.get("id") for b in _blocks(rows[last], "tool_use")}
-    done = {b.get("tool_use_id") for r in rows[last + 1 :] if r["type"] == "user" for b in _blocks(r, "tool_result")}
-    return bool(ids - done)
-
-
 def credential_failure(path: Path, size: int, since: float) -> Optional[bool]:
     """会話の行の最後が資格情報の失敗の API の失敗の記録で、その時刻が `since` より後か（#3864 の決定 6）。
 
@@ -265,28 +256,10 @@ def credential_failure(path: Path, size: int, since: float) -> Optional[bool]:
     return at is not None and at > since
 
 
-def tool_pending(path: Path, size: int) -> Optional[bool]:
-    """最後の `assistant` の記録の `tool_use` に対応する `tool_result` が後ろに無いか。読めない・壊れた・形が違えば None。"""
-    try:
-        rows = _talk(path, size)
-    except _Unsure:  # noqa: NDF401 ファイル: 確定できない記録は止めてよい時点にしない（None）
-        return None
-    return None if rows is None else _pending(rows)
-
-
 def turn_done(path: Path, size: int) -> Optional[tuple[bool, Optional[float]]]:
     """最後の会話の記録が終わった応答なら `(True, その時刻)`、途中なら `(False, None)`。読めない・壊れた・形が違えば None。"""
     got = _turn(path, size)
     return None if got is None else (got[0], got[1])
-
-
-def reply_id(path: Path, size: int) -> Optional[str]:
-    """最後の `assistant` の会話の記録の `uuid`（Stop の hook が `activity.json` に書き、読む側が今の応答かを突き合わせる値）。
-
-    読めない・壊れた・`assistant` が無い・`uuid` が文字列でなければ None。
-    """
-    got = _turn(path, size)
-    return None if got is None else got[2]
 
 
 def _turn(path: Path, size: int) -> Optional[tuple[bool, Optional[float], Optional[str]]]:
@@ -300,7 +273,7 @@ def _turn(path: Path, size: int) -> Optional[tuple[bool, Optional[float], Option
     reply = next((r.get("uuid") for r in reversed(rows) if r["type"] == "assistant"), None)
     reply = reply if isinstance(reply, str) else None
     last = rows[-1]
-    if last["type"] != "assistant" or last["message"].get("stop_reason") not in ENDED or _pending(rows):
+    if last["type"] != "assistant" or last["message"].get("stop_reason") not in ENDED or _blocks(last, "tool_use"):
         return (False, None, reply)
     return (True, _time(last.get(TIMESTAMP)), reply)
 
