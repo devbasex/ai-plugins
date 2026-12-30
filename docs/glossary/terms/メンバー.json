@@ -1,0 +1,7 @@
+{
+  "term": "メンバー",
+  "context": "ndf-workflow",
+  "meaning": "nd-factory で、プロジェクトを割り当てたチームに今いて、GitHub のアカウントをつないだ、本人でない人。nd-factory が置く一覧の GitHub の利用者 ID だけで決まる",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_members.py",
+  "code": "MEMBER"
+}

@@ -200,13 +200,14 @@
           "merge_phase": {"enum": ["resolving_conflict", "fixing", "waiting_slot", "waiting_others", "waiting_ci"], "description": "--status: result が running で、マージの工程（step が merge）にいるとき: その中で何をしているか。AI がマージ先との衝突を解いている（resolving_conflict）・AI が CI の失敗を直している（fixing）・AI の工程の前にスロットの取り直しを待っている（waiting_slot）・ほかの Issue のマージかデフォルトブランチの直しを待っている（waiting_others）・CI とマージを待っている（waiting_ci）。#6766"},
           "waiting": {
             "type": "object",
-            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。kind が test_slot なら、工程の子（AI か検査）のテストがテストのスロットを待っている（issues は空。reason は「テストのスロットの待機」）。kind が queue_slot なら、マージの前に落ちて AI の工程へ戻るために、ndf supervisor のスロットが空くのを待っている（issues は空）。reason に相手と待った分を書く。待っている間は ndf supervisor が止まりとみなさない",
+            "description": "--status: result が running で、マージの前で待っているとき: 待つ相手（kind が turn なら先にマージさせる PR の Issue、base ならデフォルトブランチの CI を直す Issue）と待ち始めた時刻。kind が test_slot なら、工程の子（AI か検査）のテストがテストのスロットを待っている（issues は空。reason は「テストのスロットの待機」）。kind が queue_slot なら、マージの前に落ちて AI の工程へ戻るために、ndf supervisor のスロットが空くのを待っている（issues は空）。kind が outage なら、管理先か AI の API（place）に接続できず、戻るのを待っている（issues は空。#7640）。reason に相手と待った分を書く。待っている間は ndf supervisor が止まりとみなさない",
             "required": ["kind", "issues", "since"],
             "properties": {
-              "kind": {"enum": ["turn", "base", "test_slot", "queue_slot"]},
+              "kind": {"enum": ["turn", "base", "test_slot", "queue_slot", "outage"]},
               "issues": {"type": "array", "items": {"type": "integer"}},
               "since": {"type": "string", "description": "待ち始めた時刻（UTC の ISO 8601）"},
-              "reason": {"type": "string", "description": "kind が base のとき: マージを止めている理由"}
+              "reason": {"type": "string", "description": "kind が base のとき: マージを止めている理由。outage のとき: 接続できない相手の文"},
+              "place": {"enum": ["tracker", "ai"], "description": "kind が outage のとき: 接続できない相手（tracker は Issue の管理先、ai は AI の API）"}
             },
             "additionalProperties": false
           },

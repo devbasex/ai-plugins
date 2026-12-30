@@ -117,7 +117,7 @@ def test_ロックを取り直されていれば_相手の作業を置き換え�
 
     def taken() -> None:
         pushed.append(_push_work(repo, "b.txt"))
-        job.held = SimpleNamespace(keep=lambda step, _nap: step != "pr" or left.pop(), lapsed=lambda: False)  # type: ignore[assignment]
+        job.held = SimpleNamespace(keep=lambda step, *_how: step != "pr" or left.pop(), lapsed=lambda: False)  # type: ignore[assignment]
 
     outside.during = taken
     flow.drive(job, flow.load("prototype"), steps.ACTIONS)

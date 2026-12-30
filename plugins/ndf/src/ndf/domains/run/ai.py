@@ -32,7 +32,7 @@ from ndf.contracts import limits, result
 from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, ai_samples, children, pulse, secretary, talk_form_decide, talks, test_waits
+from ndf.domains.run import account, ai_samples, children, outage, pulse, secretary, talk_form_decide, talks, test_waits
 from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
@@ -60,6 +60,7 @@ class Failed(Exception):
     `spent` は失敗するまでに AI に掛かった使用量（額を読めなければ見込み `account_budget.call_usd` で数える）、
     `account` は AI を起動したアカウント（流れが記録の使用量へ足す。止めた実行の使用量を 0 にしない。#6070・#6351）。
     `transient` は一時的な失敗か（同じ工程を決まった回数までリトライする。`flow`。#6068）。
+    `outage` は、接続できなかった相手（`outage.TRACKER`・`outage.AI`。送出する側が入れる。`flow` は止めずに、戻るのを待って同じ工程を続ける。#7640）。
     `out_of_scope` は、進められないと返した AI の回答にある、見つけた範囲外の Issue（送出する側が入れる。#7568）。"""
 
     def __init__(
@@ -74,6 +75,7 @@ class Failed(Exception):
         super().__init__(reason)
         self.reason, self.log, self.note, self.transient = reason, log, note, transient
         self.spent, self.account = spent, account
+        self.outage: Optional[str] = None
         self.out_of_scope: tuple[dict[str, Any], ...] = ()
 
     def kept_output(self) -> Optional[dict[str, Any]]:
@@ -275,7 +277,9 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
     reply, spent, used = got.reply, got.spent, got.account
     if not reply.ok:
         kind = TimedOut if reply.failure is claude.Failure.TIMEOUT else Failed
-        raise kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
+        failed = kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
+        failed.outage = outage.AI if reply.unreached else None
+        raise failed
     if contracts.schema_errors(reply.answer, schema_name):
         raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
     ai_samples.keep_sample(cwd, schema_name, prompt, reply.answer)
@@ -347,7 +351,8 @@ def _call_usable(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float
         metered = _metered(environ, picked, used)
         spent = of_reply(reply, metered)
         if picked and picked.key:
-            if not account.settle_key(environ, picked.key, reply):
+            # 接続できないのはキーのせいでないので、別の起動先を試さない（#7640）
+            if not account.settle_key(environ, picked.key, reply) or reply.unreached:
                 return _Usable(reply, lost + spent + _guess(reply, metered), used, picked.env)
             lost += spent
         elif picked and reply.failure is claude.Failure.USAGE_LIMIT:

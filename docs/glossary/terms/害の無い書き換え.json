@@ -1,0 +1,7 @@
+{
+  "term": "害の無い書き換え",
+  "context": "ndf-workflow",
+  "meaning": "ほかの人による Issue の題か本文の書き換えのうち、頼む内容を変えないもの（誤字・チェック・書式など）",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_authorship.py",
+  "code": "HARMLESS"
+}

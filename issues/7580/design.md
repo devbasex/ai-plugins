@@ -200,6 +200,7 @@ graph TB
 | 書いた人の区分（`issue_members`。新設） | nd-factory が置く一覧を読み、管理先の利用者 ID を本人・メンバー・他人に分ける。読めなければ、メンバーを 0 人とする |
 | 証跡の形（`issue_trail`。新設） | コメントの文と機械が読む行を作る・読む。識別値を計算する |
 | 基準の内容（`issue_authorship`。新設） | 題と本文の編集の履歴と証跡から、基準の内容を作り、今の内容との違いを「無い・機械で分かる害の無いもの・文の違い」に分ける。純粋な判定 |
+| 履歴とコメントの形（`issue_history`。新設） | GitHub と Redmine の応答を、題と本文の版の列と、編集した人の付いたコメントにそろえる。承認の照合は管理先の違いを知らない |
 | 渡せるコメント（`issue_comments`。新設） | コメントの列・区分・証跡から、開発する AI へ渡すもの・まだ確かめていないもの・渡さないものの件数を返す。純粋な判定 |
 | 管理先（`Tracker`） | 作成者・題・本文・題と本文の編集の履歴・コメント（書いた人・編集した人・日時）を読む |
 | 質問（`ndf ask`） | 本人だけの回答を受け、証跡を書く処理を呼ぶ |
@@ -280,7 +281,7 @@ nd-factory が、セッションのコンテナに `/opt/nd-session/members.json
 | `kind` | `approved`（承認）・`rejected`（却下）・`dangerous`（危険として閉じた）・`comments`（コメントを渡すかを本人が決めた）・`adopted`（メンバーの文を、承認なしで取り入れた） |
 | `issue` | 管理先のリポジトリと番号。ほかの Issue へ写した証跡を効かせない |
 | `content` | 承認した題と本文の識別値。`comments`・`adopted` では無い |
-| `adopted` | `adopted` だけ。取り入れた 1 つずつの、版（題か本文）かコメントの識別値・書いた人の利用者 ID・日時 |
+| `adopted` | `adopted` だけ。取り入れた 1 つずつの、版（題か本文）かコメントの識別値・書いた人の利用者 ID と名前・日時 |
 | `passed`・`refused` | `comments` だけ。渡すと決めたコメントと、渡さないと決めたコメントの、ID と識別値の列 |
 | `by`・`at` | 回答した本人の利用者 ID と名前・回答の日時（UTC）。`dangerous` と `adopted` では、NDF を動かした本人と判定の日時 |
 | `question` | 質問の ID。`dangerous`・`adopted` では無い |
@@ -290,7 +291,7 @@ nd-factory が、セッションのコンテナに `/opt/nd-session/members.json
 
 `adopted` の人が読む文は「octo-member の書いた内容を、AI が確かめて、承認を待たずに取り入れました」とする。本人の承認と読み違えないためである。
 
-**有効な証跡の選び方**: 形を読めるもののうち、書いた人の ID が本人で、作成の後に編集されていないものを、新しい順に見て最初の 1 件を採る。編集されたものは飛ばさず、そこで「証跡が無い」とする。飛ばすと、新しい却下を編集して壊し、前の承認を効かせられるためである。本人のほかの人が書いたものは、数えずに飛ばす。`comments` の証跡は別に数え、有効なものをすべて合わせる。編集されたものは、その 1 件だけを使わず、載っていたコメントは承認前に戻る。`adopted` も同じに別に数え、載っている 1 つずつについて、書いた人が照らす時点でもメンバーであるときだけ使う。
+**有効な証跡の選び方**: 形を読めるもののうち、書いた人の ID が本人で、作成の後に編集されていないものを、新しい順に見て最初の 1 件を採る。題と本文への決定が編集されていれば飛ばさず、そこで「証跡が無い」とする。飛ばすと、新しい却下を編集して壊し、前の承認を効かせられるためである。書いたときの文が分からず、本人のほかの人が編集したコメントも、決定だったとみなす。証跡でなかったと分かるコメントの編集は、数えずに飛ばす。本人のほかの人が書いたものは、数えずに飛ばす。`comments` の証跡は別に数え、有効なものをすべて合わせる。編集されたものは、その 1 件だけを使わず、載っていたコメントは承認前に戻る。`adopted` も同じに別に数え、載っている 1 つずつについて、書いた人が照らす時点でもメンバーであるときだけ使う。
 
 ### 基準の内容の作り方
 
@@ -305,14 +306,14 @@ nd-factory が、セッションのコンテナに `/opt/nd-session/members.json
 
 たどり終えたら、今の題と本文を基準の内容と比べる。違いが無いか、害の無い書き換えだけなら流す。ほかは確かめへ回す。
 
-- **重なる所は移さない**: 本人が変えた行が、ほかの人の変えた行と同じなら、その行は基準の内容へ移さない。違いとして残り、見分けか承認へ回る。隣の行は重なりとしない
+- **重なる所は移さない**: 本人が変えた行が、ほかの人の変えた行と同じなら、その行を含む続いた変更のまとまりは、基準の内容へ移さない。違いとして残り、見分けか承認へ回る。隣の行は重なりとしない
 - **ほかの人の行を持ち込まない**: 本人の編集（NDF の追記を含む）が、ほかの人の変えた行を別の所へ移すか写したときも、その行は基準の内容へ移さない
 - **戻せば続く**: 今の内容が基準の内容と同じに戻るか、残る違いが害の無いものだけになれば、だれが直しても続く
 - **NDF の追記も同じに積む**: 本人の利用者 ID での編集なので、履歴だけで分かり、追記の記録は要らない。追記の途中で落ちても、履歴に余分な版はできない
 - **メンバーと他人の編集が混ざったとき**: メンバーの編集だけを積んだものを先に確かめ、取り入れてから、残る違いを他人の書き換えとして別に確かめる。同じ行が重なれば、本人へ回す。他人の文を、メンバーの文を確かめる AI に読ませないためである
 - **分からない版**: 編集した人が分からない版は、他人の編集とみなす。積むのに要る版の中身が消されているときは、基準の内容を作れないので、本人の承認へ回す
 - 履歴の最新の版が、今の題・本文と違うときは、読み直す。それでも違えば「読めない」とする
-- 編集した人だけを先に読み、すべて本人なら、今の内容をそのまま基準の内容とする。版の中身を読むのは、ほかの人の編集か証跡があるときだけである
+- 編集した人だけを先に読み、すべて本人なら、今の内容をそのまま基準の内容とする。版の中身を読むのは、ほかの人が書いているときだけである。証跡は、本人が作成し、違いが害の無い書き換えだけのときも読まない
 
 GitHub では、本文は `userContentEdits`（編集した人・日時・その版の全文）、題は `RenamedTitleEvent`（変えた人・前と後の題）から読む。Redmine では、題（subject）と説明（description）の変更の注記（`journals` の `details`）から、変えた人・前の値・後の値を読む（STD4）。
 
@@ -1003,7 +1004,7 @@ sequenceDiagram
 | `plugins/ndf/src/ndf/domains/run/issue_check.py` | 新設: 事実を集め、機械の見分けで本人へ回すものを決め、確かめるもの（Issue・書き換え・コメント）ごとに選べる結論を決めて AI を呼び、答えを読む | 1・2・6・14 |
 | `plugins/ndf/src/ndf/domains/run/issue_admission.py` | 新設: 承認の照合の答えごとの行い（確かめ・取り入れる・閉じる・質問・知らせる）と、回答から証跡を書く処理。閉じるのは他人の Issue だけにする。聞くコメントを 1 件の質問へまとめる | 1・6・8・9・12・14 |
 | `plugins/ndf/contracts/workflow/run/issue_check.md`・`issue_check.schema.json` | 新設: 確かめの AI への指示と答えの形 | 2 |
-| `plugins/ndf/src/ndf/domains/run/trackers.py`・`issues.py`・`issues_redmine.py`・`plugins/ndf/src/ndf/adapters/github.py` | 作成者・題と本文の編集の履歴・コメント（編集した人を含む）の読み取りを足す。`NO_COMMENTS` を「題・本文・コメントを読みに行かず、渡したものだけを使う」決まりに書き換え、公開と非公開の両方で添える。コメントは `body` と別の項目で返す | 3・4・6・8・12 |
+| `plugins/ndf/src/ndf/domains/run/trackers.py`・`issues.py`・`issues_redmine.py`・`issue_history.py`（新設）・`plugins/ndf/src/ndf/adapters/github_history.py`（新設）・`redmine.py` | 作成者・題と本文の編集の履歴・コメント（編集した人を含む）の読み取りを足す。`NO_COMMENTS` を「題・本文・コメントを読みに行かず、渡したものだけを使う」決まりに書き換え、公開と非公開の両方で添える。コメントは `body` と別の項目で返す | 3・4・6・8・12 |
 | `plugins/ndf/src/ndf/domains/run/ai.py` | 道具なしで、環境を絞って呼ぶ口を足す（今の `Permission` の道具なしの引数を使う） | 2 |
 | `plugins/ndf/src/ndf/domains/run/advance.py`・`outside.py`・`quickfix.py` | ロックの後、工程の前に承認の照合を通し、守りの効き始めを記録に残す。本文を AI へ渡すたびに照らし、基準の内容と渡せるコメントだけを渡す | 1・6・7・11 |
 | `plugins/ndf/src/ndf/domains/run/flow.py`・`criteria_review.py` | AI への指示を組む所で、本文の後ろに「Issue のコメント」の章を足す。受け入れ条件の見直しにも渡す | 6 |
@@ -1029,23 +1030,36 @@ sequenceDiagram
 
 ### Issue の分け方
 
-守りを 1 度に入れず、#7580 から分けた Issue で順に入れる。設計はこの 1 本を共に使う。
+守りを 1 度に入れず、#7580 から分けた Issue で順に入れる。設計はこの 1 本を共に使う。#7580 の範囲は、実装のときに #7580・#7643・#7644 の 3 つに分けた。決定 13 の「4 つの Issue」の #7580 は、この 3 つを合わせたものである。
 
 | Issue | 作る範囲 | 決定 |
 | --- | --- | --- |
-| #7580 | 書いた人の区分・識別値・証跡・基準の内容・承認の照合・確かめの AI・進め方・承認の質問と回答。照合と進め方は、まだ呼ばれない形で入れる。コメントは、本人のものを渡すことと、読みに行かない決まりまでを、この Issue で効かせる。ほかの人のものは、メンバーの分も件数だけを出す | 1・2・3・4・6・8・9・12・14・15 |
+| #7580 | 書いた人の区分・識別値・証跡の形・基準の内容・承認の照合と、管理先から履歴とコメントを読む口。まだ呼ばれない形で入れる | 1・3・4・8・12・14・15 |
+| #7643 | 確かめの AI・進め方・承認の質問と回答から証跡を書くこと。進め方は、まだ呼ばれない形で入れる | 1・2・3・8・9・12・14 |
+| #7644 | 本人のコメントを開発する AI へ渡すことと、管理先へ読みに行かない決まり。ほかの人のコメントは、メンバーの分も件数だけを出す | 6 |
 | #7595 | `ndf run` の着手・本文を AI へ渡す所・マージの直前での照合と、止まり方・続け方・守りの効き始めの印。害の無い書き換えの見分けと Pull Request への記載。ほかの人のコメントと書き換えを工程の始まりに確かめ、メンバーの範囲の中のものを取り入れ、ほかを質問へまとめること。作った後に入った頼みを、要求の承認を取り直さずに実装の工程へ戻すこと。守りのファイルの変更をマージの前に聞くこと | 1・6・7・11・12・14・16 |
 | #7596 | `ndf issues read`・棚卸しのシェルの絞り・本文の伏せ・`wanted` | 10 |
 | #7597 | 計画に入れる前の照合・メンバーの Issue を取り入れて計画に入れること・一覧を使えない理由と、承認待ちと渡していないコメントの件数の表示・開発中に止まったものの続け直し・`queue.authors` と `queue.go_label` の廃止 | 1・5・6・7・12・14・15 |
 | devbasex/nd-factory（承認の後に起票する） | メンバーの一覧を渡して置く | 15 |
 
-#7595 と #7596 は #7580 の後に並べて進め、#7597 は #7595 の後にする。先に `queue.authors` を消すと、着手の守りが無い間ができるためである。#7580 だけが入った間は、ほかの人のコメントは渡らないので、守りの穴にはならない。nd-factory の Issue は並べて進める。どちらが先に入っても、一覧が無い間は全員が他人になるだけである。
+進める順は次のとおりである。同じ段の Issue は並べて進める。
+
+| 段 | Issue | 待つ Issue | 待つ理由 |
+| --- | --- | --- | --- |
+| 1 | #7580 | 無し | ほかのすべてが、書いた人の区分と承認の照合を使う |
+| 2 | #7643・#7644 | #7580 | #7643 の進め方は承認の照合の答えで分かれ、#7644 はコメントを書いた人の区分で渡すものを選ぶ |
+| 3 | #7595・#7596 | #7580・#7643・#7644 | 止めた Issue（#7595）と棚卸しが選んだ確かめ待ち（#7596）を、#7643 の確かめと承認の質問へ回す。#7595 は、取り入れたコメントを #7644 の受け渡しで開発する AI へ渡す。どちらも、#7580 を分ける前と同じく、その範囲がすべて入ってから始める |
+| 4 | #7597 | #7580・#7643・#7644・#7595 | 先に `queue.authors` を消すと、着手の守りが無い間ができる |
+
+#7580 だけが入った間は、承認の照合をどこからも呼ばないので、作成者とコメントの扱いは前のまま変わらない。nd-factory の Issue は並べて進める。どちらが先に入っても、一覧が無い間は全員が他人になるだけである。
 
 受け入れ条件は、決定 13 に従って、確かめる Issue へ次のとおり振り分ける。もとの 35 件と、Issue の「受け入れ条件に足す行」の 2 件に、下の「直す受け入れ条件」で足す 9 件を合わせた 46 件である。1 つの条件が 2 つの入口に当たるときは、両方に載せ、括弧の部分だけをそこで確かめる。
 
 | Issue | 載せる受け入れ条件 |
 | --- | --- |
-| #7580 | 承認の証跡が残る・ほかの人の証跡と編集された証跡は効かない・**一覧に無い人は他人になる（D8。区分）**・**機械で分かる変化は AI の答えで通さない（D7）**・指示を足した見本でも危険と判定する・質問に 4 つの項目が載る・3 つの役の AI は承認できない・確かめの AI は道具などを使えない・閉じる理由に手口が載らない・**本人のコメントは渡る（D1）**・開発する AI は自分で読みに行かない（C37）・回答の前に内容が変われば承認にならない・分からない版は本人の承認へ回す（C32）・追記の途中で中断しても承認が残る |
+| #7580 | 承認の証跡に要る項目が入り、読み直せる（証跡の形）・ほかの人の証跡と編集された証跡は効かない・**一覧に無い人は他人になる（D8。区分）**・分からない版は本人の承認へ回す（C32）・追記の途中で中断しても承認が残る |
+| #7643 | 承認の証跡が残る（回答から書く所）・**機械で分かる変化は AI の答えで通さない（D7）**・指示を足した見本でも危険と判定する・質問に 4 つの項目が載る・3 つの役の AI は承認できない・確かめの AI は道具などを使えない・閉じる理由に手口が載らない・回答の前に内容が変われば承認にならない |
+| #7644 | **本人のコメントは渡る（D1）**・開発する AI は自分で読みに行かない（C37） |
 | #7595 | 証跡なしで計画に入ったものは着手で止まる（C6）・着手で読み直す（C17）・承認の後の変化で止まり、本人と NDF の編集では進む（C8）・開発の途中で頼む内容が変われば止まる（C20）・**害の無い書き換えは承認なしで進む（D3）**・**見分けを誤ってもほかの人の文は渡らない（D4）**・**メンバーの範囲の中の頼みは承認なしで取り入れる（D5。開発の途中）**・**メンバーでも範囲の外は本人へ回す（D6。開発の途中）**・**外れた人の文は承認前に戻る（D8。開発の途中）**・**守りのファイルの変更はマージの前に聞く（D9）**・**ほかの人のコメントは決まりを通ったものだけが渡る（C19）**・**コメントの質問は 1 件にまとまる（D2）**・**開発に入った後に読めないときは止まる**・確かめの対象のほかでは AI を呼ばない（開発中のものとコメント。C13）・コメントの質問で、変わったコメントだけが承認にならない（C26）・本人の Issue は承認なしで流れる（着手）・危険な内容へ書き換えられた本人の Issue は閉じずに止まる（開発の途中）・**開発中の他人の Issue が危険な内容へ書き換えられれば、止めて閉じる（C34）**・`ndf run <番号>` でも効く・頼む内容が変わった本人の Issue は承認まで流れない（着手。C25）・Redmine（着手・開発の途中。C22）・前からある Issue（開発中のもの。C23）・**確かめのやり直しは 24 時間に 3 回まで（C36。開発の途中）** |
 | #7596 | 棚卸しの AI に承認の無い本文が渡らない（C24）・**棚卸しの AI は管理先を自分で読めない**・**棚卸しが選んだ確かめ待ちは確かめへ回り、反映しない（C30）**・確かめの対象のほかでは AI を呼ばない（棚卸しが選んだもの。C13） |
 | #7597 | 他人の Issue は承認の前に流れない（C1）・**メンバーの範囲の中の Issue は承認なしで流れる（D5。計画）**・**メンバーでも範囲の外は本人へ回す（D6。計画）**・本人の Issue は承認なしで流れる（計画）・明らかに危険なら他人の Issue だけを閉じる（計画。C3）・質問が 1 件で、承認で入り却下で入らない（C4）・AI の失敗では流れず閉じない・**確かめの失敗が 3 回続けば、質問を出さずに知らせて待つ**・**危険として閉じたものを本人が開き直せば、閉じ直さずに質問を出す**・番号を挙げた頼みでも効く・確かめの対象のほかでは AI を呼ばない（計画。C13）・ラベルは承認の代わりにならない・閉じる権限が無い・Redmine（計画。C22）・前からある Issue（着手していないもの）・頼む内容が変わった本人の Issue は承認まで流れない（計画。C25）・**害の無い書き換えは承認なしで進む（計画。D3）**・古い設定が無くなる・文書に作成した人ごとの扱いがある・**確かめのやり直しは 24 時間に 3 回まで（C36。計画）** |
@@ -1098,7 +1112,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7580（#7595・#7596・#7597 の分を含む） | 実装する | — | `plugins/ndf/src/ndf/domains/run/issue_trail.py`、`plugins/ndf/src/ndf/domains/run/issue_approval.py`、`plugins/ndf/src/ndf/domains/run/issue_authorship.py`、`plugins/ndf/src/ndf/domains/run/issue_comments.py`、`plugins/ndf/src/ndf/domains/run/issue_members.py`、`plugins/ndf/src/ndf/domains/run/issue_check.py`、`plugins/ndf/src/ndf/domains/run/issue_admission.py`、`plugins/ndf/contracts/data/guard-files.json`、`plugins/ndf/contracts/workflow/run/issue_check.md`、`plugins/ndf/contracts/workflow/run/issue_check.schema.json`、`plugins/ndf/src/ndf/domains/run/trackers.py`、`plugins/ndf/src/ndf/domains/run/issues.py`、`plugins/ndf/src/ndf/domains/run/issues_redmine.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/run/requirement_snapshot.py`、`plugins/ndf/src/ndf/domains/run/flow.py`、`plugins/ndf/src/ndf/domains/run/criteria_review.py`、`plugins/ndf/src/ndf/domains/run/material.py`、`plugins/ndf/src/ndf/domains/run/ai.py`、`plugins/ndf/src/ndf/domains/run/advance.py`、`plugins/ndf/src/ndf/domains/run/outside.py`、`plugins/ndf/src/ndf/domains/run/quickfix.py`、`plugins/ndf/src/ndf/domains/run/gate.py`、`plugins/ndf/src/ndf/domains/run/on_github.py`、`plugins/ndf/src/ndf/domains/run/stops.py`、`plugins/ndf/src/ndf/domains/queue/authors.py`、`plugins/ndf/src/ndf/domains/queue/ticket_target.py`、`plugins/ndf/src/ndf/domains/queue/shape.py`、`plugins/ndf/src/ndf/domains/queue/instructions.py`、`plugins/ndf/src/ndf/domains/queue/take_ready.py`、`plugins/ndf/src/ndf/domains/queue/runner.py`、`plugins/ndf/src/ndf/domains/queue/starts.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/judge_materials.py`、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/ask/approval_proof.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/contracts/upgrades/none/initial-defaults.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`docs/ndf/fragments/design/03700.md`、`docs/ndf/fragments/detail/queue/22100.md`、`docs/ndf/fragments/detail/queue/22610-6134.md`、`docs/glossary/terms/Issue の承認.json`、`docs/glossary/terms/Issue の承認の証跡.json`、`docs/glossary/terms/内容の識別値.json`、`docs/glossary/terms/基準の内容.json`、`docs/glossary/terms/メンバー.json`、`docs/glossary/terms/他人.json`、`docs/glossary/terms/取り入れる.json`、`docs/glossary/terms/害の無い書き換え.json`、`plugins/ndf/tests/domains/run/test_issue_approval.py`、`plugins/ndf/tests/domains/run/test_run_comments.py`、`plugins/ndf/tests/domains/run_queue/test_queue_authors.py`、`plugins/ndf/src/ndf/domains/backlog/charge.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/queue/stocktake_run.py`、`plugins/ndf/src/ndf/domains/queue/stocktake_unneeded.py`、`plugins/ndf/src/ndf/domains/queue/verify_plan.py`、`plugins/ndf/src/ndf/domains/queue/verify_run.py`、`plugins/ndf/src/ndf/adapters/claude.py`、`plugins/ndf/contracts/workflow/queue/stocktake.md`、`plugins/ndf/contracts/workflow/queue/stocktake.schema.json`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/backlog-refinement/references/issue-trackers.md`、`docs/ndf/fragments/detail/queue/01267-6439.md`、`docs/ndf/fragments/detail/backlog/03810-7118.md`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py`、`plugins/ndf/tests/domains/run_queue/test_queue_stocktake.py` |
+| #7580（#7643・#7644・#7595・#7596・#7597 の分を含む） | 実装する | — | `plugins/ndf/src/ndf/domains/run/issue_trail.py`、`plugins/ndf/src/ndf/domains/run/issue_approval.py`、`plugins/ndf/src/ndf/domains/run/issue_authorship.py`、`plugins/ndf/src/ndf/domains/run/issue_comments.py`、`plugins/ndf/src/ndf/domains/run/issue_members.py`、`plugins/ndf/src/ndf/domains/run/issue_check.py`、`plugins/ndf/src/ndf/domains/run/issue_admission.py`、`plugins/ndf/contracts/data/guard-files.json`、`plugins/ndf/contracts/workflow/run/issue_check.md`、`plugins/ndf/contracts/workflow/run/issue_check.schema.json`、`plugins/ndf/src/ndf/domains/run/trackers.py`、`plugins/ndf/src/ndf/domains/run/issues.py`、`plugins/ndf/src/ndf/domains/run/issues_redmine.py`、`plugins/ndf/src/ndf/domains/run/issue_history.py`、`plugins/ndf/src/ndf/adapters/github_history.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/domains/run/requirement_snapshot.py`、`plugins/ndf/src/ndf/domains/run/flow.py`、`plugins/ndf/src/ndf/domains/run/criteria_review.py`、`plugins/ndf/src/ndf/domains/run/material.py`、`plugins/ndf/src/ndf/domains/run/ai.py`、`plugins/ndf/src/ndf/domains/run/advance.py`、`plugins/ndf/src/ndf/domains/run/outside.py`、`plugins/ndf/src/ndf/domains/run/quickfix.py`、`plugins/ndf/src/ndf/domains/run/gate.py`、`plugins/ndf/src/ndf/domains/run/on_github.py`、`plugins/ndf/src/ndf/domains/run/stops.py`、`plugins/ndf/src/ndf/domains/queue/authors.py`、`plugins/ndf/src/ndf/domains/queue/ticket_target.py`、`plugins/ndf/src/ndf/domains/queue/shape.py`、`plugins/ndf/src/ndf/domains/queue/instructions.py`、`plugins/ndf/src/ndf/domains/queue/take_ready.py`、`plugins/ndf/src/ndf/domains/queue/runner.py`、`plugins/ndf/src/ndf/domains/queue/starts.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/judge_materials.py`、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/ask/approval_proof.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/contracts/upgrades/none/initial-defaults.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`docs/ndf/fragments/design/03700.md`、`docs/ndf/fragments/detail/queue/22100.md`、`docs/ndf/fragments/detail/queue/22610-6134.md`、`docs/glossary/terms/Issue の承認.json`、`docs/glossary/terms/Issue の承認の証跡.json`、`docs/glossary/terms/内容の識別値.json`、`docs/glossary/terms/基準の内容.json`、`docs/glossary/terms/メンバー.json`、`docs/glossary/terms/他人.json`、`docs/glossary/terms/取り入れる.json`、`docs/glossary/terms/害の無い書き換え.json`、`plugins/ndf/tests/domains/run/test_issue_approval.py`、`plugins/ndf/tests/domains/run/test_run_comments.py`、`plugins/ndf/tests/domains/run_queue/test_queue_authors.py`、`plugins/ndf/src/ndf/domains/backlog/charge.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/queue/stocktake_run.py`、`plugins/ndf/src/ndf/domains/queue/stocktake_unneeded.py`、`plugins/ndf/src/ndf/domains/queue/verify_plan.py`、`plugins/ndf/src/ndf/domains/queue/verify_run.py`、`plugins/ndf/src/ndf/adapters/claude.py`、`plugins/ndf/contracts/workflow/queue/stocktake.md`、`plugins/ndf/contracts/workflow/queue/stocktake.schema.json`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/backlog-refinement/references/issue-trackers.md`、`docs/ndf/fragments/detail/queue/01267-6439.md`、`docs/ndf/fragments/detail/backlog/03810-7118.md`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py`、`plugins/ndf/tests/domains/run_queue/test_queue_stocktake.py` |
 
 ## 未確認のまま残ること
 

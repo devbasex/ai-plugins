@@ -43,7 +43,7 @@ class Means:
 
     - `required`: 必須のチェックの名前
     - `suites`: 手元で打つテストの suite の (名前, コマンド)（設定の順）
-    - `declarations`: テストの suite の設定そのもの（`slots.run_command` の重さの判定へ渡す）
+    - `declarations`: テストの suite の設定そのもの（文書だけを見るテストを選ぶ側が読む）
     - `commands`: 保護の判定に使う `command` と `scope_command`
     - `digest`: テストの設定の識別値（suite ごとの `name`・`command`・`scope_command`・`paths` の SHA-256）
     - `protected`: `test.protected_files`

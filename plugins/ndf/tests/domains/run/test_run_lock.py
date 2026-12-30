@@ -14,7 +14,7 @@ import tenacity
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import run_progress
 from ndf.domains.queue.shape import FINISHED
-from ndf.domains.run import flow, lock, outcome, report
+from ndf.domains.run import flow, keeping, lock, outcome, report
 from ndf.domains.run.outside import Outside
 
 from .conftest import git
@@ -82,7 +82,7 @@ def test_工程の境目で今の工程と時刻をロックに書き_queue_が�
     assert taken is not None and taken.step is None
     job = flow.Job(7, repo / ".ndf/run", repo, None, {"step": "check"}, lock.Held(g, "origin", taken))  # type: ignore[arg-type]
     lock.renew(g, "origin", taken, T0 + timedelta(minutes=5))
-    flow.keep_lock(job)
+    keeping.keep_lock(job)
     seen = lock.read_locks(b, "origin")[7]
     assert job.held is not None and seen == job.held.lock
     assert seen.step == "check" and seen.progressed_at is not None and seen.progressed_at > T0.isoformat()
@@ -123,10 +123,10 @@ def test_ロックを延ばせなければ成功にせず_工程を始めずに�
         lock.renew(g, "origin", taken, T0 + timedelta(minutes=5))
     job = flow.Job(7, repo / ".ndf/run", repo, None, {"step": "check"}, lock.Held(g, "origin", taken))  # type: ignore[arg-type]
     with pytest.raises(flow.Failed, match="ロックを延ばせない"):
-        flow.keep_lock(job)
+        keeping.keep_lock(job)
     git(repo, "remote", "set-url", "origin", str(repo.parent / "無い.git"))  # 保存先に届かないときも同じ
     with pytest.raises(flow.Failed, match="ロックを延ばせない"):
-        flow.keep_lock(job)
+        keeping.keep_lock(job)
 
 
 def _run_all(repo: Path, monkeypatch: pytest.MonkeyPatch, numbers: list[int], finish: Any) -> list[flow.Job]:

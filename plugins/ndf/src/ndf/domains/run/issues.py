@@ -21,11 +21,11 @@ from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters import github, github_create, publish
+from ndf.adapters import github, github_create, github_history, publish
 from ndf.adapters.github_pulls import closing_keyword_issues, issue_link
 from ndf.core import issue_sections
 from ndf.domains.backlog import issues_gh
-from ndf.domains.run import approval_text, criteria_edits, criteria_marks, lock, operation, start_conditions
+from ndf.domains.run import approval_text, criteria_edits, criteria_marks, issue_history, lock, operation, start_conditions
 from ndf.domains.run.criteria_edits import Edit
 
 # 承認の前にマージしない指定のラベル（#6300）。付いた Issue は、ndf run が PR を下書きで出し、マージの前に人の承認を待つ。
@@ -242,6 +242,14 @@ class GitHubIssues(ReusedFiling):
     def body(self, number: int) -> str:
         """Issue の本文。"""
         return self.hub.issue_body(number).body
+
+    def authorship(self, number: int, texts: bool) -> issue_history.Authorship:
+        """今の題・本文と、だれがいつ書いたかのバージョンの列（#7580）。`texts` が偽なら、バージョンの全文を読まない（読む量が小さい）。"""
+        return issue_history.from_github(github_history.read_history(self.hub, number, texts))
+
+    def written_comments(self, number: int) -> list[issue_history.Comment]:
+        """コメント（書いた人・編集した人・日時）を古い順にすべて（#7580）。"""
+        return [issue_history.comment_from_github(c) for c in github_history.read_comments(self.hub, number)]
 
     def is_closed(self, number: int) -> bool:
         """Issue が閉じているか。"""

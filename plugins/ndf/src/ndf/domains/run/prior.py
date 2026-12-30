@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ndf.adapters.git import Git, GitError
-from ndf.domains.run import destination, flow
+from ndf.domains.run import destination, flow, keeping
 from ndf.domains.run.outside import Conflict
 
 # 記録の項目: 人か bot が出した PR を流しているか（#7119）。真なら、記録の `branch` は作者のブランチで、手元のブランチとは名前が違う
@@ -79,7 +79,7 @@ def push(job: flow.Job, git: Git) -> bool:
             git.fetch_branch_or_raise(remote, branch)
         if git.is_ancestor(tip, "HEAD"):  # 拒まれたのは、リモートのコミットのためではない
             raise
-    flow.keep_lock(job)
+    keeping.keep_lock(job)
     if _shares_work(job, git, tip):
         _merge_continuation(job, git, tip)
         return False
@@ -98,12 +98,12 @@ def _push_to_author(job: flow.Job, git: Git) -> bool:
             with destination.SHARED:
                 git.fetch_branch_or_raise(remote, branch)
         if seen is None or not git.is_ancestor(seen, tip):
-            flow.keep_lock(job)
+            keeping.keep_lock(job)
             _follow_author(job, git, tip)
             job.save(**{AUTHOR_TIP: tip})  # 合わせた後に残す。先に残して落ちると、次の実行が古い先頭へマージして戻す
             return False
         if not git.is_ancestor(tip, "HEAD"):
-            flow.keep_lock(job)
+            keeping.keep_lock(job)
             job.save(**{AUTHOR_TIP: tip})  # マージの前に残す。衝突を解く間に作者が取り消しても見分ける
             _merge_continuation(job, git, tip)
             return False

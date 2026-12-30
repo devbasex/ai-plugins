@@ -1,0 +1,7 @@
+{
+  "term": "他人",
+  "context": "ndf-workflow",
+  "meaning": "Issue の書き手のうち、本人でもメンバーでもない人。bot とワークフローと、だれか分からない人を含む",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_members.py",
+  "code": "OUTSIDER"
+}

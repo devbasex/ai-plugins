@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import socket
 import ssl
 import threading
@@ -48,6 +49,29 @@ class PostError(Exception):
         super().__init__(reason)
         self.retryable = retryable
         self.retry_after = retry_after
+
+
+# 名前を引けない・接続できない・途中で切れた（git と curl、ssh、Node の符号、Go の net、Claude Code 2.1.358 の文）
+_LOST = re.compile(
+    r"Could not resolve (?:host|proxy)|name resolution|no such host|nodename nor servname|Name or service not known"
+    r"|Failed to connect|Couldn't connect to server|Network is unreachable|No route to host"
+    r"|Connection (?:timed out|reset|refused|closed|lost|error)|Operation timed out|i/o timeout|Broken pipe"
+    r"|early EOF|unexpected EOF|hung up unexpectedly|unexpected disconnect|Empty reply from server|SSL_ERROR_SYSCALL|GnuTLS recv error"
+    r"|Can't reach the API server|check your (?:internet|connection)|mid-response|computer was asleep"
+    r"|\b(?:EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EPIPE)\b",
+    re.IGNORECASE,
+)
+# 相手には届いていて、断られたか誤りを返された（同じ文に接続の切れの語が続くことがある）。証明書の誤りも、待っても直らない
+_ANSWERED = re.compile(
+    r"returned error: \d{3}|\bHTTP \d{3}|denied|Authentication failed|Repository not found|certificate|Server error mid-response",
+    re.IGNORECASE,
+)
+
+
+def connection_lost(text: str) -> bool:
+    """失敗の文 `text` が、名前を引けない・接続できない・途中で切れたことを表すか。認証の失敗・相手が返した誤り・証明書の誤りは偽。
+    git・claude・redmine-cli は、接続の失敗を種類でなく文で返す（#7640）。"""
+    return _ANSWERED.search(text) is None and _LOST.search(text) is not None
 
 
 # 失敗の理由の文（post_json と fetch_body が同じ文を返す）
@@ -89,6 +113,16 @@ def read_header(url: str, name: str, timeout: float, transport: httpx.BaseTransp
     if value is None:
         raise FetchError(f"応答（HTTP {resp.status_code}）にヘッダー {name} が無い")
     return value
+
+
+def responds(url: str, timeout: float, transport: httpx.BaseTransport | None = None) -> bool:
+    """`url` へ HEAD を 1 回送り、応答が返るか。相手に届くかだけを見るので、断る応答（4xx・5xx）でも真。転送は追わない。"""
+    try:
+        with httpx.Client(transport=transport, timeout=timeout) as client:
+            client.head(url)
+    except httpx.TransportError:  # noqa: NDF401 ネットワーク: 届かないことがこの関数の返す値になる
+        return False
+    return True
 
 
 def post_json(

@@ -15,6 +15,7 @@ from ndf.adapters.redmine import RedmineError
 from ndf.core import tracker
 from ndf.domains import tickets
 from ndf.domains.run.criteria_edits import Edit
+from ndf.domains.run.issue_history import Authorship, Comment
 from ndf.domains.run.issues import GitHubIssues, Naming, Ref, Waiter
 from ndf.domains.run.issues_redmine import RedmineIssues
 from ndf.domains.tickets import ticket_filter
@@ -40,6 +41,10 @@ class Tracker(Protocol):
     def issue(self, number: int) -> dict[str, Any]: ...
 
     def body(self, number: int) -> str: ...
+
+    def authorship(self, number: int, texts: bool) -> Authorship: ...
+
+    def written_comments(self, number: int) -> list[Comment]: ...
 
     def is_closed(self, number: int) -> bool: ...
 

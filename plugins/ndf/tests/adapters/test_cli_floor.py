@@ -117,11 +117,6 @@ GUARDS = {
     "precheck_claude",  # adapters/claude_precheck.py: 起動の直前の確かめ（recheck の後に require_claude）
     "_refuse_old_claude",  # relay/wrapper_launch.py: 古い claude をラッパーの停止理由（precondition）に直す（#5215）
 }
-# 表の実行ファイルを起動するが比べを持たない関数と、その理由
-EXEMPT = {
-    # 試験の基盤: 実物の claude の振る舞いを確かめるテストが使う語の並び（起動はしない）
-    ("testing/behavior.py", "claude_check_command"): "起動の語の並びを作るだけ",
-}
 
 
 def _names(node: ast.AST) -> set[str]:
@@ -167,7 +162,7 @@ def unguarded_sites(files: dict[str, str]) -> list[tuple[str, str]]:
     bad = []
     for rel, tree in trees.items():
         for fn in _functions(tree):
-            if (rel, fn.name) in EXEMPT or not _executable_lists(fn):
+            if not _executable_lists(fn):
                 continue
             if (_launches(fn) or fn.name.startswith("_start")) and not _calls(fn) & GUARDS:
                 bad.append((rel, fn.name))
