@@ -28,7 +28,8 @@ SHOT = "docs/app/mock/issue-7-list.png"
 DESIGN, DRAFT_MOCK = "docs/app/design.md", "issues/7/mock/list--pc.png"
 CHAPTER = {"path": DOC, "chapter": "one", "change": "一覧を絞り込めるようにした"}
 TIDY = {"chapters": [CHAPTER], "no_chapters": None, "screen_changed": True, "mocks": [{"path": SHOT, "screen": "一覧（初期）"}]}
-LOST = "docs/app/lost.md"  # AI が書いたと返すだけで、書かないファイル
+LOST = "docs/app/lost"  # AI が書いたと返すだけで、書かないファイルのパスの先頭
+MANUAL_SHOT, MOCK_BYTES = "docs/app/manual/list.png", b"1\n"  # マニュアルの画像と、`Tidies` が 1 回目に書く画面モックの中身
 UNTIDY = {**TIDY, "mocks": []}
 
 
@@ -49,6 +50,7 @@ class Tidies(Fake):
         super().__init__(main)
         self.answers = list(answers)
         self.edits: dict[str, bytes] = {}
+        self.removes: tuple[str, ...] = ()  # 2 回目より後の文書の AI（直す工程）が消すファイル
         self.docs_asked: list[str] = []
 
     def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
@@ -58,10 +60,12 @@ class Tidies(Fake):
         self.docs_asked.append(prompt)
         told = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         rows = [] if told is None else [*told["chapters"], *told["mocks"]]
-        made_files = {row["path"]: f"{len(self.docs_asked)}\n".encode() for row in rows if row["path"] != LOST}
+        made_files = {row["path"]: f"{len(self.docs_asked)}\n".encode() for row in rows if not row["path"].startswith(LOST)}
         for path, content in (made_files | self.edits).items():
             (worktree / path).parent.mkdir(parents=True, exist_ok=True)
             (worktree / path).write_bytes(content)
+        for path in self.removes if len(self.docs_asked) > 1 else ():
+            (worktree / path).unlink(missing_ok=True)
         return answer._replace(design_docs=told)
 
 
@@ -97,7 +101,7 @@ def test_整った設計書の章と画面モックを返せば_1_回で_PR_を�
 
 @pytest.mark.parametrize(
     "untidy",
-    [None, UNTIDY, {**TIDY, "chapters": []}, {**TIDY, "chapters": [{**CHAPTER, "path": LOST}]}],
+    [None, UNTIDY, {**TIDY, "chapters": []}, {**TIDY, "chapters": [{**CHAPTER, "path": f"{LOST}.md"}]}],
     ids=["結果が無い", "画面が変わるのにモックが無い", "章も理由も無い", "書いたと返したファイルが無い"],
 )
 def test_整っていなければ_文書を直す工程へ渡し_整ってから_PR_を出す(docs_repo: Path, untidy: Optional[dict]) -> None:  # noqa: F811
@@ -115,6 +119,48 @@ def test_後の直しが整えた結果を返さなければ_前に整えた結�
     outside.merge_errors = [Failed("CI が落ちた", "## docs: failure\n用語の誤り")]
     data = drive(docs_repo, outside)
     assert (data["status"], len(outside.docs_asked), data[design_docs.KEY]["told"]) == ("done", 2, TIDY), data["reason"]
+
+
+def _mock_removed_in_ci_repair(main: Path, *others: tuple[str, bytes]) -> tuple[Tidies, dict[str, Any]]:
+    """PR を出した後の CI の失敗を、画面モックを消して直した実行。`others` は、この変更に入っているほかの画像。"""
+    _toggle(main)
+    outside = Tidies(main, TIDY, None)
+    outside.edits, outside.removes = dict(others), (SHOT,)
+    outside.merge_errors = [Failed("CI が落ちた", "## docs: failure\n同じ中身の画像が 2 か所にある")]
+    return outside, drive(main, outside)
+
+
+def test_CI_の直しで画面モックを消しても_同じ中身の画像がこの変更にあれば_そのパスを画面モックとして通る(docs_repo: Path) -> None:  # noqa: F811
+    outside, data = _mock_removed_in_ci_repair(docs_repo, ("docs/app/manual/other.png", b"other"), (MANUAL_SHOT, MOCK_BYTES))
+    assert (data["status"], len(outside.docs_asked)) == ("done", 2), data["reason"]
+    assert data[design_docs.KEY]["told"] == {**TIDY, "mocks": [{**TIDY["mocks"][0], "path": MANUAL_SHOT}]}
+
+
+def test_CI_の直しで画面モックを消し_同じ中身の画像がこの変更に無ければ_足りないパスを理由に出して止まる(docs_repo: Path) -> None:  # noqa: F811
+    (docs_repo / "docs/app/before.png").write_bytes(MOCK_BYTES)  # 同じ中身でも、この変更が足したものではない
+    git(docs_repo, "add", "-A")
+    git(docs_repo, "commit", "-qm", "前からある画像")
+    git(docs_repo, "push", "-q")
+    _, data = _mock_removed_in_ci_repair(docs_repo, (MANUAL_SHOT, b"other"))
+    assert (data["status"], data["step"]) == ("stopped", "check_docs")
+    assert SHOT in data["reason"]
+
+
+def test_停止理由と_status_に_足りないパスを_3_件まで出す(
+    docs_repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _toggle(docs_repo)
+    lost = [f"{LOST}-{n}.png" for n in range(4)]
+    outside = Tidies(docs_repo, {**TIDY, "mocks": [{"path": path, "screen": "一覧"} for path in lost]})
+    data = drive(docs_repo, outside)
+    monkeypatch.chdir(docs_repo)
+    capsys.readouterr()
+    assert run_cli.main(["--status"]) == 0
+    shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["items"][0]["reason"]
+    for reason in (data["reason"], shown):
+        assert [path in reason for path in lost] == [True, True, True, False]
 
 
 def test_整わないままなら_PR_もマージもせずに止まる(docs_repo: Path) -> None:  # noqa: F811

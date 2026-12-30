@@ -3,7 +3,7 @@
 フィーチャートグル `features.design_first` が On のとき、`STEP` を持つ工程だけが行う（`light`・`hotfix` の工程は持たない）。
 
 - 文書の工程が、AI に設計書の章と画面モックを整えさせ、回答の `design_docs` を記録の `KEY` に残す（`docs`）
-- 文書の検査の工程が、設計の承認を取っていない Issue は整っているかを確かめ（`gaps`）、取った Issue は承認した設計から変わった所を残す（`changed_from_approved`）
+- 文書の検査の工程が、設計の承認を取っていない Issue は整っているかを確かめ（`gaps`・`lost_files`。消した画面モックは `follow_mocks`）、取った Issue は承認した設計から変わった所を残す（`changed_from_approved`）
 - 承認の材料は記録から組む（`design_rows`）。リリースのときは作業場所がもう無いため、差分は PR を出す前に取っておく
 """
 
@@ -28,6 +28,8 @@ STEP = "design_docs"
 KEY = "design_docs"
 # 差分を人に見せる行数の上限
 SHOWN_LINES = 80
+# 停止理由に出す、足りないパスの数の上限
+SHOWN_PATHS = 3
 _FILE_HEAD = re.compile(r"^diff --git .*\n", re.MULTILINE)
 
 Item = dict[str, Any]
@@ -62,8 +64,48 @@ def kept_files(job: flow.Job, told: Optional[Mapping[str, Any]]) -> set[str]:
     return {*mocks, *(() if design is None else design.files)}
 
 
-def gaps(tree: Path, told: Optional[Mapping[str, Any]], changed: Collection[str]) -> list[str]:
-    """設計書と画面モックの、整っていない所。`changed` はこの Issue の変更で変わったファイル。"""
+def follow_mocks(job: flow.Job, told: Mapping[str, Any], changed: Collection[str]) -> Mapping[str, Any]:
+    """回答 `told` の画面モックのうち、コミットした後に消したものを、同じ中身でこの変更 `changed` に入っている別のファイルへ
+    付け替え、記録に残す。承認の材料のリンクも、付け替えた先を指す。同じ中身のファイルが無ければ変えない（#7684）。"""
+    gone = [m["path"] for m in told["mocks"] if not (job.tree / m["path"]).is_file()]
+    if not gone:
+        return told
+    git = Git(job.tree)
+    here = [path for path in changed if (job.tree / path).is_file()]
+    by_blob = {(blob, Path(path).suffix): path for blob, path in zip(git.hash_files(*here), here, strict=True)}
+    since = job.changed_since()
+    wanted = {path: (_last_blob(git, since, path), Path(path).suffix) for path in gone}
+    moved = {path: by_blob[key] for path, key in wanted.items() if key in by_blob}
+    if not moved:
+        return told
+    followed = {**told, "mocks": [{**m, "path": moved[m["path"]]} if m["path"] in moved else m for m in told["mocks"]]}
+    job.save(**{KEY: {**job.data[KEY], "told": followed}})
+    return followed
+
+
+def _last_blob(git: Git, since: str, path: str) -> Optional[str]:
+    """`since` より後のコミットが最後に書いた `path` の blob の id。書いたコミットが無ければ None。"""
+    wrote = ("-1", "--no-merges", "--full-history", "--diff-filter=AM", "--raw", "--no-abbrev", "--pretty=tformat:")
+    row = git.log_of(f"{since}..HEAD", *wrote, paths=(f":(literal){path}",)).split()
+    return row[3] if row else None  # `:<前のモード> <モード> <前の blob> <blob> <状態> <パス>`
+
+
+def lost_files(tree: Path, told: Optional[Mapping[str, Any]], changed: Collection[str]) -> list[str]:
+    """回答 `told` が挙げた設計書と画面モックのうち、この Issue の変更 `changed` に入っていないか、作業場所に無いパス。"""
+    paths = [] if told is None else [row["path"] for row in (*told["chapters"], *told["mocks"])]
+    return [path for path in dict.fromkeys(paths) if path not in changed or not (tree / path).is_file()]
+
+
+def shown_paths(lost: Sequence[str]) -> str:
+    """停止理由に添える、足りないパス。`SHOWN_PATHS` を超えた分は件数だけを書く。無ければ空。"""
+    if not lost:
+        return ""
+    more = f"、ほか {len(lost) - SHOWN_PATHS} 件" if len(lost) > SHOWN_PATHS else ""
+    return f"（足りないパス: {'・'.join(f'`{path}`' for path in lost[:SHOWN_PATHS])}{more}）"
+
+
+def gaps(told: Optional[Mapping[str, Any]], lost: Sequence[str]) -> list[str]:
+    """設計書と画面モックの、整っていない所。`lost` は足りないパス（`lost_files`）。"""
     if told is None:
         return ["設計書の章と画面モックを整えた結果（回答の `design_docs`）が無い"]
     out = []
@@ -71,10 +113,7 @@ def gaps(tree: Path, told: Optional[Mapping[str, Any]], changed: Collection[str]
         out.append("直した設計書の章も、直さなかった理由も無い")
     if told["screen_changed"] and not told["mocks"]:
         out.append("画面が変わるのに、画面モック（作った画面のスクリーンショットでもよい）が無い")
-    for path in dict.fromkeys(row["path"] for row in (*told["chapters"], *told["mocks"])):
-        if path not in changed or not (tree / path).is_file():
-            out.append(f"`{path}` は、この Issue の変更に入っていない（書いていないか、Git の管理から外れている）")
-    return out
+    return out + [f"`{path}` は、この Issue の変更に入っていない（書いていないか、消したか、Git の管理から外れている）" for path in lost]
 
 
 def note_changes(job: flow.Job, design: ApprovedDesign) -> None:
