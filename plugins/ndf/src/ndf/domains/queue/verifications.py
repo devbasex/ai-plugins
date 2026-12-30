@@ -147,16 +147,9 @@ def change_issue(question: Mapping[str, Any], issues: Issues, target: Optional[T
     stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
     is_whole = target is None or target.contents.own
     filed = _file_bug(question, issues, number, is_whole) if answer["option"] == verify.DIFFERENT and not work else None
-    body = issues.body(number)
-    checked = None
-    if answer["option"] == verify.AS_EXPECTED and "condition" in request:
-        checked = start_conditions.check_condition(body, request["condition"], f"{verify.AS_EXPECTED}: {stamp}")
-    if checked is not None and checked != body:
-        issues.put_in_body(number, start_conditions.HEADING, _section_of(checked, start_conditions.HEADING))
-        body = issues.body(number)
-    if work and answer["option"] == verify.AS_EXPECTED:
-        _finish_steps(issues, number, body, request, f"{verify.AS_EXPECTED}: {stamp}")
-        body = issues.body(number)
+    body, checked = issues.body(number), None
+    if answer["option"] == verify.AS_EXPECTED:
+        body, checked = _mark_expected(issues, number, body, request, f"{verify.AS_EXPECTED}: {stamp}")
     _add_results(question, issues, body, target, stamp, filed)
     closed = checked is not None and start_conditions.all_checked(checked) and not issues.is_closed(number)
     if closed:
@@ -164,6 +157,19 @@ def change_issue(question: Mapping[str, Any], issues: Issues, target: Optional[T
         issues.close(number, f"{name}が期待どおりで、着手の条件がすべて済んだ")
     link = issues.link(number) if target is None else target.issues.link(target.number)
     return {"issue": link, "checked": checked is not None, "closed": closed, "filed": filed, "at": files.now()}
+
+
+def _mark_expected(issues: Issues, number: int, body: str, request: Mapping[str, Any], result: str) -> tuple[str, Optional[str]]:
+    """期待どおりの回答で、本文 `body` の条件の行にチェックを、リクエストが挙げた手順に済みを、`result` と共に付ける。
+    付けた後の Issue の本文と、条件にチェックを付けた本文（条件の行が無ければ None）を返す。"""
+    checked = start_conditions.check_condition(body, request["condition"], result) if "condition" in request else None
+    if checked is not None and checked != body:
+        issues.put_in_body(number, start_conditions.HEADING, _section_of(checked, start_conditions.HEADING))
+        body = issues.body(number)
+    if verify.STEPS in request:
+        _finish_steps(issues, number, body, request, result)
+        body = issues.body(number)
+    return body, checked
 
 
 def _finish_steps(issues: Issues, number: int, body: str, request: Mapping[str, Any], result: str) -> None:
