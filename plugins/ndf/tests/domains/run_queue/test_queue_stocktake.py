@@ -30,6 +30,7 @@ from ndf.domains.queue import (
     wait,
 )
 from ndf.domains.run import lock, spend
+from ndf.domains.run.ai import Failed
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
 
@@ -246,6 +247,16 @@ def test_起動しない深さは流さず_差分の棚卸しが止まれば判�
         Path("/repo"), ask, lambda name: judged.append(name) or ["count"], _held, stocktake_run.After(_none, _no_pulls)
     )
     assert ([a[0] for a in asked], judged, got["status"]) == (["diff"], [], result.STOPPED)
+
+
+def test_現状固定_深さの_AI_が失敗すれば_理由と使用量を残して後の深さを流さない(records: Path) -> None:
+    def ask(*_given: Any) -> Any:
+        raise Failed("AI が落ちた", spent=spend.Spend(0.4))
+
+    got = stocktake_run.stocktake(Path("/repo"), ask, lambda _name: ["count"], _held, stocktake_run.After(_none, _no_pulls))
+    body = got["metrics"][stocktake_run.KEY]
+    assert (got["status"], body["fixed"], body["pending"], body["usd"]) == (result.STOPPED, 0, [], pytest.approx(0.4))
+    assert "AI が落ちた" in json.dumps(got, ensure_ascii=False)
 
 
 def test_棚卸しの後に担当者のいない_Issue_を本人に付け_番号を結果に出す(records: Path) -> None:

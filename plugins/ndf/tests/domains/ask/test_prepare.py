@@ -121,6 +121,13 @@ def test_4_項目のどれかが無いか空なら_名前と書き方を返し�
         assert all(r["name"].startswith(name) for r in _refused(capsys, {**given, name: {} if name == "target" else " "}))
 
 
+def test_現状固定_JSON_として読めない質問は_理由を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    broken = repo / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    got = _run(capsys, "open", "--language", "ja", "--file", str(broken))
+    assert got["status"] == "stopped" and "質問の JSON を読めない" in json.dumps(got, ensure_ascii=False)
+
+
 def test_検証リクエストの背景が無いか空なら_名前と書き方を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for given in (_without(_given("verification"), "background"), _given("verification", background="")):
         (row,) = _refused(capsys, given)

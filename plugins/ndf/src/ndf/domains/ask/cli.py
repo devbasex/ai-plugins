@@ -193,9 +193,10 @@ def _open_question(args: argparse.Namespace) -> int:
         given = _read_input(args.file)
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
-    if isinstance(given, dict) and given.get("source") == learn.SOURCE:
+    source = given.get("source") if isinstance(given, dict) else None
+    if source == learn.SOURCE:
         return _open_learn(given, args.language)
-    if isinstance(given, dict) and given.get("source") == issue_ask.SOURCE:
+    if source == issue_ask.SOURCE:
         return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {issue_ask.NDF_ONLY}"))
     request = verify.is_request(given)
     bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)

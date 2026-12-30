@@ -198,10 +198,8 @@ def _sort_run(
     スロットを待つ続きは（承認の材料を作り直す続きも。#6590）続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
-    entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
-    entry.setdefault(CONTINUES, [])
-    entry.setdefault(LOST_RUNS, [])
-    entry.setdefault(CUT, [])
+    for key in (PATROL, CONTINUES, LOST_RUNS, CUT):  # 前の形の計画の途中の周には項目が無い
+        entry.setdefault(key, [])
     forget_lost_elsewhere(entry, number, step)
     known = _known_stall(entry, number, got, step)
     drop_number(entry, AGAIN, number)
@@ -215,7 +213,7 @@ def _sort_run(
         entry[CUT] = sorted({*entry[CUT], number})
         entry[AGAIN].append(number)
         return True, None
-    if _paused_or_lost(got, reason) or (waited and got in (flow.WAITING, NOT_ADMITTED)):
+    if _resumes(got, reason, waited):
         entry[AGAIN].append(number)
         return True, None
     if got in {*FINISHED, flow.WAITING}:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
@@ -258,9 +256,11 @@ def _patrol_again(entry: dict[str, Any], number: int, waited: bool, retries: int
     return True
 
 
-def _paused_or_lost(got: Optional[str], reason: Optional[str]) -> bool:
-    """失敗でなく中断で終わった実行か（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）。続きを起動する。"""
-    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in halt.RESUMED)
+def _resumes(got: Optional[str], reason: Optional[str], waited: bool) -> bool:
+    """続きを起動する実行か: 失敗でなく中断で終わった（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）か、
+    続きを待つ間（`waited`）に承認を待っている。"""
+    paused = got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in halt.RESUMED)
+    return paused or (waited and got in (flow.WAITING, NOT_ADMITTED))
 
 
 def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str]) -> bool:

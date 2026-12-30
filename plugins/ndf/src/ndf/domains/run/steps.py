@@ -257,30 +257,36 @@ def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     if failure is None:
         job.outside.confirm_issue(job.number)  # 新しい書き換えを、下で本文を読む前に取り入れる（#7681）
     rejected = job.data.get("feedback")
-    redo = (
-        f"前の実装をやり直す。この作業場所に残る変更を読み、理由と今の Issue の本文に合わせて直すか捨てるかを決める。理由: {rejected}"
-        if rejected
-        else ""
-    )
-    note = "\n\n".join(n for n in (redo, split.build_note(job.data)) if n)  # 分けた Issue は、最初の範囲だけを作らせる（#6981）
     written = "title" not in job.data or rejected
     body = job.outside.issue(job.number)["body"] if written or failure is None else ""
     conditions = leftover.conditions_hash(body) if written else None  # AI が読む時点の条件（#6059）
     if failure is None:
         job.save(**{leftover.AUTHORED: leftover.authored_hash(body)})
     before = design_ci.outside_now(job) if failure is not None else frozenset()
-    answer = _ask(job, step, failure, feedback=note)
-    gate = job.outside.gates.get(job.number)
-    if failure is None and gate is not None:
-        gate.keep_built()
-    undone = design_ci.put_back(job, before, answer.summary, failure) if failure is not None else None
-    # 作業場所を変えていれば、CI の再実行でなく直しとして進める（push すれば CI は新しい先頭で始めから走る）
-    untouched = failure is not None and not Git(job.tree).run("status", "--porcelain")
-    job.save(commit=answer.title, ci_rerun=(undone or answer.ci_rerun) if untouched else None)
+    answer = _ask(job, step, failure, feedback=_build_note(job, rejected))
+    if failure is not None:
+        rerun = _ci_rerun(job, answer, design_ci.put_back(job, before, answer.summary, failure))
+    else:
+        rerun = None
+        if (gate := job.outside.gates.get(job.number)) is not None:
+            gate.keep_built()
+    job.save(commit=answer.title, ci_rerun=rerun)
     if written:
         answer = _save_written(job, answer, body, conditions)
     if answer.material is not None or rejected:  # 失敗を直す工程は書かないので、コードを書いた回答のものを残す
         job.save(approval_material=answer.material)
+
+
+def _build_note(job: Job, rejected: Optional[str]) -> str:
+    """コードを書く AI へ足して渡す文: 実装からやり直す理由と、分けた Issue なら最初の範囲だけを作る指示（#6981）。"""
+    redo = f"前の実装をやり直す。この作業場所に残る変更を読み、理由と今の Issue の本文に合わせて直すか捨てるかを決める。理由: {rejected}"
+    return "\n\n".join(n for n in (redo if rejected else "", split.build_note(job.data)) if n)
+
+
+def _ci_rerun(job: Job, answer: Answer, undone: Optional[str]) -> Optional[str]:
+    """失敗を直す回の後に、CI の再実行だけで進める理由。作業場所を変えていれば、再実行でなく直しとして進めるので None
+    （push すれば CI は新しい先頭で始めから走る）。"""
+    return None if Git(job.tree).run("status", "--porcelain") else undone or answer.ci_rerun
 
 
 def _save_written(job: Job, answer: Answer, body: str, conditions: Optional[str]) -> Answer:

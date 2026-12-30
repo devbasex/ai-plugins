@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
 from ndf.domains.queue import plain_wishes, wish_runs
 from ndf.domains.queue.instructions import PERSON, SAID_BY, person_placed
@@ -59,19 +59,20 @@ def ordered_numbers(wishes: Iterable[Mapping[str, Any]]) -> set[int]:
     return found
 
 
+def _overtakes(a: int, b: int, was: Mapping[int, int], now: Mapping[int, int]) -> bool:
+    """`b` より後ろだったか、キューに無かった `a` が、`b` の前へ来たか。`was`・`now` は Issue の前と今の位置。"""
+    return now[a] < now[b] and (a not in was or was[a] > was[b])
+
+
 def broken_by(entry: Mapping[str, Any], before: Sequence[int], after: Sequence[int], told: Collection[int] = ()) -> list[int]:
     """キューを `before` から `after` へ変えると崩れる、人が決めた順の Issue: 先に流すと決めたもの（`told` は同じ時に届いた人の頼みの分）を
     ほかの Issue が追い越すか、後に回すと決めたものがほかの Issue を追い越す。"""
     was, now = ({n: i for i, n in enumerate(queue)} for queue in (before, after))
-    later = [n for n in after if n in person_placed(entry, False) and n in was]
-    first = [n for n in after if n in {*person_placed(entry, True), *told}.difference(later) and n in was]
-
-    def passes(a: int, b: int) -> bool:
-        """`b` より後ろだったか、キューに無かった `a` が、`b` の前へ来たか。"""
-        return now[a] < now[b] and (a not in was or was[a] > was[b])
-
-    passed = [n for n in first if any(passes(a, n) for a in after)]
-    return [*passed, *(n for n in later if any(passes(n, b) for b in after if b in was))]
+    stayed = [n for n in after if n in was]
+    lasts = person_placed(entry, False)
+    firsts = {*person_placed(entry, True), *told} - lasts
+    passed = [n for n in stayed if n in firsts and any(_overtakes(a, n, was, now) for a in after)]
+    return [*passed, *(n for n in stayed if n in lasts and any(_overtakes(n, b, was, now) for b in stayed))]
 
 
 def _at_old_places(queue: Sequence[int], old: Sequence[int], numbers: Collection[int]) -> list[int]:
@@ -92,47 +93,70 @@ def _missing(entry: Mapping[str, Any], queue: Sequence[int], asked: plain_wishes
     return [n for n in (*wanted, *anchors) if n not in queue]
 
 
+def _organizer_said(wishes: Sequence[Mapping[str, Any]]) -> tuple[list[str], set[int]]:
+    """オーガナイザーの要望の文の並びと、同じ時に届いた人の要望が順を頼んだ Issue。"""
+    people = [w for w in wishes if w.get(SAID_BY) == PERSON]
+    return [s for w in wishes if w not in people for s in plain_wishes.said_sentences(str(w["text"]))], ordered_numbers(people)
+
+
+def _issue_names(entry: Mapping[str, Any], numbers: Iterable[int]) -> str:
+    return " ".join(issue_name(entry, n) for n in numbers)
+
+
+def _queue_or_refusal(
+    entry: dict[str, Any], queue: Sequence[int], asked: plain_wishes.Placement, told: Collection[int], pinned: Collection[int]
+) -> tuple[Optional[list[int]], Optional[str]]:
+    """頼み 1 つを当てはめたキューと、当てはめずに今の位置に残す理由（順を決めていない頼みなら空の文）。どちらも None なら、動かすものが無い。"""
+    if absent := _missing(entry, queue, asked):
+        return None, f"{_issue_names(entry, absent)} は待機中に無い"
+    numbers = [n for n in asked.numbers if n in queue]
+    after = plain_wishes.moved_queue(queue, numbers, asked.place, asked.anchor, entry["running"]) if numbers else None
+    if after is None:
+        return None, None
+    broken = broken_by(entry, queue, after, told)
+    if not asked.ordered and (broken or not set(pinned).isdisjoint(numbers)):
+        return None, ""
+    if broken:
+        return None, f"人が決めた {_issue_names(entry, broken)} の順を崩す。人が頼んだ順なら、人の指示として送り直す"
+    return after, None
+
+
+def _before_asks(
+    entry: Mapping[str, Any], queue: Sequence[int], asks: Sequence[plain_wishes.Placement], unread: Collection[int], told: Collection[int]
+) -> list[int]:
+    """頼みを当てはめる前のキュー。人の頼み `told` に無い、頼みと読めない文 `unread` の Issue を元の位置へ戻し、新しく入る Issue は末尾にいるとみなす。"""
+    ordered = {n for asked in asks if asked.ordered for n in asked.numbers} - set(told)
+    late = [n for n in queue if n in ordered and n not in entry["queue"]]
+    asked_for = {*unread, *(n for asked in asks for n in asked.numbers)} - set(told)
+    return _at_old_places([*(n for n in queue if n not in late), *late], entry["queue"], asked_for)
+
+
 def place_asked(
     entry: dict[str, Any], queue: Sequence[int], wishes: Sequence[Mapping[str, Any]], pinned: Collection[int], errors: list[str]
 ) -> Placed:
     """オーガナイザーの要望が頼んだ順を、判断のキュー `queue` へ当てはめる。`pinned` は並び順の Issue。置けない理由と読めない文は `errors` へ足す。"""
-    people = [w for w in wishes if w.get(SAID_BY) == PERSON]
-    sentences = [s for w in wishes if w not in people for s in plain_wishes.said_sentences(str(w["text"]))]
+    sentences, told = _organizer_said(wishes)
     if not sentences:
         return Placed(list(queue), set(), set(), set())
-    told = ordered_numbers(people)
     unread = [s for s in sentences if unread_places(s)]
     errors += [unread_note(s) for s in unread]
-    asks = [(s, _placement(s)) for s in sentences]
-    ordered = {n for _s, asked in asks if asked.ordered for n in asked.numbers}
+    asks = [_placement(s) for s in sentences]
     unmoved = {n for s in unread for n in wish_runs.issue_numbers(s)}
-    asked_for = {*unmoved, *(n for _s, asked in asks for n in asked.numbers)} - told
-    late = [n for n in queue if n in ordered - told and n not in entry["queue"]]  # 新しく入る Issue は、位置を決める前は末尾にいるとみなす
-    out = _at_old_places([*(n for n in queue if n not in late), *late], entry["queue"], asked_for)
+    out = _before_asks(entry, queue, asks, unmoved, told)
     moved: set[int] = set()
     fixed: set[int] = set()
-    for sentence, asked in asks:
+    for sentence, asked in zip(sentences, asks, strict=True):
         numbers = [n for n in asked.numbers if n in out]
-        if absent := _missing(entry, out, asked):
-            names = " ".join(issue_name(entry, n) for n in absent)
-            errors.append(wish_runs.unplaced(sentence, f"{names} は待機中に無い"))
-            unmoved.update(numbers)
-            continue
-        after = plain_wishes.moved_queue(out, numbers, asked.place, asked.anchor, entry["running"]) if numbers else None
-        if after is None:
-            continue
-        broken = broken_by(entry, out, after, told)
-        if not asked.ordered and (broken or not set(pinned).isdisjoint(numbers)):
-            unmoved.update(numbers)
-        elif broken:
-            names = " ".join(issue_name(entry, n) for n in broken)
-            errors.append(wish_runs.unplaced(sentence, f"人が決めた {names} の順を崩す。人が頼んだ順なら、人の指示として送り直す"))
-            unmoved.update(numbers)
-        else:
+        after, refusal = _queue_or_refusal(entry, out, asked, told, pinned)
+        if refusal:
+            errors.append(wish_runs.unplaced(sentence, refusal))
+        if after is not None:
             out = after
             moved.update(numbers if asked.ordered else ())
             unmoved.difference_update(numbers)
             fixed |= _fixed_with(entry, out, asked, numbers, pinned)
+        elif refusal is not None:
+            unmoved.update(numbers)
     return Placed(out, moved, fixed, unmoved)
 
 

@@ -21,7 +21,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 from ndf import identity
 from ndf.adapters.git import Git, GitError, WorktreeEntry
@@ -193,6 +193,20 @@ def _env_facts(env: _Env, merged: bool, last_used: float) -> Facts:
     return Facts(env.name, bool(env.running), testing, absent=env.place is None, merged=merged, last_used=last_used)
 
 
+def _landed_branches(envs: Sequence[_Env], landed: Landed) -> set[str]:
+    """環境のブランチのうち、マージ済みのもの。ブランチの分かる環境が無ければ、PR を読まない。"""
+    branches = {e.branch for e in envs if e.branch is not None}
+    return landed(branches) if branches else set()
+
+
+def _verdicts(sh: container.Shell, envs: Sequence[_Env], done: set[str], opts: Options) -> dict[str, str]:
+    """環境の名前 → 判定。`done` はマージ済みのブランチ。"""
+    now = time.time()
+    started = _started_at(sh, [cid for e in envs for cid in e.running])
+    facts = [_env_facts(e, e.branch in done, _last_used(e, started, now) if e.running else now) for e in envs]
+    return compose_sweep_decide.decide(facts, now, opts.idle, opts.limit)
+
+
 def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[container.Shell] = None) -> list[dict[str, Any]]:
     """見回って 1 件ごとの判定と結果を返す。"""
     sh = shell if shell is not None else container.Shell.from_env()
@@ -209,20 +223,12 @@ def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[contain
     assigned = _assigned_projects(main)
     envs = _envs(main, main_dir, rows, assigned)
     items: list[dict[str, Any]] = []
-    branches = {e.branch for e in envs if e.branch is not None}
     done: set[str] = set()
     try:
-        done = landed(branches) if branches else done
+        done = _landed_branches(envs, landed)
     except GitHubError as exc:
         items.append(failed(f"PR の状態を読めないため、マージ済みかを判定しない: {exc}"))
-    now = time.time()
-    started = _started_at(sh, [cid for e in envs for cid in e.running])
-    verdicts = compose_sweep_decide.decide(
-        [_env_facts(e, e.branch in done, _last_used(e, started, now) if e.running else now) for e in envs],
-        now,
-        opts.idle,
-        opts.limit,
-    )
+    verdicts = _verdicts(sh, envs, done, opts)
     for e in envs:
         verdict = verdicts[e.name]
         acts = opts.apply and verdict in (*REMOVES, *STOPS)

@@ -8,7 +8,7 @@ from typing import Any, Optional
 import pytest
 from ndf.domains.ask import window_kind
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import events, instructions, plain_wishes, plan, settle, shape, wait, wish_runs
+from ndf.domains.queue import asked_places, events, instructions, plain_wishes, plan, settle, shape, wait, wish_runs
 from ndf.domains.queue.scope import ALL, AUTHORS
 
 from .test_queue_cli import _last, repo  # noqa: F401 fixture を持ち込む
@@ -122,6 +122,14 @@ def test_読めない順の頼みは_受け付けた時に順は変えないと�
     monkeypatch.setattr(queue_cli.importlib.import_module("ndf.domains.run.assignees"), "notes_before_run", lambda _open, _numbers: [])
     assert queue_cli._send_wish(tmp_path, tmp_path, text, source) == 0
     assert any("待機中の順は変えない" in w for w in _last(capsys).get("warnings", [])) is told_unread
+
+
+def test_現状固定_自分自身を目印にした頼みは_順を変えず_ほかの文の頼みは当てはめる() -> None:
+    entry, errors = whole(), []  # type: ignore[var-annotated]
+    wishes = [wish("#7 を #7 の次に流す。#8 を先頭で流す。#6 を #99 の次に", ORGANIZER)]
+    placed = asked_places.place_asked(entry, WHOLE, wishes, [], errors)
+    assert placed == ([8, 5, 3, 1, 2, 4, 6, 7], {8}, set(), {6})
+    assert len(errors) == 1 and "#99 は待機中に無い" in errors[0]
 
 
 # --- 人が決めた順 ---------------------------------------------------------------------------
