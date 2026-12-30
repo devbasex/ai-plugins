@@ -22,7 +22,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import publish
 from ndf.adapters.github import Authored, GitHub
 from ndf.domains.queue.scope import ALL, ME, OUTSIDE_WHY, is_issue
-from ndf.domains.run import need_reason
+from ndf.domains.run import issue_admission, need_reason
 from ndf.domains.run.trackers import scope_covers
 
 # 設定の `queue.authors` の値（だれが作成した Issue を流してよいか）。AUTO は公開リポジトリなら WRITE、ほかは `scope.ALL`
@@ -33,6 +33,8 @@ ACTIONS_BOT = "github-actions[bot]"
 OTHER_SCOPE, NO_LABEL, NOT_OWNER, CHANGED = "scope", "no_label", "not_owner", "changed"
 NO_ASSIGNEE, OTHER_ASSIGNEE = "no_assignee", "other_assignee"
 NO_REASON = "no_reason"
+# 計画に入れる前の検証（`admission`。#7597）で待たせている理由
+WAITS_CHECK, WAITS_APPROVAL, REJECTED = "waits_check", "waits_approval", "rejected"
 WHYS = {
     OTHER_SCOPE: "人が決めた範囲に合わない",
     NO_LABEL: "流してよいラベルが無い",
@@ -41,6 +43,9 @@ WHYS = {
     NO_ASSIGNEE: "担当者がいない",
     OTHER_ASSIGNEE: "ほかの人が担当している",
     NO_REASON: "サブリポジトリで流す必要な理由（要望か、メインの Issue の番号）の行が本文に無い",
+    WAITS_CHECK: "本人のほかの人が書いた内容の確かめを待っている",
+    WAITS_APPROVAL: issue_admission.WAITS_PERSON,
+    REJECTED: "本人が流さないと決めた（却下した）",
 }
 # 流してよいラベルの付いた Issue の、本文を最後に変えた時刻・ラベルを付けた出来事・最後に題を変えた出来事
 _LABEL_FIELDS = (

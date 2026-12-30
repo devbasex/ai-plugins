@@ -3,7 +3,7 @@
 管理先を読むだけで、書き込まない。計画や実行の記録は見ず、照らすたびに管理先から読む。流してよいラベルも見ない。
 編集した人だけを先に読み、すべて本人なら今の内容をそのまま基準の内容にする。バージョンの全文と証跡を読むのは、ほかの人が書いているときだけである。
 
-進め方（`issue_admission`）と、`ndf run` の口（`issue_gate`）と、`ndf issues`（`issues_cli`）が呼ぶ。計画に入れる前からの呼び出しは、#7597 で足す。
+進め方（`issue_admission`）と、`ndf run` の口（`issue_gate`）と、`ndf issues`（`issues_cli`）と、計画に入れる前の検証（`queue.admission_world`）が呼ぶ。
 """
 
 from __future__ import annotations
@@ -18,6 +18,11 @@ from ndf.domains.run.issue_authorship import Baseline, Difference
 from ndf.domains.run.issue_history import Authorship, Comment
 from ndf.domains.run.issue_members import Members, Role
 from ndf.domains.run.trackers import FAILURES, Tracker
+
+# 本人が却下した Issue を流さない理由
+REJECTED_WHY = "本人が却下した"
+# 明らかに危険と判定した Issue を流さない理由（開き直されても、本人が承認するまで同じ）
+DANGEROUS_WHY = "危険な頼みと判定して閉じた"
 
 
 class State(StrEnum):
@@ -100,7 +105,7 @@ def _decided_state(now: Authorship, trail: Optional[issue_trail.Trail], fits: bo
     if fits and mine:
         return State.OK, ""
     if trail is not None and trail.kind == issue_trail.REJECTED:
-        return State.REJECTED, "本人が却下した"
+        return State.REJECTED, REJECTED_WHY
     if trail is not None and trail.kind == issue_trail.DANGEROUS and issue_authorship.still_matches(now, str(trail.content)):
-        return State.DANGEROUS, "危険な頼みと判定して閉じた"
+        return State.DANGEROUS, DANGEROUS_WHY
     return (State.OK, "") if fits else (State.NEEDS_CHECK, "本人のほかの人が書いた、確かめていない内容がある")

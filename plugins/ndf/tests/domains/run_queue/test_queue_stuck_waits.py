@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import plan, shape, status
+from ndf.domains.queue import issue_rows, plan, shape, status
 from ndf.domains.run import halt, record
 
 from .test_queue_plan import MAIN, Fake, _quick_rest, answer  # noqa: F401 周の休みを短くする
@@ -54,12 +54,12 @@ def test_止まった_Issue_に満たされていない条件を足すと_止ま
 ) -> None:
     world, entry = _waited(tmp_path, stop)
     assert (entry["stuck"], shape.waiting_issues(entry)) == ([], {5})
-    assert _rows_of(tmp_path, monkeypatch, 5) == [status.WAITING_ON]
+    assert _rows_of(tmp_path, monkeypatch, 5) == [issue_rows.WAITING_ON]
     world.lines += 1200  # 次の周も判断が回るが、止まった記録から止まりへ置き直さず、流し直さない
     entry = plan.turn(tmp_path, world)["repos"][MAIN]
     assert sum(c[0] == "judge" for c in world.calls) >= 2
     assert (entry["stuck"], entry["queue"]) == ([], [])
-    assert _rows_of(tmp_path, monkeypatch, 5) == [status.WAITING_ON]
+    assert _rows_of(tmp_path, monkeypatch, 5) == [issue_rows.WAITING_ON]
     assert world.calls.count(("launch", 5)) == 1
 
 

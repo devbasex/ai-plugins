@@ -6,19 +6,16 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.domains.queue import check_notes
 from ndf.domains.queue.stocktake_operations import visible_rows
 from ndf.domains.run import issue_admission, issue_approval
 from ndf.domains.run.spend import Spend
 from ndf.domains.run.trackers import Tracker
-
-# Issue ごとの確かめの覚え（`issue_admission.admit` の `kept`）を次の棚卸しへ残すファイル
-KEPT = "stocktake-checked.json"
 
 
 class Admitted(NamedTuple):
@@ -36,15 +33,14 @@ def waiting_among(tracker: Tracker, numbers: Collection[int]) -> set[int]:
 
 
 def admit_wanted(desk: issue_admission.Desk, wanted: Collection[int], scope: Optional[str], folder: Path) -> Admitted:
-    """確かめ待ちの番号 `wanted` のうち、棚卸しが見てよい開いた Issue を進め方へ渡す。`folder` は確かめの覚えを残すディレクトリ。"""
+    """確かめ待ちの番号 `wanted` のうち、棚卸しが見てよい開いた Issue を進め方へ渡す。`folder` は確かめの覚え（`check_notes`。計画と同じもの）を残すディレクトリ。"""
     if not wanted:
         return Admitted([])
-    path = folder / KEPT
-    kept: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     rows, spent = [], Spend()
     for number in sorted(r["number"] for r in visible_rows(desk.issues, wanted, scope)):
-        got = issue_admission.admit(desk, number, kept.setdefault(str(number), {}))
-        path.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+        kept = check_notes.read_checks(folder, number)
+        got = issue_admission.admit(desk, number, kept)
+        check_notes.write_checks(folder, number, kept)
         spent = sum((used for used, _account in got.calls), spent)
         rows.append({"issue": number, "admitted": got.base is not None, "why": got.why})
     return Admitted(rows, spent)

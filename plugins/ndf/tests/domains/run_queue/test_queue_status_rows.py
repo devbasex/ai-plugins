@@ -1,4 +1,4 @@
-"""`status._issue_rows` と `status.state_result`: `--status` の Issue の行の順と、計画の全体にかかる待つ理由（#6809 のリファクタリングの前に取った現状固定テスト）。
+"""`issue_rows.issue_rows` と `status.state_result`: `--status` の Issue の行の順と、計画の全体にかかる待つ理由（#6809 のリファクタリングの前に取った現状固定テスト）。
 
 NOTE: 現状固定。期待値は仕様からでなく、#6809 の時点のコードの出力から取った。
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import holds, plan, referee, shape, status, verify_cycle
+from ndf.domains.queue import holds, issue_rows, plan, referee, shape, status, verify_cycle
 from ndf.domains.queue.scope import ALL, AUTHORS
 
 
@@ -46,7 +46,7 @@ def _entry() -> dict[str, Any]:
 
 
 def test_現状固定_Issue_の行を項目の種類の決まった順に並べる() -> None:
-    assert status._issue_rows(_entry(), {}) == [
+    assert issue_rows.issue_rows(_entry(), {}) == [
         ("running", 1, None),
         ("running", 17, None),
         ("queued", 2, None),
@@ -72,8 +72,8 @@ def test_現状固定_Issue_の行を項目の種類の決まった順に並べ�
 
 def test_現状固定_blocked_は流し直すものを全部出し_残りを件数で切る() -> None:
     entry = {**shape.new_entry(), AUTHORS: ALL, "blocked": list(range(100, 125)), shape.UNBLOCK: [124]}
-    rows = status._issue_rows(entry, {})
-    assert rows[0] == ("blocked", 124, status.REQUEUE_WHY)
+    rows = issue_rows.issue_rows(entry, {})
+    assert rows[0] == ("blocked", 124, issue_rows.REQUEUE_WHY)
     assert rows[1:] == [("blocked", n, None) for n in range(100, 120)]
 
 

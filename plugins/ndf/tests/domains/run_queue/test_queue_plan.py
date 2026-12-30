@@ -50,6 +50,9 @@ class Fake:
     # 健全さの測りは始まらず（`test_queue_health`。#7198）、新しいバージョンに合わせていない設定（`test_queue_upgrades`。#6855）は無い
     health_running, health_intervals, upgrades_left = (lambda *_: True), (lambda *_: {}), (lambda *_: [])
 
+    # 題と本文の検証は `test_queue_admission` が確かめる（#7597）
+    stopped_content = lambda *_: None  # noqa: E731
+
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
@@ -100,6 +103,9 @@ class Fake:
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
+
+    def issue_contents(self, main: str, numbers: Any = None) -> dict[int, Any]:
+        return dict.fromkeys(numbers or ())
 
     def is_connected(self, main: str, place: str) -> bool:
         return not {(main, place), (None, place)} & self.lost

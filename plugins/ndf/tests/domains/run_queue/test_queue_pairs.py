@@ -14,6 +14,7 @@ from ndf.adapters import git
 from ndf.domains.queue import (
     base_span,
     history,
+    issue_rows,
     pair_settle,
     pair_world,
     pairs,
@@ -373,7 +374,7 @@ def test_待ちが輪になる組は_待たせずに流し_オーガナイザー
     assert "輪になる" in happened[FAC][0]
     assert _begun(state, world) == [(FAC, 1)] and ("tick_after", NDF, 11, (f"after: {fac(1)}",)) in world.calls
     assert [(e["kind"], e["name"]) for e in state["events"]] == [("escalated", "#1")]
-    rows = status._held_rows(state["repos"][FAC], {})
+    rows = issue_rows.held_rows(state["repos"][FAC], {})
     assert rows[0][0] == "escalated" and "輪" in str(rows[0][2])
     assert pair_settle.observe_pairs(world, state, tmp_path) == {} and len(state["events"]) == 1
 
