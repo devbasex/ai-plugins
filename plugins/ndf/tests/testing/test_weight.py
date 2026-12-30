@@ -202,3 +202,96 @@ def test_lint_whose_runner_is_a_launcher_is_recognized_by_its_command_only():
     suite = {**TYPECHECK, "runner": "npm", "command": "CI=1 npm run typecheck"}
     assert weight.is_lint("npm run typecheck", [suite])
     assert not weight.is_lint("npm install", [suite])
+
+
+# --- PHP の打ち方（#7736） ---
+
+PHPUNIT = {"name": "unit", "runner": "phpunit", "command": "docker compose exec -T app ./vendor/bin/phpunit"}
+PHPSTAN = {"name": "stan", "runner": "phpstan", "kind": "lint", "command": "docker compose exec -T app ./vendor/bin/phpstan analyse"}
+
+
+@pytest.mark.parametrize(
+    ("command", "kind", "scoped_kind"),
+    [
+        ("php vendor/bin/phpunit", "whole", "whole"),
+        ("php -d memory_limit=1G vendor/bin/phpunit tests/ATest.php", None, "scope"),
+        ("php artisan test", "whole", "whole"),
+        ("./artisan test", "whole", "whole"),
+        ("docker compose exec -T app php artisan test", "whole", "whole"),
+        ("php artisan --env=testing test --parallel", "scope", "scope"),
+        ("php artisan test tests/Feature/ATest.php", None, "scope"),
+        ("php artisan migrate", None, None),
+        ("php artisan make:test ATest", None, None),
+        ("docker compose exec -T app php artisan migrate", None, None),
+        ("php -v", None, None),
+    ],
+)
+def test_php_and_artisan_run_the_phpunit_suite(command, kind, scoped_kind):
+    assert weight.classify(command, [PHPUNIT]) == kind
+    assert weight.classify(command, [PHPUNIT], scoped=True) == scoped_kind
+
+
+def test_artisan_test_is_heavy_only_with_a_phpunit_suite():
+    assert not weight.is_heavy("php artisan test", SUITES, scoped=True)
+
+
+@pytest.mark.parametrize(
+    ("command", "lint"),
+    [
+        ("php vendor/bin/phpstan analyse", True),
+        ("php -d memory_limit=1G vendor/bin/phpstan analyse", True),
+        ("composer stan", True),
+        ("composer check", True),
+        ("composer test", False),
+        ("composer install", False),
+        ("php artisan migrate", False),
+    ],
+)
+def test_php_and_composer_run_the_phpstan_suite(command, lint):
+    assert weight.is_lint(command, [PHPSTAN], scripts=_composer_scripts) is lint
+
+
+def _composer_scripts(directory):
+    """composer.json のあるディレクトリごとの scripts。"""
+    return {
+        ".": {
+            "test": "vendor/bin/phpunit",
+            "laravel": ["@php artisan config:clear --ansi", "@php artisan test"],
+            "stan": "@php vendor/bin/phpstan analyse",
+            "check": ["@stan", "@composer test"],
+            "fixed": "phpunit @no_additional_args",
+            "loop": ["@loop", "echo done"],
+            "format": "pint",
+            "broken": {"not": "a script"},
+            "post-install-cmd": ["Vendor\\Class::method", 3],
+        },
+        "api": {"unit": "phpunit"},
+    }.get(directory, {})
+
+
+@pytest.mark.parametrize(
+    ("command", "kind", "scoped_kind"),
+    [
+        ("composer test", "whole", "whole"),
+        ("composer laravel", "whole", "whole"),
+        ("composer check", "whole", "whole"),  # ほかの scripts を呼ぶ
+        ("composer run-script test", "whole", "whole"),
+        ("docker compose exec -T app composer test", "whole", "whole"),
+        ("composer test -- tests/ATest.php", None, "scope"),  # 後ろの語は scripts のコマンドへ渡る
+        ("composer fixed -- tests/ATest.php", "whole", "whole"),
+        ("cd api && composer unit", "whole", "whole"),  # scripts は打つディレクトリの composer.json から読む
+        ("composer -d api unit", "whole", "whole"),
+        ("composer --working-dir=api unit", "whole", "whole"),
+        ("composer unit", None, None),
+        ("composer install", None, None),
+        ("composer require --dev phpunit/phpunit", None, None),
+        ("composer format", None, None),
+        ("composer broken", None, None),
+        ("composer post-install-cmd", None, None),
+        ("composer loop", None, None),
+        ("composer", None, None),
+    ],
+)
+def test_composer_script_is_judged_by_its_contents(command, kind, scoped_kind):
+    assert weight.classify(command, [PHPUNIT], scripts=_composer_scripts) == kind
+    assert weight.classify(command, [PHPUNIT], scoped=True, scripts=_composer_scripts) == scoped_kind

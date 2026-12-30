@@ -176,7 +176,7 @@ def test_承認の必要な_Issue_は見直しの後に承認の質問を_1_件�
 @pytest.mark.parametrize(
     "named",
     ["", f"- [ ] {ROW}\n"],
-    ids=["AI が種類で求めた（先に作るかの判定が Off）", "受け入れ条件に行がある"],
+    ids=["AI が種類で求めた（設計書か画面モックを先に作るかの判定が Off）", "受け入れ条件に行がある"],
 )
 def test_要求の承認で止まった行に_停止理由の道筋が付く(repo: Path, named: str) -> None:
     outside = _Run(repo, World(BODY + named), "new_feature", _review(to_decide=[]))

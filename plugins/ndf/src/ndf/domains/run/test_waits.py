@@ -16,8 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf import slot_pool
 from ndf.domains.run import children
-from ndf.testing import wait_marks
+from ndf.testing import slots, wait_marks
 
 FOLDER = "test-waits"
 # 記録の `waiting` の種類（`order.waiting_text` が読む。記録には書かず、`ndf run --status` がマーカーから読む）
@@ -53,9 +54,14 @@ def call_marks() -> Iterator[tuple[dict[str, str], Optional[Callable[[], float]]
 
 
 def waiting(folder: Path, number: int) -> Optional[dict[str, Any]]:
-    """Issue `number` の子が今まさにテストのスロットを待っていれば、待ち（種類 `test`・待ち始めた時刻）。待っていなければ None。"""
+    """Issue `number` の子が今まさにテストのスロットを待っていれば、待ち（種類 `test_slot`・待ち始めた時刻・スロットを使っている実行の文）。待っていなければ None。"""
     path = marks_folder(folder, number)
     since = wait_marks.waiting_since(path) if path.is_dir() else None
     if since is None:
         return None
-    return {"kind": KIND, "issues": [], "since": datetime.fromtimestamp(since, timezone.utc).isoformat(timespec="seconds")}
+    return {
+        "kind": KIND,
+        "issues": [],
+        "since": datetime.fromtimestamp(since, timezone.utc).isoformat(timespec="seconds"),
+        "reason": slot_pool.holders_text(slots.slots_location()),
+    }

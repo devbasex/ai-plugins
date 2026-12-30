@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/dependency_judge.schema.json",
+  "title": "依存を上げるか見送るかの判断",
+  "description": "Tool を持たない AI が、依存の新しいバージョンの変更の説明を読み、1 回の呼び出しで返す判断（#7716）。見送りの根拠はスクリプトが資料と照らし、根拠の無い見送りは「上げる」に直す。Issue の作り先・題・件数の項目は持たない",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision", "reason", "evidence", "changes"],
+  "properties": {
+    "decision": {"enum": ["upgrade", "skip"], "description": "上げるか見送るか"},
+    "reason": {"type": "string", "minLength": 1, "maxLength": 200, "description": "判断の理由"},
+    "evidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["kind", "quote"],
+      "description": "見送る根拠。上げるなら null",
+      "properties": {
+        "kind": {"enum": ["defect", "vulnerability", "incompatible", null], "description": "根拠の種類"},
+        "quote": {"type": "string", "description": "資料から 1 字も変えずに抜いた文"}
+      }
+    },
+    "changes": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "使う側のコードを直す必要のある、壊れる変更",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description", "terms"],
+        "properties": {
+          "description": {"type": "string", "minLength": 1, "maxLength": 200, "description": "何が壊れるか"},
+          "terms": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {"type": "string", "pattern": "^[A-Za-z0-9_.@/-]{1,80}$"},
+            "description": "使っている所をコードから探す語"
+          }
+        }
+      }
+    }
+  }
+}

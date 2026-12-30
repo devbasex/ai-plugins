@@ -73,7 +73,7 @@ def test_設計の承認を待つ_Issue_は_質問を取り下げて要求の承
     monkeypatch.setenv("NDF_FEATURE_DESIGN_FIRST", "1")
     world = World(WAITING)
     entry = _cycle(world, main)
-    (old,) = _asked(main)  # 先に作るかの判定が働く間に出した設計の承認の質問
+    (old,) = _asked(main)  # 設計書か画面モックを先に作るかの判定が働く間に出した設計の承認の質問
     assert old["decide"]["condition"] == DESIGN and old["state"] == store.WAITING
 
     monkeypatch.setenv("NDF_FEATURE_DESIGN_FIRST", "0")

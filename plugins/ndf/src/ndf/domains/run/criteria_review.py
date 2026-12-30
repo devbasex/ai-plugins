@@ -95,7 +95,7 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
 
 
 def _settle_before_coding(job: Job, step: Mapping[str, Any]) -> bool:
-    """先に作るかの判定で、要求の承認を求めない Issue の見直しを済ませたか（#7278）。求める Issue と、判定していない Issue なら偽。"""
+    """設計書か画面モックを先に作るかの判定で、要求の承認を求めない Issue の見直しを済ませたか（#7278）。求める Issue と、判定していない Issue なら偽。"""
     body, left = _issue_body(job), _merged_unmet(job)
     first = design_judge.follows_first(job, body, left)
     initial = not step[design_judge.STEP]["requirement"]
@@ -109,7 +109,7 @@ def _settle_before_coding(job: Job, step: Mapping[str, Any]) -> bool:
     gone = design_move.unneeded(body, first, initial)
     if any(gone):
         job.outside.withdraw_approvals(job.number, gone)
-        job.say("先に作るかの判定で必要でなくなった、作る前の承認を取り下げた")
+        job.say("設計書か画面モックを先に作るかの判定で必要でなくなった、作る前の承認を取り下げた")
         body = _issue_body(job)
     if not unasked:
         return False

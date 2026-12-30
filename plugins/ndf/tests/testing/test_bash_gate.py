@@ -101,6 +101,35 @@ def test_test_inside_docker_compose_is_wrapped(project, ndf_bin):
     assert updated["description"] == "テスト" and updated["timeout"] == bash_gate.BASH_TIMEOUT_MS
 
 
+def test_composer_script_that_runs_the_test_is_wrapped_and_takes_the_slot(project, ndf_bin, monkeypatch, capsys):
+    (project / "composer.json").write_text(json.dumps({"scripts": {"test": "@php vendor/bin/fakerun"}}))
+    assert bash_gate.decide(_payload(project, "composer install"), str(ndf_bin), environ={}) is None
+
+    words = _wrapped_words(bash_gate.decide(_payload(project, "composer test"), str(ndf_bin), environ={}))
+    _no_wait(monkeypatch)
+    with _whole_test_held(project):
+        assert command.main(words[2:]) == causes.exit_code("wait_timeout")
+
+
+@pytest.mark.parametrize("text", ["kill 12; composer -d sub test", "kill 12; cd sub && composer test"])
+def test_command_before_a_heavy_composer_script_is_sent_back(project, ndf_bin, text):
+    # scripts は移動先の composer.json で見分ける。見落とすと kill ごと包まれてスロットを待つ（#7737）
+    (project / "sub").mkdir()
+    (project / "sub" / "composer.json").write_text(json.dumps({"scripts": {"test": "@php vendor/bin/fakerun"}}))
+
+    out = bash_gate.decide(_payload(project, text), str(ndf_bin), environ={})["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "kill 12" in out["permissionDecisionReason"]
+
+
+def test_composer_script_that_runs_the_lint_is_wrapped_when_lint_waits(project, ndf_bin):
+    suites = [{"name": "stan", "runner": "phpstan", "kind": "lint", "command": "vendor/bin/phpstan analyse"}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+    (project / ".ndf" / "resources.json").write_text(json.dumps({"lint_slots": {"max_runs": 1}}))
+    (project / "composer.json").write_text(json.dumps({"scripts": {"stan": "phpstan analyse"}}))
+
+    assert _wrapped_words(bash_gate.decide(_payload(project, "composer stan"), str(ndf_bin), environ={}))
+
+
 def test_scoped_test_is_wrapped_only_when_the_setting_asks(project, ndf_bin, tmp_path, monkeypatch, capsys):
     text = "fakerun tests/test_a.py"
     assert bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}) is None
@@ -143,6 +172,47 @@ def test_whole_test_is_refused_with_a_reason_when_tests_run_on_ci_only(project, 
     assert "updatedInput" not in out
     # 範囲を絞ったテストは断らずに包む
     assert _wrapped_words(bash_gate.decide(_payload(project, "fakerun -n 4 tests/test_a.py"), str(ndf_bin), environ={}))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "kill 12; sleep 1; fakerun tests -n 2",
+        "git status && fakerun .",
+        "cd sub\npkill -f fakerun\nfakerun .",
+        "kill 12 | cat; fakerun .",
+        "python3 - <<'E'\nprint(1)\nE\nfakerun .",
+    ],
+)
+def test_a_command_before_the_heavy_test_is_not_made_to_wait_for_the_slot(project, ndf_bin, text):
+    # 前の kill までスロットを待つと、止めたいテストが終わるまで動かない（#7737）。理由を返して断り、分けて打たせる
+    decided = bash_gate.decide(_payload(project, text), str(ndf_bin), environ={})
+
+    assert decided is not None
+    out = decided["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "分けて" in out["permissionDecisionReason"]
+    assert "updatedInput" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "cd sub && export A=1; B=2; set -o pipefail; fakerun -n 2 tests | tail -5",  # シェルの状態を変えるだけのコマンド
+        "ls tests/*.py | xargs fakerun -n 2",  # 重いテストへ渡すパイプ
+        "fakerun . ; kill 12",  # 後ろのコマンド
+        "cat <<'EOF' > memo.txt\nfakerun .\nEOF",  # ヒアドキュメントの中身は、コマンドとして読まない
+    ],
+)
+def test_commands_that_cannot_or_need_not_be_split_are_wrapped_together(project, ndf_bin, text):
+    assert _wrapped_words(bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}))[4] == text
+
+
+def test_a_declared_suite_command_is_wrapped_as_it_is(project, ndf_bin):
+    text = "./prepare && fakerun ."
+    suites = [{"name": "fake", "runner": "fakerun", "command": text}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+
+    assert _wrapped_words(bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}))[4] == text
 
 
 @pytest.mark.parametrize(

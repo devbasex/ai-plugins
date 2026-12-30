@@ -34,7 +34,6 @@ from ndf.domains.relay import (
     launch_inputs,
     launch_target,
     markers,
-    signals,
     stop_signal,
     switch_decide,
     wrapper,
@@ -327,8 +326,8 @@ def test_5215_the_first_start_checks_the_version_with_the_launch_id_it_starts_wi
     envs: list = []
     monkeypatch.setattr(cli_floor, "require", lambda name, exe, env, cwd: envs.append(env) or False)
     ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh())
-    launches = {e.get(signals.LAUNCH_ENV) for e in envs if e is not None} - {None}
-    assert launches == {spawn.calls[0][1][signals.LAUNCH_ENV]}
+    launches = {e.get("NDF_RELAY_LAUNCH") for e in envs if e is not None} - {None}
+    assert launches == {spawn.calls[0][1]["NDF_RELAY_LAUNCH"]}
 
 
 # ---------------------------------------------------------------- 受け入れ条件 6: どれも取れない

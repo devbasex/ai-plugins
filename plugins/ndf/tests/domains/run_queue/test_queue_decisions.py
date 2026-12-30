@@ -666,10 +666,11 @@ def test_決まらないまま質問を取り下げても_行が残っていれ�
     assert _states(main) == [store.RETRACTED, store.WAITING]
 
 
-def test_必要でなくなって取り下げた承認は_行が残っていても出し直さない(main: Path) -> None:
+@pytest.mark.parametrize("why", [requirement_gate.WITHDRAWN, "先に作るかの判定で、この承認は必要でなくなった"], ids=["今の文", "前の文"])
+def test_必要でなくなって取り下げた承認は_行が残っていても出し直さない(main: Path, why: str) -> None:
     world = World(f"本文\n\n## 着手の条件\n\n- {DESIGN}\n")
     entry = _cycle(world, main)
-    _retract(main, requirement_gate.WITHDRAWN)
+    _retract(main, why)
     _cycle(world, main, entry)
     assert _states(main) == [store.RETRACTED]
 

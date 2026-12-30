@@ -1,0 +1,8 @@
+{
+  "summary": "外部モジュールの新しいバージョンを、公開から待つ秒（#7716）。7 日。リポジトリに待つ日数の決まりがあれば、そちらに合わせる。Renovate の CLI 自身のバージョンを選ぶときも同じ秒を待つ",
+  "seconds": 604800,
+  "read_by": [
+    "ndf.domains.queue.dependency_look",
+    "ndf.domains.queue.dependency_renovate"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "summary": "更新の検索に使う Renovate の CLI（#7716）。seconds は導入と検索のそれぞれ 1 回の上限（2026-12-30 の実測で導入 58 秒、検索 24〜69 秒）、interval は CLI を取得し直す間隔（7 日）",
+  "seconds": 600,
+  "interval": 604800,
+  "read_by": [
+    "ndf.domains.queue.dependency_renovate"
+  ]
+}

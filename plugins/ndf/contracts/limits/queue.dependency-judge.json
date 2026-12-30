@@ -1,0 +1,8 @@
+{
+  "summary": "新しいバージョンへ上げるか見送るかの判断（#7716）。seconds は AI の 1 回の呼び出しの上限、max_chars は渡す材料 1 件の文字数の上限",
+  "seconds": 300,
+  "max_chars": 20000,
+  "read_by": [
+    "ndf.domains.queue.dependency_judge"
+  ]
+}

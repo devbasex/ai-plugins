@@ -105,7 +105,7 @@ def _run(command: str, wait_limit: int | None) -> int:
     try:
         limits, scoped = _load_limits(cwd, wait_limit)
         # スロットの記録の種類は AI の直接の実行（direct）。静的解析は設定の `lint_slots` があるときだけスロットを取る（#6714）
-        heavy = weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped)
+        heavy = weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped, scripts=declared.composer_scripts(cwd))
         kind = slots.DIRECT if heavy else limits_mod.lint_kind(command, cwd)
     except limits_mod.SlotConfigError as exc:
         return _stopped("invalid", str(exc), items=[{"detail": item} for item in exc.items])

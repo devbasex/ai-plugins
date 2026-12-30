@@ -76,11 +76,6 @@ def following_wait(after: int) -> dict[str, Any]:
     return result.command(TOOL_NAME, "--wait", "--after", str(after))
 
 
-def newest_seq(folder: Path) -> int:
-    """今の計画の最後の事象の番号。"""
-    return events.last_number(_read(folder))
-
-
 def first_unread(folder: Path) -> int:
     """新しい窓口が待ち始める番号。前の窓口へ渡していない人の回答があれば、その手前（#7633）。無ければ最後の番号。"""
     state, window = _read(folder), queue_window.last_window(folder)
@@ -92,8 +87,8 @@ def first_unread(folder: Path) -> int:
 
 
 def first_wait(folder: Path) -> dict[str, Any]:
-    """今の計画の最後の事象の後から待つ、最初の待ちのコマンド。"""
-    return following_wait(newest_seq(folder))
+    """最初の待ちのコマンド。窓口へ渡していない人の回答があれば、その手前から待つ（#7729）。"""
+    return following_wait(first_unread(folder))
 
 
 def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -> Seen:

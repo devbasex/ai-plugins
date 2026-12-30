@@ -74,6 +74,7 @@ from ndf.domains.relay.wrapper_launch import (
     Launched,
     LaunchSteps,
 )
+from ndf.domains.relay.wrapper_session import SessionSteps
 from ndf.domains.relay.wrapper_stop import StopSteps
 from ndf.domains.relay.wrapper_update import NO_UPDATE_REASON, UpdateSteps  # noqa: F401 NO_UPDATE_REASON は今の名前で引ける
 
@@ -163,6 +164,7 @@ class Section:
     account: Optional[str]
     child: Any
     launch: str
+    left: list[str] = field(default_factory=list)  # この起動が前に使っていた会話の ID（古い順。`wrapper_session`）
     screen: bytearray = field(default_factory=bytearray)
     last_output: float = 0.0
     handover_asked: bool = False
@@ -265,6 +267,7 @@ class Wrapper(
     UpdateSteps,
     HandoffSteps,
     ExtensionSteps,
+    SessionSteps,
 ):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
@@ -542,19 +545,6 @@ class Wrapper(
         self._follow_session(sec, nxt.get("session_id"))
         return nxt
 
-    def _follow_activity(self, sec: Section) -> None:
-        """今の起動の Stop が書いた活動の記録から、自動要約の後の会話の ID を追う（#6212）。"""
-        record = signals.read_activity(self.dir)
-        if record is not None and record.get("launch") == sec.launch:
-            self._follow_session(sec, record.get("session_id"))
-
-    def _follow_session(self, sec: Section, session: Any) -> None:
-        """今の子の会話の ID が変わっていれば追う。会話の記録・再開（`--resume`）・`wrapper.json` はこの ID を使う。"""
-        if isinstance(session, str) and session != sec.session_id and signals.SESSION_ID_RE.fullmatch(session):
-            self._log({"kind": "session_moved", "from": sec.session_id, "to": session})
-            context_extension.follow_conversation(self.dir, sec.session_id, session)
-            sec.session_id = session
-
     def _age(self, written_at: str) -> float:
         """ISO の時刻から今（壁時計）までの秒。読めない時刻は `SignalError`（今の時刻へ倒さない）。"""
         try:
@@ -652,6 +642,7 @@ class Wrapper(
     def _take_over_running(self, step: switch_decide.Step, sec: Section, choice: Choice, reason: str) -> Optional[Ended]:
         """子を止めた会話を、別の起動先の新しい会話へ引き継ぐ（#6653）。別のアカウントで `--resume` すると Claude Code が
         確認画面で止まるので、前の会話の記録の場所と替えた理由の 1 行を渡す（#6360 の引継ぎと同じ文）。"""
+        self._back_to_recorded(sec)
         new = str(uuid.uuid4())
         self._log({"kind": TAKEOVER, "from": sec.session_id, "to": new, "account": sec.account, "reason": step.reason})
         ended = self._before_start(update=False, at=AT_SAME)
@@ -678,6 +669,7 @@ class Wrapper(
         ended = self._before_start(update=False, at=AT_HANDOVER if step.kind == "handover" else AT_SAME)
         if ended is None:
             # 会話の記録が無ければ `--resume` で開けないので、同じ ID の新しい会話で起動し、続けさせる 1 行も送らない（#6654）
+            self._back_to_recorded(sec)
             recorded = self._recorded(sec)
             prompt = step.prompt if recorded else ""
             req = Launch(sec.number, sec.session_id, choice, prompt, resume=recorded, kind=step.kind, reason=reason)

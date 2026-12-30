@@ -18,10 +18,13 @@ from .test_run_requirement_snapshot import _drive, _Edited
 MOCK_FIRST = {"screen_mock": True, "design_document": False, "row": "新しいページかパネルを作る", "reason": "一覧のページを\n足す"}
 WRITTEN = "- 先に作る（画面モック）: 新しいページかパネルを作る（理由: 一覧のページを 足す）"
 
+# 見出しを改める前（#7739）の Issue の本文に残る見出し
+OLD_HEADING = "## 先に作るか"
+
 
 @pytest.fixture(autouse=True)
 def _design_first_off() -> None:
-    """conftest の同じ名前の fixture を上書きし、先に作るかの判定を止めない。"""
+    """conftest の同じ名前の fixture を上書きし、設計書か画面モックを先に作るかの判定を止めない。"""
 
 
 def _with(row: str) -> str:
@@ -52,6 +55,39 @@ def test_着手のときに_AI_が基準に当てて判定し_結果と当たっ
     guideline = (Path(__file__).parents[3] / design_judge.GUIDELINE).read_text(encoding="utf-8").strip()
     assert guideline in outside.design_asked[0]
     assert data[design_judge.KEY] == {"first": True, "makes": [MOCK], "why": WRITTEN.partition(": ")[2]}
+
+
+def test_判定は_何を先に作るかが分かる見出しの下に書き_利用者への知らせも同じ言い方にする(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set(repo)
+    outside = _issue(repo)
+    _drive(repo, outside)
+    assert f"\n## 設計書か画面モックを先に作るか\n\n{WRITTEN}\n" in outside.body
+    assert f"設計書か画面モックを先に作るかの判定: {WRITTEN.removeprefix('- ')}" in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_古い見出しの判定にも_AI_に聞かずに従い_章を足さない(repo: Path, newline: str) -> None:
+    _set(repo)
+    outside = _issue(repo, f"{BODY}\n{OLD_HEADING}\n\n- 先に作らない: 今ある部品を足すだけ\n".replace("\n", newline))
+    data = _drive(repo, outside)
+    assert data["status"] == "done", data["reason"]
+    assert data[design_judge.KEY] == {"first": False, "makes": [], "why": "今ある部品を足すだけ"}
+    assert outside.design_asked == [] and design_first.HEADING not in outside.body
+
+
+def test_古い見出しの章を書き直すと_新しい見出しの_1_つの章になる(repo: Path) -> None:
+    _set(repo)
+    outside = _issue(repo, f"{BODY}\n{OLD_HEADING}\n\n## 補足\n\n急がない\n")
+    _drive(repo, outside)
+    assert _written(outside) == WRITTEN
+    assert (outside.body.count(design_first.HEADING), OLD_HEADING in outside.body) == (1, False)
+    assert start_conditions.section_text(outside.body, "## 補足") == "急がない"
+
+
+def test_古い見出しの判定も_人が書いた所に数えない() -> None:
+    assert leftover.authored_hash(f"{BODY}\n{OLD_HEADING}\n\n{WRITTEN}\n") == leftover.authored_hash(BODY)
 
 
 def test_起票のときに書かれた判定があれば_AI_に聞かずに従う(repo: Path) -> None:
@@ -110,7 +146,7 @@ def test_判定の章を読めなければ_書き方を示して止まり_人の
     outside = _issue(repo, _with("モックから作ってほしい"))
     data = _drive(repo, outside)
     assert (data["status"], outside.design_asked, _written(outside)) == ("stopped", [], "モックから作ってほしい")
-    assert design_first.HEADING in data["reason"]
+    assert "`## 設計書か画面モックを先に作るか` を読めない" in data["reason"]
 
 
 @pytest.mark.parametrize(

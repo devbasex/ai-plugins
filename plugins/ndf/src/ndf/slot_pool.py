@@ -44,6 +44,8 @@ CLI_KIND = "llm-cli"
 # テストと静的解析の種類。静的解析はテストと別の本数で数える（#6714）
 TEST_KIND = "test-run"
 LINT_KIND = "lint"
+# 人が読む文に、実行を 1 件ずつ書く種類の名前
+_KIND_NAMES = {TEST_KIND: "テスト", LINT_KIND: "静的解析"}
 KINDS = frozenset({CLI_KIND, TEST_KIND, LINT_KIND})
 
 
@@ -169,6 +171,16 @@ def _counted(owners: Mapping[int, Mapping[str, object]], uncounted: Collection[s
     動く間は検査の工程のテストが流れない（#6374）。
     """
     return [description for description in owners.values() if description.get("kind") not in uncounted]
+
+
+def holders_text(directory: Path) -> str:
+    """スロットを使っている実行の一覧の文（`--status` の待ちの理由に添える。#7737）。AI の起動は本数にまとめる。無ければ空。"""
+    rows = [description for _, description in sorted(_live_owners(directory).items())]
+    clis = sum(row.get("kind") == CLI_KIND for row in rows)
+    named = [
+        f"{_KIND_NAMES[str(row['kind'])]} pid {row.get('pid')}（{row.get('worktree')}）" for row in rows if row.get("kind") in _KIND_NAMES
+    ]
+    return "・".join(named + ([f"AI {clis} 本"] if clis else []))
 
 
 def held_mib(directory: Path) -> int:

@@ -47,7 +47,7 @@ class DesignOps:
         design_move.ask_requirement(self._issues(main), number)
 
     def withdraw_approvals(self: Any, main: str, number: int, gone: design_move.Approvals) -> None:
-        """Issue の、先に作るかの判定で必要でなくなった作る前の承認を取り下げる（#7278）。"""
+        """Issue の、設計書か画面モックを先に作るかの判定で必要でなくなった作る前の承認を取り下げる（#7278）。"""
         design_move.withdraw_approvals(self._issues(main), number, gone)
 
     def keep_approved_design(self: Any, main: str, question: Mapping[str, Any]) -> None:

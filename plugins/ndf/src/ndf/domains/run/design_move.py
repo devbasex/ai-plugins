@@ -46,7 +46,7 @@ def is_waiting(body: str, unmet: Sequence[str] = ()) -> bool:
 def design_approved(body: str) -> bool:
     """本文 `body` に、設計を承認した記録があるか。「変更要求」の回答と、要求の承認に置き換えた行・取り下げた行は承認と読まない（#7278）。"""
     records = criteria_marks.design_records(body, (leftover.PROGRESS_SECTION, criteria_marks.NOTES_HEADING))
-    return any(not criteria_marks.asks_change(r) and REPLACED not in r and requirement_gate.WITHDRAWN not in r for r in records)
+    return any(not criteria_marks.asks_change(r) and REPLACED not in r and requirement_gate.WITHDRAWN_MARK not in r for r in records)
 
 
 def replace_design(issues: start_conditions.Sections, number: int, unmet: Sequence[str] = ()) -> bool:
@@ -73,7 +73,7 @@ class Approvals(NamedTuple):
 
 
 def unneeded(body: str, first: Optional[bool], initial: bool) -> Approvals:
-    """本文 `body` で待っている作る前の承認のうち、先に作るかの判定 `first`（まだなら None）で必要でなくなったもの（#7278）。
+    """本文 `body` で待っている作る前の承認のうち、設計書か画面モックを先に作るかの判定 `first`（まだなら None）で必要でなくなったもの（#7278）。
 
     先に作る Issue は設計の承認だけを取る。初期開発のモード（`initial`）では、先に作らない Issue はどちらも取らない。判定がまだでも、
     どちらに決まっても要求の承認は必要ない。人が受け入れ条件で求めた要求の承認は、初期開発でも残す。一度取り下げた後にまた求めた承認も、
@@ -126,7 +126,7 @@ def _asks_design(line: str, row: str) -> bool:
 
 def _withdrawn_row(line: str, gone: Approvals) -> str:
     found = start_conditions.condition_of(line)
-    if found is None or (found["checked"] and not criteria_marks.asks_change(line)) or requirement_gate.WITHDRAWN in line:
+    if found is None or (found["checked"] and not criteria_marks.asks_change(line)) or requirement_gate.WITHDRAWN_MARK in line:
         return line
     requirement, design = requirement_gate.is_requirement(found["text"]), criteria_marks.mentions_design(found["text"])
     return f"- [x] {found['text']}（{requirement_gate.WITHDRAWN}）" if gone.requirement and requirement or gone.design and design else line

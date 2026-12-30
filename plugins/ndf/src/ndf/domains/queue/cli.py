@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import cli
+from ndf.adapters import run_log
 from ndf.contracts import limits, result
 from ndf.core import places, settings
 from ndf.core import tracker as issue_tracker
@@ -125,6 +126,7 @@ from ndf.domains.queue import (
     operations,
     pause,
     plan,
+    plan_signal,
     priority,
     queue_order,
     reflect_answers,
@@ -141,7 +143,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION, issue_name
 from ndf.domains.relay import queue_window, signals
-from ndf.domains.run import detach, flow, record, release, spend
+from ndf.domains.run import detach, flow, record, release, spend, status_signal
 from ndf.domains.settings import write
 
 if TYPE_CHECKING:
@@ -781,6 +783,7 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path, warnings: list[st
     other = runner.live_runner(folder)
     if other is not None:
         return _join(folder, main, other, args.resume, warnings)
+    run_log.leave_relay(os.environ)  # 計画が起動するすべての子へ、始めた会話の中継の記録の保存先を渡さない（#7709）
     runner.write(folder, _attach_command(args))
     # 外の口（GitHub・AI の依存）は、状態を読むだけの口では読まない
     world = importlib.import_module("ndf.domains.queue.world").World(
@@ -826,6 +829,7 @@ def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main
 
 
 def main(argv: list[str]) -> int:
+    status_signal.register_reader(status_signal.PLAN, plan_signal.read_plan_signal)
     try:
         return _dispatch(argv)
     except (settings.SettingsError, write.Refused) as exc:

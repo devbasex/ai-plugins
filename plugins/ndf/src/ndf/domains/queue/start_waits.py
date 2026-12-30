@@ -53,7 +53,7 @@ COUNT_EVERY = "queue.count"
 REDESIGN, REDESIGNING = "redesign", "redesigning"
 # 条件待ちの行の項目の名前: 要求の承認を待つか、承認の後にまだ作っていないか（`criteria_marks.builds_next`。#7077）
 BUILDS = "builds"
-# 条件待ちの行の項目の名前: 先に作るかの判定（まだなら None）と、初期開発か（`UNNEEDED` の添字）ごとの必要でなくなった作る前の承認（`design_move.unneeded`。#7278）
+# 条件待ちの行の項目の名前: 設計書か画面モックを先に作るかの判定（まだなら None）と、初期開発か（`UNNEEDED` の添字）ごとの必要でなくなった作る前の承認（`design_move.unneeded`。#7278）
 FIRST, UNNEEDED = "design_first", "unneeded"
 # 条件待ちの行の項目の名前: 設計の承認が済み、実装するものが残っていないか（`design_only.is_settled`。#7400）
 DESIGNED = "designed"

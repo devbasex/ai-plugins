@@ -253,6 +253,9 @@ class Fake:
     def launch(self, main: str, number: int) -> None:
         self.calls.append(("launch", number))
 
+    def pull_ended(self, main: str, url: str) -> Any:
+        return None  # 承認を待つ PR は、外でマージも閉じもされていない
+
     def approval(self, main: str, number: int) -> dict[str, Any]:
         return dict(MATERIAL)
 

@@ -105,7 +105,7 @@ def asked(main: str) -> dict[Key, dict[str, Any]]:
 
 def _retracted_open(question: Mapping[str, Any]) -> bool:
     """質問 `question` を、決まらないまま取り下げたか。承認が必要でなくなって取り下げたもの（`requirement_gate.WITHDRAWN`）は除く。"""
-    return question["state"] == files.RETRACTED and question[files.RETRACTED]["reason"] != requirement_gate.WITHDRAWN
+    return question["state"] == files.RETRACTED and requirement_gate.WITHDRAWN_MARK not in question[files.RETRACTED]["reason"]
 
 
 def _question_of(done: Mapping[Key, Mapping[str, Any]], key: Key) -> Optional[Mapping[str, Any]]:

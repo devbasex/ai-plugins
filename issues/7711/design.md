@@ -275,6 +275,7 @@ sequenceDiagram
 | 変更要求を、別のマシンの記録だけに残した | この設計では見つけられない。同じ移す元の計画を 2 台で流す場合だけで、値が変われば今の設計書との比較で断る |
 | 移す先のリモート（既定は `origin`）が無い・GitHub でない | どのリポジトリか確かめられないので断る |
 | リポジトリの名前を変えた | 表の名前と合わず断る |
+| NDF を、この変更の前のバージョンへ戻す | 記録の形の番号が 2 に上がり、前のバージョンが読める範囲（1〜1）を外れる。新しい欄のある質問の記録は、前のバージョンでは読めない |
 | 質問の表示を読む側（nd-factory など）が、新しい欄を知らない | 書ける値は「分かったこと」の文にも入るので、欄を読まなくても人に届く |
 
 ### 代表のリポジトリでの振る舞い
@@ -330,7 +331,7 @@ sequenceDiagram
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/design_settings.py`（新設） | 章を読んで行の並びか誤りの理由を返す | 5 |
-| `plugins/ndf/src/ndf/domains/queue/design_world.py`・`decisions.py` | 先頭のコミットの設計書を読み、`decide.settings` と読めない理由を質問に入れる | 2 |
+| `plugins/ndf/src/ndf/domains/queue/design_world.py`・`decisions.py`・`world.py` | 先頭のコミットの設計書を読み、`decide.settings` と読めない理由を質問に入れる | 2 |
 | `plugins/ndf/src/ndf/domains/ask/forwarding.py`・`cli.py` | 書ける値の行を足す。回答に `by_ai` を残す | 1・2 |
 | `plugins/ndf/src/ndf/domains/queue/ask_overlap.py` | 書ける値の行が違う質問へは、前の承認資料を付け替えない | 2 |
 | `plugins/ndf/src/ndf/domains/ask/files.py` | `by_ai` と使用済みの記録の名前を持ち、受けなかった回答を読む | 1・3・4 |
@@ -338,7 +339,7 @@ sequenceDiagram
 | `plugins/ndf/src/ndf/domains/ask/setting_choice.py` | `claim_choice` が書く値の全体も受け、質問の種類で分ける。使用済みにする関数と、根拠の承認を返す | 6 |
 | `plugins/ndf/src/ndf/domains/settings/write.py`・`cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py` | 根拠の承認を変更の記録に残す。`--choice` の説明を直す | 6 |
 | `plugins/ndf/src/ndf/domains/project/strategy_write.py` | 書くものが無ければ、承認を使用済みにしない | 4 |
-| `plugins/ndf/contracts/` | `schemas/ask.schema.json`・`schemas/internal/settings-changes.schema.json`・`domains/ndf-files.json` に、上の欄と行を足す | 1・2・4 |
+| `plugins/ndf/contracts/` | `schemas/ask.schema.json`・`schemas/internal/settings-changes.schema.json`・`domains/ndf-files.json` に、上の欄と行を足す。`record-format.json` の、記録の形の番号を 1 から 2 へ上げる | 1・2・4 |
 | `plugins/ndf/skills/development-workflow/references/project-analysis.md` | 「守りに関わる設定は人が選ぶ」に、設計の承認を使う手順を足す | 6 |
 
 `ask` から `queue`・`run` は読みません。設計の承認かは、`decide.settings` の有無と、今ある `approval_proof` の語「設計の承認」で見分けます。
@@ -347,7 +348,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7711 | 実装する | — | `plugins/ndf/src/ndf/core/design_settings.py`（新設）、`plugins/ndf/src/ndf/domains/ask/design_choice.py`（新設）、`plugins/ndf/src/ndf/domains/ask/setting_choice.py`、`plugins/ndf/src/ndf/domains/ask/forwarding.py`、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/ask/files.py`、`plugins/ndf/src/ndf/domains/queue/ask_overlap.py`、`plugins/ndf/src/ndf/domains/project/strategy_write.py`、`plugins/ndf/src/ndf/domains/queue/design_world.py`、`plugins/ndf/src/ndf/domains/queue/decisions.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py`、`plugins/ndf/contracts/schemas/ask.schema.json`、`plugins/ndf/contracts/schemas/internal/settings-changes.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`docs/ndf/fragments/`、`docs/glossary/terms/`、`plugins/ndf/tests/domains/`（上の単体テスト） |
+| #7711 | 実装する | — | `plugins/ndf/src/ndf/core/design_settings.py`（新設）、`plugins/ndf/src/ndf/domains/ask/design_choice.py`（新設）、`plugins/ndf/src/ndf/domains/ask/setting_choice.py`、`plugins/ndf/src/ndf/domains/ask/forwarding.py`、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/ask/files.py`、`plugins/ndf/src/ndf/domains/queue/ask_overlap.py`、`plugins/ndf/src/ndf/domains/project/strategy_write.py`、`plugins/ndf/src/ndf/domains/queue/design_world.py`、`plugins/ndf/src/ndf/domains/queue/decisions.py`、`plugins/ndf/src/ndf/domains/queue/world.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py`、`plugins/ndf/contracts/schemas/ask.schema.json`、`plugins/ndf/contracts/schemas/internal/settings-changes.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/record-format.json`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`docs/ndf/fragments/`、`docs/glossary/terms/`、`plugins/ndf/tests/domains/`（上の単体テスト） |
 
 リポジトリの分離の Skill（#7704）はまだありません。先に入っていれば、段 1 に「移す先の設定」の章を書くことと、段 2 でその承認を使うことを、この実装で足します。まだなら、#7704 の実装がこの設計書を読んで足します。
 

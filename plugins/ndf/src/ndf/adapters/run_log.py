@@ -506,7 +506,7 @@ def clip(text: str, limit: int, what: str) -> str:
 def child_process_env(extra: Optional[Mapping[str, Optional[str]]] = None) -> dict[str, str]:
     """子のプロセスへ渡す環境。今の環境へ `extra`、開いている記録の `child_env` の順に重ねる（#2338）。
 
-    `extra` の値が None の名前は子の環境から外す（#2944。親から継いだ値を子へ渡さない）。
+    `extra` の値が None の名前は子の環境から外す（#2944。親から継いだ値を子へ渡さない）。中継の子のマーカーは渡さない（`leave_relay`）。
     """
     env = dict(os.environ)
     if extra is not None:
@@ -514,7 +514,14 @@ def child_process_env(extra: Optional[Mapping[str, Optional[str]]] = None) -> di
     log = current()
     if log:
         env.update(log.child_env())
+    leave_relay(env)
     return env
+
+
+def leave_relay(env: MutableMapping[str, str]) -> None:
+    """中継の会話の記録の保存先と起動の ID を `env` から外す。残ると、下で動く `claude` の Stop が親の会話の記録を上書きする（#7709）。"""
+    for name in (identity.env_name("relay-dir"), identity.env_name("relay-launch")):
+        env.pop(name, None)
 
 
 @contextmanager

@@ -2,7 +2,7 @@
 
 [設計書](./design.md) の付表です。どのキーを公開の設定に残し、どのキーを外すかを、1 個ずつ理由と一緒に並べます。基準の語は [設計書の「置き分けの基準」](./design.md#置き分けの基準) にあります。
 
-数はコミット `71bfd59d65` の `settings.definitions()` で数えました。既定の「—」は、書かないときの値をスキーマが持たないことを表します（読む側が決めるか、値がありません）。
+数はコミット `71bfd59d65` の `settings.definitions()` で数えました。既定の「—」は、書かないときの値をスキーマが持たないことを表します（読む側が決めるか、値がありません）。起点の後に足された `queue.dependencies` は、この表の数に入れていません（[設計書の「今の姿」](./design.md#今の姿)）。
 
 ## 区分ごとの数
 
@@ -29,15 +29,15 @@
 | `release` | 27 | 12 | 15 |
 | `resources` | 6 | 6 | 0 |
 | `review` | 19 | 13 | 6 |
-| `run` | 63 | 44 | 19 |
+| `run` | 63 | 61 | 2 |
 | `runtimes` | 1 | 1 | 0 |
 | `verify` | 4 | 4 | 0 |
 | `worktree` | 11 | 11 | 0 |
-| 合計 | 249 | 188 | 61 |
+| 合計 | 249 | 205 | 44 |
 
-## 外すキー（61 個）
+## 外すキー（44 個）
 
-### 内部の設定へ移す（37 個）
+### 内部の設定へ移す（20 個）
 
 | キー | 今の既定 | 理由 |
 | --- | --- | --- |
@@ -61,23 +61,6 @@
 | `release.queue.same_failures` | `3` | 同じ失敗の繰り返しを見分ける回数。NDF の止まり方の調整 |
 | `run.conflicts` | `5` | AI のやり直しの回数の上限。今も工程の定義（`workflow/run`）が値を持つ |
 | `run.repairs` | `3` | AI のやり直しの回数の上限。今も工程の定義（`workflow/run`）が値を持つ |
-| `run.steps.build.seconds` | `5400` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.docs.seconds` | `1800` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.fix.seconds` | `3600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.fix_commit.seconds` | `3600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.fix_docs.seconds` | `1800` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.need_review.seconds` | `600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.read_guides.seconds` | `900` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.resolve.seconds` | `3600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.review.seconds` | `1800` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.review_criteria.seconds` | `900` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.review_docs.seconds` | `900` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.split.seconds` | `600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.split_built.seconds` | `600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.switch_build.seconds` | `600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.switch_deploy.seconds` | `600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.write_design.seconds` | `1800` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
-| `run.steps.write_tests.seconds` | `3600` | AI の工程が止まったと見なす秒。今も工程の定義が値を持ち、費用と速さはモデルと考える深さで選べる |
 
 ### 使う所に閉じた定数へ戻す（15 個）
 
@@ -113,9 +96,9 @@
 | `review.limits.seconds` | — | 読む所が無い。定義にも「実行には使わない」とある |
 | `review.limits.usd` | — | 読む所が無い。定義にも「実行には使わない」とある |
 
-## 公開に残すキー（188 個）
+## 公開に残すキー（205 個）
 
-名前・意味・既定の値は変えません。内訳は、守り 36 個・事実 66 個・選択 71 個・環境 15 個です。
+名前・意味・既定の値は変えません。内訳は、守り 36 個・事実 66 個・選択 71 個・環境 32 個です。
 
 | キー | 基準 | 理由 |
 | --- | --- | --- |
@@ -252,44 +235,61 @@
 | `run.steps.approve_merge.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.build.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.build.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.build.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.check.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.check_docs.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.docs.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.docs.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.docs.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.fix.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.fix.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.fix.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.fix_commit.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.fix_commit.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.fix_commit.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.fix_docs.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.fix_docs.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.fix_docs.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.merge.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.need_review.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.need_review.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.need_review.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.pr.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.preview.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.read_guides.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.read_guides.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.read_guides.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.resolve.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.resolve.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.resolve.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.review.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.review.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.review.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.review_criteria.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.review_criteria.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.review_criteria.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.review_docs.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.review_docs.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.review_docs.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.split.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.split.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.split.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.split_built.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.split_built.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.split_built.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.switch_build.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.switch_build.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.switch_build.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.switch_deploy.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.switch_deploy.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.switch_deploy.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.verify.seconds` | 環境 | テスト・CI・デプロイを待つ秒。プロジェクトの速さで変わる |
 | `run.steps.write_design.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.write_design.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.write_design.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.steps.write_tests.effort` | 選択 | 工程の AI の考える深さ。費用・速さ・仕上がりが変わる |
 | `run.steps.write_tests.model` | 選択 | 工程の AI のモデル。費用・速さ・仕上がりが変わる |
+| `run.steps.write_tests.seconds` | 環境 | AI の工程の時間切れの秒。中で流すテストの重さとマシンの速さで変わる |
 | `run.talk` | 選択 | AI の呼び方。費用と速さが変わる |
 | `runtimes.allowed` | 守り | 承認・守り・実行するコマンドの区分（守り） |
 | `verify.arrival` | 事実 | 確かめに使える環境と、届いたかの調べ方 |

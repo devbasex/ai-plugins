@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ndf.domains.hooks.guards import relay_busy
-from ndf.domains.relay import signals
+from ndf.domains.relay import procinfo, registry, signals
 
 from ._hooks import LAUNCH, SAMPLES, boom, busy, call_entry, read_sample, records, stop
 
@@ -141,3 +141,17 @@ def test_the_marker_and_the_activity_carry_the_launch_even_when_the_session_move
     assert ended(tmp_path, [], session_id="s2") is None
     assert signals.read_next(relay_child)["launch"] == LAUNCH
     assert signals.read_activity(relay_child)["launch"] == LAUNCH
+
+
+@pytest.mark.parametrize("parent_is_wrapper", [True, False])
+def test_7709_only_the_claude_started_by_the_wrapper_writes_with_a_moved_session(relay_child, tmp_path, monkeypatch, parent_is_wrapper):
+    """子のシェルから起動した `claude` は同じ起動の ID を継ぐが、親の会話の記録もマーカーも書かない。自動要約で ID が替わった子は pid を添えて書く。"""
+    registry.write_state(relay_child, {"pid": 100})
+    monkeypatch.setattr(procinfo, "first_claude", lambda pid: (200, 100 if parent_is_wrapper else 150))
+    assert signals.write_activity(relay_child, [], "s1", "r1", LAUNCH)
+
+    assert ended(tmp_path, [], session_id="s2") is None
+
+    got = signals.read_activity(relay_child)
+    assert (got["session_id"], got["claude_pid"]) == (("s2", 200) if parent_is_wrapper else ("s1", None))
+    assert (signals.read_next(relay_child) is not None) is parent_is_wrapper
