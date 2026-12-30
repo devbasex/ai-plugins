@@ -1170,6 +1170,11 @@
               "pattern": "\\S",
               "description": "設計書の「移す先の設定」を読めなかった理由。承認しても、設定は書けない（#7711）"
             },
+            "reask": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "設計の承認か要求の承認を取り直すとき、その理由（リリースとマージの承認の材料の reask と同じ）。初めて求める承認には無い（#7774）"
+            },
             "replaces": {
               "type": "string",
               "pattern": "^[0-9a-f]{32}$",

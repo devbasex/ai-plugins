@@ -92,6 +92,12 @@ def open_condition(body: Optional[str]) -> Optional[str]:
     return rows[-1]["text"] if rows and not rows[-1]["checked"] else None
 
 
+def answered_before(body: Optional[str], condition: str) -> Optional[str]:
+    """要求の承認の行 `condition` より前の回の、回答のある最後の行の文。無ければ None。"""
+    rows = [c["text"] for c in _rows(body) if c["checked"] and c["text"] != condition]
+    return rows[-1] if rows else None
+
+
 def next_condition(body: Optional[str]) -> str:
     """これから承認を求める行の文。回答を待つ行があればその文、前の回の回答か取り下げた行があれば次の回の文。"""
     count = len(_written_rows(body)) + 1
@@ -138,6 +144,12 @@ def _decision_text(decision: Decision) -> str:
 def material_of(body: Optional[str]) -> Optional[str]:
     """本文の承認の材料の章の中身。無ければ None。"""
     return start_conditions.section_text(body, HEADING)
+
+
+def changed_since_approval(body: Optional[str]) -> Optional[str]:
+    """承認の材料に残した、承認を取り直す理由（`render_material` の `changed`）。無ければ None。"""
+    head = f"- {CHANGED}: "
+    return next((row.removeprefix(head) for row in _material_rows(body) if row.startswith(head)), None)
 
 
 def _material_rows(body: Optional[str], heading: str = HEADING) -> list[str]:

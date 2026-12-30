@@ -637,11 +637,11 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
     # 記録の無い #6 は PR と Issue から読み、CI も残りの確かめも無いので危険に出さない（#6422）。無い材料は名前で書く
     assert approval["risks"] == [run_release.gate.NO_RISK]
     assert approval["recommend"]["choice"] == "approve"
-    with pytest.raises(run_release.ApprovalWaiting):
+    with pytest.raises(run_release.ApprovalWaiting) as again:
         run_release.release("patch", made.work)  # 回答が無ければ止まり続ける
     # 手で打った版上げの承認待ちも ndf supervisor が承認の行に載せられるよう、幅と材料を記録に残す（#6475）
     folder = places.resolve("ndf-run", made.work)
-    assert release_run.waiting_by_hand(folder, run_release.APPROVAL_FILE) == {"level": "patch", "approval": approval}
+    assert release_run.waiting_by_hand(folder, run_release.APPROVAL_FILE) == {"level": "patch", "approval": again.value.approval}
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
     assert made.hub.merges == [9, 10]  # 10 は main を develop へ戻す PR
     assert release_run.waiting_by_hand(folder, run_release.APPROVAL_FILE) is None  # 承認した後は載せない
