@@ -47,7 +47,7 @@ def _status(made: Plan, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tupl
     """1 周の終わりの写しの後に、計画の状態で読めるリポジトリ → 巡回と、要約の文。"""
     for main, entry in made.state["repos"].items():
         patrol_times.note_patrol_times(made.world, made.state, main, entry)  # type: ignore[arg-type]
-    monkeypatch.setattr(plan, "last_cycle", lambda folder: type("Cycle", (), {"data": made.state}))
+    monkeypatch.setattr(plan, "last_cycle", lambda folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, made.state))
     got = status.state_result("supervisor", tmp_path, None)
     return {row["repo"]: row[patrol_times.KEY] for row in got["metrics"]["repos"]}, got["summary"]
 

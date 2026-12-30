@@ -154,6 +154,8 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 TOPIC = "queue-message"
+# 休む間に読んだメッセージを、次の読み取りの前に計画のイベントへ書く処理の名前（`durable_calls.patched`。#7772）
+PUBLISH_READ = "publish-read-message"
 PREFIX = "queue-cycle-"
 LIMIT = "queue.rest"
 # AI に問うことが無く、AI を呼ばなかった判断を示す項目（`queue_judge` の出力と、計画の `judgments` の行）
@@ -373,6 +375,8 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         got = durable.recv(TOPIC, limits.value(LIMIT, "interval"))
         if got is not None:
             _absorb(state, got)
+            if durable_calls.patched(PUBLISH_READ):  # 次の読み取りが長引く間も、受け取った回答を状態に出す（#7772）
+                _publish(state)
     with _giving_slots(state):  # 判断は AI を呼んで長引くので、スロットを求めた ndf run を待たせない（#7000）
         for main, seen in looked["repos"].items():
             if seen["due"]:
