@@ -60,6 +60,12 @@ def test_settings_are_read_with_the_new_schema(tmp_path: Path) -> None:
     assert len(found) == 2
 
 
+def test_record_file_listed_in_the_contract_is_not_a_finding(tmp_path: Path) -> None:
+    """保存先の表にあるファイルは、人が決める設定でなく記録でも食い違いに数えない（#7728）。"""
+    top = _repo(tmp_path, {".ndf/upgrades.json": "{}", ".ndf/old.json": "{}"})
+    assert chk.check(top, KNOWN) == ["`.ndf/old.json`: 新しい NDF が読まない設定ファイル"]
+
+
 def test_settings_findings_do_not_carry_the_values(tmp_path: Path) -> None:
     """載せる先は公開の PR なので、非公開のリポジトリの設定の値を出さない（#6125）。"""
     step = {"name": "a", "stage": "private-value", "command": ["t"]}

@@ -1,7 +1,7 @@
 {
   "term": "設定の選択の記録",
   "context": "ndf-workflow",
-  "meaning": "守りに関わる設定（`phase`・`branch_strategy`）の値を人が選んだことを残し、書き込むコマンドが書く値と照らす記録。区分 `ndf-ask:setting` の質問への人の回答で、AI の中からの書き込みは、`--choice` で渡した記録と値が合うときだけ 1 回通る（#7664）",
+  "meaning": "守りに関わる設定（`phase`・`branch_strategy`）の値を人が選んだことを残し、書き込むコマンドが書く値と照らす記録。区分 `ndf-ask:setting` の質問への人の回答か、「移す先の設定」 を載せた設計の承認への人の回答で、AI の中からの書き込みは、`--choice` で渡した記録と値が合うときだけ 1 回通る（#7664・#7711）",
   "code": "setting_choice",
   "source": "docs/ndf/detail/ask.md"
 }

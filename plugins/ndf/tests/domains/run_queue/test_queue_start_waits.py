@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import decisions, events, notices, observe, plan, shape, start_waits, status, wait
+from ndf.domains.queue import decisions, events, issue_rows, notices, observe, plan, shape, start_waits, status, wait
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.run import leftover, record, release_checks
 
@@ -175,7 +175,7 @@ def test_status_は人の作業が残る_Issue_を何をするかと一緒に_�
     items = {i["name"]: i for i in _status(tmp_path, monkeypatch, entry)}
     assert sorted(items) == ["#5", "#6"]
     assert items["#5"]["result"] == status.HUMAN_WORK and "macOS の実機で手順を行う" in items["#5"]["reason"]
-    assert items["#6"]["result"] == status.WAITING_ON and "after: o/x#3" in items["#6"]["reason"]
+    assert items["#6"]["result"] == issue_rows.WAITING_ON and "after: o/x#3" in items["#6"]["reason"]
 
 
 def test_人の作業待ちは_1_回だけ知らせ_済むまで繰り返さない() -> None:

@@ -1,12 +1,14 @@
 """Issue の承認が無いために止まった `ndf run`（止まりの記録の種類 `issue_approval`。#7680）を、計画が待たせて、承認の後に続きを起動する。
 
 実装の失敗ではないので、止まり（`stuck`）と別の項目 `UNAPPROVED` に置き、失敗の回数にも、判断の AI の材料にも入れない。
-承認が済んだかは、このマシンの質問への回答だけで決める。Issue を周ごとに照らして続ける・`--status` に出すことは #7597 で足す。
+続けるのは、このマシンの質問に回答が届いたときと、題と本文のために止まったものが、流してよい内容に戻ったか別の内容に変わったとき（#7597）。
+別の内容は、続きを起動した `ndf run` が、止まった工程の前で確かめ直す。
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.domains.queue import holds
@@ -22,6 +24,9 @@ from ndf.domains.queue.shape import (
     unapproved_issues,
     waiting_issues,
 )
+
+# 承認待ちの行の、止まった後に始めて見た題と本文の識別値の項目
+SEEN = "seen_content"
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -40,7 +45,7 @@ def resume_approved(world: World, main: str, entry: dict[str, Any]) -> None:
     held = person_held(entry) | holds.holding(entry) | waiting_issues(entry) | set(locked_issues(entry))
     for number in sorted(unapproved_issues(entry) - held):
         try:
-            approved = world.issue_approved(main, number)
+            approved = world.issue_approved(main, number) or _is_changed_back(world, main, entry, number)
         except Exception as exc:  # noqa: BLE001 ファイル: 質問の記録が読めなくても計画は止めず、次の周で読み直す
             print(f"{issue_name(entry, number)} の承認の回答を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             continue
@@ -48,3 +53,13 @@ def resume_approved(world: World, main: str, entry: dict[str, Any]) -> None:
             drop_row(entry, UNAPPROVED, number)
             entry["running"].append(number)
             entry[AGAIN].append(number)
+
+
+def _is_changed_back(world: World, main: str, entry: Mapping[str, Any], number: int) -> bool:
+    """題と本文のために止まった Issue が、流してよい内容に戻ったか、止まった後に別の内容へ変わったか。始めに見た内容を行に残して比べる。"""
+    seen = world.stopped_content(main, number)
+    if seen is None:
+        return False
+    is_settled, content = seen
+    row = next(r for r in entry[UNAPPROVED] if r["issue"] == number)
+    return is_settled or str(row.setdefault(SEEN, content)) != content

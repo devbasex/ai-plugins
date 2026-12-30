@@ -385,9 +385,9 @@ def _option_in_note(labels: list[str], note: Optional[str]) -> tuple[Optional[st
 
 
 def _answer_value(args: argparse.Namespace, option: Optional[str], note: Optional[str]) -> dict[str, Any]:
-    """残す回答。読んだ版は、渡されたときだけ残す（#7578）。"""
+    """残す回答。読んだ版は、渡されたときだけ残す（#7578）。AI の中から記録したかは、人の承認と見分けるために残す（#7711）。"""
     read = {} if args.revision is None else {files.REVISION: args.revision}
-    return {"option": option, "note": note, "by": args.by, **read}
+    return {"option": option, "note": note, "by": args.by, files.BY_AI: window_kind.ai_session(os.environ), **read}
 
 
 def _answer_request(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:

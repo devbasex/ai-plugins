@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
-from ndf.core import issue_body
+from ndf.core import design_settings, issue_body
 from ndf.domains.ask.approval_proof import CONDITION
 from ndf.domains.run import issue_trail, leftover, requirement_gate, start_conditions
 from ndf.domains.run.start_conditions import DECIDE
@@ -69,9 +69,11 @@ def is_same_approval(earlier: Mapping[str, Any], question: Mapping[str, Any], bo
 
 
 def is_reusable(earlier: Mapping[str, Any], question: Mapping[str, Any]) -> bool:
-    """先の質問の資料を、AI を呼ばずに新しい質問へ付け替えてよいか。元を読めなかった質問は、同じと言えないので偽。"""
-    old, new = earlier[DECIDE].get(BASIS), question[DECIDE].get(BASIS)
-    return old is not None and old == new
+    """先の質問の資料を、AI を呼ばずに新しい質問へ付け替えてよいか。元を読めなかった質問は、同じと言えないので偽。
+    承認すると書ける設定の値の行も資料に入っているので、その行が違えば付け替えない（#7711）。"""
+    old, new = earlier[DECIDE], question[DECIDE]
+    same = design_settings.told_lines(old) == design_settings.told_lines(new)
+    return same and old.get(BASIS) is not None and old[BASIS] == new.get(BASIS)
 
 
 def basis_changes(earlier: Mapping[str, Any], question: Mapping[str, Any]) -> list[str]:

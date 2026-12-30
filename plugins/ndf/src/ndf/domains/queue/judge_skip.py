@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
-from ndf.domains.queue import debt_first, queue_order, start_waits, theme_files, themes, trigger
+from ndf.domains.queue import admission_rows, debt_first, queue_order, start_waits, theme_files, themes, trigger
 from ndf.domains.queue.events import STOCKTAKE
 from ndf.domains.queue.judge_diff import content_mark, without_noise
 from ndf.domains.queue.judge_materials import ENVIRONMENTS, MERGED_PULLS
@@ -74,6 +74,7 @@ def summary_of(materials: Mapping[str, Any]) -> dict[str, str]:
         "waiting": [plan[APPROVALS], plan[HOLDS], told[VERIFYING], told["foreign"]],
         STOCKTAKE_PENDING: plan[STOCKTAKE_PENDING],
         "themes": told[THEMES],
+        admission_rows.MATERIAL: told[admission_rows.MATERIAL] if admission_rows.MATERIAL in told else [],
         _RELEASE: release if may_release(materials) else None,
     }
     return {key: content_mark(value) for key, value in parts.items()}
@@ -109,6 +110,9 @@ def _asks_more(materials: Mapping[str, Any], told: Mapping[str, Any], last: Mapp
     unasked = set(told[themes.UNKNOWN]) - candidates
     changed = (others, told[VERIFYING], told["plan"][WAITS], told["plan"]["stuck"], told.get(PAIRS), unasked)
     released = may_release(materials) and (SUMMARY not in last or summary_of(materials)[_RELEASE] != last[SUMMARY][_RELEASE])
+    checks = admission_rows.MATERIAL  # 確かめ待ちの Issue が変われば、流すかを AI が選ぶ（#7597）
+    if summary_of(materials)[checks] != (last[SUMMARY].get(checks) if SUMMARY in last else None) and materials.get(checks):
+        return True
     return any(changed) or released or any(NEEDS[name](told) for name in ("stocktake_left", "clashes"))
 
 

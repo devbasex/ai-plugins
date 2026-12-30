@@ -13,7 +13,7 @@
 質問への回答は `write_answer_trail` が証跡にする。公開の場へ書く文（閉じる理由・証跡）には、AI の文も Issue の文も写さない。
 題か本文の書き換えで確かめの AI を起動するのは、1 つの Issue で 24 時間に `run.issue-rewrites` 回までにする（#7595）。
 コメントの確かめと質問は `issue_comment_admission` が行い、回答を証跡にする所はここを使う（#7682）。
-`ndf run` の口（`issue_gate`）と、棚卸しが選んだ確かめ待ちの Issue（`queue.stocktake_wanted`。#7674）が呼ぶ。計画からは #7597 で呼ぶ。
+`ndf run` の口（`issue_gate`）と、棚卸しが選んだ確かめ待ちの Issue（`queue.stocktake_wanted`。#7674）と、計画に入れる前の検証（`queue.admission_world`。#7597）が呼ぶ。
 """
 
 from __future__ import annotations
@@ -59,6 +59,8 @@ FINDINGS, TOLD, LAUNCHED, ADOPTED_AS = "findings", "told", "launched", "adopted_
 # 書き換えで確かめの AI を起動する回数の上限と、数える長さ
 REWRITES = "run.issue-rewrites"
 _WINDOW = timedelta(hours=24)
+# 質問を出して、本人の回答を待つ間の流さない理由
+WAITS_PERSON = "本人の承認を待っている"
 
 
 class _TooMany(Exception):
@@ -150,7 +152,7 @@ def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_na
     if not needs_person:
         return None, seen.why
     if is_waiting:
-        return None, "本人の承認を待っている"
+        return None, WAITS_PERSON
     if seen.state is State.DANGEROUS and desk.issues.is_closed(number):
         return None, seen.why
     return _check_and_act(desk, _Case(number, kept, seen, seen.now, seen.members))
@@ -299,7 +301,7 @@ def _leave_to_person(desk: Desk, case: _Case, held: list[_Held]) -> str:
         return _turn_away(desk, case, dangerous)
     question = _question_to_person(desk, case, held)
     window.put_question(question, desk.main, desk.main, intake=intake.entry(os.environ, None, gate=True))
-    return "本人の承認を待っている"
+    return WAITS_PERSON
 
 
 def kind_names(findings: Iterable[Finding], name: str) -> tuple[str, ...]:

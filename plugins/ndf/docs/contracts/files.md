@@ -23,6 +23,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `ask-revised` | `ndf-ask` state:ask | `<id>/revised-<n>.json` | exchange | — | ndf ask revise（RN3。人へ出した後の <n> 回目の直し。変えた項目の新しい値・理由・言語・直した会話。追記だけで、上書きしない。#7578） | kept | 内部（予告なく変えてよい） |
 | `ask-settled` | `ndf-ask` state:ask | `<id>/settled.json` | exchange | — | ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995） | kept | 内部（予告なく変えてよい） |
 | `ask-spent` | `ndf-ask` state:ask | `<id>/spent.json` | exchange | — | hook の beginner-outbound（守りの質問の許しを使ったマーカー。書いた後は同じ許しで通さない。#6703） | kept | 内部（予告なく変えてよい） |
+| `ask-spent-setting` | `ndf-ask` state:ask | `<id>/spent-<n>.json` | exchange | — | ndf settings set・ndf project branch-strategy（設計の承認を、1 つのリポジトリの 1 つの設定に使ったマーカー。<n> はリポジトリとキーから作る短い ID。先に書いた 1 回だけが通る。#7711） | kept | 内部（予告なく変えてよい） |
 | `ask-told` | `ndf-ask` state:ask | `<id>/told.json` | exchange | — | ndf supervisor（RN2。回答を窓口の会話へ知らせる事象が計画に残ったマーカー。書いた後は知らせ直さない。#7633） | kept | 内部（予告なく変えてよい） |
 | `backlog` | `ndf` repo:.ndf | `backlog.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `backlog-before` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/before-<id>.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
@@ -100,13 +101,13 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `resources` | `ndf` repo:.ndf | `resources.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `run-record` | `ndf-run` main:.ndf/run | `dbos.sqlite` | record | — | ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858） | kept | 内部（予告なく変えてよい） |
-| `run-transfers` | `ndf-run` main:.ndf/run | `transfers.json` | exchange | — | ndf supervisor --transfer・--receive・--take-back と計画の周（RN2。渡した印。別のセッションへ渡した Issue の組・時刻・状態・伝えること。計画と ndf run が読んで流さない。閉じた Issue の分は計画の周が消す。#7593） | kept | 内部（予告なく変えてよい） |
+| `run-transfers` | `ndf-run` main:.ndf/run | `transfers.json` | exchange | — | ndf supervisor --transfer・--receive・--take-back と計画の周（RN2。渡した印。別のセッションへ渡した Issue の組・時刻・状態・伝えることと、受け取ったときに保留した Issue を終わらせるマシン。計画と ndf run が読んで流さない。閉じた Issue の分は計画の周が消す。#7593） | kept | 内部（予告なく変えてよい） |
 | `run-transfers-lock` | `ndf-run` main:.ndf/run | `transfers.lock` | exchange | — | ndf supervisor（RN2。渡す・渡し終える・受け取る・取り戻すの排他。#7593） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scoped-settings` | `ndf` repo:.ndf | `settings.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scoped-settings-local` | `ndf-main` main:.ndf | `settings.local.json` | ndf_settings | — | 人・ndf settings set --scope local・ndf supervisor --priority・--scope（その clone の値。settings.json のキーを上書きする。#6247） | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
-| `settings-changes` | `state-root` state:. | `settings-changes.jsonl` | record | — | ndf settings の set・unset・receive（#6247。誰が・いつ・どのスコープの何を変えたか。追記だけ） | kept | 内部（予告なく変えてよい） |
+| `settings-changes` | `state-root` state:. | `settings-changes.jsonl` | record | — | ndf settings の set・unset・receive と、設計の承認を根拠にした ndf project branch-strategy（#6247・#7711。誰が・いつ・どのスコープの何を・どの承認で変えたか。追記だけ） | kept | 内部（予告なく変えてよい） |
 | `status-signal-plan` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `plan.json` | exchange | — | ndf supervisor（計画の見える状態が変わったとき。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `status-signal-run` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `run-<digest>-<n>.json` | exchange | — | ndf run（実行 1 件の見える状態が変わったとき。<digest> はクローンの場所の要約値。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |

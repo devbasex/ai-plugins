@@ -107,7 +107,7 @@ def _unapplied(folder: Path, question: Mapping[str, Any]) -> bool:
 def _mark_told(folder: Path, key: str) -> None:
     """知らせたマーカーを書く。`key` は質問の ID か、受けなかった回答の `<ID>/<中身から作る短い ID>`。"""
     ident, _, mark = key.partition("/")
-    path = files.refused_file(folder, files.REFUSED_TOLD, ident, mark) if mark else files.question_file(folder, files.TOLD, ident)
+    path = files.numbered_file(folder, files.REFUSED_TOLD, ident, mark) if mark else files.question_file(folder, files.TOLD, ident)
     if path.parent.is_dir() and not path.exists():
         files.publish_record(path, {"at": files.now()})
 
