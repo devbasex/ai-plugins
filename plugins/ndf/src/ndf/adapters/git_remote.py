@@ -52,6 +52,12 @@ def fetch_ref(g: Git, remote: str, ref: str, *, probe: bool = False) -> str:
     return fetched[0]
 
 
+def remote_refs(g: Git, url: str, *names: str, tags_only: bool = False) -> dict[str, str]:
+    """URL `url` のリモートの参照の名前 → SHA。`names` があれば、末尾がそのどれかに一致する参照だけを読む。照会できなければ `GitError`。"""
+    listed = g.run("ls-remote", *(("--tags", "--refs") if tags_only else ()), END_OF_OPTIONS, url, *names)
+    return {name: sha for sha, _, name in (line.partition("\t") for line in listed.splitlines())}
+
+
 def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False) -> str:
     """`fetch --porcelain` の無い Git と `probe` での `fetch_ref`。`ls-remote` は末尾の一致で当たるので、名前が `ref` と同じ行だけを読む。"""
     listed = g.attempt(*(NO_REDIRECTS if probe else ()), "ls-remote", END_OF_OPTIONS, remote, ref)

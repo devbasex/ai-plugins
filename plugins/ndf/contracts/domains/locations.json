@@ -34,6 +34,7 @@
     {"id": "issues-old", "root": "repo", "path": "issues/old", "tracked": true},
     {"id": "state-root", "root": "state", "path": ".", "tracked": false},
     {"id": "google-workspace", "root": "state", "path": "gws", "tracked": false},
+    {"id": "dependency-cli", "root": "state", "path": "dependency-cli", "tracked": false},
     {"id": "ndf-queue", "root": "state", "path": "queue", "tracked": false},
     {"id": "ndf-ask", "root": "state", "path": "ask", "tracked": false, "private": true},
     {"id": "relay-hub", "root": "state", "path": "relay/hub", "tracked": false},
