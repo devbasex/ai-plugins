@@ -89,6 +89,7 @@ from ndf.domains.queue import (
     themes,
     ticket_target,
     trigger,
+    unapproved,
     verifications,
     verify_cycle,
 )
@@ -133,6 +134,7 @@ from ndf.domains.queue.shape import (
     KNOWN,
     LAUNCH,
     NEWER_VERSION,
+    NOT_ADMITTED,
     NOTICED,
     PAIR_RELEASES,
     PARENTS,
@@ -152,6 +154,7 @@ from ndf.domains.queue.shape import (
     STALLED,
     STUCK,
     TALK_CALLS,
+    UNAPPROVED,
     VERIFYING,
     WAITING,
     WAITS,
@@ -168,6 +171,7 @@ from ndf.domains.queue.shape import (
     replace_row,
     requeue_unblocked,
     shown_issues,
+    unapproved_issues,
     waiting_issues,
 )
 from ndf.domains.run import claims, flow, gate_brief, halt, on_github, queue_slot, record, report, talks, transfers
@@ -211,10 +215,13 @@ def _sort_run(
         entry[CUT] = sorted({*entry[CUT], number})
         entry[AGAIN].append(number)
         return True, None
-    if _paused_or_lost(got, reason) or (waited and got == flow.WAITING):
+    if _paused_or_lost(got, reason) or (waited and got in (flow.WAITING, NOT_ADMITTED)):
         entry[AGAIN].append(number)
         return True, None
     if got in {*FINISHED, flow.WAITING}:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
+        return False, None
+    if got == NOT_ADMITTED:  # 失敗として数えず、判断へも渡さず、承認の後に続きを起動する（#7680）
+        unapproved.put_unapproved(entry, number, step, reason)
         return False, None
     if got in (CHECK_MISSING, FROZEN) and _patrol_again(entry, number, waited, retries):
         return True, None
@@ -288,6 +295,7 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]
     版上げの続きには `--approve` を付けない。GitHub の上の手続きが済んだことを、会話の承認の代わりにしないためである。"""
     happened: list[str] = []
     answers.resume_played(world, main, entry)
+    unapproved.resume_approved(world, main, entry)
     for row in list(entry[APPROVALS]):
         note = row["approval"].get(on_github.KEY)
         if note is None:
@@ -525,7 +533,9 @@ def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequenc
         return
     with _keep_previous("条件待ちから外れた Issue の ndf run の記録を読めない"):
         for number, (got, step, reason) in world.run_states(main, left).items():
-            if got in {*STUCK, report.LOST} and reason != run_progress.NO_RECORD:
+            if got == NOT_ADMITTED:
+                unapproved.put_unapproved(entry, number, step, reason)
+            elif got in {*STUCK, report.LOST} and reason != run_progress.NO_RECORD:
                 why = lost_reason(reason) if got == report.LOST else reason
                 replace_row(entry, "stuck", {"issue": number, "state": got, "step": step, "reason": why})
 
@@ -571,7 +581,7 @@ def drop_closed(entry: dict[str, Any]) -> None:
     流さないので、判断の材料にも残さない（題の行も外す。#6313）。流すのをやめた種類から戻した Issue も、閉じていればここで外れる（#6322）。"""
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
     drop_closed_failures(entry, closed)  # 閉じた Issue は、続いた失敗にも流すのをやめた種類にも入れない（#6679）
-    held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *entry["queue"]}
+    held = {*(s["issue"] for s in entry["stuck"]), *(a["issue"] for a in entry["asks"]), *unapproved_issues(entry), *entry["queue"]}
     # オーガナイザーへ上げたものも、閉じれば外す（#6488）。閉じた Issue の作業場所のリクエストは、作業場所が消えるまで残す（#6751）
     held |= {e["issue"] for e in entry[ESCALATED] if e["kind"] != referee.WORKTREE_KIND}
     gone = closed & held
@@ -582,6 +592,8 @@ def drop_closed(entry: dict[str, Any]) -> None:
         drop_rows(entry, key, gone)
     entry.setdefault(CONTINUES, [])  # 前の形の計画の途中の周には項目が無い
     drop_rows(entry, CONTINUES, closed)
+    entry.setdefault(UNAPPROVED, [])
+    drop_rows(entry, UNAPPROVED, closed)
     entry[ESCALATED] = [e for e in entry[ESCALATED] if e["issue"] not in closed or e["kind"] == referee.WORKTREE_KIND]
 
 
@@ -801,6 +813,9 @@ def _replace_stops(
     happened: list[str] = []
     for n, kinds in planned.items():
         got, step, reason = states[n]
+        if got == NOT_ADMITTED:
+            unapproved.put_unapproved(entry, n, step, reason)
+            continue
         if got not in (flow.STOPPED, CHECK_MISSING) or reason == run_progress.NO_RECORD or kinds == {same_failure_key(step, reason)}:
             continue
         drop_repeated(entry, {n})
@@ -830,7 +845,7 @@ def _queue_freed(entry: Mapping[str, Any], running: Sequence[int], failed: Itera
     """前に流していた `running` のうち、止まり `failed` でも承認待ちでもないものが終わり、キューが空になったか。"""
     known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}  # 知らせた止まりと同じ止まりは、キューが空いたことにも数えない
     ended = set(running) - {*entry["running"], *failed, *known}
-    return any(states[n][0] != flow.WAITING for n in ended) and not entry["queue"]
+    return any(states[n][0] not in (flow.WAITING, NOT_ADMITTED) for n in ended) and not entry["queue"]
 
 
 def new_in_scope(entry: Mapping[str, Any]) -> list[str]:

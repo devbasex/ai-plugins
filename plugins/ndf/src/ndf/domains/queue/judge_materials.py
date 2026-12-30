@@ -14,7 +14,7 @@ from ndf.adapters.github import Authored
 from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import INSIDE, is_issue, narrowed
-from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues, person_held
+from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues, person_held, unapproved_issues
 from ndf.domains.run import criteria_marks, flow, leftover, start_conditions
 from ndf.domains.run.trackers import Tracker, milestone_title
 
@@ -133,6 +133,8 @@ def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, l
     tests = {"outside": lambda n: limited and n not in inside, "locked": locked.__contains__, "blocked": blocked.__contains__}
     tests["handed"] = set(handed_issues(entry)).__contains__
     tests["person_held"] = person_held(entry).__contains__
+    if unapproved := unapproved_issues(entry):  # 承認の後に計画が続きから流すので、判断へ渡さない（#7680）
+        tests["unapproved"] = unapproved.__contains__
     held: dict[str, list[int]] = {reason: [] for reason in tests}
     for n in numbers:
         reason = next((r for r, test in tests.items() if test(n)), None)
