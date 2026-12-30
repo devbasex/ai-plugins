@@ -135,6 +135,10 @@ def check_heading(check: ci.Check) -> str:
     return f"## {check.name}: {check.conclusion}\n"
 
 
+# merge queue の CI で落ちた失敗の記録の書き出し（落ちたチェックの見出しは無い）
+QUEUE_FALLEN = "merge queue の CI の後に"
+
+
 def fallen_names(log: str) -> set[str]:
     """失敗の記録 `log` に見出し（`check_heading`）のある、落ちたチェックの名前。"""
     return set(re.findall(r"^## (.+): [a-z_]+$", log, re.MULTILINE))
@@ -607,7 +611,7 @@ class Outside:
                 return
             if place is None:
                 urls = self._queue_failures(hub, pr)  # 落ちた実行が無ければ、コードの失敗ではないので積み直す（#6068）
-                log = "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls])
+                log = "\n".join([f"{QUEUE_FALLEN} #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls])
                 raise Failed(f"#{pr} が merge queue から外れた", log, transient=not urls)
             pulse.seen(("queue", place))  # キューの中の位置と状態が変われば動いている（#6211）
             time.sleep(interval)
