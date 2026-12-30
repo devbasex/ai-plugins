@@ -6,8 +6,8 @@
 
 | 口 | `cli` | `screen` |
 | --- | --- | --- |
-| 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
-| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
+| 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す（設定の選択だけは残す）。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
+| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。設定の選択は hook が記録し、置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
 | 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。フロントの一覧には、置いた質問と承認の行が並ぶ |
 | リンクを示す（`link`） | 本文に書く 1 行ずつの文 | 質問と承認の行の `links` の欄（`{kind, url, title}` の並び） |
 
@@ -308,21 +308,53 @@ class Cli(Window):
 
     name = CLI
 
+    def _ask_setting(self, question: Mapping[str, Any]) -> Asked:
+        """設定の値を選ぶ質問は残し、会話で聞く。人の回答は hook（guard `setting-answer`）が記録する。
+        AskUserQuestion の無い会話（Codex・人のいない実行）では、人が自分の端末で回答する。"""
+        from ndf.domains.ask import conversation, setting_choice, shape
+
+        if not window_kind.has_ask_tool(self.env):
+            return self._keep_setting(question)
+        shown, metrics, how = self._conversation(setting_choice.with_writes_in_options(question))
+        labels = {shape.shown_label(o, shape.recommended_option(shown)): o["label"] for o in shown["options"]}
+        kept = self._put({**question, **conversation.asked_fields(metrics["ask_user_question"], labels)})
+        why = (
+            f"質問 {kept['id']} を残した。{how}。入力は変えない（変えた質問の回答は記録しない）。人が選ぶと、hook が回答を記録したことを伝える。"
+            f"記録したと伝わらなければ、人へ回答の仕方を伝える: {setting_choice.how_to_choose(kept)}"
+        )
+        return Asked(self.name, why, kept, metrics)
+
+    def _keep_setting(self, question: Mapping[str, Any]) -> Asked:
+        from ndf.domains.ask import setting_choice
+
+        kept = self._keep(question)
+        why = (
+            f"質問 {kept['id']} を出した。人へ質問の中身と回答の仕方を伝える: {setting_choice.how_to_choose(kept)}。"
+            "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+        )
+        return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
+        from ndf.domains.ask import setting_choice
+
+        if setting_choice.is_choice(question):
+            return self._ask_setting(question)
+        shown, metrics, how = self._conversation(question)
+        return Asked(self.name, f"質問の受け手（フロント）が無いので、質問を残していない。{how}", shown, metrics)
+
+    def _conversation(self, question: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any], str]:
+        """会話で聞くときの、人へ見せる質問・窓口が添える値・聞き方の文。"""
         from ndf.domains.ask import beginner_exit, brief, shape
 
         question = beginner_exit.shown_question(beginner_exit.fixed_question(question, "ask", self.cwd, self.env))
         shown_links = brief.projected(question)
         lines = self.link(shown_links["links"] if "links" in shown_links else [])
         shown = f"本文に次のリンクを 1 行ずつ書く: {' / '.join(lines)}。" if lines else ""
-        why = (
-            "質問の受け手（フロント）が無いので、質問を残していない。材料（metrics.material_text）を応答の本文に書いてから、"
-            f"{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
-        )
+        how = f"材料（metrics.material_text）を応答の本文に書いてから、{shown}metrics.ask_user_question を入力にして AskUserQuestion で聞く"
         words = beginner_exit.Exit("ask", self.cwd, self.env, ruby=False)
         asking = shape.standard_question({**question, "question": brief.question_with_brief(question, words.text)})
         metrics = {"receiver": "none", "ask_user_question": asking, "material_text": brief.full_text(question), "link_lines": lines}
-        return Asked(self.name, why, question, metrics)
+        return question, metrics, how
 
     def _ask_gate(self, gate: Gate) -> Asked:
         from ndf.domains.ask import beginner_exit, brief

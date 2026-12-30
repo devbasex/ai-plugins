@@ -26,6 +26,7 @@ from ndf.domains.queue.shape import (
     escalated_rows,
     in_flight,
     person_held,
+    unapproved_issues,
     waiting_issues,
 )
 from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
@@ -118,23 +119,24 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
     """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・続きがある（#6608）・止まったに分けて足す。
     `pulls` は、流していたもののうち計画で流す PR（済むと計画から外れるので、外れる前に読んだもの）。
 
-    承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）と、
+    承認待ちは人への知らせ（`note_notice`）が、Issue の承認が無いための止まりは `ndf ask` の質問が人へ伝えるので足さず（#7680）、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）と、
     流している間に足された着手の条件を待つ Issue（#6617）は変化としない。接続の切れで待ったか止まった Issue の止まりは、
     接続が戻ったときの 1 件（`CONNECTION_BACK`）にまとめる（#7642）。"""
     entry = state["repos"][main]
-    reasons = {
-        STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]},
-        VERIFYING: {v["issue"]: v["reason"] for v in entry[VERIFYING]},
-        CONTINUES: {c["issue"]: c["reason"] for c in entry.setdefault(CONTINUES, [])},  # 前の形の計画の途中の周には項目が無い
-    }
+    entry.setdefault(CONTINUES, [])  # 前の形の計画の途中の周には項目が無い
+    reasons = {kind: {row["issue"]: row["reason"] for row in entry[kind]} for kind in (STUCK, VERIFYING, CONTINUES)}
+    elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *unapproved_issues(entry)}
     known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}
-    elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *known}
-    # 終わっていないもの: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
-    unfinished = waiting_issues(entry) | person_held(entry)
-    cut = entry[CUT] if state.get(OUTAGE) is not None else []
+    silent = {  # その種類のうち、変化としないもの
+        STUCK: known.union(entry[CUT] if state.get(OUTAGE) is not None else ()),
+        VERIFYING: set[int](),
+        CONTINUES: set[int](),
+        # 終わっていない: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
+        DONE: waiting_issues(entry) | person_held(entry),
+    }
     for number in before:
         kind = next((k for k, found in reasons.items() if number in found), DONE)
-        if number in elsewhere or (kind == DONE and number in unfinished) or (kind == STUCK and number in cut):
+        if number in elsewhere or number in silent[kind]:
             continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
         if number in pulls:

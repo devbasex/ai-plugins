@@ -60,6 +60,13 @@ def _real_records_stay(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _run_by_a_person(monkeypatch):
+    """AI の会話の中からテストを流しても、人の端末から打ったのと同じ結果にする（AI の中の振る舞いは、マーカーを置くテストが確かめる）。"""
+    for marker in ("CLAUDECODE", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(marker, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def training_checks(monkeypatch) -> list[str]:
     """hook が起動する学習の設定の確かめ（#6584）を、起動せずに担当の名前だけ残す（テストから本物のアカウントへ通信しない）。"""
     started: list[str] = []

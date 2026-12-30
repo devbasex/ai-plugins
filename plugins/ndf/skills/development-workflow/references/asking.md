@@ -40,6 +40,7 @@ AI が決める例:
 | `ndf-ask:human-action` | 人にしかできない操作: 会話の中で済ませられないログイン（済むものは `url-login` の Skill）・二要素認証・権限の付与・秘密の発行と登録 | 外せる |
 | `ndf-ask:legal` | 規約・コントラクト・ライセンス・個人情報の扱いへの同意 | 外せる |
 | `ndf-ask:guard` | キッズモードの利用者の守り: guard `beginner-outbound` が止めた、外へ出る操作を 1 回だけ通してよいか。質問は guard が残すので、AI は書かない。回答は許す人だけが記録する | 外せない |
+| `ndf-ask:setting` | 守りに関わる設定（`phase`・`branch_strategy`）の値を選んでもらう。質問は `ndf ask open` で作り、端末の Claude Code の会話では、返った入力をそのまま `AskUserQuestion` に渡して聞く。ほかは人が自分の端末か画面で回答する。書き込むコマンドが `--choice <質問の ID>` で回答と照らす。出し方は `project-analysis.md` の「守りに関わる設定は人が選ぶ」 | 外せない |
 | `ndf-ask:own-work` | 子どもの会話（設定 `kids.stage`）で、作品の中で戻せること（マージする・前のバージョンに戻す・やり直す）を子どもに聞く。ほかの区分は見守る人へ出るので、`ndf ask open` で出して回答を待つ | 外せない |
 | `ndf-ask:play` | ゲームの工程（`ndf run` の `game`）で、遊んで確かめた結果。質問は `ndf run` が残すので、AI は書かない。回答は人だけが記録する | 外せない |
 | `ndf-ask:learn` | 学ぶ問い: ビギナーモードの利用者に、作っているものの例で観点を予想してもらう。`ndf ask open` だけで出し、回答を待たずに作業を続ける。回答は人だけが記録する | 外せない |
@@ -56,7 +57,7 @@ AI が決める例:
 | | フロントがある会話（nd-factory） | フロントが無い会話（ほか） |
 | --- | --- | --- |
 | 承認ゲート（`ndf-gate:`） | `AskUserQuestion` で問わない。`ndf run` の承認待ちとしてフロントに出る（`ndf supervisor --status` の `asking` の行の `approval`）。問わずに応答を終え、フロントの回答で `ndf supervisor --approve`・`--reject` が打たれるのを待つ | `AskUserQuestion` に `metadata.source: ndf-gate:<番号>` を付けて問う |
-| 区分のある質問（`ndf-ask:`） | `ndf ask` | `AskUserQuestion` か `ndf ask` |
+| 区分のある質問（`ndf-ask:`） | `ndf ask` | `AskUserQuestion` か `ndf ask`（`ndf-ask:setting` は、`ndf ask open` が返した入力を `AskUserQuestion` に渡す） |
 
 - 手で打った `ndf run --release` が承認ゲートで止まっても、`ndf supervisor --status` に承認の材料つきの `asking` の行が出る
 - `ndf ask` の質問を指す `asking` の行は、その ID を `asks` に持つ。フロントはこの ID で同じ判断かを見分ける

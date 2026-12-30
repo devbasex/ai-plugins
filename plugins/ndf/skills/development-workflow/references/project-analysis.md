@@ -272,6 +272,35 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 | 指示書（`AGENTS.md`・`CLAUDE.md`・`.claude/CLAUDE.md`・`KIRO.md`・`GEMINI.md`）が 1 つも無い | 指示書が無いこと |
 | 先頭に `NDF_PLUGIN_GUIDE_START` のマーカーを持つファイルを、指示書が `@` で読み込んでいる | 古い NDF の案内の読み込みを外すか消すこと |
 
+## 守りに関わる設定は人が選ぶ
+
+**`phase` と `branch_strategy` の値は、AI が決めて書かない。** 承認をどこまで任せるかを決める設定なので、人が選んだ値だけを書く。
+緩める変更にも、厳しくする変更にも、消すときにも当たる。AI の中から打った書き込みは、人が選んだ記録（`--choice <質問の ID>`）が無いか、
+値が違うか、使用済みなら、設定を変えずに断る。人が自分の端末で打つ書き込みと、差分を示すだけの実行には、記録は必要ない。
+
+1. 書く値の候補を出す。`phase` の値の意味は `ndf settings schema project.phase` が返す。`branch_strategy` は、下の「ブランチ戦略の設定」の
+   `init --dry-run`・`write`・`remove` を `--digest` 無しで打ち、差分とハッシュ（`digest`）を得る
+2. 質問を `ndf ask open --language <言語> --file <JSON>` で出す。形は `decision-request` の Skill のとおりで、加えて次を書く
+   - `source` は `ndf-ask:setting`、`asks_for` は `choice`
+   - `recommendation` に推す値と理由、`options` の `changes` に、選ぶと変わる動きを書く。`branch_strategy` は差分を `materials` で見せる
+   - `setting` に、設定のキーと、選択肢ごとに書く値を書く。今のまま変えない選択肢は `writes` に載せない
+3. 結果の要約の案内のとおりに聞く。AI は人の代わりに回答を記録できず、会話の文での返事も記録にならない
+   - 端末の Claude Code の会話（結果に `metrics.ask_user_question` がある）: `metrics.material_text` を応答の本文に書き、`metrics.ask_user_question` を
+     **一字も変えずに** `AskUserQuestion` へ渡す。人が選ぶと、hook が回答を記録したことを伝える。文を変えた質問の回答は記録しない
+   - ほかの会話（Codex など）と、記録したと伝わらなかったとき: 人に質問の中身と回答の仕方を伝える。人が自分の端末で
+     `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ
+4. 回答が来たら、選ばれた値を `--choice <質問の ID>` を付けて書く。1 つの記録で書けるのは 1 回だけである
+
+```json
+{"setting": {"key": "project.phase", "writes": [{"option": "立ち上げにする", "value": "early"}, {"option": "段階を消す", "unset": true}]}}
+{"setting": {"key": "project.branch_strategy", "writes": [{"option": "この差分で書く", "digest": "<ハッシュ>"}]}}
+```
+
+```bash
+ndf settings set project.phase early --scope repo --choice <質問の ID>
+ndf project branch-strategy write --answers "$TMP/strategy-answers.json" --digest <ハッシュ> --choice <質問の ID>
+```
+
 ## ブランチ戦略の設定
 
 ブランチ戦略・リリース・マージの方法論は、`.ndf/project.json` のセクション `branch_strategy` に 1 か所で書く。
@@ -283,16 +312,19 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 
 ```bash
 # 新しいリポジトリ（既定ブランチのコミットが 1 本以下・マージ済みの PR・タグ・Release・ruleset・ワークフローが無い）
-ndf project branch-strategy init --kind plugin
+ndf project branch-strategy init --kind plugin --dry-run
+ndf project branch-strategy init --kind plugin --choice <質問の ID>
 # 既存のリポジトリ: 事例と文書を測り、値ごとの根拠と質問を出す（書かない）
 ndf project branch-strategy measure > "$TMP/strategy.json"
 # 質問に回答して差分とハッシュを見る → ハッシュを渡して書く
 ndf project branch-strategy write --result "$TMP/strategy.json" --answers "$TMP/strategy-answers.json"
-ndf project branch-strategy write --result "$TMP/strategy.json" --answers "$TMP/strategy-answers.json" --digest <ハッシュ>
+ndf project branch-strategy write --result "$TMP/strategy.json" --answers "$TMP/strategy-answers.json" --digest <ハッシュ> --choice <質問の ID>
 # NDF を外すとき
-ndf project branch-strategy remove --digest <ハッシュ>
+ndf project branch-strategy remove
+ndf project branch-strategy remove --digest <ハッシュ> --choice <質問の ID>
 ```
 
+- `--choice` は、人が差分を選んだ質問の ID である。AI の中から書くときに必要（上の「守りに関わる設定は人が選ぶ」）
 - `--kind` は代表のリポジトリの種類（既定の表 `contracts/data/branch-strategy-presets.json` の `kinds` の名前）。`init` で省くと、種類を問う結果
   （`why: no_kind`）を返して書かない。既存のリポジトリで `init` を打つと、書かずに `measure` を案内する
 - `measure` は、履歴から推すキー（リリース方式・ベースブランチ・起点・タグの形・Release の有無・マージコミットの作り方）を
@@ -376,6 +408,7 @@ ndf settings upgrades --decline <項目> --reason <理由>    # 使わない項�
 ```
 
 - 設定は worktree で書き、Pull Request で入れる。記録（`.ndf/upgrades.json`）も同じ Pull Request に含める
-- `approval` が真の項目は、値の案と根拠を利用者に示し、承認を受けてから書く
+- `approval` が真の項目は、値の案と根拠を利用者に示し、承認を受けてから書く。`phase` と `branch_strategy` は「守りに関わる設定は人が選ぶ」の順に進める
+- 旧いキーの差分が `phase` か `branch_strategy` の中を変えるとき、`--apply` は AI の中から打つと断られる。人が差分を見て、自分の端末で打つ
 - 利用者が書いてある値は変えない。変えた方がよければ、今の値と案を示して聞く
 - 途中で止まったら、もう一度 1 行目を打つ。記録した項目を飛ばして、残りだけが出る

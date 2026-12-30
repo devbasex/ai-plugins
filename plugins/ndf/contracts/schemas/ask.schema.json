@@ -312,6 +312,60 @@
         }
       }
     },
+    "setting_choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "writes"
+      ],
+      "description": "設定の値を選ぶ質問（ndf-ask:setting）のとき、選ぶ設定と、選択肢ごとに書く値。回答した人が選んだ値だけを、AI の中から 1 回だけ書ける（#7649）",
+      "properties": {
+        "key": {
+          "enum": [
+            "project.phase",
+            "project.branch_strategy"
+          ],
+          "description": "設定のキー"
+        },
+        "writes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "選択肢ごとに書く値。書かない選択肢（今のまま）は載せない",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 2,
+            "maxProperties": 2,
+            "required": [
+              "option"
+            ],
+            "description": "選択肢 1 つが書く値。value・unset・digest のどれか 1 つを持つ",
+            "properties": {
+              "option": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "選択肢の名前（options の label のどれか）"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "project.phase に書く値"
+              },
+              "unset": {
+                "const": true,
+                "description": "project.phase を消す"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "project.branch_strategy に書く差分のハッシュ（ndf project branch-strategy が返す digest）"
+              }
+            }
+          }
+        }
+      }
+    },
     "input": {
       "type": "object",
       "description": "ndf ask open と ndf ask forward に渡す質問。forward では asks_for と target を省くと、受け付けの質問のものを使う",
@@ -329,6 +383,9 @@
         "recommendation"
       ],
       "properties": {
+        "setting": {
+          "$ref": "#/$defs/setting_choice"
+        },
         "source": {
           "type": "string",
           "pattern": "^(ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)|ndf-supervisor:issue-approval)$",
@@ -662,6 +719,9 @@
         "delivered_at"
       ],
       "properties": {
+        "setting": {
+          "$ref": "#/$defs/setting_choice"
+        },
         "version": {
           "const": 1,
           "description": "この形のバージョン"
@@ -852,6 +912,20 @@
           "format": "date-time",
           "description": "待つ側（ndf ask wait）が回答を受け取った時刻（UTC）。まだなら null"
         },
+        "conversation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["digest", "labels"],
+          "description": "設定の値を選ぶ質問を端末の会話の AskUserQuestion で聞くとき、hook が人の回答を読むために照らす値（#7665）",
+          "properties": {
+            "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "AskUserQuestion へ渡す questions のハッシュ（SHA-256）"},
+            "labels": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "見せた選択肢の名前 → options の選択肢の名前"
+            }
+          }
+        },
         "operation": {
           "type": "object",
           "additionalProperties": false,
@@ -904,6 +978,70 @@
               "type": "string",
               "pattern": "^sha256:[0-9a-f]{64}$",
               "description": "承認する題と本文の、内容の識別値。回答のときに違っていれば、承認にしない"
+            },
+            "verdict": {
+              "type": "string",
+              "description": "AI の見立ての結論。証跡に写す"
+            },
+            "concerns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "種類 1 つ"
+              },
+              "description": "危険と気になる点の種類の名前。証跡に写す"
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "行 1 つ"
+              },
+              "description": "findings のうち、スクリプトが調べた事実の行。オーガナイザーは変えられない"
+            }
+          }
+        },
+        "issue_comments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "number",
+            "comment_rows",
+            "verdict",
+            "concerns",
+            "facts"
+          ],
+          "description": "ほかの人のコメントを開発に使ってよいかの質問（ndf-supervisor:issue-approval）のとき、対象の Issue とコメント。issue_approval の代わりに持つ。回答すると、NDF がコメントごとの決定を Issue の証跡に残す（#7682）",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "コメントの付いた Issue の番号"
+            },
+            "comment_rows": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "content"
+                ],
+                "description": "コメント 1 件",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "description": "管理先のコメントの ID"
+                  },
+                  "content": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "description": "コメントの識別値。回答のときに違っていれば、そのコメントは決めなかったものとする"
+                  }
+                }
+              },
+              "description": "聞くコメント。質問の文の番号（1 から）の順"
             },
             "verdict": {
               "type": "string",

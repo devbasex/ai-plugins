@@ -218,6 +218,7 @@ test-results/
 |---|---|---|
 | accessibility (axe-core) | `@pytest.mark.page_role` が auto_roles にマッチ | `accessibility:` |
 | Core Web Vitals (LCP/CLS/TTFB/longest_task) | 同上 | `web_vitals:` |
+| pageerror / console.error | 常時有効。1 件でもあれば FAIL | `tolerated_page_errors:` / `tolerated_console_errors:` (許容パターン) |
 | body_check (PHP/SSR エラー検出) | 常時有効。`@pytest.mark.no_body_check` で opt-out | `body_check:` |
 
 body_check は `page.on("response")` で全 HTML レスポンスを監視し、`Fatal error` 等を検出する。

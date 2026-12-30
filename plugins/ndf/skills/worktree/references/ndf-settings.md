@@ -373,7 +373,7 @@ ndf worktree localenv verify "$WT"; echo $?
 
 ```bash
 ndf settings migrate --root <リポジトリ>                       # 差分（JSON Patch）と差分のハッシュを示す
-ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  # 差分を承認した後に書き換える
+ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  # 差分を承認した後に書き換える（`branch_strategy` の中を変えるときは、人が自分の端末で打つ）
 ```
 
 `--apply` は差分を作り直し、示したハッシュと一致して、書き換えた設定がスキーマに通るときだけ書く。

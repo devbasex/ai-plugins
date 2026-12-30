@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from ndf.adapters import claude, launch_slot
 from ndf.contracts import facts
-from ndf.domains.relay import account_budget, account_choice, account_decide, accounts, plan_claude
+from ndf.domains.relay import account_budget, account_choice, account_decide, account_effective, accounts, plan_claude
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.run import account, ai, flow, login
 from ndf.domains.run.outside import Failed, Outside
@@ -67,6 +67,9 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(claude, "relay_checks", plan_claude)  # エントリポイントが差し込む中継の確かめ
     monkeypatch.setattr(launch_slot, "gate", gate)
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
+    # 管理の設定は一時ディレクトリから読ませる（動かすマシンの /etc に管理の設定があると、API キーが候補から外れる）
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (tmp_path / "etc" / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", tmp_path / "etc" / "managed-settings.d")
     for name in (*facts.ids("env", child="account-drop"), "NDF_ACCOUNTS_DIR", "NDF_CLAUDE_ACCOUNT", "NDF_RELAY_DIR", "NDF_RELAY_PIN"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")
@@ -429,6 +432,41 @@ def test_費用が掛かった後に組織の支出の上限に当たったキ�
     assert _review(tmp_path, Outside(tmp_path, "o/r", "Read")).account == "work1"
     assert [c["account"] for c in _calls(fake)] == ["key:key-main", "work1"]
     assert json.loads((store / account_budget.COSTS_DIR / "key-main.jsonl").read_text())["usd"] == 0.3
+
+
+@pytest.mark.parametrize("limited", [False, True])
+def test_現状固定_使えなかったキーの費用を_替え先の回答にも停止にも足す(
+    tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, limited: bool
+) -> None:
+    """キーの次にアカウント `work1` を選ぶ。`work1` も上限なら、替え先が無くて止まる。`skip` は選び直しに渡した起動先。"""
+    tried: list[set[str]] = []
+    targets = [ai.account.Chosen("key:key-main", {}), ai.account.Chosen("work1", {}), None]
+
+    def pick(_environ, _cwd, _argv, _wanted, skip):
+        tried.append(set(skip))
+        return targets[len(tried) - 1]
+
+    def launch(_call, _prompt, _seconds, _cwd, _launch, picked):
+        if picked.key or limited:
+            failed = claude.ClaudeReply.failed("", "上限", failure=claude.Failure.USAGE_LIMIT)
+            return failed._replace(launched=True, cost=0.3 if picked.key else 0.0, account=picked.name)
+        return claude.ClaudeReply(True, {"findings": []}, "", 0.1, launched=True, account=picked.name)
+
+    monkeypatch.setattr(ai.account, "pick_account", pick)
+    monkeypatch.setattr(ai.account, "settle_key", lambda *_args: True)
+    monkeypatch.setattr(ai.account, "limited", lambda _environ, name: ai.account.Unusable(f"{name} が上限", {}))
+    monkeypatch.setattr(ai, "_launch", launch)
+    outside = Outside(tmp_path, "o/r", "Read")
+
+    if limited:
+        with pytest.raises(Failed, match="work1 が上限") as stop:
+            _review(tmp_path, outside)
+        spent = stop.value.spent
+    else:
+        spent = _review(tmp_path, outside).spent
+
+    assert (round(spent.usd, 6), spent.metered_usd) == (0.3 if limited else 0.4, 0.3)
+    assert tried == [set(), {"key:key-main"}, *([{"key:key-main", "work1"}] if limited else [])]
 
 
 def test_アカウントが上限に当たり替え先が無ければ_APIキーで続ける(tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:

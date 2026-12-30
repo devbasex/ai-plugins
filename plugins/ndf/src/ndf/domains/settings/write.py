@@ -10,7 +10,7 @@ import getpass
 import hashlib
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -23,6 +23,7 @@ from ndf.adapters import secret_lines
 from ndf.contracts import internal, limits, result
 from ndf.core import places
 from ndf.core import settings as core
+from ndf.domains.ask import setting_choice
 from ndf.domains.records import jsonl
 from ndf.domains.settings import scopes
 
@@ -81,10 +82,12 @@ class Change:
 
 @dataclass(frozen=True)
 class Terms:
-    """書くときの条件。`if_revision` は、書く前のファイルの中身のハッシュ（違えば断る。None なら比べない）。`by` は記録に残す書いた人（`writer_name`）。"""
+    """書くときの条件。`if_revision` は、書く前のファイルの中身のハッシュ（違えば断る。None なら比べない）。`by` は記録に残す書いた人（`writer_name`）。
+    `choice` は、人が値を選んだ質問の ID（AI の中から守りに関わる設定を書くときに必要。`setting_choice`）。"""
 
     if_revision: Optional[str] = None
     by: Optional[str] = None
+    choice: Optional[str] = None
 
 
 # 条件を付けずに書く（ハッシュを比べず、書いた人は OS の利用者）
@@ -252,8 +255,16 @@ def _removed_at(data: dict[str, Any], at: tuple[str, ...]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if k != at[0]} if not below else {**data, at[0]: below}
 
 
-def write_value(opened: core.Settings, found: core.Definition, place: Target, value: Any, if_revision: Optional[str]) -> Change:
-    """書く先 `place` の位置へ `value` を置く（`value` が `UNSET` なら除く）。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。"""
+def write_value(
+    opened: core.Settings,
+    found: core.Definition,
+    place: Target,
+    value: Any,
+    if_revision: Optional[str],
+    before_write: Optional[Callable[[], None]] = None,
+) -> Change:
+    """書く先 `place` の位置へ `value` を置く（`value` が `UNSET` なら除く）。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。
+    `before_write` は、確かめが全部通り、ファイルを替える直前に呼ぶ。"""
     with settings_lock(place.path, opened.main if place.scope in (core.REPO, core.LOCAL) else None):
         raw, data = _load_for_write(place.path)
         revision = None if raw is None else core.revision_of(raw)
@@ -271,6 +282,8 @@ def write_value(opened: core.Settings, found: core.Definition, place: Target, va
             errors = contracts.validator_errors(Draft202012Validator(place.whole), after)
             if errors:
                 raise Refused("invalid", f"書いた後の {place.path} がスキーマに合わない: {'; '.join(errors)}")
+        if before_write is not None:
+            before_write()
         text = settings_text(after)
         place.path.parent.mkdir(parents=True, exist_ok=True)
         replace_file(place.path, text)
@@ -396,7 +409,12 @@ def commit_change(opened: core.Settings, found: core.Definition, place: Target, 
     if value is not UNSET:
         check_value(value, found)
     who = writer_name(terms.by)
-    change = write_value(opened, found, place, value, terms.if_revision)
+    wanted = {setting_choice.UNSET: True} if value is UNSET else {setting_choice.VALUE: value}
+    try:
+        spend = setting_choice.claim_choice(opened.main or place.path.parent, found.key, wanted, terms.choice, opened.env)
+        change = write_value(opened, found, place, value, terms.if_revision, spend)
+    except setting_choice.Refused as exc:
+        raise Refused("refused", str(exc)) from exc
     if change.changed:
         row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "key": found.key, "by": who}
         row |= {"before": change.previous} if change.existed else {}

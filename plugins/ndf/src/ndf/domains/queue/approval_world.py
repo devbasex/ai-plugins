@@ -1,13 +1,16 @@
-"""`ndf supervisor` の外の口（`world.World`）のうち、承認の材料の PR の今の状態を読む口（#6399・#6590）。`World` が継ぐ。"""
+"""`ndf supervisor` の外の口（`world.World`）のうち、承認の材料の PR の今の状態と、Issue の承認の回答を読む口（#6399・#6590・#7680）。`World` が継ぐ。"""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import ci, github
 from ndf.domains.ask import window
 from ndf.domains.project import measure_ci
+from ndf.domains.run import issue_admission, stops
 
 
 class ApprovalOps:
@@ -30,6 +33,13 @@ class ApprovalOps:
         required = measure_ci.required_contexts(hub.branch_rules(pull.base_ref))
         verdict = ci.read(hub.check_runs(pull.head_sha), required, []).verdict
         return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
+
+    def issue_approved(self: Any, main: str, number: int) -> bool:
+        """Issue の承認が無いために止まった `ndf run` の後に、その Issue を承認する回答が届いたか（#7680）。"""
+        note = stops.read(self._run_folder(main), [number]).get(number)
+        if note is None or note["kind"] != stops.ISSUE_APPROVAL:
+            return False
+        return issue_admission.is_approved_since(Path(main), number, datetime.fromisoformat(note["at"]))
 
     @staticmethod
     def _approval_pull(hub: github.GitHub, material: Mapping[str, Any]) -> Optional[github.Pull]:

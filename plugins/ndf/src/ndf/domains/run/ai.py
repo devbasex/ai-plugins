@@ -400,17 +400,22 @@ def _call_usable(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float
         used = reply.account if picked else None
         metered = _metered(environ, picked, used)
         spent = of_reply(reply, metered)
-        if picked and picked.key:
-            # 接続できないのはキーのせいでないので、別の起動先を試さない（#7640）
-            if not account.settle_key(environ, picked.key, reply) or reply.unreached:
-                return _Usable(reply, lost + spent + _guess(reply, metered), used, picked.env)
+        if picked is None or not _tries_next(environ, picked, reply):
+            return _Usable(reply, lost + spent + _guess(reply, metered), used, picked.env if picked else {})
+        if picked.key:
             lost += spent
-        elif picked and reply.failure is claude.Failure.USAGE_LIMIT:
+        else:
             stop = account.limited(environ, used or picked.name)
             skip.add(used or picked.name)
-        else:
-            return _Usable(reply, lost + spent + _guess(reply, metered), used, picked.env if picked else {})
         skip.add(picked.name)
+
+
+def _tries_next(environ: Mapping[str, str], picked: account.Chosen, reply: claude.ClaudeReply) -> bool:
+    """起動先 `picked` が使えなかったので、別の起動先を試すか。API キーなら、呼び出しの後始末（費用の記録）もする。"""
+    if not picked.key:
+        return reply.failure is claude.Failure.USAGE_LIMIT
+    # 接続できないのはキーのせいでないので、別の起動先を試さない（#7640）
+    return account.settle_key(environ, picked.key, reply) and not reply.unreached
 
 
 def _metered(environ: Mapping[str, str], picked: Optional[account.Chosen], used: Optional[str]) -> bool:

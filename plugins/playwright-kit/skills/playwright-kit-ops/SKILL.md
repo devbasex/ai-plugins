@@ -31,16 +31,17 @@ playwright_kit のスクリプト群を実行してテスト環境のセット�
 
 `scripts/*.py` の標準出力は 1 つの JSON である。経過や注意は標準エラーへ書く。
 `--output` を取るスクリプトは、結果の本体をそのファイルへ書き、標準出力には書き出し先と件数の要約を返す。
+`run_a11y_scan.py` と `check_cwv.py` の要約は、検査できなかった URL と理由を `errors` に持つ。
 `record_scenario.py` は `--output` を付けないとき codegen が出すコードを標準出力へ流す。
 `init_project.sh` / `init_project.bat` は人が読む経過を出す。
 
-| スクリプト | 0 | 1 | 2 |
-|---|---|---|---|
-| `init_project.sh` / `.bat` | 初期化した (dry-run を含む) | 引数の誤り・必要なコマンドが無い | — |
-| `classify_page_role.py` | 分類した (開けなかった URL は要素の `error` に入る) | — | 引数の誤り |
-| `record_scenario.py` | codegen の終了コードをそのまま返す | 同左 | playwright CLI が無い・起動できない |
-| `run_a11y_scan.py` | 走査した | `--fail-on-violations` で違反が 1 件以上 | 引数の誤り |
-| `check_cwv.py` | 計測した | `--fail-on-poor` で poor が 1 件以上 | 引数の誤り |
+| スクリプト | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| `init_project.sh` / `.bat` | 初期化した (dry-run を含む) | 引数の誤り・必要なコマンドが無い | — | — |
+| `classify_page_role.py` | 分類した (開けなかった URL は要素の `error` に入る) | — | 引数の誤り | — |
+| `record_scenario.py` | codegen の終了コードをそのまま返す | 同左 | playwright CLI が無い・起動できない | — |
+| `run_a11y_scan.py` | 走査した | `--fail-on-violations` で違反が 1 件以上 | 引数の誤り | 検査できなかった URL が 1 件以上 (違反や poor があっても 3。理由は要素の `error` に入る) |
+| `check_cwv.py` | 計測した | `--fail-on-poor` で poor が 1 件以上 | 引数の誤り | 検査できなかった URL が 1 件以上 (違反や poor があっても 3。理由は要素の `error` に入る) |
 
 計画と作成の工程のスクリプトは各 Skill に置く: `playwright-planning/scripts/plan_skeleton.py` (計画書の雛形)、
 `playwright-authoring/scripts/lint_scenario.py` (構文木での検査) と `app_ready.sh` (起動の確認)。

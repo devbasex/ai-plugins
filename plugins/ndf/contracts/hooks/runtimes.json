@@ -5,7 +5,7 @@
     "claude": {
       "summary": "Claude Code（https://code.claude.com/docs/en/hooks）",
       "plugin_root_env": "CLAUDE_PLUGIN_ROOT",
-      "samples": ["2.1.325", "2.1.331"],
+      "samples": ["2.1.325", "2.1.331", "2.1.358"],
       "timeout_max": 600,
       "skipped": {},
       "events": {
@@ -83,6 +83,7 @@
         "human-action": "Codex のシェルの Tool には run_in_background が無く、裏で流す先を示せない",
         "ask-unread": "ndf ask が質問に残す会話の ID は Claude Code のものだけ",
         "ask-forward": "Codex には AskUserQuestion の Tool が無い",
+        "setting-answer": "Codex には AskUserQuestion の Tool が無い",
         "ask-answered": "Codex には AskUserQuestion の Tool が無い",
         "ask-closed": "Codex には AskUserQuestion の Tool が無い",
         "context-limit": "Codex の会話の記録は文脈の量（usage）を同じ形で持たない",

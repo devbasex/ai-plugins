@@ -597,6 +597,7 @@
       "packages": [
         "ndf.domains.ask.beginner_stage",
         "ndf.domains.ask.beginner_writing",
+        "ndf.domains.ask.conversation",
         "ndf.domains.ask.files",
         "ndf.domains.ask.kids",
         "ndf.domains.ask.permit",
@@ -747,7 +748,8 @@
         "M3a",
         "M2",
         "MC1",
-        "PL1"
+        "PL1",
+        "RN3"
       ],
       "order": 7,
       "lane": "lr-fix-b",
