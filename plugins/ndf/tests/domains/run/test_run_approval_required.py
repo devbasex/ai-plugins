@@ -46,6 +46,8 @@ def test_指定のある_Issue_は初期開発でも_PR_を下書きで出し_�
     item = _last(capsys)["items"][0]
     assert (item["result"], item["step"], item["mode"]) == ("waiting", "approve_merge", "prototype")
     assert item["approval"]["asked_by"] == LABELED  # 待つ理由がラベルの指定だと分かる（#6359）
+    route = item["approval"]["route"]  # 設定を変えても待ちが無くならないと分かる（#7649）
+    assert (route["cause"]["kind"], route["changes"]) == ("issue", []) and LABELED in route["cause"]["text"]
     assert "merge" not in held.calls
     assert held.drafts[0] == (70, True)  # 出した直後に下書きにする
     assert (70, False) not in held.drafts
@@ -121,7 +123,7 @@ def test_待つ間に指定が外れたら_流し直すと下書きを外して�
 def test_人が下書きにした_PR_は_承認しても外さず_理由を示して止まり_人が外せば続きからマージする(repo: Path, required: bool) -> None:
     _with_phase(repo, "initial")
     outside = Fake(repo)
-    outside.required, outside.draft = required, True
+    outside.required, outside.draft = LABELED if required else None, True
     data = run_with_mode(repo, outside)
     if required:
         assert (data["status"], data["step"]) == ("waiting", "approve_merge")

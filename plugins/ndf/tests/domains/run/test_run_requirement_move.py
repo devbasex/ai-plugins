@@ -157,7 +157,7 @@ def test_設計への変更要求がある_Issue_は_設計の_PR_を出し直�
 def test_承認を待つ_Issue_は_見直しの工程の無いモードを選ばない(
     main: Path, monkeypatch: pytest.MonkeyPatch, kind: str, body: str, mode: str
 ) -> None:
-    monkeypatch.setattr(steps.destination, "guarded", lambda phase: True)
+    monkeypatch.setattr(steps.approval_route, "guarded", lambda phase: True)
     outside = Run(main, World(body), "other")
     outside.pick_mode = lambda *args: SimpleNamespace(mode=kind, files=[], reason="局所", spent=None, account=None)  # type: ignore[method-assign]
     job = flow.Job.open(7, main / ".ndf/run", main, outside)

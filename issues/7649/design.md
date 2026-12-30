@@ -23,7 +23,7 @@ graph TB
 
 ## 設定の組み合わせごとの今の動き
 
-判定する関数（`gate._approval_needed`・`destination.production_guarded`・`destination.reviewed_on_github`・`destination.merges_by_human`）を、設定を差し替えて 148 通り呼んだ結果です。内訳は、ブランチ戦略なし 4 通り、開発と本番のブランチが同じ形 96 通り、別の形 48 通りです。版上げの PR の列は、`release._hold_for_approval` が見る順（人のマージ → 承認の要否 → 受ける所）をコードで読み、同じ順に当てました。GitHub へ実際にマージする確かめは行っていません。
+判定する関数（`gate._approval_needed`・`destination.production_guarded`・`destination.reviewed_on_github`・`destination.merges_by_human`）を、設定を差し替えて 148 通り呼んだ結果です。内訳は、ブランチ戦略なし 4 通り、開発と本番のブランチが同じ形 96 通り、別の形 48 通りです。版上げの PR の列は、`release._hold_for_approval` が見る順（人のマージ → 承認の要否 → 受ける所）をコードで読み、同じ順に当てました。`approval.target` が `production_pr` のときは、スプリントの PR が本番の PR を兼ね、版上げの PR を作らずに止まるので（`branch_strategy.route_of`）、「出せない」としました。GitHub へ実際にマージする確かめは行っていません。
 
 語の意味: **ゲート** は NDF の承認ゲート、**レビュー** は GitHub の PR の承認、**人のマージ** は人が GitHub でマージし、それが承認を兼ねること、**なし** は承認を待たずに NDF がマージすることです。
 
@@ -40,12 +40,12 @@ graph TB
 
 | 本番の環境の `approval` | `phase` | `approval.target` | Issue の PR | 版上げの PR |
 | --- | --- | --- | --- | --- |
-| 書いていない | `initial` | どちらでも | なし | なし |
-| 書いていない | `early`・`production`・無し | `production_pr` | 受ける所で承認 | 受ける所で承認 |
+| 書いていない | `initial` | どちらでも | なし | `release_pr` はなし、`production_pr` は出せない |
+| 書いていない | `early`・`production`・無し | `production_pr` | 受ける所で承認 | 出せない |
 | 書いていない | `early`・`production`・無し | `release_pr` | なし | 受ける所で承認 |
-| `true` | どの値でも | `production_pr` | 受ける所で承認 | 受ける所で承認 |
+| `true` | どの値でも | `production_pr` | 受ける所で承認 | 出せない |
 | `true` | どの値でも | `release_pr` | なし | 受ける所で承認 |
-| `false` | どの値でも | どちらでも | なし | なし |
+| `false` | どの値でも | どちらでも | なし | `release_pr` はなし、`production_pr` は出せない |
 
 ### 開発と本番のブランチが別（`merge_base_branch`・`release_branch`）
 
@@ -57,7 +57,7 @@ graph TB
 
 ### 人がマージする（`merge.actor: human`）
 
-`phase`・`approval.via`・`approval.target`・環境の `approval` がどの値でも、Issue の PR と版上げの PR の両方が人のマージです。検証ブランチは、その検証ブランチの `merge_actor` を先に見ます。
+`phase`・`approval.via`・`approval.target`・環境の `approval` がどの値でも、Issue の PR と版上げの PR の両方が人のマージです（`approval.target` が `production_pr` なら、版上げの PR は出せません）。検証ブランチは、その検証ブランチの `merge_actor` を先に見ます。
 
 ### 表から分かる、案内を誤りやすい所
 
@@ -87,7 +87,7 @@ graph TB
 - 承認を確定できるのは人だけである
 - 案内 `upgrades` の文と数え方は変えない
 - 会話へ入れる文の上限は、会話の始まりが 9,800 字、人の入力が 2,000 字、コマンドの後が 600 字である。人の入力の hook は 95 パーセンタイルで 100 ミリ秒なので、AI も通信も使わない
-- この Issue の PR で作るのは設計書だけである
+- 実装は複数の PR に分ける。承認の道筋・設定の説明・止まった結果の `route` を先に作り、残りは後の PR で作る（「設計の結果」）
 
 ## 解き方の全体像
 
@@ -145,7 +145,7 @@ graph TB
 
 ### 止まった結果の `route`
 
-`ndf run`・`ndf run --release`・`ndf supervisor --status` の承認の材料に、次の欄を足します。今ある欄は変えません。
+`ndf run`・`ndf run --release`・`ndf supervisor --status` の承認の材料に、次の欄を足します。今ある欄は変えません。例は、開発と本番のブランチが同じで `approval.target` が `production_pr`、`phase` が無いリポジトリの Issue の PR です（`changes` は 4 件のうち 2 件）。
 
 ```json
 {
@@ -153,10 +153,10 @@ graph TB
     "waits_for": "gate",
     "cause": {"kind": "setting", "key": "project.phase", "value": null, "text": "phase が無いので、運用中と同じ扱いで承認を待つ"},
     "changes": [
-      {"key": "project.phase", "value": "initial", "then": "Issue の PR も版上げの PR も、承認を待たずに NDF がマージする", "loosens": true},
-      {"key": "project.branch_strategy.approval.via", "value": "review", "then": "承認を GitHub の PR の承認で受ける。回数は変わらない", "loosens": false}
+      {"key": "project.phase", "value": "initial", "then": "初期開発: 使うのが作る人だけ。Issue の PR は、承認を待たずに NDF がマージする", "loosens": true},
+      {"key": "project.branch_strategy.approval.via", "value": "review", "then": "承認を GitHub の PR の承認で受ける。Issue の PR は、GitHub の PR の承認を待つ。承認の回数は変わらない", "loosens": false}
     ],
-    "skill": "approval-settings"
+    "skill": null
   }
 }
 ```
@@ -165,10 +165,10 @@ graph TB
 | --- | --- |
 | `waits_for` | `gate`・`review`・`merge`（人のマージ） |
 | `cause.kind` | `setting`（設定）・`issue`（Issue の指定）・`person`（人が求めた）・`github`（GitHub の必須のレビュー） |
-| `changes` | 1 つの値を替えると、待ちの有無か受ける所が変わるものだけ。書けない組は出さない。`loosens` は承認が減るとき真 |
-| `skill` | `approval-settings`・`merge-settings`。`cause.kind` が `issue`・`person` なら null |
+| `changes` | 1 つの値を替えると、待ちの有無か受ける所が変わるものだけ。書けない組は出さない。`loosens` は承認が減るとき真。文の合計の上限を超える分と、stable のリリース（設定によらず、いつも承認を待つ）の違いは出さない |
+| `skill` | 設定の Skill ができるまでは、いつも null。できた後は `approval-settings`・`merge-settings`（`cause.kind` が `issue`・`person` なら null） |
 
-`cause.kind` が `issue` なら `changes` は空で、`text` に「この Issue の指定なので、設定を変えても待ちは無くならない」と出どころを書きます。Issue の種類から AI が求めた要求の承認だけは、`phase` を `initial` にしたときの違いを `changes` に出します。文の合計は 600 字までです。
+`cause.kind` が `issue` なら `changes` は空で、`text` に「この Issue の指定なので、設定を変えても待ちは無くならない」と出どころを書きます。Issue の種類から AI が求めた要求の承認だけは、`features.design_first` が On で `phase` が `initial` でなければ、`phase` を `initial` にしたときの違いを `changes` に出します。文の合計は 600 字までです。
 
 設計の承認と要求の承認は、承認の材料でなく条件待ちとして止まります。この 2 つは、`ndf run` の結果の行に同じ形の `route` を付けます。
 
@@ -423,11 +423,11 @@ GitHub がレビューの不足でマージを断ったときは、順によら�
 
 ## 設計の結果
 
-実装は 3 つの PR に分けてよい。(1) 承認の道筋・スキーマの説明・`ndf project approval`・止まった結果、(2) 選択の記録と書き込みの断り、(3) Skill・目録・2 つの guard と測定、の順にする。Skill が無いコマンドを案内しないためである。
+実装は 3 つの PR に分けてよい。(1) 承認の道筋・スキーマの説明・止まった結果、(2) 選択の記録と書き込みの断り、(3) Skill・目録・2 つの guard と測定、の順にする。`ndf project approval` は (1) に入れず、後の PR で作る。Skill が無いコマンドを案内しないためである。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7649 | 実装する | — | `plugins/ndf/src/ndf/core/approval_route.py`（新設）、`plugins/ndf/src/ndf/core/settings.py`、`plugins/ndf/src/ndf/domains/run/destination.py`、`plugins/ndf/src/ndf/domains/run/gate.py`、`plugins/ndf/src/ndf/domains/run/release.py`、`plugins/ndf/src/ndf/domains/run/criteria_review.py`、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/src/ndf/domains/ask/setting_choice.py`（新設）、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/hooks/guards/settings_missing.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/approval_words.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/setting_answer.py`（新設。`AskUserQuestion` の回答を記録する）、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/hooks/approval-phrases.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`（上の写し）、`plugins/ndf/contracts/schemas/approval-material.schema.json`、`plugins/ndf/contracts/schemas/ask.schema.json`、`plugins/ndf/contracts/domains/skill-io.json`、`plugins/ndf/manifests/skills.json`、`plugins/ndf/.codex-plugin/plugin.json`、`plugins/ndf/skills/ndf-setup/SKILL.md`・`plugins/ndf/skills/approval-settings/SKILL.md`・`plugins/ndf/skills/merge-settings/SKILL.md`・`plugins/ndf/skills/release-settings/SKILL.md`（新設）、`plugins/ndf/skills/development-workflow/references/settings-choice.md`（新設）、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/organizer-commands.json`、`docs/ndf/fragments/`、`docs/glossary/terms/`、`plugins/ndf/tests/`（上の単体テスト） |
+| #7649 | 実装する | — | `plugins/ndf/src/ndf/core/approval_route.py`（新設）、`plugins/ndf/src/ndf/core/settings.py`、`plugins/ndf/src/ndf/domains/run/destination.py`、`plugins/ndf/src/ndf/domains/run/gate.py`、`plugins/ndf/src/ndf/domains/run/release.py`、`plugins/ndf/src/ndf/domains/run/criteria_review.py`、`plugins/ndf/src/ndf/domains/run/condition_route.py`（新設。要求の承認・設計の承認の `route`）、`plugins/ndf/src/ndf/domains/run/release_route.py`（新設。版上げの `route`）、`plugins/ndf/src/ndf/domains/settings/scopes.py`、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/src/ndf/domains/ask/setting_choice.py`（新設）、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/hooks/guards/settings_missing.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/approval_words.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/setting_answer.py`（新設。`AskUserQuestion` の回答を記録する）、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/hooks/approval-phrases.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`（上の写し）、`plugins/ndf/contracts/schemas/approval-material.schema.json`、`plugins/ndf/contracts/schemas/ask.schema.json`、`plugins/ndf/contracts/domains/skill-io.json`、`plugins/ndf/manifests/skills.json`、`plugins/ndf/.codex-plugin/plugin.json`、`plugins/ndf/skills/ndf-setup/SKILL.md`・`plugins/ndf/skills/approval-settings/SKILL.md`・`plugins/ndf/skills/merge-settings/SKILL.md`・`plugins/ndf/skills/release-settings/SKILL.md`（新設）、`plugins/ndf/skills/development-workflow/references/settings-choice.md`（新設）、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/organizer-commands.json`、`docs/ndf/fragments/`、`docs/glossary/terms/`、`plugins/ndf/tests/`（上の単体テスト） |
 
 ## 人へ残す判断
 

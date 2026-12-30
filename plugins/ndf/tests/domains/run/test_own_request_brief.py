@@ -12,9 +12,10 @@ from typing import Any
 
 import pytest
 from ndf import contracts
+from ndf.core import approval_route
 from ndf.domains.ask import brief, choose, files, permit, play, window
 from ndf.domains.queue import asked_issue, decisions, observe, settle_release, stocktake_asks
-from ndf.domains.run import flow, gate, gate_brief, on_github, record
+from ndf.domains.run import flow, gate, gate_brief, record
 from ndf.domains.run import release as run_release
 from ndf.domains.run.material import NOT_TOLD
 from ndf.domains.tickets import scan
@@ -29,6 +30,8 @@ BODY = "## なぜ\n\n- 毎回ファイルを書いている\n"
 UPDATED = "2026-12-29T00:00:00Z"
 DESIGN = decisions.Design(PULL, "登録の設計", "設計の本文", HEAD, ("issues/7/design.md",))
 FORM = flow.load("game")["steps"]
+ROUTE = approval_route.issue_route({}, "main")
+HUMAN = {**ROUTE, "waits_for": approval_route.MERGE}
 Rows = list[dict[str, str]]
 
 
@@ -45,7 +48,7 @@ def _job(repo: Path) -> flow.Job:
 
 
 def _merge(repo: Path) -> dict[str, Any]:
-    return gate._merge_waiting(_job(repo), "本番へのマージ", HEAD, []).approval
+    return gate._merge_waiting(_job(repo), "本番へのマージ", HEAD, [], ROUTE).approval
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, tip: str = HEAD) -> Any:
@@ -74,7 +77,7 @@ def _pinned(repo: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _return_pull(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    return run_release._held_on_github(_run(monkeypatch), _version_pull(), on_github.MERGE, None).approval
+    return run_release._held_on_github(_run(monkeypatch), _version_pull(), None, HUMAN).approval
 
 
 def _release_ask(**changed: Any) -> dict[str, Any]:
@@ -115,7 +118,7 @@ BUILDERS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], Rows], str]] = {
     "棚卸し": (lambda repo, patch: brief.rows(_stocktake()), "目的が無くなった"),
     "マージの承認": (lambda repo, patch: _merge(repo)["brief"], f"登録を足す（バージョン {HEAD[:12]}）"),
     "検証環境への PR": (
-        lambda repo, patch: gate._waiting_on_github(_job(repo), on_github.MERGE, "PR のマージ", 80, HEAD).approval["brief"], "PR #80"
+        lambda repo, patch: gate._waiting_on_github(_job(repo), "PR のマージ", 80, HEAD, HUMAN).approval["brief"], "PR #80"
     ),
     "リリースの承認": (lambda repo, patch: _release(patch)["brief"], "PR 2 件"),
     "PR を作らないリリースの承認": (lambda repo, patch: _pinned(repo, patch)["brief"], f"https://github.com/o/r/commit/{HEAD}"),
@@ -149,7 +152,7 @@ def test_即時修正の背景は_同じ番号のチケットを読まずに_PR_
     job = _job(repo)
     job.data[record.QUICK_FIX] = {}
     monkeypatch.setattr(job.outside, "issue", lambda number: {"title": "無関係のチケット", "body": ""})
-    assert "#7『登録を足す』" in gate._merge_waiting(job, "本番へのマージ", HEAD, []).approval["brief"][2]["text"]
+    assert "#7『登録を足す』" in gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval["brief"][2]["text"]
 
 
 def test_利用者への影響は_後から届いたときだけリリースの背景に出る(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,7 +186,7 @@ def test_実物を読めなくても_読めなかったと書いた質問と承�
     job = _job(repo)
     job.data["title"] = None
     monkeypatch.setattr(job.outside, "issue", _Unreadable().issue)
-    merge = gate._merge_waiting(job, "本番へのマージ", HEAD, []).approval
+    merge = gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval
     released = settle_release.release_brief(_release_ask(since=None, lines=None, pulls=[]), None)
     for rows in (*(brief.rows(q) for q in (*decided, asked)), merge["brief"], released):
         assert [row["name"] for row in rows] == NAMES

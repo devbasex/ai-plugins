@@ -72,6 +72,10 @@ def test_6982_pins_the_commit_and_asks_without_a_pull(tagged: SimpleNamespace) -
     approval = asked.value.approval
     assert tagged.hub.created == [] and tagged.hub.merges == []
     assert (approval["version"], approval["head"]) == (VERSION, pinned)
+    # この形では書けない（規則 R13）人のマージとレビューの承認を勧めない（#7649）
+    assert {c["key"] for c in approval["route"]["changes"]}.isdisjoint(
+        {"project.branch_strategy.approval.via", "project.branch_strategy.merge.actor"}
+    )
     assert approval["commit"] == f"https://github.com/o/r/commit/{pinned}"
     assert approval["pulls"] == ["https://github.com/o/r/pull/5", "https://github.com/o/r/pull/6"]
     assert approval["deploys_checked"] and approval["risks"]  # 検証環境で確かめた結果（無ければ無いと書いた行）
@@ -387,7 +391,7 @@ def test_7020_only_issues_in_the_released_commit_are_recorded_as_released(
     ahead: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], readable: bool
 ) -> None:
     """出したコミットにマージが含まれない Issue と、含まれるかを確かめられない Issue は、リリース済みと記録せず、結果で知らせる。"""
-    monkeypatch.setattr(run_release, "_guarded", lambda _: False)  # 承認が不要なリポジトリ
+    monkeypatch.setattr(run_release.release_route, "needs_approval", lambda _: False)  # 承認が不要なリポジトリ
     jobs = _jobs(ahead, monkeypatch, tmp_path)
     if not readable:
         monkeypatch.setattr(ahead.hub, "pull", lambda _: (_ for _ in ()).throw(RuntimeError("読めない")))

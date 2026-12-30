@@ -16,6 +16,7 @@ from ndf.adapters import git
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import (
     branches,
+    condition_route,
     criteria_marks,
     design_gate,
     design_only,
@@ -187,7 +188,9 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     before = job.data.get(START_WAITS)
     added = [] if before is None else [t for t in _open_waits(body) if t not in before]
     if added:
-        raise Failed(f"{ADDED_WAITS}: {' / '.join(added)}")
+        reason = f"{ADDED_WAITS}: {' / '.join(added)}"
+        condition_route.keep_route(job, reason, added, body)
+        raise Failed(reason)
     read = job.data.get(leftover.AUTHORED)
     if read is None or leftover.authored_hash(body) == read:
         return body
@@ -211,10 +214,12 @@ def hold_for_design(job: flow.Job, body: Optional[str]) -> None:
     found = criteria_marks.waiting_design(body, before["unmet"])
     pr = found or "<設計の PR の URL>"
     known = f"待っている設計の PR: {pr}" if found else "待っている設計の PR を本文と残りから読めない"
-    raise Failed(
+    reason = (
         f"設計の承認がまだ決まっていないので、マージに進まない（{known}）。承認したら、Issue の本文の "
         f"`{start_conditions.HEADING}` に `- [x] {design_gate.condition(pr)}` の行を書けば、続きから流す"
     )
+    condition_route.keep_route(job, reason, [design_gate.condition(pr)], body)
+    raise Failed(reason)
 
 
 def waits_added(reason: Optional[str]) -> bool:

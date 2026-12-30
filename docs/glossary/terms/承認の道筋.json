@@ -1,0 +1,6 @@
+{
+  "term": "承認の道筋",
+  "context": "ndf-workflow",
+  "meaning": "設定から決まる、承認の要否・受ける所・マージする主体・理由になった設定の組（コード名 `approval_route`）。止める側と案内する側が同じ関数で求め、値を 1 つ替えたときの違いも返す。承認の材料と `ndf run` の結果の行の `route` に入る",
+  "source": "plugins/ndf/src/ndf/core/approval_route.py"
+}

@@ -919,13 +919,15 @@
       "issue": 3681,
       "packages": [
         "ndf.adapters.merge_queue",
+        "ndf.core.approval_route",
         "ndf.core.branch_strategy",
         "ndf.core.json_pointer",
         "ndf.core.pull_setting"
       ],
       "needs": [
         "D1",
-        "AD1"
+        "AD1",
+        "PL1"
       ],
       "order": 4,
       "lane": "lnext-bs",
