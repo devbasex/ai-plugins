@@ -6,6 +6,8 @@
 （次のセグメントを始めるラッパーが、子とともに監視を止める。作業と監視の分け方は `relay_busy.row_kind`）。
 一覧を観測できなかった Stop では、起動ごとの記録に作業が残る間、同じくマーカーを書かずに変更要求する（記録が無ければ書く）。
 
+ラッパーの子でない claude（子のシェルから起動した `claude`）の Stop では、中継の環境を継いでいても何もしない（#7709）。
+
 中継の下では、どの戻りより前に活動（バックグラウンドの作業の一覧とセッション）を `activity.json` へ書く（#4036）。入力の
 `background_tasks` は正規化の前の値を渡し、明示の空のリストと観測できなかった値を分けて残す。終えた応答の
 `uuid`（会話の記録の最後の `assistant`）も残し、読む側はそれで今の応答の記録かを確かめる。`uuid` は一覧がリストのときだけ
@@ -21,6 +23,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -35,12 +38,31 @@ def check(ctx, svc) -> Verdict | None:
     directory = signals.relay_dir(ctx.env)
     if directory is None:
         return None
+    other, claude_pid = _moved_claude(ctx, directory)
+    if other:
+        return None
     tasks = ctx.payload.get("background_tasks")
-    counted, notes = _write_stop(ctx, directory, tasks)
+    counted, notes = _write_stop(ctx, directory, tasks, claude_pid)
     block = blocks.last_block(ctx.last_reply, svc.params["fence"]) if ctx.last_reply else None
     if block is None:
         return _unsent(ctx, svc, notes)
     return _mark(ctx, directory, block, counted if counted is not None else _remaining(ctx, directory, tasks), tasks, notes)
+
+
+def _moved_claude(ctx, directory: Path) -> tuple[bool, Optional[int]]:
+    """起動のときと違う会話の ID の Stop が（ラッパーの子でない claude のものか, 書いた claude の pid）（#7709）。
+
+    子のシェルから起動した `claude` も中継の環境を継ぐので、自動要約で ID が替わった子とは、親のプロセスをたどって見分ける。
+    起動のときの ID のままの Stop ではたどらない。見分けられなければ、ラッパーの子の Stop として記録を書く（ラッパーは pid が自分の子と同じ記録だけを追う）。
+    """
+    if ctx.session_id == signals.relay_session(ctx.env):
+        return False, None
+    from ndf.domains.relay import procinfo  # プロセスを読む部品は、ID が違う Stop でだけ読む（ふだんの応答の終わりを遅くしない）
+
+    found, wrapper = procinfo.first_claude(os.getpid()), signals.wrapper_pid(directory)
+    if found is None:
+        return False, None
+    return wrapper is not None and found[1] != wrapper, found[0]
 
 
 # 引継ぎ文書を書いてブロックを出さなかった応答へ変更要求した回数を数える数え手の `counts` のキー（利用者の入力ごとに 1 回）
@@ -86,11 +108,11 @@ def _has_block(path: Path, fence: str) -> bool:
     return blocks.last_block(text, fence) is not None
 
 
-def _write_stop(ctx, directory: Path, tasks) -> tuple[tuple[int, int] | None, dict]:
+def _write_stop(ctx, directory: Path, tasks, claude_pid: Optional[int]) -> tuple[tuple[int, int] | None, dict]:
     """活動と起動ごとの記録を書く。起動ごとの記録へ書いた（作業の件数, 監視の件数）（書かない Stop は None）と、判定へ添える記録。"""
     # 一覧を観測できない（`tasks: null`）記録は読む側が使わないので、会話の記録を開いて uuid を読まない
     reply = ctx.last_reply_id if isinstance(tasks, list) else None
-    signals.write_activity(directory, tasks, ctx.payload.get("session_id"), reply, signals.relay_launch(ctx.env))
+    signals.write_activity(directory, tasks, ctx.payload.get("session_id"), reply, signals.relay_launch(ctx.env), claude_pid)
     if not _counts(ctx, tasks):
         return None, {}
     work, monitors = _remaining(ctx, directory, tasks)

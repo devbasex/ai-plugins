@@ -9,7 +9,7 @@ Skill を回す `full` の起動は、`--plugin-dir` でこのプラグインを
 
 起動の前に、学習に使わない設定のスナップショット（`training.refusal`）を読み、重い起動のスロット（`launch_slot.held`）を取る（#3391・#3368。前置きは `launch_slot.gate` が持つ）。
 
-中継の子から継いだ起動先（中継のマーカー `NDF_RELAY_DIR` のある環境の `NDF_CLAUDE_ACCOUNT`）があれば、起動の前に中継の確かめ（`begin`）を当て、上限に当たったら
+中継の子から継いだ起動先（中継の子の会話の ID `NDF_RELAY_SESSION` のある環境の `NDF_CLAUDE_ACCOUNT`）があれば、起動の前に中継の確かめ（`begin`）を当て、上限に当たったら
 替え先で 1 回だけ打ち直す（`retry`。#3604 #3864 の U12）。`agents.run_agent` で起動する claude にも同じ確かめを当てる（`plan_claude.agent_account`。#6653）。確かめの本体は `ndf.domains.relay.plan_claude` にあり、下の層の
 このモジュールは読めないので、一番上のエントリポイントが `set_relay_checks` で差し込む。差し込まれていなければ確かめを当てない。
 """
@@ -763,8 +763,11 @@ def call_claude(
 
 
 def inherited(env: Mapping[str, str]) -> bool:
-    """中継が確定して子へ渡した起動先を継いだ環境か。中継のマーカー（`NDF_RELAY_DIR`）の無い `NDF_CLAUDE_ACCOUNT` は利用者の指定として扱う（#4136）。"""
-    return bool(env.get("NDF_CLAUDE_ACCOUNT")) and bool(env.get(identity.env_name("relay-dir")))
+    """中継が確定して子へ渡した起動先を継いだ環境か。中継の子の会話の ID（`NDF_RELAY_SESSION`）の無い `NDF_CLAUDE_ACCOUNT` は利用者の指定として扱う（#4136）。
+
+    `NDF_RELAY_DIR` は計画と AI の子へ渡さないので、見分けに使わない（#7709）。
+    """
+    return bool(env.get("NDF_CLAUDE_ACCOUNT")) and bool(env.get(identity.env_name("relay-session")))
 
 
 def _accounted(

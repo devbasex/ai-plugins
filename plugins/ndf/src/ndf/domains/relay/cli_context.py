@@ -17,7 +17,7 @@ from ndf.contracts import limits, result
 from ndf.core import settings
 from ndf.domains.ask import window_kind
 from ndf.domains.hooks import tables
-from ndf.domains.relay import context_extension, context_records, context_report, context_thresholds, notice, registry, signals
+from ndf.domains.relay import context_extension, context_records, context_report, context_thresholds, procinfo, registry, signals
 from ndf.domains.settings import scopes
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
@@ -118,7 +118,7 @@ def _context_report(args: argparse.Namespace) -> int:
 
 def _ai_caller(environ: Mapping[str, str]) -> bool:
     """会話の AI の中から打ったか（環境変数か、親をたどって当たる claude。環境変数を外しても通さない）。"""
-    return window_kind.ai_session(environ) or signals.under_relay(environ) or notice.first_claude(os.getpid()) is not None
+    return window_kind.ai_session(environ) or signals.under_relay(environ) or procinfo.first_claude(os.getpid()) is not None
 
 
 def _utc_text(at: Optional[float]) -> Optional[str]:

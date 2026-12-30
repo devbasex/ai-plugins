@@ -192,6 +192,12 @@ def _disk_has_room(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_status_signal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストを流すマシンの保存先へ、テストの実行と計画の状態の合図を置かない（#7710）。"""
+    monkeypatch.delenv("NDF_STATUS_SIGNAL_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_launch_chooser(monkeypatch: pytest.MonkeyPatch) -> None:
     """起動の値を選ぶ処理を差し込まない（エントリポイントを打ったテストの差し込みを後のテストへ残さない。#2944）。"""
     from ndf.adapters import claude_choice

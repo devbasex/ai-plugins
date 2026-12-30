@@ -15,14 +15,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf import identity
 from ndf.domains.relay import procinfo, registry, signals
 
-# 親のたどりの上限の世代
-ANCESTOR_LIMIT = 64
 # 位置の種類
 RELAY, NO_DIR, NOT_RUNNING, NOT_CHILD = "relay", "no-dir", "not-running", "not-child"
 
@@ -38,33 +35,6 @@ class Notice(NamedTuple):
     text: str
 
 
-def first_claude(
-    start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude
-) -> Optional[tuple[int, int]]:
-    """`start_pid` から親をたどって最初に当たる claude の (pid, 親の pid)。当たらなければ None。"""
-    pid = start_pid
-    for _ in range(ANCESTOR_LIMIT):
-        if pid <= 1:
-            return None
-        got = info(pid)
-        if got is None:
-            return None
-        ppid, is_claude = got
-        if is_claude:
-            return pid, ppid
-        pid = ppid
-    return None
-
-
-def _wrapper_pid(directory: Path) -> Optional[int]:
-    try:
-        state = registry.read_state(directory)
-    except registry.RegistryError:  # noqa: NDF401 ファイル: 壊れた状態は動いていないとみなす
-        return None
-    pid = state["pid"] if state is not None and "pid" in state else None
-    return pid if isinstance(pid, int) else None
-
-
 def position(
     environ: Mapping[str, str], start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude
 ) -> Position:
@@ -72,10 +42,10 @@ def position(
     directory = signals.relay_dir(environ)
     if directory is None:
         return Position(NO_DIR)
-    wrapper_pid = _wrapper_pid(directory)
+    wrapper_pid = signals.wrapper_pid(directory)
     if not identity.lock_held(directory / registry.LOCK_FILE) or wrapper_pid is None:
         return Position(NOT_RUNNING)
-    found = first_claude(start_pid, info)
+    found = procinfo.first_claude(start_pid, info)
     if found is None or found[1] != wrapper_pid:
         return Position(NOT_CHILD, wrapper_pid, found[0] if found is not None else None)
     return Position(RELAY, wrapper_pid, found[0])

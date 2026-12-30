@@ -155,7 +155,7 @@ def test_issue_4000_switch_account_controls_the_retry_on_the_usage_limit(monkeyp
     monkeypatch.setattr(claude, "relay_checks", checks)
     monkeypatch.setattr(claude, "_prefaced", limited)
     monkeypatch.setenv("NDF_CLAUDE_ACCOUNT", "work1")
-    monkeypatch.setenv("NDF_RELAY_DIR", "/tmp/relay")
+    monkeypatch.setenv("NDF_RELAY_SESSION", "s1")
 
     got = claude.call_claude(["claude"], "q", 30, options=claude.LaunchOptions(switch_account=switch))
 
@@ -174,7 +174,7 @@ def _limited_then(monkeypatch, second: claude.ClaudeReply) -> list[list[str]]:
     monkeypatch.setattr(claude, "relay_checks", LimitedChecks())
     monkeypatch.setattr(claude, "_prefaced", fake)
     monkeypatch.setenv("NDF_CLAUDE_ACCOUNT", "work1")
-    monkeypatch.setenv("NDF_RELAY_DIR", "/tmp/relay")
+    monkeypatch.setenv("NDF_RELAY_SESSION", "s1")
     return launched
 
 

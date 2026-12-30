@@ -198,9 +198,9 @@ def test_an_ai_conversation_cannot_answer(conv, capsys, monkeypatch):
 
 
 def test_dropping_the_environment_does_not_hide_an_ai_caller(monkeypatch):
-    monkeypatch.setattr(cli_context.notice, "first_claude", lambda pid: (10, 1))
+    monkeypatch.setattr(cli_context.procinfo, "first_claude", lambda pid: (10, 1))
     assert cli_context._ai_caller({})
-    monkeypatch.setattr(cli_context.notice, "first_claude", lambda pid: None)
+    monkeypatch.setattr(cli_context.procinfo, "first_claude", lambda pid: None)
     assert not cli_context._ai_caller({})
     assert cli_context._ai_caller({"CODEX_THREAD_ID": "t"})  # Codex は親をたどらず、環境変数で見分ける
 
