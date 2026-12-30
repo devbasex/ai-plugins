@@ -85,7 +85,7 @@ def test_人が並べた_Issue_どうしの前後は次の判断の後も変わ�
     assert entry["queue"] == [4, 5, 2, 3, 1]  # AI は 5 を間に入れてよいが、4・3・1 の前後は変わらない
     wish = {"kind": "request", "repo": MAIN, "text": "#1 を先に", "at": "2026-12-20T00:00:00Z"}
     settle.settle_answer(Fake([]), MAIN, entry, {"answer": answer(queue=[1, 4, 5, 2, 3])}, [wish])
-    assert entry["queue"] == [1, 4, 5, 2, 3] and entry[shape.ORDER] == [4, 3]  # 後から頼んだ #1 は要望に従う
+    assert entry["queue"] == [1, 4, 5, 2, 3] and entry[shape.ORDER] == [1, 4, 3]  # 後から頼んだ #1 は要望に従う
 
 
 def test_通常の_Issue_と確かめの_Issue_のかたよりを測り_AI_の並べ方が大きく外れればどちらも後回しにされ続けない() -> None:

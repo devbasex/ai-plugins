@@ -29,7 +29,7 @@ from ndf.domains.queue.shape import (
     unapproved_issues,
     waiting_issues,
 )
-from ndf.domains.queue.wish_runs import REFLECTED, REFUSED
+from ndf.domains.queue.wish_runs import POSITIONS, REFLECTED, REFUSED
 from ndf.domains.run.spend import Spend
 
 EVENTS, VERSION, IDLE = "events", "version", "idle"
@@ -158,10 +158,11 @@ def note_judged(state: dict[str, Any], main: str, judged: Mapping[str, Any]) -> 
 
 def note_wishes(state: dict[str, Any], main: str, rows: Sequence[Mapping[str, Any]]) -> None:
     """判断に届いた要望ごとの結果（`wish_runs.outcomes` の行）を足す。name は要望の文、reason は断った理由か、反映した要望の中で
-    失敗した操作（無ければ None。#6730）。"""
+    失敗した操作（無ければ None。#6730）。反映した後の待機中の位置も残す（#7696）。"""
     for row in rows:
         kind = WISH_REFUSED if row["result"] == REFUSED else WISH_REFLECTED
         add_event(state, kind, main, row["text"], "。".join(row["reasons"]) if row["reasons"] else None)
+        state[EVENTS][-1][POSITIONS] = row[POSITIONS]
 
 
 def note_escalated(state: dict[str, Any], main: str, before: Sequence[Mapping[str, Any]]) -> None:

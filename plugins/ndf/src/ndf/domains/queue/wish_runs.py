@@ -51,9 +51,13 @@ _NOT_URGENT = re.compile(r"急ぎ(?:では|じゃ)?な|急がな|急がず|(?:�
 _NOW = re.compile(r"今すぐ|いますぐ|すぐに|直ちに")
 # `#` を付けずに書いた番号（「6825 は待たせる」）。日付・時刻・版数・`owner/repo#番号` の中の数は除く（#6830）
 _BARE = re.compile(r"(?<![A-Za-z0-9_#/:.-])(\d+)(?![A-Za-z0-9_:.-])")
+# 頼んだ位置に置けなかった記録で、挙げた文の後に続く文（#7696）
+_UNPLACED = "」の順は変えない"
 # 要望ごとの結果と、それを並べる判断の記録の項目
 REFLECTED, REFUSED = "reflected", "refused"
 WISHES = "wishes"
+# 要望の結果の、挙げた Issue の反映した後の待機中の位置の項目（#7696）
+POSITIONS = "positions"
 # マージの列の先頭へ移せなかった記録に入る文（#6790）
 _UNMOVED = "をマージの列の先頭へ移せない"
 # 取り下げた版上げの質問への回答を断った記録で、挙げたバージョンの後に続く文（#6874）
@@ -196,10 +200,25 @@ def _withdrawn_reasons(text: str, errors: Sequence[str]) -> list[str]:
     return [e for e in errors if _WITHDRAWN in e and any(v in text for v in e.partition(" ")[0].split("・"))]
 
 
+def says(text: str, words: re.Pattern[str]) -> bool:
+    """文 `text` に、マージの順の頼みでない所で語 `words` があるか。括弧の中（Issue の題や説明）は読まない。"""
+    return any(words.search(c) and not _MERGE.search(c) for c in CLAUSE.split(_ASIDE.sub("", text)))
+
+
 def _asks_merge_first(text: str) -> bool:
     """要望の文 `text` に、先にマージすると頼む句があるか。"""
     said = _ASIDE.sub("", text)
     return any(_MERGE.search(c) and _FIRST.search(c) and not NOT_RUN.search(c) for c in CLAUSE.split(said))
+
+
+def unplaced(sentence: str, why: str) -> str:
+    """頼んだ位置に置けなかった文と理由。判断の記録の `errors` に残す（#7696）。"""
+    return f"「{sentence}{_UNPLACED}: {why}"
+
+
+def _place_reasons(text: str, errors: Sequence[str]) -> list[str]:
+    """要望の文 `text` のうち、頼んだ位置に置けなかった文の理由。"""
+    return [e for e in errors if _UNPLACED in e and e.partition(_UNPLACED)[0].removeprefix("「") in text]
 
 
 def _order_reasons(text: str, moves: Sequence[int], errors: Sequence[str]) -> list[str]:
@@ -238,18 +257,22 @@ def outcomes(
     queued: Sequence[int] = (),
     moves: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
-    """要望ごとの結果（`text`・`at`・`result`・`reasons`）。流すと頼んだ Issue か、要望が挙げて判断がキューに置いた（`queued`）Issue が
+    """要望ごとの結果（`text`・`at`・`result`・`reasons`・`positions`）。流すと頼んだ Issue か、要望が挙げて判断がキューに置いた（`queued`）Issue が
     キューか流している中に無いか（#6792）、先にマージすると頼んだのにマージの順が変わっていなければ（`moves` は判断が先頭へ移すと回答した
     Issue。#6790）か、取り下げた版上げの質問への回答なら（#6874）`refused`、ほかは `reflected`。挙げた Issue への操作を判断の実行が断ったら、その操作の失敗だけを `reasons` に添え、
     要望ごと断りにはしない（#6730）。計画の `unblock` から外した記録は、「#45 はやらない」を反映した結果でもあるので理由に数えない。
-    `entry` は判断を写した後の計画。"""
+    頼んだ位置に置けなければ `refused`（#7696）。`positions` は要望が挙げた Issue の、反映した後の待機中の位置（1 から）。
+    `entry` は判断を写して並べ直した後の計画。"""
     rows = []
     for wish in wishes:
         text = str(wish["text"])
         runs = list(dict.fromkeys([*run_numbers(text), *(n for n in issue_numbers(text) if n in queued)]))
         missed = [r for n in runs for r in _run_reasons(entry, n, errors)] + _order_reasons(text, moves, errors)
-        missed += _withdrawn_reasons(text, errors)
+        missed += [*_withdrawn_reasons(text, errors), *_place_reasons(text, errors)]
         failed = [r for n in issue_numbers(text) for r in _reasons_for(n, errors) if _REMOVED not in r]
         result = REFUSED if missed else REFLECTED
-        rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": list(dict.fromkeys([*missed, *failed]))})
+        named = [n for n in dict.fromkeys(issue_numbers(text)) if n in entry["queue"]]
+        positions = [{"issue": n, "position": entry["queue"].index(n) + 1} for n in named]
+        reasons = list(dict.fromkeys([*missed, *failed]))
+        rows.append({"text": text, "at": wish.get("at"), "result": result, "reasons": reasons, POSITIONS: positions})
     return rows
