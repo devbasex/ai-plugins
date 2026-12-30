@@ -1,0 +1,13 @@
+{
+  "summary": "ndf supervisor の依存の巡回（#7705）: interval 秒ごとに、依存の種類ごとの更新の担当（外部サービスか ndf supervisor か）を稼働の記録から決め直し、CI で落ちた外部サービスの PR を計画に入れる。稼働の記録の期限は、新しい方から count 件の記録の間隔のうち最も長いものの factor 倍で、seconds 秒を下回らない。記録が 1 件だけなら max_interval 秒とする。仮の値で、担当が行き来した回数を見て決め直す",
+  "interval": 21600,
+  "seconds": 259200,
+  "factor": 2,
+  "max_interval": 3024000,
+  "count": 20,
+  "read_by": [
+    "ndf.domains.queue.dependency_owner",
+    "ndf.domains.queue.dependency_patrol",
+    "ndf.domains.queue.dependency_services"
+  ]
+}

@@ -50,7 +50,7 @@ from ndf.domains.ask import other_target, play, verify, window
 from ndf.domains.queue import (
     person_holds,
     approval_world,
-    account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -158,6 +158,7 @@ class World(
     debt_world.DebtPatrolOps,
     arrival_world.ArrivalOps,
     connection_world.ConnectionOps,
+    dependency_world.DependencyOps,
     design_world.DesignOps,
     doc_patrol_world.DocPatrolOps,
     doc_split_world.DocSplitOps,

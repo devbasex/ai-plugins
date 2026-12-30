@@ -147,6 +147,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_SHARED_CONFIG_DIR` | ndf | path | — | アカウントの子の中で、元の CLAUDE_CONFIG_DIR を持つ（空なら ~/.claude）。アカウントの登録の保存先を決める。登録済みアカウントの子には、親にあれば親の値、無ければ子へ渡す前の CLAUDE_CONFIG_DIR（無ければ空文字）を入れる | 内部（予告なく変えてよい） |
 | `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` | ndf | path | — | 登録済みアカウントの子へ渡さない CLAUDE_SECURESTORAGE_CONFIG_DIR の元の値を、その子の中で持つ。登録済みアカウントの子には、親にこの変数があれば親の値、無ければ親の CLAUDE_SECURESTORAGE_CONFIG_DIR を入れ、どちらも無ければ入れない。従量の接続と API キーの子には NDF_SHARED_SECURESTORAGE_CONFIG_DIR を渡さず、その値を CLAUDE_SECURESTORAGE_CONFIG_DIR に戻す。保存した従量の接続の設定に CLAUDE_SECURESTORAGE_CONFIG_DIR があれば、設定の値を優先する（#5138 の決定 7） | 内部（予告なく変えてよい） |
 | `NDF_STATE_HOME` | user | path | — | 状態の保存先の根。保存先は <値>/<プラグイン名>（XDG_STATE_HOME と同じ読み方。入れ替えの前に旧い NDF と同じ値を渡されても、旧い保存先を退避しない）。無ければ XDG_STATE_HOME の下 | 公開 |
+| `NDF_STATUS_SIGNAL_DIR` | service | path | — | 状態の合図（計画か実行の見える状態が変わったときに置く run-<クローンの場所の要約値>-<番号>.json と plan.json）を置くフォルダー。形は schemas/status-signal.schema.json。無ければ何も置かない（#7710） | 公開 |
 | `NDF_STEP_ATTEMPT` | ndf | integer | — | プランの実行がステップの子へ渡す、そのプランの実行でそのステップを実行した何回目か（最初が 1。打ち直しと、遷移で戻った実行の両方で 1 増える）。使用量ログの行の attempt になる（#1959）。無いか 1 以上の整数でなければ行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_STEP_ID` | ndf | string | — | プランの実行がステップの子へ渡す、ステップの id。使用量ログの行の step になる（#1959）。無ければプランの外の起動で、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_SUPERVISE_CLAUDE_FALLBACK` | user | string | 秘密 | 従量の接続の設定（KEY=VALUE を空白区切り）。定義されていれば保存した設定（metered.json）より先に読む | 内部（予告なく変えてよい） |

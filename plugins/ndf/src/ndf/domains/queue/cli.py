@@ -125,6 +125,7 @@ from ndf.domains.queue import (
     operations,
     pause,
     plan,
+    plan_signal,
     priority,
     queue_order,
     reflect_answers,
@@ -141,7 +142,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION, issue_name
 from ndf.domains.relay import queue_window, signals
-from ndf.domains.run import detach, flow, record, release, spend
+from ndf.domains.run import detach, flow, record, release, spend, status_signal
 from ndf.domains.settings import write
 
 if TYPE_CHECKING:
@@ -826,6 +827,7 @@ def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main
 
 
 def main(argv: list[str]) -> int:
+    status_signal.register_reader(status_signal.PLAN, plan_signal.read_plan_signal)
     try:
         return _dispatch(argv)
     except (settings.SettingsError, write.Refused) as exc:

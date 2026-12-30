@@ -97,6 +97,7 @@ def test_レフェリーの回答の形に_見つけた場所と理由を書く�
 def test_ndf_run_の記録から_見つけたもののある_Issue_だけを読む(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda _main: tmp_path)
-    monkeypatch.setattr(record, "read_all", lambda _folder: {1: {out_of_scope.KEY: [FOUND]}, 2: {}, 3: {out_of_scope.KEY: [FOUND]}})
+    kept = {1: {out_of_scope.KEY: [FOUND]}, 2: {}, 3: {out_of_scope.KEY: [FOUND]}}
+    monkeypatch.setattr(record, "read_all", lambda _folder, numbers=None: {n: kept[n] for n in (kept if numbers is None else numbers)})
     assert world.found_outside("m", [1, 2]) == {1: [FOUND]}
     assert world.found_outside("m", []) == {}

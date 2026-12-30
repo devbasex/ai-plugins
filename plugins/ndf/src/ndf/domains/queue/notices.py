@@ -6,7 +6,7 @@ A/B テストで途中でやめた群（`ab_stops`。#6567）も、同じ失敗�
 同じ知らせを繰り返さない。知らせの口が設定されていなければ、状態に出すだけで計画は止めない。知らせるものは計画の事象にも足す（`events`）。
 確かめの環境の手段に要る環境変数が足りないこと（`verify.missing_env`。#6665）も、人の作業として環境ごとに 1 回だけ知らせる（名前だけで値は出さない）。
 確かめのサイクルの AI 呼び出しを、同じ材料での失敗が続いてやめたこと（`verify_retry`。#7491）も、同じ失敗の種類で 1 回だけ知らせる。
-抽出条件の無い Redmine のリポジトリへの走査の案内（#7179）も、人の作業として 1 回だけ知らせる。
+抽出条件の無い Redmine のリポジトリへの走査の案内（#7179）と、人が外部サービスの対象から外した依存の種類（`dependency_patrol`。#7705）も、人の作業として 1 回だけ知らせる。
 決めること（`decide:`）はレフェリーが決め、決められないものはオーガナイザーへ上げるので、人へ直に知らせない（`referee`。#6488）。
 """
 
@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import tracker
-from ndf.domains.queue import start_waits, ticket_target, verify_cycle, verify_plan, verify_retry
+from ndf.domains.queue import dependency_patrol, start_waits, ticket_target, verify_cycle, verify_plan, verify_retry
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, note_notice
 from ndf.domains.queue.shape import (
@@ -88,6 +88,7 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
     out += _verify_notices(main, verify_cycle.verify_of(entry))
     if (hint := ticket_target.scan_hint(main)) is not None:  # 条件が書かれるまでキーが残るので、1 回だけ知らせる（#7179）
         out.append((f"{main}|ticket-scan", main, HUMAN_WORK, tracker.FILTER_KEY, hint))
+    out += [(key, main, HUMAN_WORK, kind, text) for key, kind, text in dependency_patrol.left_out_notices(main, entry)]
     for r in entry[REPEATED]:  # 後から Issue が加われば、もう一度知らせる（#6292）
         numbers = " ".join(f"#{n}" for n in r["issues"])  # 知らせのキー。管理先によらず `#番号` にする
         text = f"同じ失敗（{r['kind']}）で {' '.join(issue_name(entry, n) for n in r['issues'])} を流すのをやめた"

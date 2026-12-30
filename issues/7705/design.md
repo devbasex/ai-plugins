@@ -73,21 +73,28 @@ graph TB
 | 要素（`plugins/ndf/src/ndf/domains/queue/` の新設） | 責務 |
 | --- | --- |
 | `dependency_owner.py` | 稼働の記録から、種類ごとの担当と理由を決める（決定 1・2） |
+| `dependency_services.py` | 外部サービスの表と、稼働の記録・設定の読み方（決定 1・2） |
+| `dependency_kinds.py` | 依存の種類と、それを書くファイル・外部サービスでの名前の対応 |
+| `dependency_pulls.py` | 担当の外部サービスの PR のうち、CI で落ちたものを選ぶ（決定 10） |
+| `dependency_world.py` | 設定・git・GitHub を読み、担当の判定と記録をつなぐ |
 | `dependency_look.py` | 時期を決め、新しい版と脆弱性を探す。子プロセスで動き、AI を呼ばない（決定 3〜5） |
 | `dependency_renovate.py`・`dependency_upstream.py`・`dependency_osv.py`・`dependency_version.py` | `dependency_look.py` の部品。順に、Renovate の CLI の導入と起動、GitHub と git から引く新しい版、脆弱性の問い合わせ、版の比べ方（#7716） |
 | `dependency_judge.py` | 変更の説明を集めて AI に渡し、回答を検算する（決定 6・7） |
 | `dependency_issue.py` | 使っている所と照らし、Issue を作るか書き換える。担当が替わったときの片付けも持つ（決定 8・9） |
-| `dependency_patrol.py` | 計画の周から上の 4 つを順に呼ぶ。CI で落ちた bot の PR を計画へ渡す（決定 10） |
+| `dependency_patrol.py` | 計画の周から、担当の判定・検索・判断・起票を順に呼ぶ。CI で落ちた bot の PR を計画へ渡す（決定 10） |
 | `dependency_record.py` | 担当・見た時刻・判断の記録を読み書きする |
 
 ```mermaid
 graph LR
   plan["plan.py の周"] --> patrol["dependency_patrol"]
-  patrol --> owner["dependency_owner"]
+  patrol --> world["dependency_world"]
+  world --> owner["dependency_owner"]
+  world --> services["dependency_services"]
+  world --> pulls["dependency_pulls"]
+  world --> record["dependency_record"]
   patrol --> look["dependency_look"]
   patrol --> judge["dependency_judge"]
   patrol --> issue["dependency_issue"]
-  patrol --> record["dependency_record"]
   look --> reno["Renovate の CLI・gh・OSV"]
   judge --> ai["ai.call_without_tools"]
   issue --> filed["periodic_file.plan_filed"]
@@ -99,9 +106,9 @@ graph LR
 
 | 項目 | 中身 |
 | --- | --- |
-| `owners` | 種類 → 担当（`service`・`supervisor`・`excluded`・`unknown`）・サービスの名前・理由・決めた時刻・最後の稼働の時刻 |
+| `owners` | 種類 → 担当（`service`・`supervisor`・`excluded`・`unknown`）・サービスの名前・理由・決めた時刻・最後の稼働の時刻・期限を過ぎて検索を待つか・サービスが動いた記録の無いディレクトリ |
 | `modules` | 依存（`npm/chalk` の形）→ 今の版・見た時刻・次に見る時刻・見つけた公開日時（直近 5 件） |
-| `decisions` | 依存 → 直近 5 件の判断: 版・上げるか見送るか・理由・根拠・時刻・Issue の番号。決定 11 に当たる依存では、理由と根拠を手元の状態（計画の実行フォルダ）だけに残す |
+| `decisions` | 依存 → 直近 5 件の判断: 版・上げるか見送るか・理由・根拠・時刻・Issue の番号・変更の説明を読んだ所。決定 11 に当たる依存では、理由と根拠を手元の状態（計画の実行フォルダ）だけに残す |
 | `waiting` | 上限を超えて次の回へ回した更新 |
 | `told` | 知らせ済みの、担当の無い種類 |
 
@@ -133,7 +140,7 @@ graph LR
 
 ### 状態と設定
 
-- `ndf supervisor --status` に `dependencies` を足し、種類ごとの担当と理由、次の時期、直近の判断を出す
+- `ndf supervisor --status` に `dependencies` を足し、種類ごとの担当と理由、次の時期、直近の判断を出す。検索をつなぐまでは、担当が `ndf supervisor` の種類に「まだ探していない」と出し、次の時期と判断は出さない
 - `queue.dependencies`（既定 `true`）を `false` にすると、依存の巡回を止める
 - `queue.sub_patrols` の種類に `dependencies` を足す。書かなければ、サブリポジトリ自身の依存は見ない
 
@@ -170,19 +177,19 @@ graph LR
 ### 決定 1: 動いていない所を取りこぼさないため、担当を動いた記録で決める
 
 - 質問: 何を見て稼働とし、どれだけ記録が無ければ停止とみなすか
-- 選んだ案: 下の表の記録を種類ごとに見る。新しい記録が期限の中にあれば稼働とする。期限は、記録の間隔のうち最も長いものの 2 倍（下限 3 日。記録が 1 件だけなら 35 日）
+- 選んだ案: 下の表の記録を種類ごとに見る。新しい記録が期限の中にあれば稼働とする。期限は、記録の間隔のうち最も長いものの 2 倍（下限 3 日。記録が 1 件だけなら 35 日。同じ日の記録は 1 件に数える）
 
 | サービス | 稼働と数える記録 | 数えないもの |
 | --- | --- | --- |
 | Dependabot | 種類の名前を持つ更新の実行で、成功したもの。種類ごとに見る | 設定のファイルだけ、特定の PR の作り直しの実行 |
-| Renovate（ワークフローで動かす） | Renovate を呼ぶワークフローの、成功した実行 | 飛ばされた実行・失敗した実行 |
-| Renovate（App・外の CI） | Renovate の bot の PR の作成と更新、依存の一覧の Issue の更新 | 設定のファイルだけ、導入の提案の PR |
+| Renovate（ワークフローで動かす） | Renovate を呼ぶワークフローの、成功した実行 | 飛ばされた実行・失敗した実行・PR のイベントで始まった実行 |
+| Renovate（App・外の CI） | Renovate の bot が、PR と依存の一覧の Issue を作った時刻と、本文を書き換えた時刻 | 設定のファイルだけ、導入の提案の PR、人のコメントと書き換え |
 
 - bot の PR と依存の一覧の Issue は、作成者がそのサービスの bot のものだけを数える。題や本文が同じでも、ほかの人が作ったものは記録に数えない
-- Renovate の受け持つ種類は、依存の一覧の Issue に載る種類で決める。Issue が無ければ、bot の PR の実績と `enabledManagers` で決める
+- Renovate の受け持つ種類は、依存の一覧の Issue に載る種類で決める。Issue が無ければ、bot の PR の実績と設定で決める。設定のファイルも無ければ、サブリポジトリのほかの、ファイルのあるすべての種類とする
 - **期限を過ぎたときは、すぐ停止とせず、更新を AI なしで 1 回だけ探す。** 上げられる版が無ければ、サービスが黙っているのは正しいので担当を変えない。上げられる版があるのに PR も一覧の行も無ければ、停止として `ndf supervisor` が受け持つ
 - 一度も記録が無ければ、設定があっても `ndf supervisor` が受け持つ
-- GitHub を読めなければ `unknown` とし、前の担当のままにする。前の担当も無ければ、読めるまで探さない
+- GitHub・サービスの設定・実行の名前を読めなければ、前の担当のままにする。前の担当も無ければ `unknown` とし、読めるまで探さない
 - 理由: PR の有無だけで見ると、新しい版が無い週を停止と誤る。Dependabot の実行の記録は、PR が無くても残ることを確かめた
 - 採らなかった案: 設定のファイルの有無で決める（このリポジトリの Renovate を稼働と誤る）
 - 採らなかった案: 日数だけで停止と決める（更新の少ないリポジトリで担当が行き来する）
@@ -192,7 +199,7 @@ graph LR
 ### 決定 2: 人の判断を覆さないため、わざと外した種類は上げず、1 回だけ知らせる
 
 - 質問: 外部サービスの設定で、人が対象から外した種類をどう扱うか
-- 選んだ案: 種類か依存が `enabled: false`・`ignore`・`ignorePaths` などで外れていれば、担当を `excluded` にする。`ndf supervisor` は上げず、受け持ちが無いことを人へ 1 回だけ知らせ、状態には出し続ける。固定する版の範囲（`allowedVersions` など）の外へも上げない。サービスが動いていないリポジトリでも、書かれた除外は守る
+- 選んだ案: 種類か依存が `enabled: false`・`ignore`・`ignorePaths` などで外れていれば、担当を `excluded` にする。種類を `excluded` にするのは、その種類のファイルがすべて外れたときだけで、一部の依存だけの除外は検索のときに守る。`ndf supervisor` は上げず、受け持ちが無いことを人へ 1 回だけ知らせ、状態には出し続ける。固定する版の範囲（`allowedVersions` など）の外へも上げない。サービスが動いていないリポジトリでも、書かれた除外は守る
 - `enabledManagers` に無い種類は、別のサービスの設定に載っていれば「分担」と読み、除外に数えない。このリポジトリでは、GitHub Actions が Renovate の対象に無く Dependabot にあるので、Dependabot が止まれば `ndf supervisor` が受け持つ
 - 担当の判定はサービスごとの行の表にし、行（名前・bot の名前・記録の読み方）を足せばほかのサービスも扱える。今は Renovate と Dependabot の 2 行だけを作る
 - 理由: 外した理由は設定から読み切れず、上げると人の判断を覆すため
@@ -302,7 +309,7 @@ graph LR
 ### 決定 10: 落ちた PR を待たせないため、CI で落ちた bot の PR は巡回が計画へ渡す
 
 - 質問: 外部サービスの PR が CI で落ちたとき、いつ拾うか
-- 選んだ案: 6 時間ごとに、担当が外部サービスの種類の開いている PR を読む。CI が失敗で終わったものだけを、AI を呼ばずに `planned_pulls` へ足す。直しは今の `ndf run <番号> --pull` が行う。CI の途中・成功・下書き・フォークの PR は足さない
+- 選んだ案: 6 時間ごとに、担当が外部サービスの種類の開いている PR を読む。CI が失敗で終わったものだけを、AI を呼ばずに `planned_pulls` へ足す。直しは今の `ndf run <番号> --pull` が行う。CI の途中・成功・下書き・フォークの PR と、ほかの人だけが担当している PR は足さない。担当者を絞るのは、ほかの人の PR に断りなくコミットを足さないためである。人が外した種類でも、サービスが出した PR（脆弱性の直しなど）は足す
 - 棚卸しは今のとおり bot の PR を拾うが、外部サービスの更新の PR には「Issue を作って計画に入れる」を選べなくする
 - 理由: 直す工程は既にあり、足りないのは拾う時期だけのため
 - 採らなかった案: 棚卸しの間隔を短くする（毎回 AI を呼ぶ）
@@ -404,11 +411,11 @@ graph LR
 
 ## 設計の結果
 
-実装は 3 つの PR に分けてよい。(1) 担当の判定・記録・状態の表示・CI で落ちた PR、(2) 更新の検索・判断・起票、(3) サブリポジトリの知らせと担当の交替、の順にする。
+実装は 3 つの PR に分ける。(1) 担当の判定・記録・状態の表示・CI で落ちた PR、(2) 更新の検索と判断の部品（計画の周からは呼ばない）、(3) 起票と計画の周へのつなぎ込み・サブリポジトリの知らせ・担当の交替。(1) と (2) は並べて進め、(3) は両方の後に行う。(1) は実装した。検索が無い間は、期限を過ぎた種類の担当を変えず、判断の記録（`decisions`）は空のままになる。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7705 | 実装する | — | `plugins/ndf/src/ndf/domains/queue/dependency_owner.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_look.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_judge.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_issue.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_patrol.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_record.py`（新設）、`plugins/ndf/src/ndf/domains/queue/plan.py`、`plugins/ndf/src/ndf/domains/queue/world.py`、`plugins/ndf/src/ndf/domains/queue/shape.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/sub_patrols.py`、`plugins/ndf/src/ndf/domains/queue/patrol_times.py`、`plugins/ndf/src/ndf/domains/queue/stocktake_pulls.py`、`plugins/ndf/contracts/limits/queue.dependencies.json`（新設）、`plugins/ndf/contracts/workflow/queue/dependency_judge.md`（新設）、`plugins/ndf/contracts/workflow/queue/dependency_judge.schema.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/scoped-settings.schema.json`、`plugins/ndf/contracts/schemas/io/supervisor.result.schema.json`、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_owner.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_look.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_judge.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_issue.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_patrol.py`（新設） |
+| #7705 | 実装する | — | `plugins/ndf/src/ndf/domains/queue/dependency_owner.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_look.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_judge.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_issue.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_patrol.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_record.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_services.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_kinds.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_pulls.py`（新設）、`plugins/ndf/src/ndf/domains/queue/dependency_world.py`（新設）、`plugins/ndf/src/ndf/domains/queue/plan.py`、`plugins/ndf/src/ndf/domains/queue/world.py`、`plugins/ndf/src/ndf/domains/queue/shape.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/sub_patrols.py`、`plugins/ndf/src/ndf/domains/queue/patrol_times.py`、`plugins/ndf/src/ndf/domains/queue/stocktake_pulls.py`、`plugins/ndf/contracts/limits/queue.dependency-owner.json`（新設）、`plugins/ndf/contracts/workflow/queue/dependency_judge.md`（新設）、`plugins/ndf/contracts/workflow/queue/dependency_judge.schema.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/scoped-settings.schema.json`、`plugins/ndf/contracts/schemas/io/supervisor.result.schema.json`、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_owner.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_look.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_judge.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_issue.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_dependency_patrol.py`（新設） |
 
 ## 人へ残す判断
 
