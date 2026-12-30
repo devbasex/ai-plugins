@@ -109,6 +109,10 @@
             "learn"
           ],
           "description": "この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない）"
+        },
+        "--short": {
+          "type": "boolean",
+          "description": "質問ごとに、Issue・区分・推す案・出した時刻・結果だけを並べる。全文は show で読む（#7658）"
         }
       },
       "required": [

@@ -224,6 +224,14 @@
           "type": "boolean",
           "description": "--take-back で、受け取ったセッションがもう無いときに、受け取り済みの Issue も取り戻す"
         },
+        "--draft-ask": {
+          "type": "string",
+          "description": "受け付けにある、人だけが回答する承認の質問の資料を、材料を集めて 1 回の AI の呼び出しに書かせ、検査して人へ出す。承認はしない。もう必要でない質問なら、AI を呼ばずに取り下げる"
+        },
+        "--language": {
+          "type": "string",
+          "description": "--draft-ask の、人へ出す文の言語（利用者の言語。ja など）"
+        },
         "--stocktake": {
           "type": "boolean"
         },

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/ask_draft.schema.json",
+  "title": "承認の資料",
+  "description": "人だけが回答する承認（設計の承認・要求の承認）を人へ出すときに、道具を持たない AI が 1 回の呼び出しで返す資料（#7658）。区分・対象・根拠はスクリプトが埋める",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["background", "findings", "options", "recommendation", "changes_if"],
+  "properties": {
+    "background": {"type": "string", "minLength": 1, "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く"},
+    "findings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {"type": "string", "minLength": 1},
+      "description": "判断に必要な要点と注意点。1 つに 1 文"
+    },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "description": "選べるもの。名前は渡されたものを変えない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "changes"],
+        "properties": {
+          "label": {"type": "string", "minLength": 1, "description": "渡された選択肢の名前"},
+          "changes": {"type": "string", "minLength": 1, "description": "選ぶと利用者に何が起きるか"}
+        }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["option", "reason"],
+      "description": "推す選択肢と理由",
+      "properties": {
+        "option": {"type": "string", "minLength": 1, "description": "推す選択肢の名前"},
+        "reason": {"type": "string", "minLength": 1, "description": "推す理由"}
+      }
+    },
+    "changes_if": {"type": "string", "minLength": 1, "description": "何が分かれば推す案が変わるか"}
+  }
+}

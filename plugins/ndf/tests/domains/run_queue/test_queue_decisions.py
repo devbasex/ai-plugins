@@ -65,7 +65,9 @@ class World(Fake):
 
     def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:
         facts = decisions.Facts("キーの登録の画面", self.issues.body(number), reason, self.design)
-        decisions.keep_decision(main, decisions.decision_question(main, number, self.issues.link(number), condition, facts))
+        decisions.keep_decision(
+            main, decisions.decision_question(main, number, self.issues.link(number), condition, facts), self.issues.body(number)
+        )
 
     def apply_decision(self, main: str, question: dict[str, Any]) -> dict[str, Any]:
         return decisions.apply_answer(question, self.issues)
@@ -95,7 +97,7 @@ def test_decide_の行は質問を_1_回だけ出し_選択肢と根拠のファ
     entry = _cycle(world, main, entry)
     _cycle(world, main)  # 計画の値が無くなっても（起動し直し）、出した質問は状態の保存先から読む
     (asked,) = decisions.asked(str(main)).values()
-    assert asked["decide"] == {"issue": 123, "condition": DECIDE} and asked["state"] == store.WAITING
+    assert (asked["decide"]["issue"], asked["decide"]["condition"]) == (123, DECIDE) and asked["state"] == store.WAITING
     assert [o["label"] for o in asked["options"]] == [decisions.APPROVE, decisions.CHANGE, decisions.DROP]
     assert [e["kind"] for e in asked["evidence"]] == ["issue", "file"] and "仕分けの表" in asked["evidence"][1]["excerpt"]
     assert entry["queue"] == [] and start_waits.decisions_of(entry[shape.WAITS][0])
@@ -228,7 +230,7 @@ def test_古い形の行で出した承認待ちの質問は新しい形の行�
     old = "decide: ndf-gate:1 設計 PR https://github.com/o/r/pull/12 のマージ"
     world = World(f"本文\n\n## 着手の条件\n\n- {old}\n")
     question = decisions.decision_question(str(main), 123, world.issues.link(123), old)  # 古い形のまま残った質問
-    decisions.keep_decision(str(main), question)
+    decisions.keep_decision(str(main), question, world.issues.body(123))
     entry = _cycle(world, main)
     (asked,) = decisions.asked(str(main)).values()
     assert asked["decide"]["condition"] == old  # 新しい質問を出していない
