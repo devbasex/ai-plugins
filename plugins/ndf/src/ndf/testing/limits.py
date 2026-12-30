@@ -19,7 +19,7 @@ from ndf.contracts import limits as policies
 from ndf.core import settings
 from ndf.testing import weight
 from ndf.testing.capacity import test_weight_mib
-from ndf.testing.declared import find_setting, load_lint_suites
+from ndf.testing.declared import composer_scripts, find_setting, load_lint_suites
 
 RESOURCES_FILE = "resources.json"
 SECTION = "test_slots"
@@ -129,7 +129,7 @@ def lint_kind(command: str | Sequence[str], cwd: Path) -> str | None:
     if lint is None:
         return None
     suites = [s for s in load_lint_suites(cwd) if lint.suites is None or s.get("name") in lint.suites]
-    return slot_pool.LINT_KIND if weight.is_lint(command, suites) else None
+    return slot_pool.LINT_KIND if weight.is_lint(command, suites, scripts=composer_scripts(cwd)) else None
 
 
 def _section(path: Path, name: str) -> dict | None:
