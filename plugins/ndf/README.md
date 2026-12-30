@@ -295,16 +295,26 @@ agy models   # 認証確認
 
 Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true` のものは、`ndf manifests render` が
 `skills/<name>/agents/openai.yaml` に `policy.allow_implicit_invocation: false` を書き、**Codex の暗黙起動 (モデルが自分で選んで起動する経路) を抑止**します。
-今は Codex へ配る Skill に該当するものはありません。環境ブランチへ PR を出す手順（cherry-pick・deploy）は `ndf-policies` の
+該当するのは次の 4 個です。頼みごとの文からは起動しないので、利用者が名前を指して起動します。
+
+| Skill | すること | Codex での起動 |
+| --- | --- | --- |
+| `fix` | PR のレビューの指摘を直す | `$ndf:fix` |
+| `issue-discovery` | プロジェクトの MVV に照らして問題を洗い出し、Issue にする | `$ndf:issue-discovery` |
+| `merged` | マージの後の worktree とブランチを片付ける | `$ndf:merged` |
+| `pr-tests` | PR の本文のテストを流し、結果を PR に書く | `$ndf:pr-tests` |
+
+環境ブランチへ PR を出す手順（cherry-pick・deploy）は `ndf-policies` の
 `references/` にあり、本文で「利用者が明示して頼んだときだけ行う」と定めています。
 
-**プラグイン Skill では、抑止すると `$<skill 名>` による明示起動も効かなくなります。** 起動する手段は SKILL.md の
-絶対パスを示して読ませることだけです。実体は Codex のプラグインキャッシュ（ワークスペースの外）にあります。
+**プラグイン Skill は、プラグイン名を付けた `$ndf:<skill 名>` で起動します。`$fix` のように Skill 名だけを書いても起動しません**
+（codex-cli 0.180.0 の `codex exec` で確かめました）。`$ndf:<skill 名>` で起動しないバージョンでは、SKILL.md の絶対パスを示して
+「このファイルを読んで従って」と頼みます。実体は Codex のプラグインキャッシュ（ワークスペースの外）にあります。
 
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/12.20.12/skills/statusline/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/12.20.12/skills/fix/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
