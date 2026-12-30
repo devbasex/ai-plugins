@@ -5,6 +5,7 @@
 
 - 設定（`.ndf/project.json` の `test.suites`）で重いと判定したコマンド（`weight.classify`。`test_slots.scoped` が真なら範囲のテストも）を包む
 - 静的解析（`kind: lint` の suite）は、設定の `lint_slots` があるときだけ包む。テストとは別の本数で数え、断らない（#6714）
+- 重いコマンドの前に別のコマンド（`kill` など）が並んでいれば、包まずに断り、分けて打たせる。丸ごと包むと、前のコマンドまでスロットを待つ（#7737）
 - 全体テストは、テストを CI に寄せる設定（`test.ci.only`）なら流さずに理由を返す（1 本が長いと、ほかの Issue がすべて待つ）
 - スロットの仕組みが壊れている（設定を読めない・`ndf` を打てない・hook が落ちる）ときは包まずに通す（テストと `ndf run` を止めない）
 """
@@ -32,6 +33,10 @@ CI_ONLY_REASON = (
     "全体テストは 1 本が長く、同じマシンのほかの Issue のテストがすべて待つので、手元では流さない。"
     "触ったファイルのテストだけに範囲を絞って打つ"
 )
+SPLIT_REASON = (
+    "重いテストか静的解析の前に、別のコマンド（{before}）が並んでいる。このまま流すと、前のコマンドまでテストのスロットの空きを待って動かない。"
+    "前のコマンドと重いコマンドを、別の Bash の呼び出しに分けて打つ（cd・export・変数の代入は、重いコマンドと同じ呼び出しに残してよい）"
+)
 
 
 def settings(ndf_bin: Path) -> dict[str, Any]:
@@ -54,19 +59,31 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
     cwd = Path(str(payload.get("cwd") or Path.cwd()))
     try:
         limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
-        kind = weight.classify(
-            command, declared.load_suites(cwd), scoped=limits.load_scoped(cwd), scripts=declared.composer_scripts(cwd)
-        ) or limits.lint_kind(command, cwd)
+        suites, scope, scripts = declared.load_suites(cwd), limits.load_scoped(cwd), declared.composer_scripts(cwd)
+
+        def kind_of(text: str) -> str | None:
+            return weight.classify(text, suites, scoped=scope, scripts=scripts) or limits.lint_kind(text, cwd)
+
+        kind = kind_of(command)
+        before = [] if kind is None or _is_declared(command, cwd) else weight.commands_before(command, lambda text: bool(kind_of(text)))
     except limits.SlotConfigError:  # noqa: NDF401 利用者の入力: 誤った設定では包まずに流す（スロットが壊れていてもテストを止めない）
         return None
     if kind is None:
         return None
     if kind == weight.WHOLE and scoped.ci_only(declared.test_section(cwd)):
         return _output({"permissionDecision": "deny", "permissionDecisionReason": CI_ONLY_REASON})
+    if before:
+        return _output({"permissionDecision": "deny", "permissionDecisionReason": SPLIT_REASON.format(before=shlex.join(before[0]))})
     wrapped = f"{shlex.quote(ndf_bin)} {WRAPPED} -- {shlex.quote(command)}"
     timeout = tool_input.get("timeout")
     longest = max(timeout, BASH_TIMEOUT_MS) if isinstance(timeout, int) else BASH_TIMEOUT_MS
     return _output({"permissionDecision": "allow", "updatedInput": {**tool_input, "command": wrapped, "timeout": longest}})
+
+
+def _is_declared(command: str, cwd: Path) -> bool:
+    """設定の suite の `command` そのものか。設定が 1 つのコマンドとして決めたものなので、分けさせない。"""
+    suites = [*declared.load_suites(cwd), *declared.load_lint_suites(cwd)]
+    return any(command.strip() == str(suite.get("command")).strip() for suite in suites)
 
 
 def _output(fields: Mapping[str, Any]) -> dict[str, Any]:

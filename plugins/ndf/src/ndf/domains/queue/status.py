@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.adapters import launch_slot
 from ndf.contracts import result
 from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
@@ -82,6 +83,7 @@ from ndf.domains.queue import (
     verify_cycle,
     verify_plan,
 )
+from ndf.domains.queue import runner as runners
 from ndf.domains.queue.account_usage import LIMITED, RESETS
 from ndf.domains.queue.answers import HELD
 from ndf.domains.queue.events import HUMAN_WORK, MAIN_DIR, MAIN_DIR_BEHIND
@@ -176,6 +178,10 @@ ESCALATED_WORDS = {referee.STUCK_KIND: "止まりが直らない", referee.WORKT
 
 # 結果の metrics のリポジトリの、担当者の絞りについて知らせることの項目（`_assignee_note`）
 ASSIGNEE_NOTE = "assignee_note"
+
+
+# 計画を回しているプロセスの、AI の起動の待ち（`metrics`。#7737）
+LAUNCH_WAIT = "launch_wait"
 
 
 def stop_text(entry: Mapping[str, Any], stop: Mapping[str, Any]) -> str:
@@ -737,6 +743,23 @@ def _patrols_said(metrics: Mapping[str, Any]) -> list[str]:
     return [f"。{row['repo']} の巡回: {patrol_times.patrols_text(found)}" for row in metrics["repos"] if (found := row[patrol_times.KEY])]
 
 
+# AI の起動が待つ理由の種類 → 要約の文（#7737）
+_LAUNCH_WAIT_TEXT = {
+    launch_slot.SLOT: "重い起動のスロットの空きを待っている",
+    launch_slot.MEMORY: "使えるメモリが下限より少ないので、空くのを待っている",
+}
+
+
+def _launch_wait_said(metrics: Mapping[str, Any]) -> list[str]:
+    """AI の起動が資源を待っていて計画が進まないときの、理由・待った分・使っている実行（#7737）。"""
+    wait = metrics[LAUNCH_WAIT]
+    if wait is None:
+        return []
+    minutes = (datetime.now(timezone.utc) - datetime.fromisoformat(wait["since"])).total_seconds() / 60
+    holders = f"。使っている実行: {wait['holders']}" if wait["holders"] else ""
+    return [f"。計画は AI を起動できずに止まっている: {_LAUNCH_WAIT_TEXT[wait['reason']]}（{minutes:.0f} 分）{holders}"]
+
+
 def _dependencies_said(metrics: Mapping[str, Any]) -> list[str]:
     """リポジトリごとの、依存の種類ごとの更新の担当と理由（#7705）。"""
     return [
@@ -798,6 +821,7 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
 _STATE_CLAUSES = (
+    _launch_wait_said,
     _debts_said,
     _outside_said,
     _assignee_said,
@@ -947,6 +971,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
             for m, e in entries.items()
         ],
         "runner": runner,
+        LAUNCH_WAIT: None if runner is None else runners.launch_wait(runner),
         "usd": state["usd"],
         "wishes": state["wishes"],
         "judgments": state["judgments"],
