@@ -633,6 +633,7 @@ def test_production_phase_waits_for_approval_before_merging_into_production(made
         "a" * 40,
     )
     assert approval["into"].startswith("承認すると main へマージし、本番へ反映され得る")
+    assert approval["route"]["cause"]["key"] == "project.branch_strategy.branches"  # phase を替えても残る待ち（#7649）
     # 記録の無い #6 は PR と Issue から読み、CI も残りの確かめも無いので危険に出さない（#6422）。無い材料は名前で書く
     assert approval["risks"] == [run_release.gate.NO_RISK]
     assert approval["recommend"]["choice"] == "approve"

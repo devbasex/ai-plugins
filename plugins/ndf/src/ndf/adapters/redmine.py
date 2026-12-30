@@ -376,6 +376,10 @@ class Client:
         """API キーに結び付いた利用者の ID。"""
         return int(_node(self._read("/users/current.json", "利用者"), "user", "利用者")["id"])
 
+    def current_login(self) -> str:
+        """API キーに結び付いた利用者のログイン名。"""
+        return str(_node(self._read("/users/current.json", "利用者"), "user", "利用者")["login"])
+
     def statuses(self) -> dict[int, bool]:
         """状態の ID ごとの `is_closed`（応答が持たなければ `False`）。"""
         data = self._read("/issue_statuses.json", "状態の一覧")

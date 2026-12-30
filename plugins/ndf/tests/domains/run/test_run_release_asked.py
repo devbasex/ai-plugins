@@ -47,6 +47,7 @@ def test_7037_要望が承認を求めた版上げは_設定が不要でも承�
     with pytest.raises(run_release.ApprovalWaiting) as again:  # 問うた後に先頭が変われば、承認にしない
         run_release.release("patch", made.work, approve=True)
     assert "変わった" in again.value.approval["reask"] and made.hub.merges == []
+    assert again.value.approval["route"]["cause"]["kind"] == "person"  # 設定でなく人の求めの待ち（#7649）
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"
     git_sandbox.sh(made.work, "pull", "-q", "origin", "main")
     git_sandbox.sh(made.work, "commit", "-q", "--allow-empty", "-m", "Merge pull request #7 from o/more")

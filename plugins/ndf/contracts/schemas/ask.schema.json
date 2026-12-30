@@ -331,8 +331,8 @@
       "properties": {
         "source": {
           "type": "string",
-          "pattern": "^ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)$",
-          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
+          "pattern": "^(ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)|ndf-supervisor:issue-approval)$",
+          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。Issue の承認（ndf-supervisor:issue-approval）は NDF だけが出し、ndf ask open では受けない。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
         },
         "question": {
           "type": "string",
@@ -530,8 +530,8 @@
       "properties": {
         "source": {
           "type": "string",
-          "pattern": "^ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)$",
-          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
+          "pattern": "^(ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)|ndf-supervisor:issue-approval)$",
+          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。Issue の承認（ndf-supervisor:issue-approval）は NDF だけが出し、ndf ask open では受けない。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
         },
         "question": {
           "type": "string",
@@ -678,8 +678,8 @@
         },
         "source": {
           "type": "string",
-          "pattern": "^ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)$",
-          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
+          "pattern": "^(ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)|ndf-supervisor:issue-approval)$",
+          "description": "質問の区分（AskUserQuestion の metadata.source と同じ値。ndf-ask:redline:<番号> か ndf-ask:<名前>）。Issue の承認（ndf-supervisor:issue-approval）は NDF だけが出し、ndf ask open では受けない。承認ゲート（ndf-gate:）は受けない。マージとリリースの承認は ndf run <番号> --approve か --reject で行う"
         },
         "question": {
           "type": "string",
@@ -881,6 +881,50 @@
             "option": {"type": "string", "description": "検証リクエストで選んだ回答（期待と違う・できない）"},
             "step": {"type": ["integer", "null"], "minimum": 1, "description": "違った手順の番号。分からなければ null"},
             "revision": {"type": "integer", "minimum": 0, "description": "回答した人が読んだと渡した、元の検証リクエストの直しの番号。渡されなければ項目を付けない（#7578）"}
+          }
+        },
+        "issue_approval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "number",
+            "content",
+            "verdict",
+            "concerns",
+            "facts"
+          ],
+          "description": "Issue の承認の質問（ndf-supervisor:issue-approval）のとき、承認する Issue と内容。回答すると、NDF がこの内容への証跡を Issue のコメントに残す（#7643）",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "承認する Issue の番号"
+            },
+            "content": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "description": "承認する題と本文の、内容の識別値。回答のときに違っていれば、承認にしない"
+            },
+            "verdict": {
+              "type": "string",
+              "description": "AI の見立ての結論。証跡に写す"
+            },
+            "concerns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "種類 1 つ"
+              },
+              "description": "危険と気になる点の種類の名前。証跡に写す"
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "行 1 つ"
+              },
+              "description": "findings のうち、スクリプトが調べた事実の行。オーガナイザーは変えられない"
+            }
           }
         },
         "decide": {

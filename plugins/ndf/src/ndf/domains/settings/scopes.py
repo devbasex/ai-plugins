@@ -47,7 +47,15 @@ def opened_at(root: Path) -> core.Settings:
 
 def _definition_item(found: core.Definition) -> dict[str, Any]:
     rules = found.rules
-    optional = {"writer": rules.writer, "unit": rules.unit, "description_en": rules.description_en, "since": rules.since, "env": found.env}
+    optional: dict[str, Any] = {
+        "trouble": rules.trouble,
+        "choices": rules.choices,
+        "writer": rules.writer,
+        "unit": rules.unit,
+        "description_en": rules.description_en,
+        "since": rules.since,
+        "env": found.env,
+    }
     return {
         "kind": "setting-definition",
         "key": found.key,

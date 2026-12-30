@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
@@ -20,7 +21,7 @@ from ndf.adapters import git, github, http
 from ndf.contracts import limits
 from ndf.core import branch_strategy
 from ndf.core import settings as core_settings
-from ndf.domains.queue import arrival, verify_plan
+from ndf.domains.queue import arrival, deploy_paths, verify_plan
 from ndf.domains.relay import registry
 from ndf.domains.release import forms_decide, gather, names_decide, version_decide
 from ndf.domains.run import destination, release_checks, step_settings, trackers
@@ -80,7 +81,7 @@ def arrival_setting(found: core_settings.Settings) -> Mapping[str, Any]:
     if not Draft202012Validator(got.definition.schema).is_valid(got.value):
         raise core_settings.SettingsError(
             f"{got.path} の {arrival.ARRIVAL_KEY} は形が違う。by は session_ndf（ほかの項目は書かない）か commit_header で、"
-            "commit_header には url_env（URL を渡す環境変数の名前。URL は書けない）と header を書く"
+            "commit_header には url_env（URL を渡す環境変数の名前。URL は書けない）と header を書き、deploy_paths（反映が必要なパスの glob の並び。1 つ以上）を足せる"
         )
     return dict(got.value)
 
@@ -183,17 +184,35 @@ def local_commit(repo_git: git.Git, commit: str) -> Optional[str]:
 
 
 def header_judge(repo_git: git.Git, setting: Mapping[str, Any]) -> Judge:
-    """URL の応答のヘッダーを 1 度読み、そこにあるコミットが変更のコミットをどれも含むかで決める。読めなければ届いていないとする。
-    URL は説明に出さない。"""
-    unread, running = running_commit(repo_git, setting)
+    """URL の応答のヘッダーを 1 度だけ読み、そこにあるコミットが変更のコミットをどれも含むかで決める。読めなければ届いていないとする。
+    URL は説明に出さない。反映が不要な変更は、ヘッダーを読まずに届いたとする。"""
+    read_running = cache(lambda: running_commit(repo_git, setting))
 
     def judge(commits: Sequence[str]) -> Optional[arrival.Wait]:
+        if "deploy_paths" in setting and needs_no_deploy(repo_git, setting["deploy_paths"], commits):
+            return None
+        unread, running = read_running()
         if running is None:
             return arrival.held_until(arrival.ARRIVAL, f"環境で動いているコミットを読めない: {unread}")
         found = [local_commit(repo_git, c) for c in commits]
         return arrival.commit_wait(running, all(c is not None and repo_git.is_ancestor(c, running) for c in found))
 
     return judge
+
+
+def merged_files(repo_git: git.Git, commit: str) -> Optional[list[str]]:
+    """マージのコミット `commit` で変えたファイル（1 つ目の親との差。名前を変えたファイルは元のパスも数える）。読めなければ None。"""
+    found = local_commit(repo_git, commit)
+    if found is None:
+        return None
+    done = repo_git.attempt("diff-tree", "-r", "--name-only", "-z", f"{found}^", found)
+    return git.nul_paths(done.stdout) if done.returncode == 0 else None
+
+
+def needs_no_deploy(repo_git: git.Git, globs: Sequence[str], commits: Sequence[str]) -> bool:
+    """マージのコミット `commits` で変えたファイルが、反映が必要なパス `globs` に 1 つも当たらないか。読めないコミットがあれば偽。"""
+    files = [merged_files(repo_git, c) for c in commits]
+    return not any(f is None or deploy_paths.any_deployed(f, globs) for f in files)
 
 
 def running_commit(repo_git: git.Git, setting: Mapping[str, Any]) -> tuple[str, Optional[str]]:

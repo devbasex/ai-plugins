@@ -157,7 +157,6 @@
       "required": [
         "kind",
         "key",
-        "description",
         "default",
         "scopes",
         "merge",
@@ -199,7 +198,7 @@
         },
         "description": {
           "type": "string",
-          "description": "日本語の説明"
+          "description": "日本語の説明。専用のコマンドが書くキーの下の項目には、無いことがある"
         },
         "description_en": {
           "type": "string",
@@ -258,6 +257,17 @@
         "pending": {
           "type": "boolean",
           "description": "値を使う側を、まだこの設定へ移していない。環境変数のほかのスコープに書いても、動きは変わらない"
+        },
+        "trouble": {
+          "type": "string",
+          "description": "このキーが効く困りごと"
+        },
+        "choices": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "値ごとの意味。真偽の値は true・false の名前で持つ"
         },
         "writer": {
           "type": "string",

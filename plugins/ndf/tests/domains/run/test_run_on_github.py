@@ -60,6 +60,7 @@ def test_人がマージする設定では_NDF_はマージせず_人のマー�
     note = data["approval"]["on_github"]
     assert (note["wait"], note["url"]) == ("merge", "https://github.com/o/r/pull/70")
     assert data["approval"]["behavior_change"] and data["approval"]["risks"]  # 人が読む材料も添える
+    assert data["approval"]["route"]["cause"]["key"] == "project.branch_strategy.merge.actor"  # 停止理由の設定（#7649）
     job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
     with pytest.raises(flow.NotWaiting):
         flow.answer(job, True)  # 会話の承認の回答では進まない
@@ -98,6 +99,7 @@ def test_人がマージする設定では_検証ブランチへの_PR_も人の
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("waiting", "verify"), data.get("reason")
     assert data["approval"]["pulls"] == ["https://github.com/o/r/pull/80"]
+    assert data["approval"]["route"]["cause"]["key"] == "project.branch_strategy.merge.actor"
     outside.merged = True
     assert run_with_mode(repo, outside)["status"] == "done"
     assert not {"merge", "merge qa"} & set(outside.calls)
@@ -131,6 +133,7 @@ def test_承認をレビューで取る設定では_回答でなく先頭のレ�
     outside = OnGitHub(repo)
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], data["approval"]["on_github"]["wait"]) == ("waiting", "approve_merge", "review")
+    assert (data["approval"]["route"]["waits_for"], data["approval"]["route"]["cause"]["kind"]) == ("review", "setting")
     assert "merge" not in outside.calls
     with pytest.raises(flow.NotWaiting):
         flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), True)
@@ -146,6 +149,7 @@ def test_必須のレビューの承認が無くて止まったマージを_AI_�
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"], data["repairs"]) == ("waiting", "merge", 0)
     assert data["approval"]["on_github"]["wait"] == "review"
+    assert data["approval"]["route"]["cause"]["kind"] == "github"  # 設定でなく GitHub の ruleset の待ち（#7649）
     asked = outside.calls.count("ask")
     assert run_with_mode(repo, outside)["status"] == "done"
     assert outside.calls.count("ask") == asked

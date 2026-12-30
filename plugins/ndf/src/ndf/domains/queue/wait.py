@@ -124,6 +124,8 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": events.STOCKTAKE, "name": event["name"], **repo, "result": result, "reason": event["reason"], **found}
     if event["kind"] in events.WISHES:  # 要望の結果。name は要望の文（#6486）
         return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"]}
+    if event["kind"] == events.CONNECTION_BACK:
+        return {"kind": event["name"], "name": event["name"], "result": event["kind"], "reason": event["reason"]}
     if event["kind"] == events.MAIN_DIR_BEHIND:
         return {"kind": events.MAIN_DIR, "name": event["repo"], **repo, "result": event["kind"], "reason": event["reason"]}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
@@ -147,7 +149,8 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
         names = [_shown_name(e) for e in seen.found if e["kind"] == kind]
         if names:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
-    parts += [e["reason"] for e in seen.found if e["kind"] in (events.IDLE, events.PAUSED, events.STOCKTAKE, events.DISCOVERED)]
+    told = (events.CONNECTION_BACK, events.IDLE, events.PAUSED, events.STOCKTAKE, events.DISCOVERED)
+    parts += [e["reason"] for e in seen.found if e["kind"] in told]
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
     now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
     gone = "計画を回しているプロセスが居ない（ndf supervisor --detach で回し直す）。" if seen.why == GONE else ""

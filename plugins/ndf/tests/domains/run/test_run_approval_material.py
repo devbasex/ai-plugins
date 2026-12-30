@@ -16,7 +16,7 @@ from ndf.domains.run.outside import ANSWER_SCHEMA, Answer
 from .test_run import Fake, _with_phase, run_with_mode
 
 KEYS = {"design", "behavior_change", "impact", "verification", "unverified", "rollback", "change_size"}
-MERGE_KEYS = {"what", "pulls", "diff", "head", "into", "brief", "deploys_checked", "risks"}
+MERGE_KEYS = {"what", "route", "pulls", "diff", "head", "into", "brief", "deploys_checked", "risks"}
 ROLLBACK = {"steps": "前のバージョンを入れ直す", "minutes": 10, "data_change": False}
 AREAS = [
     {"area": "api", "result": "unchanged", "detail": "引数の表を比べた"},

@@ -33,6 +33,7 @@ from ndf import contracts
 from ndf.adapters.github_pulls import pull_url
 from ndf.domains.run import (
     claims,
+    condition_route,
     criteria_edits,
     criteria_marks,
     design_ahead,
@@ -75,7 +76,7 @@ def review_criteria(job: Job, step: Mapping[str, Any], failure: Optional[str]) -
         job.say("決まっていない設計の承認を、要求の承認に置き換えた")
         issue = job.outside.issue(job.number)
     body = issue["body"]
-    _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
+    _refuse_unanswered(job, body, job.data[KEY]["asked"] if KEY in job.data else [])
     changed = requirement_snapshot.changed_reason(job, step, body)
     named = _names_requirement(job, body)
     if job.data.get("before") and changed is None and not named:
@@ -112,7 +113,7 @@ def _settle_before_coding(job: Job, step: Mapping[str, Any]) -> bool:
         body = _issue_body(job)
     if not unasked:
         return False
-    _refuse_unanswered(body, job.data[KEY]["asked"] if KEY in job.data else [])
+    _refuse_unanswered(job, body, job.data[KEY]["asked"] if KEY in job.data else [])
     if first:
         _review_ahead(job, step, body, left)
     elif job.data.get("before"):
@@ -133,7 +134,7 @@ def _review_ahead(job: Job, step: Mapping[str, Any], body: str, left: Sequence[s
         design = str(criteria_marks.waiting_design(body, left))
         row = design_gate.condition(design_gate.link_of(design, pull_url(job.outside.repo, 0)))
         job.outside.revise_criteria(job.number, [], _not_asked(body, [row]))
-        raise _waiting([row])
+        raise _waiting(job, body, [row])
     drawing = stage is Stage.DRAW
     job.save(**{design_ahead.DRAWING: drawing})
     ready = start_conditions.section_text(body, design_ahead.HEADING) is not None
@@ -144,12 +145,12 @@ def _review_ahead(job: Job, step: Mapping[str, Any], body: str, left: Sequence[s
     answer = _ask_review(job, step, rows, f"\n\n{_material_asks(step, design_ahead.HEADING, design_gate.NAME)}")
     edits, decisions = _for_approval(rows, answer, None if drawing else body, design_ahead.HEADING)
     if not drawing:  # 承認の後に新しく決めることが出れば、設計の承認をやり直さずに、その点だけを問う
-        _write_review(job, edits, _not_asked(body, [_decide_line(_decision_ask(d), d.why) for d in decisions]))
+        _write_review(job, body, edits, _not_asked(body, [_decide_line(_decision_ask(d), d.why) for d in decisions]))
         return
     if answer.get("material") is None:
         raise Failed("AI の回答に承認の材料（material）が無いので、設計の承認の資料を作れない")
     material = requirement_gate.render_design_material(answer["material"], decisions, design_ahead.HEADING)
-    _write_review(job, edits, [], material)
+    _write_review(job, body, edits, [], material)
 
 
 def _decision_ask(decision: Decision) -> str:
@@ -184,7 +185,7 @@ def _review_alone(job: Job, step: Mapping[str, Any], body: str) -> None:
         return
     rows = criteria_edits.editable_rows(body)
     edits, questions = sorted_answer(rows, _ask_review(job, step, rows))
-    _write_review(job, edits, _not_asked(body, questions))
+    _write_review(job, body, edits, _not_asked(body, questions))
 
 
 def _review_for_approval(job: Job, step: Mapping[str, Any], body: str, changed: Optional[str]) -> None:
@@ -203,13 +204,13 @@ def _review_for_approval(job: Job, step: Mapping[str, Any], body: str, changed: 
     answer = _ask_review(job, step, rows, f"\n\n{asks}" + ("" if approved else _design_note(job, body)))
     edits, decisions = _for_approval(rows, answer, body if approved else None)
     if approved and not decisions:
-        _write_review(job, edits, [])
+        _write_review(job, body, edits, [])
         requirement_snapshot.keep_snapshot(job)  # 承認で決まったとおりに直した条件を、承認した要求とする
         return
     if answer.get("material") is None:
         raise Failed("AI の回答に要求の承認の材料（material）が無いので、承認を求められない")
     material = requirement_gate.render_material(answer["material"], decisions, changed)
-    _write_review(job, edits, [requirement_gate.next_condition(body)], material)
+    _write_review(job, body, edits, [requirement_gate.next_condition(body)], material)
 
 
 def _design_note(job: Job, body: str) -> str:
@@ -248,8 +249,8 @@ def _ask_review(job: Job, step: Mapping[str, Any], rows: Sequence[str], approval
     return answer
 
 
-def _write_review(job: Job, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
-    """直し・人へ問う行・承認の材料を本文に書いて記録に残す。問う行があれば、回答を待って止まる。"""
+def _write_review(job: Job, body: str, edits: Sequence[Edit], questions: Sequence[str], material: str = "") -> None:
+    """直し・人へ問う行・承認の材料を本文 `body` に書いて記録に残す。問う行があれば、回答を待って止まる。"""
     if edits or questions or material:
         job.outside.revise_criteria(job.number, edits, questions, material)
     if material and not job.data.get(design_ahead.UNASKED):
@@ -257,7 +258,7 @@ def _write_review(job: Job, edits: Sequence[Edit], questions: Sequence[str], mat
     job.save(**{KEY: {"edits": len(edits), "asked": questions}})
     job.say(f"受け入れ条件を見直した: 直した所 {len(edits)} 件・人へ問うこと {len(questions)} 件")
     if questions:
-        raise _waiting(questions)
+        raise _waiting(job, body, questions)
 
 
 def _needs_review(step: Mapping[str, Any], body: str) -> bool:
@@ -302,12 +303,14 @@ def _not_asked(body: str, questions: Sequence[str]) -> list[str]:
     return [q for q in dict.fromkeys(questions) if not any(k.startswith(start_conditions.same_point(q)) for k in known)]
 
 
-def _refuse_unanswered(body: str, questions: Sequence[str]) -> None:
+def _refuse_unanswered(job: Job, body: str, questions: Sequence[str]) -> None:
     """前の回で問うた `questions` に回答の無いものが残れば、AI を呼ばずに待ちへ戻る。"""
     waiting = {c["text"] for c in start_conditions.read_conditions(body) if not c["checked"]}
     if left := [q for q in questions if q in waiting]:
-        raise _waiting(left)
+        raise _waiting(job, body, left)
 
 
-def _waiting(questions: Sequence[str]) -> Failed:
-    return Failed(f"{claims.ADDED_WAITS}: {' / '.join(questions)}")
+def _waiting(job: Job, body: str, questions: Sequence[str]) -> Failed:
+    reason = f"{claims.ADDED_WAITS}: {' / '.join(questions)}"
+    condition_route.keep_route(job, reason, questions, body)
+    return Failed(reason)

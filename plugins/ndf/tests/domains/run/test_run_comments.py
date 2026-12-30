@@ -8,11 +8,11 @@ from typing import Any, Optional
 
 import pytest
 from ndf.adapters.github import GitHubError
-from ndf.core.issue_body import is_own_notice
+from ndf.core.issue_body import as_notice, is_own_notice
 from ndf.domains.run import flow, issue_comments, issues, issues_redmine
 from ndf.domains.run.issue_comments import HEADING, ONLY_GIVEN, make_handed
 from ndf.domains.run.issue_history import Comment
-from ndf.domains.run.issue_trail import Trail, trail_comment
+from ndf.domains.run.issue_trail import Trail, read_trail, trail_comment
 from ndf.domains.run.outside import Answer, Outside
 from tickets_world import joined
 
@@ -192,6 +192,11 @@ def test_NDF_が書いた証跡と知らせは_渡さず件数にも数えない
     texts = [posted[0], w.fake.issues[7]["journals"][-1]["notes"], trail]
     assert all(map(is_own_notice, texts))
     assert make_handed([comment(t) for t in texts], ME, 1000) == issue_comments.NOTHING
+
+
+def test_証跡には知らせのマーカーを重ねず_末尾から読み取れる() -> None:
+    trail = Trail("rejected", "o/r#7", ME, "u7", AT, "", content="sha256:0")
+    assert read_trail(as_notice(trail_comment(trail))) == trail
 
 
 def test_長さの上限を超えた分は_古いものから件数だけにする() -> None:

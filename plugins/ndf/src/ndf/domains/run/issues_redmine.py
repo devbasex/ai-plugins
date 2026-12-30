@@ -280,6 +280,10 @@ class RedmineIssues(ReusedFiling):
         """`close` と同じ（閉じるときは、いつも理由を注記に書く）。"""
         self.close(number, note)
 
+    def turn_away(self, number: int, note: str) -> None:
+        """チケットを却下の状態（`statuses.rejected`）にし、理由 `note` を同じ更新の注記に書く（#7643）。"""
+        issues_redmine.close_with_comment(self.ctx, number, issue_body.as_notice(note), issues_redmine.REJECTED, _keyed_origin(note))
+
     def reopen(self, number: int) -> bool:
         """閉じていれば開き直す（`statuses.reopen`）。開き直したか。"""
         if not self.is_closed(number):
@@ -434,6 +438,10 @@ class RedmineIssues(ReusedFiling):
     def my_id(self) -> Optional[int]:
         """チケットの担当者と照らす本人（API キーの利用者）の ID。利用者を読む権限か口が無ければ None（#7113）。"""
         return read.known_user(self.ctx)
+
+    def my_login(self) -> str:
+        """`my_id` の利用者のログイン名（#7643）。"""
+        return read.client_of(self.ctx).current_login()
 
     def assignees(self, number: int) -> list[dict[str, Any]]:
         """チケットの担当者（`id` と、`login` に名前）。1 人かグループで、いなければ空（#7115）。"""

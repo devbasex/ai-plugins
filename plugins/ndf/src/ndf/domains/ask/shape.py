@@ -19,6 +19,8 @@ SCHEMA = "schemas/ask.schema.json"
 # 確かめる形: 質問・検証リクエスト（#6389）・学ぶ問い（#6736）
 INPUT, REQUEST, LEARN = "#/$defs/input", "#/$defs/verification_input", "#/$defs/learn_input"
 MISSING, INVALID = "missing", "invalid"
+# 質問の推奨の項目
+RECOMMENDATION = "recommendation"
 _SAME_LABELS = "選択肢の名前が重なっている"
 # AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
 _HEADER, _RECOMMENDED = "判断", "（推奨）"
@@ -64,7 +66,7 @@ def _about(field: Mapping[str, Any]) -> str:
 
 def _conflicts(given: Mapping[str, Any]) -> list[dict[str, str]]:
     """スキーマで見ない、項目どうしの食い違い。"""
-    options, pick = given["options"], given["recommendation"]["option"]
+    options, pick = given["options"], given[RECOMMENDATION]["option"]
     labels = [o["label"] for o in options]
     views = {tuple(sorted(o["compare"])) if "compare" in o else () for o in options}
     checks = (
@@ -99,12 +101,12 @@ def with_excerpts(given: Mapping[str, Any], cwd: Path, as_is: Collection[str] = 
 
 def recommended_option(question: Mapping[str, Any]) -> str:
     """推奨する選択肢の名前。"""
-    return str(question["recommendation"]["option"])
+    return str(question[RECOMMENDATION]["option"])
 
 
 def recommended_text(question: Mapping[str, Any]) -> str:
     """推奨する選択肢の名前と理由。"""
-    return f"{recommended_option(question)}: {question['recommendation']['reason']}"
+    return f"{recommended_option(question)}: {question[RECOMMENDATION]['reason']}"
 
 
 def standard_question(question: Mapping[str, Any]) -> dict[str, Any]:

@@ -228,6 +228,15 @@ def test_issue_7563_schema_narrows_to_one_key_or_one_section(capsys):
     assert _out(capsys, "schema", "queue")["items"] == [i for i in every if i["key"].startswith("queue.")]
 
 
+def test_issue_7649_schema_はブランチ戦略の下のキーの困りごとと値の意味と書くコマンドを返す(capsys):
+    (via,) = _out(capsys, "schema", "project.branch_strategy.approval.via")["items"]
+    assert via["enum"] == list(via["choices"]) and via["trouble"]
+    assert (via["writer"], via["settable"], via["class"]) == ("ndf project branch-strategy", False, "guard")
+    environments = {i["key"] for i in _out(capsys, "schema", "project.branch_strategy.deploy_environments")["items"]}
+    assert "project.branch_strategy.deploy_environments[].approval" in environments
+    assert "project.branch_strategy.release_strategy" not in core.definitions()  # 説明だけの注釈は、別のキーに分けない
+
+
 @pytest.mark.parametrize("argv", [("get",), ("set", "1", "--scope", "repo"), ("unset", "--scope", "repo"), ("schema",)])
 @pytest.mark.parametrize(
     ("wrong", "near"),

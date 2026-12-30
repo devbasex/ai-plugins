@@ -299,8 +299,9 @@ def decode_block(text: str) -> Optional[Block]:
 
 
 def as_notice(text: str) -> str:
-    """NDF が書く知らせのコメントの文 `text` にマーカーを付ける。本人のアカウントで書くので、本人が書いた文とはこれで見分ける。"""
-    return f"{text}\n\n{_OWN_MARK}notice -->"
+    """NDF が書く知らせのコメントの文 `text` にマーカーを付ける。本人のアカウントで書くので、本人が書いた文とはこれで見分ける。
+    もうマーカーがある文（承認の証跡など）は、末尾のマーカーを読む側が読めるよう、そのまま返す。"""
+    return text if is_own_notice(text) else f"{text}\n\n{_OWN_MARK}notice -->"
 
 
 def is_own_notice(text: str) -> bool:

@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.secret_lines import redact
 from ndf.contracts import facts
-from ndf.core import places
+from ndf.core import approval_route, places
 from ndf.domains.run import destination, found_outside, need_review, prompt_diff
 from ndf.domains.run.flow import Job, definition_file, restart_review
 from ndf.domains.run.outside import Failed, Review
@@ -112,7 +112,7 @@ def _end_review(job: Job, step: Mapping[str, Any], must: Sequence[Mapping[str, A
     job.save(review_done=True)
     if not must:
         return
-    if not destination.guarded(destination.base_phase(job)):
+    if not approval_route.guarded(destination.base_phase(job)):
         job.say(f"{here} 回レビューしても直すべき指摘が {len(must)} 件残った → PR に残して進む")
         return
     raise Failed(

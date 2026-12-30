@@ -29,7 +29,13 @@
       ],
       "description": "リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf supervisor は production と同じに扱う",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "trouble": "毎回、マージの前の承認で止まる。本番へ入れる前に、人の承認が必要かを決める",
+        "choices": {
+          "initial": "初期開発: 使うのが作る人だけ",
+          "early": "立ち上げ: 作る人のほかに使う人が出てきた",
+          "production": "運用中: 多くの人が業務で使う"
+        }
       }
     },
     "accountability": {
@@ -551,7 +557,15 @@
             "release_branch",
             "trunk"
           ],
-          "description": "リリース方式（#3613 の改名表の名前）"
+          "description": "リリース方式（#3613 の改名表の名前）",
+          "x-ndf": {
+            "trouble": "ブランチの運用と、新しいバージョンの出し方を決めたい",
+            "choices": {
+              "merge_base_branch": "開発のブランチを、本番のブランチへまるごとマージして出す",
+              "release_branch": "出すスプリントを選び、本番のブランチから組んで出す",
+              "trunk": "開発と本番を同じ 1 つのブランチにして、そこから出す"
+            }
+          }
         },
         "branches": {
           "type": "object",
@@ -955,13 +969,27 @@
               "enum": [
                 "release_pr",
                 "production_pr"
-              ]
+              ],
+              "x-ndf": {
+                "trouble": "どの PR で承認を受けるかを決めたい",
+                "choices": {
+                  "release_pr": "承認を版上げの PR で受ける",
+                  "production_pr": "承認を本番ブランチへ入れる Issue の PR ごとに受ける"
+                }
+              }
             },
             "via": {
               "enum": [
                 "gate",
                 "review"
-              ]
+              ],
+              "x-ndf": {
+                "trouble": "承認をどこで受けるかを決めたい。承認の回数は減らない",
+                "choices": {
+                  "gate": "承認を NDF の承認ゲートで受ける",
+                  "review": "承認を GitHub の PR の承認で受ける"
+                }
+              }
             },
             "bots": {
               "type": "array",
@@ -998,7 +1026,14 @@
               "enum": [
                 "ndf",
                 "human"
-              ]
+              ],
+              "x-ndf": {
+                "trouble": "承認したのにマージされない。だれが PR をマージするかを決める",
+                "choices": {
+                  "ndf": "NDF がマージする",
+                  "human": "人が GitHub でマージし、それが承認を兼ねる"
+                }
+              }
             },
             "method": {
               "enum": [
@@ -3478,7 +3513,14 @@
         },
         "approval": {
           "type": "boolean",
-          "description": "この環境へのマージを承認に数えるか（承認が必要か）。無ければ role が production のときだけ真"
+          "description": "この環境へのマージを承認に数えるか（承認が必要か）。無ければ role が production のときだけ真",
+          "x-ndf": {
+            "trouble": "phase によらず、本番へ入れる前の承認が必要かを決めたい",
+            "choices": {
+              "true": "本番へ入れる前に承認を待つ",
+              "false": "本番へ入れる前に承認を待たない"
+            }
+          }
         },
         "url": {
           "type": "string",

@@ -11,11 +11,11 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ndf.adapters.github import Authored
-from ndf.core import branch_strategy
+from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import INSIDE, is_issue, narrowed
 from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues, person_held
-from ndf.domains.run import criteria_marks, destination, flow, leftover, start_conditions
+from ndf.domains.run import criteria_marks, flow, leftover, start_conditions
 from ndf.domains.run.trackers import Tracker, milestone_title
 
 # 判断の AI の回答の形
@@ -79,7 +79,7 @@ def unmet_text(row: Mapping[str, Any]) -> str:
 def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
     """宛て先のブランチ `base` の `.ndf/project.json` の中身 `project` から、判断に使うリポジトリの決まり（#5920）。
 
-    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じ判定。明示の設定を先に見て、無いときだけフェーズで決める。`destination.production_guarded`）。
+    `approval.production` は本番ブランチへ入れる前に人の承認が必要か（`ndf run` と同じ判定。明示の設定を先に見て、無いときだけフェーズで決める。`approval_route.production_guarded`）。
     ブランチ戦略の設定が無ければ、宛て先のブランチがそのまま本番へ届き、承認の形とリリースの形は None（設定が無い）。
     設定が壊れていれば、その理由を `error` に書き、承認が必要とし、ほかは設定が無いときと同じ値にする（判断を止めない）。"""
     phase = branch_strategy.project_phase(project)
@@ -94,7 +94,7 @@ def repo_rules(project: Mapping[str, Any], base: str) -> dict[str, Any]:
         "accountability": list(project["accountability"]) if "accountability" in project else [],
     }
     try:
-        rules["approval"]["production"] = destination.production_guarded(dict(project))
+        rules["approval"]["production"] = approval_route.production_guarded(dict(project))
         if branch_strategy.SECTION not in project:
             return rules
         strategy = branch_strategy.of_project(project)

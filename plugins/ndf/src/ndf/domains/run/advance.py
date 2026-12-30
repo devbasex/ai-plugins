@@ -13,7 +13,7 @@ import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ndf.adapters import git
 from ndf.core import places
@@ -176,13 +176,15 @@ def _claim_noted(job: flow.Job, main: Path) -> None:
     try:
         _claim_and_run(job, main)
     except Exception as exc:
-        _note_ended([job], f"例外 {type(exc).__name__}: {exc}")
+        place = flow.lost_by(exc)
+        _note_ended([job], f"例外 {type(exc).__name__}: {exc}", None if place is None else stops.outage_note(place))
         raise
 
 
-def _note_ended(jobs: Sequence[flow.Job], cause: str) -> None:
+def _note_ended(jobs: Sequence[flow.Job], cause: str, note: Optional[dict[str, Any]] = None) -> None:
     """流している途中（記録が `running`）の Issue ごとに、`ndf run` のプロセスが `cause` で終わることを標準エラーと止まりの記録に残す。
     記録は工程の途中の `running` のまま残るので、`ndf run --status` は `lost` の行に理由を出す。
+    接続できずに終わったなら、止まりの記録の種類は `note` にする（#7642）。
     既にある止まりの記録（緊急停止など、止めた側が先に書いた理由）は上書きしない（#6983）。"""
     running = [j for j in jobs if j.data.get("status") == flow.RUNNING]
     noted = stops.read(running[0].folder, [j.number for j in running]) if running else {}
@@ -190,7 +192,7 @@ def _note_ended(jobs: Sequence[flow.Job], cause: str) -> None:
         detail = f"ndf run のプロセス {os.getpid()} が工程 {job.data.get('step')} の途中で終わった（{cause}）"
         job.say(detail)
         if job.number not in noted:
-            stops.write(job.folder, [job.number], stops.ended_note(cause), detail)
+            stops.write(job.folder, [job.number], note or stops.ended_note(cause), detail)
 
 
 def _advance_all(pool: ThreadPoolExecutor, jobs: list[flow.Job], main: Path) -> None:

@@ -11,7 +11,7 @@ import pytest
 from ndf.core import places
 from ndf.domains.ask import store
 from ndf.domains.queue import decisions, design_moves, observe, referee, shape
-from ndf.domains.run import claims, issues, release_change, requirement_gate, start_conditions
+from ndf.domains.run import claims, issues, release_change, report, requirement_gate, start_conditions
 
 
 from .test_run import drive
@@ -169,6 +169,20 @@ def test_承認の必要な_Issue_は見直しの後に承認の質問を_1_件�
     data = drive(repo, outside)
     assert data["status"] == "done", data["reason"]
     assert outside.coded and "- [ ] 50 件まで出る" in world.issues.bodies[123] and len(_asked(repo)) == 1
+
+
+@pytest.mark.parametrize(
+    "named",
+    ["", f"- [ ] {ROW}\n"],
+    ids=["AI が種類で求めた（先に作るかの判定が Off）", "受け入れ条件に行がある"],
+)
+def test_要求の承認で止まった行に_停止理由の道筋が付く(repo: Path, named: str) -> None:
+    outside = _Run(repo, World(BODY + named), "new_feature", _review(to_decide=[]))
+    data = drive(repo, outside)
+    route = report.status_row(data)["route"]
+    assert (route["waits_for"], route["cause"]["kind"], route["changes"]) == ("gate", "issue", [])
+    assert "変えても待ちは無くならない" in route["cause"]["text"]
+    assert "route" not in report.status_row({**data, "reason": "ほかの理由"})  # 後で別の理由で止まれば出さない
 
 
 def test_決めることの無い承認の後は_見直し直さずに作り始める(repo: Path) -> None:

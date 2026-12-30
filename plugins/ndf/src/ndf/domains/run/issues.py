@@ -329,6 +329,11 @@ class GitHubIssues(ReusedFiling):
         """`note` をコメントに書いてから Issue を完了として閉じる（閉じる理由が PR に残らないとき）。"""
         issues_gh.close_with_comment(self.hub, number, issue_body.as_notice(note))
 
+    def turn_away(self, number: int, note: str) -> None:
+        """Issue を「やらない」で閉じてから、理由 `note` をコメントに書く。閉じられなければ `GitHubError` で、コメントも書かない（#7643）。"""
+        issues_gh.patch_issue(self.hub, number, issues_gh.state_fields(issues_gh.NOT_PLANNED))
+        self.comment(number, note)
+
     def reopen(self, number: int) -> bool:
         """Issue が閉じていれば開き直す。開き直したか（#6094）。"""
         if not self.is_closed(number):
@@ -534,6 +539,10 @@ class GitHubIssues(ReusedFiling):
     def my_id(self) -> Optional[int]:
         """Issue の担当者と照らす本人（token の利用者）の ID。読めないか、担当者になれないボットなら None（#7113）。"""
         return issues_gh.my_id(self.hub)
+
+    def my_login(self) -> str:
+        """`my_id` の利用者のログイン名（証跡に、承認した人の名前として書く。#7643）。"""
+        return self.hub.viewer().login
 
     def assignees(self, number: int) -> list[dict[str, Any]]:
         """Issue の担当者（`id`・`login`）。いなければ空（#7115）。"""

@@ -1,0 +1,7 @@
+{
+  "summary": "本人のほかの人が書いた Issue を、道具なしの AI が確かめる 1 回の呼び出しの上限の秒（#7643）。題と本文だけを読んで決まった形で返すので、ndf supervisor の判断（queue.judge）と同じ値にする",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.run.issue_check"
+  ]
+}

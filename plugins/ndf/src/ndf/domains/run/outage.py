@@ -29,12 +29,12 @@ from ndf.contracts import limits
 from ndf.core import tracker
 from ndf.core.json_files import read_json, write_json
 from ndf.domains.relay import account_effective, account_registry
-from ndf.domains.run import lock
+from ndf.domains.run import lock, stops
 
 LIMIT = "run.outage"
 FOLDER = "outages"
 # 記録の `waiting` の種類（`order.waiting_text` が読む）
-KIND = "outage"
+KIND = stops.OUTAGE
 # 接続できない相手: Issue の管理先（GitHub・Redmine と、git のリモート）と、AI の API
 TRACKER, AI = "tracker", "ai"
 LABELS = {TRACKER: "Issue の管理先", AI: "AI の API"}

@@ -190,8 +190,8 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         "blocked": blocked,
         "findings": points,
         "evidence": [
-            issue_evidence(link, "決めることを書いた Issue", condition),
-            *([] if pull is None else [issue_evidence(pull, "承認する設計の PR", what)]),
+            brief.issue_evidence(link, "決めることを書いた Issue", condition),
+            *([] if pull is None else [brief.issue_evidence(pull, "承認する設計の PR", what)]),
             *_file_evidence(what, Path(main)),
         ],
         "options": [dict(o) for o in options],
@@ -294,11 +294,6 @@ def points_of(text: str) -> list[str]:
     chosen = [lines for heading, lines in sections if any(w in heading for w in _WANTED)]
     chosen = chosen or [lines for heading, lines in sections if f"## {heading}" not in _NOT_POINTS]
     return list(dict.fromkeys(line for lines in chosen for line in lines if line))[:POINTS]
-
-
-def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
-    """質問の根拠の Issue 1 つ（`ask.schema.json` の `evidence`。抜粋は渡した文で、切らず伏せない）。"""
-    return {"kind": "issue", "ref": link, "url": link, "note": note, "excerpt": excerpt, "clipped": False, "redacted": False}
 
 
 def _file_evidence(text: str, main: Path) -> list[dict[str, Any]]:
