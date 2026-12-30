@@ -14,6 +14,8 @@
 3. 組の中は今のキューの順を保つ。口を作る側・先に必要な Issue の順は、判断の AI と組の決まりが決めている
 4. 残りが少ないテーマと長く進んでいないテーマの次の 1 件を、キューの前の方に混ぜる。割合と件数は設定で決める（`MIX_KEYS`）
 
+`ndf run` が分けた先の Issue は、上の決まりで並べず、元の Issue が流れ始めたときの位置へ最後に入れる（`split_places`。#7623）。
+
 費用を減らす Issue（`watch_health.behind_issues`。#7275）は、この並べ方に入れず、キューのいちばん後ろに置く。急ぎか、人が並べたか名指ししたものは、
 ほかの Issue と同じに並べる。
 
@@ -28,7 +30,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from ndf.domains.queue import debt_first, priority, queue_order
+from ndf.domains.queue import debt_first, priority, queue_order, split_places
 from ndf.domains.queue.instructions import utc
 from ndf.domains.queue.shape import (
     ASKED_FIRST,
@@ -227,6 +229,9 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: C
     ordered = set(entry[ORDER])
     last = _take_behind(entry, ordered, behind)
     urgent = _put_urgent_first(entry, ordered)
+    first = {*urgent, fix_of(entry), *debt_first.stopping_whys(entry)}
+    debts = debt_first.leading(entry)
+    parts = split_places.take_parts(entry, {*first, *debts, *(r["issue"] for r in entry[POSTPONED])})
     entry[ORDER_HEAD] = [n for n in entry["queue"] if n in entry[ORDER_HEAD] and n in ordered]
     lead, entry["queue"] = debt_first.split_queue(entry)
     _keep_order_head(entry, {*urgent, fix_of(entry)})
@@ -242,4 +247,4 @@ def arrange_themes(entry: dict[str, Any], now: datetime, ranks: Ranks, behind: C
     queue = _mix_in(entry, queue, stay, order, now)
     heads = queue_order.order_head(entry, [*(n for n in lead if n in ordered), *queue])
     entry[ORDER_HEAD] = list(dict.fromkeys([*entry[ORDER_HEAD], *heads]))
-    entry["queue"] = [*lead, *queue, *last]
+    entry["queue"] = split_places.place_parts(entry, [*lead, *queue, *last], parts, first, debts)

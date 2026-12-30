@@ -134,6 +134,7 @@
     "計画のリポジトリ/scope": "NoneType",
     "計画のリポジトリ/settings_upgrades": "NoneType",
     "計画のリポジトリ/slot_wanted": "list",
+    "計画のリポジトリ/split_places": "list",
     "計画のリポジトリ/stocktake_at": "NoneType",
     "計画のリポジトリ/stocktake_last": "NoneType",
     "計画のリポジトリ/stocktake_pending": "list",
