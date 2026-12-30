@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "summary": "実装済みの機能を別のリポジトリへ移す作業（リポジトリの分離）の始まりを見分ける表（guard repo-split。#7704）。destinations・moves・alone・excludes は人の文に当てる正規表現で、当て方は hooks/transfer-phrases.json と同じ。starts は Bash の単純コマンドの先頭の語の並びで、options_with_value のオプション（値を 1 つ取る）とほかの先頭のオプションを飛ばして比べる。plans は設定の案を出すコマンドで、コマンドの文か、オプション file のファイルに kinds の案があれば当たる。examples の shown は案内を出す文とコマンド、hidden は出さないもので、テストがそのまま渡す。拾えなかった言い方は、語と shown の例を一緒に足す。リポジトリの語の無い `owner/name に移して` は、フォルダの間の移動と見分けられないので拾わず、Skill の説明が受ける",
+  "destinations": [
+    "(別の?|べつの|新しい|新規の?|ほかの|他の|違う|今ある|既存の|もう[1一]つの|[a-z0-9_.-]+/[a-z0-9_.-]+の?)(git)?(リポジトリ|レポジトリ|リポ|レポ|repo(sitory)?)(に|へ|として|を作)"
+  ],
+  "moves": ["切り?出[さしすせそ]", "切り?離[さしすせそ]", "移[さしすせそ]", "移管", "分離", "分割", "分け[てたる]", "独立さ?[せし]", "を[^、]*[へに]移動"],
+  "alone": ["(リポジトリ|レポジトリ)を(分割し|分離し|分け)(て|たい)"],
+  "excludes": [
+    "(移し|切り?出し|切り?離し|分離し|分割し|分け|移動し|移管し)た(?!い)",
+    "(issue|イシュー|チケット|計画|#[0-9]+)(#?[0-9]+)?を",
+    "repo(sitory)?-split"
+  ],
+  "starts": ["gh repo create", "gh repo new", "git submodule add", "git filter-repo", "git-filter-repo", "uvx git-filter-repo", "git subtree split"],
+  "options_with_value": ["-C", "-c", "--from"],
+  "plans": {"command": "nd-settings plan", "file": "--file", "kinds": ["project_create", "repository_add"]},
+  "examples": {
+    "prompts": {
+      "shown": [
+        "決済の機能を別のリポジトリへ切り出して",
+        "この機能を新しいリポジトリに移したい",
+        "通知の機能が大きくなったので、新しいリポジトリに切り出したい",
+        "このプロジェクトの帳票の処理を、別のリポジトリを作って移して",
+        "認証のコードを、今ある example/auth リポジトリへ移して",
+        "決済の機能を別リポジトリに移動して",
+        "リポジトリを分割したい"
+      ],
+      "hidden": [
+        "共通のライブラリを新しいリポジトリで作って",
+        "example/tool をサブリポジトリに足して",
+        "別のセッションへ引き継いで",
+        "日付を扱う共通ライブラリを、新しいリポジトリで作りたい",
+        "CLI のツールを別のリポジトリに新しく作って",
+        "example/infra も一緒に触れるように登録して",
+        "別のリポジトリに移動して作業して",
+        "別のリポジトリに切り出した機能のテストを直して",
+        "Issue #12 を別のリポジトリへ移して",
+        "この関数を src/utils に移して"
+      ]
+    },
+    "commands": {
+      "shown": [
+        "gh repo create example/pay --private",
+        "cd /tmp && gh repo create example/pay",
+        "git submodule add https://github.com/example/pay pay",
+        "git -C ../app submodule add https://github.com/example/pay pay",
+        "git filter-repo --path src/pay",
+        "git-filter-repo --path src/pay",
+        "uvx git-filter-repo --path src/pay",
+        "uvx --from git-filter-repo git-filter-repo --path src/pay",
+        "git subtree split --prefix=src/pay -b pay",
+        "bash -c 'gh repo create example/pay'",
+        "cat > plan.json <<'EOF'\n{\"changes\": [{\"kind\": \"project_create\", \"name\": \"pay\"}]}\nEOF\nnd-settings plan --file plan.json",
+        "echo '{\"changes\": [{\"kind\": \"repository_add\"}]}' > plan.json; nd-settings plan --file plan.json"
+      ],
+      "hidden": [
+        "gh repo view example/pay",
+        "gh repo clone example/pay",
+        "git subtree pull --prefix=pay origin main",
+        "git submodule update --init",
+        "grep -rn 'gh repo create' docs",
+        "echo \"git submodule add\"",
+        "grep -n project_create notes.md",
+        "nd-settings show",
+        "nd-settings plan --file missing.json"
+      ]
+    }
+  }
+}
