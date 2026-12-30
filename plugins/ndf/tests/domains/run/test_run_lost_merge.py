@@ -146,7 +146,9 @@ def test_例外が抜けて終わる_ndf_run_は_例外の型と文を止まり�
 
     folder, err = _ending(repo, monkeypatch, broken)
     note = stops.read(folder, [7])[7]
-    assert (note["kind"], note["cause"]) == (stops.ENDED, "例外 RuntimeError: 記録の DB を開けない")
+    assert note["kind"] == stops.ENDED
+    # 例外の型と文の後に、例外に最も近い NDF の関数と行を添える（#7647）
+    assert note["cause"].startswith("例外 RuntimeError: 記録の DB を開けない。例外の出た所: RuntimeError ndf.domains.run.advance.")
     assert note["detail"] in err
     assert _status(monkeypatch)["reason"] == note["detail"]
 

@@ -95,7 +95,11 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_CALLER_PLUGIN_ROOT` | ndf | path | — | bin/ndf が子へ自分の根を渡す前に写した、呼び出し元の CLAUDE_PLUGIN_ROOT（空なら無かった）。bin/start.py が自分のパッケージを呼ぶ前に CLAUDE_PLUGIN_ROOT へ戻して消す（#4029）。残っていれば（bin/ndf を通らずに打った子）ほかのプラグインの根のとき旧い状態の保存先を退避しない。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_PYTHONPATH` | ndf | string | — | bin/ndf が子へ自分の値を入れる前に写した、呼び出し元の PYTHONPATH（無ければ写しを持たない）。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#4029）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_UV_ISOLATED` | ndf | string | — | bin/ndf が消す前に保存した、呼び出し元の UV_ISOLATED（無ければ保存しない）。uv sync はこの変数を受けず uv run --no-sync だけが受けるため、bin/ndf は消して同期した環境で start.py を動かす。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す。保存した値が無ければ環境ファイル（UV_ENV_FILE）から uv が入れた値を残す（#3687）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
+| `NDF_CALLER_UV_MANAGED_PYTHON` | ndf | string | — | bin/ndf が消す前に保存した、呼び出し元の UV_MANAGED_PYTHON（無ければ保存しない）。uv が Python のバージョンを選ぶ変数で、残すと使用中の仮想環境を別のバージョンで作り直すため、bin/ndf は消して uv を呼ぶ。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#7647）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
+| `NDF_CALLER_UV_NO_MANAGED_PYTHON` | ndf | string | — | bin/ndf が消す前に保存した、呼び出し元の UV_NO_MANAGED_PYTHON（無ければ保存しない）。uv が Python のバージョンを選ぶ変数で、残すと使用中の仮想環境を別のバージョンで作り直すため、bin/ndf は消して uv を呼ぶ。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#7647）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_UV_PROJECT_ENVIRONMENT` | ndf | path | — | bin/ndf が子へ自分の値を入れる前に写した、呼び出し元の UV_PROJECT_ENVIRONMENT（無ければ写しを持たない）。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#4029）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
+| `NDF_CALLER_UV_PYTHON` | ndf | string | — | bin/ndf が消す前に保存した、呼び出し元の UV_PYTHON（無ければ保存しない）。uv が Python のバージョンを選ぶ変数で、残すと使用中の仮想環境を別のバージョンで作り直すため、bin/ndf は消して uv を呼ぶ。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#7647）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
+| `NDF_CALLER_UV_PYTHON_PREFERENCE` | ndf | string | — | bin/ndf が消す前に保存した、呼び出し元の UV_PYTHON_PREFERENCE（無ければ保存しない）。uv が Python のバージョンを選ぶ変数で、残すと使用中の仮想環境を別のバージョンで作り直すため、bin/ndf は消して uv を呼ぶ。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#7647）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_UV_RUN_RECURSION_DEPTH` | ndf | integer | — | bin/ndf が子へ自分の値を入れる前に写した、呼び出し元の UV_RUN_RECURSION_DEPTH（無ければ写しを持たない）。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#4029）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_VIRTUAL_ENV` | ndf | path | — | bin/ndf が子へ自分の値を入れる前に写した、呼び出し元の VIRTUAL_ENV（無ければ写しを持たない）。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#4029）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CHARGE_TO` | ndf | string | — | プランの実行がステップの子へ渡す、その起動の費用を手戻りとして負う割り付け ID（#2944）。ndf worker run は作業 fix・ci-fix のときだけ使用量ログの行の charge_to にし、ほかの作業は worker の子の環境から外す | 内部（予告なく変えてよい） |
@@ -163,7 +167,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `TMPDIR` | user | path | — | 一時ファイルの置き先。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `TZ` | user | string | — | 利用者のタイムゾーン。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `USER` | user | string | — | 利用者の名前。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
-| `UV_PROJECT_ENVIRONMENT` | ndf | path | — | bin/ndf が NDF の依存の環境（<キャッシュ>/ndf/venv/<バージョン>）を指して uv へ渡す。中継が起動するセッションへ渡すと、セッションの中の uv run が NDF の環境を書き換えるため渡さない | 内部（予告なく変えてよい） |
+| `UV_PROJECT_ENVIRONMENT` | ndf | path | — | bin/ndf が NDF の依存の環境（<キャッシュ>/ndf/venv/<バージョン>。導入先でない作業場所では <バージョン>+src.<uv.lock の hash>）を指して uv へ渡す。中継が起動するセッションへ渡すと、セッションの中の uv run が NDF の環境を書き換えるため渡さない | 内部（予告なく変えてよい） |
 | `UV_RUN_RECURSION_DEPTH` | runtime | integer | — | uv run が入れ子の深さとして入れる。中継が起動するセッションへ渡すと、セッションの中の uv run の深さを誤って数えるため渡さない | 内部（予告なく変えてよい） |
 | `VIRTUAL_ENV` | runtime | path | — | uv run が NDF の依存の環境を指して入れる。中継が起動するセッションへ渡すと、セッションの中の uv と python が NDF の環境を使うため渡さない | 内部（予告なく変えてよい） |
 | `VSCODE_GIT_ASKPASS_EXTRA_ARGS` | user | string | — | VS Code の git 認証の部品。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |

@@ -37,6 +37,11 @@ def test_使っているバージョンは環境変数の指す先でも残す(t
     assert stale.old_versions(tmp_path, "12.2.0", [str(tmp_path / "12.0.00")]) == [tmp_path / "12.0.0"]
 
 
+def test_作業場所の_venv_は_1_つ前の導入済みのバージョンの代わりに数えず_古くなれば消す(tmp_path: Path) -> None:
+    _versions(tmp_path, "12.0.0", "12.0.0+src.0a", "12.1.0", "12.1.0+src.0b", "12.2.0", "12.2.0+src.0c")
+    assert stale.old_versions(tmp_path, "12.2.0", []) == [tmp_path / "12.0.0", tmp_path / "12.0.0+src.0a"]
+
+
 def test_Issue_を流していない_ndf_run_の_tmux_のサーバーだけを閉じる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     main, folder = tmp_path / "ai-plugins", tmp_path / "run"
     sockets = tmp_path / "tmux" / f"tmux-{os.getuid()}"

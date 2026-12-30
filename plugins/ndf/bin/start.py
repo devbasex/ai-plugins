@@ -43,12 +43,17 @@ CALLER_ENV = {
     "PYTHONPATH": "NDF_CALLER_PYTHONPATH",
     # エントリポイントが消す変数（uv run --no-sync を同期した環境で動かすため。#3687）
     "UV_ISOLATED": "NDF_CALLER_UV_ISOLATED",
+    # エントリポイントが消す、uv が Python のバージョンを選ぶ変数（使用中の仮想環境を別のバージョンで作り直さないため。#7647）
+    "UV_PYTHON": "NDF_CALLER_UV_PYTHON",
+    "UV_PYTHON_PREFERENCE": "NDF_CALLER_UV_PYTHON_PREFERENCE",
+    "UV_MANAGED_PYTHON": "NDF_CALLER_UV_MANAGED_PYTHON",
+    "UV_NO_MANAGED_PYTHON": "NDF_CALLER_UV_NO_MANAGED_PYTHON",
 }
 # 保存した空の値を「無かった」と読む変数（エントリポイントが無いときも空で保存する）
 EMPTY_IS_UNSET = frozenset({"CLAUDE_PLUGIN_ROOT"})
 # 保存した値が無いとき、今の値を残す変数。エントリポイントが消した後に値があれば環境ファイル（UV_ENV_FILE）から uv が入れたもので、
 # NDF を通らない uv run と同じに子へ渡す（保存した値があれば呼び出し元の値を優先する。uv も環境ファイルで既存の値を上書きしない）
-KEEP_WHEN_UNHELD = frozenset({"UV_ISOLATED"})
+KEEP_WHEN_UNHELD = frozenset({"UV_ISOLATED", "UV_PYTHON", "UV_PYTHON_PREFERENCE", "UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON"})
 
 
 def recorded_files(dist) -> list[str]:
