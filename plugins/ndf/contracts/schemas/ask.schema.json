@@ -972,9 +972,9 @@
         }
       }
     },
-    "target": {
+    "asked_target": {
       "type": "object",
-      "description": "検証リクエストの対象",
+      "description": "ndf ask open に渡す検証リクエストの対象。別のリポジトリの Issue か PR も対象にできる（#7579）",
       "additionalProperties": false,
       "required": [
         "ref",
@@ -984,8 +984,8 @@
       "properties": {
         "ref": {
           "type": "string",
-          "pattern": "^#\\d+$",
-          "description": "Issue か PR の番号（#<番号>。検証リクエストを出したリポジトリのもの）。回答の後に、この Issue を変える"
+          "pattern": "^(?:[A-Za-z0-9-]+/[A-Za-z0-9_.-]+)?#\\d+$",
+          "description": "Issue か PR の番号。出すリポジトリのものは #<番号>、別のリポジトリのものは <所有者>/<リポジトリ>#<番号>。回答の後に、この Issue を変える"
         },
         "title": {
           "type": "string",
@@ -996,6 +996,65 @@
           "type": "string",
           "pattern": "\\S",
           "description": "確かめるバージョン"
+        },
+        "for": {
+          "type": "string",
+          "pattern": "^#\\d+$",
+          "description": "依頼元の Issue（#<番号>）: この確認を必要としている、出すリポジトリの Issue。別のリポジトリの Issue を対象にするときだけ、必ず書く"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "description": "残した検証リクエストの対象",
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "title",
+        "version"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^#\\d+$",
+          "description": "検証リクエストを出したリポジトリの Issue か PR の番号（#<番号>）。対象か、other があれば依頼元の Issue"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "ref の Issue か PR の題。結果 JSON では、other があれば先頭に対象の番号と題を書く"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "確かめるバージョン"
+        },
+        "other": {
+          "type": "object",
+          "description": "別のリポジトリの対象（#7579）。回答の結果の行をこの Issue に書く。無ければ、対象は ref",
+          "additionalProperties": false,
+          "required": [
+            "ref",
+            "title",
+            "url"
+          ],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\\d+$",
+              "description": "<所有者>/<リポジトリ>#<番号>"
+            },
+            "title": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "Issue か PR の題"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "Issue か PR の URL"
+            }
+          }
         }
       }
     },
@@ -1026,7 +1085,7 @@
           "description": "何を確かめるか（1 文）"
         },
         "target": {
-          "$ref": "#/$defs/target"
+          "$ref": "#/$defs/asked_target"
         },
         "purpose": {
           "type": "string",
@@ -1077,7 +1136,7 @@
         "condition": {
           "type": "string",
           "pattern": "\\S",
-          "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
+          "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue（別のリポジトリの Issue を対象にするときは、依頼元の Issue）の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
         },
         "acceptance_test_id": {
           "type": "string",
@@ -1168,7 +1227,7 @@
         "condition": {
           "type": "string",
           "pattern": "\\S",
-          "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
+          "description": "回答が「期待どおり」のときにチェックを付ける、対象の Issue（別のリポジトリの Issue を対象にするときは、依頼元の Issue）の本文の `## 着手の条件` の行の文（`human: …`）。無ければチェックを付けない"
         },
         "acceptance_test_id": {
           "type": "string",

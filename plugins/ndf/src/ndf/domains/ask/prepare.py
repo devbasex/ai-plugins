@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, shape, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, other_target, shape, verify, window_kind
 from ndf.domains.ask.evidence import MAX_CHARS
 from ndf.domains.ask.summary import BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, is_approval
 
@@ -43,6 +43,8 @@ def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is
     if not verify.is_request(given) and ("evidence" in given or "evidence" not in kept):
         # 対象と資料から組む根拠は、見せるときに足す（`brief`）
         question, problems = shape.with_excerpts({"evidence": [], **given}, cwd, as_is)
+    if verify.is_request(given) and TARGET in given and verify.FOR in given[TARGET]:
+        question[TARGET], problems = other_target.resolved(given[TARGET], cwd)
     unread = {row["name"] for row in problems}
     named = [
         (f"evidence/{i}/ref", ref)

@@ -3,10 +3,10 @@
   "owner": "#7586（出す前の言い方の検査）",
   "fields": {
     "headlines": ["question", "title"],
-    "places": ["ref", "place"],
+    "places": ["ref", "place", "for"],
     "names": ["label", "title", "open", "compare"],
     "not_text": [
-      "source", "kind", "ref", "place", "url", "command", "version", "sample", "option", "excerpt",
+      "source", "kind", "ref", "place", "for", "url", "command", "version", "sample", "option", "excerpt",
       "condition", "acceptance_test_id", "asks_for", "aspect", "phase"
     ]
   },

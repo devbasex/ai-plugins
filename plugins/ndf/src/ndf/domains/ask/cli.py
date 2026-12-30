@@ -51,6 +51,7 @@ from ndf.domains.ask import (
     kids,
     learn,
     materials,
+    other_target,
     permit,
     play,
     prepare,
@@ -191,6 +192,7 @@ def _open_question(args: argparse.Namespace) -> int:
     if request:
         if (refused := verify.together_problem(given, _questions_here(False))) is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"検証リクエストを出していない: {refused}"))
+        return _emit_asked(question, [*said.notices, *other_target.notices(question, Path.cwd())])
     return _emit_asked(question, said.notices)
 
 

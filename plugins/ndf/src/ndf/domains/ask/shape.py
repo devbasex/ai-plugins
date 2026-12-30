@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
 from ndf import contracts
+from ndf.domains.ask import verify
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.ask.files import SHORT
 
@@ -36,6 +37,8 @@ def problems(given: Any, form: str = INPUT) -> list[dict[str, str]]:
     found = [row for error in Draft202012Validator(schema).iter_errors(given) for row in _rows(error)]
     if not found and form == INPUT:
         found = _conflicts(given)
+    if not found and form == REQUEST:
+        found = _target_conflicts(given)
     if not found and form == LEARN and len({o["label"] for o in given["options"]}) < len(given["options"]):
         found = [_row(INVALID, "options", _SAME_LABELS)]
     return sorted({row["name"]: row for row in found}.values(), key=lambda row: row["name"])
@@ -70,6 +73,17 @@ def _conflicts(given: Mapping[str, Any]) -> list[dict[str, str]]:
         (len(views) > 1, "options/compare", "比べる観点が選択肢の間でそろっていない"),
     )
     return [_row(INVALID, name, reason) for bad, name, reason in checks if bad]
+
+
+def _target_conflicts(given: Mapping[str, Any]) -> list[dict[str, str]]:
+    """検証リクエストの対象の、スキーマで見ない食い違い: 依頼元の Issue は、別のリポジトリの対象に必ず書き、ほかには書かない。"""
+    target, name = given["target"], f"target/{verify.FOR}"
+    if target["ref"].startswith("#"):
+        return [_row(INVALID, name, "別のリポジトリの Issue を対象にするときだけ書く")] if verify.FOR in target else []
+    asked = "別のリポジトリの Issue を対象にするときは、この確認を必要としている、このリポジトリの Issue（依頼元の Issue）を #<番号> で書く"
+    rows = [] if verify.FOR in target else [_row(MISSING, name, asked)]
+    steps = "別のリポジトリの Issue を対象にするときは書けない。運用の Issue の作業は、その Issue のあるリポジトリから出す"
+    return [*rows, _row(INVALID, verify.STEPS, steps)] if verify.STEPS in given else rows
 
 
 def with_excerpts(given: Mapping[str, Any], cwd: Path, as_is: Collection[str] = ()) -> tuple[dict[str, Any], list[dict[str, str]]]:

@@ -40,13 +40,13 @@ from pathlib import Path
 from typing import IO, Any, Optional, Union
 
 from ndf import child_command, contracts, identity, process_group
-from ndf.adapters import git, github, github_actions
+from ndf.adapters import git, github, github_actions, publish
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import limits
 from ndf.core import places, sub_repository, tracker
 from ndf.core import settings as core_settings
 from ndf.domains.hooks import out_of_scope
-from ndf.domains.ask import play, window
+from ndf.domains.ask import other_target, play, verify, window
 from ndf.domains.queue import (
     person_holds,
     approval_world,
@@ -67,6 +67,7 @@ from ndf.domains.run import (
     ab_decide, children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
+from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 
@@ -436,7 +437,15 @@ class World(
 
     def apply_verification(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
         """人が回答した検証リクエストで対象の Issue を変え、変えた結果を返す（#6389）。"""
-        return verifications.change_issue(question, self._issues(main))
+        found = verify.other_issue(question["request"])
+        if found is None:
+            return verifications.change_issue(question, self._issues(main))
+        repo, number = found
+        hub = github.GitHub(repo, github.client())
+        contents = other_target.contents(other_target.own_repo(Path(main)), repo)
+        guard = publish.Publisher(hub, accounts=frozenset()).guarded
+        target = verifications.Target(GitHubIssues.of(hub), number, contents, lambda text: guard(text)[0][0])
+        return verifications.change_issue(question, self._issues(main), target)
 
     def apply_decision(self, main: str, question: Mapping[str, Any]) -> dict[str, Any]:
         """人が回答した決めることの質問で対象の Issue を変え、変えた結果を返す（#6437）。"""
