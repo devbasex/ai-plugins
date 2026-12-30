@@ -148,6 +148,7 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 
 `lint_slots` を書かなければ、型検査と lint は待たずに流れます。AI が打つものと検査の工程が打つものは、同じ本数で数えます。
 対象になるのは、suite の `command` と、その語を順にすべて含むコマンド（`npm run typecheck -w apps/web` など）と、`runner` を打つコマンド（`npx tsc --noEmit -p .` など）です。`npm run typecheck:web` のように別の名前のスクリプトは対象になりません。
+PHP では、`php vendor/bin/phpunit` と、`php artisan test`（`runner` が `phpunit` の suite があるとき）も対象です。`composer test` のような `composer <名前>` は、`composer.json` の `scripts` に書いたコマンドが対象なら待ちます。
 設定が誤っていると、待たせずに流します。`ndf test-slot run -- '<コマンド>'` を打つと、直す箇所が出ます。
 
 ## Hooks

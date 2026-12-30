@@ -54,7 +54,9 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
     cwd = Path(str(payload.get("cwd") or Path.cwd()))
     try:
         limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
-        kind = weight.classify(command, declared.load_suites(cwd), scoped=limits.load_scoped(cwd)) or limits.lint_kind(command, cwd)
+        kind = weight.classify(
+            command, declared.load_suites(cwd), scoped=limits.load_scoped(cwd), scripts=declared.composer_scripts(cwd)
+        ) or limits.lint_kind(command, cwd)
     except limits.SlotConfigError:  # noqa: NDF401 利用者の入力: 誤った設定では包まずに流す（スロットが壊れていてもテストを止めない）
         return None
     if kind is None:
