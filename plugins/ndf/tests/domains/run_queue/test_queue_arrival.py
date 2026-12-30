@@ -13,7 +13,7 @@ from filelock import FileLock
 from ndf import identity
 from ndf.adapters import git, github, http
 from ndf.core import settings
-from ndf.domains.queue import arrival, arrival_world, plan, shape, start_waits, status, verify_cycle, verify_plan
+from ndf.domains.queue import arrival, arrival_world, deploy_paths, plan, shape, start_waits, status, verify_cycle, verify_plan
 from ndf.domains.queue.world import World
 from ndf.domains.relay import registry, signals
 from ndf.domains.run.issues import GitHubIssues
@@ -37,7 +37,15 @@ class Hub:
     repo = "acme/app"
 
     def __init__(self, merge: Optional[str]) -> None:
-        self.merge, self.published = merge, set()
+        self.merges, self.published = [] if merge is None else [merge], set()
+
+    @property
+    def merge(self) -> Optional[str]:
+        return self.merges[0] if self.merges else None
+
+    @merge.setter
+    def merge(self, commit: Optional[str]) -> None:
+        self.merges = [] if commit is None else [commit]
 
     def rest(self, method: str, path: str, **_: Any) -> dict[str, Any]:
         tag = path.rsplit("/", 1)[1]
@@ -46,10 +54,11 @@ class Hub:
         return {"tag_name": tag}
 
     def graphql(self, query: str, variables: Mapping[str, str]) -> dict[str, Any]:
-        state = "OPEN" if self.merge is None else "MERGED"
-        change = {"number": PULL, "state": state, "body": f"直した\n\nRefs #{ISSUE}", "mergeCommit": self.merge and {"oid": self.merge}}
+        body = f"直した\n\nRefs #{ISSUE}"
+        merged = [{"number": PULL, "state": "MERGED", "body": body, "mergeCommit": {"oid": c}} for c in self.merges]
+        changes = merged or [{"number": PULL, "state": "OPEN", "body": body, "mergeCommit": None}]
         mention = {"number": 8, "state": "OPEN", "body": f"#{ISSUE} と似ている", "mergeCommit": None}
-        found = {name: [change, mention] if f"#{ISSUE}" in q else [] for name, q in variables.items()}
+        found = {name: [*changes, mention] if f"#{ISSUE}" in q else [] for name, q in variables.items()}
         return {name: {"nodes": nodes} for name, nodes in found.items()}
 
     def pulls(self, numbers: Sequence[int]) -> dict[int, Any]:
@@ -72,6 +81,14 @@ class Place:
         monkeypatch.setattr(self.world, "_issues", lambda main: GitHubIssues.of(self.hub))  # type: ignore[arg-type]
         monkeypatch.setattr(arrival_world, "used_versions", lambda state_dir: self.used)
         monkeypatch.setattr(arrival_world.limits, "value", lambda name, key: 0)  # 毎回 GitHub から読み直す
+
+    def commit_files(self, *files: str) -> str:
+        for name in files:
+            path = self.main / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+            sh(self.main, "add", "--", name)
+        return self._commit("files")
 
     def _commit(self, message: str) -> str:
         sh(self.main, "commit", "-q", "--allow-empty", "-m", message, identity=True)
@@ -229,6 +246,96 @@ def test_URL_を直に書いた設定と形の合わない設定は誤りとし�
     with pytest.raises(settings.SettingsError) as failed:
         place.wait()
     assert URL not in str(failed.value)
+
+
+# --- 反映が必要なパス（deploy_paths） ---
+
+
+def _deploying(place: Place, monkeypatch: pytest.MonkeyPatch, *merges: Sequence[str]) -> list[str]:
+    """`apps/**` だけが反映が必要なパスの設定にし、`merges` のファイルを変えたマージを変更にする。検証環境では、変更より前のコミットが
+    動いている。返す並びには、読んだ URL が入る。"""
+    place.configure({"arrival": {**HEADER, "deploy_paths": ["apps/**"]}})
+    place.hub.merges = [place.commit_files(*files) for files in merges]
+    read: list[str] = []
+
+    def running(url: str, name: str, timeout: float) -> str:
+        read.append(url)
+        return place.new
+
+    monkeypatch.setenv(URL_ENV, URL)
+    monkeypatch.setattr(http, "read_header", running)
+    return read
+
+
+def test_変えたファイルが_deploy_paths_のどれにも当たらなければ_URL_を読まずに届いた(place: Place, monkeypatch: pytest.MonkeyPatch) -> None:
+    read = _deploying(place, monkeypatch, ["docs/a.md", "tests/日本語.py"])
+    assert place.wait() is None
+    assert read == []
+
+
+def test_変えたファイルが_1_つでも_deploy_paths_に当たれば応答のヘッダーのコミットで決める(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _deploying(place, monkeypatch, ["docs/a.md", "apps/web/a.ts"])
+    got = place.wait()
+    assert got is not None and got["waiting_for"] == "arrival" and place.new[:10] in got["note"]
+    monkeypatch.setattr(http, "read_header", lambda url, name, timeout: place.hub.merges[0])
+    assert place.wait() is None
+
+
+def test_deploy_paths_の外へ移したファイルは_元のパスで当たる(place: Place, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.commit_files("apps/web/a.ts")
+    _deploying(place, monkeypatch, [])
+    sh(place.main, "mv", "apps/web/a.ts", "a.ts")
+    place.hub.merges = [place.commit_files()]
+    assert place.wait() is not None
+
+
+@pytest.mark.parametrize("second, reached", [("docs/b.md", True), ("apps/web/a.ts", False)])
+def test_PR_が複数なら全部のマージで変えたファイルを合わせて決める(
+    place: Place, monkeypatch: pytest.MonkeyPatch, second: str, reached: bool
+) -> None:
+    _deploying(place, monkeypatch, ["docs/a.md"], [second])
+    assert (place.wait() is None) is reached
+
+
+@pytest.mark.parametrize("unread", ["f" * 40, "root"])
+def test_変えたファイルを読めなければ応答のヘッダーのコミットで決める(place: Place, monkeypatch: pytest.MonkeyPatch, unread: str) -> None:
+    read = _deploying(place, monkeypatch, ["docs/a.md"])
+    # 手元にもリモートにも無いコミットと、差を取る親の無いコミット
+    place.hub.merges.append(place.old if unread == "root" else unread)
+    monkeypatch.setattr(http, "read_header", lambda url, name, timeout: read.append(url) or "不明")
+    got = place.wait()
+    assert got is not None and got["waiting_for"] == "arrival"
+    assert read == [URL]
+
+
+@pytest.mark.parametrize("globs", [[], [""], "apps/**", ["docs/**", "{apps,web"], ["{a,{b,c}}"], ["[a"]])
+def test_deploy_paths_の形が違う設定は誤りとして断る(place: Place, globs: Any) -> None:
+    place.hub.merge = place.commit_files("docs/a.md")
+    place.configure({"arrival": {**HEADER, "deploy_paths": globs}})
+    with pytest.raises(settings.SettingsError):
+        place.wait()
+
+
+@pytest.mark.parametrize(
+    "glob, hits, misses",
+    [
+        ("{apps,packages}/*/*", ["apps/web/package.json", "packages/ui/a.ts"], ["apps/web/src/a.ts", "apps/a.ts", "docs/web/a.md"]),
+        ("{apps,packages}/**", ["apps/a.ts", "packages/ui/src/a.ts"], ["docs/apps/a.ts", "apps"]),
+        ("*", ["package.json", ".npmrc"], ["apps/package.json"]),
+        ("*.{ts,tsx}", ["a.ts", "a.tsx"], ["a.js", "src/a.ts"]),
+        ("**.js", ["a.js", "src/x/a.js"], ["a.jsx"]),
+        ("common/**/*.js", ["common/x/y/a.js", "common/a.js"], ["common/a.ts"]),
+        ("**/Dockerfile", ["Dockerfile", "apps/web/Dockerfile"], ["apps/xDockerfile"]),
+        ("a?[b-d][!x-z]", ["a1ba"], ["a1ea", "a1bx", "a/ba", "a1b/"]),
+        ("[-a]+(1).js", ["-+(1).js"], ["b+(1).js"]),
+        (r"\{a,b\}\*", ["{a,b}*"], ["a*", "{a,b}c"]),
+        ("apps", ["apps"], ["apps/a.ts"]),
+    ],
+)
+def test_deploy_paths_の_glob_は_CodePipeline_の始まりの条件と同じ意味で読む(glob: str, hits: list[str], misses: list[str]) -> None:
+    assert [p for p in [*hits, *misses] if deploy_paths.any_deployed([p], [glob])] == hits
 
 
 # --- 調べ方の設定の無いリポジトリ ---
