@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.core import places
+from ndf.core import places, settings
 from ndf.domains.ask import approval_proof
-from ndf.domains.run import children, claims, flow, halt, outcome, prior, queued, quickfix, report, restart, steps, stops
+from ndf.domains.run import children, claims, flow, halt, issue_gate, outcome, prior, queued, quickfix, report, restart, steps, stops
 from ndf.domains.run.outside import Outside
 
 
@@ -160,6 +160,11 @@ def _claim_and_run(job: flow.Job, main: Path) -> None:
     outside = job.outside
     queued.dequeue(job.folder, [job.number])  # 流し始めたので待機から外す
     claims.reopen_finished(job, outside)
+    try:
+        issue_gate.put_gate(job)
+    except settings.SettingsError as exc:
+        flow.stop_unstarted(job, claims.STEP, exc)
+        return
     if job.data.get("status") != flow.DONE and claims.lock_all([job], main, outside):
         return
     claims.redo_if_edited(job, outside)

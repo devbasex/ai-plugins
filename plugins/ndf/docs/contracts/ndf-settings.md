@@ -383,6 +383,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `kids.kanji` | — | ユーザー・所有PC・起動ごと | 上書き | 次の起動から | 子どもが読める字の表（読みを付けずに書いてよい漢字を、区切らずに並べた文字列）。kids.stage があるときだけ使う。無ければ、段の学年の漢字の表（contracts/beginner/kanji.json）を使う |
 | `features.beginner_mode` | `true` | ユーザー・所有PC・起動ごと | 小さい方 | すぐ | ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため） |
 | `features.design_first` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | 次の工程から | ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残し、作る前の承認を分けるか。先に作る Issue は設計の承認だけを求め、先に作らない Issue は prototype なら承認を求めず、ほかは要求の承認を求める。本文に判定があれば、それに従う。実装の後は、設計書の章と画面モックを実装に合わせて整えさせ、整うまで PR を出さず、本番へ入れる前の承認の資料に Issue ごとに並べる。light と hotfix の Issue では、どれも行わない。Off ならどれも行わない |
+| `features.issue_approval` | `false` | ユーザー・所有PC・起動ごと | 小さい方 | 次の起動から | ndf run が、着手・題と本文を AI へ渡す所・マージの直前で、本人のほかの人が書いた Issue の題と本文を確かめるか。承認の無い内容があれば、AI へ渡さず、マージもせずに止まる。Off なら確かめず、今の題と本文をそのまま使う。リポジトリと個人設定には置けない（作業する AI が書き換えて、守りを外せないようにするため） |
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`review_criteria`・`split`・`split_built`・`review`・`switch_deploy`・`read_guides`・`review_docs`・`fix`・`fix_docs`・`fix_commit`・`resolve`

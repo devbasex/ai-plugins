@@ -126,35 +126,45 @@ def settled(hub: github.GitHub, note: dict[str, Any]) -> bool:
     return note["wait"] == REVIEW and head_reviewed(hub, pull.number, pull.head_sha, note.get("since"), bots)
 
 
+class Hooks(NamedTuple):
+    """`send_merge` が途中で呼ぶ関数。
+
+    `tell` は、チェックの終わりを待つ理由を受け取り、待ち終えたら None を受け取る（None なら残さない）。
+    `on_round` は、待つ間に CI を読むたびに呼ぶ（`ci.Watch`。PR の衝突に気づいて待ちを抜ける。#6947）。
+    `before` は、送り直しを含めて送る直前のたびに呼ぶ（例外なら送らない。#7595）。"""
+
+    tell: Optional[Callable[[Optional[str]], None]] = None
+    on_round: Optional[Callable[[ci.Reading, float], None]] = None
+    before: Callable[[], None] = lambda: None
+
+
 def send_merge(
     hub: github.GitHub,
     pull: github.Pull,
     method: Optional[str],
     seconds: float = 0.0,
-    tell: Optional[Callable[[Optional[str]], None]] = None,
-    on_round: Optional[Callable[[ci.Reading, float], None]] = None,
+    hooks: Hooks = Hooks(),
 ) -> github_merge.MergeOutcome:
     """PR `pull` のマージを、読んだ先頭で送る。レビューの承認が足りなければ `ReviewMissing`。
 
     必須の承認が足りない PR は、要求を送らずに止める。管理者の権限で動いていると、GitHub が断らずに保護を迂回してマージするためである。
     変更の要求は、必須でないリポジトリではマージを止めないので、断られたときだけ理由とみなす。
 
-    必須のチェックが待機か実行中という理由で断られたら、そのチェックが終わるまで待って送り直す（合わせて `seconds` 秒まで。#6822）。
-    待つ間は `tell`（None なら残さない）へ理由を渡し、待ち終えたら None を渡す。`on_round` は待つ間に読むたびに呼ぶ（`ci.Watch`。
-    PR の衝突に気づいて待ちを抜ける。#6947）。"""
+    必須のチェックが待機か実行中という理由で断られたら、そのチェックが終わるまで待って送り直す（合わせて `seconds` 秒まで。#6822）。"""
     decision = _decision(hub, pull.number)
     if decision == _REQUIRED:
         raise ReviewMissing(f"#{pull.number} に必須のレビューの承認が無い")
 
     def resend() -> github_merge.MergeOutcome:
+        hooks.before()
         return hub.merge(pull.number, expect_head=pull.head_sha, method=method)
 
     def watch(names: Sequence[str], left: float) -> ci.WatchResult:
-        return ci.Watch(ci.watch_head(hub, pull.head_sha, list(names), []), left, on_round=on_round, sleep=time.sleep).run()
+        return ci.Watch(ci.watch_head(hub, pull.head_sha, list(names), []), left, on_round=hooks.on_round, sleep=time.sleep).run()
 
     outcome = resend()
     if outcome.pending:
-        outcome = _after_checks(pull.number, outcome, time.monotonic() + seconds, tell or (lambda _: None), watch, resend)
+        outcome = _after_checks(pull.number, outcome, time.monotonic() + seconds, hooks.tell or (lambda _: None), watch, resend)
     sent = outcome.merged or outcome.kind == github_merge.MERGE_QUEUE_PENDING
     if not sent and not outcome.behind and outcome.kind != "base_conflict" and decision == _CHANGES:
         raise ReviewMissing(f"#{pull.number} に変更の要求が残っている: {outcome.detail}")

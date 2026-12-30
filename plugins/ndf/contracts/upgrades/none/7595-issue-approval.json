@@ -1,0 +1,7 @@
+{
+  "since": "12.20.13",
+  "reason": "ndf run が Issue の題と本文の承認を照らす守りのフィーチャートグル（features.issue_approval）。守りの全部が揃うまで既定は Off で、リポジトリの設定には置けない",
+  "keys": {
+    "features.issue_approval": "f155929163ed"
+  }
+}

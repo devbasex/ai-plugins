@@ -250,22 +250,23 @@ class GitHubIssues(ReusedFiling):
         """Issue が閉じているか。"""
         return bool(self._raw(number)["state"] == "closed")
 
-    def start_settled(self, number: int) -> bool:
-        """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのラベルが外れている。#6154）。"""
+    def start_settled(self, number: int, body: Optional[str] = None) -> bool:
+        """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのラベルが外れている。#6154）。
+        `body` があれば、今の本文の代わりに読む（承認の検証の基準の本文。#7595）。"""
         raw = self._raw(number)
-        return start_conditions.conditions_settled(raw["body"], (label["name"] for label in raw["labels"]))
+        return start_conditions.conditions_settled(raw["body"] if body is None else body, (label["name"] for label in raw["labels"]))
 
     def is_operation(self, number: int) -> bool:
         """運用の Issue か（ラベル `operation.LABEL`。#7174）。"""
         return operation.LABEL in {label["name"] for label in self._raw(number)["labels"]}
 
-    def approval_required(self, number: int) -> Optional[str]:
+    def approval_required(self, number: int, body: Optional[str] = None) -> Optional[str]:
         """Issue に承認の前にマージしない指定（`APPROVAL_LABEL`。#6300）か、本文にその求め（#6334）があれば、その出どころ
-        （ラベルか、当たった本文の文。#6359）。どちらも無ければ None。"""
+        （ラベルか、当たった本文の文。#6359）。どちらも無ければ None。`body` は `start_settled` と同じ。"""
         raw = self._raw(number)
         if APPROVAL_LABEL in {label["name"] for label in raw["labels"]}:
             return f"ラベル {BY_LABEL}"
-        line = approval_text.asking_line(raw["body"], number)
+        line = approval_text.asking_line(raw["body"] if body is None else body, number)
         return None if line is None else f"本文の文「{line}」"
 
     def closing_numbers(self, body: str) -> list[int]:
