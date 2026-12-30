@@ -49,6 +49,7 @@ from ndf.domains.queue import (
     arrival,
     authors,
     concurrency,
+    connections,
     debt_first,
     decisions,
     discover,
@@ -242,7 +243,7 @@ def _waiting_kinds(entry: Mapping[str, Any], number: int, common: list[str], own
     given = number in operations.marked_issues(entry)  # オーガナイザーへ渡す運用の Issue。スロットを使わない（#7175）
     # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
     skipped = {starts.MERGE_FULL} if given or number in urgent_issues(entry) else set()
-    skipped |= set() if given else {HANDS_FULL}
+    skipped |= {connections.AI_WAIT} if given else {HANDS_FULL}  # 運用の Issue を渡すのに AI は使わない
     kinds = [kind for kind in common if kind not in skipped]
     kinds += [AUTH] if entry["auth"] else []
     kinds += [OTHER_MACHINE] if number in locked_issues(entry) else []
@@ -820,10 +821,14 @@ def _with_audience(item: dict[str, Any]) -> dict[str, Any]:
     return item if audience is None else {**item, kids.AUDIENCE: audience}
 
 
-def _all_items(entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _all_items(
+    state: Mapping[str, Any], entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
     """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・リクエストの項目。"""
     own = frozenset(e["name"] for e in entries.values() if e["name"])
-    items = [item for main, entry in entries.items() for item in _repo_items(main, entry, common, own)]
+    items = [
+        item for main, entry in entries.items() for item in _repo_items(main, entry, common + connections.wait_kinds(state, main), own)
+    ]
     stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries)
     return [_with_audience(item) for item in items + stopped + _behind_items(entries) + _request_items()]
 
@@ -883,7 +888,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     state = found.data if found is not None and found.data else initial()
     entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
     pause, usage = paused(folder), state.get("usage")
-    items = _with_person_holds(folder, entries, _all_items(entries, _common_waits(state, entries, pause is not None), runner))
+    items = _with_person_holds(folder, entries, _all_items(state, entries, _common_waits(state, entries, pause is not None), runner))
     items = _with_transfers(entries, items)
     forecast = start_forecast.start_positions({**state, "repos": entries}, pause is not None)
     for item in items:
@@ -891,6 +896,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
             item[start_forecast.KEY] = forecast.get((item["repo"], int(item["name"][1:])))
     items += pairs.half_items({**state, "repos": entries})  # 片方だけ済んだ組と日数（#7229）
     items += _out_of_scope_items(state)
+    items += connections.outage_items(state)  # 接続できない相手と切れ始めた時刻（#7642）
     phase, stopping = ("running", 0) if pause is None else _pause_progress(entries)
     env = os.environ
     metrics = {
@@ -921,4 +927,5 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "intake": _intake_count(),
         "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.listed_tests(main, entry)],  # #7246
     }
-    return result.result(tool, result.OK, _state_text(metrics, len(items)), items=items, metrics=metrics)
+    text = _state_text(metrics, len(items)) + connections.outage_said(state)
+    return result.result(tool, result.OK, text, items=items, metrics=metrics)
