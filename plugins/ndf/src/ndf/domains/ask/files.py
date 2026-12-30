@@ -22,7 +22,7 @@ WAITING, ANSWERED, RETRACTED, TIMEOUT = "waiting", "answered", "retracted", "tim
 QUESTION, SETTLED, RECEIVED, APPLIED = "ask-question", "ask-settled", "ask-received", "ask-applied"
 # オーガナイザーの受け付け（#6518）: 形を直して人へ出した質問・回答か取り下げを Issue に残したマーカー
 FORWARDED, NOTED = "ask-forwarded", "ask-noted"
-SPENT = "ask-spent"  # 守りの質問（`permit`）の許しを使ったマーカー（#6703）
+SPENT = "ask-spent"  # 守りの質問（`permit`）の許しか、設定の選択（`setting_choice`）を使ったマーカー（#6703・#7649）
 APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
 REVISED = "ask-revised"  # 人へ出した後の直し 1 回（`revise`。#7578）
 # 計画が回答を知らせたマーカー・終わった質問への受けなかった回答・それを知らせたマーカー（`queue.replies`。#7633）

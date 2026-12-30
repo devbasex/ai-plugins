@@ -267,7 +267,7 @@ ndf release-steps notes --pr <版上げの PR>
 
 ```bash
 ndf settings migrate --root <リポジトリ>                          # 取り除く差分と差分のハッシュを示す（書かない）
-ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>   # 差分を承認した後に書く
+ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>   # 差分を承認した後に書く（`branch_strategy` の中を変えるときは、人が自分の端末で打つ）
 ```
 
 - `released.source: changelog` は `released` ごと消える。指示書の確かめを続けるなら、タグの読み方（`source: tags`）を書く（[instruction-files.md](instruction-files.md)）

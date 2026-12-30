@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 from ndf import contracts
 from ndf.contracts import result
 from ndf.core.canonical_digest import sha256_of
+from ndf.domains.ask import setting_choice, window_kind
 from ndf.domains.records import jsonfile
 from ndf.domains.settings import renames, write
 from ndf.domains.settings.scopes import TOOL
@@ -118,7 +120,11 @@ def apply(root: Path, digest: str) -> dict[str, Any]:
 
 
 def write_targets(changed: list[Target]) -> dict[str, Any]:
-    """変換した中身が新しいスキーマに通るときだけ、設定ファイルを書く。"""
+    """変換した中身が新しいスキーマに通るときだけ、設定ファイルを書く。人が選ぶ設定（`setting_choice`）の中を変えるものは、AI の中からは書かない。"""
+    touched = any(t.file == "project" and setting_choice.touches_guarded(op["path"]) for t in changed for op in t.patch)
+    if touched and window_kind.ai_session(os.environ):
+        detail = "phase か branch_strategy の旧いキーを変えるので、AI の中からは書かない。設定は変えていない。人が差分を見て、自分の端末で同じコマンドを打つ"
+        return result.stopped(TOOL, "refused", detail)
     errs = _schema_errors(changed)
     if errs:
         return result.stopped(TOOL, "refused", "書き換えた設定がスキーマに通らないため書かない: " + "; ".join(errs))
