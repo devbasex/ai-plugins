@@ -89,6 +89,7 @@ from ndf.domains.queue.shape import (
     debt_issues,
     drop_row,
     handed_issues,
+    handing_over,
     held_here,
     issue_name,
     named_in_plan,
@@ -578,7 +579,7 @@ def settle_answer(
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, at_release, errors)
     _move_first(world, main, entry, answer, wishes, errors)
-    entry["queue"], entry["asks"] = queue, asks
+    entry["queue"], entry["asks"] = queue, [*handing_over(entry, closed), *asks]
     # 条件待ちと人の要望で待たせた Issue は停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782・#6803）
     entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | waiting | held]
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ

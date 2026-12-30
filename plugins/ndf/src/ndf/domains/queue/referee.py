@@ -23,11 +23,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.domains.queue import events, filed, release_fixes, start_waits
-from ndf.domains.queue.decisions import CONDITION, decided_line, is_gate
+from ndf.domains.queue.decisions import CONDITION, Key, decided_line, is_gate, reaches_person
 from ndf.domains.queue.failures import forget_issue, same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
 from ndf.domains.queue.shape import (
     ESCALATED,
+    HANDING_OVER,
     REFEREE_TRIES,
     STOCKTAKE_PENDING,
     STUCK_KIND,
@@ -58,6 +59,8 @@ LOOP_KIND = "pair_loop"
 SKIP = "反映しない"
 # 人だけが回答する `decide:` の行（設計の承認など）を、判断の AI を待たずにオーガナイザーへ上げるときの理由（#6640）
 GATE_REASON = "人だけが回答する承認なので、レフェリーは決めずに人へ聞く"
+# 先に人へ出した承認の質問を引き継ぐ質問の、上げた理由に足す文。捌く側が 2 つを重なりとみて、どちらかを取り下げないためである（#7639）
+HANDOVER = "先に出した質問「{question}」は、この質問に置き換えた。回答はこの質問で受け、先の質問はこの質問が人へ出ると消える"
 
 
 # 判断の回答のうち、レフェリーとして捌いたものの項目（モジュールの docstring の表）
@@ -100,9 +103,34 @@ def escalate_gates(entry: dict[str, Any]) -> None:
     """条件待ちの `decide:` の行のうち人だけが回答するもの（`decisions.is_gate`）を、判断の AI を待たずにオーガナイザーへ上げる（#6640）。
     上げた行は同じ周で質問になる。既に上げた行は重ねない。"""
     up = escalated_decisions(entry)
-    for number, text in sorted(_open_lines(entry, start_waits.decisions_of) - up):
-        if is_gate(text):
-            escalate(entry, DECIDE_KIND, number, text, GATE_REASON)
+    for number, text in sorted(_open_gates(entry) - up):
+        earlier = [f"。{HANDOVER.format(question=a['question'])}" for a in entry["asks"] if _asks_approval(a, number)]
+        escalate(entry, DECIDE_KIND, number, text, "".join([GATE_REASON, *earlier]))
+
+
+def hand_over_asks(entry: dict[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> None:
+    """判断の AI が人へ出した承認の質問（計画の `asks`）を、同じ Issue の人だけが回答する `decide:` の行の質問（`done`）へ引き継ぐ（#7639）。
+    先の質問は、行の質問が人へ出るまで残し、出たか行が決まったら消す。先の質問への文の回答では行が決まらず、人の回答の証拠も
+    残らないので、回答は行の質問で受ける。"""
+    gates = _open_gates(entry)
+    kept = []
+    for ask in entry["asks"]:
+        keys = [key for key in gates if _asks_approval(ask, key[0])]
+        if any(not reaches_person(done, key) for key in keys):
+            kept.append({**ask, HANDING_OVER: True})
+        elif not keys and not ask.get(HANDING_OVER):
+            kept.append(ask)
+    entry["asks"] = kept
+
+
+def _asks_approval(ask: Mapping[str, Any], number: int) -> bool:
+    """人に問う質問 `ask` が、Issue `number` の承認を問うものか。"""
+    return bool(ask["issue"] == number and ask["why"] == "approval")
+
+
+def _open_gates(entry: Mapping[str, Any]) -> set[tuple[int, str]]:
+    """人だけが回答する、決まっていない `decide:` の行（Issue の番号・行の文）。"""
+    return {(number, text) for number, text in _open_lines(entry, start_waits.decisions_of) if is_gate(text)}
 
 
 def _open_lines(entry: Mapping[str, Any], read: Callable[[Mapping[str, Any]], list[dict[str, Any]]]) -> set[tuple[int, str]]:

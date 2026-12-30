@@ -418,3 +418,24 @@ def test_設計の承認_で始まらない残りも_PR_の_URL_の行で着手�
     data = machines("a", first)
     assert data["status"] == flow.DONE and data[leftover.CODE] is True
     assert first.waited == [(7, [DESIGN])]
+
+
+REJECTED, REDESIGNED = (f"decide: 設計の承認: https://github.com/o/r/pull/{n}" for n in (69, 70))
+
+
+@pytest.mark.parametrize(("own_row", "started"), [(REDESIGNED, False), (REJECTED, True)], ids=["直した設計", "直す前の設計"])
+def test_変更要求に沿って直した設計がマージ済みなら_承認の行を足して流さず_同じ設計を直し直さない(
+    machines: Any, own_row: str, started: bool
+) -> None:
+    """PR 70 が設計を直してマージされ、本文にはまだ直す前の設計 69 への回答しか無い（#7639）。"""
+    note = leftover.pull_note({"unmet": ["一覧を作る", own_row], "unmet_code": True, "conditions": "0" * 16})
+    pull = Pull(70, "closed", True, "a" * 40, "run/7", "main", note, "", "u", "MEMBER")
+    human = "human: 実機で見る"
+    body = f"{BODY}\n## 着手の条件\n\n- [x] {REJECTED}（変更要求: オーナー・2026-12-29T23:49:58+00:00）\n- {human}\n"
+    outside = Shared(machines.places["b"], [pull], body)
+    outside.settled = True  # 条件待ちのラベルが外れた後
+    data = machines("b", outside)
+    assert bool(data.get("times")) is started  # 工程を始めたか
+    if not started:
+        assert outside.waited == [(7, [REDESIGNED, human])] and data["status"] == flow.DONE
+        assert lock.read_locks(git_adapter.Git(machines.places["b"]), "origin") == {}

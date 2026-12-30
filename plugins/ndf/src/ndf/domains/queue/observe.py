@@ -393,15 +393,18 @@ def note_intake(world: World, main: str) -> None:
 
 def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     """条件待ちの Issue に残る `decide:` の行のうち、レフェリーが決められずにオーガナイザーへ上げたものを、`ndf ask` の質問にして
-    1 回だけ出す（#6437・#6488）。人だけが回答する行（設計の承認など）は、判断を待たずに上げて同じ周で出す（#6640）。
+    1 つだけ出す（#6437・#6488）。人だけが回答する行（設計の承認など）は、判断を待たずに上げて同じ周で出す（#6640）。
     決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。保留した Issue の行は、保留を外すまで問わない
-    （引き渡しの元が終わらせる Issue を、受け取った側でもう一度問わない。#7593）。"""
+    （引き渡しの元が終わらせる Issue を、受け取った側でもう一度問わない。#7593）。
+    質問を出した後に、同じ承認の先の質問を引き継ぐ（`referee.hand_over_asks`。#7639）。"""
     referee.prune_decisions(entry)
     referee.escalate_gates(entry)
     up, held = referee.decision_reasons(entry), person_held(entry)
     for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up and k[0] not in held]:
         with _keep_previous(f"{issue_name(entry, number)} の決めることを質問にできない"):
             world.ask_decision(main, number, condition, up[(number, condition)])
+    if entry["asks"]:
+        referee.hand_over_asks(entry, decisions.asked(main))
 
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:

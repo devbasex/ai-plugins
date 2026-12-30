@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.core import tracker
@@ -122,6 +122,8 @@ NOTICED, KNOWN = "noticed", "known"
 STOCKTAKE_AT = "stocktake_at"
 # 計画のリポジトリの、判断の最短の間隔を待つ間に確かめのサイクルが見つけた出来事の項目。次の判断へまとめて渡し、判断したら空にする（#6185）
 UNJUDGED = "unjudged"
+# 人に問う質問（`asks`）の行の項目: 同じ承認の `ndf ask` の質問へ引き継ぐ途中か（#7639）
+HANDING_OVER = "handing_over"
 # 計画のリポジトリの、棚卸し（Skill `backlog-refinement` を無人で流す子プロセス。#6439）の項目: 待たせている・流している棚卸し
 # （状態・差分の起点・理由。無ければ None）・最後に終わった棚卸しの結果・リリースを持たないリポジトリの間隔の基準（時刻とコミット）
 STOCKTAKE_RUN, STOCKTAKE_LAST, STOCKTAKE_SINCE = "stocktake_run", "stocktake_last", "stocktake_since"
@@ -319,9 +321,15 @@ def waiting_issues(entry: Mapping[str, Any]) -> set[int]:
 
 def open_asks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """人に問う質問（`asks`）のうち、本文の `## 着手の条件` が揃うのを待つ Issue を除いたもの。条件待ちの Issue は人の作業待ち・
-    条件待ちとして出し、判断の AI が問うと返しても asking にしない（#6423）。"""
+    条件待ちとして出し、判断の AI が問うと返しても asking にしない（#6423）。`ndf ask` の質問へ引き継ぐ途中のものは残す（#7639）。"""
     waiting = waiting_issues(entry)
-    return [a for a in entry["asks"] if a["issue"] not in waiting]
+    return [a for a in entry["asks"] if a["issue"] not in waiting or a.get(HANDING_OVER)]
+
+
+def handing_over(entry: Mapping[str, Any], closed: Collection[int] = ()) -> list[dict[str, Any]]:
+    """`ndf ask` の質問へ引き継ぐ途中の、人に問う質問（閉じた Issue `closed` のものを除く）。引き継いだ質問が人へ出るまで、
+    判断が挟まっても消さない（`referee.hand_over_asks`。#7639）。"""
+    return [a for a in entry["asks"] if a.get(HANDING_OVER) and a["issue"] not in closed]
 
 
 def person_held(entry: Mapping[str, Any]) -> set[int]:
