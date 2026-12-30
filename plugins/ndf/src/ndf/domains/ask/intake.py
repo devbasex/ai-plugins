@@ -23,7 +23,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, files, kids, shape, store, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, files, issue_ask, kids, shape, store, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 from ndf.domains.ask.files import HELD, in_intake
 from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, TARGET
@@ -120,6 +120,8 @@ def forward_problem(question: Mapping[str, Any], reshaped: Mapping[str, Any], on
     if reshaped["source"] != question["source"]:
         return f"区分（source）は変えない: {question['source']}"
     if (changed := _changed_subject(question, reshaped)) is not None:
+        return changed
+    if (changed := issue_ask.forward_refusal(question, reshaped)) is not None:
         return changed
     if approval_proof.needs_proof(question) and "reversible" in reshaped:
         return "戻し方（reversible）を足さない。足すと、本人の回答の証拠が要る質問でなくなる"

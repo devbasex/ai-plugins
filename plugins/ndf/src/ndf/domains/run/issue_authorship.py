@@ -56,10 +56,11 @@ class Baseline(NamedTuple):
 
 def baseline_difference(base: Baseline, now: Authorship) -> Difference:
     """基準の内容 `base` と、今の題・本文の違い。`## 着手の条件` のチェックは、人の判断が済んだマーカーなので、変われば文の違いとする。"""
-    return _content_difference((base.title, base.body), (now.title, now.body))
+    return content_difference((base.title, base.body), (now.title, now.body))
 
 
-def _content_difference(old: tuple[str, str], new: tuple[str, str]) -> Difference:
+def content_difference(old: tuple[str, str], new: tuple[str, str]) -> Difference:
+    """題と本文の 2 つの組 `old`・`new` の違い。"""
     if old == new:
         return Difference.NONE
     same = (
@@ -68,6 +69,11 @@ def _content_difference(old: tuple[str, str], new: tuple[str, str]) -> Differenc
         and _condition_lines(old[1]) == _condition_lines(new[1])
     )
     return Difference.HARMLESS if same else Difference.TEXT
+
+
+def harmless_form(text: str) -> list[list[str]]:
+    """題か本文を、害の無い書き換えだけが違えば同じになる形にしたもの（同じ内容の確かめを重ねないためのキーに使う。#7643）。"""
+    return [_unticked_lines(text), _condition_lines(text)]
 
 
 def _nonblank_lines(text: str) -> list[str]:
@@ -86,7 +92,7 @@ def _condition_lines(body: str) -> list[str]:
 def still_matches(now: Authorship, content: str) -> bool:
     """今の内容が、識別値 `content` の内容と同じか、害の無い違いだけか。その内容のバージョンが履歴に無ければ偽。"""
     found = _state_with(now, content)
-    return found is not None and _content_difference((found.title, found.body), (now.title, now.body)) is not Difference.TEXT
+    return found is not None and content_difference((found.title, found.body), (now.title, now.body)) is not Difference.TEXT
 
 
 def build_baseline(now: Authorship, members: Members, kept: Kept = frozenset(), approved: Optional[str] = None) -> Optional[Baseline]:

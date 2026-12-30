@@ -44,8 +44,8 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.core import settings, tracker
 from ndf.domains.run import (
-    ab_decide, check_waits, claims, detach, flow, leftover, order, outage, queue_slot, queued, record, retention, reviews, spend, step_progress, stops,
-    talks, test_waits,
+    ab_decide, check_waits, claims, condition_route, detach, flow, leftover, order, outage, queue_slot, queued, record, retention, reviews, spend,
+    step_progress, stops, talks, test_waits,
 )  # fmt: skip
 
 
@@ -442,6 +442,7 @@ def status_row(data: Mapping[str, Any], shown: Callable[[int], str] = tracker.is
     if state == flow.RUNNING and data.get("waiting"):  # マージの前で先の PR などを待っている（#6271）
         out["waiting"] = data["waiting"]
         out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc), shown)
+    out |= condition_route.route_item(data)
     if state == flow.WAITING:
         out["approval"] = data["approval"]
     if state == flow.STOPPED:  # 閉じた後に片付けが残るかを見分ける（#6671）
@@ -533,7 +534,7 @@ def with_stop(row: Mapping[str, Any], note: Mapping[str, Any]) -> dict[str, Any]
         out.update(result=flow.STOPPED, reason=note.get("detail"))
     if row["result"] == LOST and note.get("kind") == stops.EMERGENCY:
         out.update(result=flow.USER_STOP, reason=note.get("detail"), step=note.get("step"), halted_by=note.get("by"))
-    if row["result"] == LOST and note.get("kind") == stops.ENDED:  # 落ちたままで、終わった理由を出す（#6983）
+    if row["result"] == LOST and note.get("kind") in (stops.ENDED, stops.OUTAGE):  # 落ちたままで、終わった理由を出す（#6983）
         out["reason"] = note.get("detail")
     return out
 

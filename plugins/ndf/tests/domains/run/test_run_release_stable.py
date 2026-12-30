@@ -170,6 +170,7 @@ def test_7451_承認の材料に_変更の一覧と重い不具合と上げる�
     _severe(stable, 50, fixed=_ago(7.9))
     approval = _asked(stable)
     assert approval["changes"] == ["#6 変更 6", "#7 変更 7"]
+    assert approval["route"]["cause"]["key"] == "project.branch_strategy.release.version_form" and approval["route"]["changes"] == []
     assert len(approval["severe_bugs"]) == 1 and "#50 会話が消える" in approval["severe_bugs"][0]
     assert "2.0.0 → 2.0.1（patch）" in approval["bump"] and "minor なら 2.1.0" in approval["bump"]
     assert "PR 1 件" in approval["unreleased"]

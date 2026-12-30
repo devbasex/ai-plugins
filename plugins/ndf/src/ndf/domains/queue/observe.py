@@ -116,6 +116,8 @@ from ndf.domains.queue.shape import (
     APPROVALS,
     BASE_RED,
     CHECK_MISSING,
+    CUT,
+    CUT_OFF,
     CI_WAITING,
     CONTINUES,
     DISK,
@@ -176,7 +178,7 @@ if TYPE_CHECKING:
 
 
 # 続きを起動する回数に上限（`queue.same_failures`）のある状態
-_LIMITED = (CHECK_MISSING, FROZEN, report.LOST)
+_LIMITED = (CHECK_MISSING, FROZEN, CUT_OFF, report.LOST)
 
 
 def _sort_run(
@@ -188,12 +190,14 @@ def _sort_run(
     他のマシンがロックを持つ Issue で止まったのは取り合いに負けたので、止まりにせずキューの先頭へ戻す（ロックが外れたら流す）。
     必須のチェックが現れずに止まったものは、`retries` 回までは続きを起動し、超えたら止まりにする（#6061）。
     プロセスが消えたものも同じ工程で続けて `retries` 回までで、スロットを待つ間の読み直しは数えない（#7330）。
+    接続できずに止まったもの（`CUT_OFF`）も同じ回数まで続きのまま残す。切れている間は起動しない（`connections`。#7642）。
     スロットを待つ続きは（承認の材料を作り直す続きも。#6590）続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
     entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
     entry.setdefault(CONTINUES, [])
     entry.setdefault(LOST_RUNS, [])
+    entry.setdefault(CUT, [])
     forget_lost_elsewhere(entry, number, step)
     known = _known_stall(entry, number, got, step)
     drop_number(entry, AGAIN, number)
@@ -203,6 +207,10 @@ def _sort_run(
         return False, None
     if got == report.LOST and not waited and not note_lost(entry, number, step, retries):
         return _put_stuck(entry, {"issue": number, "state": got, "step": step, "reason": lost_reason(reason)}, known)
+    if got == CUT_OFF and (waited or note_lost(entry, number, step, retries)):
+        entry[CUT] = sorted({*entry[CUT], number})
+        entry[AGAIN].append(number)
+        return True, None
     if _paused_or_lost(got, reason) or (waited and got == flow.WAITING):
         entry[AGAIN].append(number)
         return True, None
@@ -716,7 +724,11 @@ def _count_failures(world: World, main: str, entry: dict[str, Any], failed: Coll
     """止まりに置いた Issue `failed` を失敗として数え、判断へ渡す出来事を返す。"""
     happened: list[str] = []
     for row in [s for s in entry["stuck"] if s["issue"] in failed]:
-        if row["state"] not in (halt.USER_STOP, CHECK_MISSING):  # 人が意図して止めた・CI の側の止まりは、Issue の失敗として数えない
+        if row["state"] not in (
+            halt.USER_STOP,
+            CHECK_MISSING,
+            CUT_OFF,
+        ):  # 人が意図して止めた・CI の側・接続の切れの止まりは、Issue の失敗として数えない
             happened += count_failure(world, main, entry, row["issue"], row["step"], row["reason"])
     return happened
 

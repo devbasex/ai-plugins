@@ -16,9 +16,11 @@ from ndf.domains.queue.open_pulls import planned
 from ndf.domains.queue.shape import (
     APPROVALS,
     CONTINUES,
+    CUT,
     ESCALATED,
     KNOWN,
     MAIN_BEHIND,
+    OUTAGE,
     REPEATED,
     VERIFYING,
     escalated_rows,
@@ -60,13 +62,15 @@ MAIN_DIR_BEHIND = "main_dir_behind"
 MAIN_DIR = "main_dir"
 # ワーカーかレフェリーが範囲外の Issue を見つけた。急がないので待ちを終えず、次に戻るときの報告と `--status` に載せる（#7568）
 OUT_OF_SCOPE = out_of_scope.KEY
+# 切れていた接続が戻った。止まった Issue と続けた Issue をまとめて 1 回だけ知らせる（`connections`。#7642）
+CONNECTION_BACK = "connection_back"
 # レフェリーの判断が見つけた事象の `name`（ワーカーの分は、流していた Issue の番号）
 JUDGE_NAME = "judge"
 # 待ちを終える事象
 WAKE = frozenset(
     {
         *(ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, FILED_OUTSIDE, WISH_REFUSED),
-        *(ESCALATED, HANDED, OPERATION_ANSWERED, HUMAN_ANSWERED, THEME_HELD, RERUN_WANTED, MAIN_DIR_BEHIND),
+        *(ESCALATED, HANDED, OPERATION_ANSWERED, HUMAN_ANSWERED, THEME_HELD, RERUN_WANTED, MAIN_DIR_BEHIND, CONNECTION_BACK),
     }
 )
 # 人の回答を知らせる事象。窓口が替わっても、渡していないものから渡す（#7633）
@@ -115,7 +119,8 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
     `pulls` は、流していたもののうち計画で流す PR（済むと計画から外れるので、外れる前に読んだもの）。
 
     承認待ちは人への知らせ（`note_notice`）が足し、取り合いに負けてキューへ戻った Issue と、前に足した止まりと同じ止まり（#6157）と、
-    流している間に足された着手の条件を待つ Issue（#6617）は変化としない。"""
+    流している間に足された着手の条件を待つ Issue（#6617）は変化としない。接続の切れで待ったか止まった Issue の止まりは、
+    接続が戻ったときの 1 件（`CONNECTION_BACK`）にまとめる（#7642）。"""
     entry = state["repos"][main]
     reasons = {
         STUCK: {s["issue"]: s["reason"] for s in entry["stuck"]},
@@ -126,9 +131,10 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
     elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *known}
     # 終わっていないもの: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
     unfinished = waiting_issues(entry) | person_held(entry)
+    cut = entry[CUT] if state.get(OUTAGE) is not None else []
     for number in before:
         kind = next((k for k, found in reasons.items() if number in found), DONE)
-        if number in elsewhere or (kind == DONE and number in unfinished):
+        if number in elsewhere or (kind == DONE and number in unfinished) or (kind == STUCK and number in cut):
             continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
         if number in pulls:

@@ -90,11 +90,17 @@ class Fake:
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
         self.verify_settings = lambda main: (False, {})  # 確かめを流すかと環境。偽なら確かめのサイクル（#6386）は何もしない
+        # 接続できない相手（リポジトリ・相手）と、接続が戻るのを待っている `ndf run`（`test_queue_connections`。#7642）
+        self.lost: set[tuple[Optional[str], str]] = set()
+        self.outage_waits = lambda main: {}
         # partial で終わり、残りにコードの作業がある Issue と件数（#6557・#6608）と、テーマの行と作業場所の差分（`test_queue_themes`・`test_queue_theme_files`。#7231・#7242）
         self.code_left, self.theme_rows, self.run_files = (lambda main, numbers: {}), (lambda main: []), (lambda main, numbers: {})
 
     def limits(self, main: str) -> dict[str, Any]:
         return LIMITS
+
+    def is_connected(self, main: str, place: str) -> bool:
+        return not {(main, place), (None, place)} & self.lost
 
     def fresh_issues(self) -> None:
         """開いている Issue の一覧を読まない偽物では、合わせるものが無い。"""

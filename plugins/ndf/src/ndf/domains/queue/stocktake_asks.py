@@ -19,7 +19,6 @@ from ndf.core import places, tracker
 from ndf.domains.ask import brief, files, intake, store, window
 from ndf.domains.queue import events
 from ndf.domains.queue.asked_issue import AskedIssue
-from ndf.domains.queue.decisions import issue_evidence
 
 SOURCE = "ndf-ask:stocktake"
 APPROVE, REJECT = "承認する", "反映しない"
@@ -57,7 +56,7 @@ def stocktake_question(row: Mapping[str, Any], link: str, name: str, issue: Aske
         "question": f"{name} を{what}にするか",
         "blocked": f"{name} の{what}は、承認があるまで棚卸しが反映しない",
         "findings": [f"棚卸し（{row['depth']}）の判断: {row['reason']}"],
-        "evidence": [issue_evidence(link, "棚卸しが反映を求めた Issue", str(row["reason"]))],
+        "evidence": [brief.issue_evidence(link, "棚卸しが反映を求めた Issue", str(row["reason"]))],
         "options": [
             {"label": APPROVE, "changes": f"{AFTER[what]}（承認済みとして反映する）"},
             {"label": REJECT, "changes": "反映しない。Issue は今のまま残り、次の棚卸しがまた判断する"},

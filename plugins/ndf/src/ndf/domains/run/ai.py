@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
@@ -28,7 +29,7 @@ from ndf.adapters import claude
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import GitError
 from ndf.adapters.run_log import child_process_env, redact_output
-from ndf.contracts import limits, result
+from ndf.contracts import facts, limits, result
 from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
@@ -48,6 +49,15 @@ OUTPUT_LIMIT = "run.bash-output"
 OUTPUT_ENV = "BASH_MAX_OUTPUT_LENGTH"
 # 記録に残し `ndf run --status <番号>` で返す、失敗した工程の出力の末尾の文字数（工程 1 つごと。#5999）
 KEPT_TAIL = 4000
+# 道具なしの呼び出し（`call_without_tools`）へ渡す環境変数のうち、起動に必要な OS のもの。AI の認証と中継のものは事実の表 `env` から引く
+_OS_ENV = frozenset(
+    "PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME "
+    "SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy".split()
+)
+# 事実の表 `env` の `keeper` のうち、クラウドの提供元を選んだときだけ AI の認証に使うもの
+_CLOUD_KEEPERS = ("aws", "aws-key", "google", "foundry")
+# 同じく、秘密でなければ渡す名前の先頭（NDF と Claude Code の設定）
+_SETTING_PREFIXES = ("NDF_", "CLAUDE_", "ANTHROPIC_")
 # 続ける会話を新しく始める区切り（秒と文脈の量。#6565）と、文脈の量を読む会話の記録の末尾の大きさ
 RESUME_LIMIT = "run.talk-resume"
 TAIL_LIMIT = "relay.transcript-tail"
@@ -98,6 +108,7 @@ class Launch(NamedTuple):
     `prior` は同じ会話のキーの前の呼び出しの記録（`Talked` に時刻 `at` を足したもの。無ければ None）。
     `session` は続ける会話が起動に渡す会話（None なら起動ごとに決める）。続ける会話の口だけが入れる（#6565）。
     `schema` は回答の形の名前。`call_talk` が入れ、回答の形を縛れないセクレタリーが確かめに使う（#6566）。
+    `is_bare` は、AI の認証と起動に必要な名前のほかの環境変数を渡さない（`call_without_tools`。#7643）。
     `arm` は A/B テストの群（`ab_decide`）か、並べて解かせる形（`queue.judge_compare`）。設定が `ab`・`compare` のときだけ、この形で呼ぶ（#6567・#7567）。"""
 
     account: Optional[str]
@@ -111,6 +122,7 @@ class Launch(NamedTuple):
     session: Optional[claude.Session] = None
     schema: Optional[str] = None
     arm: Optional[str] = None
+    is_bare: bool = False
 
 
 class Talked(NamedTuple):
@@ -275,13 +287,7 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
     form = _talk_form(launch, cwd, call)
     got = CALLERS[form.form](call, prompt + tracker.writing_rule(cwd), cwd, seconds, launch._replace(schema=schema_name))
     reply, spent, used = got.reply, got.spent, got.account
-    if not reply.ok:
-        kind = TimedOut if reply.failure is claude.Failure.TIMEOUT else Failed
-        failed = kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
-        failed.outage = outage.AI if reply.unreached else None
-        raise failed
-    if contracts.schema_errors(reply.answer, schema_name):
-        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
+    _require_answer(reply, schema_name, spent, used)
     ai_samples.keep_sample(cwd, schema_name, prompt, reply.answer)
     talked = None
     if launch.talk is not None:
@@ -289,6 +295,47 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
             launch.talk, got.form or form.form, got.session, got.fallback or form.fallback, got.reset, got.transcript, got.total, form.arm
         )
     return Called(reply.answer, spent, used, talked)
+
+
+def _require_answer(reply: claude.ClaudeReply, schema_name: str, spent: Spend, used: Optional[str]) -> None:
+    """回答が無いか、形 `schema_name` に合わなければ `Failed`。"""
+    if not reply.ok:
+        kind = TimedOut if reply.failure is claude.Failure.TIMEOUT else Failed
+        failed = kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
+        failed.outage = outage.AI if reply.unreached else None
+        raise failed
+    if contracts.schema_errors(reply.answer, schema_name):
+        raise Failed(f"AI の回答が決まった形でない: {reply.raw[-500:]}", spent=spent, account=used)
+
+
+def call_without_tools(
+    system: str, prompt: str, seconds: float, schema_name: str, account: Optional[str] = None
+) -> tuple[dict[str, Any], Spend, Optional[str]]:
+    """信用できない文を読ませる AI を 1 回呼び、回答・使用量・起動したアカウントを返す（#7643）。
+
+    Tool・設定・MCP・Skill・プロジェクトの指示を渡さず、空の一時ディレクトリで起動し、会話を残さない。環境変数は AI の認証と起動に
+    必要な名前だけを渡す。文に騙されても、できるのは決まった形の回答を返すことだけである。"""
+    schema = dict(contracts.load_schema(schema_name))
+    call = claude.ClaudeCall(system=system, permission=claude.Permission.JUDGE, json_schema=schema)
+    with tempfile.TemporaryDirectory(prefix="ndf-check-") as empty:
+        got = _call_usable(call, prompt, Path(empty), seconds, Launch(account, "", is_bare=True))
+    _require_answer(got.reply, schema_name, got.spent, got.account)
+    return got.reply.answer, got.spent, got.account
+
+
+def _hidden_env(environ: Mapping[str, str]) -> dict[str, Optional[str]]:
+    """`environ` のうち、AI の認証と起動に必要でない名前を外す重ね方（値はすべて None）。"""
+    login = frozenset(reg.metered_checked())
+    in_cloud = any(reg.provider_on(environ.get(name)) for name in facts.ids("env", provider=True))
+    kept = {row["id"] for row in facts.rows("env") if _is_ai_env(row, login, in_cloud)} | _OS_ENV
+    return {name: None for name in environ if name not in kept}
+
+
+def _is_ai_env(row: Mapping[str, Any], login: frozenset[str], in_cloud: bool) -> bool:
+    """事実の表 `env` の行が、AI の認証（`login`）か起動に使う名前か。秘密は AI の認証のものだけを残す。"""
+    if row.get("keeper") in _CLOUD_KEEPERS:
+        return in_cloud
+    return row["id"] in login or (not row["secret"] and row["id"].startswith(_SETTING_PREFIXES))
 
 
 def _talk_form(launch: Launch, cwd: Path, call: claude.ClaudeCall) -> talk_form_decide.Form:
@@ -382,7 +429,8 @@ def _launch(
     call: claude.ClaudeCall, prompt: str, seconds: float, cwd: Path, launch: Launch, picked: Optional[account.Chosen]
 ) -> claude.ClaudeReply:
     """選んだ起動先で AI を 1 回起動する。API キーなら、動いている間は使用の届けを置く。"""
-    env: dict[str, Optional[str]] = {**({} if launch.env is None else launch.env), **children.scratch_env(), **_output_env(launch.tools)}
+    given = _hidden_env(os.environ) if launch.is_bare else {} if launch.env is None else launch.env
+    env: dict[str, Optional[str]] = {**given, **children.scratch_env(), **_output_env(launch.tools)}
     if picked is not None:
         env.update(picked.env)
     store = reg.store_dir(reg.with_shared(os.environ))

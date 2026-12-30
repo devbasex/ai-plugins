@@ -694,7 +694,7 @@
         "arrival": {
           "type": "object",
           "default": {},
-          "description": "変更が確かめる環境に届いたかの調べ方。届くまで check: の行を確かめ始めない。by が session_ndf なら、変更を含む最初の GitHub Release のバージョンと、入っている NDF・動いている会話の NDF のバージョンを比べる。commit_header なら、環境変数 url_env（名前だけを書き、URL は書かない）の URL の応答のヘッダー header にあるコミットが、変更のマージのコミットを含むかを見る。書かなければ、GitHub Release を作るリポジトリは変更を含む Release の公開で、作らないリポジトリと verify.settled_at が staging のリポジトリはマージで、届いたとする",
+          "description": "変更が確かめる環境に届いたかの調べ方。届くまで check: の行を確かめ始めない。by が session_ndf なら、変更を含む最初の GitHub Release のバージョンと、入っている NDF・動いている会話の NDF のバージョンを比べる。commit_header なら、環境変数 url_env（名前だけを書き、URL は書かない）の URL の応答のヘッダー header にあるコミットが、変更のマージのコミットを含むかを見る。commit_header に deploy_paths（反映が必要なパスの glob の並び）を足すと、マージで変えたファイルがどれにも当たらない変更は、URL を読まずにマージで届いたとする。deploy_paths を書かなければ、どの変更もヘッダーのコミットで決める。by を書かなければ、GitHub Release を作るリポジトリは変更を含む Release の公開で、作らないリポジトリと verify.settled_at が staging のリポジトリはマージで、届いたとする",
           "additionalProperties": false,
           "properties": {
             "by": {
@@ -710,6 +710,15 @@
             "header": {
               "type": "string",
               "pattern": "^[A-Za-z0-9-]+$"
+            },
+            "deploy_paths": {
+              "type": "array",
+              "description": "反映が必要なパスの glob の並び（リポジトリの根からのパスに当てる。CodePipeline のトリガーの filePaths と同じ書き方）。マージで変えたファイルがどれにも当たらない変更は、マージした時点で届いたとする。変えたファイルを読めないときと、書かないときは、応答のヘッダーのコミットで決める",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
           "oneOf": [
@@ -746,7 +755,7 @@
             ],
             "applies": "now",
             "since": "12.18.0",
-            "description_en": "How to tell that a change has reached the environment where it is verified: ndf_version (release tag vs the NDF the sessions use) or commit_header (commit in a response header of the URL held by the environment variable url_env)"
+            "description_en": "How to tell that a change has reached the environment where it is verified: ndf_version (release tag vs the NDF the sessions use) or commit_header (commit in a response header of the URL held by the environment variable url_env; a change that touches none of the optional deploy_paths globs counts as arrived once merged)"
           }
         },
         "settled_at": {

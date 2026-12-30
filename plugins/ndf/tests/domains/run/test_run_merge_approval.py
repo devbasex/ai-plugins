@@ -45,6 +45,9 @@ def test_運用中は本番へのマージの前に承認で止まり_承認の�
         _head(data),
     )
     assert approval["into"] == "承認すると main へマージし、本番へ反映され得る"
+    route = approval["route"]  # 停止理由の設定と、替えたときの違い（#7649）
+    assert (route["waits_for"], route["cause"]["key"], route["cause"]["value"]) == ("gate", "project.phase", "production")
+    assert [(c["key"], c["value"]) for c in route["changes"]] == [("project.phase", "initial")]
     # 無い材料は「無し」でなく名前で書く
     assert any("検証ブランチ（branches.verify）の設定が無い" in r for r in approval["risks"])
     again = Fake(repo)

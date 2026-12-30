@@ -4,6 +4,42 @@
   "title": "承認の材料の項目",
   "description": "人が承認で読む項目の形。ndf run --status と ndf supervisor --status が同じ形で出す。どの項目も state で、値がある・無いと確かめた・取れなかったを分ける。前の形の記録にはこの項目が無い",
   "$defs": {
+    "route": {
+      "description": "停止理由と、設定をほかの値にしたときの違い（#7649）。文（text と then）の合計は 600 字まで",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["waits_for", "cause", "changes", "skill"],
+      "properties": {
+        "waits_for": {"enum": ["gate", "review", "merge"], "description": "待つもの: NDF への回答（承認ゲートか、要求・設計の承認の質問）・GitHub の PR の承認・人のマージ"},
+        "cause": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "key", "value", "text"],
+          "properties": {
+            "kind": {"enum": ["setting", "issue", "person", "github"], "description": "理由の種類: 設定・Issue の指定・人の求め・GitHub の必須のレビュー"},
+            "key": {"type": ["string", "null"], "description": "理由になった設定のキー。設定が理由でなければ null"},
+            "value": {"description": "その設定の今の値。書いていなければ null"},
+            "text": {"type": "string", "pattern": "\\S", "description": "理由の文"}
+          }
+        },
+        "changes": {
+          "type": "array",
+          "description": "1 つの値を替えると、待ちの有無か受ける所が変わるもの。設定を替えても待ちが無くならない理由なら空",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "value", "then", "loosens"],
+            "properties": {
+              "key": {"type": "string", "description": "替える設定のキー"},
+              "value": {"type": ["string", "boolean"], "description": "替えた後の値"},
+              "then": {"type": "string", "pattern": "\\S", "description": "替えた後の動き"},
+              "loosens": {"type": "boolean", "description": "承認が減るか"}
+            }
+          }
+        },
+        "skill": {"type": ["string", "null"], "description": "設定を替えるときに使う Skill の名前。無ければ null"}
+      }
+    },
     "brief": {
       "description": "依頼の 4 項目（頼んでいること・対象・背景・すぐ起きること）の見出しと中身。見せる順に並ぶ。承認の行の先頭にこのまま出す",
       "type": "array",

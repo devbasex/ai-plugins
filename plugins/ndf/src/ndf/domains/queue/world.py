@@ -50,7 +50,7 @@ from ndf.domains.ask import other_target, play, verify, window
 from ndf.domains.queue import (
     person_holds,
     approval_world,
-    account_state, arrival_world, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, arrival_world, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -157,6 +157,7 @@ class World(
     approval_world.ApprovalOps,
     debt_world.DebtPatrolOps,
     arrival_world.ArrivalOps,
+    connection_world.ConnectionOps,
     design_world.DesignOps,
     doc_patrol_world.DocPatrolOps,
     doc_split_world.DocSplitOps,
@@ -370,9 +371,10 @@ class World(
             return {}
         notes = stops.read(self._run_folder(main), numbers)
         unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
+        cut = {n for n, note in notes.items() if note["kind"] == stops.OUTAGE}
         # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
-        return run_progress.read_states(rows, numbers, unseen=unseen, **self._watch(main))
+        return run_progress.read_states(rows, numbers, unseen=unseen, cut=cut, **self._watch(main))
 
     def code_left(self, main: str, numbers: Sequence[int]) -> dict[int, int]:
         """`partial` で終わり、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue → 残りの受け入れ条件の件数（#6557・#6608）。"""

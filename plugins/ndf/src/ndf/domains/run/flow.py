@@ -579,7 +579,7 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except (Settled, Edited):
             raise
         except Failed as failed:
-            failed.outage = failed.outage or outage.lost_place(failed)
+            failed.outage = lost_by(failed)
             _note_cut(job, failed.outage)
             if (kept := failed.kept_output()) is not None:
                 outputs[name] = kept
@@ -599,6 +599,11 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     if out["error"] is not None:
         raise out["error"]
     return out["value"]
+
+
+def lost_by(exc: BaseException) -> Optional[str]:
+    """失敗 `exc` が接続できない失敗なら、その相手（`outage.TRACKER`・`outage.AI`）。ほかは None。"""
+    return (exc.outage if isinstance(exc, Failed) else None) or outage.lost_place(exc)
 
 
 def _note_cut(job: Job, lost: Optional[str]) -> None:
@@ -776,6 +781,8 @@ def _record_stop(job: Job, exc: Exception) -> None:
     else:
         reason = exc.reason if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
     note = exc.note if isinstance(exc, Failed) else stops.fault_note(exc)
+    if note is None and (place := lost_by(exc)) is not None:  # 計画が失敗に数えず、接続が戻ったら続ける（#7642）
+        note = stops.outage_note(place)
     if note is not None:  # 種類の値で読めるように、止まりの記録にも残す（#5875）
         stops.write(job.folder, [job.number], note, reason)
     job.save(status=STOPPED, reason=reason, stopped_at=now())

@@ -39,7 +39,9 @@ CHECK_MISSING = stops.CHECK_MISSING
 FROZEN = "frozen"
 # 計画が `ndf run` を起動できなかった止まり。`ndf run` の記録には残らない
 LAUNCH = "launch"
-STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN})
+# 管理先か AI の API に接続できずに止まった `ndf run` の状態。失敗に数えず、接続が戻ったら続きから流す（#7642）
+CUT_OFF = stops.OUTAGE
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN, CUT_OFF})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
 # 計画のリポジトリの、マージを待つ間スロットを返している流している Issue と、そのうち AI の工程へ戻るためにスロットを求めている Issue の項目（#6641）
@@ -185,6 +187,8 @@ PAIR_SIDE, PAIR_WAITS, PAIR_RELEASES, PAIR_CHECKED = "pair_side", "pair_waits", 
 FILTER_FAULT = "filter_fault"
 # メインディレクトリの早送りを見送ったままベースブランチが進んでいるときの、理由・遅れているコミットの数・塞いでいるファイル（#7394）
 MAIN_BEHIND = "main_behind"
+# 計画の、接続できない相手（切れていなければ None）の項目と、計画のリポジトリの、接続の切れで待ったか止まった Issue の項目（`connections`。#7642）
+OUTAGE, CUT = "outage", "cut"
 
 
 def initial() -> dict[str, Any]:
@@ -194,7 +198,7 @@ def initial() -> dict[str, Any]:
     `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）。"""
     return {
         "cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None,
-        "events": [], "idle": None, NEWER_VERSION: None, PAIRS: [],
+        "events": [], "idle": None, NEWER_VERSION: None, PAIRS: [], OUTAGE: None,
     }  # fmt: skip
 
 
@@ -255,7 +259,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None,
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None, CUT: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
     }  # fmt: skip
 

@@ -53,6 +53,7 @@ from ndf.domains.queue import (
     answers,
     ci_time,
     concurrency,
+    connections,
     debt_first,
     debt_patrol,
     discover,
@@ -116,6 +117,7 @@ from ndf.domains.queue.shape import (
     MAIN_BEHIND,
     HANDED,
     NEWER_VERSION,
+    OUTAGE,
     ORDER,  # 人が決めた待機中の並び順を渡すメッセージの種類も同じ語（#6624）
     PATROL,
     POLICY_ORDER,
@@ -483,6 +485,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     state[NEWER_VERSION] = next((found for found in newer if found is not None), None)
     if state[NEWER_VERSION] is not None:
         return state, {}
+    connections.watch_connections(world, state)  # 切れている間は新しく始めない（#7642）
     happened: dict[str, list[str]] = {}
     state[concurrency.LIMIT] = concurrency.saved_limit(os.environ) or world.concurrency
     state[concurrency.MERGE_LIMIT] = concurrency.saved_merge_limit(os.environ)
@@ -499,16 +502,16 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         before, escalated, pulls = list(entry["running"]), escalated_rows(entry), open_pulls.planned(entry)
         replies.begin_cycle(state, main, entry)  # 回答を反映する前に呼ぶ（#7633）
         happened[main] = _observe_with_holds(world, main, entry, pause)
+        connections.note_waiting(world, state, main, entry)
+        quiet = pause is not None or connections.is_cut(state, main)  # 巡回を新しく始めない間
         operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
         stocktake.observe(world, state, main, entry)
-        happened[main] += debt_patrol.observe_debt(
-            world, state, main, entry, pause is not None
-        )  # バージョンを出さなくても負債を測る（#6685）
-        happened[main] += doc_split.observe_split(world, main, entry, pause is not None)  # 衝突しやすい文書を断片へ切り替える（#6837）
-        happened[main] += upgrade_issue.observe_upgrades(world, main, entry, pause is not None)  # 新しいバージョンに設定を合わせる（#6855）
-        happened[main] += watch_health.observe_health(world, state, main, entry, pause is not None)  # 測って直すか起票する（#7198）
-        happened[main] += doc_patrol.observe_docs(world, state, main, entry, pause is not None)  # 利用者向けの文書を巡回する（#7224）
+        happened[main] += debt_patrol.observe_debt(world, state, main, entry, quiet)  # バージョンを出さなくても負債を測る（#6685）
+        happened[main] += doc_split.observe_split(world, main, entry, quiet)  # 衝突しやすい文書を断片へ切り替える（#6837）
+        happened[main] += upgrade_issue.observe_upgrades(world, main, entry, quiet)  # 新しいバージョンに設定を合わせる（#6855）
+        happened[main] += watch_health.observe_health(world, state, main, entry, quiet)  # 測って直すか起票する（#7198）
+        happened[main] += doc_patrol.observe_docs(world, state, main, entry, quiet)  # 利用者向けの文書を巡回する（#7224）
         happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
         patrol_times.note_patrol_times(world, state, main, entry)  # サブリポジトリの巡回の種類・頻度・次の時期を状態に出す（#7272）
         # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
@@ -527,6 +530,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
         happened[main] += found
     _arrange_queues(state)
+    connections.tell_restored(world, state)
     _tell_changes(world, state, pause)
     return state, happened
 
@@ -599,10 +603,11 @@ def queue_guard(state: dict[str, Any]) -> dict[str, Any]:
 
 def _reflect_wishes(world: World, state: dict[str, Any], main: str) -> None:
     """リポジトリに届いた要望が、流す・順を変えるだけのものばかりなら、AI を呼ばずに反映する（`plain_wishes`。#7197）。
-    判断の基準点（`last`）と貯めた出来事は変えない。初めての判断の前・外している途中・認証が切れている間と、流してよい範囲をまだ読めていない間は、要望を残す。"""
+    判断の基準点（`last`）と貯めた出来事は変えない。初めての判断の前・外している途中・認証が切れている間・管理先に接続できない間と、流してよい範囲をまだ読めていない間は、要望を残す。"""
     entry = state["repos"][main]
     wishes = [w for w in state["wishes"] if w["repo"] == main]
-    if entry["last"] is None or entry["leaving"] or entry["auth"] or entry[AUTHORS] is None:
+    cut = connections.is_lost(state, connections.TRACKER, main)
+    if entry["last"] is None or entry["leaving"] or entry["auth"] or entry[AUTHORS] is None or cut:
         return
     queue = plain_wishes.reordered(entry, wishes)
     if queue is None:
@@ -646,13 +651,14 @@ def queue_look(state: Mapping[str, Any], happened: Mapping[str, list[str]]) -> d
         seen = look_repo(world, main, entry, _told_since(entry, wishes, happened[main]), at, pause is not None)
         # 判断は最短の間隔を待つ。範囲の変化は待たない（#6185）。人の要望は、続けて届く要望と出来事をまとめる間だけ待つ（#7197）
         ready = _wishes_ready(wishes, at) if wishes else trigger.judge_due(entry["last"], at, gap)
-        seen["due"] = bool(seen["reasons"]) and (_limits_moved(entry) or entry["last"] is None or ready)
+        due = bool(seen["reasons"]) and not connections.is_cut(state, main)  # 接続できない間は判断しない（#7642）
+        seen["due"] = due and (_limits_moved(entry) or entry["last"] is None or ready)
         repos[main] = seen
     usage = account_usage.throttle(read_usage(world), concurrency.effective_limit(state, world))
     measured = _with_looked(state, {"repos": repos, "usage": usage})
     _note_slot_room(measured, world, pause is not None)
     wake = any(r["due"] for r in repos.values()) or bool(plan_starts(measured, world, pause is not None))
-    resting = not wake and pause is None
+    resting = not wake and pause is None and state.get(OUTAGE) is None  # 接続できない間は、流すものが無いと知らせない
     idle = events.idle_reason(state, any(world.releasing(main) for main in repos)) if resting else None
     return {"repos": repos, "usage": usage, "wake": wake, events.IDLE: idle}
 
@@ -842,9 +848,10 @@ def queue_plan_starts(state: Mapping[str, Any]) -> list[tuple[str, int, str]]:
     判断の間に渡したスロットと、新しく求められたスロットも数えるよう、スロットの状態を読み直す（#7000）。"""
     state = copy.deepcopy(dict(state))
     _ctx["world"].fresh_issues()  # 判断の間に変わった Issue を流さない（差分だけを読む）
+    connections.watch_connections(_ctx["world"], state)  # 判断の間に切れていれば起動しない（#7642）
     for main, entry in state["repos"].items():
         read_slots(_ctx["world"], main, entry)
-        if entry["queue"]:
+        if entry["queue"] and not connections.is_lost(state, connections.TRACKER, main):
             read_scope(_ctx["world"], main, entry)
             verify_cycle.read_watched(_ctx["world"], main, entry)
             operations.refresh_marked(_ctx["world"], main, entry)

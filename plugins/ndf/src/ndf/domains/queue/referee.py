@@ -27,6 +27,7 @@ from ndf.domains.queue.decisions import CONDITION, Key, decided_line, is_gate, r
 from ndf.domains.queue.failures import forget_issue, same_failure_key
 from ndf.domains.queue.settle_release import collect_failure, named_issues
 from ndf.domains.queue.shape import (
+    CUT_OFF,
     ESCALATED,
     HANDING_OVER,
     REFEREE_TRIES,
@@ -57,6 +58,8 @@ WORKTREE_KIND = "closed_worktree"
 LOOP_KIND = "pair_loop"
 # 棚卸しの判断待ちに、レフェリーが反映しないと決めたときの回答
 SKIP = "反映しない"
+# 接続できない止まりを、捌かずにオーガナイザーへ上げる理由（#7642）
+CUT_REASON = "接続できない失敗が、接続が戻った後に続きを起動しても続いた"
 # 人だけが回答する `decide:` の行（設計の承認など）を、判断の AI を待たずにオーガナイザーへ上げるときの理由（#6640）
 GATE_REASON = "人だけが回答する承認なので、レフェリーは決めずに人へ聞く"
 # 先に人へ出した承認の質問を引き継ぐ質問の、上げた理由に足す文。捌く側が 2 つを重なりとみて、どちらかを取り下げないためである（#7639）
@@ -283,13 +286,15 @@ def _tries_of(entry: Mapping[str, Any], row: Mapping[str, Any]) -> int:
 
 def _escalate_tried(entry: dict[str, Any]) -> None:
     """`TRIES` 回捌いても直らない止まりを、回答に捌きがあるかによらずオーガナイザーへ上げ、失敗の数から外す（#7331）。
+    接続できずに止まり、続きを起動しても直らなかったものは、捌いて直る失敗でないので、捌かず回数にも数えずに上げる（#7642）。
     複数の Issue にまたがる同じ失敗として流すのをやめた Issue は、人へ知らせてあるので重ねて上げない。"""
     shared = repeated_issues(entry)
     for row in entry["stuck"]:
         number, tries = row["issue"], _tries_of(entry, row)
-        if tries < TRIES or number in shared:
+        cut = row["state"] == CUT_OFF if "state" in row else False
+        if (tries < TRIES and not cut) or number in shared:
             continue
-        reason = f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった"
+        reason = CUT_REASON if cut else f"レフェリーが {tries} 回捌いても同じ止まりが直らなかった"
         escalate(entry, STUCK_KIND, number, f"{row.get('step')}: {row.get('reason')}", reason)
         forget_issue(entry, number)
 

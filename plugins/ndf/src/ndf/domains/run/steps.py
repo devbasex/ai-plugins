@@ -18,7 +18,7 @@ from ndf.adapters import git_index
 from ndf.adapters.git import MERGE_HEAD, Git, GitError
 from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.secret_lines import redact
-from ndf.core import json_pointer, places, pull_setting, uv_share
+from ndf.core import approval_route, json_pointer, places, pull_setting, uv_share
 from ndf.domains.run import (
     branches,
     children,
@@ -109,7 +109,7 @@ def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
     if row is not None and row["workflow"] is not None:
         job.save(mode_reason="利用者の段階が工程を決めている（beginner.stage）")
         return str(row["workflow"])
-    if not destination.guarded(destination.base_phase(job)):
+    if not approval_route.guarded(destination.base_phase(job)):
         job.save(mode_reason="フェーズが初期開発")
         return step["initial"]
     if _asks_requirement(job):

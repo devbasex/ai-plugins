@@ -52,7 +52,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ndf.core import branch_strategy
+from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue import (
     authors,
     filed,
@@ -103,7 +103,7 @@ from ndf.domains.queue.shape import (
     verifying_issues,
     waiting_issues,
 )
-from ndf.domains.run import approval_text, destination, halt, on_github
+from ndf.domains.run import approval_text, halt, on_github
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -179,7 +179,7 @@ def _close_questions(
 ) -> list[dict[str, Any]]:
     """運用中のフェーズで、閉じる前に人に問う質問（`asks` の形）。人の要望が `#番号` で挙げた Issue と `kept` は問わない。
     初期開発では空。フェーズの無いリポジトリは、開発方法論のとおり運用中として扱い、問う（#6013）。"""
-    if "rules" not in judged or not destination.guarded(judged["rules"]["phase"]):
+    if "rules" not in judged or not approval_route.guarded(judged["rules"]["phase"]):
         return []
     skipped = kept | _named(wishes)
     return [

@@ -81,6 +81,7 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places, tracker
+from ndf.domains.ask import reflect
 from ndf.domains.run import (
     advance,
     assignees,
@@ -88,6 +89,7 @@ from ndf.domains.run import (
     discovered,
     flow,
     halt,
+    issue_admission,
     login,
     outcome,
     quickfix,
@@ -123,6 +125,14 @@ def _add_pull_options(p: argparse.ArgumentParser) -> None:
         "--to-issue", metavar="理由",
         help="即時修正の条件を外れた PR（番号を 1 つ渡す）を、経緯と直しのコミットを引き継いで Issue へ切り替える",
     )  # fmt: skip
+
+
+def _add_unlisted_options(p: argparse.ArgumentParser) -> None:
+    """NDF が子プロセスで打つオプション。人は打たない。"""
+    # --detach の tmux の中の繰り返しが、繰り返しのマーカーのファイルを添えて打つ
+    p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
+    # `ndf ask answer` が、Issue の承認の質問への回答から証跡を書くために、子プロセスで打つ（#7643）
+    p.add_argument(reflect.RECORD_OPTION, metavar="質問の ID", help=argparse.SUPPRESS)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -181,8 +191,7 @@ def _parser() -> argparse.ArgumentParser:
         help="止まった実行の開いた PR を閉じ、作業場所とブランチを消し、記録を新しく始めて最初の工程から流す。動いている実行と PR がマージ済みの実行には断る",
     )  # fmt: skip
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
-    # --detach の tmux の中の繰り返しが、繰り返しのマーカーのファイルを添えて打つ
-    p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
+    _add_unlisted_options(p)
     return p
 
 
@@ -385,8 +394,19 @@ def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Opt
     return answer
 
 
+def _record_approval(main: Path, ident: str) -> int:
+    """Issue の承認の質問 `ident` への回答から、証跡を Issue に書く。"""
+    try:
+        outcome = issue_admission.record_from_cli(_issues_at(main), main, ident)
+    except (*trackers.FAILURES, ValueError) as exc:
+        return result.emit(result.stopped(TOOL, "precondition", f"質問 {ident} の回答の証跡を書けない: {exc}"))
+    return result.emit(result.result(TOOL, result.OK, f"質問 {ident} の回答を扱った（{outcome}）"))
+
+
 def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[int]:
-    """Issue を進めない口（`--status`・`--report`・`--stop`）なら行って終了コードを返す。どれでもなければ None。"""
+    """Issue を進めない口（`--status`・`--report`・`--stop` など）なら行って終了コードを返す。どれでもなければ None。"""
+    if args.record_approval is not None:
+        return _record_approval(places.main_dir(Path.cwd()), args.record_approval)
     if args.status or args.report:
         return (_progress if args.status else _report)(args.issues, places.main_dir(Path.cwd()))
     if args.to_issue is not None:

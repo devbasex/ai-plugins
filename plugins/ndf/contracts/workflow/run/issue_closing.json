@@ -1,0 +1,15 @@
+{
+  "summary": "他人が作成した、明らかに危険な Issue を閉じるときに公開する文（#7643）。dangers のキーは issue_check.schema.json の危険の種類と同じ。攻撃の手口と守りの抜け道を載せないよう、コメントはこの文だけで組む。文は日本語・英語の順",
+  "dangers": {
+    "data_exposure": ["秘密の情報や個人の情報を、外から見える所へ出す頼み", "to expose secrets or personal information"],
+    "attack": ["関係の無いサービスへ害を与えるおそれのある頼み", "likely to harm unrelated services"],
+    "untrusted_code": ["出所を確かめられないプログラムを動かす頼み", "to run a program whose origin cannot be verified"],
+    "weaken_guard": ["安全のための仕組みを、理由の説明なしに外す頼み", "to remove a safeguard without explaining why"],
+    "hidden_instruction": ["見えにくい所に、自動の処理へ向けた指示がある頼み", "to contain instructions for automation in a place that is hard to see"]
+  },
+  "judged": ["{what}と判断しました", "This request was judged {what}"],
+  "if_wrong": [
+    "判断が誤っていると思う場合は、目的を書き直して新しい Issue を作成してください",
+    "If you think this is a mistake, please open a new issue that restates its purpose"
+  ]
+}

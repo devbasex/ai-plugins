@@ -171,6 +171,7 @@
                   "bots": {"type": "array", "items": {"type": "string"}, "description": "レビューの承認を待ち、設定（approval.bots）に bot があるときだけある。人のほかに承認を数える bot の login"}
                 }
               },
+              "route": {"$ref": "../../schemas/approval-material.schema.json#/$defs/route"},
               "design": {"$ref": "../../schemas/approval-material.schema.json#/$defs/design"},
               "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
               "brief": {"$ref": "../../schemas/approval-material.schema.json#/$defs/brief"},
@@ -182,6 +183,7 @@
               "change_size": {"$ref": "../../schemas/approval-material.schema.json#/$defs/change_size"}
             }
           },
+          "route": {"$ref": "../../schemas/approval-material.schema.json#/$defs/route", "description": "要求の承認か設計の承認の条件待ちで止まったとき: 停止理由の道筋。本番へのマージの承認では approval の route に入る"},
           "started_at": {"type": ["string", "null"], "description": "--status: 最初の工程（release は版上げ）を始めた時刻（UTC の ISO 8601）。まだ始めていなければ null"},
           "updated_at": {"type": "string", "description": "--status: 記録が最後に変わった時刻（UTC の ISO 8601）"},
           "merged": {"type": "boolean", "description": "--status: 止まった（stopped）か止まった後に閉じた（closed_after_stop）Issue の PR を、マージの工程がマージしたか。真なら閉じた後も作業場所・ブランチ・ロックのラベルの片付けが残る"},
@@ -243,7 +245,7 @@
             "required": ["issue", "kind", "detail", "at"],
             "properties": {
               "issue": {"type": "integer"},
-              "kind": {"enum": ["login_missing", "usage_limit", "input_wait", "relaunch_limit", "check_missing", "ndf_fault", "foreign_child", "no_change", "emergency_stop", "process_ended"], "description": "ログインが無い・見ている設定のディレクトリが違う（login_missing）・利用上限で替え先が無い（usage_limit）・工程が端末の入力を待っている（input_wait）・--detach の繰り返しが起動し直しの上限で諦めた（relaunch_limit）・CI の実行がすべて終わっても必須のチェックが現れない（check_missing）・NDF のコードの誤りで工程が落ちた（ndf_fault）・前の回の子の記録がほかのマシンのもので始めなかった（foreign_child）・AI が何も変えなかった。作るものが残っていないかを ndf supervisor が判断する前で、人の対処が必要な失敗と違う（no_change）・工程の境目を待たずにプロセスごと止めた（emergency_stop。緊急停止）・ndf run のプロセスが工程の途中で例外かシグナルを受けて終わった（process_ended）"},
+              "kind": {"enum": ["login_missing", "usage_limit", "input_wait", "relaunch_limit", "check_missing", "ndf_fault", "foreign_child", "no_change", "emergency_stop", "process_ended", "outage"], "description": "ログインが無い・見ている設定のディレクトリが違う（login_missing）・利用上限で替え先が無い（usage_limit）・工程が端末の入力を待っている（input_wait）・--detach の繰り返しが起動し直しの上限で諦めた（relaunch_limit）・CI の実行がすべて終わっても必須のチェックが現れない（check_missing）・NDF のコードの誤りで工程が落ちた（ndf_fault）・前の回の子の記録がほかのマシンのもので始めなかった（foreign_child）・AI が何も変えなかった。作るものが残っていないかを ndf supervisor が判断する前で、人の対処が必要な失敗と違う（no_change）・工程の境目を待たずにプロセスごと止めた（emergency_stop。緊急停止）・ndf run のプロセスが工程の途中で例外かシグナルを受けて終わった（process_ended）・Issue の管理先か AI の API に接続できずに止まり、ndf supervisor が、接続が戻ったら続きから流す（outage。#7642）"},
               "detail": {"type": "string", "description": "人が読む理由の文。見分けには kind を使う"},
               "at": {"type": "string", "description": "書いた時刻（UTC の ISO 8601）"},
               "config_dir": {"type": "string", "description": "login_missing: 見ている設定のディレクトリ"},
@@ -257,6 +259,7 @@
               "host": {"type": "string", "description": "foreign_child: 前の回の子の記録のホスト名"},
               "step": {"type": ["string", "null"], "description": "emergency_stop: 止めた工程"},
               "by": {"type": "object", "description": "emergency_stop: 止めた側（コマンド・PID・会話）"},
+              "place": {"enum": ["tracker", "ai"], "description": "outage: 接続できなかった相手（Issue の管理先・AI の API）"},
               "cause": {"type": "string", "description": "process_ended: 終わった原因（受けたシグナルの名前か、例外の型と文）"}
             }
           },

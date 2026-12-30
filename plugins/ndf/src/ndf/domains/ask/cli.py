@@ -48,6 +48,7 @@ from ndf.domains.ask import (
     choose,
     files,
     intake,
+    issue_ask,
     kids,
     learn,
     materials,
@@ -72,6 +73,7 @@ _HUMAN_ONLY = {
     play.SOURCE: play.HUMAN_ONLY,
     choose.REASON_SOURCE: verify.HUMAN_ONLY,
     learn.SOURCE: learn.HUMAN_ONLY,
+    issue_ask.SOURCE: issue_ask.HUMAN_ONLY,
 }
 
 _ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
@@ -181,6 +183,8 @@ def _open_question(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     if isinstance(given, dict) and given.get("source") == learn.SOURCE:
         return _open_learn(given, args.language)
+    if isinstance(given, dict) and given.get("source") == issue_ask.SOURCE:
+        return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {issue_ask.NDF_ONLY}"))
     request = verify.is_request(given)
     bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
     question = given
@@ -442,7 +446,7 @@ def _answer_problem(question: dict[str, Any], option: Optional[str], note: Optio
     labels = [o["label"] for o in question["options"]]
     if option is None and (note is None or not note.strip()):
         return "invalid", "--option か --note を渡す"
-    if option is None and question["source"] == play.SOURCE:  # 選択肢で次の工程を選ぶので、文だけの回答では進めない
+    if option is None and question["source"] in (play.SOURCE, issue_ask.SOURCE):  # 選択肢で次の工程を選ぶので、文だけの回答では進めない
         return "invalid", f"--option に回答を 1 つ渡す（{'・'.join(labels)}）"
     if option is not None and option not in labels:
         return "invalid", f"選択肢に無い名前: {option}（選択肢: {'・'.join(labels)}）"
@@ -489,7 +493,12 @@ def _answer_choice(folder: Path, args: argparse.Namespace, question: dict[str, A
         return result.emit(result.stopped(TOOL, *problem))
     # 受け付けの質問にオーガナイザーが回答したことを、Issue に残す 1 行が読む
     by = intake.ORGANIZER if intake.organizer_session(os.environ) and question.get("intake") is not None else args.by
-    return _settle(folder, args.id, store.ANSWERED, {**_answer_value(args, option, note), "by": by})
+    got = store.settle(folder, args.id, store.ANSWERED, {**_answer_value(args, option, note), "by": by})
+    # 前に証跡を書けていなければ、同じ回答をもう一度渡したときに書き直す
+    follow = (
+        reflect.record_issue_approval(folder, got.question) if question["source"] == issue_ask.SOURCE and (got.applied or got.same) else ""
+    )
+    return _emit_settled(args.id, store.ANSWERED, got, follow)
 
 
 def _wait_reply(ident: str) -> int:

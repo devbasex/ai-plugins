@@ -12,7 +12,7 @@ from typing import Any, Optional
 import fake_redmine
 import pytest
 from ndf.adapters.github import Pull
-from ndf.domains.run import approval_text, claims, flow, merged_outside
+from ndf.domains.run import approval_text, claims, flow, merged_outside, report
 from ndf.domains.run.outside import Outside
 
 from .conftest import git
@@ -255,6 +255,7 @@ def test_設計の承認が決まっていない続きは_外でマージされ�
     _merge(repo, outside)
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("stopped", "merge") and "設計の承認がまだ決まっていない" in data["reason"]
+    assert report.status_row(data)["route"]["cause"]["kind"] == "issue"  # 設定を変えても無くならない待ち（#7649）
 
 
 def test_待つ間にマージされた_Issue_は_本文が書き換えられても実装からやり直さない(repo: Path) -> None:

@@ -1,0 +1,7 @@
+{
+  "term": "確かめの AI",
+  "context": "ndf-workflow",
+  "meaning": "ほかの人が書いた Issue の文を読み、流してよいかの結論を返す AI。道具・シークレットを渡さずに起動する",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_check.py",
+  "code": "issue_check"
+}
