@@ -87,7 +87,8 @@ class NotAdmitted(Failed):
 class IssueGate(Protocol):
     """Issue の題と本文を、承認の検証（`issue_approval`）を通して読む口（`issue_gate.Gate`）。どちらも基準の内容（`title`・`body`）を返す。
     `comments` は、ほかの人のコメントを確かめて、渡せるものを返す（#7682）。`taken` は、最後に読んだ基準の内容に入れた証跡を返す。
-    `keep_built` は、実装の工程の AI へ渡した証跡を記録に残し、`refuse_unbuilt` は、残していない証跡があれば実装の工程へ戻す（#7681）。"""
+    `keep_built` は、実装の工程の AI へ渡した証跡を記録に残し、`refuse_unbuilt` は、残していない証跡があれば実装の工程へ戻す（#7681）。
+    `refuse_guarded` は、守りのファイルに触れる変更のマージを本人の承認まで止め、`pull_note` は PR の本文に載せる文を返す（#7683）。"""
 
     def admit(self) -> dict[str, Any]: ...
 
@@ -100,6 +101,10 @@ class IssueGate(Protocol):
     def keep_built(self) -> None: ...
 
     def refuse_unbuilt(self) -> None: ...
+
+    def refuse_guarded(self, pr: int) -> None: ...
+
+    def pull_note(self) -> str: ...
 
 
 class Answer(NamedTuple):
@@ -349,12 +354,20 @@ class Outside:
         return self.issue(number) if gate is None else gate.admit()
 
     def confirm_issue(self, number: int) -> None:
-        """工程を始める前とマージを送る直前に、ほかの人の書き換えを確かめる。流せなければ `NotAdmitted`。口が無ければ何もしない（#7595）。
+        """工程を始める前と PR を出す前に、ほかの人の書き換えを確かめる。流せなければ `NotAdmitted`。口が無ければ何もしない（#7595）。
         取り入れたか承認した頼みを、まだ実装の工程へ渡していなければ `flow.Edited`（#7681）。"""
         gate = self.gates.get(number)
         if gate is not None:
             gate.admit()
             gate.refuse_unbuilt()
+
+    def confirm_merge(self, number: int, pr: int) -> None:
+        """PR `pr` のマージを送る直前と、人にマージを頼む前に、Issue を確かめる（`confirm_issue`）。取り入れた文のある Issue の変更が
+        守りのファイルに触れていれば、本人が承認するまで `NotAdmitted`（#7683）。"""
+        self.confirm_issue(number)
+        gate = self.gates.get(number)
+        if gate is not None:
+            gate.refuse_guarded(pr)
 
     def refuse_unbuilt(self, number: int) -> None:
         """最後の確かめで、まだ実装の工程へ渡していない頼みが分かっていれば `flow.Edited`。管理先は読み直さない（#7681）。"""
@@ -517,7 +530,7 @@ class Outside:
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
         必須のチェックが待機か実行中で断られたら、`seconds` まで待って送り直し、待つ間の理由を Issue の行へ残す（`check_waits`。#6822）。
         待つ前と、CI を待つ間・送り直しを待つ間に読み直すたびに、PR がマージ先と衝突していれば `Behind`（#6947）。
-        マージを送る直前のたびに、今の工程の Issue を照らす（`confirm_issue`。#7595）。
+        マージを送る直前のたびに、今の工程の Issue を照らす（`confirm_merge`。#7595）。
         """
         hub = self._hub()
         pull = self._ready(hub, pr, head, seconds, interval)
@@ -529,7 +542,7 @@ class Outside:
             self._await_checks(hub, pull, checks, seconds)
             place = children.issue_place()
             tell = check_waits.teller(*place) if place is not None else None
-            before = partial(self.confirm_issue, place[1]) if place is not None else lambda: None
+            before = partial(self.confirm_merge, place[1], pr) if place is not None else lambda: None
             hooks = on_github.Hooks(tell, _conflict_watch(hub, pr), before)
             outcome = on_github.send_merge(hub, pull, method, seconds, hooks)
             if outcome.behind or outcome.kind == "base_conflict":

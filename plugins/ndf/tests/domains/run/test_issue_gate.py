@@ -205,8 +205,8 @@ class World:
 def world(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     _with_phase(repo, "initial")
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("NDF_FEATURE_ISSUE_APPROVAL", "1")
-    for name in ("NDF_ASK_SCREEN", "CLAUDECODE", "SLACK_BOT_TOKEN", queue_slot.ENV):
+    # 守りの値は書かず、既定（On）で確かめる
+    for name in ("NDF_FEATURE_ISSUE_APPROVAL", "NDF_ASK_SCREEN", "CLAUDECODE", "SLACK_BOT_TOKEN", queue_slot.ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(issue_members, "read_members", lambda me, *_: Members(me, frozenset({MATE})))
     made = World(repo)
@@ -585,7 +585,7 @@ def _begun_before(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.outside.hooks["ci"] = lost
     data = world.run()
     assert (data["status"], data["step"]) == ("stopped", "merge") and issue_gate.MARK not in data
-    monkeypatch.setenv("NDF_FEATURE_ISSUE_APPROVAL", "1")
+    monkeypatch.delenv("NDF_FEATURE_ISSUE_APPROVAL")
 
 
 def test_守りの前から開発中の他人の_Issue_は_書き換えが無ければ最後まで進む(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

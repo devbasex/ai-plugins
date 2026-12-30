@@ -1,6 +1,6 @@
 """`ndf run` が Issue の題と本文を、承認の検証を通して読む口（#7595）。
 
-フィーチャートグル `features.issue_approval` が On のときだけ、流す Issue ごとに `put_gate` が口（`Gate`）を `Outside.gates` に置く。
+フィーチャートグル `features.issue_approval` が On（既定）のときだけ、流す Issue ごとに `put_gate` が口（`Gate`）を `Outside.gates` に置く。
 Off の間と、即時修正の PR には置かず、今の題と本文をそのまま読む。
 
 | 読む所 | 口 | ほかの人の書き換えがあるとき |
@@ -9,6 +9,9 @@ Off の間と、即時修正の PR には置かず、今の題と本文をその
 | 工程の途中で、機械が条件の行などを読む所 | `known` | 確かめずに、基準の内容だけを返す（動いている工程を止めない） |
 
 AI への指示に載せるコメントは、`comments` が `issue_comment_admission` で確かめて選ぶ（#7682）。渡せないものがあっても、工程は止めない。
+ただし、取り入れて渡したコメントを書いた人がメンバーの一覧から外れたら、`admit` が止めて本人へ聞く。使わないと決まったものは、外して実装の
+工程から作り直す（#7683）。取り入れた文のある Issue の変更が守りのファイルに触れていれば、マージを送る直前に `refuse_guarded` が止めて聞く。
+だれの何を取り入れ、何を使わなかったかは、`pull_note` が PR の本文の文にする。
 
 `admit` と `known` は、どちらも基準の内容（本人が書いたか承認した文と、取り入れた文）だけを返すので、承認の無い文は工程に渡らない。
 実装の工程が AI へ渡した基準の内容の証跡（承認と取り入れ）は、記録の `BUILT` に残す。その後の工程の始まりかマージの直前に、残していない証跡が
@@ -27,8 +30,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import http
+from ndf.adapters.git import Git
+from ndf.adapters.github_pulls import pull_url
 from ndf.core import settings
-from ndf.domains.ask import window
+from ndf.domains.ask import issue_ask, window
 from ndf.domains.run import (
     claims,
     flow,
@@ -36,6 +41,9 @@ from ndf.domains.run import (
     issue_approval,
     issue_check,
     issue_comment_admission,
+    issue_guard,
+    issue_pull_note,
+    issue_trail,
     outage,
     queue_slot,
     record,
@@ -48,6 +56,7 @@ from ndf.domains.run.issue_authorship import Baseline, Taken
 from ndf.domains.run.issue_comments import Handed
 from ndf.domains.run.outside import NotAdmitted
 from ndf.domains.run.spend import Spend
+from ndf.domains.run.trackers import FAILURES
 
 FEATURE = f"{settings.FEATURES}.issue_approval"
 # 記録の項目: 守りの効き始め。`since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、始めから守る実行なら None
@@ -58,6 +67,8 @@ COMMENT_CHECKS = "comment_checks"
 ADOPTED_COMMENTS = "adopted_comments"
 # 記録の項目: 実装の工程の AI へ渡した基準の内容に入れた、題と本文の証跡の名前（`issue_authorship.Taken.key`）
 BUILT = "built_trails"
+# 記録の項目: 本人がマージを承認した、守りのファイルの差分の識別値（`issue_guard.Change.digest`）
+GUARD_APPROVED = "guard_approved"
 
 
 def is_on(main: Path) -> bool:
@@ -77,9 +88,10 @@ def put_gate(job: Job) -> None:
 
 
 def drop_finished_question(job: Job) -> None:
-    """マージまで終わった Issue の、回答を待つコメントの質問を取り下げる。"""
+    """マージまで終わった Issue の、回答を待つコメントと守りのファイルの質問を取り下げる。"""
     if job.number in job.outside.gates and job.data.get("status") == DONE:
-        issue_comment_admission.withdraw_question(job.main, job.number, "Issue の変更をマージしたので、この質問は使わない")
+        for key in (issue_ask.COMMENTS, issue_ask.GUARD):
+            issue_admission.withdraw_questions(job.main, job.number, key, "Issue の変更をマージしたので、この質問は使わない")
 
 
 class Gate:
@@ -89,9 +101,11 @@ class Gate:
         self._job, self._is_named = job, is_named
         self._read: Optional[Baseline] = None  # 最後に返した基準の内容
         self._admitted: Optional[Baseline] = None  # 最後に確かめて返した（AI へ渡せる）基準の内容
+        self._dropped: tuple[dict[str, Any], ...] = ()  # 取り入れて渡した後に、使わないと決まったコメント（記録の行）
 
     def admit(self) -> dict[str, Any]:
-        """流してよい基準の内容。流せなければ `NotAdmitted`。接続の切れと、利用上限のように待てば直る AI の失敗は、その失敗のまま上げる。"""
+        """流してよい基準の内容。流せなければ `NotAdmitted`。接続の切れと、利用上限のように待てば直る AI の失敗は、その失敗のまま上げる。
+        取り入れて渡したコメントを書いた人も照らし、本人の回答を待つものがあれば `NotAdmitted`。"""
         job = self._job
         before = job.data[ISSUE_CHECKS] if ISSUE_CHECKS in job.data else {}
         kept = copy.deepcopy(before)
@@ -104,8 +118,26 @@ class Gate:
             job.charge(spent, account)
         if got.cause is not None and _is_known_failure(got.cause):
             raise got.cause
-        self._admitted = self._accept(got.base, got.why)
-        return _title_and_body(self._admitted)
+        base = self._accept(got.base, got.why)
+        self._review_comments(desk, base)
+        self._admitted = base
+        return _title_and_body(base)
+
+    def _review_comments(self, desk: issue_admission.Desk, base: Baseline) -> None:
+        """取り入れて渡したコメントを、本人の決定と今のメンバーの一覧に照らす（#7683）。"""
+        used = _kept_rows(self._job, ADOPTED_COMMENTS)
+        if not used:
+            self._dropped = ()
+            return
+        try:
+            got = issue_comment_admission.review_adopted(desk, self._job.number, (base.title, base.body), self._comment_checks(), used)
+        except FAILURES as exc:
+            if _is_known_failure(exc):
+                raise
+            raise self._stopped(f"取り入れたコメントを照らせないので止まった: {exc}") from exc
+        if got.waits:
+            raise self._stopped("取り入れたコメントを書いた人がメンバーの一覧から外れたので、本人の回答を待っている")
+        self._dropped = got.dropped
 
     def known(self) -> dict[str, Any]:
         """今の基準の内容。確かめず、質問も出さない。管理先を読めないか、基準の内容が無ければ `NotAdmitted`。"""
@@ -120,43 +152,111 @@ class Gate:
 
     def _accept(self, base: Optional[Baseline], why: str) -> Baseline:
         if base is None:
-            step = self._job.data.get("step") or claims.STEP
-            raise NotAdmitted(f"Issue の題と本文を使わずに止まった: {why}", note=stops.approval_note(step))
+            raise self._stopped(f"Issue の題と本文を使わずに止まった: {why}")
         self._read = base
         return base
+
+    def _stopped(self, why: str) -> NotAdmitted:
+        return NotAdmitted(why, note=stops.approval_note(self._job.data.get("step") or claims.STEP))
 
     def taken(self) -> tuple[Taken, ...]:
         """最後に読んだ基準の内容に入れた証跡（古い順）。"""
         return () if self._read is None else self._read.taken
 
     def keep_built(self) -> None:
-        """実装の工程の AI へ渡した基準の内容の証跡を、記録に残す。"""
+        """実装の工程の AI へ渡した基準の内容の証跡を記録に残し、外して作り直したコメントを、取り入れたコメントの記録から外す。"""
         if self._admitted is not None:
-            self._job.save(**{BUILT: [t.key for t in self._admitted.taken]})
+            left = [row for row in _kept_rows(self._job, ADOPTED_COMMENTS) if row not in self._dropped]
+            self._job.save(**{BUILT: [t.key for t in self._admitted.taken], ADOPTED_COMMENTS: left})
+            self._dropped = ()
 
     def refuse_unbuilt(self) -> None:
-        """実装の工程の後に、まだ渡していない証跡が基準の内容にあれば、その差分を理由に実装の工程へ戻す（`flow.Edited`）。
+        """実装の工程の後に、まだ渡していない証跡が基準の内容にあるか、渡した文に使わないと決まったものがあれば、それを理由に実装の工程へ
+        戻す（`flow.Edited`）。実装の工程の始めで分かったコメントは、途中まで作った変更から外せるよう、やり直しの理由に足す。
 
         承認の回答がまだ読まれていなければ、却下の理由を失わないよう先に読ませる。PR がマージ済みなら戻さない。"""
         job = self._job
-        if self._admitted is None or job.data.get("answer") is not None or not _past_build(job):
+        if self._admitted is None or job.data.get("answer") is not None:
             return
-        built = job.data[BUILT] if BUILT in job.data else []
-        left = [t for t in self._admitted.taken if t.key not in built]
-        if left and not ("pr" in job.data and job.outside.pull_merged(job.data["pr"])):
+        if not _past_build(job):
+            told = job.data.get(flow.FEEDBACK)
+            if self._dropped and job.data.get("step") == _build_step(job) and (why := self._dropped_reason()) not in str(told):
+                job.save(**{flow.FEEDBACK: why if not told else f"{told}\n{why}"})
+            return
+        reasons = [*self._unbuilt_reasons(self._admitted), *([self._dropped_reason()] if self._dropped else [])]
+        if reasons and not ("pr" in job.data and job.outside.pull_merged(job.data["pr"])):
+            raise flow.Edited("\n".join(reasons))
+
+    def _unbuilt_reasons(self, base: Baseline) -> list[str]:
+        """実装の工程へ渡した題と本文が、今の基準の内容 `base` と違う理由。"""
+        built, now = _kept_rows(self._job, BUILT), {t.key for t in base.taken}
+        reasons = []
+        if left := [t for t in base.taken if t.key not in built]:
             rows = [row for t in left for row in issue_check.rewritten_lines(t.before or ("", ""), t.after)]
             changes = issue_check.shown_text("\n".join(rows))
-            raise flow.Edited(f"実装の工程の後に、取り入れたか承認した頼みが Issue にある。次の差分を作る\n{changes}\n")
+            reasons.append(f"実装の工程の後に、取り入れたか承認した頼みが Issue にある。次の差分を作る\n{changes}\n")
+        # 後の承認は、その前に取り入れた文も承認しているので、最後に効いている承認より後の取り入れだけを見る
+        approved = max((i for i, key in enumerate(built) if key in now and key.startswith(f"{issue_trail.APPROVED}:")), default=-1)
+        if any(key not in now and key.startswith(f"{issue_trail.ADOPTED}:") for key in built[approved + 1 :]):
+            reasons.append(
+                "実装に使った頼みに、書いた人がメンバーの一覧から外れて使わなくなったものがある。今の題と本文に無い頼みの変更を外す"
+            )
+        return reasons
+
+    def _dropped_reason(self) -> str:
+        names = "・".join(f"コメント {row['comment']}" for row in self._dropped)
+        return f"実装に使ったコメントのうち、{names} は使わないと決まった。そのコメントの頼みで作った変更を外す（コメントの文は渡さない）"
+
+    def refuse_guarded(self, pr: int) -> None:
+        """取り入れた文のある Issue の変更が、守りのファイルに触れていて、本人がその差分を承認していなければ `NotAdmitted`。質問を 1 件出す。
+        `admit` の後、PR `pr` のマージを送る直前に呼ぶ（#7683）。"""
+        job, base = self._job, self._current()
+        writers = [v.name for _, v in base.adopted] + [row["by"]["login"] for row in _kept_rows(job, ADOPTED_COMMENTS)]
+        git = Git(job.tree)
+        change = issue_guard.guarded_change(git, f"{job.data['remote']}/{job.data['base']}") if writers else None
+        approved = _kept_rows(job, GUARD_APPROVED)
+        if change is not None and change.digest in approved:
+            return
+        desk = issue_admission.Desk(job.outside.tracker(), job.main, self._tell)
+        pull = issue_guard.Pull(pull_url(job.outside.repo, pr), job.data["title"] if "title" in job.data else "", git.rev_parse("HEAD"))
+        why = issue_guard.guard_refusal(desk, job.number, change, pull, list(dict.fromkeys(writers)))
+        if why is not None:
+            raise self._stopped(why)
+        if change is not None:
+            job.save(**{GUARD_APPROVED: [*approved, change.digest]})
+
+    def pull_note(self) -> str:
+        """PR の本文に載せる、取り入れた文・使わなかった書き換え・渡していないコメントの件数。どれも無ければ空（#7683）。"""
+        job, base = self._job, self._current()
+        desk = issue_admission.Desk(job.outside.tracker(), job.main, self._tell)
+        try:
+            left = issue_comment_admission.count_withheld(desk, job.number, (base.title, base.body), self._comment_checks())
+        except FAILURES as exc:
+            job.say(f"渡していないコメントの件数を読めない: {exc}")
+            left = "件数を読めなかった"
+        checks = job.data[ISSUE_CHECKS] if ISSUE_CHECKS in job.data else {}
+        requests = checks[issue_admission.ADOPTED_AS] if issue_admission.ADOPTED_AS in checks else {}
+        return issue_pull_note.note_text(base, requests, _kept_rows(job, ADOPTED_COMMENTS), left)
+
+    def _current(self) -> Baseline:
+        """最後に確かめた基準の内容。まだ確かめていなければ、今のもの。"""
+        return self._admitted or self._read or self._look()
+
+    def _comment_checks(self) -> dict[str, Any]:
+        """コメントの覚えの写し。"""
+        checks = self._job.data[ISSUE_CHECKS] if ISSUE_CHECKS in self._job.data else {}
+        return copy.deepcopy(checks[COMMENT_CHECKS]) if COMMENT_CHECKS in checks else {}
 
     def comments(self) -> Handed:
         """AI へ渡すコメントの章。ほかの人の新しいコメントを確かめ、確かめの覚えと、取り入れて渡したコメントを記録に残す。"""
         job, base = self._job, self._read or self._look()
         before = job.data[ISSUE_CHECKS] if ISSUE_CHECKS in job.data else {}
-        kept = copy.deepcopy(before[COMMENT_CHECKS]) if COMMENT_CHECKS in before else {}
+        kept = self._comment_checks()
         desk = issue_admission.Desk(job.outside.tracker(), job.main, self._tell)
         got = issue_comment_admission.admit_comments(desk, job.number, (base.title, base.body), kept)
-        used = job.data[ADOPTED_COMMENTS] if ADOPTED_COMMENTS in job.data else []
-        new = [row for row in got.adopted if row not in used]
+        used = _kept_rows(job, ADOPTED_COMMENTS)
+        known = {(row["comment"], row["content"]) for row in used}
+        new = [row for row in got.adopted if (row["comment"], row["content"]) not in known]
         job.save(**{ISSUE_CHECKS: {**before, COMMENT_CHECKS: kept}}, **({ADOPTED_COMMENTS: [*used, *new]} if new else {}))
         for spent, account in got.calls:
             job.charge(spent, account)
@@ -179,14 +279,24 @@ def _title_and_body(base: Baseline) -> dict[str, Any]:
     return {"title": base.title, "body": base.body}
 
 
+def _kept_rows(job: Job, key: str) -> list[Any]:
+    """記録の一覧の項目。まだ無ければ空。"""
+    return list(job.data[key]) if key in job.data else []
+
+
+def _build_step(job: Job) -> Optional[str]:
+    """今のモードの実装の工程（`BUILD`）。モードが決まっていないか、その工程が無ければ None。"""
+    steps = flow.load(job.data["mode"])["steps"] if "mode" in job.data else []
+    return next((str(s["id"]) for s in steps if s["run"] == flow.BUILD), None)
+
+
 def _past_build(job: Job) -> bool:
-    """記録の工程が、今のモードの実装の工程（`BUILD`）より後か。"""
-    if "mode" not in job.data:
+    """記録の工程が、今のモードの実装の工程より後か。"""
+    build = _build_step(job)
+    if build is None:
         return False
-    steps = flow.load(job.data["mode"])["steps"]
-    ids = [s["id"] for s in steps]
-    build = next((i for i, s in enumerate(steps) if s["run"] == flow.BUILD), None)
-    return build is not None and job.data.get("step") in ids[build + 1 :]
+    ids = [s["id"] for s in flow.load(job.data["mode"])["steps"]]
+    return job.data.get("step") in ids[ids.index(build) + 1 :]
 
 
 def _is_known_failure(cause: Exception) -> bool:

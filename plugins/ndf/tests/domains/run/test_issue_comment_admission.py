@@ -527,7 +527,7 @@ def test_確かめるのは_開発中の_Issue_のコメントだけ(run_talk: R
 def test_トグルが_Off_の間は_本人のコメントだけを渡し_確かめも質問も証跡も出ない(
     run_talk: RunTalk, monkeypatch: pytest.MonkeyPatch, capsys: Capture
 ) -> None:
-    monkeypatch.delenv("NDF_FEATURE_ISSUE_APPROVAL")
+    monkeypatch.setenv("NDF_FEATURE_ISSUE_APPROVAL", "0")
     run_talk.answer = SCOPE
     run_talk.say(ME, "見出しは太字")
     run_talk.say(MATE, "税込みの列も出す")

@@ -1,0 +1,16 @@
+{
+  "summary": "守りのファイル（CI・権限・NDF とエージェントの設定）の一覧（#7683）。ほかの人の文を本人の承認なしで取り入れた Issue の変更がこれに触れていれば、ndf run はマージの前に本人へ聞く。読み手は ndf.domains.run.issue_guard。どの階層にあっても当て、大文字と小文字は区別しない",
+  "directories": [".github", ".circleci", ".ndf", ".claude", ".codex", ".agents", ".cursor", ".kiro"],
+  "files": [
+    ".gitlab-ci.yml",
+    "Jenkinsfile",
+    "CODEOWNERS",
+    ".mcp.json",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "GEMINI.md",
+    "KIRO.md"
+  ]
+}

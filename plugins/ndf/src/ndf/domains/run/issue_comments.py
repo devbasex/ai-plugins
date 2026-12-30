@@ -34,11 +34,13 @@ _QUOTE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*>")
 
 
 class Handed(NamedTuple):
-    """AI へ渡す章 `section` と、渡さなかったものを人へ知らせる文 `told`（どちらも無ければ空）、章に載せたコメントの ID `used`。"""
+    """AI へ渡す章 `section` と、渡さなかったものを人へ知らせる文 `told`（どちらも無ければ空）、章に載せたコメントの ID `used`、
+    渡さなかったものの呼び名ごとの件数 `left`。"""
 
     section: str
     told: str
     used: tuple[int, ...] = ()
+    left: str = ""
 
 
 NOTHING = Handed("", "")
@@ -94,7 +96,7 @@ def build_handed(given: Sequence[Comment], withheld: Sequence[str], counts: Mapp
         return NOTHING
     parts = [HEADING, *([f"渡していないコメント: {left}"] if left else []), *([_ABOUT, *kept] if kept else [])]
     told = f"AI へ渡さずに続ける Issue のコメント: {left}" if left else ""
-    return Handed("\n\n".join(parts), told, tuple(c.id for c in given[dropped:]))
+    return Handed("\n\n".join(parts), told, tuple(c.id for c in given[dropped:]), left)
 
 
 def _sort_comments(comments: Iterable[Comment], me: int) -> dict[_Standing, list[Comment]]:

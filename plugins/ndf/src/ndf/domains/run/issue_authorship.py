@@ -40,10 +40,11 @@ class Difference(StrEnum):
 
 
 class Unused(NamedTuple):
-    """基準の内容に積まなかった書き換え 1 つ。"""
+    """基準の内容に積まなかった書き換え 1 つ。`is_mechanical` は、前のバージョンとの違いが、機械で分かる害の無いものだけか。"""
 
     part: Part
     version: Version
+    is_mechanical: bool = False
 
 
 class Taken(NamedTuple):
@@ -57,12 +58,14 @@ class Taken(NamedTuple):
 
 
 class Baseline(NamedTuple):
-    """基準の内容（題・本文）と、積まなかった書き換え（古い順）と、文の違いを入れた証跡（古い順。#7681）。"""
+    """基準の内容（題・本文）と、積まなかった書き換え（古い順）と、文の違いを入れた証跡（古い順。#7681）。
+    `adopted` は、本人の承認なしで取り入れて、今も使っているメンバーの文（作成したときの文も。古い順。#7683）。"""
 
     title: str
     body: str
     unused: tuple[Unused, ...]
     taken: tuple[Taken, ...] = ()
+    adopted: tuple[tuple[Part, Version], ...] = ()
 
 
 def baseline_difference(base: Baseline, now: Authorship) -> Difference:
@@ -153,10 +156,25 @@ def build_baseline(
             if members.role(v.by) is not Role.ME
         ),
     ]
-    later = [*((TITLE, v) for v in now.titles[start.title_at + 1 :]), *((BODY, v) for v in now.bodies[start.body_at + 1 :])]
-    unused = [Unused(part, v) for part, v in later if not trusted(part, v)]
+    columns: tuple[tuple[Part, Sequence[Version], int], ...] = ((TITLE, now.titles, start.title_at), (BODY, now.bodies, start.body_at))
+    later = [(part, *pair) for part, versions, at in columns for pair in zip(versions[at:], versions[at + 1 :], strict=False)]
+    unused = [Unused(part, v, _is_mechanical(old, v)) for part, old, v in later if not trusted(part, v)]
+    adopted = [
+        (part, v)
+        for part, versions, _ in columns
+        for v in versions
+        if members.role(v.by) is Role.MEMBER and issue_trail.adopts(kept, part, v)
+    ]
     changed = tuple(t for t in taken if t.before is None or content_difference(t.before, t.after) is Difference.TEXT)
-    return Baseline(title.text, body.text, tuple(sorted(unused, key=lambda u: u.version.at)), changed)
+    ordered = tuple(sorted(adopted, key=lambda row: row[1].at))
+    return Baseline(title.text, body.text, tuple(sorted(unused, key=lambda u: u.version.at)), changed, ordered)
+
+
+def _is_mechanical(before: Version, after: Version) -> bool:
+    """題か本文の続いた 2 つのバージョンの違いが、機械で分かる害の無いものだけか。中身を読めなければ偽。"""
+    if before.text is None or after.text is None:
+        return False
+    return content_difference(("", before.text), ("", after.text)) is not Difference.TEXT
 
 
 def _adopted_key(part: Part, version: Version) -> str:

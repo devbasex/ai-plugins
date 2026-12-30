@@ -1147,16 +1147,16 @@
         },
         "issue_approval": {
           "type": "boolean",
-          "default": false,
-          "description": "ndf run が、着手・題と本文を AI へ渡す所・マージの直前で、本人のほかの人が書いた Issue の題と本文を確かめるか。承認の無い内容があれば、AI へ渡さず、マージもせずに止まる。計画が流す棚卸しも、AI が選んだ確かめ待ちの Issue を確かめへ回し、通るまで本人に付けない。Off なら確かめず、今の題と本文をそのまま使う。On なら、ほかの人のコメントも AI への指示を組むときに確かめの AI で確かめ、メンバーの範囲の中のものは本人の承認なしで渡す。本人が決めるものは 1 つの Issue につき 1 件の質問で聞き、渡すと決めたものを渡す（渡せないものがあっても開発は止めない）。Off なら、コメントは本人のものだけを渡し、ほかは件数だけを出す。リポジトリと個人設定には置けない（作業する AI が書き換えて、守りを外せないようにするため）",
+          "default": true,
+          "description": "ndf run が、ほかの人の書いた Issue の文を、AI へ渡す前とマージの前に確かめるか。既定は On。本人（NDF が使う GitHub の利用者）の文はそのまま使い、メンバー（nd-factory が置く、チームの一覧にいる人）の文は、確かめの AI が範囲の中と見たものだけを承認なしで取り入れ、他人（ほかの人）の文は、本人が承認するまで使わない。題と本文は、着手・AI へ渡す所・マージの直前で確かめ、承認の無い内容があれば、AI へ渡さず、マージもせずに止まる。計画が流す棚卸しも、AI が選んだ確かめ待ちの Issue を確かめへ回し、通るまで本人に付けない。コメントは、本人が決めるものを 1 つの Issue につき 1 件の質問で聞き、渡すと決めたものだけを渡す（渡せないものがあっても開発は止めない）。マージの前には 2 つのことも確かめ、当たれば止まって本人に聞く。取り入れた文のある Issue の変更が守りのファイル（CI・権限・NDF とエージェントの設定）に触れているときと、取り入れた文を書いた人がメンバーの一覧から外れたときである。取り入れた文・使わなかった書き換え・渡していないコメントの件数は PR の本文に載せる。Off なら、どれも確かめず、今の題と本文をそのまま使い、コメントは本人のものだけを渡して、ほかは件数だけを出す。リポジトリと個人設定には置けない（作業する AI が書き換えて、守りを外せないようにするため）",
           "x-ndf": {
             "scopes": ["user", "pc", "launch"],
             "merge": "min",
             "applies": "launch",
             "since": "12.20.13",
-            "on_since": null,
+            "on_since": "12.20.13",
             "issue": 7595,
-            "description_en": "Whether ndf run checks issue titles and bodies written by others at the start, before giving them to an AI and before merging, and stops when the content is not approved; it also checks comments by others and passes in-scope member comments without approval and the ones the user chose to pass, without stopping"
+            "description_en": "Whether ndf run checks issue text written by others before giving it to an AI and before merging (on by default). Text by the user is used as is, in-scope text by members is adopted without approval, and text by anyone else waits for the user's approval. Before merging it also asks the user when an issue with adopted text changes a guard file (CI, permissions, NDF and agent settings) or when the writer of adopted text is no longer a member. When off, titles and bodies are used unchecked and only the user's own comments are passed"
           }
         },
         "safety_check": {

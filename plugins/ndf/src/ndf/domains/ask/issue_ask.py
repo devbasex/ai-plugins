@@ -2,7 +2,8 @@
 
 質問は NDF（`run.issue_admission`）だけが組み、`ndf ask open` では受けない。回答は人だけが記録し、AI の中で動くコマンドからは受けない。
 オーガナイザーは形を直して人へ出せるが、何を承認するかを表す項目と、スクリプトが調べた事実は変えられない。
-同じ区分で、ほかの人のコメントを開発に使ってよいかも問う（`COMMENTS` の項目を持つ質問。#7682）。
+同じ区分で、ほかの人のコメントを開発に使ってよいか（`COMMENTS` の項目を持つ質問。#7682）と、取り入れた文のある Issue の、守りのファイルに
+触れる変更をマージしてよいか（`GUARD` の項目を持つ質問。#7683）も問う。
 """
 
 from __future__ import annotations
@@ -25,14 +26,16 @@ NDF_ONLY = f"区分 {SOURCE} の質問は NDF だけが出す"
 KEY, FACTS = "issue_approval", "facts"
 # コメントの質問が、上の項目の代わりに持つ項目（`ask.schema.json` の `issue_comments`）と、その中のコメントの列（質問に書いた番号の順）
 COMMENTS, ROWS = "issue_comments", "comment_rows"
+# 守りのファイルの変更の質問が、上の項目の代わりに持つ項目（`ask.schema.json` の `issue_guard`）
+GUARD = "issue_guard"
 # オーガナイザーが直せる項目。分かったこと・対象は、下の `forward_refusal` が中身も見る。ほかの項目は、同じ値でだけ受ける
 _MAY_CHANGE = frozenset((BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, "blocked", "changes_if", "findings"))
 _NUMBERS = re.compile(r"\d+番?(?:(?:\s*[,、・と]\s*|\s+)\d+番?)*", re.ASCII)
 
 
 def asked_item(question: Mapping[str, Any]) -> Mapping[str, Any]:
-    """この区分の質問が持つ、問う対象の項目（題と本文か、コメント）。"""
-    found: Mapping[str, Any] = question[COMMENTS] if COMMENTS in question else question[KEY]
+    """この区分の質問が持つ、問う対象の項目（題と本文か、コメントか、守りのファイルの変更）。"""
+    found: Mapping[str, Any] = question[next(key for key in (KEY, COMMENTS, GUARD) if key in question)]
     return found
 
 

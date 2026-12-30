@@ -42,6 +42,12 @@ def _design_first_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _issue_approval_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ほかの人の文を確かめる守り（既定は On。#7683）を止め、ほかの工程だけを確かめる。守りを確かめるファイルは、環境変数を消して既定に戻す。"""
+    monkeypatch.setenv("NDF_FEATURE_ISSUE_APPROVAL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_origin(monkeypatch: pytest.MonkeyPatch) -> None:
     """承認を引き継ぐ元の Issue を GitHub に探しに行かない。引き継ぎは test_run_inherited_approval で確かめる（#7253）。"""
     monkeypatch.setattr(Outside, "naming_issues", lambda self, number: [])

@@ -1065,6 +1065,36 @@
             }
           }
         },
+        "issue_guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "number",
+            "content",
+            "facts"
+          ],
+          "description": "取り入れた文のある Issue の変更が守りのファイルに触れているときの、マージしてよいかの質問（ndf-supervisor:issue-approval）のとき、対象の Issue と差分。issue_approval の代わりに持つ。Issue に証跡は書かず、ndf run が回答を読む（#7683）",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "変更の元の Issue の番号"
+            },
+            "content": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "description": "守りのファイルの差分の識別値。マージのときに違っていれば、もう一度聞く"
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "行 1 つ"
+              },
+              "description": "findings のうち、スクリプトが調べた事実の行。オーガナイザーは変えられない"
+            }
+          }
+        },
         "decide": {
           "type": "object",
           "additionalProperties": false,

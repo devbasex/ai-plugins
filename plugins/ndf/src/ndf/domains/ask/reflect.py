@@ -23,16 +23,20 @@ LIMIT = "ask.reflect"
 # 後処理を呼ぶ `ndf supervisor` のオプション（人は打たない）
 OPTION = "--reflect-answers"
 # Issue の承認の回答から証跡を書く `ndf run` のオプション（人は打たない）と、その結果: 証跡がある・質問の後に題か本文が変わった・
-# 質問の後に、コメントの一部が変わったか消えた・すべてが変わったか消えた
+# 質問の後に、コメントの一部が変わったか消えた・すべてが変わったか消えた・守りのファイルの変更をマージしてよいかの決定（証跡は書かない）
 RECORD_OPTION = "--record-approval"
 OUTCOME, RECORDED, STALE = "outcome", "recorded", "stale"
 COMMENTS_PARTLY, COMMENTS_STALE = "comments_partly", "comments_stale"
+GUARD_DECIDED = "guard_decided"
 _APPROVAL_SAID = {
     RECORDED: "。Issue に証跡を残した",
     STALE: "。質問の後に Issue の題か本文が変わったので、この回答は使わない。新しい内容を確かめてから、もう一度聞く",
     COMMENTS_PARTLY: "。Issue に証跡を残した。質問の後に文が変わったか消えたコメントは、決めなかったものとして、残っていれば確かめ直す",
     COMMENTS_STALE: "。質問の後に、載せたコメントがすべて変わったか消えたので、この回答は使わない。残っていれば確かめ直す",
+    GUARD_DECIDED: "。守りのファイルの変更をマージしてよいかの決定を残した。`ndf run` の続きが読む",
 }
+# 証跡をまだ書けていないときに、起きないこと（質問が持つ項目ごと）
+_LEFT_UNDONE = {issue_ask.KEY: "作業は始まらない", issue_ask.COMMENTS: "コメントは渡らない", issue_ask.GUARD: "マージしない"}
 
 
 def reflect_answer(folder: Path, question: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -56,7 +60,7 @@ def record_issue_approval(folder: Path, question: dict[str, Any]) -> str:
     if kept is not None:
         return _APPROVAL_SAID[kept[OUTCOME]]
     print(f"質問 {question['id']} の回答の証跡を Issue に書けない: {failure}", file=sys.stderr, flush=True)
-    left = "コメントは渡らない" if issue_ask.COMMENTS in question else "作業は始まらない"
+    left = next(said for key, said in _LEFT_UNDONE.items() if key in question)
     return f"。Issue にはまだ証跡を書けていないので、{left}。同じ回答をもう一度渡すとやり直す"
 
 
