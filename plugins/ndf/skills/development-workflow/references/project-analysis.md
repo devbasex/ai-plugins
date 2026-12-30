@@ -278,7 +278,7 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 緩める変更にも、厳しくする変更にも、消すときにも当たる。AI の中から打った書き込みは、人が選んだ記録（`--choice <質問の ID>`）が無いか、
 値が違うか、使用済みなら、設定を変えずに断る。人が自分の端末で打つ書き込みと、差分を示すだけの実行には、記録は必要ない。
 
-1. 書く値の候補を出す。`phase` の値の意味は `ndf settings schema project.phase` が返す。`branch_strategy` は、下の「ブランチ戦略の設定」の
+1. 書く値の候補を出す。`phase` の値の意味は `ndf settings schema project.phase` が、推す値と質問の下書きは `ndf project phase` が返す。`branch_strategy` は、下の「ブランチ戦略の設定」の
    `init --dry-run`・`write`・`remove` を `--digest` 無しで打ち、差分とハッシュ（`digest`）を得る
 2. 質問を `ndf ask open --language <言語> --file <JSON>` で出す。形は `decision-request` の Skill のとおりで、加えて次を書く
    - `source` は `ndf-ask:setting`、`asks_for` は `choice`

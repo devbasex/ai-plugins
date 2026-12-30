@@ -7,6 +7,7 @@
                         [--digest <ハッシュ>] [--choice <質問の ID>] [--dry-run] [--root <ディレクトリ>]  # ブランチ戦略の設定を作る・測る・書く・消す
     ndf project schema  [--out <ファイル>]                                                # 設定の JSON Schema を出す
     ndf project approval [--root <ディレクトリ>]                                    # 承認の道筋と、設定を替えたときの違いを出す
+    ndf project phase [--root <ディレクトリ>]                                       # 段階（phase）を決める材料と、推す値と、質問の下書きを出す
     ndf project protect [--digest <ハッシュ>] [--root <ディレクトリ>]                   # 設定から GitHub の ruleset を作る・直す
 
 `check` の終了コード: 0 = 新しい / 3 = 無い・古い（`--force` なら新しくても 3。種類 `not_applicable`）/ 2 = 壊れている
@@ -23,6 +24,9 @@
 `approval` はメインディレクトリの設定から、Issue の PR と版上げの PR ごとに、待つもの・マージする主体・理由の設定・値を 1 つ替えたときの
 違い・使う Skill を返す（`core.approval_route.current_routes`）。設定を書かず、GitHub も呼ばない。0 = 返せた / 2 = 設定が壊れている / 1 = git の外。
 
+`phase` は git と GitHub から集めた事実・判定（新しいかほとんど空・中身がある・調べきれない・対象外）・推す値・`ndf ask open` に渡せる質問の下書きを返す
+（`phase_facts`・`phase_judge`・`phase_question`）。リポジトリも設定も変えない。0 = 返せた（調べきれなくても 0）/ 2 = 設定が壊れている / 1 = git の外。
+
 `protect` は設定から NDF が前提にする GitHub の ruleset（本番ブランチ・リリースのタグ）を組み、`--digest` が無ければ
 差分とハッシュを示すだけ、合えば変える（`protect_cli`）。
 """
@@ -33,6 +37,7 @@ import argparse
 import os
 import time
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -43,7 +48,7 @@ from ndf.adapters import git
 from ndf.contracts import limits, result
 from ndf.core import approval_route
 from ndf.core import branch_strategy as bs
-from ndf.core import places
+from ndf.core import places, upgrades
 from ndf.core.production_merge import DELIVERIES
 from ndf.domains.project import (
     analysis_record,
@@ -51,6 +56,9 @@ from ndf.domains.project import (
     compose,
     measure_ci,
     measure_repo,
+    phase_facts,
+    phase_judge,
+    phase_question,
     protect_cli,
     release_targets,
     secret,
@@ -58,12 +66,14 @@ from ndf.domains.project import (
     unrecorded,
     write,
 )
+from ndf.domains.ask.shape import recommended_text
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import STATUSES, unknown
 from ndf.domains.records import files, jsonfile
 from ndf.domains.relay import signals
 
 TOOL = cli.tool_of(__name__)
+PHASE_LIMIT = "project.phase-facts"
 
 
 def _check(args: argparse.Namespace) -> int:
@@ -90,9 +100,31 @@ def _approval(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "unknown", f"設定を読む場所が分からない: {exc}"))
     except (jsonfile.JsonFileError, bs.StrategyError) as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"設定が壊れているので、承認の道筋を決められない: {exc}"))
-    issue, bump = rows
-    summary = f"Issue の PR: {issue['cause']['text']}。版上げの PR: {bump['cause']['text']}"
+    summary = approval_route.said_of(decl if decl is not None else {})
     return result.emit(result.result(TOOL, result.OK, summary, items=[{"kind": "approval", **row} for row in rows]))
+
+
+def _phase(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    try:
+        decl = check.load(check.repo_dirs(root).main)
+        facts = phase_facts.collect_facts(root, time.monotonic() + limits.seconds(PHASE_LIMIT))
+        judged = phase_judge.judge_phase(facts, phase_facts.phase_rules(), datetime.now(timezone.utc))
+        question = phase_question.phase_draft(decl if decl is not None else {}, facts, judged)
+    except check.CheckError as exc:
+        return result.emit(result.stopped(TOOL, "unknown", f"リポジトリを調べられない: {exc}"))
+    except (jsonfile.JsonFileError, upgrades.UpgradeError, bs.StrategyError) as exc:
+        return result.emit(result.stopped(TOOL, "invalid", f"設定が壊れているので、段階を判定できない: {exc}"))
+    item = {
+        "kind": "phase",
+        "verdict": judged.verdict,
+        "reason": judged.reason,
+        "facts": [fact.row(name) for name, fact in facts.items()],
+        "recommended": {"value": judged.recommended, "why": judged.why},
+        "question": question,
+    }
+    summary = f"判定 {judged.verdict}: {judged.reason}。推す値: {recommended_text(question)}。設定は変えていない"
+    return result.emit(result.result(TOOL, result.OK, summary, items=[item]))
 
 
 def _gh_repo(repo: git.Git, remote: str) -> Optional[str]:
@@ -360,6 +392,9 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("approval", help="今の設定で承認が必要か・受ける所・マージする主体と、値を替えたときの違いを返す（書かない）")
     a.add_argument("--root", default=".", help="リポジトリの作業場所")
     a.set_defaults(handler=_approval)
+    h = sub.add_parser("phase", help="段階（phase）を決める材料になる事実・判定・推す値・質問の下書きを返す（書かない）")
+    h.add_argument("--root", default=".", help="リポジトリの作業場所")
+    h.set_defaults(handler=_phase)
     g = sub.add_parser("protect", help="設定から GitHub の ruleset を作り、ずれていれば直す（--digest が無ければ差分だけ）")
     g.add_argument("--digest", help="示した差分のハッシュ。合うときだけ GitHub の設定を変える")
     g.add_argument("--root", default=".", help="リポジトリの作業場所")

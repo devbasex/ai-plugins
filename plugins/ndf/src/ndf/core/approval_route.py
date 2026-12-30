@@ -200,6 +200,12 @@ def current_routes(project: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [_survey_row(ISSUE_PR, project, issue_wait, _issue_free_cause), _bump_row(project, strategy)]
 
 
+def said_of(project: Mapping[str, Any]) -> str:
+    """設定が `project` のときの、Issue の PR と版上げの PR の動きの文。"""
+    issue, bump = current_routes(project)
+    return f"Issue の PR: {issue['cause']['text']}。版上げの PR: {bump['cause']['text']}"
+
+
 def _survey_row(name: str, project: Mapping[str, Any], wait: Wait, free_cause: Callable[[Mapping[str, Any]], Cause]) -> dict[str, Any]:
     now = wait(project)
     cause = free_cause(project) if now is None else _cause(project, now, None)
