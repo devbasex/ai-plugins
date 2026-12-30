@@ -78,6 +78,16 @@ def test_turn_done_is_true_with_the_time_only_after_an_ended_reply(tmp_path):
     assert observe.turn_done(_write(tmp_path, [TAIL_ROW]), SIZE) is None
 
 
+def test_turn_done_reads_an_ended_reply_with_a_tool_use_as_unfinished(tmp_path):
+    # 現状固定（#7652）: 道具の結果を待つ応答は stop_reason が終わりの値でも途中。書きかけの最後の行は飛ばし、形の違う記録は None
+    waiting = [PROMPT, _assistant("end_turn", TEXT, _tool_use("t1"))]
+    assert observe.turn_done(_write(tmp_path, waiting), SIZE) == (False, None)
+    assert observe.turn_done(_write(tmp_path, [*waiting, _tool_result("t0")]), SIZE) == (False, None)
+    assert observe.turn_done(_write(tmp_path, [*waiting, _tool_result("t1")]), SIZE) == (False, None)
+    assert observe.turn_done(_write(tmp_path, [PROMPT, _assistant("end_turn", TEXT)], tail='{"type": "user", "mess'), SIZE)[0] is True
+    assert observe.turn_done(_write(tmp_path, [{"type": "assistant", "message": "x"}]), SIZE) is None
+
+
 def test_a_broken_complete_line_is_unsure_but_a_cut_edge_is_skipped(tmp_path):
     ended = [PROMPT, _assistant("end_turn", TEXT)]
     # 改行で終わる壊れた行は、その前の応答で完了と読まない
