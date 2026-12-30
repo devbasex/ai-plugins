@@ -143,18 +143,25 @@ def build_baseline(
         *_adoptions(TITLE, title, members, lambda text: (text, body.text)),
         *_adoptions(BODY, body, members, lambda text: (title.text, text)),
     ]
-    columns: tuple[tuple[Part, Sequence[Version], int], ...] = ((TITLE, now.titles, start.title_at), (BODY, now.bodies, start.body_at))
-    later = [(part, *pair) for part, versions, at in columns for pair in zip(versions[at:], versions[at + 1 :], strict=False)]
-    unused = [Unused(part, v, _is_mechanical(old, v)) for part, old, v in later if not trusted(part, v)]
-    adopted = [
-        (part, v)
-        for part, versions, _ in columns
-        for v in versions
-        if members.role(v.by) is Role.MEMBER and issue_trail.adopts(kept, part, v)
-    ]
     changed = tuple(t for t in taken if t.before is None or content_difference(t.before, t.after) is Difference.TEXT)
-    ordered = tuple(sorted(adopted, key=lambda row: row[1].at))
-    return Baseline(title.text, body.text, tuple(sorted(unused, key=lambda u: u.version.at)), changed, ordered)
+    return Baseline(title.text, body.text, _unused_edits(now, start, trusted), changed, _adopted_versions(now, members, kept))
+
+
+def _unused_edits(now: Authorship, start: _State, trusted: Callable[[Part, Version], bool]) -> tuple[Unused, ...]:
+    """始まりの時点 `start` より後の、信じる（`trusted`）文でない書き換え（古い順）。"""
+    columns: tuple[tuple[Part, Sequence[Version]], ...] = ((TITLE, now.titles[start.title_at :]), (BODY, now.bodies[start.body_at :]))
+    later = [(part, *pair) for part, versions in columns for pair in zip(versions, versions[1:], strict=False)]
+    unused = [Unused(part, v, _is_mechanical(old, v)) for part, old, v in later if not trusted(part, v)]
+    return tuple(sorted(unused, key=lambda u: u.version.at))
+
+
+def _adopted_versions(now: Authorship, members: Members, kept: Kept) -> tuple[tuple[Part, Version], ...]:
+    """取り入れたメンバーの文（作成したときの文も。古い順）。"""
+    columns: tuple[tuple[Part, Sequence[Version]], ...] = ((TITLE, now.titles), (BODY, now.bodies))
+    adopted = [
+        (part, v) for part, versions in columns for v in versions if members.role(v.by) is Role.MEMBER and issue_trail.adopts(kept, part, v)
+    ]
+    return tuple(sorted(adopted, key=lambda row: row[1].at))
 
 
 def _is_mechanical(before: Version, after: Version) -> bool:
