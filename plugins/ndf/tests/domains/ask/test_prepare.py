@@ -172,6 +172,29 @@ def test_push_していないファイルは_対象でも資料でも根拠で�
     assert "push" in row["rewrite"] and "inline" in row["rewrite"]
 
 
+# 現状固定: 誤りの並びの順は、`prepare.prepared` を分ける前の出力から取った（#7632）
+def test_根拠と対象と資料と承認の文の誤りは_決まった順でまとめて返す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    unpushed = {"kind": "github", "place": "a.py", "title": "計画"}
+    evidence = [{"kind": "file", "ref": "none.py:1"}, OUTPUT, {"kind": "file", "ref": "a.py:1"}]
+    given = _given(
+        asks_for="approval", question="plan.md を承認するか", target=unpushed, materials=[URL_TARGET, unpushed], evidence=evidence
+    )
+    assert [(row["kind"], row["name"]) for row in _refused(capsys, given)] == [
+        ("invalid", "evidence/0/ref"),
+        ("unopenable", "target"),
+        ("unopenable", "materials/1"),
+        ("unopenable", "evidence/2/ref"),
+        ("unlisted", "question"),
+    ]
+
+
+def test_push_済みの根拠の_URL_は_ほかの根拠の間でも同じ場所に付く(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    evidence = [OUTPUT, {"kind": "file", "ref": "plan.md:3"}, OUTPUT, {"kind": "file", "ref": "plan.md:1"}]
+    item = _shown(capsys, _given(evidence=evidence))
+    base = f"https://github.com/o/r/blob/{_pushed(repo)}/plan.md"
+    assert [row["url"] if "url" in row else None for row in item["evidence"]] == [None, f"{base}#L3", None, f"{base}#L1"]
+
+
 def test_push_済みのファイルは_コミットで固定した_URL_が対象と根拠に残る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     given = _given(target={"kind": "github", "place": "plan.md:1-2", "title": "計画"}, evidence=[{"kind": "file", "ref": "plan.md:3"}])
     item = _shown(capsys, given)
