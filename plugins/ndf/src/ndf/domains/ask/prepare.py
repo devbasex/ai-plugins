@@ -39,33 +39,63 @@ def prepared(given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is
     `as_is` は、残した形のまま渡し、確かめ直さない根拠と資料の場所（`materials/0` など。`revise` で今あるものを替えないため）。
 
     返す質問は `given` の項目だけを持ち、定義したシークレットの値を伏せてある。"""
-    question, problems = dict(given), []
-    if not verify.is_request(given) and ("evidence" in given or "evidence" not in kept):
-        # 対象と資料から組む根拠は、見せるときに足す（`brief`）
-        question, problems = shape.with_excerpts({"evidence": [], **given}, cwd, as_is)
-    if verify.is_request(given) and TARGET in given and verify.FOR in given[TARGET]:
-        question[TARGET], problems = other_target.resolved(given[TARGET], cwd)
-    unread = {row["name"] for row in problems}
-    named = [
-        (f"evidence/{i}/ref", ref)
-        for i, ref in enumerate(_rows(given, "evidence"))
-        if ref["kind"] == "file" and f"evidence/{i}" not in as_is
-    ]
-    pushed = [(name, {"kind": "github", "place": ref["ref"], "title": name}) for name, ref in named if name not in unread]
+    question, problems = _with_sources_read(given, cwd, kept, as_is)
     listed = [(name, m) for name, m in _subjects(given) if name not in as_is]
-    found = materials.checked([*listed, *pushed], cwd)
+    places = [*listed, *_pushed_files(given, as_is, {row["name"] for row in problems})]
+    found = materials.checked(places, cwd)
     problems = [*problems, *found.problems, *_problems_together({**kept, **given}, cwd)]
     if problems:
         return Prepared(question, problems)
-    checked = dict(zip((name for name, _ in (*listed, *pushed)), found.materials, strict=True))
-    for name, _ in pushed:
-        question["evidence"][int(name.split("/")[1])]["url"] = checked[name]["url"]
-    if TARGET in checked:
-        question[TARGET] = checked[TARGET]
-    if MATERIALS in given:
-        question[MATERIALS] = [checked[name] if (name := f"{MATERIALS}/{i}") in checked else m for i, m in enumerate(given[MATERIALS])]
-    question = materials.redacted(question)
+    checked = dict(zip((name for name, _ in places), found.materials, strict=True))
+    question = materials.redacted(_with_checked(question, checked))
     return Prepared(question, _overflows({**kept, **question}, cwd))
+
+
+def _with_sources_read(
+    given: Mapping[str, Any], cwd: Path, kept: Mapping[str, Any], as_is: Collection[str]
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """検証リクエストなら別のリポジトリの対象を、質問なら根拠の抜粋を、実物から読んで残す形にしたものと、読めなかった所の誤り。"""
+    if verify.is_request(given):
+        return _with_other_target(given, cwd)
+    if "evidence" not in given and "evidence" in kept:  # 根拠に触らない直し
+        return dict(given), []
+    # 対象と資料から組む根拠は、見せるときに足す（`brief`）
+    return shape.with_excerpts({"evidence": [], **given}, cwd, as_is)
+
+
+def _with_other_target(given: Mapping[str, Any], cwd: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """別のリポジトリの Issue か PR を対象にした検証リクエストの、対象を残す形にしたものと、その誤り。ほかの対象はそのまま返す。"""
+    if TARGET not in given or verify.FOR not in given[TARGET]:
+        return dict(given), []
+    target, problems = other_target.resolved(given[TARGET], cwd)
+    return {**given, TARGET: target}, problems
+
+
+def _pushed_files(given: Mapping[str, Any], as_is: Collection[str], unread: Collection[str]) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """読めた根拠のファイルを、push 済みかを確かめる資料の形にしたものと、その場所。"""
+    for i, ref in enumerate(_rows(given, "evidence")):
+        name = _evidence_place(i)
+        if ref["kind"] == "file" and f"evidence/{i}" not in as_is and name not in unread:
+            yield name, {"kind": "github", "place": ref["ref"], "title": name}
+
+
+def _evidence_place(i: int) -> str:
+    return f"evidence/{i}/ref"
+
+
+def _with_checked(question: Mapping[str, Any], checked: Mapping[str, Any]) -> dict[str, Any]:
+    """確かめた結果 `checked`（場所ごと）を、対象と資料には残す形で、根拠には URL だけ入れた質問。"""
+    out = dict(question)
+    if TARGET in checked:
+        out[TARGET] = checked[TARGET]
+    if MATERIALS in question:
+        out[MATERIALS] = [checked[name] if (name := f"{MATERIALS}/{i}") in checked else m for i, m in enumerate(question[MATERIALS])]
+    if "evidence" in question:
+        out["evidence"] = [
+            {**row, "url": checked[name]["url"]} if (name := _evidence_place(i)) in checked else row
+            for i, row in enumerate(question["evidence"])
+        ]
+    return out
 
 
 def _rows(given: Mapping[str, Any], name: str) -> list[Any]:

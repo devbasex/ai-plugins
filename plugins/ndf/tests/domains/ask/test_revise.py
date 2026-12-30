@@ -290,6 +290,48 @@ def test_形の誤りと_変わらない直しと_回答の後の直しと_受�
     assert "ndf ask forward" in _refused(capsys, repo, held, background="別の話")["summary"]
 
 
+def test_オブジェクトでない直しは_最上位の誤りとして断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ident = _open(capsys, CHOICE)
+    Path("r.json").write_text("[]", encoding="utf-8")
+    got = _run(capsys, "revise", ident, "--reason", "書き誤りを直すため", "--language", "ja", "--file", "r.json")
+    assert (got["status"], _places(got)) == ("stopped", [("invalid", "(最上位)")])
+
+
+def _places(got: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(row["kind"], row["name"]) for row in got["items"]]
+
+
+FIXED_QUESTION = ("unchangeable", "question")
+HISTORY = ("history", "background")
+
+
+# 現状固定: 誤りの並びの順は、`revise.checked` を分ける前の出力から取った（#7632）
+@pytest.mark.parametrize(
+    ("given", "more", "expected"),
+    [
+        (APPROVAL, {}, [FIXED_QUESTION, ("unchangeable", "materials/0"), ("unopenable", "materials/2"), HISTORY]),
+        (
+            CHOICE,
+            {"options": [{"label": "増やす", "changes": "x が増える"}, CHOICE["options"][1]]},
+            [FIXED_QUESTION, ("unchangeable", "options"), ("unopenable", "materials/1"), HISTORY],
+        ),
+        (APPROVAL, {"blocked": ""}, [FIXED_QUESTION, ("missing", "blocked"), HISTORY]),
+    ],
+    ids=["今ある資料を替える", "選択肢の名前", "形の誤り"],
+)
+def test_誤りは_種類が混ざっても決まった順でまとめて返す(
+    repo: Path, capsys: pytest.CaptureFixture[str], given: dict[str, Any], more: dict[str, Any], expected: list[tuple[str, str]]
+) -> None:
+    missing = {"kind": "github", "place": "o/r#404", "title": "無い Issue"}
+    mixed = {"question": "環境を消すか", "background": "前回の件の続き", "materials": [MORE, missing], **more}
+    assert _places(_refused(capsys, repo, _open(capsys, given), **mixed)) == expected
+
+
+def test_変わる項目が無い直しは_最上位の誤りとして断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ident = _open(capsys, CHOICE)
+    assert _places(_refused(capsys, repo, ident, background=CHOICE["background"])) == [("invalid", "(最上位)")]
+
+
 def test_回答より後の時刻の直しは_重ねない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ident = _open(capsys, CHOICE)
     _run(capsys, "answer", ident, "--option", "足す")

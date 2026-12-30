@@ -105,30 +105,48 @@ def checked(question: Mapping[str, Any], given: Any, why: Why, cwd: Path) -> Che
         return Checked({}, [_misgiven("(最上位)", "変える項目だけを持つ JSON のオブジェクトを渡す")], [])
     scope, now = _revisable(question), _revised_part(question)
     allowed = scope.edits | scope.adds
-    bad = [
-        _fixed(name, _in_one_line(value), f"この質問では直せない（直せる項目: {'・'.join(sorted(allowed))}）")
-        for name, value in given.items()
-        if name not in allowed
-    ]
+    refused = _unchangeable(given, allowed)
     fields = {name: value for name, value in given.items() if name in allowed}
     merged = {**_as_input(now), **fields}
-    form = shape.REQUEST if verify.is_request(now) else shape.INPUT
-    misshapen = [row for row in shape.problems(merged, form) if _item_of(row) in fields]
-    as_is: frozenset[str] = frozenset()
-    if not misshapen:
-        bad += _changed_frame(now, fields)
-        fields, as_is, lost = _with_kept_rows(now, fields, scope.adds)
-        bad += lost
-    said = wording.check({**merged, **fields, _REASON: why.reason}, why.language, cwd)
-    stops, notices = ([row for row in rows if _is_written(row, fields, as_is)] for rows in said)
-    if not misshapen:
-        fields, unopened = _prepared(now, fields, cwd, as_is)
-        bad += unopened
-    changed = {name: value for name, value in fields.items() if name not in now or value != now[name]}
-    problems = [*bad, *misshapen, *stops]
+    misshapen = _misshapen(merged, fields)
+    if misshapen:
+        # 形の崩れた項目は、今あるものとも実物とも比べられない
+        stops, notices = _wording_rows(merged, fields, frozenset(), why, cwd)
+        return Checked(_changed(now, fields), [*refused, *misshapen, *stops], notices)
+    whole, as_is, lost = _with_kept_rows(now, fields, scope.adds)
+    stops, notices = _wording_rows({**merged, **whole}, whole, as_is, why, cwd)
+    ready, unopened = _prepared(now, whole, cwd, as_is)
+    changed = _changed(now, ready)
+    problems = [*refused, *_changed_frame(now, fields), *lost, *unopened, *stops]
     if not problems and not changed:
         problems = [_misgiven("(最上位)", "変わる項目が無い。変える項目の新しい値を渡す")]
     return Checked(changed, problems, notices)
+
+
+def _unchangeable(given: Mapping[str, Any], allowed: frozenset[str]) -> list[dict[str, str]]:
+    """この質問では直せない項目を渡している所。"""
+    reason = f"この質問では直せない（直せる項目: {'・'.join(sorted(allowed))}）"
+    return [_fixed(name, _in_one_line(value), reason) for name, value in given.items() if name not in allowed]
+
+
+def _misshapen(merged: Mapping[str, Any], fields: Mapping[str, Any]) -> list[dict[str, str]]:
+    """直しを重ねた中身 `merged` の形の誤りのうち、この直しの項目 `fields` のもの。"""
+    form = shape.REQUEST if verify.is_request(merged) else shape.INPUT
+    return [row for row in shape.problems(merged, form) if _item_of(row) in fields]
+
+
+def _wording_rows(
+    merged: Mapping[str, Any], fields: Mapping[str, Any], as_is: frozenset[str], why: Why, cwd: Path
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """この直しで書いた文と理由の、言い方の直す所と、止めずに知らせる所。"""
+    said = wording.check({**merged, _REASON: why.reason}, why.language, cwd)
+    stops, notices = ([row for row in rows if _is_written(row, fields, as_is)] for rows in said)
+    return stops, notices
+
+
+def _changed(now: Mapping[str, Any], fields: Mapping[str, Any]) -> dict[str, Any]:
+    """今の値と違う項目だけ。"""
+    return {name: value for name, value in fields.items() if name not in now or value != now[name]}
 
 
 def _revised_part(question: Mapping[str, Any]) -> dict[str, Any]:
