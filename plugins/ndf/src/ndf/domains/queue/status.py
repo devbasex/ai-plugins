@@ -60,6 +60,7 @@ from ndf.domains.queue import (
     doc_split,
     events,
     health,
+    issue_notes,
     issue_rows,
     open_pulls,
     operations,
@@ -592,6 +593,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
         dependency_patrol.KEY: dependency_patrol.dependencies_status(entry),  # 依存の種類ごとの更新の担当と理由（#7705）
         patrol_times.KEY: entry[patrol_times.KEY],  # サブリポジトリの巡回の種類・頻度・次の時期（#7272）
+        **issue_notes.repo_notes(main, entry),  # メンバーの一覧を使えない理由と、開発に渡していないコメントの件数（#7751）
     }
 
 
@@ -732,6 +734,7 @@ _STATE_CLAUSES = (
     _newer_said,
     _patrols_said,
     _dependencies_said,
+    issue_notes.notes_said,
 )
 
 

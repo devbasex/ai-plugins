@@ -383,6 +383,8 @@ class Job:
     def _comments_note(self) -> str:
         """本文の後ろに足す、渡せるコメントの章と、管理先へ読みに行かない決まり（#7644）。AI を呼ぶたびに読み直す。"""
         handed = self.outside.comments_for_ai(self.number)
+        if changed := issue_comments.changed_left(self.data, handed.left):
+            self.save(**changed)
         if handed.told:
             self.say(handed.told)
         return "".join(f"\n\n{part}" for part in (handed.section, issue_comments.ONLY_GIVEN) if part)
