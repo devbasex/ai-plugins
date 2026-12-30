@@ -198,10 +198,8 @@ def _sort_run(
     スロットを待つ続きは（承認の材料を作り直す続きも。#6590）続きのまま残し、動き出したか終わったものは続きから外す（スロットの数を実際に合わせる。#5976）。
     見回りで流し直す続き（`CHECK_MISSING`）は `patrol` にも置き、スロットの空きを待たずに起動させる（#6098）。"""
     waited = number in entry[AGAIN]
-    entry.setdefault(PATROL, [])  # 前の形の計画の途中の周には項目が無い
-    entry.setdefault(CONTINUES, [])
-    entry.setdefault(LOST_RUNS, [])
-    entry.setdefault(CUT, [])
+    for key in (PATROL, CONTINUES, LOST_RUNS, CUT):  # 前の形の計画の途中の周には項目が無い
+        entry.setdefault(key, [])
     forget_lost_elsewhere(entry, number, step)
     known = _known_stall(entry, number, got, step)
     drop_number(entry, AGAIN, number)
