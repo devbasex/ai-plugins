@@ -108,9 +108,9 @@ class FakeChecks:
 
 
 def _inherit(monkeypatch, tmp_path, name: str) -> None:
-    """中継の子の環境（中継が確定した起動先 `NDF_CLAUDE_ACCOUNT` と、中継のマーカー `NDF_RELAY_DIR`）を作る。"""
+    """中継の子の環境（中継が確定した起動先 `NDF_CLAUDE_ACCOUNT` と、中継の子の会話の ID `NDF_RELAY_SESSION`）を作る。"""
     monkeypatch.setenv("NDF_CLAUDE_ACCOUNT", name)
-    monkeypatch.setenv("NDF_RELAY_DIR", str(tmp_path / "relay"))
+    monkeypatch.setenv("NDF_RELAY_SESSION", "s1")
 
 
 def test_a_gate_that_cannot_be_spawned_ends_without_launching(tmp_path, monkeypatch):

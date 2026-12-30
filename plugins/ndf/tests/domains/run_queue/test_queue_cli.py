@@ -162,9 +162,13 @@ def test_作り直す前のコンテナの記録が残っていても_ndf_queue_
     _old_container_runner(folder, monkeypatch, "machine-a")
     _short_limit(monkeypatch)  # 前のコンテナへ足しに行く退行では、起動の待ちを短く切って落とす
     turned: list[int] = []
+    # 中継の会話から始めても、計画が起動する子の環境に親の会話の記録の保存先と起動の ID を残さない（#7709）
+    monkeypatch.setenv("NDF_RELAY_DIR", str(repo))
+    monkeypatch.setenv("NDF_RELAY_LAUNCH", "a" * 32)
 
     def turn(_folder: Path, _world: object, _repos: object = None) -> dict[str, Any]:
         turned.append(json.loads((folder / queue_cli.runner.RUNNER).read_text())["pid"])
+        assert not {"NDF_RELAY_DIR", "NDF_RELAY_LAUNCH"} & set(os.environ)
         return {queue_cli.NEWER_VERSION: {"from": "1", "to": "2", "entrypoint": "/nonexistent/ndf"}}  # 1 周で計画を終える
 
     monkeypatch.setattr(plan, "turn", turn)
@@ -198,13 +202,15 @@ def test_detach_は_tmux_の中の繰り返しで_ndf_queue_を同じ引数で�
 
         def start(self, name: str, main: Path, command: list[str], env: object) -> Any:
             started.append(command)
+            assert env == {"NDF_RELAY_SESSION": "s1", "KEEP": "1"}  # 中継の記録の保存先と起動の ID は渡さない（#7709）
             return SimpleNamespace(ok=True)
 
     monkeypatch.setattr(detach, "server", lambda environ, name: FakeTmux())
     monkeypatch.setattr(identity, "entrypoint", lambda _root: Path("/bin/ndf"))
     main, folder = tmp_path / "repo", tmp_path / "rec"
     main.mkdir()
-    got = detach.start_detached(["--concurrency", "2"], [], main, folder, {}, sub="queue")
+    environ = {"NDF_RELAY_DIR": "/relay", "NDF_RELAY_LAUNCH": "a" * 32, "NDF_RELAY_SESSION": "s1", "KEEP": "1"}
+    got = detach.start_detached(["--concurrency", "2"], [], main, folder, environ, sub="queue")
     assert got.session is not None
     mark = str(folder / detach.FOLDER / f"{got.session.name}.json")
     [command] = started
