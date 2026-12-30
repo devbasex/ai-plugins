@@ -23,6 +23,7 @@ _SKILL_ROOT = Path(__file__).resolve().parent.parent
 if str(_SKILL_ROOT) not in sys.path:
     sys.path.insert(0, str(_SKILL_ROOT))
 
+from playwright_kit.exit_codes import EXIT_NOT_CHECKED  # noqa: E402
 from playwright_kit.web_vitals import THRESHOLDS, judge, measure_page  # noqa: E402
 
 
@@ -35,35 +36,36 @@ def measure(
     headless: bool = True,
     observe_ms: int = 5000,
 ) -> dict[str, Any]:
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
-        ctx_kwargs: dict[str, Any] = {"ignore_https_errors": True}
-        if storage_state:
-            ctx_kwargs["storage_state"] = storage_state
-        if device_name:
-            device = p.devices.get(device_name)
-            if not device:
-                browser.close()
-                return {"url": url, "error": f"unknown device: {device_name}"}
-            ctx_kwargs.update(device)
+    """1 つの URL を計測する。計測できなかったときは `error` に理由を入れて返す。"""
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=headless)
+            ctx_kwargs: dict[str, Any] = {"ignore_https_errors": True}
+            if storage_state:
+                ctx_kwargs["storage_state"] = storage_state
+            if device_name:
+                device = p.devices.get(device_name)
+                if not device:
+                    browser.close()
+                    return {"url": url, "error": f"unknown device: {device_name}"}
+                ctx_kwargs.update(device)
 
-        context = browser.new_context(**ctx_kwargs)
-        page = context.new_page()
-        try:
+            page = browser.new_context(**ctx_kwargs).new_page()
             page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
-        except Exception as exc:
+            metrics = measure_page(page, observe_ms=observe_ms)
             browser.close()
-            return {"url": url, "error": str(exc)}
+    except Exception as exc:
+        return {"url": url, "error": str(exc) or repr(exc)}
 
-        metrics = measure_page(page, observe_ms=observe_ms)
-        browser.close()
-        return {
-            "url": url,
-            "device": device_name or "desktop",
-            "metrics": metrics,
-            "judgement": {k: judge(k, v) for k, v in metrics.items()},
-            "thresholds": THRESHOLDS,
-        }
+    if not metrics:
+        return {"url": url, "error": "Web Vitals の計測に失敗し、指標を 1 つも取れませんでした"}
+    return {
+        "url": url,
+        "device": device_name or "desktop",
+        "metrics": metrics,
+        "judgement": {k: judge(k, v) for k, v in metrics.items()},
+        "thresholds": THRESHOLDS,
+    }
 
 
 def main() -> int:
@@ -88,6 +90,7 @@ def main() -> int:
         for u in urls
     ]
 
+    errors = [r for r in results if "error" in r]
     has_poor = any(any(v == "poor" for v in r.get("judgement", {}).values()) for r in results)
 
     text = json.dumps(results, indent=2, ensure_ascii=False)
@@ -100,12 +103,16 @@ def main() -> int:
                     "output": str(args.output),
                     "count": len(results),
                     "has_poor": has_poor,
+                    "errors": errors,
                 },
                 ensure_ascii=False,
             )
         )
     else:
         sys.stdout.write(text + "\n")
+    if errors:
+        print(f"検査できなかった URL: {len(errors)}", file=sys.stderr)
+        return EXIT_NOT_CHECKED
     return 1 if args.fail_on_poor and has_poor else 0
 
 
