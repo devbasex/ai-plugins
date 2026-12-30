@@ -111,7 +111,7 @@ def _commit(main: Path, files: dict[str, str]) -> None:
         (main / name).parent.mkdir(exist_ok=True)
         (main / name).write_text(text, encoding="utf-8")
     git_sandbox.sh(main, "add", ".")
-    git_sandbox.sh(main, "commit", "-q", "-m", "変える")
+    git_sandbox.sh(main, "commit", "-q", "-m", "変える", identity=True)
 
 
 def _place(repo: Git, hub: Hub) -> di.Place:
