@@ -73,6 +73,7 @@ from ndf.domains.queue import (
     debt_first,
     decisions,
     design_moves,
+    earlier_asks,
     filed,
     holds,
     open_pulls,
@@ -396,6 +397,12 @@ def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
             applied = world.apply_decision(main, question)
             start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
             decisions.keep_applied(main, question["id"], applied)
+    for question in earlier_asks.unwritten_replies(entry):  # 先に人へ出ていた質問への回答（#7730）
+        number = question[decisions.DECIDE]["issue"]
+        with _keep_previous(f"{issue_name(entry, number)} の承認の質問への回答で Issue を変えられない"):
+            applied = world.apply_decision(main, question)
+            start_waits.keep_baseline(entry[WAITS], number, applied["before"], applied["after"])
+            earlier_asks.drop_answered(entry, number)
 
 
 def _settled_line(question: Mapping[str, Any]) -> str:
@@ -424,11 +431,15 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     1 つだけ出す（#6437・#6488）。人だけが回答する行（設計の承認など）は、判断を待たずに上げて同じ周で出す（#6640）。
     決まった行の上げた記録は消す。出せなければ次のサイクルで出し直す。保留した Issue の行は、保留を外すまで問わない
     （引き渡しの元が終わらせる Issue を、受け取った側でもう一度問わない。#7593）。
-    質問を出した後に、同じ承認の先の質問を引き継ぐ（`referee.hand_over_asks`。#7639）。"""
+    同じ承認の質問が先に人へ出ていれば、その回答で行が決まるので質問にしない（`earlier_asks`。#7730）。それで決まらない先の質問は、
+    質問を出した後に引き継ぐ（`referee.hand_over_asks`。#7639）。"""
     referee.prune_decisions(entry)
-    referee.escalate_gates(entry)
+    covered = earlier_asks.rows_left_to_asks(entry)
+    referee.escalate_gates(entry, covered)
     up, held = referee.decision_reasons(entry), person_held(entry)
-    for number, condition in [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up and k[0] not in held]:
+    for number, condition in [
+        k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up and k not in covered and k[0] not in held
+    ]:
         with _keep_previous(f"{issue_name(entry, number)} の決めることを質問にできない"):
             world.ask_decision(main, number, condition, up[(number, condition)])
     if entry["asks"]:

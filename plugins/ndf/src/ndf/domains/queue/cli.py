@@ -318,7 +318,7 @@ def _add_ask_options(p: argparse.ArgumentParser, one: Any) -> None:
         SOURCE_OPTION,
         choices=(instructions.PERSON, instructions.ORGANIZER),
         help="--ask の要望が、人の指示を伝えたもの（person）か、オーガナイザー自身の判断（organizer）か。person のときだけ、挙げた Issue の"
-        "テーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う。どちらでも要望の中身は反映する。organizer の順の頼みは、人が決めた順を"
+        "テーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う（承認の質問への回答は、AI の会話の外で打てば person と同じ）。どちらでも要望の中身は反映する。organizer の順の頼みは、人が決めた順を"
         "崩すなら断る。--order に付けると、その並び順をだれが決めたかを示す（省けば、AI の会話の中なら organizer、ほかは person）",
     )
 
@@ -551,10 +551,9 @@ def _send_wish(folder: Path, main: Path, text: str, source: Optional[str]) -> in
     notes = importlib.import_module("ndf.domains.run.assignees").notes_before_run
     for target, said in texts.items():  # 名指しした Issue は担当者に関わらず流すので、ほかの人の担当なら流す前に知らせる（#7115）
         warnings += notes(functools.partial(_tracker_at, Path(target)), wish_runs.run_numbers(said))
+    teller = {instructions.SAID_BY: source, instructions.TYPED_BY: _source_or_typist(source)}
     for target, said in texts.items():
-        sent = runner.send_or_wait(
-            folder, {"kind": "request", "repo": target, "text": said, "at": record.now(), instructions.SAID_BY: source, **_typed_in()}
-        )
+        sent = runner.send_or_wait(folder, {"kind": "request", "repo": target, "text": said, "at": record.now(), **teller, **_typed_in()})
         if sent is None:
             return _report_unsent(folder, "送る")
     summary = f"要望を {sent} へ送った。流す・順を変えるだけの要望はすぐに、ほかは次の判断で反映し、反映したか断ったかは ndf supervisor --wait と --status で読める{_THEME_NOTES[source == instructions.PERSON]}"
@@ -572,8 +571,8 @@ def _reflect_answers(main_dir: Path, entry: Optional[dict[str, Any]]) -> dict[st
     return reflect_answers.main(main_dir, entry, runner.live_runner(places.resolve("ndf-queue", main_dir)) is not None)
 
 
-def _order_source(given: Optional[str]) -> str:
-    """待機中の並び順をだれが決めたか。`--source` が無ければ、AI の会話の中で打ったものはオーガナイザー、ほかは人とみなす（#7696）。"""
+def _source_or_typist(given: Optional[str]) -> str:
+    """待機中の並び順か、承認の質問への回答を、だれが決めたか。`--source` が無ければ、AI の会話の中で打ったものはオーガナイザー、ほかは人とみなす（#7696）。"""
     return given or (instructions.ORGANIZER if window_kind.ai_session(os.environ) else instructions.PERSON)
 
 
@@ -845,7 +844,7 @@ def _send_to_plan(args: argparse.Namespace, folder: Path, main_dir: Path) -> Opt
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask, args.source)
     if args.order is not None:
-        return _send_order(folder, main_dir, args.order, _order_source(args.source))
+        return _send_order(folder, main_dir, args.order, _source_or_typist(args.source))
     if args.approve is not None or args.reject is not None:
         return _send_answer(folder, main_dir, args)
     if (holding := person_hold_commands.hold_asked(args)) or transfer_commands.transfer_asked(args):
