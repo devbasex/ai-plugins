@@ -58,7 +58,7 @@ from ndf.domains.queue.own_locks import LockOps, move_issue_first
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of, tells_out_of_scope
 from ndf.domains.queue.shape import (
-    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, ORDER, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
+    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, CUT_OFF, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, NOT_ADMITTED, ORDER, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
     RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS, verify_filed,
 )  # fmt: skip
 from ndf.domains.release import ndf_settings
@@ -371,10 +371,10 @@ class World(
             return {}
         notes = stops.read(self._run_folder(main), numbers)
         unseen = {n for n, note in notes.items() if note["kind"] == stops.CHECK_MISSING}
-        cut = {n for n, note in notes.items() if note["kind"] == stops.OUTAGE}
+        noted = {n: str(note["kind"]) for n, note in notes.items() if note["kind"] in (CUT_OFF, NOT_ADMITTED)}
         # ほかのマシンの子の記録で始めなかった Issue は、落ちた（lost）でなく止まりと読む（#6184）
         rows = [report.with_stop(r, notes[n]) if (n := int(r["name"][1:])) in notes else r for r in self._rows(main, numbers)]
-        return run_progress.read_states(rows, numbers, unseen=unseen, cut=cut, **self._watch(main))
+        return run_progress.read_states(rows, numbers, unseen=unseen, noted=noted, **self._watch(main))
 
     def code_left(self, main: str, numbers: Sequence[int]) -> dict[int, int]:
         """`partial` で終わり、残りにコードの作業があり流し直せる（`leftover.waits` が偽）Issue → 残りの受け入れ条件の件数（#6557・#6608）。"""

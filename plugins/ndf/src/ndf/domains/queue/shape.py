@@ -41,7 +41,10 @@ FROZEN = "frozen"
 LAUNCH = "launch"
 # 管理先か AI の API に接続できずに止まった `ndf run` の状態。失敗に数えず、接続が戻ったら続きから流す（#7642）
 CUT_OFF = stops.OUTAGE
-STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN, CUT_OFF})
+# Issue の題と本文に承認が無いか、管理先を読めないので止まった `ndf run` の状態と、その Issue を承認まで待たせる計画のリポジトリの項目。
+# 失敗に数えず、判断へも渡さず、承認の後に続きから流す（`unapproved`。#7680）
+NOT_ADMITTED, UNAPPROVED = stops.ISSUE_APPROVAL, "unapproved"
+STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN, CUT_OFF, NOT_ADMITTED})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
 # 計画のリポジトリの、マージを待つ間スロットを返している流している Issue と、そのうち AI の工程へ戻るためにスロットを求めている Issue の項目（#6641）
@@ -259,7 +262,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None, CUT: [],
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
     }  # fmt: skip
 
@@ -355,7 +358,13 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
     """このマシンの計画が持つ Issue。"""
     asked = [*entry["asks"], *entry[APPROVALS], *entry[ANSWERS]]  # 承認を待つ・回答を渡す前の Issue も、このマシンが流し直す
     rows = [*entry["stuck"], *asked]
-    return [*entry["running"], *entry[AGAIN], *(r["issue"] for r in rows), *handed_issues(entry), *entry["queue"]]
+    others = [*handed_issues(entry), *sorted(unapproved_issues(entry))]
+    return [*entry["running"], *entry[AGAIN], *(r["issue"] for r in rows), *others, *entry["queue"]]
+
+
+def unapproved_issues(entry: Mapping[str, Any]) -> set[int]:
+    """Issue の承認が無いために止まり、承認を待つ Issue（#7680）。前の形の計画の途中の周には項目が無いので空。"""
+    return {row["issue"] for row in entry[UNAPPROVED]} if UNAPPROVED in entry else set()
 
 
 def escalated_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:

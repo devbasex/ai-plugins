@@ -153,6 +153,7 @@
     "計画のリポジトリ/theme_told": "list",
     "計画のリポジトリ/themes": "list",
     "計画のリポジトリ/tracker": "NoneType",
+    "計画のリポジトリ/unapproved": "list",
     "計画のリポジトリ/unblock": "list",
     "計画のリポジトリ/unjudged": "list",
     "計画のリポジトリ/urgent": "list",

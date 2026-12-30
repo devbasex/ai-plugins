@@ -82,12 +82,14 @@ from ndf.domains.queue.shape import (
     ORDER_HEAD,
     PARENTS,
     PEOPLE,
+    UNAPPROVED,
     UNBLOCK,
     URGENT,
     VERIFYING,
     WAITS,
     debt_issues,
     drop_row,
+    drop_rows,
     handed_issues,
     handing_over,
     held_here,
@@ -100,6 +102,7 @@ from ndf.domains.queue.shape import (
     urgent_issues,
     verify_filed,
     verify_issues,
+    unapproved_issues,
     verifying_issues,
     waiting_issues,
 )
@@ -539,6 +542,20 @@ def _keep_urgent(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> 
     entry[URGENT] = sorted(((urgent_issues(entry) - _named(wishes)) | asked) & {*entry["queue"], *entry[UNBLOCK]})
 
 
+def _awaiting_approval(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) -> set[int]:
+    """判断が流さず閉じない、承認か回答を待つ Issue（#6235）。Issue の承認を待つもの（#7680）は、人が要望で挙げたときだけ、承認を待たずに
+    `ndf run` に照らし直させるので入れない。"""
+    return {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])} | (unapproved_issues(entry) - _named(wishes))
+
+
+def _drop_stops(entry: dict[str, Any], moved: set[int], waiting: set[int]) -> None:
+    """キューへ入れたか閉じた Issue `moved` を、止まりと Issue の承認待ちから外す。条件待ちと人の要望などで待たせた Issue `waiting` は、
+    停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782・#6803）。"""
+    drop_rows(entry, "stuck", moved | waiting)
+    entry.setdefault(UNAPPROVED, [])  # 前の形の計画の途中の周には項目が無い
+    drop_rows(entry, UNAPPROVED, moved)
+
+
 def settle_answer(
     world: World, main: str, entry: dict[str, Any], judged: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]
 ) -> list[str]:
@@ -558,7 +575,7 @@ def settle_answer(
     closing = [c["issue"] for c in answer["close"]]
     removals = answer["remove_blocked_by"] if "remove_blocked_by" in answer else []  # 前のバージョンの判断の回答は持たない
     outside = _outside_chosen(entry, answer, removals, errors)
-    approving = {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])}  # 承認・回答を待つ Issue も閉じない（#6235）
+    approving = _awaiting_approval(entry, wishes)
     unclosable = _refuse_closing(entry, closing, approving, errors)
     _wait_for_people(world, main, entry, answer, wishes, errors)
     people = set(entry[PEOPLE])
@@ -589,8 +606,7 @@ def settle_answer(
     _append_all(world, main, entry, answer, at_release, errors)
     _move_first(world, main, entry, answer, wishes, errors)
     entry["queue"], entry["asks"] = queue, [*handing_over(entry, closed), *asks]
-    # 条件待ちと人の要望で待たせた Issue は停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782・#6803）
-    entry["stuck"] = [s for s in entry["stuck"] if s["issue"] not in set(queue) | closed | blocked | waiting | held]
+    _drop_stops(entry, set(queue) | closed, blocked | waiting | held)
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)

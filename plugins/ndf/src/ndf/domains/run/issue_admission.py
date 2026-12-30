@@ -479,6 +479,18 @@ def _keep_waiting(main: Path, number: int, content: Optional[str]) -> bool:
     return kept
 
 
+def is_approved_since(main: Path, number: int, since: datetime) -> bool:
+    """時刻 `since` 以後に、Issue `number` の承認の質問へ「承認する」と回答し、証跡を書く処理まで済んだか。管理先は読まない。
+    質問の後に題か本文が変わっていて証跡にしなかった回答（`reflect.STALE`）も含める。もう一度流して、新しい内容を確かめるためである。"""
+    return any(
+        q["answer"]["option"] == issue_ask.APPROVE
+        and datetime.fromisoformat(q["answer"]["at"]) >= since
+        and _applied_file(main, q).exists()
+        for q in _questions(main, number)
+        if q["state"] == files.ANSWERED
+    )
+
+
 def write_answer_trail(issues: Tracker, main: Path, question: dict[str, Any]) -> str:
     """回答した承認の質問 `question` から、証跡のコメントを書く。書いたか（`reflect.RECORDED`）、質問の後に題か本文が変わったので承認にしなかったか
     （`reflect.STALE`）を残して返す。管理先を読み書きできなければ例外で、次に呼んだときにやり直す。"""
