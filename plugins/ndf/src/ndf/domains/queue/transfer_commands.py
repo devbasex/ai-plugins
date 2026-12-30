@@ -224,13 +224,21 @@ def _take_back_refusal(place: transfer_settle.Place, chapters: Sequence[_Chapter
     return None
 
 
+def _chapters_to_fix(
+    place: transfer_settle.Place, groups: Sequence[Mapping[str, Any]], back: Sequence[int], gone: bool
+) -> tuple[list[_Chapter], Optional[str]]:
+    """渡した組 `groups` のうち、取り戻す Issue `back` を含む組の章と、取り戻せない理由。"""
+    found = [_chapter_of(place, group) for group in groups if set(group["issues"]) & set(back)]
+    chapters = [chapter for chapter, _why in found if chapter is not None]
+    why = next((why for _chapter, why in found if why is not None), None)
+    return chapters, why or _take_back_refusal(place, chapters, back, gone)
+
+
 def _take_back(desk: Desk, place: transfer_settle.Place, numbers: list[int], gone: bool) -> dict[str, Any]:
     groups = transfers.read_groups(place.runs)
     marks = transfers.group_by_issue(groups)
     back, ignored = [n for n in numbers if n in marks], [n for n in numbers if n not in marks]
-    found = [_chapter_of(place, group) for group in groups if set(group["issues"]) & set(back)]
-    chapters = [chapter for chapter, _why in found if chapter is not None]
-    why = next((why for _chapter, why in found if why is not None), None) or _take_back_refusal(place, chapters, back, gone)
+    chapters, why = _chapters_to_fix(place, groups, back, gone)
     if why is not None:
         return desk.refuse(f"1 件も戻していない: {why}")
     for chapter in chapters:  # 先が受け取れないように、渡した印より先に章を直す

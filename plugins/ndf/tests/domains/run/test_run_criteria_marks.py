@@ -14,7 +14,7 @@ from typing import Any, Mapping, Optional
 import pytest
 from ndf.adapters.github import Pull
 from ndf.domains.queue import failures
-from ndf.domains.run import criteria_marks, flow, issues, leftover, stops
+from ndf.domains.run import criteria_marks, flow, issues, leftover, requirement_gate, stops
 from ndf.domains.run.outside import Answer
 from ndf.domains.run.spend import Spend
 
@@ -259,3 +259,60 @@ def test_満たされない条件に_check_と_human_の形でない行が混ざ
     data = drive(repo, outside)
     assert data["status"] == flow.STOPPED and data["reason"].startswith(stops.NO_CHANGE)
     assert outside.waited == []
+
+
+# --- 直すべき設計の PR（`redesign_of`）の現状固定（#7621）。期待値の根拠は、分ける前の実装の出力 -----------------------------
+
+OLD, NEW = ("decide: 設計の承認: https://github.com/o/r/pull/" + n for n in ("70", "71"))
+EARLY, MIDDLE, LATE = (f"オーナー・2026-12-29T{at}:00+00:00" for at in ("10:00", "11:00", "12:00"))
+ASKED_CHANGE = f"- [x] {OLD}（変更要求: {MIDDLE}）"
+
+
+def _said(*rows: str, progress: tuple[str, ...] = ()) -> str:
+    """着手の条件の行が `rows` で、`## 進行` の行が `progress` の本文。"""
+    return "\n".join(["本文", "", "## 着手の条件", "", *rows, "", "## 進行", "", *progress, ""])
+
+
+@pytest.mark.parametrize(
+    ("body", "design"),
+    [
+        (None, None),
+        ("本文\n", None),
+        (_said("- [x] human: 開発役が見る", progress=(f"- 変更要求: {OLD}（{MIDDLE}）",)), None),
+        (_said(f"- [x] {OLD}（承認する: {MIDDLE}）"), None),
+        (_said(ASKED_CHANGE), "https://github.com/o/r/pull/70"),
+        (_said(ASKED_CHANGE, "- human: 開発役が見る"), "https://github.com/o/r/pull/70"),
+        (_said(ASKED_CHANGE, f"- {NEW}"), None),
+        (_said(ASKED_CHANGE, f"- {OLD}"), "https://github.com/o/r/pull/70"),
+        (_said(f"- [x] {OLD}（{requirement_gate.REPLACED}）", progress=(f"- 変更要求: {OLD}（{MIDDLE}）",)), None),
+        (_said(f"- [x] {OLD}（{requirement_gate.WITHDRAWN}）", progress=(f"- 変更要求: {OLD}（{MIDDLE}）",)), None),
+        (_said(f"- [x] {OLD}（承認する: {EARLY}）", progress=(f"- 変更要求: {NEW}（{MIDDLE}）",)), None),
+        (_said(ASKED_CHANGE, progress=(f"- 承認する: {OLD}（{LATE}）",)), None),
+        (
+            _said(ASKED_CHANGE, progress=(f"- 承認する: {OLD}（{MIDDLE}）", f"- 変更要求: {OLD}（{LATE}）")),
+            "https://github.com/o/r/pull/70",
+        ),
+        (
+            _said(f"- [x] {OLD}（変更要求: {EARLY}）", progress=(f"- 承認する: {OLD}（{MIDDLE}）", f"- 変更要求: {OLD}（{LATE}）")),
+            "https://github.com/o/r/pull/70",
+        ),
+    ],
+    ids=[
+        "本文が無い",
+        "着手の条件が無い",
+        "設計の承認の行が無い",
+        "承認だけ",
+        "変更要求だけ",
+        "設計でない条件だけが回答待ち",
+        "直した設計の承認が回答待ち",
+        "同じ設計のチェックの無い行が残る",
+        "要求の承認へ移した",
+        "取り下げた",
+        "別の設計への変更要求",
+        "変更要求の後に承認",
+        "承認が変更要求と同じ時刻",
+        "承認の後にもう一度変更要求",
+    ],
+)
+def test_7621_直すべき設計の_PR_は_回答の行と時刻で決まる(body: Optional[str], design: Optional[str]) -> None:
+    assert criteria_marks.redesign_of(body) == design

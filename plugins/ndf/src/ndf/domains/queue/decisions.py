@@ -386,25 +386,56 @@ def unapplied_decisions(main: str) -> list[dict[str, Any]]:
     ]
 
 
+class _Reply(NamedTuple):
+    """Issue `number` の決めること `condition` への回答。`stamp` は回答した人と日時。"""
+
+    number: int
+    condition: str
+    option: str
+    note: Optional[str]
+    stamp: str
+
+    @property
+    def mark(self) -> str:
+        """チェックを付けた行の末尾に書く、選択肢と回答した人・日時。"""
+        return f"{self.option}: {self.stamp}"
+
+
+def _reply_of(answered: Mapping[str, Any]) -> _Reply:
+    answer, decided = answered["answer"], answered[DECIDE]
+    stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
+    return _Reply(int(decided["issue"]), decided[CONDITION], answer["option"] or CHANGE, answer["note"], stamp)
+
+
+def _mark_condition(issues: verifications.Issues, reply: _Reply, body: str) -> bool:
+    """本文 `body` の `## 着手の条件` の行に回答を写す。その行があったかを返す。"""
+    checked = start_conditions.check_condition(body, reply.condition, reply.mark)
+    if checked is not None and checked != body:
+        issues.put_in_body(reply.number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
+    elif checked is None and reply.option == CHANGE and names_design(reply.condition) and not _has_design_row(body):
+        # 作りを始めた後に着手の条件が書き直され、設計の承認の行が無い（#7602）
+        start_conditions.add_line(issues, reply.number, HEADING, f"- [x] {reply.condition}（{reply.mark}）")
+    return checked is not None
+
+
+def _mark_criteria(issues: verifications.Issues, reply: _Reply) -> None:
+    """`## 受け入れ条件` のうち、回答で済んだ行にチェックを付ける。"""
+    design = names_design(reply.condition)
+    # 直した設計と要求の承認はもう一度問うので、満たしたことにしない（#7192・#7075）
+    if reply.option != CHANGE or not (design or requirement_gate.is_requirement(reply.condition)):
+        _check_criteria(issues, reply.number, reply.condition, reply.mark)
+    if reply.option == APPROVE and design:  # 承認だけを待っていた受け入れ条件を済みにする（#7400）
+        _put_criteria(issues, reply.number, design_only.approved_body(issues.body(reply.number)))
+
+
 def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> dict[str, Any]:
     """回答で対象の Issue を変え、変えた結果を返す。`before`・`after` は変える前と後の本文の `## 進行`。"""
-    answer, decided = answered["answer"], answered[DECIDE]
-    number, condition = int(decided["issue"]), decided[CONDITION]
-    option, note = answer["option"] or CHANGE, answer["note"]
-    stamp = f"{answer['by'] or '回答した人の名前なし'}・{answer['at']}"
+    reply = _reply_of(answered)
+    number, condition, option, note, stamp = reply
     body = issues.body(number)
     before = leftover.progress_of(body)
-    checked = start_conditions.check_condition(body, condition, f"{option}: {stamp}")
-    if checked is not None and checked != body:
-        issues.put_in_body(number, HEADING, f"{HEADING}\n\n{start_conditions.section_text(checked, HEADING)}\n")
-    elif checked is None and option == CHANGE and names_design(condition) and not _has_design_row(body):
-        # 作りを始めた後に着手の条件が書き直され、設計の承認の行が無い（#7602）
-        start_conditions.add_line(issues, number, HEADING, f"- [x] {condition}（{option}: {stamp}）")
-    # 直した設計と要求の承認はもう一度問うので、満たしたことにしない（#7192・#7075）
-    if option != CHANGE or not (names_design(condition) or requirement_gate.is_requirement(condition)):
-        _check_criteria(issues, number, condition, f"{option}: {stamp}")
-    if option == APPROVE and names_design(condition):  # 承認だけを待っていた受け入れ条件を済みにする（#7400）
-        _put_criteria(issues, number, design_only.approved_body(issues.body(number)))
+    checked = _mark_condition(issues, reply, body)
+    _mark_criteria(issues, reply)
     said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
     start_conditions.add_line(issues, number, leftover.PROGRESS_SECTION, said)
     if option == CHANGE and note:
@@ -416,7 +447,7 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
         "issue": issues.link(number),
         "number": number,
         "option": option,
-        "checked": checked is not None,
+        "checked": checked,
         "closed": closed,
         "before": before,
         "after": leftover.progress_of(issues.body(number)),

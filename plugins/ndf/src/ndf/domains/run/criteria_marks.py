@@ -297,11 +297,8 @@ def _answered_at(line: str) -> str:
     return "" if given is None else given["at"]
 
 
-def redesign_of(body: Optional[str]) -> Optional[str]:
-    """「変更要求」と回答があり、まだ直していない設計の PR。無ければ None（#7192）。
-    `## 着手の条件` に回答を待つ設計の承認の行があれば、行の並びによらず直した後と読む（#7615）。無ければ、最後に回答した行（`_last_answered`）と、
-    `## 進行` に写した同じ設計への回答のうち、新しい方で決める（`_overturned`。#7602）。
-    直した PR がマージされると、`ndf run` がその PR の承認を待つ行に書き換える。"""
+def _answered_design(body: str) -> Optional[tuple[str, str]]:
+    """`## 着手の条件` で最後に回答した設計の承認の (設計の PR, 行)。回答を待つ設計の承認の行があるか、設計の承認の行が無ければ None。"""
     section = start_conditions.conditions_text(body)
     if section is None or any("design" in c and not c["checked"] for c in start_conditions.read_conditions(body)):
         return None
@@ -310,13 +307,30 @@ def redesign_of(body: Optional[str]) -> Optional[str]:
     if not designs:
         return None
     last, line = _last_answered(designs)
-    # 要求の承認へ移した・取り下げた行は、もう設計の承認を問わない
-    if body is None or requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN in line:
-        return None
-    same = [a for a in _design_answers(body.splitlines()) if a.pr == _pull_number(last["design"])]
-    changes, others = [a for a in same if a.changes], [a for a in same if not a.changes]
+    return str(last["design"]), line
+
+
+def _change_left(answers: Sequence[_DesignAnswer]) -> bool:
+    """同じ設計への回答 `answers` に「変更要求」があり、そのすべてより後と言い切れる回答がほかに無いか。"""
+    changes, others = [a for a in answers if a.changes], [a for a in answers if not a.changes]
     settled = any(all(issue_body.answered_after(a.at, c.at) for c in changes) for a in others)
-    return str(last["design"]) if changes and not settled else None
+    return bool(changes) and not settled
+
+
+def redesign_of(body: Optional[str]) -> Optional[str]:
+    """「変更要求」と回答があり、まだ直していない設計の PR。無ければ None（#7192）。
+    `## 着手の条件` に回答を待つ設計の承認の行があれば、行の並びによらず直した後と読む（#7615）。無ければ、最後に回答した行（`_last_answered`）と、
+    `## 進行` に写した同じ設計への回答のうち、新しい方で決める（`_overturned`。#7602）。
+    直した PR がマージされると、`ndf run` がその PR の承認を待つ行に書き換える。"""
+    answered = None if body is None else _answered_design(body)
+    if body is None or answered is None:
+        return None
+    design, line = answered
+    # 要求の承認へ移した・取り下げた行は、もう設計の承認を問わない
+    if requirement_gate.REPLACED in line or requirement_gate.WITHDRAWN in line:
+        return None
+    same = [a for a in _design_answers(body.splitlines()) if a.pr == _pull_number(design)]
+    return design if _change_left(same) else None
 
 
 def approved_decisions(body: str, headings: Sequence[str]) -> dict[str, str]:
