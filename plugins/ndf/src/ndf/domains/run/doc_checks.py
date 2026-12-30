@@ -91,9 +91,14 @@ def _check_designs(job: Job) -> None:
     git = Git(job.tree)
     git.run("add", "-A")
     told = job.data[design_docs.KEY]["told"] if design_docs.KEY in job.data else None
-    found = design_docs.gaps(job.tree, told, changed_files(git, job.changed_since()))
+    changed = changed_files(git, job.changed_since())
+    if told is not None:
+        told = design_docs.follow_mocks(job, told, changed)
+    lost = design_docs.lost_files(job.tree, told, changed)
+    found = design_docs.gaps(told, lost)
     if found:
-        raise DocsFailed("設計書の章と画面モックが実装に合わせて整っていない", "\n".join(f"- {gap}" for gap in found))
+        reason = f"設計書の章と画面モックが実装に合わせて整っていない{design_docs.shown_paths(lost)}"
+        raise DocsFailed(reason, "\n".join(f"- {gap}" for gap in found))
 
 
 def _ci_job_names(suites: Sequence[Suite]) -> set[str]:
