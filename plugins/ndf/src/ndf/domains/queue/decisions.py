@@ -32,7 +32,7 @@ from urllib.parse import quote
 from ndf.core import design_settings, issue_body, issue_paths, issue_sections, places, tracker
 from ndf.domains.ask import approval_proof, brief, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
-from ndf.domains.queue import ask_overlap, start_waits, verifications
+from ndf.domains.queue import ask_again, ask_overlap, start_waits, verifications
 from ndf.domains.run import (
     approved_design,
     criteria_marks,
@@ -94,13 +94,14 @@ def asked(main: str) -> dict[Key, dict[str, Any]]:
     """リポジトリ `main` から出した決めることの質問（取り下げ・回答済みも含む。出した順）。（Issue の番号・行の文）→ 質問。
     行の文は `start_conditions.same_text` でそろえる。古い形（`ndf-gate:1`・`approve_design`）の設計の承認で出した質問を、
     新しい形の行の質問と読み、同じ承認をもう一度問わないためである（#6490）。"""
+    return {(q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])): q for q in _all_questions(main)}
+
+
+def _all_questions(main: str) -> list[dict[str, Any]]:
+    """リポジトリ `main` から出した決めることの質問のすべて（出した順）。同じ行に出し直した質問も、1 件ずつ持つ。"""
     folder = _folder(main)
     found = store.questions(folder, True) if folder.is_dir() else []
-    return {
-        (q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])): q
-        for q in found
-        if q.get(DECIDE) is not None and q["repo"] == main
-    }
+    return [q for q in found if q.get(DECIDE) is not None and q["repo"] == main]
 
 
 def _retracted_open(question: Mapping[str, Any]) -> bool:
@@ -341,13 +342,15 @@ def is_gate(condition: str) -> bool:
 
 def keep_decision(main: str, question: Mapping[str, Any], body: str) -> str:
     """質問を状態の保存先に残し、ID を返す。窓口がフロントなら、オーガナイザーの受け付けに置く（#6518）。
-    行の文だけが書き直された同じ承認の質問が先にあれば、取り下げて 1 件にまとめる（`ask_overlap`。#7658）。`body` は Issue の今の本文。"""
+    行の文だけが書き直された同じ承認の質問が先にあれば、取り下げて 1 件にまとめる（`ask_overlap`。#7658）。`body` は Issue の今の本文。
+    設計か要求の承認を取り直すなら、理由を `decide` の `reask` に入れる（`ask_again`。#7774）。"""
     decided = question[DECIDE]
+    question = {**question, DECIDE: {**decided, **ask_again.reask_of(_all_questions(main), question, body)}}
     # 本文を読めなければ、先の行が残っているかも分からないので、まとめない
     earlier = [q for q in _waiting_decisions(main) if body and ask_overlap.is_same_approval(q, question, body)]
     reused = next((q for q in reversed(earlier) if _was_sent(q) and ask_overlap.is_reusable(q, question)), None)
     if earlier and reused is None:
-        question = {**question, DECIDE: {**decided, ask_overlap.REPLACES: earlier[-1]["id"]}}
+        question = {**question, DECIDE: {**question[DECIDE], ask_overlap.REPLACES: earlier[-1]["id"]}}
     held = intake.entry(os.environ, decided["issue"], is_gate(decided[CONDITION]))
     kept = window.put_question(question, Path(main), Path(main), intake=held)
     if reused is not None and held is not None:

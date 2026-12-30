@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue import release_run
 from ndf.domains.queue.shape import APPROVE_OPTION
-from ndf.domains.run import lock, release
+from ndf.domains.run import lock, release, release_held
 
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
@@ -33,14 +33,14 @@ class ReleaseOps:
 
     def waiting_release(self: Any, main: str) -> Optional[dict[str, Any]]:
         """手で打った版上げの承認待ち（`release_run.waiting_by_hand`）。版上げの PR が外でマージされたか閉じられていれば None（#6475）。"""
-        got = release_run.waiting_by_hand(self._run_folder(main), release.APPROVAL_FILE)
+        got = release_run.waiting_by_hand(self._run_folder(main), release_held.APPROVAL_FILE)
         if got is None or self.pull_ended(main, str(got["approval"]["pr"])) is not None:
             return None
         return got
 
     def asked_release_head(self: Any, main: str) -> Optional[str]:
-        """版上げの承認を待つ記録の先頭のコミット（`release.asked_head`。#7740）。"""
-        return release.asked_head(self._run_folder(main))
+        """版上げの承認を待つ記録の先頭のコミット（`release_held.asked_head`。#7740）。"""
+        return release_held.asked_head(self._run_folder(main))
 
     def release_left(self: Any, main: str) -> list[str]:
         """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""

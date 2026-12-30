@@ -20,6 +20,8 @@ from ndf.domains.run import issue_trail, leftover, requirement_gate, start_condi
 from ndf.domains.run.start_conditions import DECIDE
 
 DESIGN, REQUIREMENT = "design", "requirement"
+# 承認の区分ごとの、質問の文に含まれる語
+NAMES = {DESIGN: "設計", REQUIREMENT: "要求"}
 # 質問の `decide` の項目: 資料の元の値・元が変わったので置き換えた先の質問の ID
 BASIS, REPLACES = "basis", "replaces"
 CONTENT, HEAD = "content", "head"

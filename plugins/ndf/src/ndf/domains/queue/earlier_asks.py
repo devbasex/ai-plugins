@@ -26,8 +26,6 @@ from ndf.domains.run.start_conditions import DECIDE
 
 # 先の質問の項目: 人の回答（`ndf ask` の質問の `answer` と同じ形。決まった形で読めなければ `option` が None）
 REPLY = "person_reply"
-# 承認の区分ごとの、質問の文に含まれる語
-_WORDS = {ask_overlap.DESIGN: "設計", ask_overlap.REQUIREMENT: "要求"}
 # `#番号` の後の決まった形。条件や迷いを添えた文を承認と読まないよう、文の全体で比べる。直す所と理由は、承認しない回答にだけ添えられる
 _SAID = re.compile(
     rf"\s*(?:の[^をは\s#、。:：]+)?\s*[をは:：]?\s*"
@@ -46,7 +44,7 @@ def how_to_answer(ask: Mapping[str, Any], name: str) -> str:
 def _asks_same_row(ask: Mapping[str, Any], key: Key) -> bool:
     """質問 `ask` が、行 `key` と同じ承認（設計か要求）を問うものか。"""
     kind = ask_overlap.approval_kind(key[1])
-    return kind is not None and asks_approval(ask, key[0]) and _WORDS[kind] in ask["question"]
+    return kind is not None and asks_approval(ask, key[0]) and ask_overlap.NAMES[kind] in ask["question"]
 
 
 def _rows_asked_first(entry: Mapping[str, Any]) -> list[tuple[Key, dict[str, Any]]]:
