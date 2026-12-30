@@ -1,4 +1,5 @@
-"""GitHub に届かない間のロックの延長（#7457）: 期限の中で戻れば `ndf run` も版上げも続き、戻らなければ・取り直されていれば・一時の失敗でなければ止まる。
+"""GitHub に届かない間のロックの延長（#7457）: `ndf run` は戻るまで待って続き（#7640）、版上げは期限の中で戻れば続く。
+取り直されていれば・一時の失敗でなければ止まる。
 
 時刻は偽の時計で進める（本物の時間を待たない）。保存先は bare のリポジトリで、ロックの ref の読み書きだけを落とす。"""
 
@@ -12,7 +13,7 @@ from typing import Any, Optional
 import pytest
 from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
-from ndf.domains.run import flow, lock, pulse
+from ndf.domains.run import flow, halt, keeping, lock, outage, pulse
 from ndf.domains.run import release as run_release
 from ndf.domains.run.outside import Answer
 
@@ -44,6 +45,7 @@ class Network:
 
         monkeypatch.setattr(git_adapter.Git, "attempt", attempt)
         monkeypatch.setattr(flow.halt, "wait_until", wait_until)
+        monkeypatch.setattr(outage, "is_connected", lambda *_: self.clock.elapsed >= self.until)
         monkeypatch.setattr(lock, "time", SimpleNamespace(sleep=self.sleep))  # 裏のスレッドの待ちは進めない
 
     def sleep(self, seconds: float) -> None:
@@ -90,11 +92,11 @@ def test_期限より短く届かないだけなら_ndf_run_は戻るまで待�
     assert sum(net.waits) >= LIFE / 2 and max(net.waits) <= limits.value(lock.LIMIT, "max_interval")
 
 
-def test_期限が切れるまで戻らなければ_ndf_run_は次の工程を始めずに止まる(repo: Path, net: Network) -> None:
-    data = _drive(repo, Cut(repo, net, LIFE * 10), _held(repo))
-    assert data["status"] == flow.STOPPED and "Could not resolve host" in data["reason"]
-    assert [t["step"] for t in data["times"]][-1] == "build"  # 届かなくなった後の工程は始めていない
-    assert LIFE <= net.clock.elapsed <= LIFE + limits.value(lock.LIMIT, "max_interval")
+def test_期限が切れた後に戻っても_ndf_run_は止まらず_取り直されていなければ続く(repo: Path, net: Network) -> None:
+    outside = Cut(repo, net, LIFE * 2)
+    data = _drive(repo, outside, _held(repo))
+    assert data["status"] == flow.DONE and outside.calls.count("ask") == 1
+    assert net.clock.elapsed >= LIFE * 2
 
 
 def _cut_release(net: Network, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
@@ -135,7 +137,7 @@ def test_別のマシンが取り直していたら_ndf_run_も版上げも待�
     held = _held(repo)
     _take_over(repo, net, 7)
     with pytest.raises(flow.Failed, match="別のマシンが取り直した"):
-        flow.keep_lock(_job(repo, held))
+        keeping.keep_lock(_job(repo, held))
     with pytest.raises(run_release.ReleaseError, match="別のマシンが取り直した"):
         run_release.extend_lock(held)
     assert net.waits == []
@@ -145,7 +147,7 @@ def test_権限の不足なら_ndf_run_も版上げも待たずに止まる(repo
     held = _held(repo)
     net.fail(LIFE / 2, DENIED)
     with pytest.raises(flow.Failed, match="denied"):
-        flow.keep_lock(_job(repo, held))
+        keeping.keep_lock(_job(repo, held))
     with pytest.raises(run_release.ReleaseError, match="denied"):
         run_release.extend_lock(held)
     assert net.waits == []
@@ -155,8 +157,8 @@ def test_待つ間に止める求めがあれば_期限を待たずに止まる(
     held = _held(repo)
     net.fail(LIFE / 2)
     monkeypatch.setattr(flow.halt, "requested", lambda *_: True)
-    with pytest.raises(flow.Halted):
-        flow.keep_lock(_job(repo, held))
+    with pytest.raises(halt.Halted):
+        keeping.keep_lock(_job(repo, held))
     assert len(net.waits) == 1
 
 
@@ -164,7 +166,7 @@ def test_工程の中の動きでは待たず_期限の中なら工程を止め�
     held = _held(repo)
     job, before = _job(repo, held), held.lock.expires
     net.fail(LIFE / 2)
-    with pulse.watch_step(lambda: flow._record_progress(job)):
+    with pulse.watch_step(lambda: keeping.record_progress(job)):
         pulse.seen(0)
         net.clock.elapsed = 100
         pulse.seen(1)

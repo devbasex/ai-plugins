@@ -1,0 +1,9 @@
+{
+  "summary": "ndf run が、AI の API か Issue の管理先（git のリモートを含む）に接続できない間、戻ったかを確かめる間隔の秒・1 回の要求の上限の秒・戻ったとみなすまでに続けてつながる回数（#7640）。待つ長さに上限は無い。間隔は queue.stall の秒より十分に短くする",
+  "seconds": 10,
+  "interval": 20,
+  "count": 3,
+  "read_by": [
+    "ndf.domains.run.outage"
+  ]
+}

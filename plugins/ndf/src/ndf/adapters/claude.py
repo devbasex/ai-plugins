@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Protocol, Seque
 from ndf import identity, process_group
 from ndf.adapters import claude_gate, claude_precheck, cli_floor, launch_slot, transcript
 from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, credit_low, spend_limit, usage_limit
+from ndf.adapters.http import connection_lost
 from ndf.adapters.run_log import child_process_env
 from ndf.contracts import facts, limits
 from ndf.values import CLAUDE_COST_KEY
@@ -424,6 +425,7 @@ class ClaudeReply(NamedTuple):
     `session_cost_usd` は会話の累計である（2026-11-27 に Claude Code 2.1.332 で同じ会話を 2 回再開して測った）。
     `launched` は子プロセスを起動できたか（スロット・下限で止まった起動と、起動に失敗した起動は偽）、
     `launched_at`・`seconds` は起動した時刻（UTC）とかかった秒。`denials` は結果の `permission_denials` の要素（辞書だけ）。
+    `unreached` は AI の API に接続できずに失敗したか（API が返した誤り・認証の失敗・利用上限は偽。#7640）。
     `turns` は結果の `num_turns`（起動 1 回分の応答の回数。会話を続けても累計にならない。2026-12-25 に Claude Code 2.1.358 で確かめた）。
     `account` は中継の確かめを当てた起動の起動先の名前（替え先で実行し直したら替え先。確かめを当てない起動は None。#5857）。
     """
@@ -444,6 +446,7 @@ class ClaudeReply(NamedTuple):
     denials: tuple[dict[str, Any], ...] = ()
     account: Optional[str] = None
     turns: Optional[int] = None
+    unreached: bool = False
 
     @classmethod
     def failed(cls, raw: str, error: str, cost: float = 0.0, failure: Optional[Failure] = None) -> "ClaudeReply":
@@ -637,7 +640,8 @@ def _error_reply(payload: dict, text: str, cost: float) -> ClaudeReply:
         names = f"{identity.env_name('launch-model')}・{identity.env_name('launch-effort')}"
         detail = f"claude がモデルか effort の指定を拒んだ: {text[:200]}。環境変数 {names} か、表 launch-experiments の選択肢を直す"
         return ClaudeReply.failed(text, detail, cost, Failure.MODEL_REFUSED)
-    return ClaudeReply.failed(text, f"claude が誤りで終えた: {text[:200]}", cost)
+    unreached = payload.get("api_error_status") is None and connection_lost(text)
+    return ClaudeReply.failed(text, f"claude が誤りで終えた: {text[:200]}", cost)._replace(unreached=unreached)
 
 
 def model_refused(payload: Mapping[str, Any]) -> bool:
@@ -968,5 +972,6 @@ def _read_answer(
     stdout, stderr = got
     if proc.returncode != 0 and not stdout.strip():
         limit = Failure.CREDIT_LOW if credit_low(stderr) else Failure.USAGE_LIMIT if _limit_text(stderr) else None
-        return ClaudeReply.failed(stderr, f"claude が終了コード {proc.returncode} で終えた: {stderr[:200]}", failure=limit)
+        failed = ClaudeReply.failed(stderr, f"claude が終了コード {proc.returncode} で終えた: {stderr[:200]}", failure=limit)
+        return failed._replace(unreached=limit is None and connection_lost(stderr))
     return parse_reply(stdout)

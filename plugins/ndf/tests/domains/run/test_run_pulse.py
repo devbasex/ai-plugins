@@ -20,7 +20,7 @@ from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
 from ndf.domains.relay import observe
-from ndf.domains.run import ai, flow, lock, outside as outside_mod, prior, pulse, report, steps
+from ndf.domains.run import ai, flow, keeping, lock, outside as outside_mod, prior, pulse, report, steps
 from ndf.domains.run.outside import Answer, Outside
 from ndf.testing import slots
 
@@ -277,11 +277,11 @@ def test_ロックを失った失敗を工程が受け流しても_後の書き�
     mine = lock.take_lock(g, "origin", 7, "a").lock
     assert mine is not None
     job = flow.Job(7, repo / ".ndf/run", repo, Fake(repo), {"step": "build"}, lock.Held(g, "origin", mine))
-    flow._recheck_lock(job)
+    keeping.recheck_lock(job)
     assert job.held is not None and job.held.lock == mine  # 期限の中では、保存先へ確かめに行かない
     clock.elapsed = limits.seconds(lock.LIMIT) + 1
     assert lock.take_lock(g, "origin", 7, "b").lock is not None
-    for check in (flow._recheck_lock, flow._recheck_lock, flow.keep_lock):
+    for check in (keeping.recheck_lock, keeping.recheck_lock, keeping.keep_lock):
         with pytest.raises(flow.Failed, match="別のマシンが取り直した"):
             check(job)
 

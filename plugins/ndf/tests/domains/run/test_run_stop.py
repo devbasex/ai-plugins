@@ -178,7 +178,7 @@ def test_中断の求めで止まった_Issue_は_人の_stop_と違う理由を
     for number, reason in ((7, halt.PAUSE_REASON), (8, halt.REASON)):
         job = flow.Job.open(number, folder, repo, Fake(repo))
         halt.request_pause(folder, number)
-        flow._record_stop(job, flow.Halted())
+        flow._record_stop(job, halt.Halted())
         assert (job.data["status"], job.data["reason"]) == (halt.USER_STOP, reason)
         assert not halt.requested(folder, number)
 
@@ -215,7 +215,7 @@ def test_止める求めは書いた側を残し_止まりの記録と状態に�
     monkeypatch.setattr(halt.sys, "argv", ["ndf", "run", "--stop", "7"])
     halt.request(folder, 7)
     job = flow.Job.open(7, folder, repo, Fake(repo))
-    flow._record_stop(job, flow.Halted())
+    flow._record_stop(job, halt.Halted())
     by = {"command": "ndf run --stop 7", "pid": os.getpid(), "session": "s-1"}
     assert (job.data["status"], job.data["reason"], job.data["halted_by"]) == (halt.USER_STOP, halt.REASON, by)
     assert run_cli.report.status_row(job.data)["halted_by"] == by
@@ -228,7 +228,7 @@ def test_書いた側の分からない求めで止まると_人が止めたと�
     if content is not None:  # None は求めが消えた後に止まりを記録する場合
         (folder / halt.FOLDER / "7.json").write_text(content, encoding="utf-8")
     job = flow.Job.open(7, folder, repo, Fake(repo))
-    flow._record_stop(job, flow.Halted())
+    flow._record_stop(job, halt.Halted())
     assert (job.data["status"], job.data["reason"], job.data["halted_by"]) == (flow.STOPPED, halt.UNKNOWN_REASON, None)
     assert not halt.requested(folder, 7)
 

@@ -44,7 +44,8 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.core import settings, tracker
 from ndf.domains.run import (
-    ab_decide, check_waits, detach, flow, leftover, order, queue_slot, queued, record, retention, reviews, spend, step_progress, stops, talks, test_waits,
+    ab_decide, check_waits, claims, detach, flow, leftover, order, outage, queue_slot, queued, record, retention, reviews, spend, step_progress, stops,
+    talks, test_waits,
 )  # fmt: skip
 
 
@@ -226,8 +227,19 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
 
 def issue_records(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
     """`folder` の記録（DBOS）を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。書き込みの排他を取らない。"""
-    wanted = set(numbers)
-    return [{**flow.first_record(n), **data} for n, data in record.read_all(folder).items() if not wanted or n in wanted]
+    wanted, found = set(numbers), record.read_all(folder)
+    marks = outage.waiting_marks(folder)
+    return [
+        {**flow.first_record(n), **(found[n] if n in found else {"step": claims.STEP}), **_waiting_back(marks.get(n))}
+        for n in sorted({*found, *marks})
+        if not wanted or n in wanted
+    ]
+
+
+def _waiting_back(mark: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """接続が戻るのを待つマーカー（`outage.waiting_marks`）を、記録に重ねる値にする。着手のロックを待つ間は、記録がまだ無いか前の回のままなので、
+    マーカーを置いたプロセスが流しているものとして読む（#7640）。マーカーが無ければ空。"""
+    return {} if mark is None else {**mark, "status": flow.RUNNING}
 
 
 def legacy_records(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:

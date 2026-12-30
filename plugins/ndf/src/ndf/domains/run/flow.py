@@ -15,6 +15,7 @@ AI を起動したアカウントは工程と一緒に記録の `accounts` へ�
 失敗・止めた工程でも、そこまでに AI に掛かった使用量（`Failed.spent`）を記録へ足す（#6070）。使用量の項目は `charge` が書く。
 工程を行うたびに、始まりと終わりの時刻（UTC の ISO 8601）・通ったかを記録の `times` へ足し、直した回数を `repairs` へ数える（`ndf run --report` が集計する）。
 一時的な失敗（参照の更新のぶつかり・GitHub の一時的な誤り・merge queue からの外れ）は、上限の設定 `run.transient` の回数まで、同じ工程をその場でリトライする（`_step_retrying`。#6068）。
+管理先か AI の API に接続できない失敗は、回数に数えず、止まりにもせず、戻るまで待って同じ工程を続ける（`keeping.wait_back`。#7640）。
 一時的な失敗の見分けは版上げと同じ規則（`transient`。#6622）を使う。
 止まった時刻は記録の `stopped_at` に、止まりから再開までは `resumes` に残す（`--report` が中央値を出す。承認待ちは数えない。#6068）。
 失敗した工程の出力の末尾は記録の `outputs`（工程 → 末尾）に、次にその工程を行うまで残す（`ndf run --status <番号>` が読む。#5999）。
@@ -57,7 +58,7 @@ from typing import Any, Callable, Optional
 
 from ndf import contracts, process_start
 from ndf.adapters import outward
-from ndf.adapters.git import MERGE_HEAD, Git, GitError
+from ndf.adapters.git import MERGE_HEAD, Git
 from ndf.contracts import limits
 from ndf.core import durable_calls, settings, tracker
 from ndf.domains.run import (
@@ -66,9 +67,11 @@ from ndf.domains.run import (
     design_ahead,
     found_outside,
     halt,
+    keeping,
     leftover,
     lock,
     on_github,
+    outage,
     pulse,
     queue_slot,
     record,
@@ -101,6 +104,8 @@ Action = Callable[["Job", Mapping[str, Any], Optional[str]], None]
 PATCH = "run-relaunch"
 # マージの順番の押さえ（`hold`）と `times` の工程のフラグ: 新しいバージョンで起動し直すために止まった（`order.claim_turn` が列の位置を保つ。#6772）
 RELAUNCHED = "relaunched"
+# `times` の工程のフラグ: 相手に接続できずに途中でやめた。戻ったら同じ工程を続ける（#7640）
+CUT_OFF = "cut_off"
 # コードを書く工程の実装の名前（定義の `run`）。実装の工程からやり直すときの戻り先（#6252）
 BUILD = "ai"
 # 文書のレビューの結果を持つ記録の項目（中身は `doc_review`）と、コードが変わっていなくても文書を書き直させる記録の項目（#7033）
@@ -203,10 +208,6 @@ class Relaunch(Exception):
 
 class Unreadable(Exception):
     """記録の形を読めない。続けずに止まる。"""
-
-
-class Halted(Exception):
-    """外から `ndf run --stop` で止める求めがある。新しい工程を始めずに止まる。"""
 
 
 def record_problem(data: Mapping[str, Any], workflow: Mapping[str, Any]) -> Optional[str]:
@@ -527,6 +528,13 @@ def after_emergency(job: Job, note: Mapping[str, Any]) -> None:
     keep(job)
 
 
+def halt_unstarted(job: Job, step: str) -> None:
+    """流し始める前（着手のロックを待つ間）に止める求めを受けた Issue を、人の止まりにして残す（#7640）。続きの記録の止まった工程は変えない。"""
+    job.data = {**job.data, "step": job.data.get("step") or step}
+    _record_stop(job, halt.Halted())
+    _finish_unrun(job, **{k: job.data[k] for k in ("status", "reason", "halted_by", "stopped_at", "step")})
+
+
 def reset_record(job: Job) -> None:
     """終わった Issue の記録を、使用量だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。"""
     kept = {k: job.data[k] for k in (*SPENT, "accounts")}
@@ -558,8 +566,8 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
             # 長く止まって戻ったら、外へ書く前にロックを確かめ直す（#7019）
             with (
                 children.owned_by_issue(job.folder, job.number),
-                pulse.watch_step(lambda: _record_progress(job)),
-                outward.checked_by(lambda: _recheck_lock(job)),
+                pulse.watch_step(lambda: keeping.record_progress(job)),
+                outward.checked_by(lambda: keeping.recheck_lock(job)),
             ):
                 return call()
         except (Waiting, Rejected, Unapproved):
@@ -571,6 +579,8 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
         except (Settled, Edited):
             raise
         except Failed as failed:
+            failed.outage = failed.outage or outage.lost_place(failed)
+            _note_cut(job, failed.outage)
             if (kept := failed.kept_output()) is not None:
                 outputs[name] = kept
             if failed.spent != Spend():  # 失敗・止めた工程でも、そこまでに AI に掛かった使用量を残す（#6070）
@@ -578,7 +588,10 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
             found_outside.keep_found(job, failed.out_of_scope)
             raise
         except Exception as exc:  # どの失敗でも、記録に残せる形にして流れへ返す
-            raise Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=transient.is_transient(exc)) from exc
+            failure = Failed(f"{type(exc).__name__}: {exc}", note=stops.fault_note(exc), transient=transient.is_transient(exc))
+            failure.outage = outage.lost_place(exc)
+            _note_cut(job, failure.outage)
+            raise failure from exc
 
     out = record.act(job, name, guarded)
     # 回復で戻す出力は落ちたプロセスが書いたものなので、進めるプロセスは今のものを残す（残さないと `--status` が lost と返す。#6353）
@@ -588,9 +601,15 @@ def _step(job: Job, name: str, call: Callable[[], Any]) -> Any:
     return out["value"]
 
 
+def _note_cut(job: Job, lost: Optional[str]) -> None:
+    """相手 `lost` に接続できずに途中でやめた工程なら、工程の失敗でないフラグを `times` に付ける（#7640）。"""
+    if lost is not None:
+        job.data["times"][-1][CUT_OFF] = True
+
+
 def set_aside(entry: Mapping[str, Any]) -> bool:
-    """記録の `times` の 1 回が、失敗でなく、人の承認か新しいバージョンでの起動し直しのために途中でやめたものか。"""
-    return bool(entry.get("held") or entry.get(RELAUNCHED))
+    """記録の `times` の 1 回が、失敗でなく、人の承認・新しいバージョンでの起動し直し・接続の切れのために途中でやめたものか。"""
+    return bool(entry.get("held") or entry.get(RELAUNCHED) or entry.get(CUT_OFF))
 
 
 def _owner() -> dict[str, Any]:
@@ -598,39 +617,26 @@ def _owner() -> dict[str, Any]:
     return dict(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())
 
 
-def _record_progress(job: Job) -> None:
-    """工程の中で動きがあった。記録の最後に変わった時刻を進め、ロックを延ばす（#6211）。
-
-    記録の DB の混雑（`record.write_event`）・期限の中のロックの一時の失敗では工程を止めず、待たずに、次の動きで書き直す。"""
-    try:
-        job.save()
-        _extend_held(job, None)
-    except GitError as exc:
-        job.say(f"工程の進みを記録できない（次の動きで書き直す）: {exc}")
-
-
-def _recheck_lock(job: Job) -> None:
-    """工程の中で外へ書く直前。長く止まって（コンテナの一時停止・PC のスリープ）ロックの期限が過ぎていれば、延ばして確かめ直す（#7019）。
-
-    別のマシンに取り直されていれば `Failed` を上げ、その書き込みを打たせない。工程がその失敗を受け流しても、後の書き込みも止める。"""
-    if job.lock_lost or (job.held is not None and job.held.lapsed()):
-        keep_lock(job)
-
-
 def _step_retrying(job: Job, name: str, call: Callable[[], Any]) -> Any:
-    """`_step` で工程を行い、一時的な失敗なら間を置いて同じ工程をリトライする。決まった回数を行っても残れば失敗を上げる。"""
+    """`_step` で工程を行い、一時的な失敗なら間を置いて同じ工程をリトライする。決まった回数を行っても残れば失敗を上げる。
+    相手に接続できない失敗なら、回数に数えず、戻るまで待って同じ工程を続ける（`keeping.wait_back`。#7640）。"""
     left = int(limits.value(TRANSIENT, "attempts"))
     while True:
-        left -= 1
         try:
             return _step(job, name, call)
         except Failed as failed:
+            if failed.outage is not None:
+                keeping.check_halt(job)
+                keeping.wait_back(job, failed.outage, failed.reason)
+                keeping.keep_lock(job)
+                continue
+            left -= 1
             if not failed.transient or left <= 0:
                 raise
             job.say(f"一時的な失敗なのでリトライする（残り {left} 回）: {failed.reason}")
         halt.wait_until(lambda: halt.requested(job.folder, job.number), time.monotonic() + limits.value(TRANSIENT, "interval"))
-        _check_halt(job)
-        keep_lock(job)
+        keeping.check_halt(job)
+        keeping.keep_lock(job)
 
 
 def run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Mapping[str, Action]) -> None:
@@ -652,14 +658,14 @@ def _run(job: Job, choose: Callable[[Job, Mapping[str, Any]], str], actions: Map
         step = load("mode")
         job.save(status=RUNNING, reason=None, step=step["id"])
         try:
-            keep_lock(job)
+            keeping.keep_lock(job)
             mode = _step_retrying(job, step["id"], lambda: choose(job, step))
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、止まるのはこの Issue だけにする
             _record_stop(job, exc)
             return
         job.save(mode=mode, step=None)
         if halt.requested(job.folder, job.number):  # もう一度実行すると、決めたモードの最初の工程から進む
-            _record_stop(job, Halted())
+            _record_stop(job, halt.Halted())
             return
     try:
         workflow = _load_mode("", job.data["mode"])
@@ -747,7 +753,7 @@ def _resume_fields(job: Job) -> dict[str, Any]:
 
 
 def _record_stop(job: Job, exc: Exception) -> None:
-    if isinstance(exc, Halted) or halt.requested(
+    if isinstance(exc, halt.Halted) or halt.requested(
         job.folder, job.number
     ):  # 止める求めで子が止まって工程が失敗したのも、求めで止まったとする
         asked = halt.read(job.folder, job.number)
@@ -774,45 +780,6 @@ def _record_stop(job: Job, exc: Exception) -> None:
         stops.write(job.folder, [job.number], note, reason)
     job.save(status=STOPPED, reason=reason, stopped_at=now())
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
-
-
-def _check_halt(job: Job) -> None:
-    """外から止める求め（`ndf run --stop`）があれば `Halted` を上げる。"""
-    if halt.requested(job.folder, job.number):
-        raise Halted()
-
-
-def keep_lock(job: Job) -> None:
-    """ロックの期限を延ばし、これから行う工程を書く。別のマシンに取り直されていれば、新しい工程を始めずに止まる。
-    一時の失敗なら期限が切れるまでやり直して待つ（#7457）。それでも延ばせないか、一時の失敗でなければ、期限の後に別のマシンが
-    同じ Issue を流さないよう、新しい工程を始めずに理由を添えて止まる。"""
-    _extend_held(job, lambda seconds: _nap(job, seconds))
-
-
-def _nap(job: Job, seconds: float) -> None:
-    """ロックを延ばし直すまで待つ。待つ間も止める求めを読み、止まりとみなされないよう記録の時刻を進める。"""
-    job.save()
-    halt.wait_until(lambda: halt.requested(job.folder, job.number), time.monotonic() + seconds)
-    _check_halt(job)
-
-
-def _extend_held(job: Job, nap: Optional[Callable[[float], None]]) -> None:
-    """`keep_lock` の中身。`nap` が None なら待たず、期限の中の一時の失敗は知らせるだけで返る。"""
-    lost = f"{job.name} のロックを別のマシンが取り直した（期限が切れていた）。そのマシンが続きを流す"
-    if job.lock_lost:
-        raise Failed(lost)
-    if job.held is None:
-        return
-    try:
-        kept = job.held.keep(job.data.get("step"), nap)
-    except (lock.LockError, GitError) as exc:
-        if nap is None and lock.is_passing_failure(exc) and not job.held.lapsed():
-            job.say(f"ロックを延ばせない（期限 {job.held.lock.expires} までの次の動きで延ばし直す）: {exc}")
-            return
-        raise Failed(f"{job.name} のロックを延ばせないので進めない: {exc}") from exc
-    if not kept:
-        job.held, job.lock_lost = None, True
-        raise Failed(lost)
 
 
 def check_version(job: Job) -> None:
@@ -884,8 +851,8 @@ def _move_slot(job: Job, run: str) -> None:
     elif run not in queue_slot.WITHOUT and queue_slot.slot_returned(job.folder, job.number):
         job.say("ndf supervisor のスロットが空くのを待つ")
         queue_slot.wait_slot(job.folder, job.number)
-        _check_halt(job)
-        keep_lock(job)  # 待つ間に別のマシンが取り直していれば進まない
+        keeping.check_halt(job)
+        keeping.keep_lock(job)  # 待つ間に別のマシンが取り直していれば進まない
 
 
 def _act_if_on(job: Job, step: Mapping[str, Any], action: Action) -> None:
@@ -934,8 +901,8 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     workflow = step_settings.with_counts(workflow, launched)
     _restore_tree(job, workflow, actions)
     while True:
-        _check_halt(job)
-        keep_lock(job)
+        keeping.check_halt(job)
+        keeping.keep_lock(job)
         if watch:
             check_version(job)
         steps = {s["id"]: s for s in workflow["steps"]}
@@ -976,7 +943,7 @@ def _repair(
     `used` は直す工程のキー（`REPAIR_KINDS`）ごとの回数で、ここで数える。
     直す工程の AI が CI の再実行で直る失敗と返したら（記録の `ci_rerun`）、落ちたジョブを再実行し、失敗した工程からやり直す（#6362）。"""
     kind = next((k for k, sort in ((CONFLICT, Conflict), (DOCS_REPAIR, DocsFailed)) if isinstance(failed, sort) and k in step), "repair")
-    _check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
+    keeping.check_halt(job)  # 止める求めで子が止まった失敗を直しに回さない
     if failed.log is None or kind not in step:
         raise failed
     limit = workflow[f"{kind}s"]

@@ -20,10 +20,13 @@ from ndf.domains.run import (
     design_gate,
     design_only,
     flow,
+    halt,
+    keeping,
     leftover,
     lock,
     operation,
     order,
+    outage,
     start_conditions,
     transfers,
 )
@@ -45,7 +48,8 @@ def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
     他のマシンが流している Issue は止まりにする。閉じている Issue のロックは取らず、このマシンが持っていれば外して流さない（#5994）。
     ロックを取った後にも Issue を読み直し、別のマシンが流し終えるなどして閉じていれば、ロックを外して流さない（#5979）。このマシンの PR がマージされて閉じた Issue は、残りの工程（片付け）へ進める。
 
-    期限の切れたロックは取り直し、取り直したことを Issue の本文に書く。保存先が分からない・届かないなら、ロック無しで進めずに止まりにする（#6015）。"""
+    期限の切れたロックは取り直し、取り直したことを Issue の本文に書く。保存先が分からない・書けないなら、ロック無しで進めずに止まりにする（#6015）。
+    保存先に接続できなければ止まりにせず、戻るまで待って始めからやり直す（#7640）。"""
     try:
         repo_git = git.Git(main)
         remote = repo_git.remote()
@@ -54,7 +58,33 @@ def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
             _stop_unlocked(job, f"ロックの保存先が分からないので進めない: {exc}")
         return {job.number for job in jobs}
     who = lock.machine()
-    return {job.number for job in jobs if not _claim_issue(job, repo_git, remote, who, outside)}
+    return {job.number for job in jobs if not _claim_connected(job, repo_git, remote, who, outside)}
+
+
+class _Cut(Exception):
+    """ロックを取る途中で、管理先に接続できなかった。"""
+
+
+def _claim_connected(job: flow.Job, repo_git: git.Git, remote: str, who: str, outside: Outside) -> bool:
+    """`_claim_issue` を行う。管理先に接続できなければ、戻るまで待って Issue の状態から読み直す（#7640）。待つ間に止める求めがあれば偽。"""
+    while True:
+        try:
+            return _claim_issue(job, repo_git, remote, who, outside)
+        except _Cut as cut:
+            job.say(f"{outage.lost_text(outage.TRACKER)}: {cut}")
+        with outage.noted(job.folder, job.number, outage.TRACKER):
+            try:
+                outage.wait_connected(
+                    lambda: outage.is_connected(outage.TRACKER, job.main), lambda seconds: keeping.rest_or_halt(job, seconds)
+                )
+            except halt.Halted:
+                flow.halt_unstarted(job, STEP)
+                return False
+
+
+def _raise_if_cut(exc: Exception) -> None:
+    if outage.lost_place(exc) is not None:
+        raise _Cut(str(exc)) from exc
 
 
 def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outside: Outside) -> bool:
@@ -69,6 +99,7 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outsid
         with _TAKING:
             got = lock.take_lock(repo_git, remote, job.number, who)
     except (lock.LockError, git.GitError) as exc:
+        _raise_if_cut(exc)
         _stop_unlocked(job, f"ロックを掛けられないので進めない: {exc}")
         return False
     if got.lock is None:
@@ -116,6 +147,7 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
             outside.wait_on(job.number, [redesigned, *left])
         waits = redesigned is not None or (_checks_only(found, body) and not outside.start_settled(job.number))
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
+        _raise_if_cut(exc)
         _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
         return False
     left = {**found, "pr": pull.number}

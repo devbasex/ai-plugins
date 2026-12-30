@@ -8,6 +8,7 @@
 直後の `ndf run` を固まっていると読まないためである（#6756）。
 工程の子がテストのスロットを待つ間（`test_waits`）は、子が待っていることをマーカーが示すので、止まりとしない（#6374）。
 返したスロットを取り直すのを待つ間（`queue_slot`）も、渡すのは計画なので止まりとしない（#6641）。
+管理先か AI の API に接続できず、戻るのを待つ間（`outage`）も止まりとせず、計画の流しているものに残す（#7640）。
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Any, Callable, Optional
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
 from ndf.domains.queue.shape import CHECK_MISSING, FINISHED, NEWER_VERSION, STALLED
-from ndf.domains.run import flow, queue_slot, report, stops, test_waits
+from ndf.domains.run import flow, outage, queue_slot, report, stops, test_waits
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
 STALL = "queue.stall"
@@ -36,7 +37,7 @@ def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False, s
     `alive` は計画が起動した `ndf run` が動いているかで、真なら落ちたと読める（`lost`）行も見る。`started` はその `ndf run` を起動した
     時刻で、記録の時刻より新しければ、そこから数える（#6756）。ほかは None。"""
     looked = (flow.RUNNING, report.LOST) if alive else (flow.RUNNING,)
-    if row["result"] not in looked or not row.get("updated_at") or _waits_slot(row):
+    if row["result"] not in looked or not row.get("updated_at") or _waits_known(row):
         return None
     recorded = datetime.fromisoformat(row["updated_at"])
     since = started if started is not None and started > recorded else recorded
@@ -48,10 +49,11 @@ def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False, s
     return f"固まっている: 工程 {row['step']} が {idle / 60:.0f} 分進んでいない（上限 {limit / 60:.0f} 分。{what} {since.isoformat()}）"
 
 
-def _waits_slot(row: Mapping[str, Any]) -> bool:
-    """工程の子がテストのスロットを待っているか（`test_waits`）、`ndf supervisor` のスロットを取り直すのを待っているか（`queue_slot`）。"""
+def _waits_known(row: Mapping[str, Any]) -> bool:
+    """工程の子がテストのスロットを待っているか（`test_waits`）、`ndf supervisor` のスロットを取り直すのを待っているか（`queue_slot`）、
+    切れた接続が戻るのを待っているか（`outage`。#7640）。どれも、待つ長さに上限の無い待ちで、固まっているのではない。"""
     waiting = row.get("waiting")
-    return isinstance(waiting, Mapping) and waiting.get("kind") in (test_waits.KIND, queue_slot.KIND)
+    return isinstance(waiting, Mapping) and waiting.get("kind") in (test_waits.KIND, queue_slot.KIND, outage.KIND)
 
 
 def confirmed_faults(rows: Sequence[Mapping[str, Any]], notes: Mapping[int, Mapping[str, Any]]) -> dict[int, Mapping[str, Any]]:

@@ -333,3 +333,8 @@ def auth_overrides(
 ) -> list[str]:
     """登録先の OAuth より上に来る認証の源と、既定でない API の接続先の項目名（値は返さない）。空なら上書きは無い。"""
     return _judge(effective_env(env, config_dir, cwd, argv, user_settings))[1]
+
+
+def api_url(env: Mapping[str, str]) -> str:
+    """環境 `env` で起動する claude が接続する API の URL（クラウドの提供元の選択と、設定ファイルの値は見ない）。"""
+    return env.get("ANTHROPIC_BASE_URL") or DEFAULT_API_URL
