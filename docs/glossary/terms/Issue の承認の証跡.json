@@ -1,0 +1,7 @@
+{
+  "term": "Issue の承認の証跡",
+  "context": "ndf-workflow",
+  "meaning": "Issue の承認・却下・危険として閉じたこと・メンバーの文を取り入れたこと・コメントを渡すかの決定を残す、本人のアカウントの Issue のコメント。本人が書き、書いた後に編集されていないものだけが効く。リリースの PR に置く「承認の証跡」、本人の回答を示す「承認の証拠」、`decide:` の行の「承認の記録」とは別",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_trail.py",
+  "code": "Trail"
+}

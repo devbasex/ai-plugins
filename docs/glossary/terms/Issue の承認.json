@@ -1,0 +1,7 @@
+{
+  "term": "Issue の承認",
+  "context": "ndf-workflow",
+  "meaning": "ほかの人が書いた Issue の題と本文を流してよいと、本人が決めること",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_approval.py",
+  "code": "issue_approval"
+}

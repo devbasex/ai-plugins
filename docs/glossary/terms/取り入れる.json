@@ -1,0 +1,7 @@
+{
+  "term": "取り入れる",
+  "context": "ndf-workflow",
+  "meaning": "メンバーの文を、確かめの AI が範囲の中と判定したときに、本人の承認を待たずに開発に使うこと。Issue の承認の証跡を残す",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_trail.py",
+  "code": "ADOPTED"
+}
