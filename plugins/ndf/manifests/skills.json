@@ -45,6 +45,7 @@
     {"name": "release", "runtimes": ["claude", "codex"]},
     {"name": "release-settings", "runtimes": ["claude", "codex"]},
     {"name": "release-verification", "runtimes": ["claude", "codex"]},
+    {"name": "repository-split", "runtimes": ["claude", "codex"]},
     {"name": "requirements-design", "runtimes": ["claude", "codex"]},
     {"name": "restart", "runtimes": ["claude"], "why": "claude を再開のコマンドで再起動する。Claude Code だけの操作"},
     {"name": "satellite", "runtimes": ["claude"], "why": "監視に Claude Code の Monitor と PushNotification を使う"},

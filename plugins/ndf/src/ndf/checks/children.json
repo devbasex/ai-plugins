@@ -1141,6 +1141,25 @@
       "lane": "l6737",
       "closed": false
     },
+    "RS1": {
+      "issue": 7704,
+      "packages": [
+        "ndf.domains.repo_split"
+      ],
+      "needs": [
+        "X0",
+        "D1",
+        "AD1",
+        "AD3",
+        "C2",
+        "C3",
+        "RM1",
+        "RN1"
+      ],
+      "order": 11,
+      "lane": "l7704",
+      "closed": false
+    },
     "RN3": {
       "issue": 5995,
       "packages": [

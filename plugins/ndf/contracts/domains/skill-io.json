@@ -448,6 +448,14 @@
       "meaning": "リリースしたバージョンを実際に使って受け入れ条件を確かめる"
     },
     {
+      "id": "repository-split",
+      "args": [],
+      "ndf_settings": [],
+      "env": [],
+      "result": "none",
+      "meaning": "動いているプロジェクトの実装済みの機能を、8 つの段で別のリポジトリへ移す（今の段は ndf repo-split が返す）"
+    },
+    {
       "id": "requirements-design",
       "args": [],
       "ndf_settings": [

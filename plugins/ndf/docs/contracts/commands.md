@@ -316,6 +316,18 @@
 | `ndf release-steps sync-base` | `--root`（string・任意・既定 `"."`）: リポジトリの根<br>`--repo`（string・任意）: <所有者>/<リポジトリ>。省けば origin<br>`--main-dir`（string・必須）<br>`--base`（string・必須） |
 | `ndf release-steps verification-record` | `--root`（string・任意・既定 `"."`）: リポジトリの根<br>`--repo`（string・任意）: <所有者>/<リポジトリ>。省けば origin<br>`--pr`（integer・必須）<br>`--record`（string・必須）: リリース後テストの記録の JSON（スキーマ release-verification）<br>`--records`（string・任意）: 直前に保存した release-steps records の出力のファイル。行の target に確認対象のハッシュ値を書く（対応の記録がある値で必須） |
 
+## `ndf repo-split`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/repo-split.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/repo-split.result.schema.json)
+結果の `metrics`: `files_only`（boolean）・`fix_in`（string）・`furthest`（integer か null）・`gaps`（array of integer）・`next`（string）・`paths`（array of string）・`stage`（integer か null）・`target`（string か null）・`wrote`（boolean）。`items` の要素: `by`（string）・`condition`（string）・`detail`（string）・`result`（string）・`text`（string）
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf repo-split done` | `number`（string・必須・位置）: 進みを残す、移す元の親の Issue の番号<br>`--condition`（string・任意）: 条件の番号（例: 4a）<br>`--skip`（integer・任意）: 飛ばす段の番号<br>`--evidence`（string・任意）: 満たした証拠の URL か 1 行（秘密の値は書かない）<br>`--reason`（string・任意）: 段を飛ばす理由 |
+| `ndf repo-split start` | `number`（string・必須・位置）: 進みを残す、移す元の親の Issue の番号<br>`--target`（string・任意）: 移す先のリポジトリ<br>`--path`（array of string・必須）: 移すパス（移す元の根から。繰り返せる）<br>`--files-only`（boolean・任意）: 履歴を移さず、今のファイルだけを移すと残す（人が範囲の承認で決めた後に渡す） |
+| `ndf repo-split status` | `number`（string・任意・位置）: 進みを残す、移す元の親の Issue の番号<br>`--target`（string・任意）: 移す先のリポジトリ<br>`--path`（array of string・任意）: 移すパス（移す元の根から。繰り返せる） |
+| `ndf repo-split undo` | `number`（string・必須・位置）: 進みを残す、移す元の親の Issue の番号<br>`--condition`（string・必須）: 条件の番号（例: 4a）<br>`--reason`（string・必須）: 外す理由 |
+
 ## `ndf run`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/run.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/run.result.schema.json)

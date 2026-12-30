@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "repo-split.result.schema.json",
+  "title": "ndf repo-split の結果 JSON",
+  "description": "ndf repo-split が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。metrics と items の要素は、載せた項目のほかの項目を受けない",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "repo-split"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "分離の今の状態。止まったときは空",
+      "additionalProperties": false,
+      "properties": {
+        "stage": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 8,
+          "description": "今の段。満たしていない条件がある、いちばん前の段。すべて満たせば null"
+        },
+        "furthest": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 8,
+          "description": "条件をすべて満たした段のうち、いちばん後ろの段。無ければ null"
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "description": "抜けている段。furthest より前にあり、満たしていない条件がある段"
+        },
+        "fix_in": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ],
+          "description": "移す機能を直すリポジトリ。source は移す元、target は移す先"
+        },
+        "next": {
+          "type": "string",
+          "minLength": 1,
+          "description": "次にすること"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "移す先のリポジトリ（<owner>/<name>）。未定なら null"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "移すパス"
+        },
+        "files_only": {
+          "type": "boolean",
+          "description": "履歴を移さず、今のファイルだけを移すと記録してあるか"
+        },
+        "wrote": {
+          "type": "boolean",
+          "description": "親の Issue の章を書き換えたか"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "条件 1 つごとの項目の並び（段の表の順）。止まったときは空",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "condition": {
+            "type": "string",
+            "pattern": "^[1-8][a-z]$",
+            "description": "条件の番号"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "met",
+              "unmet",
+              "unknown"
+            ],
+            "description": "met は満たす、unmet は満たさない、unknown は調べても分からず記録も無い"
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "facts",
+              "record",
+              "skip"
+            ],
+            "description": "結果の出所。facts は調べた事実、record は記録、skip は飛ばした段"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "条件の文"
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "description": "調べた結果の理由。調べない条件には無い"
+          }
+        },
+        "required": [
+          "condition",
+          "result",
+          "by",
+          "text"
+        ]
+      }
+    }
+  }
+}
