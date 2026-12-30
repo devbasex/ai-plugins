@@ -9,6 +9,8 @@
 - 開発コンテナ（`devcontainer.local_folder` のラベルか、`.devcontainer` の下の作業ディレクトリを持つもの）
 - 割り当て表に有効な行のあるプロジェクト（`reap`・`reclaim`・`down` が扱う）
 
+コンテナが 1 つも無く、ネットワークだけが残った環境は `compose_sweep_networks` が受け持つ（#7678）。
+
 外すのはコンテナとネットワークで、ボリュームは求められたときだけ消す。compose の定義は読まない。
 """
 
@@ -25,7 +27,7 @@ from ndf import identity
 from ndf.adapters.git import Git, GitError, WorktreeEntry
 from ndf.adapters.github import GitHubError
 from ndf.core import places
-from ndf.domains.worktree import allocations, compose_sweep_decide, container, outcomes
+from ndf.domains.worktree import allocations, compose_sweep_decide, compose_sweep_networks, container, outcomes
 from ndf.domains.worktree.compose_sweep_decide import REASONS, REMOVES, STOPS, TESTING, Facts
 
 ONEOFF_LABEL = "com.docker.compose.oneoff"
@@ -100,11 +102,15 @@ def _target_env(name: str, mine: tuple[_Row, ...], place: Optional[str], workdir
     return _Env(name, mine, Path(place) if place is not None else None, place or min(workdirs), tree.branch if tree else None)
 
 
-def _envs(main: Git, main_dir: Path, rows: list[_Row]) -> list[_Env]:
+def _assigned_projects(main: Git) -> set[str]:
+    """割り当て表に有効な行のあるプロジェクトの名前。"""
+    return {str(r.get("environment")) for r in allocations.Allocations.of(main).rows() if allocations.active(r)}
+
+
+def _envs(main: Git, main_dir: Path, rows: list[_Row], assigned: set[str]) -> list[_Env]:
     """対象の環境。作業場所を 1 つに決められないものは、外さない側へ倒して対象にしない。"""
     root = os.path.realpath(places.resolve("worktrees", main_dir))
     scratch = os.path.join(root, identity.FIXED_WORDS["ndf_settings_dir"])
-    assigned = {r.get("environment") for r in allocations.Allocations.of(main).rows() if allocations.active(r)}
     trees = {os.path.realpath(w.path): w for w in main.worktrees()}
     out = []
     for name in sorted({r.project for r in rows} - assigned):
@@ -199,7 +205,9 @@ def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[contain
     rows = _containers(sh)
     if rows is None:
         return [failed("compose の環境を調べられない（docker ps が失敗した）")]
-    envs = _envs(Git(main_dir), main_dir, rows)
+    main = Git(main_dir)
+    assigned = _assigned_projects(main)
+    envs = _envs(main, main_dir, rows, assigned)
     items: list[dict[str, Any]] = []
     branches = {e.branch for e in envs if e.branch is not None}
     done: set[str] = set()
@@ -220,4 +228,19 @@ def sweep(main_dir: Path, landed: Landed, opts: Options, shell: Optional[contain
         acts = opts.apply and verdict in (*REMOVES, *STOPS)
         got, reason = _settle(sh, e, verdict, opts.volumes) if acts else (outcomes.KEPT, REASONS[verdict])
         items.append({"kind": "testenv", "name": e.name, "worktree": e.shown, "verdict": verdict, "result": got, "reason": reason})
+    items.extend(compose_sweep_networks.sweep_networks(sh, main_dir, assigned | {r.project for r in rows}, opts.apply))
     return items
+
+
+def remove_networks(main_dir: Path) -> list[dict[str, Any]]:
+    """作業場所の無い、ネットワークだけが残った環境を消し、消したものと消せなかったものを返す（`ndf worktree sweep` が毎回呼ぶ）。
+
+    オーナーを見分けられないものは、`ndf run` のたびに同じ知らせを繰り返さないよう、ここでは返さない（`sweep` が返す）。"""
+    main, sh = Git(main_dir), container.Shell.from_env()
+    if compose_sweep_networks.repo_or_none(main) is None or not sh.has_docker():
+        return []
+    rows = _containers(sh)
+    if rows is None:
+        return []
+    found = compose_sweep_networks.sweep_networks(sh, main_dir, _assigned_projects(main) | {r.project for r in rows}, apply=True)
+    return [i for i in found if i.get("verdict") in REMOVES]

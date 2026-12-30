@@ -460,6 +460,8 @@ ndf worktree --cwd <メインディレクトリ> testenv sweep --idle 45m --appl
 - `testing`（`docker compose run` の一時のコンテナが動いている）・`keep`（残す）: 触らない
 - `absent`（worktree が無い）・`merged`（ブランチの PR がマージ済み）: コンテナとネットワークを外す
 - `idle`（`--idle` の期間使っていない）・`over`（動いている環境が `testenv.max_running` を超えた）: 止める。`over` は使っていない時間の長いものから
+- `unidentified`（コンテナの無いネットワークだけが残り、どのリポジトリの worktree のものかを見分けられない）: 触らない。不要と確かめたら `docker network rm <名前>` で消す
+- ネットワークだけが残った環境は、プロジェクト名が `<リポジトリ名>-run-<番号>` で、このリポジトリにその番号の `ndf run` の記録があり、worktree が無いときに `absent` として消す。`ndf worktree sweep`（`ndf run` の始めにも動く）も同じものを消す
 - `ndf worktree merged` は、クリーンアップの最後に `--idle` の無い `sweep --apply` と同じ見回りを行う。ボリュームは残る。消すなら `--volumes` を付ける（戻せない）。メインディレクトリの環境・ほかのリポジトリの環境・開発コンテナ・worktree レジストリに有効な行のある環境は対象にしない。`docker compose exec` で走るテストは、一時のコンテナが無いので実行中と見分けられない
 
 依存物のハードリンク複製は worktree の削除で消える。実体はメインディレクトリ側に残る。
