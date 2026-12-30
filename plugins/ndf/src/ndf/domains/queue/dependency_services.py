@@ -208,19 +208,23 @@ def _is_on(found: Mapping[str, Any], name: str) -> Optional[bool]:
     return part.get("enabled") if isinstance(part, dict) else None
 
 
+def _renovate_off(found: Mapping[str, Any], names: set[str], file: File) -> Optional[str]:
+    """ファイル `file` をマネージャーかパスで外す書き方。外していなければ None。`names` は `enabledManagers` の名前。"""
+    if found.get("enabledManagers") is not None and not file.names & names:
+        return "enabledManagers に無い"
+    if off := next((n for n in sorted(file.names) if _is_on(found, n) is False), None):
+        return f"{off} の enabled: false"
+    if any(str(p) in file.path or glob_matches(str(p), file.path) for p in seq(found.get("ignorePaths"))):
+        return "ignorePaths"
+    return None
+
+
 def _renovate_plan(path: str, found: Mapping[str, Any], files: Sequence[File]) -> Plan:
-    enabled = found.get("enabledManagers")
-    names = {str(n).removeprefix("custom.") for n in seq(enabled)}
+    names = {str(n).removeprefix("custom.") for n in seq(found.get("enabledManagers"))}
     dropped = _off_in_rules(seq(found.get("packageRules")), files)
-    for f in files:
-        if enabled is not None and not f.names & names:
-            dropped[f.path] = "enabledManagers に無い"
-        elif off := next((n for n in sorted(f.names) if _is_on(found, n) is False), None):
-            dropped[f.path] = f"{off} の enabled: false"
-        elif any(str(p) in f.path or glob_matches(str(p), f.path) for p in seq(found.get("ignorePaths"))):
-            dropped[f.path] = "ignorePaths"
-        if found.get("enabled") is False:
-            dropped[f.path] = "enabled: false"
+    dropped.update({f.path: why for f in files if (why := _renovate_off(found, names, f)) is not None})
+    if found.get("enabled") is False:
+        dropped = dict.fromkeys((f.path for f in files), "enabled: false")
     left, off_kinds = _after_drops(files, dropped)
     if "git-submodules" not in names and _is_on(found, "git-submodules") is not True:
         left -= {SUBMODULE}  # Renovate は、有効にしなければサブモジュールを見ない
@@ -249,8 +253,9 @@ def _recent(times: Iterable[datetime]) -> tuple[datetime, ...]:
     return tuple(sorted(last_of_day.values(), reverse=True)[: int(limits.value(POLICY, "count"))])
 
 
-def _joined_texts(texts: Iterable[Any]) -> str:
-    return "\n".join(text_of(t) for t in texts)
+def _offered_text(pulls: Iterable[Mapping[str, Any]], rows: Iterable[str] = ()) -> str:
+    """開いている PR `pulls` の題と本文と、依存の一覧の更新の行 `rows` をつないだ文。"""
+    return "\n".join([*(text_of(p[key]) for p in pulls for key in ("title", "body")), *rows])
 
 
 def _is_pull_of(service: Service, row: Mapping[str, Any], repo: str) -> bool:
@@ -281,8 +286,7 @@ def _read_dependabot(hub: GitHub, repo: Repository, pulls: Sequence[Mapping[str,
             beats.setdefault(kind, []).append(at)
             folders = directories.setdefault(kind, {})
             folders.setdefault(named["directory"], at)  # 新しい順に並ぶので、最初の 1 件が最後に動いた時刻
-    offered = _joined_texts(t for p in pulls for t in (p["title"], p["body"]))
-    return Activity(DEPENDABOT, plan, {k: _recent(v) for k, v in beats.items()}, directories, offered)
+    return Activity(DEPENDABOT, plan, {k: _recent(v) for k, v in beats.items()}, directories, _offered_text(pulls))
 
 
 def _bot_times(node: Mapping[str, Any], bots: frozenset[str]) -> list[datetime]:
@@ -309,25 +313,42 @@ def _is_renovate_update(node: Mapping[str, Any]) -> bool:
     return not branch.startswith(_ONBOARDING) and (own or branch.startswith(_RENOVATE_BRANCH))
 
 
-def _read_renovate(hub: GitHub, repo: Repository, pulls: Sequence[Mapping[str, Any]]) -> Activity:
-    plan = _service_plan(_RENOVATE_PATHS, repo, _json5, _renovate_plan)
+def _renovate_run_times(hub: GitHub, repo: Repository) -> list[datetime]:
+    """Renovate を呼ぶワークフローの、成功した実行の時刻。"""
     ids = _workflows(hub)
     called = [ids[p] for p, text in repo.texts.items() if p in ids and _RUNS_RENOVATE.search(text)]
-    times = [_beat_time(r["created_at"]) for w in called for r in _good_runs(hub, w) if r["event"] in _OWN_EVENTS]
-    bots = _RENOVATE_BOTS | {p["user"]["login"] for p in pulls}
+    return [_beat_time(r["created_at"]) for w in called for r in _good_runs(hub, w) if r["event"] in _OWN_EVENTS]
+
+
+def _renovate_updates(hub: GitHub, bots: Iterable[str]) -> list[Mapping[str, Any]]:
+    """bot が出した更新の PR（新しい順に、期限を数えるのに使う件数まで）。"""
     numbers = [r["number"] for r in _made_by(hub, bots, "all") if not is_issue(r)][: int(limits.value(POLICY, "count"))]
     made = hub.nodes(numbers, "pullRequest", _PULL_FACTS) if numbers else {}
-    updates = [n for n in made.values() if n and _is_renovate_update(n)]
-    boards = [r["number"] for r in _made_by(hub, bots, "open") if is_issue(r) and _DASHBOARD in text_of(r["body"])]
-    listed = [n for n in (hub.nodes(boards, "issue", _EDITS) if boards else {}).values() if n]
-    times += [at for node in (*updates, *listed) for at in _bot_times(node, bots)]
-    kinds = {dependency_kind(name) for node in listed for name in _MANAGER.findall(node["body"])}
-    if not listed:
-        kinds = plan.takes | {f.kind for node in updates for f in dependency_files(p["path"] for p in node["files"]["nodes"])}
-        kinds |= {f.kind for f in repo.files if f.kind != SUBMODULE} if plan.path is None else set()
-    offered = _joined_texts(
-        [*(t for p in pulls for t in (p["title"], p["body"])), *(r for n in listed for r in _UPDATE_ROW.findall(n["body"]))]
-    )
+    return [n for n in made.values() if n and _is_renovate_update(n)]
+
+
+def _renovate_boards(hub: GitHub, bots: Iterable[str]) -> list[Mapping[str, Any]]:
+    """bot が作った、開いている依存の一覧の Issue。"""
+    numbers = [r["number"] for r in _made_by(hub, bots, "open") if is_issue(r) and _DASHBOARD in text_of(r["body"])]
+    made = hub.nodes(numbers, "issue", _EDITS) if numbers else {}
+    return [n for n in made.values() if n]
+
+
+def _kinds_without_board(plan: Plan, repo: Repository, updates: Iterable[Mapping[str, Any]]) -> set[str]:
+    """依存の一覧が無いときの、Renovate が受け持つ種類。設定の受け持ちと更新の PR から決め、設定が無ければサブモジュールのほかのすべてとする。"""
+    kinds = plan.takes | {f.kind for node in updates for f in dependency_files(p["path"] for p in node["files"]["nodes"])}
+    return kinds | {f.kind for f in repo.files if plan.path is None and f.kind != SUBMODULE}
+
+
+def _read_renovate(hub: GitHub, repo: Repository, pulls: Sequence[Mapping[str, Any]]) -> Activity:
+    plan = _service_plan(_RENOVATE_PATHS, repo, _json5, _renovate_plan)
+    bots = _RENOVATE_BOTS | {p["user"]["login"] for p in pulls}
+    times = _renovate_run_times(hub, repo)
+    updates, boards = _renovate_updates(hub, bots), _renovate_boards(hub, bots)
+    times += [at for node in (*updates, *boards) for at in _bot_times(node, bots)]
+    listed = {dependency_kind(name) for node in boards for name in _MANAGER.findall(node["body"])}
+    kinds = listed if boards else _kinds_without_board(plan, repo, updates)
+    offered = _offered_text(pulls, (row for node in boards for row in _UPDATE_ROW.findall(node["body"])))
     return Activity(RENOVATE, plan, {k: _recent(times) for k in kinds} if times else {}, {}, offered)
 
 

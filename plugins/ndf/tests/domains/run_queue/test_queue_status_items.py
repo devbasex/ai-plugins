@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from ndf.contracts import result
-from ndf.domains.queue import shape, start_waits, status
+from ndf.domains.queue import issue_rows, shape, start_waits, status
 from ndf.domains.run import human_guide
 
 
@@ -21,11 +21,11 @@ def test_現状固定_項目の結果ごとに題_質問の_ID_理由_オーナ�
         (status.ESCALATED, 5, "上げた"),
         ("locked", 6, "持っている"),
         ("queued", 8, None),
-        (status.BLOCKED, 9, None),
+        (issue_rows.BLOCKED, 9, None),
         ("asking", 10, "問う"),
         ("running", 11, None),
     ]
-    monkeypatch.setattr(status, "_issue_rows", lambda _entry, _asked: rows)
+    monkeypatch.setattr(issue_rows, "issue_rows", lambda _entry, _asked: rows)
     monkeypatch.setattr(status, "_decision_questions", lambda _main, _entry: {})
     monkeypatch.setattr(status.start_waits, "decisions_of", lambda w: [w] if w["issue"] in (4, 5, 10) else [])
     monkeypatch.setattr(status.decisions, "decision_ids", lambda w, _asked: [] if w["issue"] == 10 else [f"q{w['issue']}"])

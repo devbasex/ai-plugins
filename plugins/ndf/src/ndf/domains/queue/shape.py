@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Optional
 
 from ndf.core import tracker
@@ -44,6 +44,8 @@ CUT_OFF = stops.OUTAGE
 # Issue の題と本文に承認が無いか、管理先を読めないので止まった `ndf run` の状態と、その Issue を承認まで待たせる計画のリポジトリの項目。
 # 失敗に数えず、判断へも渡さず、承認の後に続きから流す（`unapproved`。#7680）
 NOT_ADMITTED, UNAPPROVED = stops.ISSUE_APPROVAL, "unapproved"
+# 計画のリポジトリの、題と本文の確かめか本人の承認を待つので流さない Issue（`admission`。#7597）の項目と、流すと選ばれた後に待っているかのフラグ
+ADMISSION, CHOSEN = "admission", "chosen"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN, CUT_OFF, NOT_ADMITTED})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
@@ -264,7 +266,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [],
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
     }  # fmt: skip
 
@@ -374,6 +376,16 @@ def unapproved_issues(entry: Mapping[str, Any]) -> set[int]:
     return {row["issue"] for row in entry[UNAPPROVED]} if UNAPPROVED in entry else set()
 
 
+def waiting_checks(entry: Mapping[str, Any]) -> set[int]:
+    """題と本文の確かめか承認が済むまで流さない Issue（却下したものを含む。#7597）。前の形の計画の途中の周には項目が無いので空。"""
+    return {row["issue"] for row in entry[ADMISSION]} if ADMISSION in entry else set()
+
+
+def chosen_checks(entry: Mapping[str, Any]) -> set[int]:
+    """`waiting_checks` のうち、流すと選ばれた後に待っているもの。"""
+    return {row["issue"] for row in entry[ADMISSION] if row[CHOSEN]} if ADMISSION in entry else set()
+
+
 def escalated_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """レフェリーがオーガナイザーへ上げたもの（#6488）。前の形の計画には項目が無いので空。"""
     return list(entry[ESCALATED]) if ESCALATED in entry else []
@@ -437,16 +449,18 @@ def release_fixes(entry: Mapping[str, Any]) -> set[int]:
     return {f[FILED] for f in release_changes(entry) if f[FILED] is not None}
 
 
-def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
+def outside_scope(entry: Mapping[str, Any], numbers: Collection[int]) -> set[int]:
     """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でもサブリポジトリの必要な理由でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
     人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。
-    リリースを止めている変更要求の直しの Issue も、人の指示なので入れる（#7280）。"""
+    リリースを止めている変更要求の直しの Issue も、人の指示なので入れる（#7280）。
+    題と本文の確かめか承認を待つ Issue（`waiting_checks`）は、絞りにも名指しにも関わらず外に置く（#7597）。"""
+    gated = set(numbers) & waiting_checks(entry)
     if not narrowed(entry):
-        return set()
+        return gated
     inside = {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry), *open_pulls.planned(entry)}
-    return set(numbers) - inside - release_fixes(entry)
+    return set(numbers) - inside - release_fixes(entry) | gated
 
 
 def verify_filed(entry: Mapping[str, Any]) -> set[int]:

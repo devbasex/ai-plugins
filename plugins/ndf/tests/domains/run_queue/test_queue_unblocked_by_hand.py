@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from ndf.domains.queue import plan
 from ndf.domains.queue.shape import UNBLOCK
-from ndf.domains.queue.status import REQUEUE_WHY
+from ndf.domains.queue.issue_rows import REQUEUE_WHY
 from ndf.domains.run import record
 
 from . import test_queue_open_list as listed

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import ci, github
-from ndf.domains.ask import window
+from ndf.domains.ask import issue_ask, window
 from ndf.domains.project import measure_ci
 from ndf.domains.run import issue_admission, stops
 
@@ -35,10 +35,14 @@ class ApprovalOps:
         return None if verdict == ci.Verdict.PASSED else f"PR の必須のチェックが通っていない（{verdict}）"
 
     def issue_approved(self: Any, main: str, number: int) -> bool:
-        """Issue の承認が無いために止まった `ndf run` の後に、その Issue を承認する回答が届いたか（#7680）。"""
+        """Issue の承認が無いために止まった `ndf run` の後に、その Issue を承認する回答が届いたか（#7680）。
+        証跡を書けなかった回答があれば、先に同じ回答から書き直す（#7597）。"""
         note = stops.read(self._run_folder(main), [number]).get(number)
         if note is None or note["kind"] != stops.ISSUE_APPROVAL:
             return False
+        for key in (issue_ask.KEY, issue_ask.COMMENTS, issue_ask.GUARD):
+            for question in issue_admission.unwritten_answers(Path(main), number, key):
+                issue_admission.write_answer_trail(self._issues(main), Path(main), question)
         return issue_admission.is_approved_since(Path(main), number, datetime.fromisoformat(note["at"]))
 
     @staticmethod
