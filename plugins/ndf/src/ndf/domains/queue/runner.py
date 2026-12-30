@@ -6,10 +6,12 @@ import json
 import os
 import socket
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import process_start
+from ndf.adapters import launch_slot
 from ndf.contracts import limits
 from ndf.core.json_files import write_json
 from ndf.domains.queue import plan
@@ -47,6 +49,11 @@ def live_runner(folder: Path) -> Optional[dict[str, Any]]:
     if got.get("host") != socket.gethostname():
         return None if got.get("machine") == lock.machine() else got
     return None if process_start.still_running(got["pid"], got.get("pid_start")) is False else got
+
+
+def launch_wait(row: Mapping[str, Any]) -> Optional[dict[str, str]]:
+    """計画を回しているプロセスの記録 `row` から、判断などの AI の起動で資源を待っていれば、その待ち（始めた時刻・理由・使っている実行）。"""
+    return launch_slot.launch_wait_of(row["pid"], row.get("pid_start"))
 
 
 def starting(folder: Path) -> bool:

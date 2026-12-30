@@ -97,13 +97,15 @@ def test_time_waited_for_the_test_slot_does_not_time_the_ai_out(tmp_path, monkey
     assert timed_out.failure is claude.Failure.TIMEOUT and stopped
 
 
-def test_status_shows_waiting_for_a_test_only_while_the_test_waits(tmp_path):
+def test_status_shows_waiting_for_a_test_only_while_the_test_waits(project, tmp_path):
     folder = tmp_path / "records"
     with children.owned_by_issue(folder, NUMBER), test_waits.call_marks() as (env, _paused):
         with wait_marks.marking(env):
-            got = test_waits.waiting(folder, NUMBER)
+            with slots.gate("fakerun .", project, options=slots.GateOptions(environ=dict(os.environ))):
+                got = test_waits.waiting(folder, NUMBER)
             assert got is not None and got["kind"] == test_waits.KIND
             assert order.waiting_text(got, datetime.now(timezone.utc)).startswith("テストのスロットの待機")
+            assert str(project) in order.waiting_text(got, datetime.now(timezone.utc))  # スロットを使っている実行（#7737）
         assert test_waits.waiting(folder, NUMBER) is None
 
 

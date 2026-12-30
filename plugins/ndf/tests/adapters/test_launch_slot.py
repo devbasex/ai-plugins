@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from ndf import slot_pool
+from ndf import process_start, slot_pool
 from ndf.adapters import launch_slot
 from ndf.testing import slots
 from ndf.testing import limits as test_limits
@@ -99,6 +101,43 @@ def test_a_test_outside_the_cli_waits_for_tests_but_not_for_running_clis(pool, t
         with slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ=slot_env, **options)):
             with pytest.raises(slots.Stopped), slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ={}, **options)):
                 pytest.fail("CLI の外のテストが、ほかのテストを待たずに取った")
+
+
+def _held_by_a_test(pool, tmp_path):
+    """テスト 1 本がスロットの容量のすべてを使う。"""
+    options = dict(kind="whole", limits=test_limits.load_limits(tmp_path), directory=pool, read_memory=lambda: PLENTY_MIB)
+    return slots.gate("pytest .", tmp_path, options=slots.GateOptions(environ={}, **options))
+
+
+def test_issue_7737_an_ai_starts_while_a_test_holds_the_whole_capacity(pool, tmp_path):
+    with _held_by_a_test(pool, tmp_path):
+        with launch_slot.held("claude", read_memory=lambda: PLENTY_MIB, wait=0) as slot_env:
+            assert slot_pool.PARENT_ENV in slot_env
+
+
+def test_issue_7737_an_ai_still_waits_for_the_memory_floor(pool, tmp_path):
+    floor = test_limits.load_limits(tmp_path).memory_floor_mib
+    with _held_by_a_test(pool, tmp_path):
+        with pytest.raises(launch_slot.NoSlot), launch_slot.held("claude", read_memory=lambda: floor - 1, wait=0):
+            pytest.fail("使えるメモリが下限を割っているのに起動した")
+
+
+def test_issue_7737_the_wait_is_readable_only_while_waiting(pool, tmp_path, monkeypatch):
+    """待つ間だけ、待っているプロセスの待ち（理由・待ち始めた時刻・スロットを使っている実行）を読める。"""
+    pid = os.getpid()
+    process = (pid, process_start.recorded_start(pid))
+    seen = []
+    clock = FakeClock()
+    monkeypatch.setattr(launch_slot, "time", clock)
+    clock.sleep = lambda seconds: seen.append([launch_slot.launch_wait_of(*process), launch_slot.launch_wait_of(pid, "別のプロセス")])
+
+    with _held_by_a_test(pool, tmp_path), launch_slot.held("claude", read_memory=lambda: PLENTY_MIB if seen else 0):
+        assert launch_slot.launch_wait_of(*process) is None
+
+    ((row, other),) = seen
+    assert row["reason"] == launch_slot.MEMORY and datetime.fromisoformat(row["since"]).tzinfo is not None
+    assert str(tmp_path) in row["holders"]
+    assert other is None  # pid が同じでも開始時刻が違えば数えない
 
 
 def test_gate_rechecks_the_cache_after_taking_the_slot(pool, monkeypatch):

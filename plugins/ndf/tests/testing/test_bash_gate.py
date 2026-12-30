@@ -146,6 +146,47 @@ def test_whole_test_is_refused_with_a_reason_when_tests_run_on_ci_only(project, 
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "kill 12; sleep 1; fakerun tests -n 2",
+        "git status && fakerun .",
+        "cd sub\npkill -f fakerun\nfakerun .",
+        "kill 12 | cat; fakerun .",
+        "python3 - <<'E'\nprint(1)\nE\nfakerun .",
+    ],
+)
+def test_a_command_before_the_heavy_test_is_not_made_to_wait_for_the_slot(project, ndf_bin, text):
+    # 前の kill までスロットを待つと、止めたいテストが終わるまで動かない（#7737）。理由を返して断り、分けて打たせる
+    decided = bash_gate.decide(_payload(project, text), str(ndf_bin), environ={})
+
+    assert decided is not None
+    out = decided["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "分けて" in out["permissionDecisionReason"]
+    assert "updatedInput" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "cd sub && export A=1; B=2; set -o pipefail; fakerun -n 2 tests | tail -5",  # シェルの状態を変えるだけのコマンド
+        "ls tests/*.py | xargs fakerun -n 2",  # 重いテストへ渡すパイプ
+        "fakerun . ; kill 12",  # 後ろのコマンド
+        "cat <<'EOF' > memo.txt\nfakerun .\nEOF",  # ヒアドキュメントの中身は、コマンドとして読まない
+    ],
+)
+def test_commands_that_cannot_or_need_not_be_split_are_wrapped_together(project, ndf_bin, text):
+    assert _wrapped_words(bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}))[4] == text
+
+
+def test_a_declared_suite_command_is_wrapped_as_it_is(project, ndf_bin):
+    text = "./prepare && fakerun ."
+    suites = [{"name": "fake", "runner": "fakerun", "command": text}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+
+    assert _wrapped_words(bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}))[4] == text
+
+
+@pytest.mark.parametrize(
     "broken",
     [
         lambda project, ndf_bin: (project / ".ndf" / "resources.json").write_text("{"),

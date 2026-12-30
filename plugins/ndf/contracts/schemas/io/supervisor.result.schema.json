@@ -129,6 +129,13 @@
             }
           }
         },
+        "launch_wait": {
+          "type": ["object", "null"],
+          "description": "--status: 計画を回しているプロセスが、判断などの AI の起動で資源を待っていて進めないとき: 待ち始めた時刻 since・理由 reason（slot は重い起動のスロットの空き、memory は使えるメモリの下限）・スロットを使っている実行の文 holders（無ければ空）。待っていなければ null（#7737）",
+          "additionalProperties": false,
+          "required": ["since", "reason", "holders"],
+          "properties": {"since": {"type": "string"}, "reason": {"enum": ["slot", "memory"]}, "holders": {"type": "string"}}
+        },
         "window": {
           "type": ["object", "null"],
           "description": "--status: 計画の窓口の会話（無ければ null）。会話のセッション ID session と、その会話に計画の見張りが付くか watched（起床の hook の登録がある。偽なら会話が止まっても --wait は張られない。分からない旧い記録は null）",

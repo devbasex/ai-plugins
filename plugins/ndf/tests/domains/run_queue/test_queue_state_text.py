@@ -41,6 +41,7 @@ def _metrics(**extra: Any) -> dict[str, Any]:
         "window": None,
         status.NEWER_VERSION: None,
         "runner": None,
+        status.LAUNCH_WAIT: None,
         **extra,
     }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -57,12 +58,12 @@ def test_計画を回した後の_status_は外の口を読まずに題と並び
     assert metrics["queue"] == [2, 3]  # blocked by で流せない Issue はキューに数えない
 
 
-def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, **over: Any) -> dict[str, Any]:
+def _items(folder: Path, monkeypatch: pytest.MonkeyPatch, usage: Any = None, runner: Any = None, **over: Any) -> dict[str, Any]:
     state = {**shape.initial(), "usage": usage, "repos": {str(folder): {**shape.new_entry(), "authors": ALL, **over}}}  # 範囲は読んだ後
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     monkeypatch.setattr(status, "stopping_runs", lambda _main, _entry: 0)
     monkeypatch.setattr(status.places, "resolve", lambda kind, main: folder / kind)  # `folder` は git のリポジトリでない
-    got = status.state_result("queue", folder, None)
+    got = status.state_result("queue", folder, runner)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る（`tests/conftest.py` の確かめ）
     return got
 
@@ -187,3 +188,16 @@ def test_設計の承認を待つ相手を_blocked_by_に持つ_Issue_は_waits_
     item = _items(tmp_path, monkeypatch, blocked=[1706], **{shape.FACTS: facts})["items"][0]
     assert (item["name"], item["result"]) == ("#1706", "blocked")
     assert item["waits"] == [{"kind": "blocked_by", "issues": [approval]}]
+
+
+def test_AI_の起動が資源を待つ計画は_理由と長さと使っている実行を出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判断の AI がメモリの空きを待つ間、`running` のままに見えて止まっている理由が分からなかった（#7737）。"""
+    since = (datetime.now(timezone.utc) - timedelta(minutes=18)).isoformat(timespec="seconds")
+    wait = {"since": since, "reason": "memory", "holders": "テスト pid 12（/w）"}
+    monkeypatch.setattr(status.launch_slot, "launch_wait_of", lambda pid, start: wait if (pid, start) == (34, "x") else None)
+
+    got = _items(tmp_path, monkeypatch, runner={"pid": 34, "pid_start": "x"})
+    assert got["metrics"]["launch_wait"] == wait
+    assert all(part in got["summary"] for part in ("メモリ", "18 分", "テスト pid 12（/w）"))
+
+    assert _items(tmp_path, monkeypatch, runner={"pid": 35, "pid_start": "x"})["metrics"]["launch_wait"] is None

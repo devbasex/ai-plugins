@@ -5,8 +5,10 @@
 `contracts/limits/launch.wait.llm-cli.json` で、越えたら `NoSlot` を送って起動しない。
 
 スロットを持つ実行（テストのスロットの中など。環境変数 `NDF_TEST_SLOT_HELD`）の子孫は、親のスロットの中で動くので取らず待たない。
-取ったスロットは子へ渡す環境変数（`slot_pool.PARENT_ENV`）で受け継がせる。テストは CLI の持つ分で待たない（`slot_pool.take` の
-`uncounted`。#6374）。
+取ったスロットは子へ渡す環境変数（`slot_pool.PARENT_ENV`）で受け継がせる。テストと CLI は互いの持つ分で待たない（`slot_pool.take` の
+`uncounted`。#6374・#7737）。CLI がテストの分を数えると、テストが容量を使い切る間、テストを止める判断の AI も起動できない。
+
+待つ間は、保存先に待ちの記述（`launch-wait-<pid>-<スレッド>.json`）を置く。`ndf supervisor --status` が `launch_wait_of` で読む（#7737）。
 
     with launch_slot.held("claude") as slot_env:   # 取れるまで待つ。越えたら NoSlot
         proc = subprocess.Popen(..., env={**env, **slot_env})
@@ -15,24 +17,32 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from filelock import Timeout
 
-from ndf import identity, slot_pool
+from ndf import identity, process_start, slot_pool
 from ndf.adapters import training_cache
 from ndf.adapters.run_log import record
 from ndf.contracts import limits
 from ndf.testing import limits as test_limits
 from ndf.testing import machine, slots
 
+log = logging.getLogger(__name__)
+
 KIND = slot_pool.CLI_KIND
 WAIT_POLICY = "launch.wait.llm-cli"
+# 待ちの記述のファイルの頭と、待つ理由（AI の起動の分の空きが無い・使えるメモリが下限を割っている）
+WAIT_PREFIX = "launch-wait-"
+SLOT, MEMORY = "slot", "memory"
 
 ReadMemory = Callable[[], Optional[int]]
 
@@ -66,8 +76,8 @@ def _memory_ok(read_memory: ReadMemory, floor_mib: int) -> bool:
 
 def _try_take(directory: Path, capacity: int, owner: Mapping[str, object], lock_seconds: float) -> Optional[slot_pool.Taken]:
     try:
-        # 静的解析は本数だけを数えるので、AI の起動の分を減らさない（#6714）
-        uncounted = (slot_pool.LINT_KIND,)
+        # 静的解析とテストの分では待たない（#6714・#7737）。メモリが足りないときは、呼び出し元が下限で待たせる
+        uncounted = slot_pool.KINDS - {KIND}
         return slot_pool.take(directory, capacity, slot_pool.weight_mib(KIND), owner, uncounted=uncounted, lock_seconds=lock_seconds)
     except Timeout:  # noqa: NDF401 ファイル: 取る判定の排他を待ちきれなければ、空いていないとして次の周で見直す
         return None
@@ -112,19 +122,51 @@ def _wait_for(
     if limit is None:
         limit = policy_limit
     owner = {"pid": os.getpid(), "kind": KIND, "agent": agent}
-    started = time.monotonic()
-    while True:
-        left = max(0.0, limit - (time.monotonic() - started))
-        lock_seconds = _lock_and_sleep(slot_pool.pool_lock_seconds(), left, bounded)
-        taken = _take_once(directory, lim, owner, read_memory, lock_seconds)
-        waited = time.monotonic() - started
-        if taken is not None:
-            if waited >= poll:
-                record("launch_slot", agent=agent, waited_seconds=round(waited, 1))
-            return taken
-        if waited >= limit:
-            raise NoSlot(_no_slot_reason(agent, waited, read_memory))
-        time.sleep(_lock_and_sleep(poll, limit - waited, bounded))
+    started, since = time.monotonic(), datetime.now(timezone.utc).isoformat(timespec="seconds")
+    note = directory / f"{WAIT_PREFIX}{os.getpid()}-{threading.get_ident()}.json"
+    try:
+        while True:
+            left = max(0.0, limit - (time.monotonic() - started))
+            lock_seconds = _lock_and_sleep(slot_pool.pool_lock_seconds(), left, bounded)
+            taken = _take_once(directory, lim, owner, read_memory, lock_seconds)
+            waited = time.monotonic() - started
+            if taken is not None:
+                _record_waited(agent, waited, poll)
+                return taken
+            if waited >= limit:
+                raise NoSlot(_no_slot_reason(agent, waited, read_memory))
+            _note_wait(note, since, SLOT if _memory_ok(read_memory, lim.memory_floor_mib) else MEMORY)
+            time.sleep(_lock_and_sleep(poll, limit - waited, bounded))
+    finally:
+        note.unlink(missing_ok=True)
+
+
+def _record_waited(agent: str, waited: float, poll: float) -> None:
+    """間隔より長く待ったら、待った秒を記録する。"""
+    if waited >= poll:
+        record("launch_slot", agent=agent, waited_seconds=round(waited, 1))
+
+
+def _note_wait(path: Path, since: str, reason: str) -> None:
+    """待ちの記述を置く。置けなくても起動を止めない（状態の一覧に出ないだけ）。"""
+    try:
+        slot_pool.write_json(path, {"start": process_start.recorded_start(os.getpid()), "since": since, "reason": reason})
+    except OSError as exc:
+        log.warning("AI の起動の待ちの記述を置けない", extra={"error": str(exc), "path": str(path)})
+
+
+def launch_wait_of(pid: int, start: object) -> Optional[dict[str, str]]:
+    """プロセス `pid`（開始時刻 `start`）が今 AI の起動で待っていれば、いちばん早い待ち。待っていなければ None（#7737）。
+
+    `since` は待ち始めた時刻、`reason` は待つ理由（`SLOT`・`MEMORY`）、`holders` はスロットを使っている実行の文。落ちたプロセスの残した
+    記述は、開始時刻が違うので数えない。"""
+    directory = slots.slots_location()
+    rows = [slot_pool.read_json(path) for path in directory.glob(f"{WAIT_PREFIX}{pid}-*.json")]
+    found = [row for row in rows if row is not None and row["start"] == start]
+    if not found:
+        return None
+    first = min(found, key=lambda row: str(row["since"]))
+    return {"since": str(first["since"]), "reason": str(first["reason"]), "holders": slot_pool.holders_text(directory)}
 
 
 @contextmanager

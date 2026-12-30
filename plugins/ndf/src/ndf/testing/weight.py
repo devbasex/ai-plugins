@@ -7,8 +7,9 @@ hook の `strict` がラッパーの表を読むため、標準ライブラリ�
 
 from __future__ import annotations
 
+import re
 import shlex
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 
 # 並列の指定の語（この表を持つのはこのモジュールだけ）
@@ -26,6 +27,13 @@ RUN_SUBCOMMANDS = {"vitest": "run", "playwright": "test"}
 # シェルの区切り（単純コマンドの境）とリダイレクトを作る文字
 _SEPARATOR_CHARS = frozenset(";&|()\n")
 _REDIRECT_CHARS = frozenset("<>&|")
+# シェルの状態を変えるか文字を出すだけで、すぐ終わるコマンド（重いコマンドと一緒に待っても困らず、`cd` などは分けると意味が変わる）
+SHELL_ONLY = frozenset(
+    {"cd", "pushd", "popd", "export", "unset", "set", "shopt", "source", ".", "ulimit", "umask", "echo", "printf", "true", ":"}
+)
+
+# ヒアドキュメントの始まりから終わりの語の行まで（3 つ目の組は、始まりの行の残り）
+_HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n.*?^\t*\2$""", re.DOTALL | re.MULTILINE)
 
 WHOLE = "whole"
 SCOPE = "scope"
@@ -45,6 +53,35 @@ def split_commands(text: str) -> list[list[str]]:
     """シェルのコマンドの文字列を単純コマンドの語の並びへ分ける。読めない文字列は空の一覧を返す。"""
     tokens = _tokens(text)
     return _group_tokens(tokens) if tokens is not None else []
+
+
+def commands_before(text: str, is_heavy: Callable[[list[str]], bool]) -> list[list[str]]:
+    """重い単純コマンドより前にあり、分けて打てる単純コマンド（#7737）。重いものが無ければ空。
+
+    重いコマンドとパイプでつながるもの（出力を渡す）と、シェルの状態を変えるか文字を出すだけのもの（`SHELL_ONLY`・変数の代入）は除く。
+    ヒアドキュメントの中身はコマンドとして読まない。中身を見分けられない `<<` が残れば空を返す。
+    """
+    text = _HEREDOC.sub(r"\3", text)
+    before: list[list[str]] = []
+    for pipeline in [] if "<<" in text else _split_pipelines(text):
+        if any(is_heavy(words) for words in pipeline):
+            return before
+        before += [words for words in pipeline if words[0] not in SHELL_ONLY and not all("=" in w for w in words)]
+    return []
+
+
+def _split_pipelines(text: str) -> list[list[list[str]]]:
+    """コマンドの文字列を、パイプでつながる単純コマンドの組へ分ける。"""
+    tokens = _tokens(text)
+    if tokens is None:
+        return []
+    chunks: list[list[str]] = [[]]
+    for token in tokens:
+        if set(token) <= _SEPARATOR_CHARS and token.strip("\n") not in ("|", "|&"):
+            chunks.append([])
+        else:
+            chunks[-1].append(token)
+    return [group for group in map(_group_tokens, chunks) if group]
 
 
 def _group_tokens(tokens: list[str]) -> list[list[str]]:
