@@ -215,7 +215,7 @@ def _sort_run(
         entry[CUT] = sorted({*entry[CUT], number})
         entry[AGAIN].append(number)
         return True, None
-    if _paused_or_lost(got, reason) or (waited and got in (flow.WAITING, NOT_ADMITTED)):
+    if _resumes(got, reason, waited):
         entry[AGAIN].append(number)
         return True, None
     if got in {*FINISHED, flow.WAITING}:  # 承認待ちは人に問う（`answers.ask_issue`）。失敗として数えず、判断も回さない
@@ -258,9 +258,11 @@ def _patrol_again(entry: dict[str, Any], number: int, waited: bool, retries: int
     return True
 
 
-def _paused_or_lost(got: Optional[str], reason: Optional[str]) -> bool:
-    """失敗でなく中断で終わった実行か（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）。続きを起動する。"""
-    return got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in halt.RESUMED)
+def _resumes(got: Optional[str], reason: Optional[str], waited: bool) -> bool:
+    """続きを起動する実行か: 失敗でなく中断で終わった（プロセスが消えた・新しいバージョンへ替える・`ndf supervisor` の中断）か、
+    続きを待つ間（`waited`）に承認を待っている。"""
+    paused = got in (report.LOST, NEWER_VERSION) or (got == halt.USER_STOP and reason in halt.RESUMED)
+    return paused or (waited and got in (flow.WAITING, NOT_ADMITTED))
 
 
 def _known_stall(entry: dict[str, Any], number: int, got: Optional[str], step: Optional[str]) -> bool:
