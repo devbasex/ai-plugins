@@ -102,6 +102,9 @@
         },
         "--detached": {
           "type": "string"
+        },
+        "--record-approval": {
+          "type": "string"
         }
       }
     }

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core.json_files import read_json
-from ndf.domains.ask import permit
+from ndf.domains.ask import issue_ask, permit
 
 PLACE = Path("/opt/nd-session/approvals")
 # 証拠の `kind`。本番へのマージとリリースの承認は `release`、`ndf ask` の質問は設計の承認・要求の承認・取り返しのつかない操作
@@ -24,8 +24,8 @@ GATE_WORDS = ("設計の承認", "要求の承認", "リリースの承認", per
 CONDITION = "condition"
 # 承認を受けない理由の文に書く、リリースの承認の対象の名前
 RELEASE_NAME = "リリース"
-# 取り返しのつかない操作の承認を求める区分（Skill `development-workflow` の asking.md の「区分」）
-_IRREVERSIBLE_SOURCE = re.compile(r"ndf-ask:(irreversible|redline:.+)")
+# 取り返しのつかない操作の承認を求める区分（Skill `development-workflow` の asking.md の「区分」）。Issue の承認も、流した後に漏れた情報は戻せないので同じに扱う（#7643）
+_IRREVERSIBLE_SOURCE = re.compile(rf"ndf-ask:(irreversible|redline:.+)|{re.escape(issue_ask.SOURCE)}")
 
 
 def demanded() -> bool:
