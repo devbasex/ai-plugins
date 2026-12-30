@@ -1,7 +1,7 @@
 """`ndf supervisor` が、条件待ちの Issue の作る前の承認を、求めるものだけにする。本文の書き換えは `run.design_move` が行う。
 
 - 設計の承認を待つ Issue を要求の承認に置き換える（#7077）。フィーチャートグル `features.design_first` が On なら、設計を先に作った Issue は置き換えない
-- 先に作るかの判定で必要でなくなった承認を取り下げる（#7278）。取り下げた Issue は次のサイクルで流れ、`ndf run` が判定し直す
+- 設計書か画面モックを先に作るかの判定で必要でなくなった承認を取り下げる（#7278）。取り下げた Issue は次のサイクルで流れ、`ndf run` が判定し直す
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def replace_designs(world: World, main: str, entry: dict[str, Any]) -> None:
 
     同じ判断を 2 つ問わないよう、置き換えられなかった行もこのサイクルでは質問にしない。本文は次のサイクルで読み直すので、置き換えた Issue は
     そこで流れて、`ndf run` が要求の承認の材料をまとめる。置き換えられない Issue があれば、ほかを済ませてから例外にする。
-    先に作るかの判定が働くなら、置き換えるのは先に作らないと判定した Issue だけである。判定の無い Issue も、承認を待つ設計があるので先に作った側に置く。"""
+    設計書か画面モックを先に作るかの判定が働くなら、置き換えるのは先に作らないと判定した Issue だけである。判定の無い Issue も、承認を待つ設計があるので先に作った側に置く。"""
     asked = decisions.waiting_designs(main)
     found = [(w, [c for c in start_waits.decisions_of(w) if decisions.names_design(c["text"])]) for w in entry[WAITS]]
     rows = [(row, designs) for row, designs in found if designs or row["issue"] in asked]
@@ -48,7 +48,7 @@ def replace_designs(world: World, main: str, entry: dict[str, Any]) -> None:
 
 
 def withdraw_unneeded(world: World, main: str, entry: dict[str, Any]) -> None:
-    """先に作るかの判定で必要でなくなった作る前の承認を本文から取り下げ、出した質問も取り下げる（#7278）。判定のトグルが Off なら何もしない。
+    """設計書か画面モックを先に作るかの判定で必要でなくなった作る前の承認を本文から取り下げ、出した質問も取り下げる（#7278）。判定のトグルが Off なら何もしない。
 
     取り下げた行はこのサイクルでは質問にせず、次のサイクルで本文を読み直して流す。取り下げられない Issue があれば、ほかを済ませてから例外にする。"""
     if not any(any(gone) for w in entry[WAITS] for gone in w[start_waits.UNNEEDED]):
@@ -77,7 +77,7 @@ def withdraw_unneeded(world: World, main: str, entry: dict[str, Any]) -> None:
 
 
 def _judges_first(main: str) -> bool:
-    """メインディレクトリ `main` のリポジトリで、先に作るかの判定のフィーチャートグルが On か。"""
+    """メインディレクトリ `main` のリポジトリで、設計書か画面モックを先に作るかの判定のフィーチャートグルが On か。"""
     return bool(settings.Settings(Path(main), Path(main), os.environ).feature(design_first.KEY))
 
 

@@ -31,8 +31,10 @@ DESIGN = "材料の設計"
 CRITERION = "受け入れ条件"
 # 要求の承認へ移した設計の承認の行に、チェックと一緒に足す文（`design_move`）
 REPLACED = "要求の承認に置き換えた"
-# 先に作るかの判定（`design_judge`）で必要でなくなった承認の行に、チェックと一緒に足す文（#7278）
-WITHDRAWN = "先に作るかの判定で、この承認は必要でなくなった"
+# 設計書か画面モックを先に作るかの判定（`design_judge`）で必要でなくなった承認の行に、チェックと一緒に足す文（#7278）
+WITHDRAWN = "設計書か画面モックを先に作るかの判定で、この承認は必要でなくなった"
+# 取り下げた行か質問かを見分ける文。言い方を変える前（#7739）に書いた文にも、`WITHDRAWN` にも含まれる
+WITHDRAWN_MARK = "先に作るかの判定で、この承認は必要でなくなった"
 NO_MATERIAL = "承認の材料がまだ本文に無い。Issue を開いて読む"
 _CONDITION = re.compile(rf"^{start_conditions.DECIDE}:\s*{NAME}(?::\s*\d+ 回目)?(?=$|[\s（(])")
 # チェックが付いていても承認と読まない回答（行の後ろの `（<回答>: <回答者>・<時刻>）`）
@@ -64,8 +66,8 @@ def _written_rows(body: Optional[str]) -> list[dict[str, Any]]:
 
 
 def _rows(body: Optional[str]) -> list[dict[str, Any]]:
-    """要求の承認の行。取り下げた行（`WITHDRAWN`）は、承認を求めていないので除く。"""
-    return [c for c in _written_rows(body) if WITHDRAWN not in c["text"]]
+    """要求の承認の行。取り下げた行（`WITHDRAWN_MARK`）は、承認を求めていないので除く。"""
+    return [c for c in _written_rows(body) if WITHDRAWN_MARK not in c["text"]]
 
 
 def is_withdrawn(body: Optional[str]) -> bool:

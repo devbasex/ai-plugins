@@ -442,7 +442,7 @@ class Outside:
         return design_move.replace_design(self.tracker(), number, unmet)
 
     def withdraw_approvals(self, number: int, gone: design_move.Approvals) -> None:
-        """先に作るかの判定で必要でなくなった、作る前の承認の行を取り下げる（#7278）。"""
+        """設計書か画面モックを先に作るかの判定で必要でなくなった、作る前の承認の行を取り下げる（#7278）。"""
         design_move.withdraw_approvals(self.tracker(), number, gone)
 
     def design_text(self, design: str) -> Optional[str]:

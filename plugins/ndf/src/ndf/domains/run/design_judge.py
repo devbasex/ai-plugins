@@ -29,7 +29,7 @@ GUIDELINE = "skills/design/references/design-first.md"
 
 
 class VerdictChanged(flow.Edited):
-    """実装を始める前に、先に作るかの判定が変わった。求める承認を決め直すため、受け入れ条件の見直しの工程へ戻る。"""
+    """実装を始める前に、設計書か画面モックを先に作るかの判定が変わった。求める承認を決め直すため、受け入れ条件の見直しの工程へ戻る。"""
 
     back_to = "review_criteria"
 
@@ -38,7 +38,7 @@ class VerdictChanged(flow.Edited):
 
 
 def judge_first(job: Job, step: Mapping[str, Any]) -> None:
-    """先に作るかの判定を本文から読み、無ければ AI に判定させて本文に残す。実装を始めた後は行わない。"""
+    """設計書か画面モックを先に作るかの判定を本文から読み、無ければ AI に判定させて本文に残す。実装を始めた後は行わない。"""
     if _coding_begun(job) or not job.feature(FEATURE):
         return
     body = job.outside.issue(job.number)["body"]
@@ -62,7 +62,7 @@ def reread(job: Job) -> None:
     before = job.data[KEY]["first"]
     _keep_verdict(job, verdict)
     if verdict.first != before:
-        raise VerdictChanged("先に作るかの判定が、実装を始める前に書き換えられた")
+        raise VerdictChanged("設計書か画面モックを先に作るかの判定が、実装を始める前に書き換えられた")
 
 
 def follows_first(job: Job, body: str, left: Sequence[str]) -> bool:
@@ -101,4 +101,4 @@ def _keep_verdict(job: Job, verdict: Verdict) -> None:
     kept = {"first": verdict.first, "makes": list(verdict.makes), "why": verdict.why}
     if job.data.get(KEY) != kept:
         job.save(**{KEY: kept})
-        job.say(f"先に作るかの判定: {design_first.verdict_line(verdict).removeprefix('- ')}")
+        job.say(f"設計書か画面モックを先に作るかの判定: {design_first.verdict_line(verdict).removeprefix('- ')}")
