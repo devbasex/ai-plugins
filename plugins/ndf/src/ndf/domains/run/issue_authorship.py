@@ -126,37 +126,29 @@ def build_baseline(
 
     found = _state_with(now, str(approvals[0].content)) if approvals else None
     if since is not None:
-        begun = _state_since(now, since)
-        start = begun if found is None or found.title_at + found.body_at < begun.title_at + begun.body_at else found
-    elif not approvals:
-        if not (trusted(TITLE, now.titles[0]) and trusted(BODY, now.bodies[0])):
-            return None
-        start = _State(0, 0, now.titles[0].text, now.bodies[0].text)
-    elif found is None:
-        return None
+        start = _later_state(found, _state_since(now, since))
     else:
-        start = found
+        start = found if approvals else _created_state(now, trusted)
+    if start is None:
+        return None
     title = _stacked(_with_current(now.titles, now.title)[start.title_at :], lambda v: trusted(TITLE, v))
     body = _stacked(_with_current(now.bodies, now.body)[start.body_at :], lambda v: trusted(BODY, v))
     if title is None or body is None:
         return None
     taken = [
         *(_approval_taken(now, members, kept, approvals, since, found) if start is found else ()),
-        *(
-            Taken(_adopted_key(TITLE, v), (old, body.text), (new, body.text))
-            for v, old, new in title.edits
-            if members.role(v.by) is not Role.ME
-        ),
-        *(
-            Taken(_adopted_key(BODY, v), (title.text, old), (title.text, new))
-            for v, old, new in body.edits
-            if members.role(v.by) is not Role.ME
-        ),
+        *_adoptions(TITLE, title, members, lambda text: (text, body.text)),
+        *_adoptions(BODY, body, members, lambda text: (title.text, text)),
     ]
     later = [*((TITLE, v) for v in now.titles[start.title_at + 1 :]), *((BODY, v) for v in now.bodies[start.body_at + 1 :])]
     unused = [Unused(part, v) for part, v in later if not trusted(part, v)]
     changed = tuple(t for t in taken if t.before is None or content_difference(t.before, t.after) is Difference.TEXT)
     return Baseline(title.text, body.text, tuple(sorted(unused, key=lambda u: u.version.at)), changed)
+
+
+def _adoptions(part: Part, stack: _Stack, members: Members, content: Callable[[str], tuple[str, str]]) -> list[Taken]:
+    """題か本文 `part` に積んだ編集のうち、本人のほかが書いて取り入れた証跡。`content` は、その文を入れた題と本文の組。"""
+    return [Taken(_adopted_key(part, v), content(old), content(new)) for v, old, new in stack.edits if members.role(v.by) is not Role.ME]
 
 
 def _adopted_key(part: Part, version: Version) -> str:
@@ -188,6 +180,17 @@ class _State(NamedTuple):
 def _with_current(versions: Sequence[Version], now: str) -> list[Version]:
     """バージョンの列。最後のバージョンは今の文なので、中身が読めなくても今の文で埋める。"""
     return [*versions[:-1], versions[-1]._replace(text=now)]
+
+
+def _created_state(now: Authorship, trusted: Callable[[Part, Version], bool]) -> Optional[_State]:
+    """作成したときの題と本文。どちらかが信じる（`trusted`）文でなければ None。"""
+    title, body = now.titles[0], now.bodies[0]
+    return _State(0, 0, title.text, body.text) if trusted(TITLE, title) and trusted(BODY, body) else None
+
+
+def _later_state(found: Optional[_State], begun: _State) -> _State:
+    """承認した時点 `found` と、守りの始まりの時点 `begun` の、新しい方（同じなら承認した時点）。"""
+    return begun if found is None or found.title_at + found.body_at < begun.title_at + begun.body_at else found
 
 
 def _state_since(now: Authorship, since: str) -> _State:
