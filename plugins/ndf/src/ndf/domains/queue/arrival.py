@@ -6,7 +6,7 @@
 | 調べ方（`method_of`） | 届いたとするとき |
 | --- | --- |
 | `session_ndf`（設定 `verify.arrival.by`） | 変更を含む最初の Release が出て、入っている NDF と動いている会話の NDF がどれもそのバージョン以上 |
-| `commit_header`（同じ） | URL の応答のヘッダーにあるコミットが、変更のマージのコミットを含む |
+| `commit_header`（同じ） | URL の応答のヘッダーにあるコミットが、変更のマージのコミットを含む。`deploy_paths` があり、変えたファイルがどれにも当たらなければ、マージした |
 | `release`（設定が無く、GitHub Release を作る） | 変更を含む Release が出た |
 | `merge`（設定が無く、GitHub Release を作らないか、`verify.settled_at` が `staging`） | マージした |
 """
