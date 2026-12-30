@@ -7,7 +7,7 @@
 | 文の形 | 反映 |
 | --- | --- |
 | `#1 #2 を流す`・`#1 を先に流して` | 挙げた順でキューの先頭に置く。キューに無ければ足す |
-| `#1 を先に`・`#1 は急ぎ`・`#1 をキューの先頭に置く` | 待機中の Issue を挙げた順でキューの先頭に置く |
+| `#1 を先に`・`#1 を先頭で流す`・`#1 は急ぎ`・`#1 をキューの先頭に置く` | 待機中の Issue を挙げた順でキューの先頭に置く |
 | `#1 を #2 より先に（流す）` | `#1` を、待機中の `#2` の直前に置く |
 | `#1 を #2 の次に（流す）`・`#2 の次に、#1 #3 の順で流す` | 挙げた順で `#2` の直後に置く。`#2` を流していればキューの先頭に置く |
 | `実行中のものは止めない` | 何もしない（もともと止めない） |
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.domains.queue import judge_materials
@@ -32,14 +32,14 @@ _REFS = rf"(?P<refs>{_REF}(?:\s*[、,・と]?\s*{_REF})*)"
 _ANCHOR = rf"(?P<anchor>{_REF})"
 _SOON = r"(?:先に|最初に|優先して|最優先で|急ぎで|急いで|至急|次に空いた\S{1,4}で)"
 _RUN = r"(?P<run>流す|流して(?:ください|下さい)?|流し直す|流し直して(?:ください|下さい)?)"
-_PUT = r"(?:置く|置いて|移す|移して|始める|始めて)(?:ください|下さい)?"
-_TOP = r"(?:キューの)?先頭[にへ](?:置き|移し)?(?:、?次に空いた\S{1,4}で)?"
+_PUT = r"(?:置く|置いて|移す|移して|戻す|戻して|始める|始めて)(?:ください|下さい)?"
+_TOP = r"(?:キューの)?先頭[にへで](?:置き|移し)?(?:、?次に空いた\S{1,4}で)?"
 FRONT, BEFORE, AFTER, NOTHING = "front", "before", "after", "nothing"
 # 文の形 → 置く所
 _FORMS = tuple(
     (re.compile(form), place)
     for form, place in (
-        (rf"{_REFS}\s*を[、\s]*(?:この順で|{_SOON}|{_TOP})?、?{_RUN}", FRONT),
+        (rf"{_REFS}\s*を[、\s]*(?P<how>この順で|{_SOON}|{_TOP})?、?{_RUN}", FRONT),
         (rf"{_REFS}\s*を[、\s]*(?:{_SOON}|{_TOP})(?:{_PUT})?", FRONT),
         (rf"{_REFS}\s*は、?(?:急ぎ|至急|最優先)(?:です|で)?", FRONT),
         (rf"{_REFS}\s*を[、\s]*{_ANCHOR}\s*より(?:も)?[先前]に(?:{_RUN}|{_PUT})?", BEFORE),
@@ -48,12 +48,40 @@ _FORMS = tuple(
         (r"(?:実行中|流している)の?(?:もの|Issue)は止めない", NOTHING),
     )
 )
+_ONLY_RUN = "how"  # 「流す」だけの文と、順も決めた文を分ける組の名前（`_FORMS` の 1 行目）
 _HEAD = re.compile(r"^\s*(?:オーナーの)?(?:指示|要望)[:：]\s*")
 WHY = re.compile(r"(?:^|(?<=[。\n]))\s*理由[:：]")
 _SENTENCE = re.compile(r"[。\n]")
 
 
-def _moved_queue(
+class Placement(NamedTuple):
+    """要望の 1 文が頼んだ置き方: 挙げた Issue・置く所・目印の Issue・流すと書いたか・順を決めたか（「#1 を流す」だけなら偽）。"""
+
+    numbers: list[int]
+    place: str
+    anchor: Optional[int]
+    runs: bool
+    ordered: bool
+
+
+def said_sentences(text: str) -> list[str]:
+    """要望の文 `text` の、頭の前置きと理由を除いた文の並び。"""
+    said = WHY.split(_HEAD.sub("", text), maxsplit=1)[0]
+    return [s.strip() for s in _SENTENCE.split(said) if s.strip()]
+
+
+def read_sentence(sentence: str) -> Optional[Placement]:
+    """要望の 1 文が頼んだ置き方。決まった形の文でなければ None。"""
+    found, place = next(((m, p) for form, p in _FORMS if (m := form.fullmatch(sentence))), (None, NOTHING))
+    if found is None:
+        return None
+    parts = found.groupdict()
+    anchor = issue_numbers(parts["anchor"])[0] if parts.get("anchor") else None
+    ordered = place != NOTHING and not (_ONLY_RUN in parts and parts[_ONLY_RUN] is None)
+    return Placement(issue_numbers(parts["refs"]) if "refs" in parts else [], place, anchor, bool(parts.get("run")), ordered)
+
+
+def moved_queue(
     queue: Sequence[int], numbers: Sequence[int], place: str, anchor: Optional[int], running: Sequence[int]
 ) -> Optional[list[int]]:
     """`numbers` を置き直したキュー。目印 `anchor` が待機中でなければ None（流している Issue の次なら先頭に置く）。"""
@@ -68,19 +96,14 @@ def _moved_queue(
 
 def _after_sentence(entry: Mapping[str, Any], queue: list[int], sentence: str) -> Optional[list[int]]:
     """要望の 1 文を反映したキュー。決まりで読めなければ None。"""
-    found, place = next(((m, p) for form, p in _FORMS if (m := form.fullmatch(sentence))), (None, NOTHING))
-    if found is None:
+    asked = read_sentence(sentence)
+    if asked is None or asked.place == NOTHING:
+        return None if asked is None else queue
+    if not asked.runs and not set(asked.numbers) <= set(queue):
         return None
-    if place == NOTHING:
-        return queue
-    parts = found.groupdict()
-    numbers = issue_numbers(parts["refs"])
-    if not parts.get("run") and not set(numbers) <= set(queue):
+    if verifying_issues(entry) & set(asked.numbers):
         return None
-    if verifying_issues(entry) & set(numbers):
-        return None
-    anchor = issue_numbers(parts["anchor"])[0] if parts.get("anchor") else None
-    return _moved_queue(queue, [n for n in numbers if n not in entry["running"]], place, anchor, entry["running"])
+    return moved_queue(queue, [n for n in asked.numbers if n not in entry["running"]], asked.place, asked.anchor, entry["running"])
 
 
 def _after_wish(entry: Mapping[str, Any], queue: list[int], text: str) -> Optional[list[int]]:
@@ -90,7 +113,7 @@ def _after_wish(entry: Mapping[str, Any], queue: list[int], text: str) -> Option
     said, *whys = WHY.split(_HEAD.sub("", text), maxsplit=1)
     if any(set(issue_numbers(why)) - set(issue_numbers(said)) for why in whys):  # 理由が別の Issue にも触れていれば、頼みかもしれない
         return None
-    sentences = [s.strip() for s in _SENTENCE.split(said) if s.strip()]
+    sentences = said_sentences(text)
     if not any(issue_numbers(s) for s in sentences):
         return None
     out: Optional[list[int]] = queue

@@ -113,7 +113,7 @@
     },
     "order": {
       "when": "人が待機中の Issue の順番を番号で決めた",
-      "command": "ndf supervisor --order \"<番号の並び>\"",
+      "command": "ndf supervisor --order \"<番号の並び>\" --source person",
       "avoid": "人が順番を決めていないのに並べ替える（順番は計画が決める）",
       "window": null,
       "events": []

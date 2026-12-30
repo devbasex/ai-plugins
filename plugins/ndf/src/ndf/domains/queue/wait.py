@@ -123,7 +123,8 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
         result = events.DONE if event["kind"] == events.STOCKTAKE else event["kind"]
         return {"kind": events.STOCKTAKE, "name": event["name"], **repo, "result": result, "reason": event["reason"], **found}
     if event["kind"] in events.WISHES:  # 要望の結果。name は要望の文（#6486）
-        return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"]}
+        placed = {events.POSITIONS: event[events.POSITIONS]} if events.POSITIONS in event else {}  # 前のバージョンの事象は持たない
+        return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"], **placed}
     if event["kind"] == events.CONNECTION_BACK:
         return {"kind": event["name"], "name": event["name"], "result": event["kind"], "reason": event["reason"]}
     if event["kind"] == events.MAIN_DIR_BEHIND:

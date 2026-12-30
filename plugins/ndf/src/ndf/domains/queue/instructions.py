@@ -6,7 +6,7 @@
 | 人の指示 | 読む所 |
 | --- | --- |
 | 要望（`--ask`）のうち、人の指示を伝えたフラグ（`--source person`）のあるもの | 届いたメッセージの文が挙げた Issue と、名前を書いたテーマ |
-| 並べ替え（`--order`） | 届いたメッセージの番号 |
+| 並べ替え（`--order`） | 届いたメッセージの番号（だれが決めた順でも同じ） |
 | 変更要求 | 却下（`--reject`）のメッセージと、決めることへの回答を写した本文の `## 進行` の `変更要求:` の行 |
 | フロントからの文をもとにした起票と本文への追記 | 本文の `人の指示（<時刻>）: <もとの文>` の行と、`必要な理由: 要望` の行 |
 
@@ -19,7 +19,7 @@ NDF が書く必要な理由（`need_reason.HEADING` の章）は、AI の起票
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -138,11 +138,11 @@ def note_wish(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
 
 
 def note_order(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
-    """人が渡した並び順を、並べた Issue への指示として残す。"""
+    """渡された並び順を、並べた Issue への指示として残す。人が決めた順か（`said_by`）も残す。"""
     at = utc(message["at"]) if "at" in message else None  # 前のバージョンのコマンドが送ったメッセージは時刻を持たない
     if at is not None:
         _keep_said(entry, message["issues"], at, "並べ替え: " + " ".join(f"#{n}" for n in message["issues"]))
-    _keep_place(entry, message["issues"], True)
+    _keep_place(entry, message["issues"], True, message.get(SAID_BY))
 
 
 def note_rejected(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
@@ -162,13 +162,21 @@ def ordered_in(wishes: Sequence[Mapping[str, Any]]) -> set[int]:
     return {n for s in said if _ANCHOR.search(s) or _LATER.search(s) for n in issue_numbers(s)}
 
 
-def _keep_place(entry: dict[str, Any], numbers: Iterable[int], first: bool) -> None:
-    """人が番号を挙げて、先に流す（`first` が偽なら後に回す）と決めた Issue を、始まるまで残す（`debt_first`。#7254）。"""
+def person_placed(entry: Mapping[str, Any], first: bool) -> set[int]:
+    """人が先に流す（`first` が偽なら後に回す）と決めた Issue。オーガナイザーが `--order` で並べたものは入らない（#7696）。"""
+    rows = entry[PERSON_PLACED] if PERSON_PLACED in entry else []  # 前の形の計画の途中の周には項目が無い
+    return {r["issue"] for r in rows if r["first"] == first and r.get(SAID_BY) == PERSON}
+
+
+def _keep_place(entry: dict[str, Any], numbers: Iterable[int], first: bool, by: Optional[str] = PERSON) -> None:
+    """番号を挙げて、先に流す（`first` が偽なら後に回す）と決めた Issue を、決めた者 `by` と一緒に始まるまで残す（`debt_first`。#7254）。
+    人が決めた行は、人のほかの頼みで書き換えない（#7696）。"""
     held = {*entry["queue"], *(entry[UNBLOCK] if UNBLOCK in entry else [])}
     entry[PERSON_PLACED] = [r for r in entry.setdefault(PERSON_PLACED, []) if r["issue"] in held]  # 前の形の計画の途中の周には項目が無い
-    for number in dict.fromkeys(numbers):
+    kept = set() if by == PERSON else person_placed(entry, True) | person_placed(entry, False)
+    for number in (n for n in dict.fromkeys(numbers) if n not in kept):
         drop_row(entry, PERSON_PLACED, number)
-        entry[PERSON_PLACED] += [{"issue": number, "first": first}] if number in held else []
+        entry[PERSON_PLACED] += [{"issue": number, "first": first, SAID_BY: by}] if number in held else []
 
 
 def _place_wish(entry: dict[str, Any], text: str) -> None:
@@ -192,11 +200,13 @@ def keep_placed(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> N
             _place_wish(entry, str(wish["text"]))
 
 
-def keep_asked(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
-    """人の指示のフラグの無い要望が先に流すと頼んだ Issue を、始まるまで残す。テーマは上げず、その Issue だけを要望の時刻で並べるためである。"""
+def keep_asked(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]], unmoved: Collection[int] = ()) -> None:
+    """人の指示のフラグの無い要望が先に流すと頼んだ Issue を、始まるまで残す。テーマは上げず、その Issue だけを要望の時刻で並べるためである。
+    順を変えないと決めた `unmoved` は残さない（`asked_places`。#7696）。"""
     for wish in wishes:
         at = utc(wish["at"]) if wish.get(SAID_BY) != PERSON and wish.get("at") else None
         for n in dict.fromkeys(n for c in _raising(str(wish["text"])) if _FORWARD.search(c) for n in issue_numbers(c)) if at else ():
-            replace_row(entry, ASKED_FIRST, {"issue": n, "at": at})
+            if n not in unmoved:
+                replace_row(entry, ASKED_FIRST, {"issue": n, "at": at})
     held = {*entry["queue"], *entry[UNBLOCK]}
     entry[ASKED_FIRST] = [row for row in entry.setdefault(ASKED_FIRST, []) if row["issue"] in held]

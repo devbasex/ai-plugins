@@ -49,11 +49,12 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue import (
+    asked_places,
     authors,
     filed,
     holds,
@@ -427,18 +428,23 @@ def named_with(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) ->
 
 
 def _keep_named(
-    entry: dict[str, Any], before: set[int], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], closed: set[int]
+    entry: dict[str, Any],
+    before: set[int],
+    answer: Mapping[str, Any],
+    wishes: Sequence[Mapping[str, Any]],
+    closed: set[int],
+    unmoved: Collection[int],
 ) -> None:
     """名指しした Issue のうち、流すと決めたものと前から残るもの（`before`）を、計画が持つ間だけ残す（#6134）。
 
     要望は 1 回の判断で消えるので、スロットを待つ間・止まって流し直すとき・着手の条件（人の承認か回答など）を待つ間（#7613）のために残す。
     流さないと決めた名指しと、この判断で閉じた Issue（`closed`）は残さない。流し続けるものとキューに残るものは、外すと回答されても残す。
-    急ぎの指定も残す（`_keep_urgent`）。"""
+    急ぎの指定も残す（`_keep_urgent`）。`unmoved` は、要望が挙げても順を変えない Issue（`asked_places`）。"""
     held = {*held_here(entry), *entry[UNBLOCK], *verifying_issues(entry), *waiting_issues(entry)}
     gone = closed | (_put_aside(answer) - {*entry["running"], *entry["queue"]})
     entry[NAMED] = sorted((before | (_named(wishes) & set(answer["queue"]))) & held - gone)
-    _keep_urgent(entry, wishes)
-    instructions.keep_asked(entry, wishes)
+    _keep_urgent(entry, wishes, unmoved)
+    instructions.keep_asked(entry, wishes, unmoved)
     instructions.keep_placed(entry, wishes)
 
 
@@ -523,22 +529,29 @@ def _settle_repeated(
     return repeated
 
 
-def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mapping[str, Any]]) -> list[int]:
+def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mapping[str, Any]], errors: list[str]) -> asked_places.Placed:
     """判断のキュー `queue` に、人が並べた Issue どうしの前後を当てはめ直し、通常の Issue と確かめの Issue のかたよりを直したキュー（#6624）。
-    この判断に届いた要望が挙げた Issue は、人の並び順から外す（後から頼んだ方に従う）。要望が前後を頼んだ Issue は、並べた後の順で入れ直す（#7241）。"""
-    named = _named(wishes)
-    pinned = [n for n in entry.setdefault(ORDER, []) if n not in named and n in queue]  # 前の形の計画の途中の周には項目が無い
+    この判断に届いた人の要望が挙げた Issue は、並び順から外す（後から頼んだ方に従う）。要望が前後を頼んだ Issue は、並べた後の順で入れ直す（#7241）。
+    オーガナイザーの要望は、頼んだ位置へ動かすか断るかのどちらかで、ほかの Issue の並び順を変えない（`asked_places`。#7696）。"""
+    told = [w for w in wishes if w.get(instructions.SAID_BY) == instructions.PERSON]
+    named = _named(told)
+    ordered = [n for n in entry.setdefault(ORDER, []) if n not in named and n in queue]  # 前の形の計画の途中の周には項目が無い
+    moving = asked_places.ordered_numbers(w for w in wishes if w not in told)
+    pinned = [n for n in ordered if n not in moving]
     queue = queue_order.balance(queue_order.apply_order(queue, pinned), verify_filed(entry), set(pinned))
-    related = instructions.ordered_in(wishes)  # 要望が頼んだ前後を、テーマの並び（`theme_order`）で崩さない
-    entry[ORDER] = [n for n in queue if n in {*pinned, *related}]
-    entry[ORDER_HEAD] = [n for n in entry.setdefault(ORDER_HEAD, []) if n not in named]
-    split_places.follow_wishes(entry, named)
-    return queue
+    related = {*ordered, *instructions.ordered_in(told)}  # 要望が頼んだ前後を、テーマの並び（`theme_order`）で崩さない
+    placed = asked_places.place_asked(entry, queue, wishes, related, errors)
+    entry[ORDER] = [n for n in placed.queue if n in related | placed.pinned]
+    entry[ORDER_HEAD] = [n for n in entry.setdefault(ORDER_HEAD, []) if n not in named | placed.moved]
+    split_places.follow_wishes(entry, named, asked_places.ordered_numbers(told))
+    split_places.follow_order({**entry, "queue": placed.queue}, placed.moved | placed.pinned)
+    return placed
 
 
-def _keep_urgent(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]]) -> None:
-    """人の要望が急ぎと指定した Issue を、始まるまで（blocked by が閉じるのを待つ間も）残す。後の要望が急ぎと書かずに挙げたら外す（#6820）。"""
-    asked = {n for w in wishes for n in wish_runs.urgent_numbers(str(w["text"]))}
+def _keep_urgent(entry: dict[str, Any], wishes: Sequence[Mapping[str, Any]], unmoved: Collection[int] = ()) -> None:
+    """人の要望が急ぎと指定した Issue を、始まるまで（blocked by が閉じるのを待つ間も）残す。後の要望が急ぎと書かずに挙げたら外す（#6820）。
+    順を変えないと決めた `unmoved` は足さない（#7696）。"""
+    asked = {n for w in wishes for n in wish_runs.urgent_numbers(str(w["text"]))} - set(unmoved)
     entry[URGENT] = sorted(((urgent_issues(entry) - _named(wishes)) | asked) & {*entry["queue"], *entry[UNBLOCK]})
 
 
@@ -600,18 +613,18 @@ def settle_answer(
     )
     kept = never.keys() | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer, wishes, errors)])
-    queue = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes)
+    placed = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes, errors)
     at_release = _approved_at_release(judged)
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, at_release, errors)
     _move_first(world, main, entry, answer, wishes, errors)
-    entry["queue"], entry["asks"] = queue, [*handing_over(entry, closed), *asks]
-    _drop_stops(entry, set(queue) | closed, blocked | waiting | held)
+    entry["queue"], entry["asks"] = placed.queue, [*handing_over(entry, closed), *asks]
+    _drop_stops(entry, set(placed.queue) | closed, blocked | waiting | held)
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)
     _add_blocked_by(world, main, entry, answer["blocked_by"], errors)
     _settle_unblock(entry, candidates, answer, never, errors)
-    _keep_named(entry, named_before, answer, wishes, closed)
+    _keep_named(entry, named_before, answer, wishes, closed, placed.unmoved)
     _give_named_reasons(world, main, entry, named_before, errors)
     referee.settle_lines(world, main, entry, answer, errors)
     return errors

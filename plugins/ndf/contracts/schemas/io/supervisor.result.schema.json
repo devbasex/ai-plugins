@@ -203,6 +203,16 @@
             }
           },
           "position": {"type": ["integer", "null"], "description": "--status の queued と blocked: リポジトリのキューの中の並び順（1 から。確かめの Issue も同じ並びに入る）。キューに入らない blocked は null。ndf supervisor --order で並べ替えられる"},
+          "positions": {
+            "type": "array",
+            "description": "--wait の wish: 要望が挙げた Issue の、反映した後の待機中の位置（1 から。--status の position と同じ数え方）。待機中に無いものは入らない（#7696）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["issue", "position"],
+              "properties": {"issue": {"type": "integer"}, "position": {"type": "integer", "minimum": 1}}
+            }
+          },
           "start_position": {"type": ["integer", "null"], "minimum": 1, "description": "--status の queued と blocked: 計画の全体（リポジトリをまたぐ）で何番目に始まる見込みか（1 から）。始める側と同じ選び方を、流しているものが順に終わるとみなして繰り返した順で、いつ変わってもよい。このままでは始まらないもの（流してよい範囲の外・認証切れ・中断中・blocked by の待ちなど）は null で、理由は waits（#7228）"},
           "waits": {
             "type": "array",

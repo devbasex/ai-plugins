@@ -7,6 +7,7 @@ Issue のすぐ後ろへ入れる。分けた先を抜いてからほかの Issu
 - 分けた先が複数あれば、分けた順（番号の順）に並べる。着手の条件を待つ分けた先は、条件が揃ってキューへ入ったときに同じ位置へ入れる
 - デフォルトブランチを直す・急ぎの・リリースか動作を止めている Issue は、分けた先より先に流す。リファクタリングの Issue も、人が元の Issue の
   順を決めていなければ先に流す（`debt_first`）
+- 並び順（`order`）の Issue が待っている間は、流し直しで待機に戻った Issue も、始めたときの位置へ入れる（#7696）
 - 人が並び順か要望で挙げた分けた先（`moved`）は、この決まりで動かさない。人が分けた先より前へ動かした Issue は `ahead` に足す
 """
 
@@ -16,7 +17,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from itertools import takewhile
 from typing import Any
 
-from ndf.domains.queue.shape import PERSON_PLACED, SPLIT_PLACES, replace_row
+from ndf.domains.queue.shape import ORDER, PERSON_PLACED, SPLIT_PLACES, replace_row
 
 
 def _extended(numbers: list[int], more: Iterable[int]) -> list[int]:
@@ -35,7 +36,7 @@ def keep_place(entry: dict[str, Any], number: int) -> None:
         "ahead": list(takewhile(lambda n: n != number, entry["queue"])),
         "ordered": any(r["issue"] == number and r["first"] for r in entry.setdefault(PERSON_PLACED, [])),
         "parts": [],
-        "moved": [n for row in rows if row["issue"] == number for n in row["moved"]],
+        "moved": [n for row in rows if row["issue"] == number for n in row["moved"] if n != number],
     }
     replace_row(entry, SPLIT_PLACES, place)
 
@@ -51,27 +52,40 @@ def put_parts(entry: dict[str, Any], issues: Iterable[Mapping[str, Any]]) -> Non
     entry[SPLIT_PLACES] = [r for r in rows if r["parts"] or r["issue"] in opened or r["issue"] in entry["running"]]
 
 
+def _placed_issues(row: Mapping[str, Any]) -> list[int]:
+    """始めたときの位置へ入れる Issue: 流し直しで戻った元の Issue と、その分けた先。"""
+    return [row["issue"], *row["parts"]]
+
+
 def follow_order(entry: dict[str, Any], given: Collection[int]) -> None:
     """人が並び順 `given` をキューへ当てはめた後に、挙げた分けた先を動かさないものとし、挙げていない分けた先より前に来た Issue を残す。"""
     for row in entry.setdefault(SPLIT_PLACES, []):  # 前の形の計画の途中の周には項目が無い
-        row["moved"] = _extended(row["moved"], (n for n in row["parts"] if n in given))
-        left = {n for n in row["parts"] if n not in row["moved"]}
+        row["moved"] = _extended(
+            row["moved"], (n for n in _placed_issues(row) if n in given and (n in row["parts"] or n in entry["queue"]))
+        )
+        left = {n for n in _placed_issues(row) if n not in row["moved"]}
         if left.intersection(entry["queue"]):
             row["ahead"] = _extended(row["ahead"], (n for n in takewhile(lambda n: n not in left, entry["queue"]) if n in given))
 
 
-def follow_wishes(entry: dict[str, Any], named: Collection[int]) -> None:
-    """人の要望が挙げた Issue `named` の位置は、後から頼んだ方に従う。"""
+def follow_wishes(entry: dict[str, Any], named: Collection[int], ordered: Collection[int]) -> None:
+    """人の要望が挙げた Issue `named` の位置は、後から頼んだ方に従う。流し直しで戻った Issue は、順を頼まれた（`ordered`）ときだけ始めたときの位置を離れる。"""
     for row in entry.setdefault(SPLIT_PLACES, []):  # 前の形の計画の途中の周には項目が無い
         row["moved"] = _extended(row["moved"], (n for n in row["parts"] if n in named))
-        row["ahead"] = _extended(row["ahead"], (n for n in named if n not in row["parts"]))
+        if row["issue"] in ordered and row["issue"] not in entry["running"]:
+            row["moved"] = _extended(row["moved"], [row["issue"]])
+        row["ahead"] = _extended(row["ahead"], (n for n in named if n not in _placed_issues(row)))
 
 
 def take_parts(entry: dict[str, Any], stay: Collection[int]) -> set[int]:
-    """元の Issue の位置へ入れる分けた先をキューから抜いて返す。人が動かしたものと、ほかの決まりで並べる `stay` は抜かない。"""
+    """元の Issue の位置へ入れる分けた先と、流し直しで戻った Issue をキューから抜いて返す。人が動かしたものと、ほかの決まりで並べる `stay` は抜かない。"""
     rows = entry.setdefault(SPLIT_PLACES, [])  # 前の形の計画の途中の周には項目が無い
     moved = {n for row in rows for n in row["moved"]}
-    taken = {n for row in rows for n in row["parts"] if n in entry["queue"]} - moved - set(stay)
+    waiting = any(n in entry["queue"] for n in entry[ORDER])
+    back = {
+        row["issue"] for row in rows if waiting and row["issue"] not in row["moved"]
+    }  # 始め直すと位置も新しくなるので、自分の行だけを見る
+    taken = {n for n in entry["queue"] if n in back or (n not in moved and any(n in row["parts"] for row in rows))} - set(stay)
     entry["queue"] = [n for n in entry["queue"] if n not in taken]
     return taken
 
@@ -84,6 +98,6 @@ def place_parts(
     for row in reversed(entry[SPLIT_PLACES]):  # 後に始めた方から入れ、先に始めた Issue の分けた先を前にする
         before = {row["issue"], *row["ahead"], *first, *(() if row["ordered"] else debts)}
         at = len(list(takewhile(before.__contains__, out)))
-        out[at:at] = [n for n in row["parts"] if n in left]
-        left.difference_update(row["parts"])
+        out[at:at] = [n for n in _placed_issues(row) if n in left]
+        left.difference_update(_placed_issues(row))
     return out

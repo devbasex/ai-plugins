@@ -6,7 +6,7 @@
     ndf supervisor --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
     ndf supervisor --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
     ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
-    ndf supervisor --ask "<要望>" --source person|organizer              # 人の指示を伝えた要望か、オーガナイザー自身の判断かのフラグを付ける
+    ndf supervisor --ask "<要望>" --source person|organizer              # 人の指示を伝えた要望か、オーガナイザー自身の判断かのフラグを付ける（--order にも付ける）
     ndf supervisor --order "<番号の並び>"                               # 打った所のリポジトリの待機中の並び順を決める（判断の AI を通さない）
     ndf supervisor --hold <番号…|all> [--except merge]                 # 打った所のリポジトリの Issue を保留する（判断の AI を通さない。続きは残す）
     ndf supervisor --unhold <番号…|all>                                # 保留を外す。止まった工程の続きから進む
@@ -108,6 +108,7 @@ from ndf.domains.backlog import actions, charge, cli_input
 from ndf.domains.queue import (
     answers,
     ask_draft,
+    asked_places,
     carry,
     concurrency,
     debt_run,
@@ -315,7 +316,8 @@ def _add_ask_options(p: argparse.ArgumentParser, one: Any) -> None:
         SOURCE_OPTION,
         choices=(instructions.PERSON, instructions.ORGANIZER),
         help="--ask の要望が、人の指示を伝えたもの（person）か、オーガナイザー自身の判断（organizer）か。person のときだけ、挙げた Issue の"
-        "テーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う。どちらでも要望の中身は反映する",
+        "テーマの残りをまとめて前へ上げる。省けば organizer と同じに扱う。どちらでも要望の中身は反映する。organizer の順の頼みは、人が決めた順を"
+        "崩すなら断る。--order に付けると、その並び順をだれが決めたかを示す（省けば、AI の会話の中なら organizer、ほかは person）",
     )
 
 
@@ -400,8 +402,8 @@ def _check_answer_args(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error("--reason は --reject と一緒に渡す（--reject には必要）")
     if (args.draft_ask is None) != (args.language is None):
         parser.error(f"{intake.DRAFT_OPTION} は --language と一緒に渡す（どちらにも必要）")
-    if args.source is not None and args.ask is None:
-        parser.error(f"{SOURCE_OPTION} は --ask と一緒に渡す")
+    if args.source is not None and args.ask is None and args.order is None:
+        parser.error(f"{SOURCE_OPTION} は --ask か --order と一緒に渡す")
 
 
 def _check_companions(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -515,6 +517,11 @@ def _tell_refused(folder: Path, message: Mapping[str, Any], why: str) -> None:
         plan.send_message(folder, {**message, answers.REFUSED: why}, tries=1)
 
 
+def _unread_order(text: str, source: Optional[str]) -> list[str]:
+    """オーガナイザーの要望の文のうち、順の頼みとして読めない文ごとの、順は変えない知らせ（#7696）。人の指示は、判断の AI が読んで並べる。"""
+    return [] if source == instructions.PERSON else [asked_places.unread_note(s) for s in asked_places.unread_places(text)]
+
+
 def _send_wish(folder: Path, main: Path, text: str, source: Optional[str]) -> int:
     """要望を回っている周へ送る。流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（#6486）。
     `owner/repo#番号` で挙げた Issue は、計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る（#6715）。
@@ -528,6 +535,7 @@ def _send_wish(folder: Path, main: Path, text: str, source: Optional[str]) -> in
             return result.emit(result.stopped(TOOL, "precondition", f"要望を送らない: {why}"))
         texts = wish_runs.texts_by_repo(text, str(main), names)
     for target, said in texts.items():
+        warnings += _unread_order(said, source)
         numbers = wish_runs.run_numbers(said)
         if not numbers:
             continue
@@ -562,18 +570,29 @@ def _reflect_answers(main_dir: Path, entry: Optional[dict[str, Any]]) -> dict[st
     return reflect_answers.main(main_dir, entry, runner.live_runner(places.resolve("ndf-queue", main_dir)) is not None)
 
 
-def _send_order(folder: Path, main: Path, text: str) -> int:
-    """人が決めた待機中の並び順を回っている周へ送り、当てはめた後の今の並びを返す（#6624）。"""
+def _order_source(given: Optional[str]) -> str:
+    """待機中の並び順をだれが決めたか。`--source` が無ければ、AI の会話の中で打ったものはオーガナイザー、ほかは人とみなす（#7696）。"""
+    return given or (instructions.ORGANIZER if window_kind.ai_session(os.environ) else instructions.PERSON)
+
+
+def _send_order(folder: Path, main: Path, text: str, source: str) -> int:
+    """待機中の並び順を回っている周へ送り、当てはめた後の今の並びを返す（#6624）。オーガナイザーの並び順が、人が決めた順を崩すなら断る（#7696）。"""
     given = [int(n) for n in re.findall(r"\d+", text)]
     if not given:
         return result.emit(result.stopped(TOOL, "invalid", f"並び順に Issue の番号が無い: {text}"))
     entry = _planned_entry(folder, main)
     if entry is None:
         return result.emit(result.stopped(TOOL, "precondition", f"計画に {main} が無い。ndf supervisor で加えてから並べる"))
-    sent = runner.send_or_wait(folder, {"kind": plan.ORDER, "repo": str(main), "issues": given, "at": record.now()})
+    queue = queue_order.apply_order(entry["queue"], given)
+    broken = [] if source == instructions.PERSON else asked_places.broken_by(entry, entry["queue"], queue)
+    if broken:
+        names = " ".join(issue_name(entry, n) for n in broken)
+        why = f"人が決めた {names} の順を崩すので、並べない。人が決め直した順なら {SOURCE_OPTION} {instructions.PERSON} を付けて送る"
+        return result.emit(result.stopped(TOOL, "refused", why))
+    message = {"kind": plan.ORDER, "repo": str(main), "issues": given, "at": record.now(), instructions.SAID_BY: source}
+    sent = runner.send_or_wait(folder, message)
     if sent is None:
         return _report_unsent(folder, "並べる")
-    queue = queue_order.apply_order(entry["queue"], given)
     ignored = [n for n in dict.fromkeys(given) if n not in queue]
     summary = (
         f"待機中の並び順を {sent} へ送った。判断を待たずに当てはめる。今の並び: {' '.join(issue_name(entry, n) for n in queue) or '（空）'}"
@@ -822,7 +841,7 @@ def _send_to_plan(args: argparse.Namespace, folder: Path, main_dir: Path) -> Opt
     if args.ask is not None:
         return _send_wish(folder, main_dir, args.ask, args.source)
     if args.order is not None:
-        return _send_order(folder, main_dir, args.order)
+        return _send_order(folder, main_dir, args.order, _order_source(args.source))
     if args.approve is not None or args.reject is not None:
         return _send_answer(folder, main_dir, args)
     if (holding := person_hold_commands.hold_asked(args)) or transfer_commands.transfer_asked(args):
