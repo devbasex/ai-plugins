@@ -133,7 +133,7 @@ def test_順番を待つ間は記録の時刻が進み続けて_queue_stall_を�
             _put(tmp_path, 509, status="done", hold=None)
 
     _swap_sleep(monkeypatch, sleep)
-    with pulse.watch_step(job.save):  # 工程の中の動きを記録へ映す口（`flow._record_progress`）と同じく記録を書く
+    with pulse.watch_step(job.save):  # 工程の中の動きを記録へ映す口（`keeping.record_progress`）と同じく記録を書く
         order.wait_turn(job, ["a.txt"], 7200, 30)
     assert len(seen) == 120 and [s for s, _ in seen] == [None] * 120  # 1 時間待っても止まりにならない
     assert all(r is not None and r.startswith("#509 のマージを待っている") for _, r in seen)

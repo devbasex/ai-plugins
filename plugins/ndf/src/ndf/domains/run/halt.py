@@ -61,6 +61,10 @@ STALL_NOW_REASON = (
 REQUESTED, NOT_RUNNING = "requested", "not_running"
 
 
+class Halted(Exception):
+    """外から止める求め（`ndf run --stop`）で、次の工程を始めずに止まった（`keeping.check_halt` が上げる）。"""
+
+
 def with_why(reason: str, why: Optional[str]) -> str:
     """止まりの理由 `reason` に、人が添えた止めた理由 `why` を続けた 1 行の文。`ndf supervisor` は、`why` が挙げる Issue がすべて閉じたら流し直しを頼む（#7242）。"""
     return reason if why is None else f"{reason}。止めた理由: {' '.join(why.split())}"

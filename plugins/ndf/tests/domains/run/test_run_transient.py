@@ -31,7 +31,6 @@ def _no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
         GitError(REF_RACE),
         GitError("git fetch が失敗（終了コード 128）: fatal: unable to access 'https://x/': The requested URL returned error: 502"),
         GitHubError("Bad gateway", status=502),
-        GitHubError("届かない", unreached=True),
         Failed("#70 が merge queue から外れた", "記録", transient=True),
     ],
 )

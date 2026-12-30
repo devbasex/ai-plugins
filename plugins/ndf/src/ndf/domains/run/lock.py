@@ -299,13 +299,18 @@ class Held:
         """最後に延ばしてから上限の設定 `run.lock` の秒が過ぎ、別のマシンが取り直せるようになったか。"""
         return self.lock.expired(_utc_now())
 
-    def keep(self, step: Optional[str] = None, nap: Optional[Callable[[float], None]] = _sleep) -> bool:
+    def keep(
+        self,
+        step: Optional[str] = None,
+        nap: Optional[Callable[[float], None]] = _sleep,
+        again: Callable[[BaseException], bool] = is_passing_failure,
+    ) -> bool:
         """期限を延ばす。`step` を渡せば、その工程へ今進んだことも書く。別のマシンに取り直されていれば False。
-        一時の失敗なら、期限が切れるまで `nap`（秒を渡す）で間を置いて延ばし直す。`nap` が None なら間を置かない。
+        一時の失敗なら、期限が切れるまで `nap`（秒を渡す）で間を置いて延ばし直す。`nap` が None なら間を置かない。`again` は一時の失敗とみなす規則。
         それでも延ばせないか、一時の失敗でなければ、`LockError` か `GitError`。"""
         moved = {} if step is None else {"step": step, "progressed_at": _iso(_utc_now())}
         for _ in range(2):  # 同じマシンの queue が先に延ばしていれば、そのロックへもう一度書く
-            got = self._retrying_renew(nap)(renew, self.g, self.remote, replace(self.lock, **moved))
+            got = self._retrying_renew(nap, again)(renew, self.g, self.remote, replace(self.lock, **moved))
             if got is None:
                 return False
             self.lock = got
@@ -313,7 +318,7 @@ class Held:
                 break
         return True
 
-    def _retrying_renew(self, nap: Optional[Callable[[float], None]]) -> tenacity.Retrying:
+    def _retrying_renew(self, nap: Optional[Callable[[float], None]], again: Callable[[BaseException], bool]) -> tenacity.Retrying:
         """一時の失敗だけを、期限が切れるまでやり直す。期限が過ぎていても、上限の設定の回数まではやり直す。"""
         attempts = int(limits.value(LIMIT, "attempts"))
 
@@ -324,7 +329,7 @@ class Held:
                 print(f"{what} のロックを延ばせないので、期限 {self.lock.expires} までやり直す: {failed}", file=sys.stderr, flush=True)
 
         return tenacity.Retrying(
-            retry=tenacity.retry_if_exception(is_passing_failure),
+            retry=tenacity.retry_if_exception(again),
             stop=lambda state: nap is None or (state.attempt_number >= attempts and self.lapsed()),
             wait=tenacity.wait_exponential(multiplier=limits.value(LIMIT, "interval"), max=limits.value(LIMIT, "max_interval")),
             sleep=nap or _sleep,
