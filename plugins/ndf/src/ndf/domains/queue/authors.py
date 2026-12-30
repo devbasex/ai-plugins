@@ -114,6 +114,12 @@ def holders(row: Mapping[str, Any]) -> list[int]:
     return [a["id"] for a in row["assignees"]]
 
 
+def is_free(row: Mapping[str, Any], me: Optional[int]) -> bool:
+    """Issue か PR に担当者がいないか、本人 `me`（読めなければ None）が担当者に含まれるか。"""
+    held = holders(row)
+    return not held or me in held
+
+
 def _assignee_faults(rows: Sequence[Mapping[str, Any]], me: int) -> dict[int, str]:
     """`rows` のうち、利用者 ID `me` が担当者に含まれない Issue → 範囲の外にある理由。"""
     held = {r["number"]: holders(r) for r in rows}

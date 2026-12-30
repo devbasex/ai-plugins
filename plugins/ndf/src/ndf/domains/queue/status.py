@@ -53,6 +53,7 @@ from ndf.domains.queue import (
     debt_first,
     decisions,
     discover,
+    dependency_patrol,
     doc_patrol,
     doc_split,
     events,
@@ -683,6 +684,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
         token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
+        dependency_patrol.KEY: dependency_patrol.dependencies_status(entry),  # 依存の種類ごとの更新の担当と理由（#7705）
         patrol_times.KEY: entry[patrol_times.KEY],  # サブリポジトリの巡回の種類・頻度・次の時期（#7272）
     }
 
@@ -733,6 +735,15 @@ def _debts_said(metrics: Mapping[str, Any]) -> list[str]:
 def _patrols_said(metrics: Mapping[str, Any]) -> list[str]:
     """メインリポジトリの設定で決まる、サブリポジトリごとの巡回の種類・頻度・次の時期（#7272）。"""
     return [f"。{row['repo']} の巡回: {patrol_times.patrols_text(found)}" for row in metrics["repos"] if (found := row[patrol_times.KEY])]
+
+
+def _dependencies_said(metrics: Mapping[str, Any]) -> list[str]:
+    """リポジトリごとの、依存の種類ごとの更新の担当と理由（#7705）。"""
+    return [
+        f"。{row['repo']} の依存の更新の担当: {dependency_patrol.dependencies_text(found)}"
+        for row in metrics["repos"]
+        if (found := row[dependency_patrol.KEY])
+    ]
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -796,6 +807,7 @@ _STATE_CLAUSES = (
     _window_said,
     _newer_said,
     _patrols_said,
+    _dependencies_said,
 )
 
 

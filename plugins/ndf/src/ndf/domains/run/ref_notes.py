@@ -1,6 +1,7 @@
 """マシンをまたいで共有する短い記録を、リモートの隠れた git ref が指す空のコミットのメッセージとして読み書きする。
 
-Issue などのロック（`lock`。#5926）と、サブリポジトリの巡回の記録（`queue.patrol_record`。#7256）が使う。書くときは、読んだときのコミットを
+Issue などのロック（`lock`。#5926）と、サブリポジトリの巡回の記録（`queue.patrol_record`。#7256）と、依存の巡回の記録
+（`queue.dependency_record`。#7705）が使う。書くときは、読んだときのコミットを
 ref がまだ指すことを条件にするので、同時に書いても 1 つだけが通る。
 """
 
@@ -42,8 +43,22 @@ def push_note(g: git.Git, remote: str, ref: str, sha: str, expect: str) -> git.C
         return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={ref}:{expect}", remote, f"{sha}:{ref}")
 
 
+def write_unless_moved(g: git.Git, remote: str, ref: str, message: str, expect: str) -> Optional[str]:
+    """ref が `expect`（空なら無いこと）のときだけ `message` の記録を書き、その SHA を返す。ほかのマシンが先に書いていれば None、
+    書けなければ `NoteError`。"""
+    sha = commit_note(g, message, None)
+    done = push_note(g, remote, ref, sha, expect)
+    if done.returncode == 0:
+        return sha
+    after = fetch_notes(g, remote, ref).get("")
+    if (after.sha if after is not None else "") == expect:  # だれも書いていないのに断られた: 権限かネットワークの失敗
+        raise NoteError(f"{ref} を書けない（{(done.stderr or done.stdout).strip()}）")
+    return None
+
+
 def fetch_notes(g: git.Git, remote: str, prefix: str) -> dict[str, Note]:
-    """リモートの `prefix`（`/` で終わる）の下の記録を手元の同じ名前へ写し、`prefix` を除いた名前 → 記録で返す。読めなければ `NoteError`。"""
+    """リモートの `prefix`（`/` で終わる）の下の記録を手元の同じ名前へ写し、`prefix` を除いた名前 → 記録で返す。読めなければ `NoteError`。
+    `prefix` に ref の名前そのものを渡せば、その 1 つを空の名前で返す。"""
     done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, f"+{prefix}*:{prefix}*")
     if done.returncode != 0:
         raise NoteError(done.stderr.strip())

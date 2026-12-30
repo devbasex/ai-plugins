@@ -152,6 +152,17 @@ def test_Issue_を作る_PR_は_PR_を指す_Issue_を本人の担当で作り_�
     assert list(sp.read_board(desk(hub, git_main)).pulls) == []
 
 
+def test_外部サービスの更新の_PR_には_Issue_を作らず_そのまま進めるのは選べる(git_main: Path) -> None:  # noqa: F811
+    renovate = {"ref": "renovate/lodash", "repo": {"full_name": "o/r"}}
+    hub = PullHub([pull(70, login="dependabot[bot]"), pull(71, login="our-app[bot]", head=renovate), pull(72, login="other[bot]")])
+    board = sp.read_board(desk(hub, git_main))
+    assert [p["update_service"] for p in sp.material(board, "o/r")["pulls"]] == ["Dependabot", "Renovate", None]
+    filing = [decide(n, sp.FILE, issue_title="作り直す", issue_body="直すこと") for n in (70, 71)]
+    assert all("Issue を作らない" in r["error"] for r in settle(desk(hub, git_main), filing).rows)
+    assert hub.written == []
+    assert settle(desk(hub, git_main), [decide(70, sp.PROCEED)]).rows[0]["error"] is None
+
+
 def test_示すものがあるときだけ_理由を書いてから_PR_を閉じる(git_main: Path) -> None:  # noqa: F811
     hub = PullHub([pull(70), pull(71)])
     got = settle(desk(hub, git_main), [decide(70, sp.CLOSE), decide(71, sp.CLOSE, evidence="#90 が置き換えた")])

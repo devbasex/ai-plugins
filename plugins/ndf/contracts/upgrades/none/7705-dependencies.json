@@ -1,0 +1,7 @@
+{
+  "since": "12.20.13",
+  "reason": "書かなければ、依存の更新の担当を決めて状態に出し、CI で落ちた Renovate・Dependabot の PR を計画に入れる。止めたいリポジトリだけが false を書く（#7705）",
+  "keys": {
+    "queue.dependencies": "f86980494183"
+  }
+}

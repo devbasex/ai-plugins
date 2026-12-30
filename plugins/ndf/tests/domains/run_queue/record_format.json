@@ -69,6 +69,7 @@
     "計画のリポジトリ/continues": "list",
     "計画のリポジトリ/cut": "list",
     "計画のリポジトリ/debts": "list",
+    "計画のリポジトリ/dependencies": "NoneType",
     "計画のリポジトリ/discover_last": "NoneType",
     "計画のリポジトリ/discover_ranks": "list",
     "計画のリポジトリ/discover_run": "NoneType",

@@ -502,6 +502,21 @@
             "description_en": "Whether the queue runs only the issues assigned to the tracker user NDF works as (me) or any issue (all)"
           }
         },
+        "dependencies": {
+          "type": "boolean",
+          "default": true,
+          "description": "ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない",
+          "x-ndf": {
+            "scopes": [
+              "pc",
+              "repo",
+              "local"
+            ],
+            "applies": "now",
+            "since": "12.20.13",
+            "description_en": "Whether ndf supervisor watches dependency updates: it decides per kind whether Renovate, Dependabot or ndf supervisor is in charge, and queues their pull requests whose CI failed"
+          }
+        },
         "sub_patrols": {
           "type": "object",
           "description": "このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる",

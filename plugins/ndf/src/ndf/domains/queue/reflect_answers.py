@@ -20,7 +20,7 @@ from ndf.domains.queue import filed, operations, verifications
 from ndf.domains.queue.shape import handed_issues
 from ndf.domains.queue.world import World
 
-TOOL, OPTION = "supervisor", reflect.OPTION
+TOOL, OPTION = reflect.TOOL, reflect.OPTION
 
 
 def main(main_dir: Path, entry: Optional[Mapping[str, Any]], is_live: bool) -> dict[str, Any]:
