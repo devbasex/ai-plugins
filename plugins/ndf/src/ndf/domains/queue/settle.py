@@ -62,6 +62,7 @@ from ndf.domains.queue import (
     queue_order,
     referee,
     release_fixes,
+    split_places,
     verify_cycle,
     wish_runs,
 )
@@ -518,6 +519,7 @@ def _keep_order(entry: dict[str, Any], queue: list[int], wishes: Sequence[Mappin
     related = instructions.ordered_in(wishes)  # 要望が頼んだ前後を、テーマの並び（`theme_order`）で崩さない
     entry[ORDER] = [n for n in queue if n in {*pinned, *related}]
     entry[ORDER_HEAD] = [n for n in entry.setdefault(ORDER_HEAD, []) if n not in named]
+    split_places.follow_wishes(entry, named)
     return queue
 
 

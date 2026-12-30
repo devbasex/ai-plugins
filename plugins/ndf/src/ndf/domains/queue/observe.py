@@ -82,6 +82,7 @@ from ndf.domains.queue import (
     release_fixes,
     release_run,
     run_progress,
+    split_places,
     start_waits,
     theme_files,
     themes,
@@ -333,6 +334,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     read_scope(world, main, entry)
     with _keep_previous("テーマを読めない"):
         themes.put_themes(entry, rows := world.theme_rows(main))
+        split_places.put_parts(entry, rows)
         debt_first.put_debts(entry, rows, datetime.now(timezone.utc))
         theme_files.put_files(entry, rows, lambda numbers: world.run_files(main, numbers))
 

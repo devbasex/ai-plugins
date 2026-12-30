@@ -16,6 +16,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from itertools import dropwhile, takewhile
 from typing import Any
 
+from ndf.domains.queue import split_places
 from ndf.domains.queue.open_pulls import PLANNED
 from ndf.domains.queue.shape import (
     NAMED,
@@ -57,6 +58,7 @@ def set_order(entry: dict[str, Any], given: Sequence[int]) -> list[int]:
     entry["queue"] = apply_order(entry["queue"], given)
     entry[ORDER] = [n for n in dict.fromkeys(given) if n in entry["queue"]]
     entry[ORDER_HEAD] = order_head(entry, entry["queue"])
+    split_places.follow_order(entry, given)
     return entry["queue"]
 
 

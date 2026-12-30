@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import instructions, pair_settle, pairs, plain_wishes, plan, settle, shape, status, theme_order, themes
+from ndf.domains.queue import instructions, pair_settle, pairs, plain_wishes, plan, settle, shape, split_places, status, theme_order, themes
 from ndf.domains.queue.scope import ALL, AUTHORS, OUTSIDE_WHY
 from ndf.domains.run import need_reason, record
 
@@ -36,7 +36,8 @@ def planned(issues: list[dict[str, Any]], queue: list[int], mix: dict[str, int] 
 
 def cycled(entry: dict[str, Any], issues: list[dict[str, Any]], ranks: Optional[dict[int, tuple[int, int]]] = None) -> dict[str, Any]:
     """確かめのサイクルと同じく、Issue からテーマを作り直して並べ直した計画のリポジトリ。"""
-    themes.put_themes(entry, [themes.theme_row(i, REPO) for i in issues])
+    themes.put_themes(entry, rows := [themes.theme_row(i, REPO) for i in issues])
+    split_places.put_parts(entry, rows)
     theme_order.arrange_themes(entry, NOW, ranks or {})
     return entry
 

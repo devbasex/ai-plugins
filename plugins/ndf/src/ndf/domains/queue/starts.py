@@ -34,6 +34,7 @@ from ndf.domains.queue import (
     pairs,
     priority,
     release_run,
+    split_places,
     stocktake,
     theme_files,
     verify_cycle,
@@ -444,9 +445,10 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         if failed is not None:
             drop_number(entry, "running", number)
     elif kind == START:
-        drop_number(entry, "queue", number)
         if failed is None:
+            split_places.keep_place(entry, number)
             entry["running"].append(number)
+        drop_number(entry, "queue", number)
     elif kind in (APPROVE, REJECT):  # 起動できなければ回答を捨てて止まりにする（承認を残したまま流し直さない）
         drop_row(entry, ANSWERS, number)
         if failed is None:
