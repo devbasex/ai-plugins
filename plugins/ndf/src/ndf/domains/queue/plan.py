@@ -57,6 +57,7 @@ from ndf.domains.queue import (
     debt_first,
     debt_patrol,
     discover,
+    dependency_patrol,
     doc_patrol,
     doc_split,
     events,
@@ -146,7 +147,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start, slot_gives
 from ndf.domains.relay import queue_window
-from ndf.domains.run import ai, on_github, operation, record, talks, transfers
+from ndf.domains.run import ai, on_github, operation, record, status_signal, talks, transfers
 from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
@@ -267,7 +268,9 @@ def forget_cycles(folder: Path, n: int, kept: Optional[int] = None) -> list[str]
 
 
 def _publish(state: Mapping[str, Any]) -> None:
+    """今の計画を周のイベントへ書き、見える状態が変わっていれば状態の合図を置く（#7710）。"""
     durable_calls.set_event(record.EVENT, dict(state))
+    status_signal.tell_change(status_signal.PLAN, _ctx["folder"], state)
 
 
 def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
@@ -519,7 +522,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
             events.end_idle(state)
         acceptance.observe_acceptance(world, main, entry)  # 受け入れテストの一覧に入れる Issue と、届くのを待つ行（#7246）
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
-        planned_pulls.observe_pulls(world, main, entry)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）
+        _observe_pulls(world, main, entry, quiet)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）
         events.note_ended(state, main, before, pulls)
         ended = [n for n in before if n not in entry["running"]]
         for number, rows in world.found_outside(main, ended).items():  # ワーカーが見つけた範囲外の Issue（#7568）
@@ -533,6 +536,12 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     connections.tell_restored(world, state)
     _tell_changes(world, state, pause)
     return state, happened
+
+
+def _observe_pulls(world: World, main: str, entry: dict[str, Any], quiet: bool) -> None:
+    """依存の更新の担当を決め、CI で落ちた外部サービスの PR を流すと決めた PR に足してから（#7705）、キューへ入れる。"""
+    dependency_patrol.observe_dependencies(world, main, entry, quiet)
+    planned_pulls.observe_pulls(world, main, entry)
 
 
 def _tell_changes(world: World, state: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> None:

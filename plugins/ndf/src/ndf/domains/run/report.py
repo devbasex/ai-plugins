@@ -227,7 +227,8 @@ def row(data: Mapping[str, Any], until: str) -> dict[str, Any]:
 
 def issue_records(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, Any]]:
     """`folder` の記録（DBOS）を Issue の番号の順に読む。`numbers` を渡せばその Issue だけ。書き込みの排他を取らない。"""
-    wanted, found = set(numbers), record.read_all(folder)
+    wanted = set(numbers)
+    found = record.read_all(folder, wanted) if wanted else record.read_all(folder)
     marks = outage.waiting_marks(folder)
     return [
         {**flow.first_record(n), **(found[n] if n in found else {"step": claims.STEP}), **_waiting_back(marks.get(n))}

@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import result
 from ndf.core import places, settings, tracker
@@ -53,6 +53,7 @@ from ndf.domains.queue import (
     debt_first,
     decisions,
     discover,
+    dependency_patrol,
     doc_patrol,
     doc_split,
     events,
@@ -683,6 +684,7 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
         token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
+        dependency_patrol.KEY: dependency_patrol.dependencies_status(entry),  # 依存の種類ごとの更新の担当と理由（#7705）
         patrol_times.KEY: entry[patrol_times.KEY],  # サブリポジトリの巡回の種類・頻度・次の時期（#7272）
     }
 
@@ -733,6 +735,15 @@ def _debts_said(metrics: Mapping[str, Any]) -> list[str]:
 def _patrols_said(metrics: Mapping[str, Any]) -> list[str]:
     """メインリポジトリの設定で決まる、サブリポジトリごとの巡回の種類・頻度・次の時期（#7272）。"""
     return [f"。{row['repo']} の巡回: {patrol_times.patrols_text(found)}" for row in metrics["repos"] if (found := row[patrol_times.KEY])]
+
+
+def _dependencies_said(metrics: Mapping[str, Any]) -> list[str]:
+    """リポジトリごとの、依存の種類ごとの更新の担当と理由（#7705）。"""
+    return [
+        f"。{row['repo']} の依存の更新の担当: {dependency_patrol.dependencies_text(found)}"
+        for row in metrics["repos"]
+        if (found := row[dependency_patrol.KEY])
+    ]
 
 
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
@@ -796,6 +807,7 @@ _STATE_CLAUSES = (
     _window_said,
     _newer_said,
     _patrols_said,
+    _dependencies_said,
 )
 
 
@@ -882,22 +894,40 @@ def _pause_progress(entries: Mapping[str, Any]) -> tuple[str, int]:
     return "pausing" if stopping else "paused", stopping
 
 
-def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
-    """計画の状態の結果 JSON。`runner` は計画を回しているプロセスの記録（回していなければ None）。"""
-    found = plan.last_cycle(folder)
-    state = found.data if found is not None and found.data else initial()
-    entries = {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}  # 前の形の計画に、後から足した項目を補う
-    pause, usage = paused(folder), state.get("usage")
-    items = _with_person_holds(folder, entries, _all_items(state, entries, _common_waits(state, entries, pause is not None), runner))
+class Shown(NamedTuple):
+    """`--status` に出す計画: 項目と、計画の停止と再開（`metrics.state`）と、止まるのを待つ Issue の数。"""
+
+    items: list[dict[str, Any]]
+    phase: str
+    stopping: int
+
+
+def _with_new_keys(state: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """計画のリポジトリごとの記録。前の形の計画に、後から足した項目を補う。"""
+    return {main: {**new_entry(), **stored} for main, stored in state["repos"].items()}
+
+
+def shown_plan(folder: Path, state: Mapping[str, Any], runner: Optional[Mapping[str, Any]]) -> Shown:
+    """計画 `state` の、`--status` に出す項目と計画の停止と再開。"""
+    entries, pausing = _with_new_keys(state), paused(folder) is not None
+    items = _with_person_holds(folder, entries, _all_items(state, entries, _common_waits(state, entries, pausing), runner))
     items = _with_transfers(entries, items)
-    forecast = start_forecast.start_positions({**state, "repos": entries}, pause is not None)
+    forecast = start_forecast.start_positions({**state, "repos": entries}, pausing)
     for item in items:
         if "waits" in item:  # まだ流していない Issue。始まらない Issue は None で、理由は `waits` が持つ（#7228）
             item[start_forecast.KEY] = forecast.get((item["repo"], int(item["name"][1:])))
     items += pairs.half_items({**state, "repos": entries})  # 片方だけ済んだ組と日数（#7229）
     items += _out_of_scope_items(state)
     items += connections.outage_items(state)  # 接続できない相手と切れ始めた時刻（#7642）
-    phase, stopping = ("running", 0) if pause is None else _pause_progress(entries)
+    return Shown(items, *(_pause_progress(entries) if pausing else ("running", 0)))
+
+
+def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """計画の状態の結果 JSON。`runner` は計画を回しているプロセスの記録（回していなければ None）。"""
+    found = plan.last_cycle(folder)
+    state = found.data if found is not None and found.data else initial()
+    entries, usage = _with_new_keys(state), state.get("usage")
+    items, phase, stopping = shown_plan(folder, state, runner)
     env = os.environ
     metrics = {
         "status_version": STATE_FORMAT,

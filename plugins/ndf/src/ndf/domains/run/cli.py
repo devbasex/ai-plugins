@@ -98,7 +98,9 @@ from ndf.domains.run import (
     report,
     retention,
     reverts,
+    run_signal,
     spend,
+    status_signal,
     stop,
     stops,
     trackers,
@@ -279,10 +281,7 @@ def _progress(numbers: list[int], main: Path) -> int:
     items = report.progress_rows(folder, numbers, stops.read(folder, numbers), with_steps=one)
     closed, warnings = _closed_issues(main, report.stopped_issues(items))
     items = report.close_settled(items, closed)
-    attached = {n: s for s in detach.sessions(folder, os.environ) for n in s.issues}
-    for item in items:
-        if int(item["name"][1:]) in attached:  # --detach で動かしている。人が tmux につないで画面を見る・入力に回答する
-            item["tmux"] = attached[int(item["name"][1:])].fields()
+    items = detach.with_tmux(folder, os.environ, items)
     metrics = {"status_version": report.STATUS_VERSION, "issues": len(items)}
     summary = f"{len(items)} 件の Issue の進み具合を出した"
     if not numbers and (releases := release_progress.progress_items(folder)):  # 版上げは Issue を持たない（#7043）
@@ -364,6 +363,7 @@ def _login_stop(numbers: list[int], wanted: Optional[str]) -> Optional[int]:
 
 
 def main(argv: list[str]) -> int:
+    status_signal.register_reader(status_signal.RUN, run_signal.read_run_signal)
     try:
         return _main_body(argv)
     finally:

@@ -1,0 +1,6 @@
+{
+  "term": "更新の担当",
+  "context": "ndf-issue-upkeep",
+  "meaning": "依存の種類ごとに、更新を受け持つのが外部サービス（Renovate・Dependabot）か `ndf supervisor` か。設定のファイルの有無でなく、動いた記録で決める。人がわざと外した種類は、だれも受け持たない",
+  "source": "plugins/ndf/src/ndf/domains/queue/dependency_owner.py"
+}

@@ -21,7 +21,7 @@ from ndf.domains.ask import files, issue_ask
 
 LIMIT = "ask.reflect"
 # 後処理を呼ぶ `ndf supervisor` のオプション（人は打たない）
-OPTION = "--reflect-answers"
+TOOL, OPTION = "supervisor", "--reflect-answers"
 # Issue の承認の回答から証跡を書く `ndf run` のオプション（人は打たない）と、その結果: 証跡がある・質問の後に題か本文が変わった・
 # 質問の後に、コメントの一部が変わったか消えた・すべてが変わったか消えた・守りのファイルの変更をマージしてよいかの決定（証跡は書かない）
 RECORD_OPTION = "--record-approval"
@@ -43,7 +43,7 @@ def reflect_answer(folder: Path, question: dict[str, Any]) -> tuple[dict[str, An
     """回答した検証リクエスト `question` の後処理を呼び、今の状態と、結果の要約に添える 1 文を返す。先に反映していれば呼ばない。"""
     if question["issue"] is not None:
         return question, ""
-    failure = _run_after_answer(Path(question["repo"]), "supervisor", OPTION)
+    failure = _run_after_answer(Path(question["repo"]), TOOL, OPTION)
     now = files.question_at(folder, question["id"]) or question
     if now["issue"] is not None:
         return now, "。Issue に反映した"

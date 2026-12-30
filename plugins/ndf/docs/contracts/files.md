@@ -107,6 +107,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `scoped-settings-local` | `ndf-main` main:.ndf | `settings.local.json` | ndf_settings | — | 人・ndf settings set --scope local・ndf supervisor --priority・--scope（その clone の値。settings.json のキーを上書きする。#6247） | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
 | `settings-changes` | `state-root` state:. | `settings-changes.jsonl` | record | — | ndf settings の set・unset・receive（#6247。誰が・いつ・どのスコープの何を変えたか。追記だけ） | kept | 内部（予告なく変えてよい） |
+| `status-signal-plan` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `plan.json` | exchange | — | ndf supervisor（計画の見える状態が変わったとき。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
+| `status-signal-run` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `run-<digest>-<n>.json` | exchange | — | ndf run（実行 1 件の見える状態が変わったとき。<digest> はクローンの場所の要約値。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |
 | `upgrades` | `ndf` repo:.ndf | `upgrades.json` | record | 追跡 | ndf settings upgrades（#6855） | kept | 内部（予告なく変えてよい） |
 | `usage-log-file` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `usage.jsonl` | record | — | 使用量の使用量ログ（M7） | kept | 内部（予告なく変えてよい） |
@@ -123,3 +125,5 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | --- | --- | --- |
 | `ask-journal` | service | — |
 | `issue-request` | service | `repo`・`title`・`body`・`labels` |
+| `status-signal-plan` | service | `signal_version`・`at` |
+| `status-signal-run` | service | `signal_version`・`clone`・`item` |
