@@ -20,7 +20,7 @@ from ndf.adapters import github
 from ndf.adapters.github_merge import MERGE_COMMIT, MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.core import places
 from ndf.domains.queue import release_run
-from ndf.domains.run import lock, release_held
+from ndf.domains.run import lock, release_approval, release_held
 from ndf.domains.run import release as run_release
 from ndf.domains.records.usage_decide import Usage
 from ndf.domains.run.issues import GitHubIssues
@@ -802,7 +802,7 @@ def test_7280_取り下げた版上げは_直しを含む_PR_を作り直し_渡
         run_release.release("patch", made.work)
     folder = places.resolve("ndf-run", made.work)
     for _ in range(2):  # 途中で落ちてやり直しても同じ結果になる
-        run_release.withdraw(made.hub, folder, first.value.approval["pr"])
+        release_approval.withdraw(made.hub, folder, first.value.approval["pr"])
     _merge_into_develop(made, 7)
     with pytest.raises(run_release.ApprovalWaiting) as again:
         run_release.release("patch", made.work, approve=True)

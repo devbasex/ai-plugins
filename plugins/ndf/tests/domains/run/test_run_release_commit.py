@@ -18,6 +18,7 @@ from ndf.domains.queue import release_run
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import outcome, release_held
 from ndf.domains.run import release as run_release
+from ndf.domains.run import release_approval
 
 from . import test_run_release
 
@@ -223,7 +224,7 @@ def test_7280_取り下げると_固定したコミットを捨てて_直しを�
 ) -> None:
     _asked(tagged)
     fixed = _commit(tagged, monkeypatch, "Merge pull request #7 from o/fix", "2027-01-05T01:03:00+00:00")
-    run_release.withdraw(tagged.hub, places.resolve("ndf-run", tagged.work), "")
+    release_approval.withdraw(tagged.hub, places.resolve("ndf-run", tagged.work), "")
     assert _asked(tagged, approve=True)["head"] == fixed and tagged.releases == []
 
 

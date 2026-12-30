@@ -17,7 +17,7 @@
     {
       "name": "ndf",
       "source": "./plugins/ndf",
-      "description": "Claude Code plugin (v9.3.0): ... 31 focused NDF skills ...",
+      "description": "Claude Code plugin (v9.3.0): ... focused NDF skills ...",
       "policy": {
         "installation": "AVAILABLE",
         "authentication": "ON_INSTALL"
@@ -208,13 +208,12 @@ frontmatter と命名の書き方は [AUTHORING.md](../plugins/ndf/skills/AUTHOR
 | 7 | `README.md` のカテゴリ内訳 | `- 運用 (2): skill-stats, statusline` の形。名前と括弧の数 | `check-doc-staleness.py`（合計だけ。どのカテゴリに入れるかは判断） |
 | 8 | `plugins/ndf/README.md` の導入先のランタイムの表 2 行 | `\| Claude Code \| 45 個 \|` の形 | `check-doc-staleness.py` |
 | 9 | `plugins/ndf/README.md` のレイアウト図 | `唯一の実体（45 個）` | `check-doc-staleness.py` |
-| 10 | `plugin.json` 2 本（claude・codex）の `description` | `45 focused NDF skills` の形 | `validate-runtime-plugins.sh` |
-| 11 | `.claude-plugin/marketplace.json` の `ndf` の `description` | 10 と同じ形（Claude Code の数） | `validate-runtime-plugins.sh` |
-| 12 | `plugins/ndf/README.md` の「Codex の暗黙起動抑止」の数と表 | `disable-model-invocation: true` のときだけ | **拾わない** |
+| 10 | `plugins/ndf/README.md` の「Codex の暗黙起動抑止」の数と表 | `disable-model-invocation: true` のときだけ | **拾わない** |
 
-**数の形は 3 通りあります。** `README.md` は `core 45個`（空白なし）、`plugins/ndf/README.md` は
-`45 個`、`plugin.json` は `45 focused NDF skills` です。数だけを機械的に置き換えると、どれかに
-当たりません。数はランタイムごとに `manifests/skills.json` の行から決めます。
+**数の形は 2 通りあります。** `README.md` は `core 45個`（空白なし）、`plugins/ndf/README.md` は
+`45 個` です。数だけを機械的に置き換えると、どれかに当たりません。`plugin.json` と `marketplace.json` の
+`description` には数を書きません。バージョンと同じ行にあるので、版上げの PR と衝突するためです
+（`validate-runtime-plugins.sh` が落とします）。数はランタイムごとに `manifests/skills.json` の行から決めます。
 
 ```bash
 for r in claude codex; do

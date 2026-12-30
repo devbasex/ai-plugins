@@ -18,6 +18,8 @@ from ndf.domains.run.release_base import Run
 
 # 承認を待つ記録の項目: 取り下げた版上げの記録・人の承認が届いたか（版上げが承認を記録する前に止まっても、承認されていたと分かるようにする）
 WITHDRAWN, ANSWERED = "withdrawn_release", "approval_received"
+# 承認を待つ記録の項目: 記録の版上げの PR を、マージ先と衝突したので版上げが閉じた（#7754）
+CONFLICTED = "closed_by_conflict"
 
 
 class _Before(NamedTuple):
@@ -46,11 +48,23 @@ def keep_withdrawn(path: Path, held: Mapping[str, Any]) -> None:
 
 
 def note_answered(path: Path, held: Mapping[str, Any]) -> None:
-    """承認を待つ記録 `held` に、人の承認が届いたことを残す。書いた時刻は変えない（`ndf supervisor` は時刻で、手で打った版上げの記録かを見分ける）。"""
-    if "approval" not in held or held.get(ANSWERED):
+    """承認を待つ記録 `held` に、人の承認が届いたことを残す。"""
+    if "approval" in held:
+        _mark(path, held, ANSWERED)
+
+
+def note_conflicted(path: Path, held: Mapping[str, Any], number: int) -> None:
+    """承認を待つ記録 `held` が版上げの PR `number` のものなら、マージ先と衝突したので閉じたことを残す。"""
+    if held.get("pr") == number:
+        _mark(path, held, CONFLICTED)
+
+
+def _mark(path: Path, held: Mapping[str, Any], key: str) -> None:
+    """記録 `held` に `key` のフラグを足す。書いた時刻は変えない（`ndf supervisor` は時刻で、手で打った版上げの記録かを見分ける）。"""
+    if held.get(key):
         return
     at = path.stat()
-    path.write_text(json.dumps({**held, ANSWERED: True}, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps({**held, key: True}, ensure_ascii=False) + "\n", encoding="utf-8")
     os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
 
 
@@ -64,7 +78,7 @@ def pull_reason(run: Run, record: Mapping[str, Any], version: str, pull: github.
     if before.is_withdrawn:
         why = f"承認の回答で変更要求が付いたので、バージョン {version} の版上げの PR を #{old} から #{pull.number} に作り直した"
     elif old != pull.number:
-        why = f"バージョン {version} の版上げの PR を #{old} から #{pull.number} に作り直した。{_closed_why(run, old, shown)}"
+        why = f"バージョン {version} の版上げの PR を #{old} から #{pull.number} に作り直した。{_closed_why(run, old, shown, bool(before.held.get(CONFLICTED)))}"
     elif shown != pull.head_sha:
         why = (
             f"承認を求めた後に版上げの PR #{old} の中身が更新され、先頭が {pull.head_sha[:12]} に変わった（前に見せた先頭は {shown[:12]}）"
@@ -113,8 +127,10 @@ def _same_content(before: _Before, target: str, refused: Optional[str]) -> dict[
     return {"reask": f"{same}。{before.answer}ので、もう一度承認を求める"}
 
 
-def _closed_why(run: Run, number: int, head: str) -> str:
-    """前の版上げの PR `number`（先頭 `head`）を閉じて作り直した理由。今のマージ先と衝突するかを手元で確かめる。"""
+def _closed_why(run: Run, number: int, head: str, is_conflicted: bool) -> str:
+    """前の版上げの PR `number`（先頭 `head`）を閉じて作り直した理由。版上げが衝突で閉じた（`is_conflicted`）のでなければ、今のマージ先と衝突するかを手元で確かめる。"""
+    if is_conflicted:
+        return f"#{number} は {run.target} と衝突したので、版上げが閉じた"
     try:
         files = git_merge.merged_tree(run.git, head, f"{run.remote}/{run.target}")[1]
     except GitError:  # 手元に無いコミットか、古い git。衝突を確かめられなくても、承認は求める

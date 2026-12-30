@@ -28,7 +28,9 @@
 
 承認を版上げの PR で取る設定では、CI の後・マージの前に人の承認を待つ（`ApprovalWaiting`。#5851・#6065・#6011）。版上げの PR が開発の
 ブランチから本番ブランチへ入る設定（`merge_base_branch`・`release_branch`）ではフェーズによらず、`trunk` では承認が必要なリポジトリだけで待つ。承認を求めた PR と先頭を記録（`release-approval.json`）に残し、`approve` が渡されても
-先頭が変わっていれば承認にせず、もう一度承認を求める。マージは承認した先頭を `expect_head` にして送る。
+先頭が変わっていれば承認にせず、もう一度承認を求める。
+版上げの PR がマージ先と衝突していれば、同じバージョンでも使い回さず、閉じて作り直し、承認を求め直す（`release_approval.drop_conflicted`。#7754）。
+マージは承認した先頭を `expect_head` にして送る。
 人が要望で版上げの承認を求めていれば（`ask_approval`）、承認を求めない設定でも同じ所で待つ（#7037）。
 承認を GitHub のレビューで取る設定（`approval.via: review`）はレビューを、人がマージする設定（`merge.actor: human`）は人のマージを待ち、
 どちらも次の実行が GitHub を読み直して続ける（`on_github`。#6011）。
@@ -80,11 +82,13 @@ from ndf.domains.run import (
     lock,
     on_github,
     pull_marks,
+    release_approval,
     release_channel,
     release_checks,
     release_ci,
     release_debt,
     release_held,
+    release_hold,
     release_pinned,
     release_progress,
     release_reask,
@@ -106,21 +110,6 @@ def ask_approval(folder: Path) -> None:
     (folder / ASKED_FILE).touch()
 
 
-def withdraw(hub: github.GitHub, folder: Path, pull: str) -> None:
-    """承認を待つ版上げを取り下げる（#7280）。版上げの PR `pull`（URL。作らない形なら空）を閉じ、承認を待つ記録（固定したコミットも）から続けないようにし、急ぎの直しのブランチを消す。
-    次の版上げは、その時の先頭から PR かコミットを選び直し、もう一度承認を求める。`folder` は `ndf run` の記録の保存先。2 度呼んでもよい。"""
-    if pull:
-        hub.close_pull(int(pull.rsplit("/", 1)[1]))
-    held = release_held.held_record(folder / release_held.APPROVAL_FILE)
-    if "branch" in held:
-        try:
-            hub.rest("DELETE", f"/repos/{hub.repo}/git/refs/heads/{held['branch']}")
-        except github.GitHubError as exc:
-            if exc.status not in (HTTPStatus.NOT_FOUND, HTTPStatus.UNPROCESSABLE_ENTITY):  # もう無いブランチは 422 で返る
-                raise
-    release_reask.keep_withdrawn(folder / release_held.APPROVAL_FILE, held)
-
-
 def release(
     level: str,
     repo: Path,
@@ -137,7 +126,7 @@ def release(
     `hotfix` は急ぎの直しとして stable へ出す PR の番号。2 つのリリースチャンネルを持つ形だけが受け取る（#7451）。"""
     folder = places.prepare("ndf-run", repo)
     try:
-        with lock.hold_release(repo) as held, release_progress.recording(folder, level):
+        with lock.hold_release(repo) as held, release_progress.recording(folder, level), release_hold.lifted_after(folder):
             return _on_transient(held, lambda: _release_locked(held, repo, runs, _Ask(level, approve, commit, hotfix)))
     except lock.Busy as exc:
         raise lock.Busy(f"{exc}{release_progress.holder_text(folder)}", exc.holder) from exc
@@ -195,6 +184,14 @@ def _release_locked(held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any
 
 
 def _release_by_pull(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], ask: _Ask) -> dict:
+    """版上げの PR を出す。途中で PR がマージ先と衝突したら、1 度だけ今の先頭から作り直して続ける（承認は求め直す。#7754）。"""
+    try:
+        return _bump_and_land(run, repo, runs, ask)
+    except release_approval.Remake:
+        return _bump_and_land(_start_run(repo, run.held), repo, runs, ask)
+
+
+def _bump_and_land(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], ask: _Ask) -> dict:
     """版上げの PR を作ってマージし、GitHub Release とデプロイを待つ。"""
     level, approve, held = ask.level, ask.approve, run.held
     if _sync_back(run):
@@ -206,6 +203,8 @@ def _release_by_pull(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], as
     released = _release_url(run, current)
     if pull is None or not pull.merged or released is not None:
         version, pull = _next_pull(run, current, level)
+        if pull is not None and release_approval.drop_conflicted(run, pull):
+            version, pull = _next_pull(run, current, level)
         if pull is None:
             numbers = _pulls_since(run, store)
             if not numbers and released is not None:
@@ -216,17 +215,14 @@ def _release_by_pull(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], as
                 return _released_row(run, current, last, released)
             pull = _open_bump_pull(run, version, numbers, report.release_note(runs, numbers))
     if not pull.merged:
-        at_step(run, release_progress.WAIT_CI, version=version, pr=pull.number)
-        _gather_checks(run, version)
-        run.keep_lock()
-        _await_ci(run, pull)
-        run.keep_lock()
-        asked = release_route.asked_file(run).is_file()  # 承認の確認より後に届いた求めは、消さずに次の版上げへ残す
-        _hold_for_approval(run, level, version, pull, approve)
-        at_step(run, release_progress.MERGE)
-        pull = _land_pull(run, pull, version, run.strategy.merge_commit)
-        if asked:
-            release_route.asked_file(run).unlink(missing_ok=True)
+        try:
+            pull = _land_approved(run, level, version, pull, approve)
+        except ApprovalWaiting:
+            raise
+        except ReleaseError as exc:
+            if release_approval.drop_conflicted(run, run.hub.pull(pull.number)):
+                raise release_approval.Remake(str(exc)) from exc
+            raise
     at_step(run, release_progress.PUBLISH, version=version, pr=pull.number)
     release_checks.move_on_release(tracker_of(run), version)
     run.keep_lock()
@@ -238,6 +234,28 @@ def _release_by_pull(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], as
     row = {**_released_row(run, version, pull, released), "debt": release_debt.debt_row(run, tracker_of(run), version, pull)}
     _sync_back(run)
     return row
+
+
+def _land_approved(run: Run, level: str, version: str, pull: github.Pull, approve: bool) -> github.Pull:
+    """版上げの PR の CI と承認を待ってマージする。承認した先頭と衝突する PR のマージは、マージが終わるまで止めておく（`release_hold`）。"""
+    folder = places.prepare("ndf-run", run.git.workdir())
+    at_step(run, release_progress.WAIT_CI, version=version, pr=pull.number)
+    held = release_held.held_record(folder / release_held.APPROVAL_FILE)
+    if release_held.accepted(run, held, release_held.asked_for(held, pull), approve)[0]:
+        release_hold.hold_conflicts(folder, pull.number, pull.head_sha, pull.base_ref)
+    _gather_checks(run, version)
+    run.keep_lock()
+    _await_ci(run, pull)
+    run.keep_lock()
+    asked = release_route.asked_file(run).is_file()  # 承認の確認より後に届いた求めは、消さずに次の版上げへ残す
+    _hold_for_approval(run, level, version, pull, approve)
+    release_hold.hold_conflicts(folder, pull.number, pull.head_sha, pull.base_ref)
+    at_step(run, release_progress.MERGE)
+    merged = _land_pull(run, pull, version, run.strategy.merge_commit)
+    release_hold.lift(folder)
+    if asked:
+        release_route.asked_file(run).unlink(missing_ok=True)
+    return merged
 
 
 def tags_commit(strategy: branch_strategy.Strategy) -> bool:
@@ -807,14 +825,14 @@ def _hold_for_approval(run: Run, level: str, version: str, pull: github.Pull, ap
     folder = places.prepare("ndf-run", run.git.workdir())
     path = folder / release_held.APPROVAL_FILE
     held = release_held.held_record(path)
-    same = (held.get("pr"), held.get("head")) == (pull.number, pull.head_sha)
+    same = release_held.asked_for(held, pull)
     accepted, refused = release_held.accepted(run, held, same, approve)
     if accepted:
         path.write_text(json.dumps({**held, "approved": True}) + "\n", encoding="utf-8")
         return
     material = {**_pull_material(run, version, pull, report.issue_records(folder)), approval_route.KEY: release_route.route(run)}
     material |= release_reask.pull_reason(run, held, version, pull, refused)
-    waiting = {"pr": pull.number, "head": pull.head_sha, "approved": False, "level": level, "approval": material}
+    waiting = {"pr": pull.number, "head": pull.head_sha, "base": run.target, "approved": False, "level": level, "approval": material}
     path.write_text(json.dumps(waiting, ensure_ascii=False) + "\n", encoding="utf-8")
     raise ApprovalWaiting(material, refused)
 

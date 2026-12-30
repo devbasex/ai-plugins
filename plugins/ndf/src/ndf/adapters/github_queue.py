@@ -88,6 +88,20 @@ def leave(hub: GitHub, node_id: Any) -> Optional[str]:
     return github_merge.entry_of(data.get("dequeuePullRequest"))
 
 
+def leave_queue(hub: GitHub, number: int) -> bool:
+    """PR `number` をキューから外す。外したら真、キューに無い・マージ済み・GitHub が断ったなら偽（呼び手は待ち続ける）。"""
+    node = hub.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)}).get("pullRequest")
+    if not github_merge.queued_node(node):
+        return False
+    try:
+        leave(hub, node["id"])
+    except GitHubError as exc:
+        if not _add_refused(exc):
+            raise
+        return False
+    return True
+
+
 def leave_unverified(hub: GitHub, exc: GitHubError) -> None:
     """確かめの照会が失敗して送らないとき、同じ部分応答で PR がキューにあると分かれば外し、外した結果を `exc` の文面に足す（#5133）。
 

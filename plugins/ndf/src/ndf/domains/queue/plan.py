@@ -272,7 +272,14 @@ def forget_cycles(folder: Path, n: int, kept: Optional[int] = None) -> list[str]
 def _publish(state: Mapping[str, Any]) -> None:
     """今の計画を周のイベントへ書き、見える状態が変わっていれば状態の合図を置く（#7710）。"""
     durable_calls.set_event(record.EVENT, dict(state))
+    _guard_releases(state)
     status_signal.tell_change(status_signal.PLAN, _ctx["folder"], state)
+
+
+def _guard_releases(state: Mapping[str, Any]) -> None:
+    """承認を受けた版上げと衝突する PR のマージを、次の読み取りを待たずに止める（`answers.guard_release`。#7754）。"""
+    for main, entry in state["repos"].items():
+        answers.guard_release(_ctx["world"], main, entry)
 
 
 def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
@@ -376,6 +383,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
         got = durable.recv(TOPIC, limits.value(LIMIT, "interval"))
         if got is not None:
             _absorb(state, got)
+            _guard_releases(state)
     with _giving_slots(state):  # 判断は AI を呼んで長引くので、スロットを求めた ndf run を待たせない（#7000）
         for main, seen in looked["repos"].items():
             if seen["due"]:

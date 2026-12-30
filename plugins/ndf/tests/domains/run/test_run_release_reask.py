@@ -11,6 +11,7 @@ import pytest
 
 from ndf.core import places
 from ndf.domains.run import release as run_release
+from ndf.domains.run import release_approval
 
 from . import test_run_release, test_run_release_commit, test_run_release_stable
 
@@ -95,7 +96,7 @@ def test_変更要求で取り下げた版上げの_PR_を作り直すと_変更
     folder = places.resolve("ndf-run", made.work)
     pull = _first(made)["pr"]
     for _ in range(2):  # 途中で落ちてやり直しても同じ結果になる
-        run_release.withdraw(made.hub, folder, pull)
+        release_approval.withdraw(made.hub, folder, pull)
     assert "変更要求が付いたので" in _ask(made, approve=True)["reask"]
 
 
@@ -126,7 +127,7 @@ def test_PR_を作らない形も_取り直す理由が入る(tagged: SimpleName
     assert "reask" not in _ask(tagged)
     assert "変わっていない" in _ask(tagged)["reask"]
     test_run_release_commit._commit(tagged, monkeypatch, "Merge pull request #7 from o/fix", "2027-01-05T01:03:00+00:00")
-    run_release.withdraw(tagged.hub, places.resolve("ndf-run", tagged.work), "")
+    release_approval.withdraw(tagged.hub, places.resolve("ndf-run", tagged.work), "")
     assert "変更要求が付いたので" in _ask(tagged)["reask"]
 
 

@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import github
 from ndf.core import places
 from ndf.domains.ask import approval_proof, kids
 from ndf.domains.run import release_reask, release_route
@@ -32,6 +33,11 @@ def _asked_commit(held: Mapping[str, Any]) -> Optional[str]:
 def asked_head(folder: Path) -> Optional[str]:
     """承認を待つ記録の先頭のコミット（`folder` は `ndf run` の記録の保存先）。記録が無ければ None（#7740）。"""
     return _asked_commit(held_record(folder / APPROVAL_FILE))
+
+
+def asked_for(held: Mapping[str, Any], pull: github.Pull) -> bool:
+    """承認を待つ記録 `held` が、PR `pull` の今の先頭のものか。"""
+    return (held.get("pr"), held.get("head")) == (pull.number, pull.head_sha)
 
 
 def accepted(run: Run, held: Mapping[str, Any], same: bool, approve: bool) -> tuple[bool, Optional[str]]:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Optional
 
 from ndf.adapters import git_index
@@ -57,6 +58,7 @@ from ndf.domains.run import (
     redesign,
     refactoring,
     regenerate,
+    release_hold,
     remeasure,
     requirement_gate,
     requirement_snapshot,
@@ -658,7 +660,7 @@ def _verify_body(job: Job, target: str) -> str:
 
 def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     """CI を待ってマージする（人がマージする設定なら、人のマージを待つ。`gate.land`）。人が下書きにした PR なら、何も待たずに止まる（`gate.refuse_draft`）。CI を待つ前に、マージの順番（`order`）を押さえ、
-    変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間の止め（`order.wait_base`）があれば待つ。
+    変えたファイルの重なる先の PR と、デフォルトブランチの CI が落ちている間と承認済みの版上げの止め（`order.wait_base`）があれば待つ。
     順番は、マージされるまで（衝突を解く間・失敗を直す間も）押さえ続ける。CI・検査の失敗を直す間だけは順番を譲る（`order.step_aside`。#6271）。
     AI が衝突を解く間は、CI の通った後の PR に追い越させる（`order.start_resolving`）。衝突を解くのは順番が来たときだけで、
     前の CI が落ちていれば、その失敗も一緒に直してから push する（`_take_base`。#6820）。
@@ -714,10 +716,10 @@ def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
         try:
             _land_confirmed(job, step, head, checks)
             return
-        except Ahead as ahead:  # 読んだ後にリモートの作業ブランチが進んだ
-            if not prior.catch_up(job, Git(tree)):
+        except (Ahead, release_hold.Held) as moved:  # 読んだ後に、リモートの作業ブランチが進んだか、版上げが承認された（#7754）
+            if isinstance(moved, Ahead) and not prior.catch_up(job, Git(tree)):
                 raise
-            job.say(f"{ahead} → 早送りしてからマージし直す")
+            job.say(f"{moved} → 作業場所と順番を確かめ直してからマージし直す")
             order.stop_landing(job)
         except Behind as behind:
             if turn is order.Turn.OVERTAKE:  # 解くのは自分の番が来てから（#6820）
@@ -763,7 +765,8 @@ def _await_turn(job: Job, step: Mapping[str, Any], files: list[str], head: str, 
     apart = collide.apart(job)
     overtaking = order.Overtaking(ready, collide.checker(job), apart) if checks is not None else order.Overtaking(apart=apart)
     turn = order.wait_turn(job, files, step["seconds"], step["interval"], merged, overtaking)
-    if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged):
+    held = partial(release_hold.waits_for_release, job.folder, job.number, Git(job.tree), head, job.data["base"])
+    if turn is not order.Turn.MERGED and order.wait_base(job, step["interval"], merged, held):
         return order.Turn.MERGED
     return turn
 

@@ -45,9 +45,9 @@ def skill_table() -> dict:
     }
 
 
-def description(version: str, skill_count: int) -> str:
-    """定義ファイルの `description` の書き方。版数と Skill 数の両方を含める。"""
-    return f"Fixture plugin (v{version}): {skill_count} focused skills for tests."
+def description(version: str) -> str:
+    """定義ファイルの `description` の書き方。版数を含め、数えられる数は書かない。"""
+    return f"Fixture plugin (v{version}): focused skills for E2E tests."
 
 
 def build_tree(base: Path, version: str = VERSION, described: str | None = None) -> Path:
@@ -76,7 +76,7 @@ def build_tree(base: Path, version: str = VERSION, described: str | None = None)
 
     for runtime, manifest_dir in (("claude", ".claude-plugin"), ("codex", ".codex-plugin")):
         (ndf / manifest_dir).mkdir(parents=True)
-        definition = {"name": FAMILY, "version": version, "description": description(described, len(MANIFESTS[runtime]))}
+        definition = {"name": FAMILY, "version": version, "description": description(described)}
         if DEFINITIONS[runtime] is not None:
             definition["skills"] = [f"./skills/{name}" for name in MANIFESTS[runtime]]
         (ndf / manifest_dir / "plugin.json").write_text(
@@ -98,7 +98,7 @@ def build_tree(base: Path, version: str = VERSION, described: str | None = None)
                     {
                         "name": FAMILY,
                         "source": f"./plugins/{FAMILY}",
-                        "description": description(described, len(MANIFESTS["claude"])),
+                        "description": description(described),
                         "policy": {"installation": "AVAILABLE"},
                         "category": "Productivity",
                         "interface": {"displayName": "Fixture"},

@@ -73,7 +73,7 @@ def waits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         issue = MERGE if destination.merges_by_human(job) else gate._setting_wait(job, {}) or NONE
         if strategy is None:
             return issue, None
-        run: Any = SimpleNamespace(strategy=strategy, tip="t", hub=None, git=SimpleNamespace(workdir=lambda: tmp_path))
+        run: Any = SimpleNamespace(strategy=strategy, tip="t", target="main", hub=None, git=SimpleNamespace(workdir=lambda: tmp_path))
         pull: Any = SimpleNamespace(number=1, head_sha="h")
         try:
             release._hold_for_approval(run, "patch", "1.0.0", pull, False)
