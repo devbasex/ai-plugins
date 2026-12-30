@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "status-signal.schema.json",
+  "title": "状態の合図",
+  "description": "計画か実行の見える状態が変わったときに、環境変数 NDF_STATUS_SIGNAL_DIR のフォルダーへ置くファイルの形（#7710）。見える状態は --status が返す項目のうち、最終更新の時刻・秒数・費用・トークンの量を除いたもの",
+  "oneOf": [{"$ref": "#/$defs/run"}, {"$ref": "#/$defs/plan"}],
+  "$defs": {
+    "signal_version": {"const": 1, "description": "形のバージョン。項目を消すか意味を変えるときに上げ、足すだけなら上げない"},
+    "run": {
+      "type": "object",
+      "description": "run-<クローンの場所の要約値>-<番号>.json: 実行 1 件の見える状態が変わった。要約値は clone の SHA-256 の 16 進の先頭 16 文字",
+      "additionalProperties": false,
+      "required": ["signal_version", "clone", "item"],
+      "properties": {
+        "signal_version": {"$ref": "#/$defs/signal_version"},
+        "clone": {"type": "string", "description": "クローンの場所（メインディレクトリの絶対パス）"},
+        "item": {
+          "$ref": "../schemas/io/run.result.schema.json#/properties/items/items",
+          "required": ["kind", "name", "result", "step_progress"],
+          "description": "ndf run --status <番号> の items の 1 件と同じ形の項目。時刻・秒数・費用・トークンの量は、置いたときの値"
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "description": "plan.json: 計画の見える状態（項目の増減・状態・理由・並び順・計画の停止と再開）が変わった。中身は ndf supervisor --status で読む",
+      "additionalProperties": false,
+      "required": ["signal_version", "at"],
+      "properties": {
+        "signal_version": {"$ref": "#/$defs/signal_version"},
+        "at": {"type": "string", "description": "置いた時刻（UTC の ISO 8601）"}
+      }
+    }
+  }
+}

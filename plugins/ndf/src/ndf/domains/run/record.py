@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.core import durable, durable_calls, durable_locks, tracker
-from ndf.domains.run import upgrade
+from ndf.domains.run import status_signal, upgrade
 
 FILE = "dbos.sqlite"
 EVENT = "data"
@@ -179,9 +179,10 @@ def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
     return got.data if got is not None else archived(folder, [number]).get(number)
 
 
-def read_all(folder: Path) -> dict[int, dict[str, Any]]:
-    """記録のある Issue の今の記録（番号 → 記録）。実行の無い Issue は退避した記録を読む。"""
-    found = {**archived(folder), **{n: got.data for n, got in _latest_runs(folder).items() if got.data}}
+def read_all(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int, dict[str, Any]]:
+    """記録のある Issue の今の記録（番号 → 記録）。`numbers` を渡せばその Issue だけ。実行の無い Issue は退避した記録を読む。"""
+    wanted = None if numbers is None else sorted(set(numbers))
+    found = {**archived(folder, wanted), **{n: got.data for n, got in _latest_runs(folder, wanted).items() if got.data}}
     return dict(sorted(found.items()))
 
 
@@ -205,7 +206,8 @@ def write_event(data: dict[str, Any]) -> None:
 
     工程（`act`）の中で記録の DB が混んで書けなければ、工程を止めずに次の書き込みへ回す。イベントは毎回記録の全体を書き、
     工程の出力（`data`）も記録の全体なので、書けなかった分は後の書き込みと工程の出力が残す。
-    工程をやり直すと、AI をもう一度呼び、費用も二重に数えるためである（#6293）。"""
+    工程をやり直すと、AI をもう一度呼び、費用も二重に数えるためである（#6293）。
+    書けたら、見える状態が変わったときだけ状態の合図を置く（#7710）。"""
     if durable.current_id() is None:
         return
     try:
@@ -214,6 +216,8 @@ def write_event(data: dict[str, Any]) -> None:
         if not _acting.get():
             raise
         print(f"記録の DB が混んでいて工程の進みを書けない（次の書き込みで書き直す）: {exc}", file=sys.stderr, flush=True)
+        return
+    status_signal.tell_change(status_signal.RUN, _opened, data)
 
 
 def interrupted() -> Optional[dict[str, Any]]:

@@ -133,6 +133,12 @@ def sessions(folder: Path, environ: Mapping[str, str]) -> list[Session]:
     return [s for s in found if s.issues and server(environ, s.name).has(s.name)]
 
 
+def with_tmux(folder: Path, environ: Mapping[str, str], items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """進み具合の行のうち `--detach` で動かしている Issue に、人がつないで画面を見る・入力に回答する tmux のセッションを添える。"""
+    attached = {n: s.fields() for s in sessions(folder, environ) for n in s.issues}
+    return [{**i, "tmux": attached[n]} if (n := int(i["name"][1:])) in attached else dict(i) for i in items]
+
+
 def any_alive(folder: Path, environ: Mapping[str, str]) -> bool:
     """記録の保存先 `folder` に残したセッションのどれかのサーバーが動いているか（Issue を持たない `ndf supervisor` のセッションも数える）。"""
     return any(server(environ, path.stem).has(path.stem) for path in (folder / FOLDER).glob(f"{PREFIX}*.json"))

@@ -146,7 +146,7 @@ from ndf.domains.queue.shape import (
 )
 from ndf.domains.queue.starts import APPROVE, APPROVE_RELEASE, GIVE_SLOT, REJECT, answer_reason, plan_starts, settle_start, slot_gives
 from ndf.domains.relay import queue_window
-from ndf.domains.run import ai, on_github, operation, record, talks, transfers
+from ndf.domains.run import ai, on_github, operation, record, status_signal, talks, transfers
 from ndf.domains.run.spend import Spend
 
 if TYPE_CHECKING:
@@ -267,7 +267,9 @@ def forget_cycles(folder: Path, n: int, kept: Optional[int] = None) -> list[str]
 
 
 def _publish(state: Mapping[str, Any]) -> None:
+    """今の計画を周のイベントへ書き、見える状態が変わっていれば状態の合図を置く（#7710）。"""
     durable_calls.set_event(record.EVENT, dict(state))
+    status_signal.tell_change(status_signal.PLAN, _ctx["folder"], state)
 
 
 def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
