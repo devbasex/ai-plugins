@@ -112,11 +112,6 @@ def version_digest(part: Part, text: str) -> str:
     return _content_hash(part, text)
 
 
-def comment_digest(number: int, text: str) -> str:
-    """コメントの識別値。別のコメントへ写した同じ文は、違う値になる。"""
-    return _content_hash("comment", str(number), text)
-
-
 def trail_issue(repo: str, ref: str) -> str:
     """証跡に書く Issue の名前（`<所有者>/<リポジトリ>#<番号>`。Redmine のチケットは `#R<番号>`）。"""
     return f"{repo}{ref}"
