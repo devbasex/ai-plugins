@@ -143,8 +143,8 @@ def to_issue(job: Job, issues: Tracker, reason: str) -> int:
         )
     fix = dict(data[KEY])
     if "issue" not in fix:  # 起票の後に落ちても、もう一度実行して二重に起票しない
-        title, authored = job.outside.pull_reader().issue_text(job.number)
-        url = issues.file(title, _handed_story(authored.body, pull_url(job.outside.repo, job.number), reason), flow.now())
+        text = job.outside.issue(job.number)
+        url = issues.file(text["title"], _handed_story(text["body"], pull_url(job.outside.repo, job.number), reason), flow.now())
         fix.update(issue=int(url.rstrip("/").rsplit("/", 1)[-1]), issue_url=url)
         job.save(**{KEY: fix})
         flow.keep(job)

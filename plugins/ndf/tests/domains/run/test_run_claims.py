@@ -30,6 +30,7 @@ def _outside(**over: Any) -> Any:
         "mark_running": lambda *a: None,
         "take_charge": lambda n: None,
         "merged_pull": lambda b: None,
+        "confirm_issue": lambda n: None,
     }
     return SimpleNamespace(**{**calls, "append_to_issue": lambda *a: None, **over})
 

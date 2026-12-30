@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -111,13 +111,14 @@ class World:
         self.checked: list[Subject] = []
         self.told: list[str] = []
         self.kept: dict[str, Any] = {}
+        self.now = NOW
 
     def admit(self, is_named: bool = False) -> Admission:
         def check(subject: Subject, _repo: str, _main: Path) -> Checked:
             self.checked.append(subject)
             return Checked(self.answer(subject), Spend(), None)
 
-        desk = Desk(self.issues, self.main, self.told.append, check, lambda: NOW)  # type: ignore[arg-type]
+        desk = Desk(self.issues, self.main, self.told.append, check, lambda: self.now)  # type: ignore[arg-type]
         got = issue_admission.admit(desk, NUMBER, self.kept, is_named)
         self.kept = json.loads(json.dumps(self.kept))  # 呼び手は JSON で残す
         return got
@@ -460,3 +461,37 @@ def test_本人だけが書いた_Issue_は_確かめも質問もせずに流れ
     got = world.admit()
     assert got.base is not None and got.base.body == MORE
     assert world.checked == [] and world.questions(None) == []
+
+
+# --- 書き換えの確かめの回数 ---
+
+
+@pytest.mark.parametrize("creator", [ME, OTHER])
+def test_文の書き換えで確かめの_AI_を起動するのは_24_時間に_3_回までで_番号を挙げるか_24_時間が過ぎると数え直す(
+    world: World, creator: int
+) -> None:
+    world.issues.write(creator, BODY)
+    world.admit()
+    first = len(world.checked)  # 他人の Issue のはじめの確かめは、書き換えに数えない
+    for n in range(4):
+        world.issues.write(OTHER, f"{BODY}\n\n並べ替え {n} も足す")
+        got = world.admit()
+    assert len(world.checked) == first + 3
+    assert got.base is None and "24 時間に 3 回" in got.why
+    assert world.admit(is_named=True).base is None and len(world.checked) == first + 4
+    for n in range(3):
+        world.issues.write(OTHER, f"{BODY}\n\n絞り込み {n} も足す")
+        world.admit()
+    assert len(world.checked) == first + 6
+    world.now = NOW + timedelta(hours=25)
+    world.admit()
+    assert len(world.checked) == first + 7
+
+
+def test_チェックと空白だけの書き換えは_確かめの回数に数えない(world: World) -> None:
+    ticked = f"{BODY}\n\n- [ ] 一覧に出る"
+    world.issues.write(ME, ticked)
+    for n in range(4):
+        world.issues.write(OTHER, ticked.replace("[ ]", "[x]") if n % 2 == 0 else f"{ticked}\n\n")
+        assert world.admit().base is not None
+    assert world.checked == [] and issue_admission.LAUNCHED not in world.kept

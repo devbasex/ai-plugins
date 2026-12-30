@@ -531,6 +531,7 @@ def land(job: Job, step: Mapping[str, Any], pr: int, head: str, checks: Sequence
     if destination.merges_by_human(job, into):
         if not job.outside.merged_by_human(pr, head, checks, step["seconds"], step["interval"]):
             project = destination.project(job)
+            job.outside.confirm_issue(job.number)  # 承認の無い内容から作った変更のマージを、人に頼まない（#7595）
             route = approval_route.issue_route(project, job.data["base"]) if into is None else approval_route.verify_route(project, into)
             raise _waiting_on_github(job, "PR のマージ", pr, head, route)
         return None
