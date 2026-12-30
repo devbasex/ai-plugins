@@ -304,14 +304,23 @@ def _resume_settled(world: World, main: str, entry: dict[str, Any]) -> list[str]
             continue
         with _keep_previous(f"{issue_name(entry, row['issue'])} の PR の承認とマージを読めない"):
             if world.settled_on_github(main, note):
+                _keep_settled(world, main, entry, row["issue"], note)
                 answers.resume_waiting(entry, row["issue"])
     run = entry[RELEASE_RUN]
     if release_state(entry) != WAITING or on_github.KEY not in run["approval"]:
         return happened
     with _keep_previous(f"版上げが待つ {run['approval']['pr']} の承認とマージを読めない"):
-        if world.settled_on_github(main, run["approval"][on_github.KEY]):
+        if world.settled_on_github(main, note := run["approval"][on_github.KEY]):
+            _keep_settled(world, main, entry, None, note)
             entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = None, run["level"], None
     return happened
+
+
+def _keep_settled(world: World, main: str, entry: dict[str, Any], number: Optional[int], note: Mapping[str, Any]) -> None:
+    """GitHub の上で済んだこと（待ちの材料 `note`）を、窓口へ知らせるために残す（#7729）。`number` は Issue の番号（版上げなら None）。"""
+    ended = world.pull_ended(main, note["url"])
+    said = f"PR {note['url']} がレビューで承認された" if ended is None else ended.said
+    replies.keep_settled(entry, number, note["how"], said)
 
 
 @contextmanager

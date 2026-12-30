@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
+from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import files, intake, play, store
 from ndf.domains.hooks import organizer
-from ndf.domains.queue import answers, decisions, events, plan, replies, shape, verifications, wait
+from ndf.domains.queue import answers, decisions, events, observe, plan, replies, shape, verifications, wait
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.relay import queue_window
+from ndf.domains.run import on_github
 
 from .test_queue_approval_answers import _wait_for
 from .test_queue_decisions import DECIDE, World, _answer, main  # noqa: F401 フィクスチャ
@@ -154,6 +157,35 @@ def test_会話が自分で受け取る回答は計画から重ねず_前に窓�
     assert len(_tell(state, main, window)) == 1
 
 
+def _answered_ago(monkeypatch: pytest.MonkeyPatch, repo: Path, session: str, seconds: float) -> str:
+    """会話 `session` が出した質問への、`seconds` 秒前の回答を残す。"""
+    ident = _put(repo, session)
+    at = (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
+    with monkeypatch.context() as patched:
+        patched.setattr(files, "now", lambda: at)
+        _reply(repo, ident, decisions.APPROVE)
+    return ident
+
+
+def test_窓口になったことの無い会話が決めた時間のあいだ受け取らない回答は_今の窓口へ_1_回だけ知らせる(
+    main: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state, window, limit = _state(main), {"session": WINDOW, "after": 0}, limits.seconds(replies.UNRECEIVED)
+    _answered_ago(monkeypatch, main, "alive", limit / 2)
+    ended = _answered_ago(monkeypatch, main, "ended", limit + 1)
+    assert _tell(state, main) == []  # 知らせる窓口がまだ無い
+    for _ in range(2):
+        assert [e["reply"]["id"] for e in _tell(state, main, window)] == [ended]
+    assert files.receive_answers(places.resolve("ndf-ask", main).parent, "ended") == []  # 後で再開した会話へ重ねない
+
+
+def test_会話が自分で受け取った回答は_決めた時間が過ぎても窓口へ重ねない(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    ident = _answered_ago(monkeypatch, main, "other", limits.seconds(replies.UNRECEIVED) + 1)
+    assert [q["id"] for q in files.receive_answers(places.resolve("ndf-ask", main).parent, "other")] == [ident]
+    assert _tell(_state(main), main, {"session": WINDOW, "after": 0}) == []
+
+
 def test_オーガナイザーが回答した質問は知らせない(main: Path) -> None:  # noqa: F811
     state = _state(main)
     _reply(main, _put(main), decisions.APPROVE, by=intake.ORGANIZER)
@@ -233,6 +265,46 @@ def test_リリースの承認への回答も知らせる(main: Path, approved: 
     assert follow in event["reason"]
 
 
+class OnGitHub(Planned):
+    """GitHub の上の承認かマージが済んだ外の口。`ended` は、外で終わった PR。"""
+
+    ended: Optional[on_github.Ended] = None
+
+    def settled_on_github(self, repo: str, note: Any) -> bool:
+        return True
+
+    def pull_ended(self, repo: str, url: str) -> Optional[on_github.Ended]:
+        return self.ended
+
+
+@pytest.mark.parametrize(
+    ("ended", "said"),
+    [
+        (None, "レビューで承認された"),
+        (on_github.Ended(True, "外でマージされた"), "外でマージされた"),
+        (on_github.Ended(False, "マージされずに閉じられた"), "マージされずに閉じられた"),
+    ],
+)
+@pytest.mark.parametrize("target", ["issue", "release"])
+def test_GitHub_の上で承認が済むと_1_件だけ知らせる(main: Path, target: str, ended: Any, said: str) -> None:  # noqa: F811
+    note = on_github.wait_note(on_github.REVIEW, "o/r", 9, "a" * 40)
+    approval = {"head": "a" * 40, "pr": note["url"], "version": "1.1.0", on_github.KEY: note}
+    if target == "issue":
+        state = _asking(main)
+        state["repos"][str(main)]["approvals"][0]["approval"] = approval
+    else:
+        state = _state(main, release_run=shape.release_row("minor", shape.WAITING, approval=approval))
+    entry, world = state["repos"][str(main)], OnGitHub()
+    world.ended = ended
+    for _ in range(2):
+        replies.begin_cycle(state, str(main), entry)
+        observe._resume_settled(world, str(main), entry)  # type: ignore[arg-type]
+        replies.note_replies(state, str(main), entry, None, False)
+        (event,) = _told(state)
+    name, follow = ("#1", "すぐに ndf run の続きを起動") if target == "issue" else ("版上げ", "すぐに版上げの続きを起動")
+    assert name in event["name"] and said in event["reason"] and follow in event["reason"]
+
+
 def test_人の要望が計画の質問に回答していれば知らせ_窓口の会話が自分で伝えた回答は重ねない(main: Path) -> None:  # noqa: F811
     state, window = _asking(main), {"session": WINDOW, "after": 0}
     wish = {"kind": "request", "repo": str(main), "text": "#1 を承認する", "at": "t"}
@@ -294,6 +366,7 @@ def test_窓口が替わる間に届いた回答は_次の窓口が最初の待�
     events.add_event(state, events.DONE, str(main), "#2")
     monkeypatch.setattr(wait.plan, "last_cycle", lambda _folder: plan.Cycle("queue-cycle-1", "SUCCESS", 1, state))
     queue_window.claim(folder, WINDOW, main, wait.first_unread(folder))
+    assert wait.first_wait(folder)["argv"][-2:] == ["--after", "1"]  # 案内する最初の待ちが、渡していない回答を飛ばさない
     window = queue_window.read_window(folder)
     assert window is not None and (window["after"], window["former"]) == (1, ["old"])
     _limit(monkeypatch, 0.2)

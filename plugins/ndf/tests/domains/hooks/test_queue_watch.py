@@ -278,7 +278,7 @@ def test_claim_without_the_registration_warns_that_no_watch_attaches(monkeypatch
     """起床の hook の登録の無い会話（一覧に無いバージョンの子）を窓口にすると、見張りが付かないと返す（#6180）。"""
     from ndf.domains.queue import cli
 
-    monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 0)
+    monkeypatch.setattr(cli.wait, "first_unread", lambda _folder: 0)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
     monkeypatch.delenv("NDF_RELAY_REWAKE", raising=False)
     assert cli._claim_window(tmp_path, Path("/repo")) == [cli.NO_WATCH]
@@ -316,7 +316,7 @@ def test_status_tells_that_the_window_conversation_has_no_watch(monkeypatch, tmp
     """見張りの付かない窓口の会話であることが `ndf supervisor --status` から分かる（#6506）。"""
     from ndf.domains.queue import cli, status
 
-    monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 0)
+    monkeypatch.setattr(cli.wait, "first_unread", lambda _folder: 0)
     monkeypatch.setattr(status.plan, "last_cycle", lambda _folder: None)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
     monkeypatch.delenv("NDF_RELAY_REWAKE", raising=False)
