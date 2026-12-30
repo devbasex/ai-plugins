@@ -67,6 +67,8 @@ E2E から検証可能な範囲。攻撃ではなく**挙動確認**まで。
 
 ## 6. ネットワーク・エッジケース (Hendrickson: Interruptions)
 
+わざと起こしたエラーも `console.error` に出て、テストが FAIL になる。書く前に「[わざとエラーを起こすテストの扱い](#わざとエラーを起こすテストの扱い)」を読む。
+
 | # | 観点 | 技法 | oracle | 検査方法 |
 |---|------|------|--------|---------|
 | C6.1 | offline で適切な表示 | Stress Testing | User | `context.set_offline(True)` |
@@ -75,6 +77,8 @@ E2E から検証可能な範囲。攻撃ではなく**挙動確認**まで。
 | C6.4 | リクエストの再送 (retry) | Reliability | History | abort 後にリトライボタンがあれば押す → 成功 |
 
 ## 7. エラーハンドリング (`error` role 兼用)
+
+わざと起こしたエラーも `console.error` に出て、テストが FAIL になる。書く前に「[わざとエラーを起こすテストの扱い](#わざとエラーを起こすテストの扱い)」を読む。
 
 | # | 観点 | 技法 | oracle | 検査方法 |
 |---|------|------|--------|---------|
@@ -87,16 +91,33 @@ E2E から検証可能な範囲。攻撃ではなく**挙動確認**まで。
 
 ## 8. console / pageerror / network 自動 FAIL
 
-各 testcase 実行中、以下が **1 件でも検出されたら無条件 FAIL**:
+各 testcase 実行中、以下が **1 件でも検出されたら FAIL** (C8.1・C8.2 は、下の例外に当たらないものが 1 件でもあれば `pwk_evidence` が teardown で自動的に FAIL にする):
 
 | # | 検出 | 自動収集 |
 |---|-----|---------|
-| C8.1 | `pageerror` (uncaught exception) | runner が exception text を bug report に添付 |
-| C8.2 | `console.error` レベル | runner が message を bug report に添付 |
+| C8.1 | `pageerror` (uncaught exception) | 件数と exception text を失敗のメッセージと report.md に出す |
+| C8.2 | `console.error` レベル | 件数と message を失敗のメッセージと report.md に出す |
 | C8.3 | 5xx HTTP responses | trace network log に記録 |
 | C8.4 | resource load failure (404 css/js/img) | console から検出 |
 
-例外: 既知の許容パターンは `config.yaml` の `tolerated_console_errors: [...]` に登録 (理由コメント必須).
+例外: 既知の許容パターンは `scenario.config.yaml` に正規表現で登録する (理由コメント必須)。`console.error` は `tolerated_console_errors: [...]`、`pageerror` は `tolerated_page_errors: [...]`。当たったものは件数に数えず、FAIL にしない.
+
+### わざとエラーを起こすテストの扱い
+
+エラー応答や通信の失敗をわざと起こすテスト (C6.1・C6.3・7 章など) は、アプリが正しく動いていても C8.2 で FAIL になる。Chromium が、読み込みの失敗を次の本文で `console.error` に出すためである。
+
+| 起こすこと | `console.error` の本文 |
+|---|---|
+| 404 / 401 / 403 / 500 などの応答 | `Failed to load resource: the server responded with a status of 404 (Not Found)` (数字と名前は status ごとに変わる) |
+| `r.abort("failed")` | `Failed to load resource: net::ERR_FAILED` |
+| `context.set_offline(True)` | `Failed to load resource: net::ERR_INTERNET_DISCONNECTED` |
+
+確かめたいことに合わせて、次のどちらかにする。
+
+- **status だけを確かめる**: `page` で開かず、`page.request.get(url).status` を見る。`page` と同じ Cookie で送られ、`console.error` は出ない。許容パターンの登録も要らない
+- **エラー画面の表示も確かめる**: `page` で開き、起こすエラーの本文だけを `tolerated_console_errors` に登録する (例: `"status of 404"`)
+
+許容パターンは、その設定ファイルを使うすべてのテストに効く。照合するのは本文だけで、URL では絞れない。`"status of 404"` を登録すると、ほかのテストで css / js / img が 404 になっても見逃す (C8.4)。登録は画面の表示を確かめるテストに要る status だけにし、`"Failed to load resource"` のような広いパターンは書かない。
 
 ## 9. 観察してログのみ取る項目 (FAIL にしない)
 

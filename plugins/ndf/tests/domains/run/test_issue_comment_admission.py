@@ -414,9 +414,9 @@ def _check_with(monkeypatch: pytest.MonkeyPatch, main: Path, texts: list[str], i
     ]
 
     def call(_system: str, prompt: str, _seconds: float, schema: str) -> Any:
-        assert contracts.schema_errors({"comments": rows}, schema) == []
+        assert contracts.schema_errors({"findings": rows}, schema) == []
         prompts.append(prompt)
-        return {"comments": rows}, Spend(), None
+        return {"findings": rows}, Spend(), None
 
     monkeypatch.setattr(ai, "call_without_tools", call)
     return issue_check.check_comments(texts, BASE, is_member, "example/app", main), prompts[0]

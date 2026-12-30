@@ -93,8 +93,19 @@ Size は A の見込みを表す。比 r = A ÷ Size 1 の基準とし、尺度 
 
 ## 記録
 
-見積もりと実績の記録の保存先は持たない。見積もりを課題に残すときは、チケットの本文の見積もりの欄を
-直す（コマンドは [課題管理ツールごとの事情の「5 本文とコメント」](issue-trackers.md#5-本文とコメント)。書くのは 6 項目・完了条件・4 つの値・Size・根拠）。
+見積もりと実績の記録の保存先は持たない。見積もりを Issue に残すときは、チケットの本文の見積もりの欄を
+直す。書くのは 6 項目・完了条件・4 つの値・Size・根拠である。GitHub Issues でも Redmine でも次の順に行う。
+
+1. `ndf issues candidates --add <番号>` の結果から、その Issue の `updated_at` と `digest` を取る。棚卸しの中なら、この回の結果を使う
+2. 今の本文を `ndf issues read --issue <番号>` で読む（[reading.md](reading.md)）。`result` が `readable` のときだけ先へ進む。
+   `rewritten` と `waiting` は確かめ待ちなので本文を直さず、見積もりは回答か完了報告にだけ書く
+3. 見積もりの欄を直した本文の全文を plan に書き、`ndf issues apply --plan <plan のファイル>` で反映する。結果が
+   `skipped_changed` なら、読んだ後に Issue が変わっているので 1 からやり直す
+
+```json
+{"actions": [{"number": 123, "verdict": "追記が要る", "updated_at": "<1 の値>", "digest": "<1 の値>",
+              "changes": {"body": "<直した本文の全文>"}}]}
+```
 
 `.ndf/estimate.json`（任意）で受ける項目: `size_unit_seconds`（Size 1 の基準の秒）・`scale`（尺度）。
 

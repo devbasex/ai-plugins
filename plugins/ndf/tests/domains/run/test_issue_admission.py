@@ -180,6 +180,20 @@ def test_承認すると_承認した人と日時と題と本文が分かる証�
     assert len(world.checked) == 1
 
 
+@pytest.mark.parametrize(("option", "is_approved"), [("承認する", True), ("却下する", False)])
+def test_止まった後の承認の回答だけを_承認が済んだとみなす(
+    world: World, capsys: pytest.CaptureFixture[str], option: str, is_approved: bool
+) -> None:
+    world.issues.write(OTHER, BODY)
+    world.admit()
+    stopped = datetime.now(UTC)
+    assert not issue_admission.is_approved_since(world.main, NUMBER, stopped)
+    _ask_cli(capsys, "answer", world.questions()[0]["id"], "--option", option)
+    assert issue_admission.is_approved_since(world.main, NUMBER, stopped) is is_approved
+    assert not issue_admission.is_approved_since(world.main, NUMBER + 1, stopped)
+    assert not issue_admission.is_approved_since(world.main, NUMBER, datetime.now(UTC))  # 前の承認では、後の止まりを続けない
+
+
 def test_却下すると証跡が残り_流れず_聞き直さない(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     world.issues.write(OTHER, BODY)
     world.admit()

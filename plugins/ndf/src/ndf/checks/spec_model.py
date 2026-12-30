@@ -168,16 +168,10 @@ class SpecModel:
     entrypoints: tuple[dict[str, Any], ...]
     exit_codes: tuple[dict[str, Any], ...]
     causes: tuple[CauseRow, ...]
-    manual_ids: tuple[str, ...]
     skill_io_ids: tuple[str, ...]
     public: PublicIds = field(default_factory=frozenset)
     # 規約を読んだ `contracts` のディレクトリ。描画がほかのファイルへの `$ref` をここから解く（`load` の後は保存先が元へ戻るため）
     contracts_root: Path | None = None
-
-    @property
-    def orders(self) -> dict[str, str]:
-        """エントリポイントの id → 列 `order`。"""
-        return {r["id"]: r["order"] for r in self.entrypoints}
 
     @property
     def env_ids(self) -> frozenset[str]:
@@ -241,7 +235,6 @@ def _load(plugin_root: Path) -> SpecModel:
         entrypoints=tuple(sorted(entrypoints, key=lambda r: r["id"])),
         exit_codes=tuple(sorted(facts.rows(exit_codes.TABLE), key=lambda r: r["code"])),
         causes=tuple(row for _, row in sorted(causes.rows().items())),
-        manual_ids=tuple(sorted(facts.ids("manual-args"))),
         skill_io_ids=tuple(sorted(facts.ids("skill-io"))),
         public=public,
         contracts_root=contracts.contracts_dir(),

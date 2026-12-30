@@ -142,7 +142,7 @@ def _look_and_act(desk: Desk, number: int, kept: MutableMapping[str, Any], is_na
     if seen.state is State.UNREADABLE or seen.now is None or seen.members is None:
         return None, seen.why
     content = issue_trail.content_digest(seen.now.title, seen.now.body)
-    needs_person = seen.state is not State.OK and not (seen.state is State.REJECTED and not (is_named and _differs_from_rejected(seen)))
+    needs_person = seen.state is not State.OK and (seen.state is not State.REJECTED or (is_named and _differs_from_rejected(seen)))
     is_waiting = _keep_waiting(desk.main, number, content if needs_person else None)
     if seen.state is State.OK:
         return seen.base, ""
@@ -504,6 +504,16 @@ def _keep_waiting(main: Path, number: int, content: Optional[str]) -> bool:
             why = "Issue の題か本文が変わったか、承認が不要になったので、この質問は使わない"
             store.settle(questions_dir(main), question["id"], files.RETRACTED, {"reason": why})
     return kept
+
+
+def is_approved_since(main: Path, number: int, since: datetime) -> bool:
+    """時刻 `since` 以後に、Issue `number` の承認の質問へ「承認する」と回答し、証跡を書く処理まで済んだか。管理先は読まない。
+    質問の後に題か本文が変わっていて証跡にしなかった回答（`reflect.STALE`）も含める。もう一度流して、新しい内容を確かめるためである。"""
+    return any(
+        q["answer"]["option"] == issue_ask.APPROVE and datetime.fromisoformat(q["answer"]["at"]) >= since and applied_file(main, q).exists()
+        for q in questions_of(main, number, issue_ask.KEY)
+        if q["state"] == files.ANSWERED
+    )
 
 
 class _Decision(NamedTuple):

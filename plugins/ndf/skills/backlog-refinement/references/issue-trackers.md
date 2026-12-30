@@ -12,7 +12,7 @@
 | --- | --- |
 | 課題管理ツール・チケット | [1 課題管理ツールの決め方と接続](#1-課題管理ツールの決め方と接続) |
 | チケットを指す書き方で書く（コミット・Pull Request の本文・文書の参照の行） | [2 チケットを指す書き方](#2-チケットを指す書き方) |
-| チケットを読む・開いたチケットを全件読む・チケットの進行を読む・実装の Pull Request を引く | [3 チケットを読む](#3-チケットを読む) |
+| チケットを読む・チケットの進行を読む・実装の Pull Request を引く | [3 チケットを読む](#3-チケットを読む) |
 | チケットを探す・課題管理ツールにチケットを起票する・チケットに由来を残す | [4 探す・起票する](#4-探す起票する) |
 | チケットの本文の NDF のセクションに書く・チケットの本文を直す・チケットにコメントを残す | [5 本文とコメント](#5-本文とコメント) |
 | チケットを閉じる・やらないとして閉じる・重複として閉じる・開き直す | [6 状態と閉じる](#6-状態と閉じる) |
@@ -134,18 +134,21 @@ ndf worker closing-check --base origin/<宛て先> --ticket <番号> --title "<�
 
 ## 3 チケットを読む
 
+棚卸しと見積もりでは、この表でなく `ndf issues read` を使う（[reading.md](reading.md)）。下の表は、ほかの作業で読むときのものである。
+
 | すること | GitHub Issues | Redmine |
 | --- | --- | --- |
 | 題と本文を読む | `gh issue view <番号> --json title,body,labels` | `ndf tickets show <番号>`（`metrics` の `subject`・`description`） |
 | 進行を読む | `gh issue view <番号> --json body` の `## 進行` | `ndf tickets show <番号>` の `metrics.sections` にある `## 進行` |
 | 作成と完了の時刻を読む | `gh issue view <番号> --json createdAt,closedAt` | `ndf tickets show <番号>` の `metrics` の `created_on`・`closed_on` |
 | コメントを読む | `gh issue view <番号> --json comments` | `ndf tickets show <番号>` の `items`。注記ごとに種類（`kind`）・作成時刻（`created_on`）・本文（`text`）を持つ |
-| 開いたチケットを全件読む | `gh issue list --state open --limit 1000 --json number,title,labels,milestone,body` | `ndf tickets list`（抽出条件に当たるものだけ）。`items` の各行が本文・トラッカー・対象バージョン・親チケットを持つ。全ページを読むので件数を指定しない |
 | 実装の Pull Request を引く | `gh issue view <番号> --json closedByPullRequestsReferences` | `gh pr list --state all --search "<参照> in:body" --json number,title,state,body` を、`<参照>` を `#R<番号>` と前の書き方の `redmine#<番号>` にして 2 回打つ。本文にその参照がある行だけを使う |
 
 Redmine のリポジトリでは、工程の対象の番号をすべてチケット番号として読む。同じ番号の GitHub の Issue は別のものなので読まない。
 
 ## 4 探す・起票する
+
+棚卸しと見積もりで探すときは `ndf issues read --search "<語>"` を使う（[reading.md](reading.md)）。
 
 | すること | GitHub Issues | Redmine |
 | --- | --- | --- |
@@ -176,7 +179,7 @@ Redmine では次のとおりにする。
 | すること | GitHub Issues | Redmine |
 | --- | --- | --- |
 | 進行と受け入れ条件の確認の表を書く | 工程のコマンドが、Issue の本文のセクション（`## 進行` など）に書く | 工程のコマンドが、チケットの本文の NDF のセクション（`<pre>` で囲んだまとまり）に書く |
-| 本文を直す | `gh issue view` で今の本文を読み、直した全文を `gh issue edit <番号> --body-file <本文のファイル>` で書く | `ndf tickets show <番号>` で読み、直した全文を `ndf tickets edit <番号> --file <本文のファイル> --since <履歴の番号>` で書く |
+| 本文を直す（棚卸しと見積もりでは、この行でなく `ndf issues read` で読み `ndf issues apply` で書く。[estimate-rules.md](estimate-rules.md#記録)） | `gh issue view` で今の本文を読み、直した全文を `gh issue edit <番号> --body-file <本文のファイル>` で書く | `ndf tickets show <番号>` で読み、直した全文を `ndf tickets edit <番号> --file <本文のファイル> --since <履歴の番号>` で書く |
 | コメントを残す | `gh issue comment <番号> --body-file <ファイル>` | 注記で残す。由来はセクション 4、閉じる理由はセクション 6、振り返りはセクション 8 のコマンドで書く |
 
 Redmine の本文を直すときは次のとおりにする。

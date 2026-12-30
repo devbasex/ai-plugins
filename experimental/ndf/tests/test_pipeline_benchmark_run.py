@@ -337,6 +337,8 @@ def solving(upstream, tmp_path, monkeypatch) -> tuple[Path, list[str]]:
     config.write_text(f'[url "{hub.as_uri()}/"]\n\tinsteadOf = https://github.com/\n')
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("HUB", str(hub))
+    for marker in ("CLAUDECODE", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(marker, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", str(tools), prepend=":")
     monkeypatch.setattr(run, "fixed_plugin", lambda form, to: tools / "ndf")
@@ -360,6 +362,15 @@ def test_solve_records_cost_and_patch_of_every_form_and_skips_them_next_time(sol
     ]
     assert all(b"+fixed" in run.patch_file(work, "acme__widget-1", f).read_bytes() for f in pb.FORMS)
     assert run.Spending(work / "spent.jsonl", 31).total() == 8.5
+
+
+@pytest.mark.parametrize("marker", ["CLAUDECODE", "CODEX_THREAD_ID"])
+def test_an_ai_cannot_make_repositories_that_declare_the_phase(solving, tmp_path, monkeypatch, marker):
+    work, args = solving
+    monkeypatch.setenv(marker, "1")
+    with pytest.raises(SystemExit):
+        run.main([*args, "--cap-usd", "31"])
+    assert not (tmp_path / "hub" / "me").exists() and not (work / "solved.jsonl").exists()
 
 
 def test_solving_only_single_makes_nothing_on_github_and_the_rest_can_follow(solving, tmp_path):

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from typing import Any, Optional
 
 from ndf.core import tracker
@@ -98,6 +99,13 @@ def urgent_numbers(text: str) -> list[int]:
 def hurried(text: str) -> bool:
     """要望の文 `text` が急ぐか。急ぐ要望は、続けて届く要望を待たずに判断する（#7197）。"""
     return any((_URGENT.search(c) or _NOW.search(c)) and not _NOT_URGENT.search(c) for c in CLAUSE.split(text))
+
+
+def gathered(wishes: Sequence[Mapping[str, Any]], at: datetime, gather: float) -> bool:
+    """届いた要望を判断へ渡すか: 急ぐ要望があるか、最初の要望から `gather` 秒が経った（#7197）。届いた時刻の無い要望は待たせない。"""
+    return gather == 0 or any(
+        "at" not in w or hurried(str(w["text"])) or (at - datetime.fromisoformat(w["at"])).total_seconds() >= gather for w in wishes
+    )
 
 
 def names_repo(text: str) -> bool:

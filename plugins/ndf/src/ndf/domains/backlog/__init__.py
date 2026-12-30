@@ -2,7 +2,7 @@
 
 候補の収集（`candidates`）・順位の算出（`rank`）・反映（`apply`。判定の反映・起票・順位の表・移動・付け直し）・
 付け直しの戻し（`revert`）・深さの上限と起動の判定（`depth-limits`・`depth-record`・`due`）と、解消する Issue を
-証拠を確かめてから閉じる操作（`settle`）を `ndf issues` のサブコマンドとして持つ。
+証拠を確かめてから閉じる操作（`settle`）と、棚卸しに要る読み取り（`read`）を `ndf issues` のサブコマンドとして持つ。
 
 | モジュール | 責務 |
 | --- | --- |
@@ -23,6 +23,8 @@
 | `tables.py` | 順位の表をマイルストーンの説明へ書く |
 | `settle.py` | 証拠を GitHub で確かめて閉じる |
 | `collect.py` | 候補の経路の収集 |
+| `approval.py` | Issue の承認の検証の口（実体は `ndf issues` のエントリポイントが渡す） |
+| `reading.py` | 棚卸しに要る読み取り。確かめ待ちの Issue の本文を伏せる |
 | `charge.py` | 見る Issue を担当者で絞る |
 | `cli.py` | `ndf issues` のサブコマンド |
 | `cli_input.py` | サブコマンドが読む入力（JSON・設定・順位の算出の入力）と、サブコマンドを止める例外 |

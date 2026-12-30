@@ -1,0 +1,7 @@
+{
+  "summary": "ndf issues read が開いた Issue の一覧を 1 回に返す文字数の上限。超える分は続きの番号（metrics.next_from）で読む（#7596）。まだ実測が無い仮の値で、Claude Code の Bash が会話へ入れる出力の上限（既定 3 万字）より小さくし、AI が切れた出力を読まないようにする",
+  "count": 20000,
+  "read_by": [
+    "ndf.domains.backlog.cli"
+  ]
+}

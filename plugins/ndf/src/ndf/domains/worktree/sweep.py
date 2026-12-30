@@ -17,6 +17,7 @@
 5. 退避元のブランチがリリースに入った退避先を消す（`trash.sweep`。リリースは本番ブランチから届く最新のタグ、タグが無ければ本番ブランチ）
 6. 閉じた（マージした・マージせずに閉じた）PR の cross-review の記録のフォルダ（`cross-work` の下の `review-pr-<番号>-logs`）を消す（#6634）。
    開いている PR の分は、止まった後の調べに使えるよう残す
+7. 作業場所が無く、ネットワークだけが残った compose の環境を消す（`compose_sweep.remove_networks`。#7678）
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from ndf.adapters.git import Git, GitError, WorktreeEntry
 from ndf.adapters.github import Pull
 from ndf.core import places, tracker
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.worktree import mainlock, merged, ndf_settings, outcomes, sweep_decide, trash
+from ndf.domains.worktree import compose_sweep, mainlock, merged, ndf_settings, outcomes, sweep_decide, trash
 
 # 結果の items の kind
 BRANCH, REMOTE, TRASH, CROSS_LOGS = "branch", "remote_branch", "trash", "cross_logs"
@@ -215,6 +216,7 @@ def sweep(
         for name in trash.sweep(main, ref) if ref is not None else []:
             rec.add(TRASH, name, outcomes.REMOVED, f"退避元のブランチが {ref} に入った")
         _drop_review_logs(main_dir, hub, rec)
+    rec.items.extend(compose_sweep.remove_networks(main_dir))  # docker を待つ間、排他を持たない
     return rec
 
 

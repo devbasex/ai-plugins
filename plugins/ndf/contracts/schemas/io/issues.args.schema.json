@@ -267,6 +267,56 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "read",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<名前>（省けば origin）"
+        },
+        "--state-dir": {
+          "type": "string",
+          "description": "状態の保存先（省けば環境変数の保存先かメインディレクトリの既定の保存先）"
+        },
+        "--from": {
+          "type": "integer",
+          "default": 0,
+          "description": "開いた Issue の続きを読み始める番号（前の結果の metrics.next_from）"
+        },
+        "--issue": {
+          "type": "integer",
+          "description": "Issue 1 件と、渡せるコメント・親子と実装の PR の番号"
+        },
+        "--search": {
+          "type": "string",
+          "description": "探す語（閉じた Issue も探す。題と状態だけを返す）"
+        },
+        "--pull": {
+          "type": "integer",
+          "description": "PR の状態と変えたファイル"
+        },
+        "--log": {
+          "type": "string",
+          "description": "コミットの履歴（ref か範囲 a..b）"
+        },
+        "--path": {
+          "type": "string",
+          "description": "--log を絞るパス"
+        },
+        "--all-assignees": {
+          "type": "boolean",
+          "description": "ほかの人の担当の Issue も扱う（省けば本人の担当と担当者のいない Issue だけ）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "revert",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

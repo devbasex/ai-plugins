@@ -12,7 +12,7 @@
 <!-- restraint: branch-strategy -->
 **ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を完了報告へ載せる。設定を変えるかはブランチ運用の方針で、このリファインメントの範囲の外なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
 <!-- mission -->
-**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、根拠（`evidence`）を確かめて設定を直し、直した内容を完了報告へ載せる（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
+**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、根拠（`evidence`）を確かめ、設定を直す差分を区分 `ndf-ask:setting` の質問で人に示す。人が選んだら、`--choice <質問の ID>` を付けて書き、直した内容を完了報告へ載せる。回答が来るまでは設定を変えず、質問の ID と更新の案を完了報告へ載せる。`.ndf/project.json` を直接書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「守りに関わる設定は人が選ぶ」と「ブランチ戦略の設定」）。
 
 <!-- restraint: needs-decision -->
 | **要判断** | **自動で決められない** | **人へ返す。反映しない** |

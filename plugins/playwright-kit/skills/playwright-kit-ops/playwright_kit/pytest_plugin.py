@@ -265,6 +265,9 @@ def pytest_runtest_makereport(item, call):
             rep.user_properties.append(("pwk_har", str(ev.case_dir / ev.har_relpath)))
         if ev.trace_relpath:
             rep.user_properties.append(("pwk_trace", str(ev.case_dir / ev.trace_relpath)))
+        # teardown 中に届いた分も、判定と同じ件数にして call の値を置き換える
+        rep.user_properties.append(("pwk_console_errors", len(ev.console_errors)))
+        rep.user_properties.append(("pwk_page_errors", len(ev.page_errors)))
         rep.user_properties.append(("pwk_body_check_violations", len(ev.body_check_violations)))
         if ev.body_check_violations:
             rep.user_properties.append(("pwk_body_check_detail", list(ev.body_check_violations)))
@@ -372,16 +375,18 @@ def _collect_entries(terminalreporter) -> list[PwkTestEntry]:
                 entry.har_path = props["pwk_har"]
             if not entry.trace_path and props.get("pwk_trace"):
                 entry.trace_path = props["pwk_trace"]
+            entry.console_errors = int(props.get("pwk_console_errors", entry.console_errors))
+            entry.page_errors = int(props.get("pwk_page_errors", entry.page_errors))
             if "pwk_body_check_violations" in props:
                 entry.body_check_violations = int(props.get("pwk_body_check_violations") or 0)
             detail = props.get("pwk_body_check_detail")
             if detail:
                 entry.body_check_detail = list(detail)
-            # body_check が teardown で pytest.fail を起こした場合、call phase
+            # body_check や JS エラーの判定が teardown で pytest.fail を起こした場合、call phase
             # は passed / xfailed / xpassed / skipped のまま teardown report
             # のみ failed/error になる。call phase の本物の failure は上書き
             # しないが、それ以外の outcome は teardown 失敗を反映させる
-            # (xfail テストでも teardown の body_check fail は実バグ扱い)。
+            # (xfail テストでも teardown の fail は実バグ扱い)。
             teardown_outcome = getattr(rep, "outcome", None)
             if teardown_outcome in ("failed", "error") and entry.outcome not in ("failed", "error"):
                 entry.outcome = "error" if teardown_outcome == "error" else "failed"

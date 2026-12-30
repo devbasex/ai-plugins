@@ -267,7 +267,7 @@ def check_comments(texts: Sequence[str], base: tuple[str, str], is_member: bool,
     choices = (Conclusion.DANGEROUS, Conclusion.ASK_PERSON, Conclusion.NO_REQUEST, *((Conclusion.WITHIN_SCOPE,) if is_member else ()))
     prompt = _comment_instructions(texts, base, is_member, choices, facts)
     answer, spent, used = ai.call_without_tools(SYSTEM, prompt, limits.seconds(LIMIT), COMMENT_SCHEMA)
-    rows = sorted(answer["comments"], key=lambda row: row["number"])
+    rows = sorted(answer["findings"], key=lambda row: row["number"])
     if [row["number"] for row in rows] != list(range(1, len(texts) + 1)):
         raise ai.Failed("確かめの AI が返したコメントの番号が、渡したものと合わない", spent=spent, account=used)
     findings = []

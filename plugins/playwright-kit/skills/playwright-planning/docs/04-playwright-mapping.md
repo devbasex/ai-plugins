@@ -208,7 +208,7 @@ context.set_geolocation({"latitude": 35.68, "longitude": 139.69})
 | dialog | `page.on("dialog", lambda d: d.dismiss())` | confirm/alert 自動応答 |
 | download | `with page.expect_download() as d: ...; d.value.save_as(path)` | CSV / PDF DL 検証 |
 | console | `page.on("console", lambda msg: ...)` | JS エラー検出 |
-| pageerror | `page.on("pageerror", lambda exc: ...)` | uncaught exception 自動 FAIL |
+| pageerror | `page.on("pageerror", lambda exc: ...)` | uncaught exception 自動 FAIL (許容パターンを除く) |
 | storage_state | `context.storage_state(path)` / `new_context(storage_state=path)` | login 1 回, 全 test 再利用 |
 
 ### 必須リスナー (本 Skill 標準)
@@ -222,7 +222,7 @@ page.on("console", lambda msg: console_msgs.append(msg))
 page.on("pageerror", lambda exc: errors.append(str(exc)))
 ```
 
-`pageerror` が 1 件でも検出されたら **そのテストは無条件 FAIL**。bug report に exception を添付.
+`scenario.config.yaml` の `tolerated_page_errors` に当たらない `pageerror` か、`tolerated_console_errors` に当たらない `console.error` が 1 件でもあれば **そのテストは teardown で FAIL** になり、件数と本文が失敗のメッセージに出る。`body_check` を無効にしても効く.
 
 ## 8. Skill 設計判断: pytest-playwright vs `@playwright/test`
 

@@ -46,6 +46,10 @@
           "type": "string",
           "description": "示した差分のハッシュ。合うときだけ書く"
         },
+        "--choice": {
+          "type": "string",
+          "description": "人が差分を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から書くときに必要"
+        },
         "--dry-run": {
           "type": "boolean",
           "description": "init で書かずに差分とハッシュだけを示す"

@@ -48,8 +48,8 @@ NDF はマージの後に CD の状態を読み、成功・失敗・未確定の
 ### 3. `release.deliveries` へ記録する
 
 ブランチ戦略の設定の `release.deliveries` へ行を入れる。セクションは手で書かず、回答のファイル（キーの位置 `/release/deliveries`）を
-`ndf project branch-strategy write --answers <ファイル>` に渡す（`development-workflow` の
-`references/project-analysis.md` の「ブランチ戦略の設定」）。
+`ndf project branch-strategy write --answers <ファイル>` に渡す。書くには、人が差分を選んだ記録が必要（`development-workflow` の
+`references/project-analysis.md` の「守りに関わる設定は人が選ぶ」と「ブランチ戦略の設定」）。
 
 ```json
 {"/release/deliveries": [

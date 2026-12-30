@@ -38,6 +38,7 @@ from ndf.domains.queue.shape import (
     fix_of,
     locked_issues,
     repeated_issues,
+    unapproved_issues,
 )
 
 # 判断の材料の、AI に同じファイルを変えそうな相手を問う Issue の番号の項目
@@ -85,7 +86,7 @@ def _lefts(entry: Mapping[str, Any]) -> list[list[int]]:
 def begun_issues(entry: Mapping[str, Any]) -> set[int]:
     """始めてからまだ終わっていない Issue（流している・ほかのマシンが流している・承認を待つ・止まった）。キューに戻ったものは、これから始めるので除く。"""
     rows = [*entry[APPROVALS], *entry[ANSWERS], *(s for s in entry["stuck"] if s.get("state") != LAUNCH)]
-    stopped = {*(r["issue"] for r in rows), *repeated_issues(entry), *escalated_stops(entry)}
+    stopped = {*(r["issue"] for r in rows), *unapproved_issues(entry), *repeated_issues(entry), *escalated_stops(entry)}
     begun = {*entry["running"], *entry[AGAIN], *locked_issues(entry), *stopped}
     return begun - set(entry["queue"])
 

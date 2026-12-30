@@ -258,6 +258,6 @@ def test_例外でプロセスごと終わった記録も_接続できない失�
 @pytest.mark.parametrize("result", [flow.STOPPED, report.LOST])
 def test_接続の切れの記録がある止まりと落ちた実行を接続の切れの状態にする(result: str) -> None:
     row = {"name": "#4", "result": result, "step": "check", "reason": "届かない", "updated_at": None}
-    states = observe.run_progress.read_states([row], [4], lambda _n: False, cut={4})
+    states = observe.run_progress.read_states([row], [4], lambda _n: False, noted={4: shape.CUT_OFF})
     assert states == {4: (shape.CUT_OFF, "check", "届かない")}
-    assert observe.run_progress.read_states([row], [4], lambda _n: True, cut={4}) == {4: (flow.RUNNING, None, None)}
+    assert observe.run_progress.read_states([row], [4], lambda _n: True, noted={4: shape.CUT_OFF}) == {4: (flow.RUNNING, None, None)}

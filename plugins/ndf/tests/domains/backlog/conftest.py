@@ -15,10 +15,15 @@ from githubkit import GitHub as Client
 
 from ndf.adapters import github
 from ndf.domains.backlog import cli
+from ndf.domains.run import issues_cli
 
 REPO = "acme/widgets"
 ME, OTHER = 7, 77
 LOGINS = {ME: "me", OTHER: "alice"}
+
+
+def _who(user: int) -> dict[str, Any]:
+    return {"login": LOGINS[user], "databaseId": user}
 
 
 class FakeHub:
@@ -41,6 +46,10 @@ class FakeHub:
         # この token の利用者（None なら読めない）と、Issue ごとの担当者（利用者の ID）
         self.me: int | None = ME
         self.assigned: dict[int, list[int]] = {}
+        # Issue ごとの作成者（無ければ ME）・本文のバージョン（書いた人・全文。古い順。今の本文は最後のもの）・コメント（書いた人・文）
+        self.authors: dict[int, int] = {}
+        self.versions: dict[int, list[tuple[int, str]]] = {}
+        self.comments: dict[int, list[tuple[int, str]]] = {}
 
     def issue(self, n: int, title: str = "", body: str = "", milestone: str | None = None, labels: tuple[str, ...] = (),
               updated: str = "2026-11-01T00:00:00Z", state: str = "open", parent: int | None = None,
@@ -48,7 +57,26 @@ class FakeHub:
         self.issues[n] = {"number": n, "title": title or f"課題 {n}", "body": body, "milestone": milestone, "labels": list(labels),
                           "updated": updated, "state": state, "parent": parent, "id": 1000 + n, "closed_at": closed_at}  # fmt: skip
 
+    def rewrite(self, n: int, who: int, body: str) -> None:
+        """利用者 `who` が本文を書き換えた履歴を足す。"""
+        self.versions.setdefault(n, [(self.authors.get(n, ME), self.issues[n]["body"])]).append((who, body))
+        self.issues[n]["body"] = body
+
     # ---- GraphQL ----
+    def _written(self, n: int, query: str) -> dict[str, Any]:
+        """編集の履歴か、コメントか、つながる番号の応答（`issue(number: $number)`）。"""
+        end = {"hasNextPage": False, "endCursor": None}
+        if "comments(" in query:
+            nodes = [{"databaseId": k, "createdAt": "2026-10-02T00:00:00Z", "lastEditedAt": None, "body": text, "author": _who(by),
+                      "edits": {"total": 0, "nodes": []}, "oldest": {"nodes": []}} for k, (by, text) in enumerate(self.comments.get(n, []), 1)]  # fmt: skip
+            return {"comments": {"pageInfo": end, "nodes": nodes}}
+        i, made = self.issues[n], "2026-10-01T00:00:00Z"
+        # 作成したときのバージョンの時刻は、Issue の作成の時刻と同じ
+        edits = [{"editedAt": made if k == 0 else f"2026-10-02T00:{k:02d}:00Z", "deletedAt": None, "editor": _who(by), "diff": text}
+                 for k, (by, text) in enumerate(self.versions.get(n, []))][::-1]  # fmt: skip
+        return {"createdAt": made, "title": i["title"], "body": i["body"], "lastEditedAt": edits[0]["editedAt"] if edits else None,
+                "author": _who(self.authors.get(n, ME)), "titles": {"pageInfo": end, "nodes": []}, "edits": {"pageInfo": end, "nodes": edits}}  # fmt: skip
+
     def _node(self, n: int) -> dict[str, Any] | None:
         i = self.issues.get(n)
         if i is None:
@@ -57,9 +85,12 @@ class FakeHub:
                 "milestone": {"title": i["milestone"]} if i["milestone"] else None,
                 "labels": {"nodes": [{"name": lb} for lb in i["labels"]]},
                 "holders": {"nodes": [{"databaseId": who} for who in self.assigned.get(n, [])]},
-                "parent": {"number": i["parent"]} if i["parent"] else None}  # fmt: skip
+                "parent": {"number": i["parent"]} if i["parent"] else None, "closedAt": i["closed_at"], "closers": {"nodes": []},
+                "subIssues": {"nodes": [{"number": k} for k, c in sorted(self.issues.items()) if c["parent"] == n]}}  # fmt: skip
 
-    def graphql(self, query: str) -> dict[str, Any]:
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if "issue(number: $number)" in query:
+            return {"repository": {"issue": self._written(variables["number"], query) if variables["number"] in self.issues else None}}
         if "viewer" in query:
             return {"viewer": None if self.me is None else {"login": LOGINS[self.me], "databaseId": self.me}}
         if "milestones(" in query:
@@ -189,9 +220,21 @@ class FakeHub:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/graphql"):
-            return httpx.Response(200, json={"data": self.graphql(json.loads(request.content)["query"])})
+            asked = json.loads(request.content)
+            return httpx.Response(200, json={"data": self.graphql(asked["query"], asked.get("variables", {}))})
+        if request.url.path == "/search/issues":
+            return self._search(dict(request.url.params))
         body = json.loads(request.content) if request.content else None
         return self.rest(request.method, request.url.path, body, dict(request.url.params))
+
+    def _search(self, params: dict[str, str]) -> httpx.Response:
+        """最初の語を題か本文に持つもの。一致した箇所と本文も、GitHub と同じように返す。"""
+        word = params["q"].split()[0]
+        hits = [{"number": n, "title": i["title"], "state": i["state"], "body": i["body"], "text_matches": [{"fragment": i["body"]}],
+                 "html_url": f"https://github.com/{REPO}/issues/{n}"}
+                for n, i in sorted(self.issues.items()) if word in i["title"] + i["body"]]  # fmt: skip
+        most = int(params["per_page"])
+        return httpx.Response(200, json={"total_count": len(hits), "incomplete_results": False, "items": hits[:most]})
 
     def client(self) -> github.GitHub:
         return github.GitHub(REPO, Client("t", transport=httpx.MockTransport(self.handler), http_cache=False, auto_retry=False))
@@ -226,7 +269,7 @@ def run_issues(capsys: pytest.CaptureFixture[str], last_result):
     """`ndf issues` を打ち、標準出力の最後の結果 JSON を返す関数（`run_issues(*argv)`）。"""
 
     def run(*argv: str) -> dict:
-        cli.main(list(argv))
+        issues_cli.main(list(argv))
         return last_result(capsys.readouterr().out)
 
     return run

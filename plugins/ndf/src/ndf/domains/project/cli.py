@@ -4,7 +4,7 @@
     ndf project measure --out <ファイル> [--budget <秒>] [--root <ディレクトリ>]          # リポジトリと CI を測る
     ndf project write   --measure <ファイル> [--answers <ファイル>] [--dry-run] [--root <ディレクトリ>]  # 設定を書き出す
     ndf project branch-strategy <init|measure|write|remove> [--kind <種類>] [--answers <ファイル>] [--result <ファイル>]
-                        [--digest <ハッシュ>] [--dry-run] [--root <ディレクトリ>]          # ブランチ戦略の設定を作る・測る・書く・消す
+                        [--digest <ハッシュ>] [--choice <質問の ID>] [--dry-run] [--root <ディレクトリ>]  # ブランチ戦略の設定を作る・測る・書く・消す
     ndf project schema  [--out <ファイル>]                                                # 設定の JSON Schema を出す
     ndf project protect [--digest <ハッシュ>] [--root <ディレクトリ>]                   # 設定から GitHub の ruleset を作る・直す
 
@@ -335,6 +335,7 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--answers", help="質問への回答（セクションの JSON Pointer → 値）")
     b.add_argument("--result", help="write の基盤にする measure の結果（省けば今のセクション、無ければ測り直す）")
     b.add_argument("--digest", help="示した差分のハッシュ。合うときだけ書く")
+    b.add_argument("--choice", metavar="質問の ID", help="人が差分を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から書くときに必要")
     b.add_argument("--dry-run", action="store_true", help="init で書かずに差分とハッシュだけを示す")
     b.add_argument("--root", default=".", help="リポジトリの作業場所")
     b.set_defaults(handler=strategy_cli.handle)

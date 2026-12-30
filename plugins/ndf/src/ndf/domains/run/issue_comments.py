@@ -72,11 +72,7 @@ def most_characters() -> int:
 
 def make_handed(comments: Iterable[Comment], me: int, most: int) -> Handed:
     """コメントの列から作る。章に載せる文は、新しいものから `most` 文字までにする。"""
-    sorted_out: dict[_Standing, list[Comment]] = {standing: [] for standing in _Standing}
-    for comment in comments:
-        standing = _standing_of(comment, me)
-        if standing is _Standing.OTHERS or not is_own_notice(comment.text):
-            sorted_out[standing].append(comment)
+    sorted_out = _sort_comments(comments, me)
     others, unknown = sorted_out[_Standing.OTHERS], sorted_out[_Standing.UNKNOWN]
     counts = {"ほかの人が書いたか編集したもの": len(others), UNREADABLE: len(unknown)}
     return build_handed(sorted_out[_Standing.MINE], withheld_words([*others, *unknown]), counts, most, "長さの上限を超えた、本人の古いもの")
@@ -99,6 +95,16 @@ def build_handed(given: Sequence[Comment], withheld: Sequence[str], counts: Mapp
     parts = [HEADING, *([f"渡していないコメント: {left}"] if left else []), *([_ABOUT, *kept] if kept else [])]
     told = f"AI へ渡さずに続ける Issue のコメント: {left}" if left else ""
     return Handed("\n\n".join(parts), told, tuple(c.id for c in given[dropped:]))
+
+
+def _sort_comments(comments: Iterable[Comment], me: int) -> dict[_Standing, list[Comment]]:
+    """書いた人と編集した人で分ける。NDF が書いた証跡と知らせは、ほかの人のものでなければ除く。"""
+    sorted_out: dict[_Standing, list[Comment]] = {standing: [] for standing in _Standing}
+    for comment in comments:
+        standing = _standing_of(comment, me)
+        if standing is _Standing.OTHERS or not is_own_notice(comment.text):
+            sorted_out[standing].append(comment)
+    return sorted_out
 
 
 def _standing_of(comment: Comment, me: int) -> _Standing:

@@ -312,6 +312,60 @@
         }
       }
     },
+    "setting_choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "writes"
+      ],
+      "description": "設定の値を選ぶ質問（ndf-ask:setting）のとき、選ぶ設定と、選択肢ごとに書く値。回答した人が選んだ値だけを、AI の中から 1 回だけ書ける（#7649）",
+      "properties": {
+        "key": {
+          "enum": [
+            "project.phase",
+            "project.branch_strategy"
+          ],
+          "description": "設定のキー"
+        },
+        "writes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "選択肢ごとに書く値。書かない選択肢（今のまま）は載せない",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 2,
+            "maxProperties": 2,
+            "required": [
+              "option"
+            ],
+            "description": "選択肢 1 つが書く値。value・unset・digest のどれか 1 つを持つ",
+            "properties": {
+              "option": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "選択肢の名前（options の label のどれか）"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "project.phase に書く値"
+              },
+              "unset": {
+                "const": true,
+                "description": "project.phase を消す"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "project.branch_strategy に書く差分のハッシュ（ndf project branch-strategy が返す digest）"
+              }
+            }
+          }
+        }
+      }
+    },
     "input": {
       "type": "object",
       "description": "ndf ask open と ndf ask forward に渡す質問。forward では asks_for と target を省くと、受け付けの質問のものを使う",
@@ -329,6 +383,9 @@
         "recommendation"
       ],
       "properties": {
+        "setting": {
+          "$ref": "#/$defs/setting_choice"
+        },
         "source": {
           "type": "string",
           "pattern": "^(ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)|ndf-supervisor:issue-approval)$",
@@ -662,6 +719,9 @@
         "delivered_at"
       ],
       "properties": {
+        "setting": {
+          "$ref": "#/$defs/setting_choice"
+        },
         "version": {
           "const": 1,
           "description": "この形のバージョン"

@@ -84,8 +84,11 @@ def test_ほかの人の担当の_Issue_があるマイルストーンの順位�
     assert fake.descriptions[1] == "### 順位\n\nほかの人の行を含む表\n"
 
 
-def test_本人を読めなければ_担当者で絞らずに知らせる(shared: Path, fake, run_issues, tmp_path: Path) -> None:
+def test_本人を読めなければ_担当者で絞らずに知らせ_承認を検証できないので書き込みは断る(
+    shared: Path, fake, run_issues, tmp_path: Path
+) -> None:
     fake.me = None
     got = run_issues("candidates", "--depth", "review")
     assert _numbers(got) == [1, 2, 3, 4] and any("絞っていない" in w for w in got["warnings"])
-    assert run_issues("apply", "--plan", _plan(tmp_path, actions=_label(3)))["metrics"]["applied"] == [3]
+    refused = run_issues("apply", "--plan", _plan(tmp_path, actions=_label(3)))
+    assert (refused["cause"]["kind"], fake.writes) == ("precondition", [])
