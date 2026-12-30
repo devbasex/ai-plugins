@@ -2,7 +2,7 @@
 
     ndf ask open --language <言語> [--file <JSON>]      # 質問を標準入力かファイルの JSON で出す
     ndf ask wait <ID>                                   # 回答を待つ（会話が背景の Bash で打つ）
-    ndf ask list [--all | --intake] [--kind learn]      # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問、--kind learn は学ぶ問いだけ）
+    ndf ask list [--all | --intake] [--short] [--kind learn]  # 回答を待っている質問を並べる（--all は終わったものも、--intake は受け付けの質問、--short は記録の項目だけ、--kind learn は学ぶ問いだけ）
     ndf ask forward <ID> --file <JSON> --language <言語>  # 受け付けの質問の形を直して人へ出す（オーガナイザー）
     ndf ask revise <ID> --reason <理由> --language <言語> [--file <JSON>]  # 人へ出した質問の中身を、同じ ID のまま直す
     ndf ask show <ID>                                   # 質問を 1 つ読む
@@ -47,6 +47,7 @@ from ndf.domains.ask import (
     brief,
     choose,
     files,
+    forwarding,
     intake,
     issue_ask,
     kids,
@@ -79,12 +80,8 @@ _ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
 _LANGUAGE_HELP = "人へ出す文の言語（利用者の言語。ja など）"
 
 
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="判断の材料を持つ質問を出し、会話を止めずに回答を待つ")
-    sub = p.add_subparsers(dest="action", required=True)
-    opened = sub.add_parser("open", help="質問を JSON で受け、材料がそろっていれば出す")
-    opened.add_argument("--file", metavar="JSON", help="質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力")
-    opened.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
+def _add_list_options(sub: Any) -> None:
+    """質問を並べる `list` の引数。"""
     listed = sub.add_parser("list", help="回答を待っている質問を、出した順に並べる")
     shown = listed.add_mutually_exclusive_group()
     shown.add_argument("--all", action="store_true", help="回答済みと取り下げたものも並べる")
@@ -97,6 +94,18 @@ def _parser() -> argparse.ArgumentParser:
         help="子どものセッションの見守る人宛ての質問だけを並べる。省けば並べず、待っている数を metrics.guardian に出す（#7510）",
     )
     listed.add_argument("--kind", choices=[learn.KIND], help="この種類だけを並べる。learn は学ぶ問い（省けば学ぶ問いは並べない）")
+    listed.add_argument(
+        "--short", action="store_true", help="質問ごとに、Issue・区分・推す案・出した時刻・結果だけを並べる。全文は show で読む（#7658）"
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="判断の材料を持つ質問を出し、会話を止めずに回答を待つ")
+    sub = p.add_subparsers(dest="action", required=True)
+    opened = sub.add_parser("open", help="質問を JSON で受け、材料がそろっていれば出す")
+    opened.add_argument("--file", metavar="JSON", help="質問の JSON のファイル（形は schemas/ask.schema.json の input）。省けば標準入力")
+    opened.add_argument(intake.LANGUAGE_OPTION, metavar="言語", required=True, help=_LANGUAGE_HELP)
+    _add_list_options(sub)
     forwarded = sub.add_parser("forward", help="受け付けの質問の形を直して人へ出す。出した質問だけがフロントに出る")
     forwarded.add_argument("id", help=_ID_HELP)
     forwarded.add_argument(
@@ -104,11 +113,11 @@ def _parser() -> argparse.ArgumentParser:
         metavar="JSON",
         help="形を直した質問の JSON（形は ask.schema.json の input。source と選択肢の名前は変えない）。省けば標準入力",
     )
-    forwarded.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
+    forwarded.add_argument(intake.LANGUAGE_OPTION, metavar="言語", required=True, help=_LANGUAGE_HELP)
     revised = sub.add_parser("revise", help="人へ出した質問の中身を、同じ ID のまま直す。直した経緯は show で読める")
     revised.add_argument("id", help=_ID_HELP)
     revised.add_argument("--reason", metavar="理由", required=True, help="直す理由（直した経緯に残す）")
-    revised.add_argument("--language", metavar="言語", required=True, help=_LANGUAGE_HELP)
+    revised.add_argument(intake.LANGUAGE_OPTION, metavar="言語", required=True, help=_LANGUAGE_HELP)
     revised.add_argument(
         "--file", metavar="JSON", help="変える項目だけの JSON（形は ask.schema.json の input か verification_input の項目）。省けば標準入力"
     )
@@ -247,6 +256,13 @@ def _reason_of(row: dict[str, str]) -> str:
     return f"「{row['found']}」 {row['reason']}（{row['rewrite']}）" if "rewrite" in row else row["reason"]
 
 
+def _list_short(folder: Path, every: bool, held: bool) -> int:
+    """捌きの記録: 質問ごとの決まった項目だけ（出した順）。会話が前の捌きを読むのに、全文を読ませない（#7658）。"""
+    found = [q for q in store.questions(folder, every) if not files.is_learn(q) and (not held or intake.triage(q) is not None)]
+    how = " ".join(f"{q['id']}: {intake.triage(q)}" for q in found) if held else ""
+    return _emit_items([intake.triage_record(q) for q in found], f"質問 {len(found)} 件の記録。全文は `ndf ask show <ID>`。{how}")
+
+
 def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: bool) -> int:
     """フロントに出す質問（`held` なら、オーガナイザーの受け付けで捌くのを待つ質問。`kind` が学ぶ問いなら、それだけ。
     `guardian` なら見守る人宛てだけ、偽なら見守る人宛てを除く）。"""
@@ -283,27 +299,18 @@ def _list_shown(shown: list[dict[str, Any]], guardian: bool) -> int:
 def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
     """受け付けの質問の形を直して人へ出す（#6518）。同じ質問を 2 回出しても 1 回だけ効く。"""
     try:
-        given = intake.completed(question, _read_input(args.file))
+        given = _read_input(args.file)
     except ValueError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
-    bad = shape.problems(given)
-    reshaped, only = given, _only_choices()
-    if not bad:
-        reshaped, bad = prepare.prepared(given, Path.cwd(), question)
-        bad += choose.options_problem(given) if only else []
-    # 渡さなかった項目は受け付けの質問のものが人へ出るので、合わせた形で見る
-    said = wording.check(intake.with_kept(question, given), args.language, Path.cwd())
-    if bad or said.stops:
-        return _report_bad([*bad, *said.stops])
-    refused = intake.forward_problem(question, reshaped, only)
-    if refused is not None:
-        return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {refused}"))
-    if not kids.is_for_guardian(question):
-        reshaped = beginner_exit.fixed_question(reshaped, "forward", Path.cwd(), os.environ)
-    applied = intake.forward(folder, question, reshaped, args.language)
+    found = forwarding.ready_for_person(question, given, args.language, Path.cwd())
+    if found.problems:
+        return _report_bad(found.problems)
+    if found.refused is not None:
+        return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {found.refused}"))
+    applied = forwarding.send_forward(folder, question, found.question, args.language, Path.cwd())
     now = store.question_of(folder, args.id)
     how = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
-    return _emit_noticed(now, f"質問 {args.id} {how}", said.notices if applied else [], applied=applied)
+    return _emit_noticed(now, f"質問 {args.id} {how}", found.notices if applied else [], applied=applied)
 
 
 def _revise(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
@@ -550,6 +557,8 @@ def main(argv: list[str]) -> int:
     if args.action == "open":
         return _open_question(args)
     folder = places.prepare("ndf-ask", Path.cwd())
+    if args.action == "list" and args.short:
+        return _list_short(folder, args.all, args.intake)
     if args.action == "list":
         return _list(folder, args.all, args.intake, args.kind, args.guardian)
     found = store.resolve(folder, args.id)

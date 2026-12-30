@@ -146,7 +146,7 @@ def test_決めることの質問は組み立てる文だけを管理先の書�
     assert got["question"] == f"{mark}12『検索』{asks}"
     assert got["blocked"] == blocked.format(f"{mark}12")
     assert got["links"][0]["title"] == f"Issue {mark}12"
-    assert (got["decide"], got["evidence"][0]["excerpt"]) == ({"issue": 12, "condition": condition}, condition)
+    assert (got["decide"]["issue"], got["decide"]["condition"], got["evidence"][0]["excerpt"]) == (12, condition, condition)
     if "色" in condition:
         assert got["findings"] == ["今の #12 が遅い"]
         bare = decisions.decision_question(str(main), 12, LINK, condition)

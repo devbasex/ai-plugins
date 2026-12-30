@@ -339,6 +339,7 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     with _keep_previous("設計の承認を要求の承認に置き換えられない"):
         design_moves.replace_designs(world, main, entry)
     ask_decisions(world, main, entry)
+    drop_settled(world, main, entry)
     read_facts(world, main, entry)
     read_scope(world, main, entry)
     with _keep_previous("テーマを読めない"):
@@ -414,6 +415,15 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
             world.ask_decision(main, number, condition, up[(number, condition)])
     if entry["asks"]:
         referee.hand_over_asks(entry, decisions.asked(main))
+
+
+def drop_settled(world: World, main: str, entry: Mapping[str, Any]) -> None:
+    """回答を待つ決めることの質問のうち、Issue が閉じたか行が消えたものを、会話へ渡す前に取り下げる（#7658）。
+    条件待ちに行がある質問は読まない。質問をまとめる（`decisions.keep_decision`）より後に行う。"""
+    for question in decisions.unlisted(main, entry[WAITS]):
+        with _keep_previous(f"質問 {question['id']} がまだ必要かを確かめられない"):
+            if (why := world.settled_reason(main, question)) is not None:
+                decisions.drop_decision(main, question["id"], why)
 
 
 def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:

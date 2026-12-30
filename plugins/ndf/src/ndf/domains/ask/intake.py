@@ -31,6 +31,10 @@ from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, TARGET
 LIMIT = "ask.intake"
 # オーガナイザーが回答したときの回答した人
 ORGANIZER = "オーガナイザー"
+# 人だけが回答する承認の資料を、1 回の AI の呼び出しに書かせて人へ出すコマンド（`queue.ask_draft`。#7658）
+DRAFT_OPTION = "--draft-ask"
+LANGUAGE_OPTION = "--language"
+DRAFT = f"ndf supervisor {DRAFT_OPTION} {{id}} {LANGUAGE_OPTION} <言語>"
 
 
 def reshaped_fields() -> list[str]:
@@ -69,7 +73,36 @@ def triage(question: Mapping[str, Any]) -> Optional[str]:
     ident = question["id"]
     person_only = question["intake"]["gate"] or kids.is_for_guardian(question)
     answer = "" if person_only else f"自分で回答する（`ndf ask answer {ident} --option <名前>`）／"
+    if draftable(question):
+        answer = f"資料を 1 回の AI の呼び出しに書かせて人へ出す（`{DRAFT.format(id=ident)}`。先にこれを打ち、断られたときだけ次を使う）／"
     return f"{answer}形を直して人へ出す（`ndf ask forward {ident} --file <JSON> --language <言語>`）／取り下げる（`ndf ask retract {ident} --reason <理由>`）"
+
+
+def draftable(question: Mapping[str, Any]) -> bool:
+    """人だけが回答する承認のうち、資料を 1 回の AI の呼び出しに書かせられるものか（設計の承認と要求の承認。#7658）。
+    `ndf supervisor` が着手の条件の行から出した質問は、材料を Issue と PR の番号から集められる。"""
+    return in_intake(question) and question["state"] == files.WAITING and question["intake"]["gate"] and question.get("decide") is not None
+
+
+def triage_record(question: Mapping[str, Any]) -> dict[str, Any]:
+    """捌きの記録の 1 行。出した行・時刻・推す案・決着を、質問の保存先から作る（#7658）。"""
+    held, decided = question.get("intake"), question.get("decide")
+    answer, gone = question.get("answer"), question.get(files.RETRACTED)
+    pick = question.get(shape.RECOMMENDATION)
+    return {
+        "kind": "record",
+        "id": question["id"],
+        "short_id": files.short_id(question["id"]),
+        "issue": decided["issue"] if decided is not None else held["issue"] if held is not None else None,
+        "question": question["question"],
+        "state": question["state"],
+        "intake": None if held is None else held["state"],
+        "recommended": None if pick is None else pick["option"],
+        files.ASKED_AT: question[files.ASKED_AT],
+        "forwarded_at": None if held is None else held.get("forwarded_at"),
+        "result": files.said(answer) if answer is not None else gone["reason"] if gone is not None else None,
+        "settled_at": answer["at"] if answer is not None else gone["at"] if gone is not None else None,
+    }
 
 
 def organizer_refusal(question: Mapping[str, Any], env: Mapping[str, str]) -> Optional[str]:
@@ -140,6 +173,11 @@ def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, An
     fields = {**{k: reshaped[k] for k in reshaped_fields() if k in reshaped}, beginner_exit.PLAIN: reshaped.get(beginner_exit.PLAIN)}
     record = {"question": fields, "language": language, "at": files.now()}
     return files.publish_record(files.question_file(folder, files.FORWARDED, question["id"]), record)
+
+
+def reuse_forwarded(folder: Path, question: Mapping[str, Any], sent: Mapping[str, Any]) -> bool:
+    """人へ出した質問 `sent` の資料を、受け付けの質問 `question` に付けて人へ出す（#7658）。"""
+    return forward(folder, question, sent, sent["intake"]["language"])
 
 
 def settled_by_organizer(question: Mapping[str, Any]) -> bool:

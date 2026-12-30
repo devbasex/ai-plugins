@@ -32,7 +32,7 @@ from urllib.parse import quote
 from ndf.core import issue_body, issue_paths, issue_sections, places, tracker
 from ndf.domains.ask import approval_proof, brief, files, intake, store, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
-from ndf.domains.queue import start_waits, verifications
+from ndf.domains.queue import ask_overlap, start_waits, verifications
 from ndf.domains.run import (
     approved_design,
     criteria_marks,
@@ -201,8 +201,16 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         **_target(name, link, pull, facts),
         brief.BACKGROUND: _background(name, facts),
         brief.HAPPENS_NEXT: options[0]["changes"],
-        DECIDE: {"issue": number, CONDITION: condition},
+        DECIDE: {"issue": number, CONDITION: condition, **_basis(condition, facts)},
     }
+
+
+def _basis(condition: str, facts: Facts) -> dict[str, Any]:
+    """設計か要求の承認の、資料の元の値（重なった質問の資料を付け替えてよいかを決める。#7658）。ほかの行か、元を読めていなければ空。"""
+    kind = ask_overlap.approval_kind(condition)
+    if kind is None or facts.issue_unread or (kind == ask_overlap.DESIGN and facts.design is None):
+        return {}
+    return {ask_overlap.BASIS: ask_overlap.basis_of(facts.title, facts.body, None if facts.design is None else facts.design.head)}
 
 
 def _target(name: str, link: str, pull: Optional[str], facts: Facts) -> dict[str, Any]:
@@ -321,11 +329,45 @@ def is_gate(condition: str) -> bool:
     return names_design(condition) or any(word in condition for word in approval_proof.GATE_WORDS)
 
 
-def keep_decision(main: str, question: Mapping[str, Any]) -> str:
-    """質問を状態の保存先に残し、ID を返す。窓口がフロントなら、オーガナイザーの受け付けに置く（#6518）。"""
+def keep_decision(main: str, question: Mapping[str, Any], body: str) -> str:
+    """質問を状態の保存先に残し、ID を返す。窓口がフロントなら、オーガナイザーの受け付けに置く（#6518）。
+    行の文だけが書き直された同じ承認の質問が先にあれば、取り下げて 1 件にまとめる（`ask_overlap`。#7658）。`body` は Issue の今の本文。"""
     decided = question[DECIDE]
+    # 本文を読めなければ、先の行が残っているかも分からないので、まとめない
+    earlier = [q for q in _waiting_decisions(main) if body and ask_overlap.is_same_approval(q, question, body)]
+    reused = next((q for q in reversed(earlier) if _was_sent(q) and ask_overlap.is_reusable(q, question)), None)
+    if earlier and reused is None:
+        question = {**question, DECIDE: {**decided, ask_overlap.REPLACES: earlier[-1]["id"]}}
     held = intake.entry(os.environ, decided["issue"], is_gate(decided[CONDITION]))
-    return str(window.put_question(question, Path(main), Path(main), intake=held)["id"])
+    kept = window.put_question(question, Path(main), Path(main), intake=held)
+    if reused is not None and held is not None:
+        intake.reuse_forwarded(_folder(main), kept, reused)
+    for q in earlier:
+        drop_decision(main, q["id"], f"同じ承認の行が書き直されたので、質問 {files.short_id(kept['id'])} にまとめた")
+    return str(kept["id"])
+
+
+def _was_sent(question: Mapping[str, Any]) -> bool:
+    """受け付けで資料を作り、人へ出した質問か。"""
+    held = question.get("intake")
+    return held is not None and held["state"] == files.SENT_ON
+
+
+def _waiting_decisions(main: str) -> list[dict[str, Any]]:
+    """リポジトリ `main` から出し、回答を待っている決めることの質問（出した順）。"""
+    return [q for q in asked(main).values() if q["state"] == files.WAITING]
+
+
+def unlisted(main: str, waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """回答を待つ決めることの質問のうち、条件待ちの行 `waits` にもう無いもの。済んだかは Issue の実物を読んで決める（#7658）。"""
+    rows = {(w["issue"], start_conditions.same_text(c["text"])) for w in waits for c in start_waits.decisions_of(w)}
+    return [q for q in _waiting_decisions(main) if (q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])) not in rows]
+
+
+def drop_decision(main: str, ident: str, why: str) -> None:
+    """スクリプトの判定で質問を取り下げる。オーガナイザーが取り下げたのではないので、Issue の `## 進行` には残さない（#7658）。"""
+    retract_decision(main, ident, why)
+    intake.keep_noted(_folder(main), ident)
 
 
 def waiting_designs(main: str) -> dict[int, list[str]]:

@@ -111,12 +111,107 @@
           },
           {
             "$ref": "#/$defs/candidate"
+          },
+          {
+            "$ref": "#/$defs/triage_record"
           }
         ]
       }
     }
   },
   "$defs": {
+    "triage_record": {
+      "type": "object",
+      "description": "list --short: 捌きの記録の 1 行。質問の保存先から作る（#7658）",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "record",
+          "description": "捌きの記録であることのマーカー"
+        },
+        "id": {
+          "type": "string",
+          "description": "質問の ID（全部）"
+        },
+        "short_id": {
+          "type": "string",
+          "description": "短い ID"
+        },
+        "issue": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "対象の Issue の番号。無ければ null"
+        },
+        "question": {
+          "type": "string",
+          "description": "何を決めるか（質問の 1 文）"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "answered",
+            "retracted"
+          ],
+          "description": "回答を待っている・回答が来た・取り下げた"
+        },
+        "intake": {
+          "enum": [
+            "held",
+            "forwarded",
+            null
+          ],
+          "description": "受け付けで捌くのを待つ・人へ出した。受け付けを通らなければ null"
+        },
+        "recommended": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "推す選択肢の名前"
+        },
+        "asked_at": {
+          "type": "string",
+          "description": "質問を残した時刻"
+        },
+        "forwarded_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "人へ出した時刻"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "回答か、取り下げた理由。まだなら null"
+        },
+        "settled_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "回答か取り下げの時刻"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "short_id",
+        "issue",
+        "question",
+        "state",
+        "intake",
+        "recommended",
+        "asked_at",
+        "forwarded_at",
+        "result",
+        "settled_at"
+      ]
+    },
     "candidate": {
       "type": "object",
       "description": "渡した ID の始めの部分に当たった質問 1 件（#7572）",

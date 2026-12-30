@@ -188,7 +188,7 @@ def test_screen_conversation_is_told_to_triage_when_the_intake_has_questions(tmp
     """受け付けに捌くのを待つ質問があれば、フロントの会話に受け付けを読むコマンドを添える（#6518）。無ければ添えない。"""
     rows = organizer.catalog_rows(_repo(tmp_path), {"NDF_ASK_SCREEN": "1"})
     head = organizer.catalog()["events"]["intake"]["head"]
-    assert organizer.hint_lines({"items": [], "metrics": {"intake": 2}}, rows) == f"{organizer.HEAD}{head}: `ndf ask list --intake`"
+    assert organizer.hint_lines({"items": [], "metrics": {"intake": 2}}, rows) == f"{organizer.HEAD}{head}: `ndf ask list --intake --short`"
     assert organizer.hint_lines({"items": [], "metrics": {"intake": 0}}, rows) == ""
 
 

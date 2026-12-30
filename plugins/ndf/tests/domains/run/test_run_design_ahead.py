@@ -64,7 +64,7 @@ class World(DesignOps, _World):
         link = self.issues.link(number)
         pull = decisions.design_url(condition, link)
         facts = decisions.Facts("絞り込み", self.body, reason, *((None, "") if pull is None else self._design(pull)))
-        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts), self.body)
 
     def apply_decision(self, main: str, question: dict[str, Any]) -> dict[str, Any]:
         self.keep_approved_design(main, question)

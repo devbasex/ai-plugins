@@ -50,7 +50,7 @@ from ndf.domains.ask import other_target, play, verify, window
 from ndf.domains.queue import (
     person_holds,
     approval_world,
-    account_state, arrival_world, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -463,7 +463,12 @@ class World(
         design = (None, "") if pull is None else self._design(pull)
         found = asked_issue.read_asked(issues, number)
         facts = decisions.Facts(found.title, found.body, reason, *design, found.updated, found.unread)
-        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts))
+        decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts), found.body)
+
+    def settled_reason(self, main: str, question: Mapping[str, Any]) -> Optional[str]:
+        """決めることの質問 `question` がもう必要でない理由。必要なら None（#7658）。"""
+        issues, number = self._issues(main), question[decisions.DECIDE]["issue"]
+        return ask_overlap.settled_reason(question, issues.is_closed(number), issues.body(number))
 
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
         """レフェリーが決めた `decide:` の行 `condition` を、決めたことと理由と一緒に Issue `number` に残す（#6488）。"""

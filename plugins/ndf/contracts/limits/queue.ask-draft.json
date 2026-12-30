@@ -1,0 +1,7 @@
+{
+  "summary": "人だけが回答する承認の資料を書かせる 1 回の AI の呼び出し（ndf supervisor --draft-ask。#7658）の時間の上限。超えたら質問を受け付けに残し、会話が形を直して出す。仮の値で、実測で決め直す",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.queue.ask_draft"
+  ]
+}
