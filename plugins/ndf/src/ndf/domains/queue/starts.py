@@ -49,8 +49,8 @@ from ndf.domains.queue.shape import (
     BUSY,
     CI_WAITING,
     DISK,
-    FILTER_FAULT,
     FAILED,
+    FILTER_FAULT,
     LAUNCH,
     PATROL,
     RELEASE_ASK,
@@ -65,9 +65,10 @@ from ndf.domains.queue.shape import (
     drop_number,
     drop_row,
     fix_of,
+    kept_approval,
     locked_issues,
-    person_held,
     outside_scope,
+    person_held,
     release_row,
     release_state,
     slots_used,
@@ -461,7 +462,8 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         if failed is None:
             entry["running"].append(number)
     else:  # バージョンを出す。起動できなければ版上げの失敗として残す
-        entry[RELEASE_RUN] = release_row(entry["release"], RUNNING if failed is None else FAILED, failed)
+        approval = kept_approval(entry[RELEASE_RUN]) if kind == APPROVE_RELEASE else {}
+        entry[RELEASE_RUN] = release_row(entry["release"], RUNNING if failed is None else FAILED, failed, **approval)
         entry["release"] = None
         return state
     if failed is not None:
