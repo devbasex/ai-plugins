@@ -208,19 +208,23 @@ def _is_on(found: Mapping[str, Any], name: str) -> Optional[bool]:
     return part.get("enabled") if isinstance(part, dict) else None
 
 
+def _renovate_off(found: Mapping[str, Any], names: set[str], file: File) -> Optional[str]:
+    """ファイル `file` をマネージャーかパスで外す書き方。外していなければ None。`names` は `enabledManagers` の名前。"""
+    if found.get("enabledManagers") is not None and not file.names & names:
+        return "enabledManagers に無い"
+    if off := next((n for n in sorted(file.names) if _is_on(found, n) is False), None):
+        return f"{off} の enabled: false"
+    if any(str(p) in file.path or glob_matches(str(p), file.path) for p in seq(found.get("ignorePaths"))):
+        return "ignorePaths"
+    return None
+
+
 def _renovate_plan(path: str, found: Mapping[str, Any], files: Sequence[File]) -> Plan:
-    enabled = found.get("enabledManagers")
-    names = {str(n).removeprefix("custom.") for n in seq(enabled)}
+    names = {str(n).removeprefix("custom.") for n in seq(found.get("enabledManagers"))}
     dropped = _off_in_rules(seq(found.get("packageRules")), files)
-    for f in files:
-        if enabled is not None and not f.names & names:
-            dropped[f.path] = "enabledManagers に無い"
-        elif off := next((n for n in sorted(f.names) if _is_on(found, n) is False), None):
-            dropped[f.path] = f"{off} の enabled: false"
-        elif any(str(p) in f.path or glob_matches(str(p), f.path) for p in seq(found.get("ignorePaths"))):
-            dropped[f.path] = "ignorePaths"
-        if found.get("enabled") is False:
-            dropped[f.path] = "enabled: false"
+    dropped.update({f.path: why for f in files if (why := _renovate_off(found, names, f)) is not None})
+    if found.get("enabled") is False:
+        dropped = dict.fromkeys((f.path for f in files), "enabled: false")
     left, off_kinds = _after_drops(files, dropped)
     if "git-submodules" not in names and _is_on(found, "git-submodules") is not True:
         left -= {SUBMODULE}  # Renovate は、有効にしなければサブモジュールを見ない
