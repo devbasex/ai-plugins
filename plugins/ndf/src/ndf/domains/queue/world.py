@@ -461,7 +461,7 @@ class World(
         issues = self._issues(main)
         link = issues.link(number)
         pull = decisions.design_url(condition, link)
-        design = (None, "") if pull is None else self._design(pull)
+        design = (None, "") if pull is None else self._design_to_approve(pull)
         found = asked_issue.read_asked(issues, number)
         facts = decisions.Facts(found.title, found.body, reason, *design, found.updated, found.unread)
         decisions.keep_decision(main, decisions.decision_question(main, number, link, condition, facts), found.body)

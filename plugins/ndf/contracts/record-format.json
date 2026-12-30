@@ -1,5 +1,5 @@
 {
   "summary": "NDF がセッションのボリュームに残す記録の形の番号。writes はこのバージョンが書く形の番号、reads はこのバージョンが読める形の番号の範囲（from 以上 to 以下）。nd-factory がリリース対象を組み立てるときに読む（NDF を起動せずに読める）。記録の形の項目を消すか意味を変えたら writes と reads.to を 1 つ上げ、古い形を読めなくしたら reads.from も上げる。読み手が受け流す項目を足すだけなら上げない。上げ忘れは tests/domains/run_queue/test_record_format.py が落とす",
-  "writes": 1,
-  "reads": {"from": 1, "to": 1}
+  "writes": 3,
+  "reads": {"from": 1, "to": 3}
 }

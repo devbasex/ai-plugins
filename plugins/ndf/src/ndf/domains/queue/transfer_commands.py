@@ -1,7 +1,7 @@
 """`ndf supervisor` の引き渡し（#7593）: 渡す（`--transfer`）・受け取る（`--receive`）・取り戻す（`--take-back`）。判断の AI を通さない。
 
 渡した印（`run/transfers`）が元のマシンの計画と `ndf run` を止め、本文の章（`transfer_section`）が渡した内容と受け取りを持つ。
-受け取る側は、元が終わらせる Issue を自分の計画で保留してから、章に受け取りを書く。
+受け取る側は、自分のほかが終わらせる Issue を自分の計画で保留してから、章に受け取りを書く。
 """
 
 from __future__ import annotations
@@ -159,15 +159,17 @@ def _receive(desk: Desk, place: transfer_settle.Place, lead: int) -> dict[str, A
     why = _receive_refusal(section, who)
     if why is not None or section is None:
         return desk.refuse(f"受け取らない: {why}")
+    others = {n: machine for n, machine in section.finishers().items() if machine != who}
     if section.received is None:  # 受け取りを書いた後の再実行では、保留が済んでいる
-        facts = place.issues.issue_facts([*section.kept, *section.held])
+        facts = place.issues.issue_facts([*others, *section.held])
         still_open = {int(f["issue"]) for f in facts if not f["closed"]}
-        holding = [n for n in (*section.kept, *section.held) if n in still_open]
+        holding = [n for n in (*others, *section.held) if n in still_open]
         hold_now(desk, holding, section.at, place.records(holding))
+        transfers.add_kept(place.runs, others, person_holds.held_since(place.folder, place.main))
         transfer_settle.write_section(place, lead, section.receive(who, record.now()), transfer_section.kept_note(body))
     _own_again(place, section)
     desk.wake()
-    held = [n for n in person_holds.held_since(place.folder, place.main) if n in {*section.kept, *section.held}]
+    held = [n for n in person_holds.held_since(place.folder, place.main) if n in {*others, *section.held}]
     summary = f"{desk.names(section.issues)} を受け取った。ndf supervisor --detach で計画を始め、--ask で流すと送る"
     if held:
         summary += f"。{desk.names(held)} は保留した"

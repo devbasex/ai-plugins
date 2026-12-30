@@ -2,6 +2,7 @@
 
 記録は区分 `ndf-ask:setting` の質問と、その回答である。質問は、選択肢ごとに書く値（`setting.writes`）を持つ。回答は人だけが記録し
 （`ndf ask answer` が AI の中からの回答を断り、`AskUserQuestion` の回答は hook が読む）、書き込むコマンドは `--choice <質問の ID>` で受けて、選ばれた値を 1 回だけ書く。
+書ける値を載せた設計の承認の質問も同じ `--choice` で受け、`design_choice` が照らす（#7711）。
 人の端末からの書き込みは照らさない。
 """
 
@@ -10,13 +11,13 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.core import places
 from ndf.core.approval_route import PHASE, STRATEGY
 from ndf.core.approval_wait import APPROVAL_SKILL, MERGE_SKILL, RELEASE_SKILL, SETUP_SKILL
 from ndf.core.settings import choices_of
-from ndf.domains.ask import files, permit, store, window_kind
+from ndf.domains.ask import design_choice, files, permit, store, window_kind
 
 SOURCE = files.SETTING
 # 質問の、選ぶ設定のキーと、選択肢ごとに書く値の項目（`ask.schema.json` の `setting_choice`）
@@ -42,6 +43,13 @@ _FORMS = {
 
 class Refused(Exception):
     """人が選んだ記録が無いか、書く値と合わない。"""
+
+
+class Claim(NamedTuple):
+    """人が選んだ記録。`spend` は書く直前に呼び、記録を使用済みにする。`approval` は、根拠が設計の承認のとき変更の記録に残す中身。"""
+
+    spend: Callable[[], None]
+    approval: Optional[dict[str, Any]] = None
 
 
 def is_choice(question: Mapping[str, Any]) -> bool:
@@ -112,19 +120,22 @@ def how_to_choose(question: Mapping[str, Any]) -> str:
 
 
 def claim_choice(
-    root: Path, key: str, wanted: Mapping[str, Any], ident: Optional[str], env: Mapping[str, str]
-) -> Optional[Callable[[], None]]:
+    root: Path, key: str, wanted: Mapping[str, Any], ident: Optional[str], env: Mapping[str, str], whole: Optional[Mapping[str, Any]] = None
+) -> Optional[Claim]:
     """設定 `key` へ `wanted` を書いてよいか。AI の中では、質問 `ident` で人が同じ値を選んでいなければ `Refused`。
+    `whole` は書く値の全体（`value` か `unset`）で、`wanted` が差分のハッシュのときに渡す。設計の承認は値の全体と照らす。
 
-    書く直前に呼ぶ、記録を使用済みにする関数を返す。記録の必要が無い書き込み（人の端末・ほかの設定）なら None。"""
+    記録の必要が無い書き込み（人の端末・ほかの設定）なら None。"""
     if key not in GUARDED or not window_kind.ai_session(env):
         return None
     if ident is None:
         raise _unchosen(key, wanted, "人が選んだ記録（--choice <質問の ID>）が無い")
     folder = places.prepare("ndf-ask", root)
     found = store.resolve(folder, ident)
+    if len(found) == 1 and design_choice.holds_settings(found[0]):
+        return _claim_design(folder, found[0], root, key, wanted, wanted if whole is None else whole)
     if len(found) != 1 or not is_choice(found[0]) or found[0]["repo"] != str(places.main_dir(root)) or found[0][FIELD]["key"] != key:
-        raise _unchosen(key, wanted, f"このリポジトリの {key} を選ぶ質問が 1 つに決まらない: {ident}")
+        raise _unchosen(key, wanted, f"このリポジトリの {key} を選ぶ質問か、書ける値を載せた設計の承認の質問が 1 つに決まらない: {ident}")
     (question,) = found
     if question["state"] != files.ANSWERED:
         raise _unchosen(key, wanted, f"質問 {question['id']} に、人がまだ回答していないか、取り下げた")
@@ -139,7 +150,25 @@ def claim_choice(
         if not permit.spend_permit(folder, question["id"]):
             raise used
 
-    return spend
+    return Claim(spend)
+
+
+def _claim_design(
+    folder: Path, question: Mapping[str, Any], root: Path, key: str, wanted: Mapping[str, Any], whole: Mapping[str, Any]
+) -> Claim:
+    """設計の承認の質問 `question` を根拠に書いてよいか（`design_choice`）。"""
+    if VALUE not in whole:
+        raise _unchosen(key, wanted, "設計の承認では、値を消せない")
+    try:
+        found = design_choice.usable_approval(folder, question, root, key, whole[VALUE])
+    except design_choice.Unusable as exc:
+        raise _unchosen(key, wanted, str(exc)) from exc
+
+    def spend() -> None:
+        if not found.spend():
+            raise _unchosen(key, wanted, f"質問 {question['id']} の承認は、もう使った")
+
+    return Claim(spend, found.record)
 
 
 def _unchosen(key: str, wanted: Mapping[str, Any], why: str) -> Refused:

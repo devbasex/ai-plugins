@@ -226,7 +226,7 @@ def _write_files(root: Path, plan: WritePlan) -> None:
 
 def commit_plan(root: Path, plan: WritePlan, digest: Optional[str], before_write: Optional[Callable[[], None]] = None) -> WritePlan:
     """錠を取り、今のファイルから計画を作り直す。`digest` を渡したときは一致するときだけ書く。書いた計画を返す。
-    `before_write` は、確かめが全部通り、ファイルを替える直前に呼ぶ。"""
+    `before_write` は、確かめが全部通り、ファイルを替える直前に呼ぶ。替えるものが無ければ呼ばない。"""
     if plan.failed:
         raise WriteError("検査に落ちた計画は書かない")
     try:
@@ -236,7 +236,7 @@ def commit_plan(root: Path, plan: WritePlan, digest: Optional[str], before_write
                 raise WriteError("今のファイルから作り直した計画が検査に落ちた")
             if digest is not None and fresh.digest != digest:
                 raise WriteError("示した差分と今の差分が違います。打ち直してください", bs.PRECONDITION)
-            if before_write is not None:
+            if before_write is not None and fresh.files:
                 before_write()
             _write_files(root, fresh)
             return fresh

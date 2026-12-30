@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "settings-changes.schema.json",
   "title": "設定を書いた記録の 1 行",
-  "description": "ndf settings の set・unset・receive が書いた記録（表 ndf-files の settings-changes）の行（#6247）。誰が・いつ・どのスコープの何を変えたかを残す。リポジトリの値は git の履歴にも残る",
+  "description": "ndf settings の set・unset・receive と、設計の承認を根拠にした ndf project branch-strategy が書いた記録（表 ndf-files の settings-changes）の行（#6247・#7711）。誰が・いつ・どのスコープの何を変えたかを残す。リポジトリの値は git の履歴にも残る",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "at", "action", "by", "scope", "path", "ndf_version"],
@@ -19,6 +19,21 @@
     "reason": {"type": "string", "minLength": 1, "description": "書いた根拠（NDF が人に聞かずに書いたとき）"},
     "revision_before": {"type": ["string", "null"], "description": "受け取る前のコピーのハッシュ（receive のとき。コピーが無ければ null）"},
     "revision_after": {"type": "string", "description": "受け取った後のコピーのハッシュ（receive のとき）"},
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "issue", "pull", "commit", "path", "by", "at"],
+      "description": "根拠にした設計の承認（#7711）。設定の選択の質問か、人の端末で書いた行には無い",
+      "properties": {
+        "question": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "設計の承認の質問の ID"},
+        "issue": {"type": "integer", "minimum": 1, "description": "設計の Issue の番号"},
+        "pull": {"type": "string", "minLength": 1, "description": "設計の PR の URL"},
+        "commit": {"type": "string", "minLength": 1, "description": "承認した設計の PR の先頭のコミット"},
+        "path": {"type": "string", "minLength": 1, "description": "値を書いた設計書のパス"},
+        "by": {"type": ["string", "null"], "description": "承認した人の名前（回答に無ければ null）"},
+        "at": {"$ref": "common.schema.json#/$defs/time"}
+      }
+    },
     "ndf_version": {"type": ["string", "null"], "description": "書いた NDF のバージョン"}
   }
 }

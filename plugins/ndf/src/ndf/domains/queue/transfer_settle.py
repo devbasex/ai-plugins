@@ -93,7 +93,7 @@ def keep_reasons(place: Place, numbers: Sequence[int]) -> dict[int, str]:
 
 
 def _left_to_giver(place: Place, given: Collection[int], late: Collection[int]) -> list[int]:
-    """元が終わらせる Issue: 計画に出ているものと承認を待つ記録のうち、渡しておらず、開いているもの。"""
+    """受け取る側で流さない Issue: 計画に出ているものと承認を待つ記録のうち、渡しておらず、開いているもの。"""
     entry = place.entry
     shown = [n for n in shown_issues(entry) if n not in locked_issues(entry)] if entry is not None else []
     waiting = [d["issue"] for d in report.issue_records(place.runs) if d.get("status") == flow.WAITING]
@@ -140,10 +140,12 @@ def _settle_one(place: Place, group: Mapping[str, Any], given: Collection[int]) 
     if not numbers:
         return {**group, "issues": []}
     _let_go(place, numbers)
-    held = [n for n in person_holds.held_since(place.folder, place.main) if n in numbers]
+    since = person_holds.held_since(place.folder, place.main)
+    held = [n for n in since if n in numbers]
     kept = _left_to_giver(place, {*given} - {*late}, late)
     lead = group["lead"] if group["lead"] in numbers else numbers[0]
-    section = transfer_section.Section(tuple(numbers), tuple(kept), tuple(held), lock.machine(), group["at"])
+    others = {n: machine for n, machine in transfers.kept_by(place.runs, since).items() if n in kept}
+    section = transfer_section.Section(tuple(numbers), tuple(kept), tuple(held), lock.machine(), group["at"], kept_by=others)
     write_section(place, lead, section, group["note"])
     return {**group, "issues": numbers, "lead": lead, "state": transfers.GIVEN}
 

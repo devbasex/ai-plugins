@@ -527,6 +527,10 @@
           "format": "date-time",
           "description": "回答を受けた時刻（UTC）"
         },
+        "by_ai": {
+          "type": "boolean",
+          "description": "AI のランタイムの中から記録したか。偽と記録された回答だけが、設計の承認で設定を書く根拠になる。欄の無い古い回答は、人の回答と確かめられない（#7711）"
+        },
         "substitution": {
           "type": "string",
           "pattern": "\\S",
@@ -1135,6 +1139,36 @@
                   "description": "設計の PR の先頭のコミット。設計の承認でなければ null"
                 }
               }
+            },
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "rows"],
+              "description": "設計の承認で書けるようになる設定の値。設計の PR の先頭のコミットの設計書の章「移す先の設定」から読む。章が無い設計では無い（#7711）",
+              "properties": {
+                "path": {"type": "string", "pattern": "\\S", "description": "章のある設計書のパス"},
+                "rows": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "リポジトリとキーの組ごとに 1 行。承認 1 件につき、行ごとに 1 回だけ書ける",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["repository", "key", "value"],
+                    "description": "移す先のリポジトリの設定 1 つ",
+                    "properties": {
+                      "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", "description": "書く先のリポジトリ（owner/name）"},
+                      "key": {"enum": ["project.phase", "project.branch_strategy"], "description": "設定のキー"},
+                      "value": {"type": ["string", "object"], "description": "書く値の全体"}
+                    }
+                  }
+                }
+              }
+            },
+            "settings_unread": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "設計書の「移す先の設定」を読めなかった理由。承認しても、設定は書けない（#7711）"
             },
             "replaces": {
               "type": "string",

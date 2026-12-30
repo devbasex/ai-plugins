@@ -385,7 +385,11 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--answers", help="質問への回答（セクションの JSON Pointer → 値）")
     b.add_argument("--result", help="write の基盤にする measure の結果（省けば今のセクション、無ければ測り直す）")
     b.add_argument("--digest", help="示した差分のハッシュ。合うときだけ書く")
-    b.add_argument("--choice", metavar="質問の ID", help="人が差分を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から書くときに必要")
+    b.add_argument(
+        "--choice",
+        metavar="質問の ID",
+        help="人が差分を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から書くときに必要",
+    )
     b.add_argument("--dry-run", action="store_true", help="init で書かずに差分とハッシュだけを示す")
     b.add_argument("--root", default=".", help="リポジトリの作業場所")
     b.set_defaults(handler=strategy_cli.handle)

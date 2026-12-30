@@ -76,7 +76,7 @@ def _parser() -> argparse.ArgumentParser:
     writable = [s for s in core.SCOPES if s not in (core.DEFAULT, core.LAUNCH, core.USER)] + [core.CONTAINER]
     revision = "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
     by = "書いた人として記録に残す名前。省けば OS の利用者の名前"
-    chosen = "人が値を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から project.phase を書くか消すときに必要"
+    chosen = "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要"
     st = sub.add_parser("set", help="1 つのキーの値を、1 つのスコープのファイルへ確かめてから書く")
     st.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
     st.add_argument("value", help="値。文字列のキーならそのまま、ほかは JSON として読む")

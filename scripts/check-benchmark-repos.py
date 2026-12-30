@@ -4,7 +4,7 @@
 ベンチマークの一覧は `scripts/benchmark-repos.json` の 1 か所が持つ。各リポジトリの既定ブランチから `.ndf/`・`.claude/`・
 `CLAUDE.md`・`AGENTS.md` だけを浅く取り、次を照らす。
 
-- `.ndf/` の直下の JSON: NDF の保存先の表（`contracts/domains/ndf-files.json`）にある設定で、そのスキーマに通るか
+- `.ndf/` の直下の JSON: NDF の保存先の表（`contracts/domains/ndf-files.json`）にあるファイルで、設定ならそのスキーマに通るか
 - `CLAUDE.md`・`AGENTS.md`・`.claude/` の下: `ndf:<名前>`（Skill かエージェント）・`plugins/ndf/skills/<名前>`・`ndf <サブコマンド>` が NDF にあるか
 
 結果は版上げの PR の本文に載せる Markdown で標準出力へ書く。`ndf run --release` がリリースの設定（`.ndf/release.json`）の
@@ -40,7 +40,7 @@ NDF = "plugins/ndf"
 SPARSE = ["/.ndf/", "/.claude/", "/CLAUDE.md", "/AGENTS.md"]
 # 参照を探すファイル（.claude/ は下のすべて）
 DOCS = ("CLAUDE.md", "AGENTS.md")
-# 設定の保存先の表で、リポジトリの .ndf/ を指す保存先
+# 保存先の表で、リポジトリの .ndf/ を指す保存先
 SETTINGS_LOCATIONS = ("ndf", "ndf-main")
 SKILL_REF = re.compile(r"(?<![\w-])ndf:([a-z0-9][a-z0-9-]*)")
 SKILL_PATH = re.compile(r"plugins/ndf/skills/([a-z0-9][a-z0-9-]*)")
@@ -53,7 +53,7 @@ MESSAGE_LIMIT = 200
 
 
 class Known:
-    """この木の NDF にある Skill・エージェント・サブコマンド・設定のスキーマ。"""
+    """この木の NDF にある Skill・エージェント・サブコマンドと、`.ndf/` に置くファイルのスキーマ（無ければ None）。"""
 
     def __init__(self, root: Path) -> None:
         ndf = root / NDF
@@ -63,7 +63,7 @@ class Known:
         rows = json.loads((ndf / "contracts/domains/ndf-files.json").read_text(encoding="utf-8"))["rows"]
         self.schemas: dict[str, Path | None] = {}
         for row in rows:
-            if row["kind"] == "ndf_settings" and row["location"] in SETTINGS_LOCATIONS:
+            if row["location"] in SETTINGS_LOCATIONS:
                 schema = ndf / f"contracts/schemas/ndf-settings/{row['id']}.schema.json"
                 self.schemas[row["path"]] = schema if schema.is_file() else None
 

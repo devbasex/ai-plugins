@@ -1,0 +1,7 @@
+{
+  "term": "移す先の設定",
+  "context": "ndf-workflow",
+  "meaning": "設計書の章。機能を移す先のリポジトリに書く `phase` とブランチ戦略の値を、決まった形の表で持つ。人が設計を承認すると、表の値を、表のリポジトリへ、設定ごとに 1 回だけ、質問を出さずに書ける（#7711）",
+  "code": "design_settings",
+  "source": "docs/ndf/detail/ask.md"
+}

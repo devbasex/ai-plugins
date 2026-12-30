@@ -2,6 +2,8 @@
 
 渡した印は `ndf run` の記録の保存先の `transfers.json` に、一緒に渡した Issue の組ごとに持つ。計画（`queue`）と `ndf run` の両方が読む。
 受け取りは本文の章（`queue/transfer_section`）だけが持ち、ここには写さない。
+受け取ったときに、ほかのマシンが終わらせるので保留した Issue は、終わらせるマシンを同じファイルの `kept` に持つ（#7732）。渡し返すと章が
+書き換わり、人が自分で保留した Issue と見分けられなくなるためである。
 
 - 順序: 渡す側は渡した印を書いてから、流している実行とロックを見る。`ndf run` はロックを取ってから、渡した印を見る（`claims.refuse_given`）。
   見た直後に渡されても、工程の前にロックを延ばせずに止まる（`keeping.keep_lock`）ので、渡した後に工程は始まらない
@@ -10,7 +12,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -19,6 +21,7 @@ from ndf.core import durable_locks, places
 from ndf.core.json_files import read_json, write_json
 
 FILE, LOCK = "transfers.json", "transfers.lock"
+KEPT = "kept"
 # 組の状態: 流している実行が止まるのを待つ・渡し終えた
 STOPPING, GIVEN = "stopping", "given"
 # `--status` の項目の result
@@ -60,7 +63,24 @@ def changing(folder: Path) -> Iterator[None]:
 
 def write_groups(folder: Path, groups: Sequence[dict[str, Any]]) -> None:
     """組を書く。Issue の残らない組は消す。`changing` の中で呼ぶ。"""
-    write_json(folder / FILE, {"groups": [g for g in groups if g["issues"]]})
+    write_json(folder / FILE, {"groups": [g for g in groups if g["issues"]], KEPT: _read_kept(folder)})
+
+
+def _read_kept(folder: Path) -> dict[str, dict[str, str]]:
+    found = read_json(folder / FILE)
+    return found[KEPT] if found is not None and KEPT in found else {}  # 前の形のファイルには項目が無い
+
+
+def kept_by(folder: Path, since: Mapping[int, str]) -> dict[int, str]:
+    """ほかのマシンが終わらせるので保留した Issue → そのマシン。`since` は今の保留（番号 → 時刻）で、外した後に人が保留し直したものは含めない。"""
+    return {int(n): row["machine"] for n, row in _read_kept(folder).items() if since.get(int(n)) == row["at"]}
+
+
+def add_kept(folder: Path, machines: Mapping[int, str], since: Mapping[int, str]) -> None:
+    """保留 `since` のうち、`machines`（番号 → 終わらせるマシン）の分を覚える。もう外れた保留の行は消す。`changing` の中で呼ぶ。"""
+    rows = {**kept_by(folder, since), **machines}
+    kept = {str(n): {"machine": machine, "at": since[n]} for n, machine in rows.items() if n in since}
+    write_json(folder / FILE, {"groups": read_groups(folder), KEPT: kept})
 
 
 def drop_issues(groups: Sequence[dict[str, Any]], numbers: Collection[int]) -> list[dict[str, Any]]:

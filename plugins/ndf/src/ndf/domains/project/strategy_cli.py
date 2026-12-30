@@ -4,7 +4,8 @@
 終了コードは ok 0・ask 3・stopped 1・読めない 2。
 書く動詞（init・write・remove）は `--digest` を渡すと示した差分のハッシュが合うときだけ書き、渡さなければ差分と
 ハッシュを示すだけにする（init は `--dry-run` が無ければ書く）。AI の中から書くときは、人が同じ差分のハッシュを選んだ質問の ID を
-`--choice` で渡す。無ければ書かずに断り、質問に使う差分とハッシュを返す（`setting_choice`）。引数の組み立ては `cli.py` の `_parser` が持つ。
+`--choice` で渡す。無ければ書かずに断り、質問に使う差分とハッシュを返す（`setting_choice`）。書く値の全体を載せた設計の承認の質問の ID も
+渡せ、そのときは根拠の承認を設定の変更の記録に残す（#7711）。引数の組み立ては `cli.py` の `_parser` が持つ。
 """
 
 from __future__ import annotations
@@ -20,11 +21,13 @@ from typing import Any, Callable, Optional
 from ndf import contracts
 from ndf.contracts import exit_codes, limits
 from ndf.core import branch_strategy as bs
+from ndf.core import settings
 from ndf.domains.ask import setting_choice
 from ndf.domains.project import check, strategy_measure, strategy_rules
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import obj, seq
 from ndf.domains.records import jsonfile
+from ndf.domains.settings import write as settings_write
 
 LISTS = ("evidence", "questions", "diff", "failed", "warnings")
 
@@ -49,14 +52,37 @@ def _commit(root: Path, plan: bw.WritePlan, args: argparse.Namespace, base: dict
     if args.digest is None and not write_now:
         return _emit({**shown, "status": "ok"})
     wanted = plan.digest if args.digest is None else args.digest
+    whole = {setting_choice.VALUE: base["values"]} if "values" in base else {setting_choice.UNSET: True}
     try:
-        spend = setting_choice.claim_choice(root, setting_choice.STRATEGY, {setting_choice.DIGEST: wanted}, args.choice, os.environ)
-        done = bw.commit_plan(root, plan, args.digest if spend is None else wanted, spend)
+        claim = setting_choice.claim_choice(root, setting_choice.STRATEGY, {setting_choice.DIGEST: wanted}, args.choice, os.environ, whole)
+        before = obj(bw.read_decl_file(root / bs.PROJECT))
+        done = bw.commit_plan(root, plan, args.digest if claim is None else wanted, claim and claim.spend)
     except setting_choice.Refused as exc:
         return _emit({**shown, "status": "stopped", "failed": [{"rule": "choice", "pointer": "", "reason": str(exc)}]})
     except bw.WriteError as exc:
         return _emit({**base, "status": "stopped", "failed": [{"rule": "write", "pointer": "", "reason": exc.reason}]})
-    return _emit({**base, "status": "ok", "diff": done.diff, "digest": done.digest})
+    written = {**base, "diff": done.diff, "digest": done.digest}
+    if claim is not None and claim.approval is not None and done.files:
+        try:
+            _keep_approval(root, before, base["values"], claim.approval)
+        except settings_write.Unrecorded as exc:
+            return _emit({**written, "status": "stopped", "failed": [{"rule": "record", "pointer": "", "reason": str(exc)}]})
+    return _emit({**written, "status": "ok"})
+
+
+def _keep_approval(root: Path, before: dict[str, Any], section: dict[str, Any], approval: dict[str, Any]) -> None:
+    """設計の承認を根拠に書いたことを、設定の変更の記録へ 1 行足す。足せなければ `settings_write.Unrecorded`。"""
+    key = setting_choice.STRATEGY
+    row = {
+        "action": "set",
+        "scope": settings.REPO,
+        "key": key,
+        "by": settings_write.writer_name(None),
+        "after": section,
+        "approval": approval,
+    }
+    row |= {"before": before[bs.SECTION]} if bs.SECTION in before else {}
+    settings_write.record_change(row, root / bs.PROJECT, {"key": key})
 
 
 def _api(root: Path) -> strategy_rules.Api:
@@ -82,7 +108,7 @@ def _init(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     return _commit(root, bw.plan_write(root, section), args, base, write_now=not args.dry_run)
 
 
-def _measure(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
+def _measure_only(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     """既存のリポジトリを測った結果を出す。書かない。"""
     return _emit(strategy_measure.measure_strategy(root, presets=presets, prefer=args.kind))
 
@@ -126,7 +152,7 @@ Verb = Callable[[argparse.Namespace, Path, dict[str, Any]], int]
 
 def verbs() -> dict[str, Verb]:
     """動詞 → 本体。動詞の選択肢は argparse（choices）が閉じる。"""
-    return {"init": _init, "measure": _measure, "write": _write, "remove": _remove}
+    return {"init": _init, "measure": _measure_only, "write": _write, "remove": _remove}
 
 
 def handle(args: argparse.Namespace) -> int:

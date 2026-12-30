@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.core import design_settings
 from ndf.domains.ask import beginner_exit, choose, intake, kids, prepare, shape, wording
 
 
@@ -36,7 +37,10 @@ def ready_for_person(question: Mapping[str, Any], reshaped: Any, language: str, 
 
 
 def send_forward(folder: Path, question: Mapping[str, Any], ready: Mapping[str, Any], language: str, cwd: Path) -> bool:
-    """検査を通った `ready` を人へ出す。先に出していれば何も変えずに偽。"""
+    """検査を通った `ready` を人へ出す。先に出していれば何も変えずに偽。
+    設計の承認で書けるようになる設定の値は、資料を書いた AI が省いても、人が読んでから回答できるように足す（#7711）。"""
+    lines = design_settings.told_lines(question["decide"]) if "decide" in question else []
+    ready = {**ready, "findings": [*ready["findings"], *(line for line in lines if line not in ready["findings"])]}
     if not kids.is_for_guardian(question):
         ready = beginner_exit.fixed_question(ready, "forward", cwd, os.environ)
     return intake.forward(folder, question, ready, language)

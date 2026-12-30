@@ -110,6 +110,8 @@ graph TB
 
 `value` は書く値の全体です（上のブランチ戦略は省いた見本）。承認したコミットは、今ある `basis.head` を使います。質問の `decide` は、`ndf ask open` の入力では受けず、出した後にも直せないので、AI が値を足したり、人が読んだ値から変えたりはできません。
 
+章を読めないか、設計書か Issue を読めずに確かめられないときは、`settings` の代わりに `settings_unread`（読めない理由の文）を足します。この欄だけの承認では書けません。
+
 ### 回答・使用済み・変更の記録
 
 | 記録 | 足すもの |
@@ -143,8 +145,8 @@ ndf project branch-strategy write --result values.json --digest <ハッシュ> -
 | --- | --- | --- |
 | 1 | 質問が 1 つに決まらない・`decide.settings` が無い | 値を載せていない承認を根拠にする |
 | 2 | 回答が「承認する」でない・`by_ai` が偽と記録されていない | AI が承認を作る |
-| 3 | その回答より後に、同じ移す元の同じ Issue の設計の承認へ、「承認する」以外の回答がある | 覆した承認を使う |
-| 4 | 書くリポジトリ（`origin` の `owner/name`）とキーの行が無い | 別のリポジトリ・設計書に無い項目へ書く |
+| 3 | その回答より後に、同じ移す元の同じ Issue の設計の承認へ、「承認する」以外の回答がある（回答済みの質問へ送られ、受けなかった回答も数える） | 覆した承認を使う |
+| 4 | 書くリポジトリ（設定したリモートの `owner/name`。既定は `origin`）とキーの行が無い | 別のリポジトリ・設計書に無い項目へ書く |
 | 5 | 書く値が行の値と違う・値を消す | 承認していない値を書く |
 | 6 | 今の設計書の同じ行が、承認した値と違うか、無い | 承認の後に変わった設計で書く |
 | 7 | 使用済みである | 人が後で変えた値を、古い承認で戻す |
@@ -162,7 +164,7 @@ ndf project branch-strategy write --result values.json --digest <ハッシュ> -
 承認すると、example/tool のブランチ戦略を 1 回だけ書ける: 種類 web-trunk・本番 main・起点 main・承認 production_pr / gate・マージする主体 ndf。ほかの項目は設計書の「移す先の設定」にある
 ```
 
-章があるのに読めなければ、「移す先の設定を読めない（理由）。承認しても、移す先で質問が出る」と 1 行出します。設計の承認そのものは止めません。
+章があるのに読めないか、章があるかを確かめられなければ、「「移す先の設定」を読めない（理由）。承認しても、移す先で質問が出る」と 1 行出します。設計の承認そのものは止めません。
 
 ## 処理の流れ
 
@@ -271,8 +273,9 @@ sequenceDiagram
 | --- | --- |
 | 承認を受けたマシンと、書くマシンが違う | 質問の記録が見つからず断る。質問に戻るだけで、誤って書くことは無い |
 | 変更要求を、別のマシンの記録だけに残した | この設計では見つけられない。同じ移す元の計画を 2 台で流す場合だけで、値が変われば今の設計書との比較で断る |
-| 移す先の `origin` が無い・GitHub でない | どのリポジトリか確かめられないので断る |
+| 移す先のリモート（既定は `origin`）が無い・GitHub でない | どのリポジトリか確かめられないので断る |
 | リポジトリの名前を変えた | 表の名前と合わず断る |
+| NDF を、この変更の前のバージョンへ戻す | 記録の形の番号が 2 に上がり、前のバージョンが読める範囲（1〜1）を外れる。新しい欄のある質問の記録は、前のバージョンでは読めない |
 | 質問の表示を読む側（nd-factory など）が、新しい欄を知らない | 書ける値は「分かったこと」の文にも入るので、欄を読まなくても人に届く |
 
 ### 代表のリポジトリでの振る舞い
@@ -328,12 +331,15 @@ sequenceDiagram
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/design_settings.py`（新設） | 章を読んで行の並びか誤りの理由を返す | 5 |
-| `plugins/ndf/src/ndf/domains/queue/design_world.py`・`decisions.py` | 先頭のコミットの設計書を読み、`decide.settings` と読めない理由を質問に入れる | 2 |
+| `plugins/ndf/src/ndf/domains/queue/design_world.py`・`decisions.py`・`world.py` | 先頭のコミットの設計書を読み、`decide.settings` と読めない理由を質問に入れる | 2 |
 | `plugins/ndf/src/ndf/domains/ask/forwarding.py`・`cli.py` | 書ける値の行を足す。回答に `by_ai` を残す | 1・2 |
+| `plugins/ndf/src/ndf/domains/queue/ask_overlap.py` | 書ける値の行が違う質問へは、前の承認資料を付け替えない | 2 |
+| `plugins/ndf/src/ndf/domains/ask/files.py` | `by_ai` と使用済みの記録の名前を持ち、受けなかった回答を読む | 1・3・4 |
 | `plugins/ndf/src/ndf/domains/ask/design_choice.py`（新設） | 断る理由の表の 1〜7 を照らす | 1〜4 |
 | `plugins/ndf/src/ndf/domains/ask/setting_choice.py` | `claim_choice` が書く値の全体も受け、質問の種類で分ける。使用済みにする関数と、根拠の承認を返す | 6 |
 | `plugins/ndf/src/ndf/domains/settings/write.py`・`cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py` | 根拠の承認を変更の記録に残す。`--choice` の説明を直す | 6 |
-| `plugins/ndf/contracts/` | `schemas/ask.schema.json`・`schemas/internal/settings-changes.schema.json`・`domains/ndf-files.json` に、上の欄と行を足す | 1・2・4 |
+| `plugins/ndf/src/ndf/domains/project/strategy_write.py` | 書くものが無ければ、承認を使用済みにしない | 4 |
+| `plugins/ndf/contracts/` | `schemas/ask.schema.json`・`schemas/internal/settings-changes.schema.json`・`domains/ndf-files.json` に、上の欄と行を足す。`record-format.json` の、記録の形の番号を 1 から 2 へ上げる | 1・2・4 |
 | `plugins/ndf/skills/development-workflow/references/project-analysis.md` | 「守りに関わる設定は人が選ぶ」に、設計の承認を使う手順を足す | 6 |
 
 `ask` から `queue`・`run` は読みません。設計の承認かは、`decide.settings` の有無と、今ある `approval_proof` の語「設計の承認」で見分けます。
@@ -342,7 +348,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7711 | 実装する | — | `plugins/ndf/src/ndf/core/design_settings.py`（新設）、`plugins/ndf/src/ndf/domains/ask/design_choice.py`（新設）、`plugins/ndf/src/ndf/domains/ask/setting_choice.py`、`plugins/ndf/src/ndf/domains/ask/forwarding.py`、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/queue/design_world.py`、`plugins/ndf/src/ndf/domains/queue/decisions.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py`、`plugins/ndf/contracts/schemas/ask.schema.json`、`plugins/ndf/contracts/schemas/internal/settings-changes.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`docs/ndf/fragments/`、`docs/glossary/terms/`、`plugins/ndf/tests/domains/`（上の単体テスト） |
+| #7711 | 実装する | — | `plugins/ndf/src/ndf/core/design_settings.py`（新設）、`plugins/ndf/src/ndf/domains/ask/design_choice.py`（新設）、`plugins/ndf/src/ndf/domains/ask/setting_choice.py`、`plugins/ndf/src/ndf/domains/ask/forwarding.py`、`plugins/ndf/src/ndf/domains/ask/cli.py`、`plugins/ndf/src/ndf/domains/ask/files.py`、`plugins/ndf/src/ndf/domains/queue/ask_overlap.py`、`plugins/ndf/src/ndf/domains/project/strategy_write.py`、`plugins/ndf/src/ndf/domains/queue/design_world.py`、`plugins/ndf/src/ndf/domains/queue/decisions.py`、`plugins/ndf/src/ndf/domains/queue/world.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/project/strategy_cli.py`、`plugins/ndf/contracts/schemas/ask.schema.json`、`plugins/ndf/contracts/schemas/internal/settings-changes.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/record-format.json`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`docs/ndf/fragments/`、`docs/glossary/terms/`、`plugins/ndf/tests/domains/`（上の単体テスト） |
 
 リポジトリの分離の Skill（#7704）はまだありません。先に入っていれば、段 1 に「移す先の設定」の章を書くことと、段 2 でその承認を使うことを、この実装で足します。まだなら、#7704 の実装がこの設計書を読んで足します。
 

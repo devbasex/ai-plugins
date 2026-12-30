@@ -66,7 +66,7 @@
         },
         "--choice": {
           "type": "string",
-          "description": "人が差分を選んだ質問（区分 ndf-ask:setting）の ID。AI の中から書くときに必要"
+          "description": "人が差分を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から書くときに必要"
         },
         "--dry-run": {
           "type": "boolean",

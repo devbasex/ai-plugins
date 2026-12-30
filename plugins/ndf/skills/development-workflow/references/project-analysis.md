@@ -301,6 +301,38 @@ ndf settings set project.phase early --scope repo --choice <質問の ID>
 ndf project branch-strategy write --answers "$TMP/strategy-answers.json" --digest <ハッシュ> --choice <質問の ID>
 ```
 
+### 移す先の設定を、設計の承認で決める
+
+機能を別のリポジトリへ移すときは、範囲の設計書に書いた値を設計の承認で人が見るので、移す先でもう一度質問しない。
+
+1. 設計書（`issues/<番号>/design*.md`）に、次の章を 1 つ書く。書く項目を省かず、すべて行にする
+
+   ```markdown
+   ## 移す先の設定
+
+   | リポジトリ | キー | 項目 | 値 |
+   | --- | --- | --- | --- |
+   | `example/tool` | `project.phase` | — | `"early"` |
+   | `example/tool` | `project.branch_strategy` | `/kind` | `"web-trunk"` |
+   | `example/tool` | `project.branch_strategy` | `/channels` | `[{"name": "stable", "ref": "main"}]` |
+   ```
+
+   - 項目はブランチ戦略の中の位置（JSON Pointer）で、`phase` は `—` と書く。値は JSON 1 つで、オブジェクトは項目ごとの行に分け、配列は 1 つの値で書く。
+     値の中の縦棒は `\|` と書く
+   - 形の違う行・重なる行・必須の項目の漏れ・移す元のリポジトリの行が 1 つでもあれば、表の全体を使わない
+2. 設計の承認の質問の「分かったこと」に、書ける値が出る。人が「承認する」と回答したら、その質問の ID を `ndf ask list --all` で調べる
+3. 移す先のリポジトリで、`ndf ask show <ID>` の `decide.settings` の値を、同じ ID を `--choice` に渡して書く
+
+```bash
+ndf settings set project.phase early --scope repo --choice <設計の承認の質問の ID>
+# values.json は {"values": <decide.settings のブランチ戦略の value>}
+ndf project branch-strategy write --result "$TMP/values.json"
+ndf project branch-strategy write --result "$TMP/values.json" --digest <ハッシュ> --choice <設計の承認の質問の ID>
+```
+
+書けるのは、表にあるリポジトリ（リモートの `owner/name`）へ、設定ごとに 1 回だけである。AI が記録した承認・値の違い・承認の後の変更要求・
+今の設計書の値の違いのどれかで断られたら、上の質問で選んでもらう。
+
 ## ブランチ戦略の設定
 
 ブランチ戦略・リリース・マージの方法論は、`.ndf/project.json` のセクション `branch_strategy` に 1 か所で書く。
