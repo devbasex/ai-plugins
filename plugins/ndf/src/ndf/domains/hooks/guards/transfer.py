@@ -13,8 +13,9 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
 from ndf.domains.hooks import organizer, tables
 from ndf.domains.hooks.guards import butler
@@ -58,11 +59,16 @@ def _sentence_asks(sentence: str, phrases: Mapping[str, Any]) -> bool:
     return (has("alone") or (has("destinations") and has("moves"))) and not has("excludes")
 
 
-def check(ctx, svc) -> Optional[Verdict]:
+def person_says(ctx, svc, table: str, means: Callable[[str, Mapping[str, Any]], bool]) -> bool:
+    """NDF を使うリポジトリの会話で、人が書いた文に、語の表 `table` で `means` に当たるものがあるか。"""
     prompt = ctx.payload.get("prompt")
     if not isinstance(prompt, str) or butler.is_ndf_ai(ctx, svc):
-        return None
-    phrases = tables.load(PHRASES)
-    if not any(asks_transfer(text, phrases) for text in said_texts(prompt)):
-        return None
-    return advise(TEXT) if organizer.uses_ndf(Path(ctx.cwd) if ctx.cwd else None, os.environ) else None
+        return False
+    phrases = tables.load(table)
+    if not any(means(text, phrases) for text in said_texts(prompt)):
+        return False
+    return organizer.uses_ndf(Path(ctx.cwd) if ctx.cwd else None, os.environ)
+
+
+def check(ctx, svc) -> Optional[Verdict]:
+    return advise(TEXT) if person_says(ctx, svc, PHRASES, asks_transfer) else None

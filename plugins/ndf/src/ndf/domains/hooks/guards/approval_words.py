@@ -1,7 +1,7 @@
 """人が会話で「承認する」「マージして」と書いたとき、会話の文では承認にならないことと、承認できる所を会話の AI へ届ける guard（#7655。#7649 の決定 6）。
 
 AI が「会話で送れば進む」と案内して、人が進まない操作を繰り返すのを防ぐ。見分ける語と例の文は `contracts/hooks/approval-phrases.json` が持ち、
-文の分け方と、フロントの知らせの包みの外し方は guard `transfer` と同じ関数を使う。承認できる所は、メインディレクトリにある設定だけから
+人が書いた文の見分け方は guard `transfer` と同じ関数を使う。承認できる所は、メインディレクトリにある設定だけから
 決める（通信をしない）。同じ会話で同じ文は 1 回だけ出す。
 """
 
@@ -15,8 +15,7 @@ from typing import Any, Optional
 
 from ndf.core import approval_wait, settings, upgrades
 from ndf.domains.ask import window_kind
-from ndf.domains.hooks import organizer, tables
-from ndf.domains.hooks.guards import butler, transfer
+from ndf.domains.hooks.guards import transfer
 from ndf.domains.hooks.verdict import Verdict, advise
 
 PHRASES = "hooks/approval-phrases.json"
@@ -65,14 +64,7 @@ def _place_now(cwd: Optional[Path]) -> str:
 
 
 def check(ctx, svc) -> Optional[Verdict]:
-    prompt = ctx.payload.get("prompt")
-    if not isinstance(prompt, str) or butler.is_ndf_ai(ctx, svc):
+    if not transfer.person_says(ctx, svc, PHRASES, means_approval):
         return None
-    phrases = tables.load(PHRASES)
-    if not any(means_approval(text, phrases) for text in transfer.said_texts(prompt)):
-        return None
-    cwd = Path(ctx.cwd) if ctx.cwd else None
-    if not organizer.uses_ndf(cwd, os.environ):
-        return None
-    text = TEXT.format(place=_place_now(cwd))
+    text = TEXT.format(place=_place_now(Path(ctx.cwd) if ctx.cwd else None))
     return advise(text) if svc.counter.first_time(NAME, text) else None
