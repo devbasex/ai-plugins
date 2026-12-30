@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # エントリポイント。uv.lock が固定する依存の仮想環境を用意し、`bin/start.py` で欠けを確かめてから `python -m ndf` を呼ぶ。
 # 仮想環境はプラグインの外（`<キャッシュのホーム>/<プラグイン名>/venv/<バージョン>`）に置き、バージョンごとに分ける。
+# 導入先（根の名前がバージョン）でない根（作業場所など）は `<バージョン>+src.<uv.lock の hash>` に分ける。リリースまで同じバージョンを
+# 名乗る作業場所が、動作中の導入済みの NDF の仮想環境を変えないため（#7647）。作業場所どうしは uv.lock が同じなら共用する。
 # プラグインの根はこのファイルの実体の位置から求め、子へ CLAUDE_PLUGIN_ROOT で渡す（ほかのプラグインの値を引き継がない）。
 #
 # 見つけ方: 呼ぶ側はパスを書かず、名前 `ndf` で呼ぶ。
@@ -18,7 +20,8 @@
 # 終了コードの表（contracts/facts/exit-codes.json）の deps_missing の終了コードで止まる。
 #
 # 呼び出し元の CLAUDE_PLUGIN_ROOT は、子へ自分の根を渡す前に NDF_CALLER_PLUGIN_ROOT へ写す（無ければ空）。
-# ほかに NDF と uv run が入れる UV_PROJECT_ENVIRONMENT・VIRTUAL_ENV・UV_RUN_RECURSION_DEPTH・PATH・PYTHONPATH と、NDF が消す UV_ISOLATED は、
+# ほかに NDF と uv run が入れる UV_PROJECT_ENVIRONMENT・VIRTUAL_ENV・UV_RUN_RECURSION_DEPTH・PATH・PYTHONPATH と、
+# NDF が消す UV_ISOLATED・Python のバージョンを選ぶ変数（UV_PYTHON など。下の PYTHON_CHOICE）は、
 # 呼び出し元の値を NDF_CALLER_<名前> へ写す（あれば空でも写し、無ければ写しを消す。外側の ndf の写しを残さない）。
 # start.py は `python -m ndf` の前に、写しから呼び出し元の値へ戻す。NDF の子孫が利用先で打つ uv run が NDF の venv を
 # 書き換えない（#4029）。子が `ndf` を打てば、このファイルが毎回 NDF の venv を指し直す。
@@ -33,11 +36,20 @@ while [ -L "$self" ]; do
 done
 root="$(cd -P "$(dirname "$self")/.." && pwd)"
 manifest="$root/.claude-plugin/plugin.json"
-if ! meta="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["name"]); print(d["version"])' "$manifest" 2>&1)"; then
-  printf '%s\n' "plugin.json を読めない: $manifest: $meta" >&2
+if ! meta="$(python3 -c '
+import hashlib, json, os, sys
+manifest, root = sys.argv[1:]
+d = json.load(open(manifest))
+venv = d["version"]
+if os.path.basename(root) != venv:
+    venv += "+src." + hashlib.sha256(open(os.path.join(root, "uv.lock"), "rb").read()).hexdigest()[:16]
+print(d["name"])
+print(venv)
+' "$manifest" "$root" 2>&1)"; then
+  printf '%s\n' "plugin.json か uv.lock を読めない: $manifest: $meta" >&2
   exit 2
 fi
-{ read -r name; read -r version; } <<<"$meta"
+{ read -r name; read -r venv; } <<<"$meta"
 cache_home="${XDG_CACHE_HOME:-$HOME/.cache}/$name"
 
 # start.py の関数を呼んで結果 JSON 1 行を出し、python3 の終了コードをそのまま返して止まる（Python の ndf を起動できないので、
@@ -109,15 +121,18 @@ fi
 # 使った uv のパス。`ndf self install` が同じ uv で入れる（PATH に uv が無く、ここで入れた uv の場合も同じ）
 export NDF_UV_BIN="$uv_bin"
 export NDF_CALLER_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
-for held in UV_PROJECT_ENVIRONMENT VIRTUAL_ENV UV_RUN_RECURSION_DEPTH PATH PYTHONPATH UV_ISOLATED; do
+# uv が Python のバージョンを選ぶ変数。残すと、uv sync が使用中の仮想環境を別のバージョンで作り直し、動いているプロセスのファイルが消える（#7647）
+PYTHON_CHOICE="UV_PYTHON UV_PYTHON_PREFERENCE UV_MANAGED_PYTHON UV_NO_MANAGED_PYTHON"
+for held in UV_PROJECT_ENVIRONMENT VIRTUAL_ENV UV_RUN_RECURSION_DEPTH PATH PYTHONPATH UV_ISOLATED $PYTHON_CHOICE; do
   if [ -n "${!held+set}" ]; then export "NDF_CALLER_$held=${!held}"; else unset "NDF_CALLER_$held"; fi
 done
 export CLAUDE_PLUGIN_ROOT="$root"
-export UV_PROJECT_ENVIRONMENT="$cache_home/venv/$version"
+export UV_PROJECT_ENVIRONMENT="$cache_home/venv/$venv"
 export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
 # UV_ISOLATED は uv sync が受けず uv run --no-sync だけが受ける（真なら同期した環境でなく空の一時の環境で動く）。
 # 同期と実行を同じ環境に揃えるため消す。呼び出し元の値は上で保存してあり、start.py が子へ戻す
-unset UV_ISOLATED
+# shellcheck disable=SC2086 # 名前の一覧を語に分けて渡す
+unset UV_ISOLATED $PYTHON_CHOICE
 # uv が真と読む値か（UV_NO_SYNC を uv と同じに読む）。外部コマンドを起動せずシェルの組み込みだけで比べる（bash 3.2 に ${var,,} は無い）
 truthy() {
   case "${1:-}" in

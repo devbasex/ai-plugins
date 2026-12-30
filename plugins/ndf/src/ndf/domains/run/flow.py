@@ -805,6 +805,8 @@ def _record_stop(job: Job, exc: Exception) -> None:
         stops.write(job.folder, [job.number], note, reason)
     job.save(status=STOPPED, reason=reason, stopped_at=now())
     job.say(f"止まった（{job.data.get('step')}）: {reason}")  # 読めない記録は工程を持たないことがある
+    if (raised := stops.raised_at(exc)) is not None:  # `ndf supervisor` が起動した実行では queue-run-<番号>.err に残る（#7647）
+        job.say(f"例外の出た所: {raised}")
 
 
 def check_version(job: Job) -> None:

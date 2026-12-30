@@ -95,9 +95,29 @@ def fault_note(exc: BaseException) -> Optional[dict[str, Any]]:
     """`exc` が NDF のコードの誤り（`CODE_ERRORS`）なら、例外の型と、例外に最も近い NDF の関数。ほかの失敗なら None（#6075）。"""
     if type(exc) not in CODE_ERRORS:
         return None
-    frames = [(str(f.f_globals.get("__name__")), f.f_code.co_name) for f, _line in traceback.walk_tb(exc.__traceback__)]
-    where = next((f"{module}.{name}" for module, name in reversed(frames) if module.startswith("ndf.")), None)
-    return None if where is None else {"kind": NDF_FAULT, "error": type(exc).__name__, "where": where}
+    near = _nearest(exc)
+    return None if near is None else {"kind": NDF_FAULT, "error": type(exc).__name__, "where": near[0]}
+
+
+def _nearest(exc: BaseException) -> Optional[tuple[str, int]]:
+    """`exc` に最も近い NDF の関数（モジュールつきの名前）と行。NDF の関数を通っていなければ None。"""
+    frames = [(str(f.f_globals.get("__name__")), f.f_code.co_name, line) for f, line in traceback.walk_tb(exc.__traceback__)]
+    return next(((f"{module}.{name}", line) for module, name, line in reversed(frames) if module.startswith("ndf.")), None)
+
+
+def raised_at(exc: BaseException) -> Optional[str]:
+    """`exc` の元の例外（`raise … from` をたどった先）の型と、それに最も近い NDF の関数と行。どの型の例外でも返す（#7647）。
+
+    例外の文は、パス・個人の情報・秘密の値を含みうるので入れない。NDF の関数を通っていなければ None。"""
+    found, at = None, exc
+    seen: set[int] = set()
+    while at is not None and id(at) not in seen:  # 上げ直した例外は、原因が輪になることがある
+        seen.add(id(at))
+        near = _nearest(at)
+        if near is not None:
+            found = f"{type(at).__name__} {near[0]}:{near[1]}"
+        at = at.__cause__
+    return found
 
 
 def _path(folder: Path, number: int) -> Path:

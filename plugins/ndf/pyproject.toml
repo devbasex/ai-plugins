@@ -32,7 +32,7 @@ dependencies = [
     "sqlalchemy==2.1.8",  # ジャーナル ndf_runs と DB 側のキーのロック（core/durable.py）。DBOS も同じバージョンを使う
     "tabulate==0.10.0",
     "tenacity==9.2.1",
-    "tree-sitter==0.26.1",
+    "tree-sitter==0.27.0",
     "tree-sitter-bash==0.25.1",
     "unidiff==1.0.1",
 ]

@@ -182,7 +182,8 @@ def _claim_noted(job: flow.Job, main: Path) -> None:
         _claim_and_run(job, main)
     except Exception as exc:
         place = flow.lost_by(exc)
-        _note_ended([job], f"例外 {type(exc).__name__}: {exc}", None if place is None else stops.outage_note(place))
+        cause = f"例外 {type(exc).__name__}: {exc}。例外の出た所: {stops.raised_at(exc)}"
+        _note_ended([job], cause, None if place is None else stops.outage_note(place))
         raise
 
 

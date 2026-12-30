@@ -5,6 +5,7 @@ worktree で `plugins/ndf/bin/ndf check` を打つと、導入済みのプラグ
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -30,8 +31,9 @@ def test_4608_the_entrypoint_runs_the_src_next_to_it(tmp_path):
     # 依存の環境は、このテストを動かしている環境を使う（同期しない）
     meta = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
     cache = tmp_path / "cache"
+    venv = f"{meta['version']}+src.{hashlib.sha256((plugin / 'uv.lock').read_bytes()).hexdigest()[:16]}"
     (cache / meta["name"] / "venv").mkdir(parents=True)
-    (cache / meta["name"] / "venv" / meta["version"]).symlink_to(sys.prefix)
+    (cache / meta["name"] / "venv" / venv).symlink_to(sys.prefix)
     env = {**os.environ, "XDG_CACHE_HOME": str(cache), "UV_NO_SYNC": "1", "PYTHONPATH": str(ROOT / "src")}
     env.pop("VIRTUAL_ENV", None)
     done = subprocess.run(

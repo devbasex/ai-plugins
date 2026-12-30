@@ -89,6 +89,10 @@ def test_the_callers_values_come_back_and_the_held_copies_go(start):
         "PYTHONPATH": "/ndf/src",
         "NDF_CALLER_PYTHONPATH": "/caller-pp",
         "NDF_CALLER_UV_ISOLATED": "1",
+        "NDF_CALLER_UV_PYTHON": "3.13",
+        "NDF_CALLER_UV_PYTHON_PREFERENCE": "only-system",
+        "NDF_CALLER_UV_MANAGED_PYTHON": "",
+        "NDF_CALLER_UV_NO_MANAGED_PYTHON": "1",
         "HOME": "/home/x",
     }
 
@@ -100,6 +104,10 @@ def test_the_callers_values_come_back_and_the_held_copies_go(start):
         "PATH": "/usr/bin",
         "PYTHONPATH": "/caller-pp",
         "UV_ISOLATED": "1",
+        "UV_PYTHON": "3.13",
+        "UV_PYTHON_PREFERENCE": "only-system",
+        "UV_MANAGED_PYTHON": "",
+        "UV_NO_MANAGED_PYTHON": "1",
         "HOME": "/home/x",
     }
 

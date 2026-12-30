@@ -56,6 +56,7 @@ class Launch:
         shutil.copytree(ROOT / "bin", self.plugin / "bin")
         (self.plugin / ".claude-plugin").mkdir(parents=True)
         shutil.copy2(ROOT / ".claude-plugin" / "plugin.json", self.plugin / ".claude-plugin" / "plugin.json")
+        shutil.copy2(ROOT / "uv.lock", self.plugin / "uv.lock")
         self.cache = tmp / "cache"
         self.uv = self.cache / "ndf" / "uv" / "latest" / "uv"
         self.log = tmp / "curl.log"

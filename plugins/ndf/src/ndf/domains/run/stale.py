@@ -1,7 +1,7 @@
 """`ndf run` の空きを作る手順のうち、オーナーのいない古いものの片付け（#5890）。
 
 - 古いバージョンのプラグインのキャッシュ（`<CLAUDE_CONFIG_DIR>/plugins/cache/<マーケットプレイス>/ndf/<バージョン>`）と、`bin/ndf` が
-  バージョンごとに作る venv（`<キャッシュのホーム>/ndf/venv/<バージョン>`）を消す。残すのは今のバージョン・1 つ前・今より新しいものと、
+  バージョンごとに作る venv（`<キャッシュのホーム>/ndf/venv/<バージョン>`。作業場所のものは `<バージョン>+src.<hash>`）を消す。残すのは今のバージョン・1 つ前・今より新しいものと、
   動いているプロセスの引数・実行ファイル・環境変数がその下を指すもの。名前がバージョンの形（`X.Y.Z…`）でないディレクトリは触らない
   （hook の lock の hash の venv は `hooks.env.prune` が持つ）
 - `ndf-run-<リポジトリ>-<連番>` の tmux のサーバーのうち、記録（`detached-runs/<名前>.json`）が無いか Issue を持たないものを閉じる。`ndf supervisor --detach` のものは除く
@@ -60,8 +60,12 @@ def old_versions(base: Path, current: str, texts: Sequence[str]) -> list[Path]:
     if now is None or not base.is_dir():
         return []
     found = sorted((v, d) for d in base.iterdir() if d.is_dir() and (v := _dir_version(d.name)) is not None)
-    older = [d for v, d in found if v < now]
-    return [d for d in older[:-1] if not _in_use(d, texts)]
+    older = [(v, d) for v, d in found if v < now]
+    if not older:
+        return []
+    # 1 つ前は、作業場所の venv（`<バージョン>+src.<hash>`。#7647）を同じバージョンに数えて選ぶ
+    previous = older[-1][0].public
+    return [d for v, d in older if v.public != previous and not _in_use(d, texts)]
 
 
 def remove_old_versions(bases: Iterable[Path], current: str, texts: Sequence[str]) -> list[str]:
