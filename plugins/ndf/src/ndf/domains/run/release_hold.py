@@ -37,7 +37,7 @@ def hold_conflicts(folder: Path, pull: int, head: str, base: str) -> None:
 
 
 def hold_approved(folder: Path, record: Mapping[str, Any]) -> None:
-    """承認を待っていた版上げの記録 `record`（`release.APPROVAL_FILE`）の PR のために止める。PR を作らない版上げは衝突しないので止めない。"""
+    """承認を待っていた版上げの記録 `record`（`release_held.APPROVAL_FILE`）の PR のために止める。PR を作らない版上げは衝突しないので止めない。"""
     if "pr" in record and "base" in record:  # 前のバージョンの記録はマージ先を持たない
         hold_conflicts(folder, record["pr"], record["head"], record["base"])
 

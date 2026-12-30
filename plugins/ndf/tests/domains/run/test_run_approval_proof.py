@@ -103,7 +103,10 @@ def test_証拠の無い版上げの承認は受けず_承認を待ち続ける(
     if changed is not None:
         proofs.put(**{"issue": None, "head": approval["head"]} | changed)
     refused = _asked(made, approve=True)
-    assert "証拠が無い" in str(refused) and refused.approval == approval
+    assert "証拠が無い" in str(refused)
+    reask = refused.approval["reask"]  # 中身が同じでも、取り直す理由だけは足す（#7774）
+    assert "変わっていない" in reask and "証拠が無い" in reask
+    assert "reask" not in approval and refused.approval == {**approval, "reask": reask}
     assert made.hub.merges == []
     proofs.put("a" * 64, issue=None, head=approval["head"], pull_request=approval["pr"])
     assert run_release.release("patch", made.work, approve=True)["version"] == "1.2.4"

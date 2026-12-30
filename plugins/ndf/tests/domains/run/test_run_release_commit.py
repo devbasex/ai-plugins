@@ -16,7 +16,7 @@ from ndf.contracts import exit_codes
 from ndf.core import places
 from ndf.domains.queue import release_run
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import outcome
+from ndf.domains.run import outcome, release_held
 from ndf.domains.run import release as run_release
 from ndf.domains.run import release_approval
 
@@ -82,7 +82,7 @@ def test_6982_pins_the_commit_and_asks_without_a_pull(tagged: SimpleNamespace) -
     assert approval["deploys_checked"] and approval["risks"]  # 検証環境で確かめた結果（無ければ無いと書いた行）
     assert _tag_commit(tagged) == "" and tagged.releases == []
     folder = places.resolve("ndf-run", tagged.work)
-    assert release_run.waiting_by_hand(folder, run_release.APPROVAL_FILE) == {"level": "patch", "approval": approval}
+    assert release_run.waiting_by_hand(folder, release_held.APPROVAL_FILE) == {"level": "patch", "approval": approval}
 
 
 def test_6982_approval_tags_the_pinned_commit_and_makes_the_release(tagged: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,7 +97,7 @@ def test_6982_approval_tags_the_pinned_commit_and_makes_the_release(tagged: Simp
     (made,) = tagged.releases
     assert made["tag_name"] == TAG and "速くなる（#5）" in made["body"] and "（#7）" not in made["body"]
     assert tagged.hub.created == []
-    assert release_run.waiting_by_hand(places.resolve("ndf-run", tagged.work), run_release.APPROVAL_FILE) is None
+    assert release_run.waiting_by_hand(places.resolve("ndf-run", tagged.work), release_held.APPROVAL_FILE) is None
 
 
 def test_7037_要望が承認を求めれば_PR_を作らない形も_設定が不要でも承認の前にタグを作らない(tagged: SimpleNamespace) -> None:
@@ -119,7 +119,7 @@ def test_6982_failed_required_check_does_not_ask(tagged: SimpleNamespace) -> Non
     with pytest.raises(run_release.ReleaseError, match="必須のチェックがすべて通ったものが無い.*test") as stopped:
         run_release.release("patch", tagged.work)
     assert not isinstance(stopped.value, run_release.ApprovalWaiting)
-    assert release_run.waiting_by_hand(places.resolve("ndf-run", tagged.work), run_release.APPROVAL_FILE) is None
+    assert release_run.waiting_by_hand(places.resolve("ndf-run", tagged.work), release_held.APPROVAL_FILE) is None
     assert _tag_commit(tagged) == "" and tagged.releases == []
 
 

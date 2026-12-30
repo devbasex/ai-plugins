@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from ndf.domains.queue import answers, observe, plan, shape, starts
 from ndf.domains.queue import world as world_mod
-from ndf.domains.run import release_approval, release_hold
+from ndf.domains.run import release_held, release_hold
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
 from .test_queue_release_run import APPROVAL, PULL, WAITING, Releasing
@@ -106,7 +106,7 @@ def test_承認のメッセージを受けたその場で止める(tmp_path: Pat
 def test_本物の口は_承認を待つ記録の_PR_と先頭で止め_PR_の無い記録では止めない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     world = world_mod.World(1)
     monkeypatch.setattr(world, "_run_folder", lambda _main: tmp_path)
-    record = tmp_path / release_approval.APPROVAL_FILE
+    record = tmp_path / release_held.APPROVAL_FILE
     record.write_text(json.dumps({"commit": HEAD}))
     world.hold_for_release(MAIN)
     assert not (tmp_path / release_hold.RECORD).exists()

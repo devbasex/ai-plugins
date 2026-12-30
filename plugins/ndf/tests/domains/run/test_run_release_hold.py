@@ -226,7 +226,8 @@ def test_衝突した_PR_が開いていても使い回さず_作り直して承
     _conflict(made, BUMP)
     again = _ask(made, approve=True)  # 前の承認は、作り直した PR の承認にしない
     assert (first["version"], again["version"]) == ("1.2.4", "1.2.4")
-    assert again["pr"] != first["pr"] and f"#{BUMP}" in again["reask"]
+    assert again["pr"] != first["pr"] and f"#{BUMP} は main と衝突したので、版上げが閉じた" in again["reask"]
+    assert "承認済みだった" in again["reask"]
     assert (made.hub.pull(BUMP).state, made.hub.merges) == ("closed", [])
     run_release.release("patch", made.work, approve=True)
     assert made.hub.merges[0] == int(again["pr"].rsplit("/", 1)[1])
@@ -246,6 +247,7 @@ def test_承認の後にマージが衝突で断られたら_頼みを待たず�
     monkeypatch.setattr(made.hub, "merge", refused)
     again = _ask(made, approve=True)
     assert again["pr"] != first["pr"] and made.hub.pull(BUMP).state == "closed"
+    assert f"#{BUMP} は main と衝突したので、版上げが閉じた。前に求めた承認は、承認済みだった" in again["reask"]
 
 
 def test_作り直した_PR_も衝突したら_繰り返さずに止まる(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
