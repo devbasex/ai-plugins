@@ -17,12 +17,13 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf.contracts import limits
-from ndf.core import actors, tracker
+from ndf.core import actors, places, tracker
 from ndf.domains.ask import files, verify
-from ndf.domains.queue import events, verifications
+from ndf.domains.queue import events, replies, verifications
 from ndf.domains.queue.scope import FILTERED
 from ndf.domains.queue.shape import (
     FACTS,
@@ -183,7 +184,9 @@ def note_reply(entry: dict[str, Any], question: Mapping[str, Any]) -> None:
     number, answer = verify.target_issue(question), question["answer"]
     if number in {*marked_issues(entry), *handed_issues(entry)}:
         text = f"{question['request']['title']} → {files.said(answer)}"
-        entry.setdefault(OPERATION_ANSWERS, []).append({"issue": number, "text": text, LATER: verify.is_later(answer)})
+        entry.setdefault(OPERATION_ANSWERS, []).append(
+            {"issue": number, "text": text, LATER: verify.is_later(answer), "id": question["id"]}
+        )
 
 
 def _settle_reply(world: Reader, state: dict[str, Any], main: str, answer: Mapping[str, Any]) -> None:
@@ -200,7 +203,13 @@ def _settle_reply(world: Reader, state: dict[str, Any], main: str, answer: Mappi
     for handed in entry[HANDED]:
         if handed["issue"] == number:
             handed["answer"] = answer["text"]
+    question = files.question_at(places.resolve("ndf-ask", Path(main)), answer["id"]) if "id" in answer else None  # 前の形の計画は持たない
+    reply = None if question is None else replies.claimed(main, question)
+    if question is not None and reply is None:  # 質問を出した会話が先に受け取っている（#7633）
+        return
     _note_hand(state, main, events.OPERATION_ANSWERED, row or brief(number, None, None), f"{answer['text']}。{follows}")
+    if reply is not None:
+        replies.put_reply(state, reply, replies.Next(replies.ORGANIZER, follows))
 
 
 def read_row(world: Reader, main: str, number: int) -> Optional[dict[str, Any]]:

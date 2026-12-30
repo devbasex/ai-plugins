@@ -78,7 +78,16 @@ def settle(folder: Path, ident: str, state: str, value: Mapping[str, Any]) -> Se
     first = question["answer"] if state == ANSWERED else question["retracted"]
     # 取り下げの理由と回答した人は違ってもよい。回答は中身が同じときだけ同じとみなす
     same = first is not None and (state == RETRACTED or (first["option"], first["note"]) == (value["option"], value["note"]))
+    if state == ANSWERED and not applied and not same:  # 計画が、受けなかったことをオーガナイザーへ知らせる（#7633）
+        files.keep_refused(folder, ident, value, _refusal(question))
     return Settled(question, applied, same)
+
+
+def _refusal(question: Mapping[str, Any]) -> str:
+    """終わった質問 `question` が、違う回答を受けない理由。"""
+    if question["state"] == RETRACTED:
+        return f"質問は取り下げ済み。理由: {question['retracted']['reason']}"
+    return f"質問は回答済み。前の回答: {files.said(question['answer'])}"
 
 
 def wait_answer(folder: Path, ident: str) -> Woke:

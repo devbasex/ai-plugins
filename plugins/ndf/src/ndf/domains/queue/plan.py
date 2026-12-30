@@ -79,6 +79,7 @@ from ndf.domains.queue import (
     queue_order,
     referee,
     release_answer,
+    replies,
     settle_release,
     stocktake,
     stocktake_pulls,
@@ -282,6 +283,21 @@ def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
         planned_pulls.plan_settled(entry, message["rows"])
 
 
+def _absorb_answer(state: dict[str, Any], main: str, entry: Optional[dict[str, Any]], message: Mapping[str, Any]) -> None:
+    """人の承認の回答を計画へ書く。受けた回答も、受けなかった回答も、窓口へ知らせるために残す（`replies`。#7633）。"""
+    if entry is None:
+        why: Optional[str] = "計画に無い"
+    else:
+        # コマンドが断った回答は、知らせるだけで書かない。送った後に待ちが変わった回答は、ここで断る
+        why = message[answers.REFUSED] if answers.REFUSED in message else answers.record_answer(entry, message)
+        replies.keep_message(state, message, why)
+    if why is not None:
+        name = answers.shown_target_in(main, entry, message["target"])
+        print(f"{main} の {name} への承認の回答を記録しない: {why}", file=sys.stderr, flush=True)
+    elif entry is not None:
+        instructions.note_rejected(entry, message)
+
+
 def _absorb(state: dict[str, Any], message: Any) -> None:
     """メッセージを計画へ入れる。リポジトリを足す・外す、要望は次の判断で反映し、承認の回答と人が決めた並び順と
     棚卸しが扱いを決めた PR は判断を通さずにその場で書く（#6399・#6624・#7121）。ほか（中断・再開）は休みを終えるだけ。
@@ -297,15 +313,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
         return
     if message["kind"] == answers.ANSWER:
         entry = state["repos"].get(main)
-        why = "計画に無い" if entry is None else answers.record_answer(entry, message)
-        if why is not None:  # 送る前にコマンドが確かめているので、送った後に待ちが変わったときだけ
-            print(
-                f"{main} の {answers.shown_target_in(main, entry, message['target'])} への承認の回答を記録しない: {why}",
-                file=sys.stderr,
-                flush=True,
-            )
-        elif entry is not None:
-            instructions.note_rejected(entry, message)
+        _absorb_answer(state, main, entry, message)
         return
     if message["kind"] == LEAVE:
         if main in state["repos"]:
@@ -319,6 +327,7 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
     if message["kind"] == "request":
         state["wishes"].append(message)
         instructions.note_wish(entry, message)
+        replies.keep_wish(state, entry, message)
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
@@ -488,6 +497,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
         before, escalated, pulls = list(entry["running"]), escalated_rows(entry), open_pulls.planned(entry)
+        replies.begin_cycle(state, main, entry)  # 回答を反映する前に呼ぶ（#7633）
         happened[main] = _observe_with_holds(world, main, entry, pause)
         operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
@@ -517,9 +527,17 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     for main, found in pair_settle.observe_pairs(world, state, _ctx["folder"]).items():  # 主とサブで対になる Issue の順と待ち（#7229）
         happened[main] += found
     _arrange_queues(state)
-    notify_people(world, state, pause)
-    theme_stalls.note_stalls(world, state)  # テーマの残りを待たせている止まりは、オーガナイザーへだけ知らせる（#7242）
+    _tell_changes(world, state, pause)
     return state, happened
+
+
+def _tell_changes(world: World, state: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> None:
+    """届いた回答を窓口へ（#7633）、人へ問うことを人へ、テーマの残りを待たせている止まりをオーガナイザーへだけ（#7242）知らせる。"""
+    window = queue_window.last_window(_ctx["folder"])
+    for main, entry in state["repos"].items():
+        replies.note_replies(state, main, entry, window, pause is not None)
+    notify_people(world, state, pause)
+    theme_stalls.note_stalls(world, state)
 
 
 def _observe_with_holds(world: World, main: str, entry: dict[str, Any], pause: Optional[Mapping[str, Any]]) -> list[str]:

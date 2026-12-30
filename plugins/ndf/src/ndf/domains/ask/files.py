@@ -5,6 +5,7 @@ hook のエントリポイントは `ndf.contracts`（jsonschema を読む）を
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import uuid
@@ -24,6 +25,15 @@ FORWARDED, NOTED = "ask-forwarded", "ask-noted"
 SPENT = "ask-spent"  # 守りの質問（`permit`）の許しを使ったマーカー（#6703）
 APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
 REVISED = "ask-revised"  # 人へ出した後の直し 1 回（`revise`。#7578）
+# 計画が回答を知らせたマーカー・終わった質問への受けなかった回答・それを知らせたマーカー（`queue.replies`。#7633）
+TOLD, REFUSED, REFUSED_TOLD = "ask-told", "ask-refused", "ask-refused-told"
+# 受け取ったマーカーの `by`: 計画が受け取り、窓口の会話へ知らせる
+PLAN = "ndf-supervisor"
+# 回答を知らされた会話がすること（#7633）
+REPORT = (
+    "すぐに、だれ（次に対応する役）が・いつ受け取り・何をするかを、会話で利用者へ報告する。"
+    "すぐに始まらないなら、何を待っているかを書く。回答が複数なら 1 件ずつ書く"
+)
 REPLIED = "ask-replied"  # 学ぶ問い（`learn`）を終わらせない返事（#6736）
 # 今の中身が何回目の直しの後か（0 から）・回答した人が読んだのは何回目の直しの後か（分からなければ null）
 REVISION, ANSWERED_REVISION = "revision", "answered_revision"
@@ -164,9 +174,38 @@ def question_at(folder: Path, name: str) -> Optional[dict[str, Any]]:
     return None if row is None else viewed(folder, row)
 
 
-def receive(folder: Path, ident: str) -> bool:
-    """回答を受け取ったマーカーを書く。1 つの質問につき、先に書いた 1 回だけが真。"""
-    return publish_record(question_file(folder, RECEIVED, ident), {"at": now()})
+def receive(folder: Path, ident: str, by: Optional[str] = None) -> bool:
+    """回答を受け取ったマーカーを書く。1 つの質問につき、先に書いた 1 回だけが真。`by` は会話でなく計画（`PLAN`）が受け取るときに渡す。"""
+    return publish_record(question_file(folder, RECEIVED, ident), {"at": now(), **({} if by is None else {"by": by})})
+
+
+def received_by(folder: Path, ident: str) -> Optional[str]:
+    """回答を受け取ったのが計画なら `PLAN`。会話か、まだなら None。"""
+    return _read(question_file(folder, RECEIVED, ident)).get("by")
+
+
+def refused_file(folder: Path, row: str, ident: str, mark: str) -> Path:
+    """受けなかった回答か、それを知らせたマーカー（`row`）のファイル。`mark` は回答の中身から作る短い ID。"""
+    path = question_file(folder, row, ident)
+    return path.with_name(path.name.replace("<n>", mark))
+
+
+def keep_refused(folder: Path, ident: str, answer: Mapping[str, Any], why: str) -> None:
+    """終わった質問への、受けなかった回答を理由 `why` と残す。同じ人の同じ回答は 1 件にする。"""
+    kept = {k: answer[k] for k in ("option", "note", "by")}
+    mark = hashlib.sha256(json.dumps(kept, ensure_ascii=False).encode()).hexdigest()[:12]
+    publish_record(refused_file(folder, REFUSED, ident, mark), {**kept, "why": why, "at": now()})
+
+
+def untold_refusals(folder: Path) -> list[tuple[str, str, dict[str, Any]]]:
+    """まだ知らせていない、受けなかった回答（質問の ID・中身から作る短い ID・記録）。古い順。"""
+    head, tail = question_file(folder, REFUSED, "*").name.split("<n>")
+    found = []
+    for path in folder.glob(f"*/{head}*{tail}"):
+        ident, mark = path.parent.name, path.name.removeprefix(head).removesuffix(tail)
+        if not refused_file(folder, REFUSED_TOLD, ident, mark).exists():
+            found.append((ident, mark, _read(path)))
+    return sorted(found, key=lambda row: row[2]["at"])
 
 
 def said(answer: Mapping[str, Any]) -> str:
@@ -180,7 +219,47 @@ def said_with_read(question: Mapping[str, Any]) -> str:
     return f"{said(question['answer'])}（{note}）" if note else said(question["answer"])
 
 
-def _questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:
+def asked_text(question: Mapping[str, Any]) -> str:
+    """質問の 1 文。検証リクエストは題。"""
+    return str(question["request"]["title"] if question.get("kind") == VERIFICATION else question["question"])
+
+
+def target_number(question: Mapping[str, Any]) -> Optional[int]:
+    """質問の対象の Issue か PR の番号。決まらなければ None。"""
+    if "decide" in question:  # 決めることの質問が Issue と行の文を持つ項目（#6437）
+        return int(question["decide"]["issue"])
+    if question.get("kind") == VERIFICATION:
+        return int(question["request"]["target"]["ref"].lstrip("#"))
+    held = question.get("intake")
+    return None if held is None or held["issue"] is None else int(held["issue"])
+
+
+def target_title(question: Mapping[str, Any]) -> str:
+    """番号の無い質問の対象の名前。"""
+    target = question.get("target")
+    return str(target["title"]) if isinstance(target, Mapping) else "Issue・PR の指定なし"
+
+
+def reply_text(row: Mapping[str, Any]) -> str:
+    """届いた回答 1 件の文: 質問・対象・回答の全文・回答した人と時刻・受け取った時刻。"""
+    head = f"質問 {row['id']}" if row["id"] is not None else ""
+    read = f"（{row['read']}）" if row["read"] else ""
+    return (
+        f"{head}「{row['question']}」（対象: {row['target']}）への回答: {said(row)}{read}。"
+        f"回答した人: {row['by'] or '名前なし'}・回答した時刻: {row['answered_at'] or '不明'}・受け取った時刻: {row['received_at']}"
+    )
+
+
+def received_text(question: Mapping[str, Any]) -> str:
+    """会話が受け取った回答 1 件の文。次に対応するのは、質問を出したその会話である。"""
+    answer, number = question["answer"], target_number(question)
+    target = target_title(question) if number is None else f"#{number}"
+    row = {"id": question["id"], "question": asked_text(question), "target": target, "read": read_revision_note(question)}
+    times = {"answered_at": answer["at"], "received_at": question["delivered_at"]}
+    return f"{reply_text({**row, **answer, **times})}。次に対応する役はオーガナイザー（この会話）: 回答に従って続ける"
+
+
+def questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:
     """`marker` のファイルをまだ持たない質問（学ぶ問いを除く）を、出した順に並べる。"""
     folder = state_dir / place_paths.rel("ndf-ask")
     names = os.listdir(folder) if folder.is_dir() else []
@@ -190,15 +269,16 @@ def _questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:
 
 def waiting_questions(state_dir: Path, repo: Path) -> list[dict[str, Any]]:
     """メインディレクトリ `repo` のリポジトリから出し、回答を待っている質問（学ぶ問いを除く）を、出した順に並べる（#7576）。"""
-    return [q for q in _questions_without(state_dir, SETTLED) if q["repo"] == str(repo) and q["state"] == WAITING]
+    return [q for q in questions_without(state_dir, SETTLED) if q["repo"] == str(repo) and q["state"] == WAITING]
 
 
 def unreceived_questions(state_dir: Path, session: str) -> list[dict[str, Any]]:
     """会話 `session` が出し、まだ回答を受け取っていない質問（取り下げたものと学ぶ問いを除く）を、出した順に並べる。"""
-    return [q for q in _questions_without(state_dir, RECEIVED) if q["session"] == session and q["state"] != RETRACTED]
+    return [q for q in questions_without(state_dir, RECEIVED) if q["session"] == session and q["state"] != RETRACTED]
 
 
 def receive_answers(state_dir: Path, session: str) -> list[dict[str, Any]]:
     """会話 `session` がまだ受け取っていない回答を受け取り、その質問を返す。ほかが先に受け取ったものは返さない。"""
     folder = state_dir / place_paths.rel("ndf-ask")
-    return [q for q in unreceived_questions(state_dir, session) if q["state"] == ANSWERED and receive(folder, q["id"])]
+    taken = [q["id"] for q in unreceived_questions(state_dir, session) if q["state"] == ANSWERED and receive(folder, q["id"])]
+    return [q for ident in taken if (q := question_at(folder, ident)) is not None]

@@ -25,6 +25,8 @@ WINDOW = "window.json"
 KEY = "window"
 # 窓口の会話に計画の見張りが付くか（起床の hook の登録があるか。#6506）
 WATCHED = "watched"
+# 前に窓口だった会話の ID（古い順）。その会話が出した質問の回答は、計画が今の窓口へ知らせる（#7633）
+FORMER = "former"
 # 中継が窓口の会話を最初の入力なしで開き直すとき、最初の入力として送る 1 文。送らなければ会話は 1 回も応答せず、Stop の起床の hook が
 # 計画の見張りを張らない（止める前の見張りは止めたときに終わっている。#6528）
 RESUME_PROMPT = (
@@ -47,12 +49,27 @@ def session_of(environ: Mapping[str, str]) -> Optional[str]:
 
 def read_window(folder: Path) -> Optional[dict[str, Any]]:
     """今の窓口（`session`・`cwd`・`after`・`at`。分かれば `watched`）。無い・読めない・形が違うなら None。"""
+    got = last_window(folder)
+    shaped = got is not None and isinstance(got.get("session"), str) and isinstance(got.get("cwd"), str)
+    return got if shaped else None
+
+
+def last_window(folder: Path) -> Optional[dict[str, Any]]:
+    """今の窓口か、窓口を外した後に残す記録（`session` が None。会話へ渡した最後の番号 `after` と `former`。#7633）。無い・読めないなら None。"""
     try:
         got = json.loads((folder / WINDOW).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・書きかけの記録は、窓口が無いとみなす
         return None
-    shaped = isinstance(got, dict) and isinstance(got.get("session"), str) and isinstance(got.get("cwd"), str)
-    return got if shaped and isinstance(got.get("after"), int) else None
+    return got if isinstance(got, dict) and "session" in got and isinstance(got.get("after"), int) else None
+
+
+def _former_of(found: Optional[Mapping[str, Any]], session: Optional[str]) -> dict[str, Any]:
+    """記録 `found` の窓口が `session` へ移る（None なら外れる）ときの、前に窓口だった会話の項目。無ければ空。"""
+    if found is None:
+        return {}
+    earlier = [*(found[FORMER] if FORMER in found else []), found["session"]]
+    former = [s for s in dict.fromkeys(earlier) if s is not None and s != session]
+    return {FORMER: former} if former else {}
 
 
 def claim(folder: Path, session: str, cwd: Path, after: int, watched: Optional[bool] = None) -> None:
@@ -63,7 +80,7 @@ def claim(folder: Path, session: str, cwd: Path, after: int, watched: Optional[b
     found = read_window(folder)
     if found is not None and found["session"] == session:
         after = found["after"]
-    row = {"session": session, "cwd": str(cwd), "after": after, "at": time.time()}
+    row = {"session": session, "cwd": str(cwd), "after": after, "at": time.time(), **_former_of(last_window(folder), session)}
     signals.replace_json(folder / WINDOW, row if watched is None else {**row, WATCHED: watched})
 
 
@@ -72,13 +89,19 @@ def leave_window(folder: Path, session: Optional[str]) -> bool:
     found = read_window(folder)
     if found is None or session is None or found["session"] != session:
         return False
-    (folder / WINDOW).unlink(missing_ok=True)
+    _keep_last(folder, found, found["after"])
     return True
 
 
-def close_window(folder: Path) -> None:
-    """窓口を外す（スーパーバイザーが居ない）。"""
-    (folder / WINDOW).unlink(missing_ok=True)
+def close_window(folder: Path, after: int, last: int) -> None:
+    """窓口を外す（スーパーバイザーが居ない）。居ないと知らせた結果は番号 `after` より後から `last` までの事象を持つ。"""
+    if (found := read_window(folder)) is not None:
+        _keep_last(folder, found, max(last, found["after"]) if after <= found["after"] else found["after"])
+
+
+def _keep_last(folder: Path, found: Mapping[str, Any], after: int) -> None:
+    """外した窓口へ渡した最後の番号を残す。次の窓口が、渡していない人の回答から待つ（#7633）。"""
+    signals.replace_json(folder / WINDOW, {"session": None, "after": after, "at": time.time(), **_former_of(found, None)})
 
 
 def move_after(folder: Path, session: str, after: int) -> None:
@@ -112,6 +135,6 @@ def take_over(folder: Path, session: str, earlier: Callable[[], Collection[str]]
     if found is None or found["session"] == session or found["session"] not in earlier():
         return False
     moved = {k: v for k, v in found.items() if k != WATCHED}
-    row = {**moved, "session": session, "at": time.time()}
+    row = {**moved, "session": session, "at": time.time(), **_former_of(found, session)}
     signals.replace_json(folder / WINDOW, row if watched is None else {**row, WATCHED: watched})
     return True

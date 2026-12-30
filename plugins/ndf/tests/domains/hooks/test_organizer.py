@@ -140,7 +140,7 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     lines = _lines(_supervisor(_repo(tmp_path, {"nd-doc": NDF_DOC}), ALL_EVENTS))
     heads = organizer.catalog()["events"]
     assert [line.split(": `", 1)[0] for line in lines] == [
-        f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e not in ("intake", *THEME_EVENTS)
+        f"{organizer.HEAD}{heads[e]['head']}" for e in heads if e not in ("intake", "human_answered", *THEME_EVENTS)
     ]
     approval, escalated, human, newer, handed, answered = lines
     assert "`ndf supervisor --approve <対象> --head <先頭>`" in approval and "`nd-doc open <パス>`" in approval
@@ -148,6 +148,13 @@ def test_supervisor_result_adds_one_line_per_event(tmp_path):
     assert wish in escalated and wish in human
     assert "`ndf supervisor --detach`" in newer
     assert "`ndf ask open --file <JSON> --language <言語>`" in handed and "`ndf supervisor --done <番号>`" in answered
+
+
+def test_human_answer_comes_first_and_is_not_cut_among_other_events(tmp_path):
+    """人の回答が届いたら、ほかの出来事が多くても、利用者へ報告する案内を切らずに先頭へ添える（#7633）。"""
+    answered = {"kind": "issue", "name": "#7", "result": "human_answered", "reason": "変更要求"}
+    lines = _lines(_supervisor(_repo(tmp_path), {**ALL_EVENTS, "items": [*ALL_EVENTS["items"], answered]}, "ndf supervisor --wait"))
+    assert organizer.catalog()["events"]["human_answered"]["head"] in lines[0]
 
 
 @pytest.mark.parametrize("event", THEME_EVENTS)

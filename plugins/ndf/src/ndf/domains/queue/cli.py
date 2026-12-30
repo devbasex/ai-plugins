@@ -94,6 +94,7 @@ import functools
 import importlib
 import os
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -487,6 +488,18 @@ def _planned_names(folder: Path, main: Path) -> dict[str, str]:
     return {home: planned[home] if home in planned else _repo_name(home), **planned}
 
 
+def _typed_in() -> dict[str, Any]:
+    """メッセージに添える、コマンドを打った会話。計画は、窓口の会話が自分で打った回答を、その会話へ知らせ直さない（#7633）。"""
+    session = queue_window.session_of(os.environ)
+    return {} if session is None else {"session": session}
+
+
+def _tell_refused(folder: Path, message: Mapping[str, Any], why: str) -> None:
+    """受けなかった人の回答を、理由と一緒に回っている計画へ渡し、窓口へ知らせさせる（#7633）。AI が打ったなら、その会話が結果を読む。"""
+    if not verify.ai_session(os.environ):
+        plan.send_message(folder, {**message, answers.REFUSED: why}, tries=1)
+
+
 def _send_wish(folder: Path, main: Path, text: str, source: Optional[str]) -> int:
     """要望を回っている周へ送る。流すと頼んだ Issue が閉じている・無い番号なら、送らずに理由を返す（#6486）。
     `owner/repo#番号` で挙げた Issue は、計画にあるそのリポジトリで引いて、そのリポジトリの計画へ送る（#6715）。
@@ -515,7 +528,7 @@ def _send_wish(folder: Path, main: Path, text: str, source: Optional[str]) -> in
         warnings += notes(functools.partial(_tracker_at, Path(target)), wish_runs.run_numbers(said))
     for target, said in texts.items():
         sent = runner.send_or_wait(
-            folder, {"kind": "request", "repo": target, "text": said, "at": record.now(), instructions.SAID_BY: source}
+            folder, {"kind": "request", "repo": target, "text": said, "at": record.now(), instructions.SAID_BY: source, **_typed_in()}
         )
         if sent is None:
             return _report_unsent(folder, "送る")
@@ -578,12 +591,15 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
         why = "フロントの会話の AI（オーガナイザー）は代わりに承認しない。承認はフロントの人が打つ（形を確かめて人へ出すまで）"
         return result.emit(result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {why}"))
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
+    message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
+    message |= {"reason": args.reason, "at": record.now(), **_typed_in()}
     if why is not None:
+        _tell_refused(folder, message, why)
         return result.emit(result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: {why}"))
     if approved and entry is not None and (refused := _refused_approval(main, entry, args, name)) is not None:
+        _tell_refused(folder, message, refused["summary"])
         return result.emit(refused)
-    message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
-    sent = runner.send_or_wait(folder, {**message, "reason": args.reason, "at": record.now()})
+    sent = runner.send_or_wait(folder, message)
     if sent is None:
         return _report_unsent(folder, "回答する")
     what = "承認" if approved else "却下"
@@ -674,10 +690,14 @@ def _wait_and_report(folder: Path, after: Optional[int]) -> int:
     """知らせる事象か上限の秒まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。
 
     打った会話が窓口なら、窓口の見張りが次に待つ番号を返す結果の最後の番号へ進める（手で打った待ちの分を読み直さない。#6535）。"""
+    session = queue_window.session_of(os.environ)
+    window = queue_window.read_window(folder)
+    if after is None and window is not None and window["session"] == session:  # 渡していない分から待つ（#7633）
+        after = window["after"]
     seen = wait.wait_events(folder, after, lambda: runner.starting(folder))
     if seen.why == wait.GONE:
-        queue_window.close_window(folder)
-    elif (session := queue_window.session_of(os.environ)) is not None:
+        queue_window.close_window(folder, seen.after, seen.last)
+    elif session is not None:
         queue_window.move_after(folder, session, seen.last)
     return result.emit(wait.wait_result(TOOL, seen))
 
@@ -691,7 +711,7 @@ def _claim_window(folder: Path, main: Path) -> list[str]:
     if session is None:
         return []
     watched = signals.watch_registered(os.environ)
-    queue_window.claim(folder, session, main, wait.newest_seq(folder), watched)
+    queue_window.claim(folder, session, main, wait.first_unread(folder), watched)
     found = plan.last_cycle(folder)  # 前の会話が受け取った運用の Issue は、新しい窓口が続きから進める（#7175）
     handed = operations.handed_notes(found.data) if found is not None and found.data else []
     return [*handed, *([] if watched else [NO_WATCH])]

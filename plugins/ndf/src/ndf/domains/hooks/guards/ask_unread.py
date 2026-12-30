@@ -14,12 +14,12 @@ from ndf.domains.hooks.verdict import Verdict, advise, pushback
 
 HEAD = (
     "会話が止まっている間に、`ndf ask` の質問へ回答が来ていた。回答に従って続きを始める"
-    "（`ndf ask wait` は打たない。質問の全文は `ndf ask show <ID>`）。"
+    f"（`ndf ask wait` は打たない。質問の全文は `ndf ask show <ID>`）。{files.REPORT}。"
 )
 # Stop と UserPromptSubmit で渡すときの頭の文（会話は止まっていない）
 LATE_HEAD = (
     "`ndf ask` の質問へ回答が来ていたが、まだ受け取っていなかった。回答に従って続ける"
-    "（`ndf ask wait` は打たない。質問の全文は `ndf ask show <ID>`）。"
+    f"（`ndf ask wait` は打たない。質問の全文は `ndf ask show <ID>`）。{files.REPORT}。"
 )
 
 
@@ -33,7 +33,5 @@ def check(ctx, svc) -> Optional[Verdict]:
     found = files.receive_answers(svc.state_dir, ctx.session_id)
     if not found:
         return None
-    text = "\n".join(
-        [HEAD if source else LATE_HEAD, *(f"- 質問 {q['id']}「{q['question']}」への回答: {files.said_with_read(q)}" for q in found)]
-    )
+    text = "\n".join([HEAD if source else LATE_HEAD, *(f"- {files.received_text(q)}" for q in found)])
     return pushback(text, {"received": [q["id"] for q in found]}) if stopping else advise(text)

@@ -292,4 +292,6 @@ def test_結果の要約と_metrics_は口ごとに決まった形で返る(repo
         {**version, "applied": False},
     )
     assert seen("answer", second, "--note", "n")[0] == f"質問 {second} は取り下げ済みなので受けない"
-    assert seen("wait", first) == ("回答が来た。続きを始める: 足す", {**version, "woke_by": "answered", "delivered": True})
+    said, metrics = seen("wait", first)
+    assert metrics == {**version, "woke_by": "answered", "delivered": True}
+    assert "への回答: 足す。回答した人: " in said and "会話で利用者へ報告する" in said and "オーガナイザー（この会話）" in said
