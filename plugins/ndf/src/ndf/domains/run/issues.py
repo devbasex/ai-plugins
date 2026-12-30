@@ -250,6 +250,11 @@ class GitHubIssues(ReusedFiling):
         """Issue が閉じているか。"""
         return bool(self._raw(number)["state"] == "closed")
 
+    def closed_by_writer(self, number: int) -> bool:
+        """閉じた Issue を、書き込み権限のある人が閉じたか。閉じた人か権限を読めなければ偽（#7717）。"""
+        who = self._raw(number)["closed_by"]
+        return who is not None and self.hub.permission(who["login"]) in github.WRITE_PERMISSIONS
+
     def start_settled(self, number: int, body: Optional[str] = None) -> bool:
         """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのラベルが外れている。#6154）。
         `body` があれば、今の本文の代わりに読む（承認の検証の基準の本文。#7595）。"""
