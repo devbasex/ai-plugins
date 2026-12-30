@@ -570,15 +570,6 @@ def _arrange_queues(state: Mapping[str, Any]) -> None:
         theme_order.arrange_themes(entry, now, ranks[main], watch_health.behind_issues(entry))
 
 
-def _wishes_ready(wishes: Sequence[Mapping[str, Any]], at: datetime) -> bool:
-    """届いた要望を判断へ渡すか: 急ぐ要望があるか、最初の要望から `queue.wish-gather` の秒が経った（#7197）。届いた時刻の無い要望は待たせない。"""
-    gather = limits.seconds(WISH_GATHER)
-    return gather == 0 or any(
-        "at" not in w or wish_runs.hurried(str(w["text"])) or (at - datetime.fromisoformat(w["at"])).total_seconds() >= gather
-        for w in wishes
-    )
-
-
 def judge_gap() -> float:
     """AI の判断の最短の間隔の秒。設定に書いていなければ上限の設定の値。"""
     got = settings.Settings(None, None, os.environ).resolve(JUDGE_KEY)
@@ -640,7 +631,7 @@ def _wait_over(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], at
     """判断の最短の間隔 `gap` を待ち終えたか。初めての判断と範囲の変化は待たない（#6185）。人の要望は、続けて届く要望と出来事をまとめる間だけ待つ（#7197）。"""
     if entry["last"] is None or _limits_moved(entry):
         return True
-    return _wishes_ready(wishes, at) if wishes else trigger.judge_due(entry["last"], at, gap)
+    return wish_runs.gathered(wishes, at, limits.seconds(WISH_GATHER)) if wishes else trigger.judge_due(entry["last"], at, gap)
 
 
 @durable.step
