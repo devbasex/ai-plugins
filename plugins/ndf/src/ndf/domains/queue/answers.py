@@ -30,6 +30,7 @@ from ndf.core import tracker
 from ndf.domains.ask import approval_proof, kids, window
 from ndf.domains.queue import release_fixes
 from ndf.domains.queue.shape import (
+    APPROVED_HEAD,
     AGAIN,
     ANSWERS,
     APPROVALS,
@@ -228,8 +229,14 @@ def proof_refusal(main: Path, entry: Mapping[str, Any], target: Target) -> Optio
 
 def approve_release(entry: dict[str, Any]) -> None:
     """承認を待つ版上げを承認した版上げにし、同じ幅で続きを起動させる。"""
-    level = entry[RELEASE_RUN]["level"]
-    entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = release_row(level, APPROVED), level, None
+    run = entry[RELEASE_RUN]
+    keep_approved(entry, run["level"], run["approval"].get("head"))
+
+
+def keep_approved(entry: dict[str, Any], level: str, head: Optional[str]) -> None:
+    """人が先頭 `head` を承認した幅 `level` の版上げを、続きの起動を待つ形にする。"""
+    entry[RELEASE_RUN] = release_row(level, APPROVED, **{APPROVED_HEAD: head})
+    entry["release"], entry[RELEASE_HELD] = level, None
 
 
 def record_answer(entry: dict[str, Any], message: Mapping[str, Any]) -> Optional[str]:

@@ -42,6 +42,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.account_usage import LIMITED
 from ndf.domains.queue.shape import (
+    APPROVED_HEAD,
     AGAIN,
     ANSWERS,
     APPROVED,
@@ -461,7 +462,8 @@ def settle_start(state: dict[str, Any], main: str, number: int, kind: str, faile
         if failed is None:
             entry["running"].append(number)
     else:  # バージョンを出す。起動できなければ版上げの失敗として残す
-        entry[RELEASE_RUN] = release_row(entry["release"], RUNNING if failed is None else FAILED, failed)
+        approved = {APPROVED_HEAD: entry[RELEASE_RUN].get(APPROVED_HEAD)} if kind == APPROVE_RELEASE else {}
+        entry[RELEASE_RUN] = release_row(entry["release"], RUNNING if failed is None else FAILED, failed, **approved)
         entry["release"] = None
         return state
     if failed is not None:

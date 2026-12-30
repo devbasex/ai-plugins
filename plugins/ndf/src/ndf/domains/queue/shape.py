@@ -86,6 +86,8 @@ RELEASE_WITHDRAWN = "release_withdrawn"
 # 失敗した。完了は計画に残さない（#6010）。ほかのマシンか同じマシンの別のプロセスが版上げを進めていてロックを取れなかった（外れるのを待つ）
 # ものは `BUSY`（#6648）
 RELEASE_RUN = "release_run"
+# 起動した版上げの項目のうち、人が承認した版上げの先頭のコミット。ロックを取れずに終わっても、同じ先頭をもう一度問わないために持つ（#7772）
+APPROVED_HEAD = "approved_head"
 RUNNING, WAITING, APPROVED, FAILED, DONE, BUSY = "running", "waiting", "approved", "failed", "done", "busy"
 # 計画のリポジトリの、一時的な失敗（停止理由 `transient`）で終わった版上げを流し直した回数（`count`）・次に起動してよい時刻（`at`。UTC の
 # ISO 8601）・失敗の理由（`reason`）の項目。流し直していなければ None（#6622）

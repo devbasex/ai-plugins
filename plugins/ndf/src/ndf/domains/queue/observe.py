@@ -112,6 +112,7 @@ from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import AUTO_LEVEL
 from ndf.domains.queue.sub_patrols import DEBT
 from ndf.domains.queue.shape import (
+    APPROVED_HEAD,
     ADMISSION,
     BUSY,
     AB_STOPS,
@@ -698,7 +699,8 @@ def _observe_release(world: World, main: str, entry: dict[str, Any]) -> None:
             entry[RELEASE_RUN], entry["release"] = None, level
             return
     if got["state"] == BUSY:  # ほかが版上げを進めている。止まりにせず、ロックが外れるのを待つ（#6648）
-        entry[RELEASE_RUN] = release_row(level, BUSY, got["reason"])
+        approved = {APPROVED_HEAD: entry[RELEASE_RUN].get(APPROVED_HEAD)}
+        entry[RELEASE_RUN] = release_row(level, BUSY, got["reason"], **approved)
         return
     if got["state"] == WAITING:
         got["approval"] = _with_told(level, got["approval"], entry.get(RELEASE_TOLD))
@@ -727,14 +729,19 @@ def _adopt_release_by_hand(world: World, main: str, entry: dict[str, Any]) -> No
 
 def _recheck_busy_release(world: World, main: str, entry: dict[str, Any]) -> None:
     """ほかが進めていてロックを取れなかった版上げを、ロックが外れたら判断し直す（#6648）。出していない変更が残っていれば、人の要望なしに
-    同じ幅で起動し（先に出したバージョンの後の分だけが次のバージョンになる）、残っていなければ（先に出したバージョンにすべて入った）起動せずに待ちを外す。"""
+    同じ幅で起動し（先に出したバージョンの後の分だけが次のバージョンになる）、残っていなければ（先に出したバージョンにすべて入った）起動せずに待ちを外す。
+    人が承認した版上げなら、承認を待つ記録の先頭が承認した先頭のままのときだけ、承認として続ける。同じ先頭を 2 回問わず、変わった先頭はもう一度質問する（#7772）。"""
     if release_state(entry) != BUSY:
         return
     with _keep_previous("ほかが進める版上げのロックを読めない"):
         if world.release_busy(main):
             return
-        level, entry[RELEASE_RUN] = entry[RELEASE_RUN]["level"], None
-        entry["release"] = level if world.release_pending(main) else None
+        level, head = entry[RELEASE_RUN]["level"], entry[RELEASE_RUN].get(APPROVED_HEAD)
+        pending = world.release_pending(main)
+        if pending and head is not None and world.release_head(main) == head:
+            answers.keep_approved(entry, level, head)
+            return
+        entry[RELEASE_RUN], entry["release"] = None, level if pending else None
 
 
 def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> None:

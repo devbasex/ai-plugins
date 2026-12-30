@@ -13,7 +13,7 @@ A/B テストで途中でやめた群（`ab_stops`。#6567）も、同じ失敗�
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ndf.core import tracker
@@ -27,6 +27,7 @@ from ndf.domains.queue.shape import (
     RELEASE_ASK,
     RELEASE_MISMATCH,
     RELEASE_RUN,
+    RELEASE_STOP,
     REPEATED,
     WAITING,
     WAITS,
@@ -40,6 +41,11 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 
+def _approval_prefix(main: str) -> str:
+    """リポジトリ `main` の版上げの承認待ちの、知らせのキーの前に付く語。"""
+    return f"{main}|release_approval|"
+
+
 def _release_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
     """バージョンを出すかの質問・バージョン種別の食い違い・版上げの承認待ちか失敗の知らせ（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
@@ -49,7 +55,7 @@ def _release_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str
         out.append((f"{main}|release-mismatch|{gap['version']}", main, "question", gap["version"], gap["text"]))
     if release_state(entry) == WAITING and not entry[RELEASE_RUN].get(HELD):
         run = entry[RELEASE_RUN]  # 承認の後に先頭が変わってもう一度質問するときも知らせるよう、キーに先頭を入れる
-        key = f"{main}|release_approval|{run['approval']['pr']}|{run['approval']['head']}"
+        key = f"{_approval_prefix(main)}{run['approval']['pr']}|{run['approval']['head']}"
         out.append((key, main, "approval", run["level"], run["reason"]))
     if release_state(entry) == FAILED:
         run = entry[RELEASE_RUN]
@@ -113,7 +119,8 @@ def _notices(state: Mapping[str, Any], pause: Any) -> list[tuple[str, str, str, 
 
 
 def notify_people(world: World, state: dict[str, Any], pause: Any) -> None:
-    """まだ知らせていないものだけを知らせ、`notified` を今の知らせのキーに置き換える（消えたキーは次に出たらまた知らせる）。
+    """まだ知らせていないものだけを知らせ、`notified` を今の知らせのキーに置き換える（消えたキーは次に出たらまた知らせる）。版上げの承認は
+    消えても残し、同じ PR の同じ先頭を 2 回知らせない（`_kept_approvals`。#7772）。
 
     知らせの口が無い・送れないときも知らせ済みとして扱い、計画は止めない（状態には `ndf supervisor --status` で出ている）。"""
     done = set(state["notified"])
@@ -126,4 +133,16 @@ def notify_people(world: World, state: dict[str, Any], pause: Any) -> None:
             world.notify(main, kind, text)
         except Exception as exc:  # noqa: BLE001 外部コマンド: 知らせの失敗で計画を止めない
             print(f"知らせを送れない（{kind}）: {exc}", file=sys.stderr, flush=True)
-    state["notified"] = [key for key, *_rest in current]
+    keys = [key for key, *_rest in current]
+    state["notified"] = [*keys, *_kept_approvals(state, keys)]
+
+
+def _kept_approvals(state: Mapping[str, Any], keys: Sequence[str]) -> list[str]:
+    """計画から消えた版上げの承認待ちのうち、知らせ済みとして残すキー。リポジトリごとに最後の 1 件で、別の承認待ちを知らせたら捨てる。
+    人が「まだ出さない」と回答したら捨てる（出すと決め直した後の質問は、同じ先頭でも新しい質問である。#6110）。"""
+    out: list[str] = []
+    for main, entry in state["repos"].items():
+        mark = _approval_prefix(main)
+        if entry[RELEASE_STOP] is None and not any(key.startswith(mark) for key in keys):
+            out += [key for key in state["notified"] if key.startswith(mark)]
+    return out
