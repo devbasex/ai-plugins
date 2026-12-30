@@ -1,6 +1,7 @@
 {
   "summary": "オーガナイザー（セッションの対話の AI）が使うコマンドの目録（#6510）。commands は名前ごとに、何のときに（when）・何を打つか（command）・打たない場面（avoid。無ければ null）・出す窓口（window。cli か screen。どちらでも出すなら null）・使う時機を知らせる出来事（events）を持つ。events は出来事の語ごとに、会話へ添える 1 行の頭の文（head）と、ndf supervisor の結果での見分け方（items の行の result が result で、with があればその欄を持つ。metric は metrics のその値が空でない）を持つ。セッションの始めに hook がこの表を会話へ入れ、出来事が届いたら hook がその出来事の行のコマンドを 1 行で添える。プロジェクトとフロントに固有の手段は設定 organizer.commands で足し、同じ名前の行は置き換える",
   "events": {
+    "human_answered": {"head": "人の回答が届いた（だれが・いつ受け取り・何をするか、何を待っているかを、すぐに利用者へ報告する）", "result": "human_answered"},
     "approval": {"head": "承認ゲートが出た", "result": "asking", "with": "approval"},
     "escalated": {"head": "レフェリーが会話に対処を頼んだ", "result": "escalated"},
     "human_work": {"head": "人の作業（human: の行）が増えた", "result": "human_work"},
@@ -24,7 +25,7 @@
       "command": "ndf supervisor --status",
       "avoid": null,
       "window": null,
-      "events": ["approval", "escalated", "human_work"]
+      "events": ["approval", "escalated", "human_work", "human_answered"]
     },
     "wish": {
       "when": "人の要望・決めることの回答・人の作業が済んだことを計画へ渡す（「#番号 を流す」と挙げた Issue は担当者に関わらず流れ、担当者がいなければ流し始めるときに本人が付く。ほかの人の担当なら結果の warnings に出るので、人へ伝える）。人の指示を伝えるときだけ --source person を付け、自分の判断なら organizer にする",

@@ -16,11 +16,14 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `ask-journal` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `ask.jsonl` | record | — | 人への質問の守り（M3a） | kept | 公開 |
 | `ask-noted` | `ndf-ask` state:ask | `<id>/noted.json` | exchange | — | ndf supervisor（RN2。オーガナイザーが回答したか取り下げた受け付けの質問を Issue に 1 行残したマーカー。書いた後は残し直さない。#6518） | kept | 内部（予告なく変えてよい） |
 | `ask-question` | `ndf-ask` state:ask | `<id>/question.json` | exchange | — | ndf ask open（RN3。判断の材料を持つ質問。#5995） | kept | 内部（予告なく変えてよい） |
-| `ask-received` | `ndf-ask` state:ask | `<id>/received.json` | exchange | — | ndf ask wait と hook の ask-unread（RN3。待つ側が回答を受け取ったマーカー。#5995・#6001） | kept | 内部（予告なく変えてよい） |
+| `ask-received` | `ndf-ask` state:ask | `<id>/received.json` | exchange | — | ndf ask wait・hook の ask-unread・ndf supervisor（RN3。待つ側が回答を受け取ったマーカー。計画が受け取ったら by が ndf-supervisor。#5995・#6001・#7633） | kept | 内部（予告なく変えてよい） |
+| `ask-refused` | `ndf-ask` state:ask | `<id>/refused-<n>.json` | exchange | — | ndf ask answer（RN3。終わった質問への、受けなかった回答と理由。<n> は回答の中身から作る短い ID。#7633） | kept | 内部（予告なく変えてよい） |
+| `ask-refused-told` | `ndf-ask` state:ask | `<id>/told-<n>.json` | exchange | — | ndf supervisor（RN2。受けなかった回答を窓口の会話へ知らせたマーカー。#7633） | kept | 内部（予告なく変えてよい） |
 | `ask-replied` | `ndf-ask` state:ask | `<id>/replied.json` | exchange | — | ndf ask answer（RN3。学ぶ問いへの「説明してほしい」「あとで」。質問を終わらせず、選び直すと置き換える。#6736） | kept | 内部（予告なく変えてよい） |
 | `ask-revised` | `ndf-ask` state:ask | `<id>/revised-<n>.json` | exchange | — | ndf ask revise（RN3。人へ出した後の <n> 回目の直し。変えた項目の新しい値・理由・言語・直した会話。追記だけで、上書きしない。#7578） | kept | 内部（予告なく変えてよい） |
 | `ask-settled` | `ndf-ask` state:ask | `<id>/settled.json` | exchange | — | ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995） | kept | 内部（予告なく変えてよい） |
 | `ask-spent` | `ndf-ask` state:ask | `<id>/spent.json` | exchange | — | hook の beginner-outbound（守りの質問の許しを使ったマーカー。書いた後は同じ許しで通さない。#6703） | kept | 内部（予告なく変えてよい） |
+| `ask-told` | `ndf-ask` state:ask | `<id>/told.json` | exchange | — | ndf supervisor（RN2。回答を窓口の会話へ知らせる事象が計画に残ったマーカー。書いた後は知らせ直さない。#7633） | kept | 内部（予告なく変えてよい） |
 | `backlog` | `ndf` repo:.ndf | `backlog.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `backlog-before` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/before-<id>.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
 | `backlog-candidates` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/candidates.json` | record | — | 棚卸し（M6） | replaced | 内部（予告なく変えてよい） |
@@ -68,7 +71,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf supervisor（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
 | `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf supervisor（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
 | `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf supervisor --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |
-| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf supervisor（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。#6162・#6203） | kept | 内部（予告なく変えてよい） |
+| `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf supervisor（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。外した後も、渡した最後の番号と前に窓口だった会話を残す。#6162・#6203・#7633） | kept | 内部（予告なく変えてよい） |
 | `relay-auth-held` | `relay-accounts` state:relay/accounts | `held.json` | measured | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-busy` | `relay-wrappers` state:relay/wrappers | `<名前>/busy-<起動>.json` | exchange | — | 子の会話の SessionStart・PreToolUse・Stop の hook（M3a）。中継のラッパーはほかの起動のものを消す | run | 内部（予告なく変えてよい） |
 | `relay-cache-log` | `relay-wrappers` state:relay/wrappers | `<名前>/cache-log.jsonl` | record | — | 子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068） | cleanup | 内部（予告なく変えてよい） |

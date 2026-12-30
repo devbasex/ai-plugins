@@ -81,6 +81,7 @@ from ndf.domains.queue import (
     referee,
     release_fixes,
     release_run,
+    replies,
     run_progress,
     split_places,
     start_waits,
@@ -354,7 +355,7 @@ def apply_verifications(world: World, main: str, entry: dict[str, Any]) -> None:
     """人が回答した検証リクエストで対象の Issue を変え、結果を残す（#6389）。変えられなければ次のサイクルでやり直す。
     条件待ちを読む前に行い、チェックを付けた条件をこのサイクルで揃ったと読む。起票した不具合は流してよい範囲へ入れる（#6683）。"""
     for question in verifications.unapplied(main):
-        with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"):
+        with _keep_previous(f"検証リクエスト {question['id']} の回答で Issue を変えられない"), replies.keep_fault(entry, question["id"]):
             if (got := verifications.apply_once(main, question, world.apply_verification)) is not None:
                 filed.note_filed(entry, [got["filed"]], verify.target_issue(question))
                 operations.note_reply(entry, question)  # 運用の Issue なら --wait が戻る（#7175）
@@ -364,7 +365,7 @@ def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     """人が回答した決めることの質問で対象の Issue を変え、結果を残す（#6437）。変えられなければ次のサイクルでやり直す。
     条件待ちを読む前に行い、チェックを付けた行をこのサイクルで揃ったと読む。"""
     for question in decisions.unapplied_decisions(main):
-        with _keep_previous(f"決めることの質問 {question['id']} の回答で Issue を変えられない"):
+        with _keep_previous(f"決めることの質問 {question['id']} の回答で Issue を変えられない"), replies.keep_fault(entry, question["id"]):
             applied = world.apply_decision(main, question)
             start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
             decisions.keep_applied(main, question["id"], applied)

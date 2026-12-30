@@ -497,12 +497,12 @@ def _wait_reply(ident: str) -> int:
         return _emit_question(question, summary, following=result.command(TOOL, "wait", ident), **metrics)
     if why == store.RETRACTED:
         return _emit_question(question, f"質問 {ident} は取り下げられた: {question['retracted']['reason']}", **metrics)
-    head = (
-        "回答が来た。続きを始める"
-        if delivered
-        else f"この回答は {question['delivered_at']} に受け取り済み。続きを始めていれば、繰り返さない"
-    )
-    return _emit_question(question, f"{head}: {files.said_with_read(question)}", **metrics)
+    if delivered:
+        said = f"回答が来た。{files.REPORT}。その後に続きを始める: {files.received_text(question)}"
+    else:
+        head = f"この回答は {question['delivered_at']} に受け取り済み。続きを始めていれば、繰り返さない"
+        said = f"{head}: {files.said_with_read(question)}"
+    return _emit_question(question, said, **metrics)
 
 
 def _report_unresolved(start: str, found: list[dict[str, Any]]) -> int:

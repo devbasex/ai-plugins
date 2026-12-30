@@ -16,7 +16,9 @@ from typing import Any, NamedTuple, Optional
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import tracker
+from ndf.domains.ask.files import REPORT
 from ndf.domains.queue import events, operations, plan
+from ndf.domains.relay import queue_window
 from ndf.domains.run import spend
 from ndf.domains.queue.shape import APPROVALS, CONTINUES, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
 
@@ -42,6 +44,7 @@ _LABELS = (
     (events.ESCALATED, "オーガナイザーへ上げた（中身は reason）"),
     (events.HANDED, "渡された運用の Issue（次の手順は reason）"),
     (events.OPERATION_ANSWERED, "運用の Issue のリクエストに回答が来た（中身は reason）"),
+    (events.HUMAN_ANSWERED, f"人の回答が届いた（中身は reason。{REPORT}）"),
     (events.THEME_HELD, "テーマの残りを待たせている（理由と件数は reason）"),
     (events.RERUN_WANTED, "止めた理由が無くなった（流し直しの頼みは reason）"),
     (events.MAIN_DIR_BEHIND, "メインディレクトリが遅れたまま（理由・遅れの数・塞いでいるファイルは reason）"),
@@ -76,6 +79,16 @@ def following_wait(after: int) -> dict[str, Any]:
 def newest_seq(folder: Path) -> int:
     """今の計画の最後の事象の番号。"""
     return events.last_number(_read(folder))
+
+
+def first_unread(folder: Path) -> int:
+    """新しい窓口が待ち始める番号。前の窓口へ渡していない人の回答があれば、その手前（#7633）。無ければ最後の番号。"""
+    state, window = _read(folder), queue_window.last_window(folder)
+    if window is not None:
+        for event in events.events_of(state):
+            if event["seq"] > window["after"] and event["kind"] in events.REPLIED:
+                return int(event["seq"]) - 1
+    return events.last_number(state)
 
 
 def first_wait(folder: Path) -> dict[str, Any]:

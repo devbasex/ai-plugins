@@ -50,6 +50,8 @@ WISH_REFLECTED, WISH_REFUSED = "wish_reflected", "wish_refused"
 WISHES = {WISH_REFLECTED: REFLECTED, WISH_REFUSED: REFUSED}
 # 運用の Issue をオーガナイザーへ渡した・その検証リクエストに人が回答した（`operations`。#7175）
 HANDED, OPERATION_ANSWERED = "handed", "operation_answered"
+# 人の回答が届いた（`replies`。#7633）
+HUMAN_ANSWERED = "human_answered"
 # テーマの残りを待たせている止まりがある・人が止めた実行の、止めた理由が無くなった（`theme_stalls`。#7242）
 THEME_HELD, RERUN_WANTED = "theme_held", "rerun_wanted"
 # メインディレクトリの早送りを見送ったままベースブランチが進み、古い設定で動いている（#7394）
@@ -64,9 +66,11 @@ JUDGE_NAME = "judge"
 WAKE = frozenset(
     {
         *(ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, FILED_OUTSIDE, WISH_REFUSED),
-        *(ESCALATED, HANDED, OPERATION_ANSWERED, THEME_HELD, RERUN_WANTED, MAIN_DIR_BEHIND),
+        *(ESCALATED, HANDED, OPERATION_ANSWERED, HUMAN_ANSWERED, THEME_HELD, RERUN_WANTED, MAIN_DIR_BEHIND),
     }
 )
+# 人の回答を知らせる事象。窓口が替わっても、渡していないものから渡す（#7633）
+REPLIED = frozenset({HUMAN_ANSWERED, OPERATION_ANSWERED})
 # 人への知らせの種類（`notices`）→ 事象の種類
 _OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "failure": REPEATED, "release_failed": STUCK, "done": PAUSED}
 

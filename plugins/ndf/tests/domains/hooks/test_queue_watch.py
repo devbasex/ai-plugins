@@ -213,7 +213,7 @@ def test_window_after_never_moves_back(world, monkeypatch, tmp_path):
 
 def test_gone_result_is_still_handed_after_the_window_closed(world, monkeypatch, tmp_path):
     window.claim(world["folder"], SID, tmp_path, 3)
-    use_wait(monkeypatch, FakeWait(result_of(3, "gone"), during=lambda: window.close_window(world["folder"])))
+    use_wait(monkeypatch, FakeWait(result_of(3, "gone"), during=lambda: window.close_window(world["folder"], 3, 3)))
     code, err = stop(world)
     assert code == 2 and '"woke_by": "gone"' in err
 
@@ -264,7 +264,7 @@ def test_claim_from_queue_command(monkeypatch, tmp_path):
     """`ndf supervisor` は打った会話を窓口に書き、会話の外で打ったなら変えない。"""
     from ndf.domains.queue import cli
 
-    monkeypatch.setattr(cli.wait, "newest_seq", lambda _folder: 5)
+    monkeypatch.setattr(cli.wait, "first_unread", lambda _folder: 5)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
     monkeypatch.setenv("NDF_RELAY_REWAKE", "1")
     cli._claim_window(tmp_path, Path("/repo"))
@@ -333,4 +333,5 @@ def test_status_tells_that_the_window_conversation_has_no_watch(monkeypatch, tmp
 def test_take_over_records_whether_the_new_conversation_is_watched(tmp_path):
     window.claim(tmp_path, SID, tmp_path, 3, True)
     assert window.take_over(tmp_path, OTHER, lambda: [SID], False)
-    assert window.read_window(tmp_path) | {"at": 0} == {"session": OTHER, "cwd": str(tmp_path), "after": 3, "at": 0, "watched": False}
+    row = {"session": OTHER, "cwd": str(tmp_path), "after": 3, "at": 0, "watched": False, "former": [SID]}
+    assert window.read_window(tmp_path) | {"at": 0} == row
