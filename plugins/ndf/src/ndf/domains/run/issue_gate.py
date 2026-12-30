@@ -152,12 +152,12 @@ class Gate:
 
     def _accept(self, base: Optional[Baseline], why: str) -> Baseline:
         if base is None:
-            raise self._stopped(f"Issue の題と本文を使わずに止まった: {why}")
+            raise self._stopped(f"Issue の題と本文を使わずに止まった: {why}", is_content=True)
         self._read = base
         return base
 
-    def _stopped(self, why: str) -> NotAdmitted:
-        return NotAdmitted(why, note=stops.approval_note(self._job.data.get("step") or claims.STEP))
+    def _stopped(self, why: str, is_content: bool = False) -> NotAdmitted:
+        return NotAdmitted(why, note=stops.approval_note(self._job.data.get("step") or claims.STEP, is_content))
 
     def taken(self) -> tuple[Taken, ...]:
         """最後に読んだ基準の内容に入れた証跡（古い順）。"""

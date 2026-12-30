@@ -47,6 +47,10 @@ class ReleaseOps:
             return None
         return got
 
+    def asked_release_head(self: Any, main: str) -> Optional[str]:
+        """版上げの承認を待つ記録の先頭のコミット（`release_approval.asked_head`。#7740）。"""
+        return release_approval.asked_head(self._run_folder(main))
+
     def release_left(self: Any, main: str) -> list[str]:
         """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
         return release.remaining(Path(main))

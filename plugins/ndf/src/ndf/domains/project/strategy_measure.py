@@ -30,7 +30,7 @@ from ndf.core import json_pointer
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP
 from ndf.domains.project import check
 from ndf.domains.project import strategy_write as bw
-from ndf.domains.project.items import obj, seq
+from ndf.domains.project.items import EXISTING, NEW, obj, seq
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 from ndf.domains.project.strategy_rules import Api, RuleFacts, all_rules, rule_facts
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, CODEX_MANIFEST, PLUGINS_DIR
@@ -671,7 +671,7 @@ def classify_repo(root: Path, api: Api, presets: Optional[dict] = None) -> tuple
     ev.append({"source": "workflow", "ref": ".github/workflows", "value": str(has_wf)})
     ev.append({"source": "ruleset", "ref": "rulesets", "value": "unreadable" if not isinstance(rules, list) else str(len(rules))})
     existing = existing or has_wf or has_rules
-    return ("existing" if existing else "new"), ev
+    return (EXISTING if existing else NEW), ev
 
 
 def merge_queue_enabled(api: Api, branch: Optional[str]) -> Optional[bool]:

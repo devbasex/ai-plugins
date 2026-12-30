@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Optional
 
 from ndf.core import tracker
@@ -44,6 +44,8 @@ CUT_OFF = stops.OUTAGE
 # Issue の題と本文に承認が無いか、管理先を読めないので止まった `ndf run` の状態と、その Issue を承認まで待たせる計画のリポジトリの項目。
 # 失敗に数えず、判断へも渡さず、承認の後に続きから流す（`unapproved`。#7680）
 NOT_ADMITTED, UNAPPROVED = stops.ISSUE_APPROVAL, "unapproved"
+# 計画のリポジトリの、題と本文の確かめか本人の承認を待つので流さない Issue（`admission`。#7597）の項目と、流すと選ばれた後に待っているかのフラグ
+ADMISSION, CHOSEN = "admission", "chosen"
 STUCK = frozenset({flow.STOPPED, flow.WAITING, halt.USER_STOP, STALLED, CHECK_MISSING, FROZEN, CUT_OFF, NOT_ADMITTED})
 # 止まった `ndf run` の続きを起動する種類（計画のリポジトリの、続きを待つ Issue の項目も同じ語）と、新しく流す種類
 AGAIN, START = "again", "start"
@@ -85,6 +87,8 @@ RELEASE_WITHDRAWN = "release_withdrawn"
 # ものは `BUSY`（#6648）
 RELEASE_RUN = "release_run"
 RUNNING, WAITING, APPROVED, FAILED, DONE, BUSY = "running", "waiting", "approved", "failed", "done", "busy"
+# 承認した版上げの項目が持つ、人が承認した先頭のコミット。続きの起動の後も持ち、`BUSY` と一時的な失敗の後の起動が承認を引き継ぐ（#7740）
+APPROVED_HEAD = "approved_head"
 # 計画のリポジトリの、一時的な失敗（停止理由 `transient`）で終わった版上げを流し直した回数（`count`）・次に起動してよい時刻（`at`。UTC の
 # ISO 8601）・失敗の理由（`reason`）の項目。流し直していなければ None（#6622）
 RELEASE_RETRY = "release_retry"
@@ -188,6 +192,8 @@ PAIRS = "pairs"
 PAIR_SIDE, PAIR_WAITS, PAIR_RELEASES, PAIR_CHECKED = "pair_side", "pair_waits", "pair_releases", "pair_checked"
 # 対象のチケットの抽出条件（`issues.redmine.filter`）が誤っている・読めない・当たるものが無い理由（使えていれば None）。ある間は新しく始めない（#7178）
 FILTER_FAULT = "filter_fault"
+# 設定に、公開の設定から外したキーが残っている理由と直し方の文（無ければ None）。ある間は判断も起動もしない（#7719）
+GONE_KEYS = "gone_keys"
 # メインディレクトリの早送りを見送ったままベースブランチが進んでいるときの、理由・遅れているコミットの数・塞いでいるファイル（#7394）
 MAIN_BEHIND = "main_behind"
 # 計画の、接続できない相手（切れていなければ None）の項目と、計画のリポジトリの、接続の切れで待ったか止まった Issue の項目（`connections`。#7642）
@@ -248,7 +254,7 @@ def new_entry() -> dict[str, Any]:
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
-    `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。`main_behind` は早送りを見送ったままのメインディレクトリの遅れ（遅れていなければ None。#7394）。
+    `filtered` は対象の抽出条件で絞っているか、`filter_fault` はその条件を使えない理由（使えていれば None。#7178）。`gone_keys` は公開の設定から外したキーが残っている理由（#7719）。`main_behind` は早送りを見送ったままのメインディレクトリの遅れ（遅れていなければ None。#7394）。
     `open_pulls` は `ndf run` が作った開いている PR とその上限（`open_pulls`。まだ読めていなければ None。#6979）。
     `planned_pulls` は流すと決めた、人か bot が出した開いている PR と理由（`planned_pulls`。#7119）。運用の Issue の項目は `OPERATIONS` の行に、対になる Issue の組の項目は `PAIRS` の行に書いた（#7175・#7229）。
     `tracker` は Issue の管理先の種類（`tracker.kind_of` の値。まだ読めていないか、設定に無ければ None。#7145）。`themes`・`theme_links` ・テーマの並べ方の項目・`theme_` で始まるほかの項目は行に書いた（#7231・#7241・#7242）。`debts`・`stopping_bugs`・`person_placed`・`split_places` も行に書いた（#7254・#7623）。"""
@@ -262,7 +268,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [],
+        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
     }  # fmt: skip
 
@@ -304,6 +310,11 @@ def release_state(entry: Mapping[str, Any]) -> Optional[str]:
     """起動した版上げの状態。無ければ None。"""
     run = entry.get(RELEASE_RUN)  # 前の形の計画の途中の周には項目が無い
     return None if run is None else str(run["state"])
+
+
+def kept_approval(run: Mapping[str, Any]) -> dict[str, Any]:
+    """起動した版上げの項目 `run` が持つ承認（`APPROVED_HEAD`）。承認していなければ空（#7740）。"""
+    return {APPROVED_HEAD: run[APPROVED_HEAD]} if APPROVED_HEAD in run else {}
 
 
 def failed_pulls(reason: str) -> list[int]:
@@ -365,6 +376,16 @@ def held_here(entry: Mapping[str, Any]) -> list[int]:
 def unapproved_issues(entry: Mapping[str, Any]) -> set[int]:
     """Issue の承認が無いために止まり、承認を待つ Issue（#7680）。前の形の計画の途中の周には項目が無いので空。"""
     return {row["issue"] for row in entry[UNAPPROVED]} if UNAPPROVED in entry else set()
+
+
+def waiting_checks(entry: Mapping[str, Any]) -> set[int]:
+    """題と本文の確かめか承認が済むまで流さない Issue（却下したものを含む。#7597）。前の形の計画の途中の周には項目が無いので空。"""
+    return {row["issue"] for row in entry[ADMISSION]} if ADMISSION in entry else set()
+
+
+def chosen_checks(entry: Mapping[str, Any]) -> set[int]:
+    """`waiting_checks` のうち、流すと選ばれた後に待っているもの。"""
+    return {row["issue"] for row in entry[ADMISSION] if row[CHOSEN]} if ADMISSION in entry else set()
 
 
 def escalated_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -430,16 +451,18 @@ def release_fixes(entry: Mapping[str, Any]) -> set[int]:
     return {f[FILED] for f in release_changes(entry) if f[FILED] is not None}
 
 
-def outside_scope(entry: Mapping[str, Any], numbers: Iterable[int]) -> set[int]:
+def outside_scope(entry: Mapping[str, Any], numbers: Collection[int]) -> set[int]:
     """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でもサブリポジトリの必要な理由でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
     人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。
-    リリースを止めている変更要求の直しの Issue も、人の指示なので入れる（#7280）。"""
+    リリースを止めている変更要求の直しの Issue も、人の指示なので入れる（#7280）。
+    題と本文の確かめか承認を待つ Issue（`waiting_checks`）は、絞りにも名指しにも関わらず外に置く（#7597）。"""
+    gated = set(numbers) & waiting_checks(entry)
     if not narrowed(entry):
-        return set()
+        return gated
     inside = {*entry[INSIDE], *named_in_plan(entry), fix_of(entry), *verify_filed(entry), *open_pulls.planned(entry)}
-    return set(numbers) - inside - release_fixes(entry)
+    return set(numbers) - inside - release_fixes(entry) | gated
 
 
 def verify_filed(entry: Mapping[str, Any]) -> set[int]:

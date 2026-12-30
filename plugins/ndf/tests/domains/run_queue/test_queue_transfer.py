@@ -284,6 +284,71 @@ def test_先が渡し返すと_元が受け取って流せる(sites: tuple[Site,
     assert transfers.given_reason(b.runs, 1) is not None
 
 
+def _give_back(b: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """b が受け取った #1 #2 を渡し返し終えた。"""
+    b.turn()
+    later = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(timespec="seconds")
+    monkeypatch.setattr(transfer_commands.record, "now", lambda: later)
+    b.ndf("--transfer", "1", "2")
+    b.reach_boundary()
+    b.turn()
+
+
+def test_7732_渡し返しても_元が終わらせる_Issue_は元で保留にならず_流れ続ける(
+    sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = sites
+    _given(a)
+    b.ndf("--receive", "1")
+    _give_back(b, monkeypatch)
+    a.records[3].update(status=flow.RUNNING, step="merge")  # 元が承認を受けて、続きを流している
+    got = a.ndf("--receive", "1")
+    a.reach_boundary()
+    assert (got["metrics"], a.running) == ({"received": [1, 2], "held": []}, {3, 4})
+    assert person_holds.held_since(a.folder, a.main) == {}
+    assert set(person_holds.held_since(b.folder, b.main)) == {3, 4}  # 先では、元が終わらせるので保留のまま
+
+
+def test_7732_渡した先が自分で終わらせる_Issue_は_渡し返すと元で保留になる(
+    sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = sites
+    _given(a)
+    b.ndf("--receive", "1")
+    b.launch(b.main, 7)
+    b.records[7].update(status=flow.WAITING, step="approve_merge")
+    _give_back(b, monkeypatch)
+    assert a.ndf("--receive", "1")["metrics"]["held"] == [7]
+
+
+def test_7732_人が自分で保留した_Issue_は_渡し返しても保留のまま残る(sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = sites
+    _given(a)
+    b.ndf("--receive", "1")
+    at = "2026-12-29T00:00:00+00:00"
+    person_holds.add_holds(a.folder, a.main, [4], at)  # 元の人の保留
+    person_holds.add_holds(b.folder, b.main, [6], at)  # 先の人の保留
+    person_holds.remove_holds(b.folder, b.main, [3])  # 先が引き取った後に、先の人が保留し直した
+    person_holds.add_holds(b.folder, b.main, [3], at)
+    _give_back(b, monkeypatch)
+    a.ndf("--receive", "1")
+    assert set(person_holds.held_since(a.folder, a.main)) == {3, 4, 6}
+    assert set(person_holds.held_since(b.folder, b.main)) == {3, 4, 6}
+
+
+def test_7732_受け取った_Issue_をさらに別のマシンへ渡しても_元が終わらせる_Issue_はそこで保留になる(
+    sites: tuple[Site, Site], hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = sites
+    _given(a)
+    b.ndf("--receive", "1")
+    _give_back(b, monkeypatch)
+    section = hub.section(1)
+    assert section is not None and section.finishers() == {3: "a"}
+    b.who = "c"
+    assert b.ndf("--receive", "1")["metrics"]["held"] == [3]
+
+
 def test_7621_取り戻した結果の文は_戻した_Issue_と無視した_Issue_を分けて示す(sites: tuple[Site, Site]) -> None:
     """現状固定（#7621）: 期待値の根拠は、分ける前の実装の出力。"""
     a, _b = sites

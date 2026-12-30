@@ -1,0 +1,7 @@
+{
+  "term": "内部の設定",
+  "code": "internal_setting",
+  "context": "ndf-project-settings",
+  "meaning": "NDF が contracts/ の表に持ち、利用先の設定からは変えられない値。一覧と文書には出ない",
+  "source": "issues/7719/design.md"
+}

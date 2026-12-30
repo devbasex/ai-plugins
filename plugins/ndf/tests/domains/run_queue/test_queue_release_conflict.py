@@ -84,6 +84,15 @@ def test_承認を受けた時から止め_版上げが動く間は触らず_終
     assert not world.holding_release
 
 
+@pytest.mark.parametrize(("approval", "want"), [({shape.APPROVED_HEAD: HEAD}, True), ({}, False)])
+def test_ロックが外れるのを待つ版上げは_人の承認を持つ間だけ止めておく(approval: dict[str, Any], want: bool) -> None:
+    world = Fake([])
+    world.holding_release = True
+    entry = {**shape.new_entry(), "release_run": shape.release_row("minor", shape.BUSY, "ほかが版上げ中", **approval)}
+    answers.guard_release(world, MAIN, entry)  # type: ignore[arg-type]
+    assert world.holding_release is want
+
+
 def test_承認のメッセージを受けたその場で止める(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     world, state = Fake([]), {**shape.initial(), "repos": {MAIN: _asked()}}
     monkeypatch.setitem(plan._ctx, "world", world)

@@ -15,6 +15,8 @@ MAX_EVIDENCE = 20
 # 項目の測定の状態（`status` の値）
 MEASURED, QUESTION, UNKNOWN = "measured", "question", "unknown"
 STATUSES = (MEASURED, QUESTION, UNKNOWN)
+# リポジトリの判定: 新しい（かほとんど空）・中身がある
+NEW, EXISTING = "new", "existing"
 
 
 def measured(value: Any) -> dict[str, Any]:

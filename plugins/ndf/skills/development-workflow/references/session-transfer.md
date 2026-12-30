@@ -117,7 +117,7 @@
 | 手順 3 で止まらない・ロックやラベルを外せない | 同じ `--transfer` をもう一度実行する。やめるなら、元で `ndf supervisor --take-back 12 15` |
 | 手順 4 でセッションを作れない・手順 5 の前に先が止まった | 元で `ndf supervisor --take-back 12 15` |
 | 手順 5 が断られた | 理由を元へ伝えて直す。直らなければ、元で `ndf supervisor --take-back 12 15` |
-| 手順 5 より後に、先を続けられない | 先で `ndf supervisor --transfer 12 15` を打って渡し返し、元で `ndf supervisor --receive 12` を打つ。先が保留していた元の分も保留になるので、元で進める分を `ndf supervisor --unhold <番号>` で外す |
+| 手順 5 より後に、先を続けられない | 先で `ndf supervisor --transfer 12 15` を打って渡し返し、元で `ndf supervisor --receive 12` を打つ。元が終わらせる Issue は、渡し返しても元で保留にならず、そのまま流れる。元で保留になるのは、先が終わらせる番号と、人が保留した番号だけである |
 | 手順 5 より後に、先のセッションが無くなった | 元で `ndf supervisor --take-back 12 15 --receiver-gone`。先のロックが残っていれば、期限（最長 30 分）まで断られるので、過ぎてからもう一度実行する |
 
 ## 引き継ぎの文書

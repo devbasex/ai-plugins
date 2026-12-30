@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.contracts import result
-from ndf.domains.queue import answers, observe, plan, settle, shape, status
+from ndf.domains.queue import answers, observe, plan, release_end, settle, shape, status
 from result_json import last_result
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -109,5 +109,5 @@ def test_MINOR_の承認を待つ間も_ほかのマシンの自動の_PATCH_を
 def test_この版上げの材料が無ければ_取れなかったと書く(told: Optional[dict[str, Any]]) -> None:
     world = Releasing([], [_waiting(BY_PULL)])
     entry = {**shape.new_entry(), "release_run": shape.release_row("minor", shape.RUNNING), "release_told": told}
-    observe._observe_release(world, MAIN, entry)
+    release_end.observe_release(world, MAIN, entry)
     assert {v["state"] for v in _told(entry["release_run"]["approval"]).values()} == {"unavailable"}

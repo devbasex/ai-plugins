@@ -49,7 +49,7 @@ from ndf.domains.hooks import out_of_scope
 from ndf.domains.ask import other_target, play, verify, window
 from ndf.domains.queue import (
     person_holds,
-    approval_world,
+    admission_rows, admission_world, approval_world,
     account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
@@ -155,6 +155,7 @@ def _started_name(key: int) -> str:
 
 class World(
     approval_world.ApprovalOps,
+    admission_world.AdmissionOps,
     debt_world.DebtPatrolOps,
     arrival_world.ArrivalOps,
     connection_world.ConnectionOps,
@@ -190,6 +191,8 @@ class World(
         self._arrived: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
         # リポジトリごとの、作りが済んだかを決めるために GitHub から読んだ値（`built_issues`。`arrivals` とは読み直す時刻が違う。#7246）
         self._built: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
+        # Issue ごとの、題と本文を照らした結果（`admission_world`。#7597）
+        self._contents: dict[tuple[str, int], admission_world.Look] = {}
         self._tidy = tidy_world.Tidier()  # 作業場所とコンテナの片付けの間隔（#6751）
 
     def _git(self, main: str) -> git.Git:
@@ -627,7 +630,7 @@ class World(
         if entry["last"] is not None:
             found = base_span.pulls_merged_after(hub, self._base(main).branch, entry["last"]["at"])
             merged = [{"number": p["number"], "title": p["title"], "body": judge_materials.head(p["body"])} for p in found]
-        return {
+        materials = {
             "repo": hub.repo,
             "rules": self.rules(main),
             "reasons": looked["reasons"],
@@ -654,6 +657,10 @@ class World(
             # `human:` の行を `check:` に直す先の環境（#6488）
             "verify_environments": _read_or_error(lambda: self.verify_settings(main)[1]),
         }
+        # 確かめか承認を待つ Issue は、番号・題・作成した人・待っていることだけを渡す（#7597）
+        told = admission_rows.told_issues(materials) & {r["number"] for r in listed}
+        looked = self.issue_contents(main, told - set(open_pulls.planned(entry)))
+        return admission_rows.hide_waiting(materials, entry, {n: row for n, row in looked.items() if row is not None})
 
     def ab_stops(self, main: str) -> list[dict[str, str]]:
         """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。"""

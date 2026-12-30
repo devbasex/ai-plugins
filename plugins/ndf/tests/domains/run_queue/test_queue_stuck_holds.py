@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import holds, plan, shape, status
+from ndf.domains.queue import holds, issue_rows, plan, shape, status
 from ndf.domains.run import halt, record
 
 from .test_queue_holds import HOLD, WISH, Holding, _send
@@ -56,11 +56,11 @@ def test_止まった_Issue_を人の要望で待たせると_止まりから外
 ) -> None:
     world, entry = _held(tmp_path, stop)
     assert (entry["stuck"], holds.holding(entry)) == ([], {5})
-    assert _rows_of(tmp_path, monkeypatch, 5) == [status.WAITING_ON]
+    assert _rows_of(tmp_path, monkeypatch, 5) == [issue_rows.WAITING_ON]
     world.lines += 1200  # 次の周も判断が回るが、止まった記録から止まりへ置き直さず、流し直さない
     entry = plan.turn(tmp_path, world)["repos"][MAIN]
     assert (entry["stuck"], entry["queue"]) == ([], [])
-    assert _rows_of(tmp_path, monkeypatch, 5) == [status.WAITING_ON]
+    assert _rows_of(tmp_path, monkeypatch, 5) == [issue_rows.WAITING_ON]
     assert world.calls.count(("launch", 5)) == 1
 
 
@@ -77,7 +77,7 @@ def test_待たせている_Issue_が後から止まっても_止まりの行は
     world.states[5] = stop
     entry = plan.turn(tmp_path, world)["repos"][MAIN]
     assert (entry["running"], entry["stuck"], holds.holding(entry)) == ([], [], {5})
-    assert _rows_of(tmp_path, monkeypatch, 5) == [status.WAITING_ON]
+    assert _rows_of(tmp_path, monkeypatch, 5) == [issue_rows.WAITING_ON]
 
 
 @STOPS

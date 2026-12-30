@@ -7,7 +7,7 @@ import sys
 from collections.abc import Mapping
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf.adapters import github
 from ndf.core import places
@@ -20,6 +20,16 @@ APPROVAL_FILE = "release-approval.json"
 def held_record(path: Path) -> dict[str, Any]:
     """承認を待つ記録（`APPROVAL_FILE`）の中身。無ければ空。"""
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def asked_commit(held: Mapping[str, Any]) -> Optional[str]:
+    """承認を待つ記録 `held` の先頭のコミット。版上げの PR を作らない形は、固定したコミット。"""
+    return held.get("head") or held.get("commit")
+
+
+def asked_head(folder: Path) -> Optional[str]:
+    """承認を待つ記録の先頭のコミット（`folder` は `ndf run` の記録の保存先）。記録が無ければ None（#7740）。"""
+    return asked_commit(held_record(folder / APPROVAL_FILE))
 
 
 def asked_for(held: Mapping[str, Any], pull: github.Pull) -> bool:

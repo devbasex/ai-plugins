@@ -35,6 +35,8 @@ from ndf.domains.queue.shape import (
     ANSWERS,
     APPROVALS,
     APPROVED,
+    APPROVED_HEAD,
+    BUSY,
     FACTS,
     RELEASE_ANSWER,
     RELEASE_HELD,
@@ -47,6 +49,7 @@ from ndf.domains.queue.shape import (
     drop_row,
     held_here,
     issue_name,
+    kept_approval,
     release_row,
     release_state,
     replace_row,
@@ -196,9 +199,9 @@ def _remake_release(world: World, main: str, entry: dict[str, Any]) -> bool:
 
 def guard_release(world: World, main: str, entry: Mapping[str, Any]) -> None:
     """版上げの承認を受けたら、その PR と衝突する PR のマージを止める（#7754）。起動した版上げが止めを引き継ぐので、動いている間は触らず、
-    終わったら外す。"""
+    終わったら外す。ロックが外れるのを待つ版上げ（`BUSY`）も、人の承認を持つ間は止めておく（#7740）。"""
     state = release_state(entry)
-    if state == APPROVED:
+    if state == APPROVED or (state == BUSY and kept_approval(entry[RELEASE_RUN])):
         world.hold_for_release(main)
     elif state != RUNNING:
         world.lift_for_release(main)
@@ -260,8 +263,17 @@ def proof_refusal(main: Path, entry: Mapping[str, Any], target: Target) -> Optio
 
 def approve_release(entry: dict[str, Any]) -> None:
     """承認を待つ版上げを承認した版上げにし、同じ幅で続きを起動させる。"""
-    level = entry[RELEASE_RUN]["level"]
-    entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = release_row(level, APPROVED), level, None
+    run = entry[RELEASE_RUN]
+    approved = release_row(run["level"], APPROVED, **{APPROVED_HEAD: run["approval"].get("head")})
+    entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = approved, run["level"], None
+
+
+def release_again(entry: dict[str, Any], run: Mapping[str, Any]) -> None:
+    """始められなかったか一時的な失敗で終わった版上げ `run` を、同じ幅でもう一度起動させる。人が承認していれば承認済みに戻す（#7740）。"""
+    approval = kept_approval(run)
+    entry[RELEASE_RUN], entry["release"] = None, run["level"]
+    if approval:
+        entry[RELEASE_RUN], entry[RELEASE_HELD] = release_row(run["level"], APPROVED, **approval), None
 
 
 def record_answer(entry: dict[str, Any], message: Mapping[str, Any]) -> Optional[str]:

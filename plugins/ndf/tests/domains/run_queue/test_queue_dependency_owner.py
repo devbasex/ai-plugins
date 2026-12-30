@@ -9,7 +9,7 @@ from typing import Any, Optional
 import pytest
 from ndf.domains.queue.dependency_kinds import dependency_files
 from ndf.domains.queue.dependency_owner import owners_of
-from ndf.domains.queue.dependency_services import Repository, read_activities
+from ndf.domains.queue.dependency_services import Activity, Repository, read_activities
 
 NOW = datetime(2026, 12, 30, tzinfo=timezone.utc)
 NPM, WEB, ACTION, PY = "package.json", "web/package.json", ".github/workflows/ci.yml", "pyproject.toml"
@@ -229,3 +229,75 @@ def test_設定か実行の名前を読めなければ_動いていないと決�
 
 def test_ファイルの無い種類は担当を決めない() -> None:
     assert judge(Hub(), DEPENDABOT, ("README.md",)) == {}
+
+
+# --- 現状固定: サービスごとの稼働の記録（構造を変えても `read_activities` の返りが変わらないことを見る。#7742） ---
+
+FILES = (NPM, WEB, ACTION, PY, ".gitmodules")
+
+
+def _pull(login: str, branch: str, body: Optional[str] = "本文") -> dict[str, Any]:
+    head = {"ref": branch, "repo": {"full_name": "o/r"}}
+    return {"title": f"{branch} を上げる", "body": body, "user": {"login": login, "type": "Bot"}, "head": head}
+
+
+def _renovate(hub: Hub, texts: dict[str, str], pulls: Any = ()) -> Activity:
+    return read_activities(hub, Repository(dependency_files(FILES), texts), pulls)[1]  # type: ignore[arg-type]
+
+
+def test_Renovate_の一覧があれば_種類は一覧から決め_時刻は実行と一覧と_PR_のすべてから集める() -> None:
+    items = [item(5, at=40, edits=((3, "renovate"), (1, "outsider"))), item(6, at=7, branch="renovate/lodash", paths=[PY])]
+    found = _renovate(Hub(renovate=[(2, "schedule"), (0.5, "pull_request")], items=items), {**config(), **RENOVATE_CI})
+    times = tuple(datetime.fromisoformat(ago(d)) for d in (2, 3, 7, 40))
+    assert found.beats == {"npm": times}
+    rows = [line for line in BOARD.splitlines() if "lodash" in line]
+    assert (found.service, found.directories, found.offered) == ("Renovate", {}, "\n".join(rows))
+
+
+def test_Renovate_の一覧が無ければ_設定の受け持ちに_PR_の変えたファイルの種類を足す() -> None:
+    hub = Hub(items=[item(6, at=7, branch="renovate/ruff", paths=[PY])])
+    found = _renovate(hub, config(enabledManagers=["npm"]))
+    assert found.beats == dict.fromkeys(("npm", "python"), (datetime.fromisoformat(ago(7)),))
+
+
+def test_Renovate_の設定が無ければ_サブモジュールのほかの種類を受け持つとみなす() -> None:
+    assert set(_renovate(Hub(items=[item(6, at=7, branch="renovate/lodash")]), {}).beats) == {"npm", "python", "github-actions"}
+
+
+def test_開いている_PR_の題と本文を_出している更新の文にし_PR_を出した自分の_App_の記録も数える() -> None:
+    hub = Hub(items=[item(6, "own-app[bot]", at=7, branch="renovate/lodash"), item(8, "own-app[bot]", at=1, branch="other/work")])
+    pulls = [_pull("own-app[bot]", "renovate/lodash", None), _pull("dependabot[bot]", "dependabot/npm/x")]
+    dependabot, renovate = read_activities(hub, Repository(dependency_files((NPM,)), config()), pulls)  # type: ignore[arg-type]
+    assert renovate.offered == "renovate/lodash を上げる\n" and dependabot.offered == "dependabot/npm/x を上げる\n本文"
+    assert renovate.beats == {"npm": (datetime.fromisoformat(ago(7)),)} and dependabot.beats == {}
+
+
+_NPM_OFF = {"matchManagers": ["npm"], "enabled": False}
+_ALL_KINDS = {"npm", "github-actions", "python"}
+
+
+@pytest.mark.parametrize(
+    ("more", "takes", "off", "dropped"),
+    [
+        ({}, _ALL_KINDS, {}, set()),
+        ({"git-submodules": {"enabled": True}}, {*_ALL_KINDS, "submodule"}, {}, set()),
+        ({"ignorePaths": ["web/**"]}, _ALL_KINDS, {}, {WEB}),
+        ({"packageRules": [_NPM_OFF, {**_NPM_OFF, "enabled": True}]}, _ALL_KINDS, {}, set()),
+        ({"packageRules": [_NPM_OFF]}, _ALL_KINDS - {"npm"}, {"npm": "packageRules の enabled: false"}, {NPM, WEB}),
+        ({"packageRules": [_NPM_OFF], "npm": {"enabled": False}}, _ALL_KINDS - {"npm"}, {"npm": "npm の enabled: false"}, {NPM, WEB}),
+        (
+            {"enabledManagers": ["npm", "gomod"], "npm": {"enabled": False}},
+            {"gomod"},
+            {"npm": "npm の enabled: false", **dict.fromkeys(("github-actions", "python", "submodule"), "enabledManagers に無い")},
+            set(FILES),
+        ),
+        ({"enabled": False, "ignorePaths": [NPM]}, set(), dict.fromkeys((*_ALL_KINDS, "submodule"), "enabled: false"), set(FILES)),
+        ({"enabledManagers": []}, set(), dict.fromkeys((*_ALL_KINDS, "submodule"), "enabledManagers に無い"), set(FILES)),
+    ],
+    ids=["既定", "サブモジュール", "一部のパス", "後の規則", "規則", "マネージャーが先", "一覧に無い", "全体", "空の一覧"],
+)
+def test_Renovate_の設定から_受け持つ種類と外した種類とファイルを決める(
+    more: dict[str, Any], takes: set[str], off: dict[str, str], dropped: set[str]
+) -> None:
+    plan = _renovate(Hub(), config(**more)).plan
+    assert (plan.path, plan.takes, plan.off, plan.dropped, plan.unread) == ("renovate.json", takes, off, dropped, None)
