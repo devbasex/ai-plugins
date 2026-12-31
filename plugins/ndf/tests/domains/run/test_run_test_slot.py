@@ -5,16 +5,18 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from ndf.adapters import claude
 from ndf.contracts import limits
+from ndf.domains.queue import run_progress
 from ndf.domains.run import ai, children, order, test_waits
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
+from ndf.testing import command as slot_command
 from ndf.testing import limits as limits_mod
 from ndf.testing import slots, wait_marks
 from ndf.testing.limits import Limits
@@ -107,6 +109,26 @@ def test_status_shows_waiting_for_a_test_only_while_the_test_waits(project, tmp_
             assert order.waiting_text(got, datetime.now(timezone.utc)).startswith("テストのスロットの待機")
             assert str(project) in order.waiting_text(got, datetime.now(timezone.utc))  # スロットを使っている実行（#7737）
         assert test_waits.waiting(folder, NUMBER) is None
+
+
+def test_folder_test_waiting_for_the_slot_is_not_judged_stalled(project, tmp_path, monkeypatch):
+    # 記録が止まりの上限を超えて変わらなくても、子がスロットを待つ間は固まっていると読まない（#7784）
+    folder, now, judged = tmp_path / "records", datetime.now(timezone.utc), []
+    row = {"result": "running", "step": "build", "updated_at": (now - timedelta(days=1)).isoformat()}
+    real_gate = slots.gate
+
+    def looked_at_while_waiting(*args, **kwargs):
+        judged.append(run_progress.stalled_reason({**row, "waiting": test_waits.waiting(folder, NUMBER)}, now))
+        return real_gate(*args, **kwargs)
+
+    monkeypatch.setattr(slots, "gate", looked_at_while_waiting)
+    monkeypatch.chdir(project)
+    with children.owned_by_issue(folder, NUMBER), test_waits.call_marks() as (env, _paused):
+        monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
+        assert slot_command.main(["run", "--", "fakerun tests/unit"]) == 0
+
+    assert judged == [None]
+    assert run_progress.stalled_reason({**row, "waiting": None}, now)  # 待っていなければ固まっている
 
 
 def test_a_mark_left_by_a_dead_process_is_neither_waiting_nor_paused(tmp_path):
