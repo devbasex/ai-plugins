@@ -11,9 +11,9 @@
 直す Issue が閉じていれば開き直し、落ちたチェックが変わったら本文に今の失敗を書く。開けなければ流さない（#6094）。
 
 NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSION`）は、どの工程でも止まりとして数えず、続きを起動する（#5966）。
-必須のチェックが現れずに止まった `ndf run`（`CHECK_MISSING`）は失敗に数えず、`queue.same_failures` 回までは続きを起動し、
+必須のチェックが現れずに止まった `ndf run`（`CHECK_MISSING`）は失敗に数えず、`same_failures` 回までは続きを起動し、
 それでも現れなければ止まりとして判断へ渡す（#6061）。
-プロセスが消えた `ndf run`（`report.LOST`）も、同じ工程で続けて落ちたら `queue.same_failures` 回までは続きを起動し、超えたら止まりとして
+プロセスが消えた `ndf run`（`report.LOST`）も、同じ工程で続けて落ちたら `same_failures` 回までは続きを起動し、超えたら止まりとして
 判断へ渡す。工程が進めば数え直し、中断と新しいバージョンへの切り替えによる続きは数えない（#7330）。
 止まりは種類ごとに数え、同じ失敗が続いたらその種類を流すのをやめる（`failures`。#5893）。
 残りにコードの作業がある `partial` で終わった Issue は、確かめ待ちに置かず計画の `continues` に残りの件数と残し、続きがあることを
@@ -22,7 +22,7 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 動いているのに記録が決まった時間変わらない `ndf run`（`STALLED`）は、`ndf run --stop` と同じ口で止めてから止まりとして判断へ渡す（#5892）。
 止まりを確かめられなければ、プロセスが終わるまで流しているまま残し、スロットを空けない（#6295）。
 止めた `ndf run` が工程の境目に来ずにプロセスごと終わった（固まっていた。`FROZEN`）なら、判断を待たずに止まった工程から流し直す。
-流し直すのは `CHECK_MISSING` と同じく `queue.same_failures` 回までで、超えたら止まりとして判断へ渡す（#6424）。
+流し直すのは `CHECK_MISSING` と同じく `same_failures` 回までで、超えたら止まりとして判断へ渡す（#6424）。
 流している間に `## 着手の条件` へ行が足されて止まった `ndf run`（`claims.ADDED_WAITS`）は止まりにも失敗にも数えず、条件待ち（`start_waits`）に置き、
 揃ったら止まった工程の続きから流す（#6617）。
 同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
@@ -183,7 +183,7 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 
-# 続きを起動する回数に上限（`queue.same_failures`）のある状態
+# 続きを起動する回数に上限（`same_failures`）のある状態
 _LIMITED = (CHECK_MISSING, FROZEN, CUT_OFF, report.LOST)
 
 

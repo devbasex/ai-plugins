@@ -1,6 +1,6 @@
 """`ndf supervisor` の同じ失敗の数え方: 止まりを種類ごとに数え、続いたらその種類を流すのをやめて人に知らせる。
 
-同じ種類の失敗（同じ工程・同じ理由の止まり。時刻・所要時間など実行ごとに変わる値は除いて比べる）が `queue.same_failures` 回続いたら、その種類で止まった Issue をキューへ戻さず、
+同じ種類の失敗（同じ工程・同じ理由の止まり。時刻・所要時間など実行ごとに変わる値は除いて比べる）が `same_failures` 回続いたら、その種類で止まった Issue をキューへ戻さず、
 計画の `repeated` に残す（#5893）。1 つの Issue だけで続く間は共通の原因とみなさず、レフェリーの回数（`referee.TRIES`）で扱う（#7331）。続いたことだけでは原因が NDF のコードにあると確かめられないので、Issue は起票しない
 （起票は `ndf_bug`。#6075）。種類の違う Issue は流し続ける。人が `ndf run --stop` で止めたものは
 失敗ではないので、止まりとして判断へ渡すだけで数えない。前のバージョンが数えた分は計画から外す（`forget_user_stops`。#6017）。
@@ -65,7 +65,7 @@ def same_failure_key(step: Optional[str], reason: Optional[str]) -> str:
 
 
 def count_failure(world: World, main: str, entry: dict[str, Any], number: int, step: Optional[str], reason: Optional[str]) -> list[str]:
-    """止まりを種類ごとに数え、複数の Issue にまたがって `queue.same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
+    """止まりを種類ごとに数え、複数の Issue にまたがって `same_failures` 回に達したらその種類を流すのをやめる。判断へ渡す出来事を返す。"""
     if reason is not None and reason.startswith(_PER_ISSUE):
         return []
     kind = same_failure_key(step, reason)

@@ -12,6 +12,7 @@ import pytest
 
 from ndf.domains.queue import cli, debt_run
 from ndf.domains.queue.world import World
+from ndf.domains.release import ndf_settings
 from ndf.domains.run import debt, lock
 from ndf.domains.run import release as run_release
 from ndf.domains.run.issues import GitHubIssues
@@ -79,7 +80,8 @@ def test_上限を超えなければ起票せずに起点だけを進める(made
 
 def test_行数だけが上限を超え_減らせる指標が無ければ_巡回も版上げも起票せずに理由を返す(made: SimpleNamespace) -> None:
     """満たせない受け入れ条件の Issue を作らない（#7466）。"""
-    _write(made.work, ".ndf/release.json", {"version": 1, "debt": {"paths": ["src"], "max_net_lines": 10}})
+    made.patch.setitem(ndf_settings.DEBT_DEFAULTS, "max_net_lines", 10)
+    _write(made.work, ".ndf/release.json", {"version": 1, "debt": {"paths": ["src"]}})
     (made.work / "src").mkdir()
     git_sandbox.sh(made.work, "add", ".ndf/release.json")
     _grow(made, 6)

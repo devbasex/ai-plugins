@@ -140,7 +140,7 @@ def test_issue_4882_migrate_removes_the_changelog_settings(tmp_path: Path):
 
 
 def test_issue_4882_migrate_keeps_released_read_from_tags(tmp_path: Path):
-    released = {"source": "tags", "pattern": "^v(?P<version>.+)$"}
+    released = {"pattern": "^v(?P<version>.+)$"}
     root = _changelog_repo(tmp_path, released)
     shown = migration.plan(root)
     assert [i["file"] for i in shown["items"]] == ["project", "release"]

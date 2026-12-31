@@ -21,7 +21,7 @@
       "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
     },
     "steps": {
-      "x-ndf": {"class": "command"},
+      "x-ndf": {"class": "command", "public": "guard"},
       "type": "array",
       "description": "コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし",
       "items": {
@@ -86,6 +86,7 @@
       }
     },
     "undistributed": {
+      "x-ndf": {"public": "fact"},
       "type": "array",
       "items": {
         "type": "string"
@@ -93,6 +94,7 @@
       "description": "リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す"
     },
     "bump_undistributed": {
+      "x-ndf": {"public": "choice"},
       "type": "boolean",
       "default": false,
       "description": "リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか"
@@ -100,140 +102,59 @@
     "debt": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default",
+      "description": "ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と、関数・ファイルの大きさと複雑さの上限（#5800）。上限のどれか（NDF が内部で決めるものを含む）を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default",
       "properties": {
         "paths": {
+          "x-ndf": {"public": "fact"},
           "type": "array",
           "items": {"type": "string", "minLength": 1},
           "default": ["."],
           "description": "測るコードの git の pathspec（根からの相対）"
         },
         "exclude": {
+          "x-ndf": {"public": "fact"},
           "type": "array",
           "items": {"type": "string", "minLength": 1},
           "default": ["**/tests/**", "**/test/**", "**/spec/**", "**/specs/**", "**/e2e/**", "**/test_*", "**/*_test.*", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Test.php", "**/*.md", "docs/**", "**/generated/**", "**/*.lock", "**/*-lock.json", "**/*-lock.yaml", "**/go.sum"],
           "description": "paths から外す形（git の glob の pathspec）。既定（テスト・文書・生成物の generated/・lock のファイル）へ足し、行数と重複の数から外す。生成物のディレクトリがほかにあればここへ足す。上書きで既定は外れない（#6682）"
         },
         "max_complexity": {
+          "x-ndf": {"public": "choice", "trouble": "分岐の多い関数が増えて直しにくくなるか、直さなくてよい関数まで直す Issue が立つ"},
           "type": "integer",
           "minimum": 1,
           "default": 15,
           "description": "この複雑度（lizard が数える分岐の数）を超える関数を複雑な関数と数える（#6102）"
         },
-        "max_new_complex": {
-          "type": "integer",
-          "default": 0,
-          "description": "複雑な関数の、前のバージョンからの増えの上限（#6102）"
-        },
         "max_file_lines": {
+          "x-ndf": {"public": "choice", "trouble": "1 つのファイルが大きくなりすぎて読みにくくなるか、分けなくてよいファイルまで分ける"},
           "type": "integer",
           "minimum": 1,
           "default": 800,
           "description": "起票の本文で、分けてよい大きなファイルとして名指しする行数（空行を除く。#6102）"
         },
-        "max_net_lines": {
-          "type": "integer",
-          "default": 300,
-          "description": "コードの行数の増減（追加 − 削除）の上限"
-        },
-        "max_touches": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 3,
-          "description": "1 つのファイルを触ってよいマージした PR の数の上限"
-        },
-        "max_new_duplicates": {
-          "type": "integer",
-          "default": 1,
-          "description": "重複の塊（同じ block_lines 行が 2 か所以上に現れる）の、前のバージョンからの増えの上限"
-        },
-        "block_lines": {
-          "type": "integer",
-          "minimum": 2,
-          "default": 6,
-          "description": "重複の塊の行数（空行を除く）"
-        },
         "max_function_lines": {
+          "x-ndf": {"public": "choice", "trouble": "長い関数が増えて読みにくくなるか、直さなくてよい関数まで直す Issue が立つ"},
           "type": "integer",
           "minimum": 1,
           "default": 100,
           "description": "全体の測りで、関数の行数の上限（#6153）。複雑度の上限は max_complexity"
-        },
-        "max_duplicate_lines": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 10,
-          "description": "全体の測りで、重複 1 件の、2 か所目からの行数の和の上限（#6153）"
-        },
-        "max_unused": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 2,
-          "description": "全体の測りで、1 つのファイルにある使われないコードの候補の件数の上限（#6153）"
-        },
-        "max_places": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 10,
-          "description": "全体の測りの Issue 1 件が受け持つ所の数の上限（#6153）"
-        },
-        "max_place_lines": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 600,
-          "description": "全体の測りの Issue 1 件が受け持つ所の行数の和の上限。1 か所だけで超えるなら、その 1 か所を受け持つ（#6153）"
-        },
-        "max_attempts": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 2,
-          "description": "同じ所を受け持つ Issue がこの回数だけ完了しても上限を超えたままなら、その所の起票をやめる（#6153）。増やすと再び起票する"
         }
       }
     },
     "queue": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）。既定は仮の値で、実績を見て決め直す。書かないキーは default",
+      "description": "ndf supervisor が、自動で出すリリースの間隔（patch_interval_hours。#6076）と、開いたまま持つ PR の数（open_pulls。#6979）を決める値。既定は仮の値で、実績を見て決め直す。書かないキーは default",
       "properties": {
-        "changed_lines": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 1000,
-          "description": "変更の量（git diff --numstat の追加と削除の和。範囲は debt の paths・exclude）"
-        },
-        "merged_pulls": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 10,
-          "description": "デフォルトブランチへマージした PR の数"
-        },
-        "elapsed_hours": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "default": 24,
-          "description": "経過の時間（変更が少なくても止まった Issue を拾う）"
-        },
-        "same_failures": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 3,
-          "description": "同じ種類の失敗（同じ工程・同じ理由の止まり）が複数の Issue にまたがってこの回数続いたら、その種類で止まった Issue を流すのをやめる（起票はしない。#5893）。NDF のバージョンが変わると、流すのをやめた Issue を流し直す（#6292）"
-        },
-        "ci_time_ratio": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1,
-          "default": 0.667,
-          "description": "デフォルトブランチの CI のジョブの直近 5 回の所要時間の中央値が、ワークフローの timeout-minutes のこの割合を超えたら（時間切れで取り消された回があるときも）、ndf supervisor がジョブの名前・中央値・上限・時間切れと失敗の回数を書いた Issue を 1 つ起票する。同じジョブで開いた Issue があれば本文を直すだけにする（#6484）。既定は 2/3"
-        },
         "patch_interval_hours": {
+          "x-ndf": {"public": "choice", "trouble": "細かいリリースが続いて更新の手間が増えるか、直しが利用者へ届くのが遅れる"},
           "type": "number",
           "minimum": 0,
           "default": 2,
           "description": "自動の PATCH を、前のバージョンから何時間は出さずにまとめるか（#6076）。0 なら待たない。利用先が待っている直しがあるときと、人が出すと回答したときは待たない"
         },
         "open_pulls": {
+          "x-ndf": {"public": "choice", "trouble": "開いたままの PR が増えて、衝突の解消に追われる"},
           "type": "integer",
           "minimum": 1,
           "default": 6,

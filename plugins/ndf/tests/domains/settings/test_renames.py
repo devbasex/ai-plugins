@@ -48,6 +48,22 @@ def test_rename_table_matches_the_schemas():
         "queue-theme-mix-left",
         "run-conflicts",
         "run-repairs",
+        "instructions-released-source",
+        "release-debt-block-lines",
+        "release-debt-max-attempts",
+        "release-debt-max-duplicate-lines",
+        "release-debt-max-net-lines",
+        "release-debt-max-new-complex",
+        "release-debt-max-new-duplicates",
+        "release-debt-max-place-lines",
+        "release-debt-max-places",
+        "release-debt-max-touches",
+        "release-debt-max-unused",
+        "release-queue-changed-lines",
+        "release-queue-elapsed-hours",
+        "release-queue-merged-pulls",
+        "release-queue-same-failures",
+        "release-queue-ci-time-ratio",
     ]
     for r in rows:
         if r.new is None:
@@ -68,7 +84,7 @@ def test_tokens_unescape_reference_tokens():
 # --- 消す行（#4882。受け入れ条件 13・14）-----------------------------------------------
 
 CHANGELOG_RELEASED = {"source": "changelog", "path": "CHANGELOG.md", "pattern": "^## (?P<version>.+)$"}
-TAGS_RELEASED = {"source": "tags", "pattern": "^v(?P<version>.+)$"}
+TAGS_RELEASED = {"pattern": "^v(?P<version>.+)$"}
 
 
 def _removed_settings() -> dict[str, tuple[dict[str, Any], str]]:
@@ -96,7 +112,7 @@ def test_issue_4882_removed_settings_fail_the_schema_and_migrate_removes_them(fi
     assert [(op["op"], op["path"]) for op in patch] == [("test", pointer), ("remove", pointer)]
     assert _errors(file, got) == []
     assert renames.old_keys(file, got) == []
-    assert [(k.old, k.new) for k in renames.old_keys(file, data)] == [(pointer, None)]
+    assert (pointer, None) in [(k.old, k.new) for k in renames.old_keys(file, data)]
 
 
 @pytest.mark.parametrize("file", ["release", "project", "instructions"])
@@ -108,11 +124,11 @@ def test_issue_4882_old_keys_detail_says_the_key_is_removed(file: str, tmp_path:
     assert f".ndf/{file}.json" in text and f"ndf settings migrate --root {tmp_path}" in text
 
 
-def test_issue_4882_released_from_tags_is_kept():
-    data = {"version": 1, "released": dict(TAGS_RELEASED)}
-    assert _errors("instructions", data) == []
-    assert renames.old_keys("instructions", data) == []
-    assert renames.migrate("instructions", data) == (data, [])
+def test_タグの読み方を書いた設定からは_値が_1_つだけの_source_だけを消す():
+    """`released` ごと消すのは CHANGELOG の読み方だけ（#4882・#7759）。"""
+    got, _patch = renames.migrate("instructions", {"version": 1, "released": {"source": "tags", **TAGS_RELEASED}})
+    assert got == {"version": 1, "released": TAGS_RELEASED}
+    assert _errors("instructions", got) == [] and renames.old_keys("instructions", got) == []
 
 
 def test_issue_3881_reviews_fail_the_schema_and_migrate_removes_them(tmp_path: Path):

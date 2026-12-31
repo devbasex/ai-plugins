@@ -9,8 +9,8 @@
 | `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`・`github_auth`）。`command` の `{version}` は出すバージョンに置き換える。段階 `prepare` は書いたファイルを版上げのコミットに入れ（#6834）、段階 `report` は標準出力を版上げの PR の本文に載せる | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
-| `debt` | `ndf run --release` の最後に負債を測る範囲と量（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822） | スキーマの `default` |
-| `queue` | `ndf supervisor` が判断を回す起点の値（#5880。`domains.queue.trigger`） | スキーマの `default` |
+| `debt` | `ndf run --release` の最後に負債を測る範囲と、関数・ファイルの大きさの上限（#5800。`domains.run.debt`）。`exclude` は既定へ足す（#5822）。ほかの上限は内部の値（`contracts/domains/release-bounds.json`）を合わせて返す | スキーマの `default` |
+| `queue` | 自動のリリースの間隔と、開いたまま持つ PR の数。判断を回す起点（#5880。`domains.queue.trigger`）と同じ失敗の回数は内部の値を合わせて返す | スキーマの `default` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の
@@ -29,6 +29,7 @@ from pathlib import Path
 from ndf import contracts
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
+from ndf.contracts import facts
 from ndf.core import places, settings
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.settings import renames
@@ -46,10 +47,23 @@ STAGES = tuple(_STEP_SCHEMA["stage"]["enum"])
 PREPARE = "prepare"
 # 手順の時間の既定（秒）
 DEFAULT_TIMEOUT = _STEP_SCHEMA["timeout_seconds"]["default"]
-# 負債を測る範囲と量の既定（#5800）
-DEBT_DEFAULTS = {k: v["default"] for k, v in _SCHEMA["debt"]["properties"].items()}
-# 判断を回す起点の既定（#5880）
-QUEUE_DEFAULTS = {k: v["default"] for k, v in _SCHEMA["queue"]["properties"].items()}
+
+
+def _public_defaults(section: str) -> dict:
+    """設定に書けるキーと既定の値。"""
+    return {k: v["default"] for k, v in _SCHEMA[section]["properties"].items()}
+
+
+def _bounds(section: str) -> dict:
+    """NDF が内部で決める値（設定では変えられない。#7719）。"""
+    return {row["id"]: row["value"] for row in facts.rows("release-bounds", section=section)}
+
+
+# 設定に書ける、負債を測る範囲と上限（#5800）と、計画の値（#5880）の既定
+_PUBLIC_DEBT, _PUBLIC_QUEUE = _public_defaults("debt"), _public_defaults("queue")
+# 内部の値も合わせた、設定を書かないときの値
+DEBT_DEFAULTS = {**_PUBLIC_DEBT, **_bounds("debt")}
+QUEUE_DEFAULTS = {**_PUBLIC_QUEUE, **_bounds("queue")}
 # 無くした `queue` のキー（#7752）。残っていても止めずに外し、`unused` で名前を知らせる
 _UNUSED_QUEUE_KEYS = ("authors", "go_label")
 # 手順のコマンドで出すバージョンに置き換える語
@@ -136,14 +150,14 @@ def _queue_section(raw: dict) -> dict:
     """設定に書いてある `queue`。"""
     queue = _value(raw, "queue", {})
     if not isinstance(queue, dict):
-        raise NdfSettingsError(f"queue は {', '.join(QUEUE_DEFAULTS)} を持つオブジェクト")
+        raise NdfSettingsError(f"queue は {', '.join(_PUBLIC_QUEUE)} を持つオブジェクト")
     return queue
 
 
 def _queue_settings(raw: dict) -> dict:
     """`queue` の値（書かないキーは既定。無くしたキーは除く）。"""
     queue = {k: v for k, v in _queue_section(raw).items() if k not in _UNUSED_QUEUE_KEYS}
-    if unknown := sorted(set(queue) - set(QUEUE_DEFAULTS)):
+    if unknown := sorted(set(queue) - set(_PUBLIC_QUEUE)):
         raise NdfSettingsError(f"queue に知らないキーがある（{settings.UNKNOWN}）: {', '.join(unknown)}")
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 for v in queue.values()):
         raise NdfSettingsError("queue の値は正の数")
@@ -168,8 +182,8 @@ def _parse(raw: dict, root: Path) -> NdfSettings:
     if not isinstance(flag, bool):
         raise NdfSettingsError("bump_undistributed は真偽")
     debt = _value(raw, "debt", {})
-    if not isinstance(debt, dict) or set(debt) - set(DEBT_DEFAULTS):
-        raise NdfSettingsError(f"debt は {', '.join(DEBT_DEFAULTS)} を持つオブジェクト")
+    if not isinstance(debt, dict) or set(debt) - set(_PUBLIC_DEBT):
+        raise NdfSettingsError(f"debt は {', '.join(_PUBLIC_DEBT)} を持つオブジェクト")
     exclude = [*DEBT_DEFAULTS["exclude"], *_strings(debt, "exclude", ())]  # 既定（テストと文書）へ足す。上書きで外さない（#5822）
     return NdfSettings(
         tuple(_step(s) for s in steps),
@@ -196,10 +210,13 @@ def load(root: Path) -> NdfSettings:
     return _parse(raw, root)
 
 
-def load_at(repo_git: git_mod.Git, commit: str) -> NdfSettings:
+def load_at(repo_git: git_mod.Git, commit: str, *, skip_dropped: bool = False) -> NdfSettings:
     """コミット `commit` の設定を、作業場所へ取り出さずに読む（git の起動は 1 回）。無ければ既定の設定。
 
-    `--prs` で PR を入れて組むときに、固定した本番ブランチの先頭の設定を読むのに使う（PR 5177 の r7-7）。"""
+    `--prs` で PR を入れて組むときに、固定した本番ブランチの先頭の設定を読むのに使う（PR 5177 の r7-7）。
+
+    `skip_dropped` は、外したキーを除いて読む。外したキーに当たる値（`debt`・`queue`）を使わない組み立てが、キーを消す変更そのものを
+    出すときに、まだキーの残る本番ブランチの設定で止まらないようにする（#7759）。"""
     rel = places.file_relpath("release")
     (blob,) = repo_git.blobs(f"{commit}:{rel}")
     if blob is None:
@@ -210,7 +227,7 @@ def load_at(repo_git: git_mod.Git, commit: str) -> NdfSettings:
         raise NdfSettingsError(f"{commit[:12]} の {rel} を読めない: {exc}") from None
     if not isinstance(raw, dict):
         raise NdfSettingsError(f"{commit[:12]} の {rel} が JSON のオブジェクトでない")
-    return _parse(raw, repo_git.workdir())
+    return _parse(renames.without_dropped("release", raw) if skip_dropped else raw, repo_git.workdir())
 
 
 def step_env(environ: Mapping[str, str], github_auth: bool = False) -> dict[str, str]:

@@ -6,9 +6,8 @@ from __future__ import annotations
 from typing import Any
 
 from ndf.domains.queue import ci_jobs, ci_time, shape
-from ndf.domains.release import ndf_settings
 
-from .test_queue_plan import LIMITS, MAIN, Fake
+from .test_queue_plan import MAIN, Fake
 
 WORKFLOW = """
 on: push
@@ -22,11 +21,6 @@ jobs:
   lint:
     runs-on: ubuntu-latest
 """
-
-
-class Timed(Fake):
-    def limits(self, main: str) -> dict[str, Any]:
-        return {**LIMITS, ci_time.RATIO: ndf_settings.QUEUE_DEFAULTS[ci_time.RATIO]}
 
 
 def _row(minutes: float, conclusion: str = "success", job: str = "e2e (1)") -> dict[str, Any]:
@@ -85,13 +79,13 @@ def test_ランナーが付き上限に達したジョブは_今までどおり�
     assert (slow["timeouts"], slow["failures"]) == (1, 0)
 
 
-def test_既定の割合は上限の_3_分の_2() -> None:
-    slow = ci_time.slow_jobs([_row(10.1)] * 5, ndf_settings.QUEUE_DEFAULTS[ci_time.RATIO])
-    fast = ci_time.slow_jobs([_row(9.9)] * 5, ndf_settings.QUEUE_DEFAULTS[ci_time.RATIO])
+def test_割合は上限の_3_分の_2() -> None:
+    slow = ci_time.slow_jobs([_row(10.1)] * 5, ci_time.RATIO)
+    fast = ci_time.slow_jobs([_row(9.9)] * 5, ci_time.RATIO)
     assert [s["job"] for s in slow] == ["e2e (1)"] and fast == []
 
 
-def test_中央値は直近の回だけで取り_割合は設定で変えられる() -> None:
+def test_中央値は直近の回だけで取り_割合を超えたものだけを返す() -> None:
     rows = [_row(11), _row(11), _row(11), _row(4), _row(4), _row(14), _row(14)]  # 新しい順。直近 5 回の中央値は 11 分
     assert ci_time.slow_jobs(rows, 0.7)[0]["median"] == 660
     assert ci_time.slow_jobs(rows, 0.8) == []
@@ -104,7 +98,7 @@ def test_時間切れの取り消しは失敗と分けて数え_中央値が低�
 
 
 def test_上限に近いジョブを_1_つ起票し_同じジョブでは重ねて起票せず本文を直す() -> None:
-    world = Timed([])
+    world = Fake([])
     world.ci = {"run": 7, "branch": "main", "jobs": [_row(11), _row(12, "cancelled"), _row(11), _row(3, job="lint")]}
     entry = shape.new_entry()
     ci_time.watch_ci_time(world, MAIN, entry)
@@ -118,7 +112,7 @@ def test_上限に近いジョブを_1_つ起票し_同じジョブでは重ね�
 
 
 def test_1_回の読み取りで多くのジョブが当たれば_Issue_を_1_つにまとめる() -> None:
-    world = Timed([])
+    world = Fake([])
     world.ci = {"run": 7, "branch": "main", "jobs": [_row(15.5, "cancelled", job=f"e2e ({i})") for i in range(1, 20)]}
     entry = shape.new_entry()
     ci_time.watch_ci_time(world, MAIN, entry)
@@ -127,7 +121,7 @@ def test_1_回の読み取りで多くのジョブが当たれば_Issue_を_1_�
 
 
 def test_起票した_Issue_が閉じていれば起票し直す() -> None:
-    world = Timed([])
+    world = Fake([])
     world.ci = {"run": 8, "branch": "main", "jobs": [_row(11)]}
     world.closed.add(900)
     entry = {**shape.new_entry(), "ci_time": {"run": 7, "issues": {"CI / e2e (1)": 900}}}
@@ -136,7 +130,7 @@ def test_起票した_Issue_が閉じていれば起票し直す() -> None:
 
 
 def test_現状固定_読めなければ_標準エラーへ出し_次の間隔で同じ実行を読み直す(capsys: Any) -> None:
-    world = Timed([])
+    world = Fake([])
     world.ci = {"run": 8, "branch": "main", "jobs": [_row(11)]}
     entry = shape.new_entry()
 

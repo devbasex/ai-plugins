@@ -20,6 +20,7 @@ from ndf.adapters import github
 from ndf.adapters.github_merge import MERGE_COMMIT, MERGE_QUEUE_PENDING, MergeOutcome
 from ndf.core import places
 from ndf.domains.queue import release_run
+from ndf.domains.release import ndf_settings
 from ndf.domains.run import lock, release_approval, release_held
 from ndf.domains.run import release as run_release
 from ndf.domains.records.usage_decide import Usage
@@ -239,7 +240,7 @@ def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(run_release.github, "client", lambda: None)
     monkeypatch.setattr(run_release.github, "GitHub", lambda *_: hub)
     monkeypatch.setattr(run_release.time, "sleep", lambda _: pytest.fail("待たずに終わるはず"))
-    return SimpleNamespace(work=work, origin=origin, hub=hub)
+    return SimpleNamespace(work=work, origin=origin, hub=hub, patch=monkeypatch)
 
 
 def test_version_is_written_and_released(made: SimpleNamespace) -> None:
@@ -549,10 +550,12 @@ def test_sync_pull_made_by_another_run_is_used(made: SimpleNamespace, monkeypatc
 
 def _debt_over_the_limit(made: SimpleNamespace) -> None:
     """前のバージョンから増えたコードが、負債の量（`max_net_lines`）を超える変更を main へ入れる。"""
+    made.patch.setitem(ndf_settings.DEBT_DEFAULTS, "max_net_lines", 10)
+    made.patch.setitem(ndf_settings.DEBT_DEFAULTS, "block_lines", 3)
     _write(
         made.work,
         ".ndf/release.json",
-        {"version": 1, "debt": {"paths": ["src"], "exclude": ["**/*.json"], "max_net_lines": 10, "block_lines": 3}},
+        {"version": 1, "debt": {"paths": ["src"], "exclude": ["**/*.json"]}},
     )
     code = "".join(f"value_{i} = {i}\n" for i in range(4))
     (made.work / "src").mkdir()

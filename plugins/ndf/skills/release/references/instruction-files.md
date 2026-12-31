@@ -79,8 +79,7 @@
   "imports": {
     "CLAUDE.md": {"AGENTS.md": "現行の規約そのもので、毎回要る"}
   },
-  "released": {"source": "tags",
-               "pattern": "^v(?P<version>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)$"},
+  "released": {"pattern": "^v(?P<version>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)$"},
   "decisions": "docs/version-decisions.md",
   "pending_marker": "の次のバージョンで",
   "budget": {"bytes": 24000}
@@ -96,7 +95,7 @@
 | `version` | 必須 | 設定の形のバージョン |
 | `files` | `["AGENTS.md", "CLAUDE.md", "KIRO.md"]` | 走査する指示書の名前。**書くと既定を置き換える**（足し込みではない） |
 | `imports` | 未指定 | 許可する@インポート。**`{}` は「許可が 1 つも無い」**で、未指定とは別の値 |
-| `released` | 無し | リリース済みバージョンの取り出し方（`tags`） |
+| `released` | 無し | リリース済みバージョンを git のタグから取り出す正規表現（`pattern`） |
 | `decisions` | 無し | 退避先の文書。指摘の文面に出す |
 | `pending_marker` | 無し | バージョンが決まる前の段落のマーカー。**空文字列は設定の不正** |
 | `budget` | 無し | `{"bytes": <整数>}`。ルート指示書 1 本あたりの上限 |

@@ -1,0 +1,26 @@
+{
+  "summary": "負債を測る上限・1 件の Issue で直す量と、ndf supervisor が判断を回す起点・同じ失敗で流すのをやめる回数（#7719）。NDF が実績を見て調整する内部の値で、利用先の設定では変えられない。リリースの設定の読み手（ndf.domains.release.ndf_settings）が、公開の設定（.ndf/release.json の debt・queue）の値と合わせて返す",
+  "owner": "D2（contracts/domains）",
+  "shared_names": true,
+  "columns": {
+    "section": {"type": "string", "summary": "合わせる先の区分（debt・queue）"},
+    "value": {"type": "integer", "summary": "使う値"},
+    "summary": {"type": "string", "summary": "何を決める値か"}
+  },
+  "rows": [
+    {"id": "block_lines", "section": "debt", "value": 6, "summary": "重複の塊の行数（空行を除く）"},
+    {"id": "max_attempts", "section": "debt", "value": 2, "summary": "同じ所を受け持つ Issue がこの回数だけ完了しても上限を超えたままなら、その所の起票をやめる（#6153）。増やすと再び起票する"},
+    {"id": "max_duplicate_lines", "section": "debt", "value": 10, "summary": "全体の測りで、重複 1 件の、2 か所目からの行数の和の上限（#6153）"},
+    {"id": "max_net_lines", "section": "debt", "value": 300, "summary": "コードの行数の増減（追加 − 削除）の上限"},
+    {"id": "max_new_complex", "section": "debt", "value": 0, "summary": "複雑な関数の、前のバージョンからの増えの上限（#6102）"},
+    {"id": "max_new_duplicates", "section": "debt", "value": 1, "summary": "重複の塊（同じ block_lines 行が 2 か所以上に現れる）の、前のバージョンからの増えの上限"},
+    {"id": "max_place_lines", "section": "debt", "value": 600, "summary": "全体の測りの Issue 1 件が受け持つ所の行数の和の上限。1 か所だけで超えるなら、その 1 か所を受け持つ（#6153）"},
+    {"id": "max_places", "section": "debt", "value": 10, "summary": "全体の測りの Issue 1 件が受け持つ所の数の上限（#6153）"},
+    {"id": "max_touches", "section": "debt", "value": 3, "summary": "1 つのファイルを触ってよいマージした PR の数の上限"},
+    {"id": "max_unused", "section": "debt", "value": 2, "summary": "全体の測りで、1 つのファイルにある使われないコードの候補の件数の上限（#6153）"},
+    {"id": "changed_lines", "section": "queue", "value": 1000, "summary": "判断を回す起点: 変更の量（git diff --numstat の追加と削除の和。範囲は debt の paths・exclude）"},
+    {"id": "elapsed_hours", "section": "queue", "value": 24, "summary": "判断を回す起点: 経過の時間（変更が少なくても止まった Issue を拾う）"},
+    {"id": "merged_pulls", "section": "queue", "value": 10, "summary": "判断を回す起点: デフォルトブランチへマージした PR の数"},
+    {"id": "same_failures", "section": "queue", "value": 3, "summary": "同じ種類の失敗（同じ工程・同じ理由の止まり）が複数の Issue にまたがってこの回数続いたら、その種類で止まった Issue を流すのをやめる（起票はしない。#5893）。NDF のバージョンが変わると、流すのをやめた Issue を流し直す（#6292）"}
+  ]
+}

@@ -114,7 +114,7 @@ worktree・チーム・公開・[instructions.schema.json](../../contracts/schem
 | `files` | array of string | — | — | 任意 | 走査する指示書の名前。/ を含まない値はファイル名の一致、含む値は根からの相対パスの一致。書くと既定の 3 つ（AGENTS.md / CLAUDE.md / KIRO.md）を置き換える |
 | `imports` | object | — | — | 任意 | 許可する@インポート。キーは根からの相対パス、値は {参照先: 理由}。書けば許可の外を指摘する。{} は「許可が 1 つも無い」で、未指定とは別の値 |
 | `pending_marker` | string | — | — | 任意 | バージョンが決まる前の段落の目印（例: の次のバージョンで）。空文字列は設定の不正 |
-| `released` | object | — | — | 任意 | リリース済みバージョンの取り出し方。pattern は名前付きの捕捉 (?P<version>…) を 1 つ持つ |
+| `released` | object | — | — | 任意 | リリース済みバージョンの git のタグからの取り出し方。pattern は名前付きの捕捉 (?P<version>…) を 1 つ持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "files": ["AGENTS.md", "CLAUDE.md"], "budget": {"bytes": 24000}}`
@@ -242,8 +242,8 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
-| `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default |
-| `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
+| `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と、関数・ファイルの大きさと複雑さの上限（#5800）。上限のどれか（NDF が内部で決めるものを含む）を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default |
+| `queue` | object | — | — | 任意 | ndf supervisor が、自動で出すリリースの間隔（patch_interval_hours。#6076）と、開いたまま持つ PR の数（open_pulls。#6979）を決める値。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |

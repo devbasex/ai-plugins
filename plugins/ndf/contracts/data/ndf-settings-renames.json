@@ -134,6 +134,149 @@
       "issue": 7719,
       "reason": "internal",
       "then": 3
+    },
+    {
+      "id": "instructions-released-source",
+      "file": "instructions",
+      "old": "/released/source",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant"
+    },
+    {
+      "id": "release-debt-block-lines",
+      "file": "release",
+      "old": "/debt/block_lines",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 6
+    },
+    {
+      "id": "release-debt-max-attempts",
+      "file": "release",
+      "old": "/debt/max_attempts",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 2
+    },
+    {
+      "id": "release-debt-max-duplicate-lines",
+      "file": "release",
+      "old": "/debt/max_duplicate_lines",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 10
+    },
+    {
+      "id": "release-debt-max-net-lines",
+      "file": "release",
+      "old": "/debt/max_net_lines",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 300
+    },
+    {
+      "id": "release-debt-max-new-complex",
+      "file": "release",
+      "old": "/debt/max_new_complex",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 0
+    },
+    {
+      "id": "release-debt-max-new-duplicates",
+      "file": "release",
+      "old": "/debt/max_new_duplicates",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 1
+    },
+    {
+      "id": "release-debt-max-place-lines",
+      "file": "release",
+      "old": "/debt/max_place_lines",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 600
+    },
+    {
+      "id": "release-debt-max-places",
+      "file": "release",
+      "old": "/debt/max_places",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 10
+    },
+    {
+      "id": "release-debt-max-touches",
+      "file": "release",
+      "old": "/debt/max_touches",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 3
+    },
+    {
+      "id": "release-debt-max-unused",
+      "file": "release",
+      "old": "/debt/max_unused",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 2
+    },
+    {
+      "id": "release-queue-changed-lines",
+      "file": "release",
+      "old": "/queue/changed_lines",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 1000
+    },
+    {
+      "id": "release-queue-elapsed-hours",
+      "file": "release",
+      "old": "/queue/elapsed_hours",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 24
+    },
+    {
+      "id": "release-queue-merged-pulls",
+      "file": "release",
+      "old": "/queue/merged_pulls",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 10
+    },
+    {
+      "id": "release-queue-same-failures",
+      "file": "release",
+      "old": "/queue/same_failures",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 3
+    },
+    {
+      "id": "release-queue-ci-time-ratio",
+      "file": "release",
+      "old": "/queue/ci_time_ratio",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 0.667
     }
   ]
 }

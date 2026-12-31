@@ -104,6 +104,55 @@ def test_release_settings_are_read_from_the_working_directory_not_the_main_one(t
     assert decl_mod.load(main).bump_undistributed is False
 
 
+# 公開の設定から外す前の既定（#7759）。内部の表の値を変えたら、ここも直す
+INTERNAL_DEBT = {
+    "block_lines": 6,
+    "max_attempts": 2,
+    "max_duplicate_lines": 10,
+    "max_net_lines": 300,
+    "max_new_complex": 0,
+    "max_new_duplicates": 1,
+    "max_place_lines": 600,
+    "max_places": 10,
+    "max_touches": 3,
+    "max_unused": 2,
+}
+INTERNAL_QUEUE = {"changed_lines": 1000, "elapsed_hours": 24, "merged_pulls": 10, "same_failures": 3}
+
+
+@pytest.mark.parametrize("written", [None, {"debt": {"max_complexity": 20}, "queue": {"open_pulls": 9}}])
+def test_内部の値は_設定を書いても書かなくても外す前の既定のまま返る(tmp_path: Path, written: dict[str, Any] | None) -> None:
+    root = init_repo(tmp_path / "repo")
+    if written is not None:
+        write_json(root / ".ndf" / "release.json", {"version": 1, **written})
+    got = decl_mod.load(root)
+    public_debt = {"max_complexity": 15 if written is None else 20, "max_file_lines": 800, "max_function_lines": 100}
+    assert {k: v for k, v in got.debt.items() if k not in ("paths", "exclude")} == {**INTERNAL_DEBT, **public_debt}
+    assert got.queue == {**INTERNAL_QUEUE, "patch_interval_hours": 2, "open_pulls": 6 if written is None else 9}
+
+
+@pytest.mark.parametrize(("section_name", "key"), [*(("debt", k) for k in INTERNAL_DEBT), *(("queue", k) for k in INTERNAL_QUEUE)])
+def test_内部の値を設定に書くと_使わずに外した項目として止まる(tmp_path: Path, section_name: str, key: str) -> None:
+    root = init_repo(tmp_path / "repo")
+    write_json(root / ".ndf" / "release.json", {"version": 1, section_name: {key: 77}})
+    with pytest.raises(decl_mod.NdfSettingsError, match=f"/{section_name}/{key} は消す"):
+        decl_mod.load(root)
+
+
+def test_組み立ては_まだ外したキーの残る本番ブランチの設定からも手順を読む(tmp_path: Path) -> None:
+    """キーを消す変更そのものを `--prs` で出せる。負債と計画の読み手は、外したキーで止まる。"""
+    root = init_repo(tmp_path / "repo")
+    step = {"name": "記録", "stage": "production", "command": ["true"]}
+    write_json(root / ".ndf" / "release.json", {"version": 1, "steps": [step], "debt": {"max_touches": 9}})
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-q", "-m", "設定")
+    repo_git = git_mod.Git(root)
+    got = decl_mod.load_at(repo_git, "HEAD", skip_dropped=True)
+    assert [s.name for s in got.steps] == ["記録"] and got.debt["max_touches"] == INTERNAL_DEBT["max_touches"]
+    with pytest.raises(decl_mod.NdfSettingsError, match="/debt/max_touches は消す"):
+        decl_mod.load_at(repo_git, "HEAD")
+
+
 def test_release_settings_outside_git_stop_instead_of_defaulting(tmp_path: Path) -> None:
     with pytest.raises(decl_mod.NdfSettingsError):
         decl_mod.load(tmp_path)
