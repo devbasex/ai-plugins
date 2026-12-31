@@ -455,6 +455,14 @@ def is_watch(row: Mapping[str, Any]) -> bool:
     return any(label["name"] == WATCH_LABEL for label in row["labels"])
 
 
+def without_watch(
+    opened: Sequence[Mapping[str, Any]], progress: Sequence[Mapping[str, Any]]
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """開いている Issue の一覧 `opened` と `ndf run` の進み具合の行 `progress` から、検証困難から切り出した Issue を除いたもの。"""
+    watched = {f"#{r['number']}" for r in opened if is_watch(r)}
+    return [r for r in opened if not is_watch(r)], [r for r in progress if r["name"] not in watched]
+
+
 def watch_queries(body: str) -> list[str]:
     """切り出した Issue の本文の、検知の検索（`## 着手の条件` と `## 期待と違ったことを見る行` の `count:`）。"""
     rows = [*start_conditions.read_conditions(body), *_failure_marks(body)]

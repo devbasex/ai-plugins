@@ -403,13 +403,18 @@ def settle_release_answer(
     if release_state(entry) == WAITING:
         return _settle_release_approval(world, main, entry, answer, wishes, errors)
     if release_state(entry) == APPROVED:
-        # 承認した版上げの続きを起動するまで、ほかの版上げに置き換えない。流し直しの間隔を待つ間の「まだ出さない」だけは受け取る（#7740）
-        if level is None and _takes_reply(entry, answer, level, wishes, errors):
-            entry[RELEASE_RUN] = entry["release"] = entry[RELEASE_ANSWER] = None
-            entry[RELEASE_STOP] = _stop(world, main, entry, answer, errors)
-        return
+        return _settle_approved(world, main, entry, answer, wishes, errors)
     _settle_level(world, main, entry, judged, wishes, errors)
     _keep_told(entry, answer)
+
+
+def _settle_approved(
+    world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], errors: list[str]
+) -> None:
+    """承認した版上げの続きを起動するまで、ほかの版上げに置き換えない。流し直しの間隔を待つ間の「まだ出さない」だけは受け取る（#7740）。"""
+    if answer["release"] is None and _takes_reply(entry, answer, None, wishes, errors):
+        entry[RELEASE_RUN] = entry["release"] = entry[RELEASE_ANSWER] = None
+        entry[RELEASE_STOP] = _stop(world, main, entry, answer, errors)
 
 
 def _takes_reply(

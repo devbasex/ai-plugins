@@ -16,7 +16,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from itertools import dropwhile, takewhile
 from typing import Any
 
-from ndf.domains.queue import split_places
+from ndf.domains.queue import debt_first, split_places
 from ndf.domains.queue.open_pulls import PLANNED
 from ndf.domains.queue.shape import (
     NAMED,
@@ -101,6 +101,13 @@ def mix(queue: Sequence[int], verify: Collection[int]) -> dict[str, Any]:
     want = sum(1 for n in interleave(normal, checks)[:size] if n in verify)
     counts = {"normal": len(normal), "verify": len(checks), "head": size, "head_verify": head, "want_verify": want}
     return {**counts, "skewed": abs(head - want) >= SKEW}
+
+
+def mix_material(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """判断の材料に載せる、確かめの Issue とキューのかたより。かたよりは、先に流すリファクタリングの組の後ろで測る（#6624・#7254）。"""
+    checks = verify_filed(entry)
+    rest = debt_first.split_queue(entry)[1] if "queue" in entry else []
+    return {"verify_issues": sorted(checks), **mix(rest, checks)}
 
 
 def balance(queue: Sequence[int], verify: Collection[int], pinned: Collection[int]) -> list[int]:

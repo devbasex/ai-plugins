@@ -114,7 +114,18 @@ def _chapters(text: str) -> list[list[tuple[int, str]]]:
 
 
 def _table_cells(chapter: Sequence[tuple[int, str]]) -> list[_Cell]:
-    """章の表の行。"""
+    """章の表の行。同じ位置の行が重なれば `Unusable`。"""
+    cells: list[_Cell] = []
+    for number, row in _setting_rows(chapter):
+        cell = _table_cell(row, f"{number + 1} 行目")
+        if any(cell.overlaps(c) for c in cells):
+            raise Unusable(f"{number + 1} 行目: 同じ位置の行が重なる")
+        cells.append(cell)
+    return cells
+
+
+def _setting_rows(chapter: Sequence[tuple[int, str]]) -> list[tuple[int, list[str]]]:
+    """章の表の、見出しと罫線の後の行（行の番号・セル）。表の形が違えば `Unusable`。"""
     table = [(number, line) for number, line in chapter if line.startswith("|")]
     numbers = {number for number, _ in table}
     if any(line and number not in numbers and number - 1 in numbers for number, line in chapter):
@@ -122,13 +133,7 @@ def _table_cells(chapter: Sequence[tuple[int, str]]) -> list[_Cell]:
     rows = [_split_cells(line) for _, line in table]
     if len(rows) < 3 or rows[0] != _COLUMNS or not all(_RULE.fullmatch(c) for c in rows[1]):
         raise Unusable(f"列が {'・'.join(_COLUMNS)} の表と、その行が無い")
-    cells: list[_Cell] = []
-    for (number, _), row in zip(table[2:], rows[2:]):
-        cell = _table_cell(row, f"{number + 1} 行目")
-        if any(cell.overlaps(c) for c in cells):
-            raise Unusable(f"{number + 1} 行目: 同じ位置の行が重なる")
-        cells.append(cell)
-    return cells
+    return [(number, row) for (number, _), row in zip(table[2:], rows[2:])]
 
 
 def _split_cells(line: str) -> list[str]:

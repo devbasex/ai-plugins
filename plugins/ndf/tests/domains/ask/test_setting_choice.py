@@ -291,3 +291,34 @@ def test_an_ai_cannot_migrate_old_keys_inside_the_strategy(repo: Repo) -> None:
     assert repo.settings(*apply)["cause"]["kind"] == "refused" and repo.file.read_bytes() == before
     repo.by_human()
     assert repo.settings(*apply)["status"] == "ok" and "reviews" not in repo.project()["branch_strategy"]
+
+
+def test_a_refused_claim_tells_the_first_reason_and_only_spending_uses_the_choice(repo: Repo) -> None:
+    # 現状固定（#7811）: 構造を直す前の出力をそのまま期待値にした
+    ai, early = {"CLAUDECODE": "1"}, {"value": "early"}
+
+    def claim(ident: str | None, key: str = "project.phase", wanted: dict[str, Any] = early) -> setting_choice.Claim | None:
+        return setting_choice.claim_choice(repo.top, key, wanted, ident, ai)
+
+    def refused(why: str, *given: Any) -> None:
+        with pytest.raises(setting_choice.Refused) as found:
+            claim(*given)
+        assert f"だけを書く。{why}。設定は変えていない" in str(found.value)
+
+    assert claim(None, "project.name") is None and setting_choice.claim_choice(repo.top, "project.phase", early, None, {}) is None
+    refused("人が選んだ記録（--choice <質問の ID>）が無い", None)
+    unsettled = "を選ぶ質問か、書ける値を載せた設計の承認の質問が 1 つに決まらない"
+    refused(f"このリポジトリの project.phase {unsettled}: 0000", "0000")
+    repo.by_ai()
+    waiting = repo.open("project.phase", *PHASE_WRITES)["items"][0]["id"]
+    refused(f"このリポジトリの project.branch_strategy {unsettled}: {waiting}", waiting, "project.branch_strategy", {"digest": "0" * 64})
+    refused(f"質問 {waiting} に、人がまだ回答していないか、取り下げた", waiting)
+    repo.by_human()
+    repo.ask("answer", waiting, "--option", "変える")
+    refused(f"質問 {waiting} で人が選んだ値（変える）と違う", waiting, "project.phase", {"unset": True})
+    first, second = claim(waiting), claim(waiting)
+    assert first is not None and second is not None
+    first.spend()
+    with pytest.raises(setting_choice.Refused, match="の選択は、もう使った"):  # 照らした後に、ほかの書き込みが先に使った
+        second.spend()
+    refused(f"質問 {waiting} の選択は、もう使った", waiting)

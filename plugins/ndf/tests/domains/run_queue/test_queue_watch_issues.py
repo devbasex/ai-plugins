@@ -107,3 +107,27 @@ def test_流さない切り出した_Issue_も_blocked_by_の有無に関わら�
         entry[shape.VERIFY]["watch_at"] = None  # 次に読む時期が来た
         verify_cycle.observe_verify(world, MAIN, entry)
         assert (closed, entry["queue"]) == (want, [])
+
+
+def test_材料は決まった順の項目を持ち_前の判断が無ければ入った_PR_を探さず_並びのかたよりはキューがあるときだけ数える(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 現状固定（#7811）: 構造を直す前の出力をそのまま期待値にした
+    world = world_of(monkeypatch, tmp_path, Hub([issue(1, labels=("go",))]))
+    pulls = [{"number": 7, "title": "入った", "body": "本文"}]
+    searched: list[tuple[str, str]] = []
+    monkeypatch.setattr(world_mod.base_span, "pulls_merged_after", lambda hub, branch, at: searched.append((branch, at)) or pulls)
+    looked = {"reasons": [], "metrics": None}
+    judged_at = now()
+    entry = entry_of([1], judged_at, now())
+    got = world.materials(MAIN, {**entry, "queue": [1, 3, 4]}, looked, [])
+    assert (got["merged_pulls"], searched) == (pulls, [("main", judged_at)])
+    none = {"verify_issues": [], "normal": 0, "verify": 0, "head": 0, "head_verify": 0, "want_verify": 0, "skewed": False}
+    assert got["queue_mix"] == {**none, "normal": 3, "head": 3}
+    before = ["repo", "rules", "reasons", "metrics", "wishes", "plan", "stocktake", "issues", "held", "merged_pulls", "runs"]
+    after = ["ndf_faults", "verifying", "downstream", "unreleased", "foreign", "queue_mix", "check_waits", "verify_environments"]
+    assert list(got) == [*before, *after, "waiting_checks"]
+    bare = {k: v for k, v in entry.items() if k != "queue"}
+    first = world.materials(MAIN, {**bare, "last": None}, looked, [])
+    assert (first["merged_pulls"], len(searched)) == ([], 1)
+    assert first["queue_mix"] == none

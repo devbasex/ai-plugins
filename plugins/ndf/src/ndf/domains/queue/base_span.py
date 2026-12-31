@@ -69,6 +69,12 @@ def pulls_merged_after(hub: github.GitHub, branch: str, at: str) -> list[dict[st
     return _search(hub, f"is:pr is:merged base:{branch}", "merged", at)
 
 
+def merged_material(hub: github.GitHub, branch: str, at: str) -> list[dict[str, Any]]:
+    """`pulls_merged_after` の PR を、判断の材料に載せる形（番号・題・本文の先頭）にしたもの。"""
+    found = pulls_merged_after(hub, branch, at)
+    return [{"number": p["number"], "title": p["title"], "body": judge_materials.head(p["body"])} for p in found]
+
+
 def downstream(hub: github.GitHub, since: str, at: str) -> list[dict[str, Any]]:
     """利用先のリポジトリの開いた Issue が blocked by に持つ、前のバージョン `since`（時刻 `at`）の後に閉じた Issue（#5938）。
 

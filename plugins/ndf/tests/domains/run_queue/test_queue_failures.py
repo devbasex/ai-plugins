@@ -321,6 +321,38 @@ def test_人への知らせは_足りない変数_やめた_AI_呼び出し_走�
     ]
 
 
+def test_人への知らせは_質問_承認_バージョン_人の作業_確かめ_走査_依存_繰り返し_やめた群の順に並べる(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 現状固定（#7811）: 構造を直す前の出力をそのまま期待値にした
+    human = {"kind": start_conditions.HUMAN, "text": "実機で確かめる", "met": False}
+    entry = {
+        **new_entry(),
+        "asks": [{"issue": 4, "question": "どちらか"}],
+        "approvals": [{"issue": 12, "question": "承認するか", "approval": MATERIAL}],
+        "release_ask": {"level": "minor", "question": "出すか"},
+        "waits": [{"issue": 7, "awaiting": [human]}],
+        "verify_cycle": {"missing_env": {"staging": ["A"]}},
+        "repeated": [{"kind": "落ちた", "issues": [8]}],
+        "ab_stops": [{"arm": "resume", "reason": "高い"}],
+    }
+    monkeypatch.setattr("ndf.domains.queue.ticket_target.scan_hint", lambda _main: "走査の案内")
+    monkeypatch.setattr("ndf.domains.queue.dependency_patrol.left_out_notices", lambda _main, _entry: [("依存のキー", "npm", "外した")])
+    got = notices._notices({**initial(), "repos": {MAIN: entry}}, None)
+    assert [(row[0].removeprefix(f"{MAIN}|").split("|")[0], row[2], row[3]) for row in got] == [
+        ("ask", "question", "#4"),
+        ("approval", "approval", "#12"),
+        ("release", "approval", "minor"),
+        ("human", "human_work", "#7"),
+        ("needs_env", "human_work", "staging"),
+        ("ticket-scan", "human_work", "issues.redmine.filter"),
+        ("依存のキー", "human_work", "npm"),
+        ("repeated", "failure", "#8"),
+        ("ab", "failure", "resume"),
+    ]
+    assert got[6] == ("依存のキー", MAIN, "human_work", "npm", "外した")
+
+
 def test_判断の出力は材料のうち計画へ写す項目を持ち_材料に無い項目は持たない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(plan._ctx, "folder", tmp_path)  # 判断の行を書く先。ほかのテストが残した値に頼らない
     noted = {"verifying": [{"issue": 5, "reason": "残り"}], "rules": {"approval": {}}, "repo": "o/r", "foreign": [{"issue": 6}]}
