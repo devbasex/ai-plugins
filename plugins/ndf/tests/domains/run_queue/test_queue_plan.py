@@ -77,6 +77,8 @@ class Fake:
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.share_release_ask = self.release_asked_by = lambda main: None  # MINOR・MAJOR を人に問うている、ほかのマシンの名前（#6874）
+        self.claim_asks = lambda main, keys: {}  # ほかの計画が人へ聞いている行 → マシンの名前（#7853）
+        self.written_answer = lambda main, number, condition: None
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
         self.waiting: dict[int, dict[str, Any]] = {}  # 条件待ちのラベルの付いた Issue の本文の更新時刻と本文（#6154）
         self.queued_rows = lambda main, numbers: []  # 始める直前の本文に条件が無い（`test_queue_unready_starts` が確かめる。#7093）

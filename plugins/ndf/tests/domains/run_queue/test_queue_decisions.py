@@ -627,6 +627,7 @@ def test_7621_回答は_選択肢と判断の種類で決まる章に写る(cond
         "option": said,
         "checked": True,
         "closed": said == decisions.DROP,
+        "earlier": None,
         "before": None,
         "after": progress,
     }

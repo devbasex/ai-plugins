@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, Optional
 
 from ndf.core import design_settings, issue_body
+from ndf.domains.ask import files
 from ndf.domains.ask.approval_proof import CONDITION
 from ndf.domains.run import issue_trail, leftover, requirement_gate, start_conditions
 from ndf.domains.run.start_conditions import DECIDE
@@ -55,10 +57,27 @@ def is_open_row(body: str, condition: str) -> bool:
 
 
 def settled_reason(question: Mapping[str, Any], is_closed: bool, body: str) -> Optional[str]:
-    """回答を待つ決めることの質問 `question` が、もう必要でない理由。必要なら None。"""
-    if is_closed:
-        return CLOSED
-    return None if is_open_row(body, question[DECIDE][CONDITION]) else GONE
+    """回答を待つ決めることの質問 `question` が、もう必要でない理由。必要なら None。ほかの所に届いた回答が本文に写っていれば、
+    待っていた会話が読めるよう、その全文を添える（#7853）。"""
+    condition = question[DECIDE][CONDITION]
+    if not is_closed and is_open_row(body, condition):
+        return None
+    why, answer = CLOSED if is_closed else GONE, answer_in(body, condition)
+    if answer is None:
+        return why
+    return f"{why}。Issue に写った先の回答: {files.said(answer)}（回答した人: {answer['by']}・回答した時刻: {answer['at']}）"
+
+
+def answer_in(body: str, condition: str) -> Optional[dict[str, Any]]:
+    """本文 `body` に写った、行 `condition` への人の回答（`option`・`note`・`by`・`at`）。`decisions.apply_answer` が `## 進行` に書いた行を読む。
+    着手の条件の行にその回答のチェックが無ければ、前の回の回答なので None（#7853）。"""
+    options = "|".join((issue_body.APPROVE, issue_body.CHANGE, issue_body.DROP))
+    row = re.compile(rf"- ({options}): {re.escape(' '.join(condition.split()))}（(.*?)・(\d{{4}}-\d\d-\d\dT[^）\s]+)）(?: (.*))?")
+    checked, progress = start_conditions.conditions_text(body), leftover.progress_of(body)
+    if checked is None or progress is None:
+        return None
+    found = [m for line in progress.splitlines() if (m := row.fullmatch(line.strip())) and f"{m[1]}: {m[2]}・{m[3]}" in checked]
+    return {"option": found[-1][1], "note": found[-1][4], "by": found[-1][2], "at": found[-1][3]} if found else None
 
 
 def is_same_approval(earlier: Mapping[str, Any], question: Mapping[str, Any], body: str) -> bool:

@@ -549,7 +549,7 @@ def test_保留した_Issue_の決めることは_保留を外すまで人へ問
     from ndf.domains.queue import observe
 
     asked: list[int] = []
-    world = SimpleNamespace(ask_decision=lambda _main, number, *_: asked.append(number))
+    world = SimpleNamespace(claim_asks=lambda *_: {}, ask_decision=lambda _main, number, *_: asked.append(number))
     monkeypatch.setattr(observe.referee, "prune_decisions", lambda _entry: None)
     monkeypatch.setattr(observe.referee, "escalate_gates", lambda _entry, _covered: None)
     monkeypatch.setattr(observe.referee, "decision_reasons", lambda _entry: {(5, "x"): "理由", (6, "x"): "理由"})
