@@ -237,15 +237,13 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
     submodules = _submodules(git, commit, hub.repo, subs) if SUBMODULE in kinds else []
     items = [*_grouped_items(rows, subs), *submodules]
     asked = Asked(timedelta(days=days), now)
-    picked = [_pick_release(item, past.modules.get(item.key), asked, git, hub, unread) for item in items]
-    # CLI の一覧を読めなかった回は、問い合わせる依存が分からないので、脆弱性も見なかったことにする
-    is_risk_read = _is_osv_due(past, now) and RENOVATE not in unread
-    risks = _read_risks(picked, unread) if is_risk_read else {}
-    found = [row for one in picked if one and (row := _found_of(one, risks))]
+    picked = [one for item in items if (one := _pick_release(item, past.modules.get(item.key), asked, git, hub, unread))]
+    risks, risks_at = _read_risks(picked, past, now, unread)
+    found = [row for one in picked if (row := _found_of(one, risks))]
     return Look(
         found=tuple(found),
         modules=_modules(items, picked, past, RENOVATE not in unread),
-        vulnerabilities_at=now if is_risk_read and OSV not in unread else past.vulnerabilities_at,
+        vulnerabilities_at=risks_at,
         environment=_environment(rows),
         unread=unread,
         pinned=_pinned_subs(subs, listed, submodules),
@@ -264,10 +262,10 @@ def _renovate_rows(
         return []
 
 
-def _modules(items: Iterable[Item], picked: Iterable[Optional[Picked]], past: Past, is_listed: bool) -> dict[str, Module]:
+def _modules(items: Iterable[Item], picked: Iterable[Picked], past: Past, is_listed: bool) -> dict[str, Module]:
     """次に渡す記録。読めなかった依存は前の値のまま残す。一覧を読めた（`is_listed`）回は、一覧に無い依存を、使わなくなったので外す。"""
     kept = {item.key: past.modules[item.key] for item in items if item.key in past.modules} if is_listed else past.modules
-    return {**kept, **{one.item.key: one.module for one in picked if one}}
+    return {**kept, **{one.item.key: one.module for one in picked}}
 
 
 def _off_keys(rows: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
@@ -468,15 +466,22 @@ def _aged(release: Optional[Release], prior: Optional[Module], asked: Asked) -> 
 # --- 脆弱性 ---
 
 
-def _read_risks(picked: Iterable[Optional[Picked]], unread: dict[str, str]) -> dict[Package, tuple[Vulnerability, ...]]:
-    """公開のレジストリの依存の、今のバージョンと選んだバージョンの脆弱性。読めなければ理由を `unread` に足して空を返す。"""
-    known = [(one.item.package, one.release) for one in picked if one and one.item.package]
+def _read_risks(
+    picked: Iterable[Picked], past: Past, now: datetime, unread: dict[str, str]
+) -> tuple[dict[Package, tuple[Vulnerability, ...]], Optional[datetime]]:
+    """公開のレジストリの依存の、今のバージョンと選んだバージョンの脆弱性と、次の記録に残す、脆弱性を見た時刻。
+
+    見る時刻の来ていない回と読めなかった回は空と前の時刻を返し、読めなければ理由を `unread` に足す。"""
+    # CLI の一覧を読めなかった回は、問い合わせる依存が分からないので、脆弱性も見なかったことにする
+    if RENOVATE in unread or not _is_osv_due(past, now):
+        return {}, past.vulnerabilities_at
+    known = [(one.item.package, one.release) for one in picked if one.item.package]
     asked = {package for package, _ in known} | {package._replace(version=release.version) for package, release in known if release}
     try:
-        return dependency_osv.find_vulnerabilities(asked)
+        return dependency_osv.find_vulnerabilities(asked), now
     except PostError as exc:
         unread[OSV] = f"OSV に脆弱性を問い合わせられない: {exc}"
-        return {}
+        return {}, past.vulnerabilities_at
 
 
 def _found_of(one: Picked, risks: Mapping[Package, tuple[Vulnerability, ...]]) -> Optional[Found]:
