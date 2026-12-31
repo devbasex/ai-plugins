@@ -426,7 +426,8 @@
           },
           "x-ndf": {
             "class": "command",
-            "public": "guard"
+            "public": "guard",
+            "decider": "human"
           }
         }
       },
@@ -438,7 +439,8 @@
         ],
         "merge": "deep",
         "class": "command",
-        "public": "guard"
+        "public": "guard",
+        "decider": "human"
       }
     }
   },

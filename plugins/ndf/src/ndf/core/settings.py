@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from functools import cache
 from pathlib import Path
@@ -107,6 +107,8 @@ class Rules:
     trouble: Optional[str] = field(default=None, metadata=_EXPLAINS_ONLY)  # この設定が効く困りごと（#7649）
     choices: Optional[Mapping[str, str]] = field(default=None, metadata=_EXPLAINS_ONLY)  # 値（`choice_name` の形）→ その値の意味（#7649）
     public: Optional[str] = field(default=None, metadata=_EXPLAINS_ONLY)  # 公開の設定に置く理由の種類（#7719）
+    decider: Optional[str] = field(default=None, metadata=_EXPLAINS_ONLY)  # 守りの区分でなくても人が決めるキーに `human` を書く（#7718）
+    no_decision: Optional[str] = field(default=None, metadata=_EXPLAINS_ONLY)  # だれも決めなくてよい理由（#7718）
 
 
 # 注釈 `x-ndf` のうち、人へ見せる説明だけの項目の名前。これだけを持つ項目は、1 つのキーとして分けない（#7649）
@@ -231,7 +233,7 @@ def _declared() -> dict[str, tuple[dict[str, Any], tuple[str, ...]]]:
     }
 
 
-def _key_prefix(file: str) -> tuple[str, ...]:
+def key_prefix(file: str) -> tuple[str, ...]:
     """設定のファイル `file` のキーの名前の接頭辞。`settings.json` のキーには付けない。"""
     return () if file == SHARED_FILE else (file.removesuffix(".json"),)
 
@@ -241,7 +243,7 @@ def definitions() -> dict[str, Definition]:
     """この NDF が知る全部のキー（キーの名前の順）。"""
     out = {}
     for file, (schema, main_keys) in _declared().items():
-        prefix = _key_prefix(file)
+        prefix = key_prefix(file)
         defs = schema["$defs"] if "$defs" in schema else {}
         for at, node, apart in _keys_in(schema, defs, ()):
             key = ".".join((*prefix, *at))
@@ -287,7 +289,7 @@ def gone_keys() -> dict[str, GoneKey]:
         if "reason" not in row:
             continue
         file, at = place_paths.name_in_place(row["file"]), tuple(row["old"].removeprefix("/").split("/"))
-        key = ".".join((*_key_prefix(file), *at))
+        key = ".".join((*key_prefix(file), *at))
         rules = Rules(scopes=(*HOST_SCOPES, REPO, LOCAL))
         found = Definition(key, file, at, at[0] in _declared()[file][1], {}, rules)
         out[key] = GoneKey(found, row["reason"], row.get("then"))
@@ -436,7 +438,7 @@ def file_schema(file: str) -> dict[str, Any]:
     return _declared()[file][0]
 
 
-def value_at(data: Any, at: tuple[str, ...] | list[str]) -> tuple[bool, Any]:
+def value_at(data: Any, at: Sequence[str]) -> tuple[bool, Any]:
     """`data` の位置 `at` の（有無, 値）。途中がオブジェクトでなければ `SettingsError`。"""
     for depth, name in enumerate(at):
         if not isinstance(data, dict):
@@ -488,6 +490,15 @@ def settle(found: Definition, usable: list[Written]) -> Resolved:
     # 効いた値と同じ値は、比べてではなく優先の順で負けている
     rest = [Unused(w, OVERRIDDEN if w.value == top.value else lost) for w in reversed(usable) if w is not top]
     return Resolved(found, top.value, top.scope, top.path, (*rest, *(Unused(w, OVERRIDDEN) for w in base)))
+
+
+def own_value(data: Mapping[str, Any], found: Definition, at: Sequence[str]) -> tuple[bool, Any]:
+    """ファイルの中身 `data` の位置 `at` にある、キー `found` の（有無, 値）。別のキーとして扱う下の位置（`apart`）は除く。"""
+    present, value = value_at(data, at)
+    if present and isinstance(value, dict) and found.apart:
+        value = {k: v for k, v in value.items() if k not in found.apart}
+        present = bool(value)
+    return present, value
 
 
 @dataclass
@@ -547,12 +558,9 @@ class Settings:
                 continue
             at = tuple(found.key.split(".")) if scope in HOST_SCOPES else found.pointer
             try:
-                present, value = value_at(data, at)
+                present, value = own_value(data, found, at)
             except SettingsError as exc:
                 raise SettingsError(f"{self.shown(path)} の {exc}") from None
-            if present and isinstance(value, dict) and found.apart:
-                value = {k: v for k, v in value.items() if k not in found.apart}
-                present = bool(value)
             if present:
                 out.append(Written(scope, value, self.shown(path)))
         name = found.env

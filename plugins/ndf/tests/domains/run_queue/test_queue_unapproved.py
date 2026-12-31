@@ -61,11 +61,13 @@ def test_承認が済むと_新しく流すのでなく_止まった続きを起
     assert starts.plan_starts(_state(entry), world, False) == [(MAIN, 1, shape.AGAIN)]
 
 
-@pytest.mark.parametrize("key", [shape.PERSON_HOLDS, shape.WAITS, shape.HOLDS, "locked"])
+@pytest.mark.parametrize("key", [shape.PERSON_HOLDS, shape.WAITS, shape.HOLDS, "locked", shape.OWNED])
 def test_ほかの理由で待たせている間は_承認が済んでも起動しない(world: Fake, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
     entry = _entry(unapproved=[ROW])
-    name = {shape.PERSON_HOLDS: "person_held", shape.WAITS: "waiting_issues", "locked": "locked_issues"}.get(key)
-    if name is None:
+    name = {shape.PERSON_HOLDS: "person_held", shape.WAITS: "waiting_issues"}.get(key)
+    if key in ("locked", shape.OWNED):
+        entry[key] = [{"issue": 1, "machine": "b"}]
+    elif name is None:
         monkeypatch.setattr(holds, "holding", lambda _entry: {1})
     else:
         monkeypatch.setattr(observe.unapproved, name, lambda _entry: {1})

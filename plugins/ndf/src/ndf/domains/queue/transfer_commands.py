@@ -17,7 +17,7 @@ from ndf.core import durable_locks, places, tracker
 from ndf.domains.queue import person_holds, transfer_section, transfer_settle, wish_runs
 from ndf.domains.queue.person_hold_commands import Desk, hold_now
 from ndf.domains.queue.transfer_section import Section, Unreadable
-from ndf.domains.run import halt, lock, record, trackers, transfers
+from ndf.domains.run import halt, lock, plan_identity, record, trackers, transfers
 
 FAILURES = (*transfer_settle.FAILURES, Unreadable, durable_locks.StoreInUse)
 
@@ -82,8 +82,9 @@ def operate_transfer(args: argparse.Namespace, desk: Desk) -> dict[str, Any]:
 
 
 def _others_locks(place: transfer_settle.Place, numbers: Sequence[int]) -> list[lock.Lock]:
-    """`numbers` のうち、ほかのマシンが期限の切れていないロックを持つもの。"""
-    found = lock.running_elsewhere(lock.read_locks(place.g, place.g.remote()), lock.machine())
+    """`numbers` のうち、ほかの計画が期限の切れていないロックを持つもの。"""
+    me = plan_identity.current(Path(place.main))
+    found = lock.running_elsewhere(lock.read_locks(place.g, place.g.remote()), me.machine, plan=me.id)
     return [found[n] for n in numbers if n in found]
 
 

@@ -44,11 +44,11 @@ from typing import Any, Optional, Protocol
 
 from ndf import cli, contracts
 from ndf.adapters import github
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits, result
 from ndf.core import durable, durable_calls, issue_body, places, settings, tracker
 from ndf.domains.queue import verify_plan, verify_results, verify_steps
-from ndf.domains.run import children, record, scratch, start_conditions, step_settings, trackers, upgrade
+from ndf.domains.run import children, lock, owners, plan_identity, record, scratch, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, TimedOut, call_ai
 from ndf.domains.run.spend import Spend
 
@@ -524,6 +524,19 @@ def run_owned(main_dir: Path, number: int, outside: RealOutside) -> dict[str, An
                 scratch.hold_scratch(area, until)
 
 
+def not_owned_reason(main_dir: Path, number: int) -> Optional[str]:
+    """確かめの Issue `number` をこの計画が受け持てず、流さない理由。受け持てたら None（#7877）。"""
+    g = Git(main_dir)
+    try:
+        claimed = owners.claim_issue(g, g.remote(), number, plan_identity.current(main_dir))
+    except (GitError, lock.LockError) as exc:
+        return f"どの計画が受け持つかを確かめられない: {exc}"
+    if claimed.mine:
+        return None
+    holder = claimed.holder or claimed.running
+    return owners.held_text(holder.machine if holder is not None else "ほかのマシン")
+
+
 def record_repo(main: Path) -> str:
     """メインディレクトリの GitHub のリポジトリ（owner/name）。"""
     return Git(main).remote_repo()
@@ -564,6 +577,8 @@ def main(argv: list[str]) -> int:
         parser.error("確かめの Issue の番号か --usage を渡す")
     try:
         outside = RealOutside(main_dir)
+        if (why := not_owned_reason(main_dir, args.issue)) is not None:
+            return result.emit(result.stopped(TOOL, "precondition", f"確かめを流さない: {why}"))
         got = run_owned(main_dir, args.issue, outside)
         got["metrics"][KEY].update(outside.spent.fields())
         return result.emit(got)

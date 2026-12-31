@@ -174,7 +174,6 @@
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/models.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/models.result.schema.json)
 結果の `metrics`: `broken_rows`（integer）・`repo`（string）・`usage_rows`（integer）。`items` の要素は次の 2 つの形のどれかである。各項目の意味は結果のスキーマにある。
-
 - pick の起動の値（1 件）: `args`（array of string）・`effort`（string）・`effort_source`（string）・`layer`（string）・`mode`（string）・`model_source`（string）・`name`（string）・`raised`（boolean）・`requested_model`（string）・`runtime`（string）・`stage`（string）
 - report の起動の区分（工程 × 行の指定値）ごとの値（`kind` が `launch_group`）: `cost_usd`（number）・`effort`（string）・`judge_requests`（integer）・`judge_retry_rate`（number か null）・`judge_returned`（integer）・`kind`（const "launch_group"）・`launch_count`（integer）・`mismatched`（integer）・`mode`（string）・`repo`（string）・`requested_model`（string）・`requests`（integer）・`retry_rate`（number か null）・`runtime`（string）・`seconds`（number）・`stage`（string）・`steps`（integer）・`success_rate`（number か null）・`tokens`（object）・`unpriced_launches`（integer）
 
@@ -372,8 +371,8 @@
 ## `ndf settings`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/settings.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/settings.result.schema.json)
-結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`open`（integer）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 8 つの形のどれかである。各項目の意味は結果のスキーマにある。
-
+結果の `metrics`: `copied`（object）・`decided`（integer）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`not_needed`（integer）・`open`（integer）・`revision`（string か null）・`revisions`（object）・`setup`（—）・`total`（integer）・`undecided`（integer）。`items` の要素は次の 9 つの形のどれかである。各項目の意味は結果のスキーマにある。
+- : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
@@ -385,6 +384,8 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
+| `ndf settings decide` | `key`（string・任意・位置）: 決めたキーの名前。--reason と一緒に渡す<br>`--reason`（string・任意）: その値にした根拠<br>`--file`（string・任意）: 決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない<br>`--by`（string・任意）: 決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所 |
+| `ndf settings decisions` | `--state`（string・任意・値 `decided`・`undecided`・`not_needed`）: この状態のキーだけを返す。数は絞る前のもの<br>`--scope`（string・任意・既定 `"repo"`・値 `repo`・`pc`）: repo はリポジトリの設定、pc は PC と個人の設定<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所 |
 | `ndf settings get` | `key`（string・必須・位置）: キーの名前（例: worktree.disk.free_floor_gib）<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings migrate` | `--root`（string・必須）: リポジトリの根<br>`--apply`（string・任意）: 承認した差分のハッシュ（migrate が示した 64 桁の 16 進） |

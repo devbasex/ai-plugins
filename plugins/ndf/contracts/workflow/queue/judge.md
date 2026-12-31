@@ -6,7 +6,7 @@
 
 判断と、材料にする値:
 
-0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`・人が保留した Issue `person_held`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、本文が前の判断の後に変わっていない。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う。検証困難から切り出した Issue（ラベル `ndf: watch`）は、検知だけを行い流さないので、どの周の材料にも載らない
+0. 材料の Issue の範囲: `stocktake` が false の周の `issues` は、流せる候補だけ。流せない Issue（範囲の外・ほかのマシンのロック・開いた blocked by を待つ・オーガナイザーへ渡している運用の Issue `handed`・人が保留した Issue `person_held`・ほかの計画が受け持つ Issue `owned_elsewhere`）は `held` に理由ごとの番号と件数（`count`）だけがある。`issues` の `body` が null の Issue は、本文が前の判断の後に変わっていない。`stocktake` が true の周（棚卸し）は、開いている Issue のすべてと本文の先頭が `issues` に入るので、閉じる判断（済んでいる・ほかで直った）は主にこの周でまとめて行う。検証困難から切り出した Issue（ラベル `ndf: watch`）は、検知だけを行い流さないので、どの周の材料にも載らない
 
    前の判断から変わっていない行は、中身を載せずに `unchanged` に並べる（`issues` は番号・題・ラベル・マイルストーン、`waits`・`facts`・`runs`・`verifying`・`check_waits` は Issue の番号、`themes` はテーマを指す番号、`verify_environments` は環境の名前）。前の判断のとおりに扱い、載っていないことを理由に外さない・閉じない・人に問わない。`unchanged` の Issue も開いていて流せる候補なので、順番を決める材料にし、queue に入れてよい。中身のある行は、変わった・`wishes` か `reasons` が番号で挙げた・まだ捌いていないもの
 
@@ -72,6 +72,7 @@
    人の要望が外すと求めたか、相手の結果を前提にしないか、待ち合って進まないと確かめた依存は、理由を添えて remove_blocked_by に入れて外す。相手は `plan` の `facts` のリポジトリ（このリポジトリなら null）と番号で書く。`wishes` か根拠の無い依存は外さない。流すなら queue にも入れる（外して開いた blocked by が残らなければ、ndf supervisor が同じ判断でキューへ入れる）
    `plan` の `unblock` は、流すと決めた・止まった Issue のうち、開いた blocked by が閉じるのを待つもの。閉じると、ndf supervisor が判断を待たずにキューの先頭へ戻して流す。`wishes` が番号に触れただけ（順番の目印など）なら待たせたままにする。流さないと決めた Issue（要望がやらないと求めた など）は、理由を添えて drop に書く（書かなければ ndf supervisor が待ちに残し、blocked by が閉じると流す）
 11. 他のマシンが流している Issue（`plan` の `locked`）: queue に入れても流れない。ロックが外れたら流れる。`step` はそのマシンの今の工程、`progressed_at` は最後に進んだ時刻（null なら不明）
+    ほかの計画が受け持つ Issue（`plan` の `owned_elsewhere`）: 閉じるまでその計画だけが進める。queue・ask・close・decide に入れない。受け持ちが終わるか引き継げるようになると、ndf supervisor が候補に戻す
 <!-- need: ndf_bugs -->
 12. NDF の不具合（`ndf_bugs`）: 原因が NDF のコードにあると記録から確かめられた止まり（`ndf_faults`。`error` は例外の型、`where` は落ちた NDF の関数）で、NDF の誤りと判断したものだけを、利用先で回避して終わらせず ndf_bugs に入れる。`ndf_faults` に無い止まり（人の停止・新しいバージョン・一時的な失敗・利用先の失敗など）は入れない（入れても起票しない）。5 のとおりに扱う。ndf supervisor が NDF のリポジトリ（公開）へ起票し、止まった Issue をその直しが閉じるまで流さない。同じ題か同じ原因の開いた Issue があれば追記になる。同じ形の不具合には同じ題を付ける。本文には利用先の業務の中身・組織名・環境の値を書かない。`foreign` は、ほかのリポジトリ（`from`）が NDF の不具合として起票した Issue で、ndf supervisor が並べ方を決める
 

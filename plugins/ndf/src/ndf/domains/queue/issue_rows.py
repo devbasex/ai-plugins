@@ -28,6 +28,7 @@ from ndf.domains.queue.shape import (
     CHOSEN,
     CONTINUES,
     ESCALATED,
+    OWNED,
     REPEATED,
     UNAPPROVED,
     UNBLOCK,
@@ -37,11 +38,13 @@ from ndf.domains.queue.shape import (
     issue_name,
     open_asks,
     outside_scope,
+    owned_issues,
     repeated_issues,
     shown_issues,
     verifying_issues,
     waiting_issues,
 )
+from ndf.domains.run import owners
 
 # 本文の着手の条件が揃うのを待つ Issue の項目の result: 人の作業が残る・ほかの条件だけが残る（#6154）
 WAITING_ON = "waiting_on"
@@ -100,7 +103,10 @@ def issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[s
     shown = {*entry["running"], *entry["queue"], *verifying_issues(entry), *waiting}  # 流し直した・並べた続きは重ねて出さない
     # 続きがある: reason は残りの件数（#6608）
     rows += [(CONTINUES, c["issue"], c["reason"]) for c in entry[CONTINUES] if c["issue"] not in shown]
-    return rows + _approval_rows(entry) + held_rows(entry, asked)
+    rows += _approval_rows(entry) + held_rows(entry, asked)
+    others = owned_issues(entry)  # ほかの計画が受け持つ Issue は、どこが受け持つかだけを出す（#7877）
+    owned = entry[OWNED] if others else []
+    return [row for row in rows if row[1] not in others] + [(OWNED, o["issue"], owners.held_text(o["machine"])) for o in owned]
 
 
 def _blocked_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:

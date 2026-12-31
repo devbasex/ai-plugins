@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from carried_records import move, rows
+from carried_records import move, rows, run_supervisor
 from ndf.core import durable, places
 from ndf.domains.queue import plan, verify_run
-from ndf.domains.run import record
+from ndf.domains.run import plan_identity, record
 
 from .test_queue_cli import repo  # noqa: F401 fixture を持ち込む
 from .test_queue_plan import Fake as World
@@ -54,3 +54,42 @@ def test_計画は待機中の_Issue_を持ったまま続き_確かめは待つ
     assert [r[0] for r in rows(verify / record.FILE)] == ["verify-201-3", "verify-201-4"]
     record.stop_dbos()
     assert _judged(queue, repo, 5)["cycle"] == 5
+
+
+def test_計画の識別値は一緒に運ばれ_移した先で先に作られていても_同じ計画として続く(
+    repo: Path,  # noqa: F811
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    queue = places.prepare("ndf-queue", repo)
+    _judged(queue, repo, 0)
+    me, out, kept = plan_identity.current(repo), tmp_path / "carried.sqlite", queue / plan_identity.FILE
+    record.stop_dbos()
+    got = run_supervisor(capsys, "--export", str(out))
+    assert "plan" in [r["record"] for r in got["metrics"]["records"]]
+    for made in queue.glob(f"{record.FILE}*"):
+        made.unlink()
+    kept.unlink()
+    assert plan_identity.current(repo) != me  # 読み戻す前に打ったコマンドが作った
+    for _ in range(2):  # 途中で落ちた後のように、もう一度打っても同じ
+        got = run_supervisor(capsys, "--import", str(out))
+        assert got["status"] == "ok", got
+        assert plan_identity.current(repo) == me
+
+
+def test_別の計画の記録が先にあれば_識別値も置き換えずに断る(
+    repo: Path,  # noqa: F811
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    queue, out = places.prepare("ndf-queue", repo), tmp_path / "carried.sqlite"
+    _judged(queue, repo, 0)
+    plan_identity.current(repo)
+    record.stop_dbos()
+    assert run_supervisor(capsys, "--export", str(out))["status"] == "ok"
+    (queue / plan_identity.FILE).unlink()
+    other = plan_identity.current(repo)
+    _judged(queue, repo, 1)
+    record.stop_dbos()
+    assert run_supervisor(capsys, "--import", str(out))["status"] != "ok"
+    assert plan_identity.current(repo) == other

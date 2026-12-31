@@ -20,9 +20,8 @@ import psutil
 from packaging.version import VERSION_PATTERN, Version
 
 from ndf import identity
-from ndf.core import places
 from ndf.domains.hooks import env as hook_env
-from ndf.domains.run import detach
+from ndf.domains.run import detach, plan_identity
 
 # バージョンの名前のディレクトリ（`12.2.3`・`12.2.3.dev1` など）。数字だけの名前（hash）をバージョンと読まない
 _HEAD_RE = re.compile(r"^\d+\.\d+\.\d+")
@@ -111,7 +110,7 @@ def close_idle_servers(main: Path, folder: Path, environ: Mapping[str, str] = os
     if not sockets.is_dir():
         return []
     head = detach.server_prefix(main)
-    queue = places.resolve("ndf-queue", main) / detach.FOLDER
+    queue = plan_identity.queue_store(main) / detach.FOLDER
     notes = []
     for sock in sorted(sockets.iterdir()):
         name = sock.name

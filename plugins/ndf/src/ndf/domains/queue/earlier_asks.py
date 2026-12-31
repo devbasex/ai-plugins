@@ -95,9 +95,14 @@ def unwritten_replies(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [{"answer": reply, DECIDE: {"issue": key[0], CONDITION: key[1]}} for key, reply in replies.items()]
 
 
+def is_answered(ask: Mapping[str, Any]) -> bool:
+    """人に問う質問 `ask` に、Issue へ写す回答が届いているか。"""
+    return REPLY in ask and ask[REPLY]["option"] is not None
+
+
 def drop_unanswered(entry: dict[str, Any], number: int) -> None:
     """ほかの計画が人へ聞いている Issue `number` の承認の質問を消す（#7853）。Issue へ写す回答が届いているものは残す。"""
-    entry["asks"] = [a for a in entry["asks"] if not asks_approval(a, number) or (REPLY in a and a[REPLY]["option"] is not None)]
+    entry["asks"] = [a for a in entry["asks"] if not asks_approval(a, number) or is_answered(a)]
 
 
 def drop_answered(entry: dict[str, Any], number: int) -> None:

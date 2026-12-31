@@ -35,6 +35,8 @@ class Policy(NamedTuple):
     factor: Optional[float] = None
     max_interval: Optional[float] = None
     per_call: Optional[float] = None
+    # 理由なく進まない Issue を、ほかの計画が引き継げるまでの秒（`run.owner`。#7877）
+    idle_seconds: Optional[float] = None
     # 最初の 1 回からの実経過の上限の秒（`cross-review.pr-head-catch-up`。#4754）
     budget: Optional[float] = None
     attempts: Optional[int] = None

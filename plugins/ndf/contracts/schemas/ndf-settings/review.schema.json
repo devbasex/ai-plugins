@@ -230,7 +230,8 @@
         "waive_kinds": {
           "$ref": "#/$defs/waive_kinds",
           "x-ndf": {
-            "public": "fact"
+            "public": "fact",
+            "decider": "human"
           }
         },
         "reply": {

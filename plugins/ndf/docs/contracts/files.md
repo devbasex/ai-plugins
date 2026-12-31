@@ -69,6 +69,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `queue-pause` | `ndf-queue` state:queue | `pause.json` | exchange | — | ndf supervisor --pause・--stop（RN2。中断の指示と時間の上限。--resume と、止め終えた --stop が消す。#5880・#6254） | run | 内部（予告なく変えてよい） |
 | `queue-person-holds` | `ndf-queue` state:queue | `person-holds.json` | exchange | — | ndf supervisor --hold・--unhold（RN2。人が保留した Issue と保留した時刻。計画が起動の直前と周ごとに読み、閉じた・流し終えた Issue の行を消す。#6986） | kept | 内部（予告なく変えてよい） |
 | `queue-person-holds-lock` | `ndf-queue` state:queue | `person-holds.lock` | exchange | — | ndf supervisor（RN2。保留の書き込みと Issue の起動の排他。保留した後に起動しない。#6986） | kept | 内部（予告なく変えてよい） |
+| `queue-plan-identity` | `ndf-queue` state:queue | `plan-identity.json` | exchange | — | ndf supervisor・ndf run・ndf verify（RN2。計画の識別値の元の UUID。初めて使うときに作り、Issue の受け持ちとロックを計画ごとに見分ける。--export と --import が別の PC へ運ぶ。#7877） | kept | 内部（予告なく変えてよい） |
 | `queue-priority` | `ndf-queue` state:queue | `priority.json` | exchange | — | ndf supervisor --priority（RN2。このマシンでのリポジトリの優先。#5947） | kept | 内部（予告なく変えてよい） |
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf supervisor（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
 | `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf supervisor（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
@@ -112,7 +113,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `status-signal-plan` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `plan.json` | exchange | — | ndf supervisor（計画の見える状態が変わったとき。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `status-signal-run` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `run-<digest>-<n>.json` | exchange | — | ndf run（実行 1 件の見える状態が変わったとき。<digest> はクローンの場所の要約値。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |
-| `upgrades` | `ndf` repo:.ndf | `upgrades.json` | record | 追跡 | ndf settings upgrades（#6855） | kept | 内部（予告なく変えてよい） |
+| `upgrades` | `ndf` repo:.ndf | `upgrades.json` | record | 追跡 | ndf settings upgrades（#6855）・ndf settings decide（#7718） | kept | 内部（予告なく変えてよい） |
 | `usage-log-file` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `usage.jsonl` | record | — | 使用量の使用量ログ（M7） | kept | 内部（予告なく変えてよい） |
 | `worker-append-lock` | `state-root` state:. | `worker-append.lock` | exchange | — | worker の報告の追記（C5） | kept | 内部（予告なく変えてよい） |
 | `worktree` | `ndf` repo:.ndf | `worktree.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |

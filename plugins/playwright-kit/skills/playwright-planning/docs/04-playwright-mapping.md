@@ -186,7 +186,7 @@ def measure_lcp(page):
     })""")
 ```
 
-`playwright-kit-ops/scripts/check_cwv.py` が LCP/INP/CLS を一括計測.
+`playwright-kit-ops/scripts/check_cwv.py` が LCP・CLS・TTFB・longest_task を一括計測 (INP は計測しない).
 
 ### モバイル / メディア
 

@@ -71,6 +71,7 @@ from ndf.domains.queue import (
     judge_skip,
     open_pulls,
     operations,
+    owned,
     pair_settle,
     pairs,
     patrol_rules,
@@ -600,6 +601,7 @@ def _observe_with_holds(world: World, main: str, entry: dict[str, Any], pause: O
 def _arrange_queues(state: Mapping[str, Any]) -> None:
     """どのリポジトリのキューも、人が保留した Issue を外し、Issue のテーマごとに続けて並べる（`theme_order`。#7241）。"""
     for entry in state["repos"].values():
+        owned.park_owned(entry)  # ほかの計画が受け持つ Issue も、受け持ちが終わるまで外す（#7877）
         person_holds.park(entry)  # 判断・要望・着手の条件がキューへ入れた Issue も、人の保留が外れるまで流さない（#6986）
     ranks, now = pairs.front_ranks(state), datetime.now(timezone.utc)
     for main, entry in state["repos"].items():

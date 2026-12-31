@@ -16,6 +16,11 @@
     ndf settings upgrades [--apply <ハッシュ> | --done <ID> | --decline <ID> --reason <理由>] [--root <リポジトリ>]
                                                                    新しいバージョンへの対応の項目を示し、記録する（`upgrades`。#6855）
 
+    ndf settings decisions [--state <状態>] [--scope repo|pc] [--root <リポジトリ>]
+                                                                   キーごとの、決めた・まだ決めていない・決めなくてよいと数（`decisions`。#7718）
+    ndf settings decide <キー> --reason <理由> | --file <JSON> [--by <名前>] [--root <リポジトリ>]
+                                                                   今の値を、決めた者と根拠とともに記録する（`decide`。#7718）
+
     ndf settings migrate --root <リポジトリ>                       差分と差分のハッシュを示す（書かない）
     ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  示した差分を承認した後に書く
 
@@ -37,9 +42,10 @@ from typing import Any
 
 from ndf import cli
 from ndf.contracts import result
+from ndf.core import setting_decisions
 from ndf.core import settings as core
 from ndf.domains.ask import setting_choice
-from ndf.domains.settings import migration, scopes, sub_move, upgrades, write
+from ndf.domains.settings import decide, decisions, migration, scopes, sub_move, upgrades, write
 from ndf.testing import capacity  # noqa: F401 マシンから決まる既定（`resources.test_slots.*`）を設定の部品へ登録する
 from ndf.values import SHA256_HEX
 
@@ -61,6 +67,7 @@ def _parser() -> argparse.ArgumentParser:
     one_of.add_argument("--done", help="手順で対応した項目の ID。済んだかを確かめてから記録する")
     one_of.add_argument("--decline", help="行わないと決めた項目の ID。--reason の理由とともに記録する")
     up.add_argument("--reason", help="--decline の理由")
+    _add_decision_commands(sub)
     sc = sub.add_parser("schema", help="この NDF が知るキーの定義（型・既定・説明・置けるスコープ・重ね方・効く時点）を返す")
     sc.add_argument(
         "name", nargs="?", help="キーの名前（例: queue.concurrency）か、区分（最初の . の前。例: queue）。省けば全部のキーを返す"
@@ -103,6 +110,22 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """設定の決定のサブコマンド（`decisions`・`decide`）の引数。"""
+    dl = sub.add_parser(decisions.NAME, help="設定のキーごとに、だれがなぜ決めたかと、まだ決めていない数を返す（書かない）")
+    dl.add_argument("--state", choices=setting_decisions.STATES, help="この状態のキーだけを返す。数は絞る前のもの")
+    dl.add_argument("--scope", choices=[core.REPO, core.PC], default=core.REPO, help="repo はリポジトリの設定、pc は PC と個人の設定")
+    dl.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
+    dc = sub.add_parser("decide", help="設定の今の値（既定のままも）を、決めた者と根拠とともに記録する。設定の値は書かない")
+    dc.add_argument("key", nargs="?", help="決めたキーの名前。--reason と一緒に渡す")
+    dc.add_argument("--reason", help="その値にした根拠")
+    dc.add_argument(
+        "--file", help="決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない"
+    )
+    dc.add_argument("--by", help="決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI")
+    dc.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
+
+
 def main(argv: list[str]) -> int:
     try:
         return _run_subcommand(argv)
@@ -126,6 +149,10 @@ def _run_subcommand(argv: list[str]) -> int:
         return result.emit(write.set_value(root, args.key, args.value, args.scope, terms, args.more))
     if args.cmd == "unset":
         return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
+    if args.cmd == decisions.NAME:
+        return result.emit(decisions.decision_list(root, args.scope, args.state))
+    if args.cmd == "decide":
+        return result.emit(decide.decide_keys(root, args.key, args.reason, args.file, args.by))
     if args.cmd == sub_move.NAME:
         return result.emit(sub_move.move_setting(root, Path(args.main), args.by))
     return result.emit(_by_digest(root, args))

@@ -9,7 +9,7 @@
 - `ndf run` は Issue ごとに新しいセッションの子プロセスで起動し、終わるのを待たない（このプロセスが落ちても `ndf run` は続く）
 - 承認を待つ `ndf run` の材料は記録の `approval` から読み、人の回答は `ndf run <番号> --approve`（却下なら `--reject <理由>`）で渡す（#5918）
 - 中断の間は、流している Issue に `ndf run --stop` と同じ止める求め（`halt`）を書き、時間の上限を過ぎたら工程の境目を待たずに止める（緊急停止。#6425）
-- マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンの動いている `ndf run` のロックを延ばし、閉じた Issue のロックを外す（`own_locks`。#5926）
+- 受け持ち（`domains.run.owners`）とマシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンの動いている `ndf run` のロックを延ばし、閉じた Issue のロックを外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足し、判断が外すと決めたものを外す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
 - 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと担当者から読む（#5958。`authors`）
@@ -55,10 +55,11 @@ from ndf.domains.queue import (
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
+from ndf.domains.queue.owner_world import OwnerOps
 from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of, tells_out_of_scope
 from ndf.domains.queue.shape import (
-    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, CUT_OFF, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, NOT_ADMITTED, ORDER, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
+    APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, CUT_OFF, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, NOT_ADMITTED, ORDER, OWNED, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
     RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS,
 )  # fmt: skip
 from ndf.domains.release import ndf_settings
@@ -113,6 +114,7 @@ PLAN_KEYS = (
     APPROVALS,
     ANSWERS,
     "locked",
+    OWNED,
     "blocked",
     UNBLOCK,
     WAITS,
@@ -167,6 +169,7 @@ class World(
     doc_patrol_world.DocPatrolOps,
     doc_split_world.DocSplitOps,
     LockOps,
+    OwnerOps,
     release_ask_world.ReleaseAskOps,
     shared_asks.SharedAskOps,
     release_world.ReleaseOps,
@@ -186,6 +189,7 @@ class World(
         self.concurrency, self.account = concurrency, account
         self._procs: dict[tuple[str, int], subprocess.Popen[bytes]] = {}
         self._lists: dict[str, open_list.OpenList] = {}
+        self._books = {}
         self._closed: defaultdict[str, closed_themes.ClosedThemes] = defaultdict(closed_themes.ClosedThemes)
         # リポジトリごとの、メインディレクトリを早送りしなかった前の周の理由（`sync_main`。#6619）
         self._sync_said: dict[str, Optional[str]] = {}

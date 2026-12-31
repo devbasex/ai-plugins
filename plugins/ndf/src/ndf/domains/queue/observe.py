@@ -27,8 +27,9 @@ NDF の新しいバージョンのために止まった `ndf run`（`NEWER_VERSI
 揃ったら止まった工程の続きから流す（#6617）。
 同じ Issue・同じ工程の止まりは一度だけ事象にして判断へ渡し、止まりでない状態を読むまでは事象にも判断の出来事にもしない（`noticed`。#6157）。
 
-マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
-`domains.run.lock`）を 1 回で読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、`ndf run` が
+マシン間の取り合いは GitHub だけで防ぐ（#5926）。周の初めに、どの計画がどの Issue を受け持つか（`owned`。#7877）を読み、ほかの計画が受け持つ
+Issue を計画の項目から外す。同じ 1 回の読み取りで、リポジトリごとにマシン間のロック（`ndf run` が掛ける git ref。
+`domains.run.lock`）も読み、他のマシンが流している Issue（計画の `locked`）を流さない。このマシンのロックのうち、`ndf run` が
 動いている Issue のものだけをここで延ばし、閉じた Issue のものは外す。止まった・並べただけの Issue のものは期限で外れる（`own_locks`。#5994・#6127）。取り合いに負けた `ndf run` は止まりにせずキューへ戻し、ロックが外れたら流す。
 意味の順序は GitHub の Issue の依存（blocked by）で共有する。判断の AI が見つけた順序（回答の `blocked_by`）を依存へ足し、
 開いた blocked by が残る Issue（計画の `blocked`）は流さない。判断の AI が外すと決めた依存（回答の `remove_blocked_by`）は外す。
@@ -80,6 +81,7 @@ from ndf.domains.queue import (
     open_pulls,
     operations,
     own_locks,
+    owned,
     person_holds,
     referee,
     release_end,
@@ -170,12 +172,14 @@ from ndf.domains.queue.shape import (
     issue_name,
     kept_approval,
     locked_issues,
+    owned_issues,
     person_held,
     release_row,
     release_state,
     replace_row,
     requeue_unblocked,
     shown_issues,
+    taken_elsewhere,
     unapproved_issues,
     waiting_issues,
 )
@@ -235,9 +239,13 @@ def _sort_run(
 
 def _set_aside(entry: dict[str, Any], number: int, got: Optional[str], reason: Optional[str]) -> bool:
     """止まりにも失敗にも数えず、判断も回さずに、計画の別の所で待たせるか: 人が保留した（#6986）・足された着手の条件を待つ（揃ったら
-    止まった工程の続きから流す。#6617）・ロックの取り合いに負けた（キューの先頭へ戻す）・`partial`（確かめ待ちへ置く。次の判断の材料に載る）。"""
+    止まった工程の続きから流す。#6617）・ロックの取り合いに負けた（キューの先頭へ戻す）・
+    ほかの計画が引き継いだ（古い続きを流さない。#7877）・`partial`（確かめ待ちへ置く。次の判断の材料に載る）。"""
     added = got == flow.STOPPED and claims.waits_added(reason) and number in waiting_issues(entry)
     if person_holds.park_stopped(entry, number, got) or added:
+        return True
+    if number in owned_issues(entry) and got not in (None, flow.RUNNING, flow.DONE, flow.CLOSED):
+        owned.park_owned(entry, [number])
         return True
     if got in STUCK and number in locked_issues(entry):
         if number not in entry["queue"]:
@@ -338,11 +346,14 @@ def _keep_previous(failure: str) -> Iterator[None]:
 
 
 def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
-    """マシン間で共有するもの（他のマシンのロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンの動いている `ndf run` と渡している運用の Issue のロックを延ばす。
+    """計画の間で共有するもの（受け持ち・ほかの計画のロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンの動いている `ndf run` と渡している運用の Issue のロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
+    owned.observe_owned(world, main, entry, _keep_previous)  # 続きを始めるより先に、引き継がれた Issue を外す（#7877）
     with _keep_previous("ロックを読めない"):
         entry["locked"] = own_locks.locked_rows(world, main, entry)
         _drop_taken_approvals(entry)
+    with _keep_previous("計画が動いていることと、進まない Issue を知らせられない"):
+        world.tend_owners(main, owned.idle_issues(entry, owned.questioned(main, entry)), owned.running_now(entry))
     with _keep_previous("Issue の依存を読めない"):
         entry["blocked"] = sorted(world.blocked(main))
         requeue_unblocked(entry)
@@ -440,7 +451,7 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     （引き渡しの元が終わらせる Issue を、受け取った側でもう一度問わない。#7593）。
     同じ承認の質問が先に人へ出ていれば、その回答で行が決まるので質問にしない（`earlier_asks`。#7730）。それで決まらない先の質問は、
     質問を出した後に引き継ぐ（`referee.hand_over_asks`。#7639）。
-    ほかの計画が人へ聞いている行は質問にせず、その回答を待つ（`shared_asks`・`shared_rows`。#7853）。"""
+    ほかの計画が人へ聞いている行は質問にせず、その回答を待つ（`shared_asks`・`shared_rows`。#7853）。聞いてよい行は `owned.askable` が絞る（#7877）。"""
     referee.prune_decisions(entry)
     covered = earlier_asks.rows_left_to_asks(entry)
     referee.escalate_gates(entry, covered)
@@ -448,7 +459,7 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     new = [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up and k not in covered and k[0] not in held]
     mine: list[decisions.Key] = []
     with _keep_previous("ほかの計画が人へ聞いている行を読めないので、決めることを質問にしない"):
-        mine = shared_rows.claimed_rows(world, main, entry, new, covered, _keep_previous)
+        mine = shared_rows.claimed_rows(world, main, entry, owned.askable(world, main, entry, new), covered, _keep_previous)
     for number, condition in mine:
         with _keep_previous(f"{issue_name(entry, number)} の決めることを質問にできない"):
             world.ask_decision(main, number, condition, up[(number, condition)])
@@ -478,8 +489,9 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
     before, given = waiting_issues(entry), transfers.group_by_issue(transfers.groups_at(main))
     with _keep_previous("条件待ちの Issue を読めない"):
         rows = start_waits.written_rows(ticket_target.waiting_with_named(world, main, entry), {*entry["running"], *locked_issues(entry)})
+        others = owned_issues(entry)  # 受け持つ計画だけが条件を読み、質問し、人へ頼む（#7877）
         watched = verify_cycle.watched_issues(entry)  # `count:` の行は検知だけが読み、揃っても流さない（#6890）
-        waits = start_waits.refreshed_waits([r for r in rows if r["number"] not in {*watched, *given}], entry[WAITS])
+        waits = start_waits.refreshed_waits([r for r in rows if r["number"] not in {*watched, *given, *others}], entry[WAITS])
         _read_conditions(world, main, entry, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)
@@ -561,6 +573,7 @@ def read_holds(world: World, main: str, entry: dict[str, Any]) -> None:
 def _restore_stuck(world: World, main: str, entry: dict[str, Any], left: Sequence[int]) -> None:
     """条件待ちか人の要望の待ちから外れ、キューに入らなかった Issue `left` のうち、止まった `ndf run` の記録があるものを止まり（`stuck`）へ戻す。
     待つ間は止まりを外している（`read_waits`・`read_holds`・`settle_answer`）ので、待ちが外れたら止まりの扱いを判断へ戻すためである（#6523・#6782・#6803）。"""
+    left = [n for n in left if n not in owned_issues(entry)]
     if not left:
         return
     with _keep_previous("条件待ちから外れた Issue の ndf run の記録を読めない"):
@@ -899,8 +912,8 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     planned = _planned_stops(entry)
     states = world.run_states(main, [*entry["running"], *planned])
     _stop_stalled(world, main, entry, states)
-    # 他のマシンがロックを取った Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
-    skipped = {*locked_issues(entry), *entry[AGAIN], *person_held(entry)}
+    # ほかの計画が受け持つか流している Issue の承認待ちは古い先頭のものなので問わない（`_sort_run` がキューへ戻す。#6396）
+    skipped = {*taken_elsewhere(entry), *entry[AGAIN], *person_held(entry)}
     for n in [n for n in entry["running"] if states[n][0] == flow.WAITING and n not in skipped]:
         replace_row(entry, APPROVALS, answers.ask_issue(world, main, n, states[n][1]))
     _wait_added(world, main, entry, states)
