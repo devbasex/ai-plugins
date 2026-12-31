@@ -23,6 +23,11 @@ from ndf.core import issue_sections
         # 行をまたぐコメントは中の空行も返さず、除いた後の行でコードの範囲を決める
         (["a", "<!-- x", "", "y -->", "b"], [("a", False), ("b", False)]),
         (["p <!-- a --> q", "", "<!-- z -->", "    c"], [("p  q", False), ("", False), ("c", True)]),
+        # コード表記の中の `<!--` はコメントを開かず、同じ行の本物のコメントだけを除く
+        (["p `<!--` q <!-- a -->", "b"], [("p `<!--` q ", False), ("b", False)]),
+        # 行をまたぐタグの属性値の中の `<!--` は、段落の中でも HTML のブロックでもコメントを開かない
+        (['p <a t="', 'y <!-- x"> q', "b"], [('p <a t="', False), ('y <!-- x"> q', False), ("b", False)]),
+        (['<div t="', '<!-- x">', "b"], [('<div t="', False), ('<!-- x">', False), ("b", False)]),
     ],
 )
 def test_comments_are_removed_and_code_lines_are_marked(lines: list[str], expected: list[tuple[str, bool]]) -> None:
