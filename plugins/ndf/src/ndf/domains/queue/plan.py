@@ -156,6 +156,8 @@ if TYPE_CHECKING:
     from ndf.domains.queue.world import World
 
 TOPIC = "queue-message"
+# 休む間に読んだメッセージを、次の読み取りの前に計画のイベントへ書く処理の名前（`durable_calls.patched`。#7772）
+PUBLISH_READ = "publish-read-message"
 PREFIX = "queue-cycle-"
 LIMIT = "queue.rest"
 # AI に問うことが無く、AI を呼ばなかった判断を示す項目（`queue_judge` の出力と、計画の `judgments` の行）
@@ -346,6 +348,17 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
+def _absorb_resting(state: dict[str, Any], message: Any) -> None:
+    """休む間に読んだメッセージを計画へ書き、次の読み取りが長引く間も、受け取った回答を状態に出す（#7772）。
+
+    `_publish` は版上げと衝突する PR のマージも止める。計画のイベントを書かない前の形の周でも、止める方は行う（#7754）。"""
+    _absorb(state, message)
+    if durable_calls.patched(PUBLISH_READ):
+        _publish(state)
+    else:
+        _guard_releases(state)
+
+
 def _start_reason(entry: Mapping[str, Any], number: int, kind: str) -> Any:
     """起動 `kind` に添える値: 却下の理由・版上げのバージョン種別・棚卸しの起点・課題発見がほかの計画と共有する記録のコミット・計画で流す PR であること。無ければ None。"""
     if kind == REJECT:
@@ -382,8 +395,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             break
         got = durable.recv(TOPIC, limits.value(LIMIT, "interval"))
         if got is not None:
-            _absorb(state, got)
-            _guard_releases(state)
+            _absorb_resting(state, got)
     with _giving_slots(state):  # 判断は AI を呼んで長引くので、スロットを求めた ndf run を待たせない（#7000）
         for main, seen in looked["repos"].items():
             if seen["due"]:

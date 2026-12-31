@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import history, judge_materials, plan, release_run, settle_release, shape, starts, status, wait
+from ndf.domains.queue import history, judge_materials, notices, plan, release_run, settle_release, shape, starts, status, wait
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import on_github
 from strategy_fixture import section
@@ -565,6 +565,31 @@ def test_issue_6648_ほかが版上げのロックを持つ間は待ちとして
     state = plan.turn(tmp_path, world)
     assert world.released() == [("release", "patch"), ("release", "patch")]
     assert state["repos"][MAIN]["release_run"]["state"] == "running"
+
+
+def _approval_notices(states: list[dict[str, Any]]) -> int:
+    """リポジトリの計画が `states` の順に変わったときに、版上げの承認を人へ知らせた回数。"""
+    world, state = Releasing([], []), {**shape.initial(), "repos": {}}
+    for more in states:
+        state["repos"] = {MAIN: {**shape.new_entry(), **more}}
+        notices.notify_people(world, state, None)  # type: ignore[arg-type]
+    return [kind for kind, _text in world.notices].count("approval")
+
+
+def _asking(head: str) -> dict[str, Any]:
+    return {"release_run": shape.release_row("patch", shape.WAITING, "出すか", approval={**APPROVAL, "head": head})}
+
+
+@pytest.mark.parametrize(
+    ("states", "told"),
+    [
+        ([_asking("abc"), {}, {}, _asking("abc")], 1),  # 計画から消えて戻った同じ承認
+        ([_asking("abc"), {}, _asking("def")], 2),  # 先頭が変わった
+        ([_asking("abc"), {"release_stop": {"until": None, "evidence": "まだ出さない"}}, _asking("abc")], 2),  # 却下の後に出すと決め直した
+    ],
+)
+def test_issue_7772_版上げの承認は_計画から消えて戻っても_同じ先頭を_1_回だけ知らせる(states: list[dict[str, Any]], told: int) -> None:
+    assert _approval_notices(states) == told
 
 
 def test_issue_6648_先に出したバージョンに変更がすべて入っていれば_ロックが外れても起動せず_待ちを消す(

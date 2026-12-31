@@ -129,6 +129,7 @@ from ndf.domains.queue import (
     plan_signal,
     priority,
     queue_order,
+    received_answers,
     reflect_answers,
     runner,
     scope,
@@ -789,8 +790,9 @@ def _serve(args: argparse.Namespace, folder: Path, main: Path, warnings: list[st
         args.concurrency or flow.load("prototype")["concurrency"], args.account
     )
     try:
-        while (moved := plan.turn(folder, world, [str(main)]).get(NEWER_VERSION)) is None:
-            pass
+        with received_answers.telling(folder):  # 周の中で AI の処理が長引く間も、届いた承認の回答を知らせる（#7772）
+            while (moved := plan.turn(folder, world, [str(main)]).get(NEWER_VERSION)) is None:
+                pass
     finally:
         (folder / runner.RUNNER).unlink(missing_ok=True)
     return _hand_over(moved, args.detached)

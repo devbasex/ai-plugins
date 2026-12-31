@@ -69,6 +69,7 @@ from ndf.domains.queue import (
     person_holds,
     plan,
     priority,
+    received_answers,
     release_fixes,
     release_run,
     run_progress,
@@ -852,7 +853,8 @@ def shown_plan(folder: Path, state: Mapping[str, Any], runner: Optional[Mapping[
 def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """計画の状態の結果 JSON。`runner` は計画を回しているプロセスの記録（回していなければ None）。"""
     found = plan.last_cycle(folder)
-    state = found.data if found is not None and found.data else initial()
+    # 周の耐久ステップが長引いて読まれていない承認の回答も反映する（#7772）
+    state = received_answers.with_unread(folder, found.workflow_id, found.data) if found is not None and found.data else initial()
     entries, usage = _with_new_keys(state), state.get("usage")
     items, phase, stopping = shown_plan(folder, state, runner)
     env = os.environ
