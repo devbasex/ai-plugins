@@ -21,6 +21,7 @@ from ndf.domains.run import (
     flow,
     leftover,
     order,
+    record,
     redesign,
     requirement_gate,
     start_conditions,
@@ -322,6 +323,42 @@ def test_設計の_PR_に入れてよいのは_文書と画像と_文書のデ�
 )
 def test_設計だけの_PR_とみなすのは_Issue_のディレクトリの設計書と画面モックだけの変更(files: tuple[str, ...] | None, only: bool) -> None:
     assert design_ahead.only_design(files) is only
+
+
+@pytest.mark.parametrize(
+    ("files", "only"),
+    [
+        (("docs/list/design.md", "docs/list/mock/list.html", "docs/list/mock/list.png"), True),
+        (("design/list.md",), True),
+        (("docs/list/design.md", "src/list.py"), False),
+        (("docs/list/design.md", "docs/conf.py"), False),  # 文書のディレクトリの下のコード
+        (("docs/list/design.md", "docs/package.json"), False),
+        (("docs/list/design.md", "web/list.html"), False),  # モックでなく、画面のコード
+        ((), False),
+        (None, False),
+    ],
+)
+def test_設計だけの回が作った_PR_は_設計書の保存先によらず_文書と画面モックだけなら設計だけとみなす(
+    files: tuple[str, ...] | None, only: bool
+) -> None:
+    assert design_ahead.only_design(files, drawn=True) is only
+
+
+def test_設計だけの回が作った_PR_は_後の実装の回の後も記録から分かる(main: Path) -> None:
+    world = World(_with(FIRST))
+    outside = Run(main, world, "other", _review(), _review(to_decide=[]))
+    assert _drive(main, outside)["pr"] == 70
+    _apply(world, decisions.APPROVE, APPROVED_AT)
+    outside.next_pr = 71
+    data = _drive(main, outside, merged=True)
+    assert data["pr"] == 71 and outside.coded and not data[design_ahead.DRAWING], data["reason"]
+    turns = record.issue_turns(main / ".ndf/run")
+    assert design_ahead.drawn_pulls(turns[7]) == {70}
+
+
+def test_同じ_PR_を後の回が実装に使えば_設計だけの回の_PR_と数えない() -> None:
+    turns = [{"pr": 70, design_ahead.DRAWING: True}, {"pr": None}, {"pr": 70, design_ahead.DRAWING: False}, {"pr": 71}]
+    assert design_ahead.drawn_pulls(turns) == set()
 
 
 def test_prototype_で先に作らない_Issue_は_作る前の承認を求めずに実装する(main: Path) -> None:
