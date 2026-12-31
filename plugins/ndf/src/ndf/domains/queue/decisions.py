@@ -94,7 +94,12 @@ def asked(main: str) -> dict[Key, dict[str, Any]]:
     """リポジトリ `main` から出した決めることの質問（取り下げ・回答済みも含む。出した順）。（Issue の番号・行の文）→ 質問。
     行の文は `start_conditions.same_text` でそろえる。古い形（`ndf-gate:1`・`approve_design`）の設計の承認で出した質問を、
     新しい形の行の質問と読み、同じ承認をもう一度問わないためである（#6490）。"""
-    return {(q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])): q for q in _all_questions(main)}
+    return {row_of(q): q for q in _all_questions(main)}
+
+
+def row_of(question: Mapping[str, Any]) -> Key:
+    """決めることの質問 `question` の行（Issue の番号・そろえた行の文）。"""
+    return question[DECIDE]["issue"], start_conditions.same_text(question[DECIDE][CONDITION])
 
 
 def _all_questions(main: str) -> list[dict[str, Any]]:
@@ -383,7 +388,7 @@ def _waiting_decisions(main: str) -> list[dict[str, Any]]:
 def unlisted(main: str, waits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """回答を待つ決めることの質問のうち、条件待ちの行 `waits` にもう無いもの。済んだかは Issue の実物を読んで決める（#7658）。"""
     rows = {(w["issue"], start_conditions.same_text(c["text"])) for w in waits for c in start_waits.decisions_of(w)}
-    return [q for q in _waiting_decisions(main) if (q[DECIDE]["issue"], start_conditions.same_text(q[DECIDE][CONDITION])) not in rows]
+    return [q for q in _waiting_decisions(main) if row_of(q) not in rows]
 
 
 def drop_decision(main: str, ident: str, why: str) -> None:
@@ -423,14 +428,15 @@ def decision_guide(ident: str) -> str:
     )
 
 
-def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> str:
-    """決まっていない `decide:` の行と、回答の仕方。質問をまだ出していなければ、次のサイクルで出すと書く。"""
+def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]], elsewhere: Mapping[Key, str]) -> str:
+    """決まっていない `decide:` の行と、回答の仕方。質問をまだ出していなければ、次のサイクルで出すと書く。
+    `elsewhere` は、ほかの計画が人へ聞いている行 → マシンの名前（#7853）。"""
     parts = []
     for c in start_waits.decisions_of(row):
-        q = _question_of(done, (row["issue"], c["text"]))
-        guide = (
-            "次のサイクルで質問を出す" if q is None else decision_guide(q["id"]) if intake.shown(q) else "オーガナイザーの受け付けにある"
-        )
+        key = (row["issue"], c["text"])
+        q = _question_of(done, key)
+        unasked = f"{elsewhere[key]} の計画が人へ聞いている。その回答を待つ" if key in elsewhere else "次のサイクルで質問を出す"
+        guide = unasked if q is None else decision_guide(q["id"]) if intake.shown(q) else "オーガナイザーの受け付けにある"
         parts.append(f"{c['text']}（{guide}）")
     return " / ".join(parts)
 
@@ -454,6 +460,13 @@ def unapplied_decisions(main: str) -> list[dict[str, Any]]:
     return [
         q for q in asked(main).values() if q["state"] == files.ANSWERED and not files.question_file(folder, files.APPLIED, q["id"]).exists()
     ]
+
+
+def unsettled_rows(waits: Sequence[Mapping[str, Any]], main: str) -> dict[Key, dict[str, Any]]:
+    """条件待ちの行 `waits` のうち、回答を待つか、回答をまだ Issue に写していない質問のある行 → 質問。"""
+    rows = {(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w)}
+    found = [*_waiting_decisions(main), *unapplied_decisions(main)]
+    return {key: q for q in found if (key := row_of(q)) in rows}
 
 
 class _Reply(NamedTuple):
@@ -499,11 +512,13 @@ def _mark_criteria(issues: verifications.Issues, reply: _Reply) -> None:
 
 
 def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> dict[str, Any]:
-    """回答で対象の Issue を変え、変えた結果を返す。`before`・`after` は変える前と後の本文の `## 進行`。"""
+    """回答で対象の Issue を変え、変えた結果を返す。`before`・`after` は変える前と後の本文の `## 進行`、
+    `earlier` はほかの所に先に届いて写っていた、別の回答（無ければ None。#7853）。"""
     reply = _reply_of(answered)
     number, condition, option, note, stamp = reply
     body = issues.body(number)
     before = leftover.progress_of(body)
+    earlier = ask_overlap.answer_in(body, condition)
     checked = _mark_condition(issues, reply, body)
     _mark_criteria(issues, reply)
     said = issue_body.progress_line(option, f"{condition}（{stamp}）" + (f" {note}" if note else ""))
@@ -519,6 +534,7 @@ def apply_answer(answered: Mapping[str, Any], issues: verifications.Issues) -> d
         "option": option,
         "checked": checked,
         "closed": closed,
+        "earlier": None if earlier is None or f"{earlier['by']}・{earlier['at']}" == stamp else earlier,
         "before": before,
         "after": leftover.progress_of(issues.body(number)),
         "at": files.now(),

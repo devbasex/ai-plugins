@@ -71,11 +71,16 @@ def test_scrub_on_a_private_target_drops_only_secrets() -> None:
     assert got.dropped == {"secret": 1}
 
 
+def _refs(text: str) -> set[str]:
+    """`repo_matches` が拾うリポジトリの名前。"""
+    return {m["repo"] for m in publish.repo_matches(text)}
+
+
 def test_repo_refs_finds_urls_and_short_refs_but_not_anchors_or_other_hosts() -> None:
     text = f"https://github.com/{PRIVATE_REPO}/pull/1) と {PUBLIC_REPO}#2、tools/app#3 でなく docs/x.md#見出し"
-    assert publish.repo_refs(text) == {PRIVATE_REPO, PUBLIC_REPO, "tools/app"}
+    assert _refs(text) == {PRIVATE_REPO, PUBLIC_REPO, "tools/app"}
     # SSH の利用者名とほかのホストは参照でない
-    assert publish.repo_refs("git@github.com と https://api.github.com/user と pages.github.com/a/b") == set()
+    assert _refs("git@github.com と https://api.github.com/user と pages.github.com/a/b") == set()
 
 
 @pytest.mark.parametrize(
@@ -85,7 +90,7 @@ def test_repo_refs_finds_urls_and_short_refs_but_not_anchors_or_other_hosts() ->
 )  # fmt: skip
 def test_private_refs_in_ssh_bare_and_api_urls_are_found_and_dropped(ref: str) -> None:
     # SSH の clone の URL・scheme の無い URL・API の URL も、公開の書き先へは伏せる
-    assert publish.repo_refs(f"見た: {ref} の件") == {PRIVATE_REPO}
+    assert _refs(f"見た: {ref} の件") == {PRIVATE_REPO}
     got = publish.scrub(f"見た: {ref} の件", True, {PRIVATE_REPO})
     assert got.text == f"見た: {publish.PRIVATE_REF_TEXT} の件" and got.dropped == {"private_ref": 1}
 
@@ -107,7 +112,7 @@ def test_private_refs_next_to_japanese_text_and_punctuation_are_dropped(text: st
 
 
 def test_a_longer_repo_name_is_not_taken_for_its_prefix() -> None:
-    assert publish.repo_refs(f"https://github.com/{PRIVATE_REPO}.github を見た") == {f"{PRIVATE_REPO}.github"}
+    assert _refs(f"https://github.com/{PRIVATE_REPO}.github を見た") == {f"{PRIVATE_REPO}.github"}
 
 
 def test_a_private_ssh_url_is_dropped_whole_as_a_reference() -> None:
@@ -148,7 +153,7 @@ def test_the_public_ssh_url_keeps_its_owner_and_repo() -> None:
     # 固定の SSH の利用者名 git@ は秘密でない。公開のリポジトリの SSH の URL は今どおり残す
     text = f"ssh://git@github.com/{PUBLIC_REPO}.git"
     assert publish.scrub(text, True, set()) == (text, {})
-    assert publish.repo_refs(text) == {PUBLIC_REPO}
+    assert _refs(text) == {PUBLIC_REPO}
 
 
 class StubHub:
@@ -227,7 +232,7 @@ BARE_KEPT = [f"{PRIVATE_REPO}-2", f"{PRIVATE_REPO}.js", f"{PRIVATE_REPO}/sub", f
 
 @pytest.mark.parametrize(("visibility", "hidden"), [("PRIVATE", True), ("PUBLIC", False)])
 def test_assume_public_hides_the_bare_full_name_of_a_private_target(visibility: str, hidden: bool) -> None:
-    # 単独の完全名は repo_refs が拾わない。照会の候補に対象のリポジトリを入れ、公開でなければ名前の範囲だけを伏せる
+    # 単独の完全名は repo_matches が拾わない。照会の候補に対象のリポジトリを入れ、公開でなければ名前の範囲だけを伏せる
     stub = StubHub(PRIVATE_REPO, {PRIVATE_REPO: visibility})
     texts = [given for given, _ in BARE_HIDDEN] + BARE_KEPT
     got, _ = publish.Publisher(stub, ACCOUNTS).guarded(*texts, assume_public=True)  # type: ignore[arg-type]

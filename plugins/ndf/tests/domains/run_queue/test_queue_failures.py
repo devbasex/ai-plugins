@@ -375,7 +375,8 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
         "facts": [{"issue": 1}], "facts_at": "前", "authors": "all", "in_scope": [1], "outside_why": {"scope": [2]},
     }  # fmt: skip
     entry = copy.deepcopy(before)
-    world = _breaks(Fake([]), monkeypatch, "locks", "blocked", "watch_rows", "issue_facts", "in_scope", "theme_rows", "open_pulls")
+    broken = ("locks", "blocked", "watch_rows", "issue_facts", "in_scope", "theme_rows", "open_pulls", "run_rows", "judge_counts")
+    world = _breaks(Fake([]), monkeypatch, *broken)
     assert observe.observe_repo(world, MAIN, entry, None) == []
     assert entry == before
     assert capsys.readouterr().err.splitlines() == [
@@ -385,6 +386,8 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
         "Issue の題と blocked by を読めない: 届かない",
         "流してよい範囲の Issue を読めない: 届かない",
         "テーマを読めない: 届かない",
+        "A/B テストの群の集計を読めない: 届かない",
+        "判断の比べ方の記録を数えられない: 届かない",
         "開いている PR を読めない: 届かない",
     ]
 

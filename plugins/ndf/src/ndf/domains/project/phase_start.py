@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf import identity
 from ndf.adapters.git import Git
@@ -115,8 +115,16 @@ def settle_for_plan(main: Path, hub: Hub = Hub()) -> list[str]:
     got = look.attempt
     if got.notice is not None:
         return [got.notice]
-    said = f"利用者の push を待つ（{got.waiting}）" if got.waiting is not None else got.why
+    said = _unwritten_reason(look)
     return [f"段階を自動で書かず、段階の設定が無いときと同じ扱いで進める: {said}"] if said is not None else []
+
+
+def _unwritten_reason(look: phase_setup.Look) -> Optional[str]:
+    """計画へ知らせる、段階を書かなかった理由。中身があるか対象外のリポジトリでは None。"""
+    if look.judged.verdict == phase_judge.UNKNOWN:
+        return look.judged.reason
+    got = look.attempt
+    return f"利用者の push を待つ（{got.waiting}）" if got.waiting is not None else got.why
 
 
 def main(argv: list[str]) -> int:

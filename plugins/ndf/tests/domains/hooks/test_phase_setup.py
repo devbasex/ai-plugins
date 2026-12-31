@@ -23,7 +23,7 @@ from ndf.domains.hooks.guards import settings_missing
 from ndf.domains.project import cli as project_cli
 from ndf.domains.project import phase_facts as pf
 from ndf.domains.project import phase_setup, phase_start
-from ndf.domains.project.measure_ci import GhUnavailable
+from ndf.domains.project.measure_ci import Gh, GhUnavailable
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import detach
@@ -217,11 +217,48 @@ def test_a_repository_with_content_is_not_written_and_github_is_not_asked(life: 
     assert (life.plan(), life.written(), life.hub.asked) == ([], 0, [])
 
 
-def test_an_unknown_repository_is_not_written(fresh: Life) -> None:
-    fresh.hub.answers["repos/o/r/deployments"] = GhUnavailable("届かない")
+@pytest.mark.parametrize("path", ["repos/o/r", "repos/o/r/deployments"])
+def test_an_unknown_repository_is_not_written_and_the_plan_tells_why(fresh: Life, path: str) -> None:
+    fresh.hub.answers[path] = GhUnavailable("届かない")
     fresh.start()
-    fresh.plan()
+    (warning,) = fresh.plan()
+    assert "段階を自動で書かず" in warning and "届かない" in warning
     assert fresh.written() == 0
+
+
+def test_the_plan_tells_that_the_time_ran_out_while_reading_github(fresh: Life, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, passed = time.monotonic, []
+    monkeypatch.setattr(time, "monotonic", lambda: real() + sum(passed))
+    late = Gh(fresh.top, "", real() + limits.seconds(phase_start.PLAN_LIMIT))
+
+    def read(path: str) -> object:  # 1 つ目の応答を受け取った所で、待つ上限を過ぎる
+        if passed:
+            return late.get(path)
+        passed.append(limits.seconds(phase_start.PLAN_LIMIT) + 1)
+        return fresh.hub(path)
+
+    (warning,) = PLAN(fresh.top, phase_setup.Hub(read, "o/r", fresh.open_pull))
+    assert "段階を自動で書かず" in warning and "時間" in warning
+    assert fresh.written() == 0
+
+
+def test_the_plan_tells_that_a_package_definition_kept_the_phase_unwritten(life: Life) -> None:
+    life.commit("package.json", text="{}")
+    life.push()
+    (warning,) = life.plan()
+    assert "段階を自動で書かず" in warning and "package.json" in warning
+    assert life.written() == 0
+
+
+@pytest.mark.parametrize("about", [{"fork": True}, {"archived": True}, {"permissions": {"push": False}}])
+def test_the_plan_says_nothing_about_a_repository_out_of_scope(fresh: Life, about: dict) -> None:
+    fresh.hub.answers["repos/o/r"].update(about)
+    assert (fresh.plan(), fresh.written()) == ([], 0)
+
+
+def test_the_plan_says_nothing_about_a_published_repository(fresh: Life) -> None:
+    fresh.hub.answers["repos/o/r/releases"] = RELEASED
+    assert (fresh.plan(), fresh.written()) == ([], 0)
 
 
 @pytest.mark.parametrize("value", ["initial", "early", "production"])
@@ -408,25 +445,34 @@ def test_a_phase_chosen_by_a_person_is_not_reviewed(life: Life) -> None:
 # --- 計画の始め ---
 
 
-def test_the_plan_is_warned_from_run_before_anything_else_reads_the_settings(fresh: Life, monkeypatch, capsys) -> None:
+@pytest.mark.parametrize(("reached", "written", "told"), [(True, 1, "initial"), (False, 0, "届かない")])
+def test_the_plan_is_warned_from_run_before_anything_else_reads_the_settings(
+    fresh: Life, monkeypatch, capsys, reached: bool, written: int, told: str
+) -> None:
+    if not reached:
+        fresh.hub.answers["repos/o/r"] = GhUnavailable("届かない")
     monkeypatch.setattr(phase_start, "settle_for_plan", lambda main: fresh.plan())
     monkeypatch.setattr(run_cli, "_sweep", lambda main: [])
     monkeypatch.setattr(run_cli, "_prune", lambda main: [])
     seen: list[int] = []
     monkeypatch.setattr(run_cli.advance, "run_all", lambda *a, **k: seen.append(fresh.written()) or [])
     run_cli.main(["7"])
-    assert seen == [1]
-    assert "initial" in json.loads(capsys.readouterr().out.splitlines()[-1])["warnings"][0]
+    assert seen == [written]
+    (warning,) = json.loads(capsys.readouterr().out.splitlines()[-1])["warnings"]
+    assert told in warning
 
 
-def test_the_plan_is_warned_from_the_supervisor(fresh: Life, monkeypatch, capsys) -> None:
+@pytest.mark.parametrize(("reached", "written", "told"), [(True, 1, "initial"), (False, 0, "届かない")])
+def test_the_plan_is_warned_from_the_supervisor(fresh: Life, monkeypatch, capsys, reached: bool, written: int, told: str) -> None:
+    if not reached:
+        fresh.hub.answers["repos/o/r"] = GhUnavailable("届かない")
     monkeypatch.setattr(phase_start, "settle_for_plan", lambda main: fresh.plan())
     monkeypatch.setattr(detach, "tmux_missing", lambda env: None)
     monkeypatch.setattr(detach, "start_detached", lambda *a, **k: detach.Launched("起動した", detach.Session("ndf-run-main-1", [])))
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     assert queue_cli.main(["--detach"]) == 0
-    assert "initial" in json.loads(capsys.readouterr().out.splitlines()[-1])["warnings"][0]
-    assert fresh.written() == 1
+    assert [told in w for w in json.loads(capsys.readouterr().out.splitlines()[-1])["warnings"]].count(True) == 1
+    assert fresh.written() == written
 
 
 def test_the_command_writes_only_with_setup(fresh: Life, monkeypatch, capsys) -> None:

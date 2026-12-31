@@ -62,7 +62,8 @@ def _item_paths(root: Path, report: dict) -> list[str]:
 def _merge_back(root: Path, table: str) -> None:
     """分けた表を、もとの 1 ファイルへ戻す。"""
     items = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (root / DIR / table).glob("[!_]*.json")}
-    (root / DIR / f"{table}.json").write_text(json.dumps({contracts.split_tables()[table]["source_key"]: items}), encoding="utf-8")
+    source_key = next(r["source_key"] for r in contracts.load_json(contracts.SPLIT_TABLES)["rows"] if r["id"] == table)
+    (root / DIR / f"{table}.json").write_text(json.dumps({source_key: items}), encoding="utf-8")
     shutil.rmtree(root / DIR / table)
 
 

@@ -1,0 +1,7 @@
+{
+  "term": "人へ聞いている行の記録",
+  "context": "ndf-parallel",
+  "meaning": "同じリポジトリの計画が共有する、人へ聞いている decide: の行ごとの、聞いている計画とその期限。リモートの git ref refs/ndf/asks に 1 つだけ持ち、読んだときから変わっていなければ書けるので、同じ行を聞くのは 1 つの計画だけになる。聞いた計画が止まれば期限が切れ、ほかの計画が聞き直せる",
+  "source": "plugins/ndf/src/ndf/domains/queue/shared_asks.py",
+  "code": "refs/ndf/asks"
+}

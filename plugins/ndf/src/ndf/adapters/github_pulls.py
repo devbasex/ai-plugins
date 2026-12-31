@@ -397,7 +397,6 @@ def blob_text(node: Any) -> Optional[str]:
     return text if isinstance(text, str) else None
 
 
-BRANCH_FILE = branch_file_query()
 # token の利用者の login だけを読む問い合わせ。REST の `/user` と違い、GitHub App のインストールトークンと Actions の
 # `GITHUB_TOKEN` でもボットの login を返す
 VIEWER = "query { viewer { login databaseId } }"
