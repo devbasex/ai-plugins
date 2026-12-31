@@ -142,7 +142,7 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 | `test_slots.max_runs` | 同時に流すテストの本数 | CPU とメモリから決める |
 | `test_slots.memory_floor_mib` | 使えるメモリの下限（MiB）。割ったら待つか止める。静的解析にも当たる | 全体の 10%（最小 2048） |
 | `test_slots.wait_limit_seconds` | 待ちの上限の秒。静的解析にも当たる | NDF の既定 |
-| `test_slots.scoped` | 並列の指定の無い範囲テストも待たせるか | `false` |
+| `test_slots.scoped` | ファイルを 4 つまで挙げた、並列の指定の無い軽いテストも待たせるか（フォルダーを挙げたテストは、いつも待たせる） | `false` |
 | `lint_slots.max_runs` | 同時に流す静的解析（`.ndf/project.json` の `test.suites` のうち `kind` が `lint` の suite）の本数。テストとは別に数える | `1` |
 | `lint_slots.suites` | 待たせる suite の名前。重い型検査だけを書けば、軽い lint は待たない | 静的解析の suite すべて |
 

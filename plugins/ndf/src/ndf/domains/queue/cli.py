@@ -106,6 +106,7 @@ from ndf.core import places, settings
 from ndf.core import tracker as issue_tracker
 from ndf.domains.ask import intake, kids, window, window_kind
 from ndf.domains.backlog import actions, charge, cli_input
+from ndf.domains.project import phase_start
 from ndf.domains.queue import (
     answers,
     ask_draft,
@@ -929,7 +930,7 @@ def _dispatch(argv: list[str]) -> int:
         return done
     warnings: list[str] = []
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
-        warnings = _claim_window(folder, main_dir)
+        warnings = [*_claim_window(folder, main_dir), *phase_start.settle_for_plan(main_dir)]
         _save_settings(args, main_dir)
     if args.resume:
         stop.end_pause(folder)

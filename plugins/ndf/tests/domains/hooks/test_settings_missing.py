@@ -8,7 +8,7 @@ import subprocess
 import pytest
 from strategy_fixture import section
 
-from ndf.domains.hooks import organizer, tables
+from ndf.domains.hooks import organizer, phase_watch, tables
 from ndf.domains.hooks.guards import settings_missing
 
 from ._hooks import advise_text, boom, call_entry, sample
@@ -21,6 +21,8 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.delenv("NDF_RELAY_ROLE", raising=False)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / ".ndf").mkdir()
+    # 段階の自動設定の判定は始めない（判定の間に案内を見送る動きは test_phase_setup が確かめる。#7756）
+    monkeypatch.setattr(phase_watch, "begin_if_due", lambda *a: None)
     return tmp_path
 
 

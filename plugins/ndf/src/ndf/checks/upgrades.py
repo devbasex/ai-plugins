@@ -41,14 +41,19 @@ def _schema_core(node: Any, defs: Mapping[str, Any], seen: tuple[str, ...] = ())
         node = {**defs[ref.rpartition("/")[2]], **{k: v for k, v in node.items() if k != "$ref"}}
         seen = (*seen, ref)
     if isinstance(node.get(NOTES), dict):
-        kept = {k: v for k, v in node[NOTES].items() if k not in EXPLAINING}
-        node = {**{k: v for k, v in node.items() if k != NOTES}, **({NOTES: kept} if kept else {})}
+        node = _without_explanations(node)
     # `properties` の下はキーの名前なので、説明の欄と同じ名前のキーを落とさない
     return {
         k: {name: _schema_core(sub, defs, seen) for name, sub in v.items()} if k == "properties" else _schema_core(v, defs, seen)
         for k, v in node.items()
         if k not in PROSE or not isinstance(v, str)
     }
+
+
+def _without_explanations(node: Mapping[str, Any]) -> dict[str, Any]:
+    """注釈 `x-ndf` から説明だけの項目を除いた写し。残る項目が無ければ、注釈ごと除く。"""
+    kept = {k: v for k, v in node[NOTES].items() if k not in EXPLAINING}
+    return {**{k: v for k, v in node.items() if k != NOTES}, **({NOTES: kept} if kept else {})}
 
 
 def definition_digest(found: settings.Definition) -> str:

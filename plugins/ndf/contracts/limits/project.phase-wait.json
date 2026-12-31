@@ -1,0 +1,7 @@
+{
+  "summary": "ndf run と ndf supervisor の始めが、段階の自動設定（判定と書き込み）を待つ上限。過ぎたら書かずに、段階が無いときと同じ扱いで進む（#7756）",
+  "seconds": 30,
+  "read_by": [
+    "ndf.domains.project.phase_start"
+  ]
+}

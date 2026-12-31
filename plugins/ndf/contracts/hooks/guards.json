@@ -103,8 +103,22 @@
       "fail_closed": false
     },
     {
+      "name": "phase-setup",
+      "summary": "SessionStart と UserPromptSubmit で、段階（project.phase）が無いリポジトリの判定と initial の自動の書き込み、自動で書いた initial の見直しの確かめを、時刻を過ぎていれば裏の処理として起動する。待たず、通信もしない。できた知らせを会話へ 1 回だけ渡す。NDF が起動した AI の会話（NDF_AI_CHILD と params.ai_roles の役）では始めない（#7756）",
+      "module": "ndf.domains.hooks.guards.phase_setup",
+      "events": ["SessionStart", "UserPromptSubmit"],
+      "tools": [],
+      "order": 15,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
+      "params": {"ai_roles": ["secretary", "worker", "referee", "butler"]},
+      "fail_closed": false
+    },
+    {
       "name": "settings-missing",
-      "summary": "SessionStart の起動とクリアで、.ndf/ があって段階（project.phase）かブランチ戦略（project.branch_strategy）の設定が無いリポジトリに、無い設定・今の扱い・使う Skill を 1 行で知らせる。.ndf/upgrades.json に「行わない」と記録した設定、NDF が起動した AI の会話（NDF_AI_CHILD と params.ai_roles の役）では出さない（#7655）",
+      "summary": "SessionStart の起動とクリアで、.ndf/ があって段階（project.phase）かブランチ戦略（project.branch_strategy）の設定が無いリポジトリに、無い設定・今の扱い・使う Skill を 1 行で知らせる。.ndf/upgrades.json に「行わない」と記録した設定、段階の自動の処理の間と利用者の push を待つ間の段階、NDF が起動した AI の会話（NDF_AI_CHILD と params.ai_roles の役）では出さない（#7655）",
       "module": "ndf.domains.hooks.guards.settings_missing",
       "events": ["SessionStart"],
       "tools": [],

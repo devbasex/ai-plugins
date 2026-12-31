@@ -7,7 +7,7 @@
                         [--digest <ハッシュ>] [--choice <質問の ID>] [--dry-run] [--root <ディレクトリ>]  # ブランチ戦略の設定を作る・測る・書く・消す
     ndf project schema  [--out <ファイル>]                                                # 設定の JSON Schema を出す
     ndf project approval [--root <ディレクトリ>]                                    # 承認の道筋と、設定を替えたときの違いを出す
-    ndf project phase [--root <ディレクトリ>]                                       # 段階（phase）を決める材料と、推す値と、質問の下書きを出す
+    ndf project phase [--setup] [--root <ディレクトリ>]                             # 段階（phase）を決める材料と、推す値と、質問の下書きを出す
     ndf project protect [--digest <ハッシュ>] [--root <ディレクトリ>]                   # 設定から GitHub の ruleset を作る・直す
 
 `check` の終了コード: 0 = 新しい / 3 = 無い・古い（`--force` なら新しくても 3。種類 `not_applicable`）/ 2 = 壊れている
@@ -25,7 +25,7 @@
 違い・使う Skill を返す（`core.approval_route.current_routes`）。設定を書かず、GitHub も呼ばない。0 = 返せた / 2 = 設定が壊れている / 1 = git の外。
 
 `phase` は git と GitHub から集めた事実・判定（新しいかほとんど空・中身がある・調べきれない・対象外）・推す値・`ndf ask open` に渡せる質問の下書きを返す
-（`phase_facts`・`phase_judge`・`phase_question`）。リポジトリも設定も変えない。0 = 返せた（調べきれなくても 0）/ 2 = 設定が壊れている / 1 = git の外。
+（`phase_facts`・`phase_judge`・`phase_question`）。`--setup` を付けたときだけ、判定が `new` なら既定のブランチへ `initial` を書く（`phase_setup`）。0 = 返せた（調べきれなくても 0）/ 2 = 設定が壊れている / 1 = git の外。
 
 `protect` は設定から NDF が前提にする GitHub の ruleset（本番ブランチ・リリースのタグ）を組み、`--digest` が無ければ
 差分とハッシュを示すだけ、合えば変える（`protect_cli`）。
@@ -59,6 +59,7 @@ from ndf.domains.project import (
     phase_facts,
     phase_judge,
     phase_question,
+    phase_setup,
     protect_cli,
     release_targets,
     secret,
@@ -108,9 +109,11 @@ def _phase(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     try:
         decl = check.load(check.repo_dirs(root).main)
-        facts = phase_facts.collect_facts(root, time.monotonic() + limits.seconds(PHASE_LIMIT))
+        deadline = time.monotonic() + limits.seconds(PHASE_LIMIT)
+        facts = phase_facts.collect_facts(root, deadline)
         judged = phase_judge.judge_phase(facts, phase_facts.phase_rules(), datetime.now(timezone.utc))
         question = phase_question.phase_draft(decl if decl is not None else {}, facts, judged)
+        got = phase_setup.set_up(check.repo_dirs(root).main, facts, judged, deadline) if args.setup else phase_setup.Attempt()
     except check.CheckError as exc:
         return result.emit(result.stopped(TOOL, "unknown", f"リポジトリを調べられない: {exc}"))
     except (jsonfile.JsonFileError, upgrades.UpgradeError, bs.StrategyError) as exc:
@@ -122,9 +125,19 @@ def _phase(args: argparse.Namespace) -> int:
         "facts": [fact.row(name) for name, fact in facts.items()],
         "recommended": {"value": judged.recommended, "why": judged.why},
         "question": question,
+        **{k: v for k, v in {"written": got.written, "waiting": got.waiting, "unwritten": got.why}.items() if v is not None},
     }
-    summary = f"判定 {judged.verdict}: {judged.reason}。推す値: {recommended_text(question)}。設定は変えていない"
-    return result.emit(result.result(TOOL, result.OK, summary, items=[item]))
+    summary = f"判定 {judged.verdict}: {judged.reason}。推す値: {recommended_text(question)}。{_wrote_text(got)}"
+    return result.emit(result.result(TOOL, result.OK, summary, items=[item], warnings=[got.notice] if got.notice else []))
+
+
+def _wrote_text(got: phase_setup.Attempt) -> str:
+    """`--setup` で書いたか、書かなかった理由の句。"""
+    if got.written is not None:
+        return f"段階を自動で書いた: {got.written}"
+    if got.waiting is not None:
+        return f"利用者の push を待つので書いていない: {got.waiting}"
+    return "設定は変えていない" + (f"（{got.why}）" if got.why is not None else "")
 
 
 def _gh_repo(repo: git.Git, remote: str) -> Optional[str]:
@@ -396,7 +409,8 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("approval", help="今の設定で承認が必要か・受ける所・マージする主体と、値を替えたときの違いを返す（書かない）")
     a.add_argument("--root", default=".", help="リポジトリの作業場所")
     a.set_defaults(handler=_approval)
-    h = sub.add_parser("phase", help="段階（phase）を決める材料になる事実・判定・推す値・質問の下書きを返す（書かない）")
+    h = sub.add_parser("phase", help="段階（phase）を決める材料になる事実・判定・推す値・質問の下書きを返す（--setup が無ければ書かない）")
+    h.add_argument("--setup", action="store_true", help="判定が new（新しいかほとんど空）のときだけ、既定のブランチへ段階の initial を書く")
     h.add_argument("--root", default=".", help="リポジトリの作業場所")
     h.set_defaults(handler=_phase)
     g = sub.add_parser("protect", help="設定から GitHub の ruleset を作り、ずれていれば直す（--digest が無ければ差分だけ）")

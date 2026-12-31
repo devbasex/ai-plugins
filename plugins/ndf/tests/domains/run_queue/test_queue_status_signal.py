@@ -44,6 +44,7 @@ Publish = Callable[[dict[str, Any]], Optional[dict[str, Any]]]
 @pytest.fixture
 def published(tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch) -> Publish:
     """今の計画を書き（`plan._publish`）、置かれた `plan.json` の中身（置かれなければ None）を返す関数。"""
+    monkeypatch.setitem(plan._ctx, "world", Fake([]))
     monkeypatch.setitem(plan._ctx, "folder", tmp_path)
     monkeypatch.setattr(plan.durable_calls, "set_event", lambda key, value: None)
 

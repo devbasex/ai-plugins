@@ -1,7 +1,9 @@
 {
-  "summary": "段階の判定（ndf project phase）が git と GitHub から事実を集める締め切り。過ぎた後の事実は読めなかったとする（#7714）",
+  "summary": "段階の判定（ndf project phase と、会話の hook が起動した裏の処理）が git と GitHub から事実を集めて書き終えるまでの締め切り。過ぎた後の事実は読めなかったとする（#7714・#7756）",
   "seconds": 120,
   "read_by": [
-    "ndf.domains.project.cli"
+    "ndf.domains.project.cli",
+    "ndf.domains.project.phase_start",
+    "ndf.domains.hooks.phase_watch"
   ]
 }
