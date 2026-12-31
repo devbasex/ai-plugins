@@ -27,7 +27,8 @@
         "type": "string"
       },
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     }
   },

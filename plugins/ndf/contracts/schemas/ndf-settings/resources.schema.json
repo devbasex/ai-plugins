@@ -36,7 +36,9 @@
             "unit": "本",
             "default_from": "machine-capacity#max_runs",
             "since": "12.4.41",
-            "description_en": "Number of test runs at the same time on this machine. AI launches share the same capacity"
+            "description_en": "Number of test runs at the same time on this machine. AI launches share the same capacity",
+            "public": "environment",
+            "trouble": "テストが重なってマシンが重くなるか、空いているのにテストと AI の起動を待つ"
           }
         },
         "scoped": {
@@ -51,7 +53,8 @@
             "merge": "pc_first",
             "applies": "now",
             "since": "12.4.41",
-            "description_en": "Whether light tests narrowed to at most 4 files also wait for their turn. Tests given a folder or more files always wait"
+            "description_en": "Whether light tests narrowed to at most 4 files also wait for their turn. Tests given a folder or more files always wait",
+            "public": "environment"
           }
         },
         "memory_floor_mib": {
@@ -68,7 +71,9 @@
             "unit": "MiB",
             "default_from": "machine-capacity#memory_floor_mib",
             "since": "12.4.41",
-            "description_en": "Memory to keep free. Tests and AI launches wait while less is available"
+            "description_en": "Memory to keep free. Tests and AI launches wait while less is available",
+            "public": "environment",
+            "trouble": "メモリが足りずにテストや AI が落ちるか、空いているのに始まらない"
           }
         },
         "wait_limit_seconds": {
@@ -85,7 +90,9 @@
             "unit": "秒",
             "default_from": "limits/test-slots.wait#seconds",
             "since": "12.4.41",
-            "description_en": "Longest time a test waits for its turn and for free memory"
+            "description_en": "Longest time a test waits for its turn and for free memory",
+            "public": "environment",
+            "trouble": "混んでいるマシンでテストを流せずに終わるか、空かない順番を長く待ち続ける"
           }
         }
       }
@@ -99,14 +106,21 @@
           "type": "integer",
           "minimum": 1,
           "description": "同時に流す静的解析の本数",
-          "default": 1
+          "default": 1,
+          "x-ndf": {
+            "public": "environment",
+            "trouble": "静的解析が重なってマシンが重くなるか、空いているのに順番を待つ"
+          }
         },
         "suites": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "待たせる suite の名前（`test.suites[].name`）。書かなければ静的解析の suite すべて。重い型検査だけを書けば、軽い lint は待たない"
+          "description": "待たせる suite の名前（`test.suites[].name`）。書かなければ静的解析の suite すべて。重い型検査だけを書けば、軽い lint は待たない",
+          "x-ndf": {
+            "public": "fact"
+          }
         }
       }
     }

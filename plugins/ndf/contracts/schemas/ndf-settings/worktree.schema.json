@@ -25,7 +25,9 @@
             "applies": "now",
             "unit": "GiB",
             "since": "12.4.0",
-            "description_en": "Minimum free disk space; new work stops below it. 0 skips the check"
+            "description_en": "Minimum free disk space; new work stops below it. 0 skips the check",
+            "public": "environment",
+            "trouble": "作業の途中でディスクがいっぱいになるか、空きがあるのに新しい作業が止まる"
           }
         }
       }
@@ -60,7 +62,10 @@
       "minLength": 1,
       "pattern": "^[^-]",
       "default": "origin",
-      "description": "取得・検証・差分の基準・送信に使う git のリモートの名前。未指定なら既定の名前を使う。- で始まる名前は受けない"
+      "description": "取得・検証・差分の基準・送信に使う git のリモートの名前。未指定なら既定の名前を使う。- で始まる名前は受けない",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "follow_branch": {
       "type": "boolean",
@@ -70,7 +75,8 @@
         "scopes": [
           "repo",
           "local"
-        ]
+        ],
+        "public": "choice"
       }
     },
     "disk": {
@@ -89,7 +95,8 @@
             "type": "string"
           },
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         },
         "copy_as_real": {
@@ -99,7 +106,8 @@
             "type": "string"
           },
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         },
         "run": {
@@ -109,14 +117,16 @@
             "type": "string"
           },
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         },
         "uv_sync_args": {
           "$ref": "#/$defs/uv_sync_args",
           "description": "worktree を作った直後に打つ uv sync --frozen の後ろへ足す引数（例: --all-extras）",
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         }
       }
@@ -223,7 +233,8 @@
           "local"
         ],
         "merge": "deep",
-        "class": "command"
+        "class": "command",
+        "public": "guard"
       }
     },
     "testenv": {
@@ -380,7 +391,8 @@
             }
           },
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         },
         "expose": {
@@ -413,7 +425,8 @@
             }
           },
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         }
       },
@@ -424,7 +437,8 @@
           "local"
         ],
         "merge": "deep",
-        "class": "command"
+        "class": "command",
+        "public": "guard"
       }
     }
   },
