@@ -37,7 +37,9 @@ FOLDER = "outages"
 KIND = stops.OUTAGE
 # 接続できない相手: Issue の管理先（GitHub・Redmine と、git のリモート）と、AI の API
 TRACKER, AI = "tracker", "ai"
-LABELS = {TRACKER: "Issue の管理先", AI: "AI の API"}
+# 接続はできるが、上限で断られている相手。計画だけが見張る（#7856）
+QUOTA = "graphql_quota"
+LABELS = {TRACKER: "Issue の管理先", AI: "AI の API", QUOTA: "GitHub の GraphQL の上限"}
 GITHUB_API = "https://api.github.com"
 
 

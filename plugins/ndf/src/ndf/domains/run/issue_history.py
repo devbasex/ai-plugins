@@ -37,6 +37,22 @@ class Authorship(NamedTuple):
         return self.titles[0].by
 
 
+class ReadHistory(NamedTuple):
+    """GitHub から読んだ履歴 `found` と、そのときの Issue の更新の時刻 `updated_at`。"""
+
+    updated_at: str
+    found: Authorship
+
+    def is_current(self, row: Mapping[str, Any]) -> bool:
+        """REST で読んだ今の Issue `row` が、履歴を読んだときのままか。更新の時刻は秒までなので、題と本文も比べる。"""
+        body = "" if row["body"] is None else lf(row["body"])  # REST は本文が無ければ null
+        return (row["updated_at"], lf(row["title"]), body) == (self.updated_at, self.found.title, self.found.body)
+
+
+# 読んだ履歴の覚え: リポジトリ・Issue の番号・バージョンの全文を読んだか → 履歴。プロセスの中だけで持ち、記録には残さない
+Histories = dict[tuple[str, int, bool], ReadHistory]
+
+
 class Comment(NamedTuple):
     """コメント 1 件。`editors` は書いた後に編集した人（編集されていなければ空）、`first` は書いたときの文（分からなければ None）。"""
 

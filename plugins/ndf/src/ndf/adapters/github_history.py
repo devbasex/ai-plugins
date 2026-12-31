@@ -50,11 +50,19 @@ def _all_nodes(hub: GitHub, number: int, first: dict[str, Any], selection: str) 
 
 
 def read_history(hub: GitHub, number: int, texts: bool) -> dict[str, Any]:
-    """Issue の作成者・題・本文と、題の変更 `titles`（古い順）・本文のバージョン `edits`（新しい順）。`texts` が偽なら、バージョンの全文（`diff`）を読まない。"""
+    """Issue の作成者・更新の時刻・題・本文と、題の変更 `titles`（古い順）・本文のバージョン `edits`（新しい順）。`texts` が偽なら、バージョンの全文（`diff`）を読まない。"""
     edits = _EDITS % (_WITH_TEXTS if texts else _LIGHT, "%s", "diff" if texts else "")
-    fields = f"createdAt title body lastEditedAt author {_WHO} titles: {_TITLES % ''} edits: {edits % ''}"
+    fields = f"createdAt updatedAt title body lastEditedAt author {_WHO} titles: {_TITLES % ''} edits: {edits % ''}"
     found = _issue_node(hub, number, fields)
     return {**found, "titles": _all_nodes(hub, number, found["titles"], _TITLES), "edits": _all_nodes(hub, number, found["edits"], edits)}
+
+
+def read_newest_issue(hub: GitHub) -> None:
+    """Issue を読む照会が今通るかを確かめる。通らなければ `GitHubError`。"""
+    query = (
+        "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(last: 1) { nodes { number title } } } }"
+    )
+    hub.repository(query)
 
 
 def read_comments(hub: GitHub, number: int) -> list[dict[str, Any]]:

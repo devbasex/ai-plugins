@@ -48,6 +48,7 @@ from ndf.domains.run import (
 )
 from ndf.domains.run.ai import Called, Failed, Launch, Talked, call_ai, call_talk
 from ndf.domains.run.criteria_edits import Edit
+from ndf.domains.run.issue_history import Histories
 from ndf.domains.run.issues import Naming
 from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import container, ndf_settings, testenv, testenv_sweep
@@ -206,6 +207,7 @@ class Outside:
         self._pulls_as_issues = self._keeps_body = False
         # Issue の番号 → 承認の検証を通して読む口。守りが Off の Issue と、即時修正の PR には無い（#7595）
         self.gates: dict[int, IssueGate] = {}
+        self._histories: Histories = {}  # 読んだ編集の履歴の覚え（#7856）
 
     def pulls_as_issues(self, keeps_body: bool = False) -> "Outside":
         """Issue の代わりに PR を読み書きする写し。即時修正（`quickfix`）の記録の番号は PR の番号なので、
@@ -343,7 +345,7 @@ class Outside:
         """Issue の管理先のアダプター（`trackers.open_tracker`）。即時修正の写しなら、PR を読み書きする GitHub の口。"""
         if self._pulls_as_issues:
             return issues.GitHubIssues(self._hub, self.repo)
-        return trackers.open_tracker(self.main, self._hub, self.repo)
+        return trackers.open_tracker(self.main, self._hub, self.repo, self._histories)
 
     def issue(self, number: int) -> dict[str, Any]:
         """Issue の `title`・`body`。口（`gates`）があれば、今の内容でなく基準の内容を返す。確かめの AI は起動しない。"""

@@ -200,8 +200,12 @@ class GitHubIssues(ReusedFiling):
     # マージした PR の本文の closing keywords（`Closes #<番号>`）で Issue が閉じる
     closes_on_merge = True
 
-    def __init__(self, connect: Callable[[], github.GitHub], repo: Optional[str] = None) -> None:
+    def __init__(
+        self, connect: Callable[[], github.GitHub], repo: Optional[str] = None, histories: Optional[issue_history.Histories] = None
+    ) -> None:
         self._connect, self._repo = connect, repo
+        # 読んだ編集の履歴の覚え。呼び手が渡せば、口を作り直しても使い回す（#7856）
+        self._histories: issue_history.Histories = {} if histories is None else histories
 
     @classmethod
     def of(cls, hub: github.GitHub) -> GitHubIssues:
@@ -248,8 +252,16 @@ class GitHubIssues(ReusedFiling):
         return self.hub.issue_body(number).body
 
     def authorship(self, number: int, texts: bool) -> issue_history.Authorship:
-        """今の題・本文と、だれがいつ書いたかのバージョンの列（#7580）。`texts` が偽なら、バージョンの全文を読まない（読む量が小さい）。"""
-        return issue_history.from_github(github_history.read_history(self.hub, number, texts))
+        """今の題・本文と、だれがいつ書いたかのバージョンの列（#7580）。`texts` が偽なら、バージョンの全文を読まない（読む量が小さい）。
+        前に読んでいれば、更新の時刻と今の題・本文を REST で確かめ、どれも同じなら GraphQL で読み直さない（#7856）。"""
+        key = (self.repo, int(number), texts)
+        if key in self._histories and self._histories[key].is_current(self._raw(number)):
+            return self._histories[key].found
+        raw = github_history.read_history(self.hub, number, texts)
+        found = issue_history.from_github(raw)
+        if found.settled:  # 書き換えの途中を読んだものは、次に読み直す
+            self._histories[key] = issue_history.ReadHistory(raw["updatedAt"], found)
+        return found
 
     def written_comments(self, number: int) -> list[issue_history.Comment]:
         """コメント（書いた人・編集した人・日時）を古い順にすべて（#7580）。"""

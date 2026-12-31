@@ -14,6 +14,7 @@
     ndf records theme check <パス>...              # テーマの文書（theme.md）を読み、欠けた部品・知らない見出し・重なった ID を返す（止めない）
     ndf records usage stop                         # SubagentStop の hook の入力（標準入力）を使用量ログへ 1 行書く
     ndf records usage report --since <日付> --until <日付>   # JST の日付の期間の合計と閉じた課題の数
+    ndf records usage graphql [--hours <時間>]      # GitHub の GraphQL の点数の用途ごとの合計を、多い順に並べる（既定は直近 24 時間）
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
     ndf records design check [--result <F>] (<ファイル>... | --base <ブランチ> [--remote <名前>])
                                                    # 番号の無い「人へ残す判断」の行を止める設計の検査（#2912）
@@ -33,13 +34,14 @@ import os
 import secrets
 import shlex
 import sys
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
 
 from ndf import cli
 from ndf.adapters import github as github_mod
+from ndf.adapters import github_points
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.domains.records import (
@@ -240,6 +242,13 @@ def _usage_report(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"使用量: {got['since']}..{got['until']}", [got])
 
 
+def _usage_graphql(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    rows = github_points.totals(github_points.state_folder(), datetime.now(UTC) - timedelta(hours=args.hours))
+    points, requests, refused = (sum(row[key] for row in rows) for key in ("points", "request_count", "refused"))
+    summary = f"直近 {args.hours} 時間の GraphQL の点数: 合計 {points}（要求 {requests} 回、うち上限で断られた {refused} 回）"
+    return result.result(TOOL, result.OK, summary, rows)
+
+
 def _base_mvv(root: Path, base: str, allow_mismatch: bool = False) -> mvv.Snapshot:
     """ベースブランチ `base` を取得し、その MVV を読む（`mvv.current`）。取得できなければ `GitError`。"""
     g = Git(root)
@@ -325,6 +334,9 @@ def _add_usage(sub: Any) -> None:
     r.add_argument("--since", type=date.fromisoformat, required=True)
     r.add_argument("--until", type=date.fromisoformat, required=True)
     r.set_defaults(handler=_usage_report)
+    g = u.add_parser("graphql")
+    g.add_argument("--hours", type=int, default=24, help="今からさかのぼって数える時間（既定は 24）")
+    g.set_defaults(handler=_usage_graphql)
 
 
 def _add_mvv(sub: Any) -> None:

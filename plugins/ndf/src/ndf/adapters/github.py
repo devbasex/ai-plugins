@@ -31,7 +31,7 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_pulls, github_queue, write_gate
+from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_points, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import FileAt, MergeExpect, MergeOutcome
@@ -249,12 +249,22 @@ class GitHub:
     def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す（`every_error` なら `NOT_FOUND` も送出し `paths` に載せる）。
         HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。
-        誤りと一緒に `data` が返ったら、送出する `GitHubError` の `partial` と `paths` に載せる（`aliased_partial` が読めた分を使う）。"""
+        誤りと一緒に `data` が返ったら、送出する `GitHubError` の `partial` と `paths` に載せる（`aliased_partial` が読めた分を使う）。
+        `gate` があれば、用途と点数を記録する（`github_points`）。"""
+        if self.gate is None:
+            return self._graphql(query, variables, every_error, github_points.Meter())
+        with github_points.measured_request(self.gate.path.parent) as meter:
+            return self._graphql(github_points.with_cost(query), variables, every_error, meter)
+
+    def _graphql(self, query: str, variables: dict[str, Any], every_error: bool, meter: github_points.Meter) -> dict[str, Any]:
         with _translating(GRAPHQL, gate=self.gate):
             resp = self.api.graphql._request(query, variables)  # 誤りの写しへ応答のヘッダー（`Retry-After`）を渡す
             try:
-                return self.api.graphql.parse_graphql_response(resp)
+                data = self.api.graphql.parse_graphql_response(resp)
+                meter.take(data)
+                return data
             except GraphQLFailed as exc:
+                meter.take(exc.response.data)
                 if not every_error and _only_not_found(exc) and exc.response.data is not None:
                     return exc.response.data
                 raise _graphql_error(exc, resp.raw_response, every_error) from None
